@@ -199,7 +199,11 @@ class RealRegistryTest(unittest.TestCase):
         scan = native_crates.scan_wiring(ROOT, native_crates.load(ROOT))
         self.assertGreaterEqual(len(scan["per_crate_files"]), 40)
         self.assertIn(".github/workflows/build-multiplatform.yml", scan["multi_crate_files"])
-        self.assertIn(".github/workflows/release-desktop.yml", scan["verify_abi_calls"])
+        for platform in ("ios", "macos"):
+            self.assertIn(f".github/workflows/_build-{platform}.yml", scan["verify_abi_calls"])
+        # Android now checks the registry's libraries in a single loop, including restored ones.
+        for file in (".github/workflows/_build-android.yml", ".github/actions/android-native-libs/action.yml"):
+            self.assertNotIn(file, scan["verify_abi_calls"])
         # The registry-driven consumers name no library at all.
         for derived in ("tool/bootstrap.sh", "tool/native_libs.ps1", "native/fushi_native_libs.cmake"):
             self.assertNotIn(derived, scan["multi_crate_files"])

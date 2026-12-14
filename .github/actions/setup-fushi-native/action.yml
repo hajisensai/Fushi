@@ -1,0 +1,118 @@
+name: Build desktop native libraries
+description: Build the registry's packaged Rust libraries and expose the plain artifacts for FFI checks.
+inputs:
+  platform:
+    description: Desktop target (windows or macos)
+    required: true
+  p2p-hit:
+    description: Whether the native artifact store restored fushi_p2p
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Resolve packaged libraries and Rust targets
+      id: plan
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+        PLATFORM: ${{ inputs.platform }}
+        P2P_HIT: ${{ inputs.p2p-hit }}
+      run: |
+        set -euo pipefail
+        case "$RUNNER_OS/$PLATFORM" in
+          Windows/windows) target=x86_64-pc-windows-msvc ;;
+          macOS/macos) target=aarch64-apple-darwin ;;
+          *) echo "::error::Unsupported runner / platform $RUNNER_OS / $PLATFORM"; exit 1 ;;
+        esac
+        py=python3
+        python3 -c '' >/dev/null 2>&1 || py=python
+        crates="$("$py" tool/native_crates.py list --host-build "$PLATFORM")"
+        test -n "$crates" || { echo "::error::No packaged libraries for $PLATFORM"; exit 1; }
+        {
+          echo "py=$py"
+          echo "target=$target"
+          echo "crates<<END_CRATES"
+          echo "$crates"
+          echo "END_CRATES"
+          echo "workspaces<<END_WORKSPACES"
+          for crate in $crates; do
+            if [ "$crate" = fushi_p2p ] && [ "$P2P_HIT" = true ]; then continue; fi
+            echo "native/$crate -> target"
+          done
+          echo "END_WORKSPACES"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Install the packaged libraries' Rust toolchain
+      id: rust
+      if: ${{ success() }}
+      uses: ./.github/actions/setup-fushi-rust
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        targets: ${{ steps.plan.outputs.target }}
+
+    - name: Cache Rust build (desktop application libraries)
+      if: ${{ success() && steps.plan.outputs.workspaces != '' }}
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        workspaces: ${{ steps.plan.outputs.workspaces }}
+        key: app-${{ inputs.platform }}-${{ steps.rust.outputs.toolchain }}
+
+    # Both profiles package the plain optimized libraries. Test features and
+    # id_audit belong to host-test-libs, never to a shipped DLL or dylib.
+    - name: Build and verify the packaged libraries
+      if: ${{ !cancelled() && steps.plan.outcome == 'success' && steps.rust.outcome == 'success' }}
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+        PLATFORM: ${{ inputs.platform }}
+        P2P_HIT: ${{ inputs.p2p-hit }}
+        PY: ${{ steps.plan.outputs.py }}
+        CRATES: ${{ steps.plan.outputs.crates }}
+        RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.toolchain }}
+      run: |
+        set -euo pipefail
+        # Run all independent builds, but never report a partial set as success.
+        # The plain artifact is the first record, before any id_audit variant.
+        failed=0
+        for crate in $CRATES; do
+          script="$("$PY" tool/native_crates.py get "$crate" "build.$PLATFORM")"
+          libs="$("$PY" tool/native_crates.py host-local-libs "$PLATFORM" "$crate")"
+          plain="$(awk -F '\t' 'NR == 1 { print $2 }' <<< "$libs")"
+          settings="$("$PY" tool/native_crates.py build-env "$crate" --release)"
+          prefix="$("$PY" tool/native_crates.py get "$crate" env_prefix)"
+          if [ -z "$prefix" ]; then prefix="$(tr '[:lower:]' '[:upper:]' <<< "$crate")"; fi
+          test -n "$script" && test -n "$plain" || { echo "::error::Invalid build plan for $crate"; exit 1; }
+          if [ "$crate" != fushi_p2p ] || [ "$P2P_HIT" != true ]; then
+            echo "::group::build native/$crate"
+            case "$PLATFORM" in
+              windows) cmd=(powershell -NoProfile -ExecutionPolicy Bypass -File "native/$crate/$script") ;;
+              macos) cmd=(bash "native/$crate/$script") ;;
+            esac
+            # shellcheck disable=SC2086 # zero or more NAME=VALUE release settings
+            if ! env $settings "${cmd[@]}"; then
+              echo "::endgroup::"
+              echo "::error::Failed to build native/$crate"
+              failed=1
+              continue
+            fi
+            echo "::endgroup::"
+          fi
+          if [ ! -s "$plain" ]; then
+            echo "::error::Missing packaged library $plain"
+            failed=1
+            continue
+          fi
+          if [ "$PLATFORM" = macos ] && ! bash "native/$crate/verify_abi.sh" "$plain" nm; then
+            echo "::error::Invalid ABI in $plain"
+            failed=1
+            continue
+          fi
+          # Only a successful build can enable the corresponding FFI tests.
+          path="$GITHUB_WORKSPACE/$plain"
+          if [ "$PLATFORM" = windows ]; then path="$(cygpath -aw "$plain")"; fi
+          echo "${prefix}_LIB=$path" >> "$GITHUB_ENV"
+        done
+        exit "$failed"

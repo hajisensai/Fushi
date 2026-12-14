@@ -15,6 +15,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import 'source_mask.dart';
+import 'workflow_yaml.dart';
 
 /// 原生库登记表（`native/crates.json`）相关守卫共用的工具：调 `tool/native_crates.py`（登记表的
 /// 唯一读取实现，不在 Dart 里再解析一遍规则）、解析 workflow 的 job 与 `paths:` 过滤、找出
@@ -83,107 +84,109 @@ List<String> nativeCrates(String repo, List<String> args) {
       .toList();
 }
 
-/// `jobs:` 下两格缩进的 job id → 该 job 的正文。
-Map<String, String> workflowJobs(String workflow) {
-  final List<String> lines = workflow.split('\n');
-  final int start = lines.indexOf('jobs:');
-  final Map<String, String> jobs = <String, String>{};
-  if (start < 0) return jobs;
-  final RegExp header = RegExp(r'^  ([A-Za-z0-9_-]+):\s*$');
-  String? current;
-  final StringBuffer body = StringBuffer();
-  void flush() {
-    final String? job = current;
-    if (job != null) jobs[job] = body.toString();
-    body.clear();
+/// 按入口 job 确定运行模式。构建命令取自该模式可执行的步骤（含本地复合动作），
+/// 路径与环境变量名还要看调用参数、工作目录和 job 级配置。
+class NativeWorkflowJob {
+  NativeWorkflowJob(this.file, this.id);
+
+  final String file;
+  final String id;
+  late final YamlMap caller = workflowYaml(file)['jobs'][id] as YamlMap;
+  late final YamlMap job = workflowJob(file, id);
+  late final List<YamlMap> steps = workflowSteps(file, id);
+  late final String runs = maskHashComments(
+    steps.map((YamlMap step) => step['run']).whereType<String>().join('\n'),
+  );
+
+  late final String references = maskHashComments(
+    <String>[
+      ..._inputs(caller),
+      if (!identical(job, caller)) ..._inputs(job),
+      for (final YamlMap step in steps) ..._inputs(step),
+    ].join('\n'),
+  );
+
+  static Iterable<String> _inputs(YamlMap map) sync* {
+    for (final Object? key in map.keys) {
+      if (key == 'steps' || key == 'name') continue;
+      final Object? value = map[key];
+      if (key == 'env' && value is YamlMap) yield* value.keys.cast<String>();
+      yield* _values(value);
+    }
   }
 
-  for (int i = start + 1; i < lines.length; i++) {
-    final String line = lines[i];
-    final RegExpMatch? m = header.firstMatch(line);
-    if (m != null) {
-      flush();
-      current = m.group(1);
-      continue;
+  static Iterable<String> _values(Object? value) sync* {
+    if (value is String) {
+      yield value;
+    } else if (value is YamlMap) {
+      for (final Object? item in value.values) {
+        yield* _values(item);
+      }
+    } else if (value is YamlList) {
+      for (final Object? item in value) {
+        yield* _values(item);
+      }
     }
-    if (line.isNotEmpty && !line.startsWith(' ')) break;
-    body.writeln(line);
   }
-  flush();
-  return jobs;
+
+  /// 共用动作遍历登记表，正文不再逐个写 crate。按调用方平台跑同一条查询。
+  Set<String> registryBuilds(String repo) => <String>{
+    for (final YamlMap setup in uses('setup-fushi-native'))
+      ...nativeCrates(repo, <String>[
+        'list',
+        '--host-build',
+        setup['with']['platform'] as String,
+      ]),
+    if (uses('android-native-libs').isNotEmpty)
+      ...nativeCrates(repo, <String>['list', '--android-local']),
+  };
+
+  Iterable<YamlMap> uses(String action) => steps.where(
+    (YamlMap step) => step['uses'] == './.github/actions/$action',
+  );
 }
 
-/// workflow 触发器里每个 `paths:` 过滤的清单（`paths-ignore` 不算）。认三种写法：块清单、
-/// `paths: &锚点` + 别处 `paths: *锚点`、行内 `paths: ['a', 'b']`。
-List<List<String>> workflowPathFilters(String workflow) {
-  final List<String> lines = workflow.split('\n');
-  final int jobsAt = lines.indexOf('jobs:');
-  final List<String> head = jobsAt < 0 ? lines : lines.sublist(0, jobsAt);
-  final RegExp key = RegExp(r'^(\s*)paths:\s*(.*)$');
-  final RegExp item = RegExp(r'''^\s*-\s*['"]?([^'"]+?)['"]?\s*$''');
-  final Map<String, List<String>> anchors = <String, List<String>>{};
-  final List<List<String>> filters = <List<String>>[];
-  final List<String> aliases = <String>[];
-  for (int i = 0; i < head.length; i++) {
-    final RegExpMatch? m = key.firstMatch(head[i]);
-    if (m == null) continue;
-    final int indent = m.group(1)!.length;
-    final String rest = m.group(2)!.trim();
-    if (rest.startsWith('*')) {
-      aliases.add(rest.substring(1));
-      continue;
-    }
-    if (rest.startsWith('[')) {
-      filters.add(<String>[
-        for (final RegExpMatch s in RegExp(
-          r'''['"]([^'"]+)['"]''',
-        ).allMatches(rest))
-          s.group(1)!,
-      ]);
-      continue;
-    }
-    final List<String> list = <String>[];
-    for (int j = i + 1; j < head.length; j++) {
-      final String l = head[j];
-      if (l.trim().isEmpty || l.trimLeft().startsWith('#')) continue;
-      if (l.length - l.trimLeft().length <= indent) break;
-      final RegExpMatch? it = item.firstMatch(l);
-      if (it != null) list.add(it.group(1)!);
-    }
-    filters.add(list);
-    if (rest.startsWith('&')) anchors[rest.substring(1)] = list;
-  }
-  for (final String alias in aliases) {
-    final List<String>? list = anchors[alias];
-    if (list == null) throw StateError('paths: *$alias 没有对应的锚点');
-    filters.add(list);
-  }
-  filters.addAll(workflowInJobPathFilters(workflow));
-  return filters;
+Map<String, NativeWorkflowJob> nativeWorkflowJobs(String file) =>
+    <String, NativeWorkflowJob>{
+      for (final String id
+          in (workflowYaml(file)['jobs'] as YamlMap).keys.cast<String>())
+        id: NativeWorkflowJob(file, id),
+    };
+
+/// 解析实际生效的 YAML（含 paths 锚点），另取必过检查移进 job 的粗门。
+List<List<String>> workflowPathFilters(String file) {
+  final YamlMap workflow = workflowYaml(file);
+  final Object? events = workflow['on'];
+  return <List<String>>[
+    if (events is YamlMap)
+      for (final YamlMap trigger in events.values.whereType<YamlMap>())
+        if (trigger.containsKey('paths'))
+          (trigger['paths'] as YamlList).cast<String>(),
+    ..._envPathFilters(workflow['jobs']),
+  ];
 }
 
-/// 挪进 job 里判定的路径门：`FUSHI_PATH_FILTER: |` 块（每行一个 glob，`#` 行与空行是注释，
-/// 语义与 `paths:` 相同）。必过检查所在的 workflow 不能挂 workflow 级 `paths:`（被过滤掉就不建
-/// run，必过检查永远等不到上报），清单改由 plan 一类的 job 按它判，守卫照旧读到它。
-List<List<String>> workflowInJobPathFilters(String workflow) {
-  final List<String> lines = workflow.split('\n');
-  final RegExp key = RegExp(r'^(\s*)FUSHI_PATH_FILTER:\s*\|\s*$');
-  final List<List<String>> filters = <List<String>>[];
-  for (int i = 0; i < lines.length; i++) {
-    final RegExpMatch? m = key.firstMatch(lines[i]);
-    if (m == null) continue;
-    final int indent = m.group(1)!.length;
-    final List<String> list = <String>[];
-    for (int j = i + 1; j < lines.length; j++) {
-      final String l = lines[j];
-      if (l.trim().isEmpty) continue;
-      if (l.length - l.trimLeft().length <= indent) break;
-      if (l.trimLeft().startsWith('#')) continue;
-      list.add(l.trim());
+/// 传入原始 YAML 的使用方与登记表守卫共用 env 解析规则。
+List<List<String>> workflowInJobPathFilters(String workflow) =>
+    _envPathFilters((loadYaml(workflow) as YamlMap)['jobs']).toList();
+
+Iterable<List<String>> _envPathFilters(Object? node) sync* {
+  if (node is YamlMap) {
+    final String? value = node['FUSHI_PATH_FILTER'] as String?;
+    if (value != null) {
+      yield <String>[
+        for (final String line in value.split('\n').map((String s) => s.trim()))
+          if (line.isNotEmpty && !line.startsWith('#')) line,
+      ];
     }
-    filters.add(list);
+    for (final Object? item in node.values) {
+      yield* _envPathFilters(item);
+    }
+  } else if (node is YamlList) {
+    for (final Object? item in node) {
+      yield* _envPathFilters(item);
+    }
   }
-  return filters;
 }
 
 /// GitHub paths 过滤语义的最小实现：按顺序求值，后出现的匹配覆盖先出现的，`!` 取反。
@@ -241,11 +244,9 @@ Map<String, bool> nativeCratesUsedBy(String body, Set<String> registered) {
     body.replaceAll('\r\n', '\n'),
   ).replaceAll(r'\', '/');
   return <String, bool>{
-    for (final RegExpMatch m in RegExp(
-      r'native/([a-z0-9_]+)(?![a-z0-9_])',
-    ).allMatches(code))
-      if (registered.contains(m.group(1)))
-        m.group(1)!: code.contains('native/${m.group(1)}/verify_abi.sh'),
+    for (final String crate in registered)
+      if (RegExp('native/${RegExp.escape(crate)}(?![a-z0-9_])').hasMatch(code))
+        crate: code.contains('native/$crate/verify_abi.sh'),
   };
 }
 
@@ -428,8 +429,15 @@ bool readsNativeRegistry(String text, Set<String> readers) =>
 
 /// 文本里 `flutter build <平台>` 涉及的、由登记表驱动随包的平台。
 Set<String> nativeAppBuildPlatforms(String text) => <String>{
-  for (final RegExpMatch m in RegExp(
-    r'\bflutter(?:\.bat)?\s+build\s+(windows|linux|macos|ios|ipa)\b',
-  ).allMatches(text))
-    m.group(1) == 'ipa' ? 'ios' : m.group(1)!,
+  for (final String platform in <String>[
+    'windows',
+    'linux',
+    'macos',
+    'ios',
+    'ipa',
+  ])
+    if (RegExp(
+      r'\bflutter(?:\.bat)?\s+build\s+' + platform + r'\b',
+    ).hasMatch(text))
+      platform == 'ipa' ? 'ios' : platform,
 };

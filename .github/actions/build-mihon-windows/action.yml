@@ -1,0 +1,71 @@
+name: Bundle and verify pinned Mihon desktop runtime
+description: Bundle and verify pinned Mihon desktop runtime
+inputs:
+  store-name:
+    description: Native artifact cache key
+    required: true
+outputs:
+  hit:
+    description: Whether the native artifact was restored
+    value: ${{ steps.mihon_runtime_store.outputs.hit }}
+  kit-hit:
+    description: Mihon offline kit cache hit
+    value: ${{ steps.mihon_kit.outputs.store-hit }}
+  kit-name:
+    description: Mihon offline kit cache name
+    value: ${{ steps.mihon_kit.outputs.store-name }}
+  kit-path:
+    description: Mihon offline kit cache path
+    value: ${{ steps.mihon_kit.outputs.store-path }}
+runs:
+  using: composite
+  steps:
+    # 下面 Sign Windows bundle binaries 签的是拷进 bundle 的副本，库里保持未签原样。
+    - name: Restore pinned Mihon desktop runtime
+      if: ${{ !cancelled() }}
+      id: mihon_runtime_store
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: ./.github/actions/native-artifact-store
+      with:
+        mode: restore
+        name: ${{ inputs.store-name }}
+        path: ${{ runner.temp }}\mihon-runtime
+
+    # 未命中才构建：离线构建包（third_party/mihon_build/README.md）从 vendored 取，Gradle
+    # --offline，构建期不连 Maven Central / Gradle / JDK 下载站。
+    - name: Fetch Mihon offline build kit
+      if: ${{ !cancelled() && steps.mihon_runtime_store.outcome == 'success' && steps.mihon_runtime_store.outputs.hit != 'true' }}
+      id: mihon_kit
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: ./.github/actions/fetch-vendored-binaries
+      with:
+        groups: mihon-build mihon-jdk-windows-x64
+        durable: 'true'
+
+    - name: Bundle and verify pinned Mihon desktop runtime
+      id: mihon_bundle
+      if: ${{ !cancelled() && steps.mihon_runtime_store.outcome == 'success' && (steps.mihon_runtime_store.outputs.hit == 'true' || steps.mihon_kit.outcome == 'success') }}
+      shell: pwsh
+      run: |
+        $built = "$env:RUNNER_TEMP\mihon-runtime"
+        if ('${{ steps.mihon_runtime_store.outputs.hit }}' -ne 'true') {
+          .\tool\mihon\build_desktop_runtime.ps1 -OutputDirectory $built
+          if ($LASTEXITCODE -ne 0) { throw "Mihon desktop runtime build failed ($LASTEXITCODE)" }
+        }
+        $runtime = "fushi\build\windows\x64\runner\$env:BUILD_CONFIGURATION\mihon_bridge"
+        if (Test-Path -LiteralPath $runtime) { Remove-Item -LiteralPath $runtime -Recurse -Force }
+        Copy-Item -LiteralPath $built -Destination $runtime -Recurse
+        foreach ($required in @(
+          "runtime\bin\java.exe",
+          "m-extension-server.jar",
+          "checksums.json",
+          "LICENSE-M-Extension-Server.txt",
+          "NOTICE-M-Extension-Server.txt"
+        )) {
+          if (-not (Test-Path -LiteralPath (Join-Path $runtime $required) -PathType Leaf)) {
+            throw "Missing bundled Mihon runtime asset: $required"
+          }
+        }
+        .\tool\mihon\verify_desktop_runtime.ps1 -RuntimeDirectory $runtime

@@ -1,0 +1,72 @@
+name: Bundle and sign pinned Mihon desktop runtimes
+description: Bundle and sign pinned Mihon desktop runtimes
+inputs:
+  store-name:
+    description: Native artifact cache key
+    required: true
+outputs:
+  hit:
+    description: Whether the native artifact was restored
+    value: ${{ steps.mihon_runtime_store.outputs.hit }}
+  kit-hit:
+    description: Mihon offline kit cache hit
+    value: ${{ steps.mihon_kit.outputs.store-hit }}
+  kit-name:
+    description: Mihon offline kit cache name
+    value: ${{ steps.mihon_kit.outputs.store-name }}
+  kit-path:
+    description: Mihon offline kit cache path
+    value: ${{ steps.mihon_kit.outputs.store-path }}
+runs:
+  using: composite
+  steps:
+    # 库里是未签名原始输出；ad-hoc / Developer ID 签名都只作用于拷进 .app 的副本。
+    - name: Restore pinned Mihon desktop runtimes
+      if: ${{ !cancelled() }}
+      id: mihon_runtime_store
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: ./.github/actions/native-artifact-store
+      with:
+        mode: restore
+        name: ${{ inputs.store-name }}
+        path: ${{ runner.temp }}/mihon-runtime
+
+    # 未命中才构建：离线构建包（third_party/mihon_build/README.md）从 vendored 取，Gradle
+    # --offline，构建期不连 Maven Central / Gradle / JDK 下载站。
+    - name: Fetch Mihon offline build kit
+      if: ${{ !cancelled() && steps.mihon_runtime_store.outcome == 'success' && steps.mihon_runtime_store.outputs.hit != 'true' }}
+      id: mihon_kit
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: ./.github/actions/fetch-vendored-binaries
+      with:
+        groups: mihon-build mihon-jdk-macos-arm64
+        durable: 'true'
+
+    - name: Bundle and sign pinned Mihon desktop runtimes
+      if: ${{ !cancelled() && steps.mihon_runtime_store.outcome == 'success' && (steps.mihon_kit.outcome == 'success' || steps.mihon_runtime_store.outputs.hit == 'true') }}
+      id: mihon_bundle
+      env:
+        FUSHI_CI_EFFECT: none
+      shell: bash
+      run: |
+        set -euo pipefail
+        built="$RUNNER_TEMP/mihon-runtime"
+        if [[ "${{ steps.mihon_runtime_store.outputs.hit }}" != "true" ]]; then
+          chmod +x tool/mihon/build_desktop_runtime.sh
+          tool/mihon/build_desktop_runtime.sh "$built"
+        fi
+        app_dir="fushi/build/macos/Build/Products/$BUILD_CONFIGURATION/fushi.app"
+        runtime_dir="$app_dir/Contents/Resources/mihon_bridge"
+        rm -rf -- "$runtime_dir"
+        ditto "$built" "$runtime_dir"
+        while IFS= read -r candidate; do
+          if grep -q 'Mach-O' < <(file "$candidate"); then
+            codesign --force --sign - --timestamp=none "$candidate"
+          fi
+        done < <(find "$runtime_dir" -type f)
+        chmod +x tool/mihon/verify_desktop_runtime.sh
+        tool/mihon/verify_desktop_runtime.sh "$runtime_dir" "$app_dir/Contents/MacOS/fushi"
+        codesign --force --deep --sign - --timestamp=none "$app_dir"
+        codesign --verify --deep --strict --verbose=2 "$app_dir"

@@ -6,9 +6,6 @@
 # on the target machine (Debian 13, Ubuntu 25.04+, Fedora 42+, Arch / SteamOS).
 FROM debian:trixie
 
-ARG FLUTTER_VERSION=3.50.0
-ARG RUST_P2P=1.95.0
-ARG RUST_ANKI=1.97.1
 ARG RUSTUP_VERSION=1.28.2
 ARG RUSTUP_SHA256=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c
 ARG PROTOC_VERSION=31.1
@@ -44,14 +41,17 @@ RUN mkdir -p /opt/toolchain-shim \
     && printf '#!/bin/sh\nexec g++-14 "$@"\n' > /opt/toolchain-shim/clang++ \
     && chmod +x /opt/toolchain-shim/clang /opt/toolchain-shim/clang++
 
-# Rust: 1.95.0 for the Fushi crates (names.sh P2P_RUST), 1.97.1 for fushi-anki-sync
-# (native/fushi_anki_sync/rust-toolchain.toml picks it from the crate dir).
+# Match the channels rustup sees at the repository root and in the Anki helper.
+COPY rust-toolchain.toml /pins/rust-toolchain.toml
+COPY native/fushi_anki_sync/rust-toolchain.toml /pins/anki.toml
 # rustup-init is a pinned, checksum-verified binary (no `curl | sh`; https only).
-RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init \
+RUN RUST_P2P="$(python3 -c 'import tomllib; print(tomllib.load(open("/pins/rust-toolchain.toml","rb"))["toolchain"]["channel"])')" \
+    && RUST_ANKI="$(python3 -c 'import tomllib; print(tomllib.load(open("/pins/anki.toml","rb"))["toolchain"]["channel"])')" \
+    && curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/rustup-init \
       "https://static.rust-lang.org/rustup/archive/${RUSTUP_VERSION}/x86_64-unknown-linux-gnu/rustup-init" \
     && echo "${RUSTUP_SHA256}  /tmp/rustup-init" | sha256sum -c - \
     && chmod +x /tmp/rustup-init \
-    && /tmp/rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUST_P2P" \
+    && /tmp/rustup-init -y --no-modify-path --profile minimal --component rustfmt --default-toolchain "$RUST_P2P" \
     && rm /tmp/rustup-init \
     && rustup toolchain install "$RUST_ANKI" --profile minimal \
     && rustup target add x86_64-unknown-linux-gnu
@@ -65,7 +65,9 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/protoc.zip \
 RUN git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" \
     && "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
-RUN git config --global --add safe.directory '*' \
+COPY fushi/.fvmrc /pins/.fvmrc
+RUN FLUTTER_VERSION="$(python3 -c 'import json; print(json.load(open("/pins/.fvmrc"))["flutter"])')" \
+    && git config --global --add safe.directory '*' \
     && git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$FLUTTER_ROOT" \
     && flutter config --no-analytics --enable-linux-desktop \
     && dart --disable-analytics \

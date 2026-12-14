@@ -18,6 +18,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 import '../../tool/test_flow/ci_workflows.dart';
 
 Directory _repoRoot() {
@@ -40,13 +42,15 @@ Directory _repoRoot() {
 
 void main() {
   final root = _repoRoot();
-  final workflow = File('${root.path}/.github/workflows/release-desktop.yml');
-  late String content;
-
-  setUpAll(() {
-    expect(workflow.existsSync(), isTrue, reason: '缺 ${workflow.path}');
-    content = workflow.readAsStringSync();
-  });
+  const String file = 'release-desktop.yml';
+  final YamlMap entry = workflowYaml(file);
+  final List<YamlMap> ios = workflowSteps(file, 'ios');
+  final YamlMap signing = ios.namedStep('Resolve Apple signing mode');
+  final String content = signing['run'] as String;
+  final YamlMap upload = workflowSteps(
+    file,
+    'testflight',
+  ).namedStep('Upload to TestFlight');
 
   test('TestFlight 上传门：手动 dispatch 判事件与通道，push 的 debug 每次都传', () {
     // 手动那条门必须同时含事件判断和通道判断；少任何一半普通 debug 重发就会顺手上传。
@@ -70,27 +74,15 @@ void main() {
     // 门禁日志 `debug push, build $RELEASE_SEQUENCE: ...` 是排查「这次 push 传没传、
     // 构建号是几」的入口（apple-signing.md 指向它）；env 映射一丢，日志变成 `build :`。
     // 只在 signing 步骤（step 名到门禁日志之间）里找，别被其它 job 的同名映射蒙过去。
-    final int signingStepAt = content.indexOf(
-      '- name: Resolve Apple signing mode',
-    );
-    expect(signingStepAt, greaterThan(-1), reason: '找不到 signing 步骤');
-    final int gateLogAt = content.indexOf(
-      r'echo "debug push, build $RELEASE_SEQUENCE: TestFlight upload $TESTFLIGHT_NOTE"',
-      signingStepAt,
+    expect(
+      content,
+      contains(
+        r'echo "debug push, build $RELEASE_SEQUENCE: TestFlight upload $TESTFLIGHT_NOTE"',
+      ),
     );
     expect(
-      gateLogAt,
-      greaterThan(signingStepAt),
-      reason: 'push 门必须打印构建号与上传结论，排查入口不能丢',
-    );
-    expect(
-      content
-          .substring(signingStepAt, gateLogAt)
-          .contains(
-            r'RELEASE_SEQUENCE: ${{ steps.channel.outputs.release_sequence }}',
-          ),
-      isTrue,
-      reason: 'signing 步骤必须把共享发布序列喂进 env，门禁日志的构建号要靠它',
+      signing['env']['RELEASE_SEQUENCE'],
+      r'${{ steps.channel.outputs.release_sequence }}',
     );
     expect(
       content.contains('RELEASE_SEQUENCE % 3'),
@@ -105,17 +97,13 @@ void main() {
     // 上传步骤本身必须挂在门的输出上，不能是 always() 或无条件。签名 IPA 的构建走
     // `signed`（build_only 也签、不传），上传只认 `testflight`。
     expect(
-      ciConditionSelection(
-        RegExp(
-          r'- name: Upload to TestFlight\n\s+if: (.*)\n',
-        ).firstMatch(content)?.group(1),
-      ),
+      ciConditionSelection(upload['if'] as String),
       "needs.ios.outputs.testflight == 'true'",
       reason: 'TestFlight 上传步骤必须由 ios job 的 testflight 输出把关',
     );
     expect(
-      content.contains('testflight: \${{ steps.signing.outputs.testflight }}'),
-      isTrue,
+      workflowJob(file, 'ios')['outputs']['testflight'],
+      r'${{ steps.signing.outputs.testflight }}',
       reason: 'ios job 的 testflight 输出必须直接取 signing 步骤的上传门',
     );
     expect(
@@ -124,10 +112,8 @@ void main() {
       reason: '要传 TestFlight 就一定要先签：signed 以上传门为底',
     );
     expect(
-      RegExp(
-        r'- name: Upload to TestFlight\n\s+if: always\(\)',
-      ).hasMatch(content),
-      isFalse,
+      upload['if'],
+      isNot(contains('always()')),
       reason: 'TestFlight 上传绝不能是 always()',
     );
   });
@@ -143,10 +129,8 @@ void main() {
       reason: 'debug 通道放行 TestFlight 必须以 testflight_only=true 为前提',
     );
     expect(
-      content.contains(
-        r'INPUT_TESTFLIGHT_ONLY: ${{ github.event.inputs.testflight_only }}',
-      ),
-      isTrue,
+      signing['env']['INPUT_TESTFLIGHT_ONLY'],
+      r'${{ github.event.inputs.testflight_only }}',
       reason: 'signing 步骤必须把 testflight_only 输入喂进 env，否则门里读到的永远是空',
     );
     // push 事件只能出现在它自己那条门里：手动 dispatch 那条 if 里不得混进
@@ -171,45 +155,27 @@ void main() {
   });
 
   test('testflight_only 只做签名 iOS + 传 TestFlight，其余全跳', () {
-    final int inputAt = content.indexOf('      testflight_only:');
-    expect(inputAt, greaterThan(-1), reason: '缺 testflight_only 输入');
-    final String input = content.substring(inputAt, inputAt + 400);
-    expect(
-      input,
-      contains('default: false'),
-      reason: 'testflight_only 默认必须 false，否则普通 dispatch 什么都不发',
-    );
-    expect(input, contains('type: boolean'));
-
-    // 三个不该跑的 job 都要在 job 级 if 里摁掉；漏一个就是 testflight_only 顺手
-    // 重发了一次 rolling debug（publish）或白跑一小时 runner（windows / macos）。
-    for (final String job in const ['windows', 'macos', 'publish']) {
-      // 只允许在 job 体（4 空格缩进）内向下找 if，不能越过下一个 job 头。
-      final RegExp jobIf = RegExp(
-        '\\n  $job:\\n(?:    .*\\n)*?    if: .*testflight_only != \'true\'',
-      );
+    final YamlMap input =
+        entry['on']['workflow_dispatch']['inputs']['testflight_only']
+            as YamlMap;
+    expect(input['default'], isFalse);
+    expect(input['type'], 'boolean');
+    for (final String job in ['windows', 'macos', 'linux', 'publish']) {
       expect(
-        jobIf.hasMatch(content),
-        isTrue,
-        reason: 'job「$job」的 if 必须含 testflight_only != \'true\'',
+        entry['jobs'][job]['if'],
+        contains("testflight_only != 'true'"),
+        reason: job,
       );
     }
-    // ios job 本身必须跑（否则什么都传不了），但未签名 IPA 三步要跳。
-    expect(
-      RegExp('\\n  ios:\\n    if: .*testflight_only').hasMatch(content),
-      isFalse,
-      reason: 'ios job 不得被 testflight_only 摁掉',
-    );
+    expect(entry['jobs']['ios']['if'], isNot(contains('testflight_only')));
     for (final String step in const [
       'Build iOS release app (no codesign)',
       'Prepare unsigned iOS IPA release asset',
       'Upload iOS IPA artifact',
     ]) {
       expect(
-        RegExp(
-          '- name: ${RegExp.escape(step)}\\n\\s+if: .*testflight_only != \'true\'',
-        ).hasMatch(content),
-        isTrue,
+        ios.namedStep(step)['if'],
+        contains("testflight_only != 'true'"),
         reason: '步骤「$step」在 testflight_only 下必须跳过',
       );
     }
@@ -253,14 +219,17 @@ void main() {
 
   test('GitHub Release 的 iOS 资产仍是 no-codesign 包', () {
     expect(
-      content.contains('flutter build ios --release --no-codesign'),
+      ios
+          .stepRun('Build iOS release app (no codesign)')
+          .contains('flutter build ios --release --no-codesign'),
       isTrue,
       reason: '未签名 IPA 是侧载用户的唯一入口，不能被签名包顶掉',
     );
     // 上传到 Release 的 artifact 必须来自未签名产物目录，而不是 flutter build ipa
     // 的输出（build/ios/ipa）。
     expect(
-      content.contains('path: fushi/build/release-artifacts/fushi-*-ios.ipa'),
+      ios.namedStep('Upload iOS IPA artifact')['with']['path'] ==
+          'fushi/build/release-artifacts/fushi-*-ios.ipa',
       isTrue,
       reason: 'Release 资产必须来自 release-artifacts/（未签名打包路径）',
     );
@@ -269,20 +238,24 @@ void main() {
     // 签名 IPA 只能进 `ios-testflight-signed-ipa` 这一个 artifact，它不带
     // publish job 收 Release 资产的 `desktop-artifacts-` 前缀，且 publish 只按平台名逐个收
     // （每个下载门控在它的平台 job 上，ci_step_independence 规则 7）。
-    final List<RegExpMatch> signedUploads = RegExp(
-      r'\n(\s+)name: ([^\n]+)\n\s+path: fushi/build/ios/ipa/\*\.ipa\n',
-    ).allMatches(content).toList();
-    expect(signedUploads.map((RegExpMatch m) => m.group(2)).toList(), <String>[
-      'ios-testflight-signed-ipa',
-    ], reason: '签名 IPA 只能上传成 ios-testflight-signed-ipa 这一个 artifact');
+    final List<YamlMap> publish = workflowSteps(file, 'publish');
+    final List<YamlMap> allSteps = allWorkflowSteps(file);
     expect(
-      'ios-testflight-signed-ipa'.startsWith('desktop-artifacts-'),
-      isFalse,
+      allSteps
+          .where(
+            (YamlMap s) => s['with']?['path'] == 'fushi/build/ios/ipa/*.ipa',
+          )
+          .map((YamlMap s) => s['with']['name']),
+      ['ios-testflight-signed-ipa'],
     );
     expect(
-      RegExp(
-        r'\n\s+name: (desktop-artifacts-[a-z]+)\n\s+path: fushi/build/release-artifacts\n',
-      ).allMatches(content).map((RegExpMatch m) => m.group(1)).toSet(),
+      publish
+          .where(
+            (YamlMap s) =>
+                s['with']?['path'] == 'fushi/build/release-artifacts',
+          )
+          .map((YamlMap s) => s['with']['name'])
+          .toSet(),
       <String>{
         'desktop-artifacts-windows',
         'desktop-artifacts-macos',
@@ -292,25 +265,26 @@ void main() {
       reason: 'publish job 必须只按 desktop-artifacts-<平台> 收 Release 资产',
     );
     expect(
-      content,
-      isNot(contains('pattern: desktop-artifacts')),
-      reason: '不按通配收 Release 资产：每个平台的下载各自门控在它的平台 job 上',
+      allSteps.map((YamlMap s) => s['with']?['pattern']).whereType<String>(),
+      everyElement(
+        isNot(
+          anyOf(
+            startsWith('desktop-artifacts'),
+            startsWith('ios-testflight'),
+            equals('*'),
+          ),
+        ),
+      ),
     );
     expect(
-      RegExp(r'pattern: ios-testflight|pattern: \*\n').hasMatch(content),
-      isFalse,
-      reason: '不得有按通配收走签名 IPA 的下载',
-    );
-    final int publishAt = content.indexOf('\n  publish:\n');
-    expect(publishAt, greaterThan(-1));
-    expect(
-      content.substring(publishAt).contains('ios-testflight-signed-ipa'),
-      isFalse,
+      publish.join(''),
+      isNot(contains('ios-testflight-signed-ipa')),
       reason: 'App Store 签名 IPA 不得作为 Release 资产上传（publish job 不得下载它）',
     );
   });
 
   test('macOS 签名带强化运行时和安全时间戳', () {
+    final String content = workflowRuns(file, 'macos');
     // 公证的硬性前提。特别是 macos/Runner.xcodeproj 里 fushidicts 的构建脚本用的是
     // `codesign --timestamp=none`，重签这一步就是用来覆盖它的。
     expect(
@@ -364,16 +338,13 @@ void main() {
   test('导入证书后必须放开钥匙串分区列表', () {
     // 少了这步，无人值守 runner 上 codesign 会等一个永远不来的 UI 授权。
     // iOS 和 macOS 两个 job 各要一次。
-    final occurrences = 'security set-key-partition-list'
-        .allMatches(content)
-        .length;
-    expect(
-      occurrences,
-      greaterThanOrEqualTo(2),
-      reason:
-          'iOS 与 macOS 两条导入路径都必须调用 set-key-partition-list，'
-          '实际出现 $occurrences 次',
-    );
+    for (final String job in ['macos', 'ios']) {
+      expect(
+        workflowRuns(file, job),
+        contains('security set-key-partition-list'),
+        reason: job,
+      );
+    }
   });
 
   test('Apple 凭据缺失时不得让发布链路失败', () {
@@ -381,7 +352,7 @@ void main() {
     // 探测出 false，签名链整段跳过，fork 和无账号状态下的发布不会红。只看 if 不为空
     // 不够（`!cancelled() && steps.x.outcome == 'success'` 也不为空），按解析出的步骤读
     // 它的合取项（id / env 等键在 if 前后的顺序不限）。
-    final CiWorkflow workflow = parseCiWorkflow('release-desktop.yml', content);
+    final List<YamlMap> allSteps = allWorkflowSteps(file);
     const String iosSigned = "steps.signing.outputs.signed == 'true'";
     const String macosSigned = "steps.signing.outputs.macos_signed == 'true'";
     const Map<String, String> gate = <String, String>{
@@ -395,27 +366,18 @@ void main() {
       'Sign and notarize macOS dmg': macosSigned,
     };
     for (final MapEntry<String, String> e in gate.entries) {
-      final List<CiStep> named = <CiStep>[
-        for (final CiJob job in workflow.jobs)
-          for (final CiStep s in job.steps)
-            if (s.name == e.key) s,
-      ];
-      expect(named, isNotEmpty, reason: 'release-desktop.yml 里找不到步骤「${e.key}」');
-      for (final CiStep s in named) {
-        expect(
-          s.condition == null
-              ? const <String>[]
-              : ciConditionConjuncts(s.condition!),
-          contains(e.value),
-          reason: '步骤「${e.key}」的 if 必须有顶层合取项 ${e.value}（签名模式探测的输出）',
-        );
-      }
+      final YamlMap step = allSteps.namedStep(e.key);
+      expect(
+        ciConditionConjuncts(step['if'] as String),
+        contains(e.value),
+        reason: '步骤「${e.key}」的 if 必须有顶层合取项 ${e.value}（签名模式探测的输出）',
+      );
     }
-    // TestFlight 的门是 ios job 的输出，它必须就是签名模式探测的结果。
-    final CiJob ios = workflow.jobs.singleWhere((CiJob j) => j.id == 'ios');
     expect(
-      ios.outputs['testflight'],
-      r'${{ steps.signing.outputs.testflight }}',
+      workflowYaml(
+        '_build-ios.yml',
+      )['on']['workflow_call']['outputs']['testflight']['value'],
+      r'${{ jobs.ios.outputs.testflight }}',
       reason: 'ios job 的 testflight 输出必须取签名模式探测（steps.signing）',
     );
   });

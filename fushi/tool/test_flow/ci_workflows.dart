@@ -1,5 +1,5 @@
 // tests-for-changes: .github/workflows/**
-// tests-for-changes: .github/actions/*/*
+// tests-for-changes: .github/actions/**
 // Reads what tool/pre_push_check.dart needs out of .github/workflows/*.yml:
 // which workflows run on every push to a pull request, for which changed
 // paths, which jobs / `run:` steps they have, and for each step where and
@@ -329,39 +329,116 @@ CiJob parseCiCompositeAction(String name, String text) {
 
 /// Every composite action under [repoRoot]/.github/actions, by directory
 /// name (`./.github/actions/<name>`).
-Map<String, CiJob> readCiCompositeActions(String repoRoot) {
-  final Directory dir = Directory('$repoRoot/.github/actions');
-  final List<Directory> dirs = dir.listSync().whereType<Directory>().toList()
-    ..sort((Directory a, Directory b) => a.path.compareTo(b.path));
-  return <String, CiJob>{
-    for (final Directory d in dirs)
-      if (File('${d.path}/action.yml').existsSync())
-        d.uri.pathSegments
-            .where((String p) => p.isNotEmpty)
-            .last: parseCiCompositeAction(
-          d.uri.pathSegments.where((String p) => p.isNotEmpty).last,
-          File('${d.path}/action.yml').readAsStringSync(),
-        ),
-  };
+Map<String, CiJob> readCiCompositeActions(String repoRoot) => <String, CiJob>{
+  for (final String path in _ciActionPaths(repoRoot))
+    _actionName(path): parseCiCompositeAction(
+      _actionName(path),
+      File('$repoRoot/$path').readAsStringSync(),
+    ),
+};
+
+/// `.github/actions/<name>/action.yml` -> `<name>`.
+String _actionName(String path) => path.split('/')[2];
+
+/// The two trees GitHub Actions executes YAML from in this repository.
+const String kCiWorkflowsDir = '.github/workflows';
+const String kCiActionsDir = '.github/actions';
+
+/// Repository-relative paths of the workflows (entry and reusable), sorted.
+List<String> _ciWorkflowPaths(String repoRoot) {
+  final Directory dir = Directory('$repoRoot/$kCiWorkflowsDir');
+  return <String>[
+    for (final File f in dir.listSync().whereType<File>())
+      if (RegExp(r'\.ya?ml$').hasMatch(f.uri.pathSegments.last))
+        '$kCiWorkflowsDir/${f.uri.pathSegments.last}',
+  ]..sort();
 }
 
-/// Every workflow under [repoRoot]/.github/workflows, by file name.
-Map<String, CiWorkflow> readCiWorkflows(String repoRoot) {
-  final Directory dir = Directory('$repoRoot/.github/workflows');
-  final List<File> files =
-      dir
-          .listSync()
-          .whereType<File>()
-          .where((File f) => f.path.endsWith('.yml'))
-          .toList()
-        ..sort((File a, File b) => a.path.compareTo(b.path));
-  return <String, CiWorkflow>{
-    for (final File f in files)
-      f.uri.pathSegments.last: parseCiWorkflow(
-        f.uri.pathSegments.last,
-        f.readAsStringSync(),
-      ),
+/// Repository-relative paths of the local composite actions
+/// (`.github/actions/<name>/action.yml`), sorted.
+List<String> _ciActionPaths(String repoRoot) {
+  final Directory dir = Directory('$repoRoot/$kCiActionsDir');
+  return <String>[
+    for (final Directory d in dir.listSync().whereType<Directory>())
+      if (File('${d.path}/action.yml').existsSync())
+        '$kCiActionsDir/${d.uri.pathSegments.where((String p) => p.isNotEmpty).last}/action.yml',
+  ]..sort();
+}
+
+/// Every YAML file GitHub Actions executes from this repository, as sorted
+/// repository-relative paths: the workflows under `.github/workflows/`
+/// (entry and reusable `_build-*`) followed by the local composite actions
+/// (`.github/actions/<name>/action.yml`).
+///
+/// Steps move freely between the two trees (the reusable builds moved whole
+/// jobs into composites), so this is the one enumeration for every guard
+/// over step text — shells, `pwsh`, `powershell -File`, sed, apt, exit codes.
+/// A guard that lists `.github/workflows` alone goes blind the moment a step
+/// moves into a composite action (BUG-1208's galgame packaging script did).
+List<String> ciYamlSourcePaths(String repoRoot) => <String>[
+  ..._ciWorkflowPaths(repoRoot),
+  ..._ciActionPaths(repoRoot),
+];
+
+/// One mode per call site. Only prune a branch proved unreachable by a
+/// top-level input comparison. Keep all run-time conditions for the guards.
+bool ciModeSelected(String condition, String mode) =>
+    _modeTerms(condition, mode) != null;
+
+List<String>? _modeTerms(String condition, String mode) {
+  final List<String> terms = <String>[];
+  for (final String part in ciConditionConjuncts(condition)) {
+    if (!part.contains('inputs.mode')) {
+      terms.add(part);
+      continue;
+    }
+    final RegExpMatch? m = RegExp(
+      r"^(?:inputs\.mode\s*(==|!=)\s*'([^']+)'|\(inputs\.mode == '([^']+)' \|\| (.+)\))$",
+    ).firstMatch(part);
+    if (m == null) throw FormatException('无法判断 mode 分支：$part');
+    if (m[3] != null) {
+      if (mode != m[3]) terms.add(m[4]!.contains('||') ? '(${m[4]})' : m[4]!);
+    } else if ((mode == m[2]) != (m[1] == '==')) {
+      return null;
+    }
+  }
+  return terms;
+}
+
+/// Read the files separately so mutation tests can replace either side of
+/// a call and resolve the whole graph again.
+Map<String, String> readCiWorkflowSources(String repoRoot) => <String, String>{
+  for (final String path in _ciWorkflowPaths(repoRoot))
+    path.substring(kCiWorkflowsDir.length + 1): File(
+      '$repoRoot/$path',
+    ).readAsStringSync(),
+};
+
+/// Check a local single-job reusable workflow in each caller's context:
+/// its triggers, permissions, needs and artifact consumers are all there.
+/// Also keep standalone workflows (including the externally called server).
+Map<String, CiWorkflow> readCiWorkflows(String repoRoot) =>
+    resolveCiWorkflows(readCiWorkflowSources(repoRoot));
+
+Map<String, CiWorkflow> resolveCiWorkflows(Map<String, String> sources) {
+  final Set<String> called = <String>{};
+  CiJob resolve(String path, String mode) {
+    const String prefix = './.github/workflows/';
+    if (!path.startsWith(prefix)) throw FormatException('无法解析 $path');
+    final String file = path.substring(prefix.length);
+    final String? source = sources[file];
+    if (source == null) throw FormatException('找不到 $path');
+    called.add(file);
+    final CiWorkflow workflow = parseCiWorkflow(file, source, mode: mode);
+    return workflow.jobs.single;
+  }
+
+  final Map<String, CiWorkflow> result = <String, CiWorkflow>{
+    for (final MapEntry<String, String> entry in sources.entries)
+      entry.key: parseCiWorkflow(entry.key, entry.value, resolve: resolve),
   };
+  result.removeWhere((String file, CiWorkflow _) => called.contains(file));
+  return result;
 }
 
 int _indent(String line) => line.length - line.trimLeft().length;
@@ -532,7 +609,12 @@ Set<String> ciSecretsIn(Iterable<String> text) => <String>{
 
 /// Parses one workflow's text. Throws [FormatException] for a shape this
 /// reader does not know (a trigger whose `paths:` alias has no anchor).
-CiWorkflow parseCiWorkflow(String file, String text) {
+CiWorkflow parseCiWorkflow(
+  String file,
+  String text, {
+  CiJob Function(String path, String mode)? resolve,
+  String? mode,
+}) {
   final List<String> lines = text.replaceAll('\r\n', '\n').split('\n');
   bool pullRequest = false;
   List<String>? types;
@@ -554,6 +636,15 @@ CiWorkflow parseCiWorkflow(String file, String text) {
   final int on = lines.indexWhere(
     (String l) => RegExp(r'''^['"]?on['"]?:''').hasMatch(l),
   );
+  if (mode != null &&
+      (on < 0 ||
+          _block(lines, on)
+                  .where((String line) => _indent(line) == 2)
+                  .map((String line) => line.trim())
+                  .single !=
+              'workflow_call:')) {
+    throw FormatException('$file 必须只通过 workflow_call 调用');
+  }
   if (on >= 0) {
     final List<String> triggers = _block(lines, on);
     for (int i = 0; i < triggers.length; i++) {
@@ -609,12 +700,37 @@ CiWorkflow parseCiWorkflow(String file, String text) {
         (String l) => l.trimRight() == '    outputs:',
       );
       final _RunScope scope = workflowScope.over(_scopeOf(jobBody, 4));
+      final int uses = jobBody.indexWhere(
+        (String l) => l.startsWith('    uses:'),
+      );
+      final int withAt = jobBody.indexWhere(
+        (String l) => l.trimRight() == '    with:',
+      );
+      final Map<String, String>? permissions =
+          _permissionsOf(jobBody, 4) ?? workflowPermissions;
+      // Local build workflows deliberately leave these properties to the
+      // caller. Refuse new shapes instead of silently dropping their gates.
+      if (mode != null &&
+          (uses >= 0 || needs >= 0 || permissions != null || runsOn < 0)) {
+        throw FormatException('$file: 复用构建必须由入口声明 needs / permissions');
+      }
+      CiJob? implementation;
+      if (uses >= 0 && resolve != null) {
+        final String path = _value(jobBody[uses].substring('    uses:'.length));
+        final String? selected = withAt < 0
+            ? null
+            : _map(jobBody, withAt, comments: true)['mode'];
+        if (selected != 'pr' && selected != 'release') {
+          throw FormatException('$file/$path: 必须显式指定 pr 或 release');
+        }
+        implementation = resolve(path, selected!);
+      }
       jobs.add(
         CiJob(
           job.group(1)!,
-          _steps(jobBody, scope),
+          implementation?.sequence ?? _steps(jobBody, scope, mode: mode),
           runsOn: runsOn < 0
-              ? null
+              ? implementation?.runsOn
               : _unquote(jobBody[runsOn].substring('    runs-on:'.length)),
           condition: jobIf < 0
               ? null
@@ -625,13 +741,16 @@ CiWorkflow parseCiWorkflow(String file, String text) {
                     jobBody[needs].contains('[')
               ? _list(jobBody, needs)
               : <String>[_value(jobBody[needs].substring('    needs:'.length))],
-          permissions: _permissionsOf(jobBody, 4) ?? workflowPermissions,
-          scopeEnv: scope.env,
+          permissions: permissions,
+          scopeEnv: implementation?.scopeEnv ?? scope.env,
           continueOnError:
+              implementation?.continueOnError == true ||
               jobContinue >= 0 &&
-              _continuesOnError(
-                jobBody[jobContinue].substring('    continue-on-error:'.length),
-              ),
+                  _continuesOnError(
+                    jobBody[jobContinue].substring(
+                      '    continue-on-error:'.length,
+                    ),
+                  ),
           outputs: outputs < 0
               ? const <String, String>{}
               : _map(jobBody, outputs, comments: true),
@@ -673,6 +792,7 @@ List<CiStep> _steps(
   List<String> job,
   _RunScope scope, {
   String stepsKey = '    steps:',
+  String? mode,
 }) {
   final int stepsAt = job.indexWhere((String l) => l.trimRight() == stepsKey);
   if (stepsAt < 0 || stepsAt + 1 >= job.length) return const <CiStep>[];
@@ -691,6 +811,7 @@ List<CiStep> _steps(
   }
   final String keyIndent = ' ' * (dash + 2);
   final List<CiStep> out = <CiStep>[];
+  final Set<String> skipped = <String>{};
   for (int i = 0; i < body.length; i++) {
     if (_indent(body[i]) != dash) continue;
     final List<String> step = <String>[
@@ -732,6 +853,42 @@ List<CiStep> _steps(
       }
     }
     if (script == null && uses == null) continue;
+    if (mode != null) {
+      if (condition != null) {
+        final List<String>? remaining = _modeTerms(condition, mode);
+        if (remaining == null) {
+          if (id != null) skipped.add(id);
+          continue;
+        }
+        // A shared check may depend on either of two mutually exclusive
+        // builds. Only eliminate success of an earlier, proven-skipped step.
+        // Unknown, forward, and solely skipped dependencies still fail rule 8.
+        final String selected = remaining.join(' && ').replaceAllMapped(
+          RegExp(
+            r"\((steps\.[\w-]+\.outcome == 'success'(?: \|\| steps\.[\w-]+\.outcome == 'success')+)\)",
+          ),
+          (Match m) {
+            final List<String> choices = m[1]!
+                .split(' || ')
+                .where(
+                  (String choice) => !skipped.contains(choice.split('.')[1]),
+                )
+                .toList();
+            return choices.length == 1 ? choices.single : m[0]!;
+          },
+        );
+        condition = selected.isEmpty ? null : selected;
+      }
+      inputs = inputs.map((String key, String value) {
+        final RegExpMatch? test = RegExp(
+          r"^\$\{\{ inputs\.mode == '([^']+)' \}\}$",
+        ).firstMatch(value);
+        return MapEntry<String, String>(
+          key,
+          test == null ? value : (mode == test[1]).toString(),
+        );
+      });
+    }
     final _RunScope own = scope.over(
       _RunScope(env: env, shell: shell, workingDirectory: workingDirectory),
     );

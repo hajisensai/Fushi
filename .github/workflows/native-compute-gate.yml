@@ -28,6 +28,10 @@ on:
   pull_request:
     branches: ['main', 'develop']
     paths:
+      - 'fushi/.fvmrc'
+      - '.github/actions/setup-fushi-flutter/**'
+      - 'rust-toolchain.toml'
+      - '.github/actions/setup-fushi-rust/**'
       - 'native/fushi_compute/**'
       # verify_abi.sh 的期望符号集（tool/native_crates.py abi-expected）取自这里的 lookup 名：绑定新增符号也要重新核对 .so。
       - 'packages/fushi_compute/**'
@@ -58,12 +62,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      # 工具链钉法与 native-fsrs-gate.yml / native-p2p-gate.yml 一致（Rust 1.95.0、cargo-ndk 4.1.2）。
       - name: Set up Rust (fushi_compute, Android targets)
         if: ${{ success() }}
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        id: rust
+        uses: ./.github/actions/setup-fushi-rust
         with:
-          toolchain: '1.95.0'
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - name: Cache Rust build (fushi_compute)
         if: ${{ success() }}
@@ -75,7 +78,7 @@ jobs:
         if: ${{ success() }}
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
-          tool: cargo-ndk@4.1.2
+          tool: cargo-ndk@${{ steps.rust.outputs.cargo_ndk }}
       - name: Build fushi_compute Android .so (arm64-v8a, armeabi-v7a, x86_64)
         if: ${{ success() }}
         shell: bash
@@ -108,9 +111,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       - name: Set up Rust (fushi_compute)
         if: ${{ success() }}
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        with:
-          toolchain: '1.95.0'
+        uses: ./.github/actions/setup-fushi-rust
       - name: Cache Rust build (fushi_compute tests)
         if: ${{ success() }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -136,12 +137,9 @@ jobs:
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         id: checkout
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: ./.github/actions/setup-fushi-flutter
         if: ${{ success() }}
         id: flutter
-        with:
-          flutter-version: '3.50.0'
-          cache: true
       - name: Build fushi_compute (macOS arm64 dylib)
         id: compute
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}

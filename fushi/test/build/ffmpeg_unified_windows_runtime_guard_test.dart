@@ -15,6 +15,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' show md5, sha256;
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 const String _lib = '../third_party/media_kit_libs_windows_video';
 
 Map<String, String> _recipe() {
@@ -178,9 +180,7 @@ void main() {
   });
 
   test('release-desktop relies on the runtime closure, not ffmpeg-min', () {
-    final String workflow = File(
-      '../.github/workflows/release-desktop.yml',
-    ).readAsStringSync();
+    final String workflow = workflowRuns('release-desktop.yml');
     expect(
       workflow,
       isNot(contains('ffmpeg-min')),

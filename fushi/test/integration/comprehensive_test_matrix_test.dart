@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/workflow_yaml.dart';
 import '../../tool/test_flow/comprehensive_test_executor.dart';
 import '../../tool/test_flow/comprehensive_test_matrix.dart';
 import '../../tool/test_flow/comprehensive_test_reporter.dart';
@@ -430,23 +432,29 @@ void main() {
     test(
       'github workflow runs comprehensive automation on android windows macos',
       () {
-        final String workflow = File(
-          '../.github/workflows/build-multiplatform.yml',
-        ).readAsStringSync();
-
+        const String file = 'build-multiplatform.yml';
+        final YamlMap android = workflowSteps(
+          file,
+          'android',
+        ).namedStep('Run Android comprehensive automation contract');
         expect(
-          workflow,
+          android['uses'],
+          startsWith('reactivecircus/android-emulator-runner@'),
+        );
+        expect(
+          android['with']['script'],
           contains(
             'ci/comprehensive-test.sh --platform=android --only=appSmoke',
           ),
         );
         expect(
-          workflow,
-          contains('.\\ci\\comprehensive-test.ps1 -Platform windows'),
+          workflowRuns(file, 'windows'),
+          contains(
+            r'.\ci\comprehensive-test.ps1 -Platform windows -Only appSmoke',
+          ),
         );
-        expect(workflow, contains('-Only appSmoke'));
         expect(
-          workflow,
+          workflowRuns(file, 'macos'),
           contains('ci/comprehensive-test.sh --platform=macos --only=appSmoke'),
         );
       },

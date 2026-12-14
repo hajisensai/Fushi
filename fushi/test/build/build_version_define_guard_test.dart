@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 /// BUG-1836 守卫：**每一条**发布构建都必须把 build-name 同时注入 Dart。
 ///
 /// `--build-name` 只写进原生版本资源（exe VERSIONINFO / Info.plist / manifest），
@@ -28,30 +30,15 @@ void main() {
     return dir;
   }
 
-  /// 按 YAML 列表项切成步骤：构建命令绝不会跨两个步骤，用它当边界比固定行窗口
-  /// 可靠（固定窗口会被新增注释顶出范围，守卫悄悄失效——BUG-1831 踩过一次）。
-  ///
-  /// 边界认**任意**以 `- <key>:` 打头的行，而不只是 `- name:`：步骤不一定把
-  /// `name` 写在第一行，只认 `name` 会把两个步骤并成一个，让 A 步的 define 去满足
-  /// B 步的 build-name。
-  List<String> splitSteps(String yaml) {
-    final RegExp boundary = RegExp(r'^\s*-\s+[A-Za-z_][A-Za-z0-9_-]*:');
-    // 整行注释不参与匹配：注释里提到 `--build-name` 是常事（这份 workflow 里就有
-    // 好几处在解释为什么这么传），把散文当成构建点会让守卫红在根本不存在的构建上。
-    final RegExp commentLine = RegExp(r'^\s*#');
-    final List<String> steps = <String>[];
-    final StringBuffer current = StringBuffer();
-    for (final String line in const LineSplitter().convert(yaml)) {
-      if (boundary.hasMatch(line)) {
-        if (current.isNotEmpty) steps.add(current.toString());
-        current.clear();
-      }
-      if (commentLine.hasMatch(line)) continue;
-      current.writeln(line);
-    }
-    if (current.isNotEmpty) steps.add(current.toString());
-    return steps;
-  }
+  Iterable<String> scripts(String file) => allWorkflowSteps(file)
+      .map((YamlMap s) => s['run'])
+      .whereType<String>()
+      .map(
+        (String script) => script
+            .split('\n')
+            .where((String line) => !line.trimLeft().startsWith('#'))
+            .join('\n'),
+      );
 
   /// 去掉参数值外层的引号（`"x"` / `'x'` / 裸 `x` 一律归成 `x`）。
   ///
@@ -73,9 +60,20 @@ void main() {
   /// 值可能带引号且**引号里有空格**（`"${{ steps.channel.outputs.x }}"`），所以
   /// 不能只用 `\S+` —— 那会在第一个空格处截断，把整条断言变成拿半截字符串去比，
   /// 恒不匹配。
-  String argumentPattern(String flag) {
-    const String value = r'''("[^"]*"|'[^']*'|\S+)''';
-    return '--$flag[=\\s]+$value';
+  Iterable<String> arguments(String script, String flag) sync* {
+    final RegExp token = RegExp(
+      r'''--(?:build-name|dart-define)[=\s]+(?:"[^"]*"|'[^']*'|\S+)''',
+    );
+    for (final RegExpMatch match in token.allMatches(script)) {
+      final String argument = match[0]!;
+      if (argument.startsWith('--$flag')) {
+        yield unquote(
+          argument
+              .substring(flag.length + 2)
+              .replaceFirst(RegExp(r'^[=\s]+'), ''),
+        );
+      }
+    }
   }
 
   /// 注入值**刻意与 `--build-name` 解耦**，统一取 channel 步骤的
@@ -99,15 +97,12 @@ void main() {
     expect(files, isNotEmpty, reason: '没扫到任何 workflow 文件，路径错了');
 
     for (final File file in files) {
-      for (final String step in splitSteps(file.readAsStringSync())) {
-        for (final RegExpMatch match in RegExp(
-          argumentPattern('build-name'),
-        ).allMatches(step)) {
-          final String value = unquote(match.group(1)!);
+      final String name = file.uri.pathSegments.last;
+      if (isBuildWorkflow(name)) continue;
+      for (final String step in scripts(name)) {
+        for (final String value in arguments(step, 'build-name')) {
           checked++;
-          final Iterable<String> defines = RegExp(
-            argumentPattern('dart-define'),
-          ).allMatches(step).map((RegExpMatch m) => unquote(m.group(1)!));
+          final Iterable<String> defines = arguments(step, 'dart-define');
           expect(
             defines,
             contains('$defineName=$canonicalDefineValue'),
@@ -134,7 +129,7 @@ void main() {
     final File workflow = File('../.github/workflows/release-desktop.yml');
     expect(workflow.existsSync(), isTrue);
     final List<String> lines = const LineSplitter().convert(
-      workflow.readAsStringSync(),
+      workflowRuns('release-desktop.yml'),
     );
 
     int derivations = 0;
@@ -168,8 +163,7 @@ void main() {
   test('iOS 的 --build-name 必须剥掉预发布段（Apple 只收数字版本）', () {
     // 反向守卫：别人看到 iOS 与其它平台不一致时，很自然会「顺手统一」，
     // 而那会让 beta 的 TestFlight 上传在 altool --validate-app 直接红。
-    final File workflow = File('../.github/workflows/release-desktop.yml');
-    final List<String> steps = splitSteps(workflow.readAsStringSync());
+    final Iterable<String> steps = scripts('release-desktop.yml');
     int appleBuilds = 0;
     for (final String step in steps) {
       // 必须是**真的**构建调用：报错文案里也会出现 `flutter build ipa` 字样

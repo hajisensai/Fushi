@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 import '../helpers/source_guard.dart';
 
 /// TODO-2721 守卫：GitHub Actions 缓存必须留在 10 GB 配额里。
@@ -60,111 +62,36 @@ void main() {
           ..sort((File a, File b) => a.path.compareTo(b.path)))
       : <File>[];
 
-  /// 一个 workflow 步骤块：`- name:` / `- uses:` 起头，延伸到下一个同缩进
-  /// （或更浅）的列表项。行号是 0 基，指向原文。
   final List<_CacheStep> allCacheSteps = <_CacheStep>[];
-
-  /// 每个 workflow 里「用 sed 改 build.gradle / settings.gradle」的最早行号。
   final Map<String, int> earliestGradleSed = <String, int>{};
-
-  final RegExp stepHeader = RegExp(r'^(\s*)-\s+(name|uses):');
-  final RegExp pathKey = RegExp(r'^(\s*)path:\s*(.*)$');
-  final RegExp keyLine = RegExp(r'^\s*key:\s*(.*)$');
-  final RegExp restoreKeysLine = RegExp(r'^\s*restore-keys:\s*(.*)$');
-  // `sed ... build.gradle` / `sed ... settings.gradle`（就地编辑与否都算：任何
-  // 对这两个文件的 sed 改写都会污染 hashFiles）。
   final RegExp gradleSed = RegExp(r'\bsed\b[^\n]*\b(build|settings)\.gradle\b');
 
   for (final File workflow in workflows) {
     final String name = workflow.uri.pathSegments.last;
-    final String source = workflow.readAsStringSync();
-    final List<String> raw = source.split('\n');
-    // 注释不是配置：整块扫描前先掩成等长空白，免得注释里写的
-    // `~/.gradle/caches` / `path: ~/.pub-cache` 把守卫骗绿或骗红。
-    final List<String> masked = maskHashComments(source).split('\n');
-
-    for (int i = 0; i < masked.length; i++) {
-      if (gradleSed.hasMatch(masked[i])) {
-        earliestGradleSed[name] = earliestGradleSed[name] == null
-            ? i
-            : (earliestGradleSed[name]! < i ? earliestGradleSed[name]! : i);
+    if (isBuildWorkflow(name)) continue;
+    final List<YamlMap> steps = allWorkflowSteps(name);
+    for (int i = 0; i < steps.length; i++) {
+      final YamlMap step = steps[i];
+      if (gradleSed.hasMatch(maskHashComments(step['run'] as String? ?? ''))) {
+        earliestGradleSed.putIfAbsent(name, () => i);
       }
-
-      final RegExpMatch? header = stepHeader.firstMatch(masked[i]);
-      if (header == null) continue;
-      final int indent = header.group(1)!.length;
-
-      // 步骤块 = 从本行到下一个缩进 <= indent 的列表项 / 更浅的 key 行。
-      int end = masked.length;
-      for (int j = i + 1; j < masked.length; j++) {
-        final String line = masked[j];
-        if (line.trim().isEmpty) continue;
-        final int lead = line.length - line.trimLeft().length;
-        if (lead <= indent) {
-          end = j;
-          break;
-        }
-      }
-      final List<String> block = masked.sublist(i, end);
-      // `actions/cache/restore@` 也算：它读同一份配额里的条目，只是不写。
-      final bool restoreOnly = block.any(
-        (String l) => l.contains('uses: actions/cache/restore@'),
-      );
-      if (!restoreOnly &&
-          !block.any((String l) => l.contains('uses: actions/cache@'))) {
-        continue;
-      }
-
-      // path: 可能是标量，也可能是 `|` 块。
-      final List<String> paths = <String>[];
-      for (int j = 0; j < block.length; j++) {
-        final RegExpMatch? pm = pathKey.firstMatch(block[j]);
-        if (pm == null) continue;
-        final String inline = pm.group(2)!.trim();
-        if (inline.isNotEmpty && inline != '|' && inline != '|-') {
-          paths.add(inline);
-          continue;
-        }
-        final int pathIndent = pm.group(1)!.length;
-        for (int k = j + 1; k < block.length; k++) {
-          final String line = block[k];
-          if (line.trim().isEmpty) continue;
-          final int lead = line.length - line.trimLeft().length;
-          if (lead <= pathIndent) break;
-          paths.add(line.trim());
-        }
-      }
-
-      String keyText = '';
-      for (final String line in block) {
-        final RegExpMatch? km = keyLine.firstMatch(line);
-        if (km != null) {
-          keyText = km.group(1)!.trim();
-          break;
-        }
-      }
-      final List<String> restoreKeys = <String>[];
-      for (int j = 0; j < block.length; j++) {
-        if (!restoreKeysLine.hasMatch(block[j])) continue;
-        final int rkIndent = block[j].length - block[j].trimLeft().length;
-        for (int k = j + 1; k < block.length; k++) {
-          final String line = block[k];
-          if (line.trim().isEmpty) continue;
-          final int lead = line.length - line.trimLeft().length;
-          if (lead <= rkIndent) break;
-          restoreKeys.add(line.trim());
-        }
-        break;
-      }
-
+      final String uses = step['uses'] as String? ?? '';
+      final bool restoreOnly = uses.startsWith('actions/cache/restore@');
+      if (!restoreOnly && !uses.startsWith('actions/cache@')) continue;
+      final YamlMap inputs = step['with'] as YamlMap;
+      List<String> lines(String key) => (inputs[key] as String? ?? '')
+          .split('\n')
+          .map((String line) => line.trim())
+          .where((String line) => line.isNotEmpty)
+          .toList();
       allCacheSteps.add(
         _CacheStep(
           workflow: name,
           line: i + 1,
-          header: raw[i].trim(),
-          paths: paths,
-          key: keyText,
-          restoreKeys: restoreKeys,
+          header: step['name'] as String? ?? uses,
+          paths: lines('path'),
+          key: inputs['key'] as String,
+          restoreKeys: lines('restore-keys'),
           restoreOnly: restoreOnly,
         ),
       );
@@ -313,8 +240,8 @@ void main() {
         if (sedLine == null) continue;
         if (sedLine + 1 < step.line) {
           offenders.add(
-            '${step.workflow}: sed 在第 ${sedLine + 1} 行，'
-            'Gradle 缓存步骤在第 ${step.line} 行',
+            '${step.workflow}: sed 在第 ${sedLine + 1} 步，'
+            'Gradle 缓存步骤在第 ${step.line} 步',
           );
         }
       }
@@ -389,7 +316,7 @@ class _CacheStep {
 
   final String workflow;
 
-  /// 1 基行号（指向 `- name:` / `- uses:` 那行）。
+  /// 从 1 起算的展开步骤序号。
   final int line;
   final String header;
   final List<String> paths;

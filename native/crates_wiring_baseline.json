@@ -93,9 +93,12 @@
       "fushi_torrent",
       "galgame_hook"
     ],
-    ".github/workflows/build-multiplatform.yml": [
-      "fushi_aacs",
-      "fushi_anki_sync",
+    ".github/workflows/_build-android.yml": [
+      "fushi_p2p",
+      "fushi_rwkv",
+      "fushi_torrent"
+    ],
+    ".github/workflows/_build-ios.yml": [
       "fushi_compute",
       "fushi_corpus",
       "fushi_fsrs",
@@ -103,14 +106,44 @@
       "fushi_music",
       "fushi_p2p",
       "fushi_rwkv",
+      "fushi_web_core"
+    ],
+    ".github/workflows/_build-macos.yml": [
+      "fushi_aacs",
+      "fushi_anki_sync",
+      "fushi_compute",
+      "fushi_corpus",
+      "fushi_fsrs",
+      "fushi_music",
+      "fushi_p2p",
+      "fushi_rwkv",
+      "fushi_torrent",
+      "fushi_web_core",
+      "fushidicts"
+    ],
+    ".github/workflows/_build-windows.yml": [
+      "fushi_aacs",
+      "fushi_anki_sync",
+      "fushi_compute",
+      "fushi_corpus",
+      "fushi_fsrs",
+      "fushi_music",
+      "fushi_p2p",
+      "fushi_rwkv",
+      "fushi_shell_thumbs",
       "fushi_torrent",
       "fushi_web_core",
       "fushidicts",
       "galgame_hook"
     ],
-    ".github/workflows/main.yml": [
+    ".github/workflows/build-multiplatform.yml": [
+      "fushi_anki_sync",
+      "fushi_compute",
+      "fushi_fsrs",
+      "fushi_p2p",
       "fushi_rwkv",
-      "fushi_torrent"
+      "fushi_torrent",
+      "fushidicts"
     ],
     ".github/workflows/native-cache-warm.yml": [
       "fushi_anki_sync",
@@ -120,22 +153,6 @@
     ".github/workflows/native-music-gate.yml": [
       "fushi_compute",
       "fushi_music"
-    ],
-    ".github/workflows/release-desktop.yml": [
-      "fushi_aacs",
-      "fushi_anki_sync",
-      "fushi_compute",
-      "fushi_corpus",
-      "fushi_fsrs",
-      "fushi_ios_umbrella",
-      "fushi_music",
-      "fushi_p2p",
-      "fushi_rwkv",
-      "fushi_shell_thumbs",
-      "fushi_torrent",
-      "fushi_web_core",
-      "fushidicts",
-      "galgame_hook"
     ],
     ".github/workflows/release-server.yml": [
       "fushi_anki_sync",
@@ -147,11 +164,8 @@
       "fushidicts"
     ],
     ".github/workflows/release.yml": [
-      "fushi_aacs",
       "fushi_compute",
-      "fushi_corpus",
       "fushi_fsrs",
-      "fushi_music",
       "fushi_p2p",
       "fushi_rwkv",
       "fushi_torrent",
@@ -218,14 +232,14 @@
   },
   "verify_abi_calls": {
     ".github/actions/setup-fushi-compute/action.yml": 1,
-    ".github/workflows/build-multiplatform.yml": 25,
+    ".github/workflows/_build-ios.yml": 35,
+    ".github/workflows/_build-macos.yml": 7,
+    ".github/workflows/build-multiplatform.yml": 4,
     ".github/workflows/native-cache-warm.yml": 1,
     ".github/workflows/native-compute-gate.yml": 1,
     ".github/workflows/native-fsrs-gate.yml": 1,
     ".github/workflows/native-p2p-gate.yml": 1,
     ".github/workflows/native-rwkv-gate.yml": 1,
-    ".github/workflows/native-web-core-gate.yml": 1,
-    ".github/workflows/release-desktop.yml": 42,
-    ".github/workflows/release.yml": 7
+    ".github/workflows/native-web-core-gate.yml": 1
   }
 }

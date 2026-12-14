@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 void main() {
   String read(String relativeToFushi) {
     final File file = File(relativeToFushi);
@@ -79,11 +81,13 @@ void main() {
   });
 
   test('CI verifies the bundled macOS fushidicts dylib', () {
-    final String workflow = read(
-      '../.github/workflows/build-multiplatform.yml',
+    final List<YamlMap> steps = workflowSteps(
+      'build-multiplatform.yml',
+      'macos',
     );
-
-    expect(workflow, contains('Verify macOS fushidicts dylib bundle'));
+    final String workflow = steps.stepRun(
+      'Verify macOS fushidicts dylib bundle',
+    );
     expect(workflow, contains(r'find "$app_dir/Contents/Frameworks"'));
     expect(workflow, contains('libfushidicts_ffi.dylib'));
     expect(workflow, contains(r'otool -D "$dylib"'));
@@ -93,13 +97,13 @@ void main() {
     expect(workflow, contains('fushidicts_create'));
 
     expect(
-      workflow.indexOf('Verify macOS fushidicts dylib bundle'),
-      greaterThan(workflow.indexOf('Build macOS (debug)')),
+      steps.stepIndex('Verify macOS fushidicts dylib bundle'),
+      greaterThan(steps.stepIndex('Build macOS (debug)')),
       reason: 'the dylib check must inspect the app produced by flutter build.',
     );
     expect(
-      workflow.indexOf('Verify macOS fushidicts dylib bundle'),
-      lessThan(workflow.indexOf('Run macOS comprehensive automation contract')),
+      steps.stepIndex('Verify macOS fushidicts dylib bundle'),
+      lessThan(steps.stepIndex('Run macOS comprehensive automation contract')),
       reason: 'fail the packaging check before the broader smoke contract.',
     );
   });

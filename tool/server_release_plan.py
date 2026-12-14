@@ -48,9 +48,9 @@ FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
 SOURCE_SHA_MARK = re.compile(r"source-sha: ([0-9a-f]{40})")
 TARGET_MARK = re.compile(r"\[target:([^\]]+)\]")
 # Paths that never reach the server bundle. fushi/ is the app; the server only
-# reads fushi/pubspec.yaml (version) and fushi/assets/transforms (deinflection).
+# reads fushi/.fvmrc (SDK), pubspec.yaml (version) and assets/transforms.
 IRRELEVANT_PATH = re.compile(
-    r"^(docs/|.*\.md$|fushi/(?!pubspec\.yaml$|assets/transforms/))"
+    r"^(docs/|.*\.md$|fushi/(?!\.fvmrc$|pubspec\.yaml$|assets/transforms/))"
 )
 # GitHub's compare API lists at most 300 files; a full list means "maybe more".
 COMPARE_FILE_CAP = 300

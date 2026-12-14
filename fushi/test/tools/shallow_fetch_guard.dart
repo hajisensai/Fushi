@@ -344,26 +344,26 @@ const String _codesignText =
 /// 「当前仓库里按需浅取」不许进这里，去调 [sharedImplementation]。
 final List<Reviewed> reviewedLines = <Reviewed>[
   ...reviewedIn(
-    '.github/workflows/build-multiplatform.yml',
+    '.github/actions/build-mihon-macos/action.yml',
+    ReviewedKind.notGit,
+    _codesign,
+    <String, int>{
+      r'codesign --force -¦-deep --sign - --timestamp=none "$app_dir"': 1,
+      r'codesign --verify -¦-deep --strict --verbose=2 "$app_dir"': 1,
+    },
+  ),
+  ...reviewedIn(
+    '.github/workflows/_build-macos.yml',
     ReviewedKind.notGit,
     _codesign,
     <String, int>{
       r'codesign --force -¦-deep --sign - --timestamp=none "$app_dir"': 2,
-      r'codesign --verify -¦-deep --strict --verbose=2 "$app_dir"': 2,
-    },
-  ),
-  ...reviewedIn(
-    '.github/workflows/release-desktop.yml',
-    ReviewedKind.notGit,
-    _codesign,
-    <String, int>{
-      r'codesign --force -¦-deep --sign - --timestamp=none "$app_dir"': 3,
-      r'codesign --verify -¦-deep --strict --verbose=2 "$app_dir"': 4,
+      r'codesign --verify -¦-deep --strict --verbose=2 "$app_dir"': 3,
       r'codesign --verify -¦-deep --strict --verbose=2 "$APP"': 1,
     },
   ),
   ...reviewedIn(
-    '.github/workflows/release-desktop.yml',
+    '.github/workflows/_build-macos.yml',
     ReviewedKind.notGit,
     _codesignText,
     <String, int>{
@@ -649,7 +649,7 @@ final List<Reviewed> reviewedLines = <Reviewed>[
 /// 就减掉。它不是配额，也不拦新增——用处是让登记的每一次增减在 diff 里多出一处
 /// 显眼的数字（登记本身可能埋在几百行的表中间），评审据此看到「这条 PR 新开 /
 /// 收掉了几处例外」。
-const int reviewedTotal = 55;
+const int reviewedTotal = 51;
 
 /// 守卫红了之后作者该做什么。失败输出与文件头只有这一份说法。
 const String howToResolve =

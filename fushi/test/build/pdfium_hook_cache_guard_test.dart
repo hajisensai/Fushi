@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 /// 守卫：pdfium_dart 的 native-assets 构建钩子下载 PDFium，CI 必须缓存它。
 ///
 /// pdfrx -> pdfrx_engine -> pdfium_dart 的 `hook/build.dart` 在每次
@@ -35,28 +37,6 @@ void main() {
       .split('\n')
       .where((String l) => !l.trimLeft().startsWith('#'))
       .join('\n');
-
-  /// workflow 里每个 job 的源码（剥注释后）。
-  Map<String, String> jobsOf(String workflow) {
-    final List<String> lines = stripComments(workflow).split('\n');
-    final int start = lines.indexWhere((String l) => l.startsWith('jobs:'));
-    final Map<String, String> out = <String, String>{};
-    if (start < 0) return out;
-    final RegExp head = RegExp(r'^  ([A-Za-z0-9_-]+):\s*$');
-    String? name;
-    final StringBuffer body = StringBuffer();
-    for (final String l in lines.skip(start + 1)) {
-      final RegExpMatch? m = head.firstMatch(l);
-      if (m != null) {
-        if (name != null) out[name] = body.toString();
-        name = m.group(1);
-        body.clear();
-      }
-      body.writeln(l);
-    }
-    if (name != null) out[name] = body.toString();
-    return out;
-  }
 
   test('复合 action 缓存钩子的共享输出目录，key 带用途 / 系统 / 架构 / 版本', () {
     final String action = File(actionPath).readAsStringSync();
@@ -91,30 +71,33 @@ void main() {
     final List<String> offenders = <String>[];
     for (final File wf in workflows) {
       final String file = wf.uri.pathSegments.last;
-      jobsOf(wf.readAsStringSync()).forEach((String job, String body) {
-        final RegExpMatch? run = appFlutterRun.firstMatch(body);
-        if (run == null) return;
-        final int cache = body.indexOf(
-          'uses: ./.github/actions/pdfium-hook-cache',
+      if (isBuildWorkflow(file)) continue;
+      for (final String job
+          in (workflowYaml(file)['jobs'] as YamlMap).keys.cast<String>()) {
+        final List<YamlMap> steps = workflowSteps(file, job);
+        final int run = steps.indexWhere(
+          (YamlMap step) => appFlutterRun.hasMatch(
+            stripComments(step['run'] as String? ?? ''),
+          ),
         );
-        final int checkout = body.indexOf('uses: actions/checkout@');
-        if (cache < 0) {
-          offenders.add('$file :: $job 跑 `${run.group(0)}` 却没挂 PDFium 缓存');
-        } else if (cache > run.start) {
-          offenders.add('$file :: $job 的 PDFium 缓存排在 `${run.group(0)}` 之后');
-        } else if (checkout < 0 || checkout > cache) {
-          offenders.add('$file :: $job 的 PDFium 缓存（本地 action）排在 checkout 之前');
+        if (run < 0) continue;
+        final int cache = steps.indexWhere(
+          (YamlMap s) => s['uses'] == './.github/actions/pdfium-hook-cache',
+        );
+        final int checkout = steps.indexWhere(
+          (YamlMap s) =>
+              (s['uses'] as String? ?? '').startsWith('actions/checkout@'),
+        );
+        if (cache < 0 || cache > run || checkout < 0 || checkout > cache) {
+          offenders.add(
+            '$file :: $job 需 checkout → PDFium 缓存 → Flutter，实际位置 $checkout / $cache / $run',
+          );
+        } else if (!purposes.contains(steps[cache]['with']['purpose'])) {
+          offenders.add('$file :: $job 的 purpose 不在 $purposes 里');
         } else {
-          final RegExpMatch? p = RegExp(
-            r'purpose: (\S+)',
-          ).firstMatch(body.substring(cache));
-          if (p == null || !purposes.contains(p.group(1))) {
-            offenders.add('$file :: $job 的 purpose 不在 $purposes 里');
-          } else {
-            covered.add('$file :: $job');
-          }
+          covered.add('$file :: $job');
         }
-      });
+      }
     }
     expect(offenders, isEmpty, reason: offenders.join('\n'));
     // 判据自校验：扫描面没塌（2026-10-01 共 11 个 job）。

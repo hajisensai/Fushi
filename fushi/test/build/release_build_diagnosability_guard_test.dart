@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart';
+import '../helpers/workflow_yaml.dart';
+
 /// 守卫：**发布构建失败时必须能看见真错误**，以及别再拿 debug 构建冒充发布验证。
 ///
 /// ## 起因（BUG-1589）
@@ -36,12 +39,11 @@ void main() {
     );
   });
 
-  final String releaseText = releaseDesktop.existsSync()
-      ? releaseDesktop.readAsStringSync()
-      : '';
-  final String validationText = validation.existsSync()
-      ? validation.readAsStringSync()
-      : '';
+  final String releaseText = workflowRuns('release-desktop.yml', 'windows');
+  final String validationText = workflowRuns(
+    'build-multiplatform.yml',
+    'windows',
+  );
 
   test('Windows 发布构建带 -v，失败时真错误不会被 MSBuild 折叠掉', () {
     expect(
@@ -60,16 +62,22 @@ void main() {
   });
 
   test('Windows 发布构建失败时会把 CMake 日志传成 artifact', () {
+    final YamlMap logs = workflowSteps('release-desktop.yml', 'windows')
+        .singleWhere(
+          (YamlMap step) =>
+              step['name'] == 'Upload Windows build logs on failure',
+        );
+    expect(logs['uses'], startsWith('actions/upload-artifact@'));
     expect(
-      releaseText,
+      logs['with']['path'],
       contains('CMakeFiles/CMakeError.log'),
       reason:
           '-v 打的是 flutter 侧；CMake 配置期的报错只在 CMakeOutput.log / '
           'CMakeError.log 里。失败时不捞出来就等于没有。',
     );
     expect(
-      releaseText,
-      contains('if: failure()'),
+      ciConditionConjuncts(logs['if'] as String),
+      contains('failure()'),
       reason: '日志上传步骤必须挂 if: failure()，否则成功时白传一份。',
     );
   });
@@ -84,15 +92,16 @@ void main() {
     // slang_flat_map_disabled_guard_test.dart）后，stock gen_snapshot 已能编过，
     // 栈补丁按 BUG-1589 写明的条件移除。再加回来只会把下一个超深函数藏起来——
     // 发布构建应当和开发者本机 / 上游一样用原版工具链。
+    final String allReleaseCommands = workflowRuns('release-desktop.yml');
     expect(
-      releaseText.toLowerCase(),
+      allReleaseCommands.toLowerCase(),
       isNot(contains('editbin')),
       reason:
           'release-desktop.yml 又出现了 editbin——gen_snapshot 栈补丁已随 flat map '
           '关闭而移除（BUG-1589）；AOT 再栈溢出应先找出超深函数按根因改写。',
     );
     expect(
-      releaseText,
+      allReleaseCommands,
       isNot(contains('/STACK:')),
       reason: '不得再改 gen_snapshot 的 PE 栈保留（BUG-1589）。',
     );
@@ -102,6 +111,8 @@ void main() {
     // 这条不是要求「必须不同」，而是把**当前事实**钉在测试里：一旦有人把验证
     // 构建也改成 --release（或反过来），这条会红，逼着改的人回来读上面那段
     // 注释，明白「验证绿 ≠ 发布绿」这个前提是否还成立。
+    expect(releaseText, isNot(contains('flutter build windows --debug')));
+    expect(validationText, isNot(contains('flutter build windows --release')));
     expect(
       validationText,
       contains('flutter build windows --debug'),

@@ -24,6 +24,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/workflow_yaml.dart';
 import '../helpers/native_registry.dart';
 
 /// 登记表里 Windows 上 `required: always`、且不是从 prebuilt 打包（`bundled_by` 不是 `app`）的库：
@@ -56,7 +57,9 @@ Map<String, String> _windowsSourceBuiltArtifacts(String repo) {
 }
 
 void main() {
-  final File workflowFile = File('../.github/workflows/release-desktop.yml');
+  final List<YamlMap> steps = workflowSteps('release-desktop.yml', 'windows');
+  const String gate = 'Verify Windows installer payload has the core runtime';
+  final String gateBody = steps.stepRun(gate);
   final File bindingsFile = File(
     '../packages/fushi_dictionary/lib/src/ffi/fushidicts_ffi_bindings.dart',
   );
@@ -64,20 +67,10 @@ void main() {
 
   test('release-desktop.yml 在 ISCC 之前硬校验核心运行时', () {
     expect(
-      workflowFile.existsSync(),
-      isTrue,
-      reason: '找不到 ${workflowFile.path}；守卫的扫描面失效了',
+      steps.stepIndex(gate),
+      lessThan(steps.stepIndex('Compile installer (Inno Setup)')),
     );
-    final String workflow = workflowFile.readAsStringSync();
-
-    final int gate = workflow.indexOf(
-      'Verify Windows installer payload has the core runtime',
-    );
-    final int iscc = workflow.indexOf('Compile installer (Inno Setup)');
-    expect(gate, greaterThanOrEqualTo(0), reason: '打包前的核心运行时校验步骤不见了');
-    expect(iscc, greaterThan(gate), reason: '校验必须在 ISCC 打包之前——之后再查，包已经出去了');
-
-    final String gateBody = workflow.substring(gate, iscc);
+    expect(steps.namedStep(gate)['continue-on-error'], isNot(true));
     // 断言必须钉住**缺文件那一条**在 throw，不能只查 gateBody 里有没有 `throw `：
     // 同一步骤开头还有一句 `throw "Missing Windows release bundle directory"`，
     // 松判据会被它满足，于是把缺文件分支降级成 Write-Warning 也照样绿
@@ -133,15 +126,6 @@ void main() {
           'fushidicts_ffi_bindings.dart 的 Windows 库名与登记表的 $dllName 不一致：'
           '安装包按登记表的名字带库，加载器却去开另一个名字，app 起不来',
     );
-
-    final String workflow = workflowFile.readAsStringSync();
-    final int gate = workflow.indexOf(
-      'Verify Windows installer payload has the core runtime',
-    );
-    final int iscc = workflow.indexOf('Compile installer (Inno Setup)');
-    expect(gate, greaterThanOrEqualTo(0));
-    expect(iscc, greaterThan(gate));
-    final String gateBody = workflow.substring(gate, iscc);
 
     expect(
       artifacts.length,

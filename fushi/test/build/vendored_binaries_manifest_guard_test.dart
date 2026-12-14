@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 import '../../tool/test_flow/ci_workflows.dart';
 import '../helpers/native_registry.dart'
     show githubPathFilterMatches, workflowInJobPathFilters;
@@ -329,58 +331,19 @@ void main() {
         test(
           '$workflow:$job fetches ${needed.join(' ')} right after checkout',
           () {
-            final List<String> lines = File(
-              '$repo/.github/workflows/$workflow',
-            ).readAsStringSync().replaceAll('\r\n', '\n').split('\n');
-            final int start = lines.indexOf('  $job:');
-            expect(start, isNot(-1), reason: '$workflow has no job $job');
-            int end = lines.length;
-            for (int i = start + 1; i < lines.length; i++) {
-              if (RegExp(r'^  [A-Za-z0-9_-]+:\s*$').hasMatch(lines[i])) {
-                end = i;
-                break;
-              }
-            }
-            final RegExp stepStart = RegExp(r'^(\s*)- ');
-            // Steps of this job, comments dropped, as (indent, first line, body).
-            final List<List<String>> steps = <List<String>>[];
-            int? indent;
-            for (int i = start; i < end; i++) {
-              final String line = lines[i];
-              if (line.trim().startsWith('#') || line.trim().isEmpty) continue;
-              final RegExpMatch? m = stepStart.firstMatch(line);
-              if (m != null &&
-                  (indent == null || m.group(1)!.length == indent) &&
-                  RegExp(
-                    r'^\s*- (name|uses|id|if|run|shell|with|env)\b',
-                  ).hasMatch(line)) {
-                indent ??= m.group(1)!.length;
-                steps.add(<String>[line]);
-              } else if (steps.isNotEmpty) {
-                steps.last.add(line);
-              }
-            }
+            final List<YamlMap> steps = workflowDirectSteps(workflow, job);
             final int checkout = steps.indexWhere(
-              (List<String> s) =>
-                  s.any((String l) => l.contains('uses: actions/checkout')),
+              (YamlMap s) =>
+                  (s['uses'] as String? ?? '').startsWith('actions/checkout@'),
             );
-            expect(checkout, isNot(-1), reason: '$workflow:$job checkout');
-            expect(checkout + 1, lessThan(steps.length));
-            final String fetch = steps[checkout + 1].join('\n');
+            expect(checkout, isNonNegative, reason: '$workflow:$job checkout');
+            final YamlMap fetch = steps[checkout + 1];
             expect(
-              fetch,
-              contains('uses: ./.github/actions/fetch-vendored-binaries'),
-              reason:
-                  '$workflow:$job must fetch the vendored binaries as the '
-                  'step right after checkout (they are not in git)',
+              fetch['uses'],
+              './.github/actions/fetch-vendored-binaries',
+              reason: '$workflow:$job must fetch right after checkout',
             );
-            final RegExpMatch? groups = RegExp(
-              r'groups:\s*(.+)$',
-              multiLine: true,
-            ).firstMatch(fetch);
-            expect(groups, isNotNull);
-            final Set<String> got = groups!
-                .group(1)!
+            final Set<String> got = (fetch['with']['groups'] as String)
                 .trim()
                 .split(RegExp(r'\s+'))
                 .toSet();
@@ -403,40 +366,68 @@ void main() {
         'release.yml': <String>['build'],
       };
       releaseJobs.forEach((String workflow, List<String> jobNames) {
-        final List<String> lines = File(
-          '$repo/.github/workflows/$workflow',
-        ).readAsStringSync().replaceAll('\r\n', '\n').split('\n');
         for (final String job in jobNames) {
-          final int start = lines.indexOf('  $job:');
-          expect(start, isNot(-1), reason: '$workflow has no job $job');
-          int end = lines.length;
-          for (int i = start + 1; i < lines.length; i++) {
-            if (RegExp(r'^  [A-Za-z0-9_-]+:\s*$').hasMatch(lines[i])) {
-              end = i;
-              break;
-            }
-          }
-          final String body = lines.sublist(start, end).join('\n');
-          final Iterable<RegExpMatch> fetches = RegExp(
-            r'uses: \./\.github/actions/fetch-vendored-binaries\n((?:\s+.*\n?){1,4})',
-          ).allMatches(body);
+          final YamlMap caller = workflowYaml(workflow)['jobs'][job] as YamlMap;
+          expect(caller['permissions']['actions'], anyOf('read', 'write'));
+          expect(caller['with']['mode'], 'release');
+          final List<YamlMap> steps = workflowSteps(workflow, job);
+          final List<YamlMap> fetches = steps
+              .where(
+                (YamlMap s) =>
+                    s['uses'] == './.github/actions/fetch-vendored-binaries',
+              )
+              .toList();
           expect(fetches, isNotEmpty, reason: '$workflow:$job');
-          for (final RegExpMatch fetch in fetches) {
+          for (final YamlMap fetch in fetches) {
             expect(
-              fetch.group(1),
-              contains("durable: 'true'"),
-              reason:
-                  '$workflow:$job: every vendored fetch of a release job is durable',
+              fetch['with']['durable'],
+              anyOf('true', r"${{ inputs.mode == 'release' }}"),
+              reason: '$workflow:$job',
+            );
+            final String fetchId = fetch['id'] as String;
+            String id = fetchId;
+            String prefix = 'store';
+            // 当 fetch 在复合动作里时，还要验证该动作将命中标记与名称、路径一并透传。
+            if (!workflowDirectSteps(workflow, job).contains(fetch)) {
+              final YamlMap wrapper = steps.singleWhere(
+                (YamlMap s) =>
+                    s['uses'] == './.github/actions/build-mihon-$job',
+              );
+              id = wrapper['id'] as String;
+              prefix = 'kit';
+              final YamlMap outputs =
+                  actionYaml(wrapper['uses'] as String)['outputs'] as YamlMap;
+              for (final String key in ['name', 'path', 'hit']) {
+                expect(
+                  outputs['$prefix-$key']['value'],
+                  '\${{ steps.$fetchId.outputs.store-$key }}',
+                );
+              }
+            }
+            final YamlMap save = workflowDirectSteps(workflow, job).singleWhere(
+              (YamlMap s) =>
+                  s['with']?['name'] ==
+                  '\${{ steps.$id.outputs.$prefix-name }}',
+            );
+            expect(steps.indexOf(save), greaterThan(steps.indexOf(fetch)));
+            expect(save['uses'], './.github/actions/native-artifact-store');
+            expect(save['with']['mode'], 'save');
+            expect(
+              save['with']['path'],
+              '\${{ steps.$id.outputs.$prefix-path }}',
+            );
+            expect(
+              ciConditionConjuncts(save['if'] as String),
+              containsAll([
+                '!cancelled()',
+                "steps.$id.outcome == 'success'",
+                "steps.$id.outputs.$prefix-hit == 'false'",
+                "github.event_name != 'pull_request'",
+                "(github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')",
+              ]),
+              reason: '$workflow:$job',
             );
           }
-          expect(
-            RegExp(
-              r'^\s+actions: (read|write)$',
-              multiLine: true,
-            ).hasMatch(body),
-            isTrue,
-            reason: '$workflow:$job: the store lookup needs `actions: read`',
-          );
         }
       });
       final String action = File(
@@ -456,50 +447,6 @@ void main() {
       ]) {
         expect(action, contains(output));
       }
-      releaseJobs.forEach((String workflow, List<String> jobNames) {
-        final Map<String, CiWorkflow> all = readCiWorkflows(repo);
-        for (final CiJob job in all[workflow]!.jobs.where(
-          (CiJob j) => jobNames.contains(j.id),
-        )) {
-          for (final CiStep fetch in job.sequence.where(
-            (CiStep s) =>
-                s.uses == './.github/actions/fetch-vendored-binaries' &&
-                s.inputs['durable'] == 'true',
-          )) {
-            expect(fetch.id, isNotNull, reason: '$workflow:${job.id}');
-            final List<CiStep> saves = job.sequence
-                .where(
-                  (CiStep s) =>
-                      s.inputs['name'] ==
-                      '\${{ steps.${fetch.id}.outputs.store-name }}',
-                )
-                .toList();
-            expect(saves, hasLength(1), reason: '$workflow:${job.id}');
-            final CiStep save = saves.single;
-            expect(save.inputs['mode'], 'save');
-            expect(
-              save.inputs['path'],
-              '\${{ steps.${fetch.id}.outputs.store-path }}',
-            );
-            // Saved only from trusted refs (the store trusts develop / main entries
-            // everywhere), only on a miss, and only when the fetch itself is green
-            // (an input-addressed cache: a red elsewhere in the job does not stop it).
-            expect(
-              save.condition,
-              allOf(
-                startsWith(
-                  "\${{ !cancelled() && steps.${fetch.id}.outcome == 'success' && ",
-                ),
-                contains("steps.${fetch.id}.outputs.store-hit == 'false'"),
-                contains(
-                  "github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main')",
-                ),
-              ),
-              reason: '$workflow:${job.id}',
-            );
-          }
-        }
-      });
     });
 
     test(
@@ -531,35 +478,28 @@ void main() {
         int fetching = 0;
         for (final File file in workflows) {
           final String text = file.readAsStringSync().replaceAll('\r\n', '\n');
-          if (!text.contains(
-            'uses: ./.github/actions/fetch-vendored-binaries',
-          )) {
+          final String name = file.uri.pathSegments.last;
+          if (isBuildWorkflow(name) ||
+              !allWorkflowSteps(name).any(
+                (YamlMap s) =>
+                    s['uses'] == './.github/actions/fetch-vendored-binaries',
+              )) {
             continue;
           }
           fetching++;
-          final String name = file.uri.pathSegments.last;
-          final List<String> on = text.split('\njobs:').first.split('\n');
-          for (int i = 0; i < on.length; i++) {
-            final RegExpMatch? head = RegExp(
-              r'^(\s+)paths:\s*(&\w+)?\s*$',
-            ).firstMatch(on[i]);
-            if (head == null) continue;
-            final List<String> globs = <String>[];
-            for (int j = i + 1; j < on.length; j++) {
-              final String line = on[j];
-              if (line.trim().isEmpty || line.trim().startsWith('#')) continue;
-              final RegExpMatch? item = RegExp(
-                r"""^\s+- ['"]?([^'"#\s]+)['"]?\s*(#.*)?$""",
-              ).firstMatch(line);
-              if (item == null) break;
-              globs.add(item.group(1)!);
-            }
-            for (final String path in changed) {
-              expect(
-                globs.any((String g) => globMatches(g, path)),
-                isTrue,
-                reason: '$name: the paths filter at line ${i + 1} misses $path',
-              );
+          final Object? triggers = workflowYaml(name)['on'];
+          if (triggers is YamlMap) {
+            for (final YamlMap trigger
+                in triggers.values.whereType<YamlMap>()) {
+              final YamlList? paths = trigger['paths'] as YamlList?;
+              if (paths == null) continue;
+              for (final String path in changed) {
+                expect(
+                  paths.cast<String>().any((String g) => globMatches(g, path)),
+                  isTrue,
+                  reason: '$name: paths misses $path',
+                );
+              }
             }
           }
           // 挪进 job 里判定的路径门（FUSHI_PATH_FILTER，见 main.yml 的 plan job）。
@@ -573,12 +513,17 @@ void main() {
             }
           }
           for (final String variable in detectors[name] ?? const <String>[]) {
-            final RegExpMatch? m = RegExp(
-              '^\\s*$variable=\'(.+)\'\\s*\$',
-              multiLine: true,
-            ).firstMatch(text);
-            expect(m, isNotNull, reason: '$name: no $variable= detector');
-            final RegExp detector = RegExp(m!.group(1)!);
+            final String detectorJob = name == 'main.yml' ? 'plan' : 'changes';
+            final String assignment = workflowRuns(name, detectorJob)
+                .split('\n')
+                .map((String line) => line.trim())
+                .singleWhere(
+                  (String line) =>
+                      line.startsWith("$variable='") && line.endsWith("'"),
+                );
+            final RegExp detector = RegExp(
+              assignment.substring(variable.length + 2, assignment.length - 1),
+            );
             for (final String path in changed) {
               expect(
                 detector.hasMatch(path),

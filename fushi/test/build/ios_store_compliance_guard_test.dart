@@ -3,10 +3,10 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 
+import '../helpers/workflow_yaml.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
@@ -1470,33 +1470,71 @@ void main() {
       );
     });
 
-    // 曾断言「workflow 里不出现 aarch64-apple-ios / apple-darwin」：当时 Apple 的 Rust
-    // target 只为 Aidoku runtime 而装，字符串缺席就等于「不构建 Aidoku」。互联 P2P
-    // 隧道（native/fushi_p2p，docs/specs/2026-09-28-interconnect-remote-reach.md）
-    // 起 iOS 静态库 / macOS dylib 也要这些 target，那个近似判据不再成立。改钉真正
-    // 要守的事实：装 Apple Rust target 的 job 只能是在构建 fushi_p2p，且全程不碰 Aidoku。
-    test('CI 的 Apple Rust target 只服务 fushi_p2p，不构建 Aidoku runtime', () {
-      for (final String path in <String>[
-        '../.github/workflows/build-multiplatform.yml',
-        '../.github/workflows/release-desktop.yml',
+    // 一份 setup-fushi-native 同时包含 Windows 和 macOS 两条目标分支。
+    // 按调用方给的 platform 和实际 runner 判断；构建产物必须核对 P2P 的 ABI。
+    test('装配 Apple Rust target 的 job 必须链接 fushi_p2p，且全程不构建 Aidoku', () {
+      const String setup = './.github/actions/setup-fushi-native';
+      final List<YamlMap> native = actionDirectSteps(setup, null);
+      final YamlMap plan = native.singleWhere(
+        (YamlMap step) => step['id'] == 'plan',
+      );
+      expect(plan['env']['PLATFORM'], r'${{ inputs.platform }}');
+      expect(plan['run'], contains(r'case "$RUNNER_OS/$PLATFORM" in'));
+      expect(
+        plan['run'],
+        contains('macOS/macos) target=aarch64-apple-darwin ;;'),
+      );
+      expect(
+        plan['run'],
+        contains('Windows/windows) target=x86_64-pc-windows-msvc ;;'),
+      );
+      expect(
+        native.singleWhere(
+          (YamlMap s) => s['uses'] == './.github/actions/setup-fushi-rust',
+        )['with']['targets'],
+        r'${{ steps.plan.outputs.target }}',
+      );
+
+      for (final String file in [
+        'build-multiplatform.yml',
+        'release-desktop.yml',
       ]) {
-        final String workflow = read(path);
-        expect(workflow.toLowerCase(), isNot(contains('aidoku')), reason: path);
-        final Map<String, String> jobs = workflowJobs(workflow);
-        expect(jobs, isNotEmpty, reason: '切不出 job 时下面的核对就是空转');
-        for (final MapEntry<String, String> job in jobs.entries) {
-          if (!job.value.contains('apple-ios') &&
-              !job.value.contains('apple-darwin')) {
-            continue;
-          }
+        final YamlMap entry = workflowYaml(file);
+        expect(
+          entry.toString().toLowerCase(),
+          isNot(contains('aidoku')),
+          reason: file,
+        );
+        final Set<String> appleJobs = <String>{};
+        for (final String job
+            in (entry['jobs'] as YamlMap).keys.cast<String>()) {
+          final YamlMap build = workflowJob(file, job);
+          final List<YamlMap> steps = workflowSteps(file, job);
+          final String scope = '$file/$job';
           expect(
-            job.value,
-            contains('native/fushi_p2p'),
-            reason:
-                '$path 的 job ${job.key} 装了 Apple Rust target，却不是在构建 '
-                'fushi_p2p——Apple 上唯一允许的 Rust 构建就是它。',
+            [build, ...steps].join('\n').toLowerCase(),
+            isNot(contains('aidoku')),
+            reason: scope,
+          );
+          final bool apple = steps.any((YamlMap step) {
+            if (step['uses'] == setup) {
+              expect(step['with']['platform'], job, reason: scope);
+              return job == 'macos';
+            }
+            // 这一步的 target 已按 setup 的实参判定。其余步骤包含 Apple 三元组都要核对。
+            if (identical(step, plan)) return false;
+            return step.toString().contains(RegExp('apple-ios|apple-darwin'));
+          });
+          if (!apple) continue;
+          appleJobs.add(job);
+          expect(build['runs-on'], startsWith('macos-'), reason: scope);
+          expect(
+            workflowRuns(file, job),
+            contains('native/fushi_p2p/verify_abi.sh'),
+            reason: scope,
           );
         }
+        expect(appleJobs, {'macos', 'ios'}, reason: file);
       }
     });
 
@@ -1508,7 +1546,11 @@ void main() {
         '../.github/workflows/build-multiplatform.yml',
         '../.github/workflows/release-desktop.yml',
       ]) {
-        final String workflow = read(path);
+        final String file = path.split('/').last;
+        final String workflow = [
+          workflowYaml(file),
+          ...allWorkflowSteps(file),
+        ].join('\n');
         expect(workflow, isNot(contains('tool/aidoku/')));
         expect(workflow, isNot(contains('aidoku_runtime')));
         // 这里曾禁 `apple-darwin`：当时 macOS Rust target 只为 Aidoku runtime 而装。
@@ -1623,35 +1665,4 @@ void main() {
       expect(load, greaterThan(gate));
     });
   });
-}
-
-/// 把 GitHub Actions workflow 按顶层 job 切开（job 名 → 该 job 的全文）。只认
-/// `jobs:` 下两格缩进的 `<name>:` 行作 job 起点，足够本守卫按 job 归属判断。
-Map<String, String> workflowJobs(String workflow) {
-  final Map<String, String> jobs = <String, String>{};
-  final RegExp jobHeader = RegExp(r'^  ([A-Za-z0-9_-]+):\s*$');
-  bool inJobs = false;
-  String? current;
-  final StringBuffer buffer = StringBuffer();
-  void flush() {
-    if (current != null) jobs[current] = buffer.toString();
-    buffer.clear();
-  }
-
-  for (final String line in workflow.split('\n')) {
-    if (line.startsWith('jobs:')) {
-      inJobs = true;
-      continue;
-    }
-    if (!inJobs) continue;
-    final RegExpMatch? m = jobHeader.firstMatch(line.trimRight());
-    if (m != null) {
-      flush();
-      current = m.group(1);
-      continue;
-    }
-    buffer.writeln(line);
-  }
-  flush();
-  return jobs;
 }

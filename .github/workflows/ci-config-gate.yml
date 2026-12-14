@@ -8,7 +8,7 @@
 # 恰恰住在那里。本门只跑那一批守卫，几分钟、一台 ubuntu，把这层保护留住。
 #
 # 选哪些测试：**按磁盘枚举，不写死清单**——fushi/test 下凡是引用 `.github/`（workflow /
-# composite action / 脚本）或根 `tool/`（`../tool/`、`../../tool/`）的测试文件都跑。新加
+# composite action / 脚本）、工作流 YAML / 原生登记表 helper 或根 `tool/`（`../tool/`、`../../tool/`）的测试文件都跑。新加
 # 一条 workflow 守卫自动落进来。另跑一遍 tool/check_release_policy.ps1（发布 workflow 的
 # 第一步），让发布策略红在 PR 上而不是红在发布当天。
 name: CI config guards
@@ -18,6 +18,9 @@ on:
   pull_request:
     branches: ['main', 'develop']
     paths:
+      - 'rust-toolchain.toml'
+      - 'fushi/.fvmrc'
+      - 'fushi/test/build/toolchain_pins_guard_test.dart'
       - '.github/**'
       - 'tool/**'
       # 各包自带的脚本（如 packages/fushi_lints/tool/ 的门入口）：装依赖入口的守卫
@@ -35,6 +38,9 @@ on:
   push:
     branches: ['develop']
     paths:
+      - 'rust-toolchain.toml'
+      - 'fushi/.fvmrc'
+      - 'fushi/test/build/toolchain_pins_guard_test.dart'
       - '.github/**'
       - 'tool/**'
       # 各包自带的脚本（如 packages/fushi_lints/tool/ 的门入口）：装依赖入口的守卫
@@ -119,14 +125,11 @@ jobs:
       - name: Build the host test libraries (native/crates.json)
         if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
         uses: ./.github/actions/host-test-libs
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      - uses: ./.github/actions/setup-fushi-flutter
         id: flutter
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
-        with:
-          flutter-version: '3.50.0'
-          cache: true
       # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
       # runner; restore it so a release-asset hiccup cannot fail the build.
       - uses: ./.github/actions/pdfium-hook-cache
@@ -173,7 +176,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t files < <(grep -rlE '\.github/|\.\./tool/|\.\./\.\./tool/' test --include='*_test.dart' | sort)
+          mapfile -t files < <(grep -rlE '\.github/|\.\./tool/|\.\./\.\./tool/|helpers/(workflow_yaml|native_registry)\.dart' test --include='*_test.dart' | sort)
           # 规模哨兵：枚举写错会让本门一个测试都不跑，而「零个测试」与「全绿」退出码相同。
           # 2026-09-30 实测 51 个文件。
           if [ "${#files[@]}" -lt 40 ]; then

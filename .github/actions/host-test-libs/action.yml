@@ -31,8 +31,7 @@ description: >-
 # artifact, fails here with one line naming the library and the feature -- not as dozens of test
 # files reporting "channel is not built into this library".
 #
-# Toolchain: the pin every Rust crate here shares, read from
-# .github/actions/native-store-names/names.sh (P2P_RUST). rustup ships on every GitHub-hosted
+# Toolchain: setup-fushi-rust reads the root rust-toolchain.toml. rustup ships on every GitHub-hosted
 # runner, so no dtolnay step. A non-Rust library's build script finds its own compiler (CMake +
 # MSVC on Windows, CMake + Xcode clang on macOS, both part of the runner images); on Linux the
 # C++23 standard library it needs is newer than the image default, so gcc-14 is installed here
@@ -97,12 +96,6 @@ runs:
           echo "::error title=Empty registry::tool/native_crates.py host-test-libs $platform $server_flag listed nothing (native/crates.json)"
           exit 1
         fi
-        names=.github/actions/native-store-names/names.sh
-        toolchain="$(sed -n 's/^P2P_RUST=//p' "$names")"
-        if [ -z "$toolchain" ]; then
-          echo "::error title=No Rust pin::$names has no P2P_RUST= line"
-          exit 1
-        fi
         # shellcheck disable=SC2086
         rust_libs="$("$py" tool/native_crates.py list --host-test --language rust $server_flag)"
         # shellcheck disable=SC2086
@@ -111,7 +104,6 @@ runs:
           echo "py=$py"
           echo "platform=$platform"
           echo "server_flag=$server_flag"
-          echo "toolchain=$toolchain"
           echo "cpp=${cpp_libs% }"
           # cargo workspaces only: a CMake library has no target/ directory to cache.
           echo "workspaces<<__HOST_TEST_LIBS__"
@@ -122,15 +114,11 @@ runs:
     - name: Install pinned Rust toolchain
       id: rust
       if: ${{ success() && inputs.from-artifact == '' }}
-      shell: bash
+      uses: ./.github/actions/setup-fushi-rust
       env:
         FUSHI_CI_EFFECT: none
-        TOOLCHAIN: ${{ steps.plan.outputs.toolchain }}
-      run: |
-        set -euo pipefail
-        rustup toolchain install "$TOOLCHAIN" --profile minimal
-        if [ "$RUNNER_OS" = macOS ]; then rustup target add --toolchain "$TOOLCHAIN" aarch64-apple-darwin; fi
-        rustup run "$TOOLCHAIN" cargo --version
+      with:
+        targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
     - name: Install the C++ toolchain (non-Rust host test libraries, Linux)
       if: ${{ success() && inputs.from-artifact == '' && steps.plan.outputs.cpp != '' && runner.os == 'Linux' }}
       env:
@@ -147,7 +135,7 @@ runs:
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: ${{ steps.plan.outputs.workspaces }}
-        key: host-test-libs-${{ steps.plan.outputs.platform }}${{ steps.plan.outputs.server_flag }}-rust${{ steps.plan.outputs.toolchain }}
+        key: host-test-libs-${{ steps.plan.outputs.platform }}${{ steps.plan.outputs.server_flag }}-rust${{ steps.rust.outputs.toolchain }}
     - name: Build the host test libraries
       id: build
       if: ${{ !cancelled() && inputs.from-artifact == '' && steps.plan.outcome == 'success' && steps.rust.outcome == 'success' }}
@@ -158,7 +146,7 @@ runs:
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
         # Step env, not GITHUB_ENV: an exported RUSTUP_TOOLCHAIN would override other crates'
         # rust-toolchain.toml in later steps of the same job.
-        RUSTUP_TOOLCHAIN: ${{ steps.plan.outputs.toolchain }}
+        RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.toolchain }}
       run: |
         set -euo pipefail
         # shellcheck disable=SC2086

@@ -37,7 +37,7 @@ MEMORY="${FUSHI_DOCKER_MEMORY:-12g}"
 export MSYS_NO_PATHCONV=1
 
 echo "==> image $IMAGE"
-docker build -t "$IMAGE" -f "$ROOT/tool/linux/Dockerfile" "$ROOT/tool/linux"
+bash "$ROOT/tool/linux/build_image.sh" "$IMAGE"
 
 if [[ "$CLEAN" == 1 ]]; then
   echo "==> --clean: dropping $SRC_VOL"

@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 HERE: Path = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -219,6 +220,35 @@ class CjkRepoRootTest(unittest.TestCase):
 
 
 class WorkspaceTest(unittest.TestCase):
+    def test_dart_from_indexed_checkout(self) -> None:
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {'FUSHI_DART': ''}):
+            repo = Path(td)
+            with self.assertRaises(SystemExit):
+                build.dart_executable(repo)
+            record = repo / '.dart_tool' / 'fushi_flutter_root'
+            record.parent.mkdir()
+            sdk = repo / 'custom sdk'
+            record.write_text(str(sdk) + '\n', encoding='utf-8')
+            dart = sdk / 'bin/cache/dart-sdk/bin' / ('dart.exe' if os.name == 'nt' else 'dart')
+            dart.parent.mkdir(parents=True)
+            dart.touch()
+            self.assertEqual(build.dart_executable(repo), str(dart))
+            os.environ['FUSHI_DART'] = 'manual-dart'
+            self.assertEqual(build.dart_executable(repo), 'manual-dart')
+
+    def test_rust_index_installs_components_only_for_rustup(self) -> None:
+        with tempfile.TemporaryDirectory() as td, patch.dict(os.environ, {'FUSHI_RUST_ANALYZER': ''}):
+            repo = Path(td)
+            (repo / 'rust-toolchain.toml').touch()
+            with patch('build.subprocess.run') as run:
+                build.index_rust(repo, Mock(spec=build.Loader))
+                run.assert_called_once_with(['rustup', 'component', 'add', 'rust-analyzer', 'rust-src'],
+                                            cwd=repo, check=True)
+                os.environ['FUSHI_RUST_ANALYZER'] = 'custom'
+                run.reset_mock()
+                build.index_rust(repo, Mock(spec=build.Loader))
+                run.assert_not_called()
+
     def test_reads_workspace_members_that_exist(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             repo = Path(td)

@@ -59,7 +59,7 @@
 // trees (each declares its scan scope with `// tests-for-changes: <glob>`; the
 // rules used to run a hand-kept batch of them only AFTER merging). This tool
 // runs, in order:
-//   0. toolchain: the local Flutter must be the version CI pins (main.yml);
+//   0. toolchain: the local Flutter must be the version CI installs (fushi/.fvmrc);
 //   1. app tests: the tests whose declared scan scope the change touches +
 //      path-literal-triggered tests
 //      (tests_for_changes, Dart trees included) + tests importing a changed
@@ -104,6 +104,7 @@ import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
 import 'test_flow/heavy_history.dart';
 import 'test_flow/heavy_job.dart';
+import 'test_flow/heavy_sdk_check.dart' show readPinnedFlutterVersion;
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/pre_push_ci_gates.dart';
 import 'test_flow/pre_push_gate_plan.dart';
@@ -656,7 +657,7 @@ Future<void> main(List<String> args) async {
 
   steps.add(
     await _timed('toolchain', () async {
-      final String? ci = _ciFlutterVersion(root);
+      final String? ci = readPinnedFlutterVersion(root);
       final String? local = _localFlutterVersion(flutter);
       if (ci == null || local == null) {
         return (false, 'could not read versions (CI: $ci, local: $local)');
@@ -1357,14 +1358,6 @@ Map<String, String> _packageNames(String root) {
     }
   }
   return out;
-}
-
-String? _ciFlutterVersion(String root) {
-  final File wf = File('$root/.github/workflows/main.yml');
-  if (!wf.existsSync()) return null;
-  return RegExp(
-    r'''flutter-version:\s*['"]?(\d+\.\d+\.\d+)''',
-  ).firstMatch(wf.readAsStringSync())?.group(1);
 }
 
 String? _localFlutterVersion(String flutter) {

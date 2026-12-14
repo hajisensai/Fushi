@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 /// 守卫：workflow 的路径过滤 / `hashFiles()` 必须指向**真实存在**的路径。
 ///
 /// 起因（W9 改名收尾）：app 目录从 `hibiki/` 改名成 `fushi/` 之后，
@@ -232,9 +234,8 @@ void main() {
             .map((_FilterEntry e) => e.value)
             .toList();
 
-        final List<String> deps = _referencedDependencies(
-          File('${workflowsDir.path}/$name'),
-        );
+        final List<String> deps = _referencedDependencies(name);
+        expect(deps, contains(startsWith('.github/workflows/_build-')));
         // 反向锚：一个都没扫到说明提取正则坏了，下面的覆盖断言会空转。
         expect(
           deps,
@@ -362,14 +363,27 @@ String? _literalPrefix(String glob) {
 /// * `tool/…` / `./tool/…` / `.\tool\…` 形态的脚本（`.sh` / `.ps1` / `.py` / `.dart`）。
 ///   同名文件若不在根 `tool/` 而在 `fushi/tool/`（`working-directory: fushi` 下的
 ///   `dart run tool/…`），按 `fushi/tool/…` 计；
-/// * `uses: ./.github/actions/<name>` 本地 composite action → 其 `action.yml`。
-List<String> _referencedDependencies(File workflow) {
+/// * 入口引用的可复用 workflow，以及该发布模式实际调用的所有 composite 和脚本。
+List<String> _referencedDependencies(String file) {
   final RegExp script = RegExp(
     r'(?<![\w/.-])(?:\.[/\\])?tool[/\\]([\w./\\-]+?\.(?:sh|ps1|py|dart))\b',
   );
-  final RegExp action = RegExp(r'uses:\s*\./(\.github/actions/[\w.-]+)');
-  final Set<String> deps = <String>{};
-  for (final String line in workflow.readAsLinesSync()) {
+  final List<YamlMap> steps = allWorkflowSteps(file);
+  final Set<String> deps = <String>{
+    for (final YamlMap job
+        in (workflowYaml(file)['jobs'] as YamlMap).values.cast<YamlMap>())
+      if (job['uses'] case final String uses
+          when uses.startsWith('./.github/workflows/'))
+        uses.substring(2),
+    for (final YamlMap step in steps)
+      if (step['uses'] case final String uses
+          when uses.startsWith('./.github/actions/'))
+        '${uses.substring(2)}/action.yml',
+  };
+  for (final String line in <String>[
+    ...File('../.github/workflows/$file').readAsLinesSync(),
+    for (final YamlMap step in steps) ...step.span.text.split('\n'),
+  ]) {
     if (line.trimLeft().startsWith('#')) continue;
     for (final RegExpMatch m in script.allMatches(line)) {
       final String rel = 'tool/${m.group(1)!.replaceAll(r'\', '/')}';
@@ -380,9 +394,6 @@ List<String> _referencedDependencies(File workflow) {
       } else {
         deps.add(rel); // 不存在也报出来：调用了不存在的脚本本身就该暴露。
       }
-    }
-    for (final RegExpMatch m in action.allMatches(line)) {
-      deps.add('${m.group(1)!}/action.yml');
     }
   }
   return deps.toList()..sort();

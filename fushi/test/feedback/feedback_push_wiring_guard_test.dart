@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 void main() {
   group('原生 / 签名接线', () {
     test('channel 名与方法 Dart / Swift 逐字一致；自己的推送先认领、别的交还 super', () {
@@ -70,9 +72,10 @@ void main() {
           reason: '$cfg.xcconfig 不得无条件接入 entitlements',
         );
       }
-      final String wf = File(
-        '../.github/workflows/release-desktop.yml',
-      ).readAsStringSync();
+      final String wf = workflowSteps(
+        'release-desktop.yml',
+        'ios',
+      ).stepRun('Install provisioning profile and signing xcconfig');
       final int probe = wf.indexOf(':Entitlements:aps-environment');
       final int wire = wf.indexOf(
         'CODE_SIGN_ENTITLEMENTS = Runner/Runner.entitlements',
@@ -93,9 +96,9 @@ void main() {
         gate,
         contains(
           'if [ "\$WIDGETS" = true ]; then\n'
-          '            WIRE_ENTITLEMENTS=1\n'
-          '          else\n'
-          "            /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.application-groups' "
+          '  WIRE_ENTITLEMENTS=1\n'
+          'else\n'
+          "  /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.application-groups' "
           '"\$ENTITLEMENTS_FILE"',
         ),
       );

@@ -1,0 +1,1185 @@
+name: Build macOS
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: Build profile selected by the caller
+        type: string
+        required: true
+    secrets:
+      ACOUSTID_API_KEY:
+        required: false
+      APPLE_TEAM_ID:
+        required: false
+      APPSTORE_API_ISSUER_ID:
+        required: false
+      APPSTORE_API_KEY_ID:
+        required: false
+      APPSTORE_API_PRIVATE_KEY:
+        required: false
+      DANDANPLAY_APP_ID:
+        required: false
+      DANDANPLAY_APP_SECRET:
+        required: false
+      GOOGLE_OAUTH_CLIENT_SECRET:
+        required: false
+      MACOS_DEVELOPER_ID_P12_BASE64:
+        required: false
+      MACOS_DEVELOPER_ID_P12_PASSWORD:
+        required: false
+      OPENSUBTITLES_API_KEY:
+        required: false
+      TMDB_API_KEY:
+        required: false
+
+# The caller owns the token permissions, concurrency and publication environment.
+jobs:
+  macos:
+    if: ${{ inputs.mode == 'pr' || (inputs.mode == 'release' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'release')) }}
+    runs-on: macos-latest
+    timeout-minutes: 120
+    env:
+      BUILD_CONFIGURATION: ${{ inputs.mode == 'release' && 'Release' || 'Debug' }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          fetch-depth: 0
+
+      # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
+      - name: Fetch vendored binaries
+        if: ${{ success() }}
+        id: vendored
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/fetch-vendored-binaries
+        with:
+          groups: macos mihon
+          durable: ${{ inputs.mode == 'release' }}
+
+      # 原生产物持久库名字（唯一算法 .github/actions/native-store-names/names.sh）。p2p
+      # arm64 dylib 与 build-multiplatform.yml macos job 同名：这里（develop push）存的件
+      # 就是 PR 门首跑命中的那一份。
+      - name: Resolve native artifact store names
+        if: ${{ success() }}
+        id: native_store
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/native-store-names
+        with:
+          platform: macos
+
+      - uses: ./.github/actions/setup-fushi-flutter
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+
+      # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
+      # runner; restore it so a release-asset hiccup cannot fail the build.
+      - uses: ./.github/actions/pdfium-hook-cache
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          purpose: macos
+
+      - name: Resolve desktop release channel
+        if: ${{ success() && inputs.mode == 'release' }}
+        id: channel
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/resolve-desktop-channel
+
+      # 烘进包里的密钥统一由 composite action 注入 —— 这批注入曾被逐字抄进 11 个
+      # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
+      # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
+      - name: Provide baked-in secret stubs
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/provide-baked-secrets
+        with:
+          google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
+          dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
+          tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
+          opensubtitles-api-key: ${{ secrets.OPENSUBTITLES_API_KEY }}
+          acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
+
+      # TODO-1208: cache CocoaPods spec repos + downloaded pod source and the
+      # generated Pods dirs. Keyed on the Podfile.lock/pubspec.lock so a pod bump
+      # invalidates it; CocoaPods re-installs on a mismatch, and a miss just
+      # re-downloads.
+      - name: Cache CocoaPods
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/Library/Caches/CocoaPods
+            ~/.cocoapods
+            fushi/ios/Pods
+            fushi/macos/Pods
+          key: ${{ runner.os }}-pods-${{ hashFiles('fushi/ios/Podfile.lock', 'fushi/macos/Podfile.lock', 'pubspec.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-pods-
+
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          chmod +x ci/apply-patches.sh
+          bash ci/apply-patches.sh
+
+      - name: Flutter pub get
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        run: flutter pub get
+
+      # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
+      - name: Generate i18n
+        if: ${{ success() }}
+        id: i18n
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/gen-i18n
+
+      # 互联 P2P 隧道（iroh）dylib：Runner 的「Bundle native libraries」构建阶段
+      # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（登记表 required: always：缺库构建失败）。
+      # macOS 版只出 Apple Silicon（arm64），不再支持 Intel Mac，所以只编 arm64。
+      # 持久库命中时只跳过 p2p 的编译；ABI 校验与出包后的 dylib 核对照跑。
+      - name: Restore fushi_p2p dylib from native artifact store
+        if: ${{ success() }}
+        id: p2p_store
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          name: ${{ steps.native_store.outputs.p2p }}
+          path: native/fushi_p2p/prebuilt/macos
+
+      - name: Build the packaged native libraries (native/crates.json)
+        id: native_build
+        if: ${{ !cancelled() && steps.p2p_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/setup-fushi-native
+        with:
+          platform: macos
+          p2p-hit: ${{ steps.p2p_store.outputs.hit }}
+
+      - name: Save fushi_p2p dylib to native artifact store
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_CACHE_PRODUCER: native_build
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.p2p }}
+          path: native/fushi_p2p/prebuilt/macos
+
+      - name: Build embedded torrent bridge (macOS arm64 dylib, static)
+        id: torrent_build
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/build-libtorrent-macos
+        with:
+          store-name: ${{ steps.native_store.outputs.torrent }}
+
+      - name: Save torrent bridge dylib to native artifact store
+        if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_build.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.torrent }}
+          path: native/fushi_torrent/prebuilt/macos
+
+      - name: Build macOS (debug)
+        id: macos_debug_build
+        if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.native_build.outcome == 'success' && steps.torrent_build.outcome == 'success' && inputs.mode == 'pr' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        run: >-
+          flutter build macos --debug
+
+      - name: Build macOS release
+        if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.native_build.outcome == 'success' && steps.torrent_build.outcome == 'success' && inputs.mode == 'release' }}
+        id: macos_build
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        run: >-
+          flutter build macos --release
+          --build-name "${{ steps.channel.outputs.build_version_name }}"
+          --build-number "${{ steps.channel.outputs.release_sequence }}"
+          --dart-define="FUSHI_BUILD_VERSION=${{ steps.channel.outputs.build_version_name }}"
+          --dart-define="FUSHI_DISCORD_APP_ID=${{ vars.FUSHI_DISCORD_APP_ID }}"
+
+      # macOS 版只出 Apple Silicon（arm64），不再支持 Intel Mac。`flutter build macos
+      # --release` 默认出 universal，靠 Runner 工程的 EXCLUDED_ARCHS = x86_64（Flutter
+      # 会把它透传给 xcodebuild）收成 arm64；这一步钉住它真的生效了，后面各 helper 的
+      # 架构核对都以 app 本体为准。
+      - name: Verify macOS app is arm64-only
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          app_bin="fushi/build/macos/Build/Products/Release/fushi.app/Contents/MacOS/fushi"
+          app_archs="$(lipo -archs "$app_bin")"
+          echo "app archs: $app_archs"
+          if [ "$app_archs" != "arm64" ]; then
+            echo "::error title=macOS app not arm64-only::$app_bin 架构是「${app_archs}」，期望只有 arm64（检查 fushi/macos/Runner.xcodeproj 的 EXCLUDED_ARCHS）。"
+            exit 1
+          fi
+          # 只记录、不设门：Frameworks 里第三方预编译件（如 media_kit 的 libmpv
+          # xcframework）可能仍带 x86_64 切片，那只是死重、不影响 arm64 运行。
+          app_dir="fushi/build/macos/Build/Products/Release/fushi.app"
+          while IFS= read -r candidate; do
+            if grep -q 'Mach-O' < <(file "$candidate"); then
+              echo "$(lipo -archs "$candidate")  ${candidate#"$app_dir"/}"
+            fi
+          done < <(find "$app_dir/Contents/Frameworks" -type f)
+
+      - name: Verify macOS fushidicts dylib bundle
+        if: ${{ !cancelled() && steps.macos_debug_build.outcome == 'success' && inputs.mode == 'pr' }}
+        working-directory: fushi
+        run: |
+          set -euo pipefail
+          app_dir="build/macos/Build/Products/Debug/fushi.app"
+          dylib="$app_dir/Contents/Frameworks/libfushidicts_ffi.dylib"
+          test -f "$dylib"
+          found="$(find "$app_dir/Contents/Frameworks" -maxdepth 1 -type f -name 'libfushidicts_ffi.dylib' -print -quit)"
+          test "$found" = "$dylib"
+          otool -D "$dylib"
+          test "$(otool -D "$dylib" | tail -n +2)" = "@rpath/libfushidicts_ffi.dylib"
+          otool -L "$dylib"
+          otool -l "$app_dir/Contents/MacOS/fushi" | grep -A2 LC_RPATH | grep -F '@executable_path/../Frameworks'
+          DYLIB_PATH="$dylib" python3 - <<'PY'
+          import ctypes
+          import os
+          lib = ctypes.CDLL(os.environ["DYLIB_PATH"])
+          lib.fushidicts_create.restype = ctypes.c_void_p
+          lib.fushidicts_destroy.argtypes = [ctypes.c_void_p]
+          handle = lib.fushidicts_create()
+          if not handle:
+              raise SystemExit("fushidicts_create returned null")
+          lib.fushidicts_destroy(handle)
+          print("fushidicts dylib smoke ok")
+          PY
+
+      - name: Verify fushi_p2p is in the macOS bundle
+        if: ${{ !cancelled() && (steps.macos_build.outcome == 'success' || steps.macos_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          dylib="fushi/build/macos/Build/Products/$BUILD_CONFIGURATION/fushi.app/Contents/Frameworks/libfushi_p2p.dylib"
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
+          # otool -D 首行是「path:」表头，其余是 id。
+          test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_p2p.dylib"
+          # 发布包只出 arm64：dylib 恰好是 arm64（多出 x86_64 = 还原了旧 universal 件或脚本回退）。
+          archs="$(lipo -archs "$dylib")"
+          if [ "$archs" != "arm64" ]; then echo "::error::$dylib must be arm64-only (has: $archs)"; exit 1; fi
+          bash native/fushi_p2p/verify_abi.sh "$dylib" nm
+          DYLIB_PATH="$dylib" python3 - <<'PY'
+          import ctypes
+          import os
+          lib = ctypes.CDLL(os.environ["DYLIB_PATH"])
+          lib.fp2p_version.restype = ctypes.c_char_p
+          version = lib.fp2p_version()
+          if not version:
+              raise SystemExit("fp2p_version returned null")
+          print("fushi_p2p dylib smoke ok:", version.decode())
+          PY
+
+      - name: Verify fushi_fsrs is in the macOS bundle
+        if: ${{ !cancelled() && (steps.macos_build.outcome == 'success' || steps.macos_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          dylib="fushi/build/macos/Build/Products/$BUILD_CONFIGURATION/fushi.app/Contents/Frameworks/libfushi_fsrs.dylib"
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
+          test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_fsrs.dylib"
+          archs="$(lipo -archs "$dylib")"
+          if [ "$archs" != "arm64" ]; then echo "::error::$dylib must be arm64-only (has: $archs)"; exit 1; fi
+          bash native/fushi_fsrs/verify_abi.sh "$dylib" nm
+          abi="$(sed -n 's/^pub const ABI_VERSION: i32 = \([0-9][0-9]*\);.*/\1/p' native/fushi_fsrs/src/lib.rs)"
+          test -n "$abi" || { echo "::error::cannot read ABI_VERSION from native/fushi_fsrs/src/lib.rs"; exit 1; }
+          DYLIB_PATH="$dylib" ABI_EXPECTED="$abi" python3 - <<'PY'
+          import ctypes
+          import os
+          lib = ctypes.CDLL(os.environ["DYLIB_PATH"])
+          lib.ffsrs_abi_version.restype = ctypes.c_int32
+          abi = lib.ffsrs_abi_version()
+          if abi != int(os.environ["ABI_EXPECTED"]):
+              raise SystemExit(f"ffsrs_abi_version returned {abi}")
+          print("fushi_fsrs dylib smoke ok: abi", abi)
+          PY
+
+      - name: Verify fushi_web_core is in the macOS bundle
+        if: ${{ !cancelled() && (steps.macos_build.outcome == 'success' || steps.macos_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          dylib="fushi/build/macos/Build/Products/$BUILD_CONFIGURATION/fushi.app/Contents/Frameworks/libfushi_web_core.dylib"
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
+          test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_web_core.dylib"
+          archs="$(lipo -archs "$dylib")"
+          if [ "$archs" != "arm64" ]; then echo "::error::$dylib must be arm64-only (has: $archs)"; exit 1; fi
+          bash native/fushi_web_core/verify_abi.sh "$dylib" nm
+          DYLIB_PATH="$dylib" python3 - <<'PY'
+          import ctypes
+          import os
+          lib = ctypes.CDLL(os.environ["DYLIB_PATH"])
+          lib.fwc_version.restype = ctypes.c_char_p
+          version = lib.fwc_version()
+          if not version:
+              raise SystemExit("fwc_version returned null")
+          print("fushi_web_core dylib smoke ok:", version.decode())
+          PY
+
+      - name: Verify fushi_compute is in the macOS bundle
+        if: ${{ !cancelled() && (steps.macos_build.outcome == 'success' || steps.macos_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          dylib="fushi/build/macos/Build/Products/$BUILD_CONFIGURATION/fushi.app/Contents/Frameworks/libfushi_compute.dylib"
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
+          test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_compute.dylib"
+          archs="$(lipo -archs "$dylib")"
+          if [ "$archs" != "arm64" ]; then echo "::error::$dylib must be arm64-only (has: $archs)"; exit 1; fi
+          bash native/fushi_compute/verify_abi.sh "$dylib" nm
+          abi="$(sed -n 's/^pub const ABI_VERSION: i32 = \([0-9][0-9]*\);.*/\1/p' native/fushi_compute/src/lib.rs)"
+          test -n "$abi" || { echo "::error::cannot read ABI_VERSION from native/fushi_compute/src/lib.rs"; exit 1; }
+          DYLIB_PATH="$dylib" ABI_EXPECTED="$abi" python3 - <<'PY'
+          import ctypes
+          import os
+          lib = ctypes.CDLL(os.environ["DYLIB_PATH"])
+          lib.ffc_abi_version.restype = ctypes.c_int32
+          abi = lib.ffc_abi_version()
+          if abi != int(os.environ["ABI_EXPECTED"]):
+              raise SystemExit(f"ffc_abi_version returned {abi}")
+          print("fushi_compute dylib smoke ok: abi", abi)
+          PY
+
+      - name: Verify fushi_rwkv is in the macOS bundle
+        if: ${{ !cancelled() && (steps.macos_build.outcome == 'success' || steps.macos_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          dylib="fushi/build/macos/Build/Products/$BUILD_CONFIGURATION/fushi.app/Contents/Frameworks/libfushi_rwkv.dylib"
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
+          test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_rwkv.dylib"
+          archs="$(lipo -archs "$dylib")"
+          if [ "$archs" != "arm64" ]; then echo "::error::$dylib must be arm64-only (has: $archs)"; exit 1; fi
+          bash native/fushi_rwkv/verify_abi.sh "$dylib" nm
+          abi="$(sed -n 's/^pub const ABI_VERSION: i32 = \([0-9][0-9]*\);.*/\1/p' native/fushi_rwkv/src/lib.rs)"
+          test -n "$abi" || { echo "::error::cannot read ABI_VERSION from native/fushi_rwkv/src/lib.rs"; exit 1; }
+          RWKV_LIB="$dylib" ABI_EXPECTED="$abi" python3 - <<'PY'
+          import ctypes
+          import os
+          lib = ctypes.CDLL(os.environ["RWKV_LIB"])
+          lib.frwkv_abi_version.restype = ctypes.c_int32
+          abi = lib.frwkv_abi_version()
+          if abi != int(os.environ["ABI_EXPECTED"]):
+              raise SystemExit(f"frwkv_abi_version returned {abi}")
+          print("fushi_rwkv dylib smoke ok: abi", abi)
+          PY
+
+      # 音乐胖核心 fushi_music（曲库扫描 / 标签 / CUE）同为 app 硬依赖：与上一步 fushi_rwkv 同一口径。
+      - name: Verify fushi_music is in the macOS bundle
+        if: ${{ !cancelled() && (steps.macos_build.outcome == 'success' || steps.macos_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          dylib="fushi/build/macos/Build/Products/$BUILD_CONFIGURATION/fushi.app/Contents/Frameworks/libfushi_music.dylib"
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
+          test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_music.dylib"
+          archs="$(lipo -archs "$dylib")"
+          if [ "$archs" != "arm64" ]; then echo "::error::$dylib must be arm64-only (has: $archs)"; exit 1; fi
+          bash native/fushi_music/verify_abi.sh "$dylib" nm
+          abi="$(sed -n 's/^pub const ABI_VERSION: i32 = \([0-9][0-9]*\);.*/\1/p' native/fushi_music/src/lib.rs)"
+          test -n "$abi" || { echo "::error::cannot read ABI_VERSION from native/fushi_music/src/lib.rs"; exit 1; }
+          MUSIC_LIB="$dylib" ABI_EXPECTED="$abi" python3 - <<'PY'
+          import ctypes
+          import os
+          lib = ctypes.CDLL(os.environ["MUSIC_LIB"])
+          lib.ffm_abi_version.restype = ctypes.c_int32
+          abi = lib.ffm_abi_version()
+          if abi != int(os.environ["ABI_EXPECTED"]):
+              raise SystemExit(f"ffm_abi_version returned {abi}")
+          print("fushi_music dylib smoke ok: abi", abi)
+          PY
+
+      # 语料胖核心 fushi_corpus（「我库里的例句」倒排索引）同为 app 硬依赖：与上一步 fushi_music 同一口径。
+      - name: Verify fushi_corpus is in the macOS bundle
+        if: ${{ !cancelled() && (steps.macos_build.outcome == 'success' || steps.macos_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          dylib="fushi/build/macos/Build/Products/$BUILD_CONFIGURATION/fushi.app/Contents/Frameworks/libfushi_corpus.dylib"
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
+          test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_corpus.dylib"
+          archs="$(lipo -archs "$dylib")"
+          if [ "$archs" != "arm64" ]; then echo "::error::$dylib must be arm64-only (has: $archs)"; exit 1; fi
+          bash native/fushi_corpus/verify_abi.sh "$dylib" nm
+          abi="$(sed -n 's/^pub const ABI_VERSION: i32 = \([0-9][0-9]*\);.*/\1/p' native/fushi_corpus/src/lib.rs)"
+          test -n "$abi" || { echo "::error::cannot read ABI_VERSION from native/fushi_corpus/src/lib.rs"; exit 1; }
+          MUSIC_LIB="$dylib" ABI_EXPECTED="$abi" python3 - <<'PY'
+          import ctypes
+          import os
+          lib = ctypes.CDLL(os.environ["MUSIC_LIB"])
+          lib.fcorp_abi_version.restype = ctypes.c_int32
+          abi = lib.fcorp_abi_version()
+          if abi != int(os.environ["ABI_EXPECTED"]):
+              raise SystemExit(f"fcorp_abi_version returned {abi}")
+          print("fushi_corpus dylib smoke ok: abi", abi)
+          PY
+
+      - name: Verify fushi_torrent is in the macOS bundle
+        if: ${{ !cancelled() && (steps.macos_build.outcome == 'success' || steps.macos_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          dylib="fushi/build/macos/Build/Products/$BUILD_CONFIGURATION/fushi.app/Contents/Frameworks/libfushi_torrent_ffi.dylib"
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle native libraries' phase did not copy it"; exit 1; }
+          test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libfushi_torrent_ffi.dylib"
+          # 发布包只出 arm64：dylib 恰好是 arm64（多出 x86_64 = 还原了旧 universal 件或脚本回退）。
+          archs="$(lipo -archs "$dylib")"
+          if [ "$archs" != "arm64" ]; then echo "::error::$dylib must be arm64-only (has: $archs)"; exit 1; fi
+          # 依赖只许是系统库（静态链真生效）。
+          otool -L "$dylib" | grep -E '^[[:space:]]' | awk '{ print $1 }' > "$RUNNER_TEMP/torrent_otool.txt"
+          if grep -v -e '^@rpath/libfushi_torrent_ffi\.dylib$' -e '^/usr/lib/' -e '^/System/' "$RUNNER_TEMP/torrent_otool.txt"; then
+            echo "::error::$dylib links non-system libraries (static vcpkg link did not take effect)"
+            exit 1
+          fi
+          bash .github/scripts/verify_torrent_abi.sh "$dylib" nm
+          DYLIB_PATH="$dylib" python3 - <<'PY'
+          import ctypes
+          import os
+          lib = ctypes.CDLL(os.environ["DYLIB_PATH"])
+          lib.ht_libtorrent_version.restype = ctypes.c_char_p
+          version = lib.ht_libtorrent_version()
+          if not version:
+              raise SystemExit("ht_libtorrent_version returned null")
+          print("fushi_torrent dylib smoke ok:", version.decode())
+          PY
+
+      - name: Verify macOS fushi_aacs dylib bundle
+        if: ${{ !cancelled() && (steps.macos_build.outcome == 'success' || steps.macos_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          # libbluray finds the libaacs ABI module at @rpath/libaacs.dylib; without it
+          # an AACS disc menu cannot open at all (native/fushi_aacs).
+          dylib="fushi/build/macos/Build/Products/$BUILD_CONFIGURATION/fushi.app/Contents/Frameworks/libaacs.dylib"
+          test -f "$dylib" || { echo "::error::$dylib missing — the Runner 'Bundle fushi_aacs dylib' phase did not copy it"; exit 1; }
+          test "$(otool -D "$dylib" | grep -v ':$' | sort -u)" = "@rpath/libaacs.dylib"
+          lipo -info "$dylib"
+          abi="$(sed -n 's/^#define FUSHI_AACS_ABI_VERSION \([0-9][0-9]*\).*/\1/p' native/fushi_aacs/src/fushi_aacs.c)"
+          test -n "$abi" || { echo "::error::cannot read FUSHI_AACS_ABI_VERSION from native/fushi_aacs/src/fushi_aacs.c"; exit 1; }
+          DYLIB_PATH="$dylib" ABI_EXPECTED="$abi" python3 -c 'import ctypes, os; lib = ctypes.CDLL(os.environ["DYLIB_PATH"]); assert lib.fushi_aacs_abi_version() == int(os.environ["ABI_EXPECTED"]); assert lib.aacs_open2 and lib.aacs_decrypt_unit; print("fushi_aacs dylib smoke ok")'
+
+      - name: Bundle and sign pinned Mihon desktop runtimes
+        id: mihon_bundle
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' && steps.vendored.outcome == 'success' && (steps.macos_build.outcome == 'success' || steps.macos_debug_build.outcome == 'success') }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/build-mihon-macos
+        with:
+          store-name: ${{ steps.native_store.outputs.mihon }}
+
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save vendored binaries to native artifact store
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && inputs.mode == 'release' }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.vendored.outputs.store-name }}
+          path: ${{ steps.vendored.outputs.store-path }}
+
+      # BUG-1421: the macOS bundle never shipped ffmpeg at all. Only the Windows
+      # job had an install step, so fushi.app/Contents/MacOS/ held just the main
+      # executable and _bundledExecutablePath() (ffmpeg_backend.dart) always
+      # returned null -> resolveFfmpegExecutable() fell through to a bare
+      # 'ffmpeg' on PATH. macOS ships no system ffmpeg, so every Mac without a
+      # Homebrew ffmpeg had the ENTIRE desktop mining chain dead: frame covers,
+      # sentence audio, cue animations, clip export, embedded subtitle
+      # extraction -- all ProcessException.
+      #
+      # Contents/MacOS/ is the right home: that is the directory
+      # Platform.resolvedExecutable lives in, which is exactly where the Dart
+      # lookup searches. The app is ad-hoc signed (--sign -, no notarization),
+      # so shipping helper executables there needs no Helpers/ dir or
+      # entitlements change -- they just have to be signed, and the app
+      # re-signed afterwards. Mirrors the Mihon runtime step above.
+      #
+      # Unified FFmpeg (docs/specs/2026-10-17-unified-ffmpeg.md): the programs
+      # come from the same build as the FFmpeg frameworks the player links
+      # (media_kit_libs_macos_video vendors them into Contents/Frameworks); they
+      # carry an rpath of @executable_path/../Frameworks, so mining runs on the
+      # player's FFmpeg.
+      - name: Install unified FFmpeg programs into macOS bundle
+        if: ${{ !cancelled() && steps.macos_build.outcome == 'success' && inputs.mode == 'release' }}
+        id: ffmpeg_bundle
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          layout="third_party/media_kit_libs_macos_video/native/ffmpeg-unified-macos.tar.gz"
+          app_dir="fushi/build/macos/Build/Products/Release/fushi.app"
+          target_dir="$app_dir/Contents/MacOS"
+          if [ ! -d "$target_dir" ]; then
+            echo "::error title=macOS bundle missing::Expected $target_dir"
+            exit 1
+          fi
+          if [ ! -f "$app_dir/Contents/Frameworks/libavcodec.framework/libavcodec" ]; then
+            echo "::error title=Unified FFmpeg frameworks missing::media_kit_libs_macos_video did not embed libavcodec.framework into Contents/Frameworks"
+            exit 1
+          fi
+          tmp="$(mktemp -d)"
+          tar -xzf "$layout" -C "$tmp" MacOS/ffmpeg MacOS/ffprobe
+          for tool in ffmpeg ffprobe; do
+            cp "$tmp/MacOS/$tool" "$target_dir/$tool"
+            chmod +x "$target_dir/$tool"
+            codesign --force --sign - --timestamp=none "$target_dir/$tool"
+          done
+          # Re-sign the app after mutating its bundle, then prove the payload is
+          # actually runnable. `-version` is the hard gate: a wrong-arch or
+          # broken binary would otherwise ride into the release unnoticed (the
+          # Windows job has the same gate for the same reason).
+          codesign --force --deep --sign - --timestamp=none "$app_dir"
+          codesign --verify --deep --strict --verbose=2 "$app_dir"
+          "$target_dir/ffmpeg" -hide_banner -version | sed -n 1p
+          "$target_dir/ffprobe" -hide_banner -version | sed -n 1p
+          ls -lh "$target_dir/ffmpeg" "$target_dir/ffprobe"
+          # The programs must load the player's frameworks from the bundle itself.
+          python3 tool/ffmpeg-unified/verify_ffmpeg_capabilities.py \
+            --ffmpeg "$target_dir/ffmpeg" --ffprobe "$target_dir/ffprobe"
+          FFMPEG="$target_dir/ffmpeg" FFPROBE="$target_dir/ffprobe" \
+            bash tool/ffmpeg-unified/smoke-test.sh
+          # BUG-1668：`-version` 跑得通只证明**这台 runner 的架构**能跑它。当年 app 是
+          # universal、ffmpeg 却是 arm64-only，Intel Mac 上 app 照常启动、helper 被内核以
+          # Bad CPU type (EBADARCH) 拒掉，制卡/封面/内封字幕全失效（2.1.1）。
+          #
+          # 真正的不变式不是「能跑」，而是**helper 的架构必须覆盖 app 本体的架构**。
+          # macOS 版现在只出 arm64（不再支持 Intel Mac），这里仍按 app 本体的 lipo 结果
+          # 逐个核对，不写死架构。
+          app_archs="$(lipo -archs "$target_dir/fushi")"
+          echo "app archs: $app_archs"
+          for tool in ffmpeg ffprobe; do
+            tool_archs="$(lipo -archs "$target_dir/$tool")"
+            echo "$tool archs: $tool_archs"
+            for want in $app_archs; do
+              case " $tool_archs " in
+                *" $want "*) ;;
+                *)
+                  echo "::error title=Bundled helper arch mismatch::$tool 缺 ${want}（app: $app_archs / $tool: $tool_archs）。该架构的 Mac 上 helper 无法执行，制卡音频、封面、内封字幕、片段导出会全部静默失效。重跑 ffmpeg-unified-mobile 工作流的 macos job 并重新 vendor third_party/media_kit_libs_macos_video/native/ffmpeg-unified-macos.tar.gz。"
+                  exit 1
+                  ;;
+              esac
+            done
+          done
+
+      # fushi-anki-sync：与 Windows 同一个 helper，放 Contents/MacOS/（Platform.resolvedExecutable
+      # 所在目录，Dart 按它找）。app 只出 arm64，helper 在 arm64 runner 上按本机架构编，
+      # 下面按 app 本体的架构逐个核对（BUG-1668 同一不变式）。
+      # AGPL 源码说明放 Contents/Resources/ 而不是 MacOS/：Apple 的 bundle 规则是
+      # Contents/MacOS 只放代码，那里的非 Mach-O 文件会被 codesign 当代码签（签名写进
+      # 扩展属性），打 zip 丢了扩展属性就验不过。
+      # 必须排在 Developer ID 签名之前（那一步按 `file` 找出 Contents 下全部 Mach-O 重签）。
+      # 持久库命中 = 同一棵 native/fushi_anki_sync 树已在可信 run 里编过 arm64 release：
+      # 只跳工具链与 cargo；安装、SOURCE.txt（指向本次 commit）、version 冒烟、
+      # 签名与架构核对照跑。存进库的是未签名的原始 cargo 输出，签名只作用于 .app 里的副本。
+      - name: Restore fushi-anki-sync from native artifact store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        id: anki_sync_store
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          name: ${{ inputs.mode == 'release' && steps.native_store.outputs.anki_sync_release || steps.native_store.outputs.anki_sync_debug }}
+          path: ${{ runner.temp }}/fushi-anki-sync-prebuilt
+
+      - name: Set up fushi-anki-sync toolchain
+        if: ${{ !cancelled() && steps.anki_sync_store.outcome == 'success' && steps.anki_sync_store.outputs.hit != 'true' }}
+        id: anki_toolchain
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/setup-fushi-anki-sync
+
+      - name: Build and bundle fushi-anki-sync (arm64)
+        if: ${{ !cancelled() && (steps.macos_build.outcome == 'success' || steps.macos_debug_build.outcome == 'success') && steps.anki_sync_store.outcome == 'success' && (steps.anki_toolchain.outcome == 'success' || steps.anki_sync_store.outputs.hit == 'true') }}
+        id: anki_bundle
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          STORE_HIT: ${{ steps.anki_sync_store.outputs.hit }}
+        run: |
+          set -euo pipefail
+          app_dir="fushi/build/macos/Build/Products/$BUILD_CONFIGURATION/fushi.app"
+          target_dir="$app_dir/Contents/MacOS"
+          prebuilt=()
+          if [ "$STORE_HIT" = "true" ]; then
+            prebuilt=(--prebuilt-binary "$RUNNER_TEMP/fushi-anki-sync-prebuilt/fushi-anki-sync")
+          fi
+          if [[ "$BUILD_CONFIGURATION" == Debug ]]; then prebuilt+=(--debug); fi
+          bash native/fushi_anki_sync/build.sh --install-dir "$target_dir" ${prebuilt[@]+"${prebuilt[@]}"}
+          mv "$target_dir/fushi-anki-sync.SOURCE.txt" "$app_dir/Contents/Resources/fushi-anki-sync.SOURCE.txt"
+          codesign --force --sign - --timestamp=none "$target_dir/fushi-anki-sync"
+          codesign --force --deep --sign - --timestamp=none "$app_dir"
+          codesign --verify --deep --strict --verbose=2 "$app_dir"
+          app_archs="$(lipo -archs "$target_dir/fushi")"
+          helper_archs="$(lipo -archs "$target_dir/fushi-anki-sync")"
+          echo "app archs: $app_archs / fushi-anki-sync archs: $helper_archs"
+          for want in $app_archs; do
+            case " $helper_archs " in
+              *" $want "*) ;;
+              *)
+                echo "::error title=Bundled helper arch mismatch::fushi-anki-sync 缺 ${want}（app: $app_archs / helper: $helper_archs）。该架构的 Mac 上 Anki 同步会整条不可用。"
+                exit 1
+                ;;
+            esac
+          done
+
+      - name: Run fushi_aacs native self-test
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'pr' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S native/fushi_aacs -B "$RUNNER_TEMP/fushi_aacs_test" -DFUSHI_AACS_BUILD_TESTS=ON
+          cmake --build "$RUNNER_TEMP/fushi_aacs_test" --config Release
+          ctest --test-dir "$RUNNER_TEMP/fushi_aacs_test" -C Release --output-on-failure
+
+      # 与 windows / linux-server job 同一理由：main.yml / release.yml 的包测试没有原生产物，
+      # 这个包在那里整组 skip。这里拿 **app 包里那一份** 跑真实下载管线（本地 rig，零外网）。
+      - name: Run fushi_torrent FFI tests against the bundled dylib
+        if: ${{ !cancelled() && steps.macos_debug_build.outcome == 'success' && inputs.mode == 'pr' }}
+        shell: bash
+        working-directory: packages/fushi_torrent
+        env:
+          FUSHI_TORRENT_LIB: ${{ github.workspace }}/fushi/build/macos/Build/Products/Debug/fushi.app/Contents/Frameworks/libfushi_torrent_ffi.dylib
+        run: |
+          set -euo pipefail
+          test -f "$FUSHI_TORRENT_LIB" || { echo "::error::dylib not found at $FUSHI_TORRENT_LIB"; exit 1; }
+          dart pub get
+          dart test
+
+      - name: Run macOS comprehensive automation contract
+        if: ${{ !cancelled() && steps.macos_debug_build.outcome == 'success' && inputs.mode == 'pr' }}
+        id: macos_smoke
+        # 本 job 上面已按本次源码编好（或按源码键从原生产物库取回）`flutter build macos` 随包的每个
+        # prebuilt，appSmoke 跑的就是这个 app：声明 FUSHI_HOST_LIBS_BUILT=app（tool/native_crates.py
+        # HOST_LIBS_SCOPE_APP），原生库核对答 external、不再把这些发布形态的库当成过期测试库整批重编
+        # （macOS 白耗约 20 分钟、还把随包的库换成测试形态；Windows 上重编中途无输出地死掉，判红）。
+        env:
+          FUSHI_HOST_LIBS_BUILT: app
+        run: bash ci/comprehensive-test.sh --platform=macos --only=appSmoke
+
+      # The runner captures child output in report files. Print failure tails in
+      # Actions logs so secret masking applies; the failed smoke step stays red.
+      - name: Show macOS appSmoke failure logs
+        if: ${{ failure() && steps.macos_smoke.outcome == 'failure' && inputs.mode == 'pr' }}
+        shell: bash
+        run: |
+          shopt -s nullglob
+          logs=(.codex-test/comprehensive/*/macos_appSmoke*_{stdout,stderr}.log)
+          if [ "${#logs[@]}" -eq 0 ]; then
+            echo "No macOS appSmoke child logs were produced."
+          fi
+          for log in "${logs[@]}"; do
+            echo "::group::$log (last 200 lines)"
+            tail -n 200 "$log"
+            echo "::endgroup::"
+          done
+
+      # ---- Developer ID 签名 + 公证（Gatekeeper）-------------------------
+      # **必须排在上面 Mihon / ffmpeg / fushi-anki-sync 三步之后**：这几步往 bundle 里塞可执行文件
+      # 并用 `codesign --force --deep --sign -` 重签整个 app，签在前面的
+      # Developer ID 签名会被那个 ad-hoc 签名整个盖掉。
+      # 每一项 Apple 凭据都是可选的：没有它们（fork，或本仓开发者账号存在之前）
+      # 走原来的 ad-hoc 签名 zip，发布链路绝不硬依赖 Apple 开发者账号。
+      # 有它们时才做 Developer ID 重签 + notarytool 公证 + stapler 装订，
+      # 用户下载 zip 后不再被「已损坏，无法打开」拦住。
+      # 注意：macOS 走的是 Developer ID（App Store 之外分发），不是 TestFlight。
+      # Release.entitlements 已刻意去沙盒（应用内自动更新要写 /Applications），
+      # 上 Mac App Store / macOS TestFlight 需要重新引入沙盒，是另一个决策。
+      - name: Resolve macOS Developer ID signing mode
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'release' }}
+        id: signing
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          MACOS_DEVELOPER_ID_P12_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_P12_BASE64 }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          HAS_APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID != '' }}
+          HAS_APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID != '' }}
+          HAS_APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          SIGN=false
+          if [ -n "$MACOS_DEVELOPER_ID_P12_BASE64" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            SIGN=true
+          fi
+          # 公证要 App Store Connect API key；只签不公证仍然会被 Gatekeeper 拦，
+          # 所以缺 API key 时把签名一起降级，避免产出「签了但过不了」的中间态。
+          NOTARIZE=false
+          if [ "$SIGN" = true ] && [ "$HAS_APPSTORE_API_KEY_ID" = true ] \
+             && [ "$HAS_APPSTORE_API_ISSUER_ID" = true ] && [ "$HAS_APPSTORE_API_PRIVATE_KEY" = true ]; then
+            NOTARIZE=true
+          fi
+          if [ "$SIGN" = true ] && [ "$NOTARIZE" = false ]; then
+            echo "::warning title=macOS notarization skipped::Developer ID cert present but APPSTORE_API_* secrets are missing; falling back to the unsigned ad-hoc zip."
+            SIGN=false
+          fi
+          echo "macos_signed=$SIGN" >> "$GITHUB_OUTPUT"
+          echo "Developer ID signing: $SIGN"
+
+      # ---- ad-hoc 包钉稳定的指定要求（TCC 授权跨更新保留）------------------
+      # 没有 Developer ID 时 app 是 `--sign -` 的 ad-hoc 签名，它默认的指定要求
+      # （designated requirement）是 `cdhash H"…"`——每次构建都变。TCC（辅助功能、
+      # 屏幕录制等隐私授权）记下的正是授权那一刻的指定要求，于是每次应用内更新后
+      # 新版本都满足不了旧记录：全局查词读前台选区要的辅助功能授权每更新一次就得
+      # 重新勾一次（设置里那一项看着还是开的，实际已失效）。
+      # 修法：最外层 bundle 显式嵌入只按 bundle id 判定的指定要求，后续所有构建都
+      # 满足同一条要求，授权一次长期有效。只重签外层（不带 --deep），内层 Mach-O
+      # 保持各自默认要求，`--verify --deep --strict` 照常通过。
+      # Developer ID 路径不需要：它的默认指定要求锚在 Team ID 上，本就跨构建稳定。
+      - name: Pin stable designated requirement for ad-hoc macOS app
+        id: pin_adhoc
+        if: ${{ !cancelled() && steps.signing.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.ffmpeg_bundle.outcome == 'success' && steps.anki_bundle.outcome == 'success' && steps.signing.outputs.macos_signed != 'true' && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        shell: bash
+        run: |
+          set -euo pipefail
+          app_dir="fushi/build/macos/Build/Products/Release/fushi.app"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_dir/Contents/Info.plist")"
+          if [ "$bundle_id" != "app.fushi.reader" ]; then
+            echo "::error title=Unexpected bundle id::${bundle_id}（TCC 授权按 bundle id 钉，改包名等于让所有用户重新授权，须同步这里）"
+            exit 1
+          fi
+          # 主屏小组件扩展：前面几轮 `--deep` 重签把它的沙盒 / App Group entitlements 洗掉了，
+          # WidgetKit 不载不在沙盒里的扩展，先单独带 entitlements 重签它（ad-hoc 没有 Team，
+          # 组名不带前缀，与 Xcode 展开的 Info.plist 兜底值一致）。外层也带上展开后的
+          # entitlements，主 app 读写同一个组容器。
+          bash fushi/tool/apple/macos_widgets_sign.sh appex "$app_dir" app.fushi.reader \
+            --sign - --timestamp=none
+          bash fushi/tool/apple/macos_widgets_sign.sh entitlements \
+            fushi/macos/Runner/Release.entitlements app.fushi.reader "$RUNNER_TEMP/fushi-app.entitlements"
+          codesign --force --sign - --timestamp=none \
+            --entitlements "$RUNNER_TEMP/fushi-app.entitlements" \
+            -r="designated => identifier \"$bundle_id\"" "$app_dir"
+          codesign --verify --deep --strict --verbose=2 "$app_dir"
+          designated="$(codesign -d -r- "$app_dir" 2>&1 | grep '^designated')"
+          echo "$designated"
+          if [ "$designated" != "designated => identifier \"$bundle_id\"" ]; then
+            echo "::error title=Designated requirement not pinned::$designated"
+            exit 1
+          fi
+
+      - name: Import Developer ID certificate
+        if: ${{ !cancelled() && steps.signing.outcome == 'success' && steps.signing.outputs.macos_signed == 'true' && inputs.mode == 'release' }}
+        id: import_cert
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          MACOS_DEVELOPER_ID_P12_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_P12_BASE64 }}
+          MACOS_DEVELOPER_ID_P12_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN_PATH="$RUNNER_TEMP/fushi-macos-signing.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -base64 24)"
+          P12_PATH="$RUNNER_TEMP/developer-id.p12"
+          printf '%s' "$MACOS_DEVELOPER_ID_P12_BASE64" | base64 --decode > "$P12_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          # 6h 自动锁；不设的话默认 5 分钟无操作即锁，长构建中途 codesign 会失败。
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$P12_PATH" -k "$KEYCHAIN_PATH" \
+            -P "${MACOS_DEVELOPER_ID_P12_PASSWORD:-}" \
+            -T /usr/bin/codesign -T /usr/bin/security -f pkcs12 -A
+          rm -f "$P12_PATH"
+          # 没有这一步，codesign 每次用私钥都会弹「允许访问钥匙串」的 UI 授权，
+          # 无人值守的 runner 上直接挂住。
+          security set-key-partition-list -S apple-tool:,apple:,codesign: \
+            -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH" > /dev/null
+          # 把临时钥匙串放进搜索列表最前面，同时保留 runner 原有的 login 钥匙串。
+          EXISTING_KEYCHAINS=""
+          while IFS= read -r line; do
+            trimmed="$(printf '%s' "$line" | tr -d '"' | sed 's/^ *//;s/ *$//')"
+            if [ -n "$trimmed" ]; then
+              EXISTING_KEYCHAINS="$EXISTING_KEYCHAINS $trimmed"
+            fi
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$KEYCHAIN_PATH" $EXISTING_KEYCHAINS
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN_PATH" \
+            | grep 'Developer ID Application' | sed -n 1p | sed 's/.*) \([0-9A-F]*\) ".*/\1/')"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error title=No Developer ID identity::MACOS_DEVELOPER_ID_P12_BASE64 does not contain a 'Developer ID Application' certificate with its private key."
+            security find-identity -v -p codesigning "$KEYCHAIN_PATH" || true
+            exit 1
+          fi
+          {
+            echo "MACOS_SIGN_IDENTITY=$IDENTITY"
+            echo "MACOS_KEYCHAIN_PATH=$KEYCHAIN_PATH"
+          } >> "$GITHUB_ENV"
+          echo "Developer ID identity: $IDENTITY"
+
+      - name: Sign macOS app with Developer ID
+        id: sign_app
+        if: ${{ !cancelled() && steps.import_cert.outcome == 'success' && steps.mihon_bundle.outcome == 'success' && steps.ffmpeg_bundle.outcome == 'success' && steps.anki_bundle.outcome == 'success' && steps.signing.outputs.macos_signed == 'true' && inputs.mode == 'release' }}
+        working-directory: fushi
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          APP="build/macos/Build/Products/Release/fushi.app"
+          # Release.entitlements 里的 App Group 是 Xcode 变量，codesign 不展开：按 Team ID
+          # 生成展开后的副本（macOS 组名必须带 Team 前缀，Developer ID 下无需描述文件）。
+          WIDGETS_GROUP="$APPLE_TEAM_ID.app.fushi.reader"
+          ENTITLEMENTS="$RUNNER_TEMP/fushi-app-developer-id.entitlements"
+          bash tool/apple/macos_widgets_sign.sh entitlements \
+            macos/Runner/Release.entitlements "$WIDGETS_GROUP" "$ENTITLEMENTS"
+          JVM_ENTITLEMENTS="$RUNNER_TEMP/mihon-jvm.entitlements"
+          if [ ! -d "$APP" ]; then
+            echo "::error title=macOS app missing::Expected $APP"
+            exit 1
+          fi
+          # 捆绑的 Temurin JDK 21 jlink 镜像（Contents/Resources/mihon_bridge）在
+          # 强化运行时下跑 HotSpot 需要 JIT 和可写可执行内存，还要能加载镜像里那堆
+          # 库。这些 entitlement 只给 JVM 可执行体，不进主 app —— 主 app 是 AOT 的
+          # Flutter，给了纯属白白扩大攻击面。
+          cat > "$JVM_ENTITLEMENTS" <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>com.apple.security.cs.allow-jit</key><true/>
+            <key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>
+            <key>com.apple.security.cs.disable-library-validation</key><true/>
+          </dict>
+          </plist>
+          PLIST
+          plutil -lint "$JVM_ENTITLEMENTS"
+          sign_one() {
+            codesign --force --timestamp --options runtime \
+              --keychain "$MACOS_KEYCHAIN_PATH" \
+              --sign "$MACOS_SIGN_IDENTITY" "$@"
+          }
+          # 公证要求 bundle 里**每一个** Mach-O 都带强化运行时 + 安全时间戳，不是
+          # 只有 dylib：Contents/MacOS 下的 ffmpeg/ffprobe、mihon_bridge 里的 JVM
+          # 可执行体同样算，而它们都没有扩展名 —— 所以按 `file` 判定而不是后缀。
+          # 按路径深度倒序，内层先签（codesign 会把内层签名封进外层，顺序反了外层
+          # 立刻失效）。-type f 同时排除了符号链接，jlink 镜像和 framework 里的
+          # 符号链接不能签。
+          MIHON_PREFIX="$APP/Contents/Resources/mihon_bridge/"
+          # 公证服务会解开 jar 检查里面的 Mach-O（2026-10-10 首次 Developer ID 公证被拒，
+          # 12 条错误全在 m-extension-server.jar 内：libwebp-imageio / libzstd-kmp /
+          # JNA libjnidispatch，未签名或无安全时间戳）。下面的 find 只看得到 jar 本身，
+          # 所以先把 jar 里的 Mach-O 解出来逐个签名、写回 jar，并回读校验。
+          # 运行时不校验 jar 哈希（checksums.json 只在构建期检查是否存在）。
+          while IFS= read -r -d '' jar; do
+            jar_abs="$(cd "$(dirname "$jar")" && pwd)/$(basename "$jar")"
+            work="$(mktemp -d "$RUNNER_TEMP/jar-natives.XXXXXX")"
+            unzip -q "$jar_abs" -d "$work"
+            signed_entries=()
+            while IFS= read -r entry; do
+              case "$entry" in */) continue ;; esac
+              if grep -q 'Mach-O' < <(file "$work/$entry"); then
+                echo "signing (in $(basename "$jar")): $entry"
+                sign_one "$work/$entry"
+                signed_entries+=("$entry")
+              fi
+            done < <(unzip -Z1 "$jar_abs")
+            # macOS 自带 bash 3.2：空数组在 set -u 下展开会报 unbound，先判长度。
+            if [ "${#signed_entries[@]}" -gt 0 ]; then
+              (cd "$work" && zip -q "$jar_abs" "${signed_entries[@]}")
+              for entry in "${signed_entries[@]}"; do
+                unzip -p "$jar_abs" "$entry" > "$work/.verify"
+                codesign --verify --strict --verbose=2 "$work/.verify"
+              done
+            fi
+            rm -rf "$work"
+          done < <(find "$MIHON_PREFIX" -type f -name '*.jar' -print0)
+          while IFS= read -r item; do
+            if ! grep -q 'Mach-O' < <(file "$item"); then
+              continue
+            fi
+            case "$item" in
+              "$MIHON_PREFIX"*)
+                echo "signing (jvm): $item"
+                sign_one --entitlements "$JVM_ENTITLEMENTS" "$item"
+                ;;
+              *)
+                echo "signing: $item"
+                sign_one "$item"
+                ;;
+            esac
+          done < <(find "$APP/Contents" -type f \
+            | awk '{ print gsub(/\//, "/") "\t" $0 }' | sort -rn | cut -f2-)
+          # framework bundle 本身（内层 Mach-O 上一轮已签）。
+          while IFS= read -r -d '' item; do
+            echo "signing bundle: $item"
+            sign_one "$item"
+          done < <(find "$APP/Contents/Frameworks" -maxdepth 1 -name '*.framework' -print0 2>/dev/null)
+          # 主屏小组件扩展：上面逐个 Mach-O 的重签不带 entitlements，扩展要带回沙盒与 App Group
+          # 才会被 WidgetKit 加载（内层先于外层）。
+          bash tool/apple/macos_widgets_sign.sh appex "$APP" "$WIDGETS_GROUP" \
+            --timestamp --options runtime \
+            --keychain "$MACOS_KEYCHAIN_PATH" --sign "$MACOS_SIGN_IDENTITY"
+          codesign --force --timestamp --options runtime \
+            --entitlements "$ENTITLEMENTS" \
+            --keychain "$MACOS_KEYCHAIN_PATH" \
+            --sign "$MACOS_SIGN_IDENTITY" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign --display --entitlements - --verbose=4 "$APP"
+
+      - name: Save Mihon offline build kit to native artifact store
+        if: ${{ !cancelled() && steps.mihon_bundle.outcome == 'success' && (inputs.mode == 'pr' || steps.pin_adhoc.outcome == 'success' || steps.sign_app.outcome == 'success') && steps.mihon_bundle.outputs.kit-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.mihon_bundle.outputs.kit-name }}
+          path: ${{ steps.mihon_bundle.outputs.kit-path }}
+
+      - name: Save Mihon desktop runtime to native artifact store
+        if: ${{ !cancelled() && steps.mihon_bundle.outcome == 'success' && (inputs.mode == 'pr' || steps.pin_adhoc.outcome == 'success' || steps.sign_app.outcome == 'success') && steps.mihon_bundle.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_CACHE_PRODUCER: mihon_bundle
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.mihon }}
+          path: ${{ runner.temp }}/mihon-runtime
+
+      - name: Save fushi-anki-sync to native artifact store
+        if: ${{ !cancelled() && steps.anki_bundle.outcome == 'success' && (inputs.mode == 'pr' || steps.pin_adhoc.outcome == 'success' || steps.sign_app.outcome == 'success') && steps.anki_sync_store.outputs.hit != 'true' }}
+        env:
+          # anki_bundle 经构建脚本写出 path（脚本里不出现这个路径）。
+          FUSHI_CI_CACHE_PRODUCER: anki_bundle
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ inputs.mode == 'release' && steps.native_store.outputs.anki_sync_release || steps.native_store.outputs.anki_sync_debug }}
+          path: native/fushi_anki_sync/target/${{ inputs.mode == 'release' && 'release' || 'debug' }}/fushi-anki-sync
+
+      - name: Notarize and staple macOS app
+        if: ${{ success() && steps.signing.outputs.macos_signed == 'true' && inputs.mode == 'release' }}
+        id: notarize_app
+        working-directory: fushi
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: sign
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          APP="build/macos/Build/Products/Release/fushi.app"
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${APPSTORE_API_KEY_ID}.p8"
+          printf '%s\n' "$APPSTORE_API_PRIVATE_KEY" > "$KEY_PATH"
+          NOTARIZE_ZIP="$RUNNER_TEMP/fushi-notarize.zip"
+          # 公证服务只吃 zip/dmg/pkg，且必须 ditto 保留 .app 的符号链接与扩展属性。
+          ditto -c -k --keepParent "$APP" "$NOTARIZE_ZIP"
+          # 成败以公证服务的 status 为准（被拒时 notarytool 照样退出 0），被拒会打印拒绝日志。
+          bash ../tool/notarize_submit.sh "$NOTARIZE_ZIP" "$KEY_PATH" \
+            "$APPSTORE_API_KEY_ID" "$APPSTORE_API_ISSUER_ID"
+          rm -f "$KEY_PATH" "$NOTARIZE_ZIP"
+          # 装订票据：装订后用户离线也能通过 Gatekeeper（不装订则每次首启都要联网）。
+          xcrun stapler staple "$APP"
+
+      - name: Verify notarized macOS app passes Gatekeeper
+        if: ${{ !cancelled() && steps.notarize_app.outcome == 'success' && inputs.mode == 'release' }}
+        working-directory: fushi
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+        run: |
+          set -euo pipefail
+          APP="build/macos/Build/Products/Release/fushi.app"
+          xcrun stapler validate "$APP"
+          spctl --assess --type execute --verbose=4 "$APP"
+
+      - name: Prepare macOS app release asset
+        if: ${{ success() && inputs.mode == 'release' }}
+        working-directory: fushi
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          BUILD_VERSION_NAME: ${{ steps.channel.outputs.build_version_name }}
+          MACOS_SIGNED: ${{ steps.signing.outputs.macos_signed }}
+        run: |
+          set -euo pipefail
+          app_dir="build/macos/Build/Products/Release/fushi.app"
+          out_dir="build/release-artifacts"
+          if [ ! -d "$app_dir" ]; then
+            echo "::error title=macOS app missing::Expected $app_dir"
+            exit 1
+          fi
+          mkdir -p "$out_dir"
+          # 2026-10 起只出 arm64，资产名带 `-arm64`：旧版（universal、可能跑在 Intel
+          # Mac 上）的更新器只认 `-macos.zip`，改名让它们选不中这个 Intel 上启动不了的包。
+          rm -f "$out_dir"/fushi-*-macos.zip "$out_dir"/fushi-*-macos-arm64.zip "$out_dir"/fushi-*-macos-arm64.dmg
+          ditto -c -k --keepParent "$app_dir" "$out_dir/fushi-${BUILD_VERSION_NAME}-macos-arm64.zip"
+          # dmg 只给「网页上手动下载、首次安装」用：拖进 Applications 的标准形态。
+          # 应用内自动更新**只认 zip**（platform_updater.dart 的 -macos-arm64.zip 判据，
+          # 老客户端也只认它），所以 dmg 不进更新清单；两者装的是同一个已装订的 .app。
+          dmg_root="$RUNNER_TEMP/fushi-dmg-root"
+          rm -rf "$dmg_root"
+          mkdir -p "$dmg_root"
+          ditto "$app_dir" "$dmg_root/fushi.app"
+          ln -s /Applications "$dmg_root/Applications"
+          if [ "${MACOS_SIGNED:-false}" != "true" ]; then
+            # 仓库没配 Developer ID 证书时 app 只有 ad-hoc 签名、没公证，Gatekeeper 首次
+            # 打开会拦「Apple 无法验证 fushi.app」。这不是包坏了，把放行步骤随包写清楚。
+            cat > "$dmg_root/打开说明 How to open.txt" <<'TXT'
+          本安装包没有经过 Apple 公证（ad-hoc 签名），首次打开会被 Gatekeeper 拦下，
+          提示「Apple 无法验证 fushi.app 是否包含可能危害 Mac 安全或泄漏隐私的恶意软件」。
+
+          放行方法（任选其一）：
+          1. 先把 fushi.app 拖进「应用程序」，双击打开一次（会被拦），然后打开
+             「系统设置 → 隐私与安全性」，在页面下方找到 fushi，点「仍要打开」。
+          2. 或在「终端」执行：
+             xattr -dr com.apple.quarantine /Applications/fushi.app
+             之后正常双击即可。
+
+          放行一次即可，之后的应用内更新不需要重复。
+
+          ---
+
+          This build is not notarized by Apple (ad-hoc signed), so Gatekeeper blocks
+          the first launch with "Apple could not verify fushi.app is free of malware".
+
+          To allow it (either way):
+          1. Drag fushi.app into Applications and double-click it once (it is blocked),
+             then open System Settings > Privacy & Security, scroll down and click
+             "Open Anyway" next to fushi.
+          2. Or run in Terminal:
+             xattr -dr com.apple.quarantine /Applications/fushi.app
+
+          You only need to do this once; in-app updates do not require it again.
+          TXT
+          fi
+          hdiutil create -volname "Fushi" -srcfolder "$dmg_root" -fs HFS+ \
+            -format UDZO -ov "$out_dir/fushi-${BUILD_VERSION_NAME}-macos-arm64.dmg"
+          rm -rf "$dmg_root"
+          hdiutil verify "$out_dir/fushi-${BUILD_VERSION_NAME}-macos-arm64.dmg"
+
+      # 新版 macOS 对「签了名但没公证」的 dmg 一样拦，所以 dmg 自身也要签名 + 公证 +
+      # 装订（里面的 .app 上面已单独装订，zip 那条路不受影响）。没有 Developer ID 时
+      # dmg 与 zip 一样是 ad-hoc 内容，照常发布。
+      - name: Sign and notarize macOS dmg
+        if: ${{ success() && steps.signing.outputs.macos_signed == 'true' && inputs.mode == 'release' }}
+        id: notarize_dmg
+        working-directory: fushi
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: sign
+          BUILD_VERSION_NAME: ${{ steps.channel.outputs.build_version_name }}
+          APPSTORE_API_KEY_ID: ${{ secrets.APPSTORE_API_KEY_ID }}
+          APPSTORE_API_ISSUER_ID: ${{ secrets.APPSTORE_API_ISSUER_ID }}
+          APPSTORE_API_PRIVATE_KEY: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          DMG="build/release-artifacts/fushi-${BUILD_VERSION_NAME}-macos-arm64.dmg"
+          codesign --force --timestamp --keychain "$MACOS_KEYCHAIN_PATH" \
+            --sign "$MACOS_SIGN_IDENTITY" "$DMG"
+          KEY_PATH="$RUNNER_TEMP/AuthKey_${APPSTORE_API_KEY_ID}.p8"
+          printf '%s\n' "$APPSTORE_API_PRIVATE_KEY" > "$KEY_PATH"
+          bash ../tool/notarize_submit.sh "$DMG" "$KEY_PATH" \
+            "$APPSTORE_API_KEY_ID" "$APPSTORE_API_ISSUER_ID"
+          rm -f "$KEY_PATH"
+          xcrun stapler staple "$DMG"
+
+      - name: Verify notarized macOS dmg passes Gatekeeper
+        if: ${{ !cancelled() && steps.notarize_dmg.outcome == 'success' && inputs.mode == 'release' }}
+        working-directory: fushi
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+          BUILD_VERSION_NAME: ${{ steps.channel.outputs.build_version_name }}
+        run: |
+          set -euo pipefail
+          DMG="build/release-artifacts/fushi-${BUILD_VERSION_NAME}-macos-arm64.dmg"
+          codesign --verify --strict --verbose=2 "$DMG"
+          xcrun stapler validate "$DMG"
+          spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG"
+
+      # The single non-blocking `publish` job downloads this artifact and does
+      # all Release publishing, so macOS builds in parallel with Windows/iOS and
+      # never blocks (or is blocked by) the other platforms.
+      - name: Upload macOS app artifact
+        if: ${{ success() && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: store
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-artifacts-macos
+          path: |
+            fushi/build/release-artifacts/fushi-*-macos-arm64.zip
+            fushi/build/release-artifacts/fushi-*-macos-arm64.dmg
+          if-no-files-found: ignore
+          retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
+
+      # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，
+      # 名字不匹配任何发布 job 的下载（ci_step_independence 规则 4：不是 store）。
+      - name: Upload macOS app for failure diagnosis
+        if: ${{ failure() && inputs.mode == 'release' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-desktop-macos-${{ github.run_attempt }}
+          path: |
+            fushi/build/release-artifacts/fushi-*-macos-arm64.zip
+            fushi/build/release-artifacts/fushi-*-macos-arm64.dmg
+          if-no-files-found: ignore
+          retention-days: 7

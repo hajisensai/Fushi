@@ -27,8 +27,10 @@ $AppRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 Set-Location $AppRoot
 $specJson = Get-Content -Raw -Encoding UTF8 $Spec | ConvertFrom-Json
 if ([string]::IsNullOrWhiteSpace($Only)) { $Only = $specJson.scenes }
-$flutterBin = "D:\flutter_sdk\flutter_3.50.0\bin"
-$dart = if (Test-Path "$flutterBin\dart.bat") { "$flutterBin\dart.bat" } else { "dart" }
+$repoRoot = Split-Path -Parent $AppRoot.Path
+. (Join-Path $repoRoot 'tool/flutter_sdk_env.ps1')
+$env:FUSHI_FLUTTER = Use-FushiFlutterSdk -RepoRoot $repoRoot
+$dart = Join-Path $env:FLUTTER_ROOT 'bin\dart.bat'
 
 $rawRoot = Join-Path $AppRoot "build\site_previews\raw"
 $before = @(Get-ChildItem $rawRoot -Directory -ErrorAction SilentlyContinue | ForEach-Object FullName)

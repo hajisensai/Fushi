@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/galgame_helper_installer.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 /// BUG-1449：helper 改为**构建期**解压成普通文件随包，消灭「需要与本体保持同步的第二份副本」。
 ///
 /// 旧模型（helper 走网络下载时的设计）是：随包发 zip + sha256 侧车 → 运行期校验、解压、
@@ -102,7 +104,7 @@ void main() {
   group('两个 workflow 都走构建期解压，不再随包发 zip (BUG-1449)', () {
     for (final File wf in workflows) {
       test('${wf.path.split('/').last} 调用共用脚本且不复制 zip 到 galgame_helper', () {
-        final String src = wf.readAsStringSync();
+        final String src = workflowRuns(wf.uri.pathSegments.last, 'windows');
         expect(
           src.contains('install_into_bundle.ps1'),
           isTrue,

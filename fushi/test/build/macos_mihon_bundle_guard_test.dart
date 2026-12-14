@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 void main() {
   test(
     'macOS debug launcher builds, bundles, and verifies the Mihon bridge',
@@ -101,7 +103,7 @@ void main() {
       '../.github/workflows/release-desktop.yml',
       '../.github/workflows/build-multiplatform.yml',
     ]) {
-      final String workflow = File(path).readAsStringSync();
+      final String workflow = workflowRuns(path.split('/').last, 'macos');
 
       expect(
         workflow,

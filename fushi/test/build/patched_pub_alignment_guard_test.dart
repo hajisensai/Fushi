@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 import '../../tool/patched_pub.dart';
 import '../helpers/pubspec_lock.dart';
 
@@ -137,16 +139,12 @@ void main() {
   // `patched_pub.dart check` 诊断子命令，由干净 runner 上的 CI job 显式调用；这里只
   // 钉住那一步还在、且在 pub get 之后（判据本身的单测在 patched_pub_test.dart）。
   test('pub cache 残留诊断由干净 runner 上的 CI job 调用（main.yml build，pub get 之后）', () {
-    final String main = read('.github/workflows/main.yml');
-    final int build = main.indexOf('\n  build:\n');
-    final int next = main.indexOf(
-      RegExp(r'\n  [a-z][a-z0-9_-]*:\n'),
-      build + 1,
+    final List<YamlMap> steps = workflowDirectSteps('main.yml', 'build');
+    final int get = steps.indexWhere(
+      (YamlMap s) => s['run'] == 'flutter pub get',
     );
-    final String job = main.substring(build, next < 0 ? main.length : next);
-    final int get = job.indexOf('run: flutter pub get');
-    final int check = job.indexOf(
-      'run: dart fushi/tool/patched_pub.dart check',
+    final int check = steps.indexWhere(
+      (YamlMap s) => s['run'] == 'dart fushi/tool/patched_pub.dart check',
     );
     expect(get, greaterThan(0), reason: 'main.yml build 没有 pub get 了？');
     expect(
