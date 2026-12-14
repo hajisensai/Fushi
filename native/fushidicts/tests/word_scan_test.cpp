@@ -75,6 +75,13 @@ int main() {
   // scan_length 截断：长串只取前 N 个码点窗口（日语逐字）。
   expect_eq("scan-length-window", scan_candidates(jp_full, 1), {jp_one});
 
+  // BUG-6167：软连字符 U+00AD 是词内字符——un\u00ADder\u00ADstand 只能整词出候选，
+  // 不得在 "un" / "un\u00AD" / "un\u00ADder" 处切出词中片段。
+  const std::string shy = "\xC2\xAD";
+  const std::string shy_word = "un" + shy + "der" + shy + "stand";
+  expect_eq("soft-hyphen-word-internal", scan_candidates(shy_word + " it", 16),
+            {shy_word + " it", shy_word});
+
   // 空串与全空白：无候选。
   expect_eq("empty", scan_candidates("", 16), {});
   expect_eq("spaces-only", scan_candidates("   ", 16), {});

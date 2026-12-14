@@ -134,6 +134,18 @@ void main() {
         greaterThan(overlayAt),
         reason: '原「切主窗词典 tab」路由必须保留为回落（覆盖窗不可用时）',
       );
+      // BUG-6170：回落路由与覆盖窗同一把取词（拉丁词从词首起查），不得直调日语分词器。
+      final String fallback = fn.substring(overlayAt, tabAt);
+      expect(
+        fallback.contains('lookupWordAtIndex(text, index)'),
+        isTrue,
+        reason: '回落路由必须走 lookupWordAtIndex（点 understand 的 s 查 understand）',
+      );
+      expect(
+        fallback.contains('JapaneseLanguage.instance.wordFromIndex('),
+        isFalse,
+        reason: '回落路由直调日语分词器会从被点字母起查英文（BUG-6170）',
+      );
     });
 
     test('app 级路由（AudiobookSessionHost → AppModel）：覆盖窗优先，in-app 宿主回落保留', () {

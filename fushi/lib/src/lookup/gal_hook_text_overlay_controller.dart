@@ -21,6 +21,7 @@ import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/lookup/global_lookup_channel.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
+import 'package:fushi/src/lookup/latin_word_lookup.dart';
 import 'package:fushi/src/lookup/gal_line_tts.dart';
 import 'package:fushi/src/lookup/gal_line_tts_player.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
@@ -2544,10 +2545,9 @@ class GalHookTextOverlayController extends ChangeNotifier {
       );
       return;
     }
-    final String term = (await JapaneseLanguage.instance.wordFromIndex(
-      text: entry.text,
-      index: index,
-    )).trim();
+    // 与其它点字查词入口同一把取词（拉丁词从词首起查、缩合形后半截退到整词，
+    // BUG-6170 / BUG-6169）；日文仍原样交给日语分词器。
+    final String term = (await lookupWordAtIndex(entry.text, index)).trim();
     if (term.isEmpty) return;
     await GlobalLookupController.instance.lookupText(
       term,
