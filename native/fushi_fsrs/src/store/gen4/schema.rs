@@ -75,11 +75,13 @@ use rusqlite::Connection;
 /// 两边的表合起来才是终态，另起新号，不复用任何一边进过构建的号）。
 /// BUG-5525 起 `40028`（缓存层派生表 `rwkv_last` 与卡行删除时连带删它的触发器 `cards_gone_rwkv_last`，`cache.rs`
 /// `DDL`）：第一次给已有用户的新代库升号，只加对象，走 [ADDITIVE_FROM] 的就地升级。
-/// 查词事件起 `40029`（派生表 `lookup_ix` 与它的三个索引 `lookup_id` / `lookup_word` / `lookup_card`，种类 16 `Lookup` 的投影，
+/// 查词事件起 `40029`（派生表 `lookup_ix` 与它的两个索引 `lookup_id` / `lookup_word`，种类 16 `Lookup` 的投影，
 /// `derive.rs` `touch`、`cmd/lookups.rs`；docs/specs/2026-12-11-srs-rwkv-content-lookup.md「实现契约 A」）：只加对象，
 /// 就地升级；存量真相里旧版本原样存着的种类 16 由缓存层的就地升级 `LookupFill` 补进来（`cache.rs`）。
+/// 查词彻底清除起 `40030`（`lookup_ix` 的部分索引 `lookup_card`：清卡 / 清笔记时按卡找关联的查词，`cmd/lookups.rs`
+/// `purge_linked`）：只加对象，就地升级。40029 的形状不改写——它可能已随 debug / TestFlight 包进了用户的库，一个号只对应一种形状。
 /// 整批推送前每个改表的 PR 各自用分到的号。
-pub const SCHEMA: i64 = 40_029;
+pub const SCHEMA: i64 = 40_030;
 
 /// 可以就地升到 [SCHEMA] 的旧号：从这些号到 [SCHEMA] 只**新增**表 / 索引 / 触发器（没改、没删任何已有对象），
 /// [install] 每次开库都跑的 `CREATE … IF NOT EXISTS` 补齐新对象、再写下 [SCHEMA]，就是完整的升级。新对象若是派生
@@ -88,8 +90,9 @@ pub const SCHEMA: i64 = 40_029;
 /// 「旧号形状的库开一次 = 新建库的形状」。升级后的库旧版本打不开（[check_kind] 的「比本版本新」）。
 ///
 /// - 40027 → 40028：`rwkv_last` + `cards_gone_rwkv_last`（BUG-5525）。
-/// - 40028 → 40029：`lookup_ix` + `lookup_id` + `lookup_word` + `lookup_card`（查词事件）。
-pub(crate) const ADDITIVE_FROM: &[i64] = &[40_027, 40_028];
+/// - 40028 → 40029：`lookup_ix` + `lookup_id` + `lookup_word`（查词事件）。
+/// - 40029 → 40030：`lookup_card`（查词彻底清除）。
+pub(crate) const ADDITIVE_FROM: &[i64] = &[40_027, 40_028, 40_029];
 
 /// 新代的号段从这里起：`schema` 小于它的都不是新代库（协议 3 的 1～29 与封存值 39999）。
 pub const GEN_FLOOR: i64 = 40_000;
