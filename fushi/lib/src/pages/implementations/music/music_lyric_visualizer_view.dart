@@ -1267,7 +1267,7 @@ class _LyricVisualizerTuningPanelState
                   MediaQuery.sizeOf(context).height * 0.25,
                 ),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: FushiM3eShape.smallRadius,
                   child: preview(context, _diff()),
                 ),
               ),

@@ -1180,7 +1180,7 @@ class _PluginWideCard extends ConsumerWidget {
                             ),
                             decoration: BoxDecoration(
                               color: Colors.black.withValues(alpha: 0.65),
-                              borderRadius: BorderRadius.circular(6),
+                              borderRadius: FushiBorderRadius.chip,
                             ),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
