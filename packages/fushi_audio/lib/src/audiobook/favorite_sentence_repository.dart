@@ -20,7 +20,9 @@ const String kFavoriteSentenceSourceLyrics = 'lyrics';
 /// 分桶可直接对照。出处身份 = `galgames.id`。
 const String kFavoriteSentenceSourceGame = 'game';
 
-/// 漫画阅读器（本地卷 / 在线下载）的制卡句。出处身份 = bookKey + 页码。
+/// 漫画阅读器（本地卷 / 在线下载）的制卡句与收藏句。出处身份 = bookKey + 章
+/// （[FavoriteSentence.mangaChapterKey]，没有分章的本地卷为 null）+ 页码
+/// （[FavoriteSentence.sectionIndex]）+ 页内气泡序号（[FavoriteSentence.normCharOffset]）。
 const String kFavoriteSentenceSourceManga = 'manga';
 
 /// 音乐模块歌词（v130 起）的制卡句。与 `kStatSourceMusic` 逐字节同值；出处身份 =
@@ -144,6 +146,18 @@ class FavoriteSentence {
   final String? chapterLabel;
   final DateTime createdAt;
   final String? bookKey;
+
+  /// 句子在条目里的位置，两级：[sectionIndex] 是第几节，[normCharOffset] 是节内的
+  /// **位置序数**——可以排序、比较，不是不透明标识。各来源的口径：
+  ///
+  /// | 来源 | [sectionIndex] | [normCharOffset] |
+  /// |---|---|---|
+  /// | 书 / 有声书 | 章节序号 | 章内归一化字符偏移 |
+  /// | 视频 / 网页视频 / 音乐 / 歌词 | — | cue 起点毫秒（[normCharLength] = 时长） |
+  /// | 漫画 | 页码 | 页内气泡序号 |
+  ///
+  /// 两者都是跨设备内容键（[FavoriteSentenceRepository.itemKey]）的一部分。位置之外
+  /// 的身份（漫画的章）不往这两个字段里塞，见 [mangaChapterKey]。
   final int? sectionIndex;
   final int? normCharOffset;
   final int? normCharLength;
@@ -184,7 +198,17 @@ class FavoriteSentence {
   /// `streamSpecJson` 同形），收藏夹 / 遥控据此重建播放客户端。与 [originSourceId]
   /// 成对：合并时随来源身份一起取记着的一侧。wire 可选字段 `originLocator`，旧版本
   /// 读到会忽略。
+  ///
+  /// 漫画例外：章节式漫画一本书（[bookKey]）下各章页码各自从头编号，章键记在这里
+  /// 并且是内容身份的一部分（[mangaChapterKey]），不随「取记着的一侧」合并。
   final String? originLocator;
+
+  /// 漫画收藏句所在的章（拍板 pr5155c）：同一本漫画不同章里页码、气泡序号都会
+  /// 重复，章键进内容键才分得开。只对 [kFavoriteSentenceSourceManga] 有值；没有
+  /// 分章的本地卷、以及其它一切来源为 null（它们的 [originLocator] 是重开规格，
+  /// 不是身份）。
+  String? get mangaChapterKey =>
+      source == kFavoriteSentenceSourceManga ? originLocator : null;
 
   /// 收藏那一刻这句时间窗内**主字幕流**的原文（v187，拍板台
   /// `design-favorite-mining-subtitle-tracks`），批量制卡渲染 `{primary-subtitle}`。这句出自
@@ -378,11 +402,16 @@ class FavoriteSentenceRepository {
   /// 三处共用同一函数，杜绝键分叉）。`收藏句无稳定 id`（本机随机），只能靠内容四元组。
   /// text 长度前缀防分隔符伪造字段边界；可空字段用显式 `<null>` 哨兵，避免 null 与空串/0
   /// 撞键。与 `AggregateMergeService._favoriteSentenceContentKey`（已改为委托本函数）一致。
+  ///
+  /// [mangaChapterKey]（[FavoriteSentence.mangaChapterKey]）非空时作为第五段接在后面
+  /// （同样带长度前缀）；为 null 时键与四元组时代逐字节相同，存量收藏与已发出去的
+  /// 墓碑都不换键。
   static String itemKey({
     required String text,
     required String? bookKey,
     required int? sectionIndex,
     required int? normCharOffset,
+    String? mangaChapterKey,
   }) {
     const String nul = '<null>';
     final String bk = bookKey ?? nul;
@@ -390,7 +419,10 @@ class FavoriteSentenceRepository {
     final String offset = normCharOffset == null
         ? nul
         : normCharOffset.toString();
-    return '${text.length}:$text|$bk|$section|$offset';
+    final String chapter = mangaChapterKey == null
+        ? ''
+        : '|${mangaChapterKey.length}:$mangaChapterKey';
+    return '${text.length}:$text|$bk|$section|$offset$chapter';
   }
 
   /// [itemKey] 的便捷重载：直接从一条收藏句取内容键。
@@ -399,6 +431,7 @@ class FavoriteSentenceRepository {
     bookKey: s.bookKey,
     sectionIndex: s.sectionIndex,
     normCharOffset: s.normCharOffset,
+    mangaChapterKey: s.mangaChapterKey,
   );
 
   /// 写删除墓碑（取消收藏 → 传播删除）。
@@ -512,16 +545,21 @@ class FavoriteSentenceRepository {
   /// 精确匹配，命中即返回该条 id 供 [removeById] 精确删除，杜绝 Bug C 的身份键坍缩误删 /
   /// 误点亮（同章重复短句 offset 均 null 时内容键相同，也只命中最新的那一条，removeById
   /// 按返回 id 删，不会连坐删掉另一条同内容记录）。
+  ///
+  /// [mangaChapter]：漫画收藏句传 `Value(章键)`（没有分章的本地卷传 `Value(null)`），
+  /// 章是它内容身份的一段（[FavoriteSentence.mangaChapterKey]）；别的来源不传。
   Future<String?> matchedFavoriteId({
     required String text,
     required String? bookKey,
     required int? sectionIndex,
     required int? normCharOffset,
+    Value<String?> mangaChapter = const Value<String?>.absent(),
   }) async => (await _db.findFavoriteSentenceByContent(
     text: text,
     bookKey: bookKey,
     sectionIndex: sectionIndex,
     normCharOffset: normCharOffset,
+    originLocator: mangaChapter,
   ))?.id;
 
   Future<bool> isFavorited({

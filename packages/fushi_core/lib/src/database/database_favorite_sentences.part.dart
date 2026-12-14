@@ -100,11 +100,17 @@ mixin _FushiDbFavoriteSentences on _$FushiDatabase, _FushiDbInfra {
 
   /// 按内容四元组（正文 + 出处 + 章节 + 锚点；可空字段 null 只匹配 null）取**最新**
   /// 收藏的一条——与旧仓库在「新收藏在前」的列表里取第一条匹配同一口径。
+  ///
+  /// [originLocator] 给了（哪怕是 `Value(null)`）就另按这一列精确匹配：内容身份带
+  /// 「条目内分部」的来源（漫画的章，`FavoriteSentence.mangaChapterKey`）用它把同页
+  /// 同气泡、不同章的同一句分开。缺省不看这一列——别的来源在这一列放的是重开规格，
+  /// 不是身份。
   Future<FavoriteSentenceRow?> findFavoriteSentenceByContent({
     required String text,
     required String? bookKey,
     required int? sectionIndex,
     required int? normCharOffset,
+    Value<String?> originLocator = const Value<String?>.absent(),
   }) =>
       (select(favoriteSentences)
             ..where(
@@ -112,7 +118,13 @@ mixin _FushiDbFavoriteSentences on _$FushiDatabase, _FushiDbInfra {
                   t.sentence.equals(text) &
                   _nullableEquals<String>(t.bookKey, bookKey) &
                   _nullableEquals<int>(t.sectionIndex, sectionIndex) &
-                  _nullableEquals<int>(t.normCharOffset, normCharOffset),
+                  _nullableEquals<int>(t.normCharOffset, normCharOffset) &
+                  (originLocator.present
+                      ? _nullableEquals<String>(
+                          t.originLocator,
+                          originLocator.value,
+                        )
+                      : const Constant<bool>(true)),
             )
             ..orderBy(_newestFirst)
             ..limit(1))
