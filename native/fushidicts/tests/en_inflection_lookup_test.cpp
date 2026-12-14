@@ -32,7 +32,8 @@
 //      第二个词是小品词时才做；代词换占位词（transforms JSON 顶层 phrasePlaceholders）
 //      原先没有。G 组覆盖；把 deinflect_phrasal 1) 的守卫改回 next_is_phrasal_word →
 //      G1/G2/G6/G7 红；删掉 deinflect_placeholders 的调用 → G3~G5 红；去掉
-//      requiresFollowingWord → G8 红。
+//      requiresFollowingWord → G8 红；占位词表里与原词相同的项若仍算一个取值（重复
+//      递归同一串）→ G12 红。
 //
 //   4) 正字法约束（BUG-5904）：词性通配词典上 used → us、bigger → bigg / bigge 这类拼写
 //      上不可能的假原形。修法是 en.json 规则的 stemExclude（Deinflector::stem_admitted
@@ -424,6 +425,22 @@ int main(int argc, char** argv) {
     expect_no_lemma(lk, "my call", "your call", "G10 the first token is never a placeholder");
     // 动词规则作用于首词时输出 v_phr，名词词条收不下。
     expect_no_lemma(lk, "birding of prey", "bird of prey", "G11 verb head rule does not land on a noun entry");
+
+    // 每种代词组合只生成一次：代词本身也是占位词（"your" 的占位词里有 "your"）时，
+    // 「换成自己」与「保留原词」是同一个串，不得各递归一遍。两个代词位里第一个保留、
+    // 第二个换成 one's 的串应恰好出现一次（只经过 pronoun placeholder 一步）。
+    {
+      const std::string query = "give your best to your friends";
+      const std::string want = "give your best to one's friends";
+      int hits = 0;
+      for (const auto& r : d.deinflect(query)) {
+        if (r.text == want && r.trace.size() == 1 && r.trace[0].name == "pronoun placeholder") hits++;
+      }
+      if (hits != 1) {
+        fail("G12 deinflect(\"" + query + "\") produced \"" + want + "\" via one pronoun placeholder step " +
+             std::to_string(hits) + " times, want exactly 1");
+      }
+    }
   }
 
   if (g_fail) {

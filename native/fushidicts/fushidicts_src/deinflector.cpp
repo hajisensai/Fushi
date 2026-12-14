@@ -674,13 +674,18 @@ void Deinflector::deinflect_placeholders(const PhrasalLanguage& pl, const std::s
   for (const auto& rule : pl.placeholder_rules) {
     if (!admits(conditions, rule.conditions_in)) continue;
     const uint64_t next_conditions = rule.conditions_out != 0 ? chain(conditions, rule.conditions_out) : conditions;
-    // 每个代词位的取值：0 = 保留原词，k = 第 k 个占位词。全保留的组合跳过。
+    // 每个代词位的取值：0 = 保留原词，k = 第 k 个占位词。占位词表里与原词相同的那项
+    // （"your" 的占位词里就有 "your"）不进 choices：它与「保留原词」是同一个串，放进来
+    // 会让 (恒等, k) 与 (0, k) 生成同一串、重复递归。这样每个非全 0 组合都至少换掉一个
+    // 词且两两生成的串不同；全保留的组合由里程表从 1 起步跳过。
     std::vector<std::vector<std::string>> choices;
     for (size_t slot : slots) {
       const bool last = slot + 1 == tokens.size();
       auto& list = choices.emplace_back();
       for (const auto& p : pl.placeholder_forms.at(tokens[slot])) {
-        if (!(last && p.requires_following_word)) list.push_back(p.text);
+        if (last && p.requires_following_word) continue;
+        if (p.text == tokens[slot]) continue;
+        list.push_back(p.text);
       }
     }
     std::vector<size_t> pick(slots.size(), 0);
@@ -689,15 +694,9 @@ void Deinflector::deinflect_placeholders(const PhrasalLanguage& pl, const std::s
       while (k < pick.size() && ++pick[k] > choices[k].size()) pick[k++] = 0;
       if (k == pick.size()) break;
       std::vector<std::string> out = tokens;
-      bool changed = false;
       for (size_t j = 0; j < slots.size(); j++) {
-        if (pick[j] == 0) continue;
-        const std::string& placeholder = choices[j][pick[j] - 1];
-        if (placeholder == tokens[slots[j]]) continue;
-        out[slots[j]] = placeholder;
-        changed = true;
+        if (pick[j] != 0) out[slots[j]] = choices[j][pick[j] - 1];
       }
-      if (!changed) continue;
       std::string transformed = out[0];
       for (size_t j = 1; j < out.size(); j++) transformed += " " + out[j];
       trace.push_back(groups_[rule.group_id]);
