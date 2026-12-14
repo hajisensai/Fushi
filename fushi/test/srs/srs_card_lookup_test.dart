@@ -1,6 +1,7 @@
 // 复习卡面查词：原生区按字取词 → 查词弹窗（与阅读器同一套弹窗引擎）；弹窗里继续嵌套查；
 // 卡面原有点击（点例句显示注音）不被取词吃掉，取词 / 显示注音用掉的点按也不报卡面手势；卡面链接只放行 Fushi 来源跳转。
 // 复习页整页（按键不评分、Esc 关弹窗回焦点）见 srs_pages_test.dart 的「卡面查词」组。
+import 'dart:convert' show base64Decode;
 import 'dart:async';
 import 'dart:ui' show BoxHeightStyle;
 
@@ -33,8 +34,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/srs/srs_card_origin.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
-    show RemoteMineResult;
+import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 
@@ -128,6 +128,7 @@ void main() {
     SrsCardLookupCardSource? Function()? cardSource,
     void Function(SrsCardGestureEvent)? onCardGesture,
     VoidCallback? onClosed,
+    FakeAnkiRepository? ankiRepository,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -142,7 +143,9 @@ void main() {
       ProviderScope(
         overrides: <Override>[
           appProvider.overrideWith((Ref ref) => app),
-          ...popupMiningTargetTestOverrides(),
+          if (ankiRepository != null)
+            ankiRepositoryProvider.overrideWith((Ref ref) => ankiRepository),
+          ...popupMiningTargetTestOverrides(anki: ankiRepository == null),
           srsCardLookupSearchProvider.overrideWithValue(_fakeSearch),
           srsMediaStoreProvider.overrideWith(
             (Ref ref) async => null as SrsMediaStore?,
@@ -391,110 +394,108 @@ void main() {
     });
   });
 
-  // app 内浏览器的扩展查词（用户报「fushi 内浏览器的浏览器插件制卡没有媒体」）：发起表面能带
-  // 媒体时制卡走它（沉浸制卡），说没有媒体时照常走纯文本制卡。
-  group('发起表面带媒体制卡（SrsCardLookupMediaMiner）', () {
-    testWidgets('有媒体：走表面的沉浸制卡，带卡片来源，不碰纯文本制卡', (WidgetTester tester) async {
+  // app 内浏览器的扩展查词（用户报「fushi 内浏览器的浏览器插件制卡没有媒体」）：发起表面能给
+  // 媒体素材时带媒体制卡，说没有媒体时照常走纯文本制卡。两条路都落**本机制卡链**
+  // （ankiRepositoryProvider），结局走同一个呈现口（PR#5193 复审：此前带媒体那条借了主机替对端
+  // 制卡的服务，落进主机链、绕过待发队列 / 制卡到已配对设备，结局另写一份呈现）。
+  group('发起表面带媒体制卡（SrsCardLookupMediaSource）', () {
+    testWidgets('有媒体：落本机制卡链，带卡片来源，结局带 note id', (WidgetTester tester) async {
+      final _LandingAnkiRepository repo = _LandingAnkiRepository();
       final SrsCardLookupController lookup = await pumpCard(
         tester,
         answer: true,
+        ankiRepository: repo,
         cardSource: () =>
             (title: 'ページ', url: Uri.parse('https://example.jp/v/1')),
       );
-      final _FakeMediaMiner miner = _FakeMediaMiner(
-        const RemoteMineResult(result: 'success', deckName: 'Deck'),
-      );
+      final _FakeMediaSource source = _FakeMediaSource();
       lookup.lookup(
         SrsCardLookupRequest(
           term: '図書館',
           anchor: const Rect.fromLTWH(10, 10, 20, 20),
           sentence: '図書館に通う。',
-          origin: miner,
-        ),
-      );
-      await settlePopup(tester);
-      final Finder host = find.byType(SrsCardLookupHost);
-      final DictionaryPageMixin page =
-          tester.state(host) as DictionaryPageMixin;
-      final FakeAnkiRepository repo =
-          ProviderScope.containerOf(
-                tester.element(host),
-              ).read(ankiRepositoryProvider)
-              as FakeAnkiRepository;
-      final MinePopupResult result = await page.onMineEntry(<String, String>{
-        'expression': '図書館',
-        'sentence': '',
-      });
-      await tester.pump(const Duration(seconds: 5));
-      expect(result.ankiConnect, isTrue);
-      expect(miner.calls, hasLength(1));
-      expect(
-        miner.calls.single.fields['sentence'],
-        '図書館に通う。',
-        reason: '例句兜底与纯文本制卡同一份',
-      );
-      expect(miner.calls.single.documentTitle, 'ページ');
-      expect(miner.calls.single.sourceUrl, 'https://example.jp/v/1');
-      expect(repo.minedContexts, isEmpty);
-    });
-
-    testWidgets('没有媒体（表面回 null）：照常走纯文本制卡', (WidgetTester tester) async {
-      final SrsCardLookupController lookup = await pumpCard(
-        tester,
-        answer: true,
-      );
-      final _FakeMediaMiner miner = _FakeMediaMiner(null);
-      lookup.lookup(
-        SrsCardLookupRequest(
-          term: '図書館',
-          anchor: const Rect.fromLTWH(10, 10, 20, 20),
-          origin: miner,
-        ),
-      );
-      await settlePopup(tester);
-      final Finder host = find.byType(SrsCardLookupHost);
-      final DictionaryPageMixin page =
-          tester.state(host) as DictionaryPageMixin;
-      final FakeAnkiRepository repo =
-          ProviderScope.containerOf(
-                tester.element(host),
-              ).read(ankiRepositoryProvider)
-              as FakeAnkiRepository;
-      await expectLater(
-        page.onMineEntry(<String, String>{'sentence': 's'}),
-        throwsUnimplementedError,
-      );
-      await tester.pump(const Duration(seconds: 5));
-      expect(miner.calls, hasLength(1));
-      expect(repo.minedContexts, hasLength(1));
-    });
-
-    testWidgets('重复 / 失败：原因交给弹窗就地说', (WidgetTester tester) async {
-      final SrsCardLookupController lookup = await pumpCard(
-        tester,
-        answer: true,
-      );
-      final _FakeMediaMiner miner = _FakeMediaMiner(
-        const RemoteMineResult(result: 'duplicate'),
-      );
-      lookup.lookup(
-        SrsCardLookupRequest(
-          term: '図書館',
-          anchor: const Rect.fromLTWH(10, 10, 20, 20),
-          origin: miner,
+          origin: source,
         ),
       );
       await settlePopup(tester);
       final DictionaryPageMixin page =
           tester.state(find.byType(SrsCardLookupHost)) as DictionaryPageMixin;
-      final MinePopupResult dup = await page.onMineEntry(<String, String>{});
-      expect(dup.duplicate, isTrue);
-      miner.result = const RemoteMineResult(result: 'error', message: '理由');
-      final MinePopupResult failed = await page.onMineEntry(<String, String>{});
-      expect(failed.ankiConnect, isFalse);
-      expect(failed.duplicate, isFalse);
-      expect(failed.message, '理由');
+      final MinePopupResult? result = await tester.runAsync(
+        () => page.onMineEntry(<String, String>{
+          'expression': '図書館',
+          'sentence': '',
+        }),
+      );
       await tester.pump(const Duration(seconds: 5));
+      expect(source.calls, hasLength(1));
+      expect(
+        source.calls.single.fields['sentence'],
+        '図書館に通う。',
+        reason: '例句兜底与纯文本制卡同一份',
+      );
+      expect(source.calls.single.documentTitle, 'ページ');
+      expect(source.calls.single.sourceUrl, 'https://example.jp/v/1');
+      expect(repo.minedContexts, hasLength(1), reason: '卡落进本机制卡链');
+      expect(repo.minedContexts.single.sourceUrl, 'https://example.jp/v/1');
+      expect(repo.minedContexts.single.documentTitle, 'ページ');
+      expect(result!.ankiConnect, isTrue);
+      expect(result.noteId, 7, reason: '与纯文本制卡同一呈现口：带回 note id 进「最新可改」');
+    });
+
+    testWidgets('没有媒体（表面回 null）：照常走纯文本制卡', (WidgetTester tester) async {
+      final _LandingAnkiRepository repo = _LandingAnkiRepository();
+      final SrsCardLookupController lookup = await pumpCard(
+        tester,
+        answer: true,
+        ankiRepository: repo,
+      );
+      final _FakeMediaSource source = _FakeMediaSource()..hasMedia = false;
+      lookup.lookup(
+        SrsCardLookupRequest(
+          term: '図書館',
+          anchor: const Rect.fromLTWH(10, 10, 20, 20),
+          origin: source,
+        ),
+      );
+      await settlePopup(tester);
+      final DictionaryPageMixin page =
+          tester.state(find.byType(SrsCardLookupHost)) as DictionaryPageMixin;
+      final MinePopupResult? result = await tester.runAsync(
+        () => page.onMineEntry(<String, String>{'sentence': 's'}),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(source.calls, hasLength(1));
+      expect(repo.minedContexts, hasLength(1));
+      expect(result!.noteId, 7);
+    });
+
+    testWidgets('落卡前就中止（时间窗无效）：原因交给弹窗就地说，不碰仓库', (WidgetTester tester) async {
+      final _LandingAnkiRepository repo = _LandingAnkiRepository();
+      final SrsCardLookupController lookup = await pumpCard(
+        tester,
+        answer: true,
+        ankiRepository: repo,
+      );
+      final _FakeMediaSource source = _FakeMediaSource()
+        ..youtubeZeroWindow = true;
+      lookup.lookup(
+        SrsCardLookupRequest(
+          term: '図書館',
+          anchor: const Rect.fromLTWH(10, 10, 20, 20),
+          origin: source,
+        ),
+      );
+      await settlePopup(tester);
+      final DictionaryPageMixin page =
+          tester.state(find.byType(SrsCardLookupHost)) as DictionaryPageMixin;
+      final MinePopupResult? failed = await tester.runAsync(
+        () => page.onMineEntry(<String, String>{}),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(repo.minedContexts, isEmpty);
+      expect(failed!.ankiConnect, isFalse);
+      expect(failed.duplicate, isFalse);
+      expect(failed.message, contains('时间窗无效'));
     });
   });
 
@@ -887,11 +888,30 @@ void main() {
   });
 }
 
-/// 能带媒体制卡的假取词表面（app 内浏览器扩展查词表面的替身）。
-class _FakeMediaMiner implements SrsCardLookupSurface, SrsCardLookupMediaMiner {
-  _FakeMediaMiner(this.result);
+const String _onePixelPng =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
 
-  RemoteMineResult? result;
+/// 落卡成功并带回 note id 的本机制卡仓库替身。
+class _LandingAnkiRepository extends FakeAnkiRepository {
+  @override
+  Future<MineOutcome> mineEntry({
+    required String rawPayloadJson,
+    required AnkiMiningContext context,
+  }) async {
+    minedContexts.add(context);
+    return const MineOutcome.success(noteId: 7, deckName: 'Deck');
+  }
+}
+
+/// 能给制卡提供媒体素材的假取词表面（app 内浏览器扩展查词表面的替身）。
+class _FakeMediaSource
+    implements SrsCardLookupSurface, SrsCardLookupMediaSource {
+  /// false = 此刻没有媒体（回 null）。
+  bool hasMedia = true;
+
+  /// 给一个 YouTube 零长度时间窗（管线在落卡前就中止）。
+  bool youtubeZeroWindow = false;
+
   final List<
     ({Map<String, String> fields, String? documentTitle, String? sourceUrl})
   >
@@ -901,7 +921,7 @@ class _FakeMediaMiner implements SrsCardLookupSurface, SrsCardLookupMediaMiner {
       >[];
 
   @override
-  Future<RemoteMineResult?> mineWithMedia(
+  Future<ImmersionMinePayload?> miningMediaPayload(
     Map<String, String> fields, {
     required String? documentTitle,
     required String? sourceUrl,
@@ -911,7 +931,18 @@ class _FakeMediaMiner implements SrsCardLookupSurface, SrsCardLookupMediaMiner {
       documentTitle: documentTitle,
       sourceUrl: sourceUrl,
     ));
-    return result;
+    if (!hasMedia) return null;
+    return ImmersionMinePayload(
+      fields: fields,
+      sentence: fields['sentence'] ?? '',
+      documentTitle: documentTitle,
+      sourceUrl: sourceUrl,
+      // 页面的当前解码帧（1×1 PNG）：沉浸制卡不出无媒体的空壳卡。
+      screenshotBytes: youtubeZeroWindow ? null : base64Decode(_onePixelPng),
+      youtubeVideoId: youtubeZeroWindow ? 'vid' : null,
+      clipStartMs: youtubeZeroWindow ? 1000 : null,
+      clipEndMs: youtubeZeroWindow ? 1000 : null,
+    );
   }
 
   @override

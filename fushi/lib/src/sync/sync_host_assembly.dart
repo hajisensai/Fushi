@@ -15,8 +15,6 @@ import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi/src/models/music_host.dart';
 import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/models/dictionary_lookup_service.dart';
-import 'package:fushi_engine/mining/sentence_audio_format.dart'
-    show SentenceAudioFormat;
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
@@ -40,8 +38,6 @@ import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi/src/anki/mining_chain.dart';
-import 'package:fushi/src/mining/advanced_mining/video_advanced_mining.dart'
-    show VideoMiningMediaChoice, resolveVideoMiningMediaChoice;
 import 'package:fushi/src/srs/srs_profile_stores.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/startup/database_session.dart';
@@ -137,15 +133,10 @@ import 'package:fushi_engine/sync/remote_mining_target.dart'
 import 'package:fushi/src/sync/host_remote_mining_targets.dart';
 import 'package:fushi/src/anki/forwarded_mine_codec.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
-import 'package:fushi/src/mining/bilibili_clip_miner.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
-import 'package:fushi/src/mining/immersion_mining_engine.dart';
-import 'package:fushi/src/mining/mining_image_mode_target.dart';
-import 'package:fushi_engine/mining/immersion_mining_request.dart';
-import 'package:fushi/src/mining/immersion_capture_channel.dart';
-import 'package:fushi/src/mining/youtube_clip_miner.dart';
+import 'package:fushi/src/mining/immersion_payload_mining.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart';

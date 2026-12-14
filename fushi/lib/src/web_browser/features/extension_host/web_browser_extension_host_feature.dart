@@ -6,8 +6,6 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
-import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
-    show RemoteMineResult;
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -45,9 +43,9 @@ const Duration _kCanvasOcrCaptureTimeout = Duration(seconds: 8);
 /// - `chrome.storage.local` → [WebBrowserExtensionStorage]（设备本地偏好，有真源的键桥接真源）；
 /// - 查词 → content.js 的宿主适配口 → app 的查词弹窗（与页内取词同一个
 ///   [SrsCardLookupController]）；关窗回调 JS 续播，命中字数回调 JS 高亮；
-/// - 弹窗里制卡 → 向页面要扩展「立即出卡」同一份素材（解码帧 + 字幕时间窗 + 可裁原始流，
-///   [kWebBrowserLookupMineContextMessage]）→ [mineImmersion]（与扩展的 `/api/mine`、手机
-///   遥控制卡同一条沉浸制卡）；页面没有媒体时弹窗照常走纯文本制卡；
+/// - 弹窗里制卡 → 扩展的取词表面向页面要扩展「立即出卡」同一份素材（解码帧 + 字幕时间窗 +
+///   可裁原始流，[kWebBrowserLookupMineContextMessage]），交给查词宿主走本机制卡链
+///   （[SrsCardLookupMediaSource]）；页面没有媒体时弹窗照常走纯文本制卡；
 /// - 字幕侧栏 → app 原生侧栏 [WebBrowserSubtitlePanel]（扩展 Side Panel 同一份消息契约）；
 /// - 扩展设置 → [openSettings]（app 原生「浏览器设置」里的扩展分组）。
 ///
@@ -67,7 +65,6 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
     required this.lookup,
     required this.videoActivity,
     this.openSettings,
-    this.mineImmersion,
     WebBrowserVideoRemote Function(WebBrowserExtensionHostFeature host)?
     videoRemote,
     Future<WebBrowserExtensionBundleParts> Function()? loadParts,
@@ -113,11 +110,6 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
 
   /// 打开扩展设置（播放器菜单「扩展设置」、报错 toast）。浏览页注入，用它自己的 context 推页。
   final void Function()? openSettings;
-
-  /// 沉浸制卡（`FushiRemoteMiningService.mineImmersion`）：扩展查词弹窗里制卡带媒体用。
-  /// null = 不带媒体（弹窗照常走纯文本制卡）。
-  final Future<RemoteMineResult> Function(ImmersionMinePayload payload)?
-  mineImmersion;
 
   /// 本会话密钥：写进注入脚本源码（页面读不到），页内每次调用都带上，Dart 只认它。
   final String secret;
@@ -452,13 +444,14 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
     final _ExtensionLookupSurface surface = _surfaces.putIfAbsent(tab.id, () {
       final _ExtensionLookupSurface s = _ExtensionLookupSurface(
         onClosed: () => unawaited(_evaluate(tab, _closedScript())),
-        mine: (Map<String, String> fields, String? title, String? url) =>
-            mineLookupWithMedia(
-              tab,
-              fields,
-              documentTitle: title,
-              sourceUrl: url,
-            ),
+        mediaPayload:
+            (Map<String, String> fields, String? title, String? url) =>
+                lookupMinePayload(
+                  tab,
+                  fields,
+                  documentTitle: title,
+                  sourceUrl: url,
+                ),
       );
       c.register(s);
       return s;
@@ -484,31 +477,26 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
     );
   }
 
-  /// 扩展查词弹窗里制卡：向 [tab] 页要扩展「立即出卡」同一份素材，有媒体就走
-  /// [mineImmersion]；没有媒体（普通网页、DRM 画面、页面没装整栈 / 超时）或没接沉浸制卡
-  /// 返回 null，弹窗照常走纯文本制卡。公开给测试。
+  /// 扩展查词弹窗里制卡的媒体素材：向 [tab] 页要扩展「立即出卡」同一份素材。没有媒体
+  /// （普通网页、DRM 画面、页面没装整栈 / 超时）返回 null，弹窗照常走纯文本制卡。只取素材、
+  /// 不制卡——落卡归查词宿主的本机制卡链。公开给测试。
   @visibleForTesting
-  Future<RemoteMineResult?> mineLookupWithMedia(
+  Future<ImmersionMinePayload?> lookupMinePayload(
     WebBrowserTab tab,
     Map<String, String> fields, {
     required String? documentTitle,
     required String? sourceUrl,
   }) async {
-    final Future<RemoteMineResult> Function(ImmersionMinePayload)? mine =
-        mineImmersion;
-    if (mine == null) return null;
     final Object? reply = await request(tab, <String, Object?>{
       'type': kWebBrowserLookupMineContextMessage,
       'popupSelectionText': fields['popupSelectionText'] ?? '',
     }, timeout: _kLookupMineContextTimeout);
-    final ImmersionMinePayload? payload = webBrowserLookupMinePayload(
+    return webBrowserLookupMinePayload(
       reply: reply,
       fields: fields,
       documentTitle: documentTitle,
       sourceUrl: sourceUrl,
     );
-    if (payload == null) return null;
-    return mine(payload);
   }
 
   String _closedScript() =>
@@ -589,25 +577,25 @@ class WebBrowserExtensionHostFeature extends WebBrowserFeature {
 /// 扩展查词在查词控制器里的「取词表面」：只用来认出「这次弹窗是扩展发起的」，
 /// 弹窗栈整个关掉时回调 JS 续播（换词 / 被别的表面接手不算关）。
 class _ExtensionLookupSurface
-    implements SrsCardLookupSurface, SrsCardLookupMediaMiner {
-  _ExtensionLookupSurface({required this.onClosed, required this.mine});
+    implements SrsCardLookupSurface, SrsCardLookupMediaSource {
+  _ExtensionLookupSurface({required this.onClosed, required this.mediaPayload});
 
   final VoidCallback onClosed;
 
-  /// 弹窗制卡带媒体（[WebBrowserExtensionHostFeature.mineLookupWithMedia]）。
-  final Future<RemoteMineResult?> Function(
+  /// 弹窗制卡的媒体素材（[WebBrowserExtensionHostFeature.lookupMinePayload]）。
+  final Future<ImmersionMinePayload?> Function(
     Map<String, String> fields,
     String? documentTitle,
     String? sourceUrl,
   )
-  mine;
+  mediaPayload;
 
   @override
-  Future<RemoteMineResult?> mineWithMedia(
+  Future<ImmersionMinePayload?> miningMediaPayload(
     Map<String, String> fields, {
     required String? documentTitle,
     required String? sourceUrl,
-  }) => mine(fields, documentTitle, sourceUrl);
+  }) => mediaPayload(fields, documentTitle, sourceUrl);
 
   /// 扩展的查词会话在场（content.js 那边有视频等着续播）。
   bool session = false;

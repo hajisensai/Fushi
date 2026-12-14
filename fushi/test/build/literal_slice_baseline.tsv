@@ -352,11 +352,11 @@ test/mining/netflix_bug2260_advisory_overlay_guard_test.dart	6
 test/mining/netflix_card_dedup_guard_test.dart	1
 test/mining/netflix_mine_diagnostics_guard_test.dart	1
 test/mining/netflix_mining_robustness_guard_test.dart	2
-test/mining/netflix_still_frame_mine_time_test.dart	2
+test/mining/netflix_still_frame_mine_time_test.dart	1
 test/mining/netflix_todo1361_fixes_guard_test.dart	1
 test/mining/remote_mine_fields_media_ready_test.dart	1
-test/mining/remote_mining_bilibili_branch_guard_test.dart	2
-test/mining/remote_mining_image_mode_test.dart	2
+test/mining/remote_mining_bilibili_branch_guard_test.dart	1
+test/mining/remote_mining_image_mode_test.dart	1
 test/mining/video_mine_delegate_guard_test.dart	3
 test/model_assets/model_asset_provisioning_guard_test.dart	2
 test/models/app_font_init_covers_refresh_guard_test.dart	1
