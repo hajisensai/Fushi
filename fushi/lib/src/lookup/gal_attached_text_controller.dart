@@ -350,6 +350,13 @@ class GalAttachedTextController extends ChangeNotifier {
   /// 两阶段握手的第一阶段（是则只放行 `_activationDeferred`，由第二阶段激活）。
   bool _awaitingClient = false;
   bool _awaitingClientInspectOnly = false;
+
+  /// 首次绑定的 inspect 被拒（runner 报错，或没给出可确认的 exe 身份）：这个目标从未被
+  /// 接管，状态停在 [_activationFailure] 给的终态（auto 档 = fallback）。之后 runner 对
+  /// 同一目标发来的生命周期事件（客户区回来、前后台切换、校准）都不归本控制器处理——
+  /// 否则一条 `targetBackground` 会把 fallback 改写成 suspended，应用外查词回落就没了。
+  /// 只由新一轮绑定（[_resetLocalState]）清掉。
+  bool _targetRejected = false;
   String? _exePath;
   String? _exeSha256;
   String? _launchExePath;
@@ -775,6 +782,7 @@ class GalAttachedTextController extends ChangeNotifier {
     if (!inspection.ok ||
         exePath.trim().isEmpty ||
         !GalLookupSurfaceProfileV1.isValidSha256(exeSha256)) {
+      _targetRejected = true;
       _activationFailure(inspection.error ?? 'invalid_target_inspection');
       return;
     }
@@ -2474,6 +2482,7 @@ class GalAttachedTextController extends ChangeNotifier {
     _currentClient = null;
     _awaitingClient = false;
     _awaitingClientInspectOnly = false;
+    _targetRejected = false;
     _exePath = null;
     _exeSha256 = null;
     _launchExePath = null;
@@ -2584,7 +2593,9 @@ class GalAttachedTextController extends ChangeNotifier {
 
   bool _adoptLifecycleTarget(GalAttachedSurfaceTarget incoming) {
     final GalAttachedSurfaceTarget? current = _target;
-    if (current == null || !_sameLogicalSurface(current, incoming)) {
+    if (_targetRejected ||
+        current == null ||
+        !_sameLogicalSurface(current, incoming)) {
       return false;
     }
     if (current.targetHwnd == incoming.targetHwnd) return true;
