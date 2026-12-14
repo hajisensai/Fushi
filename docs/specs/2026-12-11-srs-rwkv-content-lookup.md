@@ -98,7 +98,7 @@
   码表冻结只加不改：`key_src` = `jmdict` / `local`，`source` = `reader` / `video` / `galgame` / `global` / `srs_review` / `other`；
   将来的新值写成 255 + 文本（老版本读成原文，Dart 读成 `other` / `local`）。默认值（停留 0、无卡、无候选）不写；候选最多 256 个。
 - **投影**：派生表 `lookup_ix`（按集合 `col`，主键 `(col, at, id, k)`，索引 `lookup_id (col, id)`、`lookup_word (col, hw, rd, at, id)`、`lookup_card (col, card)`），
-  schema `40029`（从 40027 / 40028 只加对象、就地升级）。
+  schema `40029` 建 `lookup_ix` 与前两个索引；`lookup_card`（查词彻底清除按卡找关联）在 `40030` 加（从 40027 / 40028 / 40029 都只加对象、就地升级）。
 - **命令**（`store/gen4/cmd/lookups.rs`，经 `ffsrs_store_sync2` 分派，登记在 `op_catalog.rs`）：
   - `lookup_record {event}`：改投影的本机写（进写锁、回包带本机状态行、同步发出去）；同一个事件 ID 在集合里只记一次（回 `recorded: false`）；
     卡 ID 落库时归一。只读副本（查词弹窗辅助进程）上被拒，记录要交给主进程。
