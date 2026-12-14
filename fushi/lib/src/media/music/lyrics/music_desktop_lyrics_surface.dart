@@ -21,6 +21,8 @@ class FloatingLyricMusicSurface implements MusicDesktopLyricsSurface {
     required this.clickLookup,
     required this.windowRect,
     required this.onLookup,
+    required this.onNativeLookupShown,
+    required this.onNativeLookupClosed,
     required this.onPlayPause,
     required this.onPrevious,
     required this.onNext,
@@ -32,6 +34,11 @@ class FloatingLyricMusicSurface implements MusicDesktopLyricsSurface {
   final bool Function() clickLookup;
   final FloatingLyricWindowRect? Function() windowRect;
   final void Function(String text, int index, Rect? wordRect) onLookup;
+
+  /// Android：原生浮窗自己拉起查词窗（点词不经 [onLookup]），显示 / 关闭经这两条
+  /// 回报，调用方据此按住 / 放开播放。桌面后端不发。
+  final VoidCallback onNativeLookupShown;
+  final VoidCallback onNativeLookupClosed;
   final VoidCallback onPlayPause;
   final VoidCallback onPrevious;
   final VoidCallback onNext;
@@ -86,6 +93,8 @@ class FloatingLyricMusicSurface implements MusicDesktopLyricsSurface {
       onPreviousCue: onPrevious,
       onNextCue: onNext,
       onClose: onClose,
+      onLookupShown: onNativeLookupShown,
+      onLookupClosed: onNativeLookupClosed,
       onBoundsChanged: (int left, int top, int width, int height) {
         final FloatingLyricWindowRect rect = FloatingLyricWindowRect(
           left: left,
