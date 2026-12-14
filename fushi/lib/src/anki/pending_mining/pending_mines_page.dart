@@ -11,7 +11,6 @@ import 'package:fushi_core/fushi_core.dart'
     show PendingMineRow, PendingMineStatus;
 
 import 'package:fushi/src/anki/anki_view_model.dart';
-import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_relay.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
@@ -252,23 +251,20 @@ class _PendingMinesPageState extends ConsumerState<PendingMinesPage>
     unawaited(reload());
   }
 
-  /// 装饰链里的待发队列层。挖词目标 = Fushi 复习时最外层是 SRS 层，队列在它里面
-  /// （切换前攒下的卡仍要补发给 Anki），所以沿 [DelegatingAnkiRepository.inner] 往里找。
-  PendingMiningAnkiRepository? get _repo {
-    BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
-    while (true) {
-      if (repo is PendingMiningAnkiRepository) return repo;
-      if (repo is! DelegatingAnkiRepository) return null;
-      repo = repo.inner;
-    }
-  }
+  /// 装饰链里的待发队列层（[pendingQueueLayerOf]：挖词目标 = Fushi 复习时最外层是 SRS 层，
+  /// 队列在它里面，切换前攒下的卡仍要补发给 Anki）。
+  PendingMiningAnkiRepository? get _repo =>
+      pendingQueueLayerOf(ref.read(ankiRepositoryProvider));
 
   Future<void> _sendAll() async {
     final PendingMiningAnkiRepository? repo = _repo;
     if (repo == null || _sending) return;
     setState(() => _sending = true);
     try {
-      final PendingFlushReport report = await repo.flush(interactive: true);
+      final PendingFlushReport report = await repo.flush(
+        chain: ref.read(ankiRepositoryProvider),
+        interactive: true,
+      );
       if (!mounted || repo.switchesAppPerNote) return;
       FushiToast.show(
         msg: pendingFlushMessage(report),
@@ -354,6 +350,11 @@ class _PendingMinesPageState extends ConsumerState<PendingMinesPage>
     PendingMineStatus.failed => t.anki_pending_mines_status_failed(
       error: row.lastError ?? '',
     ),
+    // 制卡时这台设备的去向还没选：选好后才发（拍板台 pr5205b）。
+    PendingMineStatus.awaitingDestination =>
+      row.lastError == null
+          ? t.anki_pending_mines_status_awaiting_destination
+          : '${t.anki_pending_mines_status_awaiting_destination} · ${row.lastError}',
     _ =>
       row.lastError == null
           ? t.anki_pending_mines_status_pending

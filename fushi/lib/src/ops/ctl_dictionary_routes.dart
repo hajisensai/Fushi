@@ -487,11 +487,12 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
     }),
     CtlRoute.post('/api/admin/anki/pending/send', (CtlCall call) async {
       // 「全部发送」同一个 flush(interactive: true)；给 id 则只发那一张。
-      final PendingMiningAnkiRepository repo = _pendingRepo(anki());
+      final BaseAnkiRepository chain = anki();
+      final PendingMiningAnkiRepository repo = _pendingRepo(chain);
       final String? id = call.optString('id');
       final PendingFlushReport report;
       if (id == null) {
-        report = await repo.flush(interactive: true);
+        report = await repo.flush(chain: chain, interactive: true);
       } else {
         final PendingMineRow row = resolveCtlPendingMine(
           await repo.store.all(),
@@ -1001,10 +1002,9 @@ _RecommendedCatalog _recommendedCatalog(AppModel model, CtlCall call) {
   );
 }
 
-PendingMiningAnkiRepository _pendingRepo(BaseAnkiRepository repo) {
-  if (repo is PendingMiningAnkiRepository) return repo;
-  throw const CtlFailure.unsupported('当前制卡链路没有待发队列');
-}
+PendingMiningAnkiRepository _pendingRepo(BaseAnkiRepository repo) =>
+    pendingQueueLayerOf(repo) ??
+    (throw const CtlFailure.unsupported('当前制卡链路没有待发队列'));
 
 List<Dictionary> _dictionariesOfType(AppModel model, DictionaryType type) =>
     switch (type) {

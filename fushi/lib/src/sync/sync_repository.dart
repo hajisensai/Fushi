@@ -3331,6 +3331,14 @@ class SyncRepository implements InterconnectPairingSource {
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
+    // 「制卡去向」选过没有（拍板台 pr5045a）：与「制卡到已配对设备」同属这台设备的角色。
+    // `:popup` 里制卡问不了时写「下次打开时问」，主进程按行重读（`popupWrittenKeys`）；主进程
+    // 选完写「选过」，弹窗从自己的缓存读，所以写入要抬水位（setting）。
+    PrefKey.untyped(
+      PreferencesRepository.miningDestinationChoiceKey,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
     // 本仓库的键是这台设备的同步 / 互联通道配置，绝大多数靠 `sync_` / `interconnect_`
     // 前缀走设备通道的形状兜底；下面两个名字不带前缀，按普通设置跨设备同步、随 Profile
     // 切换被改写，所以点名登记成同一策略：不同步、不随 Profile，照常进备份。守卫

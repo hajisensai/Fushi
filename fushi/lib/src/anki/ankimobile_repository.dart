@@ -252,8 +252,10 @@ class AnkiMobileRepository extends BaseAnkiRepository {
     AnkiMobileBackgroundTaskHandler? endMediaImportBackgroundTask,
     AnkiMobileInfoReturnCoordinator? infoReturnCoordinator,
     AnkiMobileMinedLedger? minedLedger,
+    AnkiMobileUrlOpener? canOpenUrl,
     super.settingsStore,
   }) : _openUrl = openUrl ?? _openExternalUrl,
+       _canOpenUrl = canOpenUrl ?? canLaunchUrl,
        _minedLedger = minedLedger ?? AnkiMobileMinedLedger.instance,
        _infoReturnCoordinator =
            infoReturnCoordinator ?? AnkiMobileInfoReturnCoordinator.instance,
@@ -268,6 +270,10 @@ class AnkiMobileRepository extends BaseAnkiRepository {
            _endMediaImportBackgroundTaskFromPlatform;
 
   final AnkiMobileUrlOpener _openUrl;
+
+  /// 只问系统「这个 URL 有没有 app 接」、不打开（`canLaunchUrl`；`anki` 已登记在
+  /// Info.plist 的 `LSApplicationQueriesSchemes`）。
+  final AnkiMobileUrlOpener _canOpenUrl;
   final AnkiMobileInfoReturnCoordinator _infoReturnCoordinator;
   final AnkiMobileMinedLedger _minedLedger;
   final AnkiMobileInfoReader _readInfoForAddingJson;
@@ -277,6 +283,11 @@ class AnkiMobileRepository extends BaseAnkiRepository {
 
   static Future<bool> _openExternalUrl(Uri uri) =>
       launchUrl(uri, mode: LaunchMode.externalApplication);
+
+  /// 装没装 AnkiMobile：`anki://` 有没有 app 接（不跳转）。
+  @override
+  Future<bool> probeLocalAnkiPresent() =>
+      _canOpenUrl(Uri.parse(ankiMobileInfoCallback));
 
   /// BUG-2150：原生侧返回 `{status, json}`，而不再是裸 JSON 字符串——「没读到」
   /// 必须能区分「AnkiMobile 没写」与「系统不让读」。未知/缺失一律按 empty 处理。

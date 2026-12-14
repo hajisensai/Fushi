@@ -108,10 +108,15 @@ class PendingMineStore {
   }
 
   /// 冻结一张卡：写载荷文件，再插一行 `pending`。返回新 id。
+  ///
+  /// [awaitingDestination]：制卡时去向还没定，插成
+  /// [PendingMineStatus.awaitingDestination]——不补发、不上传，等 [releaseAwaitingDestination]
+  /// 或按新去向落卡后出队。
   Future<String> enqueue(
     ForwardedMinePayload payload, {
     required String expression,
     required String reading,
+    bool awaitingDestination = false,
   }) async {
     final String id = newId();
     await _writeRecord(
@@ -122,10 +127,44 @@ class PendingMineStore {
         createdAt: _clock(),
         expression: expression,
         reading: Value<String>(reading),
+        status: awaitingDestination
+            ? const Value<String>(PendingMineStatus.awaitingDestination)
+            : const Value<String>.absent(),
       ),
     );
     return id;
   }
+
+  /// 去向还没定时冻结的卡（[PendingMineStatus.awaitingDestination]），按入队顺序。
+  Future<List<PendingMineRow>> awaitingDestination() async => (await rows())
+      .where(
+        (PendingMineRow r) => r.status == PendingMineStatus.awaitingDestination,
+      )
+      .toList(growable: false);
+
+  /// 去向定了、落卡端就是待发队列补发的那个后端：把「待定去向」的卡整批交给队列
+  /// （→ `pending`，清掉上次放行留下的错误）。一条 UPDATE，返回交出的张数。
+  Future<int> releaseAwaitingDestination() =>
+      (_db.update(_db.pendingMineQueue)..where(
+            ($PendingMineQueueTable t) =>
+                t.status.equals(PendingMineStatus.awaitingDestination),
+          ))
+          .write(
+            const PendingMineQueueCompanion(
+              status: Value<String>(PendingMineStatus.pending),
+              lastError: Value<String?>(null),
+            ),
+          );
+
+  /// 「待定去向」的卡这次没能按新去向落下：留在原状态，记下原因（列表页显示；自动放行不再
+  /// 碰它，等用户点「全部发送」或删除）。
+  Future<void> markAwaitingDestinationError(String id, String error) => _update(
+    id,
+    PendingMineQueueCompanion(
+      lastError: Value<String?>(error),
+      lastAttemptAt: Value<int?>(_clock()),
+    ),
+  );
 
   /// 收下另一台设备经跨设备中转发来的卡（本机是落地设备）：沿用对方的 id 与入队
   /// 时刻，记下来源设备。已经有这一行（上一轮收过）时什么都不做。
@@ -321,11 +360,13 @@ class PendingMineStore {
 
   /// 认领一张卡开始补发，返回是否认领成功。已被中转上传（交给别的设备落地）、
   /// 已落地或已不存在的卡返回 false，调用方跳过它——判据读库里此刻的行，与
-  /// [markUploaded] 在事务里互斥（BUG-2778）。
+  /// [markUploaded] 在事务里互斥（BUG-2778）。去向还没定的卡
+  /// （[PendingMineStatus.awaitingDestination]）同样不认领：它还不归队列补发的那个后端。
   Future<bool> markSending(String id) => _db.transaction(() async {
     final PendingMineRow? row = await byId(id);
     if (row == null ||
         row.status == PendingMineStatus.landed ||
+        row.status == PendingMineStatus.awaitingDestination ||
         (row.uploaded && row.originDeviceId == null)) {
       return false;
     }
@@ -359,8 +400,19 @@ class PendingMineStore {
     ),
   );
 
-  /// 用户点「重试」：`failed` → `pending`。
-  Future<void> retry(String id) => markPending(id);
+  /// 用户点「重试」：`failed` → `pending`。只动 `failed` 的行：去向还没定的卡
+  /// （[PendingMineStatus.awaitingDestination]）不能经它绕过放行进队列。
+  Future<void> retry(String id) =>
+      (_db.update(_db.pendingMineQueue)..where(
+            ($PendingMineQueueTable t) =>
+                t.id.equals(id) & t.status.equals(PendingMineStatus.failed),
+          ))
+          .write(
+            const PendingMineQueueCompanion(
+              status: Value<String>(PendingMineStatus.pending),
+              lastError: Value<String?>(null),
+            ),
+          );
 
   /// 这张卡已交给 Anki。本机制的、从没上传过的直接出队；上传过的或来自其他设备的
   /// 远端还有一份记录，标 `landed` 等跨设备中转清理远端后再删——否则落地设备会再落一次。

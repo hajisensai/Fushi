@@ -85,6 +85,12 @@ class AnkiRepository extends BaseAnkiRepository {
     }
   }
 
+  /// 这台设备上有一份能用的 AnkiDroid API 应用（[listApps] 的 [AnkiDroidApps.activePackage]）。
+  /// 只问 native 快照，不请求权限、不打开 AnkiDroid。
+  @override
+  Future<bool> probeLocalAnkiPresent() async =>
+      (await listApps()).activePackage != null;
+
   /// 这台设备上装着的 AnkiDroid API 应用与用户的选择（「Anki 应用」设置行）。
   /// 选择由 native 持有（`AnkiDroidTarget`），每次都当场取；非 Android 回 [AnkiDroidApps.none]。
   static Future<AnkiDroidApps> listApps() async {

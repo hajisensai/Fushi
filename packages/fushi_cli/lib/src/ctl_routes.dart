@@ -94,6 +94,15 @@ class CtlCall {
     this.ignoredParams,
   });
 
+  /// 当前代码是不是在替一次路由调用干活（[CtlRoute.invoke] / [CtlRoute.invokeWith] 把处理器
+  /// 放进带这次调用的 zone 里跑，异步续体同样看得到）。null = 不在任何路由调用里。
+  ///
+  /// 用途：操作目录 / CLI / AI 调用器 / 互联对端发起的调用没有用户在看着，宿主据此不弹对话框
+  /// （例如制卡去向还没选时返回可读错误，而不是在设备上弹窗等人点，拍板台 pr5045a）。
+  static CtlCall? get current => Zone.current[_zoneKey] as CtlCall?;
+
+  static final Object _zoneKey = Object();
+
   final String method;
   final String path;
 
@@ -467,14 +476,22 @@ class CtlRoute {
     if (forCall is Future<OpAvailability>) {
       return forCall.then<Object?>((OpAvailability result) {
         if (!result.isAvailable) throw result.toDirectFailure();
-        return handler(prepared);
+        return _handle(handler, prepared);
       });
     }
     if (forCall != null && !forCall.isAvailable) {
       throw forCall.toDirectFailure();
     }
-    return handler(prepared);
+    return _handle(handler, prepared);
   }
+
+  /// 在带 [call] 的 zone 里调处理器（[CtlCall.current]）。`runZoned` 同步进入，处理器仍在
+  /// 同一个同步段里开始跑。
+  static Future<Object?> _handle(CtlRouteHandler handler, CtlCall call) =>
+      runZoned<Future<Object?>>(
+        () => handler(call),
+        zoneValues: <Object, Object?>{CtlCall._zoneKey: call},
+      );
 
   Future<Object?> _translating(Future<Object?> result) => _translators.isEmpty
       ? result

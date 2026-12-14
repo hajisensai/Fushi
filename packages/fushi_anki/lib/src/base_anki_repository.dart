@@ -306,6 +306,16 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// that holds the same collection (`miningChainBase` in the app).
   bool get supportsSourceNotes => false;
 
+  /// Whether the Anki this backend talks to is on this device right now
+  /// (AnkiConnect answers, an AnkiDroid API app is installed, AnkiMobile's
+  /// `anki://` scheme resolves). It must not open anything or ask the user.
+  ///
+  /// The app asks it only for a paired client that never chose where its
+  /// cards go: with a local Anki present it keeps mining as before, without
+  /// one it lets the user choose (decision pr5045a). Backends that need no
+  /// external app keep the default `true`.
+  Future<bool> probeLocalAnkiPresent() async => true;
+
   /// Whether this repository's notes live on a paired device it forwards to
   /// rather than on this device's own backend (configuration — settings,
   /// decks, field mappings — still reads the local backend). Decorators report

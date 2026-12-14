@@ -3034,6 +3034,11 @@ abstract final class PendingMineStatus {
   /// 已交给 Anki，但远端中转命名空间还有这张卡的记录（本机上传过，或它来自其他
   /// 设备），等下一轮同步清理远端后再删行。
   static const String landed = 'landed';
+
+  /// 制卡时这台设备的去向还没定（没选过去向的互联 client、本机没有 Anki，拍板台 pr5205b）：
+  /// 卡先冻结在这里，不补发、不上传给落地设备。去向定了以后由待发队列层放行
+  /// （`PendingMiningAnkiRepository.flush`）：交给队列（→ [pending]）或按新去向落卡后出队。
+  static const String awaitingDestination = 'awaiting_destination';
 }
 
 /// 字幕书与远端（流式）音频的绑定（schema v137）。

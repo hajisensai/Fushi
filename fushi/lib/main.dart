@@ -203,6 +203,12 @@ import 'package:fushi/src/anki/card_source_relocation_startup.dart';
 import 'package:fushi/src/anki/source_review_navigation.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_relay.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
+import 'package:fushi/src/mining/mining_destination_choice_dialog.dart'
+    show miningDestinationAskerFor;
+import 'package:fushi_engine/mining/mining_destination.dart'
+    show ChoicePendingDestination;
+import 'package:fushi/src/mining/mining_destination_chooser.dart'
+    show MiningDestinationChooser;
 import 'package:fushi/src/anki/pending_mining/pending_mines_page.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart' show ShortcutAction;
 import 'package:fushi/src/platform/app_exit_coordinator.dart';
@@ -1458,6 +1464,21 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     ownSubscription(
       PendingMineRelay.arrivals.listen((_) => _flushPendingMines()),
     );
+    // 制卡去向定下来（在去向选择里选了，或在设置里改了）→ 放行去向没定时冻结的卡
+    // （拍板台 pr5205b，[PendingMiningAnkiRepository.flush]）。
+    // 偏好在初始化完成后才读得到，所以订阅的是「初始化完了没有 + 去向是不是待选」；选过的
+    // 设备（绝大多数）只读一个偏好就得出 false，不必每次通知都整套解析去向。
+    ref.listenManual<bool?>(
+      appProvider.select(
+        (AppModel app) => app.isInitialised
+            ? app.prefsRepo.miningDestinationChoice.pending &&
+                  app.miningDestination is ChoicePendingDestination
+            : null,
+      ),
+      (bool? wasPending, bool? pending) {
+        if (wasPending == true && pending == false) _flushPendingMines();
+      },
+    );
     // BUG-772：仅 Windows 挂 present-watchdog——runApp 后 30s 仍无一帧 rasterize
     // （firstFrameRasterized==false）判定 raster/present 楔死（快速进出视频的
     // libmpv/ANGLE/WGC churn 污染进程共享 D3D device），落盘取证 + 一次性自动重启。
@@ -1529,6 +1550,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     FushiToast.navigatorKey = ref.read(appProvider).navigatorKey;
     // 加密归档（zip / 7z / rar）导入的口令来源：所有走归档解包的导入入口共用。
     ArchivePasswords.provider = AppArchivePasswordProvider.forNavigator(
+      ref.read(appProvider).navigatorKey,
+    );
+    // 制卡去向选择（拍板台 pr5045a）：只有主进程的前台界面能问。
+    MiningDestinationChooser.instance.asker = miningDestinationAskerFor(
       ref.read(appProvider).navigatorKey,
     );
     installAnkiVideoTemplateFallbackNotice(
@@ -1711,13 +1736,14 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     // 回到前台补一次。没登录时 syncNow 在读账号那一步就停，不会拉起 helper。
     final PlatformServices platform = ref.read(platformServicesProvider);
     if (platform.useAnkiSyncClient) platform.ankiSyncSession?.scheduleSync();
-    final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
-    if (repo is! PendingMiningAnkiRepository) return;
+    final BaseAnkiRepository chain = ref.read(ankiRepositoryProvider);
+    final PendingMiningAnkiRepository? repo = pendingQueueLayerOf(chain);
+    if (repo == null) return;
     // 补发失败只影响那几张待发卡（它们留在队列里），不能冒泡成未处理异常。
     // 自动补发不报张数，但送达的卡带回的提示（如「保存到」被主机退回默认）必须让用户看到：
     // 这条路径上没有别的结果提示能挂它（BUG-4287）。
     unawaited(
-      repo.flush().then((PendingFlushReport report) {
+      repo.flush(chain: chain).then((PendingFlushReport report) {
         final String? notice = report.notice;
         if (notice != null) {
           FushiToast.show(msg: notice, severity: ToastSeverity.warning);
@@ -1728,15 +1754,32 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   /// BUG-4289：安卓的查词弹窗是另一个进程，它写进库的偏好（「保存到」被主机退回默认）
   /// 主进程缓存看不见，回前台时重读。其它平台弹窗与主界面同进程，无需重读。
-  void _reloadPopupWrittenPrefs() {
-    if (!Platform.isAndroid) return;
+  Future<void> _reloadPopupWrittenPrefs() {
+    if (!Platform.isAndroid) return Future<void>.value();
+    return ref
+        .read(popupDictionaryEntryProvider)
+        .reloadPopupWrittenPrefs()
+        .then<void>(
+          (void _) {},
+          onError: (Object e, StackTrace s) => ErrorLogService.instance.log(
+            'main.reloadPopupWrittenPrefs',
+            e,
+            s,
+          ),
+        );
+  }
+
+  /// 之前有制卡在没法弹窗的入口（应用外悬浮窗、后台、操作目录）因为制卡去向没选被拦下：
+  /// app 回到前台 / 启动完成时主动问一次（拍板台 pr5045a，[MiningDestinationChooser.promptIfDue]）。
+  /// 只在初始化完成之后调（回前台那条路径在初始化门里，启动那条在首页首帧之后）。
+  void _promptMiningDestinationIfDue() {
+    final AppModel app = ref.read(appProvider);
     unawaited(
-      ref
-          .read(popupDictionaryEntryProvider)
-          .reloadPopupWrittenPrefs()
+      MiningDestinationChooser.instance
+          .promptIfDue(app, ref.read(preferencesRepositoryProvider))
           .catchError(
             (Object e, StackTrace s) => ErrorLogService.instance.log(
-              'main.reloadPopupWrittenPrefs',
+              'main.promptMiningDestinationIfDue',
               e,
               s,
             ),
@@ -1762,7 +1805,12 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       _flushPendingMines();
       // 还没初始化完：偏好还没装载、反馈仓库还没建，初始化本身就读最新的，这一次不补。
       if (ref.read(appProvider).isInitialised) {
-        _reloadPopupWrittenPrefs();
+        // 弹窗进程写的「下次打开时问制卡去向」要先按行读进来，再看要不要问。
+        unawaited(
+          _reloadPopupWrittenPrefs().then(
+            (_) => _promptMiningDestinationIfDue(),
+          ),
+        );
         unawaited(_checkFeedbackReplies());
         // 自动备份：回前台查一次到期（移动端 app 不在后台跑，错过的这里补）。
         ref.read(appProvider).autoBackup.onResumed();
@@ -2455,8 +2503,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     try {
       while (mounted && _pendingAnkiMobileDeliveries.isNotEmpty) {
         final String expression = _pendingAnkiMobileDeliveries.removeAt(0);
-        final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
-        if (repo is! PendingMiningAnkiRepository) continue;
+        final PendingMiningAnkiRepository? repo = pendingQueueLayerOf(
+          ref.read(ankiRepositoryProvider),
+        );
+        if (repo == null) continue;
         try {
           await repo.confirmAnkiMobileDelivery(expression);
         } catch (e, stack) {
@@ -3619,7 +3669,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
     if (!_startupPendingMinesFlushed) {
       _startupPendingMinesFlushed = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _flushPendingMines());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _flushPendingMines();
+        _promptMiningDestinationIfDue();
+      });
     }
 
     // app 已初始化完成（走到这里说明 home 即将渲染）：若本次启动是「从 app 外

@@ -284,6 +284,11 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   Future<AnkiConnectService> _getService() async =>
       _serviceForSettings(await loadSettings());
 
+  /// AnkiConnect 此刻在配置的地址上答话（`version`，不弹窗、不开 Anki）。
+  @override
+  Future<bool> probeLocalAnkiPresent() async =>
+      (await _getService()).isAvailable();
+
   /// 集合级长任务（媒体去重、卡组新卡重排）用的服务：同一组连接设置，单请求
   /// 预算换成 [AnkiConnectService.kLongTaskTimeout]。不改缓存实例——制卡等交互
   /// 路径仍要 10 秒内失败（BUG-2824）。
