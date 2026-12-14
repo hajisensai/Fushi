@@ -505,6 +505,40 @@ int main(int argc, char** argv) {
     expect_no_lemma(lk, "washable", "wash", "I4 -able does not land on a noun-only entry");
   }
 
+  // ---- J) 不规则形挡掉同类规则剥法（BUG-6178）------------------------------------
+  // has / was 在 en_irregular.json 里是 have / be 的不规则形，又恰好以 -s 结尾：修前 3sg 的
+  // -s 照样把它们剥成 ha / wa（hasn't → has → ha）。打了 blocksRegular 的组里，整词规则的
+  // from 不再让输入条件相交的后缀规则剥；名词复数等别的类不受影响（does 仍是 doe 的复数），
+  // 不规则复数不打标记（axes 既是 axis 也是 axe 的复数）。
+  {
+    const std::string dict_dir = import_yomitan(
+        "en_block", "EnBlock",
+        {term_row("ha", "v"), term_row("have", "v"), term_row("wa", "v"), term_row("be", "v"), term_row("ad", "v"),
+         term_row("add", "v"), term_row("b", "adj"), term_row("good", "adj"), term_row("ca", "v"),
+         term_row("can", "v"), term_row("axe", "n"), term_row("axis", "n"), term_row("doe", "n"),
+         term_row("do", "v"), term_row("f", "v"), term_row("feed", "v")},
+        out_dir);
+    if (dict_dir.empty()) return 1;
+    DictionaryQuery q;
+    q.add_term_dict(dict_dir);
+    Lookup lk(q, d);
+    expect_lemma(lk, "has", "have", "J1 has -> have (irregular present)");
+    expect_no_lemma(lk, "has", "ha", "J2 the irregular form has is not also a regular 3sg of ha");
+    expect_no_lemma(lk, "hasn't", "ha", "J3 hasn't -> has is not stripped again to ha");
+    expect_no_lemma(lk, "was", "wa", "J4 was is not a regular 3sg of wa");
+    // en.json 的双写拼写例外（added / putting …）不打标记：它们给的是**多一种**读法，
+    // putting 既是 putt 也是 put 的 -ing（E29）。
+    expect_lemma(lk, "added", "add", "J5 added -> add (spelling exception)");
+    expect_no_lemma(lk, "best", "b", "J7 best is not a regular superlative of b");
+    expect_no_lemma(lk, "can't", "ca", "J8 can't -> can blocks the regular n't parse");
+    expect_no_lemma(lk, "fed", "f", "J9 fed -> feed blocks the regular -ed parse");
+    expect_lemma(lk, "fed", "feed", "J10 fed -> feed");
+    expect_lemma(lk, "axes", "axe", "J11 irregular plural does not block: axes is also the plural of axe");
+    expect_lemma(lk, "axes", "axis", "J12 axes -> axis");
+    expect_lemma(lk, "does", "doe", "J13 noun plural is another class: does is the plural of doe");
+    expect_lemma(lk, "does", "do", "J14 does -> do");
+  }
+
   if (g_fail) {
     std::fprintf(stderr, "%d FAIL\n", g_fail);
     return 1;

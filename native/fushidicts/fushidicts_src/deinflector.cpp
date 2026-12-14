@@ -47,6 +47,10 @@ struct Transform {
   // 本组的 suffix/wholeWord 规则同时作用于多词串的首词、输出条件用规则自己的
   // （名词复数："birds of prey" → "bird of prey"）。见 deinflect_phrasal 1)。
   bool phraseHead = false;
+  // 本组整词规则的 `from` 是不规则形 / 拼写例外：同一个词不再让同类（输入条件相交）的
+  // 后缀规则按规则剥（has 只还原成 have，不再被 3sg 的 -s 剥成 ha）。见
+  // Deinflector::blocked_by_irregular（BUG-6178）。
+  bool blocksRegular = false;
 };
 
 // Yomitan english-transforms.js 的 phrasalVerbParticles / phrasalVerbPrepositions：
@@ -108,7 +112,8 @@ struct glz::meta<fushidicts_json::Transform> {
     "description", &T::description,
     "rules", &T::rules,
     "phrasalVerb", &T::phrasalVerb,
-    "phraseHead", &T::phraseHead
+    "phraseHead", &T::phraseHead,
+    "blocksRegular", &T::blocksRegular
   );
 };
 
@@ -359,6 +364,9 @@ void Deinflector::load_transforms_json(const std::string& json) {
         size_t len = utf8::distance(rule.fromPrefix.begin(), rule.fromPrefix.end());
         max_prefix_length_ = std::max(max_prefix_length_, len);
       } else if (rule.type == "wholeWord") {
+        if (transform.blocksRegular) {
+          irregular_forms_[rule.from].push_back({.language = language, .conditions_in = cond_in});
+        }
         auto& vec = suffix_transforms_[rule.from];
         vec.push_back({.from = rule.from, .to = rule.to,
                        .conditions_in = cond_in, .conditions_out = cond_out,
@@ -405,6 +413,22 @@ std::shared_ptr<const std::regex> Deinflector::compile_stem_pattern(const std::s
 // 短元音的双写辅音后也不会再跟表长元音的不发音 e。这些约束写在规则数据的 stemExclude
 // 里（en.json），这里只负责执行：还原出的词形整串匹配即拒绝。与词性无关，所以对带词性
 // 的词典同样成立。
+// 不规则形挡掉规则剥法（BUG-6178，形态学的 blocking）。has / was / is 在 en_irregular.json
+// 里是 have / be 的不规则形，可它们恰好以 -s 结尾，3sg 的规则 -s 又把它们剥成 ha / wa / i：
+// hasn't → has →(3sg) ha。一个词形既已登记为某原形的不规则屈折，同类屈折就不会再由规则
+// 构成它（英语没有「ha 的第三人称单数是 has」）。只挡同语言、输入条件相交的后缀规则：
+// 名词复数（does → doe 雌鹿复数）、别的词性不受影响。真有两读的组不打标记：不规则复数
+// （axes 既是 axis 也是 axe 的复数）、en.json 的双写拼写例外（putting 既是 putt 也是 put
+// 的 -ing）。
+bool Deinflector::blocked_by_irregular(std::string_view word, const SuffixRule& rule) const {
+  if (rule.is_whole_word || irregular_forms_.empty()) return false;
+  const auto it = irregular_forms_.find(std::string(word));
+  if (it == irregular_forms_.end()) return false;
+  return std::ranges::any_of(it->second, [&](const IrregularForm& f) {
+    return f.language == rule.language && (f.conditions_in & rule.conditions_in) != 0;
+  });
+}
+
 bool Deinflector::stem_admitted(const SuffixRule& rule, const std::string& stem) {
   return rule.stem_exclude == nullptr || !std::regex_match(stem, *rule.stem_exclude);
 }
@@ -474,6 +498,12 @@ void Deinflector::deinflect_recursive(const std::string& text, uint64_t conditio
   if (text_len == 1) return;
 
   // Suffix matching: scan from longest to shortest
+  // 后缀规则剥的是末词（见 blocked_by_irregular）。
+  const std::string_view last_word = [&] {
+    const std::string_view t(text);
+    const std::size_t sp = t.rfind(' ');
+    return sp == std::string_view::npos ? t : t.substr(sp + 1);
+  }();
   size_t start = std::min(max_suffix_length_, text_len);
   auto prefix_it = text.begin();
   utf8::advance(prefix_it, text_len - start, text.end());
@@ -487,6 +517,7 @@ void Deinflector::deinflect_recursive(const std::string& text, uint64_t conditio
         if (rule.is_whole_word && !prefix.empty()) continue;
         if (!language_admits(language, rule.language, allowed_languages)) continue;
         if (!admits(conditions, rule.conditions_in)) continue;
+        if (blocked_by_irregular(last_word, rule)) continue;
         std::string transformed = prefix + rule.to;
         if (!stem_admitted(rule, transformed)) continue;
         trace.push_back(groups_[rule.group_id]);
@@ -596,6 +627,7 @@ void Deinflector::deinflect_phrasal(const std::string& text, uint64_t conditions
             if (!admits(conditions, rule.conditions_in) && !(verb_head && head_untouched && tail_reduced_alike)) {
               continue;
             }
+            if (blocked_by_irregular(head, rule)) continue;
             if (!stem_admitted(rule, prefix + rule.to)) continue;
             std::string transformed = prefix + rule.to + " " + tail;
             // 动词头输出 phrasalVerbs.condition（en: v_phr_base），名词头输出规则自己的条件。

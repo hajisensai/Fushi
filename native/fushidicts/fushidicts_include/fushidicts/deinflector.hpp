@@ -140,6 +140,9 @@ class Deinflector {
   std::shared_ptr<const std::regex> compile_stem_pattern(const std::string& pattern, const std::string& lang);
   // [stem] 是否满足 [rule] 的正字法约束（不带 stemExclude 的规则恒为真）。
   static bool stem_admitted(const SuffixRule& rule, const std::string& stem);
+  // [word] 是 blocksRegular 组里某条整词规则的原形以外的那一头（`from`），且那条规则与
+  // 后缀规则 [rule] 同语言、输入条件有交集时为真：不规则形挡掉同类规则剥法（BUG-6178）。
+  bool blocked_by_irregular(std::string_view word, const SuffixRule& rule) const;
 
   std::unordered_map<std::string, uint64_t> condition_bits_;
   std::unordered_map<std::string, uint64_t> pos_to_condition_cache_;
@@ -150,6 +153,12 @@ class Deinflector {
   std::vector<TransformGroup> groups_;
   std::vector<std::string> languages_;
   std::unordered_map<std::string, std::shared_ptr<const std::regex>> stem_patterns_;
+  // blocksRegular 组的整词规则：from → [(语言, 输入条件)]。见 blocked_by_irregular。
+  struct IrregularForm {
+    int language;
+    uint64_t conditions_in;
+  };
+  std::unordered_map<std::string, std::vector<IrregularForm>> irregular_forms_;
   size_t max_suffix_length_;
   size_t max_prefix_length_;
 };
