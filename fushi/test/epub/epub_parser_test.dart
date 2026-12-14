@@ -43,6 +43,80 @@ void main() {
       },
     );
 
+    test('internal links and TOC entries use the same decoded anchor', () {
+      final EpubBook book = EpubParser.parseSync(
+        _encodeArchive(<ArchiveFile>[
+          _textFile('META-INF/container.xml', _containerXml),
+          _textFile('OEBPS/content.opf', _contentOpf),
+          _textFile('OEBPS/chapter.xhtml', _chapterXhtml),
+        ]),
+        extractDir.path,
+      );
+      for (final MapEntry<String, String> anchor in <String, String>{
+        '%E7%AB%A0%201': '章 1',
+        '章%201': '章 1',
+        'a%2Bb+c': 'a+b+c',
+        '%2520': '%20',
+        '%FF': '%FF',
+      }.entries) {
+        final String href = '${book.chapters.single.href}#${anchor.key}';
+        expect(
+          book.resolveInternalLink('https://fushi.local/epub/$href')?.fragment,
+          anchor.value,
+        );
+        expect(tocHrefFragment(href), anchor.value);
+      }
+    });
+
+    test('mixed literal Unicode and escapes match the extracted filename', () {
+      final EpubBook book = EpubParser.parseSync(
+        _encodeArchive(<ArchiveFile>[
+          _textFile('META-INF/container.xml', _containerXml),
+          _textFile(
+            'OEBPS/content.opf',
+            _opfWithNav.replaceAll('第1章', '第%201章'),
+          ),
+          _textFile(
+            'OEBPS/nav.xhtml',
+            _navXhtmlEncoded.replaceAll('%E7%AC%AC1%E7%AB%A0', '第%201章'),
+          ),
+          _textFile('OEBPS/第 1章.xhtml', _chapterXhtml),
+        ]),
+        extractDir.path,
+      );
+      expect(book.chapters.single.href, endsWith('第 1章.xhtml'));
+      expect(book.chapterIndexForHref(book.toc.first.href), 0);
+      expect(normalizeEpubImageKey('図%201.png'), '図 1.png');
+    });
+
+    test(
+      'a stored TOC path with a literal percent escape is not decoded twice',
+      () {
+        final EpubBook book = EpubParser.parseSync(
+          _encodeArchive(<ArchiveFile>[
+            _textFile('META-INF/container.xml', _containerXml),
+            _textFile(
+              'OEBPS/content.opf',
+              _opfWithNav.replaceAll('第1章', 'part%25201'),
+            ),
+            _textFile(
+              'OEBPS/nav.xhtml',
+              _navXhtmlEncoded.replaceAll('%E7%AC%AC1%E7%AB%A0', 'part%25201'),
+            ),
+            _textFile('OEBPS/part%201.xhtml', _chapterXhtml),
+          ]),
+          extractDir.path,
+        );
+        expect(book.chapters.single.href, endsWith('part%201.xhtml'));
+        expect(book.chapterIndexForHref(book.toc.first.href), 0);
+      },
+    );
+
+    test('invalid UTF-8 escapes keep the raw reference', () {
+      expect(tocHrefFragment('c.xhtml#%FF'), '%FF');
+      expect(normalizeEpubImageKey('image%FF.jpg'), 'image%FF.jpg');
+    });
+
     test('percent-encoded TOC hrefs resolve to non-ASCII chapter files '
         '(HBK-AUDIT-010)', () {
       final Uint8List bytes = _encodeArchive(<ArchiveFile>[
