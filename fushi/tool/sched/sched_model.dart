@@ -19,8 +19,26 @@ import '../test_flow/dist_plan.dart'
 import '../test_flow/heavy_budget.dart'
     show HeavyBudgetShare, defaultHeavyBudgetMb, kHeavyBudgetShare;
 import '../test_flow/heavy_history.dart'
-    show heavyBookFromPeaks, kHeavyMeasuredMaxSamples, kHeavyMeasuredMinSamples;
+    show heavyBookFromPeaks, kHeavyMeasuredMaxSamples;
 import '../test_flow/heavy_worktree_key.dart';
+
+/// What a millisecond of run time on this machine costs next to one on a
+/// regular remote node ([SchedNode.timePrice]): a batch that may go
+/// elsewhere runs here only when this machine finishes it more than twice
+/// as fast as the best remote slot would, cold start included. This
+/// machine is the one the developer works on and the only node for what
+/// cannot leave it (builds, itests, `--here`), so its time is the dearest
+/// -- but it has a price, not a rank: before generation 45 placement
+/// compared finish times alone (and this machine, usually the fastest,
+/// took most single-unit jobs); a strict "remotes first" order instead
+/// sent a 3 s analyze to a cold remote for 23 s and a compile check to a
+/// node three times slower while this machine sat idle (review of #5182,
+/// decision pr5182b, 2026-12-14).
+const double kSchedLocalTimePrice = 2.0;
+
+/// The same for a standby remote ([SchedNode.standby]): between a regular
+/// remote and this machine.
+const double kSchedStandbyTimePrice = 1.5;
 
 /// The name of this machine's node. Every other node is a dist worker slot
 /// group named as in workers.local.json.
@@ -120,16 +138,24 @@ class SchedNode {
     this.measuredMb = const <String, int>{},
     this.trialOnly = false,
     this.standby = false,
-    this.analyzeHistory = const SchedAnalyzeHistory(),
   });
 
   final String name;
   bool get local => name == kSchedLocalNode;
-  final bool standby;
-  final SchedAnalyzeHistory analyzeHistory;
 
-  /// Compare finish estimates only within one tier.
-  int get tier => local ? 2 : (standby ? 1 : 0);
+  /// A remote node its owner keeps in reserve (workers.local.json
+  /// `standby`): its time costs more than a regular remote's ([timePrice]).
+  final bool standby;
+
+  /// What a millisecond of a batch's run here costs, in milliseconds on a
+  /// regular remote node: [kSchedLocalTimePrice] for this machine,
+  /// [kSchedStandbyTimePrice] for a [standby] remote, 1 for the rest. The
+  /// one number by which placement prefers one class of node to another
+  /// (sched_policy.dart _cost): every choice between slots compares
+  /// estimated run times at these prices, so a dearer node takes a batch
+  /// exactly when it is faster by more than its price.
+  double get timePrice =>
+      local ? kSchedLocalTimePrice : (standby ? kSchedStandbyTimePrice : 1.0);
   final DistPlatform platform;
   final Set<String> capabilities;
 
@@ -291,54 +317,6 @@ bool schedMemKeyFixedShape(String key) => !<String>{
   SchedJobKind.test.name,
   SchedJobKind.itest.name,
 }.contains(key.split(':').first);
-
-/// BUG-6154: an analyze of a new path set has no exact measurement.
-/// Each distinct path set gets one vote per package in the node's existing
-/// peak window. A repeated cheap probe must not dilute unrelated cap hits.
-/// The median cap-hit outcome is a routing signal, never a memory booking.
-class SchedAnalyzeHistory {
-  const SchedAnalyzeHistory({
-    this.known = const <String>{},
-    this.constrained = const <String>{},
-  });
-
-  factory SchedAnalyzeHistory.fromPeaks(
-    Iterable<String> keys,
-    Map<String, int> pastCap,
-    int? limitMb,
-  ) {
-    if (limitMb == null || pastCap.isEmpty) return const SchedAnalyzeHistory();
-    final Set<String> known = <String>{};
-    final Map<String, int> counts = <String, int>{};
-    final Map<String, int> hits = <String, int>{};
-    for (final String key in keys) {
-      if (!key.startsWith('${SchedJobKind.analyze.name}:')) continue;
-      final String? package = distAnalyzeScopeParent(key);
-      if (package == null || !known.add(key)) continue;
-      counts[package] = (counts[package] ?? 0) + 1;
-      if ((pastCap[key] ?? 0) > limitMb) {
-        hits[package] = (hits[package] ?? 0) + 1;
-      }
-    }
-    return SchedAnalyzeHistory(
-      known: known,
-      constrained: <String>{
-        for (final MapEntry<String, int> e in counts.entries)
-          if (e.value >= kHeavyMeasuredMinSamples &&
-              (hits[e.key] ?? 0) * 2 > e.value)
-            e.key,
-      },
-    );
-  }
-
-  final Set<String> known;
-  final Set<String> constrained;
-
-  bool avoids(String key) =>
-      constrained.isNotEmpty &&
-      !known.contains(key) &&
-      constrained.contains(distAnalyzeScopeParent(key));
-}
 
 /// The memory keys a job of [kind] and [scope] books by, its own first and
 /// then each enclosing one ([schedMemKey]; dist_plan.dart

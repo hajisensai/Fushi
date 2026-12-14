@@ -321,6 +321,7 @@ abstract class SchedRemote {
   /// (DistWorkerConfig.memBudgetShare).
   HeavyBudgetShare get memBudgetShare;
 
+  /// The config's `standby` (DistWorkerConfig.standby, SchedNode.standby).
   bool get standby;
 
   /// Owner cap on test processes per batch (workers.local.json concurrency).

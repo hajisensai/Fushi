@@ -470,7 +470,10 @@ class DistWorkerConfig {
   /// FUSHI_HEAVY_BUDGET_MB.
   final HeavyBudgetShare memBudgetShare;
 
-  /// Standby remotes take work after regular remotes, before this machine.
+  /// A remote its owner keeps in reserve (workers.local.json `standby`):
+  /// its time is priced above a regular remote's and below this machine's
+  /// (sched_model.dart SchedNode.timePrice), so it takes a batch when it is
+  /// faster than a regular remote slot by more than that price.
   final bool standby;
 
   final String name;

@@ -413,9 +413,19 @@ const int kSchedProtocol = 1;
 /// `priority`, kSchedDelegateProtocol 2), so a gate job a private
 /// daemon's client hands the shared daemon keeps its class there.
 ///
-/// 45: prefer feasible remote slots for all batches, including speculative
-/// copies. Standby workers follow primary workers. Skip new path sets
-/// where most measured siblings hit the memory limit. Wire unchanged.
+/// 45: every choice between slots (the best slot, hold back, where a
+/// speculative copy goes) is by one cost, the estimated run x the node's
+/// price (sched_model.dart SchedNode.timePrice: a regular remote 1, a
+/// standby remote -- workers.local.json `standby` -- kSchedStandbyTimePrice,
+/// this machine kSchedLocalTimePrice), so remotes are preferred and this
+/// machine takes what may go elsewhere only when it is faster by more than
+/// its price; a free slot is given up for a busy node only when that ends
+/// the job sooner at no higher cost. An older daemon compared finish times
+/// alone, this machine last only on a tie. Wire unchanged. (#5182 took 45
+/// with strict tiers and a per-node statistic that kept new analyze path
+/// sets off a node whose measured ones mostly met its limit, BUG-6154;
+/// neither reached develop: the tiers became prices, decision pr5182b, and
+/// the statistic went with its cause, BUG-6161, decision pr5182a.)
 const int kSchedGeneration = 45;
 
 /// The delegate wire's version: the part of the protocol
