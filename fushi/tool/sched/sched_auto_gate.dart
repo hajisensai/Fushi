@@ -688,6 +688,8 @@ class SchedAutoGate {
              log,
              environment: environment ?? Platform.environment,
            )),
+       // Ends a gate run by process tree: the run is no step job
+       // (autoGateLaunch, BUG-5918), so there is no job to end it by.
        _kill = kill ?? killProcessTree,
        _commonDir = commonDir ?? autoGateCommonDir,
        _nowUs = nowUs ?? (() => DateTime.now().microsecondsSinceEpoch);
@@ -1078,6 +1080,7 @@ Future<AutoGateChild> autoGateLaunch(
 }) async {
   final List<String> args = autoGateCommand(c, claim);
   final String dart = schedDartExecutable(environment);
+  // BUG-5918: the gate is not a step job (see above).
   final Process p = await Process.start(
     dart,
     args,

@@ -105,7 +105,7 @@ class _World {
   final Directory tmp;
 
   List<AutoGatePr> open = <AutoGatePr>[];
-  Object? listError;
+  Error? listError;
   int lists = 0;
   bool idle = true;
 
