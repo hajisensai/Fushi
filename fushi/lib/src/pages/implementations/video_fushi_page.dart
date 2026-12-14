@@ -635,6 +635,7 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show
         FushiFloatingTopBar,
         FushiToolbarButton,
+        fushiBackToolbarItem,
         FushiToolbarItem,
         fushiFloatingToolbarPalette,
         kFushiFloatingToolbarEdgeMargin;
@@ -12270,7 +12271,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       case VideoControlItem.playPause:
         return Icons.play_arrow_rounded;
       case VideoControlItem.back:
-        return Icons.arrow_back;
+        return FushiIcons.back;
       case VideoControlItem.immersiveLock:
         return _immersiveLocked.value
             ? Icons.lock_outline

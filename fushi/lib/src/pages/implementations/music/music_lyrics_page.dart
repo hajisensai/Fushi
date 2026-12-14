@@ -2549,14 +2549,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       // 右上动作与左上返回一样裸露图标，不套悬浮胶囊（用户 2026-10-29）。
       bare: true,
       colors: colors,
-      leading: <FushiToolbarItem>[
-        if (showBack)
-          FushiToolbarItem(
-            icon: FushiIcons.back,
-            label: MaterialLocalizations.of(context).backButtonTooltip,
-            onPressed: () => unawaited(Navigator.of(context).maybePop()),
-          ),
-      ],
+      leading: <FushiToolbarItem>[if (showBack) fushiBackToolbarItem(context)],
       actions: <List<FushiToolbarItem>>[
         <FushiToolbarItem>[
           // 窄屏下「分栏」「舞台」都落成同一个竖排版面，只留一个（选中时记为分栏），

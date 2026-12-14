@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -340,7 +341,7 @@ void main() {
     expect(find.text(t.auto_read_on_lookup), findsOneWidget);
     expect(find.text(t.pause_on_lookup), findsOneWidget);
 
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.tap(find.byIcon(FushiIcons.back));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text(t.section_layout));
     await tester.tap(find.text(t.section_layout));
@@ -421,7 +422,7 @@ void main() {
     expect(find.text(t.reading_progress), findsNothing);
     // 抽屉是同屏切换、没有 push：既无返回箭头，也不该出现带 chevron 的导航行
     // （歌词模式那一行是唯一例外，它在 layout 组末尾且是「切模式」而非 push）。
-    expect(find.byIcon(Icons.arrow_back), findsNothing);
+    expect(find.byIcon(FushiIcons.back), findsNothing);
     // 默认组即 layout：主题行直接可见，不需要再点一层。
     expect(find.text(t.reader_theme), findsOneWidget);
     expect(find.byType(AdaptiveSettingsSegmentedRow<Object>), findsWidgets);

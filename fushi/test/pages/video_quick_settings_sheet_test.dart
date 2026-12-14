@@ -463,7 +463,7 @@ void main() {
         reason: '字幕调轴已移到「字幕」分类，播放分类不再显示',
       );
       // 上下分栏无 push：无返回箭头。
-      expect(find.byIcon(Icons.arrow_back), findsNothing);
+      expect(find.byIcon(FushiIcons.back), findsNothing);
 
       // TODO-556：大分类从左栏 master-detail 改成顶部横滑 chip 行（入口置顶）。
       // 不再有左右 master-detail（无 MaterialSupportingPaneLayout / 左栏 FushiListItem）。
@@ -512,7 +512,7 @@ void main() {
       expect(find.text(t.video_setting_subtitle_font_size), findsOneWidget);
       expect(find.text(t.video_setting_subtitle_font_weight), findsOneWidget);
       expect(find.text(t.video_setting_subtitle_shadow), findsOneWidget);
-      expect(find.byIcon(Icons.arrow_back), findsNothing);
+      expect(find.byIcon(FushiIcons.back), findsNothing);
     },
   );
 
@@ -794,7 +794,7 @@ void main() {
         findsOneWidget,
         reason: '默认分类（播放）的内容直接在页签下方，不需要先点进子页',
       );
-      expect(find.byIcon(Icons.arrow_back), findsNothing);
+      expect(find.byIcon(FushiIcons.back), findsNothing);
     },
   );
 
@@ -808,13 +808,13 @@ void main() {
     // 手机宽度也直接是页签 + 默认分类内容，没有「分类列表 → push 子页」两级。
     expect(_categoryChip('playback'), findsOneWidget);
     expect(find.text(t.video_setting_speed), findsOneWidget);
-    expect(find.byIcon(Icons.arrow_back), findsNothing);
+    expect(find.byIcon(FushiIcons.back), findsNothing);
 
     // 切到「字幕」→ 内容原地换成字幕设置。
     await _tapCategory(tester, 'subtitle', t.video_settings_cat_subtitle);
     expect(find.text(t.video_setting_speed), findsNothing);
     expect(find.text(t.video_setting_subtitle_font_size), findsOneWidget);
-    expect(find.byIcon(Icons.arrow_back), findsNothing);
+    expect(find.byIcon(FushiIcons.back), findsNothing);
   });
 
   testWidgets('左右横滑内容区切换分类（与阅读器设置面板同款）', (tester) async {
@@ -976,7 +976,7 @@ void main() {
     expect(find.text(t.video_setting_mpv_brightness), findsOneWidget);
     expect(find.text(t.video_setting_mpv_reset), findsOneWidget);
     // 上下分栏内嵌：无返回箭头（不走 push 子页）。
-    expect(find.byIcon(Icons.arrow_back), findsNothing);
+    expect(find.byIcon(FushiIcons.back), findsNothing);
   });
 
   testWidgets('mpv deband switch drives onMpvConfigChanged live', (
@@ -2704,7 +2704,7 @@ void main() {
       await tester.tap(_categoryChip('mpv'));
       await tester.pumpAndSettle();
       expect(find.text(t.video_setting_mpv_deband), findsOneWidget);
-      expect(find.byIcon(Icons.arrow_back), findsNothing);
+      expect(find.byIcon(FushiIcons.back), findsNothing);
 
       // 被选 chip 的 dy 仍在 mpv 详情之上（顶栏不动、详情在下方）。
       final double chipY = tester.getTopLeft(_categoryChip('mpv')).dy;

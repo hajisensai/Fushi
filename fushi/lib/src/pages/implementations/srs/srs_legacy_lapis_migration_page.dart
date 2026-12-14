@@ -258,7 +258,6 @@ class _SrsLegacyLapisMigrationPageState
 
   Widget _buildTopBar(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -268,14 +267,7 @@ class _SrsLegacyLapisMigrationPageState
       ),
       child: FushiFloatingTopBar(
         title: t.srs_lapis_migration_title,
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
       ),
     );
   }

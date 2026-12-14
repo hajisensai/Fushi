@@ -1026,9 +1026,9 @@ class MangaReaderTopBar extends StatelessWidget {
                 maxScaleFactor: 1.3,
                 child: FushiFloatingTopBar(
                   leading: <FushiToolbarItem>[
-                    FushiToolbarItem(
+                    fushiBackToolbarItem(
+                      context,
                       key: const ValueKey<String>('manga_reader_back_button'),
-                      icon: FushiIcons.back,
                       label: backTooltip,
                       onPressed: onBack,
                     ),

@@ -874,7 +874,6 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
 
   Widget _buildTopBar(BuildContext context, String title) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -885,14 +884,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
       child: FushiFloatingTopBar(
         title: title,
         subtitle: _deck?.name ?? '',
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
         actions: <List<FushiToolbarItem>>[
           <FushiToolbarItem>[_saveItem],
         ],
