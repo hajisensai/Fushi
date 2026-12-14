@@ -117,23 +117,59 @@ class MiningTtsFallbackVoice {
   String toString() => 'MiningTtsFallbackVoice($wire)';
 }
 
-MiningTtsFallbackVoice miningTtsFallbackVoiceOf(PrefStore prefs) =>
-    MiningTtsFallbackVoice.parse(
-      prefs.getPref(kMiningTtsFallbackVoicePref, defaultValue: ''),
-    );
-
-/// 查词播放（♪ / 自动发音）在全部音频源都没命中时用的兜底声音；null = 不兜底。
-///
-/// 与制卡兜底共用同一个偏好，但只认用户**显式选过**的声音：从没碰过这项设置
-/// （空串，制卡按系统语音兜底的升级前行为）的用户，查词仍保持「只用音频源」，
-/// 不会突然冒出系统语音。选了「不使用」同样不兜底。
-MiningTtsFallbackVoice? lookupTtsFallbackVoiceOf(PrefStore prefs) {
+/// 用户手动设过的兜底声音（含「不使用」）；从没设过（空串 / 键不在）为 null，此时
+/// 各条链按自己的出厂值走（制卡：[miningTtsFallbackVoiceOf]；查词：
+/// [defaultLookupTtsFallbackVoiceFor]）。手动设过的值一律优先。
+MiningTtsFallbackVoice? ttsFallbackVoiceOverrideOf(PrefStore prefs) {
   final Object? raw = prefs.getPref(
     kMiningTtsFallbackVoicePref,
     defaultValue: '',
   );
   if (raw is! String || raw.isEmpty) return null;
-  final MiningTtsFallbackVoice choice = MiningTtsFallbackVoice.parse(raw);
+  return MiningTtsFallbackVoice.parse(raw);
+}
+
+/// 制卡（[LocalAudioEnhancement] 第 3 步）的兜底声音：手动设置值，没设过 = 系统语音
+/// （升级前的行为，与语言无关）。
+MiningTtsFallbackVoice miningTtsFallbackVoiceOf(PrefStore prefs) =>
+    ttsFallbackVoiceOverrideOf(prefs) ?? const MiningTtsFallbackVoice.system();
+
+/// 查词 TTS 兜底在 [lookupLanguage]（BCP 47，`AppModel.effectiveLookupLanguage`；
+/// null / 空 = 未知）下的**出厂值**（用户 2026-12-15 拍板，照扫描窗口按查词语言分
+/// 出厂值的先例 `FushiDicts.defaultScanLengthFor`）：英语 = 系统语音，其余（含未知）
+/// = 不兜底。
+///
+/// 为什么只有英语：2026-09-13 去掉内置第三方远端音频源后，英语没有出厂可用的真人
+/// 音频源（local-audio-yomichan 默认关、偏日语），新英语用户点 ♪ 只会「暂无发音」；
+/// 日语等语言维持「只用音频源」，不突然冒出系统语音。
+MiningTtsFallbackVoice defaultLookupTtsFallbackVoiceFor(
+  String? lookupLanguage,
+) => primaryLanguageSubtag(lookupLanguage?.trim() ?? '') == 'en'
+    ? const MiningTtsFallbackVoice.system()
+    : const MiningTtsFallbackVoice.none();
+
+/// 查词在 [lookupLanguage] 下实际生效的兜底声音（含「不使用」）：手动设置值优先，
+/// 没设过按语言取出厂值（[defaultLookupTtsFallbackVoiceFor]）。设置页显示的就是它。
+MiningTtsFallbackVoice effectiveLookupTtsFallbackVoice(
+  PrefStore prefs, {
+  required String? lookupLanguage,
+}) =>
+    ttsFallbackVoiceOverrideOf(prefs) ??
+    defaultLookupTtsFallbackVoiceFor(lookupLanguage);
+
+/// 查词播放（♪ / 自动发音）在全部音频源都没命中时用的兜底声音；null = 不兜底。
+///
+/// 与制卡兜底共用同一个偏好：手动选过的声音两条链一致；没设过时查词按
+/// [lookupLanguage] 取出厂值（英语 = 系统语音，其余不兜底），制卡仍是系统语音
+/// ——英语下两条链同为系统语音。选了「不使用」不兜底。
+MiningTtsFallbackVoice? lookupTtsFallbackVoiceOf(
+  PrefStore prefs, {
+  required String? lookupLanguage,
+}) {
+  final MiningTtsFallbackVoice choice = effectiveLookupTtsFallbackVoice(
+    prefs,
+    lookupLanguage: lookupLanguage,
+  );
   return choice.kind == MiningTtsFallbackKind.none ? null : choice;
 }
 

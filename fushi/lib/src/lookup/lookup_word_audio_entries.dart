@@ -1,4 +1,5 @@
-/// 查词表面「能播什么」的单一来源（BUG-5944）：已启用音频源 + 用户显式选过的 TTS 兜底声音。
+/// 查词表面「能播什么」的单一来源（BUG-5944）：已启用音频源 + 查词生效的 TTS 兜底声音
+/// （手动设置值，没设过按查词语言取出厂值：英语 = 系统语音）。
 ///
 /// 单独成文件、只依赖偏好与兜底声音判据，是为了让 `models/` 下的浏览器扩展装配
 /// （`browser_extension_host.dart`）也能直接用它而不经 [resolveLookupAudioUrl] 所在的
@@ -15,7 +16,7 @@ import 'package:fushi_engine/foundation/pref_store.dart';
 const String kLookupTtsFallbackAudioEntry = 'fushi://tts-fallback';
 
 /// 查词表面能从哪里拿到单词音频，按 `resolveLookupAudioUrl` 的解析顺序：已启用的
-/// 音频源，然后是用户显式选过的 TTS 兜底声音（[lookupTtsFallbackVoiceOf]）。
+/// 音频源，然后是查词生效的 TTS 兜底声音（[lookupTtsFallbackVoiceOf]）。
 ///
 /// 这是弹窗 `window.audioSources`（in-app 弹窗与 app 外查词窗共用的注入）和浏览器
 /// 扩展查词响应 `audioSources` 的唯一来源；popup.js / 扩展只看它非空就渲染 ♪、
@@ -24,13 +25,18 @@ const String kLookupTtsFallbackAudioEntry = 'fushi://tts-fallback';
 /// `resolveLookupAudioUrl` 明明能合成。两边从同一份「能播什么」派生，就不会再分叉。
 ///
 /// [prefs]：兜底声音按哪份配置读（App 当前配置，或浏览器扩展所选配置的偏好）。
+/// [lookupLanguage]：本次查词语言（`AppModel.effectiveLookupLanguage`），没手动设过
+/// 兜底声音时按它取出厂值——必须与 `resolveLookupAudioUrl` 用同一个语言，否则 ♪
+/// 渲染与单击能否出声又会分叉。
 LookupWordAudioEntries lookupWordAudioEntries({
   required List<String> enabledSources,
   required PrefStore prefs,
+  required String? lookupLanguage,
 }) => LookupWordAudioEntries._(
   List<String>.unmodifiable(<String>[
     ...enabledSources,
-    if (lookupTtsFallbackVoiceOf(prefs) != null) kLookupTtsFallbackAudioEntry,
+    if (lookupTtsFallbackVoiceOf(prefs, lookupLanguage: lookupLanguage) != null)
+      kLookupTtsFallbackAudioEntry,
   ]),
 );
 

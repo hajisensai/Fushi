@@ -249,18 +249,70 @@ void main() {
 
     test('查词兜底只认显式选过的声音（没碰过设置 / 选了不使用 = 不兜底）', () {
       final _MemoryPrefs prefs = _MemoryPrefs();
-      expect(lookupTtsFallbackVoiceOf(prefs), isNull);
+      expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'), isNull);
       prefs.values[kMiningTtsFallbackVoicePref] = 'none';
-      expect(lookupTtsFallbackVoiceOf(prefs), isNull);
+      expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'), isNull);
       prefs.values[kMiningTtsFallbackVoicePref] = 'system';
       expect(
-        lookupTtsFallbackVoiceOf(prefs),
+        lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'),
         const MiningTtsFallbackVoice.system(),
       );
       prefs.values[kMiningTtsFallbackVoicePref] = 'preset:sovits';
       expect(
-        lookupTtsFallbackVoiceOf(prefs),
+        lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'),
         const MiningTtsFallbackVoice.preset('sovits'),
+      );
+    });
+
+    test('查词兜底出厂值按查词语言分：英语 = 系统语音，其余（含未知）不兜底', () {
+      final _MemoryPrefs prefs = _MemoryPrefs();
+      for (final String tag in <String>['en', 'en-US', 'EN_gb', ' en ']) {
+        expect(
+          lookupTtsFallbackVoiceOf(prefs, lookupLanguage: tag),
+          const MiningTtsFallbackVoice.system(),
+          reason: tag,
+        );
+      }
+      for (final String? tag in <String?>['ja', 'zh-CN', 'ko', '', null]) {
+        expect(
+          lookupTtsFallbackVoiceOf(prefs, lookupLanguage: tag),
+          isNull,
+          reason: '$tag',
+        );
+        expect(
+          effectiveLookupTtsFallbackVoice(prefs, lookupLanguage: tag),
+          const MiningTtsFallbackVoice.none(),
+          reason: '$tag',
+        );
+      }
+      expect(ttsFallbackVoiceOverrideOf(prefs), isNull);
+    });
+
+    test('手动设置一律优先于按语言的出厂值', () {
+      final _MemoryPrefs prefs = _MemoryPrefs();
+      prefs.values[kMiningTtsFallbackVoicePref] = 'none';
+      expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'en'), isNull);
+      expect(
+        miningTtsFallbackVoiceOf(prefs),
+        const MiningTtsFallbackVoice.none(),
+      );
+      prefs.values[kMiningTtsFallbackVoicePref] = 'preset:edge-en';
+      expect(
+        lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'en'),
+        const MiningTtsFallbackVoice.preset('edge-en'),
+      );
+      prefs.values[kMiningTtsFallbackVoicePref] = 'system';
+      expect(
+        lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'),
+        const MiningTtsFallbackVoice.system(),
+      );
+    });
+
+    test('英语没设过时查词与制卡两条链同为系统语音', () {
+      final _MemoryPrefs prefs = _MemoryPrefs();
+      expect(
+        lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'en'),
+        miningTtsFallbackVoiceOf(prefs),
       );
     });
 

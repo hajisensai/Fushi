@@ -67,6 +67,14 @@ abstract interface class LookupAudioHost {
   /// （`app_model_domain_access_ratchet_test`）。
   Map<String, String?> get installedDictionaryLanguages;
 
+  /// 本次查词语言（BCP 47）：[prefs] 为 null 时按 App 当前生效偏好，否则按那份偏好
+  /// （浏览器扩展所选配置）的默认内容语言兜底。TTS 兜底没手动设过时按它取出厂值
+  /// （[defaultLookupTtsFallbackVoiceFor]：英语 = 系统语音）。
+  String? effectiveLookupLanguage({
+    String? requested,
+    PreferencesRepository? prefs,
+  });
+
   /// 互联远端发音（`fushiRemote` 源启用时才调）。
   Future<String?> lookupRemoteAudio(String expression, String reading);
 }
@@ -93,11 +101,11 @@ Future<void> playLookupAudio(
 }
 
 /// Resolves (but does not play) the word audio URL/path for [request]: enabled
-/// sources first (looked up by its expression / reading), then — when [ttsFallback] and the user
-/// explicitly picked a fallback voice (see [lookupTtsFallbackVoiceOf]) — a TTS
-/// clip synthesized with that voice. Single source of truth shared by
-/// [playLookupAudio], auto-read, the popup / overlay `resolveWordAudio` bridge
-/// and remote-lookup audio.
+/// sources first (looked up by its expression / reading), then — when
+/// [ttsFallback] and a fallback voice is in effect for the lookup language
+/// (see [lookupTtsFallbackVoiceOf]) — a TTS clip synthesized with that voice.
+/// Single source of truth shared by [playLookupAudio], auto-read, the popup /
+/// overlay `resolveWordAudio` bridge and remote-lookup audio.
 ///
 /// 查词 ♪ 与制卡曾各走一套：制卡在音频源都落空后有 TTS 兜底，查词没有——同一个词
 /// 点 + 制出的卡带 TTS 发音，查词页却显示「暂无发音」。兜底现在就在这一个解析点上。
@@ -134,9 +142,10 @@ List<AudioSourceConfig> _lookupAudioSourceConfigs(
     ? host.audioSourceConfigs
     : host.audioSourceConfigsFrom(profileView.prefs.audioSourceConfigs);
 
-/// 查词 TTS 兜底：用户显式选过的兜底声音合成 [request] 的读音（空则词头；词头带
-/// 替换写法时念命中原文——与制卡兜底同一取词口径 [wordAudioTtsText]），语言按
-/// [wordAudioTtsLanguageTag]，返回本地文件路径。没选过 / 选了「不使用」返回 null；合成
+/// 查词 TTS 兜底：查词生效的兜底声音（手动设置值，没设过按查词语言取出厂值）合成
+/// [request] 的读音（空则词头；词头带替换写法时念命中原文——与制卡兜底同一取词口径
+/// [wordAudioTtsText]），语言按 [wordAudioTtsLanguageTag]，返回本地文件路径。不兜底
+/// （非英语没设过 / 选了「不使用」）返回 null；合成
 /// 失败（服务没起、凭据缺失……）记错误日志后返回 null，调用方照常显示「暂无发音」。
 ///
 /// 「选择音频源」菜单在已配置源一条都没给出时补这一项：app 内弹窗
@@ -147,9 +156,12 @@ Future<String?> synthesizeLookupTtsFallback(
   WordAudioRequest request, {
   ProfileSettingsView? profileView,
 }) async {
-  // 兜底只认用户显式选过的声音，那个选择存在偏好里（查词界面只在偏好装载后出现）。
+  // 兜底声音存在偏好里（查词界面只在偏好装载后出现）；没手动设过按查词语言取出厂值。
   final PreferencesRepository prefs = profileView?.prefs ?? host.prefsRepo;
-  final MiningTtsFallbackVoice? choice = lookupTtsFallbackVoiceOf(prefs);
+  final MiningTtsFallbackVoice? choice = lookupTtsFallbackVoiceOf(
+    prefs,
+    lookupLanguage: host.effectiveLookupLanguage(prefs: profileView?.prefs),
+  );
   if (choice == null) return null;
   final String text = wordAudioTtsText(
     expression: request.expression,

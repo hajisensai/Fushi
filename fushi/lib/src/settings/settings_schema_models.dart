@@ -17,6 +17,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/media/manga/manga_ocr_models_storage_section.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_settings.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -336,8 +337,14 @@ SettingsActionItem _miningTtsFallbackVoiceItem() => SettingsActionItem(
   subtitleBuilder: (SettingsContext _) {
     final TtsServices? tts = TtsServices.existing;
     if (tts == null) return null;
-    return miningTtsFallbackSummary(
-      choice: miningTtsFallbackVoiceOf(tts.prefs),
+    final PrefStore prefs = tts.prefs;
+    return ttsFallbackVoiceSettingSummary(
+      prefs: prefs,
+      // 查词没设过兜底声音时按查词语言取出厂值（英语 = 系统语音）；查词语言读偏好仓
+      // 上 AppModel 装配的读取器，不为副标题碰 AppModel。
+      lookupLanguage: prefs is PreferencesRepository
+          ? prefs.lookupLanguage
+          : null,
       presets: tts.store.loadPresets(),
       descriptorOf: (String id) => tts.registry[id],
       systemEngineName: systemTtsEngineName(),
