@@ -108,4 +108,72 @@ void main() {
       ]);
     },
   );
+
+  // 多词词条的代词占位（Deinflector::deinflect_placeholders）。引擎对缺字段静默不生效，
+  // 词表形状在这里钉死：组非空、全是小写词、占位词不与原文代词重名的自换不算数。
+  test(
+    'phrasePlaceholders lists pronouns and the placeholders they map to',
+    () {
+      final List<Map<String, dynamic>> groups =
+          (en['phrasePlaceholders'] as List<dynamic>)
+              .cast<Map<String, dynamic>>();
+      expect(groups, isNotEmpty);
+      final RegExp word = RegExp(r"^[a-z]+(?:'s)?$");
+      final Map<String, Set<String>> byForm = <String, Set<String>>{};
+      for (final Map<String, dynamic> group in groups) {
+        final List<String> forms = (group['forms'] as List<dynamic>)
+            .cast<String>();
+        final List<String> placeholders =
+            (group['placeholders'] as List<dynamic>).cast<String>();
+        expect(forms, isNotEmpty);
+        expect(placeholders, isNotEmpty);
+        for (final String w in <String>[...forms, ...placeholders]) {
+          expect(w, matches(word), reason: w);
+        }
+        final bool? following = group['requiresFollowingWord'] as bool?;
+        // 所有格限定词组必须要求后接词（否则 "for her" → "for one's" → "for one"）。
+        if (placeholders.contains("somebody's")) expect(following, isTrue);
+        for (final String f in forms) {
+          byForm.putIfAbsent(f, () => <String>{}).addAll(placeholders);
+        }
+      }
+      expect(byForm['his'], containsAll(<String>['your', "somebody's"]));
+      expect(byForm['me'], contains('somebody'));
+      // it 不代人。
+      expect(byForm['it'], isNot(contains('somebody')));
+
+      final Map<String, dynamic> group =
+          enTransforms['pronoun placeholder'] as Map<String, dynamic>;
+      final List<dynamic> rules = group['rules'] as List<dynamic>;
+      expect(rules, hasLength(1));
+      final Map<String, dynamic> rule = rules.single as Map<String, dynamic>;
+      expect(rule['type'], 'phrasePlaceholder');
+      // 换代词不改词性：条件原样传下去（conditionsOut 为空 = 透传）。
+      expect(rule['conditionsOut'], isEmpty);
+    },
+  );
+
+  test('phraseHead groups are noun plural rules only', () {
+    final Set<String> flagged = <String>{};
+    for (final Map<String, dynamic> file in <Map<String, dynamic>>[
+      en,
+      irregular,
+    ]) {
+      final Map<String, dynamic> transforms =
+          file['transforms'] as Map<String, dynamic>;
+      for (final MapEntry<String, dynamic> group in transforms.entries) {
+        final Map<String, dynamic> t = group.value as Map<String, dynamic>;
+        if (t['phraseHead'] != true) continue;
+        flagged.add(group.key);
+        expect(t['phrasalVerb'], isNot(true), reason: group.key);
+        for (final dynamic raw in t['rules'] as List<dynamic>) {
+          final Map<String, dynamic> rule = raw as Map<String, dynamic>;
+          expect(<String>['suffix', 'wholeWord'], contains(rule['type']));
+          expect(rule['conditionsIn'], <String>['np'], reason: group.key);
+          expect(rule['conditionsOut'], <String>['ns'], reason: group.key);
+        }
+      }
+    }
+    expect(flagged, <String>{'plural', 'irregular plural'});
+  });
 }

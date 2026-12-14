@@ -592,8 +592,16 @@ class PreferencesRepository extends ChangeNotifier
     miningAnimatedPlayOnceReader = () => miningAnimatedPlayOnce;
     // 词典扫描窗口（反馈 ezCjUoU2QM）：查词、匹配长度、分词散在拿不到 AppModel 的
     // 语言层（JapaneseLanguage）与语料服务里，同一时机绑到偏好，改完下一次调用即生效。
-    FushiDicts.scanLengthReader = () => lookupScanLength;
+    // 查词 / 分词按当前查词语言取出厂值（英语 32、其余 16），语料与语言无关。
+    FushiDicts.scanLengthReader = () => lookupScanLengthFor(
+      lookupLanguageReader?.call() ?? defaultContentLanguage,
+    );
+    FushiDicts.corpusScanLengthReader = () => lookupScanLengthFor(null);
   }
+
+  /// 当前查词语言（AppModel 装配为 `effectiveLookupLanguage()`）；没装配（弹窗进程等）
+  /// 落全局默认内容语言。只给 [FushiDicts.scanLengthReader] 选出厂窗口用。
+  String? Function()? lookupLanguageReader;
 
   /// 整份生效偏好（全局值叠上当前作品会话；只读视图 = 那份快照）：任何键都读得到
   /// （[rawPrefAccess]）。
@@ -2438,14 +2446,29 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   /// 词典扫描窗口长度（码点，反馈 ezCjUoU2QM）：查词与分词从查询串开头最多取几个码点
-  /// 当最长候选。int，默认 [FushiDicts.defaultScanLength]，读写都夹到
-  /// [FushiDicts.minScanLength]..[FushiDicts.maxScanLength]（库里存了越界值也不外泄）。
-  int get lookupScanLength => FushiDicts.clampScanLength(
-    prefOf<int>('lookup_scan_length', FushiDicts.defaultScanLength),
-  );
+  /// 当最长候选。用户手动设过的值（夹到 [FushiDicts.minScanLength]..
+  /// [FushiDicts.maxScanLength]，库里存了越界值也不外泄）；没设过为 null，此时按语言
+  /// 取出厂值（[lookupScanLengthFor]）。
+  int? get lookupScanLengthOverride {
+    if (getPref('lookup_scan_length') == null) return null;
+    return FushiDicts.clampScanLength(
+      prefOf<int>('lookup_scan_length', FushiDicts.defaultScanLength),
+    );
+  }
+
+  /// [languageTag] 下生效的扫描窗口：手动设置值优先，否则该语言的出厂值
+  /// （[FushiDicts.defaultScanLengthFor]：英语 32、其余 16）。
+  int lookupScanLengthFor(String? languageTag) =>
+      lookupScanLengthOverride ?? FushiDicts.defaultScanLengthFor(languageTag);
 
   Future<void> setLookupScanLength(int value) async {
     await setPref('lookup_scan_length', FushiDicts.clampScanLength(value));
+    notifyListeners();
+  }
+
+  /// 清掉手动设置，回到按语言的出厂值（设置页「恢复默认」）。
+  Future<void> clearLookupScanLength() async {
+    await removePref('lookup_scan_length');
     notifyListeners();
   }
 
