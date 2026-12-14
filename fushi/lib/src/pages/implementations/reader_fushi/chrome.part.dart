@@ -164,10 +164,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final EpubExtractRoot? root = _session.root;
     if (uri == null || root == null) return null;
     if (uri.host != ReaderFushiSource.kHost) return null;
-    if (!uri.path.startsWith('/epub/')) return null;
-    final String epubPath = Uri.decodeComponent(
-      uri.path.substring('/epub/'.length),
-    );
+    // BUG-6169：剥 `/epub/` 与解码只经引擎的单一实现（与资源拦截器同口径，坏转义退回
+    // 原文而不是抛错）。
+    final String? epubPath = epubPathOfResourceUrlPath(uri.path);
+    if (epubPath == null) return null;
     // BUG-1218：与资源服务同一个越界解析器（真实路径保留大小写），否则大小写敏感
     // 平台上图片查看器 / 分享取不到 EPUB 内插图。
     final File? file = root.resolve(epubPath)?.file;

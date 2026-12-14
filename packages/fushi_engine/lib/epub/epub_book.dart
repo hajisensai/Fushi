@@ -348,7 +348,7 @@ class EpubBook {
   /// or SVG-`<image>` illustration page never loses an illustration when merged.
   ///
   /// One entry per image *file*, at its first occurrence — the same key
-  /// ([normalizeEpubImageKey] of the resolved href) [images] dedupes on. A page
+  /// ([foldEpubImageKey] of the [resolveImageHref] path) [images] dedupes on. A page
   /// that references one file several times still shows one picture: KCC's
   /// Kindle "Panel View" markup puts the page image in once visibly plus four
   /// `display:none` magnify regions (`.PV-P`), and counting every `<img>`
@@ -380,7 +380,7 @@ class EpubBook {
     final String trimmed = ref.trim();
     if (trimmed.startsWith('data:') || trimmed.contains('://')) return trimmed;
     final String resolved = resolveImageHref(chapterHref, trimmed);
-    return normalizeEpubImageKey(resolved) ?? resolved;
+    return foldEpubImageKey(resolved) ?? resolved;
   }
 
   /// TODO-723 / BUG-2559: every illustration in the book, once each, in reading
@@ -424,7 +424,7 @@ class EpubBook {
       List<String> leadingAnchorIds = const <String>[],
       bool sharesLineWithText = false,
     }) {
-      final String? key = normalizeEpubImageKey(resolvedSrc);
+      final String? key = foldEpubImageKey(resolvedSrc);
       if (key == null || !seen.add(key)) return;
       built.add(
         EpubImageRef(
@@ -492,11 +492,10 @@ class EpubBook {
     final Uri? uri = Uri.tryParse(url);
     if (uri == null) return null;
     if (uri.host != kReaderResourceHost) return null;
-    if (!uri.path.startsWith('/epub/')) return null;
+    final String? resourcePath = epubPathOfResourceUrlPath(uri.path);
+    if (resourcePath == null) return null;
 
-    final String epubPath = _canonicalEpubPath(
-      decodeEpubHrefComponent(uri.path.substring('/epub/'.length)),
-    );
+    final String epubPath = _canonicalEpubPath(resourcePath);
     final String? fragment = uri.fragment.isNotEmpty
         ? decodeEpubHrefComponent(uri.fragment)
         : null;
@@ -510,10 +509,19 @@ class EpubBook {
     return null;
   }
 
-  /// TODO-796: maps a stored TOC `href` (a spine-relative path that may carry a
-  /// `#fragment`, percent escapes, `./`/`../` segments, or case differences from
-  /// the spine chapter href) to its spine chapter index, or -1 when no spine
-  /// chapter owns it.
+  /// TODO-796: maps a stored book href to its spine chapter index, or -1 when no
+  /// spine chapter owns it.
+  ///
+  /// **Contract (BUG-6169): [href] is already decoded** — the same form as
+  /// [EpubChapter.href] / [EpubTocItem.href]: extract-root relative with the
+  /// path part percent-decoded once at the parse boundary
+  /// ([decodeEpubHrefComponent]), optionally followed by a `#fragment` / `?query`
+  /// that is ignored here. It is never decoded again: a chapter file literally
+  /// named `part%201.xhtml` is stored as `part%201.xhtml`, and a second decode
+  /// would point it at `part 1.xhtml`. A raw markup / URL reference must go
+  /// through the parser or [resolveInternalLink] instead of this method. Only
+  /// `./` / `../` / duplicate-slash segments and (as a fallback) letter case may
+  /// differ from the spine chapter href.
   ///
   /// The TOC sheet previously matched with a raw `==` against the stored chapter
   /// href ([_tocHrefToChapterIndex]), a *different* standard than
@@ -531,23 +539,17 @@ class EpubBook {
   /// matched exactly.
   int chapterIndexForHref(String? href) {
     if (href == null) return -1;
-    final String base = normalizeHref(href);
-    if (base.isEmpty) return -1;
-    final String literal = _canonicalEpubPath(base);
-    final String decoded = _canonicalEpubPath(decodeEpubHrefComponent(base));
-    final Set<String> targets = <String>{literal, decoded}..remove('');
-    if (targets.isEmpty) return -1;
-    for (final String target in targets) {
-      final int index = chapters.indexWhere(
-        (EpubChapter chapter) => _canonicalEpubPath(chapter.href) == target,
-      );
-      if (index >= 0) return index;
-    }
-    final Set<String> folded = targets
-        .map((String path) => path.toLowerCase())
-        .toSet();
+    final String target = _canonicalEpubPath(href);
+    if (target.isEmpty) return -1;
+
     for (int i = 0; i < chapters.length; i++) {
-      if (folded.contains(_canonicalEpubPath(chapters[i].href).toLowerCase())) {
+      if (_canonicalEpubPath(chapters[i].href) == target) {
+        return i;
+      }
+    }
+    final String targetLower = target.toLowerCase();
+    for (int i = 0; i < chapters.length; i++) {
+      if (_canonicalEpubPath(chapters[i].href).toLowerCase() == targetLower) {
         return i;
       }
     }
@@ -575,22 +577,35 @@ class EpubBook {
   }
 }
 
-/// TODO-723: resolves an `<img src>` (which the WebView resolves relative to the
-/// *current chapter document*) into an **epub-root-relative href** that
-/// [ReaderFushiSource.epubUrl] / the `/epub/<path>` intercept treat as relative
-/// to the EPUB root. Mirrors [EpubSpreadAnalyzer._resolveImagePath] /
-/// [_resolveSpreadImageUrl]: join against the chapter's directory then POSIX-
-/// normalize. Pure (no book/IO state) so the root-cause path is directly
-/// unit-testable.
+/// TODO-723: resolves a chapter's image reference as written in the markup
+/// (`<img src>` / SVG `<image href>` / CSS `url()`, which the WebView resolves
+/// relative to the *current chapter document*) into an **epub-root-relative,
+/// percent-decoded path** — the form [EpubBook.readResource],
+/// [EpubExtractRoot.resolve] and `ReaderFushiSource.epubUrl` (which re-encodes
+/// per segment) all take. Every surface that turns a chapter image reference
+/// into a file / URL goes through here (gallery, inline image merge, spread
+/// pairing, prefetch, EPUB→manga), so a `%20` in a `src` is decoded exactly
+/// once (BUG-6169): the raw form used to reach `epubUrl`, got its `%` encoded
+/// again and requested a file that does not exist.
+///
+/// The reference's `#fragment` / `?query` are dropped (they are URL syntax, not
+/// part of the file name — the reader JS key side uses `URL.pathname` too), the
+/// path is decoded with [decodeEpubHrefComponent], then joined against the
+/// chapter's directory ([chapterHref] is already decoded) and POSIX-normalized.
+/// Pure (no book/IO state) so it is directly unit-testable.
 ///
 /// Examples (chapterHref -> src => result):
 /// - `OEBPS/text/ch1.xhtml` + `../images/p1.png` => `OEBPS/images/p1.png`
 /// - `OEBPS/text/ch1.xhtml` + `./img.png`        => `OEBPS/text/img.png`
 /// - `OEBPS/text/ch1.xhtml` + `img.png`          => `OEBPS/text/img.png`
 /// - `ch.xhtml`             + `images/x.png`      => `images/x.png`
+/// - `ch.xhtml`             + `p%201.png#f`       => `p 1.png`
 String resolveImageHref(String chapterHref, String src) {
   final String chapterDir = p.posix.dirname(normalizeHref(chapterHref));
-  return p.posix.normalize(p.posix.join(chapterDir, src));
+  final String path = src.trim().split('#').first.split('?').first;
+  return p.posix.normalize(
+    p.posix.join(chapterDir, decodeEpubHrefComponent(path)),
+  );
 }
 
 /// The [EpubImageRef.chapterIndex] of the OPF `cover-image`: it precedes the
@@ -603,9 +618,10 @@ const int kEpubCoverChapterIndex = -1;
 ///
 /// [chapterIndex] is the owning spine chapter ([kEpubCoverChapterIndex] for an
 /// OPF cover no chapter references); [orderInBook] is a 0-based index across
-/// the whole book (stable reading order); [src] is the **epub-root-relative
-/// href** (already resolved against the owning chapter's directory via
-/// [resolveImageHref]) suitable for [ReaderFushiSource.epubUrl].
+/// the whole book (stable reading order); [src] is the **epub-root-relative,
+/// percent-decoded path** (resolved against the owning chapter's directory via
+/// [resolveImageHref]) suitable for `ReaderFushiSource.epubUrl` and
+/// [EpubExtractRoot.resolve].
 class EpubImageRef {
   const EpubImageRef({
     required this.chapterIndex,
@@ -696,25 +712,14 @@ class EpubImageRef {
   );
 }
 
-/// BUG-898: normalizes an epub-root-relative image href to the shared
-/// spoiler-mask key — percent-decoded, forward slashes, `.`/`..` folded, no
-/// leading slash. Returns null for empty input or a reference that escapes the
-/// book root (never write a key that cannot name a file inside the book).
+/// BUG-898：已 percent-decode 的解压根相对路径 [path] → 防剧透遮罩 key：正斜杠归一、
+/// 折叠 `.` / `..` / 重复斜杠、去前导斜杠；空串或折叠后逃出解压根（`..` 开头）为 null
+/// （永不写出指不到书内文件的 key）。
 ///
-/// The reader WebView does the same thing in JS (`decodeURIComponent` on the
-/// resolved `/epub/` path, then `ImageRevealKey.normalize`); this is the Dart
-/// entry point for an href taken straight out of the markup. Both fold through
-/// [foldEpubImageKey].
-String? normalizeEpubImageKey(String href) {
-  if (href.isEmpty) return null;
-  return foldEpubImageKey(decodeEpubHrefComponent(href));
-}
-
-/// 已 percent-decode 的解压根相对路径 [path] → 图片 key：正斜杠归一、折叠 `.` /
-/// `..` / 重复斜杠、去前导斜杠；空串或折叠后逃出解压根（`..` 开头）为 null。
-///
-/// key 的**唯一**折叠规则：解析器侧 [normalizeEpubImageKey] 与阅读器回传侧
-/// （`ImageRevealKey.normalize`）都经这里，两端对同一张图才逐字相等（BUG-898）。
+/// key 的**唯一**折叠规则：解析器侧（[resolveImageHref] 解出的路径、OPF 封面路径）与
+/// 阅读器回传侧（`ImageRevealKey.normalize`，`/epub/` URL 先经
+/// [epubPathOfResourceUrlPath]）都经这里，两端对同一张图才逐字相等。本函数不解码：
+/// 解码在两侧各自的边界上经 [decodeEpubHrefComponent] 做且只做一次（BUG-6169）。
 String? foldEpubImageKey(String path) {
   String s = p.posix.normalize(path.replaceAll('\\', '/'));
   while (s.startsWith('/')) {
@@ -870,6 +875,10 @@ class EpubTocItem {
   EpubTocItem({required this.label, this.href, this.children = const []});
 
   final String label;
+
+  /// 解压根相对的章节路径（**已解码**，与 [EpubChapter.href] 同一形态，可直接交给
+  /// [EpubBook.chapterIndexForHref]），后面可带原样保留的 `#fragment`——锚点经
+  /// [tocHrefFragment] 解码后才是 id。只有锚点、没有路径的条目是 `#fragment` 本身。
   final String? href;
   final List<EpubTocItem> children;
 }
@@ -1049,6 +1058,25 @@ String normalizeHref(String href) => href
 
 final RegExp _nonAsciiHrefText = RegExp(r'[^\x00-\x7f]+');
 
+/// 书内引用（OPF / nav / NCX / XHTML 里的 `href` / `src`，阅读器资源 URL 的 path 与
+/// `#fragment`）的 percent 解码，**EPUB 路径与锚点的唯一解码口径**（BUG-6169）。
+///
+/// 「书内引用 → 解压根相对路径 / 锚点 id」的转换在边界上做且只做一次，都经这里：解析器
+/// 解 manifest / 目录 / 封面引用（`EpubParser`），[resolveImageHref] 解插图 `src`，
+/// [epubPathOfResourceUrlPath] 解阅读器 `/epub/` 资源 URL（资源拦截器、图片查看器、
+/// 防剧透 key 的阅读器回传侧 `ImageRevealKey.normalize`、[EpubBook.resolveInternalLink]），
+/// [tocHrefFragment] 与 [EpubBook.resolveInternalLink] 解锚点。各处口径一样，同一个
+/// 引用在解析器侧与阅读器侧才落到同一个文件 / 同一个 id；之后的值一律是已解码形态，
+/// 不许再解第二次（文件名里真有字面 `%20` 时再解一次就指向别的文件）。守卫：
+/// `fushi/test/epub/epub_href_decode_single_source_guard_test.dart`。
+///
+/// 口径：
+/// - 只解 `%XX`，`+` 原样保留（路径与锚点里的 `+` 不是空格）；
+/// - 字面非 ASCII 与转义混写（`第%201章`）照样解开：先把非 ASCII 段编码再整体解码
+///   （[Uri.decodeComponent] 遇到裸非 ASCII 会直接抛错）；
+/// - 引用是不可信输入：转义坏了（`%zz`、孤立 `%`）或解出非法 UTF-8（`%FF`）一律
+///   **退回原文**，绝不抛错中断解析 / 跳转，也不丢掉这条引用——原文本身就可能是盘上
+///   真实的文件名。
 String decodeEpubHrefComponent(String raw) {
   if (!raw.contains('%')) return raw;
   try {
@@ -1064,11 +1092,37 @@ String decodeEpubHrefComponent(String raw) {
   }
 }
 
+/// 目录 href（[EpubTocItem.href]）的 `#fragment`（章内锚）解码后的 id，没有 / 为空时
+/// null。
+///
+/// 口径与 [EpubBook.resolveInternalLink] 一致：两边都经 [decodeEpubHrefComponent]
+/// 解锚点，锚点最终喂给 WebView 的 `getElementById`（以及
+/// [EpubBook.chapterAnchorCharOffsets]），两条路径必须给出同一个 id，否则目录跳转和点
+/// 书里的内链会落在不同地方。href 是不可信输入，percent 转义坏了就退回原文，绝不因此
+/// 丢掉整条目录项。
 String? tocHrefFragment(String? href) {
   if (href == null) return null;
   final int hash = href.indexOf('#');
   if (hash < 0 || hash + 1 >= href.length) return null;
   return decodeEpubHrefComponent(href.substring(hash + 1));
+}
+
+/// 阅读器资源 URL 里 EPUB 资源的路径前缀（`https://fushi.local/epub/<路径>`，见
+/// `ReaderFushiSource.epubUrl`）。
+const String kReaderEpubPathPrefix = '/epub/';
+
+/// 阅读器资源 URL 的 path（[Uri.path]，仍是 percent 编码形态）→ 解压根相对、已解码的
+/// EPUB 路径；不是 `/epub/` 资源时为 null。
+///
+/// 写侧 `ReaderFushiSource.epubUrl` 逐段 [Uri.encodeComponent]，这里是它的唯一反向：
+/// 资源拦截器、图片查看器、防剧透 key 的阅读器回传侧与 [EpubBook.resolveInternalLink]
+/// 都经这里，解码口径见 [decodeEpubHrefComponent]。host / scheme 由调用方按自己的上下文
+/// 判（拦截器只收得到本域请求，其余调用方先比 host）。
+String? epubPathOfResourceUrlPath(String urlPath) {
+  if (!urlPath.startsWith(kReaderEpubPathPrefix)) return null;
+  return decodeEpubHrefComponent(
+    urlPath.substring(kReaderEpubPathPrefix.length),
+  );
 }
 
 /// manifest 未声明 mediaType 时按扩展名兜底的 MIME（阅读器 WebView 拦截器 / 分享用）。
