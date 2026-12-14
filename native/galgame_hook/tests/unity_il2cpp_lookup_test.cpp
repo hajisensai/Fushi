@@ -17,6 +17,7 @@
 //   * 磁盘布局：GameAssembly.dll + `<stem>_Data\il2cpp_data\` 目录。
 #include <windows.h>
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstdio>
@@ -231,7 +232,11 @@ std::map<std::string, void*> FakeExportTable() {
 void* FGcTarget(void* handle) {
   return handle == nullptr ? nullptr : *static_cast<void**>(handle);
 }
-void FGcFree(void*) {}
+void* g_freed_handle = nullptr;
+void FGcFree(void* handle) {
+  assert(g_freed_handle == nullptr);
+  g_freed_handle = handle;
+}
 
 std::map<std::string, void*> Unity6ExportTable() {
   auto table = FakeExportTable();
@@ -904,6 +909,77 @@ ui::Facade InstallUnity6Fake() {
   return facade;
 }
 
+// Unity 6 non-editor players can keep GetInstanceID without the managed
+// m_InstanceID field. Model the public method, not a private native layout.
+int32_t FakeInstanceId(void* target, const void* method) {
+  assert(static_cast<const FakeMethod*>(method)->name == "GetInstanceID");
+  return *static_cast<int32_t*>(target);
+}
+
+void TestUnity6PlayerInstanceId() {
+  CanvasWorld w;
+  MakeUnity6(w);
+  w.unity_object.fields.pop_back();  // m_CachedPtr only
+  w.unity_object.methods = {
+      CanvasWorld::Method("GetInstanceID", true, &w.ti4, {})};
+  w.Bind();
+  auto& getter = w.unity_object.methods.front();
+  const ui::Facade f = InstallUnity6Fake();
+  ul::TmpSites tmp;
+  auto resolve = [&]() {
+    return ul::ResolveTmpSites(f.api, f.lookup, f.sizes, f.classes, &tmp);
+  };
+  assert(resolve().result == ul::TmpSiteResult::kResolved);
+  ul::FungusSites text;
+  void* will_render = nullptr;
+  assert(ul::ResolveUiTextSites(f.api, f.lookup, f.sizes, &text, &will_render)
+             .result == ul::UiTextSiteResult::kResolved);
+
+  // Give the fake AOT method a callable body inside the test image.
+  const uintptr_t entry = reinterpret_cast<uintptr_t>(&FakeInstanceId);
+  getter.method_pointer = entry;
+  ui::g_code_begin = (std::min)(CodeBegin(), entry);
+  ui::g_code_end = (std::max)(CodeEnd(), entry + 1u);
+  assert(resolve().result == ul::TmpSiteResult::kResolved);
+  const auto& binding =
+      tmp.icalls[static_cast<size_t>(ul::TmpIcall::kComponentTransform)];
+  int32_t id = -17;  // negative ids are live, too
+  void* target = &id;
+  g_freed_handle = nullptr;
+  auto result = [&]() {
+    return ul::BindingObjectResult(binding, tmp.marshal, &target,
+                                    [](uintptr_t, int32_t*) {
+                                      assert(false);  // no field read
+                                      return false;
+                                    });
+  };
+  assert(result() == target && g_freed_handle == nullptr);
+  id = 0;
+  assert(result() == nullptr && g_freed_handle == &target);
+  g_freed_handle = nullptr;
+  target = nullptr;
+  assert(result() == nullptr && g_freed_handle == nullptr);
+
+  // Missing, ambiguous and incorrectly typed accessors must not admit input.
+  getter.method_pointer = 0u;
+  assert(resolve().icall_failure == ul::IcallFailure::kGcHandleApi);
+  getter.method_pointer = entry;
+  getter.instance = false;
+  assert(resolve().icall_failure == ul::IcallFailure::kGcHandleApi);
+  getter.instance = true;
+  getter.ret = &w.tr4;
+  assert(resolve().icall_failure == ul::IcallFailure::kGcHandleApi);
+  getter.ret = &w.ti4;
+  getter.iflags = ul::kMethodImplInternalCall;
+  assert(resolve().icall_failure == ul::IcallFailure::kGcHandleApi);
+  getter.iflags = 0u;
+  w.unity_object.methods.push_back(getter);
+  w.Bind();
+  assert(resolve().icall_failure == ul::IcallFailure::kGcHandleApi);
+  w.unity_object.methods.clear();
+  assert(resolve().icall_failure == ul::IcallFailure::kGcHandleApi);
+}
+
 void TestUnity6SitesThroughFacade() {
   {
     CanvasWorld w;
@@ -985,6 +1061,8 @@ int main() {
   TestCanvasLaneIdentity();
   TestTmpSetTextSingle();
   TestLayout();
+  TestUnity6SitesThroughFacade();
+  TestUnity6PlayerInstanceId();
   std::printf("unity_il2cpp_lookup_test: OK\n");
   return 0;
 }
