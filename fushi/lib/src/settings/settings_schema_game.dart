@@ -402,12 +402,23 @@ SettingsDestination buildGameDestination() {
             id: 'game.gal_hook_text_style_presets',
             title: t.gal_hook_style_presets_title,
             subtitle: t.gal_hook_style_presets_hint,
-            subtitleBuilder: (_) => galHookStylePresetsSummary(
-              GalHookTextOverlayController.instance.stylePresetBook,
-            ),
+            subtitleBuilder: (SettingsContext settingsContext) {
+              // 浮窗没启动（游戏模块启动后才打开 / 启动链失败）时方案簿照样从这里读写。
+              GalHookTextOverlayController.instance
+                  .attachStylePresetPreferences(
+                    settingsContext.appModel.prefsRepo,
+                  );
+              return galHookStylePresetsSummary(
+                GalHookTextOverlayController.instance.stylePresetBook,
+              );
+            },
             icon: FushiIcons.appearance,
             showIcon: true,
             onTap: (SettingsContext settingsContext) async {
+              GalHookTextOverlayController.instance
+                  .attachStylePresetPreferences(
+                    settingsContext.appModel.prefsRepo,
+                  );
               await pushSettingsPage(
                 settingsContext,
                 (_) => GalHookTextStylePresetsPage(

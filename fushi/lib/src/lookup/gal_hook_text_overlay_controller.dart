@@ -354,19 +354,37 @@ class GalHookTextOverlayController extends ChangeNotifier {
 
   // ── 样式方案（拍板台 OX0GaMWn7M，模型见 gal_hook_text_style_presets.dart）──────
 
+  /// 样式方案的偏好来源（设置页接上的）。与浮窗启动解耦，理由同 [_ttsPrefs]：游戏模块
+  /// 是本次启动之后才打开的、或启动链失败时浮窗没启动，但「样式方案」页照样可见、
+  /// 照样要读写方案簿——只认 `_appModel` 的话页面一直是空簿、存方案静默丢掉。
+  PreferencesRepository? _stylePrefs;
+
+  /// 设置入口（分组行 / 方案页）在读写样式方案前调：浮窗没启动时接上偏好来源；
+  /// 已接过则什么都不做。
+  void attachStylePresetPreferences(PreferencesRepository prefs) {
+    _stylePrefs ??= prefs;
+  }
+
   GalHookTextStylePresetService? get _stylePresets {
     final GalHookTextStyleStore? injected = _styleStoreOverride;
     if (injected != null) return GalHookTextStylePresetService(injected);
     // 偏好读写被替身接管的宿主（测试）没有真实偏好仓库可落方案簿。
-    final AppModel? model = _preferenceReader != null ? null : _appModel;
-    return model == null
+    if (_preferenceReader != null) return null;
+    final PreferencesRepository? prefs = _appModel?.prefsRepo ?? _stylePrefs;
+    return prefs == null
         ? null
-        : GalHookTextStylePresetService(
-            GalHookTextStylePrefsStore(model.prefsRepo),
-          );
+        : GalHookTextStylePresetService(GalHookTextStylePrefsStore(prefs));
   }
 
-  /// 方案簿的现值（设置页列方案用）；还没初始化时是空簿。
+  /// 写方案簿的入口：没有任何偏好来源（既没启动、也没
+  /// [attachStylePresetPreferences]）是调用方漏接线，抛 [StateError]，不静默丢。
+  GalHookTextStylePresetService get _requireStylePresets =>
+      _stylePresets ??
+      (throw StateError(
+        'galgame text style presets written before preferences were attached',
+      ));
+
+  /// 方案簿的现值（设置页列方案用）；还没接上偏好来源时是空簿。
   GalHookTextStylePresetBook get stylePresetBook =>
       _stylePresets?.book ?? GalHookTextStylePresetBook.empty;
 
@@ -396,8 +414,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
 
   /// 把当前样式存成新方案并改用它；有游戏在跑时这个游戏记住它。
   Future<void> saveStylePreset(String name) async {
-    final GalHookTextStylePresetService? presets = _stylePresets;
-    if (presets == null) return;
+    final GalHookTextStylePresetService presets = _requireStylePresets;
     await _afterStylePresetChange(
       await presets.saveAsNew(name, gameKey: stylePresetGameKey),
     );
@@ -405,8 +422,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
 
   /// 改用方案 [id]；有游戏在跑时这个游戏记住它。
   Future<void> activateStylePreset(String id) async {
-    final GalHookTextStylePresetService? presets = _stylePresets;
-    if (presets == null) return;
+    final GalHookTextStylePresetService presets = _requireStylePresets;
     await _afterStylePresetChange(
       await presets.activate(id, gameKey: stylePresetGameKey),
     );
@@ -414,20 +430,19 @@ class GalHookTextOverlayController extends ChangeNotifier {
 
   /// 不再使用方案（样式原样留着）；有游戏在跑时同时解除这个游戏的绑定。
   Future<void> releaseStylePreset() async {
-    final GalHookTextStylePresetService? presets = _stylePresets;
-    if (presets == null) return;
+    final GalHookTextStylePresetService presets = _requireStylePresets;
     await _afterStylePresetChange(
       await presets.release(gameKey: stylePresetGameKey),
     );
   }
 
   Future<void> renameStylePreset(String id, String name) async {
-    await _stylePresets?.rename(id, name);
+    await _requireStylePresets.rename(id, name);
     notifyListeners();
   }
 
   Future<void> deleteStylePreset(String id) async {
-    await _stylePresets?.delete(id);
+    await _requireStylePresets.delete(id);
     notifyListeners();
   }
 
