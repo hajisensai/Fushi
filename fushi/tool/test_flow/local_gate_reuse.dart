@@ -96,6 +96,17 @@ String gateCodeHash(File entry) {
   return sha256.convert(utf8.encode(digests.join('\n'))).toString();
 }
 
+/// Every item of the gate (tool/local_gate.dart), in the order they report.
+/// The ruleset requires all of them; a record holding all of them is a whole
+/// run ([GateRecord.whole]), one holding fewer is an `--only` run's.
+const List<String> kLocalGateItems = <String>[
+  'format',
+  'browser-extension',
+  'analyze',
+  'tests',
+  'packages',
+];
+
 /// How many records are kept (the oldest are deleted beyond it).
 const int kLocalGateRecordsKept = 200;
 
@@ -270,6 +281,10 @@ class GateRecord {
   /// [gateCodeHash] of the gate that wrote it.
   final String gateCode;
 
+  /// Every gate item has a result: a whole run, not an `--only` one (which
+  /// adds to the record of its commit but concludes nothing about `gate`).
+  bool get whole => kLocalGateItems.every(items.containsKey);
+
   Map<String, Object?> toJson() => <String, Object?>{
     'v': kLocalGateRecordVersion,
     'gateCode': gateCode,
@@ -303,6 +318,33 @@ List<GateRecord> readGateRecords(Directory dir, {required String gateCode}) {
   }
   out.sort((GateRecord a, GateRecord b) => b.at.compareTo(a.at));
   return out;
+}
+
+/// The record of [sha] in [dir] when it is a conclusion of the gate whose
+/// code is [gateCode]: a whole run ([GateRecord.whole]) judged by that very
+/// code. Null otherwise -- no record, an unreadable or other-version one, an
+/// `--only` run's, or one judged by other gate code (which the gate itself
+/// would not re-use either, [readGateRecords]).
+GateRecord? readGateConclusion(
+  Directory dir,
+  String sha, {
+  required String gateCode,
+}) {
+  final File f = File('${dir.path}/$sha.json');
+  try {
+    if (!f.existsSync()) return null;
+    final Object? j = jsonDecode(f.readAsStringSync());
+    if (j is! Map<String, Object?> ||
+        j['v'] != kLocalGateRecordVersion ||
+        j['gateCode'] != gateCode) {
+      return null;
+    }
+    final GateRecord r = GateRecord.fromJson(j);
+    return r.sha == sha && r.whole ? r : null;
+  } on Object {
+    // Unreadable or malformed: concludes nothing, as in [readGateRecords].
+    return null;
+  }
 }
 
 /// Writes [record] into [dir] (one file per commit, replaced by a later run
