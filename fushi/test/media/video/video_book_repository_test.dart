@@ -913,6 +913,38 @@ void main() {
       });
     }
 
+    test('deferReclaim：只删行，磁盘尾活交给调用方在提交后执行；不调用就一个文件都不动', () async {
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(db.close);
+      final VideoBookRepository repo = VideoBookRepository(db);
+      final Directory dir = await seedEpisodes(<String>['ep01.mkv']);
+      await db.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: 'video/ep01',
+          title: 'ep01',
+          videoPath: rootRegistry.toStored(p.join(dir.path, 'ep01.mkv')),
+        ),
+      );
+      Future<void> Function()? reclaim;
+      final int deleted = await repo.deleteVideoBooksAndReclaimAssets(
+        <String>['video/ep01'],
+        deleteLocalFiles: true,
+        compactDatabase: false,
+        deferReclaim: (Future<void> Function() run) => reclaim = run,
+      );
+      expect(deleted, 1);
+      expect(await repo.getByBookUid('video/ep01'), isNull);
+      expect(
+        File(p.join(dir.path, 'ep01.mkv')).existsSync(),
+        isTrue,
+        reason: '回收还没执行',
+      );
+      await reclaim!();
+      expect(File(p.join(dir.path, 'ep01.mkv')).existsSync(), isFalse);
+    });
+
     test('删视频并勾「同时删除本地文件」→ 同名字幕跟着删，别的集一个不动', () async {
       final db = FushiDatabase.forTesting(NativeDatabase.memory());
       addTearDown(db.close);
