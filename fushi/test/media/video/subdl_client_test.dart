@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -38,6 +37,12 @@ const String _searchBody = '''
   ]
 }
 ''';
+
+/// 同一页，但服务端报还有下一页：全部语言这一页没装下全部条目。
+final String _truncatedSearchBody = _searchBody.replaceFirst(
+  '"status": true,',
+  '"status": true, "totalPages": 2,',
+);
 
 Uint8List _zip(Map<String, String> entries) {
   final Archive archive = Archive();
@@ -359,7 +364,7 @@ void main() {
             );
         expect(result.failures, isEmpty);
         expect(result.items, hasLength(2));
-        expect(seen, hasLength(3), reason: 'IMDb 档原地重试一次仍失败，才换 TMDB');
+        expect(seen, hasLength(2), reason: 'IMDb 档只发一次，失败就换 TMDB');
         expect(seen.last.queryParameters['tmdb_id'], '1399');
       },
     );
@@ -383,7 +388,7 @@ void main() {
                 query: 'Some Show',
               ),
             );
-        expect(calls, 6, reason: '三档都要试过，每档网络失败原地重试一次');
+        expect(calls, 3, reason: '三档各发一次，网络失败不原地重发');
         expect(result.items, isEmpty);
         expect(
           result.failures.single.kind,
@@ -396,7 +401,7 @@ void main() {
     test(
       'preferred languages get their own query merged ahead of all languages',
       () async {
-        // 全部语言的第一页（30 条上限）里没有日语；按日语另查才拿得到。
+        // 全部语言的第一页没装下全部条目、里面没有日语；按日语另查才拿得到。
         const String jaBody = '''
 {"status": true,
  "results": [{"sd_id": 1300025, "type": "tv", "name": "Game of Thrones"}],
@@ -416,7 +421,7 @@ void main() {
             return http.Response(
               request.url.queryParameters['languages'] == 'JA'
                   ? jaBody
-                  : _searchBody,
+                  : _truncatedSearchBody,
               200,
             );
           }),
@@ -431,9 +436,9 @@ void main() {
             );
         expect(result.failures, isEmpty);
         expect(seen.map((Uri u) => u.queryParameters['languages']), <String?>[
-          'JA',
           null,
-        ]);
+          'JA',
+        ], reason: '先查全部语言，页截断了才补查首选语言');
         expect(
           result.items.map((VideoSubtitleCandidate c) => c.remoteId),
           <String>[
@@ -455,7 +460,7 @@ void main() {
             if (request.url.queryParameters['languages'] == 'JA') {
               return http.Response('{}', 500);
             }
-            return http.Response(_searchBody, 200);
+            return http.Response(_truncatedSearchBody, 200);
           }),
         );
         final ProviderBatchResult<VideoSubtitleCandidate> result = await client
@@ -472,14 +477,15 @@ void main() {
       },
     );
 
-    test('a transient network failure is retried once in place', () async {
+    test('a network failure is reported after a single request', () async {
+      // 握手失败出在链路上，客户端修不了：只发一次、原样报出去（retryable），
+      // 不原地重发把失败藏起来、把额度翻倍。
       int calls = 0;
       final SubdlClient client = SubdlClient(
         apiKey: 'k',
         client: MockClient((http.Request request) async {
           calls++;
-          if (calls == 1) throw const HandshakeException('reset');
-          return http.Response(_searchBody, 200);
+          throw const HandshakeException('reset');
         }),
       );
       final ProviderBatchResult<VideoSubtitleCandidate> result = await client
@@ -489,12 +495,13 @@ void main() {
               episode: 1,
             ),
           );
-      expect(result.failures, isEmpty);
-      expect(result.items, hasLength(2));
-      expect(calls, 2);
+      expect(calls, 2, reason: 'IMDb 档 + 片名档各一次，都不原地重发');
+      expect(result.items, isEmpty);
+      expect(result.failures.single.kind, ExternalProviderFailureKind.network);
+      expect(result.failures.single.retryable, isTrue);
     });
 
-    test('timeouts are not retried in place', () async {
+    test('timeouts are reported after a single request per tier', () async {
       int calls = 0;
       final SubdlClient client = SubdlClient(
         apiKey: 'k',
@@ -507,21 +514,19 @@ void main() {
       );
       final ProviderBatchResult<VideoSubtitleCandidate> result = await client
           .search(VideoSubtitleSearchRequest(media: _media(imdbId: 'tt1')));
-      expect(calls, 2, reason: 'IMDb 档 + 片名档各一次，不原地重试');
+      expect(calls, 2, reason: 'IMDb 档 + 片名档各一次');
       expect(result.failures.single.kind, ExternalProviderFailureKind.timeout);
     });
 
     test(
-      'preferred-language and all-language requests run in parallel',
+      'a page holding every entry needs no preferred-language request',
       () async {
-        // 两个请求互相等对方到达才返回：串行发会卡死在第一个上（测试超时即红）。
-        final Completer<void> bothArrived = Completer<void>();
-        int arrived = 0;
+        // 页没截断：全部语言那一页已含首选语言的全部条目，补查只是白花额度。
+        final List<Uri> seen = <Uri>[];
         final SubdlClient client = SubdlClient(
           apiKey: 'k',
           client: MockClient((http.Request request) async {
-            if (++arrived == 2) bothArrived.complete();
-            await bothArrived.future;
+            seen.add(request.url);
             return http.Response(_searchBody, 200);
           }),
         );
@@ -531,12 +536,134 @@ void main() {
                 media: _media(imdbId: 'tt0944947'),
                 preferredLanguages: const <String>['ja'],
               ),
-            )
-            .timeout(const Duration(seconds: 5));
-        expect(arrived, 2);
+            );
+        expect(seen, hasLength(1));
+        expect(seen.single.queryParameters.containsKey('languages'), isFalse);
         expect(result.items, isNotEmpty);
+        expect(result.failures, isEmpty);
       },
     );
+
+    test(
+      'a tier without results costs one request even with preferred languages',
+      () async {
+        final List<Uri> seen = <Uri>[];
+        final SubdlClient client = SubdlClient(
+          apiKey: 'k',
+          client: MockClient((http.Request request) async {
+            seen.add(request.url);
+            return http.Response(
+              '{"status": false, "error": "can\'t find movie or tv"}',
+              200,
+            );
+          }),
+        );
+        final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+            .search(
+              VideoSubtitleSearchRequest(
+                media: _media(imdbId: 'tt1', tmdbId: 2),
+                query: 'Some Show',
+                preferredLanguages: const <String>['ja'],
+              ),
+            );
+        expect(seen, hasLength(3), reason: 'IMDb / TMDB / 片名各一次');
+        expect(result.items, isEmpty);
+        expect(result.failures, isEmpty);
+      },
+    );
+
+    test('the two requests of a tier never overlap on the wire', () async {
+      // 并行会在冷连接池上同时开两条连接、各握手一次；串行复用同一条长连接。
+      int inFlight = 0;
+      int maxInFlight = 0;
+      final SubdlClient client = SubdlClient(
+        apiKey: 'k',
+        client: MockClient((http.Request request) async {
+          inFlight++;
+          if (inFlight > maxInFlight) maxInFlight = inFlight;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+          inFlight--;
+          return http.Response(_truncatedSearchBody, 200);
+        }),
+      );
+      final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+          .search(
+            VideoSubtitleSearchRequest(
+              media: _media(imdbId: 'tt0944947'),
+              preferredLanguages: const <String>['ja'],
+            ),
+          );
+      expect(maxInFlight, 1);
+      expect(result.items, isNotEmpty);
+    });
+
+    test(
+      'a rate-limited preferred-language request keeps the results already found',
+      () async {
+        final SubdlClient client = SubdlClient(
+          apiKey: 'k',
+          client: MockClient((http.Request request) async {
+            if (request.url.queryParameters['languages'] == 'JA') {
+              return http.Response('{}', 429);
+            }
+            return http.Response(_truncatedSearchBody, 200);
+          }),
+        );
+        final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+            .search(
+              VideoSubtitleSearchRequest(
+                media: _media(imdbId: 'tt0944947'),
+                preferredLanguages: const <String>['ja'],
+              ),
+            );
+        expect(result.items, isNotEmpty);
+        expect(
+          result.failures.single.kind,
+          ExternalProviderFailureKind.rateLimited,
+        );
+        expect(result.isPartial, isTrue);
+      },
+    );
+
+    test('isSubtitleSearchPageTruncated', () {
+      expect(
+        isSubtitleSearchPageTruncated(returned: 30, page: 1, pageSize: 30),
+        isTrue,
+        reason: '装满了',
+      );
+      expect(
+        isSubtitleSearchPageTruncated(
+          returned: 30,
+          page: 1,
+          totalPages: 1,
+          pageSize: 30,
+        ),
+        isTrue,
+        reason: '装满时不靠总页数下「没截断」的结论',
+      );
+      expect(
+        isSubtitleSearchPageTruncated(returned: 3, page: 1, pageSize: 30),
+        isFalse,
+      );
+      expect(
+        isSubtitleSearchPageTruncated(
+          returned: 3,
+          page: 1,
+          totalPages: 2,
+          pageSize: 30,
+        ),
+        isTrue,
+      );
+      expect(
+        isSubtitleSearchPageTruncated(returned: 3, page: 2, totalPages: 2),
+        isFalse,
+      );
+      expect(
+        isSubtitleSearchPageTruncated(returned: 3, page: 1),
+        isTrue,
+        reason: '什么都不知道时证明不了全在这一页',
+      );
+    });
 
     test(
       'preferred languages are ignored under a hard language filter',
