@@ -14,6 +14,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/memory_prefs.dart';
+import '../helpers/pump_real_until.dart';
 import 'media_server/fake_media_server_browser.dart';
 
 /// 剧集带剧名合集归属（与 Jellyfin / Plex 实现同口径），入库时收养进同一个合集。
@@ -38,7 +39,7 @@ MediaServerItem _episode(String id, int number) => MediaServerItem(
   episodeNumber: number,
 );
 
-/// BUG-5459 · 视频合集详情页：剧集只在媒体服务器上（本机没有入库行）时，hero 次按钮
+/// BUG-6165 · 视频合集详情页：剧集只在媒体服务器上（本机没有入库行）时，hero 次按钮
 /// 没有「加入媒体库」，只有入库之后才出现的「移出媒体库」。
 ///
 /// 守卫：远端来源是媒体服务器、合集有只在服务器上的集 → 出「加入媒体库」（与「移出」
@@ -143,16 +144,6 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  Future<void> settleUntil(WidgetTester tester, bool Function() done) async {
-    await tester.pumpAndSettle();
-    for (int i = 0; i < 100 && !done(); i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
-  }
-
   Future<void> seedRemoteMembers() async {
     for (final String uid in <String>['e1', 'e2']) {
       await db.addToCollection(collectionId, MediaKind.video, uid);
@@ -172,10 +163,14 @@ void main() {
     expect(find.text(t.video_online_library_add), findsOneWidget);
 
     await tester.tap(find.byKey(addKey));
-    await settleUntil(
+    // 入库是真异步（drift 的 NativeDatabase + 假服务器的 Future 链）：判据只看状态
+    // ——「移出」按钮出现 = 入库完成且页面已重读，不按轮数 / 时长封顶。
+    await pumpRealUntil(
       tester,
       () => find.byKey(removeKey).evaluate().isNotEmpty,
+      what: '入库完成、详情页重读后出现「移出媒体库」',
     );
+    await tester.pumpAndSettle();
 
     final List<VideoBookRow> rows = (await tester.runAsync(db.allVideoBooks))!;
     expect(rows.map((VideoBookRow r) => r.bookUid).toSet(), <String>{
