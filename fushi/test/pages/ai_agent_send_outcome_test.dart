@@ -187,8 +187,9 @@ class _GatedLlm implements AgentLlm {
   @override
   Future<AiChatTurn> chat(
     List<AiChatMessage> messages,
-    List<AiChatToolSpec> tools,
-  ) async {
+    List<AiChatToolSpec> tools, {
+    Future<void>? cancelled,
+  }) async {
     requests++;
     await gate?.future;
     return const AiChatTurn(text: '好的', toolCalls: <AiChatToolCall>[]);
