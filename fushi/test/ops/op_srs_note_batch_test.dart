@@ -4,7 +4,6 @@
 //
 // 场景取自真实问题：从旧 Lapis 迁到 Fushi 卡片的笔记四个卡型开关全空 → 卡面当单词卡、正面
 // 不显示例句；用「开关全空且有例句」的查询一次设成「单词 + 例句」。
-import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -16,6 +15,7 @@ import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi/src/srs/srs_fushi_card_plan.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
