@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
@@ -509,7 +510,208 @@ void main() {
       expect(await env.service.relocateStrandedReleaseCompanions(), 0);
     });
 
-    test('视频已从磁盘删除 / 任务已无后端会话：跳过，不硬搬', () async {
+    test('做种已摘的任务（行上种子身份已清）：没有引擎在读文件，直接在磁盘上搬，幂等', () async {
+      final List<List<String>> relocated = <List<String>>[];
+      final _Env env = await _Env.create(
+        onRelocated: (List<String> from) async => relocated.add(from),
+      );
+      addTearDown(env.close);
+      const String videoTarget =
+          'Show (2026)/Season 01/Show (2026) - S01E01.mkv';
+      const String companionOriginal = 'R/Audio/ep01_Eng.mka';
+      const String companionTarget =
+          'Show (2026)/Season 01/Show (2026) - S01E01.Eng.mka';
+      await env.write(videoTarget);
+      await env.write(companionOriginal);
+      await env.insertJob('released', torrentReleased: true);
+      await env.insertFile(
+        'released',
+        index: 0,
+        original: 'R/ep01.mkv',
+        current: videoTarget,
+        target: videoTarget,
+        kind: 'video',
+      );
+      await env.insertFile(
+        'released',
+        index: 1,
+        original: companionOriginal,
+        current: companionOriginal,
+      );
+
+      expect(await env.service.relocateStrandedReleaseCompanions(), 1);
+      expect(env.backend.renameCalls, 0, reason: '种子不在后端里，不经引擎');
+      expect(env.backend.listFilesCalls, 0);
+      expect(File(env.abs(companionOriginal)).existsSync(), isFalse);
+      expect(File(env.abs(companionTarget)).existsSync(), isTrue);
+      final VideoDownloadJobFileRow row = (await env.rows('released'))[1]!;
+      expect(row.currentRelativePath, companionTarget);
+      expect(row.status, VideoDownloadJobFileStatus.organized);
+      expect(row.kind, videoDownloadCompanionFileKind);
+      expect(relocated.single, <String>[env.abs(companionOriginal)]);
+
+      expect(await env.service.relocateStrandedReleaseCompanions(), 0);
+      expect(relocated, hasLength(1));
+    });
+
+    test('后端连得上、明确没有这颗种子：同样在磁盘上搬；上一轮已搬没写库的只补行', () async {
+      final _Env env = await _Env.create();
+      addTearDown(env.close);
+      const String videoTarget =
+          'Show (2026)/Season 01/Show (2026) - S01E01.mkv';
+      const String moved = 'Show (2026)/Season 01/Show (2026) - S01E01.chs.ass';
+      const String pendingOriginal = 'R/ep01.cht.ass';
+      const String pendingTarget =
+          'Show (2026)/Season 01/Show (2026) - S01E01.cht.ass';
+      await env.write(videoTarget);
+      // 第 1 个外挂件上一轮已经搬到目标名、没来得及写库；第 2 个还在原位。
+      await env.write(moved);
+      await env.write(pendingOriginal);
+      env.backend.presence = TorrentPresence.absent;
+      await env.insertJob('absent');
+      await env.insertFile(
+        'absent',
+        index: 0,
+        original: 'R/ep01.mkv',
+        current: videoTarget,
+        target: videoTarget,
+        kind: 'video',
+      );
+      await env.insertFile(
+        'absent',
+        index: 1,
+        original: 'R/ep01.chs.ass',
+        current: 'R/ep01.chs.ass',
+      );
+      await env.insertFile(
+        'absent',
+        index: 2,
+        original: pendingOriginal,
+        current: pendingOriginal,
+      );
+
+      expect(await env.service.relocateStrandedReleaseCompanions(), 2);
+      expect(env.backend.renameCalls, 0);
+      expect(env.backend.listFilesCalls, 0);
+      final Map<int, VideoDownloadJobFileRow> rows = await env.rows('absent');
+      expect(rows[1]!.currentRelativePath, moved);
+      expect(rows[2]!.currentRelativePath, pendingTarget);
+      expect(File(env.abs(pendingOriginal)).existsSync(), isFalse);
+      expect(File(env.abs(pendingTarget)).existsSync(), isTrue);
+    });
+
+    for (final (TorrentPresence presence, String why)
+        in <(TorrentPresence, String)>[
+          (TorrentPresence.unconfirmed, '旧 host 不宣告确证语义，它列表里没有只是它不认这颗租约'),
+          (TorrentPresence.heldElsewhere, '引擎里有、被别的已配对设备认领走了'),
+        ]) {
+      test('后端答 ${presence.name}（$why）：不是确证不在，整条任务跳过，不在磁盘上搬', () async {
+        final _Env env = await _Env.create();
+        addTearDown(env.close);
+        const String videoTarget =
+            'Show (2026)/Season 01/Show (2026) - S01E01.mkv';
+        const String audio = 'R/Audio/ep01_Eng.mka';
+        await env.write(videoTarget);
+        await env.write(audio);
+        env.backend.presence = presence;
+        await env.insertJob('unproven');
+        await env.insertFile(
+          'unproven',
+          index: 0,
+          original: 'R/ep01.mkv',
+          current: videoTarget,
+          target: videoTarget,
+          kind: 'video',
+        );
+        await env.insertFile(
+          'unproven',
+          index: 1,
+          original: audio,
+          current: audio,
+        );
+        final _RecordingLog log = _RecordingLog();
+        final EngineLogSink previous = engineLog;
+        engineLog = log;
+        addTearDown(() => engineLog = previous);
+
+        expect(await env.service.relocateStrandedReleaseCompanions(), 0);
+        expect(env.backend.renameCalls, 0);
+        expect(env.backend.listFilesCalls, 0);
+        expect(File(env.abs(audio)).existsSync(), isTrue);
+        expect((await env.rows('unproven'))[1]!.currentRelativePath, audio);
+        final List<String> lines = log.lines
+            .where((String l) => l.startsWith('VideoDownloadCompanions'))
+            .toList();
+        expect(lines, hasLength(1));
+        expect(lines.single, contains('Skip job unproven'));
+        expect(lines.single, contains(presence.name));
+      });
+    }
+
+    test('后端列不出文件表（抛 TorrentBackendUnreachable）：整条任务跳过、只记一条，'
+        '不逐个文件报 <missing>，也不绕过引擎在磁盘上搬', () async {
+      final _Env env = await _Env.create();
+      addTearDown(env.close);
+      const String videoTarget =
+          'Show (2026)/Season 01/Show (2026) - S01E01.mkv';
+      final List<String> companions = <String>[
+        'R/ep01.chs.ass',
+        'R/ep01.cht.ass',
+        'R/Audio/ep01_Eng.mka',
+      ];
+      await env.write(videoTarget);
+      for (final String name in companions) {
+        await env.write(name);
+      }
+      env.backend.listFilesFailure = const TorrentBackendUnreachable(
+        'GET /torrents/x/files → HTTP 503',
+      );
+      await env.insertJob('unlistable');
+      await env.insertFile(
+        'unlistable',
+        index: 0,
+        original: 'R/ep01.mkv',
+        current: videoTarget,
+        target: videoTarget,
+        kind: 'video',
+      );
+      for (int i = 0; i < companions.length; i++) {
+        await env.insertFile(
+          'unlistable',
+          index: i + 1,
+          original: companions[i],
+          current: companions[i],
+        );
+      }
+      final _RecordingLog log = _RecordingLog();
+      final EngineLogSink previous = engineLog;
+      engineLog = log;
+      addTearDown(() => engineLog = previous);
+
+      expect(await env.service.relocateStrandedReleaseCompanions(), 0);
+      expect(env.backend.renameCalls, 0);
+      for (final String name in companions) {
+        expect(File(env.abs(name)).existsSync(), isTrue, reason: name);
+      }
+      final List<String> lines = log.lines
+          .where((String l) => l.startsWith('VideoDownloadCompanions'))
+          .toList();
+      expect(lines, hasLength(1), reason: '一条任务一条，不是一个文件一条');
+      expect(lines.single, contains('Skip job unlistable'));
+      expect(lines.single, contains('HTTP 503'));
+      expect(lines.single, isNot(contains('<missing>')));
+
+      // 后端恢复后下一轮照常经引擎搬完。
+      env.backend.listFilesFailure = null;
+      env.backend.names.addAll(<int, String>{
+        0: videoTarget,
+        for (int i = 0; i < companions.length; i++) i + 1: companions[i],
+      });
+      expect(await env.service.relocateStrandedReleaseCompanions(), 3);
+      expect(env.backend.renameCalls, 3);
+    });
+
+    test('视频已从磁盘删除（种子在后端 / 做种已摘都一样）：跳过，不硬搬', () async {
       final _Env env = await _Env.create();
       addTearDown(env.close);
       const String videoTarget =
@@ -615,6 +817,9 @@ class _Env {
     await file.writeAsString(relative);
   }
 
+  String abs(String relative) =>
+      p.normalize(p.joinAll(<String>[root.path, ...relative.split('/')]));
+
   Future<void> insertJob(String jobId, {bool torrentReleased = false}) {
     const String hash = '0123456789abcdef0123456789abcdef01234567';
     return database.upsertVideoDownloadJob(
@@ -691,6 +896,21 @@ class _Env {
   }
 }
 
+class _RecordingLog implements EngineLogSink {
+  final List<String> lines = <String>[];
+
+  @override
+  void log(String source, Object error, [StackTrace? stack]) =>
+      lines.add('$source: $error');
+
+  @override
+  void logDiagnostic(String source, Object info) {}
+
+  @override
+  void logFatal(String source, Object error, [StackTrace? stack]) =>
+      lines.add('FATAL $source: $error');
+}
+
 /// 按种子内相对路径真改磁盘上的文件（保存位置 = 来源根），模拟内置引擎的改名。
 class _RenamingBackend
     with TorrentBackendWithoutOptionalOps
@@ -700,16 +920,31 @@ class _RenamingBackend
   final Directory root;
   final Map<int, String> names = <int, String>{};
   int renameCalls = 0;
+  int listFilesCalls = 0;
+
+  /// 种子此刻在不在后端里（[TorrentBackend.torrentPresence] 照答；只有
+  /// [TorrentPresence.present] 时列表里有它）。
+  TorrentPresence presence = TorrentPresence.present;
+
+  @override
+  Future<TorrentPresence> torrentPresence(String torrentId) async => presence;
+
+  /// 非 null 时 [listFiles] 按契约抛它（后端此刻列不出文件表）。
+  TorrentBackendUnreachable? listFilesFailure;
 
   String _abs(String relative) =>
       p.joinAll(<String>[root.path, ...relative.split('/')]);
 
   @override
-  Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
-      <TorrentFileEntry>[
-        for (final MapEntry<int, String> e in names.entries)
-          TorrentFileEntry(name: e.value, size: 1, progress: 1, index: e.key),
-      ];
+  Future<List<TorrentFileEntry>> listFiles(String torrentId) async {
+    listFilesCalls += 1;
+    final TorrentBackendUnreachable? failure = listFilesFailure;
+    if (failure != null) throw failure;
+    return <TorrentFileEntry>[
+      for (final MapEntry<int, String> e in names.entries)
+        TorrentFileEntry(name: e.value, size: 1, progress: 1, index: e.key),
+    ];
+  }
 
   @override
   Future<TorrentStorageResult> renameFile(
@@ -746,7 +981,19 @@ class _RenamingBackend
   Future<List<TorrentSnapshot>> listTorrents({
     String? category,
     Set<String>? hashes,
-  }) async => const <TorrentSnapshot>[];
+  }) async => <TorrentSnapshot>[
+    if (presence == TorrentPresence.present)
+      for (final String hash in hashes ?? const <String>{})
+        TorrentSnapshot(
+          hash: hash,
+          name: 'release',
+          progress: 1,
+          phase: TorrentPhase.seeding,
+          savePath: root.path,
+          contentPath: root.path,
+          amountLeft: 0,
+        ),
+  ];
 
   @override
   Future<bool> prepareCategory(String category) async => true;

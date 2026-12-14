@@ -293,6 +293,10 @@ final class _MutationTrackingBackend implements TorrentBackend {
       inner.listFiles(torrentId);
 
   @override
+  Future<TorrentPresence> torrentPresence(String torrentId) =>
+      inner.torrentPresence(torrentId);
+
+  @override
   Future<TorrentStorageResult> renameFile(
     String torrentId,
     int fileIndex,

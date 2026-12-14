@@ -1,10 +1,14 @@
 /// `/api/torrent-engine` 的 shelf 路由（鉴权由 FushiSyncServer 先做：只认已配对
-/// 设备的 per-peer 凭据，[owner] 是该凭据的指纹）。
+/// 设备的 per-peer 凭据，[owner] 是那台设备的稳定身份 peerId——重新配对只轮换口令，
+/// 租约不易主）。
 ///
 /// ```
 /// GET    /api/torrent-engine/probe                     {version}
 /// POST   /api/torrent-engine/categories                {category} → {ok}
-/// GET    /api/torrent-engine/torrents[?category=]      {torrents: [...]}（只含远程租约）
+/// GET    /api/torrent-engine/torrents[?category=][&hashes=h1|h2]
+///                                                      {torrents: [...]（只含这台设备的租约）,
+///                                                       heldElsewhere: [h...]（点名了 hashes
+///                                                       时：引擎里有、但不归这台设备的）}
 /// POST   /api/torrent-engine/torrents                  {magnet | torrent(base64)+fileName,
 ///                                                       category, savePath?, sequential?,
 ///                                                       firstLastPiecePrio?, paused?}
@@ -21,8 +25,16 @@
 /// ```
 ///
 /// 与 [TorrentBackend] 同一契约：后端层面的失败回 200 + `ok:false` / `null`，
-/// 由 client 原样映射回 false / null；只有请求本身不合法（400）、种子不是远程任务
-/// （404）、host 没有可用引擎（503）才用状态码。
+/// 由 client 原样映射回 false / null；只有请求本身不合法（400）、种子不是这台设备的
+/// 远程任务（404：引擎里没有这颗是 `error: unknown_remote_torrent`
+/// [kUnknownRemoteTorrentError]，有、但属于别的设备或 host 自己是
+/// `error: remote_torrent_held_elsewhere` [kRemoteTorrentHeldElsewhereError]）、host 没有
+/// 可用引擎 / 后端此刻答不上来（503）才用状态码。
+///
+/// 「引擎里没有」与「有、但不归你」分开答，是 client 能把「没有」当确证的前提
+/// （[TorrentEngineCapability.leaseOwnerByPeer]，由 [HostTorrentEngineInterconnectModule]
+/// 宣告）：client 据此绕过引擎直接在磁盘上搬文件，搬的若是别人还在做种的文件，引擎续传 /
+/// 校验会把它们重新下回原处。
 library;
 
 import 'dart:convert';
@@ -54,13 +66,46 @@ shelf.Response _unavailable() => _json(const <String, Object?>{
   'error': 'no torrent engine is available on this host',
 }, status: 503);
 
+/// 「这颗种子不是这台设备的远程任务」的回包（404）。按引擎里有没有这颗分两个码：
+/// - 没有 → [kUnknownRemoteTorrentError]：client 只凭这个码把它读成「后端里没有这颗」；
+/// - 有（租约属于别的已配对设备 / 是 host 自己的种子）→ [kRemoteTorrentHeldElsewhereError]。
+/// 别的 404（host 没借出引擎、路由不存在）两者都不是。
+Future<shelf.Response> _notCallersTorrent(
+  HostTorrentEngine engine,
+  String hash,
+) async {
+  final bool? inEngine = await engine.withBackend<bool>(
+    (TorrentBackend b) async => await findTorrentByHash(b, hash) != null,
+  );
+  if (inEngine == null) return _unavailable();
+  return _json(<String, Object?>{
+    'error': inEngine
+        ? kRemoteTorrentHeldElsewhereError
+        : kUnknownRemoteTorrentError,
+  }, status: 404);
+}
+
 /// host 还没就绪（[HostTorrentEngine.leases] 交 null）：handler 统一回 503。
 class _HostNotReady implements Exception {
   const _HostNotReady();
 }
 
-Future<PeerTorrentLeaseStore> _leasesOf(HostTorrentEngine engine) async =>
-    await engine.leases() ?? (throw const _HostNotReady());
+/// 此刻全部已配对设备的「凭据指纹 → peerId」：v1 租约文件换算 owner 用
+/// （[PeerTorrentLeaseStore.resolveLegacyOwners]）。
+typedef PairedPeerIdsByCredentialFingerprint =
+    Future<Map<String, String>> Function();
+
+/// 取租约表；v1 文件的 owner 在这里（第一条远程请求）换算成 peerId，之后路由只按
+/// peerId 判归属。
+Future<PeerTorrentLeaseStore> _leasesOf(
+  HostTorrentEngine engine,
+  PairedPeerIdsByCredentialFingerprint peerIds,
+) async {
+  final PeerTorrentLeaseStore leases =
+      await engine.leases() ?? (throw const _HostNotReady());
+  await leases.resolveLegacyOwners(peerIds);
+  return leases;
+}
 
 Future<Map<Object?, Object?>> _body(
   shelf.Request request, {
@@ -88,6 +133,7 @@ Future<shelf.Response> handleHostTorrentEngineRequest(
   String method,
   String reqPath, {
   required String owner,
+  required PairedPeerIdsByCredentialFingerprint peerIdsByCredentialFingerprint,
 }) async {
   final List<String> seg = reqPath
       .substring(kTorrentEngineRoutePrefix.length)
@@ -125,22 +171,36 @@ Future<shelf.Response> handleHostTorrentEngineRequest(
         return _json(<String, Object?>{'ok': ok});
       case 'torrents':
         if (seg.length == 1) {
-          if (method == 'GET') {
-            return await _list(engine, request, owner: owner);
-          }
-          if (method == 'POST') {
-            return await _add(engine, request, owner: owner);
-          }
-          return shelf.Response(405);
+          if (method != 'GET' && method != 'POST') return shelf.Response(405);
+          final PeerTorrentLeaseStore leases = await _leasesOf(
+            engine,
+            peerIdsByCredentialFingerprint,
+          );
+          return method == 'GET'
+              ? await _list(engine, request, leases, owner: owner)
+              : await _add(engine, request, leases, owner: owner);
         }
         final String hash = seg[1].toLowerCase();
         if (!isTorrentInfoHashHex(hash)) return _bad('malformed torrent id');
-        // 租约归属是远程可见性的唯一判据：host 自己的种子、别的已配对设备交来
-        // 的种子，对这台设备都「不存在」（同样回 404，不泄露是否有人在下）。
-        if (!await (await _leasesOf(engine)).ownedBy(hash, owner)) {
-          return shelf.Response.notFound('Unknown remote torrent');
+        final PeerTorrentLeaseStore leases = await _leasesOf(
+          engine,
+          peerIdsByCredentialFingerprint,
+        );
+        // 租约归属是远程可操作性的唯一判据：host 自己的种子、别的已配对设备交来
+        // 的种子，这台设备都动不了；但「引擎里有」要如实说（[_notCallersTorrent]），
+        // client 才不会把它当成已不在引擎里、绕过引擎去动它的文件。无主租约（v1
+        // 文件里旧凭据的）由点名它的这台设备认领。
+        if (!await leases.ownedByOrClaim(hash, owner)) {
+          return await _notCallersTorrent(engine, hash);
         }
-        return await _onTorrent(engine, request, method, hash, seg.sublist(2));
+        return await _onTorrent(
+          engine,
+          request,
+          method,
+          hash,
+          seg.sublist(2),
+          leases,
+        );
     }
     return shelf.Response.notFound('Unknown torrent-engine route');
   } on FormatException catch (e) {
@@ -167,41 +227,65 @@ Future<shelf.Response> _withDetail(
 
 Future<shelf.Response> _list(
   HostTorrentEngine engine,
-  shelf.Request request, {
+  shelf.Request request,
+  PeerTorrentLeaseStore leases, {
   required String owner,
 }) async {
   final String? category = request.url.queryParameters['category'];
   final String? rawHashes = request.url.queryParameters['hashes'];
-  final Set<String> leased = await (await _leasesOf(
-    engine,
-  )).hashesOwnedBy(owner);
-  // 只向后端要这台设备租着的（再与对端点名的 `hashes` 取交）：后端在自己那一侧
-  // 过滤，不把 host 的全量种子搬过来再挑。
-  final Set<String> wanted = rawHashes == null || rawHashes.isEmpty
-      ? leased
-      : <String>{
-          for (final String h in rawHashes.split('|'))
-            if (leased.contains(h.trim().toLowerCase())) h.trim().toLowerCase(),
-        };
-  final List<TorrentSnapshot>? all = await engine
-      .withBackend<List<TorrentSnapshot>>(
-        (TorrentBackend b) => b.listTorrents(
-          category: category == null || category.isEmpty ? null : category,
-          hashes: wanted,
+  // 只向后端要这台设备租着的（对端点名了 `hashes` 就只要点名里它租着的，点名到
+  // 无主租约即认领）：后端在自己那一侧过滤，不把 host 的全量种子搬过来再挑。
+  // 点名了却不归这台设备的（别的设备的租约 / host 自己的种子 / 引擎里根本没有）一并
+  // 问后端：引擎里有的进 `heldElsewhere`，让 client 分清「没有」与「有、但不归你」。
+  final bool named = rawHashes != null && rawHashes.isNotEmpty;
+  final Set<String> wanted;
+  final Set<String> others = <String>{};
+  if (!named) {
+    wanted = await leases.hashesOwnedBy(owner);
+  } else {
+    wanted = <String>{};
+    for (final String raw in rawHashes.split('|')) {
+      final String h = raw.trim().toLowerCase();
+      if (h.isEmpty) continue;
+      if (await leases.ownedByOrClaim(h, owner)) {
+        wanted.add(h);
+      } else {
+        others.add(h);
+      }
+    }
+  }
+  final ({List<TorrentSnapshot> mine, List<TorrentSnapshot> held})?
+  found = await engine
+      .withBackend<({List<TorrentSnapshot> mine, List<TorrentSnapshot> held})>(
+        (TorrentBackend b) async => (
+          mine: await b.listTorrents(
+            category: category == null || category.isEmpty ? null : category,
+            hashes: wanted,
+          ),
+          // 「有没有」不看分类：别人的那颗在哪个分类下都是有。
+          held: others.isEmpty
+              ? const <TorrentSnapshot>[]
+              : await b.listTorrents(hashes: others),
         ),
       );
-  if (all == null) return _unavailable();
+  if (found == null) return _unavailable();
   return _json(<String, Object?>{
     'torrents': <Map<String, Object?>>[
-      for (final TorrentSnapshot s in all)
-        if (leased.contains(s.hash.toLowerCase())) torrentSnapshotToWire(s),
+      for (final TorrentSnapshot s in found.mine)
+        if (wanted.contains(s.hash.toLowerCase())) torrentSnapshotToWire(s),
     ],
+    if (named)
+      kTorrentListHeldElsewhereKey: <String>[
+        for (final TorrentSnapshot s in found.held)
+          if (others.contains(s.hash.toLowerCase())) s.hash.toLowerCase(),
+      ]..sort(),
   });
 }
 
 Future<shelf.Response> _add(
   HostTorrentEngine engine,
-  shelf.Request request, {
+  shelf.Request request,
+  PeerTorrentLeaseStore leases, {
   required String owner,
 }) async {
   final Map<Object?, Object?> body = await _body(
@@ -274,12 +358,12 @@ Future<shelf.Response> _add(
     };
   }
 
-  final PeerTorrentLeaseStore leases = await _leasesOf(engine);
-  // 别的设备已交来同一颗种子：和 host 自己的种子一样不让接管，回 ok:false。
-  if (await leases.contains(hash) && !await leases.ownedBy(hash, owner)) {
+  // 别的设备已交来同一颗种子：和 host 自己的种子一样不让接管，回 ok:false。无主
+  // 租约（v1 文件里旧凭据的）由再交这颗种子的设备认领。
+  final bool alreadyLeased = await leases.contains(hash);
+  if (alreadyLeased && !await leases.ownedByOrClaim(hash, owner)) {
     return _json(<String, Object?>{'ok': false, 'hash': hash});
   }
-  final bool alreadyLeased = await leases.contains(hash);
   // 租约的登记与回收对任何失败都成立：
   // - 「host 自己是否已有同一颗种子」在登记租约之前查（同管线「不接管已有同 hash
   //   任务」）。列不出来时 listTorrents 抛 [TorrentBackendUnreachable]，此刻什么都
@@ -312,6 +396,7 @@ Future<shelf.Response> _onTorrent(
   String method,
   String hash,
   List<String> rest,
+  PeerTorrentLeaseStore leases,
 ) async {
   if (rest.isEmpty) {
     if (method != 'DELETE') return shelf.Response(405);
@@ -321,7 +406,7 @@ Future<shelf.Response> _onTorrent(
       (TorrentBackend b) => b.removeTorrent(hash, deleteFiles: deleteFiles),
     );
     if (ok == null) return _unavailable();
-    if (ok) await (await _leasesOf(engine)).remove(hash);
+    if (ok) await leases.remove(hash);
     return _json(<String, Object?>{'ok': ok});
   }
   if (rest.length != 1) return shelf.Response.notFound('Unknown route');
@@ -461,9 +546,16 @@ Future<shelf.Response> _onTorrent(
 /// 把本机 BT 引擎借给已配对设备当下载后端的互联模块（`/api/torrent-engine*` + 能力位
 /// `torrentEngine`）。
 class HostTorrentEngineInterconnectModule extends InterconnectHostModule {
-  HostTorrentEngineInterconnectModule(this.engine);
+  HostTorrentEngineInterconnectModule(
+    this.engine, {
+    required this.pairedPeerIdsByCredentialFingerprint,
+  });
 
   final HostTorrentEngine? engine;
+
+  /// host 配对表此刻的「凭据指纹 → peerId」（v1 租约文件换算 owner 用）。
+  final PairedPeerIdsByCredentialFingerprint
+  pairedPeerIdsByCredentialFingerprint;
 
   @override
   String get name => kTorrentEngineCapability;
@@ -474,7 +566,11 @@ class HostTorrentEngineInterconnectModule extends InterconnectHostModule {
   ];
 
   /// 能力值；null = 本 host 此刻不提供（键不出现）。
-  Future<Object?> capability() async => (await engine?.capability())?.toJson();
+  ///
+  /// [TorrentEngineCapability.leaseOwnerByPeer] 在这里盖：租约按 peerId 认主、点名查询
+  /// 分清「没有」与「有、但不归你」的是本模块的路由，不是引擎。
+  Future<Object?> capability() async =>
+      (await engine?.capability())?.declaringLeaseOwnerByPeer().toJson();
 
   @override
   List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
@@ -506,6 +602,7 @@ class HostTorrentEngineInterconnectModule extends InterconnectHostModule {
       request.method.toUpperCase(),
       request.path,
       owner: caller.peerIdentity,
+      peerIdsByCredentialFingerprint: pairedPeerIdsByCredentialFingerprint,
     );
   }
 }

@@ -3,8 +3,10 @@
 ///
 /// 与外接 qBittorrent 同一层、同一契约：本机的下载管线、任务行、整理、入库、订阅、
 /// 互联代下载全部照旧跑在本机，只有 BT 引擎在对端；下载落盘位置由路径映射
-/// （按本后端的配置档 id）对上。所有方法容错——失败一律返回 null / false / 空表，
-/// 绝不抛（连不上时的「后端离线」由管线经 [probeConnection] 判定，与 qb 一致）。
+/// （按本后端的配置档 id）对上。与 [TorrentBackend] 同一契约：两个「列」
+/// （[listTorrents] / [listFiles]）列不出来抛 [TorrentBackendUnreachable]，空列表只代表
+/// 「连上了，确实没有」；其余方法容错——失败一律返回 null / false，绝不抛（连不上时的
+/// 「后端离线」由管线经 [probeConnection] 判定，与 qb 一致）。
 library;
 
 import 'dart:async';
@@ -29,6 +31,14 @@ final Map<String, TorrentEngineCapability> _capabilityCache =
 /// 仅测试：清空能力缓存。
 @visibleForTesting
 void resetRemoteTorrentEngineCapabilityCache() => _capabilityCache.clear();
+
+/// 对端明确答「这颗种子不是你的远程任务」（404 + [kUnknownRemoteTorrentError]）：连上了、
+/// 对这台设备来说后端里没有这颗。与「此刻答不上来」（[TorrentBackendUnreachable]）是两回事。
+/// 「有、但不归你」（[kRemoteTorrentHeldElsewhereError]）不在此列：这台设备动不了它、也
+/// 不能当它没有，按答不上来处理。
+final class _UnknownRemoteTorrent implements Exception {
+  const _UnknownRemoteTorrent();
+}
 
 class RemoteFushiTorrentBackend implements TorrentBackend {
   RemoteFushiTorrentBackend({
@@ -136,10 +146,13 @@ class RemoteFushiTorrentBackend implements TorrentBackend {
       );
     } on TorrentBackendUnreachable {
       return null;
+    } on _UnknownRemoteTorrent {
+      return null;
     }
   }
 
-  /// 发一条命令；连不上 / 对端报错抛 [TorrentBackendUnreachable]（带原因）。
+  /// 发一条命令；连不上 / 对端报错抛 [TorrentBackendUnreachable]（带原因）；对端答「这颗
+  /// 种子不是你的远程任务」抛 [_UnknownRemoteTorrent]。
   Future<Map<String, dynamic>> _callOrThrow(
     String method,
     String path, {
@@ -167,7 +180,10 @@ class RemoteFushiTorrentBackend implements TorrentBackend {
     }
     if (r.statusCode >= 400) {
       final String detail = r.jsonString('error') ?? r.text;
-      // 400 / 404 是请求或状态问题（路径越界、种子不是远程任务）——记下原文，
+      if (r.statusCode == 404 && detail == kUnknownRemoteTorrentError) {
+        throw const _UnknownRemoteTorrent();
+      }
+      // 400 / 404 是请求或状态问题（路径越界、对端没借出引擎）——记下原文，
       // 503 / 连接类是对端此刻没引擎，属于离线，不刷日志。
       if (r.statusCode != 503) {
         engineLog.logDiagnostic(
@@ -334,14 +350,52 @@ class RemoteFushiTorrentBackend implements TorrentBackend {
     ];
   }
 
+  /// 点名问对端这一颗：`torrents` 里有 → [TorrentPresence.present]；`heldElsewhere` 里有
+  /// （引擎里有、但属于别的已配对设备 / host 自己）→ [TorrentPresence.heldElsewhere]；
+  /// 两处都没有时，只有 host 宣告了 [TorrentEngineCapability.leaseOwnerByPeer] 才是确证
+  /// 不在（[TorrentPresence.absent]），否则 [TorrentPresence.unconfirmed]——旧 host 只露出
+  /// 它认得的租约，重新配对后旧口令的租约它一颗都不列，可引擎还在做种（BUG-5589）。
+  ///
+  /// 宣告与否这一刻现问（[refreshCapability]），不用缓存里的旧值、也不按「未知 = 全齐」
+  /// 乐观：host 换版本后旧缓存会把「没有」误当确证。问不到能力也答 unconfirmed。列表本身
+  /// 答不上来按契约抛 [TorrentBackendUnreachable]。
+  @override
+  Future<TorrentPresence> torrentPresence(String torrentId) async {
+    final String id = torrentId.trim().toLowerCase();
+    final Map<String, dynamic> r = await _callOrThrow(
+      'GET',
+      '/torrents',
+      query: <String, String>{'hashes': id},
+    );
+    for (final TorrentSnapshot s in decodeTorrentWireList<TorrentSnapshot>(
+      r['torrents'],
+      torrentSnapshotFromWire,
+    )) {
+      if (s.hash.toLowerCase() == id) return TorrentPresence.present;
+    }
+    final Object? held = r[kTorrentListHeldElsewhereKey];
+    if (held is List && held.any((Object? h) => '$h'.toLowerCase() == id)) {
+      return TorrentPresence.heldElsewhere;
+    }
+    final TorrentEngineCapability? cap = await refreshCapability();
+    return cap != null && cap.leaseOwnerByPeer
+        ? TorrentPresence.absent
+        : TorrentPresence.unconfirmed;
+  }
+
+  /// 对端答「这颗种子不是你的远程任务」→ 空列表（连上了，对本机来说后端里没有这颗）；
+  /// 连不上 / 对端报错 → 抛 [TorrentBackendUnreachable]（[TorrentBackend.listFiles] 的
+  /// 契约：答不上来不能折叠成「种子里没文件」）。
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async {
-    final Map<String, dynamic>? r = await _call(
-      'GET',
-      '${_t(torrentId)}/files',
-    );
+    final Map<String, dynamic> r;
+    try {
+      r = await _callOrThrow('GET', '${_t(torrentId)}/files');
+    } on _UnknownRemoteTorrent {
+      return const <TorrentFileEntry>[];
+    }
     return decodeTorrentWireList<TorrentFileEntry>(
-      r?['files'],
+      r['files'],
       torrentFileEntryFromWire,
     );
   }

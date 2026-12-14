@@ -739,6 +739,32 @@ void main() {
       client.close();
     });
 
+    test('404 = 连上了、qB 没有这颗 → 空列表；其它失败抛，不折成「种子里没文件」', () async {
+      int status = 404;
+      final QBittorrentClient client = QBittorrentClient(
+        baseUrl: 'http://qb.local:8080',
+        username: 'admin',
+        password: 'secret',
+        client: _mockWithLogin(
+          <int>[],
+          (http.Request request) async => http.Response('', status),
+        ),
+      );
+      expect(await client.fetchTorrentFiles('aaa111'), isEmpty);
+      status = 500;
+      await expectLater(
+        client.fetchTorrentFiles('aaa111'),
+        throwsA(
+          isA<TorrentBackendUnreachable>().having(
+            (TorrentBackendUnreachable e) => e.reason,
+            'reason',
+            contains('HTTP 500 from /api/v2/torrents/files'),
+          ),
+        ),
+      );
+      client.close();
+    });
+
     test('tolerates bad JSON and missing fields', () {
       expect(parseQbTorrentFiles('not json'), isEmpty);
       expect(parseQbTorrentFiles('{"a":1}'), isEmpty);
