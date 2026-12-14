@@ -1,11 +1,9 @@
-// tests-for-changes: .github/actions/**
-// tests-for-changes: .github/workflows/**
-
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/workflow_yaml.dart' show ciYamlFile, ciYamlFiles;
 
 /// 守卫：CI 里每个 `apt-get install` 所在的 step，必须在它之前先 `apt-get update`。
 ///
@@ -16,14 +14,10 @@ import '../helpers/source_guard.dart';
 /// 404）。别的 workflow 一直是 update 再 install，这里把它收成所有 workflow /
 /// composite action 都得遵守的约束。
 void main() {
-  final List<File> files =
-      <File>[
-          ...Directory('../.github/workflows').listSync().whereType<File>(),
-          ...Directory(
-            '../.github/actions',
-          ).listSync(recursive: true).whereType<File>(),
-        ].where((File f) => RegExp(r'\.ya?ml$').hasMatch(f.path)).toList()
-        ..sort((File a, File b) => a.path.compareTo(b.path));
+  // CI YAML 的唯一枚举入口：workflows + composite actions。
+  final List<File> files = <File>[
+    for (final String path in ciYamlFiles()) ciYamlFile(path),
+  ];
 
   test('workflow 与 composite action 都扫到了', () {
     expect(

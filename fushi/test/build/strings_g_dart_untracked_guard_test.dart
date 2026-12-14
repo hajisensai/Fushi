@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart' show YamlMap, workflowYaml;
+
 /// 守卫：`fushi/lib/i18n/strings.g.dart` 不入库，凡是要编 app 的地方都先生成它。
 ///
 /// 这份 Slang 生成文件 37 MB、两千多个版本（历史约 676 MB），2026-11 起不再入库，
@@ -269,11 +271,54 @@ jobs:
       }
     }
     expect(problems, isEmpty, reason: problems.join('\n'));
-    // 规模哨兵：解析写错会让本守卫一个 job 都不查。2026-11-01 实测 13 个 job。
+    // 覆盖哨兵：解析写错会让本守卫一个 job 都不查，所以钉一份**具名**期望集合，而不是
+    // 数 job（数量下限在复用构建合并 job 时误报，真漏掉某个 job 时又可能凑够数）。
+    // 复用构建（_build-*.yml）从各入口的 `uses:` 调用派生：被几个入口调用都只算这一份
+    // 文件里的那个 job。Linux 在 Docker 容器里编（tool/linux/build_in_docker.sh 在容器内
+    // 生成），宿主 job 不跑 flutter，不在期望里。
+    const Set<String> containerBuilds = <String>{'_build-linux.yml'};
+    final RegExp buildCall = RegExp(
+      r'^\s+uses:\s+\./\.github/workflows/(_build-[\w-]+\.yml)\s*$',
+      multiLine: true,
+    );
+    final Set<String> reusableBuilds = <String>{
+      for (final File wf in workflows)
+        for (final RegExpMatch m in buildCall.allMatches(
+          stripComments(wf.readAsStringSync().replaceAll('\r\n', '\n')),
+        ))
+          m.group(1)!,
+    };
     expect(
-      covered.length,
-      greaterThanOrEqualTo(12),
-      reason: '只枚举到 ${covered.length} 个 job：\n${covered.join('\n')}',
+      reusableBuilds,
+      containsAll(<String>[
+        '_build-android.yml',
+        '_build-ios.yml',
+        '_build-macos.yml',
+        '_build-windows.yml',
+      ]),
+      reason: '入口不再调用复用构建了？先确认构建搬到了哪里再改本守卫',
+    );
+    final Set<String> expected = <String>{
+      for (final String build in reusableBuilds.difference(containerBuilds))
+        '$build: ${(workflowYaml(build)['jobs'] as YamlMap).keys.single}',
+      // 直接写在入口里、在宿主上编 app 或在 fushi/ 跑 analyze/test 的 job。
+      'build-multiplatform.yml: android',
+      'ci-config-gate.yml: guards',
+      'golden-tests.yml: goldens',
+      'history-guard.yml: regex-ledger-monotonic',
+      'main.yml: unit-tests',
+      'main.yml: affected-tests',
+      'release.yml: tests',
+    };
+    final Set<String> coveredJobs = <String>{
+      for (final String c in covered) c.split('  <- ').first,
+    };
+    expect(
+      expected.difference(coveredJobs),
+      isEmpty,
+      reason:
+          '这些 job 应当编 app / 在 fushi/ 跑 analyze|test，却没被识别出来（解析坏了，'
+          '或构建命令搬走了）。实际识别到：\n${covered.join('\n')}',
     );
   });
 

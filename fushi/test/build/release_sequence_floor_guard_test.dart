@@ -1,8 +1,8 @@
-// tests-for-changes: .github/workflows/**
-
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/workflow_yaml.dart' show ciYamlFile, ciYamlFiles;
 
 /// 守卫：发布序号必须走 `tool/release_sequence.sh`，且地板高过所有历史发布序号。
 ///
@@ -167,21 +167,10 @@ void main() {
     }
   });
 
-  // 桌面端的序号在共享通道 action 内解析，workflow 与 composite 必须一起守。
+  // 桌面端的序号在共享通道 action 内解析，workflow 与 composite 必须一起守：
+  // 走 CI YAML 的唯一枚举入口（workflows + composite actions）。
   final List<File> workflows = workflowsDir.existsSync()
-      ? (workflowsDir
-            .listSync()
-            .followedBy(
-              Directory(
-                '${workflowsDir.parent.path}/actions',
-              ).listSync(recursive: true),
-            )
-            .whereType<File>()
-            .where(
-              (File f) => f.path.endsWith('.yml') || f.path.endsWith('.yaml'),
-            )
-            .toList()
-          ..sort((File a, File b) => a.path.compareTo(b.path)))
+      ? <File>[for (final String path in ciYamlFiles()) ciYamlFile(path)]
       : <File>[];
 
   /// 走共享脚本的赋值点。

@@ -4,7 +4,8 @@ import 'dart:io';
 
 import 'package:yaml/yaml.dart';
 
-import '../../tool/test_flow/ci_workflows.dart' show ciModeSelected;
+import '../../tool/test_flow/ci_workflows.dart'
+    show ciModeSelected, ciYamlSourcePaths;
 
 export 'package:yaml/yaml.dart' show YamlMap, YamlList, loadYaml;
 
@@ -18,6 +19,21 @@ Directory _repositoryRoot() {
 }
 
 final Directory _root = _repositoryRoot();
+
+/// 仓库根的绝对路径。测试要调 `tool/test_flow/ci_workflows.dart` 的读取函数
+/// （`readCiWorkflows` 等，按形参拼根）时从这里拿根：根写出在本文件，扫描面声明
+/// （本文件头的 `.github/workflows/**`、`.github/actions/**`）就只写这一处，
+/// 调用方不再各自声明。
+String get ciRepoRoot => _root.path;
+
+/// CI 实际执行的全部 YAML（workflows + composite actions）的仓库相对路径，
+/// 唯一枚举入口见 `ciYamlSourcePaths`。扫步骤正文（shell / pwsh /
+/// `powershell -File` / sed / apt / 退出码）的守卫一律从这里枚举，步骤搬进
+/// composite action 也逃不出守卫。
+List<String> ciYamlFiles() => ciYamlSourcePaths(_root.path);
+
+/// [ciYamlFiles] 里一条路径对应的文件。
+File ciYamlFile(String path) => File('${_root.path}/$path');
 final Map<String, YamlMap> _documents = <String, YamlMap>{};
 
 YamlMap _read(String path) => _documents.putIfAbsent(path, () {
