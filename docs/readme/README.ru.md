@@ -245,11 +245,13 @@ Fushi опирается на следующие проекты и экосис�
 
 ## Лицензия
 
-Распространяется под лицензией GNU General Public License v3.0. Подробности см. в [LICENSE](../../LICENSE).
+Распространяется под лицензией GNU General Public License v3.0 с дополнительными условиями на основании её раздела 7. Подробности см. в [LICENSE](../../LICENSE) и [ADDITIONAL_TERMS.md](../../ADDITIONAL_TERMS.md). Эти условия применяются ко всем исходным файлам этого репозитория, написанным Fushi Authors (см. раздел Scope в ADDITIONAL_TERMS.md).
+
+**Официальные сборки Fushi бесплатны.** Если вы заплатили за Fushi, вам продали бесплатное приложение, и продавец обязан по GPL предоставить вам его полный исходный код. Официальные загрузки: [GitHub Releases](https://github.com/hajisensai/Fushi/releases) и [fushi.moe](https://fushi.moe).
 
 ## Сопровождающий
 
-Fushi сопровождает [hajisensai](https://github.com/hajisensai). Сайт: [fushi.moe](https://fushi.moe). Контакт: [contact@fushi.moe](mailto:contact@fushi.moe).
+Fushi сопровождает [hajisensai](https://github.com/hajisensai). Сайт: [fushi.moe](https://fushi.moe). Контакт: [contact@fushi.moe](mailto:contact@fushi.moe). Если Fushi вам полезен, вы можете поддержать разработку, распространение и сопровождение через [GitHub Sponsors](https://github.com/sponsors/hajisensai) или [Ko-fi](https://ko-fi.com/hajisensai).
 
 <div align="center">
 
