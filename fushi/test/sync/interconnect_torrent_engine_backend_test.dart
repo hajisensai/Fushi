@@ -921,8 +921,10 @@ void main() {
         _hashC,
       );
       expect(await v1.ownedBy(_hashC, 'pc-device'), isTrue);
-      // 再交 D：种子已在 host 上、租约无主 → 认领后按「已租过」走，不重复登记。
-      expect(await pc.addTorrent(magnet(_hashD), category: 'fushi'), isTrue);
+      // 再交 D：种子已在 host 上、租约无主 → 认领后按「已租过」走到后端（不是按
+      // 「别的设备的种子」提前拒掉），结果是后端自己对重复添加的回答。
+      await pc.addTorrent(magnet(_hashD), category: 'fushi');
+      expect(backend.addCalls, 1);
       expect(await v1.ownedBy(_hashD, 'pc-device'), isTrue);
       expect(await v1.hashes(), <String>{_hashC, _hashD});
     });
