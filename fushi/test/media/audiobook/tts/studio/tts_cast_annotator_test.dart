@@ -1,6 +1,7 @@
 import 'package:test/test.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_prompt.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
+import 'package:fushi_engine/tts/cast/cast_first_person.dart';
 import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -90,7 +91,7 @@ void main() {
       '[{"op":"update","name":"新名","aliases":["新名さん"]}]',
       promptRoster: view,
     )!;
-    applyTtsRosterOps(cast, rosterReply.ops);
+    applyTtsRosterOps(cast, rosterReply.ops, section: 1);
     final TtsCastParseResult reply = parseTtsCastReply(
       '[{"i":1,"s":"新名さん","c":0.9}]',
       1,
@@ -127,7 +128,7 @@ void main() {
       '[{"op":"update","name":"${view.speakerFor('甲')}"},{"op":"update","name":"同名"}]',
       promptRoster: view,
     )!;
-    applyTtsRosterOps(cast, ops.ops);
+    applyTtsRosterOps(cast, ops.ops, section: 1);
     expect(cast.roster.keys, <String>['甲', '乙']);
     final TtsCastParseResult reply = parseTtsCastReply(
       '[{"i":1,"s":"${view.speakerFor('甲')}"},{"i":2,"s":"${view.speakerFor('乙')}"},{"i":3,"s":"同名"}]',
@@ -408,7 +409,7 @@ void main() {
           gender: 'female',
           age: 'teen',
         ),
-      ]);
+      ], section: 1);
       expect(cast.roster.keys, <String>['スバル', 'エミリア']);
       final TtsCastCharacter subaru = cast.roster['スバル']!;
       expect(subaru.aliases, <String>['菜月昴', 'スバルくん']);
@@ -433,7 +434,7 @@ void main() {
           name: 'エミリア',
           aliases: <String>['スバルくん', 'スバル', 'エミリアたん'],
         ),
-      ]);
+      ], section: 1);
       expect(cast.roster['エミリア']!.aliases, <String>['エミリアたん']);
     });
 
@@ -450,7 +451,7 @@ void main() {
       );
       applyTtsRosterOps(cast, const <TtsRosterOp>[
         TtsRosterOp(kind: TtsRosterOpKind.merge, name: '黒髪の少年', into: 'スバル'),
-      ]);
+      ], section: 1);
       expect(cast.roster.keys, <String>['スバル']);
       expect(cast.roster['スバル']!.aliases.toSet(), <String>{'少年', '黒髪の少年'});
       expect(cast.speakerOf(0, 0), 'スバル');
@@ -469,7 +470,7 @@ void main() {
       applyTtsRosterOps(cast, const <TtsRosterOp>[
         TtsRosterOp(kind: TtsRosterOpKind.merge, name: 'スバル', into: 'ラム'),
         TtsRosterOp(kind: TtsRosterOpKind.merge, name: '昴', into: 'スバル'),
-      ]);
+      ], section: 1);
       expect(cast.roster.keys, <String>['スバル']);
       expect(cast.roster['スバル']!.aliases, <String>['昴']);
       expect(cast.speakerOf(0, 0), 'スバル');
@@ -1021,31 +1022,273 @@ void main() {
 
   // 第一人称小说的叙述者也是会说话的角色：不教模型这一点，「我」的台词全被标成
   // unknown（实测八九寺片段 gpt-4o-mini 30% → 73%、Qwen3-14B 63% → 84%）。
+  // 自称是叙述视角的属性、不是名字：用操作上的 pov / self 报叙述者，记成「章 →
+  // 叙述者」，不进别名（多视角的书各章的「我」不是同一个人）。
   group('第一人称叙述者', () {
-    test('选角提示词：叙述者入表，自称进别名，示例自称跟着文字走', () {
+    test('选角提示词：叙述者用 pov / self 报，自称不当名字也不进别名，示例跟着文字走', () {
       final String zh = ttsRosterSystemPrompt(TtsCastScript.chinese);
       expect(zh, contains('First-person books'));
       expect(zh, contains('"我" (or "本小姐", "在下"…)'));
-      expect(zh, contains('into their "aliases"'));
+      expect(
+        zh,
+        contains('{"op":"update","name":"陈默","pov":true,"self":["我"]}'),
+      );
+      expect(zh, contains('never put it into "aliases"'));
+      expect(zh, isNot(contains('into their "aliases"')));
+      expect(zh, contains('a different narrator is a different character'));
       final String ja = ttsRosterSystemPrompt(TtsCastScript.japanese);
       expect(ja, contains('"私", "僕", "俺"'));
+      expect(ja, contains('"self":["僕"]'));
       expect(ja, isNot(contains('"本小姐"')));
-      expect(
-        ttsRosterSystemPrompt(TtsCastScript.other),
-        contains('a label such as "I"'),
-      );
+      final String other = ttsRosterSystemPrompt(TtsCastScript.other);
+      expect(other, contains('"self":["I"]'));
+      // 没有名字时的标签示例不能是自称。
+      for (final TtsCastScript s in TtsCastScript.values) {
+        expect(ttsRosterSystemPrompt(s), isNot(contains('a label such as')));
+      }
     });
 
-    test('逐句提示词：别名含自称的角色就是叙述者，旁白仍不列出', () {
+    test('逐句系统提示：本章的叙述者看 [first-person narrator] 一节，旁白仍不列出', () {
       for (final TtsCastScript s in TtsCastScript.values) {
         final String p = ttsCastLinesSystemPrompt(s);
         expect(p, contains('First-person books'));
-        expect(p, contains('get THAT character\'s name'));
+        expect(p, contains('[first-person narrator of this chapter]'));
+        expect(p, contains('get THAT character\'s canonical name'));
         expect(p, contains('the unquoted narration stays the narrator'));
+        expect(p, contains('Never answer with the first-person word itself'));
+        expect(p, isNot(contains('whose aliases include')));
       }
       expect(
         ttsCastLinesSystemPrompt(TtsCastScript.chinese),
         contains('first-person word ("我"'),
+      );
+    });
+
+    test('解析：pov / self 只在 add / update 上收，self 去重限长，没有 pov 不收 self', () {
+      final TtsRosterParseResult r = parseTtsRosterReply(
+        '[{"op":"add","name":"阿良良木","aliases":["曆"],"pov":true,'
+        '"self":["我"," 我 ","本人",7,"${'长' * 13}"]},'
+        '{"op":"update","name":"戰場原","self":["我"]},'
+        '{"op":"update","name":"羽川","pov":"yes"},'
+        '{"op":"merge","name":"曆","into":"阿良良木","pov":true}]',
+      )!;
+      expect(r.ops, hasLength(4));
+      expect(r.ops[0].pov, isTrue);
+      expect(r.ops[0].selfWords, <String>['我', '本人']);
+      expect(r.ops[1].pov, isFalse);
+      expect(r.ops[1].selfWords, isEmpty);
+      expect(r.ops[2].pov, isFalse);
+      expect(r.ops[3].kind, TtsRosterOpKind.merge);
+      expect(r.ops[3].pov, isFalse);
+    });
+
+    test('应用：pov 登记成这一章的叙述者，自称不进别名', () {
+      final TtsCast cast = TtsCast();
+      applyTtsRosterOps(cast, const <TtsRosterOp>[
+        TtsRosterOp(
+          kind: TtsRosterOpKind.add,
+          name: '阿良良木',
+          aliases: <String>['我', '曆', '本宫', 'I'],
+          pov: true,
+          selfWords: <String>['我', '本宫'],
+        ),
+        TtsRosterOp(
+          kind: TtsRosterOpKind.add,
+          name: '戰場原',
+          aliases: <String>['俺', '黑儀'],
+        ),
+      ], section: 3);
+      expect(cast.roster['阿良良木']!.aliases, <String>['曆']);
+      // 没带 pov 的角色，常见自称同样不当别名收。
+      expect(cast.roster['戰場原']!.aliases, <String>['黑儀']);
+      expect(cast.narratorsOf(3).single.name, '阿良良木');
+      expect(cast.narratorsOf(3).single.words, <String>['我', '本宫']);
+      expect(cast.narratorsOf(4), isEmpty);
+    });
+
+    test('应用：别名命中已有角色的 pov 记在规范名上', () {
+      final TtsCast cast = TtsCast(
+        roster: <String, TtsCastCharacter>{
+          '阿良良木': const TtsCastCharacter(name: '阿良良木', aliases: <String>['曆']),
+        },
+      );
+      applyTtsRosterOps(cast, const <TtsRosterOp>[
+        TtsRosterOp(
+          kind: TtsRosterOpKind.update,
+          name: '曆',
+          pov: true,
+          selfWords: <String>['我'],
+        ),
+      ], section: 2);
+      expect(cast.roster.keys, <String>['阿良良木']);
+      expect(cast.narratorsOf(2).single.name, '阿良良木');
+    });
+
+    test('应用：自称当名字交来的整条不收，也不拿自称去并人', () {
+      final TtsCast cast = TtsCast(
+        roster: <String, TtsCastCharacter>{
+          '阿良良木': const TtsCastCharacter(name: '阿良良木'),
+          '戰場原': const TtsCastCharacter(name: '戰場原'),
+        },
+      )..addNarrator(1, '阿良良木', words: <String>['我']);
+      applyTtsRosterOps(cast, const <TtsRosterOp>[
+        TtsRosterOp(kind: TtsRosterOpKind.add, name: '我', pov: true),
+        TtsRosterOp(
+          kind: TtsRosterOpKind.add,
+          name: '本宫',
+          pov: true,
+          selfWords: <String>['本宫'],
+        ),
+        TtsRosterOp(kind: TtsRosterOpKind.merge, name: '我', into: '戰場原'),
+        TtsRosterOp(kind: TtsRosterOpKind.merge, name: '戰場原', into: '我'),
+      ], section: 2);
+      expect(cast.roster.keys, <String>['阿良良木', '戰場原']);
+      expect(cast.roster['戰場原']!.aliases, isEmpty);
+      expect(cast.narratorsOf(2), isEmpty);
+      expect(cast.narratorsOf(1).single.name, '阿良良木');
+    });
+
+    test('应用：用户自己把角色起名叫「我」时它是名字，照常更新', () {
+      final TtsCast cast = TtsCast(
+        roster: <String, TtsCastCharacter>{
+          '我': const TtsCastCharacter(name: '我'),
+        },
+      );
+      applyTtsRosterOps(cast, const <TtsRosterOp>[
+        TtsRosterOp(
+          kind: TtsRosterOpKind.update,
+          name: '我',
+          gender: 'male',
+          pov: true,
+          selfWords: <String>['我'],
+        ),
+      ], section: 1);
+      expect(cast.roster['我']!.gender, 'male');
+      expect(cast.narratorsOf(1).single.name, '我');
+      expect(
+        TtsCastSpeakerIndex(
+          cast.roster.values,
+          narrators: cast.narratorsOf(1),
+        ).resolve('我'),
+        '我',
+      );
+    });
+
+    test('说话人索引：自称按章解析，先于别名；没有 / 多位叙述者时不猜', () {
+      // 旧档案里「我」被当成别名存在第一个人名下。
+      const List<TtsCastCharacter> roster = <TtsCastCharacter>[
+        TtsCastCharacter(name: '阿良良木', aliases: <String>['我', '曆']),
+        TtsCastCharacter(name: '戰場原'),
+      ];
+      final TtsCastSpeakerIndex ch1 = TtsCastSpeakerIndex(
+        roster,
+        narrators: const <TtsCastPov>[TtsCastPov(name: '阿良良木')],
+      );
+      final TtsCastSpeakerIndex ch2 = TtsCastSpeakerIndex(
+        roster,
+        narrators: const <TtsCastPov>[
+          TtsCastPov(name: '戰場原', words: <String>['本小姐']),
+        ],
+      );
+      expect(ch1.resolve('我'), '阿良良木');
+      expect(ch2.resolve('我'), '戰場原');
+      expect(ch2.resolve('本小姐'), '戰場原');
+      expect(ch1.resolve('本小姐'), '阿良良木');
+      expect(ch2.resolve('曆'), '阿良良木');
+      expect(ch2.firstPerson('曆'), isNull);
+
+      final TtsCastSpeakerIndex none = TtsCastSpeakerIndex(roster);
+      expect(none.resolve('我'), kTtsUnknown);
+      final TtsCastSpeakerIndex two = TtsCastSpeakerIndex(
+        roster,
+        narrators: const <TtsCastPov>[
+          TtsCastPov(name: '阿良良木'),
+          TtsCastPov(name: '戰場原'),
+        ],
+      );
+      expect(two.resolve('我'), kTtsUnknown);
+      // 指到表外名字的叙述者不算数。
+      final TtsCastSpeakerIndex stale = TtsCastSpeakerIndex(
+        roster,
+        narrators: const <TtsCastPov>[TtsCastPov(name: '路人')],
+      );
+      expect(stale.narrators, isEmpty);
+      expect(stale.resolve('我'), kTtsUnknown);
+    });
+
+    test('逐句用户提示词：本章的叙述者单列一节；没有就不出现', () {
+      final TtsCastChunk chunk = _chunk(_lines(2));
+      final String one = buildTtsCastLinesUserPrompt(
+        chunk,
+        roster: _roster,
+        recent: const <TtsCastRecentLine>[],
+        narrators: const <TtsCastPov>[
+          TtsCastPov(name: 'スバル', words: <String>['俺', '僕']),
+        ],
+      );
+      expect(
+        one,
+        contains(
+          '[first-person narrator of this chapter]\n'
+          '- スバル (the narration calls them: 俺、僕)\n',
+        ),
+      );
+      expect(one, isNot(contains('point of view changes')));
+      expect(
+        one.indexOf('[first-person narrator'),
+        greaterThan(one.indexOf('[cast list]')),
+      );
+      expect(
+        one.indexOf('[first-person narrator'),
+        lessThan(one.indexOf('[lines to label]')),
+      );
+      final String two = buildTtsCastLinesUserPrompt(
+        chunk,
+        roster: _roster,
+        recent: const <TtsCastRecentLine>[],
+        narrators: const <TtsCastPov>[
+          TtsCastPov(name: 'エミリア'),
+          TtsCastPov(name: 'スバル'),
+        ],
+      );
+      expect(two, contains('point of view changes within the chapter'));
+      expect(two, contains('- エミリア\n- スバル\n'));
+      expect(
+        buildTtsCastLinesUserPrompt(
+          chunk,
+          roster: _roster,
+          recent: const <TtsCastRecentLine>[],
+        ),
+        isNot(contains('first-person narrator')),
+      );
+    });
+
+    test('解析逐句回复：模型回了自称，按这一章的叙述者落名字', () {
+      final TtsCastSpeakerIndex speakers = TtsCastSpeakerIndex(
+        _roster,
+        narrators: const <TtsCastPov>[TtsCastPov(name: 'エミリア')],
+      );
+      final CastPromptRoster promptRoster = CastPromptRoster(roster: _roster);
+      final TtsCastParseResult r = parseTtsCastReply(
+        '[{"i":1,"s":"私","c":0.9},{"i":2,"s":"スバル"},{"i":3,"s":"I"}]',
+        3,
+        speakers: speakers,
+        promptRoster: promptRoster,
+      )!;
+      expect(r.labels.map((TtsCastLabel l) => l.speaker), <String>[
+        'エミリア',
+        'スバル',
+        'エミリア',
+      ]);
+      expect(r.labels.first.confidence, 0.9);
+      expect(
+        parseTtsCastReply(
+          '[{"i":1,"s":"私"}]',
+          1,
+          speakers: _index,
+          promptRoster: promptRoster,
+        )!.labels.single.speaker,
+        kTtsUnknown,
       );
     });
   });

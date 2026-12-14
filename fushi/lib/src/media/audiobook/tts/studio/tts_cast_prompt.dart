@@ -13,10 +13,17 @@
 ///    没回的 `*` 行记 [kTtsUnknown] + 零把握，留给人复核，而不是悄悄算成旁白。
 ///    同一遍顺带给台词标演出字段（类型 / 一拍 / 情绪 + 强度，与漫画演出稿同一词表与
 ///    取值范围，见 `cast_line_direction.dart`），本地按词表校验、数值夹到范围。
+///
+/// 第一人称的书：叙述者也是会说话的角色，但自称（我 / 僕 / I）是叙述视角的属性、
+/// 不是名字——多视角的书各章叙述者不同却都自称「我」。所以第一遍用操作上的
+/// `pov` / `self` 报「这一段由谁叙述、叙述里怎么自称」，本地记成「章 → 叙述者」
+/// 指针（`TtsCast.pov`），自称不许当名字 / 别名；第二遍把本章的叙述者单列给模型，
+/// 模型回了自称也按本章的指针解析（[TtsCastSpeakerIndex]）。
 library;
 
 import 'dart:convert';
 
+import 'package:fushi_engine/tts/cast/cast_first_person.dart';
 import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/cast/cast_prompt_roster.dart';
@@ -261,31 +268,63 @@ bool _isReservedName(String name) {
 }
 
 /// 名字 → 规范名的索引（规范名优先于别名；别名撞名时先登记的赢）。
+///
+/// 第一人称自称不是全书范围的名字，按章解析：[narrators] = 这一章的第一人称叙述者
+/// （`TtsCast.narratorsOf`；不绑定某一章的用途不传）。
 class TtsCastSpeakerIndex {
-  TtsCastSpeakerIndex(Iterable<TtsCastCharacter> roster) {
+  TtsCastSpeakerIndex(
+    Iterable<TtsCastCharacter> roster, {
+    List<TtsCastPov> narrators = const <TtsCastPov>[],
+  }) {
     final List<TtsCastCharacter> list = roster.toList();
     for (final TtsCastCharacter c in list) {
-      _byName.putIfAbsent(_normName(c.name), () => c.name);
+      _canonical.putIfAbsent(_normName(c.name), () => c.name);
     }
+    _byName.addAll(_canonical);
     for (final TtsCastCharacter c in list) {
       for (final String alias in c.aliases) {
         _byName.putIfAbsent(_normName(alias), () => c.name);
       }
     }
+    _narrators = <TtsCastPov>[
+      for (final TtsCastPov p in narrators)
+        if (_canonical.containsValue(p.name)) p,
+    ];
   }
 
+  final Map<String, String> _canonical = <String, String>{};
   final Map<String, String> _byName = <String, String>{};
+  late final List<TtsCastPov> _narrators;
+
+  /// 这一章的第一人称叙述者（只留角色表里有的）。
+  List<TtsCastPov> get narrators => _narrators;
 
   /// 角色表里的规范名；认不出返回 null。
   String? canonicalOf(String name) => _byName[_normName(name)];
 
-  /// 第二遍的说话人：规范名 / 别名 → 规范名；旁白别名 → [kTtsNarrator]；
-  /// `unknown` 与角色表外的名字 → [kTtsUnknown]。
+  /// [name] 是不是某个角色的规范名（不含别名）。
+  bool isCanonicalName(String name) => _canonical.containsKey(_normName(name));
+
+  /// [raw] 是第一人称自称时按本章解析：本章只有一位叙述者 → 他的规范名；没有叙述者
+  /// 或章内换了视角（多位）→ [kTtsUnknown]，留给人复核，本地不猜。[raw] 不是自称
+  /// 返回 null。有角色的规范名恰好就是这个词时（用户自己起的名）它是名字，不算自称。
+  String? firstPerson(String raw) {
+    if (isCanonicalName(raw)) return null;
+    final bool isSelfWord =
+        isCastFirstPersonWord(raw) ||
+        _narrators.any((TtsCastPov p) => p.says(raw));
+    if (!isSelfWord) return null;
+    return _narrators.length == 1 ? _narrators.single.name : kTtsUnknown;
+  }
+
+  /// 第二遍的说话人：规范名 → 规范名；自称 → 本章的叙述者（[firstPerson]，先于
+  /// 别名：旧档案里被当成别名存下的自称不再把全书的「我」都指到同一个人）；别名 →
+  /// 规范名；旁白别名 → [kTtsNarrator]；`unknown` 与角色表外的名字 → [kTtsUnknown]。
   String resolve(String raw) {
     final String n = _normName(raw);
     if (_kNarratorAliases.contains(n)) return kTtsNarrator;
     if (_kUnknownAliases.contains(n)) return kTtsUnknown;
-    return _byName[n] ?? kTtsUnknown;
+    return _canonical[n] ?? firstPerson(raw) ?? _byName[n] ?? kTtsUnknown;
   }
 }
 
@@ -312,9 +351,11 @@ Rules:
 - Write names exactly as the book writes them, in the book's original script. Never translate or romanize.
 - One canonical name per character: the name the book uses most for them (usually the given name or how the narration refers to them). Other forms — full name, nicknames, titles, name + honorific, descriptions the narration uses for them — go into "aliases".
 - A name that is already in the list, as a name or as an alias, is that character: use "update" with the canonical name, never "add" it again.
-- First-person books: when the narration says ${x.firstPerson} for its own point of view, the narrator is a character who also speaks. Add them under their name (or a label such as ${x.narratorLabel} until the name is known) and put the first-person word(s) the narration uses into their "aliases", so their quoted lines can be attributed to them.
+- First-person books: when the narration of this passage says ${x.firstPerson} for its own point of view, the narrator is a character who also speaks. ALWAYS return an entry for them carrying "pov":true and "self" (the first-person word(s) the narration uses), even when nothing else about them changes: {"op":"update","name":"${x.hero}","pov":true,"self":[${x.firstPersonWord}]} when they are in the list, "add" with "pov" and "self" when they are not.
+- A first-person word is not a name: never use it as "name" and never put it into "aliases". Until the narrator's name is known, add them under a short descriptive label (e.g. ${x.narratorLabel}, or a description the text gives), like any other unnamed speaker.
+- The point of view can change from chapter to chapter. Decide who narrates THIS passage from the passage itself: a different narrator is a different character even though both say ${x.firstPersonWord} — never "update" or "merge" one narrator into another because they share the first-person word.
 - If a speaker is never named, add them under a short descriptive label from the text (e.g. ${x.unnamedLabels}) so their lines can be attributed later; when their name is revealed, merge the label into the name.
-- Do not repeat what the list already says. If nothing changes, return [].
+- Do not repeat what the list already says (the "pov" entry is the one exception). If nothing changes and the passage is not narrated in the first person, return [].
 ''';
 }
 
@@ -371,6 +412,8 @@ class TtsRosterOp {
     this.gender,
     this.age,
     this.description,
+    this.pov = false,
+    this.selfWords = const <String>[],
   });
 
   final TtsRosterOpKind kind;
@@ -380,7 +423,17 @@ class TtsRosterOp {
   final String? gender;
   final String? age;
   final String? description;
+
+  /// 这个角色是这一段正文的第一人称叙述者（add / update 才有）。
+  final bool pov;
+
+  /// 叙述里他用来指自己的自称（[pov] 为真时才收）。
+  final List<String> selfWords;
 }
+
+/// 一条操作里最多收几个自称、每个最长几个字。
+const int _kMaxSelfWords = 6;
+const int _kMaxSelfWordLength = 12;
 
 /// 解析结果：[rawCount] = 数组元素数（含不合格的）；[looping] = 元素数离谱或
 /// 大量重复，判定模型在复读。
@@ -437,6 +490,9 @@ TtsRosterParseResult? parseTtsRosterReply(
     final List<String> restoredAliases =
         promptRoster?.restoreAliases(aliases, owner: name) ?? aliases;
     final Set<String> seen = <String>{_normName(name)};
+    final bool pov = entry['pov'] == true;
+    final Object? rawSelf = entry['self'];
+    final Set<String> seenSelf = <String>{};
     ops.add(
       TtsRosterOp(
         kind: kind,
@@ -448,6 +504,13 @@ TtsRosterParseResult? parseTtsRosterReply(
         gender: _pick(entry['gender'], _kGenders),
         age: _pick(entry['age'], _kAges),
         description: _cleanText(entry['desc'], _kMaxDescriptionLength),
+        pov: pov,
+        selfWords: <String>[
+          if (pov && rawSelf is List)
+            for (final Object? w in rawSelf)
+              if (_cleanText(w, _kMaxSelfWordLength) case final String word)
+                if (seenSelf.add(_normName(word))) word,
+        ].take(_kMaxSelfWords).toList(),
       ),
     );
   }
@@ -469,16 +532,30 @@ String? ttsRosterReplyFailureReason(TtsRosterParseResult? parsed) {
   return null;
 }
 
-/// 把第一遍的操作依次并进 [cast]：
+/// 把 [section] 这一章第一遍的操作依次并进 [cast]：
 /// - add / update 同一口径：名字（或它的别名）已在表里就补别名 / 空特征（不覆盖
 ///   已有值——那可能是用户改的），否则新增；
 /// - 别名若是另一个人的名字或别名就丢掉（那是 merge 的事，不能悄悄把两人并了）；
-/// - merge 走 [TtsCast.renameSpeaker]：台词、声音、角色表一起并，旧名成为别名。
-///   `into` 不在表里的 merge 忽略。
-void applyTtsRosterOps(TtsCast cast, List<TtsRosterOp> ops) {
+/// - merge 走 [TtsCast.renameSpeaker]：台词、声音、角色表、叙述者指针一起并，旧名
+///   成为别名。`into` 不在表里的 merge 忽略；
+/// - 第一人称自称（[isCastFirstPersonWord] 或这条操作自己报的 `self`）不是名字：
+///   当别名交来的丢掉，当名字交来的整条不收（表里已有角色恰好叫这个名字的除外），
+///   也不拿它去并人——否则各章的「我」会并成同一个角色；
+/// - 带 `pov` 的 add / update 把这个角色登记成 [section] 的第一人称叙述者
+///   （[TtsCast.addNarrator]）。
+void applyTtsRosterOps(
+  TtsCast cast,
+  List<TtsRosterOp> ops, {
+  required int section,
+}) {
   for (final TtsRosterOp op in ops) {
     final TtsCastSpeakerIndex index = TtsCastSpeakerIndex(cast.roster.values);
+    bool isSelfWord(String name) =>
+        !index.isCanonicalName(name) &&
+        (isCastFirstPersonWord(name) ||
+            op.selfWords.any((String w) => _normName(w) == _normName(name)));
     if (op.kind == TtsRosterOpKind.merge) {
+      if (isSelfWord(op.name) || isSelfWord(op.into!)) continue;
       final String? into = index.canonicalOf(op.into!);
       if (into == null) continue;
       final String? from = index.canonicalOf(op.name);
@@ -494,11 +571,13 @@ void applyTtsRosterOps(TtsCast cast, List<TtsRosterOp> ops) {
       }
       continue;
     }
+    if (isSelfWord(op.name)) continue;
     final String name = index.canonicalOf(op.name) ?? op.name;
     final List<String> aliases = <String>[
       if (name != op.name) op.name,
       for (final String a in op.aliases)
         if (_normName(a) != _normName(name) &&
+            !isSelfWord(a) &&
             (index.canonicalOf(a) == null || index.canonicalOf(a) == name))
           a,
     ];
@@ -511,6 +590,7 @@ void applyTtsRosterOps(TtsCast cast, List<TtsRosterOp> ops) {
         description: op.description,
       ),
     ]);
+    if (op.pov) cast.addNarrator(section, name, words: op.selfWords);
   }
 }
 
@@ -546,7 +626,7 @@ You get the cast list, the last few lines already attributed (for turn-taking), 
 Rules:
 - Include the lines that are spoken (or clearly voiced aloud) by a character: dialogue, usually inside ${x.quotes}. Unstarred narration, descriptions, inner monologue written as narration and titles are the narrator: do NOT include them.
 - Lines numbered with a "*" (e.g. "7*: ${x.starredExample}") open or continue a quotation. Give EVERY starred line an entry: its speaker, "unknown", or {"i":N,"s":"narrator"} when the quoted text is not said by anyone — a book, song or work title (${x.workTitle}), a sign or notice (${x.sign}), a quoted word or phrase, a written message read silently. A starred line you leave out goes to a human for review, so decide it yourself; when it could be either, prefer "unknown" over "narrator".
-- First-person books: the character whose aliases include the narration's first-person word (${x.firstPerson}) is the narrator. Their quoted lines get THAT character's name — in a two-person scene they are usually every other line — while the unquoted narration stays the narrator and is not included. Characters who are only mentioned or remembered in the narration do not speak in the scene.
+- First-person books: when the message has a "[first-person narrator of this chapter]" section, this chapter is told by the character named there, and the first-person word (${x.firstPerson}) in the narration means them. Their quoted lines get THAT character's canonical name — in a two-person scene they are usually every other line — while the unquoted narration stays the narrator and is not included. Never answer with the first-person word itself. Another chapter may be told by a different character: go only by this message's section. Characters who are only mentioned or remembered in the narration do not speak in the scene.
 - A long utterance may be split across several consecutive lines; label every line of it with the same speaker.
 - Use the attribution tags, turn-taking (in a two-person exchange speakers usually alternate), how characters address each other, their speech style and gender, and the surrounding narration (including context lines and the already-attributed lines).
 - Prefer "unknown" with a low "c" over guessing.
@@ -629,6 +709,7 @@ class _TtsCastExamples {
     required this.sign,
     required this.deliveryCues,
     required this.firstPerson,
+    required this.firstPersonWord,
     required this.narratorLabel,
   });
 
@@ -660,6 +741,11 @@ class _TtsCastExamples {
 
   /// 第一人称叙述用的自称（第一人称小说里叙述者也是会说话的角色）。
   final String firstPerson;
+
+  /// 操作示例里 `self` 的那一个自称。
+  final String firstPersonWord;
+
+  /// 叙述者还没有名字时用的描述性标签示例（不能是自称）。
   final String narratorLabel;
 
   static const _TtsCastExamples _ja = _TtsCastExamples(
@@ -683,7 +769,8 @@ class _TtsCastExamples {
     sign: '「立ち入り禁止」',
     deliveryCues: 'sentence-final particles',
     firstPerson: '"私", "僕", "俺"',
-    narratorLabel: '"僕"',
+    firstPersonWord: '"僕"',
+    narratorLabel: '"主人公"',
   );
 
   static const _TtsCastExamples _zh = _TtsCastExamples(
@@ -708,7 +795,8 @@ class _TtsCastExamples {
     sign: '“禁止入内”',
     deliveryCues: 'sentence-final particles (吧、呢、啊、嘛…)',
     firstPerson: '"我" (or "本小姐", "在下"…)',
-    narratorLabel: '"我"',
+    firstPersonWord: '"我"',
+    narratorLabel: '"主人公"',
   );
 
   static const _TtsCastExamples _other = _TtsCastExamples(
@@ -732,7 +820,8 @@ class _TtsCastExamples {
     sign: '"No Entry"',
     deliveryCues: 'wording and punctuation',
     firstPerson: '"I"',
-    narratorLabel: '"I"',
+    firstPersonWord: '"I"',
+    narratorLabel: '"the protagonist"',
   );
 }
 
@@ -740,13 +829,15 @@ class _TtsCastExamples {
 typedef TtsCastRecentLine = ({String speaker, String text});
 
 /// 第二遍一块的用户消息。[roster] 由调用方按台词数降序排好；[recent] = 上一块
-/// 最后几句已归属的台词（本章第一块为空）。
+/// 最后几句已归属的台词（本章第一块为空）；[narrators] = 这一章的第一人称叙述者
+/// （[TtsCastSpeakerIndex.narrators]，没有就不出现那一节）。
 String buildTtsCastLinesUserPrompt(
   TtsCastChunk chunk, {
   required List<TtsCastCharacter> roster,
   List<CastTextSubstitution> substitutions = const <CastTextSubstitution>[],
   CastPromptRoster? promptRoster,
   required List<TtsCastRecentLine> recent,
+  List<TtsCastPov> narrators = const <TtsCastPov>[],
 }) {
   final CastPromptRoster view =
       promptRoster ??
@@ -765,6 +856,23 @@ String buildTtsCastLinesUserPrompt(
     }
   }
   b.writeln();
+  if (narrators.isNotEmpty) {
+    b.writeln('[first-person narrator of this chapter]');
+    if (narrators.length > 1) {
+      b.writeln(
+        '(the point of view changes within the chapter; narrators in order of appearance — tell from the narration around each line who is narrating)',
+      );
+    }
+    for (final TtsCastPov p in narrators) {
+      final String words = p.words
+          .map((String w) => applyCastSubstitutions(w, substitutions))
+          .join('、');
+      b.writeln(
+        '- ${view.speakerFor(p.name)}${words.isEmpty ? '' : ' (the narration calls them: $words)'}',
+      );
+    }
+    b.writeln();
+  }
   if (recent.isNotEmpty) {
     b.writeln('[already attributed, just before]');
     for (final TtsCastRecentLine r in recent) {
@@ -838,7 +946,9 @@ typedef TtsCastParseResult = ({
 });
 
 /// 解析第二遍回复。找不到可解析的 JSON 数组返回 null。编号越界 / 重复（取第一个）
-/// / 缺说话人的元素丢弃；说话人按 [speakers] 解析（别名 → 规范名，表外 → 不明）。
+/// / 缺说话人的元素丢弃；说话人按 [speakers] 解析（别名 → 规范名，表外 → 不明；
+/// 模型回了第一人称自称时按这一章的叙述者解析，见
+/// [TtsCastSpeakerIndex.firstPerson]）。
 TtsCastParseResult? parseTtsCastReply(
   String reply,
   int lineCount, {
@@ -856,6 +966,7 @@ TtsCastParseResult? parseTtsCastReply(
     final String? raw = _cleanName(entry['s'], allowReserved: true);
     if (raw == null) continue;
     final String speaker =
+        speakers.firstPerson(raw) ??
         promptRoster?.canonicalName(raw) ??
         speakers.resolve(promptRoster?.restoreSpeaker(raw) ?? raw);
     final bool narrator = speaker == kTtsNarrator;

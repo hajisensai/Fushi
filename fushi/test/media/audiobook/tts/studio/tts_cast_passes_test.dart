@@ -418,4 +418,160 @@ void main() {
       );
     });
   });
+
+  // 多视角的书：各章叙述者不同、都自称「我」。自称跟着「章 → 叙述者」走，不进
+  // 别名——否则后几章的叙述者会被并进第一个人，整本书的「我」都归到他名下。
+  group('多视角的第一人称书', () {
+    final List<TtsPlanSentence> ch1 = <TtsPlanSentence>[
+      _s(1, 0, '我叫阿良良木，那天我在樓梯上接住了她。'),
+      _s(1, 30, '「妳沒事吧？」'),
+      _s(1, 40, '「別管我。」戰場原說。'),
+      _s(1, 60, '我愣住了。'),
+    ];
+    final List<TtsPlanSentence> ch2 = <TtsPlanSentence>[
+      _s(2, 0, '我是戰場原，我討厭被人看穿。'),
+      _s(2, 30, '「你跟來做什麼？」'),
+      _s(2, 40, '「我擔心妳。」阿良良木說。'),
+      _s(2, 60, '我別過臉去。'),
+    ];
+    final List<TtsPlanSentence> ch3 = <TtsPlanSentence>[
+      _s(3, 0, '羽川翼看著兩人走遠。'),
+      _s(3, 30, '「真是的。」'),
+    ];
+
+    Future<({TtsCast cast, List<String> rosterUsers, List<String> linesUsers})>
+    run({TtsCast? seed, String ch2Roster = ''}) async {
+      final TtsCast cast = seed ?? TtsCast();
+      final List<String> rosterUsers = <String>[];
+      final List<String> linesUsers = <String>[];
+      await runTtsCastPasses(
+        cast: cast,
+        bySection: <int, List<TtsPlanSentence>>{1: ch1, 2: ch2, 3: ch3},
+        todo: const <int>[1, 2, 3],
+        substitutions: const <CastTextSubstitution>[],
+        ask: (String system, String user) async {
+          if (system.startsWith('You build the cast list')) {
+            rosterUsers.add(user);
+            if (user.contains('我叫阿良良木')) {
+              return (
+                text:
+                    '[{"op":"add","name":"阿良良木","aliases":["我"],"pov":true,"self":["我"]},'
+                    '{"op":"add","name":"戰場原"}]',
+                truncated: false,
+              );
+            }
+            if (user.contains('我是戰場原')) {
+              return (
+                text: ch2Roster.isNotEmpty
+                    ? ch2Roster
+                    : '[{"op":"update","name":"戰場原","pov":true,"self":["我"]}]',
+                truncated: false,
+              );
+            }
+            return (text: '[{"op":"add","name":"羽川翼"}]', truncated: false);
+          }
+          linesUsers.add(user);
+          // 模型两章都把叙述者的台词答成自称「我」，对方答名字。
+          if (user.contains('「妳沒事吧？」')) {
+            return (
+              text: '[{"i":2,"s":"我"},{"i":3,"s":"戰場原"}]',
+              truncated: false,
+            );
+          }
+          if (user.contains('「你跟來做什麼？」')) {
+            return (
+              text: '[{"i":2,"s":"我"},{"i":3,"s":"阿良良木"}]',
+              truncated: false,
+            );
+          }
+          return (text: '[{"i":2,"s":"我"}]', truncated: false);
+        },
+        save: () async {},
+        onProgress: (int done, int total) {},
+        isCancelled: () => false,
+      );
+      return (cast: cast, rosterUsers: rosterUsers, linesUsers: linesUsers);
+    }
+
+    test('各章的「我」归各章的叙述者，自称不进别名、不并人', () async {
+      final ({TtsCast cast, List<String> rosterUsers, List<String> linesUsers})
+      r = await run();
+      final TtsCast cast = r.cast;
+      expect(cast.roster.keys, <String>['阿良良木', '戰場原', '羽川翼']);
+      for (final TtsCastCharacter c in cast.roster.values) {
+        expect(c.aliases, isEmpty, reason: c.name);
+      }
+      expect(cast.narratorsOf(1).single.name, '阿良良木');
+      expect(cast.narratorsOf(2).single.name, '戰場原');
+      expect(cast.narratorsOf(3), isEmpty);
+
+      // 第一遍的角色表里看不到「我」这个别名，模型没有东西可以去「update」。
+      expect(r.rosterUsers[1], isNot(contains('aliases: 我')));
+
+      // 第二遍每章只列这一章的叙述者。
+      expect(
+        r.linesUsers[0],
+        contains(
+          '[first-person narrator of this chapter]\n'
+          '- 阿良良木 (the narration calls them: 我)\n',
+        ),
+      );
+      expect(
+        r.linesUsers[1],
+        contains(
+          '[first-person narrator of this chapter]\n'
+          '- 戰場原 (the narration calls them: 我)\n',
+        ),
+      );
+      expect(r.linesUsers[2], isNot(contains('first-person narrator')));
+
+      // 第一章的「我」是阿良良木，第二章的「我」是戰場原。
+      expect(cast.speakerOf(1, 30), '阿良良木');
+      expect(cast.speakerOf(1, 40), '戰場原');
+      expect(cast.speakerOf(2, 30), '戰場原');
+      expect(cast.speakerOf(2, 40), '阿良良木');
+      // 第三章不是第一人称：自称没有人可指，记不明进复核，不归给第一个人。
+      expect(cast.speakerOf(3, 30), kTtsUnknown);
+      expect(cast.lines[ttsLineKey(3, 30)]!.needsReview, isTrue);
+    });
+
+    test('模型把后一章的叙述者答成自称 / 想并进前一个人：不收，前一章不受影响', () async {
+      final ({TtsCast cast, List<String> rosterUsers, List<String> linesUsers})
+      r = await run(
+        ch2Roster:
+            '[{"op":"update","name":"我","pov":true,"self":["我"]},'
+            '{"op":"merge","name":"我","into":"阿良良木"}]',
+      );
+      expect(r.cast.roster.keys, <String>['阿良良木', '戰場原', '羽川翼']);
+      expect(r.cast.roster['阿良良木']!.aliases, isEmpty);
+      expect(r.cast.narratorsOf(1).single.name, '阿良良木');
+      expect(r.cast.narratorsOf(2), isEmpty);
+      expect(r.cast.speakerOf(1, 30), '阿良良木');
+      // 第二章认不出叙述者：「我」的台词进复核，不落到阿良良木名下。
+      expect(r.cast.speakerOf(2, 30), kTtsUnknown);
+      expect(r.cast.speakerOf(2, 40), '阿良良木');
+    });
+
+    test('重新标注：这一章的叙述者由第一遍重新登记，不留上一次的', () async {
+      final TtsCast seed = TtsCast(
+        roster: <String, TtsCastCharacter>{
+          '羽川翼': const TtsCastCharacter(name: '羽川翼'),
+        },
+      )..addNarrator(1, '羽川翼', words: <String>['我']);
+      final ({TtsCast cast, List<String> rosterUsers, List<String> linesUsers})
+      r = await run(seed: seed);
+      expect(r.cast.narratorsOf(1).single.name, '阿良良木');
+      expect(r.cast.speakerOf(1, 30), '阿良良木');
+    });
+
+    test('存盘往返后叙述者还在', () async {
+      final ({TtsCast cast, List<String> rosterUsers, List<String> linesUsers})
+      r = await run();
+      final TtsCast back = TtsCast.fromJson(
+        jsonDecode(jsonEncode(r.cast.toJson())),
+      );
+      expect(back.narratorsOf(1).single.name, '阿良良木');
+      expect(back.narratorsOf(2).single.name, '戰場原');
+    });
+  });
 }
