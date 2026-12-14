@@ -380,7 +380,7 @@ SettingsResetSpec? settingsResetSpecFor(
     );
   }
   if (item is SettingsSliderItem) {
-    final double? defaultValue = item.defaultValue;
+    final double? defaultValue = item.defaultValueFor(context);
     if (defaultValue == null) return null;
     final double current = item.value(context);
     String format(double value) =>

@@ -28,7 +28,7 @@
   "app_icon_label": "應用程式圖示",
   "app_icon_presets": "預設",
   "app_ui_scale": "介面大小",
-  "app_ui_scale_hint": "Scales app text and spacing. Lower it on large screens if controls feel oversized.",
+  "app_ui_scale_hint": "整體縮放應用介面（文字、圖示、控制項一起）。",
   "app_version": "App 版本",
   "appearance_page_title_color": "Title color",
   "appearance_page_title_color_accent": "Accent",

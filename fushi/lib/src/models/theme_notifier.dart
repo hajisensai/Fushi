@@ -1955,6 +1955,9 @@ class ThemeNotifier extends ChangeNotifier {
   // Invalidates an async migration reload whenever a newer local write or
   // full preference snapshot has taken ownership of the in-memory value.
   double _autoAppUiScale = FushiAppUiScale.defaultScale;
+  // 当前视口下可生效的最大界面大小（见 FushiAppUiScale.maxScaleForViewport）；
+  // 拿到真实视口前不设限。
+  double _appUiScaleCap = FushiAppUiScale.maxScale;
 
   CorePalette? _systemPalette;
   String? _systemPaletteIdentity;
@@ -2643,11 +2646,19 @@ class ThemeNotifier extends ChangeNotifier {
   /// 用户可见的独立模式。
   double get autoAppUiScale => _autoAppUiScale;
 
+  /// 当前视口下界面大小的上限。持久值不会因此被改写（换到大屏 / 横屏后原值照常
+  /// 生效），只是「生效值」被它封顶，任何持久值都不会把界面缩到够不着设置入口。
+  double get appUiScaleCap => _appUiScaleCap;
+
+  /// 生效中的界面大小 = 持久值 ∩ 视口上限。所有消费方（整树缩放、弹窗尺寸、设置页
+  /// 读数）都读它，口径唯一。
   double get appUiScale {
-    if (_isAppUiScaleSeeded) return customAppUiScale;
-    // 种子前（首启 / 旧 auto 用户尚未拿到视口）：先按已算出的自动值显示，
-    // resolveAppUiScaleForViewport 拿到真实视口后会把它落盘成具体数值。
-    return autoAppUiScale;
+    final double base = _isAppUiScaleSeeded
+        // 种子前（首启 / 旧 auto 用户尚未拿到视口）：先按已算出的自动值显示，
+        // resolveAppUiScaleForViewport 拿到真实视口后会把它落盘成具体数值。
+        ? customAppUiScale
+        : autoAppUiScale;
+    return math.min(base, _appUiScaleCap);
   }
 
   /// 在拥有真实视口的渲染层调用：算出当时屏幕的「合适」缩放；若界面大小尚未种子
@@ -2661,6 +2672,7 @@ class ThemeNotifier extends ChangeNotifier {
       viewport: viewport,
       platform: platform,
     );
+    _appUiScaleCap = FushiAppUiScale.maxScaleForViewport(viewport);
     if (!_isAppUiScaleSeeded) {
       // 首启种子：把当时屏幕算出的合适值落盘成具体百分比并清掉旧模式键，转为纯具体值。
       // 写入同步进偏好缓存（见 _seedAppUiScale），使本帧 appUiScale 立刻返回种子值。
