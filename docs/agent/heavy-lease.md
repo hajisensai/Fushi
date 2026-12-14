@@ -118,7 +118,7 @@
 
 `heavy.dart` 的队列、历史和状态行会在多路径分析的首条路径后显示 `… [N paths]`。不认识的选项可能消耗下一项，改为标明还有多少个参数。旧日志只留命令前三项，例如 `dart analyze a.dart` 也可能带了另外 28 个文件。追查旧批次时用 `dist-batch-logs` 中的 `stdout.log` 核对原始 `Analyzing …`，同名文件还须对照 `memKey`（`dist_plan.dart` 的 `distAnalyzeScope`）。
 
-Dart 3.14 下，文件数不等于分析根数。2026-12-14 在本机 Windows 上将 `tool/dist_test/plugin_junctions.dart`、`tool/platform_channels/manifest.dart`、`tool/windows_dump/windows_dump_lib.dart` 作为三个文件交给一次 `dart analyze`，实测只生成一份插件，目录名对应 checkout 根的 MD5。同一个文件列表即使复用已编译的插件，也触及 5120 MiB 的实验上限。详见 [BUG-6156](../bugs/BUG-6156-heavy-explicit-booking.md)。不能根据文件个数直接估算峰值或按文件独立启动分析。
+点名文件的 analyze 曾被 analyzer 插件放大成分析整个工作区（[BUG-6161](../bugs/BUG-6161-analyzer-plugin-scope-whole-workspace.md)）：上游 `analysis_server_plugin` 收到配置后按上下文根重建范围，而点名文件时上下文根是整个 pub workspace（14,210 个 Dart 文件）。各挂载点的 `analysis_options.yaml` 用 `plugins: dependency_overrides:` 换成 `third_party/analysis_server_plugin` 的补丁副本后，插件只分析点名的文件。2026-12-14 本机 Windows 实测，三个只 import SDK 的工具脚本作三个文件参数：修复前 141 秒撞 6000 MiB 上限，修复后冷启动 39 秒 / 975 MiB、再跑 3 秒 / 279 MiB。应用里的文件仍按 import 闭包计费（`audiobook_play_bar.dart` 单文件 123 秒 / 10,435 MiB），不能根据文件个数估算峰值。
 
 ### 全量 analyze 拆分（2026-12-02）
 
