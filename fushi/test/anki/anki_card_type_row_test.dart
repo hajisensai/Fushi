@@ -174,7 +174,12 @@ void main() {
         selected: CardType.wordAndSentence,
         noteType: (name: 'Lapis', fields: _lapis.fields),
       );
-      expect(values(lapis), <CardType?>[null, ...CardType.values]);
+      // Lapis 没有 IsClozeCard 开关：除挖空卡外都能选。
+      expect(values(lapis), <CardType?>[
+        null,
+        for (final CardType t in CardType.values)
+          if (t != CardType.cloze) t,
+      ]);
       expect(lapis.selected, CardType.wordAndSentence);
 
       // 没有开关字段的笔记类型：只有「照笔记类型」。

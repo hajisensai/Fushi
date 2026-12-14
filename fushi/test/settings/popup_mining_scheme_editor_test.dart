@@ -299,13 +299,13 @@ void main() {
         of: find.byKey(const ValueKey<String>('popup-mining-scheme-card-type')),
         matching: find.byType(DropdownMenu<String>),
       );
-      // 跟随设置（Lapis）：五种卡型都能选，不提示。
+      // 跟随设置（Lapis）：除挖空卡（Lapis 没有 IsClozeCard 开关）外都能选，不提示。
       expect(
         tester
             .widget<DropdownMenu<String>>(cardTypeMenu)
             .dropdownMenuEntries
             .length,
-        1 + CardType.values.length,
+        CardType.values.length,
       );
       expect(
         find.byKey(

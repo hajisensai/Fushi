@@ -224,6 +224,7 @@ void main() {
           'word-and-sentence',
           'click',
           'audio',
+          'cloze',
         ],
       );
       expect(kCtlCardTypeNoteType, 'note-type');
