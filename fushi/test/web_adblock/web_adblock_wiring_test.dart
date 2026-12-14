@@ -4,6 +4,8 @@
 // contentBlockers 平台只放一条指向共享规则表的引用（BUG-4013）。
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:flutter_inappwebview_windows/flutter_inappwebview_windows.dart'
+    show WindowsWebResourceContext, WindowsWebResourceRequest;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/web_adblock/web_adblock_capability.dart';
 import 'package:fushi/src/web_adblock/web_adblock_wiring.dart';
@@ -289,6 +291,117 @@ void main() {
           contains('JSON.parse'),
           contains(".join('\\n')"),
         ),
+      );
+    });
+  });
+
+  group('Windows (WebView2) requests, BUG-6139', () {
+    // The decoded native map, as WindowsInAppWebViewController builds it: real
+    // isForMainFrame + WebView2 ResourceContext, no Sec-Fetch-Dest / Accept.
+    WindowsWebResourceRequest winReq(
+      String url,
+      WindowsWebResourceContext context, {
+      bool mainFrame = false,
+    }) => WindowsWebResourceRequest.fromMap(<String, dynamic>{
+      'url': url,
+      'method': 'GET',
+      'isForMainFrame': mainFrame,
+      'resourceContext': context.wireName,
+    })!;
+
+    test('sub-resources reach the engine with the WebView2 type', () {
+      final _FakePolicy policy = _FakePolicy();
+      final WebAdblockWiring w = applyAdblockTo(
+        InAppWebViewSettings(),
+        policy: policy,
+        mode: WebAdblockNetworkMode.perRequest,
+      )..onLoadStart(WebUri('https://news.test/article'));
+
+      final WebResourceResponse? blocked = w.interceptForAdblock(
+        winReq(
+          'https://ads.example.com/tracker',
+          WindowsWebResourceContext.script,
+        ),
+      );
+      expect(blocked, isNotNull);
+      expect(policy.checks.single.type, AdblockRequestType.script);
+
+      // An ad iframe's document is not the main frame: it is checked as a
+      // subdocument instead of being let through as a top-level navigation.
+      expect(
+        w.interceptForAdblock(
+          winReq(
+            'https://ads.example.com/frame',
+            WindowsWebResourceContext.document,
+          ),
+        ),
+        isNotNull,
+      );
+      expect(policy.checks.last.type, AdblockRequestType.subdocument);
+
+      // The main frame's document is still never checked.
+      expect(
+        w.interceptForAdblock(
+          winReq(
+            'https://ads.example.com/landing',
+            WindowsWebResourceContext.document,
+            mainFrame: true,
+          ),
+        ),
+        isNull,
+      );
+      expect(policy.checks, hasLength(2));
+    });
+
+    test('WebView2 context maps to the adblock type', () {
+      final Map<WindowsWebResourceContext, AdblockRequestType> expected =
+          <WindowsWebResourceContext, AdblockRequestType>{
+            WindowsWebResourceContext.document: AdblockRequestType.subdocument,
+            WindowsWebResourceContext.stylesheet: AdblockRequestType.stylesheet,
+            WindowsWebResourceContext.image: AdblockRequestType.image,
+            WindowsWebResourceContext.media: AdblockRequestType.media,
+            WindowsWebResourceContext.textTrack: AdblockRequestType.media,
+            WindowsWebResourceContext.font: AdblockRequestType.font,
+            WindowsWebResourceContext.script: AdblockRequestType.script,
+            WindowsWebResourceContext.xmlHttpRequest:
+                AdblockRequestType.xmlhttprequest,
+            WindowsWebResourceContext.fetch: AdblockRequestType.xmlhttprequest,
+            WindowsWebResourceContext.eventSource:
+                AdblockRequestType.xmlhttprequest,
+            WindowsWebResourceContext.websocket: AdblockRequestType.websocket,
+            WindowsWebResourceContext.ping: AdblockRequestType.ping,
+          };
+      for (final MapEntry<WindowsWebResourceContext, AdblockRequestType> e
+          in expected.entries) {
+        // No extension, no headers: only the context can give the type.
+        expect(
+          inferAdblockRequestType(winReq('https://a.test/x', e.key)),
+          e.value,
+          reason: '${e.key}',
+        );
+      }
+      // Contexts adblock has no type for fall back to header / extension inference.
+      expect(
+        inferAdblockRequestType(
+          winReq('https://a.test/x.css', WindowsWebResourceContext.other),
+        ),
+        AdblockRequestType.stylesheet,
+      );
+      expect(
+        inferAdblockRequestType(
+          winReq('https://a.test/app', WindowsWebResourceContext.manifest),
+        ),
+        AdblockRequestType.other,
+      );
+      expect(
+        inferAdblockRequestType(
+          winReq(
+            'https://a.test/',
+            WindowsWebResourceContext.document,
+            mainFrame: true,
+          ),
+        ),
+        AdblockRequestType.document,
       );
     });
   });

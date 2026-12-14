@@ -282,7 +282,9 @@ import 'package:fushi_core/fushi_core.dart'
         fushiTestRootPath,
         kLegacySchemaBridgeAppVersion,
         kLegacySchemaBridgeReleaseUrl,
-        VideoBookRow;
+        VideoBookRow,
+        registerVolumeFreeBytes;
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
 import 'package:fushi/src/media/media_item.dart';
 import 'package:path/path.dart' as p;
 import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
@@ -402,6 +404,14 @@ void main([List<String> args = const <String>[]]) {
   StartupTimeline.begin();
   // 引擎不持有烘进包的密钥：OpenSubtitles 应用 key 由 app 在一切客户端构造之前交过去。
   installBakedOpenSubtitlesKey();
+  // 写备份 / 还原点前的空间检查用 fushi_fsrs 的平台实现（fushi_core 不依赖 fushi_srs，由入口登记；第五期）。
+  // iOS 不登记可用空间探针：那里 statvfs 的 f_bavail 不含系统可按需清除的空间，看着满了的 iPhone 会被误拒；
+  // 在 Runner 提供 volumeAvailableCapacityForImportantUsage 探针之前一律按「不知道」照常写
+  // （docs/specs/2026-11-25-auto-backup-restore-points.md Phase 5 open question 4）。
+  registerVolumeFreeBytes(
+    Platform.isIOS ? null : FfiFsrsEngine.volumeFreeBytes,
+    volumeId: FfiFsrsEngine.volumeId,
+  );
   // 启动期限：到点主窗还没显示，把已走到的启动阶段落盘（卡在哪个 await，见该文件注释）。
   armStartupStallDeadline();
   // 有声漫画工作台挂到环外入口（书卡菜单 / 侧栏速览经入口打开，见入口文件注释）。

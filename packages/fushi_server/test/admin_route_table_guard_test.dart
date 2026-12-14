@@ -166,7 +166,7 @@ void main() {
     }
   });
 
-  test('原始端点只有上传 / 互联代调 / 备份下载 / 词典导入，且都不进目录', () {
+  test('原始端点只有上传 / 互联代调 / 备份下载（整机 / 设备）/ 词典导入，且都不进目录', () {
     expect(
       <String>[
         for (final OpSpec spec in api.endpoints)
@@ -174,6 +174,7 @@ void main() {
       ]..sort(),
       <String>[
         AdminEndpoints.backupDownload.id,
+        AdminEndpoints.deviceBackupDownload.id,
         AdminEndpoints.dictionaryImport.id,
         AdminEndpoints.hostProxy.id,
         AdminEndpoints.upload.id,
@@ -196,6 +197,8 @@ void main() {
       'web_ui.dart',
       'web_ui_en.dart',
       'web_ui_assets.dart',
+      'web_ui_backups.dart',
+      'web_ui_device_backups.dart',
       'web_kit.dart',
       'web_kit.g.dart',
     };

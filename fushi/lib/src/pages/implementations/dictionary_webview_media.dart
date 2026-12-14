@@ -457,6 +457,68 @@ Future<_DictionaryMediaResponse?> _dictionaryMediaResponse(Uri url) async {
   );
 }
 
+/// getDictAsset 桥单份媒体回包的硬上限（字节，原始大小）。页面按自己的预算传
+/// `maxBytes`，这里再夹一次：桥上走的是 base64 字符串，不能让一份超大文件整份过桥。
+const int kDictAssetMediaMaxBytes = 2 * 1024 * 1024;
+
+/// popup.js / dict-media.js 的 `getDictAsset` 桥（app 内弹窗与三端应用外查词窗共用这
+/// 一个出口，结果来自别的设备时传 [resources]）。两种请求：
+///
+///  - `{dictionary, path}`：词典自带脚本的源码（只放行 `.js`），回文本；沙箱 srcdoc 内联
+///    外链 `<script src>` 用。
+///  - `{url, maxBytes}`（BUG-6132）：一条词典媒体 URL（`image://` / `dictmedia://`），回
+///    `{mime, data}`（data 为 base64）。字节与 WebView 拦截同一个出口
+///    （[_dictionaryMediaResponse] / [_remoteDictionaryMediaResponse]，含 SVG `ink` 着色），
+///    沙箱宿主据此把图片 / 样式表 / 样式表里的字体内联进 srcdoc——隔离进程里的沙箱
+///    frame 启动期发出的自定义 scheme 请求在 Windows 上收不到。超过 `maxBytes`（再夹
+///    [kDictAssetMediaMaxBytes]）回 `{tooLarge: true, size}`，页面保留原 URL。
+///
+/// 取不到、不是词典媒体 URL、参数不对一律回 null。
+Future<Object?> dictAssetBridgeReply(
+  Object? raw, {
+  DictionaryPopupResourceSource? resources,
+}) async {
+  if (raw is! Map) return null;
+  final Object? url = raw['url'];
+  if (url is String) {
+    return _dictMediaBridgeReply(url, raw['maxBytes'], resources);
+  }
+  final String dictionary = raw['dictionary'] as String? ?? '';
+  final String path = raw['path'] as String? ?? '';
+  if (dictionary.isEmpty || path.isEmpty) return null;
+  // 只放行 .js：这一支的用途就是取脚本，媒体走上面的 url 请求（同一出口、带着色）。
+  if (!path.toLowerCase().endsWith('.js')) return null;
+  final Uint8List? bytes = resources != null
+      ? (await resources.mediaFile(dictionary, path))?.bytes
+      : await FushiDicts.mediaFile(dictionary, path);
+  if (bytes == null || bytes.isEmpty) return null;
+  return utf8.decode(bytes, allowMalformed: true);
+}
+
+Future<Map<String, Object?>?> _dictMediaBridgeReply(
+  String url,
+  Object? requestedMax,
+  DictionaryPopupResourceSource? resources,
+) async {
+  final Uri? uri = Uri.tryParse(url);
+  if (uri == null || !isDictionaryMediaUrl(uri)) return null;
+  final _DictionaryMediaResponse? response = resources != null
+      ? await _remoteDictionaryMediaResponse(uri, resources)
+      : await _dictionaryMediaResponse(uri);
+  if (response == null || response.statusCode != 200) return null;
+  final int maxBytes = requestedMax is int
+      ? requestedMax.clamp(0, kDictAssetMediaMaxBytes)
+      : kDictAssetMediaMaxBytes;
+  final int size = response.data.length;
+  if (size > maxBytes) {
+    return <String, Object?>{'tooLarge': true, 'size': size};
+  }
+  return <String, Object?>{
+    'mime': response.contentType,
+    'data': base64Encode(response.data),
+  };
+}
+
 /// 结果来自别的设备时的词典媒体拦截（[DictionaryPopupResourceSource]）：URL 形状与
 /// 本机路径完全一致（`image://?dictionary=&path=` / `dictmedia://<path>?dictionary=`），
 /// 只是字节改问那台设备。不是词典媒体 URL 返回 null（交给 WebView 默认处理）。

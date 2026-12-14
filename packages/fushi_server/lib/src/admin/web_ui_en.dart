@@ -5,7 +5,12 @@
 /// 同步改这里的键；`test/web_ui_i18n_test.dart` 会列出缺的与多余的键。
 library;
 
+import 'package:fushi_server/src/admin/web_ui_backups.dart';
+import 'package:fushi_server/src/admin/web_ui_device_backups.dart';
+
 const Map<String, String> kWebUiEnglish = <String, String>{
+  // 「设备备份」页（web_ui_device_backups.dart）。
+  ...kDeviceBackupsWebUiEnglish,
   // ── 导航与通用 ──
   '状态': 'Status',
   '配对': 'Pairing',
@@ -818,4 +823,6 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       'Nothing on the server yet. On a device, turn on Interconnect → Upload to peer, or add a library root and scan it',
   '从服务端删除「{0}」？\n其它已配对设备下次同步时也会删除它（同 app 里的「从所有设备删除」），无法撤销。':
       'Delete "{0}" from the server?\nYour other paired devices also delete it when they next sync (same as "Delete from all devices" in the app). This cannot be undone.',
+  // ── 备份页（web_ui_backups.dart）──
+  ...kWebUiBackupsEnglish,
 };

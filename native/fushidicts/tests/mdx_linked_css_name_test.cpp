@@ -78,13 +78,15 @@ int main() {
   if (!r.success) {
     fail(r.errors.empty() ? "import failed" : r.errors.front().c_str());
   } else {
+    // 第一行是「已内联样式表」标记（mdx_inlined_stylesheets_marker_test），其后是样式表本身。
+    const std::string want = "/* fushi-inlined-stylesheets: [\"NltStyle.css\"] */\n" + linked_css;
     const std::string got = read_text(out_dir + "/" + r.title + "/styles.css");
     if (got.empty()) {
       fail("styles.css was not written from the <link>-named stylesheet");
-    } else if (got == decoy_css) {
+    } else if (got.find(decoy_css) != std::string::npos) {
       fail("styles.css came from the stem-named decoy, not the <link>-named sheet");
-    } else if (got != linked_css) {
-      std::fprintf(stderr, "FAIL styles.css: got '%s' want '%s'\n", got.c_str(), linked_css.c_str());
+    } else if (got != want) {
+      std::fprintf(stderr, "FAIL styles.css: got '%s' want '%s'\n", got.c_str(), want.c_str());
       ++g_fail;
     }
   }
@@ -109,7 +111,8 @@ int main() {
     ImportResult r2 = dictionary_importer::import(mdx2, out2);
     if (!r2.success) {
       fail(r2.errors.empty() ? "stem-fallback import failed" : r2.errors.front().c_str());
-    } else if (read_text(out2 + "/" + r2.title + "/styles.css") != stem_css) {
+    } else if (read_text(out2 + "/" + r2.title + "/styles.css") !=
+               "/* fushi-inlined-stylesheets: [\"PlainDict.css\"] */\n" + stem_css) {
       fail("stem-named sibling fallback stopped working");
     }
   }

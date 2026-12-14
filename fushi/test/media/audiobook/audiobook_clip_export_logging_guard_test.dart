@@ -60,21 +60,23 @@ void main() {
       );
     });
 
-    test(
-      'M3 overlay/text-render null branches record ErrorLogService entries',
-      () {
-        expect(
-          audiobookPart,
-          contains('ReaderFushi.exportClip.noOverlay'),
-          reason: 'M3 无 Overlay 早返回必须记 ErrorLogService。',
-        );
-        expect(
-          audiobookPart,
-          contains('ReaderFushi.exportClip.textRenderFailed'),
-          reason: 'M3 文本图渲染失败早返回必须记 ErrorLogService。',
-        );
-      },
-    );
+    test('M3 text-render null branch records an ErrorLogService entry', () {
+      expect(
+        audiobookPart,
+        isNot(contains('Overlay.maybeOf(context)')),
+        reason: '渲染已走 headless WebView，不得再依赖 OverlayState（防回流）。',
+      );
+      expect(
+        audiobookPart,
+        contains('ReaderFushi.exportClip.webViewRuntimeMissing'),
+        reason: '缺 WebView 运行时的入口早退必须记 ErrorLogService。',
+      );
+      expect(
+        audiobookPart,
+        contains('ReaderFushi.exportClip.textRenderFailed'),
+        reason: 'M3 文本图渲染失败早返回必须记 ErrorLogService。',
+      );
+    });
 
     test('M4 synth-failure branch records an ErrorLogService entry', () {
       expect(

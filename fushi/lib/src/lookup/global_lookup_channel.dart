@@ -17,6 +17,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/lookup/overlay_resource_reply.dart';
 import 'package:fushi/src/lookup/overlay_window_channel.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
@@ -72,7 +73,10 @@ abstract final class GlobalLookupChannel {
   @visibleForTesting
   static String get debugTarget => _impl.target;
 
-  static Future<void> prepare(String assetsDir) => _impl.prepare(assetsDir);
+  static Future<void> prepare(
+    String assetsDir,
+    Map<String, String> assetContentTypes,
+  ) => _impl.prepare(assetsDir, assetContentTypes);
 
   static Future<void> prewarmWebView({int width = 420, int height = 600}) =>
       _impl.prewarmWebView(width: width, height: height);
@@ -171,7 +175,7 @@ abstract final class GlobalLookupChannel {
   );
 
   static void setHandlers({
-    required Future<Uint8List> Function(String url) onGetMedia,
+    required Future<OverlayResourceReply?> Function(String url) onGetMedia,
     required void Function(Map<String, Object?> message) onJsMessage,
     void Function()? onOverlayHidden,
     void Function(OverlayReverseEvent event)? onRoutedJsMessage,

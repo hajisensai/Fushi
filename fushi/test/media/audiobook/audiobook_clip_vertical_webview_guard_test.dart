@@ -2,8 +2,9 @@ import 'dart:io';
 
 import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/audiobook/audiobook_clip_text_render.dart';
+import 'package:fushi/src/media/audiobook/audiobook_clip_layout.dart';
 import 'package:fushi/src/media/audiobook/audiobook_clip_webview_render.dart';
+import 'package:fushi_engine/epub/epub_book.dart' show EpubRubyAnnotation;
 
 import 'package:analyzer/dart/ast/ast.dart'
     show VariableDeclaration, VariableDeclarationList;
@@ -11,10 +12,12 @@ import 'package:analyzer/dart/ast/ast.dart'
 import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
-/// TODO-1147 option A guard: vertical clip frames render via the offscreen
-/// WebView true-vertical path (writing-mode: vertical-rl + per-sentence sasayaki
-/// highlight), never the old unreadable RotatedBox; screenshots still feed the
-/// JPEG image2 ffmpeg pipeline; horizontal keeps the Flutter raster path.
+/// TODO-1147 option A guard (updated for the single-HTML-renderer design): clip
+/// frames of BOTH orientations render via the offscreen WebView HTML path
+/// (`writing-mode: vertical-rl` / `horizontal-tb` + per-sentence sasayaki
+/// highlight + `<ruby>` furigana), never the old unreadable RotatedBox and never
+/// the deleted Flutter raster renderer; screenshots still feed the JPEG image2
+/// ffmpeg pipeline.
 void main() {
   AudiobookClipTextLayout verticalLayout() => computeClipTextLayout(
     textLength: 10,
@@ -27,8 +30,78 @@ void main() {
     highlight: const Color(0xFFFF0000),
   );
 
-  test('buildAudiobookClipVerticalHtml uses reader vertical-rl typography', () {
-    final String html = buildAudiobookClipVerticalHtml(
+  AudiobookClipTextLayout horizontalLayout({
+    AudiobookClipFurigana furigana = AudiobookClipFurigana.shown,
+  }) => computeClipTextLayout(
+    textLength: 10,
+    baseFontSize: 40,
+    vertical: false,
+    lineHeight: 1.6,
+    background: const Color(0xFF101010),
+    foreground: const Color(0xFFF0F0F0),
+    highlight: const Color(0xFFFF0000),
+    furigana: furigana,
+  );
+
+  test('buildAudiobookClipHtml horizontal uses horizontal-tb, same cue / '
+      'highlight hooks as vertical', () {
+    final String html = buildAudiobookClipHtml(
+      segments: const <AudiobookClipTextSegment>[
+        AudiobookClipTextSegment(text: '第一句'),
+        AudiobookClipTextSegment(text: '第二句'),
+      ],
+      layout: horizontalLayout(),
+    );
+    expect(html.contains('writing-mode: horizontal-tb'), isTrue);
+    expect(html.contains('vertical-rl'), isFalse);
+    expect(html.contains(r'\$WRITINGMODE'), isFalse);
+    expect(html.contains('data-index="0"'), isTrue);
+    expect(html.contains('data-index="1"'), isTrue);
+    expect(html.contains('.clip-cue.current'), isTrue);
+    expect(html.contains('rgba(255,0,0,1.00)'), isTrue);
+    expect(html.contains('__clipSetActive'), isTrue);
+    expect(html.contains('__clipFit'), isTrue);
+  });
+
+  test('furigana: ruby renders as <ruby>base<rt>reading</rt></ruby> in both '
+      'orientations; hidden hides rt, dimmed fades it', () {
+    const List<AudiobookClipTextSegment> segments = <AudiobookClipTextSegment>[
+      AudiobookClipTextSegment(
+        text: '漢字を読む',
+        rubies: <EpubRubyAnnotation>[
+          EpubRubyAnnotation(start: 0, end: 2, reading: 'かんじ'),
+          EpubRubyAnnotation(start: 3, end: 4, reading: 'よ'),
+        ],
+      ),
+    ];
+    for (final AudiobookClipTextLayout layout in <AudiobookClipTextLayout>[
+      verticalLayout(),
+      horizontalLayout(),
+    ]) {
+      final String html = buildAudiobookClipHtml(
+        segments: segments,
+        layout: layout,
+      );
+      expect(
+        html,
+        contains('<ruby>漢字<rt>かんじ</rt></ruby>を<ruby>読<rt>よ</rt></ruby>む'),
+      );
+      expect(html, contains('rt { font-size: 0.45em; }'));
+    }
+    final String hidden = buildAudiobookClipHtml(
+      segments: segments,
+      layout: horizontalLayout(furigana: AudiobookClipFurigana.hidden),
+    );
+    expect(hidden, contains('rt { display: none; }'));
+    final String dimmed = buildAudiobookClipHtml(
+      segments: segments,
+      layout: horizontalLayout(furigana: AudiobookClipFurigana.dimmed),
+    );
+    expect(dimmed, contains('opacity: 0.45'));
+  });
+
+  test('buildAudiobookClipHtml uses reader vertical-rl typography', () {
+    final String html = buildAudiobookClipHtml(
       segments: const <AudiobookClipTextSegment>[
         AudiobookClipTextSegment(text: '第一句'),
         AudiobookClipTextSegment(text: '第二句'),
@@ -51,7 +124,7 @@ void main() {
   test(
     'vertical HTML paints the current sentence with the sentenceAudioHighlight highlight',
     () {
-      final String html = buildAudiobookClipVerticalHtml(
+      final String html = buildAudiobookClipHtml(
         segments: const <AudiobookClipTextSegment>[
           AudiobookClipTextSegment(text: 'あ'),
         ],
@@ -68,7 +141,7 @@ void main() {
   // `.current` 只换 background-color、绝不再单独加 padding（与 Flutter 横排路径同原则）。
   test('BUG-808: base .clip-cue carries padding, .current only swaps bg '
       '(no reflow)', () {
-    final String html = buildAudiobookClipVerticalHtml(
+    final String html = buildAudiobookClipHtml(
       segments: const <AudiobookClipTextSegment>[
         AudiobookClipTextSegment(text: 'あ'),
         AudiobookClipTextSegment(text: 'い'),
@@ -103,7 +176,7 @@ void main() {
   });
 
   test('vertical HTML escapes sentence text (no raw injection)', () {
-    final String html = buildAudiobookClipVerticalHtml(
+    final String html = buildAudiobookClipHtml(
       segments: const <AudiobookClipTextSegment>[
         AudiobookClipTextSegment(text: '<b>&"x"'),
       ],
@@ -120,7 +193,10 @@ void main() {
     ).readAsStringSync();
     expect(code.contains('HeadlessInAppWebView'), isTrue);
     expect(code.contains('takeScreenshot()'), isTrue);
-    expect(code.contains('writing-mode: vertical-rl'), isTrue);
+    // Orientation comes from layout.vertical through one template placeholder.
+    expect(code.contains('writing-mode: \$WRITINGMODE'), isTrue);
+    expect(code.contains("'vertical-rl'"), isTrue);
+    expect(code.contains("'horizontal-tb'"), isTrue);
     // Exceptions captured with stack + logged, never a bare swallowing catch.
     expect(code.contains('catch (e, st)'), isTrue);
     expect(code.contains('clipWebViewThrew'), isTrue);
@@ -130,11 +206,15 @@ void main() {
     );
   });
 
-  test('source guard: Flutter clip card no longer rotates vertical (RotatedBox '
+  test('source guard: layout/render files never rotate vertical (RotatedBox '
       'gone)', () {
-    final String code = File(
-      'lib/src/media/audiobook/audiobook_clip_text_render.dart',
-    ).readAsStringSync();
+    final String code =
+        File(
+          'lib/src/media/audiobook/audiobook_clip_layout.dart',
+        ).readAsStringSync() +
+        File(
+          'lib/src/media/audiobook/audiobook_clip_webview_render.dart',
+        ).readAsStringSync();
     expect(
       code.contains('RotatedBox('),
       isFalse,
@@ -145,18 +225,21 @@ void main() {
     expect(code.contains('quarterTurns'), isFalse);
   });
 
-  test('source guard: caller routes vertical to the WebView renderers, '
-      'horizontal to Flutter raster, both feed the JPEG pipeline', () {
+  test('source guard: caller routes BOTH orientations to the WebView '
+      'renderers (no Flutter raster, no vertical gate), feeds the JPEG '
+      'pipeline', () {
     final String code = File(
       'lib/src/pages/implementations/reader_fushi/audiobook.part.dart',
     ).readAsStringSync();
-    // Vertical branch dispatches to the offscreen WebView renderers.
     expect(code.contains('renderAudiobookClipFramesViaWebView'), isTrue);
-    expect(code.contains('renderAudiobookClipTextViaWebView'), isTrue);
-    // Gated on layout.vertical (horizontal keeps the Flutter raster path).
-    expect(code.contains('layout.vertical'), isTrue);
-    expect(code.contains('renderAudiobookClipFrames('), isTrue);
-    expect(code.contains('renderAudiobookClipTextToPng('), isTrue);
+    expect(code.contains('renderAudiobookClipStillViaWebView'), isTrue);
+    // Deleted Flutter raster entry points must not come back.
+    expect(code.contains('renderAudiobookClipFrames('), isFalse);
+    expect(code.contains('renderAudiobookClipTextToPng('), isFalse);
+    expect(code.contains('renderAudiobookClipTextViaWebView('), isFalse);
+    // No orientation gate on the renderer choice: layout.vertical must not
+    // select between renderers any more.
+    expect(code.contains('layout.vertical'), isFalse);
     // Downstream JPEG re-encode pipeline is untouched (BUG-543 contract).
     expect(code.contains('encodeClipTextFrameAsJpg'), isTrue);
   });

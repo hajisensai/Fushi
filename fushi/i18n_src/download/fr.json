@@ -236,6 +236,7 @@
   "download_task_import_blocked_archive_failed": "Impossible d'extraire l'archive (elle est peut-être endommagée ou protégée par mot de passe)",
   "download_task_import_blocked_archive_password": "L'archive est protégée par un mot de passe. Importez-la à nouveau et saisissez le mot de passe.",
   "download_task_import_blocked_archive_tool_missing": "L'extraction de cette archive nécessite l'outil en ligne de commande 7-Zip, qui n'est pas installé",
+  "download_task_import_blocked_archive_tool_outdated": "Extracting this archive needs 7-Zip 24.03 or newer, but the installed 7-Zip is too old. Update 7-Zip and try again",
   "download_task_import_blocked_archive_volumes": "L'archive fractionnée est incomplète : importez-la à partir du premier volume (.001) et gardez tous les volumes dans le même dossier",
   "download_task_import_early": "Play while downloading",
   "download_task_import_early_finished": "Already downloaded; it will be added to the library as usual",

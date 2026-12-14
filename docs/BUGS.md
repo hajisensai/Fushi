@@ -44,12 +44,46 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5326 条。点号进各自文件。
+> 共 5360 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6159](bugs/BUG-6159-native-guard-inherited-module-path.md) | 🚧 | 🚧 | Python 拉起 Windows PowerShell 继承不兼容模块后找不到 Get-FileHash |
+| [BUG-6158](bugs/BUG-6158-ffmpeg-progress-wall-clock-assertion.md) | 🚧 | 🚧 | 持续上报进度的模拟抽取偶发耗时断言失败 |
+| [BUG-6157](bugs/BUG-6157-hosted-linux-native-scratch-mapping.md) | 🚧 | 🚧 | Linux 短命 isolate 退出后，NativeScratch 的旧地址仍有映射 |
+| [BUG-6153](bugs/BUG-6153-srs-late-field-alias-cache.md) | ✅ | ✅ | SRS 跨设备字段定义迟到后，已收笔记的排序字段仍为空 |
+| [BUG-6152](bugs/BUG-6152-windows-dist-runner-exit-255.md) | 🚧 | 🚧 | Windows 本机测试进程提前退出导致 32 个套件无有效结果 |
+| [BUG-6151](bugs/BUG-6151-local-gate-github-transport.md) | 🚧 | 🚧 | 本机门把 GitHub 连接中断判成测试失败或直接异常退出 |
+| [BUG-6150](bugs/BUG-6150-macos-pods-spec-dns.md) | 🚧 | 🚧 | macOS 构建在 CocoaPods 拉取 ZIPFoundation 规格时解析域名失败 |
+| [BUG-6149](bugs/BUG-6149-stat-fact-anchor-enum-lint.md) | 🚧 | 🚧 | 统计事实读取 lint 把字幕锚点表枚举当成直接查询 |
+| [BUG-6148](bugs/BUG-6148-ci-windows-runner-unzip-missing.md) | ✅ | ✅ | ci-windows-runner-unzip-missing |
+| [BUG-6147](bugs/BUG-6147-srs-alias-note-type-def-full-rebuild.md) | ✅ | ✅ | srs-alias-note-type-def-full-rebuild |
+| [BUG-6146](bugs/BUG-6146-srs-edits-key-filter-builds-whole-note.md) | ✅ | ✅ | srs-edits-key-filter-builds-whole-note |
+| [BUG-6145](bugs/BUG-6145-srs-note-type-edit-recomputes-every-note.md) | ✅ | ✅ | srs-note-type-edit-recomputes-every-note |
+| [BUG-6144](bugs/BUG-6144-reader-native-selection-scroll.md) | ✅ | ✅ | 小说连续滚动取消桌面原生复制选区 |
+| [BUG-6143](bugs/BUG-6143-audiobook-invert-skip-swaps-arrows.md) | ✅ | ✅ | Invert bottom-bar skip buttons swaps the arrow icons, not just the actions (#4543) |
+| [BUG-6142](bugs/BUG-6142-web-browser-gestureless-popups-open-tabs.md) | ✅ | ✅ | app 内浏览器：没有手势的 `window.open` 照开新标签；「阻止」弹窗在 iOS / macOS / Windows / Linux 上反而把当前页换走 |
+| [BUG-6141](bugs/BUG-6141-lnreader-plugin-navigates-past-fetch-guard.md) | ✅ | ✅ | LNReader 插件经表单提交 / 顶层导航绕过取数桥的本机地址拦截 |
+| [BUG-6140](bugs/BUG-6140-reader-epub-launches-external-without-gesture.md) | ✅ | ✅ | EPUB 正文不经真实点按就拉起外部浏览器 / 拨号：`<meta refresh>`、`location=`、`a.click()`、直接 `callHandler('onInternalLink', …)` |
+| [BUG-6139](bugs/BUG-6139-win-webview-is-main-frame-always-true.md) | ✅ | ✅ | Windows WebView：shouldInterceptRequest 的每个请求都自称主框架，逐请求广告拦截空转 |
+| [BUG-6138](bugs/BUG-6138-popup-headword-descender-clipped.md) | ✅ | ✅ | 查词弹窗英文词头下行部被裁 |
+| [BUG-6137](bugs/BUG-6137-audiobook-clip-export-missing-furigana.md) | ✅ | ✅ | 有声书导出片段视频缺振假名 |
+| [BUG-6136](bugs/BUG-6136-mdx-sandbox-script-resource-base.md) | ✅ | ✅ | MDX 沙箱里的词典脚本没有资源基址：物書堂转换版查词占位壳跑不起来，卡片全空 |
+| [BUG-6135](bugs/BUG-6135-srs-dup-suggest-same-device-senses.md) | ✅ | ✅ | 同步冲突页把同一设备上按义项拆开的同词笔记当成重复建议合并 |
+| [BUG-6134](bugs/BUG-6134-dict-vertical-inline-script.md) | ✅ | ✅ | 竖排判据被 body 内联脚本稀释：短竖排词条（大辞林）仍挤成矮带 |
+| [BUG-6133](bugs/BUG-6133-dict-empty-record-flip.md) | ✅ | ✅ | MDX 空记录收起后来回翻转 / 脚本晚填内容无法恢复显示 |
+| [BUG-6132](bugs/BUG-6132-sandbox-iframe-dict-media.md) | ✅ | ✅ | Windows 查词：带脚本词条的沙箱 iframe 里词典图片 / 样式表全部加载失败 |
+| [BUG-6131](bugs/BUG-6131-rar5-empty-symlink-unsafe-entry.md) | ✅ | ✅ | RAR5 归档解压校验把 7-Zip 输出的空 Symbolic Link 字段误判为 unsafeEntry |
+| [BUG-6060](bugs/BUG-6060-db-swap-handover-recover-pending-restore-unlocked.md) | 🚧 | 🚧 | 换库交接遗留：recoverPendingRestore 在启动期不在换库锁内，崩溃窗口只被回滚日志挡住 |
+| [BUG-6059](bugs/BUG-6059-file-db-fixtures-default-fsync.md) | 🚧 | 🚧 | 仍有大批测试用默认 fsync 的文件库夹具，慢节点上超时 |
+| [BUG-6058](bugs/BUG-6058-agent-compact-history-drops-last-turn-thinking.md) | 🚧 | 🚧 | 疑似：compactAgentHistory 剥掉工具循环最后一条 assistant 消息的思考块 |
+| [BUG-6057](bugs/BUG-6057-git-registration-scan-test-timeout-not-root-fix.md) | 🚧 | 🚧 | git 登记面扫描测试靠把超时提到 3 分钟，没有把扫描做便宜 |
+| [BUG-6056](bugs/BUG-6056-real-async-wait-guard-constant-and-misalign-skip-packages.md) | 🚧 | 🚧 | real_async_wait_ratchet_guard 的「恒值判据」与「等待 / 断言错位」三项只扫 fushi/test |
+| [BUG-6055](bugs/BUG-6055-real-async-wait-guard-misses-delayed-pump-in-runasync.md) | ✅ | ✅ | real_async_wait_ratchet_guard 漏掉 runAsync 里的 Future.delayed + tester.pump() |
 | [BUG-6054](bugs/BUG-6054-dist-node-overload-heavy-suite-timeouts.md) | 🚧 | 🚧 | dist-node-overload-heavy-suite-timeouts |
+| [BUG-6053](bugs/BUG-6053-abbreviation-period-lookup.md) | ✅ | ✅ | 缩写（Ph.D. / U.S. / e.g. / Calif.）查不到：句尾缩写点被当句号剥掉，MDX 不认 StripKey |
 | [BUG-6052](bugs/BUG-6052-fushi-rwkv-test-models-missing-on-linux-worker.md) | 🚧 | 🚧 | fushi-rwkv-test-models-missing-on-linux-worker |
+| [BUG-6051](bugs/BUG-6051-dict-wide-idle-primary-scroll.md) | ✅ | ✅ | 桌面宽屏词典页空态两个滚动视图共用 tab 主滚动控制器，Scrollbar 报多 ScrollPosition |
 | [BUG-6050](bugs/BUG-6050-test-wallclock-poll-budget.md) | ✅ | ✅ | 测试里「轮数 / 墙钟预算封顶」的等待在慢节点伪红（packages/*/test 未受守卫）；IrodoriBatchWorker dispose 后仍发布状态 |
 | [BUG-6049](bugs/BUG-6049-local-gate-reuses-never-ran-suites-as-pass.md) | 🚧 | 🚧 | local-gate-reuses-never-ran-suites-as-pass |
 | [BUG-6048](bugs/BUG-6048-music-continue-hero-pinned.md) | ✅ | ✅ | 音乐曲库各分区的「继续收听」钉在列表上方，不随内容滚动 |

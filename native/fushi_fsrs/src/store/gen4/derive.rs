@@ -1194,6 +1194,10 @@ impl<'t, 'c> Index<'t, 'c> {
         }
         let mut writes = Vec::with_capacity(ks.len());
         for (i, &k) in ks.iter().enumerate() {
+            #[cfg(test)]
+            if emit(i) {
+                cost::bump(&cost::VALUE_READS);
+            }
             let (e, full) = self.edit_write(k, emit(i))?;
             writes.push(Write {
                 k,
@@ -1718,8 +1722,8 @@ fn writer_ids(w: &str, class: Option<&super::class::Canon>) -> Option<Vec<Id>> {
     })
 }
 
-/// 测试钩子：本线程上拼修改行（[Index::edit_lines_with]）的次数、其中笔记的次数，与解写入者设备 ID（[writer_ids]）
-/// 的次数（成本守卫 `cmd/writes_retype_cost_tests.rs`：一条笔记一块里只按类拼一次；解析次数随写入者数、不随行对数）。
+/// 测试钩子：本线程上拼修改行（[Index::edit_lines_with]）的次数、其中笔记的次数、读出值的写入条数，与解写入者设备
+/// ID（[writer_ids]）的次数（成本守卫 `cmd/writes_retype_cost_tests.rs`：一条笔记一块里只按类拼一次；解析次数随写入者数、不随行对数）。
 #[cfg(test)]
 pub(crate) mod cost {
     use std::cell::Cell;
@@ -1729,6 +1733,8 @@ pub(crate) mod cost {
         pub(crate) static LINE_BUILDS: Cell<u64> = const { Cell::new(0) };
         pub(crate) static NOTE_LINE_BUILDS: Cell<u64> = const { Cell::new(0) };
         pub(crate) static WRITER_PARSES: Cell<u64> = const { Cell::new(0) };
+        /// 拼行时读出值（操作体里的修改值，笔记字段正文）的写入条数（[Index::edit_lines_with] 里 `emit` 要的）。
+        pub(crate) static VALUE_READS: Cell<u64> = const { Cell::new(0) };
         /// 别名闸查索引问「实体出现过没有」的次数（`alias.rs` `entity_observed`）。
         pub(crate) static OBSERVED_QUERIES: Cell<u64> = const { Cell::new(0) };
     }

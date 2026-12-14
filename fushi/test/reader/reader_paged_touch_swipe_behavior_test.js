@@ -7,7 +7,7 @@
 // pointermove cleared `hasStart`, and touchend was swallowed, so the
 // touchstart/touchend -> _gestureEnd -> onSwipe page-turn never fired. This test
 // EXECUTES the real reader event handlers (extracted verbatim from
-// reader_fushi_page.dart) against a fake DOM and asserts that a paged-mode
+// install.js) against a fake DOM and asserts that a paged-mode
 // horizontal touch drag emits onSwipe FROM the touchend path, while pointerup
 // stays silent. Reverting the TODO-553 fix turns this red.
 //
@@ -29,23 +29,17 @@
 //  inside `flutter test`).
 
 const assert = require('assert');
-const fs = require('fs');
-const path = require('path');
 const vm = require('vm');
 const { readPayload } = require('./reader_harness_support.js');
 
-// TODO-589 batch8: reader setup script (_buildReaderSetupScript, which owns
-// the full handler slice below) was extracted verbatim to
-// reader_fushi/webview.part.dart. The slice markers are unchanged, so the
-// harness now reads the part file (the slice lives entirely inside it).
+
 const { engineFile } = require('../helpers/reader_engine_js.cjs');
 const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js');
 const source = engineFile('install');
 
-// Extract the self-contained handler slice: from the strategy-method helpers
-// (the gesture layer asks the mode, never reads C.viewMode) down to (but
-// excluding) the non-left mouse seek listener. Every function the handlers call
-// is declared inside this slice, so it runs standalone.
+// The handler slice installs the link interceptor alongside the gestures.
+// Use the engine module itself so click listeners run in production order.
+const linkInterceptor = engineFile('link_interceptor');
 const sliceStart = source.indexOf('  // 手势层不读 C.viewMode');
 assert.ok(sliceStart >= 0, 'missing handler slice start marker');
 const sliceEndMarker = '// 非左键';
@@ -196,6 +190,7 @@ function makeHarness(continuousMode, opts) {
     showChrome: true,
   };
   const prepared = '(function(C, K){\n'
+    + 'const M = { link_interceptor(C, K) {\n' + linkInterceptor + '\n} };\n'
     + rawSlice
     + '\n})(' + JSON.stringify(config) + ', { tapSlopPx: 10 });';
 

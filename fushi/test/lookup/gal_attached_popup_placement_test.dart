@@ -237,7 +237,8 @@ void main() {
       await tester.pump();
 
       final GlobalLookupController controller = GlobalLookupController.instance;
-      await controller.start(appModel: appModel);
+      // prepare 要异步读取弹窗静态资源目录，文件 I/O 只能在真实事件循环里完成。
+      await tester.runAsync<void>(() => controller.start(appModel: appModel));
       await tester.pump();
 
       final bool attachedResult = await controller.lookupText(
@@ -400,7 +401,8 @@ void main() {
       await tester.pump();
 
       final GlobalLookupController controller = GlobalLookupController.instance;
-      await controller.start(appModel: appModel);
+      // prepare 要异步读取弹窗静态资源目录，文件 I/O 只能在真实事件循环里完成。
+      await tester.runAsync<void>(() => controller.start(appModel: appModel));
       await tester.pump();
 
       final bool result = await controller.lookupText(

@@ -197,8 +197,19 @@ void main() {
       expect(swift, contains('forURLScheme: "image"'));
       expect(swift, contains('forURLScheme: "dictmedia"'));
       expect(swift, contains('FlutterStandardTypedData'));
-      // dictmedia is always CSS, image by extension (MediaContentTypeHeader).
-      expect(swift, contains('if url.scheme?.lowercased() == "dictmedia"'));
+      // Bytes and Content-Type both come from Dart's getMedia reply.
+      expect(swift, contains('map["contentType"] as? String'));
+      expect(swift, contains('_ respond: @escaping (Resource?) -> Void'));
+      expect(
+        swift,
+        contains('respond(GlobalLookupMediaSchemeHandler.Resource(reply))'),
+      );
+      expect(
+        swift,
+        contains('headers["Content-Type"] = resource?.contentType'),
+      );
+      expect(swift, contains('statusCode: resource == nil ? 404 : 200'));
+      expect(swift, contains('urlSchemeTask.didReceive(resource.data)'));
     });
 
     test('never activates or takes keyboard focus; dismisses like Windows', () {

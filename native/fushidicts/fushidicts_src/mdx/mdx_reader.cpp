@@ -12,6 +12,8 @@
 
 #include <utf8.h>
 
+#include "../util/mdx_key_compare.hpp"
+
 namespace {
 
 inline uint16_t be16(const uint8_t* p) { return (uint16_t(p[0]) << 8) | p[1]; }
@@ -231,6 +233,8 @@ struct ContainerIndex {
   std::string encoding;
   int version_major = 0;
   int version_minor = 0;
+  bool strip_key = false;
+  bool key_case_sensitive = false;
   bool is_utf16 = false;
   std::vector<KeyEntry> keys;
   std::vector<RecordBlockMeta> record_metas;
@@ -281,6 +285,23 @@ ContainerIndex parse_container_index(const uint8_t* data, size_t size) {
   // offset drifted and the parse died later with "record block info overflow",
   // dropping the whole media companion (fonts, images, scripts) on the floor.
   // An .mdd that does declare an encoding keeps being taken at its word.
+  // MDict 的键比较规则（util/mdx_key_compare.hpp）。属性名大小写不一：MdxBuilder 写
+  // StripKey，moopoint 等转换器写 Stripkey。
+  for (const char* name : {"StripKey", "Stripkey", "stripkey", "STRIPKEY"}) {
+    const std::string v = get_attribute(header_text, name);
+    if (!v.empty()) {
+      result.strip_key = fushi::mdx_key_compare::header_flag(v);
+      break;
+    }
+  }
+  for (const char* name : {"KeyCaseSensitive", "Keycasesensitive", "keycasesensitive"}) {
+    const std::string v = get_attribute(header_text, name);
+    if (!v.empty()) {
+      result.key_case_sensitive = fushi::mdx_key_compare::header_flag(v);
+      break;
+    }
+  }
+
   const bool is_mdd = header_text.find("<Library_Data") != std::string::npos;
   result.encoding = get_attribute(header_text, "Encoding");
   if (result.encoding.empty()) result.encoding = is_mdd ? "utf-16" : "utf-8";
@@ -786,6 +807,8 @@ MdxMeta mdx_reader::parse_streaming(const uint8_t* data, size_t size, const Entr
   meta.encoding = idx.encoding;
   meta.version_major = idx.version_major;
   meta.version_minor = idx.version_minor;
+  meta.strip_key = idx.strip_key;
+  meta.key_case_sensitive = idx.key_case_sensitive;
   meta.entry_count = idx.keys.size();
   if (on_meta) on_meta(meta);
 

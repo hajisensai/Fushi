@@ -37,6 +37,7 @@ import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_server/src/admin/admin_backups.dart';
+import 'package:fushi_server/src/admin/admin_device_backups.dart';
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/admin/admin_wire.dart';
 import 'package:fushi_server/src/admin/pair_link_qr.dart';
@@ -159,6 +160,9 @@ class AdminApi {
   /// 整机备份端点（`/api/admin/backups*`，见 admin_backups.dart）。
   late final AdminBackups backups = AdminBackups(ctx);
 
+  /// 设备备份端点（`/api/admin/device-backups*`，见 admin_device_backups.dart）。
+  late final AdminDeviceBackups deviceBackups = AdminDeviceBackups(ctx);
+
   /// 复习（SRS）端点（`/api/admin/srs*`，见 admin_srs.dart）。
   late final AdminSrs srs = AdminSrs(ctx);
 
@@ -189,6 +193,7 @@ class AdminApi {
   AdminRouteTable _buildTable() {
     final AdminRouteTable t = AdminRouteTable(onError: _errorReply);
     backups.register(t);
+    deviceBackups.register(t);
     srs.register(t);
     srsCtl.register(t);
     registerAdminSubscriptions(t, () => ctx.host.subscriptions);
