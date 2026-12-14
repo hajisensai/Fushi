@@ -331,22 +331,24 @@ SettingsActionItem _miningTtsFallbackVoiceItem() => SettingsActionItem(
   title: t.models_tts_fallback_voice,
   subtitle: t.models_tts_fallback_voice_hint,
   icon: FushiIcons.volumeUp,
-  // 与 [_localTtsStatus] 同一纪律：只读已建好的 [TtsServices]，不为一行副标题碰
-  // AppModel / 偏好仓（设置搜索扁平化也会求值副标题）。还没建过就回落静态说明；
-  // 点开选择器会建好它，返回后即显示当前选择。
-  subtitleBuilder: (SettingsContext _) {
+  // 选的是什么存在偏好里（[SettingsContext.prefs]，与本页其它行同一入口），没设过按
+  // 查词语言取查词的出厂值（英语 = 系统语音）——全新安装里用户第一次打开这页就该看到
+  // 生效值，不能等 [TtsServices] 建好（查词走系统语音兜底时并不会建它，BUG-6179）。
+  // 只有「朗读声音预设」要从 [TtsServices] 的预设库取名字：服务还没建时这一种回落
+  // 静态说明，点开选择器会建好它，返回后即显示。
+  subtitleBuilder: (SettingsContext c) {
+    final PreferencesRepository prefs = c.prefs;
     final TtsServices? tts = TtsServices.existing;
-    if (tts == null) return null;
-    final PrefStore prefs = tts.prefs;
+    if (tts == null &&
+        ttsFallbackVoiceOverrideOf(prefs)?.kind ==
+            MiningTtsFallbackKind.preset) {
+      return null;
+    }
     return ttsFallbackVoiceSettingSummary(
       prefs: prefs,
-      // 查词没设过兜底声音时按查词语言取出厂值（英语 = 系统语音）；查词语言读偏好仓
-      // 上 AppModel 装配的读取器，不为副标题碰 AppModel。
-      lookupLanguage: prefs is PreferencesRepository
-          ? prefs.lookupLanguage
-          : null,
-      presets: tts.store.loadPresets(),
-      descriptorOf: (String id) => tts.registry[id],
+      lookupLanguage: prefs.lookupLanguage,
+      presets: tts?.store.loadPresets() ?? const <TtsVoicePreset>[],
+      descriptorOf: (String id) => tts?.registry[id],
       systemEngineName: systemTtsEngineName(),
     );
   },

@@ -209,6 +209,22 @@ String encodePowerShellCommand(String script) {
   return base64Encode(bytes);
 }
 
+/// 工作进程 stderr 的全文（只在异常退出时读来记日志）。
+///
+/// BUG-6177：stderr 不是协议通道，PowerShell 按控制台代码页（中文系统 936）写，不是
+/// UTF-8；以前用严格的 `utf8.decoder` 解，遇到非 UTF-8 字节就抛 FormatException——
+/// 而这个 Future 在进程一起来就建好、只有异常退出才有人 await，于是正常运行时这个
+/// 错误成了未处理异步错误。现在收齐字节后按系统代码页解码（[systemEncoding]，非法
+/// 字节替换而不抛），永不失败。
+@visibleForTesting
+Future<String> decodeWindowsSpeechStderr(Stream<List<int>> stderr) => stderr
+    .fold<List<int>>(
+      <int>[],
+      (List<int> all, List<int> chunk) => all..addAll(chunk),
+    )
+    .then((List<int> bytes) => systemEncoding.decode(bytes))
+    .catchError((Object e) => '<stderr unreadable: $e>');
+
 /// 工作进程不可用（起不来 / 中途退出 / 超时）。
 class WindowsSpeechWorkerUnavailable implements Exception {
   const WindowsSpeechWorkerUnavailable(this.message);
@@ -274,11 +290,17 @@ class WindowsSpeechWorker {
     final Completer<Map<String, Object?>> reply =
         Completer<Map<String, Object?>>();
     _pending[id] = reply;
+    // BUG-6176：只 write、不 flush。IOSink.flush 在完成前把 sink 置于 bound 状态，
+    // 这期间另一个并发请求（例如查词 ♪ 合成与列系统声音同时进来）的 write 会抛
+    // `StateError: StreamSink is bound to a stream`，_kill 再把在途的那个也判失败——
+    // 两个请求一起落空；而且被 _failPending 判失败的那个请求还停在 `await flush()`，
+    // 它的应答 Completer 没人在听，错误成了未处理异步错误。write 只进缓冲、由 socket
+    // 自己发出；发送失败走连接的 onError / onDone → _kill → 在途请求按「不可用」失败。
+    // 登记应答与下面开始等待之间没有 await，失败不会落到没人听的 Completer 上。
     try {
       socket.write(
         '${encodeWindowsSpeechMessage(<String, Object?>{...body, 'id': id})}\n',
       );
-      await socket.flush();
     } on Object catch (e) {
       _pending.remove(id);
       _kill('socket write failed: $e');
@@ -353,7 +375,7 @@ class WindowsSpeechWorker {
           }
           unawaited(_connect(process, port, token, started));
         });
-    final Future<String> stderr = process.stderr.transform(utf8.decoder).join();
+    final Future<String> stderr = decodeWindowsSpeechStderr(process.stderr);
     unawaited(
       process.exitCode.then((int code) async {
         final bool current = identical(_process, process);
