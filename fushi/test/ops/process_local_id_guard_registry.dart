@@ -30,6 +30,8 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
   // 设置页目的地的枚举 id（代码里的固定清单）。
   'lib/src/ops/settings_index.dart#SettingsIndexEntry.destinationId':
       'static settings destination id',
+  '../packages/fushi_server/lib/src/admin/admin_device_backups.dart#_Target.id':
+      'persisted restore point id from the request path, validated by isScheduledRestorePointId',
   // 请求里带来的 BT 站点 id（找不到时带进异常）。
   '../packages/fushi_server/lib/src/admin/admin_api.dart#_BtSiteNotFound.id':
       'caller-supplied site id echoed in a not-found error',
@@ -795,6 +797,19 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   '../packages/flutter_inappwebview_windows/lib/src/in_app_webview/in_app_webview_controller.dart#WindowsInAppWebViewController._injectedScriptsFromURL':
       'script tag id chosen by the caller',
   '../packages/flutter_inappwebview_windows/lib/src/in_app_webview/in_app_webview_controller.dart#WindowsInAppWebViewController._javaScriptHandlersMap':
+      'JavaScript handler name chosen by the caller',
+  // 内置的 Linux WPE WebKit 插件（audiobook_clip_webview_render.dart 直接 import 它的运行时
+  // 探测 LinuxWebViewRuntime）：键是调用方给的菜单项 id / JS handler 名 / 注入脚本 id，
+  // 或引擎给的指针 id，插件不发号。
+  '../packages/flutter_inappwebview_linux/lib/src/in_app_browser/in_app_browser.dart#LinuxInAppBrowser._menuItems':
+      'menu item id chosen by the caller',
+  '../packages/flutter_inappwebview_linux/lib/src/in_app_webview/custom_platform_view.dart#_CustomPlatformViewState._activeTouchPoints':
+      'pointer id assigned by the Flutter engine',
+  '../packages/flutter_inappwebview_linux/lib/src/in_app_webview/custom_platform_view.dart#_CustomPlatformViewState._downButtons':
+      'pointer id assigned by the Flutter engine',
+  '../packages/flutter_inappwebview_linux/lib/src/in_app_webview/in_app_webview_controller.dart#LinuxInAppWebViewController._injectedScriptsFromURL':
+      'script tag id chosen by the caller',
+  '../packages/flutter_inappwebview_linux/lib/src/in_app_webview/in_app_webview_controller.dart#LinuxInAppWebViewController._javaScriptHandlersMap':
       'JavaScript handler name chosen by the caller',
   // 程序内的常量查找表：键是 wire 名 / 字段名，表在加载时就定下，进程里不发号（按名字
   // 反查枚举成员的表由 `values` 推导一次，K5 字段角色登记）。

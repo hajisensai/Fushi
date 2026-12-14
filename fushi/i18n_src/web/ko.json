@@ -121,6 +121,8 @@
   "web_browser_permission_request_remember": "이 사이트에 대해 기억",
   "web_browser_permission_request_title": "${site}에서 ${what}을(를) 사용하도록 허용할까요?",
   "web_browser_play_in_fushi": "Fushi에서 재생",
+  "web_browser_popup_allow_and_open": "Allow and open",
+  "web_browser_popup_blocked": "Pop-up blocked",
   "web_browser_range_all": "전체 기간",
   "web_browser_range_last_day": "지난 24시간",
   "web_browser_range_last_hour": "지난 1시간",

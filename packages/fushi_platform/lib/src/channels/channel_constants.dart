@@ -167,6 +167,30 @@ abstract final class FushiChannels {
     androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
   );
 
+  /// 自动备份的用户文件夹（SAF 树 + 持久授权，原生 `BackupFolderChannel.java`；Dart 门面
+  /// `sync/auto_backup/backup_folder_platform.dart`）。iOS 的用户文件夹走安全书签，不经本通道。
+  static const FushiContractChannel<FushiBackupFolderMethod> backupFolder =
+      FushiContractChannel<FushiBackupFolderMethod>(
+        'app.fushi.reader/backup_folder',
+        platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+        androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
+        methods: FushiBackupFolderMethods.values,
+      );
+
+  /// 当前默认网络是否不计流量（自动备份的云端副本只在不计流量的网络上传）。Android
+  /// `NetworkStatusChannel.java`（`isActiveNetworkMetered`），iOS `FushiNetworkStatus`
+  /// （`NWPath` 的 `isExpensive` / `isConstrained`）。
+  static const FushiContractChannel<FushiNetworkStatusMethod> networkStatus =
+      FushiContractChannel<FushiNetworkStatusMethod>(
+        'app.fushi.reader/network_status',
+        platforms: <FushiChannelPlatform>{
+          FushiChannelPlatform.android,
+          FushiChannelPlatform.ios,
+        },
+        androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
+        methods: FushiNetworkStatusMethods.values,
+      );
+
   /// Hibiki→Fushi 跨包名迁移（探测/拉起新包、卸载引导、注销系统入口）。
   static const FushiMethodChannel migration = FushiMethodChannel(
     'app.fushi.reader/migration',
@@ -900,6 +924,89 @@ abstract final class FushiSubtitleFontFallbackMethods {
 
   static const List<FushiSubtitleFontFallbackMethod> values =
       <FushiSubtitleFontFallbackMethod>[resolveFallbackFaces];
+}
+
+/// `app.fushi.reader/backup_folder` 的一个方法：只能取 [FushiBackupFolderMethods] 里的常量。
+final class FushiBackupFolderMethod extends FushiChannelMethod {
+  const FushiBackupFolderMethod._(
+    super.name, {
+    required super.platforms,
+    super.androidEngines,
+  });
+}
+
+/// `app.fushi.reader/backup_folder` 的方法（唯一源：`tool/platform_channels/manifest.dart`）。
+abstract final class FushiBackupFolderMethods {
+  static const FushiBackupFolderMethod pick = FushiBackupFolderMethod._(
+    'pick',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
+  );
+  static const FushiBackupFolderMethod release = FushiBackupFolderMethod._(
+    'release',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
+  );
+  static const FushiBackupFolderMethod check = FushiBackupFolderMethod._(
+    'check',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
+  );
+  static const FushiBackupFolderMethod list = FushiBackupFolderMethod._(
+    'list',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
+  );
+  static const FushiBackupFolderMethod upload = FushiBackupFolderMethod._(
+    'upload',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
+  );
+  static const FushiBackupFolderMethod download = FushiBackupFolderMethod._(
+    'download',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
+  );
+  static const FushiBackupFolderMethod delete = FushiBackupFolderMethod._(
+    'delete',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.android},
+    androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
+  );
+
+  static const List<FushiBackupFolderMethod> values = <FushiBackupFolderMethod>[
+    pick,
+    release,
+    check,
+    list,
+    upload,
+    download,
+    delete,
+  ];
+}
+
+/// `app.fushi.reader/network_status` 的一个方法：只能取 [FushiNetworkStatusMethods] 里的常量。
+final class FushiNetworkStatusMethod extends FushiChannelMethod {
+  const FushiNetworkStatusMethod._(
+    super.name, {
+    required super.platforms,
+    super.androidEngines,
+  });
+}
+
+/// `app.fushi.reader/network_status` 的方法（唯一源：`tool/platform_channels/manifest.dart`）。
+abstract final class FushiNetworkStatusMethods {
+  static const FushiNetworkStatusMethod isUnmetered =
+      FushiNetworkStatusMethod._(
+        'isUnmetered',
+        platforms: <FushiChannelPlatform>{
+          FushiChannelPlatform.android,
+          FushiChannelPlatform.ios,
+        },
+        androidEngines: <FushiAndroidEngine>{FushiAndroidEngine.main},
+      );
+
+  static const List<FushiNetworkStatusMethod> values =
+      <FushiNetworkStatusMethod>[isUnmetered];
 }
 
 /// `app.fushi/window` 的一个方法：只能取 [FushiWindowMethods] 里的常量。

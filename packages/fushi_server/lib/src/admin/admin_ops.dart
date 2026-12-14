@@ -17,7 +17,8 @@
 ///   `exposeToAgent: false`：配对 / 撤销对端（安全边界，peer 不该经 AI 拿到管理员
 ///   能力）、AnkiWeb 登录登出与资源索引器 / AI 提供商 / qBittorrent 等带凭据的设置、
 ///   监听地址 / 端口 / TLS 这类要重启的设置、上传、互联代调、配置方案寄存、日志（可能
-///   含路径与令牌片段）。不追求与 app 的操作一一对应。
+///   含路径与令牌片段）、整机备份与设备备份（`/api/admin/backups*` 的包里有配置与凭据，
+///   `/api/admin/device-backups*` 是已配对设备复制来的整份数据库）。不追求与 app 的操作一一对应。
 /// - 复习库**内容**（牌组 / 笔记搜索 / 统计 / 冲突中心 / 重复笔记合并 / 批量改笔记，
 ///   `server.srs.decks.list` 等）是例外，不走转发：路由、描述与撤销是 engine 里与 app 共用
 ///   的那一份（admin_srs_ctl.dart 的 [buildServerSrsCtlOps]），只有装配方接了复习库

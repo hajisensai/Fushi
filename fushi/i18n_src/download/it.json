@@ -236,6 +236,7 @@
   "download_task_import_blocked_archive_failed": "Impossibile estrarre l'archivio (potrebbe essere danneggiato o protetto da password)",
   "download_task_import_blocked_archive_password": "L'archivio è protetto da password. Importalo di nuovo e inserisci la password.",
   "download_task_import_blocked_archive_tool_missing": "Per estrarre questo archivio serve lo strumento da riga di comando 7-Zip, che non è installato",
+  "download_task_import_blocked_archive_tool_outdated": "Extracting this archive needs 7-Zip 24.03 or newer, but the installed 7-Zip is too old. Update 7-Zip and try again",
   "download_task_import_blocked_archive_volumes": "L'archivio diviso è incompleto: importalo dal primo volume (.001) e tieni tutti i volumi nella stessa cartella",
   "download_task_import_early": "Play while downloading",
   "download_task_import_early_finished": "Already downloaded; it will be added to the library as usual",

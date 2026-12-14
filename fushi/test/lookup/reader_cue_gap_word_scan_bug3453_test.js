@@ -162,7 +162,8 @@ assert.strictEqual(scan(src, english, 1, english[2].indexOf('with')), 'with',
 // ② 同一节点内的单个空格仍是词间连接符（BUG-1773 短语查词不回退）。
 assert.strictEqual(scan(src, english, 1, 0), 'belonged to a good-looki',
   'cue 内部空格仍要桥接（查询串到 maxLength 截断）');
-assert.strictEqual(scan(src, english, 2, 0), 'spiky black hair',
+// 紧贴字母的句尾 '.' 带上这一个点再终止（缩写句点，同 Yomitan）：终止语义不变。
+assert.strictEqual(scan(src, english, 2, 0), 'spiky black hair.',
   '以标点收尾的 cue 照旧在标点处终止');
 
 // ③ 日文排版的空白缝维持旧行为（跨过、不当词界）：HTML 换行缝夹在两个日文 span 之间。

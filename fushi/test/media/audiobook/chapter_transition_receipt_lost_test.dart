@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
     show buildSpreadPageHtml;
+import 'package:fushi/src/reader/reader_bridge_capability.dart';
 import 'package:fushi/src/reader/reader_js_event.dart';
-import 'package:fushi/src/webview/webview_event_bridge.dart';
 
 import '../../helpers/source_guard.dart';
 import '../../pages/reader_fushi_page_source_corpus.dart';
@@ -156,9 +156,7 @@ void main() {
       // 信封：这份文档的 id 与装载时的代次。
       expect(html, contains('var doc = 9, gen = 42'));
       // 宿主通道只在发送口里出现一次；页面脚本自己不碰 callHandler。
-      final String bridge = webViewEventBridgeScript(
-        envelope: (doc: 9, gen: 42),
-      );
+      final String bridge = readerBodyEventBridgeScript(doc: 9, gen: 42);
       expect(html, contains(bridge));
       expect(html.replaceFirst(bridge, '').contains('callHandler'), isFalse);
     });

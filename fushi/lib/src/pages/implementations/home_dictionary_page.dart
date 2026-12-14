@@ -1027,8 +1027,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             ],
           ),
         ),
+        // BUG-6051：tab 的主滚动控制器（home_page 给每个 tab 全平台继承）在宽屏只归
+        // 左栏；右栏整体隔开，里面现有与日后新增的任何滚动视图都认领不到它（一个
+        // controller 挂两个 position，桌面 Scrollbar 会每帧报错）。
         Expanded(
-          child: _hasActiveQuery ? _buildQueryBody() : _buildIdleResultPane(),
+          child: PrimaryScrollController.none(
+            child: _hasActiveQuery ? _buildQueryBody() : _buildIdleResultPane(),
+          ),
         ),
       ],
     );
@@ -2868,7 +2873,11 @@ class _LookupIdleState extends StatelessWidget {
     ];
     return FushiEntranceScope(
       child: Center(
+        // 只是窗口矮时的溢出兜底，不是页面主体：不认 tab 的全平台
+        // PrimaryScrollController。宽屏下左栏空态也挂着它，两边都认就是一个
+        // controller 挂两个 position，桌面常驻 Scrollbar 每帧报错（BUG-6051）。
         child: SingleChildScrollView(
+          primary: false,
           padding: const EdgeInsets.all(24),
           child: Column(
             mainAxisSize: MainAxisSize.min,

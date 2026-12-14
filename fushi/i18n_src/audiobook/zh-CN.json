@@ -16,6 +16,8 @@
   "audiobook_export_clip": "导出片段视频",
   "audiobook_export_clip_failed": "片段导出失败",
   "audiobook_export_clip_in_progress": "正在导出片段…",
+  "audiobook_export_clip_needs_webview2": "导出片段视频需要 Microsoft Edge WebView2 运行时，但未安装。请安装后重试。",
+  "audiobook_export_clip_needs_wpe": "导出片段视频需要 WPE WebKit 运行时，但当前不可用。请安装 WPE WebKit 2.x（Debian/Ubuntu：libwpewebkit-2.0-1 libwpebackend-fdo-1.0-1；Fedora/Arch：wpewebkit）后重启。",
   "audiobook_export_clip_no_selection": "请先选中文本再导出片段",
   "audiobook_export_clip_no_text": "该选区没有可渲染的文本",
   "audiobook_export_clip_saved": "片段已保存",
