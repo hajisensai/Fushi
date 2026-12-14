@@ -603,7 +603,18 @@ class GalAttachedTextController extends ChangeNotifier {
         !identical(_measuredFeed, measuredFeed) ||
         (current.targetHwnd != targetHwnd &&
             !_retiredTargetHwnds.contains(targetHwnd));
-    if (changed) {
+    // Initial inspection may see an empty client while the game is minimized
+    // or switching display modes. No surface was created to observe its return.
+    // Re-enter the normal two-phase handshake on new dialogue only: status
+    // notifications and phase two for the same line must not loop on failure.
+    final bool retryInitialClient =
+        _currentClient == null &&
+        _status == GalAttachedTextStatus.fallback &&
+        _statusReason == 'target_client_unavailable' &&
+        measuredFeed == null &&
+        nextText.isNotEmpty &&
+        nextText != _latestSourceText;
+    if (changed || retryInitialClient) {
       await _attachTarget(
         sessionEpoch: sessionEpoch,
         targetPid: targetPid,

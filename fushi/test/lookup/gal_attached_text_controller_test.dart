@@ -1268,6 +1268,78 @@ void main() {
   });
 
   test(
+    'fresh dialogue re-inspects an initially empty client only once per line',
+    () async {
+      port.inspection = const GalAttachedCallResult(
+        error: 'target_client_unavailable',
+      );
+      await sync(text: '', inspectOnly: true);
+      await sync(text: '');
+      expect(controller.status, GalAttachedTextStatus.fallback);
+      final int epoch = controller.target!.surfaceEpoch;
+
+      // The client may still be unavailable on the first line. Neither the
+      // second phase nor the routing notification can loop back into inspect.
+      await sync(text: 'first', inspectOnly: true);
+      await sync(text: 'first');
+      await sync(text: 'first', inspectOnly: true);
+      expect(port.calls, <String>['inspect', 'detach', 'inspect']);
+      expect(controller.target!.surfaceEpoch, greaterThan(epoch));
+      expect(controller.statusReason, 'target_client_unavailable');
+
+      port.inspection = const GalAttachedCallResult(
+        status: 'ready',
+        exePath: r'C:\Games\Sample\game.exe',
+        exeSha256: _sha,
+        referenceClient: _client,
+        providerKind: 2,
+        providerId: 20,
+        providerStatus: 1,
+        shield: GalAttachedShieldStatus(available: true, statusFlags: 0x01),
+      );
+      await sync(text: 'second', inspectOnly: true);
+      expect(controller.status, isNot(GalAttachedTextStatus.activeNative));
+      await sync(text: 'second');
+      expect(controller.status, GalAttachedTextStatus.activeNative);
+      await sync(text: 'third');
+      expect(port.calls, <String>[
+        'inspect',
+        'detach',
+        'inspect',
+        'detach',
+        'inspect',
+      ]);
+      expect(port.texts, isEmpty);
+    },
+  );
+
+  test('client recovery still honors a saved off profile', () async {
+    preferences[key()] = jsonEncode(
+      _profile(mode: GalLookupSurfaceMode.off).toJson(),
+    );
+    final GalAttachedCallResult ready = port.inspection;
+    port.inspection = const GalAttachedCallResult(
+      error: 'target_client_unavailable',
+    );
+    await sync(text: '');
+    port.inspection = ready;
+    await sync();
+    expect(controller.status, GalAttachedTextStatus.disabled);
+    expect(controller.profile?.mode, GalLookupSurfaceMode.off);
+    expect(providerClaims, 0);
+  });
+
+  test('new dialogue cannot retry a mismatched target PID', () async {
+    port.inspection = const GalAttachedCallResult(
+      error: 'target_hwnd_pid_mismatch',
+    );
+    await sync(text: '');
+    await sync();
+    expect(controller.status, GalAttachedTextStatus.fallback);
+    expect(port.calls, <String>['inspect']);
+  });
+
+  test(
     'verified native provider wins auto without profile or attached configure',
     () async {
       port.inspection = const GalAttachedCallResult(
