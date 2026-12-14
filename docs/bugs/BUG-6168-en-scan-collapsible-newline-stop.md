@@ -4,7 +4,7 @@
   DOM 文本里却是 `\n`；`\n` / `\r` 在 `scanDelimiters` 里，前向扫描一撞上就停：`look` 换行 `forward to` 只送出 `look`，
   `well-` 换行 `known` 只送出 `well-`。根因 `fushi/assets/popup/selection.js:840`、`fushi/assets/reader_engine/selection.js:3287`
   的 `if (this.isScanStop(char)) break;` 不看换行在当前 CSS 下是否会被折叠。
-- **[x] ① 已修复** — 两份 selection.js（popup 真源 + 两份浏览器扩展镜像逐字节同步、阅读器 / 漫画用的 reader_engine）新增
+- **[x] ① 已修复**（2b449dd0806）— 两份 selection.js（popup 真源 + 两份浏览器扩展镜像逐字节同步、阅读器 / 漫画用的 reader_engine）新增
   `collapsesSegmentBreaks`（`whiteSpaceCollapse` 优先，否则 `whiteSpace` 为 normal / nowrap）：折叠上下文里一串空格 / 制表 /
   换行按一个词间空格跨过，桥接条件与 BUG-1773 相同（本节点开头不桥接、空白后必须紧跟可扫字符、maxLength 硬上限）；
   pre / pre-wrap / pre-line 等保留换行的上下文、拿不到计算样式时照旧终止。查询串里的原样空白由引擎 BUG-6167 的

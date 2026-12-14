@@ -5,7 +5,7 @@
   根因：`fushi/assets/popup/selection.js:804`、`fushi/assets/reader_engine/selection.js:3157`（`selectionStartFor`）、
   `fushi/lib/src/lookup/latin_word_lookup.dart:41`（`latinWordRangeAt`）、`fushi/lib/src/media/video/subtitle_transcript_text.dart:812`
   （`subtitleTranscriptLookupSpan`）四处词首回退都在撇号处停下，不区分英语缩合形与法语省音。
-- **[x] ① 已修复** — 四处统一加一步：后半截是英语缩合 / 所有格的固定写法（s t d m re ve ll，大小写不敏感）、撇号两侧都是
+- **[x] ① 已修复**（2b449dd0806）— 四处统一加一步：后半截是英语缩合 / 所有格的固定写法（s t d m re ve ll，大小写不敏感）、撇号两侧都是
   词内字母时，起点再退到撇号前那个词的词首（可连退：shouldn’t’ve）。法语 / 意大利语省音的后半截是实词，不在表里，行为不变。
   阅读器版跨相邻文本节点（漫画 OCR 每个字格一个节点，DON’T 点 T 从 D 起查）。Dart 两处共用 `backOverContractionTails`。
 - **[x] ② 已加自动化测试** — `fushi/test/lookup/phrase_lookup_whitespace_bridge_bug1773_test.js` 的 `runContractionSuite`（popup + 阅读器
