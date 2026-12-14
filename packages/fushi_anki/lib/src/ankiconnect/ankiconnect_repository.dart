@@ -10,6 +10,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 import '../anki_media_dedup.dart';
 import '../anki_media_naming.dart';
 import '../anki_local_media.dart' show writeAnkiMediaStagingFile;
+import '../anki_context_slots.dart';
 import '../anki_models.dart';
 import '../anki_remote_media_http.dart';
 import '../anki_note_type_definition.dart';

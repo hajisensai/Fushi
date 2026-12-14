@@ -10,6 +10,7 @@ import 'card_source_link.dart';
 import 'fushi_field_role.dart';
 import 'lapis_note_type.dart';
 import 'anki_note_composer.dart';
+import 'mining_field_mappings.dart';
 import 'mining_request_overrides.dart';
 
 export 'anki_settings_store.dart';

@@ -10,6 +10,7 @@ import 'package:fushi_platform/fushi_channels.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../anki_local_media.dart' show writeAnkiMediaStagingFile;
+import '../anki_context_slots.dart';
 import '../anki_models.dart';
 import '../card_source_link.dart';
 import '../fushi_card_fields.dart';
