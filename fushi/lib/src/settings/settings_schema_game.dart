@@ -405,7 +405,7 @@ SettingsDestination buildGameDestination() {
             subtitleBuilder: (_) => galHookStylePresetsSummary(
               GalHookTextOverlayController.instance.stylePresetBook,
             ),
-            icon: FushiIcons.palette,
+            icon: FushiIcons.appearance,
             showIcon: true,
             onTap: (SettingsContext settingsContext) async {
               await pushSettingsPage(

@@ -10,9 +10,11 @@
 /// - 方案簿（[GalHookTextStylePresetBook]，偏好 [kGalHookTextStylePresetsPref] 里一份
 ///   JSON）存：方案列表、**使用中**的方案 id、游戏 → 方案的绑定。
 /// - 「使用中」的方案的内容就是当前样式本身：用着它的时候怎么调都算在它头上，不需要
-///   每改一项就往方案里抄一遍；它存下的那份快照只在**离开它的那一刻**更新一次
-///   （[GalHookTextStylePresetBook.activate] / [GalHookTextStylePresetBook.release] 的
-///   `live` 参数）。所以方案簿里永远不会有一份跟当前样式各走各的副本。
+///   每改一项就往方案里抄一遍；它存下的那份快照只在**换到别的方案 / 放下它的那一刻**
+///   更新一次（[GalHookTextStylePresetBook.activate] /
+///   [GalHookTextStylePresetBook.release] 的 `live` 参数）。所以方案簿里永远不会有一份
+///   跟当前样式各走各的副本。唯一的例外是「另存为新方案」
+///   （[GalHookTextStylePresetBook.saveAsNew]）：改动跟着新方案走，原方案不动。
 /// - 游戏绑定：某个游戏在跑时启用 / 新建方案，就把这个游戏绑到它；游戏启动时
 ///   （[GalHookTextStylePresetBook.onGameStarted]）绑过的换成它的方案，没绑过的把使用中
 ///   的方案放下（样式原样留着，但之后的改动不再记到别的游戏的方案头上）。
@@ -330,8 +332,8 @@ class GalHookTextStylePresetBook {
       gameKey == null ? games : <String, String>{...games, gameKey: presetId};
 
   /// 把当前样式 [live] 存成新方案 [name] 并改用它；[gameKey] 非空时把这个游戏绑上去。
-  /// 原来在用的方案的内容就是这份 [live]（用着它时的改动都算它的），一并存下；新方案
-  /// 从同一份样式分出来。当前样式不变。
+  /// 「另存为」的语义：原来在用的方案停在它上次存下的样子，这段时间的改动只跟着
+  /// 新方案走（要改原方案就别另存，直接接着用它）。当前样式不变。
   GalHookTextStylePresetStep saveAsNew({
     required String name,
     required GalHookTextStyle live,
@@ -341,7 +343,7 @@ class GalHookTextStylePresetBook {
     return (
       book: GalHookTextStylePresetBook(
         presets: <GalHookTextStylePreset>[
-          ..._presetsWithActiveCaptured(live),
+          ...presets,
           GalHookTextStylePreset(id: id, name: name, style: live),
         ],
         activeId: id,

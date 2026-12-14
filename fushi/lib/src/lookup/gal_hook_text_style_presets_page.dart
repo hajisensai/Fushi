@@ -109,7 +109,7 @@ class _GalHookTextStylePresetsPageState
     final bool active = preset.id == book.activeId;
     return AdaptiveSettingsRow(
       key: ValueKey<String>('gal-style-preset-${preset.id}'),
-      icon: active ? FushiIcons.check : FushiIcons.palette,
+      icon: active ? FushiIcons.check : FushiIcons.appearance,
       showIcon: true,
       title: preset.name,
       subtitle: galHookStylePresetLine(
@@ -185,7 +185,7 @@ class _GalHookTextStylePresetsPageState
     final double inset = settingsDetailHorizontalInset(context);
     return SettingsKitScaffold(
       title: t.gal_hook_style_presets_title,
-      leadingIcon: FushiIcons.palette,
+      leadingIcon: FushiIcons.appearance,
       leadingTone: SettingsIconTone.purple,
       bodyConsumesTopPadding: true,
       bodyBuilder:
