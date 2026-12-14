@@ -3501,6 +3501,23 @@ window.fushiSelection = {
     if (!Number.isInteger(mangaPageIndex) || mangaPageIndex < 0) {
       mangaPageIndex = null;
     }
+    // 被点字在整句（data-manga-sentence）里的 UTF-16 下标 = 块在整句里的起点 + 字格在块
+    // 文本里的起点 + 文本节点内偏移。宿主据此把整句（一整段 OCR 常是多句）截成含被点字的
+    // 那一句 / 前后各一句。块没有字格（无 data-utf16-start）或块不在整句里（注音块）时
+    // 为 null，宿主保持整句。
+    var mangaSentenceTapOffset = null;
+    var tapCharElement = startElement && startElement.closest
+      ? startElement.closest('.ocr-char') : null;
+    var blockOffsetAttr = mangaSentenceElement
+      ? mangaSentenceElement.getAttribute('data-manga-sentence-offset') : null;
+    var charStartAttr = tapCharElement
+      ? tapCharElement.getAttribute('data-utf16-start') : null;
+    if (blockOffsetAttr !== null && charStartAttr !== null) {
+      var tapOffset = Number(blockOffsetAttr) + Number(charStartAttr) + startOffset;
+      if (Number.isInteger(tapOffset) && tapOffset >= 0) {
+        mangaSentenceTapOffset = tapOffset;
+      }
+    }
     var mangaGroupNumber = mangaGroup !== null ? Number(mangaGroup) : null;
     if (!Number.isInteger(mangaGroupNumber) || mangaGroupNumber < 0) {
       mangaGroupNumber = null;
@@ -3582,7 +3599,8 @@ window.fushiSelection = {
       // Sentence group of the hit OCR block. The host maps it back to the
       // page's OCR blocks to get the sentence rect in source-image space
       // (card-image cropping); the viewport rect above cannot provide that.
-      mangaSentenceGroup: mangaGroupNumber
+      mangaSentenceGroup: mangaGroupNumber,
+      mangaSentenceTapOffset: mangaSentenceTapOffset
     };
     // ssJjbvbAbs：起点吸附到 ruby 组首、被点的字在后面时，同时带上从被点字起扫的整份 payload
     // （同一套字段，偏移 / 振假名 / 句子都按那个起点算）与被点字在 text 里的 UTF-16 下标——与宿主

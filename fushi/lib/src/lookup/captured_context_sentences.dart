@@ -90,21 +90,11 @@ CapturedSentenceContext? splitCapturedContext({
   final List<String> before = <String>[];
   int cursor = cur.start;
   while (cursor > 0) {
-    int anchor = cursor - 1;
-    while (anchor > 0 &&
-        kTrailingSentenceChars.contains(contextText[anchor]) &&
-        !kSentenceDelimiters.contains(contextText[anchor])) {
-      anchor--;
-    }
-    final ({int start, int end}) b = sentenceBoundsAt(
-      contextText,
-      anchor,
-      anchor,
-    );
-    if (b.start == 0 && leadingCut) break;
-    final String s = contextText.substring(b.start, cursor).trim();
+    final int start = previousSentenceStart(contextText, cursor);
+    if (start == 0 && leadingCut) break;
+    final String s = contextText.substring(start, cursor).trim();
     if (s.isNotEmpty) before.insert(0, s);
-    cursor = b.start;
+    cursor = start;
   }
 
   // 后文：从当前句终点往后切，起点不早于上一句终点（句末标点后的闭括号已归上一句）。
