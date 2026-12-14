@@ -17,10 +17,8 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart'
     show runAssetTransferWithFeedback;
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
-import 'package:fushi/src/sync/sync_module_gate.dart' show syncModuleGate;
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi/src/sync/sync_task_board.dart' show syncInProgress;
 
 /// 方向参数的线上写法 → [SyncAssetDirection]（`both` 是自动同步用的，不给手动入口）。
 SyncAssetDirection parseAssetTransferDirection(String raw) =>
