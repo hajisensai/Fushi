@@ -11834,6 +11834,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           _remoteCache.invalidateSource(source.remoteLibrarySourceId);
         }
       },
+      mediaServerFor: (String id) {
+        final RemoteVideoSource? source = _remoteSourceOf(id);
+        return source is MediaServerBrowser
+            ? source as MediaServerBrowser
+            : null;
+      },
     );
   }
 
