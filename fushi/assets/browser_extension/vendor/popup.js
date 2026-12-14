@@ -230,6 +230,14 @@ function audioCacheKey(request) {
         .map((part) => part || '').join('\u0000');
 }
 
+// 播放缓存只属于**当前这一轮**查词结果（下标 = 本轮词条下标）。热槽 WebView 跨查词
+// 不重载，不清的话同一个词再查仍按旧下标、旧键命中上一轮解析出的 URL：用户在
+// 「管理音频来源」/ 本地库「来源顺序」里改了顺序或开关，同一个词永远播改之前的
+// 那条（BUG-6162）。每轮 renderPopup 换代时清空，本轮内的重播与制卡回落照旧复用。
+function resetAudioUrlCache() {
+    for (const key of Object.keys(audioUrls)) delete audioUrls[key];
+}
+
 async function resolveCachedAudioUrl(request, entryIndex) {
     const key = audioCacheKey(request);
     const cached = audioUrls[entryIndex];
@@ -11137,6 +11145,8 @@ window.renderPopup = function() {
     const gen = ++window._renderGeneration;
     // 单色 SVG 外字的着色色值（dict-media.js fushiDictMediaInk）按本轮主题重新取。
     if (typeof fushiResetDictMediaInk === 'function') fushiResetDictMediaInk();
+    // 上一轮解析出的单词音频 URL 随换代作废：音频源设置可能已改（BUG-6162）。
+    resetAudioUrlCache();
     // 换词重渲染：上一个词的音频源菜单随旧 DOM 作废。
     if (typeof closeAudioSourceMenu === 'function') closeAudioSourceMenu(false);
     // 灯箱挂在 __fushiOverlayParent()（词条容器之外），换 innerHTML 摘不掉它：上一个词的
