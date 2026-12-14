@@ -189,6 +189,20 @@ void main() {
     expect(RestorePointOps.receivedExportTo.role, OpParamRole.writePath);
   });
 
+  test('已声明的 OpSpec 里往调用方路径写 / 搬文件的参数都是 writePath，操作都先确认', () {
+    expect(DownloadJobOps.moveTo.role, OpParamRole.writePath);
+    for (final MapEntry<String, OpSpec> e in _declared.entries) {
+      for (final OpParam p in e.value.params) {
+        if (p.role != OpParamRole.writePath) continue;
+        expect(
+          e.value.needsConfirmation,
+          isTrue,
+          reason: '${e.key}（${e.value.id}）的 ${p.name}',
+        );
+      }
+    }
+  });
+
   test('每条已声明的 OpSpec 都过登记期约束（参数正式名 + 旧名全局唯一等）', () {
     for (final MapEntry<String, OpSpec> e in _declared.entries) {
       expect(

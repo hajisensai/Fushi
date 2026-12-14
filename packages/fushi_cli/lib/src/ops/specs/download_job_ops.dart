@@ -24,7 +24,7 @@ abstract final class DownloadJobOps {
     inPath: true,
   );
 
-  static const OpParam moveTo = OpParam.string(
+  static const OpParam moveTo = OpParam.writePath(
     'moveTo',
     description:
         'Move the whole task to this folder on this device (absolute path). '

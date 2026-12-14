@@ -72,14 +72,24 @@ enum OpParamRole {
   /// 只存起来 / 只从已存列表里删的地址（书签、仓库表、白名单文本），操作本身不请求它。
   storedAddress,
 
-  /// 本地条目引用（`book:<key>`、关联端点）或交给已装扩展自己解释的作品引用
-  /// （扩展安装时用户已确认，D9）：不是由调用方定主机的网络地址。
+  /// 本地条目引用（`book:<key>`、关联端点、种子内文件序号、上传清单）或交给已装扩展自己
+  /// 解释的作品引用（扩展安装时用户已确认，D9）：不是由调用方定主机的网络地址，也不是本机
+  /// 文件系统路径。名字像地址 / 路径（[kAddressParamName] / [kLocalPathParamName]）而值
+  /// 两者都不是的参数选它。
   entityRef,
 
-  /// 调用方给的本机绝对路径，操作会往那里**写出**文件（导出 / 备份 / 另存为）：写到哪由调用方
-  /// 定，整库备份可能落进同步盘 / 共享目录，用户要先看一眼路径——声明了它的操作必须先确认
-  /// （[validateOpSpec]；可撤销写操作用 `confirm: true`）。
+  /// 调用方给的本机路径，操作会往那里**写出 / 搬入**文件（导出 / 备份 / 另存为 / 安装目录 /
+  /// 迁移目标）：写到哪由调用方定，数据可能落进同步盘 / 共享目录，用户要先看一眼路径——声明了
+  /// 它的操作必须先确认（[validateOpSpec]；可撤销写操作用 `confirm: true`）。
   writePath,
+
+  /// 调用方给的本机路径，操作只**读取**它或把它登记下来（导入文件、封面图、库根文件夹、
+  /// 备份包、可执行文件）：不往那个位置写新文件。
+  readPath,
+
+  /// 限定在 app 自己管理的根之内的相对路径（库根内的目标文件夹）：实现保证落不到根外，
+  /// 调用方选不了任意位置（对应地址类的 [fixedHostUrl]）。
+  scopedPath,
 }
 
 /// 一个参数。
@@ -190,6 +200,34 @@ class OpParam {
          description: description,
          required: required,
          role: OpParamRole.writePath,
+       );
+
+  /// 调用方给定、只读取 / 只登记的本机路径（[OpParamRole.readPath]）。[type]：单个路径是
+  /// 字符串；一组路径用 [OpParamType.stringList]，「键 → 路径」用 [OpParamType.object]。
+  const OpParam.readPath(
+    String name, {
+    required String description,
+    bool required = false,
+    OpParamType type = OpParamType.string,
+  }) : this(
+         name,
+         type,
+         description: description,
+         required: required,
+         role: OpParamRole.readPath,
+       );
+
+  /// 限定在 app 管理的根之内的相对路径（[OpParamRole.scopedPath]）。
+  const OpParam.scopedPath(
+    String name, {
+    required String description,
+    bool required = false,
+  }) : this(
+         name,
+         OpParamType.string,
+         description: description,
+         required: required,
+         role: OpParamRole.scopedPath,
        );
 
   /// [min]：下限（含），小于它回 400。
