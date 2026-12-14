@@ -25,6 +25,7 @@ import 'package:fushi/src/media/manga/reader/manga_lookup_pause.dart'
     show MangaLookupSentence;
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart'
     show resolveMangaPageImage;
+import 'package:fushi/src/media/manga/reader/page/manga_mining_sentence.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_page_scratch_io.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_panel_navigator.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_selection_dispatch.dart';
@@ -286,13 +287,21 @@ final class MangaLookupMiningController {
           ),
       setSentence: (String sentence) {
         // TODO-956 下限兜底：句子派生不出时退回词本身，绝不让收藏/制卡拿到空句。
+        final MangaMiningSentence cut = cutMangaMiningSentence(
+          sentence,
+          data.mangaSentenceTapOffset,
+          data.text.length,
+          MangaMiningSentenceScope.fromKey(_prefs.mangaMiningSentenceScope),
+        );
         final String resolved =
             ReaderSelectionScripts.resolveCurrentSentenceText(
-              sentence,
+              cut.sentence,
               data.text,
             );
         _lastSentence = resolved;
-        _lastSentenceOffset = data.sentenceOffset;
+        _lastSentenceOffset = data.mangaSentenceTapOffset == null
+            ? data.sentenceOffset
+            : cut.offset;
         _host.lookupHostSetCurrentSentence(resolved);
       },
       search: (String term, Rect selectionRect, bool verticalWriting) async {

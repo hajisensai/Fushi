@@ -123,6 +123,9 @@ const bool kMangaPanelNavigationDefault = false;
 /// 一键制卡默认不裁：自动裁错比不裁更糟，由用户在下载分镜模型后主动打开。
 const bool kMangaMiningCropToPanelDefault = false;
 
+/// 制卡例句默认只取含被点字的那一句（`MangaMiningSentenceScope.sentence.key`）。
+const String kMangaMiningSentenceScopeDefault = 'sentence';
+
 /// 点击翻页的区域布局。
 ///
 /// 旧实现只有一种：左右各占 25% 宽的竖条（[MangaTapZoneLayout.leftRight]），中间

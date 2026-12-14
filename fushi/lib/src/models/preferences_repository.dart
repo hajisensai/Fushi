@@ -8170,6 +8170,17 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 漫画制卡例句截取范围（`MangaMiningSentenceScope.key`）。
+  String get mangaMiningSentenceScope => prefOf<String>(
+    'manga_mining_sentence_scope',
+    kMangaMiningSentenceScopeDefault,
+  );
+
+  Future<void> setMangaMiningSentenceScope(String value) async {
+    await setPref('manga_mining_sentence_scope', value);
+    notifyListeners();
+  }
+
   Future<void> setMangaPanelNavigationEnabled(bool value) =>
       setMangaPanelNavigation(value);
 

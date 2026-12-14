@@ -77,6 +77,10 @@ String mangaOcrBoxesHtml(MokuroImage page) {
         : mangaBlockTextLayout(block).lines
               .map((MangaBlockTextLine line) => _escapeHtml(line.text))
               .join('<br>');
+    final int? sentenceOffset = sentenceAssignments[blockIndex].offset;
+    final String sentenceOffsetAttr = sentenceOffset == null
+        ? ''
+        : 'data-manga-sentence-offset="$sentenceOffset" ';
     buffer.write(
       '<p class="ocr-box" '
       '${frame.isEmpty ? '' : 'data-ocr-frame="1" '}'
@@ -86,6 +90,7 @@ String mangaOcrBoxesHtml(MokuroImage page) {
       '${_escapeAttr(sentenceAssignments[blockIndex].sentence)}" '
       'data-manga-sentence-group="'
       '${sentenceAssignments[blockIndex].group}" '
+      '$sentenceOffsetAttr'
       'style="'
       'position:absolute;'
       'left:${_pct(leftPct)};'
@@ -253,11 +258,15 @@ Rect? mangaSentenceGroupNormalizedRect(MokuroImage page, int group) {
 /// 一个 OCR 块所属的句子分组：[group] 即 overlay 的 `data-manga-sentence-group`，
 /// [sentence] 是整句文本（注音块不进句子），[spoken] 是合成用的整句——底本按页面
 /// 印着的注音换成读音（见 `manga_ruby.dart`），[ruby] 表示这块被判为注音（振假名）。
+/// [offset] 是本块文本在 [sentence] 里的起点（UTF-16，overlay 的
+/// `data-manga-sentence-offset`）；注音块不在整句里，为 null。查词时 JS 用它把「被点字在
+/// 块里的下标」换成「在整句里的下标」，制卡才能按句截取。
 typedef MangaBlockSentence = ({
   int group,
   String sentence,
   String spoken,
   bool ruby,
+  int? offset,
 });
 
 /// 每个 OCR 块（与 `page.blocks` 同下标）的句子分组。与 [mangaOcrBoxesHtml] 写进
@@ -328,16 +337,26 @@ List<MangaBlockSentence> _mangaBlockSentenceAssignments(MokuroImage page) {
     indices.sort(
       (int a, int b) => _compareMangaBlockReadingOrder(blocks[a], blocks[b]),
     );
+    final List<int> bodyIndices = indices
+        .where((int index) => !rubyBlocks.contains(index))
+        .toList();
     final String sentence = mangaJoinOcrText(
-      indices
-          .where((int index) => !rubyBlocks.contains(index))
-          .map((int index) => _mangaBlockText(blocks[index])),
+      bodyIndices.map((int index) => _mangaBlockText(blocks[index])),
     );
+    // 整句由哪些块按序拼成：正文块；全是注音块时退回全部块。块在整句里的起点
+    // （[MangaBlockSentence.offset]）只对这些块有意义，注音块不在整句里。
+    final List<int> sentenceIndices = sentence.isNotEmpty
+        ? bodyIndices
+        : indices;
     final String fallback = sentence.isNotEmpty
         ? sentence
         : mangaJoinOcrText(
             indices.map((int index) => _mangaBlockText(blocks[index])),
           );
+    final Map<int, int> blockOffsets = _mangaBlockOffsetsInSentence(
+      sentenceIndices,
+      (int index) => _mangaBlockText(blocks[index]),
+    );
     final String spoken = sentence.isNotEmpty
         ? mangaJoinOcrText(
             indices
@@ -355,11 +374,30 @@ List<MangaBlockSentence> _mangaBlockSentenceAssignments(MokuroImage page) {
         sentence: fallback,
         spoken: spoken,
         ruby: rubyBlocks.contains(index),
+        offset: blockOffsets[index],
       );
     }
     groupIndex++;
   }
   return result.cast<MangaBlockSentence>();
+}
+
+/// 每个块的文本在 [mangaJoinOcrText] 拼出的整句里的起点（UTF-16）。空块不占位、不在
+/// 返回表里。后面的块只会改动前一块的**末尾**（断字连字符），不动它的起点，所以
+/// 「拼到本块为止的长度 − 本块长度」就是本块起点。
+Map<int, int> _mangaBlockOffsetsInSentence(
+  List<int> indices,
+  String Function(int index) textOf,
+) {
+  final Map<int, int> offsets = <int, int>{};
+  final List<String> parts = <String>[];
+  for (final int index in indices) {
+    final String text = textOf(index);
+    if (text.isEmpty) continue;
+    parts.add(text);
+    offsets[index] = mangaJoinOcrText(parts).length - text.length;
+  }
+  return offsets;
 }
 
 String _mangaBlockText(MokuroBlock block) => mangaJoinOcrText(block.lines);

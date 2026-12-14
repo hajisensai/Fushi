@@ -4,6 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/manga/library/manga_resume_point.dart';
 import 'package:fushi/src/media/manga/manga_view_prefs.dart';
+import 'package:fushi/src/media/manga/reader/page/manga_mining_sentence.dart'
+    show MangaMiningSentenceScope;
 import 'package:fushi/src/media/manga/manga_swipe_thresholds.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
@@ -611,6 +613,32 @@ SettingsSection _mangaSpreadPanelsSection() {
         onChanged: (SettingsContext c, bool value) =>
             c.appModel.prefsRepo.setMangaMiningCropToPanel(value),
         defaultValue: kMangaMiningCropToPanelDefault,
+      ),
+      SettingsSegmentedItem<String>(
+        id: 'manga.mining_sentence_scope',
+        title: t.manga_mining_sentence_scope,
+        subtitle: t.manga_mining_sentence_scope_hint,
+        icon: Icons.format_quote_outlined,
+        options: <SettingsSegmentOption<String>>[
+          SettingsSegmentOption<String>(
+            value: MangaMiningSentenceScope.sentence.key,
+            label: t.manga_mining_sentence_scope_sentence,
+          ),
+          SettingsSegmentOption<String>(
+            value: MangaMiningSentenceScope.neighbors.key,
+            label: t.manga_mining_sentence_scope_neighbors,
+          ),
+          SettingsSegmentOption<String>(
+            value: MangaMiningSentenceScope.whole.key,
+            label: t.manga_mining_sentence_scope_whole,
+          ),
+        ],
+        selected: (SettingsContext c) => MangaMiningSentenceScope.fromKey(
+          c.appModel.prefsRepo.mangaMiningSentenceScope,
+        ).key,
+        onChanged: (SettingsContext c, String value) =>
+            c.appModel.prefsRepo.setMangaMiningSentenceScope(value),
+        defaultValue: kMangaMiningSentenceScopeDefault,
       ),
       SettingsNavigationItem(
         id: 'manga.panel_model',

@@ -501,6 +501,9 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // bool（默认 false）：一键制卡的卡图默认裁到查词那句话所在的分镜（需分镜模型，
   // 非条漫；否则整页）。与「分镜导航」开关无关。
   'manga_mining_crop_to_panel',
+  // String（`MangaMiningSentenceScope.key`，默认 `sentence`）：漫画制卡例句取含被点字的
+  // 一句 / 前后各一句 / 整段分组文本。
+  'manga_mining_sentence_scope',
   'manga_ocr_ignore_furigana',
   'manga_ocr_lens_language',
   'manga_online_catalog_base_url',
