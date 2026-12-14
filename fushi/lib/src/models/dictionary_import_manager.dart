@@ -1270,6 +1270,12 @@ class DictionaryTaskFailure {
 /// 截断的 `DioError [connection ...` 就是这一类。其余异常回退到 `toString()`：它可能
 /// 很长，但汇总里只占一行，全文另有「错误详情」可看，不会再被静默截掉。
 String describeDictionaryFailure(Object error) {
+  if (error is DictionaryImportException) {
+    return describeDictionaryFailure(error.cause);
+  }
+  if (error is DictionaryInstallRecoveryPending) {
+    return t.dict_install_recovery_pending(reason: '${error.cause ?? ''}');
+  }
   if (error is DictionaryDownloadException) {
     final String host = error.host;
     switch (error.kind) {

@@ -1005,6 +1005,8 @@ class _DictionaryDialogPageState extends BasePageState {
       _buildFormatUpgradeRow(),
       // BUG-5489：有已登记却找不到 / 读不到文件的词典时的横幅；全都正常时零高度。
       _buildFileHealthBanner(),
+      // 上一次安装的日志没能自动收尾：给出原因与重试；没有待处理的恢复时零高度。
+      _buildInstallRecoveryBanner(),
       if (_hasAnyRows) _buildCategorySelector(),
       // 「来源」条：每台有目录的服务器一张卡片（状态 / 本数 / 用于查词 / 刷新），
       // 取代以前列表底部的按 host 提示。
@@ -2265,6 +2267,48 @@ class _DictionaryDialogPageState extends BasePageState {
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _buildInstallRecoveryBanner() {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return ValueListenableBuilder<Object?>(
+      valueListenable: appModel.dictRepo.installRecoveryFailure,
+      builder: (BuildContext context, Object? failure, Widget? _) =>
+          FushiAnimatedSize(
+            duration: context.fushiMotion.spatialDefault.duration,
+            curve: context.fushiMotion.spatialDefault.curve,
+            alignment: Alignment.topCenter,
+            child: failure == null
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: EdgeInsets.only(
+                      bottom: tokens.spacing.gap + tokens.spacing.gap / 2,
+                    ),
+                    child: FushiInlineNotice(
+                      key: const ValueKey<String>(
+                        'dict-install-recovery-banner',
+                      ),
+                      severity: FushiNoticeSeverity.error,
+                      message: t.dict_install_recovery_banner(
+                        reason: '$failure',
+                      ),
+                      actions: <Widget>[
+                        FushiTextButton(
+                          key: const ValueKey<String>(
+                            'dict-install-recovery-retry',
+                          ),
+                          onPressed: () => unawaited(
+                            appModel.dictRepo.retryDictionaryInstallRecovery(
+                              appModel.dictionaryResourceDirectory,
+                            ),
+                          ),
+                          child: Text(t.dict_install_recovery_retry),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
     );
   }
 

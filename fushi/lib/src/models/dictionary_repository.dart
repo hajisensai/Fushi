@@ -960,15 +960,46 @@ class DictionaryRepository {
     }
   }
 
+  /// 词典安装日志恢复失败的原因；null = 没有待处理的恢复。管理页据它显示错误与重试入口，
+  /// 新的安装在它清掉之前一律拒绝（[DictionaryInstallRecoveryPending] 带着这个原因）。
+  final ValueNotifier<Object?> installRecoveryFailure = ValueNotifier<Object?>(
+    null,
+  );
+
   /// 启动时只由主进程在首次装载引擎前调用，辅助弹窗不能回滚主进程在途的导入。
-  Future<void> recoverDictionaryInstall(Directory root) => _writeMetadata(
-    () => DictionaryInstall.recover(root, (String name) {
-      for (final Dictionary d in _dictionariesCache) {
-        if (d.name == name) return d.metadata[DictionaryInstall.stampKey];
+  ///
+  /// 恢复失败（日志损坏、暂存目录被删、回滚改名时文件被占用）收在词典子系统内部：
+  /// 日志原样保留，失败登记到 [installRecoveryFailure]，引擎照常按 DB 现状装载，应用
+  /// 初始化不受影响；之后由管理页的重试（[retryDictionaryInstallRecovery]）或下一次
+  /// 安装前的重试收尾。程序错误（[Error]）照常上抛。
+  Future<void> recoverDictionaryInstall(Directory root) =>
+      _writeMetadata(() => _recoverDictionaryInstall(root));
+
+  /// 管理页「重试」：引擎已装着词典，恢复要改名目录，先放开映射。
+  Future<void> retryDictionaryInstallRecovery(Directory root) => _writeMetadata(
+    () => withDictionaryMappingsReleased<void>(() async {
+      try {
+        await _recoverDictionaryInstall(root);
+      } finally {
+        rebuildEngine();
       }
-      return null;
     }),
   );
+
+  Future<void> _recoverDictionaryInstall(Directory root) async {
+    try {
+      await DictionaryInstall.recover(root, (String name) {
+        for (final Dictionary d in _dictionariesCache) {
+          if (d.name == name) return d.metadata[DictionaryInstall.stampKey];
+        }
+        return null;
+      });
+      installRecoveryFailure.value = null;
+    } on Exception catch (error, stack) {
+      ErrorLogService.instance.log('DictionaryInstall.recover', error, stack);
+      installRecoveryFailure.value = error;
+    }
+  }
 
   /// 文件切换和元数据写入占同一条队列。先释放映射但不删行，DB 成功
   /// 才切换缓存。失败时即使从未提交元数据也要重新装回引擎。
@@ -982,6 +1013,12 @@ class DictionaryRepository {
     await withDictionaryMappingsReleased<void>(() async {
       bool committed = false;
       try {
+        // 上次恢复失败：先在同一条写队列里再试一次，仍不行就带着原因拒绝这次安装。
+        if (installRecoveryFailure.value != null) {
+          await _recoverDictionaryInstall(root);
+          final Object? failure = installRecoveryFailure.value;
+          if (failure != null) throw DictionaryInstallRecoveryPending(failure);
+        }
         final DictionaryInstall plan = await DictionaryInstall.prepare(
           root,
           snapshot.name,

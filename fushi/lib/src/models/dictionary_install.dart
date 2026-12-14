@@ -57,7 +57,7 @@ final class DictionaryInstall {
     names.forEach(checkName);
     final File journal = _manifest(root);
     if (await journal.exists()) {
-      throw FileSystemException('Dictionary recovery pending', journal.path);
+      throw const DictionaryInstallRecoveryPending(null);
     }
     final Directory holding = await root.createTemp(_prefix);
     final bool existed = await Directory(path.join(root.path, name)).exists();
@@ -115,16 +115,25 @@ final class DictionaryInstall {
   ) async {
     final File journal = _manifest(root);
     if (!await journal.exists()) return;
-    final Map<String, dynamic> data =
-        jsonDecode(await journal.readAsString()) as Map<String, dynamic>;
-    final String stamp = data['stamp'] as String;
-    final List<String> names = (data['names'] as List<dynamic>).cast<String>();
-    if (!stamp.startsWith(_prefix) ||
+    // 日志是本机写的，但可能被截断 / 改坏：任何形状不对都按 FormatException 报，
+    // 交给调用方登记成「恢复待处理」，不让类型错误冒成程序错误。
+    final Object? decoded = jsonDecode(await journal.readAsString());
+    final Object? stamp = decoded is Map ? decoded['stamp'] : null;
+    final Object? rawNames = decoded is Map ? decoded['names'] : null;
+    final Object? hadDestination = decoded is Map
+        ? decoded['hadDestination']
+        : null;
+    if (stamp is! String ||
+        rawNames is! List ||
+        hadDestination is! bool ||
+        rawNames.any((Object? n) => n is! String) ||
+        !stamp.startsWith(_prefix) ||
         stamp.contains(RegExp(r'[/\\:]')) ||
-        names.isEmpty ||
-        names.length > 2) {
+        rawNames.isEmpty ||
+        rawNames.length > 2) {
       throw FormatException('Invalid dictionary install journal', journal.path);
     }
+    final List<String> names = rawNames.cast<String>();
     names.forEach(checkName);
     final Directory holding = Directory(path.join(root.path, stamp));
     if (await FileSystemEntity.type(holding.path, followLinks: false) !=
@@ -138,8 +147,22 @@ final class DictionaryInstall {
       root,
       holding,
       names,
-      data['hadDestination'] as bool,
+      hadDestination,
     );
     await plan.finish(committed: installedStamp(names.first) == stamp);
   }
+}
+
+/// 上一次词典安装的日志还没收尾（启动恢复失败，或别的进程留下的日志）：在它处理掉之前
+/// 不能开始新的安装，否则两份安装的目录切换会叠在一起。[cause] 是最近一次恢复失败的
+/// 原因（日志损坏、暂存目录缺失、回滚改名被占用……），没有尝试过恢复时为 null。
+final class DictionaryInstallRecoveryPending implements Exception {
+  const DictionaryInstallRecoveryPending(this.cause);
+
+  final Object? cause;
+
+  @override
+  String toString() =>
+      'DictionaryInstallRecoveryPending: the previous dictionary install has '
+      'not been recovered yet${cause == null ? '' : ' ($cause)'}';
 }

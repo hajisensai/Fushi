@@ -409,6 +409,44 @@ void main() {
         expect(plan.holding.existsSync(), isFalse);
       });
     }
+
+    test('安装日志损坏 / 暂存目录缺失：恢复不往外抛，导入带着原因被拒，修好后重试放行', () async {
+      await seed('A', 3);
+      final DictionaryInstall plan = await DictionaryInstall.prepare(
+        root,
+        'A',
+        'A',
+      );
+      // 暂存目录被杀软 / 用户删掉。
+      plan.holding.deleteSync(recursive: true);
+      await restart();
+      expect(repo.installRecoveryFailure.value, isA<FileSystemException>());
+      await expectLater(
+        install('A', force: true),
+        throwsA(
+          isA<DictionaryImportException>().having(
+            (DictionaryImportException e) => e.cause,
+            'cause',
+            isA<DictionaryInstallRecoveryPending>(),
+          ),
+        ),
+      );
+      expect(entry('A').readAsStringSync(), 'A', reason: '没有叠第二份安装');
+
+      // 日志写坏同样只登记失败。
+      File(
+        path.join(root.path, '.fushi-dict-install.json'),
+      ).writeAsStringSync('{"stamp": 1');
+      await restart();
+      expect(repo.installRecoveryFailure.value, isA<FormatException>());
+
+      // 用户把残留日志处理掉之后，管理页的重试清掉失败，导入恢复正常。
+      File(path.join(root.path, '.fushi-dict-install.json')).deleteSync();
+      await repo.retryDictionaryInstallRecovery(root);
+      expect(repo.installRecoveryFailure.value, isNull);
+      await install('A', force: true);
+      expect(entry('A').readAsStringSync(), 'new');
+    });
   });
 }
 
