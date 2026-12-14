@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controller.dart';
@@ -22,7 +24,7 @@ DictBrowseController _controller(
   Map<String, List<String>> hidden = const <String, List<String>>{},
 }) => DictBrowseController(
   engine: engine,
-  groupOf: () => const <DictBrowseDictionary>[_daijirin, _koujien],
+  groupOf: (_) => const <DictBrowseDictionary>[_daijirin, _koujien],
   hiddenPrefixesOf: (String d) => hidden[d] ?? const <String>[],
 );
 
@@ -168,7 +170,7 @@ void main() {
       );
       final DictBrowseController c = DictBrowseController(
         engine: e,
-        groupOf: () => const <DictBrowseDictionary>[
+        groupOf: (_) => const <DictBrowseDictionary>[
           _daijirin,
           _koujien,
           DictBrowseDictionary(name: 'OTHER', displayName: '他'),
@@ -303,7 +305,7 @@ void main() {
     DictBrowseController make({void Function(HeadwordMatch)? onMatchChanged}) {
       final DictBrowseController c = DictBrowseController(
         engine: engine,
-        groupOf: () => group,
+        groupOf: (_) => group,
         hiddenPrefixesOf: (String d) => hidden[d] ?? const <String>[],
         onMatchChanged: onMatchChanged,
       );
@@ -358,7 +360,7 @@ void main() {
     test('销毁期间才返回的检索 / 词条不再通知、不抛错', () async {
       final DictBrowseController c = DictBrowseController(
         engine: engine,
-        groupOf: () => group,
+        groupOf: (_) => group,
         hiddenPrefixesOf: (_) => const <String>[],
       );
       await c.refreshGroup();
@@ -560,5 +562,111 @@ void main() {
         reason: '已删的词典不再被拿去调引擎',
       );
     });
+
+    test('读状态失败：保留上一次的组、阅读位置、后退栈与检索结果，标出错；重试恢复', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      await c.openHeadword('KOUJIEN', 'きく');
+      await c.openHeadword('DAIJIRIN', 'きか');
+      c.setQuery('きく');
+      await pumpEventQueue();
+      expect(c.groups.length, 2);
+      engine.fail = (String id) => id == 'states';
+      expect(await c.refreshGroup(), isFalse);
+      expect(c.groupFailed, isTrue);
+      expect(c.groupLoaded, isTrue, reason: '之前读到过，那一份照用');
+      expect(
+        c.readyDictionaries.map((DictBrowseDictionary d) => d.name),
+        <String>['DAIJIRIN', 'KOUJIEN'],
+      );
+      expect(c.article?.dictionary, 'DAIJIRIN', reason: '一次读失败不丢阅读位置');
+      expect(c.canGoBack, isTrue, reason: '后退栈不清');
+      expect(c.groups.length, 2, reason: '检索结果不清');
+      engine.fail = null;
+      expect(await c.retryGroup(), isTrue);
+      expect(c.groupFailed, isFalse);
+      expect(c.article?.dictionary, 'DAIJIRIN');
+    });
+
+    test('首次读状态就失败：不算「没有词典」，标出错等重试', () async {
+      final DictBrowseController c = make();
+      engine.fail = (String id) => id == 'states';
+      expect(await c.refreshGroup(), isFalse);
+      expect(c.groupLoaded, isFalse);
+      expect(c.groupFailed, isTrue);
+      expect(c.readyDictionaries, isEmpty);
+    });
+
+    test('重读乱序：只应用最后一次发起的结果，先发的晚到不覆盖', () async {
+      final _QueuedStatesEngine queued = _QueuedStatesEngine(engine.keys);
+      final DictBrowseController c = DictBrowseController(
+        engine: queued,
+        groupOf: (_) => group,
+        hiddenPrefixesOf: (_) => const <String>[],
+      );
+      addTearDown(c.dispose);
+      final Future<bool> first = c.refreshGroup();
+      final Future<bool> second = c.refreshGroup();
+      expect(queued.pending, hasLength(2));
+      queued.pending[1].complete(<String, HeadwordIndexState>{
+        'DAIJIRIN': HeadwordIndexState.ready,
+        'KOUJIEN': HeadwordIndexState.ready,
+      });
+      expect(await second, isTrue);
+      queued.pending[0].complete(<String, HeadwordIndexState>{
+        'DAIJIRIN': HeadwordIndexState.missing,
+        'KOUJIEN': HeadwordIndexState.unsupported,
+      });
+      expect(await first, isFalse, reason: '被后一次取代');
+      expect(
+        c.readyDictionaries.map((DictBrowseDictionary d) => d.name),
+        <String>['DAIJIRIN', 'KOUJIEN'],
+      );
+    });
+
+    test('组由本次状态定：candidatesOf 一次问齐，groupOf 拿到的就是这次的结果', () async {
+      final List<Map<String, HeadwordIndexState>> seen =
+          <Map<String, HeadwordIndexState>>[];
+      engine.stateOverrides['KOUJIEN'] = HeadwordIndexState.unsupported;
+      final DictBrowseController c = DictBrowseController(
+        engine: engine,
+        candidatesOf: () => <String>['DAIJIRIN', 'KOUJIEN'],
+        groupOf: (Map<String, HeadwordIndexState> states) {
+          seen.add(states);
+          return <DictBrowseDictionary>[
+            for (final DictBrowseDictionary d in group)
+              if (states[d.name] != HeadwordIndexState.unsupported) d,
+          ];
+        },
+        hiddenPrefixesOf: (_) => const <String>[],
+      );
+      addTearDown(c.dispose);
+      await c.refreshGroup();
+      expect(engine.statesCalls, 1);
+      expect(
+        seen.single.keys,
+        unorderedEquals(<String>['DAIJIRIN', 'KOUJIEN']),
+      );
+      expect(c.group.map((DictBrowseDictionary d) => d.name), <String>[
+        'DAIJIRIN',
+      ]);
+      expect(c.stateOf('KOUJIEN'), HeadwordIndexState.unsupported);
+    });
   });
+}
+
+/// 每次 [states] 都挂起、由用例按序完成（测重读乱序）。
+class _QueuedStatesEngine extends FakeDictBrowseEngine {
+  _QueuedStatesEngine(super.keys);
+
+  final List<Completer<Map<String, HeadwordIndexState>>> pending =
+      <Completer<Map<String, HeadwordIndexState>>>[];
+
+  @override
+  Future<Map<String, HeadwordIndexState>> states(List<String> dictionaries) {
+    final Completer<Map<String, HeadwordIndexState>> c =
+        Completer<Map<String, HeadwordIndexState>>();
+    pending.add(c);
+    return c.future;
+  }
 }

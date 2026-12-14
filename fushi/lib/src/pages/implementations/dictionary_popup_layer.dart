@@ -24,6 +24,8 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_mining_target.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart'
+    show DictionaryBrowseBridge;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart'
     show PopupSelectionChangedNotification;

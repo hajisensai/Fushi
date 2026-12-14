@@ -4,6 +4,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/models/dictionary_page_mode.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_view.dart';
 import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
 import 'package:fushi/src/platform/platform_providers.dart';

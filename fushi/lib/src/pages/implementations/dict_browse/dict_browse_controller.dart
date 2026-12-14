@@ -286,6 +286,7 @@ class DictBrowseController extends ChangeNotifier {
     required this.engine,
     required this.groupOf,
     required this.hiddenPrefixesOf,
+    this.candidatesOf,
     HeadwordMatch match = HeadwordMatch.prefix,
     this.defaultDictionary,
     this.onMatchChanged,
@@ -293,9 +294,18 @@ class DictBrowseController extends ChangeNotifier {
 
   final DictBrowseEngine engine;
 
-  /// 当前词典组（D2：当前查词语言下可见的词典，按查词顺序），含不可翻阅的——
-  /// 是否可翻阅由引擎状态决定。
-  final List<DictBrowseDictionary> Function() groupOf;
+  /// 当前词典组（D2：当前查词语言下可见的词典，按查词顺序），含建索引中的——是否
+  /// 可翻阅由引擎状态决定。[states] 是这一次刚读到的、[candidatesOf] 全部词典的索引
+  /// 状态（组可据此先排除引擎说不能翻阅的词典，组的语言、计数都只看可翻阅的）。
+  final List<DictBrowseDictionary> Function(
+    Map<String, HeadwordIndexState> states,
+  )
+  groupOf;
+
+  /// 每次重读要问状态的词典名（组的候选全集，与 [groupOf] 同源）；null = 组成员不随
+  /// 状态变（直接问 `groupOf(const {})` 的那些）。整个会话只经 [refreshGroup] 问这一次，
+  /// 词典组、可翻阅状态、查词结果里的翻阅桥都读同一份结果（[stateOf]）。
+  final List<String> Function()? candidatesOf;
 
   /// 某本词典的隐藏前缀（D17，每次调用时现读偏好）。
   final List<String> Function(String dictionary) hiddenPrefixesOf;
@@ -320,6 +330,8 @@ class DictBrowseController extends ChangeNotifier {
   Map<String, HeadwordIndexState> _states =
       const <String, HeadwordIndexState>{};
   bool _groupLoaded = false;
+  bool _groupFailed = false;
+  int _groupSerial = 0;
 
   /// 组里的全部词典（含不可翻阅的）。
   List<DictBrowseDictionary> get group => _group;
@@ -336,7 +348,16 @@ class DictBrowseController extends ChangeNotifier {
       if (_states[d.name] == HeadwordIndexState.missing) d,
   ];
 
+  /// 至少成功读到过一次词典组与状态。
   bool get groupLoaded => _groupLoaded;
+
+  /// 最近一次重读失败（读状态出错）。此时组与状态仍是上一次成功读到的那份——读失败
+  /// 不是「词典都不可翻阅」，阅读位置、后退栈与检索结果都不动；界面在没有可用词典时
+  /// 给错误状态 + 重试（[retryGroup]）。
+  bool get groupFailed => _groupFailed;
+
+  /// 词典组读取失败后重试。
+  Future<bool> retryGroup() => refreshGroup();
 
   HeadwordIndexState stateOf(String dictionary) =>
       _states[dictionary] ?? HeadwordIndexState.unsupported;
@@ -351,27 +372,39 @@ class DictBrowseController extends ChangeNotifier {
   String displayNameOf(String dictionary) =>
       dictionaryNamed(dictionary)?.displayName ?? dictionary;
 
-  /// 重读词典组与各本状态（进入翻阅、词典增删 / 开关、索引补建完成后调）。
-  Future<void> refreshGroup() async {
-    final List<DictBrowseDictionary> group = groupOf();
-    Map<String, HeadwordIndexState> states;
+  /// 重读词典组与各本状态（进入翻阅、词典增删 / 开关、索引补建完成后调）。返回 true =
+  /// 这一次的结果已应用；false = 读取失败（保留上一次，见 [groupFailed]）或被更新的一次
+  /// 重读取代（只应用最新一次发起的，旧结果晚到也不覆盖新结果）。
+  Future<bool> refreshGroup() async {
+    final int serial = ++_groupSerial;
+    final List<String> names =
+        candidatesOf?.call() ??
+        <String>[
+          for (final DictBrowseDictionary d in groupOf(
+            const <String, HeadwordIndexState>{},
+          ))
+            d.name,
+        ];
+    final Map<String, HeadwordIndexState> states;
     try {
-      states = group.isEmpty
+      states = names.isEmpty
           ? const <String, HeadwordIndexState>{}
-          : await engine.states(<String>[
-              for (final DictBrowseDictionary d in group) d.name,
-            ]);
+          : await engine.states(names);
     } on Object catch (e, stack) {
+      if (_disposed || serial != _groupSerial) return false;
       _report('states', e, stack);
-      // 读不到状态：当作都不可翻阅（界面显示「索引未就绪 / 没有可翻阅的词典」），不卡住。
-      states = const <String, HeadwordIndexState>{};
+      _groupFailed = true;
+      _notify();
+      return false;
     }
-    if (_disposed) return;
+    if (_disposed || serial != _groupSerial) return false;
+    final List<DictBrowseDictionary> group = groupOf(states);
     final bool changed =
         !listEquals(group, _group) || !mapEquals(states, _states);
     _group = group;
     _states = states;
     _groupLoaded = true;
+    _groupFailed = false;
     _dropUnavailable();
     if (_indexDictionary == null ||
         stateOf(_indexDictionary!) != HeadwordIndexState.ready) {
@@ -384,6 +417,7 @@ class DictBrowseController extends ChangeNotifier {
     }
     if (changed && _query.isNotEmpty) _startSearch();
     _notify();
+    return true;
   }
 
   /// 词典被删 / 关掉 / 不再可翻阅：阅读区、后退栈与检索结果里不再留着它（否则下一次

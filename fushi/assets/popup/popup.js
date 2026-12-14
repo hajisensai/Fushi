@@ -4553,7 +4553,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   // 滚动（vertical-rl 文档初始就停在右端，正好是开头）。判据：竖排元素承载了一半以上的文字。
   function isVertical() {
     var body = document.body;
-    // 只数渲染出来的文字（renderableText）：真实 MDX 记录在 body 里常带几十 KB 的内联脚本（BUG-6050），
+    // 只数渲染出来的文字（renderableText）：真实 MDX 记录在 body 里常带几十 KB 的内联脚本（BUG-6134），
     // 按 textContent 算，短词条的竖排正文只占一点点，会被误判成横排、frame 自锁成一条矮带。
     var total = body ? renderableText(body).length : 0;
     if (!total) return false;
@@ -4578,7 +4578,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     if (!body) return true;
     if (body.scrollHeight > 1) return false;
     // 这一条已被父页面收起时 frame 不渲染，innerText 退化成 textContent——会把 <script> 源码
-    // 当成文字，记录于是「不空」→ 重新显示 → 又量成空，来回翻转（BUG-6049）。不渲染时只数
+    // 当成文字，记录于是「不空」→ 重新显示 → 又量成空，来回翻转（BUG-6133）。不渲染时只数
     // 脚本 / 样式之外的文字节点。
     var rendered = document.documentElement.getClientRects().length > 0;
     if (/\\S/.test(rendered ? (body.innerText || '') : renderableText(body))) return false;
@@ -4626,7 +4626,7 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
     try { new ResizeObserver(reportHeight).observe(document.documentElement); }
     catch (e) { setInterval(reportHeight, 500); }
     // 已被收起的记录 frame 不渲染，ResizeObserver 不再触发；脚本晚填进内容时靠 DOM 变化重判，
-    // 记录才能重新显示出来（BUG-6049）。只在当前判为空时重判。
+    // 记录才能重新显示出来（BUG-6133）。只在当前判为空时重判。
     try {
       new MutationObserver(function () { if (lastEmpty) reportHeight(); })
         .observe(document.body || document.documentElement, { childList: true, subtree: true, characterData: true });

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_page_mode.dart';
 import 'package:fushi/src/models/local_audio_display_name.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_dialog_page.dart';
@@ -681,28 +682,28 @@ SettingsDestination buildLookupDestination() {
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.dict_browse_settings_section,
         items: <SettingsItem>[
-          SettingsSegmentedItem<String>(
+          SettingsSegmentedItem<DictionaryPageMode>(
             id: 'lookup.dict_browse_open_mode',
             title: t.dict_browse_open_mode_title,
             subtitle: t.dict_browse_open_mode_hint,
             icon: FushiIcons.books,
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: 'lookup',
+            options: <SettingsSegmentOption<DictionaryPageMode>>[
+              SettingsSegmentOption<DictionaryPageMode>(
+                value: DictionaryPageMode.lookup,
                 label: t.dict_browse_mode_lookup,
               ),
-              SettingsSegmentOption<String>(
-                value: 'browse',
+              SettingsSegmentOption<DictionaryPageMode>(
+                value: DictionaryPageMode.browse,
                 label: t.dict_browse_mode_browse,
               ),
             ],
             selected: (SettingsContext c) =>
                 c.appModel.prefsRepo.dictBrowseOpenMode,
-            onChanged: (SettingsContext c, String value) async {
+            onChanged: (SettingsContext c, DictionaryPageMode value) async {
               await c.appModel.prefsRepo.setDictBrowseOpenMode(value);
               c.refresh();
             },
-            defaultValue: 'lookup',
+            defaultValue: DictionaryPageMode.lookup,
           ),
           SettingsSegmentedItem<String>(
             id: 'lookup.dict_browse_default_dictionary',

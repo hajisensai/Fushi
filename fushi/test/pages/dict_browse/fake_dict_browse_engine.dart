@@ -55,10 +55,14 @@ class FakeDictBrowseEngine implements DictBrowseEngine {
   bool _hidden(String key, List<String> prefixes) =>
       prefixes.any((String p) => p.isNotEmpty && key.startsWith(p));
 
+  /// [states] 被调了几次（会话一次重读只该问一次引擎）。
+  int statesCalls = 0;
+
   @override
   Future<Map<String, HeadwordIndexState>> states(
     List<String> dictionaries,
   ) async {
+    statesCalls++;
     await _enter('states');
     return <String, HeadwordIndexState>{
       for (final String d in dictionaries)

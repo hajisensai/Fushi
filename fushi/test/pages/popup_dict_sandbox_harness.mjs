@@ -770,7 +770,7 @@ try {
     })()`);
     assert.deepEqual(single, { hidden: [true, false], listStyle: 'none' },
       `a single visible record is not numbered (${JSON.stringify(single)})`);
-    // 收起后的两处竞态（BUG-6049）：
+    // 收起后的两处竞态（BUG-6133）：
     //  a) 收起后 frame 不渲染，innerText 退化为 textContent 把 <script> 源码算成文字——占位记录
     //     不能在「收起 / 显示」之间来回翻转：一旦收起，之后 1.5 s 内一直收着；
     //  b) 收起后 ResizeObserver 不再触发——脚本在记录已收起之后才填进内容，记录要重新显示。

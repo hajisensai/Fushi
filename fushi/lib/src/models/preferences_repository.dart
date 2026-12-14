@@ -8,7 +8,8 @@ import 'package:fushi_audio/fushi_audio.dart'
     show kDefaultReadingIdleTimeout, kStudyIdleTimeoutPrefKey;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
-    show DictionaryUpdateInterval, FushiDicts;
+    show DictionaryUpdateInterval, FushiDicts, HeadwordMatch;
+import 'package:fushi/src/models/dictionary_page_mode.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/untimed_sentence_audio.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
@@ -6023,18 +6024,20 @@ class PreferencesRepository extends ChangeNotifier
 
   // ── 词典翻阅：页面与阅读偏好（spec 2026-12-10-mdx-browse-mode §7.4）────────
 
-  /// 手机「打开词典页时」：`lookup`（查词，默认）/ `browse`（翻阅）。宽屏不读它（宽屏在
-  /// 词典页顶部直接切换，会话内记住上次的模式，D15）。
-  String get dictBrowseOpenMode {
-    final String raw = prefOf<String>('dict_browse_open_mode', 'lookup');
-    return raw == 'browse' ? 'browse' : 'lookup';
+  /// 手机「打开词典页时」：查词（默认）/ 翻阅。宽屏不读它（宽屏在词典页顶部直接切换，
+  /// 会话内记住上次的模式，D15）。按枚举名落盘（`lookup` / `browse`），认不出的值按查词。
+  DictionaryPageMode get dictBrowseOpenMode {
+    final String raw = prefOf<String>(
+      'dict_browse_open_mode',
+      DictionaryPageMode.lookup.name,
+    );
+    return raw == DictionaryPageMode.browse.name
+        ? DictionaryPageMode.browse
+        : DictionaryPageMode.lookup;
   }
 
-  Future<void> setDictBrowseOpenMode(String mode) async {
-    await setPref(
-      'dict_browse_open_mode',
-      mode == 'browse' ? 'browse' : 'lookup',
-    );
+  Future<void> setDictBrowseOpenMode(DictionaryPageMode mode) async {
+    await setPref('dict_browse_open_mode', mode.name);
     notifyListeners();
   }
 
@@ -6056,16 +6059,24 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 记住上次的匹配方式：`prefix`（默认）/ `exact`（后方 / 部分一致属第 3 批）。
-  String get dictBrowseMatchMode {
-    final String raw = prefOf<String>('dict_browse_match_mode', 'prefix');
-    return raw == 'exact' ? 'exact' : 'prefix';
+  /// 记住上次的匹配方式：前方一致（默认）/ 完全一致。按枚举名落盘（`prefix` / `exact`）；
+  /// 后方 / 部分一致属第 3 批，现在不记，认不出的值按前方一致。
+  HeadwordMatch get dictBrowseMatchMode {
+    final String raw = prefOf<String>(
+      'dict_browse_match_mode',
+      HeadwordMatch.prefix.name,
+    );
+    return raw == HeadwordMatch.exact.name
+        ? HeadwordMatch.exact
+        : HeadwordMatch.prefix;
   }
 
-  Future<void> setDictBrowseMatchMode(String mode) async {
+  Future<void> setDictBrowseMatchMode(HeadwordMatch mode) async {
     await setPref(
       'dict_browse_match_mode',
-      mode == 'exact' ? 'exact' : 'prefix',
+      mode == HeadwordMatch.exact
+          ? HeadwordMatch.exact.name
+          : HeadwordMatch.prefix.name,
     );
   }
 

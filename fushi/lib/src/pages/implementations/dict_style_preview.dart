@@ -289,9 +289,15 @@ const List<String> kDictStylePreviewNoopHandlers = <String>[
   // BUG-3652 续：制卡失败回包到达时发起按钮已被换掉 → 交回宿主 toast；预览不制卡。
   'mineFailureUnseen',
   'minedCardAction',
+  // 词典翻阅（spec 2026-12-10-mdx-browse-mode §6–§7）：整条阅读的左右滑 / 正文链接只在
+  // 宿主调 __fushiSetArticle 后才发，查词结果的「在 X 中翻阅」只在推过翻阅桥后才画；
+  // 预览两样都不做，不会真发。
+  'onArticleSwipe',
+  'onEntryLink',
   'onLinkClick',
   'openAdvancedMining',
   'openInAnki',
+  'openInBrowse',
   'openLink',
   'openMinedNote',
   'openSentenceContextModal',

@@ -7,7 +7,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controller.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_widgets.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
 import 'package:fushi/src/utils/components/fushi_action_menu.dart';
 import 'package:fushi/src/utils/components/fushi_deferred_loading.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -17,15 +17,26 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 宿主页（词典页）给阅读区的接线：阅读区的 WebView 要挂宿主页的查词弹窗栈与制卡回调
-/// （`DictionaryPageMixin` 那一整套），这些只有宿主页 State 拿得到，所以 WebView 由宿主
+/// （`DictionaryPageMixin` 那一整套），这些只有宿主页 State 拿得到，所以正文表面由宿主
 /// 造、阅读区只给内容与链接回调。
+///
+/// 依赖反转：dict_browse 只认这两个窄接口，不 import 查词弹窗那一簇
+/// （`dictionary_popup_webview` / `dictionary_page_mixin` / `dictionary_popup_layer`），
+/// 由词典页一侧实现并构造 `DictionaryPopupWebView`——否则词典页 → 翻阅 → 弹窗 → …… →
+/// 词典页成环，翻阅整簇被卷进 import 大环（`import_cycle_guard_test`）。
 abstract interface class DictBrowseReaderHost {
-  /// 造整条阅读的 WebView。[onEntryLink]：正文链接（原始 href）；[onRendered]：渲染
-  /// 完成（滚到待定锚点用）；[onSwipe]：横排时页面里认出的左右滑（1 = 下一条）。
-  Widget buildArticleWebView({
-    required GlobalKey<DictionaryPopupWebViewState> webViewKey,
+  /// 给一个阅读区发一块正文表面（阅读区 State 存活期间一直用它；宿主换了才重新要）。
+  DictBrowseArticleSurface createArticleSurface();
+}
+
+/// 一个阅读区的整条阅读正文表面（宿主实现，背后是一个 `DictionaryPopupWebView`）。
+abstract interface class DictBrowseArticleSurface {
+  /// 造正文。[onEntryLink]：正文链接（原始 href）；[onRendered]：渲染完成（滚到待定
+  /// 锚点用）；[onSwipe]：横排时页面里认出的左右滑（1 = 下一条）。
+  Widget build({
     required DictionarySearchResult result,
     required DictionaryArticlePresentation article,
     required void Function(String href, String text, Rect localRect)
@@ -34,12 +45,14 @@ abstract interface class DictBrowseReaderHost {
     ValueChanged<int>? onSwipe,
   });
 
+  /// 滚到正文里的锚点（`entry://X#id`、页内跳转）。
+  void scrollToAnchor(String anchor);
+
+  /// 工具栏「制卡」：可见的第一个词条。
+  Future<void> mineFirstVisibleEntry();
+
   /// 链接在翻阅里解析不到：退回现有行为，用可见文字弹查词弹窗（spec §6.2 第 4 步）。
-  void lookupLinkText(
-    GlobalKey<DictionaryPopupWebViewState> webViewKey,
-    String text,
-    Rect localRect,
-  );
+  void lookupLinkText(String text, Rect localRect);
 }
 
 /// 阅读区（宽屏右栏 / 窄屏词条页共用）：工具栏（后退、展开、词典标识 + 词头、竖排、
@@ -82,42 +95,38 @@ class DictBrowseReader extends StatefulWidget {
   State<DictBrowseReader> createState() => DictBrowseReaderState();
 }
 
-class DictBrowseReaderState extends State<DictBrowseReader> {
-  final GlobalKey<DictionaryPopupWebViewState> _webViewKey =
-      GlobalKey<DictionaryPopupWebViewState>(debugLabel: 'dict-browse-article');
+class DictBrowseReaderState extends State<DictBrowseReader>
+    with StateResourceScope<DictBrowseReader> {
+  late DictBrowseArticleSurface _surface = widget.host.createArticleSurface();
 
   /// 同一份内容（[DictBrowseArticle.serial]）只造一次结果对象：WebView 按结果身份
   /// 决定要不要重推。
   int? _resultSerial;
   DictionarySearchResult? _result;
 
-  GlobalKey<DictionaryPopupWebViewState> get webViewKey => _webViewKey;
+  /// 监听槽位：didUpdateWidget 换了控制器 / 偏好时同一槽位重挂，旧的自动摘掉。
+  static const Object _controllerSlot = #dictBrowseReaderController;
+  static const Object _prefsSlot = #dictBrowseReaderPrefs;
 
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onController);
-    widget.prefs.addListener(_onController);
+    listenTo(widget.controller, _onController, slot: _controllerSlot);
+    listenTo(widget.prefs, _onController, slot: _prefsSlot);
   }
 
   @override
   void didUpdateWidget(DictBrowseReader oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_onController);
-      widget.controller.addListener(_onController);
+      listenTo(widget.controller, _onController, slot: _controllerSlot);
     }
     if (!identical(oldWidget.prefs, widget.prefs)) {
-      oldWidget.prefs.removeListener(_onController);
-      widget.prefs.addListener(_onController);
+      listenTo(widget.prefs, _onController, slot: _prefsSlot);
     }
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_onController);
-    widget.prefs.removeListener(_onController);
-    super.dispose();
+    if (!identical(oldWidget.host, widget.host)) {
+      _surface = widget.host.createArticleSurface();
+    }
   }
 
   void _onController() {
@@ -154,10 +163,10 @@ class DictBrowseReaderState extends State<DictBrowseReader> {
     if (!mounted) return;
     switch (outcome) {
       case DictBrowseLinkScroll(:final String anchor):
-        _webViewKey.currentState?.scrollArticleToAnchor(anchor);
+        _surface.scrollToAnchor(anchor);
       case DictBrowseLinkUnresolved():
         if (text.trim().isNotEmpty) {
-          widget.host.lookupLinkText(_webViewKey, text.trim(), localRect);
+          _surface.lookupLinkText(text.trim(), localRect);
         }
       case DictBrowseLinkCandidates():
         widget.onShowCandidates?.call();
@@ -168,11 +177,11 @@ class DictBrowseReaderState extends State<DictBrowseReader> {
 
   void _onRendered() {
     final String? anchor = widget.controller.takePendingAnchor();
-    if (anchor != null) _webViewKey.currentState?.scrollArticleToAnchor(anchor);
+    if (anchor != null) _surface.scrollToAnchor(anchor);
   }
 
   /// 左右滑翻条（窄屏词条页）。手势由页面里认（WebView 在 Flutter 手势竞技场里吃掉了
-  /// 水平拖，外层 GestureDetector 拿不到，见 [DictionaryPopupWebView.onArticleSwipe]）。
+  /// 水平拖，外层 GestureDetector 拿不到，见 `DictionaryPopupWebView.onArticleSwipe`）。
   void _onSwipe(bool forward) {
     final DictBrowseArticle? article = widget.controller.article;
     if (article == null || _verticalFor(article.dictionary)) return;
@@ -201,9 +210,7 @@ class DictBrowseReaderState extends State<DictBrowseReader> {
     if (picked != null) await widget.prefs.setDictBrowseFontScale(picked);
   }
 
-  Future<void> _mine() async {
-    await _webViewKey.currentState?.mineFirstVisibleEntry();
-  }
+  Future<void> _mine() => _surface.mineFirstVisibleEntry();
 
   @override
   Widget build(BuildContext context) {
@@ -374,8 +381,7 @@ class DictBrowseReaderState extends State<DictBrowseReader> {
             index: 0,
             child: KeyedSubtree(
               key: const ValueKey<String>('dict_browse_article_webview'),
-              child: widget.host.buildArticleWebView(
-                webViewKey: _webViewKey,
+              child: _surface.build(
                 result: _resultFor(article),
                 article: presentation,
                 onEntryLink: (String href, String text, Rect rect) =>

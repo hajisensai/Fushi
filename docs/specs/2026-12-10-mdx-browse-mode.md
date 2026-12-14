@@ -392,6 +392,12 @@ class DictBrowseHistory extends Table {
 > - **窄屏左右滑**：WebView 在 Flutter 手势竞技场里声明了水平拖（TODO-896，框选要用），外层手势检测器拿不到。改为页面里认（popup.js `__fushiArticleSwipeDir`：单指、700 ms 内、水平位移 ≥ 64 px 且 ≥ 竖直位移两倍、无选区、起点不在可横向滚动的元素里；沙箱 frame 里同判据经 `swipe` 消息上报），经 `onArticleSwipe` 回到阅读区。竖排时不翻条。沙箱 frame 上报的 `swipe` 不查用户激活（已定，2026-12-11 用户确认）：Chromium 不给成了滑动的触摸授予激活（Android 平板 Chromium 实测，查激活时沙箱里的左右滑全被丢掉），改为 400 ms 节流。Android 实测在浏览器 Chromium 页里跑真 popup.js（宿主文档与沙箱 frame 内左右滑各报 ±1，短滑不报），未在 App 内的 Android System WebView 上测。
 > - **页内监听按需挂载**：整条阅读的 wheel / keydown / touch 监听只在 `__fushiSetArticle` 进入时挂、退出时摘（BUG-1078 约定；扩展 content script 共用同一份 popup.js）。
 > - **词典组（D2）**：只收 MDX 词典；组按查词语言分，页脚「日语 · N 本 ▾」在已装可见词典的语言之间切换（含「全部」）。
+> - **审查修复（2026-12-14）**：
+>   - 依赖反转：dict_browse 只认 `DictBrowseReaderHost` / `DictBrowseArticleSurface` 两个窄接口，`DictionaryPopupWebView` 由词典页（`home_dictionary_page.dart` 的 `_DictBrowseArticleSurface`）构造；`DictionaryArticlePresentation` / `DictionaryBrowseBridge` 挪进只依赖 foundation 的 `dict_browse/dict_browse_presentation.dart`。翻阅整簇不再进 import 大环；阅读区焦点归属随词典页（BUG-5695 登记），不另立焦点所有者。
+>   - 状态只读一次：`DictBrowseController.refreshGroup` 带序号（只应用最后一次发起的），一次问齐全部可见词条词典的状态，词典组、可翻阅判定、查词结果里的翻阅桥都读这一份；读失败保留上一次的组与阅读位置，标 `groupFailed` 并给重试（不再当成「都不可翻阅」清空后退栈）。原生库缺导出照常抛错，不折成 `unsupported`。
+>   - 整条阅读的锚点请求：父页面不再对不透明源的沙箱 frame `postMessage(..., '*')`，辅助脚本随 `articleReady` 交一个 `MessagePort`，锚点请求只经它投递。
+>   - 宽 / 窄判据只在词典页最外层按页面实际宽度算一次，传给页头开关、搜索区「翻阅 ↗」、正文与返回键。
+>   - 偏好 `dict_browse_open_mode` / `dict_browse_match_mode` 收发枚举（`DictionaryPageMode` / `HeadwordMatch`），存储值不变。
 
 **第 5 批：书签 / 历史（D12 已定；需先拍板 D14）**
 - schema v188 两张表（+ 可选列）、迁移测试、仓库层、侧栏「书签 / 历史」。

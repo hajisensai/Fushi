@@ -16,6 +16,7 @@ import 'package:fushi/src/media/media_type.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/types/dictionary_media_type.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_page_mode.dart';
 import 'package:fushi/src/models/dictionary_maintenance_service.dart'
     show DictionaryMaintenanceService;
 import 'package:fushi/src/models/dictionary_repository.dart'
@@ -39,7 +40,9 @@ import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controller.dart'
     show DictBrowsePanel;
-import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_page_host.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_reader.dart'
+    show DictBrowseArticleSurface, DictBrowseReaderHost;
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_view.dart';
 import 'package:fushi/src/pages/implementations/dictionary_import_surface.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
@@ -196,7 +199,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         DictionaryPageMixin,
         WidgetsBindingObserver,
         SharedLookupPopupOwnerState<HomeDictionaryPage>
-    implements HomeDictionarySearchDebug {
+    implements HomeDictionarySearchDebug, DictBrowseReaderHost {
   @override
   AppModel get mixinAppModel => appModel;
 
@@ -244,25 +247,24 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     ],
   )..addListener(_onBrowseChanged);
 
-  /// 正文区上一次布局是不是宽屏（LayoutBuilder 记下，返回键 / 桥入口按它分流，与实际
-  /// 画出来的布局同一口径）。
+  /// 本页此刻是不是宽屏布局：页面最外层的 LayoutBuilder 一次算出、经
+  /// [_WideLayoutWatcher] 的生命周期方法记下（不在 builder 里赋值）。页头、搜索区、正文与
+  /// 返回键在 build 里一律用参数传下去的同一个值；只有事件回调（桥入口）读这个字段。
   bool _layoutWide = false;
 
   /// 上次按哪一版词典组刷新过翻阅桥（[DictBrowseSession.groupRevision]）。
   int _bridgeGroupRevision = -1;
 
-  late final DictBrowsePageHost _browseHost = DictBrowsePageHost(
-    page: this,
-    pushPopup: (text, rect, rubySpans, contextSentence) => _pushNestedPopup(
-      text,
-      rect,
-      reuseWarmSlot: true,
-      rubySpans: rubySpans,
-      contextSentence: contextSentence,
-    ),
-    syncPopupOverlay: _syncPopupOverlay,
-    advancedMiningOpenerFor: (key) => advancedMiningOpenerFor(key),
-  );
+  /// 翻阅阅读区的正文表面由本页造（依赖反转，见 [DictBrowseReaderHost]）：WebView 挂本页的
+  /// 查词弹窗栈与制卡回调，与查词结果区同一套。
+  @override
+  DictBrowseArticleSurface createArticleSurface() =>
+      _DictBrowseArticleSurface(this);
+
+  /// 阅读区 WebView 的高级制卡入口（[advancedMiningOpenerFor] 是受保护成员，经本页转交）。
+  OpenAdvancedMiningCallback? _articleMiningOpener(
+    GlobalKey<DictionaryPopupWebViewState> webViewKey,
+  ) => advancedMiningOpenerFor(webViewKey);
 
   /// 查词结果里的翻阅桥（可翻阅词典 + 文案）；null = 没有可翻阅的词典。
   DictionaryBrowseBridge? _browseBridge;
@@ -295,16 +297,22 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     unawaited(_browse.openFromLookup(dictionary, key, compact: !_layoutWide));
   }
 
-  /// 查词结果画完之后（绝不拖慢查词本身）：刷新可翻阅词典，再单独检索「本词典还有」
-  /// 的候选推给结果区。
+  /// 查词结果画完之后（绝不拖慢查词本身）：按翻阅会话最近一次读到的索引状态刷新可翻阅
+  /// 词典，再单独检索「本词典还有」的候选推给结果区。状态只由会话读（每次读完
+  /// [DictBrowseSession.groupRevision] +1，[_onBrowseChanged] 再调回这里），这里不另问引擎。
   Future<void> _refreshBrowseBridge() async {
     final DictionarySearchResult? result = _result;
     final int generation = ++_browseBridgeGeneration;
-    final DictionaryBrowseBridge? bridge = await resolveDictBrowseBridge(
-      engine: _browse.engine,
-      candidates: _browse.groups.allVisible(),
+    final DictBrowseSession session = _browse;
+    if (!session.controller.groupLoaded) {
+      // 还没读过状态：起会话读一次，读到后经 _onBrowseChanged 回到这里。读失败不改
+      // groupRevision，不会因此反复重读；下一次查词结果画完再试。
+      session.ensureStarted();
+      return;
+    }
+    final DictionaryBrowseBridge? bridge = dictBrowseBridgeFor(
+      session.bridgeDictionaries,
     );
-    if (!mounted || generation != _browseBridgeGeneration) return;
     if (bridge?.dictionaries.join('\u0000') !=
         _browseBridge?.dictionaries.join('\u0000')) {
       setState(() => _browseBridge = bridge);
@@ -326,7 +334,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     }.toList();
     final Map<String, Object?> candidates =
         await fetchDictBrowseBridgeCandidates(
-          engine: _browse.engine,
+          engine: session.engine,
           expressions: expressions,
           dictionaries: dictionaries,
           hiddenPrefixesOf:
@@ -377,8 +385,6 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       },
     );
   }
-
-  bool get _showsModeSwitch => _isWideLayout(MediaQuery.sizeOf(context).width);
 
   /// 查词弹窗栈与根 Overlay 浮层宿主。首页外壳里与游戏 tab 的 texthooker 共用同一个
   /// （只有一个常驻热槽 WebView，拍板台 design-shared-lookup-webview）；外壳外（独立
@@ -1065,23 +1071,56 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     });
   }
 
+  /// 宽 / 窄判据只有这一处：页面最外层按本页实际拿到的宽度算一次（侧栏占宽时页面
+  /// 比窗口窄，按窗口宽判会让页头开关与正文布局各说各的），作为参数传给页头、搜索区、
+  /// 正文与返回键。
   Widget _buildPage(BuildContext context) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        final bool wide = _isWideLayout(box.maxWidth);
+        return _WideLayoutWatcher(
+          wide: wide,
+          onChanged: _onLayoutWideChanged,
+          child: _buildPageFor(context, wide: wide),
+        );
+      },
+    );
+  }
+
+  /// [_WideLayoutWatcher] 在宽 / 窄变化时调（首次挂载也调，[initial] 为 true）。窄屏翻阅中
+  /// 转成宽屏（旋转 / 拉宽窗口）：推入层清零、宽屏接着翻阅——帧后做，不在 build 里通知。
+  void _onLayoutWideChanged(bool wide, {required bool initial}) {
+    _layoutWide = wide;
+    if (!wide || initial) return;
+    final DictBrowseSession? session = _browseSessionOrNull;
+    if (session == null ||
+        session.compactDepth == DictBrowseCompactDepth.none) {
+      return;
+    }
+    schedulePostFrame((_) => session.adoptWideLayout());
+  }
+
+  Widget _buildPageFor(BuildContext context, {required bool wide}) {
     // 所在保活 tab 藏着时不参与系统返回：看不见的页面不能吃掉用户的返回键，也
     // 不能在背后清自己的查询（HBK-AUDIT-017，与 [SectionPopScope] 同一判据）。
     final bool sectionVisible = SectionVisibility.of(context);
+    // 窄屏翻阅流的推入层；宽屏恒为 none（宽屏没有推入层）。
+    final DictBrowseCompactDepth compactDepth = wide
+        ? DictBrowseCompactDepth.none
+        : (_browseSessionOrNull?.compactDepth ?? DictBrowseCompactDepth.none);
     return PopScope(
       // TODO-931：常驻热槽永远占着 entries[0]，返回判据改用 hasVisiblePopup（隐藏热槽不拦返回）。
       canPop:
           !sectionVisible ||
           (!_hasActiveQuery &&
               !_hasVisiblePopup &&
-              _compactBrowseDepth == DictBrowseCompactDepth.none),
+              compactDepth == DictBrowseCompactDepth.none),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop || !sectionVisible) return;
         // 窄屏翻阅流：弹窗之外，返回先退一层推入页（词条 → 候选 → 查词）。宽屏没有推入
         // 层（转宽屏时已清零，见 [DictBrowseSession.adoptWideLayout]）。
         if (!_hasVisiblePopup &&
-            !_layoutWide &&
+            !wide &&
             (_browseSessionOrNull?.popCompact() ?? false)) {
           return;
         }
@@ -1124,13 +1163,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                   searching: _compactRootSearching(context),
                   build: (bool collapsed) => _buildCollapsibleHeader(
                     collapsed: collapsed,
-                    child: _buildPageHeader(),
+                    child: _buildPageHeader(wide: wide),
                   ),
                 ),
               Expanded(
                 child: DesktopContentLayout(
                   kind: DesktopContentKind.dictionary,
-                  child: _buildContentLayout(),
+                  child: _buildContentLayout(wide: wide),
                 ),
               ),
             ],
@@ -1140,40 +1179,23 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     );
   }
 
-  /// 窄屏翻阅流的推入层；宽屏恒为 none（宽屏没有推入层）。
-  DictBrowseCompactDepth get _compactBrowseDepth => _layoutWide
-      ? DictBrowseCompactDepth.none
-      : (_browseSessionOrNull?.compactDepth ?? DictBrowseCompactDepth.none);
-
   /// 正文区：宽屏主从、窄屏单栏（搜索区 + 同步进度 + 历史 / 结果）。
-  Widget _buildContentLayout() {
+  /// [wide] 是页面最外层算出的判据（见 [_buildPage]）；这里的 LayoutBuilder 只量正文
+  /// 宽度给宽屏主从分栏用，不再判宽 / 窄。
+  Widget _buildContentLayout({required bool wide}) {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints box) {
-        _layoutWide = _isWideLayout(box.maxWidth);
-        if (_layoutWide) {
-          final DictBrowseSession? session = _browseSessionOrNull;
-          if (session != null &&
-              session.compactDepth != DictBrowseCompactDepth.none) {
-            // 窄屏翻阅中转成宽屏：推入层清零、宽屏接着翻阅（下一帧，不在 build 里通知）。
-            WidgetsBinding.instance.addPostFrameCallback(
-              (_) => session.adoptWideLayout(),
-            );
-          }
+        if (wide) {
           // 宽屏翻阅（spec §7.1，模式开关在页头）：查词与翻阅两层都挂着、只交叉淡化可见
           // 的那层。不用 AnimatedSwitcher——它让旧子树多活一个过渡周期，淡出途中切回
           // 查词会出现两份持有 _resultWebViewKey / _resultStackKey 的查词子树。翻阅层
           // 第一次进入后才挂。
           final bool browse =
               DictBrowseSession.lastWideMode == DictionaryPageMode.browse;
-          final Duration duration = fushiMotionDuration(
-            context,
-            FushiMotion.medium,
-          );
           return Stack(
             children: <Widget>[
               _DictionaryModeLayer(
                 visible: !browse,
-                duration: duration,
                 child: KeyedSubtree(
                   key: const ValueKey<String>('dict_lookup_wide_view'),
                   child: _buildWideLayout(box.maxWidth),
@@ -1182,11 +1204,10 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
               if (browse || (_browseSessionOrNull?.wideViewMounted ?? false))
                 _DictionaryModeLayer(
                   visible: browse,
-                  duration: duration,
                   child: DictBrowseWideView(
                     key: const ValueKey<String>('dict_browse_wide_view'),
                     session: _browse,
-                    host: _browseHost,
+                    host: this,
                   ),
                 ),
             ],
@@ -1195,11 +1216,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
         // 窄屏：查词页之上叠翻阅流（偏好「打开词典页时 = 翻阅」时根就是翻阅）。
         return DictBrowseCompactFlow(
           session: _browse,
-          host: _browseHost,
-          browseRoot: appModel.prefsRepo.dictBrowseOpenMode == 'browse',
+          host: this,
+          browseRoot:
+              appModel.prefsRepo.dictBrowseOpenMode ==
+              DictionaryPageMode.browse,
           root: Column(
             children: [
-              _buildSearchRegion(),
+              _buildSearchRegion(wide: false),
               Expanded(child: _buildBody()),
             ],
           ),
@@ -1243,7 +1266,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           width: supportingPaneWidthForLayout(width),
           child: Column(
             children: <Widget>[
-              _buildSearchRegion(),
+              _buildSearchRegion(wide: true),
               Expanded(
                 child: FushiRefreshIndicator(
                   onRefresh: _pullToRefreshDictionary,
@@ -1323,8 +1346,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     unawaited(appModel.showDictionaryMenu(initialImportPaths: importPaths));
   }
 
-  Widget _buildPageHeader() {
-    if (_mastheadHeader(context)) return _buildMasthead();
+  Widget _buildPageHeader({required bool wide}) {
+    if (_mastheadHeader(context)) return _buildMasthead(wide: wide);
     return FushiPageHeader(
       title: t.nav_lookup,
       leading: widget.showBackButton
@@ -1336,7 +1359,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             )
           : null,
       actions: <Widget>[
-        if (_showsModeSwitch) _buildModeSwitch(),
+        if (wide) _buildModeSwitch(),
         // Apple：词典管理（导入 / 排序 / 启用）放在大标题的页头动作里——iOS 搜索栏
         // 右侧只留「取消」。MD3 把它放在搜索栏尾部的 tonal 圆钮（见搜索区）。
         ..._LookupPageSkin.of(
@@ -1357,7 +1380,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 二级页签（稿里的「查词 / 历史 / 词典」是示意，代码里历史与结果同屏主从、
   /// 词典管理是弹层），主按钮位也不另造（稿里的「OCR 查词」本页没有）。独立
   /// 路由的返回键作前导。
-  Widget _buildMasthead() {
+  Widget _buildMasthead({required bool wide}) {
     return FushiStaticMasthead(
       key: const ValueKey<String>('home-dictionary-masthead'),
       title: t.nav_lookup,
@@ -1370,7 +1393,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             )
           : null,
       actions: <Widget>[
-        if (_showsModeSwitch) _buildModeSwitch(),
+        if (wide) _buildModeSwitch(),
         ..._LookupPageSkin.of(
           context,
         ).headerManageActions(onTap: appModel.showDictionaryMenu),
@@ -1386,7 +1409,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 搜索区 = 搜索栏 + 其下的「最近搜索」面板（SearchView 式：搜索区持焦且框为空
   /// 时展开）。整块是一个 [TextFieldTapRegion]：触屏点建议 / 「取消」不算点在输入
   /// 框外，输入框不会先失焦把面板收掉、吞掉这一下点击。
-  Widget _buildSearchRegion() {
+  /// [wide]：页面判据（见 [_buildPage]）；窄屏才有「翻阅 ↗」。
+  Widget _buildSearchRegion({required bool wide}) {
     return KeyedSubtree(
       key: _searchRegionKey,
       child: TextFieldTapRegion(
@@ -1401,7 +1425,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
-              _buildSearchHeader(),
+              _buildSearchHeader(wide: wide),
               _buildRecentSearchesPanel(),
             ],
           ),
@@ -1410,7 +1434,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     );
   }
 
-  Widget _buildSearchHeader() {
+  Widget _buildSearchHeader({required bool wide}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final _LookupPageSkin skin = _LookupPageSkin.of(context);
     final double horizontalPadding = tokens.spacing.page;
@@ -1493,7 +1517,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             ),
           ),
           // 窄屏：查词页的「翻阅 ↗」带当前词推入翻阅候选页（spec §7.1）。
-          if (!_isWideLayout(MediaQuery.sizeOf(context).width))
+          if (!wide)
             Padding(
               padding: EdgeInsetsDirectional.only(
                 start: tokens.spacing.gap / 2,
@@ -3295,14 +3319,9 @@ final class _LookupPageAppleSkin extends _LookupPageSkin {
 
 /// 宽屏查词 / 翻阅两层之一：始终挂着，看不见时透明、不收指针 / 焦点 / 读屏、停掉动画。
 class _DictionaryModeLayer extends StatelessWidget {
-  const _DictionaryModeLayer({
-    required this.visible,
-    required this.duration,
-    required this.child,
-  });
+  const _DictionaryModeLayer({required this.visible, required this.child});
 
   final bool visible;
-  final Duration duration;
   final Widget child;
 
   @override
@@ -3317,7 +3336,7 @@ class _DictionaryModeLayer extends StatelessWidget {
             // 淡化本身的动画在外层（TickerMode 只停层内的动画，不然淡出会冻住）。
             child: AnimatedOpacity(
               opacity: visible ? 1 : 0,
-              duration: duration,
+              duration: fushiMotionDuration(context, FushiMotion.medium),
               curve: FushiMotion.standard,
               child: TickerMode(enabled: visible, child: child),
             ),
@@ -3326,4 +3345,142 @@ class _DictionaryModeLayer extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 翻阅阅读区的正文表面（[DictBrowseArticleSurface] 的实现）：一个整条阅读呈现的
+/// [DictionaryPopupWebView]，划词 / 链接退路走本页的查词弹窗栈（根 Overlay，BUG-3685 的
+/// 路由跟随照旧），制卡 / 收藏 / 高级制卡与查词结果区同一套回调（spec §6.1「制卡走现有
+/// onMineEntry 字段链」）。阅读区是本页正文的一部分：焦点归属与本页相同（本页登记在
+/// native_surface_focus_guard 的非持焦宿主里，BUG-5695），不另立焦点所有者。
+class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
+  _DictBrowseArticleSurface(this._page);
+
+  final _HomeDictionaryPageState _page;
+  final GlobalKey<DictionaryPopupWebViewState> _webViewKey =
+      GlobalKey<DictionaryPopupWebViewState>(debugLabel: 'dict-browse-article');
+
+  Rect _screenRect(Rect local) {
+    if (local == Rect.zero) return Rect.zero;
+    return popupWordScreenRect(
+      webViewKey: _webViewKey,
+      localRect: local,
+      fallback: local,
+    );
+  }
+
+  void _push(
+    String text,
+    Rect localRect,
+    List<FushiRubySpan> rubySpans,
+    String contextSentence,
+  ) => unawaited(
+    _page._pushNestedPopup(
+      text,
+      _screenRect(localRect),
+      reuseWarmSlot: true,
+      rubySpans: rubySpans,
+      contextSentence: contextSentence,
+    ),
+  );
+
+  @override
+  void lookupLinkText(String text, Rect localRect) =>
+      _push(text, localRect, const <FushiRubySpan>[], '');
+
+  @override
+  void scrollToAnchor(String anchor) =>
+      _webViewKey.currentState?.scrollArticleToAnchor(anchor);
+
+  @override
+  Future<void> mineFirstVisibleEntry() async {
+    await _webViewKey.currentState?.mineFirstVisibleEntry();
+  }
+
+  @override
+  Widget build({
+    required DictionarySearchResult result,
+    required DictionaryArticlePresentation article,
+    required void Function(String href, String text, Rect localRect)
+    onEntryLink,
+    required VoidCallback onRendered,
+    ValueChanged<int>? onSwipe,
+  }) {
+    final _HomeDictionaryPageState page = _page;
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => page._syncPopupOverlay(),
+    );
+    // 与查词结果区同一做法（BUG-054）：WebView 整块在中和器下渲染（净缩放 = 1），否则被
+    // 全局「界面大小」的 FittedBox 拉糊（DictionaryPopupWebView 对此有断言）。
+    return FushiAppUiScaleNeutralizer(
+      child: DictionaryPopupWebView(
+        key: _webViewKey,
+        // 阅读区是页面正文、不是弹窗：不登记弹窗快捷键（同查词结果区）。
+        shortcutRouting: DictionaryPopupShortcutRouting.none,
+        result: result,
+        article: article,
+        onEntryLink: onEntryLink,
+        onArticleSwipe: onSwipe,
+        onTextSelected:
+            (
+              String text,
+              Rect localRect,
+              List<FushiRubySpan> rubySpans,
+              String contextSentence,
+            ) => _push(text, localRect, rubySpans, contextSentence),
+        onLinkClick: lookupLinkText,
+        onMineEntry: page.onMineEntry,
+        onUpdateEntry: page.onUpdateEntry,
+        onDuplicateCheck: page.checkDuplicate,
+        onOverwriteTargetNoteId: page.findOverwriteTargetNoteId,
+        onMinedCardAction:
+            (Map<String, String> fields, {bool openChooser = false}) =>
+                page.onMinedCardAction(fields, openChooser: openChooser),
+        onQueueOverwrite: page.onQueueOverwrite,
+        onOpenInAnki: page.onOpenInAnki,
+        onFavoriteEntry: (Map<String, String> fields) =>
+            page.onFavoriteEntry(fields),
+        onFavoriteCheck: page.onFavoriteCheck,
+        onOpenAdvancedMining: page._articleMiningOpener(_webViewKey),
+        onRendered: onRendered,
+        // 阅读区填满一块固定大区域：Windows WebView2 渲染完补一次表面 nudge（TODO-1152）。
+        nudgeSurfaceOnRender: true,
+      ),
+    );
+  }
+}
+
+/// 把页面最外层算出的宽 / 窄判据交给页面 State：变化（以及首次挂载）时在生命周期方法里
+/// 回调一次，不在 LayoutBuilder 的 builder 里改页面状态。纯布局辅助，与设计系统无关。
+class _WideLayoutWatcher extends StatefulWidget {
+  const _WideLayoutWatcher({
+    required this.wide,
+    required this.onChanged,
+    required this.child,
+  });
+
+  final bool wide;
+  final void Function(bool wide, {required bool initial}) onChanged;
+  final Widget child;
+
+  @override
+  State<_WideLayoutWatcher> createState() => _WideLayoutWatcherState();
+}
+
+class _WideLayoutWatcherState extends State<_WideLayoutWatcher> {
+  @override
+  void initState() {
+    super.initState();
+    widget.onChanged(widget.wide, initial: true);
+  }
+
+  @override
+  void didUpdateWidget(_WideLayoutWatcher oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.wide != widget.wide) {
+      widget.onChanged(widget.wide, initial: false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

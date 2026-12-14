@@ -9,6 +9,7 @@ import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_engine.d
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 词典管理详情里的「翻阅」分组（D17：隐藏前缀在每本词典的设置里，默认空；另带这本的
 /// 「按竖排显示」）。只对能翻阅的词典画（`headwordStates` = ready / missing）；其余格式
@@ -41,11 +42,22 @@ class _DictBrowseDictionarySettingsSectionState
     extends State<DictBrowseDictionarySettingsSection> {
   late Future<HeadwordIndexState> _state = _load();
 
+  /// 读不到状态（引擎出错）：记进错误日志，这一节不画（FutureBuilder 持有错误）——
+  /// 不折成「不可翻阅」，错误日志里看得到原因。
   Future<HeadwordIndexState> _load() async {
-    final Map<String, HeadwordIndexState> states = await widget.engine.states(
-      <String>[widget.dictionaryName],
-    );
-    return states[widget.dictionaryName] ?? HeadwordIndexState.unsupported;
+    try {
+      final Map<String, HeadwordIndexState> states = await widget.engine.states(
+        <String>[widget.dictionaryName],
+      );
+      return states[widget.dictionaryName] ?? HeadwordIndexState.unsupported;
+    } on Object catch (e, stack) {
+      ErrorLogService.instance.log(
+        'DictBrowseDictionarySettingsSection.load',
+        e,
+        stack,
+      );
+      rethrow;
+    }
   }
 
   @override

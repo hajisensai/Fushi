@@ -53,22 +53,16 @@ abstract interface class DictBrowseEngine {
 }
 
 /// [DictBrowseEngine] 的生产实现：原样转发 `FushiDicts.headword*`。
+///
+/// 原生库是硬依赖（CLAUDE.md「Rust 胖核心」）：缺导出的 [NativeLibraryUnavailableError]
+/// 照常抛给调用方、由界面报错，不在这里折成「不可翻阅」——那会让翻阅入口无声消失。
+/// 测试宿主一律注入假引擎，不经这里。
 class FushiDictsBrowseEngine implements DictBrowseEngine {
   const FushiDictsBrowseEngine();
 
   @override
-  Future<Map<String, HeadwordIndexState>> states(
-    List<String> dictionaries,
-  ) async {
-    try {
-      return await FushiDicts.headwordStates(dictionaries);
-    } on NativeLibraryUnavailableError {
-      // 随包库缺翻阅导出（旧引擎 / 测试宿主）：一律当不可翻阅，翻阅入口自然不出。
-      return <String, HeadwordIndexState>{
-        for (final String d in dictionaries) d: HeadwordIndexState.unsupported,
-      };
-    }
-  }
+  Future<Map<String, HeadwordIndexState>> states(List<String> dictionaries) =>
+      FushiDicts.headwordStates(dictionaries);
 
   @override
   Future<HeadwordSearchResult> search(
@@ -88,13 +82,7 @@ class FushiDictsBrowseEngine implements DictBrowseEngine {
   );
 
   @override
-  void cancel(int channel) {
-    try {
-      FushiDicts.headwordCancel(channel);
-    } on NativeLibraryUnavailableError {
-      // 随包库缺这个导出：没有可取消的检索。
-    }
-  }
+  void cancel(int channel) => FushiDicts.headwordCancel(channel);
 
   @override
   Future<List<HeadwordRow>> window(

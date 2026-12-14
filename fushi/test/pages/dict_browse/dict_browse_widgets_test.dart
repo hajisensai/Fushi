@@ -4,9 +4,10 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controller.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_dictionary_settings.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_reader.dart';
+import 'package:fushi/src/models/dictionary_page_mode.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_view.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_widgets.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,13 +17,23 @@ import 'fake_dict_browse_engine.dart';
 /// 阅读区宿主替身：不起 WebView，画一行「呈现 + 记录」文字，链接 / 划词由用例直接调。
 class _FakeReaderHost implements DictBrowseReaderHost {
   final List<String> lookedUp = <String>[];
+  final List<String> scrolledTo = <String>[];
+  int mined = 0;
   void Function(String href, String text, Rect rect)? lastOnEntryLink;
   DictionaryArticlePresentation? lastArticle;
   ValueChanged<int>? lastOnSwipe;
 
   @override
-  Widget buildArticleWebView({
-    required GlobalKey<DictionaryPopupWebViewState> webViewKey,
+  DictBrowseArticleSurface createArticleSurface() => _FakeArticleSurface(this);
+}
+
+class _FakeArticleSurface implements DictBrowseArticleSurface {
+  _FakeArticleSurface(this.host);
+
+  final _FakeReaderHost host;
+
+  @override
+  Widget build({
     required DictionarySearchResult result,
     required DictionaryArticlePresentation article,
     required void Function(String href, String text, Rect localRect)
@@ -30,9 +41,9 @@ class _FakeReaderHost implements DictBrowseReaderHost {
     required VoidCallback onRendered,
     ValueChanged<int>? onSwipe,
   }) {
-    lastOnEntryLink = onEntryLink;
-    lastOnSwipe = onSwipe;
-    lastArticle = article;
+    host.lastOnEntryLink = onEntryLink;
+    host.lastOnSwipe = onSwipe;
+    host.lastArticle = article;
     return Text(
       'article:${article.dictionary}:${article.vertical}:'
       '${result.entries.map((DictionaryEntry e) => e.meaning).join("|")}',
@@ -41,11 +52,13 @@ class _FakeReaderHost implements DictBrowseReaderHost {
   }
 
   @override
-  void lookupLinkText(
-    GlobalKey<DictionaryPopupWebViewState> webViewKey,
-    String text,
-    Rect localRect,
-  ) => lookedUp.add(text);
+  void lookupLinkText(String text, Rect localRect) => host.lookedUp.add(text);
+
+  @override
+  void scrollToAnchor(String anchor) => host.scrolledTo.add(anchor);
+
+  @override
+  Future<void> mineFirstVisibleEntry() async => host.mined++;
 }
 
 const List<DictBrowseDictionary> _group = <DictBrowseDictionary>[
@@ -102,7 +115,7 @@ void main() {
   testWidgets('检索栏：候选按词典分组，组头带词典名与计数，点行打开阅读', (WidgetTester tester) async {
     final DictBrowseController c = DictBrowseController(
       engine: _engine(),
-      groupOf: () => _group,
+      groupOf: (_) => _group,
       hiddenPrefixesOf: (_) => const <String>[],
     );
     addTearDown(c.dispose);
@@ -153,7 +166,7 @@ void main() {
     final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
     final DictBrowseController c = DictBrowseController(
       engine: _engine(),
-      groupOf: () => _group,
+      groupOf: (_) => _group,
       hiddenPrefixesOf: (_) => const <String>[],
     );
     addTearDown(c.dispose);
@@ -467,7 +480,7 @@ void main() {
     final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
     final DictBrowseController c = DictBrowseController(
       engine: _engine(),
-      groupOf: () => _group,
+      groupOf: (_) => _group,
       hiddenPrefixesOf: (_) => const <String>[],
     );
     addTearDown(c.dispose);
@@ -507,7 +520,7 @@ void main() {
     final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
     final DictBrowseController c = DictBrowseController(
       engine: _engine(),
-      groupOf: () => _group,
+      groupOf: (_) => _group,
       hiddenPrefixesOf: (_) => const <String>[],
     );
     addTearDown(c.dispose);
@@ -547,7 +560,7 @@ void main() {
           id.startsWith('search:') || id.startsWith('records:');
     final DictBrowseController c = DictBrowseController(
       engine: engine,
-      groupOf: () => _group,
+      groupOf: (_) => _group,
       hiddenPrefixesOf: (_) => const <String>[],
     );
     addTearDown(c.dispose);
@@ -614,7 +627,7 @@ void main() {
     final FakeDictBrowseEngine engine = _engine();
     final DictBrowseController c = DictBrowseController(
       engine: engine,
-      groupOf: () => _group,
+      groupOf: (_) => _group,
       hiddenPrefixesOf: (_) => const <String>[],
     );
     addTearDown(c.dispose);
@@ -650,7 +663,7 @@ void main() {
   ) async {
     final DictBrowseController c = DictBrowseController(
       engine: _engine(),
-      groupOf: () => _group,
+      groupOf: (_) => _group,
       hiddenPrefixesOf: (_) => const <String>[],
     );
     addTearDown(c.dispose);
@@ -735,13 +748,148 @@ void main() {
     );
   });
 
+  testWidgets('会话一次重读只问一次引擎：词典组、可翻阅状态与翻阅桥共用这一份', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final FakeDictBrowseEngine engine = _engine()
+      ..stateOverrides['KOUJIEN'] = HeadwordIndexState.missing;
+    final DictBrowseSession s = DictBrowseSession(
+      prefs: prefs,
+      dictionaries: () => <Dictionary>[
+        Dictionary(name: 'YOMI', formatKey: 'yomichan', order: 0),
+        Dictionary(name: 'DAIJIRIN', formatKey: 'yomichan', order: 1),
+        Dictionary(name: 'KOUJIEN', formatKey: 'yomichan', order: 2),
+      ],
+      selection: () => DictionarySelection.nothingHidden,
+      engine: engine,
+    );
+    addTearDown(s.dispose);
+    await tester.runAsync(s.refresh);
+    expect(engine.statesCalls, 1);
+    expect(s.groupRevision, 1);
+    expect(
+      s.controller.buildingDictionaries.map((DictBrowseDictionary d) => d.name),
+      <String>['KOUJIEN'],
+    );
+    expect(
+      s.bridgeDictionaries.map((DictBrowseDictionary d) => d.name),
+      <String>['DAIJIRIN'],
+      reason: '桥只给索引就绪的，建索引中的不给',
+    );
+    expect(dictBrowseBridgeFor(s.bridgeDictionaries)?.dictionaries, <String>[
+      'DAIJIRIN',
+    ]);
+    expect(dictBrowseBridgeFor(const <DictBrowseDictionary>[]), isNull);
+  });
+
+  testWidgets('M6：词典组变了（补建完成）→ groupRevision 前进、桥换成新的；读失败不动桥', (
+    WidgetTester tester,
+  ) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    final FakeDictBrowseEngine engine = _engine()
+      ..stateOverrides['KOUJIEN'] = HeadwordIndexState.missing;
+    final ValueNotifier<int> indexes = ValueNotifier<int>(0);
+    addTearDown(indexes.dispose);
+    final DictBrowseSession s = _mdxSession(prefs, engine, refreshOn: indexes);
+    addTearDown(s.dispose);
+    final List<int> revisions = <int>[];
+    s.addListener(() => revisions.add(s.groupRevision));
+    s.ensureStarted();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(revisions.last, 1);
+    expect(
+      s.bridgeDictionaries.map((DictBrowseDictionary d) => d.name),
+      <String>['DAIJIRIN'],
+    );
+    engine.stateOverrides.remove('KOUJIEN');
+    indexes.value++;
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(revisions.last, 2, reason: '补建完成的通知让会话重读、桥按新状态重建');
+    expect(
+      s.bridgeDictionaries.map((DictBrowseDictionary d) => d.name),
+      <String>['DAIJIRIN', 'KOUJIEN'],
+    );
+    engine.fail = (String id) => id == 'states';
+    indexes.value++;
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    expect(s.groupRevision, 2, reason: '读失败不算新的一版，词典页不据此重建桥');
+    expect(s.controller.groupFailed, isTrue);
+    expect(
+      s.bridgeDictionaries.map((DictBrowseDictionary d) => d.name),
+      <String>['DAIJIRIN', 'KOUJIEN'],
+      reason: '读失败保留上一次的状态',
+    );
+  });
+
+  testWidgets('首次读词典组失败：检索栏与索引栏给错误与重试，重试后恢复', (WidgetTester tester) async {
+    final FakeDictBrowseEngine engine = _engine()
+      ..fail = (String id) => id == 'states';
+    final DictBrowseController c = DictBrowseController(
+      engine: engine,
+      groupOf: (_) => _group,
+      hiddenPrefixesOf: (_) => const <String>[],
+    );
+    addTearDown(c.dispose);
+    await tester.runAsync(c.refreshGroup);
+    await tester.pumpWidget(
+      _app(
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: DictBrowseSearchPane(
+                controller: c,
+                onOpen: (String d, String k) {},
+              ),
+            ),
+            Expanded(
+              child: DictBrowseIndexPane(
+                controller: c,
+                onOpenHeadword: (String d, String k) {},
+                onOpenSpecial: (String d, SpecialKeyPage p) {},
+                onOpenAbout: (String d) {},
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_group_error')),
+      findsNWidgets(2),
+    );
+    expect(find.text(t.dict_browse_no_dictionaries), findsNothing);
+    engine.fail = null;
+    await tester.runAsync(c.retryGroup);
+    // 重试成功后索引栏接着取分段（真异步），等它落定；索引栏取数中有不定进度动画，
+    // 不用 pumpAndSettle。
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    expect(c.groupFailed, isFalse);
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_group_error')),
+      findsNothing,
+    );
+    expect(find.text(t.dict_browse_search_prompt), findsOneWidget);
+  });
+
+  test('L9：「在 X 中翻阅」只认桥里推过去的词典、键非空', () {
+    final DictionaryBrowseBridge bridge = dictBrowseBridgeFor(_group)!;
+    expect(bridge.acceptOpenRequest(<Object?>['DAIJIRIN', 'きく']), (
+      dictionary: 'DAIJIRIN',
+      key: 'きく',
+    ));
+    expect(bridge.acceptOpenRequest(<Object?>['OTHER', 'きく']), isNull);
+    expect(bridge.acceptOpenRequest(<Object?>['DAIJIRIN', '']), isNull);
+    expect(bridge.acceptOpenRequest(<Object?>['DAIJIRIN']), isNull);
+    expect(bridge.acceptOpenRequest(<Object?>[null, null]), isNull);
+  });
+
   testWidgets('记录全被判空时：阅读区拿到「本条无可显示的内容」文案，上一条 / 下一条照常可用', (
     WidgetTester tester,
   ) async {
     final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
     final DictBrowseController c = DictBrowseController(
       engine: _engine(),
-      groupOf: () => _group,
+      groupOf: (_) => _group,
       hiddenPrefixesOf: (_) => const <String>[],
     );
     addTearDown(c.dispose);

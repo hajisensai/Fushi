@@ -10,8 +10,8 @@ import 'package:fushi/src/utils/components/content_language_picker.dart';
 /// 语言默认取顺序里第一本可见词典的词头语言；页脚的「日语 · 9 本 ▾」可在已装词典的语言
 /// 之间换（会话内记住，不落偏好）。词典是否可翻阅由引擎的 `headwordStates` 判：不能
 /// 按 `formatKey` 认 MDX——本机导入（MDX / DSL / Yomitan 一律走 native 导入器）都以
-/// `formatKey: 'yomichan'` 落库。引擎对 Yomitan 这类非简单词典回 `unsupported`，会话
-/// 先把这些名字记进 [unsupported]，组里就只剩可翻阅 / 建索引中的。
+/// `formatKey: 'yomichan'` 落库。引擎对 Yomitan 这类非简单词典回 `unsupported`，
+/// [resolve] 把这些名字排除，组里就只剩可翻阅 / 建索引中的。
 class DictBrowseGroups {
   DictBrowseGroups({required this.dictionaries, required this.selection});
 
@@ -26,8 +26,22 @@ class DictBrowseGroups {
 
   static const String allLanguages = '';
 
-  /// 引擎说不能翻阅的词典（`HeadwordIndexState.unsupported`），由会话每次重读时更新。
-  Set<String> unsupported = const <String>{};
+  /// 引擎说不能翻阅的词典（`HeadwordIndexState.unsupported`）：最近一次 [resolve] 的结果。
+  Set<String> _unsupported = const <String>{};
+  Set<String> get unsupported => _unsupported;
+
+  /// 按刚读到的索引状态（[termDictionaryNames] 全部词典的）定下哪些不能翻阅，返回此刻的
+  /// 词典组。状态里没有的词典按不能翻阅算。由控制器每次重读成功后调（读失败不调，组
+  /// 保持上一次）。
+  List<DictBrowseDictionary> resolve(Map<String, HeadwordIndexState> states) {
+    _unsupported = <String>{
+      for (final String n in termDictionaryNames())
+        if ((states[n] ?? HeadwordIndexState.unsupported) ==
+            HeadwordIndexState.unsupported)
+          n,
+    };
+    return group();
+  }
 
   /// 查词此刻可见的全部词条词典名（会话据此一次问齐引擎状态）。
   List<String> termDictionaryNames() => <String>[
@@ -41,7 +55,7 @@ class DictBrowseGroups {
       for (final Dictionary d in dictionaries())
         if (d.type == DictionaryType.term &&
             !sel.hiddenDictionaryNames.contains(d.name) &&
-            (includeUnsupported || !unsupported.contains(d.name)))
+            (includeUnsupported || !_unsupported.contains(d.name)))
           d.name: d,
     };
     final List<Dictionary> ordered = <Dictionary>[

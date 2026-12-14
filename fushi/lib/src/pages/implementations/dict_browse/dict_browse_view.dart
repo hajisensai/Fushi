@@ -4,22 +4,20 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/models/dictionary_page_mode.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_controller.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_engine.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_group.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_reader.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_widgets.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_action_menu.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/utils/misc/error_log_service.dart';
-
-/// 词典页的两种模式（spec §7.1）。
-enum DictionaryPageMode { lookup, browse }
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 窄屏翻阅流里推入的层：候选页（检索 / 索引）→ 词条页。
 enum DictBrowseCompactDepth { none, list, article }
@@ -41,20 +39,16 @@ class DictBrowseSession extends ChangeNotifier {
        engine = engine ?? const FushiDictsBrowseEngine() {
     controller = DictBrowseController(
       engine: this.engine,
-      groupOf: groups.group,
+      candidatesOf: groups.termDictionaryNames,
+      groupOf: groups.resolve,
       hiddenPrefixesOf: prefs.dictBrowseHiddenKeyPrefixesOf,
-      match: prefs.dictBrowseMatchMode == 'exact'
-          ? HeadwordMatch.exact
-          : HeadwordMatch.prefix,
+      match: prefs.dictBrowseMatchMode,
       defaultDictionary: () {
         final String name = prefs.dictBrowseDefaultDictionary;
         return name.isEmpty ? null : name;
       },
-      onMatchChanged: (HeadwordMatch m) => unawaited(
-        prefs.setDictBrowseMatchMode(
-          m == HeadwordMatch.exact ? 'exact' : 'prefix',
-        ),
-      ),
+      onMatchChanged: (HeadwordMatch m) =>
+          unawaited(prefs.setDictBrowseMatchMode(m)),
     );
   }
 
@@ -140,30 +134,22 @@ class DictBrowseSession extends ChangeNotifier {
     unawaited(refresh());
   }
 
-  /// 重读词典组与各本状态，完成后通知（[groupRevision] +1）。先问齐全部可见词条词典的
-  /// 索引状态，把不能翻阅的（Yomitan 等）排出词典组——组的语言、计数都只看可翻阅的。
+  /// 重读词典组与各本状态（只经 [DictBrowseController.refreshGroup] 问一次引擎：全部可见
+  /// 词条词典的状态先把不能翻阅的排出词典组，再分可翻阅 / 建索引中）。应用了新结果才
+  /// [groupRevision] +1 并通知；读失败由控制器保留上一次的结果并标 `groupFailed`。
   Future<void> refresh() async {
-    final List<String> names = groups.termDictionaryNames();
-    try {
-      final Map<String, HeadwordIndexState> states = names.isEmpty
-          ? const <String, HeadwordIndexState>{}
-          : await engine.states(names);
-      if (_disposed) return;
-      groups.unsupported = <String>{
-        for (final String n in names)
-          if ((states[n] ?? HeadwordIndexState.unsupported) ==
-              HeadwordIndexState.unsupported)
-            n,
-      };
-    } on Object catch (e, stack) {
-      // 问不到就沿用上一次的判断；控制器自己再按状态分可翻阅 / 建索引中。
-      ErrorLogService.instance.log('DictBrowseSession.refresh', e, stack);
-    }
-    await controller.refreshGroup();
-    if (_disposed) return;
+    final bool applied = await controller.refreshGroup();
+    if (_disposed || !applied) return;
     groupRevision++;
     notifyListeners();
   }
+
+  /// 查词结果里可以「在 X 中翻阅」的词典：全部可见词条词典（不分组的语言）里索引就绪的，
+  /// 按查词顺序。读的是最近一次 [refresh] 的状态，不另问引擎。
+  List<DictBrowseDictionary> get bridgeDictionaries => <DictBrowseDictionary>[
+    for (final DictBrowseDictionary d in groups.allVisible())
+      if (controller.stateOf(d.name) == HeadwordIndexState.ready) d,
+  ];
 
   /// 同一轮里的多个变更（删词典会连发几次）只重读一次。
   void _scheduleRefresh() {
@@ -294,20 +280,30 @@ class DictBrowseWideView extends StatefulWidget {
   State<DictBrowseWideView> createState() => _DictBrowseWideViewState();
 }
 
-class _DictBrowseWideViewState extends State<DictBrowseWideView> {
-  @override
-  void initState() {
-    super.initState();
-    widget.session.ensureStarted();
-    widget.session.addListener(_changed);
-    widget.session.controller.addListener(_changed);
+class _DictBrowseWideViewState extends State<DictBrowseWideView>
+    with StateResourceScope<DictBrowseWideView> {
+  static const Object _sessionSlot = #dictBrowseWideSession;
+  static const Object _controllerSlot = #dictBrowseWideController;
+
+  void _listenSession() {
+    listenTo(widget.session, _changed, slot: _sessionSlot);
+    listenTo(widget.session.controller, _changed, slot: _controllerSlot);
   }
 
   @override
-  void dispose() {
-    widget.session.removeListener(_changed);
-    widget.session.controller.removeListener(_changed);
-    super.dispose();
+  void initState() {
+    super.initState();
+    _listenSession();
+    widget.session.ensureStarted();
+  }
+
+  @override
+  void didUpdateWidget(DictBrowseWideView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.session, widget.session)) {
+      _listenSession();
+      widget.session.ensureStarted();
+    }
   }
 
   void _changed() {
@@ -430,11 +426,14 @@ class DictBrowseCompactFlow extends StatefulWidget {
   State<DictBrowseCompactFlow> createState() => _DictBrowseCompactFlowState();
 }
 
-class _DictBrowseCompactFlowState extends State<DictBrowseCompactFlow> {
+class _DictBrowseCompactFlowState extends State<DictBrowseCompactFlow>
+    with StateResourceScope<DictBrowseCompactFlow> {
+  static const Object _sessionSlot = #dictBrowseCompactSession;
+
   @override
   void initState() {
     super.initState();
-    widget.session.addListener(_changed);
+    listenTo(widget.session, _changed, slot: _sessionSlot);
     widget.session.browseRoot = widget.browseRoot;
     if (widget.browseRoot) widget.session.ensureStarted();
   }
@@ -442,16 +441,14 @@ class _DictBrowseCompactFlowState extends State<DictBrowseCompactFlow> {
   @override
   void didUpdateWidget(DictBrowseCompactFlow oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final bool sessionChanged = !identical(oldWidget.session, widget.session);
+    if (sessionChanged) {
+      listenTo(widget.session, _changed, slot: _sessionSlot);
+    }
     widget.session.browseRoot = widget.browseRoot;
-    if (widget.browseRoot && !oldWidget.browseRoot) {
+    if (widget.browseRoot && (sessionChanged || !oldWidget.browseRoot)) {
       widget.session.ensureStarted();
     }
-  }
-
-  @override
-  void dispose() {
-    widget.session.removeListener(_changed);
-    super.dispose();
   }
 
   void _changed() {
@@ -518,18 +515,24 @@ class DictBrowseCompactListPage extends StatefulWidget {
       _DictBrowseCompactListPageState();
 }
 
-class _DictBrowseCompactListPageState extends State<DictBrowseCompactListPage> {
+class _DictBrowseCompactListPageState extends State<DictBrowseCompactListPage>
+    with StateResourceScope<DictBrowseCompactListPage> {
+  static const Object _controllerSlot = #dictBrowseCompactListController;
+
   @override
   void initState() {
     super.initState();
+    listenTo(widget.session.controller, _changed, slot: _controllerSlot);
     widget.session.ensureStarted();
-    widget.session.controller.addListener(_changed);
   }
 
   @override
-  void dispose() {
-    widget.session.controller.removeListener(_changed);
-    super.dispose();
+  void didUpdateWidget(DictBrowseCompactListPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.session, widget.session)) {
+      listenTo(widget.session.controller, _changed, slot: _controllerSlot);
+      widget.session.ensureStarted();
+    }
   }
 
   void _changed() {
@@ -727,19 +730,10 @@ Future<Map<String, Object?>> fetchDictBrowseBridgeCandidates({
   return out;
 }
 
-/// 查词结果区的翻阅桥数据：可翻阅（索引就绪）的词典 + 按钮文案。
-Future<DictionaryBrowseBridge?> resolveDictBrowseBridge({
-  required DictBrowseEngine engine,
-  required List<DictBrowseDictionary> candidates,
-}) async {
-  if (candidates.isEmpty) return null;
-  final Map<String, HeadwordIndexState> states = await engine.states(<String>[
-    for (final DictBrowseDictionary d in candidates) d.name,
-  ]);
-  final List<DictBrowseDictionary> ready = <DictBrowseDictionary>[
-    for (final DictBrowseDictionary d in candidates)
-      if (states[d.name] == HeadwordIndexState.ready) d,
-  ];
+/// 查词结果区的翻阅桥数据：可翻阅（索引就绪）的词典 + 按钮文案。[ready] 取
+/// [DictBrowseSession.bridgeDictionaries]（会话最近一次读到的状态，不另问引擎）；
+/// 空 = 没有可翻阅的词典，不画桥。
+DictionaryBrowseBridge? dictBrowseBridgeFor(List<DictBrowseDictionary> ready) {
   if (ready.isEmpty) return null;
   return DictionaryBrowseBridge(
     dictionaries: <String>[for (final DictBrowseDictionary d in ready) d.name],

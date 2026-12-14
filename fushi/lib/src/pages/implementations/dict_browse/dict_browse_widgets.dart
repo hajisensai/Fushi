@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 // ── 词典标识 ────────────────────────────────────────────────────────────
 
@@ -215,7 +216,10 @@ class DictBrowseSearchPane extends StatefulWidget {
   State<DictBrowseSearchPane> createState() => _DictBrowseSearchPaneState();
 }
 
-class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane> {
+class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane>
+    with StateResourceScope<DictBrowseSearchPane> {
+  static const Object _controllerSlot = #dictBrowseSearchPaneController;
+
   late final TextEditingController _text = TextEditingController(
     text: widget.controller.query,
   );
@@ -224,21 +228,19 @@ class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane> {
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onController);
+    listenTo(widget.controller, _onController, slot: _controllerSlot);
   }
 
   @override
   void didUpdateWidget(DictBrowseSearchPane oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_onController);
-      widget.controller.addListener(_onController);
+      listenTo(widget.controller, _onController, slot: _controllerSlot);
     }
   }
 
   @override
   void dispose() {
-    widget.controller.removeListener(_onController);
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -330,6 +332,14 @@ class _DictBrowseSearchPaneState extends State<DictBrowseSearchPane> {
 
   Widget _buildResults(BuildContext context) {
     final DictBrowseController c = widget.controller;
+    // 词典组读失败且手上没有可用的词典（首次就失败）：给错误与重试，不当作「没有词典」。
+    // 之前读到过的话保留那一份接着用（读失败不清阅读位置，见 groupFailed）。
+    if (c.groupFailed && c.readyDictionaries.isEmpty) {
+      return DictBrowseErrorState(
+        key: const ValueKey<String>('dict_browse_group_error'),
+        onRetry: () => unawaited(c.retryGroup()),
+      );
+    }
     if (c.groupLoaded && c.readyDictionaries.isEmpty) {
       return Center(
         child: FushiPlaceholderMessage(
@@ -590,39 +600,36 @@ class DictBrowseIndexPane extends StatefulWidget {
   State<DictBrowseIndexPane> createState() => _DictBrowseIndexPaneState();
 }
 
-class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane> {
-  // 分段总览 / 分段列表每换一次视图取一个新序号做键：AnimatedSwitcher 里旧视图还在淡出时
-  // 切回同一视图（总览 → 某段 → 总览），同名键会在它的 Stack 里出现两次。
+class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane>
+    with StateResourceScope<DictBrowseIndexPane> {
+  static const Object _controllerSlot = #dictBrowseIndexPaneController;
+
+  // 分段总览 / 分段列表每换进一次视图就换一个新的身份对象做键（ObjectKey）：
+  // AnimatedSwitcher 里旧视图还在淡出时切回同一视图（总览 → 某段 → 总览），按视图名
+  // 做键会在它的 Stack 里出现两次。身份对象只在本 State 里比较，不出进程、不拼字符串。
   String _view = '';
-  int _viewSerial = 0;
+  Object _viewIdentity = Object();
 
   Key _viewKey(String view) {
     if (view != _view) {
       _view = view;
-      _viewSerial++;
+      _viewIdentity = Object();
     }
-    return ValueKey<String>('$view#$_viewSerial');
+    return ObjectKey(_viewIdentity);
   }
 
   @override
   void initState() {
     super.initState();
-    widget.controller.addListener(_onController);
+    listenTo(widget.controller, _onController, slot: _controllerSlot);
   }
 
   @override
   void didUpdateWidget(DictBrowseIndexPane oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, widget.controller)) {
-      oldWidget.controller.removeListener(_onController);
-      widget.controller.addListener(_onController);
+      listenTo(widget.controller, _onController, slot: _controllerSlot);
     }
-  }
-
-  @override
-  void dispose() {
-    widget.controller.removeListener(_onController);
-    super.dispose();
   }
 
   void _onController() {
@@ -662,6 +669,12 @@ class _DictBrowseIndexPaneState extends State<DictBrowseIndexPane> {
   Widget build(BuildContext context) {
     final DictBrowseController c = widget.controller;
     final String? dict = c.indexDictionary;
+    if (dict == null && c.groupFailed) {
+      return DictBrowseErrorState(
+        key: const ValueKey<String>('dict_browse_group_error'),
+        onRetry: () => unawaited(c.retryGroup()),
+      );
+    }
     if (dict == null) {
       return Center(
         child: FushiPlaceholderMessage(
