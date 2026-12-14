@@ -756,14 +756,17 @@ SettingsDestination buildLookupDestination() {
             resetValue: (SettingsContext settingsContext) =>
                 settingsContext.appModel.defaultMaximumDictionaryTermsInResult,
             onChanged: (SettingsContext settingsContext, num value) {
+              // 不清查词缓存：条数上限本来就在缓存键里（buildSearchCacheKey /
+              // buildFfiLookupCacheKey），新值查的是新键，旧键的结果由 LRU 自然淘汰。
               settingsContext.appModel.prefsRepo.setMaximumTerms(value.toInt());
-              settingsContext.appModel.dictRepo.clearDictionaryResultsCache();
               settingsContext.refresh();
             },
           ),
           // 词典扫描窗口（反馈 ezCjUoU2QM）：查词、整词高亮长度、分词共用一个值
-          // （FushiDicts.scanLength 经偏好读取）。缓存键已带窗口，清缓存只为释放旧窗口
-          // 下的结果、让当前查词结果按新窗口重查。
+          // （FushiDicts.scanLength 经偏好读取）。改窗口不清任何缓存：查词结果缓存、
+          // 弹窗缓存、引擎 isolate 的原始结果缓存、分词缓存的键全都带窗口
+          // （scanLengthCacheSuffix / TokenizationService 的键），新窗口查的是新键，
+          // 旧窗口的条目由 LRU 自然淘汰。
           SettingsNumberItem(
             id: 'lookup.scan_length',
             title: t.settings_lookup_scan_length_title,
@@ -782,13 +785,11 @@ SettingsDestination buildLookupDestination() {
                 ),
             onReset: (SettingsContext settingsContext) async {
               await settingsContext.appModel.prefsRepo.clearLookupScanLength();
-              settingsContext.appModel.dictRepo.clearDictionaryResultsCache();
             },
             onChanged: (SettingsContext settingsContext, num value) async {
               await settingsContext.appModel.prefsRepo.setLookupScanLength(
                 value.toInt(),
               );
-              settingsContext.appModel.dictRepo.clearDictionaryResultsCache();
               settingsContext.refresh();
             },
           ),
