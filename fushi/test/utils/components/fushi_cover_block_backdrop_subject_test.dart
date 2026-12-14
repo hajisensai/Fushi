@@ -30,7 +30,7 @@ void main() {
           fushiCoverBlockBackdropPlacement(w, h, horimiyaAspect);
       const double sw = h * horimiyaAspect;
       expect(wide.rect, Rect.fromLTWH(w - sw, 0, sw, h));
-      final double oldStart = (sw - w) / sw;
+      const double oldStart = (sw - w) / sw;
       expect(wide.fadeStart, moreOrLessEquals(oldStart));
       expect(wide.fadeEnd, moreOrLessEquals(oldStart + (1 - oldStart) * 0.45));
       // 比色块窄（16:9）：整张露出，渐隐 0 → 45%。

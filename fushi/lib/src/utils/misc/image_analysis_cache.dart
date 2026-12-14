@@ -92,7 +92,6 @@ class ImageAnalysisCache<T extends Object> {
   /// 加载不完，10 秒超时定时器会挂到 widget 树销毁之后（`A Timer is still
   /// pending`）。测试套件统一置 null（`test/flutter_test_config.dart` 的
   /// `installNoCoverSeedLoadTimeout`）：加载不完的请求只是一直挂着。
-  @visibleForTesting
   Duration? loadTimeout = const Duration(seconds: 10);
 
   // 默认 Map 按插入顺序迭代，命中时删了重插即「最近使用」。
@@ -103,7 +102,6 @@ class ImageAnalysisCache<T extends Object> {
       <ImageProvider, ({int epoch, Future<T?> future})>{};
 
   /// 当前缓存的已有定论的条目数（测试用）。
-  @visibleForTesting
   int get length => _done.length;
 
   /// 已经有定论（结论 / 没有结论 / 加载不出来 / 分析出错都算）。
@@ -161,7 +159,6 @@ class ImageAnalysisCache<T extends Object> {
   }
 
   /// 直接写入一条结果（测试用；正常路径经 [resolve]）。
-  @visibleForTesting
   void store(ImageProvider image, T? value) =>
       _put(image, (value: value, failed: false));
 
