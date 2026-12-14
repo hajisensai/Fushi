@@ -683,7 +683,7 @@ Linux 静态 torrent bridge。规则：
 | 层 | 跑什么 | 什么时候 |
 |---|---|---|
 | 快门 | `build`：analyze + JS 测试（`packages/` 有改动时加包测试）；`affected-tests`：目录枚举守卫整批 + 路径字面量点名的守卫 + 直接 import 改动库的测试 + 改动的测试文件 | 进 `develop` 的 PR，每次 push |
-| 全量 | `unit-tests` 4 片 + 包测试 + R8 / JVM 校验 | 改了原生 / Android / 插件集合 / pubspec / `fushi/tool/` / workflow 自身；进 `main` 的 PR；fork PR；带 `full-ci` 标签；手动 dispatch；改动清单取不到 |
+| 全量 | `unit-tests` 4 片 + 包测试 + R8 / JVM 校验（一次性 keystore + 空密钥桩，见下文「平台构建入口与复用边界」） | 改了原生 / Android / 插件集合 / pubspec / `fushi/tool/` / workflow 自身；进 `main` 的 PR；fork PR；带 `full-ci` 标签；手动 dispatch；改动清单取不到 |
 | 合并后 | `release.yml` 的 4 片单测 + analyze + 包测试 | `develop` / `main` 每次 push（一直如此） |
 
 - **要在某条分支上跑全量**：`gh workflow run main.yml --ref <分支>`（结果挂在同一个 head commit 上，PR 页看得到）；或先给 PR 打 `full-ci` 标签再 push（标签在 push 时读，打完标签不会自动重跑）。
@@ -727,9 +727,10 @@ Linux 静态 torrent bridge。规则：
 | `_build-linux.yml` | 无。linux-server 是独立服务端冒烟任务 | `release-desktop.yml` 的 linux 仍等待 flatpak-baseapp |
 
 - mode 区分验证和出包。推送的 debug 通道也走 release 模式。通道、build_only 和 testflight_only 继续从入口事件读取，签名与产物上传按同一份策略决定。不要添加能绕开入口审批或关闭必需签名检查的独立开关。
-- 验证入口只给读取权限，不传仓库密钥。Android PR 的 R8 构建用临时 keystore，验证 APK 不分发。正式出包只从各平台的调用点逐个传入所需密钥，不用 `secrets: inherit`。Android 模拟器综合自动化仍由 `build-multiplatform.yml` 单独手动触发。
+- 验证入口只给读取权限，不传仓库密钥。Android PR 的 R8 构建用临时 keystore 加空密钥桩，验证 APK 不分发。**CI 覆盖面的变化（2026-12-12 复用构建起）**：此前同仓 PR 有正式签名时走签名版 R8 验证、并把真实密钥烘进包；现在 PR 上的 R8 / release 验证构建一律不用正式签名、不注入真实密钥，**签名与密钥注入只在 `mode = release`（`release.yml` / `release-desktop.yml` 出包）时验证**，签名 / 密钥注入相关的回归在合并后的 `develop` push 上才暴露。换来的是 PR 上不再暴露任何仓库 secret。正式出包只从各平台的调用点逐个传入所需密钥，不用 `secrets: inherit`。Android 模拟器综合自动化仍由 `build-multiplatform.yml` 单独手动触发。
 - 每个平台构建自行完整检出，发布序列统一经 `tool/release_sequence.sh` 计算。四个桌面及 Apple 平台和 publish 共用 `.github/actions/resolve-desktop-channel`。发布资产、清单和 TestFlight 上传仍在原入口的受控 job 中。
 - Windows、macOS 由 `setup-fushi-native` 按 `list --host-build` 备齐应用需要的库，Windows 按同一清单检查安装目录。Android 的 `android-native-libs` 在发布时构建三 ABI，在 PR 上只编 arm64，校验每个 .so 的 ELF 架构和导出符号。APK 逐个检查有 Flutter 引擎的 ABI，覆盖登记表中 Android 的全部 `required: always` 库，包括 CMake 构建的 `fushi_aacs`。
+- Windows / macOS 的随包 Rust 库由 `setup-fushi-native` 一次构建，rust-cache 合成一个条目 `app-<平台>-<工具链>`（此前每个 crate 一个 `fushi-<crate>-<平台>`）。合入后每个平台第一次构建是冷启动（命中不了旧的逐 crate 条目，编一遍全部库），之后按新 key 复用；旧条目不再被读，按 GitHub 缓存的 7 天未访问规则自然淘汰。换 `rust-toolchain.toml` 的版本同样会冷启动一次。
 - 这两条路径都用 `build-env --release`，随包库不带测试特性。恢复的 P2P 产物仍需通过检查。Windows 的每项 FFI 测试只在对应库就绪后运行，单个库失败时其余库仍继续构建，整个 job 保持失败。Android 出包开启 Cargo 缓存，PR 验证默认关闭。
 - Windows / macOS 的 libtorrent、Mihon 和仅 Windows 使用的 galgame helper 由 `.github/actions/build-*` 还原、构建和核验。缓存只在工作流里保存，条件直接点名产出与验证步骤。新加输入别漏改入口 paths、changes 或 `main.yml` 的 `FUSHI_PATH_FILTER` 和快门判据。
 - 本机先跑 actionlint、`tool/check_release_policy.ps1` 和 `fushi/tool/test_flow/ci_step_independence.dart`。真实签名、发布审批及分发结果以对应的受信 GitHub Actions 运行记录为准。
