@@ -680,8 +680,10 @@ class SchedLeaseWire {
   final String? worktreeRoot;
   final int bookMb;
 
-  /// [bookMb] is what runs of it measured on this machine (sched_model.dart
-  /// schedBookMbOn); older clients do not say: an estimate.
+  /// [bookMb] is the client's authoritative booking for this machine (what
+  /// runs of it measured here, or an explicit `heavy.dart --cap-mb`,
+  /// BUG-6156; sched_model.dart schedBookMbOn books it as is); older
+  /// clients do not say: an estimate.
   final bool bookMeasured;
   final int capMb;
   final bool light;
@@ -748,8 +750,8 @@ class SchedSubmitWire {
   final SchedWork work;
   final int localBookMb;
 
-  /// [localBookMb] is a measurement of runs on this machine (as
-  /// [SchedLeaseWire.bookMeasured]).
+  /// [localBookMb] is the client's authoritative booking for this machine
+  /// (as [SchedLeaseWire.bookMeasured]).
   final bool localBookMeasured;
   final int localCapMb;
   final bool localAllowed;

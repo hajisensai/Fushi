@@ -17,6 +17,12 @@ const String pluginName = 'fushi_lints';
 /// 插件包在仓库里的位置；挂载点的 `plugins: fushi_lints: path:` 必须指到这里。
 const String pluginDir = 'packages/fushi_lints';
 
+/// 上游 `analysis_server_plugin` 的补丁副本在仓库里的位置；挂载点的
+/// `plugins: dependency_overrides: analysis_server_plugin: path:` 必须指到这里。
+/// 没有这一段，`dart analyze <文件>` 时插件会分析整个工作区（BUG-6161，
+/// third_party/analysis_server_plugin/PATCHES.md）。
+const String pluginServerOverrideDir = 'third_party/analysis_server_plugin';
+
 /// 被 `analyzer: exclude:` 挡在分析器之外、却落在规则作用域里的文件，凭什么可以
 /// 不看。
 enum ExcludeProof {
@@ -155,6 +161,10 @@ Set<String> pluginCodeNames(List<RatchetedRule> rules) => <String>{
 /// 3. `include:` 仓库里的文件：被 include 的文件同样能写上面两样和 `exclude`，
 ///    而门只读挂载点自己这一份。第三方包（`package:lints/…`）的 include 不受限。
 ///
+/// 另外，`plugins: dependency_overrides:` 必须把 `analysis_server_plugin` 换成仓库里的
+/// 补丁副本（[pluginServerOverrideDir]），且不许覆盖别的包：缺了它规则照跑，但点名
+/// 文件的分析会放大到整个工作区。
+///
 /// [isRepoPackage] 回答一个包名是不是本仓库里的包。
 List<String> optionsProblems(
   String packageDir,
@@ -185,6 +195,25 @@ List<String> optionsProblems(
         '$where: `plugins: $pluginName: path:` 指到了 $target，应为 $pluginDir',
       );
     }
+  }
+
+  final Object? overrides = plugins is YamlMap
+      ? plugins['dependency_overrides']
+      : null;
+  final Object? server = overrides is YamlMap && overrides.keys.length == 1
+      ? overrides['analysis_server_plugin']
+      : null;
+  final Object? serverPath = server is YamlMap && server.keys.length == 1
+      ? server['path']
+      : null;
+  if (serverPath is! String ||
+      p.posix.normalize(p.posix.join(packageDir, serverPath)) !=
+          pluginServerOverrideDir) {
+    problems.add(
+      '$where: `plugins: dependency_overrides:` 必须只有 '
+      '`analysis_server_plugin: path:`，指到 $pluginServerOverrideDir'
+      '（上游按上下文根重建范围，点名文件的分析会变成分析整个工作区，BUG-6161）',
+    );
   }
 
   final Object? include = doc['include'];
