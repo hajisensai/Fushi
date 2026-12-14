@@ -9,8 +9,9 @@
 /// - 能不能弹窗：只有主进程的前台界面能问（[MiningDestinationChooser.asker] 由 `main.dart`
 ///   用根 navigator 注册，此刻不在前台就回 [MiningDestinationUnasked]）；操作目录 / CLI /
 ///   AI 调用器 / 互联对端的路由调用（[CtlCall.current]）一律不问。问不了时记
-///   [MiningDestinationChoiceState.promptDue]，这张卡返回可读错误、不保存；下次 app 回到前台
-///   由 [MiningDestinationChooser.promptIfDue] 主动问。
+///   [MiningDestinationChoiceState.promptDue]，这张卡由去向选择层冻结进待发队列的「待定去向」
+///   （不丢卡，拍板台 pr5205b）；下次 app 回到前台由 [MiningDestinationChooser.promptIfDue]
+///   主动问，选完队列放行那些卡。
 library;
 
 import 'dart:async';
@@ -153,12 +154,16 @@ final class MiningDestinationChooser {
   }
 }
 
-/// 把 [option] 写进去向偏好并记「选过」。只动这个选项需要的键：
+/// 把 [option] 写进去向偏好并记「选过」。只动这个选项需要的键，而且**只写设备本地键**
+/// （拍板台 pr5205a）——问的是「这台设备的卡存到哪里」，答案的作用域与「选过」标记一致，不落进
+/// 作品会话那层、不随 Profile / 设置同步出境：
 /// - 交给已配对设备：打开「制卡到已配对设备」；
-/// - 本机 Anki：挖词目标 = Anki；
-/// - Fushi 复习：复习模块没开就打开，挖词目标 = 复习。
+/// - 本机 Anki：这台设备的本机落卡目标 = Anki（`PreferencesRepository.deviceMiningTarget`）；
+/// - Fushi 复习：复习模块没开就打开，这台设备的本机落卡目标 = 复习。
 ///
-/// 写法与设置页同一组 setter（之后在设置里改的就是这些值）。
+/// 之后在设置里改的还是同一份值：「制卡到已配对设备」开关，以及挖词目标那一行
+/// （`PreferencesRepository.setSrsMiningTarget` 在定过本机落卡目标的设备上改的就是它）。
+/// 守卫：`mining_destination_choice_test.dart`「选择只写设备本地键」。
 Future<void> applyMiningDestinationOption(
   AppModel app,
   PreferencesRepository prefs,
@@ -167,13 +172,15 @@ Future<void> applyMiningDestinationOption(
   switch (option) {
     case MiningDestinationOption.pairedHost:
       await prefs.setMineToServer(true);
+      await prefs.setMiningDestinationChoice(
+        MiningDestinationChoiceState.chosen,
+      );
     case MiningDestinationOption.localAnki:
-      await prefs.setSrsMiningTarget(SrsMiningTarget.anki);
+      await prefs.setDeviceMiningTarget(SrsMiningTarget.anki);
     case MiningDestinationOption.review:
       if (!app.moduleVisibility.isEnabled(ModuleId.srs)) {
         await app.setModuleEnabled(ModuleId.srs, true);
       }
-      await prefs.setSrsMiningTarget(SrsMiningTarget.srs);
+      await prefs.setDeviceMiningTarget(SrsMiningTarget.srs);
   }
-  await prefs.setMiningDestinationChoice(MiningDestinationChoiceState.chosen);
 }

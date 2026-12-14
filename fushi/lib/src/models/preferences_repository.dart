@@ -4709,10 +4709,41 @@ class PreferencesRepository extends ChangeNotifier
   /// 与 [mineToServerKey] 同一策略（不同步、不随 Profile、不进备份）：问的是「这台设备的卡
   /// 存到哪里」。
   ///
-  /// 编码：`chosen` = 选过；`prompt_due` = 没选过，且有一次制卡在没法弹窗的入口被拦下；
-  /// `unchosen` = 没选过（问过但用户关掉了提醒）。**键缺失**时按存量判
-  /// （[miningDestinationChoice]）。
+  /// 编码：`chosen` = 选过，本机落卡照挖词目标（`srs_mining_target`）；`local_anki` / `review`
+  /// = 选过，而且选的就是这台设备的本机落卡目标（[deviceMiningTarget]，拍板台 pr5205a）；
+  /// `prompt_due` = 没选过，且有一次制卡在没法弹窗的入口被拦下；`unchosen` = 没选过（问过但
+  /// 用户关掉了提醒）。**键缺失**时按存量判（[miningDestinationChoice]）。
+  ///
+  /// 「选过」与「选的是什么」写在同一个键里，作用域必然一致（设备本地、全局）：此前选的内容
+  /// 写进 `srs_mining_target`（作品级、随 Profile / 设置同步），在带作品级配置的书里选只对那
+  /// 本书生效，离开后去向变回去却已记成选过、再也不问；手机上选还会经同步改掉主机的挖词目标。
   static const String miningDestinationChoiceKey = 'mining_destination_choice';
+
+  static const String _miningDestinationLocalAnkiWire = 'local_anki';
+  static const String _miningDestinationReviewWire = 'review';
+
+  /// 去向选择里给这台设备定下的本机落卡目标；没定（没选过 / 选的是交给已配对设备 / 升级前就
+  /// 存着去向偏好的老设备）为 null，本机落卡照 `srs_mining_target`。
+  ///
+  /// 设备本地、不叠作品会话、不随 Profile：定了以后这台设备的挖词目标就是它
+  /// （[srsMiningTarget] 读它、[setSrsMiningTarget] 改它），别的设备同步来的挖词目标、作品 /
+  /// 配置里的挖词目标都不再改这台设备的去向。
+  SrsMiningTarget? get deviceMiningTarget =>
+      switch (getPref(miningDestinationChoiceKey, defaultValue: null)) {
+        _miningDestinationLocalAnkiWire => SrsMiningTarget.anki,
+        _miningDestinationReviewWire => SrsMiningTarget.srs,
+        _ => null,
+      };
+
+  /// 把这台设备的本机落卡目标定成 [target]，并记「选过」（同一个键，见
+  /// [miningDestinationChoiceKey]）。
+  Future<void> setDeviceMiningTarget(SrsMiningTarget target) async {
+    await setPref(miningDestinationChoiceKey, switch (target) {
+      SrsMiningTarget.anki => _miningDestinationLocalAnkiWire,
+      SrsMiningTarget.srs => _miningDestinationReviewWire,
+    });
+    notifyListeners();
+  }
 
   /// 这台设备有没有选过制卡去向（显式三态，见 [MiningDestinationChoiceState]）。
   ///
@@ -4725,6 +4756,10 @@ class PreferencesRepository extends ChangeNotifier
       miningDestinationChoiceKey,
       defaultValue: null,
     );
+    if (stored == _miningDestinationLocalAnkiWire ||
+        stored == _miningDestinationReviewWire) {
+      return MiningDestinationChoiceState.chosen;
+    }
     for (final MiningDestinationChoiceState state
         in MiningDestinationChoiceState.values) {
       if (stored == _miningDestinationChoiceWire(state)) return state;
@@ -4741,6 +4776,8 @@ class PreferencesRepository extends ChangeNotifier
         MiningDestinationChoiceState.chosen => 'chosen',
       };
 
+  /// 记这台设备「选过没有」。写 [MiningDestinationChoiceState.chosen] 表示选过、本机落卡照
+  /// 挖词目标（会清掉 [deviceMiningTarget]）；选的是本机落卡目标时用 [setDeviceMiningTarget]。
   Future<void> setMiningDestinationChoice(
     MiningDestinationChoiceState state,
   ) async {
@@ -4822,7 +4859,13 @@ class PreferencesRepository extends ChangeNotifier
   // 一次性判定）。判定还没跑过（标记缺失：升级后主进程尚未启动过的 :popup 进程、
   // 刚整层恢复了一份老备份）一律按 'anki'——宁可照旧发 Anki，也不把老用户的卡误送进
   // 复习。
+  //
+  // 这台设备在制卡去向选择里定过本机落卡目标（[deviceMiningTarget]，设备本地）时读写的都是
+  // 它：读不看 `srs_mining_target`（含作品会话那层），写不动 `srs_mining_target`（不随同步
+  // 出境）。配置快照的只读视图里没有设备本地键，读到的是那份配置自己的值。
   SrsMiningTarget get srsMiningTarget {
+    final SrsMiningTarget? device = deviceMiningTarget;
+    if (device != null) return device;
     final Object? stored = getPref(srsMiningTargetKey, defaultValue: null);
     if (stored is String) return SrsMiningTarget.fromWire(stored);
     final Object? installDefault = getPref(
@@ -4835,6 +4878,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   Future<void> setSrsMiningTarget(SrsMiningTarget target) async {
+    if (deviceMiningTarget != null) return setDeviceMiningTarget(target);
     await setPref(srsMiningTargetKey, target.wire);
     notifyListeners();
   }

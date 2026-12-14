@@ -107,8 +107,9 @@ final class ChoicePendingDestination extends MiningDestination {
   /// （[AnkiDestination] / [ReviewDestination]）。
   final MiningDestination fallback;
 
-  /// 之前有一次制卡在没法弹窗的入口（应用外悬浮窗、后台、操作目录）被拦下，下次打开 app
-  /// 时要主动问（[MiningDestinationChoiceState.promptDue]）。
+  /// 之前有一次制卡在没法弹窗的入口（应用外悬浮窗、后台、操作目录）没问成——那张卡冻结在
+  /// 待发队列的「待定去向」里（拍板台 pr5205b）——下次打开 app 时要主动问
+  /// （[MiningDestinationChoiceState.promptDue]）。
   final bool promptDue;
 
   @override
@@ -133,10 +134,13 @@ enum MiningDestinationChoiceState {
   /// 从没选过。
   unchosen,
 
-  /// 没选过，且有一次制卡在没法弹窗的入口被拦下：下次打开 app 时主动问。
+  /// 没选过，且有一次制卡在没法弹窗的入口没问成（卡冻结待定）：下次打开 app 时主动问。
   promptDue,
 
-  /// 选过（在去向选择里选的，或升级前就存着去向偏好）。之后只在设置里改。
+  /// 选过（在去向选择里选的，或升级前就存着去向偏好）。之后只在设置里改。选的若是本机落卡
+  /// 目标（本机 Anki / Fushi 复习），app 把它与这个标记存在同一个设备本地键里
+  /// （`PreferencesRepository.deviceMiningTarget`，拍板台 pr5205a），[MiningInputs.target]
+  /// 读到的就是它。
   chosen;
 
   /// 还要问。
@@ -167,6 +171,7 @@ class MiningInputs {
   final bool srsModuleEnabled;
 
   /// 挖词目标偏好（本机制卡读作品会话叠加后的值；替对端制卡读激活配置 / 所选配置的值）。
+  /// 这台设备在去向选择里定过本机落卡目标时，app 的偏好层读出来的就是那个设备本地值。
   final SrsMiningTarget target;
 
   /// 「制卡到已配对设备」是否开着。替别的设备 / 浏览器扩展制卡的主机侧链路恒为 false：
