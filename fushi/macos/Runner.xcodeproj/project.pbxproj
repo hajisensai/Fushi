@@ -50,7 +50,6 @@
 		F1EE87E712E6ADBE46D3BB59 /* FushiLiveActivities.swift in Sources */ = {isa = PBXBuildFile; fileRef = B2D4077B1A456B88DDE9D8A0 /* FushiLiveActivities.swift */; };
 		F3CF07F23FC2F67F534BF245 /* FushiControls.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7CE43C140E2FD34883CF0BA /* FushiControls.swift */; };
 		F4B2B954EDD853BF79A535EC /* FushiWidgetSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = 882F1B6C90A5AA9A6402751F /* FushiWidgetSnapshot.swift */; };
-		FA171A002B000001001C0F01 /* FushiChallengeBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA171A002B000001001C0F02 /* FushiChallengeBrowser.swift */; };
 		FA171A002B000001001C0F11 /* GlobalLookupOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA171A002B000001001C0F12 /* GlobalLookupOverlay.swift */; };
 		FA171A002B000001001C0F61 /* FushiSubtitleFontFallback.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA171A002B000001001C0F62 /* FushiSubtitleFontFallback.swift */; };
 		FA171A002B000001001C0F21 /* SelectionCaptureMac.swift in Sources */ = {isa = PBXBuildFile; fileRef = FA171A002B000001001C0F22 /* SelectionCaptureMac.swift */; };
@@ -163,7 +162,6 @@
 		DF667D94CD675CE0CFE06767 /* FushiActivityAttributes.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FushiActivityAttributes.swift; sourceTree = "<group>"; };
 		F353C33D3817BDB3EF8472A7 /* Pods-Runner.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.debug.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.debug.xcconfig"; sourceTree = "<group>"; };
 		F7CE43C140E2FD34883CF0BA /* FushiControls.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FushiControls.swift; sourceTree = "<group>"; };
-		FA171A002B000001001C0F02 /* FushiChallengeBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = FushiChallengeBrowser.swift; path = ../../apple/FushiChallengeBrowser.swift; sourceTree = "<group>"; };
 		FA171A002B000001001C0F12 /* GlobalLookupOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GlobalLookupOverlay.swift; sourceTree = "<group>"; };
 		FA171A002B000001001C0F62 /* FushiSubtitleFontFallback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FushiSubtitleFontFallback.swift; sourceTree = "<group>"; };
 		FA171A002B000001001C0F22 /* SelectionCaptureMac.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SelectionCaptureMac.swift; sourceTree = "<group>"; };
@@ -294,7 +292,6 @@
 		33FAB671232836740065AC1E /* Runner */ = {
 			isa = PBXGroup;
 			children = (
-				FA171A002B000001001C0F02 /* FushiChallengeBrowser.swift */,
 				FA171A002B000002001C0F02 /* FushiSystemOcr.swift */,
 				FA171A002B000003001C0F02 /* FushiSpeechTranscriber.swift */,
 				FA171A002B000004001C0F02 /* FushiClipboardImage.swift */,
@@ -731,7 +728,6 @@
 			files = (
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				33CC11212044BFA00003C045 /* LookupImeLanguage.swift in Sources */,
-				FA171A002B000001001C0F01 /* FushiChallengeBrowser.swift in Sources */,
 				FA171A002B000002001C0F01 /* FushiSystemOcr.swift in Sources */,
 				FA171A002B000003001C0F01 /* FushiSpeechTranscriber.swift in Sources */,
 				FA171A002B000001001C0F11 /* GlobalLookupOverlay.swift in Sources */,

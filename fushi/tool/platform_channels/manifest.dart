@@ -86,7 +86,8 @@ final class ChannelSpec {
 
   final String doc;
 
-  /// 有原生实现的平台。为空表示哪里都没有原生侧（Dart 调用恒为不支持）。
+  /// 有原生实现的平台。不许为空：哪里都没有原生侧的通道只是一条恒失败的 Dart 调用
+  /// （BUG-5670），清单自检会拒掉。
   final List<ChannelPlatform> platforms;
 
   final ChannelKind kind;
@@ -455,12 +456,6 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
     androidEngines: <AndroidEngine>[AndroidEngine.main, AndroidEngine.popup],
   ),
   ChannelSpec(
-    'cloudflareProxyBrowser',
-    'app.fushi.reader/cloudflare_proxy_browser',
-    doc: 'Cloudflare 质询代理浏览器（`apple/FushiChallengeBrowser.swift`）。',
-    platforms: _apple,
-  ),
-  ChannelSpec(
     'globalLookup',
     'app.fushi.reader/global_lookup',
     doc: 'TODO-617：桌面全局查词浮层（裸 WebView2 / WKWebView / GTK 窗）。',
@@ -609,12 +604,6 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
       ChannelPlatform.windows,
       ChannelPlatform.linux,
     ],
-  ),
-  ChannelSpec(
-    'immersionCapture',
-    'app.fushi.reader/immersion_capture',
-    doc: 'TODO-1000 后台 WebView2 抓 Netflix 片段音画。没有任何平台有原生侧。',
-    platforms: <ChannelPlatform>[],
   ),
   ChannelSpec(
     'magpie',

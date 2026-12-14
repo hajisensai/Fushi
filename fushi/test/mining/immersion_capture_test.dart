@@ -3,7 +3,7 @@ import 'dart:typed_data';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/mining/immersion_capture_channel.dart';
+import 'package:fushi/src/mining/immersion_capture.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show MiningMosaicRegion, SubtitleTrackTexts;
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
@@ -197,20 +197,10 @@ void main() {
       }
     });
 
-    test(
-      'animatedFormat defaults to gif (native channel wire has no format)',
-      () {
-        const ImmersionCaptureResult r = ImmersionCaptureResult();
-        expect(r.animatedFormat, MiningAnimatedFormat.gif);
-        expect(
-          ImmersionCaptureResult.fromMap(
-            const <Object?, Object?>{},
-          ).animatedFormat,
-          MiningAnimatedFormat.gif,
-          reason: 'native 后台软解实例的 wire 契约里只有 GIF 字节，不去猜格式。',
-        );
-      },
-    );
+    test('animatedFormat defaults to gif', () {
+      const ImmersionCaptureResult r = ImmersionCaptureResult();
+      expect(r.animatedFormat, MiningAnimatedFormat.gif);
+    });
 
     test('2A only (skip capture) -> screenshot cover, no audio', () {
       final req = buildImmersionRequest(

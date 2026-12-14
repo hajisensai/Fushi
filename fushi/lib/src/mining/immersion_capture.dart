@@ -1,5 +1,6 @@
 import 'dart:io';
-import 'package:flutter/services.dart';
+import 'dart:typed_data';
+
 import 'package:fushi/src/mining/immersion_mining_engine.dart'
     show
         AnimatedClipExtraction,
@@ -17,39 +18,6 @@ import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
 import 'package:fushi_anki/fushi_anki.dart'
     show AnkiMiningSource, MiningMosaicRegion;
-import 'package:fushi_platform/fushi_channels.dart';
-
-/// 第二层B（TODO-1000）：驱动后台专用软解 WebView2 实例抓 Netflix 片段音画。仅 Windows。
-/// native 缺失（未构建 / 非 Windows）时 [capture] 返回 error，seam 降级为 2A 截图卡。
-abstract final class ImmersionCaptureChannel {
-  static const MethodChannel _channel = FushiChannels.immersionCapture;
-
-  static Future<ImmersionCaptureResult> capture({
-    required String netflixVideoId,
-    required int clipStartMs,
-    required int clipEndMs,
-    int fps = 8,
-    int width = 320,
-  }) async {
-    try {
-      final Map<Object?, Object?>? r = await _channel
-          .invokeMethod<Map<Object?, Object?>>('capture', <String, Object?>{
-            'videoId': netflixVideoId,
-            'startMs': clipStartMs,
-            'endMs': clipEndMs,
-            'fps': fps,
-            'width': width,
-          });
-      return ImmersionCaptureResult.fromMap(r ?? const <Object?, Object?>{});
-    } on PlatformException catch (e) {
-      return ImmersionCaptureResult(error: e.message ?? 'capture failed');
-    } on MissingPluginException {
-      return const ImmersionCaptureResult(
-        error: 'immersion_capture unavailable',
-      );
-    }
-  }
-}
 
 /// BUG-1416：静态帧模式下「取片段里的哪一刻」。[offsetMs] 是**片段内偏移**（毫秒，t=0 起）。
 ///
@@ -120,8 +88,8 @@ class ImmersionCaptureResult {
     this.audioFormat = SentenceAudioFormat.aac,
   });
 
-  /// 动图封面字节。字段名与 MethodChannel 的 wire key `gifBytes` 一样是历史名，**不代表
-  /// 内容一定是 GIF**——实际格式看 [animatedFormat]。wire key 是 native 契约，冻结不改。
+  /// 封面字节。字段名是历史名，**不代表内容一定是 GIF**——实际是什么看 [coverIsStill] /
+  /// [coverIsVideo]，格式看 [animatedFormat] / [stillFormat] / [clipFormat]。
   final Uint8List? gifBytes;
   final Uint8List? audioBytes;
   final String? error;
@@ -132,8 +100,8 @@ class ImmersionCaptureResult {
   /// 调用方若按用户偏好拼文件名，就会写出 `netflix_clip.avif` 里装 GIF 字节的卡（Anki 按
   /// 扩展名判 MIME → 封面显示不出来）。与 galgame 侧 `GalWindowAnimatedCapture` 同形。
   ///
-  /// 默认 [MiningAnimatedFormat.gif]：截图降级（无动图）与 native 后台实例路径都只可能
-  /// 是 GIF，此时该字段不参与文件名（见 [buildImmersionRequest] 的 `coverIsAnimated`）。
+  /// 默认 [MiningAnimatedFormat.gif]：截图降级时没有动图，
+  /// 此时该字段不参与文件名（见 [buildImmersionRequest] 的 `coverIsAnimated`）。
   final MiningAnimatedFormat animatedFormat;
 
   /// BUG-1416：[gifBytes] 里装的是**单帧 JPEG**（用户选了静态帧），不是动图。
@@ -156,42 +124,31 @@ class ImmersionCaptureResult {
   ///
   /// 与 [animatedFormat] 同一理由：`transcodeClipToCapture` 在 png 编码器缺失时会退回
   /// JPEG，调用方按用户偏好拼名就会写出 `.png` 里装 JPEG 的卡。默认
-  /// [MiningStillFormat.jpg] —— 动图路径与 native 后台实例路径都不产静态帧，此时该字段
+  /// [MiningStillFormat.jpg] —— 动图路径不产静态帧，此时该字段
   /// 不参与文件名（见 [buildImmersionRequest] 的 `coverIsAnimated`）。
   final MiningStillFormat stillFormat;
 
   /// [audioBytes] **实际被编码成的**句子音频格式（与 [animatedFormat] 同理：文件名按它拼，
-  /// 不按用户所选猜）。[transcodeClipToCapture] 按本次媒体档的格式编；native 后台实例的
-  /// wire 契约里没有格式字段，恒取默认 AAC。
+  /// 不按用户所选猜）。[transcodeClipToCapture] 按本次媒体档的格式编。
   final SentenceAudioFormat audioFormat;
 
   bool get ok => error == null;
-
-  /// native 后台软解实例（[ImmersionCaptureChannel.capture]）的 wire 契约里只有 GIF 字节，
-  /// 没有格式字段 —— 那条链路的编码在 native 侧写死 GIF。故这里恒取默认 gif，不去猜。
-  /// 将来 native 支持多格式时，在 wire 上补 `format` 键并在此解析。
-  static ImmersionCaptureResult fromMap(Map<Object?, Object?> m) =>
-      ImmersionCaptureResult(
-        gifBytes: m['gifBytes'] as Uint8List?,
-        audioBytes: m['audioBytes'] as Uint8List?,
-        error: m['error'] as String?,
-      );
 }
 
-/// 纯函数：给定 payload + 后台抓取结果 → 引擎请求。可单测降级逻辑。
+/// 纯函数：给定 payload + 录制片段的转码结果 → 引擎请求。可单测降级逻辑。
 ///
-/// [cap] `ok` 时优先用后台抓的 GIF/音频（GIF 缺则回落截图）；失败时降级为 2A 截图卡
+/// [cap] `ok` 时优先用片段转出的封面/音频（封面缺则回落截图）；失败或没录到片段时降级为截图卡
 /// （无音频，requireAudio=false 不中止）。任何情况下 mediaSource=null（Netflix 无本地源）。
 ///
 /// TODO-1303：[audioExpected] 由调用方按来源判定「这条来源本应带音频」——录制片段
 /// （[ImmersionMinePayload.clipBytes] 非空，Netflix 播放必有音轨）恒为 true。为 true 时
 /// [requireAudio]=true → 引擎在最终无音频（转码/抓取丢音轨）时中止，不再静默降级成无声
-/// 卡还报成功（「只本应有音频却失败才算失败」）。为 false（2A 截图卡 / 后台软解不可用）时
+/// 卡还报成功（「只本应有音频却失败才算失败」）。为 false（没录到片段，只有截图）时
 /// [requireAudio]=false → 截图卡本就无音频，不算失败。旧实现按 `audio != null` 推 requireAudio
 /// 是自毁的——音频恰好丢时反而关掉了守卫。
 /// 这份 payload 是不是 **Netflix 那条捕获路**来的。
 ///
-/// 判据取 Netflix 独有的两个字段：扩展录制的片段字节、或后台软解用的 `netflixVideoId`；
+/// 判据取 Netflix 独有的两个字段：扩展录制的片段字节、或扩展上报的 `netflixVideoId`；
 /// 两者皆无即非 Netflix 来源。**故意收成一个原语**：这个判断此前在
 /// [buildImmersionRequest] 里就地写了一份，而 `app_model` 的兜底失败分支又硬编码了字面
 /// 「Netflix 制卡失败」——于是 primevideo / hulu.jp / tver.jp / bilibili.tv（manifest 已
@@ -211,7 +168,7 @@ ImmersionMiningRequest buildImmersionRequest(
 }) {
   final bool useCapture = cap.ok;
   // 同步片段只在捕获**真的**给出了音画片段时成立。片段模式是默认值：没录到片段的来源
-  // （后台软解动图、2A 截图）照常用手上的封面出卡，不声称同步，也不丢封面。
+  // （只有截图）照常用手上的封面出卡，不声称同步，也不丢封面。
   final bool synchronizedVideo =
       imageMode == VideoMiningImageMode.videoClip &&
       useCapture &&
@@ -227,12 +184,12 @@ ImmersionMiningRequest buildImmersionRequest(
   // 本函数过去只服务 Netflix 一条路，于是前缀被写死成 `netflix_`；扩展现在会在任意网页
   // （bilibili.com 等）取当前解码帧走同一条 provided 字节路，再叫 netflix_* 就是让媒体库里
   // 一张 B 站的卡标着 netflix——与该命名的用途正相反。判据取 Netflix 那条路**独有**的两个
-  // 字段：录制片段字节、或后台软解用的 netflixVideoId；两者皆无即非 Netflix 来源。
+  // 字段：录制片段字节、或扩展上报的 netflixVideoId；两者皆无即非 Netflix 来源。
   final bool fromNetflix = immersionPayloadFromNetflix(p);
   final String origin = fromNetflix ? 'netflix' : 'web';
   // BUG-1416：三种封面各自的名字（Anki 按扩展名判 MIME），分开命名——媒体库里一眼看得出
   // 这张卡的封面是哪条路产出的。片段里抽的静态帧跟随 [ImmersionCaptureResult.stillFormat]
-  // （用户偏好，降级后为实际格式）；2A 截图是扩展直接给的字节、不经我们编码，恒 JPEG。
+  // （用户偏好，降级后为实际格式）；截图是扩展直接给的字节、不经我们编码，恒 JPEG。
   final String coverName = synchronizedVideo
       ? '${origin}_clip.${cap.clipFormat.fileExtension}'
       : coverIsAnimated

@@ -1941,7 +1941,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 视频制卡图片模式：真下发进 ImmersionMiningRequest，且单帧模式一次都不调动图抽取器。
   'cardCreation/Video card image':
       'test/mining/remote_mining_image_mode_test.dart + '
-      'test/mining/immersion_capture_channel_test.dart',
+      'test/mining/immersion_capture_test.dart',
   // 动图/静图格式：ffmpeg 参数按格式分派 + 扩展名跟实际字节 + 编码器缺失降级。
   'cardCreation/Video card animation format':
       'test/mining/mining_animated_format_test.dart + '
