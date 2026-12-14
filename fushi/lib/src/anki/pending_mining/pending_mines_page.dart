@@ -11,7 +11,6 @@ import 'package:fushi_core/fushi_core.dart'
     show PendingMineRow, PendingMineStatus;
 
 import 'package:fushi/src/anki/anki_view_model.dart';
-import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_relay.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';

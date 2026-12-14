@@ -105,10 +105,16 @@ void main() {
     test('老设备存过「制卡到已配对设备」（不论开关）：算选过、不问，去向不变', () async {
       await _becomePairedClient(sync);
       await prefs.setMineToServer(false);
-      expect(prefs.miningDestinationChoice, MiningDestinationChoiceState.chosen);
+      expect(
+        prefs.miningDestinationChoice,
+        MiningDestinationChoiceState.chosen,
+      );
       expect(_resolve(prefs), const AnkiDestination());
       await prefs.setMineToServer(true);
-      expect(prefs.miningDestinationChoice, MiningDestinationChoiceState.chosen);
+      expect(
+        prefs.miningDestinationChoice,
+        MiningDestinationChoiceState.chosen,
+      );
       expect(
         _resolve(prefs),
         const PairedHostDestination(reviewsInFushi: false),
@@ -294,7 +300,7 @@ void main() {
       chooser.asker = () async =>
           const MiningDestinationPicked(MiningDestinationOption.pairedHost);
       expect(
-        await chooser.chooseForMining(app),
+        await chooser.chooseForMining(app, host.prefs),
         MiningDestinationChoiceOutcome.chosen,
       );
       expect(host.prefs.mineToServerSwitch, isTrue);
@@ -307,7 +313,7 @@ void main() {
     test('选「本机 Anki」：挖词目标 = Anki，不碰转发开关', () async {
       chooser.asker = () async =>
           const MiningDestinationPicked(MiningDestinationOption.localAnki);
-      await chooser.chooseForMining(app);
+      await chooser.chooseForMining(app, host.prefs);
       expect(host.prefs.srsMiningTarget, SrsMiningTarget.anki);
       expect(
         host.prefs.containsKey(PreferencesRepository.mineToServerKey),
@@ -322,7 +328,7 @@ void main() {
     test('选「Fushi 复习」：打开复习模块、挖词目标 = 复习', () async {
       chooser.asker = () async =>
           const MiningDestinationPicked(MiningDestinationOption.review);
-      await chooser.chooseForMining(app);
+      await chooser.chooseForMining(app, host.prefs);
       expect(host.prefs.moduleEnabled(ModuleId.srs), isTrue);
       expect(host.prefs.srsMiningTarget, SrsMiningTarget.srs);
     });
@@ -330,7 +336,7 @@ void main() {
     test('关掉对话框：什么都不写，下次制卡再问', () async {
       chooser.asker = () async => const MiningDestinationDismissed();
       expect(
-        await chooser.chooseForMining(app),
+        await chooser.chooseForMining(app, host.prefs),
         MiningDestinationChoiceOutcome.dismissed,
       );
       expect(
@@ -341,7 +347,7 @@ void main() {
 
     test('没有能弹窗的前台界面：不问，记「下次打开时问」', () async {
       expect(
-        await chooser.chooseForMining(app),
+        await chooser.chooseForMining(app, host.prefs),
         MiningDestinationChoiceOutcome.cannotAsk,
       );
       expect(
@@ -358,7 +364,7 @@ void main() {
       };
       final CtlRoute route = CtlRoute.post(
         '/api/admin/test/mine',
-        (CtlCall call) => chooser.chooseForMining(app),
+        (CtlCall call) => chooser.chooseForMining(app, host.prefs),
       );
       final Object? outcome = await route.invoke(
         const CtlCall(method: 'POST', path: '/api/admin/test/mine'),
@@ -379,12 +385,11 @@ void main() {
         asked++;
         return answer.future;
       };
-      final Future<List<MiningDestinationChoiceOutcome>> both = Future.wait(
-        <Future<MiningDestinationChoiceOutcome>>[
-          chooser.chooseForMining(app),
-          chooser.chooseForMining(app),
-        ],
-      );
+      final Future<List<MiningDestinationChoiceOutcome>> both =
+          Future.wait(<Future<MiningDestinationChoiceOutcome>>[
+            chooser.chooseForMining(app, host.prefs),
+            chooser.chooseForMining(app, host.prefs),
+          ]);
       answer.complete(
         const MiningDestinationPicked(MiningDestinationOption.localAnki),
       );

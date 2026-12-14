@@ -76,19 +76,21 @@ final class MiningDestinationChooser {
 
   Future<MiningDestinationAnswer>? _asking;
 
-  /// 去向选择层在本机没有 Anki 时调：问用户并把选择写进偏好。
-  Future<MiningDestinationChoiceOutcome> chooseForMining(AppModel app) async {
+  /// 去向选择层在本机没有 Anki 时调：问用户并把选择写进 [prefs]（本机的偏好仓库）。
+  Future<MiningDestinationChoiceOutcome> chooseForMining(
+    AppModel app,
+    PreferencesRepository prefs,
+  ) async {
     final MiningDestinationAnswer answer = CtlCall.current != null
         ? const MiningDestinationUnasked()
         : await _ask();
     switch (answer) {
       case MiningDestinationPicked(:final MiningDestinationOption option):
-        await applyMiningDestinationOption(app, option);
+        await applyMiningDestinationOption(app, prefs, option);
         return MiningDestinationChoiceOutcome.chosen;
       case MiningDestinationDismissed():
         return MiningDestinationChoiceOutcome.dismissed;
       case MiningDestinationUnasked():
-        final PreferencesRepository prefs = app.prefsRepo;
         if (prefs.miningDestinationChoice ==
             MiningDestinationChoiceState.unchosen) {
           await prefs.setMiningDestinationChoice(
@@ -104,13 +106,12 @@ final class MiningDestinationChooser {
   ///
   /// 这期间装好了本机 Anki 就不问，退回普通的待选：下次制卡照常先探测本机 Anki。用户关掉
   /// 提醒同样退回普通的待选，不在每次回前台时纠缠，下次制卡再问。
-  Future<void> promptIfDue(AppModel app) async {
+  Future<void> promptIfDue(AppModel app, PreferencesRepository prefs) async {
     final MiningDestination destination = app.miningDestination;
     if (destination is! ChoicePendingDestination || !destination.promptDue) {
       return;
     }
     if (_asking != null || asker == null) return;
-    final PreferencesRepository prefs = app.prefsRepo;
     if (await _localAnkiPresent(app)) {
       await prefs.setMiningDestinationChoice(
         MiningDestinationChoiceState.unchosen,
@@ -119,7 +120,7 @@ final class MiningDestinationChooser {
     }
     switch (await _ask()) {
       case MiningDestinationPicked(:final MiningDestinationOption option):
-        await applyMiningDestinationOption(app, option);
+        await applyMiningDestinationOption(app, prefs, option);
       case MiningDestinationDismissed():
         await prefs.setMiningDestinationChoice(
           MiningDestinationChoiceState.unchosen,
@@ -131,10 +132,11 @@ final class MiningDestinationChooser {
 
   Future<MiningDestinationAnswer> _ask() {
     final MiningDestinationAsker? ask = asker;
-    if (ask == null)
+    if (ask == null) {
       return Future<MiningDestinationAnswer>.value(
         const MiningDestinationUnasked(),
       );
+    }
     return _asking ??= ask().whenComplete(() => _asking = null);
   }
 
@@ -159,9 +161,9 @@ final class MiningDestinationChooser {
 /// 写法与设置页同一组 setter（之后在设置里改的就是这些值）。
 Future<void> applyMiningDestinationOption(
   AppModel app,
+  PreferencesRepository prefs,
   MiningDestinationOption option,
 ) async {
-  final PreferencesRepository prefs = app.prefsRepo;
   switch (option) {
     case MiningDestinationOption.pairedHost:
       await prefs.setMineToServer(true);

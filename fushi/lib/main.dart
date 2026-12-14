@@ -1738,23 +1738,29 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   /// BUG-4289：安卓的查词弹窗是另一个进程，它写进库的偏好（「保存到」被主机退回默认）
   /// 主进程缓存看不见，回前台时重读。其它平台弹窗与主界面同进程，无需重读。
-  Future<void> _reloadPopupWrittenPrefs() async {
-    if (!Platform.isAndroid) return;
-    try {
-      await ref.read(popupDictionaryEntryProvider).reloadPopupWrittenPrefs();
-    } on Object catch (e, s) {
-      ErrorLogService.instance.log('main.reloadPopupWrittenPrefs', e, s);
-    }
+  Future<void> _reloadPopupWrittenPrefs() {
+    if (!Platform.isAndroid) return Future<void>.value();
+    return ref
+        .read(popupDictionaryEntryProvider)
+        .reloadPopupWrittenPrefs()
+        .then<void>(
+          (bool _) {},
+          onError: (Object e, StackTrace s) => ErrorLogService.instance.log(
+            'main.reloadPopupWrittenPrefs',
+            e,
+            s,
+          ),
+        );
   }
 
   /// 之前有制卡在没法弹窗的入口（应用外悬浮窗、后台、操作目录）因为制卡去向没选被拦下：
   /// app 回到前台 / 启动完成时主动问一次（拍板台 pr5045a，[MiningDestinationChooser.promptIfDue]）。
+  /// 只在初始化完成之后调（回前台那条路径在初始化门里，启动那条在首页首帧之后）。
   void _promptMiningDestinationIfDue() {
     final AppModel app = ref.read(appProvider);
-    if (!app.isInitialised) return;
     unawaited(
       MiningDestinationChooser.instance
-          .promptIfDue(app)
+          .promptIfDue(app, ref.read(preferencesRepositoryProvider))
           .catchError(
             (Object e, StackTrace s) => ErrorLogService.instance.log(
               'main.promptMiningDestinationIfDue',

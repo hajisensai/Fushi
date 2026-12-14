@@ -49,21 +49,23 @@ class _Scan extends RecursiveAstVisitor<void> {
       unnamedInputs.add(_at(node));
     }
     if (node.target == null && method == 'buildMiningChain') {
-      final List<NamedExpression> args = node.argumentList.arguments
-          .whereType<NamedExpression>()
+      final List<NamedArgument> args = node.argumentList.arguments
+          .whereType<NamedArgument>()
           .toList();
       final bool local = args.any(
-        (NamedExpression a) =>
-            a.name.label.name == 'role' &&
-            a.expression.toSource() == 'MiningChainRole.local',
+        (NamedArgument a) =>
+            a.name.lexeme == 'role' &&
+            a.argumentExpression.toSource() == 'MiningChainRole.local',
       );
       if (local) {
         localChains.add(_at(node));
-        final NamedExpression? deps = args
-            .where((NamedExpression a) => a.name.label.name == 'deps')
+        final NamedArgument? deps = args
+            .where((NamedArgument a) => a.name.lexeme == 'deps')
             .firstOrNull;
         if (deps != null &&
-            deps.expression.toSource().contains('asksDestination: true')) {
+            deps.argumentExpression.toSource().contains(
+              'asksDestination: true',
+            )) {
           localChainsAskingDestination.add(_at(node));
         }
       }

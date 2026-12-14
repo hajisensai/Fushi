@@ -912,8 +912,10 @@ MiningLayerDeps _miningLayerDeps(
     ),
     destinationChoice: asksDestination
         ? MiningDestinationChoiceLayerDeps(
-            choose: () =>
-                MiningDestinationChooser.instance.chooseForMining(appModel),
+            choose: () => MiningDestinationChooser.instance.chooseForMining(
+              appModel,
+              ref.read(preferencesRepositoryProvider),
+            ),
             // 偏好写完后按键监听已让本 provider 失效，从容器重新读就是按新去向拼的链。
             current: () => ref.container.read(ankiRepositoryProvider),
             reportProbeError: (Object e, StackTrace st) => ErrorLogService
