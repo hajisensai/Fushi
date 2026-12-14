@@ -183,6 +183,12 @@ void main() {
     );
   });
 
+  test('导出收到的设备备份往调用方给的路径写整库数据：必须先确认（2026-12-14 拍板）', () {
+    expect(RestorePointOps.receivedExport.needsConfirmation, isTrue);
+    expect(RestorePointOps.receivedExport.risk, OpRisk.write);
+    expect(RestorePointOps.receivedExportTo.role, OpParamRole.writePath);
+  });
+
   test('每条已声明的 OpSpec 都过登记期约束（参数正式名 + 旧名全局唯一等）', () {
     for (final MapEntry<String, OpSpec> e in _declared.entries) {
       expect(

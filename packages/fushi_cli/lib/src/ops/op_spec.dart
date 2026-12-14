@@ -348,6 +348,14 @@ void validateOpSpec(OpSpec spec) {
         );
       }
     }
+    for (final OpParam p in spec.params) {
+      if (p.role == OpParamRole.writePath) {
+        throw ArgumentError(
+          '${spec.id}：参数 ${p.name} 是调用方指定的本机写出位置（writePath），操作必须先确认'
+          '（risk: irreversible，或可撤销写操作 confirm: true）',
+        );
+      }
+    }
     if (spec.installsCode) {
       throw ArgumentError('${spec.id}：装扩展 / 执行不可信代码必须先确认（D9）');
     }

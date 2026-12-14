@@ -75,6 +75,11 @@ enum OpParamRole {
   /// 本地条目引用（`book:<key>`、关联端点）或交给已装扩展自己解释的作品引用
   /// （扩展安装时用户已确认，D9）：不是由调用方定主机的网络地址。
   entityRef,
+
+  /// 调用方给的本机绝对路径，操作会往那里**写出**文件（导出 / 备份 / 另存为）：写到哪由调用方
+  /// 定，整库备份可能落进同步盘 / 共享目录，用户要先看一眼路径——声明了它的操作必须先确认
+  /// （[validateOpSpec]；可撤销写操作用 `confirm: true`）。
+  writePath,
 }
 
 /// 一个参数。
@@ -172,6 +177,19 @@ class OpParam {
          required: required,
          inPath: inPath,
          role: OpParamRole.entityRef,
+       );
+
+  /// 调用方给定的本机写出位置（[OpParamRole.writePath]）：声明即要求操作先确认。
+  const OpParam.writePath(
+    String name, {
+    required String description,
+    bool required = false,
+  }) : this(
+         name,
+         OpParamType.string,
+         description: description,
+         required: required,
+         role: OpParamRole.writePath,
        );
 
   /// [min]：下限（含），小于它回 400。

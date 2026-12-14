@@ -872,6 +872,25 @@ void main() {
       expect(bind(_fetch).spec.needsConfirmation, isTrue);
     });
 
+    test('writePath 参数（调用方指定的本机写出位置）的操作必须先确认', () {
+      const OpParam to = OpParam.writePath(
+        'to',
+        description: 'Where to write.',
+      );
+      OpSpec export({bool confirm = false}) => OpSpec(
+        id: 'thing.export',
+        method: 'POST',
+        pattern: '/api/admin/export',
+        summary: 'Export.',
+        risk: OpRisk.write,
+        confirm: confirm,
+        params: const <OpParam>[to],
+      );
+      expect(() => validateOpSpec(export()), throwsArgumentError);
+      expect(() => validateOpSpec(export(confirm: true)), returnsNormally);
+      expect(export(confirm: true).needsConfirmation, isTrue);
+    });
+
     test('旧名与别的参数的正式名 / 旧名撞名：bind 抛错', () {
       OpSpec withParams(List<OpParam> params) => OpSpec(
         id: 'thing.peek',
