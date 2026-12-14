@@ -1267,67 +1267,81 @@ void main() {
     expect(port.calls.where((String call) => call == 'detach'), isNotEmpty);
   });
 
-  test(
-    'fresh dialogue re-inspects an initially empty client only once per line',
-    () async {
-      port.inspection = const GalAttachedCallResult(
-        error: 'target_client_unavailable',
-      );
-      await sync(text: '', inspectOnly: true);
-      await sync(text: '');
-      expect(controller.status, GalAttachedTextStatus.fallback);
-      final int epoch = controller.target!.surfaceEpoch;
+  const GalAttachedCallResult clientPending = GalAttachedCallResult(
+    status: 'targetMappingUnavailable',
+    reason: 'target_client_unavailable',
+    exePath: r'C:\Games\Sample\game.exe',
+    exeSha256: _sha,
+  );
 
-      // The client may still be unavailable on the first line. Neither the
-      // second phase nor the routing notification can loop back into inspect.
+  GalAttachedSurfaceStateEvent clientReturned() => GalAttachedSurfaceStateEvent(
+    target: controller.target!,
+    state: 'suspended',
+    status: 'targetBackground',
+    referenceClient: _client,
+  );
+
+  test(
+    'an empty client keeps the identity and waits for the window event',
+    () async {
+      final GalAttachedCallResult ready = port.inspection;
+      port.inspection = clientPending;
       await sync(text: 'first', inspectOnly: true);
       await sync(text: 'first');
       await sync(text: 'first', inspectOnly: true);
-      expect(port.calls, <String>['inspect', 'detach', 'inspect']);
-      expect(controller.target!.surfaceEpoch, greaterThan(epoch));
+      // Same dialogue, same target: no re-inspect, no detach, no failure.
+      expect(port.calls, <String>['inspect']);
+      expect(controller.status, GalAttachedTextStatus.suspended);
       expect(controller.statusReason, 'target_client_unavailable');
+      expect(controller.currentClient, isNull);
 
-      port.inspection = const GalAttachedCallResult(
-        status: 'ready',
-        exePath: r'C:\Games\Sample\game.exe',
-        exeSha256: _sha,
-        referenceClient: _client,
-        providerKind: 2,
-        providerId: 20,
-        providerStatus: 1,
-        shield: GalAttachedShieldStatus(available: true, statusFlags: 0x01),
-      );
-      await sync(text: 'second', inspectOnly: true);
-      expect(controller.status, isNot(GalAttachedTextStatus.activeNative));
-      await sync(text: 'second');
-      expect(controller.status, GalAttachedTextStatus.activeNative);
-      await sync(text: 'third');
-      expect(port.calls, <String>[
-        'inspect',
-        'detach',
-        'inspect',
-        'detach',
-        'inspect',
-      ]);
-      expect(port.texts, isEmpty);
+      // The window comes back during the SAME line: the runner's event carries
+      // the client and activation follows without any new dialogue.
+      port.inspection = ready;
+      controller.handleSurfaceStateChanged(clientReturned());
+      await pumpEventQueue();
+      expect(controller.currentClient, _client);
+      expect(controller.status, isNot(GalAttachedTextStatus.suspended));
+      expect(port.calls, <String>['inspect']);
     },
   );
 
-  test('client recovery still honors a saved off profile', () async {
+  test('a client returning during the handshake defers to phase two', () async {
+    port.inspection = clientPending;
+    await sync(text: 'first', inspectOnly: true);
+    controller.handleSurfaceStateChanged(clientReturned());
+    await pumpEventQueue();
+    expect(controller.status, GalAttachedTextStatus.suspended);
+    expect(controller.currentClient, _client);
+    await sync(text: 'first');
+    expect(controller.status, isNot(GalAttachedTextStatus.suspended));
+  });
+
+  test('a pending client still honors a saved off profile', () async {
     preferences[key()] = jsonEncode(
       _profile(mode: GalLookupSurfaceMode.off).toJson(),
     );
-    final GalAttachedCallResult ready = port.inspection;
-    port.inspection = const GalAttachedCallResult(
-      error: 'target_client_unavailable',
-    );
+    port.inspection = clientPending;
     await sync(text: '');
-    port.inspection = ready;
-    await sync();
+    controller.handleSurfaceStateChanged(clientReturned());
+    await pumpEventQueue();
     expect(controller.status, GalAttachedTextStatus.disabled);
     expect(controller.profile?.mode, GalLookupSurfaceMode.off);
     expect(providerClaims, 0);
   });
+
+  test(
+    'an empty client without the pending status is still a failure',
+    () async {
+      port.inspection = const GalAttachedCallResult(
+        error: 'target_client_unavailable',
+      );
+      await sync(text: '');
+      expect(controller.status, GalAttachedTextStatus.fallback);
+      await sync(text: 'next');
+      expect(port.calls, <String>['inspect']);
+    },
+  );
 
   test('new dialogue cannot retry a mismatched target PID', () async {
     port.inspection = const GalAttachedCallResult(
