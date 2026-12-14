@@ -1,7 +1,9 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
+import 'package:fushi/src/lookup/popup_js_error_log.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// TODO-1392 观测性根治守卫：查词弹窗 JS 渲染路径（`renderPopup` / `__fushiContainer`）
@@ -155,6 +157,29 @@ void main() {
         src.contains('logPopupJsError(ErrorLogService.instance, args)'),
         isTrue,
         reason: 'reportJsError handler 必须调 logPopupJsError 写进 ErrorLogService',
+      );
+    });
+
+    test('桌面浮窗声明 reportJsError 并在控制器里落同一份错误日志', () {
+      expect(
+        popupBridgeCaps(
+          const OverlayPopupBridgeHost(
+            advancedMiningHandoff: false,
+            sourceStrip: false,
+            crossAppAudio: false,
+          ),
+        )['reportJsError'],
+        isTrue,
+        reason: '浮窗不声明就会在 JS 侧被能力表丢掉，报错不留痕',
+      );
+      final String controller = File(
+        'lib/src/lookup/global_lookup_controller.dart',
+      ).readAsStringSync().replaceAll(RegExp(r'\s+'), '');
+      expect(
+        controller,
+        contains(
+          'if(bridge==PopupBridge.reportJsError){finalObject?args=message[\'args\'];logPopupJsError(',
+        ),
       );
     });
   });

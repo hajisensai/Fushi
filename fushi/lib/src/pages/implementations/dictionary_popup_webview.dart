@@ -54,6 +54,7 @@ import 'package:fushi/src/shortcuts/reader_space_override.dart'
     show desktopShouldHandleCopyGesture;
 import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
+import 'package:fushi/src/lookup/popup_js_error_log.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi/src/utils/misc/webview_scroll_notification_bridge.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -4647,13 +4648,6 @@ JSON.stringify((function(){
   }
 }
 
-/// TODO-1392：查词弹窗 JS 报错桥（`reportJsError` handler）收到的原始 args → 一条错误日志。
-/// 抽成顶层纯函数，便于单测「JS 抛异常 → error_log 有记录」而无需真 WebView。
-///
-/// [rawArgs] 是 flutter_inappwebview 传给 handler callback 的 `List`（首元素为 JS 对象
-/// `{source, message, stack}`）。source 前缀成 `PopupJs.<source>` 写进 [ErrorLogService]，
-/// stack 非空时经 [StackTrace.fromString] 还原成栈（[ErrorLogService.log] 会序列化落盘，
-/// 复用 TODO-1383 的串行落盘链），空则不带栈。绝不吞——目的就是让 JS 报错在错误日志页可见。
 /// BUG-1326：把 JS 桥送来的单个参数解析成 Map。
 ///
 /// popup.js 的 `callHandler` 一律传**对象**，宿主收到 `Map`。但浏览器扩展的 vendor 副本
@@ -4674,21 +4668,6 @@ Map<dynamic, dynamic>? decodeBridgeMap(Object? raw) {
     }
   }
   return null;
-}
-
-void logPopupJsError(ErrorLogService errorLogService, List<dynamic> rawArgs) {
-  final Object? raw = rawArgs.isNotEmpty ? rawArgs.first : null;
-  final Map<Object?, Object?> payload = raw is Map
-      ? raw
-      : const <Object?, Object?>{};
-  final String source = (payload['source'] ?? 'unknown').toString();
-  final String message = (payload['message'] ?? '').toString();
-  final String stack = (payload['stack'] ?? '').toString();
-  errorLogService.log(
-    'PopupJs.$source',
-    message.isEmpty ? '(no message)' : message,
-    stack.isEmpty ? null : StackTrace.fromString(stack),
-  );
 }
 
 /// 把查词弹窗栈里的层键（[DictionaryPopupController] 只按窄接口

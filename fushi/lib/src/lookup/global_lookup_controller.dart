@@ -39,6 +39,7 @@ import 'package:fushi/src/floating_ball/floating_ball_config.dart'
 import 'package:fushi/src/lookup/linux_lookup_card.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
+import 'package:fushi/src/lookup/popup_js_error_log.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/lookup/selection_capture_ffi.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
@@ -2613,6 +2614,16 @@ class GlobalLookupController {
     // 不是 deferred 桥：popup.js 不等回包（原生层已即时回 null）。
     if (bridge == PopupBridge.openAdvancedMining) {
       _handOffAdvancedMining(message);
+      return;
+    }
+    // TODO-1392：浮窗里 popup.js / 词典脚本的报错与 app 内弹窗落进同一份错误日志。
+    // 无回包通知（原生层即时回 null），不进 deferred 名单。
+    if (bridge == PopupBridge.reportJsError) {
+      final Object? args = message['args'];
+      logPopupJsError(
+        ErrorLogService.instance,
+        args is List ? args : const <Object?>[],
+      );
       return;
     }
     if (bridge == PopupBridge.topPullReleased) {

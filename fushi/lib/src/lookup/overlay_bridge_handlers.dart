@@ -83,6 +83,7 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.mineFailureUnseen ||
     PopupBridge.onLinkClick ||
     PopupBridge.textSelected ||
+    PopupBridge.reportJsError ||
     PopupBridge.openLink => true,
     // 必须与各平台的原生 deferred 路由和 Dart 分发一致，见 overlay_popup_bridge_host_test。
     PopupBridge.resolveWordAudio ||
@@ -105,7 +106,6 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     // 裸窗口的已制卡面板由 popup.js 自绘，不走主窗的 minedCardAction。
     PopupBridge.minedCardAction ||
     PopupBridge.getDictAsset ||
-    PopupBridge.reportJsError ||
     PopupBridge.hostInputToken ||
     PopupBridge.popupZoomFont ||
     PopupBridge.scrolledToBottom ||
