@@ -69,6 +69,9 @@ const std::set<std::string>& DeferredHandlers() {
       // BUG-6132: dictionary script source / media bytes for the sandbox
       // srcdoc (same Dart exit as the image:// / dictmedia:// schemes).
       "getDictAsset",
+      // Dictionary scripts' localStorage (decision c3n-b6Qmjg): snapshot load
+      // and writes, answered by the main Dart engine (dictStorageBridgeReply).
+      "dictStorage",
   };
   return handlers;
 }

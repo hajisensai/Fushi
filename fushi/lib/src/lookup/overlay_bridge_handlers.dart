@@ -21,6 +21,7 @@ import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
+import 'package:fushi/src/dictionary/dict_script_storage.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_frame.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
@@ -112,6 +113,18 @@ bool maybeHandleOverlayDeferredBridge({
         _resolveBridgeValue(message, resolveBridge, () {
           final Object? args = message['args'];
           return dictAssetBridgeReply(
+            args is List && args.isNotEmpty ? args.first : null,
+          );
+        }, fallback: null),
+      );
+      return true;
+    // 词典自带脚本的 localStorage（拍板台 c3n-b6Qmjg）：与 app 内弹窗同一个出口
+    // [dictStorageBridgeReply]。
+    case 'dictStorage':
+      unawaited(
+        _resolveBridgeValue(message, resolveBridge, () {
+          final Object? args = message['args'];
+          return dictStorageBridgeReply(
             args is List && args.isNotEmpty ? args.first : null,
           );
         }, fallback: null),

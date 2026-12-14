@@ -66,6 +66,66 @@ async function fushiSrsTermStatusBatch(arg) {
 // 经 background 送进 offscreen 文档播（不受任何页面 CSP 影响）；offscreen 不可用 / 播放失败
 // 回 false，popup.js 照旧回落页面内 <audio>（CSP 宽松的站点仍能出声）。
 window.__fushiWordAudioViaHost = true;
+// 词典脚本的 localStorage（拍板台 c3n-b6Qmjg，契约见 vendor/popup.js「词典脚本的 localStorage」）。
+// app 里由 Dart 落盘；扩展没有那条桥，存在 chrome.storage.local 里，一本词典一个键，
+// 值是 [[key, value], …]（不存成对象：条目的键可以是 __proto__）。
+//   {op:'load', dictionary}                      → [[key, value], …]
+//   {op:'apply', dictionary, clear, changes}     → true；超配额整批不写，回 false
+// 配额与 popup.js DICT_STORAGE_MAX_* 同值（dict_script_storage_test.dart 守着）；名字带前缀：本文件与
+// vendor/popup.js 在同一个 content script 全局作用域里，同名的 var / const 会让后加载的那份整个报错。
+// 读改写按到达顺序串行。
+var FUSHI_EXT_DICT_STORAGE_MAX_KEY_LENGTH = 256;
+var FUSHI_EXT_DICT_STORAGE_MAX_ITEMS = 512;
+var FUSHI_EXT_DICT_STORAGE_MAX_SIZE = 262144;
+var fushiDictStorageTail = Promise.resolve();
+
+async function fushiDictStorageRun(request) {
+  var name = request && typeof request.dictionary === 'string' ? request.dictionary : '';
+  if (!name) return null;
+  var slot = 'fushiDictScriptStorage:' + name;
+  var stored = (await chrome.storage.local.get(slot))[slot];
+  var items = new Map();
+  if (Array.isArray(stored)) {
+    for (var i = 0; i < stored.length; i++) {
+      var pair = stored[i];
+      if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') {
+        items.set(pair[0], pair[1]);
+      }
+    }
+  }
+  if (request.op === 'load') return Array.from(items);
+  if (request.op !== 'apply' || !Array.isArray(request.changes)) return null;
+  if (request.clear === true) items.clear();
+  for (var j = 0; j < request.changes.length; j++) {
+    var change = request.changes[j];
+    if (!Array.isArray(change) || typeof change[0] !== 'string') return false;
+    if (change[1] === null) {
+      items.delete(change[0]);
+    } else if (typeof change[1] === 'string' && change[0].length <= FUSHI_EXT_DICT_STORAGE_MAX_KEY_LENGTH) {
+      items.set(change[0], change[1]);
+    } else {
+      return false;
+    }
+  }
+  var size = 0;
+  items.forEach(function (value, key) { size += key.length + value.length; });
+  if (items.size > FUSHI_EXT_DICT_STORAGE_MAX_ITEMS || size > FUSHI_EXT_DICT_STORAGE_MAX_SIZE) return false;
+  if (items.size) {
+    var update = {};
+    update[slot] = Array.from(items);
+    await chrome.storage.local.set(update);
+  } else {
+    await chrome.storage.local.remove(slot);
+  }
+  return true;
+}
+
+function fushiDictStorageInExtension(request) {
+  var run = fushiDictStorageTail.then(function () { return fushiDictStorageRun(request); });
+  fushiDictStorageTail = run.catch(function () {});
+  return run;
+}
+
 async function fushiPlayWordAudioInExtension(url) {
   try {
     var v = window.lookupAudioVolume;
@@ -409,6 +469,8 @@ window.flutter_inappwebview = {
             return null;
           }
         })();
+      case 'dictStorage':
+        return fushiDictStorageInExtension(args[0]);
       // resolveWordAudio 返回可直接播放的 URL（扩展侧是 sync server 的
       // /api/lookup/audio/file 短命 URL）；页面层的播放走上面的 playWordAudioNative
       // （offscreen 文档），失败才由 popup.js 回落页面内 <audio>。
