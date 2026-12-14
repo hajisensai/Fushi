@@ -103,6 +103,11 @@ class Deinflector {
     std::unordered_set<std::string> words;      // particles ∪ prepositions
     std::unordered_set<std::string> particles;  // 宾语插入规则只认 particles
     std::vector<InterposedObjectRule> interposed;
+    // 宾语插入的约束（`phrasalVerbs.interposed*`，见 deinflect_phrasal 2)）。0 = 不限词数
+    //（Yomitan 原样）；两张词表存小写。
+    std::size_t interposed_max_words = 0;
+    std::unordered_set<std::string> interposed_head_exclude;
+    std::unordered_set<std::string> interposed_object_exclude;
     // 代词 → 可换成的占位词（`phrasePlaceholders`，见 deinflect_placeholders）。
     std::unordered_map<std::string, std::vector<Placeholder>> placeholder_forms;
     // `phrasePlaceholder` 规则：只提供 trace 组名与条件，形状同宾语插入规则。

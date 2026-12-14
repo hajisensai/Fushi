@@ -109,6 +109,43 @@ void main() {
     },
   );
 
+  // BUG-6171：宾语插入的边界。引擎对缺字段静默退回 Yomitan 的不设限（"was hauled up" →
+  // "be up"），所以三项约束的形状钉在这里。
+  test('interposed object is bounded by word count and exclusion lists', () {
+    final Map<String, dynamic> phrasal =
+        en['phrasalVerbs'] as Map<String, dynamic>;
+    final int maxWords = phrasal['interposedMaxWords'] as int;
+    expect(maxWords, inInclusiveRange(1, 6));
+
+    final List<String> particles = (phrasal['particles'] as List<dynamic>)
+        .cast<String>();
+    final RegExp lowerAscii = RegExp(r'^[a-z]+$');
+    for (final String key in <String>[
+      'interposedHeadExclude',
+      'interposedObjectExclude',
+    ]) {
+      final List<String> words = (phrasal[key] as List<dynamic>).cast<String>();
+      expect(words, isNotEmpty, reason: key);
+      expect(words.toSet().length, words.length, reason: '$key has duplicates');
+      for (final String word in words) {
+        expect(word, matches(lowerAscii), reason: '$key: $word');
+        // 小品词由引擎单独认，放进排除表会让 "turn it off" 的 off 永远等不到。
+        expect(particles, isNot(contains(word)), reason: '$key: $word');
+      }
+    }
+    final List<String> head =
+        (phrasal['interposedHeadExclude'] as List<dynamic>).cast<String>();
+    final List<String> object =
+        (phrasal['interposedObjectExclude'] as List<dynamic>).cast<String>();
+    // 助动词 / 系动词不当动词头，也不会出现在宾语里。
+    expect(head, containsAll(<String>['was', 'is', 'had', 'will', 'the']));
+    expect(object, containsAll(<String>['was', 'and', 'which', 'they']));
+    // 宾语常见的限定词 / 宾格代词不能被挡掉（"turn the lights off"、"pick him up"）。
+    expect(object, isNot(contains('the')));
+    expect(object, isNot(contains('him')));
+    expect(object, isNot(contains('it')));
+  });
+
   // 多词词条的代词占位（Deinflector::deinflect_placeholders）。引擎对缺字段静默不生效，
   // 词表形状在这里钉死：组非空、全是小写词、占位词不与原文代词重名的自换不算数。
   test(

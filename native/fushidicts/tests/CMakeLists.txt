@@ -173,6 +173,20 @@ add_test(NAME en_inflection_lookup_test
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json"
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en_irregular.json")
 
+# BUG-6171：短语动词宾语插入的边界（宾语词数上限、动词头 / 宾语排除词表、句读标点）。
+# 真 en.json + en_irregular.json。
+add_executable(en_interposed_object_lookup_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/en_interposed_object_lookup_test.cpp")
+target_link_libraries(en_interposed_object_lookup_test PRIVATE fushidicts)
+target_include_directories(en_interposed_object_lookup_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+  target_compile_options(en_interposed_object_lookup_test PRIVATE /utf-8 /Zc:__cplusplus /permissive-)
+endif()
+add_test(NAME en_interposed_object_lookup_test
+         COMMAND en_interposed_object_lookup_test
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json"
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/en_irregular.json")
+
 # 反馈 WIZUEQx1fY：标了语言的词典只接受本语言变形表的还原链（Our 不再被阿尔巴尼亚语
 # -ur 还原成 O），排序里变形链长先于预处理步数（My 不再排出 M 在 my 前面）。真变形表。
 add_executable(dictionary_language_gate_lookup_test

@@ -8,11 +8,13 @@
 #include "util/pos_required.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstddef>
 #include <map>
 #include <optional>
 #include <regex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #define LOGE FUSHI_LOGE
@@ -55,6 +57,17 @@ struct PhrasalVerbs {
   std::string condition;  // 动词头还原后的输出条件名（en: "v_phr"）
   std::vector<std::string> particles;
   std::vector<std::string> prepositions;
+  // 宾语插入（"turn the lights off" → "turn off"）的约束。Yomitan 的正则对宾语不设限，
+  // 动词头之后到第一个小品词之间夹什么都算宾语，于是 "was hauled up" → "be up"、
+  // "is the hired gun in" → "be in"、"The Caribou took off" → "the off"（BUG-6171）。
+  //   interposedMaxWords：宾语最多几个词（0 = 不限）。
+  //   interposedHeadExclude：不可能带宾语的「动词头」（助动词 / 系动词 / 情态词 /
+  //     限定词 / 代词 / 连词——它们后面跟的是动词短语或名词，不是宾语）。
+  //   interposedObjectExclude：宾语里不会出现的词（助动词、连词、关系词、主格代词：
+  //     出现就说明跨进了另一个分句）。
+  std::size_t interposedMaxWords = 0;
+  std::vector<std::string> interposedHeadExclude;
+  std::vector<std::string> interposedObjectExclude;
 };
 
 // 代词换占位词的一组词表（transforms JSON 顶层 `phrasePlaceholders` 的元素）。
@@ -118,7 +131,10 @@ struct glz::meta<fushidicts_json::PhrasalVerbs> {
   static constexpr auto value = object(
     "condition", &T::condition,
     "particles", &T::particles,
-    "prepositions", &T::prepositions
+    "prepositions", &T::prepositions,
+    "interposedMaxWords", &T::interposedMaxWords,
+    "interposedHeadExclude", &T::interposedHeadExclude,
+    "interposedObjectExclude", &T::interposedObjectExclude
   );
 };
 
@@ -172,6 +188,33 @@ uint64_t chain(uint64_t conditions, uint64_t rule_out) {
 
 // 语言为 [rule_language] 的规则能否接在语言为 [chain_language] 的链上：链首（-1）看
 // [allowed] 掩码，之后只接同一门语言。下标超出掩码位宽的语言恒允许起手。
+// 只折 ASCII 大小写：宾语插入的两张排除词表都是英语功能词，句首大写（"The"、"Was"）
+// 与小写形同等对待。
+std::string ascii_lower(std::string_view s) {
+  std::string out(s);
+  for (char& c : out) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+  }
+  return out;
+}
+
+// 宾语插入里夹在动词头与小品词之间的一个 token 能不能算宾语的一部分（BUG-6171）：
+// 带句读标点（, ; : ! ? 引号 括号 破折号 省略号，或以 . 结尾）说明跨出了这个分句
+//（"was cold, in" / "Don't worry – she'll come round"），整串不是宾语；连一个字母
+// 数字都没有的 token（单独的 "-"）同理。撇号、连字符在词内照常（"John's"、"two-year-old"）。
+bool interposed_object_token_ok(std::string_view token) {
+  static constexpr std::string_view kBreaks[] = {",", ";", ":", "!", "?", "\"", "(", ")", "[", "]",
+                                                 "\u201c", "\u201d", "\u2013", "\u2014", "\u2026"};
+  if (token.empty() || token.back() == '.') return false;
+  for (std::string_view mark : kBreaks) {
+    if (token.find(mark) != std::string_view::npos) return false;
+  }
+  for (unsigned char c : token) {
+    if (std::isalnum(c) || c >= 0x80) return true;
+  }
+  return false;
+}
+
 bool language_admits(int chain_language, int rule_language, uint64_t allowed) {
   if (chain_language >= 0) return rule_language == chain_language;
   return rule_language >= 64 || ((allowed >> rule_language) & 1) != 0;
@@ -305,6 +348,9 @@ void Deinflector::load_transforms_json(const std::string& json) {
     for (const auto& w : pv.prepositions) {
       pl.words.insert(w);
     }
+    pl.interposed_max_words = pv.interposedMaxWords;
+    for (const auto& w : pv.interposedHeadExclude) pl.interposed_head_exclude.insert(ascii_lower(w));
+    for (const auto& w : pv.interposedObjectExclude) pl.interposed_object_exclude.insert(ascii_lower(w));
   }
 
   // 代词换占位词词表：同一个代词可能出现在几组里（"her" 既是宾格又是所有格），
@@ -603,15 +649,23 @@ void Deinflector::deinflect_phrasal(const std::string& text, uint64_t conditions
 
     // 2) 宾语插入：tail 的 token 从头数，遇到的第一个短语动词用词必须是小品词，
     //    且它前面至少有一个 token（宾语）。
-    if (!next_is_phrasal_word && !pl.interposed.empty()) {
+    //    宾语另受 interposed* 约束（BUG-6171）：词数上限、动词头 / 宾语排除词表、宾语
+    //    不跨句读标点（见 interposed_object_token_ok）。
+    if (!next_is_phrasal_word && !pl.interposed.empty() &&
+        pl.interposed_head_exclude.count(ascii_lower(head)) == 0) {
       size_t pos = 0;
       size_t particle_start = std::string::npos;
+      size_t object_words = 0;
       while (pos < tail.size()) {
         size_t end = tail.find(' ', pos);
         if (end == std::string::npos) end = tail.size();
         const std::string token = tail.substr(pos, end - pos);
         if (pl.words.count(token) > 0) {
           if (pl.particles.count(token) > 0) particle_start = pos;
+          break;
+        }
+        if (!interposed_object_token_ok(token) || pl.interposed_object_exclude.count(ascii_lower(token)) > 0 ||
+            (pl.interposed_max_words > 0 && ++object_words > pl.interposed_max_words)) {
           break;
         }
         pos = end + 1;
