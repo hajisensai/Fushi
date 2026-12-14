@@ -16,7 +16,6 @@ import 'package:fushi/src/dictionary/dict_script_storage.dart';
 import 'package:fushi/src/dictionary/dictionary_attached_data.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/dart_decl_ast.dart' show DartSource;
