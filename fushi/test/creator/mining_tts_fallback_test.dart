@@ -20,7 +20,8 @@ import 'package:path/path.dart' as p;
 /// 制卡单词音频 TTS 兜底：系统语音默认行为不变；选了朗读声音预设时走 provider 与
 /// 共用缓存、扩展名随真实格式、失败带原因且不回退系统语音；「不使用」跳过 TTS。
 
-Uint8List _wav() {
+/// [fill] 写进 PCM 数据区：系统语音假实现按文字长度填，用来分辨文件是谁写的。
+Uint8List _wav({int fill = 0}) {
   const int dataBytes = 3200;
   final ByteData b = ByteData(44 + dataBytes);
   void ascii(int at, String s) {
@@ -42,6 +43,9 @@ Uint8List _wav() {
   b.setUint16(34, 16, Endian.little);
   ascii(36, 'data');
   b.setUint32(40, dataBytes, Endian.little);
+  for (int i = 0; i < dataBytes; i++) {
+    b.setUint8(44 + i, fill & 0xFF);
+  }
   return b.buffer.asUint8List();
 }
 
@@ -170,6 +174,8 @@ class _FakeSource implements MiningTtsVoiceSource {
   Future<TtsAudioCache> cache() async => _cache;
 }
 
+final RegExp _systemTermFile = RegExp(r'^tts_term_[0-9a-f]{16}\.wav$');
+
 void main() {
   late Directory tmp;
   late Directory outDir;
@@ -197,9 +203,15 @@ void main() {
     systemCalls.add('$text|$outputPath');
     systemLanguages.add(languageTag);
     await File(outputPath).parent.create(recursive: true);
-    await File(outputPath).writeAsBytes(_wav());
+    await File(outputPath).writeAsBytes(_wav(fill: text.length));
     return outputPath;
   }
+
+  _FakeSource cacheOnly() => _FakeSource(
+    const <TtsVoicePreset>[],
+    const <String, TtsProviderDescriptor>{},
+    cache,
+  );
 
   const TtsVoicePreset preset = TtsVoicePreset(
     id: 'p1',
@@ -249,18 +261,70 @@ void main() {
 
     test('查词兜底只认显式选过的声音（没碰过设置 / 选了不使用 = 不兜底）', () {
       final _MemoryPrefs prefs = _MemoryPrefs();
-      expect(lookupTtsFallbackVoiceOf(prefs), isNull);
+      expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'), isNull);
       prefs.values[kMiningTtsFallbackVoicePref] = 'none';
-      expect(lookupTtsFallbackVoiceOf(prefs), isNull);
+      expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'), isNull);
       prefs.values[kMiningTtsFallbackVoicePref] = 'system';
       expect(
-        lookupTtsFallbackVoiceOf(prefs),
+        lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'),
         const MiningTtsFallbackVoice.system(),
       );
       prefs.values[kMiningTtsFallbackVoicePref] = 'preset:sovits';
       expect(
-        lookupTtsFallbackVoiceOf(prefs),
+        lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'),
         const MiningTtsFallbackVoice.preset('sovits'),
+      );
+    });
+
+    test('查词兜底出厂值按查词语言分：英语 = 系统语音，其余（含未知）不兜底', () {
+      final _MemoryPrefs prefs = _MemoryPrefs();
+      for (final String tag in <String>['en', 'en-US', 'EN_gb', ' en ']) {
+        expect(
+          lookupTtsFallbackVoiceOf(prefs, lookupLanguage: tag),
+          const MiningTtsFallbackVoice.system(),
+          reason: tag,
+        );
+      }
+      for (final String? tag in <String?>['ja', 'zh-CN', 'ko', '', null]) {
+        expect(
+          lookupTtsFallbackVoiceOf(prefs, lookupLanguage: tag),
+          isNull,
+          reason: '$tag',
+        );
+        expect(
+          effectiveLookupTtsFallbackVoice(prefs, lookupLanguage: tag),
+          const MiningTtsFallbackVoice.none(),
+          reason: '$tag',
+        );
+      }
+      expect(ttsFallbackVoiceOverrideOf(prefs), isNull);
+    });
+
+    test('手动设置一律优先于按语言的出厂值', () {
+      final _MemoryPrefs prefs = _MemoryPrefs();
+      prefs.values[kMiningTtsFallbackVoicePref] = 'none';
+      expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'en'), isNull);
+      expect(
+        miningTtsFallbackVoiceOf(prefs),
+        const MiningTtsFallbackVoice.none(),
+      );
+      prefs.values[kMiningTtsFallbackVoicePref] = 'preset:edge-en';
+      expect(
+        lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'en'),
+        const MiningTtsFallbackVoice.preset('edge-en'),
+      );
+      prefs.values[kMiningTtsFallbackVoicePref] = 'system';
+      expect(
+        lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'),
+        const MiningTtsFallbackVoice.system(),
+      );
+    });
+
+    test('英语没设过时查词与制卡两条链同为系统语音', () {
+      final _MemoryPrefs prefs = _MemoryPrefs();
+      expect(
+        lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'en'),
+        miningTtsFallbackVoiceOf(prefs),
       );
     });
 
@@ -344,8 +408,8 @@ void main() {
         1.0,
         calls,
       );
-      expect(a!.path, endsWith(kSystemTtsTermAudioFileName));
-      expect(b!.path, endsWith(kSystemTtsTermAudioFileName));
+      expect(p.basename(a!.path), matches(_systemTermFile));
+      expect(b!.path, a.path);
       expect(calls, isEmpty);
     });
 
@@ -356,11 +420,18 @@ void main() {
         1.5,
         calls,
       );
-      expect(calls, <String>['$kSystemTtsTermAudioFileName>1.5']);
-      expect(p.basename(file!.path), startsWith('tts_term_audio_x1.50.'));
+      expect(calls, hasLength(1));
+      expect(
+        calls.single,
+        matches(RegExp(r'^tts_term_[0-9a-f]{16}\.wav>1\.5$')),
+      );
+      expect(
+        p.basename(file!.path),
+        matches(RegExp(r'^tts_term_[0-9a-f]{16}_x1\.50\.')),
+      );
     });
 
-    test('预设产物已变速过就复用，系统语音每次重做', () async {
+    test('预设与系统语音的产物都按缓存键命名：已变速过的直接复用（BUG-6180）', () async {
       final List<String> presetCalls = <String>[];
       const MiningTtsFallbackVoice presetChoice = MiningTtsFallbackVoice.preset(
         'p1',
@@ -371,9 +442,19 @@ void main() {
       expect(second!.path, first!.path);
 
       final List<String> systemRetempo = <String>[];
-      await runAt(const MiningTtsFallbackVoice.system(), 1.25, systemRetempo);
-      await runAt(const MiningTtsFallbackVoice.system(), 1.25, systemRetempo);
-      expect(systemRetempo, hasLength(2));
+      final File? s1 = await runAt(
+        const MiningTtsFallbackVoice.system(),
+        1.25,
+        systemRetempo,
+      );
+      final File? s2 = await runAt(
+        const MiningTtsFallbackVoice.system(),
+        1.25,
+        systemRetempo,
+      );
+      expect(systemRetempo, hasLength(1));
+      expect(systemCalls, hasLength(1), reason: '同词同语言第二次应命中缓存');
+      expect(s2!.path, s1!.path);
     });
 
     test('变速失败退回原速产物（发音照常可用）', () async {
@@ -385,12 +466,12 @@ void main() {
         fail: true,
       );
       expect(calls, hasLength(1));
-      expect(file!.path, endsWith(kSystemTtsTermAudioFileName));
+      expect(p.basename(file!.path), matches(_systemTermFile));
     });
   });
 
   group('兜底合成', () {
-    test('系统语音（默认）：仍走 ttsToFile + 固定文件名，不碰朗读声音体系', () async {
+    test('系统语音（默认）：走 ttsToFile + 共用缓存，不碰朗读声音预设 / 引擎', () async {
       final _FakeDescriptor d = _FakeDescriptor();
       bool touched = false;
       final File? file = await run(
@@ -399,10 +480,16 @@ void main() {
         onVoices: () => touched = true,
       );
       expect(file, isNotNull);
-      expect(file!.path, endsWith(kSystemTtsTermAudioFileName));
+      expect(p.basename(file!.path), matches(_systemTermFile));
+      expect(p.dirname(file.path), outDir.path);
       expect(systemCalls, hasLength(1));
       expect(systemCalls.single, startsWith('たべる|'));
-      expect(touched, isFalse);
+      expect(
+        systemCalls.single,
+        contains(cache.root.path),
+        reason: '系统语音写进缓存的临时文件，由缓存校验后发布',
+      );
+      expect(touched, isTrue, reason: '只取共用缓存');
       expect(d.texts, isEmpty);
     });
 
@@ -413,7 +500,7 @@ void main() {
         audioFormat: SentenceAudioFormat.aac,
         outputDir: outDir,
         systemTts: fakeSystemTts,
-        voices: () => throw StateError('不该取朗读声音'),
+        voices: cacheOnly,
         languageTag: 'en',
       );
       expect(systemLanguages, <String?>['en']);
@@ -431,7 +518,7 @@ void main() {
                 SystemTtsFailureReason.languageMissingData,
                 languageTag: lang,
               ),
-          voices: () => throw StateError('不该取朗读声音'),
+          voices: cacheOnly,
           languageTag: 'en',
         ),
         throwsA(
@@ -458,9 +545,80 @@ void main() {
           audioFormat: SentenceAudioFormat.aac,
           outputDir: outDir,
           systemTts: (String text, String out, String? lang) async => out,
-          voices: () => throw StateError('不该取朗读声音'),
+          voices: cacheOnly,
         ),
         throwsA(isA<WordAudioUnavailable>()),
+      );
+    });
+
+    test('BUG-6180 系统语音：不同词并发合成各写各的文件，互不覆盖', () async {
+      Future<File?> say(String text) => synthesizeMiningTtsFallback(
+        text: text,
+        choice: const MiningTtsFallbackVoice.system(),
+        audioFormat: SentenceAudioFormat.aac,
+        outputDir: outDir,
+        systemTts: fakeSystemTts,
+        voices: cacheOnly,
+        languageTag: 'en',
+      );
+      final List<File?> files = await Future.wait(<Future<File?>>[
+        say('go'),
+        say('apple'),
+        say('banana'),
+      ]);
+      expect(files.map((File? f) => f!.path).toSet(), hasLength(3));
+      expect(files[0]!.readAsBytesSync(), _wav(fill: 'go'.length));
+      expect(files[1]!.readAsBytesSync(), _wav(fill: 'apple'.length));
+      expect(files[2]!.readAsBytesSync(), _wav(fill: 'banana'.length));
+
+      // 上一段还在播放（文件还在用）时合成下一个词：已交出去的文件一个字节都不变。
+      final List<int> before = files[0]!.readAsBytesSync();
+      await say('cherry');
+      expect(files[0]!.readAsBytesSync(), before);
+    });
+
+    test('BUG-6180 系统语音：同一个词并发请求只合成一次、拿到同一个文件', () async {
+      Future<File?> say() => synthesizeMiningTtsFallback(
+        text: 'apple',
+        choice: const MiningTtsFallbackVoice.system(),
+        audioFormat: SentenceAudioFormat.aac,
+        outputDir: outDir,
+        systemTts: fakeSystemTts,
+        voices: cacheOnly,
+        languageTag: 'en',
+      );
+      final List<File?> files = await Future.wait(<Future<File?>>[
+        say(),
+        say(),
+      ]);
+      expect(files[0]!.path, files[1]!.path);
+      expect(files[0]!.readAsBytesSync(), _wav(fill: 'apple'.length));
+      // 已发布后再要：命中缓存，不再调系统语音。
+      expect(systemCalls, hasLength(1));
+      final File? again = await say();
+      expect(again!.path, files[0]!.path);
+      expect(systemCalls, hasLength(1));
+    });
+
+    test('BUG-6180 系统语音：同一段文字按不同语言念是两份音频', () async {
+      Future<File?> say(String? lang) => synthesizeMiningTtsFallback(
+        text: 'pain',
+        choice: const MiningTtsFallbackVoice.system(),
+        audioFormat: SentenceAudioFormat.aac,
+        outputDir: outDir,
+        systemTts: fakeSystemTts,
+        voices: cacheOnly,
+        languageTag: lang,
+      );
+      final File? en = await say('en');
+      final File? fr = await say('fr');
+      expect(en!.path, isNot(fr!.path));
+      expect(systemLanguages, <String?>['en', 'fr']);
+      expect(
+        systemTtsFallbackAudioIdentity(languageTag: 'en', platform: 'windows'),
+        isNot(
+          systemTtsFallbackAudioIdentity(languageTag: 'en', platform: 'macos'),
+        ),
       );
     });
 
@@ -490,7 +648,6 @@ void main() {
       );
       expect(first, isNotNull);
       expect(first!.path, endsWith('.wav'));
-      expect(first.path, isNot(endsWith(kSystemTtsTermAudioFileName)));
       expect(first.readAsBytesSync(), _wav());
       expect(again!.path, first.path);
       expect(d.texts, <String>['たべる'], reason: '第二次应命中缓存');

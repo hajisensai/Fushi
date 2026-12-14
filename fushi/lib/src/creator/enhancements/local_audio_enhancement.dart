@@ -258,10 +258,8 @@ class LocalAudioEnhancement extends AudioEnhancement {
       audioFormat: prefs.miningAudioFormat,
       // 系统语音念哪种语言：与查词兜底同一个决定（词条词典 → 文字 → 已装词典）。
       languageTag: wordAudioTtsLanguageTag(appModel, request),
-      // 系统语音沿用支持目录下的固定文件名；预设产物按缓存键命名，放临时目录。
-      outputDir: choice.kind == MiningTtsFallbackKind.system
-          ? await AppPaths.platformSupportRootDirectory()
-          : await AppPaths.areaDirectory(AppStorageArea.miningTtsTemp),
+      // 系统语音与预设同样走共用缓存、产物按缓存键命名，放制卡临时区（BUG-6180）。
+      outputDir: await AppPaths.areaDirectory(AppStorageArea.miningTtsTemp),
       systemTts: (String text, String outputPath, String? languageTag) =>
           TtsChannel.instance.ttsToFile(
             text,

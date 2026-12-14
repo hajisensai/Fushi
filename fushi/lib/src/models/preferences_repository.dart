@@ -593,15 +593,19 @@ class PreferencesRepository extends ChangeNotifier
     // 词典扫描窗口（反馈 ezCjUoU2QM）：查词、匹配长度、分词散在拿不到 AppModel 的
     // 语言层（JapaneseLanguage）与语料服务里，同一时机绑到偏好，改完下一次调用即生效。
     // 查词 / 分词按当前查词语言取出厂值（英语 32、其余 16），语料与语言无关。
-    FushiDicts.scanLengthReader = () => lookupScanLengthFor(
-      lookupLanguageReader?.call() ?? defaultContentLanguage,
-    );
+    FushiDicts.scanLengthReader = () => lookupScanLengthFor(lookupLanguage);
     FushiDicts.corpusScanLengthReader = () => lookupScanLengthFor(null);
   }
 
   /// 当前查词语言（AppModel 装配为 `effectiveLookupLanguage()`）；没装配（弹窗进程等）
-  /// 落全局默认内容语言。只给 [FushiDicts.scanLengthReader] 选出厂窗口用。
+  /// 落全局默认内容语言。只给拿不到 AppModel 的地方按语言选出厂值用（[lookupLanguage]）。
   String? Function()? lookupLanguageReader;
+
+  /// 当前查词语言：[lookupLanguageReader]，没装配落 [defaultContentLanguage]。按语言分
+  /// 出厂值的设置在拿不到 AppModel 处读它：扫描窗口（[FushiDicts.scanLengthReader]）、
+  /// 设置页 TTS 兜底声音的生效值。
+  String? get lookupLanguage =>
+      lookupLanguageReader?.call() ?? defaultContentLanguage;
 
   /// 整份生效偏好（全局值叠上当前作品会话；只读视图 = 那份快照）：任何键都读得到
   /// （[rawPrefAccess]）。

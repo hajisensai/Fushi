@@ -1127,6 +1127,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     lookupWordAudioEntries(
       enabledSources: appModel.enabledAudioSources,
       prefs: prefs,
+      lookupLanguage: appModel.effectiveLookupLanguage(),
     ).entries,
   );
   final String lookupAudioVolume = ReaderFushiSource

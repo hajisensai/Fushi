@@ -1219,6 +1219,7 @@ class SyncHostAssembly extends ChangeNotifier
           view.prefs.audioSources,
         ),
         prefs: view.prefs,
+        lookupLanguage: _context.effectiveLookupLanguage(prefs: view.prefs),
       ),
       autoReadOnLookupProvider: () =>
           ReaderFushiSource.instance.autoReadOnLookupIn(view.prefsMap),
