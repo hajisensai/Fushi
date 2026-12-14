@@ -165,6 +165,24 @@ isolate，整页一次跨 FFI。处理失败返回 null，不可回退上传原�
 回归覆盖原生像素合成、EXIF、透明度与参数校验，Dart FFI 生命周期，以及 Flutter 横竖排、缩放坐标、
 倾斜块范围与最终上传 JPEG 的实际像素。
 
+## 图像域：取主题种子色（拍板台 pr5177b-ask1）
+
+`ffc_image_seed_colors(rgba, len, desired, out, out_count)`（`src/image/seed_color.rs`）从一张缩小后的非预乘 RGBA8888 图里
+取最多 `desired`（1..=128）个候选主题种子色：Celebi 量化（Wu 直方图切分给初始簇 → Lab 空间加权 k-means，最多 128 簇）
+→ Score（色相邻域占比 + CAM16 彩度，候选之间色相至少差 15°）。封面卡 / 详情页的封面取色、「主题色跟随图标」、
+页面背景图取色候选都走它（Dart `icon_seed_color.dart` 只做缩图与后台 isolate，`FushiComputeImage.seedColors` 调本函数）。
+alpha 低于 128 的像素不参与；整张图都是灰阶时返回一个灰（不是 Score 的谷歌蓝）；没有可用像素 `*out_count = 0`、返回 OK。
+
+算法是 material_color_utilities 0.13.0（Dart）的逐条移植，原先 Dart 侧直接调那个包，现在运行时只有 Rust 这一份
+（守卫 `fushi/test/build/image_seed_color_single_impl_guard_test.dart`）。两处照搬上游、不能顺手改的地方写在模块注释里：
+WSMeans 补簇用 Dart VM 的 `Random(0x42688)`（`DartRandom` 逐位复刻），距离矩阵逐行排序后按位置当簇下标。
+超越函数走纯 Rust 的 `libm` 而不是宿主 C 库，五端结果逐位一致。
+
+冻结向量 `packages/fushi_compute/test/fixtures/seed_color_vectors.json`（49 张程序生成的图：Wu 初始簇、量化结果、种子色、
+1 / 4 / 8 个候选，另有 Dart VM 随机数序列与 CAM16 / Lab 参照值）由 `tool/gen_seed_color_vectors.dart` 从 Dart 参照实现生成，
+Rust 单测与 Dart 绑定测试（`packages/fushi_compute/test/image_seed_colors_test.dart`）都对着它精确断言；
+`dart native/fushi_compute/tool/gen_seed_color_vectors.dart --check` 是与参照实现的对拍。
+
 ## 图像域：视频截帧 BGRA → RGBA 裁块（HBK-AUDIT-008）
 
 `ffc_image_bgra_to_rgba8_inplace(buf, len, stride, w, h)` 就地把带行跨度的 BGRA 行（mpv

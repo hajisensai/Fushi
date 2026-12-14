@@ -42,6 +42,9 @@ jpeg-encoder = "0.6"
 # 补丁把它限定为 all(feature = "asm", target_arch = "arm")：该特性只给 asm 的 CPU 探测用。
 # 上游收了同样的修复后改回 memorysafety/rav1d。
 rav1d = { git = "https://github.com/hajisensai/rav1d", rev = "b757fbae698d1959d415d14e7c70da8dba36dc59", default-features = false, features = ["bitdepth_8", "bitdepth_16"] }
+# image/seed_color.rs：取种子色里的 pow / atan2 / cos / exp。纯 Rust 实现，不走宿主 C 库：五端结果逐位一致，
+# 冻结的测试向量才能在每个平台上精确断言（宿主 libm 的末位各家不同）。MIT。
+libm = "0.2"
 md4 = "0.10"
 sha1 = "0.10"
 sha2 = "0.10"

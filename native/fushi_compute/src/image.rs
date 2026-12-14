@@ -29,6 +29,8 @@ use crate::{guard, status};
 mod avif;
 mod composite;
 pub(crate) mod resample;
+// 取主题种子色（Celebi 量化 + Score）：`ffc_image_seed_colors`。
+mod seed_color;
 
 /// 缩放插值，取值与 `package:image` 的 `Interpolation` 对应（不支持 cubic）。
 pub const INTERP_NEAREST: i32 = 0;

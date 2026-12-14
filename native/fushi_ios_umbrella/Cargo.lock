@@ -1292,6 +1292,7 @@ dependencies = [
  "image",
  "jpeg-encoder",
  "libloading",
+ "libm",
  "md4",
  "memchr",
  "ort",
