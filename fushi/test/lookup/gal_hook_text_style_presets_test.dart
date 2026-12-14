@@ -69,7 +69,7 @@ void main() {
   group('GalHookTextStyle', () {
     test('缺的 / 类型不对的项取默认值，JSON 往返不变', () {
       final GalHookTextStyle style =
-          GalHookTextStyle.fromJson(<String, Object?>{
+          GalHookTextStyle.fromJson(const <String, Object?>{
             'gal_hook_text_font_size': 44,
             'gal_hook_text_bold': 'yes',
             'gal_hook_text_alignment': 'left',

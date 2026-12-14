@@ -1282,13 +1282,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
       if (gameKey != null &&
           (_stylePresetSessionKey != nextSessionKey ||
               _stylePresetSessionGameKey != gameKey)) {
-        try {
-          await _applyStylePresetForGame(gameKey);
-        } catch (error, stackTrace) {
-          glog('gal-overlay: style preset EXCEPTION $error\n$stackTrace');
-          _scheduleSyncRetry();
-          return;
-        }
+        await _applyStylePresetForGame(gameKey);
         if (!_isSyncSnapshotCurrent(syncRevision, nextSessionKey)) return;
         _stylePresetSessionKey = nextSessionKey;
         _stylePresetSessionGameKey = gameKey;
