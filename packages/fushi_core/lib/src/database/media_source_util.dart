@@ -112,7 +112,38 @@ const Set<String> kSourceConfigAllowedKeys = <String>{
   'baseUrl',
   kSourceConfigIosBookmarkKey,
   kSourceConfigOneShotKey,
+  kSourceConfigReferenceInPlaceKey,
 };
+
+/// 书籍来源「引用原地」模式在 configJson 里的键（值为 true；关着时不写这个键）。
+///
+/// 打开后，扫描给书挂有声书时音频**留在来源文件夹**，库里记原件的绝对路径，不再复制进
+/// 数据目录（拍板台 1DaVBFXQEIa）；字幕副本与 EPUB 解包目录仍在数据目录里。只对本地、
+/// 非 iOS 书签来源生效（判据 [sourceReferencesAudioInPlace]）——网络来源的音频不在本机，
+/// 书签的访问窗口只撑一次扫描。
+const String kSourceConfigReferenceInPlaceKey = 'referenceInPlace';
+
+/// configJson 里是否打开了「引用原地」（没有 / 不是布尔 = 关）。
+bool sourceReferenceInPlaceFromConfig(String? configJson) =>
+    decodeSourceConfig(configJson).flag(kSourceConfigReferenceInPlaceKey) ??
+    false;
+
+/// 把「引用原地」开关写进 configJson，其余已有键原样保留；关掉时删掉这个键。
+String? configWithSourceReferenceInPlace(String? configJson, bool enabled) =>
+    encodeSourceConfig(<String, Object?>{
+      ...decodeSourceConfig(configJson),
+      kSourceConfigReferenceInPlaceKey: enabled ? true : null,
+    });
+
+/// 这个来源的有声书音频是否引用原件（唯一判据，扫描与来源页共用）：开关开着、本地
+/// 传输、没有 iOS 安全作用域书签。
+bool sourceReferencesAudioInPlace({
+  required String transport,
+  required String? configJson,
+}) =>
+    transport == 'local' &&
+    sourceReferenceInPlaceFromConfig(configJson) &&
+    sourceBookmarkFromConfig(configJson) == null;
 
 /// 「导入文件夹（仅此一次）」的临时来源行在 configJson 里的标记键（值恒为 true）。
 ///
