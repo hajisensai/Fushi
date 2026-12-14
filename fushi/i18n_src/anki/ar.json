@@ -53,6 +53,7 @@
   "anki_create_lapis_hint": "يضيف نوع ملاحظة Lapis ومجموعة Lapis إلى Anki ثم يحددهما.",
   "anki_create_lapis_not_found": "ذكر Anki أنه أنشأ مجموعة Lapis ونوع الملاحظة، لكنهما لا يزالان مفقودين عندما يقرأ Fushi المجموعة مجددًا. افتح Anki وتأكد من أنه ليس مشغولًا ثم حاول مرة أخرى.",
   "anki_create_lapis_success": "تم إنشاء نوع ملاحظة Lapis والمجموعة.",
+  "anki_create_lapis_superseded": "Lapis setup was replaced by a newer refresh or Anki app switch",
   "anki_deck": "المجموعة",
   "anki_dedup_auto": "معالجة تلقائية",
   "anki_dedup_auto_delete": "حذف تلقائياً بدون سؤال",

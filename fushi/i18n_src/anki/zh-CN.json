@@ -53,6 +53,7 @@
   "anki_create_lapis_hint": "向 Anki 添加 Lapis 笔记类型和 Lapis 卡组，并选为制卡目标。",
   "anki_create_lapis_not_found": "Anki 报告 Lapis 牌组和笔记类型已创建，但回读时仍然找不到它们。请打开 Anki 确认它没有卡住，然后重试。",
   "anki_create_lapis_success": "已创建 Lapis 笔记类型和卡组。",
+  "anki_create_lapis_superseded": "Lapis 配置已被新的刷新或切换 Anki 应用取代",
   "anki_deck": "牌组",
   "anki_dedup_auto": "自动处理",
   "anki_dedup_auto_delete": "自动直接删除（不再询问）",

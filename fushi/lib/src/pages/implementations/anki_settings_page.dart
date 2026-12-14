@@ -430,6 +430,8 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
           ),
       ],
       onChanged: (String? packageName) {
+        // 刷新 / 建 Lapis 在途时照样接受：用户的最新选择优先，chooseAnkiDroidApp 会把
+        // 在途的那次顶掉（它的结果按 superseded 丢弃，不弹失败、不覆盖新状态）。
         if (packageName == preferred) return;
         unawaited(selectAnkiDroidApp(ref, packageName));
       },
@@ -1318,8 +1320,8 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
   /// 就地劝建并选用 Lapis —— 与新手引导「测试连接」是同一个判据、同一个弹窗
   /// （[promptCreateLapisIfCannotMine]），两处不许各写一套。
   Future<void> _refreshAndCheckMining(AnkiViewModel vm) async {
-    await vm.fetchConfiguration();
-    if (!mounted) return;
+    final bool ok = await vm.fetchConfiguration();
+    if (!ok || !mounted) return;
     await promptCreateLapisIfCannotMine(context: context, viewModel: vm);
   }
 

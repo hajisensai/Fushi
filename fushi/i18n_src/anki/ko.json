@@ -53,6 +53,7 @@
   "anki_create_lapis_hint": "Anki에 Lapis 노트 유형과 Lapis 덱을 추가한 뒤 자동으로 선택합니다.",
   "anki_create_lapis_not_found": "Anki가 Lapis 덱과 노트 유형을 만들었다고 응답했지만, Fushi가 컬렉션을 다시 읽을 때 여전히 없습니다. Anki를 열어 작업 중이 아닌지 확인한 다음 다시 시도하세요.",
   "anki_create_lapis_success": "Lapis 노트 유형과 덱을 만들었습니다.",
+  "anki_create_lapis_superseded": "Lapis setup was replaced by a newer refresh or Anki app switch",
   "anki_deck": "덱",
   "anki_dedup_auto": "자동 처리",
   "anki_dedup_auto_delete": "확인 없이 자동 삭제",

@@ -53,6 +53,7 @@
   "anki_create_lapis_hint": "Ajoute le type de note Lapis et un paquet Lapis à Anki, puis les sélectionne.",
   "anki_create_lapis_not_found": "Anki a indiqué que le paquet et le type de note Lapis avaient été créés, mais ils sont toujours absents quand Fushi relit la collection. Ouvrez Anki, assurez-vous qu'il n'est pas occupé, puis réessayez.",
   "anki_create_lapis_success": "Type de note et paquet Lapis créés.",
+  "anki_create_lapis_superseded": "Lapis setup was replaced by a newer refresh or Anki app switch",
   "anki_deck": "Paquet",
   "anki_dedup_auto": "Traitement automatique",
   "anki_dedup_auto_delete": "Supprimer automatiquement sans demander",

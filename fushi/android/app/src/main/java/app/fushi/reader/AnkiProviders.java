@@ -16,7 +16,10 @@ final class AnkiProviders {
 
     static AnkiProvider forContext(Context context) {
         final AnkiDroidTarget target = AnkiDroidTarget.resolve(context);
-        if (target == null) return null;
+        return target == null ? null : forTarget(context, target);
+    }
+
+    static AnkiProvider forTarget(Context context, AnkiDroidTarget target) {
         return target.isMainBuild()
             ? new AddContentApiProvider(context)
             : new DirectAnkiProvider(context, target);
