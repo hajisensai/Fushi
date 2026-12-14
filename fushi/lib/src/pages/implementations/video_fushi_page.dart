@@ -9,8 +9,6 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
-import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
-    show VideoMetadataProviderKind;
 import 'package:fushi_engine/media/video/disc/disc_angle.dart'
     show discAngleBaseMemberPath;
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
@@ -566,6 +564,7 @@ import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider, activeStatCalendarReader;
 import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_source_playback.dart';
+import 'package:fushi/src/presence/presence_work_links.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart'
@@ -8105,53 +8104,22 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
   }
 
-  /// 刮削到的海报远程地址（`video_metadata_images` 的 poster，作品挂在合集或单视频上）
-  /// 与刮削源条目页（合集 / 单视频的 `detailUrl`，「查看作品」按钮的后备链接）。本地封面
-  /// 不报；媒体服务器的资料图 `remoteUrl` 是用户自己服务器的地址（带私有主机名，
-  /// BUG-5477 同一口径），也不报。
+  /// 刮削源的公开封面与条目页（判定在 [resolveVideoPresenceLinks]），查到后补进动态。
   Future<void> _resolveVideoPresenceLinks(String uid) async {
     try {
-      final FushiDatabase db = appModel.database;
-      final int? collectionId = widget.playlistCollectionId;
-      final VideoMetadataWorkRow? work =
-          (collectionId == null
-              ? null
-              : await db.resolveVideoMetadataWorkForCollection(collectionId)) ??
-          await db.getVideoMetadataWorkByBook(uid);
-      Uri? cover;
-      if (work != null) {
-        final List<VideoMetadataImageRow> images = await db
-            .getVideoMetadataImages(workId: work.id);
-        final List<VideoMetadataImageRow> posters =
-            images
-                .where(
-                  (VideoMetadataImageRow i) =>
-                      i.kind == 'poster' &&
-                      i.provider != VideoMetadataProviderKind.mediaserver.name,
-                )
-                .toList()
-              ..sort(
-                (VideoMetadataImageRow a, VideoMetadataImageRow b) =>
-                    a.position.compareTo(b.position),
-              );
-        for (final VideoMetadataImageRow poster in posters) {
-          cover = presenceRemoteCoverUrl(poster.remoteUrl);
-          if (cover != null) break;
-        }
-      }
-      final String? detailUrl =
-          (collectionId == null
-              ? null
-              : (await db.getCollectionScrapeMeta(collectionId))?.detailUrl) ??
-          (await db.getVideoScrapeMeta(uid))?.detailUrl;
-      final Uri? page = presenceRemoteUrl(detailUrl);
-      if ((cover == null && page == null) || !mounted || _presenceUid != uid) {
+      final VideoPresenceLinks found = await resolveVideoPresenceLinks(
+        appModel.database,
+        bookUid: uid,
+        collectionId: widget.playlistCollectionId,
+      );
+      if ((found.cover == null && found.page == null) ||
+          !mounted ||
+          _presenceUid != uid) {
         return;
       }
-      final Uri? foundCover = cover;
       _presence.updateBase(
         (PresenceActivity base) =>
-            base.withScrapedLinks(cover: foundCover, page: page),
+            base.withScrapedLinks(cover: found.cover, page: found.page),
       );
     } on Object catch (e, st) {
       ErrorLogService.instance.log('VideoFushiPage.presenceLinks', e, st);
