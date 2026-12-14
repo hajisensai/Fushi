@@ -341,8 +341,9 @@ class EmbeddedTorrentBackendProxy implements TorrentBackend {
 
   /// 在视图上执行一条命令；宿主不可用 / 已关（含工作 isolate 死亡）/ 命令以业务
   /// 失败（`Exception`）结束时抛 [TorrentBackendUnreachable]（业务失败先记日志）。
-  /// 命令以 `Error` 结束（原生库加载失败、程序错误）原样抛给调用方。[listTorrents] 用它：列不出来
-  /// 不能折叠成空列表（[TorrentBackend.listTorrents] 的契约）。
+  /// 命令以 `Error` 结束（原生库加载失败、程序错误）原样抛给调用方。[listTorrents] / [listFiles]
+  /// 用它：列不出来不能折叠成空列表（[TorrentBackend.listTorrents] / [TorrentBackend.listFiles]
+  /// 的契约）。
   Future<R> _onViewOrThrow<R>(
     String operation,
     EmbeddedTorrentCommand<R> Function(int viewId) build,
@@ -501,9 +502,8 @@ class EmbeddedTorrentBackendProxy implements TorrentBackend {
 
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) =>
-      _onView<List<TorrentFileEntry>>(
+      _onViewOrThrow<List<TorrentFileEntry>>(
         'listFiles',
-        const <TorrentFileEntry>[],
         (int v) => _listFiles(v, torrentId),
       );
 

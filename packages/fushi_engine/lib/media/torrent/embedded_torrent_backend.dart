@@ -381,8 +381,13 @@ class EmbeddedTorrentBackend implements TorrentBackend {
         .toList(growable: false);
   }
 
+  /// session 已关按 [TorrentBackend.listFiles] 的契约抛 [TorrentBackendUnreachable]；
+  /// session 开着而 native 答不出文件表（没有这颗 / 元数据未就绪）是空列表。
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async {
+    if (_session.isClosed) {
+      throw const TorrentBackendUnreachable('the torrent session is closed');
+    }
     final List<FtFileEntry>? files = _session.torrentFiles(torrentId);
     if (files == null) return const <TorrentFileEntry>[];
     return files

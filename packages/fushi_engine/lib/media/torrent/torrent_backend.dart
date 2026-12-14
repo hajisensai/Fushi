@@ -474,11 +474,13 @@ class TorrentFileEntry {
   final int index;
 }
 
-/// 后端此刻列不出种子（连不上、认证失败、对端报错）：[TorrentBackend.listTorrents]
-/// 的类型化失败。[reason] 是可读原因（后端 / 客户端原文）。
+/// 后端此刻列不出来（连不上、认证失败、对端报错）：[TorrentBackend.listTorrents] 与
+/// [TorrentBackend.listFiles] 的类型化失败。[reason] 是可读原因（后端 / 客户端原文）。
 ///
-/// 只有列种子需要它：「后端里有没有这颗种子」是认领、核对、释放的判据，空列表必须
-/// 只代表「连上了，确实没有」，连不上不能折叠成空——否则调用方会把离线判成丢失。
+/// 两个「列」都要它：「后端里有没有这颗种子」是认领、核对、释放的判据，「种子里有哪些
+/// 文件」是整理、补搬、选文件的判据，空列表必须只代表「连上了，确实没有」，连不上不能
+/// 折叠成空——否则调用方会把离线判成丢失 / 把答不上来判成「种子里没文件」（BUG-5589：
+/// 互联后端把 404 折成空列表，外挂件补搬对 810 个文件逐个报 `<missing>`、一个没搬）。
 final class TorrentBackendUnreachable implements Exception {
   const TorrentBackendUnreachable(this.reason);
 
@@ -492,8 +494,9 @@ final class TorrentBackendUnreachable implements Exception {
 /// 可选能力只由 [capabilities] 回答（运行期事实：DLL 符号组、qB 版本、远端
 /// 宣告），调用方不对后端做类型探测。
 ///
-/// 除 [listTorrents] 外所有方法容错：异常 / 失败 / 能力缺席一律返回 null / false /
-/// 空列表，绝不抛（与现有 qb 客户端契约一致）。
+/// 除 [listTorrents] / [listFiles] 外所有方法容错：异常 / 失败 / 能力缺席一律返回
+/// null / false，绝不抛（与现有 qb 客户端契约一致）。两个「列」列不出来时抛
+/// [TorrentBackendUnreachable]，空列表只代表「连上了，确实没有」。
 abstract interface class TorrentBackend {
   /// 此刻具备的可选能力。
   TorrentBackendCapabilities get capabilities;
@@ -535,6 +538,10 @@ abstract interface class TorrentBackend {
   });
 
   /// 列某个种子内的文件；[torrentId] 是 infohash。
+  ///
+  /// 空列表 = 连上了、这颗种子此刻没有文件可列（后端里没有这颗，或磁力的元数据还没
+  /// 解析出来；要分清这两种先问 [findTorrentByHash]）。列不出来（连不上 / 认证失败 /
+  /// 对端报错）抛 [TorrentBackendUnreachable]，不折叠成空列表。
   Future<List<TorrentFileEntry>> listFiles(String torrentId);
 
   /// TODO-1961-c：给种子内的一个文件改名（[newPath] 是种子内相对路径，可含

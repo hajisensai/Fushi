@@ -5,7 +5,10 @@
 /// * 只有已配对设备自己的凭据能用（共享 token → 403，客户端得到失败值而不是抛）；
 /// * 远程只看得见、改得了自己经本路由加进去的种子（租约），host 自己的种子不可见；
 /// * 保存目录 / 移动目标越出白名单根一律拒绝；改名不许 `..`；
-/// * 租约落盘、换实例读得回（host 重启后 resume 剪枝不会删远程任务）。
+/// * 租约落盘、换实例读得回（host 重启后 resume 剪枝不会删远程任务）；
+/// * 租约按配对记录的 peerId 认主：同一台设备重新配对（换口令）后照旧是它的；v1 文件
+///   里按凭据指纹记主的租约换算成 peerId，认不出主的由点名它的已配对设备认领；
+/// * 文件表列不出来（连不上 / 403 / 503）是类型化失败，不是「种子里没文件」。
 library;
 
 import 'dart:convert';
@@ -33,6 +36,15 @@ const String _peerToken = 'peer-token-of-pc';
 const String _otherPeerToken = 'peer-token-of-phone';
 const String _hashA = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const String _hostOwnHash = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+const String _hashC = 'cccccccccccccccccccccccccccccccccccccccc';
+const String _hashD = 'dddddddddddddddddddddddddddddddddddddddd';
+
+/// host 配对表（peerId → 口令）。每个测试开头恢复成两台设备；测试改它 + 调
+/// `server.invalidatePeerTokenCache()` 模拟重新配对。
+final Map<String, String> _pairedPeers = <String, String>{};
+
+String _fingerprint(String token) =>
+    sha256.convert(utf8.encode(token)).toString();
 
 class _FakeTorrent {
   _FakeTorrent(this.hash, this.savePath, {this.paused = false});
@@ -142,12 +154,27 @@ class _FakeBackend
             ),
         ];
 
+  /// 非 null 时 [listFiles] 抛它（host 自己的后端此刻列不出文件表）。
+  TorrentBackendUnreachable? filesFailure;
+
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
-      <TorrentFileEntry>[
-        const TorrentFileEntry(name: 'a.mkv', size: 10, progress: 1, index: 0),
-        const TorrentFileEntry(name: 'b.mkv', size: 10, progress: 0, index: 1),
-      ];
+      filesFailure != null
+      ? throw filesFailure!
+      : <TorrentFileEntry>[
+          const TorrentFileEntry(
+            name: 'a.mkv',
+            size: 10,
+            progress: 1,
+            index: 0,
+          ),
+          const TorrentFileEntry(
+            name: 'b.mkv',
+            size: 10,
+            progress: 0,
+            index: 1,
+          ),
+        ];
 
   @override
   Future<TorrentStorageResult> renameFile(
@@ -300,10 +327,8 @@ FushiSyncServer buildServer(HostTorrentEngine engine, String syncDir) =>
       deviceName: 'VM',
 
       hostId: _hostId,
-      pairedPeerCredentialsProvider: (() async => <String, String>{
-        'pc-device': _peerToken,
-        'phone-device': _otherPeerToken,
-      }),
+      pairedPeerCredentialsProvider: (() async =>
+          Map<String, String>.of(_pairedPeers)),
     );
 
 void main() {
@@ -316,6 +341,12 @@ void main() {
   late FushiSyncServer server;
 
   setUp(() async {
+    _pairedPeers
+      ..clear()
+      ..addAll(<String, String>{
+        'pc-device': _peerToken,
+        'phone-device': _otherPeerToken,
+      });
     resetRemoteTorrentEngineCapabilityCache();
     tmp = Directory.systemTemp.createTempSync('fushi-torrent-engine-');
     db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -734,6 +765,248 @@ void main() {
       final RemoteFushiTorrentBackend b = await client();
       expect((await b.refreshCapability())?.supported, isFalse);
       expect(await b.addTorrent(magnet(_hashA), category: 'fushi'), isFalse);
+    });
+  });
+
+  group('租约认主（peerId，不随口令轮换）', () {
+    test('同一台设备重新配对换了口令：租约照旧是它的，全部远程操作照常', () async {
+      final RemoteFushiTorrentBackend before = await client();
+      expect(
+        await before.addTorrent(magnet(_hashA), category: 'fushi'),
+        isTrue,
+      );
+      expect(
+        (await leases.all()).single.owner,
+        'pc-device',
+        reason: 'owner 是配对记录的 peerId，不是口令指纹',
+      );
+
+      // 重新配对：peerId 不变，口令轮换（旧口令作废）。
+      const String rotated = 'peer-token-of-pc-after-repair';
+      _pairedPeers['pc-device'] = rotated;
+      server.invalidatePeerTokenCache();
+
+      final RemoteFushiTorrentBackend after = await client(token: rotated);
+      expect(
+        (await after.listTorrents()).map((TorrentSnapshot s) => s.hash),
+        <String>[_hashA],
+      );
+      expect(await after.listFiles(_hashA), hasLength(2));
+      expect(await after.pauseTorrent(_hashA), isTrue);
+      expect(await after.removeTorrent(_hashA), isTrue);
+      expect(await leases.hashes(), isEmpty);
+    });
+
+    test('v1 文件（owner = 凭据指纹）：仍配对着的换算成 peerId；旧口令已作废的成无主，'
+        '由点名它的已配对设备认领，之后别的设备看不到', () async {
+      final File file = File(p.join(tmp.path, 'v1.json'));
+      // A：pc 现在这枚口令加的；C：pc 重新配对前的旧口令加的（BUG-5589 的 134 颗）；
+      // D：phone 现在这枚口令加的。
+      await file.writeAsString(
+        jsonEncode(<String, Object?>{
+          'version': 1,
+          'leases': <Map<String, Object?>>[
+            <String, Object?>{
+              'hash': _hashA,
+              'owner': _fingerprint(_peerToken),
+              'createdAt': 1,
+            },
+            <String, Object?>{
+              'hash': _hashC,
+              'owner': _fingerprint('peer-token-of-pc-before-repair'),
+              'createdAt': 2,
+            },
+            <String, Object?>{
+              'hash': _hashD,
+              'owner': _fingerprint(_otherPeerToken),
+              'createdAt': 3,
+            },
+          ],
+        }),
+      );
+      for (final String h in <String>[_hashA, _hashC, _hashD]) {
+        backend.torrents[h] = _FakeTorrent(h, '/peer/$h');
+      }
+      final PeerTorrentLeaseStore v1 = PeerTorrentLeaseStore(file);
+      expect(await v1.hashes(), <String>{
+        _hashA,
+        _hashC,
+        _hashD,
+      }, reason: 'resume 保留集合不分设备，换算前就读得到全集');
+      await expectLater(
+        v1.ownedBy(_hashA, 'pc-device'),
+        throwsStateError,
+        reason: '换算前不拿指纹和 peerId 互相比',
+      );
+      await restartWith(
+        _FakeEngine(backend, v1, HostTorrentPathPolicy(<String>[allowedRoot])),
+      );
+
+      final RemoteFushiTorrentBackend pc = await client();
+      // 不点名的列表只有已经认定是它的；无主的不出现。
+      expect(
+        (await pc.listTorrents()).map((TorrentSnapshot s) => s.hash),
+        <String>[_hashA],
+      );
+      Map<String, String?> owners(Iterable<PeerTorrentLease> all) =>
+          <String, String?>{
+            for (final PeerTorrentLease l in all) l.hash: l.owner,
+          };
+      expect(owners(await v1.all()), <String, String?>{
+        _hashA: 'pc-device',
+        _hashC: null,
+        _hashD: 'phone-device',
+      });
+      final Object? onDisk = jsonDecode(await file.readAsString());
+      expect((onDisk! as Map<String, Object?>)['version'], 2);
+      expect(
+        owners(decodePeerTorrentLeases(onDisk)),
+        owners(await v1.all()),
+        reason: '换算结果落盘成 v2，只做一次',
+      );
+
+      // pc 的任务行还记着 C：按 infohash 点名 → 认领，文件表 / 改动全部恢复。
+      expect(await pc.listFiles(_hashC), hasLength(2));
+      expect((await v1.all())[1].owner, 'pc-device');
+      expect(
+        (await pc.listTorrents(hashes: <String>{_hashC})).single.hash,
+        _hashC,
+      );
+      expect(await pc.pauseTorrent(_hashC), isTrue);
+      // 别的设备的租约点名也认领不走。
+      expect(await pc.listFiles(_hashD), isEmpty);
+      expect(await pc.pauseTorrent(_hashD), isFalse);
+
+      final RemoteFushiTorrentBackend phone = await client(
+        token: _otherPeerToken,
+      );
+      expect(await phone.listFiles(_hashC), isEmpty, reason: '已被 pc 认领');
+      expect(
+        (await phone.listTorrents()).map((TorrentSnapshot s) => s.hash),
+        <String>[_hashD],
+      );
+      expect(owners(await PeerTorrentLeaseStore(file).all()), <String, String?>{
+        _hashA: 'pc-device',
+        _hashC: 'pc-device',
+        _hashD: 'phone-device',
+      }, reason: '认领落盘');
+    });
+
+    test('无主租约：按 hashes 点名的列表、再交同一颗种子都认领', () async {
+      final File file = File(p.join(tmp.path, 'v1-claim.json'));
+      await file.writeAsString(
+        jsonEncode(<String, Object?>{
+          'version': 1,
+          'leases': <Map<String, Object?>>[
+            for (final String h in <String>[_hashC, _hashD])
+              <String, Object?>{
+                'hash': h,
+                'owner': _fingerprint('revoked-credential'),
+                'createdAt': 1,
+              },
+          ],
+        }),
+      );
+      for (final String h in <String>[_hashC, _hashD]) {
+        backend.torrents[h] = _FakeTorrent(h, '/peer/$h');
+      }
+      final PeerTorrentLeaseStore v1 = PeerTorrentLeaseStore(file);
+      await restartWith(
+        _FakeEngine(backend, v1, HostTorrentPathPolicy(<String>[allowedRoot])),
+      );
+      final RemoteFushiTorrentBackend pc = await client();
+      expect(await pc.listTorrents(), isEmpty);
+      expect(
+        (await pc.listTorrents(hashes: <String>{_hashC})).single.hash,
+        _hashC,
+      );
+      expect(await v1.ownedBy(_hashC, 'pc-device'), isTrue);
+      // 再交 D：种子已在 host 上、租约无主 → 认领后按「已租过」走，不重复登记。
+      expect(await pc.addTorrent(magnet(_hashD), category: 'fushi'), isTrue);
+      expect(await v1.ownedBy(_hashD, 'pc-device'), isTrue);
+      expect(await v1.hashes(), <String>{_hashC, _hashD});
+    });
+
+    test('读配对表失败：换算不落盘，下一次请求再来', () async {
+      final File file = File(p.join(tmp.path, 'v1-retry.json'));
+      final String v1Text = jsonEncode(<String, Object?>{
+        'version': 1,
+        'leases': <Map<String, Object?>>[
+          <String, Object?>{'hash': _hashA, 'owner': 'fp-pc', 'createdAt': 1},
+        ],
+      });
+      await file.writeAsString(v1Text);
+      final PeerTorrentLeaseStore store = PeerTorrentLeaseStore(file);
+      await expectLater(
+        store.resolveLegacyOwners(() async => throw StateError('db closed')),
+        throwsStateError,
+      );
+      expect(await file.readAsString(), v1Text);
+      await expectLater(store.add(_hashC, owner: 'pc'), throwsStateError);
+
+      int reads = 0;
+      Future<Map<String, String>> peerIds() async {
+        reads++;
+        return <String, String>{'fp-pc': 'pc-device'};
+      }
+
+      await store.resolveLegacyOwners(peerIds);
+      await store.resolveLegacyOwners(peerIds);
+      expect(reads, 1, reason: '换算只做一次');
+      expect(await store.ownedBy(_hashA, 'pc-device'), isTrue);
+      expect(
+        await PeerTorrentLeaseStore(file).ownedBy(_hashA, 'pc-device'),
+        isTrue,
+        reason: 'v2 文件重开后不需要再换算',
+      );
+    });
+  });
+
+  group('文件表列不出来是失败，不是「种子里没文件」', () {
+    test('host 连不上 → 抛 TorrentBackendUnreachable', () async {
+      final RemoteFushiTorrentBackend b = await client();
+      expect(await b.addTorrent(magnet(_hashA), category: 'fushi'), isTrue);
+      await server.stop();
+      await expectLater(
+        b.listFiles(_hashA),
+        throwsA(isA<TorrentBackendUnreachable>()),
+      );
+    });
+
+    test('凭据不够（共享 token → 403）→ 抛，不折成空列表', () async {
+      final RemoteFushiTorrentBackend b = await client(token: _sharedToken);
+      await expectLater(
+        b.listFiles(_hashA),
+        throwsA(
+          isA<TorrentBackendUnreachable>().having(
+            (TorrentBackendUnreachable e) => e.reason,
+            'reason',
+            contains('403'),
+          ),
+        ),
+      );
+    });
+
+    test('host 自己的后端列不出文件表 → 503 → 抛', () async {
+      final RemoteFushiTorrentBackend b = await client();
+      expect(await b.addTorrent(magnet(_hashA), category: 'fushi'), isTrue);
+      backend.filesFailure = const TorrentBackendUnreachable('qb offline');
+      await expectLater(
+        b.listFiles(_hashA),
+        throwsA(
+          isA<TorrentBackendUnreachable>().having(
+            (TorrentBackendUnreachable e) => e.reason,
+            'reason',
+            contains('503'),
+          ),
+        ),
+      );
+    });
+
+    test('不是这台设备的远程任务 → 空列表（连上了，对它来说没有这颗）', () async {
+      final RemoteFushiTorrentBackend b = await client();
+      expect(await b.listFiles(_hostOwnHash), isEmpty);
+      expect(await b.listFiles(_hashC), isEmpty);
     });
   });
 

@@ -160,9 +160,14 @@ class QbTorrentBackend implements TorrentBackend {
     int fileIndex,
     String newPath,
   ) async {
-    final List<TorrentFileEntry> files = await _client.fetchTorrentFiles(
-      torrentId,
-    );
+    final List<TorrentFileEntry> files;
+    try {
+      files = await _client.fetchTorrentFiles(torrentId);
+    } on TorrentBackendUnreachable catch (e) {
+      // 改名的失败原因要原样交给用户（[TorrentStorageResult] 契约）：列不出文件表
+      // 就是这次改名的失败原因，不说成「下标不存在」。
+      return TorrentStorageResult.failure(e.reason);
+    }
     String? oldPath;
     for (final TorrentFileEntry f in files) {
       if (f.index == fileIndex) {
