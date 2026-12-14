@@ -20,8 +20,8 @@
 // fushi/tool/baked_secrets.dart). That step is cheap and always runs, before
 // the stamp check.
 //
-// Output is `dart run slang` + `dart format` of that one file — byte-identical
-// to what used to be committed. A stamp in fushi/.dart_tool keyed by every
+// Slang supplies every signature and translation. Share literal getters before
+// formatting. A stamp in fushi/.dart_tool keyed by every
 // input (slang.yaml, the source json files and their domain paths, the
 // lockfile that pins slang, the Dart SDK that formats, this script and
 // i18n_source.dart) plus the output's own hash makes a repeat run a no-op; any
@@ -102,16 +102,189 @@ Future<void> _generateIfStale(
   // The Dart executable running this script: the same SDK pub get used.
   final String dart = Platform.resolvedExecutable;
   await _run(dart, <String>['run', 'slang'], app);
-  await _run(dart, <String>['format', _output], app);
   if (!output.existsSync()) {
     stderr.writeln('gen_i18n: slang reported success but wrote no $_output');
     exit(1);
   }
+  output.writeAsStringSync(
+    compactLocaleLiterals(output.readAsStringSync(), minSharedRatio: 0.9),
+  );
+  await _run(dart, <String>['format', _output], app);
   stamp.parent.createSync(recursive: true);
   stamp.writeAsStringSync(
     jsonEncode(<String, String>{'inputs': inputs, 'output': _fileHash(output)}),
   );
   stdout.writeln('gen_i18n: generated $_output in ${watch.elapsed.inSeconds}s');
+}
+
+// Match escapes first so '\${x}' stays text and '\\${x}' still
+// interpolates. Slang emits simple placeholders as ${name}.
+final RegExp _token = RegExp(r'\\.|(\$\{(\w+)\})');
+
+/// Only share a method when its signature and the sequence of parameter
+/// evaluations agree across locales. Preserve Dart interpolation itself,
+/// including repeated arguments and their toString call order.
+(String, int)? _shareTemplate(
+  String signature,
+  List<String> texts,
+  List<StringBuffer> tables,
+  int start,
+) {
+  final Set<String> declared = RegExp(
+    r'required Object (\w+)',
+  ).allMatches(signature).map((RegExpMatch m) => m[1]!).toSet();
+  final List<List<String>> rows = <List<String>>[];
+  final List<String> parameters = <String>[];
+  for (final String text in texts) {
+    final List<String> row = <String>[];
+    int offset = 0;
+    for (final RegExpMatch m in _token.allMatches(text)) {
+      final String? token = m[1];
+      if (token == null) continue;
+      if (rows.isEmpty) {
+        if (!declared.contains(m[2])) return null;
+        parameters.add(token);
+      } else if (row.length >= parameters.length ||
+          parameters[row.length] != token) {
+        return null;
+      }
+      row.add(text.substring(offset, m.start));
+      offset = m.end;
+    }
+    if (row.length != parameters.length) return null;
+    row.add(text.substring(offset));
+    rows.add(row);
+  }
+  if (parameters.isEmpty) return null;
+  // No table writes until every locale matched.
+  final StringBuffer expression = StringBuffer("'");
+  int slot = start;
+  for (int i = 0; i <= parameters.length; i++) {
+    if (rows.any((List<String> row) => row[i].isNotEmpty)) {
+      for (int j = 0; j < rows.length; j++) {
+        tables[j].writeln("'${rows[j][i]}',");
+      }
+      expression.write('\${_literalTable[${slot++}]}');
+    }
+    if (i < parameters.length) expression.write(parameters[i]);
+  }
+  expression.write("'");
+  return (expression.toString(), slot);
+}
+
+/// Share Slang's flat translations via one constant table per locale and
+/// inherited getters or methods. Unsupported forms (links, fallbacks,
+/// complex expressions, differing signatures) keep their implementations.
+/// Use the generated Dart tokens verbatim. No runtime template parsing.
+///
+/// [minSharedRatio] is the floor of shared keys over the base class's String
+/// members. A Slang output format drift makes the regexes silently match
+/// fewer members while generation still succeeds, and the compile memory is
+/// back at the 14 GB level; below the floor that throws instead. Measured:
+/// 16,365 of 16,438 (99.5%).
+String compactLocaleLiterals(String source, {double minSharedRatio = 0}) {
+  final RegExp roots = RegExp(
+    r'^class (_Strings\w+) (?:implements BaseTranslations<[^>\r\n]+>|extends (_Strings\w+)) \{$',
+    multiLine: true,
+  );
+  final List<RegExpMatch> classes = roots.allMatches(source).toList();
+  final RegExpMatch? count = RegExp(
+    r'^/// Locales: (\d+)$',
+    multiLine: true,
+  ).firstMatch(source);
+  if (count == null ||
+      classes.length != int.parse(count[1]!) ||
+      classes.isEmpty ||
+      classes.first[2] != null ||
+      classes.skip(1).any((RegExpMatch c) => c[2] != classes.first[1])) {
+    throw StateError(
+      'Unexpected Slang locale hierarchy. Check the generator before compiling.',
+    );
+  }
+  final RegExp literal = RegExp(
+    r"^[ \t]+(?:@override )?String (get \w+) => '((?:[^'\\$\r\n]|\\[^\r\n])*)';$"
+    r"|^[ \t]+(?:@override )?String (\w+\(\{required Object \w+(?:, required Object \w+)*\}\)) => '((?:[^'\\$\r\n]|\\[^\r\n]|\$\{\w+\})*)';$",
+    multiLine: true,
+  );
+  final List<Map<String, String>> translations = <Map<String, String>>[];
+  final List<String> bodies = <String>[];
+  for (final RegExpMatch root in classes) {
+    final int end = source.indexOf('\n}', root.end);
+    if (end == -1) throw StateError('Unterminated locale ${root[1]}');
+    final String body = source.substring(root.end, end);
+    final Map<String, String> row = <String, String>{};
+    for (final RegExpMatch m in literal.allMatches(body)) {
+      final String signature = m[1] ?? m[3]!;
+      if (row.containsKey(signature)) {
+        throw StateError('Duplicate translation $signature');
+      }
+      row[signature] = m[2] ?? m[4]!;
+    }
+    translations.add(row);
+    bodies.add(body);
+  }
+
+  final List<StringBuffer> tables = <StringBuffer>[
+    for (final _ in translations) StringBuffer(),
+  ];
+  final Map<String, String> shared = <String, String>{};
+  int next = 0;
+  for (final String signature in translations.first.keys) {
+    final List<String> texts = <String>[
+      for (final Map<String, String> row in translations)
+        if (row[signature] case final String text) text,
+    ];
+    if (texts.length != translations.length) continue;
+    if (signature.startsWith('get ')) {
+      for (int i = 0; i < tables.length; i++) {
+        tables[i].writeln("'${texts[i]}',");
+      }
+      shared[signature] = '_literalTable[${next++}]';
+    } else {
+      final (String, int)? result = _shareTemplate(
+        signature,
+        texts,
+        tables,
+        next,
+      );
+      if (result == null) continue;
+      shared[signature] = result.$1;
+      next = result.$2;
+    }
+  }
+  final int total = RegExp(
+    r'^[ \t]+String (?:get )?\w+',
+    multiLine: true,
+  ).allMatches(bodies.first).length;
+  if (shared.length < total * minSharedRatio) {
+    throw StateError(
+      'Only ${shared.length} of $total Slang translations were shared '
+      '(floor ${(minSharedRatio * 100).round()}%). The Slang output format '
+      'probably changed; update compactLocaleLiterals.',
+    );
+  }
+  final StringBuffer out = StringBuffer();
+  int start = 0;
+  for (int i = 0; i < bodies.length; i++) {
+    out.write(source.substring(start, classes[i].end));
+    final String body = bodies[i];
+    start = classes[i].end + body.length;
+    out.writeln();
+    if (i != 0) out.write('@override ');
+    out.writeln('List<String> get _literalTable => const <String>[');
+    out.write(tables[i]);
+    out.writeln('];');
+    out.write(
+      body.replaceAllMapped(literal, (Match match) {
+        final String signature = match[1] ?? match[3]!;
+        final String? expression = shared[signature];
+        if (expression == null) return match[0]!;
+        return i == 0 ? 'String $signature => $expression;' : '';
+      }),
+    );
+  }
+  out.write(source.substring(start));
+  return out.toString();
 }
 
 /// fushi/ (the app package), from this script's location.

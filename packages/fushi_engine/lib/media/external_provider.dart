@@ -2,6 +2,7 @@
 library;
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
@@ -62,7 +63,13 @@ class ExternalProviderFailure implements Exception {
         retryable: true,
       );
     }
-    if (error is http.ClientException) {
+    // TLS 握手失败（`HandshakeException`）与裸 socket 错误：`IOClient` 只把
+    // `SocketException` 包成 `ClientException`，TLS 层的异常原样穿出，此前落进
+    // 下面的 `unknown`，界面只剩一句「provider request failed」，看不出是网络。
+    if (error is http.ClientException ||
+        error is SocketException ||
+        error is TlsException ||
+        error is HttpException) {
       return ExternalProviderFailure(
         providerId: providerId,
         operation: operation,

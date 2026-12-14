@@ -370,6 +370,7 @@ class _SubtitleWorkbenchPageState extends State<SubtitleWorkbenchPage> {
       saveDirectory: widget.saveDirectory,
       httpClientFactory: host.createHttpClient,
       initialPreferredLanguage: host.preferredLanguageFor(spec.seriesKey),
+      globalDefaultContentLanguage: host.defaultContentLanguage,
       onPreferredLanguageChanged: (String lang) =>
           host.setPreferredLanguage(spec.seriesKey, lang),
       onDownloaded: (List<String> paths) => Navigator.of(context).pop(paths),

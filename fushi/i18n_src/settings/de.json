@@ -142,7 +142,7 @@
   "settings_lookup_pause_on_lookup_hint": "Hörbücher / Videos beim Nachschlagen pausieren und beim Schließen des Popups fortsetzen",
   "settings_lookup_popup_summary": "Größe, Position, Scrollen und Schließen",
   "settings_lookup_popup_title": "Nachschlage-Popup",
-  "settings_lookup_scan_length_hint": "Wie viele Zeichen ab dem Cursor Nachschlagen und Worttrennung als längsten Kandidaten versuchen (8–32, Standard 16). Größere Werte erfassen längere Wendungen, machen aber jedes Nachschlagen langsamer.",
+  "settings_lookup_scan_length_hint": "Wie viele Zeichen ab dem Cursor Nachschlagen und Worttrennung als längsten Kandidaten versuchen (8–32, Standard 16, Englisch 32). Größere Werte erfassen längere Wendungen, machen aber jedes Nachschlagen langsamer.",
   "settings_lookup_scan_length_title": "Länge des Scanfensters",
   "settings_lookup_section_audio": "Aussprache und Wiedergabe",
   "settings_lookup_section_dictionaries": "Wörterbücher",
