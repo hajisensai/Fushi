@@ -121,6 +121,7 @@ void main() {
   SettingsBodySearchEntry entry(String id) => dest.bodySearchEntries
       .singleWhere((SettingsBodySearchEntry e) => e.id == id);
 
+  /// schema 声明项（子页入口与 [SettingsItem]）是否可见：所在分组与项本身都可见。
   bool navVisible(SettingsContext c, String id) {
     for (final SettingsSection s in dest.sections) {
       for (final SettingsItem i in s.items) {
@@ -185,8 +186,6 @@ void main() {
       'card_creation.anki.srs_mining_target',
       // SRS 制卡同样读它们；不再要求 Anki 已连上。
       'card_creation.anki.allow_duplicates',
-      // 卡型：两种挖词目标都生效（复习按内置 / 自建类型的开关字段设）。
-      'card_creation.anki.card_type',
       'card_creation.anki.compact_glossaries',
       'card_creation.anki.overwrite_scope',
       // 新卡按词频重排：复习层自己读写新卡位置，挪进「Fushi 复习」分组。
@@ -194,6 +193,9 @@ void main() {
     ]) {
       expect(entry(id).isVisible(ctx), isTrue, reason: id);
     }
+    // 卡型：两种挖词目标都生效（复习按内置 / 自建类型的开关字段设）。它是 schema 声明项
+    // （cardCreationCardTypeItem），不是正文搜索条目，按分组里的项判可见。
+    expect(navVisible(ctx, 'card_creation.anki.card_type'), isTrue);
     // 复习没有「制卡后自动重排」：出卡直接按卡上的词频名次排（牌组「新卡顺序」）。
     expect(entry('card_creation.anki.reposition_auto').isVisible(ctx), isFalse);
     expect(navVisible(ctx, 'card_creation.media.open'), isTrue);

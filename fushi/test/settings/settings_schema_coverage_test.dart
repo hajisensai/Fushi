@@ -579,6 +579,18 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/media/manga/manga_mining_crop_test.dart'
       '（cropToPanelByDefault 决策 + 阅读器接线守卫）',
   'manga/Reading direction': 'test/media/manga/manga_overlay_html_test.dart',
+  // 制卡例句范围（按句 / 前后各一句 / 整段）：生效点是漫画阅读器查词制卡时截例句
+  // （manga_lookup_mining_controller 读偏好 → cutMangaMiningSentence），harness 里没有
+  // 挂漫画阅读器。截句三档与未知键回默认由专项用例咬住。
+  'manga/Mining sentence range':
+      'test/media/manga/reader/manga_mining_sentence_test.dart'
+      '（cutMangaMiningSentence 三档 + MangaMiningSentenceScope.fromKey 回默认）',
+  // 导入后自动识别文字：生效点是入库事件钩子（AppModel 订阅 MangaImportEvents →
+  // runAutoMangaOcrForImportedBook），harness 里不导入漫画。开着时排 / 自带文字层与
+  // 导入方自理时不排、设置项与订阅接线由专项用例咬住。
+  'manga/Recognize text after import':
+      'test/media/manga/manga_import_auto_ocr_test.dart'
+      '（导入钩子排 / 不排 + 设置项与订阅接线守卫）',
   // 「OCR 忽略振假名」（漫画页 / 模型页两处入口同一偏好）：生效点是 CtcColumnOcrRecognizer
   // 识别前裁注音带（开关两态逐列断言）与缓存签名 `_noruby` 后缀；harness 设置页没有 OCR 会话。
   'manga/Ignore furigana': 'test/ocr/ocr_ruby_trim_test.dart',
@@ -1060,6 +1072,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'floatingBall/Rewind 10 seconds': _kFloatingBallSceneButtons,
   'floatingBall/Forward 10 seconds': _kFloatingBallSceneButtons,
   'floatingBall/Follow audio': _kFloatingBallSceneButtons,
+  'floatingBall/Floating subtitle': _kFloatingBallSceneButtons,
   'floatingBall/Previous page': _kFloatingBallSceneButtons,
   'floatingBall/Next page': _kFloatingBallSceneButtons,
   'floatingBall/Show recognized text regions': _kFloatingBallSceneButtons,

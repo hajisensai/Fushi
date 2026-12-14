@@ -9,14 +9,21 @@ import 'package:fushi/src/settings/settings_schema_page_backdrop.dart';
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/memory_prefs.dart';
 import '../helpers/test_platform_services.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：设置页只在初始化完成后可达，
+/// 选择器要读主题里的背景图表（本层恢复跟随后图片还在，见 `pageBackdropPresetNeedsImage`），
+/// 测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// 「外观 › 页面背景」预设横排：行高随系统字号放大（`_presetRowHeight`）。写死
 /// 112 时，2.0 倍字号下两行标签会把每个格子的 Column 撑出这一行（RenderFlex
 /// overflow）。这里直接用 schema 里那一项的 builder 渲染真实选择器。
 void main() {
-  setUp(() {
+  setUp(() async {
     LocaleSettings.setLocale(AppLocale.en);
+    _testHost = await openMemoryHost();
   });
 
   SettingsCustomItem presetItem() {
@@ -36,6 +43,7 @@ void main() {
       WidgetTester tester,
     ) async {
       final AppModel model = AppModel(testPlatformServices());
+      wireMemoryHost(model, _testHost);
       final SettingsCustomItem item = presetItem();
       await tester.pumpWidget(
         ProviderScope(
@@ -79,6 +87,7 @@ void main() {
 
   testWidgets('样式选项里没有「角落形状」，默认选中柔光晕染', (WidgetTester tester) async {
     final AppModel model = AppModel(testPlatformServices());
+    wireMemoryHost(model, _testHost);
     final SettingsCustomItem item = presetItem();
     await tester.pumpWidget(
       ProviderScope(
