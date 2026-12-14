@@ -829,6 +829,13 @@ mod tests {
     }
 
     #[test]
+    fn vtt_note_colon_is_cue_identifier() {
+        // 规范：NOTE 后必须是空格 / 制表符 / 换行，`NOTE:` 是普通标识符。
+        let cues = parse_vtt(&w("NOTE:\n00:01.000 --> 00:02.000\nHi")).unwrap();
+        assert_eq!(cues.len(), 1);
+    }
+
+    #[test]
     fn ass_basic() {
         let src = "[Script Info]\nPlayResX: 1920\nPlayResY: 1080\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, Alignment\nStyle: Default,Arial,60,&H00FFFFFF,2\n\n[Events]\nFormat: Layer, Start, End, Style, Text\nDialogue: 1,0:00:02.00,0:00:03.00,default,b,c\nDialogue: 0,0:00:01.00,,Default,{\\an8}a\n";
         let r = parse_ass(&w(src), false).unwrap();
