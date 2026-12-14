@@ -36,7 +36,12 @@ import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart'
     show ArchiveUnpacker;
 import 'package:fushi_compute/fushi_compute.dart'
-    show FfcArchiveException, FfcArchiveFailure;
+    show
+        FfcArchiveEncryption,
+        FfcArchiveException,
+        FfcArchiveFailure,
+        FfcArchiveFormat,
+        FfcArchiveInfo;
 import 'package:fushi/src/media/music/music_audio_intake.dart';
 import 'package:fushi/src/media/source_library/source_file_system.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
@@ -157,6 +162,32 @@ void _writeMangaPage(String dir, String name) {
   File(
     p.join(dir, name),
   ).writeAsBytesSync(img.encodePng(img.Image(width: 20, height: 40)));
+}
+
+/// 归档解包点的测试替身：探测一律报「不加密的 RAR」，真要解包时先跑 [onExtract]
+/// （用例借它记下「轮到这一卷时」库里的状态），再按坏包失败。
+ArchiveUnpacker _hookedUnpacker(Future<void> Function() onExtract) {
+  return ArchiveUnpacker(
+    probe: (String archivePath) async => const FfcArchiveInfo(
+      format: FfcArchiveFormat.rar,
+      encryption: FfcArchiveEncryption.none,
+      entryCount: 1,
+      unpackedSize: 1,
+      fingerprint: '',
+    ),
+    nativeExtract:
+        (
+          String archivePath,
+          String destDir, {
+          String? password,
+          Set<String> includeExtensions = const <String>{},
+          int maxTotalBytes = 0,
+          int maxEntries = 0,
+        }) async {
+          await onExtract();
+          throw FfcArchiveException(FfcArchiveFailure.corrupt, archivePath, -3);
+        },
+  );
 }
 
 void main() {
@@ -3048,19 +3079,12 @@ sub_b/ep2.mp4
       // 「被杀那一刻」库里已落盘的成员行。
       List<SourceEntryRow>? indexAtKill;
       final MangaSevenZipExtractor extractor = MangaSevenZipExtractor(
-        unpacker: ArchiveUnpacker(
-          probe: (String archivePath) async {
-            if (!killed) {
-              killed = true;
-              indexAtKill = await store.entriesOf(source.id);
-            }
-            throw FfcArchiveException(
-              FfcArchiveFailure.corrupt,
-              archivePath,
-              -3,
-            );
-          },
-        ),
+        unpacker: _hookedUnpacker(() async {
+          if (!killed) {
+            killed = true;
+            indexAtKill = await store.entriesOf(source.id);
+          }
+        }),
       );
 
       await SourceLibraryScanner(
@@ -3136,19 +3160,12 @@ sub_b/ep2.mp4
       bool reached = false;
       List<SourceEntryRow>? indexAfterClaims;
       final MangaSevenZipExtractor extractor = MangaSevenZipExtractor(
-        unpacker: ArchiveUnpacker(
-          probe: (String archivePath) async {
-            if (!reached) {
-              reached = true;
-              indexAfterClaims = await store.entriesOf(source.id);
-            }
-            throw FfcArchiveException(
-              FfcArchiveFailure.corrupt,
-              archivePath,
-              -3,
-            );
-          },
-        ),
+        unpacker: _hookedUnpacker(() async {
+          if (!reached) {
+            reached = true;
+            indexAfterClaims = await store.entriesOf(source.id);
+          }
+        }),
       );
 
       final SourceScanSummary again = await SourceLibraryScanner(
