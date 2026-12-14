@@ -1790,13 +1790,12 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       return;
     }
     if (!mounted) return;
+    // BUG-6170：与覆盖窗路由（tryFloatingLyricGlobalLookup）同一把取词：拉丁词从词首起
+    // 查。此前这里直接调日语分词器，点 understand 的 s 查的是 stand。
     final String searchTerm = floatingLyricSearchTerm(
       text: text,
       index: index,
-      word: await JapaneseLanguage.instance.wordFromIndex(
-        text: text,
-        index: index,
-      ),
+      word: await lookupWordAtIndex(text, index),
     );
     if (searchTerm.isEmpty) return;
     if (!DesktopLookupService.isDesktop) return;

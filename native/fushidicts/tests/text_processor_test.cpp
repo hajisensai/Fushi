@@ -56,6 +56,15 @@ int main() {
   expect("latin-combining", "caf\x65\xCC\x81", "cafe");
   // P2 希伯来点（0x0591–05BD）：ב + sheva(U+05B0) -> ב
   expect("hebrew-point", "\xD7\x91\xD6\xB0", "\xD7\x91");
+  // BUG-6167 reflow_spaced_text：软连字符删除 / 行末连字符断词两路 / 空白串折一个空格。
+  expect("shy-strip", "un\xC2\xAD" "der\xC2\xAD" "stand", "understand");
+  expect("hyphen-break-keep", "well- known", "well-known");
+  expect("hyphen-break-drop", "under-\n stand", "understand");
+  expect("ws-run", "look \n\tforward\xC2\xA0to", "look forward to");
+  // 纯日文不动：全角空格 / 连写空白不折（变体集与此前逐字节相同）。
+  expect_absent("ja-ws-untouched", "\xE6\x97\xA5  \xE6\x9C\xAC", "\xE6\x97\xA5 \xE6\x9C\xAC");
+  // 连字符后不是字母（悬空在串尾 / 后接数字）不拼接。
+  expect_absent("hyphen-no-letter-after", "pre- 1990", "pre1990");
   // 身份不变：纯日语原文必须始终作为变体存在（option-0 恒等，不被处理器破坏）
   expect("ja-identity", "\xE6\x97\xA5\xE6\x9C\xAC", "\xE6\x97\xA5\xE6\x9C\xAC");
 

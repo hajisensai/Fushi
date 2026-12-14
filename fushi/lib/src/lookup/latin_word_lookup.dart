@@ -32,6 +32,51 @@ bool _isLatinWordUnit(String text, int i) {
       _combiningMarkRegExp.hasMatch(unit);
 }
 
+/// 撇号类字符（ASCII ' / ‘ / ’ / ʼ），与 `assets/popup/selection.js` 的
+/// `intraWordApostrophePattern` 同一集合。
+const String _apostropheChars = "'\u2018\u2019\u02BC";
+
+/// 英语缩合形 / 所有格撇号后面的固定后半截（don’t / it’s / I’d / I’m / they’re /
+/// we’ve / you’ll）。
+final RegExp _contractionTailRegExp = RegExp(
+  r'^(?:s|t|d|m|re|ve|ll)$',
+  caseSensitive: false,
+);
+
+/// BUG-6169：[start] 是 [units] 里一个已回退好的词首；它若是英语缩合形撇号的**后半截**
+/// （don’t 的 t、it’s 的 s、they’re 的 re），把起点再退到撇号前那个词的词首（可连退：
+/// shouldn’t’ve 的 ve -> shouldn），返回新的词首；不是则原样返回。
+///
+/// 词首回退本身刻意不跨撇号——法语 / 意大利语省音（l’homme、dell’arte）点后半截必须从
+/// homme / arte 起查；它们的后半截是实词，不在 s t d m re ve ll 这张表里，不受影响。
+/// [units] 是逐字（UTF-16 码元或字位簇）切开的整句，[isWordUnit] 判一个字是不是词内字符。
+/// 与 `assets/popup/selection.js` / `assets/reader_engine/selection.js` 的
+/// `contractionHeadStart` 同一规则。
+int backOverContractionTails(
+  List<String> units,
+  int start,
+  bool Function(String unit) isWordUnit,
+) {
+  int result = start;
+  while (result >= 2 &&
+      _apostropheChars.contains(units[result - 1]) &&
+      isWordUnit(units[result - 2])) {
+    int end = result;
+    while (end < units.length && isWordUnit(units[end])) {
+      end++;
+    }
+    if (!_contractionTailRegExp.hasMatch(units.sublist(result, end).join())) {
+      break;
+    }
+    int head = result - 2;
+    while (head > 0 && isWordUnit(units[head - 1])) {
+      head--;
+    }
+    result = head;
+  }
+  return result;
+}
+
 /// [index]（UTF-16 下标）所在拉丁单词的 `[start, end)`；被点的不是拉丁单词字符时
 /// 返回 null。
 ({int start, int end})? latinWordRangeAt(String text, int index) {
@@ -45,6 +90,13 @@ bool _isLatinWordUnit(String text, int i) {
   while (start < index && _combiningMarkRegExp.hasMatch(text[start])) {
     start++;
   }
+  start = backOverContractionTails(
+    text.split(''),
+    start,
+    (String unit) =>
+        _latinWordCharRegExp.hasMatch(unit) ||
+        _combiningMarkRegExp.hasMatch(unit),
+  );
   int end = index + 1;
   while (end < text.length && _isLatinWordUnit(text, end)) {
     end++;

@@ -159,6 +159,19 @@ add_test(NAME en_apostrophe_lookup_test
          COMMAND en_apostrophe_lookup_test
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
 
+# BUG-6167: 软连字符 / 行末连字符断词 / 空白串的 e2e（text_processor 的 reflow_spaced_text
+# + word_scan 的 is_word_internal）。真 en.json 路径经 argv 传入。
+add_executable(en_reflow_lookup_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/en_reflow_lookup_test.cpp")
+target_link_libraries(en_reflow_lookup_test PRIVATE fushidicts)
+target_include_directories(en_reflow_lookup_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+  target_compile_options(en_reflow_lookup_test PRIVATE /utf-8 /Zc:__cplusplus /permissive-)
+endif()
+add_test(NAME en_reflow_lookup_test
+         COMMAND en_reflow_lookup_test
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
+
 # 英语词形变化闭环：不规则形（真 en_irregular.json）+ 整本无词性的 Yomitan 词典
 # 靠 term_rules.flag 把空 rules 当通配，带词性的词典 Yomitan 语义不变。
 add_executable(en_inflection_lookup_test

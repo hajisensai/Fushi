@@ -8,6 +8,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/lookup/latin_word_lookup.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';

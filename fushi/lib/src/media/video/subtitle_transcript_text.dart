@@ -812,6 +812,8 @@ String subtitleTranscriptLookupTerm(String sentence, int graphemeIndex) =>
     while (start > 0 && isLatinWordGrapheme(graphemes[start - 1])) {
       start--;
     }
+    // BUG-6169：点 don’t 的 t / it’s 的 s 时从整个缩合形起查。
+    start = backOverContractionTails(graphemes, start, isLatinWordGrapheme);
   }
   // **起点必须跳过前导空白**：查询串在 `pushNestedPopup` 里先 `trim()` 再送引擎，
   // 而引擎回报的匹配长度（matchedRunes）是相对 **trim 后**那个串数的。起点若停在
