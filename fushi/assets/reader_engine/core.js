@@ -102,6 +102,7 @@ R.INTERFACE = [
   'viewportScrollsNatively',
   'blankTapAdvances',
   'claimBoundaryTurn',
+  'tryScrollAlongAxis',
   'caretPagesAtEdge',
 ];
 
@@ -146,6 +147,8 @@ R.nonScrollingSemantics = function() {
     beginRestoreReanchor: function() { return -1; },
     commitUiScaleReanchor: function() { return false; },
     claimBoundaryTurn: function() { return false; },
+    // 不靠原生滚动：没有「沿书写轴试滚」这回事，恒报未移动（调用方只在原生滚动 mode 调它）。
+    tryScrollAlongAxis: function() { return {before: 0, after: 0, moved: false}; },
     noteViewportScroll: function() {},
     noteNativeScrollIntent: function() {},
   };

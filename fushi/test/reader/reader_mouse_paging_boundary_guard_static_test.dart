@@ -142,7 +142,7 @@ void main() {
         // TODO-656：跨章判据改为「真试滚」——真的 scrollBy 一步、读实际位移 moved。滚动了不
         // 跨章，真滚不动才跨章。彻底弃用 scrollTop<=2 / 相邻拍 / clamp 推算（横排误翻/竖排滚不动）。
         expect(
-          containsCodeLine(wheel, 'var moved = Math.abs(after - before) > 1'),
+          containsCodeLine(wheel, 'var moved = tried.moved'),
           isTrue,
           reason: '滚轮跨章须靠真试滚的实际位移判边界',
         );
