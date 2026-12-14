@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/controls/control_layout_cli.dart';
 import 'package:fushi/src/media/manga/library/manga_resume_point.dart';
 import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi/src/media/manga/manga_swipe_thresholds.dart';
@@ -483,7 +484,7 @@ SettingsDestination buildMangaToolbarLayoutDestination() {
 
 /// 漫画工具栏布局在控制通道上的读写：`{"wide": <布局 JSON>, "compact": <布局
 /// JSON>}`（任一段可省略，省略的不改）。与小说阅读器 `readerControlLayoutCli` 同形；
-/// 布局解码器对坏输入静默回落出厂布局，所以写入前先校验结构。
+/// 每份布局严格解码（坏输入报错，不会静默写成出厂布局）。
 final SettingsCliValue mangaControlLayoutCli = SettingsCliValue(
   help:
       '{"wide": <布局 JSON，含 slots>, "compact": <布局 JSON>}'
@@ -497,26 +498,10 @@ final SettingsCliValue mangaControlLayoutCli = SettingsCliValue(
     ),
   }),
   write: (SettingsContext c, String raw) async {
-    final Object? decoded;
-    try {
-      decoded = jsonDecode(raw);
-    } on FormatException catch (e) {
-      throw FormatException('不是 JSON：${e.message}');
-    }
-    if (decoded is! Map<String, dynamic> ||
-        !(decoded.containsKey('wide') || decoded.containsKey('compact'))) {
-      throw const FormatException('写成 {"wide": …, "compact": …}');
-    }
-    MangaControlLayout? parse(Object? layout, String name) {
-      if (layout == null) return null;
-      if (layout is! Map<String, dynamic> || layout['slots'] is! Map) {
-        throw FormatException('$name 布局必须含 slots 对象');
-      }
-      return MangaControlLayout.decode(jsonEncode(layout));
-    }
-
-    final MangaControlLayout? wide = parse(decoded['wide'], 'wide');
-    final MangaControlLayout? compact = parse(decoded['compact'], 'compact');
+    final ({MangaControlLayout? wide, MangaControlLayout? compact}) parsed =
+        parseMangaControlLayoutCli(raw);
+    final MangaControlLayout? wide = parsed.wide;
+    final MangaControlLayout? compact = parsed.compact;
     if (wide != null) {
       await c.appModel.setMangaControlLayoutFor(compact: false, layout: wide);
     }
@@ -525,6 +510,19 @@ final SettingsCliValue mangaControlLayoutCli = SettingsCliValue(
     }
   },
 );
+
+/// [mangaControlLayoutCli] 的写法解析（纯函数，便于单测）；无效抛 [FormatException]。
+({MangaControlLayout? wide, MangaControlLayout? compact})
+parseMangaControlLayoutCli(String raw) =>
+    parseWideCompactControlLayoutCli<MangaControlLayout>(
+      raw,
+      (Object? layout, bool compact) => MangaControlLayout.decodeStrict(
+        layout,
+        fallback: compact
+            ? MangaControlLayout.compactDefaults
+            : MangaControlLayout.defaults,
+      ),
+    );
 
 /// 「工具栏布局」编辑器（设置 → 漫画 → 显示与缩放）：手机 / 平板与桌面两份布局。
 Widget buildMangaControlLayoutEditor(SettingsContext context) {

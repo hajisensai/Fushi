@@ -495,9 +495,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
     };
     Navigator.of(context).pop(
       PopupMiningScheme(
-        id:
-            widget.existing?.id ??
-            DateTime.now().microsecondsSinceEpoch.toRadixString(36),
+        id: widget.existing?.id ?? newPopupMiningSchemeId(),
         label: _label.text.trim(),
         deckName: _deck.isEmpty ? null : _deck,
         noteTypeName: _noteType.isEmpty ? null : _noteType,

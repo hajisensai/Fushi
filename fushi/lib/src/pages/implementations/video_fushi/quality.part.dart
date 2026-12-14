@@ -158,6 +158,82 @@ extension _VideoQuality on _VideoFushiPageState {
     return _isYoutubeStream ? t.video_quality_auto : null;
   }
 
+  /// 画质菜单此刻的样子（[buildVideoQualityMenu] 的唯一入口）：画质侧栏渲染它，控制
+  /// 通道列它、按 id 查它。
+  VideoQualityMenu _qualityMenuSnapshot() {
+    final RemoteVideoQualityLimit? server = _mediaServerQuality;
+    return buildVideoQualityMenu(
+      VideoQualityMenuInput(
+        server: server == null
+            ? null
+            : VideoQualityServerInput(
+                presetLabels: <String>[
+                  for (final MediaServerQualityPreset p
+                      in server.qualityPresets)
+                    p.label,
+                ],
+                selectedIndex: server.qualityPresetIndex,
+                offersOriginal: server.offersOriginalQuality,
+                originalSubtitle: _originalQualitySubtitle,
+              ),
+        streamLabels: <String>[
+          for (final RemoteVideoStreamVariant v in _streamVariants) v.label,
+        ],
+        streamIndex: _streamVariantsClient?.streamVariantIndex ?? -1,
+        isYoutube: _isYoutubeStream,
+        youtubeLabels: <String>[
+          for (final YoutubeVideoVariant v in _episode.youtubeVariants) v.label,
+        ],
+        youtubeIndex: _episode.selectedYoutubeVariantIndex,
+        youtubeLoading: _episode.youtubeVariantsLoading,
+        separatedAudioRefused: _separatedAudio.separatedAudioRefused,
+        hlsLabels: <String>[
+          for (final HlsVariant v in _episode.hlsVariants) v.qualityLabel,
+        ],
+        hlsIndex: _episode.selectedHlsVariantIndex,
+      ),
+    );
+  }
+
+  /// 控制通道 `config run video.player.quality_entry` 列出的画质菜单。YouTube 流还没
+  /// 解析过档位时先懒解析（同点开侧栏）。
+  Future<VideoQualityMenu> _qualityMenu() async {
+    if (_isYoutubeStream &&
+        !_episode.youtubeVariantsResolved &&
+        !_episode.youtubeVariantsLoading) {
+      await _ensureYoutubeVariantsLoaded();
+    }
+    return _qualityMenuSnapshot();
+  }
+
+  /// 控制通道切到画质菜单里 [id] 那一档：与侧栏点选同一个 [_applyQualityChoice]。
+  Future<void> _selectQualityChoice(String id) async {
+    final VideoQualityMenu menu = await _qualityMenu();
+    final VideoQualityChoice? choice = menu.choiceById(id);
+    if (choice == null) {
+      throw ArgumentError(
+        '当前画质菜单里没有「$id」；可选：'
+        '${menu.choices.map((VideoQualityChoice c) => c.id).join(' / ')}',
+      );
+    }
+    if (!choice.enabled) {
+      throw StateError(menu.notice ?? '「$id」此刻不可选');
+    }
+    await _applyQualityChoice(choice);
+  }
+
+  /// 画质菜单一档的点选（侧栏与控制通道共用）：按 [VideoQualityChoice.kind] 分派到
+  /// 对应的切档函数。
+  Future<void> _applyQualityChoice(VideoQualityChoice choice) =>
+      switch (choice.kind) {
+        VideoQualityChoiceKind.server => _switchMediaServerQuality(
+          choice.index,
+        ),
+        VideoQualityChoiceKind.stream => _switchStreamVariant(choice.index),
+        VideoQualityChoiceKind.youtube => _switchYoutubeVariant(choice.index),
+        VideoQualityChoiceKind.hls => _switchHlsVariant(choice.index),
+      };
+
   /// 打开画质侧栏（右键菜单 / 设置面板共用入口）。YouTube 流的各档优先用起播时同一份
   /// manifest 算好的（挂在客户端上）；没有才首次点开时**懒解析**（一次 getManifest；
   /// 侧栏解析中显 spinner），不为画质菜单额外预解析拖慢起播。
@@ -659,30 +735,6 @@ extension _VideoQuality on _VideoFushiPageState {
     unawaited(_recoverFromExternalAudioFailure());
   }
 
-  /// 多条可播候选（扩展线路 / 媒体服务器版本）各一行，正在播的打勾；点了按
-  /// [_switchStreamVariant] 换候选并回到当前位置重新起播。
-  List<Widget> _buildStreamVariantTiles(
-    Color? selectedFg,
-    List<RemoteVideoStreamVariant> variants,
-  ) {
-    final int current = _streamVariantsClient?.streamVariantIndex ?? -1;
-    return <Widget>[
-      for (int i = 0; i < variants.length; i++)
-        FushiListTileControl(
-          key: ValueKey<String>('video-quality-stream-variant-$i'),
-          dense: true,
-          leading: const FushiIcon(Icons.alt_route),
-          title: Text(variants[i].label),
-          selected: current == i,
-          selectedColor: selectedFg,
-          trailing: current == i
-              ? FushiIcon(Icons.check, color: selectedFg)
-              : null,
-          onTap: () => unawaited(_switchStreamVariant(i)),
-        ),
-    ];
-  }
-
   /// 画质侧栏面板：「自动」+ 各档 variant（高到低），当前档打勾。YouTube 流优先显其懒解析
   /// 的各档（解析中显 spinner）；否则显 HLS 档；空态显示标题占位。
   Widget _buildQualitySidePanel(VideoPlayerController controller) {
@@ -701,247 +753,103 @@ extension _VideoQuality on _VideoFushiPageState {
     final ColorScheme cs = Theme.of(panelContext).colorScheme;
     // 选中行前景：M3E 交给面板列表主题（secondaryContainer 色块），Apple 强调色。
     final Color? selectedFg = videoPanelSelectedForeground(panelContext);
-    final EdgeInsets listPadding = videoPanelListPadding(panelContext);
-    // 媒体服务器分支：固定阶梯（自动 + 各档），当前档打勾。条目在服务器上有
-    // 多个版本（同一集 1080p / 4K 两个文件）时版本列在最上面：换版本与换档互不
-    // 覆盖（版本决定哪个文件，档位决定要不要转码）。
-    final RemoteVideoQualityLimit? server = _mediaServerQuality;
-    if (server != null) {
-      final List<MediaServerQualityPreset> presets = server.qualityPresets;
-      final List<RemoteVideoStreamVariant> versions = _streamVariants;
-      return ListView(
-        padding: listPadding,
-        children: <Widget>[
-          if (versions.isNotEmpty) ...<Widget>[
+    final VideoQualityMenu menu = _qualityMenuSnapshot();
+    if (menu.sections.isEmpty) {
+      // YouTube 懒解析中显 spinner；解析失败 / 无分离流 / 没有档位留占位。UI 巡检
+      // PR-4：空态用专属说明文案（此前复用面板标题「画质」当空态，看起来像面板坏了）。
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: menu.loading
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    const FushiCircularProgressIndicator(),
+                    const SizedBox(height: 16),
+                    Text(
+                      t.video_quality_loading,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: cs.onSurfaceVariant),
+                    ),
+                  ],
+                )
+              : Text(
+                  t.video_quality_empty,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: cs.onSurfaceVariant),
+                ),
+        ),
+      );
+    }
+    final String? notice = menu.notice;
+    return ListView(
+      padding: videoPanelListPadding(panelContext),
+      children: <Widget>[
+        // 本集分离音轨已被拒：各档都得挂同一条被拒的音频流，菜单已整组禁用，这里
+        // 说明原因（而不是让用户点了再无声一次、再回退一次）。
+        if (notice != null)
+          Padding(
+            key: const ValueKey<String>(
+              'video-quality-youtube-separated-audio-refused',
+            ),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Text(notice, style: TextStyle(color: cs.onSurfaceVariant)),
+          ),
+        for (int s = 0; s < menu.sections.length; s++) ...<Widget>[
+          if (s > 0) const FushiDividerControl(),
+          if (menu.sections[s].header case final String header)
             Padding(
               key: const ValueKey<String>('video-quality-versions-header'),
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
               child: Text(
-                t.media_server_versions,
+                header,
                 style: Theme.of(
                   panelContext,
                 ).textTheme.labelMedium?.copyWith(color: cs.onSurfaceVariant),
               ),
             ),
-            ..._buildStreamVariantTiles(selectedFg, versions),
-            const FushiDividerControl(),
-          ],
-          _buildMediaServerQualityTile(
-            selectedFg,
-            icon: Icons.auto_awesome,
-            label: t.video_quality_auto,
-            index: -1,
-            selected: server.qualityPresetIndex == kRemoteVideoQualityAuto,
-          ),
-          if (server.offersOriginalQuality)
-            _buildMediaServerQualityTile(
-              selectedFg,
-              icon: FushiIcons.originalQuality,
-              label: t.video_quality_original,
-              subtitle: _originalQualitySubtitle,
-              index: kRemoteVideoQualityOriginal,
-              selected:
-                  server.qualityPresetIndex == kRemoteVideoQualityOriginal,
-            ),
-          for (int i = 0; i < presets.length; i++)
-            _buildMediaServerQualityTile(
-              selectedFg,
-              icon: Icons.high_quality,
-              label: presets[i].label,
-              index: i,
-              selected: server.qualityPresetIndex == i,
-            ),
+          for (final VideoQualityChoice choice in menu.sections[s].choices)
+            _buildQualityChoiceTile(selectedFg, choice),
         ],
-      );
-    }
-    // 视频源扩展分支：当前集的各条线路（扩展排好的顺序），正在播的打勾；线路本身
-    // 是 HLS master 时把它的码率档接在下面（换线路与换档互不覆盖）。
-    final List<RemoteVideoStreamVariant> streamVariants = _streamVariants;
-    if (streamVariants.isNotEmpty) {
-      final List<HlsVariant> hls = _episode.hlsVariants;
-      return ListView(
-        padding: listPadding,
-        children: <Widget>[
-          ..._buildStreamVariantTiles(selectedFg, streamVariants),
-          if (hls.isNotEmpty) ...<Widget>[
-            const FushiDividerControl(),
-            _buildQualityTile(
-              selectedFg,
-              icon: Icons.auto_awesome,
-              label: t.video_quality_auto,
-              index: -1,
-            ),
-            for (int i = 0; i < hls.length; i++)
-              _buildQualityTile(
-                selectedFg,
-                icon: Icons.high_quality,
-                label: hls[i].qualityLabel,
-                index: i,
-              ),
-          ],
-        ],
-      );
-    }
-    // YouTube 分支：懒解析。解析中显 spinner；已解析显各档；解析失败/无分离流留占位。
-    if (_isYoutubeStream) {
-      if (_episode.youtubeVariants.isEmpty && _episode.youtubeVariantsLoading) {
-        return Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                const FushiCircularProgressIndicator(),
-                const SizedBox(height: 16),
-                Text(
-                  t.video_quality_loading,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: cs.onSurfaceVariant),
-                ),
-              ],
-            ),
-          ),
-        );
-      }
-      if (_episode.youtubeVariants.isNotEmpty) {
-        // 本集分离音轨已被拒：各档都得挂同一条被拒的音频流，禁用并说明（而不是让用户
-        // 点了再无声一次、再回退一次）。
-        final bool separatedRefused = _separatedAudio.separatedAudioRefused;
-        return ListView(
-          padding: listPadding,
-          children: <Widget>[
-            if (separatedRefused)
-              Padding(
-                key: const ValueKey<String>(
-                  'video-quality-youtube-separated-audio-refused',
-                ),
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                child: Text(
-                  t.video_quality_separated_audio_refused,
-                  style: TextStyle(color: cs.onSurfaceVariant),
-                ),
-              ),
-            _buildYoutubeQualityTile(
-              selectedFg,
-              icon: Icons.auto_awesome,
-              label: t.video_quality_auto,
-              index: -1,
-              enabled: !separatedRefused,
-            ),
-            for (int i = 0; i < _episode.youtubeVariants.length; i++)
-              _buildYoutubeQualityTile(
-                selectedFg,
-                icon: Icons.high_quality,
-                label: _episode.youtubeVariants[i].label,
-                index: i,
-                enabled: !separatedRefused,
-              ),
-          ],
-        );
-      }
-      // UI 巡检 PR-4：空态用专属说明文案（此前复用面板标题「画质」当空态，
-      // 看起来像面板坏了没加载出来）。
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            t.video_quality_empty,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: cs.onSurfaceVariant),
-          ),
-        ),
-      );
-    }
-    final List<HlsVariant> variants = _episode.hlsVariants;
-    if (variants.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Text(
-            t.video_quality_empty,
-            textAlign: TextAlign.center,
-            style: TextStyle(color: cs.onSurfaceVariant),
-          ),
-        ),
-      );
-    }
-    return ListView(
-      padding: listPadding,
-      children: <Widget>[
-        _buildQualityTile(
-          selectedFg,
-          icon: Icons.auto_awesome,
-          label: t.video_quality_auto,
-          index: -1,
-        ),
-        for (int i = 0; i < variants.length; i++)
-          _buildQualityTile(
-            selectedFg,
-            icon: Icons.high_quality,
-            label: variants[i].qualityLabel,
-            index: i,
-          ),
       ],
     );
   }
 
-  Widget _buildQualityTile(
-    Color? selectedFg, {
-    required IconData icon,
-    required String label,
-    required int index,
-  }) {
-    final bool selected = _episode.selectedHlsVariantIndex == index;
+  /// 画质菜单的一行：图标按 [VideoQualityChoice.role]，点选走 [_applyQualityChoice]。
+  Widget _buildQualityChoiceTile(Color? selectedFg, VideoQualityChoice choice) {
+    final String? subtitle = choice.subtitle;
     return FushiListTileControl(
+      key: ValueKey<String>(_qualityChoiceTileKey(choice)),
       dense: true,
-      leading: FushiIcon(icon),
-      title: Text(label),
-      selected: selected,
-      selectedColor: selectedFg,
-      trailing: selected ? FushiIcon(Icons.check, color: selectedFg) : null,
-      onTap: () => unawaited(_switchHlsVariant(index)),
-    );
-  }
-
-  Widget _buildMediaServerQualityTile(
-    Color? selectedFg, {
-    required IconData icon,
-    required String label,
-    required int index,
-    required bool selected,
-    String? subtitle,
-  }) {
-    return FushiListTileControl(
-      key: ValueKey<String>('video-quality-media-server-$index'),
-      dense: true,
-      leading: FushiIcon(icon),
-      title: Text(label),
+      enabled: choice.enabled,
+      leading: FushiIcon(switch (choice.role) {
+        VideoQualityChoiceRole.route => Icons.alt_route,
+        VideoQualityChoiceRole.auto => Icons.auto_awesome,
+        VideoQualityChoiceRole.original => FushiIcons.originalQuality,
+        VideoQualityChoiceRole.preset => Icons.high_quality,
+      }),
+      title: Text(choice.label),
       subtitle: subtitle == null ? null : Text(subtitle),
-      selected: selected,
+      selected: choice.selected,
       selectedColor: selectedFg,
-      trailing: selected ? FushiIcon(Icons.check, color: selectedFg) : null,
-      onTap: () => unawaited(_switchMediaServerQuality(index)),
+      trailing: choice.selected
+          ? FushiIcon(Icons.check, color: selectedFg)
+          : null,
+      onTap: choice.enabled
+          ? () => unawaited(_applyQualityChoice(choice))
+          : null,
     );
   }
 
-  Widget _buildYoutubeQualityTile(
-    Color? selectedFg, {
-    required IconData icon,
-    required String label,
-    required int index,
-    required bool enabled,
-  }) {
-    final bool selected = _episode.selectedYoutubeVariantIndex == index;
-    return FushiListTileControl(
-      key: ValueKey<String>('video-quality-youtube-$index'),
-      dense: true,
-      enabled: enabled,
-      leading: FushiIcon(icon),
-      title: Text(label),
-      selected: selected,
-      selectedColor: selectedFg,
-      trailing: selected ? FushiIcon(Icons.check, color: selectedFg) : null,
-      onTap: enabled ? () => unawaited(_switchYoutubeVariant(index)) : null,
-    );
-  }
+  /// 侧栏行的 widget key（集成测试 / 巡检按它找行；沿用拆分前的写法）。
+  String _qualityChoiceTileKey(VideoQualityChoice choice) =>
+      switch (choice.kind) {
+        VideoQualityChoiceKind.stream =>
+          'video-quality-stream-variant-${choice.index}',
+        VideoQualityChoiceKind.server =>
+          'video-quality-media-server-${choice.index}',
+        VideoQualityChoiceKind.youtube =>
+          'video-quality-youtube-${choice.index}',
+        VideoQualityChoiceKind.hls => 'video-quality-hls-${choice.index}',
+      };
 }

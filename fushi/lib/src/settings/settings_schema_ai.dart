@@ -45,6 +45,7 @@ import 'package:fushi/src/media/collections/library_organize_runner.dart'
 import 'package:fushi/src/pages/implementations/library_organize_history_page.dart';
 import 'package:fushi/src/pages/implementations/torrent_settings_section.dart'
     show kDownloadExecutionHostSettingsItemId;
+import 'package:fushi/src/settings/ai_field_prompt_variants_cli.dart';
 import 'package:fushi/src/settings/settings_actions.dart' show pushSettingsPage;
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -259,6 +260,8 @@ SettingsDestination buildAiDestination() {
             id: 'ai.field_prompt.variants',
             searchTitle: t.ai_field_actions_variants,
             userOnly: true,
+            // userOnly：AI 助手只能 ls，增删改被控制通道按 isModelWritableSetting 拒。
+            cliList: aiFieldPromptVariantsCliList,
             rowsBuilder: _fieldPromptVariantRows,
           ),
         ],
@@ -684,3 +687,39 @@ SettingsItem buildAiAgentForPeersItem() {
     defaultValue: false,
   );
 }
+
+/// `ai.field_prompt.variants` 的控制通道声明。
+final SettingsCliList aiFieldPromptVariantsCliList = SettingsCliList(
+  fields: <SettingsCliParam>[
+    SettingsCliParam(
+      'task',
+      help:
+          '变体属于哪个动作：${AiSrsFieldTask.values.map(aiSrsFieldTaskWire).join(' / ')}'
+          '（add 必填，之后不能改）',
+      required: false,
+    ),
+    const SettingsCliParam(
+      'name',
+      help: '变体名（同一任务下不能重名；add 缺省 = 「<任务名> (copy)」）',
+      required: false,
+    ),
+    const SettingsCliParam(
+      'template',
+      help: '提示词模板（add 缺省 = 复制该任务当前生效的模板）',
+      required: false,
+    ),
+    const SettingsCliParam('guidance', help: '补充说明', required: false),
+    const SettingsCliParam(
+      'mode',
+      help: '回复格式：structured / plain',
+      required: false,
+    ),
+  ],
+  list: (SettingsContext c) async => listAiFieldPromptVariantsForCli(c.prefs),
+  add: (SettingsContext c, Map<String, String> fields) =>
+      addAiFieldPromptVariantForCli(c.prefs, fields),
+  update: (SettingsContext c, String id, Map<String, String> fields) =>
+      updateAiFieldPromptVariantForCli(c.prefs, id, fields),
+  remove: (SettingsContext c, String id) =>
+      removeAiFieldPromptVariantForCli(c.prefs, id),
+);

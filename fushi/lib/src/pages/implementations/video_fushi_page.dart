@@ -360,6 +360,7 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
         // BUG-1289：字幕轨选择器的显示标签合成（可读语言名 + ASR/翻译标注）。
         youtubeCaptionTrackLabel,
         YoutubeVariantSet,
+        YoutubeVideoVariant,
         isYoutubeUrl,
         youtubeVideoIdOrNull,
         YoutubeManifestException;
@@ -518,6 +519,7 @@ import 'package:fushi/src/media/video/subtitle/subtitle_search_seed.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_series_season.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_folder_memory.dart';
 import 'package:fushi/src/pages/implementations/subtitle_workbench_page.dart';
+import 'package:fushi/src/media/video/video_quality_menu.dart';
 import 'package:fushi/src/media/video/video_quick_settings_host.dart';
 import 'package:fushi/src/media/video/video_quick_settings_sheet.dart';
 // 前缀：fushi_engine 的文件名解析器也导出了一个 VideoGroup。
@@ -14175,6 +14177,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       qualityOptionCount: _qualityOptionCount,
       qualityCurrentLabel: _qualityCurrentLabel,
       onOpenQuality: _hasQualityMenu ? _showQualityMenu : null,
+      qualityMenu: _hasQualityMenu ? _qualityMenu : null,
+      onSelectQuality: _hasQualityMenu ? _selectQualityChoice : null,
       // TODO-1351：轨切换收进设置面板对应 tab（音频轨在「音频」、字幕轨在「字幕」顶部），
       // 由页面构建内容（复用既有切轨/切源方法与数据），删掉外面浮的轨切换侧栏。
       audioTrackSection: _controller != null

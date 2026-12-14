@@ -431,10 +431,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
       ],
       onChanged: (String? packageName) {
         if (packageName == preferred) return;
-        unawaited(() async {
-          await vm.chooseAnkiDroidApp(packageName);
-          ref.invalidate(ankiDroidAppsProvider);
-        }());
+        unawaited(selectAnkiDroidApp(ref, packageName));
       },
     );
   }

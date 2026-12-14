@@ -704,6 +704,7 @@ class SettingsCliAction {
     required SettingsCliRun this.run,
     this.params = const <SettingsCliParam>[],
     this.confirm = false,
+    this.confirmWhen,
     this.offPageRunnable = false,
   }) : unsupportedHint = null,
        sameAsTap = false;
@@ -714,6 +715,7 @@ class SettingsCliAction {
     this.offPageRunnable = false,
   }) : run = null,
        params = const <SettingsCliParam>[],
+       confirmWhen = null,
        unsupportedHint = null,
        sameAsTap = true;
 
@@ -723,6 +725,7 @@ class SettingsCliAction {
     : run = null,
       params = const <SettingsCliParam>[],
       confirm = false,
+      confirmWhen = null,
       offPageRunnable = false,
       unsupportedHint = hint,
       sameAsTap = false;
@@ -730,6 +733,15 @@ class SettingsCliAction {
   final SettingsCliRun? run;
   final List<SettingsCliParam> params;
   final bool confirm;
+
+  /// 只有部分参数组合是破坏性的（同一行既能查状态又能删除）：按已校验的参数判断
+  /// 这一次要不要 `--yes`。与 [confirm] 取或。
+  final bool Function(Map<String, String> args)? confirmWhen;
+
+  /// 这一次（[args] 已按 [params] 校验）是否需要确认。
+  bool needsConfirm(Map<String, String> args) =>
+      confirm || (confirmWhen?.call(args) ?? false);
+
   final bool sameAsTap;
   final String? unsupportedHint;
 

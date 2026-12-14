@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/controls/control_layout_cli.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/audiobook/audiobook_follow_style.dart';
@@ -940,6 +942,7 @@ SettingsDestination buildLyricsControlLayoutSettingsDestination() {
           SettingsCustomItem(
             id: 'listening.lyrics.control_layout_editor',
             searchTitle: t.settings_custom_layouts_lyrics_controls,
+            cliValue: lyricsControlLayoutCli,
             builder: buildLyricsControlLayoutSettingsEditor,
           ),
         ],
@@ -947,6 +950,54 @@ SettingsDestination buildLyricsControlLayoutSettingsDestination() {
     ],
   );
 }
+
+/// 歌词模式按钮布局在控制通道上的读写：`{"wide": <布局 JSON>, "compact": <布局
+/// JSON>}`（任一段可省略，省略的不改；与阅读器 `readerControlLayoutCli` 同形）。
+/// 每份布局严格解码（坏输入报错，不会静默写成出厂布局）。读写与编辑器同一对
+/// [ReaderFushiSource] 访问器，写完同样通知阅读器重载 chrome。
+final SettingsCliValue lyricsControlLayoutCli = SettingsCliValue(
+  help:
+      '{"wide": <布局 JSON，含 version 与 slots>, "compact": <布局 JSON>}'
+      '（config get 的输出可改后原样写回）',
+  read: (SettingsContext c) => jsonEncode(<String, Object?>{
+    'wide': jsonDecode(
+      c.readerSource.lyricsControlLayoutFor(compact: false).encode(),
+    ),
+    'compact': jsonDecode(
+      c.readerSource.lyricsControlLayoutFor(compact: true).encode(),
+    ),
+  }),
+  write: (SettingsContext c, String raw) async {
+    final ({LyricsControlLayout? wide, LyricsControlLayout? compact}) parsed =
+        parseLyricsControlLayoutCli(raw);
+    for (final (bool compact, LyricsControlLayout? layout)
+        in <(bool, LyricsControlLayout?)>[
+          (false, parsed.wide),
+          (true, parsed.compact),
+        ]) {
+      if (layout == null) continue;
+      await c.readerSource.setLyricsControlLayoutFor(
+        compact: compact,
+        layout: layout,
+      );
+    }
+    notifyReaderChromeChanged(c);
+  },
+);
+
+/// [lyricsControlLayoutCli] 的写法解析（纯函数，便于单测）；结构不对抛
+/// [FormatException]（→ 400）。
+({LyricsControlLayout? wide, LyricsControlLayout? compact})
+parseLyricsControlLayoutCli(String raw) =>
+    parseWideCompactControlLayoutCli<LyricsControlLayout>(
+      raw,
+      (Object? layout, bool compact) => LyricsControlLayout.decodeStrict(
+        layout,
+        fallback: compact
+            ? LyricsControlLayout.compactDefaults
+            : LyricsControlLayout.defaults,
+      ),
+    );
 
 /// 歌词模式按钮布局编辑器（设置页版）：读写走 [ReaderFushiSource] 的同一对
 /// 访问器（开着书时写书内设置层，否则写全局偏好），写完通知阅读器重载 chrome。

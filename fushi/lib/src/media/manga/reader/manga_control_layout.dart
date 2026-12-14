@@ -267,6 +267,21 @@ class MangaControlLayout {
     });
   }
 
+  /// 控制通道写入用的严格解码（[ControlLayout.decodeSlotsStrict]）：坏输入抛
+  /// [FormatException]，不像 [decode] 那样回落出厂布局；JSON 里缺席的按钮按
+  /// [fallback]（缺省 = 宽窗出厂布局） 的位置回填。
+  static MangaControlLayout decodeStrict(
+    Object? raw, {
+    MangaControlLayout? fallback,
+  }) => MangaControlLayout._(
+    ControlLayout.decodeSlotsStrict<MangaControlSlot, MangaControlItem>(
+      kMangaControlScheme,
+      raw,
+      versions: const <int>{1},
+      fallbackAssignments: _defaultAssignments(fallback ?? defaults),
+    ),
+  );
+
   /// 空 / 坏 JSON → [fallback]（缺省 = 宽窗出厂布局）；一个可见按钮都没有 →
   /// [fallback]。JSON 里缺席的按钮按 [fallback] 的位置回填（以后新增按钮时存量布局
   /// 自动带上它）。

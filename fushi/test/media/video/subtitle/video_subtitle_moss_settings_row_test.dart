@@ -1,7 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_model_ports.dart';
+import 'package:fushi/src/media/video/subtitle/video_subtitle_moss_cli.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_settings.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart';
@@ -24,6 +26,7 @@ class _Moss implements VideoSubtitleMossPort {
       ready: disk > 0,
       totalBytes: 3000,
       obtainedBytes: disk,
+      unavailableReason: unavailable,
     );
   }
 
@@ -33,6 +36,31 @@ class _Moss implements VideoSubtitleMossPort {
 
   @override
   Stream<ModelAssetProgress>? resumeEnsure() => null;
+
+  /// 控制通道用：起跑次数、进行中的进度、上次失败原因、本机用不了的原因。
+  int starts = 0;
+  ModelAssetProgress? running;
+  String? failure;
+  String? unavailable;
+
+  @override
+  bool start(MossBackendPreference backend) {
+    if (running != null) return false;
+    starts++;
+    running = const ModelAssetProgress(
+      receivedBytes: 0,
+      totalBytes: 3000,
+      currentItem: null,
+      cancelling: false,
+    );
+    return true;
+  }
+
+  @override
+  ModelAssetProgress? progress() => running;
+
+  @override
+  String? lastError() => failure;
 
   @override
   Future<int> diskBytes() async => disk;
@@ -123,5 +151,95 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  group('控制通道 models.video_subtitle.moss_files', () {
+    const MossBackendPreference backend = MossBackendPreference.auto;
+
+    test('status：就绪 / 缺多少 / 盘上占用 / 进度 / 上次失败', () async {
+      final _Moss moss = _Moss(0)..failure = 'net down';
+      final Map<String, Object?> s = await videoSubtitleMossForCli(
+        moss,
+        backend,
+        null,
+      );
+      expect(s['ready'], isFalse);
+      expect(s['remainingBytes'], 3000);
+      expect(s['downloading'], isFalse);
+      expect(s['lastError'], 'net down');
+    });
+
+    test('download：后台起跑返回 started，再跑一次不另起；就绪 / 用不了不起跑', () async {
+      final _Moss moss = _Moss(0);
+      final Map<String, Object?> first = await videoSubtitleMossForCli(
+        moss,
+        backend,
+        'download',
+      );
+      expect(first['started'], isTrue);
+      expect(first['hint'], contains('op=status'));
+      final Map<String, Object?> again = await videoSubtitleMossForCli(
+        moss,
+        backend,
+        'download',
+      );
+      expect(again['alreadyRunning'], isTrue);
+      expect(moss.starts, 1);
+      final Map<String, Object?> status = await videoSubtitleMossForCli(
+        moss,
+        backend,
+        'status',
+      );
+      expect(status['downloading'], isTrue);
+      expect((status['progress']! as Map<String, Object?>)['totalBytes'], 3000);
+
+      expect(
+        (await videoSubtitleMossForCli(
+          _Moss(3000),
+          backend,
+          'download',
+        ))['ready'],
+        isTrue,
+      );
+      expect(
+        () => videoSubtitleMossForCli(
+          _Moss(0)..unavailable = 'no gpu',
+          backend,
+          'download',
+        ),
+        throwsStateError,
+      );
+    });
+
+    test('delete：走端口同一个 delete；下载中拒；未知 op 给 ArgumentError', () async {
+      final _Moss moss = _Moss(2500);
+      final Map<String, Object?> out = await videoSubtitleMossForCli(
+        moss,
+        backend,
+        'delete',
+      );
+      expect(out['freedBytes'], 2500);
+      expect(moss.deletes, 1);
+      final _Moss busy = _Moss(0)..start(backend);
+      expect(
+        () => videoSubtitleMossForCli(busy, backend, 'delete'),
+        throwsStateError,
+      );
+      expect(
+        () => videoSubtitleMossForCli(moss, backend, 'wipe'),
+        throwsArgumentError,
+      );
+      final SettingsCliAction action = videoSubtitleMossFilesCliAction(
+        port: moss,
+      );
+      expect(
+        action.needsConfirm(const <String, String>{'op': 'delete'}),
+        isTrue,
+      );
+      expect(
+        action.needsConfirm(const <String, String>{'op': 'download'}),
+        isFalse,
+      );
+    });
   });
 }

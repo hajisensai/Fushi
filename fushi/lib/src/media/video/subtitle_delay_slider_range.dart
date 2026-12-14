@@ -14,6 +14,10 @@ const int kSubtitleDelaySliderStepMs = 30000;
 /// 调轴绝对上界（毫秒），与 VideoPlayerController.setDelayMs 的 clamp 一致。
 const int kSubtitleDelayClampMs = 600000;
 
+/// 把一个延迟值夹进 ±[kSubtitleDelayClampMs]（调轴行的各入口与控制通道共用）。
+int clampSubtitleDelayMs(int delayMs) =>
+    delayMs.clamp(-kSubtitleDelayClampMs, kSubtitleDelayClampMs);
+
 /// 当前延迟 [delayMs] 下滑条的半宽（毫秒）：至少 [kSubtitleDelaySliderStepMs]，
 /// |delayMs| 触到端点时扩到能把它放进内部的下一个整档，封顶 [kSubtitleDelayClampMs]。
 int subtitleDelaySliderRangeMs(int delayMs) {

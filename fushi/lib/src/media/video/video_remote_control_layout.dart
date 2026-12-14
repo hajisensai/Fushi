@@ -220,6 +220,22 @@ class VideoRemoteControlLayout {
       item: defaults.core.slotOf(item),
   };
 
+  /// 控制通道写入用的严格解码（[ControlLayout.decodeSlotsStrict]）：坏输入抛
+  /// [FormatException]，不像 [decode] 那样回落出厂布局；JSON 里缺席的按钮按
+  /// 出厂 的位置回填。
+  static VideoRemoteControlLayout decodeStrict(Object? raw) =>
+      VideoRemoteControlLayout._(
+        ControlLayout.decodeSlotsStrict<
+          VideoRemoteControlSlot,
+          VideoRemoteControlItem
+        >(
+          kVideoRemoteControlScheme,
+          raw,
+          versions: const <int>{1},
+          fallbackAssignments: _defaultAssignments(),
+        ),
+      );
+
   /// 空 / 坏 JSON → 出厂布局；一个可见按钮都没有且没有显式移除 → 出厂布局。
   /// JSON 里缺席的按钮（新版本新增的按钮）按出厂位置回填。
   static VideoRemoteControlLayout decode(String json) {
