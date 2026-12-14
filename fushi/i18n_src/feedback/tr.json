@@ -196,6 +196,8 @@
   "feedback_reopen_submitted": "Yeniden gönderildi ve orijinal geri bildirime bağlandı",
   "feedback_reopen_title": "Geri bildirimi yeniden gönder",
   "feedback_reopened_as": "#${id} olarak yeniden gönderildi",
+  "feedback_reply_copied": "Reply copied",
+  "feedback_reply_copy": "Copy reply",
   "feedback_reply_notice": "Geliştiriciler ${n} geri bildirim öğenizi güncelledi",
   "feedback_reply_notice_open": "Görüntüle",
   "feedback_reply_notification_title": "Bir geliştirici geri bildiriminizi yanıtladı",
