@@ -729,14 +729,39 @@ SettingsDestination buildAppearanceDestination() {
             min: FushiAppUiScale.minScale,
             max: FushiAppUiScale.maxScale,
             divisions: 27,
+            // 上限随视口：缩放后画布短边不得低于 minCanvasShortSide，否则界面只剩
+            // 一小块、再也调不回来（反馈 j4a5o-RX_W）。
+            boundsOf: _appUiScaleBounds,
             label: (double value) => '${(value * 100).round()}%',
             titleReadout: true,
             commitOnRelease: true,
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.themeNotifier.appUiScale,
             onChanged: (SettingsContext settingsContext, double value) async {
-              await settingsContext.appModel.themeNotifier.setAppUiScale(value);
+              await settingsContext.appModel.themeNotifier.setAppUiScale(
+                _clampAppUiScale(settingsContext, value),
+              );
             },
+            defaultValue: FushiAppUiScale.defaultScale,
+          ),
+          // 加减按钮：滑条在大缩放下难以精确落点（误触最右端即锁死的原因之一），
+          // 步进按钮每按一档 10%，且同样不超过视口上限；「恢复默认」走页级重置。
+          SettingsStepperItem(
+            id: 'appearance.app_ui_scale_step',
+            title: t.app_ui_scale_step,
+            icon: Icons.zoom_in_outlined,
+            step: FushiAppUiScale.scaleGrid,
+            min: FushiAppUiScale.minScale,
+            max: FushiAppUiScale.maxScale,
+            format: (double value) => '${(value * 100).round()}%',
+            value: (SettingsContext settingsContext) =>
+                settingsContext.appModel.themeNotifier.appUiScale,
+            onChanged: (SettingsContext settingsContext, double value) async {
+              await settingsContext.appModel.themeNotifier.setAppUiScale(
+                _clampAppUiScale(settingsContext, value),
+              );
+            },
+            defaultValue: FushiAppUiScale.defaultScale,
           ),
         ],
       ),
@@ -1357,3 +1382,21 @@ SettingsSection _pageTitleSection() {
 /// 没选过粗细时此刻生效的档位（随设计系统）。
 PageTitleWeight _pageTitleWeightDefault(SettingsContext settingsContext) =>
     PageTitleWeight.defaultOf(settingsContext.context);
+
+/// 「界面大小」在当前视口下的取值范围：上限取 [ThemeNotifier.appUiScaleCap]（视口
+/// 越小上限越低），一档 10%。滑条与步进按钮、设置索引（CLI / AI）共用同一范围。
+SettingsSliderBounds _appUiScaleBounds(SettingsContext settingsContext) {
+  final double max = settingsContext.appModel.themeNotifier.appUiScaleCap;
+  return (
+    min: FushiAppUiScale.minScale,
+    max: max,
+    divisions: ((max - FushiAppUiScale.minScale) / FushiAppUiScale.scaleGrid)
+        .round(),
+  );
+}
+
+double _clampAppUiScale(SettingsContext settingsContext, double value) {
+  return value
+      .clamp(FushiAppUiScale.minScale, _appUiScaleBounds(settingsContext).max)
+      .toDouble();
+}

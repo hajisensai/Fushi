@@ -29,6 +29,7 @@
   "app_icon_presets": "预设",
   "app_ui_scale": "界面大小",
   "app_ui_scale_hint": "整体缩放应用界面（文字、图标、控件一起），30% 到 300%。",
+  "app_ui_scale_step": "界面大小（加减）",
   "app_version": "应用版本",
   "appearance_page_title_color": "标题颜色",
   "appearance_page_title_color_accent": "强调色",
