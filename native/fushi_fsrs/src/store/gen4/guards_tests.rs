@@ -54,7 +54,8 @@ const FROZEN: &[(i64, &str)] = &[
     (
         40_029,
         "4aee1ba1f9559fea1f1786a244a07e3543b616de4bd322f62813c9cb938da2ce",
-    ),    (
+    ),
+    (
         40_030,
         "f5a366e14636347d3f21f73c16ec99e812e0f956dba60d5c4d57931b785c44fe",
     ),
@@ -72,6 +73,8 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("index", "lookup_id"),
             ("index", "lookup_word"),
             ("index", "lookup_card"),
+            ("trigger", "dg_lookup_i"),
+            ("trigger", "dg_lookup_d"),
         ],
     ),
     (
@@ -81,9 +84,18 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("index", "lookup_id"),
             ("index", "lookup_word"),
             ("index", "lookup_card"),
+            ("trigger", "dg_lookup_i"),
+            ("trigger", "dg_lookup_d"),
         ],
     ),
-    (40_029, &[("index", "lookup_card")]),
+    (
+        40_029,
+        &[
+            ("index", "lookup_card"),
+            ("trigger", "dg_lookup_i"),
+            ("trigger", "dg_lookup_d"),
+        ],
+    ),
 ];
 
 fn src_root() -> PathBuf {

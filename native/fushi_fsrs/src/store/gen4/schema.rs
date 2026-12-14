@@ -42,7 +42,7 @@
 
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 /// 新代库的 schema 号。只要求远大于协议 3 的任何一个 schema 号（最后一个是 29）；万位是代，低位是这一代里的存储版本。
 ///
@@ -79,7 +79,8 @@ use rusqlite::Connection;
 /// `derive.rs` `touch`、`cmd/lookups.rs`；docs/specs/2026-12-11-srs-rwkv-content-lookup.md「实现契约 A」）：只加对象，
 /// 就地升级；存量真相里旧版本原样存着的种类 16 由缓存层的就地升级 `LookupFill` 补进来（`cache.rs`）。
 /// 查词彻底清除起 `40030`（`lookup_ix` 的部分索引 `lookup_card`：清卡 / 清笔记时按卡找关联的查词，`cmd/lookups.rs`
-/// `purge_linked`）：只加对象，就地升级。40029 的形状不改写——它可能已随 debug / TestFlight 包进了用户的库，一个号只对应一种形状。
+/// `purge_linked`；查词进摘要的标脏触发器 `dg_lookup_i` / `dg_lookup_d`，`digest.rs`）：只加对象，就地升级；40029 里已有的
+/// 查词行由 [install] 记成待重算补进摘要。40029 的形状不改写——它可能已随 debug / TestFlight 包进了用户的库，一个号只对应一种形状。
 /// 整批推送前每个改表的 PR 各自用分到的号。
 pub const SCHEMA: i64 = 40_030;
 
@@ -91,8 +92,11 @@ pub const SCHEMA: i64 = 40_030;
 ///
 /// - 40027 → 40028：`rwkv_last` + `cards_gone_rwkv_last`（BUG-5525）。
 /// - 40028 → 40029：`lookup_ix` + `lookup_id` + `lookup_word`（查词事件）。
-/// - 40029 → 40030：`lookup_card`（查词彻底清除）。
+/// - 40029 → 40030：`lookup_card` + `dg_lookup_i` + `dg_lookup_d`（查词彻底清除；已有查词行补进摘要见 [install]）。
 pub(crate) const ADDITIVE_FROM: &[i64] = &[40_027, 40_028, 40_029];
+
+/// 查词进摘要（`digest.rs` `dg_lookup_*` 触发器、`dg_ix` 的 101 类）的第一个号；从更早的号就地升级时 [install] 补记。
+const LOOKUP_DIGEST_FROM: i64 = 40_030;
 
 /// 新代的号段从这里起：`schema` 小于它的都不是新代库（协议 3 的 1～29 与封存值 39999）。
 pub const GEN_FLOOR: i64 = 40_000;
@@ -803,11 +807,29 @@ pub fn install(conn: &Connection) -> Result<(), String> {
         conn.execute_batch(&format!("PRAGMA application_id = {APPLICATION_ID};"))
             .map_err(sql)?;
     }
+    // 升号前库里记的号（新建库没有）：就地升级按它补派生数据。
+    let before: Option<i64> = conn
+        .query_row("SELECT value FROM srs_meta WHERE key = 'schema'", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()
+        .map_err(sql)?
+        .and_then(|v| v.parse().ok());
     conn.execute_batch(TRUTH).map_err(sql)?;
     conn.execute_batch(LOCAL).map_err(sql)?;
     conn.execute_batch(SYNC).map_err(sql)?;
     conn.execute_batch(DERIVED).map_err(sql)?;
     super::digest::set_triggers(conn, true)?;
+    if before.is_some_and(|v| v < LOOKUP_DIGEST_FROM) {
+        // 40030 起查词进摘要（`digest.rs` 的 `dg_lookup_*` 触发器）：之前的号里已有的查词行没经过触发器、摘要里没有，
+        // 记成待重算，下次收尾按同一条重算补上（与整层重建的 `digest_rebuild` 同一份覆盖）。比 40029 更旧的库这时
+        // `lookup_ix` 还是空的，由缓存层的 `LookupFill` 填、经触发器记下。
+        conn.execute_batch(
+            "INSERT OR IGNORE INTO dg_dirty (col, ekind, ent) \
+             SELECT DISTINCT col, 101, id FROM lookup_ix;",
+        )
+        .map_err(sql)?;
+    }
     conn.execute_batch(super::cache::DDL).map_err(sql)?;
     planner_stats(conn)?;
     conn.execute(
@@ -979,6 +1001,36 @@ pub fn table_bytes(conn: &Connection) -> Vec<(String, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 40029 的库里已有查词行，但那一版的摘要不含查词（没有 `dg_lookup_*` 触发器）：就地升到当前号时把它们记成待重算，
+    /// 不然升级后的库与新建 / 重建的库对同一组操作给出不同的摘要。比 40029 新的库重开不再记。
+    #[test]
+    fn an_in_place_upgrade_from_40029_marks_existing_lookups_for_the_digest() {
+        let conn = open_in_memory().unwrap();
+        conn.execute_batch(
+            "DROP TRIGGER dg_lookup_i; DROP TRIGGER dg_lookup_d; DROP INDEX lookup_card;
+             INSERT INTO lookup_ix (col, at, k, id, hw, rd, ksrc, src, dwell, card, cands)
+               VALUES (1, 10, 1, X'01', '鯨', 'くじら', 'local', 'reader', 5, NULL, NULL),
+                      (2, 20, 1, X'02', '海', 'うみ', 'local', 'reader', 5, NULL, NULL);
+             UPDATE srs_meta SET value = '40029' WHERE key = 'schema';",
+        )
+        .unwrap();
+        let dirty = |conn: &Connection| -> Vec<(i64, i64)> {
+            let mut stmt = conn
+                .prepare("SELECT col, ekind FROM dg_dirty ORDER BY col")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert!(dirty(&conn).is_empty());
+        in_tx(&conn, install).unwrap();
+        assert_eq!(dirty(&conn), vec![(1, 101), (2, 101)]);
+        conn.execute_batch("DELETE FROM dg_dirty;").unwrap();
+        in_tx(&conn, install).unwrap();
+        assert!(dirty(&conn).is_empty(), "已是当前号：重开不再记");
+    }
 
     /// 源码里一个字符串字面量的内容（处理行尾续行与常见转义）；[at] 指向开头的引号。返回 (内容, 结束引号之后的位置)。
     fn literal(src: &[u8], at: usize) -> (String, usize) {
