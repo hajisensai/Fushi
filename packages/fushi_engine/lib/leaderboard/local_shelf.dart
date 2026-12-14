@@ -45,8 +45,24 @@ import 'package:fushi_engine/privacy/media_privacy.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/sync/online_novel_book.dart';
 
-/// 书架上的一条本地作品。[localKey] 是本机稳定身份（`book:<bookKey>` /
-/// `video:c<collectionId>` / `video:b<bookUid>` / `game:<id>`），同步状态按它记账。
+/// 书架条目的本机稳定身份（[LocalShelfEntry.localKey]）的唯一写法：同步状态按它记账
+/// （已持久化，格式冻结），书架构建与「本地作品 → 排行榜作品页」的反查都只经这里拼。
+abstract final class LocalShelfKey {
+  /// `epub_books` 行（书 / 漫画）。
+  static String book(String bookKey) => 'book:$bookKey';
+
+  /// 单视频（电影）单元。
+  static String videoBook(String bookUid) => 'video:b$bookUid';
+
+  /// 合集（剧集）单元。
+  static String videoCollection(int collectionId) => 'video:c$collectionId';
+
+  /// galgame。
+  static String game(String gameId) => 'game:$gameId';
+}
+
+/// 书架上的一条本地作品。[localKey] 是本机稳定身份（写法见 [LocalShelfKey]），
+/// 同步状态按它记账。
 class LocalShelfEntry {
   const LocalShelfEntry({
     required this.localKey,
@@ -552,7 +568,7 @@ Future<List<LocalShelfEntry>> _bookEntries(
     final int? subject = bangumi[bookKey];
     final LocalShelfEntry? e = _entry(
       build,
-      localKey: 'book:$bookKey',
+      localKey: LocalShelfKey.book(bookKey),
       kind: row.read(t.format) == BookFormat.manga.dbValue
           ? LeaderboardKind.manga
           : LeaderboardKind.book,
@@ -656,9 +672,11 @@ Future<List<LocalShelfEntry>> _videoEntries(
         : scrapedCollection ??
               primaryCollection['$_collectionMediaVideo|${v.bookUid}'];
     final _VideoUnit unit = collectionId == null
-        ? unitFor('video:b${v.bookUid}', movie)
-        : (unitFor('video:c$collectionId', workByCollection[collectionId])
-            ..collectionId = collectionId);
+        ? unitFor(LocalShelfKey.videoBook(v.bookUid), movie)
+        : (unitFor(
+            LocalShelfKey.videoCollection(collectionId),
+            workByCollection[collectionId],
+          )..collectionId = collectionId);
     unit.members.add(v);
   }
 
@@ -1052,7 +1070,7 @@ Future<List<LocalShelfEntry>> _gameEntries(
     if (!meta.scraped) continue;
     final LocalShelfEntry? e = _entry(
       build,
-      localKey: 'game:${g.id}',
+      localKey: LocalShelfKey.game(g.id),
       kind: LeaderboardKind.game,
       refs: buildWorkRefs(
         bgmSubjectId: meta.bgmId,

@@ -8,8 +8,10 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_audio/fushi_audio.dart' show StudyClock;
 import 'package:fushi_compute/fushi_compute.dart' show FfcPresenceClient;
+import 'package:fushi_engine/leaderboard/local_shelf.dart' show LocalShelfKey;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/presence/discord_presence_controller.dart';
@@ -67,6 +69,7 @@ final class DiscordPresenceSettingsSource extends ChangeNotifier
       },
       showCover: p.discordPresenceCover,
       showElapsed: p.discordPresenceElapsed,
+      showButtons: p.discordPresenceButtons,
     );
   }
 
@@ -168,12 +171,36 @@ bool showDiscordPresenceOffer({
   return true;
 }
 
+/// 按钮链接：自己的排行榜主页，以及当前作品在排行榜上的作品页（按书架身份
+/// [LocalShelfKey] 反查上次同步落到的 workId）。书 / 漫画、单视频（电影）、galgame
+/// 会上书架；剧集按合集上书架、这里只有单视频身份，反查不到时按钮退回刮削源条目页。
+DiscordPresenceLinks discordPresenceLinksFor(
+  LeaderboardService leaderboard,
+  PresenceActivity activity,
+) {
+  final String? shelfKey = switch (activity.subject) {
+    PresenceBookSubject(:final String bookKey) => LocalShelfKey.book(bookKey),
+    PresenceVideoSubject(:final String bookUid) => LocalShelfKey.videoBook(
+      bookUid,
+    ),
+    PresenceGameSubject(:final String gameId) => LocalShelfKey.game(gameId),
+    _ => null,
+  };
+  return DiscordPresenceLinks(
+    profile: leaderboard.publicProfileUrl,
+    leaderboardWork: shelfKey == null
+        ? null
+        : leaderboard.publicWorkUrl(shelfKey),
+  );
+}
+
 /// app 根在初始化完成后调用一次；返回的句柄在 app 退出时 [DiscordPresenceHandle.dispose]。
 /// 非桌面端 / 本构建没配应用 ID 时返回 null（什么都不接）。[prefs] 由调用方从
 /// `preferencesRepositoryProvider` 取来传入（不经 AppModel 直取域服务）。
 DiscordPresenceHandle? startDiscordPresence(
   AppModel appModel, {
   required PreferencesRepository prefs,
+  required LeaderboardService leaderboard,
 }) {
   if (!isDesktopPlatform || !discordPresenceConfigured) return null;
   final PresenceHub hub = PresenceHub.instance;
@@ -202,6 +229,9 @@ DiscordPresenceHandle? startDiscordPresence(
     strings: discordPresenceStrings,
     privacyChanges: presencePrivacyReloadTriggers(appModel.database),
     loadPrivacy: () => PresencePrivacyView.load(appModel.database),
+    linksFor: (PresenceActivity activity) =>
+        discordPresenceLinksFor(leaderboard, activity),
+    linksChanged: leaderboard,
     platformSupported: isDesktopPlatform,
   )..start();
   return DiscordPresenceHandle._(() {

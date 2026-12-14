@@ -69,41 +69,18 @@ final class PresencePlaybackAnchor {
   void reset() => _sampled = false;
 }
 
-/// [base] 换上播放事实（copyWith 不能把位置清成 null，这里整条重建）。
+/// [base] 换上播放事实（位置 / 总长可以清成 null）。
 PresenceActivity presenceWithPlayback(
   PresenceActivity base, {
   required bool playing,
   required Duration? position,
   required Duration? duration,
-}) => PresenceActivity(
-  kind: base.kind,
-  subject: base.subject,
-  title: base.title,
-  progress: base.progress,
-  remoteCoverUrl: base.remoteCoverUrl,
-  startedAt: base.startedAt,
-  playbackPosition: position,
-  playbackDuration: duration,
-  playing: playing,
-  studyMediaKind: base.studyMediaKind,
-  studyMediaKey: base.studyMediaKey,
-);
+}) =>
+    base.withPlayback(playing: playing, position: position, duration: duration);
 
-/// [base] 换上远程封面（异步查到刮削 URL 后补上）。
+/// [base] 换上远程封面（异步查到刮削 URL 后补上），作品页保留。
 PresenceActivity presenceWithCover(PresenceActivity base, Uri? cover) =>
-    PresenceActivity(
-      kind: base.kind,
-      subject: base.subject,
-      title: base.title,
-      progress: base.progress,
-      remoteCoverUrl: cover,
-      startedAt: base.startedAt,
-      playbackPosition: base.playbackPosition,
-      playbackDuration: base.playbackDuration,
-      playing: base.playing,
-      studyMediaKind: base.studyMediaKind,
-      studyMediaKey: base.studyMediaKey,
-    );
+    base.withScrapedLinks(cover: cover, page: base.remotePageUrl);
 
 /// 一个播放类来源的上报器：持有一个槽位，盯住播放器的 [Listenable]，只在锚点变化时 update。
 ///

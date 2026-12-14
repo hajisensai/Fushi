@@ -1,7 +1,8 @@
 # Discord 动态（Rich Presence）—— 设计与拍板
 
 提案页（含 mockup、调研来源）：用户 2026-11-28 拍板 D1–D8 全按建议；维护者 2026-12-08 在拍板台 `pr4659` 改了 D1、扩了 D4
-（「默认关或者自动检测提醒用户可以开」「私密肯定是所有都有吧」）。本文件是实现的唯一依据。
+（「默认关或者自动检测提醒用户可以开」「私密肯定是所有都有吧」）；维护者 2026-12-14 改拍 D6（原「不放按钮」是贡献者
+一侧定的，维护者没拍过）。本文件是实现的唯一依据。
 
 ## 拍板结论
 
@@ -12,7 +13,7 @@
 | D3 | 默认「标题和进度」+ 显示封面（只用刮削来的远程封面 URL，本地封面绝不上传） |
 | D4 | 「私密」是**所有**宿主种类都有的一级（pr4659）：字幕书 / 有声书与音乐专辑补上（之前只有公开 / 上锁）；配对字幕书私密 = 同 bookKey 的书私密；音乐曲目按所在专辑与来源判；音乐来源也有来源级私密（散曲只能靠它）。游戏行不挂来源外键，没有来源级私密 |
 | D5 | Android 先做 Social SDK 探针再上，iOS 以后做且默认关（要 Discord 登录）。**本期只做桌面** |
-| D6 | 状态上不放按钮 |
+| D6 | 放两个按钮（维护者 2026-12-14）：① 有排行榜账户 =「我的主页」（`rank.fushi.moe/u/<id>`，可见性按排行榜账户设置），没有 =「获取 Fushi」（官网下载页）；② 显示标题时 =「查看作品」，优先排行榜作品页 `/w/<id>`（按书架身份 `LocalShelfKey` 反查上次同步落到的 workId），反查不到退回刮削源条目页（视频 `detailUrl`、游戏 bgm / vndb / dlsite 外链）。名字为「都不显示」时不放指向 Fushi 站点的按钮。设置可整体关掉 |
 | D7 | 复习闪卡默认分享，只显示牌组语言与剩余张数，不显示连胜 / 保持率 |
 | D8 | 「状态里的名字」三选一：Fushi（默认）/ 作品标题 / 都不显示；Discord 动词（Playing / Watching / Listening to）由类型决定，阅读只能是 Playing |
 
@@ -58,12 +59,15 @@ PresenceHub.current ─┐
 | `general.discord_presence_kinds` | `discord_presence_kinds_off`（关掉的种类列表） | 空 |
 | `general.discord_presence_cover` | `discord_presence_cover` | true |
 | `general.discord_presence_elapsed` | `discord_presence_elapsed` | true |
+| `general.discord_presence_buttons` | `discord_presence_buttons` | true |
 | （「检测到 Discord 可以开启」提示，本安装状态） | `discord_presence_offer_shown` | false |
 
 ## 待验证
 
 - 官方 Discord 桌面客户端是否经本地 IPC 认每次更新的 `activity.name`（社区 2026-09～11 报告说认，Discord 只为 Social SDK
   写了文档）。不认时「作品标题」退回 `status_display_type = 2`（只改成员列表那一行），「都不显示」在桌面上藏不住资料卡上的 Fushi。
+- Developer Portal 的 Rich Presence → Art Assets 要按键名上传 `fushi_logo` 与 `mode_book` / `mode_manga` / `mode_video` /
+  `mode_music` / `mode_audiobook` / `mode_game` / `mode_review`（`DiscordPresenceAssets`），否则没封面时是裂图。
 - Discord Application ID 由维护者在 Developer Portal 建「Fushi」应用后设成 GitHub 仓库变量 `FUSHI_DISCORD_APP_ID`（公开值，
   `vars.`，不是 secret）；`release-desktop.yml` 的 Windows / macOS / Linux 构建经 `--dart-define=FUSHI_DISCORD_APP_ID=…` 编进
   `kFushiDiscordApplicationId`。没配 = 设置分区隐藏、不探测、不连接。
