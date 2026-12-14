@@ -65,9 +65,9 @@ on:
       - '.github/actions/gen-i18n/**'
       - '.github/actions/setup-fushi-anki-sync/**'
       - '.github/actions/native-artifact-store/**'
-      - '.github/actions/setup-windows-unzip/**'
       - '.github/actions/native-store-names/**'
       - '.github/actions/pdfium-hook-cache/**'
+      - '.github/actions/ensure-unzip/**'
       - 'pubspec.yaml'
       - 'pubspec.lock'
       # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
@@ -185,11 +185,6 @@ jobs:
           # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
           persist-credentials: false
           fetch-depth: 0
-      - uses: ./.github/actions/setup-windows-unzip
-        id: unzip
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
-        env:
-          FUSHI_CI_EFFECT: none
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       - name: Fetch vendored binaries
         if: ${{ success() }}
@@ -223,8 +218,14 @@ jobs:
         shell: pwsh
         run: ./tool/check_release_policy.ps1
       # 只缓存 pub、不缓存 SDK：理由与实测见 build-multiplatform.yml windows job 同处注释。
+      # flutter-action 的 setup.sh 用 unzip 解 SDK；20261207 起的 Windows 镜像 PATH 上没有它
+      # （BUG-6148，.github/actions/ensure-unzip 写明清理条件）。
+      - uses: ./.github/actions/ensure-unzip
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        if: ${{ !cancelled() && steps.unzip.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         id: flutter
         env:
           FUSHI_CI_EFFECT: none

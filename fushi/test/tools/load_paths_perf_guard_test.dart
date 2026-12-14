@@ -1,6 +1,9 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// 加载路径性能守卫（性能三轮优化第三轮）。这些都活在私有方法 / 启动序列上，
 /// 无法用 widget 测试量时间，源码级是最强可落地层。
@@ -202,15 +205,24 @@ void main() {
 
     test('main.dart runs the independent log/backend inits concurrently', () {
       final String main = read('lib/main.dart');
-      final String init = methodBody(
-        main,
-        'Future<void> _initialiseMain(',
-        topLevel: true,
-      );
-      final String batch = RegExp(
-        r'\.\.parallel\(<Future<void> Function\(\)>\[(.*?)\]\)',
-        dotAll: true,
-      ).firstMatch(init)!.group(1)!;
+      // 按语法树取 _initialiseMain 里 `..parallel([...])` 的列表实参，
+      // 不从原文抠（regex_declaration_body_guard_test）。
+      final List<MethodInvocation> parallels = <MethodInvocation>[
+        for (final MethodInvocation call in nodesOf<MethodInvocation>(
+          DartSource.file('lib/main.dart').body('_initialiseMain'),
+        ))
+          if (call.methodName.name == 'parallel') call,
+      ];
+      expect(parallels, hasLength(1), reason: '_initialiseMain 里应只有一组并发初始化');
+      final ListLiteral batch =
+          parallels.single.argumentList.arguments.single as ListLiteral;
+      final Set<String> tasks = <String>{
+        for (final CollectionElement e in batch.elements)
+          if (e is FunctionExpression && e.body is ExpressionFunctionBody)
+            normalizeCode(
+              (e.body as ExpressionFunctionBody).expression.toSource(),
+            ),
+      };
       for (final String task in <String>[
         'DebugLogService.instance.init()',
         'StudyDiagLog.instance.init()',
@@ -218,7 +230,11 @@ void main() {
         'ReaderEngineAssets.preload()',
         'foldNativeEvidence()',
       ]) {
-        expect(batch, contains('() => $task,'), reason: '$task 没有进入同一组并发初始化');
+        expect(
+          tasks,
+          contains(normalizeCode(task)),
+          reason: '$task 没有进入同一组并发初始化',
+        );
       }
       expect(main.contains('await DebugLogService.instance.init();'), isFalse);
       expect(main.contains('await foldNativeEvidence();'), isFalse);
