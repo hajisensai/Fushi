@@ -1,30 +1,24 @@
-// 冻结「图片取种子色」的测试向量：packages/fushi_compute/test/fixtures/seed_color_vectors.json。
+// 冻结「图片取种子色」的参照数据：packages/fushi_compute/test/fixtures/seed_color_vectors.json。
 //
 // 取色（Celebi 量化 = Wu + WSMeans，再过 Score）原先是 Dart 实现
 // （fushi/lib/src/utils/misc/icon_seed_color.dart 调第三方包 material_color_utilities 0.13.0），
 // 拍板台 pr5177b-ask1 定为搬进 Rust（native/fushi_compute/src/image/seed_color.rs，
-// `ffc_image_seed_colors`）。搬之前用本脚本把 Dart 实现在一批输入上的输出冻结下来，Rust 侧
-// 单测（seed_color::tests）与 Dart 绑定测试（packages/fushi_compute/test/image_seed_colors_test.dart）
-// 都对着这份向量断言。
+// `ffc_image_seed_colors`），不要求与原实现逐位一致、颜色接近即可。本脚本把原 Dart 实现在一批
+// 输入上的种子色 / 候选，以及 CAM16 / Lab 参照值冻结下来，Rust 单测（seed_color::tests）按
+// 「与参照接近」断言（种子色同一色相族、灰图仍是灰）。
 //
 // 用法（仓库根）：
 //   dart native/fushi_compute/tool/gen_seed_color_vectors.dart          重新生成
 //   dart native/fushi_compute/tool/gen_seed_color_vectors.dart --check  只比对，不一致退出 1
 //
 // 本脚本是「参照实现」那一侧：它直接调 material_color_utilities（该包因 Hct / 调色板仍是 app 的
-// 依赖），运行时取色只有 Rust 一份。`--check` 就是两边的对拍：Rust 单测绿 + 本脚本 `--check`
-// 绿 = Rust 与参照实现在这批输入上逐位一致。升级 material_color_utilities 后 `--check` 红，说明
-// 上游改了量化 / 评分口径，要不要跟由人定（跟就同步改 Rust 再重生成）。
+// 依赖），运行时取色只有 Rust 一份。
 //
 // 输入图不落盘：每张图由 (kind, w, h, seed, p0, p1) 经整数算法现生成
-// （packages/fushi_compute/test/support/seed_color_images.dart，Dart 绑定测试共用），Rust 测试里
-// 有逐行对应的同一份生成器（seed_color::tests::gen_image），两边都只用 32 位整数运算。
-//
-// 超越函数（pow / atan2 / cos）Dart VM 走宿主 C 库，末位可能随平台不同；向量在 Windows x64
-// 上生成。Rust 侧用纯 Rust 的 libm，五端结果一致。
+// （packages/fushi_compute/test/support/seed_color_images.dart），Rust 测试里有逐行对应的同一份
+// 生成器（seed_color::tests::gen_image），两边都只用 32 位整数运算。
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_color_utilities/material_color_utilities.dart';
@@ -89,7 +83,7 @@ List<int> _candidatesOf(Map<int, int> colorToCount, int desired) {
 }
 
 /// (kind, w, h, seed, p0, p1)。覆盖：1×1 到 112×200；颜色数少于 / 多于 128；Wu 给不满簇数
-/// （走 Dart `Random(0x42688)` 补簇）；灰阶；全透明 / 半透明；近似色抖动。
+/// （WSMeans 要另外补簇）；灰阶；全透明 / 半透明；近似色抖动。
 const List<List<int>> _specs = <List<int>>[
   <int>[0, 1, 1, 1, 0, 0],
   <int>[0, 16, 16, 2, 0, 0],
@@ -153,8 +147,6 @@ Future<Map<String, Object?>> _vector(
     'opaque': pixels.length,
   };
   if (pixels.isEmpty) {
-    out['wu'] = <int>[];
-    out['quantized'] = <int>[];
     out['seed'] = null;
     out['candidates'] = <String, List<int>>{
       '1': <int>[],
@@ -163,22 +155,10 @@ Future<Map<String, Object?>> _vector(
     };
     return out;
   }
-  final QuantizerResult wu = await QuantizerWu().quantize(
-    pixels,
-    _quantizeColors,
-  );
   final QuantizerResult quantized = await QuantizerCelebi().quantize(
     pixels,
     _quantizeColors,
   );
-  out['wu'] = wu.colorToCount.keys.toList();
-  // 展平成 [argb, count, argb, count, …]，顺序 = 量化结果的插入顺序。
-  out['quantized'] = <int>[
-    for (final MapEntry<int, int> e in quantized.colorToCount.entries) ...<int>[
-      e.key,
-      e.value,
-    ],
-  ];
   out['seed'] = _seedOf(quantized.colorToCount);
   out['candidates'] = <String, List<int>>{
     for (final int desired in <int>[1, 4, 8])
@@ -199,18 +179,6 @@ Future<String> _build() async {
     );
   }
   images.add(await _vector('all_transparent_8x8', allTransparentImage(8, 8)));
-
-  // Dart VM `Random(0x42688)`（WSMeans 补簇用的随机数）在几个上界下的前 48 个值。
-  final List<Map<String, Object?>> rng = <Map<String, Object?>>[
-    for (final int max in <int>[1, 2, 3, 7, 128, 129, 1000, 12544, 1 << 20])
-      <String, Object?>{
-        'max': max,
-        'values': () {
-          final math.Random r = math.Random(0x42688);
-          return <int>[for (int i = 0; i < 48; i++) r.nextInt(max)];
-        }(),
-      },
-  ];
 
   // CAM16 色相 / 彩度与 Lab 的逐色参照值（允许末位误差，Rust 侧按 1e-9 比）。
   final SeedColorImageRng colorRng = SeedColorImageRng(0xC0FFEE);
@@ -245,12 +213,6 @@ Future<String> _build() async {
       'gen_seed_color_vectors.dart from material_color_utilities 0.13.0 '
       '(QuantizerCelebi 128 + Score). Do not edit by hand.",',
     )
-    ..writeln('  "rng": [');
-  for (int i = 0; i < rng.length; i++) {
-    sb.writeln('    ${jsonEncode(rng[i])}${i + 1 < rng.length ? ',' : ''}');
-  }
-  sb
-    ..writeln('  ],')
     ..writeln('  "hct": [');
   for (int i = 0; i < hct.length; i++) {
     sb.writeln('    ${jsonEncode(hct[i])}${i + 1 < hct.length ? ',' : ''}');

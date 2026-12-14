@@ -1,16 +1,12 @@
 @TestOn('vm')
 library;
 
-import 'dart:convert';
-import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_failures/fushi_failures.dart' show ContractError;
 import 'package:test/test.dart';
-
-import 'support/seed_color_images.dart';
 
 /// [pixels] 个同色像素的非预乘 RGBA（[argb] 的 alpha 就是像素 alpha）。
 Uint8List _solid(int argb, int pixels) {
@@ -34,50 +30,10 @@ Uint8List _concat(List<Uint8List> parts) {
 Future<List<int>> _seedColorsInIsolate(Uint8List rgba, int desired) =>
     Isolate.run(() => FushiComputeImage.instance.seedColors(rgba, desired));
 
-/// `ffc_image_seed_colors` 的绑定：算法细分（Wu / WSMeans / Score / Dart VM 随机数）的用例在
-/// native/fushi_compute/src/image/seed_color.rs，这里验跨 FFI 的结果与冻结向量一致、入参校验。
+/// `ffc_image_seed_colors` 的绑定：算法与「和原 Dart 实现接近」的用例在
+/// native/fushi_compute/src/image/seed_color.rs，这里验跨 FFI 的口径、入参校验与后台 isolate 调用。
 void main() {
   final FushiComputeImage kernel = FushiComputeImage.instance;
-
-  test('frozen vectors: candidates match the Dart reference across FFI', () {
-    final Map<String, Object?> fixture =
-        jsonDecode(
-              File('test/fixtures/seed_color_vectors.json').readAsStringSync(),
-            )
-            as Map<String, Object?>;
-    final List<Object?> images = fixture['images']! as List<Object?>;
-    expect(images.length, greaterThanOrEqualTo(49));
-    for (final Object? raw in images) {
-      final Map<String, Object?> vector = raw! as Map<String, Object?>;
-      final String name = vector['name']! as String;
-      final List<int>? spec = (vector['spec'] as List<Object?>?)?.cast<int>();
-      final Uint8List rgba = spec == null
-          ? allTransparentImage(8, 8)
-          : genSeedColorImage(
-              spec[0],
-              spec[1],
-              spec[2],
-              spec[3],
-              spec[4],
-              spec[5],
-            );
-      final Map<String, Object?> candidates =
-          vector['candidates']! as Map<String, Object?>;
-      for (final int desired in <int>[1, 4, 8]) {
-        expect(
-          kernel.seedColors(rgba, desired),
-          (candidates['$desired']! as List<Object?>).cast<int>(),
-          reason: '$name candidates($desired)',
-        );
-      }
-      final int? seed = vector['seed'] as int?;
-      expect(
-        kernel.seedColors(rgba, 1).firstOrNull,
-        seed,
-        reason: '$name seed',
-      );
-    }
-  });
 
   test('transparent pixels do not take part', () {
     final Uint8List rgba = _concat(<Uint8List>[
@@ -121,11 +77,15 @@ void main() {
   test(
     'same result from a background isolate (how the app calls it)',
     () async {
-      final Uint8List rgba = genSeedColorImage(4, 112, 112, 31, 12, 5);
+      final Uint8List rgba = _concat(<Uint8List>[
+        _solid(0xFFC62828, 400),
+        _solid(0xFF2E7D32, 300),
+        _solid(0xFF1565C0, 200),
+      ]);
       final List<int> here = kernel.seedColors(rgba, 4);
       final List<int> there = await _seedColorsInIsolate(rgba, 4);
       expect(there, here);
-      expect(here, isNotEmpty);
+      expect(here, hasLength(3));
     },
   );
 }

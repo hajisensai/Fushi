@@ -1,6 +1,6 @@
-/// 取种子色测试向量的输入图生成器：tool 侧（native/fushi_compute/tool/gen_seed_color_vectors.dart，
-/// 生成 fixtures/seed_color_vectors.json）与绑定测试（image_seed_colors_test.dart）共用。
-/// Rust 单测里有逐行对应的同一份（seed_color::tests::gen_image）；改这里必须同步改那边并重生成向量。
+/// 取种子色参照数据的输入图生成器，给 native/fushi_compute/tool/gen_seed_color_vectors.dart（生成
+/// fixtures/seed_color_vectors.json）用。Rust 单测里有逐行对应的同一份（seed_color::tests::gen_image），
+/// 两边生成的输入图必须一样；改这里必须同步改那边并重生成参照数据。
 library;
 
 import 'dart:typed_data';

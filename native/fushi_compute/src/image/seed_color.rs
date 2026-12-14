@@ -7,16 +7,16 @@
 //! 本模块自己的口径：alpha 低于 [MIN_ALPHA] 的像素不参与（透明区的 RGB 是任意值）；整张图都是
 //! 灰阶时不落到 Score 的谷歌蓝，而是关掉筛选取得分最高的那个灰。
 //!
-//! 量化与评分是 material_color_utilities 0.13.0（Apache-2.0，Dart）的逐条移植：`quantizer_wu.dart`、
-//! `quantizer_wsmeans.dart`、`score.dart`、`cam16.dart`、`viewing_conditions.dart`、`color_utils.dart`。
-//! 原先 Dart 侧（`icon_seed_color.dart`）直接调那个包，现在运行时只有这一份。移植时保住的、
-//! 看着像笔误但会改变结果的地方都在对应函数上注明了，别顺手「修」：
-//! - WSMeans 补簇用 Dart VM 的 `Random(0x42688)`（[DartRandom] 逐位复刻其种子展开与 MWC）；
-//! - WSMeans 的距离矩阵逐行排序后按**排序后的位置**当簇下标用、对角线保留上一轮的值（上游写法）。
+//! 量化与评分按 material_color_utilities 0.13.0（Apache-2.0，Dart）的 `quantizer_wu.dart`、
+//! `quantizer_wsmeans.dart`、`score.dart`、`cam16.dart`、`viewing_conditions.dart`、`color_utils.dart`
+//! 移植。原先 Dart 侧（`icon_seed_color.dart`）直接调那个包，现在运行时只有这一份。不追求与那个包
+//! 逐位一致（维护者拍板：颜色接近、观感合理即可），两处与上游不同：
+//! - WSMeans 在 Wu 给不满簇数时，从输入点里均匀取点补簇（上游用 `Random(0x42688)` 随机挑点）；
+//! - WSMeans 的三角不等式剪枝按簇下标查簇间距离（上游把距离行排序后按排序位置当簇下标，剪错了簇）。
 //!
-//! 超越函数（pow / atan2 / cos / exp）走纯 Rust 的 `libm`，不走宿主 C 库：五端结果逐位一致，
-//! 冻结的测试向量（packages/fushi_compute/test/fixtures/seed_color_vectors.json，由
-//! tool/gen_seed_color_vectors.dart 从 Dart 参照实现生成）在每个平台上都能精确断言。
+//! 超越函数用 std 的 f64 方法，末位随平台可以不同；测试按「与原 Dart 实现的结果接近」断言，
+//! 参照数据是 packages/fushi_compute/test/fixtures/seed_color_vectors.json（由
+//! tool/gen_seed_color_vectors.dart 从原 Dart 实现生成）。
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
@@ -72,7 +72,7 @@ fn linearized(component: u8) -> f64 {
     if normalized <= 0.040449936 {
         normalized / 12.92 * 100.0
     } else {
-        libm::pow((normalized + 0.055) / 1.055, 2.4) * 100.0
+        f64::powf((normalized + 0.055) / 1.055, 2.4) * 100.0
     }
 }
 
@@ -82,7 +82,7 @@ fn delinearized(component: f64) -> i64 {
     let d = if normalized <= 0.0031308 {
         normalized * 12.92
     } else {
-        1.055 * libm::pow(normalized, 1.0 / 2.4) - 0.055
+        1.055 * f64::powf(normalized, 1.0 / 2.4) - 0.055
     };
     // Dart `double.round()`：四舍五入、远离零，与 f64::round 相同。
     ((d * 255.0).round() as i64).clamp(0, 255)
@@ -92,7 +92,7 @@ fn lab_f(t: f64) -> f64 {
     let e = 216.0 / 24389.0;
     let kappa = 24389.0 / 27.0;
     if t > e {
-        libm::pow(t, 1.0 / 3.0)
+        f64::powf(t, 1.0 / 3.0)
     } else {
         (kappa * t + 16.0) / 116.0
     }
@@ -184,7 +184,7 @@ fn viewing_conditions() -> &'static ViewingConditions {
         } else {
             lerp(0.525, 0.59, (f - 0.8) * 10.0)
         };
-        let d = (f * (1.0 - (1.0 / 3.6) * libm::exp((-adapting_luminance - 42.0) / 92.0)))
+        let d = (f * (1.0 - (1.0 / 3.6) * f64::exp((-adapting_luminance - 42.0) / 92.0)))
             .clamp(0.0, 1.0);
         let rgb_d = [
             d * (100.0 / rw) + 1.0 - d,
@@ -195,14 +195,14 @@ fn viewing_conditions() -> &'static ViewingConditions {
         let k4 = k * k * k * k;
         let k4f = 1.0 - k4;
         let fl = k4 * adapting_luminance
-            + 0.1 * k4f * k4f * libm::pow(5.0 * adapting_luminance, 1.0 / 3.0);
+            + 0.1 * k4f * k4f * f64::powf(5.0 * adapting_luminance, 1.0 / 3.0);
         let n = y_from_lstar(background_lstar) / white[1];
         let z = 1.48 + n.sqrt();
-        let nbb = 0.725 / libm::pow(n, 0.2);
+        let nbb = 0.725 / f64::powf(n, 0.2);
         let factors = [
-            libm::pow(fl * rgb_d[0] * rw / 100.0, 0.42),
-            libm::pow(fl * rgb_d[1] * gw / 100.0, 0.42),
-            libm::pow(fl * rgb_d[2] * bw / 100.0, 0.42),
+            f64::powf(fl * rgb_d[0] * rw / 100.0, 0.42),
+            f64::powf(fl * rgb_d[1] * gw / 100.0, 0.42),
+            f64::powf(fl * rgb_d[2] * bw / 100.0, 0.42),
         ];
         let rgb_a = [
             400.0 * factors[0] / (factors[0] + 27.13),
@@ -244,9 +244,9 @@ fn cam16_hue_chroma(argb: u32) -> (f64, f64) {
     let rd = vc.rgb_d[0] * rc;
     let gd = vc.rgb_d[1] * gc;
     let bd = vc.rgb_d[2] * bc;
-    let raf = libm::pow(vc.fl * rd.abs() / 100.0, 0.42);
-    let gaf = libm::pow(vc.fl * gd.abs() / 100.0, 0.42);
-    let baf = libm::pow(vc.fl * bd.abs() / 100.0, 0.42);
+    let raf = f64::powf(vc.fl * rd.abs() / 100.0, 0.42);
+    let gaf = f64::powf(vc.fl * gd.abs() / 100.0, 0.42);
+    let baf = f64::powf(vc.fl * bd.abs() / 100.0, 0.42);
     let ra = signum(rd) * 400.0 * raf / (raf + 27.13);
     let ga = signum(gd) * 400.0 * gaf / (gaf + 27.13);
     let ba = signum(bd) * 400.0 * baf / (baf + 27.13);
@@ -254,7 +254,7 @@ fn cam16_hue_chroma(argb: u32) -> (f64, f64) {
     let b = (ra + ga - 2.0 * ba) / 9.0;
     let u = (20.0 * ra + 20.0 * ga + 21.0 * ba) / 20.0;
     let p2 = (40.0 * ra + 20.0 * ga + ba) / 20.0;
-    let atan_degrees = libm::atan2(b, a) * 180.0 / std::f64::consts::PI;
+    let atan_degrees = f64::atan2(b, a) * 180.0 / std::f64::consts::PI;
     let hue = if atan_degrees < 0.0 {
         atan_degrees + 360.0
     } else if atan_degrees >= 360.0 {
@@ -263,71 +263,14 @@ fn cam16_hue_chroma(argb: u32) -> (f64, f64) {
         atan_degrees
     };
     let ac = p2 * vc.nbb;
-    let j = 100.0 * libm::pow(ac / vc.aw, vc.c * vc.z);
+    let j = 100.0 * f64::powf(ac / vc.aw, vc.c * vc.z);
     let hue_prime = if hue < 20.14 { hue + 360.0 } else { hue };
-    let e_hue = (1.0 / 4.0) * (libm::cos(hue_prime * std::f64::consts::PI / 180.0 + 2.0) + 3.8);
+    let e_hue = (1.0 / 4.0) * (f64::cos(hue_prime * std::f64::consts::PI / 180.0 + 2.0) + 3.8);
     let p1 = 50000.0 / 13.0 * e_hue * vc.nc * vc.ncb;
     let t = p1 * (a * a + b * b).sqrt() / (u + 0.305);
-    let alpha = libm::pow(t, 0.9) * libm::pow(1.64 - libm::pow(0.29, vc.n), 0.73);
+    let alpha = f64::powf(t, 0.9) * f64::powf(1.64 - f64::powf(0.29, vc.n), 0.73);
     let chroma = alpha * (j / 100.0).sqrt();
     (hue, chroma)
-}
-
-// ───────────────────────────── Dart VM 的 Random ─────────────────────────────
-
-/// Dart VM `math.Random(seed)` 的逐位复刻（sdk/lib/_internal/vm/lib/math_patch.dart +
-/// runtime/lib/math.cc）：种子过 Thomas Wang 64 位混合，状态是 base 2³² 的 Multiply-with-Carry
-/// （A = 0xffffda61），构造后先空转 4 次。WSMeans 用它挑补簇的点，序列不同量化结果就不同。
-struct DartRandom {
-    lo: u32,
-    hi: u32,
-}
-
-impl DartRandom {
-    fn new(seed: i64) -> Self {
-        let mut n = seed as u64;
-        n = (!n).wrapping_add(n << 21);
-        n ^= n >> 24;
-        n = n.wrapping_mul(265);
-        n ^= n >> 14;
-        n = n.wrapping_mul(21);
-        n ^= n >> 28;
-        n = n.wrapping_add(n << 31);
-        if n == 0 {
-            n = 0x5a17;
-        }
-        let mut r = DartRandom {
-            lo: n as u32,
-            hi: (n >> 32) as u32,
-        };
-        for _ in 0..4 {
-            r.next_state();
-        }
-        r
-    }
-
-    fn next_state(&mut self) {
-        let state = 0xffff_da61u64 * self.lo as u64 + self.hi as u64;
-        self.lo = state as u32;
-        self.hi = (state >> 32) as u32;
-    }
-
-    /// `Random.nextInt(max)`，`1 <= max <= 2³²`。
-    fn next_int(&mut self, max: u64) -> u64 {
-        debug_assert!((1..=1u64 << 32).contains(&max));
-        if max & max.wrapping_neg() == max {
-            self.next_state();
-            return self.lo as u64 & (max - 1);
-        }
-        loop {
-            self.next_state();
-            let rnd32 = self.lo as u64;
-            let result = rnd32 % max;
-            if rnd32 - result + max <= 1u64 << 32 {
-                return result;
-            }
-        }
-    }
 }
 
 // ───────────────────────────── Wu 量化（quantizer_wu.dart） ─────────────────────────────
@@ -687,7 +630,6 @@ impl Wu {
 // ───────────────────────────── WSMeans（quantizer_wsmeans.dart） ─────────────────────────────
 
 const WSMEANS_MAX_ITERATIONS: usize = 5;
-const WSMEANS_RANDOM_SEED: i64 = 0x42688;
 
 /// 去重后的不透明像素：`colors` 按首次出现的顺序，`counts` 是各自的像素数。
 struct Histogram {
@@ -717,7 +659,7 @@ impl Histogram {
 }
 
 /// Lab 空间加权 k-means，初始簇取 `starting`（Wu 的结果），不够 `min(max_colors, 颜色数)` 个时
-/// 用 [DartRandom] 从输入点里补。返回 `(argb, 像素数)`，顺序 = 簇下标顺序（空簇与重复色跳过）。
+/// 从输入点里均匀取点补。返回 `(argb, 像素数)`，顺序 = 簇下标顺序（空簇与重复色跳过）。
 fn wsmeans(histogram: &Histogram, max_colors: usize, starting: &[u32]) -> Vec<(u32, u64)> {
     let points: Vec<[f64; 3]> = histogram.colors.iter().map(|&c| lab_from_argb(c)).collect();
     let counts = &histogram.counts;
@@ -728,21 +670,13 @@ fn wsmeans(histogram: &Histogram, max_colors: usize, starting: &[u32]) -> Vec<(u
     }
     let mut clusters: Vec<[f64; 3]> = starting.iter().map(|&c| lab_from_argb(c)).collect();
     if cluster_count > clusters.len() {
+        // k-means 只要起点互不相同、铺得开；按下标等距取（`additional <= point_count`，下标严格
+        // 递增不重复），结果可复现，不需要随机数。
         let additional = cluster_count - clusters.len();
-        let mut random = DartRandom::new(WSMEANS_RANDOM_SEED);
-        let mut indices: Vec<usize> = Vec::with_capacity(additional);
-        for _ in 0..additional {
-            let mut index = random.next_int(point_count as u64) as usize;
-            while indices.contains(&index) {
-                index = random.next_int(point_count as u64) as usize;
-            }
-            indices.push(index);
-        }
-        clusters.extend(indices.iter().map(|&i| points[i]));
+        clusters.extend((0..additional).map(|k| points[k * point_count / additional]));
     }
     let mut cluster_indices: Vec<usize> = (0..point_count).map(|i| i % cluster_count).collect();
-    // 上游的 `distanceToIndexMatrix`：只有距离值参与后面的判断（`.index` 写了没读），所以这里只存
-    // 距离。逐行就地排序、跨轮保留——见模块注释，照搬上游。
+    // 簇间距离平方（对角线恒 0），给下面的三角不等式剪枝用。
     let mut distances = vec![0.0f64; cluster_count * cluster_count];
     let mut pixel_count_sums = vec![0u64; cluster_count];
     for iteration in 0..WSMEANS_MAX_ITERATIONS {
@@ -753,7 +687,6 @@ fn wsmeans(histogram: &Histogram, max_colors: usize, starting: &[u32]) -> Vec<(u
                 distances[j * cluster_count + i] = distance;
                 distances[i * cluster_count + j] = distance;
             }
-            distances[i * cluster_count..(i + 1) * cluster_count].sort_unstable_by(f64::total_cmp);
         }
         for i in 0..point_count {
             let point = points[i];
@@ -764,6 +697,8 @@ fn wsmeans(histogram: &Histogram, max_colors: usize, starting: &[u32]) -> Vec<(u
             let row =
                 &distances[previous_index * cluster_count..(previous_index + 1) * cluster_count];
             for (j, &row_distance) in row.iter().enumerate() {
+                // |c_prev c_j| >= 2·|p c_prev| 时 |p c_j| >= |p c_prev|（三角不等式；这里都是平方），
+                // 这个簇不可能更近，不必算。
                 if row_distance >= 4.0 * previous_distance {
                     continue;
                 }
@@ -1154,19 +1089,6 @@ mod tests {
     }
 
     #[test]
-    fn dart_random_matches_the_vm_sequence() {
-        let fixture = fixture();
-        let cases = fixture["rng"].as_array().expect("rng cases");
-        assert!(cases.len() >= 9);
-        for case in cases {
-            let max = case["max"].as_u64().expect("max");
-            let mut random = DartRandom::new(WSMEANS_RANDOM_SEED);
-            let got: Vec<u32> = (0..48).map(|_| random.next_int(max) as u32).collect();
-            assert_eq!(got, u32s(&case["values"]), "Random(0x42688).nextInt({max})");
-        }
-    }
-
-    #[test]
     fn cam16_and_lab_match_the_reference() {
         let fixture = fixture();
         let cases = fixture["hct"].as_array().expect("hct cases");
@@ -1198,61 +1120,66 @@ mod tests {
         }
     }
 
-    /// 冻结向量：Wu 初始簇、Celebi 量化结果（颜色、像素数、顺序）、种子色与 1 / 4 / 8 个候选，
-    /// 全部与 Dart 参照实现逐位一致。
+    /// 两个颜色的 Lab 距离（CIE76 ΔE）。
+    fn delta_e(a: u32, b: u32) -> f64 {
+        lab_distance(lab_from_argb(a), lab_from_argb(b)).sqrt()
+    }
+
+    /// 冻结向量：49 张程序生成的图上，种子色与 1 / 4 / 8 个候选和原 Dart 实现（material_color_utilities
+    /// 0.13.0）的结果接近，不要求逐位一致。实测 49 张里约 20 张种子色与参照相同，ΔE 最大约 21（色块图上
+    /// 同一色相族的另一块），CAM16 色相差最大约 10°。
     #[test]
-    fn frozen_vectors_match_the_dart_reference() {
+    fn frozen_vectors_stay_close_to_the_dart_reference() {
         let fixture = fixture();
         let images = fixture["images"].as_array().expect("images");
         assert!(images.len() >= 49, "fixture lost vectors: {}", images.len());
-        let mut used_random = 0usize;
+        let hue_of = |argb: u32| cam16_hue_chroma(argb).0;
+        let chroma_of = |argb: u32| cam16_hue_chroma(argb).1;
         for vector in images {
             let name = vector["name"].as_str().expect("name");
             let rgba = image_of(vector);
-            let histogram = Histogram::from_rgba(&rgba);
-            let opaque: u64 = histogram.counts.iter().sum();
-            assert_eq!(
-                opaque,
-                vector["opaque"].as_u64().expect("opaque"),
-                "{name} opaque"
-            );
-
-            let want_wu = u32s(&vector["wu"]);
-            let wu = if histogram.colors.is_empty() {
-                Vec::new()
-            } else {
-                Wu::new(&histogram.colors, &histogram.counts).colors(QUANTIZE_COLORS)
-            };
-            assert_eq!(wu, want_wu, "{name} wu");
-            if wu.len() < QUANTIZE_COLORS.min(histogram.colors.len()) {
-                used_random += 1;
-            }
-
-            let quantized: Vec<u32> = quantize(&histogram)
-                .iter()
-                .flat_map(|&(argb, count)| [argb, count as u32])
-                .collect();
-            assert_eq!(quantized, u32s(&vector["quantized"]), "{name} quantized");
-
             let want_seed = vector["seed"].as_u64().map(|v| v as u32);
-            assert_eq!(
-                seed_colors(&rgba, 1).first().copied(),
-                want_seed,
-                "{name} seed"
-            );
+            let got_seed = seed_colors(&rgba, 1).first().copied();
+            match (want_seed, got_seed) {
+                (None, None) => {}
+                (Some(want), Some(got)) if chroma_of(want) < CUTOFF_CHROMA => {
+                    assert!(
+                        chroma_of(got) < CUTOFF_CHROMA,
+                        "{name}: gray {want:08x} became {got:08x}"
+                    );
+                    assert!(
+                        delta_e(want, got) <= 2.0,
+                        "{name}: gray {want:08x} vs {got:08x}"
+                    );
+                }
+                (Some(want), Some(got)) => {
+                    // 同一色相族：Score 自己认为相差不到 15° 的两个颜色是「同一种颜色」。
+                    let d = difference_degrees(hue_of(want), hue_of(got));
+                    assert!(
+                        d < 15.0,
+                        "{name}: seed {want:08x} vs {got:08x}, {d:.1}° apart"
+                    );
+                }
+                (want, got) => panic!("{name}: seed {want:?} vs {got:?}"),
+            }
+            // 候选列表的头一个就是种子色；后面几个在颜色很杂的图上本来就是一堆分数相近的
+            // 颜色里挑的，不和参照逐个比，只要求和参照一样「有 / 没有」、不超过要的个数。
             for desired in [1usize, 4, 8] {
+                let want = u32s(&vector["candidates"][desired.to_string()]);
+                let got = seed_colors(&rgba, desired);
                 assert_eq!(
-                    seed_colors(&rgba, desired),
-                    u32s(&vector["candidates"][desired.to_string()]),
+                    got.is_empty(),
+                    want.is_empty(),
                     "{name} candidates({desired})"
+                );
+                assert!(got.len() <= desired, "{name} candidates({desired})");
+                assert_eq!(
+                    got.first().copied(),
+                    got_seed,
+                    "{name} candidates({desired}) head"
                 );
             }
         }
-        // 向量确实覆盖了「Wu 给不满、要用 DartRandom 补簇」这条路。
-        assert!(
-            used_random >= 10,
-            "only {used_random} vectors exercise DartRandom"
-        );
     }
 
     fn solid(argb: u32, pixels: usize) -> Vec<u8> {
