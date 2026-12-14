@@ -1371,6 +1371,35 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// - 跨章 / 跨音频文件：[_sentenceAudioRangeFor] 天生只返回**单个** [AudioPlaybackRange]
   ///   （单 audioFileIndex）；跨文件时只会落在它命中的那一段或返回 null，永不拼跨文件 →
   ///   null / 越界 → unsupportedRange 兜底。D-RANGE 限单 cue/单文件即由此事实兜底。
+  /// 导出入口：先探 WebView 运行时（片段导出只剩 HTML 渲染一条路，BUG-6137），
+  /// 缺失就在这里说清缺什么，而不是裁完音频、渲到一半才以 textRenderFailed 失败；
+  /// 通过后才读选区并走 [_exportAudiobookClip]（探测之后再取选区，防重入门仍在
+  /// 同步体里，探测期间的重复点击不会放过两次）。
+  void _requestAudiobookClipExport() {
+    unawaited(_exportAudiobookClipAfterRuntimeProbe());
+  }
+
+  Future<void> _exportAudiobookClipAfterRuntimeProbe() async {
+    final AudiobookClipMissingRuntime? missingRuntime =
+        await probeAudiobookClipMissingRuntime();
+    if (!mounted) return;
+    if (missingRuntime != null) {
+      ErrorLogService.instance.log(
+        'ReaderFushi.exportClip.webViewRuntimeMissing',
+        'clip export needs a WebView runtime: $missingRuntime',
+        StackTrace.current,
+      );
+      FushiToast.show(
+        msg: missingRuntime == AudiobookClipMissingRuntime.linuxWpe
+            ? t.audiobook_export_clip_needs_wpe
+            : t.audiobook_export_clip_needs_webview2,
+        severity: ToastSeverity.error,
+      );
+      return;
+    }
+    _exportAudiobookClip();
+  }
+
   void _exportAudiobookClip() {
     final String selectedText =
         _selection.selectionRange?.text ??
@@ -1389,8 +1418,18 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // 空、逐句高亮不可用）也必须拿它去分类，分类器会据此判 tooLong 走诚实文案。旧写法
     // 在 plan 为空时一律回落 _currentSentenceAudioRange() 的单句锚，把「太长」洗成
     // 「可导出」（静默产出全文卡片 + 一句声音）或「跨章」（误导提示）。
+    //
+    // 有原生选区时多句路径同样是唯一真相源：解析不出窗口（选区跨章 / 跨音频文件 /
+    // 定位不到 cue）就如实拒绝，绝不回落当前句——那会产出「选了三句、只有一句声音」
+    // 的片段，违背「选区的字和音频至少都要包含」。只有普通点词（无原生选区）才以
+    // 当前句为锚。
+    final ({int offset, int length, String text})? nativeSelection =
+        _selection.matchableSelectionRange;
+    final bool hasNativeSelection =
+        nativeSelection != null && nativeSelection.length > 0;
     final AudioPlaybackRange? sentenceRange =
-        clipPlan.range ?? _currentSentenceAudioRange();
+        clipPlan.range ??
+        (hasNativeSelection ? null : _currentSentenceAudioRange());
 
     final AudiobookClipBoundaryResult result = classifyAudiobookClipSelection(
       selectedText: selectedText,
@@ -1622,9 +1661,28 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     // TODO-1147（用户回访「高亮迟钝」第二根因·时基不一致）：globalRange 已按 A/V
     // 偏移平移 +delayMs（cue 在音频里真实出现于 startMs+delayMs），帧计划拿它当
     // 时间轴；cue 起止必须同步平移，否则逐句高亮整体偏移 delayMs。
-    final List<AudiobookClipCueSpan> cueSpans = clipCueSpansWithDelay(
-      span: span,
-      delayMs: ctrl.delayMs.value,
+    // 画面文本取 EPUB 正文（带振假名），不取 cue.text 听写稿；首尾补到选区边界、cue
+    // 之间没被认领的正文并进前一句——选区的字一个不少（resolveClipSegments）。解不出
+    // 正文（字幕合成书 / 未匹配 cue）时退回 cue 文本。
+    final EpubBook? book = _session.book;
+    final int? selectionOffset = resolvedSelection.offset;
+    final int? selectionLength = resolvedSelection.length;
+    final List<LyricsCueText>? bookTexts = book == null
+        ? null
+        : _lyrics
+              .cueTextResolverFor(book)
+              .resolveClipSegments(
+                cues: span,
+                selectionSectionIndex: _lookupSectionIndex,
+                selectionNormStart: selectionOffset,
+                selectionNormEnd:
+                    selectionOffset == null || selectionLength == null
+                    ? null
+                    : selectionOffset + selectionLength,
+              );
+    final List<AudiobookClipCueSpan> cueSpans = withAudiobookClipBookText(
+      clipCueSpansWithDelay(span: span, delayMs: ctrl.delayMs.value),
+      bookTexts,
     );
 
     final AudiobookClipMultiCueResult result = classifyAudiobookClipMultiCue(
@@ -1689,8 +1747,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   }
 
   /// TODO-945 M2-M5：把已验证的 {文本, 音频文件, 起止 ms} 走完整管线——裁音频片段
-  /// （M2，复用 [extractAudioSegmentViaFfmpeg]）→ 文本离屏渲 PNG（M3，复用
-  /// [renderAudiobookClipTextToPng]）→ 图+音频合成 H.264 .mp4（M4，复用
+  /// （M2，复用 [extractAudioSegmentViaFfmpeg]）→ 画面离屏渲 PNG（M3，横竖排同一个
+  /// HTML 渲染器 [renderAudiobookClipFramesViaWebView]，振假名照 `<ruby>` 画）→
+  /// 图+音频合成 H.264 .mp4（M4，复用
   /// [synthAudiobookClipVideoViaFfmpeg]）→ 分享/存盘（M5，桌面 FilePicker / 移动
   /// Share）。任一步失败各自 toast，绝不崩。临时文件落专属临时根，桌面导出后清理。
   Future<void> _runAudiobookClipPipeline({
@@ -1717,7 +1776,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     const String videoExt = 'mp4';
     // 防重入标志与 try/finally **同域**（BUG-2542）：置位曾在 try 之外，而本方法的
     // 调用点是 `unawaited(...)`。于是「置位」与「try」之间的 `_readerThemeColors` /
-    // `_settings` / `Overlay.maybeOf(context)` 任一抛出，都会变成无人接管的异步
+    // `_settings` 任一抛出，都会变成无人接管的异步
     // 错误——没有 catch、没有 toast、标志永久为真，此后每次点导出都撞在防重入门上
     // 「没反应」。这些读取本身仍必须在首个 await 之前（避免跨 await 用 context），
     // 所以是把它们挪进 try 顶部，而不是把置位推后。
@@ -1733,7 +1792,9 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
           _settings?.writingMode.startsWith('vertical') ?? false;
       final double baseFontSize = _settings?.fontSize ?? 22;
       final double lineHeight = _settings?.lineHeight ?? 1.65;
-      final OverlayState? overlay = Overlay.maybeOf(context);
+      final AudiobookClipFurigana furigana = audiobookClipFuriganaFor(
+        _settings?.furiganaMode ?? 'off',
+      );
 
       final Directory tmpDir = await AppPaths.sessionTempDirectory();
       final String stamp = DateTime.now().millisecondsSinceEpoch.toString();
@@ -1793,28 +1854,17 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       }
       audioClip = File(clipPath);
 
-      // M3：文本离屏渲 PNG（沿用阅读主题 / 写排方向 / 字号）。
-      if (overlay == null) {
-        // TODO-1005 / BUG-472：离屏渲染缺 Overlay 此前只 toast、零日志。
-        ErrorLogService.instance.log(
-          'ReaderFushi.exportClip.noOverlay',
-          'no Overlay available for offscreen text render '
-              '(text="$text")',
-          StackTrace.current,
-        );
-        if (mounted) {
-          FushiToast.show(
-            msg: t.audiobook_export_clip_failed,
-            severity: ToastSeverity.error,
-          );
-        }
-        return;
-      }
+      // M3：文本离屏渲 PNG（沿用阅读主题 / 写排方向 / 字号 / 振假名显示方式）。
       // 拍板 GQoBc2cIjq：画面文字与音频同源——有计划时音频裁的是整段 cue 窗口，卡片
       // （动态逐帧与其失败后的静态回退）都显示同一组 cue 文本；无计划时才用选区文本。
       final String cardText = dynamicPlan == null
           ? text
           : audiobookClipCardText(dynamicPlan.cueSpans);
+      // 画面句段（文本 + 振假名 + 选区强调 + 夹带插图）：动态逐句高亮与它失败后的
+      // 静态卡共用这一份，两条路径画面上的字一模一样。
+      final List<AudiobookClipTextSegment> segments = dynamicPlan == null
+          ? <AudiobookClipTextSegment>[AudiobookClipTextSegment(text: text)]
+          : _audiobookClipSegments(dynamicPlan);
       final AudiobookClipTextLayout layout = computeClipTextLayout(
         textLength: cardText.runes.length,
         baseFontSize: baseFontSize,
@@ -1826,6 +1876,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         // `::highlight(fushi-sasayaki)` 同一真相源（ReaderThemeColors.sasayaki），
         // 导出卡片把它当整句背景衬底，复刻「逐句高亮跟随」样式。
         highlight: themeColors.sentenceAudioHighlight,
+        furigana: furigana,
       );
 
       videoFile = File('$base.$videoExt');
@@ -1836,7 +1887,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         framesDir = Directory('${base}_frames');
         dynamicOk = await _synthDynamicClipVideo(
           plan: dynamicPlan,
-          overlay: overlay,
+          segments: segments,
           layout: layout,
           framesDir: framesDir,
           audioClip: audioClip,
@@ -1858,28 +1909,17 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       }
 
       if (!dynamicOk) {
-        // 单句静态回退：整段文本单图 + `-loop 1` 单图合成（原有稳定路径）。
-        // TODO-1147 option A: vertical uses the true-vertical offscreen WebView
-        // render; horizontal keeps the Flutter raster path. If the WebView path
-        // returns null (platform without WebView / render failure), gracefully
-        // fall back to Flutter raster (readable horizontal) rather than hard-fail.
-        Uint8List? pngBytes;
-        if (layout.vertical) {
-          pngBytes = await renderAudiobookClipTextViaWebView(
-            text: cardText,
-            layout: layout,
-          );
-        }
-        pngBytes ??= await renderAudiobookClipTextToPng(
-          overlay: overlay,
-          text: cardText,
+        // 静态回退：整段句子一张图（不高亮）+ `-loop 1` 单图合成。与动态画面同一份
+        // segments、同一个 HTML 渲染器，文字与振假名不因回退而变。
+        final Uint8List? pngBytes = await renderAudiobookClipStillViaWebView(
+          segments: segments,
           layout: layout,
         );
         if (pngBytes == null) {
           // TODO-1005 / BUG-472：文本图渲染失败此前只 toast、零日志。
           ErrorLogService.instance.log(
             'ReaderFushi.exportClip.textRenderFailed',
-            'renderAudiobookClipTextToPng returned null (text="$text")',
+            'renderAudiobookClipStillViaWebView returned null (text="$text")',
             StackTrace.current,
           );
           if (mounted) {
@@ -1992,7 +2032,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
   /// 编号，喂给 image2 demuxer（`frame_%04d.jpg`），从而复刻「逐句高亮跟随」时间轴。
   Future<bool> _synthDynamicClipVideo({
     required _AudiobookClipDynamicPlan plan,
-    required OverlayState overlay,
+    required List<AudiobookClipTextSegment> segments,
     required AudiobookClipTextLayout layout,
     required Directory framesDir,
     required File audioClip,
@@ -2035,20 +2075,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     );
     if (frames.isEmpty) return false;
 
-    // 去重要渲的高亮下标（每句只渲一次），再批量离屏渲 PNG。TODO-1127：把该句后夹带的
-    // 插图（plan.imagesByCueIndex[i]）一并挂进 segment，渲染层会渲在该句文本之下。
-    final List<AudiobookClipTextSegment> segments = <AudiobookClipTextSegment>[
-      for (int i = 0; i < plan.cueSpans.length; i++)
-        AudiobookClipTextSegment(
-          text: plan.cueSpans[i].text,
-          images: i < plan.imagesByCueIndex.length
-              ? plan.imagesByCueIndex[i]
-              : const <Uint8List>[],
-          emphasis: i < plan.selectionEmphasis.length
-              ? plan.selectionEmphasis[i]
-              : null,
-        ),
-    ];
+    // 去重要渲的高亮下标（每句只渲一次），再批量离屏渲 PNG。
     final List<int> distinctIndices = <int>[];
     for (final ClipFrameSpec spec in frames) {
       if (!distinctIndices.contains(spec.highlightCueIndex)) {
@@ -2087,25 +2114,14 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
       return true;
     }
 
-    // TODO-1147 option A: vertical renders true-vertical frames via offscreen
-    // WebView; horizontal keeps the Flutter raster frames (never break). Any null
-    // frame triggers the static fallback via onFrame returning false.
-    if (layout.vertical) {
-      await renderAudiobookClipFramesViaWebView(
-        segments: segments,
-        layout: layout,
-        highlightIndices: distinctIndices,
-        onFrame: onFrame,
-      );
-    } else {
-      await renderAudiobookClipFrames(
-        overlay: overlay,
-        segments: segments,
-        layout: layout,
-        highlightIndices: distinctIndices,
-        onFrame: onFrame,
-      );
-    }
+    // 横排 / 竖排同一个 HTML 渲染器（振假名照阅读器 <ruby> 画）；任一帧为 null 即
+    // onFrame 返回 false，整条动态路径判失败、回退静态卡。
+    await renderAudiobookClipFramesViaWebView(
+      segments: segments,
+      layout: layout,
+      highlightIndices: distinctIndices,
+      onFrame: onFrame,
+    );
     if (frameFailed) return false;
 
     // 落盘序列帧：按帧计划从母帧复制成连续编号 frame_0000.jpg, frame_0001.jpg ...
@@ -2152,6 +2168,24 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     }
     return true;
   }
+
+  /// 动态计划 → 画面句段（与 [_AudiobookClipDynamicPlan.cueSpans] 同下标）。
+  List<AudiobookClipTextSegment> _audiobookClipSegments(
+    _AudiobookClipDynamicPlan plan,
+  ) => <AudiobookClipTextSegment>[
+    for (int i = 0; i < plan.cueSpans.length; i++)
+      AudiobookClipTextSegment(
+        text: plan.cueSpans[i].text,
+        rubies: plan.cueSpans[i].rubies,
+        // TODO-1127：该句后夹带的插图，渲在该句文本之后。
+        images: i < plan.imagesByCueIndex.length
+            ? plan.imagesByCueIndex[i]
+            : const <Uint8List>[],
+        emphasis: i < plan.selectionEmphasis.length
+            ? plan.selectionEmphasis[i]
+            : null,
+      ),
+  ];
 
   Future<void> _deleteClipTempFile(File? file) async {
     if (file == null) return;

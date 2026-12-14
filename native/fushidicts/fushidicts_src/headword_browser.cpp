@@ -1,4 +1,5 @@
 #include "fushidicts/headword_browser.hpp"
+#include "fushidicts/query.hpp"
 
 #include <xxh3.h>
 
@@ -787,10 +788,16 @@ int ensure_headword_index(const std::string& dir) {
   {
     memory::shared_mapping mapping;
     headword_index existing;
-    if (headword_index::open(dir, index, mapping, existing)) return 0;
+    if (headword_index::open(dir, index, mapping, existing)) {
+      // 同一轮存量维护顺带补记 MDX 键比较规则（StripKey 查词要用 headwords.index，
+      // 两者同属「简单词典」、同一时机补）。sidecar 已有时只读一个小文件就返回。
+      ensure_mdx_key_rules(dir);
+      return 0;
+    }
   }
   switch (headword_index::build(index, hash::dict_file(dir, hash::kHeadwordIndexFile))) {
     case headword_index::build_result::built:
+      ensure_mdx_key_rules(dir);
       return 1;
     case headword_index::build_result::unsupported:
       return 2;

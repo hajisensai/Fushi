@@ -92,12 +92,15 @@ extension _FushiSyncServerAuth on FushiSyncServer {
         pairedPeerCredentialsProvider;
     final Set<String> peerTokens = <String>{};
     final Set<String> legacyPeerTokens = <String>{};
+    final Map<String, String> peerIdByToken = <String, String>{};
     if (credentials != null) {
       for (final MapEntry<String, String> e in (await credentials()).entries) {
-        (e.key.startsWith(kFushiLegacyPeerIdPrefix)
-                ? legacyPeerTokens
-                : peerTokens)
-            .add(e.value);
+        if (e.key.startsWith(kFushiLegacyPeerIdPrefix)) {
+          legacyPeerTokens.add(e.value);
+        } else {
+          peerTokens.add(e.value);
+          peerIdByToken[e.value] = e.key;
+        }
       }
     } else {
       final Future<Set<String>> Function()? provider = pairedPeerTokensProvider;
@@ -107,7 +110,29 @@ extension _FushiSyncServerAuth on FushiSyncServer {
       sharedToken: _token,
       peerTokens: peerTokens,
       legacyPeerTokens: legacyPeerTokens,
+      peerIdByToken: peerIdByToken,
     );
+  }
+
+  /// [caller] 在设备备份命名空间里能写的设备目录名（[backupDeviceKey] of 它的 peerId）；认不出是哪台设备
+  /// （没凭据、共享口令、`legacy-` 行、没接带 peerId 的凭据供给）回 null。逐个常量时间比对，同
+  /// [_identifyCredential]。
+  Future<String?> _callerBackupDeviceKey(InterconnectCaller? caller) async {
+    final String? token = caller?.deviceToken;
+    if (token == null) return null;
+    final Uint8List supplied = Uint8List.fromList(utf8.encode(token));
+    final _CredentialSnapshot credentials = await _credentialSnapshot();
+    String? peerId;
+    for (final MapEntry<String, String> e
+        in credentials.peerIdByToken.entries) {
+      if (_constantTimeEquals(
+        supplied,
+        Uint8List.fromList(utf8.encode(e.key)),
+      )) {
+        peerId = e.value;
+      }
+    }
+    return peerId == null ? null : backupDeviceKey(peerId);
   }
 
   /// 签发者指纹仍在当前凭据快照里（共享 token 恒在；peer / legacy 行被吊销即不在）。

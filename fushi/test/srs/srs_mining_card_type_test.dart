@@ -289,6 +289,32 @@ void main() {
     expect(srsFushiFrontKind(after.fields), CardType.audio);
   });
 
+  test('overwrite with no card type leaves the switches as mined', () async {
+    final (SrsDbStore store, SrsMiner Function(SrsMiningDestination) miner) =
+        await library('lib-a');
+    final SrsMiner m = miner(const SrsMiningDestination());
+    final _Mined first = await _mined(
+      store,
+      await m.mine(
+        settings: const AnkiSettings(),
+        rawPayloadJson: _payload('雪', 'ゆき'),
+        context: ctx,
+      ),
+    );
+    final MineOutcome out = await m.overwrite(
+      noteId: first.note.id,
+      settings: const AnkiSettings(),
+      rawPayloadJson: _payload('雪', 'ゆき'),
+      context: ctx,
+    );
+    expect(out.result, MineResult.success, reason: out.errorDetail);
+    final _Mined after = await _noteOf(store, first.note.id);
+    for (final String s in _lapisSwitchNames) {
+      expect(after.fields[s] ?? '', first.fields[s] ?? '', reason: s);
+    }
+    expect(srsFushiFrontKind(after.fields), CardType.wordAndSentence);
+  });
+
   test('two libraries on one storage both get the button card type', () async {
     for (final (String uid, String word) in <(String, String)>[
       ('lib-ja', '雪'),

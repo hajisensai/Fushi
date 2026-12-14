@@ -84,8 +84,8 @@ void main() {
       );
       expect(
         body,
-        contains('_exportAudiobookClip();'),
-        reason: '必须复用桌面同一后端导出链',
+        contains('_requestAudiobookClipExport();'),
+        reason: '必须复用桌面同一后端导出链（经运行时探测入口，BUG-6137）',
       );
     });
   });

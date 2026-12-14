@@ -1,0 +1,8 @@
+## BUG-6141 · LNReader 插件经表单提交 / 顶层导航绕过取数桥的本机地址拦截
+- **报告**：2026-11-29（不可信内容 WebView 审查）
+- **真实性**：✅ 真 bug。LNReader 插件是任意第三方 JS，跑在无头 WebView 的宿主页里；网络本应只经取数桥（代理装配 + 本机地址拦截）。根因（修复前行号）：
+  - `fushi/lib/src/media/novel/online/lnreader_runtime.dart:23-24` CSP 只有 `default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'`：`default-src` 只管抓取类请求，表单提交（`form-action`）与 `<base>`（`base-uri`）不回落到它——插件 `form.submit()` 能把 POST 直接打到 `http://127.0.0.1:…`（真实 Chrome 跑手复现：旧 CSP 下本机服务收到 POST）；
+  - `:210-230` 无头 WebView 没开 `useShouldOverrideUrlLoading`、没有 `onCreateWindow`：顶层导航 CSP 根本管不了（`navigate-to` 没有浏览器实现），插件 `location = 'http://127.0.0.1:…'` 直接对本机服务发 GET，也能把宿主页换成一份没有 CSP、却仍挂着 `fushiLnFetch` / `fushiLnStorage` 桥的文档。
+- **[x] ① 已修复** — `lnReaderHostCsp` 加 `form-action 'none'; base-uri 'none'`；宿主页抽成 `lnReaderHostHtml`（运行时与测试同一份）；`useShouldOverrideUrlLoading: true` + `lnReaderHostNavigationPolicy`：宿主页第一次 `onLoadStop` 之前放行它自己，之后按 `lnReaderEscapePermission = WebViewEscapePermission.never` 经单一判据（`webview_escape_policy.dart`）一律取消；`onCreateWindow` 经 `declineWebViewNewWindow`（BUG-5963）。
+- **[x] ② 已加自动化测试** — `fushi/test/media/novel/lnreader_host_isolation_test.dart`（`@Tags chrome`）：真实 Chrome 跑手 `lnreader_host_csp_harness.mjs` 跑插件能做的 11 种出网，本机服务一个请求都收不到；旧 CSP 下表单 POST 打到（非空测）；顶层 `location =` 在 CSP 下仍打到（钉住为什么要宿主取消导航）。另有导航判据单测（有无手势都取消）与运行时接线守卫。
+- **备注**：Windows fork 的 `shouldOverrideUrlLoading` 由 CDP `Fetch.requestPaused`（Document、request 阶段）驱动（`packages/flutter_inappwebview_windows/windows/in_app_webview/in_app_webview.cpp` `Fetch.enable` 与 `requestPaused` 处理），脚本的顶层导航 / 表单提交都是 Document 请求，取消即 `Fetch.failRequest`；BUG-117 的「点击不触发」是另一条路径。此为代码路径推断，Windows 真机未复测。

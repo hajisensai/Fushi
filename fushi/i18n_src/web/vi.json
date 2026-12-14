@@ -121,6 +121,8 @@
   "web_browser_permission_request_remember": "Ghi nhớ cho trang này",
   "web_browser_permission_request_title": "Cho phép ${site} dùng ${what}?",
   "web_browser_play_in_fushi": "Phát trong Fushi",
+  "web_browser_popup_allow_and_open": "Allow and open",
+  "web_browser_popup_blocked": "Pop-up blocked",
   "web_browser_range_all": "Mọi thời gian",
   "web_browser_range_last_day": "24 giờ qua",
   "web_browser_range_last_hour": "1 giờ qua",

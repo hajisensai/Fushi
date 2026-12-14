@@ -4,12 +4,12 @@
 // * 互联回包（`RemoteMineResult.successOf` → `toJson` → 客户端 `successOutcomeFromJson`）；
 // * 转发结果补牌组名（`MineOutcome.withDeckName`）。
 //
-// 机制：从 `anki_models.dart` 源码读出 MineOutcome 的全部字段，与下面的 [_fieldsOf] 对表——
+// 机制：从 `anki_models.dart` 的语法树读出 MineOutcome 的全部字段，与下面的 [_fieldsOf] 对表——
 // 给 MineOutcome 加字段而不在这里登记就红；登记了，三条转运各自要么带上它、要么在
 // [_notOnInterconnectWire] 里写明为什么不带。另钉：随附提示（mineOutcomeNotices）把新字段报给用户。
 import 'dart:convert';
-import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/favorites/favorite_batch_mining_runner.dart'
@@ -19,6 +19,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// MineOutcome 每个字段的可比较值（异常 / 栈按文本比：转运只能带文本）。
 Map<String, Object?> _fieldsOf(MineOutcome o) => <String, Object?>{
@@ -59,21 +61,18 @@ const Map<String, String> _notOnInterconnectWire = <String, String>{
   'stackTrace': '诊断只进主机日志',
 };
 
-/// `anki_models.dart` 里 `class MineOutcome` 声明的全部实例字段名。
+/// `anki_models.dart` 里 `class MineOutcome` 声明的全部实例字段名（按语法树取，不切源码文本）。
 Set<String> _declaredFields() {
-  final String src = File(
+  final DartSource source = DartSource.file(
     '../packages/fushi_anki/lib/src/anki_models.dart',
-  ).readAsStringSync();
-  final int start = src.indexOf('class MineOutcome {');
-  expect(start, greaterThanOrEqualTo(0), reason: 'MineOutcome not found');
-  final int end = src.indexOf('\n}\n', start);
-  final String body = src.substring(start, end);
+  );
   return <String>{
-    for (final RegExpMatch m in RegExp(
-      r'^  final [\w<>?, ]+ (\w+);',
-      multiLine: true,
-    ).allMatches(body))
-      m.group(1)!,
+    for (final FieldDeclaration field in nodesOf<FieldDeclaration>(
+      source.typeDeclaration('MineOutcome'),
+    ))
+      if (!field.isStatic)
+        for (final VariableDeclaration v in field.fields.variables)
+          v.name.lexeme,
   };
 }
 

@@ -59,6 +59,7 @@ on:
       # shaderbundle 不入库：flutter analyze 前由它编出（pubspec 资源，analyze 不跑构建钩子）。
       - '.github/actions/gen-shader-bundles/**'
       - '.github/actions/native-artifact-store/**'
+      - '.github/actions/ensure-unzip/**'
       - '.github/actions/native-store-names/**'
       - '.github/actions/pdfium-hook-cache/**'
       - '.github/actions/host-test-libs/**'

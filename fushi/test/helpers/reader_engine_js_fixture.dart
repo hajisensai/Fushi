@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:fushi/src/media/audiobook/audiobook_bridge.dart';
 import 'package:fushi/src/media/audiobook/highlight_bridge.dart';
+import 'package:fushi/src/reader/reader_bridge_capability.dart';
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/reader/reader_engine_config.dart';
 import 'package:fushi/src/reader/reader_injection_batch.dart';
@@ -100,8 +101,9 @@ String readerEngineJsFixture() {
     'audiobookAnnotate': AudiobookBridge.annotateScript,
     // 装章注入批第一段：带信封的事件发送口（doc 与 [readerEngineFixtureConfig] 的
     // navigationGeneration 对应 jsdom 测试里断言的信封）。
-    'bridgeInstall': webViewEventBridgeScript(
-      envelope: (doc: kReaderEngineFixtureDocumentId, gen: 1),
+    'bridgeInstall': readerBodyEventBridgeScript(
+      doc: kReaderEngineFixtureDocumentId,
+      gen: 1,
     ),
     // 没有 router 的宿主（漫画 / 复习卡面 / 浏览器）经 ReaderSelectionScripts.source() 装的那份。
     'plainBridgeInstall': webViewEventBridgeScript(),

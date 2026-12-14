@@ -236,6 +236,7 @@
   "download_task_import_blocked_archive_failed": "アーカイブを展開できませんでした（破損している可能性があります）",
   "download_task_import_blocked_archive_password": "アーカイブにパスワードがあります。もう一度取り込んでパスワードを入力してください。",
   "download_task_import_blocked_archive_tool_missing": "このアーカイブの展開には 7-Zip コマンドラインツールが必要ですが、インストールされていません",
+  "download_task_import_blocked_archive_tool_outdated": "Extracting this archive needs 7-Zip 24.03 or newer, but the installed 7-Zip is too old. Update 7-Zip and try again",
   "download_task_import_blocked_archive_volumes": "分割アーカイブが揃っていません。最初のボリューム（.001）からインポートし、すべてのボリュームを同じフォルダーに置いてください",
   "download_task_import_early": "Play while downloading",
   "download_task_import_early_finished": "Already downloaded; it will be added to the library as usual",

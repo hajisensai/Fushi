@@ -33,8 +33,8 @@ void main() {
       'lib/src/media/audiobook/audiobook_clip_export.dart';
   const String webviewPath =
       'lib/src/media/audiobook/audiobook_clip_webview_render.dart';
-  const String textRenderPath =
-      'lib/src/media/audiobook/audiobook_clip_text_render.dart';
+  const String layoutPath =
+      'lib/src/media/audiobook/audiobook_clip_layout.dart';
   const String audiobookPartPath =
       'lib/src/pages/implementations/reader_fushi/audiobook.part.dart';
 
@@ -111,19 +111,19 @@ void main() {
 
   group('(c) 流式不全驻留（不再把 N 帧 PNG/JPEG 同时收进列表）', () {
     test('渲染层改逐帧回调 AudiobookClipFrameSink（不再返回 List<Uint8List?>）', () {
-      final String textRender = _read(textRenderPath);
+      final String layout = _read(layoutPath);
       final String webview = _read(webviewPath);
       expect(
-        textRender.contains('typedef AudiobookClipFrameSink'),
+        layout.contains('typedef AudiobookClipFrameSink'),
         isTrue,
         reason: '定义逐帧回调类型',
       );
+      // 横排 / 竖排现在只有 WebView 这一个帧渲染器；旧 Flutter 离屏栅格渲染器已删，
+      // 不得以任何形式回流（它既丢振假名，又是第二套要维护的高亮 / 强调语义）。
       expect(
-        textRender.contains(
-          'Future<List<Uint8List?>> renderAudiobookClipFrames(',
-        ),
+        layout.contains('renderAudiobookClipFrames('),
         isFalse,
-        reason: 'renderAudiobookClipFrames 必须改逐帧回调，不再攒 List 返回',
+        reason: 'Flutter 离屏帧渲染器已删除，帧渲染只走 WebView',
       );
       expect(
         webview.contains(
@@ -131,10 +131,6 @@ void main() {
         ),
         isFalse,
         reason: 'renderAudiobookClipFramesViaWebView 必须改逐帧回调',
-      );
-      expect(
-        textRender.contains('required AudiobookClipFrameSink onFrame'),
-        isTrue,
       );
       expect(
         webview.contains('required AudiobookClipFrameSink onFrame'),

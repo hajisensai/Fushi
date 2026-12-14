@@ -761,6 +761,8 @@ String libraryCtlBlockerMessage(DiscoveryImportBlocker blocker) =>
         '同名正文已在库，不自动附着音频；请在书架该书的菜单里导入有声书',
       DiscoveryImportBlocker.gameNoExecutable => '找不到游戏主程序',
       DiscoveryImportBlocker.archiveToolMissing => '解压需要 7-Zip 命令行',
+      DiscoveryImportBlocker.archiveToolOutdated =>
+        '本机 7-Zip 版本过旧，解 RAR 需要 24.03 或更新版本',
       DiscoveryImportBlocker.archiveExtractionFailed => '解压失败',
       DiscoveryImportBlocker.unsupportedOnThisHost => '本机不支持这种导入',
       DiscoveryImportBlocker.archivePasswordRequired =>

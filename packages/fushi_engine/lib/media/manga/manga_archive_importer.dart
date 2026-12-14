@@ -324,6 +324,10 @@ class MangaSevenZipExtractor {
         ArchiveUnpackFailure.toolMissing => const MangaImportException(
           'RAR/CBR import requires 7-Zip (7za or 7z)',
         ),
+        ArchiveUnpackFailure.toolOutdated => MangaImportException(
+          '7-Zip is too old for RAR/CBR import (need 24.03 or newer'
+          '${e.detail == null ? '' : '; ${e.detail}'})',
+        ),
         ArchiveUnpackFailure.unsafeEntry => MangaImportException(
           'Unsafe manga archive entry: ${e.detail ?? archivePath}',
         ),

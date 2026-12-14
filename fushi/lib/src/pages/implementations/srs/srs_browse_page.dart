@@ -21,12 +21,12 @@
 /// Ctrl+F 搜索。裸空格不在列表上用——确认一律 Enter（`global_navigation.dart` 的裸空格中和）。
 library;
 
-import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_browse_ops.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';

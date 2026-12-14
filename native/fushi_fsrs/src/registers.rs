@@ -630,8 +630,9 @@ fn created_at(payload: &Value) -> Result<i64, String> {
 
 // ---------------------------------------------------------------- 物化：笔记
 
-fn note_view(ent: &Entity<'_, '_>, payload: &Value, concurrent: &[usize]) -> Result<Value, String> {
-    let mut fields: Vec<Value> = Vec::new();
+/// 笔记的字段值（视图的 `f`）：(字段 ID, 值)，按寄存器序。[note_view] 与只要几个字段的 [note_fields_of] 共用。
+fn note_fields(ent: &Entity<'_, '_>) -> Vec<(String, String)> {
+    let mut fields: Vec<(String, String)> = Vec::new();
     for r in &ent.regs {
         if !ent.is_set(&r.key) {
             continue;
@@ -641,9 +642,25 @@ fn note_view(ent: &Entity<'_, '_>, payload: &Value, concurrent: &[usize]) -> Res
                 Value::String(s) => s.clone(),
                 _ => String::new(),
             };
-            fields.push(json!([id, v]));
+            fields.push((id.to_owned(), v));
         }
     }
+    fields
+}
+
+/// 一条笔记的修改行（可以只是其中几个字段寄存器的行）→ 这些行里的字段值，与 [note_view_of] 的 `f` 同一个口径
+/// （[note_fields]）。协议 4 的缓存层只重算笔记行里由类型派生的列时用（`store/gen4/cache.rs` `refresh_note_keys`）：
+/// 不要身份记录、标签与别的寄存器。
+pub(crate) fn note_fields_of(edits: &[StoredEdit<'_>]) -> Result<Vec<(String, String)>, String> {
+    let parsed = parse_stored(edits)?;
+    Ok(note_fields(&Entity::build(&parsed)))
+}
+
+fn note_view(ent: &Entity<'_, '_>, payload: &Value, concurrent: &[usize]) -> Result<Value, String> {
+    let fields: Vec<Value> = note_fields(ent)
+        .into_iter()
+        .map(|(id, v)| json!([id, v]))
+        .collect();
     let tags: Vec<Value> = match ent.value("tags") {
         Value::Array(xs) => xs.iter().filter(|x| x.is_string()).cloned().collect(),
         _ => Vec::new(),

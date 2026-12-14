@@ -187,7 +187,9 @@ function runSuite(label, src) {
   for (const offset of [2, 4, 7]) {
     assert.strictEqual(
       scan(src, ['I listen to music.'], 0, offset),
-      'listen to music',
+      // 句尾 '.' 紧贴字母时带上这一个点再终止（缩写句点，同 Yomitan；引擎候选由长到短，
+      // `listen to music` / `listen to` / `listen` 照样都在）。终止语义不变。
+      'listen to music.',
       `[${label}] 点 listen 的第 ${offset} 位必须扫出跨空格的短语查询串（'.' 处终止）`,
     );
   }

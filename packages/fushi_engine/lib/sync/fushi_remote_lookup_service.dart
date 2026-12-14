@@ -327,7 +327,7 @@ class RemoteMineResult {
 
   /// 成功的 [MineOutcome] → wire 结果：主机侧（app 的 `remoteMineResultFromOutcome` 与服务端的
   /// `serverRemoteMineResult`）**唯一**的成功映射，客户端用 [successOutcomeFromJson] 还原。
-  /// 哪些 [MineOutcome] 字段上 wire、哪些刻意不上由 `remote_mine_result_wire_test.dart` 对表。
+  /// 哪些 [MineOutcome] 字段上 wire、哪些刻意不上由 `mine_outcome_relay_fields_test.dart` 对表。
   factory RemoteMineResult.successOf(MineOutcome outcome) {
     final String? warn = outcome.audioWarning;
     return RemoteMineResult(

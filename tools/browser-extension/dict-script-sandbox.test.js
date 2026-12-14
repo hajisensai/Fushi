@@ -248,7 +248,14 @@ function popupWorld({ chrome, lockReply = null } = {}) {
     getComputedStyle: () => ({ color: 'red', fontSize: '16px', fontFamily: 'serif' }),
     dictHtmlFragment: () => staticNode,
     dictSandboxHtml: (html) => `${html}`,
+    // BUG-6136：app 内沙箱文档的 <base href>（真实实现在 app 的 dict-media.js）。
+    dictResourceBaseUrl: (dict) => `image://dict/${encodeURIComponent(dict)}/`,
     fetchDictAsset: async () => null,
+    // BUG-6132：沙箱 srcdoc 的媒体 / CSS url() 内联（真实实现在 dict-media.js，两条挂载路径都
+    // 无条件调用——缺了就该照常抛错，不能静默退回裂图）。这里原样返回。
+    fushiDictInlineBudget: () => ({ remaining: 0 }),
+    fushiDictSandboxInlineMedia: async (html) => `${html}`,
+    fushiDictSandboxInlineCss: async (css) => `${css}`,
     normalizeDictMediaPath: (p) => p,
     reportDictScriptError: () => {},
     stripDictCssRemoteRefs: (css) => css,
@@ -258,6 +265,8 @@ function popupWorld({ chrome, lockReply = null } = {}) {
   };
   vm.createContext(ctx);
   vm.runInContext(POPUP.slice(start, end), ctx);
+  // 沙箱 link 消息按 entry://<键> 回查（BUG-6136）：真实解析函数在 popup.js 主文档链接那段。
+  vm.runInContext(POPUP.match(/function dictEntryLinkTarget\(href\) \{[\s\S]*?\n\}/)[0], ctx);
   return { ctx, calls, posted, channels, wrapper, staticNode,
     mount(html) { vm.runInContext('mountDictScriptSandbox', ctx)(wrapper, html, 'NLT'); } };
 }
@@ -337,6 +346,9 @@ test('popup.js（app 内 srcdoc 沙箱）：桥锁定后挂 frame，静态副本
   assert.equal(frame.tag, 'iframe');
   assert.equal(frame.attrs.sandbox, 'allow-scripts');
   assert.match(frame.srcdoc, /<script>draw\(\)<\/script>/);
+  // BUG-6136：沙箱文档以词典资源根为基址；脚本字节一律经父页面取，CSP 不放行按 URL 加载脚本。
+  assert.ok(frame.srcdoc.includes('<base href="image://dict/NLT/">'), frame.srcdoc.slice(0, 400));
+  assert.doesNotMatch(frame.attrs.csp, /script-src [^;]*image:/);
   assert.equal(frame.style.cssText, FRAME_STYLE);
   assertStaticKeptUntilHeight(w, frame, () => vm.runInContext('__dictSandboxOnMessage', w.ctx)({
     data: { __fushiDictSandbox: 1, type: 'height', value: 200 },
@@ -359,6 +371,10 @@ test('popup.js（app 内 srcdoc 沙箱）：桥锁定后挂 frame，静态副本
   send({ value: 150, vertical: false });
   assert.equal(frame.hasAttribute('data-vertical'), false);
   assert.equal(frame.style.height, '150px');
+  // 按视口排版的内容（BUG-6136）：同样给固定阅读高度并打标记。
+  send({ value: 139, viewport: true });
+  assert.equal(frame.hasAttribute('data-viewport'), true);
+  assert.equal(frame.style.height, '480px');
 });
 
 test('popup.js（非扩展 / 非 chrome-extension 地址）：仍走原生桥锁定路径', async () => {

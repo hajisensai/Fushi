@@ -219,6 +219,47 @@ void main() {
       );
       expect(fushi.typeOf(<String, String>{'IsClozeCard': ' '}), CardType.word);
     });
+
+    test('template family is read off the switch spelling', () {
+      expect(lapis.family, CardTypeTemplateFamily.lapis);
+      expect(senren.family, CardTypeTemplateFamily.senren);
+      expect(
+        CardTypeSwitches.of(const <String>['Front', 'Back']).family,
+        CardTypeTemplateFamily.lapis,
+      );
+      // Every family only ranks real switch roles, and Lapis ranks all of them.
+      for (final CardTypeTemplateFamily f in CardTypeTemplateFamily.values) {
+        expect(kCardTypeSwitchRoles, containsAll(f.precedence), reason: f.name);
+        expect(f.precedence.toSet().length, f.precedence.length);
+      }
+      expect(
+        CardTypeTemplateFamily.lapis.precedence.toSet(),
+        kCardTypeSwitchRoles.toSet(),
+      );
+      // A family must rank every switch its note types can carry, or typeOf
+      // would read an open switch as a word card.
+      expect(
+        senren.fieldOf.keys.toSet(),
+        CardTypeTemplateFamily.senren.precedence.toSet(),
+      );
+    });
+
+    test('typeOf: Senren precedence (audio wins over sentence)', () {
+      // Senren's front template checks {{#audioCard}} first and nests
+      // sentenceCard inside {{^audioCard}}.
+      expect(
+        senren.typeOf(<String, String>{'audioCard': 'x', 'sentenceCard': 'x'}),
+        CardType.audio,
+      );
+      expect(
+        senren.typeOf(<String, String>{'sentenceCard': 'x'}),
+        CardType.sentence,
+      );
+      expect(
+        senren.typeOf(<String, String>{'audioCard': ' ', 'sentenceCard': ''}),
+        CardType.word,
+      );
+    });
   });
 
   group('applyCardType', () {

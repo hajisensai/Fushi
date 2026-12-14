@@ -4,8 +4,9 @@
 // JSON object per line:
 //
 //   runner -> card  {"id":N,"method":"showAt","args":{...}}   channel call
-//                   {"mediaReply":K,"data":"<base64>"}         getMedia answer
-//                                                              (no data = none)
+//                   {"mediaReply":K,"data":"<base64>",         getMedia answer
+//                    "contentType":".."}                       (no data = none;
+//                                                              type from Dart)
 //   card -> runner  {"id":N,"result":...}                     call answered
 //                   {"id":N,"notImplemented":true}
 //                   {"id":N,"error":{"code":"..","message":".."}}
@@ -111,12 +112,17 @@ class CardProcess {
         json_object_has_member(message, "data")
             ? json_object_get_string_member(message, "data")
             : nullptr;
-    if (data != nullptr && data[0] != '\0') {
+    const gchar* content_type =
+        json_object_has_member(message, "contentType")
+            ? json_object_get_string_member(message, "contentType")
+            : nullptr;
+    if (data != nullptr && data[0] != '\0' && content_type != nullptr &&
+        content_type[0] != '\0') {
       gsize length = 0;
       guchar* decoded = g_base64_decode(data, &length);
       bytes = g_bytes_new_take(decoded, length);
     }
-    reply(bytes);
+    reply(bytes, bytes != nullptr ? content_type : nullptr);
     if (bytes != nullptr) {
       g_bytes_unref(bytes);
     }

@@ -47,10 +47,14 @@ import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:fushi_engine/mining/sentence_audio_source.dart'
     show SentenceAudioSourcePick;
-import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
+import 'package:flutter_riverpod/flutter_riverpod.dart'
+    show AsyncValueX, WidgetRef;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/sync_client/anki_sync_host.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
+import 'package:fushi/src/anki/card_type_note_type.dart';
+import 'package:fushi/src/mining/card_type_label.dart';
+import 'package:fushi_anki/fushi_anki.dart' show CardType;
 import 'package:fushi/src/anki/ankimobile_mined_ledger.dart'
     show ankiMobileLedgerIsDuplicateSource;
 import 'package:fushi/src/pages/implementations/anki_settings_page.dart';
@@ -87,16 +91,23 @@ SettingsDestination buildCardCreationDestination() {
       // 的分段条里；发往 Fushi 复习时非空的待发队列在「Fushi 复习」分组末尾）。
       _ankiSection(),
       _ankiDeliverySection(),
-      _rowsSection(
+      SettingsSection(
         id: 'card_creation.content',
         title: t.card_creation_section_content,
-        rows: const <AnkiSectionRow>[
-          AnkiSectionRow.cardType,
-          AnkiSectionRow.allowDuplicates,
-          AnkiSectionRow.overwriteScope,
-          AnkiSectionRow.compactGlossaries,
-          // 制卡位置写进 MiscInfo（反馈 MhQHXQI-sB），是卡片内容，不再属于「默认标签」。
-          AnkiSectionRow.tagCharPosition,
+        items: <SettingsItem>[
+          // 卡型是 schema 声明项（设置页 / 搜索 / fushi_cli config / 伴屏都从它派生），
+          // 不走正文行逃生口。
+          cardCreationCardTypeItem(),
+          _rowsItem(
+            'card_creation.content.rows',
+            (_) => const <AnkiSectionRow>[
+              AnkiSectionRow.allowDuplicates,
+              AnkiSectionRow.overwriteScope,
+              AnkiSectionRow.compactGlossaries,
+              // 制卡位置写进 MiscInfo（反馈 MhQHXQI-sB），是卡片内容，不再属于「默认标签」。
+              AnkiSectionRow.tagCharPosition,
+            ],
+          ),
         ],
       ),
       // 拍板台 b1JDe8McbS：查词弹窗词条头按钮的顺序 / 显隐，与额外的制卡按钮（各绑一套
@@ -306,13 +317,6 @@ SettingsDestination buildCardCreationDestination() {
             ),
         hasRevealTarget: true,
         title: t.anki_backup_import,
-      ),
-      SettingsBodySearchEntry(
-        id: 'card_creation.anki.card_type',
-        // 「卡片内容」分组：两种目标都生效（选项跟着制卡落进的笔记类型走）。
-        hasRevealTarget: true,
-        title: t.anki_card_type,
-        subtitle: t.anki_card_type_hint,
       ),
       SettingsBodySearchEntry(
         id: 'card_creation.anki.overwrite_scope',
@@ -675,6 +679,63 @@ List<AnkiSectionRow> ankiDeliveryRowsFor(SettingsContext c) {
     if (queueing || pendingMineCountOf(c.ref) > 0) AnkiSectionRow.pendingMines,
   ];
 }
+
+/// 「卡型」行看的笔记类型（制卡此刻落进的那个，见 [cardTypeNoteTypeFor]）。
+CardTypeNoteType _cardTypeNoteType(SettingsContext c) => cardTypeNoteTypeFor(
+  toLocalReview: c.appModel.miningDestination.landsInLocalReview,
+  srsChoices: c.ref.watch(srsMiningChoicesProvider).valueOrNull,
+  settings: c.ref.watch(ankiViewModelProvider).settings,
+);
+
+SettingsSegmentOption<String> _cardTypeOption(CardType? type) =>
+    SettingsSegmentOption<String>(
+      value: cardTypeSettingToken(type),
+      label: type == null
+          ? t.anki_card_type_note_type_default
+          : cardTypeLabel(type),
+    );
+
+/// 设置 › 制卡 ›「卡片内容」的「卡型」行（`AnkiSettings.cardType`，组合叶子
+/// `mining.card_type`），两种制卡目标都生效。**只在这里声明一次**：设置页、设置搜索、
+/// `fushi_cli config`、伴屏都从这个 schema 项派生。
+///
+/// * 值是 token：[kCardTypeFollowNoteTypeToken]（照笔记类型 = null，出厂）或 `CardType.wire`。
+/// * 此刻可选的值跟着制卡落进的笔记类型走（[cardTypeSettingChoices]）：它没有开关的卡型不列；
+///   已存而它做不出来的卡型照样列出，副标题换成「不生效」的说明（[cardTypeUnsupportedNoteType]）。
+SettingsSegmentedItem<String> cardCreationCardTypeItem() =>
+    SettingsSegmentedItem<String>(
+      id: 'card_creation.anki.card_type',
+      title: t.anki_card_type,
+      subtitle: t.anki_card_type_hint,
+      subtitleBuilder: (SettingsContext c) {
+        final String? unsupportedIn = cardTypeUnsupportedNoteType(
+          _cardTypeNoteType(c),
+          c.ref.watch(ankiViewModelProvider).settings.cardType,
+        );
+        return unsupportedIn == null
+            ? null
+            : t.anki_card_type_unsupported(noteType: unsupportedIn);
+      },
+      dropdown: true,
+      defaultValue: kCardTypeFollowNoteTypeToken,
+      options: <SettingsSegmentOption<String>>[
+        _cardTypeOption(null),
+        for (final CardType type in CardType.values) _cardTypeOption(type),
+      ],
+      optionsBuilder: (SettingsContext c) => <SettingsSegmentOption<String>>[
+        for (final CardType? type in cardTypeSettingChoices(
+          _cardTypeNoteType(c),
+          c.ref.watch(ankiViewModelProvider).settings.cardType,
+        ))
+          _cardTypeOption(type),
+      ],
+      selected: (SettingsContext c) => cardTypeSettingToken(
+        c.ref.watch(ankiViewModelProvider).settings.cardType,
+      ),
+      onChanged: (SettingsContext c, String token) => c.ref
+          .read(ankiViewModelProvider.notifier)
+          .updateCardType(CardType.tryParse(token)),
+    );
 
 /// 一组 [AnkiSectionRow] 渲染成分组里的独立行（每行一个 [AnkiSettingsBody]）。
 SettingsCustomItem _rowsItem(

@@ -340,7 +340,7 @@
 
 > GET /api/admin/backups
 < 200 content-type: application/json; charset=utf-8
-{"running":null,"lastError":null,"items":[]}
+{"schedule":{"interval":"daily","time":"04:00","documents":false,"maxTotalGb":5},"status":{"runningSinceMs":null,"runningName":null,"runningKind":null,"lastSuccessAtMs":null,"lastSuccessName":null,"lastSuccessBytes":null,"lastFailureAtMs":null,"lastError":null,"lastSkippedAtMs":null,"lastSkipReason":null,"lastSatisfiedAtMs":null,"lastInterruptedAtMs":null,"fingerprint":null,"lastPrunedCount":null,"preUpdateAtMs":null,"preUpdateName":null,"preUpdateError":null},"running":null,"runningKind":null,"lastError":null,"items":[],"backupsDir":"<TMP>/data/backups","configFile":"<TMP>/fushi_server.yaml"}
 
 > GET /api/admin/backups/nope.zip
 < 404 content-type: application/json; charset=utf-8

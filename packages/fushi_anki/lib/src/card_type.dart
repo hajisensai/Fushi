@@ -11,8 +11,9 @@
 ///   Senren 的 `audioCard` 是同一个开关；没有的开关 = 这个笔记类型不支持那种卡型。
 /// * [applyCardType]：在一份字段映射上设卡型（制卡用，Anki 与 Fushi 复习两条后端同一实现）。
 ///
-/// 设卡型 = 打开它的开关、**关掉其余所有开关**。于是不同模板各自的开关优先级（Lapis 例句卡优先、
-/// Senren 听力卡优先）不影响结果。
+/// 设卡型 = 打开它的开关、**关掉其余所有开关**。于是写入不受各模板自己的开关优先级影响；
+/// 读一条笔记现在是哪种卡型（[CardTypeSwitches.typeOf]，手改出多个开关同时开着时才有分歧）则按
+/// 模板族各自的优先级判（[CardTypeTemplateFamily]：Lapis 系例句卡优先、Senren 听力卡优先）。
 library;
 
 import 'fushi_field_role.dart';
@@ -63,8 +64,8 @@ enum CardType {
   }
 }
 
-/// 全部开关角色，顺序 = Lapis 系模板正面的判定优先级（见 [CardTypeSwitches.typeOf]）。挖空卡
-/// 是 Fushi 卡片的扩展开关，排在 Lapis 的四个之后。
+/// 全部开关角色（顺序 = [CardTypeTemplateFamily.lapis] 的判定优先级）。挖空卡是 Fushi 卡片的
+/// 扩展开关，排在 Lapis 的四个之后。
 const List<FushiFieldRole> kCardTypeSwitchRoles = <FushiFieldRole>[
   FushiFieldRole.isSentenceCard,
   FushiFieldRole.isWordAndSentenceCard,
@@ -73,9 +74,41 @@ const List<FushiFieldRole> kCardTypeSwitchRoles = <FushiFieldRole>[
   FushiFieldRole.isClozeCard,
 ];
 
+/// 卡型开关的模板族：同时开着多个开关时，模板正面按哪个顺序判。**唯一登记**——读笔记卡型
+/// （[CardTypeSwitches.typeOf]）只查这张表，不在调用方另写优先级。
+enum CardTypeTemplateFamily {
+  /// Lapis / Fushi 卡片 / Kiku（开关叫角色自己的名字 `Is…Card`）：模板里
+  /// 例句 > 单词 + 例句 > 点击 > 听力（> 挖空，只有 Fushi 卡片有）。
+  lapis(kCardTypeSwitchRoles),
+
+  /// Senren（camelCase 开关 `sentenceCard` / `audioCard`）：正面模板先判 `{{#audioCard}}`，
+  /// `sentenceCard` 整段包在 `{{^audioCard}}` 里，所以听力 > 例句。
+  senren(<FushiFieldRole>[
+    FushiFieldRole.isAudioCard,
+    FushiFieldRole.isSentenceCard,
+  ]);
+
+  const CardTypeTemplateFamily(this.precedence);
+
+  /// 同时开着多个开关时的判定顺序（靠前的赢）。
+  final List<FushiFieldRole> precedence;
+
+  /// 按一个笔记类型上认出的开关字段（角色 → 字段名）定模板族：有任何一个开关叫角色自己的
+  /// 名字（[isFieldRoleOwnName]）就是 [lapis]；全是靠同义名认出来的（Senren 的写法）是 [senren]。
+  static CardTypeTemplateFamily of(Map<FushiFieldRole, String> fieldOf) =>
+      fieldOf.isEmpty ||
+          fieldOf.entries.any(
+            (MapEntry<FushiFieldRole, String> e) =>
+                isFieldRoleOwnName(e.value, e.key),
+          )
+      ? CardTypeTemplateFamily.lapis
+      : CardTypeTemplateFamily.senren;
+}
+
 /// 一个笔记类型上的卡型开关：开关角色 → 字段名（只含这个笔记类型真有的开关）。
 class CardTypeSwitches {
-  const CardTypeSwitches._(this.fieldOf);
+  CardTypeSwitches._(this.fieldOf)
+    : family = CardTypeTemplateFamily.of(fieldOf);
 
   /// 按字段名（任意笔记类型的字段清单）认开关。同一角色有多个字段时取第一个。
   factory CardTypeSwitches.of(Iterable<String> fieldNames) {
@@ -94,6 +127,9 @@ class CardTypeSwitches {
 
   /// 开关角色 → 这个笔记类型上的字段名。
   final Map<FushiFieldRole, String> fieldOf;
+
+  /// 这个笔记类型的模板族（定 [typeOf] 的判定优先级）。
+  final CardTypeTemplateFamily family;
 
   /// 一个开关都没有：这个笔记类型没有卡型（不是 Lapis 系 / Senren 模板）。
   bool get isEmpty => fieldOf.isEmpty;
@@ -120,10 +156,11 @@ class CardTypeSwitches {
     };
   }
 
-  /// 一条笔记（字段名 → 值）现在是哪种卡型：按 Lapis 系模板正面的优先级（例句 > 单词 + 例句 >
-  /// 点击 > 听力 > 挖空），都没开 = 单词卡。值只要有非空白内容就算开（与模板 `{{#字段}}` 同义）。
+  /// 一条笔记（字段名 → 值）现在是哪种卡型：按这个笔记类型的模板族正面的优先级
+  /// （[CardTypeTemplateFamily.precedence]；Lapis 系例句优先、Senren 听力优先），都没开 = 单词卡。
+  /// 值只要有非空白内容就算开（与模板 `{{#字段}}` 同义）。
   CardType typeOf(Map<String, String> valuesByName) {
-    for (final FushiFieldRole role in kCardTypeSwitchRoles) {
+    for (final FushiFieldRole role in family.precedence) {
       final String? field = fieldOf[role];
       if (field != null && (valuesByName[field] ?? '').trim().isNotEmpty) {
         return CardType.values.firstWhere((CardType t) => t.switchRole == role);

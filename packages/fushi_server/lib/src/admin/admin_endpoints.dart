@@ -22,6 +22,7 @@ import 'package:fushi_server/src/config/server_config.dart'
 
 const String kAdminSrsPath = '/api/admin/srs';
 const String kAdminBackupsPath = '/api/admin/backups';
+const String kAdminDeviceBackupsPath = '/api/admin/device-backups';
 const String kAdminDictionariesPath = '/api/admin/dictionaries';
 const String kAdminProgressOnlyPath = '/api/admin/progress-only';
 const String _settingsPath = '/api/admin/settings';
@@ -803,6 +804,33 @@ abstract final class AdminEndpoints {
     exposeToAgent: false,
   );
 
+  // 自动备份的计划与「立即跑」：字面路径，路由表里登记在 `/:name` 之前。
+  static const OpSpec backupSchedule = OpSpec(
+    id: 'server.admin.backup.schedule.get',
+    method: 'GET',
+    pattern: '$kAdminBackupsPath/schedule',
+    paths: CtlPathStyle.span,
+    summary: 'Automatic backup schedule and status.',
+    exposeToAgent: false,
+  );
+  static const OpSpec backupScheduleSet = OpSpec(
+    id: 'server.admin.backup.schedule.set',
+    method: 'PUT',
+    pattern: '$kAdminBackupsPath/schedule',
+    paths: CtlPathStyle.span,
+    summary:
+        'Change the automatic backup schedule (interval, time, documents, maxTotalGb).',
+    exposeToAgent: false,
+  );
+  static const OpSpec backupRun = OpSpec(
+    id: 'server.admin.backup.run',
+    method: 'POST',
+    pattern: '$kAdminBackupsPath/run',
+    paths: CtlPathStyle.span,
+    summary: 'Run an automatic backup now.',
+    exposeToAgent: false,
+  );
+
   /// 备份包下载（文件流）。
   static const OpSpec backupDownload = OpSpec.raw(
     id: 'server.admin.backup.download',
@@ -819,6 +847,49 @@ abstract final class AdminEndpoints {
     paths: CtlPathStyle.span,
     summary: 'Delete a backup archive.',
     params: <OpParam>[_name],
+    exposeToAgent: false,
+  );
+
+  // ── 设备备份（已配对设备经互联复制来的整份数据库，admin_device_backups.dart）──
+  // `<设备键>[/<还原点 id>]` 整段原文交给处理器（[CtlPathStyle.spanRaw]），由它逐段解码、
+  // 校验：空段、多余的段不是这组路由（404），尾斜杠不能把「删一份」变成「删整台设备」。
+  static const OpParam _deviceBackupPath = OpParam.string(
+    'path',
+    description:
+        'Device backup key, optionally followed by /<restore point id> '
+        '(each segment URL-encoded).',
+    required: true,
+    inPath: true,
+  );
+  static const OpSpec deviceBackups = OpSpec(
+    id: 'server.admin.device-backup.list',
+    method: 'GET',
+    pattern: kAdminDeviceBackupsPath,
+    paths: CtlPathStyle.span,
+    summary: 'List automatic backups copied here by paired devices.',
+    exposeToAgent: false,
+  );
+
+  /// 一份设备备份的 zip（文件流）：`<设备键>/<还原点 id>`。
+  static const OpSpec deviceBackupDownload = OpSpec.raw(
+    id: 'server.admin.device-backup.download',
+    method: 'GET',
+    pattern: '$kAdminDeviceBackupsPath/:path',
+    paths: CtlPathStyle.spanRaw,
+    summary: 'Download one device backup archive (<device key>/<id>).',
+    params: <OpParam>[_deviceBackupPath],
+  );
+
+  /// `<设备键>/<还原点 id>` 删一份；`<设备键>` 删这台设备的全部。
+  static const OpSpec deviceBackupDelete = OpSpec(
+    id: 'server.admin.device-backup.delete',
+    method: 'DELETE',
+    pattern: '$kAdminDeviceBackupsPath/:path',
+    paths: CtlPathStyle.spanRaw,
+    summary:
+        'Delete one device backup (<device key>/<id>) or all backups of one '
+        'device (<device key>).',
+    params: <OpParam>[_deviceBackupPath],
     exposeToAgent: false,
   );
 

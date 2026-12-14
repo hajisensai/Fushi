@@ -91,10 +91,11 @@ void main() {
       // 时才回落单句锚。BUG-1320 之后窗口由 clipPlan.range 直接给出（超上限时 plan 为空
       // 但窗口仍有效），不再从 dynamicPlan.global* 反推。
       expect(
-        containsCodeLine(
-          body,
-          'clipPlan.range ?? _currentSentenceAudioRange()',
-        ),
+        containsCodeLine(body, 'clipPlan.range ??') &&
+            containsCodeLine(
+              body,
+              '(hasNativeSelection ? null : _currentSentenceAudioRange())',
+            ),
         isTrue,
         reason:
             'BUG-1321/BUG-1320：整段窗口必须来自多句计划；无条件回落单句锚会把长选区'
