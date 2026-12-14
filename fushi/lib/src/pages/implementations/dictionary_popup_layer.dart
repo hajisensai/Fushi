@@ -24,6 +24,8 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_mining_target.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart'
+    show DictionaryBrowseBridge;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart'
     show PopupSelectionChangedNotification;
@@ -1419,6 +1421,8 @@ class DictionaryPopupLayer extends StatelessWidget {
     this.onSetSentenceContext,
     this.onClearSentenceDraft,
     this.onOpenAdvancedMining,
+    this.browseBridge,
+    this.onOpenInBrowse,
     this.crossAppAudio,
     this.preMineSentenceEdit = false,
     this.isSearching = false,
@@ -1593,6 +1597,11 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 「高级制卡」：弹窗点某词条「高级制卡」→ 宿主弹 app 原生顶层对话框。透传给 webview；
   /// null 时弹窗不渲染该按钮（宿主只在制卡模块开着时接线）。
   final OpenAdvancedMiningCallback? onOpenAdvancedMining;
+
+  /// 词典翻阅的桥，透传给 [DictionaryPopupWebView.browseBridge]（宿主有翻阅时卡头画
+  /// 「在 X 中翻阅」）。
+  final DictionaryBrowseBridge? browseBridge;
+  final void Function(String dictionary, String key)? onOpenInBrowse;
 
   /// 跨应用语音缓存的查词快照，透传给 webview（见 [DictionaryPopupWebView.crossAppAudio]）。
   final Future<CrossAppAudioSnapshot?>? crossAppAudio;
@@ -2344,6 +2353,8 @@ class DictionaryPopupLayer extends StatelessWidget {
               onAppendSentence: onAppendSentence,
               onSetSentenceContext: onSetSentenceContext,
               onOpenAdvancedMining: onOpenAdvancedMining,
+              browseBridge: browseBridge,
+              onOpenInBrowse: onOpenInBrowse,
               crossAppAudio: crossAppAudio,
               preMineSentenceEdit: preMineSentenceEdit,
               onClearSentenceDraft: onClearSentenceDraft,

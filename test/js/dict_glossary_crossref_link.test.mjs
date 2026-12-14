@@ -52,13 +52,17 @@ const fragmentSrc = extract("dictFragmentOf");
 const scrollSrc = extract("scrollPopupToElementOffset");
 // BUG-6136：entry://<键> / bword://<键> 的解析，handler 的真实依赖。
 const entryTargetSrc = extract("dictEntryLinkTarget");
+// 词典翻阅（spec docs/specs/2026-12-10-mdx-browse-mode.md §6.2）：整条阅读状态决定链接交
+// onEntryLink（原始 href）还是 onLinkClick，页内跳转在竖排时横向定位——同为 handler 的真实依赖。
+const articleStateSrc = extract("__fushiArticleState");
+const articleRevealSrc = extract("__fushiArticleRevealElement");
 
 /**
  * 在 jsdom 页面里注入真实 handleGlossaryAnchorClick + 真实 dict-media.js + 桩，
  * 点击首个 <a>，回收结果。
  * 返回 { prevented, linkCalls, externalCalls, playCalls }。
  */
-function clickAnchor(anchorHtml) {
+function clickAnchor(anchorHtml, { article = null } = {}) {
   const dom = new JSDOM(
     `<!DOCTYPE html><body><div class="glossary-content">${anchorHtml}</div></body>`,
     { runScripts: "outside-only" },
@@ -67,6 +71,7 @@ function clickAnchor(anchorHtml) {
   const results = {
     prevented: false,
     linkCalls: [],
+    entryLinkCalls: [],
     externalCalls: [],
     playCalls: [],
   };
@@ -80,11 +85,13 @@ function clickAnchor(anchorHtml) {
   win.flutter_inappwebview = {
     callHandler: (name, ...args) => {
       if (name === "onLinkClick") results.linkCalls.push(args);
+      if (name === "onEntryLink") results.entryLinkCalls.push(args);
     },
   };
+  win.__fushiArticle = article;
   // 把真实函数装进这个 window 作用域（它引用 openExternalLink /
   // rewriteDictionaryMediaPath / playWordAudio / window.flutter_inappwebview 这些全局）。
-  win.eval(`${dictMediaSrc}\n${baseTextSrc}\n${fragmentSrc}\n${scrollSrc}\n${entryTargetSrc}\n${handlerSrc}\nwindow.__handleGlossaryAnchorClick = handleGlossaryAnchorClick;`);
+  win.eval(`${dictMediaSrc}\n${baseTextSrc}\n${fragmentSrc}\n${scrollSrc}\n${entryTargetSrc}\n${articleStateSrc}\n${articleRevealSrc}\n${handlerSrc}\nwindow.__handleGlossaryAnchorClick = handleGlossaryAnchorClick;`);
   results.scrolled = [];
   // jsdom 不做布局：记下滚到了哪个元素，证明走的是页内跳转。
   win.eval(`scrollPopupToElementOffset = function (el) { window.__scrolled.push(el.id || el.getAttribute('name')); };`);
@@ -227,4 +234,26 @@ test("BUG-767 空词头（href='#'）：阻止导航，不发空查询", () => {
   const r = clickAnchor(`<a href="#"> </a>`);
   assert.equal(r.prevented, true);
   assert.equal(r.linkCalls.length, 0, "空词头不应触发 onLinkClick");
+});
+
+test("词典翻阅整条阅读：交叉引用交原始 href 给 onEntryLink，不走 onLinkClick", () => {
+  const r = clickAnchor(
+    `<div data-dictionary="大辞林"><a href="entry://きく【菊】#mk1">きく</a></div>`,
+    { article: { dictionary: "大辞林", vertical: false, scale: 1 } },
+  );
+  assert.equal(r.prevented, true);
+  assert.equal(r.linkCalls.length, 0, "整条阅读里不按可见文字重查");
+  assert.equal(r.entryLinkCalls.length, 1, "应交一次 onEntryLink");
+  assert.equal(r.entryLinkCalls[0][0], "entry://きく【菊】#mk1", "交原始 href（含锚点）");
+  assert.equal(r.entryLinkCalls[0][1], "きく", "可见文字作退路");
+});
+
+test("词典翻阅横排整条阅读：页内 #id 仍在本块里纵向跳转，不交宿主", () => {
+  const r = clickAnchor(
+    `<div data-dictionary="大辞林"><a href="#sec2">二</a><p id="sec2">二</p></div>`,
+    { article: { dictionary: "大辞林", vertical: false, scale: 1 } },
+  );
+  assert.equal(r.prevented, true);
+  assert.equal(r.entryLinkCalls.length, 0);
+  assert.equal(r.linkCalls.length, 0);
 });

@@ -29,6 +29,8 @@ import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
     show SentenceContextSlot;
 import 'package:fushi/src/lookup/lookup_match_measure.dart'
     show lookupHighlightCharCount;
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart'
+    show DictionaryBrowseBridge;
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
@@ -410,6 +412,14 @@ mixin DictionaryPageMixin {
       }
     }
   }
+
+  /// 词典翻阅的桥（spec §6.1 / §7.2）：非 null 时查词弹窗每张可翻阅词典的卡头画
+  /// 「在 X 中翻阅」，点了走 [onPopupOpenInBrowse]。默认 null = 不画（书 / 视频 / 悬浮等
+  /// 宿主没有翻阅）。
+  DictionaryBrowseBridge? get popupBrowseBridge => null;
+
+  /// 弹窗卡头「在 X 中翻阅」：（词典真名, 键）。只有给了 [popupBrowseBridge] 的宿主会收到。
+  void onPopupOpenInBrowse(String dictionary, String key) {}
 
   /// 「高级制卡」入口：接到 [webViewKey] 那个弹窗 WebView 的 `onOpenAdvancedMining` 上
   /// （浮层各层与查词页结果区同一个口径）。只跟制卡模块走——模块关着时为 null，
@@ -1658,6 +1668,11 @@ mixin DictionaryPageMixin {
           // 不画在弹窗 WebView 内）；确认制卡回该层 WebView 精确点中该词条的「+」并带上
           // 覆盖项。只跟制卡模块走——纯查词页也有（对话框只有卡组分区）。
           onOpenAdvancedMining: advancedMiningOpenerFor(entry.webViewKey),
+          // 词典翻阅：宿主给了桥时，弹窗卡头也画「在 X 中翻阅」= spec §6.1 的「翻到这条」。
+          browseBridge: popupBrowseBridge,
+          onOpenInBrowse: popupBrowseBridge == null
+              ? null
+              : onPopupOpenInBrowse,
           // 跨应用语音缓存：应用外查词窗（Android `:popup`）在「+」旁给「调整句子音频」
           // 面板（拍板 design-cross-app-audio-trim-ui）；app 内表面为 null。
           crossAppAudio: miningAudioSnapshot,

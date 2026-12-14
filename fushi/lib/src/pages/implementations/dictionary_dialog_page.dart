@@ -22,6 +22,7 @@ import 'package:path/path.dart' as path;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/media/types/dictionary_media_type.dart';
 import 'package:fushi/src/pages/base_page.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_dictionary_settings.dart';
 import 'package:fushi/src/pages/implementations/dictionary_dialog_delete_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_dialog_import_page.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
@@ -3669,6 +3670,17 @@ class _DictionaryDialogPageState extends BasePageState {
             ],
       serverCopySection: _buildServerCopySection(dictionary),
       transferSection: _buildTransferSection(dictionary),
+      // 翻阅（spec 2026-12-10-mdx-browse-mode D17）：隐藏前缀 + 按竖排显示。
+      browseSection: Padding(
+        padding: EdgeInsets.only(
+          top: FushiDesignTokens.of(context).spacing.gap,
+        ),
+        child: DictBrowseDictionarySettingsSection(
+          key: ValueKey<String>('dict-browse-settings-${dictionary.name}'),
+          dictionaryName: dictionary.name,
+          prefs: appModel.prefsRepo,
+        ),
+      ),
       fileIssue: _fileIssueOf(dictionary),
       onReimport: () => _reimportDictionary(dictionary),
       restoreHosts: _restoreHostsFor(dictionary),
