@@ -317,8 +317,9 @@ class RemoteMiningAnkiRepository extends BaseAnkiRepository {
 
   /// 卡在主机上按主机的设置 / 复习映射建，本机读不到 → 无法判定。
   @override
-  Future<Map<String, String>?> effectiveFieldMappings({
+  Future<MiningFieldMappings?> effectiveFieldMappings({
     MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
   }) async => null;
 
   @override

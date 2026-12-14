@@ -15,6 +15,7 @@
   "card_exported_no_deck": "カードをエクスポートしました。",
   "card_mined_no_sentence_captured": "カードを作成しましたが、文がキャプチャされませんでした（単語を再選択するか、このテキストには認識可能な文がありません）。",
   "card_mined_unmapped_sentence_field": "カードを作成しましたが、Anki のノートタイプに文にマッピングされたフィールドがありません。設定 → 「Lapis デッキ作成」を使用するか、{sentence} にフィールドをマッピングしてください。",
+  "card_mined_unmapped_sentence_field_review": "Card created, but its Fushi review note type has no field mapped to the sentence. In Settings, under Mining target, map one of that note type's fields to {sentence}.",
   "card_mined_without_sentence_audio": "カードを作成しましたが、今回の選択範囲では例文の音声が見つかりませんでした。",
   "card_mining_pending": "カードを追加中…",
   "card_notice_add_anyway": "それでも追加",

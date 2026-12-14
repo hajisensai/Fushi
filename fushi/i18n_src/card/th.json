@@ -15,6 +15,7 @@
   "card_exported_no_deck": "ส่งออกการ์ดแล้ว",
   "card_mined_no_sentence_captured": "สร้างบัตรแล้ว แต่ไม่มีประโยคที่จับได้ (เลือกคำอีกครั้ง หรือข้อความนี้ไม่มีประโยคที่รู้จัก)",
   "card_mined_unmapped_sentence_field": "สร้างบัตรแล้ว แต่ประเภทโน้ต Anki ของคุณไม่มีฟิลด์ที่แมปกับประโยค ใช้ การตั้งค่า -> 'สร้างสำรับ Lapis' หรือแมปฟิลด์ไปยัง {sentence}",
+  "card_mined_unmapped_sentence_field_review": "Card created, but its Fushi review note type has no field mapped to the sentence. In Settings, under Mining target, map one of that note type's fields to {sentence}.",
   "card_mined_without_sentence_audio": "สร้างการ์ดโดยไม่มีเสียงประโยค (ไม่พบเสียงสำหรับส่วนที่เลือกนี้)",
   "card_mining_pending": "กำลังเพิ่มบัตร...",
   "card_notice_add_anyway": "เพิ่มต่อไป",

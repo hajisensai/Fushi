@@ -15,6 +15,7 @@
   "card_exported_no_deck": "Karte exportiert.",
   "card_mined_no_sentence_captured": "Karte erstellt, aber kein Satz erfasst (wähle das Wort erneut aus, oder dieser Text enthält keinen erkennbaren Satz).",
   "card_mined_unmapped_sentence_field": "Karte erstellt, aber dein Anki-Notiztyp hat kein Feld für den Satz. Verwende Einstellungen -> „Lapis-Deck erstellen\" oder ordne ein Feld {sentence} zu.",
+  "card_mined_unmapped_sentence_field_review": "Card created, but its Fushi review note type has no field mapped to the sentence. In Settings, under Mining target, map one of that note type's fields to {sentence}.",
   "card_mined_without_sentence_audio": "Karte ohne Satz-Audio erstellt (keines für diese Auswahl gefunden).",
   "card_mining_pending": "Karte wird hinzugefügt…",
   "card_notice_add_anyway": "Trotzdem hinzufügen",

@@ -15,6 +15,7 @@
   "card_exported_no_deck": "Карточка экспортирована.",
   "card_mined_no_sentence_captured": "Карточка создана, но предложение не захвачено (выделите слово заново или в тексте нет распознаваемого предложения).",
   "card_mined_unmapped_sentence_field": "Карточка создана, но в вашем типе записи Anki нет поля для предложения. Используйте Настройки -> «Создать колоду Lapis» или привяжите поле к {sentence}.",
+  "card_mined_unmapped_sentence_field_review": "Card created, but its Fushi review note type has no field mapped to the sentence. In Settings, under Mining target, map one of that note type's fields to {sentence}.",
   "card_mined_without_sentence_audio": "Карточка создана без аудио предложения (для этого выделения ничего не найдено).",
   "card_mining_pending": "Добавление карточки…",
   "card_notice_add_anyway": "Всё равно добавить",

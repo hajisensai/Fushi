@@ -15,6 +15,7 @@
   "card_exported_no_deck": "卡片已导出。",
   "card_mined_no_sentence_captured": "卡片已创建，但未捕获到句子（请重新选词，或该处内容无法识别句子）。",
   "card_mined_unmapped_sentence_field": "卡片已创建，但当前 Anki 卡片模板没有任何字段映射到句子。请用设置页『一键创建 Lapis 卡组』，或把某字段映射到 {sentence}。",
+  "card_mined_unmapped_sentence_field_review": "卡片已创建，但它的 Fushi 复习笔记类型没有任何字段映射到句子。请在设置的「挖词目标」里把该笔记类型的某个字段映射到 {sentence}。",
   "card_mined_without_sentence_audio": "已制卡，但本次选区找不到句子音频。",
   "card_mining_pending": "制卡中…",
   "card_notice_add_anyway": "仍要添加",

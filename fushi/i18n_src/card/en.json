@@ -15,6 +15,7 @@
   "card_exported_no_deck": "Card exported.",
   "card_mined_no_sentence_captured": "Card created, but no sentence was captured (re-select the word, or this text has no recognizable sentence).",
   "card_mined_unmapped_sentence_field": "Card created, but your Anki note type has no field mapped to the sentence. Use Settings -> 'Create Lapis deck' or map a field to {sentence}.",
+  "card_mined_unmapped_sentence_field_review": "Card created, but its Fushi review note type has no field mapped to the sentence. In Settings, under Mining target, map one of that note type's fields to {sentence}.",
   "card_mined_without_sentence_audio": "Card created without sentence audio (none found for this selection).",
   "card_mining_pending": "Adding card…",
   "card_notice_add_anyway": "Add anyway",

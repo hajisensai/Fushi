@@ -15,6 +15,7 @@
   "card_exported_no_deck": "تم تصدير البطاقة.",
   "card_mined_no_sentence_captured": "تم إنشاء البطاقة، لكن لم يتم التقاط أي جملة (أعد تحديد الكلمة، أو هذا النص لا يحتوي على جملة يمكن التعرف عليها).",
   "card_mined_unmapped_sentence_field": "تم إنشاء البطاقة، لكن نوع ملاحظة Anki لا يحتوي على حقل مُعيّن للجملة. استخدم الإعدادات -> 'إنشاء رزمة Lapis' أو عيّن حقلاً لـ {sentence}.",
+  "card_mined_unmapped_sentence_field_review": "Card created, but its Fushi review note type has no field mapped to the sentence. In Settings, under Mining target, map one of that note type's fields to {sentence}.",
   "card_mined_without_sentence_audio": "تم إنشاء البطاقة بدون صوت الجملة (لم يُعثر على صوت لهذا التحديد).",
   "card_mining_pending": "جارٍ إضافة البطاقة…",
   "card_notice_add_anyway": "إضافة على أي حال",

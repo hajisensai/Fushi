@@ -542,6 +542,22 @@ class SrsMiner with AnkiNoteComposer {
   Map<String, String> _fieldNamesFor(SrsNoteTypeView? type) =>
       srsMiningFieldNamesFor(store, type);
 
+  /// 一次制卡请求在 [type] 上实际用的映射：[_mappingFor] 再叠这一次的字段模板（制卡方案按
+  /// **字段名**换模板，本库映射键是 fieldId）。渲染（[_renderFor]）与「这张卡要哪些媒体」
+  /// 的预判（[effectiveFieldMappings] / [fieldMappingsOfNote]）共用这一处，两边不会各算各的。
+  Map<String, String> _requestMappingFor(
+    SrsNoteTypeView? type,
+    SrsMiningDestination canonical,
+    MiningRequestOverrides? overrides,
+  ) {
+    final Map<String, String> mapping = _mappingFor(type, canonical);
+    return overrides?.applyFieldTemplates(
+          mapping,
+          fieldNameOf: _fieldNamesFor(type),
+        ) ??
+        mapping;
+  }
+
   /// 同一套渲染（媒体存进 [media]，字段键 = fieldId）。标签、紧凑释义等其余设置
   /// 沿用用户的制卡设置。
   Future<RenderedMinedFields> _renderFor({
@@ -554,12 +570,7 @@ class SrsMiner with AnkiNoteComposer {
   }) => _render(
     settings: settings.copyWith(
       // 这一次的制卡方案按**字段名**换模板（拍板台 b1JDe8McbS）；本库映射键是 fieldId。
-      fieldMappings:
-          payload.overrides?.applyFieldTemplates(
-            _mappingFor(noteType, canonical),
-            fieldNameOf: _fieldNamesFor(noteType),
-          ) ??
-          _mappingFor(noteType, canonical),
+      fieldMappings: _requestMappingFor(noteType, canonical, payload.overrides),
       selectedNoteTypeName: _isLapis(noteType)
           ? LapisNoteType.modelName
           : noteType!.name,
@@ -633,13 +644,24 @@ class SrsMiner with AnkiNoteComposer {
         );
     final SrsMiningDestination canonical =
         target.destination ?? await _canonicalDestination();
-    final SrsNoteTypeView? noteType = target.noteType;
-    final Map<String, String> mapping = _mappingFor(noteType, canonical);
-    return overrides?.applyFieldTemplates(
-          mapping,
-          fieldNameOf: _fieldNamesFor(noteType),
-        ) ??
-        mapping;
+    return _requestMappingFor(target.noteType, canonical, overrides);
+  }
+
+  /// 现存笔记 [noteId] 被覆写（[overwrite]）/ 出处改卡（[prepareFieldsFor]）时实际用的
+  /// 字段映射：按**它自己的**笔记类型解析，与那两处渲染同一套（内置 Lapis 用内置映射），
+  /// 与当前制卡落点选了哪种类型无关。不存在 / 已删为 null。
+  Future<Map<String, String>?> fieldMappingsOfNote(
+    String noteId,
+    MiningRequestOverrides? overrides,
+  ) async {
+    final (SrsNoteView, SrsNoteTypeView)? live = await _live(noteId);
+    if (live == null) return null;
+    final SrsNoteTypeView type = live.$2;
+    return _requestMappingFor(
+      _isLapis(type) ? null : type,
+      await _canonicalDestination(),
+      overrides,
+    );
   }
 
   Future<MineOutcome> mine({

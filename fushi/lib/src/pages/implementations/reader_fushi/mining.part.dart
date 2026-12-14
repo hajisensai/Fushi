@@ -22,10 +22,14 @@ extension _ReaderMining on _ReaderFushiPageState {
   /// 读出，见 [MiningRequestOverrides]）。阅读器只认句子音频（起止偏移 / 不要音频）与
   /// 不要卡图；视频图片方式、漫画裁切对书没有意义，忽略。卡组覆盖由后端从同一份
   /// fields 里读，不经这里。
+  ///
+  /// [into]：这次覆写的那条现存笔记（新建不给）。句子音频要不要抽按**卡真正写进的那条
+  /// 笔记**的类型判：回到出处改卡问回看会话，覆写带 [into] 问 [repo]。
   Future<({AnkiMiningContext? context, void Function() cleanup})>
   _prepareMiningContext({
     required BaseAnkiRepository repo,
     MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
   }) async {
     final PreferencesRepository prefs = appModel.prefsRepo;
     final String currentSentence =
@@ -74,11 +78,12 @@ extension _ReaderMining on _ReaderFushiPageState {
       startDeltaMs: overrides?.audioStartDeltaMs ?? 0,
       endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
     );
-    // 落点有没有字段要句子音频：在任何 await 之前**启动**（不等），下面取完可变成员
-    // 快照后才 await 结果，不拖后快照时刻。
-    final Future<bool> wantsSentenceAudioFuture = repo.wantsSentenceAudio(
-      overrides: overrides,
-    );
+    // 卡写进的那一处有没有字段要句子音频：在任何 await 之前**启动**（不等），下面取完
+    // 可变成员快照后才 await 结果，不拖后快照时刻。
+    final SourceReviewSession? review = _mining.review;
+    final Future<bool> wantsSentenceAudioFuture = review != null
+        ? review.wantsSentenceAudio(overrides: overrides)
+        : repo.wantsSentenceAudio(overrides: overrides, into: into);
     final String? sourceUid = _session.uid;
     final int sourceOffset =
         sourceRange?.offset ?? _position.state.committed?.charOffset ?? -1;
@@ -479,9 +484,11 @@ extension _ReaderMining on _ReaderFushiPageState {
     if (_mining.review != null) return _onMineFromPopupInner(fields);
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     // 覆写同样认「高级制卡」的媒体类覆盖项（卡组覆盖对覆写无效，卡留在原卡组）。
+    // 句子音频要不要抽按被覆写那条笔记自己的类型判，不按当前落点的类型。
     final prepared = await _prepareMiningContext(
       repo: repo,
       overrides: MiningRequestOverrides.readFrom(fields),
+      into: ExistingNoteTarget.note(noteId),
     );
     final AnkiMiningContext? miningContext = prepared.context;
     if (miningContext == null) {
@@ -526,9 +533,10 @@ extension _ReaderMining on _ReaderFushiPageState {
   ///   JS 抽句回空，或没选词）。
   /// - 句子非空、但卡落点的字段映射 **没有任何字段消费** `{sentence}`/`{cue-sentence}`
   ///   → 字段渲染恒空，卡片上自然「没有句子」。句子音频不在这里提示：没字段要就不抽
-  ///   （[BaseAnkiRepository.wantsSentenceAudio]），用户没映射是有意的。判据复用 fushi_anki 的纯函数
-  ///   [AnkiHandlebarOptions.anyFieldConsumesSentence] / [anyFieldConsumesToken]，
-  ///   与 [AnkiHandlebarRenderer] 同一套 token 语义，不自己重造解析。
+  ///   （[BaseAnkiRepository.wantsSentenceAudio]），用户没映射是有意的。判据与文案在
+  ///   [unmappedSentenceFieldNotice]（复用 fushi_anki 的
+  ///   [AnkiHandlebarOptions.anyFieldConsumesSentence]，与 [AnkiHandlebarRenderer] 同一套
+  ///   token 语义，不自己重造解析）。
   ///
   /// 两条提示互斥（空句子优先），都是 toast + 日志，不阻断、不改变制卡结果。
   Future<void> _emitSentenceDiagnostics(
@@ -549,12 +557,15 @@ extension _ReaderMining on _ReaderFushiPageState {
     }
 
     // 句子非空 → 检查卡这一次真正落进的那一处有没有字段接它：落 Anki 读 Anki 的映射，
-    // 落复习读复习笔记类型自己的映射（[BaseAnkiRepository.effectiveFieldMappings]，
-    // 与 mineEntry 渲染同一来源）。读不到设置（未配置 Anki 等）时静默跳过——制卡本会在
-    // mineEntry 走 notConfigured 分支提示，这里不重复报噪。
-    final Map<String, String>? fieldMappings;
+    // 落复习读复习笔记类型自己的映射，回到出处改卡读出处笔记自己类型的映射
+    // （[BaseAnkiRepository.effectiveFieldMappings]，与渲染同一来源）。读不到设置（未配置
+    // Anki 等）时静默跳过——制卡本会在 mineEntry 走 notConfigured 分支提示，这里不重复报噪。
+    final MiningFieldMappings? fieldMappings;
     try {
-      fieldMappings = await repo.effectiveFieldMappings(overrides: overrides);
+      final SourceReviewSession? review = _mining.review;
+      fieldMappings = review != null
+          ? await review.effectiveFieldMappings(overrides: overrides)
+          : await repo.effectiveFieldMappings(overrides: overrides);
     } catch (e, st) {
       debugPrint(
         '[mine-diag] effectiveFieldMappings failed, skip mapping check: '
@@ -562,15 +573,15 @@ extension _ReaderMining on _ReaderFushiPageState {
       );
       return;
     }
-    if (fieldMappings == null || fieldMappings.isEmpty) return;
-
-    if (!AnkiHandlebarOptions.anyFieldConsumesSentence(fieldMappings)) {
+    // 文案按映射出自哪一处选（落复习的不提 Anki、不指「创建 Lapis 卡组」）。
+    final String? notice = unmappedSentenceFieldNotice(fieldMappings);
+    if (notice != null) {
       debugPrint(
         '[mine-diag] sentence non-empty but no field maps {sentence}/'
         '{cue-sentence}; card will have an empty sentence field.',
       );
       FushiToast.showMine(
-        msg: t.card_mined_unmapped_sentence_field,
+        msg: notice,
         status: MineToastStatus.addedWithWarning,
       );
     }

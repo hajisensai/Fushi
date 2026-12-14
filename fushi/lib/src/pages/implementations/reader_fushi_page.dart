@@ -17,6 +17,7 @@ import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/anki/mining_sentence_field_notice.dart';
 import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 import 'package:fushi/src/second_screen/companion/companion_lookup_routing.dart';

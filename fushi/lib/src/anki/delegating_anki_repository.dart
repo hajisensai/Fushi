@@ -218,9 +218,10 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   Future<bool?> rendersSynchronizedClip() => inner.rendersSynchronizedClip();
 
   @override
-  Future<Map<String, String>?> effectiveFieldMappings({
+  Future<MiningFieldMappings?> effectiveFieldMappings({
     MiningRequestOverrides? overrides,
-  }) => inner.effectiveFieldMappings(overrides: overrides);
+    ExistingNoteTarget? into,
+  }) => inner.effectiveFieldMappings(overrides: overrides, into: into);
 
   @override
   Future<bool> updateNoteTypeStyling(String modelName, String css) =>

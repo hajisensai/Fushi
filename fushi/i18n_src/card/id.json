@@ -15,6 +15,7 @@
   "card_exported_no_deck": "Kartu diekspor.",
   "card_mined_no_sentence_captured": "Kartu dibuat, tetapi tidak ada kalimat yang diambil (pilih ulang kata, atau teks ini tidak memiliki kalimat yang bisa dikenali).",
   "card_mined_unmapped_sentence_field": "Kartu dibuat, tetapi tipe catatan Anki Anda tidak memiliki bidang yang dipetakan ke kalimat. Gunakan Pengaturan -> 'Buat dek Lapis' atau petakan bidang ke {sentence}.",
+  "card_mined_unmapped_sentence_field_review": "Card created, but its Fushi review note type has no field mapped to the sentence. In Settings, under Mining target, map one of that note type's fields to {sentence}.",
   "card_mined_without_sentence_audio": "Kartu dibuat tanpa audio kalimat (tidak ditemukan untuk pilihan ini).",
   "card_mining_pending": "Menambah kartu…",
   "card_notice_add_anyway": "Tetap tambahkan",

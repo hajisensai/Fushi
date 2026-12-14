@@ -15,6 +15,7 @@
   "card_exported_no_deck": "Kaart geëxporteerd.",
   "card_mined_no_sentence_captured": "Kaart aangemaakt, maar er is geen zin vastgelegd (selecteer het woord opnieuw, of deze tekst bevat geen herkenbare zin).",
   "card_mined_unmapped_sentence_field": "Kaart aangemaakt, maar je Anki-notetype heeft geen veld gekoppeld aan de zin. Gebruik Instellingen → 'Lapis-deck aanmaken' of koppel een veld aan {sentence}.",
+  "card_mined_unmapped_sentence_field_review": "Card created, but its Fushi review note type has no field mapped to the sentence. In Settings, under Mining target, map one of that note type's fields to {sentence}.",
   "card_mined_without_sentence_audio": "Kaart aangemaakt zonder zinsaudio (geen gevonden voor deze selectie).",
   "card_mining_pending": "Kaart toevoegen…",
   "card_notice_add_anyway": "Toch toevoegen",

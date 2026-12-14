@@ -1325,9 +1325,12 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         : (fields['sentence'] ?? '');
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     // 落点没有字段要句子音频就不裁（[BaseAnkiRepository.wantsSentenceAudio]，含「不要音频」）；
-    // 同步启动、下面才 await，不拖后上面读齐的状态快照。
+    // 覆写按被覆写那条笔记自己的类型判。同步启动、下面才 await，不拖后上面读齐的状态快照。
     final Future<bool> wantAudioFuture = repo.wantsSentenceAudio(
       overrides: overrides,
+      into: overwriteNoteId == null
+          ? null
+          : ExistingNoteTarget.note(overwriteNoteId),
     );
     final String rawPayloadJson = jsonEncode(fields);
     appModel.musicHost.musicStudy.noteLearningAction();
