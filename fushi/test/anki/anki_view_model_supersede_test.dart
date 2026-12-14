@@ -312,7 +312,8 @@ void main() {
 
   test('the Anki app picker never drops a choice while work is in flight', () {
     // 在途时 onChanged 直接 return 会把用户的选择静默吞掉；正确做法是交给
-    // chooseAnkiDroidApp 顶掉在途的那次。
+    // chooseAnkiDroidApp 顶掉在途的那次（设置页与 CLI 共用的入口
+    // selectAnkiDroidApp 就走它）。
     final String page = File(
       'lib/src/pages/implementations/anki_settings_page.dart',
     ).readAsStringSync();
@@ -320,7 +321,7 @@ void main() {
     final int end = page.indexOf('\n  }\n', start);
     expect(start, greaterThan(-1));
     final String body = page.substring(start, end);
-    expect(body, contains('vm.chooseAnkiDroidApp(packageName)'));
+    expect(body, contains('selectAnkiDroidApp(ref, packageName)'));
     expect(body, isNot(contains('isFetching')));
   });
 }
