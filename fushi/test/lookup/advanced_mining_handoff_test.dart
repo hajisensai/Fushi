@@ -214,7 +214,10 @@ void main() {
     );
 
     test('覆盖窗处理 openAdvancedMining：收卡并交给主窗出口', () {
-      expect(controller, contains("if(handler=='openAdvancedMining'){"));
+      expect(
+        controller,
+        contains('if(bridge==PopupBridge.openAdvancedMining){'),
+      );
       expect(controller, contains('_handOffAdvancedMining(message);'));
       expect(
         controller,

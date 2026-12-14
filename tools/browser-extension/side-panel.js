@@ -1800,7 +1800,7 @@
     return notice;
   }
   // 结果文件名里的集号（反馈 auJaOKXl3W：超长番名把「- 01」挤出可视区，用户分不清哪条是哪集）。
-  // 认 - 01、[01]、E01 / EP01 / S01E01、第1話/集/话、#01；返回 {episode, index}
+  // 认 ` - 01`、`[01]`、`E01` / `EP01` / `S01E01`、`第1話/集/话`、`#01`；返回 {episode, index}
   // （index = 集号标记在原串里的起点，供中段省略保住它及其后的 [WebRip 1080p] 等关键信息）。
   function findSubsEpisode(name) {
     var text = String(name == null ? '' : name);

@@ -116,6 +116,27 @@ void main() {
       contains('onUpdateEntry(noteId,_withSourceSentence(fields))'),
       reason: '覆写最新卡与新制卡同一口径',
     );
+    // 反馈 -xJWu33WgJ：✓ 操作单覆写 / 新增重复卡也要带源文本那一句；右键 / 长按的
+    // 「管理」手势（openChooser）要透传，否则单击直制策略会吞掉选择单。
+    expect(
+      flat,
+      contains(
+        'onMinedCardAction(_withSourceSentence(fields),openChooser:openChooser)',
+      ),
+      reason: '✓ 操作单与制卡 / 覆写同一份源文本例句，且透传 openChooser',
+    );
+    expect(
+      flat,
+      contains('onQueueOverwrite(_withSourceSentence(fields))'),
+      reason: '排队覆写与即时覆写同一口径',
+    );
+    expect(
+      flat,
+      contains(
+        'onOpenAdvancedMining:advancedMiningOpenerFor(_resultWebViewKey',
+      ),
+      reason: '结果区高级制卡与浮层各层同一个打开器（带结果区语境）',
+    );
     expect(flat, contains('sourceLookupMiningSentence('));
   });
 }
