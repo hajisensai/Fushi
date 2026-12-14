@@ -1223,10 +1223,11 @@
     "backup.received.export": {
       "describe": {
         "id": "backup.received.export",
-        "summary": "Copy one backup another device copied to this Interconnect host to a file on this device (same zip as Restore points › Received from other devices › Export). Never overwrites; undo deletes the file it wrote.",
+        "summary": "Copy one backup another device copied to this Interconnect host to a file on this device (same zip as Restore points › Received from other devices › Export). Never overwrites; undo deletes the file it wrote. The backup holds the whole library and can land anywhere on this device, so the user confirms the destination path first.",
         "method": "POST",
         "path": "/api/admin/restore-points/received/export",
         "risk": "write",
+        "confirm": true,
         "undoable": true,
         "params": [
           {
@@ -1271,7 +1272,7 @@
           "to"
         ]
       },
-      "needsConfirmation": false
+      "needsConfirmation": true
     },
     "backup.received.list": {
       "describe": {
