@@ -67,19 +67,6 @@ final class DirectAnkiProvider implements AnkiProvider {
     private static final Pattern HTML_ENTITY_PATTERN =
         Pattern.compile("&#?\\w+;");
 
-    /**
-     * 笔记类型行已插入，但随后某张卡片模板写入失败。携带已创建的 {@code modelId}，
-     * 让调用方在用户重试时能识别并补写占位模板，而不是把半成品当「已存在」误报成功。
-     */
-    static final class IncompleteNoteTypeException extends IllegalStateException {
-        final long modelId;
-
-        IncompleteNoteTypeException(long modelId, String message, Throwable cause) {
-            super(message, cause);
-            this.modelId = modelId;
-        }
-    }
-
     private final ContentResolver resolver;
     private final AnkiDroidTarget target;
 
@@ -226,7 +213,8 @@ final class DirectAnkiProvider implements AnkiProvider {
 
         // 模板逐张写：`models/<mid>/templates/<ord>`。笔记类型建出来时模板是占位的，
         // 不写这一步卡片正反面就是空的；任何一张写失败（返回 <=0 或抛异常）都要显式
-        // 报错并带上已建的 modelId，供重试路径补写模板而非把半成品误判成「已存在」。
+        // 报错。重试时 AnkiChannelHandler.createNoteType 从 AnkiDroid 回读模板认出这个
+        // 半成品并补写，不靠本进程记住它。
         for (int ord = 0; ord < cards.length; ord++) {
             final ContentValues template = new ContentValues();
             template.put(FlashCardsContract.CardTemplate.NAME, cards[ord]);
@@ -238,18 +226,15 @@ final class DirectAnkiProvider implements AnkiProvider {
                     AnkiUris.modelTemplate(target, modelId, ord),
                     template, null, null);
             } catch (RuntimeException e) {
-                throw new IncompleteNoteTypeException(
-                    modelId,
+                throw new IllegalStateException(
                     "AnkiDroid created note type " + modelId
                         + " but failed to update template " + ord + ": " + e.getMessage(),
                     e);
             }
             if (updated <= 0) {
-                throw new IncompleteNoteTypeException(
-                    modelId,
+                throw new IllegalStateException(
                     "AnkiDroid created note type " + modelId
-                        + " but failed to update template " + ord,
-                    null);
+                        + " but failed to update template " + ord);
             }
         }
         return modelId;

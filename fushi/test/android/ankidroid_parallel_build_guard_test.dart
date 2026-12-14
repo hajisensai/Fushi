@@ -25,9 +25,8 @@ void main() {
   String javaRaw(String name) =>
       File('${javaDir.path}/$name').readAsStringSync();
 
-  final String manifest = File(
-    'android/app/src/main/AndroidManifest.xml',
-  ).readAsStringSync();
+  final String manifest = File('android/app/src/main/AndroidManifest.xml')
+      .readAsStringSync();
 
   /// 从 `AnkiDroidTarget.CANDIDATE_PACKAGES` 里把候选包名读出来。
   List<String> candidatePackages() {
@@ -50,16 +49,14 @@ void main() {
         continue;
       }
       if (entry == 'KUMA3_PACKAGE') {
-        final RegExpMatch? kuma3 = RegExp(
-          r'KUMA3_PACKAGE\s*=\s*"([^"]+)"',
-        ).firstMatch(source);
+        final RegExpMatch? kuma3 = RegExp(r'KUMA3_PACKAGE\s*=\s*"([^"]+)"')
+            .firstMatch(source);
         expect(kuma3, isNotNull, reason: 'KUMA3_PACKAGE 必须是字面量常量');
         packages.add(kuma3!.group(1)!);
         continue;
       }
-      final RegExpMatch? m = RegExp(
-        r'MAIN_PACKAGE\s*\+\s*"([^"]+)"',
-      ).firstMatch(entry);
+      final RegExpMatch? m = RegExp(r'MAIN_PACKAGE\s*\+\s*"([^"]+)"')
+          .firstMatch(entry);
       expect(m, isNotNull, reason: '看不懂的候选项：$entry');
       packages.add('com.ichi2.anki${m!.group(1)}');
     }
@@ -151,9 +148,9 @@ void main() {
   test('可用性判断不得回到写死主包 authority 的 getAnkiDroidPackageName', () {
     final String helper = java('AnkiDroidHelper.java');
     expect(
-      helper.contains('AnkiTargetAccess.resolve('),
+      helper.contains('AnkiDroidTarget.resolve('),
       isTrue,
-      reason: 'isApiAvailable 必须走跨进程一致的逐候选探测',
+      reason: 'isApiAvailable 必须走逐候选探测',
     );
     expect(
       helper.contains('AddContentApi.getAnkiDroidPackageName'),
@@ -239,82 +236,39 @@ void main() {
     );
   });
 
-  test('所有生产目标解析都经 AnkiTargetAccess（跨进程一致，不绕过主进程状态）', () {
-    final RegExp directTargetCall = RegExp(
-      r'AnkiDroidTarget\.(resolve|preferredPackage|setPreferredPackage)\(',
-    );
-    final List<String> offenders = <String>[];
-    for (final File file
-        in Directory('android/app/src/main')
-            .listSync(recursive: true)
-            .whereType<File>()
-            .where(
-              (File f) => f.path.endsWith('.java') || f.path.endsWith('.kt'),
-            )) {
-      final String norm = file.path.replaceAll(r'\', '/');
-      if (norm.endsWith('/AnkiDroidTarget.java') ||
-          norm.endsWith('/AnkiTargetAccess.java') ||
-          norm.endsWith('/AnkiTargetStateProvider.java')) {
-        continue;
-      }
-      final String stripped = maskComments(file.readAsStringSync());
-      for (final RegExpMatch m in directTargetCall.allMatches(stripped)) {
-        offenders.add('$norm: ${m.group(0)}');
-      }
-    }
+  test('「Anki 应用」选择的真相源是各进程直接读的文件，不经主进程中转', () {
+    // :popup / :second_screen 各是独立进程。SharedPreferences 每进程一份缓存、
+    // 互不通知；经主进程 ContentProvider 中转又会在主进程没跑时把它整个冷启动。
+    // 唯一正确的真相源是各进程每次直接读盘的那个文件。
+    final String target = java('AnkiDroidTarget.java');
+    final String read = RegExp(
+      r'private static String readSelection\(Context context\) \{.*?\n    \}\n',
+      dotAll: true,
+    ).firstMatch(target)!.group(0)!;
+    expect(read, contains('selectionFile(context)'));
+    expect(target, contains('getNoBackupFilesDir()'));
+    expect(target, contains('StandardCopyOption.ATOMIC_MOVE'));
     expect(
-      offenders,
-      isEmpty,
-      reason:
-          '辅助进程直读 SharedPreferences 不会同步主进程切换；所有调用方必须经 AnkiTargetAccess：\n'
-          '${offenders.join('\n')}',
+      File('${javaDir.path}/AnkiTargetStateProvider.java').existsSync(),
+      isFalse,
     );
+    expect(File('${javaDir.path}/AnkiTargetAccess.java').existsSync(), isFalse);
+    expect(manifest, isNot(contains('anki_target_state')));
   });
 
-  test(
-    'manifest 中 Anki 权限与 queries 位于 <application> 之前，且目标状态 provider 不导出',
-    () {
-      final int appIdx = manifest.indexOf('<application');
-      final int queriesIdx = manifest.indexOf('<queries>');
-      final int kumaPermIdx = manifest.indexOf(
-        'io.github.pedrubik2000.kuma3.permission.READ_WRITE_DATABASE',
-      );
-      expect(appIdx, greaterThan(0));
-      expect(queriesIdx, greaterThan(0));
-      expect(kumaPermIdx, greaterThan(0));
-      expect(kumaPermIdx, lessThan(appIdx));
-      expect(queriesIdx, lessThan(appIdx));
-      expect(
-        manifest.contains('android:name=".AnkiTargetStateProvider"'),
-        isTrue,
-      );
-      expect(
-        manifest.contains(
-          r'android:authorities="${applicationId}.anki_target_state"',
-        ),
-        isTrue,
-      );
-      final RegExpMatch? providerTag = RegExp(
-        r'<provider\b[^>]*android:name="\.AnkiTargetStateProvider"[^>]*/>',
-        dotAll: true,
-      ).firstMatch(manifest);
-      expect(
-        providerTag,
-        isNotNull,
-        reason: '未找到 .AnkiTargetStateProvider 声明标签',
-      );
-      expect(
-        providerTag!.group(0),
-        contains('android:exported="false"'),
-        reason: '跨进程目标状态 provider 必须显式声明 android:exported="false"',
-      );
-      expect(
-        providerTag.group(0),
-        isNot(contains('android:exported="true"')),
-        reason: '跨进程目标状态 provider 绝不可对外导出',
-      );
-    },
-  );
+  test('AnkiChannelHandler 不在进程内存里存跨调用的 Anki 状态', () {
+    // 本次调用的目标由 requirePermission 解析一次、显式传参；笔记归属、半成品笔记
+    // 类型等事实只以 AnkiDroid 里的真实状态为准。进程内的表在重启 / 多进程 / 淘汰后
+    // 全部失效，且 Dart 看不见。唯一允许的字段是在途的系统权限请求（等回调用）。
+    final String handler = java('AnkiChannelHandler.java');
+    expect(handler, isNot(contains('ThreadLocal')));
+    expect(handler, isNot(contains('Collections.synchronized')));
+    expect(
+      RegExp(r'private\s+(static\s+)?final\s+(Map|Set|List)<')
+          .hasMatch(handler),
+      isFalse,
+    );
+  });
 
   test('两个 provider 实现都存在，主包那条仍是纯委托', () {
     expect(

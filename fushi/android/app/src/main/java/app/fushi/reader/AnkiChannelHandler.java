@@ -11,7 +11,6 @@ import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
-import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -26,7 +25,6 @@ import com.ichi2.anki.FlashCardsContract;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -85,52 +83,10 @@ public class AnkiChannelHandler {
     // 唯一真正需要 Activity 的是运行时权限弹窗 ActivityCompat.requestPermissions；
     // 副 FlutterEngine（popupMain/PopupEngineHolder）无 Activity，此时 activity=null，
     // 权限路径优雅降级（返回 PERMISSION_DENIED，不 NPE），制卡权限已在主 app 授予。
-    /** 单次调用周期内锁定的解析结果槽，区分「未设置」与「解析结果为 null」。 */
-    private static final class TargetSlot {
-        @Nullable
-        final AnkiDroidTarget target;
-
-        TargetSlot(@Nullable AnkiDroidTarget target) {
-            this.target = target;
-        }
-    }
-
-    /** 记录本会话产出的 noteId 所属包名上限，防止跨进程切换目标后旧 ID 误改新收藏同号笔记。 */
-    private static final int MAX_TRACKED_NOTE_OWNERS = 256;
-
     private final Context context;
     @Nullable
     private final Activity activity;
     private final AnkiDroidHelper ankiDroid;
-
-    /**
-     * 当前单次 channel 调用锁定的 {@link AnkiDroidTarget}（由 {@link #requirePermission}
-     * 或辅助进程 off-main 解析填入，在 {@link #dispatch} / 回调的 {@code finally} 中清除）。
-     * 保证单次操作内部（权限检查 → 牌组/笔记类型查表 → 读写 URI）始终指向同一份收藏，
-     * 也避免辅助进程在同一操作里重复发起跨进程 IPC。
-     */
-    private final ThreadLocal<TargetSlot> activeCallTarget = new ThreadLocal<>();
-
-    /**
-     * 本 handler 会话内由 {@code addNote} / {@code findNotesByContent} /
-     * {@code findNotesBySourceId} 产出的 {@code noteId -> packageName} 归属记录。
-     * 主进程切换 Anki 应用后，若常驻副屏/弹窗仍拿旧的裸 noteId 发起覆写、删除、读取或打开，
-     * 拒绝作用到另一份收藏里恰好同号的笔记。
-     */
-    private final Map<Long, String> sessionNoteOwners = Collections.synchronizedMap(
-        new LinkedHashMap<Long, String>(64, 0.75f, true) {
-            @Override
-            protected boolean removeEldestEntry(Map.Entry<Long, String> eldest) {
-                return size() > MAX_TRACKED_NOTE_OWNERS;
-            }
-        });
-
-    /**
-     * 记录「模型行已插入但卡片模板写入失败」的半成品模型（{@code packageName:modelId}）。
-     * 用户重试 {@code createNoteType} 时据此补写模板，而不是仅凭名称与字段数误报「已存在」。
-     */
-    private final Set<String> incompleteCreatedModels =
-        Collections.synchronizedSet(new HashSet<>());
 
     /**
      * BUG-2098：在途的权限请求——{@code requestAnkidroidPermissions} 把 Dart 侧的
@@ -139,10 +95,9 @@ public class AnkiChannelHandler {
      */
     @Nullable
     private MethodChannel.Result pendingPermissionResult;
+    /** 在途权限请求锁定的权限名（发起时解析出的目标的那个），回调只认它。 */
     @Nullable
     private String pendingPermissionName;
-    @Nullable
-    private String pendingPackageName;
 
     /** 主 engine（MainActivity）用：Activity 既作 Context 又能弹权限。 */
     public AnkiChannelHandler(Activity activity) {
@@ -194,6 +149,7 @@ public class AnkiChannelHandler {
                 final ArrayList<Map<String, String>> noteTypeTemplates =
                     call.argument("templates");
 
+                AnkiDroidTarget target;
                 switch (call.method) {
                     case "addNote":
                         if (model == null || deck == null) {
@@ -202,7 +158,7 @@ public class AnkiChannelHandler {
                         } else if (fields == null || fields.isEmpty()) {
                             result.error("INVALID_FIELDS",
                                 "fields is null or empty", null);
-                        } else if (requirePermission(result)) {
+                        } else if ((target = requirePermission(result)) != null) {
                             // BUG-824: addNote was the ONLY provider-touching case
                             // missing the requirePermission guard. Without it an
                             // ungranted permission let addNote() run straight into
@@ -217,7 +173,7 @@ public class AnkiChannelHandler {
                                 // TODO-270 B：返回新建 note 的真实 id（Long），供
                                 // Dart 端 MineOutcome.success(noteId:) 携带，弹窗据此
                                 // 进入「最新可改」第三态、后续 updateNoteFields 覆盖。
-                                Long newNoteId = addNote(model, deck, fields, tags);
+                                Long newNoteId = addNote(target, model, deck, fields, tags);
                                 if (newNoteId == null) {
                                     result.error("ADD_NOTE_FAILED",
                                         "AnkiDroid returned no note id "
@@ -242,9 +198,9 @@ public class AnkiChannelHandler {
                         // TODO-270 C2：读取一个 note 的现有字段（字段名 -> 值）。
                         if (noteIdArg == null) {
                             result.error("MISSING_ARG", "noteId is required", null);
-                        } else if (requirePermission(result)) {
+                        } else if ((target = requirePermission(result)) != null) {
                             try {
-                                result.success(notesInfo(noteIdArg.longValue()));
+                                result.success(notesInfo(target, noteIdArg.longValue()));
                             } catch (Exception e) {
                                 result.error(providerErrorCode(e),
                                     e.getMessage(), null);
@@ -257,9 +213,9 @@ public class AnkiChannelHandler {
                         if (noteIdArg == null || fieldValues == null) {
                             result.error("MISSING_ARG",
                                 "noteId and fieldValues are required", null);
-                        } else if (requirePermission(result)) {
+                        } else if ((target = requirePermission(result)) != null) {
                             try {
-                                String updateError = updateNoteFields(
+                                String updateError = updateNoteFields(target,
                                     noteIdArg.longValue(), fieldValues,
                                     Boolean.TRUE.equals(clearUnspecified), tags);
                                 if (updateError != null) {
@@ -278,9 +234,10 @@ public class AnkiChannelHandler {
                         // 反馈 JNyykxvuY9：撤回刚制的卡 / 在 ✓ 对话框里删卡。
                         if (noteIdArg == null) {
                             result.error("MISSING_ARG", "noteId is required", null);
-                        } else if (requirePermission(result)) {
+                        } else if ((target = requirePermission(result)) != null) {
                             try {
-                                result.success(deleteNote(noteIdArg.longValue()));
+                                result.success(AnkiProviders.forTarget(context, target)
+                                    .deleteNote(noteIdArg.longValue()));
                             } catch (Exception e) {
                                 result.error(providerErrorCode(e),
                                     e.getMessage(), null);
@@ -290,9 +247,9 @@ public class AnkiChannelHandler {
                     case "findNotesBySourceId":
                         if (sourceId == null || !sourceId.matches(SOURCE_ID_PATTERN)) {
                             result.error("INVALID_ARG", "Invalid card source ID", null);
-                        } else if (requirePermission(result)) {
+                        } else if ((target = requirePermission(result)) != null) {
                             try {
-                                result.success(findNotesBySourceId(sourceId));
+                                result.success(findNotesBySourceId(target, sourceId));
                             } catch (Exception e) {
                                 result.error(providerErrorCode(e), e.getMessage(), null);
                             }
@@ -307,9 +264,9 @@ public class AnkiChannelHandler {
                         if (models == null || key == null) {
                             result.error("MISSING_ARG",
                                 "models and key are required", null);
-                        } else if (requirePermission(result)) {
+                        } else if ((target = requirePermission(result)) != null) {
                             try {
-                                result.success(findNotesByContent(
+                                result.success(findNotesByContent(target,
                                     models, key, reading, readingFieldIndices));
                             } catch (Exception e) {
                                 result.error(providerErrorCode(e),
@@ -322,9 +279,9 @@ public class AnkiChannelHandler {
                         // 第一字段原文。
                         if (model == null) {
                             result.error("MISSING_ARG", "model is required", null);
-                        } else if (requirePermission(result)) {
+                        } else if ((target = requirePermission(result)) != null) {
                             try {
-                                result.success(listFirstFields(model));
+                                result.success(listFirstFields(target, model));
                             } catch (Exception e) {
                                 result.error(providerErrorCode(e), e.getMessage(), null);
                             }
@@ -335,33 +292,29 @@ public class AnkiChannelHandler {
                         if (noteIdArg == null) {
                             result.error("MISSING_ARG", "noteId is required", null);
                         } else {
-                            handleOpenNote(noteIdArg.longValue(), result);
+                            try {
+                                result.success(openNote(noteIdArg.longValue()));
+                            } catch (Exception e) {
+                                result.error("OPEN_NOTE_FAILED",
+                                    e.getMessage(), null);
+                            }
                         }
                         break;
                     case "checkForDuplicates":
+                        // 反馈 JAEwvc6Lmr：没授权 = 没问到，不能回 false 冒充「查过了、
+                        // 没有」——Dart 侧离线已制卡缓存靠这个区别决定是否退回本地词表。
+                        // requirePermission 只报错、不弹授权框（查重在渲染路径上逐词条发起）。
                         if (models == null || key == null) {
                             result.error("MISSING_ARG",
                                 "models and key are required", null);
-                        } else {
-                            // HBK-AUDIT-020 + 单次解析锁定目标：避免权限检查与后续查重
-                            // 各自独立解析目标造成跨库窗口或重复 IPC。
+                        } else if ((target = requirePermission(result)) != null) {
+                            // HBK-AUDIT-020: the dupe-check queries the AnkiDroid
+                            // ContentProvider, which can throw (provider disabled
+                            // mid-session, SecurityException, null cursor). Always
+                            // complete the result.
                             try {
-                                final AnkiDroidTarget dupeTarget =
-                                    AnkiTargetAccess.resolve(context);
-                                final String dupePerm = dupeTarget == null
-                                    ? READ_WRITE_PERMISSION
-                                    : dupeTarget.permission;
-                                if (ankiDroid.shouldRequestPermission(dupePerm)) {
-                                    // 反馈 JAEwvc6Lmr：没授权 = 没问到，不能回 false 冒充「查过了、
-                                    // 没有」——Dart 侧离线已制卡缓存靠这个区别决定是否退回本地词表。
-                                    // 这里只报错、不弹授权框（查重在渲染路径上逐词条发起）。
-                                    result.error("PERMISSION_DENIED",
-                                        "AnkiDroid permission not granted.", null);
-                                } else {
-                                    activeCallTarget.set(new TargetSlot(dupeTarget));
-                                    result.success(checkForDuplicates(
-                                        models, key, reading, readingFieldIndices));
-                                }
+                                result.success(checkForDuplicates(target,
+                                    models, key, reading, readingFieldIndices));
                             } catch (Exception e) {
                                 result.error("DUPE_CHECK_FAILED",
                                     e.getMessage(), null);
@@ -369,9 +322,9 @@ public class AnkiChannelHandler {
                         }
                         break;
                     case "getDecks":
-                        if (requirePermission(result)) {
+                        if ((target = requirePermission(result)) != null) {
                             try {
-                                result.success(requireProvider().getDeckList());
+                                result.success(AnkiProviders.forTarget(context, target).getDeckList());
                             } catch (Exception e) {
                                 result.error(providerErrorCode(e),
                                     e.getMessage(), null);
@@ -379,9 +332,9 @@ public class AnkiChannelHandler {
                         }
                         break;
                     case "getModelList":
-                        if (requirePermission(result)) {
+                        if ((target = requirePermission(result)) != null) {
                             try {
-                                result.success(requireProvider().getModelList(0));
+                                result.success(AnkiProviders.forTarget(context, target).getModelList(0));
                             } catch (Exception e) {
                                 result.error(providerErrorCode(e),
                                     e.getMessage(), null);
@@ -392,9 +345,9 @@ public class AnkiChannelHandler {
                         if (model == null) {
                             result.error("MISSING_ARG",
                                 "model is required", null);
-                        } else if (requirePermission(result)) {
+                        } else if ((target = requirePermission(result)) != null) {
                             try {
-                                final AnkiProvider api = requireProvider();
+                                final AnkiProvider api = AnkiProviders.forTarget(context, target);
                                 Long mid = ankiDroid.findModelIdByName(api, model, 1);
                                 if (mid == null) {
                                     result.error("MODEL_NOT_FOUND",
@@ -420,14 +373,14 @@ public class AnkiChannelHandler {
                                 || noteTypeFields.isEmpty()) {
                             result.error("MISSING_ARG",
                                 "noteTypeName and noteTypeFields are required", null);
-                        } else if (requirePermission(result)) {
+                        } else if ((target = requirePermission(result)) != null) {
                             try {
                                 // BUG-2380: true = created now, false = already
                                 // there. Dart needs the difference for its
                                 // "created" vs "already existed" message and no
                                 // longer runs a second, disagreeing existence
                                 // check of its own.
-                                result.success(createNoteType(noteTypeName,
+                                result.success(createNoteType(target, noteTypeName,
                                     noteTypeFields, cardName, front, back, css));
                             } catch (Exception e) {
                                 result.error("CREATE_MODEL_FAILED",
@@ -446,9 +399,9 @@ public class AnkiChannelHandler {
                         if (noteTypeName == null) {
                             result.error("MISSING_ARG",
                                 "noteTypeName is required", null);
-                        } else if (requirePermission(result)) {
+                        } else if ((target = requirePermission(result)) != null) {
                             try {
-                                result.success(readNoteType(noteTypeName));
+                                result.success(readNoteType(target, noteTypeName));
                             } catch (Exception e) {
                                 result.error(providerErrorCode(e),
                                     e.getMessage(), null);
@@ -459,10 +412,10 @@ public class AnkiChannelHandler {
                         if (noteTypeName == null || css == null) {
                             result.error("MISSING_ARG",
                                 "noteTypeName and css are required", null);
-                        } else if (requirePermission(result)) {
+                        } else if ((target = requirePermission(result)) != null) {
                             try {
                                 result.success(
-                                    updateNoteTypeStyling(noteTypeName, css));
+                                    updateNoteTypeStyling(target, noteTypeName, css));
                             } catch (Exception e) {
                                 result.error(providerErrorCode(e),
                                     e.getMessage(), null);
@@ -473,9 +426,9 @@ public class AnkiChannelHandler {
                         if (noteTypeName == null || noteTypeTemplates == null) {
                             result.error("MISSING_ARG",
                                 "noteTypeName and templates are required", null);
-                        } else if (requirePermission(result)) {
+                        } else if ((target = requirePermission(result)) != null) {
                             try {
-                                result.success(updateNoteTypeTemplates(
+                                result.success(updateNoteTypeTemplates(target,
                                     noteTypeName, noteTypeTemplates));
                             } catch (Exception e) {
                                 result.error(providerErrorCode(e),
@@ -487,7 +440,7 @@ public class AnkiChannelHandler {
                         if (deckName == null) {
                             result.error("MISSING_ARG",
                                 "deckName is required", null);
-                        } else if (requirePermission(result)) {
+                        } else if ((target = requirePermission(result)) != null) {
                             try {
                                 // BUG-2380: addNewDeck's return value is the
                                 // *only* success signal the provider gives us
@@ -508,7 +461,7 @@ public class AnkiChannelHandler {
                                 // was exact, and when they disagreed Dart asked
                                 // for a creation that this branch silently
                                 // skipped while still reporting success.
-                                final AnkiProvider api = requireProvider();
+                                final AnkiProvider api = AnkiProviders.forTarget(context, target);
                                 if (ankiDroid.findDeckIdByName(api, deckName) != null) {
                                     result.success(false);
                                 } else if (api.addNewDeck(deckName) == null) {
@@ -529,8 +482,8 @@ public class AnkiChannelHandler {
                         break;
                     case "hasAnkidroidPermission":
                         // 只查不弹框：制卡前的模板探测不能替后面的加卡再弹一次授权框
-                        // （BUG-2869）。辅助进程把跨进程目标解析放到后台执行器，避免阻塞 UI。
-                        handleHasAnkidroidPermission(result);
+                        // （BUG-2869）。
+                        result.success(!ankiDroid.shouldRequestPermission());
                         break;
                     case "openAnkiPermissionSettings":
                         // BUG-2098：永久拒绝后系统不再弹框，唯一出路是应用详情页里的
@@ -545,14 +498,14 @@ public class AnkiChannelHandler {
                     case "activeAnkiApp": {
                         // 离线已制卡缓存的作用域要分清是哪一份的收藏：只回包名，不查
                         // 应用名 / 授权（每次查词判重都会问）。
-                        final AnkiDroidTarget activeTarget = AnkiTargetAccess.resolve(context);
+                        final AnkiDroidTarget activeTarget = AnkiDroidTarget.resolve(context);
                         result.success(activeTarget == null ? null : activeTarget.packageName);
                         break;
                     }
                     case "setAnkiApp": {
                         // null = 自动。不在候选表里的包名拒收（manifest 没声明它）。
                         final String chosen = call.argument("package");
-                        if (!AnkiTargetAccess.setPreferredPackage(context, chosen)) {
+                        if (!AnkiDroidTarget.setPreferredPackage(context, chosen)) {
                             result.error("ANKI_APP_UNSUPPORTED",
                                 "Not an AnkiDroid-API app Fushi can reach: " + chosen, null);
                             break;
@@ -570,7 +523,8 @@ public class AnkiChannelHandler {
                         // needs READ_WRITE_DATABASE. Guard it like addNote so an
                         // ungranted permission returns PERMISSION_DENIED (+ pops the
                         // system dialog) instead of throwing a raw SecurityException.
-                        if (!requirePermission(result)) {
+                        target = requirePermission(result);
+                        if (target == null) {
                             break;
                         }
                         File file = new File(filename);
@@ -583,8 +537,9 @@ public class AnkiChannelHandler {
                         Uri fileUri = FileProvider.getUriForFile(
                             context, BuildConfig.APPLICATION_ID + ".provider", file);
                         // BUG-2195：授给实际安装的那个包。写死主包时，并行版拿不到
-                        // 这个 URI 的读权限，媒体插入必失败。复用 requirePermission 已锁定的目标。
-                        final AnkiDroidTarget mediaTarget = requireTarget();
+                        // 这个 URI 的读权限，媒体插入必失败。授权与插入都用 requirePermission
+                        // 解析出的同一个目标。
+                        final AnkiDroidTarget mediaTarget = target;
                         context.grantUriPermission(mediaTarget.packageName, fileUri,
                             Intent.FLAG_GRANT_READ_URI_PERMISSION);
                         ContentValues contentValues = new ContentValues();
@@ -628,11 +583,7 @@ public class AnkiChannelHandler {
     private void dispatch(@NonNull MethodCall call, @NonNull MethodChannel.Result result,
             @NonNull Consumer<MethodChannel.Result> handleCall) {
         if (runsOnMainThread(call.method)) {
-            try {
-                handleCall.accept(result);
-            } finally {
-                activeCallTarget.remove();
-            }
+            handleCall.accept(result);
             return;
         }
         final MethodChannel.Result reply = new MainThreadResult(result);
@@ -644,8 +595,6 @@ public class AnkiChannelHandler {
                 // 分类与各分支自己的 catch 同一个函数：addNote 只接 IllegalStateException，
                 // 「collection is not available」落到这里时也得是可本地化的那个码。
                 reply.error(providerErrorCode(t), String.valueOf(t.getMessage()), null);
-            } finally {
-                activeCallTarget.remove();
             }
         });
     }
@@ -659,7 +608,7 @@ public class AnkiChannelHandler {
     private Map<String, Object> ankiAppsSnapshot() {
         final PackageManager pm = context.getPackageManager();
         final List<Map<String, Object>> apps = new ArrayList<>();
-        for (final AnkiDroidTarget target : AnkiTargetAccess.installed(context)) {
+        for (final AnkiDroidTarget target : AnkiDroidTarget.installed(context)) {
             final Map<String, Object> app = new LinkedHashMap<>();
             app.put("package", target.packageName);
             app.put("label", appLabel(pm, target.packageName));
@@ -668,10 +617,10 @@ public class AnkiChannelHandler {
                     == PackageManager.PERMISSION_GRANTED);
             apps.add(app);
         }
-        final AnkiDroidTarget active = AnkiTargetAccess.resolve(context);
+        final AnkiDroidTarget active = AnkiDroidTarget.resolve(context);
         final Map<String, Object> snapshot = new LinkedHashMap<>();
         snapshot.put("apps", apps);
-        snapshot.put("preferred", AnkiTargetAccess.preferredPackage(context));
+        snapshot.put("preferred", AnkiDroidTarget.preferredPackage(context));
         snapshot.put("active", active == null ? null : active.packageName);
         return snapshot;
     }
@@ -724,140 +673,17 @@ public class AnkiChannelHandler {
     }
 
     /**
-     * 取本次调用已锁定的有效目标（无槽时解析一次）；目标不在时显式报错，绝不返回 null。
-     */
-    @NonNull
-    private AnkiDroidTarget requireTarget() {
-        final TargetSlot slot = activeCallTarget.get();
-        final AnkiDroidTarget target = slot != null
-            ? slot.target
-            : AnkiTargetAccess.resolve(context);
-        if (target == null) {
-            throw new IllegalStateException("AnkiDroid is unavailable");
-        }
-        if (slot == null) {
-            activeCallTarget.set(new TargetSlot(target));
-        }
-        return target;
-    }
-
-    /** 按需取本次调用锁定目标的 provider；目标不在时显式报错，绝不返回 null 给调用方解引用。 */
-    @NonNull
-    private AnkiProvider requireProvider() {
-        return AnkiProviders.forTarget(context, requireTarget());
-    }
-
-    private void recordNoteOwner(long noteId, @NonNull AnkiDroidTarget target) {
-        if (noteId > 0) {
-            sessionNoteOwners.put(noteId, target.packageName);
-        }
-    }
-
-    @Nullable
-    private String foreignNoteOwner(long noteId, @NonNull AnkiDroidTarget target) {
-        final String owner = sessionNoteOwners.get(noteId);
-        return (owner != null && !owner.equals(target.packageName)) ? owner : null;
-    }
-
-    private static String incompleteModelKey(@NonNull AnkiDroidTarget target, long modelId) {
-        return target.packageName + ":" + modelId;
-    }
-
-    private void handleHasAnkidroidPermission(MethodChannel.Result result) {
-        if (AnkiTargetAccess.isMainProcess(context)) {
-            result.success(!ankiDroid.shouldRequestPermission());
-            return;
-        }
-        final MethodChannel.Result reply = new MainThreadResult(result);
-        PROVIDER_IO.execute(() -> {
-            try {
-                final AnkiDroidTarget target = AnkiTargetAccess.resolve(context);
-                final String perm = target == null ? READ_WRITE_PERMISSION : target.permission;
-                reply.success(!ankiDroid.shouldRequestPermission(perm));
-            } catch (Throwable t) {
-                reply.error(providerErrorCode(t), String.valueOf(t.getMessage()), null);
-            }
-        });
-    }
-
-    private void handleOpenNote(long noteId, MethodChannel.Result result) {
-        if (AnkiTargetAccess.isMainProcess(context)) {
-            try {
-                result.success(openNote(noteId));
-            } catch (Exception e) {
-                result.error("OPEN_NOTE_FAILED", e.getMessage(), null);
-            }
-            return;
-        }
-        final MethodChannel.Result reply = new MainThreadResult(result);
-        PROVIDER_IO.execute(() -> {
-            final AnkiDroidTarget target;
-            try {
-                target = AnkiTargetAccess.resolve(context);
-            } catch (Throwable t) {
-                reply.error("OPEN_NOTE_FAILED", String.valueOf(t.getMessage()), null);
-                return;
-            }
-            MainThreadResult.onMain(() -> {
-                activeCallTarget.set(new TargetSlot(target));
-                try {
-                    reply.success(openNote(noteId));
-                } catch (Throwable t) {
-                    reply.error("OPEN_NOTE_FAILED", String.valueOf(t.getMessage()), null);
-                } finally {
-                    activeCallTarget.remove();
-                }
-            });
-        });
-    }
-
-    /**
      * BUG-2098：发起 AnkiDroid 运行时权限请求，并**等到用户答复**再 resolve。
      *
      * <p>单次请求固定同一个解析出的 {@link AnkiDroidTarget}（锁定包名与权限名），并在
      * 弹窗前核验 provider 归属、系统权限定义及本包声明：缺任何一项都回 {@code unavailable}，
-     * 绝不交由系统静默判拒后误报成「用户永久拒绝」。辅助进程将跨进程目标解析放到后台执行器，
-     * 避免阻塞 UI 主线程。
+     * 绝不交由系统静默判拒后误报成「用户永久拒绝」。
      *
      * <p>五种终态见 {@code PERM_*} 常量。注意先判「是否已授权」再判 activity：副
      * engine 无 Activity 但权限早在主 app 授予过时，仍须回 {@code granted}（BUG-865）。
      */
     private void requestAnkidroidPermissions(MethodChannel.Result result) {
-        if (!AnkiTargetAccess.isMainProcess(context)) {
-            final MethodChannel.Result reply = new MainThreadResult(result);
-            PROVIDER_IO.execute(() -> {
-                final AnkiDroidTarget target;
-                try {
-                    target = AnkiTargetAccess.resolve(context);
-                } catch (Throwable t) {
-                    reply.error(providerErrorCode(t), String.valueOf(t.getMessage()), null);
-                    return;
-                }
-                final boolean requestable = target != null
-                    && ankiDroid.shouldRequestPermission(target.permission)
-                    && ankiDroid.isPermissionRequestable(target);
-                MainThreadResult.onMain(() ->
-                    finishRequestAnkidroidPermissions(target, requestable, reply));
-            });
-            return;
-        }
-        final AnkiDroidTarget target;
-        try {
-            target = AnkiTargetAccess.resolve(context);
-        } catch (RuntimeException e) {
-            result.error(providerErrorCode(e), e.getMessage(), null);
-            return;
-        }
-        final boolean requestable = target != null
-            && ankiDroid.shouldRequestPermission(target.permission)
-            && ankiDroid.isPermissionRequestable(target);
-        finishRequestAnkidroidPermissions(target, requestable, result);
-    }
-
-    private void finishRequestAnkidroidPermissions(
-            @Nullable AnkiDroidTarget target,
-            boolean requestable,
-            MethodChannel.Result result) {
+        final AnkiDroidTarget target = AnkiDroidTarget.resolve(context);
         if (target == null) {
             // AnkiDroid 没装/API 被禁：READ_WRITE_DATABASE 由目标包定义，没有任
             // 何包定义它时 requestPermissions 会立即静默判拒且不弹框——报「去设置授权」
@@ -869,7 +695,7 @@ public class AnkiChannelHandler {
             result.success(PERM_GRANTED);
             return;
         }
-        if (!requestable) {
+        if (!ankiDroid.isPermissionRequestable(target)) {
             result.success(PERM_UNAVAILABLE);
             return;
         }
@@ -885,7 +711,6 @@ public class AnkiChannelHandler {
         }
         pendingPermissionResult = result;
         pendingPermissionName = target.permission;
-        pendingPackageName = target.packageName;
         try {
             ankiDroid.requestPermission(activity, target.permission, AD_PERM_REQUEST);
         } catch (RuntimeException e) {
@@ -897,7 +722,6 @@ public class AnkiChannelHandler {
     private void clearPendingPermission() {
         pendingPermissionResult = null;
         pendingPermissionName = null;
-        pendingPackageName = null;
     }
 
     /**
@@ -977,11 +801,14 @@ public class AnkiChannelHandler {
      * {@code _ensurePermission()}（AnkiRepository 里那条），否则该入口再也弹
      * 不出权限框，只剩 PERMISSION_DENIED。守卫见
      * {@code packages/fushi_anki/test/ankidroid_permission_flow_test.dart}。
+     *
+     * @return 已授权的本次调用目标；没有可用目标 / 未授权时已回过错误，返回 {@code null}。
      */
-    private boolean requirePermission(MethodChannel.Result result) {
-        // 单次解析并锁定目标到本调用周期，避免权限检查与随后的牌组/笔记类型查找、
-        // 读写 URI 之间发生跨进程目标切换或重复 Binder IPC。
-        final AnkiDroidTarget target = AnkiTargetAccess.resolve(context);
+    @Nullable
+    private AnkiDroidTarget requirePermission(MethodChannel.Result result) {
+        // 一次调用只解析一次目标，之后的牌组 / 笔记类型查找与读写 URI 都显式拿这个
+        // target（不再各自 resolve）：调用中途用户切了「Anki 应用」也不会一半落在旧那份。
+        final AnkiDroidTarget target = AnkiDroidTarget.resolve(context);
         if (target == null) {
             if (ankiDroid.shouldRequestPermission(READ_WRITE_PERMISSION)) {
                 result.error("PERMISSION_DENIED",
@@ -994,16 +821,15 @@ public class AnkiChannelHandler {
                         + "(not installed, or the API is disabled in AnkiDroid).",
                     null);
             }
-            return false;
+            return null;
         }
         if (ankiDroid.shouldRequestPermission(target.permission)) {
             result.error("PERMISSION_DENIED",
                 "AnkiDroid permission not granted. Please grant and retry.",
                 null);
-            return false;
+            return null;
         }
-        activeCallTarget.set(new TargetSlot(target));
-        return true;
+        return target;
     }
 
     /**
@@ -1017,9 +843,8 @@ public class AnkiChannelHandler {
      *
      * @throws IllegalStateException if the note type cannot be found.
      */
-    private Long addNote(String model, String deck,
+    private Long addNote(AnkiDroidTarget target, String model, String deck,
                          ArrayList<String> fields, ArrayList<String> tags) {
-        final AnkiDroidTarget target = requireTarget();
         final AnkiProvider api = AnkiProviders.forTarget(context, target);
 
         long deckId;
@@ -1049,26 +874,7 @@ public class AnkiChannelHandler {
             allTags.addAll(tags);
         }
 
-        final Long noteId = api.addNote(modelId, deckId, fields.toArray(new String[0]), allTags);
-        if (noteId != null) {
-            recordNoteOwner(noteId, target);
-        }
-        return noteId;
-    }
-
-    private boolean deleteNote(long noteId) {
-        final AnkiDroidTarget target = requireTarget();
-        final String foreignOwner = foreignNoteOwner(noteId, target);
-        if (foreignOwner != null) {
-            throw new IllegalStateException(
-                "Refusing to delete note " + noteId + " owned by " + foreignOwner
-                    + " while active Anki app is " + target.packageName);
-        }
-        final boolean deleted = AnkiProviders.forTarget(context, target).deleteNote(noteId);
-        if (deleted) {
-            sessionNoteOwners.remove(noteId);
-        }
-        return deleted;
+        return api.addNote(modelId, deckId, fields.toArray(new String[0]), allTags);
     }
 
     /**
@@ -1083,11 +889,7 @@ public class AnkiChannelHandler {
      * @return {@code name -> value} (insertion-ordered by field order), or
      *         {@code null} if the note no longer exists / its model is gone.
      */
-    private Map<String, String> notesInfo(long noteId) {
-        final AnkiDroidTarget target = requireTarget();
-        if (foreignNoteOwner(noteId, target) != null) {
-            return null;
-        }
+    private Map<String, String> notesInfo(AnkiDroidTarget target, long noteId) {
         final AnkiProvider api = AnkiProviders.forTarget(context, target);
         AnkiNote note = api.getNote(noteId);
         if (note == null) {
@@ -1125,14 +927,9 @@ public class AnkiChannelHandler {
      * @return {@code null} on success, or a human-readable error string when the
      *         note / its model cannot be found or AnkiDroid refused the update.
      */
-    private String updateNoteFields(long noteId, Map<String, String> fieldValues,
+    private String updateNoteFields(AnkiDroidTarget target, long noteId,
+                                    Map<String, String> fieldValues,
                                     boolean clearUnspecified, List<String> tags) {
-        final AnkiDroidTarget target = requireTarget();
-        final String foreignOwner = foreignNoteOwner(noteId, target);
-        if (foreignOwner != null) {
-            return "Note " + noteId + " belongs to " + foreignOwner
-                + ", not active " + target.packageName;
-        }
         final AnkiProvider api = AnkiProviders.forTarget(context, target);
         AnkiNote note = api.getNote(noteId);
         if (note == null) {
@@ -1210,10 +1007,10 @@ public class AnkiChannelHandler {
         }
     }
 
-    private boolean checkForDuplicates(ArrayList<String> models, String key,
+    private boolean checkForDuplicates(AnkiDroidTarget target,
+                                       ArrayList<String> models, String key,
                                        String reading,
                                        ArrayList<Integer> readingFieldIndices) {
-        final AnkiDroidTarget target = requireTarget();
         final AnkiProvider api = AnkiProviders.forTarget(context, target);
         final String normalizedReading = (reading == null || reading.isEmpty())
             ? null
@@ -1261,9 +1058,9 @@ public class AnkiChannelHandler {
      *         newest-first; empty when nothing matches.
      */
     private List<Map<String, Object>> findNotesByContent(
+            AnkiDroidTarget target,
             ArrayList<String> models, String key, String reading,
             ArrayList<Integer> readingFieldIndices) {
-        final AnkiDroidTarget target = requireTarget();
         final AnkiProvider api = AnkiProviders.forTarget(context, target);
         final String normalizedReading = (reading == null || reading.isEmpty())
             ? null
@@ -1292,7 +1089,6 @@ public class AnkiChannelHandler {
                     }
                 }
                 long id = note.getId();
-                recordNoteOwner(id, target);
                 String preview = noteFields.length > 0 && noteFields[0] != null
                         ? noteFields[0] : "";
                 byId.put(id, preview);
@@ -1321,8 +1117,7 @@ public class AnkiChannelHandler {
      * {@code fushi://source} href (BUG-2527 removed the redundant marker tag).
      * Rebase to the selected installation so parallel AnkiDroid builds work too.
      */
-    private List<Long> findNotesBySourceId(String sourceId) {
-        final AnkiDroidTarget target = requireTarget();
+    private List<Long> findNotesBySourceId(AnkiDroidTarget target, String sourceId) {
         final List<Long> ids = new ArrayList<>();
         try (Cursor cursor = context.getContentResolver().query(
                 AnkiUris.notes(target),
@@ -1335,10 +1130,7 @@ public class AnkiChannelHandler {
             final int idIndex = cursor.getColumnIndexOrThrow(FlashCardsContract.Note._ID);
             while (cursor.moveToNext()) {
                 final long id = cursor.getLong(idIndex);
-                if (id > 0 && !ids.contains(id)) {
-                    recordNoteOwner(id, target);
-                    ids.add(id);
-                }
+                if (id > 0 && !ids.contains(id)) ids.add(id);
             }
         }
         return ids;
@@ -1375,8 +1167,7 @@ public class AnkiChannelHandler {
      * not receive every glossary body. A null cursor is a failed lookup, never an
      * empty collection: the caller would otherwise wipe its cache.
      */
-    private List<String> listFirstFields(String model) {
-        final AnkiDroidTarget target = requireTarget();
+    private List<String> listFirstFields(AnkiDroidTarget target, String model) {
         final AnkiProvider api = AnkiProviders.forTarget(context, target);
         final Long mid = ankiDroid.findModelIdByName(api, model, 1);
         final List<String> out = new ArrayList<>();
@@ -1447,13 +1238,7 @@ public class AnkiChannelHandler {
             + Uri.encode("nid:" + noteId));
         Intent intent = new Intent(Intent.ACTION_VIEW, browserUri);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        final TargetSlot slot = activeCallTarget.get();
-        final AnkiDroidTarget target = slot != null
-            ? slot.target
-            : AnkiTargetAccess.resolve(context);
-        if (target != null && foreignNoteOwner(noteId, target) != null) {
-            return false;
-        }
+        final AnkiDroidTarget target = AnkiDroidTarget.resolve(context);
         if (target != null) {
             intent.setPackage(target.packageName);
         }
@@ -1484,57 +1269,82 @@ public class AnkiChannelHandler {
      * Dart compared names for exact equality, so a collection where the two
      * disagreed made Dart ask for a creation that this method silently skipped
      * while reporting success).
+     *
+     * <p>Note-type creation through the provider is two steps (insert the model
+     * row, which comes with placeholder templates, then write each template). If
+     * the second step failed earlier, the model exists with the provider's
+     * placeholder template and empty-looking cards. Whether that happened is read
+     * back from AnkiDroid itself ({@link #hasPlaceholderTemplate}), not remembered
+     * in this process, so a retry after an app restart still completes it.
      */
-    private boolean createNoteType(String name, ArrayList<String> fields,
+    private boolean createNoteType(AnkiDroidTarget target, String name,
+                                   ArrayList<String> fields,
                                    String cardName, String front, String back,
                                    String css) {
-        final AnkiDroidTarget target = requireTarget();
         final AnkiProvider api = AnkiProviders.forTarget(context, target);
-        // Idempotent: a model with this name + field count already exists.
-        // If it was left half-created by an earlier template update failure in
-        // this session, repair its template instead of falsely reporting success.
         final Long existingMid = ankiDroid.findModelIdByName(api, name, fields.size());
         if (existingMid != null) {
-            final String incompleteKey = incompleteModelKey(target, existingMid);
-            if (!incompleteCreatedModels.contains(incompleteKey)) {
+            if (!hasPlaceholderTemplate(target, api, existingMid)) {
                 return false;
             }
             final ContentValues template = new ContentValues();
             template.put(FlashCardsContract.CardTemplate.NAME, cardName);
             template.put(FlashCardsContract.CardTemplate.QUESTION_FORMAT, front);
             template.put(FlashCardsContract.CardTemplate.ANSWER_FORMAT, back);
-            final int updated = context.getContentResolver().update(
-                AnkiUris.modelTemplate(target, existingMid, 0),
-                template, null, null);
-            if (updated <= 0) {
+            if (context.getContentResolver().update(
+                    AnkiUris.modelTemplate(target, existingMid, 0),
+                    template, null, null) <= 0) {
                 throw new IllegalStateException(
-                    "AnkiDroid note type " + existingMid
-                        + " still failed to update template 0 on retry");
+                    "AnkiDroid refused to write the card template of note type "
+                        + name + " (" + existingMid + ")");
             }
-            incompleteCreatedModels.remove(incompleteKey);
             return true;
         }
-        final Long modelId;
-        try {
-            modelId = api.addNewCustomModel(
-                name,
-                fields.toArray(new String[0]),
-                new String[] { cardName },
-                new String[] { front },
-                new String[] { back },
-                css,
-                null,
-                null
-            );
-        } catch (DirectAnkiProvider.IncompleteNoteTypeException e) {
-            incompleteCreatedModels.add(incompleteModelKey(target, e.modelId));
-            throw e;
-        }
+        final Long modelId = api.addNewCustomModel(
+            name,
+            fields.toArray(new String[0]),
+            new String[] { cardName },
+            new String[] { front },
+            new String[] { back },
+            css,
+            null,
+            null
+        );
         if (modelId == null) {
             throw new IllegalStateException(
                 "AnkiDroid refused to create the note type: " + name);
         }
         return true;
+    }
+
+    /**
+     * 笔记类型 [mid] 的第 0 张卡模板是否还是 provider 建模型时塞的占位模板（即「模型行
+     * 已插入、模板没写进去」的半成品）。判据取 AnkiDroid {@code CardContentProvider}
+     * 插入模型时的写法：正面 {@code {{第一字段}}}，背面
+     * {@code {{FrontSide}}<分隔>{{第二字段（只有一个字段时是第一字段）}}}，分隔在上游源码
+     * 里是字面的 {@code \n\n<hr id=answer>\n\n}（Kotlin 字符串里转义了反斜杠），也认
+     * 真换行的写法。只认这一模一样的占位，用户自己改过的模板一律不动。
+     */
+    private boolean hasPlaceholderTemplate(
+            AnkiDroidTarget target, AnkiProvider api, long mid) {
+        final String[] fieldNames = api.getFieldList(mid);
+        if (fieldNames == null || fieldNames.length == 0) {
+            throw new IllegalStateException("AnkiDroid returned no fields for note type " + mid);
+        }
+        final List<Map<String, Object>> templates =
+            readNoteTypeTemplates(context.getContentResolver(), target, mid);
+        if (templates.isEmpty()) {
+            throw new IllegalStateException(
+                "AnkiDroid returned no card templates for note type " + mid);
+        }
+        final Map<String, Object> first = templates.get(0);
+        final String question = (String) first.get("front");
+        final String answer = (String) first.get("back");
+        final String answerField = fieldNames.length > 1 ? fieldNames[1] : fieldNames[0];
+        final String hr = "<hr id=answer>";
+        return ("{{" + fieldNames[0] + "}}").equals(question)
+            && (("{{FrontSide}}\\n\\n" + hr + "\\n\\n{{" + answerField + "}}").equals(answer)
+                || ("{{FrontSide}}\n\n" + hr + "\n\n{{" + answerField + "}}").equals(answer));
     }
 
     /**
@@ -1546,8 +1356,7 @@ public class AnkiChannelHandler {
      * 字符串返回（{@link FlashCardsContract.Model#FIELD_NAMES}），这里拆回列表。
      */
     @Nullable
-    private Map<String, Object> readNoteType(String name) {
-        final AnkiDroidTarget target = requireTarget();
+    private Map<String, Object> readNoteType(AnkiDroidTarget target, String name) {
         final AnkiProvider api = AnkiProviders.forTarget(context, target);
         final Long mid = ankiDroid.findModelIdByName(api, name, 1);
         if (mid == null) return null;
@@ -1587,7 +1396,11 @@ public class AnkiChannelHandler {
                     FlashCardsContract.CardTemplate.ANSWER_FORMAT,
                 },
                 null, null, null)) {
-            if (cursor == null) return templates;
+            // null cursor = 查询失败，不是「没有模板」：当成空会让调用方误判。
+            if (cursor == null) {
+                throw new IllegalStateException(
+                    "AnkiDroid card template query returned no cursor for note type " + mid);
+            }
             while (cursor.moveToNext()) {
                 final Map<String, Object> tmpl = new LinkedHashMap<>();
                 tmpl.put("ord", cursor.getInt(0));
@@ -1604,8 +1417,8 @@ public class AnkiChannelHandler {
      * 覆写已存在 note type 的 styling（CSS）。note type 不存在或 provider 没
      * 认下这次改动返回 {@code false}；provider 抛错照抛（调用方转错误码）。
      */
-    private boolean updateNoteTypeStyling(String name, String newCss) {
-        final AnkiDroidTarget target = requireTarget();
+    private boolean updateNoteTypeStyling(
+            AnkiDroidTarget target, String name, String newCss) {
         final AnkiProvider api = AnkiProviders.forTarget(context, target);
         final Long mid = ankiDroid.findModelIdByName(api, name, 1);
         if (mid == null) return false;
@@ -1626,8 +1439,7 @@ public class AnkiChannelHandler {
      * @return 是否至少有一张模板被真正改写。
      */
     private boolean updateNoteTypeTemplates(
-            String name, List<Map<String, String>> templates) {
-        final AnkiDroidTarget target = requireTarget();
+            AnkiDroidTarget target, String name, List<Map<String, String>> templates) {
         final AnkiProvider api = AnkiProviders.forTarget(context, target);
         final Long mid = ankiDroid.findModelIdByName(api, name, 1);
         if (mid == null) return false;

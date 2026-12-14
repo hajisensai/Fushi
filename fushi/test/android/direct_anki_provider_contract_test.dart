@@ -99,6 +99,18 @@ public abstract class Context {
     private final java.util.Map<String, SharedPreferences> prefs = new java.util.HashMap<>();
     public abstract PackageManager getPackageManager();
     public abstract ContentResolver getContentResolver();
+    // AnkiDroidTarget 的「Anki 应用」选择文件所在目录（每个 Context 一个临时目录）。
+    private java.io.File noBackupDir;
+    public java.io.File getNoBackupFilesDir() {
+        if (noBackupDir == null) {
+            try {
+                noBackupDir = java.nio.file.Files.createTempDirectory("fushi-nobackup").toFile();
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return noBackupDir;
+    }
     // AnkiDroidTarget 读「Anki 应用」的指定：内存版足够（没有指定 = 自动）。
     public SharedPreferences getSharedPreferences(String name, int mode) {
         return prefs.computeIfAbsent(name, k -> new SharedPreferences());
@@ -633,12 +645,11 @@ public final class DirectProviderHarness {
                         "",
                         null,
                         null);
-                } catch (DirectAnkiProvider.IncompleteNoteTypeException e) {
-                    threw = e.modelId == 6000L
-                        && e.getMessage().contains("6000")
+                } catch (IllegalStateException e) {
+                    threw = e.getMessage().contains("6000")
                         && e.getMessage().contains("template 1");
                 }
-                check(threw, "expected IncompleteNoteTypeException when template update returns 0");
+                check(threw, "expected IllegalStateException naming the model when template update returns 0");
                 break;
             }
             case "checksum-and-duplicate-match-nfc-html-img-entities": {

@@ -52,14 +52,14 @@ public class AnkiDroidHelper {
      * @return true if the API is available to use
      */
     public static boolean isApiAvailable(Context context) {
-        return AnkiTargetAccess.resolve(context) != null;
+        return AnkiDroidTarget.resolve(context) != null;
     }
 
     /**
      * 本设备上实际装的那份 AnkiDroid；一个都没有则 null。
      */
     public static AnkiDroidTarget target(Context context) {
-        return AnkiTargetAccess.resolve(context);
+        return AnkiDroidTarget.resolve(context);
     }
 
     /**
@@ -69,7 +69,7 @@ public class AnkiDroidHelper {
      * 使用（isApiAvailable 已经先短路了）。
      */
     private String readWritePermission() {
-        final AnkiDroidTarget resolved = AnkiTargetAccess.resolve(mContext);
+        final AnkiDroidTarget resolved = AnkiDroidTarget.resolve(mContext);
         return resolved == null ? READ_WRITE_PERMISSION : resolved.permission;
     }
 

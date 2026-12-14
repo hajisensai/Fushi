@@ -15,7 +15,7 @@ final class AnkiProviders {
     private AnkiProviders() {}
 
     static AnkiProvider forContext(Context context) {
-        final AnkiDroidTarget target = AnkiTargetAccess.resolve(context);
+        final AnkiDroidTarget target = AnkiDroidTarget.resolve(context);
         return target == null ? null : forTarget(context, target);
     }
 

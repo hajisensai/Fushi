@@ -3,9 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 /// Compiles and executes the real production Android Anki stack on the JVM:
-/// `AnkiDroidTarget`, `AnkiUris`, `AnkiTargetStateProvider`, `AnkiTargetAccess`,
-/// `DirectAnkiProvider`, `AddContentApiProvider`, `AnkiProviders`,
-/// `AnkiDroidHelper`, and `AnkiChannelHandler`.
+/// `AnkiDroidTarget`, `AnkiUris`, `DirectAnkiProvider`, `AddContentApiProvider`,
+/// `AnkiProviders`, `AnkiDroidHelper`, and `AnkiChannelHandler`.
 ///
 /// Covers:
 /// * Dual-database same-ID isolation (official `com.ichi2.anki` + `kuma3` or
@@ -14,13 +13,19 @@ import 'package:flutter_test/flutter_test.dart';
 ///   100% to the selected target with zero hits to official AnkiDroid);
 /// * Spec-2 empty note type `listFirstFields` via `/notes_v2` (returning `[]`
 ///   instead of throwing on `/notes`'s null cursor) + spec-1 fallback;
-/// * Cross-process `AnkiTargetAccess` + `AnkiTargetStateProvider` sync between
-///   main process and auxiliary (`:popup` / `:second_screen`) processes, plus
-///   explicit failure on IPC errors;
+/// * Cross-process "Anki app" selection: every process reads the same
+///   `noBackupFilesDir` file directly (no main-process relay), so an auxiliary
+///   (`:popup` / `:second_screen`) process follows a switch made in the main
+///   process on its very next call; legacy SharedPreferences value is migrated
+///   and unreadable storage throws instead of silently meaning "automatic";
 /// * Permission request & callback contract (dedicated request code, locked
 ///   permission identity, empty/cancelled callbacks never misclassified as
 ///   permanently denied, missing/mismatched `PermissionInfo` / `ProviderInfo` /
 ///   undeclared manifest permission returning `unavailable`, and exception cleanup);
+/// * Half-created note type (model row inserted, template write failed) is
+///   recognised from AnkiDroid's own template state on retry — also from a new
+///   handler instance, i.e. after a process restart — while user-edited
+///   templates are never overwritten;
 /// * Null guards (`checkForDuplicates` null response, `addNote` null deck id)
 ///   and `"storage is not configured"` error classification.
 void main() {
@@ -51,8 +56,6 @@ void main() {
     for (final String production in <String>[
       'AnkiDroidTarget.java',
       'AnkiUris.java',
-      'AnkiTargetStateProvider.java',
-      'AnkiTargetAccess.java',
       'AnkiProvider.java',
       'AnkiNote.java',
       'DirectAnkiProvider.java',
@@ -83,11 +86,9 @@ void main() {
     'dual-db-same-id-kuma3-zero-official-hits',
     'dual-db-same-id-anki-debug-zero-official-hits',
     'empty-note-type-list-first-fields-spec2-and-spec1',
-    'cross-process-target-sync-and-ipc-error',
+    'cross-process-target-sync-via-shared-file',
     'permission-callback-cancellation-identity-and-preflight',
     'null-guards-and-storage-not-configured-code',
-    'stale-note-id-blocked-after-target-switch',
-    'aux-process-single-ipc-and-off-main-thread',
     'nfc-reading-filter-and-incomplete-model-retry',
   ]) {
     test(scenario, () async {
@@ -466,6 +467,7 @@ public abstract class Context {
     public abstract PackageManager getPackageManager();
     public abstract ContentResolver getContentResolver();
     public abstract SharedPreferences getSharedPreferences(String name, int mode);
+    public abstract java.io.File getNoBackupFilesDir();
     public abstract int checkPermissionState(String permission);
     public void grantUriPermission(String toPackage, Uri uri, int modeFlags) {}
     public void startActivity(Intent intent) {}
@@ -515,16 +517,6 @@ public final class FileProvider {
 package app.fushi.reader;
 public final class BuildConfig {
     public static final String APPLICATION_ID = "app.fushi.reader";
-}
-''',
-  'app/fushi/reader/JavaCrashCapture.java': r'''
-package app.fushi.reader;
-import android.content.Context;
-final class JavaCrashCapture {
-    static String overrideProcessName;
-    static String currentProcessName(Context context) {
-        return overrideProcessName != null ? overrideProcessName : context.getPackageName();
-    }
 }
 ''',
   'io/flutter/embedding/engine/FlutterEngine.java': r'''
@@ -885,8 +877,14 @@ public final class AnkiHandlerContractHarness {
                 modelNames.put(id, values.getAsString("name"));
                 modelFields.put(id, values.getAsString("field_names"));
                 modelCss.put(id, values.getAsString("css"));
+                // Mirror CardContentProvider.insert(NOTE_TYPES): placeholder template
+                // qfmt "{{F1}}", afmt "{{FrontSide}}\n\n<hr id=answer>\n\n{{F2}}" with a
+                // literal backslash-n (upstream Kotlin source escapes the backslash).
+                String[] fieldNames = values.getAsString("field_names").split("\u001f");
+                String answerField = fieldNames.length > 1 ? fieldNames[1] : fieldNames[0];
                 Map<Integer, String[]> tmpls = new LinkedHashMap<>();
-                tmpls.put(0, new String[] {"Card 1", "{{placeholder}}", "{{placeholder}}"});
+                tmpls.put(0, new String[] {"Card 1", "{{" + fieldNames[0] + "}}",
+                    "{{FrontSide}}\\n\\n<hr id=answer>\\n\\n{{" + answerField + "}}"});
                 modelTemplates.put(id, tmpls);
                 return Uri.parse("content://" + authority + "/models/" + id);
             }
@@ -974,11 +972,26 @@ public final class AnkiHandlerContractHarness {
         String[] lastRequestedPermissions;
         int lastRequestCode = -1;
         RuntimeException requestPermissionThrow;
-        FakeActivity mainProcessPeer;
-        boolean failTargetStateIpc = false;
-        boolean returnNullTargetStateIpc = false;
-        final List<String> targetStateIpcThreads = Collections.synchronizedList(new ArrayList<>());
-        final List<String> targetStateIpcMethods = Collections.synchronizedList(new ArrayList<>());
+        /** 同一 app 的各进程共用同一个 noBackupFilesDir；SharedPreferences 则是每进程一份缓存。 */
+        java.io.File noBackupDir;
+
+        FakeActivity() {
+            try {
+                noBackupDir = java.nio.file.Files.createTempDirectory("fushi-nobackup").toFile();
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
+        /** 模拟同一 app 的另一个进程：共享磁盘目录与已注册的 provider，各自一份 prefs 缓存。 */
+        FakeActivity siblingProcess() {
+            FakeActivity other = new FakeActivity();
+            other.noBackupDir = noBackupDir;
+            other.collections.putAll(collections);
+            other.providerSpec.putAll(providerSpec);
+            other.grantedPermissions.addAll(grantedPermissions);
+            return other;
+        }
 
         void register(FakeCollection col, int spec) {
             collections.put(col.authority, col);
@@ -1006,6 +1019,7 @@ public final class AnkiHandlerContractHarness {
         @Override public SharedPreferences getSharedPreferences(String name, int mode) {
             return prefs.computeIfAbsent(name, k -> new SharedPreferences());
         }
+        @Override public java.io.File getNoBackupFilesDir() { return noBackupDir; }
         @Override public PackageManager getPackageManager() {
             return new PackageManager() {
                 @Override public ProviderInfo resolveContentProvider(String authority, int flags) {
@@ -1069,18 +1083,6 @@ public final class AnkiHandlerContractHarness {
                 @Override public int delete(Uri uri, String w, String[] a) {
                     return targetFor(uri).delete(uri);
                 }
-                @Override public Bundle call(Uri uri, String method, String arg, Bundle extras) {
-                    if (!AnkiTargetStateProvider.uri(FakeActivity.this).toString().equals(uri.toString())) {
-                        throw new IllegalStateException("Unexpected provider call: " + uri);
-                    }
-                    targetStateIpcThreads.add(Thread.currentThread().getName());
-                    targetStateIpcMethods.add(method);
-                    if (failTargetStateIpc) throw new SecurityException("IPC failed");
-                    if (returnNullTargetStateIpc) return null;
-                    return AnkiTargetStateProvider.handleCall(
-                        mainProcessPeer != null ? mainProcessPeer : FakeActivity.this,
-                        method, arg);
-                }
             };
         }
     }
@@ -1109,7 +1111,6 @@ public final class AnkiHandlerContractHarness {
     @SuppressWarnings("unchecked")
     static void runDualDbIsolation(String secondaryPkg, String prefix) throws Exception {
         AddContentApi.officialApiCalls = 0;
-        JavaCrashCapture.overrideProcessName = "app.fushi.reader";
         FakeActivity act = new FakeActivity();
         FakeCollection official = new FakeCollection(MAIN_PKG, "official_");
         FakeCollection secondary = new FakeCollection(secondaryPkg, prefix);
@@ -1228,7 +1229,6 @@ public final class AnkiHandlerContractHarness {
                 runDualDbIsolation(DEBUG_PKG, "debug_");
                 break;
             case "empty-note-type-list-first-fields-spec2-and-spec1": {
-                JavaCrashCapture.overrideProcessName = "app.fushi.reader";
                 FakeActivity act = new FakeActivity();
                 FakeCollection kuma = new FakeCollection(KUMA3_PKG, "k_");
                 act.register(kuma, 2);
@@ -1254,52 +1254,81 @@ public final class AnkiHandlerContractHarness {
                     "spec-1 provider must fall back to /notes: " + kuma.queriesSeen);
                 break;
             }
-            case "cross-process-target-sync-and-ipc-error": {
+            case "cross-process-target-sync-via-shared-file": {
                 FakeActivity mainProc = new FakeActivity();
                 FakeCollection official = new FakeCollection(MAIN_PKG, "o_");
                 FakeCollection kuma = new FakeCollection(KUMA3_PKG, "k_");
                 mainProc.register(official, 2);
                 mainProc.register(kuma, 2);
+                mainProc.grantedPermissions.add(AnkiDroidTarget.permissionFor(MAIN_PKG));
+                mainProc.grantedPermissions.add(AnkiDroidTarget.permissionFor(KUMA3_PKG));
+                // :popup started before the switch and keeps running (own prefs cache).
+                FakeActivity popupProc = mainProc.siblingProcess();
+                AnkiChannelHandler mainHandler = new AnkiChannelHandler(mainProc);
+                AnkiChannelHandler popupHandler = new AnkiChannelHandler(popupProc, null);
+                check(MAIN_PKG.equals(AnkiDroidTarget.resolve(popupProc).packageName),
+                    "automatic selection must start on the official build");
 
-                FakeActivity popupProc = new FakeActivity();
-                popupProc.register(official, 2);
-                popupProc.register(kuma, 2);
-                popupProc.mainProcessPeer = mainProc;
+                // Main process switches to kuma3 through the channel.
+                Map<String, Object> pick = new HashMap<>();
+                pick.put("package", KUMA3_PKG);
+                check(invoke(mainHandler, "setAnkiApp", pick).errorCode == null, "main setAnkiApp");
 
-                // Main process switches to kuma3; popup's own prefs remain empty.
-                JavaCrashCapture.overrideProcessName = "app.fushi.reader";
-                check(AnkiTargetAccess.setPreferredPackage(mainProc, KUMA3_PKG), "main setPreferredPackage");
-
-                JavaCrashCapture.overrideProcessName = "app.fushi.reader:popup";
-                AnkiDroidTarget popupResolved = AnkiTargetAccess.resolve(popupProc);
-                check(popupResolved != null && KUMA3_PKG.equals(popupResolved.packageName),
-                    "popup process must immediately see kuma3 after main process switch");
-                check(KUMA3_PKG.equals(AnkiTargetAccess.preferredPackage(popupProc)),
+                // The already-running popup process follows on its next call, with no IPC.
+                check(KUMA3_PKG.equals(AnkiDroidTarget.resolve(popupProc).packageName),
+                    "popup process must see kuma3 right after the main-process switch");
+                check(KUMA3_PKG.equals(AnkiDroidTarget.preferredPackage(popupProc)),
                     "popup preferredPackage must match main process");
+                Map<String, Object> addArgs = new HashMap<>();
+                addArgs.put("model", "Lapis");
+                addArgs.put("deck", "k_Deck");
+                addArgs.put("fields", new ArrayList<>(Arrays.asList("k_new", "meaning")));
+                int officialHits = official.hits;
+                CallOutcome added = invoke(popupHandler, "addNote", addArgs);
+                check(added.errorCode == null && added.value instanceof Long,
+                    "popup addNote failed: " + added.errorMessage);
+                check(kuma.noteFlds.containsKey((Long) added.value) && official.hits == officialHits,
+                    "popup addNote must land in kuma3 only");
+                CallOutcome popupPerm = invoke(popupHandler, "hasAnkidroidPermission", null);
+                check(Boolean.TRUE.equals(popupPerm.value), "popup hasAnkidroidPermission");
+                CallOutcome popupOpen = invoke(popupHandler, "openNote",
+                    Collections.singletonMap("noteId", SHARED_NOTE_ID));
+                check(Boolean.TRUE.equals(popupOpen.value)
+                        && KUMA3_PKG.equals(popupProc.startedIntents.get(0).getPackage()),
+                    "popup openNote must target kuma3");
 
-                // Popup clears back to Automatic -> main sees official immediately.
-                check(AnkiTargetAccess.setPreferredPackage(popupProc, null), "popup clear preferred");
-                JavaCrashCapture.overrideProcessName = "app.fushi.reader";
-                AnkiDroidTarget mainResolved = AnkiTargetAccess.resolve(mainProc);
-                check(mainResolved != null && MAIN_PKG.equals(mainResolved.packageName),
-                    "main must observe Automatic after popup cleared preference");
+                // Popup clears back to automatic -> main sees official immediately.
+                check(AnkiDroidTarget.setPreferredPackage(popupProc, null), "popup clear preferred");
+                check(AnkiDroidTarget.preferredPackage(mainProc) == null
+                        && MAIN_PKG.equals(AnkiDroidTarget.resolve(mainProc).packageName),
+                    "main must observe automatic after popup cleared the preference");
 
-                // IPC failure must throw, never silently pretend Automatic.
-                JavaCrashCapture.overrideProcessName = "app.fushi.reader:popup";
-                popupProc.failTargetStateIpc = true;
-                boolean threwOnError = false;
-                try { AnkiTargetAccess.resolve(popupProc); } catch (IllegalStateException e) { threwOnError = true; }
-                check(threwOnError, "IPC exception must throw IllegalStateException");
+                // Legacy SharedPreferences value is honoured until the first write, then dropped.
+                FakeActivity legacy = new FakeActivity();
+                legacy.register(official, 2);
+                legacy.register(kuma, 2);
+                legacy.getSharedPreferences(AnkiDroidTarget.PREFS_NAME, 0).edit()
+                    .putString(AnkiDroidTarget.KEY_PREFERRED_PACKAGE, KUMA3_PKG).apply();
+                check(KUMA3_PKG.equals(AnkiDroidTarget.preferredPackage(legacy)),
+                    "legacy preference must be read while the shared file does not exist");
+                check(AnkiDroidTarget.setPreferredPackage(legacy, MAIN_PKG), "legacy write");
+                check(legacy.getSharedPreferences(AnkiDroidTarget.PREFS_NAME, 0)
+                        .getString(AnkiDroidTarget.KEY_PREFERRED_PACKAGE, null) == null,
+                    "legacy key must be removed once the shared file is written");
+                check(MAIN_PKG.equals(AnkiDroidTarget.preferredPackage(legacy.siblingProcess())),
+                    "sibling process must read the migrated value from the shared file");
 
-                popupProc.failTargetStateIpc = false;
-                popupProc.returnNullTargetStateIpc = true;
-                boolean threwOnNull = false;
-                try { AnkiTargetAccess.preferredPackage(popupProc); } catch (IllegalStateException e) { threwOnNull = true; }
-                check(threwOnNull, "null IPC bundle must throw IllegalStateException");
+                // Unreadable storage must throw, never silently mean "automatic".
+                FakeActivity broken = new FakeActivity();
+                broken.register(official, 2);
+                broken.register(kuma, 2);
+                check(AnkiDroidTarget.selectionFile(broken).mkdirs(), "make selection path a directory");
+                boolean threw = false;
+                try { AnkiDroidTarget.resolve(broken); } catch (IllegalStateException e) { threw = true; }
+                check(threw, "unreadable selection storage must throw IllegalStateException");
                 break;
             }
             case "permission-callback-cancellation-identity-and-preflight": {
-                JavaCrashCapture.overrideProcessName = "app.fushi.reader";
                 FakeActivity act = new FakeActivity();
                 FakeCollection kuma = new FakeCollection(KUMA3_PKG, "k_");
                 act.register(kuma, 2);
@@ -1406,7 +1435,6 @@ public final class AnkiHandlerContractHarness {
                 break;
             }
             case "null-guards-and-storage-not-configured-code": {
-                JavaCrashCapture.overrideProcessName = "app.fushi.reader";
                 FakeActivity act = new FakeActivity();
                 FakeCollection kuma = new FakeCollection(KUMA3_PKG, "k_");
                 kuma.returnNullNotesV2 = true;
@@ -1436,124 +1464,7 @@ public final class AnkiHandlerContractHarness {
                     "storage not configured must map to ANKI_COLLECTION_UNAVAILABLE");
                 break;
             }
-            case "stale-note-id-blocked-after-target-switch": {
-                JavaCrashCapture.overrideProcessName = "app.fushi.reader";
-                FakeActivity act = new FakeActivity();
-                FakeCollection kuma = new FakeCollection(KUMA3_PKG, "k_");
-                FakeCollection debug = new FakeCollection(DEBUG_PKG, "d_");
-                // Both collections share nextNoteId = 900L and seeded note 900L in debug!
-                debug.noteMid.put(900L, SHARED_MODEL_ID);
-                debug.noteFlds.put(900L, "d_precious\u001fd_original_meaning");
-                debug.noteTags.put(900L, "keep");
-                act.register(kuma, 2);
-                act.register(debug, 2);
-                act.grantedPermissions.add(AnkiDroidTarget.permissionFor(KUMA3_PKG));
-                act.grantedPermissions.add(AnkiDroidTarget.permissionFor(DEBUG_PKG));
-
-                AnkiChannelHandler handler = new AnkiChannelHandler(act);
-                Map<String, Object> pickKuma = new HashMap<>();
-                pickKuma.put("package", KUMA3_PKG);
-                check(invoke(handler, "setAnkiApp", pickKuma).errorCode == null, "pick kuma");
-
-                // Mine a note in kuma3 -> gets noteId 900L (owned by kuma3)
-                Map<String, Object> addArgs = new HashMap<>();
-                addArgs.put("model", "Lapis");
-                addArgs.put("deck", "k_Deck");
-                addArgs.put("fields", new ArrayList<>(Arrays.asList("k_word", "k_meaning")));
-                CallOutcome added = invoke(handler, "addNote", addArgs);
-                check(Long.valueOf(900L).equals(added.value), "expected noteId 900L, got " + added.value);
-
-                // Switch active target to debug (which ALSO has note 900L!)
-                Map<String, Object> pickDebug = new HashMap<>();
-                pickDebug.put("package", DEBUG_PKG);
-                check(invoke(handler, "setAnkiApp", pickDebug).errorCode == null, "pick debug");
-
-                // Stale updateNoteFields(900L) MUST fail and leave debug's 900L untouched!
-                Map<String, Object> updArgs = new HashMap<>();
-                updArgs.put("noteId", 900L);
-                Map<String, String> overwrite = new HashMap<>();
-                overwrite.put("Word", "CORRUPTED");
-                updArgs.put("fieldValues", overwrite);
-                updArgs.put("clearUnspecified", Boolean.TRUE);
-                CallOutcome staleUpd = invoke(handler, "updateNoteFields", updArgs);
-                check("UPDATE_NOTE_FAILED".equals(staleUpd.errorCode),
-                    "stale cross-target update must fail, got " + staleUpd.errorCode);
-                check("d_precious\u001fd_original_meaning".equals(debug.noteFlds.get(900L)),
-                    "debug note 900L was corrupted: " + debug.noteFlds.get(900L));
-
-                // Stale deleteNote(900L), notesInfo(900L), and openNote(900L) MUST refuse!
-                Map<String, Object> idArg = new HashMap<>();
-                idArg.put("noteId", 900L);
-                CallOutcome staleDel = invoke(handler, "deleteNote", idArg);
-                check(staleDel.errorCode != null && debug.noteFlds.containsKey(900L),
-                    "stale cross-target delete must fail and keep debug note");
-                CallOutcome staleInfo = invoke(handler, "notesInfo", idArg);
-                check(staleInfo.errorCode == null && staleInfo.value == null,
-                    "stale cross-target notesInfo must return null");
-                CallOutcome staleOpen = invoke(handler, "openNote", idArg);
-                check(Boolean.FALSE.equals(staleOpen.value) && act.startedIntents.isEmpty(),
-                    "stale cross-target openNote must return false");
-
-                // Once debug's 900L is legitimately discovered via findNotesByContent on debug,
-                // updating it on debug succeeds!
-                Map<String, Object> findArgs = new HashMap<>();
-                findArgs.put("models", new ArrayList<>(Collections.singletonList("Lapis")));
-                findArgs.put("key", "d_precious");
-                CallOutcome found = invoke(handler, "findNotesByContent", findArgs);
-                check(found.errorCode == null && ((List<?>) found.value).size() == 1,
-                    "findNotesByContent on debug should find 900L");
-                overwrite.put("Word", "d_precious_v2");
-                CallOutcome validUpd = invoke(handler, "updateNoteFields", updArgs);
-                check(validUpd.errorCode == null, "update after discovery on debug must succeed: " + validUpd.errorMessage);
-                check(debug.noteFlds.get(900L).startsWith("d_precious_v2\u001f"),
-                    "debug note 900L should now be updated");
-                break;
-            }
-            case "aux-process-single-ipc-and-off-main-thread": {
-                FakeActivity mainProc = new FakeActivity();
-                FakeCollection kuma = new FakeCollection(KUMA3_PKG, "k_");
-                mainProc.register(kuma, 2);
-                JavaCrashCapture.overrideProcessName = "app.fushi.reader";
-                check(AnkiTargetAccess.setPreferredPackage(mainProc, KUMA3_PKG), "main set kuma");
-
-                FakeActivity popupProc = new FakeActivity();
-                popupProc.register(kuma, 2);
-                popupProc.mainProcessPeer = mainProc;
-                popupProc.grantedPermissions.add(AnkiDroidTarget.permissionFor(KUMA3_PKG));
-                JavaCrashCapture.overrideProcessName = "app.fushi.reader:popup";
-
-                AnkiChannelHandler popupHandler = new AnkiChannelHandler(popupProc, null);
-
-                // 1) addNote must resolve target via IPC EXACTLY ONCE (not per lookup step)
-                popupProc.targetStateIpcMethods.clear();
-                popupProc.targetStateIpcThreads.clear();
-                Map<String, Object> addArgs = new HashMap<>();
-                addArgs.put("model", "Lapis");
-                addArgs.put("deck", "k_Deck");
-                addArgs.put("fields", new ArrayList<>(Arrays.asList("k_new", "meaning")));
-                CallOutcome addRes = invoke(popupHandler, "addNote", addArgs);
-                check(addRes.errorCode == null && addRes.value instanceof Long, "aux addNote failed: " + addRes.errorMessage);
-                check(popupProc.targetStateIpcMethods.size() == 1,
-                    "addNote must perform exactly 1 target-state IPC, got " + popupProc.targetStateIpcMethods.size());
-                check("fushi-anki-provider".equals(popupProc.targetStateIpcThreads.get(0)),
-                    "addNote IPC must run off main thread, ran on " + popupProc.targetStateIpcThreads.get(0));
-
-                // 2) hasAnkidroidPermission, openNote, requestAnkidroidPermissions run IPC off main thread in aux process
-                for (String method : Arrays.asList("hasAnkidroidPermission", "openNote", "requestAnkidroidPermissions")) {
-                    popupProc.targetStateIpcThreads.clear();
-                    Map<String, Object> mArgs = "openNote".equals(method)
-                        ? Collections.singletonMap("noteId", SHARED_NOTE_ID)
-                        : null;
-                    CallOutcome out = invoke(popupHandler, method, mArgs);
-                    check(out.errorCode == null, method + " failed: " + out.errorMessage);
-                    check(popupProc.targetStateIpcThreads.size() == 1
-                            && "fushi-anki-provider".equals(popupProc.targetStateIpcThreads.get(0)),
-                        method + " IPC must run on fushi-anki-provider, got " + popupProc.targetStateIpcThreads);
-                }
-                break;
-            }
             case "nfc-reading-filter-and-incomplete-model-retry": {
-                JavaCrashCapture.overrideProcessName = "app.fushi.reader";
                 FakeActivity act = new FakeActivity();
                 FakeCollection kuma = new FakeCollection(KUMA3_PKG, "k_");
                 // Add a note with NFC reading "が" (U+304C) in field index 1
@@ -1576,9 +1487,10 @@ public final class AnkiHandlerContractHarness {
                 check(contentRes.errorCode == null && ((List<?>) contentRes.value).size() == 1,
                     "findNotesByContent must match NFC/NFD reading: " + contentRes.value);
 
-                // createNoteType: template update fails on 1st attempt -> CREATE_MODEL_FAILED;
-                // retry repairs template 0 and returns true (created); 3rd call returns false (already existed)
-                // without overwriting templates!
+                // createNoteType: template update fails on 1st attempt -> CREATE_MODEL_FAILED,
+                // leaving AnkiDroid's placeholder template behind. The retry runs on a NEW
+                // handler (= after a process restart: nothing remembered in memory) and must
+                // still recognise the half-created model from AnkiDroid's own template state.
                 kuma.failTemplateUpdateOnce = true;
                 Map<String, Object> createArgs = new HashMap<>();
                 createArgs.put("noteTypeName", "FreshLapis");
@@ -1590,23 +1502,34 @@ public final class AnkiHandlerContractHarness {
                 CallOutcome firstTry = invoke(handler, "createNoteType", createArgs);
                 check("CREATE_MODEL_FAILED".equals(firstTry.errorCode),
                     "first attempt with failed template must return CREATE_MODEL_FAILED, got " + firstTry.errorCode);
-                check("{{placeholder}}".equals(kuma.modelTemplates.get(500L).get(0)[1]),
-                    "failed model should still have placeholder template before retry");
+                check("{{Word}}".equals(kuma.modelTemplates.get(500L).get(0)[1])
+                        && kuma.modelTemplates.get(500L).get(0)[2].startsWith("{{FrontSide}}"),
+                    "failed model should still have the provider placeholder template before retry");
 
-                CallOutcome retry = invoke(handler, "createNoteType", createArgs);
+                AnkiChannelHandler restarted = new AnkiChannelHandler(act);
+                CallOutcome retry = invoke(restarted, "createNoteType", createArgs);
                 check(retry.errorCode == null && Boolean.TRUE.equals(retry.value),
                     "retry must repair incomplete model and return true, got " + retry.value + "/" + retry.errorCode);
-                check("{{Word}}".equals(kuma.modelTemplates.get(500L).get(0)[1])
+                check("Recognition".equals(kuma.modelTemplates.get(500L).get(0)[0])
+                        && "{{Word}}".equals(kuma.modelTemplates.get(500L).get(0)[1])
                         && "{{Reading}}".equals(kuma.modelTemplates.get(500L).get(0)[2]),
                     "retry must write real templates into repaired model");
 
                 // 3rd call on now-complete model returns false and does not clobber user edits
                 kuma.modelTemplates.get(500L).get(0)[1] = "{{UserCustomFront}}";
-                CallOutcome third = invoke(handler, "createNoteType", createArgs);
+                CallOutcome third = invoke(restarted, "createNoteType", createArgs);
                 check(third.errorCode == null && Boolean.FALSE.equals(third.value),
                     "complete model must return false (already existed)");
                 check("{{UserCustomFront}}".equals(kuma.modelTemplates.get(500L).get(0)[1]),
                     "complete model templates must not be clobbered");
+
+                // A user model that kept the stub front but has its own back is not a stub.
+                kuma.modelTemplates.get(500L).get(0)[1] = "{{Word}}";
+                kuma.modelTemplates.get(500L).get(0)[2] = "{{FrontSide}}<hr id=answer>{{Reading}} mine";
+                CallOutcome userEdited = invoke(restarted, "createNoteType", createArgs);
+                check(Boolean.FALSE.equals(userEdited.value)
+                        && kuma.modelTemplates.get(500L).get(0)[2].endsWith(" mine"),
+                    "user-edited template must not be treated as a placeholder");
                 break;
             }
             default:

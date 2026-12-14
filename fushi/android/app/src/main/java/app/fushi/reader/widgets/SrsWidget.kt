@@ -42,7 +42,6 @@ import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import app.fushi.reader.AnkiDroidTarget
-import app.fushi.reader.AnkiTargetAccess
 import app.fushi.reader.AnkiUris
 import app.fushi.reader.R
 import com.ichi2.anki.FlashCardsContract
@@ -82,7 +81,7 @@ internal data class AnkiDue(
                 val pm = context.packageManager
                 val pkg = hint.takeIf {
                     it.isNotEmpty() && pm.resolveContentProvider(AnkiDroidTarget.authorityFor(it), 0) != null
-                } ?: AnkiTargetAccess.resolve(context)?.packageName
+                } ?: AnkiDroidTarget.resolve(context)?.packageName
                 ?: return AnkiDue(Status.NOT_INSTALLED)
                 val permission = AnkiDroidTarget.permissionFor(pkg)
                 if (context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
@@ -126,7 +125,7 @@ private fun ankiLaunchAction(context: Context, packageName: String): Action? {
 /** Action for a "review" entry given the snapshot's provider; null = no sensible action. */
 internal fun reviewAction(context: Context, s: WidgetSnapshot?): Action = when (s?.srsProvider) {
     "fushi" -> openLink(context, WidgetLinks.SRS)
-    "anki" -> ankiLaunchAction(context, s.ankiPackage.ifEmpty { AnkiTargetAccess.resolve(context)?.packageName.orEmpty() })
+    "anki" -> ankiLaunchAction(context, s.ankiPackage.ifEmpty { AnkiDroidTarget.resolve(context)?.packageName.orEmpty() })
         ?: openLink(context, WidgetLinks.SETTINGS_CARDS)
     else -> openLink(context, WidgetLinks.SETTINGS_CARDS)
 }
