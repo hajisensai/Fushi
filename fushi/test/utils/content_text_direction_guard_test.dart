@@ -41,7 +41,7 @@ void main() {
     final List<RegExp> banned = <RegExp>[
       RegExp(r'\bBidi\s*\.'),
       RegExp(r'Script(_Extensions)?=(Arabic|Hebrew|Syriac|Thaana|Nko|Adlam)'),
-      RegExp(r'0x0?(590|591|5[dD]0|600|8[fF]{2})\b'),
+      RegExp(r'\b0x0?(590|591|5[dD]0|600|8[fF]{2})\b'),
       RegExp(r'\\u0?(590|591|5[dD]0|600|8[fF]{2})\b'),
       RegExp(r'RegExp\([^\n]*[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]'),
     ];
