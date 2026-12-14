@@ -59,6 +59,26 @@ const int _kSqliteConstraintUnique = 2067;
 /// 书签章内进度的满分（与阅读器 `_addBookmarkAtCurrentPosition` 同口径：0–10000）。
 const int kLibraryCtlBookmarkFractionScale = 10000;
 
+/// 操作面（控制通道 / CLI / AI）能点名的合集 id：只有已落库的合集（正整数，
+/// `library.collection.list` 给的那些）。
+///
+/// 视频库把媒体服务器目录按剧名叠加出来的临时分组以**负 id** 出现（BUG-5601），那是本
+/// 进程的会话句柄：换一代库 / 重启后同一个负数指的是别的剧或什么都不是，没有哪条操作
+/// 会把它列出来，也就不能写进撤销凭据（操作记录是持久化数据）。库层的读写入口认负 id
+/// （写之前先物化成真合集），操作面若放它进来，得到的是一笔「先物化、再改」的写入——
+/// 物化本身撤不回去，移空后的撤销只能报失败。所以在入口就拒：合集域每个按 id 取合集
+/// 的入口（[LibraryCtlShelf] 与 `ctl_collection_routes.dart`）都经这里。
+int persistedCollectionCtlId(Object? raw) {
+  final int? id = raw is int ? raw : int.tryParse('${raw ?? ''}');
+  if (id == null || id <= 0) {
+    throw CtlFailure.badRequest(
+      '合集 id 必须是正整数（library.collection.list 给的 id；媒体服务器的剧名分组'
+      '还没存成合集时没有 id）：$raw',
+    );
+  }
+  return id;
+}
+
 /// [LibraryCtlShelf.reviveEmptiedCollection] 的结果。
 enum CollectionRevival {
   /// 合集按原 id 找回来了，挂在它身上的一切都在。
@@ -246,6 +266,7 @@ class LibraryCtlShelf {
   // ── 合集 ─────────────────────────────────────────────────────────────
 
   Future<MediaCollectionRow> _requireCollection(int id) async {
+    persistedCollectionCtlId(id);
     final MediaCollectionRow? row = await _db.getMediaCollectionById(id);
     // 上锁（未解锁）的合集对控制通道 / AI 就像不存在：不列、不给详情、不让改。
     if (row == null || (await MediaVisibility.load(_db)).hidesCollection(id)) {

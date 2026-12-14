@@ -121,10 +121,7 @@ List<CtlRoute> buildCollectionCtlRoutesFor({
 const String kCollectionCtlRoot = '/api/admin/library/collections';
 
 Future<MediaCollectionRow> _collection(FushiDatabase db, CtlCall call) async {
-  final int? id = int.tryParse(call.params['id'] ?? '');
-  if (id == null || id <= 0) {
-    throw CtlFailure.badRequest('合集 id 必须是正整数：${call.params['id']}');
-  }
+  final int id = persistedCollectionCtlId(call.params['id']);
   final MediaCollectionRow? row = await db.getMediaCollectionById(id);
   // 上锁（未解锁）的合集控制通道 / AI 排不了（[MediaVisibility] 唯一入口）。
   if (row == null || (await MediaVisibility.load(db)).hidesCollection(id)) {
