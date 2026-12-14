@@ -254,6 +254,7 @@ ImmersionMiningRequest buildImmersionRequest(
     // 的卡上写着 Netflix 是错的事实，不是缺省值。扩展现在会带页面标题上来，这条回落只在
     // 老版扩展/标题为空时触发。
     documentTitle: p.documentTitle ?? (fromNetflix ? 'Netflix' : 'Web'),
+    sourceUrl: p.sourceUrl,
     source: AnkiMiningSource.video,
     imageMode: imageMode,
     providedCoverBytes: cover,

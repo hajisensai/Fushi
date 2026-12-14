@@ -24,8 +24,13 @@ import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show MineOutcome, MineResult;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult, FushiRubySpan, shiftRubySpans;
+import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
+    show RemoteMineResult;
+
+import 'package:fushi/i18n/strings.g.dart';
 
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart'
@@ -53,6 +58,8 @@ import 'package:fushi/src/srs/srs_review_gestures.dart';
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/toast_severity.dart' show MineToastStatus;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 卡面取词的交互设置（与阅读器同源）。
@@ -115,6 +122,22 @@ abstract interface class SrsCardLookupSurface {
   void onLookupStateChanged({
     required bool open,
     required SrsCardLookupSurface? origin,
+  });
+}
+
+/// 能给本次查词的制卡带上媒体的取词表面（app 内浏览器里扩展的网页视频查词：当前解码帧 +
+/// 字幕时间窗 + 可裁原始流，与浏览器扩展、手机遥控同一条沉浸制卡）。
+///
+/// 查词宿主制卡时先问本次查词的**发起表面**（嵌套层也算在这次查词里）；没实现本接口的
+/// 表面（复习卡面、网页正文取词）照常走纯文本制卡。
+abstract interface class SrsCardLookupMediaMiner {
+  /// 带媒体制一张卡。[fields] 已补过例句兜底；[documentTitle] / [sourceUrl] 是宿主的卡片
+  /// 来源（无痕标签页为 null）。返回 null = 此刻没有媒体可带（普通网页、DRM 画面），宿主
+  /// 改走纯文本制卡。
+  Future<RemoteMineResult?> mineWithMedia(
+    Map<String, String> fields, {
+    required String? documentTitle,
+    required String? sourceUrl,
   });
 }
 
@@ -389,8 +412,73 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   String? get miningSourceUrl => widget.cardSource?.call()?.url.toString();
 
   @override
-  Future<MinePopupResult> onMineEntry(Map<String, String> fields) =>
-      super.onMineEntry(withFallbackMiningSentence(fields, _sentence));
+  Future<MinePopupResult> onMineEntry(Map<String, String> fields) async {
+    final Map<String, String> withSentence = withFallbackMiningSentence(
+      fields,
+      _sentence,
+    );
+    if (widget.controller._origin case final SrsCardLookupMediaMiner miner) {
+      final MinePopupResult? media = await _mineWithMedia(miner, withSentence);
+      if (media != null) return media;
+    }
+    return super.onMineEntry(withSentence);
+  }
+
+  /// 发起表面能带媒体时走沉浸制卡（[SrsCardLookupMediaMiner]）；表面说此刻没有媒体返回
+  /// null。结局的呈现与纯文本制卡同一套约定：成功弹 toast 并计统计，失败只在弹窗里说。
+  Future<MinePopupResult?> _mineWithMedia(
+    SrsCardLookupMediaMiner miner,
+    Map<String, String> fields,
+  ) async {
+    // 取页面素材 + 从原始流裁音频要时间：先给「制卡中…」即时反馈（结果 toast 会顶替它）。
+    FushiToast.showMine(
+      msg: t.card_mining_pending,
+      status: MineToastStatus.pending,
+      term: fields['expression'],
+      reading: fields['reading'],
+    );
+    final RemoteMineResult? res;
+    try {
+      res = await miner.mineWithMedia(
+        fields,
+        documentTitle: miningDocumentTitle,
+        sourceUrl: miningSourceUrl,
+      );
+    } on Exception catch (e, st) {
+      ErrorLogService.instance.log('srs_card_lookup.mine_media', e, st);
+      return MinePopupResult.failed(
+        const MineOutcome(MineResult.error),
+        message: t.card_export_failed,
+      );
+    }
+    if (res == null) return null;
+    switch (res.result) {
+      case 'success':
+        final String? warning = res.message;
+        FushiToast.showMine(
+          msg: t.card_exported(deck: res.deckName ?? ''),
+          status: warning == null
+              ? MineToastStatus.added
+              : MineToastStatus.addedWithWarning,
+          detail: warning,
+          term: fields['expression'],
+          reading: fields['reading'],
+        );
+        unawaited(recordMined());
+        unawaited(recordMinedSentence(fields, null));
+        return const MinePopupResult(ankiConnect: true);
+      case 'duplicate':
+        return MinePopupResult.failed(
+          const MineOutcome(MineResult.duplicate),
+          message: t.card_duplicate,
+        );
+      default:
+        return MinePopupResult.failed(
+          const MineOutcome(MineResult.error),
+          message: res.message ?? t.card_export_failed,
+        );
+    }
+  }
 
   @override
   Future<MinePopupResult> onUpdateEntry(

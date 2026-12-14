@@ -17,6 +17,8 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
+    show MinePopupResult;
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart';
@@ -31,6 +33,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/srs/srs_card_origin.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
+    show RemoteMineResult;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 
@@ -384,6 +388,113 @@ void main() {
       final AnkiMiningContext c = (await mineBoth(tester)).last;
       expect(c.documentTitle, isNull);
       expect(c.sourceUrl, isNull);
+    });
+  });
+
+  // app 内浏览器的扩展查词（用户报「fushi 内浏览器的浏览器插件制卡没有媒体」）：发起表面能带
+  // 媒体时制卡走它（沉浸制卡），说没有媒体时照常走纯文本制卡。
+  group('发起表面带媒体制卡（SrsCardLookupMediaMiner）', () {
+    testWidgets('有媒体：走表面的沉浸制卡，带卡片来源，不碰纯文本制卡', (WidgetTester tester) async {
+      final SrsCardLookupController lookup = await pumpCard(
+        tester,
+        answer: true,
+        cardSource: () =>
+            (title: 'ページ', url: Uri.parse('https://example.jp/v/1')),
+      );
+      final _FakeMediaMiner miner = _FakeMediaMiner(
+        const RemoteMineResult(result: 'success', deckName: 'Deck'),
+      );
+      lookup.lookup(
+        SrsCardLookupRequest(
+          term: '図書館',
+          anchor: const Rect.fromLTWH(10, 10, 20, 20),
+          sentence: '図書館に通う。',
+          origin: miner,
+        ),
+      );
+      await settlePopup(tester);
+      final Finder host = find.byType(SrsCardLookupHost);
+      final DictionaryPageMixin page =
+          tester.state(host) as DictionaryPageMixin;
+      final FakeAnkiRepository repo =
+          ProviderScope.containerOf(
+                tester.element(host),
+              ).read(ankiRepositoryProvider)
+              as FakeAnkiRepository;
+      final MinePopupResult result = await page.onMineEntry(<String, String>{
+        'expression': '図書館',
+        'sentence': '',
+      });
+      await tester.pump(const Duration(seconds: 5));
+      expect(result.ankiConnect, isTrue);
+      expect(miner.calls, hasLength(1));
+      expect(
+        miner.calls.single.fields['sentence'],
+        '図書館に通う。',
+        reason: '例句兜底与纯文本制卡同一份',
+      );
+      expect(miner.calls.single.documentTitle, 'ページ');
+      expect(miner.calls.single.sourceUrl, 'https://example.jp/v/1');
+      expect(repo.minedContexts, isEmpty);
+    });
+
+    testWidgets('没有媒体（表面回 null）：照常走纯文本制卡', (WidgetTester tester) async {
+      final SrsCardLookupController lookup = await pumpCard(
+        tester,
+        answer: true,
+      );
+      final _FakeMediaMiner miner = _FakeMediaMiner(null);
+      lookup.lookup(
+        SrsCardLookupRequest(
+          term: '図書館',
+          anchor: const Rect.fromLTWH(10, 10, 20, 20),
+          origin: miner,
+        ),
+      );
+      await settlePopup(tester);
+      final Finder host = find.byType(SrsCardLookupHost);
+      final DictionaryPageMixin page =
+          tester.state(host) as DictionaryPageMixin;
+      final FakeAnkiRepository repo =
+          ProviderScope.containerOf(
+                tester.element(host),
+              ).read(ankiRepositoryProvider)
+              as FakeAnkiRepository;
+      await expectLater(
+        page.onMineEntry(<String, String>{'sentence': 's'}),
+        throwsUnimplementedError,
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(miner.calls, hasLength(1));
+      expect(repo.minedContexts, hasLength(1));
+    });
+
+    testWidgets('重复 / 失败：原因交给弹窗就地说', (WidgetTester tester) async {
+      final SrsCardLookupController lookup = await pumpCard(
+        tester,
+        answer: true,
+      );
+      final _FakeMediaMiner miner = _FakeMediaMiner(
+        const RemoteMineResult(result: 'duplicate'),
+      );
+      lookup.lookup(
+        SrsCardLookupRequest(
+          term: '図書館',
+          anchor: const Rect.fromLTWH(10, 10, 20, 20),
+          origin: miner,
+        ),
+      );
+      await settlePopup(tester);
+      final DictionaryPageMixin page =
+          tester.state(find.byType(SrsCardLookupHost)) as DictionaryPageMixin;
+      final MinePopupResult dup = await page.onMineEntry(<String, String>{});
+      expect(dup.duplicate, isTrue);
+      miner.result = const RemoteMineResult(result: 'error', message: '理由');
+      final MinePopupResult failed = await page.onMineEntry(<String, String>{});
+      expect(failed.ankiConnect, isFalse);
+      expect(failed.duplicate, isFalse);
+      expect(failed.message, '理由');
+      await tester.pump(const Duration(seconds: 5));
     });
   });
 
@@ -774,4 +885,41 @@ void main() {
     expect(srsLookupSwallowedKeys, contains(LogicalKeyboardKey.digit3));
     expect(srsLookupSwallowedKeys, contains(LogicalKeyboardKey.enter));
   });
+}
+
+/// 能带媒体制卡的假取词表面（app 内浏览器扩展查词表面的替身）。
+class _FakeMediaMiner implements SrsCardLookupSurface, SrsCardLookupMediaMiner {
+  _FakeMediaMiner(this.result);
+
+  RemoteMineResult? result;
+  final List<
+    ({Map<String, String> fields, String? documentTitle, String? sourceUrl})
+  >
+  calls =
+      <
+        ({Map<String, String> fields, String? documentTitle, String? sourceUrl})
+      >[];
+
+  @override
+  Future<RemoteMineResult?> mineWithMedia(
+    Map<String, String> fields, {
+    required String? documentTitle,
+    required String? sourceUrl,
+  }) async {
+    calls.add((
+      fields: fields,
+      documentTitle: documentTitle,
+      sourceUrl: sourceUrl,
+    ));
+    return result;
+  }
+
+  @override
+  bool lookupAt(Offset globalPosition, {required bool fromHover}) => false;
+
+  @override
+  void onLookupStateChanged({
+    required bool open,
+    required SrsCardLookupSurface? origin,
+  }) {}
 }

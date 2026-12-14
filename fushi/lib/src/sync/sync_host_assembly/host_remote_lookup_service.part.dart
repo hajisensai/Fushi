@@ -399,6 +399,7 @@ class _HostRemoteLookupService
           cueSentence: yt.cueSentence,
           subtitleTracks: payload.subtitleTracks,
           documentTitle: yt.documentTitle ?? 'YouTube',
+          sourceUrl: payload.sourceUrl,
           source: AnkiMiningSource.video,
           // YouTube 有音频源 → 缺音频即失败（与应用内一致），不出无声卡。
           requireAudio: true,
@@ -534,6 +535,7 @@ class _HostRemoteLookupService
           cueSentence: bi.cueSentence,
           subtitleTracks: payload.subtitleTracks,
           documentTitle: bi.documentTitle,
+          sourceUrl: payload.sourceUrl,
           source: AnkiMiningSource.video,
           providedCoverBytes: payload.screenshotBytes,
           // 与 buildImmersionRequest 的非 Netflix 来源同名：媒体库里一眼看得出这张图

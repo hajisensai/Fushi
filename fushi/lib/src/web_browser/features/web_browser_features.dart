@@ -62,6 +62,9 @@ List<WebBrowserFeature> buildWebBrowserFeatures(
     lookup: lookup,
     videoActivity: videoActivity,
     openSettings: openExtensionSettings,
+    // 扩展查词弹窗里制卡带媒体：与扩展的 `/api/mine`、手机遥控制卡同一条沉浸制卡。
+    mineImmersion: (ImmersionMinePayload payload) =>
+        app.syncHost.createRemoteMiningService().mineImmersion(payload),
     // 手机视频遥控：前台标签页的网页正片登记进同一个遥控宿主（原生播放器页也登记在那）。
     videoRemote: (WebBrowserExtensionHostFeature host) => WebBrowserVideoRemote(
       ports: WebBrowserVideoRemotePorts(
