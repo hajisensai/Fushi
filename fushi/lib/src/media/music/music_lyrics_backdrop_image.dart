@@ -31,6 +31,9 @@ const Set<String> kMusicLyricsBackdropImageExtensions = <String>{
 /// （按路径记）不会拿到上一张。
 const String _kFilePrefix = 'backdrop_';
 
+/// 复制中的临时文件后缀（复制完改名去掉；[MusicLyricsBackdropImageStore.load] 清残留）。
+const String _kTmp = '.tmp';
+
 /// 自选背景图库。[root] 是 `music_lyrics_backdrop` 目录；app 里用
 /// [MusicLyricsBackdropImageStore.open]。
 class MusicLyricsBackdropImageStore {
@@ -89,6 +92,11 @@ class MusicLyricsBackdropImageStore {
         );
   }
 
+  /// 库里文件名中的毫秒时间戳；不是本库的文件名为 null。
+  static int? _stampOf(String path) => int.tryParse(
+    p.basenameWithoutExtension(path).substring(_kFilePrefix.length),
+  );
+
   Future<List<File>> _files() async {
     if (!root.existsSync()) return <File>[];
     final List<File> files = <File>[
@@ -105,8 +113,19 @@ class MusicLyricsBackdropImageStore {
     return files;
   }
 
-  /// 读目录：最新的一张是当前图；更早的（上次换图删到一半留下的）顺手删掉。
+  /// 读目录：最新的一张是当前图；更早的（上次换图删到一半留下的）与复制到一半的
+  /// `.tmp` 顺手删掉。
   Future<void> load() async {
+    if (root.existsSync()) {
+      await for (final FileSystemEntity e in root.list()) {
+        final String name = p.basename(e.path);
+        if (e is File &&
+            name.startsWith(_kFilePrefix) &&
+            name.endsWith(_kTmp)) {
+          await e.delete();
+        }
+      }
+    }
     final List<File> files = await _files();
     for (final File stale in files.skip(1)) {
       await stale.delete();
@@ -124,12 +143,14 @@ class MusicLyricsBackdropImageStore {
     }
     await root.create(recursive: true);
     final List<File> old = await _files();
-    final String target = p.join(
-      root.path,
-      '$_kFilePrefix${DateTime.now().millisecondsSinceEpoch}$ext',
-    );
+    // 时间戳严格大于现有最新那张：同一毫秒里换两次图（或系统时钟回拨）也换得到新路径，
+    // 图片缓存（按路径记）不会拿到上一张，「最新 = 名字最大」也一直成立。
+    final int? newest = old.isEmpty ? null : _stampOf(old.first.path);
+    final int now = DateTime.now().millisecondsSinceEpoch;
+    final int stamp = newest != null && newest >= now ? newest + 1 : now;
+    final String target = p.join(root.path, '$_kFilePrefix$stamp$ext');
     // 先写临时名再改名：复制到一半被杀时目录里不会多出一张半截的「当前图」。
-    final File tmp = await File(sourcePath).copy('$target.tmp');
+    final File tmp = await File(sourcePath).copy('$target$_kTmp');
     await tmp.rename(target);
     _image.value = target;
     for (final File f in old) {

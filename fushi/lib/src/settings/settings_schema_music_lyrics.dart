@@ -796,6 +796,7 @@ Future<bool> _pickBackdropImage(
   SettingsContext c,
   MusicLyricsBackdropImageStore store,
 ) async {
+  if (!c.context.mounted) return false;
   final String? path = await pickSystemFilePath(
     context: c.context,
     allowedExtensions: kMusicLyricsBackdropImageExtensions,

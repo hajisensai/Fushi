@@ -54,6 +54,35 @@ void main() {
     expect(stored(), <String>[p.basename(second)]);
   });
 
+  test(
+    'back-to-back imports in the same millisecond still get new paths',
+    () async {
+      // 同一毫秒里换图：路径必须变（图片缓存按路径记），且新图一直是名字最大的那张。
+      final String first = await store.import(source('a.png', <int>[1]).path);
+      final String second = await store.import(source('b.png', <int>[2]).path);
+      final String third = await store.import(source('c.png', <int>[3]).path);
+      expect(<String>{first, second, third}, hasLength(3));
+      expect(store.image.value, third);
+      expect(stored(), <String>[p.basename(third)]);
+      final MusicLyricsBackdropImageStore reopened =
+          MusicLyricsBackdropImageStore(store.root);
+      await reopened.load();
+      expect(reopened.image.value, third);
+    },
+  );
+
+  test('load drops a copy that was interrupted half way', () async {
+    final String kept = await store.import(source('a.png', <int>[1]).path);
+    File(
+      p.join(store.root.path, 'backdrop_99999999999999.png.tmp'),
+    ).writeAsBytesSync(<int>[9]);
+    final MusicLyricsBackdropImageStore reopened =
+        MusicLyricsBackdropImageStore(store.root);
+    await reopened.load();
+    expect(reopened.image.value, kept);
+    expect(stored(), <String>[p.basename(kept)]);
+  });
+
   test('a fresh store finds the stored picture and drops leftovers', () async {
     final String kept = await store.import(source('a.png', <int>[1]).path);
     // 上次换图删到一半留下的更早的一张，以及不相干的文件。
