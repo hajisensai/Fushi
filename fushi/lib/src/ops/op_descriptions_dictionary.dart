@@ -2,7 +2,6 @@ import 'dart:convert';
 
 import 'package:fushi_cli/fushi_cli.dart';
 
-import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 词典与 Anki 的操作描述（spec `docs/specs/2026-10-26-ai-operations-agent-design.md`
@@ -121,7 +120,7 @@ List<OpDescription> describeDictionaryOps(OpDescribeKit kit) => <OpDescription>[
             'names': _stringList(result is Map ? result['added'] : null),
             if (result is Map) 'addedRows': result['addedRows'],
           },
-      restore: _dictionaryRestore((
+      restore: _dictionaryRestore(kit, (
         Map<String, Object?> payload,
         Set<String> fields,
       ) async {
@@ -448,13 +447,18 @@ String _sectionOf(Map<String, Object?> dict, String field) =>
     : '${dict['type']}';
 
 ConditionalRestore _dictionaryRestore(
+  OpDescribeKit kit,
   Future<OpUndoOutcome> Function(Map<String, Object?>, Set<String>) restore,
 ) => ConditionalRestore(
-  (Map<String, Object?> payload, Set<String> fields) =>
-      DictionaryRepository.withMetadataWrite(() => restore(payload, fields)),
+  (Map<String, Object?> payload, Set<String> fields) => kit
+      .context
+      .appModel
+      .dictRepo
+      .withMetadataWrite(() => restore(payload, fields)),
 );
 
 OpUndo _dictionarySetUndo(OpDescribeKit kit) => _keyedSnapshotUndo(
+  kit,
   ownedFields: const <String>{
     'enabled',
     'customDisplayName',
@@ -698,7 +702,7 @@ OpUndo _dictionaryInstallUndo(OpDescribeKit kit) => OpUndo(
       after: keys.join(', '),
     );
   },
-  restore: _dictionaryRestore((
+  restore: _dictionaryRestore(kit, (
     Map<String, Object?> payload,
     Set<String> fields,
   ) async {
@@ -752,7 +756,7 @@ OpUndo _dictionaryJobCancelUndo(OpDescribeKit kit) => OpUndo(
   },
   record: (CtlCall call, Map<String, Object?> before, Object? result) =>
       OpUndoRecord(payload: before, after: 'cancelled'),
-  restore: _dictionaryRestore((
+  restore: _dictionaryRestore(kit, (
     Map<String, Object?> payload,
     Set<String> fields,
   ) async {
@@ -792,7 +796,8 @@ List<String> _stringList(Object? raw) => <String>[
 
 // ── 通用：带键的快照撤销（同 op_descriptions_games.dart，见回报：候选提进 kit）──
 
-OpUndo _keyedSnapshotUndo({
+OpUndo _keyedSnapshotUndo(
+  OpDescribeKit kit, {
   required Set<String> ownedFields,
   required Future<Map<String, Object?>> Function(CtlCall call) keyOf,
   required Future<Object?> Function(Map<String, Object?> key) read,
@@ -801,7 +806,7 @@ OpUndo _keyedSnapshotUndo({
 }) => OpUndo(
   ownedFields: ownedFields,
   aroundRun: (Future<Object?> Function() run, Map<String, Object?> before) =>
-      DictionaryRepository.withMetadataWrite(run),
+      kit.context.appModel.dictRepo.withMetadataWrite(run),
   capture: (CtlCall call) async {
     final Map<String, Object?> key = await keyOf(call);
     return <String, Object?>{'key': key, 'old': await read(key)};
@@ -814,7 +819,7 @@ OpUndo _keyedSnapshotUndo({
       after: _display(after),
     );
   },
-  restore: _dictionaryRestore((
+  restore: _dictionaryRestore(kit, (
     Map<String, Object?> payload,
     Set<String> fields,
   ) async {

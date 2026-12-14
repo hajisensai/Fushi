@@ -22,9 +22,13 @@ import 'package:fushi/src/utils/misc/lru_cache.dart';
 /// own ad-hoc notifiers after mutations instead (HBK-AUDIT-065).
 class DictionaryRepository {
   // 排序会牵涉同分区的所有词典。一次复合修改与撤销均在同一元数据写队列内。
-  static final EntityWriteGate<String> _metadataGate =
-      EntityWriteGate<String>();
-  static Future<T> withMetadataWrite<T>(Future<T> Function() write) =>
+  // 锁的作用域等于数据的作用域：每个仓库实例（一个库会话）一把，库会话结束随实例作废，
+  // 不跨会话继承——上一个会话没写完的元数据不会卡住新会话的装载。
+  final EntityWriteGate<String> _metadataGate = EntityWriteGate<String>();
+
+  /// 在本仓库的元数据写锁内执行 [write]（可重入）。控制通道的复合修改与撤销经它与
+  /// 本仓库自己的元数据写串行。
+  Future<T> withMetadataWrite<T>(Future<T> Function() write) =>
       _metadataGate.runReentrant('dictionaries', write);
 
   DictionaryRepository(

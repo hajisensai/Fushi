@@ -62,7 +62,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
     }),
     CtlRoute.put(
       '/api/admin/dictionaries/:name',
-      (CtlCall call) => DictionaryRepository.withMetadataWrite(() async {
+      (CtlCall call) => app().dictRepo.withMetadataWrite(() async {
         final AppModel model = app();
         final Dictionary target = resolveCtlDictionary(
           model.dictRepo.dictionaries,
@@ -172,7 +172,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
 
     CtlRoute.delete(
       '/api/admin/dictionaries/:name',
-      (CtlCall call) => DictionaryRepository.withMetadataWrite(() async {
+      (CtlCall call) => app().dictRepo.withMetadataWrite(() async {
         if (call.optBool('confirm') != true) {
           throw const CtlFailure.badRequest('删除词典需要 confirm=true');
         }
