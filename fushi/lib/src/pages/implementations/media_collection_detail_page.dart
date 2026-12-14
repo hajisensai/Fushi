@@ -2425,7 +2425,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           label: t.collection_episode_fill_missing,
           onPressed: _slots.isEmpty ? null : _fillMissingEpisodes,
         ),
-      // 只在媒体服务器上、还没入库的集：「+」加入媒体库（BUG-6165；与服务器详情页
+      // 只在媒体服务器上、还没入库的集：「+」加入媒体库（BUG-6196；与服务器详情页
       // 的加入同一动作、同一组件与位置）。剧部分在库（服务器上出了新集）时与「移出」
       // 并列，再点只补新集。
       if (_canAddMediaServerWorks)
@@ -2472,7 +2472,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     );
   }
 
-  /// 把只在服务器上的集所属的作品加入媒体库（BUG-6165）：远端成员只带叶子 id，
+  /// 把只在服务器上的集所属的作品加入媒体库（BUG-6196）：远端成员只带叶子 id，
   /// [MediaServerVideoLibrary.addWorksOfItems] 回溯到剧 / 电影后走服务器详情页同一条
   /// 入库路径（整部剧、剧名合集、剧海报）。加完重读：这些集变成本地入库行，页面随之
   /// 换成「移出媒体库」。失败也重读：可能已加进一部分。

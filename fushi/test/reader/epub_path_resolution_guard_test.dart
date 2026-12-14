@@ -638,7 +638,7 @@ const String _setMember = '集合成员查找（`Set` / `List` 的 `contains`，
 /// 形状照抄守卫报红时给出的 `` `shape` ``。
 const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   '../packages/fushi_engine/lib/epub/epub_book.dart': <String, _Use>{
-    // BUG-6169：剥 `/epub/` 并解码的唯一实现，资源拦截器 / 图片查看器 / 防剧透 key /
+    // BUG-6206：剥 `/epub/` 并解码的唯一实现，资源拦截器 / 图片查看器 / 防剧透 key /
     // 内链都经它。
     'epubPathOfResourceUrlPath': _Use(<String>[
       r'startsWith(kReaderEpubPathPrefix)',

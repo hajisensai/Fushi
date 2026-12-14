@@ -247,7 +247,7 @@ void main() {
     }
   });
 
-  testWidgets('BUG-6161 misc：带参数 / 播放中动作的自绘行都声明了带 run 的 cliAction', (
+  testWidgets('BUG-6187 misc：带参数 / 播放中动作的自绘行都声明了带 run 的 cliAction', (
     WidgetTester tester,
   ) async {
     await captureContext(tester);
@@ -380,7 +380,7 @@ void main() {
 }
 
 /// 没有控制通道入口的自绘行（见「没有控制通道入口的自绘行与点名清单相等」），分两类：
-/// 纯展示 / 待补（BUG-6161 登记，补一个删一个）。
+/// 纯展示 / 待补（BUG-6187 登记，补一个删一个）。
 const List<String> _kCliLessCustomRows = <String>[
   // ── 纯展示：预览、版本号、说明、一次性提示，没有可在 CLI 上做的事 ──
   'lookup.popup_size_preview',

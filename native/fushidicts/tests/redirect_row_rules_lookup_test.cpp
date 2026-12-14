@@ -1,4 +1,4 @@
-// BUG-6166：跟随 Yomitan 词典重定向（`[[formOf, [rule...]]]`）时必须遵守去变形规则与词条 rules。
+// BUG-6199：跟随 Yomitan 词典重定向（`[[formOf, [rule...]]]`）时必须遵守去变形规则与词条 rules。
 //
 // wty（kaikki / Wiktionary）英语词典把每个非原形写成一条 non-lemma 重定向行，行自己带词性：
 //   ["ly",  "", "non-lemma", "n", 0, [["light year", ["abbreviation"]]], 0, ""]

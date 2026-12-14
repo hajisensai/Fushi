@@ -294,7 +294,7 @@ void main() {
     final double firstCharLeft = tester.getTopLeft(find.text('あ')).dx;
     expect(firstCharLeft, lessThan(screenWidth / 4));
 
-    // Align 把内容钉在行首上角；日文内容从左往右，行首就是左（BUG-6163：写成
+    // Align 把内容钉在行首上角；日文内容从左往右，行首就是左（BUG-6191：写成
     // start，希伯来 / 阿拉伯文内容钉右上角）。
     final Align align = tester.widget<Align>(
       find
@@ -443,7 +443,7 @@ void main() {
       );
 
       const Radius corner = Radius.circular(FushiRadii.chipValue);
-      // 圆角写成 start / end（BUG-6163），日文内容从左往右：按 LTR 解析成物理角。
+      // 圆角写成 start / end（BUG-6191），日文内容从左往右：按 LTR 解析成物理角。
       final BorderRadius first = decorationOf(
         'あ',
       ).borderRadius!.resolve(TextDirection.ltr);
@@ -519,7 +519,7 @@ void main() {
     },
   );
 
-  // BUG-6163：逐字 Wrap 的排布方向取自内容，不继承界面方向。阿拉伯语界面下的
+  // BUG-6191：逐字 Wrap 的排布方向取自内容，不继承界面方向。阿拉伯语界面下的
   // 英文 / 日文照样从左往右；希伯来文在任何界面下都从右往左。
   for (final TextDirection ui in TextDirection.values) {
     testWidgets('glyph order follows the content, not the ${ui.name} UI', (

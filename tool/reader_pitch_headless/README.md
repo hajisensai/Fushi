@@ -37,7 +37,7 @@ node band_period_probe.js   # 默认 5 组字号×视口；退出码 0=PASS 1=FA
 
 > 若哪天 I1/I2 真的 FAIL，那才是出现了真的列周期偏离，再按 BUG-405 备注里列的候选方向沿真实路径定位。
 
-## 竖排纵中横居中探针（BUG-6165）
+## 竖排纵中横居中探针（BUG-6194）
 
 `tcy_style_change_probe.mjs` 按生产装配把竖排章节跑起来（`#fushi-cloak` + 原书 CSS +
 `ReaderContentStyles.css` + 完整引擎，遮罩由引擎移除），再走生产的换样式调用

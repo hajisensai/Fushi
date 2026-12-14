@@ -1,4 +1,4 @@
-## BUG-6166 · 跟随词典重定向时无视去变形规则与词条 rules（wty 英语查词噪声）
+## BUG-6199 · 跟随词典重定向时无视去变形规则与词条 rules（wty 英语查词噪声）
 - **报告**：2026-12-08（用户整理英文词典时实测：导入 wty-en-en / wty-en-zh 原版后 lying → light year、running → rin、better → we'll / bettor；把重定向行的 rules 置空也挡不住，只能删行）
 - **真实性**：✅ 真 bug。clang 编的 `fushidicts_ffi.dll` + 原版 wty-en-en（kaikki 2026.10.22）/ wty-en-zh 复现：
   `lying → ly[ing] | light year[ing,abbreviation]`、`running → rin[ing,past participle]`、

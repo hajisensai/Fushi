@@ -537,7 +537,7 @@ void main() {
     });
 
     test('stored href is matched as-is, never percent-decoded again '
-        '(BUG-6169)', () {
+        '(BUG-6206)', () {
       // The contract: [chapterIndexForHref] takes the already-decoded form the
       // parser stores (TOC / chapter hrefs are decoded once at the parse
       // boundary). An escaped string here is a *literal* file name, so it must

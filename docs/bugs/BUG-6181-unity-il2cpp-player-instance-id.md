@@ -1,4 +1,4 @@
-## BUG-6055 · Unity 6 IL2CPP 缺少 m_InstanceID 时无法在游戏内点词
+## BUG-6181 · Unity 6 IL2CPP 缺少 m_InstanceID 时无法在游戏内点词
 - **报告**：2026-12-13。MANOSABA 1.0.3 的外部面板能抓词查词，游戏内点台词不弹卡。
 - **真实性**：✅ 真 bug。Unity 6000.0.48f1 x64 的玩家构建保留了 `Object.GetInstanceID()` 和 `m_CachedPtr`，但没有托管的 `m_InstanceID` 字段。旧版日志显示 GC 句柄接口齐全，两种排版来源却都报 `sites-unresolved / gchandle`。`native/galgame_hook/hook/adapters/unity_mono_lookup_core.h:323` 原先要求该字段存在，第 609 行因此拒绝了返回对象的绑定。
 - **[x] ① 修复** — 在 `unity_il2cpp_api.h:447` 的 IL2CPP 适配层解析唯一的无参数实例方法 `int GetInstanceID()`，仅在字段缺失时使用。保留字段路径和假空对象的句柄释放规则。签名不符、方法有歧义或入口无效时拒绝使用。

@@ -20,7 +20,7 @@ import 'support/itest_startup_guard.dart';
 import 'test_helpers.dart';
 
 /// BUG-2578 真机探针（不进 CI）：竖排 + 连续滚动下滚动轴只能是横向。探针在真
-/// app 里导入一本**无 DOCTYPE**（和多数日文 EPUB 一样；BUG-6162 起清洗链补标准模式
+/// app 里导入一本**无 DOCTYPE**（和多数日文 EPUB 一样；BUG-6189 起清洗链补标准模式
 /// doctype，探针打印的 `compat` 应为 CSS1Compat）的书、切竖排连续 +
 /// 上下页边距 + 大字号，打印 Flutter 侧 MediaQuery 与 WebView 的 html/body 滚动几何
 /// （视口高 / body 高 / `--fushi-continuous-height` / 越出视口底的元素），然后开一个
@@ -65,7 +65,7 @@ String _chapter(String title) {
   for (int i = 1; i <= 80; i++) {
     b.writeln('<p>$i $_para</p>');
   }
-  // 刻意不写 DOCTYPE：多数日文 EPUB 的 XHTML 没有它。BUG-6162 之前 reader 不补、页面落
+  // 刻意不写 DOCTYPE：多数日文 EPUB 的 XHTML 没有它。BUG-6189 之前 reader 不补、页面落
   // quirks；现在清洗链无条件前置 `<!DOCTYPE html>`，页面是标准模式。
   return '<?xml version="1.0" encoding="utf-8"?>\n'
       '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>$title</title></head>'

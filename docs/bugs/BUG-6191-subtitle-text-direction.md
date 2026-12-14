@@ -1,4 +1,4 @@
-## BUG-6163 · 切换为阿拉伯语界面后英文视频字幕顺序颠倒
+## BUG-6191 · 切换为阿拉伯语界面后英文视频字幕顺序颠倒
 - **报告**：2026-12-14（GitHub #5187）
 - **真实性**：✅ 真 bug。`fushi/lib/src/media/video/video_subtitle_overlay.dart:2648` 原先 Wrap 与词内 Row 都继承界面方向。RTL 界面下 AB CD 中 A 的横坐标 472.5 大于 B 的 436.25，词序与字序均反向。
 - **[x] ① 已修复** — 9ba7684b 先在视频字幕处按每行和每个多字素分组的首个强方向字符分别决定布局方向。接手后按类收口：同一写法（逐字 / 逐词 widget 放进 `Wrap` / `Row`，方向继承界面）在 `clipboard_lookup_text_panel.dart` 与 `texthooker_page.dart` 也有；仓库里还并存四套互不一致的内容 RTL 判定（`partitaIsRtl` 含任意 RTL 字符、`luminousIsRtl` 首个强字符、`monetIsRtlText` 首个字母、字幕用 intl `Bidi`）。全部收进 `fushi/lib/src/utils/content_text_direction.dart`：`contentTextDirection`（UAX#9 段落方向：首个强方向字符）是唯一判定，三处逐字组件改用 `ContentDirectionWrap` / `ContentDirectionRow` 排字，行内反向的一段（RTL 行里连着的多个英文词、没分好词的混排整行）自成一体按段方向排。查词高亮盒（`SubtitleLookupHighlightBox`、剪贴板条命中底框）的首 / 尾圆角与外扩改成 start / end，随所在行方向落到物理边。

@@ -1272,7 +1272,7 @@ void main() {
   // `referenceClient` is missing. The status string is NOT the signal: every
   // new surface epoch resets the shield handshake, so a first inspection is
   // never handshake-ready and a runner may name either dimension there
-  // (BUG-6057: the wait used to key on `targetMappingUnavailable` and the real
+  // (BUG-6183: the wait used to key on `targetMappingUnavailable` and the real
   // first reply said `shieldHandshakePending`).
   const Map<String, GalAttachedCallResult> emptyClientReplies =
       <String, GalAttachedCallResult>{

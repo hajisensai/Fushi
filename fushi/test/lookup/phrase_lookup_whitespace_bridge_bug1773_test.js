@@ -147,7 +147,7 @@ function buildContext(src, segments, style) {
   const window = {
     // 所有 span 都是行内盒 → crossesRenderBoundary 判「同一行连排」，跨节点续扫放行
     // （popup 版的 BUG-1645 路径；阅读器版没有这个函数，行为一致）。
-    // style（BUG-6168）：叠加 whiteSpace / whiteSpaceCollapse。默认不带 → 「拿不到」，走旧规则。
+    // style（BUG-6204）：叠加 whiteSpace / whiteSpaceCollapse。默认不带 → 「拿不到」，走旧规则。
     getComputedStyle: () => Object.assign({ display: 'inline', content: 'none' }, style || {}),
     getSelection: () => ({ removeAllRanges() {} }),
     flutter_inappwebview: { callHandler: () => {} },
@@ -242,7 +242,7 @@ function runSuite(label, src) {
   );
 }
 
-// BUG-6168：white-space 会折叠换行的上下文（EPUB 正文默认 normal）里，源码换行 / 连写空白
+// BUG-6204：white-space 会折叠换行的上下文（EPUB 正文默认 normal）里，源码换行 / 连写空白
 // 是**一个**词间空格，前向扫描要跨过去；保留换行的上下文（pre / pre-wrap / pre-line）里换行
 // 仍是终点。
 function runCollapseSuite(label, src) {

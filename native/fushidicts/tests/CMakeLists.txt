@@ -159,7 +159,7 @@ add_test(NAME en_apostrophe_lookup_test
          COMMAND en_apostrophe_lookup_test
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
 
-# BUG-6167: 软连字符 / 行末连字符断词 / 空白串的 e2e（text_processor 的 reflow_spaced_text
+# BUG-6202: 软连字符 / 行末连字符断词 / 空白串的 e2e（text_processor 的 reflow_spaced_text
 # + word_scan 的 is_word_internal）。真 en.json 路径经 argv 传入。
 add_executable(en_reflow_lookup_test
     "${CMAKE_CURRENT_SOURCE_DIR}/en_reflow_lookup_test.cpp")
@@ -350,7 +350,7 @@ add_test(NAME yomitan_redirect_lookup_test
          COMMAND yomitan_redirect_lookup_test
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
 
-# BUG-6166：跟随重定向遵守去变形规则与逐行 rules（wty non-lemma 行：lying → light year、
+# BUG-6199：跟随重定向遵守去变形规则与逐行 rules（wty non-lemma 行：lying → light year、
 # running → rin），不带 rule 的重定向排在原样命中之后。读真 en.json。
 add_executable(redirect_row_rules_lookup_test
     "${CMAKE_CURRENT_SOURCE_DIR}/redirect_row_rules_lookup_test.cpp")

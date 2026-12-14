@@ -419,7 +419,7 @@ class _SourceLookupTextPanelState extends State<SourceLookupTextPanel> {
     // （如直接放进只给 left/top 的 Positioned）安全回退到内容宽度，不强行要求
     // 无限宽度。对齐由本组件决定，不依赖父级的 crossAxisAlignment。
     //
-    // 逐字的排布方向取自内容而不是界面（BUG-6163）：阿拉伯语界面下的英文 / 日文
+    // 逐字的排布方向取自内容而不是界面（BUG-6191）：阿拉伯语界面下的英文 / 日文
     // 从左往右排、钉左上角；希伯来 / 阿拉伯文从右往左排、钉右上角。对齐与命中底框
     // 的圆角都写成 start / end，跟着所在方向走。
     return ContentDirectionality(

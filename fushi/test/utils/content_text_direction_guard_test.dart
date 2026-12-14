@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 
-/// BUG-6163 守卫：「按内容决定文字方向」只有一份实现，逐字 / 逐词可查词组件都接它。
+/// BUG-6191 守卫：「按内容决定文字方向」只有一份实现，逐字 / 逐词可查词组件都接它。
 ///
 /// 起因：视频字幕、剪贴板查词条、texthooker 行都是把字一个个放进 `Wrap` / `Row`，
 /// 排布方向继承界面方向，阿拉伯语界面下英文 / 日文被整行倒排（GitHub #5187）。

@@ -1,5 +1,5 @@
 ## BUG-6172 · 跟随词典重定向时不核对目标在本词典里能否落地（better → we'll）
-- **报告**：2026-12-15（用户：原版 wty-en-en 查 better，结果里有 `we'll [comparative]`；BUG-6166 当时判「wty 数据错误、只能清词典」，要求核实）
+- **报告**：2026-12-15（用户：原版 wty-en-en 查 better，结果里有 `we'll [comparative]`；BUG-6199 当时判「wty 数据错误、只能清词典」，要求核实）
 - **真实性**：✅ 真 bug（数据与引擎各占一半）。
   - **原始行确实指向 we'll，不是撇号折叠造出来的**：wty-en-en（revision 2026.12.13）`term_bank_37.json` 原文
     `["better","","non-lemma","adv",0,[["we'll",["comparative"]]],0,""]`、`["best","","non-lemma","adv",0,[["we'll",["superlative"]]],0,""]`；

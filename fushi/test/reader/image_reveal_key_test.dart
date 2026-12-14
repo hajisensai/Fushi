@@ -81,7 +81,7 @@ void main() {
       expect(fromReader, fromParser, reason: '两端 key 必须逐字相等才能共享持久化揭开状态');
     });
 
-    test('坏转义 / 非法 UTF-8 两端都退回原文、key 相等且不抛错（BUG-6169）', () {
+    test('坏转义 / 非法 UTF-8 两端都退回原文、key 相等且不抛错（BUG-6206）', () {
       // `%FF` 语法合法但解不成 UTF-8：解析器侧退回原文，阅读器侧此前裸调
       // Uri.decodeComponent 直接抛 FormatException，两侧 key 对不上。
       for (final String name in <String>['image%FF.jpg', 'a%zz.png']) {

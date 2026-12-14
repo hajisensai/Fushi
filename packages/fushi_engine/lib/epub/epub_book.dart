@@ -512,7 +512,7 @@ class EpubBook {
   /// TODO-796: maps a stored book href to its spine chapter index, or -1 when no
   /// spine chapter owns it.
   ///
-  /// **Contract (BUG-6169): [href] is already decoded** — the same form as
+  /// **Contract (BUG-6206): [href] is already decoded** — the same form as
   /// [EpubChapter.href] / [EpubTocItem.href]: extract-root relative with the
   /// path part percent-decoded once at the parse boundary
   /// ([decodeEpubHrefComponent]), optionally followed by a `#fragment` / `?query`
@@ -585,7 +585,7 @@ class EpubBook {
 /// per segment) all take. Every surface that turns a chapter image reference
 /// into a file / URL goes through here (gallery, inline image merge, spread
 /// pairing, prefetch, EPUB→manga), so a `%20` in a `src` is decoded exactly
-/// once (BUG-6169): the raw form used to reach `epubUrl`, got its `%` encoded
+/// once (BUG-6206): the raw form used to reach `epubUrl`, got its `%` encoded
 /// again and requested a file that does not exist.
 ///
 /// The reference's `#fragment` / `?query` are dropped (they are URL syntax, not
@@ -719,7 +719,7 @@ class EpubImageRef {
 /// key 的**唯一**折叠规则：解析器侧（[resolveImageHref] 解出的路径、OPF 封面路径）与
 /// 阅读器回传侧（`ImageRevealKey.normalize`，`/epub/` URL 先经
 /// [epubPathOfResourceUrlPath]）都经这里，两端对同一张图才逐字相等。本函数不解码：
-/// 解码在两侧各自的边界上经 [decodeEpubHrefComponent] 做且只做一次（BUG-6169）。
+/// 解码在两侧各自的边界上经 [decodeEpubHrefComponent] 做且只做一次（BUG-6206）。
 String? foldEpubImageKey(String path) {
   String s = p.posix.normalize(path.replaceAll('\\', '/'));
   while (s.startsWith('/')) {
@@ -1059,7 +1059,7 @@ String normalizeHref(String href) => href
 final RegExp _nonAsciiHrefText = RegExp(r'[^\x00-\x7f]+');
 
 /// 书内引用（OPF / nav / NCX / XHTML 里的 `href` / `src`，阅读器资源 URL 的 path 与
-/// `#fragment`）的 percent 解码，**EPUB 路径与锚点的唯一解码口径**（BUG-6169）。
+/// `#fragment`）的 percent 解码，**EPUB 路径与锚点的唯一解码口径**（BUG-6206）。
 ///
 /// 「书内引用 → 解压根相对路径 / 锚点 id」的转换在边界上做且只做一次，都经这里：解析器
 /// 解 manifest / 目录 / 封面引用（`EpubParser`），[resolveImageHref] 解插图 `src`，

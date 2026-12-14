@@ -210,7 +210,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       );
     }
 
-    // BUG-6169：剥 `/epub/` 与解码只经引擎的单一实现（[epubPathOfResourceUrlPath]），
+    // BUG-6206：剥 `/epub/` 与解码只经引擎的单一实现（[epubPathOfResourceUrlPath]），
     // 与解析器 / 图片查看器 / 防剧透 key 同口径；坏转义退回原文（可能正是盘上的字面
     // 文件名），不再让整个请求抛 ArgumentError。
     final String? epubPath = epubPathOfResourceUrlPath(path);
@@ -645,7 +645,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       for (final String src in book.chapterImageSrcs(imageChapter)) {
         if (src.trim().isEmpty) continue;
         final bool isAbsolute = src.startsWith('data:') || src.contains('://');
-        // BUG-6169：相对 src 经 [resolveImageHref] 解码一次再交 epubUrl 编码，
+        // BUG-6206：相对 src 经 [resolveImageHref] 解码一次再交 epubUrl 编码，
         // 原文直接编码会把 `%20` 编成 `%2520`，请求的文件不存在。
         final String absoluteUrl = isAbsolute
             ? src

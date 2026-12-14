@@ -39,7 +39,7 @@ MediaServerItem _episode(String id, int number) => MediaServerItem(
   episodeNumber: number,
 );
 
-/// BUG-6165 · 视频合集详情页：剧集只在媒体服务器上（本机没有入库行）时，hero 次按钮
+/// BUG-6196 · 视频合集详情页：剧集只在媒体服务器上（本机没有入库行）时，hero 次按钮
 /// 没有「加入媒体库」，只有入库之后才出现的「移出媒体库」。
 ///
 /// 守卫：远端来源是媒体服务器、合集有只在服务器上的集 → 出「加入媒体库」（与「移出」

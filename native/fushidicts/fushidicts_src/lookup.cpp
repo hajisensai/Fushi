@@ -252,7 +252,7 @@ bool more_direct(std::size_t trace_a, int steps_a, std::size_t trace_b, int step
   return steps_a < steps_b;
 }
 
-// more_direct 的变形链长：不带 rule 的重定向跳转也算一步（BUG-6166，见
+// more_direct 的变形链长：不带 rule 的重定向跳转也算一步（BUG-6199，见
 // LookupResult::unlabeled_redirect）。result_map 同键取舍与排序比较器都经它算，口径一致。
 std::size_t redirect_chain_length(std::size_t trace_size, int unlabeled_redirect) {
   return trace_size + static_cast<std::size_t>(unlabeled_redirect);
@@ -410,7 +410,7 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
       // 把查库命中并入 result_map：纯重定向 glossary 摘掉（记下目标，跟随时 [follow]
       // 为真才记——Yomitan 只跟一层），摘空的词条不入结果。
       //
-      // BUG-6166：经变形还原（[trace] 非空）查到的键已经被当成原形了。同一本词典对这个
+      // BUG-6199：经变形还原（[trace] 非空）查到的键已经被当成原形了。同一本词典对这个
       // 键另有正式释义时，它就是那本词典里的一个原形，不再跟随它的重定向——那些重定向说的
       // 是「这个键本身又是别的词的变形 / 异体」，接在变形还原后面就成了两层变形：
       // running →(ing) run →(run 是 rin 的过去分词) rin、houses →(复数) house →(异体)
@@ -800,7 +800,7 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
         }
 
         // 变形链长先于预处理步数（与 Yomitan 相反，见 more_direct）。不带 rule 的重定向
-        // 跳转也算一步（BUG-6166，见 LookupResult::unlabeled_redirect）。
+        // 跳转也算一步（BUG-6199，见 LookupResult::unlabeled_redirect）。
         const std::size_t chain_a = redirect_chain_length(a.trace.size(), a.unlabeled_redirect);
         const std::size_t chain_b = redirect_chain_length(b.trace.size(), b.unlabeled_redirect);
         if (chain_a != chain_b || a.preprocessor_steps != b.preprocessor_steps) {
@@ -908,7 +908,7 @@ void Lookup::filter_by_pos(std::vector<TermResult>& terms, const DeinflectionRes
     }
     return (deinflector_.rules_to_conditions(rules) & pos_conditions) != 0;
   };
-  // BUG-6166：逐行（逐条 glossary）把关，不拿同键各行 rules 的并集——并集会让 `ly` 的
+  // BUG-6199：逐行（逐条 glossary）把关，不拿同键各行 rules 的并集——并集会让 `ly` 的
   // 纯重定向行（rules v，「lie 的废弃异体」）替它的名词行放行 lying → ly，也会让名词行
   // 替重定向行放行 lying → ly → light year。Yomitan 的 _addEntriesToDeinflections 同样
   // 按行判。词条的 rules 改成留下那些行的并集，与 query_raw 的拼法一致。

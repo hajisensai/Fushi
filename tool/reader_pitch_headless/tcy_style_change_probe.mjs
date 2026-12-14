@@ -1,4 +1,4 @@
-// BUG-6165 真 Chromium 探针：竖排纵中横（text-combine-upright）在「首次布局 → 揭幕 → 换样式」
+// BUG-6194 真 Chromium 探针：竖排纵中横（text-combine-upright）在「首次布局 → 揭幕 → 换样式」
 // 之后是否仍在列内居中。
 //
 // 起因是反馈 yL-0SNp6Da（GitHub #5147）：称 Chromium 160 里纵中横首次布局居中，之后任何由样式

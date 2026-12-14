@@ -1,4 +1,4 @@
-## BUG-6161 · settings-custom-rows-cli-gaps
+## BUG-6187 · settings-custom-rows-cli-gaps
 - **报告**：2026-12-14（用户：另一个会话想用 CLI 把 `english_audio_us_uk.db` 上传 / 加进 English 配置时找不到入口；指认「同步 / 互联页的本地音频数据库上传下载没有 CLI」）
 - **真实性**：✅ 真问题，而且是一类。自绘设置行 `SettingsCustomItem`（`fushi/lib/src/settings/settings_destination.dart`）的控制通道入口全是 opt-in：动作行 `SettingsActionItem` 有 `settings_cli_action_coverage_test.dart` 逼着声明 `cli`，自绘行却只有一张点名清单（`valueRows` / `listRows`），行尾画了按钮 / 菜单而不声明 CLI 不会让任何守卫红。「词典 / 本地音频数据库 / 字体 · 传输 ▾」六行（`fushi/lib/src/sync/sync_settings_schema.dart` 的 `sync.*_transfer` / `interconnect.*_transfer`，行组件 `sync_settings_schema/actions.part.dart` 的 `_AssetTransferMenuRow`）就这样在 CLI 上缺席；全 app 还有另外 63 个自绘行没有任何控制通道入口。
 - **[ ] ① 未修复（部分）** —

@@ -114,7 +114,7 @@ typedef VideoMiningMediaChoice = ({
 
 /// 视频卡媒体选择的**唯一**解析口：本机视频页与主机侧沉浸制卡（浏览器扩展 `/api/mine`、
 /// 手机遥控、网页视频页、app 内浏览器）都从这里取，不各读各的——此前主机侧那条从不读
-/// 覆盖项，「不要图片 / 不要音频」在那几个入口上一律不生效（BUG-6160 附带）。
+/// 覆盖项，「不要图片 / 不要音频」在那几个入口上一律不生效（BUG-6186 附带）。
 /// 不要图片时打码区域清空（没有图可打）。
 VideoMiningMediaChoice resolveVideoMiningMediaChoice({
   required VideoMiningImageMode preferred,

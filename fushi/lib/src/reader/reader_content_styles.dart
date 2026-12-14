@@ -297,7 +297,7 @@ html::after {
   /// 让行盒只按块 strut + 替换元素算高。它在 Mac 真机上把注音段落的多出量归了 0，但
   /// BUG-2482 实证它同时把**整条行盒**的 strut 也剔掉了：EPUB 的 XHTML 当 text/html
   /// 端上、多数没有 DOCTYPE，当时阅读器不补（`document.compatMode === "BackCompat"`；
-  /// BUG-6162 起清洗链无条件前置 `<!DOCTYPE html>`，章节恒为标准模式），quirks 模式下
+  /// BUG-6189 起清洗链无条件前置 `<!DOCTYPE html>`，章节恒为标准模式），quirks 模式下
   /// WebKit 只给「根 inline 盒里直接有文本节点」的行加 strut，于是整行文字都住在
   /// inline 盒里的行（`<p><a><span>…</span></a></p>`、`<p><span>…</span></p>`、
   /// `<p><em>…</em></p>`、`<p><span><ruby>…</ruby></span></p>`）和只有 `<br/>` 的空行
@@ -314,7 +314,7 @@ html::after {
   /// 取 −2em（以注音字号计）：注音盒高 = line-height normal ≈ 1.2em，行高 1.0 时要抵消
   /// 的是整个注音盒，−1.5em 已够，WebKit 对超出的负 margin 只是钳掉（−3em 与 −1.5em
   /// 结果逐字节相同），留余量给 normal 行高更大的字体。以上数字都是 BackCompat 下量的；
-  /// 标准模式（BUG-6162 之后的唯一模式，此前只有自带 `<!DOCTYPE html>` 的书走它）下每个
+  /// 标准模式（BUG-6189 之后的唯一模式，此前只有自带 `<!DOCTYPE html>` 的书走它）下每个
   /// 行盒都有 strut，本修法只抵消注音块自己在流中的高度、与文档模式无关，但 Mac 真书
   /// 探针还没有在标准模式下重量一遍。Blink 本就不长高，且旧版
   /// Android WebView 的 ruby 实现不同，故仍**按平台门控**只发给 Apple 端；
