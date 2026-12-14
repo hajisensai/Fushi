@@ -24,6 +24,18 @@ const SELECTION_URL = new URL(
 );
 const selectionSrc = readFileSync(SELECTION_URL, "utf8");
 
+// selection.js 的宿主调用经 popup.js 的能力闸门 window.__fushiPopupBridge。切出真源码装上：
+// 测试页不设 __fushiBridgeCaps，闸门按旧宿主放行，再转给桩出的 flutter_inappwebview。
+const popupSrc = readFileSync(
+  new URL("../../fushi/assets/popup/popup.js", import.meta.url),
+  "utf8",
+);
+const gateStart = popupSrc.indexOf("function fushiHasBridge(");
+const gateEnd = popupSrc.indexOf("window.__fushiPopupBridge = __fushiPopupBridge;");
+assert.ok(gateStart >= 0 && gateEnd > gateStart, "切片锚失效：找不到能力闸门");
+const gateSrc = popupSrc.slice(gateStart, gateEnd) +
+  "window.__fushiPopupBridge = __fushiPopupBridge;";
+
 function createPopupSelection() {
   const dom = new JSDOM(
     `<!DOCTYPE html><body>
@@ -46,6 +58,7 @@ function createPopupSelection() {
     height: 0,
   });
   win.flutter_inappwebview = { callHandler: () => {} };
+  win.eval(gateSrc);
   win.eval(selectionSrc);
   return win;
 }
