@@ -526,6 +526,32 @@ void main() {
     await session.signOut();
   });
 
+  test('只等附件的条目源文件丢了：只标这一条，别的卡照常同步，笔记不重写', () async {
+    final File audio = File(p.join(root.path, 'tmp.mp3'))
+      ..writeAsBytesSync(<int>[1, 2, 3]);
+    await session.signIn(username: 'u', password: 'pw');
+    await session.addNote(
+      _note('猫', media: <(String, String)>[('a.mp3', audio.path)]),
+    );
+    server.nextSync = 'mediaFail';
+    expect((await session.syncNow()).pendingMedia, isTrue);
+    final AnkiSyncJournalEntry waiting = (await journal().entries()).single;
+    expect(waiting.mediaOnly, isTrue);
+    // 日志里那份附件也没了（缓存被清）；本地库重建，附件得从日志补。
+    File(waiting.note.media.single.$2).deleteSync();
+    await session.close();
+    Directory(p.join(root.path, 'collection')).deleteSync(recursive: true);
+    helper = _FakeHelper(server);
+    session = newSession();
+    await journal().append(_note('犬'));
+
+    final AnkiSyncState s = await session.syncNow();
+    expect(s.phase, AnkiSyncPhase.idle);
+    expect(onServer('犬'), 1, reason: '同一轮里别的卡照常写回并推上去');
+    expect(onServer('猫'), 1, reason: '只等附件的条目不会变回「重写笔记」');
+    expect(await unsynced(), 0, reason: '媒体同步成功后只等附件的条目照常出日志');
+  });
+
   test('整库下载后按原字段名称重排，新增字段留空', () async {
     await session.signIn(username: 'u', password: 'pw');
     await session.addNote(_note('猫'));

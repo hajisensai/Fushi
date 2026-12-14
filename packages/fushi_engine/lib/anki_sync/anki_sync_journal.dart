@@ -204,7 +204,8 @@ class AnkiSyncJournal {
         ),
       );
 
-  /// 写进本地库失败：记下原因，条目留着下次再试。
+  /// 写进本地库（或补附件）失败：记下原因，条目留着下次再试。只等附件的条目仍只等附件，
+  /// 不能因为记了一次错就变回「要重写笔记」（那会在服务器上多出一张重复卡）。
   Future<void> markFailed(AnkiSyncJournalEntry entry, String error) => _locked(
     () => _write(
       AnkiSyncJournalEntry(
@@ -214,6 +215,7 @@ class AnkiSyncJournal {
         noteId: entry.noteId,
         guid: entry.guid,
         lastError: error,
+        mediaOnly: entry.mediaOnly,
       ),
     ),
   );

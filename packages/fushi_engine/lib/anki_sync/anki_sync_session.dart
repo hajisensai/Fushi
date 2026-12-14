@@ -674,7 +674,15 @@ class AnkiSyncSession {
     AnkiSyncMeta? meta;
     for (final AnkiSyncJournalEntry e in entries) {
       if (e.mediaOnly) {
-        if (write) await _restorePendingMedia(e);
+        if (!write) continue;
+        // 与写笔记一样逐条隔离：一条附件的源文件没了 / 名字不合法只标这一条，不拖垮整轮。
+        // 笔记本身已被服务器确认；这条在下一次媒体同步成功后照常出日志（confirm）。
+        try {
+          await _restorePendingMedia(e);
+        } catch (err) {
+          if (client.isDead) rethrow;
+          await journal.markFailed(e, '$err');
+        }
         continue;
       }
       if (e.noteId != null && existing.contains(e.noteId)) {
