@@ -35,3 +35,12 @@ List<CardType?> cardTypeChoices(
 /// [current] 已选、但 [fieldNames] 这个笔记类型没有它的开关（制卡时不生效，卡保持映射里的卡型）。
 bool cardTypeUnsupported(Iterable<String> fieldNames, CardType? current) =>
     current != null && !CardTypeSwitches.of(fieldNames).supports(current);
+
+/// 「卡型」设置行（`card_creation.anki.card_type`）里「照笔记类型」（`AnkiSettings.cardType`
+/// 为 null）的值 token；其余 token 是 [CardType.wire]。设置页、设置搜索、`fushi_cli config`
+/// 共用这一套 token（冻结）。它不是任何卡型的 wire 名，[CardType.tryParse] 认它为 null。
+const String kCardTypeFollowNoteTypeToken = 'note-type';
+
+/// [type] 在「卡型」设置行里的 token（null = [kCardTypeFollowNoteTypeToken]）。
+String cardTypeSettingToken(CardType? type) =>
+    type?.wire ?? kCardTypeFollowNoteTypeToken;
