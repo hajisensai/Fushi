@@ -161,6 +161,16 @@ abstract interface class VideoSubtitleMossPort {
   /// 接回进行中的 MOSS 下载；没在下载时为 null。
   Stream<ModelAssetProgress>? resumeEnsure();
 
+  /// 在后台起一次下载（订阅归全应用登记表，不归调用方；控制通道用）。已在下载时
+  /// 返回 false，不另起。
+  bool start(MossBackendPreference backend);
+
+  /// 进行中那次下载的进度快照；没在下载时为 null。
+  ModelAssetProgress? progress();
+
+  /// 最近一次下载失败的原因；没失败过为 null。
+  String? lastError();
+
   /// 本机已落盘的全部 MOSS 文件（所有后端的运行库 + 权重）占的字节。
   Future<int> diskBytes();
 
@@ -235,6 +245,16 @@ class AppVideoSubtitleMossPort implements VideoSubtitleMossPort {
   @override
   Stream<ModelAssetProgress>? resumeEnsure() =>
       _assets.attach(MossModelAsset.assetId);
+
+  @override
+  bool start(MossBackendPreference backend) =>
+      _assets.start(MossModelAsset(backend));
+
+  @override
+  ModelAssetProgress? progress() => _assets.progressOf(MossModelAsset.assetId);
+
+  @override
+  String? lastError() => _assets.lastErrorOf(MossModelAsset.assetId);
 
   @override
   Future<int> diskBytes() => appMossProvisionedDiskBytes();

@@ -349,14 +349,17 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
   /// 权限，再按 id → 名称对上已存的牌组 / 笔记类型（两份收藏经 AnkiWeb 同步过时 id
   /// 相同，否则按名称），设置页随即显示对上的结果。离线已制卡缓存按应用分作用域
   /// （[AnkiRepository.minedCacheScope]），不用清。待发队列按当前设置重放，跟着走。
-  Future<void> chooseAnkiDroidApp(String? packageName) async {
+  ///
+  /// 返回 native 是否接受了这次选择（拒绝时原因已写进 [AnkiUiState.errorMessage]）。
+  Future<bool> chooseAnkiDroidApp(String? packageName) async {
     try {
       await AnkiRepository.chooseApp(packageName);
     } on PlatformException catch (e) {
       state = state.copyWith(errorMessage: e.message ?? e.code);
-      return;
+      return false;
     }
     await fetchConfiguration();
+    return true;
   }
 
   Future<LapisSetupResult> createLapisSetup() async {
@@ -1103,6 +1106,17 @@ final AutoDisposeFutureProvider<AnkiDroidApps> ankiDroidAppsProvider =
       if (!hostPlatform.isAndroid) return AnkiDroidApps.none;
       return AnkiRepository.listApps();
     });
+
+/// 「Anki 应用」选一份 AnkiDroid（[packageName] 为 null = 自动）：设置页选择器与控制通道
+/// （`config run card_creation.anki.rows`）共用。交给 native、重拉牌组 / 笔记类型后让
+/// [ankiDroidAppsProvider] 重问一次；返回 native 是否接受。
+Future<bool> selectAnkiDroidApp(WidgetRef ref, String? packageName) async {
+  final bool ok = await ref
+      .read(ankiViewModelProvider.notifier)
+      .chooseAnkiDroidApp(packageName);
+  ref.invalidate(ankiDroidAppsProvider);
+  return ok;
+}
 
 /// [ankiDroidAppsProvider] 的当前值，没取到（取数中 / 出错）时为 [AnkiDroidApps.none]。
 /// 设置行与它的可见性判据都读这一个同步值，取数中时不闪出一行空选择。

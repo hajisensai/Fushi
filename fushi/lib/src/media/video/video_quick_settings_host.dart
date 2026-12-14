@@ -18,6 +18,35 @@ import 'package:fushi/src/media/video/video_subtitle_style.dart';
 import 'package:fushi/src/settings/video_settings_host.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+/// 画质菜单里的一档（[VideoQuickSettingsHost.qualityMenu]）。[id] 形如 `hls:auto` /
+/// `hls:<i>` / `youtube:<i>` / `server:auto` / `server:original` / `server:<i>` /
+/// `stream:<i>`（分组 + 下标，同一次播放内稳定）。
+@immutable
+class VideoQualityChoice {
+  const VideoQualityChoice({
+    required this.id,
+    required this.label,
+    required this.selected,
+    this.enabled = true,
+  });
+
+  final String id;
+  final String label;
+  final bool selected;
+
+  /// false = 侧栏里同样置灰（例：YouTube 分离音轨被拒时的各档）。
+  final bool enabled;
+}
+
+/// 画质菜单此刻的全部档位；[loading] = YouTube 档位还在解析，稍后再问会更全。
+@immutable
+class VideoQualityMenu {
+  const VideoQualityMenu({required this.choices, this.loading = false});
+
+  final List<VideoQualityChoice> choices;
+  final bool loading;
+}
+
 /// 视频播放页挂到 [SettingsContext.video] 的类型化能力槽（阶段 B）。
 ///
 /// 承载 schema 投影的视频项在「播放中」需要的一切页面回调：即时应用到活播放器
@@ -84,6 +113,8 @@ class VideoQuickSettingsHost extends VideoSettingsHost {
     this.qualityOptionCount = 0,
     this.qualityCurrentLabel,
     this.onOpenQuality,
+    this.qualityMenu,
+    this.onSelectQuality,
     this.onDanmakuEnabledChanged,
     this.onDanmakuOnlineEnabledChanged,
     this.onDanmakuMaxActiveChanged,
@@ -251,6 +282,14 @@ class VideoQuickSettingsHost extends VideoSettingsHost {
   final int qualityOptionCount;
   final String? qualityCurrentLabel;
   final VoidCallback? onOpenQuality;
+
+  /// 画质菜单的各档（与画质侧栏同一份数据、同一顺序；YouTube 流首次问时懒解析，同
+  /// 点开侧栏）。控制通道用；与 [onOpenQuality] 同时接线。
+  final Future<VideoQualityMenu> Function()? qualityMenu;
+
+  /// 切到 [VideoQualityChoice.id] 那一档（与侧栏点选同一组页面切档函数）；认不出的
+  /// id 抛 [ArgumentError]。
+  final Future<void> Function(String id)? onSelectQuality;
 
   // ── 弹幕（页面持久化 + 弹幕层即时刷新 / 实时预览）────────────────────────
   final Future<void> Function(bool value)? onDanmakuEnabledChanged;

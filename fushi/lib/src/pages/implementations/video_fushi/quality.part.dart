@@ -158,6 +158,154 @@ extension _VideoQuality on _VideoFushiPageState {
     return _isYoutubeStream ? t.video_quality_auto : null;
   }
 
+  /// 画质菜单的各档（控制通道 `config run video.player.quality_entry`）：与
+  /// [_buildQualitySidePanelBody] 同一份数据、同一顺序、同一选中判据。YouTube 流还没
+  /// 解析过档位时先懒解析（同点开侧栏）。
+  Future<VideoQualityMenu> _qualityMenu() async {
+    if (_isYoutubeStream &&
+        !_episode.youtubeVariantsResolved &&
+        !_episode.youtubeVariantsLoading) {
+      await _ensureYoutubeVariantsLoaded();
+    }
+    final List<VideoQualityChoice> out = <VideoQualityChoice>[];
+    void streamChoices(List<RemoteVideoStreamVariant> variants) {
+      final int current = _streamVariantsClient?.streamVariantIndex ?? -1;
+      for (int i = 0; i < variants.length; i++) {
+        out.add(
+          VideoQualityChoice(
+            id: 'stream:$i',
+            label: variants[i].label,
+            selected: current == i,
+          ),
+        );
+      }
+    }
+
+    void hlsChoices(List<HlsVariant> variants) {
+      final int current = _episode.selectedHlsVariantIndex;
+      out.add(
+        VideoQualityChoice(
+          id: 'hls:auto',
+          label: t.video_quality_auto,
+          selected: current == -1,
+        ),
+      );
+      for (int i = 0; i < variants.length; i++) {
+        out.add(
+          VideoQualityChoice(
+            id: 'hls:$i',
+            label: variants[i].qualityLabel,
+            selected: current == i,
+          ),
+        );
+      }
+    }
+
+    final RemoteVideoQualityLimit? server = _mediaServerQuality;
+    if (server != null) {
+      streamChoices(_streamVariants);
+      out.add(
+        VideoQualityChoice(
+          id: 'server:auto',
+          label: t.video_quality_auto,
+          selected: server.qualityPresetIndex == kRemoteVideoQualityAuto,
+        ),
+      );
+      if (server.offersOriginalQuality) {
+        out.add(
+          VideoQualityChoice(
+            id: 'server:original',
+            label: t.video_quality_original,
+            selected: server.qualityPresetIndex == kRemoteVideoQualityOriginal,
+          ),
+        );
+      }
+      final List<MediaServerQualityPreset> presets = server.qualityPresets;
+      for (int i = 0; i < presets.length; i++) {
+        out.add(
+          VideoQualityChoice(
+            id: 'server:$i',
+            label: presets[i].label,
+            selected: server.qualityPresetIndex == i,
+          ),
+        );
+      }
+      return VideoQualityMenu(choices: out);
+    }
+    final List<RemoteVideoStreamVariant> streamVariants = _streamVariants;
+    if (streamVariants.isNotEmpty) {
+      streamChoices(streamVariants);
+      if (_episode.hlsVariants.isNotEmpty) hlsChoices(_episode.hlsVariants);
+      return VideoQualityMenu(choices: out);
+    }
+    if (_isYoutubeStream) {
+      final bool refused = _separatedAudio.separatedAudioRefused;
+      final int count = _episode.youtubeVariants.length;
+      if (count > 0) {
+        final int current = _episode.selectedYoutubeVariantIndex;
+        out.add(
+          VideoQualityChoice(
+            id: 'youtube:auto',
+            label: t.video_quality_auto,
+            selected: current == -1,
+            enabled: !refused,
+          ),
+        );
+        for (int i = 0; i < count; i++) {
+          out.add(
+            VideoQualityChoice(
+              id: 'youtube:$i',
+              label: _episode.youtubeVariants[i].label,
+              selected: current == i,
+              enabled: !refused,
+            ),
+          );
+        }
+      }
+      return VideoQualityMenu(
+        choices: out,
+        loading: _episode.youtubeVariantsLoading,
+      );
+    }
+    if (_episode.hlsVariants.isNotEmpty) hlsChoices(_episode.hlsVariants);
+    return VideoQualityMenu(choices: out);
+  }
+
+  /// 切到画质菜单里的 [id] 那一档（控制通道）：分派到侧栏点选同一组切档函数。
+  Future<void> _selectQualityChoice(String id) async {
+    final List<VideoQualityChoice> choices = (await _qualityMenu()).choices;
+    final VideoQualityChoice? choice = choices
+        .where((VideoQualityChoice c) => c.id == id)
+        .firstOrNull;
+    if (choice == null) {
+      throw ArgumentError(
+        '当前画质菜单里没有「$id」；可选：'
+        '${choices.map((VideoQualityChoice c) => c.id).join(' / ')}',
+      );
+    }
+    if (!choice.enabled) {
+      throw StateError(t.video_quality_separated_audio_refused);
+    }
+    final int sep = id.indexOf(':');
+    final String group = id.substring(0, sep);
+    final String rest = id.substring(sep + 1);
+    final int index = switch (rest) {
+      'auto' => -1,
+      'original' => kRemoteVideoQualityOriginal,
+      _ => int.parse(rest),
+    };
+    switch (group) {
+      case 'server':
+        await _switchMediaServerQuality(index);
+      case 'stream':
+        await _switchStreamVariant(index);
+      case 'youtube':
+        await _switchYoutubeVariant(index);
+      case 'hls':
+        await _switchHlsVariant(index);
+    }
+  }
+
   /// 打开画质侧栏（右键菜单 / 设置面板共用入口）。YouTube 流的各档优先用起播时同一份
   /// manifest 算好的（挂在客户端上）；没有才首次点开时**懒解析**（一次 getManifest；
   /// 侧栏解析中显 spinner），不为画质菜单额外预解析拖慢起播。

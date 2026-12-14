@@ -251,6 +251,19 @@ void refuseModelCredentialEndpointWrite(
   );
 }
 
+/// 记录列表的增 / 改 / 删：模型写不进的行（[SettingsCustomItem.userOnly]——用户亲手写
+/// 的内容，如卡片字段 AI 的提示词变体）只许 `ls`，与 `settings.set` 同一判据
+/// [isModelWritableSetting]。用户调用（设置页、`fushi_cli`）直接放过。
+void refuseModelUserOnlyListWrite(
+  CtlCall call, {
+  required String key,
+  required String title,
+  required SettingsItem? item,
+}) {
+  if (!call.fromModel || isModelWritableSetting(key, item)) return;
+  throw CtlFailure.rejected('「$title」只能由用户自己改（用户亲手写的内容）；请用户在设置页或 fushi_cli 里改');
+}
+
 /// [refuseModelCredentialEndpointWrite] 守的是哪种写入。
 enum CtlCredentialEndpointWrite { value, listItem, action }
 
@@ -351,8 +364,11 @@ Map<String, String> _cliArgs(
 }
 
 /// `config items <key> ...`：取声明了 [SettingsCustomItem.cliList] 的条目。
+///
+/// [write] = 增 / 改 / 删：模型写不进的行（[SettingsCustomItem.userOnly]：用户亲手
+/// 写的内容）只许读，与 `settings.set` 同一判据 [isModelWritableSetting]。
 ({SettingsContext settings, SettingsIndexEntry entry, SettingsCliList list})
-_requireListEntry(OpContext context, CtlCall call) {
+_requireListEntry(OpContext context, CtlCall call, {bool write = false}) {
   final SettingsContext settings = _settingsContext(context);
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
     buildSettingsIndex(settings),
@@ -367,6 +383,14 @@ _requireListEntry(OpContext context, CtlCall call) {
   }
   if (!entry.visible && !entry.offPage) {
     throw CtlFailure.rejected('设置项「${entry.key}」在当前平台 / 模块 / 状态下不可见，设置页里也改不了');
+  }
+  if (write) {
+    refuseModelUserOnlyListWrite(
+      call,
+      key: entry.key,
+      title: entry.title,
+      item: entry.item,
+    );
   }
   return (settings: settings, entry: entry, list: list);
 }
@@ -395,7 +419,7 @@ Future<Object?> _addSettingItem(OpContext context, CtlCall call) async {
     SettingsIndexEntry entry,
     SettingsCliList list,
   })
-  target = _requireListEntry(context, call);
+  target = _requireListEntry(context, call, write: true);
   final Future<Object?> Function(SettingsContext, Map<String, String>)? add =
       target.list.add;
   if (add == null) {
@@ -422,7 +446,7 @@ Future<Object?> _updateSettingItem(OpContext context, CtlCall call) async {
     SettingsIndexEntry entry,
     SettingsCliList list,
   })
-  target = _requireListEntry(context, call);
+  target = _requireListEntry(context, call, write: true);
   final Future<Object?> Function(SettingsContext, String, Map<String, String>)?
   update = target.list.update;
   if (update == null) {
@@ -455,7 +479,7 @@ Future<Object?> _removeSettingItem(OpContext context, CtlCall call) async {
     SettingsIndexEntry entry,
     SettingsCliList list,
   })
-  target = _requireListEntry(context, call);
+  target = _requireListEntry(context, call, write: true);
   final Future<void> Function(SettingsContext, String)? remove =
       target.list.remove;
   if (remove == null) {
@@ -558,11 +582,12 @@ Future<Object?> _runSetting(OpContext context, CtlCall call) async {
   Object? result;
   switch (item) {
     case SettingsItem(cliAction: final SettingsCliAction cli):
-      if (((item is SettingsActionItem && item.destructive) || cli.confirm) &&
+      final Map<String, String> args = _cliArgs(call, cli.params);
+      if (((item is SettingsActionItem && item.destructive) ||
+              cli.needsConfirm(args)) &&
           call.optBool('confirm') != true) {
         throw CtlFailure.badRequest('「${entry.title}」是破坏性动作，需要 confirm=true');
       }
-      final Map<String, String> args = _cliArgs(call, cli.params);
       final SettingsCliRun? run = cli.run;
       if (run != null) {
         result = await guardSettingsCliInput(() => run(settings, args));

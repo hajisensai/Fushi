@@ -16,6 +16,7 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
+import 'package:fushi/src/settings/study_goals_cli.dart';
 import 'package:fushi/src/srs/srs_home_stats.dart'
     show SrsHomeStats, srsHomeStatsProvider;
 import 'package:fushi/src/srs/srs_providers.dart'
@@ -63,6 +64,7 @@ SettingsDestination buildStudyGoalsDestination() {
           SettingsCustomItem.rows(
             id: 'study_goals.list',
             searchTitle: t.settings_study_goals_section_list,
+            cliList: studyGoalsCliList,
             searchKeywords: (SettingsContext c) => <String>[
               t.settings_study_goals_add,
               for (final StudyGoal g in c.appModel.prefsRepo.studyGoals)
@@ -783,3 +785,43 @@ class _StudyGoalRowRing extends StatelessWidget {
     );
   }
 }
+
+/// `study_goals.list` 的控制通道声明。
+final SettingsCliList studyGoalsCliList = SettingsCliList(
+  fields: <SettingsCliParam>[
+    SettingsCliParam(
+      'metric',
+      help:
+          '算什么：${StudyGoalId.values.map((StudyGoalId m) => m.wire).join(' / ')}'
+          '（add 必填）',
+      required: false,
+    ),
+    const SettingsCliParam(
+      'period',
+      help: 'daily / weekly / monthly（缺省 daily）',
+      required: false,
+    ),
+    const SettingsCliParam(
+      'target',
+      help: '目标值：时长类是分钟，其余是条数 / 字数（add 必填）',
+      required: false,
+    ),
+    const SettingsCliParam(
+      'language',
+      help: 'BCP-47 语言标签（ja / zh-Hans …）；all = 全部语言（缺省）',
+      required: false,
+    ),
+    const SettingsCliParam(
+      'days',
+      help: '生效日：逗号分隔的 1–7（1 = 周一）；all = 每天（缺省）',
+      required: false,
+    ),
+    const SettingsCliParam('position', help: '移到第几位（0 = 最前）', required: false),
+  ],
+  list: (SettingsContext c) async => listStudyGoalsForCli(c.prefs),
+  add: (SettingsContext c, Map<String, String> fields) =>
+      addStudyGoalForCli(c.prefs, fields),
+  update: (SettingsContext c, String id, Map<String, String> fields) =>
+      updateStudyGoalForCli(c.prefs, id, fields),
+  remove: (SettingsContext c, String id) => removeStudyGoalForCli(c.prefs, id),
+);

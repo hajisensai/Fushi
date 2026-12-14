@@ -14175,6 +14175,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       qualityOptionCount: _qualityOptionCount,
       qualityCurrentLabel: _qualityCurrentLabel,
       onOpenQuality: _hasQualityMenu ? _showQualityMenu : null,
+      qualityMenu: _hasQualityMenu ? _qualityMenu : null,
+      onSelectQuality: _hasQualityMenu ? _selectQualityChoice : null,
       // TODO-1351：轨切换收进设置面板对应 tab（音频轨在「音频」、字幕轨在「字幕」顶部），
       // 由页面构建内容（复用既有切轨/切源方法与数据），删掉外面浮的轨切换侧栏。
       audioTrackSection: _controller != null

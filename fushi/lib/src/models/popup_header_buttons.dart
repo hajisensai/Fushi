@@ -191,6 +191,10 @@ bool _mapEquals(Map<String, String> a, Map<String, String> b) {
 /// 制卡方案槽位名的前缀。
 const String kPopupMiningSchemeSlotPrefix = 'scheme:';
 
+/// 新建制卡方案的 id（设置页编辑器与控制通道共用）：微秒时间戳的 36 进制。
+String newPopupMiningSchemeId({DateTime? now}) =>
+    (now ?? DateTime.now()).microsecondsSinceEpoch.toRadixString(36);
+
 /// 出厂顺序（与改动前 popup.js 的固定排布逐项一致，没设置过的人界面不变）。
 const List<PopupHeaderButton> kDefaultPopupHeaderButtonOrder =
     PopupHeaderButton.values;

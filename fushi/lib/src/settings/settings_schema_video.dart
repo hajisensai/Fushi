@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -22,7 +23,12 @@ import 'package:fushi/src/media/video/video_resume.dart';
 import 'package:fushi/src/media/video/video_settings_actions.dart';
 import 'package:fushi/src/media/video/video_settings_cli.dart';
 import 'package:fushi/src/media/video/video_settings_cli_ops.dart'
-    show videoSubtitlePositionForCli;
+    show
+        readVideoSubtitleSyncForCli,
+        videoQualityForCli,
+        videoSubtitleAutoAlignForCli,
+        videoSubtitlePositionForCli,
+        writeVideoSubtitleSyncForCli;
 import 'package:fushi/src/media/video/video_subtitle_mask_config.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
@@ -1435,6 +1441,21 @@ SettingsDestination buildVideoDestination() {
             visible: (SettingsContext c) =>
                 videoQuickSettingsHostOf(c)?.onOpenQuality != null,
             video: VideoPlacement(group: VideoGroup.playback, order: 10),
+            // 控制通道：列出 / 切换当前视频的画质档；不在播放或没有多档时 409。
+            cliAction: SettingsCliAction(
+              offPageRunnable: true,
+              params: const <SettingsCliParam>[
+                SettingsCliParam(
+                  'select',
+                  help:
+                      '切到哪一档（id 见不带参数时列出的 choices，如 hls:0 / '
+                      'youtube:auto / server:original）；不给 = 只列出',
+                  required: false,
+                ),
+              ],
+              run: (SettingsContext c, Map<String, String> args) =>
+                  videoQualityForCli(c, args['select']),
+            ),
             builder: buildVideoQualityEntryRow,
           ),
           // 倍速：MD3 全长滑条（0.5–2.0，0.1 步）；拖动实时预览（下发真实播放倍速，
@@ -1512,6 +1533,21 @@ SettingsDestination buildVideoDestination() {
               group: VideoGroup.subtitle,
               order: 20,
               section: t.video_setting_av_delay,
+            ),
+            // 控制通道：值 = 主 / 副轨延迟，动作 = 自动对轴；都只在播放中有效（不在
+            // 播放时 409），行在全局设置页按 host 隐藏，所以声明 offPage。
+            cliValue: const SettingsCliValue(
+              help:
+                  '整数毫秒（主字幕延迟），或 {"delayMs": 主, "secondaryDelayMs": 副 | '
+                  'null}（副轨 null = 跟随主字幕）；只在播放中可用',
+              offPageWritable: true,
+              read: readVideoSubtitleSyncForCli,
+              write: writeVideoSubtitleSyncForCli,
+            ),
+            cliAction: SettingsCliAction(
+              offPageRunnable: true,
+              run: (SettingsContext c, Map<String, String> _) =>
+                  videoSubtitleAutoAlignForCli(c),
             ),
             builder: buildVideoSubtitleSyncRow,
           ),
@@ -1754,12 +1790,42 @@ SettingsDestination buildVideoRemoteLayoutSettingsDestination() {
           SettingsCustomItem(
             id: 'video.remote.control_layout_editor',
             searchTitle: t.settings_custom_layouts_video_remote,
+            cliValue: videoRemoteControlLayoutCli,
             builder: buildVideoRemoteControlLayoutSettingsEditor,
           ),
         ],
       ),
     ],
   );
+}
+
+/// 遥控器按钮布局在控制通道上的读写：布局 JSON（`{"version":1,"slots":{"primary":
+/// [...],"secondary":[...]},"removed":[...]}`，config get 的输出可改后原样写回）。
+/// 解码器对坏输入静默回落出厂布局，所以写入前先校验结构；落盘与编辑器同一个
+/// `setVideoRemoteControlLayout`（开着的遥控页经偏好通知重建）。
+final SettingsCliValue videoRemoteControlLayoutCli = SettingsCliValue(
+  help: '<遥控器布局 JSON，含 version 与 slots>（config get 的输出可改后原样写回）',
+  read: (SettingsContext c) => c.prefs.videoRemoteControlLayout.encode(),
+  write: (SettingsContext c, String raw) => c.prefs.setVideoRemoteControlLayout(
+    parseVideoRemoteControlLayoutCli(raw),
+  ),
+);
+
+/// [videoRemoteControlLayoutCli] 的写法解析（纯函数，便于单测）；结构不对抛
+/// [FormatException]（→ 400）。
+VideoRemoteControlLayout parseVideoRemoteControlLayoutCli(String raw) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } on FormatException catch (e) {
+    throw FormatException('不是 JSON：${e.message}');
+  }
+  if (decoded is! Map<String, dynamic> ||
+      decoded['version'] != 1 ||
+      decoded['slots'] is! Map) {
+    throw const FormatException('遥控器布局必须是 {"version":1,"slots":{...}}');
+  }
+  return VideoRemoteControlLayout.decode(raw);
 }
 
 /// 遥控器按钮布局编辑器（设置页版）：直接读写偏好，开着的遥控页经偏好通知重建。

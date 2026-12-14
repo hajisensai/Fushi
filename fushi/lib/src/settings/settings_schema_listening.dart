@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -940,11 +941,78 @@ SettingsDestination buildLyricsControlLayoutSettingsDestination() {
           SettingsCustomItem(
             id: 'listening.lyrics.control_layout_editor',
             searchTitle: t.settings_custom_layouts_lyrics_controls,
+            cliValue: lyricsControlLayoutCli,
             builder: buildLyricsControlLayoutSettingsEditor,
           ),
         ],
       ),
     ],
+  );
+}
+
+/// 歌词模式按钮布局在控制通道上的读写：`{"wide": <布局 JSON>, "compact": <布局
+/// JSON>}`（任一段可省略，省略的不改；与阅读器 `readerControlLayoutCli` 同形）。
+/// 布局解码器对坏输入静默回落出厂布局，所以写入前先校验结构。读写与编辑器同一对
+/// [ReaderFushiSource] 访问器，写完同样通知阅读器重载 chrome。
+final SettingsCliValue lyricsControlLayoutCli = SettingsCliValue(
+  help:
+      '{"wide": <布局 JSON，含 version 与 slots>, "compact": <布局 JSON>}'
+      '（config get 的输出可改后原样写回）',
+  read: (SettingsContext c) => jsonEncode(<String, Object?>{
+    'wide': jsonDecode(
+      c.readerSource.lyricsControlLayoutFor(compact: false).encode(),
+    ),
+    'compact': jsonDecode(
+      c.readerSource.lyricsControlLayoutFor(compact: true).encode(),
+    ),
+  }),
+  write: (SettingsContext c, String raw) async {
+    final ({LyricsControlLayout? wide, LyricsControlLayout? compact}) parsed =
+        parseLyricsControlLayoutCli(raw);
+    for (final (bool compact, LyricsControlLayout? layout)
+        in <(bool, LyricsControlLayout?)>[
+          (false, parsed.wide),
+          (true, parsed.compact),
+        ]) {
+      if (layout == null) continue;
+      await c.readerSource.setLyricsControlLayoutFor(
+        compact: compact,
+        layout: layout,
+      );
+    }
+    notifyReaderChromeChanged(c);
+  },
+);
+
+/// [lyricsControlLayoutCli] 的写法解析（纯函数，便于单测）；结构不对抛
+/// [FormatException]（→ 400）。
+({LyricsControlLayout? wide, LyricsControlLayout? compact})
+parseLyricsControlLayoutCli(String raw) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } on FormatException catch (e) {
+    throw FormatException('不是 JSON：${e.message}');
+  }
+  if (decoded is! Map<String, dynamic> ||
+      !(decoded.containsKey('wide') || decoded.containsKey('compact'))) {
+    throw const FormatException('写成 {"wide": …, "compact": …}');
+  }
+  final Map<String, dynamic> map = decoded;
+  LyricsControlLayout? parse(String name, LyricsControlLayout fallback) {
+    final Object? layout = map[name];
+    if (layout == null) return null;
+    if (layout is! Map<String, dynamic> ||
+        layout['version'] != 1 ||
+        layout['slots'] is! Map) {
+      throw FormatException('$name 布局必须是 {"version":1,"slots":{...}}');
+    }
+    return LyricsControlLayout.decode(jsonEncode(layout), fallback: fallback);
+  }
+
+  return (
+    wide: parse('wide', LyricsControlLayout.defaults),
+    compact: parse('compact', LyricsControlLayout.compactDefaults),
   );
 }
 

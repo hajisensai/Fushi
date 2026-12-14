@@ -146,6 +146,11 @@ VideoQuickSettingsHost buildTestVideoHost({
   int qualityOptionCount = 0,
   String? qualityCurrentLabel,
   VoidCallback? onOpenQuality,
+  Future<VideoQualityMenu> Function()? qualityMenu,
+  Future<void> Function(String id)? onSelectQuality,
+  int? Function()? secondaryDelayMs,
+  Future<void> Function(int? delayMs)? onSetSecondaryDelay,
+  bool Function()? hasSecondarySubtitle,
   void Function(bool value)? onDanmakuEnabledChanged,
   void Function(bool value)? onDanmakuOnlineEnabledChanged,
   void Function(int value)? onDanmakuMaxActiveChanged,
@@ -240,6 +245,11 @@ VideoQuickSettingsHost buildTestVideoHost({
     qualityOptionCount: qualityOptionCount,
     qualityCurrentLabel: qualityCurrentLabel,
     onOpenQuality: onOpenQuality,
+    qualityMenu: qualityMenu,
+    onSelectQuality: onSelectQuality,
+    secondaryDelayMs: secondaryDelayMs,
+    onSetSecondaryDelay: onSetSecondaryDelay,
+    hasSecondarySubtitle: hasSecondarySubtitle,
     onDanmakuEnabledChanged: onDanmakuEnabledChanged == null
         ? null
         : (bool value) async => onDanmakuEnabledChanged(value),

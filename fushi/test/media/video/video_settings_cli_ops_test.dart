@@ -244,4 +244,157 @@ void main() {
     expect(noDownload, want);
     expect(encodeEnabledShaders(noDownload!), isNotEmpty);
   });
+
+  // ── 播放中才有的行（BUG-6161）：不在播放给 StateError（控制通道 → 409）──────────
+
+  testWidgets('画质 / 调轴 / 自动对轴：没有播放页时一律 StateError', (
+    WidgetTester tester,
+  ) async {
+    await capture(tester);
+    expect(
+      await caught(tester, () => videoQualityForCli(settings, null)),
+      isStateError,
+    );
+    expect(() => readVideoSubtitleSyncForCli(settings), throwsStateError);
+    expect(
+      await caught(tester, () => writeVideoSubtitleSyncForCli(settings, '100')),
+      isStateError,
+    );
+    expect(
+      await caught(tester, () => videoSubtitleAutoAlignForCli(settings)),
+      isStateError,
+    );
+  });
+
+  testWidgets('画质：列出各档；select 走页面 onSelectQuality；没有画质菜单给 StateError', (
+    WidgetTester tester,
+  ) async {
+    await capture(tester);
+    String current = 'hls:auto';
+    final List<String> picked = <String>[];
+    Future<VideoQualityMenu> menu() async => VideoQualityMenu(
+      choices: <VideoQualityChoice>[
+        for (final (String id, String label) in <(String, String)>[
+          ('hls:auto', 'Auto'),
+          ('hls:0', '1080p'),
+          ('hls:1', '720p'),
+        ])
+          VideoQualityChoice(id: id, label: label, selected: id == current),
+      ],
+    );
+    final _Remote remote = _Remote(
+      buildTestVideoHost(
+        qualityMenu: menu,
+        onSelectQuality: (String id) async {
+          picked.add(id);
+          current = id;
+        },
+      ),
+    );
+    videoPlaybackRemotes.register(remote);
+    addTearDown(() => videoPlaybackRemotes.unregister(remote));
+
+    final Map<String, Object?> listed =
+        await tester.runAsync(() => videoQualityForCli(settings, null))
+            as Map<String, Object?>;
+    expect(listed['current'], 'hls:auto');
+    expect((listed['choices']! as List<Object?>).length, 3);
+    expect(picked, isEmpty);
+
+    final Map<String, Object?> switched =
+        await tester.runAsync(() => videoQualityForCli(settings, 'hls:1'))
+            as Map<String, Object?>;
+    expect(picked, <String>['hls:1']);
+    expect(switched['current'], 'hls:1');
+
+    videoPlaybackRemotes.unregister(remote);
+    final _Remote plain = _Remote(buildTestVideoHost());
+    videoPlaybackRemotes.register(plain);
+    addTearDown(() => videoPlaybackRemotes.unregister(plain));
+    expect(
+      await caught(tester, () => videoQualityForCli(settings, null)),
+      isStateError,
+    );
+  });
+
+  testWidgets('字幕调轴：整数 / JSON 写主副轨，夹到 ±600 s；无副轨时写副轨给 StateError', (
+    WidgetTester tester,
+  ) async {
+    await capture(tester);
+    final TestVideoHostState state = TestVideoHostState();
+    int? secondary;
+    bool hasSecondary = false;
+    final _Remote remote = _Remote(
+      buildTestVideoHost(
+        state: state,
+        secondaryDelayMs: () => secondary,
+        onSetSecondaryDelay: (int? v) async => secondary = v,
+        hasSecondarySubtitle: () => hasSecondary,
+      ),
+    );
+    videoPlaybackRemotes.register(remote);
+    addTearDown(() => videoPlaybackRemotes.unregister(remote));
+
+    await tester.runAsync(() => writeVideoSubtitleSyncForCli(settings, '-250'));
+    expect(state.delayMs, -250);
+    expect(readVideoSubtitleSyncForCli(settings), '{"delayMs":-250}');
+
+    await tester.runAsync(
+      () => writeVideoSubtitleSyncForCli(settings, '{"delayMs": 99999999}'),
+    );
+    expect(state.delayMs, 600000);
+
+    expect(
+      await caught(
+        tester,
+        () =>
+            writeVideoSubtitleSyncForCli(settings, '{"secondaryDelayMs": 10}'),
+      ),
+      isStateError,
+    );
+    hasSecondary = true;
+    await tester.runAsync(
+      () => writeVideoSubtitleSyncForCli(settings, '{"secondaryDelayMs": 120}'),
+    );
+    expect(secondary, 120);
+    await tester.runAsync(
+      () =>
+          writeVideoSubtitleSyncForCli(settings, '{"secondaryDelayMs": null}'),
+    );
+    expect(secondary, isNull);
+    expect(
+      readVideoSubtitleSyncForCli(settings),
+      '{"delayMs":600000,"secondaryDelayMs":null}',
+    );
+    expect(
+      await caught(tester, () => writeVideoSubtitleSyncForCli(settings, 'abc')),
+      isFormatException,
+    );
+  });
+
+  testWidgets('自动对轴：结果经 onSetDelay 写穿；低置信（null）不改延迟', (
+    WidgetTester tester,
+  ) async {
+    await capture(tester);
+    final TestVideoHostState state = TestVideoHostState();
+    int? result = 1500;
+    final _Remote remote = _Remote(
+      buildTestVideoHost(state: state, onAutoAlign: () async => result),
+    );
+    videoPlaybackRemotes.register(remote);
+    addTearDown(() => videoPlaybackRemotes.unregister(remote));
+
+    final Map<String, Object?> ok =
+        await tester.runAsync(() => videoSubtitleAutoAlignForCli(settings))
+            as Map<String, Object?>;
+    expect(ok['aligned'], isTrue);
+    expect(state.delayMs, 1500);
+
+    result = null;
+    final Map<String, Object?> low =
+        await tester.runAsync(() => videoSubtitleAutoAlignForCli(settings))
+            as Map<String, Object?>;
+    expect(low['aligned'], isFalse);
+    expect(state.delayMs, 1500);
+  });
 }

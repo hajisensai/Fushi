@@ -123,6 +123,9 @@ void main() {
       'manga.controls_editor',
       'game.gal_hook_text_color',
       'listening.floating_lyric_color_text',
+      'listening.lyrics.control_layout_editor',
+      'video.remote.control_layout_editor',
+      'video.player.subtitle_sync',
     ];
     const List<String> listRows = <String>[
       'video.player.mpv_lua_scripts_list',
@@ -130,6 +133,9 @@ void main() {
       'ai.web_knowledge.custom',
       'services.media_server.jellyfin',
       'services.media_server.plex',
+      'card_creation.popup_buttons.list',
+      'study_goals.list',
+      'ai.field_prompt.variants',
     ];
     for (final String id in valueRows) {
       expect(custom[id]?.cliValue, isNotNull, reason: '$id 缺 cliValue');
@@ -149,6 +155,39 @@ void main() {
       if (cli == null) continue;
       expect(cli.sameAsTap, isFalse, reason: '${item.id} 是自绘行，没有 onTap 可调');
     }
+  });
+
+  testWidgets('BUG-6161 misc：带参数 / 播放中动作的自绘行都声明了带 run 的 cliAction', (
+    WidgetTester tester,
+  ) async {
+    await captureContext(tester);
+    final Map<String, SettingsItem> byId = <String, SettingsItem>{
+      for (final SettingsItem item in allItems()) item.id: item,
+    };
+    for (final String id in <String>[
+      'card_creation.anki.rows',
+      'models.video_subtitle.moss_files',
+      'video.player.quality_entry',
+      'video.player.subtitle_sync',
+    ]) {
+      expect(byId[id]?.cliAction?.run, isNotNull, reason: '$id 缺 cliAction');
+    }
+    // 播放中才可见的行：离开播放页也要能路由到执行体（由执行体给 409），而不是按
+    // 可见性回 422「不可见」。
+    expect(
+      byId['video.player.quality_entry']!.cliAction!.offPageRunnable,
+      isTrue,
+    );
+    expect(
+      byId['video.player.subtitle_sync']!.cliValue!.offPageWritable,
+      isTrue,
+    );
+    // MOSS：只有 delete 要 --yes。
+    final SettingsCliAction moss =
+        byId['models.video_subtitle.moss_files']!.cliAction!;
+    expect(moss.needsConfirm(const <String, String>{'op': 'delete'}), isTrue);
+    expect(moss.needsConfirm(const <String, String>{'op': 'status'}), isFalse);
+    expect(moss.needsConfirm(const <String, String>{}), isFalse);
   });
 
   testWidgets('「传输 ▾」行（云备份页 + 互联页 × 词典 / 本地音频 / 字体）都能经 config run 上传下载', (
@@ -250,7 +289,6 @@ const List<String> _kCliLessCustomRows = <String>[
   'video.player.audio_track',
   'video.player.subtitle_track',
   // ── 待补：行内操作在 CLI 上做不到 ──
-  'ai.field_prompt.variants',
   'appearance.page_backdrop.accent_candidates',
   'appearance.page_backdrop.module.books.preset',
   'appearance.page_backdrop.module.browse.preset',
@@ -265,16 +303,11 @@ const List<String> _kCliLessCustomRows = <String>[
   'appearance.page_backdrop.module.web.preset',
   'appearance.page_backdrop.page.srs_review.preset',
   'appearance.page_backdrop.preset',
-  'card_creation.anki.rows',
-  'card_creation.popup_buttons.list',
   'interconnect.backup_backend',
   'interconnect.host_update',
   'interconnect.profile_download',
   'interconnect.profile_upload',
   'interconnect.source_share_items.list',
-  'listening.lyrics.control_layout_editor',
-  'models.video_subtitle.moss_files',
-  'study_goals.list',
   'sync.account_status',
   'sync.auto_backup.cloud',
   'sync.auto_backup.contents',
@@ -288,7 +321,4 @@ const List<String> _kCliLessCustomRows = <String>[
   'sync.server_mode',
   'sync.sftp_config',
   'sync.webdav_config',
-  'video.player.quality_entry',
-  'video.player.subtitle_sync',
-  'video.remote.control_layout_editor',
 ];

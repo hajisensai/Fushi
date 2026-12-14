@@ -37,6 +37,7 @@ import 'package:fushi/src/sync/mine_to_server_gate.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_anki/fushi_anki.dart' show AnkiRepository;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show
         MiningAnimatedFormat,
@@ -51,9 +52,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/sync_client/anki_sync_host.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
+import 'package:fushi/src/anki/ankidroid_app_cli.dart';
 import 'package:fushi/src/anki/ankimobile_mined_ledger.dart'
     show ankiMobileLedgerIsDuplicateSource;
 import 'package:fushi/src/pages/implementations/anki_settings_page.dart';
+import 'package:fushi/src/settings/popup_header_buttons_cli.dart';
 import 'package:fushi/src/settings/popup_header_buttons_list.dart';
 import 'package:fushi/src/settings/settings_schema_models.dart'
     show buildMiningTtsFallbackSection;
@@ -393,6 +396,7 @@ SettingsDestination _buildPopupHeaderButtonsPage() => SettingsDestination(
           id: 'card_creation.popup_buttons.list',
           searchTitle: t.popup_header_buttons_title,
           subtitle: t.popup_header_buttons_hint,
+          cliList: popupHeaderButtonsCliList,
           builder: (SettingsContext c) => PopupHeaderButtonsList(
             prefs: c.prefs,
             onChanged: c.refresh,
@@ -671,9 +675,11 @@ List<AnkiSectionRow> ankiDeliveryRowsFor(SettingsContext c) {
 /// 一组 [AnkiSectionRow] 渲染成分组里的独立行（每行一个 [AnkiSettingsBody]）。
 SettingsCustomItem _rowsItem(
   String id,
-  List<AnkiSectionRow> Function(SettingsContext c) rows,
-) => SettingsCustomItem.rows(
+  List<AnkiSectionRow> Function(SettingsContext c) rows, {
+  SettingsCliAction? cliAction,
+}) => SettingsCustomItem.rows(
   id: id,
+  cliAction: cliAction,
   visible: (SettingsContext c) => rows(c).isNotEmpty,
   rowsBuilder: (SettingsContext c) => <Widget>[
     for (final AnkiSectionRow row in rows(c))
@@ -712,7 +718,13 @@ SettingsSection _ankiSection() => SettingsSection(
       },
       child: () => _buildAnkiPanel(AnkiSettingsPanel.connection, 'AnkiConnect'),
     ),
-    _rowsItem('card_creation.anki.rows', _ankiDeckRows),
+    // 组内「Anki 应用」行（AnkiDroid 包选择）的控制通道入口；其余行见
+    // `card_creation.anki.cli.*`。
+    _rowsItem(
+      'card_creation.anki.rows',
+      _ankiDeckRows,
+      cliAction: ankiDroidAppCliAction,
+    ),
     SettingsNavigationItem(
       id: 'card_creation.fields.open',
       title: t.anki_field_mappings,
@@ -1373,4 +1385,54 @@ SettingsSegmentedItem<MiningStillFormat> _stillFormatChoice({
   ],
   selected: read,
   onChanged: write,
+);
+
+/// `card_creation.popup_buttons.list` 的控制通道声明。
+final SettingsCliList popupHeaderButtonsCliList = SettingsCliList(
+  fields: const <SettingsCliParam>[
+    SettingsCliParam('label', help: '制卡按钮上显示的短名（add 必填）', required: false),
+    SettingsCliParam('deck', help: '写进哪个卡组；空 = 跟随设置', required: false),
+    SettingsCliParam('note_type', help: '用哪个笔记类型；空 = 跟随设置', required: false),
+    SettingsCliParam(
+      'field_templates',
+      help: '{"字段名": "模板"} JSON；不列的字段继承字段映射，值为空串 = 留空',
+      required: false,
+    ),
+    SettingsCliParam('omit_audio', help: 'true = 不要句子音频', required: false),
+    SettingsCliParam('omit_image', help: 'true = 不要卡图', required: false),
+    SettingsCliParam('hidden', help: 'true = 在词条头上隐藏', required: false),
+    SettingsCliParam(
+      'position',
+      help: '移到第几位（0 = 最前，只用于 set）',
+      required: false,
+    ),
+  ],
+  list: (SettingsContext c) async => listPopupHeaderButtonsForCli(c.prefs),
+  add: (SettingsContext c, Map<String, String> fields) =>
+      addPopupMiningSchemeForCli(c.prefs, fields),
+  update: (SettingsContext c, String id, Map<String, String> fields) =>
+      updatePopupHeaderButtonForCli(c.prefs, id, fields),
+  remove: (SettingsContext c, String id) =>
+      removePopupMiningSchemeForCli(c.prefs, id),
+);
+
+/// `card_creation.anki.rows` 上的控制通道动作。
+final SettingsCliAction ankiDroidAppCliAction = SettingsCliAction(
+  params: const <SettingsCliParam>[
+    SettingsCliParam(
+      'app',
+      help: 'AnkiDroid 包名（如 com.ichi2.anki）或 auto；不给 = 只列出已装的与当前选择',
+      required: false,
+    ),
+  ],
+  run: (SettingsContext c, Map<String, String> args) => ankiDroidAppForCli(
+    isAndroid: hostPlatform.isAndroid,
+    useAnkiConnect: c.ref
+        .read(ankiViewModelProvider)
+        .settings
+        .useAnkiConnectOnMobile,
+    listApps: AnkiRepository.listApps,
+    choose: (String? packageName) => selectAnkiDroidApp(c.ref, packageName),
+    app: args['app'],
+  ),
 );
