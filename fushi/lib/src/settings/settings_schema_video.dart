@@ -1484,6 +1484,9 @@ SettingsDestination buildVideoDestination() {
           // TODO-1351：音频轨切换区（「音频」分类，参考「检查器」音频 tab）。
           SettingsCustomItem(
             id: 'video.player.audio_track',
+            cliAction: const SettingsCliAction.unsupported(
+              '播放中在命令行用 `fushi_cli video audio` 列出音轨，`fushi_cli video audio <id>` 切换',
+            ),
             visible: videoHostVisible,
             video: VideoPlacement(
               group: VideoGroup.audio,
@@ -1495,6 +1498,9 @@ SettingsDestination buildVideoDestination() {
           // TODO-1351：字幕轨/字幕源切换区（「字幕」分类顶部）。
           SettingsCustomItem(
             id: 'video.player.subtitle_track',
+            cliAction: const SettingsCliAction.unsupported(
+              '播放中在命令行用 `fushi_cli video subs` 列出字幕，`video sub <id>` / `video sub2 <id>` 选主 / 副字幕，`video sub-import <文件>` 导入',
+            ),
             visible: (SettingsContext c) =>
                 videoQuickSettingsHostOf(c)?.subtitleTrackSection != null,
             video: VideoPlacement(

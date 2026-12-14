@@ -89,6 +89,8 @@ SettingsDestination buildCardCreationDestination() {
       _ankiDeliverySection(),
       _rowsSection(
         id: 'card_creation.content',
+        cliHint:
+            '在命令行用 `config set card_creation.anki.cli.allow_duplicates` / `overwrite_scope` / `compact_glossaries` / `tag_char_position`',
         title: t.card_creation_section_content,
         rows: const <AnkiSectionRow>[
           AnkiSectionRow.allowDuplicates,
@@ -115,6 +117,8 @@ SettingsDestination buildCardCreationDestination() {
       ),
       _rowsSection(
         id: 'card_creation.notices',
+        cliHint:
+            '在命令行用 `config set card_creation.anki.cli.notice_success` / `notice_duplicate`',
         title: t.card_creation_section_notices,
         rows: const <AnkiSectionRow>[
           AnkiSectionRow.noticeSuccess,
@@ -123,6 +127,8 @@ SettingsDestination buildCardCreationDestination() {
       ),
       _rowsSection(
         id: 'card_creation.tags',
+        cliHint:
+            '在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `tag_nest_title_under_category` / `tag_book_name`',
         title: t.anki_tag_default_section,
         rows: const <AnkiSectionRow>[
           AnkiSectionRow.globalTags,
@@ -671,9 +677,11 @@ List<AnkiSectionRow> ankiDeliveryRowsFor(SettingsContext c) {
 /// 一组 [AnkiSectionRow] 渲染成分组里的独立行（每行一个 [AnkiSettingsBody]）。
 SettingsCustomItem _rowsItem(
   String id,
-  List<AnkiSectionRow> Function(SettingsContext c) rows,
-) => SettingsCustomItem.rows(
+  List<AnkiSectionRow> Function(SettingsContext c) rows, {
+  String? cliHint,
+}) => SettingsCustomItem.rows(
   id: id,
+  cliAction: cliHint == null ? null : SettingsCliAction.unsupported(cliHint),
   visible: (SettingsContext c) => rows(c).isNotEmpty,
   rowsBuilder: (SettingsContext c) => <Widget>[
     for (final AnkiSectionRow row in rows(c))
@@ -686,10 +694,11 @@ SettingsSection _rowsSection({
   required String id,
   required String title,
   required List<AnkiSectionRow> rows,
+  required String cliHint,
 }) => SettingsSection(
   id: id,
   title: title,
-  items: <SettingsItem>[_rowsItem('$id.rows', (_) => rows)],
+  items: <SettingsItem>[_rowsItem('$id.rows', (_) => rows, cliHint: cliHint)],
 );
 
 /// 「Anki」分组（目标为 Fushi 复习时整组不显示）：制卡去向 → 连接 → 牌组 / 笔记类型
@@ -739,7 +748,12 @@ SettingsSection _ankiSection() => SettingsSection(
       child: () =>
           _buildAnkiPanel(AnkiSettingsPanel.lapis, t.anki_lapis_section),
     ),
-    _rowsItem('card_creation.anki.configured_rows', _ankiConfiguredRows),
+    _rowsItem(
+      'card_creation.anki.configured_rows',
+      _ankiConfiguredRows,
+      cliHint:
+          '在命令行用 `config run card_creation.anki.cli.reposition` / `reposition_auto` / `reposition_preview` / `reposition_undo` / `backup_import`，`config set card_creation.anki.cli.duplicate_scope`',
+    ),
     SettingsNavigationItem(
       id: 'card_creation.maintenance.open',
       title: t.anki_dedup_section,
@@ -763,7 +777,12 @@ SettingsSection _ankiDeliverySection() => SettingsSection(
   title: t.anki_delivery_section,
   visible: (SettingsContext c) => !_toReview(c),
   items: <SettingsItem>[
-    _rowsItem('card_creation.anki.delivery_rows', ankiDeliveryRowsFor),
+    _rowsItem(
+      'card_creation.anki.delivery_rows',
+      ankiDeliveryRowsFor,
+      cliHint:
+          '在命令行用 `config set card_creation.anki.cli.batch_mining` 等；待发队列用 `fushi_cli anki pending` / `anki send` / `anki retry` / `anki discard`',
+    ),
   ],
 );
 

@@ -221,8 +221,8 @@ void main() {
   });
 }
 
-/// 没有控制通道入口的自绘行（见「没有控制通道入口的自绘行与点名清单相等」），分三类：
-/// 纯展示 / 已由独立命令覆盖 / 待补（BUG-6161 登记，补一个删一个）。
+/// 没有控制通道入口的自绘行（见「没有控制通道入口的自绘行与点名清单相等」），分两类：
+/// 纯展示 / 待补（BUG-6161 登记，补一个删一个）。
 const List<String> _kCliLessCustomRows = <String>[
   // ── 纯展示：预览、版本号、说明、一次性提示，没有可在 CLI 上做的事 ──
   'lookup.popup_size_preview',
@@ -231,24 +231,6 @@ const List<String> _kCliLessCustomRows = <String>[
   'system.tmdb_attribution',
   'video.quality.windows_black_flash_notice',
   'video.subtitle.preview',
-  // ── 行内操作已有独立 CLI 命令 / 别的设置键（module、profile、sync run、backup、
-  //    storage migrate、debug、video 播放命令、card_creation.anki.cli.*）──
-  'appearance.nav_module_order',
-  'card_creation.anki.configured_rows',
-  'card_creation.anki.delivery_rows',
-  'card_creation.content.rows',
-  'card_creation.notices.rows',
-  'card_creation.tags.rows',
-  'interconnect.remote_debug',
-  'interconnect.remote_debug_viewer.sources',
-  'profiles.current',
-  'sync.auto_backup.status',
-  'sync.backup_export',
-  'sync.backup_import',
-  'sync.data_storage_location',
-  'sync.sync_now',
-  'video.player.audio_track',
-  'video.player.subtitle_track',
   // ── 待补：行内操作在 CLI 上做不到 ──
   'ai.field_prompt.variants',
   'appearance.page_backdrop.accent_candidates',
