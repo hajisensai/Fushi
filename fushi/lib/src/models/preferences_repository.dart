@@ -3257,6 +3257,15 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// Discord 动态下面放「我的主页 / 获取 Fushi」「查看作品」按钮（默认开）。
+  bool get discordPresenceButtons =>
+      getPref('discord_presence_buttons', defaultValue: true) as bool;
+
+  Future<void> setDiscordPresenceButtons(bool value) async {
+    await setPref('discord_presence_buttons', value);
+    notifyListeners();
+  }
+
   /// 「检测到 Discord 在运行，可以开启动态」的提示是否已经弹过（只弹一次，不论用户
   /// 点没点开启）。
   bool get discordPresenceOfferShown =>

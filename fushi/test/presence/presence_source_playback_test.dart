@@ -165,4 +165,53 @@ void main() {
       isNotNull,
     );
   });
+
+  test('拷贝助手不丢字段：播放事实 / 封面 / 作品页各换各的，其余原样保留', () {
+    final Uri cover = Uri.parse('https://img.example/c.jpg');
+    final Uri page = Uri.parse('https://vndb.org/v17');
+    final PresenceActivity base = PresenceActivity(
+      kind: PresenceKind.game,
+      subject: const PresenceGameSubject('g1', adult: false),
+      title: 'T',
+      remoteCoverUrl: cover,
+      remotePageUrl: page,
+      startedAt: DateTime.utc(2026, 12, 14),
+      playbackPosition: const Duration(seconds: 5),
+      studyMediaKind: 'game',
+      studyMediaKey: 'g1',
+    );
+    final PresenceActivity played = presenceWithPlayback(
+      base,
+      playing: false,
+      position: null,
+      duration: null,
+    );
+    expect(played.playbackPosition, isNull, reason: '可以清成 null');
+    expect(played.playing, isFalse);
+    expect(played.remotePageUrl, page);
+    expect(played.remoteCoverUrl, cover);
+    expect(played.startedAt, base.startedAt);
+    expect(played.studyMediaKey, 'g1');
+
+    final PresenceActivity recovered = presenceWithCover(base, null);
+    expect(recovered.remoteCoverUrl, isNull);
+    expect(recovered.remotePageUrl, page, reason: '补封面不动作品页');
+    expect(recovered.playbackPosition, base.playbackPosition);
+
+    final PresenceActivity linked = base.withScrapedLinks(
+      cover: null,
+      page: null,
+    );
+    expect(linked.remotePageUrl, isNull);
+    expect(linked == base, isFalse, reason: '作品页参与相等判定');
+    expect(base.copyWith() == base, isTrue);
+  });
+
+  test('presenceRemoteUrl 与封面同一判据：只收带主机的 http(s)', () {
+    expect(presenceRemoteUrl('https://anidb.net/anime/1'), isNotNull);
+    expect(presenceRemoteUrl('file:///C:/a.html'), isNull);
+    expect(presenceRemoteUrl('C:/a.html'), isNull);
+    expect(presenceRemoteUrl(''), isNull);
+    expect(presenceRemoteUrl(null), isNull);
+  });
 }

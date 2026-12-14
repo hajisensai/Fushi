@@ -263,6 +263,7 @@ class PresenceActivity {
     required this.title,
     this.progress,
     this.remoteCoverUrl,
+    this.remotePageUrl,
     this.startedAt,
     this.playbackPosition,
     this.playbackDuration,
@@ -284,6 +285,10 @@ class PresenceActivity {
   /// 刮削来的远程封面（只收 http / https；本地路径一律不报）。
   final Uri? remoteCoverUrl;
 
+  /// 刮削来源上这部作品的公开页面（AniDB / MAL / TMDB / VNDB / Bangumi……；只收 http / https）。
+  /// 「查看作品」按钮在排行榜作品页反查不到时用它。
+  final Uri? remotePageUrl;
+
   /// 本次开始的时间（阅读类的「已用时」）。
   final DateTime? startedAt;
 
@@ -297,24 +302,69 @@ class PresenceActivity {
   final String? studyMediaKind;
   final String? studyMediaKey;
 
+  /// 换掉部分字段（给出的才换，null = 保留原值）。要把可空字段换成 null 用
+  /// [withPlayback] / [withScrapedLinks]：全部字段的逐项拷贝只在 [_rebuild] 写一次，
+  /// 新加字段不会被某个拷贝点漏掉。
   PresenceActivity copyWith({
     PresenceProgress? progress,
     Duration? playbackPosition,
     Duration? playbackDuration,
+    bool? playing,
+  }) => _rebuild(
+    progress: progress ?? this.progress,
+    playbackPosition: playbackPosition ?? this.playbackPosition,
+    playbackDuration: playbackDuration ?? this.playbackDuration,
+    playing: playing ?? this.playing,
+  );
+
+  /// 换上播放事实（位置 / 总长可以清成 null）。
+  PresenceActivity withPlayback({
+    required bool playing,
+    required Duration? position,
+    required Duration? duration,
+  }) => _rebuild(
+    playbackPosition: position,
+    playbackDuration: duration,
+    playing: playing,
+  );
+
+  /// 换上刮削来的远程封面与作品页（异步查到后补上；null = 没有）。
+  PresenceActivity withScrapedLinks({
+    required Uri? cover,
+    required Uri? page,
+  }) => _rebuild(remoteCoverUrl: cover, remotePageUrl: page);
+
+  PresenceActivity _rebuild({
+    PresenceProgress? progress,
+    Object? remoteCoverUrl = _keep,
+    Object? remotePageUrl = _keep,
+    Object? playbackPosition = _keep,
+    Object? playbackDuration = _keep,
     bool? playing,
   }) => PresenceActivity(
     kind: kind,
     subject: subject,
     title: title,
     progress: progress ?? this.progress,
-    remoteCoverUrl: remoteCoverUrl,
+    remoteCoverUrl: identical(remoteCoverUrl, _keep)
+        ? this.remoteCoverUrl
+        : remoteCoverUrl as Uri?,
+    remotePageUrl: identical(remotePageUrl, _keep)
+        ? this.remotePageUrl
+        : remotePageUrl as Uri?,
     startedAt: startedAt,
-    playbackPosition: playbackPosition ?? this.playbackPosition,
-    playbackDuration: playbackDuration ?? this.playbackDuration,
+    playbackPosition: identical(playbackPosition, _keep)
+        ? this.playbackPosition
+        : playbackPosition as Duration?,
+    playbackDuration: identical(playbackDuration, _keep)
+        ? this.playbackDuration
+        : playbackDuration as Duration?,
     playing: playing ?? this.playing,
     studyMediaKind: studyMediaKind,
     studyMediaKey: studyMediaKey,
   );
+
+  static const Object _keep = Object();
 
   @override
   bool operator ==(Object other) =>
@@ -324,6 +374,7 @@ class PresenceActivity {
       other.title == title &&
       other.progress == progress &&
       other.remoteCoverUrl == remoteCoverUrl &&
+      other.remotePageUrl == remotePageUrl &&
       other.startedAt == startedAt &&
       other.playbackPosition == playbackPosition &&
       other.playbackDuration == playbackDuration &&
@@ -338,6 +389,7 @@ class PresenceActivity {
     title,
     progress,
     remoteCoverUrl,
+    remotePageUrl,
     startedAt,
     playbackPosition,
     playbackDuration,
@@ -349,7 +401,11 @@ class PresenceActivity {
 
 /// 把刮削来的封面地址收成 [PresenceActivity.remoteCoverUrl]：只认 http / https，
 /// 本地路径、file://、content:// 一律返回 null（本地封面绝不上传）。
-Uri? presenceRemoteCoverUrl(String? raw) {
+Uri? presenceRemoteCoverUrl(String? raw) => presenceRemoteUrl(raw);
+
+/// 把一个刮削来的地址收成可以发给 Discord 的公开地址（封面 / 作品页同一判据）：只认带主机的
+/// http / https，其余（本地路径、file://、content://、坏地址）一律 null。
+Uri? presenceRemoteUrl(String? raw) {
   if (raw == null || raw.isEmpty) return null;
   final Uri? uri = Uri.tryParse(raw);
   if (uri == null || !uri.hasAuthority) return null;

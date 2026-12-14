@@ -3645,6 +3645,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         _discordPresence ??= startDiscordPresence(
           ref.read(appProvider),
           prefs: ref.read(preferencesRepositoryProvider),
+          leaderboard: ref.read(leaderboardServiceProvider),
         );
         // 服务端通知：先展示缓存，再后台拉一次（不支持的平台内部直接跳过）。
         _noticeFeed?.start();
