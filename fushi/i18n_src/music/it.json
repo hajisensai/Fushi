@@ -499,6 +499,8 @@
   "music_plugin_subtitle": "Plugin · v$version",
   "music_plugin_tags_show_all": "Tutti i $count tag",
   "music_plugin_unplayable": "Non riproducibile",
+  "music_plugin_view_wide_cards": "Wide cards",
+  "music_plugin_wide_card_subtitles": "Subs",
   "music_plugins_broken": "I file del plugin sono stati modificati o sono incompleti; reinstallalo",
   "music_plugins_cap_lyrics": "Testi",
   "music_plugins_cap_lyrics_search": "Fonte dei testi",
