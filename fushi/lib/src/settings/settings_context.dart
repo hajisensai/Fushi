@@ -16,7 +16,9 @@ class SettingsContext {
     required this.readerSource,
     required this.refresh,
     this.video,
-  }) : appModel = ref.read(appProvider);
+    Future<void> Function()? focusMainWindow,
+  }) : _focusMainWindow = focusMainWindow,
+       appModel = ref.read(appProvider);
 
   final BuildContext context;
 
@@ -28,6 +30,16 @@ class SettingsContext {
 
   /// 视频播放上下文能力槽；null = 不在视频播放页（全局设置）。
   final VideoSettingsHost? video;
+
+  final Future<void> Function()? _focusMainWindow;
+
+  /// 把宿主主窗口带到前台：控制通道 / AI 触发、结果以 app 内提示呈现的动作（如资产
+  /// 传输）先调它，提示才不会落在后台窗口。设置页宿主不给（用户正看着 app），什么
+  /// 也不做；控制通道的上下文由 `settingsIndexContext` 接上 `OpContext.focusMainWindow`。
+  Future<void> focusMainWindow() async {
+    final Future<void> Function()? focus = _focusMainWindow;
+    if (focus != null) await focus();
+  }
 
   /// [ref] 所在 ProviderScope 里的 [AppModel]（[appProvider]）。用 `read` 不用 `watch`：设置行的
   /// 重建由宿主的 [refresh] 与它自己 watch 的 Provider 驱动，这里只取实例。

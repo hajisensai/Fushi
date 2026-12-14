@@ -1,0 +1,99 @@
+/// 设置页「词典 / 本地音频数据库 / 字体 · 传输 ▾」那几行（云备份页与互联页各一组）
+/// 在控制通道上的等价操作：`fushi_cli config run <行 id> --arg direction=upload|download`
+/// （行 id：云备份页 `sync.<dictionary|local_audio|fonts>_transfer`，互联页
+/// `interconnect.<…>_transfer`；AI 助手经同一个 `settings.run`）。
+///
+/// 与行尾菜单同一条路径 [runAssetTransferWithFeedback]：模块门、在飞 guard、逐通道
+/// 冲突呈现、鉴权失效登出都不另写一份；这里只把菜单选的方向改成参数。开跑前的
+/// 「模块关着 / 已有同步在跑 / 这类通道没启用 / 唤主窗口取主界面」与 `sync run` 同一份
+/// [requireManualSyncRunnable]（否则 detached 模式只会回一句 started，再在 app 里静默
+/// 以「同步不可用」收场）。
+library;
+
+import 'dart:async';
+
+import 'package:flutter/widgets.dart' show BuildContext;
+
+import 'package:fushi/src/settings/settings_cli_values.dart'
+    show settingsCliFlag;
+import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/sync/manual_sync_preflight.dart'
+    show requireManualSyncRunnable;
+import 'package:fushi/src/sync/manual_sync_ui.dart'
+    show runAssetTransferWithFeedback;
+import 'package:fushi/src/sync/sync_auto_trigger.dart'
+    show ManualSyncOutcome, SyncAssetChannelScope;
+import 'package:fushi/src/sync/sync_orchestrator.dart'
+    show SyncAssetDirection, SyncAssetKind;
+
+/// 方向参数的线上写法 → [SyncAssetDirection]（`both` 是自动同步用的，不给手动入口）。
+SyncAssetDirection parseAssetTransferDirection(String raw) =>
+    switch (raw.trim().toLowerCase()) {
+      'upload' || 'up' || 'push' => SyncAssetDirection.upload,
+      'download' || 'down' || 'pull' => SyncAssetDirection.download,
+      _ => throw ArgumentError('direction 只能是 upload / download，收到「$raw」'),
+    };
+
+/// 一行「传输 ▾」的控制通道入口：[kind] 资产、[scope] 通道（云备份页 / 互联页）。
+SettingsCliAction assetTransferCliAction(
+  SyncAssetKind kind,
+  SyncAssetChannelScope scope,
+) => SettingsCliAction(
+  params: const <SettingsCliParam>[
+    SettingsCliParam(
+      'direction',
+      help: 'upload = 把本机独有的推上去；download = 把远端独有的拉下来',
+    ),
+    SettingsCliParam(
+      'wait',
+      help: 'true = 等传完再返回（缺省立即返回，进度看 sync ls / app 里的进度条）',
+      required: false,
+    ),
+  ],
+  run: (SettingsContext c, Map<String, String> args) => runAssetTransferForCli(
+    c,
+    kind: kind,
+    scope: scope,
+    direction: parseAssetTransferDirection(args['direction']!),
+    wait: settingsCliFlag(args, 'wait'),
+  ),
+);
+
+/// 跑一次资产传输（见库注释）。[wait] = false 时开跑即返回 `started`。
+Future<Map<String, Object?>> runAssetTransferForCli(
+  SettingsContext settings, {
+  required SyncAssetKind kind,
+  required SyncAssetChannelScope scope,
+  required SyncAssetDirection direction,
+  required bool wait,
+}) async {
+  final BuildContext ui = await requireManualSyncRunnable(
+    appModel: () => settings.appModel,
+    focusMainWindow: settings.focusMainWindow,
+    onlyChannels: <SyncAssetChannelScope>{scope},
+  );
+  final Future<ManualSyncOutcome> run = runAssetTransferWithFeedback(
+    context: ui,
+    appModel: settings.appModel,
+    kind: kind,
+    direction: direction,
+    scope: scope,
+  );
+  final Map<String, Object?> target = <String, Object?>{
+    'kind': kind.name,
+    'channel': scope.name,
+    'direction': direction.name,
+  };
+  if (!wait) {
+    // 外壳全程不抛（错误转成 app 里的提示），detached 不会漏掉未处理的异常。
+    unawaited(run);
+    return <String, Object?>{...target, 'started': true};
+  }
+  final ManualSyncOutcome outcome = await run;
+  return <String, Object?>{
+    ...target,
+    'ok': outcome == ManualSyncOutcome.completed,
+    'outcome': outcome.name,
+  };
+}

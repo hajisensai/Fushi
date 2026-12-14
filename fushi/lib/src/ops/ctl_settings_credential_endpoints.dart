@@ -116,11 +116,10 @@ bool _isCredentialRow(SettingsItem item) => switch (item) {
     item.id,
     declaredSecret: item.secret,
   ),
-  SettingsActionItem(cli: final SettingsCliAction? cli) =>
-    cli?.params.any((SettingsCliParam p) => p.secret) ?? false,
-  SettingsCustomItem(cliList: final SettingsCliList? list) =>
-    list?.fields.any((SettingsCliParam p) => p.secret) ?? false,
-  _ => false,
+  SettingsCustomItem(cliList: final SettingsCliList list) => list.fields.any(
+    (SettingsCliParam p) => p.secret,
+  ),
+  _ => item.cliAction?.params.any((SettingsCliParam p) => p.secret) ?? false,
 };
 
 /// 按结构判定（见类文档）。纯函数：输入换成别的行集合（测试）同样成立。
@@ -147,7 +146,7 @@ CtlCredentialEndpoints classifyCtlCredentialEndpoints(
             };
             if (fields.isNotEmpty) listFields[item.id] = fields;
           }
-        case SettingsActionItem(cli: final SettingsCliAction cli)
+        case SettingsItem(cliAction: final SettingsCliAction cli)
             when hasCredential:
           final Set<String> params = <String>{
             for (final SettingsCliParam p in cli.params)
