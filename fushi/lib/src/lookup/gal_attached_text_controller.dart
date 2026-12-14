@@ -344,6 +344,12 @@ class GalAttachedTextController extends ChangeNotifier {
   GalLookupSurfaceVariantV1? _activationVariantInFlight;
   int? _activationOperationInFlight;
   GalLookupReferenceClientV1? _currentClient;
+
+  /// 目标身份已确认、但客户区暂时为空（最小化 / 切显示模式）：等 runner 的状态事件
+  /// 带来 referenceClient 再激活。`_awaitingClientInspectOnly` 记录当时是否还在
+  /// 两阶段握手的第一阶段（是则只放行 `_activationDeferred`，由第二阶段激活）。
+  bool _awaitingClient = false;
+  bool _awaitingClientInspectOnly = false;
   String? _exePath;
   String? _exeSha256;
   String? _launchExePath;
@@ -603,6 +609,8 @@ class GalAttachedTextController extends ChangeNotifier {
         !identical(_measuredFeed, measuredFeed) ||
         (current.targetHwnd != targetHwnd &&
             !_retiredTargetHwnds.contains(targetHwnd));
+    // A phase-2 call means the phase-1 deferral (if any) is already released.
+    if (!inspectOnly) _awaitingClientInspectOnly = false;
     if (changed) {
       await _attachTarget(
         sessionEpoch: sessionEpoch,
@@ -766,15 +774,31 @@ class GalAttachedTextController extends ChangeNotifier {
     final GalLookupReferenceClientV1? client = inspection.referenceClient;
     if (!inspection.ok ||
         exePath.trim().isEmpty ||
-        !GalLookupSurfaceProfileV1.isValidSha256(exeSha256) ||
-        client == null) {
+        !GalLookupSurfaceProfileV1.isValidSha256(exeSha256)) {
       _activationFailure(inspection.error ?? 'invalid_target_inspection');
       return;
     }
+    // An accepted inspection with a valid identity means the runner created
+    // the surface. A missing client is then purely a geometry fact (minimized,
+    // display-mode switch): the client arrives with a later state event, so
+    // this is a wait, not a failure. It is deliberately NOT read off
+    // `inspection.status`: a new surface epoch always starts with the shield
+    // handshake reset, and the status string may name that instead (BUG-6057).
+    final bool clientPending = client == null;
     _exePath = GalLookupSurfaceProfileV1.normalizeExePath(exePath);
     _exeSha256 = GalLookupSurfaceProfileV1.normalizeSha256(exeSha256);
     _currentClient = client;
     _loadProfile();
+    if (clientPending) {
+      _awaitingClient = true;
+      _awaitingClientInspectOnly = inspectOnly;
+      _surfaceVisible = false;
+      _setStatus(
+        GalAttachedTextStatus.suspended,
+        reason: 'target_client_unavailable',
+      );
+      return;
+    }
     if (inspectOnly) {
       _activationDeferred = true;
       return;
@@ -1441,6 +1465,16 @@ class GalAttachedTextController extends ChangeNotifier {
     _surfaceVisible = _activeCaptureLease == null && event.surfaceVisible;
     _calibrationProbeMask = event.calibrationProbeMask & 7;
     if (event.referenceClient != null) _currentClient = event.referenceClient;
+    if (_awaitingClient && event.referenceClient != null) {
+      _awaitingClient = false;
+      if (_awaitingClientInspectOnly) {
+        _activationDeferred = true;
+      } else {
+        unawaited(_evaluateAndActivate(++_operationGeneration, event.target));
+      }
+      notifyListeners();
+      return;
+    }
     if (calibrationActive) {
       if (event.bodyRect != null) _draftBodyRect = event.bodyRect;
       if (event.layout != null) _draftLayout = event.layout;
@@ -2438,6 +2472,8 @@ class GalAttachedTextController extends ChangeNotifier {
     _activationVariantInFlight = null;
     _activationOperationInFlight = null;
     _currentClient = null;
+    _awaitingClient = false;
+    _awaitingClientInspectOnly = false;
     _exePath = null;
     _exeSha256 = null;
     _launchExePath = null;
