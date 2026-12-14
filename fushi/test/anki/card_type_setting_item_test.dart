@@ -245,7 +245,7 @@ void main() {
       expect(kCardTypeFollowNoteTypeToken, 'note-type');
       expect(CardType.tryParse(kCardTypeFollowNoteTypeToken), isNull);
       expect(item.options.first.label, t.anki_card_type_note_type_default);
-      expect(item.options.last.label, t.card_type_audio);
+      expect(item.options.last.label, t.card_type_cloze);
     });
 
     testWidgets('这一行就在 schema 树的「卡片内容」分组里（设置页 / 搜索 / CLI 的唯一来源）', (
