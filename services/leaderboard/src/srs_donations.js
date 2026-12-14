@@ -36,12 +36,15 @@
 //   PUT    /v1/srs-donations/:donorId/content   [Bearer donorKey] body = age 密文（`age-encryption.org/v1`，卡片的词 + 查词事件，
 //          客户端在本机加密、服务端解不开；设计 docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」，迁移 0035）。
 //          魔数不符 415 not_age；头 / 409 语义 / IP 日额度 / 配额池同 extras（上限 64 MiB，每 donorId 每小时 4 次）。
-//          存 R2 `srs-donations/<donorId>.content.age`；**不进 anki-rwkv feed**（清单 / 下载路径都不认它），只给 Fushi 自用
-//          （管理端拉取）；.revlog 重传 / 撤回时一并删。
+//          另须带 `x-donation-content-gen`（状态响应里的 contentGen：这次上传依据的那次同意；缺了 400 bad_content_gen）；
+//          期间用户关掉了「词与查词数据」（DELETE …/content 让代号 +1）时 409 content_revoked，刚写的对象删掉。
+//          存 R2 `srs-donations/<donorId>.<obj>.content.age`（每次上传一个新对象，迁移 0036）；**不进 anki-rwkv feed**
+//          （清单 / 下载路径都不认它），只给 Fushi 自用（管理端拉取）；.revlog 重传 / 撤回时一并删。
 //   DELETE /v1/srs-donations/:donorId/content   [Bearer donorKey] 只删内容文件（用户在捐赠页关掉「词与查词数据」时立即调）：
-//          删 R2 对象、字节还给捐赠池、清 content_* 列，.revlog 与附加文件不动 → 200 状态（同 GET，不再带 content*）；
+//          撤回代号 +1（在途的内容上传随之作废）、清 content_* 列、删 R2 对象、字节还给捐赠池，.revlog 与附加文件不动
+//          → 200 状态（同 GET，不再带 content*，contentGen 是新代号）；
 //          幂等（没有内容文件 / 没有捐赠记录也 200，后者回 {donated: false}）。管理端内容清单随即不再列它。
-//   GET    /v1/srs-donations/:donorId   [Bearer donorKey] → 200 {donated, reviews, cards, updatedAt, format,
+//   GET    /v1/srs-donations/:donorId   [Bearer donorKey] → 200 {donated, reviews, cards, updatedAt, format, contentGen,
 //          extrasBytes?, extrasUpdatedAt?, contentBytes?, contentUpdatedAt?}（有才带）；无记录 {donated: false}
 //          （app 见 format = 'apkg' 时提示一次「已改成不含内容的新格式」并可一键重传；format = 'revlog' 而没有
 //          extrasUpdatedAt 时补传附加文件）
@@ -111,7 +114,7 @@ const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
 /** `anki.stats.Dataset` 的字段 tag：revlogs / cards / decks（长度定界）、next_day_at（varint）。 */
 const REVLOG_FIRST_BYTES = new Set([0x0a, 0x12, 0x1a, 0x20]);
 const GZIP_MAGIC = [0x1f, 0x8b];
-/** age 密文头：`age-encryption.org/v1`（X25519 收件人，客户端在 Rust 内核里加密）。 */
+/** age 密文头：`age-encryption.org/v1`（age 后量子混合收件人 age1pq1，ML-KEM-768 + X25519；客户端在 Rust 内核里加密）。 */
 const AGE_MAGIC = Array.from(new TextEncoder().encode('age-encryption.org/v1'));
 /** 附加文件的扩展名（R2 键与 feed 下载名）。 */
 export const EXTRAS_SUFFIX = 'extras.json.gz';
@@ -141,35 +144,58 @@ export function donationKey(donorId, format = DONATION_FORMATS.apkg) {
 }
 
 /**
- * 附加文件的 R2 键（同一 donorId 的第二个对象）。
+ * 侧文件的 R2 键：每次上传一个对象，名字里带它的随机名 [obj]（迁移 0036）；[obj] 为 null = 迁移前的旧键（每个 donorId 一个）。
  * @param {string} donorId
+ * @param {string} suffix
+ * @param {string | null} obj
  * @returns {string}
  */
-export function extrasKey(donorId) {
-  return `srs-donations/${donorId}.${EXTRAS_SUFFIX}`;
+function sideKey(donorId, suffix, obj) {
+  return obj ? `srs-donations/${donorId}.${obj}.${suffix}` : `srs-donations/${donorId}.${suffix}`;
+}
+
+/**
+ * 附加文件的 R2 键（同一 donorId 的第二个对象）。
+ * @param {string} donorId
+ * @param {string | null} [obj] 行的 extras_obj
+ * @returns {string}
+ */
+export function extrasKey(donorId, obj = null) {
+  return sideKey(donorId, EXTRAS_SUFFIX, obj);
 }
 
 /**
  * 内容文件的 R2 键（同一 donorId 的第三个对象；只有 age 密文，不进 feed）。
  * @param {string} donorId
+ * @param {string | null} [obj] 行的 content_obj
  * @returns {string}
  */
-export function contentKey(donorId) {
-  return `srs-donations/${donorId}.${CONTENT_SUFFIX}`;
+export function contentKey(donorId, obj = null) {
+  return sideKey(donorId, CONTENT_SUFFIX, obj);
+}
+
+/** 一次侧文件上传的对象名：16 位随机 hex（与并发上传、撤回前的对象都不同名）。 */
+function newSideObject() {
+  const b = new Uint8Array(8);
+  crypto.getRandomValues(b);
+  return hex(b);
 }
 
 /**
  * 对齐 .revlog 的「侧文件」：和 .revlog 同一 donorId 的另一个 R2 对象，逐条按 .revlog 里的 id 对齐，所以上传必须带当时那份
  * .revlog 的 updatedAt；.revlog 重传 / 撤回时删掉。附加文件与内容文件共用同一条上传路径（putSideFile），差别只在这张表。
+ * `objCol`：当前对象的随机名（[sideObjectKey]）；`genCol`：撤回代号（只有内容文件有：用户能单独撤回它）。
  */
 const SIDE_FILES = Object.freeze({
   extras: {
-    key: extrasKey, bytesCol: 'extras_bytes', atCol: 'extras_updated_at', magic: GZIP_MAGIC, badMagic: 'not_gzip',
+    key: extrasKey, bytesCol: 'extras_bytes', atCol: 'extras_updated_at', objCol: 'extras_obj', genCol: null,
+    magic: GZIP_MAGIC, badMagic: 'not_gzip',
     maxBytes: SRS_DONATION_LIMITS.maxExtrasBytes, perHour: SRS_DONATION_LIMITS.extrasUploadsPerDonorHour,
     limitKey: 'srsdonx', contentType: 'application/gzip',
   },
   content: {
-    key: contentKey, bytesCol: 'content_bytes', atCol: 'content_updated_at', magic: AGE_MAGIC, badMagic: 'not_age',
+    key: contentKey, bytesCol: 'content_bytes', atCol: 'content_updated_at', objCol: 'content_obj', genCol: 'content_gen',
+    magic: AGE_MAGIC, badMagic: 'not_age',
     maxBytes: SRS_DONATION_LIMITS.maxContentBytes, perHour: SRS_DONATION_LIMITS.contentUploadsPerDonorHour,
     limitKey: 'srsdonc', contentType: 'application/octet-stream',
   },
@@ -178,6 +204,32 @@ const SIDE_FILES = Object.freeze({
 /** 行里有没有这个侧文件。 */
 function hasSide(row, side) {
   return row[side.bytesCol] !== null && row[side.bytesCol] !== undefined;
+}
+
+/** 行上这个侧文件当前对象的 R2 键。 */
+function sideObjectKey(row, side) {
+  return side.key(row.donor_id, row[side.objCol] ?? null);
+}
+
+/** 删掉行上这个侧文件的当前对象，按行记的字节数还给捐赠池（行记的就是当初占的；对象键唯一，不会删到别人的）。 */
+async function dropSideObject(env, row, side) {
+  if (!row || !hasSide(row, side)) return;
+  await env.MEDIA.delete(sideObjectKey(row, side));
+  await releaseMediaBytes(env, row[side.bytesCol] || 0, POOL);
+}
+
+/**
+ * 在同一个事务里先读出侧文件列、再执行 [statements]（D1 batch 是一个事务）：读到的就是这几条语句清掉 / 取代的那些对象，
+ * 与在途的侧文件提交不会交错（之后再提交的那次按条件对不上，删它自己写的）。返回 {before: 行 | null, results}。
+ */
+async function replacingSides(env, donorId, statements) {
+  const out = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT donor_id, extras_bytes, extras_obj, content_bytes, content_obj FROM srs_donations WHERE donor_id = ?1`,
+    ).bind(donorId),
+    ...statements,
+  ]);
+  return { before: out[0].results[0] ?? null, results: out.slice(1) };
 }
 
 /** 上传格式（`x-donation-format`）：不带 = 旧客户端的 apkg；未知值 400 bad_format。 */
@@ -258,7 +310,8 @@ function rejoin(head, reader) {
 async function donorRow(env, donorId) {
   return env.DB.prepare(
     `SELECT donor_id, key_hash, bytes, reviews, cards, app_version, format, created_at, updated_at, extras_bytes,
-       extras_updated_at, content_bytes, content_updated_at FROM srs_donations WHERE donor_id = ?1`,
+       extras_updated_at, extras_obj, content_bytes, content_updated_at, content_obj, content_gen
+     FROM srs_donations WHERE donor_id = ?1`,
   ).bind(donorId).first();
 }
 
@@ -319,14 +372,15 @@ async function putDonation(env, request, donorId, now, ip) {
     }
     // 新文件已就位：从这里起预占的字节归它，失败路径不再归还。
     reserved = false;
-    const res = await env.DB.prepare(
+    const { before, results: [res] } = await replacingSides(env, donorId, [env.DB.prepare(
       `INSERT INTO srs_donations (donor_id, key_hash, bytes, reviews, cards, app_version, format, created_at, updated_at)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?8, ?7, ?7)
        ON CONFLICT (donor_id) DO UPDATE SET bytes = excluded.bytes, reviews = excluded.reviews, cards = excluded.cards,
          app_version = excluded.app_version, format = excluded.format, updated_at = excluded.updated_at,
-         extras_bytes = NULL, extras_updated_at = NULL, content_bytes = NULL, content_updated_at = NULL
+         extras_bytes = NULL, extras_updated_at = NULL, extras_obj = NULL,
+         content_bytes = NULL, content_updated_at = NULL, content_obj = NULL
        WHERE srs_donations.key_hash = excluded.key_hash`,
-    ).bind(donorId, keyHash, length, reviews, cards, appVersion, now, format).run();
+    ).bind(donorId, keyHash, length, reviews, cards, appVersion, now, format)]);
     if (res.meta.changes !== 1) {
       // 并发首次上传撞上了别的 key（文件头「已知取舍」）：行归先到的那把 key，配额池可能记偏，接受。
       throw new HttpError(409, 'conflict');
@@ -334,15 +388,12 @@ async function putDonation(env, request, donorId, now, ip) {
     if (oldBytes > length) await releaseMediaBytes(env, oldBytes - length, POOL);
     // 换了格式：旧格式的对象（如带单词的旧 .apkg）删掉。它的字节已按「一份」在池里结算过，这里不再归还。
     if (oldFormat && oldFormat !== format) await env.MEDIA.delete(donationKey(donorId, oldFormat));
-    // 旧侧文件（附加文件 / 内容文件）对齐的是旧 .revlog：删掉、归还它们的字节（客户端随后补传新的）。
-    if (existing) {
-      for (const side of Object.values(SIDE_FILES)) {
-        if (hasSide(existing, side)) await deleteMedia(env, side.key(donorId), POOL);
-      }
-    }
+    // 旧侧文件（附加文件 / 内容文件）对齐的是旧 .revlog：删掉、归还它们的字节（客户端随后补传新的）。按写行那一刻
+    // 读到的删（期间提交的侧文件也在其中；之后才到的提交对不上新 updated_at，删它自己写的）。
+    for (const side of Object.values(SIDE_FILES)) await dropSideObject(env, before, side);
     // 新文件在 feed 清单里取代撤回记录（消费方按 updatedAt 换新）。
     await env.DB.prepare('DELETE FROM srs_donation_withdrawals WHERE donor_id = ?1').bind(donorId).run();
-    return json(donationStatus({ reviews, cards, updated_at: now, format }), 200, NO_STORE);
+    return json(donationStatus(await donorRow(env, donorId)), 200, NO_STORE);
   } catch (e) {
     await reader.cancel().catch(() => {});
     if (reserved) await releaseMediaBytes(env, extra, POOL);
@@ -351,9 +402,11 @@ async function putDonation(env, request, donorId, now, ip) {
 }
 
 /**
- * PUT 侧文件（附加文件 `/extras` 的 gzip JSON、内容文件 `/content` 的 age 密文）：流式写 R2，存为同一 donorId 的另一个对象。
- * 必须对齐当前那份 .revlog（`x-donation-revlog-updated-at` = 行的 updated_at）；写完再用同一条件更新行，期间 .revlog
- * 被重传 / 撤回的，删掉刚写的对象、回 409 revlog_changed（重传那边已经删过旧侧文件并清了列）。
+ * PUT 侧文件（附加文件 `/extras` 的 gzip JSON、内容文件 `/content` 的 age 密文）：流式写进 R2 的一个**新对象**（[newSideObject]），
+ * 再按条件提交行：对齐的 .revlog 没变（`x-donation-revlog-updated-at` = 行的 updated_at）、行上的当前对象还是开始时那个
+ * （期间没有别的上传提交）、内容文件的撤回代号还是上传依据的那个（`x-donation-content-gen`，期间用户没关掉）。提交成了才删
+ * 旧对象并归还它的字节；不成只删自己写的对象（名字唯一，碰不到别人的），回 409：
+ * revlog_changed（.revlog 已被重传 / 撤回）、content_revoked（期间关掉了词与查词数据）、side_changed（同一文件的另一次上传先提交了）。
  * @param {'extras' | 'content'} kind
  */
 async function putSideFile(env, request, donorId, now, ip, kind) {
@@ -368,16 +421,24 @@ async function putSideFile(env, request, donorId, now, ip, kind) {
   const forRaw = (request.headers.get('x-donation-revlog-updated-at') || '').trim();
   if (!/^\d{1,15}$/.test(forRaw)) throw new HttpError(400, 'bad_revlog_updated_at');
   const revlogUpdatedAt = Number(forRaw);
+  let gen = null;
+  if (side.genCol) {
+    const genRaw = (request.headers.get('x-donation-content-gen') || '').trim();
+    if (!/^\d{1,15}$/.test(genRaw)) throw new HttpError(400, 'bad_content_gen');
+    gen = Number(genRaw);
+  }
   if (!request.body) throw new HttpError(400, 'bad_length');
 
   const existing = await authorizedRow(env, donorId, keyHash);
   if (!existing || existing.format !== DONATION_FORMATS.revlog) throw new HttpError(409, 'no_revlog');
   if (existing.updated_at !== revlogUpdatedAt) throw new HttpError(409, 'revlog_changed');
+  if (side.genCol && existing[side.genCol] !== gen) throw new HttpError(409, 'content_revoked');
   await hit(env, `${side.limitKey}:${donorId}`, HOUR, side.perHour, now);
 
   const reader = request.body.getReader();
-  const oldBytes = existing[side.bytesCol] || 0;
-  const extra = Math.max(0, length - oldBytes);
+  const prevObj = existing[side.objCol] ?? null;
+  const obj = newSideObject();
+  const objKey = side.key(donorId, obj);
   let reserved = false;
   let written = false;
   try {
@@ -388,35 +449,43 @@ async function putSideFile(env, request, donorId, now, ip, kind) {
     await hit(env, `srsdon:ip:${ip}`, DAY, SRS_DONATION_LIMITS.bytesPerIpDay, now, length, 'upload_quota_daily');
     await spend(env, 'media', 1, now);
     await spend(env, 'write_rows', UPLOAD_WRITE_ROWS, now);
-    if (extra > 0) {
-      await reserveMediaBytes(env, extra, POOL);
-      reserved = true;
-    }
+    // 新对象与旧对象在提交前同时存在：整份预占，提交后归还旧的。
+    await reserveMediaBytes(env, length, POOL);
+    reserved = true;
     // eslint-disable-next-line no-undef
     const body = rejoin(head, reader).pipeThrough(new FixedLengthStream(length));
     try {
-      await env.MEDIA.put(side.key(donorId), body, { httpMetadata: { contentType: side.contentType } });
+      await env.MEDIA.put(objKey, body, { httpMetadata: { contentType: side.contentType } });
     } catch {
       throw new HttpError(400, 'bad_length');
     }
     written = true;
     const res = await env.DB.prepare(
-      `UPDATE srs_donations SET ${side.bytesCol} = ?3, ${side.atCol} = ?4
-       WHERE donor_id = ?1 AND updated_at = ?2 AND format = 'revlog'`,
-    ).bind(donorId, revlogUpdatedAt, length, now).run();
-    if (res.meta.changes !== 1) throw new HttpError(409, 'revlog_changed');
+      `UPDATE srs_donations SET ${side.bytesCol} = ?3, ${side.atCol} = ?4, ${side.objCol} = ?5
+       WHERE donor_id = ?1 AND updated_at = ?2 AND format = 'revlog' AND ${side.objCol} IS ?6
+         ${side.genCol ? `AND ${side.genCol} = ?7` : ''}`,
+    ).bind(...[donorId, revlogUpdatedAt, length, now, obj, prevObj, ...(side.genCol ? [gen] : [])]).run();
+    if (res.meta.changes !== 1) throw new HttpError(409, await sideConflict(env, donorId, side, revlogUpdatedAt, gen));
     written = false;
     reserved = false;
-    if (oldBytes > length) await releaseMediaBytes(env, oldBytes - length, POOL);
-    const row = await donorRow(env, donorId);
-    return json(donationStatus(row), 200, NO_STORE);
+    // 提交成了：开始时的那个对象（若有）只属于已被取代的版本，删掉并归还它的字节。
+    await dropSideObject(env, existing, side);
+    return json(donationStatus(await donorRow(env, donorId)), 200, NO_STORE);
   } catch (e) {
     await reader.cancel().catch(() => {});
-    // 写了对象却没对上行（.revlog 期间被重传 / 撤回）：删掉，不留孤儿。
-    if (written) await env.MEDIA.delete(side.key(donorId));
-    if (reserved) await releaseMediaBytes(env, extra, POOL);
+    // 写了对象却没提交成：删掉自己写的这个（名字唯一），不留孤儿。
+    if (written) await env.MEDIA.delete(objKey);
+    if (reserved) await releaseMediaBytes(env, length, POOL);
     throw e;
   }
+}
+
+/** 侧文件提交没对上时，此刻的行说明了原因（409 的错误码）。 */
+async function sideConflict(env, donorId, side, revlogUpdatedAt, gen) {
+  const row = await donorRow(env, donorId);
+  if (!row || row.format !== DONATION_FORMATS.revlog || row.updated_at !== revlogUpdatedAt) return 'revlog_changed';
+  if (side.genCol && row[side.genCol] !== gen) return 'content_revoked';
+  return 'side_changed';
 }
 
 /** 公开统计：捐赠者数与复习条数合计（所有者的 kaguya bot 轮询）。 */
@@ -439,6 +508,8 @@ function donationStatus(row) {
     cards: row.cards,
     updatedAt: row.updated_at,
     format: row.format || DONATION_FORMATS.apkg,
+    // 内容撤回代号：内容上传原样带回（x-donation-content-gen），期间被撤回的上传据此作废。
+    contentGen: row.content_gen ?? 0,
   };
   if (row.extras_updated_at !== null && row.extras_updated_at !== undefined) {
     out.extrasBytes = row.extras_bytes;
@@ -459,21 +530,22 @@ async function getDonation(env, request, donorId) {
 
 /**
  * DELETE 内容文件（`/content`）：用户关掉「词与查词数据」时立即删服务端上的那份，不等 .revlog 重传 / 撤回。
- * 先清列再删对象：并发的内容上传（putSideFile 按 updated_at 条件写列）若在这之后写成，行与对象仍一致（那是用户后来又
- * 打开了）。幂等：没有内容文件只回状态，没有捐赠记录回 {donated: false}。
+ * 一个事务里读出当前内容对象、把撤回代号 +1 并清掉内容列（[replacingSides]）：在途的内容上传（带的是旧代号）此后都提交不成，
+ * 各自删掉自己写的对象（putSideFile）；事务读到的那个（已提交的）在这里删、字节归还。幂等：没有内容文件也让代号 +1
+ * （在途的首次上传同样作废）；没有捐赠记录回 {donated: false}。
  */
 async function deleteContent(env, request, donorId, now) {
   const keyHash = await donorKeyHash(bearerKey(request));
   const row = await authorizedRow(env, donorId, keyHash);
   if (!row) return json({ donated: false }, 200, NO_STORE);
-  const side = SIDE_FILES.content;
-  if (hasSide(row, side)) {
-    await spend(env, 'write_rows', DELETE_WRITE_ROWS, now);
-    await env.DB.prepare(
-      `UPDATE srs_donations SET ${side.bytesCol} = NULL, ${side.atCol} = NULL WHERE donor_id = ?1`,
-    ).bind(donorId).run();
-    await deleteMedia(env, side.key(donorId), POOL);
-  }
+  await spend(env, 'write_rows', DELETE_WRITE_ROWS, now);
+  const { before } = await replacingSides(env, donorId, [
+    env.DB.prepare(
+      `UPDATE srs_donations SET content_gen = content_gen + 1, content_bytes = NULL, content_updated_at = NULL,
+         content_obj = NULL WHERE donor_id = ?1`,
+    ).bind(donorId),
+  ]);
+  await dropSideObject(env, before, SIDE_FILES.content);
   return json(donationStatus(await donorRow(env, donorId)), 200, NO_STORE);
 }
 
@@ -483,16 +555,15 @@ async function deleteDonation(env, request, donorId, now) {
   if (!row) return json({ donated: false }, 200, NO_STORE);
   await spend(env, 'write_rows', DELETE_WRITE_ROWS, now);
   await deleteMedia(env, donationKey(donorId, row.format || DONATION_FORMATS.apkg), POOL);
-  for (const side of Object.values(SIDE_FILES)) {
-    if (hasSide(row, side)) await deleteMedia(env, side.key(donorId), POOL);
-  }
-  await env.DB.batch([
+  // 删行与读侧文件在一个事务里：在途的侧文件提交随后对不上（行没了），删它自己写的。
+  const { before } = await replacingSides(env, donorId, [
     env.DB.prepare('DELETE FROM srs_donations WHERE donor_id = ?1').bind(donorId),
     env.DB.prepare(
       `INSERT INTO srs_donation_withdrawals (donor_id, withdrawn_at) VALUES (?1, ?2)
        ON CONFLICT (donor_id) DO UPDATE SET withdrawn_at = excluded.withdrawn_at`,
     ).bind(donorId, now),
   ]);
+  for (const side of Object.values(SIDE_FILES)) await dropSideObject(env, before, side);
   return json({ donated: false }, 200, NO_STORE);
 }
 
@@ -629,11 +700,12 @@ const DONOR_FILES = Object.freeze({
   },
   extras: {
     has: (d) => d.extras_updated_at !== null, etag: extrasEtag, at: (d) => d.extras_updated_at,
-    key: (d) => extrasKey(d.donor_id), name: (d) => `${d.donor_id}.${EXTRAS_SUFFIX}`, type: 'application/gzip',
+    key: (d) => extrasKey(d.donor_id, d.extras_obj), name: (d) => `${d.donor_id}.${EXTRAS_SUFFIX}`, type: 'application/gzip',
   },
   content: {
     has: (d) => d.content_updated_at !== null, etag: contentEtag, at: (d) => d.content_updated_at,
-    key: (d) => contentKey(d.donor_id), name: (d) => `${d.donor_id}.${CONTENT_SUFFIX}`, type: 'application/octet-stream',
+    key: (d) => contentKey(d.donor_id, d.content_obj), name: (d) => `${d.donor_id}.${CONTENT_SUFFIX}`,
+    type: 'application/octet-stream',
   },
 });
 
