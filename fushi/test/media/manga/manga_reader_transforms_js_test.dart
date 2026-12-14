@@ -79,7 +79,7 @@ const page={dataset:{pw:'1000',ph:'600',spreadPages:'1'},style:{},
   getBoundingClientRect:()=>({left:20,top:30,width:500,height:800})};
 const window={innerWidth:1000,innerHeight:800};
 const document={querySelector:()=>page};
-const ROTATE_WIDE=true,IS_WEBTOON=false,RESERVE_R=0,RESERVE_B=0;
+const USER_TURNS=0,ROTATE_WIDE=true,IS_WEBTOON=false,RESERVE_R=0,RESERVE_B=0;
 ${fitSection(document)}
 $layout
 $inverse
@@ -93,7 +93,7 @@ assert.deepEqual(window.__mangaViewportToPageRect(0,20,30,500,800),
   {x:100,y:50,width:800,height:500});
 assert.deepEqual(window.__mangaViewportToPageRect(0,145,230,125,200),
   {x:300,y:300,width:200,height:125});
-page.__rotated=false;
+page.__turns=0;
 assert.deepEqual(window.__mangaViewportToPageRect(0,20,30,500,800),
   {x:100,y:50,width:800,height:500});
 ''');
@@ -123,7 +123,7 @@ const page={dataset:{pw:'1000',ph:'600',spreadPages:'1'},style:{},
 const window={innerWidth:1000,innerHeight:800};
 const document={body:{style:{}},documentElement:{style:{}},querySelector:()=>page,
   createElement:()=>({getContext:()=>({drawImage:()=>{},getImageData:()=>({data:pixels})})})};
-const ROTATE_WIDE=true,IS_WEBTOON=false,CURRENT=0,RESERVE_R=0,RESERVE_B=0;
+const USER_TURNS=0,ROTATE_WIDE=true,IS_WEBTOON=false,CURRENT=0,RESERVE_R=0,RESERVE_B=0;
 function _refitPage(){}
 function _bridge(){return null;}
 ${fitSection(document)}
@@ -172,7 +172,7 @@ function mk(prev, gap){
 }
 const window={innerWidth:393,innerHeight:852,devicePixelRatio:2.75};
 function getComputedStyle(el){return {marginBottom:el.__gap?'12px':'0px'};}
-const ROTATE_WIDE=false,IS_WEBTOON=true,IS_VERTICAL_PAGED=false,RESERVE_R=0,RESERVE_B=0;
+const USER_TURNS=0,ROTATE_WIDE=false,IS_WEBTOON=true,IS_VERTICAL_PAGED=false,RESERVE_R=0,RESERVE_B=0;
 ${fitSection(webtoon)}
 $layout
 const first=mk(null,false), second=mk(first,false), afterGap=mk(mk(null,true),false);
@@ -260,7 +260,7 @@ const window={innerWidth:2221,innerHeight:1157,devicePixelRatio:1.25};
 function _refitPage(){}
 function _updateCrisp(){}
 function _viewportReady(){ return true; }
-const ROTATE_WIDE=false,IS_WEBTOON=false,IS_VERTICAL_PAGED=false,RESERVE_R=0,RESERVE_B=0;
+const USER_TURNS=0,ROTATE_WIDE=false,IS_WEBTOON=false,IS_VERTICAL_PAGED=false,RESERVE_R=0,RESERVE_B=0;
 const SPREAD_GUTTER=$gutter;
 $layout
 const inner=mk(null,'2'), outer=mk(inner,'2'), single=mk(null,'1');
@@ -399,7 +399,7 @@ const page={style:{},offsetWidth:1000,offsetHeight:500,offsetLeft:0,offsetTop:0,
   closest:()=>({offsetLeft:0}),getAttribute:(key)=>key==='data-pw'?'1000':'500'};
 const document={querySelector:()=>page};
 const window={innerWidth:1000,innerHeight:1000};
-const SPLIT_WIDE=true,ROTATE_WIDE=false,IS_WEBTOON=false,CURRENT=0;
+const SPLIT_WIDE=true,USER_TURNS=0,ROTATE_WIDE=false,IS_WEBTOON=false,CURRENT=0;
 let PAGE_HALF=0,ZOOM=1,PAN_X=0,PAN_Y=0,SPLIT_ACTIVE=false;
 function _clampZoom(value){return value;}
 function _applyCanvas(){}
@@ -582,6 +582,78 @@ check(page.getAttribute('data-load-failed') === '1', 'blank centre away from the
       expect(document, contains('.manga-source img{filter:none;}'));
       expect(document, contains('class="manga-source"'));
       expect(document, contains('source.insertAdjacentHTML'));
+    },
+  );
+
+  test(
+    'user page rotation: matrix, capture inverse and webtoon fit agree for every quarter turn',
+    () async {
+      for (final bool webtoon in <bool>[false, true]) {
+        for (final int turns in <int>[1, 2, 3]) {
+          final String doc = mangaWindowDocument(
+            const <MokuroImage>[
+              MokuroImage(
+                url: 'page.png',
+                size: MokuroSize(1000, 600),
+                blocks: <MokuroBlock>[],
+              ),
+            ],
+            const <String>['page.png'],
+            mode: webtoon ? MangaReadingMode.webtoon : MangaReadingMode.spread,
+            spreadDirection: 'rtl',
+            inlineSelectionJs: '',
+            // 用户旋转存在时不再叠加宽页自动旋转。
+            readerPreferences: MangaReaderPreferences(
+              rotateWidePages: true,
+              pageRotation: '${turns * 90}',
+            ),
+          );
+          final int start = doc.indexOf('  function _layoutSource(page){');
+          final String layout = doc.substring(
+            start,
+            doc.indexOf('  function _inspectSource(page){', start),
+          );
+          final String inverse = doc.substring(
+            doc.indexOf('  window.__mangaViewportToPageRect = function'),
+            doc.indexOf('  _applyCanvas();\n  // ── spread'),
+          );
+          await runJs('''
+const assert=require('node:assert/strict');
+const source={style:{}};
+let box={left:20,top:30,width:0,height:0};
+const page={dataset:{pw:'1000',ph:'600',spreadPages:'1'},style:{},
+  querySelector:(selector)=>selector==='.manga-source'?source:null,
+  getBoundingClientRect:()=>box};
+const window={innerWidth:1000,innerHeight:800};
+const document={querySelector:()=>page};
+const USER_TURNS=$turns,ROTATE_WIDE=true,IS_WEBTOON=$webtoon,IS_VERTICAL_PAGED=false,RESERVE_R=0,RESERVE_B=0;
+${fitSection(doc)}
+$layout
+$inverse
+_layoutSource(page);
+assert.equal(page.__turns,$turns);
+const odd=$turns%2===1;
+const w=parseFloat(page.style.width),h=parseFloat(page.style.height);
+// 奇数圈交换显示框的长宽：1000×600 的源页转成竖向框。
+assert.ok(odd?h>w:w>h,page.style.width+'x'+page.style.height);
+box={left:20,top:30,width:w,height:h};
+const m=source.style.transform.match(/matrix\\((.*)\\)/)[1].split(',').map(Number);
+const map=(x,y)=>({x:m[0]*x+m[2]*y+m[4]+20,y:m[1]*x+m[3]*y+m[5]+30});
+// 源页矩形（100,200,50×30）经矩阵落到视口，再经反算必须回到原矩形。
+const a=map(100,200),b=map(150,230);
+const rect={x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),
+  w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)};
+const back=window.__mangaViewportToPageRect(0,rect.x,rect.y,rect.w,rect.h);
+assert.ok(Math.abs(back.x-100)<1e-6&&Math.abs(back.y-200)<1e-6&&
+  Math.abs(back.width-50)<1e-6&&Math.abs(back.height-30)<1e-6,JSON.stringify(back));
+// 整页四个角都落在显示框内（矩阵没有把页转出框）。
+for(const [x,y] of [[0,0],[1000,0],[0,600],[1000,600]]){
+  const p=map(x,y);
+  assert.ok(p.x>=20-1e-6&&p.x<=20+w+1e-6&&p.y>=30-1e-6&&p.y<=30+h+1e-6,JSON.stringify(p));
+}
+''');
+        }
+      }
     },
   );
 }

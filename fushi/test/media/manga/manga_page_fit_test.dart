@@ -984,7 +984,7 @@ void main() {
 const String _zeroViewportHarness = r'''
 const assert=require('node:assert/strict');
 var ZOOM=1, CURRENT=0, IS_WEBTOON=false, IS_VERTICAL_PAGED=false, RESERVE_R=0, RESERVE_B=0;
-var ROTATE_WIDE=false, SPREAD_GUTTER=false;
+var USER_TURNS=0,ROTATE_WIDE=false, SPREAD_GUTTER=false;
 const listeners={};
 // 新建的 WebView：文档按 0×0 解析。
 const window={innerWidth:0,innerHeight:0,devicePixelRatio:3.75,
@@ -1163,7 +1163,7 @@ const tick=()=>new Promise(r=>setImmediate(r));
 const String _resizeHarness = r'''
 const assert=require('node:assert/strict');
 var ZOOM=1, CURRENT=0, IS_WEBTOON=false, IS_VERTICAL_PAGED=false, RESERVE_R=0, RESERVE_B=0;
-var ROTATE_WIDE=false, SPREAD_GUTTER=false;
+var USER_TURNS=0,ROTATE_WIDE=false, SPREAD_GUTTER=false;
 const listeners={};
 const window={innerWidth:800,innerHeight:1200,devicePixelRatio:2,
   addEventListener(type,fn){ (listeners[type]=listeners[type]||[]).push(fn); }};

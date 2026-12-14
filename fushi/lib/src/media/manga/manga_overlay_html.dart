@@ -1411,6 +1411,10 @@ String _mangaGestureJs({
   }
   var SPLIT_WIDE = $splitWidePages;
   var ROTATE_WIDE = $rotateWidePages;
+  // 读者在阅读器里选的整体旋转（顺时针四分之一圈数 0..3）。它是页的视图变换，与宽页
+  // 自动旋转同一套矩阵：OCR 字框、气泡 / 分镜聚焦、截图反算都跟着页 DOM 走。读者
+  // 显式选了朝向就以它为准，不再叠加宽页自动旋转（否则「转 90°」会被自动旋转转回去）。
+  var USER_TURNS = ${preferences.pageQuarterTurns};
   var AUTO_ZOOM_WIDE = $autoZoomWidePages;
   var PAN_WIDE = $panWidePages;
   var PAGE_HALF = 0;
@@ -1609,8 +1613,9 @@ String _mangaGestureJs({
     if (!_viewportReady()) return;
     var pw = Number(page.dataset.pw), ph = Number(page.dataset.ph);
     var crop = page.__crop || {x:0,y:0,width:pw,height:ph};
-    var rotated = ROTATE_WIDE && crop.width > crop.height * 1.15;
-    page.__rotated = rotated;
+    var turns = USER_TURNS || (ROTATE_WIDE && crop.width > crop.height * 1.15 ? 1 : 0);
+    var rotated = turns % 2 === 1;
+    page.__turns = turns;
     var vw = rotated ? crop.height : crop.width;
     var vh = rotated ? crop.width : crop.height;
     var slots = Number(page.dataset.spreadPages) || 1;
@@ -1666,9 +1671,16 @@ String _mangaGestureJs({
     // normalized OCR boxes use this container rather than the cropped frame.
     source.style.width = pw + 'px'; source.style.height = ph + 'px';
     source.style.transformOrigin = '0 0';
-    source.style.transform = rotated
+    // 顺时针 turns 个四分之一圈；scaleX / scaleY 是显示框两条边各自的缩放。
+    source.style.transform = turns === 1
       ? 'matrix(0,'+scaleY+','+(-scaleX)+',0,'+
           ((crop.y+crop.height)*scaleX)+','+(-crop.x*scaleY)+')'
+      : turns === 2
+      ? 'matrix('+(-scaleX)+',0,0,'+(-scaleY)+','+
+          ((crop.x+crop.width)*scaleX)+','+((crop.y+crop.height)*scaleY)+')'
+      : turns === 3
+      ? 'matrix(0,'+(-scaleY)+','+scaleX+',0,'+
+          (-crop.y*scaleX)+','+((crop.x+crop.width)*scaleY)+')'
       : 'matrix('+scaleX+',0,0,'+scaleY+','+(-crop.x*scaleX)+','+(-crop.y*scaleY)+')';
   }
   function _inspectSource(page){
@@ -1762,7 +1774,7 @@ String _mangaGestureJs({
   // ZOOM 不再等于它，换页时据此判断「整页适配仍是读者当前的状态」。
   var QUICK_FIT_ZOOM = null;
   function _applyWidePolicy(){
-    if (SPLIT_WIDE && !ROTATE_WIDE && !IS_WEBTOON && _currentPageIsWide()) {
+    if (SPLIT_WIDE && !ROTATE_WIDE && !USER_TURNS && !IS_WEBTOON && _currentPageIsWide()) {
       _applyPageHalf(); return;
     }
     // 快速缩回落定的整页状态跨页保持（见 _resetZoomForNewPage）：静止倍率跟着它，
@@ -2108,7 +2120,7 @@ String _mangaGestureJs({
   // same page DOM.  Dart may ask this function before a turn; true means that
   // the request was consumed by the second half of the current page.
   window.__mangaTurnWithinPage = function(forward){
-    if (!SPLIT_WIDE || ROTATE_WIDE || IS_WEBTOON) return false;
+    if (!SPLIT_WIDE || ROTATE_WIDE || USER_TURNS || IS_WEBTOON) return false;
     var page = document.querySelector('.manga-page[data-spread="'+CURRENT+'"]');
     if (!page) return false;
     var pw = Number(page.getAttribute('data-pw') || 0);
@@ -2130,9 +2142,11 @@ String _mangaGestureJs({
     var crop=page.__crop || {x:0,y:0,width:Number(page.dataset.pw),height:Number(page.dataset.ph)};
     var nx=(x-r.left)/r.width,ny=(y-r.top)/r.height;
     var nw=width/r.width,nh=height/r.height;
-    return page.__rotated
-      ? {x:crop.x+ny*crop.width,y:crop.y+(1-nx-nw)*crop.height,width:nh*crop.width,height:nw*crop.height}
-      : {x:crop.x+nx*crop.width,y:crop.y+ny*crop.height,width:nw*crop.width,height:nh*crop.height};
+    var turns = page.__turns || 0;
+    if (turns === 1) return {x:crop.x+ny*crop.width,y:crop.y+(1-nx-nw)*crop.height,width:nh*crop.width,height:nw*crop.height};
+    if (turns === 2) return {x:crop.x+(1-nx-nw)*crop.width,y:crop.y+(1-ny-nh)*crop.height,width:nw*crop.width,height:nh*crop.height};
+    if (turns === 3) return {x:crop.x+(1-ny-nh)*crop.width,y:crop.y+nx*crop.height,width:nh*crop.width,height:nw*crop.height};
+    return {x:crop.x+nx*crop.width,y:crop.y+ny*crop.height,width:nw*crop.width,height:nh*crop.height};
   };
   _applyCanvas();
   // ── spread translateX：把固定 100vw 的 spread 容器平移到视口左边缘 ──
@@ -2553,10 +2567,11 @@ String _mangaGestureJs({
     var top = (Number(panel.top)*Number(page.dataset.ph)-crop.y)/crop.height;
     var right = (Number(panel.right)*Number(page.dataset.pw)-crop.x)/crop.width;
     var bottom = (Number(panel.bottom)*Number(page.dataset.ph)-crop.y)/crop.height;
-    if(page.__rotated){
-      var oldLeft=left,oldRight=right;
-      left=1-bottom;right=1-top;top=oldLeft;bottom=oldRight;
-    }
+    var turns = page.__turns || 0;
+    var oldLeft=left,oldRight=right,oldTop=top,oldBottom=bottom;
+    if(turns===1){left=1-oldBottom;right=1-oldTop;top=oldLeft;bottom=oldRight;}
+    else if(turns===2){left=1-oldRight;right=1-oldLeft;top=1-oldBottom;bottom=1-oldTop;}
+    else if(turns===3){left=oldTop;right=oldBottom;top=1-oldRight;bottom=1-oldLeft;}
     left=Math.max(0,Math.min(1,left));top=Math.max(0,Math.min(1,top));
     right=Math.max(left,Math.min(1,right));bottom=Math.max(top,Math.min(1,bottom));
     // left/top/right/bottom 是**归一化**分数（0..1）。两处几何都容易写错：
