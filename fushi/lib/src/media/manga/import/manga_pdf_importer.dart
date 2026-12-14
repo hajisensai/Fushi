@@ -57,7 +57,7 @@ Future<String> importMangaFromPdf({
   }
 
   // 这条路不经 MangaImporter 的拷图插行（PDF 行就地翻成漫画），自己发入库事件。
-  MangaImportEvents.notifyImported(bookKey);
+  MangaImportEvents.notifyImported(MangaImportedEvent(bookKey: bookKey));
   return bookKey;
 }
 

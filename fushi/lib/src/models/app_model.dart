@@ -5536,23 +5536,25 @@ class AppModel
     _mangaImportAutoOcrSlot.obtain(
       _processLifetime,
       () => MangaImportEvents.imported.listen(
-        (String bookKey) => unawaited(_autoOcrImportedManga(bookKey)),
+        (MangaImportedEvent imported) =>
+            unawaited(_autoOcrImportedManga(imported)),
       ),
     );
     return mangaDownloadService.start();
   }
 
-  late final OwnedSlot<StreamSubscription<String>> _mangaImportAutoOcrSlot =
-      OwnedSlot<StreamSubscription<String>>(
-        'mangaImportAutoOcr',
-        (StreamSubscription<String> imports) => imports.cancel(),
-      );
+  late final OwnedSlot<StreamSubscription<MangaImportedEvent>>
+  _mangaImportAutoOcrSlot = OwnedSlot<StreamSubscription<MangaImportedEvent>>(
+    'mangaImportAutoOcr',
+    (StreamSubscription<MangaImportedEvent> imports) => imports.cancel(),
+  );
 
   /// 入库事件钩子（[MangaImportEvents]，所有漫画导入入口共用）：偏好
-  /// [PreferencesRepository.mangaImportAutoOcr] 开着时给新卷排后台整卷 OCR。
+  /// [PreferencesRepository.mangaImportAutoOcr] 开着时给新卷排后台整卷 OCR
+  /// （导入方声明识别自理的卷除外，见 [MangaImportedEvent.ocrOwner]）。
   /// 装配方式与 [_autoOcrDownloadedMangaChapter] 相同；任何失败只记日志，导入
   /// 本身已经完成、不受影响。
-  Future<void> _autoOcrImportedManga(String bookKey) async {
+  Future<void> _autoOcrImportedManga(MangaImportedEvent imported) async {
     try {
       if (!prefsRepo.mangaImportAutoOcr) return;
       final BuildContext? context = navigatorKey.currentContext;
@@ -5565,7 +5567,7 @@ class AppModel
       );
       await runAutoMangaOcrForImportedBook(
         database: database,
-        bookKey: bookKey,
+        imported: imported,
         engines: resolveMangaOcrWizardEngines(context: context, db: database),
         registry: container.read(mangaOcrJobRegistryProvider),
         preference: MangaOcrEnginePreferenceKey.fromKey(
@@ -5574,7 +5576,11 @@ class AppModel
         lensLanguage: prefsRepo.mangaOcrLensLanguage,
       );
     } catch (error, stack) {
-      ErrorLogService.instance.log('MangaImportAutoOcr $bookKey', error, stack);
+      ErrorLogService.instance.log(
+        'MangaImportAutoOcr ${imported.bookKey}',
+        error,
+        stack,
+      );
     }
   }
 

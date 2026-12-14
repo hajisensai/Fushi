@@ -16,6 +16,8 @@ import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/manga/manga_ocr_settings_page.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/manga/external_mokuro_runner.dart';
+import 'package:fushi_engine/media/manga/manga_import_events.dart'
+    show MangaImportOcrOwner;
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
@@ -440,6 +442,10 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
       db: widget.db,
       imageDirPath: _imageDir!,
       title: _title,
+      // 这一卷的识别归向导：紧接着就用用户在这里选的引擎识别（[_run]），或者用户
+      // 点的是「不识别，直接导入」（[_importWithoutOcr]）。两种都不该再被
+      // 「导入后自动识别文字」按偏好引擎排一份。
+      ocrOwner: MangaImportOcrOwner.importer,
     );
     final EpubBookRow? row = await widget.db.getEpubBook(bookKey);
     if (row == null) {

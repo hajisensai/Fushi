@@ -25,6 +25,7 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/manga/manga_import_events.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 /// 两页的 `.mokuro` 样本；[recognized] = 第一页带一个文字块（自带文字层）。
@@ -123,15 +124,71 @@ void main() {
         ),
       );
 
-  test('落库口发入库事件：载荷是新卷的 bookKey', () async {
-    final List<String> seen = <String>[];
-    final StreamSubscription<String> sub = MangaImportEvents.imported.listen(
-      seen.add,
-    );
+  /// 两页真图的文件夹（`importFromImageFolder` 要读得出页图尺寸）。
+  String imageFolder(String name) {
+    final Directory dir = Directory(p.join(srcRoot.path, name))
+      ..createSync(recursive: true);
+    for (final String page in <String>['1.png', '2.png']) {
+      File(
+        p.join(dir.path, page),
+      ).writeAsBytesSync(img.encodePng(img.Image(width: 80, height: 120)));
+    }
+    return dir.path;
+  }
+
+  test('落库口发入库事件：载荷是新卷的 bookKey，识别默认归订阅者', () async {
+    final List<MangaImportedEvent> seen = <MangaImportedEvent>[];
+    final StreamSubscription<MangaImportedEvent> sub = MangaImportEvents
+        .imported
+        .listen(seen.add);
     addTearDown(sub.cancel);
     final String bookKey = await importVolume('raw', recognized: false);
+    final String folderKey = await MangaImporter.importFromImageFolder(
+      db: db,
+      imageDirPath: imageFolder('folder'),
+    );
     await pumpEventQueue();
-    expect(seen, <String>[bookKey]);
+    expect(seen.map((MangaImportedEvent e) => e.bookKey), <String>[
+      bookKey,
+      folderKey,
+    ]);
+    expect(
+      seen.map((MangaImportedEvent e) => e.ocrOwner),
+      everyElement(MangaImportOcrOwner.subscribers),
+    );
+  });
+
+  test('导入方声明识别自理：事件带 importer，导入钩子不排（卷同样没有文字层）', () async {
+    final List<MangaImportedEvent> seen = <MangaImportedEvent>[];
+    final StreamSubscription<MangaImportedEvent> sub = MangaImportEvents
+        .imported
+        .listen(seen.add);
+    addTearDown(sub.cancel);
+    final String bookKey = await MangaImporter.importFromImageFolder(
+      db: db,
+      imageDirPath: imageFolder('owned'),
+      ocrOwner: MangaImportOcrOwner.importer,
+    );
+    await pumpEventQueue();
+    expect(seen.single.bookKey, bookKey);
+    expect(seen.single.ocrOwner, MangaImportOcrOwner.importer);
+
+    final MangaOcrJobRegistry registry = MangaOcrJobRegistry();
+    Future<int> hook(MangaImportedEvent imported) =>
+        runAutoMangaOcrForImportedBook(
+          database: db,
+          imported: imported,
+          engines: MangaOcrWizardEngines(service: _FakeOcrService()),
+          registry: registry,
+          preference: MangaOcrEnginePreference.auto,
+          lensLanguage: 'ja',
+          buildEvents: (_) => const Stream<MangaOcrBackgroundEvent>.empty(),
+        );
+    expect(await hook(seen.single), 0);
+    expect(registry.entries(), isEmpty);
+    // 对照：同一卷若归订阅者，钩子是会排的——上面的 0 来自归属声明，不是别的原因。
+    expect(await hook(MangaImportedEvent(bookKey: bookKey)), 1);
+    await registry.cancelAll();
   });
 
   test('导入钩子：没有文字层的新卷排一个后台整卷 OCR（目录 = 书目录）', () async {
@@ -144,7 +201,7 @@ void main() {
 
     final int queued = await runAutoMangaOcrForImportedBook(
       database: db,
-      bookKey: bookKey,
+      imported: MangaImportedEvent(bookKey: bookKey),
       engines: MangaOcrWizardEngines(service: _FakeOcrService()),
       registry: registry,
       preference: MangaOcrEnginePreference.auto,
@@ -173,7 +230,7 @@ void main() {
     Future<int> run(String bookKey, MangaOcrEnginePreference preference) =>
         runAutoMangaOcrForImportedBook(
           database: db,
-          bookKey: bookKey,
+          imported: MangaImportedEvent(bookKey: bookKey),
           engines: MangaOcrWizardEngines(service: _FakeOcrService()),
           registry: registry,
           preference: preference,
@@ -248,7 +305,9 @@ void main() {
     expect(notify, inInclusiveRange(copyAndInsert, rebuildInPlace));
     expect(
       _source('lib/src/media/manga/import/manga_pdf_importer.dart'),
-      contains('MangaImportEvents.notifyImported(bookKey);'),
+      contains(
+        'MangaImportEvents.notifyImported(MangaImportedEvent(bookKey: bookKey));',
+      ),
     );
   });
 
