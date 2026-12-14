@@ -240,6 +240,52 @@ void main() {
       expect(t, contains('querySelector(".fc-front-cloze")'));
     });
 
+    test('固定挖空 / 例句：整面以例句非空为前提——有提示没例句也不出卡；往返不变；其它卡型不加前提', () {
+      final List<FushiCardItem> items = <FushiCardItem>[
+        prompt(CardType.cloze.wire),
+        FushiCardBlockItem(FushiCardFrontBlock.hint),
+        FushiCardFieldItem(field: 'Source'),
+        const FushiCardHtmlItem('<i>q</i>'),
+      ];
+      expect(fushiCardFrontGate(items), 'Sentence');
+      final String t = frontWith(items);
+      expect(fushiCardFrontLayoutOf(t), items);
+      expect(frontWith(fushiCardFrontLayoutOf(t)!), t, reason: '读回再写不重复包前提');
+      bool empty(Map<String, String> extra) => isAnkiCardEmpty(
+        questionTemplate: t,
+        noteFields: fields(extra),
+        cardOrd: 0,
+        isCloze: false,
+      );
+      expect(empty(const <String, String>{}), isFalse);
+      expect(
+        empty(const <String, String>{'Sentence': '', 'Source': 's'}),
+        isTrue,
+        reason: '提示、自定义区块有内容也不单独成卡',
+      );
+      expect(
+        fushiCardFrontGate(<FushiCardItem>[prompt(CardType.sentence.wire)]),
+        'Sentence',
+      );
+      for (final CardType type in <CardType>[
+        CardType.word,
+        CardType.wordAndSentence,
+        CardType.click,
+        CardType.audio,
+      ]) {
+        expect(
+          fushiCardFrontGate(<FushiCardItem>[prompt(type.wire)]),
+          isNull,
+          reason: type.wire,
+        );
+      }
+      expect(fushiCardFrontGate(kFushiCardDefaultFrontItems), isNull);
+      expect(
+        frontWith(kFushiCardDefaultFrontItems),
+        isNot(contains('{{#Sentence}}{{#')),
+      );
+    });
+
     test('固定单词卡：挖空卡型的笔记也出单词题面', () {
       final String t = frontWith(<FushiCardItem>[prompt(CardType.word.wire)]);
       final String html = render(

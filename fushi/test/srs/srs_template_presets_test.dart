@@ -314,12 +314,35 @@ void main() {
           expect(plan.frontKind, CardType.cloze, reason: '$kind');
           expect(plan.media.front, isEmpty, reason: '$kind');
         }
-        // 没有例句也没有提示的笔记：空卡，不出这张。
+        // 没有例句的笔记：有提示 / 词频序位也是空卡，不出这张（整面以例句为前提）。
         expect(
           _empty(t, p.front, const <String, String>{'Term': 'キャッチ'}),
           isTrue,
         );
+        final Map<String, String> noSentence = <String, String>{
+          ...note,
+          'Sentence': '',
+          'FrequencyRank': '120',
+        };
+        expect(_empty(t, p.front, noSentence), isTrue);
         expect(_empty(t, p.front, note), isFalse);
+        // 原生同一判据：例句空 = 正面什么都不画。
+        expect(
+          srsFushiCardPlan(
+            noSentence,
+            const SrsCardAppearance(frontFrequency: true),
+            front: layout,
+          ).front,
+          isEmpty,
+        );
+        expect(
+          srsFushiCardPlan(
+            note,
+            const SrsCardAppearance(),
+            front: layout,
+          ).front,
+          hasLength(2),
+        );
       });
 
       test('查重：已经加过挖空模板，再选就是重复', () {
@@ -491,10 +514,22 @@ void main() {
         expect(r.a, contains('>n<'));
         expect(r.a, isNot(contains('受け止める')));
         expect(_names(t, p.back), isNot(contains('{{FrontSide}}')));
-        // 没有例句的笔记：不出卡。
+        // 没有例句的笔记：有提示也不出卡（整面包在例句的条件段里）。
         expect(
           _empty(t, p.front, const <String, String>{'Word': 'キャッチ'}),
           isTrue,
+        );
+        expect(
+          _empty(t, p.front, const <String, String>{
+            'Word': 'キャッチ',
+            'ヒント': '受け止める',
+            'Notes': 'n',
+          }),
+          isTrue,
+        );
+        expect(
+          front,
+          startsWith(RegExp(r'<!--fushi-visual:v1:[^>]*-->\n\{\{#例句\}\}')),
         );
       });
 

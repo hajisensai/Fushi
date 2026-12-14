@@ -197,6 +197,56 @@ const String kFushiOptStrokes = 'strokes';
 /// [FushiCardBlockItem.fixedCardType] 覆盖笔记卡型。
 const String kFushiOptCard = 'card';
 
+/// 题面固定成卡型 [type] 时，这一面「出不出卡」取决于的字段（Fushi 卡片字段名）；不需要为 null。
+///
+/// 例句卡 / 挖空卡的题面就是例句：例句为空时这张卡没有可考的内容，提示、词频角标、自定义区块
+/// 再有内容也不该单独成卡。Anki 的出卡判据是「正面引用了非空字段」，所以 [fushiCardTemplateFor]
+/// 把这一面的**每个**布局项都包进 `{{#字段}}…{{/字段}}`（布局项自己的条件段在里层），原生卡面按
+/// [fushiCardFrontGate] 同一判据把正面画空。
+String? fushiCardPromptGate(CardType type) => switch (type) {
+  CardType.sentence || CardType.cloze => FushiFieldRole.sentence.fushiCardName,
+  _ => null,
+};
+
+/// 正面布局 [items] 的出卡前提字段：题面区块固定了卡型且那种卡型有前提（[fushiCardPromptGate]）
+/// 时为那个字段，否则 null。
+String? fushiCardFrontGate(List<FushiCardItem> items) {
+  for (final FushiCardItem x in items) {
+    if (x is FushiCardBlockItem && x.block == FushiCardFrontBlock.prompt) {
+      final CardType? fixed = x.fixedCardType;
+      return fixed == null ? null : fushiCardPromptGate(fixed);
+    }
+  }
+  return null;
+}
+
+/// 带区块标记的正面模板（区块切分结果 [spans]）的出卡前提字段：按题面区块上写的固定卡型。
+String? _gateOfSpans(List<_Span> spans) {
+  for (final _Span s in spans) {
+    if (s.kind == FushiCardFrontBlock.prompt.name) {
+      final CardType? fixed = CardType.tryParse(
+        s.attrs['data-fc-opt-$kFushiOptCard'],
+      );
+      return fixed == null ? null : fushiCardPromptGate(fixed);
+    }
+  }
+  return null;
+}
+
+/// 包上出卡前提 [gate]（null 时原样）。
+String _gated(String snippet, String? gate) =>
+    gate == null ? snippet : '{{#$gate}}$snippet{{/$gate}}';
+
+/// [_gated] 的逆：原文 [raw] 最外层正好是 [gate] 的条件段时去掉它，否则原样。
+String _ungated(String raw, String? gate) {
+  if (gate == null) return raw;
+  final String t = raw.trim();
+  final String open = '{{#$gate}}';
+  final String close = '{{/$gate}}';
+  if (!t.startsWith(open) || !t.endsWith(close)) return raw;
+  return t.substring(open.length, t.length - close.length).trim();
+}
+
 /// 内置区块 [block]（[FushiCardBlock] 或 [FushiCardFrontBlock]）可调的选项。
 List<FushiCardBlockOption> fushiCardBlockOptions(Enum block) => switch (block) {
   FushiCardBlock.term => <FushiCardBlockOption>[
@@ -1047,10 +1097,19 @@ FushiCardLayoutProbe _layoutProbe(String template, FushiCardSide side) {
     }
     if (known) {
       final Set<Enum> seen = <Enum>{};
+      // 出卡前提（[fushiCardPromptGate]）是整面的，不属于任何布局项：比对前从每段原文外层去掉。
+      final String? gate = side == FushiCardSide.front
+          ? _gateOfSpans(spans)
+          : null;
       return (
         items: List<FushiCardItem>.unmodifiable(<FushiCardItem>[
           for (final _Span s in spans)
-            _itemOf(s, template.substring(s.start, s.end), side, seen),
+            _itemOf(
+              s,
+              _ungated(template.substring(s.start, s.end), gate),
+              side,
+              seen,
+            ),
         ]),
         mismatch: null,
       );
@@ -1227,11 +1286,19 @@ String fushiCardTemplateFor(FushiCardSide side, List<FushiCardItem> items) {
       ]);
     }
   }
+  // 正面题面固定成例句 / 挖空卡时，每个布局项都以例句非空为前提（[fushiCardPromptGate]）。
+  final String? gate = side == FushiCardSide.front
+      ? fushiCardFrontGate(items)
+      : null;
   final StringBuffer out = StringBuffer();
   int cursor = 0;
   for (int i = 0; i < d.slots.length; i++) {
     out.write(d.template.substring(cursor, d.slots[i].start));
-    out.write(slots[i].map(fushiCardItemSnippet).join('\n'));
+    out.write(
+      slots[i]
+          .map((FushiCardItem x) => _gated(fushiCardItemSnippet(x), gate))
+          .join('\n'),
+    );
     cursor = d.slots[i].end;
   }
   out.write(d.template.substring(cursor));

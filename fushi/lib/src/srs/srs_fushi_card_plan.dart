@@ -21,6 +21,7 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         FushiCardHtmlItem,
         FushiCardItem,
         kFushiCardDefaultBackItems,
+        fushiCardFrontGate,
         kFushiCardDefaultFrontItems,
         kFushiOptAudio;
 
@@ -178,7 +179,13 @@ SrsFushiCardPlan srsFushiCardPlan(
   final List<FushiCardItem> backItems = shown(
     back ?? kFushiCardDefaultBackItems,
   );
-  final List<FushiCardItem> frontItems = shown(frontLayout);
+  // 题面固定成例句 / 挖空卡时整面以例句非空为前提（`fushiCardFrontGate`，模板里每个布局项都包在
+  // 它的条件段里，Anki 不出这张卡）：前提字段为空 = 正面什么都不画。
+  final String? gate = fushiCardFrontGate(frontLayout);
+  final List<FushiCardItem> frontItems =
+      gate != null && !srsFieldFilled(fields[gate])
+      ? const <FushiCardItem>[]
+      : shown(frontLayout);
   final Set<FushiCardBlock> visible = <FushiCardBlock>{
     for (final FushiCardItem x in backItems)
       if (x case FushiCardBlockItem(:final FushiCardBlock block)) block,

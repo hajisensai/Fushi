@@ -224,6 +224,9 @@ class SrsVisualBlock {
   /// [SrsVisualBlockKind.field] 用：挖空——字段里的粗体（`<b>`，制卡时标的目标词）遮住，显示成
   /// `［…］`（与 Fushi 卡片挖空卡同一字样，宿主变量 `--fushi-srs-label-masked`）。编译结果自带
   /// 作用域样式与一小段脚本（[srsCompileVisualBody]），Anki 里同样成立。「添加卡片模板 › 挖空」用。
+  ///
+  /// 挖空的字段就是这一面要考的内容：整面包在它的 `{{#字段}}…{{/字段}}` 里，字段为空时这一面
+  /// 不引用任何非空字段，Anki 判空卡、不出卡（提示等其它块有内容也不单独成卡）。
   final bool masked;
 
   SrsVisualBlock copyWith({
@@ -483,7 +486,17 @@ String srsCompileVisualBody(
   List<SrsVisualBlock> blocks,
   SrsVisualCompileContext ctx,
 ) {
-  final StringBuffer out = StringBuffer('<div class="fushi-visual">\n');
+  // 挖空字段是这一面的出卡前提（[SrsVisualBlock.masked]）：整面包在它的条件段里。
+  final List<String> gates = <String>[
+    for (final SrsVisualBlock b in blocks)
+      if (b.kind == SrsVisualBlockKind.field && b.masked)
+        ?ctx.fieldNameById[b.fieldId],
+  ].toSet().toList();
+  final StringBuffer out = StringBuffer();
+  for (final String g in gates) {
+    out.write('{{#$g}}');
+  }
+  out.write('<div class="fushi-visual">\n');
   final Set<SrsVisualImageSize> imageSizes = <SrsVisualImageSize>{};
   bool anyMasked = false;
   for (final SrsVisualBlock b in blocks) {
@@ -531,6 +544,9 @@ String srsCompileVisualBody(
     }
   }
   out.write('</div>');
+  for (final String g in gates.reversed) {
+    out.write('{{/$g}}');
+  }
   if (imageSizes.isNotEmpty || anyMasked) {
     final List<SrsVisualImageSize> sizes = imageSizes.toList()
       ..sort(
