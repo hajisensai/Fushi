@@ -194,7 +194,9 @@ Future<Object?> _listSettings(OpContext context, CtlCall call) async {
     );
   }
   final List<Map<String, Object?>> rows = <Map<String, Object?>>[
-    for (final SettingsIndexEntry entry in buildSettingsIndex(settings).values)
+    for (final SettingsIndexEntry entry in (await loadSettingsIndex(
+      settings,
+    )).values)
       if ((all || entry.visible) &&
           (kind == 'all' || entry.kind == kind) &&
           matchesMediaSearch(
@@ -209,7 +211,7 @@ Future<Object?> _listSettings(OpContext context, CtlCall call) async {
 Future<Object?> _getSetting(OpContext context, CtlCall call) async {
   final SettingsContext settings = _settingsContext(context);
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    buildSettingsIndex(settings),
+    await loadSettingsIndex(settings),
     call.params['key']!,
   );
   return settingsIndexEntryJson(entry, settings);
@@ -261,7 +263,7 @@ Future<Object?> _setSetting(OpContext context, CtlCall call) async {
   );
   final SettingsContext settings = _settingsContext(context);
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    buildSettingsIndex(settings),
+    await loadSettingsIndex(settings),
     call.params['key']!,
   );
   final Object? rawValue = call.body['value'] ?? call.query['value'];
@@ -351,11 +353,13 @@ Map<String, String> _cliArgs(
 }
 
 /// `config items <key> ...`：取声明了 [SettingsCustomItem.cliList] 的条目。
-({SettingsContext settings, SettingsIndexEntry entry, SettingsCliList list})
-_requireListEntry(OpContext context, CtlCall call) {
+Future<
+  ({SettingsContext settings, SettingsIndexEntry entry, SettingsCliList list})
+>
+_requireListEntry(OpContext context, CtlCall call) async {
   final SettingsContext settings = _settingsContext(context);
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    buildSettingsIndex(settings),
+    await loadSettingsIndex(settings),
     call.params['key']!,
   );
   final SettingsCliList? list = entry.cliList;
@@ -377,7 +381,7 @@ Future<Object?> _listSettingItems(OpContext context, CtlCall call) async {
     SettingsIndexEntry entry,
     SettingsCliList list,
   })
-  target = _requireListEntry(context, call);
+  target = await _requireListEntry(context, call);
   final List<Map<String, Object?>> items = await target.list.list(
     target.settings,
   );
@@ -395,7 +399,7 @@ Future<Object?> _addSettingItem(OpContext context, CtlCall call) async {
     SettingsIndexEntry entry,
     SettingsCliList list,
   })
-  target = _requireListEntry(context, call);
+  target = await _requireListEntry(context, call);
   final Future<Object?> Function(SettingsContext, Map<String, String>)? add =
       target.list.add;
   if (add == null) {
@@ -422,7 +426,7 @@ Future<Object?> _updateSettingItem(OpContext context, CtlCall call) async {
     SettingsIndexEntry entry,
     SettingsCliList list,
   })
-  target = _requireListEntry(context, call);
+  target = await _requireListEntry(context, call);
   final Future<Object?> Function(SettingsContext, String, Map<String, String>)?
   update = target.list.update;
   if (update == null) {
@@ -455,7 +459,7 @@ Future<Object?> _removeSettingItem(OpContext context, CtlCall call) async {
     SettingsIndexEntry entry,
     SettingsCliList list,
   })
-  target = _requireListEntry(context, call);
+  target = await _requireListEntry(context, call);
   final Future<void> Function(SettingsContext, String)? remove =
       target.list.remove;
   if (remove == null) {
@@ -492,7 +496,7 @@ Future<Map<String, Object?>> _requireListItem(
 Future<Object?> _resetSetting(OpContext context, CtlCall call) async {
   final SettingsContext settings = _settingsContext(context);
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    buildSettingsIndex(settings),
+    await loadSettingsIndex(settings),
     call.params['key']!,
   );
   if (!entry.visible) {
@@ -534,7 +538,7 @@ Future<Object?> _runSetting(OpContext context, CtlCall call) async {
   );
   final SettingsContext settings = _settingsContext(context);
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    buildSettingsIndex(settings),
+    await loadSettingsIndex(settings),
     call.params['key']!,
   );
   final SettingsItem? item = entry.item;

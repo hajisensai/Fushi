@@ -198,6 +198,7 @@ SettingsDestination buildSyncBackupDestination() {
     title: t.settings_destination_sync_backup,
     summary: t.settings_sync_summary_cloud_backup,
     icon: FushiIcons.sync,
+    prepare: _prepareSyncSettings,
     sections: <SettingsSection>[
       // ── Group 1: Sync method — the backend + its own auth/config ──────
       // Each control is scoped to the backend it actually applies to:
@@ -798,6 +799,7 @@ SettingsDestination buildInterconnectDestination() {
     title: t.settings_destination_interconnect,
     summary: t.interconnect_summary,
     icon: FushiIcons.devices,
+    prepare: _prepareSyncSettings,
     sections: <SettingsSection>[
       // 互联总开关（独立于云备份后端，二者可并存）。开关常显；关闭时下方配置区隐藏，
       // 副标题说明互联与云同步互不排斥。footer 用一句话讲清角色模型（哪台开服务器、
@@ -1702,6 +1704,11 @@ void resetSyncSettingsStateForTest() {
 /// 自动同步 / 资产传输行全部隐藏——它们在这台设备上已经不会生效。
 bool _cloudSyncOn(SettingsContext ctx) => _syncSettings(ctx).cloudSyncEnabled;
 
+/// 云备份 / 互联两页的 [SettingsDestination.prepare]：两页的行同步读
+/// [_SyncSettingsState]，而它的首载是异步的；控制通道 / 伴屏建索引前等它载完。
+Future<void> _prepareSyncSettings(SettingsContext ctx) =>
+    _syncSettings(ctx).ensureLoaded();
+
 _SyncSettingsState _syncSettings(SettingsContext ctx) {
   final AppModel owner = ctx.appModel;
   if (_activeSyncState == null || !identical(_activeSyncOwner, owner)) {
@@ -1797,9 +1804,10 @@ class _SyncSettingsState {
   bool _loading = false;
   Future<void>? _loadFuture;
 
-  /// 首次加载（[load] 一辈子只跑一次）的 Future。基于已加载值做写入的入口（如
-  /// `config set sync.mode`：刚建出来的状态还在 load）必须先等它，否则还在路上的
-  /// load 会把刚写进内存态的值盖回旧值。
+  /// 首次加载（[load] 一辈子只跑一次）的 Future。不经设置页读本状态的入口（控制
+  /// 通道、伴屏）经两页的 [SettingsDestination.prepare]（[_prepareSyncSettings]）
+  /// 在建索引前等它；基于已加载值做写入的入口（选择器的 [_selectSyncBackend]）
+  /// 也先等它，否则还在路上的 load 会把刚写进内存态的值盖回旧值。
   Future<void> ensureLoaded() => _loadFuture ??= load();
 
   /// Bumped whenever the persisted Fushi *client* config (URLs / token) is

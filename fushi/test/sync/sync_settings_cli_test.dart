@@ -8,10 +8,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/ctl_settings_body_items.dart' show CtlBodyPage;
+import 'package:fushi/src/ops/settings_index.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart';
 import 'package:fushi/src/sync/backup_service.dart' show BackupCategory;
+import 'package:fushi/src/sync/dropbox_sync_backend.dart';
+import 'package:fushi/src/sync/sync_baseline_scope.dart'
+    show signOutSyncBackend;
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart';
@@ -48,7 +53,12 @@ void main() {
   late SyncRepository repo;
   late AppModel appModel;
 
-  Future<void> boot(WidgetTester tester) async {
+  /// [body] 非空时把它（拿着树里的 [settings]）画进页面，测开着的设置行。
+  Future<void> boot(
+    WidgetTester tester, {
+    Future<void> Function()? seed,
+    Widget Function(SettingsContext settings)? body,
+  }) async {
     final FushiDatabase db = FushiDatabase.forTesting(
       DatabaseConnection(NativeDatabase.memory()),
     );
@@ -63,6 +73,7 @@ void main() {
     await appModel.setAutoBackupSettings(
       const AutoBackupSettings(interval: AutoBackupInterval.off),
     );
+    if (seed != null) await tester.runAsync(seed);
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((Ref ref) => appModel)],
@@ -75,7 +86,11 @@ void main() {
                 readerSource: ReaderFushiSource.instance,
                 refresh: () {},
               );
-              return const SizedBox.shrink();
+              return body == null
+                  ? const SizedBox.shrink()
+                  : Scaffold(
+                      body: SingleChildScrollView(child: body(settings)),
+                    );
             },
           ),
         ),
@@ -272,6 +287,89 @@ void main() {
       await server.write(settings, 'false');
       expect(server.read(settings), 'false');
       await expectLater(cloud.write(settings, 'maybe'), throwsArgumentError);
+    });
+  });
+
+  testWidgets('冷启动：控制通道建索引前等同步设置首载，读到存值而不是默认值', (WidgetTester tester) async {
+    await boot(
+      tester,
+      seed: () async {
+        await repo.setBackendType(SyncBackendType.ftp);
+        await repo.setCloudSyncEnabled(false);
+      },
+    );
+    await tester.runAsync(() async {
+      final Map<String, SettingsIndexEntry> index = await loadSettingsIndex(
+        settings,
+        destinations: <SettingsDestination>[buildSyncBackupDestination()],
+        bodyPages: const <CtlBodyPage>[],
+      );
+      // 默认值是 googleDrive / 云通道开着：没等首载就会读成那两样。
+      expect(item('sync.mode').cliValue!.read(settings), 'ftp');
+      expect(index['sync.mode']!.visible, isFalse, reason: '云通道关着，行隐藏');
+    });
+  });
+
+  testWidgets('凭据表单开着时 CLI 写入：表单重读，之后键入不把旧值存回去', (WidgetTester tester) async {
+    final SettingsCustomItem row =
+        item('sync.webdav_config') as SettingsCustomItem;
+    await boot(
+      tester,
+      seed: () async {
+        await repo.setWebDavUrl('https://old.local/dav');
+        await repo.setWebDavUsername('old');
+      },
+      body: row.builder,
+    );
+    Future<void> settle() async {
+      for (int i = 0; i < 5; i++) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump();
+      }
+    }
+
+    List<String> fieldTexts() => tester
+        .widgetList<EditableText>(find.byType(EditableText))
+        .map((EditableText e) => e.controller.text)
+        .toList();
+
+    await settle();
+    expect(fieldTexts().take(2), <String>['https://old.local/dav', 'old']);
+
+    await tester.runAsync(
+      () => run('sync.webdav_config', <String, String>{
+        'url': 'https://new.local/dav',
+        'username': 'cli',
+      }),
+    );
+    await settle();
+    expect(fieldTexts().take(2), <String>[
+      'https://new.local/dav',
+      'cli',
+    ], reason: '开着的表单跟着真值重读');
+
+    // 用户接着改密码：onChanged 存整份表单，地址与账号必须是 CLI 写入的新值。
+    await tester.enterText(find.byType(EditableText).at(2), 'pw');
+    await settle();
+    await tester.runAsync(() async {
+      expect(await repo.getWebDavUrl(), 'https://new.local/dav');
+      expect(await repo.getWebDavUsername(), 'cli');
+      expect(await repo.getWebDavPassword(), 'pw');
+    });
+  });
+
+  testWidgets('云盘账号广播：登出与换后端都发，账号行据此重查', (WidgetTester tester) async {
+    await boot(tester);
+    await tester.runAsync(() async {
+      final int before = SyncRepository.syncAccountRevision.value;
+      await signOutSyncBackend(appModel.database, DropboxSyncBackend.instance);
+      expect(SyncRepository.syncAccountRevision.value, greaterThan(before));
+      final int afterSignOut = SyncRepository.syncAccountRevision.value;
+      await item('sync.mode').cliValue!.write(settings, 'webDav');
+      expect(
+        SyncRepository.syncAccountRevision.value,
+        greaterThan(afterSignOut),
+      );
     });
   });
 }

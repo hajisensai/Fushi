@@ -133,6 +133,7 @@ final class SettingsDestination {
     this.bodyFillsViewport = false,
     this.tabs = const <SettingsDestinationTab>[],
     this.preview,
+    this.prepare,
   });
 
   final SettingsDestinationId id;
@@ -184,6 +185,14 @@ final class SettingsDestination {
   /// 改设置即时看到效果。预览不是设置正文逃生口——它不声明任何设置项。
   final SettingsPreviewBuilder? preview;
 
+  /// 本页各行（值 / 可见性 / 选项闭包）同步读的内存态若是**异步首载**的，在这里
+  /// 声明「等它载完」。设置页自己开着时载完会 refresh 重画；不经设置页、同步建索引
+  /// 就读值的入口（控制通道 `config ls|get|set|run|items|reset`、伴屏设置）建索引前
+  /// 先 await 它（`prepareSettingsState`），不会在首载落地前读到默认值、也不会拿默认
+  /// 值做判断后写盘。子页（[SettingsItem.subPage]）照样会被走到，共用父页状态的
+  /// 只在父页声明即可。null = 本页没有异步首载的状态。
+  final Future<void> Function(SettingsContext context)? prepare;
+
   /// 推入的详情页走「页签 + 预览」版面（`SettingsPreviewTabsLayout`）。
   bool get hasPreviewLayout => tabs.isNotEmpty || preview != null;
 
@@ -205,6 +214,7 @@ final class SettingsDestination {
         if (tab.id == tabId) tab,
     ],
     preview: preview,
+    prepare: prepare,
   );
 
   /// 第一个含 [itemId] 的分组所在的页签；不在任何页签里为 null。
@@ -253,6 +263,7 @@ final class SettingsDestination {
       bodyFillsViewport: bodyFillsViewport,
       tabs: tabs,
       preview: preview,
+      prepare: prepare,
     );
   }
 
