@@ -21,7 +21,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart'
-    show fullwidthAsciiToHalfwidth, katakanaToHiragana;
+    show foldWidthCodePoint, fullwidthAsciiToHalfwidth, katakanaToHiragana;
 import 'package:fushi_engine/srs/apkg/srs_apkg_export.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_srs/fushi_srs.dart'
@@ -146,14 +146,11 @@ bool srsDonationTextIsPrivate(String text) {
   if (text.isEmpty) return false;
   final StringBuffer sb = StringBuffer();
   for (final int c in text.runes) {
-    if (c >= 0xFF01 && c <= 0xFF5E) {
-      sb.writeCharCode(c - 0xFEE0);
-    } else if (_dashes.runes.contains(c)) {
+    if (_dashes.runes.contains(c)) {
       sb.write('-');
-    } else if (c == 0x3000) {
-      sb.write(' ');
     } else {
-      sb.writeCharCode(c);
+      // 全角 ASCII → 半角、全角空格 → 半角空格（fushi_compute 的码点原语，与全仓同一口径）。
+      sb.writeCharCode(foldWidthCodePoint(c));
     }
   }
   final String t = sb.toString();
@@ -171,6 +168,11 @@ bool srsDonationTextIsPrivate(String text) {
   }
   return false;
 }
+
+/// 内容文件里词头的 `chars` 特征：**码点数**。这是与训练端 `tool/rwkv_train/fushi_rwkv_train/content.py` 的线上契约
+/// （Python `len(str)` 就是码点数，两边逐条对得上，`tests/test_content_interop.py` 钉住）；不是学习字数，所以不走
+/// `countStudyChars`，改口径要两边一起改、并升内容格式版本。
+int srsDonationCharCount(String headword) => headword.runes.length;
 
 /// 一张卡上的词（笔记缓存的 `term_key` / `reading_key`；读音空串 = 不知道）。
 typedef SrsDonationCardWord = ({String headword, String reading});
@@ -252,7 +254,7 @@ final class SrsDonationContentEncoder {
         _addCard(SrsDonationContentKind.none, null, null, null, null);
         continue;
       }
-      final int chars = w.headword.runes.length;
+      final int chars = srsDonationCharCount(w.headword);
       final int scripts = srsDonationScriptsOf(w.headword);
       if (srsDonationTextIsPrivate(w.headword) ||
           srsDonationTextIsPrivate(w.reading)) {
@@ -347,7 +349,7 @@ final class SrsDonationContentEncoder {
     );
     _lHead.add(private ? null : e.headword);
     _lRead.add(private || e.reading.isEmpty ? null : e.reading);
-    _lChars.add(e.headword.runes.length);
+    _lChars.add(srsDonationCharCount(e.headword));
     _lScripts.add(srsDonationScriptsOf(e.headword));
     _lKeySrc.add(_indexOf(srsDonationContentKeySrcNames, e.keySource.wire));
     _lCard.add(card == null ? null : _idOfCard[card]);
