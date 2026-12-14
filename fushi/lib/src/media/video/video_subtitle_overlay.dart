@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:intl/intl.dart' show Bidi;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/rendering.dart'
@@ -2644,34 +2645,44 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     // 构建（Column→Wrap→Row 均按序 build，登记序不变）。crossAxisAlignment 取 start，
     // 与 Wrap run 内默认 WrapCrossAlignment.start 的顶对齐一致（组内混排缩放字形不位移）。
     // 已知极限：单词本身宽过容器时 Row 不再拆词（溢出裁切）——病态输入，接受。
+    TextDirection directionFor(List<int> indices) =>
+        Bidi.startsWithRtl(indices.map((i) => chars[i]).join())
+        ? TextDirection.rtl
+        : TextDirection.ltr;
+
     Widget layoutRows(_GlyphPass pass) {
-      final List<List<Widget>> rows = <List<Widget>>[
+      final List<Widget> rows = <Widget>[
         for (final List<int> row in rowIndices)
-          <Widget>[
-            for (final List<int> group in groupSubtitleGraphemesForWrap(
-              chars,
-              row,
-            ))
-              group.length == 1
-                  ? charWidget(group.single, pass: pass)
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        for (final int i in group) charWidget(i, pass: pass),
-                      ],
-                    ),
-          ],
+          Directionality(
+            textDirection: directionFor(row),
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              children: <Widget>[
+                for (final List<int> group in groupSubtitleGraphemesForWrap(
+                  chars,
+                  row,
+                ))
+                  group.length == 1
+                      ? charWidget(group.single, pass: pass)
+                      : Row(
+                          textDirection: directionFor(group),
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            for (final int i in group)
+                              charWidget(i, pass: pass),
+                          ],
+                        ),
+              ],
+            ),
+          ),
       ];
       return rows.length == 1
-          ? Wrap(alignment: WrapAlignment.center, children: rows.single)
+          ? rows.single
           : Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.center,
-              children: <Widget>[
-                for (final List<Widget> row in rows)
-                  Wrap(alignment: WrapAlignment.center, children: row),
-              ],
+              children: rows,
             );
     }
 
