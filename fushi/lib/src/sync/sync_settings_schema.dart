@@ -23,6 +23,8 @@ import 'package:fushi/src/profile/profile_repository.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/settings/settings_actions.dart' show pushSettingsPage;
 import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/settings_cli_values.dart'
+    show settingsCliFlag;
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
@@ -653,7 +655,7 @@ SettingsDestination buildSyncBackupDestination() {
                   runExternalReaderImportFromCli(
                     ctx,
                     args['value']!,
-                    dryRun: args['dry_run'] == 'true',
+                    dryRun: settingsCliFlag(args, 'dry_run'),
                   ),
             ),
             onTap: (SettingsContext ctx) => pushSettingsPage(
