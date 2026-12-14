@@ -1,0 +1,1099 @@
+// tests-for-changes: fushi/tool/sched/**
+// tests-for-changes: fushi/tool/local_gate.dart
+// tests-for-changes: fushi/tool/test_flow/local_gate_lock.dart
+// tests-for-changes: fushi/tool/test_flow/merge_permission.dart
+//
+// The shared scheduler daemon's automatic gate claims
+// (tool/sched/sched_auto_gate.dart): which open pull requests get a local
+// gate run started for them, at which priority, when a run is ended, and
+// what the daemon does around it. GitHub, git and the gate processes are
+// fakes; nothing here lists a real pull request or starts a gate.
+// The fork boundary has a file of its own
+// (sched_auto_gate_fork_guard_test.dart).
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:test/test.dart';
+
+import '../../tool/sched/sched_auto_gate.dart';
+import '../../tool/sched/sched_daemon.dart';
+import '../../tool/sched/sched_launch.dart'
+    show kSchedScopeEnv, schedDartExecutable;
+import '../../tool/sched/sched_model.dart';
+import '../../tool/sched/sched_remote.dart' show SchedRemote;
+import '../../tool/test_flow/local_gate_lock.dart';
+
+const List<String> _allow = <String>['hajisensai', 'W1ght'];
+
+String _sha(int n) => n.toRadixString(16).padLeft(40, '0');
+
+AutoGatePr _pr(
+  int number, {
+  String? sha,
+  String head = 'fix/thing',
+  String base = 'develop',
+  String author = 'hajisensai',
+  List<String> labels = const <String>[],
+  bool draft = false,
+  bool fork = false,
+  bool gateGreen = false,
+}) => AutoGatePr(
+  number: number,
+  sha: sha ?? _sha(number),
+  headRef: head,
+  baseRef: base,
+  author: author,
+  labels: labels,
+  draft: draft,
+  fork: fork,
+  gateGreen: gateGreen,
+);
+
+/// What `gh pr list --json` answers for [prs].
+String _listJson(List<AutoGatePr> prs) => jsonEncode(<Object?>[
+  for (final AutoGatePr p in prs)
+    <String, Object?>{
+      'number': p.number,
+      'headRefOid': p.sha,
+      'headRefName': p.headRef,
+      'baseRefName': p.baseRef,
+      'author': <String, Object?>{'login': p.author},
+      'labels': <Object?>[
+        for (final String l in p.labels) <String, Object?>{'name': l},
+      ],
+      'isDraft': p.draft,
+      'isCrossRepository': p.fork,
+      'statusCheckRollup': <Object?>[
+        <String, Object?>{'__typename': 'CheckRun', 'name': 'analyze'},
+        if (p.gateGreen)
+          <String, Object?>{
+            '__typename': 'StatusContext',
+            'context': 'gate',
+            'state': 'SUCCESS',
+          },
+      ],
+    },
+]);
+
+AutoGatePlan _plan(
+  List<AutoGatePr> open, {
+  List<AutoGateClaim> running = const <AutoGateClaim>[],
+  bool idle = true,
+  String? Function(String sha)? settled,
+  List<String>? allowlist = _allow,
+  int maxRunning = kAutoGateMaxRunning,
+}) => autoGatePlan(
+  open: open,
+  running: running,
+  base: 'develop',
+  allowlist: allowlist,
+  settled: settled ?? (String _) => null,
+  idleCapacity: idle,
+  maxRunning: maxRunning,
+);
+
+List<int> _numbers(List<AutoGateClaim> claims) => <int>[
+  for (final AutoGateClaim c in claims) c.pr.number,
+];
+
+/// A fake world for [SchedAutoGate]: the open pull requests, the started
+/// runs (ended by completing [exits]) and the killed pids.
+class _World {
+  _World(this.tmp);
+  final Directory tmp;
+
+  List<AutoGatePr> open = <AutoGatePr>[];
+  Object? listError;
+  int lists = 0;
+  bool idle = true;
+
+  /// The daemon's own answer, when a daemon drives the gate.
+  bool Function()? idleFn;
+  int nowUs = 1000000000;
+  final List<String> logs = <String>[];
+  final List<AutoGateClaim> started = <AutoGateClaim>[];
+  final Map<int, Completer<int>> exits = <int, Completer<int>>{};
+  final List<int> killed = <int>[];
+
+  String get common => '${tmp.path}/common';
+
+  AutoGateConfig config({int pollSeconds = 120, int maxRunning = 2}) =>
+      AutoGateConfig(
+        checkout: tmp.path.replaceAll(r'\', '/'),
+        pollEvery: Duration(seconds: pollSeconds),
+        maxRunning: maxRunning,
+      );
+
+  SchedAutoGate gate() => SchedAutoGate(
+    logDir: Directory('${tmp.path}/logs'),
+    idleCapacity: () => idleFn?.call() ?? idle,
+    log: logs.add,
+    list: (AutoGateConfig _) async {
+      lists++;
+      if (listError != null) throw listError!;
+      return _listJson(open);
+    },
+    allowlist: (AutoGateConfig _) async => _allow,
+    launch: (AutoGateConfig _, AutoGateClaim claim, File _) async {
+      started.add(claim);
+      final int pid = 5000 + started.length;
+      exits[pid] = Completer<int>();
+      return AutoGateChild(pid, exits[pid]!.future);
+    },
+    kill: (int pid) {
+      killed.add(pid);
+      // What ending the process tree does to the run.
+      if (!exits[pid]!.isCompleted) exits[pid]!.complete(-1);
+    },
+    commonDir: (String _) => common,
+    nowUs: () => nowUs,
+  );
+
+  void advance(Duration d) => nowUs += d.inMicroseconds;
+
+  /// The run of [pid] ends with [code]; lets the gate take note.
+  Future<void> end(int pid, int code) async {
+    exits[pid]!.complete(code);
+    await pumpEventQueue();
+  }
+}
+
+void main() {
+  late Directory tmp;
+  setUp(() => tmp = Directory.systemTemp.createTempSync('sched_auto_gate'));
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } on FileSystemException {
+      // A handle still closing on Windows.
+    }
+  });
+
+  group('the workers config switch', () {
+    Directory checkout() {
+      final Directory d = Directory('${tmp.path}/repo')..createSync();
+      Directory('${d.path}/.git').createSync();
+      File('${d.path}/fushi/tool/local_gate.dart').createSync(recursive: true);
+      return d;
+    }
+
+    test('no "autoGate" object: off, and it says where it looked', () {
+      final AutoGateConfig c = AutoGateConfig.read(<String, Object?>{
+        'workers': <Object?>[],
+      }, configPath: '/etc/workers.json');
+      expect(c.enabled, isFalse);
+      expect(c.why, 'no "autoGate" in /etc/workers.json');
+    });
+
+    test('"enabled": false switches the whole thing off', () {
+      final AutoGateConfig c = AutoGateConfig.read(<String, Object?>{
+        'autoGate': <String, Object?>{
+          'enabled': false,
+          'checkout': checkout().path,
+        },
+      }, configPath: '/etc/workers.json');
+      expect(c.enabled, isFalse);
+      expect(c.why, contains('"autoGate.enabled" is false'));
+    });
+
+    test('on with a named checkout; defaults for the rest', () {
+      final AutoGateConfig c = AutoGateConfig.read(<String, Object?>{
+        'autoGate': <String, Object?>{'checkout': checkout().path},
+      }, configPath: '/etc/workers.json');
+      expect(c.enabled, isTrue, reason: c.why);
+      expect(c.checkout, checkout().path.replaceAll(r'\', '/'));
+      expect(c.repo, 'hajisensai/Fushi');
+      expect(c.base, 'develop');
+      expect(c.pollEvery, kAutoGatePollEvery);
+      expect(c.maxRunning, kAutoGateMaxRunning);
+    });
+
+    test('the checkout defaults to the one the config file is in', () {
+      final Directory repo = checkout();
+      final AutoGateConfig c = AutoGateConfig.read(<String, Object?>{
+        'autoGate': <String, Object?>{},
+      }, configPath: '${repo.path}/fushi/tool/dist_test/workers.local.json');
+      expect(c.enabled, isTrue, reason: c.why);
+      expect(c.checkout, repo.absolute.path.replaceAll(r'\', '/'));
+    });
+
+    test('a config in no checkout must name one', () {
+      final Directory bare = Directory('${tmp.path}/bare')..createSync();
+      final AutoGateConfig c = AutoGateConfig.read(<String, Object?>{
+        'autoGate': <String, Object?>{},
+      }, configPath: '${bare.path}/workers.json');
+      // (The temp directory itself may sit inside some checkout on a
+      // developer machine; then there is no local_gate.dart in it.)
+      expect(c.enabled, isFalse);
+    });
+
+    test('what it cannot use turns it off, never throws', () {
+      final String repo = checkout().path;
+      for (final Map<String, Object?> bad in <Map<String, Object?>>[
+        <String, Object?>{'checkout': 'relative/path'},
+        <String, Object?>{'checkout': 7},
+        <String, Object?>{'checkout': '${tmp.path}/nowhere'},
+        <String, Object?>{'checkout': repo, 'repo': 'not a repo'},
+        <String, Object?>{'checkout': repo, 'base': 'a b'},
+        <String, Object?>{'checkout': repo, 'pollSeconds': 'often'},
+        <String, Object?>{'checkout': repo, 'maxRunning': 1.5},
+      ]) {
+        final AutoGateConfig c = AutoGateConfig.read(<String, Object?>{
+          'autoGate': bad,
+        }, configPath: '/etc/workers.json');
+        expect(c.enabled, isFalse, reason: '$bad');
+        expect(c.why, isNotEmpty);
+      }
+      expect(
+        AutoGateConfig.read(<String, Object?>{
+          'autoGate': 'yes',
+        }, configPath: '/etc/workers.json').enabled,
+        isFalse,
+      );
+    });
+
+    test('the poll interval has a floor, the run count a range', () {
+      final AutoGateConfig c = AutoGateConfig.read(<String, Object?>{
+        'autoGate': <String, Object?>{
+          'checkout': checkout().path,
+          'pollSeconds': 1,
+          'maxRunning': 99,
+        },
+      }, configPath: '/etc/workers.json');
+      expect(c.pollEvery, kAutoGatePollMin);
+      expect(c.maxRunning, 4);
+    });
+  });
+
+  group('what gh says about a pull request', () {
+    test('a list entry is read whole', () {
+      final List<AutoGatePr> prs = AutoGatePr.parseList(
+        _listJson(<AutoGatePr>[
+          _pr(
+            7,
+            head: 'integ/2026-12-14',
+            author: 'W1ght',
+            labels: <String>['merge-approved'],
+            gateGreen: true,
+          ),
+        ]),
+      );
+      expect(prs, hasLength(1));
+      final AutoGatePr p = prs.single;
+      expect(p.number, 7);
+      expect(p.sha, _sha(7));
+      expect(p.headRef, 'integ/2026-12-14');
+      expect(p.baseRef, 'develop');
+      expect(p.author, 'W1ght');
+      expect(p.labels, <String>['merge-approved']);
+      expect(p.draft, isFalse);
+      expect(p.fork, isFalse);
+      expect(p.gateGreen, isTrue);
+      expect(p.integ, isTrue);
+    });
+
+    test('gate counts only as the status context "gate" = success', () {
+      AutoGatePr read(List<Object?> rollup) =>
+          AutoGatePr.fromJson(<String, Object?>{
+            'number': 1,
+            'headRefOid': _sha(1),
+            'isDraft': false,
+            'isCrossRepository': false,
+            'statusCheckRollup': rollup,
+          })!;
+      expect(read(<Object?>[]).gateGreen, isFalse);
+      expect(
+        read(<Object?>[
+          <String, Object?>{'context': 'gate', 'state': 'PENDING'},
+        ]).gateGreen,
+        isFalse,
+      );
+      expect(
+        read(<Object?>[
+          <String, Object?>{'context': 'local-gate/tests', 'state': 'SUCCESS'},
+          <String, Object?>{'name': 'gate', 'conclusion': 'SUCCESS'},
+        ]).gateGreen,
+        isFalse,
+        reason: 'a check run that happens to be named gate is not the status',
+      );
+      expect(
+        read(<Object?>[
+          <String, Object?>{'context': 'gate', 'state': 'SUCCESS'},
+        ]).gateGreen,
+        isTrue,
+      );
+    });
+
+    test('an entry without a number or a full head commit is dropped', () {
+      expect(AutoGatePr.fromJson(<String, Object?>{'number': 3}), isNull);
+      expect(
+        AutoGatePr.fromJson(<String, Object?>{
+          'number': 3,
+          'headRefOid': 'abc',
+        }),
+        isNull,
+      );
+      expect(AutoGatePr.fromJson('nonsense'), isNull);
+      expect(() => AutoGatePr.parseList('{}'), throwsFormatException);
+    });
+  });
+
+  group('which pull requests are claimed', () {
+    test('an allowlisted author\'s in-repo PR into develop is', () {
+      expect(
+        autoGateSkipReason(_pr(1), base: 'develop', allowlist: _allow),
+        isNull,
+      );
+      expect(
+        autoGateSkipReason(
+          _pr(1, author: 'w1ght'),
+          base: 'develop',
+          allowlist: _allow,
+        ),
+        isNull,
+        reason: 'GitHub logins compare case-insensitively',
+      );
+    });
+
+    test('an outside author is not, unless the PR carries merge-approved', () {
+      expect(
+        autoGateSkipReason(
+          _pr(1, author: 'somebody'),
+          base: 'develop',
+          allowlist: _allow,
+        ),
+        contains('not on the merge allowlist'),
+      );
+      expect(
+        autoGateSkipReason(
+          _pr(1, author: 'somebody', labels: <String>['merge-approved']),
+          base: 'develop',
+          allowlist: _allow,
+        ),
+        isNull,
+      );
+      expect(
+        autoGateSkipReason(_pr(1), base: 'develop', allowlist: null),
+        isNotNull,
+        reason: 'an unreadable allowlist has nobody on it',
+      );
+    });
+
+    test('a draft is not', () {
+      expect(
+        autoGateSkipReason(
+          _pr(1, draft: true),
+          base: 'develop',
+          allowlist: _allow,
+        ),
+        'a draft',
+      );
+    });
+
+    test('a head that already has gate = success is not', () {
+      expect(
+        autoGateSkipReason(
+          _pr(1, gateGreen: true),
+          base: 'develop',
+          allowlist: _allow,
+        ),
+        'gate is success already',
+      );
+    });
+
+    test('a PR into another branch is not (a stacked PR)', () {
+      expect(
+        autoGateSkipReason(
+          _pr(1, base: 'feat/base'),
+          base: 'develop',
+          allowlist: _allow,
+        ),
+        'targets feat/base, not develop',
+      );
+    });
+  });
+
+  group('one poll\'s plan', () {
+    test('integ/* runs at gate priority, anything else at normal', () {
+      final AutoGatePlan integ = _plan(<AutoGatePr>[
+        _pr(1, head: 'integ/2026-12-14'),
+      ]);
+      expect(integ.start.single.priority, SchedPriority.gate);
+      final AutoGatePlan plain = _plan(<AutoGatePr>[_pr(2)]);
+      expect(plain.start.single.priority, SchedPriority.normal);
+    });
+
+    test('an ordinary PR starts only with an idle slot', () {
+      final AutoGatePlan busy = _plan(<AutoGatePr>[_pr(2)], idle: false);
+      expect(busy.start, isEmpty);
+      expect(busy.waiting.single.number, 2);
+      // An integration PR does not wait for one.
+      final AutoGatePlan integ = _plan(<AutoGatePr>[
+        _pr(1, head: 'integ/x'),
+      ], idle: false);
+      expect(_numbers(integ.start), <int>[1]);
+    });
+
+    test('ordinary PRs go one at a time, the newest first', () {
+      final AutoGatePlan p = _plan(<AutoGatePr>[_pr(2), _pr(9), _pr(5)]);
+      expect(_numbers(p.start), <int>[9]);
+      expect(
+        <int>[for (final AutoGatePr w in p.waiting) w.number],
+        <int>[5, 2],
+      );
+      // Nor beside a run already going.
+      final AutoGatePlan beside = _plan(
+        <AutoGatePr>[_pr(2), _pr(9)],
+        running: <AutoGateClaim>[AutoGateClaim(_pr(9), SchedPriority.normal)],
+      );
+      expect(beside.start, isEmpty);
+    });
+
+    test('integration PRs come first and fill up to maxRunning', () {
+      final AutoGatePlan p = _plan(<AutoGatePr>[
+        _pr(9),
+        _pr(3, head: 'integ/a'),
+        _pr(4, head: 'integ/b'),
+        _pr(5, head: 'integ/c'),
+      ]);
+      expect(_numbers(p.start), <int>[5, 4]);
+      expect(
+        p.start.every((AutoGateClaim c) => c.priority == SchedPriority.gate),
+        isTrue,
+      );
+      expect(
+        <int>[for (final AutoGatePr w in p.waiting) w.number],
+        <int>[3, 9],
+      );
+    });
+
+    test('a head this machine already knows is not started again', () {
+      final AutoGatePlan p = _plan(<AutoGatePr>[
+        _pr(1),
+        _pr(2),
+      ], settled: (String sha) => sha == _sha(2) ? 'on record' : null);
+      expect(_numbers(p.start), <int>[1]);
+      expect(p.skipped, <int, String>{2: 'on record'});
+    });
+
+    test('a head whose run is going is neither restarted nor ended', () {
+      final AutoGateClaim going = AutoGateClaim(
+        _pr(1, head: 'integ/a'),
+        SchedPriority.gate,
+      );
+      final AutoGatePlan p = _plan(
+        <AutoGatePr>[_pr(1, head: 'integ/a')],
+        running: <AutoGateClaim>[going],
+      );
+      expect(p.start, isEmpty);
+      expect(p.cancel, isEmpty);
+      expect(p.skipped, isEmpty);
+    });
+
+    test('a new push ends the run of the old head and claims the new', () {
+      final AutoGateClaim old = AutoGateClaim(
+        _pr(1, head: 'integ/a', sha: _sha(100)),
+        SchedPriority.gate,
+      );
+      final AutoGatePlan p = _plan(
+        <AutoGatePr>[_pr(1, head: 'integ/a', sha: _sha(101))],
+        running: <AutoGateClaim>[old],
+      );
+      expect(p.cancel.keys.single, same(old));
+      expect(p.cancel.values.single, contains('a new push'));
+      expect(p.start.single.pr.sha, _sha(101));
+    });
+
+    test('a PR that is closed ends its run', () {
+      final AutoGateClaim old = AutoGateClaim(_pr(1), SchedPriority.normal);
+      final AutoGatePlan p = _plan(
+        <AutoGatePr>[_pr(2)],
+        running: <AutoGateClaim>[old],
+      );
+      expect(p.cancel.values.single, 'the pull request is no longer open');
+      // The slot it frees is used at once.
+      expect(_numbers(p.start), <int>[2]);
+    });
+
+    test('two PRs of one head commit get one run', () {
+      final AutoGatePlan p = _plan(<AutoGatePr>[
+        _pr(1, sha: _sha(50), head: 'integ/a'),
+        _pr(2, sha: _sha(50), head: 'integ/b'),
+      ]);
+      expect(p.start, hasLength(1));
+      expect(p.skipped.values.single, 'another pull request has this head');
+    });
+
+    test('skipped PRs take no room', () {
+      final AutoGatePlan p = _plan(<AutoGatePr>[
+        _pr(9, draft: true),
+        _pr(8, author: 'somebody'),
+        _pr(7, gateGreen: true),
+        _pr(6),
+      ]);
+      expect(_numbers(p.start), <int>[6]);
+      expect(p.skipped.keys, unorderedEquals(<int>[9, 8, 7]));
+    });
+  });
+
+  group('the claim ledger', () {
+    late AutoGateLedger ledger;
+    setUp(() => ledger = AutoGateLedger(Directory('${tmp.path}/claims')));
+
+    test('a head that came out red is settled: never claimed again', () {
+      ledger.noteStart(1, _sha(1));
+      expect(ledger.read(_sha(1))!.settled, isNull, reason: 'still going');
+      ledger.noteEnd(_sha(1), 1, cancelled: false);
+      expect(
+        ledger.read(_sha(1))!.settled,
+        'claimed before: local_gate exited 1',
+      );
+      // Read back by another instance (the next daemon).
+      expect(
+        AutoGateLedger(Directory('${tmp.path}/claims')).read(_sha(1))!.settled,
+        isNotNull,
+      );
+    });
+
+    test('green, not permitted and status-not-written are settled too', () {
+      for (final int code in <int>[0, 74, 77, 64]) {
+        ledger
+          ..noteStart(code, _sha(code))
+          ..noteEnd(_sha(code), code, cancelled: false);
+        expect(ledger.read(_sha(code))!.settled, isNotNull, reason: '$code');
+      }
+    });
+
+    test('a run that could not set the commit up is repeated once', () {
+      ledger
+        ..noteStart(1, _sha(1))
+        ..noteEnd(_sha(1), kAutoGateExitSetup, cancelled: false);
+      expect(ledger.read(_sha(1))!.settled, isNull);
+      ledger
+        ..noteStart(1, _sha(1))
+        ..noteEnd(_sha(1), kAutoGateExitSetup, cancelled: false);
+      expect(
+        ledger.read(_sha(1))!.settled,
+        'started 2 times without a conclusion',
+      );
+    });
+
+    test('a run ended from here is no conclusion', () {
+      ledger
+        ..noteStart(1, _sha(1))
+        ..noteEnd(_sha(1), -1, cancelled: true);
+      expect(ledger.read(_sha(1))!.settled, isNull);
+    });
+
+    test('a run refused because another holds the lock was no start', () {
+      for (int i = 0; i < 5; i++) {
+        ledger
+          ..noteStart(1, _sha(1))
+          ..noteEnd(_sha(1), kAutoGateExitBusy, cancelled: false);
+      }
+      expect(ledger.read(_sha(1))!.starts, 0);
+      expect(ledger.read(_sha(1))!.settled, isNull);
+    });
+
+    test('a start nobody saw end (the daemon died) is repeated once', () {
+      ledger.noteStart(1, _sha(1));
+      expect(ledger.read(_sha(1))!.settled, isNull);
+      ledger.noteStart(1, _sha(1));
+      expect(ledger.read(_sha(1))!.settled, isNotNull);
+    });
+  });
+
+  group('the poller', () {
+    late _World w;
+    setUp(() => w = _World(tmp));
+
+    test('off: nothing is listed', () async {
+      final SchedAutoGate g = w.gate();
+      g.tick();
+      await pumpEventQueue();
+      expect(w.lists, 0);
+      expect(g.keepsAlive, isFalse);
+      expect(g.statusLines().single, startsWith('auto-gate: off -- '));
+    });
+
+    test('claims a head once: polls after it start nothing more', () async {
+      w.open = <AutoGatePr>[_pr(1, head: 'integ/a')];
+      final SchedAutoGate g = w.gate()..configure(w.config());
+      expect(g.keepsAlive, isTrue);
+      g.tick();
+      await pumpEventQueue();
+      expect(_numbers(w.started), <int>[1]);
+      expect(w.started.single.priority, SchedPriority.gate);
+      // Not due yet: no second listing.
+      g.tick();
+      await pumpEventQueue();
+      expect(w.lists, 1);
+      w.advance(const Duration(minutes: 3));
+      g.tick();
+      await pumpEventQueue();
+      expect(w.lists, 2);
+      expect(w.started, hasLength(1), reason: 'its run is going');
+    });
+
+    test('a head that came out red is not run again, by this daemon or the '
+        'next', () async {
+      w.open = <AutoGatePr>[_pr(1, head: 'integ/a')];
+      final SchedAutoGate g = w.gate()..configure(w.config());
+      await g.debugPoll();
+      await w.end(5001, 1);
+      expect(g.running, isEmpty);
+      await g.debugPoll();
+      await g.debugPoll();
+      expect(w.started, hasLength(1));
+      final SchedAutoGate next = w.gate()..configure(w.config());
+      await next.debugPoll();
+      expect(w.started, hasLength(1));
+    });
+
+    test('a head with a gate record (a run by hand) is not claimed', () async {
+      gateRecordsDir(w.common).createSync(recursive: true);
+      File(
+        '${gateRecordsDir(w.common).path}/${_sha(1)}.json',
+      ).writeAsStringSync('{}');
+      w.open = <AutoGatePr>[_pr(1, head: 'integ/a'), _pr(2, head: 'integ/b')];
+      final SchedAutoGate g = w.gate()..configure(w.config());
+      await g.debugPoll();
+      expect(_numbers(w.started), <int>[2]);
+    });
+
+    test('a head whose gate is going elsewhere (its lock is held) is not '
+        'claimed', () async {
+      final Directory locks = gateLocksDir(w.common)
+        ..createSync(recursive: true);
+      expect(gateRunLockHeld(locks, _sha(1)), isFalse, reason: 'no file');
+      File('${locks.path}/${_sha(1)}.lock').createSync();
+      expect(gateRunLockHeld(locks, _sha(1)), isFalse, reason: 'nobody holds');
+      final File script = File('${tmp.path}/hold.dart')
+        ..writeAsStringSync(_holdScript);
+      final Process holder = await Process.start(
+        schedDartExecutable(),
+        <String>[script.path, '${locks.path}/${_sha(1)}.lock'],
+      );
+      addTearDown(() async {
+        holder.kill();
+        await holder.exitCode;
+      });
+      await holder.stdout
+          .transform(utf8.decoder)
+          .firstWhere((String l) => l.contains('locked'))
+          .timeout(const Duration(seconds: 90));
+      expect(gateRunLockHeld(locks, _sha(1)), isTrue);
+      w.open = <AutoGatePr>[_pr(1, head: 'integ/a')];
+      final SchedAutoGate g = w.gate()..configure(w.config());
+      await g.debugPoll();
+      expect(w.started, isEmpty);
+      // Looking did not take it over: the holder still has it.
+      expect(gateRunLockHeld(locks, _sha(1)), isTrue);
+    });
+
+    test(
+      'a new push ends the old head\'s run and starts the new head\'s',
+      () async {
+        w.open = <AutoGatePr>[_pr(1, head: 'integ/a', sha: _sha(100))];
+        final SchedAutoGate g = w.gate()..configure(w.config());
+        await g.debugPoll();
+        expect(w.killed, isEmpty);
+        w.open = <AutoGatePr>[_pr(1, head: 'integ/a', sha: _sha(101))];
+        await g.debugPoll();
+        await pumpEventQueue();
+        expect(w.killed, <int>[5001]);
+        expect(
+          <String>[for (final AutoGateClaim c in w.started) c.pr.sha],
+          <String>[_sha(100), _sha(101)],
+        );
+        expect(
+          <String>[for (final AutoGateClaim c in g.running) c.pr.sha],
+          <String>[_sha(101)],
+        );
+        // The ended run is no conclusion about the old head.
+        expect(AutoGateLedger.of(w.common).read(_sha(100))!.settled, isNull);
+      },
+    );
+
+    test('a closed PR\'s run is ended', () async {
+      w.open = <AutoGatePr>[_pr(1)];
+      final SchedAutoGate g = w.gate()..configure(w.config());
+      await g.debugPoll();
+      w.open = <AutoGatePr>[];
+      await g.debugPoll();
+      await pumpEventQueue();
+      expect(w.killed, <int>[5001]);
+      expect(g.running, isEmpty);
+    });
+
+    test('an ordinary PR waits for an idle slot, then starts at normal '
+        'priority', () async {
+      w
+        ..open = <AutoGatePr>[_pr(4), _pr(3)]
+        ..idle = false;
+      final SchedAutoGate g = w.gate()..configure(w.config());
+      await g.debugPoll();
+      expect(w.started, isEmpty);
+      expect(
+        g.statusLines().last,
+        '  auto-gate waiting for an idle slot: #4 #3',
+      );
+      w.idle = true;
+      await g.debugPoll();
+      expect(_numbers(w.started), <int>[4]);
+      expect(w.started.single.priority, SchedPriority.normal);
+    });
+
+    test('GitHub out of reach: backs off, says so once, recovers', () async {
+      w
+        ..open = <AutoGatePr>[_pr(1, head: 'integ/a')]
+        ..listError = StateError('gh pr list exited 1: connection reset');
+      final SchedAutoGate g = w.gate()..configure(w.config(pollSeconds: 60));
+      w.logs.clear();
+      for (int i = 0; i < 15; i++) {
+        g.tick();
+        await pumpEventQueue();
+        w.advance(kAutoGateBackoffMax);
+      }
+      expect(w.lists, 15);
+      expect(
+        w.logs.where((String l) => l.contains('cannot list pull requests')),
+        hasLength(1),
+        reason: 'one line per outage, not one per poll',
+      );
+      expect(w.started, isEmpty);
+      expect(g.statusLines().first, contains('GitHub out of reach'));
+      expect(g.statusLines().first, contains('15 poll(s) failed'));
+      expect(g.statusLines().first, contains('connection reset'));
+      // Back: one line, and the claim happens.
+      w.listError = null;
+      g.tick();
+      await pumpEventQueue();
+      expect(
+        w.logs.where((String l) => l.contains('reachable again')),
+        hasLength(1),
+      );
+      expect(_numbers(w.started), <int>[1]);
+      expect(g.statusLines().first, contains('last poll 0 s ago: 1 open'));
+    });
+
+    test(
+      'the backoff doubles from the poll interval up to the ceiling',
+      () async {
+        w.listError = StateError('offline');
+        final SchedAutoGate g = w.gate()..configure(w.config(pollSeconds: 60));
+        final List<int> waits = <int>[];
+        for (int i = 0; i < 7; i++) {
+          g.tick();
+          await pumpEventQueue();
+          final int lists = w.lists;
+          int waited = 0;
+          while (w.lists == lists) {
+            w.advance(const Duration(seconds: 30));
+            waited += 30;
+            g.tick();
+            await pumpEventQueue();
+          }
+          waits.add(waited);
+        }
+        expect(waits, <int>[60, 120, 240, 480, 960, 1800, 1800]);
+      },
+    );
+
+    test(
+      'switched off: the runs going are ended and nothing is listed',
+      () async {
+        w.open = <AutoGatePr>[_pr(1, head: 'integ/a')];
+        final SchedAutoGate g = w.gate()..configure(w.config());
+        await g.debugPoll();
+        g.configure(const AutoGateConfig.off('"autoGate.enabled" is false'));
+        await pumpEventQueue();
+        expect(w.killed, <int>[5001]);
+        expect(g.keepsAlive, isFalse);
+        final int lists = w.lists;
+        w.advance(const Duration(hours: 1));
+        g.tick();
+        await pumpEventQueue();
+        expect(w.lists, lists);
+        expect(g.statusLines(), <String>[
+          'auto-gate: off -- "autoGate.enabled" is false',
+        ]);
+      },
+    );
+
+    test('the same config again changes nothing (no run is ended)', () async {
+      w.open = <AutoGatePr>[_pr(1, head: 'integ/a')];
+      final SchedAutoGate g = w.gate()..configure(w.config());
+      await g.debugPoll();
+      g.configure(w.config());
+      await pumpEventQueue();
+      expect(w.killed, isEmpty);
+      expect(g.running, hasLength(1));
+    });
+
+    test('the daemon stopping ends its runs; the next daemon claims the head '
+        'again', () async {
+      w.open = <AutoGatePr>[_pr(1, head: 'integ/a')];
+      final SchedAutoGate g = w.gate()..configure(w.config());
+      await g.debugPoll();
+      g.close('shutting down');
+      await pumpEventQueue();
+      expect(w.killed, <int>[5001]);
+      expect(g.keepsAlive, isFalse);
+      final SchedAutoGate next = w.gate()..configure(w.config());
+      await next.debugPoll();
+      expect(w.started, hasLength(2));
+    });
+
+    test('the status lines name what runs', () async {
+      w.open = <AutoGatePr>[_pr(1, head: 'integ/a')];
+      final SchedAutoGate g = w.gate()..configure(w.config());
+      expect(
+        g.statusLines().single,
+        'auto-gate: on -- hajisensai/Fushi into develop, every 120 s; not '
+        'polled yet',
+      );
+      await g.debugPoll();
+      w.advance(const Duration(minutes: 5));
+      final List<String> lines = g.statusLines();
+      expect(
+        lines.first,
+        'auto-gate: on -- hajisensai/Fushi into develop, every 120 s; last '
+        'poll 5 min ago: 1 open, 1 running, 0 waiting',
+      );
+      expect(
+        lines[1],
+        startsWith(
+          '  auto-gate running: PR #1 integ/a 0000000000 (gate priority, '
+          '5 min, log ',
+        ),
+      );
+    });
+  });
+
+  group('the gate process', () {
+    test('runs local_gate.dart for the PR by number, in the checkout', () {
+      final AutoGateConfig c = AutoGateConfig(checkout: '/src/Fushi');
+      expect(
+        autoGateCommand(c, AutoGateClaim(_pr(5202), SchedPriority.gate)),
+        <String>[
+          'tool/local_gate.dart',
+          '--pr=5202',
+          '--repo=hajisensai/Fushi',
+        ],
+      );
+    });
+
+    test('its environment: the daemon\'s without its scheduler scope; an '
+        'ordinary PR lowers the gate to normal priority', () {
+      final Map<String, String> daemon = <String, String>{
+        'PATH': '/bin',
+        kSchedScopeEnv: 'shared',
+        'FUSHI_HEAVY_DIR': '/state',
+        kLocalGatePriorityEnv: 'normal',
+      };
+      final Map<String, String> integ = autoGateEnvironment(
+        daemon,
+        SchedPriority.gate,
+      );
+      expect(integ, <String, String>{
+        'PATH': '/bin',
+        'FUSHI_HEAVY_DIR': '/state',
+      });
+      expect(localGatePriority(integ), SchedPriority.gate);
+      final Map<String, String> plain = autoGateEnvironment(
+        daemon,
+        SchedPriority.normal,
+      );
+      expect(plain[kLocalGatePriorityEnv], 'normal');
+      expect(plain.containsKey(kSchedScopeEnv), isFalse);
+      expect(localGatePriority(plain), SchedPriority.normal);
+    });
+
+    test('nothing but "normal" lowers a gate run', () {
+      expect(localGatePriority(<String, String>{}), SchedPriority.gate);
+      for (final String v in <String>['gate', 'high', '', 'NORMAL']) {
+        expect(
+          localGatePriority(<String, String>{kLocalGatePriorityEnv: v}),
+          SchedPriority.gate,
+          reason: '"$v"',
+        );
+      }
+    });
+  });
+
+  group('in the daemon', () {
+    final List<SchedDaemon> daemons = <SchedDaemon>[];
+    tearDown(() async {
+      for (final SchedDaemon d in daemons) {
+        await d.stop();
+      }
+      daemons.clear();
+    });
+
+    Future<SchedDaemon> start({
+      required bool shared,
+      required _World w,
+      Duration idleExit = const Duration(minutes: 30),
+      String? config,
+    }) async {
+      final SchedDaemon d = SchedDaemon(
+        stateDir: Directory('${tmp.path}/sched'),
+        heavyDir: tmp,
+        environment: <String, String>{
+          'FUSHI_HEAVY_DIR': tmp.path,
+          'FUSHI_DIST_CONFIG': ?config,
+        },
+        remotes: (String _) => const <SchedRemote>[],
+        localExecutables: () async => const <String>{},
+        localSlots: 1,
+        budgetUnlimited: true,
+        drivesRemotes: shared,
+        idleExit: idleExit,
+        scanEvery: const Duration(milliseconds: 20),
+        stepProcessesWhy: () => null,
+        autoGate:
+            ({
+              required Directory logDir,
+              required bool Function() idleCapacity,
+              required void Function(String line) log,
+            }) {
+              w.idleFn = idleCapacity;
+              return w.gate();
+            },
+      );
+      await d.start();
+      daemons.add(d);
+      return d;
+    }
+
+    String configWith(Map<String, Object?>? autoGate) {
+      final Directory repo = Directory('${tmp.path}/repo')..createSync();
+      Directory('${repo.path}/.git').createSync();
+      File(
+        '${repo.path}/fushi/tool/local_gate.dart',
+      ).createSync(recursive: true);
+      final File f = File('${tmp.path}/workers.json')
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'workers': <Object?>[],
+            'autoGate': ?(autoGate == null
+                ? null
+                : <String, Object?>{'checkout': repo.path, ...autoGate}),
+          }),
+        );
+      return f.path;
+    }
+
+    test(
+      'a private daemon claims nothing and shows no auto-gate line',
+      () async {
+        final _World w = _World(tmp)..open = <AutoGatePr>[_pr(1)];
+        final SchedDaemon d = await start(
+          shared: false,
+          w: w,
+          config: configWith(<String, Object?>{}),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        expect(d.autoGate, isNull);
+        expect(w.lists, 0);
+        expect(
+          d.statusLines().where((String l) => l.contains('auto-gate')),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'the shared daemon polls from its tick and shows it in --status',
+      () async {
+        // An ordinary PR: started because the daemon itself says a slot is
+        // idle (nothing queued, nothing running).
+        final _World w = _World(tmp)..open = <AutoGatePr>[_pr(1)];
+        final SchedDaemon d = await start(
+          shared: true,
+          w: w,
+          config: configWith(<String, Object?>{}),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        expect(w.lists, 1);
+        expect(_numbers(w.started), <int>[1]);
+        expect(w.started.single.priority, SchedPriority.normal);
+        expect(
+          d.statusLines().where((String l) => l.startsWith('auto-gate: on')),
+          hasLength(1),
+        );
+        expect(
+          d.statusLines().where((String l) => l.contains('auto-gate running')),
+          hasLength(1),
+        );
+        await d.stop();
+        expect(w.killed, <int>[
+          5001,
+        ], reason: 'a stopping daemon ends its runs');
+      },
+    );
+
+    test('without "autoGate" the shared daemon shows it off and still exits '
+        'when idle', () async {
+      final _World w = _World(tmp);
+      final SchedDaemon d = await start(
+        shared: true,
+        w: w,
+        config: configWith(null),
+        idleExit: const Duration(milliseconds: 100),
+      );
+      expect(
+        d.statusLines().where((String l) => l.startsWith('auto-gate: off')),
+        hasLength(1),
+      );
+      await d.done.timeout(const Duration(seconds: 20));
+      expect(w.lists, 0);
+    });
+
+    test('with it on the shared daemon does not exit when idle; switched off '
+        'in the config it does', () async {
+      final _World w = _World(tmp);
+      final String config = configWith(<String, Object?>{});
+      final SchedDaemon d = await start(
+        shared: true,
+        w: w,
+        config: config,
+        idleExit: const Duration(milliseconds: 100),
+      );
+      bool done = false;
+      unawaited(d.done.then((_) => done = true));
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(done, isFalse);
+      // The file changes: read on the next tick (its mtime must differ).
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      File(config).writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'workers': <Object?>[],
+          'autoGate': <String, Object?>{'enabled': false},
+        }),
+      );
+      await d.done.timeout(const Duration(seconds: 20));
+      expect(
+        w.logs.where((String l) => l.startsWith('auto-gate: off')),
+        isNotEmpty,
+      );
+    });
+  });
+}
+
+const String _holdScript = '''
+import 'dart:io';
+
+void main(List<String> args) {
+  final RandomAccessFile f = File(args[0]).openSync(mode: FileMode.append);
+  f.lockSync(FileLock.exclusive, 0, 1);
+  stdout.writeln('locked');
+  stdin.listen((_) {}, onDone: () {
+    f.closeSync();
+    exit(0);
+  });
+}
+''';
