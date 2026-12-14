@@ -72,16 +72,17 @@ void main() {
 
       // 字幕源指针 + cue 都落到了原视频书上（saveSubtitleSelection 原子写）。
       final updated = (await repo.getByBookUid('video/My Movie'))!;
-      expect(
-        localSubtitleSourceText(updated.subtitleSource),
-        p.join(destDir, 'My Movie.srt'),
+      final String published = p.join(
+        videoSubtitleDirectoryFor(destDir, 'video/My Movie'),
+        'My Movie.srt',
       );
+      expect(localSubtitleSourceText(updated.subtitleSource), published);
       final cues = await repo.loadCues('video/My Movie');
       expect(cues, hasLength(2));
       expect(cues.first.text, 'こんにちは');
 
       // 字幕文件被拷进持久目录（源被移走也能恢复，BUG-132 同处）。
-      expect(File(p.join(destDir, 'My Movie.srt')).existsSync(), isTrue);
+      expect(File(published).existsSync(), isTrue);
     },
   );
 
@@ -129,7 +130,72 @@ void main() {
       expect(reloaded.cues.single.text, uid);
       expect((await repo.loadCues(uid)).single.text, uid);
     }
-    expect(await Directory(destDir).list().length, 2);
+    expect(
+      await Directory(
+        destDir,
+      ).list(recursive: true).where((FileSystemEntity e) => e is File).length,
+      2,
+    );
+  });
+
+  test('同一视频再导入同名字幕原位替换，受管目录不增长', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final VideoBookRepository repo = VideoBookRepository(db);
+    const String uid = 'video/same';
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value(uid),
+        title: const Value('Same'),
+        videoPath: Value(rootRegistry.toStored(p.join(tmp.path, 'same.mkv'))),
+      ),
+    );
+    final String destDir = p.join(tmp.path, 'video_subtitles');
+    final File source = await writeSrt('ep.srt', _srtOf('one'));
+    for (final String text in <String>['one', 'two', 'three']) {
+      await source.writeAsString(_srtOf(text));
+      final SubtitleAttachResult r = await attachSubtitleToVideoBook(
+        repo: repo,
+        book: (await repo.getByBookUid(uid))!,
+        subtitlePath: source.path,
+        destDirOverride: destDir,
+      );
+      expect(r.outcome, SubtitleAttachOutcome.attached);
+    }
+    final List<File> files = await Directory(destDir)
+        .list(recursive: true)
+        .where((FileSystemEntity e) => e is File)
+        .cast<File>()
+        .toList();
+    expect(files, hasLength(1));
+    expect(
+      localSubtitleFileOf((await repo.getByBookUid(uid))!.subtitleSource),
+      files.single.path,
+    );
+    expect((await repo.loadCues(uid)).single.text, 'three');
+  });
+
+  test('源文件已在受管目录（生成 / 重定时 / OCR 的产物）：只解析绑定，不再发布副本', () async {
+    final String destDir = p.join(tmp.path, 'video_subtitles');
+    final File generated = File(p.join(destDir, 'ep.ja-1234abcd.srt'));
+    await generated.parent.create(recursive: true);
+    await generated.writeAsString(_srtOf('generated'));
+    String? bound;
+    final ImportedVideoSubtitle imported = await importVideoSubtitleCopy(
+      generated.path,
+      'video/gen',
+      destDirOverride: destDir,
+      bind: (String path, SubtitleCueLoadResult _) async => bound = path,
+    );
+    expect(imported.path, generated.path);
+    expect(bound, generated.path);
+    expect(imported.result.cues.single.text, 'generated');
+    expect(
+      await Directory(
+        destDir,
+      ).list(recursive: true).map((FileSystemEntity e) => e.path).toList(),
+      <String>[generated.path],
+    );
   });
 
   test('重拉同一轨道落库失败，恢复原档案', () async {
@@ -380,7 +446,11 @@ void main() {
       throwsA(same(missing)),
     );
     expect(
-      (await dest.list().single).path,
+      (await dest
+              .list(recursive: true)
+              .where((FileSystemEntity e) => e is File)
+              .single)
+          .path,
       localSubtitleFileOf(book.subtitleSource),
     );
     expect((await repo.loadCues(uid)).single.text, 'original');
@@ -460,3 +530,5 @@ void main() {
     );
   });
 }
+
+String _srtOf(String text) => '1\n00:00:00,000 --> 00:00:01,000\n$text\n';

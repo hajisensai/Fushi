@@ -14229,11 +14229,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ///
   /// 拷贝到持久目录而非直接用原路径：原文件可能在临时/缓存区或后续被移动，落盘后
   /// 持久化的 `subtitleSource` 路径才稳定可恢复。格式不支持或拷贝失败时弹提示、
-  /// 不切换。源路径已在持久目录内时跳过自拷贝（File.copy 自拷会报错）。
-  ///
-  /// 落点是 `video_subtitles/<basename>`：同 basename 直接覆盖，是「当前集导入
-  /// 覆盖」语义，有意不做去重——避免堆积同名副本，且换集恢复按文件名匹配，去重
-  /// 后缀反而干扰匹配。
+  /// 不切换。发布规则统一在 [importVideoSubtitleCopy]（BUG-6069）：落点是
+  /// `video_subtitles/<视频键>/<basename>`，同一视频同名再导入原位替换、不同视频互不
+  /// 覆盖；源路径已在受管目录内（生成 / 重定时 / OCR 的产物）时只解析绑定、不另发布副本。
   /// 正在导入中的源路径（去重防护）。窗口模式下页级 + controls 内层两个拖放目标
   /// 可能对同一次拖放都触发 onDrop（BUG-133）；同一 srcPath 在途时忽略二次调用，
   /// 避免重复拷贝 / 重复弹加载遮罩 / 重复 SnackBar。

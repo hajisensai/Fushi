@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart' show sha256;
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
@@ -144,9 +147,18 @@ Future<SubtitleAttachResult> attachSubtitleToVideoBook({
 
 typedef ImportedVideoSubtitle = ({String? path, SubtitleCueLoadResult result});
 
-/// BUG-6069：主页、播放页、互联和网页档共用。先在同卷私有目录解析快照，
-/// 再发布这份快照。普通导入用排他创建认领新名字，同名不代表同一份字幕。
-/// 只有按视频及轨道命名的服务端重拉，且目标就是该书当前绑定时才原位替换。
+/// BUG-6069：主页、播放页、互联和网页档共用的字幕发布口。
+///
+/// 受管副本的身份是「视频 + 原名」，不是「原名」：发布到
+/// `video_subtitles/<视频键>/<原名>`（[videoSubtitleDirectoryFor]），不同视频的同名字幕
+/// 天然不撞名，同一视频再导入同名字幕原位替换（解析通过后才替换，绑定失败回滚到旧内容），
+/// 受管目录不会因为反复导入而增长。
+///
+/// - 先在同卷私有目录解析快照，再发布这份快照：解析失败不动任何受管文件。
+/// - [source] 本来就在受管目录里（生成 / 重定时 / OCR / 变体字幕先落进受管目录、
+///   互联与网页档复用已有副本）：只解析并绑定，不再发布第二份。
+/// - [replaceCurrentPath] 是这本书当前绑定的受管文件：原名相同时原位替换它（服务端重拉
+///   同一条轨；也覆盖了升级前平铺在受管目录根下的旧副本）。
 Future<ImportedVideoSubtitle> importVideoSubtitleCopy(
   String source,
   String bookUid, {
@@ -155,15 +167,30 @@ Future<ImportedVideoSubtitle> importVideoSubtitleCopy(
   Future<String> Function(File file)? contentReader,
   Future<void> Function(String path, SubtitleCueLoadResult loaded)? bind,
 }) async {
-  final Directory dir = Directory(
+  final Directory root = Directory(
     destDirOverride ?? await _defaultSubtitleDir(),
   );
-  await dir.create(recursive: true);
-  final Directory stage = await dir.createTemp('.subtitle-');
+  if (p.isWithin(p.normalize(root.path), p.normalize(source))) {
+    final SubtitleCueLoadResult loaded = await loadExternalSubtitleCueResult(
+      source,
+      bookUid,
+      contentReader: contentReader,
+    );
+    if (loaded.isFailure) return (path: null, result: loaded);
+    await bind?.call(source, loaded);
+    return (path: source, result: loaded);
+  }
+
   final String name = p.basename(source);
+  final File target =
+      replaceCurrentPath != null &&
+          p.isWithin(p.normalize(root.path), p.normalize(replaceCurrentPath)) &&
+          p.basename(replaceCurrentPath) == name
+      ? File(replaceCurrentPath)
+      : File(p.join(videoSubtitleDirectoryFor(root.path, bookUid), name));
+  await target.parent.create(recursive: true);
+  final Directory stage = await root.createTemp('.subtitle-');
   final File snapshot = File(p.join(stage.path, name));
-  final File target = File(p.join(dir.path, name));
-  File? backup;
   try {
     await File(source).copy(snapshot.path);
     final SubtitleCueLoadResult loaded = await loadExternalSubtitleCueResult(
@@ -173,27 +200,21 @@ Future<ImportedVideoSubtitle> importVideoSubtitleCopy(
     );
     if (loaded.isFailure) return (path: null, result: loaded);
 
-    final File destination;
-    if (replaceCurrentPath != null &&
-        p.equals(replaceCurrentPath, target.path) &&
-        await target.exists()) {
-      backup = await target.copy(p.join(stage.path, 'previous.tmp'));
-      destination = target;
-    } else {
-      destination = await _reserveSubtitleFile(target);
-    }
+    final File? backup = await target.exists()
+        ? await target.copy(p.join(stage.path, 'previous.tmp'))
+        : null;
     try {
-      await snapshot.rename(destination.path);
-      await bind?.call(destination.path, loaded);
+      await snapshot.rename(target.path);
+      await bind?.call(target.path, loaded);
     } catch (_) {
       if (backup != null) {
-        await backup.rename(destination.path);
-      } else {
-        await destination.delete();
+        await backup.rename(target.path);
+      } else if (await target.exists()) {
+        await target.delete();
       }
       rethrow;
     }
-    return (path: destination.path, result: loaded);
+    return (path: target.path, result: loaded);
   } finally {
     try {
       await stage.delete(recursive: true);
@@ -203,19 +224,12 @@ Future<ImportedVideoSubtitle> importVideoSubtitleCopy(
   }
 }
 
-Future<File> _reserveSubtitleFile(File preferred) async {
-  final String stem = p.withoutExtension(preferred.path);
-  final String ext = p.extension(preferred.path);
-  for (int n = 1; ; n++) {
-    final File file = n == 1 ? preferred : File('$stem ($n)$ext');
-    try {
-      return await file.create(exclusive: true);
-    } on PathExistsException {
-      // 包括另一个并发导入刚认领的名字。
-      continue;
-    }
-  }
-}
+/// [bookUid] 那本视频书的受管字幕目录 `<root>/<视频键>`。视频键是 bookUid 的摘要：
+/// bookUid 里可能有路径分隔符 / 保留字符，也不该把书名原样摊在文件系统上。
+String videoSubtitleDirectoryFor(String root, String bookUid) => p.join(
+  root,
+  sha256.convert(utf8.encode(bookUid)).toString().substring(0, 16),
+);
 
 Future<String> _defaultSubtitleDir() async {
   // TODO-935 E0：字幕副本目录经唯一入口 [AppPaths] 派生 `<documents>/video_subtitles`。
