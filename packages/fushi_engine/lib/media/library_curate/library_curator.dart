@@ -256,6 +256,7 @@ class LibraryCurator {
     required this.store,
     required this.facts,
     required this.ai,
+    String Function()? aiConfig,
     this.videoDecider,
     this.mediaDecider,
     this.placementJudge,
@@ -263,13 +264,21 @@ class LibraryCurator {
     this.onWorksChanged,
     this.seriesRelationBackfill,
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+  }) : aiConfig = aiConfig ?? _noAiConfig,
+       _clock = clock ?? DateTime.now;
+
+  static String _noAiConfig() => '';
 
   final FushiDatabase db;
   final AgentToolbox toolbox;
   final LibraryCurateStore store;
   final LibraryCurateFacts facts;
   final LibraryCurateAiAvailability Function() ai;
+
+  /// 此刻各步 AI 指派的配置指纹（宿主现算；提供商 / 模型 / 地址 / key 任一换了就
+  /// 变，不含任何明文）。AI 停用记住它：对不上 = 用户改过配置，停用不再生效
+  /// （[LibraryCurateAiBlock.activeFor]）。
+  final String Function() aiConfig;
 
   /// 待确认视频作品多候选时的 AI 消歧（复用 `videoIdentify` 的提示词结构：AI 只在
   /// 候选键里选，不产生任何 id）。null 或返回 null = 不问。
@@ -399,10 +408,11 @@ class LibraryCurator {
           '${await facts.changeStamp()}'
           '|ai:${a.organize ? 1 : 0}${a.videoIdentify ? 1 : 0}'
           '${a.mediaLinks ? 1 : 0}';
-      if (!state.autoResume &&
-          state.autoStamp == stamp &&
-          !_deferralDue(state, _clock().millisecondsSinceEpoch)) {
-        return null;
+      if (!state.autoResume && state.autoStamp == stamp) {
+        final int nowMs = _clock().millisecondsSinceEpoch;
+        if (!_deferralDue(state, nowMs) && !_aiProbeDue(state, a, nowMs)) {
+          return null;
+        }
       }
       return await _runLocked(
         trigger: LibraryCurateTrigger.auto,
@@ -432,6 +442,21 @@ class LibraryCurator {
     }
     return false;
   }
+
+  /// AI 停用（[LibraryCurateState.aiBlock]）此刻已经不生效了——配置换过，或到期了：
+  /// 该开着 AI 跑一趟。那一趟收尾必定把停用清掉或重新记上（[_runLocked]），所以这道
+  /// 门开一次就关，不会从此常开。一个 AI 都没指派时不试（没东西可问）。
+  bool _aiProbeDue(
+    LibraryCurateState state,
+    LibraryCurateAiAvailability a,
+    int nowMs,
+  ) {
+    final LibraryCurateAiBlock? block = state.aiBlock;
+    return block != null && _anyAi(a) && !block.activeFor(aiConfig(), nowMs);
+  }
+
+  static bool _anyAi(LibraryCurateAiAvailability a) =>
+      a.organize || a.videoIdentify || a.mediaLinks;
 
   /// 用户重新打开自动开关（设置页）：解除 AI 停用、清掉退避与戳，下一次触发照常跑
   /// （[LibraryCurateState.resume]）。走编排器而不是直接改偏好：有一趟在跑时它开跑就把
@@ -472,13 +497,16 @@ class LibraryCurator {
       full: full,
       target: target,
     );
-    if (trigger == LibraryCurateTrigger.auto) {
-      // 上一趟碰到过额度用尽 / 鉴权被拒这类失败：自动路径整趟不发 AI，只跑规则。
-      run.aiStopped = state.aiBlocked;
-    } else {
-      // 手动 = 用户要它重新试：先解除，这一趟还失败再记上。
-      state.aiBlocked = null;
-    }
+    final LibraryCurateAiAvailability availability = ai();
+    final String config = aiConfig();
+    // 停用还生效（配置没换、没到期）的自动路径：整趟不发 AI，只跑规则。其余情况
+    // ——手动（用户要它重新试）、配置换过、到期——开着 AI 跑，结果由收尾记回去。
+    final LibraryCurateAiBlock? block = state.aiBlock;
+    final bool blocked =
+        trigger == LibraryCurateTrigger.auto &&
+        block != null &&
+        block.activeFor(config, now);
+    if (blocked) run.aiStopped = block.code;
     _current = run;
     state.upsertRun(run);
     await store.save(state);
@@ -486,7 +514,7 @@ class LibraryCurator {
     final _RunContext ctx = _RunContext(
       run: run,
       state: state,
-      ai: ai(),
+      ai: availability,
       budget: trigger == LibraryCurateTrigger.auto
           ? limits.autoMaxRequests
           : null,
@@ -541,9 +569,23 @@ class LibraryCurator {
     } finally {
       run.finishedAt = _clock().millisecondsSinceEpoch;
       run.status = _overall(run);
-      // AI 被停（本趟碰到的，或自动路径带进来的）持久化：之后的自动路径不再反复
-      // 撞同一堵墙。
-      if (run.aiStopped != null) state.aiBlocked = run.aiStopped;
+      // 带着停用跑的一趟不改停用。开着 AI 跑的一趟给出新结论：撞墙了就记上 / 续上
+      // （之后的自动路径不再反复撞同一堵墙，到期再试）；整趟跑完没撞墙就清掉，搁下
+      // 的单元一并重新开放。没跑完整趟的（单条重试、被取消）没看过搁下的那批，
+      // 不能替它们清：AI 确实答了就只把停用标成到期，交下一趟自动跑接手。一个 AI
+      // 都没指派的一趟什么都没试，不算数。
+      if (!blocked) {
+        if (run.aiStopped case final String code) {
+          state.blockAi(code, config: config, nowMs: run.finishedAt!);
+        } else if (_anyAi(availability)) {
+          if (target == null &&
+              run.status != LibraryCurateRunStatus.cancelled) {
+            state.unblockAi();
+          } else if (run.requests > 0) {
+            state.expireAiBlock();
+          }
+        }
+      }
       if (autoStamp != null) {
         state.autoStamp = autoStamp;
         state.autoResume = ctx.leftover;
@@ -922,8 +964,7 @@ class LibraryCurator {
       } on Object catch (error, stack) {
         engineLog.log('libraryCurate.videoStructure.ai', error, stack);
         pass.incomplete = true;
-        if (ctx.stopAiOn(error)) return;
-        ctx.defer(deferKey);
+        if (ctx.aiFailed(deferKey, error)) return;
         continue;
       }
       ctx.settle(deferKey);
@@ -1073,7 +1114,7 @@ class LibraryCurator {
       // 不问它），退避到 AI 恢复后再看。
       if (!ctx.aiOn) {
         pass.incomplete = true;
-        ctx.defer('structure.ai:${f['uid']}');
+        ctx.waitForAi('structure.ai:${f['uid']}');
         return;
       }
       if (!ctx.spend(1)) {
@@ -1097,8 +1138,7 @@ class LibraryCurator {
       } on Object catch (error, stack) {
         engineLog.log('libraryCurate.videoStructure.identify', error, stack);
         pass.incomplete = true;
-        ctx.stopAiOn(error);
-        ctx.defer('structure.ai:${f['uid']}');
+        ctx.aiFailed('structure.ai:${f['uid']}', error);
         return;
       }
       ctx.settle('structure.ai:${f['uid']}');
@@ -1242,8 +1282,7 @@ class LibraryCurator {
         } on Object catch (error, stack) {
           engineLog.log('libraryCurate.scrape.ai', error, stack);
           incomplete = true;
-          ctx.defer('scrape:$id');
-          if (ctx.stopAiOn(error)) break;
+          if (ctx.aiFailed('scrape:$id', error)) break;
           continue;
         }
         if (decision != null && decision.isAutoAcceptable) {
@@ -1455,7 +1494,7 @@ class LibraryCurator {
         // 退避到 AI 恢复后再看；规则能认的其余单元照常做。
         if (!ctx.aiOn) {
           incomplete = true;
-          ctx.defer(deferKey);
+          ctx.waitForAi(deferKey);
           continue;
         }
         if (!ctx.spend(1)) {
@@ -1469,8 +1508,7 @@ class LibraryCurator {
         } on Object catch (error, stack) {
           engineLog.log('libraryCurate.scrapeBooks.ai', error, stack);
           incomplete = true;
-          ctx.stopAiOn(error);
-          ctx.defer(deferKey);
+          ctx.aiFailed(deferKey, error);
           continue;
         }
         ai = PendingIdentityAiOutcome.declined;
@@ -1650,8 +1688,9 @@ class LibraryCurator {
   }
 
   /// [load]（按水位取的单元）再并上水位之前、上次没做成的单元
-  /// （[LibraryCurateState.deferred]）：阶段做完后水位越过了它们，只按水位取就再也
-  /// 看不到。自动路径只并退避到期的，手动并全部。没有这类单元时不多读一次。
+  /// （[LibraryCurateState.heldKeys]：退避中的、搁下等 AI 的）：阶段做完后水位越过了
+  /// 它们，只按水位取就再也看不到。自动路径只并退避到期 / AI 已恢复的，手动并全部。
+  /// 没有这类单元时不多读一次。
   Future<List<T>> _withDeferred<T>(
     _RunContext ctx,
     LibraryCurateStage stage, {
@@ -1663,7 +1702,7 @@ class LibraryCurator {
     if (since == null) return fresh;
     final String prefix = '${stage.wire}:';
     final Set<String> retry = <String>{
-      for (final String k in ctx.state.deferred.keys)
+      for (final String k in ctx.state.heldKeys)
         if (k.startsWith(prefix) && !ctx.skipDeferred(k))
           k.substring(prefix.length),
     };
@@ -1883,7 +1922,7 @@ class LibraryCurator {
       if (pick == null && candidates.isNotEmpty && decide != null) {
         if (!ctx.aiOn) {
           incomplete = true;
-          ctx.defer(deferKey);
+          ctx.waitForAi(deferKey);
           continue;
         }
         if (!ctx.spend(1)) {
@@ -1897,8 +1936,7 @@ class LibraryCurator {
         } on Object catch (error, stack) {
           engineLog.log('libraryCurate.scrapeGames.ai', error, stack);
           incomplete = true;
-          ctx.stopAiOn(error);
-          ctx.defer(deferKey);
+          ctx.aiFailed(deferKey, error);
           continue;
         }
         ai = PendingIdentityAiOutcome.declined;
@@ -2024,7 +2062,7 @@ class LibraryCurator {
         ...fresh,
         // 水位之前上次推断失败的端点（见 [_withDeferred]）。
         if (since != null)
-          for (final String k in ctx.state.deferred.keys)
+          for (final String k in ctx.state.heldKeys)
             if (k.startsWith('links:')) k.substring('links:'.length),
       })
         if (!progress.contains(e) &&
@@ -2652,8 +2690,29 @@ class _RunContext {
 
   bool get auto => run.trigger == LibraryCurateTrigger.auto;
 
-  /// 自动路径跳过还在退避期的单元（手动触发照样重试）。
-  bool skipDeferred(String key) => auto && state.isDeferred(key, nowMs);
+  /// 自动路径跳过还在退避期的单元；AI 被停着的一趟还跳过搁下等 AI 的单元（开着 AI
+  /// 的一趟照常看它们；手动触发两样都不看）。
+  bool skipDeferred(String key) =>
+      auto &&
+      (state.isDeferred(key, nowMs) ||
+          (!aiOn && state.aiWaiting.contains(key)));
+
+  /// [key] 要问 AI 而 AI 已被停：搁下等 AI 恢复（[LibraryCurateState.aiWaiting]）。
+  /// 这不是单元自己的失败，不记单元退避。单条重试不记（同 [defer]）。
+  void waitForAi(String key) {
+    if (target == null) state.aiWaiting.add(key);
+  }
+
+  /// [key] 的 AI 调用抛了 [error]：配置类致命失败 = 停掉这一趟后面的全部 AI 调用、
+  /// 单元搁下等 AI 恢复，返回 true；其余失败算在单元头上，记退避，返回 false。
+  bool aiFailed(String key, Object error) {
+    if (stopAiOn(error)) {
+      waitForAi(key);
+      return true;
+    }
+    defer(key);
+    return false;
+  }
 
   /// [key] 这一趟没做成：记退避（单条重试不记——那是用户对这一条的一次性请求，
   /// 不该改自动路径的节奏）。
@@ -2662,7 +2721,10 @@ class _RunContext {
   }
 
   /// [key] 做成了 / 留进待确认：清掉退避。
-  void settle(String key) => state.deferred.remove(key);
+  void settle(String key) {
+    state.deferred.remove(key);
+    state.aiWaiting.remove(key);
+  }
 
   /// 本趟有没有因为单趟条目上限（[LibraryCurateLimits]）少做了什么。
   bool truncated = false;
