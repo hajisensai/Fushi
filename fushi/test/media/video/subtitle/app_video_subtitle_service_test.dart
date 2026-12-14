@@ -1035,7 +1035,15 @@ void main() {
     });
 
     test('取消：在途的 AI 请求立刻放弃，任务当场以 cancelled 收场，不等模型写完', () async {
-      settings.provider = testProvider();
+      // 带 key：请求要真的发到（假）上游，而不是在本地就以「没配全」失败。
+      settings.provider = AiProviderConfig(
+        id: 'p1',
+        presetId: 'openai',
+        name: 'Test AI',
+        baseUrl: Uri.parse('https://example.invalid/v1'),
+        apiKey: 'k',
+        model: 'm1',
+      );
       await addBook('a', video('ep01.mkv'));
       final Completer<void> firstSent = Completer<void>();
       final AppVideoSubtitleService service = buildService(
@@ -1064,7 +1072,12 @@ void main() {
         target,
         const AppVideoSubtitleOptions(proofread: true),
       );
-      await firstSent.future;
+      await Future.any(<Future<void>>[firstSent.future, job.done]);
+      expect(
+        firstSent.isCompleted,
+        isTrue,
+        reason: '任务在发出 AI 请求前就结束了：${job.status} ${job.errorMessage}',
+      );
       expect(job.mirror.cancel(), isTrue);
       await job.done;
       expect(job.status, AppVideoSubtitleJobStatus.cancelled);
