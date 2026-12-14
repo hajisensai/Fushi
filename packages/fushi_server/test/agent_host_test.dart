@@ -135,6 +135,11 @@ class _FakeSubscriptions implements HostSubscriptionHost {
   );
 
   @override
+  Future<T> atomicWrite<T>(
+    Future<T> Function(HostSubscriptionHost host) write,
+  ) => write(this);
+
+  @override
   Future<List<VideoDownloadSubscriptionRow>> list() async =>
       <VideoDownloadSubscriptionRow>[
         for (final String id in enabled.keys) _row(id),
@@ -679,6 +684,31 @@ void main() {
         AgentUndoStatus.superseded,
       );
       expect(admin.settings['scanPrune'], isTrue);
+    });
+
+    test('设置撤销不接受凭据夹带的其他设置，同 id 替换的库根必须保留', () async {
+      final OpInvoker ops = OpInvoker(
+        OpCatalog(buildServerAdminOps(() => admin.invoke)),
+      );
+      final OpUndo settings = ops.catalog['server.settings.set']!.undo!;
+      final OpUndoOutcome outcome = await settings.revert(<String, Object?>{
+        'old': <String, Object?>{'scanPrune': false, 'adminToken': 'invalid'},
+        'new': <String, Object?>{'scanPrune': true},
+      });
+      expect(outcome.status, OpUndoStatus.superseded);
+      expect(admin.settings['scanPrune'], isTrue);
+      final OpInvocation added = await ops.invoke(
+        'server.library.add',
+        <String, Object?>{'path': '/old', 'kind': 'book'},
+        captureUndo: true,
+      );
+      admin.libraries.last['path'] = '/new';
+      final OpUndo undo = ops.catalog['server.library.add']!.undo!;
+      expect(
+        (await undo.revert(added.undo!.payload)).status,
+        OpUndoStatus.superseded,
+      );
+      expect(admin.libraries.last['path'], '/new');
     });
 
     test('订阅启停 / 库根增删：执行 → 撤销回到原状', () async {

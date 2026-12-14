@@ -359,9 +359,31 @@ class ItemScrapeStore {
     MediaImageKind kind,
     ItemImageBackup? backup,
   ) async {
+    await restoreImageIfCurrent(
+      key,
+      kind,
+      backup,
+      when: (ItemImageRow? _) => true,
+    );
+  }
+
+  /// 与正常写图和回收器共用同一个库写锁。在 [when] 判定前不写文件，
+  /// 判定冲突后保留备份；不能在事务外先看路径再调用无条件入口。
+  Future<bool> restoreImageIfCurrent(
+    ItemScrapeKey key,
+    MediaImageKind kind,
+    ItemImageBackup? backup, {
+    required bool Function(ItemImageRow? current) when,
+  }) async {
     if (backup == null) {
-      await clearUserImage(key, kind);
-      return;
+      return await _replaceSlot(
+            key,
+            kind,
+            dest: null,
+            scrape: false,
+            when: when,
+          ) !=
+          null;
     }
     final File file = File(backup.path);
     final String? sharedUrl = backup.shared && !backup.userChosen
@@ -372,9 +394,10 @@ class ItemScrapeStore {
           ? itemSharedImageFileName(key.mediaType, kind, sharedUrl, file)
           : itemImageFileName(key, kind, file, userChosen: backup.userChosen),
     );
-    await _replaceSlot(
+    final String? written = await _replaceSlot(
       key,
       kind,
+      when: when,
       dest: dest,
       scrape: false,
       userChosen: backup.userChosen,
@@ -383,11 +406,13 @@ class ItemScrapeStore {
           ? () => _materializeShared(file, dest)
           : () => copyCoverFileAtomically(source: file, destPath: dest),
     );
+    if (written == null) return false;
     try {
       if (await file.exists()) await file.delete();
     } on FileSystemException {
       // 备份目录有保留期清理兜底。
     }
+    return true;
   }
 
   /// 附加图目录里名为 [name] 的落盘路径（目录不在先建）。

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'package:fushi/src/media/online/host/online_write_gate.dart';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
@@ -385,41 +386,42 @@ class MihonManager extends ChangeNotifier
   }
 
   @override
-  Future<void> addStore(String url, {bool allowInsecure = false}) async {
-    await _guarded(() async {
-      final MihonStoreFetchResult fetched = await _storeClient.fetchStore(
-        url,
-        allowInsecure: allowInsecure,
-      );
-      final MihonStore store = fetched.store!;
-      final List<MihonAvailableExtension> extensions = await _storeClient
-          .fetchExtensions(store, allowInsecure: allowInsecure);
-      final int sortOrder = _nextStoreSortOrder();
-      await database.upsertMangaExtensionStore(
-        MangaExtensionStoresCompanion.insert(
-          indexUrl: store.indexUrl,
-          mediaKind: Value(kind.dbValue),
-          name: store.name,
-          format: store.format.name,
-          badgeLabel: Value(store.badgeLabel),
-          signingKey: Value(store.signingKey),
-          contactJson: Value(jsonEncode(store.contact)),
-          extensionListUrl: Value(store.extensionListUrl),
-          sortOrder: Value(sortOrder),
-          etag: Value(fetched.etag),
-          lastModified: Value(fetched.lastModified),
-          lastSyncAt: Value(DateTime.now().millisecondsSinceEpoch),
-        ),
-      );
-      available = <MihonAvailableExtension>[
-        ...available.where(
-          (MihonAvailableExtension item) => item.storeUrl != store.indexUrl,
-        ),
-        ...await _withDownloadCounts(extensions),
-      ];
-      await reload();
-    });
-  }
+  Future<void> addStore(String url, {bool allowInsecure = false}) =>
+      onlineWriteGate.runReentrant(kind.name, () async {
+        await _guarded(() async {
+          final MihonStoreFetchResult fetched = await _storeClient.fetchStore(
+            url,
+            allowInsecure: allowInsecure,
+          );
+          final MihonStore store = fetched.store!;
+          final List<MihonAvailableExtension> extensions = await _storeClient
+              .fetchExtensions(store, allowInsecure: allowInsecure);
+          final int sortOrder = _nextStoreSortOrder();
+          await database.upsertMangaExtensionStore(
+            MangaExtensionStoresCompanion.insert(
+              indexUrl: store.indexUrl,
+              mediaKind: Value(kind.dbValue),
+              name: store.name,
+              format: store.format.name,
+              badgeLabel: Value(store.badgeLabel),
+              signingKey: Value(store.signingKey),
+              contactJson: Value(jsonEncode(store.contact)),
+              extensionListUrl: Value(store.extensionListUrl),
+              sortOrder: Value(sortOrder),
+              etag: Value(fetched.etag),
+              lastModified: Value(fetched.lastModified),
+              lastSyncAt: Value(DateTime.now().millisecondsSinceEpoch),
+            ),
+          );
+          available = <MihonAvailableExtension>[
+            ...available.where(
+              (MihonAvailableExtension item) => item.storeUrl != store.indexUrl,
+            ),
+            ...await _withDownloadCounts(extensions),
+          ];
+          await reload();
+        });
+      });
 
   @override
   Future<void> refreshStores() async {
@@ -553,7 +555,7 @@ class MihonManager extends ChangeNotifier
     String oldIndexUrl,
     String newIndexUrl, {
     bool allowInsecure = false,
-  }) async {
+  }) => onlineWriteGate.runReentrant(kind.name, () async {
     await _guarded(() async {
       final MangaExtensionStoreRow? existing = stores
           .where((MangaExtensionStoreRow row) => row.indexUrl == oldIndexUrl)
@@ -616,16 +618,17 @@ class MihonManager extends ChangeNotifier
       ];
       await reload();
     });
-  }
+  });
 
   @override
-  Future<void> removeStore(String indexUrl) async {
-    await database.deleteMangaExtensionStore(indexUrl);
-    available = available
-        .where((MihonAvailableExtension item) => item.storeUrl != indexUrl)
-        .toList(growable: false);
-    await reload();
-  }
+  Future<void> removeStore(String indexUrl) =>
+      onlineWriteGate.runReentrant(kind.name, () async {
+        await database.deleteMangaExtensionStore(indexUrl);
+        available = available
+            .where((MihonAvailableExtension item) => item.storeUrl != indexUrl)
+            .toList(growable: false);
+        await reload();
+      });
 
   /// 下载并校验一条仓库扩展，产出安装提案（占用见 [VerifiedInstallSourceHost]）：
   /// 入口同步段里原子地占住包名，被占时抛 [ExtensionBusyException]、什么都不下；
@@ -912,7 +915,7 @@ class MihonManager extends ChangeNotifier
     MihonInstallProposal proposal, {
     required bool trustSigner,
     bool invalidateRuntime = true,
-  }) async {
+  }) => onlineWriteGate.runReentrant(kind.name, () async {
     // 「装上了没有」以落库事实为准：扩展行与源列表的事务一提交就算装上，之后的
     // 运行时失效 / reload 抛了（换库 / 关库，BUG-5449）也不能按放弃预览去卸私有
     // 目录里那份——那会留下一条库里有、文件却没了的扩展。与启动时
@@ -932,7 +935,7 @@ class MihonManager extends ChangeNotifier
       await _settleKeptPreview(proposal, installed: persisted);
       _releaseProposal(proposal);
     }
-  }
+  });
 
   /// 删掉提案暂存在 `tmp/` 的包。删不掉只是留个残骸（最大 100 MiB），
   /// [_clearStagedApks] 下次启动会清；不让它盖住调用方手上的真正错误。
@@ -1594,7 +1597,7 @@ class MihonManager extends ChangeNotifier
   Future<void> _uninstallExtension(
     MangaExtensionRow extension, {
     required bool clearData,
-  }) async {
+  }) => onlineWriteGate.runReentrant(kind.name, () async {
     await _guarded(() async {
       await runtime.uninstallPrivateExtension(extension.packageName);
       if (MihonRuntimeFactory.usesDesktopSidecar) {
@@ -1616,23 +1619,21 @@ class MihonManager extends ChangeNotifier
       await runtime.invalidateExtension(extension.packageName);
       await reload();
     });
-  }
+  });
 
   @override
-  Future<void> setExtensionEnabled(
-    MangaExtensionRow extension,
-    bool enabled,
-  ) async {
-    await database.setMangaExtensionEnabled(extension.packageName, enabled);
-    await reload();
-  }
+  Future<void> setExtensionEnabled(MangaExtensionRow extension, bool enabled) =>
+      onlineWriteGate.runReentrant(kind.name, () async {
+        await database.setMangaExtensionEnabled(extension.packageName, enabled);
+        await reload();
+      });
 
   Future<void> updateSourceSettings(
     MangaOnlineSourceRow source, {
     bool? enabled,
     bool? pinned,
     int? sortOrder,
-  }) async {
+  }) => onlineWriteGate.runReentrant(kind.name, () async {
     await database.updateMangaOnlineSourceSettings(
       extensionPackage: source.extensionPackage,
       sourceId: source.sourceId,
@@ -1641,7 +1642,7 @@ class MihonManager extends ChangeNotifier
       sortOrder: sortOrder,
     );
     await reload();
-  }
+  });
 
   /// 「按下载量排序」（BUG-2481）：把已登记的源按其扩展 APK 的公开下载次数重排
   /// 一次，写穿 `sort_order`；之后用户仍可用上下箭头微调。
@@ -1762,7 +1763,7 @@ class MihonManager extends ChangeNotifier
   Future<List<MihonPreference>> setPreference(
     MangaOnlineSourceRow source,
     MihonPreference preference,
-  ) async {
+  ) => onlineWriteGate.runReentrant(kind.name, () async {
     final MangaExtensionRow extension = installed.firstWhere(
       (MangaExtensionRow row) => row.packageName == source.extensionPackage,
     );
@@ -1797,18 +1798,22 @@ class MihonManager extends ChangeNotifier
             ),
         ]);
     return updated;
-  }
+  });
 
-  Future<void> clearSourceData(MangaOnlineSourceRow source) async {
-    final MangaExtensionRow extension = installed.firstWhere(
-      (MangaExtensionRow row) => row.packageName == source.extensionPackage,
-    );
-    await runtime.clearSourceData(extensionRef(extension), sourceModel(source));
-    await database.clearMangaSourcePreferences(
-      source.extensionPackage,
-      source.sourceId,
-    );
-  }
+  Future<void> clearSourceData(MangaOnlineSourceRow source) =>
+      onlineWriteGate.runReentrant(kind.name, () async {
+        final MangaExtensionRow extension = installed.firstWhere(
+          (MangaExtensionRow row) => row.packageName == source.extensionPackage,
+        );
+        await runtime.clearSourceData(
+          extensionRef(extension),
+          sourceModel(source),
+        );
+        await database.clearMangaSourcePreferences(
+          source.extensionPackage,
+          source.sourceId,
+        );
+      });
 
   /// 视频生态需要 [AnimeMihonRuntime] 能力；生产的两个运行时都经
   /// `MihonBridgeRuntime` 具备，缺的只可能是测试 fake 或未来的新宿主。

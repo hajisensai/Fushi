@@ -77,6 +77,12 @@ void main() {
         rootRegistry.resolveNullable(row.coverPath),
       ),
       externalId: externalId,
+      sourceRow: GalgameScrapeSourceRow.fromRow(
+        (await db.getGalgameSources(
+          'g1',
+        )).singleWhere((row) => row.source == source),
+      ),
+      coverOrigin: row.coverOrigin,
     );
   }
 
@@ -287,6 +293,76 @@ void main() {
     await revertGalgameScrape(db, snap, after: after);
     expect(covers.listSync(), isEmpty);
     expect((await db.getGalgame('g1'))!.coverPath, isNull);
+  });
+
+  test('同一源同一外部 id 的二次刮削也必须判为 superseded', () async {
+    final snap = await captureGalgameScrapeSnapshot(
+      db,
+      gameId: 'g1',
+      source: 'vndb',
+      backupDirectory: backups,
+    );
+    final after = await apply(source: 'vndb', externalId: 'v1');
+    await db.upsertGalgameSource(
+      GalgameSourcesCompanion.insert(
+        gameId: 'g1',
+        source: 'vndb',
+        externalId: const Value<String?>('v1'),
+        dataJson: '{"changed":true}',
+        fetchedAt: 100,
+      ),
+    );
+    expect(
+      (await revertGalgameScrape(
+        db,
+        snap,
+        after: GalgameScrapeAfter.fromJson(after.toJson()),
+      )).status,
+      GalgameScrapeRevertStatus.superseded,
+    );
+    expect(
+      (await db.getGalgameSources('g1')).single.dataJson,
+      '{"changed":true}',
+    );
+  });
+
+  test('只有外部 id 的历史记录不能确认当前来源版本，安全跳过', () async {
+    final snap = await captureGalgameScrapeSnapshot(
+      db,
+      gameId: 'g1',
+      source: 'vndb',
+      backupDirectory: backups,
+    );
+    final after = await apply(source: 'vndb', externalId: 'v1');
+    final old = GalgameScrapeAfter.fromJson(
+      after.toJson()..remove('sourceRow'),
+    );
+    expect(
+      (await revertGalgameScrape(db, snap, after: old)).status,
+      GalgameScrapeRevertStatus.superseded,
+    );
+    expect((await db.getGalgameSources('g1')).single.externalId, 'v1');
+  });
+
+  test('两份相同撤销并发提交，只有一个可以还原', () async {
+    final snap = await captureGalgameScrapeSnapshot(
+      db,
+      gameId: 'g1',
+      source: 'vndb',
+      backupDirectory: backups,
+    );
+    final after = await apply(source: 'vndb', externalId: 'v1');
+    final results = await Future.wait([
+      revertGalgameScrape(db, snap, after: after),
+      revertGalgameScrape(db, snap, after: after),
+    ]);
+    expect(
+      results.map((r) => r.status),
+      unorderedEquals([
+        GalgameScrapeRevertStatus.restored,
+        GalgameScrapeRevertStatus.superseded,
+      ]),
+    );
   });
 
   test('执行后又被改过（再刮一次 / 换封面）：superseded，什么都不动', () async {

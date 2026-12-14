@@ -13,7 +13,7 @@ const int kGalgamePlayStatusPlayed = 2;
 ///   不能因为用户随手重存一次就被盖成今天）；
 /// - 离开「玩过」→ null。
 ///
-/// 只有 [FushiDatabase.setGalgamePlayStatus] 与 [FushiDatabase.upsertGalgame] 调它；
+/// 游戏库的状态写口和整行 upsert 共用此判据；
 /// 调用方不直接写 `completedAt`。
 int? resolveGalgameCompletedAt({
   required int previousStatus,
@@ -856,8 +856,20 @@ mixin _FushiDbStatistics
     } else if (entry.completedAt.present) {
       row = entry.copyWith(completedAt: const Value<int?>.absent());
     }
+    final LibraryInsertCapture? capture = LibraryInsertCapture._of(this);
+    final bool created =
+        capture != null && await getGalgame(entry.id.value) == null;
     await into(galgames).insertOnConflictUpdate(row);
+    if (created) await capture._record(await getGalgame(entry.id.value));
   });
+
+  /// 撤销登记时任意 Profile 的游玩都会阻止删除，不能只看活跃配置。
+  Future<bool> hasGalgameSessionsForUndo(String id) async =>
+      await (select(galgameSessions)
+            ..where((t) => t.gameId.equals(id))
+            ..limit(1))
+          .getSingleOrNull() !=
+      null;
 
   /// 删除一条游戏。`galgame_sources` 经 FK cascade 连带清理；标签映射 v77 起是
   /// 逻辑外键，同事务显式清。
@@ -894,20 +906,47 @@ mixin _FushiDbStatistics
       transaction(() async {
         final GalgameRow? previous = await getGalgame(id);
         if (previous == null) return 0;
-        return (update(galgames)..where((t) => t.id.equals(id))).write(
-          GalgamesCompanion(
-            playStatus: Value<int>(status),
-            completedAt: Value<int?>(
-              resolveGalgameCompletedAt(
-                previousStatus: previous.playStatus,
-                previousCompletedAt: previous.completedAt,
-                nextStatus: status,
-                now: now ?? DateTime.now().millisecondsSinceEpoch,
-              ),
-            ),
-          ),
+        return _writeGalgamePlayStatus(
+          id,
+          status,
+          previous.playStatus,
+          previous.completedAt,
+          now ?? DateTime.now().millisecondsSinceEpoch,
         );
       });
+
+  /// 还原旧账本中的状态和完成时刻。曾玩过但日期未知时，仍应保持未知。
+  Future<int> restoreGalgamePlayStatus(
+    String id,
+    int status,
+    int? completedAt,
+  ) => _writeGalgamePlayStatus(
+    id,
+    status,
+    status,
+    completedAt,
+    DateTime.now().millisecondsSinceEpoch,
+  );
+
+  Future<int> _writeGalgamePlayStatus(
+    String id,
+    int status,
+    int previousStatus,
+    int? previousCompletedAt,
+    int now,
+  ) => (update(galgames)..where((t) => t.id.equals(id))).write(
+    GalgamesCompanion(
+      playStatus: Value<int>(status),
+      completedAt: Value<int?>(
+        resolveGalgameCompletedAt(
+          previousStatus: previousStatus,
+          previousCompletedAt: previousCompletedAt,
+          nextStatus: status,
+          now: now,
+        ),
+      ),
+    ),
+  );
 
   /// 只改用户覆盖层 JSON（null = 清空全部自定义，展示回落到刮削值/本地默认名）。
   Future<int> setGalgameCustomData(String id, String? json) =>

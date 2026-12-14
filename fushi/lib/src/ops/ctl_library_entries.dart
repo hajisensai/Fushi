@@ -459,6 +459,8 @@ class LibraryCtlImportResult {
     required this.status,
     this.kind,
     this.keys = const <String>[],
+    this.sourceId,
+    this.jobId,
     this.message,
   });
 
@@ -468,6 +470,8 @@ class LibraryCtlImportResult {
 
   /// 新入库条目的键（批量目录可能多条）。
   final List<String> keys;
+  final int? sourceId;
+  final String? jobId;
   final String? message;
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -475,6 +479,8 @@ class LibraryCtlImportResult {
     'status': status.wireName,
     if (kind != null) 'kind': kind!.wireName,
     if (keys.isNotEmpty) 'keys': keys,
+    'sourceId': ?sourceId,
+    'jobId': ?jobId,
     if (message != null) 'message': message,
   };
 }

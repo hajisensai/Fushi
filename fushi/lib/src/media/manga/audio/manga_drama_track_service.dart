@@ -35,6 +35,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_drama_track.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart'
     show TtsRenderCancelled, TtsRenderCancelToken;
 
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_mix.dart'
@@ -251,7 +252,7 @@ class MangaDramaTrackService {
     required List<String> audioPaths,
     required TtsRenderCancelToken cancel,
     MangaDramaProgress? onProgress,
-  }) async {
+  }) => mangaAudioWriteGate.run(volume.bookKey, () async {
     final FfmpegBackend ffmpeg = resolveFfmpegBackend();
     final FfmpegRunResult probe = await ffmpeg.runQuery(const <String>[
       '-hide_banner',
@@ -285,5 +286,5 @@ class MangaDramaTrackService {
       manifest: outcome.manifest,
     );
     return outcome;
-  }
+  });
 }

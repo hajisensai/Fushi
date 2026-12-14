@@ -584,3 +584,60 @@ fn c_abi_roundtrip() {
         crate::fwc_string_free(err);
     }
 }
+
+#[test]
+fn restore_if_current_checks_only_one_setting_and_keeps_hot_state_in_sync() {
+    let dir = TempDir::new("restore");
+    let core = open(&dir);
+    core.set_allowlist("mine.example");
+    core.set_list_enabled("easyprivacy", false);
+    let restore = |request| core.restore_if_current(serde_json::from_value(request).unwrap());
+    assert!(restore(json!({"field":"enabled","expected":true,"previous":false})).is_some());
+    assert!(!core.hot.read().unwrap().enabled);
+    assert!(restore(json!({"field":"allowlist","expected":"old","previous":""})).is_none());
+    assert!(
+        restore(json!({"field":"listEnabled","id":"unknown","expected":false,"previous":true}))
+            .is_none()
+    );
+    assert!(
+        restore(json!({"field":"listEnabled","id":"easyprivacy","expected":true,"previous":false}))
+            .is_none()
+    );
+    assert!(
+        restore(json!({"field":"listEnabled","id":"easylist","expected":true,"previous":false}))
+            .is_some()
+    );
+    let persisted = open(&dir);
+    let st = persisted.lock();
+    assert_eq!(st.persisted.allowlist, "mine.example");
+    assert!(!st.persisted.enabled);
+    assert!(
+        !st.persisted
+            .selected
+            .iter()
+            .any(|id| id == "easyprivacy" || id == "easylist")
+    );
+}
+
+#[test]
+fn competing_allowlist_restores_have_one_winner() {
+    let dir = TempDir::new("competing_restores");
+    let core = open(&dir);
+    core.set_allowlist("expected.example");
+    let results = std::thread::scope(|scope| {
+        let compete = |value: &str| {
+            core.restore_if_current(SettingRestore::Allowlist {
+                expected: "expected.example".into(),
+                previous: value.into(),
+            })
+        };
+        let a = scope.spawn(move || compete("a.example"));
+        let b = scope.spawn(move || compete("b.example"));
+        [a.join().unwrap(), b.join().unwrap()]
+    });
+    let winners: Vec<_> = results.into_iter().flatten().collect();
+    assert_eq!(winners.len(), 1);
+    let winner = &winners[0]["allowlist"];
+    assert_eq!(winner, &open(&dir).snapshot()["allowlist"]);
+    assert_eq!(winner, &core.hot.read().unwrap().allowlist[0]);
+}

@@ -295,6 +295,23 @@ void main() {
     );
   });
 
+  test('同一毫秒写入的新系列信息也会阻止整组撤销', () async {
+    final OpInvocation scraped = await run('book.art.scrape', <String, Object?>{
+      'id': '$collectionId',
+    });
+    final BookArtRecord before = store().recordFor('k1')!;
+    await store().write(
+      record: BookArtRecord.fromJson(<String, Object?>{
+        ...before.toJson(),
+        'seriesTitle': '之后重新匹配的系列',
+      }),
+    );
+    expect(store().recordFor('k1')!.scrapedAt, before.scrapedAt);
+    expect(await undo(scraped), OpUndoStatus.superseded);
+    expect(store().recordFor('k1')!.seriesTitle, '之后重新匹配的系列');
+    expect(store().hasCover('k2'), isTrue);
+  });
+
   test('单本移除 → 撤销恢复；之后又被改过 → superseded', () async {
     await run('book.art.scrape', <String, Object?>{'id': '$collectionId'});
     final List<int> original = store().coverFileFor('k1')!.readAsBytesSync();

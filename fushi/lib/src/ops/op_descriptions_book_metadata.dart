@@ -14,7 +14,7 @@ import 'package:fushi/src/ops/op_descriptions_library.dart' show opUndoDisplay;
 ///
 /// 两条只读（搜候选、按 id 取详情）+ 一条写回。写回的撤销 = 执行前快照：显示名 /
 /// 作者写回旧值，封面从门面留下的备份拷回（执行前没有 override 封面则清除）。撤销前
-/// 再读一次，这次动过的字段之后被手动改过就报 superseded、不覆盖。
+/// 在领域写锁与事务内比较本次写入的字段，遇到冲突时保留后来的修改。
 /// `source` 参数的值域（与 [BookScrapeSource] 的 wire 名一致，守卫测试咬住）。
 const List<String> kBookScrapeSourceNames = <String>[
   'bangumi',
@@ -278,6 +278,7 @@ List<OpDescription> describeBookMetadataOps(
 /// 刮削层写入 / 清除的撤销：载荷 = 结果里的 `undo`（执行前快照 + 执行后指纹）。撤销
 /// 时任何一本的刮削层已不等于执行后状态 → superseded，不覆盖之后的改动。
 OpUndo _artUndo(OpDescribeKit kit) => opCustomUndo(
+  ownedFields: BookArtStore.artFields,
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) {
     final Map<Object?, Object?> r = result is Map ? result : const {};
     final Map<Object?, Object?> undo = r['undo'] is Map
@@ -293,7 +294,10 @@ OpUndo _artUndo(OpDescribeKit kit) => opCustomUndo(
     'target': payload['target'],
     'books': (payload['snapshots'] as List?)?.length ?? 0,
   }),
-  revert: (Map<String, Object?> payload) async {
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> ownedFields,
+  ) async {
     final BookArtStore store = BookArtStore.of(
       kit.context.appModel.thumbnailsDirectory,
       database: kit.context.appModel.database,
@@ -306,25 +310,9 @@ OpUndo _artUndo(OpDescribeKit kit) => opCustomUndo(
     final Map<Object?, Object?> after = payload['after'] is Map
         ? payload['after'] as Map<Object?, Object?>
         : const {};
-    for (final BookArtSnapshot s in snapshots) {
-      if (!OpDescribeKit.sameJson(
-        await store.fingerprint(s.bookKey),
-        after[s.bookKey],
-      )) {
-        return const OpUndoOutcome.superseded();
-      }
-    }
-    // 先逐本确认备份都在，再动手：不留「恢复了一半」的状态。
-    for (final BookArtSnapshot s in snapshots) {
-      if (!await store.canRestore(s)) {
-        return OpUndoOutcome.failed(
-          '封面备份已不在（超过 ${BookArtStore.backupRetention.inDays} 天会被清理）',
-        );
-      }
-    }
     try {
-      for (final BookArtSnapshot s in snapshots.reversed) {
-        await store.restore(s);
+      if (!await store.restoreIfCurrent(snapshots, after, ownedFields)) {
+        return const OpUndoOutcome.superseded();
       }
     } on StateError catch (e) {
       return OpUndoOutcome.failed(e.message);
@@ -333,12 +321,17 @@ OpUndo _artUndo(OpDescribeKit kit) => opCustomUndo(
       ..invalidate(fushiBooksProvider(JapaneseLanguage.instance))
       ..invalidate(srtBooksProvider);
     return const OpUndoOutcome.done();
-  },
+  }),
 );
 
 /// 写回的撤销：载荷 = 条目键 + 真落盘的字段 + 执行前快照（含封面备份路径）+ 执行后
 /// 状态。撤销时当前状态（只看动过的字段）已不等于执行后状态 → superseded。
 OpUndo _applyUndo(OpDescribeKit kit) => opCustomUndo(
+  affectedFields: (Map<String, Object?> payload) =>
+      opUndoStrings(payload['fields']).toSet(),
+  ownedFields: <String>{
+    for (final BookMetadataField f in BookMetadataField.values) f.name,
+  },
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) {
     final Map<Object?, Object?> r = result is Map ? result : const {};
     return <String, Object?>{
@@ -352,10 +345,13 @@ OpUndo _applyUndo(OpDescribeKit kit) => opCustomUndo(
     'key': payload['key'],
     'fields': payload['fields'],
   }),
-  revert: (Map<String, Object?> payload) async {
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> ownedFields,
+  ) async {
     final Set<BookMetadataField> fields = <BookMetadataField>{
       for (final String f in opUndoStrings(payload['fields']))
-        ?BookMetadataField.tryParse(f),
+        if (ownedFields.contains(f)) ?BookMetadataField.tryParse(f),
     };
     if (fields.isEmpty) return const OpUndoOutcome.done();
     final BookMetadataSnapshot snapshot = BookMetadataSnapshot.fromJson(
@@ -369,20 +365,16 @@ OpUndo _applyUndo(OpDescribeKit kit) => opCustomUndo(
       '${payload['key']}',
     );
     final BookMetadataScrapeFacade facade = BookMetadataScrapeFacade();
-    final BookMetadataState now = await facade.currentState(
-      appModel: kit.context.appModel,
-      item: item,
-    );
-    if (!OpDescribeKit.sameJson(now.project(fields), after.project(fields))) {
-      return const OpUndoOutcome.superseded();
-    }
     try {
-      await facade.restore(
+      if (!await facade.restore(
         appModel: kit.context.appModel,
         item: item,
         snapshot: snapshot,
         fields: fields,
-      );
+        expected: after,
+      )) {
+        return const OpUndoOutcome.superseded();
+      }
     } on StateError catch (e) {
       return OpUndoOutcome.failed(e.message);
     }
@@ -390,5 +382,5 @@ OpUndo _applyUndo(OpDescribeKit kit) => opCustomUndo(
       ..invalidate(fushiBooksProvider(JapaneseLanguage.instance))
       ..invalidate(srtBooksProvider);
     return const OpUndoOutcome.done();
-  },
+  }),
 );

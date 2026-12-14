@@ -37,7 +37,11 @@ Matcher _status(int status) => throwsA(
 );
 
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices()) {
+  final FushiDatabase _db;
+  @override
+  FushiDatabase get database => _db;
+
+  _TestAppModel(this._db) : super(testPlatformServices()) {
     wirePreferencesForTesting(fixedTestPrefs());
   }
 
@@ -125,6 +129,23 @@ class _FakePlugins implements MusicPluginManager {
   Future<void> setEnabled(String id, bool on) async => enabled[id] = on;
 
   @override
+  Future<InstalledMusicPlugin?> changeInstalledEnabled(
+    String id,
+    bool on, {
+    bool? expected,
+    String? expectedDigest,
+  }) async {
+    final bool? previous = enabled[id];
+    if (previous == null ||
+        expected != null &&
+            (expected != previous || expectedDigest != _package(id).digest)) {
+      return null;
+    }
+    enabled[id] = on;
+    return InstalledMusicPlugin(id: id, enabled: previous, info: _package(id));
+  }
+
+  @override
   Future<void> uninstall(String id) async => enabled.remove(id);
 
   @override
@@ -145,6 +166,7 @@ void main() {
   late bool readonly;
   late List<(String, String, bool)> lyricExports;
   late Map<String, MusicDiscInfo> discs;
+  Future<void> Function()? duringDiscRead;
   late MusicAudioCdJobs cdJobs;
   late List<String> rippedImports;
   late String discDir;
@@ -182,6 +204,7 @@ void main() {
   }
 
   setUp(() async {
+    duringDiscRead = null;
     tmp = Directory.systemTemp.createTempSync('music_import_ctl_');
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     importedBatches = <List<String>>[];
@@ -215,7 +238,10 @@ void main() {
         },
         discService: (FushiDatabase d) => MusicDiscImportService(
           d,
-          reader: (String path) async => discs[path],
+          reader: (String path) async {
+            await duringDiscRead?.call();
+            return discs[path];
+          },
           now: () => 1000,
         ),
         discCandidates: (String path) async =>
@@ -548,7 +574,7 @@ void main() {
       final OpCatalog catalog = OpCatalog.build(
         routes,
         describeMusicImportOps(
-          OpDescribeKit(OpContext(ref: _Ref(_TestAppModel())), routes),
+          OpDescribeKit(OpContext(ref: _Ref(_TestAppModel(db))), routes),
         ),
       );
       final List<FushiOp> pluginOps = <FushiOp>[
@@ -821,10 +847,13 @@ void main() {
     late OpCatalog catalog;
 
     setUp(() {
-      final OpContext context = OpContext(ref: _Ref(_TestAppModel()));
+      final OpContext context = OpContext(ref: _Ref(_TestAppModel(db)));
       catalog = OpCatalog.build(
         routes,
-        describeMusicImportOps(OpDescribeKit(context, routes)),
+        describeMusicImportOps(
+          OpDescribeKit(context, routes),
+          plugins: () => plugins,
+        ),
       );
     });
 
@@ -836,6 +865,70 @@ void main() {
       }
       expect(catalog['music.audio-cd.rip']!.longRunning, isTrue);
       expect(catalog['music.plugin.install']!.risk, OpRisk.irreversible);
+    });
+
+    test('读取光盘时用户并发登记另一张盘，只撤销自己登记的那张', () async {
+      final String other = p.join(tmp.path, 'other');
+      final MusicDiscInfo info = discInfo(other);
+      duringDiscRead = () async {
+        final MusicDiscImportService manual = MusicDiscImportService(
+          db,
+          reader: (String _) async => info,
+        );
+        await manual.registerDisc(other);
+      };
+      final OpInvocation added = await OpInvoker(catalog).invoke(
+        'music.disc.add',
+        <String, Object?>{'path': discDir},
+        caller: OpCaller.model,
+        captureUndo: true,
+      );
+      expect(await db.listMusicDiscSources(), hasLength(2));
+      expect(
+        (await added.op.undo!.revert(added.undo!.payload)).status,
+        OpUndoStatus.done,
+      );
+      expect(
+        (await db.listMusicDiscSources()).single.discUid,
+        musicDiscUid(info.kind, info.discId),
+      );
+    });
+
+    test('加盘后导入章节，撤销保留已有曲目的盘', () async {
+      final OpInvocation added = await OpInvoker(catalog).invoke(
+        'music.disc.add',
+        <String, Object?>{'path': discDir},
+        caller: OpCaller.model,
+        captureUndo: true,
+      );
+      final String uid = (await db.listMusicDiscSources()).single.discUid;
+      await call(
+        'POST',
+        '$kMusicCtlRoot/discs/:uid/chapters',
+        params: <String, String>{'uid': uid},
+      );
+      final OpUndoOutcome outcome = await added.op.undo!.revert(
+        added.undo!.payload,
+      );
+      expect(outcome.status, OpUndoStatus.superseded);
+      expect(await db.listMusicDiscSources(), hasLength(1));
+      expect(await db.listMusicTracks(), isNotEmpty);
+    });
+
+    test('用户已改回插件启停状态，撤销报 superseded', () async {
+      plugins.enabled['lyr'] = true;
+      final OpInvocation disabled = await OpInvoker(catalog).invoke(
+        'music.plugin.enable',
+        <String, Object?>{'id': 'lyr', 'enabled': false},
+        caller: OpCaller.model,
+        captureUndo: true,
+      );
+      await plugins.setEnabled('lyr', true);
+      expect(
+        (await disabled.op.undo!.revert(disabled.undo!.payload)).status,
+        OpUndoStatus.superseded,
+      );
+      expect(plugins.enabled['lyr'], isTrue);
     });
 
     test('加光盘 → 撤销 = 移除这次新登记的盘', () async {

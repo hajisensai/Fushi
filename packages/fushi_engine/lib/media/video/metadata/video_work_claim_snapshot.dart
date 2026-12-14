@@ -405,172 +405,6 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
       VideoWorkClaimRevertStatus.nothingToRevert,
     );
   }
-  if (isScrapeBusy || await db.hasRunningVideoSourceScrapeRun()) {
-    return const VideoWorkClaimRevertResult(
-      VideoWorkClaimRevertStatus.failed,
-      '刮削批次进行中，等它结束再撤销',
-    );
-  }
-  final _UnitScope now = await _unitScope(db, snapshot.unitKey);
-  final _UnitScope scope = _UnitScope(
-    bookUids: <String>{...snapshot.bookUids, ...now.bookUids}.toList(),
-    collectionIds: <int>{
-      ...snapshot.collectionIds,
-      ...now.collectionIds,
-    }.toList(),
-  );
-  final _TreeIds current = await _treeIds(db, scope);
-  final Map<String, List<VideoClaimSqlRow>> currentTree = await _readTree(
-    db,
-    current,
-  );
-
-  // ── 判据 ──
-  final List<String> currentPrimaries = _primaryIdentities(currentTree);
-  if (!currentPrimaries.contains(claimedIdentity)) {
-    final bool unchanged =
-        (currentPrimaries.toSet()..removeAll(snapshot.primaryIdentities))
-            .isEmpty &&
-        (snapshot.primaryIdentities.toSet()..removeAll(currentPrimaries))
-            .isEmpty;
-    return unchanged
-        ? const VideoWorkClaimRevertResult(
-            VideoWorkClaimRevertStatus.nothingToRevert,
-          )
-        : const VideoWorkClaimRevertResult(
-            VideoWorkClaimRevertStatus.superseded,
-            '作品身份在认领后又被改过',
-          );
-  }
-  final Set<String> newLocks = _lockNames(
-    currentTree['video_metadata_works']!,
-  ).toSet()..removeAll(snapshot.lockedFieldNames);
-  if (newLocks.isNotEmpty) {
-    return VideoWorkClaimRevertResult(
-      VideoWorkClaimRevertStatus.superseded,
-      '认领后手动改过资料（${newLocks.join(', ')}）',
-    );
-  }
-  final List<VideoClaimSqlRow> currentLedger = await _ledgerRows(db, current);
-  final Map<String, VideoClaimSqlRow> ledgerByPath = <String, VideoClaimSqlRow>{
-    for (final VideoClaimSqlRow row in currentLedger)
-      row['path']! as String: row,
-  };
-  for (final VideoClaimSqlRow row in currentLedger) {
-    final String? local = _ledgerFilePath(row['path']! as String);
-    if (local == null) continue;
-    final File file = File(local);
-    if (file.existsSync() && await _sha256(file) != row['sha256']) {
-      return VideoWorkClaimRevertResult(
-        VideoWorkClaimRevertStatus.superseded,
-        '认领后改过 sidecar 文件：${file.path}',
-      );
-    }
-  }
-  // [path] 是库内形态（封面列与账本 `path` 列同一口径，裸 SQL 读出），直接按值查账本。
-  Future<bool> isGenerated(String? path) async {
-    if (path == null) return false;
-    final VideoClaimSqlRow? row = ledgerByPath[path];
-    if (row == null) return false;
-    final String? local = _ledgerFilePath(row['path']! as String);
-    if (local == null) return false;
-    final File file = File(local);
-    return file.existsSync() && await _sha256(file) == row['sha256'];
-  }
-
-  final Map<String, String> scrapedTitles = <String, String>{
-    for (final VideoClaimSqlRow row in await _select(
-      db,
-      'video_scrape_meta',
-      'book_uid',
-      snapshot.bookUids,
-    ))
-      row['book_uid']! as String: row['title']! as String,
-  };
-  for (final MapEntry<String, Map<String, Object?>> e
-      in snapshot.books.entries) {
-    final List<VideoClaimSqlRow> rows = await _select(
-      db,
-      'video_books',
-      'book_uid',
-      <String>[e.key],
-    );
-    if (rows.isEmpty) {
-      return VideoWorkClaimRevertResult(
-        VideoWorkClaimRevertStatus.superseded,
-        '视频已不在库里：${e.key}',
-      );
-    }
-    final String? title = rows.single['title'] as String?;
-    if (title != e.value['title'] && title != scrapedTitles[e.key]) {
-      return VideoWorkClaimRevertResult(
-        VideoWorkClaimRevertStatus.superseded,
-        '认领后手动改过标题：$title',
-      );
-    }
-    final String? cover = rows.single['cover_path'] as String?;
-    final String? before = _storedPathText(
-      db,
-      'video_books',
-      'cover_path',
-      e.value['coverPath'] as String?,
-    );
-    if (cover != before && !await isGenerated(cover)) {
-      return const VideoWorkClaimRevertResult(
-        VideoWorkClaimRevertStatus.superseded,
-        '认领后手动换过封面',
-      );
-    }
-  }
-  for (final MapEntry<int, String?> e in snapshot.collectionCovers.entries) {
-    final List<VideoClaimSqlRow> rows = await _select(
-      db,
-      'media_collections',
-      'id',
-      <int>[e.key],
-    );
-    if (rows.isEmpty) {
-      return const VideoWorkClaimRevertResult(
-        VideoWorkClaimRevertStatus.superseded,
-        '合集已删除',
-      );
-    }
-    final String? cover = rows.single['cover_path'] as String?;
-    final String? before = _storedPathText(
-      db,
-      'media_collections',
-      'cover_path',
-      e.value,
-    );
-    if (cover != before && !await isGenerated(cover)) {
-      return const VideoWorkClaimRevertResult(
-        VideoWorkClaimRevertStatus.superseded,
-        '认领后手动换过合集封面',
-      );
-    }
-  }
-  for (final String backup in snapshot.fileBackups.values) {
-    if (!File(backup).existsSync()) {
-      return VideoWorkClaimRevertResult(
-        VideoWorkClaimRevertStatus.failed,
-        'sidecar 备份已不在（超过 ${kVideoWorkClaimBackupRetention.inDays} 天会被清理）',
-      );
-    }
-  }
-
-  // ── 写 ──
-  final Set<String> createdDictionaryKeys = <String>{
-    for (final VideoClaimSqlRow row in <VideoClaimSqlRow>[
-      ...currentTree['video_metadata_credits']!,
-      ...currentTree['video_metadata_work_terms']!,
-    ])
-      for (final String column in const <String>[
-        'person_key',
-        'character_key',
-        'term_key',
-      ])
-        if (row[column] case final String key) '$column\u0000$key',
-  };
   final _FileJournal journal = _FileJournal(
     Directory(
       p.join(
@@ -580,7 +414,181 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
     ),
   );
   try {
-    await db.transaction(() async {
+    // 条件读取、整棵作品子树的校验和写回使用同一事务。文件日志在事务提交后
+    // 才清理，任何 SQL 异常（包括提交冲突）都走文件回滚。
+    final VideoWorkClaimRevertResult?
+    conflict = await db.transaction<VideoWorkClaimRevertResult?>(() async {
+      if (isScrapeBusy || await db.hasRunningVideoSourceScrapeRun()) {
+        return const VideoWorkClaimRevertResult(
+          VideoWorkClaimRevertStatus.failed,
+          '刮削批次进行中，等它结束再撤销',
+        );
+      }
+      final _UnitScope now = await _unitScope(db, snapshot.unitKey);
+      final _UnitScope scope = _UnitScope(
+        bookUids: <String>{...snapshot.bookUids, ...now.bookUids}.toList(),
+        collectionIds: <int>{
+          ...snapshot.collectionIds,
+          ...now.collectionIds,
+        }.toList(),
+      );
+      final _TreeIds current = await _treeIds(db, scope);
+      final Map<String, List<VideoClaimSqlRow>> currentTree = await _readTree(
+        db,
+        current,
+      );
+
+      // ── 判据 ──
+      final List<String> currentPrimaries = _primaryIdentities(currentTree);
+      if (!currentPrimaries.contains(claimedIdentity)) {
+        final bool unchanged =
+            (currentPrimaries.toSet()..removeAll(snapshot.primaryIdentities))
+                .isEmpty &&
+            (snapshot.primaryIdentities.toSet()..removeAll(currentPrimaries))
+                .isEmpty;
+        return unchanged
+            ? const VideoWorkClaimRevertResult(
+                VideoWorkClaimRevertStatus.nothingToRevert,
+              )
+            : const VideoWorkClaimRevertResult(
+                VideoWorkClaimRevertStatus.superseded,
+                '作品身份在认领后又被改过',
+              );
+      }
+      final Set<String> newLocks = _lockNames(
+        currentTree['video_metadata_works']!,
+      ).toSet()..removeAll(snapshot.lockedFieldNames);
+      if (newLocks.isNotEmpty) {
+        return VideoWorkClaimRevertResult(
+          VideoWorkClaimRevertStatus.superseded,
+          '认领后手动改过资料（${newLocks.join(', ')}）',
+        );
+      }
+      final List<VideoClaimSqlRow> currentLedger = await _ledgerRows(
+        db,
+        current,
+      );
+      final Map<String, VideoClaimSqlRow> ledgerByPath =
+          <String, VideoClaimSqlRow>{
+            for (final VideoClaimSqlRow row in currentLedger)
+              row['path']! as String: row,
+          };
+      for (final VideoClaimSqlRow row in currentLedger) {
+        final String? local = _ledgerFilePath(row['path']! as String);
+        if (local == null) continue;
+        final File file = File(local);
+        if (file.existsSync() && await _sha256(file) != row['sha256']) {
+          return VideoWorkClaimRevertResult(
+            VideoWorkClaimRevertStatus.superseded,
+            '认领后改过 sidecar 文件：${file.path}',
+          );
+        }
+      }
+      // [path] 是库内形态（封面列与账本 `path` 列同一口径，裸 SQL 读出），直接按值查账本。
+      Future<bool> isGenerated(String? path) async {
+        if (path == null) return false;
+        final VideoClaimSqlRow? row = ledgerByPath[path];
+        if (row == null) return false;
+        final String? local = _ledgerFilePath(row['path']! as String);
+        if (local == null) return false;
+        final File file = File(local);
+        return file.existsSync() && await _sha256(file) == row['sha256'];
+      }
+
+      final Map<String, String> scrapedTitles = <String, String>{
+        for (final VideoClaimSqlRow row in await _select(
+          db,
+          'video_scrape_meta',
+          'book_uid',
+          snapshot.bookUids,
+        ))
+          row['book_uid']! as String: row['title']! as String,
+      };
+      for (final MapEntry<String, Map<String, Object?>> e
+          in snapshot.books.entries) {
+        final List<VideoClaimSqlRow> rows = await _select(
+          db,
+          'video_books',
+          'book_uid',
+          <String>[e.key],
+        );
+        if (rows.isEmpty) {
+          return VideoWorkClaimRevertResult(
+            VideoWorkClaimRevertStatus.superseded,
+            '视频已不在库里：${e.key}',
+          );
+        }
+        final String? title = rows.single['title'] as String?;
+        if (title != e.value['title'] && title != scrapedTitles[e.key]) {
+          return VideoWorkClaimRevertResult(
+            VideoWorkClaimRevertStatus.superseded,
+            '认领后手动改过标题：$title',
+          );
+        }
+        final String? cover = rows.single['cover_path'] as String?;
+        final String? before = _storedPathText(
+          db,
+          'video_books',
+          'cover_path',
+          e.value['coverPath'] as String?,
+        );
+        if (cover != before && !await isGenerated(cover)) {
+          return const VideoWorkClaimRevertResult(
+            VideoWorkClaimRevertStatus.superseded,
+            '认领后手动换过封面',
+          );
+        }
+      }
+      for (final MapEntry<int, String?> e
+          in snapshot.collectionCovers.entries) {
+        final List<VideoClaimSqlRow> rows = await _select(
+          db,
+          'media_collections',
+          'id',
+          <int>[e.key],
+        );
+        if (rows.isEmpty) {
+          return const VideoWorkClaimRevertResult(
+            VideoWorkClaimRevertStatus.superseded,
+            '合集已删除',
+          );
+        }
+        final String? cover = rows.single['cover_path'] as String?;
+        final String? before = _storedPathText(
+          db,
+          'media_collections',
+          'cover_path',
+          e.value,
+        );
+        if (cover != before && !await isGenerated(cover)) {
+          return const VideoWorkClaimRevertResult(
+            VideoWorkClaimRevertStatus.superseded,
+            '认领后手动换过合集封面',
+          );
+        }
+      }
+      for (final String backup in snapshot.fileBackups.values) {
+        if (!File(backup).existsSync()) {
+          return VideoWorkClaimRevertResult(
+            VideoWorkClaimRevertStatus.failed,
+            'sidecar 备份已不在（超过 ${kVideoWorkClaimBackupRetention.inDays} 天会被清理）',
+          );
+        }
+      }
+
+      // ── 写 ──
+      final Set<String> createdDictionaryKeys = <String>{
+        for (final VideoClaimSqlRow row in <VideoClaimSqlRow>[
+          ...currentTree['video_metadata_credits']!,
+          ...currentTree['video_metadata_work_terms']!,
+        ])
+          for (final String column in const <String>[
+            'person_key',
+            'character_key',
+            'term_key',
+          ])
+            if (row[column] case final String key) '$column\u0000$key',
+      };
       if (await db.hasRunningVideoSourceScrapeRun()) {
         throw const VideoScrapeRecordsBusyException();
       }
@@ -593,7 +601,9 @@ Future<VideoWorkClaimRevertResult> revertVideoWorkClaim(
         createdDictionaryKeys: createdDictionaryKeys,
       );
       await _restoreFiles(journal, snapshot, currentLedger);
+      return null;
     });
+    if (conflict != null) return conflict;
   } on VideoScrapeRecordsBusyException {
     await journal.rollback();
     return const VideoWorkClaimRevertResult(

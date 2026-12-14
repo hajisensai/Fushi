@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -133,6 +134,32 @@ void main() {
     final HostJobRecord rec = await jobs.create('echo', <String, Object?>{});
     return rec.id;
   }
+
+  test('撤销新建任务不能删除正在上传或已经收到过输入的任务', () async {
+    final String id = (await jobs.create('echo', <String, Object?>{})).id;
+    final StreamController<List<int>> input = StreamController<List<int>>();
+    final Future<void> uploading = jobs.putInput(id, 'input', input.stream);
+    final OpUndo undo = buildHostJobOps(
+      HostJobOpMount.interconnect,
+      HostJobOpHost(jobs: () => jobs),
+    ).singleWhere((FushiOp op) => op.undo != null).undo!;
+    Future<OpUndoStatus> revert(String job) async =>
+        (await undo.revert(<String, Object?>{'id': job})).status;
+    expect(await revert(id), OpUndoStatus.superseded);
+    input.add(<int>[1]);
+    await input.close();
+    await uploading;
+    expect(await revert(id), OpUndoStatus.superseded);
+    expect(jobs.get(id).inputs, contains('input'));
+    final String unused = (await jobs.create('echo', <String, Object?>{})).id;
+    expect(
+      await Future.wait(<Future<OpUndoStatus>>[revert(unused), revert(unused)]),
+      unorderedEquals(<OpUndoStatus>[
+        OpUndoStatus.done,
+        OpUndoStatus.superseded,
+      ]),
+    );
+  });
 
   test('列表：两个面同一个形状 {jobs: [任务行]}', () async {
     final String id = await createJob();

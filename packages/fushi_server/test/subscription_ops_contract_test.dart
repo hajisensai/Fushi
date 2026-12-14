@@ -60,6 +60,11 @@ class _FakeHost implements HostSubscriptionHost {
       ));
 
   @override
+  Future<T> atomicWrite<T>(
+    Future<T> Function(HostSubscriptionHost host) write,
+  ) => write(this);
+
+  @override
   Future<Map<String, Object?>> capability() async => <String, Object?>{
     'supported': true,
     'backend': 'embedded',
@@ -78,8 +83,9 @@ class _FakeHost implements HostSubscriptionHost {
 
   @override
   Future<VideoDownloadSubscriptionRow> create(
-    HostSubscriptionCreateRequest request,
-  ) async {
+    HostSubscriptionCreateRequest request, {
+    bool insertOnly = false,
+  }) async {
     calls.add('create:${request.resourceProvider}');
     if (!request.resourceProvider.startsWith('nyaa')) {
       throw HostSubscriptionRejected(
@@ -89,6 +95,13 @@ class _FakeHost implements HostSubscriptionHost {
       );
     }
     final String id = request.subscriptionId ?? 'gen';
+    if (insertOnly && rows.containsKey(id)) {
+      throw const HostSubscriptionRejected(
+        409,
+        'already_exists',
+        'subscription already exists',
+      );
+    }
     return rows[id] = _row(id, request);
   }
 
@@ -758,6 +771,60 @@ void main() {
         OpUndoStatus.superseded,
       );
       expect(host.rows['s1']!.searchQuery, 'b');
+    });
+
+    test('撤销字幕组不影响之后修改的分辨率与独立规则', () async {
+      const String edit = 'server.subscription.edit';
+      await host.update(
+        's1',
+        VideoDownloadSubscriptionRuleEdit(
+          filterJson: const Value<String>('{"resolution":["1080p"]}'),
+        ),
+      );
+      final OpUndoRecord record = await run(edit, <String, Object?>{
+        'id': 's1',
+        'releaseGroups': <String>['Erai'],
+      });
+      expect(
+        jsonDecode(host.rows['s1']!.filterJson),
+        containsPair('resolution', <String>['1080p']),
+      );
+      await host.update(
+        's1',
+        VideoDownloadSubscriptionRuleEdit(
+          filterJson: const Value<String>(
+            '{"releaseGroup":"Erai","resolution":"720p","strict":true}',
+          ),
+        ),
+      );
+      expect(await revert(edit, record), OpUndoStatus.done);
+      expect(jsonDecode(host.rows['s1']!.filterJson), <String, Object?>{
+        'resolution': '720p',
+        'strict': true,
+      });
+    });
+
+    test('撤销拒绝凭据越权写非编辑字段，也不删掉改过规则的同名订阅', () async {
+      const String edit = 'server.subscription.edit';
+      final OpUndoRecord invalid = OpUndoRecord(
+        payload: <String, Object?>{
+          'id': 's1',
+          'columns': <String>['enabled'],
+          'old': <String, Object?>{'enabled': false},
+          'new': <String, Object?>{'enabled': true},
+        },
+      );
+      expect(await revert(edit, invalid), OpUndoStatus.superseded);
+      expect(host.rows['s1']!.enabled, isTrue);
+      const String create = 'server.subscription.create';
+      await expectLater(run(create, frieren), throwsA(isA<CtlFailure>()));
+      final OpUndoRecord record = await run(create, <String, Object?>{
+        ...frieren,
+        'subscriptionId': 's2',
+      });
+      await host.setEnabled('s2', false);
+      expect(await revert(create, record), OpUndoStatus.superseded);
+      expect(host.rows['s2']!.enabled, isFalse);
     });
 
     test('启停的旧格式撤销载荷（app 迁移前 snapshotUndo 写的 {params: {id}}）照样能撤销', () async {

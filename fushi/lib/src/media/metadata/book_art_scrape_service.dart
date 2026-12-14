@@ -1001,160 +1001,166 @@ class BookArtScrapeService {
         );
       }
     }
-    // 刮削期间书被删了：不再写（否则留下永远不会被清理的孤儿文件）。
-    if (await database.getEpubBook(bookKey) == null) {
-      return plan.outcome == BookArtBookOutcome.written
-          ? plan.copyWith(
-              outcome: BookArtBookOutcome.failed,
-              error: 'book was removed',
-            )
-          : plan;
-    }
-    final BookArtRecord? previous = store.recordFor(bookKey);
-    final _Relation relation = _relation(
-      previous,
-      source: ctx.source,
-      seriesId: ctx.seriesId,
-      authoritative: ctx.authoritative,
-    );
-    final bool hadCover = store.hasCover(bookKey);
-    final bool writesCover = bytes != null;
-    // 之前按原版取的卷封面，这次没再选它就删掉、露出书里的封面：改回「保留书里的
-    // 封面」，或本语言有了这一卷但不如书里的清晰（本语言那张没写进来，旧的日文版
-    // 封面不能接着盖在书上）。
-    final bool dropOriginal =
-        !plan.fromOriginalEdition &&
-        (previous?.coverFromOriginalEdition ?? false);
-    final bool removeCover =
-        !writesCover &&
-        hadCover &&
-        (relation == _Relation.different || dropOriginal);
-    final bool keepsOldCover = !writesCover && !removeCover && hadCover;
-    final bool choiceChanges =
-        (previous?.originalEditionCovers ?? false) != ctx.originalEdition;
-    // ── 横幅 = 书的背景图（item_images，只有一份；BUG-6012）──
-    // 获取只动自己贴上去的那张（source_url == 记录里的 bannerUrl）：书没有背景图或
-    // 背景图是之前获取贴的才贴新横幅；书籍刮削 / 手选来的不覆盖，记录也不认领它。
-    final BookArtBannerState bannerState = await store.bannerStateOf(bookKey);
-    final String? ownedUrl = bannerState == BookArtBannerState.fetched
-        ? previous?.appliedBannerUrl
-        : null;
-    final BookArtRecord? bannerTarget;
-    if (ctx.bannerKey != null && bannerState != BookArtBannerState.other) {
-      bannerTarget = BookArtRecord(
+    return store.updateBooks(<String>[bookKey], () async {
+      // 刮削期间书被删了：不再写（否则留下永远不会被清理的孤儿文件）。
+      if (await database.getEpubBook(bookKey) == null) {
+        return plan.outcome == BookArtBookOutcome.written
+            ? plan.copyWith(
+                outcome: BookArtBookOutcome.failed,
+                error: 'book was removed',
+              )
+            : plan;
+      }
+      final BookArtRecord? previous = store.recordFor(bookKey);
+      final _Relation relation = _relation(
+        previous,
+        source: ctx.source,
+        seriesId: ctx.seriesId,
+        authoritative: ctx.authoritative,
+      );
+      final bool hadCover = store.hasCover(bookKey);
+      final bool writesCover = bytes != null;
+      // 之前按原版取的卷封面，这次没再选它就删掉、露出书里的封面：改回「保留书里的
+      // 封面」，或本语言有了这一卷但不如书里的清晰（本语言那张没写进来，旧的日文版
+      // 封面不能接着盖在书上）。
+      final bool dropOriginal =
+          !plan.fromOriginalEdition &&
+          (previous?.coverFromOriginalEdition ?? false);
+      final bool removeCover =
+          !writesCover &&
+          hadCover &&
+          (relation == _Relation.different || dropOriginal);
+      final bool keepsOldCover = !writesCover && !removeCover && hadCover;
+      final bool choiceChanges =
+          (previous?.originalEditionCovers ?? false) != ctx.originalEdition;
+      // ── 横幅 = 书的背景图（item_images，只有一份；BUG-6012）──
+      // 获取只动自己贴上去的那张（source_url == 记录里的 bannerUrl）：书没有背景图或
+      // 背景图是之前获取贴的才贴新横幅；书籍刮削 / 手选来的不覆盖，记录也不认领它。
+      final BookArtBannerState bannerState = await store.bannerStateOf(bookKey);
+      final String? ownedUrl = bannerState == BookArtBannerState.fetched
+          ? previous?.appliedBannerUrl
+          : null;
+      final BookArtRecord? bannerTarget;
+      if (ctx.bannerKey != null && bannerState != BookArtBannerState.other) {
+        bannerTarget = BookArtRecord(
+          bookKey: bookKey,
+          source: '',
+          seriesId: '',
+          seriesTitle: '',
+          scrapedAt: 0,
+          bannerKey: ctx.bannerKey,
+          bannerUrl: ctx.banner!.url,
+          bannerWidth: ctx.banner!.width,
+          bannerHeight: ctx.banner!.height,
+        );
+      } else if (ctx.bannerKey == null &&
+          ownedUrl != null &&
+          (relation == _Relation.same || relation == _Relation.ambiguous)) {
+        // 本次没拿到横幅（CDN 抖动 / 本系列没有）：同一系列沿用已贴上的旧横幅。
+        bannerTarget = previous;
+      } else {
+        // 换了系列（旧横幅不属于它，撤掉）/ 书已有别处来的背景图（不认领）。
+        bannerTarget = null;
+      }
+      final String? targetUrl = bannerTarget?.appliedBannerUrl;
+      final bool appliesBanner = targetUrl != null && targetUrl != ownedUrl;
+      final bool dropsBanner = ownedUrl != null && targetUrl == null;
+      final bool pinChanges =
+          ctx.pinned &&
+          !(previous != null && previous.pinned && relation == _Relation.same);
+      if (!writesCover &&
+          !removeCover &&
+          !appliesBanner &&
+          !dropsBanner &&
+          bannerTarget?.bannerKey == previous?.bannerKey &&
+          targetUrl == previous?.appliedBannerUrl &&
+          !pinChanges &&
+          !choiceChanges) {
+        return plan;
+      }
+      final ({int width, int height})? dims = bytes == null
+          ? null
+          : bookArtImageDimensions(bytes);
+      final BookArtSnapshot? snapshot = ctx.snapshots == null
+          ? null
+          : await store.snapshot(bookKey);
+      final BookArtRecord record = BookArtRecord(
         bookKey: bookKey,
-        source: '',
-        seriesId: '',
-        seriesTitle: '',
-        scrapedAt: 0,
-        bannerKey: ctx.bannerKey,
-        bannerUrl: ctx.banner!.url,
-        bannerWidth: ctx.banner!.width,
-        bannerHeight: ctx.banner!.height,
-      );
-    } else if (ctx.bannerKey == null &&
-        ownedUrl != null &&
-        (relation == _Relation.same || relation == _Relation.ambiguous)) {
-      // 本次没拿到横幅（CDN 抖动 / 本系列没有）：同一系列沿用已贴上的旧横幅。
-      bannerTarget = previous;
-    } else {
-      // 换了系列（旧横幅不属于它，撤掉）/ 书已有别处来的背景图（不认领）。
-      bannerTarget = null;
-    }
-    final String? targetUrl = bannerTarget?.appliedBannerUrl;
-    final bool appliesBanner = targetUrl != null && targetUrl != ownedUrl;
-    final bool dropsBanner = ownedUrl != null && targetUrl == null;
-    final bool pinChanges =
-        ctx.pinned &&
-        !(previous != null && previous.pinned && relation == _Relation.same);
-    if (!writesCover &&
-        !removeCover &&
-        !appliesBanner &&
-        !dropsBanner &&
-        bannerTarget?.bannerKey == previous?.bannerKey &&
-        targetUrl == previous?.appliedBannerUrl &&
-        !pinChanges &&
-        !choiceChanges) {
-      return plan;
-    }
-    final ({int width, int height})? dims = bytes == null
-        ? null
-        : bookArtImageDimensions(bytes);
-    final BookArtSnapshot? snapshot = ctx.snapshots == null
-        ? null
-        : await store.snapshot(bookKey);
-    final BookArtRecord record = BookArtRecord(
-      bookKey: bookKey,
-      source: ctx.source.wire,
-      seriesId: ctx.seriesId,
-      seriesTitle: ctx.matchedTitle,
-      seriesUrl: ctx.seriesUrl,
-      volume: plan.volume,
-      coverSource: writesCover
-          ? plan.option!.source.wire
-          : keepsOldCover
-          ? previous?.coverSource
-          : null,
-      coverUrl: writesCover
-          ? plan.option!.url
-          : keepsOldCover
-          ? previous?.coverUrl
-          : null,
-      coverWidth: writesCover
-          ? dims?.width ?? plan.option!.width
-          : keepsOldCover
-          ? previous?.coverWidth
-          : null,
-      coverHeight: writesCover
-          ? dims?.height ?? plan.option!.height
-          : keepsOldCover
-          ? previous?.coverHeight
-          : null,
-      matchScore: ctx.score,
-      scrapedAt: _now().millisecondsSinceEpoch,
-      pinned: ctx.pinned,
-      rejectedCoverUrls: ctx.rejected[bookKey]!.toList(),
-      originalEditionCovers: ctx.originalEdition,
-      coverFromOriginalEdition: writesCover
-          ? plan.fromOriginalEdition
-          : keepsOldCover && (previous?.coverFromOriginalEdition ?? false),
-    ).withBannerOf(bannerTarget);
-    try {
-      // 记录先落（卷封面校验不过时整本不动，背景图也不动）；再改背景图。
-      await store.write(
-        coverBytes: bytes,
-        removeCover: removeCover,
-        record: record,
-      );
-    } on Exception catch (e) {
-      // 写盘被拒（CoverImageInvalidException 等）：这一卷算失败，旧刮削层未动。
-      if (snapshot != null) await store.discardSnapshot(snapshot);
-      return plan.copyWith(outcome: BookArtBookOutcome.failed, error: '$e');
-    }
-    if (appliesBanner) {
-      bool applied = false;
+        source: ctx.source.wire,
+        seriesId: ctx.seriesId,
+        seriesTitle: ctx.matchedTitle,
+        seriesUrl: ctx.seriesUrl,
+        volume: plan.volume,
+        coverSource: writesCover
+            ? plan.option!.source.wire
+            : keepsOldCover
+            ? previous?.coverSource
+            : null,
+        coverUrl: writesCover
+            ? plan.option!.url
+            : keepsOldCover
+            ? previous?.coverUrl
+            : null,
+        coverWidth: writesCover
+            ? dims?.width ?? plan.option!.width
+            : keepsOldCover
+            ? previous?.coverWidth
+            : null,
+        coverHeight: writesCover
+            ? dims?.height ?? plan.option!.height
+            : keepsOldCover
+            ? previous?.coverHeight
+            : null,
+        matchScore: ctx.score,
+        scrapedAt: _now().millisecondsSinceEpoch,
+        pinned: ctx.pinned,
+        rejectedCoverUrls: ctx.rejected[bookKey]!.toList(),
+        originalEditionCovers: ctx.originalEdition,
+        coverFromOriginalEdition: writesCover
+            ? plan.fromOriginalEdition
+            : keepsOldCover && (previous?.coverFromOriginalEdition ?? false),
+      ).withBannerOf(bannerTarget);
       try {
-        applied = await store.applyBanner(
-          bookKey,
-          ctx.bannerFile!,
-          url: targetUrl,
-          ownedUrl: ownedUrl,
+        // 记录先落（卷封面校验不过时整本不动，背景图也不动）；再改背景图。
+        await store.write(
+          coverBytes: bytes,
+          removeCover: removeCover,
+          record: record,
         );
       } on Exception catch (e) {
-        ctx.errors.add('banner ($bookKey): $e');
+        // 写盘被拒（CoverImageInvalidException 等）：这一卷算失败，旧刮削层未动。
+        if (snapshot != null) await store.discardSnapshot(snapshot);
+        return plan.copyWith(outcome: BookArtBookOutcome.failed, error: '$e');
       }
-      if (!applied) {
-        // 没贴上（写盘失败 / 期间书有了别处来的背景图）：记录改回书上实际的横幅，
-        // 不认领不是本层写的背景图。
-        await store.write(
-          record: record.withBannerOf(ownedUrl == null ? null : previous),
+      if (appliesBanner) {
+        bool applied = false;
+        try {
+          applied = await store.applyBanner(
+            bookKey,
+            ctx.bannerFile!,
+            url: targetUrl,
+            ownedUrl: ownedUrl,
+          );
+        } on Exception catch (e) {
+          ctx.errors.add('banner ($bookKey): $e');
+        }
+        if (!applied) {
+          // 没贴上（写盘失败 / 期间书有了别处来的背景图）：记录改回书上实际的横幅，
+          // 不认领不是本层写的背景图。
+          await store.write(
+            record: record.withBannerOf(ownedUrl == null ? null : previous),
+          );
+        }
+      } else if (dropsBanner) {
+        await store.clearBannerFrom(bookKey, url: ownedUrl);
+      }
+      if (snapshot != null) {
+        ctx.snapshots!.add(
+          snapshot.withWritten(await store.fingerprint(bookKey)),
         );
       }
-    } else if (dropsBanner) {
-      await store.clearBannerFrom(bookKey, url: ownedUrl);
-    }
-    if (snapshot != null) ctx.snapshots!.add(snapshot);
-    return plan;
+      return plan;
+    });
   }
 
   BookArtLocalKind _localKind(List<EpubBookRow> rows) {

@@ -296,6 +296,33 @@ Future<bool> restoreVideoEpisodePin(
         ? null
         : (pinned.seasonNumber, pinned.episodeNumber);
     if (current != written) return false;
+    // 重刮 / 整理可以改绑分集而不碰手动指定。先核对全部会写回的绑定，
+    // 任意一条变更都不拆开恢复这组互相关联的行。清除指定没有动过绑定。
+    final Object? rows = before['episodes'];
+    if (written != null && rows is List && rows.isNotEmpty) {
+      final Object? expected = before['appliedEpisodes'];
+      if (expected is! List || expected.length != rows.length) return false;
+      for (final Object? row in rows) {
+        if (row is! Map || row['id'] is! int) return false;
+        final int id = row['id'] as int;
+        final Object? match = expected
+            .whereType<Map>()
+            .where((Map item) => item['id'] == id)
+            .singleOrNull;
+        if (match is! Map) return false;
+        final VideoMetadataEpisodeRow? now = await (db.select(
+          db.videoMetadataEpisodes,
+        )..where((tbl) => tbl.id.equals(id))).getSingleOrNull();
+        if (now == null ||
+            !_episodeBindingJson(now).entries.every(
+              (entry) =>
+                  match.containsKey(entry.key) &&
+                  match[entry.key] == entry.value,
+            )) {
+          return false;
+        }
+      }
+    }
     final (int, int)? previous = _pairOf(before['override']);
     if (previous == null) {
       await db.clearVideoEpisodeBindingOverride(bookUid);
@@ -306,8 +333,7 @@ Future<bool> restoreVideoEpisodePin(
         episodeNumber: previous.$2,
       );
     }
-    final Object? rows = before['episodes'];
-    if (rows is! List) return true;
+    if (written == null || rows is! List) return true;
     final int now = DateTime.now().millisecondsSinceEpoch;
     for (final Object? row in rows) {
       if (row is! Map || row['id'] is! num) continue;
@@ -888,6 +914,14 @@ class _VideoOrganizeCtl {
         seasonNumber: season,
         episodeNumber: episode,
       );
+      final List<VideoMetadataEpisodeRow> applied =
+          await (_db.select(_db.videoMetadataEpisodes)..where(
+                (tbl) => tbl.id.isIn(
+                  episodes.map((Map<String, Object?> e) => e['id']! as int),
+                ),
+              ))
+              .get();
+      previous['appliedEpisodes'] = applied.map(_episodeBindingJson).toList();
       return <String, Object?>{
         'uid': bookUid,
         'work': work.title,

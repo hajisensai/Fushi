@@ -283,16 +283,29 @@ class IrodoriLocalEngine extends EngineChangeNotifier {
 
   /// 下载并安装到 [installDir] 下的专属子目录。[backend] 为 null 时用设置里的（再没有
   /// 就由调用方先按显卡定好再传）。已装好的部分跳过（换模型 = 只补下模型）。
+  /// 撤销正占用时排在它之后执行。
   Future<bool> install({
     required String installDir,
     required IrodoriTorchBackend backend,
   }) async {
     // 已有安装在跑：不停服务、不改记录（它会把在途安装的目录记录覆盖掉）。
     if (installer.isBusy) return false;
+    return installer.commandVersion.advanceThen(
+      () => _install(installDir: installDir, backend: backend),
+    );
+  }
+
+  Future<bool> _install({
+    required String installDir,
+    required IrodoriTorchBackend backend,
+  }) async {
+    if (installer.isBusy) return false;
+    final int version = installer.commandVersion.revision;
     _autoStartBlocked = false;
     // 换后端要重建 .venv：服务在用它，先停。
     if (server.phase != LocalServicePhase.stopped) await server.stop();
     final String root = irodoriPackageDir(installDir);
+    if (version != installer.commandVersion.revision) return false;
     final bool ok = await installer.install(
       root: root,
       backend: backend,
@@ -305,8 +318,11 @@ class IrodoriLocalEngine extends EngineChangeNotifier {
   }
 
   /// 停服务并忘掉安装；[deleteFiles] 且是 app 装的才真删——整个专属子目录（uv、
-  /// Python、缓存、环境、模型、上传的声音）一起删。
-  Future<void> remove({required bool deleteFiles}) async {
+  /// Python、缓存、环境、模型、上传的声音）一起删。撤销正占用时排在它之后执行。
+  Future<void> remove({required bool deleteFiles}) => installer.commandVersion
+      .advanceThen(() => _remove(deleteFiles: deleteFiles));
+
+  Future<void> _remove({required bool deleteFiles}) async {
     await installer.cancelAndWait();
     await batchWorker.stop();
     await server.stop();
@@ -377,7 +393,7 @@ class IrodoriLocalEngine extends EngineChangeNotifier {
 
   /// 退出 app 时调用：停服务，并取消进行中的安装（uv 子进程一并杀掉）。
   Future<void> shutdown() async {
-    installer.cancel();
+    await installer.cancel();
     await batchWorker.stop();
     await server.stop();
   }

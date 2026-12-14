@@ -16,6 +16,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:drift/drift.dart' show Value;
@@ -321,7 +322,7 @@ Future<MangaAudioImportResult> importMangaAudioManifest(
   FushiDatabase db, {
   required String bookKey,
   required File manifestFile,
-}) async {
+}) => mangaAudioWriteGate.run(bookKey, () async {
   final MangaAudioManifestCheck check = await checkMangaAudioManifest(
     db,
     bookKey: bookKey,
@@ -335,7 +336,7 @@ Future<MangaAudioImportResult> importMangaAudioManifest(
     manifest: check.manifest!,
   );
   return MangaAudioImportResult.imported;
-}
+});
 
 /// [row] 是不是一份真的登记（`ensureAudiobookRow` 建出的空行不算）。
 bool audiobookRowHasRegistration(AudiobookRow row) =>

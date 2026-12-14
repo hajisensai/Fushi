@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:fushi/src/settings/created_file_undo.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter/services.dart';
@@ -1342,6 +1344,59 @@ SettingsDestination buildVideoDestination() {
             // 目录即真相：列表 = 目录里的 *.lua，增 = 导入（复制进目录），删 = 删掉
             // 目录里的那个文件（mpv 无 unload-script，下次进入视频页生效）。
             cliList: SettingsCliList(
+              creationUndo: (
+                add:
+                    (
+                      SettingsContext c,
+                      Map<String, String> fields,
+                      Map<String, Object?> receipt,
+                    ) async {
+                      final String source = fields['path']!;
+                      final String name = p.basename(source);
+                      if (!name.toLowerCase().endsWith(kLuaScriptExtension) ||
+                          !await File(source).exists()) {
+                        throw ArgumentError('不是存在的 .lua 文件：$source');
+                      }
+                      final Directory dir = await mpvLuaScriptDirectory();
+                      final File file = File(p.join(dir.path, name));
+                      final List<int> data = await File(source).readAsBytes();
+                      try {
+                        await file.create(exclusive: true);
+                      } on PathExistsException {
+                        throw ArgumentError('同名脚本已存在，不能覆盖：$name');
+                      }
+                      await file.writeAsBytes(data);
+                      receipt.addAll(<String, Object?>{
+                        'name': name,
+                        'digest': sha256.convert(data).toString(),
+                      });
+                      await videoQuickSettingsHostOf(
+                        c,
+                      )?.onLuaScriptsChanged?.call();
+                      return <String, Object?>{'id': name, 'path': name};
+                    },
+                restore:
+                    (SettingsContext c, Map<String, Object?> receipt) async {
+                      final Object? name = receipt['name'],
+                          digest = receipt['digest'];
+                      if (name is! String ||
+                          digest is! String ||
+                          p.basename(name) != name ||
+                          !name.toLowerCase().endsWith(kLuaScriptExtension)) {
+                        return false;
+                      }
+                      final Directory dir = await mpvLuaScriptDirectory();
+                      final File file = File(p.join(dir.path, name));
+                      if (!p.isWithin(dir.path, file.path) ||
+                          !await removeCreatedFileIfCurrent(file, digest)) {
+                        return false;
+                      }
+                      await videoQuickSettingsHostOf(
+                        c,
+                      )?.onLuaScriptsChanged?.call();
+                      return true;
+                    },
+              ),
               fields: const <SettingsCliParam>[
                 SettingsCliParam('path', help: '要导入的 .lua 文件绝对路径', path: true),
               ],

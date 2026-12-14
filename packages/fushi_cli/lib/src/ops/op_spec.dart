@@ -382,6 +382,7 @@ class OpArgs extends CtlCall {
     super.body,
     super.fromModel,
     super.ignoredParams,
+    super.undoReceipt,
   }) : _spread = spread;
 
   /// 这次调用的操作声明。
@@ -444,6 +445,7 @@ class OpArgs extends CtlCall {
       body: call.body,
       fromModel: call.fromModel,
       ignoredParams: call.ignoredParams,
+      undoReceipt: call.undoReceipt,
     );
     for (final OpParam param in spec.params) {
       final Object? raw = args._raw(param);

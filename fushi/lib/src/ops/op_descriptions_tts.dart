@@ -1,11 +1,10 @@
+import 'package:fushi_audio/fushi_audio.dart' show AudiobookRepository;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
-    show
-        audiobookRegistrationRevision,
-        captureAudiobookRegistration,
-        restoreAudiobookRegistration;
+    show audiobookRegistrationRevision, restoreAudiobookRegistration;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_import.dart'
     show MangaPackageUndoResult, revertMangaAudioPackageImport;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
@@ -18,8 +17,7 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// 漫画有声（演出稿 / AI 标注 / 生成）的操作描述（路由见 `ctl_tts_routes.dart`）。
 ///
 /// 写操作的撤销（fushi/CLAUDE.md §13）：
-/// - 改某句 / 改某角色：执行前给演出稿拍快照（页 / 整份 + 系列声音指派），撤销时
-///   演出稿还是改完时的样子才放回，之后被手改过报 superseded；
+/// - 改某句 / 改某角色：锁内抓取变化的字段，撤销只恢复未被再次修改的字段；
 /// - 发起标注：撤销 = 取消任务（还在跑时）+ 把演出稿与失败账本放回标注前；
 /// - 单句重生成：撤销 = 放回旧音频（保留前已备份）、清单 / 演出稿 / 账本恢复；
 /// - 按句换本地音频 / 按角色批量重生成：执行前把要动的句子与旧音频备份成一份快照，
@@ -43,6 +41,12 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
 
   Future<String> bookKeyOf(CtlCall call) =>
       ttsMangaBookKey(deps, call.params['key'] ?? '');
+
+  Map<String, Object?> mutationPayload(
+    CtlCall call,
+    Map<String, Object?> before,
+    Object? result,
+  ) => (result! as TtsMutationResult).undoPayload;
 
   // 任务 id = `<条目键>@<这一次的标识>`：路由回包里的 `taskId` 只是条目键，同一卷
   // 之后再起的标注 / 生成（本进程里或重启后）也是它，光凭条目键分不清「我起的那
@@ -197,12 +201,9 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
         ),
       ],
       undo: opCustomUndo(
-        capture: (CtlCall call) async {
-          final String bookKey = await bookKeyOf(call);
-          return <String, Object?>{
-            'bookKey': bookKey,
-            ...await captureMangaAnnotateSnapshot(deps, bookKey),
-          };
+        ownedFields: const <String>{'script', 'annotationLedger'},
+        capture: (CtlCall call) async => <String, Object?>{
+          'bookKey': await bookKeyOf(call),
         },
         payloadOf:
             (CtlCall call, Map<String, Object?> before, Object? result) =>
@@ -212,8 +213,10 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
                 },
         describe: (Map<String, Object?> p) =>
             'annotation of ${ttsMangaWireKey('${p['bookKey']}')}',
-        revert: (Map<String, Object?> payload) =>
-            revertMangaAnnotate(deps, payload),
+        restore: ConditionalRestore(
+          (Map<String, Object?> payload, Set<String> fields) =>
+              revertMangaAnnotate(deps, payload, fields),
+        ),
       ),
     ),
     OpDescription(
@@ -303,24 +306,18 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
         ),
       ],
       undo: opCustomUndo(
-        capture: (CtlCall call) async => captureMangaLineSnapshot(
-          deps,
-          await bookKeyOf(call),
-          call.params['line'] ?? '',
-        ),
-        payloadOf:
-            (CtlCall call, Map<String, Object?> before, Object? result) =>
-                <String, Object?>{
-                  ...before,
-                  if (result is Map) 'revision': result['revision'],
-                  if (result is Map && result['addedCharacter'] != null)
-                    'addedCharacter': result['addedCharacter'],
-                },
+        ownedFields: mangaLineFields,
+        payloadOf: mutationPayload,
         describe: (Map<String, Object?> p) =>
             'page ${(p['page'] is int ? p['page']! as int : 0) + 1} of '
             '${ttsMangaWireKey('${p['bookKey']}')}',
-        revert: (Map<String, Object?> payload) =>
-            revertMangaLineEdit(deps, payload),
+        restore: ConditionalRestore(
+          (Map<String, Object?> payload, Set<String> fields) =>
+              mangaAudioWriteGate.run(
+                payload['bookKey']! as String,
+                () => revertMangaLineEdit(deps, payload, fields),
+              ),
+        ),
       ),
     ),
     OpDescription(
@@ -370,27 +367,17 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
         ),
       ],
       undo: opCustomUndo(
-        capture: (CtlCall call) async {
-          final String bookKey = await bookKeyOf(call);
-          final bool series = '${call.body['scope'] ?? ''}'.trim() == 'series';
-          return captureMangaCharacterSnapshot(
-            deps,
-            bookKey,
-            series ? await ttsMangaSeriesKey(deps, bookKey) : null,
-          );
-        },
-        payloadOf:
-            (CtlCall call, Map<String, Object?> before, Object? result) =>
-                <String, Object?>{
-                  ...before,
-                  if (result is Map) 'revision': result['revision'],
-                  if (result is Map && result['seriesRevision'] != null)
-                    'seriesRevision': result['seriesRevision'],
-                },
+        ownedFields: mangaCharacterFields,
+        payloadOf: mutationPayload,
         describe: (Map<String, Object?> p) =>
             'cast of ${ttsMangaWireKey('${p['bookKey']}')}',
-        revert: (Map<String, Object?> payload) =>
-            revertMangaCharacterEdit(deps, payload),
+        restore: ConditionalRestore(
+          (Map<String, Object?> payload, Set<String> fields) =>
+              mangaAudioWriteGate.run(
+                payload['bookKey']! as String,
+                () => revertMangaCharacterEdit(deps, payload, fields),
+              ),
+        ),
       ),
     ),
     OpDescription(
@@ -410,29 +397,17 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
         ),
       ],
       undo: opCustomUndo(
-        capture: (CtlCall call) async {
-          final String bookKey = await bookKeyOf(call);
-          final String lineId = call.params['line'] ?? '';
-          return <String, Object?>{
-            'bookKey': bookKey,
-            'lineId': lineId,
-            ...await captureMangaRegenSnapshot(deps, bookKey, lineId),
-          };
-        },
-        payloadOf:
-            (CtlCall call, Map<String, Object?> before, Object? result) =>
-                <String, Object?>{
-                  ...before,
-                  if (result is Map) ...<String, Object?>{
-                    'file': result['file'],
-                    'seed': result['seed'],
-                    'backup': result['backup'],
-                  },
-                },
+        ownedFields: mangaRegenFields,
+        payloadOf: mutationPayload,
         describe: (Map<String, Object?> p) =>
             'line ${p['lineId']} seed ${p['seed']}',
-        revert: (Map<String, Object?> payload) =>
-            revertMangaRegen(deps, payload),
+        restore: ConditionalRestore(
+          (Map<String, Object?> payload, Set<String> fields) =>
+              mangaAudioWriteGate.run(
+                payload['bookKey']! as String,
+                () => revertMangaRegen(deps, payload, fields),
+              ),
+        ),
       ),
     ),
     OpDescription(
@@ -472,6 +447,7 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
         ),
       ],
       undo: opCustomUndo(
+        ownedFields: mangaReplacementFields,
         capture: (CtlCall call) async => <String, Object?>{
           'bookKey': await bookKeyOf(call),
         },
@@ -485,8 +461,10 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
         describe: (Map<String, Object?> p) =>
             '${p['replaced'] ?? 0} lines of '
             '${ttsMangaWireKey('${p['bookKey']}')} to local audio',
-        revert: (Map<String, Object?> payload) =>
-            revertMangaLineBatch(deps, payload),
+        restore: ConditionalRestore(
+          (Map<String, Object?> payload, Set<String> fields) =>
+              revertMangaLineBatch(deps, payload, fields),
+        ),
       ),
     ),
     OpDescription(
@@ -523,6 +501,7 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
         ),
       ],
       undo: opCustomUndo(
+        ownedFields: mangaRegenFields,
         capture: (CtlCall call) async => <String, Object?>{
           'bookKey': await bookKeyOf(call),
         },
@@ -535,8 +514,10 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
                 },
         describe: (Map<String, Object?> p) =>
             'regenerate ${p['name']} of ${ttsMangaWireKey('${p['bookKey']}')}',
-        revert: (Map<String, Object?> payload) =>
-            revertMangaLineBatch(deps, payload),
+        restore: ConditionalRestore(
+          (Map<String, Object?> payload, Set<String> fields) =>
+              revertMangaLineBatch(deps, payload, fields),
+        ),
       ),
     ),
     OpDescription(
@@ -571,19 +552,21 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
           'it again.',
       risk: OpRisk.write,
       params: const <OpParam>[_keyParam],
-      undo: kit.inverseRouteUndo(
-        payloadOf: (CtlCall call, Object? result) => <String, Object?>{
-          'id': result is Map && result['render'] is Map
-              ? (result['render']! as Map)['id']
-              : null,
-        },
+      undo: opCustomUndo(
+        ownedFields: const <String>{'status'},
+        payloadOf:
+            (CtlCall call, Map<String, Object?> before, Object? result) =>
+                <String, Object?>{
+                  'key': result is Map ? result['key'] : null,
+                  'id': result is Map && result['render'] is Map
+                      ? (result['render']! as Map)['id']
+                      : null,
+                },
         describe: (Map<String, Object?> p) => 'render job ${p['id']}',
-        inverse: (Map<String, Object?> payload) async {
-          final Object? id = payload['id'];
-          if (id == null) throw const CtlFailure.notFound('没有任务 id');
-          await deps.renderQueue().retry('$id');
-          return null;
-        },
+        restore: ConditionalRestore(
+          (Map<String, Object?> payload, Set<String> fields) =>
+              restoreCancelledTtsJob(deps.renderQueue(), payload, fields),
+        ),
       ),
     ),
     OpDescription(
@@ -616,50 +599,59 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
         ),
       ],
       undo: opCustomUndo(
-        capture: (CtlCall call) async {
-          final String bookKey = await bookKeyOf(call);
-          return <String, Object?>{
-            'bookKey': bookKey,
-            'before': await captureAudiobookRegistration(
-              deps.appModel.database,
-              bookKey,
-            ),
-          };
+        ownedFields: const <String>{
+          'alignmentPath',
+          'alignmentFormat',
+          'audioRoot',
+          'audioPathsJson',
+          'cues',
+          'positionMs',
         },
-        payloadOf:
-            (CtlCall call, Map<String, Object?> before, Object? result) =>
-                <String, Object?>{
-                  ...before,
-                  if (result is Map) 'revision': result['revision'],
-                  if (result is Map) 'manifest': result['manifest'],
-                },
+        payloadOf: mutationPayload,
         describe: (Map<String, Object?> p) =>
             'manga audio of ${ttsMangaWireKey('${p['bookKey']}')} '
             'from ${p['manifest']}',
-        revert: (Map<String, Object?> payload) async {
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> fields,
+        ) async {
           final String bookKey = '${payload['bookKey']}';
           final TtsRenderJob? job = deps.renderQueue().latestFor(bookKey);
           if (job != null && !job.isTerminal) {
             return const OpUndoOutcome.failed('这一卷正在生成，结束后再撤销');
           }
-          final String? now = await audiobookRegistrationRevision(
-            deps.appModel.database,
+          return mangaAudioWriteGate.run(
             bookKey,
+            () => deps.appModel.database.transaction(() async {
+              final String? now = await audiobookRegistrationRevision(
+                deps.appModel.database,
+                bookKey,
+              );
+              if (now == null || now != payload['revision']) {
+                return const OpUndoOutcome.superseded('导入之后这一卷的有声成品又被改过，没有覆盖');
+              }
+              final Object? before = payload['before'];
+              if (before is! Map) {
+                return const OpUndoOutcome.failed('撤销载荷里没有导入前的登记');
+              }
+              // 用户后来又播放过，保留新断点。旧凭据没有位置后态时也不猜。
+              final int position = await AudiobookRepository(
+                deps.appModel.database,
+              ).readPositionMs(bookKey);
+              await restoreAudiobookRegistration(
+                deps.appModel.database,
+                bookKey,
+                <String, Object?>{
+                  ...Map<String, Object?>.from(before),
+                  if (!fields.contains('positionMs') ||
+                      payload['positionMs'] != position)
+                    'positionMs': position,
+                },
+              );
+              return const OpUndoOutcome.done();
+            }),
           );
-          if (now == null || now != payload['revision']) {
-            return const OpUndoOutcome.superseded('导入之后这一卷的有声成品又被改过，没有覆盖');
-          }
-          final Object? before = payload['before'];
-          if (before is! Map) {
-            return const OpUndoOutcome.failed('撤销载荷里没有导入前的登记');
-          }
-          await restoreAudiobookRegistration(
-            deps.appModel.database,
-            bookKey,
-            Map<String, Object?>.from(before),
-          );
-          return const OpUndoOutcome.done();
-        },
+        }),
       ),
     ),
     ..._describePackageOps(kit, deps),
@@ -667,6 +659,16 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
 }
 
 /// 有声漫画导出包（`.fushi-manga-audio`）：导出、导入、任务查询 / 取消。
+const Set<String> mangaPackageFields = <String>{
+  'createdBooks',
+  'script',
+  'audio',
+  'drama',
+  'registration',
+  'series',
+  'collectionMembers',
+};
+
 List<OpDescription> _describePackageOps(OpDescribeKit kit, TtsCtlDeps deps) {
   const String root = kTtsMangaPackageCtlRoot;
   Future<OpTaskStatus> packageStatus(String taskId) async {
@@ -777,6 +779,7 @@ List<OpDescription> _describePackageOps(OpDescribeKit kit, TtsCtlDeps deps) {
         OpParam.boolean('wait', description: 'Wait until the import finishes.'),
       ],
       undo: opCustomUndo(
+        ownedFields: mangaPackageFields,
         payloadOf:
             (CtlCall call, Map<String, Object?> before, Object? result) =>
                 <String, Object?>{
@@ -786,7 +789,13 @@ List<OpDescription> _describePackageOps(OpDescribeKit kit, TtsCtlDeps deps) {
                 },
         describe: (Map<String, Object?> p) =>
             'manga audio package ${p['file']}',
-        revert: (Map<String, Object?> payload) async {
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> fields,
+        ) async {
+          if (!fields.containsAll(mangaPackageFields)) {
+            return const OpUndoOutcome.failed('导入包的撤销范围不完整');
+          }
           final Object? runId = payload['runId'];
           if (runId == null) return const OpUndoOutcome.done();
           final MangaAudioPackageTask? task = deps.packageTasks().byId(
@@ -807,7 +816,7 @@ List<OpDescription> _describePackageOps(OpDescribeKit kit, TtsCtlDeps deps) {
             'superseded' => OpUndoOutcome.superseded(result.message),
             _ => OpUndoOutcome.failed(result.message),
           };
-        },
+        }),
       ),
     ),
     OpDescription(

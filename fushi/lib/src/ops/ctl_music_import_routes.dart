@@ -400,23 +400,16 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           throw CtlFailure.rejected('$path 里认不出 DVD / 蓝光盘或 .iso 镜像');
         }
         final FushiDatabase db = deps.database();
-        final Set<String> before = <String>{
-          for (final MusicDiscSourceRow d in await db.listMusicDiscSources())
-            d.discUid,
-        };
         final MusicDiscRegisterReport report = await registerMusicDiscs(
           deps.discService(db),
           discs,
         );
-        final List<MusicDiscSourceRow> after = await db.listMusicDiscSources();
         return <String, Object?>{
           if (report.albumUids.isEmpty) 'ok': false,
           'albums': report.albumUids,
           // 这次新登记的盘（之前已在曲库里的只刷新路径，不算新增；撤销只移除这些）。
-          'added': <String>[
-            for (final MusicDiscSourceRow d in after)
-              if (!before.contains(d.discUid)) d.discUid,
-          ],
+          'added': report.added.keys.toList(),
+          'registrationStamps': report.added,
           'failed': <Object?>[
             for (final MapEntry<String, Exception> f in report.failures.entries)
               <String, Object?>{
@@ -624,15 +617,16 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
         final String id = call.params['id'] ?? '';
         final bool? enabled = call.optBool('enabled');
         if (enabled == null) throw const CtlFailure.badRequest('enabled 缺失');
-        final InstalledMusicPlugin? plugin = await _installed(manager, id);
+        final InstalledMusicPlugin? plugin = await manager
+            .changeInstalledEnabled(id, enabled);
         if (plugin == null) {
           throw CtlFailure.notFound('没装插件 $id（见 music plugins）');
         }
-        await manager.setEnabled(id, enabled);
         return <String, Object?>{
           'id': id,
           'enabled': enabled,
           'previous': plugin.enabled,
+          'digest': plugin.info?.digest,
         };
       },
       availability: music,

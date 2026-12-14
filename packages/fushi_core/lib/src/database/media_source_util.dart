@@ -13,6 +13,14 @@ import 'dart:convert';
 import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 import 'package:path/path.dart' as p;
 
+/// 本地来源的传输落库串（`MediaSources.transport`，持久化名冻结）。判「来源是不是本机目录」
+/// 一律走 [isLocalSourceTransport]，不在各处手写 `transport == 'local'`。
+const String kLocalSourceTransport = 'local';
+
+/// [transport] 是否是本机目录来源。
+bool isLocalSourceTransport(String transport) =>
+    transport == kLocalSourceTransport;
+
 /// 归一化来源根路径：
 /// - 本地（transport=='local'）：统一正斜杠分隔符、去掉末尾斜杠（盘符根如 `C:/` 保留）。
 /// - 网络（sftp/ftp/http）：保 scheme 原样，仅去末尾斜杠（不动 scheme 后的 `//`）。
@@ -22,7 +30,7 @@ String normalizeSourceRootPath(String raw, {required String transport}) {
   if (raw.isEmpty) {
     return raw;
   }
-  final bool isLocal = transport == 'local';
+  final bool isLocal = isLocalSourceTransport(transport);
   // 本地统一分隔符为正斜杠；网络保 scheme（含 `://`）。
   String result = isLocal ? raw.replaceAll(r'\', '/') : raw;
 

@@ -5,19 +5,8 @@ library;
 import 'package:fushi_cli/src/ctl_routes.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart';
 
-/// 把 [CtlFailure] 变成撤销结论（404 = 对象已不在 → superseded）。
-Future<OpUndoOutcome> opUndoGuard(Future<OpUndoOutcome> Function() body) async {
-  try {
-    return await body();
-  } on CtlFailure catch (failure) {
-    return failure.status == 404
-        ? OpUndoOutcome.superseded(failure.message)
-        : OpUndoOutcome.failed(failure.message ?? failure.code);
-  }
-}
-
 /// 自定义撤销：[capture]（可空）抓前态，[payloadOf] 用前态 + 结果拼载荷，
-/// [revert] 自己判 done / superseded / failed（[CtlFailure] 统一兜成结论）。
+/// [restore] 由后端在写入边界比较并还原。
 OpUndo opCustomUndo({
   Future<Map<String, Object?>> Function(CtlCall call)? capture,
   required Map<String, Object?> Function(
@@ -26,15 +15,21 @@ OpUndo opCustomUndo({
     Object? result,
   )
   payloadOf,
-  required Future<OpUndoOutcome> Function(Map<String, Object?> payload) revert,
+  OpUndoAroundRun? aroundRun,
+  required Set<String> ownedFields,
+  Set<String> Function(Map<String, Object?> payload)? affectedFields,
+  required ConditionalRestore restore,
   String? Function(Map<String, Object?> payload)? describe,
 }) => OpUndo(
   capture: capture,
+  aroundRun: aroundRun,
   record: (CtlCall call, Map<String, Object?> before, Object? result) {
     final Map<String, Object?> payload = payloadOf(call, before, result);
     return OpUndoRecord(payload: payload, after: describe?.call(payload));
   },
-  revert: (Map<String, Object?> payload) => opUndoGuard(() => revert(payload)),
+  ownedFields: ownedFields,
+  affectedFields: affectedFields,
+  restore: restore,
 );
 
 /// 字符串列表（JSON 往返后的 `List<dynamic>` 也认）。

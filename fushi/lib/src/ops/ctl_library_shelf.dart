@@ -395,6 +395,23 @@ class LibraryCtlShelf {
     return _collectionJson(renamed, (await _db.getCollectionItems(id)).length);
   }
 
+  /// 在调用方事务内核对真实成员（包括未展示的成员）、标签和封面。
+  Future<bool> removeCreatedCollection(
+    int id,
+    String? name,
+    String? type,
+  ) async {
+    final MediaCollectionRow current = await _requireCollection(id);
+    if (name != current.name ||
+        type != current.collectionType ||
+        current.coverPath != null ||
+        (await _db.getCollectionItems(id)).isNotEmpty ||
+        (await _db.getTagsForCollection(id)).isNotEmpty) {
+      return false;
+    }
+    return await _db.deleteMediaCollection(id) == 1;
+  }
+
   /// 删合集：只删合集与成员引用（连同合集自有封面文件），绝不删条目本身（与合集
   /// 详情页「删除合集」默认选项一致）。
   Future<Map<String, Object?>> deleteCollection(int id) async {
@@ -616,6 +633,7 @@ class LibraryCtlShelf {
     final List<Map<String, Object?>> results = <Map<String, Object?>>[];
     for (final String name in tags) {
       BookTagRow? tag = await findTag(name);
+      final bool created = tag == null;
       if (tag == null) {
         if (!create) {
           results.add(<String, Object?>{
@@ -632,7 +650,13 @@ class LibraryCtlShelf {
         continue;
       }
       await addTagToHost(_db, tag.id, media: ref, collectionId: collectionId);
-      results.add(<String, Object?>{'tag': tag.name, 'status': 'added'});
+      results.add(<String, Object?>{
+        'tag': tag.name,
+        'id': tag.id,
+        'created': created,
+        'color': formatLibraryCtlColor(tag.colorValue),
+        'status': 'added',
+      });
     }
     return <String, Object?>{
       if (results.any((Map<String, Object?> r) => r['status'] == 'missing'))
@@ -666,7 +690,11 @@ class LibraryCtlShelf {
         media: ref,
         collectionId: collectionId,
       );
-      results.add(<String, Object?>{'tag': tag.name, 'status': 'removed'});
+      results.add(<String, Object?>{
+        'tag': tag.name,
+        'id': tag.id,
+        'status': 'removed',
+      });
     }
     return <String, Object?>{
       'target': key?.wire ?? 'collection:$collectionId',
@@ -812,6 +840,23 @@ class LibraryCtlShelf {
         format,
       ),
     };
+  }
+
+  Future<bool> removeCreatedBookmark(
+    int id,
+    Map<String, Object?> expected,
+  ) async {
+    final BookmarkRow? row = await (_db.select(
+      _db.bookmarks,
+    )..where(($BookmarksTable t) => t.id.equals(id))).getSingleOrNull();
+    if (row == null ||
+        row.label != expected['label'] ||
+        row.createdAt != expected['createdAt'] ||
+        row.sectionIndex + 1 != (expected['chapter'] ?? expected['page'])) {
+      return false;
+    }
+    await BookmarkRepository(_db).removeBookmarkById(id);
+    return true;
   }
 
   Future<Map<String, Object?>> removeBookmark(int id) async {
@@ -1021,11 +1066,22 @@ class LibraryCtlShelf {
           'key': key.wire,
           'completed': completed,
           'positionMs': after?.lastPositionMs ?? 0,
+          'completedAt': after?.completedAt?.millisecondsSinceEpoch,
         };
       case LibraryCtlStore.game:
         throw const CtlFailure.rejected('游戏的游玩状态请用 game 命令设置');
     }
-    return <String, Object?>{'key': key.wire, 'completed': completed};
+    final String bookKey = key.store == LibraryCtlStore.book
+        ? key.id
+        : (await _requireSrt(key)).bookKey;
+    final EpubBookRow? after = await _db.getEpubBook(bookKey);
+    return <String, Object?>{
+      'key': key.wire,
+      'completed': completed,
+      'bookKey': bookKey,
+      'completedAt': after?.completedAt?.millisecondsSinceEpoch,
+      'completedStampAt': after?.completedStampAt,
+    };
   }
 }
 

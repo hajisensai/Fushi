@@ -20,6 +20,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_engine/foundation/engine_notifier.dart';
+import 'package:fushi_engine/model_assets/model_write_revision.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_server.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
 import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
@@ -378,6 +379,7 @@ class GptSovitsInstaller extends EngineChangeNotifier {
 
   /// 在途安装登记：同步占位防并发重入，完成信号给「删除」等。
   final LocalInstallRun _inFlight = LocalInstallRun();
+  final ModelWriteRevision commandVersion = ModelWriteRevision();
 
   bool _cancelled = false;
   HttpClient? _client;
@@ -389,18 +391,22 @@ class GptSovitsInstaller extends EngineChangeNotifier {
     notifyListeners();
   }
 
-  void cancel() {
-    if (!isBusy) return;
-    _cancelled = true;
-    _client?.close(force: true);
-    _tar?.kill();
+  /// 取消进行中的安装。撤销正占用时排在它之后执行（不吞掉用户的取消）。
+  Future<void> cancel() {
+    if (!isBusy) return Future<void>.value();
+    return commandVersion.advanceThen(() {
+      if (!isBusy) return;
+      _cancelled = true;
+      _client?.close(force: true);
+      _tar?.kill();
+    });
   }
 
   /// 取消并等安装函数真正返回（下载 client / 子进程 / 文件句柄都已收尾）。
   /// 「删除」必须先等它，再动安装目录。
-  Future<void> cancelAndWait() {
-    cancel();
-    return _inFlight.idle;
+  Future<void> cancelAndWait() async {
+    await cancel();
+    await _inFlight.idle;
   }
 
   /// 装进 [installDir] 下的专属子目录（[gptSovitsPackageDir]）。返回装好的布局；
@@ -411,7 +417,7 @@ class GptSovitsInstaller extends EngineChangeNotifier {
     required GptSovitsPackageSource source,
     required GptSovitsPackageVariant variant,
   }) async {
-    if (!_inFlight.tryBegin()) return null;
+    if (commandVersion.busy || !_inFlight.tryBegin()) return null;
     try {
       return await _install(
         installDir: installDir,

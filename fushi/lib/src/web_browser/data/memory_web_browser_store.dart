@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/entity_write_gate.dart';
 
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/web_browser/data/web_browser_store.dart';
@@ -8,7 +9,9 @@ import 'package:fushi/src/web_browser/data/web_browser_store.dart';
 /// `notifyListeners`。
 ///
 /// [clock] 可注入（测试固定时间）；缺省 `DateTime.now`。
-class MemoryWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
+class MemoryWebBrowserStore extends ChangeNotifier
+    with BookmarkNotifications
+    implements WebBrowserStore {
   MemoryWebBrowserStore({DateTime Function()? clock})
     : _clock = clock ?? DateTime.now;
 
@@ -136,6 +139,18 @@ class MemoryWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
     return siblings.isEmpty ? 0 : siblings.last.position + 1;
   }
 
+  final EntityWriteGate<String> _writes = EntityWriteGate<String>();
+
+  @override
+  Future<T> bookmarkTransaction<T>(Future<T> Function() action) =>
+      batchBookmarks(
+        () => _writes.runReentrant('bookmarks', action),
+        notifyListeners,
+      );
+
+  @override
+  Future<WebBrowserBookmark?> bookmarkById(int id) async => _bookmarks[id];
+
   @override
   Future<List<WebBrowserBookmark>> bookmarks({int? parentId}) async =>
       List<WebBrowserBookmark>.unmodifiable(_children(parentId));
@@ -164,7 +179,7 @@ class MemoryWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
     required String title,
     required Uri url,
     int? parentId,
-  }) async {
+  }) => _writes.runReentrant('bookmarks', () async {
     final int id = _nextBookmarkId++;
     _bookmarks[id] = WebBrowserBookmark(
       id: id,
@@ -174,24 +189,25 @@ class MemoryWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
       position: _nextPosition(parentId),
       createdAt: _clock(),
     );
-    notifyListeners();
+    bookmarkChanged(notifyListeners);
     return id;
-  }
+  });
 
   @override
-  Future<int> addFolder({required String title, int? parentId}) async {
-    final int id = _nextBookmarkId++;
-    _bookmarks[id] = WebBrowserBookmark(
-      id: id,
-      title: title,
-      url: null,
-      parentId: parentId,
-      position: _nextPosition(parentId),
-      createdAt: _clock(),
-    );
-    notifyListeners();
-    return id;
-  }
+  Future<int> addFolder({required String title, int? parentId}) =>
+      _writes.runReentrant('bookmarks', () async {
+        final int id = _nextBookmarkId++;
+        _bookmarks[id] = WebBrowserBookmark(
+          id: id,
+          title: title,
+          url: null,
+          parentId: parentId,
+          position: _nextPosition(parentId),
+          createdAt: _clock(),
+        );
+        bookmarkChanged(notifyListeners);
+        return id;
+      });
 
   /// [parentId] 只有显式传入才改；要移到根目录用 [moveToRoot]。Drift 版同口径：
   /// 契约里 `int? parentId` 为 null 表示「不改」。
@@ -203,7 +219,7 @@ class MemoryWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
     int? parentId,
     int? position,
     bool moveToRoot = false,
-  }) async {
+  }) => _writes.runReentrant('bookmarks', () async {
     final WebBrowserBookmark? old = _bookmarks[id];
     if (old == null) return;
     final int? newParent = moveToRoot ? null : (parentId ?? old.parentId);
@@ -219,8 +235,8 @@ class MemoryWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
       createdAt: old.createdAt,
     );
     if (position != null) _renumber(newParent, pinned: id, at: position);
-    notifyListeners();
-  }
+    bookmarkChanged(notifyListeners);
+  });
 
   /// [candidate] 是否就是 [id] 自己或其子孙（防止把文件夹移进自己）。
   bool _isSelfOrDescendant(int candidate, int id) {
@@ -254,19 +270,37 @@ class MemoryWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
   }
 
   @override
-  Future<void> deleteBookmark(int id) async {
-    final List<int> stack = <int>[id];
-    while (stack.isNotEmpty) {
-      final int current = stack.removeLast();
-      if (_bookmarks.remove(current) == null) continue;
-      stack.addAll(
-        _bookmarks.values
-            .where((WebBrowserBookmark b) => b.parentId == current)
-            .map((WebBrowserBookmark b) => b.id),
-      );
-    }
-    notifyListeners();
-  }
+  Future<BookmarkRestoreResult> restoreBookmarks(BookmarkRestore snapshot) =>
+      _writes.runReentrant('bookmarks', () async {
+        final BookmarkRestoreResult? conflict = snapshot.conflict(
+          _bookmarks.values,
+        );
+        if (conflict != null) return conflict;
+        for (final WebBrowserBookmark b in snapshot.tree) {
+          _bookmarks[b.id] = b;
+          if (_nextBookmarkId <= b.id) _nextBookmarkId = b.id + 1;
+        }
+        final WebBrowserBookmark root = snapshot.tree.first;
+        _renumber(root.parentId, pinned: root.id, at: root.position);
+        bookmarkChanged(notifyListeners);
+        return BookmarkRestoreResult.restored;
+      });
+
+  @override
+  Future<void> deleteBookmark(int id) =>
+      _writes.runReentrant('bookmarks', () async {
+        final List<int> stack = <int>[id];
+        while (stack.isNotEmpty) {
+          final int current = stack.removeLast();
+          if (_bookmarks.remove(current) == null) continue;
+          stack.addAll(
+            _bookmarks.values
+                .where((WebBrowserBookmark b) => b.parentId == current)
+                .map((WebBrowserBookmark b) => b.id),
+          );
+        }
+        bookmarkChanged(notifyListeners);
+      });
 
   // ── 标签页会话 ─────────────────────────────────────────────────────
 

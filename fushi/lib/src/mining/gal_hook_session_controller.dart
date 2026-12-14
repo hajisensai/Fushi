@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_core/entity_write_gate.dart';
 
 import 'package:fushi/src/mining/adts_duration.dart';
 import 'package:fushi/src/mining/gal_game_exit_watch.dart';
@@ -4251,12 +4252,41 @@ class GalHookSessionController extends ChangeNotifier {
     int? threadId, {
     String? threadKey,
     bool remember = false,
-  }) async {
+    bool Function()? ifCurrent,
+  }) {
+    final int generation = _operationGeneration;
+    return _selectionWrites.run('thread', () async {
+      if (generation != _operationGeneration || ifCurrent?.call() == false) {
+        return false;
+      }
+      return _selectTextThread(
+        threadId,
+        threadKey,
+        remember,
+        generation,
+        ifCurrent,
+      );
+    });
+  }
+
+  // UI、自动选择与条件还原排在同一条队列。逐句选轨只串行同一句。
+  final EntityWriteGate<String> _selectionWrites = EntityWriteGate<String>();
+
+  Future<bool> _selectTextThread(
+    int? threadId,
+    String? threadKey,
+    bool remember,
+    int generation,
+    bool Function()? ifCurrent,
+  ) async {
     final EngineHookGalAudioSource? engine = _engineSource;
     // WebSocket/剪贴板等外部 Hook 线程没有 native helper，也仍需由 app 级状态
     // 驱动工作台与浮窗过滤；有 helper 时再同步其 native thread id。
     final bool selected =
         engine == null || await engine.selectTextThread(threadId);
+    if (generation != _operationGeneration || ifCurrent?.call() == false) {
+      return false;
+    }
     if (selected) {
       _selectedTextThreadKey = threadKey == null || threadKey.isEmpty
           ? null
@@ -4364,7 +4394,25 @@ class GalHookSessionController extends ChangeNotifier {
   /// 抓不到（该轨在该句窗口内无 PCM）返回 false 并记结构化事件，绝不静默改状态。
   /// 注意 source_ptr 只在**本次会话内**稳定（见 [EngineHookGalAudioSource.
   /// selectedAudioSourcePtr] 的 TODO），因此本映射刻意只活在内存里，不做跨会话持久化。
-  Future<bool> setLineVoiceTrack(String lineId, int sourcePtr) async {
+  Future<bool> setLineVoiceTrack(
+    String lineId,
+    int sourcePtr, {
+    bool Function()? ifCurrent,
+  }) {
+    final int generation = _operationGeneration;
+    return _selectionWrites.run('line:$lineId', () async {
+      if (generation != _operationGeneration || ifCurrent?.call() == false) {
+        return false;
+      }
+      return _setLineVoiceTrack(lineId, sourcePtr, ifCurrent);
+    });
+  }
+
+  Future<bool> _setLineVoiceTrack(
+    String lineId,
+    int sourcePtr,
+    bool Function()? ifCurrent,
+  ) async {
     final EngineHookGalAudioSource? engine = _engineSource;
     final TexthookerLineEntry? entry = _textService.entryById(lineId);
     final int timestamp = _lineTimestampCache[lineId] ?? 0;
@@ -4417,6 +4465,7 @@ class GalHookSessionController extends ChangeNotifier {
       );
       return false;
     }
+    if (ifCurrent?.call() == false) return false;
     _lineVoiceCache[lineId] = slice;
     _trimCache(_lineVoiceCache);
     _lineVoiceSourcePtr[lineId] = sourcePtr;

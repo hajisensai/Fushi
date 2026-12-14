@@ -322,6 +322,44 @@ void main() {
     expect(stored.entries.single.misrecognitions, <String>['結衣']);
   });
 
+  test('专名表撤销保留独立生成信息，并拒绝覆盖二次编辑', () async {
+    const String key = 'work:1';
+    const SubtitleGlossary expected = SubtitleGlossary(
+      entries: <SubtitleGlossaryEntry>[
+        SubtitleGlossaryEntry(ja: '唯', userEdited: true),
+      ],
+      userEditedAt: 20,
+    );
+    const SubtitleGlossary previous = SubtitleGlossary(
+      entries: <SubtitleGlossaryEntry>[SubtitleGlossaryEntry(ja: '澪')],
+      userEditedAt: 10,
+    );
+    store.rows[key] = SubtitleGlossary(
+      entries: expected.entries,
+      userEditedAt: 20,
+      generatedAt: 30,
+      sourceFingerprint: 'new',
+    );
+    Future<bool> restore() => service.restoreGlossaryIfCurrent(
+      workKey: key,
+      language: VideoSubtitleLanguage.japanese,
+      expected: expected,
+      previous: previous,
+    );
+    expect(await restore(), isTrue);
+    expect(store.rows[key]!.entries.single.ja, '澪');
+    expect(store.rows[key]!.entries.single.userEdited, isFalse);
+    expect(store.rows[key]!.userEditedAt, 10);
+    expect(store.rows[key]!.generatedAt, 30);
+    expect(store.rows[key]!.sourceFingerprint, 'new');
+    store.rows[key] = SubtitleGlossary(
+      entries: expected.entries,
+      userEditedAt: 40,
+    );
+    expect(await restore(), isFalse);
+    expect(store.rows[key]!.userEditedAt, 40);
+  });
+
   test('专名表按 language 分表：zh 读写 `<workKey>:zh`，不碰日语那张；非法值 400', () async {
     CtlCall get(Map<String, String> query) => CtlCall(
       method: 'GET',

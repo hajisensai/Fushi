@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/media/online/host/online_write_gate.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -452,8 +453,21 @@ class _OnlineCtl {
       throw CtlFailure.rejected('仓库是明文 http：确认信任后加 --insecure 重试（$url）');
     }
     final OnlineSourceHost<Object?, Object?> host = await _host(kind);
-    await _hostErrors(() => host.addStore(url, allowInsecure: insecure));
-    return <String, Object?>{'kind': kind.name, 'url': url};
+    return onlineWriteGate.runReentrant(kind.name, () async {
+      final Set<String> existing = <String>{
+        for (final ExtensionStoreEntry e in host.extensionStores) e.indexUrl,
+      };
+      await _hostErrors(() => host.addStore(url, allowInsecure: insecure));
+      final List<String> added = <String>[
+        for (final ExtensionStoreEntry e in host.extensionStores)
+          if (!existing.contains(e.indexUrl)) e.indexUrl,
+      ];
+      return <String, Object?>{
+        'kind': kind.name,
+        'url': url,
+        'addedUrl': added.singleOrNull,
+      };
+    });
   }
 
   Future<Object?> removeRepo(CtlCall call) async {
@@ -694,6 +708,7 @@ class _OnlineCtl {
             'extension': row.extensionPackage,
             'baseUrl': row.baseUrl,
             'enabled': enabled.contains(_mihonSourceKey(row)),
+            'sourceEnabled': row.enabled,
             'pinned': row.pinned,
           },
       ],
@@ -1015,6 +1030,16 @@ class _OnlineCtl {
     context.ref.invalidate(srtBooksProvider);
   }
 
+  Future<OnlineShelfWrite<EpubBookRow>> _addManga(
+    OnlineMangaLibraryEntry entry,
+  ) => captureOnlineShelfWrite<EpubBookRow>(
+    appModel.database,
+    () => appModel.onlineSourcesHost
+        .onlineMangaLibraryService(OnlineMangaRuntimeKind.mihon)
+        .add(entry),
+    (EpubBookRow row) => row.bookKey,
+  );
+
   Future<Object?> addWork(CtlCall call) async {
     final OnlineSourceKind kind = _kind(call);
     final String sourceId = call.params['sourceId']!;
@@ -1030,15 +1055,22 @@ class _OnlineCtl {
         if (novel.chapters.isEmpty) {
           throw const CtlFailure.rejected('作品没有章节，无法加入书架');
         }
-        final String bookKey = await _lnReaderLibrary(manager).ensureBook(
-          plugin: plugin,
-          novel: novel,
-          pendingText: t.novel_online_chapter_pending,
-        );
+        final LnReaderOnlineLibrary library = _lnReaderLibrary(manager);
+        final OnlineShelfWrite<String> shelf =
+            await captureOnlineShelfWrite<String>(
+              library.database,
+              () => library.ensureBook(
+                plugin: plugin,
+                novel: novel,
+                pendingText: t.novel_online_chapter_pending,
+              ),
+              (String key) => key,
+            );
         _refreshBookShelf();
         return <String, Object?>{
           'kind': kind.name,
-          'bookKey': bookKey,
+          'bookKey': shelf.result,
+          ...shelf.receipt,
           'title': novel.name,
           'chapters': novel.chapters.length,
         };
@@ -1051,12 +1083,12 @@ class _OnlineCtl {
           ctx,
           url,
         );
-        final EpubBookRow row = await appModel.onlineSourcesHost
-            .onlineMangaLibraryService(OnlineMangaRuntimeKind.mihon)
-            .add(fetched);
+        final OnlineShelfWrite<EpubBookRow> shelf = await _addManga(fetched);
+        final EpubBookRow row = shelf.result;
         return <String, Object?>{
           'kind': kind.name,
           'bookKey': row.bookKey,
+          ...shelf.receipt,
           'title': fetched.series.title,
           'chapters': fetched.chapters.length,
         };
@@ -1103,9 +1135,8 @@ class _OnlineCtl {
         );
         // 与「AI 下载」/作品页「下载全部」同一服务：先进书架，再把选中的未锁章节入
         // 漫画下载队列（任务在「浏览 › 下载」可见可控）。
-        final EpubBookRow row = await appModel.onlineSourcesHost
-            .onlineMangaLibraryService(OnlineMangaRuntimeKind.mihon)
-            .add(fetched);
+        final OnlineShelfWrite<EpubBookRow> shelf = await _addManga(fetched);
+        final EpubBookRow row = shelf.result;
         final OnlineMangaLibraryEntry entry =
             OnlineMangaLibraryEntry.tryParse(row.sourceMetadata) ?? fetched;
         final List<OnlineMangaChapter> ordered = _mangaReadingOrder(entry);
@@ -1124,6 +1155,7 @@ class _OnlineCtl {
         return <String, Object?>{
           'kind': kind.name,
           'bookKey': row.bookKey,
+          ...shelf.receipt,
           'title': entry.series.title,
           'queued': pending.length,
           // 这一批的身份：同一本书可以再入队别的批次，「这次入队了哪些任务」只有
@@ -1131,6 +1163,10 @@ class _OnlineCtl {
           'jobIds': <String>[
             for (final MangaDownloadJobRow job in jobs) job.jobId,
           ],
+          'jobCreatedAt': <String, int>{
+            for (final MangaDownloadJobRow job in jobs)
+              job.jobId: job.createdAt,
+          },
           'lockedSkipped': picked.length - pending.length,
         };
       case OnlineSourceKind.anime:
@@ -1223,6 +1259,19 @@ class _OnlineCtl {
 
   // ── 漫画章节下载队列（下载页「漫画」分区，MangaDownloadService）──────────
 
+  // 撤销只允许原任务的受控转换。暂停后任务若被手动重试并失败，不能再替用户重试。
+  void _checkDownloadState(CtlCall call, String status, int? createdAt) {
+    final Object? expected = call.body['expected'];
+    if (expected == null) return;
+    if (expected is! Map ||
+        expected['status'] is! List ||
+        !(expected['status'] as List).contains(status) ||
+        (expected.containsKey('createdAt') &&
+            expected['createdAt'] != createdAt)) {
+      throw const CtlFailure.conflict('任务已经变化');
+    }
+  }
+
   Future<MangaDownloadJobRow> _requireMangaJob(String id) async {
     final MangaDownloadJobRow? row = await appModel.database
         .getMangaDownloadJob(id);
@@ -1245,58 +1294,67 @@ class _OnlineCtl {
 
   /// 下载页漫画任务行「取消」：排队 / 暂停的直接改状态，正在下的中止；半成品
   /// 目录都删。
-  Future<Object?> cancelMangaDownload(CtlCall call) async {
-    final String id = call.params['id']!;
-    final MangaDownloadJobRow row = await _requireMangaJob(id);
-    if (!isMangaDownloadJobUnfinished(row.status)) {
-      throw CtlFailure.conflict('任务已结束，不能取消（当前：${row.status}）');
-    }
-    await appModel.mangaDownloadService.cancel(id);
-    return ctlMangaDownloadJobJson(await _requireMangaJob(id));
-  }
+  Future<Object?> cancelMangaDownload(CtlCall call) =>
+      withMangaQueueWrite(() async {
+        final String id = call.params['id']!;
+        final MangaDownloadJobRow row = await _requireMangaJob(id);
+        _checkDownloadState(call, row.status, row.createdAt);
+        if (!isMangaDownloadJobUnfinished(row.status)) {
+          throw CtlFailure.conflict('任务已结束，不能取消（当前：${row.status}）');
+        }
+        await appModel.mangaDownloadService.cancel(id);
+        return ctlMangaDownloadJobJson(await _requireMangaJob(id));
+      });
 
   /// 下载页漫画任务行「暂停」：只对排队 / 下载中成立；已落地的页留着续跑。
-  Future<Object?> pauseMangaDownload(CtlCall call) async {
-    final String id = call.params['id']!;
-    final MangaDownloadJobRow row = await _requireMangaJob(id);
-    if (!isMangaDownloadJobInFlight(row.status)) {
-      throw CtlFailure.conflict('只有排队 / 下载中的任务能暂停（当前：${row.status}）');
-    }
-    await appModel.mangaDownloadService.pause(id);
-    return ctlMangaDownloadJobJson(await _requireMangaJob(id));
-  }
+  Future<Object?> pauseMangaDownload(CtlCall call) =>
+      withMangaQueueWrite(() async {
+        final String id = call.params['id']!;
+        final MangaDownloadJobRow row = await _requireMangaJob(id);
+        _checkDownloadState(call, row.status, row.createdAt);
+        if (!isMangaDownloadJobInFlight(row.status)) {
+          throw CtlFailure.conflict('只有排队 / 下载中的任务能暂停（当前：${row.status}）');
+        }
+        await appModel.mangaDownloadService.pause(id);
+        return ctlMangaDownloadJobJson(await _requireMangaJob(id));
+      });
 
   /// 下载页漫画任务行「恢复」：只对暂停的任务成立，排回原位置续跑。
-  Future<Object?> resumeMangaDownload(CtlCall call) async {
-    final String id = call.params['id']!;
-    final MangaDownloadJobRow row = await _requireMangaJob(id);
-    if (row.status != MangaDownloadJobStatus.paused) {
-      throw CtlFailure.conflict('只有暂停的任务能恢复（当前：${row.status}）');
-    }
-    await appModel.mangaDownloadService.resume(id);
-    return ctlMangaDownloadJobJson(await _requireMangaJob(id));
-  }
+  Future<Object?> resumeMangaDownload(CtlCall call) =>
+      withMangaQueueWrite(() async {
+        final String id = call.params['id']!;
+        final MangaDownloadJobRow row = await _requireMangaJob(id);
+        _checkDownloadState(call, row.status, row.createdAt);
+        if (row.status != MangaDownloadJobStatus.paused) {
+          throw CtlFailure.conflict('只有暂停的任务能恢复（当前：${row.status}）');
+        }
+        await appModel.mangaDownloadService.resume(id);
+        return ctlMangaDownloadJobJson(await _requireMangaJob(id));
+      });
 
   /// 下载页漫画任务行「重试」：只对 failed / cancelled 成立。
-  Future<Object?> retryMangaDownload(CtlCall call) async {
-    final String id = call.params['id']!;
-    final MangaDownloadJobRow row = await _requireMangaJob(id);
-    if (row.status != MangaDownloadJobStatus.failed &&
-        row.status != MangaDownloadJobStatus.cancelled) {
-      throw CtlFailure.conflict('只有失败 / 已取消的任务能重试（当前：${row.status}）');
-    }
-    await appModel.mangaDownloadService.retry(id);
-    return ctlMangaDownloadJobJson(await _requireMangaJob(id));
-  }
+  Future<Object?> retryMangaDownload(CtlCall call) =>
+      withMangaQueueWrite(() async {
+        final String id = call.params['id']!;
+        final MangaDownloadJobRow row = await _requireMangaJob(id);
+        _checkDownloadState(call, row.status, row.createdAt);
+        if (row.status != MangaDownloadJobStatus.failed &&
+            row.status != MangaDownloadJobStatus.cancelled) {
+          throw CtlFailure.conflict('只有失败 / 已取消的任务能重试（当前：${row.status}）');
+        }
+        await appModel.mangaDownloadService.retry(id);
+        return ctlMangaDownloadJobJson(await _requireMangaJob(id));
+      });
 
   /// 删任务行（正在下的先取消）；不删已下载的章节内容。
-  Future<Object?> removeMangaDownload(CtlCall call) async {
-    final String id = call.params['id']!;
-    _requireConfirm(call, '删除漫画下载任务');
-    await _requireMangaJob(id);
-    await appModel.mangaDownloadService.remove(id);
-    return null;
-  }
+  Future<Object?> removeMangaDownload(CtlCall call) =>
+      withMangaQueueWrite(() async {
+        final String id = call.params['id']!;
+        _requireConfirm(call, '删除漫画下载任务');
+        await _requireMangaJob(id);
+        await appModel.mangaDownloadService.remove(id);
+        return null;
+      });
 
   /// 下载页「清除已完成」：删掉 done / failed / cancelled 的任务行。
   Future<Object?> clearMangaDownloads(CtlCall call) async {
@@ -1356,81 +1414,90 @@ class _OnlineCtl {
   }
 
   /// 下载页「暂停」：中止传输、保留 `.part`，之后 resume 续传。
-  Future<Object?> pauseEpisodeDownload(CtlCall call) async {
-    final InterconnectDownloadManager manager = _episodeManager();
-    final String id = call.params['id']!;
-    final InterconnectDownloadTask task = _requireEpisode(manager, id);
-    if (!manager.canPause(id)) {
-      throw CtlFailure.conflict('任务不能暂停（当前：${task.status.name}）');
-    }
-    manager.pause(id);
-    return _episodeJson(manager, _requireEpisode(manager, id));
-  }
+  Future<Object?> pauseEpisodeDownload(CtlCall call) =>
+      onlineWriteGate.runReentrant('episode:${call.params['id']}', () async {
+        final InterconnectDownloadManager manager = _episodeManager();
+        final String id = call.params['id']!;
+        final InterconnectDownloadTask task = _requireEpisode(manager, id);
+        _checkDownloadState(call, task.status.name, task.startedAt);
+        if (!manager.canPause(id)) {
+          throw CtlFailure.conflict('任务不能暂停（当前：${task.status.name}）');
+        }
+        manager.pause(id);
+        return _episodeJson(manager, _requireEpisode(manager, id));
+      });
 
   /// 下载页「继续」/「重试」：同一个 [InterconnectDownloadManager.resume]，它的
   /// future 要到任务结束才完成，所以不等；进度用 `source anime-dl get` 查。
-  Future<Object?> resumeEpisodeDownload(CtlCall call) async {
-    final InterconnectDownloadManager manager = _episodeManager();
-    final String id = call.params['id']!;
-    final InterconnectDownloadTask task = _requireEpisode(manager, id);
-    if (!manager.canRestart(id)) {
-      throw CtlFailure.conflict('任务不能继续（当前：${task.status.name}）');
-    }
-    unawaited(manager.resume(id));
-    return _episodeJson(manager, _requireEpisode(manager, id));
-  }
+  Future<Object?> resumeEpisodeDownload(CtlCall call) =>
+      onlineWriteGate.runReentrant('episode:${call.params['id']}', () async {
+        final InterconnectDownloadManager manager = _episodeManager();
+        final String id = call.params['id']!;
+        final InterconnectDownloadTask task = _requireEpisode(manager, id);
+        _checkDownloadState(call, task.status.name, task.startedAt);
+        if (!manager.canRestart(id)) {
+          throw CtlFailure.conflict('任务不能继续（当前：${task.status.name}）');
+        }
+        unawaited(manager.resume(id));
+        return _episodeJson(manager, _requireEpisode(manager, id));
+      });
 
   /// 下载页「删除」：未完成任务 = 放弃（`deleteFiles` 时连 `.part` 删掉，否则只移出
   /// 列表、`.part` 留着续传）；已完成任务只清记录（成品删除走媒体库删除，那条链
   /// 还要处理库行与播放句柄）。在下的任务先暂停。
-  Future<Object?> removeEpisodeDownload(CtlCall call) async {
-    final InterconnectDownloadManager manager = _episodeManager();
-    final String id = call.params['id']!;
-    _requireConfirm(call, '删除剧集下载任务');
-    final InterconnectDownloadTask task = _requireEpisode(manager, id);
-    final bool deleteFiles = call.optBool('deleteFiles') ?? false;
-    if (task.isRunning) {
-      throw const CtlFailure.conflict('任务还在下载，先 pause 再删除');
-    }
-    if (task.status == InterconnectDownloadStatus.completed) {
-      if (!deleteFiles) {
-        manager.clearTask(id);
+  Future<Object?> removeEpisodeDownload(CtlCall call) =>
+      onlineWriteGate.runReentrant('episode:${call.params['id']}', () async {
+        final InterconnectDownloadManager manager = _episodeManager();
+        final String id = call.params['id']!;
+        _requireConfirm(call, '删除剧集下载任务');
+        final InterconnectDownloadTask task = _requireEpisode(manager, id);
+        _checkDownloadState(call, task.status.name, task.startedAt);
+        final bool deleteFiles = call.optBool('deleteFiles') ?? false;
+        if (task.isRunning) {
+          throw const CtlFailure.conflict('任务还在下载，先 pause 再删除');
+        }
+        if (task.status == InterconnectDownloadStatus.completed) {
+          if (call.optBool('unfinishedOnly') == true) {
+            throw const CtlFailure.conflict('已下载完成，保留成品');
+          }
+          if (!deleteFiles) {
+            manager.clearTask(id);
+            return null;
+          }
+          if (!canDeleteCompletedDownloadFiles(task)) {
+            throw const CtlFailure.badRequest(
+              '这条已完成任务没有可删的成品（只有视频扩展源剧集可连文件删除），'
+              '去掉 --delete-files 只清记录',
+            );
+          }
+          // 下载页「删除并删文件」同一条：按文件找库行走媒体库删除链 / 只删孤儿文件，
+          // 删掉了才移出记录；删不掉把原因回给 CLI。
+          VideoLibraryDeleteResult? outcome;
+          final bool done = await deleteCompletedInterconnectDownloadFiles(
+            database: appModel.database,
+            pipeline: appModel.downloadCenter.videoDownloadPipelineService,
+            manager: manager,
+            task: task,
+            report: (VideoLibraryDeleteResult result) => outcome = result,
+          );
+          if (!done) {
+            throw CtlFailure.conflict(
+              '成品没删掉，任务保留：${describeCtlVideoDeleteFailure(outcome)}',
+            );
+          }
+          return <String, Object?>{
+            'id': id,
+            'deletedRows': outcome?.deleted ?? 0,
+            'deletedFile': task.destPath,
+          };
+        }
+        if (deleteFiles) {
+          await manager.discard(id);
+        } else {
+          manager.clearTask(id);
+        }
         return null;
-      }
-      if (!canDeleteCompletedDownloadFiles(task)) {
-        throw const CtlFailure.badRequest(
-          '这条已完成任务没有可删的成品（只有视频扩展源剧集可连文件删除），'
-          '去掉 --delete-files 只清记录',
-        );
-      }
-      // 下载页「删除并删文件」同一条：按文件找库行走媒体库删除链 / 只删孤儿文件，
-      // 删掉了才移出记录；删不掉把原因回给 CLI。
-      VideoLibraryDeleteResult? outcome;
-      final bool done = await deleteCompletedInterconnectDownloadFiles(
-        database: appModel.database,
-        pipeline: appModel.downloadCenter.videoDownloadPipelineService,
-        manager: manager,
-        task: task,
-        report: (VideoLibraryDeleteResult result) => outcome = result,
-      );
-      if (!done) {
-        throw CtlFailure.conflict(
-          '成品没删掉，任务保留：${describeCtlVideoDeleteFailure(outcome)}',
-        );
-      }
-      return <String, Object?>{
-        'id': id,
-        'deletedRows': outcome?.deleted ?? 0,
-        'deletedFile': task.destPath,
-      };
-    }
-    if (deleteFiles) {
-      await manager.discard(id);
-    } else {
-      manager.clearTask(id);
-    }
-    return null;
-  }
+      });
 
   // ── 扩展启停 / 源启停 · 置顶 · 偏好 · 筛选浏览 ───────────────────────────
 
@@ -1841,7 +1908,22 @@ class _OnlineCtl {
       _playbackTarget(call) ??
       (throw const CtlFailure.conflict('没有正在播放的视频或有声书'));
 
-  Future<Object?> playbackStatus(CtlCall call) async {
+  Future<Object?> playbackStatus(CtlCall call) async => _playbackSnapshot(call);
+
+  // UI 的播放控制不经过 ctl。进入对应播放器的命令前，在同一个同步段重新核对身份与拥有的字段。
+  void _checkPlayback(CtlCall call) {
+    final Object? expected = call.body['expected'];
+    if (expected is! Map) return;
+    final Map<String, Object?> current = _playbackSnapshot(call);
+    if (current['active'] != true ||
+        expected.keys.any(
+          (Object? field) => current[field] != expected[field],
+        )) {
+      throw const CtlFailure.conflict('播放状态已改变');
+    }
+  }
+
+  Map<String, Object?> _playbackSnapshot(CtlCall call) {
     switch (_playbackTarget(call)) {
       case null:
         return <String, Object?>{'active': false};
@@ -1882,91 +1964,102 @@ class _OnlineCtl {
     '未知动作：$action（pause | resume | toggle | next | prev）',
   );
 
-  Future<Object?> playbackControl(CtlCall call) async {
-    final String action = call.requireString('action');
-    if (_requireTarget(call) == CtlPlaybackTarget.video) {
-      final (VideoPlaybackRemote remote, _) = _requireVideo();
+  Future<Object?> playbackControl(CtlCall call) => onlineWriteGate.runReentrant(
+    'playback',
+    () async {
+      final String action = call.requireString('action');
+      _checkPlayback(call);
+      if (_requireTarget(call) == CtlPlaybackTarget.video) {
+        final (VideoPlaybackRemote remote, _) = _requireVideo();
+        switch (action) {
+          case 'pause':
+            await remote.pause();
+          case 'resume' || 'play':
+            await remote.play();
+          case 'toggle':
+            await remote.toggle();
+          case 'next':
+            await remote.nextCue();
+          case 'prev':
+            await remote.previousCue();
+          default:
+            _unknownAction(action);
+        }
+        return ctlVideoPlaybackJson(remote.snapshot());
+      }
+      final AudiobookPlayerController controller = _requirePlayer();
       switch (action) {
         case 'pause':
-          await remote.pause();
+          await controller.pause();
         case 'resume' || 'play':
-          await remote.play();
+          // play() 的 Future 在部分后端挂到暂停才 settle（BUG-1736），不能等。
+          unawaited(controller.play());
         case 'toggle':
-          await remote.toggle();
+          if (controller.isPlaying) {
+            await controller.pause();
+          } else {
+            unawaited(controller.play());
+          }
         case 'next':
-          await remote.nextCue();
+          await controller.skipToNextCue();
         case 'prev':
-          await remote.previousCue();
+          await controller.skipToPrevCue();
         default:
           _unknownAction(action);
       }
-      return ctlVideoPlaybackJson(remote.snapshot());
-    }
-    final AudiobookPlayerController controller = _requirePlayer();
-    switch (action) {
-      case 'pause':
-        await controller.pause();
-      case 'resume' || 'play':
-        // play() 的 Future 在部分后端挂到暂停才 settle（BUG-1736），不能等。
-        unawaited(controller.play());
-      case 'toggle':
-        if (controller.isPlaying) {
-          await controller.pause();
+      return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
+    },
+  );
+
+  Future<Object?> playbackSeek(CtlCall call) => onlineWriteGate.runReentrant(
+    'playback',
+    () async {
+      final Object? raw = call.body['seconds'] ?? call.query['seconds'];
+      final double? seconds = raw is num
+          ? raw.toDouble()
+          : double.tryParse('$raw');
+      if (seconds == null) throw const CtlFailure.badRequest('seconds 必须是数字');
+      final bool relative = call.optBool('relative') ?? false;
+      final int deltaMs = (seconds * 1000).round();
+      _checkPlayback(call);
+      if (_requireTarget(call) == CtlPlaybackTarget.video) {
+        final (VideoPlaybackRemote remote, VideoPlaybackSnapshot snapshot) =
+            _requireVideo();
+        if (relative) {
+          // 与快捷键 ←/→ 同一入口（controller.seekRelative，含连按基准累积）。
+          await remote.seekByMs(deltaMs);
         } else {
-          unawaited(controller.play());
+          final int total = snapshot.durationMs ?? 0;
+          await remote.seekToMs(
+            total > 0 ? deltaMs.clamp(0, total) : (deltaMs < 0 ? 0 : deltaMs),
+          );
         }
-      case 'next':
-        await controller.skipToNextCue();
-      case 'prev':
-        await controller.skipToPrevCue();
-      default:
-        _unknownAction(action);
-    }
-    return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
-  }
-
-  Future<Object?> playbackSeek(CtlCall call) async {
-    final Object? raw = call.body['seconds'] ?? call.query['seconds'];
-    final double? seconds = raw is num
-        ? raw.toDouble()
-        : double.tryParse('$raw');
-    if (seconds == null) throw const CtlFailure.badRequest('seconds 必须是数字');
-    final bool relative = call.optBool('relative') ?? false;
-    final int deltaMs = (seconds * 1000).round();
-    if (_requireTarget(call) == CtlPlaybackTarget.video) {
-      final (VideoPlaybackRemote remote, VideoPlaybackSnapshot snapshot) =
-          _requireVideo();
-      if (relative) {
-        // 与快捷键 ←/→ 同一入口（controller.seekRelative，含连按基准累积）。
-        await remote.seekByMs(deltaMs);
-      } else {
-        final int total = snapshot.durationMs ?? 0;
-        await remote.seekToMs(
-          total > 0 ? deltaMs.clamp(0, total) : (deltaMs < 0 ? 0 : deltaMs),
-        );
+        return ctlVideoPlaybackJson(remote.snapshot());
       }
-      return ctlVideoPlaybackJson(remote.snapshot());
-    }
-    final AudiobookPlayerController controller = _requirePlayer();
-    final int targetMs = relative
-        // 汇点：远程相对跳转的基准（发给播放器的 seek 命令）。
-        ? controller.globalPosition.sinkMs + deltaMs
-        : deltaMs;
-    final int total = controller.totalDuration.inMilliseconds;
-    // 有声书面板整书进度条同一入口（跨文件拆分在控制器里做）。
-    await controller.seekGlobalMs(
-      total > 0 ? targetMs.clamp(0, total) : (targetMs < 0 ? 0 : targetMs),
-      jumpSource: JumpSource.remote,
-    );
-    return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
-  }
+      final AudiobookPlayerController controller = _requirePlayer();
+      final int targetMs = relative
+          // 汇点：远程相对跳转的基准（发给播放器的 seek 命令）。
+          ? controller.globalPosition.sinkMs + deltaMs
+          : deltaMs;
+      final int total = controller.totalDuration.inMilliseconds;
+      // 有声书面板整书进度条同一入口（跨文件拆分在控制器里做）。
+      await controller.seekGlobalMs(
+        total > 0 ? targetMs.clamp(0, total) : (targetMs < 0 ? 0 : targetMs),
+        jumpSource: JumpSource.remote,
+      );
+      return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
+    },
+  );
 
-  Future<Object?> playbackRate(CtlCall call) async {
+  Future<Object?> playbackRate(
+    CtlCall call,
+  ) => onlineWriteGate.runReentrant('playback', () async {
     final Object? raw = call.body['rate'] ?? call.query['rate'];
     final double? rate = raw is num ? raw.toDouble() : double.tryParse('$raw');
     if (rate == null || rate < 0.25 || rate > 4) {
       throw const CtlFailure.badRequest('rate 必须在 0.25–4 之间');
     }
+    _checkPlayback(call);
     if (_requireTarget(call) == CtlPlaybackTarget.video) {
       final (VideoPlaybackRemote remote, _) = _requireVideo();
       // 页内倍速菜单同一入口（夹取 + 按 bookUid 持久化）。
@@ -1976,7 +2069,7 @@ class _OnlineCtl {
     final AudiobookPlayerController controller = _requirePlayer();
     await controller.setSpeed(rate);
     return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
-  }
+  });
 
   // ── 页面导航 ────────────────────────────────────────────────────────────
 
@@ -2046,16 +2139,26 @@ CtlOnlineTask startCtlNovelDownloadTask({
   );
   unawaited(() async {
     try {
-      final String bookKey = await download.run(
-        plugin: plugin,
-        novel: novel,
-        chapters: chapters,
-        policy: const DuplicatePolicy.suffix(),
-        onProgress: (int done, int total) => task.done = done,
-        isCancelled: () => task.cancelRequested,
-      );
+      final OnlineShelfWrite<String> shelf =
+          await captureOnlineShelfWrite<String>(
+            download.database,
+            () => download.run(
+              plugin: plugin,
+              novel: novel,
+              chapters: chapters,
+              policy: const DuplicatePolicy.suffix(),
+              onProgress: (int done, int total) => task.done = done,
+              isCancelled: () => task.cancelRequested,
+            ),
+            (String key) => key,
+          );
       onShelfChanged();
-      tasks.finish(task, status: 'done', resultKey: bookKey);
+      tasks.finish(
+        task,
+        status: 'done',
+        resultKey: shelf.result,
+        bookReceipt: shelf.receipt,
+      );
     } on LnReaderDownloadCancelled {
       tasks.finish(task, status: 'cancelled');
     } on LnReaderChapterDownloadException catch (error) {

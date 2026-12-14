@@ -161,6 +161,7 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("import_drafts").projecting(),
     op("change").projecting(),
     op("note_fields_if").projecting(),
+    op("revert_edits").projecting(),
     op("merge_notes").projecting(),
     op("sched").projecting(),
     op("deck_delete").projecting(),

@@ -4,6 +4,10 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
     show VideoSourceScrapeConfirmation, VideoSourceScrapeTaskController;
 import 'package:fushi_engine/media/video/metadata/video_work_claim_snapshot.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
+import 'package:fushi_engine/media/video/subtitle/library_subtitle_fill.dart'
+    show subtitleFileStamp, deleteSubtitleIfCurrent;
 import 'package:fushi_engine/media/video/video_subtitle_source.dart'
     show SubtitleTrackOff, SubtitleTrackRef;
 import 'package:path/path.dart' as p;
@@ -12,11 +16,13 @@ import 'package:fushi/src/media/video/subtitle/library_subtitle_fill_entry.dart'
     show librarySubtitleFillController;
 import 'package:fushi/src/ops/ctl_video_support.dart'
     show CtlVideoWorkId, ctlVideoConfirmationId;
+import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.dart'
+    show appVideoSubtitleService;
+import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_video_organize.dart';
 import 'package:fushi/src/ops/op_task_status.dart';
-import 'package:fushi/src/ops/op_descriptions_library.dart'
-    show OpUndoScope, opScopedSnapshotUndo, opUndoDisplay;
+import 'package:fushi/src/ops/op_descriptions_library.dart' show opUndoDisplay;
 
 /// 视频库、播放器遥控、字幕的操作描述（spec `docs/specs/2026-10-26-ai-operations-agent-design.md` §4）。
 ///
@@ -375,7 +381,14 @@ OpUndo _claimUndo(
           'work': _map(payload['snapshot'])['unitKey'],
           'identity': payload['claimed'],
         }),
-  revert: (Map<String, Object?> payload) async {
+  ownedFields: _videoClaimFields,
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> ownedFields,
+  ) async {
+    if (!ownedFields.containsAll(_videoClaimFields)) {
+      return const OpUndoOutcome.superseded();
+    }
     if (payload['skip'] == true) return const OpUndoOutcome.done();
     final VideoWorkClaimSnapshot snapshot;
     try {
@@ -406,7 +419,7 @@ OpUndo _claimUndo(
       case VideoWorkClaimRevertStatus.failed:
         return OpUndoOutcome.failed(result.message ?? 'failed');
     }
-  },
+  }),
 );
 
 // ─────────────────────────────────────────────────────────────────────────
@@ -426,34 +439,95 @@ String? _selectedTrack(Object? response) {
   return null;
 }
 
-/// 主 / 副字幕选择的快照撤销（选轨、导入都会持久化选择）。
-OpUndo _subtitleSelectionUndo(
+/// 只读写本次遥控的字段。换集时页对象可能不变，实体身份必须用 activeBookUid。
+/// 同步快照与下发命令之间没有 await，避免枚举字幕文件期间用户改轨又被覆盖。
+Object? _playerField(VideoPlaybackSnapshot state, String field) =>
+    switch (field) {
+      'volume' => state.volume,
+      'audioTrackId' => state.audioTrackId,
+      'subtitleSource' => state.subtitleSource,
+      'secondarySubtitleSource' => state.secondarySubtitleSource,
+      _ => throw ArgumentError.value(field),
+    };
+
+OpUndo _videoPlayerUndo(
   OpDescribeKit kit,
+  String field,
   Object? Function(CtlCall call, Object? result) newValue,
-) => opScopedSnapshotUndo(
-  bodyKeys: const <String>['secondary'],
-  read: (OpUndoScope scope) async {
-    final Map<String, Object?> state = _map(
-      await kit.callRoute('GET', '$_player/subtitles'),
-    );
-    return state[scope.body['secondary'] == true ? 'secondary' : 'primary'];
+) => opCustomUndo(
+  ownedFields: <String>{
+    field,
+    if (field == 'subtitleSource') 'secondarySubtitleSource',
   },
-  write: (OpUndoScope scope, Object? old) async {
-    final bool secondary = scope.body['secondary'] == true;
-    final String? source = old?.toString();
-    await kit.callRoute(
-      'POST',
-      '$_player/subtitle',
-      body:
-          switch (SubtitleTrackRef.parse(source)) {
-            null || SubtitleTrackOff() => true,
-            _ => false,
+  capture: (CtlCall call) async {
+    final VideoPlaybackRemote? remote = videoPlaybackRemotes.current.value;
+    final VideoPlaybackSnapshot? state = remote?.snapshot();
+    if (remote is! VideoPlayerRemoteControl || state == null) {
+      throw const CtlFailure.conflict('没有就绪的视频播放页');
+    }
+    final String selected =
+        field == 'subtitleSource' && call.body['secondary'] == true
+        ? 'secondarySubtitleSource'
+        : field;
+    return <String, Object?>{
+      'bookUid': (remote as VideoPlayerRemoteControl).activeBookUid,
+      'field': selected,
+      'old': _playerField(state, selected),
+    };
+  },
+  payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+      <String, Object?>{...before, 'new': newValue(call, result)},
+  describe: (Map<String, Object?> payload) => opUndoDisplay(payload['new']),
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> ownedFields,
+  ) async {
+    if (!kit.context.gates.video().isAvailable) {
+      return const OpUndoOutcome.failed('视频模块已关闭');
+    }
+    final String? selected = payload['field'] as String?;
+    final VideoPlaybackRemote? remote = videoPlaybackRemotes.current.value;
+    final VideoPlaybackSnapshot? state = remote?.snapshot();
+    if (selected == null ||
+        !ownedFields.contains(selected) ||
+        remote is! VideoPlayerRemoteControl ||
+        state == null) {
+      return const OpUndoOutcome.superseded();
+    }
+    final VideoPlayerRemoteControl control = remote as VideoPlayerRemoteControl;
+    final Object? current = _playerField(state, selected);
+    final Object? expected = payload['new'];
+    final Object? old = payload['old'];
+    if (control.activeBookUid != payload['bookUid'] ||
+        !payload.containsKey('new') ||
+        !payload.containsKey('old') ||
+        current != expected) {
+      return const OpUndoOutcome.superseded();
+    }
+    if (old == expected) return const OpUndoOutcome.done();
+    try {
+      switch (selected) {
+        case 'volume':
+          if (old is! num) return const OpUndoOutcome.failed('缺少原音量');
+          await control.setVolume(old.toDouble());
+        case 'audioTrackId':
+          if (old is! String) return const OpUndoOutcome.failed('缺少原音轨');
+          await control.selectAudioTrack(old);
+        case 'subtitleSource':
+        case 'secondarySubtitleSource':
+          final bool secondary = selected == 'secondarySubtitleSource';
+          final String? source = old as String?;
+          if (SubtitleTrackRef.parse(source) case null || SubtitleTrackOff()) {
+            await control.subtitleOff(secondary: secondary);
+          } else {
+            await control.selectSubtitle(source!, secondary: secondary);
           }
-          ? <String, Object?>{'off': true, 'secondary': secondary}
-          : <String, Object?>{'source': source, 'secondary': secondary},
-    );
-  },
-  newValue: newValue,
+      }
+    } on VideoRemoteFailure catch (e) {
+      return OpUndoOutcome.failed(e.message);
+    }
+    return const OpUndoOutcome.done();
+  }),
 );
 
 const OpParam _secondaryParam = OpParam.boolean(
@@ -481,19 +555,10 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) => <OpDescription>[
       OpParam.number('volume', description: 'Volume 0-100.'),
       OpParam.boolean('mute', description: 'Toggle mute instead.'),
     ],
-    undo: opScopedSnapshotUndo(
-      read: (OpUndoScope scope) async =>
-          _map(await kit.callRoute('GET', _player))['volume'],
-      write: (OpUndoScope scope, Object? old) async {
-        if (old is! num) return;
-        await kit.callRoute(
-          'POST',
-          '$_player/volume',
-          body: <String, Object?>{'volume': old},
-        );
-      },
-      newValue: (CtlCall call, Object? result) => _map(result)['volume'],
-      compareBy: (Object? v) => v is num ? (v * 10).round() : v,
+    undo: _videoPlayerUndo(
+      kit,
+      'volume',
+      (CtlCall call, Object? result) => _map(result)['volume'],
     ),
   ),
   OpDescription(
@@ -516,18 +581,10 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) => <OpDescription>[
         required: true,
       ),
     ],
-    undo: opScopedSnapshotUndo(
-      read: (OpUndoScope scope) async =>
-          _selectedTrack(await kit.callRoute('GET', '$_player/audio-tracks')),
-      write: (OpUndoScope scope, Object? old) async {
-        if (old == null) return;
-        await kit.callRoute(
-          'POST',
-          '$_player/audio-track',
-          body: <String, Object?>{'id': '$old'},
-        );
-      },
-      newValue: (CtlCall call, Object? result) =>
+    undo: _videoPlayerUndo(
+      kit,
+      'audioTrackId',
+      (CtlCall call, Object? result) =>
           _selectedTrack(result) ?? call.body['id'],
     ),
   ),
@@ -557,8 +614,9 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) => <OpDescription>[
       OpParam.boolean('off', description: 'Turn the subtitle off.'),
       _secondaryParam,
     ],
-    undo: _subtitleSelectionUndo(
+    undo: _videoPlayerUndo(
       kit,
+      'subtitleSource',
       (CtlCall call, Object? result) => _map(
         result,
       )[call.body['secondary'] == true ? 'secondary' : 'primary'],
@@ -581,8 +639,9 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) => <OpDescription>[
       ),
       _secondaryParam,
     ],
-    undo: _subtitleSelectionUndo(
+    undo: _videoPlayerUndo(
       kit,
+      'subtitleSource',
       (CtlCall call, Object? result) => _map(result)['subtitle'],
     ),
   ),
@@ -826,20 +885,6 @@ const OpParam _collectionIdParam = OpParam.integer(
   description: 'Collection id (whole season); or give bookUid.',
 );
 
-/// 文件状态指纹（撤销时判断「之后被改过」）。
-Map<String, Object?>? _fileStamp(String path) {
-  try {
-    final FileStat stat = File(path).statSync();
-    if (stat.type == FileSystemEntityType.notFound) return null;
-    return <String, Object?>{
-      'size': stat.size,
-      'modified': stat.modified.millisecondsSinceEpoch,
-    };
-  } on FileSystemException {
-    return null;
-  }
-}
-
 /// 文件系统时间戳粒度的宽限（FAT 2 秒、部分网络盘更粗）。
 const int _mtimeSlackMs = 2000;
 
@@ -860,34 +905,35 @@ OpUndo _subtitleFileUndo() => opCustomUndo(
     return <String, Object?>{
       ...before,
       'path': path,
-      if (path != null) 'stamp': _fileStamp(path),
+      if (path != null) 'stamp': subtitleFileStamp(path),
     };
   },
   describe: (Map<String, Object?> p) =>
       p['path'] == null ? 'no subtitle written' : opUndoDisplay(p['path']),
-  revert: (Map<String, Object?> payload) async {
-    final String? path = payload['path']?.toString();
+  ownedFields: const <String>{'installedPath'},
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> ownedFields,
+  ) async {
+    if (!ownedFields.contains('installedPath')) {
+      return const OpUndoOutcome.superseded();
+    }
+    final String? path = payload['path'] as String?;
     if (path == null) return const OpUndoOutcome.done();
-    final Map<String, Object?>? now = _fileStamp(path);
-    if (now == null) {
-      return const OpUndoOutcome.superseded(
-        'the subtitle file is already gone',
-      );
-    }
     final int startedAt = (payload['startedAt'] as num?)?.toInt() ?? 0;
-    if ((now['modified']! as int) < startedAt - _mtimeSlackMs) {
+    final Object? stamp = payload['stamp'];
+    if (stamp is! String ||
+        !deleteSubtitleIfCurrent(
+          path,
+          stamp,
+          earliestModified: startedAt - _mtimeSlackMs,
+        )) {
       return const OpUndoOutcome.superseded(
-        'the subtitle file predates this download; left untouched',
+        'the subtitle file is missing or changed',
       );
     }
-    if (!OpDescribeKit.sameJson(now, payload['stamp'])) {
-      return const OpUndoOutcome.superseded(
-        'the subtitle file was modified after the download',
-      );
-    }
-    await File(path).delete();
     return const OpUndoOutcome.done();
-  },
+  }),
 );
 
 List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
@@ -980,33 +1026,55 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
         spread: true,
       ),
     ],
-    undo: opScopedSnapshotUndo(
-      // `language` 也进作用域：撤销要写回同一门语言的那张表。
-      bodyKeys: const <String>['bookUid', 'collectionId', 'language'],
-      read: (OpUndoScope scope) async => _map(
-        await kit.callRoute(
-          'GET',
-          '$_video/subtitle-glossary',
-          body: scope.body,
+    undo: opCustomUndo(
+      ownedFields: _glossaryFields,
+      // 正向读和保存也在一个事务内，防止记错被本次写入覆盖的表。
+      aroundRun:
+          (Future<Object?> Function() run, Map<String, Object?> before) =>
+              kit.context.appModel.database.transaction(run),
+      capture: (CtlCall call) async => <String, Object?>{
+        'old': _map(
+          await kit.callRoute(
+            'GET',
+            '$_video/subtitle-glossary',
+            body: call.body,
+          ),
         ),
-      )['entries'],
-      write: (OpUndoScope scope, Object? old) async {
-        await kit.callRoute(
-          'PUT',
-          '$_video/subtitle-glossary',
-          body: <String, Object?>{
-            ...scope.body,
-            'entries': old is List ? old : const <Object?>[],
-          },
-        );
       },
-      newValue: (CtlCall call, Object? result) => _map(result)['entries'],
-      // 写回时改过的条目会被标 userEdited：比较只看内容。
-      compareBy: (Object? v) => <Object?>[
-        if (v is List)
-          for (final Object? e in v)
-            <String, Object?>{..._map(e)}..remove('userEdited'),
-      ],
+      payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
+          <String, Object?>{'old': before['old'], 'new': _map(result)},
+      restore: ConditionalRestore((
+        Map<String, Object?> payload,
+        Set<String> ownedFields,
+      ) async {
+        if (!ownedFields.containsAll(_glossaryFields)) {
+          return const OpUndoOutcome.superseded();
+        }
+        final Map<String, Object?> old = _map(payload['old']);
+        final Map<String, Object?> written = _map(payload['new']);
+        final Object? key = written['workKey'];
+        final VideoSubtitleLanguage? language = VideoSubtitleLanguage.fromTag(
+          '${written['language']}',
+        );
+        if (key is! String ||
+            language == null ||
+            old['workKey'] != key ||
+            old['language'] != language.tag) {
+          return const OpUndoOutcome.superseded();
+        }
+        final bool restored =
+            await appVideoSubtitleService(
+              kit.context.appModel,
+            ).restoreGlossaryIfCurrent(
+              workKey: key,
+              language: language,
+              expected: SubtitleGlossary.fromJson(written),
+              previous: SubtitleGlossary.fromJson(old),
+            );
+        return restored
+            ? const OpUndoOutcome.done()
+            : const OpUndoOutcome.superseded();
+      }),
     ),
   ),
   OpDescription(
@@ -1095,12 +1163,23 @@ List<OpDescription> _describeSubtitleOps(OpDescribeKit kit) => <OpDescription>[
       payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
           <String, Object?>{'jobId': _map(result)['jobId']?.toString()},
       describe: (Map<String, Object?> p) => 'subtitle fill ${p['jobId']}',
-      revert: (Map<String, Object?> payload) async {
+      ownedFields: _subtitleFillFields,
+      restore: ConditionalRestore((
+        Map<String, Object?> payload,
+        Set<String> ownedFields,
+      ) async {
+        if (!ownedFields.containsAll(_subtitleFillFields)) {
+          return const OpUndoOutcome.superseded();
+        }
         final String? jobId = payload['jobId']?.toString();
         if (jobId == null) return const OpUndoOutcome.done();
-        await librarySubtitleFillController(kit.context.appModel).undo(jobId);
-        return const OpUndoOutcome.done();
-      },
+        final int undone = await librarySubtitleFillController(
+          kit.context.appModel,
+        ).undo(jobId);
+        return undone > 0
+            ? const OpUndoOutcome.done()
+            : const OpUndoOutcome.superseded();
+      }),
     ),
   ),
   OpDescription(
@@ -1175,3 +1254,18 @@ const OpParam _subtitleLanguageParam = OpParam.string(
   description: 'Spoken language: ja (Japanese, default) or zh (Mandarin).',
   enumValues: <String>['ja', 'zh'],
 );
+
+/// 以下后端命令必须整组还原，字段授权不足时不能执行其中一部分。
+const Set<String> _videoClaimFields = <String>{
+  'metadataTree',
+  'scrapeMeta',
+  'title',
+  'coverPath',
+  'sidecarArtifacts',
+  'scrapedImages',
+};
+const Set<String> _glossaryFields = <String>{'entries', 'userEditedAt'};
+const Set<String> _subtitleFillFields = <String>{
+  'subtitleSource',
+  'subtitleFiles',
+};

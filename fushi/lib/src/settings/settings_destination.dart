@@ -779,11 +779,24 @@ typedef SettingsCliCodec = ({
   String help,
 });
 
+/// 非偏好列表由实际写入者生成本机回执，载荷与面向用户的新增结果分开。
+typedef SettingsListCreationUndo = ({
+  Future<Object?> Function(
+    SettingsContext context,
+    Map<String, String> fields,
+    Map<String, Object?> receipt,
+  )
+  add,
+  Future<bool> Function(SettingsContext context, Map<String, Object?> receipt)
+  restore,
+});
+
 /// [SettingsCustomItem.cliList]：可增删的记录列表在控制通道上的操作
 /// （`fushi_cli config items ls|add|set|rm <key>`）。每条记录必须带 `id` 字段。
 class SettingsCliList {
   const SettingsCliList({
     required this.list,
+    this.creationUndo,
     this.add,
     this.update,
     this.remove,
@@ -796,6 +809,9 @@ class SettingsCliList {
 
   final Future<List<Map<String, Object?>>> Function(SettingsContext context)
   list;
+
+  /// 不提供时走偏好写入事务，按真正写入的键与行版本核对。
+  final SettingsListCreationUndo? creationUndo;
 
   /// 新增一条；返回新记录（含 id）。
   final Future<Object?> Function(

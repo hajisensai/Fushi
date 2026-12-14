@@ -32,7 +32,14 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
           'renamed': result is Map ? result['renamed'] : 0,
         },
     describe: (Map<String, Object?> p) => '${p['renamed'] ?? 0} file(s)',
-    revert: (Map<String, Object?> payload) async {
+    ownedFields: _organizePathFields,
+    restore: ConditionalRestore((
+      Map<String, Object?> payload,
+      Set<String> ownedFields,
+    ) async {
+      if (!ownedFields.containsAll(_organizePathFields)) {
+        return const OpUndoOutcome.superseded();
+      }
       final VideoFilenameOrganizePlan? plan = videoOrganizePlanFromJson(
         payload['plan'],
       );
@@ -53,7 +60,7 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
           : OpUndoOutcome.partial(
               '已搬回 ${outcome.reverted} 条，${outcome.errors.length} 条没搬回：$detail',
             );
-    },
+    }),
   );
 
   return <OpDescription>[
@@ -120,7 +127,14 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
           }
           return 'cleared';
         },
-        revert: (Map<String, Object?> payload) async {
+        ownedFields: _episodePinFields,
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> ownedFields,
+        ) async {
+          if (!ownedFields.containsAll(_episodePinFields)) {
+            return const OpUndoOutcome.superseded();
+          }
           final Object? uid = payload['uid'];
           if (uid is! String) return const OpUndoOutcome.failed('撤销载荷缺视频 uid');
           return await restoreVideoEpisodePin(
@@ -131,7 +145,7 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
               )
               ? const OpUndoOutcome.done()
               : const OpUndoOutcome.superseded('这个文件的季集之后又被手动改过');
-        },
+        }),
       ),
     ),
     OpDescription(
@@ -201,7 +215,14 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
           return '${previous is Map ? previous.length : 0} file(s) → '
               '${p['applied'] ?? 'auto'}';
         },
-        revert: (Map<String, Object?> payload) async {
+        ownedFields: const <String>{'sectionOverride'},
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> ownedFields,
+        ) async {
+          if (!ownedFields.contains('sectionOverride')) {
+            return const OpUndoOutcome.superseded();
+          }
           final ({int reverted, int superseded}) r =
               await restoreVideoCollectionSections(
                 kit.context.appModel.database,
@@ -214,7 +235,7 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
               : OpUndoOutcome.partial(
                   '已恢复 ${r.reverted} 个；${r.superseded} 个之后又被改过，保留现状',
                 );
-        },
+        }),
       ),
     ),
     OpDescription(
@@ -415,7 +436,14 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
           final Object? items = previous is Map ? previous['items'] : null;
           return '${items is List ? items.length : 0} file(s)';
         },
-        revert: (Map<String, Object?> payload) async {
+        ownedFields: _regroupFields,
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> ownedFields,
+        ) async {
+          if (!ownedFields.containsAll(_regroupFields)) {
+            return const OpUndoOutcome.superseded();
+          }
           // 什么都没挪（全是 unchanged / 用户亲手放的成员）：没有可撤销的。
           if (payload['previous'] == null) return const OpUndoOutcome.done();
           final VideoRegroupRevert r = await revertVideoRegroup(
@@ -433,7 +461,7 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
                   '已挪回 ${r.reverted} 个；${r.superseded} 个之后又被挪过、'
                   '${r.failed} 个的原作品已不存在，保留现状',
                 );
-        },
+        }),
       ),
     ),
   ];
@@ -472,3 +500,24 @@ const List<OpParam> _organizeParams = <OpParam>[
     enumValues: <String>['filename', 'directories'],
   ),
 ];
+
+/// 以下后端命令必须整组还原，字段授权不足时不能执行其中一部分。
+const Set<String> _organizePathFields = <String>{
+  'videoPath',
+  'sidecarPaths',
+  'folderCollectionKey',
+};
+const Set<String> _episodePinFields = <String>{
+  'seasonNumber',
+  'episodeNumber',
+  'bookUid',
+  'anidbEpisodeId',
+  'anidbEpisodeNumber',
+  'anidbMatchRating',
+};
+const Set<String> _regroupFields = <String>{
+  'collectionId',
+  'position',
+  'episodeBinding',
+  'episodeOverride',
+};

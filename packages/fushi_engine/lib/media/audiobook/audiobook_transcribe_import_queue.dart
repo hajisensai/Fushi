@@ -302,6 +302,7 @@ class AudiobookTranscribeImportQueue extends EngineChangeNotifier {
     String? contentPath,
     String? targetBookKey,
     required String title,
+    void Function(AudiobookTranscribeJob job)? onCreated,
   }) async {
     if (contentPath != null && targetBookKey != null) {
       throw ArgumentError('contentPath and targetBookKey are exclusive');
@@ -324,6 +325,7 @@ class AudiobookTranscribeImportQueue extends EngineChangeNotifier {
     );
     _jobs.add(job);
     await _persist();
+    onCreated?.call(job);
     notifyListeners();
     _kick();
     return job;

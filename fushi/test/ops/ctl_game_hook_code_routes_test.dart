@@ -169,6 +169,17 @@ void main() {
     expect(() => call('GET', kGameHookCodeCtlRoot), _status(501));
   });
 
+  test('同一路径的两个配置仓储并发还原，只有先拿到锁的一方能匹配', () async {
+    final other = LunaHookCodeProfileStore(File(store.file.path));
+    final revision = await store.revision();
+    final results = await Future.wait(<Future<bool>>[
+      store.restoreIfCurrent(revision, '# A'),
+      other.restoreIfCurrent(revision, '# B'),
+    ]);
+    expect(results, <bool>[true, false]);
+    expect(store.file.readAsStringSync(), '# A');
+  });
+
   test('导入 → 撤销写回原配置；之后被改过 → superseded', () async {
     final String incoming = p.join(tmp.path, 'in.tsv');
     File(incoming).writeAsStringSync(

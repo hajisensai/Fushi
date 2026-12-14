@@ -93,6 +93,7 @@ part 'database_prefs_media.part.dart';
 part 'database_video_domain.part.dart';
 part 'database_video_scrape_journal.part.dart';
 part 'database_library.part.dart';
+part 'database_library_insert_capture.part.dart';
 part 'database_collection_identity.part.dart';
 part 'database_remote_series_prune.part.dart';
 part 'database_statistics.part.dart';

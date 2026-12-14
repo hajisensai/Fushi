@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
@@ -7,7 +8,12 @@ import 'package:fushi_engine/epub/book_title_conflict.dart'
     show DuplicatePolicy;
 
 import 'package:fushi_core/fushi_core.dart'
-    show LocalFileDeleteFailure, LocalFileDeleteReport, MangaDownloadJobRow;
+    show
+        EpubBooksCompanion,
+        FushiDatabase,
+        LocalFileDeleteFailure,
+        LocalFileDeleteReport,
+        MangaDownloadJobRow;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
     show VideoBookDeleteFailure;
 
@@ -34,6 +40,14 @@ class _NoRef implements WidgetRef {
 
 /// 下载替身：等 [gate] 放行后逐章报进度，章节之间看取消标记（同真实实现的检查点）。
 class _FakeDownload implements LnReaderBookDownload {
+  _FakeDownload() {
+    addTearDown(database.close);
+  }
+
+  @override
+  final FushiDatabase database = FushiDatabase.forTesting(
+    NativeDatabase.memory(),
+  );
   final Completer<void> gate = Completer<void>();
 
   @override
@@ -50,7 +64,17 @@ class _FakeDownload implements LnReaderBookDownload {
       if (isCancelled?.call() ?? false) throw const LnReaderDownloadCancelled();
       onProgress?.call(i + 1, chapters.length);
     }
-    return 'book-1';
+    return database.insertEpubBook(
+      EpubBooksCompanion.insert(
+        bookKey: 'book-1',
+        title: novel.name,
+        epubPath: 'book.epub',
+        extractDir: null,
+        chapterCount: chapters.length,
+        chaptersJson: '[]',
+        importedAt: 123,
+      ),
+    );
   }
 
   @override
@@ -309,6 +333,12 @@ void main() {
       expect(task.status, 'done');
       expect(task.done, 2);
       expect(task.resultKey, 'book-1');
+      expect(task.toJson()['created'], isTrue);
+      expect(task.toJson()['importedAt'], 123);
+      expect(
+        task.toJson()['bookUid'],
+        await download.database.resolveEpubBookUid('book-1'),
+      );
       expect(refreshed, 1);
     });
 

@@ -1,4 +1,5 @@
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi/src/ops/op_database_restore.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/media/library_curate/library_curate_link_ops.dart';
@@ -14,8 +15,6 @@ import 'package:fushi/src/ops/op_descriptions_library.dart' show opUndoDisplay;
 /// - 两条 ④ 步操作的撤销按结果里的写入回执：生效连接退回写入前的行，建议删掉；
 ///   用户之后确认 / 否决过的保留（superseded）。
 List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
-  FushiDatabase db() => kit.context.appModel.database;
-
   OpUndo linkWritesUndo() => opCustomUndo(
     payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
         <String, Object?>{
@@ -24,21 +23,29 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
     describe: (Map<String, Object?> p) => opUndoDisplay(
       '${(p['writes'] as List? ?? const <Object?>[]).length} link(s)',
     ),
-    revert: (Map<String, Object?> payload) async {
+    ownedFields: _curateLinkFields,
+    restore: databaseRestore(kit, (
+      FushiDatabase db,
+      Map<String, Object?> payload,
+      Set<String> ownedFields,
+    ) async {
+      if (!ownedFields.containsAll(_curateLinkFields)) {
+        return const OpUndoOutcome.superseded();
+      }
       final List<LibraryCurateLinkWrite> writes = <LibraryCurateLinkWrite>[
         for (final Object? raw
             in payload['writes'] as List? ?? const <Object?>[])
           ?libraryCurateLinkWriteFromJson(raw),
       ];
       if (writes.isEmpty) return const OpUndoOutcome.done();
-      final int reverted = await revertLibraryCurateLinkWrites(db(), writes);
+      final int reverted = await revertLibraryCurateLinkWrites(db, writes);
       if (reverted == 0) {
         return const OpUndoOutcome.superseded('这些连接都已被处理过');
       }
       return reverted < writes.length
           ? OpUndoOutcome.partial('已撤回 $reverted 条，其余已被处理过，保留')
           : const OpUndoOutcome.done();
-    },
+    }),
   );
 
   const OpParam trigger = OpParam.string(
@@ -93,7 +100,14 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
               'runId': result is Map ? result['id'] ?? result['runId'] : null,
             },
         describe: (Map<String, Object?> p) => 'curator run ${p['runId']}',
-        revert: (Map<String, Object?> payload) async {
+        ownedFields: const <String>{'curatorRun'},
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> ownedFields,
+        ) async {
+          if (!ownedFields.contains('curatorRun')) {
+            return const OpUndoOutcome.superseded();
+          }
           final Object? runId = payload['runId'];
           if (runId == null) return const OpUndoOutcome.done();
           final Object? r = await kit.callRoute(
@@ -109,7 +123,7 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
             return const OpUndoOutcome.superseded('这一趟没有可撤销的了');
           }
           return const OpUndoOutcome.done();
-        },
+        }),
       ),
     ),
     const OpDescription(
@@ -195,7 +209,14 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
             (CtlCall call, Map<String, Object?> before, Object? result) =>
                 <String, Object?>{'runId': result is Map ? result['id'] : null},
         describe: (Map<String, Object?> p) => 'curator retry ${p['runId']}',
-        revert: (Map<String, Object?> payload) async {
+        ownedFields: const <String>{'curatorRun'},
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> ownedFields,
+        ) async {
+          if (!ownedFields.contains('curatorRun')) {
+            return const OpUndoOutcome.superseded();
+          }
           final Object? runId = payload['runId'];
           if (runId == null) return const OpUndoOutcome.done();
           final Object? r = await kit.callRoute(
@@ -211,7 +232,7 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
             return const OpUndoOutcome.superseded('这一趟没有可撤销的了');
           }
           return const OpUndoOutcome.done();
-        },
+        }),
       ),
     ),
     const OpDescription(
@@ -265,3 +286,12 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
     ),
   ];
 }
+
+/// 以下后端命令必须整组还原，字段授权不足时不能执行其中一部分。
+const Set<String> _curateLinkFields = <String>{
+  'confirmedBy',
+  'deletedAt',
+  'source',
+  'confidence',
+  'reason',
+};

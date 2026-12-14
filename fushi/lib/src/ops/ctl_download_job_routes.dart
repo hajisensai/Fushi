@@ -372,12 +372,22 @@ class _DirectDownloadFacade implements DownloadOpFacade {
 
   /// 撤销「取消」：直链没有暂停态，重试即续传。
   @override
-  Future<void> reopen(String id) async => _queue.retry(_task(id));
+  Future<void> reopen(String id) async {
+    final DiscoveryDownloadTask task = _task(id);
+    if (task.status != DiscoveryDownloadStatus.cancelled) {
+      throw const CtlFailure.notFound('任务已被恢复');
+    }
+    _queue.retry(task);
+  }
 
   /// 撤销「新建」：摘掉队列行（执行中的先掐断连接，[DiscoveryDownloadQueue.remove]）。
   @override
   Future<List<String>> discard(String id) async {
-    _queue.remove(_task(id));
+    final DiscoveryDownloadTask task = _task(id);
+    if (task.status == DiscoveryDownloadStatus.done) {
+      throw const CtlFailure.notFound('任务已完成');
+    }
+    _queue.remove(task);
     return const <String>[];
   }
 

@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart' show TableUpdateQuery, Value;
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, mapEquals;
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
@@ -115,6 +116,11 @@ class ProfileRepository {
       _db.tableUpdates(TableUpdateQuery.onTable(_db.profiles)).map((_) {});
 
   Future<ProfileRow?> getProfileById(int id) => _db.getProfileById(id);
+
+  /// 激活身份与整套实时设置是一个提交单元。事务内读取身份决定快照归属，
+  /// 其它进程不能在检查后换掉实时设置。界面刷新在事务成功后另做。
+  Future<T> inProfileTransaction<T>(Future<T> Function() action) =>
+      _db.transaction<T>(action);
 
   Future<int> getActiveProfileId() async {
     final raw = await _db.getPref('active_profile_id');
@@ -1850,6 +1856,92 @@ class ProfileRepository {
 
   // ── 组合编辑的撤销快照（操作目录的 AI 写操作必须可撤销，设计 §5）─────────
 
+  /// 只还原指定节点下这次实际增减的叶子。叶子的值也参与比对，后续编辑
+  /// 过的拆分不能因「恢复继承」而丢失。未涉及的节点始终取事务内的现值。
+  ComboDocument? _mergedSplits(
+    String node,
+    ComboDocument current,
+    ComboDocument before,
+    ComboDocument expected,
+  ) {
+    if (!combos.tree.contains(node)) return null;
+    final Map<String, Map<SettingKey, String>> merged =
+        <String, Map<SettingKey, String>>{...current.splits};
+    for (final SettingsNode leaf in combos.tree.leavesUnder(node)) {
+      if (!leaf.diffable || leaf.id == FushiComboNode.srsLibrary) continue;
+      final Map<SettingKey, String>? initial = before.splits[leaf.id];
+      final Map<SettingKey, String>? after = expected.splits[leaf.id];
+      if (mapEquals(initial, after)) continue;
+      if (!mapEquals(current.splits[leaf.id], after)) return null;
+      if (initial == null) {
+        merged.remove(leaf.id);
+      } else {
+        merged[leaf.id] = initial;
+      }
+    }
+    return ComboDocument(merged);
+  }
+
+  /// null 表示冲突；成功时返回是否需要重新应用激活配置。
+  Future<bool?> restoreComboFields(
+    int id,
+    String node,
+    ComboDocument before,
+    ComboDocument expected,
+  ) => inProfileTransaction(() async {
+    if (await getProfileById(id) == null ||
+        await combos.defaultComboId() == id) {
+      return null;
+    }
+    final ComboDocument? merged = _mergedSplits(
+      node,
+      await comboSplitsOf(id),
+      before,
+      expected,
+    );
+    if (merged == null) return null;
+    return replaceComboSplits(id, merged);
+  });
+
+  Future<bool> restoreWorkComboFields(
+    String book,
+    String node,
+    WorkComboSnapshot before,
+    WorkComboSnapshot expected,
+  ) => inProfileTransaction(() async {
+    final WorkComboSnapshot current = await workComboSnapshotOf(book);
+    if (current.sharedProfileId != null ||
+        before.sharedProfileId != null ||
+        expected.sharedProfileId != null ||
+        current.workLocalProfileId != expected.workLocalProfileId) {
+      return false;
+    }
+    final ComboDocument? merged = _mergedSplits(
+      node,
+      current.workLocalDocument ?? ComboDocument.empty,
+      before.workLocalDocument ?? ComboDocument.empty,
+      expected.workLocalDocument ?? ComboDocument.empty,
+    );
+    if (merged == null) return false;
+    if (merged.splits.isEmpty && before.workLocalProfileId == null) {
+      if (current.workLocalName != expected.workLocalName) return false;
+      return restoreWorkComboSnapshot(
+        book,
+        const WorkComboSnapshot.followDefault(),
+      );
+    }
+    final int? id = current.workLocalProfileId ?? before.workLocalProfileId;
+    if (id == null) return false;
+    return restoreWorkComboSnapshot(
+      book,
+      WorkComboSnapshot.workLocal(
+        profileId: id,
+        name: current.workLocalName ?? before.workLocalName ?? '',
+        document: merged,
+      ),
+    );
+  });
+
   /// 组合 [profileId] 此刻的拆分（激活配置按活偏好改基，与编辑页看到的一致）。撤销用：执行前抓、
   /// 撤销时经 [replaceComboSplits] 整份换回，恢复继承丢掉的单独设置值也回得来。
   Future<ComboDocument> comboSplitsOf(int profileId) async {
@@ -2395,4 +2487,53 @@ class WorkComboTable {
   /// 作品上能不能直接拆 / 恢复：作品层空着（第一次拆会新建匿名组合），或挂的就是匿名组合。
   bool get canEditOnWork =>
       comboFormat && (workProfileId == null || workRole == ComboRole.workLocal);
+}
+
+/// 撤销以主库中的持久化身份和内容为准。指纹只存摘要，不把配置值或本机路径交给模型。
+extension ProfileUndoSnapshot on ProfileRepository {
+  Future<String?> profileUndoSignature(int id) async {
+    final ProfileRow? row = await getProfileById(id);
+    if (row == null) return null;
+    final int active = await getActiveProfileId();
+    final String uid = await _db.profileUidOf(id);
+    final Map<String, String> prefs = await _db.getAllPrefs();
+    final List<String> values = <String>[
+      for (final ProfileSettingRow r in await _db.getProfileSettings(id))
+        jsonEncode(<String>['stored', r.category, r.key, r.value]),
+      if (active == id)
+        for (final MapEntry<SettingKey, String> e
+            in (await currentSettings()).entries)
+          jsonEncode(<String>['live', e.key.category, e.key.key, e.value]),
+      for (final MapEntry<String, String> e
+          in ProfileRepository.perProfileDeviceLocalPrefs.entries)
+        jsonEncode(<String?>[
+          'device',
+          e.key,
+          prefs[active == id ? e.key : '${e.value}$uid'],
+        ]),
+      for (final BookProfileRow r in await _db.getAllBookProfiles())
+        if (r.profileId == id) jsonEncode(<String>['book', r.bookKey]),
+      for (final MapEntry<String, int> e
+          in (await getAllMediaTypeBindings()).entries)
+        if (e.value == id) jsonEncode(<String>['media', e.key]),
+      for (final MapEntry<String, int> e
+          in (await getAllLanguageBindings()).entries)
+        if (e.value == id) jsonEncode(<String>['language', e.key]),
+    ]..sort();
+    return sha256
+        .convert(
+          utf8.encode(
+            jsonEncode(<Object?>[
+              uid,
+              row.name,
+              row.createdAt,
+              row.updatedAt,
+              active,
+              await getFallbackProfileId(),
+              values,
+            ]),
+          ),
+        )
+        .toString();
+  }
 }

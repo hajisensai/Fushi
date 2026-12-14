@@ -166,10 +166,23 @@ class GptSovitsLocalEngine extends EngineChangeNotifier {
 
   /// 下载并安装到 [installDir] 下的专属子目录（[gptSovitsPackageDir]）。记下的、
   /// 将来「删除」会删的只有那个子目录。
+  ///
+  /// 已有安装在跑时返回 false；撤销正占用时排在它之后执行。
   Future<bool> install({
     required String installDir,
     required GptSovitsPackageVariant variant,
   }) async {
+    if (installer.isBusy) return false;
+    return installer.commandVersion.advanceThen(
+      () => _install(installDir: installDir, variant: variant),
+    );
+  }
+
+  Future<bool> _install({
+    required String installDir,
+    required GptSovitsPackageVariant variant,
+  }) async {
+    if (installer.isBusy) return false;
     _autoStartBlocked = false;
     final GptSovitsInstallLayout? installed = await installer.install(
       installDir: installDir,
@@ -184,7 +197,15 @@ class GptSovitsLocalEngine extends EngineChangeNotifier {
   }
 
   /// 指向一份已解压的整合包（用户自己下过的）。认不出返回 false、不保存。
+  /// 撤销正占用时排在它之后执行。
   Future<bool> useExisting(String dir) async {
+    if (installer.isBusy) return false;
+    return installer.commandVersion.advanceThen(() => _useExisting(dir));
+  }
+
+  Future<bool> _useExisting(String dir) async {
+    if (installer.isBusy) return false;
+    final int version = installer.commandVersion.revision;
     final GptSovitsInstallLayout? found = GptSovitsInstallLayout.find(dir);
     if (found == null) return false;
     try {
@@ -192,14 +213,41 @@ class GptSovitsLocalEngine extends EngineChangeNotifier {
     } on FileSystemException {
       return false;
     }
+    if (installer.commandVersion.revision != version) return false;
     _autoStartBlocked = false;
     await _save(settings.copyWith(dir: dir, owned: false));
     return true;
   }
 
+  /// 撤销「指向已有目录」：仅还原接入记录；不会删除、认领或重写目录里的文件。
+  Future<bool> restoreLink({
+    required String expected,
+    required String? previous,
+    required bool owned,
+  }) async {
+    if (installer.isBusy ||
+        settings.dir != expected ||
+        settings.owned ||
+        !installer.commandVersion.tryAdvanceForRestore()) {
+      return false;
+    }
+    await _save(
+      settings.copyWith(
+        dir: previous,
+        clearDir: previous == null,
+        owned: owned,
+      ),
+    );
+    return true;
+  }
+
   /// 停服务并忘掉整合包；[deleteFiles] 且是 app 装的才真删——只删 app 专属子目录
   /// （名字不是 [kGptSovitsInstallSubdir] 的一律不删，防记录被改坏时误删用户目录）。
-  Future<void> remove({required bool deleteFiles}) async {
+  /// 撤销正占用时排在它之后执行。
+  Future<void> remove({required bool deleteFiles}) => installer.commandVersion
+      .advanceThen(() => _remove(deleteFiles: deleteFiles));
+
+  Future<void> _remove({required bool deleteFiles}) async {
     await installer.cancelAndWait();
     await server.stop();
     _autoStartBlocked = false;
@@ -232,7 +280,7 @@ class GptSovitsLocalEngine extends EngineChangeNotifier {
 
   /// 退出 app 时调用：停服务，并取消进行中的安装（解压中的 tar 子进程一并杀掉）。
   Future<void> shutdown() async {
-    installer.cancel();
+    await installer.cancel();
     await server.stop();
   }
 

@@ -511,6 +511,12 @@ fn run(
                 cmd::writes_intent::note_fields_if(t, col, req, &items)
             })?
         }
+        "revert_edits" => {
+            let items = items_of(blobs)?;
+            local_write(c, profile, req, |t, col| {
+                cmd::writes_intent::revert_edits(t, col, req, &items)
+            })?
+        }
         "merge_notes" => local_write(c, profile, req, |t, col| {
             cmd::writes_intent::merge_notes(t, col, req)
         })?,

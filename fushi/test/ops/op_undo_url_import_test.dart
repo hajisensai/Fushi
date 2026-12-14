@@ -1,11 +1,13 @@
 import 'dart:convert';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -15,10 +17,8 @@ import 'package:fushi/src/ops/op_routes.dart';
 
 import '../helpers/test_platform_services.dart';
 
-/// URL 导入的撤销往返（spec §11）：导入 → 撤销 = 删掉刚建的视频条目（走 library 域的
-/// 条目删除路由）；同一地址再导入复用已有条目（`created: false`），撤销它不删那一条；
-/// 条目已被用户删掉 → superseded。全程经整张 app 操作目录，与 AI 页同口径。
-
+/// 经 app 操作目录覆盖 URL 新建、复用与并发修改。只移除本次新增且未观看、未改动的条目，
+/// 复用时只允许条件恢复已有条目的流规格。
 class _TestAppModel extends AppModel {
   _TestAppModel(this._db, PreferencesRepository prefs)
     : super(testPlatformServices()) {
@@ -96,7 +96,7 @@ void main() {
     expect(catalog['url.import']!.spec.needsConfirmation, isTrue);
   });
 
-  test('导入 → 撤销删掉刚建的条目；之前已有的条目不受影响', () async {
+  test('新建 URL 撤销只移除本次新建、未观看且未改动的记录', () async {
     final OpInvocation earlier = await run('url.import', <String, Object?>{
       'url': 'https://cdn.example.com/show/ep00.mp4',
     });
@@ -167,6 +167,113 @@ void main() {
     });
     await repo.updateStreamSpec(uid, '{"referer":"https://later/"}');
     expect(await undo(mergedAgain), OpUndoStatus.superseded);
+    expect(
+      (await repo.getByBookUid(uid))!.streamSpecJson,
+      '{"referer":"https://later/"}',
+    );
+  });
+
+  Future<OpInvocation> createUrl() => run('url.import', <String, Object?>{
+    'url': 'https://www.bilibili.com/video/BV1xx',
+  });
+
+  test('缺少凭据的旧账本、伪造游标或错配条目均不移除', () async {
+    final OpInvocation created = await createUrl();
+    final Map<String, Object?> receipt =
+        created.undo!.payload['creation'] as Map<String, Object?>;
+    final String key = created.undo!.payload['key'] as String;
+    final OpUndo undoOp = created.op.undo!;
+    for (final Map<String, Object?> payload in <Map<String, Object?>>[
+      <String, Object?>{'key': key},
+      <String, Object?>{
+        'key': key,
+        'creation': <String, Object?>{...receipt, 'epoch': -1},
+      },
+      <String, Object?>{
+        'key': key,
+        'creation': <String, Object?>{...receipt, 'seq': 9999999},
+      },
+      <String, Object?>{'key': 'video:other', 'creation': receipt},
+    ]) {
+      expect((await undoOp.revert(payload)).status, OpUndoStatus.superseded);
+    }
+    expect(await VideoBookRepository(db).listAll(), hasLength(1));
+  });
+
+  test('导入后开始观看或标记已看，不移除', () async {
+    final OpInvocation created = await createUrl();
+    final VideoBookRepository repo = VideoBookRepository(db);
+    final String uid = (created.result! as Map)['bookUid'] as String;
+    // 最后一次播放尚未写完时立即撤销，不能把在途的观看当成未播放。
+    final Future<int?> saving = VideoProgressStore.of(db).record(
+      VideoProgressKey(uid),
+      1234,
+      source: VideoProgressSource.localPlayback,
+    );
+    expect(await undo(created), OpUndoStatus.superseded);
+    expect(await saving, isNotNull);
+    expect((await repo.getByBookUid(uid))!.lastPositionMs, 1234);
+    await repo.setWatched(<String>[uid], watched: true);
+    expect(await undo(created), OpUndoStatus.superseded);
+    expect((await repo.getByBookUid(uid))!.completedAt, isNotNull);
+  });
+
+  test('修改后写回相同内容、删除后重新登记都不能沿用旧凭据', () async {
+    final OpInvocation created = await createUrl();
+    final String uid = (created.result! as Map)['bookUid'] as String;
+    final VideoBookRepository repo = VideoBookRepository(db);
+    final String? previous = (await repo.getByBookUid(uid))!.streamSpecJson;
+    await repo.updateStreamSpec(uid, '{"referer":"https://later/"}');
+    await repo.updateStreamSpec(uid, previous);
+    expect(await undo(created), OpUndoStatus.superseded);
+    expect(await repo.getByBookUid(uid), isNotNull);
+    await repo.deleteVideoBook(uid);
+    final OpInvocation replacement = await createUrl();
+    expect(await undo(created), OpUndoStatus.superseded);
+    expect(await repo.getByBookUid(uid), isNotNull);
+    expect(await undo(replacement), OpUndoStatus.done);
+  });
+
+  test('即使进度仍为零，已有观看学习段也不撤销登记', () async {
+    final OpInvocation created = await createUrl();
+    final String uid = (created.result! as Map)['bookUid'] as String;
+    final int start = DateTime.utc(2026, 12, 12).millisecondsSinceEpoch;
+    await db.upsertStudySegment(
+      StudySegmentsCompanion.insert(
+        uid: 'url-watch',
+        deviceId: 'test',
+        mediaKind: kActivityMediaVideo,
+        mediaKey: uid,
+        title: 'test video',
+        startAt: start,
+        endAt: start + 1000,
+        dateKey: '2026-12-12',
+        hour: 0,
+        durationMs: const Value<int>(1000),
+        updatedAt: start,
+      ),
+    );
+    expect(await undo(created), OpUndoStatus.superseded);
+    expect(await db.getVideoBookByBookUid(uid), isNotNull);
+  });
+
+  test('入库后新增标签，撤销不会清标签或条目', () async {
+    final OpInvocation created = await createUrl();
+    final String uid = (created.result! as Map)['bookUid'] as String;
+    await db.addTagToVideoBook(uid, await db.createTag('保留', 0xff123456));
+    expect(await undo(created), OpUndoStatus.superseded);
+    expect(await db.getTagsForVideoBook(uid), hasLength(1));
+    expect(await db.getVideoBookByBookUid(uid), isNotNull);
+  });
+
+  test('导入后修改请求头，旧凭据无法删除已编辑条目', () async {
+    final OpInvocation imported = await run('url.import', <String, Object?>{
+      'url': 'https://www.bilibili.com/video/BV1xx',
+    });
+    final String uid = (imported.result! as Map)['bookUid'] as String;
+    final VideoBookRepository repo = VideoBookRepository(db);
+    await repo.updateStreamSpec(uid, '{"referer":"https://later/"}');
+    expect(await undo(imported), OpUndoStatus.superseded);
     expect(
       (await repo.getByBookUid(uid))!.streamSpecJson,
       '{"referer":"https://later/"}',

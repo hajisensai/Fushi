@@ -1139,8 +1139,11 @@ void main() {
           undo: OpUndo(
             record: (OpArgs c, Map<String, Object?> b, Object? r) =>
                 const OpUndoRecord(payload: <String, Object?>{}),
-            revert: (Map<String, Object?> p) async =>
-                const OpUndoOutcome.done(),
+            ownedFields: const <String>{'value'},
+            restore: ConditionalRestore(
+              (Map<String, Object?> p, Set<String> fields) async =>
+                  const OpUndoOutcome.done(),
+            ),
           ),
         ),
         throwsArgumentError,
@@ -1276,8 +1279,11 @@ void main() {
             undo: OpUndo(
               record: (OpArgs c, Map<String, Object?> b, Object? r) =>
                   const OpUndoRecord(payload: <String, Object?>{}),
-              revert: (Map<String, Object?> p) async =>
-                  const OpUndoOutcome.done(),
+              ownedFields: const <String>{'value'},
+              restore: ConditionalRestore(
+                (Map<String, Object?> p, Set<String> fields) async =>
+                    const OpUndoOutcome.done(),
+              ),
             ),
           ),
         ],

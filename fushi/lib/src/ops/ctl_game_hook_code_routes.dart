@@ -1,7 +1,5 @@
-import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart' show sha1;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:path/path.dart' as p;
@@ -36,10 +34,8 @@ void debugOverrideGameHookCodeCtlDeps(
 ) => _depsByContext[context] = deps;
 
 /// [store] 当前整份内容的指纹（导入的撤销据此判断之后有没有被改过）。
-Future<String> hookCodeStoreRevision(LunaHookCodeProfileStore store) async =>
-    sha1
-        .convert(utf8.encode(await store.file.readAsString(encoding: utf8)))
-        .toString();
+Future<String> hookCodeStoreRevision(LunaHookCodeProfileStore store) =>
+    store.revision();
 
 /// 路由根。
 const String kGameHookCodeCtlRoot = '/api/admin/game/hook-codes';
@@ -104,16 +100,18 @@ List<CtlRoute> buildGameHookCodeCtlRoutesFor(GameHookCodeCtlDeps deps) {
       if (!source.existsSync()) throw CtlFailure.notFound('文件不存在：$path');
       try {
         // 与界面「导入」同一方法：整份替换（不合并），坏行整份拒绝。
-        await store.replaceFrom(source);
+        final imported = await store.importWithSnapshot(source);
+        final result = <String, Object?>{
+          'path': path,
+          'profiles': imported.count,
+          'revision': imported.revision,
+        };
+        // 导入前的整份配置只进撤销回执，不进回包（调用方看不到旧配置）。
+        call.undoReceipt?.data['before'] = imported.before;
+        return result;
       } on FormatException catch (e) {
         throw CtlFailure.rejected('不是有效的 Hook Code 配置：${e.message}');
       }
-      return <String, Object?>{
-        'path': path,
-        'profiles': (await store.load()).length,
-        // 撤销用：导入后的内容指纹（判断之后有没有被改过）。
-        'revision': await hookCodeStoreRevision(store),
-      };
     }, availability: hook),
   ];
 }

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/media/online/host/online_write_gate.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
@@ -375,13 +376,15 @@ class LnReaderManager extends ChangeNotifier
       allowInsecure: allowInsecure,
     ).toString();
     await _requireImported();
-    _storesGeneration++;
-    await store.addStore(
-      indexUrl: url,
-      name: lnReaderStoreDisplayName(url),
-      addedAt: _clock(),
-    );
-    await _reload();
+    await onlineWriteGate.runReentrant('novel', () async {
+      _storesGeneration++;
+      await store.addStore(
+        indexUrl: url,
+        name: lnReaderStoreDisplayName(url),
+        addedAt: _clock(),
+      );
+      await _reload();
+    });
     await refreshStores();
   }
 
@@ -397,29 +400,32 @@ class LnReaderManager extends ChangeNotifier
       allowInsecure: allowInsecure,
     ).toString();
     await _requireImported();
-    _storesGeneration++;
-    await store.replaceStoreUrl(
-      from: fromIndexUrl,
-      to: url,
-      name: lnReaderStoreDisplayName(url),
-    );
-    _storeErrors.remove(fromIndexUrl);
-    await _reload();
+    await onlineWriteGate.runReentrant('novel', () async {
+      _storesGeneration++;
+      await store.replaceStoreUrl(
+        from: fromIndexUrl,
+        to: url,
+        name: lnReaderStoreDisplayName(url),
+      );
+      _storeErrors.remove(fromIndexUrl);
+      await _reload();
+    });
     await refreshStores();
   }
 
   @override
-  Future<void> removeStore(String indexUrl) async {
-    await _requireImported();
-    _storesGeneration++;
-    await store.removeStore(indexUrl);
-    _storeErrors.remove(indexUrl);
-    _available = <LnReaderRepoPlugin>[
-      for (final LnReaderRepoPlugin plugin in _available)
-        if (plugin.storeUrl != indexUrl) plugin,
-    ];
-    await _reload();
-  }
+  Future<void> removeStore(String indexUrl) =>
+      onlineWriteGate.runReentrant('novel', () async {
+        await _requireImported();
+        _storesGeneration++;
+        await store.removeStore(indexUrl);
+        _storeErrors.remove(indexUrl);
+        _available = <LnReaderRepoPlugin>[
+          for (final LnReaderRepoPlugin plugin in _available)
+            if (plugin.storeUrl != indexUrl) plugin,
+        ];
+        await _reload();
+      });
 
   /// 重新拉取所有仓库索引。单个仓库失败只记在该仓库上，不影响其它仓库。
   /// 没就绪时是空操作：仓库列表还不是真相（UI 那时显示的是加载 / 读取失败，
@@ -631,10 +637,12 @@ class LnReaderManager extends ChangeNotifier
         }
         return body;
       }, storeUrl: plugin.storeUrl);
-      await writeTextFileAtomically(pluginFile(plugin.id), code);
-      await store.upsertPlugin(plugin, installedAt: _clock());
-      await runtime.forget(plugin.id);
-      await _reload();
+      await onlineWriteGate.runReentrant('novel', () async {
+        await writeTextFileAtomically(pluginFile(plugin.id), code);
+        await store.upsertPlugin(plugin, installedAt: _clock());
+        await runtime.forget(plugin.id);
+        await _reload();
+      });
     } finally {
       _busy.remove(plugin.id);
       _notify();
@@ -654,17 +662,19 @@ class LnReaderManager extends ChangeNotifier
     await _requireImported();
     _claim(plugin.id);
     try {
-      if (clearData) {
-        await purgeLnReaderLegacyStorageCopies(rootDirectory, plugin.id);
-      }
-      await store.deletePlugin(plugin.id, clearStorage: clearData);
-      await _reload();
-      await runtime.forget(plugin.id);
-      // 登记已删，插件算卸掉了：删代码文件只尽力（下次装同一插件会覆盖）。
-      await deleteHostLeftover(
-        pluginFile(plugin.id),
-        context: 'LnReaderManager.pluginCode',
-      );
+      await onlineWriteGate.runReentrant('novel', () async {
+        if (clearData) {
+          await purgeLnReaderLegacyStorageCopies(rootDirectory, plugin.id);
+        }
+        await store.deletePlugin(plugin.id, clearStorage: clearData);
+        await _reload();
+        await runtime.forget(plugin.id);
+        // 登记已删，插件算卸掉了：删代码文件只尽力（下次装同一插件会覆盖）。
+        await deleteHostLeftover(
+          pluginFile(plugin.id),
+          context: 'LnReaderManager.pluginCode',
+        );
+      });
     } finally {
       _busy.remove(plugin.id);
       _notify();
@@ -774,11 +784,12 @@ class LnReaderManager extends ChangeNotifier
     await runtime.forget(plugin.id);
   }
 
-  Future<void> _update(Future<void> Function() write) async {
-    await _requireImported();
-    await write();
-    await _reload();
-  }
+  Future<void> _update(Future<void> Function() write) =>
+      onlineWriteGate.runReentrant('novel', () async {
+        await _requireImported();
+        await write();
+        await _reload();
+      });
 
   // ── 运行时接线 ──────────────────────────────────────────────────────────
 

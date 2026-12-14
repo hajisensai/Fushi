@@ -383,6 +383,28 @@ void main() {
       expect(out[1].action, SubtitleFillAction.cancelled);
     });
 
+    test('撤销保留同大小且时间戳相同的手改字幕和当前选择', () async {
+      final SubtitleFillItem item = await fileItem('edited');
+      final List<SubtitleFillOutcome> out = await fill(_FakeHost(root)).run(
+        <SubtitleFillItem>[item],
+        const LibrarySubtitleFillOptions(language: 'ja'),
+      );
+      final File produced = File(out.single.path!);
+      final DateTime modified = produced.lastModifiedSync();
+      final List<int> bytes = produced.readAsBytesSync();
+      bytes[0] ^= 1;
+      produced.writeAsBytesSync(bytes);
+      produced.setLastModifiedSync(modified);
+      expect(await undoLibrarySubtitleFill(db, out), 0);
+      expect(produced.readAsBytesSync(), bytes);
+      expect(
+        localSubtitleSourceText(
+          (await db.getVideoBookByBookUid('edited'))!.subtitleSource,
+        ),
+        produced.path,
+      );
+    });
+
     test('撤销：删产物、还原选择', () async {
       final SubtitleFillItem item = await fileItem('u');
       final List<SubtitleFillOutcome> out = await fill(_FakeHost(root)).run(

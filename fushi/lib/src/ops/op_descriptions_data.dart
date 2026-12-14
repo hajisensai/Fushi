@@ -1,8 +1,11 @@
 import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi/src/ops/ctl_data_routes.dart';
+import 'package:fushi/src/models/app_model.dart';
 
 import 'package:fushi/src/ops/op_describe_kit.dart';
+import 'package:fushi/src/settings/created_file_undo.dart';
 
 /// 数据：备份 / 同步 / 媒体服务器 / 互联 / 存储的操作描述（spec
 /// `docs/specs/2026-10-26-ai-operations-agent-design.md` §4）。
@@ -405,8 +408,7 @@ List<OpDescription> describeDataOps(OpDescribeKit kit) => <OpDescription>[
   ),
 ];
 
-/// 撤销 = 删掉这次操作新写出的文件（路由本身拒绝覆盖已有文件）。文件已不在、或
-/// 大小与写出时不同（之后被替换过）报 superseded；后台打包还没结束报失败。
+/// 前台、后台归档都必须持有导出时的内容摘要，旧凭据只有路径或时间时保留文件。
 OpUndo _createdFileUndo(OpDescribeKit kit) => OpUndo(
   record: (CtlCall call, Map<String, Object?> before, Object? result) {
     final Map<Object?, Object?> map = result is Map
@@ -416,49 +418,76 @@ OpUndo _createdFileUndo(OpDescribeKit kit) => OpUndo(
     return OpUndoRecord(
       payload: <String, Object?>{
         'path': path is String ? path : null,
-        'bytes': map['bytes'] is int ? map['bytes'] : null,
+        'bytes': map['bytes'],
+        'modifiedUs': map['modifiedUs'],
+        'digest': map['digest'],
+        'exportId': map['exportId'],
       },
       after: path is String ? path : null,
     );
   },
-  revert: (Map<String, Object?> payload) async {
+  ownedFields: const <String>{'createdArchive'},
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    if (!fields.contains('createdArchive')) {
+      return const OpUndoOutcome.superseded();
+    }
     final Object? path = payload['path'];
     if (path is! String) return const OpUndoOutcome.failed('没有记录文件路径');
-    final Object? status = await kit.callRoute(
-      'GET',
-      '/api/admin/backups/status',
-    );
-    if (status is Map && status['active'] == true) {
-      final Object? last = status['last'];
-      if (last is Map && last['path'] == path && last['state'] == 'running') {
-        return const OpUndoOutcome.failed('备份还在打包，结束后再撤销');
+    final AppModel app = kit.context.appModel;
+    final Object? lock = app.beginBackupExport();
+    if (lock == null) return const OpUndoOutcome.failed('备份或恢复正在进行中');
+    try {
+      Map<Object?, Object?> expected = payload;
+      if (payload['bytes'] == null) {
+        final Object? status = await kit.callRoute(
+          'GET',
+          '/api/admin/backups/status',
+        );
+        final Object? last = status is Map ? status['last'] : null;
+        if (last is! Map ||
+            last['state'] != 'completed' ||
+            last['path'] != path ||
+            payload['exportId'] == null ||
+            last['exportId'] != payload['exportId']) {
+          return const OpUndoOutcome.superseded('无法确认后台导出文件的身份');
+        }
+        expected = last;
       }
+      final File file = File(path);
+      final Object? digest = expected['digest'];
+      final FileStat stat = await file.stat();
+      if (digest is! String ||
+          stat.type != FileSystemEntityType.file ||
+          stat.size != expected['bytes'] ||
+          stat.modified.microsecondsSinceEpoch != expected['modifiedUs'] ||
+          !await removeCreatedFileIfCurrent(file, digest)) {
+        return const OpUndoOutcome.superseded('无法确认文件仍是本次导出的归档，已保留');
+      }
+      return const OpUndoOutcome.done();
+    } on FileSystemException catch (error) {
+      return OpUndoOutcome.failed(error.toString());
+    } finally {
+      app.endBackupExport(lock);
     }
-    final File file = File(path);
-    if (!await file.exists()) return const OpUndoOutcome.superseded('文件已不在');
-    final Object? bytes = payload['bytes'];
-    if (bytes is int && await file.length() != bytes) {
-      return const OpUndoOutcome.superseded('文件之后被改过，不删');
-    }
-    await file.delete();
-    return const OpUndoOutcome.done();
-  },
+  }),
 );
 
 /// 互联 host 起停的撤销：执行前记下是否在运行，撤销时回到那个状态；当前状态
 /// 已不是这次执行的结果（之后又手动起停过）报 superseded。
 OpUndo _hostRunningUndo(OpDescribeKit kit) => kit.snapshotUndo(
   read: (Map<String, String> params) => _hostRunning(kit),
-  write: (Map<String, String> params, Object? old) async {
-    // 执行前就已是这个状态（重复起 / 停）：什么都不用做。
-    if (await _hostRunning(kit) == (old == true)) return;
-    await kit.callRoute(
-      'POST',
-      old == true
-          ? '/api/admin/peers/host/start'
-          : '/api/admin/peers/host/stop',
-    );
-  },
+  ownedFields: const <String>{'running'},
+  recordExtra: (CtlCall call, Map<String, Object?> before, Object? result) =>
+      <String, Object?>{
+        'hostRevision': result is Map ? result['hostRevision'] : null,
+      },
+  restore: ConditionalRestore(
+    (Map<String, Object?> payload, Set<String> fields) =>
+        restoreHostRunning(kit.context, payload, fields),
+  ),
   newValue: (CtlCall call, Object? result) =>
       result is Map ? result['running'] == true : null,
 );

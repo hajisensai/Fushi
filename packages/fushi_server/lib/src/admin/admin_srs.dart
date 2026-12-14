@@ -31,6 +31,7 @@
 library;
 
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_server/src/admin/admin_config_write.dart';
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/admin/admin_wire.dart';
 
@@ -257,7 +258,10 @@ class AdminSrs {
     ];
   }
 
-  Future<CtlReply> _put(Map<String, dynamic> body) async {
+  Future<CtlReply> _put(Map<String, dynamic> body) =>
+      adminConfigMutation(() => _putLocked(body));
+
+  Future<CtlReply> _putLocked(Map<String, dynamic> body) async {
     final ServerSrsConfig cur = ctx.config.srs;
     final List<String>? profiles = _uidList(body['profiles']);
     final List<String> add = _uidList(body['addProfiles']) ?? const <String>[];

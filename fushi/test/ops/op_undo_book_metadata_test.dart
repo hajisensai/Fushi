@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
@@ -15,9 +18,37 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_book_metadata_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/ops/op_database_restore.dart';
+import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 
 import 'book_metadata_test_fixture.dart';
+
+/// 读完作者后停住这个事务，在测试的外层 Zone 发起用户写入。
+/// 外部写入绝不能继承撤销事务的 executor。
+final class _AfterRead extends QueryInterceptor {
+  bool armed = false;
+  final Completer<void> reached = Completer<void>();
+  final Completer<void> proceed = Completer<void>();
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    final List<Map<String, Object?>> rows = await executor.runSelect(
+      statement,
+      args,
+    );
+    if (armed && statement.contains('epub_books')) {
+      armed = false;
+      reached.complete();
+      await proceed.future;
+    }
+    return rows;
+  }
+}
 
 /// 书的元数据写回（`book.scrape.apply`）的撤销往返：经 `OpInvoker` 以模型身份执行，
 /// 撤销载荷先过一遍 JSON（与持久化进 `ai_agent_actions` 后再撤销同一形态）。
@@ -25,13 +56,15 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late FushiDatabase db;
+  late _AfterRead gate;
   late Directory thumbs;
   late BookMetaTestModel model;
   late OpCatalog catalog;
   late OpInvoker invoker;
 
   setUp(() async {
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    gate = _AfterRead();
+    db = FushiDatabase.forTesting(NativeDatabase.memory().interceptWith(gate));
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     thumbs = await Directory.systemTemp.createTemp('fushi_book_undo_');
@@ -86,6 +119,53 @@ void main() {
 
   File image(int seed) =>
       File('${thumbs.path}/manual_$seed.jpg')..writeAsBytesSync(fakeJpeg(seed));
+
+  test('公共快照撤销将比较和写入交给同一个事务，保留并发作者修改', () async {
+    await seedBook(db, '并发', author: '操作结果');
+    final OpDescribeKit kit = OpDescribeKit(OpContext(ref: BookMetaRef(model)));
+    final OpUndo undo = kit.snapshotUndo(
+      ownedFields: const <String>{'author'},
+      read: (Map<String, String> params) async => fail('撤销阶段不能再次从路由读取'),
+      newValue: (CtlCall call, Object? result) => result,
+      restore: databaseRestore(kit, (
+        FushiDatabase database,
+        Map<String, Object?> payload,
+        Set<String> fields,
+      ) async {
+        final EpubBookRow? current = await database.getEpubBook('并发');
+        if (!fields.contains('author') || current?.author != payload['new']) {
+          return const OpUndoOutcome.superseded();
+        }
+        await database.updateEpubBookAuthor('并发', payload['old'] as String?);
+        return const OpUndoOutcome.done();
+      }),
+    );
+    const Map<String, Object?> payload = <String, Object?>{
+      'old': '原作者',
+      'new': '操作结果',
+    };
+    gate.armed = true;
+    final Future<OpUndoOutcome> pending = undo.revert(payload);
+    await gate.reached.future;
+    final Future<void> userWrite = db.updateEpubBookAuthor('并发', '用户写入');
+    gate.proceed.complete();
+    expect((await pending).status, OpUndoStatus.done);
+    await userWrite;
+    expect((await db.getEpubBook('并发'))!.author, '用户写入');
+    expect((await undo.revert(payload)).status, OpUndoStatus.superseded);
+  });
+
+  test('字段比较忽略映射顺序，拒绝类型不同的同形文本', () {
+    expect(
+      OpDescribeKit.sameJson(
+        <String, int>{'a': 1, 'b': 2},
+        <String, int>{'b': 2, 'a': 1},
+      ),
+      isTrue,
+    );
+    expect(OpDescribeKit.sameJson('1', 1), isFalse);
+    expect(OpDescribeKit.sameJson('null', null), isFalse);
+  });
 
   test('三条操作都有描述：两条 read、写回是可撤销的 write', () {
     expect(catalog['book.scrape.search']!.risk, OpRisk.read);
@@ -146,6 +226,47 @@ void main() {
     final String? manual = (await state('鸟')).coverSha;
     expect(await undo(applied), OpUndoStatus.superseded);
     expect((await state('鸟')).coverSha, manual);
+  });
+
+  test('显示名改动后又改回相同值也不能覆盖用户修改', () async {
+    await seedBook(db, '改名');
+    final OpInvocation applied = await run(
+      'book.scrape.apply',
+      <String, Object?>{
+        'key': 'book:改名',
+        'id': '21',
+        'fields': <String>['title'],
+      },
+    );
+    final MediaItem book = await item('改名');
+    for (final String title in <String>['另一个名字', '候选标题']) {
+      await ReaderFushiSource.instance.setOverrideTitleFromMediaItem(
+        item: book,
+        title: title,
+      );
+    }
+    expect(await undo(applied), OpUndoStatus.superseded);
+    expect((await state('改名')).overrideTitle, '候选标题');
+  });
+
+  test('旧记录缺少显示名版本时不得猜测覆盖', () async {
+    await seedBook(db, '旧记录');
+    final OpInvocation applied = await run(
+      'book.scrape.apply',
+      <String, Object?>{
+        'key': 'book:旧记录',
+        'id': '21',
+        'fields': <String>['title'],
+      },
+    );
+    final Map<String, Object?> legacy =
+        jsonDecode(jsonEncode(applied.undo!.payload)) as Map<String, Object?>;
+    (legacy['before']! as Map).remove('titleVersions');
+    expect(
+      (await applied.op.undo!.revert(legacy)).status,
+      OpUndoStatus.superseded,
+    );
+    expect((await state('旧记录')).overrideTitle, '候选标题');
   });
 
   test('只动了封面时，之后手动改名不算覆盖（只比这次动过的字段）', () async {

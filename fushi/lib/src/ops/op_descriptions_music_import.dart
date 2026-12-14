@@ -1,11 +1,16 @@
 import 'package:fushi_cli/fushi_cli.dart';
 
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_music/fushi_music.dart';
+
+import 'package:fushi/src/media/music/disc/music_disc_import.dart';
+import 'package:fushi/src/ops/op_database_restore.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 音乐库导入 / 导出（音频文件、光盘、插件、歌词、音频 CD）的操作描述；路由见
 /// `ctl_music_import_routes.dart`。
 ///
-/// 撤销只拼现有路由：
+/// 撤销交给登记服务和插件管理器执行条件恢复：
 /// - 加光盘 = 把这次新登记的盘从曲库移除（盘上文件不动；之前已在曲库里的盘不碰）；
 /// - 启停插件 = 拨回原来的状态。
 ///
@@ -18,7 +23,10 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 /// - 装插件：执行不可信代码（spec D9：装扩展一律先确认）；
 /// - 导出歌词：写用户磁盘（`overwrite` 覆盖已有文件）；
 /// - 抓音频 CD：写数据目录并导入曲库，取消也不删已抓的轨。
-List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
+List<OpDescription> describeMusicImportOps(
+  OpDescribeKit kit, {
+  MusicPluginManager Function()? plugins,
+}) {
   return <OpDescription>[
     OpDescription(
       id: 'music.import',
@@ -67,22 +75,34 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
         payloadOf:
             (CtlCall call, Map<String, Object?> before, Object? result) =>
                 <String, Object?>{
+                  'registrationStamps': result is Map
+                      ? result['registrationStamps']
+                      : null,
                   'added': result is Map
                       ? opUndoStrings(result['added'])
                       : const <String>[],
                 },
         describe: (Map<String, Object?> p) => 'discs ${p['added']}',
-        revert: (Map<String, Object?> payload) async {
+        ownedFields: _discRegistrationFields,
+        restore: databaseRestore(kit, (
+          FushiDatabase db,
+          Map<String, Object?> payload,
+          Set<String> ownedFields,
+        ) async {
+          if (!ownedFields.containsAll(_discRegistrationFields)) {
+            return const OpUndoOutcome.superseded();
+          }
+          final Object? stamps = payload['registrationStamps'];
+          final MusicDiscImportService service = MusicDiscImportService(db);
           for (final String uid in opUndoStrings(payload['added'])) {
-            await kit.callRoute(
-              'DELETE',
-              '$_root/discs/:uid',
-              params: <String, String>{'uid': uid},
-              body: const <String, Object?>{'confirm': true},
-            );
+            final Object? expected = stamps is Map ? stamps[uid] : null;
+            if (expected is! String ||
+                !await service.removeRegistrationIfCurrent(uid, expected)) {
+              return const OpUndoOutcome.superseded();
+            }
           }
           return const OpUndoOutcome.done();
-        },
+        }),
       ),
     ),
     OpDescription(
@@ -190,20 +210,38 @@ List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
                   'id': call.params['id'],
                   if (result is Map) 'previous': result['previous'],
                   if (result is Map) 'enabled': result['enabled'],
+                  if (result is Map) 'digest': result['digest'],
                 },
         describe: (Map<String, Object?> p) =>
             'plugin ${p['id']} enabled=${p['enabled']}',
-        revert: (Map<String, Object?> payload) async {
+        ownedFields: const <String>{'enabled'},
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> ownedFields,
+        ) async {
+          final Object? expected = payload[ownedFields.single];
           final Object? previous = payload['previous'];
-          if (previous is! bool) return const OpUndoOutcome.done();
-          await kit.callRoute(
-            'PUT',
-            '$_root/plugins/:id/enabled',
-            params: <String, String>{'id': '${payload['id']}'},
-            body: <String, Object?>{'enabled': previous},
-          );
-          return const OpUndoOutcome.done();
-        },
+          final Object? id = payload['id'];
+          if (id is! String ||
+              expected is! bool ||
+              previous is! bool ||
+              !payload.containsKey('digest')) {
+            return const OpUndoOutcome.superseded();
+          }
+          final MusicPluginManager manager =
+              plugins?.call() ??
+              kit.context.appModel.musicHost.musicPluginManager;
+          final InstalledMusicPlugin? changed = await manager
+              .changeInstalledEnabled(
+                id,
+                previous,
+                expected: expected,
+                expectedDigest: payload['digest'] as String?,
+              );
+          return changed == null
+              ? const OpUndoOutcome.superseded()
+              : const OpUndoOutcome.done();
+        }),
       ),
     ),
     OpDescription(
@@ -333,3 +371,6 @@ Future<OpTaskStatus> _audioCdTaskStatus(
     data: raw,
   );
 }
+
+/// 以下后端命令必须整组还原，字段授权不足时不能执行其中一部分。
+const Set<String> _discRegistrationFields = <String>{'discUid', 'albumUid'};

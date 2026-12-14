@@ -16,6 +16,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_audio/fushi_audio.dart' show AudiobookRepository;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
@@ -25,6 +26,7 @@ import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
@@ -128,6 +130,28 @@ class _TtsHandlers {
     return bookKey;
   }
 
+  /// 入口先拒绝忙卷，避免等到任务结束才返回。排队期间状态可能变化，
+  /// 真正读和写前再过一次准入门。取消不排队，始终能通知持锁的任务。
+  Future<Object?> _write(
+    CtlCall call,
+    Future<Object?> Function(String bookKey) action, {
+    bool audio = false,
+    bool dryRun = false,
+  }) async {
+    final String key = await _bookKey(call);
+    void check() {
+      if (!dryRun) requireNotImportingPackage(_deps, key);
+      requireNotAnnotating(_deps, key);
+      if (audio) requireNotRendering(_deps, key);
+    }
+
+    check();
+    return mangaAudioWriteGate.run(key, () {
+      check();
+      return action(key);
+    });
+  }
+
   /// 可选的声音（声音预设 + 声音包参考音频组）与整卷生成的默认声音。
   Future<Object?> voices(CtlCall call) async {
     return <String, Object?>{
@@ -216,13 +240,14 @@ class _TtsHandlers {
           pages: pages,
           withRoster: call.optBool('roster'),
         ),
+        beforeRun: _deps.captureAnnotation,
+        afterRun: _deps.finishAnnotation,
       );
     } on MangaAnnotateBusy {
       throw const CtlFailure.conflict('这一卷正在标注');
     } on MangaVolumeBusyException {
       throw const CtlFailure.conflict('这一卷正在导入有声漫画包，等它结束（tts package-task）');
     }
-    watchMangaAnnotateResult(_deps, task);
     return <String, Object?>{
       ...ttsAnnotateTaskJson(task),
       'runId': ttsAnnotateRunId(task),
@@ -255,53 +280,79 @@ class _TtsHandlers {
   /// 改一句：`speaker`（角色名 / narrator / unknown；新角色加 `newCharacter`）、
   /// `kind`、`beat`（毫秒）、`position`（页内第几句，1 起）、`say`（整句手填，空串清掉）、
   /// `fixes`（块下标 → 修正后的文字，空串删掉这处修正）。
-  Future<Object?> editLine(CtlCall call) async {
-    final String bookKey = await _writableBookKey(call);
-    requireNotAnnotating(_deps, bookKey);
+  Future<Object?> editLine(CtlCall call) => _write(call, (
+    String bookKey,
+  ) async {
     final MangaAudioVolume volume = await loadTtsMangaVolume(_deps, bookKey);
+    final String lineId = call.params['line'] ?? '';
+    final Map<String, Object?> before = mangaEditSnapshot(
+      volume.script,
+      lineId: lineId,
+    );
     final TtsLineEdit edit = editMangaLine(
       volume,
       call.params['line'] ?? '',
       call.body,
     );
     await mangaAudioScriptStoreFor(_deps.appModel).save(bookKey, volume.script);
-    return <String, Object?>{
-      'key': ttsMangaWireKey(bookKey),
-      'line': ttsMangaLineJson(volume, edit.line),
-      'revision': edit.revision,
-      if (edit.addedCharacter != null) 'addedCharacter': edit.addedCharacter,
-    };
-  }
+    return TtsMutationResult(
+      <String, Object?>{
+        'key': ttsMangaWireKey(bookKey),
+        'line': ttsMangaLineJson(volume, edit.line),
+        'revision': edit.revision,
+        if (edit.addedCharacter != null) 'addedCharacter': edit.addedCharacter,
+      },
+      <String, Object?>{
+        'bookKey': bookKey,
+        'page': edit.page,
+        'lineId': lineId,
+        'before': before,
+        'expected': mangaEditSnapshot(volume.script, lineId: lineId),
+      },
+    );
+  });
 
   /// 改某角色：`rename`（改名 / 合并，只改本卷）、`voice`（声音 id，空 = 清掉这一级
   /// 指派）+ 可选 `kind`（只指派这一类台词）+ `scope`（volume 只这一卷 / series 写系列）。
   /// 名字 `narrator` = 叙述类的声音。
-  Future<Object?> editCharacter(CtlCall call) async {
-    final String bookKey = await _writableBookKey(call);
-    requireNotAnnotating(_deps, bookKey);
+  Future<Object?> editCharacter(CtlCall call) => _write(call, (
+    String bookKey,
+  ) async {
     final MangaAudioVolume volume = await loadTtsMangaVolume(_deps, bookKey);
+    final Map<String, Object?> before = mangaEditSnapshot(volume.script);
     final TtsCharacterEdit edit = await editMangaCharacter(
       _deps,
       volume,
       call.params['name'] ?? '',
       call.body,
     );
-    return <String, Object?>{
-      'key': ttsMangaWireKey(bookKey),
-      'name': ttsSpeakerWire(edit.name),
-      if (edit.renamedLines > 0) 'renamedLines': edit.renamedLines,
-      'revision': edit.revision,
-      if (edit.seriesKey != null) 'series': edit.seriesKey,
-      if (edit.seriesRevision != null) 'seriesRevision': edit.seriesRevision,
-    };
-  }
+    return TtsMutationResult(
+      <String, Object?>{
+        'key': ttsMangaWireKey(bookKey),
+        'name': ttsSpeakerWire(edit.name),
+        if (edit.renamedLines > 0) 'renamedLines': edit.renamedLines,
+        'revision': edit.revision,
+        if (edit.seriesKey != null) 'series': edit.seriesKey,
+        if (edit.seriesRevision != null) 'seriesRevision': edit.seriesRevision,
+      },
+      <String, Object?>{
+        'bookKey': bookKey,
+        'before': before,
+        'expected': mangaEditSnapshot(volume.script),
+        if (edit.seriesKey != null) ...<String, Object?>{
+          'seriesKey': edit.seriesKey,
+          'seriesBefore': edit.seriesBefore,
+          'seriesExpected': volume.series!.voices.toJson(),
+        },
+      },
+    );
+  });
 
   /// 单句换种子重生成并保留（`seed` 不给 = 随机）。这一句要已经生成过；登记的是外部
   /// 导入的清单时原地改写它。
-  Future<Object?> regenerate(CtlCall call) async {
-    final String bookKey = await _writableBookKey(call);
-    requireNotAnnotating(_deps, bookKey);
-    requireNotRendering(_deps, bookKey);
+  Future<Object?> regenerate(CtlCall call) => _write(call, (
+    String bookKey,
+  ) async {
     final MangaAudioEditTarget target = await requireLineEditableAudio(
       _deps,
       bookKey,
@@ -311,77 +362,94 @@ class _TtsHandlers {
     if (blocker == 'manga_script_stale') {
       throw const CtlFailure.rejected('OCR 重跑过，演出稿要先重新标注');
     }
-    return regenerateAndKeepMangaLine(
+    final String id = call.params['line'] ?? '';
+    final Map<String, Object?> before = await captureMangaRegenSnapshot(
+      _deps,
+      bookKey,
+      id,
+    );
+    final Map<String, Object?> result = await regenerateAndKeepMangaLine(
       _deps,
       volume,
       target: target,
       lineId: call.params['line'] ?? '',
       seed: call.optInt('seed'),
     );
-  }
+    return TtsMutationResult(result, <String, Object?>{
+      'bookKey': bookKey,
+      'lineId': id,
+      ...before,
+      'file': result['file'],
+      'seed': result['seed'],
+      'backup': result['backup'],
+      'expectedLine': (await MangaRenderManifest.load(
+        target.manifestFile,
+      ))!.lines.singleWhere((MangaRenderedLine l) => l.lineId == id).toJson(),
+    });
+  }, audio: true);
 
   /// 按句换上本地音频：`files`（行 ID → 音频绝对路径）或 `mapping`（这样一个 JSON 文件的
   /// 绝对路径），`dryRun` 只预检、返回逐句结果。登记的是外部导入的清单时原地改写它。
-  Future<Object?> replaceLines(CtlCall call) async {
-    final bool dryRun = call.optBool('dryRun') ?? false;
-    final String bookKey = dryRun
-        ? await _bookKey(call)
-        : await _writableBookKey(call);
-    requireNotAnnotating(_deps, bookKey);
-    requireNotRendering(_deps, bookKey);
-    final MangaAudioEditTarget target = await requireLineEditableAudio(
-      _deps,
-      bookKey,
-    );
-    final Map<String, String> files = await mangaReplaceFilesOf(call.body);
-    final MangaAudioVolume volume = await loadTtsMangaVolume(_deps, bookKey);
-    if (mangaRenderBlocker(volume) == 'manga_script_stale') {
-      throw const CtlFailure.rejected('OCR 重跑过，演出稿要先重新标注');
-    }
-    return replaceMangaLinesWithLocalAudio(
-      _deps,
-      volume,
-      target: target,
-      files: files,
-      dryRun: dryRun,
-    );
-  }
+  Future<Object?> replaceLines(CtlCall call) => _write(
+    call,
+    (String bookKey) async {
+      final bool dryRun = call.optBool('dryRun') ?? false;
+      final MangaAudioEditTarget target = await requireLineEditableAudio(
+        _deps,
+        bookKey,
+      );
+      final Map<String, String> files = await mangaReplaceFilesOf(call.body);
+      final MangaAudioVolume volume = await loadTtsMangaVolume(_deps, bookKey);
+      if (mangaRenderBlocker(volume) == 'manga_script_stale') {
+        throw const CtlFailure.rejected('OCR 重跑过，演出稿要先重新标注');
+      }
+      return replaceMangaLinesWithLocalAudio(
+        _deps,
+        volume,
+        target: target,
+        files: files,
+        dryRun: dryRun,
+      );
+    },
+    audio: true,
+    dryRun: call.optBool('dryRun') ?? false,
+  );
 
   /// 按角色批量重生成：这个角色（`kind` 只要这一类台词）已生成的合成句各换一个新种子，
   /// 排进制作队列；`dryRun` 只列出会重生成 / 跳过的句子。
-  Future<Object?> regenerateCharacter(CtlCall call) async {
-    final bool dryRun = call.optBool('dryRun') ?? false;
-    final String bookKey = dryRun
-        ? await _bookKey(call)
-        : await _writableBookKey(call);
-    requireNotAnnotating(_deps, bookKey);
-    requireNotRendering(_deps, bookKey);
-    final MangaAudioEditTarget target = await requireLineEditableAudio(
-      _deps,
-      bookKey,
-    );
-    final String? kindRaw = call.optString('kind');
-    final CastLineKind? kind = kindRaw == null
-        ? null
-        : CastLineKind.parse(kindRaw.trim());
-    if (kindRaw != null && kind == null) {
-      throw CtlFailure.badRequest('不认得的台词类型「$kindRaw」');
-    }
-    final MangaAudioVolume volume = await loadTtsMangaVolume(_deps, bookKey);
-    if (mangaRenderBlocker(volume) == 'manga_script_stale') {
-      throw const CtlFailure.rejected('OCR 重跑过，演出稿要先重新标注');
-    }
-    final String name = (call.params['name'] ?? '').trim();
-    if (name.isEmpty) throw const CtlFailure.badRequest('缺角色名');
-    return regenerateMangaCharacterLines(
-      _deps,
-      volume,
-      target: target,
-      name: name,
-      kind: kind,
-      dryRun: dryRun,
-    );
-  }
+  Future<Object?> regenerateCharacter(CtlCall call) => _write(
+    call,
+    (String bookKey) async {
+      final bool dryRun = call.optBool('dryRun') ?? false;
+      final MangaAudioEditTarget target = await requireLineEditableAudio(
+        _deps,
+        bookKey,
+      );
+      final String? kindRaw = call.optString('kind');
+      final CastLineKind? kind = kindRaw == null
+          ? null
+          : CastLineKind.parse(kindRaw.trim());
+      if (kindRaw != null && kind == null) {
+        throw CtlFailure.badRequest('不认得的台词类型「$kindRaw」');
+      }
+      final MangaAudioVolume volume = await loadTtsMangaVolume(_deps, bookKey);
+      if (mangaRenderBlocker(volume) == 'manga_script_stale') {
+        throw const CtlFailure.rejected('OCR 重跑过，演出稿要先重新标注');
+      }
+      final String name = (call.params['name'] ?? '').trim();
+      if (name.isEmpty) throw const CtlFailure.badRequest('缺角色名');
+      return regenerateMangaCharacterLines(
+        _deps,
+        volume,
+        target: target,
+        name: name,
+        kind: kind,
+        dryRun: dryRun,
+      );
+    },
+    audio: true,
+    dryRun: call.optBool('dryRun') ?? false,
+  );
 
   /// 发起整卷生成（排进制作队列；同一卷已有未结束的任务时返回那个任务）。`voice` =
   /// 没有更细指派时用的声音，不给 = 这卷上次的声音 / 当前朗读声音。
@@ -446,9 +514,9 @@ class _TtsHandlers {
   /// 422（`code` 说明原因，消息带页数 / 缺失文件）；这一卷已有登记的有声成品时要
   /// `confirm=true` 才替换（否则 409 `manga_audio_exists`）。之后的单句重生成 / 换本地
   /// 音频 / 按角色重生成原地改写这份清单与它旁边的音频（拍板 isATnQZ_eN-external）。
-  Future<Object?> importManifest(CtlCall call) async {
-    final String bookKey = await _writableBookKey(call);
-    requireNotRendering(_deps, bookKey);
+  Future<Object?> importManifest(CtlCall call) => _write(call, (
+    String bookKey,
+  ) async {
     final String raw = (call.optString('manifest') ?? '').trim();
     if (raw.isEmpty || !p.isAbsolute(raw)) {
       throw CtlFailure.badRequest(
@@ -466,41 +534,57 @@ class _TtsHandlers {
       throw _importFailure(failure, check, file);
     }
     final MangaRenderManifest manifest = check.manifest!;
-    final AudiobookRow? existing = await db.getAudiobookByBookKey(bookKey);
-    // 已登记成品的对齐路径（漫画有声即清单路径）；null = 这一卷还没有有声成品。
-    final String? previous =
-        existing != null && audiobookRowHasRegistration(existing)
-        ? rootRegistry.tryResolveNullable(existing.alignmentPath)
-        : null;
-    final bool replaces = previous != null;
-    if (replaces && call.optBool('confirm') != true) {
-      throw CtlFailure(
-        409,
-        'manga_audio_exists',
-        '这一卷已有有声成品（$previous），导入会替换它：确认后带 confirm=true 再导入',
+    return db.transaction(() async {
+      final AudiobookRow? existing = await db.getAudiobookByBookKey(bookKey);
+      // 已登记成品的对齐路径（漫画有声即清单路径）；null = 这一卷还没有有声成品。
+      final String? previous =
+          existing != null && audiobookRowHasRegistration(existing)
+          ? rootRegistry.tryResolveNullable(existing.alignmentPath)
+          : null;
+      final bool replaces = previous != null;
+      if (replaces && call.optBool('confirm') != true) {
+        throw CtlFailure(
+          409,
+          'manga_audio_exists',
+          '这一卷已有有声成品（$previous），导入会替换它：确认后带 confirm=true 再导入',
+        );
+      }
+      final Map<String, Object?> before = await captureAudiobookRegistration(
+        db,
+        bookKey,
       );
-    }
-    await registerMangaAudio(
-      db,
-      bookKey: bookKey,
-      manifestFile: file,
-      manifest: manifest,
-    );
-    return <String, Object?>{
-      'key': ttsMangaWireKey(bookKey),
-      'imported': true,
-      'manifest': file.absolute.path,
-      'pages': manifest.pageCount,
-      'lines': manifest.lines.length,
-      'durationMs': manifest.lines.fold<int>(
-        0,
-        (int sum, MangaRenderedLine l) => sum + l.durationMs,
-      ),
-      'replaced': replaces,
-      'previous': ?previous,
-      'revision': await audiobookRegistrationRevision(db, bookKey),
-    };
-  }
+      await registerMangaAudio(
+        db,
+        bookKey: bookKey,
+        manifestFile: file,
+        manifest: manifest,
+      );
+      final String? revision = await audiobookRegistrationRevision(db, bookKey);
+      return TtsMutationResult(
+        <String, Object?>{
+          'key': ttsMangaWireKey(bookKey),
+          'imported': true,
+          'manifest': file.absolute.path,
+          'pages': manifest.pageCount,
+          'lines': manifest.lines.length,
+          'durationMs': manifest.lines.fold<int>(
+            0,
+            (int sum, MangaRenderedLine l) => sum + l.durationMs,
+          ),
+          'replaced': replaces,
+          'previous': ?previous,
+          'revision': revision,
+        },
+        <String, Object?>{
+          'bookKey': bookKey,
+          'before': before,
+          'revision': revision,
+          'manifest': file.absolute.path,
+          'positionMs': await AudiobookRepository(db).readPositionMs(bookKey),
+        },
+      );
+    });
+  }, audio: true);
 
   CtlFailure _importFailure(
     MangaAudioImportResult failure,

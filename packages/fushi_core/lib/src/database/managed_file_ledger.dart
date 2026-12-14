@@ -756,12 +756,10 @@ final class ManagedFileLedger {
             ..limit(limit))
           .get();
 
-  /// 在调用方的事务里先拿库的写锁（等价 `BEGIN IMMEDIATE`：一条不改任何行的写语句也会
-  /// 让 SQLite 开写事务）。回收器的「权威核对 → 删账本行 / 改名墓碑」放在这把锁之后，
-  /// 核对与删除之间别的连接 / 进程写不进新的引用。
-  Future<void> lockForReclaim() => _db.customStatement(
-    'UPDATE managed_files SET attempts = attempts WHERE 0',
-  );
+  /// 在调用方的事务里先拿库的写锁（[FushiDatabase.acquireWriteLock]）。回收器的「权威
+  /// 核对 → 删账本行 / 改名墓碑」放在这把锁之后，核对与删除之间别的连接 / 进程写不进
+  /// 新的引用。
+  Future<void> lockForReclaim() => _db.acquireWriteLock();
 
   /// [keys] 里仍被库里**任何**路径列（不只账本列：最近打开的快照、音乐播放记录……都算）
   /// 指着的文件——回收前的权威核对。目录键还认「有值落在目录里面」；派生目录

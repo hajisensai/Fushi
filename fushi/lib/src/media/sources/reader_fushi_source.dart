@@ -282,6 +282,7 @@ class DeleteBookResult {
     this.deleted,
     this.failureReason, [
     this.localFiles = const LocalFileDeleteReport(),
+    this.superseded = false,
   ]);
 
   /// 成功删除（DB 行已删）。磁盘副本清理失败不影响成功判定，只记日志。
@@ -291,6 +292,10 @@ class DeleteBookResult {
 
   /// 删除失败，[reason] 是面向诊断的原因（已写入 ErrorLogService）。
   const DeleteBookResult.failure(String reason) : this._(false, reason);
+
+  const DeleteBookResult.superseded()
+    : this._(false, '书籍已变化', const LocalFileDeleteReport(), true);
+  final bool superseded;
 
   /// 是否真正删除了这本书（以 DB 行是否被移除为准）。
   final bool deleted;
@@ -1081,6 +1086,9 @@ class ReaderFushiSource extends ReaderMediaSource {
     bool deleteStatistics = false,
     bool keepDownloadedFiles = false,
     bool compactDatabase = true,
+    bool ifUnread = false,
+    int? ifImportedAt,
+    String? ifBookUid,
   }) async {
     try {
       // 原件位置在 audiobooks / srt_books 行上，deleteEpubBook 的事务会把它们
@@ -1189,7 +1197,23 @@ class ReaderFushiSource extends ReaderMediaSource {
 
       // TODO-1195 part B: a user shelf delete records a tombstone so a later
       // backup MERGE import never resurrects this book from an old backup.
-      final int deletedRows = await db.deleteEpubBook(bookKey, tombstone: true);
+      // 条件撤销必须在级联删除的事务里重读身份和阅读状态。磁盘清理只在提交之后做。
+      final int? deletedRows = !ifUnread
+          ? await db.deleteEpubBook(bookKey, tombstone: true)
+          : await db.transaction<int?>(() async {
+              if (ifBookUid == null ||
+                  ifImportedAt == null ||
+                  bookRow?.uid != ifBookUid ||
+                  !await db.canUndoBookInsert(
+                    bookKey,
+                    uid: ifBookUid,
+                    importedAt: ifImportedAt,
+                  )) {
+                return null;
+              }
+              return db.deleteEpubBook(bookKey, tombstone: true);
+            });
+      if (deletedRows == null) return const DeleteBookResult.superseded();
 
       // 删除传播（显式确认式）：仅当用户在删除弹窗选「同步删除」(syncEverywhere) 才记
       // 一条 sync 删除墓碑，供同步时发布到远端标记、其他设备逐条确认后也删。keepLocalOnly

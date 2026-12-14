@@ -1,3 +1,4 @@
+import 'package:fushi/src/media/online/host/online_write_gate.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 
 import 'package:fushi/src/ops/op_describe_kit.dart';
@@ -405,23 +406,47 @@ OpUndo _inverseUndo(
   required String pattern,
   required String describe,
 }) => OpUndo(
+  ownedFields: const <String>{'status'},
   record: (CtlCall call, Map<String, Object?> before, Object? result) =>
       OpUndoRecord(
-        payload: <String, Object?>{'id': call.params['id']},
+        payload: <String, Object?>{
+          'id': call.params['id'],
+          if (result is Map)
+            'createdAt': result['createdAt'] ?? result['startedAt'],
+        },
         after: '${call.params['id']} $describe',
       ),
-  revert: (Map<String, Object?> payload) async {
-    try {
-      await kit.callRoute(
-        method,
-        pattern,
-        params: <String, String>{'id': '${payload['id']}'},
-      );
-      return const OpUndoOutcome.done();
-    } on CtlFailure catch (failure) {
-      return failure.status == 404 || failure.status == 409
-          ? OpUndoOutcome.superseded(failure.message)
-          : OpUndoOutcome.failed(failure.message ?? failure.code);
-    }
-  },
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final String id = '${payload['id']}';
+    final String queue = pattern.contains('manga-downloads')
+        ? 'mangaDownloads'
+        : 'episode:$id';
+    return onlineWriteGate.runReentrant(queue, () async {
+      try {
+        await kit.callRoute(
+          method,
+          pattern,
+          params: <String, String>{'id': id},
+          body: <String, Object?>{
+            'expected': <String, Object?>{
+              fields.single: switch (describe) {
+                'cancelled' => const <String>['cancelled'],
+                'paused' => const <String>['paused'],
+                _ => const <String>['queued', 'running'],
+              },
+              'createdAt': ?payload['createdAt'],
+            },
+          },
+        );
+        return const OpUndoOutcome.done();
+      } on CtlFailure catch (failure) {
+        return failure.status == 404 || failure.status == 409
+            ? OpUndoOutcome.superseded(failure.message)
+            : OpUndoOutcome.failed(failure.message ?? failure.code);
+      }
+    });
+  }),
 );

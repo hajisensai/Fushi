@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -82,6 +84,56 @@ void main() {
   tearDown(() async {
     repo.dispose();
     await db.close();
+  });
+
+  // ── 复合元数据写（控制通道 / 撤销）──────────────────────────────────
+
+  group('withMetadataWrite', () {
+    test('复合写占队列一个位置：段外的写排在它之后，排空会等它，段内写就地执行', () async {
+      final Completer<void> inside = Completer<void>();
+      final Completer<void> release = Completer<void>();
+      final List<String> order = <String>[];
+      final Future<void> composite = repo.withMetadataWrite(() async {
+        await repo.persistDictionary(_dict(name: 'A', order: 0));
+        order.add('composite:A');
+        inside.complete();
+        await release.future;
+        // 段内排空不等自己（不死锁）。
+        await repo.flushPendingWritesNow();
+        await repo.persistDictionary(_dict(name: 'B', order: 1));
+        order.add('composite:B');
+      });
+      await inside.future;
+      final Future<void> outside = repo
+          .persistDictionary(_dict(name: 'C', order: 2))
+          .then((_) => order.add('outside:C'));
+      bool drained = false;
+      final Future<void> drain = repo.flushPendingWritesNow().then(
+        (_) => drained = true,
+      );
+      await pumpEventQueue();
+      expect(order, <String>['composite:A'], reason: '段外的写不能插进复合写中间');
+      expect(drained, isFalse);
+      release.complete();
+      await composite;
+      await outside;
+      await drain;
+      expect(order, <String>['composite:A', 'composite:B', 'outside:C']);
+      expect(
+        repo.dictionaries.map((Dictionary d) => d.name),
+        containsAll(<String>['A', 'B', 'C']),
+      );
+    });
+
+    test('每个仓库实例一条队列：另一实例卡住的复合写不挡本实例装载', () async {
+      final DictionaryRepository other = DictionaryRepository(db);
+      final Completer<void> release = Completer<void>();
+      final Future<void> stuck = other.withMetadataWrite(() => release.future);
+      await repo.loadFromDb();
+      release.complete();
+      await stuck;
+      other.dispose();
+    });
   });
 
   // ── loadFromDb ───────────────────────────────────────────────────────

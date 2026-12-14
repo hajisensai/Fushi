@@ -174,6 +174,28 @@ void main() {
     expect(await state(), MediaLinkState.confirmed);
   });
 
+  test('推断出的建议后来换成 AI 生效连接，原撤销不能给它写墓碑', () async {
+    mediaLinkInferOverride = (OpContext _, MediaLinkEndpoint self) => () async {
+      await suggest();
+      return 1;
+    };
+    final OpInvocation inferred = await run('links.infer', <String, Object?>{
+      'endpoint': 'book:原作',
+    });
+    await db.applyAiMediaLink(
+      relation: MediaLinkRelation.adaptation,
+      from: book,
+      to: video,
+      source: MediaLinkSource.ai,
+    );
+    expect(await undo(inferred), OpUndoStatus.superseded);
+    expect(
+      (await db.mediaLinkById(linkId))!.confirmedBy,
+      MediaLinkConfirmer.ai,
+    );
+    expect(await state(), MediaLinkState.confirmed);
+  });
+
   test('查找相关作品（AI 生效）→ 撤销：新建的写墓碑，把已有建议升成生效的退回建议', () async {
     await suggest();
     const MediaLinkEndpoint other = (

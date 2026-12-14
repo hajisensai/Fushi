@@ -434,53 +434,68 @@ OpUndoOutcome srsUndoOutcome(SrsEditUndoResult r) {
 /// [legacy]：这一版之前记下的载荷（没有 `undo` 键）换成没有 dot 的凭据，内核只能按值核对。
 OpUndo _editUndo(
   SrsCtlHost host, {
+  required Set<String> ownedFields,
   required Map<String, Object?> Function(CtlCall call, Object? result) show,
   required String Function(Map<String, Object?> payload) describe,
-  Future<SrsEditUndo> Function(SrsDbStore store, Map<String, Object?> payload)?
-  legacy,
-}) => _srsUndo(
+  SrsEditUndo Function(Map<String, Object?> payload)? legacy,
+}) => opCustomUndo(
+  ownedFields: ownedFields,
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
       <String, Object?>{
         ...show(call, result),
         'undo': (srsCtlUndo[call] ?? SrsEditUndo.empty).toJson(),
+        kSrsCtlProfileParam: ?srsCtlProfileOf(call),
       },
   describe: describe,
-  revert: (Map<String, Object?> payload) async {
-    final SrsCtlTarget target = await _reopen(host, payload);
-    final SrsDbStore store = target.store;
-    final SrsEditUndo undo = payload.containsKey('undo')
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final SrsEditUndo? undo = payload.containsKey('undo')
         ? SrsEditUndo.fromJson(payload['undo'])
-        : await legacy?.call(store, payload) ?? SrsEditUndo.empty;
+        : legacy?.call(payload);
+    if (undo == null) {
+      // 早期合并载荷没记删除时刻、哪些卡实际挂了前身。不能拿库里的现值当预期。
+      return const OpUndoOutcome.superseded('旧合并记录缺少写入凭据，保留现值');
+    }
     if (undo.isEmpty) return const OpUndoOutcome.done();
-    final SrsEditUndoResult r = await store.revertEdits(undo);
-    return srsUndoOutcome(r);
-  },
+    if (undo.items.any((SrsEditUndoItem i) => !_ownsEdit(fields, payload, i))) {
+      return const OpUndoOutcome.superseded('撤销凭据超出操作的字段范围，保留现值');
+    }
+    final SrsCtlTarget target = await _reopen(host, payload);
+    return srsUndoOutcome(await target.store.revertEdits(undo));
+  }),
 );
 
-/// [opCustomUndo]，外加多 profile 宿主的载荷里记下这次调用作用的 profile（[srsCtlProfileOf]，与路由 handler
-/// 用的是同一份）。单库宿主不带这个键，载荷形状不变。
-OpUndo _srsUndo({
-  Future<Map<String, Object?>> Function(CtlCall call)? capture,
-  required Map<String, Object?> Function(
-    CtlCall call,
-    Map<String, Object?> before,
-    Object? result,
-  )
-  payloadOf,
-  required Future<OpUndoOutcome> Function(Map<String, Object?> payload) revert,
-  String? Function(Map<String, Object?> payload)? describe,
-}) => opCustomUndo(
-  capture: capture,
-  payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) {
-    final Map<String, Object?> payload = payloadOf(call, before, result);
-    final String? profile = srsCtlProfileOf(call);
-    return profile == null
-        ? payload
-        : <String, Object?>{...payload, kSrsCtlProfileParam: profile};
-  },
-  revert: revert,
-  describe: describe,
-);
+/// 动态键的声明限定到键族，裁决操作还须匹配原冲突的种类、实体和字段。
+/// 先验整份凭据，不能因混入其他操作的键而只拆开半份合并。
+bool _ownsEdit(
+  Set<String> fields,
+  Map<String, Object?> payload,
+  SrsEditUndoItem i,
+) {
+  if (fields.contains('conflict.flag') || fields.contains('conflict.setting')) {
+    return i.kind.wire == payload['kind'] &&
+        i.entityId == payload['entity'] &&
+        i.key == payload['key'] &&
+        fields.contains('conflict.${srsFieldClassOf(i.kind, i.key).name}');
+  }
+  if (fields.contains('entity.deleted')) {
+    return i.kind.wire == payload['entityKind'] &&
+        i.entityId == payload['entity'] &&
+        i.key == SrsFieldKeys.deleted;
+  }
+  final String field = '${i.kind.wire}.${i.key}';
+  for (final String owned in fields) {
+    if (owned.endsWith('/*')) {
+      final String prefix = owned.substring(0, owned.length - 1);
+      if (field.startsWith(prefix) && field.length > prefix.length) return true;
+    } else if (owned == field) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /// 撤销时回到执行那次作用的那份库（载荷里的 [kSrsCtlProfileParam]；单库宿主没有这个键 = null）。
 Future<SrsCtlTarget> _reopen(SrsCtlHost host, Map<String, Object?> payload) =>
@@ -502,11 +517,12 @@ SrsEntityKind _kindOf(Map<String, Object?> payload, String key) =>
 /// 批量改笔记：撤销 = 实际写下的字段写回原值（之后又被改过的保留现值）。
 OpUndo _noteBatchUndo(SrsCtlHost host, SrsCtlNoteBatch op) => _editUndo(
   host,
+  ownedFields: const <String>{'note.f/*'},
   show: (CtlCall call, Object? result) => <String, Object?>{
     'notes': (srsCtlUndo[call] ?? SrsEditUndo.empty).entityCount,
   },
   describe: (Map<String, Object?> p) => '${op.wire}：${p['notes'] ?? 0} 条笔记',
-  legacy: (SrsDbStore store, Map<String, Object?> p) async =>
+  legacy: (Map<String, Object?> p) =>
       srsLegacyNoteFieldUndo(<SrsNoteFieldChange>[
         if (p['changes'] case final List<Object?> raw)
           for (final Object? c in raw) ?SrsNoteFieldChange.fromJson(c),
@@ -516,131 +532,69 @@ OpUndo _noteBatchUndo(SrsCtlHost host, SrsCtlNoteBatch op) => _editUndo(
 /// 被扣住的删除选「删除」→ 撤销 = 写回 `deleted = null`（复活）；之后已被恢复 / 重新删除的不动。
 OpUndo _heldDeleteUndo(SrsCtlHost host) => _editUndo(
   host,
+  ownedFields: const <String>{'entity.deleted'},
   show: (CtlCall call, Object? result) => <String, Object?>{
     'entityKind': _map(result)['entityKind'],
     'entity': _map(result)['entity'],
   },
   describe: (Map<String, Object?> p) => '已删除 ${p['entityKind']}/${p['entity']}',
-  legacy: (SrsDbStore store, Map<String, Object?> p) async =>
-      SrsEditUndo(<SrsEditUndoItem>[
-        SrsEditUndoItem(
-          kind: _kindOf(p, 'entityKind'),
-          entityId: '${p['entity']}',
-          key: SrsFieldKeys.deleted,
-          before: null,
-          after: p['deletedAt'],
-        ),
-      ]),
+  legacy: (Map<String, Object?> p) => SrsEditUndo(<SrsEditUndoItem>[
+    SrsEditUndoItem(
+      kind: _kindOf(p, 'entityKind'),
+      entityId: '${p['entity']}',
+      key: SrsFieldKeys.deleted,
+      before: null,
+      after: p['deletedAt'],
+    ),
+  ]),
 );
 
 /// 标志 / 设置类冲突 → 撤销 = 写回裁决前生效的值。
 OpUndo _fieldResolveUndo(SrsCtlHost host) => _editUndo(
   host,
+  ownedFields: const <String>{'conflict.flag', 'conflict.setting'},
   show: (CtlCall call, Object? result) => _map(result),
   describe: (Map<String, Object?> p) =>
       '${p['kind']}/${p['entity']} ${p['key']}：${jsonEncode(p['previous'])} → ${jsonEncode(p['value'])}',
-  legacy: (SrsDbStore store, Map<String, Object?> p) async =>
-      SrsEditUndo(<SrsEditUndoItem>[
-        SrsEditUndoItem(
-          kind: _kindOf(p, 'kind'),
-          entityId: '${p['entity']}',
-          key: '${p['key']}',
-          before: p['previous'],
-          after: p['value'],
-        ),
-      ]),
+  legacy: (Map<String, Object?> p) => SrsEditUndo(<SrsEditUndoItem>[
+    SrsEditUndoItem(
+      kind: _kindOf(p, 'kind'),
+      entityId: '${p['entity']}',
+      key: '${p['key']}',
+      before: p['previous'],
+      after: p['value'],
+    ),
+  ]),
 );
 
 /// 重复笔记合并 → 撤销 = 拆开：保留笔记被补上的字段写回原值、标签按差量撤、保留卡上新挂的前身链接
 /// （`historyFrom/<被吸收卡>`）写回原值（血统只认 true）、被吸收的笔记恢复；之后被别处改过的键保留现值。
 OpUndo _mergeUndo(SrsCtlHost host) => _editUndo(
   host,
+  ownedFields: const <String>{
+    'note.f/*',
+    'note.tags',
+    'note.deleted',
+    'card.historyFrom/*',
+  },
   show: (CtlCall call, Object? result) => <String, Object?>{
     'keep': _map(result)['keep'],
     'absorb': _map(result)['absorbed'],
   },
   describe: (Map<String, Object?> p) =>
       '${opUndoStrings(p['absorb']).join(', ')} → ${p['keep']}',
-  legacy: _legacyMergeUndo,
 );
-
-/// 这一版之前记下的合并载荷（合并前快照 + 合并后的字段 / 标签，没有 dot）换成凭据。被吸收笔记的删除时刻与
-/// 新挂的链接当时没记：按「现在仍是合并留下的状态」补上 after（仍删着 / 链接仍为 true），否则记成撤不成。
-Future<SrsEditUndo> _legacyMergeUndo(
-  SrsDbStore store,
-  Map<String, Object?> p,
-) async {
-  final String keep = '${p['keep']}';
-  final List<String> absorb = opUndoStrings(p['absorb']);
-  final Map<String, Object?> oldFields = _map(p['keepFields']);
-  final Map<String, Object?> newFields = _map(p['newFields']);
-  final Map<String, Object?> prior = _map(p['priorLinks']);
-  final Set<String> alreadyDeleted = opUndoStrings(p['alreadyDeleted']).toSet();
-  final List<SrsEditUndoItem> items = <SrsEditUndoItem>[
-    for (final String k in <String>{...oldFields.keys, ...newFields.keys})
-      if ('${oldFields[k] ?? ''}' != '${newFields[k] ?? ''}')
-        SrsEditUndoItem(
-          kind: SrsEntityKind.note,
-          entityId: keep,
-          key: SrsFieldKeys.noteField(k),
-          before: '${oldFields[k] ?? ''}',
-          after: '${newFields[k] ?? ''}',
-        ),
-    SrsEditUndoItem(
-      kind: SrsEntityKind.note,
-      entityId: keep,
-      key: SrsFieldKeys.noteTags,
-      before: opUndoStrings(p['keepTags']),
-      after: opUndoStrings(p['newTags']),
-    ),
-  ];
-  for (final String kc in opUndoStrings(p['keepCards'])) {
-    final SrsEntityEdits edits = await store.entityEdits(
-      SrsEntityKind.card,
-      kc,
-    );
-    for (final String ac in opUndoStrings(p['absorbCards'])) {
-      final String key = SrsFieldKeys.cardHistoryFrom(ac);
-      final Object? before = prior['$kc/$ac'];
-      if (edits.value(key) == true && before != true) {
-        items.add(
-          SrsEditUndoItem(
-            kind: SrsEntityKind.card,
-            entityId: kc,
-            key: key,
-            before: before ?? false,
-            after: true,
-          ),
-        );
-      }
-    }
-  }
-  final Map<String, SrsNoteState> states = await store.noteStates(absorb);
-  for (final String id in absorb) {
-    if (alreadyDeleted.contains(id)) continue;
-    items.add(
-      SrsEditUndoItem(
-        kind: SrsEntityKind.note,
-        entityId: id,
-        key: SrsFieldKeys.deleted,
-        before: null,
-        // 仍删着 = 仍是合并留下的状态；已恢复 / 不在了 = 被别处动过（按值核对必不成，记成撤不成）。
-        after: states[id]?.deletedAt ?? true,
-      ),
-    );
-  }
-  return SrsEditUndo(items);
-}
 
 /// 「不是重复」→ 撤销 = notDup 记录写回原值（之后被改过的保留现值）。
 OpUndo _dismissUndo(SrsCtlHost host) => _editUndo(
   host,
+  ownedFields: const <String>{'note.notDup/*'},
   show: (CtlCall call, Object? result) => <String, Object?>{
     'notes': _map(result)['dismissed'],
   },
   describe: (Map<String, Object?> p) =>
       '不是重复：${opUndoStrings(p['notes']).join(', ')}',
-  legacy: (SrsDbStore store, Map<String, Object?> p) async {
+  legacy: (Map<String, Object?> p) {
     final List<String> notes = opUndoStrings(p['notes']);
     final Map<String, Object?> prior = _map(p['prior']);
     return SrsEditUndo(<SrsEditUndoItem>[

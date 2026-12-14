@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_core/fushi_core.dart'
     show
         EpubBookRow,
@@ -15,7 +16,6 @@ import 'package:fushi_core/fushi_core.dart'
         isDeviceBackupKey,
         isScheduledRestorePointId,
         kMinSupportedSchemaVersion,
-        kRestorePointMetaFileName,
         RestorePoint,
         VideoBookRow;
 import 'package:fushi_engine/media/video/video_book_repository.dart'
@@ -35,6 +35,7 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/settings/created_file_undo.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart';
@@ -201,6 +202,11 @@ List<FushiOp> buildRestorePointOps(OpContext context) {
         if (written == null) {
           throw CtlFailure.notFound('没有这份备份（或还没传完）：$device/$id');
         }
+        // 撤销凭据：写出那一刻的内容摘要（只有要撤销的调用才算，大 zip 不白读一遍）。
+        final OpUndoReceipt? receipt = args.undoReceipt;
+        if (receipt != null) {
+          receipt.data['digest'] = await ffcSha256File(written.path);
+        }
         return <String, Object?>{
           'device': device,
           'id': id,
@@ -325,10 +331,11 @@ List<FushiOp> buildRestorePointOps(OpContext context) {
           'outcome': outcome.name,
           'id': ?point?.id,
           'path': ?point?.directory,
+          'createdAtMs': ?point?.createdAtMs,
           'bytes': ?point?.totalBytes,
         };
       },
-      undo: _createdRestorePointUndo(),
+      undo: _createdRestorePointUndo(context),
     ),
     // 从还原点恢复：fill = 只补缺合并（已有的行不动），replace = 先拍操作前还原点再整体换回。
     // 两种都关库、走全屏遮罩并重启，与还原点页同一套动作；需要用户表态（与恢复备份同一道门）。
@@ -403,42 +410,88 @@ List<FushiOp> buildRestorePointOps(OpContext context) {
 }
 
 /// 「立即自动备份」的撤销：删掉它建的那个还原点目录（目录已不在 / 不是还原点 = superseded）。
-/// 导出写出的那个文件：撤销就删掉它（不在了算已被别处处理）。
+/// 导出收到的备份写出的那个文件：撤销就删掉它。凭据是写出那一刻的内容摘要（处理器写进
+/// 回执），删前先原子移走再核验（[removeCreatedFileIfCurrent]）：之后被替换的同名文件、
+/// 期间新建的同名文件都保留。
 OpUndo _exportedFileUndo() => OpUndo(
+  ownedFields: const <String>{'file'},
   record: (OpArgs call, Map<String, Object?> before, Object? result) {
     final Object? path = result is Map ? result['path'] : null;
     return OpUndoRecord(
-      payload: <String, Object?>{'path': path is String ? path : null},
+      payload: <String, Object?>{
+        'path': path is String ? path : null,
+        'digest': call.undoReceipt?.data['digest'],
+      },
       after: path is String ? path : null,
     );
   },
-  revert: (Map<String, Object?> payload) async {
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
     final Object? path = payload['path'];
     if (path is! String) return const OpUndoOutcome.superseded('这次没有写出文件');
-    final File file = File(path);
-    if (!await file.exists()) return const OpUndoOutcome.superseded('导出的文件已不在');
-    await file.delete();
-    return const OpUndoOutcome.done();
-  },
+    final Object? digest = payload['digest'];
+    if (digest is! String) return const OpUndoOutcome.failed('没有导出文件凭据');
+    if (!fields.contains('file')) return const OpUndoOutcome.superseded();
+    try {
+      return await removeCreatedFileIfCurrent(File(path), digest)
+          ? const OpUndoOutcome.done()
+          : const OpUndoOutcome.superseded('导出的文件已不在或已改变，已保留');
+    } on FileSystemException catch (error) {
+      return OpUndoOutcome.failed(error.toString());
+    }
+  }),
 );
 
-OpUndo _createdRestorePointUndo() => OpUndo(
+OpUndo _createdRestorePointUndo(OpContext context) => OpUndo(
   record: (OpArgs call, Map<String, Object?> before, Object? result) {
     final Object? path = result is Map ? result['path'] : null;
     return OpUndoRecord(
-      payload: <String, Object?>{'path': path is String ? path : null},
+      payload: <String, Object?>{
+        'path': path,
+        if (result is Map) ...<String, Object?>{
+          'id': result['id'],
+          'createdAtMs': result['createdAtMs'],
+          'bytes': result['bytes'],
+        },
+      },
       after: path is String ? path : null,
     );
   },
-  revert: (Map<String, Object?> payload) async {
-    final Object? path = payload['path'];
-    if (path is! String) return const OpUndoOutcome.superseded('这次没有新建还原点');
-    if (!await File(p.join(path, kRestorePointMetaFileName)).exists()) {
-      return const OpUndoOutcome.superseded('还原点已不在');
+  ownedFields: const <String>{'scheduledRestorePoint'},
+  restore: ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    if (!fields.contains('scheduledRestorePoint')) {
+      return const OpUndoOutcome.superseded();
     }
-    await Directory(path).delete(recursive: true);
-    return const OpUndoOutcome.done();
-  },
+    if (payload['path'] is! String) {
+      return const OpUndoOutcome.superseded('这次没有新建还原点');
+    }
+    final AppModel app = context.appModel;
+    final Object? lock = app.beginBackupExport();
+    if (lock == null) return const OpUndoOutcome.failed('备份或恢复正在进行中');
+    try {
+      // 只从当前定时还原点目录重新解析，不接受凭据里的任意目录。
+      final RestorePoint? point = app.autoBackup
+          .scheduledPoints()
+          .where(
+            (RestorePoint p) =>
+                p.id == payload['id'] &&
+                p.directory == payload['path'] &&
+                p.createdAtMs == payload['createdAtMs'] &&
+                p.totalBytes == payload['bytes'],
+          )
+          .firstOrNull;
+      if (point == null) return const OpUndoOutcome.superseded('还原点已改变');
+      app.autoBackup.scheduledStore().delete(point);
+      return const OpUndoOutcome.done();
+    } finally {
+      app.endBackupExport(lock);
+    }
+  }),
 );
 
 // ── 备份 ─────────────────────────────────────────────────────────────
@@ -673,7 +726,10 @@ List<CtlRoute> _backupRoutes(
     if (exportLock == null) {
       throw const CtlFailure.conflict('已有一个备份导出在进行中');
     }
+    final int exportId = DateTime.now().microsecondsSinceEpoch;
     Future<Map<String, Object?>> export() async {
+      final FileStat stat;
+      final String digest;
       List<String> skippedDictionaries = const <String>[];
       final BackupMeta meta;
       try {
@@ -686,18 +742,25 @@ List<CtlRoute> _backupRoutes(
           onDictionariesSkipped: (List<String> names) =>
               skippedDictionaries = names,
         );
-      } catch (_) {
-        // 半截 zip 不留给用户当成备份。
-        try {
-          await File(outputPath).delete();
-        } catch (_) {}
-        rethrow;
+        // 打包服务在写失败时清理半成品。读凭据失败不能删除已经写完的归档。
+        final File archive = File(outputPath);
+        stat = await archive.stat();
+        digest = await ffcSha256File(outputPath);
+        final FileStat checked = await archive.stat();
+        if (checked.type != FileSystemEntityType.file ||
+            checked.size != stat.size ||
+            checked.modified != stat.modified) {
+          throw const CtlFailure.conflict('导出文件在校验期间被修改，已保留');
+        }
       } finally {
         appModel.endBackupExport(exportLock);
       }
       return <String, Object?>{
         'path': outputPath,
-        'bytes': await File(outputPath).length(),
+        'bytes': stat.size,
+        'modifiedUs': stat.modified.microsecondsSinceEpoch,
+        'digest': digest,
+        'exportId': exportId,
         'categories': finalCategories == null
             ? <String>[
                 for (final BackupCategory c in BackupCategory.values) c.name,
@@ -740,6 +803,7 @@ List<CtlRoute> _backupRoutes(
     return <String, Object?>{
       'ok': true,
       'started': true,
+      'exportId': exportId,
       'path': outputPath,
       'message': '已开始打包备份（backup status 查看进度）',
     };
@@ -1019,10 +1083,57 @@ Future<Map<String, Object?>> _hostStatus(AppModel appModel) async {
   final SyncRepository repo = SyncRepository(appModel.database);
   return <String, Object?>{
     'running': controller.isRunning,
+    'hostRevision': controller.hostRevision,
     'enabled': await repo.isServerEnabled(),
     'port': controller.boundPort ?? await repo.getServerPort(),
     'pairedPeers': (await appModel.database.getPairedPeers()).length,
   };
+}
+
+/// 互联启动前校验与设置首启选项可能等待数据库。最后一次核对与向控制器
+/// 提交起停命令之间不让出执行权，在途的命令和「重启后状态相同」也视为冲突。
+Future<OpUndoOutcome> restoreHostRunning(
+  OpContext context,
+  Map<String, Object?> payload,
+  Set<String> fields,
+) async {
+  final AppModel app = context.appModel;
+  final FushiSyncServerController controller =
+      app.syncHost.syncServerController;
+  final Object? previous = payload['old'];
+  if (previous is! bool ||
+      !fields.contains('running') ||
+      !controller.canRestoreHosting(payload['hostRevision'], payload['new'])) {
+    return const OpUndoOutcome.superseded();
+  }
+  if (previous == payload['new']) return const OpUndoOutcome.done();
+  if (previous) {
+    final SyncRepository repo = SyncRepository(app.database);
+    if (!await repo.isInterconnectEnabled()) {
+      return const OpUndoOutcome.superseded('互联已关闭');
+    }
+    if (!controller.canRestoreHosting(
+      payload['hostRevision'],
+      payload['new'],
+    )) {
+      return const OpUndoOutcome.superseded();
+    }
+    _checkHostingStarted(await controller.start());
+  } else {
+    await controller.stop(persistDisabled: true);
+  }
+  return const OpUndoOutcome.done();
+}
+
+void _checkHostingStarted(FushiServerStartOutcome outcome) {
+  switch (outcome) {
+    case FushiServerStarted():
+      return;
+    case FushiServerPortInUse(:final int port):
+      throw CtlFailure.conflict('端口 $port 已被占用');
+    case FushiServerStartError(:final String message):
+      throw CtlFailure.rejected(redactCtlSecrets(message));
+  }
 }
 
 List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
@@ -1066,14 +1177,8 @@ List<CtlRoute> _peerRoutes(OpContext context) => <CtlRoute>[
         .syncHost
         .syncServerController
         .start();
-    switch (outcome) {
-      case FushiServerStarted():
-        return _hostStatus(appModel);
-      case FushiServerPortInUse(:final int port):
-        throw CtlFailure.conflict('端口 $port 已被占用');
-      case FushiServerStartError(:final String message):
-        throw CtlFailure.rejected(redactCtlSecrets(message));
-    }
+    _checkHostingStarted(outcome);
+    return _hostStatus(appModel);
   }),
   CtlRoute.post('/api/admin/peers/host/stop', (CtlCall call) async {
     final AppModel appModel = context.appModel;

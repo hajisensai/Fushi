@@ -38,6 +38,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/media/online/host/online_write_gate.dart';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart'
@@ -827,7 +828,7 @@ class MangaDownloadService {
     required OnlineMangaLibraryEntry entry,
     required OnlineMangaChapter chapter,
     required bool autoOcr,
-  }) async {
+  }) => withMangaQueueWrite(() async {
     if (!onlineMangaChapterDownloadsAvailable(entry.runtime)) {
       throw const MangaDownloadPreconditionFailed(
         'Chapter downloads are unavailable on this platform',
@@ -882,7 +883,7 @@ class MangaDownloadService {
     );
     _kick();
     return (await _database.getMangaDownloadJob(jobId))!;
-  }
+  });
 
   /// 批量入队（按给定顺序）。返回这一批各章对应的任务（与 [chapters] 同序；已在
   /// 队列里 / 已下完的章返回它现有的那条，见 [enqueueChapter]）——调用方要认
@@ -898,7 +899,7 @@ class MangaDownloadService {
 
   /// 取消：`queued` / `paused` 直接改状态并删半成品；正在飞的任务中止并删半成品
   /// 目录。
-  Future<void> cancel(String jobId) async {
+  Future<void> cancel(String jobId) => withMangaQueueWrite(() async {
     final MangaDownloadJobRow? row = await _database.getMangaDownloadJob(jobId);
     if (row == null) return;
     final _ActiveJob? active = _active;
@@ -916,7 +917,7 @@ class MangaDownloadService {
       );
       await _discardPartialDownload(row);
     }
-  }
+  });
 
   /// 暂停：`queued` 直接改成 `paused`；正在飞的任务中止（已落地的页 / `.part`
   /// 留着），等它收尾落库后才返回。已结束 / 已暂停的任务不动。
@@ -927,40 +928,41 @@ class MangaDownloadService {
   /// 之间领走下一条排队任务。
   Future<void> pauseAll({String? bookKey}) => _pauseWhere(bookKey: bookKey);
 
-  Future<void> _pauseWhere({String? jobId, String? bookKey}) async {
-    await _database.transitionMangaDownloadJobs(
-      from: const <String>{MangaDownloadJobStatus.queued},
-      to: MangaDownloadJobStatus.paused,
-      updatedAt: _now,
-      jobId: jobId,
-      bookKey: bookKey,
-    );
-    bool matches(MangaDownloadJobRow row) =>
-        (jobId == null || row.jobId == jobId) &&
-        (bookKey == null || row.bookKey == bookKey);
-    final List<MangaDownloadJobRow> running = await _database
-        .listMangaDownloadJobs(
-          statuses: const <String>{MangaDownloadJobStatus.running},
+  Future<void> _pauseWhere({String? jobId, String? bookKey}) =>
+      withMangaQueueWrite(() async {
+        await _database.transitionMangaDownloadJobs(
+          from: const <String>{MangaDownloadJobStatus.queued},
+          to: MangaDownloadJobStatus.paused,
+          updatedAt: _now,
+          jobId: jobId,
+          bookKey: bookKey,
         );
-    final List<Future<void>> stopping = <Future<void>>[];
-    for (final MangaDownloadJobRow row in running) {
-      if (!matches(row)) continue;
-      final _ActiveJob? active = _active;
-      if (active != null && active.jobId == row.jobId) {
-        active.token.pause();
-        active.abort?.call();
-        stopping.add(active.done.future);
-      } else if (_started) {
-        // 刚被领走、还没挂上 _active：worker 挂上时立即按暂停收尾。
-        _pauseRequested.add(row.jobId);
-      } else {
-        // 服务还没 start()：这是上次进程留下的 running 行，没有执行体，直接落
-        // paused，start() 的复位只动 running，不会再把它排回去。
-        await _markPaused(row);
-      }
-    }
-    await Future.wait<void>(stopping);
-  }
+        bool matches(MangaDownloadJobRow row) =>
+            (jobId == null || row.jobId == jobId) &&
+            (bookKey == null || row.bookKey == bookKey);
+        final List<MangaDownloadJobRow> running = await _database
+            .listMangaDownloadJobs(
+              statuses: const <String>{MangaDownloadJobStatus.running},
+            );
+        final List<Future<void>> stopping = <Future<void>>[];
+        for (final MangaDownloadJobRow row in running) {
+          if (!matches(row)) continue;
+          final _ActiveJob? active = _active;
+          if (active != null && active.jobId == row.jobId) {
+            active.token.pause();
+            active.abort?.call();
+            stopping.add(active.done.future);
+          } else if (_started) {
+            // 刚被领走、还没挂上 _active：worker 挂上时立即按暂停收尾。
+            _pauseRequested.add(row.jobId);
+          } else {
+            // 服务还没 start()：这是上次进程留下的 running 行，没有执行体，直接落
+            // paused，start() 的复位只动 running，不会再把它排回去。
+            await _markPaused(row);
+          }
+        }
+        await Future.wait<void>(stopping);
+      });
 
   /// 恢复 `paused` 的任务：改回 `queued`（保留原 `created_at`，排回原来的位置），
   /// worker 从磁盘现状续跑。
@@ -969,18 +971,19 @@ class MangaDownloadService {
   /// 恢复一本书（[bookKey] 为 null = 全部）所有暂停的任务。
   Future<void> resumeAll({String? bookKey}) => _resumeWhere(bookKey: bookKey);
 
-  Future<void> _resumeWhere({String? jobId, String? bookKey}) async {
-    if (jobId != null) _pauseRequested.remove(jobId);
-    final int changed = await _database.transitionMangaDownloadJobs(
-      from: const <String>{MangaDownloadJobStatus.paused},
-      to: MangaDownloadJobStatus.queued,
-      updatedAt: _now,
-      jobId: jobId,
-      bookKey: bookKey,
-      resetAttempts: true,
-    );
-    if (changed > 0) _kick();
-  }
+  Future<void> _resumeWhere({String? jobId, String? bookKey}) =>
+      withMangaQueueWrite(() async {
+        if (jobId != null) _pauseRequested.remove(jobId);
+        final int changed = await _database.transitionMangaDownloadJobs(
+          from: const <String>{MangaDownloadJobStatus.paused},
+          to: MangaDownloadJobStatus.queued,
+          updatedAt: _now,
+          jobId: jobId,
+          bookKey: bookKey,
+          resetAttempts: true,
+        );
+        if (changed > 0) _kick();
+      });
 
   /// 取消一本书（[bookKey] 为 null = 全部）所有未结束（排队 / 下载中 / 暂停）的
   /// 任务，半成品一并删除（语义同 [cancel]）。
@@ -994,7 +997,7 @@ class MangaDownloadService {
   }
 
   /// 重试 `failed` / `cancelled` 的任务。
-  Future<void> retry(String jobId) async {
+  Future<void> retry(String jobId) => withMangaQueueWrite(() async {
     final MangaDownloadJobRow? row = await _database.getMangaDownloadJob(jobId);
     if (row == null) return;
     if (row.status != MangaDownloadJobStatus.failed &&
@@ -1010,11 +1013,11 @@ class MangaDownloadService {
       attemptCount: 0,
     );
     _kick();
-  }
+  });
 
   /// 删任务行（正在飞的先取消）。不删已下载的章目录——那是内容，走
   /// [deleteChapterDownload]。
-  Future<void> remove(String jobId) async {
+  Future<void> remove(String jobId) => withMangaQueueWrite(() async {
     final _ActiveJob? active = _active;
     if (active != null && active.jobId == jobId) {
       active.token.cancel();
@@ -1023,10 +1026,10 @@ class MangaDownloadService {
     }
     _cloudflare.remove(jobId);
     await _database.deleteMangaDownloadJob(jobId);
-  }
+  });
 
   /// 删所有已结束（done / failed / cancelled）的任务行（下载中心「清除已完成」）。
-  Future<void> clearFinished() async {
+  Future<void> clearFinished() => withMangaQueueWrite(() async {
     final List<MangaDownloadJobRow> rows = await _database
         .listMangaDownloadJobs(
           statuses: const <String>{
@@ -1039,7 +1042,7 @@ class MangaDownloadService {
       _cloudflare.remove(row.jobId);
       await _database.deleteMangaDownloadJob(row.jobId);
     }
-  }
+  });
 
   // ── worker ─────────────────────────────────────────────────────────
 

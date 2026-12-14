@@ -190,6 +190,33 @@ void main() {
       expect(((after['providers'] as List).first as Map)['model'], 'by-user');
     });
 
+    test('撤销名称时保留手动改过的限速，撤销凭据只含本次变动的字段', () async {
+      final Map<Object?, Object?> listed =
+          await get('/api/admin/ai/providers') as Map;
+      final Map<Object?, Object?> row =
+          (listed['providers'] as List).first as Map;
+      final Object? id = row['id'];
+      final OpUndoRecord record = await run(
+        'settings.ai.provider.update',
+        <String, Object?>{'id': id, 'name': 'renamed'},
+      );
+      expect((record.payload['old']! as Map).keys, <String>['name']);
+      await call('settings.ai.provider.update', <String, Object?>{
+        'id': id,
+        'rpm': 72,
+      });
+      expect(
+        await undo('settings.ai.provider.update', record),
+        OpUndoStatus.done,
+      );
+      final Map<Object?, Object?> after =
+          await get('/api/admin/ai/providers') as Map;
+      final Map<Object?, Object?> provider =
+          (after['providers'] as List).first as Map;
+      expect(provider['name'], row['name']);
+      expect(provider['rpm'], 72);
+    });
+
     test('模型改不了已有提供商的 baseUrl（改 URL 会把已存 key 发到新地址）', () async {
       final Map<Object?, Object?> listed =
           await get('/api/admin/ai/providers') as Map;
@@ -279,6 +306,14 @@ void main() {
         'order': <Object?>[order.last, order[1]],
       });
       expect(((await get('/api/admin/modules')) as Map)['order'], isNot(order));
+      final Object? changed =
+          ((await get('/api/admin/modules')) as Map)['order'];
+      final OpUndoOutcome wrongField = await catalog['modules.order']!
+          .undo!
+          .restore
+          .restoreIfCurrent(record.payload, const <String>{'enabled'});
+      expect(wrongField.status, OpUndoStatus.superseded);
+      expect(((await get('/api/admin/modules')) as Map)['order'], changed);
       expect(await undo('modules.order', record), OpUndoStatus.done);
       expect(((await get('/api/admin/modules')) as Map)['order'], order);
     });
@@ -439,7 +474,7 @@ void main() {
 
   group('Profile', () {
     // 新建会 switchProfile → AppModel.refreshPrefCache 要完整初始化的 mediaSources，
-    // 夹具给不了；新建与复制共用同一个撤销形态（_createdProfileUndo），这里走复制。
+    // 夹具给不了；立即撤销用复制验证，另测激活配置已变更时的保护。
     test('复制 → 撤销：删掉复制出来的那个，原 Profile 不动', () async {
       final Map<Object?, Object?> listed =
           await get('/api/admin/profiles') as Map;
@@ -460,6 +495,123 @@ void main() {
         await undo('settings.profile.copy', record),
         OpUndoStatus.superseded,
       );
+    });
+
+    Future<OpUndoRecord> copyForUndo(String name) async {
+      final int source = await container
+          .read(profileRepositoryProvider)
+          .getActiveProfileId();
+      final OpUndoRecord record = await run(
+        'settings.profile.copy',
+        <String, Object?>{'id': '$source', 'name': name},
+      );
+      final int id = record.payload['id']! as int;
+      addTearDown(() async {
+        await db.deleteProfile(id);
+      });
+      return record;
+    }
+
+    Future<void> editSetting(int id) => db.upsertProfileSetting(
+      ProfileSettingsCompanion.insert(
+        profileId: id,
+        category: 'pref',
+        key: 'manual',
+        value: 'kept',
+      ),
+    );
+
+    test('复制后手动改名，撤销保留新名称', () async {
+      final OpUndoRecord record = await copyForUndo('ai-rename');
+      final int id = record.payload['id']! as int;
+      await db.updateProfileName(id, 'manual-rename');
+      expect(
+        await undo('settings.profile.copy', record),
+        OpUndoStatus.superseded,
+      );
+      expect((await db.getProfileById(id))?.name, 'manual-rename');
+    });
+
+    test('复制后仅改设置，撤销保留设置', () async {
+      final OpUndoRecord record = await copyForUndo('ai-settings');
+      final int id = record.payload['id']! as int;
+      await editSetting(id);
+      expect(
+        await undo('settings.profile.copy', record),
+        OpUndoStatus.superseded,
+      );
+      expect(
+        (await db.getProfileSettings(
+          id,
+        )).any((ProfileSettingRow r) => r.value == 'kept'),
+        isTrue,
+      );
+    });
+
+    test('新建后另选第三份配置，撤销不切回、不删除', () async {
+      final int original = await container
+          .read(profileRepositoryProvider)
+          .getActiveProfileId();
+      final OpUndoRecord copy = await copyForUndo('third');
+      final int third = copy.payload['id']! as int;
+      final OpUndoRecord record = await run(
+        'settings.profile.create',
+        <String, Object?>{'name': 'ai-create'},
+      );
+      final int id = record.payload['id']! as int;
+      addTearDown(() async {
+        await container
+            .read(profileRepositoryProvider)
+            .setActiveProfileId(original);
+        await db.deleteProfile(id);
+      });
+      await container.read(profileRepositoryProvider).setActiveProfileId(third);
+      expect(
+        await undo('settings.profile.create', record),
+        OpUndoStatus.superseded,
+      );
+      expect(
+        await container.read(profileRepositoryProvider).getActiveProfileId(),
+        third,
+      );
+      expect(await db.getProfileById(id), isNotNull);
+    });
+
+    test('导入新建及覆盖后另存的设置均不被撤销覆盖', () async {
+      final OpUndoRecord copy = await copyForUndo('import-source');
+      final int source = copy.payload['id']! as int;
+      final File file = File('${tempDir.path}/profile-undo.json');
+      await file.writeAsString(
+        await container
+            .read(profileRepositoryProvider)
+            .exportProfileToJson(source),
+      );
+      for (final bool overwrite in <bool>[false, true]) {
+        final OpUndoRecord record = await run(
+          'settings.profile.import',
+          <String, Object?>{
+            'path': file.path,
+            if (overwrite) 'into': '$source',
+          },
+        );
+        final int id = record.payload['id']! as int;
+        if (!overwrite) {
+          addTearDown(() async {
+            await db.deleteProfile(id);
+          });
+        }
+        await editSetting(id);
+        expect(
+          await undo('settings.profile.import', record),
+          OpUndoStatus.superseded,
+        );
+        expect(
+          (await db.getProfileSettings(
+            id,
+          )).any((ProfileSettingRow r) => r.value == 'kept'),
+          isTrue,
+        );
+      }
     });
 
     test('改名 → 撤销；手动改过 → superseded', () async {

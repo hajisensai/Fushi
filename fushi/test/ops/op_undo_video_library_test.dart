@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:drift/drift.dart' show Value;
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor, Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +21,8 @@ import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/ops/op_database_restore.dart';
+import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi/src/reader/reader_session_remote.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
@@ -130,7 +134,7 @@ class _FakePlayer implements VideoPlaybackRemote, VideoPlayerRemoteControl {
   ];
 
   @override
-  String get activeBookUid => 'video/movie';
+  String activeBookUid = 'video/movie';
 
   @override
   VideoPlaybackSnapshot? snapshot() => VideoPlaybackSnapshot(
@@ -250,17 +254,43 @@ class _FakeSubtitleProvider implements VideoSubtitleProvider {
       throw UnsupportedError('测试不该用到 ${invocation.memberName}');
 }
 
+/// 查询返回后从原 Zone 发起独立写，不能沿用本次撤销所在的事务。
+/// 这样实际测试的是并发写入者，而非同一事务内顺序执行的两条写语句。
+final class _UndoRace extends QueryInterceptor {
+  void Function()? afterTagRead;
+
+  @override
+  Future<List<Map<String, Object?>>> runSelect(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    final List<Map<String, Object?>> result = await executor.runSelect(
+      statement,
+      args,
+    );
+    if (statement.contains('book_tags') && afterTagRead != null) {
+      final void Function() inject = afterTagRead!;
+      afterTagRead = null;
+      inject();
+    }
+    return result;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   late FushiDatabase db;
+  late _UndoRace race;
   late _TestAppModel model;
   late OpCatalog catalog;
   late OpInvoker invoker;
   late Directory work;
 
   setUp(() async {
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    race = _UndoRace();
+    db = FushiDatabase.forTesting(NativeDatabase.memory().interceptWith(race));
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     model = _TestAppModel(db, prefs);
@@ -292,7 +322,7 @@ void main() {
   /// 撤销（载荷先 JSON 往返，模拟持久化后再撤销）。
   Future<OpUndoStatus> undo(OpInvocation invocation) async {
     final Map<String, Object?> payload =
-        jsonDecode(jsonEncode(invocation.undo!.payload))
+        jsonDecode(jsonEncode(invocation.undo!.storagePayload))
             as Map<String, Object?>;
     return (await catalog[invocation.op.id]!.undo!.revert(payload)).status;
   }
@@ -425,6 +455,85 @@ void main() {
       expect(await memberKeys(id), before);
     });
 
+    test('撤销新增成员不得连带删除用户改名后的合集，成员与墓碑一起回滚', () async {
+      await seedVideo('video/a');
+      await seedVideo('video/b');
+      final int id = await db.createMediaCollection('原合集');
+      await db.addToCollection(id, MediaKind.video, 'video/a');
+      final OpInvocation added = await run(
+        'library.collection.add',
+        <String, Object?>{
+          'id': '$id',
+          'keys': <String>['video:video/b'],
+        },
+      );
+      await db.removeFromCollection(id, MediaKind.video, 'video/a');
+      await db.renameMediaCollection(id, '保留此合集');
+      final Set<String> before = await db.collectionMemberTombstoneKeysFor(
+        '保留此合集',
+        'collection',
+      );
+      expect(await undo(added), OpUndoStatus.superseded);
+      expect(await collectionName(id), '保留此合集');
+      expect(await memberKeys(id), <String>['video/b']);
+      expect(
+        await db.collectionMemberTombstoneKeysFor('保留此合集', 'collection'),
+        before,
+      );
+    });
+
+    test('用户移出批量新增中的一项后，撤销不会只删除剩下的成员', () async {
+      for (final String uid in <String>['video/a', 'video/b', 'video/c']) {
+        await seedVideo(uid);
+      }
+      final int id = await db.createMediaCollection('季');
+      await db.addToCollection(id, MediaKind.video, 'video/a');
+      final OpInvocation added = await run(
+        'library.collection.add',
+        <String, Object?>{
+          'id': '$id',
+          'keys': <String>['video:video/b', 'video:video/c'],
+        },
+      );
+      await db.removeFromCollection(id, MediaKind.video, 'video/c');
+      expect(await undo(added), OpUndoStatus.superseded);
+      expect(await memberKeys(id), <String>['video/a', 'video/b']);
+    });
+
+    test('要求可撤销时拒绝移空并回滚，直接移空仍自动删除合集', () async {
+      await seedVideo('video/a');
+      final int id = await db.createMediaCollection('季');
+      await db.addToCollection(id, MediaKind.video, 'video/a');
+      final Map<String, Object?> body = <String, Object?>{
+        'keys': <String>['video:video/a'],
+      };
+      await expectLater(
+        run('library.collection.remove-members', <String, Object?>{
+          'id': '$id',
+          ...body,
+        }),
+        throwsA(
+          isA<CtlFailure>().having(
+            (CtlFailure f) => f.code,
+            'code',
+            'rejected',
+          ),
+        ),
+      );
+      expect(await memberKeys(id), <String>['video/a']);
+      expect(
+        await db.collectionMemberTombstoneKeysFor('季', 'collection'),
+        isEmpty,
+      );
+      await call(
+        'DELETE',
+        '/api/admin/library/collections/:id/members',
+        params: <String, String>{'id': '$id'},
+        body: body,
+      );
+      expect(await db.getMediaCollectionById(id), isNull);
+    });
+
     test('手动定序 → 撤销还原旧顺序；之后又被重排 → superseded', () async {
       final int id = await db.createMediaCollection('季');
       for (final String uid in <String>['video/a', 'video/b', 'video/c']) {
@@ -465,6 +574,116 @@ void main() {
   });
 
   group('标签', () {
+    test('事务内发现后续冲突时，回滚先前修改，不触发提交后通知', () async {
+      final int id = await db.createTag('保留', 0xFF010101);
+      bool notified = false;
+      final ConditionalRestore restore = databaseRestore(
+        OpDescribeKit(OpContext(ref: _Ref(model))),
+        (
+          FushiDatabase db,
+          Map<String, Object?> payload,
+          Set<String> fields,
+        ) async {
+          await db.updateTag(id, name: '未提交');
+          return const OpUndoOutcome.superseded();
+        },
+        afterCommit: (Map<String, Object?> _) {
+          notified = true;
+        },
+      );
+      expect(
+        (await restore.restoreIfCurrent(
+          const <String, Object?>{},
+          const <String>{'name'},
+        )).status,
+        OpUndoStatus.superseded,
+      );
+      expect((await db.getAllTags()).single.name, '保留');
+      expect(notified, isFalse);
+    });
+
+    test('撤销改名保留后改的颜色，撤销改色保留后改的名字', () async {
+      final int id = await db.createTag('旧名', 0xFF112233);
+      final OpInvocation renamed = await run(
+        'library.tag.edit',
+        <String, Object?>{'id': '$id', 'name': '新名'},
+      );
+      await db.updateTag(id, colorValue: 0xFF334455);
+      expect(await undo(renamed), OpUndoStatus.done);
+      final BookTagRow restored = (await db.getAllTags()).single;
+      expect(restored.name, '旧名');
+      expect(restored.colorValue, 0xFF334455);
+      final OpInvocation color = await run(
+        'library.tag.edit',
+        <String, Object?>{'id': '$id', 'color': '#998877'},
+      );
+      await db.updateTag(id, name: '手动改名');
+      expect(await undo(color), OpUndoStatus.done);
+      final BookTagRow result = (await db.getAllTags()).single;
+      expect(result.name, '手动改名');
+      expect(result.colorValue, 0xFF334455);
+    });
+
+    test('正好在读完后提交的独立写不会被撤销覆盖', () async {
+      final int id = await db.createTag('旧名', 0xFF112233);
+      final OpInvocation renamed = await run(
+        'library.tag.edit',
+        <String, Object?>{'id': '$id', 'name': '新名'},
+      );
+      final Zone caller = Zone.current;
+      Future<void>? concurrent;
+      race.afterTagRead = () {
+        concurrent = caller.run(() => db.updateTag(id, name: '并发写'));
+      };
+      final OpUndoStatus status = await undo(renamed);
+      expect(concurrent, isNotNull);
+      await concurrent;
+      expect(status, OpUndoStatus.done);
+      expect((await db.getAllTags()).single.name, '并发写');
+    });
+
+    test('新标签后来被合集引用，撤销不能删除标签', () async {
+      final OpInvocation created = await run(
+        'library.tag.create',
+        <String, Object?>{'name': '被合集引用'},
+      );
+      final int id = await db.createMediaCollection('手动合集');
+      await call(
+        'POST',
+        '/api/admin/library/collections/:id/tags',
+        params: <String, String>{'id': '$id'},
+        body: <String, Object?>{
+          'tags': <String>['被合集引用'],
+        },
+      );
+      expect(await undo(created), OpUndoStatus.superseded);
+      expect((await db.getTagsForCollection(id)).single.name, '被合集引用');
+    });
+
+    test('标签被删后同名重建，撤销不能删除新标签或其关联', () async {
+      await seedVideo('video/a');
+      final OpInvocation tagged = await run(
+        'library.item.tag',
+        <String, Object?>{
+          'key': 'video:video/a',
+          'tags': <String>['同名'],
+          'create': true,
+        },
+      );
+      await db.deleteTag((await db.getAllTags()).single.id);
+      final int replacement = await db.createTag('同名', 0xFFAABBCC);
+      await call(
+        'POST',
+        '/api/admin/library/items/:key/tags',
+        params: const <String, String>{'key': 'video:video/a'},
+        body: const <String, Object?>{
+          'tags': <String>['同名'],
+        },
+      );
+      expect(await undo(tagged), OpUndoStatus.superseded);
+      expect(await db.countBooksForTag(replacement), 1);
+    });
+
     test('打标签（顺手新建）→ 撤销摘掉并删掉新建的标签；摘标签 → 撤销打回', () async {
       await seedVideo('video/a');
       final int keep = await db.createTag('已有', 0xFF000000);
@@ -691,6 +910,16 @@ void main() {
       player.volume = 10;
       expect(await undo(again), OpUndoStatus.superseded);
       expect(player.volume, 10);
+    });
+
+    test('播放器切到下一集时，即使音量相同也不写回上一集的值', () async {
+      final OpInvocation set = await run(
+        'video.player.volume',
+        <String, Object?>{'volume': 90},
+      );
+      player.activeBookUid = 'video/next';
+      expect(await undo(set), OpUndoStatus.superseded);
+      expect(player.volume, 90);
     });
 
     test('切音轨、切字幕（含关掉）→ 撤销写回原选择', () async {

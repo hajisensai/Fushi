@@ -184,6 +184,15 @@ List<SettingsItem> mediaTrackingFlowOps() => <SettingsItem>[
         ];
       },
       add: _addMapping,
+      creationUndo: (
+        add:
+            (
+              SettingsContext c,
+              Map<String, String> fields,
+              Map<String, Object?> receipt,
+            ) => _addMapping(c, fields, receipt),
+        restore: _restoreMapping,
+      ),
       remove: (SettingsContext c, String id) async {
         final int? mappingId = int.tryParse(id);
         final MediaTrackingMappingRow? mapping = mappingId == null
@@ -316,8 +325,9 @@ Future<Object?> _localTargets(
 
 Future<Object?> _addMapping(
   SettingsContext c,
-  Map<String, String> fields,
-) async {
+  Map<String, String> fields, [
+  Map<String, Object?>? receipt,
+]) async {
   final TrackingProvider site = _site(c, fields['site']);
   _requireConfigured(c, site);
   final TrackingMediaType type = _parseMediaType(
@@ -368,18 +378,42 @@ Future<Object?> _addMapping(
   final String subjectName = (fields['subject_name'] ?? '').trim().isNotEmpty
       ? fields['subject_name']!.trim()
       : await _subjectName(c, site, subjectId, kind);
-  final MediaTrackingSyncResult sync = await _service(c)
-      .saveManualMappingAndSync(
-        mediaType: type,
-        mediaKey: key,
-        mediaTitle: target.title,
-        kind: kind,
-        subjectId: subjectId,
-        subjectName: subjectName,
-        progressMode: mode,
-        progressOffset: normalizeTrackingProgressOffset(mode, offset),
-        provider: site.id,
-      );
+  Future<void> save() => _service(c).saveManualMapping(
+    holdSend: receipt == null ? null : kTrackingLinkUndoHold,
+    mediaType: type,
+    mediaKey: key,
+    mediaTitle: target.title,
+    kind: kind,
+    subjectId: subjectId,
+    subjectName: subjectName,
+    progressMode: mode,
+    progressOffset: normalizeTrackingProgressOffset(mode, offset),
+    provider: site.id,
+  );
+  if (receipt == null) {
+    await save();
+  } else {
+    final MediaTrackingRepository repo = MediaTrackingRepository(
+      c.appModel.database,
+    );
+    await c.appModel.database.transaction(() async {
+      final TrackingLinkState before = await repo.captureLinkState(site.id);
+      await save();
+      final TrackingLinkState after = await repo.captureLinkState(site.id);
+      final Set<int> ids =
+          <int>{...before.mappings.keys, ...after.mappings.keys}..removeWhere(
+            (int id) =>
+                before.mappings[id] == after.mappings[id] &&
+                before.outbox[id] == after.outbox[id],
+          );
+      receipt.addAll(<String, Object?>{
+        'provider': site.id,
+        'before': _linkDiff(before, ids),
+        'after': _linkDiff(after, ids),
+      });
+    });
+  }
+  final MediaTrackingSyncResult sync = await _service(c).syncNow(force: true);
   final MediaTrackingHomeSnapshot home = await _service(c).loadHomeSnapshot();
   final MediaTrackingMappingRow? saved = home.mappings
       .where(
@@ -394,6 +428,65 @@ Future<Object?> _addMapping(
     'sync': _syncRecord(sync),
   };
 }
+
+/// 只保存此次新增或改绑的关联与待发记录。同步已送出或别处又改过时不再回写。
+Map<String, Object?> _linkDiff(TrackingLinkState state, Set<int> ids) =>
+    <String, Object?>{
+      for (final int id in ids)
+        '$id': <String, Object?>{
+          if (state.mappings[id] case final MediaTrackingMappingRow row)
+            'mapping': row.toJson(),
+          if (state.outbox[id] case final MediaTrackingOutboxRow row)
+            'outbox': row.toJson(),
+        },
+    };
+
+TrackingLinkState _readDiff(Map<Object?, Object?> rows) {
+  final Map<int, MediaTrackingMappingRow> mappings =
+      <int, MediaTrackingMappingRow>{};
+  final Map<int, MediaTrackingOutboxRow> outbox =
+      <int, MediaTrackingOutboxRow>{};
+  for (final Object? raw in rows.values) {
+    final Map<Object?, Object?> record = raw! as Map;
+    if (record['mapping'] case final Map row) {
+      final MediaTrackingMappingRow mapping = MediaTrackingMappingRow.fromJson(
+        row.cast<String, dynamic>(),
+      );
+      mappings[mapping.id] = mapping;
+    }
+    if (record['outbox'] case final Map row) {
+      final MediaTrackingOutboxRow queued = MediaTrackingOutboxRow.fromJson(
+        row.cast<String, dynamic>(),
+      );
+      outbox[queued.mappingId] = queued;
+    }
+  }
+  return TrackingLinkState(mappings: mappings, outbox: outbox);
+}
+
+Future<bool> _restoreMapping(
+  SettingsContext c,
+  Map<String, Object?> receipt,
+) => c.appModel.database.transaction(() async {
+  final Object? provider = receipt['provider'],
+      old = receipt['before'],
+      expected = receipt['after'];
+  if (provider is! String || old is! Map || expected is! Map) return false;
+  final TrackingLinkState before = _readDiff(old), after = _readDiff(expected);
+  final TrackingLinkState current = await MediaTrackingRepository(
+    c.appModel.database,
+  ).captureLinkState(provider);
+  for (final int id in <int>{...before.mappings.keys, ...after.mappings.keys}) {
+    if (current.mappings[id] != after.mappings[id] ||
+        current.outbox[id] != after.outbox[id]) {
+      return false;
+    }
+  }
+  await _service(c).undoLink(
+    TrackingLinkUndo(providerId: provider, before: before, after: after),
+  );
+  return true;
+});
 
 /// The name of subject [subjectId] of [kind] on [site], looked up on the site.
 /// Throws when the subject does not exist or is of another kind.

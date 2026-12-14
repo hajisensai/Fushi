@@ -420,7 +420,25 @@ class OpUndoOutcome {
 /// 一次执行留下的撤销载荷：可 JSON 编码，持久化进本机 `ai_agent_actions`，
 /// 过了会话、重启 app 也能按 [FushiOp.undo] 的 [OpUndo.revert] 撤销。
 class OpUndoRecord {
-  const OpUndoRecord({required this.payload, this.before, this.after});
+  const OpUndoRecord({required this.payload, this.before, this.after})
+    : _fields = null;
+
+  OpUndoRecord._scoped(OpUndoRecord source, Set<String> fields)
+    : payload = source.payload,
+      before = source.before,
+      after = source.after,
+      _fields = fields;
+
+  static const String _fieldKey = '_fushiUndoFields';
+  final Set<String>? _fields;
+
+  /// CLI、应用与无头服务器使用同一存储格式。保留域载荷原有形状；
+  /// 额外记录本次写入的权限上限，升级后的操作不能借旧记录改新增字段。
+  Map<String, Object?> get storagePayload {
+    final Set<String>? fields = _fields;
+    if (fields == null) throw StateError('须通过 OpUndo.record 生成持久化凭据');
+    return <String, Object?>{...payload, _fieldKey: fields.toList()..sort()};
+  }
 
   final Map<String, Object?> payload;
 
@@ -429,22 +447,129 @@ class OpUndoRecord {
   final String? after;
 }
 
-/// 可撤销写操作的撤销声明。
-///
-/// - [capture]：执行**前**抓快照（设置旧值、条目原状态…），返回可 JSON 编码的 Map。
-/// - [record]：执行**后**用前态 + 执行结果拼出撤销载荷（如安装扩展后记下扩展 id）。
-/// - [revert]：按载荷撤销；执行后又被手动改过时回 [OpUndoOutcome.superseded]。
-class OpUndo {
-  const OpUndo({this.capture, required this.record, required this.revert});
+/// 由持有数据的后端实现的条件还原。必须在同一事务、领域写锁内或通过版本化命令
+/// 比较并写入，只恢复 [ownedFields] 与本次实际修改字段的交集。载荷来自历史记录，
+/// 不能决定本操作拥有的字段。比较失败时返回 [OpUndoOutcome.superseded]。
+abstract interface class ConditionalRestore {
+  const factory ConditionalRestore(
+    Future<OpUndoOutcome> Function(
+      Map<String, Object?> payload,
+      Set<String> ownedFields,
+    )
+    restoreIfCurrent,
+  ) = _CallbackRestore;
 
+  Future<OpUndoOutcome> restoreIfCurrent(
+    Map<String, Object?> payload,
+    Set<String> ownedFields,
+  );
+}
+
+final class _CallbackRestore implements ConditionalRestore {
+  const _CallbackRestore(this._restore);
+
+  final Future<OpUndoOutcome> Function(
+    Map<String, Object?> payload,
+    Set<String> ownedFields,
+  )
+  _restore;
+
+  @override
+  Future<OpUndoOutcome> restoreIfCurrent(
+    Map<String, Object?> payload,
+    Set<String> ownedFields,
+  ) => _restore(payload, ownedFields);
+}
+
+/// 将正向写入与本次撤销凭据绑定，如在事务内捕获该次写入的版本。
+typedef OpUndoAroundRun =
+    Future<Object?> Function(
+      Future<Object?> Function() run,
+      Map<String, Object?> before,
+    );
+
+/// 可撤销写操作的撤销声明。捕获和记账仅负责生成可持久化的凭据；
+/// [revert] 只能将凭据交给后端 [restore]，不得额外发起查询或调用写路由。
+final class OpUndo {
+  OpUndo({
+    this.capture,
+    this.aroundRun,
+    required OpUndoRecord Function(OpArgs, Map<String, Object?>, Object?)
+    record,
+    this.affectedFields,
+    required Set<String> ownedFields,
+    required this.restore,
+  }) : _record = record,
+       ownedFields = Set<String>.unmodifiable(ownedFields) {
+    if (this.ownedFields.isEmpty ||
+        this.ownedFields.any(
+          (String field) => field.trim().isEmpty || field == '*',
+        )) {
+      throw ArgumentError.value(ownedFields, 'ownedFields', '必须明确声明本操作拥有的字段');
+    }
+  }
+
+  final Set<String> ownedFields;
+  final ConditionalRestore restore;
+  final OpUndoAroundRun? aroundRun;
   final Future<Map<String, Object?>> Function(OpArgs call)? capture;
   final OpUndoRecord Function(
     OpArgs call,
     Map<String, Object?> before,
     Object? result,
   )
-  record;
-  final Future<OpUndoOutcome> Function(Map<String, Object?> payload) revert;
+  _record;
+
+  /// 同一个操作按结果走不同分支时，从执行回执提取真正改过的字段。
+  final Set<String> Function(Map<String, Object?> payload)? affectedFields;
+
+  OpUndoRecord record(
+    OpArgs call,
+    Map<String, Object?> before,
+    Object? result,
+  ) {
+    final OpUndoRecord receipt = _record(call, before, result);
+    final Set<String> fields =
+        affectedFields?.call(receipt.payload) ?? ownedFields;
+    if (!ownedFields.containsAll(fields) ||
+        receipt.payload.containsKey(OpUndoRecord._fieldKey)) {
+      throw StateError('撤销凭据包含未声明字段或保留键');
+    }
+    return OpUndoRecord._scoped(receipt, Set<String>.unmodifiable(fields));
+  }
+
+  Future<OpUndoOutcome> revert(Map<String, Object?> payload) async {
+    try {
+      final Map<String, Object?> data = Map<String, Object?>.of(payload);
+      final bool scoped = data.containsKey(OpUndoRecord._fieldKey);
+      final Object? raw = data.remove(OpUndoRecord._fieldKey);
+      final Set<String> requiredFields =
+          affectedFields?.call(data) ?? ownedFields;
+      if (!ownedFields.containsAll(requiredFields)) {
+        return const OpUndoOutcome.superseded();
+      }
+      // 范围只能收窄。旧记录无此键，仍由各存储的既有凭据和 CAS 作最终核验。
+      if (scoped) {
+        if (raw is! List ||
+            raw.any(
+              (Object? value) =>
+                  value is! String || !ownedFields.contains(value),
+            ) ||
+            !raw.toSet().containsAll(requiredFields)) {
+          return const OpUndoOutcome.superseded('历史凭据未覆盖本次还原所需字段');
+        }
+      }
+      if (requiredFields.isEmpty) return const OpUndoOutcome.done();
+      return await restore.restoreIfCurrent(
+        data,
+        Set<String>.unmodifiable(requiredFields),
+      );
+    } on CtlFailure catch (failure) {
+      return failure.status == 404
+          ? OpUndoOutcome.superseded(failure.message)
+          : OpUndoOutcome.failed(failure.message ?? failure.code);
+    }
+  }
 }
 
 /// 长任务的一次状态读数（[FushiOp.taskStatus]）。
@@ -771,6 +896,7 @@ class FushiOp {
   Future<Object?> runWith(
     FutureOr<OpArgs> Function() args, {
     required bool ready,
+    CtlHandlerScope? aroundHandler,
   }) => route.invokeWith(
     () async {
       final OpArgs call = await args();
@@ -781,6 +907,7 @@ class FushiOp {
     },
     ready: ready,
     face: CtlFace.invoker,
+    aroundHandler: aroundHandler,
   );
 
   /// [OpSpec] 来路的路由处理器：调实现之前先按 [gates] 判表态参数

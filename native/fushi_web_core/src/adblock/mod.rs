@@ -132,6 +132,25 @@ impl EngineStatus {
     }
 }
 
+/// 一次只还原一个设置，订阅按列表 id 独立比较。类型不匹配的请求在反序列化时拒绝。
+#[derive(Deserialize)]
+#[serde(tag = "field", rename_all = "camelCase")]
+pub enum SettingRestore {
+    Enabled {
+        expected: bool,
+        previous: bool,
+    },
+    ListEnabled {
+        id: String,
+        expected: bool,
+        previous: bool,
+    },
+    Allowlist {
+        expected: String,
+        previous: String,
+    },
+}
+
 struct CoreState {
     persisted: Persisted,
     status: EngineStatus,
@@ -285,16 +304,24 @@ impl AdblockCore {
 
     pub fn set_enabled(&self, enabled: bool) -> Value {
         let mut st = self.lock();
+        self.set_enabled_locked(&mut st, enabled)
+    }
+
+    fn set_enabled_locked(&self, st: &mut CoreState, enabled: bool) -> Value {
         st.persisted.enabled = enabled;
-        self.persist(&st);
-        self.sync_hot(&st);
-        self.snapshot_locked(&st)
+        self.persist(st);
+        self.sync_hot(st);
+        self.snapshot_locked(st)
     }
 
     /// 订阅 / 取消订阅一份目录里的列表（未知 id 忽略）。取消订阅时清掉它的磁盘缓存。
     /// 只改订阅集，不联网也不重编：调用方随后发起一次同步。
     pub fn set_list_enabled(&self, id: &str, enabled: bool) -> Value {
         let mut st = self.lock();
+        self.set_list_enabled_locked(&mut st, id, enabled)
+    }
+
+    fn set_list_enabled_locked(&self, st: &mut CoreState, id: &str, enabled: bool) -> Value {
         if catalog::find(id).is_some() {
             let currently = st.persisted.selected.iter().any(|s| s == id);
             if enabled && !currently {
@@ -307,17 +334,46 @@ impl AdblockCore {
             // 目录顺序就是编译顺序与缓存键顺序。
             let order = |s: &String| catalog::CATALOG.iter().position(|l| l.id == s);
             st.persisted.selected.sort_by_key(order);
-            self.persist(&st);
+            self.persist(st);
         }
-        self.snapshot_locked(&st)
+        self.snapshot_locked(st)
     }
 
     pub fn set_allowlist(&self, raw: &str) -> Value {
         let mut st = self.lock();
+        self.set_allowlist_locked(&mut st, raw)
+    }
+
+    fn set_allowlist_locked(&self, st: &mut CoreState, raw: &str) -> Value {
         st.persisted.allowlist = raw.trim().to_string();
-        self.persist(&st);
-        self.sync_hot(&st);
-        self.snapshot_locked(&st)
+        self.persist(st);
+        self.sync_hot(st);
+        self.snapshot_locked(st)
+    }
+
+    /// 状态确认与写入共用普通设置命令的锁和副作用。冲突时不改缓存、热路径或磁盘。
+    pub fn restore_if_current(&self, request: SettingRestore) -> Option<Value> {
+        let mut st = self.lock();
+        match request {
+            SettingRestore::Enabled { expected, previous } if st.persisted.enabled == expected => {
+                Some(self.set_enabled_locked(&mut st, previous))
+            }
+            SettingRestore::ListEnabled {
+                id,
+                expected,
+                previous,
+            } if catalog::find(&id).is_some()
+                && st.persisted.selected.contains(&id) == expected =>
+            {
+                Some(self.set_list_enabled_locked(&mut st, &id, previous))
+            }
+            SettingRestore::Allowlist { expected, previous }
+                if st.persisted.allowlist == expected =>
+            {
+                Some(self.set_allowlist_locked(&mut st, &previous))
+            }
+            _ => None,
+        }
     }
 
     // ------------------------------------------------------------------ 同步：计划 → 取字节 → 收字节 → 收尾

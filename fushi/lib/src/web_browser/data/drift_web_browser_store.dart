@@ -18,7 +18,9 @@ import 'package:fushi/src/web_browser/data/web_browser_store.dart';
 /// `MemoryWebBrowserStore` 同一契约）；另外订阅历史 / 书签两张表的 drift 更新流，
 /// 让同步（互联 / 云 / 备份合并）落地的改动也能通知到——本 store 自己写入期间产生的
 /// 更新事件经 [_ownWrites] 计数识别并跳过，不重复通知。
-class DriftWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
+class DriftWebBrowserStore extends ChangeNotifier
+    with BookmarkNotifications
+    implements WebBrowserStore {
   DriftWebBrowserStore(
     this._db, {
     DateTime Function()? clock,
@@ -156,6 +158,16 @@ class DriftWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
   // ── 书签 ──────────────────────────────────────────────────────────
 
   @override
+  Future<T> bookmarkTransaction<T>(Future<T> Function() action) =>
+      batchBookmarks(() => _write(() => _db.transaction(action)), _notify);
+
+  @override
+  Future<WebBrowserBookmark?> bookmarkById(int id) async {
+    final WebBrowserBookmarkRow? row = await _db.getWebBrowserBookmarkById(id);
+    return row == null ? null : _bookmark(row);
+  }
+
+  @override
   Future<List<WebBrowserBookmark>> bookmarks({int? parentId}) async =>
       <WebBrowserBookmark>[
         for (final WebBrowserBookmarkRow r
@@ -202,7 +214,7 @@ class DriftWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
         now: _nowMs,
       ),
     );
-    _notify();
+    bookmarkChanged(_notify);
     return id;
   }
 
@@ -217,7 +229,7 @@ class DriftWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
         now: _nowMs,
       ),
     );
-    _notify();
+    bookmarkChanged(_notify);
     return id;
   }
 
@@ -251,13 +263,54 @@ class DriftWebBrowserStore extends ChangeNotifier implements WebBrowserStore {
         now: _nowMs,
       ),
     );
-    _notify();
+    bookmarkChanged(_notify);
+  }
+
+  @override
+  Future<BookmarkRestoreResult> restoreBookmarks(
+    BookmarkRestore snapshot,
+  ) async {
+    final BookmarkRestoreResult result = await _write(
+      () => _db.transaction(() async {
+        final BookmarkRestoreResult? conflict = snapshot.conflict(
+          (await _db.getAllWebBrowserBookmarks()).map(_bookmark),
+        );
+        if (conflict != null) return conflict;
+        final int now = _nowMs;
+        for (final WebBrowserBookmark b in snapshot.tree) {
+          // 本机引用继续有效。跨端仍按新建处理，旧 uid 的删除墓碑继续生效。
+          await _db
+              .into(_db.webBrowserBookmarks)
+              .insert(
+                WebBrowserBookmarksCompanion.insert(
+                  id: Value(b.id),
+                  uid: _newUid(),
+                  title: b.title,
+                  url: Value(b.url?.toString()),
+                  parentId: Value(b.parentId),
+                  position: Value(b.position),
+                  createdAt: b.createdAt.millisecondsSinceEpoch,
+                  updatedAt: now,
+                ),
+              );
+        }
+        final WebBrowserBookmark root = snapshot.tree.first;
+        await _db.updateWebBrowserBookmark(
+          root.id,
+          moveTo: (parentId: root.parentId, position: root.position),
+          now: now,
+        );
+        return BookmarkRestoreResult.restored;
+      }),
+    );
+    if (result == BookmarkRestoreResult.restored) bookmarkChanged(_notify);
+    return result;
   }
 
   @override
   Future<void> deleteBookmark(int id) async {
     await _write(() => _db.deleteWebBrowserBookmarkTree(id, deletedAt: _nowMs));
-    _notify();
+    bookmarkChanged(_notify);
   }
 
   // ── 标签页会话 ─────────────────────────────────────────────────────
