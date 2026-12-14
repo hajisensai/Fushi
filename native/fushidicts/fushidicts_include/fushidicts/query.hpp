@@ -43,6 +43,11 @@ struct GlossaryEntry {
   std::string glossary;
   std::string definition_tags;
   std::string term_tags;
+  // 本条记录（term bank 的一行）自己的词性 rules；整本无词性的词典已换成通配 "*"
+  // （query.cpp append_term_records）。TermResult::rules 是同 (表记, 读音) 各行并起来的，
+  // 变形还原的词性把关（Lookup::filter_by_pos）要逐行判：Yomitan 的条件匹配本来就是
+  // 按行做的，并集会让一行的词性替同键的别的行（含纯重定向行）放行（BUG-6166）。
+  std::string rules;
   const uint8_t* compressed_data = nullptr;
   uint32_t compressed_size = 0;
   // 压缩 blob 在 blobs.bin 里的身份（来源文件 + 偏移）：同一 blob 的判等用它，不用

@@ -22,6 +22,15 @@ struct LookupResult {
   // StripKey 命中而大小写与查询原文不同（`Mr.` 命中 `MR`）为 1，其余 0。同匹配长度、同样
   // 不是原样命中时，比较器先让大小写一致的排前（`Mr` 先于 `MR`），再看 key_punctuation。
   int key_case_mismatch = 0;
+  // 经一条**不带任何 rule 文本**的词典重定向（`[formOf, []]`，有的英语词典这样把短语挂到
+  // 词头下的写法）跟随到的结果为 1，其余 0。这种跳转不往 trace 里加东西，变形链长会与
+  // 原样命中打平、再按词频把单词压到短语前面（go back to the drawing board 排出
+  // drawing）。比较器把它当一步变形算（BUG-6166）；带 rule 的重定向本来就多一步。
+  int unlabeled_redirect = 0;
+  // 结果里出现最靠前的那本词典在注册顺序（DictionaryQuery 的 term 词典序）里的下标。
+  // 比较器其余各档都打平时，依次按「词头与原文的词数差」、本字段、(表记, 读音) 字典序
+  // 排，排序结果是全序、与输入排列无关（BUG-6174）。注册表外的名字记 INT_MAX。
+  int dictionary_rank = 0;
 };
 
 // 查询串里一段带原文振假名的基字：[start, end) 是查询串的**码点**区间，reading 是该
