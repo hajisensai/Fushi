@@ -4,23 +4,28 @@
 /// `interconnect.<…>_transfer`；AI 助手经同一个 `settings.run`）。
 ///
 /// 与行尾菜单同一条路径 [runAssetTransferWithFeedback]：模块门、在飞 guard、逐通道
-/// 冲突呈现、鉴权失效登出都不另写一份；这里只把菜单选的方向改成参数，并在开跑前把
-/// 「模块关着 / 已有同步在跑 / 这类通道没启用」说清楚（否则 detached 模式只会回一句
-/// started，再在 app 里静默以「同步不可用」收场）。
+/// 冲突呈现、鉴权失效登出都不另写一份；这里只把菜单选的方向改成参数。开跑前的
+/// 「模块关着 / 已有同步在跑 / 这类通道没启用 / 唤主窗口取主界面」与 `sync run` 同一份
+/// [requireManualSyncRunnable]（否则 detached 模式只会回一句 started，再在 app 里静默
+/// 以「同步不可用」收场）。
 library;
 
 import 'dart:async';
 
-import 'package:fushi/src/models/app_model.dart';
+import 'package:flutter/widgets.dart' show BuildContext;
+
+import 'package:fushi/src/settings/settings_cli_values.dart'
+    show settingsCliFlag;
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
+import 'package:fushi/src/sync/manual_sync_preflight.dart'
+    show requireManualSyncRunnable;
 import 'package:fushi/src/sync/manual_sync_ui.dart'
     show runAssetTransferWithFeedback;
-import 'package:fushi/src/sync/sync_auto_trigger.dart';
-import 'package:fushi/src/sync/sync_module_gate.dart' show syncModuleGate;
-import 'package:fushi/src/sync/sync_orchestrator.dart';
-import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi/src/sync/sync_task_board.dart' show syncInProgress;
+import 'package:fushi/src/sync/sync_auto_trigger.dart'
+    show ManualSyncOutcome, SyncAssetChannelScope;
+import 'package:fushi/src/sync/sync_orchestrator.dart'
+    show SyncAssetDirection, SyncAssetKind;
 
 /// 方向参数的线上写法 → [SyncAssetDirection]（`both` 是自动同步用的，不给手动入口）。
 SyncAssetDirection parseAssetTransferDirection(String raw) =>
@@ -51,7 +56,7 @@ SettingsCliAction assetTransferCliAction(
     kind: kind,
     scope: scope,
     direction: parseAssetTransferDirection(args['direction']!),
-    wait: args['wait'] == 'true',
+    wait: settingsCliFlag(args, 'wait'),
   ),
 );
 
@@ -63,25 +68,14 @@ Future<Map<String, Object?>> runAssetTransferForCli(
   required SyncAssetDirection direction,
   required bool wait,
 }) async {
-  if (!syncModuleGate.isOpen) {
-    throw StateError('「同步与备份」模块已关闭，先在设置 → 功能模块里打开');
-  }
-  if (syncInProgress.value) throw StateError('已有同步在进行中');
-  final AppModel appModel = settings.appModel;
-  final bool channelEnabled = (await enabledSyncChannelBackends(
-    SyncRepository(appModel.database),
-  )).any((SyncChannel channel) => syncAssetChannelScopeOf(channel) == scope);
-  if (!channelEnabled) {
-    throw StateError(
-      scope == SyncAssetChannelScope.interconnect
-          ? '没有已连接的互联对端（sync ls 查看可用通道）'
-          : '云备份通道没有启用（sync ls 查看可用通道）',
-    );
-  }
-  if (!settings.context.mounted) throw StateError('主界面还没就绪，稍后再试');
+  final BuildContext ui = await requireManualSyncRunnable(
+    settings.appModel,
+    focusMainWindow: settings.focusMainWindow,
+    onlyChannels: <SyncAssetChannelScope>{scope},
+  );
   final Future<ManualSyncOutcome> run = runAssetTransferWithFeedback(
-    context: settings.context,
-    appModel: appModel,
+    context: ui,
+    appModel: settings.appModel,
     kind: kind,
     direction: direction,
     scope: scope,

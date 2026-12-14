@@ -32,8 +32,12 @@ import 'package:fushi/src/utils/fushi_localisations.dart';
 /// （控制通道直接映射成 HTTP 状态，伴屏转成错误应答）。
 
 /// 全局设置上下文（不在任何播放页里）：BuildContext 取主导航器的。主窗口还没
-/// 起来时抛 409。
-SettingsContext settingsIndexContext(WidgetRef ref) {
+/// 起来时抛 409。[focusMainWindow] 是宿主「唤主窗口到前台」的能力（控制通道给
+/// `OpContext.focusMainWindow`；伴屏不给），见 [SettingsContext.focusMainWindow]。
+SettingsContext settingsIndexContext(
+  WidgetRef ref, {
+  Future<void> Function()? focusMainWindow,
+}) {
   final BuildContext? buildContext = ref
       .read(appProvider)
       .navigatorKey
@@ -46,6 +50,7 @@ SettingsContext settingsIndexContext(WidgetRef ref) {
     ref: ref,
     readerSource: ReaderFushiSource.instance,
     refresh: () {},
+    focusMainWindow: focusMainWindow,
   );
 }
 
