@@ -301,8 +301,6 @@ class _UpdatesCenterPageState extends State<UpdatesCenterPage>
   /// 个「⋯」——测宽与展开回差全走 [FushiFloatingTopBar] 那一套。
   Widget _buildTopBar(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
-    final bool canPop = navigator?.canPop() ?? false;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -316,11 +314,10 @@ class _UpdatesCenterPageState extends State<UpdatesCenterPage>
         // 再把低优先级收进「⋯」，最后才退成纯图标。
         inlineLabels: true,
         leading: <FushiToolbarItem>[
-          if (canPop)
-            fushiBackToolbarItem(
-              context,
-              key: const ValueKey<String>('updates_back'),
-            ),
+          ...fushiRouteBackLeading(
+            context,
+            key: const ValueKey<String>('updates_back'),
+          ),
         ],
         actions: <List<FushiToolbarItem>>[
           <FushiToolbarItem>[

@@ -71,7 +71,6 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
@@ -1010,17 +1009,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
               : EdgeInsets.fromLTRB(page, page / 2, page, 4),
           leading: !showBackButton
               ? null
-              : FushiSkinSwitch(
-                  apple: (BuildContext context) => FushiRouteBackButton(
-                    onPressed: () => Navigator.of(context).maybePop(),
-                  ),
-                  material: (BuildContext context) => FushiPageChromeCircle(
-                    child: FushiIconButton(
-                      icon: FushiIcons.back,
-                      tooltip: t.back,
-                      onTap: () => Navigator.of(context).maybePop(),
-                    ),
-                  ),
+              : FushiRouteBackButton(
+                  onPressed: () => Navigator.of(context).maybePop(),
                 ),
           // 在线源的「来源 / 扩展」切换放在顶栏右上角的胶囊里（2026-10-30
           // 用户），二级行只留内容域（小说 / 漫画 / 视频），一行一条下划线。

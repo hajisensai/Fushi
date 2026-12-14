@@ -253,7 +253,6 @@ Widget musicBrowseScaffold(
     );
   }
   final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-  final NavigatorState? navigator = Navigator.maybeOf(context);
   // 走到这里是墨水屏（重设计外壳已在上面返回），墨水屏恒为 M3E。
   return MusicFloatingBarHost(
     child: FushiPageScaffold(

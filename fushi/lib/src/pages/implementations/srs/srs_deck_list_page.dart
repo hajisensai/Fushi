@@ -130,6 +130,8 @@ import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlockColors, FushiCoverBlockSize, fushiCoverBlockShadows;
 import 'package:fushi/src/utils/components/fushi_poster_block.dart';
 import 'package:fushi/src/utils/components/fushi_static_masthead.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
+    show FushiRouteBackButton, fushiRouteImpliesBack;
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart'
     show HomePosterRows, HomePosterSpread;
 import 'package:fushi/src/utils/components/fushi_continue_blocks.dart'
@@ -908,8 +910,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
     required VoidCallback onBack,
   }) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
-    final bool canPop = ModalRoute.of(context)?.isFirst == false;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -926,8 +926,8 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
               key: const ValueKey<String>('srs_home_back'),
               onPressed: onBack,
             )
-          else if (canPop && navigator != null)
-            fushiBackToolbarItem(context),
+          else
+            ...fushiRouteBackLeading(context),
         ],
         actions: <List<FushiToolbarItem>>[_primaryItems(conflicts)],
         overflow: _secondaryItems(),
@@ -948,28 +948,17 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
     required bool nested,
     required VoidCallback onBack,
   }) {
-    final NavigatorState? navigator = Navigator.maybeOf(context);
-    final bool canPop = ModalRoute.of(context)?.isFirst == false;
-    final String backLabel = MaterialLocalizations.of(
-      context,
-    ).backButtonTooltip;
     final SrsDeckSummary? go = nested ? null : list?.firstRootWithWork;
     return FushiStaticMasthead(
       key: const ValueKey<String>('srs_home_masthead'),
       title: title,
       leading: nested
-          ? FushiIconButton(
+          ? FushiRouteBackButton(
               key: const ValueKey<String>('srs_home_back'),
-              icon: FushiIcons.back,
-              tooltip: backLabel,
-              onTap: onBack,
+              onPressed: onBack,
             )
-          : canPop && navigator != null
-          ? FushiIconButton(
-              icon: FushiIcons.back,
-              tooltip: backLabel,
-              onTap: () => unawaited(navigator.maybePop()),
-            )
+          : fushiRouteImpliesBack(context)
+          ? const FushiRouteBackButton()
           : null,
       actions: _buildAppleActions(conflicts),
       trailing: go == null

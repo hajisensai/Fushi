@@ -170,7 +170,6 @@ class _PersonDetailPageState extends ConsumerState<PersonDetailPage> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     return FutureBuilder<PersonPageData?>(
       future: _data,
       builder: (BuildContext context, AsyncSnapshot<PersonPageData?> snap) {

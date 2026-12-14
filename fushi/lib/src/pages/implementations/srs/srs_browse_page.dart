@@ -1901,7 +1901,6 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
 
   Widget _buildTopBar(BuildContext context, {required bool wide}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -1922,8 +1921,8 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
               label: t.srs_browse_select_none,
               onPressed: _clearSelection,
             )
-          else if (navigator != null && navigator.canPop())
-            fushiBackToolbarItem(context),
+          else
+            ...fushiRouteBackLeading(context),
         ],
         actions: <List<FushiToolbarItem>>[_toolbarItems(), _layoutItems(wide)],
         overflow: _overflowItems(),

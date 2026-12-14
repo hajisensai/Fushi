@@ -766,7 +766,6 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
 
   Widget _buildTopBar(BuildContext context, String title) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,

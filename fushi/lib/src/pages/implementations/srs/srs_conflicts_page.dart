@@ -721,7 +721,6 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
 
   Widget _buildTopBar(BuildContext context, FushiToolbarItem? bulk) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,

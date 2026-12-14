@@ -61,9 +61,11 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show
         FushiAppleBarCircle,
+        FushiRouteBackButton,
         fushiAppleBarButtonExtent,
         fushiAppleInlineSubtitleStyle,
         fushiAppleInlineTitleStyle,
+        fushiRouteImpliesBack,
         kFushiAppleInlineTitleRadius;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
@@ -165,13 +167,14 @@ FushiToolbarItem fushiBackToolbarItem(
   );
 }
 
-/// [FushiFloatingTopBar.leading] 的路由返回：当前路由栈能返回时给一枚返回键，
+/// [FushiFloatingTopBar.leading] 的路由返回：本页路由能返回时给一枚返回键，
 /// 否则为空（根页不画）。
+///
+/// 判据与页头返回键（[FushiRouteBackButton]）同一份 [fushiRouteImpliesBack]：问的是
+/// **本页所在路由**，不是 `Navigator.canPop()`——后者把压在本页之上的弹出菜单 /
+/// 对话框也算进去，根页在「⋯」菜单打开时一重建就会凭空长出返回键。
 List<FushiToolbarItem> fushiRouteBackLeading(BuildContext context, {Key? key}) {
-  final NavigatorState? navigator = Navigator.maybeOf(context);
-  if (navigator == null || !navigator.canPop()) {
-    return const <FushiToolbarItem>[];
-  }
+  if (!fushiRouteImpliesBack(context)) return const <FushiToolbarItem>[];
   return <FushiToolbarItem>[fushiBackToolbarItem(context, key: key)];
 }
 
