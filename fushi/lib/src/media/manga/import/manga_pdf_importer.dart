@@ -2,6 +2,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi/src/media/manga/book_format_convert.dart';
 import 'package:fushi/src/media/manga/book_format_rebuild.dart';
+import 'package:fushi_engine/media/manga/manga_import_events.dart';
 import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
@@ -55,6 +56,8 @@ Future<String> importMangaFromPdf({
     rethrow;
   }
 
+  // 这条路不经 MangaImporter 的拷图插行（PDF 行就地翻成漫画），自己发入库事件。
+  MangaImportEvents.notifyImported(bookKey);
   return bookKey;
 }
 

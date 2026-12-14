@@ -14,6 +14,7 @@ import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/manga/import/image_size_probe.dart';
+import 'package:fushi_engine/media/manga/manga_import_events.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -779,6 +780,8 @@ class MangaImporter {
         engineLog.log('MangaImporter.addActivityEvent', e, StackTrace.current);
       }
 
+      // 新卷已落库：通知「导入之后」的订阅者（见 [MangaImportEvents]）。
+      MangaImportEvents.notifyImported(placed.bookKey);
       return placed.bookKey;
     } catch (e) {
       // 回滚：删掉可能已插入的行，以及**本次自己建的**目录——暂存目录，和已经落位

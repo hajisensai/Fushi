@@ -23,6 +23,7 @@ import 'package:fushi/src/media/manga/manga_ocr_engine_probe.dart';
 import 'package:fushi/src/media/manga/manga_ocr_job_stream.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
+import 'package:fushi/src/media/manga/ocr/manga_auto_ocr.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
@@ -34,31 +35,8 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart' show MangaOcrPageFocus;
 import 'package:path/path.dart' as p;
 
-/// 一个 OCR 任务的目标目录（章目录或本地卷目录）。
-@immutable
-class MangaOcrTarget {
-  const MangaOcrTarget({
-    required this.bookKey,
-    required this.directory,
-    required this.mangaJsonPath,
-    required this.title,
-    this.onlyMissing = true,
-  });
-
-  final String bookKey;
-
-  /// 识别目录（含 `manga.json` 与页图），页图 url 相对它解析。
-  final String directory;
-
-  /// 识别结果落盘的 `manga.json`。
-  final String mangaJsonPath;
-
-  /// 任务显示名（进度横幅 / 通知）。
-  final String title;
-
-  /// false = 丢掉逐页缓存重新识别（见 [MangaOcrJobSpec.onlyMissing]）。
-  final bool onlyMissing;
-}
+export 'package:fushi/src/media/manga/ocr/manga_auto_ocr.dart'
+    show MangaOcrTarget;
 
 /// 一份 `manga.json` 的识别状态：一个 block 都没有 = 还没识别过（[empty]）；
 /// 读不出来单独一态（[unreadable]）——坏文件既不排进批量识别，也不当作「已有
