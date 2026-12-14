@@ -196,6 +196,8 @@
   "feedback_reopen_submitted": "ส่งใหม่และเชื่อมโยงกับความคิดเห็นเดิมแล้ว",
   "feedback_reopen_title": "ส่งความคิดเห็นใหม่",
   "feedback_reopened_as": "ส่งใหม่เป็น #${id}",
+  "feedback_reply_copied": "Reply copied",
+  "feedback_reply_copy": "Copy reply",
   "feedback_reply_notice": "นักพัฒนาอัปเดตความคิดเห็นของคุณ ${n} รายการ",
   "feedback_reply_notice_open": "ดู",
   "feedback_reply_notification_title": "นักพัฒนาตอบกลับความคิดเห็นของคุณ",

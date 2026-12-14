@@ -196,6 +196,8 @@
   "feedback_reopen_submitted": "Отправлено повторно и связано с исходным отзывом",
   "feedback_reopen_title": "Повторная отправка отзыва",
   "feedback_reopened_as": "Повторно отправлено как #${id}",
+  "feedback_reply_copied": "Reply copied",
+  "feedback_reply_copy": "Copy reply",
   "feedback_reply_notice": "Разработчики обновили ваши отзывы: ${n}",
   "feedback_reply_notice_open": "Просмотр",
   "feedback_reply_notification_title": "Разработчик ответил на ваш отзыв",

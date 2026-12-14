@@ -196,6 +196,8 @@
   "feedback_reopen_submitted": "Đã gửi lại và liên kết với phản hồi gốc",
   "feedback_reopen_title": "Gửi lại phản hồi",
   "feedback_reopened_as": "Đã gửi lại thành #${id}",
+  "feedback_reply_copied": "Reply copied",
+  "feedback_reply_copy": "Copy reply",
   "feedback_reply_notice": "Nhà phát triển đã cập nhật ${n} phản hồi của bạn",
   "feedback_reply_notice_open": "Xem",
   "feedback_reply_notification_title": "Nhà phát triển đã trả lời phản hồi của bạn",

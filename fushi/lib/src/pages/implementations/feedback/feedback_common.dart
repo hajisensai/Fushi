@@ -813,6 +813,14 @@ class _FeedbackMessageTile extends StatelessWidget {
   final FushiDesignTokens tokens;
   final ColorScheme colors;
 
+  Future<void> _copyReply(BuildContext context) async {
+    await Clipboard.setData(ClipboardData(text: message.body));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(FushiSnackBar(content: Text(t.feedback_reply_copied)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final FeedbackMessage m = message;
@@ -841,9 +849,23 @@ class _FeedbackMessageTile extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(
-                '$who · ${feedbackTime(m.createdAt)}',
-                style: tokens.type.metadata,
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      '$who · ${feedbackTime(m.createdAt)}',
+                      style: tokens.type.metadata,
+                    ),
+                  ),
+                  // 开发者回复一键复制（贴给 AI 助手 / 别处用），不必再手动框选。
+                  if (m.fromDeveloper && m.body.isNotEmpty)
+                    FushiIconButton(
+                      key: ValueKey<String>('feedback-reply-copy-${m.id}'),
+                      icon: FushiIcons.copy,
+                      tooltip: t.feedback_reply_copy,
+                      onTap: () => unawaited(_copyReply(context)),
+                    ),
+                ],
               ),
               if (status != null)
                 Text(
