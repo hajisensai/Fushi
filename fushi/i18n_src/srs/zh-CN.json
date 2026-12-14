@@ -995,6 +995,7 @@
   "srs_lookup_purge_done": "已清除 $n 条查词记录",
   "srs_lookup_purge_end": "结束日期（含当天）",
   "srs_lookup_purge_headword": "按词头（含候选词）",
+  "srs_lookup_purge_library_changed": "选择期间复习库已切换，没有清除任何记录。",
   "srs_lookup_purge_start": "开始日期",
   "srs_lookup_purge_title": "清除查词记录",
   "srs_lookup_purge_window": "按日期范围",

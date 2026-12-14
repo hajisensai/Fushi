@@ -995,6 +995,7 @@
   "srs_lookup_purge_done": "Lookup events cleared · $n",
   "srs_lookup_purge_end": "Last day (inclusive)",
   "srs_lookup_purge_headword": "By headword (including candidates)",
+  "srs_lookup_purge_library_changed": "The review library changed while you were choosing. Nothing was cleared.",
   "srs_lookup_purge_start": "First day",
   "srs_lookup_purge_title": "Clear lookup history",
   "srs_lookup_purge_window": "By date range",

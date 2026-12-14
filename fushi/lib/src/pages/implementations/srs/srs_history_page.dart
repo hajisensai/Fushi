@@ -391,8 +391,15 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
       icon: FushiIcons.delete,
       destructive: true,
     );
-    if (!ok || !mounted || !identical(store, await readSrsStore(ref))) return;
-    if (!mounted) return;
+    if (!ok || !mounted) return;
+    // 选范围、确认期间切换过复习库：选中的是旧库里的记录，不拿它去清新库，并告诉用户这次没清。
+    if (!identical(store, await readSrsStore(ref))) {
+      FushiToast.show(
+        msg: t.srs_lookup_purge_library_changed,
+        severity: ToastSeverity.warning,
+      );
+      return;
+    }
     final int count = await clear();
     FushiToast.show(
       msg: t.srs_lookup_purge_done(n: count),
