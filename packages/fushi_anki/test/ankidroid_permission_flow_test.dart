@@ -243,12 +243,24 @@ void main() {
       );
     });
 
-    test('MainActivity 转发系统权限回调——全 app 曾经一个实现都没有', () {
+    test('MainActivity 转发系统权限回调（含 permissions 数组）——全 app 曾经一个实现都没有', () {
       final String src = activity.readAsStringSync();
       expect(
-        src.contains('ankiChannelHandler.onRequestPermissionsResult('),
+        src.contains(
+          'ankiChannelHandler.onRequestPermissionsResult(requestCode, permissions, grantResults)',
+        ),
         isTrue,
-        reason: 'Activity 不转发，handler 里挂起的 Result 就永远等不到结果',
+        reason: 'Activity 必须把 permissions 与 grantResults 一并转发给 handler 核对权限身份',
+      );
+    });
+
+    test('取消/空权限回调不会误判成永久拒绝', () {
+      final String src = handler.readAsStringSync();
+      expect(src.contains('permissions.length == 0'), isTrue);
+      expect(src.contains('grantResults.length == 0'), isTrue);
+      expect(
+        src.contains('pendingPermissionName = target.permission;'),
+        isTrue,
       );
     });
 

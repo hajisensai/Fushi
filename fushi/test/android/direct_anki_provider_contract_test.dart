@@ -45,6 +45,7 @@ void main() {
     }
     for (final String production in <String>[
       'AnkiDroidTarget.java',
+      'AnkiUris.java',
       'AnkiProvider.java',
       'AnkiNote.java',
       'DirectAnkiProvider.java',
@@ -69,6 +70,10 @@ void main() {
 
   for (final String scenario in <String>[
     'add-note-files-every-card-in-chosen-deck',
+    'add-note-files-every-card-on-anki-debug',
+    'add-note-throws-with-note-id-when-card-move-fails',
+    'create-model-throws-when-template-update-returns-zero',
+    'checksum-and-duplicate-match-nfc-html-img-entities',
     'unknown-note-type-id-reads-as-null',
     'unknown-deck-id-reads-as-null',
   ]) {
@@ -296,6 +301,11 @@ public final class FlashCardsContract {
         public static final String QUESTION_FORMAT = "question_format";
         public static final String ANSWER_FORMAT = "answer_format";
     }
+    public static final class AnkiMedia {
+        public static final Uri CONTENT_URI = Uri.withAppendedPath(AUTHORITY_URI, "media");
+        public static final String FILE_URI = "file_uri";
+        public static final String PREFERRED_NAME = "preferred_name";
+    }
 }
 ''',
   'app/fushi/reader/DirectProviderHarness.java': r'''
@@ -318,6 +328,7 @@ import java.util.Map;
 
 public final class DirectProviderHarness {
     static final String KUMA3 = "io.github.pedrubik2000.kuma3";
+    static final String ANKI_DEBUG = "com.ichi2.anki.debug";
     static final long DEFAULT_DECK = 1L;
     static final long MINING_DECK = 1700L;
     static final long LAPIS = 1600L;
@@ -343,17 +354,44 @@ public final class DirectProviderHarness {
         public void close() {}
     }
 
+    static final class StoredNote {
+        final long id;
+        final long mid;
+        final String flds;
+        final String tags;
+        final long csum;
+        StoredNote(long id, long mid, String flds, String tags, long csum) {
+            this.id = id;
+            this.mid = mid;
+            this.flds = flds;
+            this.tags = tags;
+            this.csum = csum;
+        }
+    }
+
     /**
-     * Mirrors CardContentProvider: one note type "Lapis" with two card templates
-     * whose own deck is Default; single insert ignores ?deckId=.
+     * Mirrors CardContentProvider: supports custom target package (kuma3 or
+     * com.ichi2.anki.debug), enforces narrow projections on /notes/<id>/cards,
+     * supports non-contiguous card ordinals and injectable failures.
      */
     static final class FakeCardContentProvider extends ContentResolver {
-        final String authority = AnkiDroidTarget.authorityFor(KUMA3);
+        final String packageName;
+        final String authority;
         final Map<Long, String> decks = new LinkedHashMap<>();
-        final Map<Long, long[]> cardDecksByNote = new LinkedHashMap<>();
+        final Map<Long, Map<Integer, Long>> cardDecksByNote = new LinkedHashMap<>();
+        final List<StoredNote> notes = new ArrayList<>();
+        final List<String[]> cardsProjections = new ArrayList<>();
+        int[] cardOrdsOnInsert = new int[] {0, 2};
+        boolean returnNullCardsCursor = false;
+        boolean returnNullNotesV2Cursor = false;
+        int failCardUpdateOnOrd = -1;
+        int failTemplateUpdateOnOrd = -1;
         long nextNoteId = 5000L;
+        long nextModelId = 6000L;
 
-        FakeCardContentProvider() {
+        FakeCardContentProvider(String packageName) {
+            this.packageName = packageName;
+            this.authority = AnkiDroidTarget.authorityFor(packageName);
             decks.put(DEFAULT_DECK, "Default");
             decks.put(MINING_DECK, "Mining");
         }
@@ -377,7 +415,6 @@ public final class DirectProviderHarness {
                 return new RowsCursor(new String[] {"deck_id", "deck_name"}, rows);
             }
             if (s.size() == 2 && s.get(0).equals("decks")) {
-                // deckDueTree().find(id)?.let { ... }: an unknown id is an empty cursor.
                 final long deckId = Long.parseLong(s.get(1));
                 if (decks.containsKey(deckId)) {
                     rows.add(new Object[] {deckId, decks.get(deckId)});
@@ -390,19 +427,46 @@ public final class DirectProviderHarness {
             }
             if (s.size() == 2 && s.get(0).equals("models")) {
                 if (Long.parseLong(s.get(1)) != LAPIS) {
-                    // notetypes.get(noteTypeId)!!
                     throw new NullPointerException("note type " + s.get(1));
                 }
                 rows.add(new Object[] {LAPIS, "Lapis", "Expression" + (char) 0x1f + "Meaning"});
                 return new RowsCursor(new String[] {"_id", "name", "field_names"}, rows);
             }
-            if (s.size() == 3 && s.get(0).equals("notes") && s.get(2).equals("cards")) {
-                final long[] cards = cardDecksByNote.get(Long.parseLong(s.get(1)));
-                if (cards == null) throw new IllegalArgumentException("no note " + s.get(1));
-                for (int ord = 0; ord < cards.length; ord++) {
-                    rows.add(new Object[] {Long.parseLong(s.get(1)), ord, cards[ord]});
+            if (s.equals(Collections.singletonList("notes_v2"))) {
+                if (returnNullNotesV2Cursor) return null;
+                for (StoredNote n : notes) {
+                    final String expectedMid = "mid=" + n.mid + " ";
+                    final String expectedCsum = "csum in (" + n.csum + ")";
+                    if (selection != null
+                            && selection.contains(expectedMid)
+                            && selection.contains(expectedCsum)) {
+                        rows.add(new Object[] {n.id, n.flds, n.tags});
+                    }
                 }
-                return new RowsCursor(new String[] {"note_id", "ord", "deck_id"}, rows);
+                return new RowsCursor(new String[] {"_id", "flds", "tags"}, rows);
+            }
+            if (s.size() == 3 && s.get(0).equals("notes") && s.get(2).equals("cards")) {
+                cardsProjections.add(projection);
+                if (returnNullCardsCursor) return null;
+                final long nid = Long.parseLong(s.get(1));
+                final Map<Integer, Long> cards = cardDecksByNote.get(nid);
+                if (cards == null) throw new IllegalArgumentException("no note " + s.get(1));
+                final String[] cols = projection != null
+                    ? projection
+                    : new String[] {"note_id", "ord", "deck_id"};
+                for (Map.Entry<Integer, Long> entry : cards.entrySet()) {
+                    final Object[] row = new Object[cols.length];
+                    for (int i = 0; i < cols.length; i++) {
+                        switch (cols[i]) {
+                            case "note_id": row[i] = nid; break;
+                            case "ord": row[i] = entry.getKey(); break;
+                            case "deck_id": row[i] = entry.getValue(); break;
+                            default: throw new IllegalArgumentException("unexpected col " + cols[i]);
+                        }
+                    }
+                    rows.add(row);
+                }
+                return new RowsCursor(cols, rows);
             }
             throw new UnsupportedOperationException("query " + uri);
         }
@@ -410,14 +474,23 @@ public final class DirectProviderHarness {
         @Override
         public Uri insert(Uri uri, ContentValues values) {
             final List<String> s = segments(uri);
-            if (!s.equals(Collections.singletonList("notes"))) {
-                throw new UnsupportedOperationException("insert " + uri);
+            if (s.equals(Collections.singletonList("notes"))) {
+                if (values.getAsLong("mid") != LAPIS) throw new IllegalArgumentException("mid");
+                final long noteId = nextNoteId++;
+                final Map<Integer, Long> cards = new LinkedHashMap<>();
+                for (int ord : cardOrdsOnInsert) {
+                    cards.put(ord, DEFAULT_DECK);
+                }
+                cardDecksByNote.put(noteId, cards);
+                // Replicate kuma3 v31 returning the official authority on insert:
+                // DirectAnkiProvider must still address cards through its target authority.
+                return Uri.parse("content://com.ichi2.anki.flashcards/notes/" + noteId);
             }
-            if (values.getAsLong("mid") != LAPIS) throw new IllegalArgumentException("mid");
-            // col.addNote(newNote, newNote.notetype.did): the query string is never read.
-            final long noteId = nextNoteId++;
-            cardDecksByNote.put(noteId, new long[] {DEFAULT_DECK, DEFAULT_DECK});
-            return Uri.parse("content://" + authority + "/notes/" + noteId);
+            if (s.equals(Collections.singletonList("models"))) {
+                final long mid = nextModelId++;
+                return Uri.parse("content://" + authority + "/models/" + mid);
+            }
+            throw new UnsupportedOperationException("insert " + uri);
         }
 
         @Override
@@ -427,7 +500,16 @@ public final class DirectProviderHarness {
                     && values.containsKey("deck_id")) {
                 final long deckId = values.getAsLong("deck_id");
                 if (!decks.containsKey(deckId)) throw new IllegalArgumentException("deck");
-                cardDecksByNote.get(Long.parseLong(s.get(1)))[Integer.parseInt(s.get(3))] = deckId;
+                final int ord = Integer.parseInt(s.get(3));
+                if (ord == failCardUpdateOnOrd) return 0;
+                final Map<Integer, Long> cards = cardDecksByNote.get(Long.parseLong(s.get(1)));
+                if (cards == null || !cards.containsKey(ord)) return 0;
+                cards.put(ord, deckId);
+                return 1;
+            }
+            if (s.size() == 4 && s.get(0).equals("models") && s.get(2).equals("templates")) {
+                final int ord = Integer.parseInt(s.get(3));
+                if (ord == failTemplateUpdateOnOrd) return 0;
                 return 1;
             }
             throw new UnsupportedOperationException("update " + uri);
@@ -451,8 +533,8 @@ public final class DirectProviderHarness {
             public ContentResolver getContentResolver() { return fake; }
         };
         final AnkiDroidTarget target = AnkiDroidTarget.resolve(context);
-        check(target != null && KUMA3.equals(target.packageName), "kuma3 target");
-        check(!target.isMainBuild(), "kuma3 must take the direct path");
+        check(target != null && fake.packageName.equals(target.packageName), "target package");
+        check(!target.isMainBuild(), fake.packageName + " must take the direct path");
         return new DirectAnkiProvider(context, target);
     }
 
@@ -460,33 +542,173 @@ public final class DirectProviderHarness {
         if (!condition) throw new AssertionError(message);
     }
 
+    static void verifyAddNoteMovesAllCards(String packageName) {
+        final FakeCardContentProvider fake = new FakeCardContentProvider(packageName);
+        final AnkiProvider api = providerFor(fake);
+        final Long noteId = api.addNote(LAPIS, MINING_DECK,
+            new String[] {"猫", "cat"}, new HashSet<>(Arrays.asList("fushi")));
+        check(noteId != null, "addNote returned null");
+        final Map<Integer, Long> cards = fake.cardDecksByNote.get(noteId);
+        check(cards != null && cards.size() == 2, "note " + noteId + " cards missing");
+        for (Map.Entry<Integer, Long> entry : cards.entrySet()) {
+            check(entry.getValue() == MINING_DECK,
+                "card ord " + entry.getKey() + " is in deck " + entry.getValue()
+                    + ", expected " + MINING_DECK);
+        }
+        // Narrow projection avoids unnecessary Q/A template rendering.
+        check(fake.cardsProjections.size() == 1, "expected 1 cards query");
+        check(Arrays.equals(new String[] {"ord"}, fake.cardsProjections.get(0)),
+            "cards query must project only [ord]");
+    }
+
     public static void main(String[] args) {
         final String scenario = args[0];
-        final FakeCardContentProvider fake = new FakeCardContentProvider();
-        final AnkiProvider api = providerFor(fake);
         switch (scenario) {
-            case "add-note-files-every-card-in-chosen-deck": {
-                final Long noteId = api.addNote(LAPIS, MINING_DECK,
-                    new String[] {"猫", "cat"}, new HashSet<>(Arrays.asList("fushi")));
-                check(noteId != null, "addNote returned null");
-                final long[] cards = fake.cardDecksByNote.get(noteId);
-                check(cards != null, "note " + noteId + " not created");
-                for (int ord = 0; ord < cards.length; ord++) {
-                    check(cards[ord] == MINING_DECK,
-                        "card ord " + ord + " is in deck " + cards[ord]
-                            + ", expected the chosen deck " + MINING_DECK);
+            case "add-note-files-every-card-in-chosen-deck":
+                verifyAddNoteMovesAllCards(KUMA3);
+                break;
+            case "add-note-files-every-card-on-anki-debug":
+                verifyAddNoteMovesAllCards(ANKI_DEBUG);
+                break;
+            case "add-note-throws-with-note-id-when-card-move-fails": {
+                // 1) Second card update returns 0
+                FakeCardContentProvider fake = new FakeCardContentProvider(KUMA3);
+                fake.failCardUpdateOnOrd = 2;
+                AnkiProvider api = providerFor(fake);
+                boolean threw = false;
+                try {
+                    api.addNote(LAPIS, MINING_DECK, new String[] {"猫", "cat"}, Collections.emptySet());
+                } catch (IllegalStateException e) {
+                    threw = e.getMessage().contains("5000") && e.getMessage().contains("card 2");
                 }
+                check(threw, "expected IllegalStateException naming created noteId and failed card ord");
+
+                // 2) Zero cards cursor
+                fake = new FakeCardContentProvider(KUMA3);
+                fake.cardOrdsOnInsert = new int[0];
+                api = providerFor(fake);
+                threw = false;
+                try {
+                    api.addNote(LAPIS, MINING_DECK, new String[] {"猫", "cat"}, Collections.emptySet());
+                } catch (IllegalStateException e) {
+                    threw = e.getMessage().contains("5000") && e.getMessage().contains("no cards");
+                }
+                check(threw, "expected IllegalStateException when 0 cards returned");
+
+                // 3) Null cards cursor
+                fake = new FakeCardContentProvider(KUMA3);
+                fake.returnNullCardsCursor = true;
+                api = providerFor(fake);
+                threw = false;
+                try {
+                    api.addNote(LAPIS, MINING_DECK, new String[] {"猫", "cat"}, Collections.emptySet());
+                } catch (IllegalStateException e) {
+                    threw = e.getMessage().contains("5000");
+                }
+                check(threw, "expected IllegalStateException when cards cursor is null");
+                // 4) Direct provider exception during card move (e.g. deleted deck) still carries noteId
+                fake = new FakeCardContentProvider(KUMA3);
+                api = providerFor(fake);
+                threw = false;
+                try {
+                    api.addNote(LAPIS, 999999L, new String[] {"猫", "cat"}, Collections.emptySet());
+                } catch (IllegalStateException e) {
+                    threw = e.getMessage().contains("5000") && e.getMessage().contains("999999");
+                }
+                check(threw, "expected IllegalStateException carrying created noteId when move throws");
                 break;
             }
-            case "unknown-note-type-id-reads-as-null":
+            case "create-model-throws-when-template-update-returns-zero": {
+                final FakeCardContentProvider fake = new FakeCardContentProvider(KUMA3);
+                fake.failTemplateUpdateOnOrd = 1;
+                final AnkiProvider api = providerFor(fake);
+                boolean threw = false;
+                try {
+                    api.addNewCustomModel(
+                        "DualCard",
+                        new String[] {"Front", "Back"},
+                        new String[] {"Card 1", "Card 2"},
+                        new String[] {"{{Front}}", "{{Back}}"},
+                        new String[] {"{{Back}}", "{{Front}}"},
+                        "",
+                        null,
+                        null);
+                } catch (DirectAnkiProvider.IncompleteNoteTypeException e) {
+                    threw = e.modelId == 6000L
+                        && e.getMessage().contains("6000")
+                        && e.getMessage().contains("template 1");
+                }
+                check(threw, "expected IncompleteNoteTypeException when template update returns 0");
+                break;
+            }
+            case "checksum-and-duplicate-match-nfc-html-img-entities": {
+                // HTML, comments, style, script, img src (including multi-attr Fushi export
+                // tags like <img class="gloss-image" alt="..." src="fushi_dict_1.png" width="120">),
+                // and entities produce identical csum to plain text.
+                final Long plainCsum = DirectAnkiProvider.fieldChecksum("A & B 'ok' cat.png ");
+                final Long htmlCsum = DirectAnkiProvider.fieldChecksum(
+                    "<!-- note comment --><style>.x{color:red}</style><script>x()</script>"
+                        + "<b>A &amp; B</b>&nbsp;&#39;ok&#39;<img src=\"cat.png\" />");
+                check(plainCsum != null && plainCsum.equals(htmlCsum),
+                    "HTML/img/entity checksum mismatch: " + plainCsum + " vs " + htmlCsum);
+
+                final Long multiAttrImgPlain = DirectAnkiProvider.fieldChecksum("猫 fushi_dict_1.png ");
+                final Long multiAttrImgHtml = DirectAnkiProvider.fieldChecksum(
+                    "猫<img class=\"gloss-image\" alt=\"猫\" data-src=\"ignored.png\" "
+                        + "src=\"fushi_dict_1.png\" width=\"120\" height=\"80\">");
+                check(multiAttrImgPlain != null && multiAttrImgPlain.equals(multiAttrImgHtml),
+                    "multi-attribute <img> checksum mismatch: " + multiAttrImgPlain + " vs " + multiAttrImgHtml);
+
+                final Long singleQuotedImg = DirectAnkiProvider.fieldChecksum(
+                    "猫<img alt='x' src='fushi_dict_1.png' width='50'/>");
+                final Long unquotedImg = DirectAnkiProvider.fieldChecksum(
+                    "猫<img class=\"g\" src=fushi_dict_1.png/>");
+                check(multiAttrImgPlain.equals(singleQuotedImg) && multiAttrImgPlain.equals(unquotedImg),
+                    "single-quoted / unquoted multi-attr <img> checksum mismatch");
+
+                // NFC vs NFD (が = U+304C vs か + combining dakuten U+304B U+3099)
+                final String nfc = "\u304c";
+                final String nfd = "\u304b\u3099";
+                final Long nfcCsum = DirectAnkiProvider.fieldChecksum(nfc);
+                final Long nfdCsum = DirectAnkiProvider.fieldChecksum(nfd);
+                check(nfcCsum != null && nfcCsum.equals(nfdCsum),
+                    "NFC/NFD checksum mismatch: " + nfcCsum + " vs " + nfdCsum);
+
+                // Hex numeric entity &#x304c; matches が
+                check(nfcCsum.equals(DirectAnkiProvider.fieldChecksum("&#x304c;")),
+                    "hex numeric entity checksum mismatch");
+
+                final FakeCardContentProvider fake = new FakeCardContentProvider(KUMA3);
+                fake.notes.add(new StoredNote(77L, LAPIS, nfc + "\u001fmeaning", "fushi", nfcCsum));
+                // Hash collision note with same csum but different text must be rejected.
+                fake.notes.add(new StoredNote(78L, LAPIS, "other\u001fmeaning", "fushi", nfcCsum));
+                final AnkiProvider api = providerFor(fake);
+
+                final List<AnkiNote> found = api.findDuplicateNotes(LAPIS, nfd);
+                check(found != null && found.size() == 1 && found.get(0).getId() == 77L,
+                    "NFD key must match NFC stored note and reject hash collision");
+
+                final List<AnkiNote> empty = api.findDuplicateNotes(LAPIS, "犬");
+                check(empty != null && empty.isEmpty(), "absent word must yield empty list");
+
+                fake.returnNullNotesV2Cursor = true;
+                check(api.findDuplicateNotes(LAPIS, nfc) == null,
+                    "null cursor must return null, never empty list");
+                break;
+            }
+            case "unknown-note-type-id-reads-as-null": {
+                final AnkiProvider api = providerFor(new FakeCardContentProvider(KUMA3));
                 check("Lapis".equals(api.getModelName(LAPIS)), "known note type name");
                 check(api.getModelName(424242L) == null,
                     "a stale note type id must read as null, not throw");
                 break;
-            case "unknown-deck-id-reads-as-null":
+            }
+            case "unknown-deck-id-reads-as-null": {
+                final AnkiProvider api = providerFor(new FakeCardContentProvider(KUMA3));
                 check("Mining".equals(api.getDeckName(MINING_DECK)), "known deck name");
                 check(api.getDeckName(424242L) == null, "a stale deck id must read as null");
                 break;
+            }
             default:
                 throw new IllegalArgumentException(scenario);
         }

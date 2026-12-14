@@ -35,7 +35,7 @@ void main() {
 
   test('深链钉到制卡写入的那个 AnkiDroid 包', () {
     final String body = openNoteBody();
-    expect(body, contains('AnkiDroidTarget.resolve(context)'));
+    expect(body, contains('AnkiTargetAccess.resolve(context)'));
     expect(body, contains('intent.setPackage(target.packageName)'));
   });
 

@@ -5,8 +5,12 @@ package app.fushi.reader;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.content.pm.PermissionInfo;
+import android.content.pm.ProviderInfo;
 import android.os.Build;
+import androidx.annotation.NonNull;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import android.util.SparseArray;
@@ -48,14 +52,14 @@ public class AnkiDroidHelper {
      * @return true if the API is available to use
      */
     public static boolean isApiAvailable(Context context) {
-        return AnkiDroidTarget.resolve(context) != null;
+        return AnkiTargetAccess.resolve(context) != null;
     }
 
     /**
      * 本设备上实际装的那份 AnkiDroid；一个都没有则 null。
      */
     public static AnkiDroidTarget target(Context context) {
-        return AnkiDroidTarget.resolve(context);
+        return AnkiTargetAccess.resolve(context);
     }
 
     /**
@@ -65,7 +69,7 @@ public class AnkiDroidHelper {
      * 使用（isApiAvailable 已经先短路了）。
      */
     private String readWritePermission() {
-        final AnkiDroidTarget resolved = AnkiDroidTarget.resolve(mContext);
+        final AnkiDroidTarget resolved = AnkiTargetAccess.resolve(mContext);
         return resolved == null ? READ_WRITE_PERMISSION : resolved.permission;
     }
 
@@ -73,10 +77,63 @@ public class AnkiDroidHelper {
      * Whether or not we should request full access to the AnkiDroid API
      */
     public boolean shouldRequestPermission() {
+        return shouldRequestPermission(readWritePermission());
+    }
+
+    /** 检查指定权限是否尚未授予（单次请求锁定同一权限名，避免中途目标变化）。 */
+    boolean shouldRequestPermission(@NonNull String permission) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             return false;
         }
-        return ContextCompat.checkSelfPermission(mContext, readWritePermission()) != PackageManager.PERMISSION_GRANTED;
+        return ContextCompat.checkSelfPermission(mContext, permission) != PackageManager.PERMISSION_GRANTED;
+    }
+
+    /**
+     * 申请前核验该目标的 provider 与权限定义确实归属目标包、且本应用 manifest 声明了该权限。
+     *
+     * <p>权限定义不存在、归属包不符、或本安装包未声明该权限时，系统 {@code requestPermissions}
+     * 会静默判拒且 rationale 为 false；在此提前拦下并回 {@code unavailable}，避免把
+     * 环境/契约异常误报成「用户永久拒绝」。
+     */
+    boolean isPermissionRequestable(@NonNull AnkiDroidTarget target) {
+        final PackageManager pm = mContext.getPackageManager();
+        final ProviderInfo provider = pm.resolveContentProvider(target.authority, 0);
+        if (provider == null) {
+            return false;
+        }
+        if (provider.packageName != null && !target.packageName.equals(provider.packageName)) {
+            return false;
+        }
+        try {
+            final PermissionInfo permInfo = pm.getPermissionInfo(target.permission, 0);
+            if (permInfo == null) {
+                return false;
+            }
+            if (permInfo.packageName != null && !target.packageName.equals(permInfo.packageName)) {
+                return false;
+            }
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+        try {
+            final PackageInfo selfInfo = pm.getPackageInfo(
+                mContext.getPackageName(), PackageManager.GET_PERMISSIONS);
+            if (selfInfo != null && selfInfo.requestedPermissions != null) {
+                boolean declared = false;
+                for (final String req : selfInfo.requestedPermissions) {
+                    if (target.permission.equals(req)) {
+                        declared = true;
+                        break;
+                    }
+                }
+                if (!declared) {
+                    return false;
+                }
+            }
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -85,7 +142,12 @@ public class AnkiDroidHelper {
      * @param callbackCode The callback code to be used in onRequestPermissionsResult()
      */
     public void requestPermission(Activity callbackActivity, int callbackCode) {
-        ActivityCompat.requestPermissions(callbackActivity, new String[]{readWritePermission()}, callbackCode);
+        requestPermission(callbackActivity, readWritePermission(), callbackCode);
+    }
+
+    /** 向系统发起指定读写权限的运行时申请（与本次请求锁定的目标一致）。 */
+    void requestPermission(Activity callbackActivity, @NonNull String permission, int callbackCode) {
+        ActivityCompat.requestPermissions(callbackActivity, new String[]{permission}, callbackCode);
     }
 
     /**
@@ -96,8 +158,12 @@ public class AnkiDroidHelper {
      * 去应用设置页手动授予，再调 requestPermissions 只会立刻静默失败。
      */
     public boolean canAskPermissionAgain(Activity callbackActivity) {
-        return ActivityCompat.shouldShowRequestPermissionRationale(
-                callbackActivity, readWritePermission());
+        return canAskPermissionAgain(callbackActivity, readWritePermission());
+    }
+
+    /** 判断本次请求锁定的权限在被拒后系统是否还愿意再次弹框。 */
+    boolean canAskPermissionAgain(Activity callbackActivity, @NonNull String permission) {
+        return ActivityCompat.shouldShowRequestPermissionRationale(callbackActivity, permission);
     }
 
 
@@ -186,6 +252,11 @@ public class AnkiDroidHelper {
      */
     public Long findModelIdByName(String modelName, int numFields) {
         final AnkiProvider api = getApi();
+        return api == null ? null : findModelIdByName(api, modelName, numFields);
+    }
+
+    /** 使用调用方已锁定的 provider 按名查找笔记类型 ID，避免单次操作中途切换目标。 */
+    Long findModelIdByName(@NonNull AnkiProvider api, String modelName, int numFields) {
         SharedPreferences modelsDb = mContext.getSharedPreferences(MODEL_REF_DB, Context.MODE_PRIVATE);
         long prefsModelId = modelsDb.getLong(modelName, -1L);
         // if we have a reference saved to modelName and it exists and has at least numFields then return it
@@ -219,6 +290,11 @@ public class AnkiDroidHelper {
      */
     public Long findDeckIdByName(String deckName) {
         final AnkiProvider api = getApi();
+        return api == null ? null : findDeckIdByName(api, deckName);
+    }
+
+    /** 使用调用方已锁定的 provider 按名查找牌组 ID，避免单次操作中途切换目标。 */
+    Long findDeckIdByName(@NonNull AnkiProvider api, String deckName) {
         SharedPreferences decksDb = mContext.getSharedPreferences(DECK_REF_DB, Context.MODE_PRIVATE);
         // Look for deckName in the deck list
         Long did = getDeckId(api, deckName);
