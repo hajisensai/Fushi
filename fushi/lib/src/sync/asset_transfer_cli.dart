@@ -6,7 +6,7 @@
 /// 与行尾菜单同一条路径 [runAssetTransferWithFeedback]：模块门、在飞 guard、逐通道
 /// 冲突呈现、鉴权失效登出都不另写一份；这里只把菜单选的方向改成参数。开跑前的
 /// 「模块关着 / 已有同步在跑 / 这类通道没启用 / 唤主窗口取主界面」与 `sync run` 同一份
-/// [requireManualSyncRunnable]（否则 detached 模式只会回一句 started，再在 app 里静默
+/// [startManualSyncWhenRunnable]（否则 detached 模式只会回一句 started，再在 app 里静默
 /// 以「同步不可用」收场）。
 library;
 
@@ -19,7 +19,7 @@ import 'package:fushi/src/settings/settings_cli_values.dart'
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/sync/manual_sync_preflight.dart'
-    show requireManualSyncRunnable;
+    show startManualSyncWhenRunnable;
 import 'package:fushi/src/sync/manual_sync_ui.dart'
     show runAssetTransferWithFeedback;
 import 'package:fushi/src/sync/sync_auto_trigger.dart'
@@ -68,18 +68,18 @@ Future<Map<String, Object?>> runAssetTransferForCli(
   required SyncAssetDirection direction,
   required bool wait,
 }) async {
-  final BuildContext ui = await requireManualSyncRunnable(
+  final Future<ManualSyncOutcome> run = (await startManualSyncWhenRunnable(
     appModel: () => settings.appModel,
     focusMainWindow: settings.focusMainWindow,
     onlyChannels: <SyncAssetChannelScope>{scope},
-  );
-  final Future<ManualSyncOutcome> run = runAssetTransferWithFeedback(
-    context: ui,
-    appModel: settings.appModel,
-    kind: kind,
-    direction: direction,
-    scope: scope,
-  );
+    start: (BuildContext ui) => runAssetTransferWithFeedback(
+      context: ui,
+      appModel: settings.appModel,
+      kind: kind,
+      direction: direction,
+      scope: scope,
+    ),
+  )).outcome;
   final Map<String, Object?> target = <String, Object?>{
     'kind': kind.name,
     'channel': scope.name,

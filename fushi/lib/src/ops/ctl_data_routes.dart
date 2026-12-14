@@ -51,7 +51,7 @@ import 'package:fushi/src/sync/interconnect_link_pairing.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
     show withoutInterconnectHost;
 import 'package:fushi/src/sync/manual_sync_preflight.dart'
-    show requireManualSyncRunnable;
+    show startManualSyncWhenRunnable;
 import 'package:fushi/src/sync/manual_sync_ui.dart'
     show runManualSyncWithFeedback;
 import 'package:fushi/src/sync/sync_conflict_decider.dart'
@@ -874,19 +874,18 @@ List<CtlRoute> _syncRoutes(OpContext context) => <CtlRoute>[
             tempDir: context.appModel.temporaryDirectory,
           );
     // 模块门 / 在飞 / 通道启用 / 唤前台取主界面：与设置行「传输 ▾」的 config run
-    // 同一组前置检查（[requireManualSyncRunnable]）。
-    final BuildContext ui = await requireManualSyncRunnable(
+    // 同一组前置检查（[startManualSyncWhenRunnable]）。
+    final Future<ManualSyncOutcome> run = (await startManualSyncWhenRunnable(
       appModel: () => context.appModel,
       focusMainWindow: context.focusMainWindow,
       onlyChannels: only,
-    );
-    final AppModel appModel = context.appModel;
-    final Future<ManualSyncOutcome> run = runManualSyncWithFeedback(
-      context: ui,
-      appModel: appModel,
-      onlyChannels: only,
-      conflictDecider: decider,
-    );
+      start: (BuildContext ui) => runManualSyncWithFeedback(
+        context: ui,
+        appModel: context.appModel,
+        onlyChannels: only,
+        conflictDecider: decider,
+      ),
+    )).outcome;
     if (call.optBool('wait') != true && policy != SyncConflictPolicy.ask) {
       _runDetached('sync.run', () => run);
       return <String, Object?>{

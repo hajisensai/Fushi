@@ -16,6 +16,7 @@ import 'package:fushi/src/settings/settings_cli_values.dart';
 import 'package:fushi/src/sync/manual_sync_preflight.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart'
     show
+        ManualSyncOutcome,
         SyncAssetChannelScope,
         SyncChannel,
         debugSyncChannelsOverride,
@@ -38,7 +39,7 @@ const String _row = 'sync.local_audio_transfer';
 
 /// 设置页「本地音频数据库 · 传输 ▾」这类自绘行经 `config run`（`settings.run`）
 /// 的真实路由行为：索引里是可执行动作、参数先于 app 校验、开跑前与 `sync run`
-/// 同一组前置检查（[requireManualSyncRunnable]，同条件同状态码）。
+/// 同一组前置检查（[startManualSyncWhenRunnable]，同条件同状态码）。
 void main() {
   late AppModel appModel;
   late OpContext ops;
@@ -221,19 +222,26 @@ void main() {
     expect(focusCalls, 0);
   });
 
-  group('requireManualSyncRunnable', () {
-    testWidgets('通过时先唤主窗口，再返回主导航器的 context', (WidgetTester tester) async {
+  group('startManualSyncWhenRunnable', () {
+    testWidgets('通过时先唤主窗口，再把主导航器的 context 交给开跑回调', (WidgetTester tester) async {
       await pumpApp(tester);
       enableChannels(<SyncBackendType>[SyncBackendType.webDav]);
       BuildContext? ui;
+      int focusCallsAtStart = -1;
       await tester.runAsync(() async {
-        ui = await requireManualSyncRunnable(
+        final StartedManualSync started = await startManualSyncWhenRunnable(
           appModel: () => appModel,
           focusMainWindow: ops.focusMainWindow,
           onlyChannels: <SyncAssetChannelScope>{SyncAssetChannelScope.cloud},
+          start: (BuildContext context) {
+            ui = context;
+            focusCallsAtStart = focusCalls;
+            return Future<ManualSyncOutcome>.value(ManualSyncOutcome.completed);
+          },
         );
+        expect(await started.outcome, ManualSyncOutcome.completed);
       });
-      expect(focusCalls, 1);
+      expect(focusCallsAtStart, 1);
       expect(ui, same(appModel.navigatorKey.currentContext));
     });
 
@@ -243,9 +251,11 @@ void main() {
       await pumpApp(tester);
       enableChannels(const <SyncBackendType>[]);
       await tester.runAsync(
-        () => requireManualSyncRunnable(
+        () => startManualSyncWhenRunnable(
           appModel: () => appModel,
           focusMainWindow: ops.focusMainWindow,
+          start: (BuildContext _) =>
+              Future<ManualSyncOutcome>.value(ManualSyncOutcome.completed),
         ),
       );
       expect(focusCalls, 1);

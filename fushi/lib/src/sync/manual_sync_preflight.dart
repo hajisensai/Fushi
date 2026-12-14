@@ -13,19 +13,30 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 
+/// 前置检查通过后已开跑的一次手动同步。
+///
+/// 包一层记录而不是直接返回 `Future<ManualSyncOutcome>`：async 函数返回 Future
+/// 时会被展平等完，detached 模式（不等结果）就开不出来了。
+typedef StartedManualSync = ({Future<ManualSyncOutcome> outcome});
+
 /// 依次检查：模块门（[syncModuleGate]，关着 422）→ 已有同步在跑（409）→
 /// [onlyChannels] 里每个通道都已启用（缺了 422，null = 不限通道、不查）→ 把主窗口
-/// 带到前台（[focusMainWindow]）后取主导航器的 context（没就绪 409）。
+/// 带到前台（[focusMainWindow]）后取主导航器的 context（没就绪 / 已卸载 409）→
+/// 在同一个同步段里把 context 交给 [start] 开跑。
 ///
-/// 返回的 context 用来呈现同步提示 / 冲突对话框：先唤前台，提示才不会落在后台窗口。
+/// context 只在这里取、只在这里用：取到并确认 mounted 后同步调用 [start]，中间没有
+/// await，调用方拿不到可能跨 async gap 失效的 context（以前返回 context 再由两个
+/// 入口各自 await 之后使用，lint `use_build_context_synchronously` 报的正是这个缝）。
+/// context 用来呈现同步提示 / 冲突对话框：先唤前台，提示才不会落在后台窗口。
 /// 不在这里返回 started——detached 模式下这些原因只有在这一步说清楚，否则 CLI 只拿到
 /// 一句 started，app 里再静默以「同步不可用」收场。
 ///
 /// [appModel] 取值推迟到模块门与在飞检查之后：这两道只看同步层的全局真值，不碰 app
 /// 状态，主界面 / 数据库还没就绪时也照样先把原因说清楚。
-Future<BuildContext> requireManualSyncRunnable({
+Future<StartedManualSync> startManualSyncWhenRunnable({
   required AppModel Function() appModel,
   required Future<void> Function() focusMainWindow,
+  required Future<ManualSyncOutcome> Function(BuildContext ui) start,
   Set<SyncAssetChannelScope>? onlyChannels,
 }) async {
   if (!syncModuleGate.isOpen) {
@@ -53,8 +64,11 @@ Future<BuildContext> requireManualSyncRunnable({
   }
   await focusMainWindow();
   final BuildContext? ui = appModel().navigatorKey.currentContext;
-  if (ui == null || !ui.mounted) {
+  if (ui == null) {
     throw const CtlFailure.conflict('主界面还没就绪，稍后再试');
   }
-  return ui;
+  if (!ui.mounted) {
+    throw const CtlFailure.conflict('主界面还没就绪，稍后再试');
+  }
+  return (outcome: start(ui));
 }
