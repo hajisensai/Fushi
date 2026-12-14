@@ -13,6 +13,7 @@ import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/source_corpus.dart';
 import '../helpers/source_corpus_ast.dart';
 
@@ -45,10 +46,12 @@ class _Scan extends RecursiveAstVisitor<void> {
   @override
   void visitMethodInvocation(MethodInvocation node) {
     final String method = node.methodName.name;
-    if (node.target == null && method == 'MiningInputs') {
+    // 「不写接收者」按 [isBareCall] 判：级联段（`x..buildMiningChain(…)`）的 `.target` 也是
+    // null，直接读它会把成员调用当成裸调用（ast_receiver_guard_test）。
+    if (isBareCall(node) && method == 'MiningInputs') {
       unnamedInputs.add(_at(node));
     }
-    if (node.target == null && method == 'buildMiningChain') {
+    if (isBareCall(node) && method == 'buildMiningChain') {
       final List<NamedArgument> args = node.argumentList.arguments
           .whereType<NamedArgument>()
           .toList();
@@ -62,16 +65,24 @@ class _Scan extends RecursiveAstVisitor<void> {
         final NamedArgument? deps = args
             .where((NamedArgument a) => a.name.lexeme == 'deps')
             .firstOrNull;
-        if (deps != null &&
-            deps.argumentExpression.toSource().contains(
-              'asksDestination: true',
-            )) {
+        if (deps != null && _asksDestination(deps.argumentExpression)) {
           localChainsAskingDestination.add(_at(node));
         }
       }
     }
     super.visitMethodInvocation(node);
   }
+
+  /// [deps] 是 `_miningLayerDeps(…, asksDestination: true)` 这样带字面量 `true` 的
+  /// `asksDestination` 具名实参的调用（按语法树判，不按源码字符串匹配）。
+  static bool _asksDestination(Expression deps) =>
+      deps is MethodInvocation &&
+      deps.argumentList.arguments.whereType<NamedArgument>().any(
+        (NamedArgument a) =>
+            a.name.lexeme == 'asksDestination' &&
+            a.argumentExpression is BooleanLiteral &&
+            (a.argumentExpression as BooleanLiteral).value,
+      );
 
   @override
   void visitIsExpression(IsExpression node) {
