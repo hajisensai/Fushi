@@ -81,6 +81,7 @@
   "profile_delete_srs_backed_up": "Perfil excluído. Os dados de revisão foram salvos em backup em $path",
   "profile_delete_srs_backup_failed": "Não foi possível fazer backup dos dados de revisão, então o perfil não foi excluído.",
   "profile_delete_srs_impact": "Os dados de revisão também serão excluídos: $cards cartões e $reviews registros de revisão. Um backup é salvo neste dispositivo antes.",
+  "profile_delete_srs_peers_kept": "Review data already synced to your other devices stays there. They will be told that this device removed it.",
   "profile_delete_srs_unavailable": "A biblioteca de revisão não pode ser aberta agora, então não é possível fazer backup dos dados de revisão deste perfil nem excluí-lo ainda. Abra Revisão para concluir a atualização ou ver o que há de errado e tente novamente.",
   "profile_export": "Exportar",
   "profile_export_failed": "Exportação falhou",

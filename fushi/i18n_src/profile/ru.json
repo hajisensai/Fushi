@@ -81,6 +81,7 @@
   "profile_delete_srs_backed_up": "Профиль удалён. Его данные повторения сохранены в $path",
   "profile_delete_srs_backup_failed": "Не удалось создать резервную копию данных повторения, поэтому профиль не удалён.",
   "profile_delete_srs_impact": "Его данные повторения тоже будут удалены: карточек — $cards, записей повторения — $reviews. Сначала на этом устройстве будет создана резервная копия.",
+  "profile_delete_srs_peers_kept": "Review data already synced to your other devices stays there. They will be told that this device removed it.",
   "profile_delete_srs_unavailable": "Библиотеку повторения сейчас не удаётся открыть, поэтому нельзя заранее сохранить данные повторения этого профиля и удалить его пока невозможно. Откройте «Повторение», чтобы завершить обновление или узнать, что не так, затем повторите попытку.",
   "profile_export": "Экспорт",
   "profile_export_failed": "Ошибка экспорта",

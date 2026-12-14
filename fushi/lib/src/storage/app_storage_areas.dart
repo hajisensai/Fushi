@@ -253,6 +253,17 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 删 Profile 之后给同步对端的离开通知记账 `<support>/srs_departures.json`（单个状态文件，
+  /// `fushi_engine` 的 `srs_profile_departure.dart`）：还没在各同步位置上投递的离开记录 + 别的设备的
+  /// 通知里用户确认过的。设备本地，不进偏好表（不能随偏好同步到别的设备）。
+  srsDepartureLedger(
+    id: 'srs_departure_ledger',
+    root: StorageRootId.support,
+    relativePath: 'srs_departures.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// 配置改成「组合」时迁移前的原快照备份 `<support>/combo_migration_backups/combo_<ms>.json`
   /// （拍板台 design-combo-node-split 阶段 3，`ProfileRepository.normalizeCombos`；剔除凭据
   /// 偏好）：迁移出错时手动找回原配置的唯一途径。

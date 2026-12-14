@@ -9,7 +9,8 @@
 ///    [ProfileDeletionBackupException]，删除中止、什么都不动。
 /// 3. **再清**（[ProfileDeletionCleanup.run]，`profiles` 行删掉之后）：Rust 一条命令在一个事务里删光这个 uid 在
 ///    每张 `srs_*` / `sync2_*` 表里的行；再删 `srs_media/<uid>`（媒体与释义样式同目录）和这个 uid 的 RWKV 快照。
-///    远端存储位置上已同步的集合不动（只删本机）。
+///    远端存储位置上已同步的集合不动（只删本机）；别的设备靠离开通知得知（`srs_profile_departure.dart`：清完把
+///    一条离开记录放进本机发件箱，之后的同步轮次在各位置上投递，对端提醒它的用户——不替对端删任何数据）。
 /// 4. **存量**（[sweepOrphans]）：进 Profile 管理时扫一次 srs.db 里不属于任何现存 profile 的 uid，同样先备份再清；
 ///    收尾（`srsFinishOrphanSweep`，内核一条命令）再清表里已经没有行、只剩 `srs_meta` 键的无主 uid 的键，和没有
 ///    任何操作引用的 `sync2_deps`；全部清完在 srs.db 记下完成标记，之后不再扫。标记换过两次键（BUG-4463
@@ -26,9 +27,11 @@ import 'dart:io';
 import 'package:fushi_srs/fushi_srs.dart'
     show FsrsEngine, SrsColumns, SrsStringColumn;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_core/fushi_core.dart' show ProfileRow;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_profile_data.dart';
+import 'package:fushi_engine/srs/srs_profile_departure.dart';
 import 'package:fushi_engine/srs/srs_reads.dart' show srsReadLib;
 import 'package:fushi_engine/srs/srs_rwkv_attach.dart'
     show srsDeleteRwkvSnapshots;
@@ -61,8 +64,11 @@ class SrsProfileCleanupDeps {
     required this.supportRoot,
     required this.backupRoot,
     this.releaseForeign = _noForeignStores,
+    this.recordDeparture = _noDeparture,
     this.clock = DateTime.now,
   });
+
+  static Future<void> _noDeparture(SrsProfileDeparture departure) async {}
 
   static Future<void> _noForeignStores(String profileUid) async {}
 
@@ -87,6 +93,9 @@ class SrsProfileCleanupDeps {
   /// 副本，同一个 uid 不能同时有两份活副本。
   final Future<void> Function(String profileUid) releaseForeign;
 
+  /// 清完之后记下离开记录（`SrsProfileDepartures.record`）：同步对端据此得到提醒。
+  final Future<void> Function(SrsProfileDeparture departure) recordDeparture;
+
   final DateTime Function() clock;
 }
 
@@ -107,7 +116,7 @@ class SrsProfileCleanup implements ProfileDeletionCascade {
   Future<ProfileDeletionCleanup> prepare(ProfileRow profile) async {
     final String? uid = _uidOf(profile);
     if (uid == null) return _NoCleanup.instance;
-    return _prepareUid(uid, label: profile.name);
+    return _prepareUid(uid, label: profile.name, profileName: profile.name);
   }
 
   @override
@@ -141,6 +150,8 @@ class SrsProfileCleanup implements ProfileDeletionCascade {
       final ProfileDeletionCleanup cleanup = await _prepareUid(
         uid,
         label: 'orphan-${uid.length > 8 ? uid.substring(0, 8) : uid}',
+        // 无主数据：profile 行早就没了，名字无从得知。
+        profileName: '',
       );
       await cleanup.run();
     }
@@ -219,6 +230,7 @@ class SrsProfileCleanup implements ProfileDeletionCascade {
   Future<ProfileDeletionCleanup> _prepareUid(
     String uid, {
     required String label,
+    required String profileName,
   }) async {
     final _Scan scan = await _scan(uid);
     if (!scan.impact.hasSrsData) return _NoCleanup.instance;
@@ -235,6 +247,7 @@ class SrsProfileCleanup implements ProfileDeletionCascade {
         impact: scan.impact,
         backupPath: null,
         collection: null,
+        membership: null,
       );
     }
     final SrsDbStore store;
@@ -256,6 +269,26 @@ class SrsProfileCleanup implements ProfileDeletionCascade {
     } on Object catch (e, stack) {
       Error.throwWithStackTrace(ProfileDeletionBackupException(e), stack);
     }
+    // 这份 profile 在同步集合里的身份（位置目录名 + 本机设备）：清完之后行都没了，现在记下，供离开通知用。
+    // 备份已经导出成功，读设备名失败只丢提醒里的名字（取空串），不能算成「备份失败」中止删除。
+    final String? dir = store.sync2Dir;
+    final String? device = store.sync2Device;
+    _Membership? membership;
+    if (dir != null && device != null) {
+      String deviceName = '';
+      try {
+        final Object? name = (await store.sync2DeviceInfo())['name'];
+        if (name is String) deviceName = name;
+      } catch (e, stack) {
+        ErrorLogService.instance.log('SrsProfileCleanup.deviceName', e, stack);
+      }
+      membership = _Membership(
+        dir: dir,
+        device: device,
+        deviceName: deviceName,
+        profileName: profileName,
+      );
+    }
     return _SrsCleanup(
       owner: this,
       uid: uid,
@@ -267,6 +300,7 @@ class SrsProfileCleanup implements ProfileDeletionCascade {
       // 给用户看的规模、导出的备份都是这个集合的：删的时候让内核核对 profile 此刻还绑着它（确认之后改绑 / 并入过
       // 就报错、什么都不删，G9-5 `profile_purge`）。
       collection: store.sync2Collection,
+      membership: membership,
     );
   }
 
@@ -306,6 +340,21 @@ class _Scan {
   final ProfileDeletionImpact impact;
 }
 
+/// 被删 profile 在同步集合里的身份（准备时读出）。
+class _Membership {
+  const _Membership({
+    required this.dir,
+    required this.device,
+    required this.deviceName,
+    required this.profileName,
+  });
+
+  final String dir;
+  final String device;
+  final String deviceName;
+  final String profileName;
+}
+
 class _NoCleanup implements ProfileDeletionCleanup {
   const _NoCleanup();
 
@@ -331,6 +380,7 @@ class _SrsCleanup implements ProfileDeletionCleanup {
     required this.impact,
     required this.backupPath,
     required this.collection,
+    required this.membership,
   });
 
   final SrsProfileCleanup owner;
@@ -346,6 +396,9 @@ class _SrsCleanup implements ProfileDeletionCleanup {
   /// 准备时 profile 绑着的集合（用户确认删的就是它）；null = 库里没有它的行，不删库。
   final String? collection;
 
+  /// 它在同步集合里的身份；null = 库里没有它的行（从没进过任何集合）。
+  final _Membership? membership;
+
   @override
   Future<void> run() async {
     final SrsStorage? s = storage;
@@ -357,6 +410,24 @@ class _SrsCleanup implements ProfileDeletionCleanup {
     }
     if (mediaDir.existsSync()) await mediaDir.delete(recursive: true);
     await owner._deleteRwkvSnapshots(uid);
+    final _Membership? m = membership;
+    if (m != null) {
+      // 离开记账只是给对端的提醒：此刻数据已不可逆删完，记账 IO 失败只记日志、不能让删除报失败
+      // （否则用户拿不到备份路径）。丢的只是这一次提醒。
+      try {
+        await owner._deps.recordDeparture(
+          SrsProfileDeparture(
+            dir: m.dir,
+            device: m.device,
+            deviceName: m.deviceName,
+            profileName: m.profileName,
+            at: owner._deps.clock().millisecondsSinceEpoch,
+          ),
+        );
+      } catch (e, stack) {
+        ErrorLogService.instance.log('SrsProfileCleanup.departure', e, stack);
+      }
+    }
   }
 }
 
@@ -374,5 +445,7 @@ SrsProfileCleanup srsProfileCleanupFor(Ref ref) => SrsProfileCleanup(
     backupRoot: AppPaths.srsProfileBackupsDirectory,
     releaseForeign: (String uid) =>
         ref.read(srsProfileStoresProvider).release(uid),
+    recordDeparture: (SrsProfileDeparture departure) =>
+        ref.read(srsProfileDeparturesProvider).record(departure),
   ),
 );

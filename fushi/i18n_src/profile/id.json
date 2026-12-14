@@ -81,6 +81,7 @@
   "profile_delete_srs_backed_up": "Profil dihapus. Data ulasannya telah dicadangkan ke $path",
   "profile_delete_srs_backup_failed": "Tidak dapat mencadangkan data ulasan, jadi profil tidak dihapus.",
   "profile_delete_srs_impact": "Data ulasannya juga akan dihapus: $cards kartu dan $reviews catatan ulasan. Cadangan disimpan terlebih dahulu di perangkat ini.",
+  "profile_delete_srs_peers_kept": "Review data already synced to your other devices stays there. They will be told that this device removed it.",
   "profile_delete_srs_unavailable": "Pustaka ulasan tidak dapat dibuka saat ini, jadi data ulasan profil ini tidak dapat dicadangkan terlebih dahulu dan profil belum dapat dihapus. Buka Ulasan untuk menyelesaikan peningkatan atau melihat masalahnya, lalu coba lagi.",
   "profile_export": "Ekspor",
   "profile_export_failed": "Ekspor gagal",

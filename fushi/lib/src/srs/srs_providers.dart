@@ -32,6 +32,7 @@ import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
 import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart';
+import 'package:fushi_engine/srs/srs_profile_departure.dart';
 import 'package:fushi_engine/srs/srs_purge.dart';
 import 'package:fushi_engine/srs/srs_rwkv_attach.dart';
 import 'package:fushi_engine/srs/srs_rwkv_models.dart';
@@ -674,6 +675,29 @@ final FutureProvider<SrsRwkvStatusSource?> srsRwkvStatusProvider =
 final Provider<Future<Directory> Function()> srsSupportRootProvider =
     Provider<Future<Directory> Function()>(
       (Ref ref) => AppPaths.supportRootDirectory,
+    );
+
+/// 别的设备留下、用户还没确认的离开通知（[srsProfileDeparturesProvider] 每轮同步后更新）：复习运行时
+/// （`srs_app_runtime.dart`）据此在复习页提醒一次。
+final ValueNotifier<List<SrsProfileDeparture>> srsLeaveNotices =
+    ValueNotifier<List<SrsProfileDeparture>>(const <SrsProfileDeparture>[]);
+
+/// 删 Profile 之后给同步对端的离开通知（`srs_profile_departure.dart`）：删除流程往里记
+/// （`srs_profile_cleanup.dart`），同步调度器每轮成功后收发。记账文件在支持目录
+/// （[AppStorageArea.srsDepartureLedger]），与复习模块开没开无关——模块关着时删 Profile 照样要记。
+final Provider<SrsProfileDepartures> srsProfileDeparturesProvider =
+    Provider<SrsProfileDepartures>(
+      (Ref ref) => SrsProfileDepartures(
+        ledger: SrsDepartureLedger(
+          file: () async => File(
+            AppStorageArea.srsDepartureLedger.pathUnder(
+              (await ref.read(srsSupportRootProvider)()).path,
+            ),
+          ),
+        ),
+        onNotices: (List<SrsProfileDeparture> notices) =>
+            srsLeaveNotices.value = notices,
+      ),
     );
 
 /// 复习库 [libraryUid] 的副本：就是复习页正看的那份（[srsStoreProvider]）时直接用它，否则经

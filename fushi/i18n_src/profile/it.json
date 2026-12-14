@@ -81,6 +81,7 @@
   "profile_delete_srs_backed_up": "Profilo eliminato. I suoi dati di ripasso sono stati salvati in $path",
   "profile_delete_srs_backup_failed": "Impossibile fare il backup dei dati di ripasso, quindi il profilo non è stato eliminato.",
   "profile_delete_srs_impact": "Verranno eliminati anche i suoi dati di ripasso: $cards carte e $reviews registrazioni di ripasso. Prima viene salvato un backup su questo dispositivo.",
+  "profile_delete_srs_peers_kept": "Review data already synced to your other devices stays there. They will be told that this device removed it.",
   "profile_delete_srs_unavailable": "La libreria di ripasso non può essere aperta ora, quindi non è possibile fare prima il backup dei dati di ripasso di questo profilo né eliminarlo. Apri Ripasso per completare l'aggiornamento o vedere il problema, poi riprova.",
   "profile_export": "Esporta",
   "profile_export_failed": "Esportazione fallita",

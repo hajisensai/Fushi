@@ -81,6 +81,7 @@
   "profile_delete_srs_backed_up": "Perfil eliminado. Sus datos de repaso se guardaron en $path",
   "profile_delete_srs_backup_failed": "No se pudo hacer copia de seguridad de los datos de repaso, así que el perfil no se eliminó.",
   "profile_delete_srs_impact": "También se eliminarán sus datos de repaso: $cards tarjetas y $reviews registros de repaso. Antes se guarda una copia de seguridad en este dispositivo.",
+  "profile_delete_srs_peers_kept": "Review data already synced to your other devices stays there. They will be told that this device removed it.",
   "profile_delete_srs_unavailable": "La biblioteca de repaso no se puede abrir ahora mismo, así que no se puede hacer copia de seguridad de los datos de repaso de este perfil y aún no se puede eliminar. Abre Repaso para terminar la actualización o ver qué falla y vuelve a intentarlo.",
   "profile_export": "Exportar",
   "profile_export_failed": "La exportación falló",

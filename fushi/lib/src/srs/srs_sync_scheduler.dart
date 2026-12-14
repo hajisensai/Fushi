@@ -60,6 +60,7 @@ import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync4_steps.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
+import 'package:fushi_engine/srs/srs_profile_departure.dart';
 import 'package:fushi_engine/srs/srs_profile_link.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 
@@ -412,6 +413,7 @@ class SrsSyncScheduler {
     Future<List<SrsLocalDirectory>> Function()? localDirectories,
     Future<List<SrsFolderLocation>> Function()? folderLocations,
     SrsProfileLinker? profileLinker,
+    SrsProfileDepartures? departures,
     SrsSyncRunner? runner,
     Future<Directory?> Function()? readMediaRoot,
     SrsMediaSyncRunner mediaRunner = srsDefaultMediaSyncRunner,
@@ -433,6 +435,7 @@ class SrsSyncScheduler {
     Duration joinBudget = const Duration(minutes: 2),
   }) : _viaHost = viaHost,
        _profileLinker = profileLinker,
+       _departures = departures,
        _peerJoined = peerJoined,
        _pendingForgets = pendingForgets,
        _onForgotten = onForgotten,
@@ -461,6 +464,10 @@ class SrsSyncScheduler {
   final SrsChannelRunner _channels;
   final Future<String?> Function(SyncAssetStore backend) _directoryKeyOf;
   final SrsProfileLinker? _profileLinker;
+
+  /// 删 Profile 之后给同步对端的离开通知（`srs_profile_departure.dart`）：每轮同步成功后在这个位置上投递本机
+  /// 发件箱里的记录、读别的设备留下的通知。null = 不收发。
+  final SrsProfileDepartures? _departures;
   final Duration _hostWriteDebounce;
   Timer? _hostWriteTimer;
 
@@ -1266,6 +1273,23 @@ class SrsSyncScheduler {
       } catch (e, stack) {
         // 说明文件只用来让别的设备认出同一个 profile，写失败下一轮再写。
         ErrorLogService.instance.log('SrsSyncScheduler.profileInfo', e, stack);
+      }
+    }
+    final SrsProfileDepartures? departures = _departures;
+    if (departures != null && report.error == null && !_halted) {
+      try {
+        final SrsCollectionBinding? binding = await store.collectionBinding();
+        await departures.exchange(
+          backend,
+          directoryKey: key,
+          dir: store.sync2Dir,
+          device: store.sync2Device,
+          // 只提醒本机在这个集合定下之后发生的离开：刚加入的设备不为加入之前的旧事被打扰。
+          joinedAt: binding != null && binding.settled ? binding.at : null,
+        );
+      } catch (e, stack) {
+        // 通知只是提醒：这一轮没投递 / 没读到，下一轮再来（发件箱记录还在）。
+        ErrorLogService.instance.log('SrsSyncScheduler.departures', e, stack);
       }
     }
     for (final String f in report.errors) {

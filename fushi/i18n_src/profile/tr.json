@@ -81,6 +81,7 @@
   "profile_delete_srs_backed_up": "Profil silindi. Tekrar verileri şuraya yedeklendi: $path",
   "profile_delete_srs_backup_failed": "Tekrar verileri yedeklenemedi, bu yüzden profil silinmedi.",
   "profile_delete_srs_impact": "Tekrar verileri de silinecek: $cards kart ve $reviews tekrar kaydı. Önce bu cihaza bir yedek kaydedilir.",
+  "profile_delete_srs_peers_kept": "Review data already synced to your other devices stays there. They will be told that this device removed it.",
   "profile_delete_srs_unavailable": "Tekrar kitaplığı şu anda açılamıyor, bu yüzden bu profilin tekrar verileri önce yedeklenemiyor ve profil henüz silinemiyor. Yükseltmeyi tamamlamak veya sorunu görmek için Tekrar'ı açın, sonra tekrar deneyin.",
   "profile_export": "Dışa aktar",
   "profile_export_failed": "Dışa aktarma başarısız",

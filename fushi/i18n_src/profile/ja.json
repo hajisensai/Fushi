@@ -81,6 +81,7 @@
   "profile_delete_srs_backed_up": "プロファイルを削除しました。復習データは $path にバックアップされました",
   "profile_delete_srs_backup_failed": "復習データをバックアップできなかったため、プロファイルは削除されませんでした。",
   "profile_delete_srs_impact": "復習データも削除されます：カード $cards 枚と復習記録 $reviews 件。先にこのデバイスにバックアップを保存します。",
+  "profile_delete_srs_peers_kept": "Review data already synced to your other devices stays there. They will be told that this device removed it.",
   "profile_delete_srs_unavailable": "現在、復習ライブラリを開けないため、このプロファイルの復習データを先にバックアップできず、まだ削除できません。「復習」を開いてアップグレードを完了するか原因を確認してから、もう一度お試しください。",
   "profile_export": "エクスポート",
   "profile_export_failed": "エクスポートに失敗しました",
