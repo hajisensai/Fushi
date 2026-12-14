@@ -21,6 +21,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show
         FushiCoverBlockColors,
@@ -273,10 +274,8 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage>
             FushiPageHeader(
               title: t.nav_browser_extension,
               leading: ModalRoute.of(context)?.isFirst == false
-                  ? FushiIconButton(
-                      icon: FushiIcons.back,
-                      tooltip: t.back,
-                      onTap: () => Navigator.of(context).maybePop(),
+                  ? FushiRouteBackButton(
+                      onPressed: () => Navigator.of(context).maybePop(),
                     )
                   : null,
             ),

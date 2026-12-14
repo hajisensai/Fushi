@@ -54,4 +54,18 @@ void main() {
     ];
     expect(offenders, isEmpty, reason: '返回键图标用 FushiIcons.back');
   });
+
+  test('页头 leading 的返回键走 FushiRouteBackButton，不用裸 Material BackButton', () {
+    // 裸 BackButton 是 Material 原生箭头，与页头统一的悬浮圆胶囊返回键位置 / 形状不一致。
+    final RegExp bare = RegExp(r'(?<![A-Za-z])BackButton\(');
+    final List<String> offenders = <String>[
+      for (final File f in sources)
+        if (!f.path
+                .replaceAll('\\', '/')
+                .endsWith('utils/components/glass/fushi_glass_bars.dart') &&
+            bare.hasMatch(f.readAsStringSync()))
+          f.path,
+    ];
+    expect(offenders, isEmpty, reason: '页头返回键改用 FushiRouteBackButton');
+  });
 }

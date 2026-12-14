@@ -632,6 +632,7 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show
         FushiFloatingTopBar,
         FushiToolbarButton,
+        fushiBackToolbarItem,
         FushiToolbarItem,
         fushiFloatingToolbarPalette,
         kFushiFloatingToolbarEdgeMargin;
