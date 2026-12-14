@@ -640,8 +640,9 @@ class MangaChromeSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Widget background = MangaChromeSkin.of(context)
-        .surfaceBackground(context, radius: radius, elevated: elevated);
+    final Widget background = MangaChromeSkin.of(
+      context,
+    ).surfaceBackground(context, radius: radius, elevated: elevated);
     return Stack(
       fit: StackFit.passthrough,
       clipBehavior: Clip.none,
@@ -1474,8 +1475,10 @@ class MangaOcrErrorNotice extends StatelessWidget {
                       text,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelMedium
-                          ?.copyWith(color: fg, fontWeight: FontWeight.w600),
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: fg,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ),
                 ],
@@ -1733,12 +1736,10 @@ class _MangaReaderBottomBarState extends State<MangaReaderBottomBar> {
                 alignment: Alignment.center,
                 children: <Widget>[
                   _slider(context, colors, position, maxPosition),
-                  if (widget.jumpMarks
-                      case (
-                        back: final List<double> back,
-                        forward: final List<double> forward,
-                      )
-                      when back.isNotEmpty || forward.isNotEmpty)
+                  if (widget.jumpMarks case (
+                    back: final List<double> back,
+                    forward: final List<double> forward,
+                  ) when back.isNotEmpty || forward.isNotEmpty)
                     // 与滑块轨道同宽（两侧同一 [_sliderInset]）、竖直居中。
                     Positioned.fill(
                       key: const ValueKey<String>('manga_slider_jump_marks'),
@@ -1905,11 +1906,12 @@ class _MangaReaderBottomBarState extends State<MangaReaderBottomBar> {
                           image: preview,
                           fit: BoxFit.cover,
                           gaplessPlayback: true,
-                          errorBuilder: (
-                            BuildContext context,
-                            Object error,
-                            StackTrace? stack,
-                          ) => const SizedBox.shrink(),
+                          errorBuilder:
+                              (
+                                BuildContext context,
+                                Object error,
+                                StackTrace? stack,
+                              ) => const SizedBox.shrink(),
                         ),
                       ),
                     ),

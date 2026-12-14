@@ -13,6 +13,8 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
         FushiToolbarFab,
         FushiToolbarItem,
         kFushiFloatingToolbarExtent;
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
+    show FushiMotion;
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 void main() {
@@ -972,6 +974,13 @@ void main() {
       semantics.dispose();
     });
 
+    // 浮标 busy 时加载指示一直在转，pumpAndSettle 等不到静止：拉出 / 收回只按
+    // AnimatedSize 的时长（FushiMotion.short）推进到位。
+    Future<void> settleSize(WidgetTester tester) async {
+      await tester.pump();
+      await tester.pump(FushiMotion.short * 2);
+    }
+
     testWidgets('贴边形态：点一下拉出完整胶囊，3 秒后收回；再点一下也收回', (WidgetTester tester) async {
       await tester.pumpWidget(
         host(
@@ -985,16 +994,16 @@ void main() {
       );
       await tester.pump();
       await tester.tap(find.text('12/40'));
-      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      await settleSize(tester);
       expect(find.text('OCR 12/40 · DirectML'), findsOneWidget);
       await tester.pump(kMangaOcrDockedPeekDuration);
-      await tester.pumpAndSettle();
+      await settleSize(tester);
       expect(find.text('OCR 12/40 · DirectML'), findsNothing);
       expect(find.text('12/40'), findsOneWidget);
       await tester.tap(find.text('12/40'));
-      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      await settleSize(tester);
       await tester.tap(find.text('OCR 12/40 · DirectML'));
-      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      await settleSize(tester);
       expect(find.text('OCR 12/40 · DirectML'), findsNothing);
     });
 
@@ -1013,11 +1022,12 @@ void main() {
         kind: PointerDeviceKind.mouse,
       );
       await mouse.addPointer(location: const Offset(400, 300));
+      addTearDown(mouse.removePointer);
       await mouse.moveTo(tester.getCenter(find.text('12/40')));
-      await tester.pumpAndSettle();
+      await settleSize(tester);
       expect(find.text('OCR 12/40 · DirectML'), findsOneWidget);
       await mouse.moveTo(const Offset(400, 300));
-      await tester.pumpAndSettle();
+      await settleSize(tester);
       expect(find.text('OCR 12/40 · DirectML'), findsNothing);
     });
 
