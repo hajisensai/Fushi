@@ -52,17 +52,22 @@ void main() {
             plan,
             const <CastTextSubstitution>[],
             cast: TtsCast(),
+            roster: kTtsNoSeriesRoster,
           ),
           plan,
         ),
         isTrue,
       );
-      final TtsBookPlan out =
-          ttsPlanWithSubstitutions(plan, const <CastTextSubstitution>[
-            CastTextSubstitution(source: 'セーラー服', replacement: '制服'),
-            CastTextSubstitution(source: '服', replacement: 'ふく'),
-            CastTextSubstitution(source: '子', replacement: 'こ', enabled: false),
-          ], cast: TtsCast());
+      final TtsBookPlan out = ttsPlanWithSubstitutions(
+        plan,
+        const <CastTextSubstitution>[
+          CastTextSubstitution(source: 'セーラー服', replacement: '制服'),
+          CastTextSubstitution(source: '服', replacement: 'ふく'),
+          CastTextSubstitution(source: '子', replacement: 'こ', enabled: false),
+        ],
+        cast: TtsCast(),
+        roster: kTtsNoSeriesRoster,
+      );
       // 长的优先，一次扫描不重复替换；停用的不生效。
       expect(out.sentences[0].text, '制服の子');
       expect(out.sentences[0].spokenText, '制服の子。');
@@ -80,6 +85,7 @@ void main() {
           CastTextSubstitution.name(written: '祥', reading: 'さき'),
         ],
         cast: TtsCast(),
+        roster: kTtsNoSeriesRoster,
       );
       expect(out.sentences.single.text, '祥子ちゃん、祥ちゃん');
       expect(out.sentences.single.spokenText, 'さきこちゃん、さきちゃん。');
@@ -109,6 +115,7 @@ void main() {
         ]),
         table,
         cast: cast,
+        roster: kTtsNoSeriesRoster,
       );
       // 旁白提到谁都有可能：只看这句指的是谁，不看说话人。
       expect(out.sentences[0].spokenText, 'よくくんが来た。');
@@ -337,6 +344,7 @@ void main() {
     test('lines not in the ledger or no longer in the plan are ignored', () {
       final TtsBackfillPlan plan = planTtsBackfill(
         cast: TtsCast(),
+        roster: kTtsNoSeriesRoster,
         ledger: ledgerWith(<String, List<String?>>{
           '9:0': <String?>['d'],
         }),

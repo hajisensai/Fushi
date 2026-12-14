@@ -116,9 +116,12 @@ class TtsCastLine {
     tone: tone,
   );
 
-  /// 用户挂在这行上的补回设置（单句声音 / 念法 / 重生成写下的种子）：重新标注时要
-  /// 跟着这行留下来。
-  bool get hasUserOverrides => voice != null || say != null || seed != null;
+  /// 这行上有重新标注也要留下来的事实：用户的补回设置（单句声音 / 念法 / 重生成写下
+  /// 的种子）与判定出的人名指代（这句文字的事实，与说话人怎么标无关；丢了念的文字
+  /// 会退回去，还要再花一次 AI 请求重判）。行上再加这类字段时只改这里与
+  /// [withKeptFactsFrom]——[TtsCast.mergeLlm] 的保留与搬运都只认这一对。
+  bool get hasKeptFacts =>
+      voice != null || say != null || seed != null || nameRefs.isNotEmpty;
 
   TtsCastLine copyWith({
     String? speaker,
@@ -161,11 +164,13 @@ class TtsCastLine {
     clearSay: say == null,
   );
 
-  /// 把 [kept] 上的用户补回设置（声音 / 念法 / 种子）挂到这行（新的 AI 标注）上。
-  TtsCastLine withUserOverridesFrom(TtsCastLine kept) => copyWith(
+  /// 把 [kept] 上重新标注也要留下来的事实（[hasKeptFacts]：声音 / 念法 / 种子 /
+  /// 人名指代）挂到这行（新的 AI 标注）上。
+  TtsCastLine withKeptFactsFrom(TtsCastLine kept) => copyWith(
     voice: kept.voice,
     say: kept.say,
     seed: kept.seed,
+    nameRefs: kept.nameRefs,
     clearVoice: kept.voice == null,
     clearSay: kept.say == null,
     clearSeed: kept.seed == null,
@@ -423,24 +428,24 @@ class TtsCast {
 
   /// 并入 LLM 的一章标注：用户手改过的行保留。
   void mergeLlm(int section, Map<String, TtsCastLine> annotated) {
-    // 单句声音 / 念法 / 重生成写下的种子是用户的补回设置，挂在 AI 行上也要跨重新
-    // 标注保留。
-    final Map<String, TtsCastLine> overrides = <String, TtsCastLine>{};
+    // 单句声音 / 念法 / 重生成写下的种子、判定出的人名指代挂在 AI 行上也要跨重新
+    // 标注保留（[TtsCastLine.hasKeptFacts]）。
+    final Map<String, TtsCastLine> keptLines = <String, TtsCastLine>{};
     lines.removeWhere((String key, TtsCastLine line) {
       if (!key.startsWith('$section:') || line.source != TtsCastSource.llm) {
         return false;
       }
-      if (line.hasUserOverrides) overrides[key] = line;
+      if (line.hasKeptFacts) keptLines[key] = line;
       return true;
     });
     annotated.forEach((String key, TtsCastLine line) {
       final TtsCastLine? existing = lines[key];
       if (existing != null && existing.source == TtsCastSource.user) return;
-      final TtsCastLine? kept = overrides.remove(key);
-      lines[key] = kept == null ? line : line.withUserOverridesFrom(kept);
+      final TtsCastLine? kept = keptLines.remove(key);
+      lines[key] = kept == null ? line : line.withKeptFactsFrom(kept);
     });
-    // 这次没标到的句子：覆盖照样留着（说话人回到它原来的值）。
-    lines.addAll(overrides);
+    // 这次没标到的句子：这些事实照样留着（说话人回到它原来的值）。
+    lines.addAll(keptLines);
     annotatedSections = <int>{...annotatedSections, section};
   }
 
@@ -473,19 +478,12 @@ class TtsCast {
   /// 把一个角色改名 / 合并进另一个角色（LLM 常把同一人标成两个名字）。
   void renameSpeaker(String from, String to) {
     if (from == to) return;
-    lines.updateAll((String _, TtsCastLine line) {
-      final CastNameReferents refs = renameCastNameReferents(
-        line.nameRefs,
-        from,
-        to,
-      );
-      return line.speaker == from || !identical(refs, line.nameRefs)
-          ? line.copyWith(
-              speaker: line.speaker == from ? to : null,
-              nameRefs: refs,
-            )
-          : line;
-    });
+    // 行上的人名指代记的是系列角色名，不跟着本书的改名改（见
+    // `cast_name_referents.dart`）。
+    lines.updateAll(
+      (String _, TtsCastLine line) =>
+          line.speaker == from ? line.copyWith(speaker: to) : line,
+    );
     final String? voice = voices.remove(from);
     if (voice != null) voices.putIfAbsent(to, () => voice);
     // 角色表：旧名成为新名的别名（下次标注时 LLM 会把它认作同一人）。

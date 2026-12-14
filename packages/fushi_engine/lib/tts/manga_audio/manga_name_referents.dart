@@ -17,7 +17,10 @@ Map<int, Set<String>> pendingMangaNameReferents({
   required MangaAudioScript script,
   required List<List<MokuroBlock>> pageBlocks,
 }) {
-  final CastNameAmbiguity ambiguity = CastNameAmbiguity(script.substitutions);
+  final CastNameAmbiguity ambiguity = CastNameAmbiguity(
+    script.substitutions,
+    roster: script.seriesRoster,
+  );
   if (ambiguity.isEmpty) return const <int, Set<String>>{};
   final Map<int, Set<String>> out = <int, Set<String>>{};
   for (int i = 0; i < script.lines.length; i++) {

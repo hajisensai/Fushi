@@ -211,6 +211,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         cast: _cast,
         plan: plan,
         table: series.substitutions,
+        roster: series.roster,
       );
     }
     return _referentCount;
@@ -235,7 +236,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         cast: _cast,
         plan: plan,
         table: series.substitutions,
-        roster: series.roster.values,
+        roster: series.roster,
         ask: asker.ask,
         save: _saveCast,
       );

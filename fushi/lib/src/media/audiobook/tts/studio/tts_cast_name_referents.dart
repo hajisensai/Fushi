@@ -42,13 +42,15 @@ Map<int, Set<String>> pendingTtsNameReferents({
   return out;
 }
 
-/// 整本还没判定的句子数（[plan] 是替换前的计划）。
+/// 整本还没判定的句子数（[plan] 是替换前的计划）。[roster] = 系列角色表（指代里记的
+/// 名字在系列里改了名时靠它认出现在的条目，也是提示词里候选角色的资料）。
 int ttsPendingNameReferentCount({
   required TtsCast cast,
   required TtsBookPlan plan,
   required List<CastTextSubstitution> table,
+  required Map<String, TtsCastCharacter> roster,
 }) {
-  final CastNameAmbiguity ambiguity = CastNameAmbiguity(table);
+  final CastNameAmbiguity ambiguity = CastNameAmbiguity(table, roster: roster);
   return pendingTtsNameReferents(
     cast: cast,
     sentences: plan.sentences,
@@ -62,12 +64,12 @@ Future<CastNameReferentSummary> runTtsCastNameReferents({
   required TtsCast cast,
   required TtsBookPlan plan,
   required List<CastTextSubstitution> table,
-  required Iterable<TtsCastCharacter> roster,
+  required Map<String, TtsCastCharacter> roster,
   required CastNameReferentAsk ask,
   required Future<void> Function() save,
   bool Function()? isCancelled,
 }) async {
-  final CastNameAmbiguity ambiguity = CastNameAmbiguity(table);
+  final CastNameAmbiguity ambiguity = CastNameAmbiguity(table, roster: roster);
   final Map<int, List<TtsPlanSentence>> bySection =
       <int, List<TtsPlanSentence>>{};
   for (final TtsPlanSentence s in plan.sentences) {
@@ -93,7 +95,7 @@ Future<CastNameReferentSummary> runTtsCastNameReferents({
       ],
       targets: targets,
       candidates: ambiguity.candidates,
-      roster: roster,
+      roster: roster.values,
       ask: ask,
       isCancelled: isCancelled,
       onResolved: (int index, CastNameReferents refs) =>

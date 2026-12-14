@@ -25,6 +25,11 @@
 /// `cast_name_referents.dart` 填）——说话人不是判据：旁白与第三者提到谁都有可能。
 /// 这句还没判定、或指的角色没有条目时用不限角色的那条；也没有就不替换（与「读法留空
 /// 不生效」同一口径：拿不准的不替用户挑一个）。
+///
+/// 行上记的指代是**系列角色名**，不随各本 / 各卷的改名去改：记的名字在系列里改了名
+/// （旧名成为新名的别名，`SeriesCastProfile.renameCharacter`）时，匹配与「还没判定」
+/// 的判断都经系列角色表把它解析到现在的条目（[_SubstitutionMatcher.entryFor]）。所以
+/// 一处改名，同系列每一卷、每份旧文件里的指代都照旧有效，不用逐卷同步。
 library;
 
 import 'package:fushi_engine/tts/cast/cast_name_referents.dart';
@@ -327,19 +332,28 @@ String applyCastSubstitutions(String text, List<CastTextSubstitution> table) =>
 
 /// 按表替换合成时实际**念**的文字：普通条目 + 已填读法的人名条目，一次扫描、长的优先。
 /// [referents] = 这一句里各人名写法指的是谁；同一写法有几条人名条目时按它挑（见库
-/// 注释），只有一条的写法不看它。
+/// 注释），只有一条的写法不看它。[roster] = 系列角色表：指代里记的名字后来改了名时
+/// 靠它认出现在的条目。
 String applyCastSpokenSubstitutions(
   String text,
   List<CastTextSubstitution> table, {
   CastNameReferents referents = const <String, String>{},
+  Map<String, TtsCastCharacter> roster = const <String, TtsCastCharacter>{},
 }) => text.isEmpty || table.isEmpty
     ? text
-    : _SubstitutionMatcher(table, spoken: true).apply(text, referents);
+    : _SubstitutionMatcher(
+        table,
+        spoken: true,
+        roster: roster,
+      ).apply(text, referents);
 
 /// 一张表编译出的匹配器：原文 → 生效的条目（普通条目一条；人名条目同写法可以几条）。
 class _SubstitutionMatcher {
-  _SubstitutionMatcher(List<CastTextSubstitution> table, {required bool spoken})
-    : groups = _groupsOf(table, spoken: spoken) {
+  _SubstitutionMatcher(
+    List<CastTextSubstitution> table, {
+    required bool spoken,
+    this.roster = const <String, TtsCastCharacter>{},
+  }) : groups = _groupsOf(table, spoken: spoken) {
     final List<String> sources = groups.keys.toList()
       ..sort((String a, String b) {
         final int byLength = b.length.compareTo(a.length);
@@ -364,6 +378,9 @@ class _SubstitutionMatcher {
   /// 原文 → 启用且合格的条目。人名条目只在念的文字里参与，整组都还没填读法的不进表
   /// （不占匹配，里面更短的条目照常命中）。
   final Map<String, List<CastTextSubstitution>> groups;
+
+  /// 系列角色表（规范名 → 角色）：解析指代里已经改了名的角色。
+  final Map<String, TtsCastCharacter> roster;
   late final RegExp? pattern;
 
   static Map<String, List<CastTextSubstitution>> _groupsOf(
@@ -389,20 +406,38 @@ class _SubstitutionMatcher {
   /// 这个写法有几条人名条目、要看指的是谁。
   bool isAmbiguous(String source) => (groups[source]?.length ?? 0) > 1;
 
+  /// 几条人名条目共用的写法 [source] 里，指代 [who] 对应的那条；null = [who] 不是
+  /// 这个写法的候选。
+  ///
+  /// 先按所属角色原名找。找不到、且 [who] 已不是系列里的角色名时，它是改名前的旧名：
+  /// 取「所属角色的别名里有它」的那条——恰好一条才算数。别名也可能是几个角色共用的
+  /// 简称，认不准时按没判定处理，不替用户挑一个。
+  CastTextSubstitution? entryFor(String source, String? who) {
+    final List<CastTextSubstitution>? group = groups[source];
+    if (group == null || group.length < 2 || who == null) return null;
+    for (final CastTextSubstitution e in group) {
+      if (e.character == who) return e;
+    }
+    if (roster.containsKey(who)) return null;
+    CastTextSubstitution? renamed;
+    for (final CastTextSubstitution e in group) {
+      if (!(roster[e.character]?.aliases.contains(who) ?? false)) continue;
+      if (renamed != null) return null;
+      renamed = e;
+    }
+    return renamed;
+  }
+
   /// [source] 在 [referents] 下念成什么；null = 不替换（指的角色还没填读法，或没判定
   /// 且没有不限角色的条目）。
   String? _replacementFor(String source, CastNameReferents referents) {
     final List<CastTextSubstitution> group = groups[source]!;
-    CastTextSubstitution? entry = group.length == 1 ? group.single : null;
+    CastTextSubstitution? entry = group.length == 1
+        ? group.single
+        : entryFor(source, referents[source]);
     if (entry == null) {
-      final String? who = referents[source];
       for (final CastTextSubstitution e in group) {
-        if (who != null && e.character == who) entry = e;
-      }
-      if (entry == null) {
-        for (final CastTextSubstitution e in group) {
-          if (e.character == null) entry = e;
-        }
+        if (e.character == null) entry = e;
       }
     }
     return entry == null || entry.isPendingName ? null : entry.replacement;
@@ -432,10 +467,13 @@ class _SubstitutionMatcher {
 }
 
 /// 表里「同一写法有几条人名条目」的写法（念哪条要看每句指的是谁）。一张表编译一次，
-/// 逐句问 [namesIn] / [pendingIn]。
+/// 逐句问 [namesIn] / [pendingIn]。[roster] = 系列角色表（见库注释：指代里记的名字
+/// 改了名时靠它认出现在的条目）。
 class CastNameAmbiguity {
-  CastNameAmbiguity(List<CastTextSubstitution> table)
-    : _matcher = _SubstitutionMatcher(table, spoken: true);
+  CastNameAmbiguity(
+    List<CastTextSubstitution> table, {
+    Map<String, TtsCastCharacter> roster = const <String, TtsCastCharacter>{},
+  }) : _matcher = _SubstitutionMatcher(table, spoken: true, roster: roster);
 
   final _SubstitutionMatcher _matcher;
 
@@ -456,10 +494,11 @@ class CastNameAmbiguity {
   Set<String> namesIn(String text) =>
       isEmpty ? const <String>{} : _matcher.ambiguousIn(text);
 
-  /// [text] 里还没有有效指代的写法：[known] 没记，或记的角色已不是候选。
+  /// [text] 里还没有有效指代的写法：[known] 没记，或记的角色已不是候选（与替换时
+  /// 认条目是同一个判断，[_SubstitutionMatcher.entryFor]）。
   Set<String> pendingIn(String text, CastNameReferents known) => <String>{
     for (final String name in namesIn(text))
-      if (!(candidates[name]?.contains(known[name]) ?? false)) name,
+      if (_matcher.entryFor(name, known[name]) == null) name,
   };
 }
 

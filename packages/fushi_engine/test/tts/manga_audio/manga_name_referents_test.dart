@@ -2,6 +2,8 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referent_pass.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
+import 'package:fushi_engine/tts/cast/series_cast.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_name_referents.dart';
@@ -117,14 +119,128 @@ void main() {
     );
   });
 
-  test('角色改名：说话人与行上的指代一起改', () {
+  test('本卷角色改名：说话人、本卷角色表、声音指派一起改；行上的指代不改', () {
     script.lines[2] = script.lines[2].copyWith(
       nameRefs: const <String, String>{'翼': '鈴木翼'},
     );
-    expect(script.renameLineCharacter('鈴木翼', '鈴木 翼'), 2);
+    script.voices.byCharacter['鈴木翼'] = 'v1';
+    expect(
+      script.renameCharacter(
+        '鈴木翼',
+        '鈴木 翼',
+        known: const TtsCastCharacter(name: '鈴木翼', gender: 'male'),
+      ),
+      2,
+    );
     expect(script.lines[1].speaker, '鈴木 翼');
+    expect(script.lines[1].source, TtsCastSource.user);
+    expect(script.roster['鈴木 翼']!.aliases, <String>['鈴木翼']);
+    expect(script.roster['鈴木 翼']!.gender, 'male');
+    expect(script.voices.byCharacter, <String, String>{'鈴木 翼': 'v1'});
+    // 指代记的是系列角色名：只改本卷（ctl 的改名）时系列条目没动，它照旧有效。
     expect(script.lines[2].speaker, kTtsNarrator);
-    expect(script.lines[2].nameRefs, <String, String>{'翼': '鈴木 翼'});
+    expect(script.lines[2].nameRefs, <String, String>{'翼': '鈴木翼'});
     expect(script.lines[2].source, TtsCastSource.llm);
+    expect(
+      mangaLineTexts(script.lines[2], pages, substitutions: _table).spoken,
+      'よくさんが来た',
+    );
+    expect(
+      pendingMangaNameReferents(script: script, pageBlocks: pages).keys,
+      <int>[0],
+    );
+  });
+
+  test('系列里改名（在别的卷做的）：本卷按旧名记的指代照旧有效，不用重判', () {
+    script.lines[0] = script.lines[0].copyWith(
+      nameRefs: const <String, String>{'翼': '鈴木翼'},
+    );
+    final SeriesCastProfile series = SeriesCastProfile(
+      seriesKey: 'k',
+      roster: <String, TtsCastCharacter>{
+        '佐藤翼': const TtsCastCharacter(name: '佐藤翼'),
+        '鈴木翼': const TtsCastCharacter(name: '鈴木翼'),
+      },
+      substitutions: List<CastTextSubstitution>.of(_table),
+    );
+    series.renameCharacter('鈴木翼', '鈴木 翼');
+    script.useSeriesText(
+      substitutions: series.substitutions,
+      roster: series.roster,
+    );
+    expect(
+      pendingMangaNameReferents(script: script, pageBlocks: pages).keys,
+      <int>[2],
+    );
+    expect(
+      mangaLineTexts(
+        script.lines[0],
+        pages,
+        substitutions: script.substitutions,
+        seriesRoster: script.seriesRoster,
+      ).spoken,
+      'よくくん、帰ろう',
+    );
+  });
+
+  test('场景复核：指代不丢；复核提到但没改任何字段的行不算改动', () {
+    script.lines[0] = script.lines[0].copyWith(
+      nameRefs: const <String, String>{'翼': '鈴木翼'},
+      seed: 3,
+    );
+    final MangaScriptLine untouched = script.lines[0];
+    expect(
+      applyMangaSceneReview(
+        script,
+        const <int>[0],
+        <MangaReviewEdit>[
+          MangaReviewEdit(lineId: untouched.lineId, speaker: '佐藤翼'),
+        ],
+      ),
+      0,
+    );
+    expect(identical(script.lines[0], untouched), isTrue);
+    expect(
+      applyMangaSceneReview(
+        script,
+        const <int>[0],
+        <MangaReviewEdit>[
+          MangaReviewEdit(
+            lineId: untouched.lineId,
+            speaker: '鈴木翼',
+            emotion: CastEmotion.joy,
+            intensity: 60,
+          ),
+        ],
+      ),
+      1,
+    );
+    expect(script.lines[0].speaker, '鈴木翼');
+    expect(script.lines[0].emotion, CastEmotion.joy);
+    expect(script.lines[0].intensity, 60);
+    expect(script.lines[0].seed, 3);
+    expect(script.lines[0].nameRefs, <String, String>{'翼': '鈴木翼'});
+  });
+
+  test('重新标注一页（mergeAiPage）：同一句（页与块没变）的指代接着用', () {
+    script.lines[0] = script.lines[0].copyWith(
+      nameRefs: const <String, String>{'翼': '鈴木翼'},
+    );
+    script.lines[2] = script.lines[2].copyWith(
+      nameRefs: const <String, String>{'翼': '佐藤翼'},
+    );
+    script.mergeAiPage(0, <MangaScriptLine>[
+      _line(0, '鈴木翼'),
+      // 块的归并变了：不是同一句，指代不沿用。
+      MangaScriptLine(
+        page: 0,
+        blocks: const <int>[1, 2],
+        speaker: kTtsNarrator,
+        kind: CastLineKind.narration,
+      ),
+    ]);
+    expect(script.lines[0].speaker, '鈴木翼');
+    expect(script.lines[0].nameRefs, <String, String>{'翼': '鈴木翼'});
+    expect(script.lines[1].nameRefs, isEmpty);
   });
 }

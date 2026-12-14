@@ -3,7 +3,11 @@
 ///
 /// 只在系列用词替换表里「同一写法有几条人名条目、各属不同角色」时才有意义
 /// （`cast_text_substitution.dart` 的 `CastNameAmbiguity`）：合成时按它挑读法。由
-/// 「判定名字指的是谁」（`cast_name_referent_pass.dart`）填，角色改名时跟着改。
+/// 「判定名字指的是谁」（`cast_name_referent_pass.dart`）填。
+///
+/// 记的是**系列角色名**，不属于哪一本 / 哪一卷自己的说话人名字空间：各本 / 各卷的角色
+/// 改名、合并都不改它，系列里改了名的由匹配时经系列角色表解析（旧名是新名的别名，见
+/// `cast_text_substitution.dart` 库注释）。
 library;
 
 /// 写法 → 角色（系列角色表规范名）。
@@ -18,16 +22,3 @@ CastNameReferents castNameReferentsFromJson(Object? raw) {
         if (e.value case final String who when who.isNotEmpty) name: who,
   });
 }
-
-/// 角色改名 / 合并后的指代：指向 [from] 的改指 [to]；没有指向 [from] 的原样返回
-/// （同一个对象，调用方据此判断要不要重建行）。
-CastNameReferents renameCastNameReferents(
-  CastNameReferents refs,
-  String from,
-  String to,
-) => refs.containsValue(from)
-    ? Map<String, String>.unmodifiable(<String, String>{
-        for (final MapEntry<String, String> e in refs.entries)
-          e.key: e.value == from ? to : e.value,
-      })
-    : refs;

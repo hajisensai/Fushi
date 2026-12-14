@@ -38,23 +38,30 @@ CastVoicingStore ttsVoicingStoreFor(AudioProductionHost appModel) =>
 /// 选角表的行键是 `(section, matchStart)`，与文字无关，所以替换不影响选角与账本。
 ///
 /// 同一写法几个角色各有读法时，念哪个看 [cast] 里这一句记下的指代
-/// （`TtsCastLine.nameRefs`，见 `tts_cast_name_referents.dart`）。
+/// （`TtsCastLine.nameRefs`，见 `tts_cast_name_referents.dart`）；[roster] = 系列角色
+/// 表，指代里记的名字在系列里改了名时靠它认出现在的条目。
 TtsBookPlan ttsPlanWithSubstitutions(
   TtsBookPlan plan,
   List<CastTextSubstitution> table, {
   required TtsCast cast,
+  required Map<String, TtsCastCharacter> roster,
 }) {
   if (table.isEmpty) return plan;
   return TtsBookPlan(<TtsPlanSentence>[
     for (final TtsPlanSentence s in plan.sentences)
-      _substituted(s, table, cast.nameRefsFor(s.section, s.matchStart)),
+      _substituted(s, table, cast.nameRefsFor(s.section, s.matchStart), roster),
   ]);
 }
+
+/// 没有系列时的空角色表（[ttsPlanWithSubstitutions] 的 `roster`）。
+const Map<String, TtsCastCharacter> kTtsNoSeriesRoster =
+    <String, TtsCastCharacter>{};
 
 TtsPlanSentence _substituted(
   TtsPlanSentence s,
   List<CastTextSubstitution> table,
   CastNameReferents referents,
+  Map<String, TtsCastCharacter> roster,
 ) {
   // 显示文字（cue / 制卡）只过普通替换；念的文字再加人名读法（读法不进显示层）。
   final String text = applyCastSubstitutions(s.text, table);
@@ -62,6 +69,7 @@ TtsPlanSentence _substituted(
     s.spokenText,
     table,
     referents: referents,
+    roster: roster,
   );
   if (identical(text, s.text) && identical(spoken, s.spokenText)) return s;
   return TtsPlanSentence(

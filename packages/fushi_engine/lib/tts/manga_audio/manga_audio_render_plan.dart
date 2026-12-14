@@ -26,6 +26,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_narrator.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart';
+import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/tts_direction.dart';
 import 'package:fushi_engine/tts/tts_text_split.dart';
 
@@ -321,6 +322,7 @@ MangaRenderPlan planMangaRender({
       line,
       pageBlocks,
       substitutions: script.substitutions,
+      seriesRoster: script.seriesRoster,
     );
     final MangaRenderSource? source = mangaRenderSourceFor(
       script: script,
@@ -361,10 +363,14 @@ String mangaLineText(
 /// 印着的注音读音（[resolveMangaLineTexts]），同卷别处注过音、这里没注的词也按那个
 /// 读音（[MangaRubyReadings]，替换表里写了的词以替换表为准），再过替换表加人名读法
 /// （同一写法几个角色各有读法时按这句记下的指代 [MangaScriptLine.nameRefs] 挑）。
+/// [seriesRoster] = 系列角色表（`MangaAudioScript.seriesRoster`）：指代里记的名字在
+/// 系列里改了名时靠它认出现在的条目。
 ({String text, String spoken}) mangaLineTexts(
   MangaScriptLine line,
   List<List<MokuroBlock>> pageBlocks, {
   List<CastTextSubstitution> substitutions = const <CastTextSubstitution>[],
+  Map<String, TtsCastCharacter> seriesRoster =
+      const <String, TtsCastCharacter>{},
 }) {
   final String? say = line.say;
   if (say != null) return (text: say.trim(), spoken: say.trim());
@@ -379,6 +385,7 @@ String mangaLineText(
       raw.spoken,
       substitutions,
       referents: line.nameRefs,
+      roster: seriesRoster,
     ),
   );
 }
@@ -441,6 +448,7 @@ List<MangaSpokenTextChange> mangaSpokenTextChanges({
       line,
       pageBlocks,
       substitutions: script.substitutions,
+      seriesRoster: script.seriesRoster,
     ).spoken;
     if (spoken.isEmpty || spoken == rendered.spokenText) continue;
     out.add((rendered: rendered, spoken: spoken));

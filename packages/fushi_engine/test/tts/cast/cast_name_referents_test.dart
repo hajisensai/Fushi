@@ -201,25 +201,128 @@ void main() {
       );
     });
 
-    test('角色改名：选角表的行指代、系列表里条目的所属角色一起改', () {
+    test('角色改名：系列表条目的所属角色跟着改；行上的指代不改，经系列角色表仍认到那条', () {
       final TtsCast cast = TtsCast();
       cast.addLineNameRefs(0, 5, const <String, String>{'翼': '鈴木翼'});
       expect(cast.speakerOf(0, 5), kTtsNarrator);
-      cast.renameSpeaker('鈴木翼', '鈴木 翼');
-      expect(cast.nameRefsFor(0, 5), <String, String>{'翼': '鈴木 翼'});
-      expect(cast.nameRefsFor(0, 9), isEmpty);
 
       final SeriesCastProfile series = SeriesCastProfile(
         seriesKey: 'k',
+        roster: <String, TtsCastCharacter>{
+          '佐藤翼': const TtsCastCharacter(name: '佐藤翼'),
+          '鈴木翼': const TtsCastCharacter(name: '鈴木翼'),
+        },
         substitutions: List<CastTextSubstitution>.of(_table),
       );
       series.renameCharacter('鈴木翼', '鈴木 翼');
       expect(series.substitutions[1].character, '鈴木 翼');
       expect(series.substitutions[0].character, '佐藤翼');
+      expect(series.roster['鈴木 翼']!.aliases, contains('鈴木翼'));
+
+      // 这本书（以及同系列没被碰过的其它卷、旧文件）行上记的还是旧名：照旧有效。
+      expect(cast.nameRefsFor(0, 5), <String, String>{'翼': '鈴木翼'});
       expect(
         series.spokenText('翼くん', referents: cast.nameRefsFor(0, 5)),
         'よくくん',
       );
+      final CastNameAmbiguity a = CastNameAmbiguity(
+        series.substitutions,
+        roster: series.roster,
+      );
+      expect(a.pendingIn('翼くん', cast.nameRefsFor(0, 5)), isEmpty);
+      // 没有系列角色表可查时旧名认不出来（回到没判定，不套用任何读法）。
+      expect(
+        applyCastSpokenSubstitutions(
+          '翼くん',
+          series.substitutions,
+          referents: cast.nameRefsFor(0, 5),
+        ),
+        '翼くん',
+      );
+
+      // 本书自己的改名不动行上的指代（它记的是系列角色名）。
+      cast.renameSpeaker('鈴木翼', '別人');
+      expect(cast.nameRefsFor(0, 5), <String, String>{'翼': '鈴木翼'});
+    });
+
+    test('改名的旧名不在系列角色表里：条目换了所属角色，别名照样留下', () {
+      final SeriesCastProfile series = SeriesCastProfile(
+        seriesKey: 'k',
+        substitutions: List<CastTextSubstitution>.of(_table),
+      );
+      series.renameCharacter('鈴木翼', '鈴木 翼');
+      expect(series.roster['鈴木 翼']!.aliases, <String>['鈴木翼']);
+      expect(
+        series.spokenText('翼くん', referents: const <String, String>{'翼': '鈴木翼'}),
+        'よくくん',
+      );
+    });
+
+    test('旧名认不准时不猜：是几个候选共用的别名、或仍是系列里另一个角色的名字', () {
+      // 「翼」既是佐藤翼也是鈴木翼的别名：按旧名「翼」记的指代不知道指哪条。
+      final Map<String, TtsCastCharacter> shared = <String, TtsCastCharacter>{
+        '佐藤翼': const TtsCastCharacter(name: '佐藤翼', aliases: <String>['翼']),
+        '鈴木翼': const TtsCastCharacter(name: '鈴木翼', aliases: <String>['翼']),
+      };
+      const CastNameReferents refs = <String, String>{'翼': '翼'};
+      expect(
+        applyCastSpokenSubstitutions(
+          '翼くん',
+          _table,
+          referents: refs,
+          roster: shared,
+        ),
+        '翼くん',
+      );
+      expect(
+        CastNameAmbiguity(_table, roster: shared).pendingIn('翼くん', refs),
+        <String>{'翼'},
+      );
+      // 「田中翼」是系列里现有的角色（没有这个写法的条目），同时被登记成鈴木翼的
+      // 别名：指代指的是田中翼本人，不能改认成鈴木翼。
+      final Map<String, TtsCastCharacter> taken = <String, TtsCastCharacter>{
+        '田中翼': const TtsCastCharacter(name: '田中翼'),
+        '鈴木翼': const TtsCastCharacter(name: '鈴木翼', aliases: <String>['田中翼']),
+      };
+      expect(
+        applyCastSpokenSubstitutions(
+          '翼くん',
+          _table,
+          referents: const <String, String>{'翼': '田中翼'},
+          roster: taken,
+        ),
+        '翼くん',
+      );
+    });
+
+    test('重新标注一章（mergeLlm）：AI 行上的指代、只为记指代建的旁白行都留着', () {
+      final TtsCast cast = TtsCast()
+        ..mergeLlm(0, <String, TtsCastLine>{
+          ttsLineKey(0, 5): const TtsCastLine(
+            speaker: '佐藤翼',
+            source: TtsCastSource.llm,
+          ),
+        })
+        ..addLineNameRefs(0, 5, const <String, String>{'翼': '鈴木翼'})
+        ..addLineNameRefs(0, 9, const <String, String>{'翼': '佐藤翼'})
+        ..setLineSeed(0, 5, 7);
+      cast.mergeLlm(0, <String, TtsCastLine>{
+        ttsLineKey(0, 5): const TtsCastLine(
+          speaker: '鈴木翼',
+          source: TtsCastSource.llm,
+          confidence: 0.4,
+        ),
+      });
+      // 标到的句子：说话人换成新标注，指代与种子留着。
+      expect(cast.speakerOf(0, 5), '鈴木翼');
+      expect(cast.lines[ttsLineKey(0, 5)]!.confidence, 0.4);
+      expect(cast.nameRefsFor(0, 5), <String, String>{'翼': '鈴木翼'});
+      expect(cast.seedFor(0, 5), 7);
+      // 这次没标到的句子：指代照样留着。
+      expect(cast.nameRefsFor(0, 9), <String, String>{'翼': '佐藤翼'});
+      // 别的章不受影响；没有要留的事实的 AI 行照旧整行换掉。
+      cast.mergeLlm(0, const <String, TtsCastLine>{});
+      expect(cast.nameRefsFor(0, 5), <String, String>{'翼': '鈴木翼'});
     });
   });
 
