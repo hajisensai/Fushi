@@ -388,6 +388,32 @@ function budgeted(values) {
   return values;
 }
 
+/** [pickedValues] 的结果：按名字追到的集合定义（解析器缓存的同一个数组）→ 取出一个元素的候选（溢出记 null）。 */
+const PICKED = new WeakMap();
+
+/**
+ * 从按名字追到的集合（`lists(name)` / `maps(name)` 的结果，解析器按名字缓存成同一个数组）里取出一个
+ * 元素的候选：各定义的槽位取并集。按定义数组缓存：同一张表被成千上万处 `kTable[i]` 引用（生成的
+ * 文案常量表）时只并一次，不然每处引用都把整张表并一遍、超出预算时再逐窗口收一遍覆盖集，
+ * 总耗时是「表长 × 引用数」。溢出同样缓存，每次引用照样抛 [CandidateOverflow]（引用处判红）。
+ * @param {{ elements: string[][] }[]} defs
+ * @returns {string[]}
+ */
+function pickedValues(defs) {
+  if (!PICKED.has(defs)) {
+    let values = null;
+    try {
+      values = unionCandidates(defs.flatMap((d) => d.elements));
+    } catch (e) {
+      expectOverflow(e);
+    }
+    PICKED.set(defs, values);
+  }
+  const values = PICKED.get(defs);
+  if (values === null) throw new CandidateOverflow();
+  return values;
+}
+
 /** 已经是覆盖集的候选数组（[minimalCover] / [seamCovering] 的结果），不必再逐窗口算一遍。 */
 const COVERS = new WeakSet();
 
@@ -726,20 +752,26 @@ function evaluator(resolve) {
       parts.flatMap((p) => p.elements),
       parts.every((p) => p.foldable),
       (sep) => parts.reduce((acc, p) => joinConcat(acc, p.joined(sep), sep), EMPTY_JOIN),
+      parts.every((p) => p.slots !== null) ? parts.flatMap((p) => p.slots) : null,
     );
   }
 
   /**
    * 一个集合部分：自己的槽位、能否折叠、按分隔符拼出的结果（同一个分隔符只拼一次）。
+   * `slots` 是形状定死时按位置排的槽位（第 k 个元素的候选）：只有普通元素、以及展开形状定死的
+   * 已知列表时才有；集合 `if` / `for`、展开运行期集合让元素个数与位置变成运行期的，是 null。
+   * 取元素的下标是整数字面量时按它取那一个槽位（[pickValues]）。
    * @param {string[][]} elements
    * @param {boolean} foldable
    * @param {(sep: string[]) => { empty: boolean, values: string[] }} join
+   * @param {string[][] | null} [slots]
    */
-  function collectionPart(elements, foldable, join) {
+  function collectionPart(elements, foldable, join, slots = null) {
     const memo = new Map();
     return {
       elements,
       foldable,
+      slots,
       joined(sep) {
         const key = JSON.stringify(sep);
         if (!memo.has(key)) memo.set(key, join(sep));
@@ -788,13 +820,50 @@ function evaluator(resolve) {
             defs.flatMap((d) => d.elements),
             defs.every((d) => d.foldable),
             (sep) => joinUnion(defs.map((d) => d.joined(sep))),
+            defs.length === 1 ? defs[0].slots : null,
           );
         }
       }
       return collectionPart([[PLACEHOLDER]], true, () => ({ empty: true, values: [PLACEHOLDER] }));
     }
     const e = exprValues(el, false);
-    return collectionPart([e.values], e.foldable, () => ({ empty: false, values: e.values }));
+    return collectionPart([e.values], e.foldable, () => ({ empty: false, values: e.values }), [e.values]);
+  }
+
+  /**
+   * 从集合（同一个名字的几种定义，或一个集合字面量）里取出一个元素，`tokens[at]` 起是取元素的写法
+   * （`[i]` / `.first` / `.last` / `.single` / `.elementAt(i)`，见 [elementPickEnd]）。每种定义的形状
+   * 都定死（`slots`）、下标是整数字面量时只取那个槽位——生成的文案常量表 `_literalTable[1104]`
+   * 取出的就是那一条文案；其余（运行期下标、形状随运行期变）取各槽位的并集（[pickedValues]）。
+   * @returns {string[]}
+   */
+  function pickValues(defs, tokens, at) {
+    return exactPick(defs, tokens, at) ?? pickedValues(defs);
+  }
+
+  /** [pickValues] 能按位置取时取到的候选；按位置取不了（或下标全越界）时 null。 */
+  function exactPick(defs, tokens, at) {
+    if (defs.some((d) => d.slots === null)) return null;
+    const literalIndex = (e) => (e.foldable && e.values.length > 0 && e.values.every(isIntText) ? e.values.map(Number) : null);
+    let positions;
+    if (isPunct(tokens[at], "[")) {
+      const index = literalIndex(exprValues(tokens.slice(at + 1, matchForward(tokens, at)), false));
+      if (index === null) return null;
+      positions = () => index;
+    } else {
+      const member = tokens[at + 1].value;
+      if (member === "first") positions = () => [0];
+      else if (member === "last") positions = (slots) => [slots.length - 1];
+      else if (member === "single") positions = (slots) => (slots.length === 1 ? [0] : []);
+      else {
+        const call = argValues(tokens, at + 2);
+        const index = call.args.length === 1 ? literalIndex({ foldable: call.foldable, values: call.args[0] }) : null;
+        if (index === null) return null;
+        positions = () => index;
+      }
+    }
+    const hits = defs.flatMap((d) => positions(d.slots).filter((k) => k >= 0 && k < d.slots.length).map((k) => d.slots[k]));
+    return hits.length > 0 ? unionCandidates(hits) : null;
   }
 
   /**
@@ -849,7 +918,7 @@ function evaluator(resolve) {
         const pick = elementPickEnd(tokens, list.end);
         if (pick !== null) {
           const els = elementValues(list.elements);
-          return finishOperand(tokens, { values: unionCandidates(els.elements), foldable: els.foldable, red: !els.foldable, end: pick, sval: true });
+          return finishOperand(tokens, { values: pickValues([els], tokens, list.end), foldable: els.foldable, red: !els.foldable, end: pick, sval: true });
         }
         return null;
       }
@@ -890,7 +959,9 @@ function evaluator(resolve) {
         if (picked.length > 0) {
           const close = matchForward(tokens, end);
           const ok = picked.every((d) => d.foldable);
-          return finishOperand(tokens, { values: unionCandidates(picked.flatMap((d) => d.elements)), foldable: ok, red: !ok, end: close + 1, sval: true });
+          // map 的取值键是数据（槽位按值的位置排，与键无关），只取并集。
+          const values = defs.length > 0 ? pickValues(defs, tokens, end) : pickedValues(picked);
+          return finishOperand(tokens, { values, foldable: ok, red: !ok, end: close + 1, sval: true });
         }
       }
       const values = resolve(name);
@@ -901,7 +972,7 @@ function evaluator(resolve) {
         const defs = pick !== null ? lists(receiver) : [];
         if (defs.length > 0) {
           const ok = defs.every((d) => d.foldable);
-          return finishOperand(tokens, { values: unionCandidates(defs.flatMap((d) => d.elements)), foldable: ok, red: !ok, end: pick, sval: true });
+          return finishOperand(tokens, { values: pickValues(defs, tokens, end - 2), foldable: ok, red: !ok, end: pick, sval: true });
         }
         // `kTpl.replaceAll(…)` / `G.rt.toUpperCase()`：末段是接收者上的成员。接收者是可追名字时按它的值
         // 交给 [finishOperand]（与字面量接收者同一条路）。

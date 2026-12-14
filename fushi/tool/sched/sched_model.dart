@@ -309,9 +309,10 @@ int? schedMeasuredOrPrior(Map<String, int> measuredMb, List<String> keys) {
 /// What one batch of a job books on [node]: what it was measured to need
 /// there, else its prior held to the node's budget.
 ///
-/// Measured: this machine -- the client's booking [memMb] when it is a
-/// measurement of runs here ([memMeasured], heavy_history
-/// heavyMeasuredBookMb / heavyPastCapMb), else what this scheduler's
+/// Measured: this machine -- the client's booking [memMb] when the client
+/// says it is authoritative ([memMeasured]: a measurement of runs here,
+/// heavy_history heavyMeasuredBookMb / heavyPastCapMb, or an explicit
+/// `heavy.dart --cap-mb`, BUG-6156), else what this scheduler's
 /// batches of the job's memory key took here ([SchedNode.measuredMb] of
 /// this machine, the same rule as another's: BUG-5976, dist_test sent the
 /// test ceiling for every batch and they booked 12288 MB at a median peak
@@ -634,8 +635,10 @@ class SchedJob {
   /// measured there, and the worker's ceiling there (DIST_MEM_CAP_MB).
   final int capMb;
 
-  /// [memMb] is what runs of this job measured on this machine (else an
-  /// estimate: the kind's fixed booking, an explicit --cap-mb).
+  /// [memMb] is the client's authoritative booking for this machine: what
+  /// runs of this job measured here or an explicit `heavy.dart --cap-mb`
+  /// (BUG-6156); else an estimate (the kind's fixed booking or an enclosing
+  /// scope's measurement), which is held to the budget.
   final bool memMeasured;
 
   /// What part of its kind this job is, for memory ([schedMemKey]); null:

@@ -458,8 +458,10 @@ void main() {
       codeNames: codes,
       isRepoPackage: <String>{'fushi', 'fushi_core', 'fushi_lints'}.contains,
     );
+    const String override =
+        '  dependency_overrides:\n    analysis_server_plugin:\n      path: ../../third_party/analysis_server_plugin\n';
     const String mounted =
-        'plugins:\n  fushi_lints:\n    path: ../fushi_lints\n';
+        'plugins:\n  fushi_lints:\n    path: ../fushi_lints\n$override';
 
     test('诊断名单含每条规则的违规 / 过期 / 在跑与哨兵', () {
       expect(
@@ -498,7 +500,7 @@ plugins:
     path: ../fushi_lints
     diagnostics:
       fushi_pure_dart_package_imports: false
-''');
+$override''');
       expect(problems, hasLength(2));
       expect(problems.first, contains('只许有 `path`'));
       expect(problems.last, contains('fushi_pure_dart_package_imports'));
@@ -534,14 +536,33 @@ plugins:
 
     test('path 指到别处（换一份插件）-> 红', () {
       expect(
-        check('plugins:\n  fushi_lints:\n    path: ../fushi_lints_fork\n')
-            .single,
+        check(
+          'plugins:\n  fushi_lints:\n    path: ../fushi_lints_fork\n$override',
+        ).single,
         contains('packages/fushi_lints_fork'),
       );
       expect(
-        check('plugins:\n  fushi_lints: false\n').single,
+        check('plugins:\n  fushi_lints: false\n$override').single,
         contains('path'),
       );
+    });
+
+    test('没有 / 指错 / 多带别的依赖覆盖 -> 红（BUG-6161）', () {
+      const String bare =
+          'plugins:\n  fushi_lints:\n    path: ../fushi_lints\n';
+      for (final String yaml in <String>[
+        bare,
+        '$bare  dependency_overrides:\n    analysis_server_plugin:\n'
+            '      path: ../../third_party/other\n',
+        '$bare  dependency_overrides:\n    analysis_server_plugin: ^0.3.26\n',
+        '$mounted    analyzer:\n      path: ../../third_party/analyzer\n',
+      ]) {
+        expect(
+          check(yaml).single,
+          contains('third_party/analysis_server_plugin'),
+          reason: yaml,
+        );
+      }
     });
 
     test('include 仓库里的文件 -> 红', () {
@@ -680,8 +701,10 @@ plugins:
         ..writeAsStringSync(content);
     }
 
+    const String override =
+        '  dependency_overrides:\n    analysis_server_plugin:\n      path: ../../third_party/analysis_server_plugin\n';
     const String mounted =
-        'plugins:\n  fushi_lints:\n    path: ../fushi_lints\n';
+        'plugins:\n  fushi_lints:\n    path: ../fushi_lints\n$override';
     const String generated = '// GENERATED CODE - DO NOT MODIFY BY HAND\n';
     final List<RatchetedRule> pure = <RatchetedRule>[PureDartPackageImports()];
 
@@ -715,7 +738,8 @@ plugins:
       write('fushi/pubspec.yaml', 'name: fushi\n');
       write(
         'fushi/analysis_options.yaml',
-        'plugins:\n  fushi_lints:\n    path: ../packages/fushi_lints\n',
+        'plugins:\n  fushi_lints:\n    path: ../packages/fushi_lints\n'
+            '  dependency_overrides:\n    analysis_server_plugin:\n      path: ../third_party/analysis_server_plugin\n',
       );
       write('fushi/lib/a.dart', '');
       // 只管同步目录的规则（fushi_sync_stage_error_boundary）要有一个文件可管。

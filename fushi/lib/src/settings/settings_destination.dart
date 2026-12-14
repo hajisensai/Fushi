@@ -1120,6 +1120,7 @@ class SettingsNumberItem extends SettingsItem {
     required this.value,
     required this.onChanged,
     this.resetValue,
+    this.onReset,
     this.integer = false,
     this.min,
     this.max,
@@ -1138,6 +1139,10 @@ class SettingsNumberItem extends SettingsItem {
 
   /// 非 null 时行尾提供重置按钮，点击把该值写回并回填输入框。
   final num Function(SettingsContext context)? resetValue;
+
+  /// 重置按钮的动作；null = 把 [resetValue] 经 [onChanged] 写回。默认值不是单个定值
+  /// 的设置（例如按语言取出厂值）用它清掉存储的设置，而不是把某个数写死进去。
+  final Future<void> Function(SettingsContext context)? onReset;
 
   /// true = 整数输入（int 解析），false = 小数（double 解析）。
   final bool integer;

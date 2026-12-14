@@ -142,7 +142,7 @@
   "settings_lookup_pause_on_lookup_hint": "Luisterboeken / video's pauzeren tijdens het opzoeken en hervatten wanneer de popup sluit",
   "settings_lookup_popup_summary": "Grootte, positie, scrollen en sluiten",
   "settings_lookup_popup_title": "Opzoekpopup",
-  "settings_lookup_scan_length_hint": "Hoeveel tekens vanaf de cursor opzoeken en woordsplitsing als langste kandidaat proberen (8–32, standaard 16). Grotere waarden vinden langere zinsdelen maar maken elke opzoeking trager.",
+  "settings_lookup_scan_length_hint": "Hoeveel tekens vanaf de cursor opzoeken en woordsplitsing als langste kandidaat proberen (8–32, standaard 16, 32 voor Engels). Grotere waarden vinden langere zinsdelen maar maken elke opzoeking trager.",
   "settings_lookup_scan_length_title": "Lengte van scanvenster",
   "settings_lookup_section_audio": "Uitspraak en afspelen",
   "settings_lookup_section_dictionaries": "Woordenboeken",
