@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
+import 'package:fushi/src/media/music/music_view_style.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_session.dart';
 import 'package:fushi/src/media/music/music_signal_path.dart';
@@ -130,6 +131,9 @@ class _Source extends MusicPluginSource {
               id: 'p$page-$i',
               title: 'Work $page-$i',
               tags: const <MusicPluginTag>[_whisper],
+              // 第 0 个作品带字幕与时长（宽卡片封面右下角的标记）。
+              hasSubtitles: i == 0 ? true : null,
+              durationMs: i == 0 ? 4504000 : null,
             ),
       ],
       hasMore: page < log.lastPage,
@@ -289,6 +293,7 @@ void main() {
   });
 
   tearDown(() async {
+    MusicViewStyleStore.instance.resetForTesting();
     await db.close();
     dir.deleteSync(recursive: true);
   });
@@ -587,6 +592,86 @@ void main() {
     expect(q.toggles, <String>{'subtitle'});
     expect(q.choices, <String, String>{'lang': 'zh'});
     expect(find.text('Chinese with subtitles'), findsWidgets);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('宽卡片标记：字幕与时长各自缺省就省略，都没有不画；时长按时钟写法', () {
+    expect(musicPluginWideClock(4504000), '1:15:04');
+    expect(musicPluginWideClock(904000), '15:04');
+    const MusicPluginAlbum both = MusicPluginAlbum(
+      id: 'a',
+      title: 'A',
+      hasSubtitles: true,
+      durationMs: 4504000,
+    );
+    expect(
+      musicPluginWideBadge(both),
+      '${t.music_plugin_wide_card_subtitles} · 1:15:04',
+    );
+    expect(
+      musicPluginWideBadge(
+        const MusicPluginAlbum(id: 'a', title: 'A', durationMs: 904000),
+      ),
+      '15:04',
+    );
+    expect(
+      musicPluginWideBadge(
+        const MusicPluginAlbum(id: 'a', title: 'A', hasSubtitles: true),
+      ),
+      t.music_plugin_wide_card_subtitles,
+    );
+    expect(
+      musicPluginWideBadge(const MusicPluginAlbum(id: 'a', title: 'A')),
+      isNull,
+    );
+  });
+
+  testWidgets('宽卡片：选了宽卡片视图后作品排成 4:3 卡，带标记与前三个可点标签，点标签进筛选列表', (
+    WidgetTester tester,
+  ) async {
+    app.manager.log.failPage1 = 0;
+    await MusicViewStyleStore.instance.set(
+      MusicViewKind.pluginWorks,
+      MusicViewStyle.wide,
+    );
+    await pump(
+      tester,
+      MusicPluginBrowseListPage(
+        manifest: _manifest(),
+        initialQuery: const MusicPluginBrowseQuery(sort: 'sales'),
+      ),
+    );
+    final Finder card = find.byKey(
+      const ValueKey<String>('music-plugin-wide-card-p0-0'),
+    );
+    expect(card, findsOneWidget);
+    expect(work('p0-0'), findsNothing, reason: '宽卡片视图下不再排单列行');
+    expect(
+      find.descendant(
+        of: card,
+        matching: find.byKey(
+          const ValueKey<String>('music-plugin-wide-badge-p0-0'),
+        ),
+      ),
+      findsOneWidget,
+    );
+    // 没有字幕 / 时长的作品不画标记。
+    expect(
+      find.byKey(const ValueKey<String>('music-plugin-wide-badge-p0-1')),
+      findsNothing,
+    );
+    await tester.tap(
+      find
+          .descendant(
+            of: card,
+            matching: find.byKey(
+              const ValueKey<String>('music-plugin-tag-tag-12'),
+            ),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    expect(app.manager.log.lists.last.$1.filters, <MusicPluginTag>[_whisper]);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

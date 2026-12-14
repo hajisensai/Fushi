@@ -499,6 +499,8 @@
   "music_plugin_subtitle": "إضافة · v$version",
   "music_plugin_tags_show_all": "كل الوسوم ($count)",
   "music_plugin_unplayable": "غير قابل للتشغيل",
+  "music_plugin_view_wide_cards": "Wide cards",
+  "music_plugin_wide_card_subtitles": "Subs",
   "music_plugins_broken": "تم تعديل ملفات الإضافة أو أنها غير مكتملة؛ أعد تثبيتها",
   "music_plugins_cap_lyrics": "الكلمات",
   "music_plugins_cap_lyrics_search": "مصدر الكلمات",

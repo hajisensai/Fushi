@@ -499,6 +499,8 @@
   "music_plugin_subtitle": "Plugin · v$version",
   "music_plugin_tags_show_all": "Tất cả $count nhãn",
   "music_plugin_unplayable": "Không phát được",
+  "music_plugin_view_wide_cards": "Wide cards",
+  "music_plugin_wide_card_subtitles": "Subs",
   "music_plugins_broken": "Tệp plugin đã bị sửa đổi hoặc không đầy đủ; hãy cài lại",
   "music_plugins_cap_lyrics": "Lời bài hát",
   "music_plugins_cap_lyrics_search": "Nguồn lời bài hát",
