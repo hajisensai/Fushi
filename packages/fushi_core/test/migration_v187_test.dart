@@ -17,6 +17,8 @@
 //   为 NULL（不回填）；新列可写可读；再开不出错。
 // - 段 8（拍板台 pr4608-chain）：`item_images` / `media_images` 的 `user_chosen` 补齐、存量附加图
 //   记为刮削（false）；新列可写可读；再开不出错。
+// - 段 11（拍板台 N1s4veFrjT）：`video_subtitle_text_overrides.edited_end_ms` 补齐、存量手改
+//   字幕一个不丢且新列为 NULL（终点没改过）；新列可写可读；再开不出错。
 import 'dart:convert';
 import 'dart:io';
 
@@ -62,6 +64,7 @@ void main() {
   group('段 5：删有声书漏下的配对行', _orphanedPairedSrtRows);
   group('段 6：收藏句 / 收藏词主 / 副字幕原文', _favoriteSubtitleColumns);
   group('段 7：字幕书「cue 没能分到各音频文件」', _srtCuesNotSplitColumn);
+  group('段 11：手改字幕的终点', _subtitleOverrideEndColumn);
   group('段 8：附加图来源锁', _imageUserChosenColumns);
 }
 
@@ -817,5 +820,90 @@ void _imageUserChosenColumns() {
     addTearDown(db.close);
     expect((await db.select(db.itemImages).getSingle()).userChosen, isTrue);
     expect((await db.select(db.mediaImages).getSingle()).userChosen, isTrue);
+  });
+}
+
+void _subtitleOverrideEndColumn() {
+  late Directory tmp;
+
+  setUp(() => tmp = Directory.systemTemp.createTempSync('fushi_v187_subend_'));
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows 句柄延迟释放：留给系统临时目录清理。
+    }
+  });
+
+  VideoSubtitleTextOverridesCompanion row({
+    required int startMs,
+    required String edited,
+    int? editedEndMs,
+  }) => VideoSubtitleTextOverridesCompanion.insert(
+    videoKey: 'vid-uid',
+    sourceKey: 'file:ep01.srt',
+    startMs: startMs,
+    originalText: '元の字幕',
+    editedText: edited,
+    editedEndMs: Value<int?>(editedEndMs),
+    updatedAt: 1,
+  );
+
+  test('DDL：edited_end_ms 补齐，存量手改字幕不丢、终点为空；新列往返；重开幂等', () async {
+    final FushiDatabase seed = FushiDatabase(
+      tmp.path,
+      hostContext: DatabaseHostContext.forTests(),
+    );
+    await seed.upsertVideoSubtitleTextOverride(
+      row(startMs: 1000, edited: '直した字幕'),
+    );
+    await seed.customStatement(
+      'ALTER TABLE video_subtitle_text_overrides DROP COLUMN edited_end_ms',
+    );
+    await seed.customStatement('PRAGMA user_version = 186');
+    expect(
+      await _columns(seed, 'video_subtitle_text_overrides'),
+      isNot(contains('edited_end_ms')),
+    );
+    await seed.close();
+
+    FushiDatabase db = FushiDatabase(
+      tmp.path,
+      hostContext: DatabaseHostContext.forTests(),
+    );
+    expect(await _userVersion(db), kFushiDbSchemaVersion);
+    expect(
+      await _columns(db, 'video_subtitle_text_overrides'),
+      contains('edited_end_ms'),
+    );
+    final VideoSubtitleTextOverrideRow old =
+        (await db.getVideoSubtitleTextOverrides(
+          videoKey: 'vid-uid',
+          sourceKey: 'file:ep01.srt',
+        )).single;
+    expect(old.editedText, '直した字幕');
+    expect(old.editedEndMs, isNull, reason: '存量行的终点没改过');
+
+    // 只改终点的行：文本列存原文。
+    await db.upsertVideoSubtitleTextOverride(
+      row(startMs: 5000, edited: '元の字幕', editedEndMs: 7400),
+    );
+    await db.close();
+
+    // 再开一次：台阶按列存在性守卫、不重跑也不出错，写进去的值还在。
+    db = FushiDatabase(tmp.path, hostContext: DatabaseHostContext.forTests());
+    addTearDown(db.close);
+    final List<VideoSubtitleTextOverrideRow> rows = await db
+        .getVideoSubtitleTextOverrides(
+          videoKey: 'vid-uid',
+          sourceKey: 'file:ep01.srt',
+        );
+    expect(
+      <int, int?>{
+        for (final VideoSubtitleTextOverrideRow r in rows)
+          r.startMs: r.editedEndMs,
+      },
+      <int, int?>{1000: null, 5000: 7400},
+    );
   });
 }
