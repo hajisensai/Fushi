@@ -32,6 +32,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart'
     show FushiExpressiveLoadingIndicator;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -1295,9 +1296,10 @@ class _MangaOcrProgressBadgeState extends State<MangaOcrProgressBadge> {
           final Color fg = widget.warning
               ? colors.warning
               : colors.badgeForeground;
-          return AnimatedSize(
+          return FushiAnimatedSize(
             alignment: Alignment.centerRight,
-            duration: fushiMotionDuration(context, FushiMotion.short),
+            duration: FushiMotion.short,
+            curve: FushiMotion.standard,
             child: widget.docked && !_expanded
                 ? _buildDocked(context, colors, fg)
                 : _buildFull(context, colors, fg),

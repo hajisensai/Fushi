@@ -208,15 +208,17 @@ class _MusicPluginTagChipsState extends State<MusicPluginTagChips> {
         : tags;
     final bool linkable = widget.manifest.can(MusicPluginCapability.browse);
     if (widget.singleLine) {
-      return SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          spacing: tokens.spacing.gap / 2,
-          children: <Widget>[
-            for (final MusicPluginTag tag in shown)
-              _chip(context, tag, linkable),
-          ],
+      return HorizontalDragScrollable(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: tokens.spacing.gap / 2,
+            children: <Widget>[
+              for (final MusicPluginTag tag in shown)
+                _chip(context, tag, linkable),
+            ],
+          ),
         ),
       );
     }
