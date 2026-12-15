@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/**
 /// 词典被删除后清它的附属数据（[DictionaryAttachedData]）是「删词典」这件事本身的一部分：
 /// 本机删除与本机当互联 host、对端删除调同一个实现，两条路径行为一致。
 ///
@@ -19,6 +20,7 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/source_corpus.dart';
 import '../support/app_host_test_assembly.dart';
 
 const String _token = 'token-attached';
@@ -185,22 +187,16 @@ void main() {
 
     test('lib 里清词典附属数据只有 DictionaryAttachedData 一个口（不在某个删除入口里各写一份）', () {
       final List<String> offenders = <String>[];
-      for (final File f
-          in Directory('lib')
-              .listSync(recursive: true)
-              .whereType<File>()
-              .where((File f) => f.path.endsWith('.dart'))) {
-        final String rel = p.relative(f.path).replaceAll('\\', '/');
-        if (rel == 'lib/src/dictionary/dictionary_attached_data.dart' ||
-            rel == 'lib/src/dictionary/dict_script_storage.dart') {
+      for (final SourceFile f in dartSourcesUnder('lib')) {
+        if (f.path == 'lib/src/dictionary/dictionary_attached_data.dart' ||
+            f.path == 'lib/src/dictionary/dict_script_storage.dart') {
           continue;
         }
-        final List<String> lines = f.readAsLinesSync();
+        // 注释已掩成等长空白，行号与原文一致。
+        final List<String> lines = f.masked.split('\n');
         for (int i = 0; i < lines.length; i++) {
-          final String line = lines[i];
-          if (line.trimLeft().startsWith('//')) continue;
-          if (line.contains('DictScriptStorage.instance')) {
-            offenders.add('$rel:${i + 1}: ${line.trim()}');
+          if (lines[i].contains('DictScriptStorage.instance')) {
+            offenders.add('${f.path}:${i + 1}: ${lines[i].trim()}');
           }
         }
       }

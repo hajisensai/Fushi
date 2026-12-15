@@ -1,12 +1,8 @@
-// tests-for-changes: fushi/lib/**
-// tests-for-changes: packages/*/lib/**
-
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 
 import '../helpers/ai_client_construction_scan.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 /// 守卫：可取消的工作给 AI 请求建客户端，一律经 `AiChatClient(cancelled: …)` 把取消
 /// 信号接上（取消 = 关客户端 = 在途请求立刻以 `cancelled` 收场）。
@@ -114,31 +110,18 @@ Future<void> top({required bool Function() isCancelled}) async {
   });
 }
 
-/// 被扫的树（相对 fushi/）与登记键里用的仓库相对前缀。
-List<(String root, String keyPrefix)> _scanRoots() => <(String, String)>[
-  ('lib', 'fushi/lib'),
-  for (final Directory pkg in Directory(
-    '../packages',
-  ).listSync().whereType<Directory>())
-    if (Directory(p.join(pkg.path, 'lib')).existsSync())
-      (p.join(pkg.path, 'lib'), 'packages/${p.basename(pkg.path)}/lib'),
-];
-
+/// 产品代码（app 的 lib 与各包的 lib，共享语料）里每个构造点，键是仓库相对路径 + 声明。
 Iterable<(String, AiClientConstructionSite)> _allSites() sync* {
-  for (final (String root, String prefix) in _scanRoots()) {
-    for (final File f in Directory(
-      root,
-    ).listSync(recursive: true).whereType<File>()) {
-      if (!f.path.endsWith('.dart')) continue;
-      final String source = f.readAsStringSync();
-      // 预筛：没出现这个类名的文件不必解析（判据本身在语法树上）。
-      if (!source.contains(kAiChatClientClass)) continue;
-      final String rel = p.relative(f.path, from: root).replaceAll(r'\', '/');
-      for (final AiClientConstructionSite site in scanAiClientConstructions(
-        source,
-      )) {
-        yield ('$prefix/$rel::${site.declaration}', site);
-      }
+  for (final SourceFile f in productDartSources()) {
+    // 预筛：没出现这个类名的文件不必解析（判据本身在语法树上）。
+    if (!f.text.contains(kAiChatClientClass)) continue;
+    final String rel = f.path.startsWith('../')
+        ? f.path.substring(3)
+        : 'fushi/${f.path}';
+    for (final AiClientConstructionSite site in scanAiClientConstructions(
+      f.text,
+    )) {
+      yield ('$rel::${site.declaration}', site);
     }
   }
 }

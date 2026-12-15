@@ -152,10 +152,19 @@ void main() {
       final DartSource sessionHost = DartSource.library(
         'lib/src/models/audiobook_session_host.dart',
       );
+      // 去掉空白再比：调用带不带命名参数、怎么折行都不影响判据。
+      final String lookup = sessionHost
+          .code(sessionHost.namedArgument('onFloatingLyricLookup'))
+          .replaceAll(RegExp(r'\s+'), '');
       expect(
-        sessionHost.code(sessionHost.namedArgument('onFloatingLyricLookup')),
-        contains('_context.routeFloatingLyricLookup(text, index, wordRect)'),
+        lookup,
+        contains('_context.routeFloatingLyricLookup(text,index,wordRect'),
         reason: '无 reader attach 时的点词必须走宿主口的统一路由',
+      );
+      expect(
+        lookup,
+        contains('onShown:()=>audiobookSession.noteFloatingLyricLookupShown()'),
+        reason: '真要弹卡时按「查词时暂停」按住播放（悬浮字幕下查词不暂停的修复）',
       );
       final String handler = DartSource.library(
         'lib/src/models/app_model.dart',
