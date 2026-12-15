@@ -71,7 +71,9 @@ class FushiTextContextMenu extends StatelessWidget {
         );
       }
       // 触屏形态：iOS 27 液态玻璃编辑胶囊（放不下的项收进纵向溢出菜单）。
-      // 锚点已换算到菜单所在 Overlay 的本地坐标，与库的约定一致。
+      // 锚点已换算到菜单所在 Overlay 的本地坐标，与库的约定一致。默认项的
+      // 名字由库经 SDK 的 CupertinoLocalizations 取——app 根的
+      // LegacyDesignCompatibility 把 cupertino_ui 的本地化桥给它（各窗口入口都挂）。
       return GlassEditMenu.buttonItems(
         anchors: local,
         buttonItems: buttonItems,

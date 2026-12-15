@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/legacy_design_compat.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassEditMenu, GlassTextMagnifier;
@@ -24,6 +25,10 @@ Widget _app(
         FushiGlassTheme(FushiGlassMaterial.off, glassDesign: apple),
       ],
     ),
+    // 与生产同构：库的 GlassEditMenu 查的是 SDK 的 CupertinoLocalizations，由 app
+    // 根的 LegacyDesignCompatibility 桥出来。
+    builder: (BuildContext context, Widget? navigator) =>
+        LegacyDesignCompatibility(child: navigator!),
     home: Scaffold(body: Center(child: child)),
   );
 }
