@@ -19,6 +19,10 @@
   'use strict';
 
   var MAX_HEIGHT = 20000;
+  // 词典脚本的 localStorage 配额：与 popup.js DICT_STORAGE_* 同值（dict_script_storage_test.dart 守着）。
+  var DICT_STORAGE_MAX_KEY_LENGTH = 256;
+  var DICT_STORAGE_MAX_ITEMS = 512;
+  var DICT_STORAGE_MAX_SIZE = 262144;
   var port = null;
   var inner = null;
   var pendingHtml = null;
@@ -33,6 +37,23 @@
   function rectOf(raw) {
     var r = raw && typeof raw === 'object' ? raw : {};
     return { x: num(r.x), y: num(r.y), width: num(r.width), height: num(r.height) };
+  }
+
+  // 词典脚本经垫片写 localStorage（popup.js DICT_SANDBOX_STORAGE_JS）：[[key, value | null], …]，
+  // 形状或长度不对的整条不转。
+  function storageChangesOf(raw) {
+    if (!Array.isArray(raw) || raw.length > DICT_STORAGE_MAX_ITEMS * 2) return null;
+    var changes = [];
+    for (var i = 0; i < raw.length; i++) {
+      var change = raw[i];
+      if (!Array.isArray(change) || change.length !== 2) return null;
+      var key = change[0];
+      var value = change[1];
+      if (typeof key !== 'string' || key.length > DICT_STORAGE_MAX_KEY_LENGTH) return null;
+      if (value !== null && (typeof value !== 'string' || value.length > DICT_STORAGE_MAX_SIZE)) return null;
+      changes.push([key, value]);
+    }
+    return changes;
   }
 
   // 白名单：与 popup.js __dictSandboxHandleMessage 认的类型一致。逐字段重建（不透传对象），
@@ -59,6 +80,11 @@
         var y = Number(data.y);
         if (!isFinite(y)) return null;
         return { __fushiDictSandbox: 1, type: 'scroll', y: Math.max(0, Math.min(y, MAX_HEIGHT)) };
+      }
+      case 'storage': {
+        var changes = storageChangesOf(data.changes);
+        if (!changes) return null;
+        return { __fushiDictSandbox: 1, type: 'storage', clear: data.clear === true, changes: changes };
       }
       case 'select':
         return {

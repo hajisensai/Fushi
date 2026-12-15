@@ -5,6 +5,8 @@
 /// 适配，不让管线依赖 host job 的上下文类型。
 library;
 
+import 'dart:async';
+
 import 'package:fushi_engine/sync/host_jobs/host_job_runner.dart';
 
 /// 取消信号：只读 + 订阅。
@@ -13,6 +15,16 @@ abstract interface class SubtitleCancelToken {
 
   /// 取消时回调；已取消则立刻回调一次。
   void onCancel(void Function() listener);
+}
+
+/// [SubtitleCancelToken] 交给 `AiChatClient(cancelled: …)` 的形状：取消时完成的
+/// future（已取消则立刻完成；永不取消的令牌永不完成）。
+extension SubtitleCancelSignal on SubtitleCancelToken {
+  Future<void> get whenCancelled {
+    final Completer<void> done = Completer<void>();
+    onCancel(done.complete);
+    return done.future;
+  }
 }
 
 /// 管线被取消：已落盘的阶段产物保留，重跑同一任务即从断点续。

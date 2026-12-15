@@ -36,3 +36,21 @@ node band_period_probe.js   # 默认 5 组字号×视口；退出码 0=PASS 1=FA
 再当「每页漂移率」×30 凑出来——是**测量伪影**，不是真渲染漂移。
 
 > 若哪天 I1/I2 真的 FAIL，那才是出现了真的列周期偏离，再按 BUG-405 备注里列的候选方向沿真实路径定位。
+
+## 竖排纵中横居中探针（BUG-6194）
+
+`tcy_style_change_probe.mjs` 按生产装配把竖排章节跑起来（`#fushi-cloak` + 原书 CSS +
+`ReaderContentStyles.css` + 完整引擎，遮罩由引擎移除），再走生产的换样式调用
+（`beginStyleReanchor` → `commitStyleReanchor`：字号 / 主题 / 上边距）与视口改尺寸，三种
+view mode × 有无 DOCTYPE 各一遍。量的是截图里纵中横墨迹相对同列参照字的偏移，换样式前后
+都必须在列中线上。
+
+```bash
+cd fushi && dart tool/heavy.dart --here -- flutter test test/reader/reader_headless_shell_dump_test.dart --no-pub
+node tool/reader_pitch_headless/tcy_style_change_probe.mjs   # 退出码 0=全部居中 1=有偏离
+```
+
+- 夹具写在本机 systemTemp，所以 dump 要在本机跑（`--here`），不外包给别的节点。
+- 验别的 Chromium 版本：`CHROME_PATH` 指向 Chrome for Testing 的 `chrome-headless-shell.exe`
+  或 `chrome.exe`（版本表 `https://googlechromelabs.github.io/chrome-for-testing/`）。
+- `OUT_DIR=<目录>` 存每组换样式前后的整屏截图。

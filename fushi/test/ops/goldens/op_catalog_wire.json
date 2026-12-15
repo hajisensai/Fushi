@@ -1033,10 +1033,11 @@
     "backup.create": {
       "describe": {
         "id": "backup.create",
-        "summary": "Create a backup archive (same as Settings › Backup › Export). Never overwrites an existing file. Undo deletes the archive it created. With wait=false it packs in the background; poll backup.status.",
+        "summary": "Create a backup archive (same as Settings › Backup › Export). Never overwrites an existing file. Undo deletes the archive it created. With wait=false it packs in the background; poll backup.status. The archive holds library data and can land anywhere on this device, so the user confirms the output path first.",
         "method": "POST",
         "path": "/api/admin/backups",
         "risk": "write",
+        "confirm": true,
         "undoable": true,
         "params": [
           {
@@ -1113,7 +1114,7 @@
           "output"
         ]
       },
-      "needsConfirmation": false
+      "needsConfirmation": true
     },
     "backup.info": {
       "describe": {
@@ -1223,10 +1224,11 @@
     "backup.received.export": {
       "describe": {
         "id": "backup.received.export",
-        "summary": "Copy one backup another device copied to this Interconnect host to a file on this device (same zip as Restore points › Received from other devices › Export). Never overwrites; undo deletes the file it wrote.",
+        "summary": "Copy one backup another device copied to this Interconnect host to a file on this device (same zip as Restore points › Received from other devices › Export). Never overwrites; undo deletes the file it wrote. The backup holds the whole library and can land anywhere on this device, so the user confirms the destination path first.",
         "method": "POST",
         "path": "/api/admin/restore-points/received/export",
         "risk": "write",
+        "confirm": true,
         "undoable": true,
         "params": [
           {
@@ -1271,7 +1273,7 @@
           "to"
         ]
       },
-      "needsConfirmation": false
+      "needsConfirmation": true
     },
     "backup.received.list": {
       "describe": {
@@ -15210,10 +15212,11 @@
     "settings.model.download": {
       "describe": {
         "id": "settings.model.download",
-        "summary": "Start downloading / installing a model in the background; poll settings.model.get. Sizes: ASR packs and OCR models are hundreds of MB, Irodori-TTS several GB, GPT-SoVITS over 10 GB. Undo cancels the download and deletes the downloaded files.",
+        "summary": "Start downloading / installing a model in the background; poll settings.model.get. Sizes: ASR packs and OCR models are hundreds of MB, Irodori-TTS several GB, GPT-SoVITS over 10 GB. Undo cancels the download and deletes the downloaded files. dir lets the caller pick where the files are installed, so the user confirms first.",
         "method": "POST",
         "path": "/api/admin/models/:kind/:id/download",
         "risk": "write",
+        "confirm": true,
         "undoable": true,
         "params": [
           {
@@ -15306,7 +15309,7 @@
           "id"
         ]
       },
-      "needsConfirmation": false
+      "needsConfirmation": true
     },
     "settings.model.get": {
       "describe": {
@@ -15783,10 +15786,11 @@
     "settings.profile.export": {
       "describe": {
         "id": "settings.profile.export",
-        "summary": "Export a profile to a JSON file (refuses to overwrite an existing file). Undo deletes the exported file.",
+        "summary": "Export a profile to a JSON file (refuses to overwrite an existing file). Undo deletes the exported file. The file can land anywhere on this device, so the user confirms the path first.",
         "method": "POST",
         "path": "/api/admin/profiles/:id/export",
         "risk": "write",
+        "confirm": true,
         "undoable": true,
         "params": [
           {
@@ -15821,7 +15825,7 @@
           "path"
         ]
       },
-      "needsConfirmation": false
+      "needsConfirmation": true
     },
     "settings.profile.import": {
       "describe": {
@@ -16933,7 +16937,7 @@
     "srs.notes.card-type": {
       "describe": {
         "id": "srs.notes.card-type",
-        "summary": "Batch-set the card type of Lapis / Fushi-card notes (the four Is*Card front switches): word (front shows the word only), sentence, word-and-sentence (word + example sentence, the default for new cards), click (tap to reveal the sentence) or audio. Notes whose type has no such switches are skipped. Targets: notes (ids) or a search (q / field / deck, same as srs.notes.search), max 5000 notes. Use dryRun first to preview. Undo writes the old values back.",
+        "summary": "Batch-set the card type of Lapis / Fushi-card notes (the Is*Card front switches): word (front shows the word only), sentence, word-and-sentence (word + example sentence, the default for new cards), click (tap to reveal the sentence), audio, or cloze (the sentence with the target word blanked out, no audio; Fushi-card notes only). Notes whose type has no such switch are skipped. Targets: notes (ids) or a search (q / field / deck, same as srs.notes.search), max 5000 notes. Use dryRun first to preview. Undo writes the old values back.",
         "method": "POST",
         "path": "/api/admin/srs/notes/batch/card-type",
         "risk": "write",
@@ -16949,7 +16953,8 @@
               "sentence",
               "word-and-sentence",
               "click",
-              "audio"
+              "audio",
+              "cloze"
             ]
           },
           {
@@ -16990,7 +16995,8 @@
               "sentence",
               "word-and-sentence",
               "click",
-              "audio"
+              "audio",
+              "cloze"
             ]
           },
           "notes": {
@@ -17375,10 +17381,11 @@
     "stats.export": {
       "describe": {
         "id": "stats.export",
-        "summary": "Write the statistics diagnostic log to a file (same as Settings › Diagnostics). Refuses to overwrite. Undo deletes the file.",
+        "summary": "Write the statistics diagnostic log to a file (same as Settings › Diagnostics). Refuses to overwrite. Undo deletes the file. The file can land anywhere on this device, so the user confirms the path first.",
         "method": "POST",
         "path": "/api/admin/stats/export",
         "risk": "write",
+        "confirm": true,
         "undoable": true,
         "params": [
           {
@@ -17401,7 +17408,7 @@
           "path"
         ]
       },
-      "needsConfirmation": false
+      "needsConfirmation": true
     },
     "stats.sessions": {
       "describe": {

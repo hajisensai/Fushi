@@ -33,6 +33,15 @@ import 'package:fushi_engine/media/source_library/source_entry_store.dart'
     show SourceEntryIndex, SourceEntryStore;
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
+import 'package:fushi_engine/utils/archive/archive_unpacker.dart'
+    show ArchiveUnpacker;
+import 'package:fushi_compute/fushi_compute.dart'
+    show
+        FfcArchiveEncryption,
+        FfcArchiveException,
+        FfcArchiveFailure,
+        FfcArchiveFormat,
+        FfcArchiveInfo;
 import 'package:fushi/src/media/music/music_audio_intake.dart';
 import 'package:fushi/src/media/source_library/source_file_system.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
@@ -44,6 +53,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import '../../helpers/source_guard.dart';
+import '../../../../packages/fushi_engine/test/support/minimal_rar5.dart';
 
 FushiDatabase _memDb() => FushiDatabase.forTesting(NativeDatabase.memory());
 
@@ -152,6 +162,32 @@ void _writeMangaPage(String dir, String name) {
   File(
     p.join(dir, name),
   ).writeAsBytesSync(img.encodePng(img.Image(width: 20, height: 40)));
+}
+
+/// 归档解包点的测试替身：探测一律报「不加密的 RAR」，真要解包时先跑 [onExtract]
+/// （用例借它记下「轮到这一卷时」库里的状态），再按坏包失败。
+ArchiveUnpacker _hookedUnpacker(Future<void> Function() onExtract) {
+  return ArchiveUnpacker(
+    probe: (String archivePath) async => const FfcArchiveInfo(
+      format: FfcArchiveFormat.rar,
+      encryption: FfcArchiveEncryption.none,
+      entryCount: 1,
+      unpackedSize: 1,
+      fingerprint: '',
+    ),
+    nativeExtract:
+        (
+          String archivePath,
+          String destDir, {
+          String? password,
+          Set<String> includeExtensions = const <String>{},
+          int maxTotalBytes = 0,
+          int maxEntries = 0,
+        }) async {
+          await onExtract();
+          throw FfcArchiveException(FfcArchiveFailure.corrupt, archivePath, -3);
+        },
+  );
 }
 
 void main() {
@@ -2684,33 +2720,10 @@ sub_b/ep2.mp4
     test('RAR 漫画包可扫描导入并回填 sourceId', () async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
-      final File rar = File(p.join(tmp.path, 'volume-03.rar'))
-        ..writeAsBytesSync(<int>[0x52, 0x61, 0x72, 0x21]);
       final List<int> png = img.encodePng(img.Image(width: 20, height: 40));
-      final MangaSevenZipExtractor extractor = MangaSevenZipExtractor(
-        sevenZipOverride: 'fake-7z',
-        runProcess:
-            (String executable, List<String> arguments, {String? stdin}) async {
-              if (arguments.first == 'l') {
-                return ProcessResult(1, 0, '''
-Path = ${rar.path}
-Type = Rar
-
-----------
-Path = 001.png
-Size = ${png.length}
-Attributes = A
-''', '');
-              }
-              final String outputArg = arguments.firstWhere(
-                (String arg) => arg.startsWith('-o'),
-              );
-              File(
-                p.join(outputArg.substring(2), '001.png'),
-              ).writeAsBytesSync(png);
-              return ProcessResult(2, 0, '', '');
-            },
-      );
+      final File rar = File(
+        p.join(tmp.path, 'volume-03.rar'),
+      )..writeAsBytesSync(buildStoredRar5(<String, List<int>>{'001.png': png}));
 
       final int sid = await db.insertMediaSource(
         MediaSourcesCompanion.insert(
@@ -2726,7 +2739,6 @@ Attributes = A
       final SourceScanSummary summary = await SourceLibraryScanner(
         db,
         transcribeAudiobook: null,
-        mangaSevenZipExtractor: extractor,
       ).scan(source);
 
       expect(summary.error, isNull);
@@ -3056,7 +3068,7 @@ Attributes = A
           ..parent.createSync(recursive: true)
           ..writeAsBytesSync(pagesZip(<String>['001.png']));
       }
-      // 第三卷走 7z 解包（测试替身）：轮到它时前两卷已经导完，这一刻就是「进程被杀」
+      // 第三卷走归档解包点（探测是测试替身）：轮到它时前两卷已经导完，这一刻就是「进程被杀」
       // 的时间点——记下此时库里**已经落盘**的索引。
       File(p.join(tmp.path, 'SeriesC', 'Vol 9.rar'))
         ..parent.createSync(recursive: true)
@@ -3067,15 +3079,12 @@ Attributes = A
       // 「被杀那一刻」库里已落盘的成员行。
       List<SourceEntryRow>? indexAtKill;
       final MangaSevenZipExtractor extractor = MangaSevenZipExtractor(
-        sevenZipOverride: 'fake-7z',
-        runProcess:
-            (String executable, List<String> arguments, {String? stdin}) async {
-              if (!killed) {
-                killed = true;
-                indexAtKill = await store.entriesOf(source.id);
-              }
-              return ProcessResult(1, 2, '', 'killed');
-            },
+        unpacker: _hookedUnpacker(() async {
+          if (!killed) {
+            killed = true;
+            indexAtKill = await store.entriesOf(source.id);
+          }
+        }),
       );
 
       await SourceLibraryScanner(
@@ -3140,7 +3149,7 @@ Attributes = A
       final List<SourceEntryRow> before = await store.entriesOf(source.id);
       expect(before, hasLength(2));
 
-      // 成员行丢了；第三卷走 7z（测试替身），轮到它时前两卷已经认领完。
+      // 成员行丢了；第三卷走归档解包点（探测是测试替身），轮到它时前两卷已经认领完。
       await store.write(
         source.id,
         deletes: <String>[for (final SourceEntryRow e in before) e.relPath],
@@ -3151,15 +3160,12 @@ Attributes = A
       bool reached = false;
       List<SourceEntryRow>? indexAfterClaims;
       final MangaSevenZipExtractor extractor = MangaSevenZipExtractor(
-        sevenZipOverride: 'fake-7z',
-        runProcess:
-            (String executable, List<String> arguments, {String? stdin}) async {
-              if (!reached) {
-                reached = true;
-                indexAfterClaims = await store.entriesOf(source.id);
-              }
-              return ProcessResult(1, 2, '', 'broken archive');
-            },
+        unpacker: _hookedUnpacker(() async {
+          if (!reached) {
+            reached = true;
+            indexAfterClaims = await store.entriesOf(source.id);
+          }
+        }),
       );
 
       final SourceScanSummary again = await SourceLibraryScanner(

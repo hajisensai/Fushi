@@ -245,11 +245,13 @@ Fushi se apoya en los siguientes proyectos y ecosistema:
 
 ## Licencia
 
-Distribuido bajo la Licencia Pública General de GNU v3.0. Consulta [LICENSE](../../LICENSE) para más detalles.
+Distribuido bajo la Licencia Pública General de GNU v3.0 con términos adicionales conforme a su Sección 7. Consulta [LICENSE](../../LICENSE) y [ADDITIONAL_TERMS.md](../../ADDITIONAL_TERMS.md) para más detalles. Estos términos se aplican a todos los archivos fuente de este repositorio creados por los Fushi Authors (consulta la sección Scope de ADDITIONAL_TERMS.md).
+
+**Las compilaciones oficiales de Fushi son gratuitas.** Si pagaste por Fushi, te vendieron una app gratuita y el vendedor te debe su código fuente completo conforme a la GPL. Descargas oficiales: [GitHub Releases](https://github.com/hajisensai/Fushi/releases) y [fushi.moe](https://fushi.moe).
 
 ## Mantenedor
 
-Fushi está mantenido por [hajisensai](https://github.com/hajisensai). Sitio web: [fushi.moe](https://fushi.moe). Contacto: [contact@fushi.moe](mailto:contact@fushi.moe).
+Fushi está mantenido por [hajisensai](https://github.com/hajisensai). Sitio web: [fushi.moe](https://fushi.moe). Contacto: [contact@fushi.moe](mailto:contact@fushi.moe). Si Fushi te resulta útil, puedes apoyar el desarrollo, la distribución y el mantenimiento a través de [GitHub Sponsors](https://github.com/sponsors/hajisensai) o [Ko-fi](https://ko-fi.com/hajisensai).
 
 <div align="center">
 

@@ -365,6 +365,43 @@ final class RoutedTorrentBackend implements TorrentBackend {
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
       (await _routeTo(torrentId)).listFiles(torrentId);
 
+  /// 问遍参与分派的每一台：哪台答 [TorrentPresence.present] 就在那台；都不是时，只有
+  /// 每一台都确证不在、且没有此刻不可用的后端（[unreachable] 与问不到的那几台）才答
+  /// [TorrentPresence.absent]——它可能就在连不上的那台上，那样抛
+  /// [TorrentBackendUnreachable]；有一台答「有、但不归你」/「说不准」就照答。
+  @override
+  Future<TorrentPresence> torrentPresence(String torrentId) async {
+    final String id = _key(torrentId);
+    final List<RoutedTorrentUnreachable> failed = <RoutedTorrentUnreachable>[
+      for (final String backend in unreachable)
+        (backend: backend, reason: 'unavailable'),
+    ];
+    final Set<TorrentPresence> answers = <TorrentPresence>{};
+    for (final RoutedTorrentBackendMember m in _members) {
+      final TorrentPresence presence;
+      try {
+        presence = await m._connection.torrentPresence(id);
+      } on TorrentBackendUnreachable catch (e) {
+        failed.add((backend: m.backend, reason: e.reason));
+        continue;
+      }
+      if (presence == TorrentPresence.present) {
+        _owners[id] = m;
+        return TorrentPresence.present;
+      }
+      answers.add(presence);
+    }
+    if (answers.contains(TorrentPresence.heldElsewhere)) {
+      return TorrentPresence.heldElsewhere;
+    }
+    if (failed.isNotEmpty) {
+      throw TorrentBackendUnreachable(_describeUnreachable(failed));
+    }
+    return answers.contains(TorrentPresence.unconfirmed)
+        ? TorrentPresence.unconfirmed
+        : TorrentPresence.absent;
+  }
+
   @override
   Future<TorrentStorageResult> renameFile(
     String torrentId,

@@ -23,6 +23,7 @@ void main() {
         lookupWordAudioEntries(
           enabledSources: const <String>[],
           prefs: prefs,
+          lookupLanguage: 'ja',
         ).entries,
         isEmpty,
       );
@@ -30,6 +31,7 @@ void main() {
         lookupWordAudioEntries(
           enabledSources: const <String>['jpod101'],
           prefs: prefs,
+          lookupLanguage: 'ja',
         ).entries,
         <String>['jpod101'],
       );
@@ -44,6 +46,7 @@ void main() {
         lookupWordAudioEntries(
           enabledSources: const <String>[],
           prefs: prefs,
+          lookupLanguage: 'ja',
         ).entries,
         <String>[kLookupTtsFallbackAudioEntry],
       );
@@ -51,8 +54,35 @@ void main() {
         lookupWordAudioEntries(
           enabledSources: const <String>['jpod101'],
           prefs: prefs,
+          lookupLanguage: 'ja',
         ).entries,
         <String>['jpod101', kLookupTtsFallbackAudioEntry],
+      );
+    });
+
+    test('英语查词没碰过兜底设置：出厂带系统语音兜底项', () {
+      expect(
+        lookupWordAudioEntries(
+          enabledSources: const <String>[],
+          prefs: prefs,
+          lookupLanguage: 'en',
+        ).entries,
+        <String>[kLookupTtsFallbackAudioEntry],
+      );
+    });
+
+    test('英语查词手动选了「不使用」：手动设置优先，没有兜底项', () async {
+      await setMiningTtsFallbackVoice(
+        prefs,
+        const MiningTtsFallbackVoice.none(),
+      );
+      expect(
+        lookupWordAudioEntries(
+          enabledSources: const <String>[],
+          prefs: prefs,
+          lookupLanguage: 'en',
+        ).entries,
+        isEmpty,
       );
     });
 
@@ -65,6 +95,7 @@ void main() {
         lookupWordAudioEntries(
           enabledSources: const <String>[],
           prefs: prefs,
+          lookupLanguage: 'ja',
         ).entries,
         isEmpty,
       );

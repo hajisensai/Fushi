@@ -183,8 +183,8 @@ void main() {
             '必须夹在视口外框高度以内——可视内容高度按**定义**不可能超过外框'
             '高度，超出就说明读到的不是本次布局的值：iOS 上 \$_sharedInitViewport '
             '刚重建 meta[name=viewport]，BUG-1688 实测生效前 WKWebView 按默认 980 '
-            'CSS px 布局（innerHeight=1743，而 Dart 权威值 667）；书自己没写 '
-            'doctype 落 quirks 时同理。少了这个夹子，竖排 body 高度会爆到 2.6 倍，'
+            'CSS px 布局（innerHeight=1743，而 Dart 权威值 667）。'
+            '少了这个夹子，竖排 body 高度会爆到 2.6 倍，'
             '而 iOS 是 overlay 滚动条、本修复在那儿收益为零。',
       );
     });
@@ -249,7 +249,7 @@ assert(got === 640, 'clientHeight 缺失时应回退 640，实际 ' + got);
 
 // 场景五（夹子）：clientHeight 超过外框高度 → 读到的不是本次布局的值，必须回退。
 // iOS：meta viewport 重写生效前 WKWebView 按默认 980 CSS px 布局，BUG-1688 实测
-// innerHeight=1743 而 Dart 权威值 667；书没写 doctype 落 quirks 时同理。
+// innerHeight=1743 而 Dart 权威值 667。
 global.document = { documentElement: { clientHeight: 1743 } };
 got = visibleViewportHeight.call(null, 667);
 assert(got === 667,

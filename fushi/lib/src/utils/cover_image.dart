@@ -8,6 +8,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 
 import 'package:fushi/src/media/video/cover_ui/cover_aspect_probe.dart';
 import 'package:fushi/src/utils/components/prebaked_blur_image.dart';
+import 'package:fushi/src/utils/misc/image_analysis_cache.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// BUG-959：本地媒体封面统一解码上限（物理像素宽）。
@@ -169,5 +170,7 @@ Future<void> evictLocalCoverCache(String path) async {
     await provider.evict();
     CoverProbeMemo.evict(provider);
     evictPrebakedBlur(provider);
+    // 取色种子、背景图主体位置等按图缓存的分析结果（代际号已由上面推进）。
+    ImageAnalysisCache.evictEverywhere(provider);
   }
 }

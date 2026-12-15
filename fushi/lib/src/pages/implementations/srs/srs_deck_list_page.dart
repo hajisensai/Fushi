@@ -2,8 +2,8 @@
 /// 宽屏右栏是选中牌组的详情（布局见 srs_deck_home.dart）。
 ///
 /// 牌组树每行：顶层牌组的形状徽章 / 子牌组的层级细竖线 + 名字 + 今日进度细条 + 新卡 / 学习 / 到期
-/// 三色计数 + 播放按钮（直接复习）；新卡被自动缩减时多一行小字。树一直可拖（鼠标按下即拖、宽行
-/// 触摸长按拖），右键 / 菜单键 / 窄屏长按出牌组菜单：自定义学习 / 浏览此牌组的卡片（带
+/// 三色计数 + 播放按钮（直接复习）；新卡被自动缩减时多一行小字。鼠标按下即可拖动排序；触摸 / 手写笔
+/// 不拖（挪牌组走菜单「移动到… / 上移 / 下移」），右键 / 菜单键 / 长按出牌组菜单：自定义学习 / 浏览此牌组的卡片（带
 /// `deck:"全名"` 打开浏览页）/ 新建子牌组 / 改名 / 移动 / 牌组设置 / 删除（默认
 /// 牌组不可删；空着又没有子牌组时不显示，见 [srsVisibleDecks]）。
 /// 顶栏动作默认平铺、放不下才按优先级收进「⋯」（MD3 = [FushiFloatingTopBar] 的
@@ -130,6 +130,8 @@ import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlockColors, FushiCoverBlockSize, fushiCoverBlockShadows;
 import 'package:fushi/src/utils/components/fushi_poster_block.dart';
 import 'package:fushi/src/utils/components/fushi_static_masthead.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
+    show FushiRouteBackButton, fushiRouteImpliesBack;
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart'
     show HomePosterRows, HomePosterSpread;
 import 'package:fushi/src/utils/components/fushi_continue_blocks.dart'
@@ -636,7 +638,7 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
     }
   }
 
-  /// 行菜单「移动到…」：键盘 / 手柄 / 窄屏触摸（长按已是菜单）也能挪牌组。
+  /// 行菜单「移动到…」：键盘 / 手柄 / 触摸（长按是菜单、触摸不拖）也能挪牌组。
   /// 目标里不列它自己和它的子孙。
   Future<void> _pickMoveTarget(SrsDeckSummary deck) async {
     final SrsDeckListData? data = ref.read(srsDeckListProvider).valueOrNull;
@@ -908,8 +910,6 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
     required VoidCallback onBack,
   }) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
-    final bool canPop = ModalRoute.of(context)?.isFirst == false;
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -921,18 +921,13 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
         title: title,
         leading: <FushiToolbarItem>[
           if (nested)
-            FushiToolbarItem(
+            fushiBackToolbarItem(
+              context,
               key: const ValueKey<String>('srs_home_back'),
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
               onPressed: onBack,
             )
-          else if (canPop && navigator != null)
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
+          else
+            ...fushiRouteBackLeading(context),
         ],
         actions: <List<FushiToolbarItem>>[_primaryItems(conflicts)],
         overflow: _secondaryItems(),
@@ -953,28 +948,17 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
     required bool nested,
     required VoidCallback onBack,
   }) {
-    final NavigatorState? navigator = Navigator.maybeOf(context);
-    final bool canPop = ModalRoute.of(context)?.isFirst == false;
-    final String backLabel = MaterialLocalizations.of(
-      context,
-    ).backButtonTooltip;
     final SrsDeckSummary? go = nested ? null : list?.firstRootWithWork;
     return FushiStaticMasthead(
       key: const ValueKey<String>('srs_home_masthead'),
       title: title,
       leading: nested
-          ? FushiIconButton(
+          ? FushiRouteBackButton(
               key: const ValueKey<String>('srs_home_back'),
-              icon: FushiIcons.back,
-              tooltip: backLabel,
-              onTap: onBack,
+              onPressed: onBack,
             )
-          : canPop && navigator != null
-          ? FushiIconButton(
-              icon: FushiIcons.back,
-              tooltip: backLabel,
-              onTap: () => unawaited(navigator.maybePop()),
-            )
+          : fushiRouteImpliesBack(context)
+          ? const FushiRouteBackButton()
           : null,
       actions: _buildAppleActions(conflicts),
       trailing: go == null
@@ -1483,8 +1467,8 @@ class _DeckListState extends State<_DeckList> {
 ///
 /// 点行（键盘 Enter 同）：今天有活 = 直接复习（[onReview]，与行尾播放钮同一入口），没活 =
 /// [onOpen]（宽屏选中、手机进详情页）——用户想开始复习时总点到行本身（拍板台 Zb_fKx6zWU
-/// 方案 a）。看详情：右键 / 菜单键 / Shift+F10 / 窄屏长按弹出的牌组菜单第一项「牌组详情」，
-/// 或点行尾计数区（宽屏触摸的长按是拖动排序，计数区是触摸上看详情的入口）。
+/// 方案 a）。看详情：右键 / 菜单键 / Shift+F10 / 长按弹出的牌组菜单第一项「牌组详情」，
+/// 或点行尾计数区（有活的行点行是复习，计数区是一下点到详情的入口）。
 class _DeckRow extends StatelessWidget {
   const _DeckRow({
     required this.deck,
@@ -1824,7 +1808,7 @@ class _DeckRow extends StatelessWidget {
         colors: colors,
         selected: selected,
         onTap: onTap,
-        onLongPress: compact ? onMenu : null,
+        onLongPress: onMenu,
         onSecondaryTap: onMenu,
         child: body,
       ),
@@ -1892,10 +1876,15 @@ class _DeckRow extends StatelessWidget {
     }
 
     final Widget name = compact
-        // 窄屏不包完整路径的提示气泡：触屏上长按会先被气泡吃掉，弹不出牌组菜单；名字本身
-        // 可折两行完整显示，层级由缩进表达。
+        // 窄屏不包完整路径的提示气泡：名字本身可折两行完整显示，层级由缩进表达。
         ? Text(deck.deck.name)
-        : FushiTooltip(message: deck.fullName, child: Text(deck.deck.name));
+        // 宽屏的完整路径气泡只给鼠标悬停：触摸 / 手写笔的默认长按触发会先于行的长按赢下
+        // 手势竞技场，把牌组菜单吃掉，所以触摸触发设为 manual（不影响鼠标悬停）。
+        : FushiTooltip(
+            message: deck.fullName,
+            triggerMode: TooltipTriggerMode.manual,
+            child: Text(deck.deck.name),
+          );
     final Widget? bar = _progress();
     final bool work = _srsDeckHasWork(deck);
     final _DeckBand? band = this.band;
@@ -1943,9 +1932,7 @@ class _DeckRow extends StatelessWidget {
                         count: count,
                         selected: selected,
                         onTap: onRowTap,
-                        onLongPress: compact
-                            ? () => unawaited(_showMenuFor(rowContext))
-                            : null,
+                        onLongPress: () => unawaited(_showMenuFor(rowContext)),
                         onSecondaryTap: () =>
                             unawaited(_showMenuFor(rowContext)),
                         child: FushiListItem(
@@ -2023,7 +2010,7 @@ class _DeckRow extends StatelessWidget {
 }
 
 /// 牌组行尾的计数区：点它看牌组详情（[_DeckRow.onOpen]）。有活的行点行是复习，这里是
-/// 触摸上（尤其宽屏，长按是拖动排序）看详情的入口；命中区至少 48 高，悬停给点按指针与
+/// 触摸上一下点到详情的入口；命中区至少 48 高，悬停给点按指针与
 /// 「牌组详情」提示，读屏报成按钮。
 class _DeckCountsDetailsTarget extends StatelessWidget {
   const _DeckCountsDetailsTarget({
@@ -2059,8 +2046,8 @@ class _DeckCountsDetailsTarget extends StatelessWidget {
   }
 }
 
-/// 只认 [devices] 的 [Draggable]：鼠标按下即可拖（桌面列表不靠拖动滚动），触摸走长按
-/// 版（[_DeviceLongPressDraggable]），两者设备不重叠、互不抢手势；触摸的滑动照常滚列表。
+/// 只认 [devices] 的 [Draggable]：鼠标按下即可拖（桌面列表不靠拖动滚动）；触摸不参与拖动，
+/// 长按留给牌组菜单，触摸滑动照常滚列表。
 class _DeviceDraggable<T extends Object> extends Draggable<T> {
   const _DeviceDraggable({
     required this.devices,
@@ -2084,36 +2071,6 @@ class _DeviceDraggable<T extends Object> extends Draggable<T> {
         ..onStart = onStart;
 }
 
-class _DeviceLongPressDraggable<T extends Object>
-    extends LongPressDraggable<T> {
-  const _DeviceLongPressDraggable({
-    required this.devices,
-    required super.child,
-    required super.feedback,
-    super.data,
-    super.childWhenDragging,
-    super.onDragStarted,
-    super.onDragEnd,
-    super.onDraggableCanceled,
-    super.dragAnchorStrategy,
-  });
-
-  final Set<PointerDeviceKind> devices;
-
-  @override
-  DelayedMultiDragGestureRecognizer createRecognizer(
-    GestureMultiDragStartCallback onStart,
-  ) =>
-      DelayedMultiDragGestureRecognizer(delay: delay, supportedDevices: devices)
-        ..onStart = (Offset position) {
-          final Drag? result = onStart(position);
-          if (result != null && hapticFeedbackOnStart) {
-            unawaited(HapticFeedback.selectionClick());
-          }
-          return result;
-        };
-}
-
 /// 拖放落地：把 dragged 放到 parentId 下（null = 顶层）、排在 beforeId 前（null = 末尾）。
 typedef _DeckPlace =
     void Function(SrsDeckSummary dragged, String? parentId, String? beforeId);
@@ -2125,7 +2082,7 @@ enum _DropZone { before, into, after }
 /// 上缘四分之一 = 排到本行前面，下缘四分之一 = 排到本行后面（都与本行同级），中间 =
 /// 挪成本行的子牌组。拖到自己 / 自己的子孙上不接（不高亮）。
 ///
-/// 鼠标：按下拖动即开始。触摸：宽屏长按开始；窄屏长按已是牌组菜单，触摸挪牌组走菜单
+/// 鼠标：按下拖动即开始。触摸 / 手写笔不拖：长按（含 iPad 宽屏）一律是牌组菜单，挪牌组走菜单
 /// 「移动到… / 上移 / 下移」。
 class _DeckDragShell extends StatefulWidget {
   const _DeckDragShell({
@@ -2251,7 +2208,6 @@ class _DeckDragShellState extends State<_DeckDragShell> {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final bool compact = constraints.maxWidth < _DeckRow.compactBelow;
         // 拖影挂在指针左上方一点（锚点是指针本身，见 [_pointerOf]）。
         final Widget feedback = FractionalTranslation(
           translation: const Offset(-0.1, -0.5),
@@ -2273,21 +2229,7 @@ class _DeckDragShellState extends State<_DeckDragShell> {
             childWhenDragging: dimmed,
             onDragStarted: widget.onDragStarted,
             onDragEnd: (_) => widget.onDragEnded(),
-            child: compact
-                ? row
-                : _DeviceLongPressDraggable<SrsDeckSummary>(
-                    devices: const <PointerDeviceKind>{
-                      PointerDeviceKind.touch,
-                      PointerDeviceKind.stylus,
-                    },
-                    data: widget.deck,
-                    feedback: feedback,
-                    dragAnchorStrategy: pointerDragAnchorStrategy,
-                    childWhenDragging: dimmed,
-                    onDragStarted: widget.onDragStarted,
-                    onDragEnd: (_) => widget.onDragEnded(),
-                    child: row,
-                  ),
+            child: row,
           );
         }
         return DragTarget<SrsDeckSummary>(

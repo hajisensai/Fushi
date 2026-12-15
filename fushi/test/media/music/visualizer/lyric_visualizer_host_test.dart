@@ -359,6 +359,37 @@ void main() {
       return results;
     }
 
+    testWidgets('带预览时每项参数一动预览就按工作值重画', (WidgetTester tester) async {
+      final List<Map<String, Object?>> seen = <Map<String, Object?>>[];
+      await tester.binding.setSurfaceSize(const Size(800, 1400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: LyricVisualizerTuningPanel.specs(
+              title: _l,
+              specs: _specs,
+              stored: const <String, Object?>{},
+              preview: (BuildContext context, Map<String, Object?> values) {
+                seen.add(Map<String, Object?>.of(values));
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        ),
+      );
+      expect(
+        find.byKey(const ValueKey<String>('music_visualizer_tuning_preview')),
+        findsOneWidget,
+      );
+      expect(seen.last, isEmpty);
+      await tester.tap(
+        find.byKey(const ValueKey<String>('music_visualizer_tuning_show')),
+      );
+      await tester.pumpAndSettle();
+      expect(seen.last, <String, Object?>{'show': false});
+    });
+
     testWidgets('条件显隐', (WidgetTester tester) async {
       await pumpPanel(tester);
       final Finder size = find.byKey(

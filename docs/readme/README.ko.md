@@ -245,11 +245,13 @@ Fushi는 다음 프로젝트와 생태계를 기반으로 합니다.
 
 ## 라이선스
 
-GNU General Public License v3.0에 따라 배포됩니다. 자세한 내용은 [LICENSE](../../LICENSE)를 참조하세요.
+GNU General Public License v3.0 및 제7조에 따른 추가 조항에 따라 배포됩니다. 자세한 내용은 [LICENSE](../../LICENSE)와 [ADDITIONAL_TERMS.md](../../ADDITIONAL_TERMS.md)를 참조하세요. 이 조항은 이 저장소에서 Fushi Authors가 작성한 모든 소스 파일에 적용됩니다(ADDITIONAL_TERMS.md의 Scope 섹션 참조).
+
+**Fushi 공식 빌드는 무료입니다.** 비용을 지불하고 Fushi를 구매했다면 무료 앱을 구매한 것이며, 판매자는 GPL에 따라 전체 소스 코드를 제공할 의무가 있습니다. 공식 다운로드: [GitHub Releases](https://github.com/hajisensai/Fushi/releases) 및 [fushi.moe](https://fushi.moe).
 
 ## 메인테이너
 
-Fushi는 [hajisensai](https://github.com/hajisensai)가 유지·관리합니다. 웹사이트: [fushi.moe](https://fushi.moe). 문의: [contact@fushi.moe](mailto:contact@fushi.moe).
+Fushi는 [hajisensai](https://github.com/hajisensai)가 유지·관리합니다. 웹사이트: [fushi.moe](https://fushi.moe). 문의: [contact@fushi.moe](mailto:contact@fushi.moe). Fushi가 도움이 되었다면 [GitHub Sponsors](https://github.com/sponsors/hajisensai) 또는 [Ko-fi](https://ko-fi.com/hajisensai)를 통해 개발, 배포 및 유지·관리를 후원할 수 있습니다.
 
 <div align="center">
 

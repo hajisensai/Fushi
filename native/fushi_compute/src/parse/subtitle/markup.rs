@@ -291,6 +291,20 @@ pub fn parse_markup(
     play_res_y: Option<f64>,
     layer: i64,
 ) -> DResult<Markup> {
+    parse_markup_inner(raw, play_res_x, play_res_y, layer, false)
+}
+
+pub(super) fn parse_vtt_markup(raw: &[u16]) -> DResult<Markup> {
+    parse_markup_inner(&strip_html_tags(raw), None, None, 0, true)
+}
+
+fn parse_markup_inner(
+    raw: &[u16],
+    play_res_x: Option<f64>,
+    play_res_y: Option<f64>,
+    layer: i64,
+    decode_references: bool,
+) -> DResult<Markup> {
     let mut segments: Vec<(Vec<u16>, Style)> = Vec::new();
     let mut cur: Vec<u16> = Vec::new();
     let mut style = Style::default();
@@ -381,7 +395,14 @@ pub fn parse_markup(
     let mut plain: Vec<u16> = Vec::new();
     let mut spans: Vec<Span> = Vec::new();
     let mut g: i64 = 0;
-    for (text, seg_style) in segments {
+    for (mut text, seg_style) in segments {
+        if decode_references && text.contains(&u('&')) {
+            if let Ok(s) = String::from_utf16(&text) {
+                text = crate::parse::html5lib::decode_character_references(&s)
+                    .encode_utf16()
+                    .collect();
+            }
+        }
         let len = grapheme::count(&text) as i64;
         if len > 0 && seg_style.has_style() {
             spans.push(Span {

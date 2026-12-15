@@ -70,10 +70,11 @@ void main() {
       contains('final AudioPlaybackRange? clip = sourceAudioRange;'),
       reason: '裁音频必须复用 CardSourceLink 的同一个区间值',
     );
-    // 不要音频：整块跳过；不要图片：书封不进卡。
+    // 不要音频 / 落点没字段要：整块跳过；不要图片：书封不进卡。
     expect(
       prepare,
-      contains('if (audioFiles != null && !(overrides?.omitAudio ?? false))'),
+      contains('if (audioFiles != null && wantsSentenceAudio)'),
+      reason: '句子音频只在落点有字段要且没选「不要音频」时抽（BaseAnkiRepository.wantsSentenceAudio）',
     );
     // 书封的唯一来源是 `coverPath` 的初值（BUG-4913 起取开书会话的 `coverFilePath`，
     // 配对字幕书封面与 EPUB 封面同序合成）；选了不要图片时这个初值必须是 null。
@@ -104,7 +105,12 @@ void main() {
       lessThan(firstAwait),
       reason: '覆盖项必须在首个 await 之前从冻结的 fields 读出',
     );
-    expect(mine, contains('_prepareMiningContext(overrides: overrides)'));
+    expect(
+      RegExp(
+        r'_prepareMiningContext\(\s*repo: repo,\s*overrides: overrides,',
+      ).hasMatch(mine),
+      isTrue,
+    );
     final String update = bodyOf(
       mining,
       'Future<MinePopupResult> _onUpdateFromPopupInner(',

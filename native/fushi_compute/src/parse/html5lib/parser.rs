@@ -435,8 +435,9 @@ enum Target<'a> {
     Node(NodeId),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum CompatMode {
+/// 文档模式（由 "initial" 插入模式里的第一个 DOCTYPE token 决定，见 `initial_doctype`）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompatMode {
     NoQuirks,
     Quirks,
     LimitedQuirks,
@@ -488,6 +489,13 @@ impl Parser {
     pub fn parse(mut self) -> Res<Dom> {
         self.main_loop()?;
         Ok(self.dom)
+    }
+
+    /// 解析完后的文档模式（测试用：清洗链断言整章文档恒为 [CompatMode::NoQuirks]）。
+    #[cfg(test)]
+    pub fn parse_compat_mode(mut self) -> Res<CompatMode> {
+        self.main_loop()?;
+        Ok(self.compat_mode)
     }
 
     // ---- small helpers -------------------------------------------------

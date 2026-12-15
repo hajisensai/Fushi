@@ -348,7 +348,7 @@ class MangaAudioAnnotateSession {
   MangaAnnotateRunner _runner(
     AiProviderConfig provider,
     AiChatClient client, {
-    required bool Function() isCancelled,
+    required Future<void> cancelled,
     void Function(MangaAnnotatePhase phase, int done, int total)? onProgress,
   }) {
     // 同一次运行的文字与页图必须使用同一份表，不能因 checkpoint 后系列快照刷新而漂移。
@@ -375,24 +375,25 @@ class MangaAudioAnnotateSession {
       providerId: provider.id,
       model: provider.model,
       checkpoint: save,
-      isCancelled: isCancelled,
+      cancelled: cancelled,
       onProgress: onProgress,
     );
   }
 
   /// 跑一次标注。OCR 重跑过时先整卷清掉旧锚点（角色表与声音指派保留）。标完把认出
   /// 的人学回系列档案。整次中止（鉴权失败 / 取消）抛 [MangaAnnotateAbort]，已标的页
-  /// 与失败账本都已落盘。
+  /// 与失败账本都已落盘。[cancelled] 完成 = 取消：在途的请求立刻放弃（不记成这一页
+  /// 失败），不再发下一页。
   Future<MangaAnnotateRunSummary> annotate({
     required AiProviderConfig provider,
     required List<int> pages,
     bool withRoster = true,
     bool withReview = true,
-    required bool Function() isCancelled,
+    required Future<void> cancelled,
     void Function(MangaAnnotatePhase phase, int done, int total)? onProgress,
   }) => _withRunner(
     provider,
-    isCancelled: isCancelled,
+    cancelled: cancelled,
     onProgress: onProgress,
     body: (MangaAnnotateRunner runner) {
       // 旧锚点清掉后「只标这些页」已无意义：整卷重标。
@@ -413,26 +414,28 @@ class MangaAudioAnnotateSession {
   Future<MangaAnnotateRunSummary> retry(
     MangaAnnotateFailure failure, {
     required AiProviderConfig provider,
-    required bool Function() isCancelled,
+    required Future<void> cancelled,
     void Function(MangaAnnotatePhase phase, int done, int total)? onProgress,
   }) => _withRunner(
     provider,
-    isCancelled: isCancelled,
+    cancelled: cancelled,
     onProgress: onProgress,
     body: (MangaAnnotateRunner runner) => runner.retry(failure),
   );
 
   Future<MangaAnnotateRunSummary> _withRunner(
     AiProviderConfig provider, {
-    required bool Function() isCancelled,
+    required Future<void> cancelled,
     void Function(MangaAnnotatePhase phase, int done, int total)? onProgress,
     required Future<MangaAnnotateRunSummary> Function(MangaAnnotateRunner) body,
   }) async {
-    final AiChatClient client = AiChatClient();
+    // 取消即关客户端：在途的那页请求立刻放弃，不等模型写完（时限按输出上限算，
+    // 8192 token 约十五分钟）。
+    final AiChatClient client = AiChatClient(cancelled: cancelled);
     final MangaAnnotateRunner runner = _runner(
       provider,
       client,
-      isCancelled: isCancelled,
+      cancelled: cancelled,
       onProgress: onProgress,
     );
     try {
@@ -517,23 +520,10 @@ class MangaAudioAnnotateSession {
     ledger.clearPage(page);
   }
 
-  /// 角色改名 / 合并：本卷行、本卷角色表与系列档案一起改。
+  /// 角色改名 / 合并：本卷（行、角色表、声音指派，[MangaAudioScript.renameCharacter]）
+  /// 与系列档案一起改。
   void renameCharacter(String from, String to) {
-    for (int i = 0; i < script.lines.length; i++) {
-      if (script.lines[i].speaker == from) {
-        script.lines[i] = script.lines[i].copyWith(
-          speaker: to,
-          source: TtsCastSource.user,
-        );
-      }
-    }
-    final TtsCastCharacter? gone = script.roster.remove(from);
-    if (gone != null && to != kTtsUnknown && to != kTtsNarrator) {
-      mergeCastRoster(script.roster, <TtsCastCharacter>[
-        TtsCastCharacter(name: to, aliases: <String>[from, ...gone.aliases]),
-      ]);
-    }
-    script.voices.renameCharacter(from, to);
+    script.renameCharacter(from, to, known: roster[from]);
     _editSeries((SeriesCastProfile p) => p.renameCharacter(from, to));
   }
 

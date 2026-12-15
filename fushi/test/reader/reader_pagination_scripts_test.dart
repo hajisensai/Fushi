@@ -238,7 +238,12 @@ void main() {
         '  getFirstVisibleCharOffset: function() {',
       );
 
-      expect(body, contains('window.scrollBy({left: step'));
+      // 试滚走连续模式唯一原语（与滚轮共用）；原语本身沿书写轴真的 scrollBy 一步。
+      expect(body, contains('var tried = this.tryScrollAlongAxis(step);'));
+      expect(
+        continuousTryScrollPrimitiveSource(),
+        contains('window.scrollBy({left: step'),
+      );
       expect(body, contains('if (moved) return "scrolled";'));
       // 反馈 R7k887yaJI 重开：滚不动时先问文档内换章的所有者，认领了就不回 limit。
       expect(

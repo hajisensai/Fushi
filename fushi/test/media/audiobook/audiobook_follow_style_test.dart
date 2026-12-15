@@ -271,28 +271,37 @@ void main() {
         vnPreserveDialogue: false,
         vnMergeCrossScreenSentenceAudioCues: false,
         audiobookLineAlignFollow: true,
+        audiobookPageLineAdvance: true,
       ).toJson();
       expect(json['audiobookLineAlignFollow'], isTrue);
+      expect(json['audiobookPageLineAdvance'], isTrue);
     });
 
     test('live patch hot-updates it only when given', () {
-      String live({bool? lineAlign}) => ReaderEngineConfig.liveUpdateInvocation(
-        marginTop: 0,
-        marginBottom: 0,
-        marginLeft: 0,
-        marginRight: 0,
-        swipeDistThreshold: 40,
-        swipeFastDistThreshold: 20,
-        swipeFastVelocity: 300,
-        wheelGestureQuietMs: 300,
-        scanNonJapaneseText: false,
-        audiobookLineAlignFollow: lineAlign,
-      );
+      String live({bool? lineAlign, bool? lineAdvance}) =>
+          ReaderEngineConfig.liveUpdateInvocation(
+            marginTop: 0,
+            marginBottom: 0,
+            marginLeft: 0,
+            marginRight: 0,
+            swipeDistThreshold: 40,
+            swipeFastDistThreshold: 20,
+            swipeFastVelocity: 300,
+            wheelGestureQuietMs: 300,
+            scanNonJapaneseText: false,
+            audiobookLineAlignFollow: lineAlign,
+            audiobookPageLineAdvance: lineAdvance,
+          );
       expect(
         live(lineAlign: false),
         contains('"audiobookLineAlignFollow":false'),
       );
       expect(live(), isNot(contains('audiobookLineAlignFollow')));
+      expect(
+        live(lineAdvance: true),
+        contains('"audiobookPageLineAdvance":true'),
+      );
+      expect(live(), isNot(contains('audiobookPageLineAdvance')));
     });
   });
 
@@ -303,4 +312,21 @@ void main() {
       expect(kAudiobookScrollFollowLineAlign, 'line_align');
     },
   );
+
+  test('line advance is a stored value of the page split preference and '
+      'keeps the in-sentence watch (decision WAOxWX1qp3)', () {
+    expect(kAudiobookPageSplitLineAdvance, 'line_advance');
+    expect(
+      audiobookPageSplitWatchesCueEdge(kAudiobookPageSplitPageEdge),
+      isTrue,
+    );
+    expect(
+      audiobookPageSplitWatchesCueEdge(kAudiobookPageSplitLineAdvance),
+      isTrue,
+    );
+    expect(
+      audiobookPageSplitWatchesCueEdge(kAudiobookPageSplitNextSentence),
+      isFalse,
+    );
+  });
 }

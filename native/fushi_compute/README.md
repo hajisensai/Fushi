@@ -165,6 +165,23 @@ isolate，整页一次跨 FFI。处理失败返回 null，不可回退上传原�
 回归覆盖原生像素合成、EXIF、透明度与参数校验，Dart FFI 生命周期，以及 Flutter 横竖排、缩放坐标、
 倾斜块范围与最终上传 JPEG 的实际像素。
 
+## 图像域：取主题种子色（拍板台 pr5177b-ask1）
+
+`ffc_image_seed_colors(rgba, len, desired, out, out_count)`（`src/image/seed_color.rs`）从一张缩小后的非预乘 RGBA8888 图里
+取最多 `desired`（1..=128）个候选主题种子色：Celebi 量化（Wu 直方图切分给初始簇 → Lab 空间加权 k-means，最多 128 簇）
+→ Score（色相邻域占比 + CAM16 彩度，候选之间色相至少差 15°）。封面卡 / 详情页的封面取色、「主题色跟随图标」、
+页面背景图取色候选都走它（Dart `icon_seed_color.dart` 只做缩图与后台 isolate，`FushiComputeImage.seedColors` 调本函数）。
+alpha 低于 128 的像素不参与；整张图都是灰阶时返回一个灰（不是 Score 的谷歌蓝）；没有可用像素 `*out_count = 0`、返回 OK。
+
+算法按 material_color_utilities 0.13.0（Dart）移植，原先 Dart 侧直接调那个包，现在运行时只有 Rust 这一份
+（守卫 `fushi/test/build/image_seed_color_single_impl_guard_test.dart`）。不要求与那个包逐位一致（拍板：颜色接近、
+观感合理即可）：Wu 给不满簇数时 WSMeans 从输入点里均匀取点补簇（上游用 `Random(0x42688)`），三角不等式剪枝按簇下标
+查簇间距离（上游把距离行排序后按位置当簇下标），超越函数用 std 的 f64 方法。
+
+参照数据 `packages/fushi_compute/test/fixtures/seed_color_vectors.json`（49 张程序生成的图上原 Dart 实现的种子色与
+1 / 4 / 8 个候选，另有 CAM16 / Lab 参照值）由 `tool/gen_seed_color_vectors.dart` 生成。Rust 单测按「接近」断言：
+种子色与参照在同一色相族（CAM16 色相差 < 15°）、灰图仍是灰；实测种子色色相差最大约 10°。
+
 ## 图像域：视频截帧 BGRA → RGBA 裁块（HBK-AUDIT-008）
 
 `ffc_image_bgra_to_rgba8_inplace(buf, len, stride, w, h)` 就地把带行跨度的 BGRA 行（mpv
@@ -175,6 +192,20 @@ isolate，整页一次跨 FFI。处理失败返回 null，不可回退上传原�
 `fushi/lib/src/media/video/raw_video_frame.dart` 只算裁剪矩形与头。原先的 Dart 逐像素循环已删。
 逐字节对照（多种 stride / 矩形，含原生缓冲视图）见 `packages/fushi_compute/test/image_bgra_to_rgba_test.dart`，
 耗时对比用 `packages/fushi_compute/benchmark/bgra_to_rgba_bench.dart`。
+
+## 图像域：背景图主体定位（拍板台 pr5177b）
+
+`ffc_image_backdrop_subject(rgba, len, width, height, out, out_found)`（`src/image/backdrop.rs`）在一张缩小后的
+非预乘 RGBA8888 图上判断「简单底色上有没有一个集中的主体」，认出时写 `[center, start, end]`（占图宽的比例）。
+色块（`FushiCoverBlock`）拿它把 MangaBaka / AniList 这类 3:1～4.75:1 的宽横幅往结束侧挪，让居中的主体落进不压字的空处。
+判据与全部阈值只在 Rust 这一份；Dart 侧只做两件事：`sampleImageProviderRgba` 把任意 `ImageProvider` 缩到长边 160 像素
+（走 Flutter 图片管线，必须在 Dart），`FushiComputeImage.backdropSubject` 调本函数。摆放算式
+（`fushiCoverBlockBackdropPlacement`）是纯布局，留在 Dart。
+
+「没有主体」是结论（`*out_found = 0`，返回 OK），尺寸 / 缓冲区对不上才是错误码。约 2.5 万像素、一次距离判断，
+远低于 1 ms，Dart 在调用方 isolate 上同步调。底色取边缘像素逐通道中位数（计数表上取，不动像素顺序），边缘一致率
+按**整像素**比——外部 PR #5177 的 Dart 版把三个通道各自排序后按下标拼三元组，多色边缘会算错
+（70% 一致算成 40%），单测 `mixed_colour_border_compares_whole_pixels` 钉住。
 
 ## 字体域
 

@@ -159,6 +159,19 @@ add_test(NAME en_apostrophe_lookup_test
          COMMAND en_apostrophe_lookup_test
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
 
+# BUG-6202: 软连字符 / 行末连字符断词 / 空白串的 e2e（text_processor 的 reflow_spaced_text
+# + word_scan 的 is_word_internal）。真 en.json 路径经 argv 传入。
+add_executable(en_reflow_lookup_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/en_reflow_lookup_test.cpp")
+target_link_libraries(en_reflow_lookup_test PRIVATE fushidicts)
+target_include_directories(en_reflow_lookup_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+  target_compile_options(en_reflow_lookup_test PRIVATE /utf-8 /Zc:__cplusplus /permissive-)
+endif()
+add_test(NAME en_reflow_lookup_test
+         COMMAND en_reflow_lookup_test
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
+
 # 英语词形变化闭环：不规则形（真 en_irregular.json）+ 整本无词性的 Yomitan 词典
 # 靠 term_rules.flag 把空 rules 当通配，带词性的词典 Yomitan 语义不变。
 add_executable(en_inflection_lookup_test
@@ -170,6 +183,20 @@ if(MSVC)
 endif()
 add_test(NAME en_inflection_lookup_test
          COMMAND en_inflection_lookup_test
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json"
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/en_irregular.json")
+
+# BUG-6171：短语动词宾语插入的边界（宾语词数上限、动词头 / 宾语排除词表、句读标点）。
+# 真 en.json + en_irregular.json。
+add_executable(en_interposed_object_lookup_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/en_interposed_object_lookup_test.cpp")
+target_link_libraries(en_interposed_object_lookup_test PRIVATE fushidicts)
+target_include_directories(en_interposed_object_lookup_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+  target_compile_options(en_interposed_object_lookup_test PRIVATE /utf-8 /Zc:__cplusplus /permissive-)
+endif()
+add_test(NAME en_interposed_object_lookup_test
+         COMMAND en_interposed_object_lookup_test
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json"
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en_irregular.json")
 
@@ -321,6 +348,19 @@ if(MSVC)
 endif()
 add_test(NAME yomitan_redirect_lookup_test
          COMMAND yomitan_redirect_lookup_test
+                 "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
+
+# BUG-6199：跟随重定向遵守去变形规则与逐行 rules（wty non-lemma 行：lying → light year、
+# running → rin），不带 rule 的重定向排在原样命中之后。读真 en.json。
+add_executable(redirect_row_rules_lookup_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/redirect_row_rules_lookup_test.cpp")
+target_link_libraries(redirect_row_rules_lookup_test PRIVATE fushidicts)
+target_include_directories(redirect_row_rules_lookup_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+if(MSVC)
+  target_compile_options(redirect_row_rules_lookup_test PRIVATE /utf-8 /Zc:__cplusplus /permissive-)
+endif()
+add_test(NAME redirect_row_rules_lookup_test
+         COMMAND redirect_row_rules_lookup_test
                  "${FUSHI_ROOT}/../../fushi/assets/transforms/en.json")
 
 # BUG-6053：键比较规则 mdx_keys.flag 每种格式导入都写，存量补记按来源门控（Yomitan 不推断）。

@@ -52,6 +52,9 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   Future<AnkiFetchResult> fetchConfiguration() => inner.fetchConfiguration();
 
   @override
+  Future<bool> probeLocalAnkiPresent() => inner.probeLocalAnkiPresent();
+
+  @override
   Future<MineOutcome> updateMinedNote({
     required int noteId,
     required String rawPayloadJson,
@@ -216,6 +219,12 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
 
   @override
   Future<bool?> rendersSynchronizedClip() => inner.rendersSynchronizedClip();
+
+  @override
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+    ExistingNoteTarget? into,
+  }) => inner.effectiveFieldMappings(overrides: overrides, into: into);
 
   @override
   Future<bool> updateNoteTypeStyling(String modelName, String css) =>

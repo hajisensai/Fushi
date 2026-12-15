@@ -18,7 +18,9 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -537,6 +539,50 @@ public class TtsChannelHandler implements FushiEngineChannels.TtsMethodHandler {
             + "WHERE expression = ? AND (reading = ? OR reading IS NULL) "
             + "ORDER BY reading IS NULL, rowid";
 
+    /// 查一个词形在 entries 里的候选行：读音为空不按读音过滤；否则先走
+    /// [LOCAL_AUDIO_READING_MATCH_SQL]，一行都没命中才回落到只按词形
+    /// （与 Dart LocalAudioDb._queryMetas 同语义）。返回的游标由调用方关闭。
+    private static Cursor queryLocalAudioEntries(
+            SQLiteDatabase db, String expression, String reading, String limit) {
+        if (reading != null && !reading.isEmpty()) {
+            Cursor cursor = db.rawQuery(LOCAL_AUDIO_READING_MATCH_SQL + limit,
+                new String[]{expression, reading});
+            if (cursor.moveToFirst()) return cursor;
+            cursor.close();
+        }
+        return db.rawQuery(
+            "SELECT file, source FROM entries WHERE expression = ?" + limit,
+            new String[]{expression});
+    }
+
+    /// 本地音频按词形查询时依次尝试的词形：原词、全小写、首字母大写、逐词首字母
+    /// 大写、全大写，去重保序。与 Dart 侧 LocalAudioDb.expressionCaseCandidates
+    /// 同一顺序（守卫 local_audio_null_reading_query_guard_test 比对）。英语词头
+    /// 常带大写（Apple / English）而库多按小写收词；原词在前保住 Polish / polish
+    /// 这类大小写不同读音也不同的词。无大小写的文字（日语）只有原词一项。
+    static List<String> expressionCaseCandidates(String expression) {
+        String lower = expression.toLowerCase(Locale.ROOT);
+        String sentence = capitalizeFirst(lower);
+        StringBuilder title = new StringBuilder();
+        String[] words = lower.split(" ", -1);
+        for (int w = 0; w < words.length; w++) {
+            if (w > 0) title.append(' ');
+            title.append(capitalizeFirst(words[w]));
+        }
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        out.add(expression);
+        out.add(lower);
+        out.add(sentence);
+        out.add(title.toString());
+        out.add(expression.toUpperCase(Locale.ROOT));
+        return new ArrayList<>(out);
+    }
+
+    private static String capitalizeFirst(String w) {
+        if (w.isEmpty()) return w;
+        return w.substring(0, 1).toUpperCase(Locale.ROOT) + w.substring(1);
+    }
+
     private void handleQueryLocalAudio(MethodCall call, MethodChannel.Result result) {
         String expression = call.argument("expression");
         String reading = call.argument("reading");
@@ -564,38 +610,31 @@ public class TtsChannelHandler implements FushiEngineChannels.TtsMethodHandler {
                     if (db == null || !db.isOpen()) continue;
                     List<String> order = (i < localAudioDbOrders.size())
                         ? localAudioDbOrders.get(i) : null;
-                    Cursor cursor = null;
                     try {
                         // order 为空走快路径（LIMIT 1）；非空要取全部候选行再按序挑。
                         boolean ordered = order != null && !order.isEmpty();
                         String limit = ordered ? "" : " LIMIT 1";
-                        // 读音为空不按读音过滤，直接只按词形（与 Dart LocalAudioDb 同语义）。
-                        if (reading != null && !reading.isEmpty()) {
-                            cursor = db.rawQuery(LOCAL_AUDIO_READING_MATCH_SQL + limit,
-                                new String[]{expression, reading});
-                        }
-                        if (cursor == null || !cursor.moveToFirst()) {
-                            if (cursor != null) cursor.close();
-                            cursor = db.rawQuery(
-                                "SELECT file, source FROM entries WHERE expression = ?" + limit,
-                                new String[]{expression});
-                        }
-                        String[] picked = pickByOrder(cursor, order);
-                        if (picked != null) {
-                            final int dbIndex = i;
-                            Map<String, Object> info = new HashMap<>();
-                            info.put("file", picked[0]);
-                            info.put("source", picked[1]);
-                            info.put("dbIndex", dbIndex);
-                            new Handler(Looper.getMainLooper()).post(
-                                () -> result.success(info));
-                            return;
+                        // 原词先试，一行都没有（或全被子来源过滤掉）才试大小写变体。
+                        for (String candidate : expressionCaseCandidates(expression)) {
+                            String[] picked;
+                            try (Cursor cursor =
+                                    queryLocalAudioEntries(db, candidate, reading, limit)) {
+                                picked = pickByOrder(cursor, order);
+                            }
+                            if (picked != null) {
+                                final int dbIndex = i;
+                                Map<String, Object> info = new HashMap<>();
+                                info.put("file", picked[0]);
+                                info.put("source", picked[1]);
+                                info.put("dbIndex", dbIndex);
+                                new Handler(Looper.getMainLooper()).post(
+                                    () -> result.success(info));
+                                return;
+                            }
                         }
                     } catch (Exception e) {
                         android.util.Log.w("fushi-audio",
                             "queryLocalAudio failed on DB " + i, e);
-                    } finally {
-                        if (cursor != null) cursor.close();
                     }
                 }
                 new Handler(Looper.getMainLooper()).post(() -> result.success(null));
@@ -613,30 +652,27 @@ public class TtsChannelHandler implements FushiEngineChannels.TtsMethodHandler {
                 if (db != null && db.isOpen()) {
                     List<String> order = (dbIndex < localAudioDbOrders.size())
                         ? localAudioDbOrders.get(dbIndex) : null;
-                    Cursor cursor = null;
                     try {
-                        if (reading != null && !reading.isEmpty()) {
-                            cursor = db.rawQuery(LOCAL_AUDIO_READING_MATCH_SQL,
-                                new String[]{expression, reading});
-                        }
-                        if (cursor == null || !cursor.moveToFirst()) {
-                            if (cursor != null) cursor.close();
-                            cursor = db.rawQuery(
-                                "SELECT file, source FROM entries WHERE expression = ?",
-                                new String[]{expression});
-                        }
-                        for (String[] row : sortByOrder(cursor, order)) {
-                            Map<String, Object> info = new HashMap<>();
-                            info.put("file", row[0]);
-                            info.put("source", row[1]);
-                            info.put("dbIndex", dbIndex);
-                            out.add(info);
+                        // 同单条查询：原词先试，无启用来源命中才试大小写变体。
+                        for (String candidate : expressionCaseCandidates(expression)) {
+                            List<String[]> rows;
+                            try (Cursor cursor =
+                                    queryLocalAudioEntries(db, candidate, reading, "")) {
+                                rows = sortByOrder(cursor, order);
+                            }
+                            if (rows.isEmpty()) continue;
+                            for (String[] row : rows) {
+                                Map<String, Object> info = new HashMap<>();
+                                info.put("file", row[0]);
+                                info.put("source", row[1]);
+                                info.put("dbIndex", dbIndex);
+                                out.add(info);
+                            }
+                            break;
                         }
                     } catch (Exception e) {
                         android.util.Log.w("fushi-audio",
                             "queryLocalAudio(all) failed on DB " + dbIndex, e);
-                    } finally {
-                        if (cursor != null) cursor.close();
                     }
                 }
             }

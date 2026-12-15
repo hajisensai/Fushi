@@ -8,6 +8,7 @@ import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
 import '../hash/ffc_hash.dart' show FfcCancelFlag;
+import '../text/utf8_batch.dart';
 
 typedef _ProbeC =
     Int32 Function(
@@ -62,6 +63,16 @@ typedef _ExtractDart =
       Pointer<Uint64>,
     );
 
+typedef _EntryNamesC =
+    Int32 Function(
+      Pointer<Uint8>,
+      Size,
+      Pointer<Pointer<Uint8>>,
+      Pointer<Size>,
+    );
+typedef _EntryNamesDart =
+    int Function(Pointer<Uint8>, int, Pointer<Pointer<Uint8>>, Pointer<Size>);
+
 /// native/fushi_compute/src/archive.rs 的 `ffc_archive_*` 绑定。
 ///
 /// 符号经 NativeFn 声明（名字写成字面量）：`tool/native_crates.py` 从这些声明派生产物必须导出的符号集。
@@ -74,10 +85,15 @@ final class _ArchiveBindings {
       extract = NativeFn(
         'ffc_archive_extract',
         (String s) => lib.lookupFunction<_ExtractC, _ExtractDart>(s),
+      ),
+      entryNames = NativeFn(
+        'ffc_archive_entry_names',
+        (String s) => lib.lookupFunction<_EntryNamesC, _EntryNamesDart>(s),
       );
 
   final NativeFn<_ProbeDart> probe;
   final NativeFn<_ExtractDart> extract;
+  final NativeFn<_EntryNamesDart> entryNames;
 
   static final Expando<_ArchiveBindings> _cache = Expando<_ArchiveBindings>();
 
@@ -98,7 +114,7 @@ enum FfcArchiveFormat {
   zip,
   sevenZip,
 
-  /// 只认出来、不在原生库里解（见 archive.rs 模块文档）。
+  /// RAR / CBR（1.3–7.x），见 archive/rar.rs。
   rar,
 }
 
@@ -109,7 +125,7 @@ enum FfcArchiveEncryption {
   /// 条目内容加密，条目表可读。
   entries,
 
-  /// 条目表本身加密（7z `-mhe=on`）：不给口令连条目数都不知道。
+  /// 条目表本身加密（7z `-mhe=on` / rar `-hp`）：不给口令连条目数都不知道。
   headers;
 
   bool get isEncrypted => this != none;
@@ -152,13 +168,13 @@ enum FfcArchiveFailure {
   /// 解出的总字节数 / 文件数超过上限。
   tooLarge,
 
-  /// 格式或压缩方法不支持（RAR、未编进的算法）。
+  /// 格式或压缩方法不支持（不认识的包、未编进的算法、RAR 3 / 4 包里自带的非标准过滤器程序）。
   unsupported,
 
   /// 包坏了。
   corrupt,
 
-  /// 分卷包（`book.7z.001`…）拼不全：给的不是第一卷，或后面缺卷。
+  /// 分卷包（`book.7z.001`…、`book.part1.rar`…）拼不全：给的不是第一卷，或后面缺卷。
   missingVolume,
 }
 
@@ -172,7 +188,7 @@ final class FfcArchiveException implements Exception {
   /// 原生返回码（排查用）。
   final int status;
 
-  /// 原生库记下的原因（`ffc_last_error`：zip / 7z 给的错误原文、IO 错误）；没有时为 null。
+  /// 原生库记下的原因（`ffc_last_error`：zip / 7z / rar 给的错误原文、IO 错误）；没有时为 null。
   final NativeError? error;
 
   @override
@@ -228,7 +244,7 @@ Pointer<Uint8> _utf8(Arena arena, String value, void Function(int) len) {
 
 /// 探测归档（同步、读头尾各 1 MiB + 条目表；只该在后台 isolate 里调）。
 ///
-/// RAR / 不认识的格式不抛，[FfcArchiveInfo.format] 说明；读不了 / 条目表坏抛
+/// 不认识的格式不抛，[FfcArchiveInfo.format] 说明；读不了 / 条目表坏抛
 /// [FfcArchiveException]；库不可用抛 [NativeLibraryUnavailableError]。
 FfcArchiveInfo ffcArchiveProbeSync(String path, {FushiCompute? library}) {
   final FushiCompute compute = library ?? FushiCompute.require();
@@ -260,7 +276,7 @@ FfcArchiveInfo ffcArchiveProbeSync(String path, {FushiCompute? library}) {
   });
 }
 
-/// 把 zip / 7z [archivePath] 解进 [destDir]（同步；解压在原生库里一次做完，只该在后台
+/// 把 zip / 7z / rar [archivePath] 解进 [destDir]（同步；解压在原生库里一次做完，只该在后台
 /// isolate 里调）。
 ///
 /// [password] 为 null / 空 = 不给口令；[includeExtensions]（小写带点）非空时只解这些扩展名；
@@ -317,5 +333,40 @@ FfcArchiveExtractStats ffcArchiveExtractSync(
     );
     if (failed != null) throw _archiveFailure(archivePath, failed);
     return FfcArchiveExtractStats(files: files.value, bytes: bytes.value);
+  });
+}
+
+/// 列 [archivePath]（zip / 7z / rar）里文件条目的名字（包内相对路径，归档内顺序；不含目录、
+/// 不解包）。同步、只读条目表，只该在后台 isolate 里调。
+///
+/// 条目表加密抛 [FfcArchiveException]（[FfcArchiveFailure.passwordRequired]）、不认识的格式抛
+/// [FfcArchiveFailure.unsupported]、条目表坏抛 [FfcArchiveFailure.corrupt]；读不了抛
+/// [NativeIoFailure]。
+List<String> ffcArchiveEntryNamesSync(
+  String archivePath, {
+  FushiCompute? library,
+}) {
+  final FushiCompute compute = library ?? FushiCompute.require();
+  final _ArchiveBindings b = _ArchiveBindings.of(compute);
+  return using((Arena arena) {
+    int pathLen = 0;
+    final Pointer<Uint8> p = _utf8(arena, archivePath, (int n) => pathLen = n);
+    final Pointer<Pointer<Uint8>> outPtr = arena<Pointer<Uint8>>();
+    final Pointer<Size> outLen = arena<Size>();
+    final NativeCallException? failed = compute.calls.failure(
+      b.entryNames,
+      (f) => f(p, pathLen, outPtr, outLen),
+      path: archivePath,
+    );
+    if (failed != null) throw _archiveFailure(archivePath, failed);
+    final Pointer<Uint8> out = outPtr.value;
+    final int len = outLen.value;
+    try {
+      final Uint8List view = out.asTypedListOutOfLine(len);
+      final int count = ByteData.sublistView(view).getUint32(0, Endian.little);
+      return decodeUtf8Batch(view, 4, count);
+    } finally {
+      compute.freeBytes(out, len);
+    }
   });
 }

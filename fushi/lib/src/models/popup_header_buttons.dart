@@ -1,6 +1,7 @@
 import 'dart:convert';
 
-import 'package:fushi_anki/fushi_anki.dart' show MiningRequestOverrides;
+import 'package:fushi_anki/fushi_anki.dart'
+    show CardType, MiningRequestOverrides;
 import 'package:fushi_core/fushi_core.dart' show PrefKey, PrefKind, PrefPolicy;
 
 /// 查词弹窗词条头上的按钮（拍板台 b1JDe8McbS：「按钮可自定义与排序，含高级制卡、音频」）。
@@ -26,13 +27,21 @@ enum PopupHeaderButton {
   /// 句子上下文「上 N / 下 N」选择器与清空按钮（只在支持句子草稿的表面出现）。
   sentenceContext('context'),
 
+  /// 「复制当前句」：把本次查词所在的那一句写进系统剪贴板。默认不显示
+  /// （[defaultHidden]），用户在设置里打开；只有宿主接得出当前句的表面才渲染。
+  copySentence('copySentence', defaultHidden: true),
+
   /// 应用外查词卡的「调整句子音频」。
   crossAppAudio('crossAppAudio'),
 
   /// 高级制卡。
   advancedMining('advanced');
 
-  const PopupHeaderButton(this.wire);
+  const PopupHeaderButton(this.wire, {this.defaultHidden = false});
+
+  /// 出厂不显示：全新安装默认隐藏；老用户存下的排布里没有这颗时，
+  /// [PopupHeaderButtonsConfig.normalized] 补回它也按隐藏补，不凭空多出一颗按钮。
+  final bool defaultHidden;
 
   final String wire;
 
@@ -55,6 +64,7 @@ class PopupMiningScheme {
     this.deckName,
     this.noteTypeName,
     this.fieldTemplates = const <String, String>{},
+    this.cardType,
     this.omitAudio = false,
     this.omitImage = false,
   });
@@ -75,6 +85,10 @@ class PopupMiningScheme {
   /// 刻意让该字段留空（与「继承」不同）。
   final Map<String, String> fieldTemplates;
 
+  /// 这颗按钮制的卡型；null = 跟随设置（`AnkiSettings.cardType`，再没设就照笔记类型的映射）。
+  /// 优先于字段模板里写的开关字段；笔记类型没有这个卡型的开关时不生效。
+  final CardType? cardType;
+
   /// 不要句子音频。
   final bool omitAudio;
 
@@ -89,6 +103,7 @@ class PopupMiningScheme {
     deckName: deckName,
     noteTypeName: noteTypeName,
     fieldTemplates: fieldTemplates,
+    cardType: cardType,
     omitAudio: omitAudio,
     omitImage: omitImage,
   );
@@ -100,6 +115,8 @@ class PopupMiningScheme {
     String? noteTypeName,
     bool clearNoteTypeName = false,
     Map<String, String>? fieldTemplates,
+    CardType? cardType,
+    bool clearCardType = false,
     bool? omitAudio,
     bool? omitImage,
   }) => PopupMiningScheme(
@@ -110,6 +127,7 @@ class PopupMiningScheme {
         ? null
         : (noteTypeName ?? this.noteTypeName),
     fieldTemplates: fieldTemplates ?? this.fieldTemplates,
+    cardType: clearCardType ? null : (cardType ?? this.cardType),
     omitAudio: omitAudio ?? this.omitAudio,
     omitImage: omitImage ?? this.omitImage,
   );
@@ -120,6 +138,8 @@ class PopupMiningScheme {
     if (deckName != null) 'deck': deckName,
     if (noteTypeName != null) 'noteType': noteTypeName,
     if (fieldTemplates.isNotEmpty) 'fieldTemplates': fieldTemplates,
+    // 卡型 wire 名（`CardType.wire`，冻结）；不设 = 跟随设置。
+    if (cardType != null) 'cardType': cardType!.wire,
     if (omitAudio) 'omitAudio': true,
     if (omitImage) 'omitImage': true,
   };
@@ -133,6 +153,7 @@ class PopupMiningScheme {
     final Object? deck = raw['deck'];
     final Object? noteType = raw['noteType'];
     final Object? templates = raw['fieldTemplates'];
+    final Object? cardType = raw['cardType'];
     return PopupMiningScheme(
       id: id,
       label: label,
@@ -148,6 +169,8 @@ class PopupMiningScheme {
                   name: e.value! as String,
             })
           : const <String, String>{},
+      // 认不出的卡型（更新版本写的）= 跟随设置，不让整套方案作废。
+      cardType: CardType.tryParse(cardType is String ? cardType : null),
       omitAudio: raw['omitAudio'] == true,
       omitImage: raw['omitImage'] == true,
     );
@@ -160,6 +183,7 @@ class PopupMiningScheme {
       other.label == label &&
       other.deckName == deckName &&
       other.noteTypeName == noteTypeName &&
+      other.cardType == cardType &&
       other.omitAudio == omitAudio &&
       other.omitImage == omitImage &&
       _mapEquals(other.fieldTemplates, fieldTemplates);
@@ -170,6 +194,7 @@ class PopupMiningScheme {
     label,
     deckName,
     noteTypeName,
+    cardType,
     omitAudio,
     omitImage,
     Object.hashAllUnordered(
@@ -190,6 +215,10 @@ bool _mapEquals(Map<String, String> a, Map<String, String> b) {
 
 /// 制卡方案槽位名的前缀。
 const String kPopupMiningSchemeSlotPrefix = 'scheme:';
+
+/// 新建制卡方案的 id（设置页编辑器与控制通道共用）：微秒时间戳的 36 进制。
+String newPopupMiningSchemeId({DateTime? now}) =>
+    (now ?? DateTime.now()).microsecondsSinceEpoch.toRadixString(36);
 
 /// 出厂顺序（与改动前 popup.js 的固定排布逐项一致，没设置过的人界面不变）。
 const List<PopupHeaderButton> kDefaultPopupHeaderButtonOrder =
@@ -212,6 +241,10 @@ class PopupHeaderButtonsConfig {
     order: <String>[
       for (final PopupHeaderButton b in kDefaultPopupHeaderButtonOrder) b.wire,
     ],
+    hidden: <String>{
+      for (final PopupHeaderButton b in kDefaultPopupHeaderButtonOrder)
+        if (b.defaultHidden) b.wire,
+    },
   );
 
   /// 全部槽位（内置按钮 wire 名 + `scheme:<id>`）的显示顺序。
@@ -224,7 +257,10 @@ class PopupHeaderButtonsConfig {
   final List<PopupMiningScheme> schemes;
 
   bool get isDefault =>
-      hidden.isEmpty && schemes.isEmpty && _listEquals(order, defaults.order);
+      hidden.length == defaults.hidden.length &&
+      hidden.containsAll(defaults.hidden) &&
+      schemes.isEmpty &&
+      _listEquals(order, defaults.order);
 
   bool isHidden(String slot) => hidden.contains(slot);
 
@@ -255,6 +291,9 @@ class PopupHeaderButtonsConfig {
       if (known.contains(slot) && !out.contains(slot)) out.add(slot);
     }
     // 缺的内置按钮：插在出厂顺序里它前面那颗（已在 out 里的）之后；前面都没有就放最前。
+    // 出厂隐藏的按钮（[PopupHeaderButton.defaultHidden]）补回时一并记成隐藏：
+    // 它此前不在存下的排布里，用户从没见过也没选过，不能因升级凭空冒出来。
+    final Set<String> nextHidden = <String>{...hidden};
     for (int i = 0; i < kDefaultPopupHeaderButtonOrder.length; i++) {
       final String wire = kDefaultPopupHeaderButtonOrder[i].wire;
       if (out.contains(wire)) continue;
@@ -267,6 +306,9 @@ class PopupHeaderButtonsConfig {
         }
       }
       out.insert(insertAt, wire);
+      if (kDefaultPopupHeaderButtonOrder[i].defaultHidden) {
+        nextHidden.add(wire);
+      }
     }
     for (final PopupMiningScheme s in uniqueSchemes) {
       if (out.contains(s.slot)) continue;
@@ -274,7 +316,7 @@ class PopupHeaderButtonsConfig {
     }
     return PopupHeaderButtonsConfig(
       order: List<String>.unmodifiable(out),
-      hidden: Set<String>.unmodifiable(hidden.where(known.contains)),
+      hidden: Set<String>.unmodifiable(nextHidden.where(known.contains)),
       schemes: List<PopupMiningScheme>.unmodifiable(uniqueSchemes),
     );
   }

@@ -154,14 +154,24 @@ class AudioCue {
   /// 不能拿来事后补挂。非转录字幕、v160 之前匹配的书为 null（重新匹配才有）。
   CueTokenTiming? tokenTiming;
 
-  /// 用户手改字幕前的那条原 cue（瞬态、不持久化）。null = 这句没被改过，[text] 就是
-  /// 原文；非 null 时本 cue 是改后副本（[text] 为用户文本，显示 / 查词 / 制卡都用它），
-  /// 原 cue 原样留着（含样式 markup）供还原与覆盖命中（视频字幕文本覆盖层
-  /// `subtitle_text_override.dart`）。
+  /// 用户手改字幕前的那条原 cue（瞬态、不持久化）。null = 这句没被改过，[text] /
+  /// [endMs] 就是字幕源里的；非 null 时本 cue 是改后副本（[text] 为用户文本、[endMs] 为
+  /// 用户改到的终点，显示 / 查词 / 制卡都用它），原 cue 原样留着（含样式 markup）供还原
+  /// 与覆盖命中（视频字幕覆盖层 `subtitle_text_override.dart`）。文本与终点各自可改可不改：
+  /// 判哪一样被改过用 [isTextEdited] / [isEndEdited]，不拿本字段非 null 当「文本改过」。
   AudioCue? uneditedCue;
 
   /// 字幕源里的原文：被手改过时取 [uneditedCue] 的文本，否则就是 [text]。
   String get sourceText => uneditedCue?.text ?? text;
+
+  /// 字幕源里的终点：被手改过时取 [uneditedCue] 的终点，否则就是 [endMs]。
+  int get sourceEndMs => uneditedCue?.endMs ?? endMs;
+
+  /// 这句的文本被用户改过。
+  bool get isTextEdited => text != sourceText;
+
+  /// 这句的终点被用户改过。
+  bool get isEndEdited => endMs != sourceEndMs;
 
   /// 渲染专用 cue：无可读正文、只有 ASS `\p` 矢量绘图（招牌白底遮罩等）。它只该被
   /// 视频 overlay 画出来——不进字幕列表 / 跳句 / 制卡 / 句尾暂停，也不落库
@@ -202,10 +212,10 @@ class AudioCue {
         chapterHref: c.chapterHref,
         sentenceIndex: c.sentenceIndex,
         textFragmentId: c.textFragmentId,
-        // 落库的永远是字幕源的原文：手改文本是另一层覆盖，不写进 cue 表。
+        // 落库的永远是字幕源的原文与终点：手改是另一层覆盖，不写进 cue 表。
         cueText: c.sourceText,
         startMs: c.startMs,
-        endMs: c.endMs,
+        endMs: c.sourceEndMs,
         audioFileIndex: c.audioFileIndex,
         tokenTimingJson: Value(_tokenTimingJsonFor(c)),
       );

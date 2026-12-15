@@ -99,8 +99,9 @@ void main() {
             AsrAudioProfile audioProfile = AsrAudioProfile.mixedAudio,
           }) async =>
               VideoSubtitleRecognizerChoice(recognizer: FakeVideoRecognizer()),
-      completerFactory: (AiProviderConfig _) =>
-          (completer: FakeAiCompleter(answerAll), close: () {}),
+      completerFactory:
+          (AiProviderConfig _, {required Future<void> cancelled}) =>
+              (completer: FakeAiCompleter(answerAll), close: () {}),
       // 生产装配原样调用，只把结果记下来（识别稿里没有歌，查词后端不会被调用）。
       lyricsFinder: ({WebSearchClient? webSearch}) {
         built = true;

@@ -196,6 +196,8 @@
   "feedback_reopen_submitted": "已重新提交，并关联到原反馈",
   "feedback_reopen_title": "重新提交反馈",
   "feedback_reopened_as": "已被重新提交为 #${id}",
+  "feedback_reply_copied": "已复制回复",
+  "feedback_reply_copy": "复制回复",
   "feedback_reply_notice": "开发者更新了 ${n} 条你的反馈",
   "feedback_reply_notice_open": "查看",
   "feedback_reply_notification_title": "开发者回复了你的反馈",

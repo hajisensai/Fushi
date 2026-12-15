@@ -19,6 +19,9 @@ SettingsDestination buildProfilesDestination() {
         items: <SettingsItem>[
           SettingsCustomItem(
             id: 'profiles.current',
+            cliAction: const SettingsCliAction.unsupported(
+              '在命令行用 `fushi_cli profile ls` 查看、`fushi_cli profile use <名或 id>` 切换配置',
+            ),
             icon: FushiIcons.person,
             // searchTitle 复用选择器行的既有标题（无新 key），让配置选择进入搜索。
             searchTitle: t.profile_label,

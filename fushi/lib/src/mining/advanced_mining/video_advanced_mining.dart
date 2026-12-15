@@ -1,7 +1,7 @@
 import 'package:fushi/src/media/audiobook/mining_audio_clip.dart'
     show applyMiningAudioEdgeAdjust;
 import 'package:fushi_anki/fushi_anki_core.dart'
-    show MiningRequestOverrides, SubtitleTrackTexts;
+    show MiningMosaicRegion, MiningRequestOverrides, SubtitleTrackTexts;
 import 'package:fushi_audio/fushi_audio.dart' show AudioPlaybackRange;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
@@ -100,6 +100,40 @@ VideoMiningImageMode resolveVideoMiningImageMode({
     return VideoMiningImageMode.subtitleStart;
   }
   return mode;
+}
+
+/// 一张视频卡的媒体选择：设置值叠上本次覆盖项（「高级制卡」对话框 / 制卡按钮方案，经
+/// 制卡字段的 [MiningRequestOverrides.wireKey] 带来）——图片方式、不要音频、不要图片、
+/// 打码区域。
+typedef VideoMiningMediaChoice = ({
+  VideoMiningImageMode imageMode,
+  bool omitAudio,
+  bool omitCover,
+  List<MiningMosaicRegion> coverMosaic,
+});
+
+/// 视频卡媒体选择的**唯一**解析口：本机视频页与主机侧沉浸制卡（浏览器扩展 `/api/mine`、
+/// 手机遥控、网页视频页、app 内浏览器）都从这里取，不各读各的——此前主机侧那条从不读
+/// 覆盖项，「不要图片 / 不要音频」在那几个入口上一律不生效（BUG-6186 附带）。
+/// 不要图片时打码区域清空（没有图可打）。
+VideoMiningMediaChoice resolveVideoMiningMediaChoice({
+  required VideoMiningImageMode preferred,
+  MiningRequestOverrides? overrides,
+  bool forceSubtitleStart = false,
+}) {
+  final bool omitCover = overrides?.omitImage ?? false;
+  return (
+    imageMode: resolveVideoMiningImageMode(
+      preferred: preferred,
+      overrides: overrides,
+      forceSubtitleStart: forceSubtitleStart,
+    ),
+    omitAudio: overrides?.omitAudio ?? false,
+    omitCover: omitCover,
+    coverMosaic: omitCover
+        ? const <MiningMosaicRegion>[]
+        : overrides?.mosaic ?? const <MiningMosaicRegion>[],
+  );
 }
 
 /// 对话框里这个来源可选的图片方式（「不要」由对话框另给）。

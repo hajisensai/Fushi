@@ -18,6 +18,7 @@
 #include "attached_layout_validation.h"
 #include "attached_bitmap_bounds.h"
 #include "attached_overlayability.h"
+#include "attached_inspect_outcome.h"
 #include "attached_shield_status_policy.h"
 #include "window_activation_policy.h"
 #include "lookup_hit_validation.h"
@@ -291,6 +292,13 @@ RECT ClientScreenRect(HWND hwnd) {
 
 bool RectHasArea(const RECT &rect) {
   return rect.right > rect.left && rect.bottom > rect.top;
+}
+
+// The target window exists but has no measurable client right now. Shared by
+// inspect and sync so both classify it the same way.
+bool IsClientGeometryUnavailable(const std::string &error) {
+  return error == "target_client_unavailable" ||
+         error == "target_source_client_unavailable";
 }
 
 bool SurfaceGeometryEqual(
@@ -584,12 +592,12 @@ bool AttachedTextSurfaceWindow::ResolveTarget(uint32_t target_pid,
     return false;
   }
 
+  // Identity only. An empty client (minimized, or switching display mode) is a
+  // geometry state, not an identity failure: the surface still has to be created
+  // so its minimize / location WinEvent hooks can report the recovery. The
+  // reference client stays zero ("unavailable") until RefreshTargetClient
+  // measures a real one.
   const RECT client = ClientScreenRect(hwnd);
-  if (!RectHasArea(client)) {
-    if (error != nullptr)
-      *error = "target_client_unavailable";
-    return false;
-  }
 
   std::wstring exe_path = launch_exe_path_;
   if (exe_path.empty() && !ExecutablePathForPid(target_pid, &exe_path)) {
@@ -615,10 +623,13 @@ bool AttachedTextSurfaceWindow::ResolveTarget(uint32_t target_pid,
   target->hwnd = hwnd;
   target->exe_path = WideToUtf8(exe_path);
   target->exe_sha256 = digest;
-  target->reference_client.width_px = client.right - client.left;
-  target->reference_client.height_px = client.bottom - client.top;
-  UINT dpi = GetDpiForWindow(hwnd);
-  target->reference_client.dpi = static_cast<int>(dpi == 0 ? 96 : dpi);
+  target->reference_client = ReferenceClient{};
+  if (RectHasArea(client)) {
+    target->reference_client.width_px = client.right - client.left;
+    target->reference_client.height_px = client.bottom - client.top;
+    UINT dpi = GetDpiForWindow(hwnd);
+    target->reference_client.dpi = static_cast<int>(dpi == 0 ? 96 : dpi);
+  }
   return true;
 }
 
@@ -814,11 +825,20 @@ AttachedTextSurfaceWindow::InspectTarget(const Epoch &epoch,
   mode_ = Mode::kTargetReady;
   RECT client{};
   ReferenceClient reference;
+  bool geometry_pending = false;
   if (!RefreshTargetClient(&client, &reference, error)) {
-    SetState("error", "targetUnavailable",
-             error != nullptr ? *error : "target_unavailable");
-    EmitStateIfChanged(true);
-    return RequestResult::kRejected;
+    if (error == nullptr || !IsClientGeometryUnavailable(*error)) {
+      SetState("error", "targetUnavailable",
+               error != nullptr ? *error : "target_unavailable");
+      EmitStateIfChanged(true);
+      return RequestResult::kRejected;
+    }
+    // The target's identity is confirmed; only its geometry is missing. Keep
+    // the surface so the existing WinEvent sync reports the client when the
+    // window comes back, instead of failing the whole inspection.
+    geometry_pending = true;
+    reference = ReferenceClient{};
+    error->clear();
   }
   target_.reference_client = reference;
   if (mode_ == Mode::kDetached)
@@ -832,16 +852,18 @@ AttachedTextSurfaceWindow::InspectTarget(const Epoch &epoch,
   }
   const ShieldHandshakeState handshake = EnsureShieldHandshake();
   RefreshGeometryProviderStatus();
-  if (handshake != ShieldHandshakeState::kReady) {
-    HideSurface();
-    SetState("suspended", "shieldHandshakePending",
-             handshake == ShieldHandshakeState::kUnavailable
-                 ? "input_shield_handshake_unavailable"
-                 : "input_shield_rehandshake_pending");
-    EmitStateIfChanged(true);
-    return RequestResult::kApplied;
+  // Geometry and handshake are independent: the reply always carries the
+  // reference client exactly as measured (empty while geometry is pending),
+  // whatever the handshake says. See attached_inspect_outcome.h.
+  const fushi::attached_inspect_outcome::Outcome outcome =
+      fushi::attached_inspect_outcome::Classify(handshake, !geometry_pending);
+  if (!outcome.reference_client_available) {
+    target_.reference_client = ReferenceClient{};
+    live_reference_client_ = ReferenceClient{};
   }
-  SetState("targetReady", "ready");
+  if (!outcome.target_ready)
+    HideSurface();
+  SetState(outcome.state, outcome.status, outcome.reason);
   EmitStateIfChanged(true);
   return RequestResult::kApplied;
 }
@@ -1816,7 +1838,11 @@ void AttachedTextSurfaceWindow::SyncToTarget() {
       mode_ = Mode::kTargetReady;
     }
     HideSurface();
-    const bool mapping_unavailable = error.rfind("magpie_", 0) == 0;
+    // Geometry that is merely absent right now (minimized, display-mode
+    // switch, Magpie viewport) is recoverable: it must not read as a lost
+    // target, which the host treats as a hard activation failure.
+    const bool mapping_unavailable =
+        error.rfind("magpie_", 0) == 0 || IsClientGeometryUnavailable(error);
     SetState(error == "target_cloaked" || mapping_unavailable ? "suspended"
                                                              : "error",
              error == "target_cloaked" ? "targetCloaked"

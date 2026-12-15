@@ -15,7 +15,8 @@ String _source(String path) => File(path).readAsStringSync();
 void main() {
   test('显式偏好 / 本次点名的四个入口只探一个引擎', () {
     const List<String> shortCircuitCallers = <String>[
-      'lib/src/media/manga/download/manga_download_auto_ocr.dart',
+      // 下载 / 导入两个后台钩子共用的排队口。
+      'lib/src/media/manga/ocr/manga_auto_ocr.dart',
       'lib/src/media/manga/library/manga_book_ocr.dart',
       'lib/src/media/manga/reader/manga_reader_auto_ocr.dart',
       'lib/src/media/manga/reader/manga_reader_stream_ocr.dart',

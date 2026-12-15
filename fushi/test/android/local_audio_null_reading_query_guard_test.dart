@@ -40,12 +40,53 @@ void main() {
     ).replaceAll('\u0000', '');
     expect(java, contains(exactSql));
     expect(java, isNot(contains('AND reading = ?')));
+    final String src = ttsHandler.readAsStringSync();
+    // 这条 SQL 只在 queryLocalAudioEntries 里跑一次；单条查询与「选择音频源」
+    // 全量查询两处都必须经它（逐词形候选循环），不各自手写一份。
     expect(
       RegExp(
         r'rawQuery\(\s*LOCAL_AUDIO_READING_MATCH_SQL\b',
-      ).allMatches(ttsHandler.readAsStringSync()).length,
-      2,
-      reason: '单条查询与「选择音频源」全量查询两处都必须用这条带 NULL 读音行的 SQL',
+      ).allMatches(src).length,
+      1,
     );
+    expect(
+      RegExp(
+        r'queryLocalAudioEntries\(\s*db,\s*candidate,',
+      ).allMatches(src).length,
+      2,
+      reason: '单条查询与「选择音频源」全量查询两处都必须经 queryLocalAudioEntries',
+    );
+    expect(
+      RegExp(
+        r'for \(String candidate : expressionCaseCandidates\(expression\)\)',
+      ).allMatches(src).length,
+      2,
+      reason: '两处都必须按大小写候选词形逐个试（原词优先）',
+    );
+  });
+
+  test('Both sides try case variants in the same order', () {
+    // Dart 侧集合字面量与 Java 侧 out.add(...) 序列都必须是
+    // 原词 → 全小写 → 首字母大写 → 逐词首字母大写 → 全大写。
+    const List<String> order = <String>[
+      'expression',
+      'lower',
+      'sentence',
+      'title',
+      'upper',
+    ];
+    final String dart = dartDb.readAsStringSync();
+    final Match? dartSet = RegExp(
+      r'return <String>\{\s*expression,\s*lower,\s*sentence,\s*title,\s*'
+      r'expression\.toUpperCase\(\),\s*\}',
+    ).firstMatch(dart);
+    expect(dartSet, isNotNull, reason: 'Dart 候选顺序被改了：$order');
+    final String java = ttsHandler.readAsStringSync();
+    final Match? javaAdds = RegExp(
+      r'out\.add\(expression\);\s*out\.add\(lower\);\s*out\.add\(sentence\);\s*'
+      r'out\.add\(title\.toString\(\)\);\s*'
+      r'out\.add\(expression\.toUpperCase\(Locale\.ROOT\)\);',
+    ).firstMatch(java);
+    expect(javaAdds, isNotNull, reason: 'Java 候选顺序与 Dart 不一致：$order');
   });
 }

@@ -101,7 +101,6 @@ final class FushiRemotePush {
   private var initialUrl: String?
   private var urlEventSink: FlutterEventSink?
   private var ankiMobileMediaBackgroundTask: UIBackgroundTaskIdentifier = .invalid
-  private var challengeBrowser: FushiChallengeBrowser?
   /// 强引用：channel handler 只弱持有它，且它自己是文档选择器的 delegate（UIKit 弱引用）。
   private var directoryImport: FushiDirectoryImport?
   /// 系统「降低透明度」订阅（`app.fushi/system_transparency`）。强引用 channel 与
@@ -285,13 +284,6 @@ final class FushiRemotePush {
       binaryMessenger: binaryMessenger)
     lookupImeChannel.setMethodCallHandler(FushiChannelMethod.LookupIme.dispatch(to: self))
 
-    challengeBrowser = FushiChallengeBrowser(binaryMessenger: binaryMessenger) {
-      UIApplication.shared.connectedScenes
-        .compactMap { $0 as? UIWindowScene }
-        .filter { $0.activationState == .foregroundActive }
-        .flatMap { $0.windows }
-        .first { $0.isKeyWindow }?.rootViewController
-    }
     // 目录导入（BUG-2786）：iOS 上沙盒外文件夹只能在安全作用域访问窗口内整卷拷进来。
     // 呈现者必须是最顶层的 VC——导入对话框本身就是 Flutter 路由，但若此刻上面还压着
     // 别的原生表单，从 root 直接 present 会被 UIKit 拒掉（静默不弹）。

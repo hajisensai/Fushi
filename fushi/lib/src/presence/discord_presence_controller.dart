@@ -6,6 +6,8 @@
 /// 1. 开关开着、本机是桌面端、配置了 Discord 应用 ID；
 /// 2. hub 有当前动态，且这一类没被用户关掉；
 /// 3. 隐私闸放行（`presenceSubjectBlocked`；快照没读完 = 拦）。
+/// 按钮链接（排行榜主页 / 作品页）经 [DiscordPresenceController.linksFor] 反查，
+/// [DiscordPresenceController.linksChanged] 通知时重算（登录 / 退出 / 同步完成）。
 /// 只有内容变了才下发；同一份 payload 不重复发。
 library;
 
@@ -45,6 +47,8 @@ class DiscordPresenceController {
     required DiscordPresenceStrings Function() strings,
     required Stream<void> privacyChanges,
     required Future<PresencePrivacyView> Function() loadPrivacy,
+    DiscordPresenceLinks Function(PresenceActivity activity)? linksFor,
+    Listenable? linksChanged,
     String applicationId = kFushiDiscordApplicationId,
     bool platformSupported = true,
     DateTime Function()? now,
@@ -55,6 +59,8 @@ class DiscordPresenceController {
        _strings = strings,
        _privacyChanges = privacyChanges,
        _loadPrivacy = loadPrivacy,
+       _linksFor = linksFor,
+       _linksChanged = linksChanged,
        _applicationId = applicationId,
        _platformSupported = platformSupported,
        _now = now ?? DateTime.now,
@@ -66,6 +72,8 @@ class DiscordPresenceController {
   final DiscordPresenceStrings Function() _strings;
   final Stream<void> _privacyChanges;
   final Future<PresencePrivacyView> Function() _loadPrivacy;
+  final DiscordPresenceLinks Function(PresenceActivity activity)? _linksFor;
+  final Listenable? _linksChanged;
   final String _applicationId;
   final bool _platformSupported;
   final DateTime Function() _now;
@@ -91,6 +99,7 @@ class DiscordPresenceController {
   void start() {
     _hub.addListener(_recompute);
     _settings.addListener(_onSettingsChanged);
+    _linksChanged?.addListener(_recompute);
     _onSettingsChanged();
   }
 
@@ -105,6 +114,7 @@ class DiscordPresenceController {
       _transport.stop();
       _sent = null;
       _builtFor = null;
+      _builtLinks = null;
       _built = null;
       unawaited(_privacySub?.cancel());
       _privacySub = null;
@@ -154,13 +164,25 @@ class DiscordPresenceController {
       _send(null);
       return;
     }
-    // 同一条动态 + 同一份设置只组装一次：播放类的时间戳按「组装那一刻 − 播放位置」
-    // 算，位置是上报那一刻的；隐私快照重读等无关触发若重组，开始时间会往后漂。
-    if (!identical(activity, _builtFor) || settings != _builtWith) {
+    final DiscordPresenceLinks links = settings.showButtons
+        ? (_linksFor?.call(activity) ?? DiscordPresenceLinks.none)
+        : DiscordPresenceLinks.none;
+    // 同一条动态 + 同一份设置 + 同一组链接只组装一次：播放类的时间戳按「组装那一刻 −
+    // 播放位置」算，位置是上报那一刻的；隐私快照重读等无关触发若重组，开始时间会往后漂。
+    if (!identical(activity, _builtFor) ||
+        settings != _builtWith ||
+        links != _builtLinks) {
       _builtFor = activity;
       _builtWith = settings;
+      _builtLinks = links;
       _built = jsonEncode(
-        buildDiscordActivity(activity, settings, _strings(), now: _now()),
+        buildDiscordActivity(
+          activity,
+          settings,
+          _strings(),
+          now: _now(),
+          links: links,
+        ),
       );
     }
     _send(_built);
@@ -168,6 +190,7 @@ class DiscordPresenceController {
 
   PresenceActivity? _builtFor;
   DiscordPresenceSettings? _builtWith;
+  DiscordPresenceLinks? _builtLinks;
   String? _built;
 
   /// 下发（null = 清空）。与上一次相同就不发；从没发过时的清空也不发。
@@ -185,6 +208,7 @@ class DiscordPresenceController {
     if (_disposed) return;
     _hub.removeListener(_recompute);
     _settings.removeListener(_onSettingsChanged);
+    _linksChanged?.removeListener(_recompute);
     _disposed = true;
     _onSettingsChanged();
   }

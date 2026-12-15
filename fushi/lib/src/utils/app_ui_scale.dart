@@ -21,6 +21,27 @@ class FushiAppUiScale extends StatelessWidget {
   static const double defaultScale = 1.0;
   static const double maxScale = 3.0;
 
+  /// 缩放后逻辑画布短边的下限（dp）。画布 = 真实视口 / 缩放系数，短边低于它界面
+  /// 就只剩一小块、设置页里的滑条 / 按钮也够不着，用户再也调不回来（反馈
+  /// j4a5o-RX_W：手机上误拖到 300% 只能重装）。所以「可生效的最大缩放」随视口
+  /// 变化，见 [maxScaleForViewport]。
+  static const double minCanvasShortSide = 240.0;
+
+  /// 界面大小的取值格（滑条 / 步进按钮共用的 10% 一档）。
+  static const double scaleGrid = 0.1;
+
+  /// 在真实视口 [viewport] 下可生效的最大缩放：保证缩放后画布短边 ≥
+  /// [minCanvasShortSide]，落在 [scaleGrid] 格上，范围 `[defaultScale, maxScale]`。
+  /// 视口未知（非有限 / 非正）时不设限，返回 [maxScale]。
+  static double maxScaleForViewport(Size viewport) {
+    final double shortest = math.min(viewport.width, viewport.height);
+    if (!shortest.isFinite || shortest <= 0) return maxScale;
+    final double raw = shortest / minCanvasShortSide;
+    // 先 ×10 取整再 ÷10 落格；加极小量抵消 0.1 浮点误差（如 1.5 恰好在格上）。
+    final double onGrid = (raw / scaleGrid + 1e-9).floorToDouble() * scaleGrid;
+    return onGrid.clamp(defaultScale, maxScale).toDouble();
+  }
+
   final double scale;
   final Widget child;
 

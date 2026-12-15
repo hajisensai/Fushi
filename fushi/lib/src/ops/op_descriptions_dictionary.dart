@@ -107,8 +107,9 @@ List<OpDescription> describeDictionaryOps(OpDescribeKit kit) => <OpDescription>[
         'import added.',
     risk: OpRisk.write,
     params: const <OpParam>[
-      OpParam.stringList(
+      OpParam.readPath(
         'paths',
+        type: OpParamType.stringList,
         description: 'Absolute paths of dictionary files or folders.',
         required: true,
       ),

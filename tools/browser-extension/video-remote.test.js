@@ -295,3 +295,44 @@ test('被动读状态不替用户取占位轨；手机明确选中时才取', ()
   h.message({ type: 'fushiRemoteControl', action: 'selectTrack', lang });
   assert.deepStrictEqual(requested, ['example.com/video/1|en (auto)']);
 });
+
+// app 内浏览器的扩展查词弹窗制卡（用户报「fushi 内浏览器的扩展制卡没有媒体」）：app 发
+// `fushiLookupMineContext`，页面回 bridge-shim.js `fushiImmediateMineRequest` 的同一份请求体
+// （强制立即出卡）+ 可裁身份 + B 站 playurl。
+test('查词制卡素材：强制立即出卡的请求体原样带回', async () => {
+  const h = load({ site: 'other' });
+  const seen = [];
+  h.window.fushiImmediateMineRequest = (sel, opts) => {
+    seen.push({ sel, opts });
+    return { queue: false, sentence: '例文', body: { sentence: '例文', screenshotBase64: 'QUJD' }, clip: null };
+  };
+  const ctx = await h.message({ type: 'fushiLookupMineContext', popupSelectionText: '選択' });
+  assert.strictEqual(ctx.ok, true);
+  assert.strictEqual(ctx.body.screenshotBase64, 'QUJD');
+  assert.strictEqual(seen[0].sel, '選択');
+  assert.strictEqual(seen[0].opts.forceImmediate, true, 'app 内没有批量队列');
+});
+
+test('查词制卡素材：B 站在页面里带会话取 playurl', async () => {
+  const fetch = (url) => {
+    if (url.includes('/x/web-interface/view')) {
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ code: 0, data: { cid: 1, pages: [{ cid: 11 }] } }),
+      });
+    }
+    return Promise.resolve({ ok: true, text: () => Promise.resolve('{"playurl":2}') });
+  };
+  const h = load({ site: 'bilibili', fetch });
+  const clip = { kind: 'bilibili', id: 'BV1xx', mode: 'immediate' };
+  h.window.fushiImmediateMineRequest = () => ({ queue: false, sentence: '', body: { sentence: '' }, clip });
+  const ctx = await h.message({ type: 'fushiLookupMineContext' });
+  assert.strictEqual(ctx.playurlBody, '{"playurl":2}');
+  assert.strictEqual(ctx.clip.kind, 'bilibili');
+});
+
+test('查词制卡素材：页面没装共用拼装口 → ok:false（app 退回纯文本制卡）', async () => {
+  const h = load({ site: 'other' });
+  const ctx = await h.message({ type: 'fushiLookupMineContext' });
+  assert.strictEqual(ctx.ok, false);
+});

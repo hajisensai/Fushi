@@ -338,15 +338,6 @@ abstract final class FushiChannels {
     },
   );
 
-  /// Cloudflare 质询代理浏览器（`apple/FushiChallengeBrowser.swift`）。
-  static const FushiMethodChannel cloudflareProxyBrowser = FushiMethodChannel(
-    'app.fushi.reader/cloudflare_proxy_browser',
-    platforms: <FushiChannelPlatform>{
-      FushiChannelPlatform.ios,
-      FushiChannelPlatform.macos,
-    },
-  );
-
   /// TODO-617：桌面全局查词浮层（裸 WebView2 / WKWebView / GTK 窗）。
   static const FushiMethodChannel globalLookup = FushiMethodChannel(
     'app.fushi.reader/global_lookup',
@@ -511,12 +502,6 @@ abstract final class FushiChannels {
       FushiChannelPlatform.windows,
       FushiChannelPlatform.linux,
     },
-  );
-
-  /// TODO-1000 后台 WebView2 抓 Netflix 片段音画。没有任何平台有原生侧。
-  static const FushiMethodChannel immersionCapture = FushiMethodChannel(
-    'app.fushi.reader/immersion_capture',
-    platforms: <FushiChannelPlatform>{},
   );
 
   /// Windows Magpie 缩放窗口协作。

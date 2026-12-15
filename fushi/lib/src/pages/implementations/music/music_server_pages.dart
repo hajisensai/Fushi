@@ -253,7 +253,6 @@ Widget musicBrowseScaffold(
     );
   }
   final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-  final NavigatorState? navigator = Navigator.maybeOf(context);
   // 走到这里是墨水屏（重设计外壳已在上面返回），墨水屏恒为 M3E。
   return MusicFloatingBarHost(
     child: FushiPageScaffold(
@@ -267,14 +266,7 @@ Widget musicBrowseScaffold(
         ),
         child: FushiFloatingTopBar(
           title: title,
-          leading: <FushiToolbarItem>[
-            if (navigator != null && navigator.canPop())
-              FushiToolbarItem(
-                icon: FushiIcons.back,
-                label: MaterialLocalizations.of(context).backButtonTooltip,
-                onPressed: () => unawaited(navigator.maybePop()),
-              ),
-          ],
+          leading: fushiRouteBackLeading(context),
           actions: <List<FushiToolbarItem>>[if (actions.isNotEmpty) actions],
         ),
       ),

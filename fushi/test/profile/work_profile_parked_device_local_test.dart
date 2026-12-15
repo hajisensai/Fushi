@@ -70,13 +70,13 @@ void main() {
     final PreferencesRepository prefs = PreferencesRepository(db);
     await prefs.loadFromDb();
     expect(
-      lookupTtsFallbackVoiceOf(prefs),
+      lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'),
       const MiningTtsFallbackVoice.system(),
     );
 
     await openBook();
     expect(
-      lookupTtsFallbackVoiceOf(prefs),
+      lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'),
       const MiningTtsFallbackVoice.preset('en'),
       reason: '查词兜底跟作品配置',
     );
@@ -91,7 +91,7 @@ void main() {
       const MiningTtsFallbackVoice.preset('ja'),
     );
     expect(
-      lookupTtsFallbackVoiceOf(prefs),
+      lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'),
       const MiningTtsFallbackVoice.preset('ja'),
       reason: '会话内改了立即生效',
     );
@@ -104,7 +104,7 @@ void main() {
 
     vm.leaveWorkSession(reader);
     expect(
-      lookupTtsFallbackVoiceOf(prefs),
+      lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'),
       const MiningTtsFallbackVoice.system(),
     );
   });
@@ -115,10 +115,10 @@ void main() {
     await prefs.loadFromDb();
 
     await openBook();
-    expect(lookupTtsFallbackVoiceOf(prefs), isNull);
+    expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'), isNull);
     vm.leaveWorkSession(reader);
     expect(
-      lookupTtsFallbackVoiceOf(prefs),
+      lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'),
       const MiningTtsFallbackVoice.system(),
     );
   });
@@ -129,7 +129,7 @@ void main() {
 
     await openBook();
     expect(
-      lookupTtsFallbackVoiceOf(prefs),
+      lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'),
       const MiningTtsFallbackVoice.system(),
     );
   });

@@ -115,9 +115,12 @@ Future<({bool ok, String message})> verifyAniDbLogin(
         uiLocaleTag: kFallbackVideoMetadataLocale,
       );
   final AnidbUdpConfig udp = config.anidbUdpConfig;
-  if (!udp.isAvailable) {
-    throw ArgumentError(t.video_anidb_login_test_incomplete);
+  final List<AnidbUdpCredentialGap> gaps = udp.credentialGaps;
+  if (gaps.isNotEmpty) {
+    throw ArgumentError(aniDbLoginMissingMessage(gaps));
   }
+  // 用户侧已配齐时 isAvailable 只剩 host / 端口 / 超时这些代码常量，失败即编程错误。
+  assert(udp.isAvailable, 'AniDB UDP transport defaults are invalid');
   onStart?.call();
   final AnidbUdpFileClient client = AnidbUdpFileClient(config: udp);
   try {
@@ -139,6 +142,24 @@ Future<({bool ok, String message})> verifyAniDbLogin(
 }
 
 /// UDP 失败原因 → 设置页文案；与刮削报告里 `_hashFailureReason` 的分组一致。
+/// 「测试登录」前的缺项提示：逐项点名用户还要填的栏位（名称与设置页栏位标题一致），
+/// 不再用一句笼统的「用户名、密码及客户端」——那句漏了 UDP API Key，还误导用户去填
+/// 本该留空的客户端名称 / 版本。
+String aniDbLoginMissingMessage(List<AnidbUdpCredentialGap> gaps) =>
+    t.video_anidb_login_test_missing(
+      fields: gaps
+          .map(
+            (AnidbUdpCredentialGap gap) => switch (gap) {
+              AnidbUdpCredentialGap.username => t.video_anidb_username,
+              AnidbUdpCredentialGap.password => t.video_anidb_password,
+              AnidbUdpCredentialGap.apiKey => t.video_anidb_udp_api_key,
+              AnidbUdpCredentialGap.client =>
+                t.video_anidb_login_test_missing_client,
+            },
+          )
+          .join(t.video_anidb_login_test_missing_separator),
+    );
+
 String aniDbLoginFailureMessage(AnidbUdpException error) =>
     switch (error.reason) {
       AnidbUdpFailure.authentication => t.video_anidb_login_test_failed_auth,

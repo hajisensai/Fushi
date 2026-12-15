@@ -4323,7 +4323,8 @@ base class FushiDatabase extends _$FushiDatabase
         // `item_images.user_chosen` / `media_images.user_chosen`（拍板台 pr4608-chain，
         // 存量 0 = 刮削来源，段 8）、互联 host 的
         // progress-only 记录两表（拍板台 pr4665-chain，外部 PR #4665，段 9）、在线源章节式漫画
-        // 章状态的 progress-only 记录两表（同一拍板，外部 PR #4666，段 10）。见
+        // 章状态的 progress-only 记录两表（同一拍板，外部 PR #4666，段 10）、手改字幕覆盖层的
+        // 终点列 `video_subtitle_text_overrides.edited_end_ms`（拍板台 N1s4veFrjT，段 11）。见
         // migrations/v187/runner.dart；各段可重跑。
         await runV187Upgrade(
           db: this,

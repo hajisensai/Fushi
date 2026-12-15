@@ -5,7 +5,6 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi/src/epub/epub_edge_matcher.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:path/path.dart' as p;
 
 /// Analyzes adjacent image-only EPUB chapters for spread pairing.
 ///
@@ -78,10 +77,10 @@ class EpubSpreadAnalyzer {
   static String? _resolveImagePath(EpubBook book, int index) {
     final String? imgSrc = book.chapterImageSrc(index);
     if (imgSrc == null) return null;
-    final String chapterDir = p.dirname(book.chapters[index].href);
     // 书里的 src 是不可信数据：与资源服务同一个越界解析器，`../` 逃出解压根的不读。
+    // src 相对章节解析并解码只经 [resolveImageHref]（BUG-6206）。
     final File? file = book.extractRoot
-        ?.resolve(p.join(chapterDir, imgSrc))
+        ?.resolve(resolveImageHref(book.chapters[index].href, imgSrc))
         ?.file;
     return file != null && file.existsSync() ? file.path : null;
   }

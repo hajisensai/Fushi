@@ -172,7 +172,7 @@ abstract final class ServerOps {
         'Add a library root folder on the server (created if missing). Undo removes it again (the folder and its files stay).',
     risk: OpRisk.write,
     params: <OpParam>[
-      const OpParam.string(
+      const OpParam.readPath(
         'path',
         description: 'Absolute folder path on the server.',
         required: true,
@@ -853,7 +853,7 @@ abstract final class AdminEndpoints {
   // ── 设备备份（已配对设备经互联复制来的整份数据库，admin_device_backups.dart）──
   // `<设备键>[/<还原点 id>]` 整段原文交给处理器（[CtlPathStyle.spanRaw]），由它逐段解码、
   // 校验：空段、多余的段不是这组路由（404），尾斜杠不能把「删一份」变成「删整台设备」。
-  static const OpParam _deviceBackupPath = OpParam.string(
+  static const OpParam _deviceBackupPath = OpParam.entityRef(
     'path',
     description:
         'Device backup key, optionally followed by /<restore point id> '

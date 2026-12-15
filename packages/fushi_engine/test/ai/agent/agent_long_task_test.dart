@@ -27,8 +27,9 @@ class _Llm implements AgentLlm {
   @override
   Future<AiChatTurn> chat(
     List<AiChatMessage> messages,
-    List<AiChatToolSpec> tools,
-  ) async {
+    List<AiChatToolSpec> tools, {
+    Future<void>? cancelled,
+  }) async {
     requests.add(List<AiChatMessage>.of(messages));
     toolNames.add(<String>[for (final AiChatToolSpec t in tools) t.name]);
     return _turns.isEmpty

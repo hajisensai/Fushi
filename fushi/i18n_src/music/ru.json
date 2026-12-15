@@ -499,6 +499,8 @@
   "music_plugin_subtitle": "Плагин · v$version",
   "music_plugin_tags_show_all": "Все теги ($count)",
   "music_plugin_unplayable": "Нельзя воспроизвести",
+  "music_plugin_view_wide_cards": "Wide cards",
+  "music_plugin_wide_card_subtitles": "Subs",
   "music_plugins_broken": "Файлы плагина изменены или неполны; переустановите его",
   "music_plugins_cap_lyrics": "Тексты",
   "music_plugins_cap_lyrics_search": "Источник текстов",

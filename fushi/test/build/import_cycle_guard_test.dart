@@ -251,6 +251,18 @@ import '../helpers/source_corpus.dart';
 /// `ReaderFushiSource`（`saveShortcutRegistry` 经 `setPreference`），改成与读侧
 /// `loadShortcutRegistry` 同收 `PrefsCore` 后出环，仍是 591。
 ///
+/// 2026-12-15 integ/2026-12-15-batch 合流（69 条 PR）实测 597（+8）。不调上限，拆六条边：
+/// 导入后自动识别 `manga_import_auto_ocr`（AppModel 装配期 import）只为「还剩哪些待识别目标」
+/// import 了排 OCR 的 UI 路径 `manga_book_ocr`——识别状态层挪到叶子 `manga_ocr_status.dart`
+/// （`manga_book_ocr` 原样 re-export）；合集「选择要识别的卷」面板 `manga_ocr_volume_picker`
+/// 为排队收整个 AppModel——改收库与注入的排队回调，两个读 AppModel 的入口函数挪进
+/// `manga_book_ocr`；制卡去向选择 `mining_destination_chooser`（制卡链 import）与手动同步前置
+/// 检查 `manual_sync_preflight`（设置 CLI / ctl 路由 import）改收窄接口 `MiningDestinationHost` /
+/// `ManualSyncPreflightHost`（AppModel 实现）；首页「待发卡片」小组件本体不再为取张数 import
+/// 制卡链，Riverpod 装配挪回首页；台词窗「样式方案」页改收窄口 `GalHookTextStylePresetActions`
+/// （控制器实现）。剩下新进环的是互联 / 同步页的设置 CLI 两件（`interconnect_settings_cli`、
+/// `asset_transfer_cli`，设置 schema 整族本就在环里，同 2026-11-20），回到 591。
+///
 /// 红了：新加的 import 把底层模块接到了 UI / AppModel 上。把用到的东西挪到
 /// 更底层的文件，或改用参数 / 回调注入，不要调大上限、不要把文件从目录里豁免。
 const int kMaxCycleFiles = 591;

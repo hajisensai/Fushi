@@ -245,11 +245,13 @@ Fushi aşağıdaki projeler ve ekosistem üzerine kuruludur:
 
 ## Lisans
 
-GNU General Public License v3.0 altında dağıtılır. Ayrıntılar için bkz. [LICENSE](../../LICENSE).
+GNU General Public License v3.0 altında, 7. maddesi uyarınca ek koşullarla dağıtılır. Ayrıntılar için bkz. [LICENSE](../../LICENSE) ve [ADDITIONAL_TERMS.md](../../ADDITIONAL_TERMS.md). Bu koşullar, bu depodaki Fushi Authors tarafından yazılmış her kaynak dosyası için geçerlidir (ADDITIONAL_TERMS.md içindeki Scope bölümüne bakın).
+
+**Resmî Fushi sürümleri ücretsizdir.** Fushi için ödeme yaptıysanız size ücretsiz bir uygulama satılmıştır ve satıcı, GPL uyarınca size uygulamanın tam kaynak kodunu vermekle yükümlüdür. Resmî indirmeler: [GitHub Releases](https://github.com/hajisensai/Fushi/releases) ve [fushi.moe](https://fushi.moe).
 
 ## Bakımcı
 
-Fushi, [hajisensai](https://github.com/hajisensai) tarafından sürdürülmektedir. Web sitesi: [fushi.moe](https://fushi.moe). İletişim: [contact@fushi.moe](mailto:contact@fushi.moe).
+Fushi, [hajisensai](https://github.com/hajisensai) tarafından sürdürülmektedir. Web sitesi: [fushi.moe](https://fushi.moe). İletişim: [contact@fushi.moe](mailto:contact@fushi.moe). Fushi işinize yaradıysa geliştirmeyi, dağıtımı ve bakımı [GitHub Sponsors](https://github.com/sponsors/hajisensai) veya [Ko-fi](https://ko-fi.com/hajisensai) üzerinden destekleyebilirsiniz.
 
 <div align="center">
 

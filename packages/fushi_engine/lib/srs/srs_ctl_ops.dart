@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/srs/srs_ctl_routes.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -296,11 +297,12 @@ List<OpDescription> srsCtlOpDescriptions(
       method: 'POST',
       pattern: '$kSrsCtlRoot/notes/batch/card-type',
       summary:
-          'Batch-set the card type of Lapis / Fushi-card notes (the four '
+          'Batch-set the card type of Lapis / Fushi-card notes (the '
           'Is*Card front switches): word (front shows the word only), sentence, '
           'word-and-sentence (word + example sentence, the default for new '
-          'cards), click (tap to reveal the sentence) or audio. Notes whose type '
-          'has no such switches are skipped. Targets: notes (ids) or a search '
+          'cards), click (tap to reveal the sentence), audio, or cloze (the '
+          'sentence with the target word blanked out, no audio; Fushi-card '
+          'notes only). Notes whose type has no such switch are skipped. Targets: notes (ids) or a search '
           '(q / field / deck, same as ${op('srs.notes.search')}), max '
           '$kSrsCtlBatchNoteLimit '
           'notes. Use dryRun first to preview. Undo writes the old values back.',
@@ -312,7 +314,7 @@ List<OpDescription> srsCtlOpDescriptions(
           description: 'Card type.',
           required: true,
           enumValues: <String>[
-            for (final SrsCardType t in SrsCardType.values) t.wire,
+            for (final CardType t in CardType.values) t.wire,
           ],
         ),
         ..._noteBatchTargetParams(op('srs.notes.search')),

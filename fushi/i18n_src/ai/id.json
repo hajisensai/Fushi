@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "Host tidak punya penyedia AI yang bisa digunakan (atau yang dipilih telah dihapus). Atur satu di host",
   "ai_error_relay_operation_unsupported": "Penyedia host interconnect tidak bisa melakukan ini (hanya permintaan obrolan yang diteruskan)",
   "ai_error_relay_unavailable": "Perangkat ini tidak dapat menjangkau host interconnect untuk AI",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "Kunci API ditolak",
   "ai_error_unsupported_protocol": "Protokol penyedia ini tidak memiliki endpoint transkripsi (gunakan penyedia yang kompatibel dengan OpenAI)",
   "ai_feature_acquire": "Unduhan AI",

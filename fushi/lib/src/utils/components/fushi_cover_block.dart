@@ -16,6 +16,7 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/nsfw_cover_blur.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
+import 'package:fushi/src/utils/misc/backdrop_subject.dart';
 
 // =============================================================================
 // 封面色块卡（库页「拼贴 / 规整色块」布局，见 [ShellContentLayout]）。
@@ -697,8 +698,8 @@ class _FushiCoverBlockState extends State<FushiCoverBlock>
 
   /// 背景槽里那张图的图源：背景图 + 海报摆法取 [FushiCoverBlock.backdrop]，
   /// 横版摆法取首个封面；只认 `Image` / `FadeInImage`（[fushiCoverImageOf]）。
-  ImageProvider? _aspectSource() {
-    if (widget.backdropAspectRatio != null || _hasDisc) return null;
+  ImageProvider? _backdropImage() {
+    if (_hasDisc) return null;
     final Widget? source = _hasBackdrop
         ? widget.backdrop
         : (widget.art == FushiCoverBlockArt.landscape &&
@@ -707,6 +708,45 @@ class _FushiCoverBlockState extends State<FushiCoverBlock>
               : null);
     return source == null ? null : fushiCoverImageOf(source);
   }
+
+  /// 背景槽按图源探比例：调用方显式给了比例就不探。
+  ImageProvider? _aspectSource() =>
+      widget.backdropAspectRatio != null ? null : _backdropImage();
+
+  /// 背景图里的主体位置（[backdropSubjectCache]）；null = 没有清楚的主体，背景图
+  /// 按原样靠结束侧铺。
+  BackdropSubject? _subject;
+  ImageProvider? _subjectFor;
+
+  /// 主体位置还没算出来：背景图先不显示（[_revealBackdrop]），算出来再淡入到
+  /// 最终位置，不先按原摆法画一两帧再跳过去。分析要等的就是这张图解码，所以
+  /// 只比原来晚一两帧出现；缓存里有的（第二次起）直接显示。
+  bool _subjectPending = false;
+
+  void _resolveSubject() {
+    final ImageProvider? image = _backdropImage();
+    if (image == _subjectFor) return;
+    _subjectFor = image;
+    // 换了图：先取缓存里的，不留上一张的位置。
+    _subject = image == null ? null : backdropSubjectCache.peek(image);
+    _subjectPending = image != null && !backdropSubjectCache.isResolved(image);
+    if (!_subjectPending) return;
+    backdropSubjectCache.resolve(image!).then((BackdropSubject? s) {
+      if (!mounted || _subjectFor != image) return;
+      setState(() {
+        _subject = s;
+        _subjectPending = false;
+      });
+    });
+  }
+
+  /// 背景图在主体位置算出来之前透明，之后淡入（见 [_subjectPending]）。
+  Widget _revealBackdrop(Widget child) => AnimatedOpacity(
+    opacity: _subjectPending ? 0 : 1,
+    duration: fushiMotionDuration(context, FushiMotion.medium),
+    curve: FushiMotion.standard,
+    child: child,
+  );
 
   /// 前景封面槽（海报 / 书封）按比例定宽用的图源：首个封面（最前那本）。
   /// 横版摆法的首个封面是背景剧照、唱片摆法另有几何，不探。
@@ -723,6 +763,7 @@ class _FushiCoverBlockState extends State<FushiCoverBlock>
     final ImageConfiguration config = createLocalImageConfiguration(context);
     _backdropProbe.track(_aspectSource(), config);
     _coverProbe.track(_coverAspectSource(), config);
+    _resolveSubject();
   }
 
   /// 背景槽用的宽高比：调用方显式给的 → 解码出的 → 16:9。
@@ -826,13 +867,18 @@ class _FushiCoverBlockState extends State<FushiCoverBlock>
     Size size,
     TextDirection direction,
   ) {
-    // 几何一律按 LTR（封面在左 / 在右与设计稿一致）算，RTL 整体水平镜像。
+    // 几何一律按 LTR（封面在左 / 在右与设计稿一致）算，RTL 整体水平镜像。图本身
+    // 不镜像，所以主体位置先镜像进 LTR 坐标，镜像回来后正好落在 RTL 的空处。
+    final BackdropSubject? ltrSubject = direction == TextDirection.rtl
+        ? _subject?.mirrored
+        : _subject;
     final _BlockGeometry ltrGeo = _posterLead
         ? _BlockGeometry.backdropPoster(
             widget.size,
             size,
             _backdropAspect,
             coverAspect: _coverAspect,
+            backdropSubject: ltrSubject,
           )
         : _BlockGeometry.of(
             widget.art,
@@ -841,6 +887,7 @@ class _FushiCoverBlockState extends State<FushiCoverBlock>
             coverCount: widget.covers.length,
             backdropAspect: _backdropAspect,
             coverAspect: _coverAspect,
+            backdropSubject: ltrSubject,
           );
     final _BlockGeometry geo = direction == TextDirection.rtl
         ? ltrGeo.mirrored(size.width)
@@ -976,7 +1023,7 @@ class _FushiCoverBlockState extends State<FushiCoverBlock>
         if (_hasBackdrop) ...<Widget>[
           _posed(
             geo.slots.first,
-            _fadedBackdrop(widget.backdrop!, direction, geo.backdropFadeStart),
+            _revealBackdrop(_fadedBackdrop(widget.backdrop!, direction, geo)),
           ),
           _shade(colors),
         ],
@@ -995,7 +1042,7 @@ class _FushiCoverBlockState extends State<FushiCoverBlock>
         _posed(
           geo.slots.first,
           _withCoverOverlay(
-            _fadedBackdrop(covers.first, direction, geo.backdropFadeStart),
+            _revealBackdrop(_fadedBackdrop(covers.first, direction, geo)),
           ),
         ),
         _shade(colors),
@@ -1036,19 +1083,19 @@ class _FushiCoverBlockState extends State<FushiCoverBlock>
   }
 
   /// 横版背景图：起始缘（LTR 左 / RTL 右）渐隐进色块。图按原比例铺满槽、不裁，
-  /// 渐隐从槽在色块里**露出来的**起始缘（[fadeStart]，槽比色块宽时左段在块外）
-  /// 起，走余下的 45% 到全显。
+  /// 渐隐从槽在色块里**露出来的**起始缘起，走露出段的 45% 到全显
+  /// （[_BlockGeometry.backdropFadeStart] / [_BlockGeometry.backdropFadeEnd]）。
   Widget _fadedBackdrop(
     Widget image,
     TextDirection direction,
-    double fadeStart,
+    _BlockGeometry geo,
   ) => ShaderMask(
     blendMode: BlendMode.dstIn,
     shaderCallback: (Rect r) => LinearGradient(
       begin: AlignmentDirectional.centerStart,
       end: AlignmentDirectional.centerEnd,
       colors: const <Color>[Color(0x00000000), Color(0xFF000000)],
-      stops: <double>[fadeStart, fadeStart + (1 - fadeStart) * 0.45],
+      stops: <double>[geo.backdropFadeStart, geo.backdropFadeEnd],
     ).createShader(r, textDirection: direction),
     child: SizedBox.expand(child: image),
   );
@@ -1158,6 +1205,54 @@ Rect _mirrorRect(Rect rect, double width) =>
 /// 背景图 + 海报摆法里，斜放海报（静止 / 悬停姿态）的外接框离色块边缘的最小距离。
 const double _kPosterEdgeMargin = 4;
 
+/// 背景图里认出主体（[BackdropSubject]）时，主体重心要落到的位置（占色块宽，
+/// 从起始侧量）：文字区从封面后起、左对齐排，结束侧那三成是色块里唯一不压字
+/// 也不压封面的地方。
+const double kFushiCoverBlockBackdropSubjectAnchor = 0.72;
+
+/// 背景图起始缘渐隐的长度占**露在色块里那段**图宽的比例。
+const double _kBackdropFadeShare = 0.45;
+
+/// 横版背景图槽在宽 [width]、高 [height] 的色块里的位置（按 LTR 算）。
+///
+/// 图按原比例 [aspect] 铺满整高（槽宽 = 高 × 比例，不从上下裁）。默认靠结束侧
+/// 铺：结束缘贴色块结束缘，槽比色块宽时起始段落在块外。认出主体时把图往结束侧
+/// 挪，让主体重心落到 [kFushiCoverBlockBackdropSubjectAnchor]，代价是裁掉图的
+/// 结束段；但只挪不缩：
+/// - 结束缘永远盖住色块结束缘（不露出槽外的色块底）——所以只会往结束侧挪，主体
+///   本来就在结束侧的图不动；
+/// - 主体右缘（[BackdropSubject.end]）不出色块。
+///
+/// [fadeStart] / [fadeEnd] 是起始缘渐隐的起止（占槽宽的比例）：从槽在色块里
+/// **露出来的**起始缘起，走露出段的 [_kBackdropFadeShare]。
+@visibleForTesting
+({Rect rect, double fadeStart, double fadeEnd})
+fushiCoverBlockBackdropPlacement(
+  double width,
+  double height,
+  double aspect, {
+  BackdropSubject? subject,
+}) {
+  final double sw = height * (aspect > 0 ? aspect : 16 / 9);
+  double left = width - sw;
+  if (subject != null) {
+    final double wanted =
+        width * kFushiCoverBlockBackdropSubjectAnchor - subject.center * sw;
+    final double keepSubject = width - subject.end * sw;
+    left = math.max(left, math.min(wanted, keepSubject));
+  }
+  final double shownLeft = math.max(left, 0);
+  final double shownRight = math.min(left + sw, width);
+  final double fadeStart = (shownLeft - left) / sw;
+  return (
+    rect: Rect.fromLTWH(left, 0, sw, height),
+    fadeStart: fadeStart,
+    fadeEnd:
+        fadeStart +
+        math.max(0.0, shownRight - shownLeft) * _kBackdropFadeShare / sw,
+  );
+}
+
 /// [slot] 按姿态 [pose] 变换（绕 [_CoverSlot.origin] 旋转 / 缩放、再平移，与
 /// `_posed` 的 [Transform] 同一算式）后四个角的外接框。
 Rect _poseBounds(_CoverSlot slot, _Pose pose) {
@@ -1209,22 +1304,29 @@ class _BlockGeometry {
     required this.coverRadius,
     required this.titleLines,
     this.backdropFadeStart = 0,
+    this.backdropFadeEnd = _kBackdropFadeShare,
   });
 
-  /// 横版背景图槽（V1）：图按原比例铺满整高，槽宽 = 块高 × [aspect]，靠右对齐
-  /// （槽比色块宽时左段落在块外、被色块裁掉，再沉进渐隐）。悬停只以右缘为轴
-  /// 放大，不横移——横移会把右缘拉进来、露出槽外的色块底。
-  static (_CoverSlot, double) _backdropSlot(double w, double h, double aspect) {
-    final double sw = h * (aspect > 0 ? aspect : 16 / 9);
+  /// 横版背景图槽（V1）：位置见 [fushiCoverBlockBackdropPlacement]（按原比例铺满
+  /// 整高，默认靠右，认出主体时往右挪到主体落进空处）。悬停只以右缘为轴放大，
+  /// 不横移——横移会把右缘拉进来、露出槽外的色块底。
+  static (_CoverSlot, double, double) _backdropSlot(
+    double w,
+    double h,
+    double aspect,
+    BackdropSubject? subject,
+  ) {
+    final ({Rect rect, double fadeStart, double fadeEnd}) placed =
+        fushiCoverBlockBackdropPlacement(w, h, aspect, subject: subject);
     return (
       _CoverSlot(
-        rect: Rect.fromLTWH(w - sw, 0, sw, h),
+        rect: placed.rect,
         rest: const _Pose(),
         hover: const _Pose(scale: 1.06),
         origin: Alignment.centerRight,
       ),
-      // 渐隐从露出来的起始缘起（槽在块外那段的占比）。
-      sw > w ? (sw - w) / sw : 0,
+      placed.fadeStart,
+      placed.fadeEnd,
     );
   }
 
@@ -1235,6 +1337,7 @@ class _BlockGeometry {
     required int coverCount,
     double backdropAspect = 16 / 9,
     double? coverAspect,
+    BackdropSubject? backdropSubject,
   }) {
     final double w = box.width;
     final double h = box.height;
@@ -1293,10 +1396,11 @@ class _BlockGeometry {
         );
       case FushiCoverBlockArt.landscape:
         // 横版剧照：按原比例靠右铺满整高，左缘渐隐；文字压在底部压暗上。
-        final (_CoverSlot slot, double fade) = _backdropSlot(
+        final (_CoverSlot slot, double fade, double fadeEnd) = _backdropSlot(
           w,
           h,
           backdropAspect,
+          backdropSubject,
         );
         return _BlockGeometry(
           slots: <_CoverSlot>[slot],
@@ -1304,6 +1408,7 @@ class _BlockGeometry {
           coverRadius: 0,
           titleLines: lines,
           backdropFadeStart: fade,
+          backdropFadeEnd: fadeEnd,
         );
       case FushiCoverBlockArt.book:
         // 书：左侧扇形（设计稿 `.bk .fan`），右侧文字。
@@ -1457,6 +1562,7 @@ class _BlockGeometry {
     Size box,
     double aspect, {
     double? coverAspect,
+    BackdropSubject? backdropSubject,
   }) {
     final double w = box.width;
     final double h = box.height;
@@ -1498,9 +1604,15 @@ class _BlockGeometry {
       );
     }
     final Rect poster = Rect.fromLTWH(left, (h - ph) / 2, pw, ph);
-    final (_CoverSlot backdrop, double fade) = _backdropSlot(w, h, aspect);
+    final (_CoverSlot backdrop, double fade, double fadeEnd) = _backdropSlot(
+      w,
+      h,
+      aspect,
+      backdropSubject,
+    );
     return _BlockGeometry(
       backdropFadeStart: fade,
+      backdropFadeEnd: fadeEnd,
       slots: <_CoverSlot>[
         backdrop,
         _CoverSlot(rect: poster, rest: rest, hover: hover),
@@ -1525,6 +1637,7 @@ class _BlockGeometry {
     coverRadius: coverRadius,
     titleLines: titleLines,
     backdropFadeStart: backdropFadeStart,
+    backdropFadeEnd: backdropFadeEnd,
   );
 
   /// 封面槽，按 [slots] 序：首个 = 最前那张。
@@ -1533,8 +1646,10 @@ class _BlockGeometry {
   final double coverRadius;
   final int titleLines;
 
-  /// 横版背景图渐隐的起点（占槽宽的比例，见 [_backdropSlot]）。
+  /// 横版背景图渐隐的起点 / 全显点（占槽宽的比例，见
+  /// [fushiCoverBlockBackdropPlacement]）。
   final double backdropFadeStart;
+  final double backdropFadeEnd;
 }
 
 /// 唱片摆法的几何：方形封面（边长 S）在起始侧垂直居中，唱片（0.94 S）垫在封面

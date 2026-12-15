@@ -17,6 +17,7 @@ import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -65,7 +66,7 @@ class KavitaBrowsePage extends ConsumerWidget {
       title: t.kavita_settings_title,
       automaticallyImplyLeading: false,
       headerCompact: true,
-      leading: BackButton(
+      leading: FushiRouteBackButton(
         key: const ValueKey<String>('kavita_browse_back'),
         onPressed: () => Navigator.of(context).maybePop(),
       ),
@@ -190,7 +191,7 @@ class _KavitaLibrariesPageState extends State<KavitaLibrariesPage> {
     title: widget.server.displayName,
     automaticallyImplyLeading: false,
     headerCompact: true,
-    leading: BackButton(
+    leading: FushiRouteBackButton(
       key: const ValueKey<String>('kavita_libraries_back'),
       onPressed: () => Navigator.of(context).maybePop(),
     ),
@@ -406,7 +407,7 @@ class _KavitaSeriesGridPageState extends ConsumerState<KavitaSeriesGridPage> {
     title: widget.library.name,
     automaticallyImplyLeading: false,
     headerCompact: true,
-    leading: BackButton(
+    leading: FushiRouteBackButton(
       key: const ValueKey<String>('kavita_series_back'),
       onPressed: () => Navigator.of(context).maybePop(),
     ),

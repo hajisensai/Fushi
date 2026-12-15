@@ -20,6 +20,8 @@ import 'package:fushi/src/floating_ball/screen_ocr_card_frame.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart';
+import 'package:fushi/src/mining/immersion_payload_mining.dart';
+import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -797,10 +799,13 @@ mixin DictionaryPageMixin {
 
   /// 按 [miningAudioSnapshot] 截出本次制卡的句子音频；没有快照 / 截不出返回 null。
   /// [overrides] 带着查词卡「调整句子音频」面板拖出的起止偏移（拍板
-  /// design-cross-app-audio-trim-ui），或高级制卡的「不要句子音频」。
+  /// design-cross-app-audio-trim-ui），或高级制卡的「不要句子音频」。[into] = 这次覆写的
+  /// 那条现存笔记（新建不给）：要不要音频按它自己的笔记类型判。
   Future<({String path, Directory dir})?> _prepareMiningSentenceAudio(
-    MiningRequestOverrides? overrides,
-  ) async {
+    BaseAnkiRepository repo,
+    MiningRequestOverrides? overrides, {
+    ExistingNoteTarget? into,
+  }) async {
     final Future<CrossAppAudioSnapshot?>? pending = miningAudioSnapshot;
     if (pending == null) return null;
     final CrossAppAudioSnapshot? snapshot = await pending;
@@ -808,6 +813,8 @@ mixin DictionaryPageMixin {
     return CrossAppAudioCapture.instance.prepareSentenceAudio(
       snapshot,
       overrides: overrides,
+      repo: repo,
+      into: into,
       audioFormat: _mixinPrefs.miningAudioFormat,
     );
   }
@@ -836,7 +843,7 @@ mixin DictionaryPageMixin {
       overrides,
     );
     final ({String path, Directory dir})? audio =
-        await _prepareMiningSentenceAudio(overrides);
+        await _prepareMiningSentenceAudio(repo, overrides);
     try {
       return await _mineEntryWithCover(repo, fields, cover?.path, audio?.path);
     } finally {
@@ -865,18 +872,55 @@ mixin DictionaryPageMixin {
       sourceLink: sourceLink,
       sourceUrl: miningSourceUrl,
     );
-    // TODO-1325 #6：制卡可能要走网络（AnkiConnect）+ 下音频，先弹「制卡中…」蓝色
-    // pending toast 给即时反馈；结果 toast 会顶替它。
+    showMinePendingToast(fields);
+    final MineOutcome outcome = await repo.mineEntry(
+      rawPayloadJson: jsonEncode(fields),
+      context: miningContext,
+    );
+    return _presentMineOutcome(repo, fields, outcome);
+  }
+
+  /// TODO-1325 #6：制卡可能要走网络（AnkiConnect）+ 下音频 / 取页面素材，先弹「制卡中…」
+  /// 蓝色 pending toast 给即时反馈；结果 toast 会顶替它。
+  void showMinePendingToast(Map<String, String> fields) {
     FushiToast.showMine(
       msg: t.card_mining_pending,
       status: MineToastStatus.pending,
       term: fields['expression'],
       reading: fields['reading'],
     );
-    final outcome = await repo.mineEntry(
-      rawPayloadJson: jsonEncode(fields),
-      context: miningContext,
+  }
+
+  /// 带媒体的本机制卡（app 内浏览器扩展查词弹窗：页面解码帧 + 字幕时间窗 + 可裁原始流）。
+  ///
+  /// 媒体管线与互联主机替扩展制卡同一条（[mineImmersionPayload]），但落卡仓库是**本机**
+  /// 制卡链（[ankiRepositoryProvider]：离线缓存、自动重排、待发队列、后台制卡、制卡到已配对
+  /// 设备、作品级配置），结局与纯文本制卡走同一个呈现口。调用方先弹过
+  /// [showMinePendingToast]（取素材要时间）。
+  Future<MinePopupResult> mineEntryWithImmersionPayload(
+    Map<String, String> fields,
+    ImmersionMinePayload payload,
+  ) async {
+    final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
+    final ImmersionMineAttempt attempt = await mineImmersionPayload(
+      payload,
+      repo: repo,
+      settings: immersionMiningMediaSettingsOf(_mixinPrefs),
     );
+    final MineOutcome outcome = switch (attempt) {
+      ImmersionMineLanded(:final MineOutcome outcome) => outcome,
+      ImmersionMineAborted() => attempt.toMineOutcome(),
+    };
+    return _presentMineOutcome(repo, fields, outcome);
+  }
+
+  /// 一次新制卡结局的**唯一**呈现口（纯文本与带媒体两条路共用）：统计、例句历史、结果
+  /// toast（带撤销 / 查看队列 / 打开复习）与回给弹窗的 [MinePopupResult]。
+  MinePopupResult _presentMineOutcome(
+    BaseAnkiRepository repo,
+    Map<String, String> fields,
+    MineOutcome outcome,
+  ) {
     // 牌组名由后端随成功结果带回（outcome.deckName，BUG-1549）。
     final described = describeMineOutcome(outcome);
     // 制卡成功计入统计（按来源 book/video）。失败不影响制卡结果，吞掉并记日志。
@@ -929,7 +973,11 @@ mixin DictionaryPageMixin {
       overrides,
     );
     final ({String path, Directory dir})? audio =
-        await _prepareMiningSentenceAudio(overrides);
+        await _prepareMiningSentenceAudio(
+          repo,
+          overrides,
+          into: ExistingNoteTarget.note(noteId),
+        );
     try {
       return await _updateEntryWithCover(
         repo,
@@ -1107,6 +1155,11 @@ mixin DictionaryPageMixin {
     final repo = ref.read(ankiRepositoryProvider);
     return repo.openWordInAnki(expression, reading);
   }
+
+  /// 「复制当前句」的车道入口（与 reader 车道 [BaseSourcePageState.onCopySentenceFromPopup]
+  /// 对称）：回传本表面宿主级查词语境 [favoriteLookupContext] 的那一句，没有就空串。
+  Future<String> onCopySentenceFromPopup() async =>
+      favoriteLookupContext?.sentence ?? '';
 
   /// 把一次成功制卡计入统计（按 [dictionarySourceType]）。
   ///
@@ -1647,6 +1700,7 @@ mixin DictionaryPageMixin {
           onQueueOverwrite: (Map<String, String> fields) =>
               onQueueOverwrite(miningFieldsForLayer(index, controller, fields)),
           onOpenInAnki: onOpenInAnki,
+          onCopySentence: onCopySentenceFromPopup,
           onFavoriteEntry: onFavoriteEntry,
           onFavoriteCheck: onFavoriteCheck,
           // TODO-270 E：支持草稿的表面（视频覆写 [onAppendSentenceToDraft] 返回非空）

@@ -71,6 +71,8 @@ IconData readerControlItemIcon(ReaderControlItem item) {
       return FushiIcons.forward10;
     case ReaderControlItem.audiobookFollow:
       return FushiIcons.link;
+    case ReaderControlItem.floatingLyric:
+      return FushiIcons.subtitles;
   }
 }
 
@@ -114,6 +116,8 @@ String readerControlItemLabel(ReaderControlItem item) {
       return t.reader_control_item_seek_forward;
     case ReaderControlItem.audiobookFollow:
       return t.audiobook_follow_audio;
+    case ReaderControlItem.floatingLyric:
+      return t.floating_lyric_toggle_action;
   }
 }
 

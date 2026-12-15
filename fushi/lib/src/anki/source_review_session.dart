@@ -94,6 +94,21 @@ class SourceReviewSession extends ChangeNotifier {
     }
   }
 
+  /// 这次改卡写进的那条笔记：带本会话出处身份的出处笔记。
+  ExistingNoteTarget get _target => ExistingNoteTarget.source(link.sourceId);
+
+  /// 出处笔记实际用的字段映射（按它自己的笔记类型，连同它住在哪）。本会话的 [mine] 按
+  /// 那条笔记渲染候选字段，与页面当前制卡落点的笔记类型无关，所以要问 [repository]
+  /// 而不是页面的制卡仓库。null = 无法判定（出处读不到 / 在别的设备上）。
+  Future<MiningFieldMappings?> effectiveFieldMappings({
+    MiningRequestOverrides? overrides,
+  }) => repository.effectiveFieldMappings(overrides: overrides, into: _target);
+
+  /// 这次改卡要不要抽句子音频（判据同 [BaseAnkiRepository.wantsSentenceAudio]，按出处
+  /// 笔记自己的类型）。
+  Future<bool> wantsSentenceAudio({MiningRequestOverrides? overrides}) =>
+      repository.wantsSentenceAudio(overrides: overrides, into: _target);
+
   Future<AnkiSourceNote> _readOriginal() async {
     final AnkiSourceNote? original = await repository.readSourceNote(
       link.sourceId,

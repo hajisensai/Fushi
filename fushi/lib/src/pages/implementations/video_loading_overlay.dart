@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/floating_ball/floating_ball_lane.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
@@ -58,7 +59,7 @@ class VideoLoadingOverlay extends StatelessWidget {
           Align(
             alignment: AlignmentDirectional.topStart,
             child: FushiIconButtonControl(
-              icon: const FushiIcon(Icons.arrow_back),
+              icon: const FushiIcon(FushiIcons.back),
               tooltip: MaterialLocalizations.of(context).backButtonTooltip,
               color: cs.onSurface,
               onPressed: onBack,

@@ -191,6 +191,24 @@ class LeaderboardService extends ChangeNotifier {
   /// 本机账户（上传开关 / 上次同步时刻等）；未开启为 null。
   LeaderboardLocalAccount? get account => _account;
 
+  /// 自己的公开主页（服务端只读网页 `/u/<id>`，匿名可看，可见性由服务端按账户设置裁）；
+  /// 未开启为 null。
+  Uri? get publicProfileUrl {
+    final LeaderboardClient? client = _client;
+    final LeaderboardLocalAccount? account = _account;
+    if (client == null || account == null) return null;
+    return LeaderboardClient.shareUserUrl(client.baseUrl, account.accountId);
+  }
+
+  /// 书架上一部本地作品（[LocalShelfKey]）在排行榜上的公开作品页 `/w/<id>`：按上次成功
+  /// 同步时服务端落到的 workId 反查，没开启 / 还没同步上去为 null。
+  Uri? publicWorkUrl(String localKey) {
+    final LeaderboardClient? client = _client;
+    final String? workId = _account?.syncState.entries[localKey]?.workId;
+    if (client == null || workId == null || workId.isEmpty) return null;
+    return LeaderboardClient.shareWorkUrl(client.baseUrl, workId);
+  }
+
   /// 已解析到的本实例所属 Profile id；[load] 还没解析完前为 null。
   int? get resolvedProfileId => _resolvedProfileId;
 

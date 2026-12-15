@@ -66,11 +66,35 @@ std::string term_meta_bank_neko() {
          "\",\"pitches\":[{\"position\":0},{\"position\":2}]}]]";
 }
 
+void expect_meta_type(const char* name, std::vector<fushi_test::ZipFile> banks, const char* expected) {
+  banks.push_back({"index.json", index_json(name)});
+  const std::string zip_path = fushi_test::write_zip(name, banks);
+  if (zip_path.empty()) {
+    fail("could not write meta fixture zip");
+    return;
+  }
+  const ImportResult r = dictionary_importer::import(zip_path, fushi_test::temp_dir() + "/hoshi_freqpitch_out");
+  if (!r.success || r.detected_type != expected) {
+    std::fprintf(stderr, "FAIL %s: imported=%d, detected '%s', expected '%s'\n", name, r.success,
+                 r.detected_type.c_str(), expected);
+    ++g_fail;
+  }
+}
+
 }  // namespace
 
 int main() {
   const std::string out_dir = fushi_test::temp_dir() + "/hoshi_freqpitch_out";
   const char* kTitle = "FreqPitchDict";
+  const std::string freq = R"([["cat","freq",45]])";
+  const std::string ipa = R"([["cat","ipa",{"reading":"cat","transcriptions":[{"ipa":"kæt"}]}]])";
+  expect_meta_type("EmptyTerms", {{"term_bank_1.json", "[]"}, {"term_meta_bank_1.json", freq}}, "frequency");
+  expect_meta_type("EmptyKanji", {{"kanji_bank_1.json", "[]"}, {"term_meta_bank_1.json", ipa}}, "pitch");
+  expect_meta_type("EmptyFirstMeta", {{"term_meta_bank_1.json", "[]"}, {"term_meta_bank_2.json", freq}}, "frequency");
+  expect_meta_type("UnknownFirst", {{"term_meta_bank_1.json", R"([["cat","extra",0],["cat","freq",45]])"}},
+                   "frequency");
+  expect_meta_type("PitchFirst", {{"term_meta_bank_1.json", ipa}, {"term_meta_bank_2.json", freq}}, "pitch");
+  expect_meta_type("FreqFirst", {{"term_meta_bank_1.json", term_meta_bank_neko()}}, "frequency");
 
   std::vector<fushi_test::ZipFile> files = {
       {"index.json", index_json(kTitle)},
@@ -88,6 +112,7 @@ int main() {
                    r.errors.empty() ? "(no error)" : r.errors.front().c_str());
       ++g_fail;
     } else {
+      if (r.detected_type != "term") fail("term dictionary with metadata misclassified");
       expect_eq_int("term_count", static_cast<int>(r.term_count), 1);
       expect_eq_int("freq_count", static_cast<int>(r.freq_count), 1);
       expect_eq_int("pitch_count", static_cast<int>(r.pitch_count), 1);

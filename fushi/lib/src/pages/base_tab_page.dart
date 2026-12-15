@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/media_type.dart';
 import 'package:fushi/src/pages/base_module_tab_page.dart';
@@ -79,7 +80,7 @@ abstract class BaseTabPageState<T extends BaseTabPage>
     return FushiIconButton(
       size: textTheme.titleLarge?.fontSize,
       tooltip: t.back,
-      icon: Icons.arrow_back,
+      icon: FushiIcons.back,
       onTap: onTap,
     );
   }

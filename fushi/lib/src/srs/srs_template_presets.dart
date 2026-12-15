@@ -3,14 +3,18 @@
 ///
 /// - 反向（产出）：正面是意思，背面是单词——考「想表达时写不写得出」；
 /// - 听力：正面只放音频，背面是单词——考「听到能不能认出来」；没有音频的笔记正面为空、不出这张卡；
+/// - 挖空：正面是挖掉目标词（例句里的粗体）的例句、提示默认折叠，背面是完整例句与单词——考「在语境里
+///   想不想得起这个词」。笔记自己的卡型不变，只是每条笔记多出一张挖空卡（用户反馈「或者在复习设置里
+///   开挖空」的那一半；另一半是制卡时选挖空卡型，见 `CardType.cloze`）；没有例句的笔记不出这张卡；
 /// - 空白：正面先空着（不引用任何字段 = 对任何笔记都是空卡、不出卡），在模板编辑器里放上要考的内容才出卡。
 ///
 /// 预设按这个笔记类型的字段自动映射（词条 / 释义 / 音频字段），映射不上的预设标为不可用并说明缺什么；
 /// 正面与已有模板相同的预设同样不可用（[SrsTemplatePreset.duplicateOf]）。
 ///
-/// 普通笔记类型用可视化模板的块编译（模板编辑器的可视化页能接着调）；内置 Fushi 卡片的反向 / 空白用区块
-/// 布局（复习时走原生卡面、模板编辑器的区块布局里能接着调），听力正面用一段只放单词音频的 HTML（原生卡面的
-/// 正面不画字段里的音频，这一面走网页卡面）；背面沿用第一个模板认得出的背面布局，认不出用默认背面。
+/// 普通笔记类型用可视化模板的块编译（模板编辑器的可视化页能接着调；挖空用字段块的「挖空」开关）；内置
+/// Fushi 卡片用区块布局（复习时走原生卡面、模板编辑器的区块布局里能接着调）：反向 / 听力是字段区块，
+/// 挖空是**固定成挖空卡型的题面区块**（`kFushiOptCard`，不看笔记的卡型开关）+ 提示区块；背面沿用第一个
+/// 模板认得出的背面布局，认不出用默认背面。
 library;
 
 import 'package:fushi_anki/fushi_anki_core.dart'
@@ -18,8 +22,13 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         FushiCardFieldItem,
         FushiCardFieldStyle,
         FushiCardSide,
+        CardType,
         FieldRoleConsumer,
+        FushiCardBlockItem,
+        FushiCardFrontBlock,
+        FushiCardItem,
         FushiFieldRole,
+        kFushiOptCard,
         fieldRoleMentionedIn,
         fieldRoleFor,
         fushiCardBackLayoutOf,
@@ -36,7 +45,7 @@ import 'package:fushi/src/srs/srs_field_catalog.dart';
 import 'package:fushi/src/srs/srs_visual_template.dart';
 
 /// 预设的种类。
-enum SrsTemplatePresetKind { reverse, listening, blank }
+enum SrsTemplatePresetKind { reverse, listening, cloze, blank }
 
 /// 一个预设：可用时 [front] / [back] 是存储形态（`{{fld:<id>}}` 引用）的模板正文。
 class SrsTemplatePreset {
@@ -47,6 +56,8 @@ class SrsTemplatePreset {
     this.term,
     this.meaning,
     this.audio,
+    this.sentence,
+    this.hint,
     this.duplicateOf,
   });
 
@@ -59,13 +70,18 @@ class SrsTemplatePreset {
   final SrsFieldDef? meaning;
   final SrsFieldDef? audio;
 
+  /// 挖空用：例句字段（必需）与提示字段（可选，正面折叠显示）。
+  final SrsFieldDef? sentence;
+  final SrsFieldDef? hint;
+
   /// 正面与这个已有模板相同（加了也只是重复卡）；null = 不重复。
   final SrsTemplateDef? duplicateOf;
 
-  /// 缺了必需的字段（反向缺释义 / 词条，听力缺音频 / 词条）。
+  /// 缺了必需的字段（反向缺释义 / 词条，听力缺音频 / 词条，挖空缺例句 / 词条）。
   bool get missingField => switch (kind) {
     SrsTemplatePresetKind.reverse => term == null || meaning == null,
     SrsTemplatePresetKind.listening => term == null || audio == null,
+    SrsTemplatePresetKind.cloze => term == null || sentence == null,
     SrsTemplatePresetKind.blank => false,
   };
 
@@ -138,6 +154,20 @@ SrsFieldDef? _meaningField(SrsNoteTypeView type, SrsFieldDef? term) {
       .firstOrNull;
 }
 
+/// 字段角色为 [role] 的第一个文字字段（按 [FieldRoleConsumer.templatePreset] 认），排除 [except]。
+SrsFieldDef? _roleField(
+  SrsNoteTypeView type,
+  FushiFieldRole role, {
+  SrsFieldDef? except,
+}) => type.fields
+    .where(
+      (SrsFieldDef f) =>
+          f.id != except?.id &&
+          _isContent(f) &&
+          fieldRoleFor(f.name, FieldRoleConsumer.templatePreset) == role,
+    )
+    .firstOrNull;
+
 SrsFieldDef? _audioField(SrsNoteTypeView type) {
   final List<SrsFieldDef> audio = <SrsFieldDef>[
     for (final SrsFieldDef f in type.fields)
@@ -147,7 +177,7 @@ SrsFieldDef? _audioField(SrsNoteTypeView type) {
       audio.firstOrNull;
 }
 
-/// [type] 可用的起点预设（反向、听力、空白，顺序固定）。填空类型只有一个模板，返回空表。
+/// [type] 可用的起点预设（反向、听力、挖空、空白，顺序固定）。填空类型只有一个模板，返回空表。
 List<SrsTemplatePreset> srsTemplatePresets(SrsNoteTypeView type) {
   if (type.isCloze) return const <SrsTemplatePreset>[];
   final Map<String, String> nameToId = <String, String>{
@@ -161,6 +191,8 @@ List<SrsTemplatePreset> srsTemplatePresets(SrsNoteTypeView type) {
     SrsTemplatePresetKind kind, {
     SrsFieldDef? meaning,
     SrsFieldDef? audio,
+    SrsFieldDef? sentence,
+    SrsFieldDef? hint,
     required ({String front, String back}) Function() body,
   }) {
     final SrsTemplatePreset bare = SrsTemplatePreset(
@@ -168,6 +200,8 @@ List<SrsTemplatePreset> srsTemplatePresets(SrsNoteTypeView type) {
       term: term,
       meaning: meaning,
       audio: audio,
+      sentence: sentence,
+      hint: hint,
     );
     if (bare.missingField) return bare;
     final ({String front, String back}) b = body();
@@ -178,6 +212,8 @@ List<SrsTemplatePreset> srsTemplatePresets(SrsNoteTypeView type) {
       term: term,
       meaning: meaning,
       audio: audio,
+      sentence: sentence,
+      hint: hint,
       duplicateOf: srsTemplatesWithSameFront(
         type,
         '',
@@ -221,6 +257,25 @@ List<SrsTemplatePreset> srsTemplatePresets(SrsNoteTypeView type) {
                 field: termAudio!.name,
                 style: FushiCardFieldStyle.audio,
               ),
+            ]),
+          ),
+          back: back,
+        ),
+      ),
+      // 挖空：题面区块固定成挖空卡型（不看笔记的卡型开关，Anki 里同样只出挖空那一段）+ 提示区块
+      // （有效卡型是挖空，提示默认折叠）。例句字段是内置字段、恒在。
+      preset(
+        SrsTemplatePresetKind.cloze,
+        sentence: _fushiField(type, FushiFieldRole.sentence),
+        hint: _fushiField(type, FushiFieldRole.hint),
+        body: () => (
+          front: ids(
+            fushiCardTemplateFor(FushiCardSide.front, <FushiCardItem>[
+              FushiCardBlockItem(
+                FushiCardFrontBlock.prompt,
+                options: <String, String>{kFushiOptCard: CardType.cloze.wire},
+              ),
+              FushiCardBlockItem(FushiCardFrontBlock.hint),
             ]),
           ),
           back: back,
@@ -275,6 +330,12 @@ List<SrsTemplatePreset> srsTemplatePresets(SrsNoteTypeView type) {
   );
   final SrsFieldDef? meaning = _meaningField(type, term);
   final SrsFieldDef? audio = _audioField(type);
+  final SrsFieldDef? sentence = _roleField(
+    type,
+    FushiFieldRole.sentence,
+    except: term,
+  );
+  final SrsFieldDef? hint = _roleField(type, FushiFieldRole.hint, except: term);
   return <SrsTemplatePreset>[
     preset(
       SrsTemplatePresetKind.reverse,
@@ -290,11 +351,90 @@ List<SrsTemplatePreset> srsTemplatePresets(SrsNoteTypeView type) {
       body: () =>
           (front: frontWith(audio!, SrsVisualSize.body), back: backWith(audio)),
     ),
+    preset(
+      SrsTemplatePresetKind.cloze,
+      sentence: sentence,
+      hint: hint,
+      body: () => _visualCloze(
+        ctx,
+        ids,
+        term: term!,
+        sentence: sentence!,
+        hint: hint,
+        rest: suggested.back,
+      ),
+    ),
     const SrsTemplatePreset(
       kind: SrsTemplatePresetKind.blank,
       back: '{{FrontSide}}\n\n<hr id=answer>\n\n',
     ),
   ];
+}
+
+/// 内置 Fushi 卡片里角色为 [role] 的字段（按 Fushi 卡片字段名）。
+SrsFieldDef? _fushiField(SrsNoteTypeView type, FushiFieldRole role) => type
+    .fields
+    .where((SrsFieldDef f) => f.name == role.fushiCardName)
+    .firstOrNull;
+
+/// 普通笔记类型的挖空模板（名字形式编译后换成 id 形式，[ids]）：
+/// - 正面：例句字段挖空（[SrsVisualBlock.masked]：粗体遮成 `［…］`）+ 提示字段折叠
+///   （[SrsVisualFilter.hint]，有提示字段时）。不引用词条字段，正面不含答案。
+/// - 背面：完整例句（不重复正面：`{{FrontSide}}` 展开的是挖空的那份）、一条分隔线、词条，再按自动
+///   布局的惯例摆其余字段（去掉例句、词条与提示）。
+({String front, String back}) _visualCloze(
+  SrsVisualCompileContext ctx,
+  String Function(String) ids, {
+  required SrsFieldDef term,
+  required SrsFieldDef sentence,
+  required SrsFieldDef? hint,
+  required List<SrsVisualBlock> rest,
+}) {
+  final SrsVisualBlock sentenceBlock = SrsVisualBlock(
+    id: '',
+    kind: SrsVisualBlockKind.field,
+    fieldId: sentence.id,
+    size: SrsVisualSize.title,
+  );
+  return (
+    front: ids(
+      srsCompileVisualSide(
+        srsRenumberVisualBlocks(<SrsVisualBlock>[
+          sentenceBlock.copyWith(masked: true),
+          if (hint != null)
+            SrsVisualBlock(
+              id: '',
+              kind: SrsVisualBlockKind.field,
+              fieldId: hint.id,
+              filter: SrsVisualFilter.hint,
+              tone: SrsVisualTone.muted,
+            ),
+        ]),
+        ctx,
+      ),
+    ),
+    back: ids(
+      srsCompileVisualSide(
+        srsRenumberVisualBlocks(<SrsVisualBlock>[
+          sentenceBlock,
+          const SrsVisualBlock(id: '', kind: SrsVisualBlockKind.divider),
+          SrsVisualBlock(
+            id: '',
+            kind: SrsVisualBlockKind.field,
+            fieldId: term.id,
+            size: SrsVisualSize.display,
+          ),
+          for (final SrsVisualBlock b in rest)
+            if (b.kind == SrsVisualBlockKind.field &&
+                b.fieldId != sentence.id &&
+                b.fieldId != term.id &&
+                b.fieldId != hint?.id)
+              b,
+        ]),
+        ctx,
+      ),
+    ),
+  );
 }
 
 /// 内置 Fushi 卡片新模板的背面：第一个模板的背面认得出区块布局就沿用（用户调过的背面外观带过来），

@@ -55,6 +55,8 @@ LibraryCurator buildAppLibraryCurator({
       allowedKeys: () => prefs.libraryOrganizeAllowedKeys,
     ),
     ai: () => libraryCurateAiOf(prefs, aiModuleEnabled: aiModuleEnabled()),
+    aiConfig: () =>
+        libraryCurateAiConfigOf(prefs, aiModuleEnabled: aiModuleEnabled()),
     videoDecider: () => advisor.capabilityKey == null ? null : advisor.decide,
     mediaDecider: () => mediaAdvisor.isAssigned ? mediaAdvisor.decide : null,
     // 先按合集去重联网补齐旧 TMDB 电影快照缺的合集成员表（已补过的 0 请求），

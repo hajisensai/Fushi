@@ -1,3 +1,5 @@
+// tests-for-changes: fushi/android/app/src/main/**
+
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -162,10 +164,11 @@ void main() {
     );
   });
 
-  test('权限名按解析出的目标拼，不用 AAR 的写死常量', () {
+  test('权限名按解析出的目标拼，单次请求锁定同一权限名且不用 AAR 写死常量', () {
     final String helper = java('AnkiDroidHelper.java');
     expect(helper.contains('readWritePermission()'), isTrue);
-    // 三个用到权限名的地方（检查 / 申请 / rationale）都必须走那个方法。
+    // 三个用到权限名的地方（检查 / 申请 / rationale）都保留按目标派生，并提供
+    // 显式权限名重载供单次请求全程锁定同一权限名。
     expect(
       RegExp(r'readWritePermission\(\)').allMatches(helper).length,
       greaterThanOrEqualTo(4),
@@ -173,6 +176,7 @@ void main() {
           'checkSelfPermission / requestPermissions / '
           'shouldShowRequestPermissionRationale 三处 + 定义本身',
     );
+    expect(helper.contains('isPermissionRequestable('), isTrue);
   });
 
   test('grantUriPermission 授给解析出的包，不写死主包', () {
@@ -188,18 +192,87 @@ void main() {
     );
   });
 
-  test('我们自己发的 provider URI 都重挂过 authority', () {
+  test('所有 flashcards ContentProvider URI 都收口在 AnkiUris 集中绑定 authority', () {
     final String handler = java('AnkiChannelHandler.java');
-    // 契约常量里的 CONTENT_URI 带的是写死的主包 authority；凡是直接交给
-    // ContentResolver 的，都必须先过 rebase。
+    final String uris = java('AnkiUris.java');
     final Iterable<RegExpMatch> inserts = RegExp(
       r'resolver\.insert\(|contentResolver\.insert\(',
     ).allMatches(handler);
     expect(inserts.isNotEmpty, isTrue);
     expect(
-      handler.contains('.rebase('),
+      handler.contains('AnkiUris.media(mediaTarget)'),
       isTrue,
-      reason: 'AnkiMedia.CONTENT_URI 必须重挂 authority',
+      reason: 'AnkiMedia.CONTENT_URI 必须经 AnkiUris 重挂 authority',
+    );
+    expect(
+      uris.contains('.rebase(FlashCardsContract.AnkiMedia.CONTENT_URI)'),
+      isTrue,
+    );
+
+    // 强守卫：除 AnkiUris.java 与 AddContentApiProvider.deleteNote 外，任何生产
+    // Java/Kotlin 文件都不得直接引用裸 FlashCardsContract.*.CONTENT_*URI* 常量。
+    final RegExp bareContractUri = RegExp(
+      r'FlashCardsContract\.\w+\.CONTENT_\w*URI\w*',
+    );
+    final List<String> offenders = <String>[];
+    for (final File file
+        in Directory('android/app/src/main')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where(
+              (File f) => f.path.endsWith('.java') || f.path.endsWith('.kt'),
+            )) {
+      final String norm = file.path.replaceAll(r'\', '/');
+      if (norm.endsWith('/AnkiUris.java') ||
+          norm.endsWith('/AddContentApiProvider.java')) {
+        continue;
+      }
+      final String stripped = maskComments(file.readAsStringSync());
+      for (final RegExpMatch m in bareContractUri.allMatches(stripped)) {
+        offenders.add('$norm: ${m.group(0)}');
+      }
+    }
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          '禁止绕过 AnkiUris 直接使用裸 FlashCardsContract URI 常量（会静默落回官方主包）：\n'
+          '${offenders.join('\n')}',
+    );
+  });
+
+  test('「Anki 应用」选择的真相源是各进程直接读的文件，不经主进程中转', () {
+    // :popup / :second_screen 各是独立进程。SharedPreferences 每进程一份缓存、
+    // 互不通知；经主进程 ContentProvider 中转又会在主进程没跑时把它整个冷启动。
+    // 唯一正确的真相源是各进程每次直接读盘的那个文件。
+    final String target = java('AnkiDroidTarget.java');
+    final String read = RegExp(
+      r'private static String readSelection\(Context context\) \{.*?\n    \}\n',
+      dotAll: true,
+    ).firstMatch(target)!.group(0)!;
+    expect(read, contains('selectionFile(context)'));
+    expect(target, contains('getNoBackupFilesDir()'));
+    expect(target, contains('StandardCopyOption.ATOMIC_MOVE'));
+    expect(
+      File('${javaDir.path}/AnkiTargetStateProvider.java').existsSync(),
+      isFalse,
+    );
+    expect(File('${javaDir.path}/AnkiTargetAccess.java').existsSync(), isFalse);
+    expect(manifest, isNot(contains('anki_target_state')));
+  });
+
+  test('AnkiChannelHandler 不在进程内存里存跨调用的 Anki 状态', () {
+    // 本次调用的目标由 requirePermission 解析一次、显式传参；笔记归属、半成品笔记
+    // 类型等事实只以 AnkiDroid 里的真实状态为准。进程内的表在重启 / 多进程 / 淘汰后
+    // 全部失效，且 Dart 看不见。唯一允许的字段是在途的系统权限请求（等回调用）。
+    final String handler = java('AnkiChannelHandler.java');
+    expect(handler, isNot(contains('ThreadLocal')));
+    expect(handler, isNot(contains('Collections.synchronized')));
+    expect(
+      RegExp(
+        r'private\s+(static\s+)?final\s+(Map|Set|List)<',
+      ).hasMatch(handler),
+      isFalse,
     );
   });
 
@@ -237,7 +310,7 @@ void main() {
     // 注释里允许出现（说明为什么要有这个类），代码里不许。
     final String code = java('DirectAnkiProvider.java');
     expect(code.contains('com.ichi2.anki.flashcards'), isFalse);
-    expect(code.contains('target.rebase('), isTrue);
+    expect(code.contains('AnkiUris.'), isTrue);
     expect(
       direct.contains('FIELD_SEPARATOR'),
       isTrue,

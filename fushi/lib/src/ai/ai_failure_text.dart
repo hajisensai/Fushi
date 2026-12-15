@@ -16,6 +16,8 @@ String aiFailureText(String code) {
     'rate_limited' => t.ai_error_rate_limited,
     'quota_exhausted' => t.ai_error_quota_exhausted,
     'network_error' => t.ai_error_network,
+    // `kAiTimeoutCode`：模型没能在按输出上限推出的时限内写完（BUG-5467）。
+    'timeout' => t.ai_error_timeout,
     'bad_response' => t.ai_error_bad_response,
     'empty_response' => t.ai_error_empty_response,
     // `kAiOutputLimitCode`：推理模型把输出额度全花在思考上（BUG-5469）。

@@ -330,43 +330,7 @@ abstract final class DesignControls {
       'FushiSnackBar 本体：继承 SnackBar 才能交给 ScaffoldMessenger，外观全部自绘',
     ),
     Allowance(
-      'fushi/lib/src/media/manga/interconnect/interconnect_manga_browse_page.dart',
-      'IconButton',
-      1,
-      _frameworkSubclass,
-    ),
-    Allowance(
       'fushi/lib/src/pages/implementations/gal_lookup_samples_dialog.dart',
-      'IconButton',
-      1,
-      _frameworkSubclass,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/kavita/kavita_browse_page.dart',
-      'IconButton',
-      3,
-      _frameworkSubclass,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/media_server/media_server_aggregate_search_view.dart',
-      'IconButton',
-      1,
-      _frameworkSubclass,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/media_server/media_server_detail_view.dart',
-      'IconButton',
-      1,
-      _frameworkSubclass,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/media_server/media_server_grid_view.dart',
-      'IconButton',
-      1,
-      _frameworkSubclass,
-    ),
-    Allowance(
-      'fushi/lib/src/pages/implementations/media_server/media_server_home_view.dart',
       'IconButton',
       1,
       _frameworkSubclass,

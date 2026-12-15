@@ -202,12 +202,54 @@ class AudiobookPlayerController extends ChangeNotifier {
 
   /// 主播放器的临时按住记账（插图停留 [PlaybackHoldReason.illustrationStay]、片段试听
   /// [PlaybackHoldReason.clipPreview]，由状态机经 [AudiobookMainPlayerHolds] 在入口出口
-  /// 调）。「停了要不要续」只在 [PlaybackHoldSet.release] 判一次：按住之前本来就停着的
+  /// 调；悬浮字幕查词 [PlaybackHoldReason.floatingLyricLookup] 由会话经
+  /// [holdForFloatingLyricLookup] / [releaseFloatingLyricLookup] 调）。「停了要不要续」只在 [PlaybackHoldSet.release] 判一次：按住之前本来就停着的
   /// 不续；两种同时按着时最后一个放手的才续；用户期间自己按播放 / 暂停就销账；换书 /
   /// 停止 / 销毁整份作废。
   late final PlaybackHoldSet _mainHolds = PlaybackHoldSet(
     _AudiobookMainHoldTarget(this),
   );
+
+  /// 悬浮字幕点词的查词卡弹出来了：按住主播放器（[PlaybackHoldReason.floatingLyricLookup]）。
+  ///
+  /// 悬浮字幕的查词卡不在阅读器里（桌面全局查词卡 / 主窗常驻查词宿主 / Android 独立
+  /// 进程的查词窗），阅读器不在场时也要能按住，所以记在主播放器自己的按住账里，与
+  /// 插图停留、片段试听同一份：谁先放手都不会把还被别人按着的播放续起来。
+  /// [pause] 传「查词时暂停」设置；关着只登记、不碰播放。返回这次有没有暂停播放。
+  bool holdForFloatingLyricLookup({required bool pause}) {
+    _floatingLyricLookupGen++;
+    return _mainHolds.acquire(
+      PlaybackHoldReason.floatingLyricLookup,
+      pause: pause,
+    );
+  }
+
+  /// 悬浮字幕的查词卡关掉了：放手。欠着续播时由 [PlaybackHoldSet.release] 续；
+  /// [restartAt] 非空（「查词后从句首重播」开着）且只有这一个持有者时，先跳到那一句
+  /// 句首再放手。没按着（别的入口开的查词卡关掉、换书后迟到的关卡信号）什么都不做。
+  Future<void> releaseFloatingLyricLookup({AudioCue? restartAt}) async {
+    const PlaybackHoldReason reason = PlaybackHoldReason.floatingLyricLookup;
+    if (!_mainHolds.holds(reason)) return;
+    if (restartAt != null &&
+        _mainHolds.resumeOwed &&
+        _mainHolds.reasons.length == 1) {
+      final int gen = _floatingLyricLookupGen;
+      await skipToCue(restartAt);
+      // 跳句期间换书 / 停播（整份作废），或又点了一个词（新一次按住）：这次放手作废。
+      if (gen != _floatingLyricLookupGen || !_mainHolds.holds(reason)) return;
+    }
+    _mainHolds.release(reason);
+  }
+
+  /// 制卡后「关闭弹窗、不续播」：悬浮字幕查词按着时销掉欠的续播，随后的放手不再续播。
+  void dropFloatingLyricLookupDebt() {
+    if (!_mainHolds.holds(PlaybackHoldReason.floatingLyricLookup)) return;
+    _mainHolds.surrender();
+  }
+
+  /// 悬浮字幕查词按住的代际：每次按住 +1，[releaseFloatingLyricLookup] 跳句回来后
+  /// 代际不符就不再放手（那是新一次查词的按住）。
+  int _floatingLyricLookupGen = 0;
 
   /// [_AudiobookMainHoldTarget.pause] 发出的那次暂停：需要等主播放器真停下再往下走的
   /// 入口（片段试听）在按住返回 true 后等它。

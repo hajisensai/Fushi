@@ -22,6 +22,9 @@
   `test/second_screen/fake_second_screen_platform.dart`）。
 - 游戏串流是宿主的一个客户端：`game_stream_panel_host.dart`（`GameStreamPanelHost`），面板端
   `panel/game_stream_panel_app.dart`；串流协议类（`GameStreamCompanion*Message`、bridge、`GameStreamCompanionPage`）保留原名。
+- 串流的「台词与查词面板」开关（`GameStreamLookupLayout.panelVisible`，随面板尺寸存在设备本地键
+  `game_stream_lookup_layout`）关掉时台词哪里都不显示：页内面板收起，`_placeCompanion` 也不往副屏放面板
+  （串流不占屏，伴屏照常）。入口是串流页工具栏的查词钮、串流设置里的同名开关、手柄的「切换查词面板」动作。
 - 面板入口：`lib/second_screen_main.dart`（`secondScreenMain`，由 `main.dart` 转发）按模式渲染串流面板或伴屏
   （`panel/companion_panel_app.dart`）。
 

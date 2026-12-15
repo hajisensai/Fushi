@@ -47,6 +47,12 @@ bool is_scan_whitespace(char32_t c) {
          c == 0x205F || c == 0x3000;
 }
 
+// 词内字符：空格分词类字母，外加软连字符 U+00AD——出版社 EPUB 用 &shy; 标的可断词点，
+// 不可见、恒在词中（un\u00ADder\u00ADstand）。不算进来的话 "un" | "\u00AD" 是合法切点，
+// 整词查不到时会退到词中片段 "un"（命中 UN）。软连字符本身由 text_processor 的
+// reflow_spaced_text 删掉后再查表。
+bool is_word_internal(char32_t c) { return c == 0x00AD || is_space_delimited_letter(c); }
+
 }  // namespace
 
 std::vector<std::string> scan_candidates(const std::string& text, std::size_t scan_length) {
@@ -66,8 +72,7 @@ std::vector<std::string> scan_candidates(const std::string& text, std::size_t sc
     char32_t prev = utf8::prior(prev_it, text.begin());
     // 切点合法：在串尾，或 prev/cur 不是「两个空格分词类字母」（不在单词中间切断）。
     bool boundary_ok = (cut == text.end()) ||
-                       !(is_space_delimited_letter(prev) &&
-                         is_space_delimited_letter(utf8::peek_next(cut, text.end())));
+                       !(is_word_internal(prev) && is_word_internal(utf8::peek_next(cut, text.end())));
     // 以空白结尾的前缀冗余（更短的去空白前缀已覆盖），丢弃。
     if (boundary_ok && !is_scan_whitespace(prev)) {
       candidates.emplace_back(text.begin(), cut);

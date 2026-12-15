@@ -164,10 +164,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final EpubExtractRoot? root = _session.root;
     if (uri == null || root == null) return null;
     if (uri.host != ReaderFushiSource.kHost) return null;
-    if (!uri.path.startsWith('/epub/')) return null;
-    final String epubPath = Uri.decodeComponent(
-      uri.path.substring('/epub/'.length),
-    );
+    // BUG-6206：剥 `/epub/` 与解码只经引擎的单一实现（与资源拦截器同口径，坏转义退回
+    // 原文而不是抛错）。
+    final String? epubPath = epubPathOfResourceUrlPath(uri.path);
+    if (epubPath == null) return null;
     // BUG-1218：与资源服务同一个越界解析器（真实路径保留大小写），否则大小写敏感
     // 平台上图片查看器 / 分享取不到 EPUB 内插图。
     final File? file = root.resolve(epubPath)?.file;
@@ -1941,6 +1941,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
       case ReaderControlItem.audiobookSeekForward:
       case ReaderControlItem.audiobookFollow:
         return _audiobook.controller != null;
+      // 悬浮字幕显示的是有声书当前句：没挂控制器没有可显示的；没有原生悬浮窗后端的
+      // 平台（iOS）整颗不出现。
+      case ReaderControlItem.floatingLyric:
+        return _audiobook.controller != null && FloatingLyricChannel.supported;
     }
   }
 
@@ -2167,6 +2171,19 @@ extension _ReaderChrome on _ReaderFushiPageState {
           label: on ? t.follow_audio_on_tooltip : t.follow_audio_off_tooltip,
           semanticsId: 'fushi.reader.control.audiobook_follow',
           onPressed: () => _audiobook.controller!.setFollowAudio(!on),
+        );
+      case ReaderControlItem.floatingLyric:
+        // 与阅读设置里的「显示悬浮字幕」同一个入口（[_toggleFloatingLyric]：拉起 /
+        // 收起 + 偏好读写 + 失败提示，成功后 _rebuild 换图标）。
+        final bool on = ref
+            .read(preferencesRepositoryProvider)
+            .showFloatingLyric;
+        return ReaderHeaderAction(
+          key: const ValueKey<String>('fushi_reader_floating_lyric_button'),
+          icon: on ? FushiIcons.subtitles : FushiIcons.subtitlesOff,
+          label: t.floating_lyric_toggle_action,
+          semanticsId: 'fushi.reader.control.floating_lyric',
+          onPressed: () => unawaited(_toggleFloatingLyric()),
         );
     }
   }

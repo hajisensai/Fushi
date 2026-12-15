@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
@@ -15,8 +16,6 @@ import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi/src/models/music_host.dart';
 import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/models/dictionary_lookup_service.dart';
-import 'package:fushi_engine/mining/sentence_audio_format.dart'
-    show SentenceAudioFormat;
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
@@ -52,6 +51,7 @@ import 'package:fushi/src/anki/anki_media_dedup_runner.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/pdf/pdf_importer.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/dictionary/dictionary_attached_data.dart';
 import 'package:fushi/src/models/media_history_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_online_manga_host_reader.dart';
@@ -135,15 +135,10 @@ import 'package:fushi_engine/sync/remote_mining_target.dart'
 import 'package:fushi/src/sync/host_remote_mining_targets.dart';
 import 'package:fushi/src/anki/forwarded_mine_codec.dart';
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
-import 'package:fushi/src/mining/bilibili_clip_miner.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
-import 'package:fushi/src/mining/immersion_mining_engine.dart';
-import 'package:fushi/src/mining/mining_image_mode_target.dart';
-import 'package:fushi_engine/mining/immersion_mining_request.dart';
-import 'package:fushi/src/mining/immersion_capture_channel.dart';
-import 'package:fushi/src/mining/youtube_clip_miner.dart';
+import 'package:fushi/src/mining/immersion_payload_mining.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart';
@@ -621,6 +616,12 @@ class SyncHostAssembly extends ChangeNotifier
                     row: row,
                   ),
             ),
+            // 对端删词典时清它的附属数据（词典自带设置页存下的选项等）：与本机删词典
+            // （DictionaryMaintenanceService）调的是同一个实现，两条删除路径行为一致。
+            dictionaryDeletedCleanup:
+                HostProvided<LibraryDictionaryDeletedCleanup>(
+                  DictionaryAttachedData.instance.forget,
+                ),
             // 书架上的在线漫画没下载的章由本机运行时现取给对端（iPhone 没有在线源
             // 宿主，只能经互联读）。
             onlineMangaReader: HostProvided<OnlineMangaHostReader>(
@@ -1226,6 +1227,7 @@ class SyncHostAssembly extends ChangeNotifier
           view.prefs.audioSources,
         ),
         prefs: view.prefs,
+        lookupLanguage: _context.effectiveLookupLanguage(prefs: view.prefs),
       ),
       autoReadOnLookupProvider: () =>
           ReaderFushiSource.instance.autoReadOnLookupIn(view.prefsMap),

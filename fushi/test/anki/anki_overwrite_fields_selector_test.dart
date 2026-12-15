@@ -17,11 +17,15 @@ class _FakeRepo extends BaseAnkiRepository {
   @override
   Future<void> saveSettings(AnkiSettings s) async => settings = s;
 
+  /// 反馈 u1ikGj0ams：这张卡的笔记类型带编号槽（Sentence / Sentence2）。
+  bool numberedFields = false;
+
   @override
   Future<Map<String, String>?> noteFields(int noteId) async => <String, String>{
     'Expression': '仕業',
     'Sentence': '旧句',
     'Picture': '',
+    if (numberedFields) 'Sentence2': '',
   };
 
   @override
@@ -50,8 +54,9 @@ class _FakeRepo extends BaseAnkiRepository {
 Future<void> _pump(
   WidgetTester tester,
   _FakeRepo repo,
-  List<bool> reports,
-) async {
+  List<bool> reports, {
+  List<bool>? appendReports,
+}) async {
   await tester.pumpWidget(
     TranslationProvider(
       child: MaterialApp(
@@ -60,6 +65,7 @@ Future<void> _pump(
             repo: repo,
             noteId: 1,
             onNothingSelectedChanged: reports.add,
+            onAppendContextChanged: appendReports?.add,
           ),
         ),
       ),
@@ -205,6 +211,75 @@ void main() {
         find.byKey(const ValueKey<String>('anki-overwrite-field-Sentence')),
         findsOneWidget,
       );
+    });
+  });
+
+  group('已有卡片时：覆写 / 追加语境（反馈 u1ikGj0ams）', () {
+    setUp(() => LocaleSettings.setLocale(AppLocale.en));
+
+    const ValueKey<String> modeKey = ValueKey<String>(
+      'anki-existing-card-mode',
+    );
+    const ValueKey<String> fieldsKey = ValueKey<String>(
+      'anki-overwrite-fields-toggle',
+    );
+
+    testWidgets('笔记类型没有编号字段：不出这一行', (WidgetTester tester) async {
+      final _FakeRepo repo = _FakeRepo(const AnkiSettings());
+      final List<bool> append = <bool>[];
+      await _pump(tester, repo, <bool>[], appendReports: append);
+      expect(find.byKey(modeKey), findsNothing);
+      expect(find.byKey(fieldsKey), findsOneWidget);
+      expect(append, <bool>[false]);
+    });
+
+    testWidgets('有编号字段：选「追加语境」→ 按笔记类型记住、报给父组件、收起「覆写哪些字段」', (
+      WidgetTester tester,
+    ) async {
+      final _FakeRepo repo = _FakeRepo(const AnkiSettings())
+        ..numberedFields = true;
+      final List<bool> reports = <bool>[];
+      final List<bool> append = <bool>[];
+      await _pump(tester, repo, reports, appendReports: append);
+      expect(find.byKey(modeKey), findsOneWidget);
+      expect(append, <bool>[false]);
+
+      await tester.tap(find.text(t.anki_existing_card_mode_append));
+      await tester.pumpAndSettle();
+      expect(repo.settings.appendsContextFor('Lapis'), isTrue);
+      expect(append.last, isTrue);
+      expect(find.byKey(fieldsKey), findsNothing);
+      expect(find.text(t.anki_existing_card_mode_append_hint), findsOneWidget);
+
+      await tester.tap(find.text(t.anki_existing_card_mode_overwrite));
+      await tester.pumpAndSettle();
+      expect(repo.settings.appendsContextFor('Lapis'), isFalse);
+      expect(append.last, isFalse);
+      expect(find.byKey(fieldsKey), findsOneWidget);
+    });
+
+    testWidgets('追加语境下「覆写哪些字段」的空选择不拦按钮', (WidgetTester tester) async {
+      final _FakeRepo repo = _FakeRepo(
+        const AnkiSettings()
+            .withOverwriteFields('Lapis', const <String>[])
+            .withAppendContext('Lapis', append: true),
+      )..numberedFields = true;
+      final List<bool> reports = <bool>[];
+      final List<bool> append = <bool>[];
+      await _pump(tester, repo, reports, appendReports: append);
+      expect(reports, <bool>[false]);
+      expect(append, <bool>[true]);
+    });
+
+    testWidgets('存着追加语境、笔记类型后来没了编号字段：这一行仍出，能改回覆写', (WidgetTester tester) async {
+      final _FakeRepo repo = _FakeRepo(
+        const AnkiSettings().withAppendContext('Lapis', append: true),
+      );
+      await _pump(tester, repo, <bool>[]);
+      expect(find.byKey(modeKey), findsOneWidget);
+      await tester.tap(find.text(t.anki_existing_card_mode_overwrite));
+      await tester.pumpAndSettle();
+      expect(repo.settings.appendsContextFor('Lapis'), isFalse);
     });
   });
 }

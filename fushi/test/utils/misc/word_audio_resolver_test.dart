@@ -123,6 +123,67 @@ void main() {
       expect(result, 'https://cdn.test/audio.mp3');
     });
 
+    group('expandTemplate（英语词典：空读音 / IPA 读音 / 短语）', () {
+      const String template =
+          'https://audio.test/get?term={term}&reading={reading}';
+
+      test('空读音代词头（与 Yomitan 导入时补读音同一语义）', () {
+        expect(
+          WordAudioResolver.expandTemplate(
+            template: template,
+            expression: 'run',
+            reading: '',
+          ),
+          'https://audio.test/get?term=run&reading=run',
+        );
+        // 路径型模板以前拼成 `…/.mp3`。
+        expect(
+          WordAudioResolver.expandTemplate(
+            template: 'https://audio.test/{reading}.mp3',
+            expression: 'する',
+            reading: '',
+          ),
+          'https://audio.test/%E3%81%99%E3%82%8B.mp3',
+        );
+      });
+
+      test('IPA 读音整体编码，不拼坏 URL', () {
+        final String url = WordAudioResolver.expandTemplate(
+          template: template,
+          expression: 'run',
+          reading: '/ˈrʌn/',
+        );
+        expect(
+          url,
+          'https://audio.test/get?term=run&reading=%2F%CB%88r%CA%8Cn%2F',
+        );
+        expect(Uri.parse(url).queryParameters['reading'], '/ˈrʌn/');
+      });
+
+      test('多词短语的空格与撇号编码', () {
+        final Uri uri = Uri.parse(
+          WordAudioResolver.expandTemplate(
+            template: template,
+            expression: "look forward to one's",
+            reading: '',
+          ),
+        );
+        expect(uri.queryParameters['term'], "look forward to one's");
+        expect(uri.queryParameters['reading'], "look forward to one's");
+      });
+
+      test('有读音时照旧代读音', () {
+        expect(
+          WordAudioResolver.expandTemplate(
+            template: template,
+            expression: 'a',
+            reading: 'b',
+          ),
+          'https://audio.test/get?term=a&reading=b',
+        );
+      });
+    });
+
     test('resolves typed sources in user order', () async {
       final List<String> calls = <String>[];
       final resolver = WordAudioResolver(

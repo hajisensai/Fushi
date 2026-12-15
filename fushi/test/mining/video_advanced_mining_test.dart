@@ -177,6 +177,48 @@ void main() {
     });
   });
 
+  // BUG-6186 附带：主机侧沉浸制卡（扩展 /api/mine、手机遥控、网页视频、app 内浏览器）此前
+  // 从不读覆盖项，「不要图片 / 不要音频」不生效。本机视频页与主机侧共用这一个解析口。
+  group('resolveVideoMiningMediaChoice', () {
+    test('没有覆盖项：用设置的图片方式，音频 / 图片都要，不打码', () {
+      final VideoMiningMediaChoice c = resolveVideoMiningMediaChoice(
+        preferred: VideoMiningImageMode.gif,
+      );
+      expect(c.imageMode, VideoMiningImageMode.gif);
+      expect(c.omitAudio, isFalse);
+      expect(c.omitCover, isFalse);
+      expect(c.coverMosaic, isEmpty);
+    });
+
+    test('不要音频 / 不要图片原样带出；不要图片时打码区域清空', () {
+      final VideoMiningMediaChoice c = resolveVideoMiningMediaChoice(
+        preferred: VideoMiningImageMode.gif,
+        overrides: const MiningRequestOverrides(
+          omitAudio: true,
+          omitImage: true,
+          mosaic: <MiningMosaicRegion>[
+            MiningMosaicRegion(left: 0.1, top: 0.1, right: 0.3, bottom: 0.3),
+          ],
+        ),
+      );
+      expect(c.omitAudio, isTrue);
+      expect(c.omitCover, isTrue);
+      expect(c.coverMosaic, isEmpty);
+    });
+
+    test('打码：区域带出，图片方式按同一规则改成静帧', () {
+      const List<MiningMosaicRegion> mosaic = <MiningMosaicRegion>[
+        MiningMosaicRegion(left: 0.1, top: 0.1, right: 0.3, bottom: 0.3),
+      ];
+      final VideoMiningMediaChoice c = resolveVideoMiningMediaChoice(
+        preferred: VideoMiningImageMode.gif,
+        overrides: const MiningRequestOverrides(mosaic: mosaic),
+      );
+      expect(c.coverMosaic, mosaic);
+      expect(c.imageMode, VideoMiningImageMode.subtitleStart);
+    });
+  });
+
   group('对话框图片分区', () {
     test('没有时间窗只剩查词时画面', () {
       expect(

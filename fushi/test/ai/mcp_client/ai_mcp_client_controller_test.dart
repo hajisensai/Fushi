@@ -69,8 +69,9 @@ class _StubLlm implements AgentLlm {
   @override
   Future<AiChatTurn> chat(
     List<AiChatMessage> messages,
-    List<AiChatToolSpec> tools,
-  ) async {
+    List<AiChatToolSpec> tools, {
+    Future<void>? cancelled,
+  }) async {
     requests.add(List<AiChatMessage>.of(messages));
     return _turns.isEmpty
         ? const AiChatTurn(text: 'done', toolCalls: <AiChatToolCall>[])

@@ -11,11 +11,15 @@ import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/anki_media_dedup_runner.dart';
 import 'package:fushi/src/anki/mining_chain.dart';
+import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart'
+    show MiningDestinationChoiceLayerDeps;
 import 'package:fushi_engine/mining/mining_destination.dart';
 import 'package:fushi/src/anki/lapis_template_service.dart';
 import 'package:fushi/src/anki/anki_video_template_service.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
+import 'package:fushi/src/mining/mining_destination_chooser.dart'
+    show MiningDestinationChooser;
 import 'package:fushi/src/mining/mining_image_mode_target.dart'
     show probeSynchronizedClipSupport;
 import 'package:fushi/src/models/app_model.dart';
@@ -103,6 +107,10 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
   }
   final BaseAnkiRepository _repository;
 
+  /// 内存态抓取序号：切换 Anki 应用或重新刷新时递增，丢弃晚到的旧 Future，
+  /// 避免旧目标的权限/连接错误覆盖新目标状态。
+  int _fetchGeneration = 0;
+
   Future<void> _loadSettings() async {
     final settings = await _repository.loadSettings();
     state = state.copyWith(settings: settings, settingsLoaded: true);
@@ -144,18 +152,28 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
     );
   }
 
-  Future<void> fetchConfiguration() async {
+  /// 拉取当前 Anki 后端的牌组与笔记类型快照；返回本次是否成功刷新。
+  Future<bool> fetchConfiguration() async {
+    final int generation = ++_fetchGeneration;
     state = state.copyWith(isFetching: true, clearError: true);
     final result = await _repository.fetchConfiguration();
+    if (!mounted || generation != _fetchGeneration) return false;
     switch (result) {
       case AnkiFetchSuccess():
         final settings = await _repository.loadSettings();
-        state = state.copyWith(settings: settings, isFetching: false);
+        if (!mounted || generation != _fetchGeneration) return false;
+        state = state.copyWith(
+          settings: settings,
+          isFetching: false,
+          clearError: true,
+        );
+        return true;
       case AnkiFetchError(:final message, :final code):
         state = state.copyWith(
           isFetching: false,
           errorMessage: localizeAnkiFetchError(message, code),
         );
+        return false;
     }
   }
 
@@ -274,6 +292,14 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
     state = state.copyWith(settings: updated);
   }
 
+  /// 设制卡卡型（[AnkiSettings.cardType]）；null = 照笔记类型的字段映射（出厂行为）。
+  Future<void> updateCardType(CardType? value) async {
+    final updated = await _repository.updateSettings(
+      (s) => s.copyWith(cardType: value, clearCardType: value == null),
+    );
+    state = state.copyWith(settings: updated);
+  }
+
   /// TODO-614：切换「覆写已制卡片」范围（latest=仅最近一张 / all=全部已存在卡）。
   Future<void> updateOverwriteScope(AnkiOverwriteScope value) async {
     final updated = await _repository.updateSettings(
@@ -349,17 +375,30 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
   /// 权限，再按 id → 名称对上已存的牌组 / 笔记类型（两份收藏经 AnkiWeb 同步过时 id
   /// 相同，否则按名称），设置页随即显示对上的结果。离线已制卡缓存按应用分作用域
   /// （[AnkiRepository.minedCacheScope]），不用清。待发队列按当前设置重放，跟着走。
-  Future<void> chooseAnkiDroidApp(String? packageName) async {
+  ///
+  /// 返回 native 是否接受了这次选择（拒绝时原因已写进 [AnkiUiState.errorMessage]；
+  /// 被更新的一次选择顶掉时不写错误、不再拉取）。
+  Future<bool> chooseAnkiDroidApp(String? packageName) async {
+    final int generation = ++_fetchGeneration;
+    state = state.copyWith(clearError: true);
     try {
       await AnkiRepository.chooseApp(packageName);
     } on PlatformException catch (e) {
-      state = state.copyWith(errorMessage: e.message ?? e.code);
-      return;
+      if (!mounted || generation != _fetchGeneration) return false;
+      final String code = AnkiRepository.classifyPlatformError(e) ?? e.code;
+      state = state.copyWith(
+        isFetching: false,
+        errorMessage: localizeAnkiFetchError(e.message ?? e.code, code),
+      );
+      return false;
     }
+    if (!mounted || generation != _fetchGeneration) return true;
     await fetchConfiguration();
+    return true;
   }
 
   Future<LapisSetupResult> createLapisSetup() async {
+    final int generation = ++_fetchGeneration;
     state = state.copyWith(isFetching: true, clearError: true);
     try {
       // BUG-2380：牌组的返回值此前被丢掉，于是「笔记类型早就有、这次只补了牌组」
@@ -367,12 +406,21 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
       final bool noteTypeCreated = await _repository.createNoteType(
         LapisNoteType.template,
       );
+      if (!mounted || generation != _fetchGeneration) {
+        return const LapisSetupResult(LapisSetupOutcome.superseded);
+      }
       final bool deckCreated = await _repository.createDeck(
         LapisNoteType.deckName,
       );
+      if (!mounted || generation != _fetchGeneration) {
+        return const LapisSetupResult(LapisSetupOutcome.superseded);
+      }
       final bool created = noteTypeCreated || deckCreated;
 
       final fetch = await _repository.fetchConfiguration();
+      if (!mounted || generation != _fetchGeneration) {
+        return const LapisSetupResult(LapisSetupOutcome.superseded);
+      }
       if (fetch is AnkiFetchError) {
         // BUG-2098：这里此前直接用 `fetch.message`（后端英文原文），漏了
         // [localizeAnkiFetchError]——同一个 fetch 失败，走 fetchConfiguration() 是
@@ -386,6 +434,9 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
       }
 
       final settings = await _repository.loadSettings();
+      if (!mounted || generation != _fetchGeneration) {
+        return const LapisSetupResult(LapisSetupOutcome.superseded);
+      }
       // BUG-2380：建完之后必须在后端**回读的清单里真的看见** Lapis 才算数。
       //
       // 旧实现这两行是 `firstWhere(..., orElse: () => list.first)`。后端把创建静默
@@ -419,12 +470,23 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
           fieldMappings: NoteTypePresets.applyDefaults(noteType, {}),
         ),
       );
-      state = state.copyWith(settings: updated, isFetching: false);
+      if (!mounted || generation != _fetchGeneration) {
+        return const LapisSetupResult(LapisSetupOutcome.superseded);
+      }
+      state = state.copyWith(
+        settings: updated,
+        isFetching: false,
+        clearError: true,
+      );
       return LapisSetupResult(
         created ? LapisSetupOutcome.created : LapisSetupOutcome.alreadyExisted,
       );
     } catch (e, stack) {
       debugPrint('AnkiViewModel.createLapisSetup: $e\n$stack');
+      // 已被新的刷新 / 切换应用顶掉：这次的失败针对的是旧状态，不该再报给用户。
+      if (!mounted || generation != _fetchGeneration) {
+        return const LapisSetupResult(LapisSetupOutcome.superseded);
+      }
       final failure = _lapisSetupFailure(e);
       state = state.copyWith(isFetching: false, errorMessage: failure.message);
       return LapisSetupResult(
@@ -749,7 +811,11 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
   return (host: s.trim(), port: port, useHttps: useHttps);
 }
 
-enum LapisSetupOutcome { created, alreadyExisted, failed }
+/// 「创建并选用 Lapis」的结局。
+///
+/// [superseded]：建的过程中用户刷新了配置或切换了「Anki 应用」，这次的结果已经
+/// 不代表当前状态（新的那次接管了 [AnkiUiState]），不是失败——UI 不弹失败提示。
+enum LapisSetupOutcome { created, alreadyExisted, failed, superseded }
 
 class LapisSetupResult {
   const LapisSetupResult(this.outcome, [this.message, this.code]);
@@ -789,7 +855,12 @@ final ankiRepositoryProvider = Provider<BaseAnkiRepository>((ref) {
     localBackend: ref
         .watch(platformServicesProvider)
         .createAnkiRepository(settingsStore: WorkScopedAnkiSettingsStore()),
-    deps: _miningLayerDeps(ref, followWorkSession: true, background: true),
+    deps: _miningLayerDeps(
+      ref,
+      followWorkSession: true,
+      background: true,
+      asksDestination: true,
+    ),
   );
 });
 
@@ -860,10 +931,14 @@ final Provider<BaseAnkiRepository> remoteControlAnkiRepositoryProvider =
 ///
 /// [background]：本机制卡链路接上「后台制卡」开关（反馈 Rl00Di264R，每次制卡现读
 /// [AppModel.srsMiningBackground]）。替别的设备制卡不接：对端要确定的结果，不能回「已入队」。
+///
+/// [asksDestination]：本机制卡链（[ankiRepositoryProvider]）接上去向选择层的依赖（拍板台
+/// pr5045a）。选完后重新取的就是这条链本身。
 MiningLayerDeps _miningLayerDeps(
   Ref ref, {
   required bool followWorkSession,
   bool background = false,
+  bool asksDestination = false,
 }) {
   final AppModel appModel = ref.read(appProvider);
   return MiningLayerDeps(
@@ -897,6 +972,20 @@ MiningLayerDeps _miningLayerDeps(
       onAuthRejected: (String message) =>
           FushiToast.showMine(msg: message, status: MineToastStatus.failed),
     ),
+    destinationChoice: asksDestination
+        ? MiningDestinationChoiceLayerDeps(
+            choose: () => MiningDestinationChooser.instance.chooseForMining(
+              appModel,
+              ref.read(preferencesRepositoryProvider),
+            ),
+            // 偏好写完后按键监听已让本 provider 失效，从容器重新读就是按新去向拼的链。
+            current: () => ref.container.read(ankiRepositoryProvider),
+            heldNotice: () => t.anki_pending_mine_awaiting_destination,
+            reportProbeError: (Object e, StackTrace st) => ErrorLogService
+                .instance
+                .log('MiningDestinationChoice.probe', e, st),
+          )
+        : null,
   );
 }
 
@@ -1103,6 +1192,17 @@ final AutoDisposeFutureProvider<AnkiDroidApps> ankiDroidAppsProvider =
       if (!hostPlatform.isAndroid) return AnkiDroidApps.none;
       return AnkiRepository.listApps();
     });
+
+/// 「Anki 应用」选一份 AnkiDroid（[packageName] 为 null = 自动）：设置页选择器与控制通道
+/// （`config run card_creation.anki.rows`）共用。交给 native、重拉牌组 / 笔记类型后让
+/// [ankiDroidAppsProvider] 重问一次；返回 native 是否接受。
+Future<bool> selectAnkiDroidApp(WidgetRef ref, String? packageName) async {
+  final bool ok = await ref
+      .read(ankiViewModelProvider.notifier)
+      .chooseAnkiDroidApp(packageName);
+  ref.invalidate(ankiDroidAppsProvider);
+  return ok;
+}
 
 /// [ankiDroidAppsProvider] 的当前值，没取到（取数中 / 出错）时为 [AnkiDroidApps.none]。
 /// 设置行与它的可见性判据都读这一个同步值，取数中时不闪出一行空选择。

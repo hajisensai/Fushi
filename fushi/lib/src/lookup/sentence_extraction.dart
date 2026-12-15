@@ -137,6 +137,26 @@ const String kTrailingSentenceChars = '。、！？…‥」』）)】〉》〕�
   return (start: sentenceStart, end: sentenceEnd);
 }
 
+/// Start of the sentence that ends right before [cursor], where [cursor] is a
+/// sentence start produced by [sentenceBoundsAt] (`0 < cursor <= text.length`).
+///
+/// The characters just before [cursor] are the previous sentence's delimiter
+/// plus any closing punctuation [sentenceBoundsAt] swallowed into it (`。」`).
+/// Walking back from `cursor - 1` directly would land on that `」`, find the
+/// `。` right before it and yield a one-character "sentence"; anchoring on the
+/// delimiter itself yields the real previous sentence `[start, cursor)`. The
+/// single previous-sentence step behind the captured-context sentence list and
+/// the manga mining sentence cut, so both see the same neighbours.
+int previousSentenceStart(String text, int cursor) {
+  int anchor = cursor - 1;
+  while (anchor > 0 &&
+      kTrailingSentenceChars.contains(text[anchor]) &&
+      !kSentenceDelimiters.contains(text[anchor])) {
+    anchor--;
+  }
+  return sentenceBoundsAt(text, anchor, anchor).start;
+}
+
 /// Extracts the current sentence around the selection [selStart, selStart+selLen)
 /// inside the flat buffer [text]. Mirrors the reader's DOM sentence walk (see
 /// file header). [selStart]/[selLen] are clamped defensively so an out-of-range

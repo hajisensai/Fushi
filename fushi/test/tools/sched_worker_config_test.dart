@@ -881,6 +881,29 @@ void main() {
     expect(proc, contains(' $kDistExitOomKillField='));
   });
 
+  test('standby applies to all slots and only to remote workers', () {
+    final Map<String, Object?> w = <String, Object?>{
+      'name': 'spare',
+      'kind': 'ssh-shim',
+      'os': 'windows',
+      'host': 'user@pc',
+    };
+    expect(DistWorkerConfig.fromJson(w).standby, isFalse);
+    w['standby'] = true;
+    expect(DistWorkerConfig.fromJson(w).slot(2).standby, isTrue);
+    w['standby'] = 'false';
+    expect(() => DistWorkerConfig.fromJson(w), throwsA(isA<DistConfigError>()));
+    expect(
+      () => DistWorkerConfig.fromJson(<String, Object?>{
+        'name': 'here',
+        'kind': 'local',
+        'os': 'windows',
+        'standby': true,
+      }),
+      throwsA(isA<DistConfigError>()),
+    );
+  });
+
   test('memBudgetShare: a fraction of the RAM per worker, 3/4 when not '
       'given, never on the local entry', () {
     Map<String, Object?> w(Object? share, {String kind = 'ssh-trusted'}) =>

@@ -12,7 +12,8 @@
 //! 2. [STEP_XHTML] 自闭合非 void 元素展开成成对标签（BUG-079 / BUG-737）；
 //! 3. [STEP_STRIP_IMAGE_LOADING] 去掉正文 `<img>` 的 `loading` 属性（插图一律 eager）；
 //! 4. [STEP_BODY_IMAGES] 合并前导插图插到 `<body …>` 之后（TODO-1174）；
-//! 5. [STEP_READER_HEAD] 阅读器 head 注入（`<head>` 后 / `</head>` 前）。
+//! 5. [STEP_READER_HEAD] 阅读器 head 注入（`<head>` 后 / `</head>` 前）；
+//! 6. [CHAPTER_DOCUMENT] 输出最前面放 [STANDARDS_DOCTYPE]（整章文档恒为标准模式，BUG-6189）。
 //!
 //! ## 与 Dart 正则的等价性
 //! 旧正则都是**非 unicode 模式**（按 UTF-16 码元匹配）。这里按 UTF-8 字节扫描，等价的理由：
@@ -51,7 +52,19 @@ pub const INPUT_IS_TEXT: u32 = 0x100;
 /// `map_ptr` / `map_len`：映射表与下发给 WebView 的 DOM 同源。输出解析失败（`package:html`
 /// 会抛异常的输入）时映射表为空（`map_len = 0`、`map_ptr` 为空），HTML 照常输出。
 pub const WANT_TEXT_MAP: u32 = 0x200;
-const ALL_FLAGS: u32 = ALL_STEPS | INPUT_IS_TEXT | WANT_TEXT_MAP;
+/// 输入是**整章文档**（不是片段）：输出以 [STANDARDS_DOCTYPE] 开头，排在一切注入内容与原文
+/// 之前，WebView 与映射表解析器都按标准模式（no-quirks）建树。整章下发与离线建映射表两个
+/// 入口都置这一位；单步片段入口不置（输出仍与旧实现逐字节一致）。
+pub const CHAPTER_DOCUMENT: u32 = 0x400;
+/// 整章文档的 doctype（BUG-6189）。XHTML 按 XML 解析时没有怪异模式；当 `text/html` 下发后
+/// 文档模式由**第一个** DOCTYPE token 决定（HTML 标准 13.2.6.4.1 "initial" 插入模式），缺声明、
+/// 或声明是 HTML 4.01 Transitional / XHTML 1.0 Transitional 之类都会落进 quirks /
+/// limited-quirks。所以不去识别、也不改写作者写了什么，而是无条件把这一个声明放在最前面：
+/// 它之后出现的作者 DOCTYPE 按标准是被忽略的解析错误（"initial" 之外的插入模式一律丢弃
+/// DOCTYPE token），`<?xml …?>` 与注释照常成为注释节点。没有「章节带的是哪种声明」的判据，
+/// 也就没有判据与浏览器分词器不一致的可能。
+pub const STANDARDS_DOCTYPE: &[u8] = b"<!DOCTYPE html>";
+const ALL_FLAGS: u32 = ALL_STEPS | INPUT_IS_TEXT | WANT_TEXT_MAP | CHAPTER_DOCUMENT;
 
 /// head 注入时 `</head>` 出现在 `<head…>` 结束之前：旧实现在这里 `substring` 抛 RangeError，
 /// 调用方（资源拦截）把它当失败处理。原样保留这个失败，不另行「修正」。
@@ -435,15 +448,19 @@ pub fn inject_images_after_body_open<'a>(s: &'a [u8], images: &[u8]) -> Cow<'a, 
     Cow::Owned(out)
 }
 
-/// 旧 `injectReaderHead`。
-pub fn inject_reader_head(
+/// 旧 `injectReaderHead`。`prefix` 原样放在输出最前面（整章文档的 doctype，必须先于没有
+/// `<head>` 时前置的注入内容）。
+fn inject_reader_head(
+    prefix: &[u8],
     s: &[u8],
     head_start: &[u8],
     head_end: &[u8],
 ) -> Result<Vec<u8>, HeadOrderError> {
     let open = first_open_tag_end(s, b"head");
     let close = first_head_close_start(s);
-    let mut out = Vec::with_capacity(s.len() + head_start.len() + head_end.len() + 3);
+    let mut out =
+        Vec::with_capacity(prefix.len() + s.len() + head_start.len() + head_end.len() + 3);
+    out.extend_from_slice(prefix);
     match (open, close) {
         (Some(open), Some(close)) => {
             if close < open {
@@ -487,6 +504,11 @@ pub fn sanitize_chapter(
     head_end: &[u8],
 ) -> Result<Vec<u8>, HeadOrderError> {
     let decoded = decode_lossy(input, steps);
+    let prefix: &[u8] = if steps & CHAPTER_DOCUMENT != 0 {
+        STANDARDS_DOCTYPE
+    } else {
+        &[]
+    };
     let mut html: Cow<'_, [u8]> = Cow::Borrowed(decoded.as_bytes());
     if steps & STEP_XHTML != 0 {
         if let Some(v) = changed(sanitize_xhtml(&html)) {
@@ -504,7 +526,10 @@ pub fn sanitize_chapter(
         }
     }
     if steps & STEP_READER_HEAD != 0 {
-        return inject_reader_head(&html, head_start, head_end);
+        return inject_reader_head(prefix, &html, head_start, head_end);
+    }
+    if !prefix.is_empty() {
+        return Ok([prefix, &html].concat());
     }
     Ok(html.into_owned())
 }
@@ -652,7 +677,8 @@ unsafe fn slice_or_empty<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
     }
 }
 
-/// 章节 HTML 整条链。`steps` 是 `STEP_*`（及 [INPUT_IS_TEXT] / [WANT_TEXT_MAP]）位或；输出由
+/// 章节 HTML 整条链。`steps` 是 `STEP_*`（及 [INPUT_IS_TEXT] / [WANT_TEXT_MAP] /
+/// [CHAPTER_DOCUMENT]）位或；输出由
 /// 本库分配，调用方用 `ffc_free_bytes` 释放。置 [WANT_TEXT_MAP] 时另把输出 HTML 的坐标映射表
 /// （[super::text_map::TextMap::encode]）写进 `map_ptr` / `map_len`（同样用 `ffc_free_bytes`
 /// 释放；映射表建不出来时写空），不置时这两个指针不读不写、可为空。
@@ -748,6 +774,7 @@ pub unsafe extern "C" fn ffc_parse_sanitize_css(
 
 #[cfg(test)]
 mod tests {
+    use super::super::html5lib::{CompatMode, document_compat_mode};
     use super::*;
 
     const ALL: u32 = ALL_STEPS;
@@ -972,6 +999,95 @@ mod tests {
             Some(m)
         };
         (html, map)
+    }
+
+    /// 整章文档的各种开头：缺声明、只有 XML 声明 / 注释、以及单独下发时会落进 quirks 或
+    /// limited-quirks 的作者声明（判据见 `html5lib/parser.rs` 的 `initial_doctype`）。
+    const CHAPTER_PREAMBLES: [&str; 11] = [
+        "",
+        "<?xml version='1.0' encoding='utf-8'?>\n",
+        "<?xml version='1.0'?><!-- <!DOCTYPE html> -->",
+        "\u{feff}<?xml version='1.0'?>",
+        "<!DOCTYPE html>",
+        "<!DoCtYpE html>",
+        // quirks：HTML 4.01 Transitional 不带 system id、名字不是 html、没有名字、3.2。
+        "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 4.01 Transitional//EN\">",
+        "<!DOCTYPE book>",
+        "<!DOCTYPE>",
+        "<!DOCTYPE HTML PUBLIC \"-//W3C//DTD HTML 3.2 Final//EN\">",
+        // limited-quirks：XHTML 1.0 Transitional。
+        "<?xml version='1.0'?>\n<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd\">",
+    ];
+    /// `<p>` 里直接跟 `<table>`：quirks 下表格留在段落里，标准模式下段落先闭合——文档模式
+    /// 不同，建出来的树就不同。
+    const CHAPTER_BODY: &str =
+        "<html><head></head><body><p>a<table><tr><td>b</td></tr></table>c</p></body></html>";
+
+    fn compat_of(html: &[u8]) -> CompatMode {
+        document_compat_mode(std::str::from_utf8(html).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn chapter_document_is_always_standards_mode() {
+        let mut not_standards_as_authored = 0;
+        for preamble in CHAPTER_PREAMBLES {
+            let input = format!("{preamble}{CHAPTER_BODY}");
+            if compat_of(preamble_stripped_bom(&input).as_bytes()) != CompatMode::NoQuirks {
+                not_standards_as_authored += 1;
+            }
+            // 下发链与离线建表链：同一个 flag，同一种模式，同一份映射表。
+            let (served, map) = chapter_with_map(
+                input.as_bytes(),
+                ALL_STEPS | CHAPTER_DOCUMENT,
+                b"<img>",
+                b"<style></style>",
+            );
+            let (offline, offline_map) =
+                chapter_with_map(input.as_bytes(), STEP_XHTML | CHAPTER_DOCUMENT, b"", b"");
+            for out in [&served, &offline] {
+                assert!(out.starts_with(STANDARDS_DOCTYPE), "{preamble:?}");
+                assert_eq!(compat_of(out), CompatMode::NoQuirks, "{preamble:?}");
+            }
+            assert!(map.is_some(), "{preamble:?}");
+            assert_eq!(map, offline_map, "{preamble:?}");
+        }
+        // 语料确实覆盖了「原样下发不是标准模式」的声明，否则上面的断言什么也没钉住。
+        assert_eq!(not_standards_as_authored, 9);
+    }
+
+    /// 磁盘字节入口会去掉开头一个 BOM；直接喂解析器时照样去掉，才是「原样下发」的模式。
+    fn preamble_stripped_bom(input: &str) -> &str {
+        input.strip_prefix('\u{feff}').unwrap_or(input)
+    }
+
+    #[test]
+    fn chapter_document_doctype_precedes_every_injection() {
+        // 没有 <head> / <body> 的片段式章节：head 注入与前导插图都前置到整篇之前，doctype
+        // 仍必须排第一。
+        let (served, _) = chapter_with_map(
+            b"<?xml version='1.0'?><p>book</p>",
+            ALL_STEPS | CHAPTER_DOCUMENT,
+            b"<img>",
+            b"<style></style>",
+        );
+        assert!(served.starts_with(STANDARDS_DOCTYPE));
+        assert_eq!(compat_of(&served), CompatMode::NoQuirks);
+        assert_eq!(
+            served
+                .windows(9)
+                .filter(|w| w.eq_ignore_ascii_case(b"<!doctype"))
+                .count(),
+            1
+        );
+        // 不置位的单步入口不受影响。
+        assert_eq!(
+            sanitize_chapter(b"<p/>", STEP_XHTML, b"", b"", b"").unwrap(),
+            b"<p></p>"
+        );
+        assert_eq!(
+            sanitize_chapter(b"<p/>", STEP_XHTML | CHAPTER_DOCUMENT, b"", b"", b"").unwrap(),
+            b"<!DOCTYPE html><p></p>"
+        );
     }
 
     #[test]

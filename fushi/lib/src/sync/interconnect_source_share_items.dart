@@ -4,7 +4,8 @@ library;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/sync/interconnect_source_share_sync.dart';
+import 'package:fushi/src/sync/interconnect_settings_cli.dart'
+    show loadInterconnectShareableSources;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
@@ -48,18 +49,14 @@ class _InterconnectSourceShareItemsListState
   }
 
   Future<void> _load() async {
-    final AppInterconnectSourceShareHost host = AppInterconnectSourceShareHost(
-      database: () => widget.appModel.database,
-      enabled: () async => true,
-      isOwnerDevicePeer: (String _) async => false,
-      pluginStores: widget.appModel.sourceSharePluginStoresOf,
-    );
-    final InterconnectSourceShareCatalog all = await host.shareableSources();
+    // 与 CLI（config items interconnect.source_share_items.list）同一份全量列表。
+    final List<InterconnectSharedSource> all =
+        await loadInterconnectShareableSources(widget.appModel);
     final Set<String> selected = await _repo
         .getInterconnectSourceShareHostItems();
     if (!mounted) return;
     setState(() {
-      _sources = all.sources;
+      _sources = all;
       _selected = selected;
     });
   }

@@ -98,7 +98,7 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
         '(into). Undo deletes the new profile / restores the overwritten one.',
     risk: OpRisk.write,
     params: const <OpParam>[
-      OpParam.string(
+      OpParam.readPath(
         'path',
         description: 'Absolute path of the profile JSON file.',
         required: true,
@@ -201,11 +201,13 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
     pattern: '/api/admin/profiles/:id/export',
     summary:
         'Export a profile to a JSON file (refuses to overwrite an existing '
-        'file). Undo deletes the exported file.',
+        'file). Undo deletes the exported file. The file can land anywhere on '
+        'this device, so the user confirms the path first.',
     risk: OpRisk.write,
+    confirm: true,
     params: const <OpParam>[
       _profileRef,
-      OpParam.string(
+      OpParam.writePath(
         'path',
         description: 'Absolute path of the new file.',
         required: true,
@@ -503,10 +505,13 @@ List<OpDescription> _statsOps(OpDescribeKit kit) => <OpDescription>[
     pattern: '/api/admin/stats/export',
     summary:
         'Write the statistics diagnostic log to a file (same as Settings › '
-        'Diagnostics). Refuses to overwrite. Undo deletes the file.',
+        'Diagnostics). Refuses to overwrite. Undo deletes the file. The file '
+        'can land anywhere on this device, so the user confirms the path '
+        'first.',
     risk: OpRisk.write,
+    confirm: true,
     params: const <OpParam>[
-      OpParam.string(
+      OpParam.writePath(
         'path',
         description: 'Absolute path of the new file.',
         required: true,
@@ -1321,8 +1326,10 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
         'Start downloading / installing a model in the background; poll '
         'settings.model.get. Sizes: ASR packs and OCR models are hundreds of '
         'MB, Irodori-TTS several GB, GPT-SoVITS over 10 GB. Undo cancels the '
-        'download and deletes the downloaded files.',
+        'download and deletes the downloaded files. dir lets the caller pick '
+        'where the files are installed, so the user confirms first.',
     risk: OpRisk.write,
+    confirm: true,
     params: const <OpParam>[
       ..._modelRef,
       OpParam.string(
@@ -1342,7 +1349,7 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
         'backend',
         description: 'irodori torch backend (default by GPU).',
       ),
-      OpParam.string(
+      OpParam.writePath(
         'dir',
         description: 'gpt-sovits / irodori absolute install directory.',
       ),
@@ -1384,7 +1391,7 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
     risk: OpRisk.write,
     params: const <OpParam>[
       ..._modelRef,
-      OpParam.string(
+      OpParam.readPath(
         'dir',
         description: 'Absolute path of the GPT-SoVITS package.',
         required: true,

@@ -383,6 +383,46 @@ void main() {
     expect(saved.syncState.entries, hasLength(3));
   });
 
+  test('公开主页 / 作品页：按本机账户与上次同步落到的 workId 反查', () async {
+    final LeaderboardService off = service();
+    await off.load();
+    expect(off.publicProfileUrl, isNull, reason: '未开启没有主页');
+    expect(off.publicWorkUrl('book:0'), isNull);
+
+    final LeaderboardService s = service();
+    await s.enable(nickname: 'N', email: 'a@b.cd', code: '1');
+    expect(
+      s.publicProfileUrl,
+      Uri.parse('https://rank.example/u/ServerAccount001'),
+    );
+    expect(s.publicWorkUrl('book:0'), isNull, reason: '还没同步上去');
+
+    await s.maybeSyncInBackground();
+    expect(s.publicWorkUrl('book:0'), Uri.parse('https://rank.example/w/W_b0'));
+    expect(s.publicWorkUrl('book:1'), Uri.parse('https://rank.example/w/W_b1'));
+    expect(s.publicWorkUrl('book:9'), isNull, reason: '不在书架上');
+
+    // 同步状态里 workId 为空（服务端没落到作品）：不拼出 `/w/`。
+    final LeaderboardLocalAccount saved = (await store().read())!;
+    await store().write(
+      saved.copyWith(
+        syncState: LeaderboardSyncState(
+          entries: <String, SyncedEntry>{
+            ...saved.syncState.entries,
+            'book:0': const SyncedEntry(hash: 'h', workId: ''),
+          },
+        ),
+      ),
+    );
+    final LeaderboardService reloaded = service();
+    await reloaded.load();
+    expect(reloaded.publicWorkUrl('book:0'), isNull);
+    expect(
+      reloaded.publicWorkUrl('book:1'),
+      Uri.parse('https://rank.example/w/W_b1'),
+    );
+  });
+
   test('上传关闭：syncNow 不发书架请求', () async {
     final LeaderboardService s = service();
     await s.enable(nickname: 'N', email: 'a@b.cd', code: '1');

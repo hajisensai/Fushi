@@ -943,6 +943,14 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'shelf entry key of the persisted local shelf',
   '../packages/fushi_engine/lib/leaderboard/local_shelf.dart#_Totals._byMedia':
       'media type name',
+  // 视频书架单位索引：作品元数据行按书的 bookUid / 合集的数据库主键索引。
+  '../packages/fushi_engine/lib/leaderboard/local_shelf.dart#_VideoUnitIndex._workByBook':
+      'persistent book key (bookUid)',
+  '../packages/fushi_engine/lib/leaderboard/local_shelf.dart#_VideoUnitIndex._workByCollection':
+      'collection database primary key',
+  // SRS Profile 离开通知：键是通知自带的 `<集合目录>/<设备 ID>/<离开时刻>`（读自同步位置上的文件）。
+  '../packages/fushi_engine/lib/srs/srs_profile_departure.dart#SrsProfileDepartures._unseen':
+      'departure notice key read from the sync location (dir/device/at)',
   '../packages/fushi_engine/lib/media/collections/book_series_grouper.dart#BookSeriesOrder._byMember':
       'persistent book key',
   '../packages/fushi_engine/lib/media/manga/manga_archive_importer.dart#_ArchiveImageIndex.exact':

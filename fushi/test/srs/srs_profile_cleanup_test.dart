@@ -21,6 +21,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart' show srsLapisFieldId;
 import 'package:fushi_engine/srs/srs_profile_data.dart';
+import 'package:fushi_engine/srs/srs_profile_departure.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_fushisrs.dart';
 import 'package:fushi_srs/fushi_srs.dart'
@@ -41,6 +42,9 @@ void main() {
   late Map<String, List<String>> seededNotes;
   late Future<Directory> Function() backupRoot;
 
+  /// 清理记下的离开记录（给同步对端的通知，`srs_profile_departure.dart`）。
+  final List<SrsProfileDeparture> departures = <SrsProfileDeparture>[];
+
   Future<String> uidOf(int id) => db.profileUidOf(id);
 
   /// 当前 Profile 的副本（同 app：按激活 id 取；同一个 uid 复用同一个实例）。
@@ -54,6 +58,9 @@ void main() {
     );
   }
 
+  /// 非空时 [newCleanup] 的离开记账改抛它（模拟支持目录写不了 / 磁盘满）。
+  FileSystemException? departureFailure;
+
   SrsProfileCleanup newCleanup() => SrsProfileCleanup(
     SrsProfileCleanupDeps(
       storage: () async => storage,
@@ -62,6 +69,11 @@ void main() {
       engine: () => const SrsTestEngine(),
       supportRoot: () async => support,
       backupRoot: () => backupRoot(),
+      recordDeparture: (SrsProfileDeparture d) async {
+        final FileSystemException? failure = departureFailure;
+        if (failure != null) throw failure;
+        departures.add(d);
+      },
       clock: () => DateTime(2026, 10, 27, 9, 30, 5),
     ),
   );
@@ -171,6 +183,29 @@ void main() {
     });
   });
 
+  test('a failing departure record does not fail the delete or lose the '
+      'backup path', () async {
+    departureFailure = const FileSystemException('disk full');
+    addTearDown(() => departureFailure = null);
+    final ProfileViewModel vm = await loadedVm();
+    final int goneId = await repo.createProfile('日语 学习');
+    final String goneUid = await uidOf(goneId);
+    await activeStore();
+    await seed(goneUid, notes: 2, reviews: 1);
+
+    final ProfileDeletionOutcome? outcome = await vm.deleteProfile(goneId);
+
+    expect(outcome, isNotNull);
+    expect(outcome!.backupPath, isNotNull);
+    expect(File(outcome.backupPath!).existsSync(), isTrue);
+    expect(departures, isEmpty);
+    expect(
+      (await repo.getAllProfiles()).any((ProfileRow r) => r.id == goneId),
+      isFalse,
+    );
+    expect((await footprintOf(goneUid)).rows, 0);
+  });
+
   test(
     'deleting a profile backs up then removes all its SRS data, media and RWKV '
     'snapshots; the other profile is untouched; the backup restores',
@@ -196,8 +231,23 @@ void main() {
       expect(impact.srsCards, greaterThan(0));
       expect(impact.srsReviews, 2);
 
+      // 删之前它在同步集合里的身份（清完之后行都没了，离开通知靠删前读出的这份）。
+      final SrsDbStore goneStore = stores[goneUid]!;
+      final String goneDir = goneStore.sync2Dir!;
+      final String goneDevice = goneStore.sync2Device!;
+      departures.clear();
+
       final ProfileDeletionOutcome? outcome = await vm.deleteProfile(goneId);
 
+      // 清完记下一条离开记录：同步对端据此提醒它的用户（对端的数据不删）。
+      expect(departures, hasLength(1));
+      expect(departures.single.dir, goneDir);
+      expect(departures.single.device, goneDevice);
+      expect(departures.single.profileName, '日语 学习');
+      expect(
+        departures.single.at,
+        DateTime(2026, 10, 27, 9, 30, 5).millisecondsSinceEpoch,
+      );
       expect((await repo.getAllProfiles()).map((ProfileRow r) => r.id), <int>[
         keepId,
       ]);

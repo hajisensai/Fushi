@@ -357,7 +357,7 @@ void main() {
           original: note,
           fields: <String, String>{'Sentence': 'new'},
         ),
-        throwsStateError,
+        throwsA(isA<AnkiSourceNoteException>()),
       );
       expect(seen, <String>['/api/anki/source/read', '/api/anki/source/patch']);
       await repo.setFushiClientUrls(const <FushiClientUrl>[
@@ -373,7 +373,7 @@ void main() {
           original: note,
           fields: <String, String>{'Sentence': 'new'},
         ),
-        throwsStateError,
+        throwsA(isA<AnkiSourceNoteException>()),
       );
       expect(
         seen.length,

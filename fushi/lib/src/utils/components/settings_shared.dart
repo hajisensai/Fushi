@@ -4133,7 +4133,9 @@ class _KeyboardSliderState extends State<_KeyboardSlider> {
       enabled: enabled,
       onTap: onTap,
       size: 18,
-      enabledColor: appleColorsOf(context).secondaryLabel,
+      enabledColor: isGlassDesign(context)
+          ? appleColorsOf(context).secondaryLabel
+          : Theme.of(context).colorScheme.onSurfaceVariant,
       // 18 图标 + 四周 13 = 44×44 命中区（Apple 路径的点按面就是这块）。
       padding: const EdgeInsets.all(13),
     );
@@ -4239,6 +4241,7 @@ class AdaptiveSettingsSliderRow extends StatelessWidget {
     this.onChangeEnd,
     this.step,
     this.readout,
+    this.stepButtons = false,
   });
 
   final String title;
@@ -4247,6 +4250,11 @@ class AdaptiveSettingsSliderRow extends StatelessWidget {
 
   /// 见 [AdaptiveSettingsSwitchRow.showIcon]。
   final bool showIcon;
+
+  /// 为 true 时滑块两端带「−」「＋」步进钮（一次一个 [step] / 一档，到端点置灰）。
+  /// 玻璃触屏形态本来就带；MD3 与玻璃桌面形态默认不带，由本开关显式打开——给在
+  /// 大缩放下难以精确落点的滑条（界面大小）用，不另立一行步进项。
+  final bool stepButtons;
   final double value;
   final double min;
   final double max;
@@ -4302,6 +4310,7 @@ class AdaptiveSettingsSliderRow extends StatelessWidget {
               onChanged: onChanged,
               onChangeEnd: onChangeEnd,
               step: step,
+              stepButtonsTitle: stepButtons ? title : null,
             ),
           ),
           if (valueText != null && valueText.isNotEmpty)
@@ -4401,6 +4410,7 @@ class AdaptiveSettingsSliderRow extends StatelessWidget {
                     onChanged: onChanged,
                     onChangeEnd: onChangeEnd,
                     step: step,
+                    stepButtonsTitle: stepButtons ? title : null,
                   ),
                 ),
                 if (valueText != null && valueText.isNotEmpty) ...<Widget>[

@@ -269,24 +269,6 @@ List<MonetVisibleEntry> buildMonetScrollableEntries(
 /// 整词换行。
 const String kMonetWordJoiner = '\u2060';
 
-final RegExp _letter = RegExp(r'\p{L}', unicode: true);
-final RegExp _rtlLetter = RegExp(
-  r'[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}'
-  r'\p{Script=Nko}\p{Script=Samaritan}\p{Script=Mandaic}\p{Script=Adlam}'
-  r'\p{Script=Hanifi_Rohingya}\p{Script=Yezidi}]',
-  unicode: true,
-);
-
-/// folia `resolveLyricTextDirection`：按第一个字母定整行方向（数字 / 标点 / 空格跳过）。
-bool monetIsRtlText(String text) {
-  for (final int rune in text.runes) {
-    final String ch = String.fromCharCode(rune);
-    if (!_letter.hasMatch(ch)) continue;
-    return _rtlLetter.hasMatch(ch);
-  }
-  return false;
-}
-
 /// 一行的色调（folia `resolveLineTone`）。[baseAlpha] 是未唱字的主色透明度。
 class MonetLineTone {
   const MonetLineTone({

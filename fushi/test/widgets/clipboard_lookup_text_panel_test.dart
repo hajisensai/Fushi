@@ -294,7 +294,8 @@ void main() {
     final double firstCharLeft = tester.getTopLeft(find.text('あ')).dx;
     expect(firstCharLeft, lessThan(screenWidth / 4));
 
-    // Align 把内容钉在左上角。
+    // Align 把内容钉在行首上角；日文内容从左往右，行首就是左（BUG-6191：写成
+    // start，希伯来 / 阿拉伯文内容钉右上角）。
     final Align align = tester.widget<Align>(
       find
           .descendant(
@@ -303,7 +304,13 @@ void main() {
           )
           .first,
     );
-    expect(align.alignment, Alignment.topLeft);
+    expect(align.alignment, AlignmentDirectional.topStart);
+    expect(
+      align.alignment.resolve(
+        Directionality.of(tester.element(find.text('あ'))),
+      ),
+      Alignment.topLeft,
+    );
   });
 
   // BUG-442：超长剪贴板文本逐字符建可点 widget 会把主 isolate 撑爆。面板必须对
@@ -436,11 +443,16 @@ void main() {
       );
 
       const Radius corner = Radius.circular(FushiRadii.chipValue);
-      final BorderRadius first =
-          decorationOf('あ').borderRadius! as BorderRadius;
-      final BorderRadius middle =
-          decorationOf('い').borderRadius! as BorderRadius;
-      final BorderRadius last = decorationOf('う').borderRadius! as BorderRadius;
+      // 圆角写成 start / end（BUG-6191），日文内容从左往右：按 LTR 解析成物理角。
+      final BorderRadius first = decorationOf(
+        'あ',
+      ).borderRadius!.resolve(TextDirection.ltr);
+      final BorderRadius middle = decorationOf(
+        'い',
+      ).borderRadius!.resolve(TextDirection.ltr);
+      final BorderRadius last = decorationOf(
+        'う',
+      ).borderRadius!.resolve(TextDirection.ltr);
       expect(first.topLeft, corner);
       expect(first.topRight, Radius.zero, reason: '首字右侧要与下一个字严丝合缝');
       expect(middle.topLeft, Radius.zero);
@@ -465,9 +477,9 @@ void main() {
       expect(allHighlightBoxes(), findsNWidgets(1));
       final BorderRadius radius =
           (tester.widget<DecoratedBox>(highlightBoxOf('い')).decoration
-                      as BoxDecoration)
-                  .borderRadius!
-              as BorderRadius;
+                  as BoxDecoration)
+              .borderRadius!
+              .resolve(TextDirection.ltr);
       const Radius corner = Radius.circular(FushiRadii.chipValue);
       expect(radius.topLeft, corner);
       expect(radius.topRight, corner);
@@ -501,11 +513,71 @@ void main() {
               as BoxDecoration;
       expect(first.color, theme.colorScheme.primaryContainer);
       expect(
-        (first.borderRadius! as BorderRadius).topLeft,
+        first.borderRadius!.resolve(TextDirection.ltr).topLeft,
         const Radius.circular(10),
       );
     },
   );
+
+  // BUG-6191：逐字 Wrap 的排布方向取自内容，不继承界面方向。阿拉伯语界面下的
+  // 英文 / 日文照样从左往右；希伯来文在任何界面下都从右往左。
+  for (final TextDirection ui in TextDirection.values) {
+    testWidgets('glyph order follows the content, not the ${ui.name} UI', (
+      WidgetTester tester,
+    ) async {
+      Future<void> pump(String text, {SourceLookupHighlight? highlight}) {
+        return tester.pumpWidget(
+          MaterialApp(
+            home: Directionality(
+              textDirection: ui,
+              child: Scaffold(
+                body: SourceLookupTextPanel(
+                  text: text,
+                  onLookup: (String _, Rect _, int _) {},
+                  highlight: highlight,
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      double x(String ch) => tester.getCenter(find.text(ch)).dx;
+      BorderRadius radiusOf(String ch) =>
+          ((tester.widget<DecoratedBox>(highlightBoxOf(ch)).decoration
+                      as BoxDecoration)
+                  .borderRadius!)
+              .resolve(Directionality.of(tester.element(find.text(ch))));
+
+      await pump(
+        'ABC',
+        highlight: const SourceLookupHighlight(start: 0, length: 3),
+      );
+      expect(x('A'), lessThan(x('B')));
+      expect(x('B'), lessThan(x('C')));
+      // LTR 内容钉在左上角，首字的圆角在物理左边。
+      expect(x('A'), lessThan(400));
+      expect(radiusOf('A').topLeft, isNot(Radius.zero));
+      expect(radiusOf('A').topRight, Radius.zero);
+      expect(radiusOf('C').topRight, isNot(Radius.zero));
+
+      await pump('日本語');
+      expect(x('日'), lessThan(x('本')));
+      expect(x('本'), lessThan(x('語')));
+
+      await pump(
+        'אבג',
+        highlight: const SourceLookupHighlight(start: 0, length: 3),
+      );
+      expect(x('א'), greaterThan(x('ב')));
+      expect(x('ב'), greaterThan(x('ג')));
+      // RTL 内容钉在右上角，首字的圆角在物理右边。
+      expect(x('א'), greaterThan(400));
+      expect(radiusOf('א').topRight, isNot(Radius.zero));
+      expect(radiusOf('א').topLeft, Radius.zero);
+      expect(radiusOf('ג').topLeft, isNot(Radius.zero));
+    });
+  }
 
   testWidgets('out-of-range highlight is inert instead of throwing', (
     WidgetTester tester,

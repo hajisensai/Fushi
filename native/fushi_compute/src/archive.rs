@@ -1,29 +1,33 @@
-//! 归档探测与解包（zip / 7z，含密码），C ABI `ffc_archive_*`。
+//! 归档探测与解包（zip / 7z / rar，含密码），C ABI `ffc_archive_*`。
 //!
-//! 导入链路（书 / 漫画 / 有声书 / 游戏 / 发现页下载）唯一的 zip / 7z 解包实现：Dart 侧
+//! 导入链路（书 / 漫画 / 有声书 / 游戏 / 发现页下载）唯一的解包实现，五端同一份：Dart 侧
 //! `packages/fushi_engine` 的 `ArchiveUnpacker` 先 [ffc_archive_probe] 定性（格式、是否加密、
 //! 归档指纹），再 [ffc_archive_extract] 解进它自己建的暂存目录；失败时由 Dart 删掉暂存目录，
-//! 所以这里不回滚已写出的文件。RAR 不在这里解（UnRAR 许可不能链进 GPL 本体），探测只报
-//! [format::RAR]，Dart 侧交给随包 7-Zip 命令行。
+//! 所以这里不回滚已写出的文件。RAR / CBR（1.3–7.x）见子模块 [rar]（纯 Rust 的 `rars`，
+//! 不含 UnRAR 源码）。
 //!
 //! 加密：
 //! - zip：传统 ZipCrypto 与 WinZip AES-128/192/256（`zip` crate）。ZipCrypto 的口令校验字节
 //!   只有 1/256 的区分度，错口令漏过去的那 1/256 在条目读完时由 CRC 判出，同样报
 //!   [status::ARCHIVE_WRONG_PASSWORD]。
 //! - 7z：AES-256 + SHA-256，含「加密文件名」（`-mhe=on`，不给口令连条目表都读不出）。
+//! - rar：RAR 5 / 7 的 AES-256、RAR 3 / 4 的 AES-128、更老的专有流密码，含「加密文件名」。
 //!
 //! 分卷：7-Zip「分卷」是把整个归档按字节切成 `name.7z.001`、`.002`…（zip 同理），这里把
 //! 第一卷及其后连续编号的各卷拼成一个连续的 `Read + Seek` 流（[VolumeReader]）再照常探测 /
 //! 解包，指纹也按拼接后的流算。只认第一卷（`.001`）：给的是后续卷、或拼出来的流比条目表声明
-//! 的短（缺卷），报 [status::ARCHIVE_MISSING_VOLUME]。
+//! 的短（缺卷），报 [status::ARCHIVE_MISSING_VOLUME]。RAR 另有自己的分卷格式
+//! （`name.part1.rar`、`name.rar` + `name.r00`…），同样只认第一卷，见 [rar]。
 //!
 //! 安全：条目路径一律相对、不含 `..` / 盘符 / 绝对路径 / `:`（NTFS 备用流）/ NUL，否则整包
 //! 报 [status::ARCHIVE_UNSAFE_ENTRY]（下载物与用户拖进来的包都是不可信输入）；符号链接条目
 //! 跳过不写；解出总字节数与文件数按调用方给的上限**按实际写出量**强制（声明大小可以谎报）。
 
+use std::cell::Cell;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use sha2::{Digest, Sha256};
@@ -32,13 +36,15 @@ use crate::hash::{cancel_flag, input};
 use crate::{guard, status};
 use fushi_ffi_core::FfiError;
 
+mod rar;
+
 /// [ffc_archive_probe] 报的容器格式。
 pub mod format {
     /// 不认识（不是 zip / 7z / rar）。
     pub const UNKNOWN: i32 = 0;
     pub const ZIP: i32 = 1;
     pub const SEVEN_Z: i32 = 2;
-    /// RAR（4.x / 5.x）：只认出来，不在本库解。
+    /// RAR（1.3–7.x）。
     pub const RAR: i32 = 3;
 }
 
@@ -47,7 +53,7 @@ pub mod encryption {
     pub const NONE: i32 = 0;
     /// 条目内容加密（条目表可读）。
     pub const ENTRIES: i32 = 1;
-    /// 条目表本身加密（7z `-mhe=on`）：不给口令什么都读不出，条目数 / 大小报 0。
+    /// 条目表本身加密（7z `-mhe=on` / rar `-hp`）：不给口令什么都读不出，条目数 / 大小报 0。
     pub const HEADERS: i32 = 2;
 }
 
@@ -59,8 +65,8 @@ const COPY_CHUNK: usize = 256 * 1024;
 
 /// 7z 解码器（条目表缓冲、LZMA 字典、PPMd 模型）的内存上限，KiB。`sevenz-rust2` 缺省不设
 /// 上限：PPMd 模型按头里声明的大小一次分配，不可信的包声明几 GB 会让分配失败直接 abort
-/// 整个进程（`catch_unwind` 兜不住）。2 GiB 与 RAR 走 7-Zip 命令行时的 `-smemx2g` 一致，
-/// 盖得住 7-Zip 最大的 1536 MiB 字典；超了报 [status::ARCHIVE_TOO_LARGE]。
+/// 整个进程（`catch_unwind` 兜不住）。2 GiB 盖得住 7-Zip 最大的 1536 MiB 字典；超了报
+/// [status::ARCHIVE_TOO_LARGE]。RAR 的上限与它同值（[rar]）。
 const SEVEN_Z_MEMORY_LIMIT_KB: usize = 2 * 1024 * 1024;
 
 const ZIP_MAGICS: [&[u8]; 3] = [b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08"];
@@ -222,9 +228,53 @@ pub fn probe(path: &Path) -> Result<ArchiveInfo, FfiError> {
             }
             Err(e) => return Err(FfiError::bad_input(format!("7z: {e}"))),
         },
+        format::RAR => rar::probe(path, source.volumes, &mut info)?,
         _ => {}
     }
     Ok(info)
+}
+
+/// 只列文件条目的名字（包内相对路径，不含目录），不解包：给「按内容定性」的入口用（这个包
+/// 装的是一批书还是一卷漫画）。条目表加密 → `Err(ARCHIVE_PASSWORD_REQUIRED)`（定性阶段不
+/// 向用户要口令）；不认识的格式 → `Err(ARCHIVE_UNSUPPORTED)`。
+pub fn entry_names(path: &Path) -> Result<Vec<String>, FfiError> {
+    let mut source = open_source(path)?;
+    let fmt = sniff_format_of(&mut source.reader).map_err(|e| FfiError::io("read archive", e))?;
+    source.check_complete(fmt)?;
+    match fmt {
+        format::ZIP => {
+            let archive = source.open_zip()?;
+            let mut names = zip_entry_names(&archive)?;
+            let mut index = 0;
+            let mut failed = None;
+            names.retain(|_| {
+                let is_file = match archive.by_index_data(index) {
+                    Ok(entry) => entry.is_file(),
+                    Err(e) => {
+                        failed.get_or_insert(e);
+                        false
+                    }
+                };
+                index += 1;
+                is_file
+            });
+            match failed {
+                Some(e) => Err(FfiError::bad_input(format!("archive: {e}"))),
+                None => Ok(names),
+            }
+        }
+        format::SEVEN_Z => match open_7z_archive(path)? {
+            Ok(archive) => Ok(archive
+                .files
+                .iter()
+                .filter(|entry| !entry.is_directory && !entry.is_anti_item)
+                .map(|entry| entry.name.clone())
+                .collect()),
+            Err(e) => Err(sevenz_status(e, false)),
+        },
+        format::RAR => rar::entry_names(path, source.volumes),
+        _ => Err(status::ARCHIVE_UNSUPPORTED.into()),
+    }
 }
 
 /// 解包到 `dest`（不存在会建）。失败返回状态码（[status]），已写出的文件
@@ -242,19 +292,54 @@ pub fn extract(
     match fmt {
         format::ZIP => extract_zip(source, opts.password, &mut sink)?,
         format::SEVEN_Z => extract_7z(path, opts.password, &mut sink)?,
+        format::RAR => rar::extract(path, source.volumes, opts.password, &sink)?,
         _ => return Err(status::ARCHIVE_UNSUPPORTED.into()),
     }
-    Ok(sink.stats)
+    Ok(sink.meter.stats())
+}
+
+/// 写出量计数与上限：按**实际写出量**强制（声明大小可以谎报）。zip / 7z 的拉式拷贝
+/// （[Sink::write]）与 RAR 的推式写出（[rar]）共用这一份，超限一律 [status::ARCHIVE_TOO_LARGE]。
+struct Meter {
+    max_total_bytes: u64,
+    max_entries: u64,
+    files: Cell<u64>,
+    bytes: Cell<u64>,
+}
+
+impl Meter {
+    /// 记一个要写出的文件。
+    fn add_file(&self) -> Result<(), FfiError> {
+        self.files.set(self.files.get() + 1);
+        if self.max_entries > 0 && self.files.get() > self.max_entries {
+            return Err(status::ARCHIVE_TOO_LARGE.into());
+        }
+        Ok(())
+    }
+
+    /// 记 `n` 个要写出的字节（写之前记：超限的那一块不落盘）。
+    fn add_bytes(&self, n: usize) -> Result<(), FfiError> {
+        self.bytes.set(self.bytes.get().saturating_add(n as u64));
+        if self.max_total_bytes > 0 && self.bytes.get() > self.max_total_bytes {
+            return Err(status::ARCHIVE_TOO_LARGE.into());
+        }
+        Ok(())
+    }
+
+    fn stats(&self) -> ExtractStats {
+        ExtractStats {
+            files: self.files.get(),
+            bytes: self.bytes.get(),
+        }
+    }
 }
 
 /// 条目写出端：路径校验、扩展名过滤、上限、取消。
 struct Sink<'a> {
     dest: &'a Path,
     include: &'a [String],
-    max_total_bytes: u64,
-    max_entries: u64,
     cancel: Option<&'a AtomicU32>,
-    stats: ExtractStats,
+    meter: Rc<Meter>,
     buf: Vec<u8>,
 }
 
@@ -269,10 +354,13 @@ impl<'a> Sink<'a> {
         Self {
             dest,
             include: &opts.include_extensions,
-            max_total_bytes: opts.max_total_bytes,
-            max_entries: opts.max_entries,
             cancel: opts.cancel,
-            stats: ExtractStats::default(),
+            meter: Rc::new(Meter {
+                max_total_bytes: opts.max_total_bytes,
+                max_entries: opts.max_entries,
+                files: Cell::new(0),
+                bytes: Cell::new(0),
+            }),
             buf: vec![0u8; COPY_CHUNK],
         }
     }
@@ -296,21 +384,21 @@ impl<'a> Sink<'a> {
         Ok(Some(rel))
     }
 
-    fn write(&mut self, rel: &Path, reader: &mut dyn Read) -> Result<(), WriteError> {
+    /// 开始写一个已 [Self::admit] 的条目：查取消、记文件数、建父目录与文件。
+    fn create(&self, rel: &Path) -> Result<File, FfiError> {
         if self.cancelled() {
-            return Err(WriteError::Status(status::CANCELLED.into()));
+            return Err(status::CANCELLED.into());
         }
-        self.stats.files += 1;
-        if self.max_entries > 0 && self.stats.files > self.max_entries {
-            return Err(WriteError::Status(status::ARCHIVE_TOO_LARGE.into()));
-        }
+        self.meter.add_file()?;
         let target = self.dest.join(rel);
         if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| WriteError::Status(FfiError::io("write archive entry", e)))?;
+            fs::create_dir_all(parent).map_err(|e| FfiError::io("write archive entry", e))?;
         }
-        let mut out = File::create(&target)
-            .map_err(|e| WriteError::Status(FfiError::io("write archive entry", e)))?;
+        File::create(&target).map_err(|e| FfiError::io("write archive entry", e))
+    }
+
+    fn write(&mut self, rel: &Path, reader: &mut dyn Read) -> Result<(), WriteError> {
+        let mut out = self.create(rel).map_err(WriteError::Status)?;
         loop {
             let n = match reader.read(&mut self.buf) {
                 Ok(0) => break,
@@ -318,10 +406,7 @@ impl<'a> Sink<'a> {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(e) => return Err(WriteError::Read(e)),
             };
-            self.stats.bytes += n as u64;
-            if self.max_total_bytes > 0 && self.stats.bytes > self.max_total_bytes {
-                return Err(WriteError::Status(status::ARCHIVE_TOO_LARGE.into()));
-            }
+            self.meter.add_bytes(n).map_err(WriteError::Status)?;
             if self.cancelled() {
                 return Err(WriteError::Status(status::CANCELLED.into()));
             }
@@ -779,10 +864,10 @@ unsafe fn utf8_arg<'a>(ptr: *const u8, len: usize) -> Result<&'a str, FfiError> 
 }
 
 /// 探测归档：格式（[format]）、加密（[encryption]）、文件条目数、声明的解出总字节数、32 字节
-/// 指纹（见 [ArchiveInfo::fingerprint]）。RAR / 不认识的格式也返回 OK（格式字段说明）。
+/// 指纹（见 [ArchiveInfo::fingerprint]）。不认识的格式也返回 OK（格式字段说明）。
 ///
 /// 失败：路径空 / 出参空 → NULL_ARGUMENT；路径非 UTF-8 → INVALID_ARGUMENT；读不了 →
-/// IO_ERROR；zip / 7z 条目表坏 → BAD_INPUT。
+/// IO_ERROR；条目表坏 → BAD_INPUT。
 ///
 /// # Safety
 /// `path` 至少 `path_len` 字节可读；各出参可写，`out_fingerprint` 至少 32 字节。
@@ -824,7 +909,50 @@ pub unsafe extern "C" fn ffc_archive_probe(
     })
 }
 
-/// 解包 zip / 7z 到 `dest`。
+/// 列归档里文件条目的名字（不含目录、不解包）。
+///
+/// 成功时输出（Rust 分配，[crate::ffc_free_bytes] 释放），小端：`u32 条目数`、`条目数 + 1` 个
+/// `u32` UTF-8 偏移、各条目名的 UTF-8 字节（[crate::byte_batch] 的批量线格式，归档内顺序）。
+///
+/// 失败：路径空 / 出参空 → NULL_ARGUMENT；路径非 UTF-8 → INVALID_ARGUMENT；读不了 →
+/// IO_ERROR；条目表坏 → BAD_INPUT；条目表加密 → ARCHIVE_PASSWORD_REQUIRED；不认识的格式 →
+/// ARCHIVE_UNSUPPORTED；分卷拼不全 → ARCHIVE_MISSING_VOLUME。失败时 `*out_ptr` = NULL。
+///
+/// # Safety
+/// `path` 至少 `path_len` 字节可读；`out_ptr` / `out_len` 可写。
+#[no_mangle]
+pub unsafe extern "C" fn ffc_archive_entry_names(
+    path: *const u8,
+    path_len: usize,
+    out_ptr: *mut *mut u8,
+    out_len: *mut usize,
+) -> i32 {
+    guard(|| {
+        if out_ptr.is_null() || out_len.is_null() {
+            return status::NULL_ARGUMENT;
+        }
+        *out_ptr = std::ptr::null_mut();
+        *out_len = 0;
+        let path = match utf8_arg(path, path_len) {
+            Ok(p) => p,
+            Err(s) => return s.report(),
+        };
+        match entry_names(Path::new(path)) {
+            Ok(names) => {
+                let header = (names.len() as u32).to_le_bytes();
+                crate::hand_over_bytes(
+                    crate::byte_batch::pack_utf8_batch(&header, &names),
+                    out_ptr,
+                    out_len,
+                );
+                status::OK
+            }
+            Err(s) => s.report(),
+        }
+    })
+}
+
+/// 解包 zip / 7z / rar 到 `dest`。
 ///
 /// - `password` / `password_len`：UTF-8 口令；长度 0 = 不给口令。
 /// - `include` / `include_len`：只解的扩展名，UTF-8、`\n` 分隔、小写带点（`.png\n.jpg`）；
@@ -1203,9 +1331,6 @@ mod tests {
             code(extract(&path, &dir.join("out"), &opts(None))),
             Err(status::ARCHIVE_UNSUPPORTED)
         );
-        let rar = dir.join("x.rar");
-        fs::write(&rar, b"Rar!\x1A\x07\x01\x00rest").unwrap();
-        assert_eq!(probe(&rar).unwrap().format, format::RAR);
         fs::remove_dir_all(dir).ok();
     }
 

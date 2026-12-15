@@ -3,12 +3,13 @@ part of '../video_fushi_page.dart';
 /// 一层手改字幕的存储键（视频 + 字幕源）。
 typedef _SubtitleTextOverrideKeys = ({String videoKey, String sourceKey});
 
-/// 字幕列表里手改单条字幕（反馈 gleDreKAvo / dpAsMkUjKT）。
+/// 手改单条字幕（反馈 gleDreKAvo / dpAsMkUjKT 改文本，N1s4veFrjT 改终点）。
 ///
-/// 数据流：字幕列表行菜单「编辑字幕」→ [_editCueText] 弹输入框 → 写 Drift 表
+/// 数据流：字幕列表行菜单「编辑字幕」/「把终点设到播放头」、字幕工作台逐句表格的
+/// 「把这一句的终点设到播放头」→ [_saveCueOverride] 写 Drift 表
 /// `video_subtitle_text_overrides`（键 = 视频 + 字幕源 + 起点 + 原文）→
-/// [_reloadSubtitleTextOverrides] 读回这一层覆盖交给
-/// [VideoPlayerController.setCueTextOverrides]，控制器把命中的 cue 换成改后文本——
+/// [_reloadSubtitleCueOverrides] 读回这一层覆盖交给
+/// [VideoPlayerController.setCueOverrides]，控制器把命中的 cue 换成改后副本——
 /// 画面字幕、字幕列表、查词、制卡读的都是控制器的 cue，一处换处处生效。
 ///
 /// 覆盖随「视频 + 字幕源」切换：[_currentSubtitleSource] 每次写入、以及控制器每次
@@ -44,15 +45,15 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
 
   /// 按当前「视频 + 字幕源」从库里重读手改字幕并交给控制器。并发调用只认最后一次
   /// （[VideoEpisodeTaskKind.subtitleTextOverride]）：先发后到的旧读取不会盖掉新源的覆盖。
-  Future<void> _reloadSubtitleTextOverrides() async {
+  Future<void> _reloadSubtitleCueOverrides() async {
     final VideoEpisodeTask seq = _episodeSlot.beginTask(
       VideoEpisodeTaskKind.subtitleTextOverride,
     );
     final String videoKey = _subtitleTextOverrideVideoKey;
     final String sourceKey = _subtitleTextOverrideSourceKey;
-    SubtitleTextOverrides overrides;
+    SubtitleCueOverrides overrides;
     try {
-      overrides = SubtitleTextOverrides.fromRows(
+      overrides = SubtitleCueOverrides.fromRows(
         await appModel.database.getVideoSubtitleTextOverrides(
           videoKey: videoKey,
           sourceKey: sourceKey,
@@ -60,10 +61,10 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
       );
     } catch (e, st) {
       ErrorLogService.instance.log('video.subtitleTextOverrides.load', e, st);
-      overrides = SubtitleTextOverrides.empty;
+      overrides = SubtitleCueOverrides.empty;
     }
     if (!mounted || !seq.isCurrent) return;
-    _controller?.setCueTextOverrides(overrides);
+    _controller?.setCueOverrides(overrides);
   }
 
   /// 字幕列表行菜单「编辑字幕」：弹输入框改 [cue] 的文本，保存进覆盖层。
@@ -79,55 +80,121 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
     final String? edited = await showFushiTextInputDialog(
       context: context,
       title: t.video_subtitle_list_edit,
-      message: cue.uneditedCue == null
-          ? null
-          : t.video_subtitle_list_edit_original(text: original),
+      message: cue.isTextEdited
+          ? t.video_subtitle_list_edit_original(text: original)
+          : null,
       initialValue: cue.text,
       icon: FushiIcons.edit,
       maxLines: 4,
     );
     if (!mounted) return;
     if (edited != null && edited != cue.text) {
-      await _saveCueTextOverride(cue, edited, keys);
+      await _saveCueOverride(
+        cue,
+        text: edited,
+        endMs: cue.endMs,
+        keys: keys,
+        notice: edited == original
+            ? _CueOverrideNotice.textRestored
+            : _CueOverrideNotice.textSaved,
+      );
     }
     if (mounted) _playbackHolds.release(PlaybackHoldReason.dialog);
   }
 
-  /// 字幕列表行菜单「还原原文」：删掉 [cue] 的手改覆盖。
+  /// 字幕列表行菜单「还原原文」：删掉 [cue] 的文本手改（终点手改留着）。
   Future<void> _restoreCueText(AudioCue cue) async {
-    if (cue.uneditedCue == null) return;
-    await _saveCueTextOverride(cue, cue.sourceText, _subtitleTextOverrideKeys);
+    if (!cue.isTextEdited) return;
+    await _saveCueOverride(
+      cue,
+      text: cue.sourceText,
+      endMs: cue.endMs,
+      keys: _subtitleTextOverrideKeys,
+      notice: _CueOverrideNotice.textRestored,
+    );
   }
 
-  /// 写入（或在 [edited] 等于原文时删除）[cue] 的覆盖，再重读整层交给控制器。
+  /// 字幕列表行菜单 / 字幕工作台「把终点设到播放头」（反馈 N1s4veFrjT：话还没说完字幕
+  /// 就结束了）：[cue] 的终点改成此刻的播放位置。位置按**字幕时间轴**取（扣掉调轴，
+  /// 与当前句判定同一口径 [effectiveSubtitlePositionMs]）；不晚于起点时这句会没有时长，
+  /// 提示后不改。
+  Future<void> _setCueEndToPlayhead(AudioCue cue) async {
+    final VideoPlayerController? controller = _controller;
+    final int? positionMs = controller?.positionMs;
+    if (controller == null || positionMs == null) return;
+    final int endMs = effectiveSubtitlePositionMs(
+      positionMs,
+      controller.delayMs,
+    );
+    if (endMs <= cue.startMs) {
+      _showOsd(
+        t.video_subtitle_list_end_before_start,
+        severity: ToastSeverity.warning,
+      );
+      return;
+    }
+    if (endMs == cue.endMs) return;
+    await _saveCueOverride(
+      cue,
+      text: cue.text,
+      endMs: endMs,
+      keys: _subtitleTextOverrideKeys,
+      notice: endMs == cue.sourceEndMs
+          ? _CueOverrideNotice.endRestored
+          : _CueOverrideNotice.endSaved,
+    );
+  }
+
+  /// 字幕列表行菜单「还原终点」：删掉 [cue] 的终点手改（文本手改留着）。
+  Future<void> _restoreCueEnd(AudioCue cue) async {
+    if (!cue.isEndEdited) return;
+    await _saveCueOverride(
+      cue,
+      text: cue.text,
+      endMs: cue.sourceEndMs,
+      keys: _subtitleTextOverrideKeys,
+      notice: _CueOverrideNotice.endRestored,
+    );
+  }
+
+  /// 把 [cue] 的手改存成「文本 = [text]、终点 = [endMs]」（两样都与字幕源相同时删掉
+  /// 这一行），再重读整层交给控制器。一行同时装着文本与终点两样手改，所以每次都按
+  /// 两样的目标值整行写，不会改一样丢一样。
   /// [keys] 是 [cue] 所属的那一层（调用方在弹输入框之前取）；写完时当前层已经不是它
   /// （期间换了字幕源 / 换了集）就不重读——当前层没有变化。
-  Future<void> _saveCueTextOverride(
-    AudioCue cue,
-    String edited,
-    _SubtitleTextOverrideKeys keys,
-  ) async {
+  Future<void> _saveCueOverride(
+    AudioCue cue, {
+    required String text,
+    required int endMs,
+    required _SubtitleTextOverrideKeys keys,
+    required _CueOverrideNotice notice,
+  }) async {
     final VideoEpisodeSession session = _episodeSlot.current;
     final String videoKey = keys.videoKey;
     final String sourceKey = keys.sourceKey;
-    final String original = cue.sourceText;
-    final bool restore = edited == original;
+    final AudioCue source = cue.uneditedCue ?? cue;
+    final SubtitleCueOverride? edit = SubtitleCueOverride.resolved(
+      source: source,
+      text: text,
+      endMs: endMs,
+    );
     try {
-      if (restore) {
+      if (edit == null) {
         await appModel.database.deleteVideoSubtitleTextOverride(
           videoKey: videoKey,
           sourceKey: sourceKey,
-          startMs: cue.startMs,
-          originalText: original,
+          startMs: source.startMs,
+          originalText: source.text,
         );
       } else {
         await appModel.database.upsertVideoSubtitleTextOverride(
           VideoSubtitleTextOverridesCompanion.insert(
             videoKey: videoKey,
             sourceKey: sourceKey,
-            startMs: cue.startMs,
-            originalText: original,
-            editedText: edited,
+            startMs: source.startMs,
+            originalText: source.text,
+            editedText: edit.text ?? source.text,
+            editedEndMs: Value<int?>(edit.endMs),
             updatedAt: DateTime.now().millisecondsSinceEpoch,
           ),
         );
@@ -142,15 +209,28 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
     }
     if (!mounted) return;
     if (session.isCurrent && keys == _subtitleTextOverrideKeysOf(session)) {
-      await _reloadSubtitleTextOverrides();
+      await _reloadSubtitleCueOverrides();
       if (!mounted) return;
     }
     _showOsd(
-      restore
-          ? t.video_subtitle_list_edit_restored
-          : t.video_subtitle_list_edit_saved,
-      icon: restore ? FushiIcons.undo : FushiIcons.edit,
+      switch (notice) {
+        _CueOverrideNotice.textSaved => t.video_subtitle_list_edit_saved,
+        _CueOverrideNotice.textRestored => t.video_subtitle_list_edit_restored,
+        _CueOverrideNotice.endSaved => t.video_subtitle_list_end_saved,
+        _CueOverrideNotice.endRestored => t.video_subtitle_list_end_restored,
+      },
+      icon: notice.isRestore ? FushiIcons.undo : FushiIcons.edit,
       severity: ToastSeverity.success,
     );
   }
+}
+
+/// 一次手改保存成功后提示哪一句话。
+enum _CueOverrideNotice {
+  textSaved,
+  textRestored,
+  endSaved,
+  endRestored;
+
+  bool get isRestore => this == textRestored || this == endRestored;
 }

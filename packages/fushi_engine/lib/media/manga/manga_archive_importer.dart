@@ -17,8 +17,6 @@ import 'package:fushi_engine/epub/epub_series.dart'
     show encodeEpubSeriesMetadata;
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
-import 'package:fushi_engine/media/discovery/import/discovery_archive_extractor.dart'
-    show DiscoveryProcessRunner;
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -85,7 +83,7 @@ class MangaArchiveExtractionLimits {
 }
 
 /// 体积为 [archiveBytes] 的漫画压缩包默认允许解出的总字节数：
-/// `max(2 GiB, 包体积 × 8)`（理由见 [_maximumArchiveExpansionRatio]）。ZIP 与 7-Zip
+/// `max(2 GiB, 包体积 × 8)`（理由见 [_maximumArchiveExpansionRatio]）。ZIP 与原生解包
 /// 两条分支、导入与探测共用这一个口径。
 int mangaArchiveExpandedBudget(int archiveBytes) =>
     const MangaArchiveExtractionLimits().totalBudgetFor(archiveBytes);
@@ -205,7 +203,7 @@ const Set<String> _kSevenZipMangaArchiveExtensions = <String>{
 };
 
 /// 走 `package:archive` ZIP 容器分支的扩展名（带点、小写）：只有这一路读包内 /
-/// 包旁的 `.mokuro` 文字层，7-Zip 分支不读（见 [MangaArchiveImporter.importArchive]）。
+/// 包旁的 `.mokuro` 文字层，原生解包（RAR / 7z）分支不读（见 [MangaArchiveImporter.importArchive]）。
 const Set<String> kMangaZipContainerExtensions = <String>{
   '.cbz',
   '.zip',
@@ -266,26 +264,17 @@ const String _kYomitanIndexEntry = 'index.json';
 
 /// 漫画包的归档解包：RAR / CBR / CB7，以及**加密的** CBZ / ZIP。
 ///
-/// 交给导入链路唯一的解包点 [ArchiveUnpacker]：CB7 / 加密 zip 由 Rust 胖核心解（五端都有），
-/// RAR / CBR 交 7-Zip 命令行（Windows 随包，macOS / Linux 用 PATH 上的 `7z` / `7za`）；加密包
-/// 经 [ArchivePasswordProvider] 要口令（记住的 / 弹窗）。只解页图扩展名，解出总量按
-/// [mangaArchiveExpandedBudget] 限（RAR 解压前按清单预检、Rust 按实际写出量强制），解完再
-/// 逐个核对落盘页图（链接 / 超限 / 没页图）。
+/// 交给导入链路唯一的解包点 [ArchiveUnpacker]：CB7 / RAR / CBR / 加密 zip 都由 Rust 胖核心解
+/// （五端都有）；加密包经 [ArchivePasswordProvider] 要口令（记住的 / 弹窗）。只解页图扩展名，
+/// 解出总量按 [mangaArchiveExpandedBudget] 限（Rust 按实际写出量强制），解完再逐个核对落盘
+/// 页图（链接 / 超限 / 没页图）。类名里的 SevenZip 是历史名（当初只为 7-Zip 命令行而建）。
 ///
 /// 包内的 `.mokuro` 文字层只有未加密 ZIP 分支读（见 [MangaArchiveImporter.importArchive]）。
 class MangaSevenZipExtractor {
   MangaSevenZipExtractor({
-    DiscoveryProcessRunner? runProcess,
-    String? sevenZipOverride,
     ArchivePasswordProvider? passwords,
     ArchiveUnpacker? unpacker,
-  }) : _unpacker =
-           unpacker ??
-           ArchiveUnpacker(
-             runProcess: runProcess,
-             sevenZipOverride: sevenZipOverride,
-             passwords: passwords,
-           );
+  }) : _unpacker = unpacker ?? ArchiveUnpacker(passwords: passwords);
 
   final ArchiveUnpacker _unpacker;
 
@@ -320,13 +309,6 @@ class MangaSevenZipExtractor {
         ArchiveUnpackFailure.passwordCancelled => MangaArchivePasswordException(
           archivePath,
           cancelled: e.failure == ArchiveUnpackFailure.passwordCancelled,
-        ),
-        ArchiveUnpackFailure.toolMissing => const MangaImportException(
-          'RAR/CBR import requires 7-Zip (7za or 7z)',
-        ),
-        ArchiveUnpackFailure.toolOutdated => MangaImportException(
-          '7-Zip is too old for RAR/CBR import (need 24.03 or newer'
-          '${e.detail == null ? '' : '; ${e.detail}'})',
         ),
         ArchiveUnpackFailure.unsafeEntry => MangaImportException(
           'Unsafe manga archive entry: ${e.detail ?? archivePath}',
@@ -588,7 +570,7 @@ abstract final class MangaArchiveImporter {
         // silent OCR data loss.
         //
         // 这一段**只在 ZIP 分支内**：`_findMokuroCandidate` 吃的是 `package:archive`
-        // 解出来的 `Archive`，而 RAR/CBR/CB7 走上面的 7-Zip 分支、根本没有 `Archive`
+        // 解出来的 `Archive`，而 RAR/CBR/CB7 走上面的原生解包分支、根本没有 `Archive`
         // 对象。把它放在分支外对可空 `archive` 做隐式判断只会把「7z 包里的 mokuro
         // 不被识别」这个能力空洞伪装成已支持（见 docs/bugs/BUG-2018）。
         final _MokuroArchiveCandidate? mokuro = await _findMokuroCandidate(
@@ -1325,17 +1307,9 @@ abstract final class MangaArchiveImporter {
           page += 1;
           continue;
         }
-        Uint8List? bytes = book.readResource(href);
-        if (bytes == null) {
-          try {
-            bytes = book.readResource(Uri.decodeComponent(href));
-          } on ArgumentError {
-            // Keep the original href; the missing-resource error below is more
-            // useful than an invalid percent-escape error.
-          } on FormatException {
-            // Same, for `%FF`-style escapes (valid syntax, invalid UTF-8).
-          }
-        }
+        // [resolveImageHref] 已把 src 里的转义解过一次（BUG-6206），这里不再按
+        // 「原样 / 再解一次」两个候选找：文件名真含字面 `%20` 时再解就指向别的文件。
+        final Uint8List? bytes = book.readResource(href);
         if (bytes == null) {
           throw MangaImportException('EPUB manga page not found: $href');
         }
@@ -1350,43 +1324,32 @@ abstract final class MangaArchiveImporter {
 
   /// 把 [href] 指向的解压树文件挪到 [output]（[moved]：已挪走的源 → 新位置）。找不到
   /// 对应的盘上文件时返回 false，由调用方走读字节的老路（报「page not found」）。
-  /// 查找口径与 [EpubBook.readResource] 一致：先原样，再 percent-decode 一次。
+  /// 查找口径与 [EpubBook.readResource] 一致：[href] 是 [resolveImageHref] 给出的已解码
+  /// 路径，原样查、不再解码（BUG-6206）。
   static Future<bool> _moveEpubResource(
     EpubBook book,
     String href,
     File output,
     Map<String, File> moved,
   ) async {
-    final List<String> candidates = <String>[href];
-    try {
-      final String decoded = Uri.decodeComponent(href);
-      if (decoded != href) candidates.add(decoded);
-    } on ArgumentError {
-      // 非法 percent 转义：只按原样找。
-    } on FormatException {
-      // `%FF` 这类语法合法、解不成 UTF-8 的转义：同上。
-    }
-    for (final String candidate in candidates) {
-      final String normalized = normalizeHref(candidate);
-      // 资源表的路径由解析器做过根内校验；表外的回退走 [EpubBook.rootFilePath]，
-      // `../别的书/page.jpg` 这类越出解压根的引用得 null，不挪（挪是破坏性的）。
-      final String? path =
-          book.resources[normalized]?.filePath ??
-          book.rootFilePath(normalized)?.path;
-      if (path == null) continue;
-      final String key = p.canonicalize(path);
-      final File? earlier = moved[key];
-      if (earlier != null) {
-        await earlier.copy(output.path);
-        return true;
-      }
-      final File source = File(path);
-      if (!source.existsSync()) continue;
-      await MangaImporter.movePageFile(source, output);
-      moved[key] = output;
+    final String normalized = normalizeHref(href);
+    // 资源表的路径由解析器做过根内校验；表外的回退走 [EpubBook.rootFilePath]，
+    // `../别的书/page.jpg` 这类越出解压根的引用得 null，不挪（挪是破坏性的）。
+    final String? path =
+        book.resources[normalized]?.filePath ??
+        book.rootFilePath(normalized)?.path;
+    if (path == null) return false;
+    final String key = p.canonicalize(path);
+    final File? earlier = moved[key];
+    if (earlier != null) {
+      await earlier.copy(output.path);
       return true;
     }
-    return false;
+    final File source = File(path);
+    if (!source.existsSync()) return false;
+    await MangaImporter.movePageFile(source, output);
+    moved[key] = output;
+    return true;
   }
 
   /// 以文件流打开 zip：只读中央目录，条目内容在首次访问 `.content` 时才按需

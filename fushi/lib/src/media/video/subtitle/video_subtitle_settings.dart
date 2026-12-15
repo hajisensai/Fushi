@@ -21,6 +21,7 @@ import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/video/subtitle/video_subtitle_generate_sheet.dart'
     show videoSubtitleMossProblemText;
 import 'package:fushi/src/media/video/subtitle/video_subtitle_model_ports.dart';
+import 'package:fushi/src/media/video/subtitle/video_subtitle_moss_cli.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -107,6 +108,7 @@ SettingsDestination buildVideoSubtitleModelsDestination() {
             id: 'models.video_subtitle.moss_files',
             searchTitle: t.video_subtitle_ai_moss_files,
             visible: (_) => videoSubtitleMossPlatformSupported,
+            cliAction: videoSubtitleMossFilesCliAction(),
             builder: (SettingsContext c) => VideoSubtitleMossSettingsRow(
               backend: c.appModel.prefsRepo.videoSubtitleMossBackend,
             ),
@@ -325,3 +327,24 @@ SettingsNavigationItem videoSubtitleModelsNavigationItem() =>
       visible: (_) => isAsrSupported,
       child: buildVideoSubtitleModelsDestination,
     );
+
+/// `models.video_subtitle.moss_files` 上的控制通道动作。
+SettingsCliAction videoSubtitleMossFilesCliAction({
+  VideoSubtitleMossPort port = const AppVideoSubtitleMossPort(),
+}) => SettingsCliAction(
+  params: const <SettingsCliParam>[
+    SettingsCliParam(
+      'op',
+      help:
+          'status = 查看状态与下载进度（缺省）；download = 后台下载缺的运行库与模型；'
+          'delete = 删除本机全部 MOSS 文件（需 --yes）',
+      required: false,
+    ),
+  ],
+  confirmWhen: (Map<String, String> args) => args['op']?.trim() == 'delete',
+  run: (SettingsContext c, Map<String, String> args) => videoSubtitleMossForCli(
+    port,
+    c.prefs.videoSubtitleMossBackend,
+    args['op'],
+  ),
+);

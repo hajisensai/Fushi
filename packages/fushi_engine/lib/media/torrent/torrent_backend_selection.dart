@@ -547,9 +547,10 @@ final class UnavailableTorrentBackend
     Set<String>? hashes,
   }) async => throw TorrentBackendUnreachable(reason);
 
+  /// 同 [listTorrents]：答不上来不是「种子里没文件」（[TorrentBackend.listFiles] 的契约）。
   @override
   Future<List<TorrentFileEntry>> listFiles(String torrentId) async =>
-      const <TorrentFileEntry>[];
+      throw TorrentBackendUnreachable(reason);
 
   @override
   Future<TorrentStorageResult> renameFile(

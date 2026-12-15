@@ -73,6 +73,7 @@ import '../test_flow/heavy_job.dart'
 import 'sched_exes.dart';
 import 'sched_peaks.dart';
 import 'sched_launch.dart';
+import 'sched_auto_gate.dart';
 import 'sched_model.dart';
 import 'sched_policy.dart';
 import 'sched_protocol.dart';
@@ -101,6 +102,15 @@ typedef SchedEtaFn =
 
 /// Builds the remote nodes of a workers config (sched_remote_ssh.dart).
 typedef SchedRemotesFn = List<SchedRemote> Function(String configPath);
+
+/// Makes the daemon's automatic gate claims (sched_auto_gate.dart); tests
+/// give one whose GitHub, git and processes are theirs.
+typedef SchedAutoGateFn =
+    SchedAutoGate Function({
+      required Directory logDir,
+      required bool Function() idleCapacity,
+      required void Function(String line) log,
+    });
 
 /// Finds this machine's host executables (sched_exes.dart).
 typedef SchedLocalExesFn = Future<Set<String>> Function();
@@ -732,6 +742,7 @@ class SchedDaemon {
     this.congestedFor = kSchedCongestedFor,
     this.onLog,
     String? Function()? stepProcessesWhy,
+    SchedAutoGateFn? autoGate,
   }) : // Checked first, before any initializer below reads under it (the
        // kept worker files): never relative, the daemon's working directory
        // is no checkout and no caller's (sched_launch.dart
@@ -739,6 +750,7 @@ class SchedDaemon {
        stateDir = _absoluteStateDir(stateDir),
        heavyDir = heavyDir ?? stateDir.parent,
        _stepsWhy = stepProcessesWhy ?? stepProcessesUnavailable,
+       _autoGateOf = autoGate,
        env = environment ?? Platform.environment,
        _workerFiles = SchedWorkerFilesBox(
          files: SchedWorkerFiles.load(_keptWorkerFiles(stateDir)),
@@ -877,6 +889,76 @@ class SchedDaemon {
   final bool drivesRemotes;
   final String hash;
   final Duration idleExit;
+
+  final SchedAutoGateFn? _autoGateOf;
+
+  /// The automatic gate claims of open pull requests
+  /// (sched_auto_gate.dart): the machine's shared daemon only -- a private
+  /// one serves one checkout under development and claims nothing. Off
+  /// until a workers config with `"autoGate"` is read ([_readAutoGate]).
+  late final SchedAutoGate? autoGate = !drivesRemotes
+      ? null
+      : (_autoGateOf ??
+            ({
+              required Directory logDir,
+              required bool Function() idleCapacity,
+              required void Function(String line) log,
+            }) => SchedAutoGate(
+              logDir: logDir,
+              idleCapacity: idleCapacity,
+              log: log,
+              environment: env,
+            ))(
+          logDir: Directory('${stateDir.path}/auto-gate'),
+          idleCapacity: _idleCapacity,
+          log: _log,
+        );
+
+  /// Nothing waits for a slot and some node has one free: the moment an
+  /// automatic gate run of an ordinary pull request may start without
+  /// taking anything from a dev session (sched_auto_gate.dart).
+  bool _idleCapacity() {
+    if (_retiring || _stopped) return false;
+    if (_jobs.values.any(
+      (_Job j) => !j.ended && !j.doneSent && j.pending.isNotEmpty,
+    )) {
+      return false;
+    }
+    final int heavyHere =
+        _tasks.values
+            .where((_Task t) => t.local && t.slot < kLightSlotBase)
+            .length +
+        _foreign.where((_Foreign f) => f.slot < kLightSlotBase).length;
+    if (heavyHere < slots) return true;
+    return _remotes.values.any(
+      (_RemoteNode n) =>
+          n.healthy &&
+          _tasks.values.where((_Task t) => t.node == n.name).length <
+              n.remote.slots,
+    );
+  }
+
+  /// Reads the workers config's `"autoGate"` now -- not with the remote
+  /// nodes ([_maybeReload] waits for the remote tasks to end): switching it
+  /// off must not wait for anything.
+  void _readAutoGate() {
+    final SchedAutoGate? gate = autoGate;
+    final String? path = _configPath;
+    if (gate == null || path == null) return;
+    AutoGateConfig config;
+    try {
+      config = AutoGateConfig.read(
+        jsonDecode(File(path).readAsStringSync()),
+        configPath: path,
+      );
+    } on Object catch (e) {
+      // Unreadable for a moment (an editor replacing it) or for good: off,
+      // and the next change of the file is read again.
+      config = AutoGateConfig.off('workers config $path: $e');
+    }
+    gate.configure(config);
+  }
+
   final Duration probeEvery;
   final Duration remoteIdleRelease;
   final Duration scanEvery;
@@ -947,6 +1029,9 @@ class SchedDaemon {
   Set<String> _localExes = const <String>{};
   Set<String> get _localCaps => <String>{..._localConfigured, ..._localExes};
   String? _configPath;
+
+  /// The config file changed: its `"autoGate"` is to be read again.
+  bool _autoGateStale = false;
   DateTime? _configStamp;
   bool _reloadPending = false;
   final Map<String, Map<SchedJobKind, DistSpeed>> _speeds =
@@ -2153,6 +2238,7 @@ class SchedDaemon {
           memBudgetMb: n.memBudgetMb,
           memRoomMb: n.memRoomMbAt(now),
           measuredMb: _measuredOn(n.name),
+          standby: n.remote.standby,
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,
@@ -3744,6 +3830,7 @@ class SchedDaemon {
     _log('workers config: $path');
     _configPath = path;
     _reloadPending = true;
+    _readAutoGate();
     _maybeReload();
   }
 
@@ -4034,12 +4121,18 @@ class SchedDaemon {
         if (_configStamp != null && m != _configStamp) {
           _log('workers config changed');
           _reloadPending = true;
+          _autoGateStale = true;
         }
       } on FileSystemException {
         // Gone for a moment (an editor replacing it): next tick.
       }
       _maybeReload();
+      if (_autoGateStale) {
+        _autoGateStale = false;
+        _readAutoGate();
+      }
     }
+    if (!_retiring) autoGate?.tick();
     if (now - _typicalReadUs > const Duration(hours: 1).inMicroseconds) {
       _readTypical();
     }
@@ -4078,7 +4171,12 @@ class SchedDaemon {
     )) {
       _kick();
     }
-    if (_sessions.isEmpty && _tasks.isEmpty && _jobs.isEmpty) {
+    // With automatic gate claims on it stays: nobody else would look at
+    // the pull requests.
+    if (_sessions.isEmpty &&
+        _tasks.isEmpty &&
+        _jobs.isEmpty &&
+        !(autoGate?.keepsAlive ?? false)) {
       _idleSinceUs ??= now;
       if (now - _idleSinceUs! >= idleExit.inMicroseconds) {
         unawaited(_shutdown('idle for ${idleExit.inMinutes} min'));
@@ -4102,6 +4200,7 @@ class SchedDaemon {
     if (_retiring || _stopped) return;
     _retiring = true;
     _log('retiring: $why');
+    autoGate?.close('retiring');
     SchedEndpoint.deleteIfOurs(stateDir, token);
     _releaseDaemonLock();
     unawaited(_server?.close());
@@ -4143,6 +4242,7 @@ class SchedDaemon {
     _stopped = true;
     _log('shutting down: $why');
     _tick?.cancel();
+    autoGate?.close('shutting down');
     _probeTimer?.cancel();
     for (final _PlaceableAsk ask in _placeableAsks) {
       ask.timer?.cancel();
@@ -4213,6 +4313,7 @@ class SchedDaemon {
           '${schedInJob() ? 'yes' : 'no'}${_retiring ? ', RETIRING' : ''}'
           '${drivesRemotes ? '' : ', private: $kSchedPrivateRemoteWhy'}',
       ?schedNoStepsLine(_stepsWhy()),
+      ...?autoGate?.statusLines(),
     ];
     final List<_Task> local = <_Task>[
       for (final _Task t in _tasks.values)

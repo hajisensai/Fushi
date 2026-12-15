@@ -104,6 +104,10 @@ function page(lockReply, dictStyles, parentActive) {
           return Promise.resolve(Object.prototype.hasOwnProperty.call(MEDIA, args[0].url)
             ? MEDIA[args[0].url] : null);
         }
+        // 场景 25：词典脚本的 localStorage。load 回宿主里存着的快照，apply 只记录。
+        if (name === 'dictStorage') {
+          return Promise.resolve(args[0] && args[0].op === 'load' ? (window.__dictStorageSeed || []) : true);
+        }
         if (name === 'getDictAsset') {
           const assets = window.__dictAssets || {};
           const path = args[0] && args[0].path;
@@ -180,6 +184,7 @@ function renderExpr(content, { until, observeMs } = {}) {
       documentCsp: (document.querySelector('meta[data-fushi-popup-csp]') || {}).content || null,
       calls: window.__calls.map((c) => c.name),
       lookups: window.__calls.filter((c) => c.name === 'onLinkClick').map((c) => c.args[0]),
+      storageCalls: window.__calls.filter((c) => c.name === 'dictStorage').map((c) => c.args[0]),
       reports: window.__calls.filter((c) => c.name === 'reportJsError')
         .map((c) => (c.args[0] && c.args[0].message) || ''),
       text: document.body.textContent,
@@ -1049,6 +1054,42 @@ try {
     const probe = r.reports.find((m) => m.includes('css:'));
     assert.ok(probe && probe.includes('css:data|data|data'),
       `<style>, style attribute and dictionary styles.css url() are data: at startup (${r.reports})`);
+    passed++;
+  }
+
+  step('25');
+  // 25. 词典脚本的 localStorage（拍板台 c3n-b6Qmjg，韦氏高阶双解 maldpeconfig / OALDPEX oaldcfg 的
+  //     设置页）：沙箱是不透明源，原生 localStorage / sessionStorage 一读就抛 SecurityError，带设置的
+  //     词典初始化脚本整段中止。沙箱文档里的垫片让读写照常：初值是宿主存着的这本词典的快照，
+  //     写入经父页面攒批交 dictStorage 桥；超配额抛 QuotaExceededError。不要求用户激活。
+  {
+    const content = `<div id="o"></div><script>
+      var report = function (m) { parent.postMessage({ __fushiDictSandbox: 1, type: 'error', message: m }, '*'); };
+      try {
+        var seen = localStorage.getItem('cfg');
+        localStorage.setItem('cfg', 'zh-hans');
+        localStorage.extra = '1';
+        delete localStorage.extra;
+        sessionStorage.setItem('s', '1');
+        report('storage:' + seen + '|' + localStorage.cfg + '|' + localStorage.length + '|' +
+          Object.keys(localStorage).join(',') + '|' + sessionStorage.getItem('s') + '|' + (typeof window.localStorage.getItem));
+      } catch (e) { report('storage-threw:' + e.name); }
+      var quota = 'none';
+      try { localStorage.setItem('big', new Array(300000).join('x')); } catch (e) { quota = e.name; }
+      report('quota:' + quota);
+    </script>`;
+    const applied = "window.__calls.some((c) => c.name === 'dictStorage' && c.args[0] && c.args[0].op === 'apply')";
+    const r = await driver.evalOnPage(page(LOCKED), `(window.__dictStorageSeed = [['cfg', 'en']], ` +
+      `${renderExpr(content, { until: applied })})`);
+    const messages = r.reports.map((m) => m.replace(/^\[D\] sandbox: /, ''));
+    assert.ok(messages.includes('storage:en|zh-hans|1|cfg|1|function'),
+      `dictionary script reads the host snapshot and writes without throwing (${messages})`);
+    assert.ok(messages.includes('quota:QuotaExceededError'), `over-quota write throws (${messages})`);
+    assert.deepEqual(r.storageCalls, [
+      { op: 'load', dictionary: 'D' },
+      { op: 'apply', dictionary: 'D', clear: false, changes: [['cfg', 'zh-hans'], ['extra', null]] },
+    ]);
+    assert.equal(r.frames[0].sandbox, 'allow-scripts', 'the frame is still an opaque-origin sandbox');
     passed++;
   }
 

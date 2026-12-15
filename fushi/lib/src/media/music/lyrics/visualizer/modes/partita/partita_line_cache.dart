@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/partita/partita_layout.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/partita/partita_timing.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
 
 /// 可换色的一段文字：颜色 / 阴影变了才重新排版。
 class PartitaTintedText {
@@ -256,7 +257,7 @@ PartitaLinePaint buildPartitaLinePaint({
   final List<List<double>> widths = <List<double>>[];
   for (final PartitaRowPlan row in plan.rows) {
     final TextDirection dir =
-        partitaIsRtl(
+        isRtlContent(
           row.displayWords.map((LyricVisualizerWord w) => w.text).join(' '),
         )
         ? TextDirection.rtl

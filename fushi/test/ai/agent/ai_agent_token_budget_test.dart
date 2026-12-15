@@ -307,22 +307,23 @@ void main() {
         if (catalog[id] != null) id,
     });
     final List<Map<String, Object?>> sent = <Map<String, Object?>>[];
-    final AiChatClient client = AiChatClient(
-      rateLimiter: AiRateLimiter(),
-      client: MockClient((http.Request request) async {
-        sent.add((jsonDecode(request.body) as Map).cast<String, Object?>());
-        return http.Response(
-          jsonEncode(script[sent.length - 1]),
-          200,
-          headers: <String, String>{'content-type': 'application/json'},
-        );
-      }),
-    );
-    addTearDown(client.close);
+    final MockClient upstream = MockClient((http.Request request) async {
+      sent.add((jsonDecode(request.body) as Map).cast<String, Object?>());
+      return http.Response(
+        jsonEncode(script[sent.length - 1]),
+        200,
+        headers: <String, String>{'content-type': 'application/json'},
+      );
+    });
+    final AiRateLimiter limiter = AiRateLimiter();
     final AgentSession session = AgentSession(
       id: 's',
       llm: AiClientAgentLlm(
-        client: client,
+        clientFactory: ({Future<void>? cancelled}) => AiChatClient(
+          rateLimiter: limiter,
+          client: upstream,
+          cancelled: cancelled,
+        ),
         provider: AiProviderConfig(
           id: 'p',
           presetId: kAiCustomPresetId,
