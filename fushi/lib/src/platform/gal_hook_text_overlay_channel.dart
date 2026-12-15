@@ -1533,6 +1533,7 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     String? fontPath,
     double letterSpacing = 0,
     double lineHeight = 1,
+    double continuationIndent = 0,
     bool bold = true,
     String textAlignment = 'center',
     String verticalAlignment = 'center',
@@ -1574,6 +1575,8 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
       if (fontPath != null) 'fontPath': fontPath,
       'letterSpacing': letterSpacing,
       'lineHeight': lineHeight,
+      // 续行缩进（字，负 = 首行右移）；native 只在 hook 模式 + 靠左对齐时生效。
+      'continuationIndent': continuationIndent,
       'bold': bold,
       'textAlignment': textAlignment == 'left' ? 1 : 0,
       // BUG-1890：0 = 垂直居中（老行为），1 = 顶部对齐。与 textAlignment 同样
@@ -1646,6 +1649,7 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
     String? fontPath,
     double letterSpacing = 0,
     double lineHeight = 1,
+    double continuationIndent = 0,
     bool bold = true,
     String textAlignment = 'center',
     String verticalAlignment = 'center',
@@ -1665,6 +1669,8 @@ class GalHookTextOverlayChannel extends FloatingOverlayChannel {
       if (fontPath != null) 'fontPath': fontPath,
       'letterSpacing': letterSpacing,
       'lineHeight': lineHeight,
+      // 续行缩进（字，负 = 首行右移）；native 只在 hook 模式 + 靠左对齐时生效。
+      'continuationIndent': continuationIndent,
       'bold': bold,
       'textAlignment': textAlignment == 'left' ? 1 : 0,
       'verticalAlignment': verticalAlignment == 'top' ? 1 : 0,

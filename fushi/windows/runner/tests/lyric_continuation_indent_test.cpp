@@ -1,0 +1,235 @@
+#undef NDEBUG
+
+#include "../lyric_continuation_indent.h"
+
+#include <cassert>
+#include <cmath>
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace {
+namespace indent = fushi::lyric_continuation_indent;
+using Microsoft::WRL::ComPtr;
+
+constexpr float kFontPx = 20.0f;
+constexpr float kEps = 0.01f;
+
+bool Near(float a, float b) { return std::fabs(a - b) < kEps; }
+
+ComPtr<IDWriteTextLayout> MakeLayout(IDWriteFactory* factory,
+                                     const std::wstring& text, float width,
+                                     bool vertical = false) {
+  ComPtr<IDWriteTextFormat> format;
+  assert(SUCCEEDED(factory->CreateTextFormat(
+      L"Yu Gothic UI", nullptr, DWRITE_FONT_WEIGHT_NORMAL,
+      DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, kFontPx, L"",
+      format.GetAddressOf())));
+  format->SetTextAlignment(DWRITE_TEXT_ALIGNMENT_LEADING);
+  format->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
+  if (vertical) {
+    assert(SUCCEEDED(
+        format->SetReadingDirection(DWRITE_READING_DIRECTION_TOP_TO_BOTTOM)));
+    assert(SUCCEEDED(
+        format->SetFlowDirection(DWRITE_FLOW_DIRECTION_RIGHT_TO_LEFT)));
+  }
+  ComPtr<IDWriteTextLayout> layout;
+  assert(SUCCEEDED(factory->CreateTextLayout(
+      text.c_str(), static_cast<UINT32>(text.size()), format.Get(),
+      vertical ? 1000.0f : width, vertical ? width : 1000.0f,
+      layout.GetAddressOf())));
+  return layout;
+}
+
+std::vector<DWRITE_LINE_METRICS> Lines(IDWriteTextLayout* layout) {
+  return indent::detail::ReadLines(layout);
+}
+
+// 每行第一个字（下标）的字形起边：横排取 x、竖排取 y（矩形已扣掉缩进）。
+std::vector<float> LineStarts(IDWriteTextLayout* layout,
+                              const std::vector<indent::IndentedPosition>& applied,
+                              bool vertical = false) {
+  std::vector<float> starts;
+  UINT32 position = 0;
+  for (const DWRITE_LINE_METRICS& line : Lines(layout)) {
+    DWRITE_HIT_TEST_METRICS m = {};
+    UINT32 count = 0;
+    assert(SUCCEEDED(layout->HitTestTextRange(position, 1, 0, 0, &m, 1,
+                                              &count)));
+    indent::TrimLeading(applied, vertical, &m);
+    starts.push_back(vertical ? m.top : m.left);
+    position += line.length;
+  }
+  return starts;
+}
+
+std::vector<UINT32> LineLengths(IDWriteTextLayout* layout) {
+  std::vector<UINT32> lengths;
+  for (const DWRITE_LINE_METRICS& line : Lines(layout)) {
+    lengths.push_back(line.length);
+  }
+  return lengths;
+}
+}  // namespace
+
+int main() {
+  ComPtr<IDWriteFactory> factory;
+  assert(SUCCEEDED(DWriteCreateFactory(
+      DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+      reinterpret_cast<IUnknown**>(factory.GetAddressOf()))));
+  int cases = 0;
+
+  // 先量一个字的步进（与字体无关：UI 字体的假名不一定正好 1em），再按「一行
+  // 10 个字、留半字余量」定宽：25 个字折成 10 / 10 / 5。
+  const std::wstring text(25, L'あ');
+  float advance = 0.0f;
+  {
+    auto probe = MakeLayout(factory.Get(), text, 10000.0f);
+    DWRITE_HIT_TEST_METRICS m = {};
+    UINT32 count = 0;
+    assert(SUCCEEDED(probe->HitTestTextRange(0, 1, 0, 0, &m, 1, &count)));
+    advance = m.width;
+    assert(advance > 1.0f);
+  }
+  const float width = advance * 10.5f;
+  // 缩进取一个字的步进：续行恰好少放一个字。
+  const float one_char = advance;
+
+  // 0 缩进：不碰排版，返回空表。
+  {
+    auto layout = MakeLayout(factory.Get(), text, width);
+    const auto before = LineLengths(layout.Get());
+    const auto applied =
+        indent::Apply(layout.Get(), static_cast<UINT32>(text.size()), 0.0f,
+                      0.0f);
+    assert(applied.empty());
+    assert(LineLengths(layout.Get()) == before);
+    ++cases;
+  }
+
+  // 正缩进 1 字：第一行仍 10 字、贴左沿；续行首字起边在 1 字处，且每行少放一个
+  // 字（与游戏「续行缩进一个字」的悬挂缩进逐字一致）。
+  {
+    auto layout = MakeLayout(factory.Get(), text, width);
+    const auto applied = indent::Apply(
+        layout.Get(), static_cast<UINT32>(text.size()), one_char, 0.0f);
+    const auto lengths = LineLengths(layout.Get());
+    assert((lengths == std::vector<UINT32>{10, 9, 6}));
+    assert(applied.size() == 2);
+    assert(applied[0].position == 10 && applied[1].position == 19);
+    const auto starts = LineStarts(layout.Get(), applied);
+    assert(Near(starts[0], 0.0f));
+    assert(Near(starts[1], one_char));
+    assert(Near(starts[2], one_char));
+    // 扣掉缩进后的首字框宽 = 一个字宽（高亮 / 注音不会把缩进那截画进去）。
+    DWRITE_HIT_TEST_METRICS m = {};
+    UINT32 count = 0;
+    assert(SUCCEEDED(layout->HitTestTextRange(10, 1, 0, 0, &m, 1, &count)));
+    indent::TrimLeading(applied, false, &m);
+    assert(Near(m.width, advance));
+    ++cases;
+  }
+
+  // 被缩进的字保留调用方的字距（trailing spacing）：续行第二个字的起边 = 缩进 +
+  // 一个字宽 + 字距。
+  {
+    const float spacing = 2.0f;
+    auto layout = MakeLayout(factory.Get(), text, width * 2);
+    ComPtr<IDWriteTextLayout1> layout1;
+    assert(SUCCEEDED(layout.As(&layout1)));
+    layout1->SetCharacterSpacing(0.0f, spacing, 0.0f,
+                                 {0, static_cast<UINT32>(text.size())});
+    const auto applied = indent::Apply(
+        layout.Get(), static_cast<UINT32>(text.size()), one_char, spacing);
+    assert(!applied.empty());
+    const UINT32 first = applied[0].position;
+    DWRITE_HIT_TEST_METRICS m = {};
+    UINT32 count = 0;
+    assert(SUCCEEDED(
+        layout->HitTestTextRange(first + 1, 1, 0, 0, &m, 1, &count)));
+    assert(Near(m.left, one_char + advance + spacing));
+    ++cases;
+  }
+
+  // 硬换行开始的新段第一行不缩进；同段折出来的行才缩进。
+  {
+    const std::wstring para =
+        std::wstring(15, L'あ') + L"\n" + std::wstring(5, L'い');
+    auto layout = MakeLayout(factory.Get(), para, width);
+    const auto applied = indent::Apply(
+        layout.Get(), static_cast<UINT32>(para.size()), one_char, 0.0f);
+    assert(applied.size() == 1);
+    assert(applied[0].position == 10);
+    const auto starts = LineStarts(layout.Get(), applied);
+    assert(starts.size() == 3);
+    assert(Near(starts[0], 0.0f));
+    assert(Near(starts[1], one_char));
+    assert(Near(starts[2], 0.0f));
+    ++cases;
+  }
+
+  // 负缩进 = 段首行右移：第一行起边在 1 字处、少放一个字，续行贴左沿。
+  {
+    auto layout = MakeLayout(factory.Get(), text, width);
+    const auto applied = indent::Apply(
+        layout.Get(), static_cast<UINT32>(text.size()), -one_char, 0.0f);
+    assert(applied.size() == 1 && applied[0].position == 0);
+    assert((LineLengths(layout.Get()) == std::vector<UINT32>{9, 10, 6}));
+    const auto starts = LineStarts(layout.Get(), applied);
+    assert(Near(starts[0], one_char));
+    assert(Near(starts[1], 0.0f));
+    assert(Near(starts[2], 0.0f));
+    ++cases;
+  }
+
+  // 竖排：缩进沿阅读方向（向下）。竖排字形的纵向步进与横排步进不一定相同，
+  // 单独量。
+  {
+    float v_advance = 0.0f;
+    {
+      auto probe =
+          MakeLayout(factory.Get(), text, 10000.0f, /*vertical=*/true);
+      DWRITE_HIT_TEST_METRICS m = {};
+      UINT32 count = 0;
+      assert(SUCCEEDED(probe->HitTestTextRange(0, 1, 0, 0, &m, 1, &count)));
+      v_advance = m.height;
+      assert(v_advance > 1.0f);
+    }
+    auto layout = MakeLayout(factory.Get(), text, v_advance * 10.5f,
+                             /*vertical=*/true);
+    const auto applied = indent::Apply(
+        layout.Get(), static_cast<UINT32>(text.size()), v_advance, 0.0f);
+    assert((LineLengths(layout.Get()) == std::vector<UINT32>{10, 9, 6}));
+    const auto starts = LineStarts(layout.Get(), applied, /*vertical=*/true);
+    assert(Near(starts[0], 0.0f));
+    assert(Near(starts[1], v_advance));
+    assert(Near(starts[2], v_advance));
+    ++cases;
+  }
+
+  // 「一个字宽」= 全角空格的步进：正文字体 Yu Gothic 是 1em；界面字体 Yu Gothic UI
+  // 的假名被压窄，但全角空格仍是全角档，不随假名变窄。
+  {
+    for (const wchar_t* family : {L"Yu Gothic", L"Yu Gothic UI"}) {
+      ComPtr<IDWriteTextFormat> format;
+      assert(SUCCEEDED(factory->CreateTextFormat(
+          family, nullptr, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+          DWRITE_FONT_STRETCH_NORMAL, kFontPx, L"", format.GetAddressOf())));
+      assert(Near(indent::FullWidthAdvance(factory.Get(), format.Get(), false),
+                  kFontPx));
+    }
+    assert(indent::FullWidthAdvance(factory.Get(), nullptr, false) == 0.0f);
+    ++cases;
+  }
+
+  // 只有一行 / 空行不加缩进。
+  {
+    const std::wstring short_text = L"あい";
+    auto layout = MakeLayout(factory.Get(), short_text, width);
+    assert(indent::Apply(layout.Get(), 2, one_char, 0.0f).empty());
+    ++cases;
+  }
+
+  std::cout << "lyric_continuation_indent_test: " << cases << " cases passed\n";
+  return 0;
+}

@@ -94,6 +94,10 @@ constexpr float kDragThresholdDip = 6.0f;
 // 注音高度，假名与基准字之间因此有一条细缝，不会贴在一起。
 constexpr float kRubyFontScale = 0.45f;
 constexpr float kRubyLineGapScale = 1.25f;
+// 续行缩进的上下限（单位：字）。与 Dart 侧
+// PreferencesRepository.galHookTextContinuationIndentMin / Max 同值（守卫
+// gal_hook_text_continuation_indent_test.dart 对齐两边）。
+constexpr double kMaxContinuationIndentChars = 4.0;
 // 桌面歌词式文字渲染（仅 hook 台词浮窗）：文字自带「投影 + 描边」，可读性不再
 // 依赖底板，于是背景可以像音乐播放器桌面歌词一样默认全透明。
 //
@@ -2207,16 +2211,38 @@ void FloatingLyricWindow::Render() {
             text_format_.Get(), text_rect_.width, text_rect_.height,
             text_layout_.GetAddressOf());
       }
-      if (hook_text_mode_ && text_layout_ != nullptr &&
-          std::abs(style_.letter_spacing) > 0.001) {
+      const float letter_spacing_px =
+          hook_text_mode_ && std::abs(style_.letter_spacing) > 0.001
+              ? ScaleForDpi(static_cast<float>(
+                    std::clamp(style_.letter_spacing, -5.0, 20.0)))
+              : 0.0f;
+      if (text_layout_ != nullptr && letter_spacing_px != 0.0f) {
         Microsoft::WRL::ComPtr<IDWriteTextLayout1> layout1;
         if (SUCCEEDED(text_layout_.As(&layout1))) {
-          const float spacing = ScaleForDpi(static_cast<float>(
-              std::clamp(style_.letter_spacing, -5.0, 20.0)));
           const DWRITE_TEXT_RANGE all = {
               0, static_cast<UINT32>(text_.size())};
-          layout1->SetCharacterSpacing(0.0f, spacing, 0.0f, all);
+          layout1->SetCharacterSpacing(0.0f, letter_spacing_px, 0.0f, all);
         }
+      }
+      // 续行缩进：必须在字距之后（被缩进的字要带着字距一起设）、行距之前（行距
+      // 只改行盒高度、不改断行，缩进会改断行）。单位「一个字宽」= 全角空格步进 +
+      // 字距，与窗里一个全角字的节距相同，所以「缩进 1 字」正好对齐游戏用全角
+      // 空格缩进的续行。
+      indented_positions_.clear();
+      if (hook_text_mode_ && text_layout_ != nullptr &&
+          style_.text_alignment == 1 &&
+          std::abs(style_.continuation_indent) > 0.001) {
+        float char_px = fushi::lyric_continuation_indent::FullWidthAdvance(
+            dwrite_factory_.Get(), text_format_.Get(), vertical_active_);
+        if (char_px <= 0.0f) char_px = ScaleForDpi(scaled_font);
+        const float indent_px =
+            static_cast<float>(std::clamp(style_.continuation_indent,
+                                          -kMaxContinuationIndentChars,
+                                          kMaxContinuationIndentChars)) *
+            (char_px + letter_spacing_px);
+        indented_positions_ = fushi::lyric_continuation_indent::Apply(
+            text_layout_.Get(), static_cast<UINT32>(text_.size()), indent_px,
+            letter_spacing_px);
       }
       // 有注音就把每行的行盒整体加高、基线整体下压 ruby_gap_px：多出来的空间
       // 正好落在每行字的**正上方**，注音画进去既不遮基准字，也不会压到上一行。
@@ -2503,7 +2529,10 @@ void FloatingLyricWindow::Render() {
           Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> hl;
           render_target_->CreateSolidColorBrush(
               ColorFromArgb(style_.highlight_color), hl.GetAddressOf());
-          for (const auto& m : metrics) {
+          for (auto& m : metrics) {
+            // 续行首字的矩形里含缩进那一截，切掉才贴着字。
+            fushi::lyric_continuation_indent::TrimLeading(
+                indented_positions_, vertical_active_, &m);
             D2D1_ROUNDED_RECT hr = D2D1::RoundedRect(
                 D2D1::RectF(text_origin_x + m.left, text_origin_y + m.top,
                             text_origin_x + m.left + m.width,
@@ -2682,7 +2711,10 @@ void FloatingLyricWindow::Render() {
               hit_count == 0) {
             continue;
           }
-          const DWRITE_HIT_TEST_METRICS& box = boxes[0];
+          DWRITE_HIT_TEST_METRICS& box = boxes[0];
+          // 注音落在续行首字上时，居中的基准是字本身，不含缩进那一截。
+          fushi::lyric_continuation_indent::TrimLeading(indented_positions_,
+                                                        vertical_active_, &box);
           const D2D1_RECT_F ruby_rect = D2D1::RectF(
               text_origin_x + box.left, text_origin_y + box.top,
               text_origin_x + box.left + box.width,

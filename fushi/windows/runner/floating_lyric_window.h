@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "hook_toolbar_window.h"
+#include "lyric_continuation_indent.h"
 
 // A standalone always-on-top "QQ Music style" desktop lyric strip.
 //
@@ -128,6 +129,11 @@ class FloatingLyricWindow {
     // 用户「竖排」偏好：只在 hook 台词模式（有声书悬浮字幕 / galgame 台词浮窗）
     // 生效——字从上往下、行从右往左，溢出改为横向滚动。false = 老行为逐像素不变。
     bool vertical_text = false;
+    // 续行缩进（拍板台 OX0GaMWn7M-ask1）：同一段里自动折出来的第二行起相对第一行
+    // 平移多少个「字宽」（全角空格步进 + 字距），负值 = 第一行相对续行右移。只在
+    // hook 台词模式 + 前端对齐（text_alignment == 1）时生效：居中排时行没有共同
+    // 的起边，缩进没有可对齐的对象。0 = 老行为逐像素不变。
+    double continuation_indent = 0.0;
   };
 
   struct Labels {
@@ -681,6 +687,10 @@ class FloatingLyricWindow {
   // 样式变化时一起 Reset，下一帧按新字号重建。
   Microsoft::WRL::ComPtr<IDWriteTextFormat> ruby_format_;
   Microsoft::WRL::ComPtr<IDWriteTextLayout> text_layout_;
+  // 当前 text_layout_ 上被加了续行缩进（leading spacing）的字。与 text_layout_ 在同
+  // 一处建好、同一处读：高亮框 / 注音用它把首字矩形里缩进那一截切掉。
+  std::vector<fushi::lyric_continuation_indent::IndentedPosition>
+      indented_positions_;
 
   // BUG-951: the always-clickable toolbar used while the body is click-through.
   // Only ever created / shown for hook_text_mode_ instances in pass-through.

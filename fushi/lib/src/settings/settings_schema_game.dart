@@ -503,6 +503,34 @@ SettingsDestination buildGameDestination() {
                       .setGalHookTextLineHeight(value),
                 ),
           ),
+          // 续行缩进（拍板台 OX0GaMWn7M-ask1）：盖住游戏原字幕时对齐「第二行起缩进
+          // 一个字」的游戏。单位是字（全角字宽 + 字距），0.5 一档以覆盖半角空格。
+          // 常驻显示、不随对齐方式隐藏：说明里写明只在靠左对齐时生效，藏起来反而
+          // 找不到。
+          SettingsSliderItem(
+            id: 'game.gal_hook_text_continuation_indent',
+            title: t.gal_hook_text_continuation_indent,
+            subtitle: t.gal_hook_text_continuation_indent_hint,
+            icon: Icons.format_indent_increase,
+            defaultValue:
+                PreferencesRepository.galHookTextContinuationIndentDefault,
+            min: PreferencesRepository.galHookTextContinuationIndentMin,
+            max: PreferencesRepository.galHookTextContinuationIndentMax,
+            divisions: 16,
+            step: 0.5,
+            titleReadout: true,
+            label: (double value) => value.toStringAsFixed(1),
+            value: (SettingsContext settingsContext) => settingsContext
+                .appModel
+                .prefsRepo
+                .galHookTextContinuationIndent,
+            onChanged: (SettingsContext settingsContext, double value) =>
+                _commitGalHookAppearance(
+                  settingsContext,
+                  () => settingsContext.appModel.prefsRepo
+                      .setGalHookTextContinuationIndent(value),
+                ),
+          ),
           SettingsSwitchItem(
             id: 'game.gal_hook_text_bold',
             title: t.gal_hook_text_bold,
