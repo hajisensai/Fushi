@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-14T23:48:36Z",
+ "generatedAt": "2026-12-15T12:34:32Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "22dea97e5899a5b2d0b909d506b94116fce93207",
-  "seq": 37346
+  "sha": "612726b81e74883651b26ebdb856cee91c187639",
+  "seq": 37706
  },
  "builds": [
   {
@@ -736,10 +736,16 @@
   }
  ],
  "pending": {
-  "headSha": "22dea97e5899a5b2d0b909d506b94116fce93207",
-  "headSeq": 37346,
-  "prs": [],
+  "headSha": "612726b81e74883651b26ebdb856cee91c187639",
+  "headSeq": 37706,
+  "prs": [
+   5278
+  ],
   "direct": [
+   {
+    "sha": "6dfdd90d3f543d326393809363e3c1c71adb28e4",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
    {
     "sha": "22dea97e5899a5b2d0b909d506b94116fce93207",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 94bcf6840 [skip ci]"
@@ -748,16 +754,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49540520558"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49540521133"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49540521133"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49540521133"
    }
   }
  },
@@ -1698,6 +1708,15 @@
    "mergedAt": "2026-12-14T14:03:23Z",
    "additions": 9768,
    "deletions": 413,
+   "labels": []
+  },
+  "5278": {
+   "number": 5278,
+   "title": "integ: 2026-12-15 审查批（拍板执行 + 新 PR 审查）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-15T12:30:53Z",
+   "additions": 71824,
+   "deletions": 8810,
    "labels": []
   }
  }
