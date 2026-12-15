@@ -102,7 +102,7 @@ void main() {
       "name: 'uv-x86_64-unknown-linux-gnu.tar.gz',",
       "VoicevoxPackagePart('AivisSpeech-Engine-Linux-x64-1.2.0.7z.001', 1, 'x')",
       r"final RegExp _packageName = RegExp(r'^GPT-SoVITS-[^/]*?(\d{8})([^/]*)\.7z$');",
-      "await unpackLocalPackage(unpacker: _unpacker, archive: archive)",
+      'await unpackLocalPackage(unpacker: _unpacker, archive: archive)',
     ]) {
       expect(flagged(line), isFalse, reason: line);
     }
