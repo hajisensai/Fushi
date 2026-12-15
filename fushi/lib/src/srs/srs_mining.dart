@@ -696,7 +696,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     if (original.location != null) return (original, null);
     final AnkiSourceNote? fresh = await readSourceNote(original.sourceId);
     if (fresh == null || fresh.noteId != original.noteId) {
-      throw StateError('Source note identity changed');
+      throw const AnkiSourceNoteException('Source note identity changed');
     }
     final AnkiSourceNoteLocation? at = fresh.location;
     return (at == null ? original : original.locatedAt(at), fresh);
@@ -723,24 +723,26 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
         fresh ?? await readSourceNote(original.sourceId);
     _requireReviewNote(current, srsId);
     if (current == null || current.noteId != original.noteId) {
-      throw StateError('Source note identity changed');
+      throw const AnkiSourceNoteException('Source note identity changed');
     }
     for (final String field in fields.keys) {
       if (!original.fields.containsKey(field) ||
           !current.fields.containsKey(field) ||
           current.fields[field] != original.fields[field]) {
-        throw StateError('Source note field changed: $field');
+        throw AnkiSourceNoteException('Source note field changed: $field');
       }
     }
     await _writer.writeFieldsByName(await _requireMiner(), srsId, fields);
     final AnkiSourceNote? verified = await readSourceNote(original.sourceId);
     _requireReviewNote(verified, srsId);
     if (verified == null || verified.noteId != current.noteId) {
-      throw StateError('Source note identity changed after writing');
+      throw const AnkiSourceNoteException(
+        'Source note identity changed after writing',
+      );
     }
     for (final MapEntry<String, String> entry in fields.entries) {
       if (verified.fields[entry.key] != entry.value) {
-        throw StateError(
+        throw AnkiSourceNoteException(
           'Source note field changed after writing: ${entry.key}',
         );
       }
@@ -753,7 +755,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     if (note == null) return;
     final AnkiSourceNoteLocation? at = note.location;
     if (at is! _ReviewSourceNoteLocation || at.noteId != srsId) {
-      throw StateError('Source note location changed');
+      throw const AnkiSourceNoteException('Source note location changed');
     }
   }
 
