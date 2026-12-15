@@ -19,7 +19,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_compute/fushi_compute.dart';
-import 'package:fushi_ffi_view/fushi_ffi_view.dart' show NativeCallCancelled;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/utils/archive/archive_passwords.dart';
