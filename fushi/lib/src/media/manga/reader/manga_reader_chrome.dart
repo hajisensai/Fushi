@@ -1298,7 +1298,7 @@ class _MangaOcrProgressBadgeState extends State<MangaOcrProgressBadge> {
               : colors.badgeForeground;
           return FushiAnimatedSize(
             alignment: Alignment.centerRight,
-            duration: FushiMotion.short,
+            duration: fushiMotionDuration(context, FushiMotion.short),
             curve: FushiMotion.standard,
             child: widget.docked && !_expanded
                 ? _buildDocked(context, colors, fg)
