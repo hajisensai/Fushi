@@ -77,23 +77,6 @@ GlassQuality fushiGlassQuality(BuildContext context, {bool prominent = false}) {
   };
 }
 
-/// 库组件的表面风格（[GlassSurfaceStyle]）跟随画质档位：实色档（off：系统降低
-/// 透明度 / 增强对比度 / 墨水屏）一律 [GlassSurfaceStyle.solid]（零着色器、零模糊
-/// 的 iOS 实色件），其余档位 [GlassSurfaceStyle.glass]。唯一判据 [glassMaterialOf]。
-GlassSurfaceStyle fushiGlassSurfaceStyle(BuildContext context) =>
-    glassMaterialOf(context) == FushiGlassMaterial.off
-    ? GlassSurfaceStyle.solid
-    : GlassSurfaceStyle.glass;
-
-/// 库玻璃件是否自带 LiquidGlassLayer（`useOwnLayer`）：已经浮在别的玻璃面里
-/// （祖先 [InheritedLiquidGlass] 要求避开折射）时走库的嵌套 vibrancy，否则自带一层
-/// ——premium 档的分组路径找不到祖先层会在构建期抛错（BUG-2957）。
-bool fushiGlassNeedsOwnLayer(BuildContext context) =>
-    !(context
-            .dependOnInheritedWidgetOfExactType<InheritedLiquidGlass>()
-            ?.avoidsRefraction ??
-        false);
-
 /// 玻璃填充色。着色器档（standard / premium）与精简档都取库 iOS 27 的中性色调
 /// （浅 #F8F8F8 @53%、深 白 @12%，`GlassThemeSettings.ios27Light` /
 /// `ios27Dark`、`GlassThemeVariant.minimalLight` / `minimalDark` 同值），
