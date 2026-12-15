@@ -30,6 +30,40 @@ bool budgetTrigger(
   return dirFileCount(ref) <= maxDirFiles;
 }
 
+/// Match the same quoted substrings as the original per-key search, including
+/// occurrences in comments. A many-file PR should not reread the entire source
+/// for every changed package URI. Unusual keys retain literal matching.
+class _QuotedKeys {
+  _QuotedKeys(this.keys)
+    : literal = <String>{
+        for (final String k in keys)
+          if (!k.startsWith('package:') || k.contains("'") || k.contains('"'))
+            k,
+      };
+
+  final Set<String> keys;
+  final Set<String> literal;
+
+  Iterable<String> inSource(String source) sync* {
+    for (final String k in literal) {
+      if (source.contains("'$k'") || source.contains('"$k"')) yield k;
+    }
+    if (literal.length == keys.length) return;
+    int start = 0;
+    while ((start = source.indexOf('package:', start)) != -1) {
+      final int uri = start;
+      start += 'package:'.length;
+      if (uri == 0) continue;
+      final String quote = source[uri - 1];
+      if (quote != "'" && quote != '"') continue;
+      final int end = source.indexOf(quote, start);
+      if (end < 0) continue;
+      final String key = source.substring(uri, end);
+      if (keys.contains(key) && !literal.contains(key)) yield key;
+    }
+  }
+}
+
 /// Splits [keys] into libraries imported by at most [hubLimit] of the tests in
 /// [testSources] and "hubs" imported by more (app_model.dart,
 /// preference_keys.dart, generated i18n ...). A hub change touches most of the
@@ -40,15 +74,20 @@ bool budgetTrigger(
   Map<String, String> testSources, {
   int hubLimit = 40,
 }) {
+  if (hubLimit >= testSources.length || keys.isEmpty) {
+    return (kept: keys.toSet(), hubs: <String>{});
+  }
+  final _QuotedKeys matcher = _QuotedKeys(keys);
+  final Map<String, int> counts = <String, int>{};
+  for (final String src in testSources.values) {
+    for (final String key in matcher.inSource(src).toSet()) {
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+  }
   final Set<String> kept = <String>{};
   final Set<String> hubs = <String>{};
-  for (final String k in keys) {
-    int importers = 0;
-    for (final String src in testSources.values) {
-      if (src.contains("'$k'") || src.contains('"$k"')) importers++;
-      if (importers > hubLimit) break;
-    }
-    (importers > hubLimit ? hubs : kept).add(k);
+  for (final String key in keys) {
+    ((counts[key] ?? 0) > hubLimit ? hubs : kept).add(key);
   }
   return (kept: kept, hubs: hubs);
 }
@@ -165,12 +204,11 @@ Set<String> directImpactTests({
       sameNameTests.add('${base.substring(0, base.length - 5)}_test.dart');
     }
   }
+  final _QuotedKeys matcher = _QuotedKeys(importKeys);
   for (final MapEntry<String, String> t in testSources.entries) {
     final String src = t.value;
     if (sameNameTests.contains(t.key.split('/').last) ||
-        importKeys.any(
-          (String k) => src.contains("'$k'") || src.contains('"$k"'),
-        ) ||
+        matcher.inSource(src).isNotEmpty ||
         helperNames.any(
           (String h) => src.contains("/$h'") || src.contains("'$h'"),
         )) {

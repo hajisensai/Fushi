@@ -119,7 +119,6 @@ import 'tests_for_changes.dart'
         changeTriggersReference,
         extractRepoPathReferences,
         globToRegExp,
-        listAppTestFiles,
         locateRepoRoot,
         normalizeChangedPath;
 
@@ -414,10 +413,11 @@ Future<void> main(List<String> args) async {
       : localGatesDue(changed, workflows);
 
   // ---- selection ----------------------------------------------------------
-  final Map<String, String> testSources = <String, String>{
-    for (final String t in listAppTestFiles(fs))
-      t: File('$root/$t').readAsStringSync(),
-  };
+  final Map<String, String> testSources = <String, String>{};
+  final Map<String, TestTriggerFace> index = buildReferenceIndex(
+    fs,
+    onTest: (String path, String source) => testSources[path] = source,
+  );
   // Budget mode (default) keeps the local run to a few minutes; --wide uses
   // tests_for_changes' full rule (siblings + any-size directories, all import
   // hubs), which on real PRs selected 600-1500 test files.
@@ -453,18 +453,22 @@ Future<void> main(List<String> args) async {
   // added a test file did not select it).
   final Map<String, Set<String>> byPath = <String, Set<String>>{};
   final Map<String, Set<String>> byScope = <String, Set<String>>{};
-  final Map<String, TestTriggerFace> index = buildReferenceIndex(fs);
+  final Map<String, bool> triggeredScopes = <String, bool>{};
   for (final MapEntry<String, TestTriggerFace> e in index.entries) {
+    final Set<String> refs = e.value.triggeringPaths;
     for (final String c in changed) {
-      for (final String ref in e.value.triggeringPaths) {
+      for (final String ref in refs) {
         if (triggers(c, ref)) {
           byPath.putIfAbsent(e.key, () => <String>{}).add(ref);
         }
       }
-      for (final String g in e.value.declaredGlobs) {
-        if (globToRegExp(g).hasMatch(c)) {
-          byScope.putIfAbsent(e.key, () => <String>{}).add(g);
-        }
+    }
+    for (final String g in e.value.declaredGlobs) {
+      if (triggeredScopes.putIfAbsent(
+        g,
+        () => changed.any(globToRegExp(g).hasMatch),
+      )) {
+        byScope.putIfAbsent(e.key, () => <String>{}).add(g);
       }
     }
   }

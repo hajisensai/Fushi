@@ -240,7 +240,7 @@ void main() {
 
   // main.yml 的汇总 job ci-required（2026-12-07）：托管 CI 的一个结论，合并任务读它作参考（develop
   // ruleset 必过的是 commit status gate，托管侧由下面的 gate-status 在它绿后写，docs/agent/rules-detail.md「合并走集成 PR」）。
-  // 它仍须每个 PR 都上报、不被矩阵名 / 跳过冒充通过，以后要再设必过时不用返工。
+  // 每个未取消的 run 都要聚合；取消后不能有状态写入。
   group('必过检查 ci-required', () {
     test('main.yml 不挂 workflow 级 paths：每个 PR 都建 run，必过检查不会永远等上报', () {
       final String on = mainWorkflow.substring(
@@ -304,41 +304,52 @@ void main() {
       }
     });
 
-    test(
-      'ci-required needs 本 workflow 其余每个 job、always() 且只认 success / skipped',
-      () {
-        final int jobsAt = mainWorkflow.indexOf('\njobs:\n');
-        final List<String> ids = <String>[
-          for (final RegExpMatch m in RegExp(
-            r'^  ([a-z][a-z0-9-]*):$',
-            multiLine: true,
-          ).allMatches(mainWorkflow.substring(jobsAt)))
-            m.group(1)!,
-        ];
-        expect(ids, contains('ci-required'));
-        final String gate = job('ci-required');
-        final RegExpMatch? needs = RegExp(
-          r'^    needs: \[([^\]]*)\]$',
+    test('只在 PR 取消时停止汇总，正常失败时仍汇总并只认 success / skipped', () {
+      final int jobsAt = mainWorkflow.indexOf('\njobs:\n');
+      final List<String> ids = <String>[
+        for (final RegExpMatch m in RegExp(
+          r'^  ([a-z][a-z0-9-]*):$',
           multiLine: true,
-        ).firstMatch(gate);
-        expect(needs, isNotNull, reason: 'ci-required 缺 needs: [...]');
-        final Set<String> needed = needs!
-            .group(1)!
-            .split(',')
-            .map((String s) => s.trim())
-            .toSet();
-        expect(
-          needed,
-          <String>{...ids}
-            ..remove('ci-required')
-            ..remove('gate-status'),
-          reason: '新加的 job 不进 needs，它红了 ci-required 照样绿',
-        );
-        expect(gate, contains(r'if: ${{ always() }}'));
-        expect(gate, contains('result not in ("success", "skipped")'));
-        expect(gate, contains('sys.exit(1)'));
-      },
-    );
+        ).allMatches(mainWorkflow.substring(jobsAt)))
+          m.group(1)!,
+      ];
+      expect(ids, contains('ci-required'));
+      final String gate = job('ci-required');
+      final RegExpMatch? needs = RegExp(
+        r'^    needs: \[([^\]]*)\]$',
+        multiLine: true,
+      ).firstMatch(gate);
+      expect(needs, isNotNull, reason: 'ci-required 缺 needs: [...]');
+      final Set<String> needed = needs!
+          .group(1)!
+          .split(',')
+          .map((String s) => s.trim())
+          .toSet();
+      expect(
+        needed,
+        <String>{...ids}
+          ..remove('ci-required')
+          ..remove('gate-status'),
+        reason: '新加的 job 不进 needs，它红了 ci-required 照样绿',
+      );
+      expect(
+        gate,
+        contains(
+          r"if: ${{ !cancelled() || github.event_name != 'pull_request' }}",
+        ),
+      );
+      expect(gate, contains('permissions: {}'));
+      expect(gate, isNot(contains('statuses: write')));
+      // An aggregate that did not run can never publish a green status.
+      expect(
+        job('gate-status'),
+        contains(
+          r"if: ${{ !cancelled() && needs.ci-required.result == 'success' && github.event.pull_request.head.repo.fork != true }}",
+        ),
+      );
+      expect(gate, contains('result not in ("success", "skipped")'));
+      expect(gate, contains('sys.exit(1)'));
+    });
     test(
       'analysis and Android verification never wait for host test libraries',
       () {

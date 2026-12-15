@@ -49,6 +49,12 @@ on:
 permissions:
   contents: read
 
+# Re-push replaces only the same PR. Push checks inspect a distinct commit
+# range each time, so even pending runs must never coalesce across pushes.
+concurrency:
+  group: history-guard-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   no-old-history:
     runs-on: ubuntu-latest

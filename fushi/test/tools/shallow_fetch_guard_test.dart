@@ -23,6 +23,23 @@ import '../../tool/tests_for_changes.dart'
 import '../helpers/scan_scale.dart';
 
 void main() {
+  test('history checks supersede old PR heads without losing push ranges', () {
+    final String source = File(
+      '../.github/workflows/history-guard.yml',
+    ).readAsStringSync();
+    expect(
+      source,
+      contains(
+        r'group: history-guard-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}',
+      ),
+    );
+    expect(
+      source,
+      contains(
+        r"cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+      ),
+    );
+  });
   // 测试语料里的参数同样拆开拼。
   const String depth = '--$depthName';
   const String deepen = '--$deepenName';

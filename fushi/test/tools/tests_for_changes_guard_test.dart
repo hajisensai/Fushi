@@ -110,6 +110,38 @@ void main() {
     index = buildReferenceIndex(fs);
   });
 
+  test(
+    'relative edge reuse preserves cycles, missing files and traversal order',
+    () {
+      final Map<String, String> files = <String, String>{
+        'tests/a.dart': "import 'helpers/one.dart';",
+        'tests/b.dart': "import 'helpers/two.dart';",
+        'tests/helpers/one.dart': "export 'two.dart';\npart 'missing.dart';",
+        'tests/helpers/two.dart':
+            "import 'one.dart';\nimport '../../other.dart';",
+        'other.dart': '',
+      };
+      final Map<String, List<String>> cache = <String, List<String>>{};
+      String? read(String file) => files[file];
+      for (final String path in files.keys) {
+        expect(
+          relativeImportClosure(path, read, imports: cache),
+          orderedEquals(relativeImportClosure(path, read)),
+        );
+      }
+      expect(cache.keys, unorderedEquals(files.keys));
+      expect(
+        relativeImportClosure('tests/a.dart', read, imports: cache),
+        <String>[
+          'tests/a.dart',
+          'tests/helpers/one.dart',
+          'tests/helpers/two.dart',
+          'other.dart',
+        ],
+      );
+    },
+  );
+
   /// 推导：改了 [changed] 该跑哪些测试（仓库根相对的测试路径）。
   Set<RepoPath> derive(String changed) => selectTestsForChanges(
     changedFiles: <RepoPath>[normalizeChangedPath(changed, fs)],
