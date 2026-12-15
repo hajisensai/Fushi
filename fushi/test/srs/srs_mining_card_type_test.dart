@@ -289,6 +289,36 @@ void main() {
     expect(srsFushiFrontKind(after.fields), CardType.audio);
   });
 
+  test('overwrite keeps the switches when they are not checked', () async {
+    final (SrsDbStore store, SrsMiner Function(SrsMiningDestination) miner) =
+        await library('lib-a');
+    final SrsMiner m = miner(const SrsMiningDestination());
+    final _Mined first = await _mined(
+      store,
+      await m.mine(
+        settings: const AnkiSettings(),
+        rawPayloadJson: _payload('雪', 'ゆき'),
+        context: ctx,
+      ),
+    );
+    // 拍板 pr5153b：卡型只在开关字段被勾选覆写时才套；用户手动改过的卡型，
+    // 在没勾开关字段的覆写里不被设置的卡型改掉。
+    final MineOutcome out = await m.overwrite(
+      noteId: first.note.id,
+      settings: const AnkiSettings(
+        cardType: CardType.audio,
+      ).withOverwriteFields(first.type, <String>['Term']),
+      rawPayloadJson: _payload('雪', 'ゆき'),
+      context: ctx,
+    );
+    expect(out.result, MineResult.success, reason: out.errorDetail);
+    final _Mined after = await _noteOf(store, first.note.id);
+    for (final String s in _lapisSwitchNames) {
+      expect(after.fields[s] ?? '', first.fields[s] ?? '', reason: s);
+    }
+    expect(srsFushiFrontKind(after.fields), CardType.wordAndSentence);
+  });
+
   test('overwrite with no card type leaves the switches as mined', () async {
     final (SrsDbStore store, SrsMiner Function(SrsMiningDestination) miner) =
         await library('lib-a');
