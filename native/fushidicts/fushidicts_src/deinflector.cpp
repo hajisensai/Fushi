@@ -351,6 +351,12 @@ void Deinflector::load_transforms_json(const std::string& json) {
     PhrasalLanguage& pl = phrasal_langs_[phrasal_lang_index(lang)];
     pl.language = language;
     pl.conditions_out = out_bits;
+    pl.open_conditions_out = 0;
+    for (const auto& [key, cond] : descriptor.conditions) {
+      for (const auto& sub : cond.subConditions) {
+        if (sub == pv.condition) pl.open_conditions_out |= resolve_condition(lang + ":" + key);
+      }
+    }
     for (const auto& w : pv.particles) {
       pl.particles.insert(w);
       pl.words.insert(w);
@@ -696,9 +702,17 @@ void Deinflector::deinflect_phrasal(const std::string& text, uint64_t conditions
             if (blocked_by_irregular(head, rule)) continue;
             if (!stem_admitted(rule, prefix + rule.to)) continue;
             std::string transformed = prefix + rule.to + " " + tail;
-            // 动词头输出 phrasalVerbs.condition（en: v_phr_base），名词头输出规则自己的条件。
+            // 动词头输出的是规则自己输出条件在短语格里的对应：规则输出原形（en: v_base，屈折组）
+            // → phrasalVerbs.condition（en: v_phr_base），首词不再剥第二次；规则输出的是没定型的
+            // 动词（en: v，否定缩约 wasn't → was）→ 上级条件（en: v_phr，含 v_phr_infl），首词还能
+            // 再走一步屈折还原（was around → be around，BUG-6182），与主循环里 wasn't → was → be
+            // 的链一致。名词头输出规则自己的条件。
+            const uint64_t rule_out_pos = rule.conditions_out & ~fushi::kRequiresPartOfSpeechBit;
+            const bool head_still_open = pl.open_conditions_out != 0 &&
+                                         (rule_out_pos & pl.open_conditions_out) == pl.open_conditions_out;
             const uint64_t out = verb_head
-                ? pl.conditions_out | (rule.conditions_out & fushi::kRequiresPartOfSpeechBit)
+                ? (head_still_open ? pl.open_conditions_out : pl.conditions_out) |
+                      (rule.conditions_out & fushi::kRequiresPartOfSpeechBit)
                 : rule.conditions_out;
             trace.push_back(groups_[rule.group_id]);
             deinflect_recursive(transformed, chain(conditions, out),

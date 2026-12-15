@@ -103,6 +103,9 @@ class Deinflector {
     std::string lang;
     int language = -1;  // languages_ 的下标
     uint64_t conditions_out = 0;  // `phrasalVerbs.condition` 解析出的条件位（en: v_phr_base）
+    // 把 `phrasalVerbs.condition` 列为子条件的那些条件的位并集（en: v_phr，含 v_phr_infl /
+    // v_phr_base）：首词还原后仍可能带屈折时用它，见 deinflect_phrasal 1)。0 = 没有上级条件。
+    uint64_t open_conditions_out = 0;
     std::unordered_set<std::string> words;      // particles ∪ prepositions
     std::unordered_set<std::string> particles;  // 宾语插入规则只认 particles
     std::vector<InterposedObjectRule> interposed;
