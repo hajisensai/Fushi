@@ -152,6 +152,10 @@ kUnscopedListings = <String, UnscopedListing>{
     sites: 1,
     reason: _fixture,
   ),
+  'fushi/test/media/music/music_lyrics_backdrop_image_test.dart': (
+    sites: 1,
+    reason: _fixture,
+  ),
   'fushi/test/media/music/plugin/music_plugin_download_test.dart': (
     sites: 1,
     reason: _fixture,
