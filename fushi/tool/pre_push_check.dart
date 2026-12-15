@@ -406,8 +406,7 @@ Future<void> main(List<String> args) async {
   // Each is due when the workflow that owns it would start for these files
   // (test_flow/pre_push_ci_gates.dart; the workflows' own path filters).
   // --app-tests-only: the caller is CI's affected-tests job, where every
-  // other gate is a job of its own (and package tests / the JS suites run in
-  // the build job, which has the libraries they need).
+  // other gate is a job of its own. Share compilation on the Linux runner.
   final bool appTestsOnly = args.contains('--app-tests-only');
   final Map<String, CiWorkflow> workflows = readCiWorkflows(root);
   final Set<LocalGate> due = appTestsOnly
@@ -872,11 +871,18 @@ Future<void> main(List<String> args) async {
 
   Future<List<_Step>> appTestSteps() async {
     final List<_Step> out = <_Step>[];
-    final List<List<String>> batches = chunkByCommandLength(
+    final List<List<String>> batches = appTestBatches(
       appTests.map((String t) => t.substring('fushi/'.length)).toList(),
       maxFiles: batchSize,
+      linux: Platform.isLinux,
     );
     for (int i = 0; i < batches.length; i++) {
+      final ({int concurrency, List<String> args}) execution = appTestExecution(
+        linux: Platform.isLinux,
+        sharedKernel: appTestsOnly,
+        concurrency: concurrency,
+        files: batches[i].length,
+      );
       out.add(
         await _timed(
           'app tests ${i + 1}/${batches.length} (${batches[i].length} files)',
@@ -888,7 +894,8 @@ Future<void> main(List<String> args) async {
               '$root/fushi',
               batches[i],
               '$root/.codex-test/pre-push/app-$i',
-              concurrency,
+              execution.concurrency,
+              ciArgs: execution.args,
               steps: steps,
             ),
           ),
@@ -1061,6 +1068,7 @@ Future<_TestAttempt> _testAttempt(
   final List<String> command = testCommandFor(cwd, argv);
   final Process p = await _spawn(command.first, command.sublist(1), cwd, steps);
   final SuiteLoadGuard guard = SuiteLoadGuard(
+    enabled: loadsSuitesOneByOne(command),
     onStall: (List<String> suites) => unawaited(steps.end(p)),
     // The step's own tree where it has a job (with --parallel the tool's
     // also holds the analyze lane, whose CPU would pass for the load's).

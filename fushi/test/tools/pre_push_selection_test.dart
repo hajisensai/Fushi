@@ -3,6 +3,56 @@ import 'package:test/test.dart';
 import '../../tool/test_flow/pre_push_selection.dart';
 
 void main() {
+  test('balance the Linux tail without losing targets or exceeding caps', () {
+    final List<String> files = List<String>.generate(
+      801,
+      (int i) => 'test/feature/submodule/application_widget_${i}_test.dart',
+    );
+    for (final bool linux in <bool>[true, false]) {
+      final List<List<String>> batches = appTestBatches(
+        files,
+        linux: linux,
+        maxFiles: 400,
+      );
+      expect(batches.expand((List<String> b) => b), orderedEquals(files));
+      if (linux) {
+        expect(batches.map((List<String> b) => b.length), <int>[267, 267, 267]);
+      } else {
+        expect(
+          batches.every((List<String> b) => b.join(' ').length <= 7500),
+          isTrue,
+        );
+      }
+    }
+    expect(appTestBatches(<String>[], linux: true, maxFiles: 400), isEmpty);
+  });
+
+  test(
+    'only large Linux CI batches share a kernel, always excluding goldens',
+    () {
+      for (final bool linux in <bool>[true, false]) {
+        for (final bool ci in <bool>[true, false]) {
+          for (final int files in <int>[1, 12, 57, 58, 400]) {
+            final bool shared = linux && ci && files >= 58;
+            final ({int concurrency, List<String> args}) execution =
+                appTestExecution(
+                  linux: linux,
+                  sharedKernel: ci,
+                  concurrency: 4,
+                  files: files,
+                );
+            expect(execution.concurrency, shared ? 1 : 4);
+            expect(execution.args, <String>[
+              '--exclude-tags',
+              'golden',
+              if (shared) '--experimental-faster-testing',
+            ]);
+          }
+        }
+      }
+    },
+  );
+
   group('importKeysForChange', () {
     const Map<String, String> names = <String, String>{
       'fushi_core': 'fushi_core',

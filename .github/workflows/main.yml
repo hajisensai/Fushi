@@ -484,6 +484,8 @@ jobs:
         # 地板只补「历史重写导致计数倒退」，补不了「浅克隆导致计数截断」——
         # 后者每次 checkout 都可能不同，仍然只能靠 fetch-depth: 0 兜住。
         fetch-depth: 0
+        # Keep all commits for versionCode, fetch file contents on demand.
+        filter: blob:none
     # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
     - name: Fetch vendored binaries
       if: ${{ success() }}
@@ -707,10 +709,12 @@ jobs:
       shell: bash
       env:
         FUSHI_CI_EFFECT: none
+        # The synthetic merge can contain later base changes after queueing.
+        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         BASE_SHA: ${{ github.event.pull_request.base.sha }}
       run: |
         set -euo pipefail
-        if ! changed="$(git diff --no-renames --name-only "$BASE_SHA"...HEAD)"; then
+        if ! changed="$(git diff --no-renames --name-only "$BASE_SHA"..."$PR_HEAD_SHA")"; then
           echo "needed=true" >> "$GITHUB_OUTPUT"
           echo "::warning title=R8 verify gate::could not diff against $BASE_SHA; running the verify build"
           exit 0
@@ -1167,7 +1171,7 @@ jobs:
   # + 路径字面量点名的守卫 + 直接 import 改动库的测试 + 改动的测试文件。选测与本地预检
   # tool/pre_push_check.dart 是同一份实现，CI 上的差别只有：
   #   * --gate=0：runner 独占，不排本机租约；
-  #   * --skip-analyze / --app-tests-only：analyze、包测试、JS 测试由 build job 跑；
+  #   * --skip-analyze / --app-tests-only：只跑应用测试，Linux 大批次与全量分片一样共享编译并串行执行；
   #   * --hub-limit 放开：本地为了几分钟跑完会跳过「被 40 个以上测试 import 的库」，注明
   #     「交给 CI 分片」；现在 PR 上没有分片了，这些 importer 必须在这里跑；
   #   * --batch-size=400：每次 flutter test 调用有 ~80 秒固定开销，CI 上不需要为让出本机

@@ -58,6 +58,9 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+          # rev-list walks commits and trees. Only the script needs blob data.
+          sparse-checkout: tool/history_guard.sh
+          sparse-checkout-cone-mode: false
       - name: Reject pre-rewrite history
         if: ${{ success() }}
         run: bash tool/history_guard.sh

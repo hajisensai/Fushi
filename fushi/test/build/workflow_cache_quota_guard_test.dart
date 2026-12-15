@@ -49,6 +49,62 @@ void main() {
     );
   });
 
+  test(
+    'host test binaries are read by exact key and only develop populates the cache',
+    () {
+      final String action = File(
+        '../.github/actions/host-test-libs/action.yml',
+      ).readAsStringSync();
+      final String key = File(
+        '../.github/actions/host-test-libs/cache-key.sh',
+      ).readAsStringSync();
+      expect(action, contains('actions/cache/restore@'));
+      expect(action, isNot(contains('restore-keys:')));
+      expect(action, isNot(contains('actions/cache/save@')));
+      expect(action, contains("steps.cached.outputs.cache-hit"));
+      expect(action, contains(r'if [ ! -s "$file" ] || [ -L "$file" ]; then'));
+      expect(action, contains(r'if [ "$RESTORED" = true ]; then'));
+      expect(
+        action.indexOf(r'if [ "$RESTORED" = true ]; then'),
+        lessThan(action.indexOf(r'verify_abi.sh" "$plain" nm')),
+      );
+      for (final String input in <String>[
+        'host-test-libs',
+        'native_crates.py paths',
+        'native_crates.py tree-key',
+        'native/crates.json',
+        '.github/actions/host-test-libs',
+        'ImageOS',
+        'ImageVersion',
+        'RUNNER_ARCH',
+        r'$pin',
+        'RUSTFLAGS',
+      ]) {
+        expect(key, contains(input), reason: input);
+      }
+      for (final String workflow in <String>['release', 'golden-tests']) {
+        final String yaml = File(
+          '../.github/workflows/$workflow.yml',
+        ).readAsStringSync();
+        final int start = yaml.indexOf(
+          '- name: Save verified develop host test build',
+        );
+        expect(start, greaterThan(0));
+        final String save = yaml
+            .substring(start)
+            .split('uses: actions/cache/save@')
+            .first;
+        expect(save, contains("github.event_name == 'push'"));
+        expect(save, contains("github.ref == 'refs/heads/develop'"));
+        expect(save, contains("steps.hostlibs.outcome == 'success'"));
+        expect(save, contains("steps.hostlibs.outputs.cache-key != ''"));
+        if (workflow == 'golden-tests') {
+          expect(save, contains("steps.golden.outcome == 'success'"));
+        }
+      }
+    },
+  );
+
   final List<File> workflows = workflowsDir.existsSync()
       ? (workflowsDir
             .listSync()

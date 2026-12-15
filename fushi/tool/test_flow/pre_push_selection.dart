@@ -196,6 +196,50 @@ bool touchesJsSuites(Iterable<String> changed) => changed.any(
       c.endsWith('.mjs'),
 );
 
+/// Linux runners can take a longer argv than cmd.exe. Keep the number
+/// of invocations minimal but avoid a final process for just one suite.
+/// Re-check the actual command length after balancing the file count.
+List<List<String>> appTestBatches(
+  List<String> files, {
+  required bool linux,
+  required int maxFiles,
+}) {
+  if (!linux) return chunkByCommandLength(files, maxFiles: maxFiles);
+  const int maxChars = 96000;
+  final List<List<String>> initial = chunkByCommandLength(
+    files,
+    maxFiles: maxFiles,
+    maxChars: maxChars,
+  );
+  if (initial.length < 2) return initial;
+  final List<List<String>> balanced = chunkByCommandLength(
+    files,
+    maxFiles: (files.length / initial.length).ceil(),
+    maxChars: maxChars,
+  );
+  return balanced.length == initial.length ? balanced : initial;
+}
+
+/// Share a kernel on large Linux CI batches only. Estimate the break-even
+/// from the full shards' 1.4 s per-file compile cost and ~80 s cold startup.
+/// The lightweight engines share a UI thread, so run one suite at a time.
+({int concurrency, List<String> args}) appTestExecution({
+  required bool linux,
+  required bool sharedKernel,
+  required int concurrency,
+  required int files,
+}) {
+  final bool shared = linux && sharedKernel && files * 1.4 >= 80;
+  return (
+    concurrency: shared ? 1 : concurrency,
+    args: <String>[
+      '--exclude-tags',
+      'golden',
+      if (shared) '--experimental-faster-testing',
+    ],
+  );
+}
+
 /// Splits test paths into batches whose joined length stays under [maxChars]:
 /// `flutter.bat` goes through cmd.exe on Windows (8191-char command line; the
 /// rest of the flutter test invocation fits in the remaining ~690 chars).
