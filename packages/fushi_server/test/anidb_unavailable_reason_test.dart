@@ -37,7 +37,7 @@ void main() {
     if (u >= 0) {
       expect(u < p && p < k, isTrue);
     } else {
-      expect(reason.indexOf('an AniDB username') >= 0, isTrue);
+      expect(reason, contains('an AniDB username'));
     }
   });
 
