@@ -7,9 +7,16 @@
 /// `<html lang>`、正文段落继承到的 lang 与 body 的计算 `font-family`，失败时能直接看出
 /// 是哪一环错了。
 ///
-/// 只读正文、不查词，不需要键盘驱动；截图走 [captureReaderWebView]（CDP，离屏可用）。
+/// 只读正文、不查词，不需要键盘驱动；截图走 [captureReaderWebView]（离屏可用）。
+///
+/// 日文书的「全角」只在 Windows 上按宽度断言：那里的 CJK 字体（Yu Mincho 等）弯引号
+/// 默认就是全角字形。Apple 的 Hiragino / 宋体弯引号本身是比例字形（竖排里旋转后约
+/// 0.3–0.55em，Safari 同样），宽度不说明问题；各平台共同的判据是日文书不被本修复
+/// 波及——计算样式 `font-variant-east-asian` 仍为 normal。
 ///
 /// Windows：tool/run_windows_itest.ps1 integration_test/reader_latin_punct_verify_itest.dart
+/// macOS：`flutter test integration_test/reader_latin_punct_verify_itest.dart -d macos`
+/// （WebKit；BUG-6181 Apple 侧复测）
 library;
 
 import 'dart:convert';
@@ -71,22 +78,32 @@ const _Book _enBook = _Book(
 );
 
 /// 只在 paginated 下多量的「用户选了 CJK 正文字体」场景（CSS 三模式同源）。
-const List<_Book> _customFontBooks = <_Book>[
-  _Book(
-    lang: 'en',
-    paragraph: 'I don’t know. She said “yes” — then ‘no’ again.',
-    marks: <String>['’', '“', '”', '‘'],
-    latin: true,
-    customFont: 'Noto Serif JP',
-  ),
-  _Book(
-    lang: 'en',
-    paragraph: 'I don’t know. She said “yes” — then ‘no’ again.',
-    marks: <String>['’', '“', '”', '‘'],
-    latin: true,
-    customFont: 'Yu Mincho',
-  ),
+/// 字体取本平台真实存在的 CJK 字体（不存在的字名会静默落回 `serif`，量不出东西）。
+final List<_Book> _customFontBooks = <_Book>[
+  for (final String font in _platformCjkFonts())
+    _Book(
+      lang: 'en',
+      paragraph: 'I don’t know. She said “yes” — then ‘no’ again.',
+      marks: const <String>['’', '“', '”', '‘'],
+      latin: true,
+      customFont: font,
+    ),
 ];
+
+List<String> _platformCjkFonts() {
+  if (Platform.isMacOS || Platform.isIOS) {
+    return const <String>[
+      'Hiragino Mincho ProN',
+      'Hiragino Sans',
+      'Songti SC',
+      'PingFang SC',
+    ];
+  }
+  return const <String>['Noto Serif JP', 'Yu Mincho'];
+}
+
+/// 日文书的标点宽度只在 Windows 上断言全角（见 library 注释）。
+bool get _assertCjkFullWidth => Platform.isWindows;
 
 const List<_Book> _books = <_Book>[
   _enBook,
@@ -108,7 +125,7 @@ JSON.stringify((function () {
     xmlLang: document.documentElement.getAttribute('xml:lang') || '',
     bodyLang: document.body ? (document.body.getAttribute('lang') || '') : '',
     paraLang: '', bodyFont: document.body ? getComputedStyle(document.body).fontFamily : '',
-    paraFont: '', writingMode: '', fontSize: 0, featureSettings: '' };
+    paraFont: '', writingMode: '', fontSize: 0, featureSettings: '', eastAsian: '' };
   if (!para) return out;
   var langEl = para.closest('[lang]');
   out.paraLang = langEl ? langEl.getAttribute('lang') : '';
@@ -116,6 +133,7 @@ JSON.stringify((function () {
   out.paraFont = cs.fontFamily;
   out.writingMode = cs.writingMode;
   out.featureSettings = cs.fontFeatureSettings;
+  out.eastAsian = cs.fontVariantEastAsian;
   var fs = parseFloat(cs.fontSize);
   out.fontSize = fs;
   var vertical = cs.writingMode.indexOf('vertical') === 0;
@@ -309,6 +327,12 @@ void main() {
             final Map<String, dynamic> widths = Map<String, dynamic>.from(
               r['widths']! as Map,
             );
+            // 英文书注入了 `pwid`，日文书不被波及（各平台同一判据）。
+            expect(
+              r['eastAsian'],
+              book.latin ? contains('proportional-width') : 'normal',
+              reason: '[${r['mode']}/${r['label']}] font-variant-east-asian：$r',
+            );
             for (final String mark in book.marks) {
               final double w = (widths[mark] as num).toDouble();
               if (book.latin) {
@@ -319,7 +343,7 @@ void main() {
                       '[${r['mode']}/${r['label']}] $mark 必须是拉丁窄字形'
                       '（< 0.6em），实际 ${w}em：$r',
                 );
-              } else {
+              } else if (_assertCjkFullWidth) {
                 expect(
                   w >= 0.85,
                   isTrue,
