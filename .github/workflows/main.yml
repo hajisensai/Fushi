@@ -442,11 +442,15 @@ jobs:
           esac
           if [ -d "$pkg/test" ]; then
             available=$((available + 1))
+            targets=()
             if [[ "$selected" != '*' && " $selected " != *" $name "* ]]; then
-              continue
+              # pub cannot see sibling fixtures, source readers or directory scans.
+              readers="$(python3 fushi/tool/ci_package_selection.py --readers "$pkg" "$CHANGED_PACKAGES")"
+              if [[ -z "$readers" ]]; then continue; fi
+              if [[ "$readers" != '*' ]]; then mapfile -t targets <<< "$readers"; fi
             fi
             echo "::group::Testing $name"
-            (cd "$pkg" && dart ../../fushi/tool/flutter_test_failures.dart --output-dir=../../.codex-test/flutter-test/$name)
+            (cd "$pkg" && dart ../../fushi/tool/flutter_test_failures.dart --output-dir=../../.codex-test/flutter-test/$name "${targets[@]}")
             echo "::endgroup::"
             ran=$((ran + 1))
           else
