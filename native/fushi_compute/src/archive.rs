@@ -384,9 +384,12 @@ struct Sink<'a> {
     buf: Vec<u8>,
     restore_unix_mode: bool,
     restore_symlinks: bool,
-    /// 这次解包建成的符号链接（相对路径）。之后的条目不许落在它们之下或顶替它们：链接可以
-    /// 一环套一环地指到解包根之外，「沿链接写出去」只有不经过任何链接才防得住。
+    /// 这次解包建成的符号链接（相对路径）。之后的条目不许落在它们之下或顶替它们。
     links: RefCell<HashSet<PathBuf>>,
+    /// 已建成的链接的目标「当目录穿过」的路径（相对解包根，见 [LinkTarget::via]）。它们不许
+    /// 再被建成链接：目标按字面不越出解包根，只有在字面路径上没有别的链接时才等于实际解析
+    /// 不越出——`hop -> up/..` 而 `up -> ..` 时，`hop` 实际指到根外。
+    traversed: RefCell<HashSet<PathBuf>>,
 }
 
 /// 写一个条目失败的原因：读端（解码 / 解密）出错要由调用方按「是否加密」定性。
@@ -412,6 +415,7 @@ impl<'a> Sink<'a> {
             restore_unix_mode: opts.restore_unix_mode && cfg!(unix),
             restore_symlinks: opts.restore_symlinks && cfg!(unix),
             links: RefCell::default(),
+            traversed: RefCell::default(),
         }
     }
 
@@ -458,7 +462,9 @@ impl<'a> Sink<'a> {
     }
 
     /// 写一个符号链接条目（只在 [Self::restore_symlinks] 时调）：`reader` 的内容是链接目标。
-    /// 目标不是「相对、按字面不越出解包根」的路径，或链接的位置已经有东西 → `UNSAFE_ENTRY`。
+    /// 目标不是「相对、按字面不越出解包根」的路径、目标穿过已建成的链接、链接的位置是之前
+    /// 某个链接的目标要穿过的目录，或链接的位置已经有东西 → `UNSAFE_ENTRY`。由此每个建成的
+    /// 链接实际解析都在解包根之内（不论条目先后）。
     fn link(&self, rel: &Path, reader: &mut dyn Read) -> Result<(), WriteError> {
         let mut raw = Vec::new();
         reader
@@ -471,6 +477,14 @@ impl<'a> Sink<'a> {
             return Err(WriteError::Status(status::CANCELLED.into()));
         }
         self.clear_of_links(rel).map_err(WriteError::Status)?;
+        {
+            let links = self.links.borrow();
+            if link_target.via.iter().any(|v| links.contains(v))
+                || self.traversed.borrow().contains(rel)
+            {
+                return Err(unsafe_entry());
+            }
+        }
         self.meter.add_file().map_err(WriteError::Status)?;
         let at = self.dest.join(rel);
         let io_error = |e| WriteError::Status(FfiError::io("write archive entry", e));
@@ -480,8 +494,9 @@ impl<'a> Sink<'a> {
         if fs::symlink_metadata(&at).is_ok() {
             return Err(unsafe_entry());
         }
-        make_symlink(&link_target, &at).map_err(io_error)?;
+        make_symlink(&link_target.target, &at).map_err(io_error)?;
         self.links.borrow_mut().insert(rel.to_path_buf());
+        self.traversed.borrow_mut().extend(link_target.via);
         Ok(())
     }
 
@@ -539,9 +554,20 @@ fn make_symlink(_target: &Path, _at: &Path) -> io::Result<()> {
     Err(io::Error::from(io::ErrorKind::Unsupported))
 }
 
+/// 校验过的符号链接目标。
+#[derive(Debug, PartialEq, Eq)]
+pub struct LinkTarget {
+    /// 原样的目标路径（写进链接）。
+    pub target: PathBuf,
+    /// 按字面走目标时当目录穿过的路径（相对解包根）：具名段后面还有段的，走到它为止的前缀。
+    /// 这些位置是真实目录（或还不存在）时，字面解析才等于实际解析。
+    pub via: Vec<PathBuf>,
+}
+
 /// 校验符号链接 `rel` 的目标 `raw`（条目内容）：合法 UTF-8、非空、不超过 [LINK_TARGET_MAX]、
-/// 相对路径（`/` 分隔）、从链接所在目录按字面走完不越出解包根。合格返回原样的目标路径。
-pub fn safe_link_target(rel: &Path, raw: &[u8]) -> Option<PathBuf> {
+/// 相对路径（`/` 分隔）、从链接所在目录按字面走完不越出解包根。字面不越界只在穿过的路径
+/// （[LinkTarget::via]）上没有链接时才等于实际不越界，这一半由 [Sink::link] 对照已建成的链接查。
+pub fn safe_link_target(rel: &Path, raw: &[u8]) -> Option<LinkTarget> {
     if raw.is_empty() || raw.len() > LINK_TARGET_MAX {
         return None;
     }
@@ -549,20 +575,32 @@ pub fn safe_link_target(rel: &Path, raw: &[u8]) -> Option<PathBuf> {
     if target.starts_with('/') || target.contains(['\\', '\0', ':']) {
         return None;
     }
-    let mut depth = rel.parent().map_or(0, |p| p.components().count());
+    let mut at: PathBuf = rel.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut via = Vec::new();
     let mut named = false;
-    for segment in target.split('/') {
+    let mut segments = target.split('/').peekable();
+    while let Some(segment) = segments.next() {
         match segment {
             "" | "." => {}
-            ".." => depth = depth.checked_sub(1)?,
+            ".." => {
+                if !at.pop() {
+                    return None;
+                }
+            }
             _ => {
-                depth += 1;
+                at.push(segment);
                 named = true;
+                if segments.peek().is_some() {
+                    via.push(at.clone());
+                }
             }
         }
     }
     // 一个具名段都没有（`.`、`..`）= 指向某个目录自身，发行包里不会有。
-    named.then(|| PathBuf::from(target))
+    named.then(|| LinkTarget {
+        target: PathBuf::from(target),
+        via,
+    })
 }
 
 /// 归一条目路径：`\` 当分隔符，去掉空段与 `.`。返回 `None` = 不安全；`Some(None)` = 空路径
@@ -1626,7 +1664,9 @@ mod tests {
 
     #[test]
     fn link_targets_must_stay_inside_the_root() {
-        let ok = |rel: &str, target: &str| safe_link_target(Path::new(rel), target.as_bytes());
+        let ok = |rel: &str, target: &str| {
+            safe_link_target(Path::new(rel), target.as_bytes()).map(|t| t.target)
+        };
         assert_eq!(
             ok("lib/libfoo.so", "libfoo.so.1"),
             Some(PathBuf::from("libfoo.so.1"))
@@ -1636,6 +1676,25 @@ mod tests {
             Some(PathBuf::from("../c/real"))
         );
         assert_eq!(ok("link", "./dir/real"), Some(PathBuf::from("./dir/real")));
+        // 穿过的目录（相对解包根）：具名段后面还有段的前缀；`..` 退回去的不算新穿过。
+        let via = |rel: &str, target: &str| {
+            safe_link_target(Path::new(rel), target.as_bytes())
+                .unwrap()
+                .via
+        };
+        assert_eq!(via("lib/libfoo.so", "libfoo.so.1"), Vec::<PathBuf>::new());
+        assert_eq!(
+            via("a/b/link", "../c/d/real"),
+            vec![PathBuf::from("a/c"), PathBuf::from("a/c/d")]
+        );
+        assert_eq!(
+            via("hop", "engine/lib/up/../x"),
+            vec![
+                PathBuf::from("engine"),
+                PathBuf::from("engine/lib"),
+                PathBuf::from("engine/lib/up"),
+            ]
+        );
         for (rel, target) in [
             ("link", "../outside"),
             ("a/link", "../../outside"),
@@ -1782,41 +1841,60 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn assert_unsafe(name: &str, links: &[(&str, &str)], files: &[&str]) {
+        let dir = temp_dir(name);
+        let archive = software_zip(&dir, links, files);
+        assert_eq!(
+            code(extract(&archive, &dir.join("out"), &software_opts())),
+            Err(status::ARCHIVE_UNSAFE_ENTRY),
+            "{name}"
+        );
+        assert!(!dir.join("evil.txt").exists(), "{name}");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
     #[test]
-    fn software_package_cannot_write_through_or_outside_links() {
-        // 链接目标越出解包根。
-        let dir = temp_dir("link_escape");
-        let archive = software_zip(&dir, &[("engine/up", "../../outside")], &[]);
-        assert_eq!(
-            code(extract(&archive, &dir.join("out"), &software_opts())),
-            Err(status::ARCHIVE_UNSAFE_ENTRY)
-        );
-        fs::remove_dir_all(&dir).ok();
+    fn software_package_links_resolve_inside_the_root() {
+        // 链接目标按字面就越出解包根。
+        assert_unsafe("link_escape", &[("engine/up", "../../outside")], &[]);
 
-        // 链接本身合规（一环套一环才指到根外），但之后的条目要沿它写出去。
-        let dir = temp_dir("link_through");
-        let archive = software_zip(
-            &dir,
+        // 每个链接按字面都不越界，但第二个穿过第一个：`up` 指到 `engine`，`hop` 实际指到根外。
+        // 先建被穿过的、后建穿过它的。
+        assert_unsafe(
+            "link_chain",
             &[
-                ("engine/lib/up", "../../engine/.."),
-                ("hop", "engine/lib/up/.."),
+                ("engine/lib/up", "../../engine"),
+                ("hop", "engine/lib/up/../.."),
             ],
-            &["hop/evil.txt"],
+            &[],
         );
-        assert_eq!(
-            code(extract(&archive, &dir.join("out"), &software_opts())),
-            Err(status::ARCHIVE_UNSAFE_ENTRY)
+        // 反过来：先建穿过者（那时 `up` 还不存在），再把被穿过的位置建成链接。
+        assert_unsafe(
+            "link_chain_reversed",
+            &[
+                ("hop", "engine/lib/up/../.."),
+                ("engine/lib/up", "../../engine"),
+            ],
+            &[],
         );
-        assert!(!dir.join("evil.txt").exists());
-        fs::remove_dir_all(&dir).ok();
 
-        // 顶替已建成的链接。
-        let dir = temp_dir("link_replace");
-        let archive = software_zip(&dir, &[], &["engine/lib/libfoo.so"]);
-        assert_eq!(
-            code(extract(&archive, &dir.join("out"), &software_opts())),
-            Err(status::ARCHIVE_UNSAFE_ENTRY)
+        // 链接合规（指向根内的目录），但之后的条目要沿它写。
+        assert_unsafe(
+            "link_through",
+            &[("engine/data", "lib")],
+            &["engine/data/evil.txt"],
         );
+
+        // 顶替已建成的链接（名字写法不同、归一后同名：zip 写端不许字面重名）。
+        assert_unsafe("link_replace", &[], &["engine/lib/./libfoo.so"]);
+
+        // 合规的链接串照常建：`b -> a`、`c -> b`（指向链接本身不算穿过）。
+        let dir = temp_dir("link_ok_chain");
+        let archive = software_zip(&dir, &[("engine/b", "run"), ("engine/c", "b")], &[]);
+        let out = dir.join("out");
+        assert_eq!(extract(&archive, &out, &software_opts()).unwrap().files, 5);
+        assert_eq!(fs::read(out.join("engine/c")).unwrap(), b"#!/bin/sh\n");
         fs::remove_dir_all(dir).ok();
     }
 }
