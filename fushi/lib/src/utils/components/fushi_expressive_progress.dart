@@ -11,10 +11,11 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 
 // Material 3 Expressive（2025-05）的进度与加载指示。
 //
-// material_ui 1.8～1.10 只带了 Expressive 的形状引擎（[MaterialShapes] /
-// [RoundedPolygon] / [MaterialShapeBorder]），没有 Expressive 进度组件（波浪
-// 进度条 / LoadingIndicator），所以这里按 M3 Expressive 规格自绘，只给 MD3
-// 设计系统用（Apple 设计系统走 iOS / macOS 形态，见 glass/fushi_glass_feedback）：
+// material_ui 1.14 起官方自带 Expressive LoadingIndicator（[LoadingIndicator]），
+// 但仍没有 Expressive 波浪进度（官方 LinearProgressIndicator /
+// CircularProgressIndicator 只有 2024 版的缝与停止点、没有波形），所以波浪
+// 进度仍按 M3 Expressive 规格自绘，只给 MD3 设计系统用（Apple 设计系统走
+// iOS / macOS 形态，见 glass/fushi_glass_feedback）：
 //
 // - [FushiWavyLinearProgress]：线性进度。确定态已填段是正弦波（振幅 3、波长
 //   40、线宽 4、圆头），值在变化时波形缓慢向前流动（静止的值只保留波形、
@@ -22,12 +23,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 //   直线，与已填段之间留缝，尾端一个停止点。不定态是两段波浪沿轨道滑动。
 // - [FushiWavyCircularProgress]：圆形进度。波浪绕环一周（振幅 1.6、波长约
 //   15），确定态带缝 + 直线底环；不定态是一段长度呼吸、整体旋转的波浪弧。
-// - [FushiExpressiveLoadingIndicator]：不定态「加载」——主色形状在官方
-//   [MaterialShapes] 之间连续变形并旋转（与 Compose M3E LoadingIndicator 默认
-//   序列一致：软爆裂 → 9 瓣饼干 → 五边形 → 胶囊 → 太阳 → 4 瓣饼干 → 椭圆），
-//   可选 primaryContainer 圆底（contained）。变形走 [MaterialShapeBorder] 的
-//   lerp（曲线配对按形状对全局缓存，每帧只插值三次贝塞尔），节拍用带回弹的
-//   弹簧感曲线。
+// - [FushiExpressiveLoadingIndicator]：不定态「加载」，MD3 下就是官方
+//   [LoadingIndicator]（本文件只做设计系统分派与减少动态效果静态化）。
 //
 // 每个控件只有一个 AnimationController，画在 RepaintBoundary 里；确定态只在
 // 值变化后的 [kWavyProgressFlowSettle] 内跑（静止进度条零帧开销）；系统「减少
@@ -899,32 +896,19 @@ class _SegmentedRingPainter extends CustomPainter {
 // LoadingIndicator
 // ---------------------------------------------------------------------------
 
-/// M3 Expressive 默认 LoadingIndicator 的形状序列（官方 [MaterialShapes]，与
-/// Compose `LoadingIndicatorDefaults.IndeterminateIndicatorPolygons` 同序）。
-/// 包成 [MaterialShapeBorder] 后相邻两项 lerp 即形变；配对结果由
-/// [MaterialShapeBorder] 按形状对缓存，所有指示器共用。
-final List<MaterialShapeBorder> _kLoadingShapes = <MaterialShapeBorder>[
-  for (final RoundedPolygon shape in <RoundedPolygon>[
-    MaterialShapes.softBurst,
-    MaterialShapes.cookie9Sided,
-    MaterialShapes.pentagon,
-    MaterialShapes.pill,
-    MaterialShapes.sunny,
-    MaterialShapes.cookie4Sided,
-    MaterialShapes.oval,
-  ])
-    MaterialShapeBorder(shape: shape),
-];
-
-/// 弹簧感节拍：快速冲过目标再回落（阻尼回弹）。
-const Curve _kMorphCurve = Cubic(0.34, 1.45, 0.64, 1);
-
-/// M3 Expressive LoadingIndicator（不定态「加载」，区别于进度环）：主色形状
-/// 在官方 [MaterialShapes] 之间连续变形并旋转。[contained] 为 true 时铺 primaryContainer
-/// 圆底、形状用 onPrimaryContainer。默认外框 48，形状占 38/48。
+/// M3 Expressive LoadingIndicator（不定态「加载」，区别于进度环）的设计系统
+/// 分派版。
 ///
-/// 系统「减少动态效果」时停在静止的软爆裂形（序列首项），不动画。
-class FushiExpressiveLoadingIndicator extends StatefulWidget {
+/// - MD3：官方 [LoadingIndicator] / [LoadingIndicator.contained]（material_ui
+///   1.14 起自带；形状序列、弹簧形变、旋转节拍、contained 胶囊底与语义都由
+///   官方实现，本仓原先的自绘版已删）。外框 [size] × [size]（默认 48，与官方
+///   默认一致）。系统「减少动态效果」/ 墨水屏时用 [TickerMode] 停住官方 ticker，
+///   停在序列首项（软爆裂形）不动画——官方组件本身不读 disableAnimations，
+///   这一项在官方组件之上补齐，官方支持后删掉这层。
+/// - Apple 设计系统：iOS / macOS 的不定态「加载」是菊花，不变形、不铺 contained
+///   圆底；颜色只认调用方显式给的，否则系统灰。外框同为 [size] × [size]，切
+///   设计系统不跳布局。
+class FushiExpressiveLoadingIndicator extends StatelessWidget {
   const FushiExpressiveLoadingIndicator({
     super.key,
     this.size = 48,
@@ -941,139 +925,40 @@ class FushiExpressiveLoadingIndicator extends StatefulWidget {
   final String? semanticsLabel;
 
   @override
-  State<FushiExpressiveLoadingIndicator> createState() =>
-      _FushiExpressiveLoadingIndicatorState();
-}
-
-class _FushiExpressiveLoadingIndicatorState
-    extends State<FushiExpressiveLoadingIndicator>
-    with
-        SingleTickerProviderStateMixin<FushiExpressiveLoadingIndicator>,
-        StateResourceScope<FushiExpressiveLoadingIndicator>,
-        _RepeatingTicker<FushiExpressiveLoadingIndicator> {
-  /// 每次变形 650ms，一轮走完全部形状。
-  static const int _morphMs = 650;
-
-  @override
-  Duration get tickerPeriod =>
-      Duration(milliseconds: _morphMs * _kLoadingShapes.length);
-
-  // 「加载」恒为不定态，一直变形。
-  @override
-  double? get progressValue => null;
-
-  @override
-  bool wantsAnimation(BuildContext context) =>
-      fushiMotionEnabled(context) && !isGlassDesign(context);
-
-  @override
   Widget build(BuildContext context) {
     if (isGlassDesign(context)) {
-      // iOS / macOS 的不定态「加载」是菊花：不变形、不铺 contained 圆底；
-      // 颜色只认调用方显式给的，否则系统灰。
-      // 外框与 MD3 同为 size × size，切设计系统不跳布局、不被父级撑宽。
       return Semantics(
-        label: widget.semanticsLabel,
+        label: semanticsLabel,
         child: SizedBox.square(
-          dimension: widget.size,
+          dimension: size,
           child: Center(
             child: fushiAppleActivityIndicator(
               context,
-              size: widget.size,
-              color: widget.color,
+              size: size,
+              color: color,
             ),
           ),
         ),
       );
     }
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final Color color =
-        widget.color ?? (widget.contained ? cs.onPrimaryContainer : cs.primary);
-    Widget body = RepaintBoundary(
-      child: CustomPaint(
-        painter: _MorphPainter(
-          progress: ticker,
-          animate: fushiMotionEnabled(context),
-          color: color,
-          containerColor: widget.contained
-              ? (widget.containerColor ?? cs.primaryContainer)
-              : null,
-        ),
-      ),
+    final BoxConstraints box = BoxConstraints.tight(Size.square(size));
+    final Widget indicator = contained
+        ? LoadingIndicator.contained(
+            color: color,
+            containerColor: containerColor,
+            constraints: box,
+            semanticsLabel: semanticsLabel,
+          )
+        : LoadingIndicator(
+            color: color,
+            constraints: box,
+            semanticsLabel: semanticsLabel,
+          );
+    return TickerMode(
+      enabled: fushiMotionEnabled(context),
+      child: RepaintBoundary(child: indicator),
     );
-    body = SizedBox.square(dimension: widget.size, child: body);
-    return Semantics(label: widget.semanticsLabel, child: body);
   }
-}
-
-class _MorphPainter extends CustomPainter {
-  _MorphPainter({
-    required this.progress,
-    required this.animate,
-    required this.color,
-    required this.containerColor,
-  }) : super(repaint: progress);
-
-  final Animation<double>? progress;
-  final bool animate;
-  final Color color;
-  final Color? containerColor;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final double side = math.min(size.width, size.height);
-    if (side <= 0) return;
-    final Offset c = size.center(Offset.zero);
-    final Color? container = containerColor;
-    if (container != null) {
-      canvas.drawCircle(c, side / 2, Paint()..color = container);
-    }
-    // 形状占 38/48；contained 时再收一点，给圆底留边。
-    final double radius = side / 2 * (container != null ? 0.66 : 0.79);
-    final int n = _kLoadingShapes.length;
-    final double t = animate ? (progress?.value ?? 0) : 0;
-    final double steps = t * n;
-    final int index = steps.floor() % n;
-    final double local = steps - steps.floor();
-    // 每段前 70% 时间变形、后 30% 停留，变形用弹簧感曲线（可略越过目标，
-    // 官方 Morph 允许略出 [0, 1] 的回弹值）。
-    final double morph = animate
-        ? _kMorphCurve.transform((local / 0.7).clamp(0.0, 1.0))
-        : 0;
-    final ShapeBorder shape = animate
-        ? ShapeBorder.lerp(
-            _kLoadingShapes[index],
-            _kLoadingShapes[(index + 1) % n],
-            morph,
-          )!
-        : _kLoadingShapes.first;
-    // 整体匀速慢转一圈 + 每次变形额外转 4π/n（≈ 规范的 90°，同样带弹簧感）；
-    // 一轮合计 3 整圈，ticker 回绕时角度连续。
-    final double rotation = animate
-        ? 2 * math.pi * t + (index + morph) * (4 * math.pi / n)
-        : 0;
-    final Path path = shape.getOuterPath(
-      Rect.fromCircle(center: Offset.zero, radius: radius),
-    );
-    canvas
-      ..save()
-      ..translate(c.dx, c.dy)
-      ..rotate(rotation)
-      ..drawPath(
-        path,
-        Paint()
-          ..color = color
-          ..isAntiAlias = true,
-      )
-      ..restore();
-  }
-
-  @override
-  bool shouldRepaint(_MorphPainter oldDelegate) =>
-      oldDelegate.animate != animate ||
-      oldDelegate.color != color ||
-      oldDelegate.containerColor != containerColor ||
-      oldDelegate.progress != progress;
 }
 
 /// 静止的读数条（匹配置信度、评分这类「值」而不是「进度」）：不跑动画、不每帧

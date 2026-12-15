@@ -888,9 +888,16 @@ class _FushiPlainButtonState extends State<FushiPlainButton> {
   }
 }
 
-/// MD3 按钮族的 M3 Expressive 形变包装：尺寸档 / 形状参数折算成
-/// [FushiPressMorph] 的样式与圆角（见 fushi_expressive_controls.dart）。
-/// 两者都是默认值（size == null、圆形）时与改造前逐像素一致。
+/// MD3 按钮族的 M3 Expressive 包装：本体是官方 M3E 按钮（主题工厂给 Filled /
+/// Outlined / Text / Elevated 开了 material3Expressive 变体），尺寸档 / 形状
+/// 经 [ButtonStyle.sizeVariant] / [ButtonStyle.shapeVariant] 交给官方。
+///
+/// - 带尺寸档时在组件层叠回该档几何（[fushiButtonSizeStyle]）：主题里用户拍板
+///   的默认档几何按解析顺序会盖掉官方的分档默认值。默认档（size == null）
+///   用主题几何。
+/// - 官方 M3E 的按压收角是 200 ms 定时补间、没有 M3E 弹簧：[FushiPressMorph]
+///   按官方同一组目标圆角（按下收到 8 / 12 / 16，方形常驻 12 / 16 / 28）用
+///   fast spatial 弹簧逐帧给出 shape。官方带弹簧后删掉这层。
 Widget _md3MorphButton(
   BuildContext context, {
   required FushiButtonSize? size,
@@ -901,24 +908,14 @@ Widget _md3MorphButton(
   required WidgetStatesController? statesController,
   required FushiPressMorphBuilder builder,
 }) {
-  if (size == null && shape == FushiButtonShape.round) {
-    return FushiPressMorph(
-      enabled: enabled,
-      style: style,
-      statesController: statesController,
-      builder: builder,
-    );
-  }
   final FushiButtonSize effective = size ?? FushiButtonSize.s;
-  ButtonStyle? merged = style;
-  if (size != null) {
-    final ButtonStyle sized = fushiButtonSizeStyle(
-      context,
-      size,
-      outlined: outlined,
-    );
-    merged = style?.merge(sized) ?? sized;
-  }
+  final ButtonStyle official = size != null
+      ? fushiButtonSizeStyle(context, size, outlined: outlined, shape: shape)
+      : ButtonStyle(
+          sizeVariant: fushiButtonSizeVariant(effective),
+          shapeVariant: fushiButtonShapeVariant(shape),
+        );
+  final ButtonStyle merged = style?.merge(official) ?? official;
   final ({double pressedRadius, bool squared, double squareRadius}) spec =
       fushiButtonMorphSpec(effective, shape);
   return FushiPressMorph(
@@ -1035,7 +1032,7 @@ class FushiTextButton extends StatelessWidget {
         destructive: destructive,
       );
     }
-    // MD3：M3 Expressive 按压变形（胶囊 → 圆角 10，见 [FushiPressMorph]）。
+    // MD3：官方 M3E 按钮 + 弹簧按压变形（胶囊 → 圆角 8，见 [_md3MorphButton]）。
     return _md3MorphButton(
       context,
       size: size,
@@ -1222,7 +1219,7 @@ class FushiFilledButton extends StatelessWidget {
         overImage: overImage,
       );
     }
-    // MD3：M3 Expressive 按压变形（胶囊 → 圆角 10，见 [FushiPressMorph]）。
+    // MD3：官方 M3E 按钮 + 弹簧按压变形（胶囊 → 圆角 8，见 [_md3MorphButton]）。
     return _md3MorphButton(
       context,
       size: size,
@@ -1417,7 +1414,7 @@ class FushiOutlinedButton extends StatelessWidget
         destructive: destructive,
       );
     }
-    // MD3：M3 Expressive 按压变形（胶囊 → 圆角 10，见 [FushiPressMorph]）。
+    // MD3：官方 M3E 按钮 + 弹簧按压变形（胶囊 → 圆角 8，见 [_md3MorphButton]）。
     return _md3MorphButton(
       context,
       size: size,

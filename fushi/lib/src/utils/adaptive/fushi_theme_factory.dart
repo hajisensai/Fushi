@@ -78,6 +78,15 @@ InputDecorationTheme _fushiInputDecorationTheme(
   );
 }
 
+/// 主题按钮样式里的配色 / 描边在 toggle 选中态（[WidgetState.selected]）让位：
+/// 返回 null 交回官方 M3E 默认样式的选中配色（解析按 widget → 主题 → 默认逐状态
+/// 取第一个非 null）。
+WidgetStateProperty<T?> _unlessSelected<T>(WidgetStateProperty<T?> base) =>
+    WidgetStateProperty.resolveWith<T?>(
+      (Set<WidgetState> states) =>
+          states.contains(WidgetState.selected) ? null : base.resolve(states),
+    );
+
 /// 全应用唯一的「ColorScheme → ThemeData」工厂。
 ///
 /// 主 app（`ThemeNotifier.theme` / `darkTheme`，输入由 [FushiThemeDataInputs] 给）、书内查词弹窗
@@ -743,9 +752,19 @@ ThemeData buildFushiThemeData({
     // 按钮统一（用户 2026-10-04：「按钮也很丑，统一优化」）：全族同高 40、
     // 全胶囊、左右 20 留白、14 号 semibold、18 号图标；描边按钮用更柔和的
     // outlineVariant。墨水屏保留原有的描边补偿。
+    //
+    // MD3 设计系统的 Filled / Outlined / Text 按钮走官方 M3 Expressive 实现
+    // （material_ui 1.13 / 1.14：尺寸 / 形状变体、按压形变、toggle 选中态），与
+    // elevatedButtonTheme / iconButtonTheme 同口径；Apple 与墨水屏保持 M3 原件
+    // + 全胶囊。M3E 下不写 shape（静止态本就是全圆角，写死 StadiumBorder 会盖掉
+    // 官方的按压 / 选中形变）。上面这套默认尺寸档几何是用户拍板的视觉偏离，叠在
+    // 官方组件之上；带尺寸档的设计系统按钮（FushiFilledButton(size:) 等）在
+    // 组件层自己给几何（见 fushiButtonSizeStyle）。主题里的配色 / 描边在 toggle
+    // 选中态返回 null，交回官方 M3E 的选中配色（否则选中底上压着未选的字色）。
     filledButtonTheme: FilledButtonThemeData(
+      variant: appleDesign || eink ? null : StyleVariant.material3Expressive,
       style: FilledButton.styleFrom(
-        shape: const StadiumBorder(),
+        shape: appleDesign || eink ? const StadiumBorder() : null,
         minimumSize: const Size(64, 40),
         padding: const EdgeInsets.symmetric(horizontal: 20),
         textStyle: tt.labelLarge?.copyWith(
@@ -761,22 +780,39 @@ ThemeData buildFushiThemeData({
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(
-        shape: const StadiumBorder(),
-        minimumSize: const Size(64, 40),
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        textStyle: tt.labelLarge?.copyWith(
-          fontSize: 14,
-          fontWeight: FontWeight.w600,
-        ),
-        iconSize: 18,
-        foregroundColor: eink ? null : cs.onSurface,
-        side: BorderSide(color: eink ? cs.outline : cs.outlineVariant),
-      ),
+      variant: appleDesign || eink ? null : StyleVariant.material3Expressive,
+      style:
+          OutlinedButton.styleFrom(
+            shape: appleDesign || eink ? const StadiumBorder() : null,
+            minimumSize: const Size(64, 40),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            textStyle: tt.labelLarge?.copyWith(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+            iconSize: 18,
+          ).copyWith(
+            foregroundColor: eink
+                ? null
+                : _unlessSelected<Color>(
+                    WidgetStateProperty.resolveWith<Color?>(
+                      (Set<WidgetState> states) =>
+                          states.contains(WidgetState.disabled)
+                          ? null
+                          : cs.onSurface,
+                    ),
+                  ),
+            side: _unlessSelected<BorderSide>(
+              WidgetStatePropertyAll<BorderSide?>(
+                BorderSide(color: eink ? cs.outline : cs.outlineVariant),
+              ),
+            ),
+          ),
     ),
     textButtonTheme: TextButtonThemeData(
+      variant: appleDesign || eink ? null : StyleVariant.material3Expressive,
       style: TextButton.styleFrom(
-        shape: const StadiumBorder(),
+        shape: appleDesign || eink ? const StadiumBorder() : null,
         minimumSize: const Size(48, 40),
         padding: const EdgeInsets.symmetric(horizontal: 14),
         textStyle: tt.labelLarge?.copyWith(
@@ -793,18 +829,29 @@ ThemeData buildFushiThemeData({
     // 的按钮统一口径。
     elevatedButtonTheme: ElevatedButtonThemeData(
       variant: appleDesign || eink ? null : StyleVariant.material3Expressive,
-      style: ElevatedButton.styleFrom(
-        shape: appleDesign || eink ? const StadiumBorder() : null,
-        minimumSize: const Size(64, 40),
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        textStyle: tt.labelLarge?.copyWith(
-          fontSize: 14,
-          fontWeight: FontWeight.w600,
-        ),
-        iconSize: 18,
-        elevation: 0,
-        backgroundColor: eink ? null : cs.surfaceContainerHigh,
-      ),
+      style:
+          ElevatedButton.styleFrom(
+            shape: appleDesign || eink ? const StadiumBorder() : null,
+            minimumSize: const Size(64, 40),
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            textStyle: tt.labelLarge?.copyWith(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+            ),
+            iconSize: 18,
+            elevation: 0,
+          ).copyWith(
+            backgroundColor: eink
+                ? null
+                : _unlessSelected<Color>(
+                    WidgetStateProperty.resolveWith<Color?>(
+                      (Set<WidgetState> states) =>
+                          states.contains(WidgetState.disabled)
+                          ? null
+                          : cs.surfaceContainerHigh,
+                    ),
+                  ),
+          ),
     ),
     // Apple 文本选区（用户 2026-10-04：黑白主题下选中文字被黑色选区盖住）：
     // 单色强调色不能直接当选区色；改用 macOS 默认的蓝灰选区，彩色强调色取淡色。
