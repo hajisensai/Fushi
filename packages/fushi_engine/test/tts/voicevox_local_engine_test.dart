@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/tts/local/local_package_unpack.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
 import 'package:fushi_engine/tts/local/voicevox_local_engine.dart';

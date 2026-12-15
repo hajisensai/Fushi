@@ -25,13 +25,11 @@ const String _localDir = 'lib/tts/local';
 
 /// 解压命令在代码里的写法：作为可执行文件名的字符串字面量，或它们特有的参数。
 final Map<String, RegExp> _externalUnpackCommands = <String, RegExp>{
-  'tar': RegExp(
-    r'''['"](?:[A-Za-z]:\\\\|/)?(?:[\w\\/. ]*[\\/])?(?:bsd)?tar(?:\.exe)?['"]''',
-  ),
-  'unzip': RegExp(r'''['"]unzip(?:\.exe)?['"]'''),
-  '7-Zip': RegExp(r'''['"](?:[\w\\/. :]*[\\/])?7z[azr]?(?:\.exe)?['"]'''),
-  'python -m zipfile / tarfile': RegExp(r'''['"](?:zipfile|tarfile)['"]'''),
-  'ditto': RegExp(r'''['"](?:/usr/bin/)?ditto['"]'''),
+  'tar': RegExp(r"""['"](?:[^'"]*[\\/])?(?:bsd)?tar(?:\.exe)?['"]"""),
+  'unzip': RegExp(r"""['"](?:[^'"]*[\\/])?unzip(?:\.exe)?['"]"""),
+  '7-Zip': RegExp(r"""['"](?:[^'"]*[\\/])?7z[azr]?(?:\.exe)?['"]"""),
+  'python -m zipfile / tarfile': RegExp(r"""['"](?:zipfile|tarfile)['"]"""),
+  'ditto': RegExp(r"""['"](?:/usr/bin/)?ditto['"]"""),
   'Expand-Archive': RegExp('Expand-Archive'),
 };
 
