@@ -281,9 +281,15 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
             ? null
             : await miner.fieldMappingsOfNote(id, settings, overrides);
       case ExistingNoteBySource(:final String sourceId):
-        final AnkiSourceNote? note;
+        // 只认出处在哪、不建笔记句柄（[readSourceNote] 的句柄要算 Anki 数字 id，那一步走原生
+        // 哈希，不能落在下面这个兜底子句之下）。
+        final _ReviewSourceMatch? review;
+        final AnkiSourceNote? elsewhere;
         try {
-          note = await readSourceNote(sourceId);
+          review = await _reviewSourceMatch(sourceId);
+          elsewhere = review == null
+              ? await inner.readSourceNote(sourceId)
+              : null;
         } on Object catch (e) {
           // 出处读不到（Anki 没开、对端离线、复习暂不可用是 Exception；出处身份不唯一 /
           // 后端不支持是 readSourceNote 约定的 StateError / UnsupportedError）：这里只是
@@ -293,13 +299,12 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
           }
           return null;
         }
-        final AnkiSourceNoteLocation? at = note?.location;
-        if (note != null && at is! _ReviewSourceNoteLocation) {
+        if (review == null && elsewhere != null) {
           return inner.effectiveFieldMappings(overrides: overrides, into: into);
         }
-        byField = at is _ReviewSourceNoteLocation
-            ? await miner.fieldMappingsOfNote(at.noteId, settings, overrides)
-            : null;
+        byField = review == null
+            ? null
+            : await miner.fieldMappingsOfNote(review.id, settings, overrides);
     }
     return byField == null
         ? null
@@ -659,6 +664,19 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   /// [inner]（切换前制进 Anki 的卡，句柄带 inner 定的位置：本机 Anki 或已配对设备）。
   @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
+    final _ReviewSourceMatch? match = await _reviewSourceMatch(sourceId);
+    if (match == null) return inner.readSourceNote(sourceId);
+    return AnkiSourceNote(
+      sourceId: sourceId,
+      noteId: SrsIds.ankiNumericId(match.id),
+      fields: match.fields,
+      location: _ReviewSourceNoteLocation(match.id),
+    );
+  }
+
+  /// 复习里唯一带 [sourceId] 出处链接的笔记（复习笔记 id + 按字段名的字段）；复习里没有为
+  /// null，不止一条抛 [StateError]（[readSourceNote] 的约定）。
+  Future<_ReviewSourceMatch?> _reviewSourceMatch(String sourceId) async {
     CardSourceLink.validateSourceId(sourceId);
     final SrsMiner miner = await _requireMiner();
     final Map<String, Map<String, String>> matches =
@@ -673,17 +691,12 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
       );
       if (carries) matches[id] = fields;
     }
-    if (matches.isEmpty) return inner.readSourceNote(sourceId);
+    if (matches.isEmpty) return null;
     if (matches.length != 1) {
       throw StateError('Card source identity is not unique');
     }
     final MapEntry<String, Map<String, String>> match = matches.entries.single;
-    return AnkiSourceNote(
-      sourceId: sourceId,
-      noteId: SrsIds.ankiNumericId(match.key),
-      fields: match.value,
-      location: _ReviewSourceNoteLocation(match.key),
-    );
+    return (id: match.key, fields: match.value);
   }
 
   /// 句柄不带位置（从 wire / 草稿解出：主机重启或仓库重建后收到转发来的请求）时读一次定下
@@ -980,3 +993,6 @@ class _ReviewSourceNoteLocation extends AnkiSourceNoteLocation {
   /// 复习笔记 id。
   final String noteId;
 }
+
+/// 复习里带某个出处的那条笔记：复习笔记 id 与按字段名的字段。
+typedef _ReviewSourceMatch = ({String id, Map<String, String> fields});
