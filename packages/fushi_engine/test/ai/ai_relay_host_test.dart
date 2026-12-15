@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -14,6 +15,7 @@ import 'package:fushi_engine/sync/ai_relay_routes.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 import '../support/host_test_assembly.dart';
 
@@ -69,6 +71,7 @@ class _HttpTransport implements AiRelayTransport {
     String path,
     Map<String, Object?> body, {
     required Duration timeout,
+    required Duration idleTimeout,
     Future<void>? cancelled,
   }) async {
     final HttpClient client = HttpClient();
@@ -157,7 +160,8 @@ void main() {
       prefs: prefs,
 
       aiRelaySettings: (() => settings),
-      aiRelayClientFactory: (() => AiChatClient(
+      aiRelayClientFactory: (({Future<void>? cancelled}) => AiChatClient(
+        cancelled: cancelled,
         rateLimiter: AiRateLimiter(),
         client: MockClient((http.Request request) async {
           upstream.add(request);
@@ -447,9 +451,115 @@ void main() {
         ],
       },
       timeout: kAiRelayProvidersTimeout,
+      idleTimeout: kAiRelayProvidersTimeout,
     );
     expect(reply, <String, Object?>{'ok': false, 'error': kAiRelayBadRequest});
     expect(upstream, isEmpty);
+  });
+
+  test('主机边算边回：应答头与心跳在上游答完之前就到（不被 gzip 攒住），最后是 JSON 本体', () async {
+    final Completer<void> upstreamStarted = Completer<void>();
+    final Completer<http.Response> upstreamDone = Completer<http.Response>();
+    final FushiSyncServer slow = partialSyncServer(
+      syncDataDir: tmp.path,
+      port: 0,
+      token: token,
+      prefs: prefs,
+      aiRelaySettings: (() => settings),
+      aiRelayClientFactory: (({Future<void>? cancelled}) => AiChatClient(
+        cancelled: cancelled,
+        rateLimiter: AiRateLimiter(),
+        client: MockClient((http.Request request) {
+          if (!upstreamStarted.isCompleted) upstreamStarted.complete();
+          return upstreamDone.future;
+        }),
+      )),
+    );
+    await slow.start();
+    addTearDown(slow.stop);
+
+    final HttpClient raw = HttpClient();
+    addTearDown(() => raw.close(force: true));
+    final HttpClientRequest req = await raw.postUrl(
+      Uri.parse('http://127.0.0.1:${slow.port}$kAiRelayChatPath'),
+    );
+    req.headers.set(
+      'Authorization',
+      'Basic ${base64Encode(utf8.encode('hibiki:$token'))}',
+    );
+    // 与真实客户端一样声明收 gzip：心跳应答不能被压缩中间件攒到最后。
+    req.headers.set('Accept-Encoding', 'gzip');
+    req.headers.contentType = ContentType.json;
+    req.write(
+      jsonEncode(<String, Object?>{
+        'mode': 'complete',
+        'maxTokens': 64,
+        'messages': encodeAiRelayMessages(const <AiChatMessage>[
+          AiChatMessage.user('hi'),
+        ]),
+      }),
+    );
+    final HttpClientResponse res = await req.close().timeout(
+      const Duration(seconds: 10),
+    );
+    expect(res.statusCode, 200);
+    expect(res.headers.value('content-encoding'), isNull);
+    final StreamIterator<List<int>> body = StreamIterator<List<int>>(res);
+    expect(await body.moveNext().timeout(const Duration(seconds: 10)), isTrue);
+    final StringBuffer text = StringBuffer(utf8.decode(body.current));
+    expect(text.toString().trim(), isEmpty, reason: '先到的是心跳空白');
+    await upstreamStarted.future.timeout(const Duration(seconds: 10));
+
+    upstreamDone.complete(upstreamReply(http.Request('POST', Uri())));
+    while (await body.moveNext().timeout(const Duration(seconds: 10))) {
+      text.write(utf8.decode(body.current));
+    }
+    final Map<Object?, Object?> reply = jsonDecode(text.toString()) as Map;
+    expect(reply['ok'], isTrue);
+    expect(reply['text'], 'from host');
+  });
+
+  test('请求方断开（应答体订阅被取消）：主机放弃在途的上游请求', () async {
+    final Completer<void> hostCancelled = Completer<void>();
+    final AiRelayHostService service = AiRelayHostService(
+      settings: () => settings,
+      clientFactory: ({Future<void>? cancelled}) {
+        cancelled?.then((_) {
+          if (!hostCancelled.isCompleted) hostCancelled.complete();
+        });
+        return AiChatClient(
+          cancelled: cancelled,
+          rateLimiter: AiRateLimiter(),
+          client: MockClient(
+            (http.Request request) => Completer<http.Response>().future,
+          ),
+        );
+      },
+    );
+    final shelf.Response response = await handleAiRelayRequest(
+      service,
+      shelf.Request(
+        'POST',
+        Uri.parse('http://127.0.0.1$kAiRelayChatPath'),
+        body: jsonEncode(<String, Object?>{
+          'mode': 'complete',
+          'messages': encodeAiRelayMessages(const <AiChatMessage>[
+            AiChatMessage.user('hi'),
+          ]),
+        }),
+      ),
+      'POST',
+      kAiRelayChatPath,
+      enabled: true,
+    );
+    expect(response.context[kShelfIoBufferOutput], isFalse);
+    final StreamIterator<List<int>> body = StreamIterator<List<int>>(
+      response.read(),
+    );
+    expect(await body.moveNext(), isTrue);
+    expect(hostCancelled.isCompleted, isFalse);
+    await body.cancel();
+    await hostCancelled.future.timeout(const Duration(seconds: 10));
   });
 
   test('测试连接：主机对所选那家真发一次最小请求', () async {

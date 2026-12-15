@@ -1,9 +1,12 @@
 /// Anthropic Messages 协议（`POST {baseUrl}/v1/messages`）。
 library;
 
+import 'dart:convert';
+
 import 'package:fushi_engine/ai/ai_chat_wire_types.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/wire/ai_wire_adapter.dart';
+import 'package:fushi_engine/ai/wire/ai_wire_stream.dart';
 
 /// Anthropic 官方端点的 host：只有它上面的模型名 Fushi 认得（见
 /// [AnthropicWireAdapter.acceptsReasoningEffort]）。
@@ -52,6 +55,7 @@ class AnthropicWireAdapter implements AiWireAdapter {
     required List<AiChatMessage> messages,
     required int maxTokens,
     required List<AiChatToolSpec> tools,
+    required bool streamUsage,
   }) {
     // Anthropic 把 system 提到顶层，不放进 messages 数组。
     final String system = aiSystemText(messages);
@@ -60,6 +64,8 @@ class AnthropicWireAdapter implements AiWireAdapter {
       payload: <String, Object?>{
         'model': provider.model,
         'max_tokens': maxTokens,
+        // 用量在 `message_start` / `message_delta` 里自带，不需要另要。
+        'stream': true,
         // 思考常开的模型（Opus 5.5 等）思考深度只由档位控制，Opus 5.5 不发时按
         // `medium` 跑。用户没选不发；所配模型不收也不发（同 OpenAI 的 BUG-5468）。
         if (acceptsReasoningEffort(
@@ -332,4 +338,158 @@ class AnthropicWireAdapter implements AiWireAdapter {
   /// Anthropic 没有语音转录端点。
   @override
   Uri? transcriptionUri(Uri baseUrl) => null;
+
+  @override
+  AiWireStreamAccumulator streamAccumulator() => _AnthropicStreamAccumulator();
+
+  /// 思考以 `thinking_delta` 流出来，等待期间服务端还发 `ping`：沉默本身就是异常。
+  @override
+  bool mayThinkSilently(AiProviderConfig provider) => false;
+}
+
+/// Messages 流式事件 → 非流式应答体（`message_start` 的 message，`content` 按块
+/// 下标拼好，`stop_reason` 与用量取 `message_delta` 的）。
+///
+/// 块按类型通用地拼：`text_delta` 接 `text`、`thinking_delta` 接 `thinking`、
+/// `signature_delta` 接 `signature`、`citations_delta` 追加进 `citations`、
+/// `input_json_delta` 攒齐后在 `content_block_stop` 解成 `input`。思考块因此与
+/// 非流式逐字相同（签名完整），回放（[AnthropicWireAdapter.parseReplayContent]）不受影响。
+class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
+  Map<Object?, Object?>? _message;
+  final Map<int, Map<Object?, Object?>> _blocks =
+      <int, Map<Object?, Object?>>{};
+  final Map<int, StringBuffer> _partialJson = <int, StringBuffer>{};
+  final Map<Object?, Object?> _usage = <Object?, Object?>{};
+
+  @override
+  bool add(AiSseEvent event) {
+    final Map<Object?, Object?>? data = aiSseJson(event.data);
+    if (data == null) return false;
+    final Object? type = data['type'] ?? event.event;
+    switch (type) {
+      case 'error':
+        throw AiWireStreamError(_errorStatus(data['error']), data);
+      case 'message_start':
+        final Object? message = data['message'];
+        if (message is Map) {
+          _message = Map<Object?, Object?>.of(message);
+          final Object? usage = message['usage'];
+          if (usage is Map) _usage.addAll(usage);
+        }
+        return false;
+      case 'content_block_start':
+        final Object? index = data['index'];
+        final Object? block = data['content_block'];
+        if (index is! int || block is! Map) return false;
+        _blocks[index] = Map<Object?, Object?>.of(block);
+        // 服务端工具（web search 等）的结果块整块随 start 到达，也是输出。
+        return block['type'] != 'text' &&
+            block['type'] != 'thinking' &&
+            block['type'] != 'tool_use';
+      case 'content_block_delta':
+        final Object? index = data['index'];
+        final Object? delta = data['delta'];
+        if (index is! int || delta is! Map) return false;
+        final Map<Object?, Object?> block = _blocks.putIfAbsent(
+          index,
+          () => <Object?, Object?>{},
+        );
+        return _applyDelta(index, block, delta);
+      case 'content_block_stop':
+        final Object? index = data['index'];
+        if (index is! int) return false;
+        final StringBuffer? json = _partialJson.remove(index);
+        final Map<Object?, Object?>? block = _blocks[index];
+        if (json != null && block != null) {
+          final String raw = json.toString();
+          block['input'] = raw.trim().isEmpty
+              ? <String, Object?>{}
+              : jsonDecode(raw);
+        }
+        return false;
+      case 'message_delta':
+        final Object? delta = data['delta'];
+        if (delta is Map) {
+          final Map<Object?, Object?> message = _message ??=
+              <Object?, Object?>{};
+          for (final MapEntry<Object?, Object?> e in delta.entries) {
+            message[e.key] = e.value;
+          }
+        }
+        final Object? usage = data['usage'];
+        if (usage is Map) {
+          for (final MapEntry<Object?, Object?> e in usage.entries) {
+            if (e.value != null) _usage[e.key] = e.value;
+          }
+        }
+        return false;
+      default:
+        // message_stop、ping 与日后新增的事件：没有要拼的内容。
+        return false;
+    }
+  }
+
+  bool _applyDelta(
+    int index,
+    Map<Object?, Object?> block,
+    Map<Object?, Object?> delta,
+  ) {
+    void append(String field, Object? piece) {
+      if (piece is String) block[field] = '${block[field] ?? ''}$piece';
+    }
+
+    switch (delta['type']) {
+      case 'text_delta':
+        append('text', delta['text']);
+        return true;
+      case 'thinking_delta':
+        append('thinking', delta['thinking']);
+        return true;
+      case 'signature_delta':
+        append('signature', delta['signature']);
+        return false;
+      case 'input_json_delta':
+        final Object? piece = delta['partial_json'];
+        if (piece is String) {
+          _partialJson.putIfAbsent(index, StringBuffer.new).write(piece);
+        }
+        return true;
+      case 'citations_delta':
+        final Object? citation = delta['citation'];
+        if (citation != null) {
+          final Object? list = block['citations'];
+          block['citations'] = <Object?>[if (list is List) ...list, citation];
+        }
+        return false;
+      default:
+        return false;
+    }
+  }
+
+  /// Anthropic 错误类型 → 等价 HTTP 状态码（官方错误表），归类与 ≥400 应答同口径。
+  static int _errorStatus(Object? error) =>
+      switch (error is Map ? error['type'] : null) {
+        'invalid_request_error' => 400,
+        'authentication_error' => 401,
+        'billing_error' => 402,
+        'permission_error' => 403,
+        'not_found_error' => 404,
+        'request_too_large' => 413,
+        'rate_limit_error' => 429,
+        'timeout_error' => 504,
+        'overloaded_error' => 529,
+        _ => 500,
+      };
+
+  @override
+  Map<Object?, Object?> finish() {
+    final Map<Object?, Object?>? message = _message;
+    if (message == null) return <Object?, Object?>{};
+    final List<int> order = _blocks.keys.toList()..sort();
+    return <Object?, Object?>{
+      ...message,
+      'content': <Object?>[for (final int i in order) _blocks[i]],
+      if (_usage.isNotEmpty) 'usage': Map<Object?, Object?>.of(_usage),
+    };
+  }
 }

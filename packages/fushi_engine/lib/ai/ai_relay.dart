@@ -21,9 +21,12 @@
 /// 客户端的互联通道遇到非 2xx 会换同一台主机的下一条地址再发，那会把一次花钱的
 /// 补全在主机上重跑一遍。非 2xx 只留给「这台主机没有这个端点」（老版本 404）与鉴权。
 ///
-/// 不做流式：[AiChatClient] 本身就不做（见其文件头），转发层跟随。时限同样跟着
-/// 请求的输出上限走：主机用自己的 [AiChatClient] 执行，时限由转发来的 `maxTokens`
-/// 推出；本机等主机多久见 [aiRelayRequestDeadline]。
+/// 判活与 [AiChatClient] 同一口径——只看「多久没收到字节」，没有整体时限：主机对
+/// 上游是流式请求，模型在写就一直等；`chat` 路由在主机执行期间每
+/// [kAiRelayHeartbeatInterval] 往应答体里写一个空格（JSON 允许前导空白，老客户端
+/// 照常解析），最后写 JSON 本体。本机拿到应答头之后按 [kAiRelayIdleTimeout] 判活
+/// （[AiRelayTransport.post] 的 `idleTimeout`）。本机断开时主机放弃上游请求
+/// （[AiRelayHostService.chatReply] 的 `cancelled`），不替没人要的结果继续花钱。
 library;
 
 import 'dart:convert';
@@ -86,9 +89,10 @@ const String kAiRelayOperationUnsupported = 'relay_operation_unsupported';
 
 /// 把一个 JSON 请求发给已配对的主机 [hostId] 的 [path]，返回主机回的 JSON 对象。
 ///
-/// 最多等 [timeout]（调用方按请求给，见 [aiRelayRequestDeadline] /
-/// [kAiRelayProvidersTimeout]）；[cancelled] 完成时调用方已不要结果，实现应立刻断开
-/// 在途请求。连接层失败一律抛 [AiChatFailure]（`relay_*` 短码）；主机回了 JSON 就
+/// [timeout] 管「发出 → 主机的应答头到达」；应答头到了之后，应答体两次到达字节
+/// 之间最多停 [idleTimeout]（主机执行期间写心跳空格，见文件头），没有整体时限。
+/// [cancelled] 完成时调用方已不要结果，实现应立刻断开在途请求。连接层失败一律抛
+/// [AiChatFailure]（`relay_*` 短码，沉默超时 [kAiTimeoutCode]）；主机回了 JSON 就
 /// 原样返回，`{ok: false}` 由调用方解释。
 abstract interface class AiRelayTransport {
   Future<Map<String, Object?>> post(
@@ -96,6 +100,7 @@ abstract interface class AiRelayTransport {
     String path,
     Map<String, Object?> body, {
     required Duration timeout,
+    required Duration idleTimeout,
     Future<void>? cancelled,
   });
 }
@@ -103,16 +108,27 @@ abstract interface class AiRelayTransport {
 /// 列主机提供商（[fetchAiRelayProviders]）等多久：主机只读自己的设置，不打上游。
 const Duration kAiRelayProvidersTimeout = Duration(seconds: 30);
 
-/// 本机等主机执行一次补全最多多久：主机那边最多 [kAiChatMaxAttempts] 轮，每轮至多
-/// 一个 [aiChatRequestDeadline]，轮间退避至多 [kAiChatMaxRetryWait]。比主机的总预算
-/// 短的话，主机还在算、这边先放弃，那次花钱的补全就白跑了。
+/// 主机执行一次补全期间往应答体里写心跳的间隔。
+const Duration kAiRelayHeartbeatInterval = Duration(seconds: 15);
+
+/// 本机拿到主机应答头之后，两次收到字节之间最多停多久：几个心跳间隔，容得下一两次
+/// 网络抖动；再久就是主机或通道挂了。
+const Duration kAiRelayIdleTimeout = Duration(seconds: 60);
+
+/// 本机等主机的**应答头**最多多久。会心跳的主机收到请求就回应答头，这个上限只对
+/// 不会心跳的老主机有意义：它们算完整份补全才一次性回头和体，最多
+/// [kAiChatMaxAttempts] 轮、每轮至多一个 [aiChatSilentThinkingAllowance]（老主机的
+/// 整体时限就是这条公式）、轮间退避至多 [kAiChatMaxRetryWait]。
+///
+/// 兼容层：影响范围是本机连不会心跳的老主机；配对的主机都升级到会心跳的版本
+/// （互联能力表可区分）后，这里收成一个固定的应答头时限。
 ///
 /// [maxTokens] 按主机实际会用的值算（封顶 [kAiRelayMaxTokensCap]）。
 Duration aiRelayRequestDeadline(int maxTokens) {
   final int capped = maxTokens > kAiRelayMaxTokensCap
       ? kAiRelayMaxTokensCap
       : maxTokens;
-  return aiChatRequestDeadline(capped) * kAiChatMaxAttempts +
+  return aiChatSilentThinkingAllowance(capped) * kAiChatMaxAttempts +
       kAiChatMaxRetryWait * (kAiChatMaxAttempts - 1);
 }
 
@@ -191,6 +207,7 @@ Future<AiRelayProviderList> fetchAiRelayProviders(
       kAiRelayProvidersPath,
       const <String, Object?>{},
       timeout: kAiRelayProvidersTimeout,
+      idleTimeout: kAiRelayProvidersTimeout,
     ),
   );
   final Object? raw = reply['providers'];
@@ -268,6 +285,7 @@ Future<AiChatTurn> sendAiRelayRequest({
         if (tools.isNotEmpty) 'tools': encodeAiRelayTools(tools),
       },
       timeout: aiRelayRequestDeadline(maxTokens),
+      idleTimeout: kAiRelayIdleTimeout,
       cancelled: cancelled,
     ),
   );
@@ -473,12 +491,12 @@ AiChatTurn decodeAiRelayTurn(Map<String, Object?> reply) {
 class AiRelayHostService {
   AiRelayHostService({
     required AiSettingsSource Function() settings,
-    AiChatClient Function()? clientFactory,
+    AiCancellableClientFactory? clientFactory,
   }) : _settings = settings,
        _clientFactory = clientFactory ?? AiChatClient.new;
 
   final AiSettingsSource Function() _settings;
-  final AiChatClient Function() _clientFactory;
+  final AiCancellableClientFactory _clientFactory;
 
   /// 主机上能替别人执行的提供商：可用（[AiProviderConfig.isUsable]）且**不是**
   /// 互联主机提供商——主机再转给别的主机会形成转发链，key 的归属与费用都说不清，
@@ -515,7 +533,12 @@ class AiRelayHostService {
 
   /// `chat` 路由的应答体。请求体形状不对抛 [FormatException]（路由回
   /// [kAiRelayBadRequest]），上游失败回 `{ok: false, error: <短码>}`。
-  Future<Map<String, Object?>> chatReply(Map<String, Object?> body) async {
+  ///
+  /// [cancelled] 完成 = 请求方已断开：上游请求随之放弃（[AiChatClient] 的取消）。
+  Future<Map<String, Object?>> chatReply(
+    Map<String, Object?> body, {
+    Future<void>? cancelled,
+  }) async {
     final AiRelayMode? mode = AiRelayMode.fromName(body['mode']);
     if (mode == null) throw const FormatException('unknown mode');
     final Object? rawProvider = body['provider'];
@@ -534,7 +557,7 @@ class AiRelayHostService {
     if (provider == null) {
       return const <String, Object?>{'ok': false, 'error': kAiRelayNoProvider};
     }
-    final AiChatClient client = _clientFactory();
+    final AiChatClient client = _clientFactory(cancelled: cancelled);
     try {
       switch (mode) {
         case AiRelayMode.ping:

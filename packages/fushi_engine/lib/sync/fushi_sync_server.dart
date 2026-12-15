@@ -1482,7 +1482,11 @@ class FushiSyncServer {
                 mime == 'application/xml' ||
                 mime == 'text/xml') &&
             innerResponse.headers['content-encoding'] == null;
-        if (!compressible) return innerResponse;
+        // 声明「不缓冲输出」的是边写边发的流（AI 转发的心跳 JSON 等）：压缩要攒齐
+        // 整个体，流里的每一块就都被扣到最后才发。
+        final bool streamed =
+            innerResponse.context[kShelfIoBufferOutput] == false;
+        if (!compressible || streamed) return innerResponse;
         // 表示随 Accept-Encoding 变（RFC 9110 §12.5.5）：发不发 gzip 都声明，缓存
         // 才不会把 gzip 体交给不认 gzip 的请求。清单端点的 ETag 因此是弱的
         // （[weakContentEtag]）：两种表示共用一个验证器。

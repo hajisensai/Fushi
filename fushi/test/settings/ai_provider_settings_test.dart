@@ -70,6 +70,7 @@ class _FakeRelayTransport implements AiRelayTransport {
     String path,
     Map<String, Object?> body, {
     required Duration timeout,
+    required Duration idleTimeout,
     Future<void>? cancelled,
   }) async {
     calls.add((hostId, path, body));
@@ -1847,7 +1848,7 @@ void main() {
       expect(reply, 'gemini says');
       expect(
         captured.url.path,
-        '/v1beta/models/gemini-2.5-flash:generateContent',
+        '/v1beta/models/gemini-2.5-flash:streamGenerateContent',
       );
       expect(captured.url.queryParameters['key'], 'goog-key');
       expect(captured.headers.containsKey('authorization'), isFalse);

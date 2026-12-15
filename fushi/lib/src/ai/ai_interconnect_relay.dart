@@ -12,7 +12,8 @@ import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
 import 'package:fushi/src/sync/sync_backend.dart' show SyncAuthError;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/video_remote_targets.dart';
-import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
+import 'package:fushi_engine/ai/ai_chat_client.dart'
+    show AiChatFailure, kAiTimeoutCode;
 import 'package:fushi_engine/ai/ai_relay.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 
@@ -76,6 +77,7 @@ class AppAiRelayTransport implements AiRelayTransport {
     String path,
     Map<String, Object?> body, {
     required Duration timeout,
+    required Duration idleTimeout,
     Future<void>? cancelled,
   }) async {
     final FushiClientUrl? peer = await pairedInterconnectHostPeer(
@@ -90,12 +92,17 @@ class AppAiRelayTransport implements AiRelayTransport {
     // 也要关），不等主机把这次补全算完。
     unawaited(cancelled?.then((_) => client.cancelPending()));
     try {
-      return await client.postJson(
+      // 主机执行期间往应答体里写心跳（见 ai_relay.dart 文件头）：按「多久没收到
+      // 字节」判活，不设整段期限——模型在写就一直等。
+      return await client.postJsonLive(
         path,
         body: body,
-        timeout: timeout,
+        headersTimeout: timeout,
+        idleTimeout: idleTimeout,
         authErrorMessage: 'AI relay authentication rejected',
       );
+    } on TimeoutException {
+      throw const AiChatFailure(kAiTimeoutCode);
     } on SyncAuthError catch (e) {
       throw aiRelayFailureFor(e);
     } on InterconnectHostError catch (e) {

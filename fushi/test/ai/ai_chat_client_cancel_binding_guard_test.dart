@@ -7,8 +7,8 @@ import '../helpers/source_corpus.dart';
 /// 守卫：可取消的工作给 AI 请求建客户端，一律经 `AiChatClient(cancelled: …)` 把取消
 /// 信号接上（取消 = 关客户端 = 在途请求立刻以 `cancelled` 收场）。
 ///
-/// 起因（PR #5263 复审）：一次 AI 请求的时限按输出上限算（`aiChatRequestDeadline`，
-/// 8192 token 约十五分钟）。取消只在请求之间轮询的调用方——漫画演出稿标注、视频字幕
+/// 起因（PR #5263 复审）：一次 AI 请求等多久没有短的上限（当时按输出上限算，8192 token
+/// 约十五分钟；拍板 pr4327-ask1 后改为流式、只要模型在吐字就一直等）。取消只在请求之间轮询的调用方——漫画演出稿标注、视频字幕
 /// 校对、AI 助手的停止——点了取消要等在途那次请求自己结束。这一类问题的机制是「客户端
 /// 的寿命和这件工作的取消各管各的」，所以收成一处：`AiChatClient` 的 `cancelled`
 /// 构造参数（工厂注入用 `AiCancellableClientFactory`）。
@@ -161,9 +161,6 @@ const Map<String, String> _notCancellable = <String, String>{
       '字段说明「AI 描述」一次性请求，没有取消入口',
   'fushi/lib/src/pages/implementations/srs/srs_template_editor_page.dart::_SrsTemplateEditorPageState._runAi':
       '模板编辑「AI 生成」一次性请求，没有取消入口',
-  'packages/fushi_engine/lib/ai/ai_relay.dart::AiRelayHostService.new':
-      '主机代对端执行转发来的请求：对端放弃时只是断开连接，这一层没有取消信号；'
-      '时限仍按转发来的输出上限算',
   'packages/fushi_engine/lib/ai/ai_video_acquisition_assistant.dart::createPreferencesVideoAcquisitionAliasResolver':
       '视频获取助手的别名解析，一次性请求，没有取消入口',
   'packages/fushi_engine/lib/ai/ai_video_acquisition_assistant.dart::createPreferencesVideoAcquisitionIntentParser':
