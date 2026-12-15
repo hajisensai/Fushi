@@ -57,7 +57,7 @@ const DAY_MS = 24 * 3600 * 1000;
 export const INSTALL_LIMITS = {
   /** install_days / installs 保留天数（定时任务清理）。 */
   retentionDays: 400,
-  /** 安装统计快照的重算间隔（定时任务每 30 分钟检查一次，到期才重算；一次重算读全部统计表）。 */
+  /** 安装统计快照的重算间隔（定时任务每 30 分钟检查一次，到期才重算；一次重算 ≈ installs 全表 + install_days 近 60 天 + 窗口前版本首现日的一次扫描，见 installStats）。 */
   snapshotEveryMs: 6 * 3600 * 1000,
   /** 处理台「立即刷新」的冷却：距上次重算不足这么久就不重算，防连点把 D1 日读额度烧光。 */
   snapshotRefreshCooldownMs: 15 * 60 * 1000,
@@ -343,15 +343,123 @@ export async function loadInstallStats(env, now) {
   return installStatsSnapshot(env);
 }
 
-function countBy(rows, key) {
-  return rows.map((r) => ({ key: r[key], n: r.n }));
-}
-
 /**
  * 快照结构版本：installStats 返回值的形状一变就加一，loadInstallStats 见到旧形状就现场重算。
  * 2 = versions / adoption 改成按发布轨道分组。
  */
 export const INSTALL_STATS_SHAPE = 2;
+
+/**
+ * @typedef {{install_id: string, first_seen: number, last_seen: number, platform: string, channel: string,
+ *   version: string, verified: number, country: string|null, locale: string|null, arch: string|null,
+ *   os_version: string|null, source: string|null}} InstallRow
+ * @typedef {{day: string, install_id: string, verified: number, platform: string, version: string,
+ *   country: string|null}} InstallDayRow
+ */
+
+/**
+ * 统计要读的 install_days 窗口起点（UTC 日）：各指标所需窗口的最大者——日活表 / 月活 / 国家趋势 30 天、
+ * 版本升级进度 30 天、留存最近 retentionCohorts 个新增日（其后续窗口都在该日之后）。
+ * @param {number} now
+ * @returns {string}
+ */
+function statsWindowStart(now) {
+  const today = utcDateKey(now);
+  const starts = [
+    utcDateKey(now - (INSTALL_LIMITS.dailyRows - 1) * DAY_MS),
+    utcDateKey(now - 29 * DAY_MS),
+    utcDateKey(now - 29 * DAY_MS),
+    addDays(today, -(INSTALL_LIMITS.retentionCohorts - 1)),
+  ];
+  return starts.reduce((a, b) => (b < a ? b : a));
+}
+
+/**
+ * 整张 installs 表只读一次（≈ 每安装一行）。
+ * @param {*} env
+ * @returns {Promise<InstallRow[]>}
+ */
+async function loadInstallRows(env) {
+  return (await env.DB.prepare(
+    `SELECT install_id, first_seen, last_seen, platform, channel, version, verified, country, locale, arch,
+            os_version, source FROM installs`,
+  ).all()).results;
+}
+
+/**
+ * install_days 只读 [statsWindowStart, ∞) 的行（走 PK (day, install_id) 的前缀范围，读量 ≈ 窗口内行数）。
+ * @param {*} env
+ * @param {number} now
+ * @returns {Promise<InstallDayRow[]>}
+ */
+async function loadWindowDays(env, now) {
+  return (await env.DB.prepare(
+    'SELECT day, install_id, verified, platform, version, country FROM install_days WHERE day >= ?1',
+  ).bind(statsWindowStart(now)).all()).results;
+}
+
+/**
+ * 全历史里最早的已验证心跳日（留存的 seeded 判定）。沿 PK 的 day 序读到第一条已验证行就停，
+ * 读量 ≈ 最早几行（不用 MIN(day) + WHERE verified：那会退化成全表扫描）。
+ * @param {*} env
+ * @returns {Promise<string|null>}
+ */
+async function firstVerifiedDay(env) {
+  const row = await env.DB.prepare(
+    'SELECT day FROM install_days WHERE verified = 1 ORDER BY day LIMIT 1',
+  ).first();
+  return row?.day ?? null;
+}
+
+/**
+ * SQLite 的 TEXT 二进制比较（UTF-8 字节序 = 码点序）加 NULL 最小：复刻 ORDER BY 列的次序键语义。
+ * @param {string|null} a
+ * @param {string|null} b
+ * @returns {number}
+ */
+function compareBinary(a, b) {
+  if (a === b) return 0;
+  if (a === null || a === undefined) return -1;
+  if (b === null || b === undefined) return 1;
+  const ia = a[Symbol.iterator]();
+  const ib = b[Symbol.iterator]();
+  for (;;) {
+    const x = ia.next();
+    const y = ib.next();
+    if (x.done || y.done) return x.done === y.done ? 0 : (x.done ? -1 : 1);
+    const d = x.value.codePointAt(0) - y.value.codePointAt(0);
+    if (d) return d;
+  }
+}
+
+/**
+ * GROUP BY [keys] + COUNT(*)，再 ORDER BY n DESC, keys...（NULL 最前、TEXT 二进制序）并截 limit。
+ * @template T
+ * @param {T[]} rows
+ * @param {(r: T) => (string|null)[]} keysOf
+ * @param {number} [limit]
+ * @returns {{keys: (string|null)[], n: number}[]}
+ */
+function groupCountSorted(rows, keysOf, limit = Infinity) {
+  /** @type {Map<string, {keys: (string|null)[], n: number}>} */
+  const groups = new Map();
+  for (const r of rows) {
+    const keys = keysOf(r);
+    const id = JSON.stringify(keys);
+    const g = groups.get(id);
+    if (g) g.n += 1;
+    else groups.set(id, { keys, n: 1 });
+  }
+  const sorted = [...groups.values()].sort((a, b) => {
+    if (a.n !== b.n) return b.n - a.n;
+    for (let i = 0; i < a.keys.length; i++) {
+      const d = compareBinary(a.keys[i], b.keys[i]);
+      if (d) return d;
+    }
+    return 0;
+  });
+  return sorted.slice(0, limit);
+}
 
 /**
  * 统计页数据。日活按 UTC 日；「活跃安装」= 窗口内至少发过一次心跳的安装。
@@ -363,70 +471,88 @@ export const INSTALL_STATS_SHAPE = 2;
  * 默认口径只数**已验证**安装（verified = 1，出示了安装证明）：未验证的心跳只来自 2.10.0-debug
  * 的旧客户端或自报伪造，混进去会让刷量直接抬高主数字。未验证的另给一组计数（unverified），
  * 统计页并列显示，旧客户端淘汰后它应当归零。
+ *
+ * 读量（D1 按扫描行数计费）：每张表只读一次、所有聚合在 JS 里算——installs 全表一条查询（≈ 安装数），
+ * install_days 只读窗口（statsWindowStart，≈ 60 天的行）一条查询，外加「最早已验证日」几行与
+ * 「窗口前的版本首现日」一条（见 adoptionFirstDays）。2026-12 前是 ≈ 20 条各扫全表的聚合
+ * （一次约 60–75 万行）。输出与旧的逐条 SQL 实现逐字节一致（test/installs.test.js 有旧实现对照）。
+ * @param {*} env
+ * @param {number} now
+ * @returns {Promise<object>}
  */
 export async function installStats(env, now) {
+  const [installs, days, first] = await Promise.all([
+    loadInstallRows(env), loadWindowDays(env, now), firstVerifiedDay(env),
+  ]);
   const today = utcDateKey(now);
-  const since = (days) => utcDateKey(now - (days - 1) * DAY_MS);
-  const distinct = async (days, verified) => (await env.DB.prepare(
-    'SELECT COUNT(DISTINCT install_id) AS n FROM install_days WHERE day >= ?1 AND verified = ?2',
-  ).bind(since(days), verified).first()).n;
-  const platformCols = PING_PLATFORMS.map((p) => `SUM(platform = '${p}' AND verified = 1) AS ${p}`).join(', ');
-  const daily = (await env.DB.prepare(
-    `SELECT day, SUM(verified = 1) AS n, SUM(verified = 0) AS unverified, ${platformCols} FROM install_days
-     WHERE day >= ?1 GROUP BY day ORDER BY day DESC`,
-  ).bind(since(INSTALL_LIMITS.dailyRows)).all()).results;
-  const fresh = (await env.DB.prepare(
-    `SELECT strftime('%Y-%m-%d', first_seen / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM installs
-     WHERE first_seen >= ?1 AND verified = 1 GROUP BY day`,
-  ).bind(Date.parse(`${since(INSTALL_LIMITS.dailyRows)}T00:00:00Z`)).all()).results;
-  const newByDay = Object.fromEntries(fresh.map((r) => [r.day, r.n]));
+  const since = (n) => utcDateKey(now - (n - 1) * DAY_MS);
+  /** 窗口内 [n] 天里发过心跳的不同安装数。 */
+  const distinct = (n, verified) => {
+    const from = since(n);
+    return new Set(days.filter((r) => r.day >= from && r.verified === verified).map((r) => r.install_id)).size;
+  };
+  const dailyFrom = since(INSTALL_LIMITS.dailyRows);
+  /** @type {Map<string, {day: string, n: number, unverified: number, platforms: Record<string, number>}>} */
+  const byDay = new Map();
+  for (const r of days) {
+    if (r.day < dailyFrom) continue;
+    let d = byDay.get(r.day);
+    if (!d) {
+      d = { day: r.day, n: 0, unverified: 0, platforms: Object.fromEntries(PING_PLATFORMS.map((p) => [p, 0])) };
+      byDay.set(r.day, d);
+    }
+    if (r.verified === 1) {
+      d.n += 1;
+      if (d.platforms[r.platform] !== undefined) d.platforms[r.platform] += 1;
+    }
+    if (r.verified === 0) d.unverified += 1;
+  }
+  const daily = [...byDay.values()].sort((a, b) => compareBinary(b.day, a.day));
+  const newByDay = {};
+  const freshFrom = Date.parse(`${dailyFrom}T00:00:00Z`);
+  for (const r of installs) {
+    if (r.verified !== 1 || r.first_seen < freshFrom) continue;
+    const d = utcDateKey(r.first_seen);
+    newByDay[d] = (newByDay[d] ?? 0) + 1;
+  }
   const activeSince = now - 30 * DAY_MS;
-  const dist = async (col, limit) => countBy((await env.DB.prepare(
-    `SELECT ${col}, COUNT(*) AS n FROM installs WHERE last_seen >= ?1 AND verified = 1
-     GROUP BY ${col} ORDER BY n DESC, ${col} LIMIT ${limit}`,
-  ).bind(activeSince).all()).results, col);
-  const distByPlatform = async (col) => (await env.DB.prepare(
-    `SELECT platform, ${col} AS value, COUNT(*) AS n FROM installs WHERE last_seen >= ?1 AND verified = 1
-     GROUP BY platform, ${col} ORDER BY n DESC, platform, ${col} LIMIT ${INSTALL_LIMITS.topDimension}`,
-  ).bind(activeSince).all()).results.map((r) => ({ platform: r.platform, value: r.value, n: r.n }));
-  const totalOf = async (verified) => (await env.DB.prepare(
-    'SELECT COUNT(*) AS n FROM installs WHERE verified = ?1',
-  ).bind(verified).first()).n;
+  const active = installs.filter((r) => r.verified === 1 && r.last_seen >= activeSince);
+  const dist = (col, limit) => groupCountSorted(active, (r) => [r[col]], limit).map((g) => ({ key: g.keys[0], n: g.n }));
+  const distByPlatform = (col) => groupCountSorted(active, (r) => [r.platform, r[col]], INSTALL_LIMITS.topDimension)
+    .map((g) => ({ platform: g.keys[0], value: g.keys[1], n: g.n }));
+  const totalOf = (verified) => installs.filter((r) => r.verified === verified).length;
   const todayRow = daily.find((r) => r.day === today);
   return {
     shape: INSTALL_STATS_SHAPE,
     today,
     dau: todayRow?.n ?? 0,
-    wau: await distinct(7, 1),
-    mau: await distinct(30, 1),
-    total: await totalOf(1),
+    wau: distinct(7, 1),
+    mau: distinct(30, 1),
+    total: totalOf(1),
     unverified: {
       dau: todayRow?.unverified ?? 0,
-      wau: await distinct(7, 0),
-      mau: await distinct(30, 0),
-      total: await totalOf(0),
+      wau: distinct(7, 0),
+      mau: distinct(30, 0),
+      total: totalOf(0),
     },
     daily: daily.map((r) => ({
       day: r.day,
-      n: r.n ?? 0,
-      unverified: r.unverified ?? 0,
+      n: r.n,
+      unverified: r.unverified,
       fresh: newByDay[r.day] ?? 0,
-      platforms: Object.fromEntries(PING_PLATFORMS.map((p) => [p, r[p] ?? 0])),
+      platforms: r.platforms,
     })),
-    platforms: await dist('platform', PING_PLATFORMS.length),
-    channels: await dist('channel', PING_CHANNELS.length),
-    versions: versionsByTrack((await env.DB.prepare(
-      `SELECT version, COUNT(*) AS n FROM installs WHERE last_seen >= ?1 AND verified = 1
-       GROUP BY version ORDER BY n DESC, version`,
-    ).bind(activeSince).all()).results),
-    countries: await dist('country', INSTALL_LIMITS.topCountries),
-    locales: await dist('locale', INSTALL_LIMITS.topLocales),
-    archs: await distByPlatform('arch'),
-    osVersions: await distByPlatform('os_version'),
-    sources: await distByPlatform('source'),
-    retention: await retentionCohorts(env, now),
-    adoption: await versionAdoption(env, now),
-    countryTrend: await countryTrend(env, now),
+    platforms: dist('platform', PING_PLATFORMS.length),
+    channels: dist('channel', PING_CHANNELS.length),
+    versions: versionsByTrack(groupCountSorted(active, (r) => [r.version]).map((g) => ({ version: g.keys[0], n: g.n }))),
+    countries: dist('country', INSTALL_LIMITS.topCountries),
+    locales: dist('locale', INSTALL_LIMITS.topLocales),
+    archs: distByPlatform('arch'),
+    osVersions: distByPlatform('os_version'),
+    sources: distByPlatform('source'),
+    retention: computeRetention(installs, days, first, now),
+    adoption: await computeAdoption(env, installs, days, now),
+    countryTrend: computeCountryTrend(days, now),
   };
 }
 
@@ -445,24 +571,57 @@ function addDays(day, n) {
  * 按首次心跳的 UTC 日分组的留存：每组新增数与次日 / 第 7–13 天 / 第 30–59 天仍有已验证心跳的安装数。
  * 窗口还没完整过去（窗口末日 ≥ 今天）的格子给 null，不拿半截数据冒充比例。
  * 记录起始那天（最早的心跳日）的「新增」混着统计上线前就在用的存量安装，标 seeded。
+ * @param {*} env
+ * @param {number} now
  */
 export async function retentionCohorts(env, now) {
+  const [installs, days, first] = await Promise.all([
+    loadInstallRows(env), loadWindowDays(env, now), firstVerifiedDay(env),
+  ]);
+  return computeRetention(installs, days, first, now);
+}
+
+/**
+ * [retentionCohorts] 的纯计算：[days] 须覆盖 statsWindowStart 之后的全部行，[first] 是全历史最早已验证日。
+ * @param {InstallRow[]} installs
+ * @param {InstallDayRow[]} days
+ * @param {string|null} first
+ * @param {number} now
+ */
+function computeRetention(installs, days, first, now) {
   const today = utcDateKey(now);
   const since = Date.parse(`${addDays(today, -(INSTALL_LIMITS.retentionCohorts - 1))}T00:00:00Z`);
-  const exists = (w) => `SUM(EXISTS (SELECT 1 FROM install_days d WHERE d.install_id = c.install_id
-      AND d.verified = 1 AND d.day BETWEEN date(c.day, '+${w.from} day') AND date(c.day, '+${w.to} day'))) AS ${w.key}`;
-  const rows = (await env.DB.prepare(
-    `SELECT c.day, COUNT(*) AS n, ${RETENTION_WINDOWS.map(exists).join(', ')}
-     FROM (SELECT install_id, strftime('%Y-%m-%d', first_seen / 1000, 'unixepoch') AS day
-           FROM installs WHERE verified = 1 AND first_seen >= ?1) c
-     GROUP BY c.day ORDER BY c.day DESC`,
-  ).bind(since).all()).results;
-  const first = (await env.DB.prepare('SELECT MIN(day) AS day FROM install_days WHERE verified = 1').first())?.day;
-  return rows.map((r) => ({
-    day: r.day,
-    n: r.n,
-    seeded: r.day === first,
-    ...Object.fromEntries(RETENTION_WINDOWS.map((w) => [w.key, addDays(r.day, w.to) < today ? r[w.key] : null])),
+  /** @type {Map<string, string[]>} 安装 → 已验证心跳日 */
+  const seen = new Map();
+  for (const d of days) {
+    if (d.verified !== 1) continue;
+    const list = seen.get(d.install_id);
+    if (list) list.push(d.day);
+    else seen.set(d.install_id, [d.day]);
+  }
+  /** @type {Map<string, {day: string, n: number, hits: Record<string, number>}>} */
+  const cohorts = new Map();
+  for (const r of installs) {
+    if (r.verified !== 1 || r.first_seen < since) continue;
+    const day = utcDateKey(r.first_seen);
+    let c = cohorts.get(day);
+    if (!c) {
+      c = { day, n: 0, hits: Object.fromEntries(RETENTION_WINDOWS.map((w) => [w.key, 0])) };
+      cohorts.set(day, c);
+    }
+    c.n += 1;
+    const own = seen.get(r.install_id) ?? [];
+    for (const w of RETENTION_WINDOWS) {
+      const lo = addDays(day, w.from);
+      const hi = addDays(day, w.to);
+      if (own.some((x) => x >= lo && x <= hi)) c.hits[w.key] += 1;
+    }
+  }
+  return [...cohorts.values()].sort((a, b) => compareBinary(b.day, a.day)).map((c) => ({
+    day: c.day,
+    n: c.n,
+    seeded: c.day === first,
+    ...Object.fromEntries(RETENTION_WINDOWS.map((w) => [w.key, addDays(c.day, w.to) < today ? c.hits[w.key] : null])),
   }));
 }
 
@@ -514,53 +673,103 @@ function compareVersions(a, b) {
  * 近 7 日活跃已验证安装」（peers）里有多少已装到该版本或更新（reached，判据同 versionIncludes）、
  * 多少正好停在这个版本（exact）。firstDay 是该版本第一次出现在已验证心跳里的日子（≈ 发布日）。
  * 认不出轨道的版本没有可比的分母，不进这张表（版本分布里另列）。
+ * @param {*} env
+ * @param {number} now
  */
 export async function versionAdoption(env, now) {
-  const versions = (await env.DB.prepare(
-    `SELECT version, MIN(day) AS first_day FROM install_days WHERE verified = 1
-     GROUP BY version HAVING MAX(day) >= ?1`,
-  ).bind(utcDateKey(now - 29 * DAY_MS)).all()).results;
-  const active = (await env.DB.prepare(
-    'SELECT version FROM installs WHERE verified = 1 AND last_seen >= ?1',
-  ).bind(now - 7 * DAY_MS).all()).results;
+  return computeAdoption(env, await loadInstallRows(env), await loadWindowDays(env, now), now);
+}
+
+/**
+ * 窗口外（day < statsWindowStart）已验证心跳里 [versions] 各自最早出现的日子；版本没在窗口外出现过则无键。
+ * install_days 没有 version 索引，这一条要扫窗口之前的全部行（一次，≈ 表的 5/6），是这套统计里剩下
+ * 最大的一笔读量；将来要压它就给 install_days 建 (version, day) 索引（需要新迁移）。
+ * @param {*} env
+ * @param {number} now
+ * @param {string[]} versions
+ * @returns {Promise<Map<string, string>>}
+ */
+async function adoptionFirstDays(env, now, versions) {
+  if (versions.length === 0) return new Map();
+  const marks = versions.map((_, i) => `?${i + 2}`).join(', ');
+  const rows = (await env.DB.prepare(
+    `SELECT version, MIN(day) AS first_day FROM install_days
+     WHERE verified = 1 AND day < ?1 AND version IN (${marks}) GROUP BY version`,
+  ).bind(statsWindowStart(now), ...versions).all()).results;
+  return new Map(rows.map((r) => [r.version, r.first_day]));
+}
+
+/**
+ * [versionAdoption] 的计算：版本取自窗口行，仅对最终入表的版本再查一次窗口前的首现日。
+ * @param {*} env
+ * @param {InstallRow[]} installs
+ * @param {InstallDayRow[]} days
+ * @param {number} now
+ */
+async function computeAdoption(env, installs, days, now) {
+  const cutoff = utcDateKey(now - 29 * DAY_MS);
+  /** @type {Map<string, {version: string, maxDay: string, firstDay: string}>} */
+  const seen = new Map();
+  for (const d of days) {
+    if (d.verified !== 1) continue;
+    const v = seen.get(d.version);
+    if (!v) seen.set(d.version, { version: d.version, maxDay: d.day, firstDay: d.day });
+    else {
+      if (d.day > v.maxDay) v.maxDay = d.day;
+      if (d.day < v.firstDay) v.firstDay = d.day;
+    }
+  }
+  // 旧 SQL 是 GROUP BY version（升序）后再稳定排序：版本号比较并列时保持二进制升序。
+  const versions = [...seen.values()].filter((v) => v.maxDay >= cutoff)
+    .sort((a, b) => compareBinary(a.version, b.version));
+  const active = installs.filter((r) => r.verified === 1 && r.last_seen >= now - 7 * DAY_MS);
   const strip = (v) => String(v || '').trim().replace(/\+.*$/, '');
-  return VERSION_TRACKS.filter((t) => t !== null).map((track) => {
-    const peers = active.filter((a) => versionTrack(a.version) === track);
-    const rows = versions
+  const picked = VERSION_TRACKS.filter((t) => t !== null).map((track) => ({
+    track,
+    peers: active.filter((a) => versionTrack(a.version) === track),
+    top: versions
       .filter((v) => versionTrack(v.version) === track)
       .sort((a, b) => compareVersions(b.version, a.version))
-      .slice(0, INSTALL_LIMITS.adoptionVersionsPerTrack)
-      .map((v) => ({
-        version: v.version,
-        firstDay: v.first_day,
-        reached: peers.filter((a) => versionIncludes(a.version, v.version) === true).length,
-        exact: peers.filter((a) => strip(a.version) === strip(v.version)).length,
-      }));
-    return { track, peers: peers.length, rows };
-  }).filter((g) => g.rows.length > 0);
+      .slice(0, INSTALL_LIMITS.adoptionVersionsPerTrack),
+  }));
+  const earlier = await adoptionFirstDays(env, now, picked.flatMap((p) => p.top.map((v) => v.version)));
+  return picked.map(({ track, peers, top }) => ({
+    track,
+    peers: peers.length,
+    rows: top.map((v) => ({
+      version: v.version,
+      firstDay: earlier.get(v.version) ?? v.firstDay,
+      reached: peers.filter((a) => versionIncludes(a.version, v.version) === true).length,
+      exact: peers.filter((a) => strip(a.version) === strip(v.version)).length,
+    })),
+  })).filter((g) => g.rows.length > 0);
 }
 
 /**
  * 分国家日活趋势：近 dailyRows 天里已验证日活最多的 trendCountries 个国家（含 null = 未记录），
  * 每天各自的日活，其余国家并进 other。
+ * @param {*} env
+ * @param {number} now
  */
 export async function countryTrend(env, now) {
+  return computeCountryTrend(await loadWindowDays(env, now), now);
+}
+
+/**
+ * @param {InstallDayRow[]} allDays
+ * @param {number} now
+ */
+function computeCountryTrend(allDays, now) {
   const since = utcDateKey(now - (INSTALL_LIMITS.dailyRows - 1) * DAY_MS);
-  const top = (await env.DB.prepare(
-    `SELECT country, COUNT(*) AS n FROM install_days WHERE verified = 1 AND day >= ?1
-     GROUP BY country ORDER BY n DESC, country LIMIT ?2`,
-  ).bind(since, INSTALL_LIMITS.trendCountries).all()).results.map((r) => r.country);
-  const cells = (await env.DB.prepare(
-    `SELECT day, country, COUNT(*) AS n FROM install_days WHERE verified = 1 AND day >= ?1
-     GROUP BY day, country`,
-  ).bind(since).all()).results;
+  const rows = allDays.filter((d) => d.verified === 1 && d.day >= since);
+  const top = groupCountSorted(rows, (r) => [r.country], INSTALL_LIMITS.trendCountries).map((g) => g.keys[0]);
   const days = new Map();
-  for (const c of cells) {
+  for (const c of rows) {
     if (!days.has(c.day)) days.set(c.day, { day: c.day, counts: top.map(() => 0), other: 0 });
     const row = days.get(c.day);
     const i = top.indexOf(c.country);
-    if (i >= 0) row.counts[i] += c.n;
-    else row.other += c.n;
+    if (i >= 0) row.counts[i] += 1;
+    else row.other += 1;
   }
   return { countries: top, days: [...days.values()].sort((a, b) => (a.day < b.day ? 1 : -1)) };
 }

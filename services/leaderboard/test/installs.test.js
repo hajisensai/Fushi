@@ -26,6 +26,7 @@ import {
 import { signingString } from '../src/auth.js';
 import { b64urlDecode, b64urlEncode } from '../src/util.js';
 import worker from '../src/worker.js';
+import { legacyInstallStats } from './installs_stats_legacy.js';
 
 const NOW = Date.UTC(2026, 9, 17, 12);
 const DAY = 24 * 3600 * 1000;
@@ -917,5 +918,100 @@ describe('versionIncludes', () => {
     ['', '2.10.0', null],
   ])('%s 包含 %s → %s', (installed, release, want) => {
     expect(versionIncludes(installed, release)).toBe(want);
+  });
+});
+
+describe('installStats：每表只读一次、JS 聚合，与旧的逐条 SQL 实现输出一致', () => {
+  /** 确定性伪随机（mulberry32），失败时按种子复现。 */
+  function rng(seed) {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d2b79f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  // 取值池刻意塞满并列、null、大小写 / 非 ASCII（UTF-8 字节序与 UTF-16 序不同的码点）与认不出的版本串。
+  const COUNTRIES = [null, 'CN', 'CN', 'CN', 'JP', 'US', 'US', 'BR', 'DE', 'FR', 'HK', 'KR', 'SG', 'T1', 'XX', 'IN', 'ZA', 'ｚ', '\u{1F600}'];
+  const LOCALES = [null, 'zh-CN', 'zh-CN', 'en', 'en', 'ja', 'ko', 'de', 'Zh', 'zh'];
+  const ARCHS = [null, 'x64', 'x64', 'arm64', 'arm', 'x86'];
+  const OSV = [null, '10', '11', '11', '14', '13'];
+  const SRCS = [null, 'play', 'play', 'github', 'store', 'apk'];
+  const VERSIONS = [
+    '2.10.0', '2.10.0+5', '2.10.1', '2.9.9', '2.10.0-beta.1', '2.10.0-beta.2', '2.10.1-beta.1',
+    '2.10.0-debug.1', '2.10.0-debug.2', '2.10.1-debug.9', '2.11.0', '2.11.0-beta.1', 'weird', 'x.y', '1.0.0',
+    '2.10.0+9', '3.0.0-debug.1', '2.12.0-debug.3', '2.12.0',
+  ];
+  const PLATFORMS = ['android', 'windows', 'macos', 'linux', 'windows', 'android'];
+  const CHANNELS = ['stable', 'beta', 'debug'];
+
+  function seedRandom(env, seed, now) {
+    const r = rng(seed);
+    const pick = (xs) => xs[Math.floor(r() * xs.length)];
+    const insInstall = env.DB.raw.prepare(
+      `INSERT INTO installs (install_id, first_seen, last_seen, platform, channel, version, verified, country,
+         locale, arch, os_version, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    const insDay = env.DB.raw.prepare(
+      `INSERT OR IGNORE INTO install_days (day, install_id, platform, channel, version, verified, country, locale,
+         arch, os_version, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (let i = 0; i < 260; i++) {
+      const id = `r${seed}-${i}`;
+      const verified = r() < 0.8 ? 1 : 0;
+      // 一部分首现在 60 天窗口之前（seeded / 窗口前的版本首现日），其余落在窗口内外各处。
+      const first = now - Math.floor(r() * 130) * DAY - Math.floor(r() * DAY);
+      const last = Math.min(now, first + Math.floor(r() * r() * 140) * DAY);
+      const platform = pick(PLATFORMS);
+      const dims = [pick(COUNTRIES), pick(LOCALES), pick(ARCHS), pick(OSV), pick(SRCS)];
+      insInstall.run(id, first, last, platform, pick(CHANNELS), pick(VERSIONS), verified, ...dims);
+      const nDays = 1 + Math.floor(r() * 12);
+      for (let k = 0; k < nDays; k++) {
+        const at = k === 0 ? first : first + Math.floor(r() * (last - first + 1));
+        insDay.run(utcDay(at), id, platform, pick(CHANNELS), pick(VERSIONS), r() < 0.9 ? verified : 1 - verified,
+          pick(COUNTRIES), pick(LOCALES), pick(ARCHS), pick(OSV), pick(SRCS));
+      }
+    }
+  }
+
+  it.each([1, 2, 3, 4, 5, 6, 7, 8])('随机数据集 %i：整份 stats 与旧实现 deepEqual（含序列化字节）', async (seed) => {
+    const env = makeEnv();
+    seedRandom(env, seed, NOW);
+    for (const now of [NOW, NOW + 9 * DAY, NOW + 200 * DAY]) {
+      const next = await installStats(env, now);
+      const old = await legacyInstallStats(env, now);
+      expect(JSON.stringify(next)).toBe(JSON.stringify(old));
+      expect(next).toEqual(old);
+    }
+    // 数据集本身要有料：否则「一致」可能是两边都空。
+    const st = await installStats(env, NOW);
+    expect(st.total).toBeGreaterThan(50);
+    expect(st.retention.length).toBeGreaterThan(10);
+    expect(st.adoption.length).toBeGreaterThan(0);
+    expect(st.countryTrend.days.length).toBeGreaterThan(5);
+    expect(st.versions.length).toBeGreaterThan(0);
+  });
+
+  it('空库：与旧实现一致', async () => {
+    const env = makeEnv();
+    expect(await installStats(env, NOW)).toEqual(await legacyInstallStats(env, NOW));
+  });
+
+  it('只读两张表各一次：installs 一条、install_days 窗口一条（+ 最早已验证日与窗口前版本首现日）', async () => {
+    const env = makeEnv();
+    seedRandom(env, 11, NOW);
+    const sqls = [];
+    const prepare = env.DB.prepare.bind(env.DB);
+    env.DB.prepare = (sql) => { sqls.push(sql.replace(/\s+/g, ' ')); return prepare(sql); };
+    await installStats(env, NOW);
+    expect(sqls.filter((s) => /FROM installs\b/.test(s))).toHaveLength(1);
+    const days = sqls.filter((s) => /FROM install_days\b/.test(s));
+    expect(days).toHaveLength(3);
+    expect(days.filter((s) => /WHERE day >= \?1$/.test(s))).toHaveLength(1);
+    expect(days.some((s) => /ORDER BY day LIMIT 1/.test(s))).toBe(true);
+    expect(days.some((s) => /day < \?1 AND version IN/.test(s))).toBe(true);
   });
 });
