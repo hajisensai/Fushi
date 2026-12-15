@@ -4,11 +4,13 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
+import 'package:fushi/src/utils/components/fushi_material_components.dart'
+    show FushiColorSwatch, FushiColorSwatchShape, FushiColorWell;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassSurfaceStyle, SliverGlassGroupedSection;
+    show GlassColorWell, GlassSurfaceStyle, SliverGlassGroupedSection;
 import 'package:material_ui/material_ui.dart';
 
 ThemeData _theme({
@@ -84,6 +86,45 @@ void main() {
       expect(find.byType(SliverGlassGroupedSection), findsNothing);
       expect(find.byType(FushiGroupedListItem), findsWidgets);
       expect(find.text('row 0'), findsOneWidget);
+    });
+  });
+
+  group('FushiColorWell', () {
+    Widget row(VoidCallback onTap) => Center(
+      child: InkWell(
+        onTap: onTap,
+        child: const Padding(
+          padding: EdgeInsets.all(8),
+          child: FushiColorWell(color: Color(0xFFE53935), size: 28),
+        ),
+      ),
+    );
+
+    testWidgets('Apple：库 GlassColorWell 只做指示（不抢焦点、点按交给所在行）', (
+      WidgetTester tester,
+    ) async {
+      int taps = 0;
+      await _pump(tester, row(() => taps++), apple: true);
+      final GlassColorWell well = tester.widget<GlassColorWell>(
+        find.byType(GlassColorWell),
+      );
+      expect(well.color, const Color(0xFFE53935));
+      expect(well.showGlassPlatter, isFalse);
+      expect(well.onPressed, isNull);
+      expect(find.byType(FushiColorSwatch), findsNothing);
+      await tester.tap(find.byType(GlassColorWell));
+      await tester.pump();
+      expect(taps, 1);
+    });
+
+    testWidgets('MD3：仍是 FushiColorSwatch 色样', (WidgetTester tester) async {
+      await _pump(tester, row(() {}), apple: false);
+      expect(find.byType(GlassColorWell), findsNothing);
+      final FushiColorSwatch swatch = tester.widget<FushiColorSwatch>(
+        find.byType(FushiColorSwatch),
+      );
+      expect(swatch.size, 28);
+      expect(swatch.shape, FushiColorSwatchShape.dot);
     });
   });
 }

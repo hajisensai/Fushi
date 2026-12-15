@@ -602,9 +602,9 @@ Widget _buildSubtitleColorRow(
     title: title,
     icon: icon,
     showIcon: true,
-    trailing: FushiColorSwatch(
+    trailing: FushiColorWell(
       color: current,
-      size: 24,
+      shape: FushiColorSwatchShape.block,
       borderColor: Theme.of(buildContext).dividerColor,
     ),
     onTap: () => unawaited(
