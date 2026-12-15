@@ -279,6 +279,8 @@ Future<bool> showSrsLeaveNoticeDialog(
             key: const ValueKey<String>('srs-leave-notice-acknowledge'),
             label: t.srs_sync_departure_acknowledge,
             kind: FushiDialogActionKind.primary,
+            // 弹出即聚焦「知道了」：键盘 / 手柄直接 Enter 确认，Esc 仍是「稍后」。
+            autofocus: true,
             onPressed: () => Navigator.of(dialogContext).pop(true),
           ),
         ],

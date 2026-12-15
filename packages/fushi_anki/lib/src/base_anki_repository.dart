@@ -389,7 +389,9 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     )).toSet();
     final Map<int, Map<String, String>> matches = <int, Map<String, String>>{};
     for (final int noteId in candidates) {
-      if (noteId <= 0) throw StateError('Invalid source note candidate');
+      if (noteId <= 0) {
+        throw const AnkiSourceNoteException('Invalid source note candidate');
+      }
       final Map<String, String>? fields = await sourceNoteFields(noteId);
       if (fields == null) continue;
       final bool carriesSource = fields.values.any(
@@ -401,7 +403,7 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     }
     if (matches.isEmpty) return null;
     if (matches.length != 1) {
-      throw StateError('Card source identity is not unique');
+      throw const AnkiSourceNoteException('Card source identity is not unique');
     }
     final MapEntry<int, Map<String, String>> match = matches.entries.single;
     return AnkiSourceNote(
@@ -425,13 +427,13 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     final Map<String, String> patch = Map<String, String>.of(fields);
     final AnkiSourceNote? current = await readSourceNote(original.sourceId);
     if (current == null || current.noteId != original.noteId) {
-      throw StateError('Source note identity changed');
+      throw const AnkiSourceNoteException('Source note identity changed');
     }
     for (final String field in patch.keys) {
       if (!original.fields.containsKey(field) ||
           !current.fields.containsKey(field) ||
           current.fields[field] != original.fields[field]) {
-        throw StateError('Source note field changed: $field');
+        throw AnkiSourceNoteException('Source note field changed: $field');
       }
     }
     await writeSourceNoteFields(current.noteId, patch);
@@ -440,11 +442,13 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     // asks the user to resolve the conflict explicitly.
     final AnkiSourceNote? verified = await readSourceNote(original.sourceId);
     if (verified == null || verified.noteId != current.noteId) {
-      throw StateError('Source note identity changed after writing');
+      throw const AnkiSourceNoteException(
+        'Source note identity changed after writing',
+      );
     }
     for (final MapEntry<String, String> entry in patch.entries) {
       if (verified.fields[entry.key] != entry.value) {
-        throw StateError(
+        throw AnkiSourceNoteException(
           'Source note field changed after writing: ${entry.key}',
         );
       }

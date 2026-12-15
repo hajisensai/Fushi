@@ -104,6 +104,7 @@ void main() {
     );
     Object? result;
     Object? error;
+    StackTrace? errorStack;
     await tester.runAsync(() async {
       try {
         result = await route.invoke(
@@ -114,11 +115,12 @@ void main() {
             body: body,
           ),
         );
-      } catch (e) {
+      } catch (e, st) {
         error = e;
+        errorStack = st;
       }
     });
-    if (error != null) throw error!;
+    if (error != null) Error.throwWithStackTrace(error!, errorStack!);
     return result;
   }
 

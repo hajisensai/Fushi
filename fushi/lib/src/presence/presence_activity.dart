@@ -312,8 +312,12 @@ class PresenceActivity {
     bool? playing,
   }) => _rebuild(
     progress: progress ?? this.progress,
-    playbackPosition: playbackPosition ?? this.playbackPosition,
-    playbackDuration: playbackDuration ?? this.playbackDuration,
+    playbackPosition: _Replace<Duration?>(
+      playbackPosition ?? this.playbackPosition,
+    ),
+    playbackDuration: _Replace<Duration?>(
+      playbackDuration ?? this.playbackDuration,
+    ),
     playing: playing ?? this.playing,
   );
 
@@ -323,8 +327,8 @@ class PresenceActivity {
     required Duration? position,
     required Duration? duration,
   }) => _rebuild(
-    playbackPosition: position,
-    playbackDuration: duration,
+    playbackPosition: _Replace<Duration?>(position),
+    playbackDuration: _Replace<Duration?>(duration),
     playing: playing,
   );
 
@@ -332,39 +336,42 @@ class PresenceActivity {
   PresenceActivity withScrapedLinks({
     required Uri? cover,
     required Uri? page,
-  }) => _rebuild(remoteCoverUrl: cover, remotePageUrl: page);
+  }) => _rebuild(
+    remoteCoverUrl: _Replace<Uri?>(cover),
+    remotePageUrl: _Replace<Uri?>(page),
+  );
 
+  /// 可空字段的「换成什么」带着自己的类型传进来（[_Replace]；不给 = 保留原值），
+  /// 不经 `Object?` 哨兵再 `as` 回去——那种写法把类型检查推迟到运行期。
   PresenceActivity _rebuild({
     PresenceProgress? progress,
-    Object? remoteCoverUrl = _keep,
-    Object? remotePageUrl = _keep,
-    Object? playbackPosition = _keep,
-    Object? playbackDuration = _keep,
+    _Replace<Uri?>? remoteCoverUrl,
+    _Replace<Uri?>? remotePageUrl,
+    _Replace<Duration?>? playbackPosition,
+    _Replace<Duration?>? playbackDuration,
     bool? playing,
   }) => PresenceActivity(
     kind: kind,
     subject: subject,
     title: title,
     progress: progress ?? this.progress,
-    remoteCoverUrl: identical(remoteCoverUrl, _keep)
+    remoteCoverUrl: remoteCoverUrl == null
         ? this.remoteCoverUrl
-        : remoteCoverUrl as Uri?,
-    remotePageUrl: identical(remotePageUrl, _keep)
+        : remoteCoverUrl.value,
+    remotePageUrl: remotePageUrl == null
         ? this.remotePageUrl
-        : remotePageUrl as Uri?,
+        : remotePageUrl.value,
     startedAt: startedAt,
-    playbackPosition: identical(playbackPosition, _keep)
+    playbackPosition: playbackPosition == null
         ? this.playbackPosition
-        : playbackPosition as Duration?,
-    playbackDuration: identical(playbackDuration, _keep)
+        : playbackPosition.value,
+    playbackDuration: playbackDuration == null
         ? this.playbackDuration
-        : playbackDuration as Duration?,
+        : playbackDuration.value,
     playing: playing ?? this.playing,
     studyMediaKind: studyMediaKind,
     studyMediaKey: studyMediaKey,
   );
-
-  static const Object _keep = Object();
 
   @override
   bool operator ==(Object other) =>
@@ -410,4 +417,11 @@ Uri? presenceRemoteUrl(String? raw) {
   final Uri? uri = Uri.tryParse(raw);
   if (uri == null || !uri.hasAuthority) return null;
   return (uri.scheme == 'https' || uri.scheme == 'http') ? uri : null;
+}
+
+/// [PresenceActivity._rebuild] 的一个可空字段要换成的值（可以是 null）。
+final class _Replace<T> {
+  const _Replace(this.value);
+
+  final T value;
 }

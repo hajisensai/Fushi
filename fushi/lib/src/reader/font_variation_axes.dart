@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:fushi_engine/sync/remote_json.dart' show remoteJsonParser;
 
 // =============================================================================
 // 可变字体轴（OpenType `fvar`）的模型、按字体保存的取值、以及正文 CSS 的
@@ -91,6 +92,10 @@ bool isValidFontAxisTag(String tag) {
 /// 从持久化 / 列表行里的 `axes` 值（`{"opsz": 14, "GRAD": 50}`）读出一份干净的
 /// 「轴标签 → 手动值」。类型不对、标签非法、值不是有限数的项一律丢弃；
 /// 字重轴不收（见 [kFontWeightAxisTag]）。
+///
+/// 也收远端字体清单里的原始 JSON（`RemoteFontManifest.parse`），所以标
+/// [remoteJsonParser]：逐项判型、交出的是拷贝好的 `Map<String, double>`。
+@remoteJsonParser
 Map<String, double> parseFontAxisValues(Object? raw) {
   if (raw is! Map) return const <String, double>{};
   final Map<String, double> out = <String, double>{};
