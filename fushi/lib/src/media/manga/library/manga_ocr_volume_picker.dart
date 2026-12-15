@@ -3,100 +3,42 @@
 /// 确认就是「一键识别整套」，取消几项勾选就是「只识别指定的卷」。
 ///
 /// 状态与目标都来自 [loadMangaOcrStatusesForBooks]（书卡「识别文字」、多选、ctl
-/// 路由的同一份判据：每份 `manga.json` 只读一次、在后台 isolate 上读），排队走
-/// [enqueueMangaOcrTargets]，本文件不另写识别逻辑。
+/// 路由的同一份判据：每份 `manga.json` 只读一次、在后台 isolate 上读），排队由调用方
+/// 注入（入口 `recognizeMangaTextForBooks` / `showMangaOcrVolumePicker` 在
+/// `manga_book_ocr.dart`，交 `enqueueMangaOcrTargets`），本文件不另写识别逻辑，也不碰
+/// AppModel（面板被书架页 import，读 AppModel 会把它连进 lib/ 的大 import 环）。
 library;
 
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/manga/library/manga_book_ocr.dart';
-import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
-import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
-import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/media/manga/library/manga_ocr_status.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-
-/// 一组漫画卷（一个合集）的「识别文字」入口，合集右键菜单与合集页头部按钮共用：
-/// [pickVolumes] 为假 = 一键把这组里还没识别的卷全部排上（与书卡 / 多选同一条
-/// [enqueuePendingMangaOcrForBooks]）；为真 = 弹勾选面板只识别勾中的卷。返回排上的
-/// 任务数。
-///
-/// [enginesOverride] / [lensGate] 只是测试缝，生产传 null。
-Future<int> recognizeMangaTextForBooks({
-  required BuildContext context,
-  required AppModel appModel,
-  required MangaOcrJobRegistry registry,
-  required Iterable<String> bookKeys,
-  required bool pickVolumes,
-  MangaOcrWizardEngines? enginesOverride,
-  GoogleLensDisclosureGate? lensGate,
-}) => pickVolumes
-    ? showMangaOcrVolumePicker(
-        context: context,
-        appModel: appModel,
-        registry: registry,
-        bookKeys: bookKeys,
-        enginesOverride: enginesOverride,
-        lensGate: lensGate,
-      )
-    : enqueuePendingMangaOcrForBooks(
-        context: context,
-        appModel: appModel,
-        registry: registry,
-        bookKeys: bookKeys,
-        enginesOverride: enginesOverride,
-        lensGate: lensGate,
-      );
-
-/// 弹勾选面板并把勾中的卷排进识别队列。返回排上的任务数（取消 / 没有可排的 → 0）。
-///
-/// [enginesOverride] / [lensGate] 只是测试缝，生产传 null。
-Future<int> showMangaOcrVolumePicker({
-  required BuildContext context,
-  required AppModel appModel,
-  required MangaOcrJobRegistry registry,
-  required Iterable<String> bookKeys,
-  MangaOcrWizardEngines? enginesOverride,
-  GoogleLensDisclosureGate? lensGate,
-}) async {
-  final List<String> keys = bookKeys.toList(growable: false);
-  final int? queued = await showAppDialog<int>(
-    context: context,
-    builder: (_) => MangaOcrVolumePickerDialog(
-      appModel: appModel,
-      registry: registry,
-      bookKeys: keys,
-      enginesOverride: enginesOverride,
-      lensGate: lensGate,
-    ),
-  );
-  return queued ?? 0;
-}
 
 /// 勾选面板本体。设计系统外观全部来自公共组件（[FushiAlertDialog] /
 /// [FushiCheckboxListTile] / [FushiFilledButton]，M3E 与 Cupertino 由它们分派）。
 class MangaOcrVolumePickerDialog extends StatefulWidget {
   const MangaOcrVolumePickerDialog({
-    required this.appModel,
-    required this.registry,
+    required this.database,
     required this.bookKeys,
-    this.enginesOverride,
-    this.lensGate,
+    required this.enqueue,
     super.key,
   });
 
-  final AppModel appModel;
-  final MangaOcrJobRegistry registry;
+  /// 读各卷识别状态用的库。
+  final FushiDatabase database;
   final List<String> bookKeys;
-  final MangaOcrWizardEngines? enginesOverride;
-  final GoogleLensDisclosureGate? lensGate;
+
+  /// 把勾中的卷的目标排进识别队列，返回排上的任务数（0 = 没有可用引擎 / 用户没同意
+  /// 上传，面板留着可以改完设置再试）。
+  final Future<int> Function(BuildContext context, List<MangaOcrTarget> targets)
+  enqueue;
 
   @override
   State<MangaOcrVolumePickerDialog> createState() =>
@@ -117,7 +59,7 @@ class _MangaOcrVolumePickerDialogState
 
   Future<void> _load() async {
     final List<MangaBookOcrStatus> volumes = await loadMangaOcrStatusesForBooks(
-      widget.appModel.database,
+      widget.database,
       widget.bookKeys,
     );
     if (!mounted) return;
@@ -154,14 +96,7 @@ class _MangaOcrVolumePickerDialogState
     ];
     if (targets.isEmpty) return;
     setState(() => _starting = true);
-    final int queued = await enqueueMangaOcrTargets(
-      context: context,
-      appModel: widget.appModel,
-      registry: widget.registry,
-      targets: targets,
-      enginesOverride: widget.enginesOverride,
-      lensGate: widget.lensGate,
-    );
+    final int queued = await widget.enqueue(context, targets);
     if (!mounted) return;
     if (queued == 0) {
       // 没有可用引擎 / 用户没同意上传：留在面板里，可以改完设置再试。

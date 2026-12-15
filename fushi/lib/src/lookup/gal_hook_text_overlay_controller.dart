@@ -89,7 +89,8 @@ String galLineTtsErrorText(Object error) => switch (error) {
   _ => t.audiobook_tts_failure_bad_response,
 };
 
-class GalHookTextOverlayController extends ChangeNotifier {
+class GalHookTextOverlayController extends ChangeNotifier
+    implements GalHookTextStylePresetActions {
   static const Duration _geometryAdmissionTimeout = Duration(seconds: 1);
   static const Duration _attachedSyncTimeout = Duration(seconds: 2);
   static final RegExp _captureReasonPattern = RegExp(r'^[a-z0-9_]{1,64}$');
@@ -386,6 +387,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
       ));
 
   /// 方案簿的现值（设置页列方案用）；还没接上偏好来源时是空簿。
+  @override
   GalHookTextStylePresetBook get stylePresetBook =>
       _stylePresets?.book ?? GalHookTextStylePresetBook.empty;
 
@@ -397,6 +399,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
 
   /// 正在跑的这局游戏在库里的名字（方案页告诉用户「会记到哪个游戏头上」）；不在库里时
   /// 是 exe 文件名，没有游戏身份为 null。
+  @override
   String? get stylePresetGameLabel {
     final String? exe = stylePresetGameKey == null
         ? null
@@ -414,6 +417,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
   }
 
   /// 把当前样式存成新方案并改用它；有游戏在跑时这个游戏记住它。
+  @override
   Future<void> saveStylePreset(String name) async {
     final GalHookTextStylePresetService presets = _requireStylePresets;
     await _afterStylePresetChange(
@@ -422,6 +426,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
   }
 
   /// 改用方案 [id]；有游戏在跑时这个游戏记住它。
+  @override
   Future<void> activateStylePreset(String id) async {
     final GalHookTextStylePresetService presets = _requireStylePresets;
     await _afterStylePresetChange(
@@ -430,6 +435,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
   }
 
   /// 不再使用方案（样式原样留着）；有游戏在跑时同时解除这个游戏的绑定。
+  @override
   Future<void> releaseStylePreset() async {
     final GalHookTextStylePresetService presets = _requireStylePresets;
     await _afterStylePresetChange(
@@ -437,11 +443,13 @@ class GalHookTextOverlayController extends ChangeNotifier {
     );
   }
 
+  @override
   Future<void> renameStylePreset(String id, String name) async {
     await _requireStylePresets.rename(id, name);
     notifyListeners();
   }
 
+  @override
   Future<void> deleteStylePreset(String id) async {
     await _requireStylePresets.delete(id);
     notifyListeners();

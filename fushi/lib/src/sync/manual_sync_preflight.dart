@@ -9,9 +9,21 @@ library;
 import 'package:flutter/widgets.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 
-import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+
+/// 前置检查要从宿主读的两样东西（AppModel 实现）：查通道启用用的库、呈现提示用的主导航器。
+///
+/// 窄接口而不是整个 AppModel：本文件被设置 CLI（`asset_transfer_cli`）与 ctl 路由 import，
+/// 直接读 AppModel 会把它连进 lib/ 的大 import 环（import_cycle_guard_test）。
+abstract interface class ManualSyncPreflightHost {
+  /// 当前 Profile 的库。
+  FushiDatabase get database;
+
+  /// 主窗口的导航器（取前台 context 呈现同步提示 / 冲突对话框）。
+  GlobalKey<NavigatorState> get navigatorKey;
+}
 
 /// 前置检查通过后已开跑的一次手动同步。
 ///
@@ -34,7 +46,7 @@ typedef StartedManualSync = ({Future<ManualSyncOutcome> outcome});
 /// [appModel] 取值推迟到模块门与在飞检查之后：这两道只看同步层的全局真值，不碰 app
 /// 状态，主界面 / 数据库还没就绪时也照样先把原因说清楚。
 Future<StartedManualSync> startManualSyncWhenRunnable({
-  required AppModel Function() appModel,
+  required ManualSyncPreflightHost Function() appModel,
   required Future<void> Function() focusMainWindow,
   required Future<ManualSyncOutcome> Function(BuildContext ui) start,
   Set<SyncAssetChannelScope>? onlyChannels,

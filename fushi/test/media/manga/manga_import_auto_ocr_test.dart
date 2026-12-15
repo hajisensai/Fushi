@@ -31,6 +31,8 @@ import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
+import '../../helpers/dart_decl_ast.dart' show DartSource;
+
 /// 两页的 `.mokuro` 样本；[recognized] = 第一页带一个文字块（自带文字层）。
 String _writeMokuro(String srcDir, {required bool recognized}) {
   final Directory images = Directory(p.join(srcDir, 'images'))
@@ -307,18 +309,9 @@ void main() {
   });
 
   test('识别状态：每份 manga.json 只读一次，整批在后台 isolate 上读（源码守卫）', () {
-    final String source = _source(
-      'lib/src/media/manga/library/manga_book_ocr.dart',
-    );
-    final int start = source.indexOf(
-      'Future<List<MangaBookOcrStatus>> readMangaOcrStatuses(',
-    );
-    final int end = source.indexOf(
-      'Future<List<MangaBookOcrStatus>> loadMangaOcrStatusesForBooks(',
-    );
-    expect(start, greaterThanOrEqualTo(0));
-    expect(end, greaterThan(start));
-    final String body = source.substring(start, end);
+    final String body = DartSource.library(
+      'lib/src/media/manga/library/manga_ocr_status.dart',
+    ).bodyCode('readMangaOcrStatuses');
     expect(body, contains('computeWithRoots('));
     // 主 isolate 这一侧不读、不解析 manga.json。
     expect(body, isNot(contains('readMangaOcrResultState(')));
