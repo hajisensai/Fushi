@@ -305,11 +305,18 @@ void main() {
           const FushiClientUrl(url: 'http://10.0.0.3:38765'),
         ],
       );
-      final List<FushiClientUrl> before = await repo.getFushiClientUrls();
+      // FushiClientUrl 没有值相等：按落盘形状（toJson）比，逐字段都算。
+      List<Map<String, dynamic>> stored(List<FushiClientUrl> rows) =>
+          <Map<String, dynamic>>[
+            for (final FushiClientUrl r in rows) r.toJson(),
+          ];
+      final List<Map<String, dynamic>> before = stored(
+        await repo.getFushiClientUrls(),
+      );
 
       Future<void> expectUntouched(Future<Object?> call, Matcher thrown) async {
         await expectLater(call, thrown);
-        expect(await repo.getFushiClientUrls(), before);
+        expect(stored(await repo.getFushiClientUrls()), before);
       }
 
       // url / enabled 都合法，但 lookup 不是 bool。
