@@ -147,6 +147,7 @@ import 'package:fushi/src/diagnostics/status_monitor.dart';
 import 'package:fushi/src/pages/implementations/status_monitor_overlay.dart';
 import 'package:fushi/src/diagnostics/native_attribution_probe.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart';
+import 'package:fushi/src/diagnostics/manga_page_diag.dart';
 import 'package:fushi/src/diagnostics/ui_activity_probe.dart';
 import 'package:fushi/src/diagnostics/diag_channels.dart';
 import 'package:fushi/src/diagnostics/previous_exit_log.dart';
@@ -900,6 +901,8 @@ void main([List<String> args = const <String>[]]) {
           srsMemoryProbe,
           srsOpLedgerProbe,
           UiActivityProbe.probe,
+          // 漫画页图服务窗口汇总（拍板台 rResx7cznQ）：降采样 / 原图、字节数、原图尺寸、在飞数。
+          MangaPageDiag.probe,
           // 原生内存归因（BUG-4075 证据缺口 ⑩）：各线程 CPU、匿名映射分组、malloc 越档详细 dump。
           threadCpuProbe,
           nativeMapsProbe,
