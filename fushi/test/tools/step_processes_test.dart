@@ -18,6 +18,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_local_runner.dart';
@@ -527,6 +528,7 @@ void main() {
       required bool hang,
       Duration timeout = const Duration(minutes: 3),
       bool cancel = false,
+      bool expire = false,
     }) async {
       final File s = suite(hang: hang);
       final File pidFile = File('${tmp.path}/orphan.pid');
@@ -537,7 +539,7 @@ void main() {
       );
       expect(await runner.prepare((_) {}), isNull);
       final IOSink err = File('${tmp.path}/err.log').openWrite();
-      final SchedLocalBatch batch = runner.start(
+      SchedLocalBatch start() => runner.start(
         SchedLocalBatchRequest(
           task: 't1',
           files: <String>[s.path],
@@ -546,18 +548,65 @@ void main() {
           stderrLog: err,
         ),
       );
-      if (cancel) {
-        await untilReal(
-          () => pidFile.existsSync() && pidFile.readAsStringSync().isNotEmpty,
-          what: 'the orphan was started',
-          timeout: const Duration(minutes: 2),
+      // Keep process creation, streams, polling and cleanup on real time.
+      // Only the scheduler's budget timer runs on a virtual clock. The
+      // runner deducts launch time, so its requested delay must fall between
+      // the remaining outer budget and the full budget.
+      final FakeAsync clock = FakeAsync();
+      final Zone timerZone = clock.run((FakeAsync _) => Zone.current);
+      final Stopwatch elapsed = Stopwatch()..start();
+      final List<Duration> deadlines = <Duration>[];
+      Timer schedule(
+        Zone self,
+        ZoneDelegate parent,
+        Zone zone,
+        Duration duration,
+        void Function() callback,
+      ) {
+        if (duration > timeout || duration < timeout - elapsed.elapsed) {
+          return parent.createTimer(zone, duration, callback);
+        }
+        deadlines.add(duration);
+        return timerZone.createTimer(
+          duration,
+          zone.bindCallbackGuarded(callback),
         );
-        await batch.cancel();
       }
-      final SchedLocalRun run = await batch.done.timeout(
-        const Duration(minutes: 4),
-      );
-      await err.close();
+
+      final SchedLocalBatch batch = expire
+          ? runZoned(
+              start,
+              zoneSpecification: ZoneSpecification(createTimer: schedule),
+            )
+          : start();
+      final SchedLocalRun run;
+      try {
+        if (cancel || expire) {
+          await untilReal(
+            () => pidFile.existsSync() && pidFile.readAsStringSync().isNotEmpty,
+            what: 'the orphan was started',
+            timeout: const Duration(minutes: 2),
+          );
+          if (expire) {
+            final int child = int.parse(pidFile.readAsStringSync());
+            expect(deadlines, hasLength(1));
+            const Duration tick = Duration(microseconds: 1);
+            clock.elapse(deadlines.single - tick);
+            expect(clock.nonPeriodicTimerCount, 1);
+            expect(_alive(child), isTrue, reason: 'no early termination');
+            clock.elapse(tick);
+            expect(clock.nonPeriodicTimerCount, 0);
+          } else {
+            await batch.cancel();
+          }
+        }
+        run = await batch.done.timeout(const Duration(minutes: 4));
+      } catch (_) {
+        await batch.cancel();
+        rethrow;
+      } finally {
+        await err.close();
+      }
       expect(
         pidFile.existsSync(),
         isTrue,
@@ -579,8 +628,10 @@ void main() {
       final ({SchedLocalRun run, int orphan}) r = await runBatch(
         hang: true,
         timeout: const Duration(seconds: 90),
+        expire: true,
       );
       expect(r.run.infraError, contains('timed out'));
+      expect(r.run.cancelled, isFalse);
       await _gone(r.orphan);
     }, timeout: const Timeout(Duration(minutes: 5)));
 
