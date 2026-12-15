@@ -71,6 +71,7 @@ const Set<String> _textToolbars = <String>{
   'CupertinoDesktopTextSelectionToolbar',
   'CupertinoTextSelectionToolbar',
   'AdaptiveTextSelectionToolbar',
+  'GlassEditMenu',
 };
 
 ArgumentList? _argsOf(AstNode node) => switch (node) {
