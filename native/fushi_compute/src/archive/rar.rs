@@ -8,7 +8,8 @@
 //! 不做：
 //! - RAR 2.9–4.x 包里自带的非标准 RARVM 过滤器程序（包里带的任意字节码；现行 WinRAR / unrar
 //!   同样不跑）→ [status::ARCHIVE_UNSUPPORTED]。
-//! - 符号链接 / 硬链接 / 文件副本等重定向条目：跳过不写（与 zip / 7z 的符号链接同一口径）。
+//! - 符号链接 / 硬链接 / 文件副本等重定向条目：一律跳过不写（zip / 7z 给软件包用的
+//!   [super::extract_flags] 在 RAR 上不生效：没有用 RAR 发行的软件包）。
 //!
 //! 内存：解码器工作区与 RAR 5 / 7 字典都按 [RAR_MEMORY_LIMIT] 设上限（RAR 7 的字典最大能声明
 //! 64 GiB，不可信的包不能让它照单分配），超了报 [status::ARCHIVE_TOO_LARGE]。
@@ -330,6 +331,9 @@ mod tests {
             max_total_bytes: 0,
             max_entries: 0,
             cancel: None,
+            restore_unix_mode: false,
+            restore_symlinks: false,
+            progress: None,
         }
     }
 

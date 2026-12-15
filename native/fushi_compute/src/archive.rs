@@ -21,14 +21,23 @@
 //!
 //! 安全：条目路径一律相对、不含 `..` / 盘符 / 绝对路径 / `:`（NTFS 备用流）/ NUL，否则整包
 //! 报 [status::ARCHIVE_UNSAFE_ENTRY]（下载物与用户拖进来的包都是不可信输入）；符号链接条目
-//! 跳过不写；解出总字节数与文件数按调用方给的上限**按实际写出量**强制（声明大小可以谎报）。
+//! 缺省跳过不写；解出总字节数与文件数按调用方给的上限**按实际写出量**强制（声明大小可以谎报）。
+//!
+//! 软件包（[extract_flags]）：本机语音引擎这类「钉版 + sha256 校验过」的发行包是要拿来运行的，
+//! 包里的 Unix 可执行位与符号链接（`libfoo.so -> libfoo.so.1`）丢了就起不来。调用方按包的来源
+//! 逐次打开 [extract_flags::UNIX_MODE] / [extract_flags::SYMLINKS]，导入链路一律不开。还原只在
+//! Unix 上生效（Windows 的包里没有这两样）；zip 与 7z 支持，RAR 不支持（没有这种发行包）。
+//!
+//! 进度：调用方可给一块 `[u64; 2]`（已写出文件数、字节数），解包过程中原子地更新，另一个线程 /
+//! isolate 随时读，不需要回调跨边界。
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
 
@@ -56,6 +65,18 @@ pub mod encryption {
     /// 条目表本身加密（7z `-mhe=on` / rar `-hp`）：不给口令什么都读不出，条目数 / 大小报 0。
     pub const HEADERS: i32 = 2;
 }
+
+/// [ffc_archive_extract] 的 `flags` 位。
+pub mod extract_flags {
+    /// 还原条目的 Unix 权限位（只取 rwx 九位，属主恒可读写）。
+    pub const UNIX_MODE: u32 = 1;
+    /// 还原符号链接：目标必须是相对路径且按字面不越出解包根；已建成链接的路径之下不再写任何条目。
+    pub const SYMLINKS: u32 = 1 << 1;
+    pub const ALL: u32 = UNIX_MODE | SYMLINKS;
+}
+
+/// 符号链接目标（条目内容）的长度上限：Linux 的 `PATH_MAX`。
+const LINK_TARGET_MAX: usize = 4096;
 
 /// 指纹取样：文件头尾各这么多字节。
 const FINGERPRINT_SAMPLE: u64 = 1 << 20;
@@ -98,6 +119,12 @@ pub struct ExtractOptions<'a> {
     /// 解出文件数上限（0 = 不限）。
     pub max_entries: u64,
     pub cancel: Option<&'a AtomicU32>,
+    /// 还原 Unix 权限位（[extract_flags::UNIX_MODE]）。
+    pub restore_unix_mode: bool,
+    /// 还原符号链接（[extract_flags::SYMLINKS]）。
+    pub restore_symlinks: bool,
+    /// 进度出口：`[已写出文件数, 已写出字节数]`，写出过程中更新。
+    pub progress: Option<&'a [AtomicU64; 2]>,
 }
 
 /// 解包统计。
@@ -305,12 +332,25 @@ struct Meter {
     max_entries: u64,
     files: Cell<u64>,
     bytes: Cell<u64>,
+    /// 调用方的进度出口。裸指针而不是借用：RAR 的写出端要求 `'static`（[rar]），带不了生命周期。
+    /// 指向的内存在整次 [extract] 期间有效，[Meter] 不会活过 [extract]。
+    progress: Option<*const [AtomicU64; 2]>,
 }
 
 impl Meter {
+    fn publish(&self) {
+        if let Some(progress) = self.progress {
+            // SAFETY: 见字段说明——指针来自 ExtractOptions::progress 的借用，extract 返回前有效。
+            let [files, bytes] = unsafe { &*progress };
+            files.store(self.files.get(), Ordering::Relaxed);
+            bytes.store(self.bytes.get(), Ordering::Relaxed);
+        }
+    }
+
     /// 记一个要写出的文件。
     fn add_file(&self) -> Result<(), FfiError> {
         self.files.set(self.files.get() + 1);
+        self.publish();
         if self.max_entries > 0 && self.files.get() > self.max_entries {
             return Err(status::ARCHIVE_TOO_LARGE.into());
         }
@@ -320,6 +360,7 @@ impl Meter {
     /// 记 `n` 个要写出的字节（写之前记：超限的那一块不落盘）。
     fn add_bytes(&self, n: usize) -> Result<(), FfiError> {
         self.bytes.set(self.bytes.get().saturating_add(n as u64));
+        self.publish();
         if self.max_total_bytes > 0 && self.bytes.get() > self.max_total_bytes {
             return Err(status::ARCHIVE_TOO_LARGE.into());
         }
@@ -341,6 +382,14 @@ struct Sink<'a> {
     cancel: Option<&'a AtomicU32>,
     meter: Rc<Meter>,
     buf: Vec<u8>,
+    restore_unix_mode: bool,
+    restore_symlinks: bool,
+    /// 这次解包建成的符号链接（相对路径）。之后的条目不许落在它们之下或顶替它们。
+    links: RefCell<HashSet<PathBuf>>,
+    /// 已建成的链接的目标「当目录穿过」的路径（相对解包根，见 [LinkTarget::via]）。它们不许
+    /// 再被建成链接：目标按字面不越出解包根，只有在字面路径上没有别的链接时才等于实际解析
+    /// 不越出——`hop -> up/..` 而 `up -> ..` 时，`hop` 实际指到根外。
+    traversed: RefCell<HashSet<PathBuf>>,
 }
 
 /// 写一个条目失败的原因：读端（解码 / 解密）出错要由调用方按「是否加密」定性。
@@ -360,9 +409,23 @@ impl<'a> Sink<'a> {
                 max_entries: opts.max_entries,
                 files: Cell::new(0),
                 bytes: Cell::new(0),
+                progress: opts.progress.map(std::ptr::from_ref),
             }),
             buf: vec![0u8; COPY_CHUNK],
+            restore_unix_mode: opts.restore_unix_mode && cfg!(unix),
+            restore_symlinks: opts.restore_symlinks && cfg!(unix),
+            links: RefCell::default(),
+            traversed: RefCell::default(),
         }
+    }
+
+    /// 条目路径不经过、也不顶替这次建成的符号链接。
+    fn clear_of_links(&self, rel: &Path) -> Result<(), FfiError> {
+        let links = self.links.borrow();
+        if !links.is_empty() && rel.ancestors().any(|a| links.contains(a)) {
+            return Err(status::ARCHIVE_UNSAFE_ENTRY.into());
+        }
+        Ok(())
     }
 
     fn cancelled(&self) -> bool {
@@ -389,6 +452,7 @@ impl<'a> Sink<'a> {
         if self.cancelled() {
             return Err(status::CANCELLED.into());
         }
+        self.clear_of_links(rel)?;
         self.meter.add_file()?;
         let target = self.dest.join(rel);
         if let Some(parent) = target.parent() {
@@ -397,7 +461,53 @@ impl<'a> Sink<'a> {
         File::create(&target).map_err(|e| FfiError::io("write archive entry", e))
     }
 
-    fn write(&mut self, rel: &Path, reader: &mut dyn Read) -> Result<(), WriteError> {
+    /// 写一个符号链接条目（只在 [Self::restore_symlinks] 时调）：`reader` 的内容是链接目标。
+    /// 目标不是「相对、按字面不越出解包根」的路径、目标穿过已建成的链接、链接的位置是之前
+    /// 某个链接的目标要穿过的目录，或链接的位置已经有东西 → `UNSAFE_ENTRY`。由此每个建成的
+    /// 链接实际解析都在解包根之内（不论条目先后）。
+    fn link(&self, rel: &Path, reader: &mut dyn Read) -> Result<(), WriteError> {
+        let mut raw = Vec::new();
+        reader
+            .take(LINK_TARGET_MAX as u64 + 1)
+            .read_to_end(&mut raw)
+            .map_err(WriteError::Read)?;
+        let unsafe_entry = || WriteError::Status(status::ARCHIVE_UNSAFE_ENTRY.into());
+        let link_target = safe_link_target(rel, &raw).ok_or_else(unsafe_entry)?;
+        if self.cancelled() {
+            return Err(WriteError::Status(status::CANCELLED.into()));
+        }
+        self.clear_of_links(rel).map_err(WriteError::Status)?;
+        {
+            let links = self.links.borrow();
+            if link_target.via.iter().any(|v| links.contains(v))
+                || self.traversed.borrow().contains(rel)
+            {
+                return Err(unsafe_entry());
+            }
+        }
+        self.meter.add_file().map_err(WriteError::Status)?;
+        let at = self.dest.join(rel);
+        let io_error = |e| WriteError::Status(FfiError::io("write archive entry", e));
+        if let Some(parent) = at.parent() {
+            fs::create_dir_all(parent).map_err(io_error)?;
+        }
+        if fs::symlink_metadata(&at).is_ok() {
+            return Err(unsafe_entry());
+        }
+        make_symlink(&link_target.target, &at).map_err(io_error)?;
+        self.links.borrow_mut().insert(rel.to_path_buf());
+        self.traversed.borrow_mut().extend(link_target.via);
+        Ok(())
+    }
+
+    /// 写一个文件条目。`mode`：条目表里的 Unix 模式（没有就 `None`），只在
+    /// [Self::restore_unix_mode] 时用。
+    fn write(
+        &mut self,
+        rel: &Path,
+        reader: &mut dyn Read,
+        mode: Option<u32>,
+    ) -> Result<(), WriteError> {
         let mut out = self.create(rel).map_err(WriteError::Status)?;
         loop {
             let n = match reader.read(&mut self.buf) {
@@ -413,8 +523,84 @@ impl<'a> Sink<'a> {
             out.write_all(&self.buf[..n])
                 .map_err(|e| WriteError::Status(FfiError::io("write archive entry", e)))?;
         }
+        if let (true, Some(mode)) = (self.restore_unix_mode, mode) {
+            set_unix_mode(&out, mode)
+                .map_err(|e| WriteError::Status(FfiError::io("write archive entry", e)))?;
+        }
         Ok(())
     }
+}
+
+/// 把 `mode` 的 rwx 九位设到刚写完的文件上（属主恒可读写：装完还要能改、能删）。
+#[cfg(unix)]
+fn set_unix_mode(file: &File, mode: u32) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    file.set_permissions(fs::Permissions::from_mode((mode & 0o777) | 0o600))
+}
+
+#[cfg(not(unix))]
+fn set_unix_mode(_file: &File, _mode: u32) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn make_symlink(target: &Path, at: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, at)
+}
+
+/// 非 Unix 上 [Sink::restore_symlinks] 恒为 false，走不到这里。
+#[cfg(not(unix))]
+fn make_symlink(_target: &Path, _at: &Path) -> io::Result<()> {
+    Err(io::Error::from(io::ErrorKind::Unsupported))
+}
+
+/// 校验过的符号链接目标。
+#[derive(Debug, PartialEq, Eq)]
+pub struct LinkTarget {
+    /// 原样的目标路径（写进链接）。
+    pub target: PathBuf,
+    /// 按字面走目标时当目录穿过的路径（相对解包根）：具名段后面还有段的，走到它为止的前缀。
+    /// 这些位置是真实目录（或还不存在）时，字面解析才等于实际解析。
+    pub via: Vec<PathBuf>,
+}
+
+/// 校验符号链接 `rel` 的目标 `raw`（条目内容）：合法 UTF-8、非空、不超过 [LINK_TARGET_MAX]、
+/// 相对路径（`/` 分隔）、从链接所在目录按字面走完不越出解包根。字面不越界只在穿过的路径
+/// （[LinkTarget::via]）上没有链接时才等于实际不越界，这一半由 [Sink::link] 对照已建成的链接查。
+pub fn safe_link_target(rel: &Path, raw: &[u8]) -> Option<LinkTarget> {
+    if raw.is_empty() || raw.len() > LINK_TARGET_MAX {
+        return None;
+    }
+    let target = std::str::from_utf8(raw).ok()?;
+    if target.starts_with('/') || target.contains(['\\', '\0', ':']) {
+        return None;
+    }
+    let mut at: PathBuf = rel.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut via = Vec::new();
+    let mut named = false;
+    let mut segments = target.split('/').peekable();
+    while let Some(segment) = segments.next() {
+        match segment {
+            "" | "." => {}
+            ".." => {
+                if !at.pop() {
+                    return None;
+                }
+            }
+            _ => {
+                at.push(segment);
+                named = true;
+                if segments.peek().is_some() {
+                    via.push(at.clone());
+                }
+            }
+        }
+    }
+    // 一个具名段都没有（`.`、`..`）= 指向某个目录自身，发行包里不会有。
+    named.then(|| LinkTarget {
+        target: PathBuf::from(target),
+        via,
+    })
 }
 
 /// 归一条目路径：`\` 当分隔符，去掉空段与 `.`。返回 `None` = 不安全；`Some(None)` = 空路径
@@ -509,13 +695,18 @@ fn extract_zip(
         return Err(status::ARCHIVE_PASSWORD_REQUIRED.into());
     }
     for (i, name) in names.iter().enumerate() {
-        let (is_file, encrypted) = {
+        let (is_file, is_symlink, encrypted, mode) = {
             let entry = archive
                 .by_index_data(i)
                 .map_err(|e| FfiError::bad_input(format!("archive: {e}")))?;
-            (entry.is_file(), entry.encrypted())
+            (
+                entry.is_file(),
+                entry.is_symlink(),
+                entry.encrypted(),
+                entry.unix_mode(),
+            )
         };
-        if !is_file {
+        if !is_file && !(is_symlink && sink.restore_symlinks) {
             continue;
         }
         let Some(rel) = sink.admit(name)? else {
@@ -529,7 +720,12 @@ fn extract_zip(
         } else {
             archive.by_index(i).map_err(zip_open_status)?
         };
-        match sink.write(&rel, &mut reader) {
+        let written = if is_symlink {
+            sink.link(&rel, &mut reader)
+        } else {
+            sink.write(&rel, &mut reader, mode)
+        };
+        match written {
             Ok(()) => {}
             Err(WriteError::Status(s)) => return Err(s),
             // AES 的 HMAC / ZipCrypto 漏过校验字节后的 CRC 都在读到条目末尾时才判出。
@@ -576,6 +772,13 @@ fn sevenz_is_symlink(entry: &sevenz_rust2::ArchiveEntry) -> bool {
     attrs & UNIX_EXTENSION != 0 && (attrs >> 16) & 0o170000 == 0o120000
 }
 
+/// 7z 条目的 Unix 模式：p7zip / 7-Zip 在 Unix 上打的包把它放在属性的高 16 位（带标记位）。
+fn sevenz_unix_mode(entry: &sevenz_rust2::ArchiveEntry) -> Option<u32> {
+    const UNIX_EXTENSION: u32 = 0x8000;
+    (entry.has_windows_attributes && entry.windows_attributes & UNIX_EXTENSION != 0)
+        .then(|| entry.windows_attributes >> 16)
+}
+
 fn extract_7z(path: &Path, password: Option<&str>, sink: &mut Sink<'_>) -> Result<(), FfiError> {
     use sevenz_rust2::{ArchiveReader, Error, Password};
     let pw = password.map(Password::new).unwrap_or_else(Password::empty);
@@ -604,7 +807,8 @@ fn extract_7z(path: &Path, password: Option<&str>, sink: &mut Sink<'_>) -> Resul
     }
     let mut abort: Option<FfiError> = None;
     let result = reader.for_each_entries(|entry, rd| {
-        if entry.is_directory || entry.is_anti_item || sevenz_is_symlink(entry) {
+        let is_symlink = sevenz_is_symlink(entry);
+        if entry.is_directory || entry.is_anti_item || (is_symlink && !sink.restore_symlinks) {
             return Ok(true);
         }
         let rel = match sink.admit(&entry.name) {
@@ -615,7 +819,12 @@ fn extract_7z(path: &Path, password: Option<&str>, sink: &mut Sink<'_>) -> Resul
                 return Err(Error::Other("aborted".into()));
             }
         };
-        match sink.write(&rel, rd) {
+        let written = if is_symlink {
+            sink.link(&rel, rd)
+        } else {
+            sink.write(&rel, rd, sevenz_unix_mode(entry))
+        };
+        match written {
             Ok(()) => Ok(true),
             Err(WriteError::Status(s)) => {
                 abort = Some(s);
@@ -958,13 +1167,18 @@ pub unsafe extern "C" fn ffc_archive_entry_names(
 /// - `include` / `include_len`：只解的扩展名，UTF-8、`\n` 分隔、小写带点（`.png\n.jpg`）；
 ///   长度 0 = 全解。
 /// - `max_total_bytes` / `max_entries`：按实际写出量强制的上限，0 = 不限。
+/// - `flags`：[extract_flags] 的位或（0 = 导入链路的缺省：不还原权限位、跳过符号链接）；带未定义
+///   的位报 INVALID_ARGUMENT。
 /// - `cancel`：可空的取消标志（与 `ffc_hash_cancel` 同一种），每个条目、每块拷贝前查一次。
+/// - `progress`：可空的进度出口，指向调用方的 `[u64; 2]`（已写出文件数、字节数），解包过程中
+///   原子地更新（Relaxed），别的线程 / isolate 可以随时读。
 /// - 成功时 `out_files` / `out_bytes` 写解出的文件数与字节数。
 ///
 /// 返回 OK，或 [status] 的负数码。失败时已写出的文件不回滚。
 ///
 /// # Safety
-/// 各指针按长度可读；`cancel` 非空时指向 4 字节对齐、调用期间有效的 `u32`；出参可写。
+/// 各指针按长度可读；`cancel` 非空时指向 4 字节对齐、调用期间有效的 `u32`；`progress` 非空时
+/// 指向 8 字节对齐、调用期间有效、可写的两个 `u64`；出参可写。
 #[no_mangle]
 pub unsafe extern "C" fn ffc_archive_extract(
     path: *const u8,
@@ -977,7 +1191,9 @@ pub unsafe extern "C" fn ffc_archive_extract(
     include_len: usize,
     max_total_bytes: u64,
     max_entries: u64,
+    flags: u32,
     cancel: *const u32,
+    progress: *mut u64,
     out_files: *mut u64,
     out_bytes: *mut u64,
 ) -> i32 {
@@ -989,7 +1205,7 @@ pub unsafe extern "C" fn ffc_archive_extract(
             (Ok(p), Ok(d)) => (p, d),
             (Err(s), _) | (_, Err(s)) => return s.report(),
         };
-        if path.is_empty() || dest.is_empty() {
+        if path.is_empty() || dest.is_empty() || flags & !extract_flags::ALL != 0 {
             return status::INVALID_ARGUMENT;
         }
         let password = if password_len == 0 {
@@ -1014,6 +1230,10 @@ pub unsafe extern "C" fn ffc_archive_extract(
             max_total_bytes,
             max_entries,
             cancel: cancel_flag(cancel),
+            restore_unix_mode: flags & extract_flags::UNIX_MODE != 0,
+            restore_symlinks: flags & extract_flags::SYMLINKS != 0,
+            // SAFETY: 调用方保证非空时指向对齐、调用期间有效的两个 u64；AtomicU64 与 u64 布局相同。
+            progress: (!progress.is_null()).then(|| &*(progress as *const [AtomicU64; 2])),
         };
         match extract(Path::new(path), Path::new(dest), &opts) {
             Ok(stats) => {
@@ -1063,6 +1283,9 @@ mod tests {
             max_total_bytes: 0,
             max_entries: 0,
             cancel: None,
+            restore_unix_mode: false,
+            restore_symlinks: false,
+            progress: None,
         }
     }
 
@@ -1369,7 +1592,9 @@ mod tests {
                 0,
                 0,
                 0,
+                0,
                 std::ptr::null(),
+                std::ptr::null_mut(),
                 files,
                 bytes,
             )
@@ -1385,6 +1610,291 @@ mod tests {
         assert_eq!(run(PASSWORD, &mut files, &mut bytes), status::OK);
         assert_eq!(files, 4);
         assert_pages(&dir);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn ffi_extract_reports_progress_and_rejects_unknown_flags() {
+        let path = fixture("plain.7z");
+        let path_s = path.to_str().unwrap();
+        let dir = temp_dir("ffi_progress");
+        let dest = dir.to_str().unwrap();
+        let (mut files, mut bytes) = (0u64, 0u64);
+        let mut progress = [0u64; 2];
+        let mut run = |flags: u32| unsafe {
+            ffc_archive_extract(
+                path_s.as_ptr(),
+                path_s.len(),
+                dest.as_ptr(),
+                dest.len(),
+                std::ptr::null(),
+                0,
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                flags,
+                std::ptr::null(),
+                progress.as_mut_ptr(),
+                &mut files,
+                &mut bytes,
+            )
+        };
+        assert_eq!(run(1 << 7), status::INVALID_ARGUMENT);
+        assert_eq!(run(extract_flags::ALL), status::OK);
+        assert_eq!(files, 4);
+        assert_eq!(progress, [files, bytes]);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn progress_tracks_what_was_written() {
+        for name in ["plain.zip", "plain.7z", "rar/m3_default.rar"] {
+            let dir = temp_dir("progress");
+            let progress = [AtomicU64::new(0), AtomicU64::new(0)];
+            let mut o = opts(None);
+            o.progress = Some(&progress);
+            let stats = extract(&fixture(name), &dir, &o).unwrap();
+            assert_eq!(progress[0].load(Ordering::Relaxed), stats.files, "{name}");
+            assert_eq!(progress[1].load(Ordering::Relaxed), stats.bytes, "{name}");
+            assert!(stats.bytes > 0, "{name}");
+            fs::remove_dir_all(dir).ok();
+        }
+    }
+
+    #[test]
+    fn link_targets_must_stay_inside_the_root() {
+        let ok = |rel: &str, target: &str| {
+            safe_link_target(Path::new(rel), target.as_bytes()).map(|t| t.target)
+        };
+        assert_eq!(
+            ok("lib/libfoo.so", "libfoo.so.1"),
+            Some(PathBuf::from("libfoo.so.1"))
+        );
+        assert_eq!(
+            ok("a/b/link", "../c/real"),
+            Some(PathBuf::from("../c/real"))
+        );
+        assert_eq!(ok("link", "./dir/real"), Some(PathBuf::from("./dir/real")));
+        // 穿过的目录（相对解包根）：具名段后面还有段的前缀；`..` 退回去的不算新穿过。
+        let via = |rel: &str, target: &str| {
+            safe_link_target(Path::new(rel), target.as_bytes())
+                .unwrap()
+                .via
+        };
+        assert_eq!(via("lib/libfoo.so", "libfoo.so.1"), Vec::<PathBuf>::new());
+        assert_eq!(
+            via("a/b/link", "../c/d/real"),
+            vec![PathBuf::from("a/c"), PathBuf::from("a/c/d")]
+        );
+        assert_eq!(
+            via("hop", "engine/lib/up/../x"),
+            vec![
+                PathBuf::from("engine"),
+                PathBuf::from("engine/lib"),
+                PathBuf::from("engine/lib/up"),
+            ]
+        );
+        for (rel, target) in [
+            ("link", "../outside"),
+            ("a/link", "../../outside"),
+            ("a/link", "b/../../../outside"),
+            ("link", "/etc/passwd"),
+            ("link", "C:/Windows"),
+            ("link", "a\\b"),
+            ("link", ""),
+            ("link", "."),
+            ("a/link", ".."),
+        ] {
+            assert_eq!(ok(rel, target), None, "{rel} -> {target}");
+        }
+        assert_eq!(
+            safe_link_target(Path::new("link"), &[0xff, 0xfe]),
+            None,
+            "非 UTF-8"
+        );
+        assert_eq!(
+            safe_link_target(Path::new("link"), "a/".repeat(LINK_TARGET_MAX).as_bytes()),
+            None,
+            "过长"
+        );
+    }
+
+    /// 一个「软件包」zip：可执行文件、普通文件、指向同目录文件的符号链接，外加 `extra` 里的
+    /// 符号链接（名字 → 目标）与其后的文件条目。
+    fn software_zip(dir: &Path, extra_links: &[(&str, &str)], extra_files: &[&str]) -> PathBuf {
+        let archive = dir.join("package.zip");
+        let mut w = zip::ZipWriter::new(File::create(&archive).unwrap());
+        let plain = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        w.start_file("engine/run", plain.unix_permissions(0o755))
+            .unwrap();
+        w.write_all(b"#!/bin/sh\n").unwrap();
+        w.start_file("engine/lib/libfoo.so.1", plain.unix_permissions(0o644))
+            .unwrap();
+        w.write_all(b"elf").unwrap();
+        w.add_symlink("engine/lib/libfoo.so", "libfoo.so.1", plain)
+            .unwrap();
+        for (name, target) in extra_links {
+            w.add_symlink(*name, *target, plain).unwrap();
+        }
+        for name in extra_files {
+            w.start_file(*name, plain).unwrap();
+            w.write_all(b"x").unwrap();
+        }
+        w.finish().unwrap();
+        archive
+    }
+
+    #[cfg(unix)]
+    fn software_opts<'a>() -> ExtractOptions<'a> {
+        let mut o = opts(None);
+        o.restore_unix_mode = true;
+        o.restore_symlinks = true;
+        o
+    }
+
+    #[test]
+    fn imports_skip_symlinks_and_ignore_modes() {
+        let dir = temp_dir("import_links");
+        let archive = software_zip(&dir, &[], &[]);
+        let out = dir.join("out");
+        let stats = extract(&archive, &out, &opts(None)).unwrap();
+        assert_eq!(stats.files, 2);
+        assert!(out.join("engine/run").is_file());
+        assert!(fs::symlink_metadata(out.join("engine/lib/libfoo.so")).is_err());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(out.join("engine/run"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o111, 0, "导入链路不还原可执行位");
+        }
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    fn assert_software_layout(out: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |rel: &str| fs::metadata(out.join(rel)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode("engine/run"), 0o755);
+        assert_eq!(mode("engine/lib/libfoo.so.1"), 0o644);
+        let link = out.join("engine/lib/libfoo.so");
+        assert!(
+            fs::symlink_metadata(&link)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(fs::read_link(&link).unwrap(), Path::new("libfoo.so.1"));
+        assert_eq!(fs::read(&link).unwrap(), b"elf");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn software_zip_keeps_exec_bits_and_symlinks() {
+        let dir = temp_dir("software_zip");
+        let archive = software_zip(&dir, &[], &[]);
+        let out = dir.join("out");
+        let stats = extract(&archive, &out, &software_opts()).unwrap();
+        assert_eq!(stats.files, 3);
+        assert_software_layout(&out);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn software_7z_keeps_exec_bits_and_symlinks() {
+        use sevenz_rust2::{ArchiveEntry, ArchiveWriter};
+        let dir = temp_dir("software_7z");
+        let archive = dir.join("package.7z");
+        let mut w = ArchiveWriter::create(&archive).unwrap();
+        // p7zip 的 Unix 扩展：属性高 16 位放 st_mode，0x8000 是标记位。
+        let unix = |name: &str, mode: u32| {
+            let mut entry = ArchiveEntry::new_file(name);
+            entry.has_windows_attributes = true;
+            entry.windows_attributes = 0x8000 | (mode << 16);
+            entry
+        };
+        w.push_archive_entry(unix("engine/run", 0o100755), Some(&b"#!/bin/sh\n"[..]))
+            .unwrap();
+        w.push_archive_entry(unix("engine/lib/libfoo.so.1", 0o100644), Some(&b"elf"[..]))
+            .unwrap();
+        w.push_archive_entry(
+            unix("engine/lib/libfoo.so", 0o120777),
+            Some(&b"libfoo.so.1"[..]),
+        )
+        .unwrap();
+        w.finish().unwrap();
+
+        let out = dir.join("out");
+        let stats = extract(&archive, &out, &software_opts()).unwrap();
+        assert_eq!(stats.files, 3);
+        assert_software_layout(&out);
+
+        let skipped = dir.join("skipped");
+        assert_eq!(extract(&archive, &skipped, &opts(None)).unwrap().files, 2);
+        assert!(fs::symlink_metadata(skipped.join("engine/lib/libfoo.so")).is_err());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[cfg(unix)]
+    fn assert_unsafe(name: &str, links: &[(&str, &str)], files: &[&str]) {
+        let dir = temp_dir(name);
+        let archive = software_zip(&dir, links, files);
+        assert_eq!(
+            code(extract(&archive, &dir.join("out"), &software_opts())),
+            Err(status::ARCHIVE_UNSAFE_ENTRY),
+            "{name}"
+        );
+        assert!(!dir.join("evil.txt").exists(), "{name}");
+        fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn software_package_links_resolve_inside_the_root() {
+        // 链接目标按字面就越出解包根。
+        assert_unsafe("link_escape", &[("engine/up", "../../outside")], &[]);
+
+        // 每个链接按字面都不越界，但第二个穿过第一个：`up` 指到 `engine`，`hop` 实际指到根外。
+        // 先建被穿过的、后建穿过它的。
+        assert_unsafe(
+            "link_chain",
+            &[
+                ("engine/lib/up", "../../engine"),
+                ("hop", "engine/lib/up/../.."),
+            ],
+            &[],
+        );
+        // 反过来：先建穿过者（那时 `up` 还不存在），再把被穿过的位置建成链接。
+        assert_unsafe(
+            "link_chain_reversed",
+            &[
+                ("hop", "engine/lib/up/../.."),
+                ("engine/lib/up", "../../engine"),
+            ],
+            &[],
+        );
+
+        // 链接合规（指向根内的目录），但之后的条目要沿它写。
+        assert_unsafe(
+            "link_through",
+            &[("engine/data", "lib")],
+            &["engine/data/evil.txt"],
+        );
+
+        // 顶替已建成的链接（名字写法不同、归一后同名：zip 写端不许字面重名）。
+        assert_unsafe("link_replace", &[], &["engine/lib/./libfoo.so"]);
+
+        // 合规的链接串照常建：`b -> a`、`c -> b`（指向链接本身不算穿过）。
+        let dir = temp_dir("link_ok_chain");
+        let archive = software_zip(&dir, &[("engine/b", "run"), ("engine/c", "b")], &[]);
+        let out = dir.join("out");
+        assert_eq!(extract(&archive, &out, &software_opts()).unwrap().files, 5);
+        assert_eq!(fs::read(out.join("engine/c")).unwrap(), b"#!/bin/sh\n");
         fs::remove_dir_all(dir).ok();
     }
 }

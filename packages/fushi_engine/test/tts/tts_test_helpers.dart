@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
+import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 
 /// 16-bit PCM WAV。[dataSizeField] 覆盖 data 块头里写的长度（模拟流式 WAV）。
 Uint8List buildWav({
@@ -158,3 +160,53 @@ Future<void> waitFor(
 /// 让在途异步工作有机会推进（用于断言「什么都没发生」）。
 Future<void> settle([int ms = 100]) =>
     Future<void>.delayed(Duration(milliseconds: ms));
+
+/// 安装器测试用的解包点替身：探测报「不加密的 zip，[entryCount] 个条目、[unpackedSize] 字节」，
+/// 真要解时交给 [onExtract]（往 `destDir` 写出假的引擎、记下收到的参数、挂起等取消……）。
+/// 暂存、并入目标目录、失败清理仍是真的 [ArchiveUnpacker]。
+ArchiveUnpacker fakePackageUnpacker(
+  FutureOr<void> Function(
+    String archivePath,
+    String destDir,
+    ArchiveNativeExtractOptions options,
+  )
+  onExtract, {
+  int entryCount = 3,
+  int unpackedSize = 300,
+}) => ArchiveUnpacker(
+  probe: (String archivePath) async => FfcArchiveInfo(
+    format: FfcArchiveFormat.zip,
+    encryption: FfcArchiveEncryption.none,
+    entryCount: entryCount,
+    unpackedSize: unpackedSize,
+    fingerprint: '',
+  ),
+  nativeExtract:
+      (
+        String archivePath,
+        String destDir,
+        ArchiveNativeExtractOptions options,
+      ) async {
+        await onExtract(archivePath, destDir, options);
+        options.onProgress?.call(entryCount, unpackedSize);
+        return FfcArchiveExtractStats(files: entryCount, bytes: unpackedSize);
+      },
+);
+
+/// 「包坏了」的原生解包失败（[fakePackageUnpacker] 的 `onExtract` 里抛）。
+FfcArchiveException corruptPackage(String archivePath) => FfcArchiveException(
+  FfcArchiveFailure.corrupt,
+  archivePath,
+  FfiStatus.badInput,
+);
+
+/// 挂起到 [options] 的取消令牌置位，然后按原生库的口径抛「已取消」。
+Future<void> hangUntilCancelled(ArchiveNativeExtractOptions options) {
+  final Completer<void> done = Completer<void>();
+  options.cancel!.listen(
+    () => done.completeError(
+      const NativeCallCancelled('ffc_archive_extract', FfiStatus.cancelled),
+    ),
+  );
+  return done.future;
+}

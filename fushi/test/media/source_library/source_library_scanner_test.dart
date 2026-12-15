@@ -34,7 +34,7 @@ import 'package:fushi_engine/media/source_library/source_entry_store.dart'
 import 'package:fushi_engine/media/manga/manga_archive_importer.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart'
-    show ArchiveUnpacker;
+    show ArchiveNativeExtractOptions, ArchiveUnpacker;
 import 'package:fushi_compute/fushi_compute.dart'
     show
         FfcArchiveEncryption,
@@ -178,12 +178,9 @@ ArchiveUnpacker _hookedUnpacker(Future<void> Function() onExtract) {
     nativeExtract:
         (
           String archivePath,
-          String destDir, {
-          String? password,
-          Set<String> includeExtensions = const <String>{},
-          int maxTotalBytes = 0,
-          int maxEntries = 0,
-        }) async {
+          String destDir,
+          ArchiveNativeExtractOptions options,
+        ) async {
           await onExtract();
           throw FfcArchiveException(FfcArchiveFailure.corrupt, archivePath, -3);
         },

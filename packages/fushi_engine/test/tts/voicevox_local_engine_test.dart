@@ -3,54 +3,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_engine/tts/local/local_package_unpack.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
 import 'package:fushi_engine/tts/local/voicevox_local_engine.dart';
+import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'tts_test_helpers.dart';
-
-class _DoneProcess implements Process {
-  _DoneProcess(this._code);
-  final int _code;
-
-  @override
-  Future<int> get exitCode => Future<int>.value(_code);
-  @override
-  int get pid => 1;
-  @override
-  Stream<List<int>> get stdout => const Stream<List<int>>.empty();
-  @override
-  Stream<List<int>> get stderr => const Stream<List<int>>.empty();
-  @override
-  IOSink get stdin => throw UnimplementedError();
-  @override
-  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) => true;
-}
-
-/// 一直跑到被 kill 的解压子进程（取消 / 「删除」等它退出）。
-class _HangingProcess implements Process {
-  final Completer<int> _exit = Completer<int>();
-  int kills = 0;
-
-  @override
-  Future<int> get exitCode => _exit.future;
-  @override
-  int get pid => 2;
-  @override
-  Stream<List<int>> get stdout => const Stream<List<int>>.empty();
-  @override
-  Stream<List<int>> get stderr => const Stream<List<int>>.empty();
-  @override
-  IOSink get stdin => throw UnimplementedError();
-  @override
-  bool kill([ProcessSignal signal = ProcessSignal.sigterm]) {
-    kills++;
-    if (!_exit.isCompleted) _exit.complete(-1);
-    return true;
-  }
-}
 
 String _sha(List<int> bytes) => sha256.convert(bytes).toString();
 
@@ -135,43 +97,6 @@ void main() {
     );
   });
 
-  test('extract commands per platform', () {
-    List<String> exes(VoicevoxArchiveFormat f, String os) =>
-        voicevoxExtractCommands(
-          format: f,
-          archive: 'a',
-          dest: 'd',
-          os: os,
-          windowsTar: r'C:\Windows\System32\tar.exe',
-        ).map((VoicevoxExtractCommand c) => c.executable).toList();
-    expect(exes(VoicevoxArchiveFormat.zip, 'windows'), <String>[
-      r'C:\Windows\System32\tar.exe',
-    ]);
-    expect(exes(VoicevoxArchiveFormat.sevenZip, 'macos'), <String>[
-      '/usr/bin/tar',
-    ]);
-    expect(exes(VoicevoxArchiveFormat.zip, 'linux'), <String>[
-      'unzip',
-      'bsdtar',
-      'python3',
-    ]);
-    expect(exes(VoicevoxArchiveFormat.sevenZip, 'linux'), <String>[
-      '7z',
-      '7za',
-      '7zz',
-      'bsdtar',
-    ]);
-    expect(
-      voicevoxExtractCommands(
-        format: VoicevoxArchiveFormat.sevenZip,
-        archive: 'a.7z',
-        dest: '/x',
-        os: 'linux',
-      ).first.arguments,
-      <String>['x', '-y', '-o/x', 'a.7z'],
-    );
-  });
-
   test('layout found at engine root or one level down', () {
     final String flat = p.join(tmp.path, 'flat');
     _writeEngine(p.join(flat, 'engine'));
@@ -204,12 +129,14 @@ void main() {
     final List<int> part2 = utf8.encode('PART-TWO');
     late VoicevoxPackage pkg;
     late List<Uri> fetched;
-    late List<List<String>> spawned;
+    late List<String> extracted;
+    late List<ArchiveNativeExtractOptions> extractOptions;
     String? joinedAtExtract;
 
     setUp(() {
       fetched = <Uri>[];
-      spawned = <List<String>>[];
+      extracted = <String>[];
+      extractOptions = <ArchiveNativeExtractOptions>[];
       joinedAtExtract = null;
       pkg = VoicevoxPackage(
         accel: VoicevoxAccel.nvidia,
@@ -222,15 +149,14 @@ void main() {
     });
 
     VoicevoxInstaller installer({
-      int extractExit = 0,
+      bool extractFails = false,
       bool writeEngine = true,
       List<int>? servePart1,
+      LocalPackageLimits limits = kVoicevoxPackageLimits,
     }) => VoicevoxInstaller(
       httpClientFactory: () => HttpClient(),
       manifest: kVoicevoxManifest,
-      os: 'windows',
-      run: (String exe, List<String> args) async =>
-          (exitCode: 0, output: 'bsdtar 3.7 - libarchive 3.7 liblzma/5.4'),
+      limits: limits,
       open: (HttpClient client, Uri uri, Map<String, String> headers) async {
         fetched.add(uri);
         final List<int> body = uri.path.endsWith('e.001.vvppp')
@@ -242,13 +168,17 @@ void main() {
           headers: <String, String>{'content-length': '${body.length}'},
         );
       },
-      spawn: (String exe, List<String> args) async {
-        spawned.add(<String>[exe, ...args]);
-        final String archive = args[args.indexOf('-xf') + 1];
+      unpacker: fakePackageUnpacker((
+        String archive,
+        String dest,
+        ArchiveNativeExtractOptions options,
+      ) {
+        extracted.add(archive);
+        extractOptions.add(options);
         joinedAtExtract = File(archive).readAsStringSync();
-        if (writeEngine) _writeEngine(args[args.indexOf('-C') + 1]);
-        return _DoneProcess(extractExit);
-      },
+        if (writeEngine) _writeEngine(dest);
+        if (extractFails) throw corruptPackage(archive);
+      }),
     );
 
     test('downloads parts, joins split zip, extracts, cleans up', () async {
@@ -267,6 +197,7 @@ void main() {
       expect(fetched.first.host, 'github.com');
       expect(joinedAtExtract, 'PART-ONE|PART-TWO');
       expect(inst.receivedBytes, part1.length + part2.length);
+      expect(inst.extractProgress?.fraction, 1.0);
       expect(
         Directory(p.join(root, 'downloads')).listSync(),
         isEmpty,
@@ -284,11 +215,83 @@ void main() {
       );
       expect(layout, isNull);
       expect(inst.failure, VoicevoxInstallFailure.corrupt);
-      expect(spawned, isEmpty);
+      expect(extracted, isEmpty);
+    });
+
+    test(
+      'unpacks as a software package under the limits it was given',
+      () async {
+        const LocalPackageLimits limits = LocalPackageLimits(
+          maxTotalBytes: 5 * 1024 * 1024 * 1024,
+          maxEntries: 4321,
+        );
+        final VoicevoxInstaller inst = installer(limits: limits);
+        expect(
+          await inst.install(root: p.join(tmp.path, 'l'), pkg: pkg),
+          isNotNull,
+        );
+        final ArchiveNativeExtractOptions options = extractOptions.single;
+        // 上限是这一次调用的参数：几个 GB 的引擎包用自己的数，导入链路的上限不动。
+        expect(options.maxTotalBytes, limits.maxTotalBytes);
+        expect(options.maxEntries, limits.maxEntries);
+        expect(options.softwarePackage, isTrue, reason: '可执行位与符号链接要还原');
+        expect(options.cancel, isNotNull);
+        expect(options.onProgress, isNotNull);
+        expect(options.includeExtensions, isEmpty);
+      },
+    );
+
+    test('default limits cover the real packages', () {
+      final Iterable<VoicevoxPackage> all =
+          <VoicevoxEngineManifest>[kVoicevoxManifest, kAivisSpeechManifest]
+              .expand((VoicevoxEngineManifest m) => m.packages.values)
+              .expand((List<VoicevoxPackage> x) => x);
+      for (final VoicevoxPackage pkg in all) {
+        // 压缩包本身就有几个 GB：上限至少留出四倍的解出空间。
+        expect(
+          kVoicevoxPackageLimits.maxTotalBytes,
+          greaterThan(pkg.totalBytes * 4),
+          reason: pkg.parts.first.name,
+        );
+      }
+    });
+
+    test('a package over the limit is an extraction failure', () async {
+      final VoicevoxInstaller inst = VoicevoxInstaller(
+        httpClientFactory: () => HttpClient(),
+        manifest: kVoicevoxManifest,
+        open: (HttpClient client, Uri uri, Map<String, String> headers) async {
+          final List<int> body = uri.path.endsWith('e.001.vvppp')
+              ? part1
+              : part2;
+          return ResumableDownloadResponse.bytes(
+            statusCode: 200,
+            body: body,
+            headers: <String, String>{'content-length': '${body.length}'},
+          );
+        },
+        unpacker: fakePackageUnpacker((
+          String archive,
+          String dest,
+          ArchiveNativeExtractOptions options,
+        ) {
+          _writeEngine(dest);
+          throw FfcArchiveException(
+            FfcArchiveFailure.tooLarge,
+            archive,
+            FfiStatus.computeArchiveTooLarge,
+          );
+        }),
+      );
+      final String root = p.join(tmp.path, 'big');
+      expect(await inst.install(root: root, pkg: pkg), isNull);
+      expect(inst.failure, VoicevoxInstallFailure.extractFailed);
+      expect(inst.detail, contains('tooLarge'));
+      expect(_uuidAt(root), isNull);
     });
 
     test('extractor failure and missing layout are reported', () async {
-      VoicevoxInstaller inst = installer(extractExit: 2);
+      VoicevoxInstaller inst = installer(extractFails: true);
       expect(await inst.install(root: p.join(tmp.path, 'a'), pkg: pkg), isNull);
       expect(inst.failure, VoicevoxInstallFailure.extractFailed);
       inst = installer(writeEngine: false);
@@ -302,7 +305,7 @@ void main() {
         final String root = p.join(tmp.path, 'swap');
         _writeEngine(p.join(root, 'engine'), uuid: 'uuid-old');
         // 解压器写出了一份「看起来完整」的引擎再报错：不能被当成装好了。
-        final VoicevoxInstaller inst = installer(extractExit: 2);
+        final VoicevoxInstaller inst = installer(extractFails: true);
         expect(await inst.install(root: root, pkg: pkg), isNull);
         expect(inst.failure, VoicevoxInstallFailure.extractFailed);
         expect(_uuidAt(root), 'uuid-old');
@@ -318,7 +321,7 @@ void main() {
       'fresh install that fails leaves nothing that looks installed',
       () async {
         final String root = p.join(tmp.path, 'fresh');
-        final VoicevoxInstaller inst = installer(extractExit: 2);
+        final VoicevoxInstaller inst = installer(extractFails: true);
         expect(await inst.install(root: root, pkg: pkg), isNull);
         expect(_uuidAt(root), isNull);
         expect(Directory(p.join(root, 'engine')).existsSync(), isFalse);
@@ -356,12 +359,11 @@ void main() {
       () async {
         final String root = p.join(tmp.path, 'cancel');
         _writeEngine(p.join(root, 'engine'), uuid: 'uuid-old');
-        final _HangingProcess proc = _HangingProcess();
+        int cancels = 0;
         final Completer<void> extracting = Completer<void>();
         final VoicevoxInstaller inst = VoicevoxInstaller(
           httpClientFactory: () => HttpClient(),
           manifest: kVoicevoxManifest,
-          os: 'windows',
           open:
               (HttpClient client, Uri uri, Map<String, String> headers) async {
                 final List<int> body = uri.path.endsWith('e.001.vvppp')
@@ -373,11 +375,16 @@ void main() {
                   headers: <String, String>{'content-length': '${body.length}'},
                 );
               },
-          spawn: (String exe, List<String> args) async {
-            _writeEngine(args[args.indexOf('-C') + 1]);
+          unpacker: fakePackageUnpacker((
+            String archive,
+            String dest,
+            ArchiveNativeExtractOptions options,
+          ) {
+            _writeEngine(dest);
+            options.cancel!.listen(() => cancels++);
             extracting.complete();
-            return proc;
-          },
+            return hangUntilCancelled(options);
+          }),
         );
         final Future<VoicevoxInstallLayout?> run = inst.install(
           root: root,
@@ -388,14 +395,17 @@ void main() {
         expect(await inst.install(root: root, pkg: pkg), isNull);
         await extracting.future;
         await inst.cancelAndWait();
-        expect(proc.kills, 1);
+        expect(cancels, 1);
         expect(await run, isNull);
         expect(inst.step, VoicevoxInstallStep.cancelled);
         expect(inst.isBusy, isFalse);
         expect(_uuidAt(root), 'uuid-old');
         expect(
-          Directory(p.join(root, kVoicevoxStagingSubdir)).existsSync(),
-          isFalse,
+          Directory(
+            root,
+          ).listSync().map((FileSystemEntity e) => p.basename(e.path)),
+          unorderedEquals(<String>['engine', 'downloads']),
+          reason: '暂存目录与解包点自己的半成品目录都清掉了',
         );
       },
     );
@@ -412,26 +422,46 @@ void main() {
       ]);
     });
 
-    test('7z on Windows needs a tar with lzma', () async {
+    test('7z packages take the same path on every platform', () async {
+      final List<int> body = utf8.encode('7z-bytes');
+      final VoicevoxPackage sevenZip = VoicevoxPackage(
+        accel: VoicevoxAccel.cpu,
+        format: VoicevoxArchiveFormat.sevenZip,
+        parts: <VoicevoxPackagePart>[
+          VoicevoxPackagePart(
+            'Engine-Linux-x64.7z.001',
+            body.length,
+            _sha(body),
+          ),
+        ],
+      );
+      String? unpacked;
       final VoicevoxInstaller inst = VoicevoxInstaller(
         httpClientFactory: () => HttpClient(),
         manifest: kAivisSpeechManifest,
-        os: 'windows',
-        run: (String exe, List<String> args) async =>
-            (exitCode: 0, output: 'bsdtar 3.5.2 - libarchive 3.5.2 zlib/1.2.5'),
         open: (HttpClient c, Uri u, Map<String, String> h) async =>
-            fail('should not download'),
-        spawn: (String exe, List<String> args) async =>
-            fail('should not extract'),
+            ResumableDownloadResponse.bytes(
+              statusCode: 200,
+              body: body,
+              headers: <String, String>{'content-length': '${body.length}'},
+            ),
+        unpacker: fakePackageUnpacker((
+          String archive,
+          String dest,
+          ArchiveNativeExtractOptions options,
+        ) {
+          unpacked = p.basename(archive);
+          _writeEngine(p.join(dest, 'Linux-x64'), command: 'run');
+        }),
       );
-      expect(
-        await inst.install(
-          root: p.join(tmp.path, 'd'),
-          pkg: kAivisSpeechManifest.packages['windows-x64']!.single,
-        ),
-        isNull,
+      final VoicevoxInstallLayout? layout = await inst.install(
+        root: p.join(tmp.path, 'd'),
+        pkg: sevenZip,
       );
-      expect(inst.failure, VoicevoxInstallFailure.noExtractor);
+      // 单卷 7z 原样交给解包点（`.7z.001` 由原生库按分卷认），不拼接、不探测系统工具。
+      expect(unpacked, 'Engine-Linux-x64.7z.001');
+      expect(layout?.executable, endsWith('run'));
+      expect(inst.failure, isNull);
     });
   });
 
@@ -538,7 +568,7 @@ void main() {
         ],
       );
       final VoicevoxEngineManifest manifest = testManifest(gpu);
-      int extractExit = 0;
+      bool extractFails = false;
       final MemoryPrefStore prefs = MemoryPrefStore();
       final VoicevoxLocalEngine e = VoicevoxLocalEngine(
         prefs: prefs,
@@ -549,17 +579,20 @@ void main() {
         installer: VoicevoxInstaller(
           httpClientFactory: () => HttpClient(),
           manifest: manifest,
-          os: 'windows',
           open: (HttpClient c, Uri u, Map<String, String> h) async =>
               ResumableDownloadResponse.bytes(
                 statusCode: 200,
                 body: body,
                 headers: <String, String>{'content-length': '${body.length}'},
               ),
-          spawn: (String exe, List<String> args) async {
-            _writeEngine(args[args.indexOf('-C') + 1]);
-            return _DoneProcess(extractExit);
-          },
+          unpacker: fakePackageUnpacker((
+            String archive,
+            String dest,
+            ArchiveNativeExtractOptions options,
+          ) {
+            _writeEngine(dest);
+            if (extractFails) throw corruptPackage(archive);
+          }),
         ),
       );
       await e.setAccel(VoicevoxAccel.nvidia);
@@ -569,7 +602,7 @@ void main() {
 
       // 想换回 CPU 但重装失败：磁盘上还是 GPU 包，已装档位不变、照样带 --use_gpu。
       await e.setAccel(VoicevoxAccel.cpu);
-      extractExit = 2;
+      extractFails = true;
       expect(await e.install(installDir: tmp.path), isFalse);
       expect(e.settings.accel, VoicevoxAccel.cpu);
       expect(e.settings.installedAccel, VoicevoxAccel.nvidia);
@@ -593,7 +626,7 @@ void main() {
           ],
         );
         final VoicevoxEngineManifest manifest = testManifest(gpu);
-        int extractExit = 0;
+        bool extractFails = false;
         final VoicevoxLocalEngine e = VoicevoxLocalEngine(
           prefs: MemoryPrefStore(),
           httpClientFactory: () => HttpClient(),
@@ -603,17 +636,20 @@ void main() {
           installer: VoicevoxInstaller(
             httpClientFactory: () => HttpClient(),
             manifest: manifest,
-            os: 'windows',
             open: (HttpClient c, Uri u, Map<String, String> h) async =>
                 ResumableDownloadResponse.bytes(
                   statusCode: 200,
                   body: body,
                   headers: <String, String>{'content-length': '${body.length}'},
                 ),
-            spawn: (String exe, List<String> args) async {
-              _writeEngine(args[args.indexOf('-C') + 1]);
-              return _DoneProcess(extractExit);
-            },
+            unpacker: fakePackageUnpacker((
+              String archive,
+              String dest,
+              ArchiveNativeExtractOptions options,
+            ) {
+              _writeEngine(dest);
+              if (extractFails) throw corruptPackage(archive);
+            }),
           ),
         );
         final String first = p.join(tmp.path, 'first');
@@ -624,7 +660,7 @@ void main() {
         expect(e.settings.installedAccel, VoicevoxAccel.cpu);
 
         // 换到新位置但装失败：旧位置那份能用的引擎仍是记录里的安装，「删除」找得到它。
-        extractExit = 2;
+        extractFails = true;
         expect(await e.install(installDir: second), isFalse);
         expect(e.settings.dir, installedDir);
         expect(e.settings.installedAccel, VoicevoxAccel.cpu);
@@ -653,7 +689,7 @@ void main() {
         ],
       );
       final VoicevoxEngineManifest manifest = testManifest(gpu);
-      final _HangingProcess proc = _HangingProcess();
+      int cancels = 0;
       final Completer<void> extracting = Completer<void>();
       final VoicevoxLocalEngine e = VoicevoxLocalEngine(
         prefs: MemoryPrefStore(),
@@ -664,18 +700,22 @@ void main() {
         installer: VoicevoxInstaller(
           httpClientFactory: () => HttpClient(),
           manifest: manifest,
-          os: 'windows',
           open: (HttpClient c, Uri u, Map<String, String> h) async =>
               ResumableDownloadResponse.bytes(
                 statusCode: 200,
                 body: body,
                 headers: <String, String>{'content-length': '${body.length}'},
               ),
-          spawn: (String exe, List<String> args) async {
-            _writeEngine(args[args.indexOf('-C') + 1]);
+          unpacker: fakePackageUnpacker((
+            String archive,
+            String dest,
+            ArchiveNativeExtractOptions options,
+          ) {
+            _writeEngine(dest);
+            options.cancel!.listen(() => cancels++);
             extracting.complete();
-            return proc;
-          },
+            return hangUntilCancelled(options);
+          }),
         ),
       );
       bool installReturned = false;
@@ -687,7 +727,7 @@ void main() {
       await e.remove(deleteFiles: true);
       expect(installReturned, isTrue, reason: '删除要等安装真正退出');
       expect(await install, isFalse);
-      expect(proc.kills, 1);
+      expect(cancels, 1);
       expect(
         Directory(p.join(tmp.path, 'voicevox_engine')).existsSync(),
         isFalse,
