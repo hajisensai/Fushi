@@ -780,6 +780,50 @@ TextStyle fushiMastheadSegmentLabelStyle(BuildContext context) =>
 const double kFushiMastheadActionExtent = FushiPageTitleMetrics.actionExtent;
 const double kFushiMastheadActionGap = FushiPageTitleMetrics.actionGap;
 
+/// 页头大字顶栏（M3E）的主位按钮（库页「导入」、首页头像 + 配置）交给动作组
+/// 排：主位接在外露动作之后、「⋮」之前，「⋮」恒在整行最末端（2026-12-15 用户
+/// 拍板，M3 顶栏惯例）。由 `FushiFloatingChromeBar` 挂，动作组
+/// （`FushiShellHeaderActions` / 零散动作）读；主位不进「⋮」收纳。
+/// 本身与设计系统无关的布局通道（Apple 主位仍在自己的槽里）。
+class FushiMastheadTrailingScope extends InheritedWidget {
+  const FushiMastheadTrailingScope({
+    required this.trailing,
+    required this.extent,
+    required super.child,
+    super.key,
+  });
+
+  /// 主位按钮；null = 没有。
+  final Widget? trailing;
+
+  /// 主位占的宽（动作组按它从收纳预算里扣）。
+  final double extent;
+
+  static FushiMastheadTrailingScope? maybeOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<FushiMastheadTrailingScope>();
+
+  @override
+  bool updateShouldNotify(FushiMastheadTrailingScope oldWidget) =>
+      oldWidget.trailing != trailing || oldWidget.extent != extent;
+}
+
+/// 动作组 [items] 里插入主位 [trailing]：末项是「⋮」（自适应溢出钮或页面自带
+/// 的「⋯」）时插在它前面，否则接在最后。
+List<Widget> fushiMastheadItemsWithTrailing(
+  List<Widget> items,
+  Widget trailing, {
+  required bool Function(Widget item) isOverflow,
+}) {
+  if (items.isNotEmpty && isOverflow(items.last)) {
+    return <Widget>[
+      ...items.take(items.length - 1),
+      trailing,
+      items.last,
+    ];
+  }
+  return <Widget>[...items, trailing];
+}
+
 /// 页头大字顶栏右侧的动作组：按钮平铺、不垫胶囊底（用户 2026-11-12「去掉
 /// 胶囊」），悬停 / 按压 / 焦点反馈由按钮本体自己画。这里只给每颗 48 的最小
 /// 命中区与间隙。[items] 是已经按宽度收过「⋯」的结果（见
@@ -801,6 +845,11 @@ class FushiMastheadActionGroup extends StatelessWidget {
           for (int i = 0; i < items.length; i++) ...<Widget>[
             if (i > 0) const SizedBox(width: kFushiMastheadActionGap),
             ConstrainedBox(
+              // 按项的 key 认身份（没有 key 的按位置）：项在组里换下标（「⋮」
+              // 出没、主位插在它前面）时不重建，保住按钮自身状态。
+              key: items[i].key == null
+                  ? null
+                  : ValueKey<Object>(('masthead-action', items[i].key!)),
               constraints: const BoxConstraints(
                 minWidth: kFushiMastheadActionExtent,
                 minHeight: kFushiMastheadActionExtent,

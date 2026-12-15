@@ -723,7 +723,6 @@ const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/src/pages/implementations/home_dashboard_page.dart': 1,
   'lib/src/pages/implementations/home_video_page.dart': 1,
   'lib/src/pages/implementations/kavita/kavita_server_settings_section.dart': 1,
-  'lib/src/pages/implementations/module_settings_view.dart': 1,
   'lib/src/pages/implementations/music/apple/apple_music_recommend_layout.part.dart':
       1,
   'lib/src/pages/implementations/music/music_now_playing_bar.dart': 1,

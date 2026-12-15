@@ -5442,9 +5442,16 @@ void main() {
     await tester.pumpWidget(buildApp());
     await pumpDashboard(tester);
 
+    // 窄窗有主位（头像）时其余动作全收进「⋮」，右上角只留 头像 + ⋮（2026-12-15
+    // 用户）：守那颗「⋮」（同一行的页头动作，随页头一起移出 / 弹回）。
     final Finder stats = find.byKey(
-      const ValueKey<String>('home-toolbar-stats'),
+      const ValueKey<String>('fushi-header-overflow-menu'),
       skipOffstage: false,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('home-toolbar-stats')),
+      findsNothing,
+      reason: '窄窗统计收进「⋮」',
     );
     expect(stats.hitTestable(), findsOneWidget);
     // 重设计首页的主列表是 CustomScrollView（色块 sliver），不是 ListView。

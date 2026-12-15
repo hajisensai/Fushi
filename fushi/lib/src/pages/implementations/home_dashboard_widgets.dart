@@ -1085,7 +1085,7 @@ class HomeWeekBars extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) =>
-      FushiSkinSwitch(apple: _buildApple, material: _buildMaterial);
+      FushiContentSkinSwitch(apple: _buildApple, material: _buildMaterial);
 
   Widget _buildMaterial(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -1555,12 +1555,14 @@ class _HomeTodayGoalPagerState extends State<HomeTodayGoalPager>
   }
 }
 
-/// 首页学习头部在两套设计系统下的取值（页面级皮肤契约，[fushiStyleBySkin]）。
+/// 首页学习头部（目标环、头部文字、整行点按）的取值（页面级皮肤契约）。按内容层选
+/// （[fushiStyleByContentSkin]）：Apple 设计系统与 Fushi 设计（非墨水屏）都取 Apple
+/// 实现（强调色取主题色），墨水屏取 M3E。
 sealed class _HomeWidgetsSkin implements FushiSkinStyle {
   const _HomeWidgetsSkin();
 
   static _HomeWidgetsSkin of(BuildContext context) =>
-      fushiStyleBySkin<_HomeWidgetsSkin>(
+      fushiStyleByContentSkin<_HomeWidgetsSkin>(
         context,
         material: () => const _HomeWidgetsMaterialSkin(),
         apple: () => const _HomeWidgetsAppleSkin(),

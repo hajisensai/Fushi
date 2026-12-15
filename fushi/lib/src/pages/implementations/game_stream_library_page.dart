@@ -14,7 +14,6 @@ import 'package:fushi/src/models/game_stream_lookup_layout.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/game_stream_session_opener.dart';
 import 'package:fushi/src/pages/implementations/game_stream_settings_sheet.dart';
-import 'package:fushi/src/pages/implementations/module_settings_view.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
 import 'package:fushi/src/pages/implementations/games_library_page.dart'
     show galgamePlayTimeFigure;
@@ -27,7 +26,9 @@ import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/utils/components/fushi_generated_cover.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
-import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_detail_page.dart';
+import 'package:fushi/src/sync/sync_settings_schema.dart'
+    show buildInterconnectDestination;
 import 'package:fushi/src/sync/game_stream_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -163,14 +164,8 @@ class GameStreamLibraryServices {
   static Future<void> _pushInterconnectSettings(BuildContext context) {
     return Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (BuildContext context) => Scaffold(
-          body: SafeArea(
-            child: ModuleSettingsView.route(
-              destinationId: SettingsDestinationId.interconnect,
-              title: t.settings_destination_interconnect,
-            ),
-          ),
-        ),
+        builder: (BuildContext context) =>
+            SettingsDetailPage(destination: buildInterconnectDestination()),
       ),
     );
   }

@@ -26,7 +26,7 @@
   "lookup_dictionary_servers_none_paired": "사용 안 함 · Fushi 서버를 페어링하세요",
   "lookup_dictionary_servers_one_in_use": "$name 사용 중",
   "lookup_dictionary_unified_style": "사전 스타일 통일",
-  "lookup_dictionary_unified_style_hint": "가져온 사전의 태그, 강조, 테두리를 현재 강조 색상(Material)으로 다시 칠합니다. 끄면 각 사전의 원래 색상을 유지합니다.",
+  "lookup_dictionary_unified_style_hint": "가져온 사전의 태그, 강조, 테두리를 현재 강조 색상(Fushi)으로 다시 칠합니다. 끄면 각 사전의 원래 색상을 유지합니다.",
   "lookup_history_dictionary_count": "사전 ${count}개에서 찾음",
   "lookup_history_favorite": "즐겨찾기에 추가",
   "lookup_history_more": "더 보기",

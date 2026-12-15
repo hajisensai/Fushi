@@ -149,7 +149,7 @@ void main() {
     expect(hostBuilds, 1);
   });
 
-  testWidgets('滚动跨过分组边界：只刷新页头副标题与跳转条，不重建设置行', (WidgetTester tester) async {
+  testWidgets('滚动跨过分组边界：只刷新跳转条高亮，不重建设置行', (WidgetTester tester) async {
     await pumpPage(tester);
     await tester.pumpAndSettle();
     rowBuilds = 0;
@@ -162,21 +162,30 @@ void main() {
     }
     await gesture.up();
     await tester.pumpAndSettle();
+    // 2026-12-15 用户：页头不再画「当前分组名」小字（跳转条里高亮的那枚就是它），
+    // scroll spy 只驱动跳转条的高亮。
+    final List<Widget> active = tester
+        .widgetList(
+          find.byWidgetPredicate(
+            (Widget w) =>
+                w.runtimeType.toString() == '_JumpChip' &&
+                (w as dynamic).selected == true,
+          ),
+        )
+        .toList();
+    expect(active, hasLength(1), reason: '滚过分组后跳转条应高亮当前分组（spy 确实触发过）');
+    expect(
+      ((active.single as dynamic).valueKey as ValueKey<String>).value,
+      isNot('settings-jump.perf.A'),
+      reason: '已滚离第一个分组',
+    );
     expect(
       find.descendant(
         of: find.byType(SettingsFloatingHeader),
         matching: find.textContaining('Section'),
       ),
-      findsOneWidget,
-      reason: '滚过分组后页头应粘着当前分组名（spy 确实触发过）',
-    );
-    expect(
-      find.descendant(
-        of: find.byType(SettingsFloatingHeader),
-        matching: find.text('Section A'),
-      ),
       findsNothing,
-      reason: '已滚离第一个分组',
+      reason: '页头不再重复当前分组名',
     );
     expect(rowBuilds, 0, reason: 'scroll spy 变化不该把整页设置行重建一遍');
   });

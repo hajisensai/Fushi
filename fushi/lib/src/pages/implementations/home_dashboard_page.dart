@@ -134,7 +134,11 @@ import 'package:fushi/src/media/video/video_library_overview.dart'
     show formatVideoPosition;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show ShellContentLayout, shellContentLayoutOf, shellRedesignActive;
+    show
+        ShellContentLayout,
+        shellContentLayoutOf,
+        shellRedesignActive,
+        shellShape;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
@@ -153,7 +157,10 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
         FushiMastheadPalette,
         FushiMastheadPrimaryButton,
         FushiMastheadRole,
+        fushiMastheadCompact,
         fushiMastheadRoleOf;
+import 'package:fushi/src/utils/components/glass/fushi_apple_bar_cluster.dart'
+    show fushiAppleBarCapsuleExtent;
 import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart'
     show fushiNotificationDrivesPageChrome;
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
@@ -451,21 +458,13 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill>
         child: FushiTooltip(
           message: label,
           excludeFromSemantics: true,
-          child: FushiMastheadPrimaryButton(
-            selected: false,
-            builder:
-                (
-                  BuildContext context,
-                  OutlinedBorder shape,
-                  FushiMastheadPalette palette,
-                  double extent,
-                ) => skin.mastheadButton(
-                  shape: shape,
-                  palette: palette,
-                  extent: extent,
-                  onTap: onTap,
-                  avatar: avatar,
-                ),
+          // M3E 不走页头主按钮（[FushiMastheadPrimaryButton] 带 indicator 底与
+          // 发光投影，头像外读成一道粗环）：与页头其它动作同一套无底色钮，只剩
+          // 头像圆本身（2026-12-15 用户）。Apple 仍是主按钮的中性玻璃圆钮。
+          child: skin.mastheadButton(
+            extent: chipExtent,
+            onTap: onTap,
+            avatar: avatar,
           ),
         ),
       );
@@ -489,26 +488,33 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill>
       );
     }
     // 头像右边的默认配置胶囊（只有一份配置时不出现，也不留间距）。
+    final Widget chip = skin.profileChip(
+      context,
+      masthead: masthead,
+      extent: chipExtent,
+      build:
+          ({
+            required bool floating,
+            required double extent,
+            required bool bare,
+          }) => HomeProfileChip(
+            extent: extent,
+            floating: floating,
+            bare: bare,
+            database: ref.read(appProvider).database,
+            onManageProfiles: () => ref.read(appProvider).showProfilesMenu(),
+            onSwitchProfile: (int profileId) => ref
+                .read(profileViewModelProvider.notifier)
+                .switchProfile(profileId),
+          ),
+    );
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         button,
         // Apple 窄窗页头收成小标题时配置胶囊折叠，只留头像：居中小标题不被
         // 盖住（[FushiMastheadCollapseAway]），滚回顶部再展开。
-        FushiMastheadCollapseAway(
-          child: skin.profileChip(
-            masthead: masthead,
-            build: ({required bool floating}) => HomeProfileChip(
-              extent: chipExtent,
-              floating: floating,
-              database: ref.read(appProvider).database,
-              onManageProfiles: () => ref.read(appProvider).showProfilesMenu(),
-              onSwitchProfile: (int profileId) => ref
-                  .read(profileViewModelProvider.notifier)
-                  .switchProfile(profileId),
-            ),
-          ),
-        ),
+        FushiMastheadCollapseAway(child: chip),
       ],
     );
   }
@@ -3289,8 +3295,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 下 [shellRedesignActive] 为 false）。只在 build 期间读（依赖 inherited 外壳
   /// 设置）。
   ///
-  /// Cupertino 下恒为分区卡（[_DashboardSkin.panelForm]）：海报拼贴是 M3E 的版式，
-  /// Apple 首页一律走分区卡（用户 2026-11-24「不要混搭」）。
+  /// Cupertino 与 Fushi 设计下恒为分区卡（[_DashboardSkin.panelForm]，按内容层选）：
+  /// 海报拼贴是 M3E 的版式，Apple 首页一律走分区卡（用户 2026-11-24「不要混搭」），
+  /// 2026-12-15 起 Fushi 设计的首页也用 Apple 实现，只剩墨水屏会走到海报判断。
   bool get _posterPanels =>
       _DashboardSkin.of(context).panelForm(context) ==
       _DashboardPanelForm.poster;
@@ -5098,7 +5105,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   /// 手机内容底部渐隐（H3）：MD3 悬浮底栏下面的内容不再被拦腰硬切。Apple 有
   /// 系统同款的 scroll edge 渐隐（外壳 [_appleChrome]），桌面没有底栏，都不加。
   Widget _homeBottomFade(BuildContext context, double inset, Widget child) =>
-      _DashboardSkin.of(context).bottomFade(inset, child);
+      _DashboardChromeSkin.of(context).bottomFade(inset, child);
 
   // ── 共享外壳 ────────────────────────────────────────────────────────────
 
@@ -5221,8 +5228,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       key: key,
       decoration: ShapeDecoration(
         color: card.color,
-        shape: RoundedRectangleBorder(
-          borderRadius: card.radius,
+        shape: shellShape(
+          context,
+          card.radius,
           side: eink
               ? BorderSide(color: tokens.surfaces.outline)
               : BorderSide.none,
@@ -5414,29 +5422,31 @@ enum _DashboardPanelForm {
   sectionCard,
 }
 
-/// 首页仪表盘在两套设计系统下的版式取舍（页面级皮肤契约，[fushiStyleBySkin]）。
+/// 首页仪表盘内容层（分区卡、迷你列表行、7 天柱条）的版式取舍（页面级皮肤契约）。
+///
+/// 按**内容层**选（[fushiStyleByContentSkin]）：2026-12-15 用户拍板 Fushi 设计的首页
+/// 直接用 Apple 实现（iOS 分区卡 / 小组件卡、按下变淡的迷你行、iOS 字阶），只留 Fushi
+/// 主题色当强调色——所以 Apple 设计系统与 Fushi 设计（非墨水屏）都取
+/// [_DashboardAppleSkin]，墨水屏取 [_DashboardMaterialSkin]。外壳层的取舍（底栏渐隐）
+/// 不跟内容层换，在 [_DashboardChromeSkin]。
 sealed class _DashboardSkin implements FushiSkinStyle {
   const _DashboardSkin();
 
   static _DashboardSkin of(BuildContext context) =>
-      fushiStyleBySkin<_DashboardSkin>(
+      fushiStyleByContentSkin<_DashboardSkin>(
         context,
         material: () => const _DashboardMaterialSkin(),
         apple: () => const _DashboardAppleSkin(),
       );
 
   /// 色块下面的面板形态：海报拼贴是 M3E 的版式（重设计外壳、且库页布局不是封面
-  /// 网格时；墨水屏下 [shellRedesignActive] 为 false），Apple 一律分区卡。
+  /// 网格时；墨水屏下 [shellRedesignActive] 为 false），Apple（含 Fushi 设计）一律
+  /// 分区卡。
   _DashboardPanelForm panelForm(BuildContext context);
 
   /// 近 7 天柱条下挂的星期首字母（Apple，Swift Charts 口径，[labels] 造出）；M3E
   /// 不画，为 null。
   List<String>? weekdayAxis(List<String> Function() labels);
-
-  /// 手机内容底部渐隐（MD3 悬浮底栏下面的内容不被拦腰硬切，[inset] 是底栏让出的
-  /// 高度，0 = 没有底栏不加）；Apple 有系统同款的 scroll edge 渐隐（外壳负责），
-  /// 原样返回 [child]。
-  Widget bottomFade(double inset, Widget child);
 
   /// 「继续」封面缺图时的占位底色。
   Color coverFallbackFill(BuildContext context, FushiDesignTokens tokens);
@@ -5478,19 +5488,6 @@ final class _DashboardMaterialSkin extends _DashboardSkin {
   List<String>? weekdayAxis(List<String> Function() labels) => null;
 
   @override
-  Widget bottomFade(double inset, Widget child) {
-    if (inset <= 0) return child;
-    return ShaderMask(
-      blendMode: BlendMode.dstIn,
-      shaderCallback: (Rect bounds) => homeBottomFadeGradient(
-        height: bounds.height,
-        inset: inset,
-      ).createShader(bounds),
-      child: child,
-    );
-  }
-
-  @override
   Color coverFallbackFill(BuildContext context, FushiDesignTokens tokens) =>
       tokens.surfaces.card;
 
@@ -5498,7 +5495,7 @@ final class _DashboardMaterialSkin extends _DashboardSkin {
   ({Color color, BorderRadius radius}) sectionCard(
     BuildContext context,
     FushiDesignTokens tokens,
-  ) => (color: tokens.surfaces.group, radius: FushiBorderRadius.card);
+  ) => (color: tokens.surfaces.group, radius: kHomeWidgetCardRadius);
 
   @override
   FushiAppleMetrics? miniRowSystemMetrics(BuildContext context) => null;
@@ -5530,9 +5527,6 @@ final class _DashboardAppleSkin extends _DashboardSkin {
 
   @override
   List<String>? weekdayAxis(List<String> Function() labels) => labels();
-
-  @override
-  Widget bottomFade(double inset, Widget child) => child;
 
   /// 分区卡底与 surfaces.card 同色，占位会整块消失；换中性填充。
   @override
@@ -5572,6 +5566,48 @@ final class _DashboardAppleSkin extends _DashboardSkin {
       AlignmentDirectional.topStart;
 }
 
+/// 首页仪表盘外壳层的取舍（页面级皮肤契约，[fushiStyleBySkin]）：跟着设计系统的
+/// 外壳（MD3 悬浮底栏 / Apple scroll edge）走，不随内容层（[_DashboardSkin]）换。
+sealed class _DashboardChromeSkin implements FushiSkinStyle {
+  const _DashboardChromeSkin();
+
+  static _DashboardChromeSkin of(BuildContext context) =>
+      fushiStyleBySkin<_DashboardChromeSkin>(
+        context,
+        material: () => const _DashboardMaterialChromeSkin(),
+        apple: () => const _DashboardAppleChromeSkin(),
+      );
+
+  /// 手机内容底部渐隐（MD3 悬浮底栏下面的内容不被拦腰硬切，[inset] 是底栏让出的
+  /// 高度，0 = 没有底栏不加）；Apple 有系统同款的 scroll edge 渐隐（外壳负责），
+  /// 原样返回 [child]。
+  Widget bottomFade(double inset, Widget child);
+}
+
+final class _DashboardMaterialChromeSkin extends _DashboardChromeSkin {
+  const _DashboardMaterialChromeSkin();
+
+  @override
+  Widget bottomFade(double inset, Widget child) {
+    if (inset <= 0) return child;
+    return ShaderMask(
+      blendMode: BlendMode.dstIn,
+      shaderCallback: (Rect bounds) => homeBottomFadeGradient(
+        height: bounds.height,
+        inset: inset,
+      ).createShader(bounds),
+      child: child,
+    );
+  }
+}
+
+final class _DashboardAppleChromeSkin extends _DashboardChromeSkin {
+  const _DashboardAppleChromeSkin();
+
+  @override
+  Widget bottomFade(double inset, Widget child) => child;
+}
+
 /// 首页头像钮在两套设计系统下的形态（页面级皮肤契约）。
 sealed class _AvatarSkin implements FushiSkinStyle {
   const _AvatarSkin();
@@ -5604,10 +5640,9 @@ sealed class _AvatarSkin implements FushiSkinStyle {
     required Color color,
   });
 
-  /// 页头大字主按钮位里的头像钮。
+  /// 页头大字主按钮位里的头像钮：M3E 是与页头其它动作同一套无底色圆钮（[extent]
+  /// 见方）；Apple 坐进页头主按钮（[FushiMastheadPrimaryButton]，中性玻璃圆钮）。
   Widget mastheadButton({
-    required OutlinedBorder shape,
-    required FushiMastheadPalette palette,
     required double extent,
     required VoidCallback onTap,
     required Widget avatar,
@@ -5622,10 +5657,20 @@ sealed class _AvatarSkin implements FushiSkinStyle {
   });
 
   /// 头像右边的配置胶囊：浮动工具栏里画成浮动胶囊（MD3）；页头大字里（[masthead]）
-  /// 与 Apple 导航栏里是纯钮。[build] 按是否浮动造出胶囊。
-  Widget profileChip({
+  /// 与 Apple 导航栏里是纯钮。Apple 页头里与头像、其它动作同一种玻璃钮
+  /// （[FushiAppleBarCluster] 同高胶囊），胶囊自己不铺系统 fill 底（`bare`，
+  /// 2026-12-15 用户：右上角不一致）。[extent] 是非 Apple 页头时的胶囊高度；
+  /// [build] 按是否浮动、胶囊高度与是否去底造出胶囊。
+  Widget profileChip(
+    BuildContext context, {
     required bool masthead,
-    required Widget Function({required bool floating}) build,
+    required double extent,
+    required Widget Function({
+      required bool floating,
+      required double extent,
+      required bool bare,
+    })
+    build,
   });
 }
 
@@ -5662,17 +5707,17 @@ final class _AvatarMaterialSkin extends _AvatarSkin {
 
   @override
   Widget mastheadButton({
-    required OutlinedBorder shape,
-    required FushiMastheadPalette palette,
     required double extent,
     required VoidCallback onTap,
     required Widget avatar,
   }) => Material(
-    shape: shape,
-    color: palette.indicator,
+    shape: const CircleBorder(),
+    // 不铺 indicator 底：与页头其它动作同一套无底色钮，只剩头像圆本身
+    // （2026-12-15 用户：indicator 底圈在头像外读成一道粗紫环）。
+    color: Colors.transparent,
     clipBehavior: Clip.antiAlias,
     child: InkWell(
-      customBorder: shape,
+      customBorder: const CircleBorder(),
       onTap: onTap,
       child: SizedBox.square(
         dimension: extent,
@@ -5700,10 +5745,17 @@ final class _AvatarMaterialSkin extends _AvatarSkin {
   );
 
   @override
-  Widget profileChip({
+  Widget profileChip(
+    BuildContext context, {
     required bool masthead,
-    required Widget Function({required bool floating}) build,
-  }) => build(floating: !masthead);
+    required double extent,
+    required Widget Function({
+      required bool floating,
+      required double extent,
+      required bool bare,
+    })
+    build,
+  }) => build(floating: !masthead, extent: extent, bare: false);
 }
 
 /// Apple（iOS 26 HIG / App Store 账户钮）：导航栏里一颗纯圆头像按钮，不套胶囊；
@@ -5757,18 +5809,25 @@ final class _AvatarAppleSkin extends _AvatarSkin {
 
   @override
   Widget mastheadButton({
-    required OutlinedBorder shape,
-    required FushiMastheadPalette palette,
     required double extent,
     required VoidCallback onTap,
     required Widget avatar,
-  }) => FushiPlainButton(
-    onPressed: onTap,
-    borderRadius: BorderRadius.circular(extent / 2),
-    child: SizedBox.square(
-      dimension: extent,
-      child: Center(child: avatar),
-    ),
+  }) => FushiMastheadPrimaryButton(
+    selected: false,
+    builder:
+        (
+          BuildContext context,
+          OutlinedBorder shape,
+          FushiMastheadPalette palette,
+          double extent,
+        ) => FushiPlainButton(
+          onPressed: onTap,
+          borderRadius: BorderRadius.circular(extent / 2),
+          child: SizedBox.square(
+            dimension: extent,
+            child: Center(child: avatar),
+          ),
+        ),
   );
 
   @override
@@ -5784,8 +5843,24 @@ final class _AvatarAppleSkin extends _AvatarSkin {
   );
 
   @override
-  Widget profileChip({
+  Widget profileChip(
+    BuildContext context, {
     required bool masthead,
-    required Widget Function({required bool floating}) build,
-  }) => build(floating: false);
+    required double extent,
+    required Widget Function({
+      required bool floating,
+      required double extent,
+      required bool bare,
+    })
+    build,
+  }) => masthead
+      ? build(
+          floating: false,
+          extent: fushiAppleBarCapsuleExtent(
+            context,
+            compact: fushiMastheadCompact(context),
+          ),
+          bare: true,
+        )
+      : build(floating: false, extent: extent, bare: false);
 }

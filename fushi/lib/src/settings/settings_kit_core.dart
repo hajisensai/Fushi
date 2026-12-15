@@ -6,6 +6,8 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
+    show OverlayChromeWheelForwarder;
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
@@ -1027,6 +1029,60 @@ class SettingsFloatingHeader extends StatefulWidget {
   State<SettingsFloatingHeader> createState() => _SettingsFloatingHeaderState();
 }
 
+/// 设置页头页名下的「当前分组名」一行（与设计系统无关的纯内容 / 动效层，两套
+/// 页头共用）。
+///
+/// 分组名互换只交叉淡入、**行高不动**；只有「有 ↔ 无」才按尺寸过渡。此前新旧
+/// 两行各套一层 SizeTransition 叠在 Stack 里，中段两行都只剩一半高，页头每跨一个
+/// 分组就先缩后涨约 10px，吸在页头下面的跳转条跟着上下跳（滚动抖动）。
+class SettingsHeaderSubtitleSwitcher extends StatelessWidget {
+  const SettingsHeaderSubtitleSwitcher({
+    required this.subtitle,
+    required this.style,
+    this.padding = EdgeInsets.zero,
+    super.key,
+  });
+
+  final String? subtitle;
+  final TextStyle style;
+
+  /// 有分组名时行外的留白（无分组名时一并收起）。
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? text = subtitle;
+    final bool shown = text != null && text.isNotEmpty;
+    return FushiAnimatedSize(
+      duration: fushiMotionDuration(context, FushiMotion.short),
+      curve: FushiMotion.enter,
+      alignment: AlignmentDirectional.topStart,
+      child: !shown
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: padding,
+              child: AnimatedSwitcher(
+                duration: fushiMotionDuration(context, FushiMotion.short),
+                switchInCurve: FushiMotion.enter,
+                switchOutCurve: FushiMotion.exit,
+                layoutBuilder: (Widget? current, List<Widget> previous) =>
+                    Stack(
+                      alignment: AlignmentDirectional.centerStart,
+                      children: <Widget>[...previous, ?current],
+                    ),
+                child: Text(
+                  text,
+                  key: ValueKey<String>(text),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: style,
+                ),
+              ),
+            ),
+    );
+  }
+}
+
 class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader>
     with StateResourceScope<SettingsFloatingHeader> {
   bool _collapsed = false;
@@ -1090,51 +1146,20 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader>
 
   /// 页头大字形态（与库页页头大字同一套语言）：返回键与动作组是
   /// [FushiMastheadActionGroup] 的圆角分段钮（与库页右侧动作同形），页名是
-  /// [FushiMastheadTitle] 大字，分类形状图标坐在页名后面的徽标位，当前分组名
-  /// 是页名下一行小字。随正文滚动，页名在绘制层按库页的进度曲线缩小、版面同步
+  /// [FushiMastheadTitle] 大字，分类形状图标坐在页名后面的徽标位。
+  /// 随正文滚动，页名在绘制层按库页的进度曲线缩小、版面同步
   /// 收短；滚到页头下面的正文由壳铺的 [FushiMastheadPanel] 底板遮住。
   Widget _buildMasthead(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     final double p = fushiMastheadProgressOf(
       compact: fushiMastheadCompact(context),
       motionEnabled: fushiMotionEnabled(context),
       offset: _mastheadOffset,
     );
-    final String? subtitle = widget.subtitle;
-    final Widget? pinned = widget.pinnedSubtitle;
-    final Widget subtitleLine = AnimatedSwitcher(
-      duration: fushiMotionDuration(context, FushiMotion.short),
-      switchInCurve: FushiMotion.enter,
-      switchOutCurve: FushiMotion.exit,
-      transitionBuilder: (Widget child, Animation<double> animation) =>
-          FadeTransition(
-            opacity: animation,
-            child: SizeTransition(
-              sizeFactor: animation,
-              axisAlignment: -1,
-              child: child,
-            ),
-          ),
-      child: subtitle == null || subtitle.isEmpty
-          ? const SizedBox.shrink(key: ValueKey<String>(''))
-          : Padding(
-              key: ValueKey<String>(subtitle),
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                subtitle,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: (theme.textTheme.labelLarge ?? const TextStyle())
-                    .copyWith(
-                      fontWeight: FontWeight.w700,
-                      color: fushiMastheadPaletteOf(context).strong,
-                    ),
-              ),
-            ),
-    );
     final IconData? icon = widget.leadingIcon;
     // 与音乐 / 媒体服务器二级页同一行（[FushiMastheadHeader]）：返回键 + 页名大字
-    // + 分类形状徽标 + 当前分组小字 + 平铺动作（放不下才收「⋯」）。
+    // + 分类形状徽标 + 平铺动作（放不下才收「⋯」）。不画「当前分组名」小字：
+    // 它只在有跳转条时才有值，而跳转条里高亮的那枚就是它（2026-12-15 用户：
+    // 重复了，砍掉）。
     return FushiMastheadHeader(
       title: widget.title,
       // 设置页满屏是小字行：页名用二级字阶，不用库页的 84 / w900 大字。
@@ -1142,13 +1167,7 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader>
       progress: p,
       onBack: widget.onBack,
       actions: widget.actions,
-      subtitle: pinned == null
-          ? subtitleLine
-          : Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[pinned, subtitleLine],
-            ),
+      subtitle: widget.pinnedSubtitle,
       badge: icon == null
           ? null
           : (BuildContext context, bool compact, double p) => SettingsShapeIcon(
@@ -1218,29 +1237,9 @@ class _SettingsFloatingHeaderState extends State<SettingsFloatingHeader>
                       style: TextStyle.lerp(expandedTitle, collapsedTitle, c),
                     ),
                     ?widget.pinnedSubtitle,
-                    AnimatedSwitcher(
-                      duration: fushiMotionDuration(context, FushiMotion.short),
-                      switchInCurve: FushiMotion.enter,
-                      switchOutCurve: FushiMotion.exit,
-                      transitionBuilder:
-                          (Widget child, Animation<double> animation) =>
-                              FadeTransition(
-                                opacity: animation,
-                                child: SizeTransition(
-                                  sizeFactor: animation,
-                                  axisAlignment: -1,
-                                  child: child,
-                                ),
-                              ),
-                      child: widget.subtitle == null || widget.subtitle!.isEmpty
-                          ? const SizedBox.shrink(key: ValueKey<String>(''))
-                          : Text(
-                              widget.subtitle!,
-                              key: ValueKey<String>(widget.subtitle!),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: subtitleStyle,
-                            ),
+                    SettingsHeaderSubtitleSwitcher(
+                      subtitle: widget.subtitle,
+                      style: subtitleStyle,
                     ),
                   ],
                 ),
@@ -1923,10 +1922,10 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
   /// （主题、让位 padding 等）照常由框架按依赖通知刷新。
   Widget? _body;
 
-  /// 页头只在展开态（内容在顶，与 [SettingsFloatingHeader] 同一阈值）记高度：
-  /// 收缩态的胶囊高度不同，若跟着改让位，正文会在滚动中跳一下。
+  /// 页头只在正文停在顶端时记高度：页头大字形态从偏移 0 起就随滚动收缩
+  /// （胶囊形态则在 12 之后收起），若跟着改让位，正文会在滚动中跟着跳。
   bool get _headerAtRest =>
-      !_controller.hasClients || _controller.positions.first.pixels <= 12;
+      !_controller.hasClients || _controller.positions.first.pixels <= 0;
 
   void _onHeaderHeight(double height) {
     if (mounted) _liveHeaderHeight.value = height;
@@ -2049,20 +2048,34 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
         );
       },
     );
-    final Widget column = FushiSkinSwitch(
-      material: (BuildContext context) =>
-          _buildOverlaid(context, header: header, jumpBar: jumpBar, body: body),
-      apple: (BuildContext context) => form
-          ? FushiAppleFormScope(
-              child: _buildApple(
+    // 页头 / 跳转条浮在正文上、不在正文滚动区的命中路径上：停在它们上面的
+    // 滚轮转给正文（此前鼠标在页头一带滚轮不动，「卡住」）。
+    final Widget column = OverlayChromeWheelForwarder(
+      controller: _controller,
+      child: FushiSkinSwitch(
+        material: (BuildContext context) => _buildOverlaid(
+          context,
+          header: header,
+          jumpBar: jumpBar,
+          body: body,
+        ),
+        apple: (BuildContext context) => form
+            ? FushiAppleFormScope(
+                child: _buildApple(
+                  context,
+                  jumpBar: jumpBar,
+                  body: body,
+                  canPop: canPop,
+                  form: true,
+                ),
+              )
+            : _buildApple(
                 context,
                 jumpBar: jumpBar,
                 body: body,
                 canPop: canPop,
-                form: true,
               ),
-            )
-          : _buildApple(context, jumpBar: jumpBar, body: body, canPop: canPop),
+      ),
     );
     // 独立路由页用 Scaffold（SnackBar / 键盘避让都要它）；嵌在宽屏右窗格时
     // 只铺 Material，不再套第二层 Scaffold。

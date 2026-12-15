@@ -26,7 +26,7 @@
   "lookup_dictionary_servers_none_paired": "未使用 · 先配對一部 Fushi 伺服器",
   "lookup_dictionary_servers_one_in_use": "正在使用 $name",
   "lookup_dictionary_unified_style": "統一詞典樣式",
-  "lookup_dictionary_unified_style_hint": "將匯入詞典自帶的標籤、強調字與邊框按目前強調色（Material）重新著色；關閉則保留各詞典原樣式。",
+  "lookup_dictionary_unified_style_hint": "將匯入詞典自帶的標籤、強調字與邊框按目前強調色（Fushi）重新著色；關閉則保留各詞典原樣式。",
   "lookup_history_dictionary_count": "命中 ${count} 本詞典",
   "lookup_history_favorite": "加入收藏",
   "lookup_history_more": "更多",

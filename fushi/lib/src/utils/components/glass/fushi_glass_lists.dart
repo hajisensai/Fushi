@@ -4,10 +4,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart'
+    show FushiDesignTokens;
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiCard;
 import 'package:fushi/src/utils/components/settings_shared.dart'
-    show kSettingsSegmentGap, settingsSegmentRadius;
+    show settingsSegmentRadius;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
@@ -120,9 +122,10 @@ class FushiAppleMetrics {
   /// 行尾 chevron 尺寸。
   double get chevronSize => (desktop ? 13 : 15) * scale;
 
-  /// 卡片 / 分组圆角：iOS 27 inset grouped 26（与屏幕圆角同心的胶囊感），
-  /// macOS 10（均再乘 [scale]）。
-  double get groupRadius => (desktop ? 10 : 26) * scale;
+  /// 卡片 / 分组圆角：恒取 iOS 27 inset grouped 的 26（与屏幕圆角同心的胶囊感），
+  /// 桌面档也不换成 macOS 的 10、不乘 [scale]——两套设计系统的分组卡 / 首页卡
+  /// 同一个圆角（2026-12-15 用户：以 iOS 档的大圆角为准，Fushi 与 Cupertino 一致）。
+  double get groupRadius => 26;
 
   /// 分组之间的竖直间距（分组标题在这段间距里）：iOS 27 ≈ 22。
   double get groupSpacing => (desktop ? 20 : 22) * scale;
@@ -371,6 +374,41 @@ class _FushiAppleRowState extends State<FushiAppleRow> {
         ? apple.tertiaryFill
         : (widget.background ?? Colors.transparent);
     final BorderRadius radius = widget.borderRadius ?? BorderRadius.zero;
+    final Widget row = Semantics(
+      button: interactive && widget.onTap != null,
+      selected: widget.selected,
+      enabled: widget.enabled,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: interactive ? (_) => _setPressed(true) : null,
+        onTapUp: interactive ? (_) => _setPressed(false) : null,
+        onTapCancel: interactive ? () => _setPressed(false) : null,
+        onTap: interactive ? widget.onTap : null,
+        onLongPress: interactive ? widget.onLongPress : null,
+        child: AnimatedContainer(
+          // 按下即亮、松开淡出（iOS 单元格的高亮节奏）。
+          duration: _pressed
+              ? Duration.zero
+              : fushiMotionDuration(context, Durations.short4),
+          curve: Curves.easeOut,
+          decoration: BoxDecoration(color: background, borderRadius: radius),
+          foregroundDecoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(
+              color: _focusHighlight ? apple.accent : Colors.transparent,
+              width: 2,
+            ),
+          ),
+          child: widget.child,
+        ),
+      ),
+    );
+    // 没有任何点按回调的行是纯内容行（典型：可点的卡片 / 分组格里的一行文字）：不挂
+    // FocusableActionDetector——它关着也会留一个取不到焦点的 Focus 节点，挡在外层
+    // 真正的焦点目标前面（`Focus.of` / 焦点归属取到这颗死节点）。与 M3E 行
+    // （onTap == null 时不挂 InkWell）同一口径。只看回调有无、不看 [enabled]：
+    // 启用态切换不重挂行内容。
+    if (widget.onTap == null && widget.onLongPress == null) return row;
     return FocusableActionDetector(
       enabled: widget.focusable && interactive && widget.onTap != null,
       focusNode: widget.focusNode,
@@ -395,35 +433,7 @@ class _FushiAppleRowState extends State<FushiAppleRow> {
           },
         ),
       },
-      child: Semantics(
-        button: interactive && widget.onTap != null,
-        selected: widget.selected,
-        enabled: widget.enabled,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapDown: interactive ? (_) => _setPressed(true) : null,
-          onTapUp: interactive ? (_) => _setPressed(false) : null,
-          onTapCancel: interactive ? () => _setPressed(false) : null,
-          onTap: interactive ? widget.onTap : null,
-          onLongPress: interactive ? widget.onLongPress : null,
-          child: AnimatedContainer(
-            // 按下即亮、松开淡出（iOS 单元格的高亮节奏）。
-            duration: _pressed
-                ? Duration.zero
-                : fushiMotionDuration(context, Durations.short4),
-            curve: Curves.easeOut,
-            decoration: BoxDecoration(color: background, borderRadius: radius),
-            foregroundDecoration: BoxDecoration(
-              borderRadius: radius,
-              border: Border.all(
-                color: _focusHighlight ? apple.accent : Colors.transparent,
-                width: 2,
-              ),
-            ),
-            child: widget.child,
-          ),
-        ),
-      ),
+      child: row,
     );
   }
 }
@@ -613,7 +623,9 @@ class FushiListTileControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return _GlassListTileHost(config: this);
+    // 内容层（[usesAppleContentLayer]）：Apple 设计系统与 Fushi 设计都是 iOS 行，
+    // 只有墨水屏走下面的 Material ListTile（2026-12-15 用户）。
+    if (usesAppleContentLayer(context)) return _GlassListTileHost(config: this);
     // MD3：状态层 / 选中底是内缩的 12 圆角块（listTileTheme 给形状与选中色），
     // 行左右各让出 [kFushiMd3RowInset]，内边距相应减去同样一段，文字起点仍在
     // 容器边 16 处。调用点自己给了 contentPadding / 整行底色（tileColor，要顶满
@@ -919,7 +931,9 @@ class FushiExpansionTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return _GlassExpansionTile(config: this);
+    // 内容层（[usesAppleContentLayer]）：Fushi 设计也走 iOS 折叠行，墨水屏走 MD3。
+    if (usesAppleContentLayer(context))
+      return _GlassExpansionTile(config: this);
     // MD3：Material 默认在展开态上下各画一条 dividerColor 线、收起态无线，
     // 一开一合整块上下跳线。改成展开 / 收起同一个无边 12 圆角形状（水波裁在
     // 圆角里），展开内容与表头留在同一块面上；展开图标仍是 Material 默认的
@@ -1676,18 +1690,19 @@ class FushiBadgeControl extends StatelessWidget {
 
 // ───────────────────────────── 分组列表 ─────────────────────────────
 
-/// 分组列表里第 [index] 行（共 [count] 行）的圆角。
-///
-/// - MD3：Android 16 分段分组（[settingsSegmentRadius]：组首 / 组尾外侧大圆角、
-///   中间小圆角，独行四角都大）；
-/// - Apple：iOS inset grouped（只有组首两上角 / 组尾两下角是分组圆角，中间行
-///   方角，整组读作一块圆角卡）。
+/// 分组列表里第 [index] 行（共 [count] 行）的圆角。两套设计系统都是 iOS inset
+/// grouped（只有组首两上角 / 组尾两下角是分组圆角，中间行方角，整组读作一块
+/// 圆角卡；2026-12-15 用户：全应用的列表都用 Cupertino 列表）。分组圆角按内容层
+/// 判据 [usesAppleContentLayer]：Apple 设计系统与 Fushi 设计取
+/// [FushiAppleMetrics.groupRadius]，墨水屏取 [settingsSegmentRadius]。
 BorderRadius fushiGroupedItemRadius(
   BuildContext context,
   int index,
   int count,
 ) {
-  if (!isGlassDesign(context)) return settingsSegmentRadius(index, count);
+  if (!usesAppleContentLayer(context)) {
+    return settingsSegmentRadius(index, count);
+  }
   final Radius outer = Radius.circular(
     FushiAppleMetrics.of(context).groupRadius,
   );
@@ -1697,14 +1712,20 @@ BorderRadius fushiGroupedItemRadius(
   );
 }
 
-/// 分组列表行与行之间的缝：MD3 分段 [kSettingsSegmentGap]（2px），Apple 0
-/// （行间靠 separator 细线）。自己插行间距的列表（拖拽重排列）用它取 spacing。
-double fushiGroupedListGap(BuildContext context) =>
-    isGlassDesign(context) ? 0 : kSettingsSegmentGap;
+/// 分组列表行与行之间的缝：两套设计系统都是 0（inset grouped，行间靠
+/// separator 细线）。自己插行间距的列表（拖拽重排列）用它取 spacing。
+double fushiGroupedListGap(BuildContext context) => 0;
 
-/// 一组可独立操作的卡片（步骤卡、可拖排的条目卡）按设计系统的排法：M3E 是分段
-/// 卡组（[FushiCard.grouped]、组内位置定圆角、行间 2px 缝）；Apple 是彼此独立的
-/// 卡片（全局卡片圆角、间距 [separateGap]）。
+/// 分组列表行间分隔线的颜色（内容层判据 [usesAppleContentLayer]）：Apple 设计系统与
+/// Fushi 设计是 Apple separator，墨水屏 outlineVariant。
+Color fushiGroupedSeparatorColor(BuildContext context) =>
+    usesAppleContentLayer(context)
+    ? appleColorsOf(context).separator
+    : Theme.of(context).colorScheme.outlineVariant;
+
+/// 一组可独立操作的卡片（步骤卡、可拖排的条目卡）的排法：两套设计系统都是
+/// 彼此独立的卡片（全局卡片圆角、间距 [separateGap]）——Cupertino 列表口径下
+/// 不再有 M3E 的「分段卡组」。
 @immutable
 class FushiCardGroupLayout {
   const FushiCardGroupLayout._({required this.grouped, required this.spacing});
@@ -1712,12 +1733,7 @@ class FushiCardGroupLayout {
   static FushiCardGroupLayout of(
     BuildContext context, {
     required double separateGap,
-  }) => isGlassDesign(context)
-      ? FushiCardGroupLayout._(grouped: false, spacing: separateGap)
-      : const FushiCardGroupLayout._(
-          grouped: true,
-          spacing: kSettingsSegmentGap,
-        );
+  }) => FushiCardGroupLayout._(grouped: false, spacing: separateGap);
 
   /// 交给 [FushiCard.grouped]。
   final bool grouped;
@@ -1732,12 +1748,9 @@ class FushiCardGroupLayout {
 
 /// 分组列表的一行外壳：把 [child] 放进一张按组内位置定圆角的 [FushiCard]。
 ///
-/// - MD3（Android 16 segmented list）：每行一张分段卡，行间 2px 缝
-///   （[includeGap] 时由本行的下外边距给出，末行不加），圆角见
-///   [fushiGroupedItemRadius]；墨水屏下 FushiCard 给每段补实描边。
-/// - Apple（inset grouped）：行间无缝，非首行顶部一条从文字起点
-///   （[separatorIndent]，默认行内边距 16）开始的 separator 物理细线；可点行
-///   按下只高亮不缩放（[FushiCard.grouped]）。
+/// 两套设计系统都是 inset grouped（Cupertino 列表）：行间无缝，非首行顶部一条
+/// 从文字起点（[separatorIndent]，默认行内边距）开始的物理细线
+/// （[fushiGroupedSeparatorColor]）；可点行按下只高亮不缩放（[FushiCard.grouped]）。
 ///
 /// 结构恒定：分隔线层（Stack 的第 2 个孩子）在两套设计系统、任何位置都在，
 /// 只换高度与颜色——按设计系统 / 行位置增删它会让行内容整棵重挂。
@@ -1766,14 +1779,14 @@ class FushiGroupedListItem extends StatelessWidget {
   final int count;
   final Widget child;
 
-  /// 外边距（通常是左右页边距）；MD3 行间缝另加在底部。
+  /// 外边距（通常是左右页边距）；行间缝（[fushiGroupedListGap]）另加在底部。
   final EdgeInsetsGeometry margin;
 
-  /// MD3 是否由本行的下外边距给出行间缝。外层列表自己插 spacing 的（如
+  /// 是否由本行的下外边距给出行间缝。外层列表自己插 spacing 的（如
   /// FushiReorderableColumn，用 [fushiGroupedListGap]）传 false。
   final bool includeGap;
 
-  /// Apple 分隔线的起点（距行左缘）。null = 行内边距 16；带行首图标的行传
+  /// 分隔线的起点（距行左缘）。null = 行内边距；带行首图标的行传
   /// 「行内边距 + 图标宽 + 图标与文字间距」，让线从文字起点开始。
   final double? separatorIndent;
   final Color? color;
@@ -1785,9 +1798,9 @@ class FushiGroupedListItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool glass = isGlassDesign(context);
+    final bool glass = usesAppleContentLayer(context);
     final bool last = index >= count - 1;
-    final bool separator = glass && index > 0;
+    final bool separator = index > 0;
     final double gap = includeGap && !last ? fushiGroupedListGap(context) : 0;
     return FushiCard(
       margin: margin.add(EdgeInsets.only(bottom: gap)),
@@ -1807,14 +1820,17 @@ class FushiGroupedListItem extends StatelessWidget {
           PositionedDirectional(
             top: 0,
             start:
-                separatorIndent ?? FushiAppleMetrics.of(context).rowHorizontal,
+                separatorIndent ??
+                (glass
+                    ? FushiAppleMetrics.of(context).rowHorizontal
+                    : FushiDesignTokens.of(context).spacing.rowHorizontal),
             end: 0,
             child: IgnorePointer(
               child: SizedBox(
                 height: separator ? fushiHairline(context) : 0,
                 child: ColoredBox(
                   color: separator
-                      ? appleColorsOf(context).separator
+                      ? fushiGroupedSeparatorColor(context)
                       : Colors.transparent,
                 ),
               ),

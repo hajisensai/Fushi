@@ -21,11 +21,17 @@ void main() {
   const Size surface = Size(1200, 800);
   const Key contentKey = ValueKey<String>('content');
 
-  /// 面板（镂空脊色块 / 悬浮面板）——私有类型，按类型名找。
-  final Finder panel = find.byWidgetPredicate((Widget widget) {
-    final String name = widget.runtimeType.toString();
-    return name == '_RailNotchSurface' || name == '_FloatingNavSurface';
-  });
+  /// 面板（镂空脊色块 / 悬浮面板）——私有类型，按类型名找。M3E 标准侧栏没有
+  /// 独立面板：色差底铺在整个导航区背景槽（`_NavSurfaceBackdrop` 的
+  /// materialFill），量它与内容区之间的缝。
+  Finder panelOf(ShellRailStyle style, {required bool glass}) =>
+      find.byWidgetPredicate((Widget widget) {
+        final String name = widget.runtimeType.toString();
+        if (!glass && style == ShellRailStyle.standard) {
+          return name == '_NavSurfaceBackdrop';
+        }
+        return name == '_RailNotchSurface' || name == '_FloatingNavSurface';
+      });
 
   Widget harness({
     required ValueNotifier<bool> extended,
@@ -71,7 +77,7 @@ void main() {
   }
 
   /// 面板外缘到内容区起始边的距离（RTL 下镜像）。
-  double gapOf(WidgetTester tester, TextDirection direction) {
+  double gapOf(WidgetTester tester, Finder panel, TextDirection direction) {
     final Rect panelRect = tester.getRect(panel);
     final Rect content = tester.getRect(find.byKey(contentKey));
     return direction == TextDirection.rtl
@@ -104,9 +110,11 @@ void main() {
               ),
             );
             await tester.pumpAndSettle();
+            final Finder panel = panelOf(style, glass: glass);
             expect(panel, findsOneWidget);
-            final double restGap = gapOf(tester, direction);
-            if (!glass && style == ShellRailStyle.notch) {
+            final double restGap = gapOf(tester, panel, direction);
+            // 贴边侧栏（镂空脊 / M3E 标准）与内容区之间没有缝。
+            if (!glass && style != ShellRailStyle.spine) {
               expect(restGap, moreOrLessEquals(0, epsilon: 0.5));
             }
             final double restWidth = tester.getSize(panel).width;
@@ -117,14 +125,14 @@ void main() {
               await tester.pump(const Duration(milliseconds: 16));
               widths.add(tester.getSize(panel).width.round());
               expect(
-                gapOf(tester, direction),
+                gapOf(tester, panel, direction),
                 moreOrLessEquals(restGap, epsilon: 0.5),
                 reason: '第 $i 帧面板与内容区之间的缝偏离静止值 $restGap',
               );
             }
             await tester.pumpAndSettle();
             expect(
-              gapOf(tester, direction),
+              gapOf(tester, panel, direction),
               moreOrLessEquals(restGap, epsilon: 0.5),
             );
             if (!glass) {

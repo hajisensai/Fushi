@@ -38,7 +38,7 @@ import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellActionsSlot, FushiShellTitleScope;
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
-    show SmoothWheelScrollScope;
+    show OverlayChromeWheelForwarder, SmoothWheelScrollScope;
 
 // 库页的 M3 Expressive 浮动工具栏（2026-10-05「视频库页面也用浮动工具栏统一」）。
 //
@@ -924,260 +924,267 @@ class _FushiFloatingChromeOverlayState extends State<FushiFloatingChromeOverlay>
         ),
       ),
     );
-    return Stack(
-      // 页头底板向上铺进外壳顶部安全区（见 [shellStageTopBleedOf]），不裁。
-      clipBehavior: Clip.none,
-      children: <Widget>[
-        Positioned(
-          top: -contentBleed,
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: FushiFloatingChromeVisibleExtent(
-            extent: _visibleBottom,
-            child: FushiFloatingChromeInset(
-              top: childTravel,
-              // 版面修正（列表缩短被夹回顶部）只发 ScrollMetricsNotification，
-              // 由最外层统一喂给 controller（BUG-3133）。
-              child: nested
-                  ? widget.child
-                  : NotificationListener<ScrollMetricsNotification>(
-                      onNotification: _onScrollMetrics,
-                      child: widget.child,
-                    ),
+    // 工具区浮在正文上、不在正文滚动区的命中路径上：停在工具区上的滚轮转给
+    // 正文（[OverlayChromeWheelForwarder]）。
+    return OverlayChromeWheelForwarder(
+      child: Stack(
+        // 页头底板向上铺进外壳顶部安全区（见 [shellStageTopBleedOf]），不裁。
+        clipBehavior: Clip.none,
+        children: <Widget>[
+          Positioned(
+            top: -contentBleed,
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: FushiFloatingChromeVisibleExtent(
+              extent: _visibleBottom,
+              child: FushiFloatingChromeInset(
+                top: childTravel,
+                // 版面修正（列表缩短被夹回顶部）只发 ScrollMetricsNotification，
+                // 由最外层统一喂给 controller（BUG-3133）。
+                child: nested
+                    ? widget.child
+                    : NotificationListener<ScrollMetricsNotification>(
+                        onNotification: _onScrollMetrics,
+                        child: widget.child,
+                      ),
+              ),
             ),
           ),
-        ),
-        // 顶部渐隐遮罩 + 工具区：同一弹簧驱动。遮罩只盖「此刻看得见的工具区」
-        // 再往下渐隐一段；工具区完全收起时遮罩也随弹簧整体淡出、不留任何底色
-        // 带（反馈 03cff3908u / Sb7jHbNO43，见下方 Positioned 处的说明）。胶囊
-        // 自己有表面色与投影，不靠底色遮挡内容。
-        AnimatedBuilder(
-          animation: Listenable.merge(<Listenable>[
-            spring.animation,
-            fade.animation,
-            _nestedReach,
-            _root._opaqueStack,
-            // 页头大字随滚动收缩 / 遮罩渐入（只在页头大字顶栏里听，别的页面
-            // 滚动时不因此逐帧重建）。
-            if (mastheadStack) controller.mastheadScrollOffset,
-          ]),
-          child: chrome,
-          builder: (BuildContext context, Widget? chrome) {
-            final double value = spring.value;
-            // 页头大字：滚动进度（减弱动效下两档）与页头在绘制层少画的那段
-            // 高度（大字行自己在绘制层缩，见 [FushiMastheadGeometry]）。版面
-            // （让位）不变，只收短底板、把下面的嵌套层底板接上来。
-            final FushiMastheadGeometry? geometry = mastheadStack
-                ? _root._mastheadGeometry
-                : null;
-            // 底板渐入只认真实滚动；大字行收缩认生效进度（钉在收起态时恒为
-            // 1，版面本就是收起态，collapse 归零）。
-            // Apple 宽窗是常驻工具栏（不收缩，进度钉 0）；Apple 的底板按「内容
-            // 是否滚到栏下」在头 24 px 内渐入（scroll edge），停在顶部时栏完全
-            // 透明。
-            final bool appleBar = geometry?.apple ?? false;
-            final double scrollProgress = geometry == null
-                ? 0
-                : appleBar && !geometry.compact
-                ? 0
-                : fushiMastheadProgressOf(
-                    compact: geometry.compact,
-                    motionEnabled: fushiMotionEnabled(context),
-                    offset: controller.mastheadScrollOffset.value,
-                  );
-            final double panelProgress = appleBar
-                ? (controller.mastheadScrollOffset.value /
-                          kFushiAppleScrollEdgeDistance)
-                      .clamp(0.0, 1.0)
-                : scrollProgress;
-            final double collapse = geometry?.collapseAt(scrollProgress) ?? 0;
-            // 页头底板向上铺进外壳吃掉的顶部安全区（桌面自绘标题行 / 手机
-            // 状态栏），一直铺到窗口上沿：只扩绘制，不改版面与让位。
-            final double bleed = mastheadStack && !nested
-                ? shellStageTopBleedOf(context)
-                : 0;
-            final double shown = value.clamp(0.0, 1.0);
-            // effects 弹簧临界阻尼不过冲；clamp 只吸收收敛容差。
-            final double opacity = fade.value.clamp(0.0, 1.0);
-            final bool opaque = _root._opaqueStack.value;
-            final bool hidden = opacity <= 0.001 && shown <= 0.001;
-            // BUG-3338：本层遮罩的起点 / 终点（本层坐标）。嵌套层从外层此刻的
-            // 可见下沿起画（BUG-3283），外层画到本层可见下沿；两者在接缝处必须
-            // **恰好拼接**——接缝 y 对齐到物理像素格（两层用同一个取整），不然
-            // 非整数 DPR / 小数高度下两块矩形的抗锯齿边各盖半个像素，叠出一条
-            // 比薄纱浅的亮缝。
-            final double dpr = MediaQuery.devicePixelRatioOf(context);
-            double snap(double y) => (y * dpr).roundToDouble() / dpr;
-            // 嵌套层的坐标原点比最外层高出内容上铺的那段（见 `contentBleed`）：
-            // 外层的可见下沿在本层坐标里从这段之下起算。
-            final double selfFloor = nested
-                ? math.min(_root._contentBleed, outer)
-                : 0;
-            final double outerShown = selfFloor + (outer - selfFloor) * shown;
-            final double scrimTop = nested
-                ? snap(math.max(0.0, outerShown - collapse))
-                : 0;
-            final double scrimSeam = snap(
-              (nested ? outerShown : outer) + shown * _chromeHeight - collapse,
-            );
-            // 下面还接着嵌套工具行：本层在接缝处硬停在薄纱不透明度，由下一层
-            // 接着画。曾经在这里多画 1 px 渐隐（0.72 → 0），叠在下一层顶端的
-            // 0.72 薄纱上合成成一条比上下都深的横线（BUG-3338）。
-            final bool continuesBelow =
-                _nestedReach.value > outer + shown * _chromeHeight + 0.5;
-            // 页头大字随滚动收短了 [collapse]：嵌套层自己画的工具行（浏览页的
-            // 内容域页签、库页的标签行）跟着上移同样多，贴在收短后的页头底下——
-            // 底板已经按 `scrimTop` 上移，工具行留在原位就是悬在列表中间、和
-            // 页头之间空出一截。Apple 页头大字外壳里的嵌套工具行改为随内容滚走
-            // （[appleScrollAway]）。
-            final bool appleScrollAway = nested && appleBar && !widget.masthead;
-            final double nestedCollapse = nested ? collapse : 0;
-            return Stack(
-              clipBehavior: Clip.none,
-              children: <Widget>[
-                // 遮罩在内容之上、本层工具区之下，沿用 2026-10-06 定的「短渐隐、
-                // 不垫整块底色」：只在视口顶边是页面底色（不透明，与上方底色 /
-                // 窗口标题行无接缝），随即缓降到一层半透明的
-                // [kFushiTopScrimOverlayOpacity] 薄纱——工具行背后的封面退后、
-                // 不再花得看不清胶囊，但不是一块实底——薄纱铺到**最后一行**
-                // 可见工具栏的下沿，再往下 [kFushiTopFadeExtent] 短距离渐隐到 0。
-                // 页面自己的工具行（嵌套层：搜索 / 标签行）各画自己那一段薄纱，
-                // 接在上一层下沿、画在**它自己的**工具行之下——只能各画各的：
-                // 嵌套工具行住在外层的内容层里，外层的遮罩若一路盖下来会把它们
-                // 也压成半透明。只有最深一层渐隐（[_nestedReach] 判「下面还有没有
-                // 工具行」），上面各层在接缝处停在同一不透明度。
-                // BUG-3132：曾经只伸进第一行胶囊 40 px，搜索 / 标签行背后整片透出
-                // 封面。遮罩跟着弹簧走：工具区收起时一起收回顶边。没滚动时不画。
-                // BUG-3283：嵌套层的起点是**外层此刻的可见下沿**（外层 inset 乘同一
-                // 弹簧的显隐）。`outer` 本身是恒定不随收起变的让位量（滚动内容的
-                // 让位不能随动画变），拿它当遮罩起点，收起后外壳页签早已滑出画面，
-                // 嵌套遮罩却仍从页签高度处起画——内容中间凭空出现一条顶端 0.72
-                // 不透明的硬边亮带。完全收起时嵌套层没有可见工具行，不画；顶边那一条
-                // 渐隐由最外层负责。
-                Positioned(
-                  top: scrimTop - bleed,
-                  left: 0,
-                  right: 0,
-                  // 嵌套层本身为空（库页当前组不画二级页签）时也不画：外层已经
-                  // 在自己下沿收尾渐隐，这里再从 0.72 起画一段会与之叠成一道
-                  // 更浓的白边（2026-10-30 用户截图「白雾」）。
-                  //
-                  // 最外层同理：遮罩只为「看得见的工具区」垫底，整段不透明度乘同一
-                  // 弹簧的显隐。曾经收起后仍从视口顶边画一段页面底色（让位区
-                  // `outer` 实色 + [kFushiTopFadeExtent] 渐隐）——让位区里此时已
-                  // 没有任何可见工具（MD3 库页的外壳标题条是收起态），这条纯色带
-                  // 只会盖住页面背景装饰，成了「下滑后顶部一条白边」（2026-11
-                  // 用户截图，反馈 03cff3908u / Sb7jHbNO43）。
-                  child:
-                      shown <= 0.001 ||
-                          (nested && _chromeHeight <= 0) ||
-                          // Apple：整摞只有最外层一条 scroll edge，从窗口顶一直
-                          // 渐隐到最深一行吸顶工具下沿再过缓冲；嵌套工具行（标签
-                          // 行等）背后透明，不再垫各自的底色条。
-                          (nested && appleBar)
-                      ? const SizedBox.shrink()
-                      : mastheadStack
-                      // 页头大字：90% 页面底色 + 高斯模糊，按滚动进度渐入；
-                      // 未滚动不画。
-                      ? Opacity(
-                          opacity: nested ? 1 : shown,
-                          child: FushiMastheadPanel(
-                            // Apple：底从窗口顶铺到页头（含一级 / 二级分段）
-                            // 下沿，发丝线落在这里；页面自己的嵌套工具行（搜索
-                            // 框、标签行）随内容滚走，不在底里。
-                            height: scrimSeam - scrimTop + bleed,
-                            progress: panelProgress,
-                            // 页头与嵌套工具行（标签条）是同一块吸顶面（设计稿
-                            // V3）：只有根层开背景模糊，嵌套层画不透明同色填充
-                            // 接在下面，两块磨砂不在接缝处叠出分隔线。
-                            backdropBlur: !nested,
-                          ),
-                        )
-                      : AnimatedOpacity(
-                          // 页头大字：遮罩随滚动进度渐入（进度本身随滚动连续
-                          // 变化，不再另加补间）；其余照旧按「内容在顶栏下」开关。
-                          opacity: controller.contentUnderTop ? 1 : 0,
-                          duration: fushiMotionDuration(
-                            context,
-                            FushiMotion.short,
-                          ),
-                          child: Opacity(
+          // 顶部渐隐遮罩 + 工具区：同一弹簧驱动。遮罩只盖「此刻看得见的工具区」
+          // 再往下渐隐一段；工具区完全收起时遮罩也随弹簧整体淡出、不留任何底色
+          // 带（反馈 03cff3908u / Sb7jHbNO43，见下方 Positioned 处的说明）。胶囊
+          // 自己有表面色与投影，不靠底色遮挡内容。
+          AnimatedBuilder(
+            animation: Listenable.merge(<Listenable>[
+              spring.animation,
+              fade.animation,
+              _nestedReach,
+              _root._opaqueStack,
+              // 页头大字随滚动收缩 / 遮罩渐入（只在页头大字顶栏里听，别的页面
+              // 滚动时不因此逐帧重建）。
+              if (mastheadStack) controller.mastheadScrollOffset,
+            ]),
+            child: chrome,
+            builder: (BuildContext context, Widget? chrome) {
+              final double value = spring.value;
+              // 页头大字：滚动进度（减弱动效下两档）与页头在绘制层少画的那段
+              // 高度（大字行自己在绘制层缩，见 [FushiMastheadGeometry]）。版面
+              // （让位）不变，只收短底板、把下面的嵌套层底板接上来。
+              final FushiMastheadGeometry? geometry = mastheadStack
+                  ? _root._mastheadGeometry
+                  : null;
+              // 底板渐入只认真实滚动；大字行收缩认生效进度（钉在收起态时恒为
+              // 1，版面本就是收起态，collapse 归零）。
+              // Apple 宽窗是常驻工具栏（不收缩，进度钉 0）；Apple 的底板按「内容
+              // 是否滚到栏下」在头 24 px 内渐入（scroll edge），停在顶部时栏完全
+              // 透明。
+              final bool appleBar = geometry?.apple ?? false;
+              final double scrollProgress = geometry == null
+                  ? 0
+                  : appleBar && !geometry.compact
+                  ? 0
+                  : fushiMastheadProgressOf(
+                      compact: geometry.compact,
+                      motionEnabled: fushiMotionEnabled(context),
+                      offset: controller.mastheadScrollOffset.value,
+                    );
+              final double panelProgress = appleBar
+                  ? (controller.mastheadScrollOffset.value /
+                            kFushiAppleScrollEdgeDistance)
+                        .clamp(0.0, 1.0)
+                  : scrollProgress;
+              final double collapse = geometry?.collapseAt(scrollProgress) ?? 0;
+              // 页头底板向上铺进外壳吃掉的顶部安全区（桌面自绘标题行 / 手机
+              // 状态栏），一直铺到窗口上沿：只扩绘制，不改版面与让位。
+              final double bleed = mastheadStack && !nested
+                  ? shellStageTopBleedOf(context)
+                  : 0;
+              final double shown = value.clamp(0.0, 1.0);
+              // effects 弹簧临界阻尼不过冲；clamp 只吸收收敛容差。
+              final double opacity = fade.value.clamp(0.0, 1.0);
+              final bool opaque = _root._opaqueStack.value;
+              final bool hidden = opacity <= 0.001 && shown <= 0.001;
+              // BUG-3338：本层遮罩的起点 / 终点（本层坐标）。嵌套层从外层此刻的
+              // 可见下沿起画（BUG-3283），外层画到本层可见下沿；两者在接缝处必须
+              // **恰好拼接**——接缝 y 对齐到物理像素格（两层用同一个取整），不然
+              // 非整数 DPR / 小数高度下两块矩形的抗锯齿边各盖半个像素，叠出一条
+              // 比薄纱浅的亮缝。
+              final double dpr = MediaQuery.devicePixelRatioOf(context);
+              double snap(double y) => (y * dpr).roundToDouble() / dpr;
+              // 嵌套层的坐标原点比最外层高出内容上铺的那段（见 `contentBleed`）：
+              // 外层的可见下沿在本层坐标里从这段之下起算。
+              final double selfFloor = nested
+                  ? math.min(_root._contentBleed, outer)
+                  : 0;
+              final double outerShown = selfFloor + (outer - selfFloor) * shown;
+              final double scrimTop = nested
+                  ? snap(math.max(0.0, outerShown - collapse))
+                  : 0;
+              final double scrimSeam = snap(
+                (nested ? outerShown : outer) +
+                    shown * _chromeHeight -
+                    collapse,
+              );
+              // 下面还接着嵌套工具行：本层在接缝处硬停在薄纱不透明度，由下一层
+              // 接着画。曾经在这里多画 1 px 渐隐（0.72 → 0），叠在下一层顶端的
+              // 0.72 薄纱上合成成一条比上下都深的横线（BUG-3338）。
+              final bool continuesBelow =
+                  _nestedReach.value > outer + shown * _chromeHeight + 0.5;
+              // 页头大字随滚动收短了 [collapse]：嵌套层自己画的工具行（浏览页的
+              // 内容域页签、库页的标签行）跟着上移同样多，贴在收短后的页头底下——
+              // 底板已经按 `scrimTop` 上移，工具行留在原位就是悬在列表中间、和
+              // 页头之间空出一截。Apple 页头大字外壳里的嵌套工具行改为随内容滚走
+              // （[appleScrollAway]）。
+              final bool appleScrollAway =
+                  nested && appleBar && !widget.masthead;
+              final double nestedCollapse = nested ? collapse : 0;
+              return Stack(
+                clipBehavior: Clip.none,
+                children: <Widget>[
+                  // 遮罩在内容之上、本层工具区之下，沿用 2026-10-06 定的「短渐隐、
+                  // 不垫整块底色」：只在视口顶边是页面底色（不透明，与上方底色 /
+                  // 窗口标题行无接缝），随即缓降到一层半透明的
+                  // [kFushiTopScrimOverlayOpacity] 薄纱——工具行背后的封面退后、
+                  // 不再花得看不清胶囊，但不是一块实底——薄纱铺到**最后一行**
+                  // 可见工具栏的下沿，再往下 [kFushiTopFadeExtent] 短距离渐隐到 0。
+                  // 页面自己的工具行（嵌套层：搜索 / 标签行）各画自己那一段薄纱，
+                  // 接在上一层下沿、画在**它自己的**工具行之下——只能各画各的：
+                  // 嵌套工具行住在外层的内容层里，外层的遮罩若一路盖下来会把它们
+                  // 也压成半透明。只有最深一层渐隐（[_nestedReach] 判「下面还有没有
+                  // 工具行」），上面各层在接缝处停在同一不透明度。
+                  // BUG-3132：曾经只伸进第一行胶囊 40 px，搜索 / 标签行背后整片透出
+                  // 封面。遮罩跟着弹簧走：工具区收起时一起收回顶边。没滚动时不画。
+                  // BUG-3283：嵌套层的起点是**外层此刻的可见下沿**（外层 inset 乘同一
+                  // 弹簧的显隐）。`outer` 本身是恒定不随收起变的让位量（滚动内容的
+                  // 让位不能随动画变），拿它当遮罩起点，收起后外壳页签早已滑出画面，
+                  // 嵌套遮罩却仍从页签高度处起画——内容中间凭空出现一条顶端 0.72
+                  // 不透明的硬边亮带。完全收起时嵌套层没有可见工具行，不画；顶边那一条
+                  // 渐隐由最外层负责。
+                  Positioned(
+                    top: scrimTop - bleed,
+                    left: 0,
+                    right: 0,
+                    // 嵌套层本身为空（库页当前组不画二级页签）时也不画：外层已经
+                    // 在自己下沿收尾渐隐，这里再从 0.72 起画一段会与之叠成一道
+                    // 更浓的白边（2026-10-30 用户截图「白雾」）。
+                    //
+                    // 最外层同理：遮罩只为「看得见的工具区」垫底，整段不透明度乘同一
+                    // 弹簧的显隐。曾经收起后仍从视口顶边画一段页面底色（让位区
+                    // `outer` 实色 + [kFushiTopFadeExtent] 渐隐）——让位区里此时已
+                    // 没有任何可见工具（MD3 库页的外壳标题条是收起态），这条纯色带
+                    // 只会盖住页面背景装饰，成了「下滑后顶部一条白边」（2026-11
+                    // 用户截图，反馈 03cff3908u / Sb7jHbNO43）。
+                    child:
+                        shown <= 0.001 ||
+                            (nested && _chromeHeight <= 0) ||
+                            // Apple：整摞只有最外层一条 scroll edge，从窗口顶一直
+                            // 渐隐到最深一行吸顶工具下沿再过缓冲；嵌套工具行（标签
+                            // 行等）背后透明，不再垫各自的底色条。
+                            (nested && appleBar)
+                        ? const SizedBox.shrink()
+                        : mastheadStack
+                        // 页头大字：90% 页面底色 + 高斯模糊，按滚动进度渐入；
+                        // 未滚动不画。
+                        ? Opacity(
                             opacity: nested ? 1 : shown,
-                            child: FushiTopFadeScrim(
-                              solidHeight: scrimSeam - scrimTop,
-                              fadeExtent: continuesBelow
-                                  ? 0
-                                  : kFushiTopFadeExtent,
-                              // 整摞要实底（见 [FushiFloatingChromeOverlay
-                              // .opaqueChrome]）时每层都是页面底色实底，只在最下沿
-                              // 渐隐；否则沿用顶端实色 → 薄纱。
-                              topOpacity: opaque
-                                  ? 1
-                                  : nested
-                                  ? kFushiTopScrimOverlayOpacity
-                                  : 1,
-                              shoulderOpacity: opaque
-                                  ? 1
-                                  : kFushiTopScrimOverlayOpacity,
+                            child: FushiMastheadPanel(
+                              // Apple：底从窗口顶铺到页头（含一级 / 二级分段）
+                              // 下沿，发丝线落在这里；页面自己的嵌套工具行（搜索
+                              // 框、标签行）随内容滚走，不在底里。
+                              height: scrimSeam - scrimTop + bleed,
+                              progress: panelProgress,
+                              // 页头与嵌套工具行（标签条）是同一块吸顶面（设计稿
+                              // V3）：只有根层开背景模糊，嵌套层画不透明同色填充
+                              // 接在下面，两块磨砂不在接缝处叠出分隔线。
+                              backdropBlur: !nested,
+                            ),
+                          )
+                        : AnimatedOpacity(
+                            // 页头大字：遮罩随滚动进度渐入（进度本身随滚动连续
+                            // 变化，不再另加补间）；其余照旧按「内容在顶栏下」开关。
+                            opacity: controller.contentUnderTop ? 1 : 0,
+                            duration: fushiMotionDuration(
+                              context,
+                              FushiMotion.short,
+                            ),
+                            child: Opacity(
+                              opacity: nested ? 1 : shown,
+                              child: FushiTopFadeScrim(
+                                solidHeight: scrimSeam - scrimTop,
+                                fadeExtent: continuesBelow
+                                    ? 0
+                                    : kFushiTopFadeExtent,
+                                // 整摞要实底（见 [FushiFloatingChromeOverlay
+                                // .opaqueChrome]）时每层都是页面底色实底，只在最下沿
+                                // 渐隐；否则沿用顶端实色 → 薄纱。
+                                topOpacity: opaque
+                                    ? 1
+                                    : nested
+                                    ? kFushiTopScrimOverlayOpacity
+                                    : 1,
+                                shoulderOpacity: opaque
+                                    ? 1
+                                    : kFushiTopScrimOverlayOpacity,
+                              ),
                             ),
                           ),
-                        ),
-                ),
-                // BUG-5544（反馈 ki-PPMWRKt）：位移拆成两段，
-                // 命中盒跟着工具行的「可见槽位」走。
-                // - 外段 [Transform.translate]（Positioned 的直接子节点）：页头
-                //   大字收短的 [collapse]。嵌套工具行整行贴在收短后的页头底下、
-                //   整行都看得见，命中盒必须一起上移。曾经它和下面的位移一起
-                //   包在 ExcludeSemantics / IgnorePointer / 淡出里面：这几层按
-                //   自己（仍在 `outer` 原位）的 size 判命中，[RenderTransform]
-                //   只平移绘制，桌面宽窗 collapse ≈ 62 px 超过整行高度，滚下去
-                //   后标签栏整行点不动（窄窗上半截死区），只有滚回顶部才恢复。
-                // - 内段：弹簧收起滑出 + Apple 外壳里随内容滚到导航栏背后的那段。
-                //   这两段里工具行确实被上面一层盖住，命中盒留在槽位里，等于只有
-                //   槽位内露出的部分可点，藏在导航栏背后的那截不被穿透误点。
-                // 两段都只改绘制与命中变换，滚动期间不重排。
-                Positioned(
-                  top: outer,
-                  left: 0,
-                  right: 0,
-                  child: Transform.translate(
-                    offset: Offset(0, appleScrollAway ? 0 : -nestedCollapse),
-                    child: ExcludeSemantics(
-                      excluding: hidden,
-                      child: IgnorePointer(
-                        // 收起途中就不再接指针（正在离开的工具栏不该还能被点到）。
-                        ignoring: hidden || !controller.visible,
-                        // 玻璃安全的淡出（[fushiChromeFade]）：Apple 的玻璃栏
-                        // 不能压在 Opacity 下，否则采不到背景、淡出时成灰团。
-                        child: fushiChromeFade(
-                          context,
-                          hidden ? 0 : opacity,
-                          Transform.translate(
-                            // 用未截断的弹簧值：MD3 的轻微回弹体现在位置上
-                            // （Apple 弹簧临界阻尼，本就不越界）。
-                            // Apple 页头大字外壳里，页面自己的嵌套工具行（搜索
-                            // 框、标签行）不吸顶：跟内容一起滚走（iOS 27 图书：
-                            // 只有导航栏与分段吸顶），滚进页头底下被背板盖住。
-                            offset: Offset(
-                              0,
-                              -(1 - value) * (travel - selfFloor) -
-                                  (appleScrollAway
-                                      ? controller.mastheadScrollOffset.value
-                                      : 0),
+                  ),
+                  // BUG-5544（反馈 ki-PPMWRKt）：位移拆成两段，
+                  // 命中盒跟着工具行的「可见槽位」走。
+                  // - 外段 [Transform.translate]（Positioned 的直接子节点）：页头
+                  //   大字收短的 [collapse]。嵌套工具行整行贴在收短后的页头底下、
+                  //   整行都看得见，命中盒必须一起上移。曾经它和下面的位移一起
+                  //   包在 ExcludeSemantics / IgnorePointer / 淡出里面：这几层按
+                  //   自己（仍在 `outer` 原位）的 size 判命中，[RenderTransform]
+                  //   只平移绘制，桌面宽窗 collapse ≈ 62 px 超过整行高度，滚下去
+                  //   后标签栏整行点不动（窄窗上半截死区），只有滚回顶部才恢复。
+                  // - 内段：弹簧收起滑出 + Apple 外壳里随内容滚到导航栏背后的那段。
+                  //   这两段里工具行确实被上面一层盖住，命中盒留在槽位里，等于只有
+                  //   槽位内露出的部分可点，藏在导航栏背后的那截不被穿透误点。
+                  // 两段都只改绘制与命中变换，滚动期间不重排。
+                  Positioned(
+                    top: outer,
+                    left: 0,
+                    right: 0,
+                    child: Transform.translate(
+                      offset: Offset(0, appleScrollAway ? 0 : -nestedCollapse),
+                      child: ExcludeSemantics(
+                        excluding: hidden,
+                        child: IgnorePointer(
+                          // 收起途中就不再接指针（正在离开的工具栏不该还能被点到）。
+                          ignoring: hidden || !controller.visible,
+                          // 玻璃安全的淡出（[fushiChromeFade]）：Apple 的玻璃栏
+                          // 不能压在 Opacity 下，否则采不到背景、淡出时成灰团。
+                          child: fushiChromeFade(
+                            context,
+                            hidden ? 0 : opacity,
+                            Transform.translate(
+                              // 用未截断的弹簧值：MD3 的轻微回弹体现在位置上
+                              // （Apple 弹簧临界阻尼，本就不越界）。
+                              // Apple 页头大字外壳里，页面自己的嵌套工具行（搜索
+                              // 框、标签行）不吸顶：跟内容一起滚走（iOS 27 图书：
+                              // 只有导航栏与分段吸顶），滚进页头底下被背板盖住。
+                              offset: Offset(
+                                0,
+                                -(1 - value) * (travel - selfFloor) -
+                                    (appleScrollAway
+                                        ? controller.mastheadScrollOffset.value
+                                        : 0),
+                              ),
+                              child: chrome,
                             ),
-                            child: chrome,
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              ],
-            );
-          },
-        ),
-      ],
+                ],
+              );
+            },
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1567,8 +1574,20 @@ class FushiFloatingActionsPill extends StatelessWidget {
       builder: (BuildContext context, Widget? _) {
         final Widget? actions = slot.actions;
         final bool apple = isGlassDesign(context);
+        // M3E 页头大字没有动作时，主位（[FushiMastheadTrailingScope]）独占本组。
+        final Widget? lone =
+            actions == null &&
+                !apple &&
+                fushiMastheadRoleOf(context) == FushiMastheadRole.primary
+            ? FushiMastheadTrailingScope.maybeOf(context)?.trailing
+            : null;
         final Widget pill = actions == null
-            ? const SizedBox.shrink(key: ValueKey<String>('empty'))
+            ? (lone == null
+                  ? const SizedBox.shrink(key: ValueKey<String>('empty'))
+                  : KeyedSubtree(
+                      key: const ValueKey<String>('primary-only'),
+                      child: FushiMastheadActionGroup(items: <Widget>[lone]),
+                    ))
             : KeyedSubtree(
                 key: ValueKey<Object>(_signatureOf(context, actions)),
                 child: _FloatingActionsBody(actions: actions),
@@ -1654,9 +1673,12 @@ class _FloatingActionsBody extends StatelessWidget {
     if (fushiMastheadRoleOf(context) == FushiMastheadRole.primary) {
       // 页头大字顶栏：动作组自己画成连体按钮组（[FushiShellHeaderActions] 里判），
       // 不再套悬浮面；零散动作也按一枚连体按钮垫底。
-      return actions is FushiShellHeaderActions
-          ? actions
-          : FushiMastheadActionGroup(items: <Widget>[actions]);
+      if (actions is FushiShellHeaderActions) return actions;
+      // 零散动作：主位（[FushiMastheadTrailingScope]）接在后面。
+      final Widget? trailing = isGlassDesign(context)
+          ? null
+          : FushiMastheadTrailingScope.maybeOf(context)?.trailing;
+      return FushiMastheadActionGroup(items: <Widget>[actions, ?trailing]);
     }
     if (isGlassDesign(context) && actions is FushiShellHeaderActions) {
       // Apple：iOS 26 / macOS 26 工具栏按钮组——[FushiToolbar] 的悬浮形态就是
@@ -1892,11 +1914,12 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
     // 一级只有一组时页签位是单独的页名（[FushiFloatingChromeSoloTitle]，与页名
     // 同字号）。
     final bool soloTabs = widget.tabs is FushiFloatingChromeSoloTitle;
-    // 窄窗：有一级切换时不画页名与徽标——「书架」后面紧跟「书架 / 在线」，同一个
-    // 词念两遍还挤掉动作按钮的位置（2026-11-12 用户）；一级切换顶上来当这一行
-    // 的标题（宽窗字号）。有没有切换看它上报的自然宽（[_onTabsWidthReported]）。
+    // 有一级切换时不画页名与徽标——「书架」后面紧跟「书架 / 在线」，同一个词念
+    // 两遍还挤掉动作按钮的位置（2026-11-12 用户，窄窗先行）；宽窗同一口径
+    // （2026-12-15 用户「横屏要和窄屏一样」）：一级切换顶上来当这一行的标题。
+    // 有没有切换看它上报的自然宽（[_onTabsWidthReported]）。
     final bool switchHeadline =
-        !apple && compact && !soloTabs && (_tabsNaturalWidth ?? 0) > 0;
+        !apple && !soloTabs && (_tabsNaturalWidth ?? 0) > 0;
     final String? title =
         shellTitle != null && shellTitle.isNotEmpty && !switchHeadline
         ? shellTitle
@@ -1946,6 +1969,10 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
               // Apple：搜索是大标题下常驻的整宽搜索框（随内容滚动，见
               // [FushiPageHeader]），动作行不换成搜索栏。
               final bool expanded = !apple && (search?.expanded ?? false);
+              // M3E：主位并进动作组、排在「⋮」之前（[FushiMastheadTrailingScope]）；
+              // 搜索栏展开时动作组让给输入框，主位回到自己的槽。
+              final bool absorbPrimary =
+                  !apple && !expanded && trailing != null;
               // 展开的搜索栏占动作组的位置（设计稿 `.tb .sr.open`），页名与
               // 页签照常可用；高度与动作组一致，版面不跳。
               final Widget actions = AnimatedSwitcher(
@@ -1971,7 +1998,17 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
                       )
                     : KeyedSubtree(
                         key: const ValueKey<String>('floating-chrome-actions'),
-                        child: FushiFloatingActionsPill(slot: widget.slot),
+                        child: absorbPrimary
+                            ? FushiMastheadTrailingScope(
+                                trailing: trailing,
+                                extent: FushiPageTitleMetrics.of(
+                                  context,
+                                ).primaryExtent,
+                                child: FushiFloatingActionsPill(
+                                  slot: widget.slot,
+                                ),
+                              )
+                            : FushiFloatingActionsPill(slot: widget.slot),
                       ),
               );
               return KeyedSubtree(
@@ -2035,7 +2072,7 @@ class _FushiFloatingChromeBarState extends State<FushiFloatingChromeBar> {
                           ),
                         ),
                         actions,
-                        if (trailing != null)
+                        if (trailing != null && !absorbPrimary)
                           KeyedSubtree(
                             key: const ValueKey<String>(
                               'floating-chrome-primary',

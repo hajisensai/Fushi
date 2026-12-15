@@ -14,11 +14,7 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
-    show
-        FushiMastheadPalette,
-        FushiMastheadPrimaryButton,
-        FushiMastheadRole,
-        fushiMastheadRoleOf;
+    show FushiMastheadActionGroup, FushiMastheadRole, fushiMastheadRoleOf;
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/pages/implementations/library_layout/library_chrome_spec.dart';
 import 'package:fushi/src/pages/implementations/library_layout/library_layout.dart';
@@ -112,35 +108,11 @@ Widget libraryImportChromeButton({
     key: anchorKey,
     child: Builder(
       // 只在 M3E 外壳里画（Apple 外壳的导入钮是 `AppleLibraryImportButton`，由
-      // `AppleLibraryLayout` 画）。页头大字顶栏（重设计外壳）里是主按钮：
-      // indicator 底、圆角 20，悬停 / 选中弹到 28；墨水屏是页头圆。
+      // `AppleLibraryLayout` 画）。页头大字顶栏（重设计外壳）里与其它动作同一套
+      // 无底色图标钮，选中态由按钮自己表达；墨水屏是页头圆。
       builder: (BuildContext context) =>
           fushiMastheadRoleOf(context) == FushiMastheadRole.primary
-          ? FushiMastheadPrimaryButton(
-              selected: selected,
-              builder:
-                  (
-                    BuildContext context,
-                    OutlinedBorder shape,
-                    FushiMastheadPalette accent,
-                    double extent,
-                  ) => FushiIconButton(
-                    key: ValueKey<String>('$focusIdPrefix-import'),
-                    icon: FushiIcons.libraryAdd,
-                    tooltip: t.library_view_import,
-                    selected: selected,
-                    alwaysVisible: true,
-                    onTap: onTap,
-                    shapeBorder: shape,
-                    backgroundColor: accent.indicator,
-                    enabledColor: accent.onIndicator,
-                    padding: EdgeInsets.all((extent - 24) / 2),
-                    constraints: BoxConstraints.tightFor(
-                      width: extent,
-                      height: extent,
-                    ),
-                  ),
-            )
+          ? FushiMastheadActionGroup(items: <Widget>[button])
           : fushiFloatingLeading(button)!,
     ),
   );

@@ -4,13 +4,14 @@ import 'package:test/test.dart';
 import '../../tool/i18n_source.dart';
 
 /// 用户 2026-10-05 先把外观页设计系统选项改名「M3E」，2026-10-17 再拍板
-/// 「M3E 改名 Material」：选项与 tooltip 都显示「Material」，用户可见文案里
-/// 不再出现 M3E；持久化值仍是 `material`（冻结），只改显示文案。
+/// 「M3E 改名 Material」，2026-12-15 又改名「Fushi」：选项与 tooltip 都显示
+/// 「Fushi」，用户可见文案里不再出现 M3E；持久化值仍是 `material`（冻结），只改
+/// 显示文案。
 ///
 /// 也守住用户可见文案里不再出现把这套设计系统叫「MD3 / Material Design 3」的
 /// 说法（`Material You` 指 Android 壁纸取色，是另一个概念，不在此列）。
 void main() {
-  test('外观页设计系统选项显示 Material，持久化值仍是 material', () {
+  test('外观页设计系统选项显示 Fushi，持久化值仍是 material', () {
     // 选项表的唯一来源是 designSystemChoices()（设置页分段行与设置索引共用）。
     final String choicesSrc = File(
       'lib/src/utils/adaptive/design_system_preference.dart',
@@ -22,7 +23,8 @@ void main() {
     final int choicesEnd = choicesSrc.indexOf('];', choicesStart);
     expect(choicesEnd, greaterThan(choicesStart));
     final String choices = choicesSrc.substring(choicesStart, choicesEnd);
-    expect(choices, contains("(value: 'material', label: 'Material')"));
+    expect(choices, contains("(value: 'material', label: 'Fushi')"));
+    expect(choices, isNot(contains("label: 'Material'")));
     expect(choices, isNot(contains("'M3E'")));
     expect(choices, isNot(contains("'MD3'")));
     expect(choices, isNot(contains('Material Design 3')));

@@ -26,7 +26,7 @@
   "lookup_dictionary_servers_none_paired": "لا شيء قيد الاستخدام · اقترن بخادم Fushi",
   "lookup_dictionary_servers_one_in_use": "$name قيد الاستخدام",
   "lookup_dictionary_unified_style": "توحيد أنماط القواميس",
-  "lookup_dictionary_unified_style_hint": "إعادة تلوين وسوم القواميس المستوردة وتظليلاتها وحدودها بلون التمييز الحالي (Material). أوقفه للاحتفاظ بالألوان الأصلية لكل قاموس.",
+  "lookup_dictionary_unified_style_hint": "إعادة تلوين وسوم القواميس المستوردة وتظليلاتها وحدودها بلون التمييز الحالي (Fushi). أوقفه للاحتفاظ بالألوان الأصلية لكل قاموس.",
   "lookup_history_dictionary_count": "موجود في ${count} قاموس",
   "lookup_history_favorite": "إضافة إلى المفضلة",
   "lookup_history_more": "المزيد",

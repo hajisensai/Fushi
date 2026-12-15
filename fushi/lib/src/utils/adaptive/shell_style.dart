@@ -8,6 +8,10 @@ export 'package:fushi/src/utils/adaptive/page_title_style.dart';
 /// 宽屏侧栏样式（偏好 `shell_rail_style`，随 Profile 走）。只影响 MD3 侧栏；
 /// Apple 设计系统的侧栏是 `AppleSidebarTabsShell`，不读这里。
 enum ShellRailStyle {
+  /// M3E 标准侧栏：贴边、直角、与页面同底色，当前项是 M3E 多边形指示器
+  /// （`navShapeOf`），内容区不做圆角。
+  standard('standard'),
+
   /// 镂空脊：侧栏贴边铺满高度，内容区左侧大圆角；当前项是一个与内容区连成
   /// 一体的缺口，换页时缺口带弹簧滑过去。
   notch('notch'),
@@ -20,7 +24,7 @@ enum ShellRailStyle {
   /// 落库的字符串（冻结，改名不改它）。
   final String prefValue;
 
-  static const ShellRailStyle defaultStyle = notch;
+  static const ShellRailStyle defaultStyle = standard;
 
   static ShellRailStyle fromPref(String? value) {
     for (final ShellRailStyle style in values) {

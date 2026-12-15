@@ -319,9 +319,9 @@ void main() {
     expect(progress(), 0);
   });
 
-  // 2026-11-20 用户截图「设置的字看着怪」：设置页名用二级字阶（52 / w700），
-  // 库页仍是 84 / w900 大字。
-  testWidgets('titleTier: section 的页名是 52 / w700，默认 page 仍是 84 / w900', (
+  // 2026-11-20 用户截图「设置的字看着怪」：设置页名用二级字阶（w700），库页仍是
+  // w900 大字；2026-12-15 页头大字整体缩小后宽窗是 36 / 48。
+  testWidgets('titleTier: section 的页名是 36 / w700，默认 page 是 48 / w900', (
     WidgetTester tester,
   ) async {
     Future<TextStyle?> titleStyleFor(FushiPageTitleTier size) async {
@@ -344,10 +344,10 @@ void main() {
     }
 
     final TextStyle? page = await titleStyleFor(FushiPageTitleTier.page);
-    expect(page?.fontSize, 84);
+    expect(page?.fontSize, 48);
     expect(page?.fontWeight, FontWeight.w900);
     final TextStyle? section = await titleStyleFor(FushiPageTitleTier.section);
-    expect(section?.fontSize, 52);
+    expect(section?.fontSize, 36);
     expect(section?.fontWeight, FontWeight.w700);
   });
 
@@ -379,8 +379,10 @@ void main() {
     return tester.renderObject(find.text(title));
   }
 
-  testWidgets('手机窄窗：长页名先缩小到放得下，不省略成「Read…」', (WidgetTester tester) async {
-    const String title = 'Reading';
+  // 2026-12-15 手机页名缩到 34 后「Reading」满字号就放得下，换一个满字号放不下、
+  // 收起态字号放得下的单词。
+  testWidgets('手机窄窗：长页名先缩小到放得下，不省略成「High…」', (WidgetTester tester) async {
+    const String title = 'Highlights';
     final RenderParagraph paragraph = await pumpPhoneHeader(tester, title);
     // 整个页名一行排得下（没被省略号截断）……
     expect(paragraph.maxLines, 1);

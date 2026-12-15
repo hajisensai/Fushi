@@ -181,7 +181,7 @@ void main() {
       ),
     );
     final FushiThemePresetCard card = tester.widget<FushiThemePresetCard>(
-      find.byKey(const ValueKey<String>('theme-preset-custom-theme:preview')),
+      find.byKey(const ValueKey<String>('theme-preset-custom')),
     );
     expect(card.seed, accent);
     expect(card.scheme, notifier.buildColorScheme(Brightness.dark));

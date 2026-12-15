@@ -56,7 +56,8 @@ void main() {
     expect(r.field, 6);
     expect(r.selection, 6);
     expect(r.highlight, 8);
-    expect(r.group, 10);
+    // 分组圆角各档统一取 iOS 的 26（2026-12-15 用户：两套设计系统同一个大圆角）。
+    expect(r.group, 26);
   });
 
   testWidgets('Windows 宽窗：macOS 档整体乘放大系数', (WidgetTester tester) async {
