@@ -1,0 +1,89 @@
+// Apple（Cupertino）设计系统里换成 liquid_glass_widgets 1.30 库组件的公共件
+// （用户 2026-12-16「液态玻璃新组件都用」）：Apple 分支渲染库组件、M3E 分支不变，
+// 表面风格跟画质档位（唯一判据 glassMaterialOf）。
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassSurfaceStyle, SliverGlassGroupedSection;
+import 'package:material_ui/material_ui.dart';
+
+ThemeData _theme({
+  required bool apple,
+  FushiGlassMaterial glass = FushiGlassMaterial.premium,
+}) => buildFushiThemeData(
+  scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+  textTheme: Typography.material2021().black,
+  glass: apple ? glass : FushiGlassMaterial.off,
+  glassDesign: apple,
+);
+
+Future<void> _pump(
+  WidgetTester tester,
+  Widget child, {
+  required bool apple,
+  FushiGlassMaterial glass = FushiGlassMaterial.premium,
+}) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: _theme(apple: apple, glass: glass),
+      home: FushiGlassScope(child: Scaffold(body: child)),
+    ),
+  );
+  await tester.pump();
+}
+
+void main() {
+  late bool Function() originalShaderSupport;
+  setUp(() {
+    originalShaderSupport = debugShaderFilterSupported;
+    debugShaderFilterSupported = () => true;
+  });
+  tearDown(() => debugShaderFilterSupported = originalShaderSupport);
+
+  group('SliverFushiGroupedList', () {
+    Widget list() => CustomScrollView(
+      slivers: <Widget>[
+        SliverFushiGroupedList(
+          itemCount: 200,
+          itemMargin: const EdgeInsets.symmetric(horizontal: 16),
+          separatorIndent: 64,
+          itemBuilder: (BuildContext context, int index) =>
+              SizedBox(height: 56, child: Center(child: Text('row $index'))),
+        ),
+      ],
+    );
+
+    testWidgets('Apple：库 SliverGlassGroupedSection（实色卡、懒建、separator 起点）', (
+      WidgetTester tester,
+    ) async {
+      await _pump(tester, list(), apple: true);
+      final SliverGlassGroupedSection section = tester
+          .widget<SliverGlassGroupedSection>(
+            find.byType(SliverGlassGroupedSection),
+          );
+      expect(section.surfaceStyle, GlassSurfaceStyle.solid);
+      expect(section.dividerIndent, 64);
+      expect(
+        section.color,
+        appleColorsOf(
+          tester.element(find.byType(CustomScrollView)),
+        ).secondaryGroupedBackground,
+      );
+      expect(find.byType(FushiGroupedListItem), findsNothing);
+      expect(find.text('row 0'), findsOneWidget);
+      // 懒建：屏外的行不建。
+      expect(find.text('row 199'), findsNothing);
+    });
+
+    testWidgets('MD3：每行一张分段卡，不出现库的分组 sliver', (WidgetTester tester) async {
+      await _pump(tester, list(), apple: false);
+      expect(find.byType(SliverGlassGroupedSection), findsNothing);
+      expect(find.byType(FushiGroupedListItem), findsWidgets);
+      expect(find.text('row 0'), findsOneWidget);
+    });
+  });
+}
