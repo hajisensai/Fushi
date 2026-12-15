@@ -1,0 +1,6 @@
+## BUG-6183 · en-aux-prefix-strips-to-pronoun
+- **报告**：2026-12-15（用户：视频字幕 "Why would you do that?" 点 would，弹窗词头却是 you，标签挂着「will 将来时 · 不规则过去式」，高亮框住 "would you"）
+- **真实性**：✅ 真 bug。`fushi/assets/transforms/en.json` 的 `will future` / `going-to future` / `imperative negative`（`will ` / `going to ` / `don't ` / `do not ` → 空串）把前导助动词整个剥掉，只要求剩下的是动词；词性通配词典（rules = `*`，`native/fushidicts/fushidicts_src/deinflector.cpp` `pos_to_conditions` / `rules_to_conditions`）上任何词都过 `Lookup::filter_by_pos`（`native/fushidicts/fushidicts_src/lookup.cpp` `filter_by_pos`）。于是 "would you" →（en_irregular 不规则过去式）"will you" →（will 将来时）"you"，匹配段 9 字符长于 "would"，排第一。同类还有 "will you" / "don't you" → you、"going to the" → the、"do not panic" → panic。
+- **[x] ① 已修复** — 四条剥整词的前缀规则加 `"requiresPartOfSpeech": true`（既有机制，`util/pos_required.hpp`）：还原形只对自带词性且是动词的词条成立；带词性词典上 "will go" → go 照常。
+- **[x] ② 已加自动化测试** — `native/fushidicts/tests/en_inflection_lookup_test.cpp` H 组（通配词典上 H1~H6，规则不带标记时全红，H6 复现截图结果 `[you <- would you /irregular past /will future]`）+ C7/C8（带词性词典）；数据守卫 `fushi/test/dictionary/en_word_strip_prefix_guard_test.dart`：以后新增 / 重新移植的剥整词前缀规则漏标记就红。
+- **备注**：截图里 LDOCE5++ 义项前的绿色「XX」是该词典自带的 `ld-field` 学科领域码（XX = 无领域），数据如此，不是渲染问题。
