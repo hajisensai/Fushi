@@ -282,6 +282,9 @@ class IrodoriServerTtsProvider extends TtsProvider
         HttpHeaders.acceptHeader: 'audio/wav',
         ..._authHeaders(apiKey),
       },
+      classifyError: version == IrodoriServerModelVersion.v4
+          ? irodoriServerV4RequestFailure
+          : null,
     );
     return const TtsResult(format: TtsAudioFormat.wav);
   }
@@ -409,6 +412,25 @@ String irodoriCaptionWithDelivery(String caption, String? instruction) {
   if (base.isEmpty) return extra;
   final bool closed = RegExp(r'[。．.！!？?」』）)]$').hasMatch(base);
   return closed ? '$base$extra' : '$base。$extra';
+}
+
+/// v4 请求被 v5 服务端拒绝 → [TtsFailureCode.irodoriServerNeedsV5]（纯函数，测试直接
+/// 调）；别的错误返回 null。v5 服务端对删掉的参数回 400，`param` / `code` 都是 null，
+/// 只能认 `error.message`（「caption is not supported by Irodori-TTS v5. Use …」）。
+TtsFailure? irodoriServerV4RequestFailure(int status, List<int> errorBody) {
+  if (status != 400) return null;
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(utf8.decode(errorBody, allowMalformed: true));
+  } on FormatException {
+    return null;
+  }
+  final Object? error = decoded is Map ? decoded['error'] : null;
+  final Object? message = error is Map ? error['message'] : null;
+  return message is String &&
+          message.toLowerCase().contains('is not supported by irodori-tts v5')
+      ? TtsFailure(TtsFailureCode.irodoriServerNeedsV5, 'HTTP $status')
+      : null;
 }
 
 /// `/health` → 服务端加载的模型代际（纯函数，测试直接调）；认不出返回 null。

@@ -121,6 +121,10 @@ abstract class TtsProviderDescriptor {
   /// 里，切回来还在；合成与缓存身份由引擎自己按同一规则忽略它。
   bool paramApplies(TtsVoicePreset preset, String key) => true;
 
+  /// 参数 [key] 由 app 托管的本机服务决定时，实际生效的值；null = 由预设自己说了算。
+  /// 非 null 时预设里的值不起作用，设置页显示这个值、不让改，并说明原因。
+  String? managedParamValue(TtsVoicePreset preset, String key) => null;
+
   /// 用户在 [paramKey] 的选择列表里选中 [option]（`null` = 清空）时，连同 [paramKey]
   /// 一起写进预设的其他参数；值为 `null` 表示删掉该键。用来把合成要用、但只有服务端
   /// 知道的属性（克隆声音的参考文字稿 / 参考语言）快照进预设，让 [audioIdentity]

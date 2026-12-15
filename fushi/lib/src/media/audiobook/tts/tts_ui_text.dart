@@ -353,6 +353,8 @@ String ttsFailureText(
                   param: failure.param!,
                 )
               : t.audiobook_tts_failure_unsupported_parameter,
+        TtsFailureCode.irodoriServerNeedsV5 =>
+          t.audiobook_tts_failure_irodori_server_needs_v5,
         TtsFailureCode.cancelled => t.audiobook_tts_failure_cancelled,
       };
 

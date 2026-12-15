@@ -582,6 +582,12 @@ class AutoStartIrodoriServerTtsDescriptor extends IrodoriServerTtsDescriptor {
   bool paramApplies(TtsVoicePreset preset, String key) =>
       super.paramApplies(effectivePreset(preset), key);
 
+  @override
+  String? managedParamValue(TtsVoicePreset preset, String key) =>
+      key == IrodoriServerTtsDescriptor.modelVersionKey
+      ? engine.managedGenerationFor(_endpointOf(preset))?.name
+      : super.managedParamValue(preset, key);
+
   /// 本机托管的地址再加上所选模型：同一代里的模型（v4.1 Small / MF / v4 Large）请求
   /// 契约相同，但出来的声音不同，换模型后不能复用另一个模型合成的缓存。默认模型
   /// （[IrodoriModelChoice.small]，加这一项之前所有本机缓存都按它记）不写，已合成的

@@ -150,7 +150,15 @@ Future<List<int>> _readErrorSnippet(HttpClientResponse response) async {
   return bytes.takeBytes();
 }
 
-Future<TtsFailure> _failureForErrorResponse(HttpClientResponse response) async {
+/// 引擎按自己服务端的错误正文认出专门的失败；认不出返回 null，走通用归类。正文只用来
+/// 识别，不放进 [TtsFailure]。
+typedef TtsErrorClassifier =
+    TtsFailure? Function(int status, List<int> errorBody);
+
+Future<TtsFailure> _failureForErrorResponse(
+  HttpClientResponse response, {
+  TtsErrorClassifier? classifyError,
+}) async {
   final int status = response.statusCode;
   final Duration? retryAfter = ttsParseRetryAfter(
     response.headers.value(HttpHeaders.retryAfterHeader),
@@ -160,6 +168,9 @@ Future<TtsFailure> _failureForErrorResponse(HttpClientResponse response) async {
       : null;
   if (errorBody == null) {
     await response.drain<void>().catchError((Object _) {});
+  } else if (classifyError?.call(status, errorBody)
+      case final TtsFailure failure) {
+    return failure;
   }
   return ttsFailureForStatus(
     status,
@@ -209,7 +220,7 @@ TtsFailure ttsFailureForStatus(
 }
 
 /// 发一个请求，把 2xx 响应体写进 [outputPath]；非 2xx 抛 [TtsFailure]。
-/// 返回写入的字节数。
+/// 返回写入的字节数。[classifyError] 先看 400 / 422 的错误正文（[TtsErrorClassifier]）。
 Future<int> ttsSendToFile({
   required HttpClient client,
   required String method,
@@ -218,6 +229,7 @@ Future<int> ttsSendToFile({
   required TtsCancelToken cancel,
   Map<String, String> headers = const <String, String>{},
   List<int>? body,
+  TtsErrorClassifier? classifyError,
 }) async {
   cancel.throwIfCancelled();
   HttpClientRequest? request;
@@ -238,7 +250,10 @@ Future<int> ttsSendToFile({
       kTtsRequestTimeout,
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw await _failureForErrorResponse(response);
+      throw await _failureForErrorResponse(
+        response,
+        classifyError: classifyError,
+      );
     }
     final IOSink sink = File(outputPath).openWrite();
     int written = 0;

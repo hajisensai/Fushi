@@ -22,6 +22,21 @@ const String _health = '''
 const String _models =
     '{"object":"list","data":[{"id":"irodori-tts","object":"model","created":0,"owned_by":"irodori-tts"}]}';
 
+/// 官方服务端的错误正文（`openai_error_response`：`param` / `code` 恒为 null）。
+String _openAiError(String message) => jsonEncode(<String, Object?>{
+  'error': <String, Object?>{
+    'message': message,
+    'type': 'invalid_request_error',
+    'param': null,
+    'code': null,
+  },
+});
+
+/// v5 服务端（28e96954b9）对 `irodori.caption` 的原话。
+const String _captionRejected =
+    'caption is not supported by Irodori-TTS v5. '
+    'Use voice_caption (who speaks) and style_caption (how it is spoken).';
+
 void main() {
   group('官方服务接口', () {
     late HttpServer server;
@@ -33,11 +48,13 @@ void main() {
         <({String method, String path, List<int> body, HttpHeaders headers})>[];
     int uploadStatus = 201;
     String? health;
+    String? speechError;
 
     setUp(() async {
       requests.clear();
       uploadStatus = 201;
       health = null;
+      speechError = null;
       tmp = await Directory.systemTemp.createTemp('irodori_server_test');
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((HttpRequest req) async {
@@ -67,6 +84,10 @@ void main() {
           case ('GET', '/health') when health != null:
             res.headers.contentType = ContentType.json;
             res.write(health);
+          case ('POST', '/v1/audio/speech') when speechError != null:
+            res.statusCode = 400;
+            res.headers.contentType = ContentType.json;
+            res.write(_openAiError(speechError!));
           case ('POST', '/v1/audio/speech'):
             res.add(buildWav(dataBytes: 3200));
           case ('POST', '/v1/audio/voices'):
@@ -258,6 +279,45 @@ void main() {
       expect(await api.delete('bob'), isTrue);
       expect(requests.last.method, 'DELETE');
       expect(await api.delete('carol'), isFalse);
+    });
+
+    test('v4 声音连到 v5 服务端：报 irodoriServerNeedsV5，不是笼统的 rejected', () async {
+      Future<TtsFailure> fail(IrodoriServerModelVersion version) async {
+        final IrodoriServerTtsProvider provider = IrodoriServerTtsProvider(
+          endpoint: 'http://127.0.0.1:${server.port}',
+          voice: 'alice',
+          version: version,
+          caption: '落ち着いた女性',
+          apiKey: '',
+          host: TtsHost(httpClientFactory: HttpClient.new),
+        );
+        addTearDown(provider.dispose);
+        try {
+          await provider.synthesize(
+            'あ',
+            outputPath: '${tmp.path}/out.wav',
+            cancel: TtsCancelToken(),
+          );
+        } on TtsFailure catch (e) {
+          return e;
+        }
+        throw StateError('expected a TtsFailure');
+      }
+
+      speechError = _captionRejected;
+      final TtsFailure mismatch = await fail(IrodoriServerModelVersion.v4);
+      expect(mismatch.code, TtsFailureCode.irodoriServerNeedsV5);
+      expect(mismatch.isTransient, isFalse);
+      // 已经是 v5 的声音不会发 caption，不提示它「改成 v5」。
+      expect(
+        (await fail(IrodoriServerModelVersion.v5)).code,
+        TtsFailureCode.rejected,
+      );
+      speechError = 'input is empty';
+      expect(
+        (await fail(IrodoriServerModelVersion.v4)).code,
+        TtsFailureCode.rejected,
+      );
     });
   });
 
@@ -532,6 +592,19 @@ void main() {
       expect(d.paramsForPickedOption('voice', unknown), isEmpty);
       expect(d.paramsForPickedOption('voice', null), isEmpty);
       expect(d.paramsForPickedOption('caption', detected), isEmpty);
+    });
+
+    test('v5 服务端拒绝 v4 请求的正文 → irodoriServerNeedsV5；别的错误不认', () {
+      TtsFailureCode? code(int status, String body) =>
+          irodoriServerV4RequestFailure(status, utf8.encode(body))?.code;
+      expect(
+        code(400, _openAiError(_captionRejected)),
+        TtsFailureCode.irodoriServerNeedsV5,
+      );
+      expect(code(500, _openAiError(_captionRejected)), isNull);
+      expect(code(400, _openAiError('input is empty')), isNull);
+      expect(code(400, '{"error":"x"}'), isNull);
+      expect(code(400, 'not json'), isNull);
     });
 
     test('/health 认代际：先看实际加载的 checkpoint，再看配置的仓库', () {

@@ -54,6 +54,12 @@ void main() {
         ),
         isFalse,
       );
+      expect(
+        ttsFailureIsPerLine(
+          const TtsFailure(TtsFailureCode.irodoriServerNeedsV5),
+        ),
+        isFalse,
+      );
       expect(ttsFailureIsPerLine(const FileSystemException('x')), isFalse);
       expect(ttsFailureIsPerLine(StateError('bug')), isFalse);
     });

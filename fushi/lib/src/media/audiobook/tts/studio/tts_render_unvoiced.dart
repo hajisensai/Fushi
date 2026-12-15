@@ -37,13 +37,15 @@ String ttsSentenceSpokenText(TtsCast cast, TtsPlanSentence sentence) =>
 /// （那是用户在停任务）；限流不算（服务端对整个账号 / IP 限流，不是这一句的问题——
 /// 占位只会把后面一串句子都变成静音，应当按任务的「被限流时」等待或暂停）；配置/
 /// 参数不被引擎接受（`unsupportedParameter`，如整端都不认 `instructions`）也不算——
-/// 整段开关错配会逐句都挂，必须让任务停下提示或切换模式；其它异常（文件系统、
+/// 整段开关错配会逐句都挂，必须让任务停下提示或切换模式；Irodori 服务端与声音的
+/// 模型版本对不上（`irodoriServerNeedsV5`）同理；其它异常（文件系统、
 /// 程序错误）也不算。
 bool ttsFailureIsPerLine(Object error) =>
     error is TtsFailure &&
     error.code != TtsFailureCode.cancelled &&
     error.code != TtsFailureCode.rateLimited &&
-    error.code != TtsFailureCode.unsupportedParameter;
+    error.code != TtsFailureCode.unsupportedParameter &&
+    error.code != TtsFailureCode.irodoriServerNeedsV5;
 
 /// 记进账本的失败码：引擎失败用 `TtsFailureCode.name`，声音解析失败用制作的错误码。
 String ttsUnvoicedCode(Object error) => switch (error) {

@@ -1058,6 +1058,17 @@ void main() {
       final TtsVoicePreset local = preset('http://127.0.0.1:8088', 'v4');
       final TtsVoicePreset remote = preset('http://192.168.1.2:8088', 'v4');
 
+      String? managed(TtsVoicePreset p) =>
+          d.managedParamValue(p, IrodoriServerTtsDescriptor.modelVersionKey);
+
+      // 设置页据此锁住「模型版本」：只锁本机托管的地址，也只锁这一项。
+      expect(managed(local), 'v4');
+      expect(managed(remote), isNull);
+      expect(
+        d.managedParamValue(local, IrodoriServerTtsDescriptor.voiceKey),
+        isNull,
+      );
+
       // 默认 v4.1 Small：与预设一致，身份与原描述符逐字节相同（已合成的缓存照样命中）。
       expect(d.effectivePreset(local), same(local));
       expect(
@@ -1067,6 +1078,7 @@ void main() {
 
       // 本机换成 v5：预设还记着 v4，生效的是 v5。
       await engine.setModel(IrodoriModelChoice.v5Small);
+      expect(managed(local), 'v5');
       expect(
         IrodoriServerTtsDescriptor.versionOf(d.effectivePreset(local)),
         IrodoriServerModelVersion.v5,
@@ -1125,6 +1137,7 @@ void main() {
       // 没有 app 装的安装：端口上是谁说不准，照预设。
       await engine.remove(deleteFiles: false);
       expect(d.effectivePreset(local), same(local));
+      expect(managed(local), isNull);
     });
   });
 }

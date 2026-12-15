@@ -1420,20 +1420,27 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
     final String label = ttsParamLabel(spec.key);
     switch (spec.kind) {
       case TtsParamKind.choice:
+        // 本机托管的服务说了算的参数：显示实际生效的值，不让改（改了也不起作用）。
+        final String? managed = widget.descriptor?.managedParamValue(
+          _preset,
+          spec.key,
+        );
         return KeyedSubtree(
           key: ValueKey<String>('tts-voice-param-${spec.key}'),
           child: AdaptiveSettingsRow(
             title: label,
             // 选择类参数没有输入框可挂说明：说明放副标题（声音类的副标题是当前值，
             // 说明在选择对话框里）。
-            subtitle: ttsParamHint(_preset.providerId, spec.key),
+            subtitle: managed == null
+                ? ttsParamHint(_preset.providerId, spec.key)
+                : t.audiobook_tts_param_irodori_model_version_managed,
             subtitleMaxLines: 3,
-            onTap: () => unawaited(_pickChoice(spec)),
+            onTap: managed == null ? () => unawaited(_pickChoice(spec)) : null,
             trailing: Text(
               ttsChoiceLabel(
                 _preset.providerId,
                 spec.key,
-                _preset.param(spec.key, fallback: spec.defaultValue),
+                managed ?? _preset.param(spec.key, fallback: spec.defaultValue),
               ),
               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                 color: fushiNeutralSecondaryForeground(context),
