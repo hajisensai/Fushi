@@ -3352,7 +3352,9 @@ class FushiColorSwatch extends StatelessWidget {
 /// - Apple：`liquid_glass_widgets` 1.30 的 [GlassColorWell]（iOS 27 UIColorWell：
 ///   彩虹色环 + 内圈色块，不带玻璃底座；用户 2026-12-16「液态玻璃新组件都用」）。
 ///   只做指示：点按与读屏都交给所在的行（行的 onTap 打开取色器、行标题即读屏
-///   名），色环本身不进焦点链、不单独朗读，免得同一件事出两个焦点停靠点。
+///   名），色环本身不进焦点链、不单独朗读、不接指针——库的色环即使没给
+///   onPressed 也挂着一个不透明的点按识别器（onTapCancel 恒非空），会在手势竞技场
+///   里吃掉行的点按，所以整个包进 [IgnorePointer]。
 class FushiColorWell extends StatelessWidget {
   const FushiColorWell({
     required this.color,
@@ -3383,12 +3385,14 @@ class FushiColorWell extends StatelessWidget {
         borderColor: borderColor,
       );
     }
-    return ExcludeSemantics(
-      child: ExcludeFocus(
-        child: GlassColorWell(
-          color: color,
-          showGlassPlatter: false,
-          enableHaptics: false,
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: ExcludeFocus(
+          child: GlassColorWell(
+            color: color,
+            showGlassPlatter: false,
+            enableHaptics: false,
+          ),
         ),
       ),
     );
