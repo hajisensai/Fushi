@@ -19,7 +19,7 @@ import 'package:test/test.dart';
 
 import 'command_harness.dart';
 import 'support/built_cli.dart';
-import 'support/dart_executable.dart';
+import 'support/compiled_script.dart';
 
 /// fd 级隔离只在 POSIX 上做（见 json_stdout_isolation.dart 库注释）。
 final bool _posix = Platform.isLinux || Platform.isMacOS;
@@ -27,6 +27,11 @@ final bool _posix = Platform.isLinux || Platform.isMacOS;
 Object? _decodeWholeStdout(ProcessResult r) => jsonDecode(r.stdout as String);
 
 void main() {
+  // 子进程脚本在 setUpAll 里编成 kernel 快照一次（见 support/compiled_script.dart）。
+  final CompiledDartScript noiseCli = compiledDartScript(
+    p.join('test', 'support', 'json_noise_cli.dart'),
+  );
+
   test('commandChainWantsJson：任一层带 --json 都算', () {
     final ArgParser parser = ArgParser();
     parser.addCommand('audiobook').addCommand('align').addFlag('json');
@@ -47,22 +52,15 @@ void main() {
     );
   });
 
-  test(
-    '隔离下后台 isolate / 根 isolate 的 print 都改道 stderr，stdout 只剩 JSON',
-    () async {
-      final ProcessResult r = await Process.run(dartExecutable(), <String>[
-        p.join('test', 'support', 'json_noise_cli.dart'),
-      ]);
-      expect(r.exitCode, 0, reason: '${r.stderr}');
-      expect(_decodeWholeStdout(r), <String, Object?>{
-        'ok': true,
-      }, reason: 'stdout=${r.stdout}');
-      expect(r.stderr as String, contains('noise from background isolate'));
-      expect(r.stderr as String, contains('noise from root isolate print'));
-    },
-    skip: _posix ? false : 'fd 级隔离只在 POSIX 上做',
-    timeout: const Timeout(Duration(minutes: 3)),
-  );
+  test('隔离下后台 isolate / 根 isolate 的 print 都改道 stderr，stdout 只剩 JSON', () async {
+    final ProcessResult r = await noiseCli.run(const <String>[]);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
+    expect(_decodeWholeStdout(r), <String, Object?>{
+      'ok': true,
+    }, reason: 'stdout=${r.stdout}');
+    expect(r.stderr as String, contains('noise from background isolate'));
+    expect(r.stderr as String, contains('noise from root isolate print'));
+  }, skip: _posix ? false : 'fd 级隔离只在 POSIX 上做');
 
   test(
     'audiobook align --json：真进程 stdout 可被 jsonDecode，匹配日志在 stderr',

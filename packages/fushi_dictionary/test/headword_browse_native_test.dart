@@ -363,7 +363,17 @@ void main() {
       final int t1 = FushiDicts.headwordCancel(HeadwordSearchChannel.browse);
       final int t2 = FushiDicts.headwordCancel(HeadwordSearchChannel.browse);
       expect(t2, greaterThan(t1));
-      // 先发的一次在引擎里还没跑，第二次发出前就把它作废了。
+      // 先发的一次在引擎里还没跑，第二次发出前就把它作废了。「还没跑」要由测试
+      // 造出来：引擎是另一个线程上的 isolate，先发的命令一发出就可能被它立刻跑完
+      // （小词典几微秒），赶在本 isolate 执行第二次的作废之前——那时它拿到的是完整
+      // 结果、superseded 为 false，这是正确行为（BUG-6217）。这里登记一份未落定的
+      // spec 派生：内容命令先等派生、再发给引擎，票据却在调用时同步领取，于是两次
+      // 检索都在引擎之外排着，第二次的作废必然先于第一次开跑。
+      final Completer<void> gate = Completer<void>();
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+      });
+      FushiDicts.noteSpecDerivation(gate.future);
       final Future<HeadwordSearchResult> stale = FushiDicts.headwordSearch(
         'a',
         dictionaries: <String>[_title],
@@ -374,6 +384,7 @@ void main() {
         dictionaries: <String>[_title],
         channel: HeadwordSearchChannel.browse,
       );
+      gate.complete();
       expect((await stale).superseded, isTrue);
       final HeadwordSearchResult latest = await fresh;
       expect(latest.superseded, isFalse);

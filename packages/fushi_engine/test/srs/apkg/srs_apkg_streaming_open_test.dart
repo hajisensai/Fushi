@@ -128,6 +128,7 @@ bool _noZstdFile(String inPath, String outPath) => false;
 Uint8List? _noZstd(Uint8List data) => null;
 
 void main() {
+  final CompiledDartScript worker = compiledDartScript(_kWorkerScript);
   late Directory tmp;
   late Directory work;
 
@@ -262,10 +263,11 @@ void main() {
     expect(pkg.lengthSync(), greaterThan(mediaSize));
     // 在全新子进程里打开并量峰值 RSS（见 support/peak_rss_subprocess.dart）：
     // 测试进程里别的文件的分配会污染进程级读数。
-    final PeakRssReport report = await runPeakRssWorker(
-      _kWorkerScript,
-      <String>[pkg.path, work.path, 'small.mp3'],
-    );
+    final PeakRssReport report = await runPeakRssWorker(worker, <String>[
+      pkg.path,
+      work.path,
+      'small.mp3',
+    ]);
     // 旧实现（readAsBytes + archive 整包解码）这里至少多出一整个包（≥ 384 MB）。
     expect(report.growthAt(0), lessThan(64 * 1024 * 1024));
     // 其它媒体照常逐个取，不碰大文件。
