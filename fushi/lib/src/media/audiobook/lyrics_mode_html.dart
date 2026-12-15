@@ -278,6 +278,7 @@ class LyricsModeHtml {
     bool blur = false,
     String fontFamilyCss = '',
     String fontFaceCss = '',
+    String fontVariationSettings = '',
     LyricsHtmlTheme? theme,
     Color? textColorOverride,
     Color? currentColorOverride,
@@ -439,6 +440,11 @@ body.ly-themed .lyrics-container > .ly-gap {
     final String bodyFontFaceCss = verticalPunctuation
         ? '${ReaderVerticalPunctuationFont.fontFace()}\n$fontFaceCss'
         : fontFaceCss;
+    // 正文字体的手动可变轴（opsz / wdth / GRAD…）：歌词视图与正文同一条字体链，
+    // 轴值也同一份。没有手动轴时不输出，与改动前逐字节相同。
+    final String bodyFontVariationCss = fontVariationSettings.isEmpty
+        ? ''
+        : ' font-variation-settings: $fontVariationSettings;';
 
     return '''
 <!DOCTYPE html>
@@ -464,7 +470,7 @@ html, body {
   scrollbar-color: $textColor transparent;
 }
 $bodyFontFaceCss
-body { font-family: $bodyFontFamily; }
+body { font-family: $bodyFontFamily;$bodyFontVariationCss }
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

@@ -263,6 +263,7 @@ class PresenceActivity {
     required this.title,
     this.progress,
     this.remoteCoverUrl,
+    this.remotePageUrl,
     this.startedAt,
     this.playbackPosition,
     this.playbackDuration,
@@ -284,6 +285,10 @@ class PresenceActivity {
   /// 刮削来的远程封面（只收 http / https；本地路径一律不报）。
   final Uri? remoteCoverUrl;
 
+  /// 刮削来源上这部作品的公开页面（AniDB / MAL / TMDB / VNDB / Bangumi……；只收 http / https）。
+  /// 「查看作品」按钮在排行榜作品页反查不到时用它。
+  final Uri? remotePageUrl;
+
   /// 本次开始的时间（阅读类的「已用时」）。
   final DateTime? startedAt;
 
@@ -297,20 +302,72 @@ class PresenceActivity {
   final String? studyMediaKind;
   final String? studyMediaKey;
 
+  /// 换掉部分字段（给出的才换，null = 保留原值）。要把可空字段换成 null 用
+  /// [withPlayback] / [withScrapedLinks]：全部字段的逐项拷贝只在 [_rebuild] 写一次，
+  /// 新加字段不会被某个拷贝点漏掉。
   PresenceActivity copyWith({
     PresenceProgress? progress,
     Duration? playbackPosition,
     Duration? playbackDuration,
+    bool? playing,
+  }) => _rebuild(
+    progress: progress ?? this.progress,
+    playbackPosition: _Replace<Duration?>(
+      playbackPosition ?? this.playbackPosition,
+    ),
+    playbackDuration: _Replace<Duration?>(
+      playbackDuration ?? this.playbackDuration,
+    ),
+    playing: playing ?? this.playing,
+  );
+
+  /// 换上播放事实（位置 / 总长可以清成 null）。
+  PresenceActivity withPlayback({
+    required bool playing,
+    required Duration? position,
+    required Duration? duration,
+  }) => _rebuild(
+    playbackPosition: _Replace<Duration?>(position),
+    playbackDuration: _Replace<Duration?>(duration),
+    playing: playing,
+  );
+
+  /// 换上刮削来的远程封面与作品页（异步查到后补上；null = 没有）。
+  PresenceActivity withScrapedLinks({
+    required Uri? cover,
+    required Uri? page,
+  }) => _rebuild(
+    remoteCoverUrl: _Replace<Uri?>(cover),
+    remotePageUrl: _Replace<Uri?>(page),
+  );
+
+  /// 可空字段的「换成什么」带着自己的类型传进来（[_Replace]；不给 = 保留原值），
+  /// 不经 `Object?` 哨兵再 `as` 回去——那种写法把类型检查推迟到运行期。
+  PresenceActivity _rebuild({
+    PresenceProgress? progress,
+    _Replace<Uri?>? remoteCoverUrl,
+    _Replace<Uri?>? remotePageUrl,
+    _Replace<Duration?>? playbackPosition,
+    _Replace<Duration?>? playbackDuration,
     bool? playing,
   }) => PresenceActivity(
     kind: kind,
     subject: subject,
     title: title,
     progress: progress ?? this.progress,
-    remoteCoverUrl: remoteCoverUrl,
+    remoteCoverUrl: remoteCoverUrl == null
+        ? this.remoteCoverUrl
+        : remoteCoverUrl.value,
+    remotePageUrl: remotePageUrl == null
+        ? this.remotePageUrl
+        : remotePageUrl.value,
     startedAt: startedAt,
-    playbackPosition: playbackPosition ?? this.playbackPosition,
-    playbackDuration: playbackDuration ?? this.playbackDuration,
+    playbackPosition: playbackPosition == null
+        ? this.playbackPosition
+        : playbackPosition.value,
+    playbackDuration: playbackDuration == null
+        ? this.playbackDuration
+        : playbackDuration.value,
     playing: playing ?? this.playing,
     studyMediaKind: studyMediaKind,
     studyMediaKey: studyMediaKey,
@@ -324,6 +381,7 @@ class PresenceActivity {
       other.title == title &&
       other.progress == progress &&
       other.remoteCoverUrl == remoteCoverUrl &&
+      other.remotePageUrl == remotePageUrl &&
       other.startedAt == startedAt &&
       other.playbackPosition == playbackPosition &&
       other.playbackDuration == playbackDuration &&
@@ -338,6 +396,7 @@ class PresenceActivity {
     title,
     progress,
     remoteCoverUrl,
+    remotePageUrl,
     startedAt,
     playbackPosition,
     playbackDuration,
@@ -349,9 +408,20 @@ class PresenceActivity {
 
 /// 把刮削来的封面地址收成 [PresenceActivity.remoteCoverUrl]：只认 http / https，
 /// 本地路径、file://、content:// 一律返回 null（本地封面绝不上传）。
-Uri? presenceRemoteCoverUrl(String? raw) {
+Uri? presenceRemoteCoverUrl(String? raw) => presenceRemoteUrl(raw);
+
+/// 把一个刮削来的地址收成可以发给 Discord 的公开地址（封面 / 作品页同一判据）：只认带主机的
+/// http / https，其余（本地路径、file://、content://、坏地址）一律 null。
+Uri? presenceRemoteUrl(String? raw) {
   if (raw == null || raw.isEmpty) return null;
   final Uri? uri = Uri.tryParse(raw);
   if (uri == null || !uri.hasAuthority) return null;
   return (uri.scheme == 'https' || uri.scheme == 'http') ? uri : null;
+}
+
+/// [PresenceActivity._rebuild] 的一个可空字段要换成的值（可以是 null）。
+final class _Replace<T> {
+  const _Replace(this.value);
+
+  final T value;
 }

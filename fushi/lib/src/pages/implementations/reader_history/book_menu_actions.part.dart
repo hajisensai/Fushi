@@ -87,6 +87,10 @@ enum BookMenuAction {
   makeAudiobook(_bookBackedHosts, needsBookRow: true),
   mangaAudioWorkbench(_bookCardOnly, needsBookRow: true),
 
+  /// 漫画卡「识别文字」：把这一卷还没识别的部分排进整卷 OCR（拍板 xermqKZnVP，
+  /// 与多选底栏 / 合集菜单同一条排队路径）。
+  mangaOcr(_bookCardOnly, needsBookRow: true),
+
   /// 正文不是用户自己的书（生成的 / 没有）的字幕书：「添加书籍文件」。
   attachEpub(_srtHosts),
 
@@ -148,6 +152,7 @@ bookBackedSrtCardExemptions = <BookMenuAction, String>{
   BookMenuAction.mangaAudioWorkbench:
       'manga books are never shadowed by an srt card',
   BookMenuAction.mangaSeries: 'manga books are never shadowed by an srt card',
+  BookMenuAction.mangaOcr: 'manga books are never shadowed by an srt card',
   // 「从对端下载有声书」只在本机有书、没有有声书时有候选；字幕书卡出现就说明
   // 本机已经有有声书了（对端更新走 remoteAudiobookRefetch，两张卡都有）。
   BookMenuAction.remoteAudiobookDownload:

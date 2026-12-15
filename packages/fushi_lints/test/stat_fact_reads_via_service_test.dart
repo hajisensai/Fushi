@@ -241,6 +241,16 @@ Object f(FushiDatabase db) =>
           t.lintAt(src, '\$GalgameSessionsTable'),
         ]);
       },
+      'registryEnumConstant_sameNameAsAccessor_clean':
+          (StatFactReadsInAppTest t) async {
+            // 数据库目录里的表登记枚举，枚举项和表访问器同名：点名不是读表。
+            await t.assertNoDiagnostics('''
+import 'package:fushi_core/fushi_core.dart';
+
+Object f() => AnchorTable.studySegments;
+Object g() => AnchorTable.values;
+''');
+          },
       'tableClass_sameNameElsewhere_clean': (StatFactReadsInAppTest t) async {
         await t.assertNoDiagnostics('''
 class \$GalgameSessionsTable {}
@@ -369,6 +379,9 @@ class FushiDatabase with _FushiDbStatistics {
 
 /// drift 生成的表类（真实库里在 database.g.dart）。
 class \$GalgameSessionsTable {}
+
+/// 表登记枚举：枚举项与表访问器同名，不带表名字符串。
+enum AnchorTable { studySegments }
 
 extension FushiDbActivity on FushiDatabase {
   Future<List<int>> getRecentActivityEvents() async => <int>[];

@@ -143,7 +143,15 @@ class MusicCover extends StatelessWidget {
     this.size,
     this.borderRadius,
     this.title,
+    this.aspectRatio = 1,
+    this.fit = BoxFit.cover,
   });
+
+  /// 封面框宽高比（缺省方形）。宽封面卡（插件作品 4:3）传 4 / 3。
+  final double aspectRatio;
+
+  /// 图在框里的铺法：缺省铺满裁切；宽封面卡传 [BoxFit.contain] 完整保留原图。
+  final BoxFit fit;
 
   /// 没有封面（或封面读不出）时按它生成封面（[FushiGeneratedCover]，设计稿 M2：
   /// 不放空 ♪ 方块）；null = 音符占位（不知道标题的小缩略图）。
@@ -188,7 +196,7 @@ class MusicCover extends StatelessWidget {
           null,
           hostCover,
         ),
-        fit: BoxFit.cover,
+        fit: fit,
         gaplessPlayback: true,
         errorBuilder: (_, _, _) => placeholder,
       );
@@ -201,14 +209,14 @@ class MusicCover extends StatelessWidget {
           null,
           musicRemoteCoverProvider(file),
         ),
-        fit: BoxFit.cover,
+        fit: fit,
         gaplessPlayback: true,
         errorBuilder: (_, _, _) => placeholder,
       );
     } else if (file != null && File(file).existsSync()) {
       child = Image.file(
         File(file),
-        fit: BoxFit.cover,
+        fit: fit,
         cacheWidth: size == null ? 512 : (size! * 2).round(),
         errorBuilder: (_, _, _) => placeholder,
       );
@@ -222,7 +230,7 @@ class MusicCover extends StatelessWidget {
           null,
           MusicEmbeddedCoverImage(embeddedFromPath!),
         ),
-        fit: BoxFit.cover,
+        fit: fit,
         gaplessPlayback: true,
         frameBuilder:
             (BuildContext context, Widget image, int? frame, bool sync) =>
@@ -236,7 +244,7 @@ class MusicCover extends StatelessWidget {
       width: size,
       height: size,
       child: AspectRatio(
-        aspectRatio: 1,
+        aspectRatio: aspectRatio,
         // NSFW 专辑的封面按图源认（拍板台 NCzkl6oLnf-adult-cover）：网格、详情、
         // 曲目行、播放条、播放页、队列、艺人头像都经这里，不用逐处传专辑 uid。
         child: MusicNsfwCover(

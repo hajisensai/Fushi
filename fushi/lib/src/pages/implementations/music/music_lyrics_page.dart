@@ -71,6 +71,7 @@ import 'package:fushi/src/models/app_model.dart'
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_settings_preview.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart'
     show pushAiSettingsPage;
@@ -775,6 +776,16 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       random: prefs.musicVisualizerRandom,
       tunings: prefs.musicVisualizerTunings,
       backgroundId: prefs.musicVisualizerBackground,
+      tuningPreview:
+          (
+            BuildContext context,
+            LyricVisualizerMode mode,
+            Map<String, Map<String, Object?>> tunings,
+          ) => MusicVisualizerTuningPreview(
+            prefs: prefs,
+            mode: mode,
+            tunings: tunings,
+          ),
       onTuningsChanged: (String mode, Map<String, Object?> values) async {
         await prefs.setMusicVisualizerTuning(mode, values);
         if (mounted) setState(() {});
@@ -1318,13 +1329,20 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       startDeltaMs: overrides?.audioStartDeltaMs ?? 0,
       endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
     );
-    final bool wantAudio = !(overrides?.omitAudio ?? false);
     final bool wantImage = !(overrides?.omitImage ?? false);
     final int lookupGeneration = activeLookupGeneration;
     final String sentence = window?.text.isNotEmpty ?? false
         ? window!.text
         : (fields['sentence'] ?? '');
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
+    // 落点没有字段要句子音频就不裁（[BaseAnkiRepository.wantsSentenceAudio]，含「不要音频」）；
+    // 覆写按被覆写那条笔记自己的类型判。同步启动、下面才 await，不拖后上面读齐的状态快照。
+    final Future<bool> wantAudioFuture = repo.wantsSentenceAudio(
+      overrides: overrides,
+      into: overwriteNoteId == null
+          ? null
+          : ExistingNoteTarget.note(overwriteNoteId),
+    );
     final String rawPayloadJson = jsonEncode(fields);
     appModel.musicHost.musicStudy.noteLearningAction();
     Directory? tempDir;
@@ -1334,7 +1352,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       // 成功提示里说明原因。
       bool audioProtected = false;
       MusicClipSource? source;
-      if (wantAudio && item != null && window != null && trackClip != null) {
+      if (await wantAudioFuture &&
+          item != null &&
+          window != null &&
+          trackClip != null) {
         // 逻辑曲目路径（插件 / CD / 光盘章节 / Apple Music）不能直接交给 ffmpeg：先解析成可读源。
         try {
           source = await resolveMusicClipSource(
@@ -2528,14 +2549,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       // 右上动作与左上返回一样裸露图标，不套悬浮胶囊（用户 2026-10-29）。
       bare: true,
       colors: colors,
-      leading: <FushiToolbarItem>[
-        if (showBack)
-          FushiToolbarItem(
-            icon: FushiIcons.back,
-            label: MaterialLocalizations.of(context).backButtonTooltip,
-            onPressed: () => unawaited(Navigator.of(context).maybePop()),
-          ),
-      ],
+      leading: <FushiToolbarItem>[if (showBack) fushiBackToolbarItem(context)],
       actions: <List<FushiToolbarItem>>[
         <FushiToolbarItem>[
           // 窄屏下「分栏」「舞台」都落成同一个竖排版面，只留一个（选中时记为分栏），

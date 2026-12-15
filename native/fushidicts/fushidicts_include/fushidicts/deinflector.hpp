@@ -99,10 +99,15 @@ class Deinflector {
   struct PhrasalLanguage {
     std::string lang;
     int language = -1;  // languages_ 的下标
-    uint64_t conditions_out = 0;  // `phrasalVerbs.condition` 解析出的条件位（en: v_phr）
+    uint64_t conditions_out = 0;  // `phrasalVerbs.condition` 解析出的条件位（en: v_phr_base）
     std::unordered_set<std::string> words;      // particles ∪ prepositions
     std::unordered_set<std::string> particles;  // 宾语插入规则只认 particles
     std::vector<InterposedObjectRule> interposed;
+    // 宾语插入的约束（`phrasalVerbs.interposed*`，见 deinflect_phrasal 2)）。0 = 不限词数
+    //（Yomitan 原样）；两张词表存小写。
+    std::size_t interposed_max_words = 0;
+    std::unordered_set<std::string> interposed_head_exclude;
+    std::unordered_set<std::string> interposed_object_exclude;
     // 代词 → 可换成的占位词（`phrasePlaceholders`，见 deinflect_placeholders）。
     std::unordered_map<std::string, std::vector<Placeholder>> placeholder_forms;
     // `phrasePlaceholder` 规则：只提供 trace 组名与条件，形状同宾语插入规则。
@@ -140,6 +145,9 @@ class Deinflector {
   std::shared_ptr<const std::regex> compile_stem_pattern(const std::string& pattern, const std::string& lang);
   // [stem] 是否满足 [rule] 的正字法约束（不带 stemExclude 的规则恒为真）。
   static bool stem_admitted(const SuffixRule& rule, const std::string& stem);
+  // [word] 是 blocksRegular 组里某条整词规则的原形以外的那一头（`from`），且那条规则与
+  // 后缀规则 [rule] 同语言、输入条件有交集时为真：不规则形挡掉同类规则剥法（BUG-6178）。
+  bool blocked_by_irregular(std::string_view word, const SuffixRule& rule) const;
 
   std::unordered_map<std::string, uint64_t> condition_bits_;
   std::unordered_map<std::string, uint64_t> pos_to_condition_cache_;
@@ -150,6 +158,12 @@ class Deinflector {
   std::vector<TransformGroup> groups_;
   std::vector<std::string> languages_;
   std::unordered_map<std::string, std::shared_ptr<const std::regex>> stem_patterns_;
+  // blocksRegular 组的整词规则：from → [(语言, 输入条件)]。见 blocked_by_irregular。
+  struct IrregularForm {
+    int language;
+    uint64_t conditions_in;
+  };
+  std::unordered_map<std::string, std::vector<IrregularForm>> irregular_forms_;
   size_t max_suffix_length_;
   size_t max_prefix_length_;
 };

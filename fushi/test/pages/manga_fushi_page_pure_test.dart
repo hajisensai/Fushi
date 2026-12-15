@@ -3,6 +3,9 @@ import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_spread_model.dart';
+import 'package:fushi/src/media/manga/manga_overlay_html.dart';
+import 'package:fushi/src/media/manga/reader/manga_page_fit.dart'
+    show mangaTextBoxSignature, mangaTextBoxesOf;
 import 'package:fushi/src/media/manga/reader/page/manga_reader_page_pure.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
@@ -91,6 +94,136 @@ void main() {
 
     test('零页书回空', () {
       expect(mangaWindowRange(spreadCount: 0, current: 0, radius: 1), isEmpty);
+    });
+  });
+
+  // 拍板台 CL9cgrzfJ1：OCR 字符节点只挂在 OCR 窗口里的页。整卷任务逐页出结果时窗口外的页
+  // 也往文档里挂节点，文档就随识别过的页数涨、翻页越来越慢。
+  group('mangaOcrWindowPages', () {
+    final List<MangaSpreadEntry> spreads = buildMangaSpreads(
+      8,
+      layout: MangaPageLayout.double,
+      spreadOffset: 0,
+    );
+
+    test('分页：只有物化了 OCR 层的跨页里的页', () {
+      expect(
+        mangaOcrWindowPages(
+          spreads: spreads,
+          loadedSpreads: <int>{1},
+          viewportPages: null,
+        ),
+        <int>{2, 3},
+      );
+    });
+
+    test('长条：窗口跨页并上视口里的页', () {
+      expect(
+        mangaOcrWindowPages(
+          spreads: spreads,
+          loadedSpreads: <int>{0, 1},
+          viewportPages: <int>[3, 4, 5],
+        ),
+        <int>{0, 1, 2, 3, 4, 5},
+      );
+    });
+
+    test('越界的跨页号不算', () {
+      expect(
+        mangaOcrWindowPages(
+          spreads: spreads,
+          loadedSpreads: <int>{-1, 99},
+          viewportPages: null,
+        ),
+        isEmpty,
+      );
+    });
+  });
+
+  group('OCR 结果脚本', () {
+    const MokuroImage recognised = MokuroImage(
+      url: 'p.jpg',
+      size: MokuroSize(1000, 1414),
+      blocks: <MokuroBlock>[
+        MokuroBlock(
+          rectangle: MokuroRect.fromLTRB(250, 561, 288, 687),
+          isVertical: true,
+          fontSize: 37,
+          zIndex: 0,
+          lines: <String>['大丈夫'],
+        ),
+      ],
+    );
+    const MokuroImage blank = MokuroImage(
+      url: 'q.jpg',
+      size: MokuroSize(1000, 1414),
+      blocks: <MokuroBlock>[],
+    );
+    final String signature = mangaTextBoxSignature(
+      mangaTextBoxesOf(recognised),
+    );
+
+    test('窗口里的页：整层替换，带文字框签名', () {
+      final String script = mangaPageOcrResultScript(
+        7,
+        recognised,
+        inOcrWindow: true,
+      );
+      expect(script, contains('window.__mangaReplaceOcr(7, '));
+      expect(script, contains('ocr-box'));
+      expect(script, contains('"$signature"'));
+    });
+
+    test('窗口外的页：不带任何 OCR 节点，只更新签名', () {
+      final String script = mangaPageOcrResultScript(
+        7,
+        recognised,
+        inOcrWindow: false,
+      );
+      expect(
+        script,
+        contains('window.__mangaSetPageTextBoxes(7, "$signature")'),
+      );
+      expect(script, isNot(contains('__mangaReplaceOcr')));
+      expect(script, isNot(contains('ocr-box')));
+      expect(script.length, lessThan(160), reason: '窗口外的页不把文字层送过桥');
+    });
+
+    test('挪窗口：只带窗口里的页，页号升序，越界页丢弃', () {
+      final String script = mangaOcrWindowScript(
+        <int>{2, 0, 9},
+        <MokuroImage>[recognised, recognised, blank],
+      );
+      expect(script, startsWith('window.__mangaSetOcrWindow && '));
+      expect(script, contains('window.__mangaSetOcrWindow([0,2], '));
+      expect(
+        'data-manga-block'.allMatches(script).length,
+        'data-manga-block'.allMatches(mangaOcrBoxesHtml(recognised)).length,
+        reason: '只有页 0 有文字层；页 1 不在窗口里，不进脚本',
+      );
+      expect(script, contains('{"0":"$signature","2":"0"}'));
+    });
+
+    test('窗口外已识别页的文字框签名照写进文档（与挂没挂节点无关）', () {
+      final String document = mangaWindowDocument(
+        <MokuroImage>[blank, recognised],
+        <String>['q.jpg', 'p.jpg'],
+        mode: MangaReadingMode.spread,
+        spreadDirection: 'rtl',
+        inlineSelectionJs: '',
+        pageSpreadIndices: <int>[0, 1],
+        pagesPerSpread: <int>[1, 1],
+        pageNumbers: <int>[0, 1],
+        ocrPageIndices: <int>{0},
+        fitImagesToDisplay: true,
+      );
+      final RegExpMatch? page1 = RegExp(
+        r'data-page="1"[^>]*data-ocr-loaded="(\d)"[^>]*data-tb="([^"]*)"',
+      ).firstMatch(document);
+      expect(page1, isNotNull);
+      expect(page1!.group(1), '0', reason: '窗口外：不挂 OCR 节点');
+      expect(page1.group(2), signature, reason: '签名是整页真实文字框的');
+      expect(document, isNot(contains('class="ocr-box')));
     });
   });
 

@@ -12,7 +12,6 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -27,8 +26,6 @@ import 'package:fushi/src/media/manga/manga_spread_position.dart';
 import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart'
     show MangaReaderSession;
 import 'package:fushi/src/media/manga/mihon/online_manga_reader_session.dart';
-import 'package:fushi/src/media/manga/reader/manga_page_fit.dart'
-    show mangaTextBoxSignature, mangaTextBoxesOf;
 import 'package:fushi/src/media/manga/reader/manga_reader_chrome.dart'
     show MangaChromeSkin;
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
@@ -134,15 +131,13 @@ class MangaWindowDocumentLoader {
     _popupKeySync.dispose();
   }
 
-  /// 当前 WebView 窗口文档里已挂上 OCR 框的页（[replaceSpreadOcr] 维护的窗口）。
-  Set<int> loadedPageIndices() {
-    final List<MangaSpreadEntry> spreads = _navigator.spreads;
-    return <int>{
-      for (final int spread in _loadedSpreads)
-        if (spread >= 0 && spread < spreads.length)
-          ...spreads[spread].pageIndices,
-    };
-  }
+  /// 当前窗口文档的 OCR 窗口：允许挂 OCR 字符节点的页（[mangaOcrWindowPages]）。识别
+  /// 结果只往这些页的文字层里写（[replacePageOcrOverlay]）。
+  Set<int> loadedPageIndices() => mangaOcrWindowPages(
+    spreads: _navigator.spreads,
+    loadedSpreads: _loadedSpreads,
+    viewportPages: _navigator.mode.isContinuous ? _viewportOcrPages : null,
+  );
 
   /// 生成当前窗口文档 HTML。
   ///
@@ -467,8 +462,11 @@ class MangaWindowDocumentLoader {
           .map((num page) => page.toInt())
           .toList();
     }
-    for (final int pageIndex in _visibleOverlayPages()) {
-      final MokuroImage page = _host.navHostPayload!.images[pageIndex];
+    final MokuroPayload? payload = _host.navHostPayload;
+    if (payload == null) return;
+    for (final int pageIndex in loadedPageIndices()) {
+      if (pageIndex < 0 || pageIndex >= payload.images.length) continue;
+      final MokuroImage page = payload.images[pageIndex];
       if (page.blocks.isNotEmpty) await replacePageOcrOverlay(pageIndex, page);
       if (!_owns(ticket)) return;
     }
@@ -487,39 +485,29 @@ class MangaWindowDocumentLoader {
     };
   }
 
-  /// 视口里的页（连续模式按 JS 报告的视口，分页模式按当前 entry）。窗口就绪时据此
-  /// 补挂已有的 OCR 框。
-  List<int> _visibleOverlayPages() {
-    final MokuroPayload? payload = _host.navHostPayload;
-    if (payload == null) return <int>[];
-    final (int start, int end) = _navigator.visiblePageRange();
-    final List<int>? viewport = _viewportOcrPages;
-    final Iterable<int> pages = _navigator.mode.isContinuous && viewport != null
-        ? viewport
-        : <int>[for (int page = start; page < end; page++) page];
-    return pages
-        .where((int page) => page >= 0 && page < payload.images.length)
-        .toList();
-  }
-
-  /// 替换一页的 OCR 覆盖层（整卷 / 直读识别出结果、窗口就绪补挂）。
+  /// 一页出了识别结果（整卷 / 直读识别、开书补回缓存、窗口就绪补挂）：页在 OCR 窗口
+  /// （[loadedPageIndices]）里就整层替换它的文字层；不在就不往文档里挂节点，只更新这页的
+  /// 文字框签名——结果已经在正文 payload 里，翻到它时 [replaceSpreadOcr] 再挂。
   Future<void> replacePageOcrOverlay(int pageIndex, MokuroImage page) async {
-    final String boxes = mangaOcrBoxesHtml(page);
-    final String textBoxSig = mangaTextBoxSignature(mangaTextBoxesOf(page));
+    final bool inOcrWindow = loadedPageIndices().contains(pageIndex);
     await _host.navHostWebView?.evaluateJavascript(
-      source:
-          'window.__mangaReplaceOcr && '
-          'window.__mangaReplaceOcr($pageIndex, ${jsonEncode(boxes)}, '
-          '${jsonEncode(textBoxSig)});',
+      source: mangaPageOcrResultScript(
+        pageIndex,
+        page,
+        inOcrWindow: inOcrWindow,
+      ),
     );
-    _host.navHostUpscaleAfterOcrChange(pageIndex);
+    // 超分只关心窗口内的页：窗口外的页翻近时由 MangaUpscaleGlue.around / noteDemand
+    // 按当时的文字框重新请求（标签随框变），此刻通知只会白读整页原图去 submit。
+    if (inOcrWindow) _host.navHostUpscaleAfterOcrChange(pageIndex);
   }
 
-  /// Keep one spread worth of precise OCR hit targets in the stable manga
+  /// Move the OCR window to [spreadIndex]: only that spread (plus the adjacent
+  /// ones in continuous mode) keeps precise OCR hit targets in the stable manga
   /// document. All page images stay in the same lazy-loaded strip, so changing
   /// spreads never destroys the WebView document (and therefore never creates
   /// a keyboard-input gap). Dense magazines remain bounded because character
-  /// nodes from the previous spread are removed before the new ones are added.
+  /// nodes outside the window are removed before the new ones are added.
   Future<void> replaceSpreadOcr(int spreadIndex) async {
     final InAppWebViewController? controller = _host.navHostWebView;
     final MokuroPayload? payload = _host.navHostPayload;
@@ -530,45 +518,19 @@ class MangaWindowDocumentLoader {
         spreadIndex >= spreads.length) {
       return;
     }
-    final Set<int> spreadIndices = mangaWindowRange(
+    // 窗口在脚本发出**之前**就换（同一段同步代码里取 payload、换窗、发脚本）：此前到的识别
+    // 结果已经在 payload 里，由本条脚本挂上；此后到的（[replacePageOcrOverlay]）按新窗口
+    // 筛，脚本排在本条之后执行。换窗放在 await 之后的话，等脚本返回期间到的结果会按旧窗口
+    // 被当成「窗口外」跳过，而本条脚本里又没有它，那一页的文字层就缺到下次翻页。
+    _loadedSpreads = mangaWindowRange(
       spreadCount: spreads.length,
       current: spreadIndex,
       radius: _navigator.mode.isContinuous ? 1 : _kWindowRadius,
     ).toSet();
-    final Set<int> pageIndices = <int>{
-      for (final int index in spreadIndices) ...spreads[index].pageIndices,
-    };
-    final Map<String, String> htmlByPage = <String, String>{
-      for (final int pageIndex in pageIndices)
-        if (pageIndex >= 0 && pageIndex < payload.images.length)
-          '$pageIndex': mangaOcrBoxesHtml(payload.images[pageIndex]),
-    };
     await controller.evaluateJavascript(
       source:
-          '''
-(function(){
-  var keep = new Set(${jsonEncode(pageIndices.toList())});
-  var htmlByPage = ${jsonEncode(htmlByPage)};
-  // OCR 层要换：气泡放大浮层里是旧 OCR 的克隆，先收起。
-  if (window.__mangaBubbleZoomClose) window.__mangaBubbleZoomClose();
-  document.querySelectorAll('.manga-page').forEach(function(page){
-    var index = Number(page.getAttribute('data-page'));
-    if (!keep.has(index)) {
-      if (page.getAttribute('data-ocr-loaded') === '1') {
-        page.querySelectorAll('.ocr-box').forEach(function(node){ node.remove(); });
-        page.setAttribute('data-ocr-loaded', '0');
-      }
-      return;
-    }
-    if (page.getAttribute('data-ocr-loaded') === '1') return;
-    (page.querySelector('.manga-source') || page).insertAdjacentHTML('beforeend', htmlByPage[String(index)] || '');
-    page.setAttribute('data-ocr-loaded', '1');
-  });
-  if (window.__mangaTextStripRefresh) window.__mangaTextStripRefresh();
-  ${_host.navHostReadAloudReapplyJs}
-})();
-''',
+          '${mangaOcrWindowScript(loadedPageIndices(), payload.images)}'
+          '${_host.navHostReadAloudReapplyJs}',
     );
-    _loadedSpreads = spreadIndices;
   }
 }

@@ -192,11 +192,6 @@ extension _AppleSrsHome on _SrsDeckListPageState {
     required SrsDeckSummary? focus,
     required bool wide,
   }) {
-    final NavigatorState? navigator = Navigator.maybeOf(context);
-    final bool canPop = ModalRoute.of(context)?.isFirst == false;
-    final String backLabel = MaterialLocalizations.of(
-      context,
-    ).backButtonTooltip;
     final SrsDeckSummary? nested = focus;
     final SrsDeckSummary? go = nested != null || !wide
         ? null
@@ -237,18 +232,12 @@ extension _AppleSrsHome on _SrsDeckListPageState {
       key: const ValueKey<String>('srs_home_masthead'),
       title: title,
       leading: nested != null
-          ? FushiIconButton(
+          ? FushiRouteBackButton(
               key: const ValueKey<String>('srs_home_back'),
-              icon: FushiIcons.back,
-              tooltip: backLabel,
-              onTap: () => _back(list),
+              onPressed: () => _back(list),
             )
-          : canPop && navigator != null
-          ? FushiIconButton(
-              icon: FushiIcons.back,
-              tooltip: backLabel,
-              onTap: () => unawaited(navigator.maybePop()),
-            )
+          : fushiRouteImpliesBack(context)
+          ? const FushiRouteBackButton()
           : null,
       actions: _appleBarActions(conflicts),
       trailing: trailing,

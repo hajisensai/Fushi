@@ -8,6 +8,8 @@
 ///   （旁白声音）。
 /// - 每句的演出字段（类型 / 一拍 / 情绪 + 强度 / 种子，见 `cast_line_direction.dart`）
 ///   与漫画演出稿同名同口径；句间停顿见 `tts_cast_timing.dart`。
+/// - 第一人称的书：每章由谁叙述记在 [TtsCast.pov]（章 → 叙述者），自称「我 / 僕 / I」
+///   跟着这个指针按章解析，不进角色的别名（见 `cast_first_person.dart`）。
 /// - 每本书一个 JSON 文件，原子写。
 library;
 
@@ -17,8 +19,10 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/tts/cast/cast_first_person.dart';
 import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
+import 'package:fushi_engine/tts/cast/cast_name_referents.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 
@@ -54,6 +58,7 @@ class TtsCastLine {
     this.evidence,
     this.voice,
     this.say,
+    this.nameRefs = const <String, String>{},
   });
 
   /// 角色名；[kTtsNarrator] = 旁白，[kTtsUnknown] = 说话人不明。
@@ -94,6 +99,9 @@ class TtsCastLine {
   /// 原文。与漫画演出稿同名字段。
   final String? say;
 
+  /// 这一句里各人名写法指的是谁（见 `cast_name_referents.dart`；与漫画演出稿同名字段）。
+  final CastNameReferents nameRefs;
+
   /// 实际类型：标了用标的；没标时旁白 = 叙述、其余 = 说出口。
   CastLineKind get effectiveKind =>
       kind ??
@@ -111,9 +119,12 @@ class TtsCastLine {
     tone: tone,
   );
 
-  /// 用户挂在这行上的补回设置（单句声音 / 念法 / 重生成写下的种子）：重新标注时要
-  /// 跟着这行留下来。
-  bool get hasUserOverrides => voice != null || say != null || seed != null;
+  /// 这行上有重新标注也要留下来的事实：用户的补回设置（单句声音 / 念法 / 重生成写下
+  /// 的种子）与判定出的人名指代（这句文字的事实，与说话人怎么标无关；丢了念的文字
+  /// 会退回去，还要再花一次 AI 请求重判）。行上再加这类字段时只改这里与
+  /// [withKeptFactsFrom]——[TtsCast.mergeLlm] 的保留与搬运都只认这一对。
+  bool get hasKeptFacts =>
+      voice != null || say != null || seed != null || nameRefs.isNotEmpty;
 
   TtsCastLine copyWith({
     String? speaker,
@@ -123,6 +134,7 @@ class TtsCastLine {
     int? seed,
     String? voice,
     String? say,
+    CastNameReferents? nameRefs,
     bool clearKind = false,
     bool clearSeed = false,
     bool clearVoice = false,
@@ -144,6 +156,7 @@ class TtsCastLine {
     evidence: clearAiFields ? null : evidence,
     voice: clearVoice ? null : voice ?? this.voice,
     say: clearSay ? null : say ?? this.say,
+    nameRefs: nameRefs ?? this.nameRefs,
   );
 
   /// 换上 [voice] / [say]（null 清掉），其余照旧。
@@ -154,11 +167,13 @@ class TtsCastLine {
     clearSay: say == null,
   );
 
-  /// 把 [kept] 上的用户补回设置（声音 / 念法 / 种子）挂到这行（新的 AI 标注）上。
-  TtsCastLine withUserOverridesFrom(TtsCastLine kept) => copyWith(
+  /// 把 [kept] 上重新标注也要留下来的事实（[hasKeptFacts]：声音 / 念法 / 种子 /
+  /// 人名指代）挂到这行（新的 AI 标注）上。
+  TtsCastLine withKeptFactsFrom(TtsCastLine kept) => copyWith(
     voice: kept.voice,
     say: kept.say,
     seed: kept.seed,
+    nameRefs: kept.nameRefs,
     clearVoice: kept.voice == null,
     clearSay: kept.say == null,
     clearSeed: kept.seed == null,
@@ -181,6 +196,7 @@ class TtsCastLine {
     if (evidence != null) 'ev': evidence!.name,
     if (voice != null) 'voice': voice,
     if (say != null) 'say': say,
+    if (nameRefs.isNotEmpty) 'refs': nameRefs,
   };
 
   /// 宽松解析（旧文件照读）：演出字段按 [CastLineDirection.fromJson] 夹到范围；
@@ -215,6 +231,7 @@ class TtsCastLine {
       say: raw['say'] is String && (raw['say'] as String).trim().isNotEmpty
           ? raw['say'] as String
           : null,
+      nameRefs: castNameReferentsFromJson(raw['refs']),
     );
   }
 }
@@ -272,11 +289,13 @@ class TtsCast {
     Map<String, String>? voices,
     Map<String, TtsCastCharacter>? roster,
     List<String>? retryVoices,
+    Map<int, List<TtsCastPov>>? pov,
     this.annotatedSections = const <int>{},
     this.defaultSeed = 0,
   }) : lines = lines ?? <String, TtsCastLine>{},
        voices = voices ?? <String, String>{},
        roster = roster ?? <String, TtsCastCharacter>{},
+       pov = pov ?? <int, List<TtsCastPov>>{},
        retryVoices = retryVoices ?? <String>[];
 
   /// 行键（[ttsLineKey]）→ 角色。
@@ -288,6 +307,12 @@ class TtsCast {
   /// 角色表：规范名 → 角色（别名 / 性别 / 年龄 / 人设）。LLM 第一遍按章增量抽取，
   /// 第二遍逐句归属只能从这里选（或 [kTtsUnknown]）。
   final Map<String, TtsCastCharacter> roster;
+
+  /// 章 → 这一章的第一人称叙述者（按出现顺序；一般只有一位，章内换视角时多位）。
+  /// LLM 第一遍按章登记，第二遍据此把叙述者的台词归到他名下。没有条目 = 这章不是
+  /// 第一人称叙述，或叙述者还没认出来。只经 [addNarrator] / [clearNarrators] /
+  /// [renameSpeaker] 改。
+  final Map<int, List<TtsCastPov>> pov;
 
   /// 本书自己的「切配置重试」候选声音（按顺序试，排在系列的候选前面）。书不属于
   /// 任何系列时只有这一份。
@@ -360,6 +385,27 @@ class TtsCast {
   String? sayFor(int section, int matchStart) =>
       lines[ttsLineKey(section, matchStart)]?.say;
 
+  /// 这一句里各人名写法指的是谁（没判定过为空）。
+  CastNameReferents nameRefsFor(int section, int matchStart) =>
+      lines[ttsLineKey(section, matchStart)]?.nameRefs ??
+      const <String, String>{};
+
+  /// 记下这一句里人名写法指的是谁（并进已有的）。没有标注行的句子按旁白建一行
+  /// （来源仍是 AI，之后的标注照常给它定说话人）。
+  void addLineNameRefs(int section, int matchStart, CastNameReferents refs) {
+    if (refs.isEmpty) return;
+    final String key = ttsLineKey(section, matchStart);
+    final TtsCastLine base =
+        lines[key] ??
+        const TtsCastLine(speaker: kTtsNarrator, source: TtsCastSource.llm);
+    lines[key] = base.copyWith(
+      nameRefs: Map<String, String>.unmodifiable(<String, String>{
+        ...base.nameRefs,
+        ...refs,
+      }),
+    );
+  }
+
   /// 给一句单独指定声音 / 念法（null 清掉）；没有标注行的句子按旁白建一行。
   void setLineOverrides(
     int section,
@@ -393,30 +439,95 @@ class TtsCast {
 
   /// 并入 LLM 的一章标注：用户手改过的行保留。
   void mergeLlm(int section, Map<String, TtsCastLine> annotated) {
-    // 单句声音 / 念法 / 重生成写下的种子是用户的补回设置，挂在 AI 行上也要跨重新
-    // 标注保留。
-    final Map<String, TtsCastLine> overrides = <String, TtsCastLine>{};
+    // 单句声音 / 念法 / 重生成写下的种子、判定出的人名指代挂在 AI 行上也要跨重新
+    // 标注保留（[TtsCastLine.hasKeptFacts]）。
+    final Map<String, TtsCastLine> keptLines = <String, TtsCastLine>{};
     lines.removeWhere((String key, TtsCastLine line) {
       if (!key.startsWith('$section:') || line.source != TtsCastSource.llm) {
         return false;
       }
-      if (line.hasUserOverrides) overrides[key] = line;
+      if (line.hasKeptFacts) keptLines[key] = line;
       return true;
     });
     annotated.forEach((String key, TtsCastLine line) {
       final TtsCastLine? existing = lines[key];
       if (existing != null && existing.source == TtsCastSource.user) return;
-      final TtsCastLine? kept = overrides.remove(key);
-      lines[key] = kept == null ? line : line.withUserOverridesFrom(kept);
+      final TtsCastLine? kept = keptLines.remove(key);
+      lines[key] = kept == null ? line : line.withKeptFactsFrom(kept);
     });
-    // 这次没标到的句子：覆盖照样留着（说话人回到它原来的值）。
-    lines.addAll(overrides);
+    // 这次没标到的句子：这些事实照样留着（说话人回到它原来的值）。
+    lines.addAll(keptLines);
     annotatedSections = <int>{...annotatedSections, section};
   }
 
   /// 并入第一遍抽到的角色：同名合并别名、空特征用新值补上（不覆盖已有值）。
   void mergeRoster(Iterable<TtsCastCharacter> found) =>
       mergeCastRoster(roster, found);
+
+  /// [section] 这一章的第一人称叙述者（没有返回空表）。
+  List<TtsCastPov> narratorsOf(int section) =>
+      pov[section] ?? const <TtsCastPov>[];
+
+  /// 登记 [section] 的一位第一人称叙述者：[name] 必须是角色表里的规范名（不是的
+  /// 不登记，返回 false）。同一位再登记只补自称。
+  bool addNarrator(
+    int section,
+    String name, {
+    List<String> words = const <String>[],
+  }) {
+    if (!roster.containsKey(name)) return false;
+    final List<TtsCastPov> list = pov[section] ??= <TtsCastPov>[];
+    final int at = list.indexWhere((TtsCastPov p) => p.name == name);
+    if (at < 0) {
+      list.add(TtsCastPov(name: name, words: _distinctWords(words)));
+    } else {
+      list[at] = TtsCastPov(
+        name: name,
+        words: _distinctWords(<String>[...list[at].words, ...words]),
+      );
+    }
+    return true;
+  }
+
+  /// 清掉 [section] 的叙述者（这一章要重新跑第一遍时）。
+  void clearNarrators(int section) => pov.remove(section);
+
+  static List<String> _distinctWords(Iterable<String> words) {
+    final Set<String> seen = <String>{};
+    return <String>[
+      for (final String w in words)
+        if (w.trim().isNotEmpty && seen.add(w.trim().toLowerCase())) w.trim(),
+    ];
+  }
+
+  /// 叙述者指针跟着角色改名 / 合并：[from] 的指针改指 [to]（[to] 已是这章的叙述者
+  /// 就并成一条）；并进旁白 / 不明 = 这个人不再是角色，指针去掉。
+  void _renameNarrator(String from, String to) {
+    final bool gone = to == kTtsUnknown || to == kTtsNarrator;
+    for (final int section in pov.keys.toList()) {
+      final List<TtsCastPov> old = pov[section]!;
+      if (!old.any((TtsCastPov p) => p.name == from)) continue;
+      final List<TtsCastPov> next = <TtsCastPov>[];
+      for (final TtsCastPov p in old) {
+        final String name = p.name == from ? to : p.name;
+        if (p.name == from && gone) continue;
+        final int at = next.indexWhere((TtsCastPov q) => q.name == name);
+        if (at < 0) {
+          next.add(TtsCastPov(name: name, words: p.words));
+        } else {
+          next[at] = TtsCastPov(
+            name: name,
+            words: _distinctWords(<String>[...next[at].words, ...p.words]),
+          );
+        }
+      }
+      if (next.isEmpty) {
+        pov.remove(section);
+      } else {
+        pov[section] = next;
+      }
+    }
+  }
 
   /// 需要人工复核的行数（不明 / 低把握 / 无提示推断）。
   int get reviewCount =>
@@ -443,12 +554,15 @@ class TtsCast {
   /// 把一个角色改名 / 合并进另一个角色（LLM 常把同一人标成两个名字）。
   void renameSpeaker(String from, String to) {
     if (from == to) return;
+    // 行上的人名指代记的是系列角色名，不跟着本书的改名改（见
+    // `cast_name_referents.dart`）。
     lines.updateAll(
       (String _, TtsCastLine line) =>
           line.speaker == from ? line.copyWith(speaker: to) : line,
     );
     final String? voice = voices.remove(from);
     if (voice != null) voices.putIfAbsent(to, () => voice);
+    _renameNarrator(from, to);
     // 角色表：旧名成为新名的别名（下次标注时 LLM 会把它认作同一人）。
     final TtsCastCharacter? gone = roster.remove(from);
     if (gone != null && to != kTtsUnknown && to != kTtsNarrator) {
@@ -475,6 +589,11 @@ class TtsCast {
       for (final TtsCastCharacter c in roster.values) c.toJson(),
     ],
     'annotated': annotatedSections.toList()..sort(),
+    if (pov.isNotEmpty)
+      'pov': <String, Object?>{
+        for (final MapEntry<int, List<TtsCastPov>> e in pov.entries)
+          '${e.key}': <Object?>[for (final TtsCastPov p in e.value) p.toJson()],
+      },
     if (retryVoices.isNotEmpty) 'retry': retryVoices,
     if (defaultSeed != 0) 'seed': defaultSeed,
   };
@@ -487,7 +606,20 @@ class TtsCast {
     final Object? roster = raw['roster'];
     final Object? retry = raw['retry'];
     final Object? seed = raw['seed'];
+    final Object? pov = raw['pov'];
     return TtsCast(
+      pov: <int, List<TtsCastPov>>{
+        if (pov is Map)
+          for (final MapEntry<Object?, Object?> e in pov.entries)
+            if (e.key is String && e.value is List)
+              if (int.tryParse(e.key! as String) case final int section)
+                if (<TtsCastPov>[
+                      for (final Object? v in e.value! as List<Object?>)
+                        if (TtsCastPov.fromJson(v) case final TtsCastPov p) p,
+                    ]
+                    case final List<TtsCastPov> list when list.isNotEmpty)
+                  section: list,
+      },
       defaultSeed: seed is int ? seed.clamp(0, CastLineLimits.maxSeed) : 0,
       retryVoices: <String>[
         if (retry is List)

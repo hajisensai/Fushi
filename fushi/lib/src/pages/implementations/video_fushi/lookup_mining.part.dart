@@ -923,13 +923,14 @@ extension _VideoLookupMining on _VideoFushiPageState {
     final String? documentTitle = _videoMiningDocumentTitle();
     // 高级制卡的图片方式覆盖替换设置值，之后仍过 forceSubtitleStart（遥控制卡）与引擎
     // 里的模板降级判断；逐帧挪过的封面帧改按时刻抽（见 [resolveVideoMiningImageMode]）。
-    final VideoMiningImageMode imageMode = resolveVideoMiningImageMode(
+    final VideoMiningMediaChoice media = resolveVideoMiningMediaChoice(
       preferred: _prefs.videoMiningImageMode,
       overrides: overrides,
       forceSubtitleStart: forceSubtitleStart,
     );
-    final bool omitCover = overrides?.omitImage ?? false;
-    final bool omitAudio = overrides?.omitAudio ?? false;
+    final VideoMiningImageMode imageMode = media.imageMode;
+    final bool omitCover = media.omitCover;
+    final bool omitAudio = media.omitAudio;
     // 本页的高级制卡对话框会话（若有）：对话框打开那一刻就锁住了查词时的画面，此刻
     // 播放头可能已被试听挪走——「查词时画面」与各模式的当前帧兜底都用锁住的那一帧。
     // BUG-3492：排队的覆盖（[detachedFromDialog]）执行时，当初那个对话框早关了——
@@ -1218,9 +1219,7 @@ extension _VideoLookupMining on _VideoFushiPageState {
         // 省略时出纯文本卡。
         omitAudio: omitAudio,
         omitCover: omitCover,
-        coverMosaic: omitCover
-            ? const <MiningMosaicRegion>[]
-            : overrides?.mosaic ?? const <MiningMosaicRegion>[],
+        coverMosaic: media.coverMosaic,
         // 用户在 Anki 设置里选的封面图片模式（片段 / GIF / 制卡时当前帧 / 字幕开头帧）；
         // 默认 videoClip。静态模式引擎不置 degradedToStill，故不弹「降级为静态」OSD。
         imageMode: imageMode,

@@ -1,0 +1,126 @@
+/// 首页「待发卡片」小组件（[HomeWidgetKind.pendingCards]，可选组件，默认不放；拍板台
+/// OX0GaMWn7M：这个入口以前只在「设置 › 制卡 › Anki」里，常看 / 常删待发卡的人每次都
+/// 要进设置找）。显示待发队列此刻的张数，点块本身进待发卡片列表——与设置页那一行、
+/// 「已加入待发队列」提示上的「查看队列」、全局快捷键「打开待发卡片」同一个落点
+/// （`openPendingMinesPage`）。
+///
+/// 外框走 [HomeWidgetFrame]（M3E 分区卡 / Apple 分区卡 / 海报色块由它按设计系统分），
+/// 本文件只排内容层，与设计系统无关。
+library;
+
+import 'package:material_ui/material_ui.dart';
+
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/models/home_widget_layout.dart';
+import 'package:fushi/src/pages/implementations/home_widget_frame.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_typography.dart';
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
+
+/// 「待发卡片」小组件本体（只管画，数据由调用方给）。
+///
+/// - 有待发卡：张数大字 + 「等待发送」；矮格只留大字。
+/// - 队列为空：一行「没有待发卡片」。
+/// - [count] 为 null（首帧还没读到）：不画数字，免得先闪一个 0。
+class HomePendingCardsPanel extends StatelessWidget {
+  const HomePendingCardsPanel({
+    super.key,
+    required this.count,
+    required this.onOpen,
+    this.poster = false,
+  });
+
+  /// 待发张数；null = 还没读到。
+  final int? count;
+  final VoidCallback onOpen;
+  final bool poster;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints c) {
+        final bool dense = homeWidgetIsDense(c.maxHeight);
+        final int? n = count;
+        return HomeWidgetFrame(
+          key: const ValueKey<String>('home-pending-cards-panel'),
+          tapKey: const ValueKey<String>('home-pending-cards-panel-open'),
+          title: t.anki_pending_mines_title,
+          icon: FushiIcons.cloudUpload,
+          hueKey: HomeWidgetKind.pendingCards.id,
+          poster: poster,
+          dense: dense,
+          semanticLabel: n == null
+              ? t.anki_pending_mines_title
+              : '${t.anki_pending_mines_title}, '
+                    '${n == 0 ? t.anki_pending_mines_empty : n}',
+          onTap: onOpen,
+          child: AnimatedSwitcher(
+            duration: fushiMotionDuration(context, FushiMotion.short),
+            switchInCurve: FushiMotion.enter,
+            switchOutCurve: FushiMotion.exit,
+            layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
+              alignment: AlignmentDirectional.centerStart,
+              children: <Widget>[...previous, ?current],
+            ),
+            // 内容在外框之下取色（[HomeWidgetStyle] 由 [HomeWidgetFrame] 提供）。
+            child: Builder(
+              key: ValueKey<String>(
+                n == null ? 'loading' : (n == 0 ? 'empty' : 'count'),
+              ),
+              builder: (BuildContext context) =>
+                  _body(context, n, dense: dense),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _body(BuildContext context, int? n, {required bool dense}) {
+    if (n == null) {
+      return const SizedBox.expand();
+    }
+    final HomeWidgetStyle style = HomeWidgetStyle.of(context);
+    if (n == 0) {
+      final TextStyle base =
+          Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
+      return Row(
+        spacing: 6,
+        children: <Widget>[
+          FushiIcon(FushiIcons.check, size: 18, color: style.accent),
+          Expanded(
+            child: Text(
+              t.anki_pending_mines_empty,
+              key: const ValueKey<String>('home-pending-cards-panel-empty'),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: base.copyWith(
+                fontWeight: FontWeight.w600,
+                color: style.foreground,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    final TextStyle caption = context.fushiType.bodySmall.copyWith(
+      color: style.muted,
+    );
+    return HomeWidgetFigureWithLine(
+      figure: HomeWidgetFigure(
+        key: const ValueKey<String>('home-pending-cards-panel-count'),
+        value: '$n',
+      ),
+      line: dense
+          ? null
+          : Text(
+              t.anki_pending_mines_status_pending,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: caption,
+            ),
+      lineStyle: caption,
+    );
+  }
+}

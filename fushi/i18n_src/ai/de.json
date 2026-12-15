@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "Der Host hat keinen nutzbaren KI-Anbieter (oder der gewählte wurde entfernt). Richte einen auf dem Host ein",
   "ai_error_relay_operation_unsupported": "Interconnect-Host-Anbieter können das nicht (nur Chat-Anfragen werden weitergeleitet)",
   "ai_error_relay_unavailable": "Dieses Gerät kann Interconnect-Hosts für KI nicht erreichen",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API-Schlüssel wurde abgelehnt",
   "ai_error_unsupported_protocol": "Das Protokoll dieses Anbieters hat keinen Transkriptions-Endpunkt (verwende einen OpenAI-kompatiblen Anbieter)",
   "ai_feature_acquire": "KI-Download",

@@ -196,6 +196,8 @@
   "feedback_reopen_submitted": "다시 제출하고 원래 피드백에 연결했습니다",
   "feedback_reopen_title": "피드백 다시 제출",
   "feedback_reopened_as": "#${id}(으)로 다시 제출됨",
+  "feedback_reply_copied": "Reply copied",
+  "feedback_reply_copy": "Copy reply",
   "feedback_reply_notice": "개발자가 피드백 ${n}건을 업데이트했습니다",
   "feedback_reply_notice_open": "보기",
   "feedback_reply_notification_title": "개발자가 피드백에 답변했습니다",

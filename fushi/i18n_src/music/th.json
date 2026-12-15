@@ -499,6 +499,8 @@
   "music_plugin_subtitle": "ปลั๊กอิน · v$version",
   "music_plugin_tags_show_all": "แท็กทั้งหมด $count รายการ",
   "music_plugin_unplayable": "เล่นไม่ได้",
+  "music_plugin_view_wide_cards": "Wide cards",
+  "music_plugin_wide_card_subtitles": "Subs",
   "music_plugins_broken": "ไฟล์ปลั๊กอินถูกแก้ไขหรือไม่ครบถ้วน ให้ติดตั้งใหม่",
   "music_plugins_cap_lyrics": "เนื้อเพลง",
   "music_plugins_cap_lyrics_search": "แหล่งเนื้อเพลง",

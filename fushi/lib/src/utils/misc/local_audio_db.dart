@@ -316,6 +316,32 @@ class LocalAudioDb {
   static String _quote(String identifier) =>
       "'${identifier.replaceAll("'", "''")}'";
 
+  /// 本地音频库按词形查询时依次尝试的词形：原词在前，其后是大小写变体
+  /// （全小写、首字母大写、逐词首字母大写、全大写），去重保序。
+  ///
+  /// 英语词头常因句首 / 专名 / 词典收词习惯带大写（`Apple`、`English`），而本地
+  /// 音频库（Yomitan Local Audio Server 导出的 android.db 等）多按小写收词，
+  /// `expression = ?` 的二进制比较就查不到。不改库（库是用户导入的，引用模式下
+  /// 还是用户原文件）也不用 `COLLATE NOCASE`（现有 `(expression, reading)` 索引是
+  /// BINARY，NOCASE 比较用不上它，大库退化成全表扫描）：每个变体仍是一次走索引的
+  /// 精确查询。原词优先保住大小写不同、读音也不同的词（`Polish` / `polish`、
+  /// `Reading` / `reading`）：库里有原词就绝不让给变体。日语等无大小写的文字只得到
+  /// 原词本身一项，查询行为不变。Android 原生 `TtsChannelHandler` 用同一顺序。
+  static List<String> expressionCaseCandidates(String expression) {
+    final String lower = expression.toLowerCase();
+    String capitalize(String w) =>
+        w.isEmpty ? w : w[0].toUpperCase() + w.substring(1);
+    final String sentence = capitalize(lower);
+    final String title = lower.split(' ').map(capitalize).join(' ');
+    return <String>{
+      expression,
+      lower,
+      sentence,
+      title,
+      expression.toUpperCase(),
+    }.toList();
+  }
+
   /// Looks up the `(file, source)` for [expression] in [dbPath], preferring an
   /// exact [reading] match (rows without a reading — e.g. forvo — also count,
   /// ranked after exact ones) and falling back to any entry for the expression
@@ -385,47 +411,53 @@ class LocalAudioDb {
       // 读音为空（如制卡增强取自卡片字段为空）时不按读音过滤，直接走下面「只按
       // 词形」——与上游 reading 为 None 的分支一致；否则只剩 NULL 读音行会把
       // nhk16 / jpod 等全部挤掉。
-      ResultSet? rows = reading.isEmpty
-          ? null
-          : db.select(
-              'SELECT file, source FROM entries '
-              'WHERE expression = ? AND (reading = ? OR reading IS NULL) '
-              'ORDER BY reading IS NULL, rowid$limit',
-              <Object?>[expression, reading],
-            );
-      // 只有一行都没命中（连无读音行都没有）才回落到「只按词形」——读音不符的行
-      // 总比没有强，但不能抢在可用行之前。
-      if (rows == null || rows.isEmpty) {
-        rows = db.select(
-          'SELECT file, source FROM entries WHERE expression = ?$limit',
-          <Object?>[expression],
+      // 词形按 [expressionCaseCandidates] 的顺序逐个试：原词精确命中（含读音回落）
+      // 就用它，一行都没有（或全被子来源过滤掉）才试下一个大小写变体。见该方法注释。
+      for (final String candidate in expressionCaseCandidates(expression)) {
+        ResultSet? rows = reading.isEmpty
+            ? null
+            : db.select(
+                'SELECT file, source FROM entries '
+                'WHERE expression = ? AND (reading = ? OR reading IS NULL) '
+                'ORDER BY reading IS NULL, rowid$limit',
+                <Object?>[candidate, reading],
+              );
+        // 只有一行都没命中（连无读音行都没有）才回落到「只按词形」——读音不符的行
+        // 总比没有强，但不能抢在可用行之前。
+        if (rows == null || rows.isEmpty) {
+          rows = db.select(
+            'SELECT file, source FROM entries WHERE expression = ?$limit',
+            <Object?>[candidate],
+          );
+        }
+        if (rows.isEmpty) continue;
+
+        final List<({String file, String source})> cands =
+            <({String file, String source})>[
+              for (final Row r in rows)
+                if (r['file'] is String && r['source'] is String)
+                  (file: r['file'] as String, source: r['source'] as String),
+            ];
+        if (cands.isEmpty) continue;
+        if (order.isEmpty) return firstOnly ? cands.sublist(0, 1) : cands;
+
+        // 禁用 / 未列入的子来源跳过；其余按优先级稳定排序（同级保持库内顺序，
+        // 首项与旧「rank 最小的第一个」逐字一致）。全被过滤 → 空（该库无启用源命中）。
+        final List<({String file, String source})> ranked =
+            <({String file, String source})>[
+              for (final ({String file, String source}) c in cands)
+                if (order.contains(c.source)) c,
+            ];
+        mergeSort(
+          ranked,
+          compare: (a, b) =>
+              order.indexOf(a.source).compareTo(order.indexOf(b.source)),
         );
+        if (ranked.isEmpty) continue;
+        if (firstOnly && ranked.length > 1) return ranked.sublist(0, 1);
+        return ranked;
       }
-      if (rows.isEmpty) return none;
-
-      final List<({String file, String source})> cands =
-          <({String file, String source})>[
-            for (final Row r in rows)
-              if (r['file'] is String && r['source'] is String)
-                (file: r['file'] as String, source: r['source'] as String),
-          ];
-      if (cands.isEmpty) return none;
-      if (order.isEmpty) return firstOnly ? cands.sublist(0, 1) : cands;
-
-      // 禁用 / 未列入的子来源跳过；其余按优先级稳定排序（同级保持库内顺序，
-      // 首项与旧「rank 最小的第一个」逐字一致）。全被过滤 → 空（该库无启用源命中）。
-      final List<({String file, String source})> ranked =
-          <({String file, String source})>[
-            for (final ({String file, String source}) c in cands)
-              if (order.contains(c.source)) c,
-          ];
-      mergeSort(
-        ranked,
-        compare: (a, b) =>
-            order.indexOf(a.source).compareTo(order.indexOf(b.source)),
-      );
-      if (firstOnly && ranked.length > 1) return ranked.sublist(0, 1);
-      return ranked;
+      return none;
     } on SqliteException catch (e, stack) {
       // BUG-1413：撞锁**不是**「库里没这个词」。旧实现在这里 `return null`，与上面
       // 三处真·未命中的 null 完全同形，调用方（WordAudioResolver）只能当 miss 处理

@@ -79,6 +79,7 @@
   "audiobook_page_end_pause": "إيقاف مؤقت",
   "audiobook_page_end_title": "الصوت عند نهاية الصفحة",
   "audiobook_page_split_hint": "يسري عند تفعيل متابعة الصوت. يحدد متى تُقلب الصفحة إذا انقسمت جملة بين صفحتين.",
+  "audiobook_page_split_line_advance": "Advance by lines",
   "audiobook_page_split_next_sentence": "انتظار الجملة التالية",
   "audiobook_page_split_page_edge": "القلب عند حافة الصفحة",
   "audiobook_page_split_title": "الجمل المنقسمة بين الصفحات",

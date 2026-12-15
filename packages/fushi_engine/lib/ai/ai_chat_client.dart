@@ -3,14 +3,16 @@
 /// 三种 wire 协议（OpenAI 兼容 / Anthropic Messages / Gemini generateContent）的
 /// 差异全在 `wire/` 下各家的 [AiWireAdapter] 里，这里只管传输、key 轮换、限频与
 /// 重试，不按协议分支。上层只面对 [AiChatClient.complete]（一次性问答）与 [AiChatClient.chat]
-/// （带原生 tool calling 的一轮对话，AI 助手的 agent loop 用）。**不做流式**：本仓
-/// 当前的 AI 用途是「生成一条规则/一段配置」这种短请求，流式只会把 UI 状态机复杂化。
+/// （带原生 tool calling 的一轮对话，AI 助手的 agent loop 用）。**不做流式**：一次
+/// 请求只有「整份应答到了」这一个进度信号，所以时限只能按这次请求最多要生成多少
+/// 来定（[aiChatRequestDeadline]），不是一个对所有请求都一样的常数。
 ///
 /// 出站一律经 `createAppHttpIoClient()`——裸 `http.Client()` 既绕过应用代理与连接
 /// 超时（代理环境下会出现「浏览器能开、app 里连不上」这种自相矛盾的结果），也会被
 /// `test/tools/outbound_http_discipline_guard_test.dart` 的登记制守卫判红。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -27,11 +29,44 @@ import 'package:http/http.dart' as http;
 
 export 'package:fushi_engine/ai/ai_chat_wire_types.dart';
 
-/// 一次调用的整体时限。
+/// 请求发出到模型开始生成之间的宽限：服务端排队、读入提示词、建立连接之后的往返。
 ///
-/// 与连接超时（`kAppHttpConnectionTimeout`）是两回事：那个管握手，这个管「模型在
-/// 思考但迟迟不吐字」。推理型模型确实会慢，所以给得比普通 API 往返宽。
-const Duration kAiChatRequestTimeout = Duration(seconds: 90);
+/// 与连接超时（`kAppHttpConnectionTimeout`）是两回事：那个管握手，这个与
+/// [kAiChatMinTokensPerSecond] 一起管「连上了，模型迟迟不交卷」。
+const Duration kAiChatStartAllowance = Duration(seconds: 90);
+
+/// 时限按它推算的最低生成速度（token / 秒）：消费级显卡上的本地 14B 模型约 15，
+/// 留出余量取 10。比这还慢的模型在时限内交不出一份写满输出上限的应答，报
+/// [kAiTimeoutCode]。
+const int kAiChatMinTokensPerSecond = 10;
+
+/// 一次 chat 请求的整体时限：[kAiChatStartAllowance] + 以
+/// [kAiChatMinTokensPerSecond] 生成满 [maxTokens] 个 token 要的时间（思考 token 也
+/// 算在输出上限里，三家协议都是）。
+///
+/// 时限跟着「这次最多要生成多少」走，全仓只有这一条规则（BUG-5467 的同类）：
+/// 以前所有请求共用 90 秒，输出上限 8192 的调用在本地模型上必然超时；在某个调用点
+/// 单独放宽又漏掉了互联主机那一侧（主机用自己的客户端发，拿不到调用点的时限）。
+/// 现在调用点只声明 `maxTokens`，本机直连、互联主机执行侧（主机收到转发来的
+/// `maxTokens`）与互联通道（[aiRelayRequestDeadline]）都由它推出各自的时限。
+Duration aiChatRequestDeadline(int maxTokens) =>
+    kAiChatStartAllowance +
+    Duration(
+      milliseconds:
+          (maxTokens < 0 ? 0 : maxTokens) *
+          Duration.millisecondsPerSecond ~/
+          kAiChatMinTokensPerSecond,
+    );
+
+/// 模型没能在 [aiChatRequestDeadline] 内交出应答。
+///
+/// 不是网络抖动（那是 `network_error`），**不重试**：时限已经按「最慢也该写完」
+/// 给足，原样重发只会让模型把同一份回复从头再生成一遍、再等同样久（BUG-5467：
+/// 旧实现把它报成 `network_error`，本地模型的一块被整块重生成三次）。
+const String kAiTimeoutCode = 'timeout';
+
+/// 调用方已经不要结果（[AiChatClient.close]）。
+const String kAiCancelledCode = 'cancelled';
 
 /// 所配端点 + 模型收不收推理档位：推理档位设置是否有意义的唯一判据，由这家协议的
 /// 适配器判（[AiWireAdapter.acceptsReasoningEffort]）。配置界面据此隐藏推理档位行，
@@ -236,9 +271,10 @@ class AiChatFailure implements Exception {
   /// [aiFailureRotatesKey]）。
   bool get rotatesKey => aiFailureRotatesKey(message);
 
-  /// 原样重试可能成功的失败：网络 / 超时（都报 `network_error`）、限流、5xx。
+  /// 原样重试可能成功的失败：网络（`network_error`）、限流、5xx。
   /// 鉴权失败、4xx、坏回复、空回复、未配置都是配置或模型的问题，重试也一样；
-  /// `cancelled`（客户端已 `close`，排队中的请求被放弃）是调用方不要了，不重试。
+  /// 超时（[kAiTimeoutCode]）是模型在给足的时限里没写完，重发只会从头再等一遍；
+  /// [kAiCancelledCode]（客户端已 `close`）是调用方不要了，不重试。
   bool get isTransient =>
       message == 'network_error' ||
       message == 'rate_limited' ||
@@ -275,6 +311,12 @@ bool aiFailureStopsBatch(String code) => switch (code) {
   _ => false,
 };
 
+/// 造一件可取消的工作要用的客户端：[cancelled] 原样交给 [AiChatClient.new]。
+/// 生产默认就是 `AiChatClient.new`；测试注入假上游时也必须把信号接上（见
+/// [AiChatClient] 的「取消」一节）。
+typedef AiCancellableClientFactory =
+    AiChatClient Function({Future<void>? cancelled});
+
 /// 按 [AiProviderConfig.protocol] 分派的调用客户端。
 ///
 /// [client] 可注入，测试用假客户端断言 wire 形状，不打真网。
@@ -284,6 +326,13 @@ bool aiFailureStopsBatch(String code) => switch (code) {
 /// 失败时抛最有信息量的真实错误（[_KeyRoundFailure.reported]）。例外是 [ping]（用户点「测试连接」）：它逐把真打，
 /// 冷却中的也打。健康记录存在 `healthStore`（默认全局 [aiKeyHealthStore]，app
 /// 装配成持久化实现）。
+///
+/// **取消**：一件可取消的工作（用户能点「取消 / 停止」、任务能被撤）给它自己的
+/// 客户端时把取消信号交给 [cancelled]——信号一完成客户端就 [close]，在途的请求
+/// 立刻以 [kAiCancelledCode] 收场。这是全仓唯一的「取消即放弃在途请求」接法：
+/// 一次请求的时限随输出上限伸缩（[aiChatRequestDeadline]，长的十几分钟），只在
+/// 请求之间轮询取消标志，点了取消就要等这么久。新的构造点要么接 [cancelled]，要么在
+/// `fushi/test/ai/ai_chat_client_cancel_binding_guard_test.dart` 里登记为不可取消。
 class AiChatClient {
   AiChatClient({
     http.Client? client,
@@ -291,23 +340,19 @@ class AiChatClient {
     DateTime Function()? clock,
     AiRateLimiter? rateLimiter,
     AiRelayTransport? relayTransport,
-    Duration requestTimeout = kAiChatRequestTimeout,
+    Future<void>? cancelled,
   }) : _client = client ?? createAppHttpIoClient(),
        _relayTransport = relayTransport,
-       _requestTimeout = requestTimeout,
        _ownsClient = client == null,
        _healthStore = healthStore,
        _clock = clock ?? DateTime.now,
-       _rateLimiter = rateLimiter ?? AiRateLimiter.shared;
+       _rateLimiter = rateLimiter ?? AiRateLimiter.shared {
+    // 信号只表示「不要了」，不带值、不该以错误完成。
+    if (cancelled != null) unawaited(cancelled.then<void>((void _) => close()));
+  }
 
   final http.Client _client;
   final bool _ownsClient;
-
-  /// 这个客户端每次 chat 请求的整体时限（默认 [kAiChatRequestTimeout]）。回复本来
-  /// 就长的调用方（有声书选角一块要几千 token）在本地模型上生成要几分钟，用默认
-  /// 的 90 秒会在模型还在正常吐字时超时、再被当成网络抖动整块重试（BUG-5467），
-  /// 所以它们建客户端时给更宽的时限。
-  final Duration _requestTimeout;
 
   /// 「互联主机」提供商（[AiProviderConfig.relay]）的出口；null = 现取全局装配点
   /// [aiRelayTransport]（app 在配对表可读之后才装上，客户端可能比那更早建）。
@@ -323,15 +368,51 @@ class AiChatClient {
     List<AiChatToolSpec> tools = const <AiChatToolSpec>[],
     int maxTokens = 2048,
   }) {
-    if (_closed) throw const AiChatFailure('cancelled');
-    return sendAiRelayRequest(
-      provider: provider,
-      mode: mode,
-      messages: messages,
-      tools: tools,
-      maxTokens: maxTokens,
-      transport: _relayTransport,
+    if (_closed) throw const AiChatFailure(kAiCancelledCode);
+    return _orCancelled(
+      (Future<void> aborted) => sendAiRelayRequest(
+        provider: provider,
+        mode: mode,
+        messages: messages,
+        tools: tools,
+        maxTokens: maxTokens,
+        transport: _relayTransport,
+        cancelled: aborted,
+      ),
     );
+  }
+
+  /// 已经发出去、还在等应答的请求各自的「放弃」动作，[close] 时逐个调用。
+  final Set<void Function()> _inFlight = <void Function()>{};
+
+  /// [start] 发出的请求的结果；客户端在它完成前被 [close] 就立刻抛
+  /// [kAiCancelledCode]，不等在途的请求自己结束（之后它成功还是失败都没人再看）。
+  /// 传给 [start] 的 future 在那一刻完成，供它断开底层连接；这次请求结束后不再
+  /// 持有任何东西（长寿的客户端发过多少请求都不累积）。
+  Future<T> _orCancelled<T>(Future<T> Function(Future<void> aborted) start) {
+    final Completer<T> out = Completer<T>();
+    final Completer<void> aborted = Completer<void>();
+    void abort() {
+      if (out.isCompleted) return;
+      aborted.complete();
+      out.completeError(
+        const AiChatFailure(kAiCancelledCode),
+        StackTrace.current,
+      );
+    }
+
+    _inFlight.add(abort);
+    start(aborted.future)
+        .then(
+          (T value) {
+            if (!out.isCompleted) out.complete(value);
+          },
+          onError: (Object error, StackTrace stack) {
+            if (!out.isCompleted) out.completeError(error, stack);
+          },
+        )
+        .whenComplete(() => _inFlight.remove(abort));
+    return out.future;
   }
 
   final AiKeyHealthStore? _healthStore;
@@ -343,17 +424,23 @@ class AiChatClient {
   /// 按提供商排队（[AiProviderConfig.requestsPerMinute] 与 `Retry-After`）。
   final AiRateLimiter _rateLimiter;
 
-  /// 调用方已不要结果（[close]）：在途请求失败后不再重试。
-  bool _closed = false;
+  /// 调用方已不要结果（[close]）。
+  bool get _closed => _cancellation.isCancelled;
 
-  /// 本客户端在限频器里排队的请求共用的取消信号，[close] 时触发。
+  /// 本客户端所有请求共用的取消信号，[close] 时触发：限频器里排队的、已经发出去
+  /// 在等应答的都靠它立刻醒来。
   final AiRateLimitCancellation _cancellation = AiRateLimitCancellation();
 
-  /// 调用方不再要结果：还在限频器里排队的请求立即放弃（抛 `cancelled`，不占
-  /// 空位），之后的 [complete] 也不再发出；在途请求失败后不再重试。
+  /// 调用方不再要结果：还在限频器里排队的请求立即放弃（不占空位），已经发出去的
+  /// 请求不再等应答，之后的 [complete] 也不再发出——都抛 [kAiCancelledCode]。
+  ///
+  /// 取消不能靠「等这一次请求自己结束」：一次请求的时限随输出上限伸缩
+  /// （[aiChatRequestDeadline]），长的有十几分钟。
   void close() {
-    _closed = true;
     _cancellation.cancel();
+    for (final void Function() abort in _inFlight.toList()) {
+      abort();
+    }
     if (_ownsClient) {
       _client.close();
     }
@@ -516,7 +603,7 @@ class AiChatClient {
     // 互联主机提供商：由主机对它那家真发一次最小请求（主机逐把 key 测，结果落主机
     // 的健康记录）；模型名在主机上，本机不要求填。
     if (provider.isInterconnectHost) {
-      await _relay(provider, AiRelayMode.ping);
+      await _relay(provider, AiRelayMode.ping, maxTokens: _kPingMaxTokens);
       return;
     }
     if (provider.model.trim().isEmpty) {
@@ -579,6 +666,7 @@ class AiChatClient {
     final Uri uri = wire.modelsUri(provider.baseUrl, key);
     final http.Response response = await _send(
       () => _client.get(uri, headers: wire.headers(key)),
+      timeout: kAiChatStartAllowance,
     );
     final Object? body = _decodeBody(response);
     if (body is! Map) {
@@ -821,6 +909,7 @@ class AiChatClient {
         headers: wire.headers(key),
         body: jsonEncode(request.payload),
       ),
+      timeout: aiChatRequestDeadline(maxTokens),
     );
     final Object? body = _decodeBody(response);
     if (body is! Map) {
@@ -887,7 +976,7 @@ class AiChatClient {
   /// 在限频器排到这家的空位；[close] 之后（含排队途中被关）抛 `cancelled`。
   Future<void> _acquire(AiProviderConfig provider) async {
     if (!await _rateLimiter.acquire(provider, cancellation: _cancellation)) {
-      throw const AiChatFailure('cancelled');
+      throw const AiChatFailure(kAiCancelledCode);
     }
   }
 
@@ -938,14 +1027,24 @@ class AiChatClient {
     return byHealth != null && byHealth.isAfter(byReply) ? byHealth : byReply;
   }
 
+  /// 发一次请求并等整份应答，最多等 [timeout]：到时抛 [kAiTimeoutCode]，客户端
+  /// 被 [close] 抛 [kAiCancelledCode]（不论底层连接断没断），其余传输层失败抛
+  /// `network_error`。
   Future<http.Response> _send(
     Future<http.Response> Function() send, {
-    Duration? timeout,
+    required Duration timeout,
   }) async {
+    if (_closed) throw const AiChatFailure(kAiCancelledCode);
     final http.Response response;
     try {
-      response = await send().timeout(timeout ?? _requestTimeout);
+      response = await _orCancelled((_) => send().timeout(timeout));
+    } on AiChatFailure {
+      rethrow;
+    } on TimeoutException {
+      throw const AiChatFailure(kAiTimeoutCode);
     } catch (_) {
+      // [close] 关掉自有连接时在途请求以传输层异常收场：那是取消，不是网络故障。
+      if (_closed) throw const AiChatFailure(kAiCancelledCode);
       // 原始异常可能带完整 URL（含 Gemini 的 ?key=），绝不透出。
       throw const AiChatFailure('network_error');
     }

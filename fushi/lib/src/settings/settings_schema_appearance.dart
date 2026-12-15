@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show rootBundle;
+import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/platform/desktop/linux_steam_shortcut.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -198,6 +200,9 @@ List<ModuleId> _orderedNavModules(
 
 SettingsCustomItem _navModuleOrderItem() => SettingsCustomItem(
   id: 'appearance.nav_module_order',
+  cliAction: const SettingsCliAction.unsupported(
+    '在命令行用 `fushi_cli module order <id>...` 调整顺序，`fushi_cli module enable|disable <id>` 开关模块',
+  ),
   searchTitle: t.settings_module_nav_order,
   subtitle: t.settings_navigation_module_order_hint,
   // 合成一个列表后各模块不再是独立的 schema 行；把模块名挂成关键词，搜「视频」
@@ -729,14 +734,26 @@ SettingsDestination buildAppearanceDestination() {
             min: FushiAppUiScale.minScale,
             max: FushiAppUiScale.maxScale,
             divisions: 27,
+            // 上限随视口：缩放后画布短边不得低于 minCanvasShortSide，否则界面只剩
+            // 一小块、再也调不回来（反馈 j4a5o-RX_W）。
+            boundsOf: _appUiScaleBounds,
             label: (double value) => '${(value * 100).round()}%',
             titleReadout: true,
             commitOnRelease: true,
+            // 加减按钮：滑条在大缩放下难以精确落点（误触最右端即锁死的原因之一），
+            // 同一行、同一份范围，到视口上限置灰。
+            stepButtons: true,
+            step: FushiAppUiScale.scaleGrid,
             value: (SettingsContext settingsContext) =>
                 settingsContext.appModel.themeNotifier.appUiScale,
             onChanged: (SettingsContext settingsContext, double value) async {
-              await settingsContext.appModel.themeNotifier.setAppUiScale(value);
+              await settingsContext.appModel.themeNotifier.setAppUiScale(
+                _clampAppUiScale(settingsContext, value),
+              );
             },
+            // 出厂值是首启按视口种子的自动值，不是固定 100%：写死 1.0 会让全新
+            // 安装就显示「已修改」，页级恢复默认还会把种子值改成 100%。
+            defaultValueBuilder: _appUiScaleDefault,
           ),
         ],
       ),
@@ -1357,3 +1374,31 @@ SettingsSection _pageTitleSection() {
 /// 没选过粗细时此刻生效的档位（随设计系统）。
 PageTitleWeight _pageTitleWeightDefault(SettingsContext settingsContext) =>
     PageTitleWeight.defaultOf(settingsContext.context);
+
+/// 「界面大小」在当前视口下的取值范围：上限取 [ThemeNotifier.appUiScaleCap]（视口
+/// 越小上限越低），一档 10%。滑条（含两端加减按钮）、设置索引（CLI / AI）、副屏都经
+/// [SettingsSliderItem.resolveBounds] 取同一范围。
+SettingsSliderBounds _appUiScaleBounds(SettingsContext settingsContext) {
+  final double max = settingsContext.theme.appUiScaleCap;
+  return (
+    min: FushiAppUiScale.minScale,
+    max: max,
+    divisions: ((max - FushiAppUiScale.minScale) / FushiAppUiScale.scaleGrid)
+        .round(),
+  );
+}
+
+/// 界面大小的出厂值：首启按视口种子的自动值（不超过当前视口上限）。
+double _appUiScaleDefault(SettingsContext settingsContext) {
+  final ThemeNotifier notifier = settingsContext.theme;
+  return math.min(
+    FushiAppUiScale.normalize(notifier.autoAppUiScale),
+    notifier.appUiScaleCap,
+  );
+}
+
+double _clampAppUiScale(SettingsContext settingsContext, double value) {
+  return value
+      .clamp(FushiAppUiScale.minScale, _appUiScaleBounds(settingsContext).max)
+      .toDouble();
+}

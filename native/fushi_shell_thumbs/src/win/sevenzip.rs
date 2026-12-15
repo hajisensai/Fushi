@@ -323,7 +323,7 @@ type CreateObjectFn = unsafe extern "system" fn(
 ) -> HRESULT;
 
 /// 7z.dll 相对安装目录的位置：`tools/bundle_7za.ps1` 把整套 7-Zip（7z.exe + 7z.dll）放在
-/// `{app}\7za\` 下（app 本体的导入解包已改由 `fushi_compute` 原生库做，不再调用它，见 BUG-6165）。
+/// `{app}\7za\` 下（app 本体的导入解包已改由 `fushi_compute` 原生库做，不再调用它，见 BUG-6197）。
 pub const SEVEN_ZIP_DLL: &str = "7za\\7z.dll";
 
 /// 已加载的 7z.dll（只存 `CreateObject` 指针，模块不释放）。

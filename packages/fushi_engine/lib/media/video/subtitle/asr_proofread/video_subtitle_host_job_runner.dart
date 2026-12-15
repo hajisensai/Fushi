@@ -334,7 +334,7 @@ class VideoSubtitleHostJobRunner implements HostJobRunner {
     this.resolveVideoPath,
     this.resolveDiscTitlePath,
     this.aiSettings,
-    AiChatClient Function()? chatClientFactory,
+    AiCancellableClientFactory? chatClientFactory,
     this.mossStatus,
     this.probeDurationMs,
     this.resolveAudioStream,
@@ -371,7 +371,7 @@ class VideoSubtitleHostJobRunner implements HostJobRunner {
 
   /// host 的 AI 指派（每次现取）；null = 不支持 AI 校对。
   final AiSettingsSource Function()? aiSettings;
-  final AiChatClient Function() _chatClientFactory;
+  final AiCancellableClientFactory _chatClientFactory;
 
   /// capability 里报 MOSS 就绪态用；null = 不报。
   final Future<MossProvisionStatus> Function(MossBackendPreference backend)?
@@ -550,7 +550,7 @@ class VideoSubtitleHostJobRunner implements HostJobRunner {
           '暂停：AI 请求失败（$kSubtitleAiNotConfigured）',
         );
       }
-      client = _chatClientFactory();
+      client = _chatClientFactory(cancelled: cancel.whenCancelled);
       final List<WebKnowledgeSite> sites =
           aiSettings?.call().aiWebKnowledgeSites ?? const <WebKnowledgeSite>[];
       web = sites.isEmpty ? null : WebKnowledgeClient(sites: sites);

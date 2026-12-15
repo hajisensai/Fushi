@@ -68,8 +68,10 @@ class _FakeRelayTransport implements AiRelayTransport {
   Future<Map<String, Object?>> post(
     String hostId,
     String path,
-    Map<String, Object?> body,
-  ) async {
+    Map<String, Object?> body, {
+    required Duration timeout,
+    Future<void>? cancelled,
+  }) async {
     calls.add((hostId, path, body));
     if (path == kAiRelayProvidersPath) {
       return providersReply ??

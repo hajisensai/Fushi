@@ -499,6 +499,8 @@
   "music_plugin_subtitle": "Plugin · v$version",
   "music_plugin_tags_show_all": "Semua $count tag",
   "music_plugin_unplayable": "Tidak dapat diputar",
+  "music_plugin_view_wide_cards": "Wide cards",
+  "music_plugin_wide_card_subtitles": "Subs",
   "music_plugins_broken": "File plugin telah diubah atau tidak lengkap; pasang ulang plugin",
   "music_plugins_cap_lyrics": "Lirik",
   "music_plugins_cap_lyrics_search": "Sumber lirik",

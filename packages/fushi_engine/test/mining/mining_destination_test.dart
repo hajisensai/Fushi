@@ -8,11 +8,15 @@ void main() {
     required bool module,
     required SrsMiningTarget target,
     required bool forward,
+    MiningDestinationChoiceState choice = MiningDestinationChoiceState.chosen,
+    bool pairedClient = false,
   }) => resolveMiningDestination(
     MiningInputs(
       srsModuleEnabled: module,
       target: target,
       forwardToPairedHost: forward,
+      choice: choice,
+      pairedClient: pairedClient,
     ),
   );
 
@@ -61,5 +65,94 @@ void main() {
     );
     expect(paired.landsInLocalReview, isFalse);
     expect(paired.reviewsInFushi, isTrue);
+  });
+
+  group('去向选择（拍板台 pr5045a）', () {
+    test('没选过的互联 client：待选，fallback 是存着的挖词目标给出的本机去向', () {
+      expect(
+        resolve(
+          module: true,
+          target: SrsMiningTarget.srs,
+          forward: false,
+          choice: MiningDestinationChoiceState.unchosen,
+          pairedClient: true,
+        ),
+        const ChoicePendingDestination(fallback: ReviewDestination()),
+      );
+      expect(
+        resolve(
+          module: false,
+          target: SrsMiningTarget.srs,
+          forward: false,
+          choice: MiningDestinationChoiceState.promptDue,
+          pairedClient: true,
+        ),
+        const ChoicePendingDestination(
+          fallback: AnkiDestination(),
+          promptDue: true,
+        ),
+      );
+    });
+
+    test('选过 / 不是 client / 开着转发：不待选，与没有这道选择时一致', () {
+      for (final MiningDestinationChoiceState choice
+          in MiningDestinationChoiceState.values) {
+        expect(
+          resolve(
+            module: true,
+            target: SrsMiningTarget.anki,
+            forward: false,
+            choice: choice,
+          ),
+          const AnkiDestination(),
+          reason: 'not a paired client: $choice',
+        );
+        expect(
+          resolve(
+            module: true,
+            target: SrsMiningTarget.anki,
+            forward: true,
+            choice: choice,
+            pairedClient: true,
+          ),
+          const PairedHostDestination(reviewsInFushi: false),
+          reason: 'forwarding: $choice',
+        );
+      }
+      expect(
+        resolve(
+          module: true,
+          target: SrsMiningTarget.srs,
+          forward: false,
+          pairedClient: true,
+        ),
+        const ReviewDestination(),
+      );
+    });
+
+    test('落卡端输入（landingHere）恒不待选、不转发', () {
+      expect(
+        resolveMiningDestination(
+          const MiningInputs.landingHere(
+            srsModuleEnabled: true,
+            target: SrsMiningTarget.srs,
+          ),
+        ),
+        const ReviewDestination(),
+      );
+    });
+
+    test('待选的 getter 跟 fallback 走', () {
+      const ChoicePendingDestination review = ChoicePendingDestination(
+        fallback: ReviewDestination(),
+      );
+      expect(review.landsInLocalReview, isTrue);
+      expect(review.reviewsInFushi, isTrue);
+      const ChoicePendingDestination anki = ChoicePendingDestination(
+        fallback: AnkiDestination(),
+      );
+      expect(anki.landsInLocalReview, isFalse);
+      expect(anki.reviewsInFushi, isFalse);
+    });
   });
 }

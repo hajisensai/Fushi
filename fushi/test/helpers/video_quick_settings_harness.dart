@@ -13,6 +13,7 @@ import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
+import 'package:fushi/src/media/video/video_quality_menu.dart';
 import 'package:fushi/src/media/video/video_quick_settings_host.dart';
 import 'package:fushi/src/media/video/video_web_playback_mode_panel.dart'
     show VideoWebPlaybackModeHost;
@@ -146,6 +147,11 @@ VideoQuickSettingsHost buildTestVideoHost({
   int qualityOptionCount = 0,
   String? qualityCurrentLabel,
   VoidCallback? onOpenQuality,
+  Future<VideoQualityMenu> Function()? qualityMenu,
+  Future<void> Function(String id)? onSelectQuality,
+  int? Function()? secondaryDelayMs,
+  Future<void> Function(int? delayMs)? onSetSecondaryDelay,
+  bool Function()? hasSecondarySubtitle,
   void Function(bool value)? onDanmakuEnabledChanged,
   void Function(bool value)? onDanmakuOnlineEnabledChanged,
   void Function(int value)? onDanmakuMaxActiveChanged,
@@ -240,6 +246,11 @@ VideoQuickSettingsHost buildTestVideoHost({
     qualityOptionCount: qualityOptionCount,
     qualityCurrentLabel: qualityCurrentLabel,
     onOpenQuality: onOpenQuality,
+    qualityMenu: qualityMenu,
+    onSelectQuality: onSelectQuality,
+    secondaryDelayMs: secondaryDelayMs,
+    onSetSecondaryDelay: onSetSecondaryDelay,
+    hasSecondarySubtitle: hasSecondarySubtitle,
     onDanmakuEnabledChanged: onDanmakuEnabledChanged == null
         ? null
         : (bool value) async => onDanmakuEnabledChanged(value),

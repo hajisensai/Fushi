@@ -196,6 +196,8 @@
   "feedback_reopen_submitted": "Erneut eingereicht und mit dem ursprünglichen Feedback verknüpft",
   "feedback_reopen_title": "Feedback erneut einreichen",
   "feedback_reopened_as": "Erneut eingereicht als #${id}",
+  "feedback_reply_copied": "Reply copied",
+  "feedback_reply_copy": "Copy reply",
   "feedback_reply_notice": "Die Entwickler haben ${n} deiner Feedback-Einträge aktualisiert",
   "feedback_reply_notice_open": "Ansehen",
   "feedback_reply_notification_title": "Ein Entwickler hat auf dein Feedback geantwortet",

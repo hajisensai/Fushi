@@ -161,12 +161,10 @@ void main() {
     final String engine = libFile(
       'lib/src/mining/immersion_mining_engine.dart',
     );
-    final String capture = libFile(
-      'lib/src/mining/immersion_capture_channel.dart',
-    );
+    final String capture = libFile('lib/src/mining/immersion_capture.dart');
     for (final MapEntry<String, String> e in <String, String>{
       'immersion_mining_engine.dart': engine,
-      'immersion_capture_channel.dart': capture,
+      'immersion_capture.dart': capture,
     }.entries) {
       expect(
         e.value.contains(r'.${compression.audioFormat.extension}'),

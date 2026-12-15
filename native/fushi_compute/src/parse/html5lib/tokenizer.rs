@@ -237,6 +237,26 @@ pub struct Tokenizer {
     cdata_allowed: bool,
 }
 
+pub(crate) fn decode_character_references(text: &str) -> String {
+    let mut tokenizer = Tokenizer::new(text);
+    let mut decoded = String::with_capacity(text.len());
+    while let Some(c) = tokenizer.char() {
+        if c == '&' {
+            let start = tokenizer.offset;
+            match tokenizer.read_entity(None, false) {
+                Ok(value) => decoded.push_str(&value),
+                Err(_) => {
+                    tokenizer.offset = start;
+                    decoded.push('&');
+                }
+            }
+        } else {
+            decoded.push(c);
+        }
+    }
+    decoded
+}
+
 impl Tokenizer {
     /// `HtmlInputStream(String)` + `reset()`：CR → LF，CRLF 折成 LF。
     pub fn new(input: &str) -> Tokenizer {
@@ -388,7 +408,7 @@ impl Tokenizer {
         Ok(out)
     }
 
-    fn consume_entity(&mut self, allowed_char: Option<char>, from_attribute: bool) -> Res<()> {
+    fn read_entity(&mut self, allowed_char: Option<char>, from_attribute: bool) -> Res<String> {
         let mut output = String::from("&");
         let first = self.char();
         let mut stack: Vec<Option<char>> = vec![first];
@@ -466,6 +486,11 @@ impl Tokenizer {
                 }
             }
         }
+        Ok(output)
+    }
+
+    fn consume_entity(&mut self, allowed_char: Option<char>, from_attribute: bool) -> Res<()> {
+        let output = self.read_entity(allowed_char, from_attribute)?;
         if from_attribute {
             self.attribute_value.push_str(&output);
         } else if is_ws(output.chars().next()) {

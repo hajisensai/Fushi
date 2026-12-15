@@ -39,10 +39,33 @@ void main() {
       contains("writeDictionaryMediaCache(fields['dictionaryMedia']"),
       reason: 'mineEntry 制卡前必须把 fields.dictionaryMedia 落进 Anki 媒体缓存',
     );
+    // mineImmersion 把落卡交给沉浸制卡的唯一媒体管线 mineImmersionPayload（主机 / app 内
+    // 浏览器弹窗共用）：落缓存在管线入口，先于任何一条分支把卡交给 repo。
     expect(
       immersionBody,
-      contains("writeDictionaryMediaCache(payload.fields['dictionaryMedia']"),
-      reason: 'mineImmersion 三条沉浸分支最终都走 repo 渲染，同样要先落缓存',
+      contains('mineImmersionPayload('),
+      reason: '主机沉浸制卡必须经唯一媒体管线',
+    );
+    final String pipeline = File(
+      'lib/src/mining/immersion_payload_mining.dart',
+    ).readAsStringSync();
+    final int pipelineStart = pipeline.indexOf(
+      'Future<ImmersionMineAttempt> mineImmersionPayload(',
+    );
+    expect(pipelineStart, greaterThan(0));
+    final int cacheAt = pipeline.indexOf(
+      "writeDictionaryMediaCache(payload.fields['dictionaryMedia']",
+      pipelineStart,
+    );
+    expect(
+      cacheAt,
+      greaterThan(pipelineStart),
+      reason: '沉浸制卡三条分支最终都走 repo 渲染，同样要先落缓存',
+    );
+    expect(
+      cacheAt,
+      lessThan(pipeline.indexOf('repo: repo', pipelineStart)),
+      reason: '落缓存必须在把卡交给 repo 之前',
     );
     // 落缓存必须在拿 repo / 制卡之前（顺序守卫：缓存在前，repo 才读得到）。
     // #2477 起远程制卡改走宿主的 `hostMiningAnkiRepository`（遵守本机挖词目标），
@@ -59,7 +82,12 @@ void main() {
       reason: '无配置视图时制卡仓库仍须是 hostMiningAnkiRepository',
     );
     const String repoAnchor = '_miningRepository';
-    for (final String methodBody in <String>[entryBody, immersionBody]) {
+    expect(
+      immersionBody,
+      contains('repo: _miningRepository'),
+      reason: '主机沉浸制卡的落卡仓库同样经 _miningRepository 取得',
+    );
+    for (final String methodBody in <String>[entryBody]) {
       final int repoAt = methodBody.indexOf(repoAnchor);
       expect(repoAt, greaterThan(0), reason: '制卡仓库应经 $repoAnchor 取得');
       expect(methodBody.indexOf('writeDictionaryMediaCache'), lessThan(repoAt));

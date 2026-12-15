@@ -2810,7 +2810,7 @@
     "test/mining/galgame_waveform_select_test.dart": 100,
     "test/mining/galgame_waveform_test.dart": 100,
     "test/mining/galgame_window_video_test.dart": 100,
-    "test/mining/immersion_capture_channel_test.dart": 100,
+    "test/mining/immersion_capture_test.dart": 100,
     "test/mining/immersion_capture_video_test.dart": 100,
     "test/mining/immersion_mining_audio_gain_test.dart": 100,
     "test/mining/immersion_mining_audio_materialize_test.dart": 100,

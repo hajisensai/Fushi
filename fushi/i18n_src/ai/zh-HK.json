@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "主機上沒有可用的 AI 提供商（或所選那家已被刪除），請在主機上設定",
   "ai_error_relay_operation_unsupported": "互聯主機提供商不支援這項操作（只轉發對話請求）",
   "ai_error_relay_unavailable": "本機無法經互聯使用主機的 AI",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API Key 被拒絕",
   "ai_error_unsupported_protocol": "這個提供商的協議沒有語音轉錄介面（請用 OpenAI 相容協議的提供商）",
   "ai_feature_acquire": "AI 下載",

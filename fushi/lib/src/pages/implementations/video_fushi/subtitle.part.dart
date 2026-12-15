@@ -3727,6 +3727,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
         alignEmbedded: _currentVideoPath != null
             ? () => _alignSubtitleToEmbeddedTracks(controller)
             : null,
+        // 逐句表格里把这一句的终点设到播放头（与字幕列表行菜单同一条保存路径）。
+        setCueEnd: _setCueEndToPlayhead,
+        // 工作台开着时控制器可能被换掉（换集重建）：旧表格的点按不落到新控制器上。
+        canSetCueEnd: () => identical(_controller, controller),
       ),
     );
   }
@@ -5588,6 +5592,9 @@ extension _VideoSubtitle on _VideoFushiPageState {
       // 反馈 gleDreKAvo / dpAsMkUjKT：行菜单里手改 / 还原单条字幕。
       onEditCue: _editCueText,
       onRestoreCue: _restoreCueText,
+      // 反馈 N1s4veFrjT：话还没说完字幕就结束了——行菜单里把终点设到播放头 / 还原。
+      onSetCueEndToPlayhead: _setCueEndToPlayhead,
+      onRestoreCueEnd: _restoreCueEnd,
       // 列表行跟用户设的字幕字体（FontTarget.videoSubtitle），
       // 与画面上的字幕同一套，不再各用各的。
       fontFamily: appModel.subtitleFontFamily,

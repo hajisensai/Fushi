@@ -246,17 +246,14 @@ void main() {
       );
     });
 
+    // 禁用与说明本身由 buildVideoQualityMenu 决定（video_quality_menu_test 钉行为）；
+    // 这里只钉页面把被拒状态喂进菜单、并把说明渲染出来。
     test('画质菜单在被拒后禁用分离档并说明原因', () {
       expect(
         src,
         contains(
-          'final bool separatedRefused = _separatedAudio.separatedAudioRefused;',
+          'separatedAudioRefused: _separatedAudio.separatedAudioRefused,',
         ),
-      );
-      expect(
-        RegExp(r'enabled: !separatedRefused,').allMatches(src).length,
-        2,
-        reason: '「自动」档与各具体档都禁用',
       );
       expect(src, contains("'video-quality-youtube-separated-audio-refused'"));
     });

@@ -238,6 +238,8 @@ import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
 import 'package:fushi/src/media/manga/download/manga_download_auto_ocr.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
+import 'package:fushi/src/media/manga/import/manga_import_auto_ocr.dart';
+import 'package:fushi_engine/media/manga/manga_import_events.dart';
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart'
     show deleteRemovedMangaOcrModelDirs;
@@ -322,7 +324,8 @@ import 'package:fushi/src/sync/interconnect_source_share_kinds.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
-import 'package:fushi/src/sync/mine_to_server_gate.dart';
+import 'package:fushi/src/mining/local_mining_inputs.dart'
+    show localMiningInputs;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart';
 import 'package:fushi/src/sync/plex_settings_widget.dart'
@@ -389,6 +392,10 @@ import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/mining/mining_destination_chooser.dart'
+    show MiningDestinationHost;
+import 'package:fushi/src/sync/manual_sync_preflight.dart'
+    show ManualSyncPreflightHost;
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/settings/settings_schema.dart'
     show resetSettingsSchemaCache;
@@ -876,7 +883,9 @@ class AppModel
         AppHostSelfUpdaterContext,
         LookupAudioHost,
         SyncHostContext,
-        RestorePointActionsHost {
+        RestorePointActionsHost,
+        MiningDestinationHost,
+        ManualSyncPreflightHost {
   /// Platform-specific service implementations, injected at construction.
   @override
   final PlatformServices platformServices;
@@ -2107,6 +2116,13 @@ class AppModel
   @override
   int get readerSkipActionSeconds =>
       ReaderFushiSource.instance.skipActionSeconds;
+
+  @override
+  bool get readerPauseOnLookup => ReaderFushiSource.instance.pauseOnLookup;
+
+  @override
+  bool get readerRestartSentenceAfterLookup =>
+      ReaderFushiSource.instance.restartSentenceAfterLookup;
 
   /// 桌面悬浮字幕 / 音乐桌面歌词点词的查词路由（[AudiobookSessionContext] /
   /// [MusicContext] 共用）：Windows 优先弹 867 app 外全局查词覆盖窗（TODO-872，主窗最小化 /
@@ -5537,7 +5553,72 @@ class AppModel
   );
 
   /// 启动章节下载 worker：复位上次进程死亡留下的 `running` 行并开始消费。幂等。
-  Future<void> startMangaDownloads() => mangaDownloadService.start();
+  ///
+  /// 同一时机挂上「导入后自动识别文字」的入库事件订阅（[_autoOcrImportedManga]）：
+  /// 它同样要 navigator 的 context 装配引擎。订阅不握库连接（事件到了才读当前
+  /// [database]），挂在进程级上，切 Profile 不用重挂。
+  Future<void> startMangaDownloads() {
+    _mangaImportAutoOcrSlot.obtain(
+      _processLifetime,
+      () => MangaImportEvents.imported.listen(
+        (MangaImportedEvent imported) =>
+            unawaited(_autoOcrImportedManga(imported)),
+      ),
+    );
+    return mangaDownloadService.start();
+  }
+
+  late final OwnedSlot<StreamSubscription<MangaImportedEvent>>
+  _mangaImportAutoOcrSlot = OwnedSlot<StreamSubscription<MangaImportedEvent>>(
+    'mangaImportAutoOcr',
+    (StreamSubscription<MangaImportedEvent> imports) => imports.cancel(),
+  );
+
+  /// 入库事件钩子（[MangaImportEvents]，所有漫画导入入口共用）：偏好
+  /// [PreferencesRepository.mangaImportAutoOcr] 开着时给新卷排后台整卷 OCR
+  /// （导入方声明识别自理的卷除外，见 [MangaImportedEvent.ocrOwner]）。
+  /// 装配方式与 [_autoOcrDownloadedMangaChapter] 相同：订阅在初始化完成后才挂
+  /// （[startMangaDownloads]），偏好直接读；拿不到 navigator context 就记日志跳过；
+  /// 排队 / 识别的运行期失败只记日志，导入本身已经完成、不受影响。
+  Future<void> _autoOcrImportedManga(MangaImportedEvent imported) async {
+    if (!prefsRepo.mangaImportAutoOcr) return;
+    final BuildContext? context = navigatorKey.currentContext;
+    if (context == null) {
+      ErrorLogService.instance.log(
+        'MangaImportAutoOcr.noContext ${imported.bookKey}',
+        StateError('No navigator context to assemble OCR engines'),
+        StackTrace.current,
+      );
+      return;
+    }
+    final ProviderContainer container = ProviderScope.containerOf(
+      context,
+      listen: false,
+    );
+    final MangaOcrWizardEngines engines = resolveMangaOcrWizardEngines(
+      context: context,
+      db: database,
+    );
+    final MangaOcrEnginePreference preference =
+        MangaOcrEnginePreferenceKey.fromKey(prefsRepo.mangaOcrEnginePreference);
+    final String lensLanguage = prefsRepo.mangaOcrLensLanguage;
+    try {
+      await runAutoMangaOcrForImportedBook(
+        database: database,
+        imported: imported,
+        engines: engines,
+        registry: container.read(mangaOcrJobRegistryProvider),
+        preference: preference,
+        lensLanguage: lensLanguage,
+      );
+    } on Exception catch (error, stack) {
+      ErrorLogService.instance.log(
+        'MangaImportAutoOcr ${imported.bookKey}',
+        error,
+        stack,
+      );
+    }
+  }
 
   /// `auto_ocr` 的完成钩子：解析引擎并经注册表排整卷 OCR。
   ///
@@ -6341,6 +6422,7 @@ class AppModel
       ? prefsRepo.popupBottomDocked
       : prefsRepo.popupBottomDockedIn(module);
 
+  @override
   Future<void> setModuleEnabled(ModuleId module, bool value) async {
     await prefsRepo.setModuleEnabled(module, value);
     // SRS 的「今天」与统计页共用日界 stats_day_reset_hour（设计铁律 G）。SRS 默认凌晨 4 点（与 Anki 一致），
@@ -6580,11 +6662,13 @@ class AppModel
   /// 本机制卡此刻落到哪里（[resolveMiningDestination] 的唯一 app 侧装配：模块开关 + 叠作品
   /// 会话的挖词目标 + 「制卡到已配对设备」）。装饰链、设置显隐、小组件、首页目标、弹窗标记
   /// 都只读它（经 `miningDestinationProvider`），不再各自拼 `srsMiningTarget == srs`。
+  @override
   MiningDestination get miningDestination => resolveMiningDestination(
-    MiningInputs(
+    localMiningInputs(
       srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
       target: prefsRepo.srsMiningTarget,
-      forwardToPairedHost: mineToServerForwards(moduleVisibility, prefsRepo),
+      modules: moduleVisibility,
+      prefs: prefsRepo,
     ),
   );
 
@@ -6592,10 +6676,9 @@ class AppModel
   /// 作品会话），主机自己就是落卡端、不再转发。
   @override
   MiningDestination get hostMiningDestination => resolveMiningDestination(
-    MiningInputs(
+    MiningInputs.landingHere(
       srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
       target: hostSrsMiningTarget,
-      forwardToPairedHost: false,
     ),
   );
 
@@ -6603,10 +6686,9 @@ class AppModel
   @override
   MiningDestination hostMiningDestinationForView(ProfileSettingsView view) =>
       resolveMiningDestination(
-        MiningInputs(
+        MiningInputs.landingHere(
           srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),
           target: view.prefs.srsMiningTarget,
-          forwardToPairedHost: false,
         ),
       );
 

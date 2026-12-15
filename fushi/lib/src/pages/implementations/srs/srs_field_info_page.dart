@@ -318,7 +318,6 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
 
   Widget _buildTopBar(BuildContext context, String title) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -328,14 +327,7 @@ class _SrsFieldInfoPageState extends ConsumerState<SrsFieldInfoPage> {
       ),
       child: FushiFloatingTopBar(
         title: title,
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
         actions: <List<FushiToolbarItem>>[
           <FushiToolbarItem>[_saveItem],
         ],

@@ -1,3 +1,4 @@
+import 'dart:convert' show jsonEncode;
 import 'dart:math' as math;
 import 'dart:ui' show Rect;
 
@@ -77,6 +78,10 @@ String mangaOcrBoxesHtml(MokuroImage page) {
         : mangaBlockTextLayout(block).lines
               .map((MangaBlockTextLine line) => _escapeHtml(line.text))
               .join('<br>');
+    final int? sentenceOffset = sentenceAssignments[blockIndex].offset;
+    final String sentenceOffsetAttr = sentenceOffset == null
+        ? ''
+        : 'data-manga-sentence-offset="$sentenceOffset" ';
     buffer.write(
       '<p class="ocr-box" '
       '${frame.isEmpty ? '' : 'data-ocr-frame="1" '}'
@@ -86,6 +91,7 @@ String mangaOcrBoxesHtml(MokuroImage page) {
       '${_escapeAttr(sentenceAssignments[blockIndex].sentence)}" '
       'data-manga-sentence-group="'
       '${sentenceAssignments[blockIndex].group}" '
+      '$sentenceOffsetAttr'
       'style="'
       'position:absolute;'
       'left:${_pct(leftPct)};'
@@ -253,11 +259,15 @@ Rect? mangaSentenceGroupNormalizedRect(MokuroImage page, int group) {
 /// 一个 OCR 块所属的句子分组：[group] 即 overlay 的 `data-manga-sentence-group`，
 /// [sentence] 是整句文本（注音块不进句子），[spoken] 是合成用的整句——底本按页面
 /// 印着的注音换成读音（见 `manga_ruby.dart`），[ruby] 表示这块被判为注音（振假名）。
+/// [offset] 是本块文本在 [sentence] 里的起点（UTF-16，overlay 的
+/// `data-manga-sentence-offset`）；注音块不在整句里，为 null。查词时 JS 用它把「被点字在
+/// 块里的下标」换成「在整句里的下标」，制卡才能按句截取。
 typedef MangaBlockSentence = ({
   int group,
   String sentence,
   String spoken,
   bool ruby,
+  int? offset,
 });
 
 /// 每个 OCR 块（与 `page.blocks` 同下标）的句子分组。与 [mangaOcrBoxesHtml] 写进
@@ -328,16 +338,26 @@ List<MangaBlockSentence> _mangaBlockSentenceAssignments(MokuroImage page) {
     indices.sort(
       (int a, int b) => _compareMangaBlockReadingOrder(blocks[a], blocks[b]),
     );
+    final List<int> bodyIndices = indices
+        .where((int index) => !rubyBlocks.contains(index))
+        .toList();
     final String sentence = mangaJoinOcrText(
-      indices
-          .where((int index) => !rubyBlocks.contains(index))
-          .map((int index) => _mangaBlockText(blocks[index])),
+      bodyIndices.map((int index) => _mangaBlockText(blocks[index])),
     );
+    // 整句由哪些块按序拼成：正文块；全是注音块时退回全部块。块在整句里的起点
+    // （[MangaBlockSentence.offset]）只对这些块有意义，注音块不在整句里。
+    final List<int> sentenceIndices = sentence.isNotEmpty
+        ? bodyIndices
+        : indices;
     final String fallback = sentence.isNotEmpty
         ? sentence
         : mangaJoinOcrText(
             indices.map((int index) => _mangaBlockText(blocks[index])),
           );
+    final Map<int, int> blockOffsets = _mangaBlockOffsetsInSentence(
+      sentenceIndices,
+      (int index) => _mangaBlockText(blocks[index]),
+    );
     final String spoken = sentence.isNotEmpty
         ? mangaJoinOcrText(
             indices
@@ -355,11 +375,30 @@ List<MangaBlockSentence> _mangaBlockSentenceAssignments(MokuroImage page) {
         sentence: fallback,
         spoken: spoken,
         ruby: rubyBlocks.contains(index),
+        offset: blockOffsets[index],
       );
     }
     groupIndex++;
   }
   return result.cast<MangaBlockSentence>();
+}
+
+/// 每个块的文本在 [mangaJoinOcrText] 拼出的整句里的起点（UTF-16）。空块不占位、不在
+/// 返回表里。后面的块只会改动前一块的**末尾**（断字连字符），不动它的起点，所以
+/// 「拼到本块为止的长度 − 本块长度」就是本块起点。
+Map<int, int> _mangaBlockOffsetsInSentence(
+  List<int> indices,
+  String Function(int index) textOf,
+) {
+  final Map<int, int> offsets = <int, int>{};
+  final List<String> parts = <String>[];
+  for (final int index in indices) {
+    final String text = textOf(index);
+    if (text.isEmpty) continue;
+    parts.add(text);
+    offsets[index] = mangaJoinOcrText(parts).length - text.length;
+  }
+  return offsets;
 }
 
 String _mangaBlockText(MokuroBlock block) => mangaJoinOcrText(block.lines);
@@ -658,6 +697,47 @@ bool _mangaRegionsHaveWordGap(
   return false;
 }
 
+/// 一页出了识别结果（整卷任务逐页 / 直读识别 / 窗口就绪补挂）时发给正文文档的脚本。
+///
+/// [inOcrWindow]（见 `mangaOcrWindowPages`）决定挂不挂 OCR 字符节点：窗口里的页整层替换
+/// （`__mangaReplaceOcr`）；窗口外的页只更新文字框签名（`__mangaSetPageTextBoxes`），节点等
+/// 翻到它时由 [mangaOcrWindowScript] 从正文 payload 挂。整卷任务跑得比读者翻得快，窗口外
+/// 的页也挂节点的话，文档会随识别过的页数一路涨（拍板台 CL9cgrzfJ1）。
+String mangaPageOcrResultScript(
+  int pageIndex,
+  MokuroImage page, {
+  required bool inOcrWindow,
+}) {
+  final String signature = jsonEncode(
+    mangaTextBoxSignature(mangaTextBoxesOf(page)),
+  );
+  return inOcrWindow
+      ? 'window.__mangaReplaceOcr && window.__mangaReplaceOcr($pageIndex, '
+            '${jsonEncode(mangaOcrBoxesHtml(page))}, $signature);'
+      : 'window.__mangaSetPageTextBoxes && '
+            'window.__mangaSetPageTextBoxes($pageIndex, $signature);';
+}
+
+/// 把正文文档的 OCR 窗口挪到 [pageIndices]（翻页 / 滚动换了顶页 / 跳页）：窗口外的页摘掉
+/// OCR 节点，窗口里还没挂的页按 [images] 里的识别结果挂上。
+String mangaOcrWindowScript(Set<int> pageIndices, List<MokuroImage> images) {
+  final List<int> pages = <int>[
+    for (final int pageIndex in pageIndices)
+      if (pageIndex >= 0 && pageIndex < images.length) pageIndex,
+  ]..sort();
+  final Map<String, String> htmlByPage = <String, String>{
+    for (final int pageIndex in pages)
+      '$pageIndex': mangaOcrBoxesHtml(images[pageIndex]),
+  };
+  final Map<String, String> signatureByPage = <String, String>{
+    for (final int pageIndex in pages)
+      '$pageIndex': mangaTextBoxSignature(mangaTextBoxesOf(images[pageIndex])),
+  };
+  return 'window.__mangaSetOcrWindow && window.__mangaSetOcrWindow('
+      '${jsonEncode(pages)}, ${jsonEncode(htmlByPage)}, '
+      '${jsonEncode(signatureByPage)});';
+}
+
 /// 一整页：底图 `<img pointer-events:none>` + 上层 OCR 框。
 ///
 /// `.manga-page` 声明 `container-type:inline-size`，为框字号的 `cqi` 单位提供参照
@@ -701,6 +781,7 @@ String mangaPageDivHtml(
   double spreadGutterPx = 0,
   bool fitToDisplay = false,
   bool geometryPending = false,
+  MokuroImage? textBoxPage,
 }) {
   final bool fitPending = fitToDisplay && geometryPending;
   // div 内联声明：
@@ -752,7 +833,9 @@ String mangaPageDivHtml(
       '${fitPending ? 'data-fit-pending="1" ' : ''}'
       // 文字感知 Gamma 校正的文字框签名：_refitPage 挂到 URL 的 `tb=` 上，后台 OCR 补框后由
       // __mangaReplaceOcr 换新签名并重取页图（manga_page_fit.dart 的 mangaTextBoxSignature）。
-      '${fitToDisplay ? 'data-tb="${mangaTextBoxSignature(mangaTextBoxesOf(page))}" ' : ''}'
+      // 签名取自 [textBoxPage]（整页的真实文字框），与本页挂没挂 OCR 节点无关：OCR 窗口外的页
+      // [page] 是摘掉文字块的副本，按它算会把已识别页的签名写成「没有框」。
+      '${fitToDisplay ? 'data-tb="${mangaTextBoxSignature(mangaTextBoxesOf(textBoxPage ?? page))}" ' : ''}'
       'style="position:relative;container-type:inline-size;'
       '$sizingCss'
       'aspect-ratio:${_num(w)}/${_num(h)};">'
@@ -956,6 +1039,7 @@ String mangaWindowDocument(
       // 兼顾无白屏翻页与超清页图内存。
       eager: !isWebtoon && (spreadIndex - currentSpread).abs() <= 1,
       ocrLoaded: includeOcr,
+      textBoxPage: pages[i],
     );
     if (isWebtoon) {
       pagesHtml.write(pageHtml);
@@ -2598,23 +2682,72 @@ String _mangaGestureJs({
     }
     return true;
   };
-  // 后台 OCR 每完成一页就只替换该页透明文字层，不重建 WebView 文档、不打断阅读。
-  // [textBoxSig]：新文字框的签名（mangaTextBoxSignature）。变了就按新框重取页图（文字感知
-  // Gamma 校正下框内外的缩放方式不同，旧图是按旧框 / 无框转的）。
+  // ── OCR 窗口 ────────────────────────────────────────────────────────────────
+  // OCR 字符节点很密（一页上百个绝对定位、各带容器查询单位的节点），正文文档里只让「OCR
+  // 窗口」里的页挂着：当前跨页，长条再带前后各一跨页。窗口由 Dart 侧的
+  // MangaWindowDocumentLoader 决定（mangaOcrWindowPages），这里守一条不变量：**挂过节点的页
+  // 一定记 data-ocr-loaded="1"**，窗口挪走（__mangaSetOcrWindow）时一定摘得掉。
+  // 拍板台 CL9cgrzfJ1：旧的 __mangaReplaceOcr 插节点不记这个标记，整卷识别每完成一页就往
+  // 文档里永久加一页节点，翻页随识别过的页数越来越慢，退出重进（重建文档）才恢复。
+  // 文字框签名（mangaTextBoxSignature）是页图取图参数，与节点挂没挂无关：变了就按新框重取
+  // 页图（文字感知 Gamma 校正下框内外的缩放方式不同，旧图是按旧框 / 无框转的）。
+  function _setPageTextBoxSig(page, textBoxSig){
+    if (textBoxSig == null || !page.hasAttribute('data-tb') ||
+        page.getAttribute('data-tb') === String(textBoxSig)) return;
+    page.setAttribute('data-tb', String(textBoxSig));
+    if (FIT_TEXT_GAMMA) _refitPage(page);
+  }
+  function _clearPageOcr(page){
+    var boxes = page.querySelectorAll('.ocr-box');
+    for (var i = 0; i < boxes.length; i++) boxes[i].remove();
+  }
+  function _mountPageOcr(page, html, textBoxSig){
+    _clearPageOcr(page);
+    var source = page.querySelector('.manga-source') || page;
+    if (html) source.insertAdjacentHTML('beforeend', html);
+    page.setAttribute('data-ocr-loaded', '1');
+    _setPageTextBoxSig(page, textBoxSig);
+  }
+  function _unmountPageOcr(page){
+    _clearPageOcr(page);
+    page.setAttribute('data-ocr-loaded', '0');
+  }
+  // OCR 窗口里的一页出了识别结果：只替换该页透明文字层，不重建 WebView 文档、不打断阅读。
   window.__mangaReplaceOcr = function(pageIndex, html, textBoxSig){
     var page = document.querySelector('.manga-page[data-page="'+pageIndex+'"]');
     if (!page) return;
-    var boxes = page.querySelectorAll('.ocr-box');
-    for (var i = 0; i < boxes.length; i++) boxes[i].remove();
-    var source = page.querySelector('.manga-source') || page;
-    if (html) source.insertAdjacentHTML('beforeend', html);
-    if (textBoxSig != null && page.hasAttribute('data-tb') &&
-        page.getAttribute('data-tb') !== String(textBoxSig)) {
-      page.setAttribute('data-tb', String(textBoxSig));
-      if (FIT_TEXT_GAMMA) _refitPage(page);
-    }
+    _mountPageOcr(page, html, textBoxSig);
     // 换掉的文字层里可能正好有朗读中的那句：按记下的状态重新挂高亮。
     window.__mangaApplySpeaking(false);
+  };
+  // OCR 窗口外的一页出了识别结果：不挂节点（翻到它时由 __mangaSetOcrWindow 挂），只更新
+  // 文字框签名。
+  window.__mangaSetPageTextBoxes = function(pageIndex, textBoxSig){
+    var page = document.querySelector('.manga-page[data-page="'+pageIndex+'"]');
+    if (page) _setPageTextBoxSig(page, textBoxSig);
+  };
+  // OCR 窗口挪到 [pageIndices]：窗口外挂着节点的页全部摘掉，窗口里还没挂的页按
+  // [htmlByPage] / [sigByPage]（键是页号字符串）挂上。已经挂着的页不动——它的内容由
+  // __mangaReplaceOcr 保持最新，重放同一个窗口不会叠出第二份节点。
+  window.__mangaSetOcrWindow = function(pageIndices, htmlByPage, sigByPage){
+    var keep = {};
+    for (var k = 0; k < pageIndices.length; k++) keep[pageIndices[k]] = true;
+    // OCR 层要换：气泡放大浮层里是旧 OCR 的克隆，先收起。
+    if (window.__mangaBubbleZoomClose) window.__mangaBubbleZoomClose();
+    var pages = document.querySelectorAll('.manga-page');
+    for (var i = 0; i < pages.length; i++) {
+      var page = pages[i];
+      var index = Number(page.getAttribute('data-page'));
+      var loaded = page.getAttribute('data-ocr-loaded') === '1';
+      if (!keep[index]) {
+        if (loaded) _unmountPageOcr(page);
+        continue;
+      }
+      if (loaded) continue;
+      _mountPageOcr(page, htmlByPage[String(index)] || '',
+          sigByPage ? sigByPage[String(index)] : null);
+    }
+    if (window.__mangaTextStripRefresh) window.__mangaTextStripRefresh();
   };
   // 低清页 AI 超分结果好了（manga_upscale_controller.dart）：把页图的源换成带 `sr=` 的 URL。
   // 有 data-src（按显示宽度取图）就换 data-src 再按当前宽度重取——气泡放大层克隆页、读 data-src，

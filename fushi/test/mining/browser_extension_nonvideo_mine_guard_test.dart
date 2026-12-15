@@ -1,6 +1,8 @@
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_guard.dart';
 
 /// TODO-1271 守卫（源码扫描，不依赖真浏览器）。
 ///
@@ -28,6 +30,10 @@ import 'package:test/test.dart';
 /// 在受控 vm 里真跑 mineEntry 并检查发出的消息）。本文件只做源码不变式，防的是
 /// 「有人把门控删回无条件入队」这类结构性回退。
 ///
+/// 「立即出卡」请求体的拼装只有一处：`window.fushiImmediateMineRequest`（扩展页内弹窗的
+/// `mineEntry` 与 app 内浏览器的 `fushiLookupMineContext` 共用，PR#5193）。门控、例句优先级、
+/// 解码帧都守在这个单一拼装口里，`mineEntry` 只守「经它拼、按它的 queue 分流」。
+///
 /// 两份扩展镜像（随 app 打包的 `assets/` 与真源 `tools/`）都守。逐字节一致由
 /// `test/build/browser_extension_dict_media_mirror_guard_test.dart` 保证。
 void main() {
@@ -40,29 +46,51 @@ void main() {
     mirrors.forEach((String name, String root) {
       test('[$name] mineEntry 按可裁媒体能力门控：拿不到就走即时制卡回落', () {
         final String src = File('$root/bridge-shim.js').readAsStringSync();
+        // 单一拼装口：例句、门控、解码帧、时间窗都在这里拼（注释已掩成空白）。
+        final String builder = methodBody(
+          src,
+          'window.fushiImmediateMineRequest = function (',
+          lexicon: SourceLexicon.js,
+        );
+        // 页内弹窗的制卡入口（到下一个 handler 为止，注释已掩成空白）。
+        final String mineEntry = switchCaseBody(
+          maskJsComments(src),
+          "case 'mineEntry':",
+          nextLabels: <String>["case 'duplicateCheck':"],
+        );
 
-        // 1. mineEntry 必须先取制卡上下文，不再无条件入队视频剪辑队列。
+        // 1. 拼装口先取制卡上下文；mineEntry 经它拼请求，不再无条件入队视频剪辑队列。
         expect(
-          src.contains(
+          builder.contains(
             "var ctx = (typeof window.fushiMineContext === 'function')",
           ),
           isTrue,
-          reason: '$root bridge-shim.js mineEntry 未取制卡上下文',
+          reason: '$root bridge-shim.js 立即出卡拼装口未取制卡上下文',
+        );
+        expect(
+          mineEntry.contains('window.fushiImmediateMineRequest('),
+          isTrue,
+          reason: '$root bridge-shim.js mineEntry 未经单一拼装口拼请求',
         );
 
-        // 2. 门控判的是「必须回放才拿得到媒体」（mode:queue），不是站点名。
+        // 2. 门控判的是「必须回放才拿得到媒体」（mode:queue），不是站点名；页面正文里的词
+        //    （pageOrigin，b4598387b2）不取剪辑来源 → 走即时制卡：没有字幕可录。
         expect(
-          // 页面正文里的词（pageOrigin，b4598387b2）也走即时制卡：没有字幕可录。
-          src.contains(
-            "if (pageOrigin || !(ctx && ctx.clip && ctx.clip.mode === 'queue'))",
+          builder.contains(
+            'var clip = (!pageOrigin && ctx && ctx.clip) ? ctx.clip : null;',
           ),
           isTrue,
-          reason: '$root bridge-shim.js 未按可裁媒体能力分支即时制卡',
+          reason: '$root bridge-shim.js 页面正文里的词不得带剪辑来源',
         );
         expect(
-          src.contains(
-            "var msg = { type: 'mine', fields: args[0], "
-            'sentence: sentence };',
+          builder.contains("var queue = !!(clip && clip.mode === 'queue');"),
+          isTrue,
+          reason: '$root bridge-shim.js 未按可裁媒体能力（mode:queue）门控',
+        );
+        expect(
+          mineEntry.contains(
+            "var msg = Object.assign({ type: 'mine', fields: args[0] }, "
+            'req.body);',
           ),
           isTrue,
           reason: '$root bridge-shim.js 非队列回落未走 background type:mine',
@@ -72,7 +100,7 @@ void main() {
         //    整集拦截 / textTracks 收割 / DOM 采样）都要能当例句。少了这一级，
         //    B 站挂了外挂字幕制出来的卡就没有句子。
         expect(
-          src.contains(
+          builder.contains(
             'var trackText = (ctx && ctx.window) '
             "? (ctx.window.text || '') : '';",
           ),
@@ -81,32 +109,30 @@ void main() {
         );
         // 多句合一制卡在最前面多了一级（用户选的上下文合成句），字幕轨这一级仍在。
         expect(
-          src.contains('var sentence = ctxSentence || cueText || trackText'),
+          builder.contains(
+            'var sentence = ctxSentence || cueText || trackText',
+          ),
           isTrue,
           reason: '$root bridge-shim.js 例句优先级里缺少字幕轨这一级',
         );
 
         // 4. 立即出卡这条路要带上当前解码帧当封面（取不到才不带）。
         expect(
-          src.contains(
+          builder.contains(
             'if (frame && frame.base64) '
-            'msg.screenshotBase64 = frame.base64;',
+            'body.screenshotBase64 = frame.base64;',
           ),
           isTrue,
           reason: '$root bridge-shim.js 立即制卡未带当前解码帧封面',
         );
 
         // 5. 视频剪辑队列 + no-cue「没找到当前字幕」提示只保留给必须回放的站点——
-        //    该 toast 必须落在门控之后（非队列分支已 return，够不到它）。
-        //    锚点取只在代码里出现的整串：注释里若含同样的片段，indexOf 会先命中注释，
-        //    顺序断言就变成恒真的空转。
-        final int gate = src.indexOf(
-          "if (pageOrigin || !(ctx && ctx.clip && ctx.clip.mode === 'queue'))",
-        );
-        final int enqueue = src.indexOf(
+        //    都落在「非队列即时出卡并 return」之后（非队列分支够不到它们）。
+        final int gate = mineEntry.indexOf('if (!req.queue) {');
+        final int enqueue = mineEntry.indexOf(
           'window.fushiEnqueue(args[0], sentence)',
         );
-        final int noCueToast = src.indexOf("res.reason === 'no-cue'");
+        final int noCueToast = mineEntry.indexOf("res.reason === 'no-cue'");
         expect(
           gate >= 0 && enqueue > gate,
           isTrue,

@@ -196,6 +196,8 @@
   "feedback_reopen_submitted": "Opnieuw ingediend en gekoppeld aan de oorspronkelijke feedback",
   "feedback_reopen_title": "Feedback opnieuw indienen",
   "feedback_reopened_as": "Opnieuw ingediend als #${id}",
+  "feedback_reply_copied": "Reply copied",
+  "feedback_reply_copy": "Copy reply",
   "feedback_reply_notice": "Ontwikkelaars hebben ${n} van je feedbackitems bijgewerkt",
   "feedback_reply_notice_open": "Bekijken",
   "feedback_reply_notification_title": "Een ontwikkelaar heeft op je feedback gereageerd",

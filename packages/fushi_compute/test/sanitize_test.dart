@@ -329,15 +329,14 @@ String refStripImageLoading(String html) {
   });
 }
 
-Uint8List _chain(List<int> bytes, int steps, String images) => _native
-    .chapterHtml(
+Uint8List _chain(List<int> bytes, int steps, String images) =>
+    _native.chapterHtml(
       Uint8List.fromList(bytes),
       steps: steps,
       images: utf8.encode(images),
       headStart: utf8.encode(kHeadStart),
       headEnd: utf8.encode(kHeadEnd),
-    )
-    .html;
+    );
 
 void _addOutput(Fnv fnv, Uint8List Function() run) {
   try {
@@ -454,12 +453,10 @@ void main() {
     );
     // 已解码文本（String 入口）的 U+FEFF 是正文。
     expect(
-      _native
-          .chapterHtml(
-            Uint8List.fromList(<int>[0xEF, 0xBB, 0xBF, 0x61]),
-            steps: ReaderSanitizeNative.inputIsText,
-          )
-          .html,
+      _native.chapterHtml(
+        Uint8List.fromList(<int>[0xEF, 0xBB, 0xBF, 0x61]),
+        steps: ReaderSanitizeNative.inputIsText,
+      ),
       <int>[0xEF, 0xBB, 0xBF, 0x61],
     );
   });
@@ -479,19 +476,18 @@ void main() {
     );
   });
 
-  test('withTextMap：映射表取自同一次输出的 HTML', () {
+  test('chapterDocument：映射表取自同一次输出的 HTML', () {
     // 不展开自闭合 `<script/>` 时它吞掉后面整段正文（BUG-079）；映射表跟着输出走。
     final Uint8List input = utf8.encode(
       '<html><head></head><body><p>猫だ</p><script/>'
       '<p><ruby>犬<rt>いぬ</rt></ruby>。ab cd</p></body></html>',
     );
     final ({Uint8List html, ChapterTextMap? textMap}) served = _native
-        .chapterHtml(
+        .chapterDocument(
           input,
           steps: 0xF,
           headStart: utf8.encode(kHeadStart),
           headEnd: utf8.encode(kHeadEnd),
-          withTextMap: true,
         );
     final ChapterTextMap map = served.textMap!;
     expect(map.matchableText, '猫だ犬abcd');
@@ -515,12 +511,50 @@ void main() {
     expect(map.matchableOccurrences('ab'), <MatchableOffset>[
       const MatchableOffset(3),
     ]);
-    // 不要映射表时不建。
-    expect(_native.chapterHtml(input, steps: 0xF).textMap, isNull);
     // 不展开时 DOM 不同，映射表也不同（后半段被 script 吞掉成了脚本文本）。
     final ChapterTextMap raw = _native
-        .chapterHtml(input, steps: 0, withTextMap: true)
+        .chapterDocument(input, steps: 0)
         .textMap!;
     expect(raw.matchableText, isNot(map.matchableText));
+  });
+
+  test('chapterDocument：整章文档恒以标准模式 doctype 开头，片段入口逐字节不变', () {
+    const String doctype = '<!DOCTYPE html>';
+    const String body = '<html><head></head><body><p>a</p></body></html>';
+    // 缺声明 / 只有 XML 声明 / 自带会落进 quirks、limited-quirks 的声明：一律前置。
+    for (final String preamble in <String>[
+      '',
+      '<?xml version="1.0" encoding="utf-8"?>\n',
+      '<!DOCTYPE html>',
+      '<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN">',
+      '<?xml version="1.0"?><!DOCTYPE html PUBLIC '
+          '"-//W3C//DTD XHTML 1.0 Transitional//EN" '
+          '"http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">',
+    ]) {
+      final Uint8List input = utf8.encode('$preamble$body');
+      expect(
+        utf8.decode(_native.chapterDocument(input, steps: 0).html),
+        '$doctype$preamble$body',
+      );
+      expect(
+        utf8.decode(_native.chapterHtml(input, steps: 0)),
+        '$preamble$body',
+      );
+    }
+    // 没有 <head> / <body> 时注入内容前置到整篇之前，doctype 仍排第一。
+    expect(
+      utf8.decode(
+        _native
+            .chapterDocument(
+              utf8.encode('<p>a</p>'),
+              steps: 0xF,
+              images: utf8.encode('<img>'),
+              headStart: utf8.encode(kHeadStart),
+              headEnd: utf8.encode(kHeadEnd),
+            )
+            .html,
+      ),
+      startsWith(doctype),
+    );
   });
 }

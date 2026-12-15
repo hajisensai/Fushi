@@ -34,6 +34,14 @@ struct HandshakeIdentity {
   uint32_t request_seq = 0;
 };
 
+// Result of one admission pass over the neutral challenge: acknowledged for
+// the current epoch/HWND, still outstanding, or impossible to publish.
+enum class HandshakeState {
+  kReady,
+  kPending,
+  kUnavailable,
+};
+
 enum class Attribution {
   kForeign,
   kPending,

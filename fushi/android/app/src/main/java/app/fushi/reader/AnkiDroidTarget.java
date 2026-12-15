@@ -6,6 +6,14 @@ import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.net.Uri;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -40,9 +48,11 @@ import java.util.List;
  * <p>同时装了好几份（例如官方 AnkiDroid 与 kuma3 Anki 并装，后者的发布说明就是这么
  * 建议的）时，用户可以在「设置 › 制卡 › Anki 应用」里指定一份
  * （{@link #setPreferredPackage}）。指定的那份装着且 provider 开着就用它，否则按
- * {@link #CANDIDATE_PACKAGES} 的顺序回退。选择存在本设备的 SharedPreferences 里、
- * 由本类在每次 {@link #resolve} 时读取：装了哪些 app 是这台设备的事实，不进 Profile /
- * 备份 / 同步；也因此 Dart 侧不保存它的镜像，所有入口（加卡、权限、媒体、打开笔记）
+ * {@link #CANDIDATE_PACKAGES} 的顺序回退。选择存在本设备的一个小文件里
+ * （{@link #SELECTION_FILE}）、由本类在每次 {@link #resolve} 时直接读盘：装了哪些 app
+ * 是这台设备的事实，不进 Profile / 备份 / 同步；各进程（主进程、{@code :popup}、
+ * {@code :second_screen}）读的是同一个文件，主进程切换后辅助进程下一次调用即跟随，
+ * 不经主进程中转。Dart 侧不保存它的镜像，所有入口（加卡、权限、媒体、打开笔记）
  * 都经 {@link #resolve} 自动跟随，冷启动时也不存在「Dart 还没把选择推过来」的窗口。
  */
 public final class AnkiDroidTarget {
@@ -96,11 +106,30 @@ public final class AnkiDroidTarget {
         KUMA3_PACKAGE,
     };
 
-    /** 用户指定的那份所在的 SharedPreferences 文件（设备本地，见类注释）。 */
+    /**
+     * 旧版存用户指定的那份所用的 SharedPreferences 文件 / 键（冻结名，只读迁移）。
+     *
+     * <p>SharedPreferences 每个进程各缓存一份、互不通知：主进程切了「Anki 应用」后，
+     * 已常驻的 {@code :popup} / {@code :second_screen} 进程读到的仍是自己启动时的快照，
+     * 制卡、查重、打开笔记就落到旧那份收藏。所以真相源改成 {@link #SELECTION_FILE}，
+     * 旧键只在新文件还不存在时读一次；任何一次写入都会写新文件并删掉旧键。
+     */
     static final String PREFS_NAME = "fushi_anki_target";
 
-    /** 用户指定的包名；缺省 = 自动（按 {@link #CANDIDATE_PACKAGES} 顺序）。 */
+    /** 旧版用户指定的包名键（见 {@link #PREFS_NAME}）。 */
     static final String KEY_PREFERRED_PACKAGE = "preferred_package";
+
+    /**
+     * 用户指定的那份的真相源：{@code noBackupFilesDir} 下的一个小文件，内容是包名的
+     * UTF-8，空 = 自动。每次 {@link #preferredPackage} 都直接读盘，所以主进程与各辅助
+     * 进程（{@code :popup} / {@code :second_screen}）看到的永远是同一份，不经任何进程
+     * 中转、不缓存；写入走「同目录临时文件 → 原子 move 覆盖」，读方只会看到完整的旧值或新值。
+     * 放 noBackup：装了哪些 app 是这台设备的事实，不进系统备份。
+     */
+    static final String SELECTION_FILE = "fushi_anki_target_preferred";
+
+    /** 同进程内串行化写入（跨进程靠原子 move 替换）。 */
+    private static final Object SELECTION_WRITE_LOCK = new Object();
 
 
     /** 安装包名，例如 {@code com.ichi2.anki.e}。 */
@@ -152,8 +181,12 @@ public final class AnkiDroidTarget {
         return false;
     }
 
-    private static SharedPreferences prefs(Context context) {
+    private static SharedPreferences legacyPrefs(Context context) {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    static File selectionFile(Context context) {
+        return new File(context.getNoBackupFilesDir(), SELECTION_FILE);
     }
 
     /**
@@ -161,23 +194,66 @@ public final class AnkiDroidTarget {
      * 将来删了某项）也当作自动——manifest 不再声明它，Android 11+ 上本就看不见。
      */
     public static String preferredPackage(Context context) {
-        final String stored = prefs(context).getString(KEY_PREFERRED_PACKAGE, null);
+        final String stored = readSelection(context);
         return isCandidate(stored) ? stored : null;
+    }
+
+    /**
+     * 直接读 {@link #SELECTION_FILE}；文件还不存在（从没在新版里选过）时读旧
+     * SharedPreferences 的值。读盘失败照抛：把「读不到」当成「自动」会静默改投另一份收藏。
+     */
+    private static String readSelection(Context context) {
+        final File file = selectionFile(context);
+        if (!file.exists()) {
+            return legacyPrefs(context).getString(KEY_PREFERRED_PACKAGE, null);
+        }
+        try (FileInputStream in = new FileInputStream(file)) {
+            final ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            final byte[] buffer = new byte[256];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                bytes.write(buffer, 0, read);
+            }
+            final String stored = new String(bytes.toByteArray(), StandardCharsets.UTF_8).trim();
+            return stored.isEmpty() ? null : stored;
+        } catch (IOException e) {
+            throw new IllegalStateException("Cannot read the Anki app selection: " + e.getMessage(), e);
+        }
     }
 
     /**
      * 指定 [packageName]；{@code null} = 回到自动。不在候选表里的包名拒收并返回
      * {@code false}：manifest 没为它声明包可见性与读写权限，选了也永远用不上。
+     *
+     * <p>写同目录的唯一临时文件、fsync 后原子 move 覆盖 {@link #SELECTION_FILE}；写盘失败照抛。
      */
     public static boolean setPreferredPackage(Context context, String packageName) {
         if (packageName != null && !isCandidate(packageName)) return false;
-        final SharedPreferences.Editor editor = prefs(context).edit();
-        if (packageName == null) {
-            editor.remove(KEY_PREFERRED_PACKAGE);
-        } else {
-            editor.putString(KEY_PREFERRED_PACKAGE, packageName);
+        final File file = selectionFile(context);
+        synchronized (SELECTION_WRITE_LOCK) {
+            File tmp = null;
+            try {
+                tmp = File.createTempFile(SELECTION_FILE, ".tmp", file.getParentFile());
+                try (FileOutputStream out = new FileOutputStream(tmp)) {
+                    out.write((packageName == null ? "" : packageName)
+                        .getBytes(StandardCharsets.UTF_8));
+                    out.getFD().sync();
+                }
+                Files.move(tmp.toPath(), file.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                tmp = null;
+            } catch (IOException e) {
+                throw new IllegalStateException(
+                    "Cannot save the Anki app selection: " + e.getMessage(), e);
+            } finally {
+                // 写失败时清掉没搬走的临时文件；失败已经照抛，残留的临时文件不影响读。
+                if (tmp != null) {
+                    //noinspection ResultOfMethodCallIgnored
+                    tmp.delete();
+                }
+            }
         }
-        editor.apply();
+        legacyPrefs(context).edit().remove(KEY_PREFERRED_PACKAGE).apply();
         return true;
     }
 

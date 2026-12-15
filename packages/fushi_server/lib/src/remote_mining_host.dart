@@ -60,12 +60,7 @@ RemoteMineResult serverRemoteMineResult(
         detail: outcome.errorDetail,
       );
     case MineResult.success:
-      final String? warn = outcome.audioWarning;
-      return RemoteMineResult(
-        result: outcome.result.name,
-        message: warn != null && warn.isNotEmpty ? warn : null,
-        deckName: outcome.deckName,
-      );
+      return RemoteMineResult.successOf(outcome);
     case MineResult.duplicate:
     case MineResult.notConfigured:
     case MineResult.queued:

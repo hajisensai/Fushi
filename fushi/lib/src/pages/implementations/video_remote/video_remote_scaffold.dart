@@ -388,9 +388,9 @@ class _VideoRemoteScaffoldState extends State<VideoRemoteScaffold> {
     return FushiFloatingTopBar(
       key: const ValueKey<String>('video-remote-top-bar'),
       leading: <FushiToolbarItem>[
-        FushiToolbarItem(
+        fushiBackToolbarItem(
+          context,
           key: const ValueKey<String>('video-remote-back'),
-          icon: FushiIcons.back,
           label: t.back,
           onPressed: callbacks.onBack,
         ),

@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "Ana makinede kullanılabilir yapay zeka sağlayıcısı yok (veya seçilen kaldırıldı). Ana makinede bir tane ayarlayın",
   "ai_error_relay_operation_unsupported": "Interconnect ana makine sağlayıcıları bunu yapamaz (yalnızca sohbet istekleri iletilir)",
   "ai_error_relay_unavailable": "Bu cihaz yapay zeka için interconnect ana makinelerine ulaşamıyor",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API anahtarı reddedildi",
   "ai_error_unsupported_protocol": "Bu sağlayıcının protokolünde yazıya dökme uç noktası yok (OpenAI uyumlu bir sağlayıcı kullanın)",
   "ai_feature_acquire": "Yapay zeka ile indirme",

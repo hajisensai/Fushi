@@ -206,8 +206,10 @@ class FontDownloadService {
       final String family = uri.queryParameters['family']!.replaceAll(' ', '_');
       return '$family.zip';
     }
+    // [Uri.pathSegments] 已经 percent 解码过；再解一次会把字面 `%` 的文件名
+    // （`a%2520.ttf` → `a .ttf`）解错，或在 `%` 后不是转义时抛错。
     if (uri.pathSegments.isNotEmpty) {
-      return Uri.decodeComponent(uri.pathSegments.last);
+      return uri.pathSegments.last;
     }
     return 'font_${DateTime.now().millisecondsSinceEpoch}';
   }

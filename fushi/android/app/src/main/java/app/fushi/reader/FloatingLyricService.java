@@ -1,7 +1,10 @@
 package app.fushi.reader;
 
 import android.app.Notification;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.Rect;
@@ -9,6 +12,12 @@ import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.RemoteException;
+import android.os.SystemClock;
 import android.text.Layout;
 import android.text.SpannableString;
 import android.text.Spanned;
@@ -23,6 +32,10 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
 
 import java.lang.ref.WeakReference;
 import java.util.Map;
@@ -159,12 +172,113 @@ public class FloatingLyricService extends BaseFloatingService {
         readInitialState();
         super.onCreate();
         instanceRef = new WeakReference<>(this);
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(ACTION_LOOKUP_SHOWN);
+        filter.addAction(ACTION_LOOKUP_CLOSED);
+        // 不导出：只收本 app（同 UID，含 :popup 进程）发来的回报。
+        ContextCompat.registerReceiver(this, lookupReceiver, filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED);
+        lookupReceiverRegistered = true;
     }
 
     @Override
     public void onDestroy() {
         instanceRef = null;
+        if (lookupReceiverRegistered) {
+            unregisterReceiver(lookupReceiver);
+            lookupReceiverRegistered = false;
+        }
+        // 浮窗收起后查词窗的回报没人接：开着的那次查词在这里收场（Dart 放开播放）。
+        lookupSession.onOverlayDestroyed();
         super.onDestroy();
+    }
+
+    // ── 查词窗会话（查词窗在 :popup 进程，显示 / 关闭经定向广播报回来）──────────
+
+    /** {@link PopupDictFlutterActivity} 回报「悬浮字幕点词开的查词窗显示出来了 / 不在了」。 */
+    static final String ACTION_LOOKUP_SHOWN = "app.fushi.reader.FLOATING_LYRIC_LOOKUP_SHOWN";
+    static final String ACTION_LOOKUP_CLOSED = "app.fushi.reader.FLOATING_LYRIC_LOOKUP_CLOSED";
+    static final String EXTRA_LOOKUP_SESSION = "floatingLyricLookupSession";
+    /** SHOWN 回报带上查词窗的 Binder 令牌：:popup 进程死了也能收到通知（linkToDeath）。 */
+    static final String EXTRA_LOOKUP_TOKEN = "floatingLyricLookupToken";
+
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private boolean lookupReceiverRegistered = false;
+    @Nullable private IBinder lookupToken;
+    @Nullable private IBinder.DeathRecipient lookupDeath;
+
+    /**
+     * 会话协议的全部决定在纯状态机 {@link FloatingLyricLookupSession} 里（JVM 单测钉住）；
+     * 本服务只接线，并把恒成对的「显示 / 关闭」转给 Dart：持有播放器的一侧据此按
+     * 「查词时暂停」按住 / 放开播放。
+     */
+    private final FloatingLyricLookupSession<IBinder> lookupSession =
+            new FloatingLyricLookupSession<>(new FloatingLyricLookupSession.Effects<IBinder>() {
+                @Override
+                public boolean watchLookupToken(@NonNull IBinder token) {
+                    return FloatingLyricService.this.watchLookupToken(token);
+                }
+
+                @Override
+                public void unwatchLookupToken() {
+                    FloatingLyricService.this.unwatchLookupToken();
+                }
+
+                @Override
+                public void lookupShown() {
+                    MainActivity.notifyFloatingLyricEvent("lookupShown", null);
+                }
+
+                @Override
+                public void lookupClosed() {
+                    MainActivity.notifyFloatingLyricEvent("lookupClosed", null);
+                }
+            });
+
+    private final BroadcastReceiver lookupReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            FloatingLyricLookupEvent event = lookupEventOf(intent.getAction());
+            if (event == null) return;
+            Bundle extras = intent.getExtras();
+            IBinder token = extras == null ? null : extras.getBinder(EXTRA_LOOKUP_TOKEN);
+            lookupSession.onLookupEvent(
+                    event, intent.getLongExtra(EXTRA_LOOKUP_SESSION, 0L), token);
+        }
+    };
+
+    @Nullable
+    private static FloatingLyricLookupEvent lookupEventOf(@Nullable String action) {
+        if (ACTION_LOOKUP_SHOWN.equals(action)) return FloatingLyricLookupEvent.SHOWN;
+        if (ACTION_LOOKUP_CLOSED.equals(action)) return FloatingLyricLookupEvent.CLOSED;
+        return null;
+    }
+
+    private boolean watchLookupToken(@NonNull IBinder token) {
+        if (token == lookupToken) return true;
+        unwatchLookupToken();
+        IBinder.DeathRecipient recipient = () -> mainHandler.post(() -> {
+            if (lookupToken != token) return;
+            lookupToken = null;
+            lookupDeath = null;
+            lookupSession.onLookupProcessDied();
+        });
+        try {
+            token.linkToDeath(recipient, 0);
+        } catch (RemoteException e) {
+            return false;
+        }
+        lookupToken = token;
+        lookupDeath = recipient;
+        return true;
+    }
+
+    private void unwatchLookupToken() {
+        if (lookupToken != null && lookupDeath != null) {
+            lookupToken.unlinkToDeath(lookupDeath, 0);
+        }
+        lookupToken = null;
+        lookupDeath = null;
     }
 
     // ── Drag hooks ──────────────────────────────────────────────────────────
@@ -389,6 +503,12 @@ public class FloatingLyricService extends BaseFloatingService {
             intent.putExtra(PopupDictFlutterActivity.EXTRA_SUBTITLE_RIGHT, subtitle.right);
             intent.putExtra(PopupDictFlutterActivity.EXTRA_SUBTITLE_BOTTOM, subtitle.bottom);
         }
+
+        // 会话号：查词窗据此把「显示出来了 / 不在了」报回本服务（见 lookupSession）。
+        // 每次点词一个新号；开机以来单调递增，恒非 0。
+        intent.putExtra(
+                PopupDictFlutterActivity.EXTRA_FLOATING_LYRIC_SESSION,
+                SystemClock.elapsedRealtimeNanos());
 
         startLookupActivity(intent);
     }

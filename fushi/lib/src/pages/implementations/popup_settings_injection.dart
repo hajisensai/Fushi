@@ -1127,6 +1127,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     lookupWordAudioEntries(
       enabledSources: appModel.enabledAudioSources,
       prefs: prefs,
+      lookupLanguage: appModel.effectiveLookupLanguage(),
     ).entries,
   );
   final String lookupAudioVolume = ReaderFushiSource
@@ -1381,6 +1382,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     // app 外覆盖窗按表面走每帧 renderJs（global_lookup_render.dart，游戏内查词卡借不了
     // 主窗、不给），Android 查词窗走 dictionary_popup_webview 的 in-app 固定块。
     window.i18nSentenceEdit = ${jsonEncode(t.popup_sentence_edit_button)};
+    window.i18nCopySentence = ${jsonEncode(t.popup_header_button_copy_sentence)};
     // 制卡模块开关（见上方 miningEnabled 的注释）。false ⇒ popup.js 的
     // createEntryHeader 不 append「+」制卡按钮 / ↗ 在 Anki 中打开按钮，也不发查重探测。
     // 浏览器扩展没有本注入通道 → undefined ⇒ popup.js 按 `!== false` 照旧渲染。

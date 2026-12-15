@@ -20,7 +20,7 @@ List<HomeWidgetKind> kinds(List<HomeWidgetItem> items) => <HomeWidgetKind>[
 
 void main() {
   group('目录', () {
-    test('13 种组件，持久化 id 冻结且唯一', () {
+    test('14 种组件，持久化 id 冻结且唯一', () {
       expect(
         HomeWidgetKind.values.map((HomeWidgetKind k) => k.id).toList(),
         <String>[
@@ -37,6 +37,7 @@ void main() {
           'panorama',
           'language_goals',
           'favorites',
+          'pending_cards',
         ],
       );
       for (final HomeWidgetKind k in HomeWidgetKind.values) {
@@ -68,6 +69,7 @@ void main() {
             HomeWidgetKind.panorama: (s11, HomeWidgetSize(6, 4)),
             HomeWidgetKind.languageGoals: (s11, HomeWidgetSize(3, 2)),
             HomeWidgetKind.favorites: (s11, HomeWidgetSize(6, 4)),
+            HomeWidgetKind.pendingCards: (s11, HomeWidgetSize(3, 2)),
           };
       expect(spec.keys.toSet(), HomeWidgetKind.values.toSet());
       for (final HomeWidgetKind k in HomeWidgetKind.values) {
@@ -110,6 +112,38 @@ void main() {
           expect(
             kinds(migrated),
             isNot(contains(HomeWidgetKind.favorites)),
+            reason: g.wire,
+          );
+        }
+      }
+    });
+
+    test('「待发卡片」：工具类、默认 1×1，可选组件不进默认模板', () {
+      const HomeWidgetKind k = HomeWidgetKind.pendingCards;
+      expect(k.category, HomeWidgetCategory.tools);
+      expect(k.defaultFor(HomeGridKind.compact), s11);
+      expect(k.defaultFor(HomeGridKind.wide), s11);
+      expect(k.repeatable, isFalse);
+      for (final bool on in <bool>[false, true]) {
+        for (final HomeGridKind g in HomeGridKind.values) {
+          final List<HomeWidgetItem> migrated = migrateHomeWidgetLayout(
+            grid: g,
+            modes: <HomeDashboardPanel, HomeDashboardPanelMode>{
+              for (final HomeDashboardPanel p in HomeDashboardPanel.values)
+                p: on
+                    ? HomeDashboardPanelMode.shown
+                    : HomeDashboardPanelMode.hidden,
+            },
+            auto: HomeWidgetAutoFacts(
+              srsReview: on,
+              tracking: on,
+              aiAgent: on,
+              panorama: on,
+            ),
+          );
+          expect(
+            kinds(migrated),
+            isNot(contains(HomeWidgetKind.pendingCards)),
             reason: g.wire,
           );
         }
@@ -840,6 +874,7 @@ void main() {
         HomeWidgetKind.recentlyAdded,
         HomeWidgetKind.panorama,
         HomeWidgetKind.favorites,
+        HomeWidgetKind.pendingCards,
       ]) {
         expect(
           available(

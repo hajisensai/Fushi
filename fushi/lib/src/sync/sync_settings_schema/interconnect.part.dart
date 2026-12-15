@@ -590,32 +590,8 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
         }
         return copy;
       }
-      final int index = copy.indexWhere(
-        (FushiClientUrl u) => u.url == editingUrl,
-      );
-      final bool dupElsewhere = copy.asMap().entries.any(
-        (MapEntry<int, FushiClientUrl> e) =>
-            e.key != index && e.value.url == normalizedResult,
-      );
-      if (index < 0 || dupElsewhere) return current;
-      final FushiClientUrl edited = copy[index];
-      // BUG-1557：只有「还是同一个端点」（scheme+host+port 未变，只是补斜杠/改
-      // 大小写）才保留已铉扎的指纹；改指另一台机器时旧指纹就是一把开不了
-      // 新锁的旧钥匙，https 握手次次失败而 UI 里无处清除——那条地址就此死掉。
-      // 清指纹后下次配对重新 TOFU；令牌不动（同一台 host 换 IP 时它仍有效）。
-      copy[index] = isSameInterconnectEndpoint(edited.url, normalizedResult)
-          // 用户亲手改过的条目从此归用户所有：不再随 host 地址集自动增删。
-          ? edited.copyWith(url: normalizedResult, learned: false)
-          : FushiClientUrl(
-              url: normalizedResult,
-              enabled: edited.enabled,
-              deviceName: edited.deviceName,
-              token: edited.token,
-              // 「用它查词典」是用户的选择，改地址不该把关掉的 host 重新打开。指纹 /
-              // hostId / learned 故意不带（改指另一台机器，见上）。
-              lookupEnabled: edited.lookupEnabled,
-            );
-      return copy;
+      // BUG-1557：改指另一台机器时清掉旧指纹（与 CLI 共用同一变换）。
+      return editInterconnectClientUrl(current, editingUrl, normalizedResult);
     });
 
     // TODO-963 M2: 新增/重加地址后走「探测 → 配对」。手动输入 IP 也能发起配对（不再只挂
@@ -651,15 +627,7 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
       // 探测失败也落库（与写了 scheme 的手动路径一致：保留地址，用户仍可手填
       // token）。对端确证讲 TLS 时存 https 那条——存 http 就是存一条注定连不上的
       // 地址。
-      final String saved =
-          probe?.baseUrl ??
-          candidates
-              .firstWhere(
-                (FushiPairingCandidate c) =>
-                    c.baseUrl.startsWith('https://') == outcome.peerSpeaksTls,
-                orElse: () => candidates.last,
-              )
-              .baseUrl;
+      final String saved = interconnectSchemelessSavedUrl(candidates, outcome);
       await _mutateUrls((List<FushiClientUrl> current) {
         if (current.any((FushiClientUrl u) => u.url == saved)) return current;
         return <FushiClientUrl>[...current, FushiClientUrl(url: saved)];
@@ -891,35 +859,12 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
     }
     setState(() => _isTesting = true);
     for (final FushiClientUrl u in targets) {
-      // BUG-1693：凭据逐地址取（行内 per-peer token；v185 起没有全局回落键），与
-      // 全部真实同步消费点的 BUG-1550 规则一致。旧实现拿全局键测每一台：配对第二台
-      // 后全局键被覆写，第一台恒被误报失败。
-      final String? token = interconnectTokenFor(u);
-      bool ok = false;
-      String? reason = token == null ? t.sync_err_not_paired : null;
-      if (token != null) {
-        try {
-          // 必须带上该地址钉扎的证书指纹：新版 host 默认走 https 自签证书，漏传指纹会
-          // 让测试连接在 TLS 握手处失败，把可连的 host 误报成失败（TODO-1330）。
-          await InterconnectSyncBackend.instance
-              .testConnection(
-                url: u.url,
-                token: token,
-                fingerprint: u.fingerprintSha256,
-              )
-              .timeout(const Duration(seconds: 5));
-          ok = true;
-        } catch (e, stack) {
-          // Record why an address probe failed (auth vs network vs timeout)
-          // instead of only showing a generic ✗ (HBK-AUDIT-165).
-          ErrorLogService.instance.log('SyncTestAll:${u.url}', e, stack);
-          reason = interconnectTestFailureReason(
-            e,
-            hasPinnedCertificate: (u.fingerprintSha256 ?? '').isNotEmpty,
-          );
-        }
-      }
-      // token == null：两头都拿不出凭据，不发必然 401 的请求，直接标失败。
+      // BUG-1693 / TODO-1330：凭据逐地址取、带钉扎指纹（与 CLI 共用）。
+      final InterconnectUrlTestResult result = await testInterconnectClientUrl(
+        u,
+      );
+      final bool ok = result.ok;
+      final String? reason = result.reason;
       if (!mounted) return;
       setState(() {
         _reachable[u.url] = ok;
@@ -1098,28 +1043,6 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                 );
               },
             ),
-          // 设计稿 3：每台已配对 host 的「用这台服务器查词典」+ 可用词典 / 刷新。
-          if (_urls.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 12),
-            Text(
-              t.interconnect_lookup_section_title,
-              style: settingsInlineSubheadStyle(context),
-            ),
-            const SizedBox(height: 8),
-            InterconnectDictionaryLookupSection(
-              book: _book,
-              summaries: _dictionarySummaries,
-              refreshingHosts: _refreshingDictionaryHosts,
-              onLookupChanged: (String hostId, bool enabled) =>
-                  unawaited(_setHostLookupEnabled(hostId, enabled)),
-              onRefresh:
-                  widget.settingsContext.appModel.remoteDictionaryCatalog ==
-                      null
-                  ? null
-                  : (String hostId) =>
-                        unawaited(_refreshHostDictionaries(hostId)),
-            ),
-          ],
           const SizedBox(height: 4),
           Wrap(
             spacing: 8,
@@ -1167,6 +1090,28 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
                 ),
             ],
           ),
+          // 设计稿 3：每台已配对 host 的「用这台服务器查词典」+ 可用词典 / 刷新。
+          if (_urls.isNotEmpty) ...<Widget>[
+            const SizedBox(height: 12),
+            Text(
+              t.interconnect_lookup_section_title,
+              style: settingsInlineSubheadStyle(context),
+            ),
+            const SizedBox(height: 8),
+            InterconnectDictionaryLookupSection(
+              book: _book,
+              summaries: _dictionarySummaries,
+              refreshingHosts: _refreshingDictionaryHosts,
+              onLookupChanged: (String hostId, bool enabled) =>
+                  unawaited(_setHostLookupEnabled(hostId, enabled)),
+              onRefresh:
+                  widget.settingsContext.appModel.remoteDictionaryCatalog ==
+                      null
+                  ? null
+                  : (String hostId) =>
+                        unawaited(_refreshHostDictionaries(hostId)),
+            ),
+          ],
           const SizedBox(height: 12),
           // TODO-1330 ④（改）：客户端令牌在配对成功后由 host 自动签发并填入，值是 host 按
           // 设备铸造的 per-peer token，与 host 面板显示的共享令牌天生不同。旧设计把这枚
@@ -1175,16 +1120,39 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
           // 连接的回退路径仍在，只是不再和 host 端令牌摆成两个对不上的数字。per-peer 签发/
           // 鉴权/按设备吊销等后端安全机制一概不动。
           // 输入框里可能还留着手贴的凭据；没有任何对端时谈不上「已连接」。
-          if (_tokenPresent && _urls.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              // 「已连接」是成功态：M3E tertiary 色块（Apple 落系统绿淡染）。
-              child: _InterconnectStatusPill(
-                icon: FushiIcons.success,
-                label: t.sync_client_connected,
-                tone: FushiCardTone.tertiary,
-              ),
+          // 「已连接」状态（左）与「测试连接」（右）同一行。状态药丸自带 Align（loose 约束下
+          // 撑满 Flexible 分到的宽度，药丸本体靠左），窄屏时它的文字在这份宽度里折行，
+          // 按钮始终贴右；未连接时只剩 Spacer，按钮同样贴右。
+          // 「已连接」是成功态：M3E tertiary 色块（Apple 落系统绿淡染）。
+          // 「测试连接」探测配置的出站地址是否可达。两种角色可以并存：本机同时当主机也照样
+          // 连出到这些 host，所以恒显示（以前按「本机是服务端」藏起来，是角色互斥时代的门）。
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(
+              children: <Widget>[
+                if (_tokenPresent && _urls.isNotEmpty)
+                  Flexible(
+                    child: _InterconnectStatusPill(
+                      icon: FushiIcons.success,
+                      label: t.sync_client_connected,
+                      tone: FushiCardTone.tertiary,
+                    ),
+                  ),
+                const Spacer(),
+                if (_isTesting)
+                  SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: adaptiveIndicator(context: context, strokeWidth: 2),
+                  )
+                else
+                  FushiFilledButton.tonal(
+                    onPressed: _testAll,
+                    child: Text(t.sync_test_connection),
+                  ),
+              ],
             ),
+          ),
           FushiExpansionTile(
             tilePadding: EdgeInsets.zero,
             // 唯一的展开子项是带浮动标签的轮廓边框输入框：浮动后的标签骑在
@@ -1208,27 +1176,6 @@ class _FushiServerConfigWidgetState extends State<_FushiServerConfigWidget>
               ),
             ],
           ),
-          // 「测试连接」探测配置的出站地址是否可达。两种角色可以并存：本机同时当主机也照样
-          // 连出到这些 host，所以恒显示（以前按「本机是服务端」藏起来，是角色互斥时代的门）。
-          ...<Widget>[
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerRight,
-              child: _isTesting
-                  ? SizedBox(
-                      width: 24,
-                      height: 24,
-                      child: adaptiveIndicator(
-                        context: context,
-                        strokeWidth: 2,
-                      ),
-                    )
-                  : FushiFilledButton.tonal(
-                      onPressed: _testAll,
-                      child: Text(t.sync_test_connection),
-                    ),
-            ),
-          ],
         ],
       ),
     );
@@ -1781,9 +1728,10 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
       return;
     }
     setState(() => _port = parsed);
-    await SyncRepository(
-      widget.settingsContext.appModel.database,
-    ).setServerPort(parsed);
+    await setInterconnectHostPort(
+      SyncRepository(widget.settingsContext.appModel.database),
+      raw,
+    );
     // 主页「主机服务」入口行的端口摘要跟着走（C2）。
     _syncSettings(widget.settingsContext).serverPort = parsed;
   }
@@ -1825,16 +1773,18 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
   }
 
   Future<void> _regenerateToken() async {
-    final newToken = FushiSyncServer.generateToken();
-    final repo = SyncRepository(widget.settingsContext.appModel.database);
-    await repo.setServerPassword(newToken);
-    setState(() => _token = newToken);
-    // Bounce the running host so the freshly-persisted token takes effect.
-    // BUG-1563：重启结果必须消费——重启是先 stop 再 start，start 失败就等于用户
-    // 点了「重新生成令牌」把自己的 host 关掉了，静默丢弃返回值毫无道理。
-    if (_serverController.isRunning) {
-      _applyStartOutcome(await _serverController.restart());
-    }
+    final SyncRepository repo = SyncRepository(
+      widget.settingsContext.appModel.database,
+    );
+    // 与 CLI（config run sync.server_mode --arg op=reset_token）同一个函数：写新令牌，
+    // host 在跑时重启让它生效。BUG-1563：重启结果必须消费——start 失败就等于用户
+    // 点了「重新生成令牌」把自己的 host 关掉了。
+    final FushiServerStartOutcome? outcome =
+        await regenerateInterconnectHostToken(repo, _serverController);
+    final String? token = await repo.getServerPassword();
+    if (!mounted) return;
+    setState(() => _token = token);
+    if (outcome != null) _applyStartOutcome(outcome);
   }
 
   /// TODO-961: 切换互联加密（HTTPS/TLS）。持久化后若 host 正在运行则重启使新
@@ -1842,19 +1792,19 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
   /// 存量 URL/指纹不再匹配，提示需重新配对。
   Future<void> _setTlsEnabled(bool v) async {
     setState(() => _tlsEnabled = v);
-    await SyncRepository(
-      widget.settingsContext.appModel.database,
-    ).setServerTlsEnabled(v);
-    if (_serverController.isRunning) {
-      // BUG-1563：开 TLS 要生成/加载自签证书再重新绑端口，是最容易失败的一次重启；
-      // 失败时旧代码照样弹「已配对设备需重新配对」，等于对着一台已经不存在的 host
-      // 给操作建议。失败改走 [_applyStartOutcome]：说清原因 + 开关回落真实状态。
-      final FushiServerStartOutcome outcome = await _serverController.restart();
-      if (!mounted) return;
-      if (outcome is! FushiServerStarted) {
-        _applyStartOutcome(outcome);
-        return;
-      }
+    // 与 CLI（config run sync.server_mode --arg op=set --arg tls=…）同一个函数。
+    final FushiServerStartOutcome? outcome = await setInterconnectHostTls(
+      SyncRepository(widget.settingsContext.appModel.database),
+      _serverController,
+      v,
+    );
+    if (!mounted) return;
+    // BUG-1563：开 TLS 要生成/加载自签证书再重新绑端口，是最容易失败的一次重启；
+    // 失败改走 [_applyStartOutcome]：说清原因 + 开关回落真实状态，不再弹重新配对提示。
+    // 要不要提示由 CLI 共用的 [interconnectTlsRepairHintApplies] 判。
+    if (outcome != null && !interconnectTlsRepairHintApplies(outcome)) {
+      _applyStartOutcome(outcome);
+      return;
     }
     if (mounted) _showSnackBar(context, t.sync_server_tls_repair_hint);
   }
@@ -2590,9 +2540,10 @@ class _InterconnectProfileTransferWidgetState
     setState(() => _busy = true);
     final AppModel appModel = widget.settingsContext.appModel;
     try {
+      // 与 CLI（config run interconnect.profile_upload|download）同一对函数。
       final String? name = _isUpload
-          ? await _upload(appModel)
-          : await _download(appModel);
+          ? await uploadInterconnectProfile(appModel)
+          : await downloadInterconnectProfile(widget.settingsContext);
       if (!mounted) return;
       if (name == null) {
         // null = 对端不提供此能力（老 host / 未接线 / 明文会话本地短路），与
@@ -2620,40 +2571,6 @@ class _InterconnectProfileTransferWidgetState
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-
-  Future<String?> _upload(AppModel appModel) async {
-    final ProfileRepository repo = appModel.interconnectProfileRepository();
-    final int activeId = await repo.getActiveProfileId();
-    if (activeId < 0) throw StateError('no active profile to upload');
-    final String json = await repo.exportProfileToJson(
-      activeId,
-      // 与「配置管理」页导出同参：剥掉指向本机 custom_fonts/ 的绝对路径。
-      fontsRootDirectory: AppStorageArea.customFonts.pathUnder(
-        appModel.appDirectory.path,
-      ),
-    );
-    return InterconnectSyncBackend.instance.putRemoteProfileJson(
-      json,
-      repo: SyncRepository(appModel.database),
-    );
-  }
-
-  Future<String?> _download(AppModel appModel) async {
-    final String? json = await InterconnectSyncBackend.instance
-        .getRemoteProfileJson(repo: SyncRepository(appModel.database));
-    if (json == null) return null;
-    // 所有者 2026-10-09 拍板（issue #1997）：下载完直接切到这份配置。导入仍是
-    // createNew（本机既有配置一份都不覆盖），切换走配置选择器同一条 switchProfile：
-    // 先把当前配置的实时设置快照回它自己、作废在飞草稿，再应用新配置并刷新各缓存。
-    final ProfileViewModel profiles = widget.settingsContext.ref.read(
-      profileViewModelProvider.notifier,
-    );
-    final int id = await profiles.importAndSwitchProfile(json);
-    final ProfileRow? row = await appModel
-        .interconnectProfileRepository()
-        .getProfileById(id);
-    return row?.name ?? '';
   }
 
   @override
@@ -2688,6 +2605,43 @@ class _InterconnectProfileTransferWidgetState
   }
 }
 
+/// 把云备份后端切成「互联」（互联页「用互联做备份后端」按钮与
+/// `config run interconnect.backup_backend` 共用）。已经是互联时不动；没有已配对的
+/// host 时抛 [StateError]（按钮此时置灰）。失败时把内存态按库里真值重读再抛出。
+Future<SyncBackendType> useInterconnectAsBackupBackend(
+  SettingsContext settings,
+) async {
+  final _SyncSettingsState state = _syncSettings(settings);
+  final SyncRepository repo = SyncRepository(settings.appModel.database);
+  final SyncBackendType previous = await repo.getBackendType();
+  if (previous == SyncBackendType.fushiServer) {
+    state.backendType = previous;
+    return previous;
+  }
+  if ((await repo.getHostIdentityBook()).rows.isEmpty) {
+    throw StateError(t.interconnect_backup_backend_needs_pairing);
+  }
+  try {
+    await applyBackupBackendChange(
+      repo,
+      previous: previous,
+      next: SyncBackendType.fushiServer,
+    );
+    state.backendType = SyncBackendType.fushiServer;
+    return SyncBackendType.fushiServer;
+  } catch (e, stack) {
+    // BUG-1563：[applyBackupBackendChange] 会连写多个偏好（切后端 + 清上一后端的
+    // root/cache），中途抛异常时库里已经半写、内存态却还是旧值——真值回库里重读，
+    // 让 UI 与库一致。
+    ErrorLogService.instance.log('Interconnect.useAsBackupBackend', e, stack);
+    state.backendType = await repo.getBackendType();
+    rethrow;
+  } finally {
+    // 同步分类的后端选择器 / 凭据区都按 backendType 门控，刷新让它们立刻跟上。
+    settings.refresh();
+  }
+}
+
 class _InterconnectBackupBackendWidget extends StatefulWidget {
   const _InterconnectBackupBackendWidget({required this.settingsContext});
   final SettingsContext settingsContext;
@@ -2717,35 +2671,17 @@ class _InterconnectBackupBackendWidgetState
   }
 
   Future<void> _useInterconnectAsBackend() async {
-    final _SyncSettingsState state = _state;
-    final SyncBackendType previous = state.backendType;
-    if (previous == SyncBackendType.fushiServer) return;
+    if (_state.backendType == SyncBackendType.fushiServer) return;
     setState(() => _busy = true);
     try {
-      await applyBackupBackendChange(
-        SyncRepository(widget.settingsContext.appModel.database),
-        previous: previous,
-        next: SyncBackendType.fushiServer,
-      );
-      state.backendType = SyncBackendType.fushiServer;
+      await useInterconnectAsBackupBackend(widget.settingsContext);
       if (!mounted) return;
       _showSnackBar(context, t.interconnect_backup_backend_active);
-      // 同步分类的后端选择器/凭据区都按 backendType 门控，刷新让它们立刻跟上。
-      widget.settingsContext.refresh();
-    } catch (e, stack) {
-      // BUG-1563：原来只有 try/finally。[applyBackupBackendChange] 会连写多个偏好
-      // （切后端 + 清上一后端的 root/cache），中途抛异常时库里已经半写、内存态却还是
-      // 旧值 —— UI 显示「当前后端：Google Drive」而库里可能已经是互联，且异常逃逸成
-      // unhandled zone error，用户零提示。真值回库里重读，让 UI 与库一致。
-      ErrorLogService.instance.log('Interconnect.useAsBackupBackend', e, stack);
-      state.backendType = await SyncRepository(
-        widget.settingsContext.appModel.database,
-      ).getBackendType();
+    } catch (e) {
       if (!mounted) return;
       // BUG-1693：走统一的友好错误翻译（对端全部探不到 → SyncPeerUnreachableError
       // → 「无法连接配对设备」），不再把裸异常 toString 直接上屏。
       _showSnackBar(context, t.sync_error(message: friendlySyncErrorDetail(e)));
-      widget.settingsContext.refresh();
     } finally {
       if (mounted) setState(() => _busy = false);
     }

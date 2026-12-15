@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "O host não tem provedor de IA utilizável (ou o escolhido foi removido). Configure um no host",
   "ai_error_relay_operation_unsupported": "Provedores de host de interconexão não podem fazer isso (só solicitações de chat são encaminhadas)",
   "ai_error_relay_unavailable": "Este dispositivo não consegue alcançar hosts de interconexão para IA",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "A chave de API foi rejeitada",
   "ai_error_unsupported_protocol": "O protocolo deste provedor não tem endpoint de transcrição (use um provedor compatível com OpenAI)",
   "ai_feature_acquire": "Download com IA",

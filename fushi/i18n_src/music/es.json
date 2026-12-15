@@ -499,6 +499,8 @@
   "music_plugin_subtitle": "Complemento · v$version",
   "music_plugin_tags_show_all": "Las $count etiquetas",
   "music_plugin_unplayable": "No reproducible",
+  "music_plugin_view_wide_cards": "Wide cards",
+  "music_plugin_wide_card_subtitles": "Subs",
   "music_plugins_broken": "Los archivos del complemento se modificaron o están incompletos; reinstálalo",
   "music_plugins_cap_lyrics": "Letras",
   "music_plugins_cap_lyrics_search": "Fuente de letras",

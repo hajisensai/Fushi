@@ -1098,12 +1098,14 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     _readLedger.leave();
   }
 
-  /// 分页模式且「跨页句子」选了「读到页边就翻」（默认）。歌词模式正文脱开，不算。
+  /// 分页模式且「跨页句子」选了要在句内推进的方式（「读到页边就翻」默认，或「按行
+  /// 推进」）。歌词模式正文脱开，不算。
   bool get _audiobookPageEdgeFollowActive =>
       !_lyrics.mode &&
       _settings?.viewMode == ReaderViewMode.paginated &&
-      ReaderFushiSource.instance.audiobookPageSplitFollow ==
-          kAudiobookPageSplitPageEdge;
+      audiobookPageSplitWatchesCueEdge(
+        ReaderFushiSource.instance.audiobookPageSplitFollow,
+      );
 
   /// 「已翻到后半截」的记录只在音频仍在同一句、且没回到翻页时刻之前时保留；否则作废
   /// 并通知 JS，下次揭示回到句首页（seek 回句首、重听本句、换句）。

@@ -48,17 +48,26 @@ void main() {
       ]);
       expect(
         identical(
-          ttsPlanWithSubstitutions(plan, const <CastTextSubstitution>[]),
+          ttsPlanWithSubstitutions(
+            plan,
+            const <CastTextSubstitution>[],
+            cast: TtsCast(),
+            roster: kTtsNoSeriesRoster,
+          ),
           plan,
         ),
         isTrue,
       );
-      final TtsBookPlan out =
-          ttsPlanWithSubstitutions(plan, const <CastTextSubstitution>[
-            CastTextSubstitution(source: 'セーラー服', replacement: '制服'),
-            CastTextSubstitution(source: '服', replacement: 'ふく'),
-            CastTextSubstitution(source: '子', replacement: 'こ', enabled: false),
-          ]);
+      final TtsBookPlan out = ttsPlanWithSubstitutions(
+        plan,
+        const <CastTextSubstitution>[
+          CastTextSubstitution(source: 'セーラー服', replacement: '制服'),
+          CastTextSubstitution(source: '服', replacement: 'ふく'),
+          CastTextSubstitution(source: '子', replacement: 'こ', enabled: false),
+        ],
+        cast: TtsCast(),
+        roster: kTtsNoSeriesRoster,
+      );
       // 长的优先，一次扫描不重复替换；停用的不生效。
       expect(out.sentences[0].text, '制服の子');
       expect(out.sentences[0].spokenText, '制服の子。');
@@ -75,9 +84,45 @@ void main() {
           CastTextSubstitution.name(written: '祥子', reading: 'さきこ'),
           CastTextSubstitution.name(written: '祥', reading: 'さき'),
         ],
+        cast: TtsCast(),
+        roster: kTtsNoSeriesRoster,
       );
       expect(out.sentences.single.text, '祥子ちゃん、祥ちゃん');
       expect(out.sentences.single.spokenText, 'さきこちゃん、さきちゃん。');
+    });
+
+    test('同一写法几个角色各有读法：按选角表里这一句记下的指代念（BUG-5271）', () {
+      const List<CastTextSubstitution> table = <CastTextSubstitution>[
+        CastTextSubstitution.name(
+          written: '翼',
+          reading: 'つばさ',
+          character: '佐藤翼',
+        ),
+        CastTextSubstitution.name(
+          written: '翼',
+          reading: 'よく',
+          character: '鈴木翼',
+        ),
+      ];
+      final TtsCast cast = TtsCast()
+        ..addLineNameRefs(0, 0, const <String, String>{'翼': '鈴木翼'})
+        ..addLineNameRefs(0, 20, const <String, String>{'翼': '佐藤翼'});
+      final TtsBookPlan out = ttsPlanWithSubstitutions(
+        TtsBookPlan(<TtsPlanSentence>[
+          _s(0, 0, '翼くんが来た'),
+          _s(0, 20, '翼さんは笑った'),
+          _s(0, 40, '翼くんは誰'),
+        ]),
+        table,
+        cast: cast,
+        roster: kTtsNoSeriesRoster,
+      );
+      // 旁白提到谁都有可能：只看这句指的是谁，不看说话人。
+      expect(out.sentences[0].spokenText, 'よくくんが来た。');
+      expect(out.sentences[1].spokenText, 'つばささんは笑った。');
+      // 没判定的句子不套用任何一个角色的读法。
+      expect(out.sentences[2].spokenText, '翼くんは誰。');
+      expect(out.sentences[0].text, '翼くんが来た');
     });
   });
 

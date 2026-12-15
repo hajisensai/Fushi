@@ -8,6 +8,8 @@ import 'dart:async';
 
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
+import 'package:fushi/src/media/manga/manga_spread_model.dart'
+    show MangaSpreadEntry;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
 /// Serializes burst page-turn input across asynchronous WebView window loads.
@@ -134,6 +136,24 @@ List<int> mangaWindowRange({
   final int hi = (current + radius).clamp(0, spreadCount - 1);
   return <int>[for (int i = lo; i <= hi; i++) i];
 }
+
+/// 正文文档的「OCR 窗口」：允许挂 OCR 字符节点的页（整卷页号）。
+///
+/// = [loadedSpreads]（装载器物化了 OCR 层的跨页）里的页，长条模式再并上此刻视口里的页
+/// [viewportPages]（缩小后一屏能露出窗口半径之外的页）。OCR 字符节点很密，正文文档里只让
+/// 窗口里的页挂着；窗口外的页出了识别结果只进正文 payload，翻到它时再挂
+/// （`mangaPageOcrResultScript` / `mangaOcrWindowScript`）。这是「哪些页挂 OCR 节点」的唯一
+/// 判据：逐页热替换、开书补回缓存、整卷完成刷新、窗口就绪补挂都按它筛
+/// （拍板台 CL9cgrzfJ1：逐页热替换原先不筛，文档随识别过的页数一路涨）。
+Set<int> mangaOcrWindowPages({
+  required List<MangaSpreadEntry> spreads,
+  required Set<int> loadedSpreads,
+  required List<int>? viewportPages,
+}) => <int>{
+  for (final int spread in loadedSpreads)
+    if (spread >= 0 && spread < spreads.length) ...spreads[spread].pageIndices,
+  ...?viewportPages,
+};
 
 /// 页内阅读模式切换（分页 ↔ 长条，各自保留用户选的变体）。
 ///

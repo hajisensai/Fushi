@@ -14,6 +14,9 @@
 /// 歌词逐行表格，工具是生成字幕与纯文本歌词自动对时，对时结果可在表格里逐行把起点设成
 /// 播放头（[VideoSubtitleStudioActions.setCueStart]）。
 ///
+/// 视频的逐句表格可逐行把**终点**设成播放头（[VideoSubtitleStudioActions.setCueEnd]，
+/// 反馈 N1s4veFrjT：话还没说完字幕就结束了）。
+///
 /// 面板只渲染与分派：每个工具都是视频页注入的回调（编排、落盘、换轨、OSD 都在视频
 /// 页既有路径里），点了先关面板再跑，跑的过程照旧由视频页提示。ASR / 重定时算法在
 /// 上游 `fushi-subtitles`，双语拆分是 `fushi_engine` 的纯函数。
@@ -159,6 +162,8 @@ class VideoSubtitleStudioActions {
     this.canSyncPlainText,
     this.setCueStart,
     this.canSetCueStart,
+    this.setCueEnd,
+    this.canSetCueEnd,
   });
 
   final VideoSubtitleStudioToolset toolset;
@@ -204,6 +209,18 @@ class VideoSubtitleStudioActions {
   /// 逐行微调此刻可用。
   bool get cueStartEditable =>
       setCueStart != null && (canSetCueStart?.call() ?? true);
+
+  /// 逐句表格的逐行微调：把这一句的终点设成播放头。参数只有句子——播放头由实现方按
+  /// 自己的时间轴现取（视频要扣调轴，与当前句判定同一口径），不晚于起点等拒绝情形的
+  /// 提示也在实现方。null = 这条轨不能逐行改终点（每行不出按钮）。
+  final Future<void> Function(AudioCue cue)? setCueEnd;
+
+  /// [setCueEnd] 此刻可不可用；null = 只看 [setCueEnd] 是否为 null。
+  final bool Function()? canSetCueEnd;
+
+  /// 逐行改终点此刻可用。
+  bool get cueEndEditable =>
+      setCueEnd != null && (canSetCueEnd?.call() ?? true);
 }
 
 /// 逐句表格的一行：主字幕一句 + 同一时刻的其它语言字幕。
@@ -626,6 +643,13 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     await _run('set-start', () => set(cue, _ref.primaryPositionMs()));
   }
 
+  /// 逐行微调：这一句的终点设成播放头（[VideoSubtitleStudioActions.setCueEnd]）。
+  Future<void> _setCueEnd(AudioCue cue) async {
+    final Future<void> Function(AudioCue cue)? set = widget.actions.setCueEnd;
+    if (set == null) return;
+    await _run('set-end', () => set(cue));
+  }
+
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -1031,6 +1055,18 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
                 tooltip: t.video_subtitle_studio_set_start_tooltip,
                 enabled: _busyTool == null,
                 onTap: () => unawaited(_setCueStart(cue)),
+              ),
+            ),
+          if (widget.actions.cueEndEditable)
+            KeyedSubtree(
+              key: ValueKey<String>(
+                'video-subtitle-studio-set-end-${cue.startMs}',
+              ),
+              child: FushiIconButton(
+                icon: FushiIcons.lastPage,
+                tooltip: t.video_subtitle_studio_set_end_tooltip,
+                enabled: _busyTool == null,
+                onTap: () => unawaited(_setCueEnd(cue)),
               ),
             ),
         ],

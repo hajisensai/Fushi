@@ -1442,7 +1442,6 @@ class _SrsBrowseDetailPageState extends ConsumerState<SrsBrowseDetailPage>
         ? t.srs_browse_preview
         : item.sortText;
     final String position = '${_index + 1} / ${widget.result.length}';
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     final List<FushiToolbarItem> nav = <FushiToolbarItem>[
       FushiToolbarItem(
         key: const ValueKey<String>('srs-detail-prev'),
@@ -1488,14 +1487,7 @@ class _SrsBrowseDetailPageState extends ConsumerState<SrsBrowseDetailPage>
           child: FushiFloatingTopBar(
             title: title,
             subtitle: position,
-            leading: <FushiToolbarItem>[
-              if (navigator != null && navigator.canPop())
-                FushiToolbarItem(
-                  icon: FushiIcons.back,
-                  label: MaterialLocalizations.of(context).backButtonTooltip,
-                  onPressed: () => unawaited(navigator.maybePop()),
-                ),
-            ],
+            leading: fushiRouteBackLeading(context),
             actions: <List<FushiToolbarItem>>[nav],
           ),
         ),

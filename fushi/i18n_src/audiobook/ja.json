@@ -79,6 +79,7 @@
   "audiobook_page_end_pause": "一時停止",
   "audiobook_page_end_title": "ページ末尾での音声",
   "audiobook_page_split_hint": "「音声に追従」がオンのときに適用されます。文が 2 ページにまたがる場合にいつページをめくるかを決めます。",
+  "audiobook_page_split_line_advance": "行単位で送る",
   "audiobook_page_split_next_sentence": "次の文まで待つ",
   "audiobook_page_split_page_edge": "ページの端でめくる",
   "audiobook_page_split_title": "ページをまたぐ文",

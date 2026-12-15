@@ -623,6 +623,8 @@
   "game_stream_settings_input_focus": "Entrada en la ventana del juego",
   "game_stream_settings_input_focus_hint": "«Solo ventana» permite que el juego siga en segundo plano. Algunos motores ignoran la entrada sin foco; cambia a «Traer al frente» si los toques no hacen nada.",
   "game_stream_settings_input_foreground": "Traer al frente",
+  "game_stream_settings_lookup_panel": "Game text and dictionary",
+  "game_stream_settings_lookup_panel_hint": "Turn off to show only the game picture, for example when the game is already translated",
   "game_stream_settings_mute_host": "Silenciar el PC anfitrión",
   "game_stream_settings_mute_host_failed": "El anfitrión no pudo silenciar sus altavoces; el juego se sigue oyendo allí",
   "game_stream_settings_mute_host_hint": "Silencia el juego en los altavoces del anfitrión; el stream mantiene su sonido",

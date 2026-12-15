@@ -289,7 +289,7 @@ void main() {
       expect(calls.single, 1);
     });
 
-    test('调用方关闭客户端后不再重试', () async {
+    test('调用方关闭客户端：在途请求立刻以 cancelled 收场，不再重试', () async {
       final c = fakeClock();
       late final AiChatClient client;
       final List<int> calls = <int>[0];
@@ -303,9 +303,11 @@ void main() {
           return http.Response('', 503);
         }),
       );
+      // 关闭之后那次请求回什么都没人再看（以前要等它回来才结束，一次请求的时限
+      // 随输出上限伸缩之后那可能是十几分钟）。
       await expectLater(
         client.complete(provider: provider(), messages: messages),
-        failsWith('http_503'),
+        failsWith('cancelled'),
       );
       expect(calls.single, 1);
       await expectLater(

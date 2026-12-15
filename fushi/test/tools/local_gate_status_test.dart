@@ -234,10 +234,7 @@ void main() {
                   '${f.path.replaceAll(r'\', '/')}@${call.offset}',
       ];
       final List<String> outside = offenders
-          .where(
-            (String o) =>
-                !o.startsWith('tool/test_flow/local_gate_status.dart@'),
-          )
+          .where((String o) => !o.startsWith('tool/test_flow/gh.dart@'))
           .toList();
       expect(outside, isEmpty, reason: 'call runGh / runGhSync instead');
       // Self-check: the scan sees the helper's own two calls (async + sync).

@@ -21,7 +21,7 @@ List<OpDescription> describePageBackdropOps(
         'portrait orientation.',
     risk: OpRisk.irreversible,
     params: <OpParam>[
-      const OpParam.string(
+      const OpParam.readPath(
         'path',
         description: 'Absolute image path (jpg / png / webp / gif / bmp).',
         required: true,

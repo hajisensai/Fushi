@@ -127,9 +127,11 @@ class _FakeAnnotator {
   Future<MangaAnnotateRunSummary> call(
     MangaAnnotateRequest request,
     MangaAnnotateTaskSink sink,
-    bool Function() isCancelled,
+    Future<void> cancelled,
   ) async {
     calls++;
+    bool isCancelled = false;
+    unawaited(cancelled.then<void>((void _) => isCancelled = true));
     final MangaAudioScriptStore store = mangaAudioScriptStoreFor(model);
     final MangaAudioScript script = await store.load(request.bookKey);
     script.lines.add(
@@ -144,7 +146,7 @@ class _FakeAnnotator {
     await store.save(request.bookKey, script);
     sink.progress(MangaAnnotatePhase.pages, 1, 1);
     await gate.future;
-    if (isCancelled()) throw const MangaAnnotateAbort('cancelled');
+    if (isCancelled) throw const MangaAnnotateAbort('cancelled');
     return const MangaAnnotateRunSummary(
       annotatedPages: <int>[2],
       failedPages: <int>[],

@@ -79,6 +79,7 @@
   "audiobook_page_end_pause": "Jeda",
   "audiobook_page_end_title": "Audio di akhir halaman",
   "audiobook_page_split_hint": "Berlaku saat Ikuti audio aktif. Menentukan kapan membalik halaman jika satu kalimat terbagi di dua halaman.",
+  "audiobook_page_split_line_advance": "Advance by lines",
   "audiobook_page_split_next_sentence": "Tunggu kalimat berikutnya",
   "audiobook_page_split_page_edge": "Balik di tepi halaman",
   "audiobook_page_split_title": "Kalimat yang terbagi antarhalaman",

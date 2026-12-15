@@ -9,8 +9,10 @@ import android.text.TextUtils;
 
 import com.ichi2.anki.FlashCardsContract;
 
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -20,6 +22,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 并行版 AnkiDroid（{@code com.ichi2.anki.e} 等）用的 {@link AnkiProvider}：自己驱动
@@ -39,6 +43,30 @@ final class DirectAnkiProvider implements AnkiProvider {
     /** Anki 用来分隔一条笔记各字段的字符（0x1f，Unit Separator）。 */
     private static final String FIELD_SEPARATOR = "\u001f";
 
+    // 与 Anki rslib/src/text.rs (strip_html_preserving_media_filenames) 同口径：
+    // 先把带 src/data 属性的媒体标签（任意属性顺序与引号形态，含 Fushi 导出的
+    // <img class="gloss-image" alt="..." src="fushi_dict_1.png" width="...">）
+    // 替换为 " <filename> "，再剥除注释、style/script 与 HTML 标签，解码实体后取
+    // UTF-8 SHA-1 前 8 hex 位。
+    private static final Pattern MEDIA_TAG_PATTERN = Pattern.compile(
+        "<\\b(?:img|audio|video|object|source)\\b"
+            + "(?:[^>\"']|\"[^\"]*\"|'[^']*')*?"
+            + "(?<=\\s)(?:src|data)\\s*=\\s*"
+            + "(?:\"([^\"]+)\"(?:[^>\"']|\"[^\"]*\"|'[^']*')*>"
+            + "|'([^']+)'(?:[^>\"']|\"[^\"]*\"|'[^']*')*>"
+            + "|([^\\s/>]+)(?:\\s(?:[^>\"']|\"[^\"]*\"|'[^']*')*>|/?>))",
+        Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern COMMENT_PATTERN =
+        Pattern.compile("<!--.*?-->", Pattern.DOTALL);
+    private static final Pattern STYLE_PATTERN =
+        Pattern.compile("<style.*?>.*?</style>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern SCRIPT_PATTERN =
+        Pattern.compile("<script.*?>.*?</script>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern TAG_PATTERN =
+        Pattern.compile("<.*?>", Pattern.DOTALL);
+    private static final Pattern HTML_ENTITY_PATTERN =
+        Pattern.compile("&#?\\w+;");
+
     private final ContentResolver resolver;
     private final AnkiDroidTarget target;
 
@@ -47,32 +75,30 @@ final class DirectAnkiProvider implements AnkiProvider {
         this.target = target;
     }
 
-    // ── URI ────────────────────────────────────────────────────────────
+    // ── URI（全部经集中入口 AnkiUris 绑定当前 target authority）───────────
 
     private Uri notes() {
-        return target.rebase(FlashCardsContract.Note.CONTENT_URI);
+        return AnkiUris.notes(target);
     }
 
     private Uri notesV2() {
-        return target.rebase(FlashCardsContract.Note.CONTENT_URI_V2);
+        return AnkiUris.notesV2(target);
     }
 
     private Uri note(long noteId) {
-        return Uri.withAppendedPath(notes(), Long.toString(noteId));
+        return AnkiUris.note(target, noteId);
     }
 
     private Uri models() {
-        return target.rebase(FlashCardsContract.Model.CONTENT_URI);
+        return AnkiUris.models(target);
     }
 
     private Uri model(long modelId) {
-        return Uri.withAppendedPath(models(), Long.toString(modelId));
+        return AnkiUris.model(target, modelId);
     }
 
     private Uri decks() {
-        // Deck 的常量名与 Note/Model 不同步：它叫 CONTENT_ALL_URI
-        // （另有 CONTENT_SELECTED_URI 指“当前选中的卡组”）。
-        return target.rebase(FlashCardsContract.Deck.CONTENT_ALL_URI);
+        return AnkiUris.decks(target);
     }
 
     // ── 卡组 ───────────────────────────────────────────────────────────
@@ -186,16 +212,30 @@ final class DirectAnkiProvider implements AnkiProvider {
         if (modelId == null) return null;
 
         // 模板逐张写：`models/<mid>/templates/<ord>`。笔记类型建出来时模板是占位的，
-        // 不写这一步卡片正反面就是空的。
-        final Uri templates = Uri.withAppendedPath(model(modelId), "templates");
+        // 不写这一步卡片正反面就是空的；任何一张写失败（返回 <=0 或抛异常）都要显式
+        // 报错。重试时 AnkiChannelHandler.createNoteType 从 AnkiDroid 回读模板认出这个
+        // 半成品并补写，不靠本进程记住它。
         for (int ord = 0; ord < cards.length; ord++) {
             final ContentValues template = new ContentValues();
             template.put(FlashCardsContract.CardTemplate.NAME, cards[ord]);
             template.put(FlashCardsContract.CardTemplate.QUESTION_FORMAT, qfmt[ord]);
             template.put(FlashCardsContract.CardTemplate.ANSWER_FORMAT, afmt[ord]);
-            resolver.update(
-                Uri.withAppendedPath(templates, Integer.toString(ord)),
-                template, null, null);
+            final int updated;
+            try {
+                updated = resolver.update(
+                    AnkiUris.modelTemplate(target, modelId, ord),
+                    template, null, null);
+            } catch (RuntimeException e) {
+                throw new IllegalStateException(
+                    "AnkiDroid created note type " + modelId
+                        + " but failed to update template " + ord + ": " + e.getMessage(),
+                    e);
+            }
+            if (updated <= 0) {
+                throw new IllegalStateException(
+                    "AnkiDroid created note type " + modelId
+                        + " but failed to update template " + ord);
+            }
         }
         return modelId;
     }
@@ -226,28 +266,82 @@ final class DirectAnkiProvider implements AnkiProvider {
         }
         final Long noteId = lastPathAsLong(resolver.insert(notes(), values));
         if (noteId == null) return null;
-        return moveNoteCardsToDeck(noteId, deckId) ? noteId : null;
+        moveNoteCardsToDeck(noteId, deckId);
+        return noteId;
     }
 
-    /** 把一条笔记的全部卡改到 {@code deckId}；卡列表查不出来返回 false。 */
-    private boolean moveNoteCardsToDeck(long noteId, long deckId) {
-        final Uri cards = Uri.withAppendedPath(note(noteId), "cards");
-        final Cursor cursor = resolver.query(cards, null, null, null, null);
-        if (cursor == null) return false;
+    /**
+     * 把一条已创建笔记的全部卡改到 {@code deckId}。
+     *
+     * <p>只投影 {@code CARD_ORD}，避免 provider 在 {@code notes/<nid>/cards} 上触发多余的
+     * 正反面模板渲染。若查不到卡、一张卡都没生成、或任意一张卡的 {@code update} 返回
+     * {@code <= 0}，显式抛出带 {@code noteId} 与阶段信息的 {@link IllegalStateException}：
+     * 笔记此时已经落库，绝不能静默返回成功或吞掉失败原因。
+     */
+    private void moveNoteCardsToDeck(long noteId, long deckId) {
+        final Uri cards = AnkiUris.noteCards(target, noteId);
+        final Cursor cursor;
+        try {
+            cursor = resolver.query(
+                cards,
+                new String[] { FlashCardsContract.Card.CARD_ORD },
+                null, null, null);
+        } catch (RuntimeException e) {
+            throw new IllegalStateException(
+                "AnkiDroid created note " + noteId
+                    + " but failed to query its cards to move to deck " + deckId
+                    + ": " + e.getMessage(),
+                e);
+        }
+        if (cursor == null) {
+            throw new IllegalStateException(
+                "AnkiDroid created note " + noteId
+                    + " but could not query its cards to move to deck " + deckId);
+        }
+        int moved = 0;
         try {
             final int ordIdx = cursor.getColumnIndex(FlashCardsContract.Card.CARD_ORD);
-            if (ordIdx < 0) return false;
+            if (ordIdx < 0) {
+                throw new IllegalStateException(
+                    "AnkiDroid created note " + noteId
+                        + " but card cursor omitted ord column when moving to deck " + deckId);
+            }
             while (cursor.moveToNext()) {
+                final String ord = cursor.getString(ordIdx);
+                if (ord == null || ord.isEmpty()) {
+                    throw new IllegalStateException(
+                        "AnkiDroid created note " + noteId
+                            + " but card cursor returned an empty ord when moving to deck " + deckId);
+                }
                 final ContentValues move = new ContentValues();
                 move.put(FlashCardsContract.Card.DECK_ID, deckId);
-                resolver.update(
-                    Uri.withAppendedPath(cards, cursor.getString(ordIdx)),
-                    move, null, null);
+                final int updated;
+                try {
+                    updated = resolver.update(
+                        AnkiUris.noteCard(target, noteId, ord),
+                        move, null, null);
+                } catch (RuntimeException e) {
+                    throw new IllegalStateException(
+                        "AnkiDroid created note " + noteId
+                            + " but failed to move card " + ord + " to deck " + deckId
+                            + ": " + e.getMessage(),
+                        e);
+                }
+                if (updated <= 0) {
+                    throw new IllegalStateException(
+                        "AnkiDroid created note " + noteId
+                            + " but failed to move card " + ord + " to deck " + deckId);
+                }
+                moved++;
             }
         } finally {
             cursor.close();
         }
-        return true;
+        if (moved == 0) {
+            throw new IllegalStateException(
+                "AnkiDroid created note " + noteId
+                    + " but found no cards to move to deck " + deckId);
+        }
     }
 
     @Override
@@ -294,6 +388,7 @@ final class DirectAnkiProvider implements AnkiProvider {
     public List<AnkiNote> findDuplicateNotes(long modelId, String key) {
         final Long checksum = fieldChecksum(key);
         if (checksum == null) return null;
+        final String normalizedKey = normalizeNfc(key);
         final String selection = String.format(
             Locale.US, "%s=%d and %s in (%d)",
             FlashCardsContract.Note.MID, modelId,
@@ -306,7 +401,8 @@ final class DirectAnkiProvider implements AnkiProvider {
                 final AnkiNote candidate = readNote(cursor, -1L);
                 if (candidate == null) continue;
                 final String[] noteFields = candidate.getFields();
-                if (noteFields.length > 0 && key.equals(noteFields[0])) {
+                if (noteFields.length > 0
+                        && normalizedKey.equals(normalizeNfc(noteFields[0]))) {
                     matches.add(candidate);
                 }
             }
@@ -358,24 +454,101 @@ final class DirectAnkiProvider implements AnkiProvider {
     }
 
     /**
-     * Anki 的字段校验和：首字段 SHA-1 的**前 8 个 hex 字符**当作无符号整数。
-     *
-     * <p>上游在算之前会先剥掉 HTML 与媒体标签；本 app 传进来的查重 key 是查词得到的
-     * 词条原文（纯文本），剥不剥结果相同。真有 HTML 时最坏结果是**算不中**（查不到
-     * 重复），绝不会误报成重复——这个方向的错误是安全的。
+     * Anki 的字段校验和：NFC 规范化并剥除 HTML / 媒体标签与实体后，取 UTF-8 SHA-1 前
+     * 8 个 hex 字符的无符号整数值（与 libanki {@code field_checksum} 同口径）。
      */
-    private static Long fieldChecksum(String field) {
+    static Long fieldChecksum(String field) {
         if (field == null) return null;
         try {
+            final String stripped = stripHtmlMedia(normalizeNfc(field));
             final MessageDigest digest = MessageDigest.getInstance("SHA-1");
-            final byte[] hash = digest.digest(field.getBytes("UTF-8"));
-            final StringBuilder hex = new StringBuilder();
-            for (int i = 0; i < 4 && i < hash.length; i++) {
-                hex.append(String.format(Locale.US, "%02x", hash[i]));
-            }
-            return Long.parseLong(hex.toString(), 16);
-        } catch (NoSuchAlgorithmException | java.io.UnsupportedEncodingException e) {
+            final byte[] hash = digest.digest(stripped.getBytes(StandardCharsets.UTF_8));
+            if (hash.length < 4) return null;
+            return ((hash[0] & 0xFFL) << 24)
+                | ((hash[1] & 0xFFL) << 16)
+                | ((hash[2] & 0xFFL) << 8)
+                | (hash[3] & 0xFFL);
+        } catch (NoSuchAlgorithmException e) {
             return null;
+        }
+    }
+
+    static String normalizeNfc(String value) {
+        if (value == null) return "";
+        return Normalizer.isNormalized(value, Normalizer.Form.NFC)
+            ? value
+            : Normalizer.normalize(value, Normalizer.Form.NFC);
+    }
+
+    private static String stripHtmlMedia(String s) {
+        final Matcher media = MEDIA_TAG_PATTERN.matcher(s);
+        final StringBuffer withMedia = new StringBuffer();
+        while (media.find()) {
+            String fname = media.group(1);
+            if (fname == null) fname = media.group(2);
+            if (fname == null) fname = media.group(3);
+            media.appendReplacement(
+                withMedia,
+                Matcher.quoteReplacement(" " + (fname == null ? "" : fname) + " "));
+        }
+        media.appendTail(withMedia);
+        String stripped = COMMENT_PATTERN.matcher(withMedia.toString()).replaceAll("");
+        stripped = STYLE_PATTERN.matcher(stripped).replaceAll("");
+        stripped = SCRIPT_PATTERN.matcher(stripped).replaceAll("");
+        stripped = TAG_PATTERN.matcher(stripped).replaceAll("");
+        return decodeHtmlEntities(stripped);
+    }
+
+    private static String decodeHtmlEntities(String s) {
+        final String withoutNbsp = s.replace("&nbsp;", " ");
+        final Matcher matcher = HTML_ENTITY_PATTERN.matcher(withoutNbsp);
+        final StringBuffer out = new StringBuffer();
+        while (matcher.find()) {
+            final String entity = matcher.group();
+            final String decoded;
+            switch (entity) {
+                case "&amp;":
+                    decoded = "&";
+                    break;
+                case "&lt;":
+                    decoded = "<";
+                    break;
+                case "&gt;":
+                    decoded = ">";
+                    break;
+                case "&quot;":
+                    decoded = "\"";
+                    break;
+                case "&#39;":
+                case "&apos;":
+                    decoded = "'";
+                    break;
+                default:
+                    decoded = decodeNumericEntity(entity);
+                    break;
+            }
+            matcher.appendReplacement(out, Matcher.quoteReplacement(decoded));
+        }
+        matcher.appendTail(out);
+        return out.toString();
+    }
+
+    private static String decodeNumericEntity(String entity) {
+        if (!entity.startsWith("&#") || !entity.endsWith(";")) return entity;
+        final String body = entity.substring(2, entity.length() - 1);
+        if (body.isEmpty()) return entity;
+        try {
+            final int codePoint;
+            if (body.charAt(0) == 'x' || body.charAt(0) == 'X') {
+                if (body.length() == 1) return entity;
+                codePoint = Integer.parseInt(body.substring(1), 16);
+            } else {
+                codePoint = Integer.parseInt(body, 10);
+            }
+            if (!Character.isValidCodePoint(codePoint)) return entity;
+            return new String(Character.toChars(codePoint));
+        } catch (NumberFormatException e) {
+            return entity;
         }
     }
 }

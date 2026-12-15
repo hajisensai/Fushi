@@ -89,9 +89,11 @@ void main() {
       '  Future<void> _setTlsEnabled(bool v)',
     );
     expect(containsIdentifierCall(tls, '_applyStartOutcome'), isTrue);
+    // 成功 / 失败的分流判据与 CLI 共用 `interconnectTlsRepairHintApplies`（失败不提示重新配对，
+    // 它的三种结局由 interconnect_settings_cli_test 逐个钉住）；这里只钉设置页先过这个判据再提示。
     final int outcomeAt = maskComments(
       tls,
-    ).indexOf('outcome is! FushiServerStarted');
+    ).indexOf('interconnectTlsRepairHintApplies(outcome)');
     final int hintAt = maskComments(
       tls,
     ).indexOf('t.sync_server_tls_repair_hint');
@@ -107,30 +109,50 @@ void main() {
 
   test('② 「设为备份后端」有 catch，失败时回库重读真值并上屏', () {
     final String corpus = readSyncSettingsSchemaSource();
+    // widget 侧：经与 CLI 共用的 useInterconnectAsBackupBackend 写，失败接住并上屏。
     final String apply = methodBody(
       corpus,
       '  Future<void> _useInterconnectAsBackend()',
     );
-    final String masked = maskComments(apply);
     expect(
-      masked.contains('} catch ('),
+      maskComments(apply).contains('} catch ('),
       isTrue,
-      reason: '只有 try/finally = DB 半写时 UI 停在旧值，异常逃逸成 unhandled error',
+      reason: '只有 try/finally = 异常逃逸成 unhandled error',
     );
     expect(
-      containsCodeLine(apply, 'getBackendType()'),
+      containsIdentifierCall(apply, 'useInterconnectAsBackupBackend'),
       isTrue,
-      reason: '失败后必须回 preferences 重读真实后端，让 UI 与库一致',
+      reason: '备份后端切换没走与 CLI 共用的函数',
     );
     expect(
       containsIdentifierCall(apply, '_showSnackBar'),
       isTrue,
       reason: '失败必须上屏',
     );
+    // 共享函数侧：DB 半写时回读真值、留日志、再抛给调用方上屏。
+    final String shared = methodBody(
+      corpus,
+      'Future<SyncBackendType> useInterconnectAsBackupBackend(',
+    );
     expect(
-      containsCodeLine(apply, 'ErrorLogService.instance'),
+      maskComments(shared).contains('} catch ('),
+      isTrue,
+      reason: '只有 try/finally = DB 半写时 UI 停在旧值',
+    );
+    expect(
+      containsCodeLine(shared, 'getBackendType()'),
+      isTrue,
+      reason: '失败后必须回 preferences 重读真实后端，让 UI 与库一致',
+    );
+    expect(
+      containsCodeLine(shared, 'ErrorLogService.instance'),
       isTrue,
       reason: '失败要留日志，否则事后无从定位',
+    );
+    expect(
+      containsCodeLine(shared, 'rethrow'),
+      isTrue,
+      reason: '失败要抛给调用方（设置页上屏、CLI 报错），不能吞',
     );
   });
 }

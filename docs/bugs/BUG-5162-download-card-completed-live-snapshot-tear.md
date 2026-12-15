@@ -1,6 +1,6 @@
 ## BUG-5162 · 已完成任务卡片：色调/速度/操作读 DB lifecycle，状态文案/进度读引擎实时快照，引擎回退时显示「完成色 + 下载中 4%」
 - **报告**：2026-11-21（用户转来第三方报告 `fushi_download_stuck_bug_report.md` 的 Bug 3）
 - **真实性**：✅ 真（代码路径确认，未在设备上复现画面）。`fushi/lib/src/pages/implementations/video_download_jobs_panel.dart`（a11db40c13f）：`_tone`（:1591）、`_compactMetrics` 的 `running`（:1641）、`_quickAction`（:1683）与统一视图 `status`（:931）按 `job.lifecycle` 取；`_progress`（:1069）与 `_torrentStatusLabel`（:1845）优先取实时 `TorrentSnapshot`；组头 `downloadGroupProgress`（`fushi/lib/src/media/downloads/download_task_browser.dart:66`）把 `completed` 记满。引擎回退时两套来源同屏矛盾。
-- **[ ] ① 未修复** — 待拍板：哪个来源说了算 / 是否新增「异常 / 待校验」状态，属于 UI 行为取舍，已列为拍板事项 `review-download-card-completed-tear`。BUG-5071 / BUG-5161 修掉了引擎回退的两条主来源。
-- **[ ] ② 未加自动化测试** — 随①一起补。
+- **[x] ① 已修复**（拍板 `18K9f02SP0`，2026-12-14：completed 以 DB lifecycle 为准，快照矛盾时标「待校验」）— 根因是卡片各处分别读 `job.lifecycle` 与 `TorrentSnapshot`，没有合并点。新增唯一合并点 `videoDownloadJobDisplay`（`fushi/lib/src/media/downloads/video_download_job_display.dart`）：lifecycle 说了算，快照只能在 lifecycle 允许的阶段里细化；卡片的状态文案 / 进度 / 色调 / 速度、统一列表条目 `videoDownloadJobTaskEntry`（组头进度由它派生）全部取这一个结论。已完成任务进度恒 100%，后端数据不完整时显示「待校验」（新色调 `DownloadTaskTone.warning`，MD3 / Apple 两套）；同类的「已暂停任务显示下载中」「失败任务显示做种中」一并收口。
+- **[x] ② 已加自动化测试** — `fushi/test/media/downloads/video_download_job_display_test.dart`（合并规则逐阶段、统一条目与组头一致、面板不再自己揉状态的源码守卫）；`fushi/test/pages/video_download_jobs_panel_test.dart`「completed job whose backend regressed shows needs-recheck at 100%, not downloading 4%」。
 - **备注**：

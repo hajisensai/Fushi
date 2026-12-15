@@ -79,6 +79,7 @@
   "audiobook_page_end_pause": "หยุดชั่วคราว",
   "audiobook_page_end_title": "เสียงเมื่อถึงท้ายหน้า",
   "audiobook_page_split_hint": "มีผลเมื่อเปิด ตามเสียง กำหนดว่าจะพลิกหน้าเมื่อใดหากประโยคถูกแบ่งอยู่สองหน้า",
+  "audiobook_page_split_line_advance": "Advance by lines",
   "audiobook_page_split_next_sentence": "รอประโยคถัดไป",
   "audiobook_page_split_page_edge": "พลิกที่ขอบหน้า",
   "audiobook_page_split_title": "ประโยคที่แบ่งข้ามหน้า",

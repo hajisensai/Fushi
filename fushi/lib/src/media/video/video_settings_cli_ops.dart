@@ -14,12 +14,15 @@
 /// 这里从 [videoPlaybackRemotes] 借最上层播放页的快捷设置宿主。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/video/subtitle_delay_slider_range.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_playback_remote.dart';
+import 'package:fushi/src/media/video/video_quality_menu.dart';
 import 'package:fushi/src/media/video/video_quick_settings_host.dart';
 import 'package:fushi/src/media/video/video_settings_actions.dart';
 import 'package:fushi/src/media/video/video_shader_downloader.dart';
@@ -267,5 +270,144 @@ Future<Map<String, Object?>> videoSubtitlePositionForCli(
   return <String, Object?>{
     ..._subtitlePositionJson(currentVideoSubtitleStyle(live)),
     'appliedToPlayer': write && videoQuickSettingsHostOf(live) != null,
+  };
+}
+
+// ── 播放中才有的行：画质 / 字幕调轴 ───────────────────────────────────────────
+
+/// 前台播放页的快捷设置宿主；没有在播放的视频时抛 [StateError]（控制通道 → 409）。
+VideoQuickSettingsHost requirePlayingVideoHost(SettingsContext c) {
+  final VideoQuickSettingsHost? host = videoQuickSettingsHostOf(
+    withActiveVideoHost(c),
+  );
+  if (host == null) {
+    throw StateError('没有正在播放的视频：这一项只在视频播放中可用');
+  }
+  return host;
+}
+
+Map<String, Object?> _qualityMenuJson(VideoQualityMenu menu) =>
+    <String, Object?>{
+      'current': menu.choices
+          .where((VideoQualityChoice c) => c.selected)
+          .map((VideoQualityChoice c) => c.id)
+          .firstOrNull,
+      'choices': <Map<String, Object?>>[
+        for (final VideoQualityChoice c in menu.choices)
+          <String, Object?>{
+            'id': c.id,
+            'label': c.label,
+            'selected': c.selected,
+            if (!c.enabled) 'enabled': false,
+          },
+      ],
+      if (menu.loading) 'loading': true,
+    };
+
+/// 画质（`video.player.quality_entry`）：不给 [select] = 列出当前视频的各档；给了就切到
+/// 那一档（与画质侧栏点选同一组页面切档函数）。
+Future<Map<String, Object?>> videoQualityForCli(
+  SettingsContext c,
+  String? select,
+) async {
+  final VideoQuickSettingsHost host = requirePlayingVideoHost(c);
+  final Future<VideoQualityMenu> Function()? menu = host.qualityMenu;
+  final Future<void> Function(String id)? onSelect = host.onSelectQuality;
+  if (menu == null || onSelect == null) {
+    throw StateError('当前视频没有可选的画质档（HLS 多码率 / YouTube / 媒体服务器 / 多线路才有）');
+  }
+  final String? id = select?.trim();
+  if (id != null && id.isNotEmpty) await onSelect(id);
+  return <String, Object?>{
+    ..._qualityMenuJson(await menu()),
+    if (id != null && id.isNotEmpty) 'selected': id,
+  };
+}
+
+/// 字幕调轴（`video.player.subtitle_sync`）的当前值：主延迟，副字幕轨激活时带副轨延迟
+/// （null = 跟随主字幕）。
+String readVideoSubtitleSyncForCli(SettingsContext c) {
+  final VideoQuickSettingsHost host = requirePlayingVideoHost(c);
+  return jsonEncode(<String, Object?>{
+    'delayMs': host.delayMs(),
+    if (_secondaryAvailable(host))
+      'secondaryDelayMs': host.secondaryDelayMs!.call(),
+  });
+}
+
+bool _secondaryAvailable(VideoQuickSettingsHost host) =>
+    host.secondaryDelayMs != null &&
+    host.onSetSecondaryDelay != null &&
+    (host.hasSecondarySubtitle?.call() ?? false);
+
+int _parseDelay(Object? raw, String name) {
+  final int? value = switch (raw) {
+    final int v => v,
+    final double v when v == v.roundToDouble() => v.toInt(),
+    final String v => int.tryParse(v.trim()),
+    _ => null,
+  };
+  if (value == null) throw FormatException('$name 必须是整数毫秒');
+  return value;
+}
+
+/// 写字幕调轴：`<主延迟 ms>`，或 `{"delayMs": 主, "secondaryDelayMs": 副 | null}`
+/// （任一键可省略；副轨 null = 跟随主字幕）。与调轴行同一组页面写入
+/// （`onSetDelay` / `onSetSecondaryDelay`，落盘 + 实时生效），同一个
+/// [clampSubtitleDelayMs] 夹值。
+Future<void> writeVideoSubtitleSyncForCli(SettingsContext c, String raw) async {
+  final VideoQuickSettingsHost host = requirePlayingVideoHost(c);
+  final String text = raw.trim();
+  if (int.tryParse(text) case final int main) {
+    await host.onSetDelay(clampSubtitleDelayMs(main));
+    return;
+  }
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(text);
+  } on FormatException {
+    throw const FormatException(
+      '写成整数毫秒，或 {"delayMs": 主, "secondaryDelayMs": 副 | null}',
+    );
+  }
+  if (decoded is! Map<String, dynamic> ||
+      !(decoded.containsKey('delayMs') ||
+          decoded.containsKey('secondaryDelayMs'))) {
+    throw const FormatException(
+      '写成 {"delayMs": 主, "secondaryDelayMs": 副 | null}',
+    );
+  }
+  if (decoded.containsKey('secondaryDelayMs') && !_secondaryAvailable(host)) {
+    throw StateError('当前没有激活的副字幕轨，副轨延迟改不了');
+  }
+  if (decoded.containsKey('delayMs')) {
+    await host.onSetDelay(
+      clampSubtitleDelayMs(_parseDelay(decoded['delayMs'], 'delayMs')),
+    );
+  }
+  if (decoded.containsKey('secondaryDelayMs')) {
+    final Object? secondary = decoded['secondaryDelayMs'];
+    await host.onSetSecondaryDelay!(
+      secondary == null
+          ? null
+          : clampSubtitleDelayMs(_parseDelay(secondary, 'secondaryDelayMs')),
+    );
+  }
+}
+
+/// 一键自动对轴（调轴行「自动对轴」按钮同一个 `onAutoAlign`）：求出的平移经
+/// `onSetDelay` 写穿（同调轴行）；低置信 / 无数据时不改延迟。
+Future<Map<String, Object?>> videoSubtitleAutoAlignForCli(
+  SettingsContext c,
+) async {
+  final VideoQuickSettingsHost host = requirePlayingVideoHost(c);
+  final Future<int?> Function()? autoAlign = host.onAutoAlign;
+  if (autoAlign == null) throw StateError('当前视频不支持自动对轴');
+  final int? offset = await autoAlign();
+  if (offset != null) await host.onSetDelay(clampSubtitleDelayMs(offset));
+  return <String, Object?>{
+    'aligned': offset != null,
+    'delayMs': host.delayMs(),
+    if (offset == null) 'hint': '置信度不够或没有可比对的音频 / 字幕，延迟没改',
   };
 }

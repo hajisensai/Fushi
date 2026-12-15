@@ -124,6 +124,10 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
 
   /// 拍板 lt2wobUYfE：「覆写哪些字段」一个都没勾时覆写按钮禁用。
   bool _nothingSelected = false;
+
+  /// 反馈 u1ikGj0ams：这种笔记类型选了「追加语境」——同一颗按钮写的是下一个空编号槽，
+  /// 文案跟着换。
+  bool _appendContext = false;
   int? _viewingNoteId;
 
   /// 还在的命中卡：删掉一张就从这里摘掉，删光了关对话框。
@@ -332,6 +336,8 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
                 enabled: !_busy,
                 onNothingSelectedChanged: (bool nothing) =>
                     setState(() => _nothingSelected = nothing),
+                onAppendContextChanged: (bool append) =>
+                    setState(() => _appendContext = append),
               ),
             // AlertDialog 的 content 拿到的是**有界**高度（Dialog 已按屏幕减 inset 收口），
             // 故此处 Flexible + shrinkWrap 列表安全：命中少时按内容高，多时自身滚动。
@@ -364,8 +370,12 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           FushiIconButtonControl.filledTonal(
-                            tooltip: t.anki_mined_action_overwrite,
-                            icon: const FushiIcon(FushiIcons.edit),
+                            tooltip: _appendContext
+                                ? t.anki_mined_action_append_context
+                                : t.anki_mined_action_overwrite,
+                            icon: FushiIcon(
+                              _appendContext ? FushiIcons.add : FushiIcons.edit,
+                            ),
                             onPressed: _busy || _nothingSelected
                                 ? null
                                 : () => _runOverwrite(note.noteId),
@@ -469,6 +479,10 @@ class _AnkiNoteViewerDialogState extends State<_AnkiNoteViewerDialog> {
 
   /// 拍板 lt2wobUYfE：「覆写哪些字段」一个都没勾时覆写按钮禁用。
   bool _nothingSelected = false;
+
+  /// 反馈 u1ikGj0ams：这种笔记类型选了「追加语境」——同一颗按钮写的是下一个空编号槽，
+  /// 文案跟着换。
+  bool _appendContext = false;
 
   @override
   void initState() {
@@ -592,6 +606,8 @@ class _AnkiNoteViewerDialogState extends State<_AnkiNoteViewerDialog> {
               enabled: !_busy,
               onNothingSelectedChanged: (bool nothing) =>
                   setState(() => _nothingSelected = nothing),
+              onAppendContextChanged: (bool append) =>
+                  setState(() => _appendContext = append),
             ),
             Flexible(child: _buildFields(nonEmpty)),
           ],
@@ -617,7 +633,11 @@ class _AnkiNoteViewerDialogState extends State<_AnkiNoteViewerDialog> {
           ),
         FushiFilledButton(
           onPressed: _busy || _nothingSelected ? null : _overwrite,
-          child: Text(t.anki_mined_action_overwrite),
+          child: Text(
+            _appendContext
+                ? t.anki_mined_action_append_context
+                : t.anki_mined_action_overwrite,
+          ),
         ),
       ],
     );

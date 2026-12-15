@@ -329,6 +329,9 @@ class MusicHost extends ChangeNotifier
             onShown: lookupStarted,
           ),
         ),
+        // Android 的浮窗自己拉起查词窗（不经 onLookup）：显示 / 关闭由原生回报。
+        onNativeLookupShown: lookupStarted,
+        onNativeLookupClosed: lookupClosed,
         onPlayPause: () => unawaited(engine.togglePlayPause()),
         onPrevious: () => unawaited(engine.skipPrevious()),
         onNext: () => unawaited(engine.skipNext()),

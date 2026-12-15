@@ -6,6 +6,7 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart'
     show Clipboard, KeyDownEvent, KeyEvent, SystemChannels;
@@ -1107,11 +1108,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     return FushiPageHeader(
       title: t.nav_lookup,
       leading: widget.showBackButton
-          ? FushiIconButton(
+          ? FushiRouteBackButton(
               key: const ValueKey<String>('home-dictionary-route-back'),
-              tooltip: t.back,
-              icon: FushiIcons.back,
-              onTap: () => Navigator.of(context).maybePop(),
+              onPressed: () => Navigator.of(context).maybePop(),
             )
           : null,
       actions: <Widget>[
@@ -1140,11 +1139,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       key: const ValueKey<String>('home-dictionary-masthead'),
       title: t.nav_lookup,
       leading: widget.showBackButton
-          ? FushiIconButton(
+          ? FushiRouteBackButton(
               key: const ValueKey<String>('home-dictionary-route-back'),
-              tooltip: t.back,
-              icon: FushiIcons.back,
-              onTap: () => Navigator.of(context).maybePop(),
+              onPressed: () => Navigator.of(context).maybePop(),
             )
           : null,
       actions: <Widget>[

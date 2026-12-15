@@ -16,6 +16,8 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:fushi_engine/ai/ai_feature.dart';
+import 'package:fushi_engine/ai/ai_key_rotation.dart';
 import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
 import 'package:fushi_engine/ai/ai_media_link_assistant.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
@@ -35,6 +37,44 @@ LibraryCurateAiAvailability libraryCurateAiOf(
         mediaLinks: resolveMediaLinkAiProvider(prefs) != null,
       )
     : kLibraryCurateNoAi;
+
+/// 各步 AI 指派此刻的配置指纹（[LibraryCurator.aiConfig]）：三步各自指派的提供商
+/// 任一换了提供商 / 模型 / 地址 / key 就变。AI 模块关了为空串。
+String libraryCurateAiConfigOf(
+  AiSettingsSource prefs, {
+  required bool aiModuleEnabled,
+}) => aiModuleEnabled
+    ? <String>[
+        for (final AiFeature feature in const <AiFeature>[
+          AiFeature.libraryOrganize,
+          AiFeature.videoIdentify,
+          AiFeature.mediaLinks,
+        ])
+          aiProviderConfigFingerprint(
+            prefs.aiFeatureAssignments.resolve(feature, prefs.aiProviders),
+          ),
+      ].join('/')
+    : '';
+
+/// 自动路径的 AI 此刻是不是停用着（设置页据此说明原因）：返回生效中的停用，没有 /
+/// 已经不生效（配置换过、到期）为 null。[stateJson] 是偏好 `library_curate_state`。
+LibraryCurateAiBlock? libraryCurateActiveAiBlock(
+  AiSettingsSource prefs, {
+  required String stateJson,
+  required bool aiModuleEnabled,
+  required DateTime now,
+}) {
+  final LibraryCurateAiBlock? block = LibraryCurateState.decode(
+    stateJson,
+  ).aiBlock;
+  if (block == null) return null;
+  return block.activeFor(
+        libraryCurateAiConfigOf(prefs, aiModuleEnabled: aiModuleEnabled),
+        now.millisecondsSinceEpoch,
+      )
+      ? block
+      : null;
+}
 
 LibraryCurator? Function()? _curatorProvider;
 

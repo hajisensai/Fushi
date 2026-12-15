@@ -77,7 +77,9 @@ void main() {
         "<String>['tool/dist_test.dart', ...args],\n"
         '  cwd: cwd,\n'
         '  log: log,\n'
-        "  environment: const <String, String>{kSchedPriorityEnv: 'gate'},",
+        '  environment: <String, String>{\n'
+        '    kSchedPriorityEnv: localGatePriority(Platform.environment).name,\n'
+        '  },',
       ),
     );
     expect(RegExp(r'_runDistTest\(').allMatches(gate).length, greaterThan(1));
@@ -85,13 +87,52 @@ void main() {
 
   test('the class in code is named only where the scheduler judges it', () {
     // heavy.dart and every other entry submit SchedPriority.normal (the
-    // default); only the policy decides what the gate class means.
+    // default); only the policy decides what the gate class means. The
+    // other two are the merge gate's own class: sched_model.dart
+    // localGatePriority (a local_gate.dart run is gate unless lowered) and
+    // sched_auto_gate.dart, which starts local_gate.dart for integ/* pull
+    // requests as it is and lowers every other one to normal.
     final List<String> named = <String>[
       for (final File f in _sources('tool'))
         if (_codeLines(f).any((String l) => l.contains('SchedPriority.gate')))
           _rel(f),
     ]..sort();
-    expect(named, <String>['tool/sched/sched_policy.dart']);
+    expect(named, <String>[
+      'tool/sched/sched_auto_gate.dart',
+      'tool/sched/sched_model.dart',
+      'tool/sched/sched_policy.dart',
+    ]);
+  });
+
+  test('a gate run can only be lowered, and only its starter and the gate '
+      'itself name the variable', () {
+    final List<String> named = <String>[
+      for (final File f in <File>[
+        ..._sources('tool'),
+        ..._sources('../tool'),
+        ..._sources('../.claude/agents'),
+      ])
+        if (_codeLines(f).any(
+          (String l) =>
+              l.contains('kLocalGatePriorityEnv') ||
+              l.contains('FUSHI_LOCAL_GATE_PRIORITY'),
+        ))
+          _rel(f),
+    ]..sort();
+    expect(named, <String>[
+      'tool/sched/sched_auto_gate.dart',
+      'tool/sched/sched_model.dart',
+    ]);
+    // Read through the one function; nothing but `normal` changes a run.
+    expect(localGatePriority(<String, String>{}), SchedPriority.gate);
+    expect(
+      localGatePriority(<String, String>{kLocalGatePriorityEnv: 'gate'}),
+      SchedPriority.gate,
+    );
+    expect(
+      localGatePriority(<String, String>{kLocalGatePriorityEnv: 'normal'}),
+      SchedPriority.normal,
+    );
   });
 
   test('dist_test --priority: normal by default, gate when asked, anything '

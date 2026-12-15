@@ -20,6 +20,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/tts/cast/cast_name_referents.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -108,27 +109,49 @@ class SeriesCastProfile {
 
   bool get isEmpty => roster.isEmpty && voices.isEmpty && substitutions.isEmpty;
 
-  /// 生成时实际念的文字：按本系列替换表（含人名读法）改写 [text]。
-  String spokenText(String text) =>
-      applyCastSpokenSubstitutions(text, substitutions);
+  /// 生成时实际念的文字：按本系列替换表（含人名读法）改写 [text]；[referents] =
+  /// 这一句里各人名写法指的是谁。
+  String spokenText(
+    String text, {
+    CastNameReferents referents = const <String, String>{},
+  }) => applyCastSpokenSubstitutions(
+    text,
+    substitutions,
+    referents: referents,
+    roster: roster,
+  );
 
   /// 记住一卷里标注出的角色。
   void learnRoster(Iterable<TtsCastCharacter> found) =>
       mergeCastRoster(roster, found);
 
   /// 角色改名 / 合并：角色表与声音指派一起改，旧名留作别名。
+  ///
+  /// 人名条目按「写法 + 所属角色」认，所属角色跟着改名。各卷的行上记下的指代不改
+  /// （也改不到：别的卷不在手里）——它们靠「旧名是新名的别名」解析到改名后的条目
+  /// （`cast_text_substitution.dart` 库注释），所以只要有条目换了所属角色，这条别名
+  /// 一定要留下，哪怕旧名原先不在系列角色表里。
   void renameCharacter(String from, String to) {
     if (from == to) return;
     voices.renameCharacter(from, to);
+    bool ownedEntries = false;
+    for (int i = 0; i < substitutions.length; i++) {
+      if (substitutions[i].character == from) {
+        substitutions[i] = substitutions[i].withCharacter(to);
+        ownedEntries = true;
+      }
+    }
     final TtsCastCharacter? gone = roster.remove(from);
-    if (gone != null && to != kTtsUnknown && to != kTtsNarrator) {
+    if ((gone != null || ownedEntries) &&
+        to != kTtsUnknown &&
+        to != kTtsNarrator) {
       mergeCastRoster(roster, <TtsCastCharacter>[
         TtsCastCharacter(
           name: to,
-          aliases: <String>[from, ...gone.aliases],
-          gender: gone.gender,
-          age: gone.age,
-          description: gone.description,
+          aliases: <String>[from, ...?gone?.aliases],
+          gender: gone?.gender,
+          age: gone?.age,
+          description: gone?.description,
         ),
       ]);
     }

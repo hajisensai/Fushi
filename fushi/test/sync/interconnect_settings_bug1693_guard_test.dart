@@ -26,11 +26,9 @@ void main() {
     final String body = methodBody(corpus, '  Future<void> _testAll() async');
 
     expect(
-      containsCodeLine(body, 'interconnectTokenFor(u)'),
+      containsIdentifierCall(body, 'testInterconnectClientUrl'),
       isTrue,
-      reason:
-          '凭据必须按候选取（行内 per-peer token；v185 起没有全局回落键），'
-          '否则配对第二台后全局键被覆写，第一台恒被误报失败',
+      reason: '「测试连接」没走与 CLI 共用的逐地址探测函数',
     );
     expect(
       containsCodeLine(body, 'token.isEmpty'),
@@ -45,9 +43,23 @@ void main() {
           '语义），测试连接不许顺手改写凭据；手动输入路径的 onChanged 已逐次落库',
     );
 
-    final String masked = maskComments(body);
-    final int pick = masked.indexOf('interconnectTokenFor(');
-    final int probe = masked.indexOf('testConnection(');
+    // 逐地址取凭据的本体在共享函数里（行为见 interconnect_settings_cli_test
+    // 「testInterconnectClientUrl」）：先按这一行取 token，再拿它去探测。
+    final String shared = maskComments(
+      topLevelFunctionBody(
+        readInterconnectSettingsCliSource(),
+        'testInterconnectClientUrl',
+      )!,
+    );
+    expect(
+      containsCodeLine(shared, 'interconnectTokenFor(url)'),
+      isTrue,
+      reason:
+          '凭据必须按候选取（行内 per-peer token；v185 起没有全局回落键），'
+          '否则配对第二台后全局键被覆写，第一台恒被误报失败',
+    );
+    final int pick = shared.indexOf('interconnectTokenFor(');
+    final int probe = shared.indexOf('run(');
     expect(pick, isNonNegative);
     expect(probe, isNonNegative);
     expect(pick, lessThan(probe), reason: '先按候选选凭据，再拿它去探测；顺序反了就是旧的全局键形状');

@@ -103,6 +103,7 @@ void main() {
       for (final HostSlotEntry e in const LibraryHostDependencies(
         pdfBookImporter: none,
         bookDiskCleanup: none,
+        dictionaryDeletedCleanup: none,
         onlineMangaReader: none,
         onlineLibraryParticipant: none,
       ).slots)
@@ -115,7 +116,7 @@ void main() {
         if (rows.contains(e.name)) e.name: e.slot,
     };
     expect(listed.keys.toSet(), rows, reason: '库服务的依赖没进 app 钩子表');
-    // app 四样都接了；哪一样改成「不适用」，上面生成的文档表就多一行（文档测试红），这里也红。
+    // app 每一样都接了；哪一样改成「不适用」，上面生成的文档表就多一行（文档测试红），这里也红。
     expect(<String>[
       for (final MapEntry<String, HostSlot<Object>> e in listed.entries)
         if (!e.value.isProvided) e.key,

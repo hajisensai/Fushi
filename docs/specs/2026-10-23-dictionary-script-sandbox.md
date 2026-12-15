@@ -103,6 +103,37 @@ headless Chromium（playwright chromium-1208，`--load-extension`）实测：宿
 sandbox 拦，`location.href = 外网` 被外层 `frame-src 'self'` 在请求前拦（本地 HTTP 服务器零命中）且内层随即被拆；
 非白名单类型与多余字段不出外层，宿主页抢发的第二个 connect 不被理会。
 
+## 词典脚本的 localStorage（2026-12-15，拍板台 c3n-b6Qmjg）
+
+带设置页的 MDX 词典（韦氏高阶双解查 `maldpeconfig`、OALDPEX 查 `oaldcfg`）把选项存在 `localStorage`，
+每次渲染词条都读。沙箱是不透明源，`window.localStorage` / `sessionStorage` 一读就抛 SecurityError：
+初始化脚本整段中止，选项点不动、默认收起的块全部展开。给同源等于撤掉沙箱，所以存储由宿主代持：
+
+- **沙箱里**：`DICT_SANDBOX_STORAGE_JS`（排在辅助脚本与全部词典脚本之前）用一个 Storage 形状的对象
+  顶替 `window.localStorage`——`getItem / setItem / removeItem / clear / key / length` 加具名属性访问。
+  初值是宿主生成文档时写进去的这本词典的快照 `[[key, value], …]`，读是同步的；写入按微任务攒成一条
+  `{type:'storage', clear, changes:[[key, value|null], …]}` 消息。`sessionStorage` 是同一种对象，只在
+  这个 frame 里活着、不发消息。
+- **父页面**（`__dictStorageQueue` / `__dictStorageFlush` / `__dictStorageLoad`）：按 frame 所属词典把写入
+  攒 `DICT_STORAGE_FLUSH_MS`（同一个键只留最后一次，`clear` 盖掉之前的），经 `dictStorage` 桥交宿主；
+  挂下一个沙箱前先把这本词典的待写交掉再取快照，所以在设置页改完、紧接着查的词就按新选项渲染。
+  不要求用户激活（词典脚本加载时写默认值是正常行为），写入只进这本词典自己的分区、不出本机。
+- **`dictStorage` 桥**：`{op:'load', dictionary}` → `[[key, value], …]`；
+  `{op:'apply', dictionary, clear, changes}` → `true`，超配额整批不写回 `false`。
+  - app：`dictStorageBridgeReply`（`fushi/lib/src/dictionary/dict_script_storage.dart`），app 内弹窗与
+    三端应用外查词窗（原生 deferred 名单里有它）同一个出口。一本词典一个文件
+    `<support>/dictionary_script_storage/<词典名的 SHA-256>.json`（`AppStorageArea.dictionaryScriptStorage`），
+    不留内存副本（Android `:popup` 进程也读写同一份）。用户删词典时清掉对应那份；覆盖导入 / 更新不清。
+  - 浏览器扩展：`bridge-shim.js` 存 `chrome.storage.local`（键 `fushiDictScriptStorage:<词典名>`），
+    外层 `dict-frame.js` 的白名单多一个 `storage` 类型（逐项重建、长度封顶）。
+  - 样式预览：no-op 回 null，按空存储渲染，写入不出 frame。
+- **配额**：键 ≤ 256 码元、一本词典 ≤ 512 个键、键值长度之和 ≤ 262144 码元，超了垫片抛
+  `QuotaExceededError`（与浏览器同构）；宿主按同一组数再判一次。四处常量由
+  `fushi/test/dictionary/dict_script_storage_test.dart` 守着同值，同一个测试还守「沙箱要回包的桥
+  （`getDictAsset` / `dictStorage`）在每个宿主上都接了」。
+- **不做**：`document.cookie`（仍按不透明源抛错）、IndexedDB、跨 frame 的 `storage` 事件（已经显示着的
+  同一本词典的其它词条不会跟着变，下一次渲染才按新选项）；设置只存在本机，不进同步。
+
 ## 外联（BUG-3765）
 
 在**内容层**切断，不在原生拦截器一刀切：弹窗 WebView 自己会 `new Audio(远程 URL)` 播在线发音
@@ -159,6 +190,9 @@ sandbox 拦，`location.href = 外网` 被外层 `frame-src 'self'` 在请求前
 
 - 各平台：锁定前后各发一次子 frame 调用，锁定后必须被丢弃；未锁定页面行为不变。
 - 词典：带脚本的 MDX 条目在沙箱里照常渲染、点链接 / 点词能查；恶意条目调桥无效。
+- 场景 25（同一个 harness）：不透明源的沙箱里词典脚本读到宿主快照、写入经父页面交 `dictStorage` 桥、
+  超配额抛 `QuotaExceededError`。垫片语义、外层中继、父页面攒批、扩展落盘端在
+  `tools/browser-extension/dict-script-sandbox.test.js`；Dart 落盘端在 `dict_script_storage_test.dart`。
 - `fushi/test/pages/popup_dict_sandbox_harness.mjs`（真 Chrome，`popup_dict_sandbox_test.dart`）：场景 14 像素级
   断言深色主题下沙箱画布透明、宿主热切换到浅色后仍透明；场景 15 断言沙箱报出第一个高度前静态副本还在、
   报出之后才撤。两条挂载路径的内联样式与静态副本在 `tools/browser-extension/dict-script-sandbox.test.js`。

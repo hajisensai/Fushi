@@ -6,7 +6,15 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart';
-import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
+import 'package:fushi_anki/fushi_anki.dart'
+    show
+        AnkiFetchResult,
+        AnkiMiningContext,
+        AnkiNoteTypeTemplate,
+        AnkiSettings,
+        BaseAnkiRepository,
+        MineOutcome,
+        MiningRequestOverrides;
 import 'package:fushi/src/mining/galgame_audio_encode.dart' show PcmFormat;
 import 'package:fushi/src/mining/galgame_audio_source.dart'
     show GalAudioSlice, LoopbackGalAudioSource;
@@ -364,6 +372,7 @@ void main() {
             .prepareSentenceAudio(
               (await capture.snapshot())!,
               audioFormat: SentenceAudioFormat.aac,
+              repo: _AudioRepo(mapped: true),
             );
         expect(out, isNotNull);
         expect(encodedTo, out!.path);
@@ -394,6 +403,7 @@ void main() {
           .prepareSentenceAudio(
             snapshot,
             audioFormat: SentenceAudioFormat.aac,
+            repo: _AudioRepo(mapped: true),
             overrides: const MiningRequestOverrides(omitAudio: true),
           );
       expect(out, isNull);
@@ -403,5 +413,61 @@ void main() {
         hasLength(savesBefore),
       );
     });
+
+    // 反馈 fvCxyVxE9l：用户没映射 {sentence-audio}（或挖到复习而复习类型不要）→ 不编码。
+    test('no field consumes {sentence-audio}: nothing is encoded', () async {
+      bool encoded = false;
+      final CrossAppAudioCapture capture = CrossAppAudioCapture.forTesting(
+        channel,
+        desktopLoopbackChannel: loopback,
+        desktopEncoder: (GalAudioSlice clip, String outputPath) async {
+          encoded = true;
+          return true;
+        },
+      );
+      await capture.start();
+      final ({String path, Directory dir})? out = await capture
+          .prepareSentenceAudio(
+            (await capture.snapshot())!,
+            audioFormat: SentenceAudioFormat.aac,
+            repo: _AudioRepo(mapped: false),
+          );
+      expect(out, isNull);
+      expect(encoded, isFalse);
+    });
   });
+}
+
+/// 只回答「落点有没有字段引用 {sentence-audio}」的假仓库。
+class _AudioRepo extends BaseAnkiRepository {
+  _AudioRepo({required this.mapped});
+
+  final bool mapped;
+
+  @override
+  Future<AnkiSettings> loadSettings() async => AnkiSettings(
+    fieldMappings: <String, String>{
+      'Sentence': '{sentence}',
+      if (mapped) 'SentenceAudio': '{sentence-audio}',
+    },
+  );
+
+  @override
+  Future<AnkiFetchResult> fetchConfiguration() async =>
+      const AnkiFetchResult.error('unused');
+
+  @override
+  Future<MineOutcome> mineEntry({
+    required String rawPayloadJson,
+    required AnkiMiningContext context,
+  }) async => MineOutcome.failure('unused');
+
+  @override
+  Future<bool> isDuplicate(String expression, String reading) async => false;
+
+  @override
+  Future<bool> createNoteType(AnkiNoteTypeTemplate template) async => true;
+
+  @override
+  Future<bool> createDeck(String name) async => true;
 }

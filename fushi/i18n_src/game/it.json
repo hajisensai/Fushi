@@ -623,6 +623,8 @@
   "game_stream_settings_input_focus": "Input della finestra del gioco",
   "game_stream_settings_input_focus_hint": "Solo finestra lascia il gioco in background. Alcuni motori ignorano l'input quando non sono in primo piano; passa a Porta in primo piano se i tocchi non fanno nulla.",
   "game_stream_settings_input_foreground": "Porta in primo piano",
+  "game_stream_settings_lookup_panel": "Game text and dictionary",
+  "game_stream_settings_lookup_panel_hint": "Turn off to show only the game picture, for example when the game is already translated",
   "game_stream_settings_mute_host": "Silenzia il PC host",
   "game_stream_settings_mute_host_failed": "L'host non è riuscito a silenziare gli altoparlanti; il gioco si sente ancora lì",
   "game_stream_settings_mute_host_hint": "Silenzia il gioco sugli altoparlanti dell'host; lo stream mantiene l'audio",

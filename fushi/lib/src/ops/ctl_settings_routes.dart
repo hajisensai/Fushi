@@ -181,7 +181,7 @@ List<CtlRoute> buildSettingsCtlRoutes(OpContext context) => <CtlRoute>[
 /// 要重建的设置页；设置项自己的联动（notifyListeners / 阅读器重注入）照常发生。
 /// 设置索引（`settings_index.dart`）用的全局设置上下文。
 SettingsContext _settingsContext(OpContext context) =>
-    settingsIndexContext(context.ref);
+    settingsIndexContext(context.ref, focusMainWindow: context.focusMainWindow);
 
 Future<Object?> _listSettings(OpContext context, CtlCall call) async {
   final SettingsContext settings = _settingsContext(context);
@@ -194,7 +194,9 @@ Future<Object?> _listSettings(OpContext context, CtlCall call) async {
     );
   }
   final List<Map<String, Object?>> rows = <Map<String, Object?>>[
-    for (final SettingsIndexEntry entry in buildSettingsIndex(settings).values)
+    for (final SettingsIndexEntry entry in (await loadSettingsIndex(
+      settings,
+    )).values)
       if ((all || entry.visible) &&
           (kind == 'all' || entry.kind == kind) &&
           matchesMediaSearch(
@@ -209,7 +211,7 @@ Future<Object?> _listSettings(OpContext context, CtlCall call) async {
 Future<Object?> _getSetting(OpContext context, CtlCall call) async {
   final SettingsContext settings = _settingsContext(context);
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    buildSettingsIndex(settings),
+    await loadSettingsIndex(settings),
     call.params['key']!,
   );
   return settingsIndexEntryJson(entry, settings);
@@ -251,6 +253,19 @@ void refuseModelCredentialEndpointWrite(
   );
 }
 
+/// 记录列表的增 / 改 / 删：模型写不进的行（[SettingsCustomItem.userOnly]——用户亲手写
+/// 的内容，如卡片字段 AI 的提示词变体）只许 `ls`，与 `settings.set` 同一判据
+/// [isModelWritableSetting]。用户调用（设置页、`fushi_cli`）直接放过。
+void refuseModelUserOnlyListWrite(
+  CtlCall call, {
+  required String key,
+  required String title,
+  required SettingsItem? item,
+}) {
+  if (!call.fromModel || isModelWritableSetting(key, item)) return;
+  throw CtlFailure.rejected('「$title」只能由用户自己改（用户亲手写的内容）；请用户在设置页或 fushi_cli 里改');
+}
+
 /// [refuseModelCredentialEndpointWrite] 守的是哪种写入。
 enum CtlCredentialEndpointWrite { value, listItem, action }
 
@@ -261,7 +276,7 @@ Future<Object?> _setSetting(OpContext context, CtlCall call) async {
   );
   final SettingsContext settings = _settingsContext(context);
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    buildSettingsIndex(settings),
+    await loadSettingsIndex(settings),
     call.params['key']!,
   );
   final Object? rawValue = call.body['value'] ?? call.query['value'];
@@ -351,11 +366,16 @@ Map<String, String> _cliArgs(
 }
 
 /// `config items <key> ...`：取声明了 [SettingsCustomItem.cliList] 的条目。
-({SettingsContext settings, SettingsIndexEntry entry, SettingsCliList list})
-_requireListEntry(OpContext context, CtlCall call) {
+///
+/// [write] = 增 / 改 / 删：模型写不进的行（[SettingsCustomItem.userOnly]：用户亲手
+/// 写的内容）只许读，与 `settings.set` 同一判据 [isModelWritableSetting]。
+Future<
+  ({SettingsContext settings, SettingsIndexEntry entry, SettingsCliList list})
+>
+_requireListEntry(OpContext context, CtlCall call, {bool write = false}) async {
   final SettingsContext settings = _settingsContext(context);
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    buildSettingsIndex(settings),
+    await loadSettingsIndex(settings),
     call.params['key']!,
   );
   final SettingsCliList? list = entry.cliList;
@@ -368,6 +388,14 @@ _requireListEntry(OpContext context, CtlCall call) {
   if (!entry.visible && !entry.offPage) {
     throw CtlFailure.rejected('设置项「${entry.key}」在当前平台 / 模块 / 状态下不可见，设置页里也改不了');
   }
+  if (write) {
+    refuseModelUserOnlyListWrite(
+      call,
+      key: entry.key,
+      title: entry.title,
+      item: entry.item,
+    );
+  }
   return (settings: settings, entry: entry, list: list);
 }
 
@@ -377,7 +405,7 @@ Future<Object?> _listSettingItems(OpContext context, CtlCall call) async {
     SettingsIndexEntry entry,
     SettingsCliList list,
   })
-  target = _requireListEntry(context, call);
+  target = await _requireListEntry(context, call);
   final List<Map<String, Object?>> items = await target.list.list(
     target.settings,
   );
@@ -395,7 +423,7 @@ Future<Object?> _addSettingItem(OpContext context, CtlCall call) async {
     SettingsIndexEntry entry,
     SettingsCliList list,
   })
-  target = _requireListEntry(context, call);
+  target = await _requireListEntry(context, call, write: true);
   final Future<Object?> Function(SettingsContext, Map<String, String>)? add =
       target.list.add;
   if (add == null) {
@@ -422,7 +450,7 @@ Future<Object?> _updateSettingItem(OpContext context, CtlCall call) async {
     SettingsIndexEntry entry,
     SettingsCliList list,
   })
-  target = _requireListEntry(context, call);
+  target = await _requireListEntry(context, call, write: true);
   final Future<Object?> Function(SettingsContext, String, Map<String, String>)?
   update = target.list.update;
   if (update == null) {
@@ -455,7 +483,7 @@ Future<Object?> _removeSettingItem(OpContext context, CtlCall call) async {
     SettingsIndexEntry entry,
     SettingsCliList list,
   })
-  target = _requireListEntry(context, call);
+  target = await _requireListEntry(context, call, write: true);
   final Future<void> Function(SettingsContext, String)? remove =
       target.list.remove;
   if (remove == null) {
@@ -492,7 +520,7 @@ Future<Map<String, Object?>> _requireListItem(
 Future<Object?> _resetSetting(OpContext context, CtlCall call) async {
   final SettingsContext settings = _settingsContext(context);
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    buildSettingsIndex(settings),
+    await loadSettingsIndex(settings),
     call.params['key']!,
   );
   if (!entry.visible) {
@@ -522,7 +550,8 @@ Future<Object?> _resetSetting(OpContext context, CtlCall call) async {
   };
 }
 
-/// 执行动作行：只走它声明的控制通道入口（[SettingsActionItem.cli]）——
+/// 执行动作行：只走它声明的控制通道入口（[SettingsItem.cliAction]：动作行的
+/// [SettingsActionItem.cli]、行尾带按钮的自绘行的 [SettingsCustomItem.cliAction]）——
 /// 无交互的直接调 onTap；带对话框 / 选择器的走参数化入口，值由 CLI 参数给出、
 /// 确认由 confirm=true 给出，**不在主窗口上弹任何对话框**；只是打开界面的
 /// 动作返回 422 并指向对应命令。
@@ -533,19 +562,17 @@ Future<Object?> _runSetting(OpContext context, CtlCall call) async {
   );
   final SettingsContext settings = _settingsContext(context);
   final SettingsIndexEntry entry = requireSettingsIndexEntry(
-    buildSettingsIndex(settings),
+    await loadSettingsIndex(settings),
     call.params['key']!,
   );
   final SettingsItem? item = entry.item;
-  if (item is SettingsActionItem) {
-    final SettingsCliAction? cli = item.cli;
-    if (cli == null) {
-      throw CtlFailure.rejected('「${entry.title}」没有声明控制通道入口（只能在设置页里点）');
-    }
-    final String? hint = cli.unsupportedHint;
-    if (hint != null) {
-      throw CtlFailure.rejected('「${entry.title}」只是打开界面：$hint');
-    }
+  final SettingsCliAction? declared = item?.cliAction;
+  if (item is SettingsActionItem && declared == null) {
+    throw CtlFailure.rejected('「${entry.title}」没有声明控制通道入口（只能在设置页里点）');
+  }
+  final String? hint = declared?.unsupportedHint;
+  if (hint != null) {
+    throw CtlFailure.rejected('「${entry.title}」只是打开界面：$hint');
   }
   if (!settingsIndexRunnable(entry)) {
     throw CtlFailure.badRequest(
@@ -558,16 +585,17 @@ Future<Object?> _runSetting(OpContext context, CtlCall call) async {
   }
   Object? result;
   switch (item) {
-    case SettingsActionItem(cli: final SettingsCliAction cli):
-      if ((item.destructive || cli.confirm) &&
+    case SettingsItem(cliAction: final SettingsCliAction cli):
+      final Map<String, String> args = _cliArgs(call, cli.params);
+      if (((item is SettingsActionItem && item.destructive) ||
+              cli.needsConfirm(args)) &&
           call.optBool('confirm') != true) {
         throw CtlFailure.badRequest('「${entry.title}」是破坏性动作，需要 confirm=true');
       }
-      final Map<String, String> args = _cliArgs(call, cli.params);
       final SettingsCliRun? run = cli.run;
       if (run != null) {
         result = await guardSettingsCliInput(() => run(settings, args));
-      } else {
+      } else if (item is SettingsActionItem) {
         await item.onTap(settings);
       }
     case SettingsStatusItem():

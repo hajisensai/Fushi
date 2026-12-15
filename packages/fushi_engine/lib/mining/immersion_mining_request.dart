@@ -374,6 +374,7 @@ class ImmersionMiningRequest {
     this.cueSentence,
     this.subtitleTracks,
     this.documentTitle,
+    this.sourceUrl,
     this.audioStreamIndex,
     this.audioStreamCount,
     this.audioFrontCenter = false,
@@ -439,6 +440,10 @@ class ImmersionMiningRequest {
   /// 原样进 [AnkiMiningContext.subtitleTracks]。只有带字幕流的来源（视频页）给。
   final SubtitleTrackTexts? subtitleTracks;
   final String? documentTitle;
+
+  /// 外部网页来源（[AnkiMiningContext.sourceUrl]，卡面 `{source-link}` 渲染成指向它的链接）。
+  /// app 内浏览器里经扩展查词制卡时给当前网页网址（无痕标签页不给）；其余来源 null。
+  final String? sourceUrl;
   final int? audioStreamIndex;
   final int? audioStreamCount;
 
@@ -630,6 +635,7 @@ class ImmersionMiningRequest {
         cueSentence: cueSentence,
         subtitleTracks: subtitleTracks,
         documentTitle: documentTitle,
+        sourceUrl: sourceUrl,
         // 副本里只有正在播放的那一条轨，中置模式取的正是它（调用方对「指定另一条轨」
         // 不落副本，见 `SentenceAudioSourcePlan.differsFromPlaying`）：中置取音照旧。
         audioFrontCenter: audioFrontCenter,
@@ -697,6 +703,7 @@ class ImmersionMiningRequest {
     cueSentence: cueSentence,
     subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
+    sourceUrl: sourceUrl,
     audioStreamIndex: audioStreamIndex,
     audioStreamCount: audioStreamCount,
     audioFrontCenter: audioFrontCenter,
