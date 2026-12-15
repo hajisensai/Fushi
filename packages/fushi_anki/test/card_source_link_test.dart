@@ -21,7 +21,11 @@ final String _bookHtml = CardSourceLink(
   charOffset: 1234,
 ).toHtml(label: 'Book');
 
+/// 测试替身的那份收藏（拍板台 pr5240a：候选都出自查询落在的同一份收藏）。
+const String _collection = 'test-collection';
+
 class _SourceRepository extends BaseAnkiRepository {
+  /// 本次查询命中的 note id（同属 [_collection]）。
   List<int> matches = <int>[42];
   Map<String, String> saved = <String, String>{
     'Sentence': 'old sentence',
@@ -36,29 +40,35 @@ class _SourceRepository extends BaseAnkiRepository {
   int writeCount = 0;
 
   Future<AnkiMiningContext> existingContext(AnkiMiningContext context) =>
-      contextForExistingSourceNote(42, context);
+      contextForExistingSourceNote(
+        const AnkiNoteHandle(collection: _collection, noteId: 42),
+        context,
+      );
 
   @override
-  Future<List<int>> findSourceNoteCandidates(String sourceId) async {
+  Future<List<AnkiNoteHandle>> findSourceNoteCandidates(String sourceId) async {
     expect(sourceId, _sourceId);
-    return matches;
+    return <AnkiNoteHandle>[
+      for (final int id in matches)
+        AnkiNoteHandle(collection: _collection, noteId: id),
+    ];
   }
 
   Object? readFailure;
 
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async =>
-      candidateFields[noteId] ?? saved;
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async =>
+      candidateFields[note.noteId] ?? saved;
 
   @override
-  Future<Map<String, String>?> sourceNoteFields(int noteId) async {
+  Future<Map<String, String>?> sourceNoteFields(AnkiNoteHandle note) async {
     if (readFailure != null) throw readFailure!;
-    return candidateFields[noteId] ?? saved;
+    return candidateFields[note.noteId] ?? saved;
   }
 
   @override
   Future<void> writeSourceNoteFields(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
     written = fields;
@@ -531,7 +541,10 @@ void main() {
         43: <String, String>{},
       };
       final AnkiSourceNote note = (await repo.readSourceNote(_sourceId))!;
-      expect(note.noteId, 42);
+      expect(
+        note.note,
+        const AnkiNoteHandle(collection: _collection, noteId: 42),
+      );
       expect(note.fields['MiscInfo'], startsWith('Title '));
 
       repo.matches = <int>[40, 41];
@@ -719,7 +732,7 @@ void main() {
       await repo.patchSourceNote(
         original: AnkiSourceNote(
           sourceId: read.sourceId,
-          noteId: read.noteId,
+          note: read.note,
           fields: read.fields,
         ),
         fields: <String, String>{'Sentence': 'replacement'},

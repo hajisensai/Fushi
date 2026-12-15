@@ -68,13 +68,13 @@ void main() {
             service: service,
             settings: settings(),
           ).updateMinedNote(
-            noteId: 888,
+            note: _connectNote(888),
             rawPayloadJson: kPayload,
             context: context,
           );
 
       expect(outcome.result, MineResult.success);
-      expect(outcome.noteId, 888);
+      expect(outcome.note, _connectNote(888));
       final Map<String, String> sent = service.updateCalls.single.fields;
       expect(sent['Expression'], '仕業');
       expect(sent['ExpressionReading'], 'しわざ');
@@ -96,7 +96,7 @@ void main() {
         service: service,
         settings: settings(),
       ).updateMinedNote(
-        noteId: 888,
+        note: _connectNote(888),
         rawPayloadJson: kPayload,
         context: context,
       );
@@ -119,7 +119,7 @@ void main() {
             service: service,
             settings: settings(),
           ).updateMinedNote(
-            noteId: 888,
+            note: _connectNote(888),
             rawPayloadJson: kPayload,
             context: context,
           );
@@ -144,7 +144,7 @@ void main() {
             service: service,
             settings: settings(),
           ).updateMinedNote(
-            noteId: 777,
+            note: _connectNote(777),
             rawPayloadJson: kPayload,
             context: context,
           );
@@ -164,7 +164,7 @@ void main() {
             service: service,
             settings: settings(),
           ).updateMinedNote(
-            noteId: 778,
+            note: _connectNote(778),
             rawPayloadJson: kPayload,
             context: context,
           );
@@ -185,7 +185,7 @@ void main() {
               fieldMappings: const <String, String>{'Sentence': '{sentence}'},
             ),
           ).updateMinedNote(
-            noteId: 888,
+            note: _connectNote(888),
             rawPayloadJson: kPayload,
             context: const AnkiMiningContext(sentence: ''),
           );
@@ -212,9 +212,12 @@ void main() {
             .setMockMethodCallHandler(channel, null);
       });
 
-      final MineOutcome outcome = await _ConfiguredDroidRepo(
-        settings(),
-      ).updateMinedNote(noteId: 42, rawPayloadJson: kPayload, context: context);
+      final MineOutcome outcome = await _ConfiguredDroidRepo(settings())
+          .updateMinedNote(
+            note: _droidNote(42),
+            rawPayloadJson: kPayload,
+            context: context,
+          );
 
       expect(outcome.result, MineResult.success);
       expect(calls.map((MethodCall c) => c.method), <String>[
@@ -224,6 +227,7 @@ void main() {
         calls.single.arguments as Map,
       );
       expect(args['noteId'], 42);
+      expect(args['package'], 'com.ichi2.anki');
       expect(args['clearUnspecified'], isTrue);
       expect(List<String>.from(args['tags'] as List), <String>[
         'mine',
@@ -242,6 +246,9 @@ void main() {
 }
 
 class _RecordingService extends AnkiConnectService {
+  /// 拍板台 pr5240a：句柄核对问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   _RecordingService();
 
   Map<String, String>? existingFields = <String, String>{};
@@ -316,3 +323,17 @@ class _ConfiguredDroidRepo extends AnkiRepository {
   @override
   Future<AnkiSettings> loadSettings() async => settings;
 }
+
+/// 拍板台 pr5240a：AnkiConnect 默认服务（localhost:8765）上 profile「User 1」那份收藏的句柄。
+AnkiNoteHandle _connectNote(int id) => AnkiNoteHandle(
+  collection: AnkiNoteHandle.ankiConnectCollection(
+    host: 'localhost',
+    port: 8765,
+    profile: 'User 1',
+  ),
+  noteId: id,
+);
+
+/// 拍板台 pr5240a：AnkiDroid 默认包名那份收藏的句柄。
+AnkiNoteHandle _droidNote(int id) =>
+    AnkiNoteHandle(collection: 'com.ichi2.anki', noteId: id);

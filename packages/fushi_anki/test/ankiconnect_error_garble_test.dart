@@ -23,6 +23,9 @@ const String kLatin1Garble = 'mojibake-CJK-bytes';
 /// Service double whose IPC surface throws a chosen network exception, with no
 /// socket. Drives the repository top-level mineEntry catch path.
 class _FailingService extends AnkiConnectService {
+  /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   _FailingService(this.toThrow);
 
   final Object toThrow;

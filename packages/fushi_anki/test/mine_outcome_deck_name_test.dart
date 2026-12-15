@@ -10,6 +10,9 @@ import 'package:fushi_platform/fushi_channels.dart';
 // 本测试用「只有 id、name 为 null」的 legacy 设置钉死三条路径都带回真实牌组名。
 
 class _RecordingAnkiConnectService extends AnkiConnectService {
+  /// 拍板台 pr5240a：句柄核对问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   final List<String> addedDecks = <String>[];
   final List<int> updatedNoteIds = <int>[];
 
@@ -117,7 +120,7 @@ void main() {
             settings: _legacyIdOnlySettings(),
           );
       final MineOutcome outcome = await repo.updateMinedNote(
-        noteId: 42,
+        note: _connectNote(42),
         rawPayloadJson: _payload,
         context: const AnkiMiningContext(sentence: ''),
       );
@@ -164,3 +167,13 @@ void main() {
     });
   });
 }
+
+/// 拍板台 pr5240a：AnkiConnect 默认服务（localhost:8765）上 profile「User 1」那份收藏的句柄。
+AnkiNoteHandle _connectNote(int id) => AnkiNoteHandle(
+  collection: AnkiNoteHandle.ankiConnectCollection(
+    host: 'localhost',
+    port: 8765,
+    profile: 'User 1',
+  ),
+  noteId: id,
+);

@@ -15,6 +15,9 @@ import 'package:fushi_platform/fushi_channels.dart';
 //   * `miningOverrides` 这串 JSON 不会被写进任何 Anki 字段。
 
 class _RecordingAnkiConnectService extends AnkiConnectService {
+  /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   final List<String> addedDecks = <String>[];
   final List<Map<String, String>> addedFields = <Map<String, String>>[];
 

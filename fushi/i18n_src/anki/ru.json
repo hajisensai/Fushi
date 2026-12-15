@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "Ни одно из ваших сопоставлений полей не подходит к выбранному типу заметки, поэтому Anki отклонил карточку. Откройте Настройки Anki и сопоставьте поля заново или воспользуйтесь «Создать колоду Lapis».",
   "anki_error_first_field_empty": "Первое поле выбранного типа заметки пусто, а такую заметку Anki не принимает. Сопоставьте ему поле в Настройках Anki.",
   "anki_error_http": "Не удалось экспортировать в Anki: при обращении к AnkiConnect произошла ошибка HTTP.",
+  "anki_error_note_collection_changed": "Anki has switched to another collection (app, profile or address) since this card was made, so nothing was changed. Look the word up again to find the card.",
   "anki_error_overwrite_fields_empty": "Все поля, выбранные для перезаписи, у этой карточки пусты, поэтому ничего не изменено. При необходимости настройте «Поля для перезаписи».",
   "anki_error_overwrite_no_fields_selected": "В «Полях для перезаписи» не отмечено ни одного поля, поэтому ничего не изменено. Сначала отметьте хотя бы одно поле.",
   "anki_error_paired_device_mine_failed": "Карточка дошла до сервера Fushi Interconnect, но Anki на том устройстве не смогла её создать: $reason",

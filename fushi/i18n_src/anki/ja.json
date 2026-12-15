@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "フィールドマッピングのいずれも選択中のノートタイプと一致しないため、Anki がカードを拒否しました。Anki 設定でフィールドをマッピングし直すか、「Lapis デッキを作成」をお使いください。",
   "anki_error_first_field_empty": "選択中のノートタイプの最初のフィールドが空のため、Anki はこのノートを受け付けません。Anki 設定でフィールドを割り当ててください。",
   "anki_error_http": "Anki に書き出せません：AnkiConnect への接続中に HTTP エラーが発生しました。",
+  "anki_error_note_collection_changed": "Anki has switched to another collection (app, profile or address) since this card was made, so nothing was changed. Look the word up again to find the card.",
   "anki_error_overwrite_fields_empty": "上書き対象に選んだフィールドがこのカードではすべて空のため、何も変更しませんでした。必要に応じて「上書きするフィールド」を調整してください。",
   "anki_error_overwrite_no_fields_selected": "「上書きするフィールド」でチェックされたフィールドがないため、何も変更しませんでした。先に少なくとも 1 つのフィールドをチェックしてください。",
   "anki_error_paired_device_mine_failed": "カードは Fushi インターコネクトサーバーに届きましたが、そのデバイスの Anki でカードを作成できませんでした：$reason",

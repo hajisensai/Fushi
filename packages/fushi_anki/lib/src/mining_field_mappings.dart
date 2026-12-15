@@ -1,4 +1,5 @@
 import 'anki_models.dart';
+import 'anki_note_handle.dart';
 
 /// 一次制卡请求写进的那条**现存**笔记。新建一张卡时没有这个值（卡落进当前制卡落点）。
 ///
@@ -8,8 +9,8 @@ import 'anki_models.dart';
 sealed class ExistingNoteTarget {
   const ExistingNoteTarget();
 
-  /// 覆写：`updateMinedNote` 的整数句柄。
-  const factory ExistingNoteTarget.note(int noteId) = ExistingNoteById;
+  /// 覆写：`updateMinedNote` 的笔记句柄。
+  const factory ExistingNoteTarget.note(AnkiNoteHandle note) = ExistingNoteById;
 
   /// 回到出处改卡：带这个出处身份（`CardSourceLink.sourceId`）的那条笔记。
   const factory ExistingNoteTarget.source(String sourceId) =
@@ -17,9 +18,9 @@ sealed class ExistingNoteTarget {
 }
 
 final class ExistingNoteById extends ExistingNoteTarget {
-  const ExistingNoteById(this.noteId);
+  const ExistingNoteById(this.note);
 
-  final int noteId;
+  final AnkiNoteHandle note;
 }
 
 final class ExistingNoteBySource extends ExistingNoteTarget {

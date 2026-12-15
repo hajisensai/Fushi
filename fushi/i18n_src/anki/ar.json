@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "لا يطابق أي من تعيينات الحقول لديك نوع الملاحظة المحدد، لذلك رفض Anki البطاقة. افتح إعدادات Anki لإعادة تعيين الحقول، أو استخدم 'إنشاء مجموعة Lapis'.",
   "anki_error_first_field_empty": "الحقل الأول من نوع الملاحظة المحدد فارغ، وAnki يرفض ملاحظة كهذه. عيّن له حقلاً في إعدادات Anki.",
   "anki_error_http": "تعذّر التصدير إلى Anki: حدث خطأ HTTP أثناء الاتصال بـ AnkiConnect.",
+  "anki_error_note_collection_changed": "Anki has switched to another collection (app, profile or address) since this card was made, so nothing was changed. Look the word up again to find the card.",
   "anki_error_overwrite_fields_empty": "الحقول المختارة للاستبدال كلها فارغة لهذه البطاقة، لذا لم يتغير شيء. عدّل «الحقول المراد استبدالها» إن لزم.",
   "anki_error_overwrite_no_fields_selected": "لم يُحدَّد أي حقل في «الحقول المراد استبدالها»، لذا لم يتغير شيء. حدّد حقلًا واحدًا على الأقل أولًا.",
   "anki_error_paired_device_mine_failed": "وصلت البطاقة إلى خادم Fushi Interconnect، لكن Anki على ذلك الجهاز لم يتمكن من إنشائها: $reason",

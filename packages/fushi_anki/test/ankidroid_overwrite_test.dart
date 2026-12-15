@@ -6,9 +6,9 @@ import 'package:fushi_platform/fushi_channels.dart';
 // TODO-270 B/C2：AnkiDroid 后端「制卡返回真 noteId + 按 id 覆盖已有卡片」契约。
 //
 // host 无真 AnkiDroid，故 mock 平台通道 `app.fushi.reader/anki`，断言：
-//  (B)  mineEntry 把 native addNote 返回的 note id 带回 MineOutcome.noteId
+//  (B)  mineEntry 把 native addNote 返回的 {noteId, package} 带回 MineOutcome.note
 //       （旧版返回字符串/true 时优雅降级为 null）。
-//  (C2) updateMinedNote 经 `updateNoteFields` 按 id 覆盖渲染后的字段、返回 noteId；
+//  (C2) updateMinedNote 经 `updateNoteFields` 按句柄覆盖渲染后的字段、返回句柄；
 //       渲染为空时拒绝（不清空卡片）；低层 updateNoteFields / notesInfo 透传正确。
 //
 // 与 AnkiConnect 侧 ankiconnect_create_test / mining_tag_and_parallel_test 的
@@ -45,6 +45,11 @@ AnkiSettings _settings({bool allowDupes = true}) => AnkiSettings(
 
 const String _payload = '{"expression":"勉強","reading":"べんきょう"}';
 
+/// 这次调用解析到的 AnkiDroid 包（拍板台 pr5240a：句柄 = 包名 + note id）。
+const String _pkg = 'com.ichi2.anki';
+
+AnkiNoteHandle _note(int id) => AnkiNoteHandle(collection: _pkg, noteId: id);
+
 /// Installs a mock handler that delegates each method to [responder], records
 /// every (method, arguments) call into [calls], and tears itself down.
 void _mockChannel(
@@ -69,9 +74,9 @@ void _mockChannel(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  group('TODO-270 B: mineEntry returns the real AnkiDroid note id', () {
+  group('TODO-270 B: mineEntry returns the real AnkiDroid note handle', () {
     test(
-      'addNote returning an int id surfaces it on MineOutcome.noteId',
+      'addNote returning {noteId, package} surfaces it on MineOutcome.note',
       () async {
         final calls = <MethodCall>[];
         _mockChannel(calls, (call) async {
@@ -79,7 +84,11 @@ void main() {
             case 'checkForDuplicates':
               return false;
             case 'addNote':
-              return 1654000000123; // AnkiDroid epoch-ms note id (Long).
+              // AnkiDroid epoch-ms note id (Long) + the package it was added to.
+              return <String, Object?>{
+                'noteId': 1654000000123,
+                'package': _pkg,
+              };
             default:
               fail('unexpected channel call: ${call.method}');
           }
@@ -92,56 +101,34 @@ void main() {
         );
 
         expect(outcome.result, MineResult.success);
-        expect(outcome.noteId, 1654000000123);
+        expect(outcome.note, _note(1654000000123));
       },
     );
 
-    test(
-      'legacy native addNote (string "Added note") degrades to noteId=null',
-      () async {
-        final calls = <MethodCall>[];
-        _mockChannel(calls, (call) async {
-          switch (call.method) {
-            case 'checkForDuplicates':
-              return false;
-            case 'addNote':
-              return 'Added note'; // Pre-TODO-270 native return.
-            default:
-              fail('unexpected channel call: ${call.method}');
-          }
-        });
+    // 拍板台 pr5240a：native 与 Dart 同包构建，addNote 必回 `{noteId, package}`。回包
+    // 少了收藏（旧形状：裸 id / 字符串 / true）是契约破了——不能当成「没有句柄的成功」
+    // 悄悄吞掉，也不能把裸 id 当句柄（不知道是哪份收藏的 id 指不到确定的卡）。
+    for (final Object reply in <Object>[1654000000123, 'Added note', true]) {
+      test(
+        'addNote reply without a package ($reply) is reported, not trusted',
+        () async {
+          _mockChannel(<MethodCall>[], (call) async {
+            if (call.method == 'checkForDuplicates') return false;
+            if (call.method == 'addNote') return reply;
+            fail('unexpected channel call: ${call.method}');
+          });
 
-        final repo = _ConfiguredAnkiRepository(_settings());
-        final outcome = await repo.mineEntry(
-          rawPayloadJson: _payload,
-          context: const AnkiMiningContext(sentence: 's'),
-        );
+          final repo = _ConfiguredAnkiRepository(_settings());
+          final outcome = await repo.mineEntry(
+            rawPayloadJson: _payload,
+            context: const AnkiMiningContext(sentence: 's'),
+          );
 
-        expect(outcome.result, MineResult.success);
-        expect(outcome.noteId, isNull);
-      },
-    );
-
-    test(
-      'native addNote returning true (test stubs) degrades to null',
-      () async {
-        final calls = <MethodCall>[];
-        _mockChannel(calls, (call) async {
-          if (call.method == 'checkForDuplicates') return false;
-          if (call.method == 'addNote') return true;
-          fail('unexpected channel call: ${call.method}');
-        });
-
-        final repo = _ConfiguredAnkiRepository(_settings());
-        final outcome = await repo.mineEntry(
-          rawPayloadJson: _payload,
-          context: const AnkiMiningContext(sentence: 's'),
-        );
-
-        expect(outcome.result, MineResult.success);
-        expect(outcome.noteId, isNull);
-      },
-    );
+          expect(outcome.result, MineResult.error);
+          expect(outcome.note, isNull);
+        },
+      );
+    }
   });
 
   group('TODO-270 C2: updateMinedNote overwrites by id', () {
@@ -156,17 +143,19 @@ void main() {
 
         final repo = _ConfiguredAnkiRepository(_settings());
         final outcome = await repo.updateMinedNote(
-          noteId: 42,
+          note: _note(42),
           rawPayloadJson: _payload,
           context: const AnkiMiningContext(sentence: 's'),
         );
 
         expect(outcome.result, MineResult.success);
-        expect(outcome.noteId, 42);
+        expect(outcome.note, _note(42));
         // Exactly one channel call: the overwrite. No addNote, no dupe check.
         expect(calls.map((c) => c.method), <String>['updateNoteFields']);
         final args = Map<String, dynamic>.from(calls.single.arguments as Map);
         expect(args['noteId'], 42);
+        // 句柄整体下发：native 按包名核对，不是这份 AnkiDroid 就回 ANKI_TARGET_CHANGED。
+        expect(args['package'], _pkg);
         final fieldValues = Map<String, String>.from(
           args['fieldValues'] as Map,
         );
@@ -198,7 +187,7 @@ void main() {
           ),
         );
         final outcome = await repo.updateMinedNote(
-          noteId: 42,
+          note: _note(42),
           rawPayloadJson: _payload,
           context: const AnkiMiningContext(sentence: ''),
         );
@@ -231,7 +220,7 @@ void main() {
           _settings().copyWith(fieldMappings: const <String, String>{}),
         );
         final outcome = await repo.updateMinedNote(
-          noteId: 42,
+          note: _note(42),
           rawPayloadJson: _payload,
           context: const AnkiMiningContext(sentence: 's'),
         );
@@ -251,7 +240,7 @@ void main() {
 
         final repo = _ConfiguredAnkiRepository(_settings());
         final outcome = await repo.updateMinedNote(
-          noteId: 42,
+          note: _note(42),
           rawPayloadJson: _payload,
           context: const AnkiMiningContext(sentence: 's'),
         );
@@ -273,10 +262,13 @@ void main() {
         });
 
         final repo = _ConfiguredAnkiRepository(_settings());
-        await repo.updateNoteFields(7, <String, String>{'Expression': 'x'});
+        await repo.updateNoteFields(_note(7), <String, String>{
+          'Expression': 'x',
+        });
 
         final args = Map<String, dynamic>.from(calls.single.arguments as Map);
         expect(args['noteId'], 7);
+        expect(args['package'], _pkg);
         expect(
           Map<String, String>.from(args['fieldValues'] as Map),
           <String, String>{'Expression': 'x'},
@@ -293,7 +285,7 @@ void main() {
       });
 
       final repo = _ConfiguredAnkiRepository(_settings());
-      final info = await repo.notesInfo(7);
+      final info = await repo.notesInfo(_note(7));
 
       expect(info, <String, String>{'Expression': '勉強', 'Reading': 'べんきょう'});
     });
@@ -305,7 +297,54 @@ void main() {
       });
 
       final repo = _ConfiguredAnkiRepository(_settings());
-      expect(await repo.notesInfo(404), isNull);
+      expect(await repo.notesInfo(_note(404)), isNull);
+    });
+  });
+
+  // 拍板台 pr5240a：用户换了 AnkiDroid（包名不同）之后拿旧句柄覆写——native 回
+  // ANKI_TARGET_CHANGED，不碰任何卡；收藏不明的旧句柄在 Dart 侧就拒绝、不发给 native。
+  group('stale handles are refused', () {
+    test('native ANKI_TARGET_CHANGED becomes noteCollectionChanged', () async {
+      _mockChannel(<MethodCall>[], (call) async {
+        throw PlatformException(
+          code: 'ANKI_TARGET_CHANGED',
+          message: 'note belongs to another AnkiDroid',
+          details: 'com.ichi2.anki.a',
+        );
+      });
+
+      final repo = _ConfiguredAnkiRepository(_settings());
+      final outcome = await repo.updateMinedNote(
+        note: _note(42),
+        rawPayloadJson: _payload,
+        context: const AnkiMiningContext(sentence: 's'),
+      );
+
+      expect(outcome.result, MineResult.error);
+      expect(outcome.errorCode, AnkiErrorCode.noteCollectionChanged);
+    });
+
+    test('a handle with no collection never reaches native', () async {
+      final calls = <MethodCall>[];
+      _mockChannel(calls, (call) async {
+        fail(
+          'no channel call expected for an unknown collection: ${call.method}',
+        );
+      });
+
+      final repo = _ConfiguredAnkiRepository(_settings());
+      final outcome = await repo.updateMinedNote(
+        note: const AnkiNoteHandle(collection: null, noteId: 42),
+        rawPayloadJson: _payload,
+        context: const AnkiMiningContext(sentence: 's'),
+      );
+
+      expect(outcome.errorCode, AnkiErrorCode.noteCollectionChanged);
+      expect(calls, isEmpty);
+      await expectLater(
+        repo.notesInfo(const AnkiNoteHandle(collection: null, noteId: 42)),
+        throwsA(isA<AnkiNoteCollectionMismatch>()),
+      );
     });
   });
 }

@@ -19,6 +19,9 @@
 //   记为刮削（false）；新列可写可读；再开不出错。
 // - 段 11（拍板台 N1s4veFrjT）：`video_subtitle_text_overrides.edited_end_ms` 补齐、存量手改
 //   字幕一个不丢且新列为 NULL（终点没改过）；新列可写可读；再开不出错。
+// - 段 12（拍板台 pr5240a）：`mined_sentences.anki_collection` 补齐、存量制卡历史一个不丢、
+//   note id 原样、收藏为 NULL（不知道是哪份收藏，只读）；新列经 addMinedSentence 成对往返；
+//   再开不出错。
 import 'dart:convert';
 import 'dart:io';
 
@@ -65,6 +68,7 @@ void main() {
   group('段 6：收藏句 / 收藏词主 / 副字幕原文', _favoriteSubtitleColumns);
   group('段 7：字幕书「cue 没能分到各音频文件」', _srtCuesNotSplitColumn);
   group('段 11：手改字幕的终点', _subtitleOverrideEndColumn);
+  group('段 12：制卡历史的笔记收藏', _minedSentenceAnkiCollection);
   group('段 8：附加图来源锁', _imageUserChosenColumns);
 }
 
@@ -904,6 +908,74 @@ void _subtitleOverrideEndColumn() {
           r.startMs: r.editedEndMs,
       },
       <int, int?>{1000: null, 5000: 7400},
+    );
+  });
+}
+
+void _minedSentenceAnkiCollection() {
+  late Directory tmp;
+
+  setUp(
+    () => tmp = Directory.systemTemp.createTempSync('fushi_v187_minedcol_'),
+  );
+  tearDown(() {
+    try {
+      tmp.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows 句柄延迟释放：留给系统临时目录清理。
+    }
+  });
+
+  test('DDL：anki_collection 补齐，存量历史不丢、note id 原样、收藏为空；新列往返；重开幂等', () async {
+    final FushiDatabase seed = FushiDatabase(
+      tmp.path,
+      hostContext: DatabaseHostContext.forTests(),
+    );
+    await seed.addMinedSentence(
+      source: 'book',
+      dateKey: '2026-12-15',
+      expression: '猫',
+      sentence: '猫がいる。',
+      note: (noteId: 1700000000001, collection: null),
+    );
+    await seed.customStatement(
+      'ALTER TABLE mined_sentences DROP COLUMN anki_collection',
+    );
+    await seed.customStatement('PRAGMA user_version = 186');
+    expect(
+      await _columns(seed, 'mined_sentences'),
+      isNot(contains('anki_collection')),
+    );
+    await seed.close();
+
+    FushiDatabase db = FushiDatabase(
+      tmp.path,
+      hostContext: DatabaseHostContext.forTests(),
+    );
+    expect(await _userVersion(db), kFushiDbSchemaVersion);
+    expect(await _columns(db, 'mined_sentences'), contains('anki_collection'));
+    final MinedSentenceRow old = (await db.getAllMinedSentences()).single;
+    expect(old.noteId, 1700000000001);
+    expect(old.ankiCollection, isNull, reason: '存量行不知道 id 属于哪份收藏');
+
+    await db.addMinedSentence(
+      source: 'book',
+      dateKey: '2026-12-15',
+      expression: '犬',
+      sentence: '犬がいる。',
+      note: (noteId: 1700000000002, collection: 'com.ichi2.anki'),
+    );
+    await db.close();
+
+    // 再开一次：台阶按列存在性守卫、不重跑也不出错，写进去的值还在。
+    db = FushiDatabase(tmp.path, hostContext: DatabaseHostContext.forTests());
+    addTearDown(db.close);
+    expect(
+      <int?, String?>{
+        for (final MinedSentenceRow r in await db.getAllMinedSentences())
+          r.noteId: r.ankiCollection,
+      },
+      <int?, String?>{1700000000001: null, 1700000000002: 'com.ichi2.anki'},
     );
   });
 }

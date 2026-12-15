@@ -7,6 +7,9 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 
 class _RecordingAnkiConnectService extends AnkiConnectService {
+  /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   final List<String> storedFilenames = <String>[];
   final List<Map<String, String>> addedNotes = <Map<String, String>>[];
 

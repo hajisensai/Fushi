@@ -28575,6 +28575,17 @@ class $MinedSentencesTable extends MinedSentences
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _ankiCollectionMeta = const VerificationMeta(
+    'ankiCollection',
+  );
+  @override
+  late final GeneratedColumn<String> ankiCollection = GeneratedColumn<String>(
+    'anki_collection',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   static const VerificationMeta _dateKeyMeta = const VerificationMeta(
     'dateKey',
   );
@@ -28615,6 +28626,7 @@ class $MinedSentencesTable extends MinedSentences
     durationMs,
     pageIndex,
     noteId,
+    ankiCollection,
     dateKey,
     createdAt,
   ];
@@ -28740,6 +28752,15 @@ class $MinedSentencesTable extends MinedSentences
         noteId.isAcceptableOrUnknown(data['note_id']!, _noteIdMeta),
       );
     }
+    if (data.containsKey('anki_collection')) {
+      context.handle(
+        _ankiCollectionMeta,
+        ankiCollection.isAcceptableOrUnknown(
+          data['anki_collection']!,
+          _ankiCollectionMeta,
+        ),
+      );
+    }
     if (data.containsKey('date_key')) {
       context.handle(
         _dateKeyMeta,
@@ -28829,6 +28850,10 @@ class $MinedSentencesTable extends MinedSentences
         DriftSqlType.int,
         data['${effectivePrefix}note_id'],
       ),
+      ankiCollection: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}anki_collection'],
+      ),
       dateKey: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}date_key'],
@@ -28883,8 +28908,13 @@ class MinedSentenceRow extends DataClass
   /// 漫画页码（0 起；v132）。
   final int? pageIndex;
 
-  /// AnkiConnect 成功制卡带回的 note id；AnkiDroid 恒 null。
+  /// 成功制卡带回的 note id（句柄的一半，见 [ankiCollection]）。
   final int? noteId;
+
+  /// [noteId] 出自哪一份收藏（`AnkiNoteHandle.collection`：AnkiDroid 包名 / AnkiConnect
+  /// 地址 + profile / Fushi 复习，v187 段 12，拍板台 pr5240a）。存量行为 NULL = 不知道是
+  /// 哪一份：只读，不能按 [noteId] 覆写 / 删除 / 打开，要按内容重新反查。
+  final String? ankiCollection;
   final String dateKey;
   final int createdAt;
   const MinedSentenceRow({
@@ -28904,6 +28934,7 @@ class MinedSentenceRow extends DataClass
     this.durationMs,
     this.pageIndex,
     this.noteId,
+    this.ankiCollection,
     required this.dateKey,
     required this.createdAt,
   });
@@ -28945,6 +28976,9 @@ class MinedSentenceRow extends DataClass
     }
     if (!nullToAbsent || noteId != null) {
       map['note_id'] = Variable<int>(noteId);
+    }
+    if (!nullToAbsent || ankiCollection != null) {
+      map['anki_collection'] = Variable<String>(ankiCollection);
     }
     map['date_key'] = Variable<String>(dateKey);
     map['created_at'] = Variable<int>(createdAt);
@@ -28989,6 +29023,9 @@ class MinedSentenceRow extends DataClass
       noteId: noteId == null && nullToAbsent
           ? const Value.absent()
           : Value(noteId),
+      ankiCollection: ankiCollection == null && nullToAbsent
+          ? const Value.absent()
+          : Value(ankiCollection),
       dateKey: Value(dateKey),
       createdAt: Value(createdAt),
     );
@@ -29016,6 +29053,7 @@ class MinedSentenceRow extends DataClass
       durationMs: serializer.fromJson<int?>(json['durationMs']),
       pageIndex: serializer.fromJson<int?>(json['pageIndex']),
       noteId: serializer.fromJson<int?>(json['noteId']),
+      ankiCollection: serializer.fromJson<String?>(json['ankiCollection']),
       dateKey: serializer.fromJson<String>(json['dateKey']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
     );
@@ -29040,6 +29078,7 @@ class MinedSentenceRow extends DataClass
       'durationMs': serializer.toJson<int?>(durationMs),
       'pageIndex': serializer.toJson<int?>(pageIndex),
       'noteId': serializer.toJson<int?>(noteId),
+      'ankiCollection': serializer.toJson<String?>(ankiCollection),
       'dateKey': serializer.toJson<String>(dateKey),
       'createdAt': serializer.toJson<int>(createdAt),
     };
@@ -29062,6 +29101,7 @@ class MinedSentenceRow extends DataClass
     Value<int?> durationMs = const Value.absent(),
     Value<int?> pageIndex = const Value.absent(),
     Value<int?> noteId = const Value.absent(),
+    Value<String?> ankiCollection = const Value.absent(),
     String? dateKey,
     int? createdAt,
   }) => MinedSentenceRow(
@@ -29087,6 +29127,9 @@ class MinedSentenceRow extends DataClass
     durationMs: durationMs.present ? durationMs.value : this.durationMs,
     pageIndex: pageIndex.present ? pageIndex.value : this.pageIndex,
     noteId: noteId.present ? noteId.value : this.noteId,
+    ankiCollection: ankiCollection.present
+        ? ankiCollection.value
+        : this.ankiCollection,
     dateKey: dateKey ?? this.dateKey,
     createdAt: createdAt ?? this.createdAt,
   );
@@ -29124,6 +29167,9 @@ class MinedSentenceRow extends DataClass
           : this.durationMs,
       pageIndex: data.pageIndex.present ? data.pageIndex.value : this.pageIndex,
       noteId: data.noteId.present ? data.noteId.value : this.noteId,
+      ankiCollection: data.ankiCollection.present
+          ? data.ankiCollection.value
+          : this.ankiCollection,
       dateKey: data.dateKey.present ? data.dateKey.value : this.dateKey,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
     );
@@ -29148,6 +29194,7 @@ class MinedSentenceRow extends DataClass
           ..write('durationMs: $durationMs, ')
           ..write('pageIndex: $pageIndex, ')
           ..write('noteId: $noteId, ')
+          ..write('ankiCollection: $ankiCollection, ')
           ..write('dateKey: $dateKey, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
@@ -29172,6 +29219,7 @@ class MinedSentenceRow extends DataClass
     durationMs,
     pageIndex,
     noteId,
+    ankiCollection,
     dateKey,
     createdAt,
   );
@@ -29195,6 +29243,7 @@ class MinedSentenceRow extends DataClass
           other.durationMs == this.durationMs &&
           other.pageIndex == this.pageIndex &&
           other.noteId == this.noteId &&
+          other.ankiCollection == this.ankiCollection &&
           other.dateKey == this.dateKey &&
           other.createdAt == this.createdAt);
 }
@@ -29216,6 +29265,7 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
   final Value<int?> durationMs;
   final Value<int?> pageIndex;
   final Value<int?> noteId;
+  final Value<String?> ankiCollection;
   final Value<String> dateKey;
   final Value<int> createdAt;
   const MinedSentencesCompanion({
@@ -29235,6 +29285,7 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
     this.durationMs = const Value.absent(),
     this.pageIndex = const Value.absent(),
     this.noteId = const Value.absent(),
+    this.ankiCollection = const Value.absent(),
     this.dateKey = const Value.absent(),
     this.createdAt = const Value.absent(),
   });
@@ -29255,6 +29306,7 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
     this.durationMs = const Value.absent(),
     this.pageIndex = const Value.absent(),
     this.noteId = const Value.absent(),
+    this.ankiCollection = const Value.absent(),
     required String dateKey,
     required int createdAt,
   }) : source = Value(source),
@@ -29277,6 +29329,7 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
     Expression<int>? durationMs,
     Expression<int>? pageIndex,
     Expression<int>? noteId,
+    Expression<String>? ankiCollection,
     Expression<String>? dateKey,
     Expression<int>? createdAt,
   }) {
@@ -29297,6 +29350,7 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
       if (durationMs != null) 'duration_ms': durationMs,
       if (pageIndex != null) 'page_index': pageIndex,
       if (noteId != null) 'note_id': noteId,
+      if (ankiCollection != null) 'anki_collection': ankiCollection,
       if (dateKey != null) 'date_key': dateKey,
       if (createdAt != null) 'created_at': createdAt,
     });
@@ -29319,6 +29373,7 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
     Value<int?>? durationMs,
     Value<int?>? pageIndex,
     Value<int?>? noteId,
+    Value<String?>? ankiCollection,
     Value<String>? dateKey,
     Value<int>? createdAt,
   }) {
@@ -29339,6 +29394,7 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
       durationMs: durationMs ?? this.durationMs,
       pageIndex: pageIndex ?? this.pageIndex,
       noteId: noteId ?? this.noteId,
+      ankiCollection: ankiCollection ?? this.ankiCollection,
       dateKey: dateKey ?? this.dateKey,
       createdAt: createdAt ?? this.createdAt,
     );
@@ -29395,6 +29451,9 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
     if (noteId.present) {
       map['note_id'] = Variable<int>(noteId.value);
     }
+    if (ankiCollection.present) {
+      map['anki_collection'] = Variable<String>(ankiCollection.value);
+    }
     if (dateKey.present) {
       map['date_key'] = Variable<String>(dateKey.value);
     }
@@ -29423,6 +29482,7 @@ class MinedSentencesCompanion extends UpdateCompanion<MinedSentenceRow> {
           ..write('durationMs: $durationMs, ')
           ..write('pageIndex: $pageIndex, ')
           ..write('noteId: $noteId, ')
+          ..write('ankiCollection: $ankiCollection, ')
           ..write('dateKey: $dateKey, ')
           ..write('createdAt: $createdAt')
           ..write(')'))
@@ -122703,6 +122763,7 @@ typedef $$MinedSentencesTableCreateCompanionBuilder =
       Value<int?> durationMs,
       Value<int?> pageIndex,
       Value<int?> noteId,
+      Value<String?> ankiCollection,
       required String dateKey,
       required int createdAt,
     });
@@ -122724,6 +122785,7 @@ typedef $$MinedSentencesTableUpdateCompanionBuilder =
       Value<int?> durationMs,
       Value<int?> pageIndex,
       Value<int?> noteId,
+      Value<String?> ankiCollection,
       Value<String> dateKey,
       Value<int> createdAt,
     });
@@ -122814,6 +122876,11 @@ class $$MinedSentencesTableFilterComposer
 
   ColumnFilters<int> get noteId => $composableBuilder(
     column: $table.noteId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get ankiCollection => $composableBuilder(
+    column: $table.ankiCollection,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -122917,6 +122984,11 @@ class $$MinedSentencesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get ankiCollection => $composableBuilder(
+    column: $table.ankiCollection,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get dateKey => $composableBuilder(
     column: $table.dateKey,
     builder: (column) => ColumnOrderings(column),
@@ -123001,6 +123073,11 @@ class $$MinedSentencesTableAnnotationComposer
   GeneratedColumn<int> get noteId =>
       $composableBuilder(column: $table.noteId, builder: (column) => column);
 
+  GeneratedColumn<String> get ankiCollection => $composableBuilder(
+    column: $table.ankiCollection,
+    builder: (column) => column,
+  );
+
   GeneratedColumn<String> get dateKey =>
       $composableBuilder(column: $table.dateKey, builder: (column) => column);
 
@@ -123061,6 +123138,7 @@ class $$MinedSentencesTableTableManager
                 Value<int?> durationMs = const Value.absent(),
                 Value<int?> pageIndex = const Value.absent(),
                 Value<int?> noteId = const Value.absent(),
+                Value<String?> ankiCollection = const Value.absent(),
                 Value<String> dateKey = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
               }) => MinedSentencesCompanion(
@@ -123080,6 +123158,7 @@ class $$MinedSentencesTableTableManager
                 durationMs: durationMs,
                 pageIndex: pageIndex,
                 noteId: noteId,
+                ankiCollection: ankiCollection,
                 dateKey: dateKey,
                 createdAt: createdAt,
               ),
@@ -123101,6 +123180,7 @@ class $$MinedSentencesTableTableManager
                 Value<int?> durationMs = const Value.absent(),
                 Value<int?> pageIndex = const Value.absent(),
                 Value<int?> noteId = const Value.absent(),
+                Value<String?> ankiCollection = const Value.absent(),
                 required String dateKey,
                 required int createdAt,
               }) => MinedSentencesCompanion.insert(
@@ -123120,6 +123200,7 @@ class $$MinedSentencesTableTableManager
                 durationMs: durationMs,
                 pageIndex: pageIndex,
                 noteId: noteId,
+                ankiCollection: ankiCollection,
                 dateKey: dateKey,
                 createdAt: createdAt,
               ),

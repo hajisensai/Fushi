@@ -25,6 +25,7 @@ import com.ichi2.anki.FlashCardsContract;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -141,6 +142,9 @@ public class AnkiChannelHandler {
                 final String css = call.argument("css");
                 final String deckName = call.argument("deckName");
                 final Number noteIdArg = call.argument("noteId");
+                // 拍板台 pr5240a：按 id 操作笔记时必带的收藏身份（发出该 id 的那份
+                // AnkiDroid 的包名），见 requireNoteTarget。
+                final String notePackage = call.argument("package");
                 final Map<String, String> fieldValues = call.argument("fieldValues");
                 // BUG-2606：覆盖=整体替换——没点名的字段也写空、并入新制会打的标签。
                 final Boolean clearUnspecified = call.argument("clearUnspecified");
@@ -180,7 +184,9 @@ public class AnkiChannelHandler {
                                             + "(duplicate or note type not found)",
                                         null);
                                 } else {
-                                    result.success(newNoteId);
+                                    // 拍板台 pr5240a：id 连同这一次落进的那份 AnkiDroid 一起回，
+                                    // 之后按 id 的操作都要带着它回来比对。
+                                    result.success(noteHandle(target, newNoteId));
                                 }
                             } catch (IllegalStateException e) {
                                 // addNote throws IllegalStateException when note type / deck
@@ -196,9 +202,9 @@ public class AnkiChannelHandler {
                         break;
                     case "notesInfo":
                         // TODO-270 C2：读取一个 note 的现有字段（字段名 -> 值）。
-                        if (noteIdArg == null) {
-                            result.error("MISSING_ARG", "noteId is required", null);
-                        } else if ((target = requirePermission(result)) != null) {
+                        if (noteIdArg == null || notePackage == null) {
+                            result.error("MISSING_ARG", "noteId and package are required", null);
+                        } else if ((target = requireNoteTarget(result, notePackage)) != null) {
                             try {
                                 result.success(notesInfo(target, noteIdArg.longValue()));
                             } catch (Exception e) {
@@ -210,10 +216,10 @@ public class AnkiChannelHandler {
                     case "updateNoteFields":
                         // TODO-270 C2：按 noteId 覆盖给定字段（名 -> 值），其余字段保留；
                         // BUG-2606：clearUnspecified=true 时其余字段写空、tags 并入。
-                        if (noteIdArg == null || fieldValues == null) {
+                        if (noteIdArg == null || notePackage == null || fieldValues == null) {
                             result.error("MISSING_ARG",
-                                "noteId and fieldValues are required", null);
-                        } else if ((target = requirePermission(result)) != null) {
+                                "noteId, package and fieldValues are required", null);
+                        } else if ((target = requireNoteTarget(result, notePackage)) != null) {
                             try {
                                 String updateError = updateNoteFields(target,
                                     noteIdArg.longValue(), fieldValues,
@@ -232,9 +238,9 @@ public class AnkiChannelHandler {
                         break;
                     case "deleteNote":
                         // 反馈 JNyykxvuY9：撤回刚制的卡 / 在 ✓ 对话框里删卡。
-                        if (noteIdArg == null) {
-                            result.error("MISSING_ARG", "noteId is required", null);
-                        } else if ((target = requirePermission(result)) != null) {
+                        if (noteIdArg == null || notePackage == null) {
+                            result.error("MISSING_ARG", "noteId and package are required", null);
+                        } else if ((target = requireNoteTarget(result, notePackage)) != null) {
                             try {
                                 result.success(AnkiProviders.forTarget(context, target)
                                     .deleteNote(noteIdArg.longValue()));
@@ -249,7 +255,11 @@ public class AnkiChannelHandler {
                             result.error("INVALID_ARG", "Invalid card source ID", null);
                         } else if ((target = requirePermission(result)) != null) {
                             try {
-                                result.success(findNotesBySourceId(target, sourceId));
+                                // 候选连同这次查询落在的那份一起回（拍板台 pr5240a）。
+                                final Map<String, Object> found = new HashMap<>();
+                                found.put("package", target.packageName);
+                                found.put("noteIds", findNotesBySourceId(target, sourceId));
+                                result.success(found);
                             } catch (Exception e) {
                                 result.error(providerErrorCode(e), e.getMessage(), null);
                             }
@@ -266,8 +276,12 @@ public class AnkiChannelHandler {
                                 "models and key are required", null);
                         } else if ((target = requirePermission(result)) != null) {
                             try {
-                                result.success(findNotesByContent(target,
+                                // 命中连同这次查询落在的那份一起回（拍板台 pr5240a）。
+                                final Map<String, Object> found = new HashMap<>();
+                                found.put("package", target.packageName);
+                                found.put("notes", findNotesByContent(target,
                                     models, key, reading, readingFieldIndices));
+                                result.success(found);
                             } catch (Exception e) {
                                 result.error(providerErrorCode(e),
                                     e.getMessage(), null);
@@ -289,11 +303,22 @@ public class AnkiChannelHandler {
                         break;
                     case "openNote":
                         // BUG-891：用 anki://x-callback-url/browser 深链在 AnkiDroid 中打开该 note。
-                        if (noteIdArg == null) {
-                            result.error("MISSING_ARG", "noteId is required", null);
+                        if (noteIdArg == null || notePackage == null) {
+                            result.error("MISSING_ARG", "noteId and package are required", null);
                         } else {
+                            // 打开不碰 provider、不要读写权限，但同样只能打开发出该 id 的那份。
+                            final AnkiDroidTarget openTarget = AnkiDroidTarget.resolve(context);
+                            if (openTarget == null) {
+                                result.error("ANKI_NOT_INSTALLED",
+                                    "AnkiDroid's API provider is unavailable", null);
+                                break;
+                            }
+                            if (!openTarget.packageName.equals(notePackage)) {
+                                replyTargetChanged(result, openTarget, notePackage);
+                                break;
+                            }
                             try {
-                                result.success(openNote(noteIdArg.longValue()));
+                                result.success(openNote(openTarget, noteIdArg.longValue()));
                             } catch (Exception e) {
                                 result.error("OPEN_NOTE_FAILED",
                                     e.getMessage(), null);
@@ -805,6 +830,39 @@ public class AnkiChannelHandler {
      * @return 已授权的本次调用目标；没有可用目标 / 未授权时已回过错误，返回 {@code null}。
      */
     @Nullable
+    private AnkiDroidTarget requireNoteTarget(MethodChannel.Result result, String notePackage) {
+        final AnkiDroidTarget target = requirePermission(result);
+        if (target == null) return null;
+        if (!target.packageName.equals(notePackage)) {
+            replyTargetChanged(result, target, notePackage);
+            return null;
+        }
+        return target;
+    }
+
+    /**
+     * 拍板台 pr5240a：note id 只在发出它的那份 AnkiDroid 里有意义。用户切换「Anki 应用」后
+     * （官方 / 并行版 / kuma3，kuma3 导入官方备份后 id 完全相同），旧 id 会对新那份里同号的
+     * 笔记生效——所以按 id 的操作要带上发出它的包名，与本次 {@link #requirePermission} 解析出的
+     * 目标不一致时回 {@code ANKI_TARGET_CHANGED}（details = 现在的包名），不碰任何笔记。
+     */
+    private static void replyTargetChanged(MethodChannel.Result result,
+            AnkiDroidTarget current, String notePackage) {
+        result.error("ANKI_TARGET_CHANGED",
+            "The note belongs to " + notePackage + ", but Anki is now using "
+                + current.packageName,
+            current.packageName);
+    }
+
+    /** addNote 的回包：新 note 的 id 连同落进的那份 AnkiDroid（拍板台 pr5240a）。 */
+    private static Map<String, Object> noteHandle(AnkiDroidTarget target, long noteId) {
+        final Map<String, Object> handle = new HashMap<>();
+        handle.put("noteId", noteId);
+        handle.put("package", target.packageName);
+        return handle;
+    }
+
+    @Nullable
     private AnkiDroidTarget requirePermission(MethodChannel.Result result) {
         // 一次调用只解析一次目标，之后的牌组 / 笔记类型查找与读写 URI 都显式拿这个
         // target（不再各自 resolve）：调用中途用户切了「Anki 应用」也不会一半落在旧那份。
@@ -1233,21 +1291,18 @@ public class AnkiChannelHandler {
      *   "nothing handles this" signal.</li>
      * </ul>
      */
-    private boolean openNote(long noteId) {
+    private boolean openNote(@NonNull AnkiDroidTarget target, long noteId) {
         Uri browserUri = Uri.parse("anki://x-callback-url/browser?search="
             + Uri.encode("nid:" + noteId));
         Intent intent = new Intent(Intent.ACTION_VIEW, browserUri);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        final AnkiDroidTarget target = AnkiDroidTarget.resolve(context);
-        if (target != null) {
-            intent.setPackage(target.packageName);
-        }
+        intent.setPackage(target.packageName);
         try {
             context.startActivity(intent);
             return true;
         } catch (ActivityNotFoundException e) {
-            android.util.Log.w("fushi-anki", "no activity handles the AnkiDroid browser deep link"
-                + (target != null ? " in " + target.packageName : ""), e);
+            android.util.Log.w("fushi-anki",
+                "no activity handles the AnkiDroid browser deep link in " + target.packageName, e);
             return false;
         }
     }

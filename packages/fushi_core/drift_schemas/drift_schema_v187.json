@@ -5969,6 +5969,16 @@
             "dsl_features": []
           },
           {
+            "name": "anki_collection",
+            "getter_name": "ankiCollection",
+            "moor_type": "string",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
             "name": "date_key",
             "getter_name": "dateKey",
             "moor_type": "string",
@@ -22946,7 +22956,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"mined_sentences\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"expression\" TEXT NOT NULL DEFAULT '', \"reading\" TEXT NOT NULL DEFAULT '', \"glossary\" TEXT NOT NULL DEFAULT '', \"sentence\" TEXT NOT NULL DEFAULT '', \"source\" TEXT NOT NULL, \"document_title\" TEXT NULL, \"chapter_label\" TEXT NULL, \"book_key\" TEXT NULL, \"section_index\" INTEGER NULL, \"norm_char_offset\" INTEGER NULL, \"norm_char_length\" INTEGER NULL, \"position_ms\" INTEGER NULL, \"duration_ms\" INTEGER NULL, \"page_index\" INTEGER NULL, \"note_id\" INTEGER NULL, \"date_key\" TEXT NOT NULL, \"created_at\" INTEGER NOT NULL);"
+          "sql": "CREATE TABLE IF NOT EXISTS \"mined_sentences\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"expression\" TEXT NOT NULL DEFAULT '', \"reading\" TEXT NOT NULL DEFAULT '', \"glossary\" TEXT NOT NULL DEFAULT '', \"sentence\" TEXT NOT NULL DEFAULT '', \"source\" TEXT NOT NULL, \"document_title\" TEXT NULL, \"chapter_label\" TEXT NULL, \"book_key\" TEXT NULL, \"section_index\" INTEGER NULL, \"norm_char_offset\" INTEGER NULL, \"norm_char_length\" INTEGER NULL, \"position_ms\" INTEGER NULL, \"duration_ms\" INTEGER NULL, \"page_index\" INTEGER NULL, \"note_id\" INTEGER NULL, \"anki_collection\" TEXT NULL, \"date_key\" TEXT NOT NULL, \"created_at\" INTEGER NOT NULL);"
         }
       ]
     },
