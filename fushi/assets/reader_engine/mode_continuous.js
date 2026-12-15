@@ -42,7 +42,7 @@ window.fushiReader = Object.assign({
   //     重排不是同任务同步生效，这里会量到 1743 → 竖排 body 高度爆到 2.6 倍。而
   //     iOS 是**不占位**的 overlay 滚动条，本修复在 iOS 上收益为零——不能让一个
   //     零收益的平台替桌面的修复背回归。
-  // 章节文档恒为标准模式（清洗链无条件前置 `<!DOCTYPE html>`，BUG-6162），所以
+  // 章节文档恒为标准模式（清洗链无条件前置 `<!DOCTYPE html>`，BUG-6189），所以
   // documentElement.clientHeight 一定是视口量；此前没写 doctype 的书落 quirks、它退
   // 化成 html 自身 padding box 高度的那种情况已不存在。
   // 桌面竖排的正常值 690 <= 705，夹子不改变本 bug 的修复效果。

@@ -1,4 +1,4 @@
-/// BUG-6168 / BUG-6169 真 app 复测：英文 EPUB 取词起点（缩合形后半截）与源码换行桥接，
+/// BUG-6204 / BUG-6169 真 app 复测：英文 EPUB 取词起点（缩合形后半截）与源码换行桥接，
 /// 在阅读器 paginated / continuous / vn 三种模式各验一遍原始失败路径；再在漫画 OCR
 /// 逐字节点上验 `DON’T` 点 T。
 ///
@@ -89,7 +89,7 @@ const List<String> _paragraphs = <String>[
   'So it’s fine.',
   'Now they’re here.',
   'Voici l’homme.',
-  // 源码换行：white-space: normal 下屏幕上是一个空格（BUG-6168）。
+  // 源码换行：white-space: normal 下屏幕上是一个空格（BUG-6204）。
   'We look\nforward to it.',
   // white-space: pre：换行保留，仍是扫描终点。
   'We look\nforward to it.',

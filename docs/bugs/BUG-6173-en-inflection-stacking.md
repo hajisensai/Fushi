@@ -24,4 +24,4 @@
 - **[x] ② 已加自动化测试** — `native/fushidicts/tests/en_inflection_lookup_test.cpp` H 组（H1–H17，叠用被挡、合法链 un- + ing / dropped g + ing / 宾语插入 + past / un- + 比较级 / -ly + -y / 末词 -s + 首词不规则过去式照旧）与
   I 组（-able 落到带词性的动词、不落到形容词 / 名词）；用修前的 en.json 跑 10 处 FAIL，首词放行改回只看 admits → H17 红，修后 PASS、ctest 64/64 绿。
   `fushi/test/dictionary/en_phrasal_verbs_guard_test.dart` 钉住新条件形状，并新增「屈折组（动词 / 比较级 / 复数）的输出展开集与输入展开集不相交」的通用守卫。
-- **备注**：seeded → `see [past, past participle]` 这类「算法剥一层 + 词典重定向再说它是另一个词的过去分词」仍会出现：键在发重定向的词典里只剩重定向，按 BUG-6166 的口径照旧跟随（LDOCE 短语重定向靠这条）。
+- **备注**：seeded → `see [past, past participle]` 这类「算法剥一层 + 词典重定向再说它是另一个词的过去分词」仍会出现：键在发重定向的词典里只剩重定向，按 BUG-6199 的口径照旧跟随（LDOCE 短语重定向靠这条）。

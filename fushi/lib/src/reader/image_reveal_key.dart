@@ -34,7 +34,7 @@ class ImageRevealKey {
     // fushi.local 绝对 URL：uri.path 是 **未解码** 的（保留 %20 等），剥 `/epub/` 前缀并
     // 解码（与磁盘真实文件名对齐）只经引擎的 [epubPathOfResourceUrlPath]，与解析器侧
     // `resolveImageHref` 同一个解码函数：坏转义（`%FF`）两侧都退回原文，key 才对得上
-    // （BUG-6169；此前这里裸调 decodeComponent，`%FF` 直接抛错）。JS 侧
+    // （BUG-6206；此前这里裸调 decodeComponent，`%FF` 直接抛错）。JS 侧
     // decodeURIComponent 解不开时回传的就是整条 URL，落到这一支。
     if (uri != null && uri.host == host) {
       final String? path = epubPathOfResourceUrlPath(uri.path);

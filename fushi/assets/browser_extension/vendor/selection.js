@@ -52,7 +52,7 @@ window.fushiSelection = {
     isScanStop(char) {
         return this.scanDelimiters.includes(char);
     },
-    // BUG-6168：HTML 里会被折成一个空格的空白（white-space: normal / nowrap 下的空格、
+    // BUG-6204：HTML 里会被折成一个空格的空白（white-space: normal / nowrap 下的空格、
     // 制表、源码换行）在前向扫描里按**一个词间空格**处理。EPUB 源文件常把段落硬换行
     // （Gutenberg 每 70 字一行；`well-` 换行 `known`），屏幕上是一个空格，DOM 文本里却是
     // `\n`——而 `\n` 在 scanDelimiters 里，前向扫描一撞上就停：`look` 换行 `forward to`
@@ -885,7 +885,7 @@ window.fushiSelection = {
                     endedOnAbbreviationPeriod = true;
                     break;
                 }
-                // BUG-6168：折叠上下文里的空白串（含源码换行）是一个词间空格。
+                // BUG-6204：折叠上下文里的空白串（含源码换行）是一个词间空格。
                 const runEnd = this.collapsibleWhitespaceEnd(content, scanOffset);
                 if (runEnd > scanOffset) {
                     if (collapsible === null) collapsible = this.collapsesSegmentBreaks(scanNode);

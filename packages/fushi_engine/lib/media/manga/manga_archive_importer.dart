@@ -1307,7 +1307,7 @@ abstract final class MangaArchiveImporter {
           page += 1;
           continue;
         }
-        // [resolveImageHref] 已把 src 里的转义解过一次（BUG-6169），这里不再按
+        // [resolveImageHref] 已把 src 里的转义解过一次（BUG-6206），这里不再按
         // 「原样 / 再解一次」两个候选找：文件名真含字面 `%20` 时再解就指向别的文件。
         final Uint8List? bytes = book.readResource(href);
         if (bytes == null) {
@@ -1325,7 +1325,7 @@ abstract final class MangaArchiveImporter {
   /// 把 [href] 指向的解压树文件挪到 [output]（[moved]：已挪走的源 → 新位置）。找不到
   /// 对应的盘上文件时返回 false，由调用方走读字节的老路（报「page not found」）。
   /// 查找口径与 [EpubBook.readResource] 一致：[href] 是 [resolveImageHref] 给出的已解码
-  /// 路径，原样查、不再解码（BUG-6169）。
+  /// 路径，原样查、不再解码（BUG-6206）。
   static Future<bool> _moveEpubResource(
     EpubBook book,
     String href,

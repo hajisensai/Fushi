@@ -116,12 +116,9 @@ void main() {
 
   group('desktop floating-lyric routes are overlay-first (source scan)', () {
     test('reader 路由（lyrics.part.dart）：覆盖窗优先，切 tab 回落保留', () {
-      final String src = read(
+      final String fn = DartSource.file(
         'lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
-      );
-      final int fnAt = src.indexOf('Future<void> _lookupFromFloatingLyric(');
-      expect(fnAt, greaterThan(-1));
-      final String fn = src.substring(fnAt);
+      ).bodyCode('_lookupFromFloatingLyric');
       final int overlayAt = fn.indexOf('tryFloatingLyricGlobalLookup(');
       final int tabAt = fn.indexOf('requestHomeDictionaryTab()');
       expect(
@@ -135,14 +132,14 @@ void main() {
         reason: '原「切主窗词典 tab」路由必须保留为回落（覆盖窗不可用时）',
       );
       // BUG-6170：回落路由与覆盖窗同一把取词（拉丁词从词首起查），不得直调日语分词器。
-      final String fallback = fn.substring(overlayAt, tabAt);
+      final int wordAt = fn.indexOf('lookupWordAtIndex(text, index)');
       expect(
-        fallback.contains('lookupWordAtIndex(text, index)'),
+        wordAt > overlayAt && wordAt < tabAt,
         isTrue,
         reason: '回落路由必须走 lookupWordAtIndex（点 understand 的 s 查 understand）',
       );
       expect(
-        fallback.contains('JapaneseLanguage.instance.wordFromIndex('),
+        fn.contains('JapaneseLanguage.instance.wordFromIndex('),
         isFalse,
         reason: '回落路由直调日语分词器会从被点字母起查英文（BUG-6170）',
       );
@@ -155,10 +152,19 @@ void main() {
       final DartSource sessionHost = DartSource.library(
         'lib/src/models/audiobook_session_host.dart',
       );
+      // 去掉空白再比：调用带不带命名参数、怎么折行都不影响判据。
+      final String lookup = sessionHost
+          .code(sessionHost.namedArgument('onFloatingLyricLookup'))
+          .replaceAll(RegExp(r'\s+'), '');
       expect(
-        sessionHost.code(sessionHost.namedArgument('onFloatingLyricLookup')),
-        contains('_context.routeFloatingLyricLookup(text, index, wordRect)'),
+        lookup,
+        contains('_context.routeFloatingLyricLookup(text,index,wordRect'),
         reason: '无 reader attach 时的点词必须走宿主口的统一路由',
+      );
+      expect(
+        lookup,
+        contains('onShown:()=>audiobookSession.noteFloatingLyricLookupShown()'),
+        reason: '真要弹卡时按「查词时暂停」按住播放（悬浮字幕下查词不暂停的修复）',
       );
       final String handler = DartSource.library(
         'lib/src/models/app_model.dart',

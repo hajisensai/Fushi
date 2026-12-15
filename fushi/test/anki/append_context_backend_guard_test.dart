@@ -1,8 +1,12 @@
-// tests-for-changes: fushi/lib/**, packages/fushi_anki/lib/**, packages/fushi_engine/lib/**
-
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
 
 /// 反馈 u1ikGj0ams：点已有卡是「覆写」还是「追加语境」按笔记类型记在设置里
 /// （`AnkiSettings.appendsContextFor`），由**每个**能改已有卡的后端在 `updateMinedNote`
@@ -21,38 +25,19 @@ void main() {
 
   final Directory repo = Directory.current.parent;
 
-  List<File> dartFilesUnder(String relative) {
-    final Directory dir = Directory('${repo.path}/$relative');
-    if (!dir.existsSync()) return <File>[];
-    return <File>[
-      for (final FileSystemEntity e in dir.listSync(recursive: true))
-        if (e is File &&
-            e.path.endsWith('.dart') &&
-            !e.path.endsWith('.g.dart'))
-          e,
-    ];
-  }
-
-  String relativeOf(File file) =>
-      file.path.substring(repo.path.length + 1).replaceAll(r'\', '/');
+  /// 语料路径（相对 `fushi/`：`lib/...`、`../packages/...`）→ 仓库根相对路径。
+  String repoRelative(SourceFile f) =>
+      f.path.startsWith('../') ? f.path.substring(3) : 'fushi/${f.path}';
 
   test('读「覆写哪些字段」改已有卡的后端都接了追加语境，且共用 planAppendContext', () {
-    final List<File> sources = <File>[
-      ...dartFilesUnder('fushi/lib'),
-      for (final FileSystemEntity pkg in Directory(
-        '${repo.path}/packages',
-      ).listSync())
-        if (pkg is Directory)
-          ...dartFilesUnder('${relativeOf(File(pkg.path))}/lib'),
-    ];
-    final RegExp readsSelection = RegExp(r'\.overwriteFieldsFor\(');
+    // app 的 lib 与各包的 lib（扫描面声明在 product_source_roots.dart）；注释已掩掉。
     final List<String> backends = <String>[];
     final List<String> missing = <String>[];
-    for (final File file in sources) {
-      final String path = relativeOf(file);
+    for (final SourceFile file in productDartSources()) {
+      final String path = repoRelative(file);
       if (notBackends.contains(path)) continue;
-      final String text = file.readAsStringSync();
-      if (!readsSelection.hasMatch(text)) continue;
+      final String text = file.masked;
+      if (!text.contains('.overwriteFieldsFor(')) continue;
       backends.add(path);
       if (!text.contains('.appendsContextFor(') ||
           !text.contains('planAppendContext(')) {
@@ -74,17 +59,16 @@ void main() {
   });
 
   test('追加语境的每个错误码都有本地化文案', () {
-    final String models = File(
-      '${repo.path}/packages/fushi_anki/lib/src/anki_models.dart',
-    ).readAsStringSync();
     final String mapper = File(
       '${repo.path}/fushi/lib/src/utils/misc/error_log_service.dart',
     ).readAsStringSync();
+    final _StaticFieldNames fields = _StaticFieldNames();
+    DartSource.file(
+      '../packages/fushi_anki/lib/src/anki_models.dart',
+    ).typeDeclaration('AnkiErrorCode').accept(fields);
     final List<String> codes = <String>[
-      for (final RegExpMatch m in RegExp(
-        r'static const String (appendContext\w+)\s*=',
-      ).allMatches(models))
-        m.group(1)!,
+      for (final String name in fields.names)
+        if (name.startsWith('appendContext')) name,
     ];
     expect(codes, hasLength(greaterThanOrEqualTo(3)));
     for (final String code in codes) {
@@ -95,4 +79,19 @@ void main() {
       );
     }
   });
+}
+
+/// 类型声明里全部静态字段的名字（按语法树，源码顺序）。
+class _StaticFieldNames extends RecursiveAstVisitor<void> {
+  final List<String> names = <String>[];
+
+  @override
+  void visitFieldDeclaration(FieldDeclaration node) {
+    if (node.isStatic) {
+      for (final VariableDeclaration v in node.fields.variables) {
+        names.add(v.name.lexeme);
+      }
+    }
+    super.visitFieldDeclaration(node);
+  }
 }

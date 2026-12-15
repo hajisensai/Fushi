@@ -1,4 +1,4 @@
-## BUG-6165 · 竖排纵中横换样式后贴边（反馈 yL-0SNp6Da，未复现）
+## BUG-6194 · 竖排纵中横换样式后贴边（反馈 yL-0SNp6Da，未复现）
 - **报告**：2026-12-11（应用内反馈 yL-0SNp6Da / GitHub #5147；反馈自己标着「待真机确认」）。称 Chromium 160 里竖排的纵中横（`text-combine-upright: all`）首次布局居中，之后任何由样式变更触发的重排都让它贴向行的一侧；阅读器先渲染章节、再移除遮罩并换样式，所以 Chromium 系 WebView 上「很可能」贴左。
 - **真实性**：❌ **未复现**。在真 Chromium 里按生产装配跑竖排章节，纵中横在换样式前后都在列中线上，前后位置之差不超过 0.5px。
   - **怎么验的**：`tool/reader_pitch_headless/tcy_style_change_probe.mjs`。章节文档与装章产物同形（`#fushi-cloak` 在 head 最前、原书 `.tcy` 规则、viewport meta、`#fushi-reader-style` 是 `ReaderContentStyles.css` 的生产输出），文档加载并完成首次布局后才注入事件发送口 + 完整引擎（`ReaderEngineBundle.source`）并 `__fushiEngine.install`，遮罩由引擎移除；随后走生产的换样式调用 `beginStyleReanchorInvocation` → `commitStyleReanchorInvocation`（字号 +4 / 换深色主题 / 上边距 +4 各一组），另有一组视口改尺寸（`updatePageSize`，只改根元素 CSS 变量）。`paginated` / `continuous` / `vn` 三种 view mode × 有无 DOCTYPE（quirks / standards）各一遍，纵中横样本 `12` `88` `!?` `2024` `A1`。量的是截图像素：纵中横墨迹包围盒的横向中点相对同列参照字「田」墨迹中点的偏移。

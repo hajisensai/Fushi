@@ -11,7 +11,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/lookup/gal_hook_text_overlay_controller.dart';
 import 'package:fushi/src/lookup/gal_hook_text_style_presets.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -49,7 +48,7 @@ class GalHookTextStylePresetsPage extends StatefulWidget {
     required this.liveStyle,
   });
 
-  final GalHookTextOverlayController controller;
+  final GalHookTextStylePresetActions controller;
 
   /// 当前样式的现值（使用中的方案的内容就是它，行上的摘要按它显示）。
   final GalHookTextStyle Function() liveStyle;
@@ -61,7 +60,7 @@ class GalHookTextStylePresetsPage extends StatefulWidget {
 
 class _GalHookTextStylePresetsPageState
     extends State<GalHookTextStylePresetsPage> {
-  GalHookTextOverlayController get _controller => widget.controller;
+  GalHookTextStylePresetActions get _controller => widget.controller;
 
   Future<void> _saveCurrent(GalHookTextStylePresetBook book) async {
     final String? name = await showFushiTextInputDialog(

@@ -38,7 +38,7 @@ Format: Layer, Start, End, Style, Actor, MarginL, MarginR, MarginV, Effect, Text
 Dialogue: 0,0:02:23.10,0:02:24.47,Default,,0,0,0,,{\fscx50\fscy200}Scaled
 ''';
 
-/// 同一样式（带描边）的希伯来文 cue：行按内容方向从右往左排（BUG-6163）。
+/// 同一样式（带描边）的希伯来文 cue：行按内容方向从右往左排（BUG-6191）。
 const String _kAssHebrew = r'''
 [Script Info]
 ScriptType: v4.00+
@@ -326,7 +326,7 @@ void main() {
     expect(firstPaint.radius.topRight, Radius.zero);
   });
 
-  // BUG-6163：字幕行按内容方向排布后，希伯来 / 阿拉伯行的首字在最右。高亮盒的
+  // BUG-6191：字幕行按内容方向排布后，希伯来 / 阿拉伯行的首字在最右。高亮盒的
   // 首 / 尾是逻辑位置，圆角与外扩必须跟着行方向落到物理右 / 左边，否则胶囊两端
   // 形状反了、相邻字之间露缝。两种界面方向下都一样（方向取自内容）。
   for (final TextDirection ui in TextDirection.values) {

@@ -56,7 +56,7 @@ int main() {
   expect("latin-combining", "caf\x65\xCC\x81", "cafe");
   // P2 希伯来点（0x0591–05BD）：ב + sheva(U+05B0) -> ב
   expect("hebrew-point", "\xD7\x91\xD6\xB0", "\xD7\x91");
-  // BUG-6167 reflow_spaced_text：软连字符删除 / 行末连字符断词两路 / 空白串折一个空格。
+  // BUG-6202 reflow_spaced_text：软连字符删除 / 行末连字符断词两路 / 空白串折一个空格。
   expect("shy-strip", "un\xC2\xAD" "der\xC2\xAD" "stand", "understand");
   expect("hyphen-break-keep", "well- known", "well-known");
   expect("hyphen-break-drop", "under-\n stand", "understand");

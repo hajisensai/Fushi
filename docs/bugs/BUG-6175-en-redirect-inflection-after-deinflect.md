@@ -1,11 +1,11 @@
 ## BUG-6175 · 变形还原后又跟随带屈折标签的词典重定向，成了两层屈折（seeded → see）
 - **报告**：2026-12-15（用户：BUG-6172 / 6173 的遗留项，seeded → `see [past, past participle]`）
 - **真实性**：✅ 真 bug。seeded →(past) seed 后，wty-en-zh 里 seed 只有一行 `seed → see [past participle]`（方言过去分词），
-  `native/fushidicts/fushidicts_src/lookup.cpp` merge_terms（修前 396 行）按 BUG-6166 的口径对「本词典只剩重定向的键」照旧跟随，
+  `native/fushidicts/fushidicts_src/lookup.cpp` merge_terms（修前 396 行）按 BUG-6199 的口径对「本词典只剩重定向的键」照旧跟随，
   于是把「过去分词」再接在 past 还原后面：seeded 被当成「see 的过去分词的过去式」。同类：walking → walke `[ing, present participle]`、
   walked → walke `[past, past participle]`、doesn't → doe `[negative contraction, third-person singular present]`、
   ceilings → ceil `[3sg, present gerund participle and]`、feelings → feel `[3sg, ing, redirect]`。
-  BUG-6166 那条「只剩重定向就跟随」是为 LDOCE 的短语重定向（brush off → brush somebody/something off，标签 `redirect`）与异体词条留的，
+  BUG-6199 那条「只剩重定向就跟随」是为 LDOCE 的短语重定向（brush off → brush somebody/something off，标签 `redirect`）与异体词条留的，
   这些不改变形层数；带屈折语义的重定向接在算法还原后面才是两层。
 - **[x] ① 已修复** — merge_terms 跟随重定向时，经变形还原（trace 非空）查到的键不再跟随标签是屈折形的重定向（`is_inflection_label`）。
   判据只认 kaikki 的标准屈折标签词（past / participle / plural / present / singular / gerund / indicative / subjunctive / preterite /

@@ -28,7 +28,7 @@ library;
 
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show immutable, mapEquals;
+import 'package:flutter/foundation.dart' show Listenable, immutable, mapEquals;
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart'
@@ -591,4 +591,32 @@ class GalHookTextStylePresetService {
       _store.writeBook(book.rename(id, name).encode());
 
   Future<void> delete(String id) => _store.writeBook(book.delete(id).encode());
+}
+
+/// 「样式方案」页操作方案用的口（台词窗控制器实现）：读方案册与当前游戏，存 / 启用 / 放下 /
+/// 改名 / 删除；方案册或游戏一变就通知。
+///
+/// 页面只依赖这个窄口、不依赖整个控制器：控制器连着 AppModel，页面直接持它会把页面连进
+/// lib/ 的大 import 环（import_cycle_guard_test）。
+abstract interface class GalHookTextStylePresetActions implements Listenable {
+  /// 方案册（含使用中的方案与各游戏绑的方案）。
+  GalHookTextStylePresetBook get stylePresetBook;
+
+  /// 正在跑的游戏的显示名；没有游戏在跑为 null。
+  String? get stylePresetGameLabel;
+
+  /// 把当前样式存成新方案（有游戏在跑时绑到这个游戏）。
+  Future<void> saveStylePreset(String name);
+
+  /// 改用方案 [id]（有游戏在跑时绑到这个游戏）。
+  Future<void> activateStylePreset(String id);
+
+  /// 不使用方案。
+  Future<void> releaseStylePreset();
+
+  /// 方案 [id] 改名。
+  Future<void> renameStylePreset(String id, String name);
+
+  /// 删除方案 [id]。
+  Future<void> deleteStylePreset(String id);
 }

@@ -1,4 +1,4 @@
-## BUG-6167 · 英文查词：软连字符、行末连字符断词、空白串让整词 / 短语查不到
+## BUG-6202 · 英文查词：软连字符、行末连字符断词、空白串让整词 / 短语查不到
 - **报告**：2026-12-15（用户：英语查词问题核实清单第 3 条）
 - **真实性**：✅ 真 bug。LDOCE5++ + 真 en.json 的 FFI 探针（`fushidicts_lookup`，scan 32）修复前：
   `un­der­stand` -> 命中 `UN`（词中片段）；`under­stand` -> `under`；`well- known` / `well-\nknown` -> 只到 `well`。

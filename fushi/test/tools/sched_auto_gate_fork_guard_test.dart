@@ -24,6 +24,7 @@ import 'package:test/test.dart';
 
 import '../../tool/sched/sched_auto_gate.dart';
 import '../../tool/sched/sched_model.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_mask.dart';
 
 const List<String> _allow = <String>['hajisensai', 'W1ght'];
@@ -210,10 +211,9 @@ void main() {
     final String body = rule.substring(rule.indexOf(') {') + 3).trimLeft();
     expect(body, startsWith('if (pr.fork) return'));
     // The poller checks again before it starts anything.
-    final String start = src.substring(
-      src.indexOf('Future<void> _start('),
-      src.indexOf('void _cancel('),
-    );
+    final String start = DartSource.file(
+      'tool/sched/sched_auto_gate.dart',
+    ).bodyCode('_start');
     expect(start, contains('if (pr.fork) {'));
     expect(
       start.indexOf('if (pr.fork) {'),

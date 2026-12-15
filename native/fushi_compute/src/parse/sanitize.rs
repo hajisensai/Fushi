@@ -13,7 +13,7 @@
 //! 3. [STEP_STRIP_IMAGE_LOADING] 去掉正文 `<img>` 的 `loading` 属性（插图一律 eager）；
 //! 4. [STEP_BODY_IMAGES] 合并前导插图插到 `<body …>` 之后（TODO-1174）；
 //! 5. [STEP_READER_HEAD] 阅读器 head 注入（`<head>` 后 / `</head>` 前）；
-//! 6. [CHAPTER_DOCUMENT] 输出最前面放 [STANDARDS_DOCTYPE]（整章文档恒为标准模式，BUG-6162）。
+//! 6. [CHAPTER_DOCUMENT] 输出最前面放 [STANDARDS_DOCTYPE]（整章文档恒为标准模式，BUG-6189）。
 //!
 //! ## 与 Dart 正则的等价性
 //! 旧正则都是**非 unicode 模式**（按 UTF-16 码元匹配）。这里按 UTF-8 字节扫描，等价的理由：
@@ -56,7 +56,7 @@ pub const WANT_TEXT_MAP: u32 = 0x200;
 /// 之前，WebView 与映射表解析器都按标准模式（no-quirks）建树。整章下发与离线建映射表两个
 /// 入口都置这一位；单步片段入口不置（输出仍与旧实现逐字节一致）。
 pub const CHAPTER_DOCUMENT: u32 = 0x400;
-/// 整章文档的 doctype（BUG-6162）。XHTML 按 XML 解析时没有怪异模式；当 `text/html` 下发后
+/// 整章文档的 doctype（BUG-6189）。XHTML 按 XML 解析时没有怪异模式；当 `text/html` 下发后
 /// 文档模式由**第一个** DOCTYPE token 决定（HTML 标准 13.2.6.4.1 "initial" 插入模式），缺声明、
 /// 或声明是 HTML 4.01 Transitional / XHTML 1.0 Transitional 之类都会落进 quirks /
 /// limited-quirks。所以不去识别、也不改写作者写了什么，而是无条件把这一个声明放在最前面：

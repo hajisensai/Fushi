@@ -1,4 +1,4 @@
-## BUG-6162 · XHTML 章节当 text/html 下发后不进标准模式（缺 DOCTYPE 或带 Transitional 声明）
+## BUG-6189 · XHTML 章节当 text/html 下发后不进标准模式（缺 DOCTYPE 或带 Transitional 声明）
 - **报告**：2026-12-14（GitHub #5146，拍板项 NzzR_qvds3；外部 PR #5200 首修，内部接手补完）
 - **真实性**：✅ 真 bug。根因：`native/fushi_compute/src/parse/sanitize.rs` 的 `sanitize_chapter` 原先把章节原文直接拼出去，而 XHTML 按 XML 解析时没有怪异模式，当 text/html 下发后文档模式却由第一个 DOCTYPE token 决定（判据 `native/fushi_compute/src/parse/html5lib/parser.rs` 的 `initial_doctype`）：缺声明、HTML 4.01 Transitional（无 system id）、名字不是 html 的声明落 quirks，XHTML 1.0 Transitional 落 limited-quirks。Chrome 中正文 28px 时表格文字只有 16px。
 - **[x] ① 已修复** — 整章文档入口（`CHAPTER_DOCUMENT`）无条件在输出最前面放 `<!DOCTYPE html>`：不识别、不改写章节自带的声明，作者的 DOCTYPE 排在后面按 HTML 标准被忽略，所以没有「哪些声明要换」的判据可以写错。Dart 绑定拆成 `ReaderSanitizeNative.chapterDocument`（整章：恒带 doctype + 映射表）与 `chapterHtml`（片段：逐字节不变、拿不到映射表），下发与离线建映射表都只能经前者，两边的树不可能一个带 doctype、一个不带。

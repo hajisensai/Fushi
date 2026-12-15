@@ -23,6 +23,7 @@ import 'package:fushi/src/sync/sync_settings_schema.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/pump_real_until.dart';
 import '../helpers/test_platform_services.dart';
 
 /// 云备份页那几行自绘行的控制通道入口（BUG-6161）：同步方式、WebDAV / FTP / SFTP
@@ -321,19 +322,20 @@ void main() {
       },
       body: row.builder,
     );
-    Future<void> settle() async {
-      for (int i = 0; i < 5; i++) {
-        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-        await tester.pump();
-      }
-    }
-
     List<String> fieldTexts() => tester
         .widgetList<EditableText>(find.byType(EditableText))
         .map((EditableText e) => e.controller.text)
         .toList();
+    bool fieldsAre(String url, String user) {
+      final List<String> texts = fieldTexts();
+      return texts.length >= 2 && texts[0] == url && texts[1] == user;
+    }
 
-    await settle();
+    await pumpRealUntil(
+      tester,
+      () => fieldsAre('https://old.local/dav', 'old'),
+      what: 'WebDAV 表单读出库里的旧值',
+    );
     expect(fieldTexts().take(2), <String>['https://old.local/dav', 'old']);
 
     await tester.runAsync(
@@ -342,7 +344,11 @@ void main() {
         'username': 'cli',
       }),
     );
-    await settle();
+    await pumpRealUntil(
+      tester,
+      () => fieldsAre('https://new.local/dav', 'cli'),
+      what: '开着的表单跟着 CLI 写入的真值重读',
+    );
     expect(fieldTexts().take(2), <String>[
       'https://new.local/dav',
       'cli',
@@ -350,7 +356,11 @@ void main() {
 
     // 用户接着改密码：onChanged 存整份表单，地址与账号必须是 CLI 写入的新值。
     await tester.enterText(find.byType(EditableText).at(2), 'pw');
-    await settle();
+    await pumpRealUntilAsync(
+      tester,
+      () async => await tester.runAsync(repo.getWebDavPassword) == 'pw',
+      what: '改密码的 onChanged 存下整份表单',
+    );
     await tester.runAsync(() async {
       expect(await repo.getWebDavUrl(), 'https://new.local/dav');
       expect(await repo.getWebDavUsername(), 'cli');

@@ -43,6 +43,10 @@ void main() {
       // GitHub Actions' $GITHUB_OUTPUT (a few key=value lines per step),
       // owned and discarded by the runner per step.
       'tool/unit_status_ci.dart',
+      // <state>/auto-gate/pr-<N>-<sha12>.log: one auto-claimed local_gate
+      // run's output per (PR, head SHA) (the ledger does not start a settled
+      // SHA again), swept after kAutoGateKeepFor.
+      'tool/sched/sched_auto_gate.dart',
     };
     final List<String> offenders = <String>[];
     int seen = 0;

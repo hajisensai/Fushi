@@ -1,7 +1,6 @@
-// tests-for-changes: fushi/lib/**, packages/*/lib/**
-
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/product_source_roots.dart';
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
 
@@ -10,12 +9,8 @@ import '../helpers/source_corpus.dart';
 /// 原先 Dart 侧直接调 material_color_utilities 的量化器与 Score，搬走后不留回退；
 /// 这里守住它不被写回来。
 void main() {
-  final List<SourceFile> files = <SourceFile>[
-    ...dartSourcesUnder('lib'),
-    ...dartSourcesUnder(
-      '../packages',
-    ).where((SourceFile f) => f.path.contains('/lib/')),
-  ];
+  // app 的 lib 与各包的 lib（扫描面声明在 product_source_roots.dart）。
+  final List<SourceFile> files = productDartSources();
 
   test('no Dart-side quantizer / Score in app or package code', () {
     expectScanScale(

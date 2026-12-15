@@ -1,6 +1,6 @@
 // 沉浸制卡（`mineImmersionPayload`：浏览器扩展 /api/mine、手机遥控、网页视频页经主机制卡，
 // app 内浏览器扩展查词弹窗经本机制卡）必须按本次覆盖项（「高级制卡」/ 制卡按钮方案）出卡。
-// BUG-6160 附带：此前这里从不读覆盖项，「不要图片 / 不要音频」在这些入口上一律不生效。
+// BUG-6186 附带：此前这里从不读覆盖项，「不要图片 / 不要音频」在这些入口上一律不生效。
 //
 // 守的是「这一类」：管线里**每一处**造落卡请求的地方（YouTube / bilibili 的
 // `ImmersionMiningRequest(`、Netflix / 通用兜底的 `buildImmersionRequest(`）都要带上

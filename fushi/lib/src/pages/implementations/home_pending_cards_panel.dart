@@ -8,43 +8,15 @@
 /// 本文件只排内容层，与设计系统无关。
 library;
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/anki/anki_view_model.dart'
-    show pendingMineCountProvider;
 import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/pages/implementations/home_widget_frame.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-
-/// 首页「待发卡片」小组件的 Riverpod 装配：订阅待发队列张数
-/// （[pendingMineCountProvider]，队列表一变就重读），画 [HomePendingCardsPanel]。
-class HomePendingCardsCard extends ConsumerWidget {
-  const HomePendingCardsCard({
-    super.key,
-    required this.onOpen,
-    this.poster = false,
-  });
-
-  /// 点块本身：进待发卡片列表。
-  final VoidCallback onOpen;
-
-  /// true = 海报色块外观。
-  final bool poster;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    return HomePendingCardsPanel(
-      count: ref.watch(pendingMineCountProvider).valueOrNull,
-      onOpen: onOpen,
-      poster: poster,
-    );
-  }
-}
 
 /// 「待发卡片」小组件本体（只管画，数据由调用方给）。
 ///

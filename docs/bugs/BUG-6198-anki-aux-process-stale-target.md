@@ -1,4 +1,4 @@
-## BUG-6165 · 辅助进程在切换「Anki 应用」后仍读旧选择
+## BUG-6198 · 辅助进程在切换「Anki 应用」后仍读旧选择
 - **报告**：2026-12-15（外部 PR #5240（Dorothy-ARM，kuma3 Anki / 并行版 AnkiDroid 兼容）带出，接手分支 dec/takeover-pr5240 核实）
 - **真实性**：✅ 真 bug（根因 `fushi/android/app/src/main/java/app/fushi/reader/AnkiDroidTarget.java:164`（develop）：选择存在 SharedPreferences，每个进程各缓存一份、互不通知；`:popup` / `:second_screen` 常驻时读到的是自己启动时的快照）
 - **[x] ① 已修复** — 选择改存 `noBackupFilesDir/fushi_anki_target_preferred`，`AnkiDroidTarget.preferredPackage` 每次直接读盘、写入走临时文件 + 原子 move；旧 SharedPreferences 只在新文件不存在时读、首次写入时删除。不经主进程中转（原 PR 的 `AnkiTargetStateProvider` 方案会在主进程没跑时把它冷启动），提交 fdf1891735b

@@ -5712,7 +5712,7 @@ class _TexthookerLineTextState extends State<_TexthookerLineText> {
       // Wrap does not force a new row for a newline inside a word, so split
       // into rows while preserving each glyph's UTF-16 index in the full line.
       final List<List<(int, String)>> rows = _indexedWordRows(widget.words);
-      // 每行的排布方向取自这一行的内容，不继承界面方向（BUG-6163）：阿拉伯语界面
+      // 每行的排布方向取自这一行的内容，不继承界面方向（BUG-6191）：阿拉伯语界面
       // 下的日文 / 英文台词照样从左往右。
       Widget buildRow(List<(int, String)> row) => ContentDirectionWrap(
         texts: <String>[for (final (int _, String word) in row) word],

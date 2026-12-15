@@ -154,16 +154,21 @@ void main() {
       if (hint == null) continue;
       String? verb;
       String prefix = '';
-      for (final RegExpMatch m in RegExp(r'`([^`]+)`').allMatches(hint)) {
-        final String seg = m.group(1)!.trim();
-        final RegExpMatch? cfg = RegExp(
-          r'^config (set|run) (\S+)$',
-        ).firstMatch(seg);
-        if (cfg != null) {
-          verb = cfg.group(1);
-          final String key = cfg.group(2)!;
+      // 指路是给人看的文案：反引号里的一段是一条命令 / 键（奇数下标的段）。
+      final List<String> quoted = hint.split('`');
+      for (int i = 1; i < quoted.length - 1; i += 2) {
+        final String seg = quoted[i].trim();
+        if (seg.isEmpty) continue;
+        final List<String> cfg = seg.split(' ');
+        if (cfg.length == 3 &&
+            cfg[0] == 'config' &&
+            (cfg[1] == 'set' || cfg[1] == 'run') &&
+            cfg[2].isNotEmpty &&
+            !cfg[2].contains(RegExp(r'\s'))) {
+          verb = cfg[1];
+          final String key = cfg[2];
           prefix = key.substring(0, key.lastIndexOf('.') + 1);
-          checkKey(item.id, verb!, key);
+          checkKey(item.id, cfg[1], key);
           continue;
         }
         if (verb != null && RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(seg)) {
@@ -247,7 +252,7 @@ void main() {
     }
   });
 
-  testWidgets('BUG-6161 misc：带参数 / 播放中动作的自绘行都声明了带 run 的 cliAction', (
+  testWidgets('BUG-6187 misc：带参数 / 播放中动作的自绘行都声明了带 run 的 cliAction', (
     WidgetTester tester,
   ) async {
     await captureContext(tester);
@@ -380,7 +385,7 @@ void main() {
 }
 
 /// 没有控制通道入口的自绘行（见「没有控制通道入口的自绘行与点名清单相等」），分两类：
-/// 纯展示 / 待补（BUG-6161 登记，补一个删一个）。
+/// 纯展示 / 待补（BUG-6187 登记，补一个删一个）。
 const List<String> _kCliLessCustomRows = <String>[
   // ── 纯展示：预览、版本号、说明、一次性提示，没有可在 CLI 上做的事 ──
   'lookup.popup_size_preview',

@@ -407,7 +407,7 @@ void main() {
     expect(await library.seriesWorksInLibrary(), isEmpty);
   });
 
-  group('BUG-6165：按叶子 id 加入所属作品（合集详情页的远端成员）', () {
+  group('BUG-6196：按叶子 id 加入所属作品（合集详情页的远端成员）', () {
     test('集回溯到剧、整部剧入库进剧名合集；同剧其余叶子不再联网', () async {
       browser.details['e1'] = _episode('e1', 1, 1);
       browser.details['e3'] = _episode('e3', 2, 1);

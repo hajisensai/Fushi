@@ -31,7 +31,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 ///   生效），`headEnd` 紧贴 `</head>` 之前（阅读器样式在 `!important` 平局中胜出，阅读器
 ///   viewport meta 排在书自带的之后——WebKit 取最后一个）。没有 `</head>` 时两段都放 `<head>`
 ///   后；没有 `<head>` 时前置到整篇之前。
-/// - **标准模式**（只在整章入口 [buildChapterHtml] / [chapterTextMap]，BUG-6162）：输出最前面
+/// - **标准模式**（只在整章入口 [buildChapterHtml] / [chapterTextMap]，BUG-6189）：输出最前面
 ///   恒为 `<!DOCTYPE html>`。XHTML 按 XML 解析时没有怪异模式，当 text/html 下发后却由第一个
 ///   DOCTYPE 定文档模式——缺声明落 quirks（表格不继承字号、行盒 strut 与百分比高度规则都
 ///   不同），HTML 4.01 / XHTML 1.0 Transitional 落 quirks / limited-quirks。所以不看章节自带

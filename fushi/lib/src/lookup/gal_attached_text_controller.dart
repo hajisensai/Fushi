@@ -783,7 +783,7 @@ class GalAttachedTextController extends ChangeNotifier {
     // display-mode switch): the client arrives with a later state event, so
     // this is a wait, not a failure. It is deliberately NOT read off
     // `inspection.status`: a new surface epoch always starts with the shield
-    // handshake reset, and the status string may name that instead (BUG-6057).
+    // handshake reset, and the status string may name that instead (BUG-6183).
     final bool clientPending = client == null;
     _exePath = GalLookupSurfaceProfileV1.normalizeExePath(exePath);
     _exeSha256 = GalLookupSurfaceProfileV1.normalizeSha256(exeSha256);

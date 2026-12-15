@@ -420,7 +420,7 @@ void main() {
     );
   });
 
-  // BUG-6163：台词行逐词 Wrap、词内逐字 Row 的方向取自内容。阿拉伯语 / 希伯来语
+  // BUG-6191：台词行逐词 Wrap、词内逐字 Row 的方向取自内容。阿拉伯语 / 希伯来语
   // 界面下英文台词不倒排；希伯来文台词在任何界面下都从右往左，行里嵌的英文词
   // 词内仍从左往右。
   for (final TextDirection ui in TextDirection.values) {

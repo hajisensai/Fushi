@@ -5,7 +5,7 @@ import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:test/test.dart';
 
-/// BUG-6162：XHTML 章节当 text/html 下发，文档模式由第一个 DOCTYPE 决定。整章入口
+/// BUG-6189：XHTML 章节当 text/html 下发，文档模式由第一个 DOCTYPE 决定。整章入口
 /// （下发给 WebView 的 [ReaderResourceSanitizer.buildChapterHtml] 与离线建映射表的
 /// [ReaderResourceSanitizer.chapterTextMap]）必须恒为标准模式，且两边映射表同源；单步
 /// 片段入口不加 doctype。Rust 侧 `chapter_document_is_always_standards_mode` 用解析器的

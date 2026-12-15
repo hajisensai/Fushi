@@ -164,7 +164,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final EpubExtractRoot? root = _session.root;
     if (uri == null || root == null) return null;
     if (uri.host != ReaderFushiSource.kHost) return null;
-    // BUG-6169：剥 `/epub/` 与解码只经引擎的单一实现（与资源拦截器同口径，坏转义退回
+    // BUG-6206：剥 `/epub/` 与解码只经引擎的单一实现（与资源拦截器同口径，坏转义退回
     // 原文而不是抛错）。
     final String? epubPath = epubPathOfResourceUrlPath(uri.path);
     if (epubPath == null) return null;

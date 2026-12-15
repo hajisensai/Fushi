@@ -1,6 +1,6 @@
 # Bundle the full 7-Zip (7z.exe + 7z.dll) into the Windows release. The app
 # itself no longer runs 7-Zip: zip / 7z / rar imports are unpacked by the
-# native fushi_compute library on every platform (BUG-6165). What still uses
+# native fushi_compute library on every platform (BUG-6197). What still uses
 # this bundle is the Explorer thumbnail handler (native/fushi_shell_thumbs),
 # which loads <app>\7za\7z.dll for rar / 7z covers.
 #

@@ -54,7 +54,7 @@ void main() {
   });
 
   // 竖排三种 view mode 的**生产**装配，供 `tcy_style_change_probe.mjs` 在真 Chromium 里走
-  // 真实的「首次布局 → 揭幕 → 换样式」路径（BUG-6165）。每个 mode 一份
+  // 真实的「首次布局 → 揭幕 → 换样式」路径（BUG-6194）。每个 mode 一份
   // fushi_style_change_vertical_<mode>.json：
   // - bridge / engine：注入批的事件发送口与完整引擎源码（生产 evaluateJavascript 的同一份）；
   // - config：引擎 config（`readerEngineFixtureConfig`，探针只改视口尺寸）；

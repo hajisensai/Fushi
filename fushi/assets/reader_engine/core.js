@@ -1834,7 +1834,7 @@ R.imageReveal = function(C) {
   // 完全一致 —— 三端（阅读器 WebView / 图片库 / Drift 持久表）共享同一 key，才能双向同步。
   // 用 new URL(raw, baseURI) 折叠 ../ 并解析相对 src → 剥 fushi.local 的 /epub/ 前缀 +
   // decodeURIComponent → 相对路径。host 非本资源域（不该发生）时回退原始串。
-  // BUG-6169：decodeURIComponent 解不开（`%FF` 这类非法 UTF-8 / 坏转义）时回传**解析后的
+  // BUG-6206：decodeURIComponent 解不开（`%FF` 这类非法 UTF-8 / 坏转义）时回传**解析后的
   // 整条资源 URL**，交 Dart `ImageRevealKey.normalize` 经引擎的 decodeEpubHrefComponent
   // 解（坏转义退回原文，与解析器侧同口径）；回传书里的相对 src 原文会被当成解压根相对
   // 路径，key 与解析器侧对不上。

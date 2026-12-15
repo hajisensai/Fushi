@@ -232,7 +232,7 @@ Set<AudioCue> resolveLookupHighlightOwners({
 /// 底色不会叠出深色接缝。
 ///
 /// 首 / 尾是**逻辑**位置，落在哪条物理边由所在行的 [Directionality] 决定
-/// （BUG-6163）：字幕行按内容方向排布，希伯来 / 阿拉伯行的首字在最右，首字的
+/// （BUG-6191）：字幕行按内容方向排布，希伯来 / 阿拉伯行的首字在最右，首字的
 /// 圆角与外扩就在右边。所以这里全用 start / end，在 [build] 里按行方向解析。
 class SubtitleLookupHighlightBox extends StatelessWidget {
   const SubtitleLookupHighlightBox({
@@ -2644,7 +2644,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     // 构建（Column→Wrap→Row 均按序 build，登记序不变）。crossAxisAlignment 取 start，
     // 与 Wrap run 内默认 WrapCrossAlignment.start 的顶对齐一致（组内混排缩放字形不位移）。
     // 已知极限：单词本身宽过容器时 Row 不再拆词（溢出裁切）——病态输入，接受。
-    // 行与词内的方向都取自内容，不继承界面方向（BUG-6163）：行用
+    // 行与词内的方向都取自内容，不继承界面方向（BUG-6191）：行用
     // [ContentDirectionWrap]、词用 [ContentDirectionRow]，规则与已知限制见那两个类。
     // 两者都按传入顺序持有 children，charWidget 的调用顺序（= 登记序）不变。
     String textOf(List<int> indices) => indices.map((int i) => chars[i]).join();

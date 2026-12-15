@@ -565,7 +565,7 @@ add_dependencies(${BINARY_NAME}
 # What an inspection reports is decided by two independent facts (shield
 # handshake, client geometry). Keep the whole table executable: a first
 # inspection never has an acknowledged handshake, so the empty-client cell
-# must not be reachable only when the handshake is ready (BUG-6057).
+# must not be reachable only when the handshake is ready (BUG-6183).
 add_executable(fushi_windows_attached_inspect_outcome_test
   "tests/attached_inspect_outcome_test.cpp"
 )

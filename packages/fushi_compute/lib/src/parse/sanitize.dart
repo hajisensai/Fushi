@@ -91,7 +91,7 @@ final class ReaderSanitizeNative implements Finalizable {
   static const int _wantTextMap = 0x200;
 
   /// 输入是**整章文档**：输出以 `<!DOCTYPE html>` 开头（排在一切注入内容与原文之前），
-  /// WebView 与映射表解析器都按标准模式建树（BUG-6162）。XHTML 按 XML 解析时没有怪异模式，
+  /// WebView 与映射表解析器都按标准模式建树（BUG-6189）。XHTML 按 XML 解析时没有怪异模式，
   /// 当 text/html 下发后文档模式由第一个 DOCTYPE 决定，所以无条件前置、不看章节自带什么
   /// 声明（缺声明、HTML 4.01 / XHTML 1.0 Transitional 等都一样）。只由 [chapterDocument]
   /// 置上，调用方不直接传：映射表只能经整章入口拿到，所以「映射表的树」与「WebView 的树」

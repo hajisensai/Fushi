@@ -1,6 +1,5 @@
 // ignore_for_file: invalid_use_of_protected_member
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -16,6 +15,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/memory_prefs.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -314,13 +314,9 @@ void main() {
     // 在途时 onChanged 直接 return 会把用户的选择静默吞掉；正确做法是交给
     // chooseAnkiDroidApp 顶掉在途的那次（设置页与 CLI 共用的入口
     // selectAnkiDroidApp 就走它）。
-    final String page = File(
+    final String body = DartSource.library(
       'lib/src/pages/implementations/anki_settings_page.dart',
-    ).readAsStringSync();
-    final int start = page.indexOf('Widget _buildAnkiAppRow(');
-    final int end = page.indexOf('\n  }\n', start);
-    expect(start, greaterThan(-1));
-    final String body = page.substring(start, end);
+    ).bodyCode('_buildAnkiAppRow');
     expect(body, contains('selectAnkiDroidApp(ref, packageName)'));
     expect(body, isNot(contains('isFetching')));
   });

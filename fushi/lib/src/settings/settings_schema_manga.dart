@@ -616,7 +616,7 @@ SettingsSection _mangaSpreadPanelsSection() {
         id: 'manga.mining_sentence_scope',
         title: t.manga_mining_sentence_scope,
         subtitle: t.manga_mining_sentence_scope_hint,
-        icon: Icons.format_quote_outlined,
+        icon: FushiIcons.quote,
         options: <SettingsSegmentOption<String>>[
           SettingsSegmentOption<String>(
             value: MangaMiningSentenceScope.sentence.key,

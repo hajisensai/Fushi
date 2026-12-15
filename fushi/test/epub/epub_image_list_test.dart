@@ -74,7 +74,7 @@ void main() {
             '</body></html>',
       ]);
       // Chapter href is the root-level `ch0.xhtml` (dir = `.`), so `./images/...`
-      // resolves to `images/...`. BUG-6169: [src] is the decoded path —
+      // resolves to `images/...`. BUG-6206: [src] is the decoded path —
       // `ReaderFushiSource.epubUrl` re-encodes it per segment, so a verbatim
       // `%20` used to be requested as `%2520` and 404. The reveal key folds the
       // same decoded path.
@@ -266,7 +266,7 @@ void main() {
   });
 
   group('resolveImageHref', () {
-    test('decodes the markup reference exactly once (BUG-6169)', () {
+    test('decodes the markup reference exactly once (BUG-6206)', () {
       expect(
         resolveImageHref('OEBPS/text/ch1.xhtml', '../images/p%201.png'),
         'OEBPS/images/p 1.png',

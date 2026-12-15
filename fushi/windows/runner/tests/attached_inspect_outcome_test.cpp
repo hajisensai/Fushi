@@ -18,7 +18,7 @@ constexpr HandshakeState kAllHandshakes[] = {
     HandshakeState::kUnavailable,
 };
 
-// BUG-6057：每次绑定都换新 surface epoch、握手清零，所以首次 inspect 的握手
+// BUG-6183：每次绑定都换新 surface epoch、握手清零，所以首次 inspect 的握手
 // 只可能是 kPending / kUnavailable。客户区为空这件事必须在这两格里照样报
 // 出来，否则宿主只看得到「握手未就绪」，窗口恢复后无从知道该等客户区。
 void TestEmptyClientIsReportedWhateverTheHandshake() {

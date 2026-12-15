@@ -14,7 +14,7 @@ namespace fushi::attached_inspect_outcome {
 // A new surface epoch always starts with the handshake reset, so the first
 // inspection of a binding can never be kReady. If the handshake were allowed
 // to decide the reply on its own, "client area missing" would be unobservable
-// on exactly the path where it matters (BUG-6057). Hence:
+// on exactly the path where it matters (BUG-6183). Hence:
 //  - reference_client_available follows geometry alone. The host waits for
 //    the client on that fact, never on the status string.
 //  - Missing geometry also names the status, the same precedence SyncToTarget

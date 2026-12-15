@@ -426,7 +426,7 @@ class ReaderFushiSource extends ReaderMediaSource {
   // HBK-AUDIT-127: percent-encode the href when building the URL so it is
   // symmetric with the consumer side, which decodes the whole post-'/epub/'
   // path once through `epubPathOfResourceUrlPath` (fushi_engine epub_book.dart,
-  // BUG-6169) — [href] must therefore be the already-decoded path.
+  // BUG-6206) — [href] must therefore be the already-decoded path.
   // Encoding per path segment (and rejoining with '/') preserves the path
   // structure while escaping spaces and literal '%' (which a raw href would
   // leave to be mis-decoded or to throw on decode). Mirrors fontUrl's encoding.

@@ -14,7 +14,7 @@ import '../helpers/ast_receiver.dart';
 import '../helpers/pref_key_source_scan.dart' show enclosingDeclarationPath;
 import '../helpers/source_corpus.dart';
 
-/// BUG-6169 守卫：EPUB 书内引用（href / src / 阅读器 `/epub/` URL 的 path 与锚点）的
+/// BUG-6206 守卫：EPUB 书内引用（href / src / 阅读器 `/epub/` URL 的 path 与锚点）的
 /// percent 解码只有一份实现，`decodeEpubHrefComponent`
 /// （packages/fushi_engine/lib/epub/epub_book.dart）。
 ///

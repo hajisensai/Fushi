@@ -196,7 +196,7 @@ class MediaServerVideoLibrary {
     MediaServerItem work,
   ) async => (await addMissing(browser, work, userIntent: true)).length;
 
-  /// 按服务器**叶子** id（集 / 电影）把它们所属的作品加入媒体库（BUG-6165）。
+  /// 按服务器**叶子** id（集 / 电影）把它们所属的作品加入媒体库（BUG-6196）。
   ///
   /// 合集详情页里「只在服务器上、本机没有行」的远端成员只带叶子 id（清单条目
   /// [RemoteVideoInfo] 不含剧 id），入库却以作品为单位（[addToLibrary]：整部剧

@@ -392,6 +392,10 @@ import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/mining/mining_destination_chooser.dart'
+    show MiningDestinationHost;
+import 'package:fushi/src/sync/manual_sync_preflight.dart'
+    show ManualSyncPreflightHost;
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/settings/settings_schema.dart'
     show resetSettingsSchemaCache;
@@ -879,7 +883,9 @@ class AppModel
         AppHostSelfUpdaterContext,
         LookupAudioHost,
         SyncHostContext,
-        RestorePointActionsHost {
+        RestorePointActionsHost,
+        MiningDestinationHost,
+        ManualSyncPreflightHost {
   /// Platform-specific service implementations, injected at construction.
   @override
   final PlatformServices platformServices;
@@ -6416,6 +6422,7 @@ class AppModel
       ? prefsRepo.popupBottomDocked
       : prefsRepo.popupBottomDockedIn(module);
 
+  @override
   Future<void> setModuleEnabled(ModuleId module, bool value) async {
     await prefsRepo.setModuleEnabled(module, value);
     // SRS 的「今天」与统计页共用日界 stats_day_reset_hour（设计铁律 G）。SRS 默认凌晨 4 点（与 Anki 一致），
@@ -6655,6 +6662,7 @@ class AppModel
   /// 本机制卡此刻落到哪里（[resolveMiningDestination] 的唯一 app 侧装配：模块开关 + 叠作品
   /// 会话的挖词目标 + 「制卡到已配对设备」）。装饰链、设置显隐、小组件、首页目标、弹窗标记
   /// 都只读它（经 `miningDestinationProvider`），不再各自拼 `srsMiningTarget == srs`。
+  @override
   MiningDestination get miningDestination => resolveMiningDestination(
     localMiningInputs(
       srsModuleEnabled: moduleVisibility.isEnabled(ModuleId.srs),

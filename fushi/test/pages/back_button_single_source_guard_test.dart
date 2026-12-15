@@ -1,6 +1,8 @@
-import 'dart:io';
+// tests-for-changes: fushi/lib/src/**
 
 import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// 拍板项 2NHqfoODxG「各界面按钮位置不一致（原盘菜单 vs 合集菜单）」：返回键 / 顶栏
 /// 在各页各写一份，图标（`Icons.arrow_back` vs `FushiIcons.back`）、文案
@@ -19,15 +21,12 @@ import 'package:flutter_test/flutter_test.dart';
 /// 只扫代码，不扫注释：注释里提到旧写法（如 `fushi_icons.g.dart` 的「取代
 /// Icons.arrow_back」）不是违规。
 void main() {
-  final Directory lib = Directory('lib/src');
+  // 生成文件（`fushi_icons.g.dart` 等）不在语料里：守卫管手写代码。注释掩成等长空白
+  // （共享词法掩码，行 + 块注释一起掩），注释里提到旧写法不算违规。
   final List<({String path, String code})> sources =
       <({String path, String code})>[
-        for (final FileSystemEntity e in lib.listSync(recursive: true))
-          if (e is File && e.path.endsWith('.dart'))
-            (
-              path: e.path.replaceAll('\\', '/'),
-              code: _stripComments(e.readAsStringSync()),
-            ),
+        for (final SourceFile f in dartSourcesUnder('lib/src'))
+          (path: f.path, code: f.masked),
       ];
 
   List<String> offenders(
@@ -95,9 +94,3 @@ void main() {
     );
   });
 }
-
-/// 去掉 `/* … */` 与 `//` 注释（含 `///` 文档注释），只留代码。字符串里的 `//`
-/// 会被一并截掉——只可能少报，不会多报。
-String _stripComments(String source) => source
-    .replaceAll(RegExp(r'/\*[\s\S]*?\*/'), '')
-    .replaceAll(RegExp(r'//[^\n]*'), '');

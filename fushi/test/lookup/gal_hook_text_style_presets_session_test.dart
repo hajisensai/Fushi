@@ -184,6 +184,8 @@ void main() {
     await controller.start(appModel: await memoryPrefsAppModel());
     await attach(1);
     textService.appendLine('一行目', source: TexthookerLineSource.websocket);
+    // 屏障：isVisible 就是 native `show` 的返回值（`_visible = await …show(…)`），它变真时
+    // show 已带着字号发出；这局游戏的方案在 show 之前已 await 换上（含偏好回写）。
     await untilReal(() => controller.isVisible, what: 'overlay did not show');
 
     expect(lastArgs('show')['fontSize'], 44.0);
@@ -206,6 +208,8 @@ void main() {
     await controller.start(appModel: await memoryPrefsAppModel());
     await attach(2);
     textService.appendLine('一行目', source: TexthookerLineSource.websocket);
+    // 屏障：isVisible 就是 native `show` 的返回值（`_visible = await …show(…)`），它变真时
+    // show 已带着字号发出；这局游戏的方案在 show 之前已 await 换上（含偏好回写）。
     await untilReal(() => controller.isVisible, what: 'overlay did not show');
 
     expect(lastArgs('show')['fontSize'], 36.0);
@@ -226,6 +230,8 @@ void main() {
     await controller.start(appModel: await memoryPrefsAppModel());
     await attach(2);
     textService.appendLine('一行目', source: TexthookerLineSource.websocket);
+    // 屏障：isVisible 就是 native `show` 的返回值（`_visible = await …show(…)`），它变真时
+    // show 已带着字号发出；这局游戏的方案在 show 之前已 await 换上（含偏好回写）。
     await untilReal(() => controller.isVisible, what: 'overlay did not show');
     expect(lastArgs('show')['fontSize'], 30.0);
 

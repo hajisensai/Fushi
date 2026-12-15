@@ -1,4 +1,4 @@
-## BUG-6169 · EPUB 书内链接和目录跳到不同锚点，错误转义可中断解析
+## BUG-6206 · EPUB 书内链接和目录跳到不同锚点，错误转义可中断解析
 - **报告**：2026-12-15（阅读器自查；外部 PR #5260，作者 shiaho777，内部接手修完）
 - **真实性**：✅ 真 bug。EPUB 书内引用（href / src / 阅读器 `/epub/` URL 的 path 与锚点）的 percent 解码散在各处、口径各不相同：
   - 内链锚点取 `Uri.fragment` 不解码，目录锚点 `tocHrefFragment` 却解码，同一锚点两条路径给出不同 id（原 `packages/fushi_engine/lib/epub/epub_book.dart` `resolveInternalLink`）；

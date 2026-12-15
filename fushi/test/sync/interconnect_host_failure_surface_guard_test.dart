@@ -89,9 +89,11 @@ void main() {
       '  Future<void> _setTlsEnabled(bool v)',
     );
     expect(containsIdentifierCall(tls, '_applyStartOutcome'), isTrue);
+    // 成功 / 失败的分流判据与 CLI 共用 `interconnectTlsRepairHintApplies`（失败不提示重新配对，
+    // 它的三种结局由 interconnect_settings_cli_test 逐个钉住）；这里只钉设置页先过这个判据再提示。
     final int outcomeAt = maskComments(
       tls,
-    ).indexOf('outcome is! FushiServerStarted');
+    ).indexOf('interconnectTlsRepairHintApplies(outcome)');
     final int hintAt = maskComments(
       tls,
     ).indexOf('t.sync_server_tls_repair_hint');

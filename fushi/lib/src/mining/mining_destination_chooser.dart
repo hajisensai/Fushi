@@ -22,8 +22,9 @@ import 'package:fushi_engine/srs/srs_mining_target.dart' show SrsMiningTarget;
 
 import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart'
     show MiningDestinationChoiceOutcome;
-import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/module_id.dart' show ModuleId;
+import 'package:fushi/src/platform/platform_services.dart';
+import 'package:fushi/src/models/module_id.dart'
+    show ModuleId, ModuleVisibility;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/utils/misc/error_log_service.dart'
@@ -63,6 +64,24 @@ final class MiningDestinationUnasked extends MiningDestinationAnswer {
   const MiningDestinationUnasked();
 }
 
+/// 去向选择要从宿主读写的几样东西（AppModel 实现）：此刻的落点、探本机 Anki、复习模块开关。
+///
+/// 窄接口而不是整个 AppModel：本文件被制卡链（`anki_view_model`）import，直接读 AppModel 会把
+/// 它连进 lib/ 的大 import 环（import_cycle_guard_test）。
+abstract interface class MiningDestinationHost {
+  /// 本机制卡此刻落到哪里。
+  MiningDestination get miningDestination;
+
+  /// 探本机 Anki 用的平台服务。
+  PlatformServices get platformServices;
+
+  /// 各模块此刻开没开。
+  ModuleVisibility get moduleVisibility;
+
+  /// 打开 / 关掉 [module]。
+  Future<void> setModuleEnabled(ModuleId module, bool value);
+}
+
 /// 问用户去向的 UI（`main.dart` 注册）。
 typedef MiningDestinationAsker = Future<MiningDestinationAnswer> Function();
 
@@ -79,7 +98,7 @@ final class MiningDestinationChooser {
 
   /// 去向选择层在本机没有 Anki 时调：问用户并把选择写进 [prefs]（本机的偏好仓库）。
   Future<MiningDestinationChoiceOutcome> chooseForMining(
-    AppModel app,
+    MiningDestinationHost app,
     PreferencesRepository prefs,
   ) async {
     final MiningDestinationAnswer answer = CtlCall.current != null
@@ -107,7 +126,10 @@ final class MiningDestinationChooser {
   ///
   /// 这期间装好了本机 Anki 就不问，退回普通的待选：下次制卡照常先探测本机 Anki。用户关掉
   /// 提醒同样退回普通的待选，不在每次回前台时纠缠，下次制卡再问。
-  Future<void> promptIfDue(AppModel app, PreferencesRepository prefs) async {
+  Future<void> promptIfDue(
+    MiningDestinationHost app,
+    PreferencesRepository prefs,
+  ) async {
     final MiningDestination destination = app.miningDestination;
     if (destination is! ChoicePendingDestination || !destination.promptDue) {
       return;
@@ -141,7 +163,7 @@ final class MiningDestinationChooser {
     return _asking ??= ask().whenComplete(() => _asking = null);
   }
 
-  static Future<bool> _localAnkiPresent(AppModel app) async {
+  static Future<bool> _localAnkiPresent(MiningDestinationHost app) async {
     try {
       return await app.platformServices
           .createAnkiRepository()
@@ -165,7 +187,7 @@ final class MiningDestinationChooser {
 /// （`PreferencesRepository.setSrsMiningTarget` 在定过本机落卡目标的设备上改的就是它）。
 /// 守卫：`mining_destination_choice_test.dart`「选择只写设备本地键」。
 Future<void> applyMiningDestinationOption(
-  AppModel app,
+  MiningDestinationHost app,
   PreferencesRepository prefs,
   MiningDestinationOption option,
 ) async {
