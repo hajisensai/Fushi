@@ -17,3 +17,4 @@
   `look forward to`、高亮覆盖整个短语；`white-space: pre` 段落同一文本点 look，扫描串只有 `look`、词头只有 look（换行仍是终点）。
   runner 退出码 0、`+1: All tests passed!`。证据：`D:\fushi-wt\verify-evidence\pr5247-en-normalize-20261215\`
   （`en-normalize.json` 逐条记录扫描串 / 词头，`screenshots/en-lookup-<mode>-look-*.png` 为 CDP 抓的真实像素）。
+  2026-12-15 WebKit 复测通过（Mac，macOS 27.2 真 app，WKWebView，`flutter test integration_test/en_lookup_normalize_verify_itest.dart -d macos`，系统语言 zh-Hans，同一份焦点驱动 itest，PR 头 e63b0eba26b）：paginated / continuous / vn 三模式 `look`⏎`forward to`（white-space: normal）扫描串 `look\nforward to it.`、首条词头 `look forward to`；`white-space: pre` 段扫描串只有 `look`、词头只有 look。退出码 0、`+1: All tests passed!`。证据：`D:\fushi-wt\verify-evidence\pr5247-en-normalize-mac-20261215\`（`en-normalize.json`、`screenshots/en-lookup-<mode>-look-*.png`、`command.log`）。
