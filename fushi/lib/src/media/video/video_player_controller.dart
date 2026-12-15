@@ -698,6 +698,11 @@ class VideoPlayerController extends ChangeNotifier
   bool _hdrSourceIsHdr = false;
   bool _hdrSourceIsDolbyVision = false;
   bool _sourceDolbyVisionHint = false;
+
+  /// 已按哪种片源下发 Apple 的 `target-peak`（[resolveTextureHdrTargetPeakProperties]）。
+  /// 开片按 SDR 下发并复位；`video-params` 判出 HDR 后改写。与 [_hdrSourceIsHdr] 分开
+  /// 记：后者跨文件保留上次判断（Windows HDR 输出用），而开片下发的是 SDR 值。
+  bool _appliedTargetPeakSourceHdr = false;
   HdrOutputChannel? _hdrOutputChannel;
 
   /// 重判串行链：`video-params` 会连发多次（每次解码器重配都发一次），若并发重判，
@@ -3526,6 +3531,7 @@ class VideoPlayerController extends ChangeNotifier
       effective,
       playbackSpeed: _lastSpeed,
       outputVolume: _outputVolume,
+      sourceHdr: _appliedTargetPeakSourceHdr,
     );
     _appliedAudioSpdif = resolveAudioSpdif(
       passthrough: effective.audioPassthrough,
@@ -4097,6 +4103,9 @@ class VideoPlayerController extends ChangeNotifier
     final double initialOutputVolume = initialVolume
         .clamp(0.0, maxVolume)
         .toDouble();
+    // 片源动态范围此时还不知道：按 SDR 下发，`video-params` 到位后由
+    // [_syncHdrTargetPeak] 改写。
+    _appliedTargetPeakSourceHdr = false;
     await applyMpvConfigToPlayer(
       player,
       effectiveMpvConfig,
@@ -5956,6 +5965,8 @@ class VideoPlayerController extends ChangeNotifier
     final bool dolbyVision =
         requiresDolbyVisionReshape(params.colormatrix) ||
         _sourceDolbyVisionHint;
+    // Apple：HDR 片源的映射白点对齐系统播放器（每个文件都要判，不看 unchanged）。
+    unawaited(_syncHdrTargetPeak(hdr || dolbyVision));
     final bool unchanged =
         hdr == _hdrSourceIsHdr && dolbyVision == _hdrSourceIsDolbyVision;
     _hdrSourceIsHdr = hdr;
@@ -5969,6 +5980,20 @@ class VideoPlayerController extends ChangeNotifier
       'dolbyVision=$dolbyVision',
     );
     unawaited(_evaluateHdrOutput());
+  }
+
+  /// 按片源动态范围改写 Apple 的 `target-peak`（[resolveTextureHdrTargetPeakProperties]），
+  /// 与已下发的一致时不动。用户在 mpv.conf 里自己写了 `target-peak` 的以它为准。
+  Future<void> _syncHdrTargetPeak(bool sourceHdr) async {
+    if (sourceHdr == _appliedTargetPeakSourceHdr) return;
+    _appliedTargetPeakSourceHdr = sourceHdr;
+    final Map<String, String> props = resolveTextureHdrTargetPeakProperties(
+      sourceHdr: sourceHdr,
+    );
+    if (props.isEmpty) return;
+    if (parseMpvConf(_mpvConfig.rawConf).containsKey('target-peak')) return;
+    debugPrint('[hdr] apple target-peak sourceHdr=$sourceHdr $props');
+    await _setMpvProperties(props);
   }
 
   /// 调用方（远端播放）按服务器元数据声明片源是否 DV P5 类；每次开片前设一次
