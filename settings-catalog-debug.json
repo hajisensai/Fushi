@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 995,
+ "count": 1000,
  "settings": [
   {
    "key": "appearance.language",
@@ -365,8 +365,8 @@
   },
   {
    "key": "study_goals.list",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "list",
+   "type": "list",
    "title": {
     "en": "Your goals",
     "zh-CN": "我的目标"
@@ -374,7 +374,45 @@
    "path": {
     "en": "General › Study timer › Goals › Your goals",
     "zh-CN": "通用 › 学习计时 › 目标 › 我的目标"
-   }
+   },
+   "listOps": [
+    "ls",
+    "add",
+    "set",
+    "rm"
+   ],
+   "fields": [
+    {
+     "name": "metric",
+     "help": "算什么：total / reading / listening / watching / reviews / mined / chars（add 必填）",
+     "required": false
+    },
+    {
+     "name": "period",
+     "help": "daily / weekly / monthly（缺省 daily）",
+     "required": false
+    },
+    {
+     "name": "target",
+     "help": "目标值：时长类是分钟，其余是条数 / 字数（add 必填）",
+     "required": false
+    },
+    {
+     "name": "language",
+     "help": "BCP-47 语言标签（ja / zh-Hans …）；all = 全部语言（缺省）",
+     "required": false
+    },
+    {
+     "name": "days",
+     "help": "生效日：逗号分隔的 1–7（1 = 周一）；all = 每天（缺省）",
+     "required": false
+    },
+    {
+     "name": "position",
+     "help": "移到第几位（0 = 最前）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "study_goals.text_unit",
@@ -868,6 +906,24 @@
    "description": {
     "en": "Video, music and audiobooks always show their own progress bar.",
     "zh-CN": "视频、音乐和有声书总是显示自己的进度条。"
+   },
+   "default": true
+  },
+  {
+   "key": "general.discord_presence_buttons",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Show buttons",
+    "zh-CN": "显示按钮"
+   },
+   "path": {
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
+   },
+   "description": {
+    "en": "Friends see \"My profile\" (your leaderboard page, or \"Get Fushi\" without an account) and \"View title\" under your status. You can't see them on your own profile.",
+    "zh-CN": "好友会在你的状态下面看到「我的主页」（排行榜主页；没有排行榜账号时是「获取 Fushi」）和「查看作品」。自己的资料卡上看不到按钮。"
    },
    "default": true
   },
@@ -1721,8 +1777,8 @@
   },
   {
    "key": "appearance.page_backdrop.preset",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Style",
     "zh-CN": "样式"
@@ -1730,7 +1786,39 @@
    "path": {
     "en": "Appearance › Background and scaling › Page background › Style",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 样式"
-   }
+   },
+   "options": [
+    {
+     "value": "plain",
+     "label": {}
+    },
+    {
+     "value": "confetti",
+     "label": {}
+    },
+    {
+     "value": "mesh",
+     "label": {}
+    },
+    {
+     "value": "arc",
+     "label": {}
+    },
+    {
+     "value": "wave",
+     "label": {}
+    },
+    {
+     "value": "sunny",
+     "label": {}
+    },
+    {
+     "value": "custom",
+     "label": {}
+    }
+   ],
+   "default": "mesh",
+   "help": "背景预设；custom 需先用 config backdrop-image 导入图片"
   },
   {
    "key": "appearance.page_backdrop.strength",
@@ -1850,8 +1938,8 @@
   },
   {
    "key": "appearance.page_backdrop.accent_candidates",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Theme color",
     "zh-CN": "主题色"
@@ -1859,7 +1947,10 @@
    "path": {
     "en": "Appearance › Background and scaling › Page background › Custom image",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 自定义图片"
-   }
+   },
+   "options": [],
+   "default": "",
+   "help": "候选色 #RRGGBB（取值见 options），或候选序号 1..N"
   },
   {
    "key": "appearance.page_backdrop.motion",
@@ -1881,8 +1972,8 @@
   },
   {
    "key": "appearance.page_backdrop.module.home.preset",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Style",
     "zh-CN": "样式"
@@ -1890,12 +1981,48 @@
    "path": {
     "en": "Appearance › Background and scaling › Page background › Per-module backdrops › Home › Style",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 按模块设置 › 首页 › 样式"
-   }
+   },
+   "options": [
+    {
+     "value": "follow",
+     "label": {}
+    },
+    {
+     "value": "plain",
+     "label": {}
+    },
+    {
+     "value": "confetti",
+     "label": {}
+    },
+    {
+     "value": "mesh",
+     "label": {}
+    },
+    {
+     "value": "arc",
+     "label": {}
+    },
+    {
+     "value": "wave",
+     "label": {}
+    },
+    {
+     "value": "sunny",
+     "label": {}
+    },
+    {
+     "value": "custom",
+     "label": {}
+    }
+   ],
+   "default": "follow",
+   "help": "背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片"
   },
   {
    "key": "appearance.page_backdrop.module.books.preset",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Style",
     "zh-CN": "样式"
@@ -1903,12 +2030,48 @@
    "path": {
     "en": "Appearance › Background and scaling › Page background › Per-module backdrops › Books › Style",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 按模块设置 › 书架 › 样式"
-   }
+   },
+   "options": [
+    {
+     "value": "follow",
+     "label": {}
+    },
+    {
+     "value": "plain",
+     "label": {}
+    },
+    {
+     "value": "confetti",
+     "label": {}
+    },
+    {
+     "value": "mesh",
+     "label": {}
+    },
+    {
+     "value": "arc",
+     "label": {}
+    },
+    {
+     "value": "wave",
+     "label": {}
+    },
+    {
+     "value": "sunny",
+     "label": {}
+    },
+    {
+     "value": "custom",
+     "label": {}
+    }
+   ],
+   "default": "follow",
+   "help": "背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片"
   },
   {
    "key": "appearance.page_backdrop.module.manga.preset",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Style",
     "zh-CN": "样式"
@@ -1916,12 +2079,48 @@
    "path": {
     "en": "Appearance › Background and scaling › Page background › Per-module backdrops › Manga › Style",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 按模块设置 › 漫画 › 样式"
-   }
+   },
+   "options": [
+    {
+     "value": "follow",
+     "label": {}
+    },
+    {
+     "value": "plain",
+     "label": {}
+    },
+    {
+     "value": "confetti",
+     "label": {}
+    },
+    {
+     "value": "mesh",
+     "label": {}
+    },
+    {
+     "value": "arc",
+     "label": {}
+    },
+    {
+     "value": "wave",
+     "label": {}
+    },
+    {
+     "value": "sunny",
+     "label": {}
+    },
+    {
+     "value": "custom",
+     "label": {}
+    }
+   ],
+   "default": "follow",
+   "help": "背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片"
   },
   {
    "key": "appearance.page_backdrop.module.video.preset",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Style",
     "zh-CN": "样式"
@@ -1929,12 +2128,48 @@
    "path": {
     "en": "Appearance › Background and scaling › Page background › Per-module backdrops › Video › Style",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 按模块设置 › 视频 › 样式"
-   }
+   },
+   "options": [
+    {
+     "value": "follow",
+     "label": {}
+    },
+    {
+     "value": "plain",
+     "label": {}
+    },
+    {
+     "value": "confetti",
+     "label": {}
+    },
+    {
+     "value": "mesh",
+     "label": {}
+    },
+    {
+     "value": "arc",
+     "label": {}
+    },
+    {
+     "value": "wave",
+     "label": {}
+    },
+    {
+     "value": "sunny",
+     "label": {}
+    },
+    {
+     "value": "custom",
+     "label": {}
+    }
+   ],
+   "default": "follow",
+   "help": "背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片"
   },
   {
    "key": "appearance.page_backdrop.module.music.preset",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Style",
     "zh-CN": "样式"
@@ -1942,12 +2177,48 @@
    "path": {
     "en": "Appearance › Background and scaling › Page background › Per-module backdrops › Music › Style",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 按模块设置 › 音乐 › 样式"
-   }
+   },
+   "options": [
+    {
+     "value": "follow",
+     "label": {}
+    },
+    {
+     "value": "plain",
+     "label": {}
+    },
+    {
+     "value": "confetti",
+     "label": {}
+    },
+    {
+     "value": "mesh",
+     "label": {}
+    },
+    {
+     "value": "arc",
+     "label": {}
+    },
+    {
+     "value": "wave",
+     "label": {}
+    },
+    {
+     "value": "sunny",
+     "label": {}
+    },
+    {
+     "value": "custom",
+     "label": {}
+    }
+   ],
+   "default": "follow",
+   "help": "背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片"
   },
   {
    "key": "appearance.page_backdrop.module.browse.preset",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Style",
     "zh-CN": "样式"
@@ -1956,16 +2227,52 @@
     "en": "Appearance › Background and scaling › Page background › Per-module backdrops › Browse › Style",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 按模块设置 › 浏览 › 样式"
    },
+   "options": [
+    {
+     "value": "follow",
+     "label": {}
+    },
+    {
+     "value": "plain",
+     "label": {}
+    },
+    {
+     "value": "confetti",
+     "label": {}
+    },
+    {
+     "value": "mesh",
+     "label": {}
+    },
+    {
+     "value": "arc",
+     "label": {}
+    },
+    {
+     "value": "wave",
+     "label": {}
+    },
+    {
+     "value": "sunny",
+     "label": {}
+    },
+    {
+     "value": "custom",
+     "label": {}
+    }
+   ],
+   "default": "follow",
    "platforms": [
     "android",
     "windows",
     "macos"
-   ]
+   ],
+   "help": "背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片"
   },
   {
    "key": "appearance.page_backdrop.module.dictionaries.preset",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Style",
     "zh-CN": "样式"
@@ -1973,12 +2280,48 @@
    "path": {
     "en": "Appearance › Background and scaling › Page background › Per-module backdrops › Lookup › Style",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 按模块设置 › 查词 › 样式"
-   }
+   },
+   "options": [
+    {
+     "value": "follow",
+     "label": {}
+    },
+    {
+     "value": "plain",
+     "label": {}
+    },
+    {
+     "value": "confetti",
+     "label": {}
+    },
+    {
+     "value": "mesh",
+     "label": {}
+    },
+    {
+     "value": "arc",
+     "label": {}
+    },
+    {
+     "value": "wave",
+     "label": {}
+    },
+    {
+     "value": "sunny",
+     "label": {}
+    },
+    {
+     "value": "custom",
+     "label": {}
+    }
+   ],
+   "default": "follow",
+   "help": "背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片"
   },
   {
    "key": "appearance.page_backdrop.module.srs.preset",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Style",
     "zh-CN": "样式"
@@ -1986,12 +2329,48 @@
    "path": {
     "en": "Appearance › Background and scaling › Page background › Per-module backdrops › Review › Style",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 按模块设置 › 复习 › 样式"
-   }
+   },
+   "options": [
+    {
+     "value": "follow",
+     "label": {}
+    },
+    {
+     "value": "plain",
+     "label": {}
+    },
+    {
+     "value": "confetti",
+     "label": {}
+    },
+    {
+     "value": "mesh",
+     "label": {}
+    },
+    {
+     "value": "arc",
+     "label": {}
+    },
+    {
+     "value": "wave",
+     "label": {}
+    },
+    {
+     "value": "sunny",
+     "label": {}
+    },
+    {
+     "value": "custom",
+     "label": {}
+    }
+   ],
+   "default": "follow",
+   "help": "背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片"
   },
   {
    "key": "appearance.page_backdrop.page.srs_review.preset",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Style",
     "zh-CN": "样式"
@@ -1999,12 +2378,48 @@
    "path": {
     "en": "Appearance › Background and scaling › Page background › Per-module backdrops › Review › Per-page backdrops › Review screen › Style",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 按模块设置 › 复习 › 按页面设置 › 复习答题页 › 样式"
-   }
+   },
+   "options": [
+    {
+     "value": "follow",
+     "label": {}
+    },
+    {
+     "value": "plain",
+     "label": {}
+    },
+    {
+     "value": "confetti",
+     "label": {}
+    },
+    {
+     "value": "mesh",
+     "label": {}
+    },
+    {
+     "value": "arc",
+     "label": {}
+    },
+    {
+     "value": "wave",
+     "label": {}
+    },
+    {
+     "value": "sunny",
+     "label": {}
+    },
+    {
+     "value": "custom",
+     "label": {}
+    }
+   ],
+   "default": "follow",
+   "help": "背景预设，或 follow = Same as module；custom 需先用 config backdrop-image 导入图片"
   },
   {
    "key": "appearance.page_backdrop.module.games.preset",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Style",
     "zh-CN": "样式"
@@ -2012,12 +2427,48 @@
    "path": {
     "en": "Appearance › Background and scaling › Page background › Per-module backdrops › Game › Style",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 按模块设置 › 游戏 › 样式"
-   }
+   },
+   "options": [
+    {
+     "value": "follow",
+     "label": {}
+    },
+    {
+     "value": "plain",
+     "label": {}
+    },
+    {
+     "value": "confetti",
+     "label": {}
+    },
+    {
+     "value": "mesh",
+     "label": {}
+    },
+    {
+     "value": "arc",
+     "label": {}
+    },
+    {
+     "value": "wave",
+     "label": {}
+    },
+    {
+     "value": "sunny",
+     "label": {}
+    },
+    {
+     "value": "custom",
+     "label": {}
+    }
+   ],
+   "default": "follow",
+   "help": "背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片"
   },
   {
    "key": "appearance.page_backdrop.module.web.preset",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Style",
     "zh-CN": "样式"
@@ -2025,12 +2476,48 @@
    "path": {
     "en": "Appearance › Background and scaling › Page background › Per-module backdrops › Browser › Style",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 按模块设置 › 浏览器 › 样式"
-   }
+   },
+   "options": [
+    {
+     "value": "follow",
+     "label": {}
+    },
+    {
+     "value": "plain",
+     "label": {}
+    },
+    {
+     "value": "confetti",
+     "label": {}
+    },
+    {
+     "value": "mesh",
+     "label": {}
+    },
+    {
+     "value": "arc",
+     "label": {}
+    },
+    {
+     "value": "wave",
+     "label": {}
+    },
+    {
+     "value": "sunny",
+     "label": {}
+    },
+    {
+     "value": "custom",
+     "label": {}
+    }
+   ],
+   "default": "follow",
+   "help": "背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片"
   },
   {
    "key": "appearance.page_backdrop.module.settings.preset",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Style",
     "zh-CN": "样式"
@@ -2038,7 +2525,43 @@
    "path": {
     "en": "Appearance › Background and scaling › Page background › Per-module backdrops › Settings › Style",
     "zh-CN": "外观 › 背景与缩放 › 页面背景 › 按模块设置 › 设置 › 样式"
-   }
+   },
+   "options": [
+    {
+     "value": "follow",
+     "label": {}
+    },
+    {
+     "value": "plain",
+     "label": {}
+    },
+    {
+     "value": "confetti",
+     "label": {}
+    },
+    {
+     "value": "mesh",
+     "label": {}
+    },
+    {
+     "value": "arc",
+     "label": {}
+    },
+    {
+     "value": "wave",
+     "label": {}
+    },
+    {
+     "value": "sunny",
+     "label": {}
+    },
+    {
+     "value": "custom",
+     "label": {}
+    }
+   ],
+   "default": "follow",
+   "help": "背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片"
   },
   {
    "key": "appearance.app_ui_scale",
@@ -2053,8 +2576,8 @@
     "zh-CN": "外观 › 背景与缩放"
    },
    "description": {
-    "en": "Scales the whole interface (text, icons and controls together), 30% to 300%.",
-    "zh-CN": "整体缩放应用界面（文字、图标、控件一起），30% 到 300%。"
+    "en": "Scales the whole interface (text, icons and controls together).",
+    "zh-CN": "整体缩放应用界面（文字、图标、控件一起）。"
    },
    "min": 0.3,
    "max": 3.0,
@@ -2506,7 +3029,7 @@
     "en": "Appearance › Custom layouts › Custom layouts › Novel reader › Reader button layout",
     "zh-CN": "外观 › 自定义布局 › 自定义布局 › 小说阅读器 › 阅读器按钮布局"
    },
-   "default": "{\"wide\":{\"version\":1,\"slots\":{\"topLeft\":[\"back\"],\"topCenter\":[\"title\"],\"topRight\":[\"navigation\",\"audiobook\",\"settings\"],\"bottomLeft\":[],\"bottomCenter\":[],\"bottomRight\":[],\"overflow\":[\"modeToggle\",\"statistics\",\"gallery\",\"fullscreen\",\"bookmarks\",\"jumpHistory\"]},\"removed\":[\"studyTimer\",\"toolbars\",\"audiobookPrev\",\"audiobookPlayPause\",\"audiobookNext\",\"audiobookSeekBack\",\"audiobookSeekForward\",\"audiobookFollow\"]},\"compact\":{\"version\":1,\"slots\":{\"topLeft\":[\"back\"],\"topCenter\":[\"title\"],\"topRight\":[],\"bottomLeft\":[],\"bottomCenter\":[\"navigation\",\"audiobook\",\"settings\",\"statistics\"],\"bottomRight\":[],\"overflow\":[\"modeToggle\",\"gallery\",\"fullscreen\",\"bookmarks\",\"jumpHistory\"]},\"removed\":[\"studyTimer\",\"toolbars\",\"audiobookPrev\",\"audiobookPlayPause\",\"audiobookNext\",\"audiobookSeekBack\",\"audiobookSeekForward\",\"audiobookFollow\"]}}",
+   "default": "{\"wide\":{\"version\":1,\"slots\":{\"topLeft\":[\"back\"],\"topCenter\":[\"title\"],\"topRight\":[\"navigation\",\"audiobook\",\"settings\"],\"bottomLeft\":[],\"bottomCenter\":[],\"bottomRight\":[],\"overflow\":[\"modeToggle\",\"statistics\",\"gallery\",\"fullscreen\",\"bookmarks\",\"jumpHistory\",\"floatingLyric\"]},\"removed\":[\"studyTimer\",\"toolbars\",\"audiobookPrev\",\"audiobookPlayPause\",\"audiobookNext\",\"audiobookSeekBack\",\"audiobookSeekForward\",\"audiobookFollow\"]},\"compact\":{\"version\":1,\"slots\":{\"topLeft\":[\"back\"],\"topCenter\":[\"title\"],\"topRight\":[],\"bottomLeft\":[],\"bottomCenter\":[\"navigation\",\"audiobook\",\"settings\",\"statistics\"],\"bottomRight\":[],\"overflow\":[\"modeToggle\",\"gallery\",\"fullscreen\",\"bookmarks\",\"jumpHistory\",\"floatingLyric\"]},\"removed\":[\"studyTimer\",\"toolbars\",\"audiobookPrev\",\"audiobookPlayPause\",\"audiobookNext\",\"audiobookSeekBack\",\"audiobookSeekForward\",\"audiobookFollow\"]}}",
    "help": "{\"wide\": <布局 JSON，含 slots>, \"compact\": <布局 JSON>}（config get 的输出可改后原样写回）"
   },
   {
@@ -4595,8 +5118,8 @@
   },
   {
    "key": "listening.lyrics.control_layout_editor",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Lyrics mode buttons",
     "zh-CN": "歌词模式按钮"
@@ -4604,7 +5127,9 @@
    "path": {
     "en": "Appearance › Custom layouts › Custom layouts › Audiobook lyrics mode › Lyrics mode buttons",
     "zh-CN": "外观 › 自定义布局 › 自定义布局 › 有声书歌词模式 › 歌词模式按钮"
-   }
+   },
+   "default": "{\"wide\":{\"version\":1,\"slots\":{\"top\":[\"bookMode\",\"swapSides\"],\"toolbar\":[\"speed\",\"avSync\",\"studyTimer\",\"replayCue\",\"mask\",\"typography\",\"statistics\"],\"overflow\":[\"positionJump\",\"jumpHistory\",\"exportSubtitle\"]}},\"compact\":{\"version\":1,\"slots\":{\"top\":[\"mask\",\"typography\",\"statistics\"],\"toolbar\":[\"speed\",\"studyTimer\",\"replayCue\",\"exportSubtitle\"],\"overflow\":[\"positionJump\",\"jumpHistory\",\"avSync\"]},\"removed\":[\"bookMode\",\"swapSides\"]}}",
+   "help": "{\"wide\": <布局 JSON，含 version 与 slots>, \"compact\": <布局 JSON>}（config get 的输出可改后原样写回）"
   },
   {
    "key": "manga.controls_editor",
@@ -4653,8 +5178,8 @@
   },
   {
    "key": "video.remote.control_layout_editor",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Remote control buttons",
     "zh-CN": "遥控器按钮"
@@ -4662,12 +5187,14 @@
    "path": {
     "en": "Appearance › Custom layouts › Custom layouts › Video player › Remote control buttons",
     "zh-CN": "外观 › 自定义布局 › 自定义布局 › 视频播放器 › 遥控器按钮"
-   }
+   },
+   "default": "{\"version\":1,\"slots\":{\"primary\":[\"previousCue\",\"playPause\",\"nextCue\"],\"secondary\":[\"replayCue\",\"favorite\",\"followCurrent\",\"mine\",\"episodes\",\"subtitleTrack\",\"volume\"]},\"removed\":[\"speed\",\"subtitleVisibility\",\"seekBack\",\"seekForward\",\"longSeekBack\",\"longSeekForward\"]}",
+   "help": "<遥控器布局 JSON，含 version 与 slots>（config get 的输出可改后原样写回）"
   },
   {
    "key": "appearance.nav_module_order",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "Navigation bar order",
     "zh-CN": "导航栏顺序"
@@ -4679,7 +5206,8 @@
    "description": {
     "en": "Drag to reorder; the switch decides whether it appears in the bottom bar",
     "zh-CN": "拖动排序，开关决定是否出现在底栏"
-   }
+   },
+   "hint": "在命令行用 `fushi_cli module order <id>...` 调整顺序，`fushi_cli module enable|disable <id>` 开关模块"
   },
   {
    "key": "system.module_listening",
@@ -5571,6 +6099,20 @@
    "title": {
     "en": "Follow audio",
     "zh-CN": "跟随音频"
+   },
+   "path": {
+    "en": "Floating ball › Book reader",
+    "zh-CN": "悬浮球 › 阅读器"
+   },
+   "default": false
+  },
+  {
+   "key": "floating_ball.reader.floatingLyric",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Floating subtitle",
+    "zh-CN": "悬浮字幕"
    },
    "path": {
     "en": "Floating ball › Book reader",
@@ -7789,8 +8331,8 @@
     "zh-CN": "听书 › 播放"
    },
    "description": {
-    "en": "Applies when Follow audio is on. Decides when to turn the page if a sentence is split across two pages.",
-    "zh-CN": "开启「跟随音频」时生效。一句话被分到两页时，什么时候翻页。"
+    "en": "Applies when Follow audio is on. Decides how the page moves when the current sentence does not fit on it. Advance by lines keeps the page and shifts it by just the lines the sentence needs.",
+    "zh-CN": "开启「跟随音频」时生效。当前句没有整句落在本页时怎么推进。按行推进：不翻整页，只让出装得下这句的那几行。"
    },
    "options": [
     {
@@ -7805,6 +8347,13 @@
      "label": {
       "en": "Turn at page edge",
       "zh-CN": "读到页边就翻"
+     }
+    },
+    {
+     "value": "line_advance",
+     "label": {
+      "en": "Advance by lines",
+      "zh-CN": "按行推进"
      }
     }
    ],
@@ -8912,6 +9461,65 @@
    "description": {
     "en": "Needs the panel model; without it the whole page is used.",
     "zh-CN": "需要分镜模型；没有模型时使用整页。"
+   },
+   "default": false
+  },
+  {
+   "key": "manga.mining_sentence_scope",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Mining sentence range",
+    "zh-CN": "制卡例句范围"
+   },
+   "path": {
+    "en": "Manga › Spreads and panels",
+    "zh-CN": "漫画 › 跨页与分格"
+   },
+   "description": {
+    "en": "Which part of an OCR paragraph goes into the card's sentence field.",
+    "zh-CN": "制卡时取 OCR 段落中的哪一部分作为例句。"
+   },
+   "options": [
+    {
+     "value": "sentence",
+     "label": {
+      "en": "Sentence",
+      "zh-CN": "按句"
+     }
+    },
+    {
+     "value": "neighbors",
+     "label": {
+      "en": "Sentence ± 1",
+      "zh-CN": "前后各一句"
+     }
+    },
+    {
+     "value": "whole",
+     "label": {
+      "en": "Whole paragraph",
+      "zh-CN": "整段"
+     }
+    }
+   ],
+   "default": "sentence"
+  },
+  {
+   "key": "manga.import_auto_ocr",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Recognize text after import",
+    "zh-CN": "导入后自动识别文字"
+   },
+   "path": {
+    "en": "Manga › OCR",
+    "zh-CN": "漫画 › OCR"
+   },
+   "description": {
+    "en": "Newly imported manga volumes without a text layer are queued for OCR with your preferred engine. Google Lens is never used automatically.",
+    "zh-CN": "新导入、还没有文字层的漫画卷自动加入识别队列，使用你偏好的识别引擎；Google Lens 不会被自动使用。"
    },
    "default": false
   },
@@ -11571,8 +12179,8 @@
   },
   {
    "key": "video.player.quality_entry",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "video.player.quality_entry",
     "zh-CN": "video.player.quality_entry"
@@ -11580,7 +12188,15 @@
    "path": {
     "en": "Video",
     "zh-CN": "视频"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "select",
+     "help": "切到哪一档（id 见不带参数时列出的 choices，如 hls:0 / youtube:auto / server:original）；不给 = 只列出",
+     "required": false
+    }
+   ]
   },
   {
    "key": "video.player.speed",
@@ -11613,8 +12229,8 @@
   },
   {
    "key": "video.player.audio_track",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "video.player.audio_track",
     "zh-CN": "video.player.audio_track"
@@ -11622,12 +12238,13 @@
    "path": {
     "en": "Video",
     "zh-CN": "视频"
-   }
+   },
+   "hint": "播放中在命令行用 `fushi_cli video audio` 列出音轨，`fushi_cli video audio <id>` 切换"
   },
   {
    "key": "video.player.subtitle_track",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "video.player.subtitle_track",
     "zh-CN": "video.player.subtitle_track"
@@ -11635,12 +12252,13 @@
    "path": {
     "en": "Video",
     "zh-CN": "视频"
-   }
+   },
+   "hint": "播放中在命令行用 `fushi_cli video subs` 列出字幕，`video sub <id>` / `video sub2 <id>` 选主 / 副字幕，`video sub-import <文件>` 导入"
   },
   {
    "key": "video.player.subtitle_sync",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "video.player.subtitle_sync",
     "zh-CN": "video.player.subtitle_sync"
@@ -11648,7 +12266,9 @@
    "path": {
     "en": "Video",
     "zh-CN": "视频"
-   }
+   },
+   "runnable": true,
+   "help": "整数毫秒（主字幕延迟），或 {\"delayMs\": 主, \"secondaryDelayMs\": 副 | null}（副轨 null = 跟随主字幕）；只在播放中可用"
   },
   {
    "key": "video.subtitle.no_background",
@@ -15591,8 +16211,8 @@
   },
   {
    "key": "card_creation.anki.rows",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "card_creation.anki.rows",
     "zh-CN": "card_creation.anki.rows"
@@ -15600,12 +16220,20 @@
    "path": {
     "en": "Card creation › Anki",
     "zh-CN": "制卡 › Anki"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "app",
+     "help": "AnkiDroid 包名（如 com.ichi2.anki）或 auto；不给 = 只列出已装的与当前选择",
+     "required": false
+    }
+   ]
   },
   {
    "key": "card_creation.anki.configured_rows",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "card_creation.anki.configured_rows",
     "zh-CN": "card_creation.anki.configured_rows"
@@ -15613,12 +16241,13 @@
    "path": {
     "en": "Card creation › Anki",
     "zh-CN": "制卡 › Anki"
-   }
+   },
+   "hint": "在命令行用 `config run card_creation.anki.cli.reposition` / `reposition_preview` / `reposition_undo`，`config set card_creation.anki.cli.reposition_auto` / `duplicate_scope`"
   },
   {
    "key": "card_creation.anki.delivery_rows",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "card_creation.anki.delivery_rows",
     "zh-CN": "card_creation.anki.delivery_rows"
@@ -15626,12 +16255,40 @@
    "path": {
     "en": "Card creation › Sending & pending cards",
     "zh-CN": "制卡 › 发送与待发卡片"
-   }
+   },
+   "hint": "在命令行用 `config set card_creation.anki.cli.batch_mining` 等；待发队列用 `fushi_cli anki pending` / `anki send` / `anki retry` / `anki discard`"
+  },
+  {
+   "key": "card_creation.anki.card_type",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Card type",
+    "zh-CN": "卡型"
+   },
+   "path": {
+    "en": "Card creation › Card content",
+    "zh-CN": "制卡 › 卡片内容"
+   },
+   "description": {
+    "en": "What the front of new cards shows. Works with note types that have card-type switches: Lapis, Fushi card, Kiku and Senren.",
+    "zh-CN": "新卡片正面显示什么。适用于带卡型开关的笔记类型：Lapis、Fushi 卡片、Kiku 和 Senren。"
+   },
+   "options": [
+    {
+     "value": "note-type",
+     "label": {
+      "en": "Same as note type",
+      "zh-CN": "跟随笔记类型"
+     }
+    }
+   ],
+   "default": "note-type"
   },
   {
    "key": "card_creation.content.rows",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "card_creation.content.rows",
     "zh-CN": "card_creation.content.rows"
@@ -15639,12 +16296,13 @@
    "path": {
     "en": "Card creation › Card content",
     "zh-CN": "制卡 › 卡片内容"
-   }
+   },
+   "hint": "在命令行用 `config set card_creation.anki.cli.allow_duplicates` / `overwrite_scope` / `compact_glossaries` / `tag_char_position`"
   },
   {
    "key": "card_creation.popup_buttons.list",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "list",
+   "type": "list",
    "title": {
     "en": "Lookup popup buttons",
     "zh-CN": "查词弹窗按钮"
@@ -15656,12 +16314,60 @@
    "description": {
     "en": "Reorder or hide the buttons on each entry, or add mining buttons that each use their own field settings",
     "zh-CN": "调整每个词条上按钮的顺序和显隐，或添加各用一套字段设置的制卡按钮"
-   }
+   },
+   "listOps": [
+    "ls",
+    "add",
+    "set",
+    "rm"
+   ],
+   "fields": [
+    {
+     "name": "label",
+     "help": "制卡按钮上显示的短名（add 必填）",
+     "required": false
+    },
+    {
+     "name": "deck",
+     "help": "写进哪个卡组；空 = 跟随设置",
+     "required": false
+    },
+    {
+     "name": "note_type",
+     "help": "用哪个笔记类型；空 = 跟随设置",
+     "required": false
+    },
+    {
+     "name": "field_templates",
+     "help": "{\"字段名\": \"模板\"} JSON；不列的字段继承字段映射，值为空串 = 留空",
+     "required": false
+    },
+    {
+     "name": "omit_audio",
+     "help": "true = 不要句子音频",
+     "required": false
+    },
+    {
+     "name": "omit_image",
+     "help": "true = 不要卡图",
+     "required": false
+    },
+    {
+     "name": "hidden",
+     "help": "true = 在词条头上隐藏",
+     "required": false
+    },
+    {
+     "name": "position",
+     "help": "移到第几位（0 = 最前，只用于 set）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "card_creation.notices.rows",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "card_creation.notices.rows",
     "zh-CN": "card_creation.notices.rows"
@@ -15669,12 +16375,13 @@
    "path": {
     "en": "Card creation › Mining notifications",
     "zh-CN": "制卡 › 制卡提示"
-   }
+   },
+   "hint": "在命令行用 `config set card_creation.anki.cli.notice_success` / `notice_duplicate`"
   },
   {
    "key": "card_creation.tags.rows",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "card_creation.tags.rows",
     "zh-CN": "card_creation.tags.rows"
@@ -15682,7 +16389,8 @@
    "path": {
     "en": "Card creation › Default tags",
     "zh-CN": "制卡 › 默认标签"
-   }
+   },
+   "hint": "在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `tag_nest_title_under_category` / `tag_book_name`"
   },
   {
    "key": "card_creation.anki.mining_image_quality",
@@ -16993,8 +17701,8 @@
   },
   {
    "key": "ai.field_prompt.variants",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "list",
+   "type": "list",
    "title": {
     "en": "Prompt variants",
     "zh-CN": "提示词变体"
@@ -17003,7 +17711,40 @@
     "en": "AI › Card field AI",
     "zh-CN": "AI › 卡片字段 AI"
    },
-   "userOnly": true
+   "userOnly": true,
+   "listOps": [
+    "ls",
+    "add",
+    "set",
+    "rm"
+   ],
+   "fields": [
+    {
+     "name": "task",
+     "help": "变体属于哪个动作：define / translate / rewrite / custom（add 必填，之后不能改）",
+     "required": false
+    },
+    {
+     "name": "name",
+     "help": "变体名（同一任务下不能重名；add 缺省 = 「<任务名> (copy)」）",
+     "required": false
+    },
+    {
+     "name": "template",
+     "help": "提示词模板（add 缺省 = 复制该任务当前生效的模板）",
+     "required": false
+    },
+    {
+     "name": "guidance",
+     "help": "补充说明",
+     "required": false
+    },
+    {
+     "name": "mode",
+     "help": "回复格式：structured / plain",
+     "required": false
+    }
+   ]
   },
   {
    "key": "ai.video_download_quality",
@@ -17606,8 +18347,8 @@
   },
   {
    "key": "models.video_subtitle.moss_files",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "MOSS runtime and model",
     "zh-CN": "MOSS 运行库与模型"
@@ -17615,7 +18356,15 @@
    "path": {
     "en": "On-device models › Japanese video subtitles",
     "zh-CN": "本机模型 › 视频日语字幕"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "op",
+     "help": "status = 查看状态与下载进度（缺省）；download = 后台下载缺的运行库与模型；delete = 删除本机全部 MOSS 文件（需 --yes）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "models.tts_voices",
@@ -17832,8 +18581,8 @@
     "zh-CN": "在线服务 › 资料来源 › AniDB"
    },
    "description": {
-    "en": "Set it yourself on AniDB under Profile → Settings → Account → UDP API Key, then enter it here. Fushi uses it to encrypt the login; the key itself is never sent.",
-    "zh-CN": "在 AniDB 个人资料 → 设置 → 账户 → UDP API Key 处自行设定后填入这里。Fushi 用它加密登录，Key 本身不会发出。"
+    "en": "You choose this key yourself; AniDB does not generate it. Sign in to AniDB, open anidb.net/user/setting → Account → UDP API Key, set any string of letters and digits and save, then enter the same string here. Fushi uses it to encrypt the login; the key itself is never sent.",
+    "zh-CN": "Key 由你自己设定，不是 AniDB 生成的：登录 AniDB 后打开 anidb.net/user/setting → Account（账户）→ UDP API Key，设一串字母数字并保存，再把同一串填到这里。Fushi 用它加密登录，Key 本身不会发出。"
    },
    "secret": true,
    "userOnly": true
@@ -18911,8 +19660,8 @@
   },
   {
    "key": "profiles.current",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "Profile",
     "zh-CN": "配置"
@@ -18920,7 +19669,8 @@
    "path": {
     "en": "Configuration presets › Profile",
     "zh-CN": "配置方案 › 配置"
-   }
+   },
+   "hint": "在命令行用 `fushi_cli profile ls` 查看、`fushi_cli profile use <名或 id>` 切换配置"
   },
   {
    "key": "sync.cloud_enabled",
@@ -18942,8 +19692,8 @@
   },
   {
    "key": "sync.mode",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "sync.mode",
     "zh-CN": "sync.mode"
@@ -18951,12 +19701,44 @@
    "path": {
     "en": "Sync & backup › Cloud sync",
     "zh-CN": "同步与备份 › 云同步"
-   }
+   },
+   "options": [
+    {
+     "value": "googleDrive",
+     "label": {}
+    },
+    {
+     "value": "fushiServer",
+     "label": {}
+    },
+    {
+     "value": "webDav",
+     "label": {}
+    },
+    {
+     "value": "oneDrive",
+     "label": {}
+    },
+    {
+     "value": "dropbox",
+     "label": {}
+    },
+    {
+     "value": "ftp",
+     "label": {}
+    },
+    {
+     "value": "sftp",
+     "label": {}
+    }
+   ],
+   "default": "googleDrive",
+   "help": "云备份后端：googleDrive / oneDrive / dropbox / webDav / ftp / sftp / fushiServer"
   },
   {
    "key": "sync.account_status",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "sync.account_status",
     "zh-CN": "sync.account_status"
@@ -18964,12 +19746,20 @@
    "path": {
     "en": "Sync & backup › Cloud sync",
     "zh-CN": "同步与备份 › 云同步"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "op",
+     "help": "status（缺省）= 看登录状态；sign_out = 退出登录",
+     "required": false
+    }
+   ]
   },
   {
    "key": "sync.webdav_config",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "sync.webdav_config",
     "zh-CN": "sync.webdav_config"
@@ -18977,12 +19767,36 @@
    "path": {
     "en": "Sync & backup › Cloud sync › Server settings",
     "zh-CN": "同步与备份 › 云同步 › 服务器设置"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "url",
+     "help": "WebDAV 地址（如 https://nas.local/dav）",
+     "required": false
+    },
+    {
+     "name": "username",
+     "help": "用户名（留空 = 匿名）",
+     "required": false
+    },
+    {
+     "name": "password",
+     "help": "密码",
+     "required": false,
+     "secret": true
+    },
+    {
+     "name": "test",
+     "help": "true = 保存后用这份配置测试连接（与设置页「测试连接」同一路径）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "sync.ftp_config",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "sync.ftp_config",
     "zh-CN": "sync.ftp_config"
@@ -18990,12 +19804,46 @@
    "path": {
     "en": "Sync & backup › Cloud sync › Server settings",
     "zh-CN": "同步与备份 › 云同步 › 服务器设置"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "host",
+     "help": "FTP 主机名（如 ftp.example.com）",
+     "required": false
+    },
+    {
+     "name": "port",
+     "help": "端口（缺省 21）",
+     "required": false
+    },
+    {
+     "name": "username",
+     "help": "用户名",
+     "required": false
+    },
+    {
+     "name": "password",
+     "help": "密码",
+     "required": false,
+     "secret": true
+    },
+    {
+     "name": "tls",
+     "help": "true / false：用 FTPS（显式 TLS）",
+     "required": false
+    },
+    {
+     "name": "test",
+     "help": "true = 保存后用这份配置测试连接（与设置页「测试连接」同一路径）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "sync.sftp_config",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "sync.sftp_config",
     "zh-CN": "sync.sftp_config"
@@ -19003,7 +19851,42 @@
    "path": {
     "en": "Sync & backup › Cloud sync › Server settings",
     "zh-CN": "同步与备份 › 云同步 › 服务器设置"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "host",
+     "help": "SFTP 主机名（如 ssh.example.com）",
+     "required": false
+    },
+    {
+     "name": "port",
+     "help": "端口（缺省 22）",
+     "required": false
+    },
+    {
+     "name": "username",
+     "help": "用户名",
+     "required": false
+    },
+    {
+     "name": "password",
+     "help": "密码（与私钥二选一）",
+     "required": false,
+     "secret": true
+    },
+    {
+     "name": "private_key",
+     "help": "OpenSSH 私钥全文（与密码二选一）",
+     "required": false,
+     "secret": true
+    },
+    {
+     "name": "test",
+     "help": "true = 保存后用这份配置测试连接（与设置页「测试连接」同一路径）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "sync.interconnect_config_note",
@@ -19221,8 +20104,8 @@
   },
   {
    "key": "sync.sync_now",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "sync.sync_now",
     "zh-CN": "sync.sync_now"
@@ -19230,7 +20113,8 @@
    "path": {
     "en": "Sync & backup › When to sync",
     "zh-CN": "同步与备份 › 何时同步"
-   }
+   },
+   "hint": "在命令行用 `fushi_cli sync run [cloud | interconnect]` 立即同步"
   },
   {
    "key": "sync.compare",
@@ -19292,8 +20176,8 @@
   },
   {
    "key": "sync.dictionary_transfer",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "Dictionaries",
     "zh-CN": "词典"
@@ -19301,12 +20185,25 @@
    "path": {
     "en": "Sync & backup › Dictionaries, audio & fonts transfer",
     "zh-CN": "同步与备份 › 词典、音频与字体传输"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "direction",
+     "help": "upload = 把本机独有的推上去；download = 把远端独有的拉下来",
+     "required": true
+    },
+    {
+     "name": "wait",
+     "help": "true = 等传完再返回（缺省立即返回，进度看 sync ls / app 里的进度条）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "sync.local_audio_transfer",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "Local audio databases",
     "zh-CN": "本地音频数据库"
@@ -19314,12 +20211,25 @@
    "path": {
     "en": "Sync & backup › Dictionaries, audio & fonts transfer",
     "zh-CN": "同步与备份 › 词典、音频与字体传输"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "direction",
+     "help": "upload = 把本机独有的推上去；download = 把远端独有的拉下来",
+     "required": true
+    },
+    {
+     "name": "wait",
+     "help": "true = 等传完再返回（缺省立即返回，进度看 sync ls / app 里的进度条）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "sync.fonts_transfer",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "Fonts and font settings",
     "zh-CN": "字体与字体设置"
@@ -19327,12 +20237,25 @@
    "path": {
     "en": "Sync & backup › Dictionaries, audio & fonts transfer",
     "zh-CN": "同步与备份 › 词典、音频与字体传输"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "direction",
+     "help": "upload = 把本机独有的推上去；download = 把远端独有的拉下来",
+     "required": true
+    },
+    {
+     "name": "wait",
+     "help": "true = 等传完再返回（缺省立即返回，进度看 sync ls / app 里的进度条）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "sync.backup_export",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "sync.backup_export",
     "zh-CN": "sync.backup_export"
@@ -19340,12 +20263,13 @@
    "path": {
     "en": "Sync & backup › Local backup",
     "zh-CN": "同步与备份 › 本地备份"
-   }
+   },
+   "hint": "在命令行用 `fushi_cli backup create [--all | --book ...]` 导出备份"
   },
   {
    "key": "sync.backup_import",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "sync.backup_import",
     "zh-CN": "sync.backup_import"
@@ -19353,7 +20277,8 @@
    "path": {
     "en": "Sync & backup › Local backup",
     "zh-CN": "同步与备份 › 本地备份"
-   }
+   },
+   "hint": "在命令行用 `fushi_cli backup restore <文件> --merge | --replace` 导入备份"
   },
   {
    "key": "sync.backup_merge_settings",
@@ -19454,8 +20379,8 @@
   },
   {
    "key": "sync.auto_backup.time",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Preferred time",
     "zh-CN": "偏好时间"
@@ -19463,12 +20388,14 @@
    "path": {
     "en": "Sync & backup › Automatic backup",
     "zh-CN": "同步与备份 › 自动备份"
-   }
+   },
+   "default": "any",
+   "help": "HH:MM（24 小时制，本地时间）或 any（任意时间）"
   },
   {
    "key": "sync.auto_backup.contents",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Files to include",
     "zh-CN": "要带上的文件"
@@ -19476,7 +20403,39 @@
    "path": {
     "en": "Sync & backup › Automatic backup",
     "zh-CN": "同步与备份 › 自动备份"
-   }
+   },
+   "options": [
+    {
+     "value": "dictionary",
+     "label": {}
+    },
+    {
+     "value": "books",
+     "label": {}
+    },
+    {
+     "value": "audiobooks",
+     "label": {}
+    },
+    {
+     "value": "fonts",
+     "label": {}
+    },
+    {
+     "value": "videos",
+     "label": {}
+    },
+    {
+     "value": "localAudio",
+     "label": {}
+    },
+    {
+     "value": "games",
+     "label": {}
+    }
+   ],
+   "default": "fonts",
+   "help": "逗号分隔的类别（dictionary, books, audiobooks, fonts, videos, localAudio, games），none = 只备份数据"
   },
   {
    "key": "sync.auto_backup.srs_media",
@@ -19498,8 +20457,8 @@
   },
   {
    "key": "sync.auto_backup.folder",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Backup folder",
     "zh-CN": "备份位置"
@@ -19507,12 +20466,14 @@
    "path": {
     "en": "Sync & backup › Automatic backup",
     "zh-CN": "同步与备份 › 自动备份"
-   }
+   },
+   "default": "default",
+   "help": "已存在文件夹的绝对路径，或 default（默认还原点目录）；仅桌面端可写"
   },
   {
    "key": "sync.auto_backup.cloud",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Copy to cloud",
     "zh-CN": "复制到云端"
@@ -19520,12 +20481,24 @@
    "path": {
     "en": "Sync & backup › Automatic backup",
     "zh-CN": "同步与备份 › 自动备份"
-   }
+   },
+   "options": [
+    {
+     "value": "true",
+     "label": {}
+    },
+    {
+     "value": "false",
+     "label": {}
+    }
+   ],
+   "default": "false",
+   "help": "true / false：每份定时还原点再复制一份到已配置的同步后端"
   },
   {
    "key": "sync.auto_backup.server",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "value",
+   "type": "text",
    "title": {
     "en": "Copy to server",
     "zh-CN": "复制到服务器"
@@ -19533,7 +20506,19 @@
    "path": {
     "en": "Sync & backup › Automatic backup",
     "zh-CN": "同步与备份 › 自动备份"
-   }
+   },
+   "options": [
+    {
+     "value": "true",
+     "label": {}
+    },
+    {
+     "value": "false",
+     "label": {}
+    }
+   ],
+   "default": "false",
+   "help": "true / false：每份定时还原点再复制一份到同步用的互联服务器"
   },
   {
    "key": "sync.auto_backup.metered",
@@ -19555,8 +20540,8 @@
   },
   {
    "key": "sync.auto_backup.status",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "Back up now",
     "zh-CN": "立即备份"
@@ -19564,7 +20549,8 @@
    "path": {
     "en": "Sync & backup › Automatic backup",
     "zh-CN": "同步与备份 › 自动备份"
-   }
+   },
+   "hint": "在命令行用 `fushi_cli backup auto` 查看自动备份状态，`fushi_cli backup auto-run` 立即备份"
   },
   {
    "key": "sync.auto_backup.restore_points",
@@ -19604,8 +20590,8 @@
   },
   {
    "key": "sync.fushi_server_config",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "sync.fushi_server_config",
     "zh-CN": "sync.fushi_server_config"
@@ -19613,12 +20599,55 @@
    "path": {
     "en": "Fushi Interconnect › Devices › Pairing & devices",
     "zh-CN": "Fushi 互联 › 设备 › 配对与设备"
-   }
+   },
+   "userOnly": true,
+   "runnable": true,
+   "params": [
+    {
+     "name": "op",
+     "help": "test = 测试全部启用的地址（缺省）；token = 写手动令牌（覆盖每一行）",
+     "required": false
+    },
+    {
+     "name": "token",
+     "help": "op=token 时的对端访问令牌；不给 = 清掉手动令牌",
+     "required": false,
+     "secret": true
+    }
+   ],
+   "listOps": [
+    "ls",
+    "add",
+    "set",
+    "rm"
+   ],
+   "fields": [
+    {
+     "name": "url",
+     "help": "http(s)://主机:端口（不写 scheme 时先探测对端讲 https 还是 http）",
+     "required": false
+    },
+    {
+     "name": "enabled",
+     "help": "true / false：停用的地址不参与同步",
+     "required": false
+    },
+    {
+     "name": "lookup",
+     "help": "true / false：用这台 host 的服务器词典查词（同一台 host 的地址一起改）",
+     "required": false
+    },
+    {
+     "name": "position",
+     "help": "0 = 最先尝试",
+     "required": false
+    }
+   ]
   },
   {
    "key": "sync.lan_devices",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "sync.lan_devices",
     "zh-CN": "sync.lan_devices"
@@ -19626,12 +20655,35 @@
    "path": {
     "en": "Fushi Interconnect › Devices › Pairing & devices",
     "zh-CN": "Fushi 互联 › 设备 › 配对与设备"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "op",
+     "help": "scan = 扫描局域网（缺省）；connect = 与一台设备配对",
+     "required": false
+    },
+    {
+     "name": "seconds",
+     "help": "op=scan 扫多少秒（1–30，缺省 5）",
+     "required": false
+    },
+    {
+     "name": "device",
+     "help": "op=connect 的目标：扫描结果的 id（主机:端口）",
+     "required": false
+    },
+    {
+     "name": "fingerprint",
+     "help": "op=connect 且对端是 https 时：核对过的对端证书指纹（不给时报回来供核对）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "sync.server_mode",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "sync.server_mode",
     "zh-CN": "sync.server_mode"
@@ -19639,7 +20691,52 @@
    "path": {
     "en": "Fushi Interconnect › Devices › Host service › Service",
     "zh-CN": "Fushi 互联 › 设备 › 主机服务 › 服务"
-   }
+   },
+   "userOnly": true,
+   "runnable": true,
+   "destructive": true,
+   "params": [
+    {
+     "name": "op",
+     "help": "status（缺省）/ set / owner / reset_token",
+     "required": false
+    },
+    {
+     "name": "port",
+     "help": "op=set：端口 1–65535（下次启动 host 时生效）",
+     "required": false
+    },
+    {
+     "name": "tls",
+     "help": "op=set：true / false（host 在跑时立即重启）",
+     "required": false
+    },
+    {
+     "name": "public_urls",
+     "help": "op=set：公网 / 反代 / DDNS 地址，逗号或换行分隔；空串 = 清空",
+     "required": false
+    },
+    {
+     "name": "p2p",
+     "help": "op=set：true / false，允许经 P2P 隧道远程连接",
+     "required": false
+    },
+    {
+     "name": "relay_urls",
+     "help": "op=set：自建中继地址，逗号或换行分隔；空串 = 用默认",
+     "required": false
+    },
+    {
+     "name": "peer",
+     "help": "op=owner：已配对设备的 peerId（op=status 里列出）",
+     "required": false
+    },
+    {
+     "name": "owner",
+     "help": "op=owner：true = 标成「我的设备」，false = 取消",
+     "required": false
+    }
+   ]
   },
   {
    "key": "interconnect.transcode_host",
@@ -19770,8 +20867,8 @@
   },
   {
    "key": "interconnect.source_share_items.list",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "list",
+   "type": "list",
    "title": {
     "en": "interconnect.source_share_items.list",
     "zh-CN": "interconnect.source_share_items.list"
@@ -19779,7 +20876,18 @@
    "path": {
     "en": "Fushi Interconnect › Devices › Host service › Paired devices can… › Choose what to share",
     "zh-CN": "Fushi 互联 › 设备 › 主机服务 › 已配对设备可以… › 选择要共享的来源"
-   }
+   },
+   "listOps": [
+    "ls",
+    "set"
+   ],
+   "fields": [
+    {
+     "name": "enabled",
+     "help": "true = 把这条来源 / 插件共享给标为「我的设备」的已配对设备",
+     "required": true
+    }
+   ]
   },
   {
    "key": "interconnect.remote_update_host",
@@ -19981,8 +21089,8 @@
   },
   {
    "key": "interconnect.dictionary_transfer",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "Dictionaries",
     "zh-CN": "词典"
@@ -19990,12 +21098,25 @@
    "path": {
     "en": "Fushi Interconnect › Upload to peer",
     "zh-CN": "Fushi 互联 › 上传到对端"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "direction",
+     "help": "upload = 把本机独有的推上去；download = 把远端独有的拉下来",
+     "required": true
+    },
+    {
+     "name": "wait",
+     "help": "true = 等传完再返回（缺省立即返回，进度看 sync ls / app 里的进度条）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "interconnect.local_audio_transfer",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "Local audio databases",
     "zh-CN": "本地音频数据库"
@@ -20003,12 +21124,25 @@
    "path": {
     "en": "Fushi Interconnect › Upload to peer",
     "zh-CN": "Fushi 互联 › 上传到对端"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "direction",
+     "help": "upload = 把本机独有的推上去；download = 把远端独有的拉下来",
+     "required": true
+    },
+    {
+     "name": "wait",
+     "help": "true = 等传完再返回（缺省立即返回，进度看 sync ls / app 里的进度条）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "interconnect.fonts_transfer",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "Fonts and font settings",
     "zh-CN": "字体与字体设置"
@@ -20016,12 +21150,25 @@
    "path": {
     "en": "Fushi Interconnect › Upload to peer",
     "zh-CN": "Fushi 互联 › 上传到对端"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "direction",
+     "help": "upload = 把本机独有的推上去；download = 把远端独有的拉下来",
+     "required": true
+    },
+    {
+     "name": "wait",
+     "help": "true = 等传完再返回（缺省立即返回，进度看 sync ls / app 里的进度条）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "interconnect.backup_backend",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "interconnect.backup_backend",
     "zh-CN": "interconnect.backup_backend"
@@ -20029,7 +21176,8 @@
    "path": {
     "en": "Fushi Interconnect › Use the host's capabilities",
     "zh-CN": "Fushi 互联 › 使用主机的能力"
-   }
+   },
+   "runnable": true
   },
   {
    "key": "interconnect.service_config_sync",
@@ -20105,8 +21253,8 @@
   },
   {
    "key": "interconnect.profile_upload",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "Upload configuration to host",
     "zh-CN": "上传配置到对端"
@@ -20114,12 +21262,13 @@
    "path": {
     "en": "Fushi Interconnect › Use the host's capabilities",
     "zh-CN": "Fushi 互联 › 使用主机的能力"
-   }
+   },
+   "runnable": true
   },
   {
    "key": "interconnect.profile_download",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "Download configuration from host",
     "zh-CN": "从对端下载配置"
@@ -20127,12 +21276,13 @@
    "path": {
     "en": "Fushi Interconnect › Use the host's capabilities",
     "zh-CN": "Fushi 互联 › 使用主机的能力"
-   }
+   },
+   "runnable": true
   },
   {
    "key": "interconnect.host_update",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "Host version",
     "zh-CN": "主机版本"
@@ -20140,12 +21290,20 @@
    "path": {
     "en": "Fushi Interconnect › Use the host's capabilities",
     "zh-CN": "Fushi 互联 › 使用主机的能力"
-   }
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "update",
+     "help": "true = 让主机下载安装新版本（缺省只查询版本与更新进度）",
+     "required": false
+    }
+   ]
   },
   {
    "key": "interconnect.remote_debug",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "Remote debugging",
     "zh-CN": "远程调试"
@@ -20153,12 +21311,13 @@
    "path": {
     "en": "Fushi Interconnect › Remote debugging",
     "zh-CN": "Fushi 互联 › 远程调试"
-   }
+   },
+   "hint": "在命令行用 `fushi_cli debug open [--hours N]` / `debug close` / `debug status` 管理限时远程调试窗口"
   },
   {
    "key": "interconnect.remote_debug_viewer.sources",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "interconnect.remote_debug_viewer.sources",
     "zh-CN": "interconnect.remote_debug_viewer.sources"
@@ -20166,7 +21325,8 @@
    "path": {
     "en": "Fushi Interconnect › Remote debugging › Remote debug logs",
     "zh-CN": "Fushi 互联 › 远程调试 › 远程调试日志"
-   }
+   },
+   "hint": "在命令行用 `fushi_cli debug host-logs` / `debug peers` / `debug peer-logs [-f]` 查看远程调试日志"
   },
   {
    "key": "storage.cli.categories",
@@ -20219,8 +21379,8 @@
   },
   {
    "key": "sync.data_storage_location",
-   "kind": "custom",
-   "type": "custom",
+   "kind": "action",
+   "type": "action",
    "title": {
     "en": "sync.data_storage_location",
     "zh-CN": "sync.data_storage_location"
@@ -20232,7 +21392,8 @@
    "platforms": [
     "windows",
     "macos"
-   ]
+   ],
+   "hint": "在命令行用 `fushi_cli storage migrate <目录>` 迁移数据位置，`fushi_cli storage root` 查看当前位置"
   },
   {
    "key": "storage.db_check",

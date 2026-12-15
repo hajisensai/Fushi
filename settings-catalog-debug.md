@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 995 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1000 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -23,7 +23,7 @@ How to read this:
 | `reading.stats_idle_timeout_minutes` | Idle timeout | 空闲判定时长 | Study timer | number | 1.0 – 120.0 | `10.0` | Stop counting study time after this many minutes without turning a page, scrolling, looking up a word or playing video. Applies to novels, PDFs, manga and video; video always counts while it plays. |
 | `reading.stats_clock_start_mode` | Reading timer start | 阅读计时开始方式 | Study timer | choice | `manual`, `onOpen`, `onPageTurn` | `onOpen` | When the reading timer starts after you open a book (applies the next time a book is opened). You can pause or resume it anytime with the timer button or P. |
 | `music.listening_counts_as_study` | Count listening as study time | 听歌计入学习 | Study timer | bool |  | `false` | Counts listening time and lyric characters (each line once). When off, only what follows a lookup, card or loop on the lyrics page counts |
-| `study_goals.list` | Your goals | 我的目标 | Study timer › Goals › Your goals | custom |  |  |  |
+| `study_goals.list` | Your goals | 我的目标 | Study timer › Goals › Your goals | list |  |  |  |
 | `study_goals.text_unit` | Text unit | 文字单位 | Study timer › Goals › What to count | choice | `auto`, `chars`, `words` | `auto` | Auto counts words for languages written with spaces (English, French…) and characters for the rest. |
 | `study_goals.week_start` | Week starts on | 每周开始于 | Study timer › Goals › What to count | choice | `1`, `7`, `6` | `1` | Used by weekly goals, the Today tile and weekly statistics |
 | `study_goals.today_layout` | Layout | 布局 | Study timer › Goals › Today tile | choice | `focus`, `overview` | `focus` | Focus shows one goal large; swipe to see the others. Overview lists all your goals at once. |
@@ -42,6 +42,7 @@ How to read this:
 | `general.discord_presence_name` | Name in your status | 状态里的名字 | Discord activity | choice | `fushi`, `title`, `none` | `fushi` | What follows “Playing”, “Watching” or “Listening to”. Neither also hides the Fushi icons. |
 | `general.discord_presence_cover` | Show cover art | 显示封面 | Discord activity | bool |  | `true` | Only covers that come from metadata sites such as AniList or TMDB. Your own cover files are never uploaded. |
 | `general.discord_presence_elapsed` | Show elapsed time | 显示已用时间 | Discord activity | bool |  | `true` | Video, music and audiobooks always show their own progress bar. |
+| `general.discord_presence_buttons` | Show buttons | 显示按钮 | Discord activity | bool |  | `true` | Friends see "My profile" (your leaderboard page, or "Get Fushi" without an account) and "View title" under your status. You can't see them on your own profile. |
 | `general.discord_presence_kind_book` | Books | 书籍 | Share these activities | bool |  | `true` |  |
 | `general.discord_presence_kind_manga` | Manga | 漫画 | Share these activities | bool |  | `true` |  |
 | `general.discord_presence_kind_video` | Video | 视频 | Share these activities | bool |  | `true` |  |
@@ -74,26 +75,26 @@ How to read this:
 | `appearance.shell_smooth_corners` | Smooth corners | 平滑圆角 | Theme | bool |  | `true` | Continuous-curvature corners, like app icons |
 | `appearance.second_screen_mode` | Second screen | 第二块屏幕 | Theme | choice | `auto`, `always`, `off` | `auto` | Show controls and dictionary on a connected second screen, such as the bottom screen of a dual-screen handheld. |
 | `appearance.second_screen_lookup_screen` | Lookups open on | 查词结果显示在 | Theme | choice | `bottom`, `top` | `bottom` | Where words you look up on the main screen show while the second screen is in use |
-| `appearance.page_backdrop.preset` | Style | 样式 | Background and scaling › Page background › Style | custom |  |  |  |
+| `appearance.page_backdrop.preset` | Style | 样式 | Background and scaling › Page background › Style | text | `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `mesh` | 背景预设；custom 需先用 config backdrop-image 导入图片 |
 | `appearance.page_backdrop.strength` | Intensity | 强度 | Background and scaling › Page background › Style | choice | `subtle`, `standard`, `strong` | `standard` | How bold the decoration is |
 | `appearance.page_backdrop.blur` | Blur | 模糊 | Background and scaling › Page background › Custom image | choice | `none`, `light`, `heavy` | `none` |  |
 | `appearance.page_backdrop.scrim` | Overlay | 遮罩浓度 | Background and scaling › Page background › Custom image | number | 0.0 – 0.85 | `0.5` | Tints the image so text stays readable |
 | `appearance.page_backdrop.follow_accent` | Colors from image | 从图片取色 | Background and scaling › Page background › Custom image | bool |  | `true` | Use the image's colors as the app theme |
-| `appearance.page_backdrop.accent_candidates` | Theme color | 主题色 | Background and scaling › Page background › Custom image | custom |  |  |  |
+| `appearance.page_backdrop.accent_candidates` | Theme color | 主题色 | Background and scaling › Page background › Custom image | text |  |  | 候选色 #RRGGBB（取值见 options），或候选序号 1..N |
 | `appearance.page_backdrop.motion` | Slow drift | 缓慢漂移 | Background and scaling › Page background | bool |  | `false` | The background drifts or turns very slowly; stays still when reduce motion is on |
-| `appearance.page_backdrop.module.home.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Home › Style | custom |  |  |  |
-| `appearance.page_backdrop.module.books.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Books › Style | custom |  |  |  |
-| `appearance.page_backdrop.module.manga.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Manga › Style | custom |  |  |  |
-| `appearance.page_backdrop.module.video.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Video › Style | custom |  |  |  |
-| `appearance.page_backdrop.module.music.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Music › Style | custom |  |  |  |
-| `appearance.page_backdrop.module.browse.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Browse › Style | custom |  |  | *only on android, windows, macos* |
-| `appearance.page_backdrop.module.dictionaries.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Lookup › Style | custom |  |  |  |
-| `appearance.page_backdrop.module.srs.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Review › Style | custom |  |  |  |
-| `appearance.page_backdrop.page.srs_review.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Review › Per-page backdrops › Review screen › Style | custom |  |  |  |
-| `appearance.page_backdrop.module.games.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Game › Style | custom |  |  |  |
-| `appearance.page_backdrop.module.web.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Browser › Style | custom |  |  |  |
-| `appearance.page_backdrop.module.settings.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Settings › Style | custom |  |  |  |
-| `appearance.app_ui_scale` | UI size | 界面大小 | Background and scaling | number | 0.3 – 3.0 | `1.0` | Scales the whole interface (text, icons and controls together), 30% to 300%. |
+| `appearance.page_backdrop.module.home.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Home › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 |
+| `appearance.page_backdrop.module.books.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Books › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 |
+| `appearance.page_backdrop.module.manga.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Manga › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 |
+| `appearance.page_backdrop.module.video.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Video › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 |
+| `appearance.page_backdrop.module.music.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Music › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 |
+| `appearance.page_backdrop.module.browse.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Browse › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 · *only on android, windows, macos* |
+| `appearance.page_backdrop.module.dictionaries.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Lookup › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 |
+| `appearance.page_backdrop.module.srs.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Review › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 |
+| `appearance.page_backdrop.page.srs_review.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Review › Per-page backdrops › Review screen › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Same as module；custom 需先用 config backdrop-image 导入图片 |
+| `appearance.page_backdrop.module.games.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Game › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 |
+| `appearance.page_backdrop.module.web.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Browser › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 |
+| `appearance.page_backdrop.module.settings.preset` | Style | 样式 | Background and scaling › Page background › Per-module backdrops › Settings › Style | text | `follow`, `plain`, `confetti`, `mesh`, `arc`, `wave`, `sunny`, `custom` | `follow` | 背景预设，或 follow = Follow global；custom 需先用 config backdrop-image 导入图片 |
+| `appearance.app_ui_scale` | UI size | 界面大小 | Background and scaling | number | 0.3 – 3.0 | `1.0` | Scales the whole interface (text, icons and controls together). |
 | `appearance.font_catalog.cli.fonts` | Font library | 字体库 | Fonts › Font library | list |  |  |  |
 | `appearance.font_catalog.cli.target.appUi` | Font library · appUi | 字体库 · appUi | Fonts › Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
 | `appearance.font_catalog.cli.target.body` | Font library · body | 字体库 · body | Fonts › Font library | text |  |  | 该用途使用的字体显示名（或 id），逗号分隔；顺序跟随目录顺序（用 items set --position 调）；空串 = 清空 |
@@ -113,7 +114,7 @@ How to read this:
 | `appearance.tint_app_logo` | Logo follows theme color | 图标跟随主题色 | App icon | bool |  | `false` | Recolor the built-in mascot icon to match the accent color. When off, the original artwork is always shown. |
 | `appearance.mascot_glow` | Mascot glow | 吉祥物光晕 | App icon | bool |  | `false` | A soft breathing glow around the mascot on the floating ball. It brightens and speeds up while background sync is running. |
 | `appearance.follow_app_icon_accent` | Theme color follows custom icon | 主题色跟随图标 | App icon | bool |  | `false` | Take the accent color from your custom icon image. Turn off to return to the theme you picked. |
-| `reading_controls.controls_editor` | Reader button layout | 阅读器按钮布局 | Custom layouts › Custom layouts › Novel reader › Reader button layout | text |  | `{"wide":{"version":1,"slots":{"topLeft":["back"],"topCenter":["title"],"topRight":["navigation","audiobook","settings"],"bottomLeft":[],"bottomCenter":[],"bottomRight":[],"overflow":["modeToggle","statistics","gallery","fullscreen","bookmarks","jumpHistory"]},"removed":["studyTimer","toolbars","audiobookPrev","audiobookPlayPause","audiobookNext","audiobookSeekBack","audiobookSeekForward","audiobookFollow"]},"compact":{"version":1,"slots":{"topLeft":["back"],"topCenter":["title"],"topRight":[],"bottomLeft":[],"bottomCenter":["navigation","audiobook","settings","statistics"],"bottomRight":[],"overflow":["modeToggle","gallery","fullscreen","bookmarks","jumpHistory"]},"removed":["studyTimer","toolbars","audiobookPrev","audiobookPlayPause","audiobookNext","audiobookSeekBack","audiobookSeekForward","audiobookFollow"]}}` | {"wide": <布局 JSON，含 slots>, "compact": <布局 JSON>}（config get 的输出可改后原样写回） |
+| `reading_controls.controls_editor` | Reader button layout | 阅读器按钮布局 | Custom layouts › Custom layouts › Novel reader › Reader button layout | text |  | `{"wide":{"version":1,"slots":{"topLeft":["back"],"topCenter":["title"],"topRight":["navigation","audiobook","settings"],"bottomLeft":[],"bottomCenter":[],"bottomRight":[],"overflow":["modeToggle","statistics","gallery","fullscreen","bookmarks","jumpHistory","floatingLyric"]},"removed":["studyTimer","toolbars","audiobookPrev","audiobookPlayPause","audiobookNext","audiobookSeekBack","audiobookSeekForward","audiobookFollow"]},"compact":{"version":1,"slots":{"topLeft":["back"],"topCenter":["title"],"topRight":[],"bottomLeft":[],"bottomCenter":["navigation","audiobook","settings","statistics"],"bottomRight":[],"overflow":["modeToggle","gallery","fullscreen","bookmarks","jumpHistory","floatingLyric"]},"removed":["studyTimer","toolbars","audiobookPrev","audiobookPlayPause","audiobookNext","audiobookSeekBack","audiobookSeekForward","audiobookFollow"]}}` | {"wide": <布局 JSON，含 slots>, "compact": <布局 JSON>}（config get 的输出可改后原样写回） |
 | `reading_controls.reset_control_layout` | Restore default reader button layout | 恢复默认阅读器按钮布局 | Custom layouts › Custom layouts › Novel reader › Reader button layout | action |  |  | *destructive* |
 | `reading_controls.status_bar_editor` | Header and footer | 页眉与页脚 | Custom layouts › Custom layouts › Novel reader › Header and footer | text |  | `{"version":1,"slots":{"header_left":[],"header_center":[],"header_right":[],"footer_left":[],"footer_center":[],"footer_right":[]}}` |  |
 | `reading_controls.reset_status_bar` | Reset header and footer | 重置页眉与页脚 | Custom layouts › Custom layouts › Novel reader › Header and footer | action |  |  | *destructive* |
@@ -129,17 +130,17 @@ How to read this:
 | `reading_controls.status_bar_action.footer_center.long_press` | Footer center · Long press | 页脚中 · 长按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
 | `reading_controls.status_bar_action.footer_right.tap` | Footer right · Tap | 页脚右 · 点按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
 | `reading_controls.status_bar_action.footer_right.long_press` | Footer right · Long press | 页脚右 · 长按 | Custom layouts › Custom layouts › Novel reader › Header and footer › Tap and long press | choice | , `reader_dismiss_dict`, `reader_page_forward`, `reader_page_backward`, `reader_toggle_furigana`, `reader_toggle_chrome`, `reader_open_menu`, `reader_open_navigation`, `reader_open_gallery`, `reader_open_statistics`, `reader_open_audiobook`, `reader_toggle_study_clock`, `audiobook_play_pause`, `audiobook_prev_sentence`, `audiobook_next_sentence`, `audiobook_replay_sentence`, `audiobook_seek_backward`, `audiobook_seek_forward`, `audiobook_speed_up`, `audiobook_speed_down`, `audiobook_toggle_lyrics_mode`, `audiobook_toggle_lyrics_mask` |  |  |
-| `listening.lyrics.control_layout_editor` | Lyrics mode buttons | 歌词模式按钮 | Custom layouts › Custom layouts › Audiobook lyrics mode › Lyrics mode buttons | custom |  |  |  |
+| `listening.lyrics.control_layout_editor` | Lyrics mode buttons | 歌词模式按钮 | Custom layouts › Custom layouts › Audiobook lyrics mode › Lyrics mode buttons | text |  | `{"wide":{"version":1,"slots":{"top":["bookMode","swapSides"],"toolbar":["speed","avSync","studyTimer","replayCue","mask","typography","statistics"],"overflow":["positionJump","jumpHistory","exportSubtitle"]}},"compact":{"version":1,"slots":{"top":["mask","typography","statistics"],"toolbar":["speed","studyTimer","replayCue","exportSubtitle"],"overflow":["positionJump","jumpHistory","avSync"]},"removed":["bookMode","swapSides"]}}` | {"wide": <布局 JSON，含 version 与 slots>, "compact": <布局 JSON>}（config get 的输出可改后原样写回） |
 | `manga.controls_editor` | Toolbar layout | 工具栏布局 | Custom layouts › Custom layouts › Manga reader › Toolbar layout | text |  | `{"wide":{"version":1,"slots":{"top":["ocrCancel","fullscreen","bookmarks","settings","ocrVolume","statistics","studyTimer","textStrip","backToStart","ocrRerun","hideChrome"],"toolbar":["chapters","pageGrid","readingMode","spreadPreference","direction","quickSettings","readAloud","ocrBoxes"],"overflow":[]}},"compact":{"version":1,"slots":{"top":["ocrCancel","fullscreen","bookmarks","settings","ocrVolume","statistics","studyTimer","textStrip","backToStart","ocrRerun","hideChrome"],"toolbar":["chapters","pageGrid","readingMode","spreadPreference","direction","quickSettings","readAloud","ocrBoxes"],"overflow":[]}}}` | {"wide": <布局 JSON，含 slots>, "compact": <布局 JSON>}（config get 的输出可改后原样写回） |
 | `video.controls.layout_editor` | Control bar layout | 控制条布局 | Custom layouts › Custom layouts › Video player › Control bar layout | text |  | `{"layout":{"version":3,"slots":{"bottomLeft":["playPause","positionIndicator"],"bottomCenter":[],"bottomRight":["volume","subtitleTrack","liveChat","speed","fullscreen"],"screenLeft":["immersiveLock"],"screenRight":["subtitleList"],"topLeft":["back"],"topCenter":["title"],"topRight":["episodeList","chapterList","screenshot","settings"]},"removed":["favoriteSentence","seekBackward","seekForward","longSeekBackward","longSeekForward","frameBackward","frameForward","previousCue","nextCue","replayCue","clipExport","audioTrack","previousEpisode","nextEpisode","previousChapter","nextChapter","danmaku","ocrFrame","statistics","studyTimer","customAction1","customAction2","customAction3","customAction4"]},"customActions":""}` | {"layout": <布局 JSON，含 version 与 slots>, "customActions": "动作key,动作key,,"}（config get 的输出可改后原样写回） |
 | `video.controls.immersive_layout_editor` | Immersive mode buttons | 沉浸模式按钮 | Custom layouts › Custom layouts › Video player › Immersive mode buttons | text |  | `{"version":1,"slots":{"screenLeft":["immersiveLock"],"screenRight":[]},"removed":["previousCue","replayCue","nextCue","favoriteSentence","playPause","seekBackward","seekForward","longSeekBackward","longSeekForward"]}` | <沉浸布局 JSON，含 version 与 slots>；空串 = 恢复默认 |
-| `video.remote.control_layout_editor` | Remote control buttons | 遥控器按钮 | Custom layouts › Custom layouts › Video player › Remote control buttons | custom |  |  |  |
+| `video.remote.control_layout_editor` | Remote control buttons | 遥控器按钮 | Custom layouts › Custom layouts › Video player › Remote control buttons | text |  | `{"version":1,"slots":{"primary":["previousCue","playPause","nextCue"],"secondary":["replayCue","favorite","followCurrent","mine","episodes","subtitleTrack","volume"]},"removed":["speed","subtitleVisibility","seekBack","seekForward","longSeekBack","longSeekForward"]}` | <遥控器布局 JSON，含 version 与 slots>（config get 的输出可改后原样写回） |
 
 ## Navigation and home (导航与首页)
 
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
 |---|---|---|---|---|---|---|---|
-| `appearance.nav_module_order` | Navigation bar order | 导航栏顺序 | Feature modules | custom |  |  | Drag to reorder; the switch decides whether it appears in the bottom bar |
+| `appearance.nav_module_order` | Navigation bar order | 导航栏顺序 | Feature modules | action |  |  | Drag to reorder; the switch decides whether it appears in the bottom bar |
 | `system.module_listening` | Listening | 听书 | Feature modules | bool |  | `true` |  |
 | `system.module_card_creation` | Card creation | 制卡 | Feature modules | bool |  | `true` |  |
 | `system.module_services` | Online services | 在线服务 | Feature modules | bool |  | `true` |  |
@@ -188,6 +189,7 @@ How to read this:
 | `floating_ball.reader.audiobookSeekBack` | Rewind 10 seconds | 快退 10 秒 | Book reader | bool |  | `false` |  |
 | `floating_ball.reader.audiobookSeekForward` | Forward 10 seconds | 快进 10 秒 | Book reader | bool |  | `false` |  |
 | `floating_ball.reader.audiobookFollow` | Follow audio | 跟随音频 | Book reader | bool |  | `false` |  |
+| `floating_ball.reader.floatingLyric` | Floating subtitle | 悬浮字幕 | Book reader | bool |  | `false` |  |
 | `floating_ball.reader.lookup` | Look up | 查词 | Book reader | bool |  | `true` |  |
 | `floating_ball.reader.popup_lookup` | App-external lookup | 应用外查词 | Book reader | bool |  | `false` | *only on android* |
 | `floating_ball.reader.clipboard` | Look up clipboard | 剪贴板查词 | Book reader | bool |  | `false` |  |
@@ -316,7 +318,7 @@ How to read this:
 | `listening.audiobook_jump_threshold` | Return-to-position jump distance | 返回原位置的跳转距离 | Playback | choice | `15`, `30`, `60`, `120`, `300`, `600`, `900`, `1800` | `120` | Audio jumps at least this far (dragging the progress bar, tapping a sentence, chapter jumps) offer a return-to-position pill |
 | `reading_controls.invert_audiobook_skip_direction` | Invert bottom-bar skip buttons | 反转底栏前进后退按钮 | Playback | bool |  | `false` | Swap the previous and next sentence buttons in the bottom bar. |
 | `listening.image_pause` | Pause on image | 图片暂停 | Playback | number | 0.0 – 60.0 | `0.0` | Auto-pause when an image appears during playback. |
-| `listening.page_split_follow` | Sentences split across pages | 跨页句子 | Playback | choice | `next_sentence`, `page_edge` | `page_edge` | Applies when Follow audio is on. Decides when to turn the page if a sentence is split across two pages. |
+| `listening.page_split_follow` | Sentences split across pages | 跨页句子 | Playback | choice | `next_sentence`, `page_edge`, `line_advance` | `page_edge` | Applies when Follow audio is on. Decides how the page moves when the current sentence does not fit on it. Advance by lines keeps the page and shifts it by just the lines the sentence needs. |
 | `listening.scroll_follow` | Follow scrolling | 跟随滚动 | Playback | choice | `margin`, `line_align` | `line_align` | Applies when Follow audio is on. Line align: stays put while the whole sentence is on screen; otherwise scrolls the sentence's first line to the starting edge so no half line shows there. |
 | `listening.tts_voices` | Read-aloud voices | 朗读声音 | Read-aloud voices | action |  |  | GPT-SoVITS, Microsoft, Google or the system voice |
 | `listening.audiobook_material_library` | Audiobook material library | 有声书素材库 | Materials and transcription | action |  |  | Folders of subtitle and text files named by work id. Downloads are paired against them automatically. |
@@ -369,6 +371,8 @@ How to read this:
 | `manga.wide_page_solo` | Wide pages alone | 宽页独占一屏 | Spreads and panels | bool |  | `true` | Show a double-width spread page on its own |
 | `manga.panel_navigation` | AI panel navigation | AI 分镜逐格导航 | Spreads and panels | bool |  | `false` | Focus detected panels before turning the page |
 | `manga.mining_crop_to_panel` | Crop one-click cards to the panel | 一键制卡默认裁到所在分镜 | Spreads and panels | bool |  | `false` | Needs the panel model; without it the whole page is used. |
+| `manga.mining_sentence_scope` | Mining sentence range | 制卡例句范围 | Spreads and panels | choice | `sentence`, `neighbors`, `whole` | `sentence` | Which part of an OCR paragraph goes into the card's sentence field. |
+| `manga.import_auto_ocr` | Recognize text after import | 导入后自动识别文字 | OCR | bool |  | `false` | Newly imported manga volumes without a text layer are queued for OCR with your preferred engine. Google Lens is never used automatically. |
 | `manga.online_catalog_base_url` | Online catalog URL | 在线目录地址 | Online catalog | text |  | `https://mokuro.moe` | Index address of the manga extension repository |
 | `manga.cover_cache_max_age` | Cover cache retention | 封面缓存保留时长 | Online catalog | number | 30.0 – 360.0 | `180.0` | Online source covers are re-downloaded after this many days |
 
@@ -484,12 +488,12 @@ How to read this:
 | `video.player.mpv_lua_scripts_import` | Import Lua scripts | 导入 Lua 脚本 | Advanced | action |  |  | Every .lua file in the mpv_scripts folder loads when a video plays. Deleting a script takes effect the next time you open a video. |
 | `video.player.mpv_lua_scripts_list` | video.player.mpv_lua_scripts_list | video.player.mpv_lua_scripts_list | Advanced | list |  |  |  |
 | `video.player.mpv_lua_scripts_dir` | Copy scripts folder path | 复制脚本目录路径 | Advanced | action |  |  |  |
-| `video.player.quality_entry` | video.player.quality_entry | video.player.quality_entry |  | custom |  |  |  |
+| `video.player.quality_entry` | video.player.quality_entry | video.player.quality_entry |  | action |  |  |  |
 | `video.player.speed` | Playback speed | 播放速度 |  | number |  |  |  |
 | `video.playback.speed_step` | Speed step | 倍速步进 |  | number | 0.05 – 0.5 | `0.1` |  |
-| `video.player.audio_track` | video.player.audio_track | video.player.audio_track |  | custom |  |  |  |
-| `video.player.subtitle_track` | video.player.subtitle_track | video.player.subtitle_track |  | custom |  |  |  |
-| `video.player.subtitle_sync` | video.player.subtitle_sync | video.player.subtitle_sync |  | custom |  |  |  |
+| `video.player.audio_track` | video.player.audio_track | video.player.audio_track |  | action |  |  |  |
+| `video.player.subtitle_track` | video.player.subtitle_track | video.player.subtitle_track |  | action |  |  |  |
+| `video.player.subtitle_sync` | video.player.subtitle_sync | video.player.subtitle_sync |  | text |  |  | 整数毫秒（主字幕延迟），或 {"delayMs": 主, "secondaryDelayMs": 副 \| null}（副轨 null = 跟随主字幕）；只在播放中可用 |
 | `video.subtitle.no_background` | No background | 无背景 |  | action |  |  | Make the subtitle background transparent. |
 | `video.player.subtitle_style_reset` | Reset to default | 恢复默认 |  | action |  |  |  |
 | `video.player.shaders` | video.player.shaders | video.player.shaders |  | list |  |  |  |
@@ -705,13 +709,14 @@ How to read this:
 |---|---|---|---|---|---|---|---|
 | `interconnect.mine_to_server` | Mine to Fushi Interconnect server | 制卡到 Fushi 互联服务端 |  | bool |  | `false` | Send mined cards to the paired Fushi device (its Anki or Fushi review) instead of this device. Requires an interconnect pairing. If the device is offline, cards wait here and are sent once it's back. |
 | `interconnect.mine_to_server_target` | Save to | 保存到 |  | action |  |  |  |
-| `card_creation.anki.rows` | card_creation.anki.rows | card_creation.anki.rows | Anki | custom |  |  |  |
-| `card_creation.anki.configured_rows` | card_creation.anki.configured_rows | card_creation.anki.configured_rows | Anki | custom |  |  |  |
-| `card_creation.anki.delivery_rows` | card_creation.anki.delivery_rows | card_creation.anki.delivery_rows | Sending & pending cards | custom |  |  |  |
-| `card_creation.content.rows` | card_creation.content.rows | card_creation.content.rows | Card content | custom |  |  |  |
-| `card_creation.popup_buttons.list` | Lookup popup buttons | 查词弹窗按钮 | Lookup popup buttons | custom |  |  | Reorder or hide the buttons on each entry, or add mining buttons that each use their own field settings |
-| `card_creation.notices.rows` | card_creation.notices.rows | card_creation.notices.rows | Mining notifications | custom |  |  |  |
-| `card_creation.tags.rows` | card_creation.tags.rows | card_creation.tags.rows | Default tags | custom |  |  |  |
+| `card_creation.anki.rows` | card_creation.anki.rows | card_creation.anki.rows | Anki | action |  |  |  |
+| `card_creation.anki.configured_rows` | card_creation.anki.configured_rows | card_creation.anki.configured_rows | Anki | action |  |  |  |
+| `card_creation.anki.delivery_rows` | card_creation.anki.delivery_rows | card_creation.anki.delivery_rows | Sending & pending cards | action |  |  |  |
+| `card_creation.anki.card_type` | Card type | 卡型 | Card content | choice | `note-type` | `note-type` | What the front of new cards shows. Works with note types that have card-type switches: Lapis, Fushi card, Kiku and Senren. |
+| `card_creation.content.rows` | card_creation.content.rows | card_creation.content.rows | Card content | action |  |  |  |
+| `card_creation.popup_buttons.list` | Lookup popup buttons | 查词弹窗按钮 | Lookup popup buttons | list |  |  | Reorder or hide the buttons on each entry, or add mining buttons that each use their own field settings |
+| `card_creation.notices.rows` | card_creation.notices.rows | card_creation.notices.rows | Mining notifications | action |  |  |  |
+| `card_creation.tags.rows` | card_creation.tags.rows | card_creation.tags.rows | Default tags | action |  |  |  |
 | `card_creation.anki.mining_image_quality` | Image / GIF quality | 图片 / GIF 清晰度 | Card media › Card media | number | 0.0 – 3.0 | `1.0` | Higher is sharper but makes larger cards. Maximum keeps screenshots at the source resolution; animated GIFs stay capped so cards remain usable. |
 | `card_creation.anki.mining_audio_quality` | Audio quality | 音频质量 | Card media › Card media | number | 0.0 – 2.0 | `0.0` | Higher bitrate is clearer but makes larger cards. |
 | `card_creation.anki.mining_audio_format` | Sentence audio format | 句子音频格式 | Card media › Card media | choice | `aac`, `mp3` | `aac` | AAC is smaller at the same quality. Pick MP3 if you review on AnkiWeb, which does not play AAC or M4A. |
@@ -816,7 +821,7 @@ How to read this:
 | `ai.field_prompt.task.translate` | Translate prompt | 「翻译」提示词 | Card field AI | custom |  |  | *user only* |
 | `ai.field_prompt.task.rewrite` | Rewrite prompt | 「改写」提示词 | Card field AI | custom |  |  | *user only* |
 | `ai.field_prompt.task.custom` | Custom prompt | 「自定义」提示词 | Card field AI | custom |  |  | *user only* |
-| `ai.field_prompt.variants` | Prompt variants | 提示词变体 | Card field AI | custom |  |  | *user only* |
+| `ai.field_prompt.variants` | Prompt variants | 提示词变体 | Card field AI | list |  |  | *user only* |
 | `ai.video_download_quality` | Default quality | 默认画质 | AI video download | choice | , `ask`, `best`, `2160p`, `1440p`, `1080p`, `720p`, `480p`, `any` |  | Used when the AI download assistant picks a release; "Best available" takes the highest resolution found, "Ask each time" asks on every request. · *only on android, windows, macos* |
 | `ai.video_download_source` | Preferred source | 片源偏好 | AI video download | choice | `any`, `best`, `bluray`, `web` | `any` | Versions from this source are tried first; others are still used when it is missing. Blu-ray includes BDRip and Remux. · *only on android, windows, macos* |
 | `ai.video_download_bitrate` | Bitrate | 码率偏好 | AI video download | choice | `any`, `high`, `low` | `any` | Estimated from the size per episode; ranks versions that already match the quality and source. · *only on android, windows, macos* |
@@ -835,7 +840,7 @@ How to read this:
 |---|---|---|---|---|---|---|---|
 | `models.video_subtitle.segmenter` | Segmentation | 分段方式 | Japanese video subtitles | choice | `auto`, `moss`, `window` | `auto` | MOSS segments by speaker on NVIDIA desktops; elsewhere a sliding window is used |
 | `models.video_subtitle.moss_backend` | MOSS backend | MOSS 后端 | Japanese video subtitles | choice | `auto`, `cuda`, `vulkan`, `cpu` | `auto` | Auto uses CUDA on supported NVIDIA cards (Windows) or Vulkan (Linux) |
-| `models.video_subtitle.moss_files` | MOSS runtime and model | MOSS 运行库与模型 | Japanese video subtitles | custom |  |  |  |
+| `models.video_subtitle.moss_files` | MOSS runtime and model | MOSS 运行库与模型 | Japanese video subtitles | action |  |  |  |
 | `models.tts_voices` | Read-aloud voices | 朗读声音 | Speech synthesis (TTS) | action |  |  | GPT-SoVITS, Microsoft, Google or the system voice |
 | `models.tts_local_gpt_sovits` | Local GPT-SoVITS | 本机 GPT-SoVITS | Speech synthesis (TTS) | action |  |  | Download the official package and run it here, no command line needed |
 | `models.tts_local_irodori` | Local Irodori-TTS | 本机 Irodori-TTS | Speech synthesis (TTS) | action |  |  | Download the official Irodori-TTS server and run it here, no command line needed |
@@ -852,7 +857,7 @@ How to read this:
 | `services.metadata.anidb_hash_enabled` | Identify files with AniDB ED2K | 通过 AniDB ED2K 识别文件 | Metadata sources › AniDB | bool |  | `true` | Requires an AniDB account, its UDP API key and a registered client. Uploads only file size and hash; the UDP login is encrypted. |
 | `services.metadata.anidb_username` | AniDB username | AniDB 用户名 | Metadata sources › AniDB | text |  |  |  |
 | `services.metadata.anidb_password` | AniDB password | AniDB 密码 | Metadata sources › AniDB | secret |  |  | *user only* |
-| `services.metadata.anidb_udp_api_key` | AniDB UDP API key | AniDB UDP API Key | Metadata sources › AniDB | secret |  |  | Set it yourself on AniDB under Profile → Settings → Account → UDP API Key, then enter it here. Fushi uses it to encrypt the login; the key itself is never sent. · *user only* |
+| `services.metadata.anidb_udp_api_key` | AniDB UDP API key | AniDB UDP API Key | Metadata sources › AniDB | secret |  |  | You choose this key yourself; AniDB does not generate it. Sign in to AniDB, open anidb.net/user/setting → Account → UDP API Key, set any string of letters and digits and save, then enter the same string here. Fushi uses it to encrypt the login; the key itself is never sent. · *user only* |
 | `services.metadata.anidb_client` | AniDB client name | AniDB 客户端名称 | Metadata sources › AniDB | text |  |  | Fushi includes a registered app client. Leave this blank normally; set a custom registered client only if needed. |
 | `services.metadata.anidb_client_version` | AniDB client version | AniDB 客户端版本 | Metadata sources › AniDB | text |  |  | Only custom clients need their own registered version here. Fushi maintains the default app identity; your personal AniDB login is still required. |
 | `services.metadata.anidb_login_test` | Test AniDB login | 测试 AniDB 登录 | Metadata sources › AniDB | action |  |  | Sends one UDP login with the saved account and client, then logs out. No file is hashed. |
@@ -922,18 +927,18 @@ How to read this:
 
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
 |---|---|---|---|---|---|---|---|
-| `profiles.current` | Profile | 配置 | Profile | custom |  |  |  |
+| `profiles.current` | Profile | 配置 | Profile | action |  |  |  |
 
 ## Sync & backup (同步与备份)
 
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
 |---|---|---|---|---|---|---|---|
 | `sync.cloud_enabled` | Enable cloud sync | 启用云同步 | Cloud sync | bool |  | `true` | Back up and sync through the cloud service below. Turning it off keeps your account signed in, so you can turn it back on anytime. |
-| `sync.mode` | sync.mode | sync.mode | Cloud sync | custom |  |  |  |
-| `sync.account_status` | sync.account_status | sync.account_status | Cloud sync | custom |  |  |  |
-| `sync.webdav_config` | sync.webdav_config | sync.webdav_config | Cloud sync › Server settings | custom |  |  |  |
-| `sync.ftp_config` | sync.ftp_config | sync.ftp_config | Cloud sync › Server settings | custom |  |  |  |
-| `sync.sftp_config` | sync.sftp_config | sync.sftp_config | Cloud sync › Server settings | custom |  |  |  |
+| `sync.mode` | sync.mode | sync.mode | Cloud sync | text | `googleDrive`, `fushiServer`, `webDav`, `oneDrive`, `dropbox`, `ftp`, `sftp` | `googleDrive` | 云备份后端：googleDrive / oneDrive / dropbox / webDav / ftp / sftp / fushiServer |
+| `sync.account_status` | sync.account_status | sync.account_status | Cloud sync | action |  |  |  |
+| `sync.webdav_config` | sync.webdav_config | sync.webdav_config | Cloud sync › Server settings | action |  |  |  |
+| `sync.ftp_config` | sync.ftp_config | sync.ftp_config | Cloud sync › Server settings | action |  |  |  |
+| `sync.sftp_config` | sync.sftp_config | sync.sftp_config | Cloud sync › Server settings | action |  |  |  |
 | `sync.interconnect_config_note` | Fushi Interconnect | Fushi 互联 | Cloud sync | status |  |  | Connection & server settings are in the Fushi Interconnect category |
 | `sync.statistics` | Sync statistics | 同步统计 | What to sync | bool |  | `true` | Reading and watching time, character counts, lookup and mining counts |
 | `sync.settings` | Sync settings | 同步设置 | What to sync | bool |  | `false` | Sync portable preferences across devices; device paths, window layout and external tool connections stay on each device. |
@@ -946,26 +951,26 @@ How to read this:
 | `sync.auto_sync` | Auto sync | 自动同步 | When to sync | bool |  | `false` | Cloud sync only. Fushi Interconnect has its own auto sync switch on the Interconnect page |
 | `sync.srs_auto_sync` | Auto-sync review data | 自动同步复习数据 | When to sync | bool |  | `true` | When off, review data only syncs when you tap Sync now in the deck list or open the Review tab. |
 | `sync.server_mode_note` | This device is a sync server | 本机作为同步服务端 | When to sync | status |  |  | Connected clients start the sync — no manual sync needed here. |
-| `sync.sync_now` | sync.sync_now | sync.sync_now | When to sync | custom |  |  |  |
+| `sync.sync_now` | sync.sync_now | sync.sync_now | When to sync | action |  |  |  |
 | `sync.compare` | Compare data | 对比数据 | When to sync | action |  |  | Compare this device with the cloud item by item, then decide which side wins |
 | `sync.compare_apply` | Compare data | 对比数据 | When to sync › Compare data | action |  |  | *destructive* |
 | `sync.asset_legacy_notice` | Dictionary and audio sync is now manual | 词典与本地音频改为手动传输 | Dictionaries, audio & fonts transfer | custom |  |  |  |
-| `sync.dictionary_transfer` | Dictionaries | 词典 | Dictionaries, audio & fonts transfer | custom |  |  |  |
-| `sync.local_audio_transfer` | Local audio databases | 本地音频数据库 | Dictionaries, audio & fonts transfer | custom |  |  |  |
-| `sync.fonts_transfer` | Fonts and font settings | 字体与字体设置 | Dictionaries, audio & fonts transfer | custom |  |  |  |
-| `sync.backup_export` | sync.backup_export | sync.backup_export | Local backup | custom |  |  |  |
-| `sync.backup_import` | sync.backup_import | sync.backup_import | Local backup | custom |  |  |  |
+| `sync.dictionary_transfer` | Dictionaries | 词典 | Dictionaries, audio & fonts transfer | action |  |  |  |
+| `sync.local_audio_transfer` | Local audio databases | 本地音频数据库 | Dictionaries, audio & fonts transfer | action |  |  |  |
+| `sync.fonts_transfer` | Fonts and font settings | 字体与字体设置 | Dictionaries, audio & fonts transfer | action |  |  |  |
+| `sync.backup_export` | sync.backup_export | sync.backup_export | Local backup | action |  |  |  |
+| `sync.backup_import` | sync.backup_import | sync.backup_import | Local backup | action |  |  |  |
 | `sync.backup_merge_settings` | Include settings when merging a backup | 合并导入时包含设置 | Local backup | bool |  | `false` | Merge the backup's portable preferences too, keeping whichever side changed each setting more recently. Device paths, window layout, platform-only options and external tool connections are never imported. |
 | `sync.hoshi_import` | Third-party import | 第三方导入 | Local backup | action |  |  | Import books, reading positions and statistics from another reader's library backup, such as a Hoshi Reader .hoshi file |
 | `sync.auto_backup.interval` | Frequency | 备份频率 | Automatic backup | choice | `off`, `daily`, `every3Days`, `weekly` | `daily` | Saved as restore points on this device. Skipped when nothing has changed. |
-| `sync.auto_backup.time` | Preferred time | 偏好时间 | Automatic backup | custom |  |  |  |
-| `sync.auto_backup.contents` | Files to include | 要带上的文件 | Automatic backup | custom |  |  |  |
+| `sync.auto_backup.time` | Preferred time | 偏好时间 | Automatic backup | text |  | `any` | HH:MM（24 小时制，本地时间）或 any（任意时间） |
+| `sync.auto_backup.contents` | Files to include | 要带上的文件 | Automatic backup | text | `dictionary`, `books`, `audiobooks`, `fonts`, `videos`, `localAudio`, `games` | `fonts` | 逗号分隔的类别（dictionary, books, audiobooks, fonts, videos, localAudio, games），none = 只备份数据 |
 | `sync.auto_backup.srs_media` | Include review media | 包含复习媒体 | Automatic backup | bool |  | `false` | Card images and audio. Can make each backup much larger. |
-| `sync.auto_backup.folder` | Backup folder | 备份位置 | Automatic backup | custom |  |  |  |
-| `sync.auto_backup.cloud` | Copy to cloud | 复制到云端 | Automatic backup | custom |  |  |  |
-| `sync.auto_backup.server` | Copy to server | 复制到服务器 | Automatic backup | custom |  |  |  |
+| `sync.auto_backup.folder` | Backup folder | 备份位置 | Automatic backup | text |  | `default` | 已存在文件夹的绝对路径，或 default（默认还原点目录）；仅桌面端可写 |
+| `sync.auto_backup.cloud` | Copy to cloud | 复制到云端 | Automatic backup | text | `true`, `false` | `false` | true / false：每份定时还原点再复制一份到已配置的同步后端 |
+| `sync.auto_backup.server` | Copy to server | 复制到服务器 | Automatic backup | text | `true`, `false` | `false` | true / false：每份定时还原点再复制一份到同步用的互联服务器 |
 | `sync.auto_backup.metered` | Also upload on mobile data | 使用移动数据时也上传 | Automatic backup | bool |  | `false` | For cloud and server copies. When off, uploads wait for Wi-Fi. |
-| `sync.auto_backup.status` | Back up now | 立即备份 | Automatic backup | custom |  |  |  |
+| `sync.auto_backup.status` | Back up now | 立即备份 | Automatic backup | action |  |  |  |
 | `sync.auto_backup.restore_points` | Restore points | 还原点 | Automatic backup | action |  |  | Copies Fushi saved before updates and imports, and by automatic backup |
 
 ## Fushi Interconnect (Fushi 互联)
@@ -973,9 +978,9 @@ How to read this:
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
 |---|---|---|---|---|---|---|---|
 | `interconnect.enabled` | Enable interconnect | 启用互联 |  | bool |  | `false` | Connect to your other devices over the LAN. Works alongside a cloud backup backend — they don't conflict. |
-| `sync.fushi_server_config` | sync.fushi_server_config | sync.fushi_server_config | Devices › Pairing & devices | custom |  |  |  |
-| `sync.lan_devices` | sync.lan_devices | sync.lan_devices | Devices › Pairing & devices | custom |  |  |  |
-| `sync.server_mode` | sync.server_mode | sync.server_mode | Devices › Host service › Service | custom |  |  |  |
+| `sync.fushi_server_config` | sync.fushi_server_config | sync.fushi_server_config | Devices › Pairing & devices | action |  |  | *user only* |
+| `sync.lan_devices` | sync.lan_devices | sync.lan_devices | Devices › Pairing & devices | action |  |  |  |
+| `sync.server_mode` | sync.server_mode | sync.server_mode | Devices › Host service › Service | action |  |  | *user only* · *destructive* |
 | `interconnect.transcode_host` | Transcode video for peers | 为对端转码视频 | Devices › Host service › Paired devices can… | bool |  | `true` | When a paired device plays a video from this host over a slow network, re-encode it to a lower bitrate on the fly. Needs ffmpeg; costs CPU on this device. |
 | `interconnect.ai_relay_host` | Use this device's AI providers | 使用本机的 AI 提供商 | Devices › Host service › Paired devices can… | bool |  | `true` | Paired devices can add this device as an AI provider. Requests run with the providers set up here; API keys never leave this device, and usage counts against them. |
 | `ai.agent_for_peers` | Use this device's AI assistant | 使用本机的 AI 助手 | Devices › Host service › Paired devices can… | bool |  | `false` | Can change this device's library and settings; every change can be undone in the AI action log. Off by default. · *user only* |
@@ -983,7 +988,7 @@ How to read this:
 | `interconnect.profile_transfer_host` | Read and write this device's profiles | 读写本机配置方案 | Devices › Host service › Paired devices can… | bool |  | `false` | Off by default. Requires HTTPS and a paired-device token. Incoming configurations are always added as new ones. |
 | `interconnect.leaderboard_link_host` | Sign in to my account automatically | 自动登录我的账户 | Devices › Host service › Paired devices can… | bool |  | `true` | Only applies to paired devices marked as "my device". |
 | `interconnect.source_share_host` | Share sources with my devices | 把来源共享给我的设备 | Devices › Host service › Paired devices can… | bool |  | `true` | Paired devices marked as yours get the servers and plugins you choose below, including their passwords and API keys, over the encrypted connection. |
-| `interconnect.source_share_items.list` | interconnect.source_share_items.list | interconnect.source_share_items.list | Devices › Host service › Paired devices can… › Choose what to share | custom |  |  |  |
+| `interconnect.source_share_items.list` | interconnect.source_share_items.list | interconnect.source_share_items.list | Devices › Host service › Paired devices can… › Choose what to share | list |  |  |  |
 | `interconnect.remote_update_host` | Update this device remotely | 远程更新本机 | Devices › Host service › Paired devices can… | bool |  | `false` | Paired devices can see this app's version and start an update here, on the local network or remotely. On Android you still confirm the install on this device. |
 | `interconnect.network_check` | Network check | 网络检测 | Devices | action |  |  | Which address of each device works, IPv6 / public IPv4, and whether you can reach home from outside |
 | `interconnect.download_tasks` | Interconnect downloads | 互联下载 | Interconnect features | action |  |  | Pause, resume or cancel downloads from paired devices |
@@ -995,19 +1000,19 @@ How to read this:
 | `interconnect.upload_manga_content` | Upload manga files | 上传漫画文件 | Upload to peer | bool |  | `false` | Sync this device's manga up to the interconnect peer. |
 | `interconnect.upload_audiobook_files` | Upload audiobook files | 上传有声书文件 | Upload to peer | bool |  | `false` | Sync this device's audiobook audio and subtitle packages up to the interconnect peer (large). |
 | `interconnect.upload_video_files` | Upload video files | 上传视频文件 | Upload to peer | bool |  | `false` | Sync this device's local video files up to the interconnect peer (large). |
-| `interconnect.dictionary_transfer` | Dictionaries | 词典 | Upload to peer | custom |  |  |  |
-| `interconnect.local_audio_transfer` | Local audio databases | 本地音频数据库 | Upload to peer | custom |  |  |  |
-| `interconnect.fonts_transfer` | Fonts and font settings | 字体与字体设置 | Upload to peer | custom |  |  |  |
-| `interconnect.backup_backend` | interconnect.backup_backend | interconnect.backup_backend | Use the host's capabilities | custom |  |  |  |
+| `interconnect.dictionary_transfer` | Dictionaries | 词典 | Upload to peer | action |  |  |  |
+| `interconnect.local_audio_transfer` | Local audio databases | 本地音频数据库 | Upload to peer | action |  |  |  |
+| `interconnect.fonts_transfer` | Fonts and font settings | 字体与字体设置 | Upload to peer | action |  |  |  |
+| `interconnect.backup_backend` | interconnect.backup_backend | interconnect.backup_backend | Use the host's capabilities | action |  |  |  |
 | `interconnect.service_config_sync` | Sync service configuration from host | 同步主机服务配置 | Use the host's capabilities | bool |  | `true` | Receive the host's external service settings and API keys over the encrypted channel. Requires TLS. |
 | `interconnect.source_share_sync` | Receive shared sources | 接收共享来源 | Use the host's capabilities | bool |  | `true` | Servers (OPDS, AList, Kavita, OpenSubsonic, Jellyfin, Plex) the host chose to share join this device automatically, sign-in included. Only from hosts that marked this device as one of their own. |
 | `interconnect.source_share_plugins` | Also receive plugins | 也接收插件 | Use the host's capabilities | bool |  | `false` | Lets the host install the plugins it shares on this device. Plugins are third-party code: only turn this on if the host is yours. |
 | `interconnect.leaderboard_follow_login` | Sign in with a paired device's account | 跟随已配对设备自动登录 | Use the host's capabilities | bool |  | `true` | When this device has no Fushi account, sign in with a paired device's account automatically. |
-| `interconnect.profile_upload` | Upload configuration to host | 上传配置到对端 | Use the host's capabilities | custom |  |  |  |
-| `interconnect.profile_download` | Download configuration from host | 从对端下载配置 | Use the host's capabilities | custom |  |  |  |
-| `interconnect.host_update` | Host version | 主机版本 | Use the host's capabilities | custom |  |  |  |
-| `interconnect.remote_debug` | Remote debugging | 远程调试 | Remote debugging | custom |  |  |  |
-| `interconnect.remote_debug_viewer.sources` | interconnect.remote_debug_viewer.sources | interconnect.remote_debug_viewer.sources | Remote debugging › Remote debug logs | custom |  |  |  |
+| `interconnect.profile_upload` | Upload configuration to host | 上传配置到对端 | Use the host's capabilities | action |  |  |  |
+| `interconnect.profile_download` | Download configuration from host | 从对端下载配置 | Use the host's capabilities | action |  |  |  |
+| `interconnect.host_update` | Host version | 主机版本 | Use the host's capabilities | action |  |  |  |
+| `interconnect.remote_debug` | Remote debugging | 远程调试 | Remote debugging | action |  |  |  |
+| `interconnect.remote_debug_viewer.sources` | interconnect.remote_debug_viewer.sources | interconnect.remote_debug_viewer.sources | Remote debugging › Remote debug logs | action |  |  |  |
 
 ## Storage (存储)
 
@@ -1016,7 +1021,7 @@ How to read this:
 | `storage.cli.categories` | Disk usage | 磁盘占用 |  | list |  |  |  |
 | `storage.cli.entries` | Disk usage · entries | 磁盘占用 · entries |  | list |  |  |  |
 | `storage.cli.bundled` | Bundled components | 随包组件 |  | list |  |  |  |
-| `sync.data_storage_location` | sync.data_storage_location | sync.data_storage_location | Data storage location | custom |  |  | *only on windows, macos* |
+| `sync.data_storage_location` | sync.data_storage_location | sync.data_storage_location | Data storage location | action |  |  | *only on windows, macos* |
 | `storage.db_check` | Check database | 检查数据库 | Database maintenance | action |  |  | Check integrity, repair known damaged data and compact. A full backup is made first. · *destructive* |
 | `storage.library_recovery` | Recover library | 恢复书库 | Database maintenance | action |  |  | Restore points saved before updates and imports and by automatic backup, or re-register book folders left on disk |
 | `storage.srs_retained_copy` | Delete old-version retained copy | 删除旧版本保留副本 | Database maintenance | action |  |  | The review library from before the upgrade, kept so you can go back to the old version. It still holds the original text of anything purged since the upgrade. · *destructive* |
