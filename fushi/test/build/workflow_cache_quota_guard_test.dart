@@ -61,7 +61,7 @@ void main() {
       expect(action, contains('actions/cache/restore@'));
       expect(action, isNot(contains('restore-keys:')));
       expect(action, isNot(contains('actions/cache/save@')));
-      expect(action, contains("steps.cached.outputs.cache-hit"));
+      expect(action, contains('steps.cached.outputs.cache-hit'));
       expect(action, contains(r'if [ ! -s "$file" ] || [ -L "$file" ]; then'));
       expect(action, contains(r'if [ "$RESTORED" = true ]; then'));
       expect(

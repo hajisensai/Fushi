@@ -381,11 +381,6 @@ jobs:
       working-directory: fushi
       run: flutter pub get --enforce-lockfile
 
-    - name: Generate i18n
-      if: ${{ success() }}
-      id: i18n
-      uses: ./.github/actions/gen-i18n
-
     - name: Resolve the standalone packages
       if: ${{ success() }}
       id: standalone
@@ -426,7 +421,7 @@ jobs:
     - name: Run package tests
       env:
         CHANGED_PACKAGES: ${{ needs.plan.outputs.changed_packages }}
-      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.standalone.outcome == 'success' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.rwkv.outcome == 'success' }}
+      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.standalone.outcome == 'success' && steps.pubget.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.rwkv.outcome == 'success' }}
       run: |
         # 扫描面按磁盘枚举，不写死包清单：这里是 packages/*/test 的**唯一** runner，
         # 上一版把五个包名写成字面量，于是任何新加的自有包连同它的测试在 CI 里

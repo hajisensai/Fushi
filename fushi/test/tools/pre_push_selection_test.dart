@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/pre_push_batches.dart';
 import '../../tool/test_flow/pre_push_selection.dart';
 
 void main() {
@@ -270,6 +271,22 @@ void main() {
           keys,
           sources,
           hubLimit: limit,
+        );
+        final ({Set<String> tests, Set<String> hubs}) impact =
+            indexedImpactTests(
+              changed: const <String>[],
+              testSources: sources,
+              importKeys: keys,
+              hubLimit: limit,
+            );
+        expect(impact.hubs, hubs);
+        expect(
+          impact.tests,
+          directImpactTests(
+            changed: const <String>[],
+            testSources: sources,
+            importKeys: split.kept,
+          ),
         );
         expect(split.hubs, hubs);
         expect(split.kept, keys.difference(hubs));

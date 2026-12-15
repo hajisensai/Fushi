@@ -533,6 +533,65 @@ void main() {
       expect(derive('tool/bug.dart'), containsAll(<String>[pool, scope]));
     });
 
+    test(
+      'fixture declarations never mask a recursive scan or an unrelated helper',
+      () {
+        const List<String> declarations = <String>[
+          'example.dart',
+          'fixtures/*',
+          'fixtures/**',
+          'fixtures/*.md',
+          'other/*',
+        ];
+        for (final bool isTool in <bool>[false, true]) {
+          expect(
+            inheritedTriggerGlobs(
+              dependency: isTool ? 'example.dart' : 'helper.dart',
+              declarations: declarations,
+              fixtures: const <String>{'fixtures'},
+            ),
+            orderedEquals(<String>[
+              'example.dart',
+              if (!isTool) 'fixtures/*',
+              'fixtures/**',
+              'fixtures/*.md',
+              'other/*',
+            ]),
+          );
+        }
+      },
+    );
+
+    test('BUG 工具的临时仓库不会把普通应用改动当成 CLI 输入', () {
+      const List<String> fixtures = <String>[
+        'fushi/test/tools/bug_index_merge_test.dart',
+        'fushi/test/tools/bug_status_parity_test.dart',
+        'fushi/test/tools/bug_tool_number_pool_test.dart',
+        'fushi/test/tools/bug_tool_renumber_scope_test.dart',
+      ];
+      // Indirect consumers of bug.statusIcons must still run on tool changes.
+      expect(
+        derive('tool/bug.dart'),
+        containsAll(<String>[
+          ...fixtures,
+          'fushi/test/tools/local_gate_baseline_test.dart',
+          'fushi/test/tools/local_gate_reads_test.dart',
+        ]),
+      );
+      final Set<RepoPath> app = derive(
+        'fushi/lib/src/models/theme_notifier.dart',
+      );
+      expect(app.intersection(fixtures.toSet()), isEmpty);
+      final Set<RepoPath> bugDoc = derive('docs/bugs/BUG-99999-fixture.md');
+      expect(bugDoc.intersection(fixtures.toSet()), <String>{
+        'fushi/test/tools/bug_status_parity_test.dart',
+      });
+      expect(
+        derive('docs/bugs/BUG-99999-fixture.md'),
+        contains('fushi/test/tools/bugs_per_file_guard_test.dart'),
+      );
+    });
+
     test('声明的扫描面对 Dart 树的改动也触发，helper 里的声明带给用它的测试', () {
       // 2026-12-02 重放：#4808 只新增了一个测试文件，扫 test/ 全树的
       // regex_declaration_body_guard_test 当时没被选中（它靠的那张手写整批表漏了它）。

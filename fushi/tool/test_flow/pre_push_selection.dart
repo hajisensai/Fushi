@@ -30,40 +30,6 @@ bool budgetTrigger(
   return dirFileCount(ref) <= maxDirFiles;
 }
 
-/// Match the same quoted substrings as the original per-key search, including
-/// occurrences in comments. A many-file PR should not reread the entire source
-/// for every changed package URI. Unusual keys retain literal matching.
-class _QuotedKeys {
-  _QuotedKeys(this.keys)
-    : literal = <String>{
-        for (final String k in keys)
-          if (!k.startsWith('package:') || k.contains("'") || k.contains('"'))
-            k,
-      };
-
-  final Set<String> keys;
-  final Set<String> literal;
-
-  Iterable<String> inSource(String source) sync* {
-    for (final String k in literal) {
-      if (source.contains("'$k'") || source.contains('"$k"')) yield k;
-    }
-    if (literal.length == keys.length) return;
-    int start = 0;
-    while ((start = source.indexOf('package:', start)) != -1) {
-      final int uri = start;
-      start += 'package:'.length;
-      if (uri == 0) continue;
-      final String quote = source[uri - 1];
-      if (quote != "'" && quote != '"') continue;
-      final int end = source.indexOf(quote, start);
-      if (end < 0) continue;
-      final String key = source.substring(uri, end);
-      if (keys.contains(key) && !literal.contains(key)) yield key;
-    }
-  }
-}
-
 /// Splits [keys] into libraries imported by at most [hubLimit] of the tests in
 /// [testSources] and "hubs" imported by more (app_model.dart,
 /// preference_keys.dart, generated i18n ...). A hub change touches most of the
@@ -74,20 +40,15 @@ class _QuotedKeys {
   Map<String, String> testSources, {
   int hubLimit = 40,
 }) {
-  if (hubLimit >= testSources.length || keys.isEmpty) {
-    return (kept: keys.toSet(), hubs: <String>{});
-  }
-  final _QuotedKeys matcher = _QuotedKeys(keys);
-  final Map<String, int> counts = <String, int>{};
-  for (final String src in testSources.values) {
-    for (final String key in matcher.inSource(src).toSet()) {
-      counts[key] = (counts[key] ?? 0) + 1;
-    }
-  }
   final Set<String> kept = <String>{};
   final Set<String> hubs = <String>{};
-  for (final String key in keys) {
-    ((counts[key] ?? 0) > hubLimit ? hubs : kept).add(key);
+  for (final String k in keys) {
+    int importers = 0;
+    for (final String src in testSources.values) {
+      if (src.contains("'$k'") || src.contains('"$k"')) importers++;
+      if (importers > hubLimit) break;
+    }
+    (importers > hubLimit ? hubs : kept).add(k);
   }
   return (kept: kept, hubs: hubs);
 }
@@ -204,11 +165,12 @@ Set<String> directImpactTests({
       sameNameTests.add('${base.substring(0, base.length - 5)}_test.dart');
     }
   }
-  final _QuotedKeys matcher = _QuotedKeys(importKeys);
   for (final MapEntry<String, String> t in testSources.entries) {
     final String src = t.value;
     if (sameNameTests.contains(t.key.split('/').last) ||
-        matcher.inSource(src).isNotEmpty ||
+        importKeys.any(
+          (String k) => src.contains("'$k'") || src.contains('"$k"'),
+        ) ||
         helperNames.any(
           (String h) => src.contains("/$h'") || src.contains("'$h'"),
         )) {
@@ -233,50 +195,6 @@ bool touchesJsSuites(Iterable<String> changed) => changed.any(
       c.endsWith('.js') ||
       c.endsWith('.mjs'),
 );
-
-/// Linux runners can take a longer argv than cmd.exe. Keep the number
-/// of invocations minimal but avoid a final process for just one suite.
-/// Re-check the actual command length after balancing the file count.
-List<List<String>> appTestBatches(
-  List<String> files, {
-  required bool linux,
-  required int maxFiles,
-}) {
-  if (!linux) return chunkByCommandLength(files, maxFiles: maxFiles);
-  const int maxChars = 96000;
-  final List<List<String>> initial = chunkByCommandLength(
-    files,
-    maxFiles: maxFiles,
-    maxChars: maxChars,
-  );
-  if (initial.length < 2) return initial;
-  final List<List<String>> balanced = chunkByCommandLength(
-    files,
-    maxFiles: (files.length / initial.length).ceil(),
-    maxChars: maxChars,
-  );
-  return balanced.length == initial.length ? balanced : initial;
-}
-
-/// Share a kernel on large Linux CI batches only. Estimate the break-even
-/// from the full shards' 1.4 s per-file compile cost and ~80 s cold startup.
-/// The lightweight engines share a UI thread, so run one suite at a time.
-({int concurrency, List<String> args}) appTestExecution({
-  required bool linux,
-  required bool sharedKernel,
-  required int concurrency,
-  required int files,
-}) {
-  final bool shared = linux && sharedKernel && files * 1.4 >= 80;
-  return (
-    concurrency: shared ? 1 : concurrency,
-    args: <String>[
-      '--exclude-tags',
-      'golden',
-      if (shared) '--experimental-faster-testing',
-    ],
-  );
-}
 
 /// Splits test paths into batches whose joined length stays under [maxChars]:
 /// `flutter.bat` goes through cmd.exe on Windows (8191-char command line; the

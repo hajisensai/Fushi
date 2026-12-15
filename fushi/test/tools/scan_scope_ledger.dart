@@ -499,12 +499,6 @@ const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
         '_expandGlob 在 CI 步骤的目录里展开命令行的通配；没写 working-directory 的步骤在仓库根'
         '跑（localDirOfCiStep），这时列的是仓库根自己的文件（只取文件，子目录不影响结果）',
   ),
-  'tool/bug.dart': (
-    globs: <String>{'fushi/**'},
-    reason:
-        'git 不可用时 walkFallback 从仓库根递归遍历找 BUG 号引用；没给 bugRepoRoot 的测试里'
-        '仓库根就是工作目录 fushi/',
-  ),
 };
 
 /// 不经共享语料、自己递归列整棵源码树（`fushi/lib`、`fushi/lib/src`、`packages/<包>/lib`）的

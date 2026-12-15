@@ -7,7 +7,7 @@ platform="$2"
 pin="$3"
 libs="$("$py" tool/native_crates.py host-test-libs "$platform")"
 [ -n "$libs" ] || exit 1
-inputs=(native/crates.json tool/native_crates.py tool/native_atomic.ps1 tool/native_libs.ps1
+inputs=(native/crates.json tool/native_crates.py tool/native_atomic.ps1
         .github/actions/host-test-libs .github/actions/native-store-names/names.sh
         .cargo rust-toolchain.toml tool/vendored_binaries.json)
 while IFS=$'\t' read -r crate rest; do

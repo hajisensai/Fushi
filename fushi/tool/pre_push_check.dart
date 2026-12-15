@@ -107,6 +107,7 @@ import 'test_flow/heavy_job.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/pre_push_ci_gates.dart';
 import 'test_flow/pre_push_gate_plan.dart';
+import 'test_flow/pre_push_batches.dart';
 import 'test_flow/pre_push_selection.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
@@ -493,16 +494,13 @@ Future<void> main(List<String> args) async {
             : null,
       ),
   };
-  final ({Set<String> kept, Set<String> hubs}) keys = quick
-      ? (kept: <String>{}, hubs: <String>{})
-      : wide
-      ? (kept: importKeys, hubs: <String>{})
-      : splitHubImportKeys(importKeys, testSources, hubLimit: hubLimit);
-  final Set<String> byImport = directImpactTests(
+  final ({Set<String> tests, Set<String> hubs}) impact = indexedImpactTests(
     changed: changed,
     testSources: testSources,
-    importKeys: keys.kept,
+    importKeys: quick ? <String>{} : importKeys,
+    hubLimit: wide ? testSources.length : hubLimit,
   );
+  final Set<String> byImport = impact.tests;
   // One hop through shared test helpers: many guards read their target via a
   // corpus helper (e.g. test/pages/video_fushi_page_source_corpus.dart), so the
   // path literal lives in the helper, not the test, and tests_for_changes'
@@ -607,10 +605,10 @@ Future<void> main(List<String> args) async {
       '${scheduled.isEmpty ? '-' : scheduled.map((LocalGate g) => g.name).join(', ')}',
     )
     ..writeln(
-      keys.hubs.isEmpty
+      impact.hubs.isEmpty
           ? '  import hubs skipped: -'
           : '  import hubs skipped (imported by >$hubLimit tests; the sharded CI '
-                'suite covers their importers): ${keys.hubs.join(', ')}',
+                'suite covers their importers): ${impact.hubs.join(', ')}',
     )
     ..writeln(
       '  package tests: ${packages.isEmpty ? '-' : packages.join(', ')}',

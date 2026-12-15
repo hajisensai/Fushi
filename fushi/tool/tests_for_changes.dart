@@ -455,6 +455,23 @@ List<RepoPath> listAppTestFiles(RepoFs fs) {
   return out;
 }
 
+/// A fixture-only directory is not a live input of a tool imported for
+/// testing. Only suppress an inherited, exact one-level listing when the
+/// tool declares itself as an input. Keep the suite's own declarations,
+/// recursive scans, patterns on file types and other helpers intact.
+Iterable<String> inheritedTriggerGlobs({
+  required RepoPath dependency,
+  required List<String> declarations,
+  required Set<RepoPath> fixtures,
+}) {
+  if (fixtures.isEmpty || !declarations.contains(dependency)) {
+    return declarations;
+  }
+  return declarations.where(
+    (String glob) => !fixtures.any((String path) => glob == '$path/*'),
+  );
+}
+
 /// 测试文件 → 它的触发面。
 ///
 /// 声明的 glob 取测试文件自己的，加上它经相对 import / export / part（可传递）拉进来的
@@ -478,6 +495,7 @@ Map<RepoPath, TestTriggerFace> buildReferenceIndex(
   for (final RepoPath test in listAppTestFiles(fs)) {
     final String source = read(test)!;
     onTest?.call(test, source);
+    final Set<RepoPath> fixtures = extractDeclaredIgnoredPaths(source);
     index[test] = TestTriggerFace(
       referencedPaths: extractRepoPathReferences(source, fs),
       declaredGlobs: <String>{
@@ -486,9 +504,16 @@ Map<RepoPath, TestTriggerFace> buildReferenceIndex(
           read,
           imports: imports,
         ))
-          ...globs.putIfAbsent(f, () => extractDeclaredTriggerGlobs(read(f)!)),
+          ...inheritedTriggerGlobs(
+            dependency: f,
+            declarations: globs.putIfAbsent(
+              f,
+              () => extractDeclaredTriggerGlobs(read(f)!),
+            ),
+            fixtures: f == test ? const <RepoPath>{} : fixtures,
+          ),
       }.toList(),
-      ignoredPaths: extractDeclaredIgnoredPaths(source),
+      ignoredPaths: fixtures,
     );
   }
   return index;
