@@ -470,6 +470,38 @@ void TestProjection() {
   assert(!ul::ClientToScreenPoint(1280, 10, 1280, 720, &x, &y));
 }
 
+void TestClientHoverAndPress() {
+  ul::ModelGlyph glyphs[2];
+  for (uint16_t i = 0; i < 2; ++i) {
+    auto& g = glyphs[i];
+    g.cell.x0 = 266.0f + 36 * i;
+    g.cell.x1 = g.cell.x0 + 36;
+    g.cell.y0 = 614;
+    g.cell.y1 = 664;
+    g.cell.visible = 1;
+    g.source = i;
+    assert(ul::ProjectCell(g.cell, 1280, 720, 2560, 1440, &g.rect));
+  }
+  size_t hit = 0;
+  auto pick = [&](int x, int y) {
+    return ul::HitTestClient(glyphs, 2, 1280, 720, x, y, &hit);
+  };
+  // The same logical pixel identifies the physical highlight and click.
+  assert(pick(302, 56) && hit == 1);
+  const auto& rect = glyphs[hit].rect;
+  assert(rect.x == 604 && rect.y == 112 && rect.w == 72 && rect.h == 100);
+  assert(!pick(302, 55));
+  assert(!pick(-1, 56));
+  assert(!pick(338, 56));
+  glyphs[1].source = ul::kNoSource;
+  assert(!pick(302, 56));
+  glyphs[1].source = 1;
+  glyphs[1].cell.visible = 0;
+  assert(!pick(302, 56));
+  glyphs[1].cell = glyphs[0].cell;
+  assert(!pick(270, 56));  // ambiguous
+}
+
 void TestHitTest() {
   ul::GlyphCell cells[3];
   const float x0[] = {266, 302, 338};
@@ -1384,6 +1416,82 @@ ul::TmpSiteResolution ResolveTmp(ul::TmpSites* sites) {
   return ul::ResolveTmpSites(Api(), LookupApi(), SizeApi(), ClassApi(), sites);
 }
 
+void TestTmpRubyLinksAreOptionalAndTyped() {
+  TmpWorld w;
+  ul::TmpSites sites;
+  assert(ResolveTmp(&sites).result == ul::TmpSiteResult::kResolved);
+  assert(!sites.links.stride);
+  FakeClass printer{"Naninovel.UI", "NaninovelTMProText"};
+  FakeClass ch{"System", "Char"}, chars{"", "Char[]"};
+  FakeClass link{"TMPro", "TMP_LinkInfo"}, links{"", "TMP_LinkInfo[]"};
+  w.images.push_back({"Naninovel", {&printer}});
+  w.images.push_back({"mscorlib", {&ch}});
+  w.images[3].classes.push_back(&link);
+  chars.element = &ch;
+  links.element = &link;
+  FakeType ids = T(ul::kMonoTypeSzArray, false, &chars);
+  FakeType items = T(ul::kMonoTypeSzArray, false, &links);
+  w.text_info.fields.push_back({"linkCount", &w.ti4, 4 * kPtr});
+  w.text_info.fields.push_back({"linkInfo", &items, 10 * kPtr});
+  link.fields = {{"linkIdLength", &w.ti4, kHdr + 12},
+                 {"linkTextfirstCharacterIndex", &w.ti4, kHdr + 16},
+                 {"linkTextLength", &w.ti4, kHdr + 20},
+                 {"linkID", &ids, kHdr + 24}};
+  link.value_size = 32;
+  assert(ResolveTmp(&sites).result == ul::TmpSiteResult::kResolved);
+  assert(sites.links.stride == 32 && sites.links.id == 24 &&
+         sites.links.id_length == 12 && sites.links.first == 16 &&
+         sites.links.length == 20 && sites.links.items == 10 * kPtr);
+  chars.element = &w.char_info;
+  assert(ResolveTmp(&sites).result == ul::TmpSiteResult::kResolved);
+  assert(!sites.links.stride);
+  chars.element = &ch;
+  link.value_size = 24;
+  assert(ResolveTmp(&sites).result == ul::TmpSiteResult::kResolved);
+  assert(!sites.links.stride);
+}
+
+void TestTmpRubyBodyOffsets() {
+  // Two readings, a real repeated kana next to the first, a line break
+  // and punctuation. Offsets must address the original lane in all forms.
+  constexpr std::wstring_view shown =
+      L"\u5b57\u3058\u3058\n\u5c71\u3084\u307e\u3002";
+  constexpr std::wstring_view plain = L"\u5b57\u3058\u5c71\u3002";
+  std::array<uint16_t, ul::kMaxLineUnits> map{};
+  ul::TmpRuby ruby{};
+  assert(ul::MarkTmpRuby(L"NANINOVEL.TIP.1", 1, 1, shown.size(), &ruby));
+  assert(!ul::MatchTmpMarkup(shown, plain, ruby, nullptr));
+  assert(!ul::MarkTmpRuby(ul::kTmpRubyId, -1, 1, shown.size(), &ruby));
+  assert(!ul::MarkTmpRuby(ul::kTmpRubyId, 1, 0, shown.size(), &ruby));
+  assert(!ul::MarkTmpRuby(ul::kTmpRubyId, 7, 2, shown.size(), &ruby));
+  assert(ul::MarkTmpRuby(ul::kTmpRubyId, 1, 1, shown.size(), &ruby));
+  assert(ul::MarkTmpRuby(ul::kTmpRubyId, 5, 2, shown.size(), &ruby));
+  assert(!ul::MarkTmpRuby(ul::kTmpRubyId, 6, 1, shown.size(), &ruby));
+  assert(ul::MatchTmpMarkup(shown, plain, ruby, nullptr));
+  assert(ul::MatchTmpMarkup(shown, plain, ruby, map.data()));
+  assert(map[0] == 0 && map[1] == ul::kNoSource && map[2] == 1 &&
+         map[3] == ul::kNoSource && map[4] == 2 && map[5] == ul::kNoSource &&
+         map[6] == ul::kNoSource && map[7] == 3);
+  assert(!ul::MatchTmpMarkup(shown, L"\u5b57\u5c71\u3002", ruby, nullptr));
+  assert(!ul::MatchTmpMarkup(shown, L"\u5b57\u3058\u5ddd\u3002", ruby, nullptr));
+  constexpr std::wstring_view raw =
+      L"<ruby=\"\u3058\">\u5b57</ruby>\u3058<br>"
+      L"<ruby=\"\u3084\u307e\">\u5c71</ruby>\u3002\n";
+  assert(ul::MatchTmpMarkup(shown, raw, ruby, map.data()));
+  assert(map[0] == raw.find(L'\u5b57') && map[2] == raw.rfind(L'\u3058') &&
+         map[4] == raw.find(L'\u5c71') && map[7] == raw.find(L'\u3002'));
+  assert(!ul::MatchTmpMarkup(L"ab", L"<ruby=\"b\">a</ruby>", {}, nullptr));
+  assert(!ul::MatchTmpMarkup(L"ab", L"<ruby=\"c\">a</ruby>", ruby, nullptr));
+  assert(!ul::MatchTmpMarkup(L"ab", L"<ruby=\"b\">a", ruby, nullptr));
+  assert(ul::MatchTmpMarkup(L"ab", L"<ruby=\"b\">a</ruby>", ruby, nullptr));
+  assert(ul::MatchTmpMarkup(L"a\nb", L"a<br>b\n", {}, map.data()));
+  assert(map[0] == 0 && map[1] == ul::kNoSource && map[2] == 5);
+  assert(!ul::MatchTmpMarkup(L"ab", L"a<br>b", {}, nullptr));
+  assert(!ul::MatchTmpMarkup(L"a\nb", L"a<i>b", {}, nullptr));
+  assert(!ul::MatchTmpMarkup(L"a\nb", L"a<br>c", {}, nullptr));
+  assert(!ul::MatchTmpMarkup(L"\n", L"<br>", {}, nullptr));
+}
+
 void TestTmpResolvesUguiShape() {
   TmpWorld world;
   ul::TmpSites sites;
@@ -2053,6 +2161,7 @@ int main() {
   TestTextMapping();
   TestProjection();
   TestHitTest();
+  TestClientHoverAndPress();
   TestClaim();
   TestRoleKey();
   TestFungusResolvesUguiShape();
@@ -2062,6 +2171,8 @@ int main() {
   TestAudioSites();
   TestAudioDecisions();
   TestTmpResolvesUguiShape();
+  TestTmpRubyLinksAreOptionalAndTyped();
+  TestTmpRubyBodyOffsets();
   TestTmpFailClosedBranches();
   TestTmpHierarchy();
   TestTmpCharacterShown();
@@ -2072,6 +2183,13 @@ int main() {
   TestScreenAxesUpright();
   TestFirstUnitDifference();
   TestMatchShownToLineIgnoresLineBreaks();
+  TestInjectedShape();
+  TestTmpResolvesUnity6Shape();
+  TestUnity6FailClosed();
+  TestFungusResolvesUnity6Shape();
+  TestMessageResolvesUnity6Shape();
+  TestBindingMarshalling();
+  TestStrippedInheritedAlphaFailsClosed();
   std::printf("unity_mono_lookup_test: ok\n");
   return 0;
 }

@@ -10,7 +10,7 @@ Fushi 通过「互联」配对后，把这些活丢给它：
 | 漫画整卷 OCR | `/api/manga_ocr/*` | 客户端上传卷，服务端跑 ONNX 检测+识别，回传 mokuro |
 | 截屏识字 | `POST /api/ocr/screen[?region=x,y,w,h]`（能力位 `screenOcrV1`） | body 是一帧截图（JPEG / PNG / WebP），返回逐行文字、行框与逐字框（截图像素坐标）；整帧当文字图走 PP 行检测 + 逐行识别，常驻会话空闲 5 分钟释放。给 Steam Deck 游戏内识字等用，模型同上（`ocr models pull`） |
 | 字幕识别（ASR） | `/api/jobs`（kind=`asr`） | 客户端上传音轨或指定 host 视频，服务端转录成 SRT + token 时间轴 |
-| 代下载 | `/api/downloads` | 内置 libtorrent 引擎或外接 qBittorrent，落 `<data>/documents/anime_downloads/content` 后自动入库。能力位 `kinds` = `video` / `novel` / `manga` / `audiobook`：非视频整包走引擎发现导入执行器按域入库（小说 EPUB / 文本转 EPUB、漫画 cbz/zip 图包、有声书正文+字幕+音频对齐）。**不收游戏**（服务端没有游戏库，投了 400）；小说包里的 **PDF** 不能导入（要 app 的 pdfrx 栅格化），任务以 `unsupportedOnThisHost` 挡下；cbr / cb7 / rar 需要服务端有 7-Zip（`FUSHI_7ZA` 或 PATH 上的 `7z` / `7za`），否则 `archiveToolMissing` |
+| 代下载 | `/api/downloads` | 内置 libtorrent 引擎或外接 qBittorrent，落 `<data>/documents/anime_downloads/content` 后自动入库。能力位 `kinds` = `video` / `novel` / `manga` / `audiobook`：非视频整包走引擎发现导入执行器按域入库（小说 EPUB / 文本转 EPUB、漫画 cbz/zip 图包、有声书正文+字幕+音频对齐）。**不收游戏**（服务端没有游戏库，投了 400）；小说包里的 **PDF** 不能导入（要 app 的 pdfrx 栅格化），任务以 `unsupportedOnThisHost` 挡下；cbr / cb7 / rar 与 zip 一样由原生库解，不需要外部工具 |
 | 借出 BT 引擎 | `/api/torrent-engine` | 已配对设备把本机引擎当自己的**下载后端**用（app「下载后端 = 互联设备」）：任务、整理、入库都在对端，这里只跑 BT。只认已配对设备自己的凭据（共享 token 403）；远程只看得见、改得了经本路由加进来的种子（租约存 `<documents>/anime_downloads/peer_leases.json`，并进内置引擎的 resume 保留集合，重启不丢）；保存目录 / 移动目标只能落在本机下载根或 `torrent.peer_roots` 之下 |
 | 内容订阅 | `/api/subscriptions` | 订阅在 host 上创建、由 host 周期检查（用户添加的 BT 站 / Torznab）并投进自己的下载管线；客户端发现页可选「运行在 host」 |
 | 配置文件（Profile）寄存 | `/api/interconnect/profile`（GET / PUT，仅 TLS） | 设备「互联 → 上传配置」把配置方案推到服务端寄存，另一台设备「下载配置」拉走；服务端只寄存不应用。默认关（`profile_transfer`） |
@@ -271,7 +271,7 @@ libraries:
     enabled: true
   - id: "manga"
     path: "/srv/media/manga"
-    kind: "manga"             # .mokuro 卷、单文件卷（cbz / zip / cbr / rar / cb7，rar 系需 7-Zip）与纯页图目录；PDF 暂不支持
+    kind: "manga"             # .mokuro 卷、单文件卷（cbz / zip / cbr / rar / cb7）与纯页图目录；PDF 暂不支持
     enabled: true
   - id: "audiobooks"
     path: "/srv/media/audiobooks"
@@ -806,7 +806,7 @@ helper，或者提供了复习库时接线：落到上面「Anki 落地」的同
 - 不做浸入式制卡（`mineImmersion` 回错误）与「在 Anki 里打开」/ 笔记类型编辑 / 媒体去重；查词结果不带词条发音（`lookupAudio` 恒空）。
 - 不做查词发音：本地音频库（`/api/library/localaudio`）同词典包一样只做存储中转——客户端推上来的库落 `<data_dir>/support/local_audio/local_audio_<n>.db`、登记进 `preferences` 表的 `local_audio_dbs`（与 app 同键同形），其它客户端可列出 / 拉取 / 删除；服务端自己不播发音。
 - 不做发现页 UI：host 的订阅由客户端发现页（带作品身份）或 WebUI（只按搜索词）创建；host 自己搜用户添加的 BT 站与 Torznab（Fushi 不内置任何 BT 站；BT 站与 Torznab indexer 读同一张 `preferences` 表的 `resource_bt_sites` / `video_resource_torznab_config`，与 app 同一编码；旧的内置源停用清单键已冻结、不再读写；在 WebUI「订阅」页的「资源索引器」卡片编辑，保存即生效；不能经互联「配置文件」设——Torznab 配置含 API key，出境时按凭据剔除，服务端寄存的配置文件也不应用到自己身上）。
-- 漫画根不扫 PDF（服务端没有 PDF 栅格化），这类漫画仍走客户端导入；`.mokuro` 卷、单文件卷（cbz / zip / cbr / rar / cb7）与纯页图目录都扫，cbr / rar / cb7 需要服务端有 7-Zip（`FUSHI_7ZA` 或 PATH 上的 `7z` / `7za`）。
+- 漫画根不扫 PDF（服务端没有 PDF 栅格化），这类漫画仍走客户端导入；`.mokuro` 卷、单文件卷（cbz / zip / cbr / rar / cb7）与纯页图目录都扫（压缩包由原生库解，不需要外部工具）。
 - 书 / 漫画根的对账只认本服务端扫描认领过的书：客户端上传 / 手动导入的同名书、以及升级前源文件就已删掉的存量书，不会因源文件消失被回收（见「扫描对账」）。
 
 ## 开发

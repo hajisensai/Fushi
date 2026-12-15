@@ -623,6 +623,8 @@
   "game_stream_settings_input_focus": "Input jendela game",
   "game_stream_settings_input_focus_hint": "Hanya jendela membiarkan game tetap di latar belakang. Beberapa mesin mengabaikan input saat tidak fokus; beralih ke Bawa ke depan jika ketukan tidak berefek.",
   "game_stream_settings_input_foreground": "Bawa ke depan",
+  "game_stream_settings_lookup_panel": "Game text and dictionary",
+  "game_stream_settings_lookup_panel_hint": "Turn off to show only the game picture, for example when the game is already translated",
   "game_stream_settings_mute_host": "Bisukan PC host",
   "game_stream_settings_mute_host_failed": "Host tidak dapat membisukan speakernya; game masih terdengar di sana",
   "game_stream_settings_mute_host_hint": "Senyapkan game di speaker host; stream tetap bersuara",

@@ -623,6 +623,8 @@
   "game_stream_settings_input_focus": "Entrada na janela do jogo",
   "game_stream_settings_input_focus_hint": "Somente janela permite que o jogo fique em segundo plano. Alguns motores ignoram a entrada quando sem foco; mude para Trazer para frente se os toques não fizerem nada.",
   "game_stream_settings_input_foreground": "Trazer para frente",
+  "game_stream_settings_lookup_panel": "Game text and dictionary",
+  "game_stream_settings_lookup_panel_hint": "Turn off to show only the game picture, for example when the game is already translated",
   "game_stream_settings_mute_host": "Silenciar o PC host",
   "game_stream_settings_mute_host_failed": "O host não conseguiu silenciar os alto-falantes; o jogo ainda pode ser ouvido lá",
   "game_stream_settings_mute_host_hint": "Silencia o jogo nos alto-falantes do host; o streaming mantém o som",

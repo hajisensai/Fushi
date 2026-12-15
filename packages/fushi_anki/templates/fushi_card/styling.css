@@ -88,6 +88,7 @@
   --fc-label-source: var(--fushi-srs-label-source, "Source");
   --fc-label-masked: var(--fushi-srs-label-masked, "［…］");
   --fc-label-show-more: var(--fushi-srs-label-show-more, "Show more");
+  --fc-label-show-hint: var(--fushi-srs-label-show-hint, "Show hint");
 
   /* 窄屏主释义收起后的高度（约半屏；宿主类名 fushi-srs-full-gloss 关掉收起） */
   --fc-clamp: var(--fushi-srs-clamp, 52vh);
@@ -370,7 +371,7 @@
   background: linear-gradient(transparent 60%, var(--fc-highlight) 60%);
 }
 
-/* 听力卡：目标词挖空（替代 Lapis 的 HideTargetWord 脚本） */
+/* 听力卡 / 挖空卡：目标词挖空（替代 Lapis 的 HideTargetWord 脚本） */
 .fc-front-sentence--masked b {
   font-size: 0;
   background: none;
@@ -417,6 +418,23 @@
   border-radius: var(--fc-radius-small);
   background: var(--fc-accent-container);
   color: var(--fc-on-accent-container);
+  font-size: 15px;
+}
+
+/* 挖空卡的提示：默认折叠成「显示提示」，点一下 / Enter 揭示（脚本在正面模板末尾） */
+.fc-hint--folded {
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  font-size: 0;
+}
+
+.fc-hint--folded > * {
+  display: none;
+}
+
+.fc-hint--folded::before {
+  content: var(--fc-label-show-hint);
   font-size: 15px;
 }
 

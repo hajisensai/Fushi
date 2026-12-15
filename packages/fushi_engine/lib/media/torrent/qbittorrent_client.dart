@@ -602,14 +602,28 @@ class QBittorrentClient {
   }
 
   /// 列某个种子内的文件：`GET /api/v2/torrents/files?hash=<h>`。
+  ///
+  /// qB 对不认识的 hash 回 404：那是「连上了，没有这颗」，回空列表。列不出来（连不上 /
+  /// 认证失败 / 其它非 200）抛 [TorrentBackendUnreachable]，原因取 [lastFailure]（见
+  /// [TorrentBackend.listFiles] 的契约）。
   Future<List<TorrentFileEntry>> fetchTorrentFiles(String hash) async {
+    const String path = '/api/v2/torrents/files';
     if (hash.isEmpty) return const <TorrentFileEntry>[];
     final http.Response? res = await _request(
       'GET',
-      '/api/v2/torrents/files',
+      path,
       query: <String, String>{'hash': hash},
     );
-    if (res == null || res.statusCode != 200) return const <TorrentFileEntry>[];
+    if (res == null) {
+      throw TorrentBackendUnreachable(
+        _lastFailure ?? 'qBittorrent request failed: GET $path',
+      );
+    }
+    if (res.statusCode == 404) return const <TorrentFileEntry>[];
+    if (res.statusCode != 200) {
+      _lastFailure = 'HTTP ${res.statusCode} from $path';
+      throw TorrentBackendUnreachable(_lastFailure!);
+    }
     return parseQbTorrentFiles(res.body);
   }
 

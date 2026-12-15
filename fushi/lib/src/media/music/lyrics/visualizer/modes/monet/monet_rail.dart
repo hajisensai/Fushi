@@ -17,6 +17,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_lyrics_model.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
 
 /// folia `MONET_SCROLL_SPRING`。
 const SpringDescription kMonetScrollSpring = SpringDescription(
@@ -261,7 +262,7 @@ class MonetLineText {
     final String text = sb.isEmpty ? line.text : sb.toString();
     final String cleanText = cleanSb.isEmpty ? line.text : cleanSb.toString();
     // folia `resolveLyricTextDirection`：第一个字母是从右往左的文字就整行右起。
-    final bool rtl = monetIsRtlText(cleanText);
+    final bool rtl = isRtlContent(cleanText);
     final bool flushRight = rtl || alignEnd;
     final List<LyricVisualizerWordColorRange> colorRanges =
         theme != null && theme.hasWordColors && sb.isNotEmpty

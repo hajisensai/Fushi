@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "El anfitrión no tiene ningún proveedor de IA utilizable (o se eliminó el elegido). Configura uno en el anfitrión",
   "ai_error_relay_operation_unsupported": "Los proveedores de anfitrión de interconexión no pueden hacer esto (solo se reenvían solicitudes de chat)",
   "ai_error_relay_unavailable": "Este dispositivo no puede contactar con anfitriones de interconexión para la IA",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "Se rechazó la clave de API",
   "ai_error_unsupported_protocol": "El protocolo de este proveedor no tiene endpoint de transcripción (usa un proveedor compatible con OpenAI)",
   "ai_feature_acquire": "Descarga con IA",

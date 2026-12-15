@@ -506,6 +506,8 @@
   "music_plugin_subtitle": "Eklenti · v$version",
   "music_plugin_tags_show_all": "Tüm $count etiket",
   "music_plugin_unplayable": "Oynatılamaz",
+  "music_plugin_view_wide_cards": "Wide cards",
+  "music_plugin_wide_card_subtitles": "Subs",
   "music_plugins_broken": "Eklenti dosyaları değiştirilmiş veya eksik; yeniden yükleyin",
   "music_plugins_cap_lyrics": "Şarkı sözleri",
   "music_plugins_cap_lyrics_search": "Şarkı sözü kaynağı",

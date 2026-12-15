@@ -111,6 +111,18 @@ public abstract class Context {
     public static final int MODE_PRIVATE = 0;
     public abstract PackageManager getPackageManager();
     public abstract SharedPreferences getSharedPreferences(String name, int mode);
+    // AnkiDroidTarget 的「Anki 应用」选择文件所在目录（每个 Context 一个临时目录）。
+    private java.io.File noBackupDir;
+    public java.io.File getNoBackupFilesDir() {
+        if (noBackupDir == null) {
+            try {
+                noBackupDir = java.nio.file.Files.createTempDirectory("fushi-nobackup").toFile();
+            } catch (java.io.IOException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+        return noBackupDir;
+    }
 }
 ''',
   'android/content/SharedPreferences.java': r'''

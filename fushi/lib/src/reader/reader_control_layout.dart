@@ -130,7 +130,13 @@ enum ReaderControlItem implements ControlItemSpec<ReaderControlSlot> {
   audiobookFollow(
     'audiobookFollow',
     recoverySlot: ReaderControlSlot.bottomCenter,
-  );
+  ),
+
+  /// 悬浮字幕开关（app 外的悬浮字幕窗；只在挂了有声书控制器、且本平台有悬浮字幕后端
+  /// 时渲染）。出厂在「更多」（宽窗 / 窄窗都是），可拖去顶栏 / 底栏 / 悬浮球；存量布局
+  /// JSON 缺这颗时按出厂表回填到「更多」。与阅读设置里的「显示悬浮字幕」、迷你条、
+  /// 通知栏动作同一个入口（反馈 dtjK3Qx_ol：开关原先只在阅读设置深处）。
+  floatingLyric('floatingLyric', recoverySlot: ReaderControlSlot.topRight);
 
   const ReaderControlItem(
     this.storageValue, {
@@ -269,6 +275,7 @@ class ReaderControlLayout {
           ReaderControlItem.fullscreen,
           ReaderControlItem.bookmarks,
           ReaderControlItem.jumpHistory,
+          ReaderControlItem.floatingLyric,
         ],
       },
     ),
@@ -297,6 +304,7 @@ class ReaderControlLayout {
           ReaderControlItem.fullscreen,
           ReaderControlItem.bookmarks,
           ReaderControlItem.jumpHistory,
+          ReaderControlItem.floatingLyric,
         ],
       },
     ),
@@ -328,6 +336,21 @@ class ReaderControlLayout {
       if (removed.isNotEmpty) 'removed': removed,
     });
   }
+
+  /// 控制通道写入用的严格解码（[ControlLayout.decodeSlotsStrict]）：坏输入抛
+  /// [FormatException]，不像 [decode] 那样回落出厂布局；JSON 里缺席的按钮按
+  /// [fallback]（缺省 = 宽窗出厂布局） 的位置回填。
+  static ReaderControlLayout decodeStrict(
+    Object? raw, {
+    ReaderControlLayout? fallback,
+  }) => ReaderControlLayout._(
+    ControlLayout.decodeSlotsStrict<ReaderControlSlot, ReaderControlItem>(
+      kReaderControlScheme,
+      raw,
+      versions: const <int>{1},
+      fallbackAssignments: _defaultAssignments(fallback ?? defaults),
+    ),
+  );
 
   /// 空 / 坏 JSON → [fallback]（缺省 = 宽窗出厂布局）；一个可见按钮都没有 →
   /// [fallback]。JSON 里缺席的按钮按 [fallback] 的位置回填。

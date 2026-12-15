@@ -203,7 +203,7 @@ void main() {
             VideoSubtitleRecognizerChoice(recognizer: FakeVideoRecognizer()),
     // 音乐的歌曲档判定（真实现会探内存、建 ASR 服务）：测试里固定按歌曲。
     musicAudioProfile: (VideoSubtitleLanguage _) async => AsrAudioProfile.song,
-    completerFactory: (AiProviderConfig _) =>
+    completerFactory: (AiProviderConfig _, {required Future<void> cancelled}) =>
         (completer: completer, close: () {}),
     // widget 测试里不起真 ffmpeg：画面一律取不到（开关与选项照常走）。
     frameSource: (String videoPath, int atMs) async => null,

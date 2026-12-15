@@ -21,8 +21,9 @@ class _Llm implements AgentLlm {
   @override
   Future<AiChatTurn> chat(
     List<AiChatMessage> messages,
-    List<AiChatToolSpec> tools,
-  ) async {
+    List<AiChatToolSpec> tools, {
+    Future<void>? cancelled,
+  }) async {
     toolLists.add(tools);
     return _turns.isEmpty
         ? const AiChatTurn(text: 'ok', toolCalls: <AiChatToolCall>[])

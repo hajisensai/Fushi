@@ -245,11 +245,13 @@ Fushi สร้างขึ้นบนโปรเจกต์และระ�
 
 ## สัญญาอนุญาต
 
-เผยแพร่ภายใต้ GNU General Public License v3.0 ดูรายละเอียดได้ที่ [LICENSE](../../LICENSE)
+เผยแพร่ภายใต้ GNU General Public License v3.0 พร้อมเงื่อนไขเพิ่มเติมตามข้อ 7 ของสัญญาอนุญาตนั้น ดูรายละเอียดได้ที่ [LICENSE](../../LICENSE) และ [ADDITIONAL_TERMS.md](../../ADDITIONAL_TERMS.md) เงื่อนไขเหล่านี้ใช้กับทุกไฟล์ซอร์สในที่เก็บนี้ที่เขียนโดย Fushi Authors (ดูหัวข้อ Scope ใน ADDITIONAL_TERMS.md)
+
+**Fushi เวอร์ชันทางการให้ใช้ฟรี** หากคุณจ่ายเงินซื้อ Fushi แสดงว่าคุณถูกขายแอปฟรี และผู้ขายมีหน้าที่ต้องให้ซอร์สโค้ดฉบับเต็มแก่คุณตาม GPL ดาวน์โหลดทางการ: [GitHub Releases](https://github.com/hajisensai/Fushi/releases) และ [fushi.moe](https://fushi.moe)
 
 ## ผู้ดูแล
 
-Fushi ดูแลโดย [hajisensai](https://github.com/hajisensai) เว็บไซต์: [fushi.moe](https://fushi.moe) ติดต่อ: [contact@fushi.moe](mailto:contact@fushi.moe)
+Fushi ดูแลโดย [hajisensai](https://github.com/hajisensai) เว็บไซต์: [fushi.moe](https://fushi.moe) ติดต่อ: [contact@fushi.moe](mailto:contact@fushi.moe) หาก Fushi เป็นประโยชน์ต่อคุณ สามารถสนับสนุนการพัฒนา การเผยแพร่ และการดูแลรักษาได้ผ่าน [GitHub Sponsors](https://github.com/sponsors/hajisensai) หรือ [Ko-fi](https://ko-fi.com/hajisensai)
 
 <div align="center">
 

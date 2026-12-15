@@ -757,6 +757,13 @@ class ProfileDeleteDialog extends StatelessWidget {
                 key: const ValueKey<String>('profile_delete_srs_impact'),
                 style: tokens.type.listSubtitle,
               ),
+              // 同步语义（反馈 qnvdPQBWoF）：只删本机，别的设备上的那份不动、只收到提醒。
+              SizedBox(height: tokens.spacing.gap),
+              Text(
+                t.profile_delete_srs_peers_kept,
+                key: const ValueKey<String>('profile_delete_srs_peers_kept'),
+                style: tokens.type.listSubtitle,
+              ),
             ],
           ],
         ),

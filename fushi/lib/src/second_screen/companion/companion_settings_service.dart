@@ -93,6 +93,14 @@ class CompanionSettingsService {
   final List<CtlBodyPage>? _bodyPages;
   final CompanionSettingsOpener _open;
 
+  /// 等各设置页的异步首载状态就绪（[prepareSettingsState]）。下面的读写都是同步建
+  /// 索引、同步读值，伴屏的每个 `settings.*` 请求先等它（见
+  /// [registerCompanionSettingsHandlers]），不在首载落地前读到默认值。
+  Future<void> prepare() {
+    final SettingsContext context = _settingsContext();
+    return prepareSettingsState(context, destinations: _destinations(context));
+  }
+
   Map<String, SettingsIndexEntry> _index(SettingsContext context) =>
       buildSettingsIndex(
         context,
@@ -472,6 +480,7 @@ void registerCompanionSettingsHandlers(
     ..registerRequestHandler(CompanionRequestMethods.settingsList, (
       Map<String, Object?> args,
     ) async {
+      await service.prepare();
       final Object? category = args[CompanionSettingsArgs.category];
       final Object? query = args[CompanionSettingsArgs.query];
       if (category is String && category.isNotEmpty) {
@@ -482,14 +491,18 @@ void registerCompanionSettingsHandlers(
       }
       return service.overview().toJson();
     })
-    ..registerRequestHandler(
-      CompanionRequestMethods.settingsGet,
-      (Map<String, Object?> args) async =>
-          service.get(requireString(args, CompanionSettingsArgs.key)).toJson(),
-    )
+    ..registerRequestHandler(CompanionRequestMethods.settingsGet, (
+      Map<String, Object?> args,
+    ) async {
+      await service.prepare();
+      return service
+          .get(requireString(args, CompanionSettingsArgs.key))
+          .toJson();
+    })
     ..registerRequestHandler(CompanionRequestMethods.settingsSet, (
       Map<String, Object?> args,
     ) async {
+      await service.prepare();
       final CompanionSettingRow row = await service.set(
         requireString(args, CompanionSettingsArgs.key),
         requireString(args, CompanionSettingsArgs.value),

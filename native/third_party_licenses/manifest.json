@@ -56,6 +56,13 @@
         ],
         "note": "alloc-stdlib lives in a subdirectory of the alloc-no-stdlib repo and its crate ships no LICENSE; the repo-root LICENSE at tag 0.3.0 covers both crates (byte-identical to the one inside alloc-no-stdlib 3.0.0)"
       },
+      "blake2s_simd@1.0.5": {
+        "upstream": "https://github.com/oconnor663/blake2_simd/tree/47714dc3c424e82213d7f2eb4a833e3843017be5",
+        "texts": [
+          "native/third_party_licenses/texts/crates/oconnor663-blake2_simd-47714dc3/LICENSE"
+        ],
+        "note": "blake2s_simd lives in the blake2s/ subdirectory of the blake2_simd repo and its crate ships no LICENSE; the repo-root LICENSE at the commit named by .cargo_vcs_info.json covers it"
+      },
       "block2@0.6.2": {
         "upstream": "https://github.com/madsmtm/objc2/tree/b4167b582b2f75f9a1be75495c41b765344fd03c",
         "texts": [

@@ -437,8 +437,9 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
         if (outcome.deckName != null) 'deckName': outcome.deckName,
         if (view.message != null) 'message': view.message,
         if (view.detail != null) 'detail': view.detail,
-        // 随结果带回的提示（如「保存到」被主机退回默认，BUG-4287）。
-        'notice': ?outcome.notice,
+        // 随结果带回的提示（如「保存到」被主机退回默认 BUG-4287、按钮点名的笔记类型这里没有）。
+        'notice': ?mineOutcomeNoticeText(outcome),
+        'noteTypeFallback': ?outcome.noteTypeFallback,
         'expression': fields['expression'],
         'reading': fields['reading'],
         'glossaryFilled': (fields['glossary'] ?? '').isNotEmpty,
@@ -487,11 +488,12 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
     }),
     CtlRoute.post('/api/admin/anki/pending/send', (CtlCall call) async {
       // 「全部发送」同一个 flush(interactive: true)；给 id 则只发那一张。
-      final PendingMiningAnkiRepository repo = _pendingRepo(anki());
+      final BaseAnkiRepository chain = anki();
+      final PendingMiningAnkiRepository repo = _pendingRepo(chain);
       final String? id = call.optString('id');
       final PendingFlushReport report;
       if (id == null) {
-        report = await repo.flush(interactive: true);
+        report = await repo.flush(chain: chain, interactive: true);
       } else {
         final PendingMineRow row = resolveCtlPendingMine(
           await repo.store.all(),
@@ -1001,10 +1003,9 @@ _RecommendedCatalog _recommendedCatalog(AppModel model, CtlCall call) {
   );
 }
 
-PendingMiningAnkiRepository _pendingRepo(BaseAnkiRepository repo) {
-  if (repo is PendingMiningAnkiRepository) return repo;
-  throw const CtlFailure.unsupported('当前制卡链路没有待发队列');
-}
+PendingMiningAnkiRepository _pendingRepo(BaseAnkiRepository repo) =>
+    pendingQueueLayerOf(repo) ??
+    (throw const CtlFailure.unsupported('当前制卡链路没有待发队列'));
 
 List<Dictionary> _dictionariesOfType(AppModel model, DictionaryType type) =>
     switch (type) {

@@ -85,6 +85,20 @@ class ControlLayoutScheme<
   };
 }
 
+/// [ControlLayout._parseRawSlots] 的结果：显式槽位顺序 + 移除集；[isEmpty] = 一个
+/// 可见按钮都没有且没有显式移除。
+class _RawSlots<S, I> {
+  const _RawSlots({
+    required this.explicitOrder,
+    required this.removed,
+    required this.isEmpty,
+  });
+
+  final Map<S, List<I>> explicitOrder;
+  final Set<I> removed;
+  final bool isEmpty;
+}
+
 /// 拖拽载荷：被拖的按钮 + 来源槽位（null = 来自「全部按钮」调色板，即新增）+
 /// 来源槽内下标（同槽重排 / 多副本精确删除用）。
 class ControlDragData<S, I> {
@@ -188,6 +202,9 @@ class ControlLayout<S extends ControlSlotSpec, I extends ControlItemSpec<S>> {
   /// 解码持久化的「槽位名 → 按钮名列表」表。hidden 槽键下列出的按钮一律视作
   /// 已移除（这是 v2 → v3 迁移语义，也是唯一合理的通用解释：hidden 不是渲染面）。
   /// 一个可见按钮都没有且 removed 为空 ⇒ 返回 null，由宿主决定兜底布局。
+  ///
+  /// 宽松：认不出 / 放不下的条目静默跳过（老存档、降级回旧版本都要能读）。外部
+  /// 写入（控制通道）走 [decodeSlotsStrict]，同一套解析规则，跳过的条目改成报错。
   static ControlLayout<S, I>?
   decodeSlots<S extends ControlSlotSpec, I extends ControlItemSpec<S>>(
     ControlLayoutScheme<S, I> scheme,
@@ -195,49 +212,159 @@ class ControlLayout<S extends ControlSlotSpec, I extends ControlItemSpec<S>> {
     Object? removedRaw,
     Map<I, S>? fallbackAssignments,
   }) {
+    final _RawSlots<S, I> parsed = _parseRawSlots(
+      scheme,
+      slotsRaw,
+      removedRaw,
+      null,
+    );
+    if (parsed.isEmpty) return null;
+    return ControlLayout<S, I>.fromSlots(
+      scheme,
+      parsed.explicitOrder,
+      assignments: fallbackAssignments,
+      removedItems: parsed.removed,
+    );
+  }
+
+  /// 外部写入（控制通道 `config set`）用的严格解码：[layoutRaw] 须是
+  /// `{"version": <[versions] 之一>, "slots": {...}, "removed": [...]}`（removed 可省）。
+  /// 与 [decodeSlots] 同一套解析规则，但凡宽松解码会静默丢掉的东西——未知字段 /
+  /// 槽位 / 按钮、类型不对的条目、放不进该槽的按钮、不可移除却被移除的按钮、一个
+  /// 按钮都没有的空布局——一律抛 [FormatException] 并列出全部问题，不会悄悄写成
+  /// 出厂布局。JSON 里缺席的按钮照常按 [fallbackAssignments] 回填（config get 的
+  /// 输出总是完整的；手写的部分布局按出厂位置补齐其余按钮）。
+  static ControlLayout<S, I>
+  decodeSlotsStrict<S extends ControlSlotSpec, I extends ControlItemSpec<S>>(
+    ControlLayoutScheme<S, I> scheme,
+    Object? layoutRaw, {
+    required Set<int> versions,
+    Map<I, S>? fallbackAssignments,
+  }) {
+    final String shape =
+        '{"version":${versions.join('/')},"slots":{...},"removed":[...]}';
+    if (layoutRaw is! Map<String, dynamic>) {
+      throw FormatException('布局必须是 JSON 对象 $shape');
+    }
+    final Object? version = layoutRaw['version'];
+    final Object? slotsRaw = layoutRaw['slots'];
+    if (version is! int ||
+        !versions.contains(version) ||
+        slotsRaw is! Map<String, dynamic>) {
+      throw FormatException('布局必须是 $shape');
+    }
+    final List<String> issues = <String>[
+      for (final String key in layoutRaw.keys)
+        if (key != 'version' && key != 'slots' && key != 'removed')
+          '未知字段「$key」',
+    ];
+    final Object? removedRaw = layoutRaw['removed'];
+    if (removedRaw != null && removedRaw is! List) {
+      issues.add('removed 必须是按钮名数组');
+    }
+    final _RawSlots<S, I> parsed = _parseRawSlots(
+      scheme,
+      slotsRaw,
+      removedRaw,
+      issues,
+    );
+    if (issues.isEmpty && parsed.isEmpty) {
+      issues.add('布局里一个按钮都没有');
+    }
+    if (issues.isNotEmpty) {
+      throw FormatException(
+        '布局无效：${issues.join('；')}。'
+        '槽位：${scheme.slots.map((S s) => s.storageValue).join(' / ')}；'
+        '按钮：${scheme.items.map((I i) => i.storageValue).join(' / ')}',
+      );
+    }
+    return ControlLayout<S, I>.fromSlots(
+      scheme,
+      parsed.explicitOrder,
+      assignments: fallbackAssignments,
+      removedItems: parsed.removed,
+    );
+  }
+
+  /// [decodeSlots] / [decodeSlotsStrict] 共用的解析：[issues] 为 null 时宽松（跳过
+  /// 坏条目），否则把每个被跳过的条目记一条。
+  static _RawSlots<S, I>
+  _parseRawSlots<S extends ControlSlotSpec, I extends ControlItemSpec<S>>(
+    ControlLayoutScheme<S, I> scheme,
+    Map<String, dynamic> slotsRaw,
+    Object? removedRaw,
+    List<String>? issues,
+  ) {
     final Map<S, List<I>> explicitOrder = <S, List<I>>{};
     final Set<I> removed = <I>{};
+    void removeItem(Object? rawItem, String where) {
+      if (rawItem is! String) {
+        issues?.add('$where 里有非字符串条目 ${_describeRaw(rawItem)}');
+        return;
+      }
+      final I? item = scheme.parseItem(rawItem);
+      if (item == null) {
+        issues?.add('$where 里有未知按钮「$rawItem」');
+      } else if (!scheme.canBeRemoved(item)) {
+        issues?.add('按钮「$rawItem」不能移除（$where）');
+      } else {
+        removed.add(item);
+      }
+    }
+
     if (removedRaw is List) {
       for (final Object? rawItem in removedRaw) {
-        if (rawItem is! String) continue;
-        final I? item = scheme.parseItem(rawItem);
-        if (item != null && scheme.canBeRemoved(item)) {
-          removed.add(item);
-        }
+        removeItem(rawItem, 'removed');
       }
     }
     int visibleItemCount = 0;
     for (final MapEntry<String, dynamic> entry in slotsRaw.entries) {
       final S? slot = scheme.parseSlot(entry.key);
       final Object? listRaw = entry.value;
-      if (slot == null || listRaw is! List) continue;
+      if (slot == null) {
+        issues?.add('未知槽位「${entry.key}」');
+        continue;
+      }
+      if (listRaw is! List) {
+        issues?.add('槽位「${entry.key}」的值必须是按钮名数组');
+        continue;
+      }
       if (slot == scheme.hiddenSlot) {
         for (final Object? rawItem in listRaw) {
-          if (rawItem is! String) continue;
-          final I? item = scheme.parseItem(rawItem);
-          if (item != null && scheme.canBeRemoved(item)) removed.add(item);
+          removeItem(rawItem, '槽位「${entry.key}」');
         }
         continue;
       }
       final List<I> items = <I>[];
       for (final Object? rawItem in listRaw) {
-        if (rawItem is! String) continue;
+        if (rawItem is! String) {
+          issues?.add('槽位「${entry.key}」里有非字符串条目 ${_describeRaw(rawItem)}');
+          continue;
+        }
         final I? item = scheme.parseItem(rawItem);
-        if (item == null) continue;
-        if (!item.canMoveToSlot(slot)) continue;
+        if (item == null) {
+          issues?.add('槽位「${entry.key}」里有未知按钮「$rawItem」');
+          continue;
+        }
+        if (!item.canMoveToSlot(slot)) {
+          issues?.add('按钮「$rawItem」不能放进槽位「${entry.key}」');
+          continue;
+        }
         items.add(item);
       }
       visibleItemCount += items.length;
       explicitOrder[slot] = items;
     }
-    if (visibleItemCount == 0 && removed.isEmpty) return null;
-    return ControlLayout<S, I>.fromSlots(
-      scheme,
-      explicitOrder,
-      assignments: fallbackAssignments,
-      removedItems: removed,
+    return _RawSlots<S, I>(
+      explicitOrder: explicitOrder,
+      removed: removed,
+      isEmpty: visibleItemCount == 0 && removed.isEmpty,
     );
   }
+
+  static String _describeRaw(Object? raw) => raw is num || raw is bool
+      ? '$raw'
+      : (raw == null ? 'null' : raw.runtimeType.toString());
 
   static bool
   _placeRawItem<S extends ControlSlotSpec, I extends ControlItemSpec<S>>(

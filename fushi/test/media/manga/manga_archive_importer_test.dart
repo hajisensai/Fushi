@@ -15,6 +15,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
+import '../../../../packages/fushi_engine/test/support/minimal_rar5.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -683,14 +685,20 @@ void main() {
     );
   });
 
-  test(
-    'RAR images import through 7-Zip with path and size preflight',
-    () async {
+  for (final String extension in <String>['.rar', '.cbr']) {
+    test('$extension images import through the native unpacker; other entries '
+        'are not extracted', () async {
       final Uint8List png = Uint8List.fromList(
         img.encodePng(img.Image(width: 40, height: 80)),
       );
-      final String archivePath = p.join(root.path, 'book.rar');
-      File(archivePath).writeAsBytesSync(<int>[0x52, 0x61, 0x72, 0x21]);
+      final String archivePath = p.join(root.path, 'book$extension');
+      File(archivePath).writeAsBytesSync(
+        buildStoredRar5(<String, List<int>>{
+          'pages/001.png': png,
+          'pages/002.png': png,
+          'notes.txt': utf8.encode('not a page'),
+        }),
+      );
       final int sourceId = await db.insertMediaSource(
         MediaSourcesCompanion.insert(
           label: 'RAR manga',
@@ -699,86 +707,48 @@ void main() {
           createdAt: 1000,
         ),
       );
-      final List<List<String>> calls = <List<String>>[];
-      final MangaSevenZipExtractor extractor = MangaSevenZipExtractor(
-        sevenZipOverride: 'fake-7z',
-        runProcess:
-            (String executable, List<String> arguments, {String? stdin}) async {
-              calls.add(arguments);
-              if (arguments.first == 'l') {
-                return ProcessResult(1, 0, '''
-Path = $archivePath
-Type = Rar
-
-----------
-Path = pages\\001.png
-Size = ${png.length}
-Attributes = A
-
-Path = notes.txt
-Size = 5000000000
-Attributes = A
-''', '');
-              }
-              final String outputArg = arguments.firstWhere(
-                (String arg) => arg.startsWith('-o'),
-              );
-              final File page = File(
-                p.join(outputArg.substring(2), 'pages', '001.png'),
-              );
-              page.parent.createSync(recursive: true);
-              page.writeAsBytesSync(png);
-              return ProcessResult(2, 0, '', '');
-            },
-      );
 
       final String key = await MangaArchiveImporter.importArchive(
         db: db,
         archivePath: archivePath,
         sourceId: sourceId,
-        sevenZipExtractor: extractor,
       );
 
-      expect((await db.getEpubBook(key))!.sourceId, sourceId);
-      expect(calls.map((List<String> args) => args.first), <String>['l', 'x']);
-      expect(calls.last, contains('-ir!*.png'));
-    },
-  );
+      final EpubBookRow row = (await db.getEpubBook(key))!;
+      expect(row.sourceId, sourceId);
+      final Directory bookDir = Directory(
+        rootRegistry.localPathOrEmpty(row.extractDir),
+      );
+      final List<String> files = <String>[
+        for (final FileSystemEntity entity in bookDir.listSync(recursive: true))
+          if (entity is File) p.basename(entity.path),
+      ];
+      expect(files, containsAll(<String>['001.png', '002.png']));
+      expect(files, isNot(contains('notes.txt')));
+    });
+  }
 
-  test('RAR traversal is rejected before extraction', () async {
+  test('RAR traversal is rejected before anything is written', () async {
     final String archivePath = p.join(root.path, 'unsafe.cbr');
-    File(archivePath).writeAsBytesSync(<int>[0x52, 0x61, 0x72, 0x21]);
-    bool extracted = false;
-    final MangaSevenZipExtractor extractor = MangaSevenZipExtractor(
-      sevenZipOverride: 'fake-7z',
-      runProcess:
-          (String executable, List<String> arguments, {String? stdin}) async {
-            if (arguments.first == 'l') {
-              return ProcessResult(1, 0, '''
-Path = $archivePath
-Type = Rar
-
-----------
-Path = ..\\escape.png
-Size = 3
-Attributes = A
-''', '');
-            }
-            extracted = true;
-            return ProcessResult(2, 0, '', '');
-          },
+    File(archivePath).writeAsBytesSync(
+      buildStoredRar5(<String, List<int>>{
+        'pages/001.png': <int>[1, 2, 3],
+        '../escape.png': <int>[4, 5, 6],
+      }),
     );
 
     await expectLater(
-      MangaArchiveImporter.importArchive(
-        db: db,
-        archivePath: archivePath,
-        sevenZipExtractor: extractor,
-      ),
+      MangaArchiveImporter.importArchive(db: db, archivePath: archivePath),
       throwsA(isA<MangaImportException>()),
     );
-    expect(extracted, isFalse);
     expect(await db.getAllEpubBooks(), isEmpty);
+    expect(
+      root
+          .listSync(recursive: true)
+          .where((FileSystemEntity e) => p.basename(e.path) == 'escape.png'),
+      isEmpty,
+    );
+    expect(File(p.join(root.parent.path, 'escape.png')).existsSync(), isFalse);
   });
 
   group('encrypted archives', () {
@@ -810,6 +780,38 @@ Attributes = A
           expect(passwords.rememberedPasswords, <String>['fushi-pw']);
         },
       );
+    }
+
+    for (final String fixture in <String>[
+      'rar4_password.rar',
+      'header_encrypted.rar',
+    ]) {
+      test('$fixture as .cbr asks for the password; cancelling imports '
+          'nothing', () async {
+        final String archivePath = p.join(root.path, 'locked.cbr');
+        File(p.join(fixtures, 'rar', fixture)).copySync(archivePath);
+        final _AnswerPasswords passwords = _AnswerPasswords(<String?>[
+          'wrong',
+          null,
+        ]);
+
+        await expectLater(
+          MangaArchiveImporter.importArchive(
+            db: db,
+            archivePath: archivePath,
+            sevenZipExtractor: MangaSevenZipExtractor(passwords: passwords),
+          ),
+          throwsA(
+            isA<MangaArchivePasswordException>().having(
+              (MangaArchivePasswordException e) => e.cancelled,
+              'cancelled',
+              isTrue,
+            ),
+          ),
+        );
+        expect(passwords.previousWrong, <bool>[false, true]);
+        expect(await db.getAllEpubBooks(), isEmpty);
+      });
     }
 
     test('cancelling the prompt fails with a password error and imports '

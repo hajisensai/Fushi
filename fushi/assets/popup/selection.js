@@ -52,6 +52,29 @@ window.fushiSelection = {
     isScanStop(char) {
         return this.scanDelimiters.includes(char);
     },
+    // BUG-6204：HTML 里会被折成一个空格的空白（white-space: normal / nowrap 下的空格、
+    // 制表、源码换行）在前向扫描里按**一个词间空格**处理。EPUB 源文件常把段落硬换行
+    // （Gutenberg 每 70 字一行；`well-` 换行 `known`），屏幕上是一个空格，DOM 文本里却是
+    // `\n`——而 `\n` 在 scanDelimiters 里，前向扫描一撞上就停：`look` 换行 `forward to`
+    // 只查到 look，`well-` 换行 `known` 只查到 well。pre / pre-wrap / pre-line 等保留换行
+    // 的上下文里换行是真的断行，仍是终点；拿不到计算样式时按旧规则（保守）。
+    // 连写空白只在折叠上下文里当一个空格跨（渲染上就是一个），桥接条件与 BUG-1773 一致：
+    // 本节点开头不桥接、空白后必须紧跟可扫字符。查询串里保留原样空白，引擎的
+    // reflow_spaced_text 再把空白串折成一个空格、把 `well- known` 拼回 well-known。
+    collapsibleWhitespacePattern: /^[ \t\n\r\f]$/,
+    collapsesSegmentBreaks(node) {
+        const element = node?.parentElement;
+        const style = element && window.getComputedStyle?.(element);
+        if (!style) return false;
+        if (style.whiteSpaceCollapse) return style.whiteSpaceCollapse === 'collapse';
+        return style.whiteSpace === 'normal' || style.whiteSpace === 'nowrap';
+    },
+    // [content] 从 [offset] 起的折叠空白串终点（不含）；[offset] 处不是可折叠空白时 = offset。
+    collapsibleWhitespaceEnd(content, offset) {
+        let end = offset;
+        while (end < content.length && this.collapsibleWhitespacePattern.test(content[end])) end++;
+        return end;
+    },
     isScanBoundary(char) {
         return this.isScanWhitespace(char) || this.isScanStop(char);
     },
@@ -88,6 +111,7 @@ window.fushiSelection = {
     // **只作用于前向扫描，不动词首回退**：回退跨撇号会把法语/意大利语省音写法
     // （l’homme、dell’arte）的锚点从 homme 拖回 l’，反而查不到 homme。前向跨过是纯
     // 增益——scan_candidates 会生成 don’t / don’ / don 三级前缀，短词不会被挤掉。
+    // 例外：英语缩合形的固定后半截（don’t 的 t）由 [contractionHeadStart] 退回词首（BUG-6169）。
     //
     // 撇号集里四个码点的**角色不同**，别当成一视同仁的白名单：
     //   ' U+0027 / ‘ U+2018 / ’ U+2019 —— 都在 scanDelimiters 里，是真正被本判据
@@ -104,6 +128,28 @@ window.fushiSelection = {
     spaceDelimitedLetterPattern: /[A-Za-z\u00AA\u00B5\u00BA\u00C0-\u00D6\u00D8-\u00F6\u00F8-\u02AF\u0370-\u03FF\u0400-\u052F\u0531-\u0556\u0561-\u0587\u05D0-\u05EA\u05EF-\u05F2\u0620-\u063F\u0641-\u064A\u066E\u066F\u0671-\u06D3\u06D5\u06EE\u06EF\u06FA-\u06FC\u06FF\u0750-\u077F\u08A0-\u08BD\u10A0-\u10C5\u10D0-\u10FA\u1E00-\u1EFF\u1F00-\u1FFF]/,
     isSpaceDelimitedLetter(char) {
         return char !== undefined && this.spaceDelimitedLetterPattern.test(char);
+    },
+    // BUG-6169：点英语缩合形撇号**后半截**（don’t 的 t、it’s 的 s、they’re 的 re）时，
+    // 词首回退停在撇号上（回退刻意不跨撇号，见 [intraWordApostrophePattern]：l’homme 点
+    // homme 必须从 homme 起查），查询串成了 "t …" / "s …"，命中字母 T / S 的词条。
+    // 英语缩合 / 所有格的后半截只有一小撮固定写法（s t d m re ve ll），法语 / 意大利语省音
+    // 的后半截是实词（homme / il / est / arte），不会落进这张表——后半截在表里、撇号两侧都是
+    // 空格分词类字母时，起点退到撇号前那个词的词首（可连退：shouldn’t’ve 的 ve -> shouldn）。
+    // [offset] 是已回退好的词首，返回新的词首。与 reader_engine/selection.js 的同名谓词、
+    // lib/src/lookup/latin_word_lookup.dart 的 backOverContractionTails 一致。
+    contractionTailPattern: /^(?:s|t|d|m|re|ve|ll)$/i,
+    contractionHeadStart(content, offset) {
+        let start = offset;
+        while (start >= 2 && this.intraWordApostrophePattern.test(content[start - 1]) &&
+               this.isSpaceDelimitedLetter(content[start - 2])) {
+            let end = start;
+            while (end < content.length && this.isSpaceDelimitedLetter(content[end])) end++;
+            if (!this.contractionTailPattern.test(content.slice(start, end))) break;
+            let head = start - 2;
+            while (head > 0 && !this.isTokenStartBoundary(content[head - 1])) head--;
+            start = head;
+        }
+        return start;
     },
     isIntraWordApostrophe(text, index) {
         return this.intraWordApostrophePattern.test(text[index] || '') &&
@@ -803,6 +849,7 @@ window.fushiSelection = {
             while (startOffset > 0 && !this.isTokenStartBoundary(hitContent[startOffset - 1])) {
                 startOffset--;
             }
+            startOffset = this.contractionHeadStart(hitContent, startOffset);
         }
 
         const paragraph = this.findParagraph(startNode);
@@ -819,6 +866,7 @@ window.fushiSelection = {
         while (text.length < maxLength && scanNode) {
             const content = scanNode.textContent;
             const start = scanOffset;
+            let collapsible = null;
 
             while (scanOffset < content.length && text.length < maxLength) {
                 const char = content[scanOffset];
@@ -836,6 +884,20 @@ window.fushiSelection = {
                     if (period === 'continue') continue;
                     endedOnAbbreviationPeriod = true;
                     break;
+                }
+                // BUG-6204：折叠上下文里的空白串（含源码换行）是一个词间空格。
+                const runEnd = this.collapsibleWhitespaceEnd(content, scanOffset);
+                if (runEnd > scanOffset) {
+                    if (collapsible === null) collapsible = this.collapsesSegmentBreaks(scanNode);
+                    if (collapsible) {
+                        const after = content[runEnd];
+                        if (scanOffset === start || after === undefined ||
+                            this.isScanWhitespace(after) || this.isScanStop(after)) break;
+                        const end = Math.min(runEnd, scanOffset + maxLength - text.length);
+                        text += content.slice(scanOffset, end);
+                        scanOffset = end;
+                        continue;
+                    }
                 }
                 if (this.isScanStop(char)) break;
                 // BUG-1773：空白只当**同一文本节点内**的词间连接符跨过去，且只跨

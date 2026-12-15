@@ -447,7 +447,7 @@ public class MainActivity extends AudioServiceActivity
                                            @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (ankiChannelHandler != null) {
-            ankiChannelHandler.onRequestPermissionsResult(requestCode, grantResults);
+            ankiChannelHandler.onRequestPermissionsResult(requestCode, permissions, grantResults);
         }
     }
 

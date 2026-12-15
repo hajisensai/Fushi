@@ -102,6 +102,7 @@ R.INTERFACE = [
   'viewportScrollsNatively',
   'blankTapAdvances',
   'claimBoundaryTurn',
+  'tryScrollAlongAxis',
   'caretPagesAtEdge',
 ];
 
@@ -146,6 +147,8 @@ R.nonScrollingSemantics = function() {
     beginRestoreReanchor: function() { return -1; },
     commitUiScaleReanchor: function() { return false; },
     claimBoundaryTurn: function() { return false; },
+    // 不靠原生滚动：没有「沿书写轴试滚」这回事，恒报未移动（调用方只在原生滚动 mode 调它）。
+    tryScrollAlongAxis: function() { return {before: 0, after: 0, moved: false}; },
     noteViewportScroll: function() {},
     noteNativeScrollIntent: function() {},
   };
@@ -1831,6 +1834,10 @@ R.imageReveal = function(C) {
   // 完全一致 —— 三端（阅读器 WebView / 图片库 / Drift 持久表）共享同一 key，才能双向同步。
   // 用 new URL(raw, baseURI) 折叠 ../ 并解析相对 src → 剥 fushi.local 的 /epub/ 前缀 +
   // decodeURIComponent → 相对路径。host 非本资源域（不该发生）时回退原始串。
+  // BUG-6206：decodeURIComponent 解不开（`%FF` 这类非法 UTF-8 / 坏转义）时回传**解析后的
+  // 整条资源 URL**，交 Dart `ImageRevealKey.normalize` 经引擎的 decodeEpubHrefComponent
+  // 解（坏转义退回原文，与解析器侧同口径）；回传书里的相对 src 原文会被当成解压根相对
+  // 路径，key 与解析器侧对不上。
   function _fushiImageRevealKey(element) {
     if (!element) return '';
     var raw = '';
@@ -1841,15 +1848,15 @@ R.imageReveal = function(C) {
       if (im) raw = im.getAttribute('xlink:href') || im.getAttribute('href') || '';
     }
     if (!raw) return '';
-    try {
-      var u = new URL(raw, document.baseURI);
-      if (u.host !== 'fushi.local') return raw;
-      var path = decodeURIComponent(u.pathname);
-      var pfx = '/epub/';
-      var i = path.indexOf(pfx);
-      if (i < 0) return raw;
-      return path.substring(i + pfx.length);
-    } catch (e) { return raw; }
+    var u;
+    try { u = new URL(raw, document.baseURI); } catch (e) { return raw; }
+    if (u.host !== 'fushi.local') return raw;
+    var path;
+    try { path = decodeURIComponent(u.pathname); } catch (e) { return u.href; }
+    var pfx = '/epub/';
+    var i = path.indexOf(pfx);
+    if (i < 0) return raw;
+    return path.substring(i + pfx.length);
   }
   if (C.blurImages) {
     window.__fushiImageRevealKey = _fushiImageRevealKey;
@@ -1936,7 +1943,7 @@ R.initImages = function(C) {
     }
     if ((iw > 256 || ih > 256) && !svg.closest('.block-img-wrapper')) {
       svg.classList.add('block-img');
-      var swrap = document.createElement('div');
+      var swrap = document.createElement('span');
       swrap.className = 'block-img-wrapper';
       svg.parentNode.insertBefore(swrap, svg);
       swrap.appendChild(svg);
@@ -1957,7 +1964,7 @@ R.initImages = function(C) {
     if (img.naturalWidth > 256 || img.naturalHeight > 256) {
       if (img.closest('.block-img-wrapper')) return false;
       img.classList.add('block-img');
-      var wrapper = document.createElement('div');
+      var wrapper = document.createElement('span');
       wrapper.className = 'block-img-wrapper';
       img.parentNode.insertBefore(wrapper, img);
       wrapper.appendChild(img);

@@ -196,6 +196,8 @@
   "feedback_reopen_submitted": "أُعيد الإرسال ورُبط بالملاحظات الأصلية",
   "feedback_reopen_title": "إعادة إرسال الملاحظات",
   "feedback_reopened_as": "أُعيد إرسالها باسم #${id}",
+  "feedback_reply_copied": "Reply copied",
+  "feedback_reply_copy": "Copy reply",
   "feedback_reply_notice": "حدّث المطورون ${n} من ملاحظاتك",
   "feedback_reply_notice_open": "عرض",
   "feedback_reply_notification_title": "ردّ مطوّر على ملاحظاتك",

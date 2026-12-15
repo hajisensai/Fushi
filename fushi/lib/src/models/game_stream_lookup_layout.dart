@@ -1,9 +1,16 @@
 import 'package:flutter/foundation.dart';
 
-/// User-sized geometry of the stream page's lookup rail: the side panel's
-/// width (wide layout), the panel's height under the video (narrow layout,
-/// where the panel spans the full width) and the height of the current-line
-/// area at its top (both layouts).
+/// The stream page's lookup panel as the user last left it on this device:
+/// whether it is shown at all ([panelVisible]) and its geometry: the side
+/// panel's width (wide layout), the panel's height under the video (narrow
+/// layout, where the panel spans the full width) and the height of the
+/// current-line area at its top (both layouts).
+///
+/// [panelVisible] off is "no game text on this device": the hooked line and
+/// the dictionary are shown nowhere (not inline, not on a second display) and
+/// the video takes the whole page. It is stored, so a game whose text is of
+/// no use (already translated, or hooked as mojibake) stays text-free across
+/// streams instead of the panel coming back on every join.
 ///
 /// The line text's font size follows the line area: dragging the area's
 /// bottom edge zooms the line. One gesture fixes the actual complaint (glyphs
@@ -21,6 +28,7 @@ class GameStreamLookupLayout {
     this.railWidth = defaultRailWidth,
     this.lineHeight = defaultLineHeight,
     this.compactRailHeight,
+    this.panelVisible = true,
   });
 
   /// Decodes a stored value. Missing or malformed fields fall back to their
@@ -50,6 +58,9 @@ class GameStreamLookupLayout {
       compactRailHeight: compact is num && compact.isFinite
           ? compact.toDouble().clamp(minCompactRailHeight, maxCompactRailHeight)
           : null,
+      panelVisible: json['panelVisible'] is bool
+          ? json['panelVisible'] as bool
+          : true,
     );
   }
 
@@ -99,6 +110,10 @@ class GameStreamLookupLayout {
   /// Narrow-layout panel height; null until the user resizes it, so the
   /// default keeps following the screen height.
   final double? compactRailHeight;
+
+  /// Whether the lookup panel (current line + dictionary) is shown. Values
+  /// stored before this field existed decode as shown.
+  final bool panelVisible;
 
   /// Proportional line text size for a line area [height] tall: the floor of
   /// the fit-to-area size (see the class doc).
@@ -163,16 +178,19 @@ class GameStreamLookupLayout {
     double? railWidth,
     double? lineHeight,
     double? compactRailHeight,
+    bool? panelVisible,
   }) => GameStreamLookupLayout(
     railWidth: railWidth ?? this.railWidth,
     lineHeight: lineHeight ?? this.lineHeight,
     compactRailHeight: compactRailHeight ?? this.compactRailHeight,
+    panelVisible: panelVisible ?? this.panelVisible,
   );
 
-  Map<String, double> toJson() => <String, double>{
+  Map<String, Object> toJson() => <String, Object>{
     'railWidth': railWidth,
     'lineHeight': lineHeight,
     if (compactRailHeight != null) 'compactRailHeight': compactRailHeight!,
+    'panelVisible': panelVisible,
   };
 
   @override
@@ -180,13 +198,15 @@ class GameStreamLookupLayout {
       other is GameStreamLookupLayout &&
       other.railWidth == railWidth &&
       other.lineHeight == lineHeight &&
-      other.compactRailHeight == compactRailHeight;
+      other.compactRailHeight == compactRailHeight &&
+      other.panelVisible == panelVisible;
 
   @override
-  int get hashCode => Object.hash(railWidth, lineHeight, compactRailHeight);
+  int get hashCode =>
+      Object.hash(railWidth, lineHeight, compactRailHeight, panelVisible);
 
   @override
   String toString() =>
       'GameStreamLookupLayout(railWidth: $railWidth, lineHeight: $lineHeight, '
-      'compactRailHeight: $compactRailHeight)';
+      'compactRailHeight: $compactRailHeight, panelVisible: $panelVisible)';
 }

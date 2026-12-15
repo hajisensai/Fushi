@@ -11,6 +11,7 @@ import 'package:fushi/src/pages/implementations/font_preview/font_file_metadata.
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
+import 'package:fushi/src/reader/font_variation_axes.dart';
 import 'package:fushi/src/reader/highlight_stroke_style.dart';
 import 'package:fushi/src/reader/page_turn_animation.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
@@ -1298,8 +1299,7 @@ class ReaderSettings {
       };
 
   /// CSS font-family string and @font-face declarations for the BODY fonts.
-  ({String fontFamily, String fontFaces}) buildCustomFontCss() =>
-      customFontCssForEntries(customFonts);
+  ReaderFontCss buildCustomFontCss() => customFontCssForEntries(customFonts);
 
   /// 四态 `off` / `toggle` / `hidden` / `dimmed`（见 [furiganaMode]）。历史值
   /// 映射：`show`→`off`、`partial`→`toggle`、`toggle`→`toggle`、`hide`→`hidden`；
@@ -1321,7 +1321,7 @@ class ReaderSettings {
         _ => 'Show',
       };
 
-  static ({String fontFamily, String fontFaces}) customFontCssForEntries(
+  static ReaderFontCss customFontCssForEntries(
     Iterable<Map<String, dynamic>> fonts, {
     Iterable<String> allowedDirectories = const <String>[],
     String Function(String path) fontUrlBuilder = ReaderCustomFontCss.fontUrl,
@@ -1357,6 +1357,31 @@ class ReaderSettings {
 
   Future<void> setCustomFonts(List<Map<String, dynamic>> fonts) =>
       setFontsForTarget(FontTarget.body, fonts);
+
+  /// 目录里 [name] / [path] 这款字体手动设定的可变轴值（轴标签 → 值）；没设过或
+  /// 目录里没有这款字体时为空。
+  Map<String, double> fontAxesFor({required String name, String? path}) {
+    final String identity = FontCatalogEntry.identityOf(name, path);
+    for (final FontCatalogEntry font in _fontCatalogState().fonts) {
+      if (font.identity == identity) return font.axes;
+    }
+    return const <String, double>{};
+  }
+
+  /// 整份替换 [name] / [path] 这款字体的手动可变轴值（按字体保存，各用途共享）。
+  /// 从表里拿掉一根轴 = 交还给字体默认值（`opsz` 则回到按字号自动）。
+  Future<void> setFontAxes({
+    required String name,
+    String? path,
+    required Map<String, double> axes,
+  }) async {
+    await _persistFontCatalogState(
+      _fontCatalogState().withFontAxes(
+        FontCatalogEntry.identityOf(name, path),
+        parseFontAxisValues(axes),
+      ),
+    );
+  }
 
   Future<void> addFontForTarget(
     FontTarget target, {
@@ -1441,12 +1466,20 @@ bool isValidFontData(Uint8List data) {
       sig == 0x74746366; // TTC ("ttcf")
 }
 
+/// 一条字体链落成的 CSS 三件套：`font-family` 值、`@font-face` 声明、以及链上字体
+/// 手动设定的可变轴（`font-variation-settings` 值，没有手动轴时为空串）。
+typedef ReaderFontCss = ({
+  String fontFamily,
+  String fontFaces,
+  String fontVariationSettings,
+});
+
 class ReaderCustomFontCss {
   /// 值住在引擎（`EpubBook.resolveInternalLink` 也按它识别内链），这里只是别名。
   static const String kReaderResourceHost = engine_host.kReaderResourceHost;
   static const String kReaderResourceScheme = 'fushi-reader';
 
-  static ({String fontFamily, String fontFaces}) build(
+  static ReaderFontCss build(
     Iterable<Map<String, dynamic>> fonts, {
     Iterable<String> allowedDirectories = const <String>[],
     String Function(String path) fontUrlBuilder = fontUrl,
@@ -1463,6 +1496,9 @@ class ReaderCustomFontCss {
     );
     final List<String> families = <String>[];
     final List<String> faces = <String>[];
+    // 进了字体链的条目各自保存的可变轴值，按链顺序（靠前的优先，见
+    // [fontVariationSettingsValue]）。被目录校验挡掉的条目不贡献。
+    final List<Map<String, double>> chainAxes = <Map<String, double>>[];
     for (final Map<String, dynamic> e in enabled) {
       final String? rawName = switch (e['name']) {
         final String v => v,
@@ -1476,6 +1512,7 @@ class ReaderCustomFontCss {
       };
       if (fontPath == null) {
         families.add(cssFontFamilyName(normalizedName));
+        chainAxes.add(parseFontAxisValues(e[kFontAxesKey]));
         continue;
       }
       final String? safePath = safeFontPath(
@@ -1489,6 +1526,7 @@ class ReaderCustomFontCss {
       // 同名条目 = 同一家族的不同字重文件：家族名只进链一次，每个文件各出一条
       // 声明了真实字重的 @font-face。
       if (!families.contains(family)) families.add(family);
+      chainAxes.add(parseFontAxisValues(e[kFontAxesKey]));
       final String uri = fontUrlBuilder(safePath);
       faces.add(
         '@font-face { font-family: $family; '
@@ -1496,7 +1534,11 @@ class ReaderCustomFontCss {
         'font-display: swap; }',
       );
     }
-    return (fontFamily: families.join(', '), fontFaces: faces.join('\n'));
+    return (
+      fontFamily: families.join(', '),
+      fontFaces: faces.join('\n'),
+      fontVariationSettings: fontVariationSettingsValue(chainAxes),
+    );
   }
 
   /// 关闭字重合成的声明：**只**给查词弹窗用（它的粗体是纯装饰性的词头 / 标签强调，

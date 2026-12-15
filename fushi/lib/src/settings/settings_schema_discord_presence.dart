@@ -125,6 +125,19 @@ List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
         },
         defaultValue: true,
       ),
+      SettingsSwitchItem(
+        id: 'general.discord_presence_buttons',
+        title: t.discord_presence_buttons,
+        subtitle: t.discord_presence_buttons_hint,
+        icon: FushiIcons.link,
+        enabled: _enabled,
+        value: (SettingsContext c) => c.prefs.discordPresenceButtons,
+        onChanged: (SettingsContext c, bool value) async {
+          await c.prefs.setDiscordPresenceButtons(value);
+          c.refresh();
+        },
+        defaultValue: true,
+      ),
     ],
   ),
   SettingsSection(
@@ -210,6 +223,9 @@ DiscordPresenceStrings discordPresenceStrings() => DiscordPresenceStrings(
   byArtist: (String artist) => t.discord_presence_progress_by(artist: artist),
   cardsLeft: (int count) => t.discord_presence_progress_cards_left(n: count),
   appName: 'Fushi',
+  buttonProfile: t.discord_presence_button_profile,
+  buttonGetApp: t.discord_presence_button_get_app,
+  buttonWork: t.discord_presence_button_work,
 );
 
 /// 「检测到 Discord，可以开启」一次性提示的文案（提示本体在 `discord_presence_wiring.dart`）。

@@ -437,6 +437,7 @@ class SrsCardLabels {
     required this.frequency,
     required this.source,
     this.showMore = 'Show more',
+    this.showHint = 'Show hint',
   });
 
   final String allDefinitions;
@@ -445,6 +446,9 @@ class SrsCardLabels {
 
   /// 窄屏长释义收起后的「展开全文」按钮。
   final String showMore;
+
+  /// 挖空卡上折叠的提示（点一下揭示）。
+  final String showHint;
 }
 
 // ---------------------------------------------------------------- 注入形式
@@ -582,14 +586,13 @@ String srsCardAppearanceCss({
 }) {
   final SrsCardAppearance a = appearance;
   // 没有字体目录时只认系统字体（不带路径的条目）：build 在根为空时不做目录校验。
-  final ({String fontFamily, String fontFaces}) chain =
-      ReaderCustomFontCss.build(
-        fontRoot == null
-            ? fonts.where((Map<String, dynamic> f) => f['path'] == null)
-            : fonts,
-        allowedDirectories: <String>[?fontRoot],
-        fontUrlBuilder: fontUrl,
-      );
+  final ReaderFontCss chain = ReaderCustomFontCss.build(
+    fontRoot == null
+        ? fonts.where((Map<String, dynamic> f) => f['path'] == null)
+        : fonts,
+    allowedDirectories: <String>[?fontRoot],
+    fontUrlBuilder: fontUrl,
+  );
   String withChain(String defaults) =>
       chain.fontFamily.isEmpty ? defaults : '${chain.fontFamily}, $defaults';
 
@@ -625,7 +628,8 @@ String srsCardAppearanceCss({
     ..write('--fushi-srs-label-more:${srsCssString(labels.allDefinitions)};')
     ..write('--fushi-srs-label-frequency:${srsCssString(labels.frequency)};')
     ..write('--fushi-srs-label-source:${srsCssString(labels.source)};')
-    ..write('--fushi-srs-label-show-more:${srsCssString(labels.showMore)};');
+    ..write('--fushi-srs-label-show-more:${srsCssString(labels.showMore)};')
+    ..write('--fushi-srs-label-show-hint:${srsCssString(labels.showHint)};');
   if (kanjiVgBase != null) {
     vars.write('--fushi-srs-kanjivg-base:${srsCssString(kanjiVgBase)};');
   }

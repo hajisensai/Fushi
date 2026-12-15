@@ -79,6 +79,7 @@
   "audiobook_page_end_pause": "Tạm dừng",
   "audiobook_page_end_title": "Âm thanh ở cuối trang",
   "audiobook_page_split_hint": "Áp dụng khi bật Theo âm thanh. Quyết định khi nào lật trang nếu một câu bị chia qua hai trang.",
+  "audiobook_page_split_line_advance": "Advance by lines",
   "audiobook_page_split_next_sentence": "Đợi câu tiếp theo",
   "audiobook_page_split_page_edge": "Lật ở mép trang",
   "audiobook_page_split_title": "Câu bị chia qua các trang",

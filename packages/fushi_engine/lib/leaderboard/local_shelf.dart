@@ -41,12 +41,31 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
 import 'package:fushi_engine/leaderboard/work_refs.dart';
+import 'package:fushi_engine/media/video/metadata/video_public_images.dart';
 import 'package:fushi_engine/privacy/media_privacy.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/sync/online_novel_book.dart';
 
-/// 书架上的一条本地作品。[localKey] 是本机稳定身份（`book:<bookKey>` /
-/// `video:c<collectionId>` / `video:b<bookUid>` / `game:<id>`），同步状态按它记账。
+/// 书架条目的本机稳定身份（[LocalShelfEntry.localKey]）的唯一写法：同步状态按它记账
+/// （已持久化，格式冻结），书架构建与「本地作品 → 排行榜作品页」的反查都只经这里拼。
+/// 视频按哪个单位上书架（单片还是合集）由 [videoShelfUnitKeyFor] 判定，调用方不要拿
+/// bookUid 直接拼 [videoBook]。
+abstract final class LocalShelfKey {
+  /// `epub_books` 行（书 / 漫画）。
+  static String book(String bookKey) => 'book:$bookKey';
+
+  /// 单视频（电影）单元。
+  static String videoBook(String bookUid) => 'video:b$bookUid';
+
+  /// 合集（剧集）单元。
+  static String videoCollection(int collectionId) => 'video:c$collectionId';
+
+  /// galgame。
+  static String game(String gameId) => 'game:$gameId';
+}
+
+/// 书架上的一条本地作品。[localKey] 是本机稳定身份（写法见 [LocalShelfKey]），
+/// 同步状态按它记账。
 class LocalShelfEntry {
   const LocalShelfEntry({
     required this.localKey,
@@ -552,7 +571,7 @@ Future<List<LocalShelfEntry>> _bookEntries(
     final int? subject = bangumi[bookKey];
     final LocalShelfEntry? e = _entry(
       build,
-      localKey: 'book:$bookKey',
+      localKey: LocalShelfKey.book(bookKey),
       kind: row.read(t.format) == BookFormat.manga.dbValue
           ? LeaderboardKind.manga
           : LeaderboardKind.book,
@@ -611,55 +630,101 @@ class _VideoUnit {
   int? collectionId;
 }
 
+/// 一条本地视频在书架上所属单位的 [LocalShelfEntry.localKey]：有单片刮削作品的（电影）
+/// 与不在任何合集里的按单片（[LocalShelfKey.videoBook]），其余按合集
+/// （[LocalShelfKey.videoCollection]，有刮削作品的合集优先，再按主合集）。与书架构建
+/// 同一份判定（[_VideoUnitIndex]），动态「查看作品」按它反查排行榜作品页，不另拼视频 key。
+Future<String> videoShelfUnitKeyFor(FushiDatabase db, String bookUid) async =>
+    (await _VideoUnitIndex.load(db)).unitOf(bookUid).localKey;
+
+typedef _VideoUnitOf = ({
+  String localKey,
+  int? collectionId,
+  VideoMetadataWorkRow? work,
+});
+
+/// 视频成员 → 书架单位的归属：「哪条视频算进哪个作品单位」的唯一判定。
+final class _VideoUnitIndex {
+  _VideoUnitIndex._(
+    this._workByBook,
+    this._workByCollection,
+    this._collectionsOf,
+    this._primaryCollection,
+  );
+
+  static Future<_VideoUnitIndex> load(FushiDatabase db) async {
+    final List<VideoMetadataWorkRow> works = await db
+        .getAllVideoMetadataWorks();
+    // 视频 → 它所在的全部合集（升序）：有刮削作品的合集优先当作品单位。
+    final Map<String, List<int>> collectionsOf = <String, List<int>>{};
+    for (final MediaCollectionItemRow item
+        in await db.getAllCollectionItems()) {
+      if (item.mediaType != _collectionMediaVideo) continue;
+      (collectionsOf[item.entryKey] ??= <int>[]).add(item.collectionId);
+    }
+    for (final List<int> l in collectionsOf.values) {
+      l.sort();
+    }
+    return _VideoUnitIndex._(
+      <String, VideoMetadataWorkRow>{
+        for (final VideoMetadataWorkRow w in works)
+          if (w.bookUid != null) w.bookUid!: w,
+      },
+      <int, VideoMetadataWorkRow>{
+        for (final VideoMetadataWorkRow w in works)
+          if (w.collectionId != null) w.collectionId!: w,
+      },
+      collectionsOf,
+      await db.getPrimaryCollectionIdByEntry(),
+    );
+  }
+
+  final Map<String, VideoMetadataWorkRow> _workByBook;
+  final Map<int, VideoMetadataWorkRow> _workByCollection;
+  final Map<String, List<int>> _collectionsOf;
+  final Map<String, int> _primaryCollection;
+
+  _VideoUnitOf unitOf(String bookUid) {
+    final VideoMetadataWorkRow? movie = _workByBook[bookUid];
+    final int? collectionId = movie != null
+        ? null
+        : (_collectionsOf[bookUid] ?? const <int>[])
+                  .where(_workByCollection.containsKey)
+                  .firstOrNull ??
+              _primaryCollection['$_collectionMediaVideo|$bookUid'];
+    return collectionId == null
+        ? (
+            localKey: LocalShelfKey.videoBook(bookUid),
+            collectionId: null,
+            work: movie,
+          )
+        : (
+            localKey: LocalShelfKey.videoCollection(collectionId),
+            collectionId: collectionId,
+            work: _workByCollection[collectionId],
+          );
+  }
+}
+
 Future<List<LocalShelfEntry>> _videoEntries(
   FushiDatabase db,
   _ShelfBuild build,
 ) async {
   final List<VideoBookRow> videos = await db.select(db.videoBookEntries).get();
   if (videos.isEmpty) return const <LocalShelfEntry>[];
-  final List<VideoMetadataWorkRow> works = await db.getAllVideoMetadataWorks();
-  final Map<String, VideoMetadataWorkRow> workByBook =
-      <String, VideoMetadataWorkRow>{
-        for (final VideoMetadataWorkRow w in works)
-          if (w.bookUid != null) w.bookUid!: w,
-      };
-  final Map<int, VideoMetadataWorkRow> workByCollection =
-      <int, VideoMetadataWorkRow>{
-        for (final VideoMetadataWorkRow w in works)
-          if (w.collectionId != null) w.collectionId!: w,
-      };
-  // 视频 → 它所在的全部合集（升序）：有刮削作品的合集优先当作品单位。
-  final Map<String, List<int>> collectionsOf = <String, List<int>>{};
-  for (final MediaCollectionItemRow item in await db.getAllCollectionItems()) {
-    if (item.mediaType != _collectionMediaVideo) continue;
-    (collectionsOf[item.entryKey] ??= <int>[]).add(item.collectionId);
-  }
-  final Map<String, int> primaryCollection = await db
-      .getPrimaryCollectionIdByEntry();
+  final _VideoUnitIndex index = await _VideoUnitIndex.load(db);
   final Map<int, MediaCollectionRow> collections = <int, MediaCollectionRow>{
     for (final MediaCollectionRow c in await db.getAllMediaCollections())
       c.id: c,
   };
 
   final Map<String, _VideoUnit> units = <String, _VideoUnit>{};
-  _VideoUnit unitFor(String localKey, VideoMetadataWorkRow? work) =>
-      units[localKey] ??= _VideoUnit(localKey, work);
-
   for (final VideoBookRow v in videos) {
-    final VideoMetadataWorkRow? movie = workByBook[v.bookUid];
-    final List<int> memberOf = (collectionsOf[v.bookUid] ?? <int>[])..sort();
-    final int? scrapedCollection = memberOf
-        .where((int c) => workByCollection.containsKey(c))
-        .firstOrNull;
-    final int? collectionId = movie != null
-        ? null
-        : scrapedCollection ??
-              primaryCollection['$_collectionMediaVideo|${v.bookUid}'];
-    final _VideoUnit unit = collectionId == null
-        ? unitFor('video:b${v.bookUid}', movie)
-        : (unitFor('video:c$collectionId', workByCollection[collectionId])
-            ..collectionId = collectionId);
-    unit.members.add(v);
+    final _VideoUnitOf of = index.unitOf(v.bookUid);
+    (units[of.localKey] ??= _VideoUnit(
+      of.localKey,
+      of.work,
+    )..collectionId = of.collectionId).members.add(v);
   }
 
   final Map<int, List<VideoMetadataProviderIdentityRow>> identities =
@@ -974,10 +1039,6 @@ const Set<String> _offlineProviders = <String>{
   'mediaserver', // VideoMetadataProviderKind.mediaserver.name
 };
 
-/// 媒体服务器资料图的 provider 名：图行 `remoteUrl` 是用户自己服务器的地址（去了
-/// 令牌，仍带私有主机名 / 条目 id），不能当公开封面上传（BUG-5477）。
-const String _mediaServerImageProvider = 'mediaserver';
-
 Future<Map<int, List<VideoMetadataProviderIdentityRow>>> _videoWorkIdentities(
   FushiDatabase db,
 ) async {
@@ -994,26 +1055,15 @@ Future<Map<int, List<VideoMetadataProviderIdentityRow>>> _videoWorkIdentities(
   return out;
 }
 
-/// 作品 → 首张封面图的远端 URL（`cover`；旧行可能仍叫 `poster`），按 position 取最前。
+/// 作品 → 首张可公开封面图的远端 URL（判据只认 [publicVideoCoverUrls]：媒体服务器的
+/// 资料图带用户私有主机名，不上传）。
 Future<Map<int, String>> _videoWorkPosters(FushiDatabase db) async {
-  final List<VideoMetadataImageRow> rows =
-      await (db.select(db.videoMetadataImages)
-            ..where(
-              ($VideoMetadataImagesTable i) =>
-                  i.workId.isNotNull() &
-                  i.kind.isIn(<String>['cover', 'poster']) &
-                  i.provider.equals(_mediaServerImageProvider).not(),
-            )
-            ..orderBy(<OrderClauseGenerator<$VideoMetadataImagesTable>>[
-              ($VideoMetadataImagesTable i) =>
-                  OrderingTerm(expression: i.position),
-              ($VideoMetadataImagesTable i) => OrderingTerm(expression: i.id),
-            ]))
-          .get();
   final Map<int, String> out = <int, String>{};
-  for (final VideoMetadataImageRow r in rows) {
-    final String? url = _httpUrl(r.remoteUrl);
-    if (url != null) out.putIfAbsent(r.workId!, () => url);
+  for (final MapEntry<int, List<String>> e in (await publicVideoCoverUrls(
+    db,
+  )).entries) {
+    final String? url = e.value.map(_httpUrl).nonNulls.firstOrNull;
+    if (url != null) out[e.key] = url;
   }
   return out;
 }
@@ -1052,7 +1102,7 @@ Future<List<LocalShelfEntry>> _gameEntries(
     if (!meta.scraped) continue;
     final LocalShelfEntry? e = _entry(
       build,
-      localKey: 'game:${g.id}',
+      localKey: LocalShelfKey.game(g.id),
       kind: LeaderboardKind.game,
       refs: buildWorkRefs(
         bgmSubjectId: meta.bgmId,

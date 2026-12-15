@@ -217,4 +217,78 @@ void main() {
       await tester.pump(const Duration(seconds: 4));
     },
   );
+
+  testWidgets(
+    'shared spelling: one entry per character, owner picked when adding',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(900, 1800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final List<List<CastTextSubstitution>> saved =
+          <List<CastTextSubstitution>>[];
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            home: CastSubstitutionsPage(
+              seriesTitle: 'Series',
+              initial: const <CastTextSubstitution>[
+                CastTextSubstitution.name(
+                  written: '翼',
+                  reading: 'つばさ',
+                  character: '佐藤翼',
+                ),
+                CastTextSubstitution.name(
+                  written: '翼',
+                  reading: 'よく',
+                  character: '鈴木翼',
+                ),
+              ],
+              roster: const <TtsCastCharacter>[
+                TtsCastCharacter(name: '佐藤翼', aliases: <String>['翼']),
+                TtsCastCharacter(name: '鈴木翼', aliases: <String>['翼']),
+              ],
+              save: (List<CastTextSubstitution> next) async {
+                saved.add(next);
+                return next;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 同写法不同角色不是重复：两条都生效，标题带角色，副标题说明按指的是谁念。
+      expect(find.text(t.tts_substitutions_problem_duplicate), findsNothing);
+      expect(find.text('翼 (佐藤翼)  →  つばさ'), findsOneWidget);
+      expect(find.text('翼 (鈴木翼)  →  よく'), findsOneWidget);
+      expect(
+        find.text(t.tts_substitutions_name_shared(name: '鈴木翼')),
+        findsOneWidget,
+      );
+
+      // 再加一条不限角色的读法：写法 → 这是谁的名字 → 读法。
+      await tester.tap(
+        find.byKey(const ValueKey<String>('tts-substitutions-add-name')),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '翼');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text(t.tts_substitutions_name_owner), findsOneWidget);
+      await tester.tap(find.text(t.tts_substitutions_name_owner_any));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'たすく');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(saved, hasLength(1));
+      expect(saved.single.last.source, '翼');
+      expect(saved.single.last.character, isNull);
+      expect(saved.single.last.replacement, 'たすく');
+      expect(validateCastSubstitutions(saved.single), isEmpty);
+      expect(find.text(t.tts_substitutions_name_shared_any), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+    },
+  );
 }

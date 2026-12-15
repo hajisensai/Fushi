@@ -145,6 +145,7 @@ class SrsResolvedMiningDestination {
     required this.deckFellBack,
     required this.noteTypeFellBack,
     this.destination,
+    this.requestedNoteTypeFallback,
   });
 
   final String deckId;
@@ -160,6 +161,11 @@ class SrsResolvedMiningDestination {
   /// 偏好里选的牌组 / 笔记类型已被删除（或不可用），回落到默认牌组 / Lapis。
   final bool deckFellBack;
   final bool noteTypeFellBack;
+
+  /// 这一次的制卡方案点名了笔记类型（`requestedNoteTypeName`），但这个库里没有（或没有字段、
+  /// 做不出卡），卡落在了偏好的笔记类型上：为点名的那个名字，否则 null。制卡结果据此报
+  /// [MineOutcome.noteTypeFallback]——与 Anki 后端的 `AnkiSettings.noteTypeFallbackFor` 同一语义。
+  final String? requestedNoteTypeFallback;
 
   bool get usesLapis => noteType == null;
 }
@@ -230,6 +236,11 @@ Future<SrsResolvedMiningDestination> resolveSrsMiningDestination(
       noteTypeFellBack = chosen;
     }
   }
+  // 点名的类型这里没有，或有但做不出卡（没有字段 → 回落了 Lapis）。点名的就是 Lapis 不算。
+  final bool requestedTypeUsed =
+      requestedTypeId != null &&
+      (requestedTypeId == store.lapisNoteTypeId ||
+          noteType?.id == requestedTypeId);
   return SrsResolvedMiningDestination(
     deckId: deckId,
     deckName: tree[deckId] == null ? null : tree.fullName(deckId),
@@ -237,6 +248,9 @@ Future<SrsResolvedMiningDestination> resolveSrsMiningDestination(
     deckFellBack: requestedId == null && wantsDeck && !deckExists,
     noteTypeFellBack: noteTypeFellBack,
     destination: destination,
+    requestedNoteTypeFallback: requestedType.isEmpty || requestedTypeUsed
+        ? null
+        : requestedType,
   );
 }
 
@@ -542,24 +556,43 @@ class SrsMiner with AnkiNoteComposer {
   Map<String, String> _fieldNamesFor(SrsNoteTypeView? type) =>
       srsMiningFieldNamesFor(store, type);
 
-  /// 同一套渲染（媒体存进 [media]，字段键 = fieldId）。标签、紧凑释义等其余设置
-  /// 沿用用户的制卡设置。
+  /// 这一次制卡实际用的字段映射（键 = fieldId）。渲染（[_renderFor]）与「这张卡要哪些媒体」
+  /// 的预判（[effectiveFieldMappings] / [fieldMappingsOfNote]）共用这一处，两边不会各算各的：出厂 / 用户映射依次叠设置卡型、按钮字段模板、
+  /// 按钮卡型（[MiningRequestOverrides.effectiveMapping]，与 Anki 后端同一实现）。卡型开关不在
+  /// 内置类型的出厂映射里，所以「键 → 字段名」要给这个类型的**全部**字段（Lapis 的 [noteType]
+  /// 为 null，取它的类型记录）；按钮字段模板照旧按 [_fieldNamesFor] 的名字认。
+  Future<Map<String, String>> _effectiveMappingFor(
+    SrsNoteTypeView? noteType,
+    SrsMiningDestination canonical,
+    AnkiSettings settings,
+    MiningRequestOverrides? overrides,
+  ) async {
+    final SrsNoteTypeView? view =
+        noteType ?? await store.noteType(store.lapisNoteTypeId);
+    return MiningRequestOverrides.effectiveMapping(
+      _mappingFor(noteType, canonical),
+      overrides: overrides,
+      settingsCardType: settings.cardType,
+      fieldNameOfKey: <String, String>{
+        if (view != null)
+          for (final SrsFieldDef f in view.fields) f.id: f.name,
+        ..._fieldNamesFor(noteType),
+      },
+    );
+  }
+
+  /// 同一套渲染（媒体存进 [media]，字段键 = fieldId）。[mapping] 是这一次的实际映射
+  /// （[_effectiveMappingFor]）。标签、紧凑释义等其余设置沿用用户的制卡设置。
   Future<RenderedMinedFields> _renderFor({
     required AnkiSettings settings,
     required AnkiMiningPayload payload,
     required AnkiMiningContext context,
     required SrsNoteTypeView? noteType,
-    required SrsMiningDestination canonical,
+    required Map<String, String> mapping,
     bool keepEmpty = false,
   }) => _render(
     settings: settings.copyWith(
-      // 这一次的制卡方案按**字段名**换模板（拍板台 b1JDe8McbS）；本库映射键是 fieldId。
-      fieldMappings:
-          payload.overrides?.applyFieldTemplates(
-            _mappingFor(noteType, canonical),
-            fieldNameOf: _fieldNamesFor(noteType),
-          ) ??
-          _mappingFor(noteType, canonical),
+      fieldMappings: mapping,
       selectedNoteTypeName: _isLapis(noteType)
           ? LapisNoteType.modelName
           : noteType!.name,
@@ -618,6 +651,49 @@ class SrsMiner with AnkiNoteComposer {
     return target.deckName ?? '';
   }
 
+  /// 这张卡将落进的笔记类型实际用的字段映射（与 [mine] 同一套解析：「高级制卡」选的笔记类型
+  /// → 偏好 → 内置 Lapis，再叠设置卡型与这一次的字段模板 / 卡型，见 [_effectiveMappingFor]）。键 = fieldId，值 = 模板。制卡入口据此判断
+  /// 有没有字段要句子音频等媒体——复习有自己的按类型映射，与 Anki 的映射无关。
+  Future<Map<String, String>> effectiveFieldMappings(
+    AnkiSettings settings,
+    MiningRequestOverrides? overrides,
+  ) async {
+    final SrsResolvedMiningDestination target =
+        await resolveSrsMiningDestination(
+          store,
+          destination,
+          requestedDeckName: overrides?.deckName,
+          requestedNoteTypeName: overrides?.noteTypeName,
+        );
+    final SrsMiningDestination canonical =
+        target.destination ?? await _canonicalDestination();
+    return _effectiveMappingFor(
+      target.noteType,
+      canonical,
+      settings,
+      overrides,
+    );
+  }
+
+  /// 现存笔记 [noteId] 被覆写（[overwrite]）/ 出处改卡（[prepareFieldsFor]）时实际用的
+  /// 字段映射：按**它自己的**笔记类型解析，与那两处渲染同一套（内置 Lapis 用内置映射），
+  /// 与当前制卡落点选了哪种类型无关。不存在 / 已删为 null。
+  Future<Map<String, String>?> fieldMappingsOfNote(
+    String noteId,
+    AnkiSettings settings,
+    MiningRequestOverrides? overrides,
+  ) async {
+    final (SrsNoteView, SrsNoteTypeView)? live = await _live(noteId);
+    if (live == null) return null;
+    final SrsNoteTypeView type = live.$2;
+    return _effectiveMappingFor(
+      _isLapis(type) ? null : type,
+      await _canonicalDestination(),
+      settings,
+      overrides,
+    );
+  }
+
   Future<MineOutcome> mine({
     required AnkiSettings settings,
     required String rawPayloadJson,
@@ -661,14 +737,19 @@ class SrsMiner with AnkiNoteComposer {
     final SrsMiningDestination canonical =
         target.destination ?? await _canonicalDestination();
     final SrsNoteTypeView? noteType = target.noteType;
+    final Map<String, String> mapping = await _effectiveMappingFor(
+      noteType,
+      canonical,
+      settings,
+      payload.overrides,
+    );
     final RenderedMinedFields rendered = await _renderFor(
       settings: settings,
       payload: payload,
       context: context,
       noteType: noteType,
-      canonical: canonical,
+      mapping: mapping,
     );
-    final Map<String, String> mapping = _mappingFor(noteType, canonical);
     final Map<String, String> fieldsById = <String, String>{
       for (final MapEntry<String, String> e in rendered.fields.entries)
         if (mapping.containsKey(e.key) && e.value.isNotEmpty) e.key: e.value,
@@ -699,6 +780,7 @@ class SrsMiner with AnkiNoteComposer {
       noteId: SrsIds.ankiNumericId(noteId),
       deckName: target.deckName,
       audioWarning: rendered.audioWarning,
+      noteTypeFallback: target.requestedNoteTypeFallback,
     );
   }
 
@@ -721,9 +803,12 @@ class SrsMiner with AnkiNoteComposer {
         );
       }
       final (SrsNoteView note, SrsNoteTypeView type) = live;
-      final Set<String>? onlyFields = settings.overwriteFieldsFor(
-        _noteTypeNameOf(type),
-      );
+      // 反馈 u1ikGj0ams：这种笔记类型选了「追加语境」时不覆写，写进下一个空编号槽；
+      // 「覆写哪些字段」只管覆写，此时不参与。
+      final bool append = settings.appendsContextFor(_noteTypeNameOf(type));
+      final Set<String>? onlyFields = append
+          ? null
+          : settings.overwriteFieldsFor(_noteTypeNameOf(type));
       // 拍板 lt2wobUYfE：一个字段都没勾就不渲染、不写，直接拒绝。
       final MineOutcome? noneSelected = rejectNoOverwriteFieldsSelectedOutcome(
         onlyFields,
@@ -740,14 +825,45 @@ class SrsMiner with AnkiNoteComposer {
         payload: payload,
         context: context,
         noteType: _isLapis(type) ? null : type,
-        canonical: await _canonicalDestination(),
+        mapping: await _effectiveMappingFor(
+          _isLapis(type) ? null : type,
+          await _canonicalDestination(),
+          settings,
+          payload.overrides,
+        ),
         keepEmpty: true,
       );
-      final Map<String, String> fields = <String, String>{
-        for (final SrsFieldDef f in type.fields)
-          if (onlyFields == null || onlyFields.contains(f.name))
-            f.id: rendered.fields[f.id] ?? '',
-      };
+      final Map<String, String> fields;
+      if (append) {
+        // 槽按字段**名**认（`Sentence1` / `Sentence2`），这里的渲染与写入都按字段 id：
+        // 换成名字去算，再换回 id 写。
+        final Map<String, String> idByName = <String, String>{
+          for (final SrsFieldDef f in type.fields) f.name: f.id,
+        };
+        switch (planAppendContext(
+          existingFields: <String, String>{
+            for (final SrsFieldDef f in type.fields) f.name: note.field(f.id),
+          },
+          rendered: <String, String>{
+            for (final SrsFieldDef f in type.fields)
+              if (rendered.fields[f.id] case final String value) f.name: value,
+          },
+        )) {
+          case final AnkiAppendContextRejected rejected:
+            return rejected.toOutcome();
+          case AnkiAppendContextWrite(fields: final Map<String, String> slot):
+            fields = <String, String>{
+              for (final MapEntry<String, String> e in slot.entries)
+                idByName[e.key]!: e.value,
+            };
+        }
+      } else {
+        fields = <String, String>{
+          for (final SrsFieldDef f in type.fields)
+            if (onlyFields == null || onlyFields.contains(f.name))
+              f.id: rendered.fields[f.id] ?? '',
+        };
+      }
       if (fields.values.every((String v) => v.trim().isEmpty)) {
         return onlyFields == null
             ? MineOutcome.failure(
@@ -765,8 +881,11 @@ class SrsMiner with AnkiNoteComposer {
         fieldsById: fields,
         tags: <String>{...note.tags, ..._buildTags(settings, context)}.toList(),
       );
-      if (context.sourceLink != null ||
-          AnkiHandlebarRenderer.webSourceUrlOf(context.sourceUrl) != null) {
+      // 追加语境不换笔记的出处：笔记级出处只有一个，仍是原来那份语境的。
+      if (!append &&
+          (context.sourceLink != null ||
+              AnkiHandlebarRenderer.webSourceUrlOf(context.sourceUrl) !=
+                  null)) {
         await store.editFields(SrsEntityKind.note, noteId, <String, Object?>{
           SrsFieldKeys.noteSource: srsSourceRefFromMiningContext(
             context,
@@ -810,7 +929,12 @@ class SrsMiner with AnkiNoteComposer {
       payload: payload,
       context: context,
       noteType: _isLapis(type) ? null : type,
-      canonical: await _canonicalDestination(),
+      mapping: await _effectiveMappingFor(
+        _isLapis(type) ? null : type,
+        await _canonicalDestination(),
+        settings,
+        payload.overrides,
+      ),
       keepEmpty: true,
     );
     if (rendered.audioWarning != null) throw StateError(rendered.audioWarning!);

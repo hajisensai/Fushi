@@ -17,6 +17,7 @@ import 'package:fushi/src/anki/anki_view_model.dart'
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/anki/mined_state_signal.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
+import 'package:fushi/src/dictionary/dict_script_storage.dart';
 import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -455,6 +456,7 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
     this.onMinedCardAction,
     this.onQueueOverwrite,
     this.onOpenInAnki,
+    this.onCopySentence,
     this.onFavoriteEntry,
     this.onFavoriteCheck,
     this.onAppendSentence,
@@ -612,6 +614,12 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
   /// null 时 popup 端点击是 no-op（按钮仅在已制卡时显示）。
   final Future<AnkiOpenWordOutcome> Function(String expression, String reading)?
   onOpenInAnki;
+
+  /// 「复制当前句」：popup 词条头的可选按钮（默认隐藏，见 `PopupHeaderButton.copySentence`）
+  /// 经 `copySentence` JS 处理器触发。popup 不知道当前句，由宿主按它自己的查词语境回传
+  /// （阅读器 / 有声书 / 视频的当前句）；空串 = 此刻没有可复制的句子。null = 这个表面
+  /// 接不出当前句，门控 `window.__fushiCopySentenceHost` 为假，按钮不渲染。
+  final Future<String> Function()? onCopySentence;
 
   /// 切换收藏：返回切换后的新状态（true=已收藏）。供弹窗「☆/★」按钮回调。
   final Future<bool> Function(Map<String, String> fields)? onFavoriteEntry;
@@ -1284,6 +1292,7 @@ class DictionaryPopupWebViewState
     bool advancedMining,
     bool crossAppAudio,
     bool preMineSentenceEdit,
+    bool copySentence,
   })?
   _lastSentInAppExtrasKey;
 
@@ -2505,12 +2514,14 @@ JSON.stringify((function(){
       bool advancedMining,
       bool crossAppAudio,
       bool preMineSentenceEdit,
+      bool copySentence,
     })
     extrasKey = (
       revision: staticSettings.revision,
       advancedMining: advancedMiningEnabled,
       crossAppAudio: crossAppAudioHost,
       preMineSentenceEdit: widget.preMineSentenceEdit,
+      copySentence: widget.onCopySentence != null,
     );
     final bool extrasChanged = extrasKey != _lastSentInAppExtrasKey;
     if (extrasChanged) {
@@ -2521,6 +2532,7 @@ JSON.stringify((function(){
             advancedMiningEnabled: advancedMiningEnabled,
             crossAppAudioHost: crossAppAudioHost,
             preMineSentenceEdit: widget.preMineSentenceEdit,
+            copySentenceHost: widget.onCopySentence != null,
           )
         : '';
     final bool idle = identical(
@@ -2625,6 +2637,7 @@ JSON.stringify((function(){
     required bool advancedMiningEnabled,
     required bool crossAppAudioHost,
     required bool preMineSentenceEdit,
+    required bool copySentenceHost,
   }) {
     // `window.__fushiResetPopupScroll`（全量推送前的滚动归零）定义在 popup.js，与 app 外
     // 查词窗 / galgame 内嵌查词的常驻根 iframe 共用一份，不在这里另写。
@@ -2650,6 +2663,9 @@ JSON.stringify((function(){
       window.__fushiCrossAppAudioHost = $crossAppAudioHost;
       // 反馈 uEnwXmBIR0：「编辑例句后制卡」入口门控（见 [DictionaryPopupWebView.preMineSentenceEdit]）。
       window.__fushiPreMineSentenceEdit = $preMineSentenceEdit;
+      // 「复制当前句」入口门控（见 [DictionaryPopupWebView.onCopySentence]）：宿主接得出
+      // 当前句才为真；是否露出还要看用户在「查词弹窗按钮」排布里有没有打开它。
+      window.__fushiCopySentenceHost = $copySentenceHost;
 ''';
   }
 
@@ -3185,6 +3201,21 @@ JSON.stringify((function(){
                 args.isNotEmpty ? args.first : null,
                 resources: mounted ? widget.resourceSource : null,
               ),
+            );
+          },
+        );
+
+        // 词典自带脚本的 localStorage（拍板台 c3n-b6Qmjg）：沙箱里的垫片经父页面把初值请求
+        // 与写入交到这里，[dictStorageBridgeReply] 按词典名分区落盘。应用外查词窗的同名桥
+        // （overlay_bridge_handlers）走同一个函数。
+        controller.addJavaScriptHandler(
+          handlerName: 'dictStorage',
+          callback: (args) {
+            return _guardJsBridge<Object?>(
+              'DictPopupWebview.dictStorage',
+              null,
+              ErrorLogService.instance,
+              () => dictStorageBridgeReply(args.isNotEmpty ? args.first : null),
             );
           },
         );
@@ -3743,6 +3774,36 @@ JSON.stringify((function(){
               );
             }
             return AnkiOpenWordOutcome.failed.name;
+          },
+        );
+
+        // 「复制当前句」：宿主回传本次查词所在的句子，写系统剪贴板并给 toast。与
+        // [_copySelectionToClipboard]（Ctrl+C 复制选区）共用同一条剪贴板 + toast 路径。
+        // 返回是否复制了东西；异常进日志、不穿过原生桥（BUG-293）。
+        controller.addJavaScriptHandler(
+          handlerName: 'copySentence',
+          callback: (args) async {
+            try {
+              final Future<String> Function()? resolve = widget.onCopySentence;
+              if (resolve == null) return false;
+              final String sentence = (await resolve()).trim();
+              if (!mounted) return false;
+              if (sentence.isEmpty) {
+                FushiToast.show(
+                  msg: Translations.of(this.context).popup_copy_sentence_empty,
+                );
+                return false;
+              }
+              await _copySelectionToClipboard(sentence);
+              return true;
+            } on Exception catch (e, stack) {
+              ErrorLogService.instance.log(
+                'DictPopupWebview.copySentence',
+                e,
+                stack,
+              );
+              return false;
+            }
           },
         );
 

@@ -506,6 +506,8 @@
   "music_plugin_subtitle": "插件 · v$version",
   "music_plugin_tags_show_all": "全部 $count 个标签",
   "music_plugin_unplayable": "不可播放",
+  "music_plugin_view_wide_cards": "宽卡片",
+  "music_plugin_wide_card_subtitles": "字幕",
   "music_plugins_broken": "插件文件被改动或不完整，请重新安装",
   "music_plugins_cap_lyrics": "歌词",
   "music_plugins_cap_lyrics_search": "歌词来源",

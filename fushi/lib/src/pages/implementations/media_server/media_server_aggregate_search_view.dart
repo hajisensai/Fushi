@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block.dart'
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
     show SliverFushiCoverBlocks;
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -184,7 +185,9 @@ class _MediaServerAggregateSearchViewState
       legacyHeader: FushiPageHeader(
         title: t.media_server_search_all,
         compact: true,
-        leading: BackButton(onPressed: () => Navigator.of(context).maybePop()),
+        leading: FushiRouteBackButton(
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
         bottom: redesign ? null : _searchBar(),
       ),
       // 页头大字下搜索框是正文顶上固定的一行（换词时结果区重建，输入框不动）。

@@ -19,6 +19,7 @@ import {
   ENGINE_DIR,
   MODES,
   ENGINE_CONSTANTS,
+  engineConfig,
   installEngine,
   readEngineFile,
   readManifest,
@@ -37,6 +38,28 @@ for (const mode of MODES) {
     const restore = calls.find((c) => c[0] === "onRestoreComplete" || c[0] === "onRestoreFailed");
     assert.ok(restore, `no restore receipt: ${JSON.stringify(calls)}`);
     assert.equal(restore[0], "onRestoreComplete", JSON.stringify(restore));
+  });
+}
+
+for (const mode of MODES) {
+  test(`${mode}: promoted illustrations stay inside their paragraph after an HTML round trip`, async (t) => {
+    const { window, dispose } = await installEngine(mode);
+    t.after(dispose);
+    const { document } = window;
+    const p = document.createElement("p");
+    p.innerHTML = '前<img src="a.png">中<svg viewBox="0 0 400 300"><image href="b.png"/></svg>後';
+    document.body.appendChild(p);
+    Object.defineProperties(p.querySelector("img"), {
+      complete: { value: true },
+      naturalWidth: { value: 400 },
+    });
+    if (mode === "vn") window.fushiReader.promoteBlockImages(p);
+    else window.__fushiReaderCore.initImages(engineConfig(mode));
+    assert.equal(p.querySelectorAll(".block-img-wrapper > .block-img").length, 2);
+    const copy = new window.DOMParser().parseFromString(p.outerHTML, "text/html");
+    assert.equal(copy.body.querySelectorAll("p").length, 1);
+    assert.equal(copy.body.firstElementChild.textContent, "前中後");
+    assert.equal(copy.querySelectorAll("p > .block-img-wrapper > .block-img").length, 2);
   });
 }
 
@@ -1124,4 +1147,93 @@ test("only core maps C.viewMode to a mode; nothing else in the engine reads it",
     }
   }
   assert.deepEqual(readers, [`${join("assets", "reader_engine", "core.js")}: return C.viewMode;`]);
+});
+
+test("continuous: small trackpad gestures only cross chapters at a real boundary", async () => {
+  const { window, calls, dispose } = await installEngine("continuous");
+  try {
+    const root = window.document.scrollingElement || window.document.documentElement;
+    root.scrollTop = 50;
+    window.scrollBy = ({ top }) => {
+      root.scrollTop = Math.max(0, Math.min(100, Math.round(root.scrollTop + top)));
+    };
+    let now = window.Date.now();
+    window.Date.now = () => now;
+    const swipe = (deltaY) => {
+      now += 2000;
+      window.document.dispatchEvent(new window.WheelEvent("wheel", {
+        deltaX: 0.01, deltaY, cancelable: true, bubbles: true,
+      }));
+    };
+    const turns = () => calls.filter(([name]) => name === "onBoundarySwipe").map(([, dir]) => dir);
+    swipe(1);
+    assert.equal(root.scrollTop, 51);
+    swipe(-0.2);
+    assert.deepEqual(turns(), []);
+    root.scrollTop = 99;
+    swipe(3);
+    assert.equal(root.scrollTop, 100);
+    assert.deepEqual(turns(), []);
+    swipe(0.2);
+    root.scrollTop = 0;
+    swipe(-1);
+    assert.deepEqual(turns(), ["forward", "backward"]);
+  } finally {
+    dispose();
+  }
+});
+
+test("continuous vertical-rl: small trackpad gestures only cross chapters at a real boundary", async () => {
+  const { window, calls, dispose } = await installEngine("continuous");
+  try {
+    window.document.body.style.writingMode = "vertical-rl";
+    assert.equal(window.fushiReader.isVertical(), true, "jsdom must report vertical-rl");
+    // vertical-rl：章首 scrollX = 0，往后读为负，章末 = -100。
+    let x = -50;
+    Object.defineProperty(window, "scrollX", { get: () => x, configurable: true });
+    window.scrollBy = ({ left }) => {
+      x = Math.max(-100, Math.min(0, Math.round(x + left)));
+    };
+    let now = window.Date.now();
+    window.Date.now = () => now;
+    const swipe = (deltaY) => {
+      now += 2000;
+      window.document.dispatchEvent(new window.WheelEvent("wheel", {
+        deltaX: 0.01, deltaY, cancelable: true, bubbles: true,
+      }));
+    };
+    const turns = () => calls.filter(([name]) => name === "onBoundarySwipe").map(([, dir]) => dir);
+    swipe(1);
+    assert.equal(x, -51, "forward 1px moves toward the chapter end");
+    swipe(-0.2);
+    assert.deepEqual(turns(), [], "sub-pixel first tick in mid chapter must not cross");
+    x = -99;
+    swipe(3);
+    assert.equal(x, -100);
+    assert.deepEqual(turns(), [], "scrolling to the boundary is not crossing it");
+    swipe(0.2);
+    x = 0;
+    swipe(-1);
+    assert.deepEqual(turns(), ["forward", "backward"]);
+  } finally {
+    dispose();
+  }
+});
+
+test("continuous paginate and wheel share one try-scroll primitive: a 1px step counts as moved", async () => {
+  const { window, dispose } = await installEngine("continuous");
+  try {
+    const root = window.document.scrollingElement || window.document.documentElement;
+    root.scrollTop = 99;
+    window.scrollBy = ({ top }) => {
+      root.scrollTop = Math.max(0, Math.min(100, Math.round(root.scrollTop + top)));
+    };
+    const tried = window.fushiReader.tryScrollAlongAxis(500);
+    assert.deepEqual({ ...tried }, { before: 99, after: 100, moved: true });
+    root.scrollTop = 99;
+    assert.equal(window.fushiReader.paginate("forward"), "scrolled", "1px left is still a real scroll, not the limit");
+    assert.equal(root.scrollTop, 100);
+  } finally {
+    dispose();
+  }
 });

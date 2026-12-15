@@ -804,7 +804,7 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            leading: BackButton(
+            leading: FushiRouteBackButton(
               onPressed: () => Navigator.of(context).maybePop(),
             ),
             surfaceTintColor: Colors.transparent,

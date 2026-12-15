@@ -1,0 +1,20 @@
+## BUG-6187 · settings-custom-rows-cli-gaps
+- **报告**：2026-12-14（用户：另一个会话想用 CLI 把 `english_audio_us_uk.db` 上传 / 加进 English 配置时找不到入口；指认「同步 / 互联页的本地音频数据库上传下载没有 CLI」）
+- **真实性**：✅ 真问题，而且是一类。自绘设置行 `SettingsCustomItem`（`fushi/lib/src/settings/settings_destination.dart`）的控制通道入口全是 opt-in：动作行 `SettingsActionItem` 有 `settings_cli_action_coverage_test.dart` 逼着声明 `cli`，自绘行却只有一张点名清单（`valueRows` / `listRows`），行尾画了按钮 / 菜单而不声明 CLI 不会让任何守卫红。「词典 / 本地音频数据库 / 字体 · 传输 ▾」六行（`fushi/lib/src/sync/sync_settings_schema.dart` 的 `sync.*_transfer` / `interconnect.*_transfer`，行组件 `sync_settings_schema/actions.part.dart` 的 `_AssetTransferMenuRow`）就这样在 CLI 上缺席；全 app 还有另外 63 个自绘行没有任何控制通道入口。
+- **[ ] ① 未修复（部分）** —
+  - **已修（机制 + 本次报告的六行）**：`SettingsItem.cliAction` 成为「本行可执行动作」的唯一入口（动作行转发 `cli`，自绘行新增 `SettingsCustomItem.cliAction`）；索引（`fushi/lib/src/ops/settings_index.dart`）、`config run`（`ctl_settings_routes.dart` `_runSetting`）、凭据地址分组（`ctl_settings_credential_endpoints.dart`）只经它读。六行「传输 ▾」声明 `assetTransferCliAction`（`fushi/lib/src/sync/asset_transfer_cli.dart`，与行尾菜单同走 `runAssetTransferWithFeedback`）：`fushi_cli config run sync.local_audio_transfer --arg direction=upload [--arg wait=true]`。`audiosrc` 命令组摘要补上「发音 / 本地音频数据库 .db / 随当前配置走」（另一会话按「发音」找不到它）。
+  - **待补（41 行，行内操作在 CLI 上做不到）**：钉在守卫清单 `_kCliLessCustomRows` 的「待补」段，补一个删一个：
+    - 云备份：`sync.mode`（选后端）、`sync.webdav_config` / `sync.ftp_config` / `sync.sftp_config`（地址 / 账号 / 测试连接）、`sync.account_status`（云盘 OAuth 登录登出）、`sync.auto_backup.{cloud,server,contents,folder,time}`（`backup auto` 只读）。
+    - 互联：`interconnect.backup_backend`、`interconnect.host_update`、`interconnect.profile_upload` / `profile_download`、`interconnect.source_share_items.list`、`sync.fushi_server_config`（手动 URL + token、启停 / 排序 / 测试、按 host 词典开关；`peer pair/forget/ls` 只覆盖配对链接）、`sync.lan_devices`（扫描）、`sync.server_mode`（端口 / TLS / 公网 URL / P2P 与中继 / 重置 token / owner 开关；`peer host start|stop`、`pair-link`、`revoke` 已有）。
+    - 外观：`appearance.page_backdrop.preset`、`appearance.page_backdrop.module.<11 个模块>.preset`、`appearance.page_backdrop.page.srs_review.preset`、`appearance.page_backdrop.accent_candidates`（`config backdrop-image` 只能导入图片）。
+    - 其它：`card_creation.popup_buttons.list`（词条头按钮排序 / 显隐 / 额外制卡按钮）、`card_creation.anki.rows`（只缺 Android AnkiDroid 应用选择）、`study_goals.list`、`listening.lyrics.control_layout_editor`、`video.remote.control_layout_editor`、`models.video_subtitle.moss_files`（状态 / 下载 / 删除）、`video.player.quality_entry`（流画质）、`video.player.subtitle_sync`（字幕延迟 / 对轴）、`ai.field_prompt.variants`（行是 `userOnly`，先定是否有意不给 CLI）。
+  - 清单里另有 6 行纯展示、16 行已由独立命令覆盖（`module order`、`profile use`、`sync run`、`backup create/restore/auto-run`、`storage migrate`、`debug …`、视频播放命令、`card_creation.anki.cli.*`）；后者可再声明 `SettingsCliAction.unsupported('<命令>')` 让 `config ls` 直接指路，声明后从清单删掉。
+- **[x] ② 已加自动化测试** — `fushi/test/settings/settings_cli_action_coverage_test.dart`：①「没有控制通道入口的自绘行与点名清单相等」——按值 / 列表 / 动作 / 子页 / 恢复默认 / 虚拟键 / 流程入口判定，与 `_kCliLessCustomRows` 相等（新增无入口的自绘行、或补了入口没删清单都红，失败信息逐条列出差异）；②六行「传输 ▾」都有带 `direction` 参数的 `cliAction`；③自绘行的 `cliAction` 不得是 `.tap`（没有 onTap 可调）。
+- **备注**：另一会话「CLI 管不了发音来源」是误判：`fushi_cli profile use <English 配置>` 后 `audiosrc add --path <.db>` / `audiosrc set <id> --disable` 即可（音频来源随 Profile 走）。
+- **后续 PR（2026-12-14，均叠在本 PR #5189 上，合并时 `_kCliLessCustomRows` 按并集解冲突）**：
+  - #5196 云备份 10 行（`sync.mode`、WebDAV / FTP / SFTP、账号状态、自动备份 5 项）；顺带修了同步设置首次异步加载会把刚写的后端盖回旧值的 bug。不可做：云盘 OAuth 登录、移动端备份文件夹（系统选择器授权），已声明为 409 并指路。
+  - #5195 互联 8 行（切互联备份后端、host 更新、Profile 上传下载、来源共享开关、手动 host 地址 / 令牌、局域网扫描配对、host 模式参数）。限制：CLI 配对只支持免 PIN 的 host。
+  - #5191 页面背景 14 行（全局 / 11 个模块 / 复习页的预设与取色候选）。
+  - #5197 杂项 9 行（词条头按钮、AnkiDroid 包选择、学习目标、两个按钮布局编辑器、MOSS 模型、流画质、字幕延迟与对轴、AI 提示词变体）；另外：`SettingsCliAction.confirmWhen` 改为按参数决定是否要确认，`config items` 写入补上 userOnly 检查。
+  - #5192 已有独立命令的 16 行改为声明 `SettingsCliAction.unsupported('<指路>')`。
+  - 六个 PR 全部合入后清单只剩 6 行纯展示，① 可勾为已修复。

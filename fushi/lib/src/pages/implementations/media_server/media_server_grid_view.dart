@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block.dart'
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
     show SliverFushiCoverBlocks;
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -373,7 +374,9 @@ class _MediaServerGridViewState extends State<MediaServerGridView>
       legacyHeader: FushiPageHeader(
         title: widget.title,
         compact: true,
-        leading: BackButton(onPressed: () => Navigator.of(context).maybePop()),
+        leading: FushiRouteBackButton(
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
         actions: actions,
         bottom: redesign ? null : _buildControls(),
       ),

@@ -151,12 +151,20 @@ void main() {
         reason: '窗口吃进了 spread 独立文档的脚本段，右边界塌了',
       );
       expect(
-        containsCodeLine(wheel, 'var moved = Math.abs(after - before) > 1'),
+        containsCodeLine(wheel, 'var moved = tried.moved'),
         isTrue,
         reason: '滚轮跨章须靠真试滚的实际位移判边界',
       );
       expect(
-        containsCodeLine(wheel, 'window.scrollBy'),
+        containsCodeLine(wheel, 'var tried = r.tryScrollAlongAxis('),
+        isTrue,
+        reason: '滚轮试滚走引擎唯一的试滚原语 tryScrollAlongAxis（与 paginate 共用）',
+      );
+      expect(
+        containsCodeLine(
+          continuousTryScrollPrimitiveSource(),
+          'window.scrollBy(',
+        ),
         isTrue,
         reason: '横排/竖排都真的 window.scrollBy 一步再读位移（已验证原语）',
       );

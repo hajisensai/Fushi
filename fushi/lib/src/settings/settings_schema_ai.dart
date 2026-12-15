@@ -3,7 +3,7 @@ import 'package:fushi_engine/ai/mcp_client/mcp_client_toolbox.dart'
     show McpServerStatus;
 import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/media/library_curate/library_curate_run.dart'
-    show LibraryCurateState;
+    show LibraryCurateAiBlock, LibraryCurateState;
 import 'package:fushi_engine/media/library_curate/library_curator.dart'
     show LibraryCurator;
 import 'package:fushi_engine/media/video/acquisition/video_acquisition_models.dart';
@@ -37,7 +37,8 @@ import 'package:fushi/src/pages/implementations/ai_provider_settings_section.dar
 import 'package:fushi/src/pages/implementations/ai_web_knowledge_sites_section.dart';
 import 'package:fushi/src/pages/implementations/ai_web_search_section.dart';
 import 'package:fushi/src/media/library_curate/library_curate_auto.dart'
-    show appLibraryCurator;
+    show appLibraryCurator, libraryCurateActiveAiBlock;
+import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/media/library_curate/library_agent_review_state.dart'
     show LibraryAgentReviewState;
 import 'package:fushi/src/media/collections/library_organize_runner.dart'
@@ -45,6 +46,7 @@ import 'package:fushi/src/media/collections/library_organize_runner.dart'
 import 'package:fushi/src/pages/implementations/library_organize_history_page.dart';
 import 'package:fushi/src/pages/implementations/torrent_settings_section.dart'
     show kDownloadExecutionHostSettingsItemId;
+import 'package:fushi/src/settings/ai_field_prompt_variants_cli.dart';
 import 'package:fushi/src/settings/settings_actions.dart' show pushSettingsPage;
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -259,6 +261,8 @@ SettingsDestination buildAiDestination() {
             id: 'ai.field_prompt.variants',
             searchTitle: t.ai_field_actions_variants,
             userOnly: true,
+            // userOnly：AI 助手只能 ls，增删改被控制通道按 isModelWritableSetting 拒。
+            cliList: aiFieldPromptVariantsCliList,
             rowsBuilder: _fieldPromptVariantRows,
           ),
         ],
@@ -445,6 +449,20 @@ SettingsDestination buildAiDestination() {
             id: 'ai.library_curate_auto',
             title: t.library_curate_auto_setting,
             subtitle: t.library_curate_auto_setting_notice,
+            // 自动路径的 AI 因额度用尽 / 鉴权被拒等停用着（BUG-5538）：把原因和
+            // 「它什么时候会再试」写在开关下面——自动跑没人看着，不说就没人知道。
+            subtitleBuilder: (SettingsContext c) {
+              if (!c.prefs.libraryCurateAuto) return null;
+              final LibraryCurateAiBlock? block = libraryCurateActiveAiBlock(
+                c.prefs,
+                stateJson: c.prefs.libraryCurateState,
+                aiModuleEnabled: isAiModuleEnabled(c.appModel.moduleVisibility),
+                now: DateTime.now(),
+              );
+              if (block == null) return null;
+              return '${t.library_curate_auto_setting_ai_paused(reason: aiFailureText(block.code))}'
+                  '\n\n${t.library_curate_auto_setting_notice}';
+            },
             icon: FushiIcons.aiAssistant,
             value: (SettingsContext c) => c.prefs.libraryCurateAuto,
             // 重新打开 = 用户明确要它继续：解除上次额度用尽 / 鉴权被拒后的 AI 停用
@@ -684,3 +702,39 @@ SettingsItem buildAiAgentForPeersItem() {
     defaultValue: false,
   );
 }
+
+/// `ai.field_prompt.variants` 的控制通道声明。
+final SettingsCliList aiFieldPromptVariantsCliList = SettingsCliList(
+  fields: <SettingsCliParam>[
+    SettingsCliParam(
+      'task',
+      help:
+          '变体属于哪个动作：${AiSrsFieldTask.values.map(aiSrsFieldTaskWire).join(' / ')}'
+          '（add 必填，之后不能改）',
+      required: false,
+    ),
+    const SettingsCliParam(
+      'name',
+      help: '变体名（同一任务下不能重名；add 缺省 = 「<任务名> (copy)」）',
+      required: false,
+    ),
+    const SettingsCliParam(
+      'template',
+      help: '提示词模板（add 缺省 = 复制该任务当前生效的模板）',
+      required: false,
+    ),
+    const SettingsCliParam('guidance', help: '补充说明', required: false),
+    const SettingsCliParam(
+      'mode',
+      help: '回复格式：structured / plain',
+      required: false,
+    ),
+  ],
+  list: (SettingsContext c) async => listAiFieldPromptVariantsForCli(c.prefs),
+  add: (SettingsContext c, Map<String, String> fields) =>
+      addAiFieldPromptVariantForCli(c.prefs, fields),
+  update: (SettingsContext c, String id, Map<String, String> fields) =>
+      updateAiFieldPromptVariantForCli(c.prefs, id, fields),
+  remove: (SettingsContext c, String id) =>
+      removeAiFieldPromptVariantForCli(c.prefs, id),
+);

@@ -91,6 +91,11 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
               )
             : null,
       ),
+      HomeWidgetKind.pendingCards => HomePendingCardsCard(
+        key: const ValueKey<String>('home-pending-cards-card'),
+        onOpen: () => openPendingMinesPage(Navigator.of(context)),
+        poster: poster,
+      ),
     };
   }
 
@@ -2590,4 +2595,29 @@ String _homeFavoriteTitle(FavoriteSentence f, VideoBookRow? videoRow) {
   }
   final String display = displayTitleForBook(bookKey: key, rawTitle: raw);
   return display.isEmpty ? raw : display;
+}
+
+/// 首页「待发卡片」小组件的 Riverpod 装配（放在首页这边：小组件本体只管画，不连制卡链）：订阅待发队列张数
+/// （[pendingMineCountProvider]，队列表一变就重读），画 [HomePendingCardsPanel]。
+class HomePendingCardsCard extends ConsumerWidget {
+  const HomePendingCardsCard({
+    super.key,
+    required this.onOpen,
+    this.poster = false,
+  });
+
+  /// 点块本身：进待发卡片列表。
+  final VoidCallback onOpen;
+
+  /// true = 海报色块外观。
+  final bool poster;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return HomePendingCardsPanel(
+      count: ref.watch(pendingMineCountProvider).valueOrNull,
+      onOpen: onOpen,
+      poster: poster,
+    );
+  }
 }

@@ -623,6 +623,8 @@
   "game_stream_settings_input_focus": "게임 창 입력",
   "game_stream_settings_input_focus_hint": "'창에만 입력'은 게임을 백그라운드에 둘 수 있습니다. 일부 엔진은 포커스가 없을 때 입력을 무시하므로, 탭해도 반응이 없으면 '앞으로 가져오기'로 전환하세요.",
   "game_stream_settings_input_foreground": "앞으로 가져오기",
+  "game_stream_settings_lookup_panel": "Game text and dictionary",
+  "game_stream_settings_lookup_panel_hint": "Turn off to show only the game picture, for example when the game is already translated",
   "game_stream_settings_mute_host": "호스트 PC 음소거",
   "game_stream_settings_mute_host_failed": "호스트가 스피커를 음소거할 수 없어 그쪽에서 게임 소리가 계속 들립니다",
   "game_stream_settings_mute_host_hint": "호스트 스피커에서 게임 소리를 끕니다. 스트림의 소리는 유지됩니다",

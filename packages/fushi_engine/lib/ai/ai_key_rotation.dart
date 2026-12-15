@@ -132,6 +132,34 @@ String aiKeyFingerprint(String providerId, String key) => sha256
     .toString()
     .substring(0, 16);
 
+/// 一家提供商「此刻配成什么样」的指纹：id、协议、地址、模型、互联主机指向、参与
+/// 请求的 key（经 [aiKeyFingerprint]）任一变了就变；`sha256` 前 16 个十六进制位，
+/// **不含任何明文**（可以落盘）。没指派（null）为空串。
+///
+/// 给「因为配置类失败停掉了 AI」的自动任务用：停用记住当时的指纹，对不上 = 用户
+/// 改过配置，停用不再生效（`LibraryCurateAiBlock`）。
+String aiProviderConfigFingerprint(AiProviderConfig? provider) {
+  if (provider == null) return '';
+  final AiRelayTarget? relay = provider.relay;
+  return sha256
+      .convert(
+        utf8.encode(
+          <String>[
+            provider.id,
+            provider.protocol.name,
+            provider.baseUrl.toString(),
+            provider.model,
+            relay?.hostId ?? '',
+            relay?.providerId ?? '',
+            for (final String key in provider.activeApiKeys)
+              aiKeyFingerprint(provider.id, key),
+          ].join('\u0000'),
+        ),
+      )
+      .toString()
+      .substring(0, 16);
+}
+
 /// 失败码里哪些说明「换一把 key 可能就好了」：鉴权被拒、限流、余额 / 额度不足。
 /// 网络、5xx、坏回复、请求本身 4xx 都与 key 无关，换 key 重试只会把同一个错误
 /// 多吃几遍。

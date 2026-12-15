@@ -10,6 +10,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/modes/luminous/luminous_
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/luminous/luminous_scene.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/luminous/luminous_timing.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/luminous/luminous_visualizer.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
 
 import '../visualizer_test_helpers.dart';
 
@@ -377,8 +378,8 @@ void main() {
       expect(luminousIsInterlude('......'), isTrue);
       expect(luminousIsInterlude('…'), isFalse);
       expect(luminousIsInterlude('Hello'), isFalse);
-      expect(luminousIsRtl('مرحبا بالعالم'), isTrue);
-      expect(luminousIsRtl('Hello مرحبا'), isFalse);
+      expect(isRtlContent('مرحبا بالعالم'), isTrue);
+      expect(isRtlContent('Hello مرحبا'), isFalse);
     });
 
     test('字号 clamp', () {

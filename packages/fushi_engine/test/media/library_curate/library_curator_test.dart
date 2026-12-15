@@ -206,6 +206,7 @@ void main() {
   late _Library library;
   late MemoryLibraryCurateStore store;
   late LibraryCurateAiAvailability ai;
+  String aiConfig = '';
   late int now;
   late List<AiVideoIdentityQuery> asked;
   late List<AiMediaIdentityQuery> mediaAsked;
@@ -223,6 +224,7 @@ void main() {
     store: store,
     facts: facts,
     ai: () => ai,
+    aiConfig: () => aiConfig,
     limits: limits,
     clock: () => DateTime.fromMillisecondsSinceEpoch(now += 1000),
     videoDecider: () => (AiVideoIdentityQuery q) async {
@@ -1837,7 +1839,17 @@ void main() {
         isEmpty,
         reason: '停在 AI 上的单元不当「认不出」留待确认',
       );
-      expect((await store.load()).aiBlocked, 'quota_exhausted');
+      final LibraryCurateState blockedState = await store.load();
+      expect(blockedState.aiBlock?.code, 'quota_exhausted');
+      expect(
+        blockedState.deferred.keys.where((String k) => k.startsWith('scrape.')),
+        isEmpty,
+        reason: '停在 AI 上不是单元自己的失败，不吃单元退避',
+      );
+      expect(
+        blockedState.aiWaiting,
+        containsAll(<String>['scrape.books:book:k1', 'scrape.books:book:k2']),
+      );
 
       // 自动路径：带着停用跑，新进来的要 AI 的单元也不问。
       facts.bookUnits = <LibraryCurateBookUnit>[
@@ -1861,8 +1873,147 @@ void main() {
       expect(mediaAsked.length, greaterThan(1));
       expect(bookWrites.keys, containsAll(<String>['book:k1', 'book:k5']));
       final LibraryCurateState state = await store.load();
-      expect(state.aiBlocked, isNull);
+      expect(state.aiBlock, isNull);
+      expect(state.aiWaiting, isEmpty);
       expect(state.deferred.keys, isNot(contains('scrape.books:book:k1')));
+    });
+
+    // BUG-5538：停用不是永久的。下面几条共用的开局：自动跑撞上额度用尽。
+    Future<void> hitQuotaWall() async {
+      facts.bookUnits = <LibraryCurateBookUnit>[
+        single(vol('k1', 'Eta')),
+        single(vol('k2', 'Theta')),
+      ];
+      for (final String q in <String>['Eta', 'Theta']) {
+        bookFound[q] = <Map<String, Object?>>[
+          book('$q-1', '$q (novel)'),
+          book('$q-2', '$q (manga)'),
+        ];
+      }
+      mediaAnswer = (AiMediaIdentityQuery q) =>
+          throw const AiChatFailure('quota_exhausted');
+      final LibraryCurateRun first = (await curator().runAuto())!;
+      expect(first.aiStopped, 'quota_exhausted');
+      expect(mediaAsked, hasLength(1));
+      mediaAsked.clear();
+    }
+
+    AiVideoIdentityDecision firstCandidate(AiMediaIdentityQuery q) =>
+        AiVideoIdentityDecision(key: q.candidates.first.key, confidence: 0.95);
+
+    test('AI 停用到期：库没变也自动再试一次，成功就解除并把搁下的单元做完', () async {
+      await hitQuotaWall();
+      final LibraryCurateAiBlock block = (await store.load()).aiBlock!;
+      expect(block.failures, 1);
+
+      // 没到期、库没变：门关着。
+      mediaAnswer = firstCandidate;
+      expect(await curator().runAuto(), isNull);
+      // 没到期、库变了：照常跑规则，但不发 AI，搁下的单元也不重搜。
+      facts.stamp = 's2';
+      final LibraryCurateRun rulesOnly = (await curator().runAuto())!;
+      expect(rulesOnly.aiStopped, 'quota_exhausted');
+      expect(mediaAsked, isEmpty);
+      expect((await store.load()).aiBlock!.untilMs, block.untilMs);
+
+      // 到期（用户可能已经充值 / 额度重置）：库没变也开一次门，开着 AI 跑。
+      now = block.untilMs;
+      final LibraryCurateRun probe = (await curator().runAuto())!;
+      expect(probe.aiStopped, isNull);
+      expect(bookWrites.keys, containsAll(<String>['book:k1', 'book:k2']));
+      final LibraryCurateState after = await store.load();
+      expect(after.aiBlock, isNull);
+      expect(after.aiWaiting, isEmpty);
+      expect(await curator().runAuto(), isNull, reason: '解除后门照常关上');
+    });
+
+    test('AI 停用到期再试还撞墙：重新记上、退避翻倍，不会每次触发都撞', () async {
+      await hitQuotaWall();
+      final LibraryCurateAiBlock first = (await store.load()).aiBlock!;
+      now = first.untilMs;
+      final LibraryCurateRun probe = (await curator().runAuto())!;
+      expect(probe.aiStopped, 'quota_exhausted');
+      expect(mediaAsked, hasLength(1), reason: '只撞一次就停');
+      final LibraryCurateAiBlock second = (await store.load()).aiBlock!;
+      expect(second.failures, 2);
+      expect(
+        second.untilMs - probe.finishedAt!,
+        2 * kLibraryCurateAiBlockBase.inMilliseconds,
+      );
+      mediaAsked.clear();
+      expect(await curator().runAuto(), isNull, reason: '重新生效：门关着');
+      expect(mediaAsked, isEmpty);
+      // 封顶一天。
+      final LibraryCurateState capped = await store.load();
+      for (int i = 0; i < 12; i++) {
+        capped.blockAi('quota_exhausted', config: aiConfig, nowMs: 0);
+      }
+      expect(capped.aiBlock!.untilMs, kLibraryCurateAiBlockMax.inMilliseconds);
+    });
+
+    test('AI 停用后换了 AI 配置：不等到期，下一次触发就开着 AI 再试', () async {
+      aiConfig = 'provider-a';
+      addTearDown(() => aiConfig = '');
+      await hitQuotaWall();
+      expect((await store.load()).aiBlock!.config, 'provider-a');
+      mediaAnswer = firstCandidate;
+      expect(await curator().runAuto(), isNull, reason: '配置没换、没到期');
+
+      aiConfig = 'provider-b';
+      final LibraryCurateRun probe = (await curator().runAuto())!;
+      expect(probe.aiStopped, isNull);
+      expect(bookWrites.keys, containsAll(<String>['book:k1', 'book:k2']));
+      expect((await store.load()).aiBlock, isNull);
+
+      // 新配置也撞墙：从头数退避，记的是新配置。
+      facts.bookUnits = <LibraryCurateBookUnit>[single(vol('k3', 'Iota'))];
+      bookFound['Iota'] = <Map<String, Object?>>[
+        book('Iota-1', 'Iota (novel)'),
+        book('Iota-2', 'Iota (manga)'),
+      ];
+      facts.stamp = 's2';
+      mediaAnswer = (AiMediaIdentityQuery q) =>
+          throw const AiChatFailure('unauthorized');
+      await curator().runAuto();
+      final LibraryCurateAiBlock again = (await store.load()).aiBlock!;
+      expect(again.code, 'unauthorized');
+      expect(again.config, 'provider-b');
+      expect(again.failures, 1);
+    });
+
+    test('AI 停用期间单条重试成功：不替没看过的单元解除，只让下一趟自动跑接手', () async {
+      await hitQuotaWall();
+      mediaAnswer = firstCandidate;
+      await curator().retryScrape(
+        stage: LibraryCurateStage.scrapeBooks,
+        ref: 'book:k1',
+      );
+      final LibraryCurateState state = await store.load();
+      expect(state.aiBlock, isNotNull);
+      expect(state.aiBlock!.activeFor(aiConfig, now), isFalse);
+      expect(state.aiWaiting, contains('scrape.books:book:k2'));
+      final LibraryCurateRun probe = (await curator().runAuto())!;
+      expect(probe.aiStopped, isNull);
+      expect(bookWrites.keys, contains('book:k2'));
+      expect((await store.load()).aiBlock, isNull);
+    });
+
+    test('旧格式的永久停用（只有失败短码）读成已到期：下一趟自动跑再试', () async {
+      await hitQuotaWall();
+      final Map<String, Object?> raw =
+          jsonDecode((await store.load()).encode()) as Map<String, Object?>
+            ..remove('aiBlock')
+            ..['aiBlocked'] = 'quota_exhausted';
+      final LibraryCurateState legacy = LibraryCurateState.decode(
+        jsonEncode(raw),
+      );
+      expect(legacy.aiBlock!.code, 'quota_exhausted');
+      expect(legacy.aiBlock!.activeFor(aiConfig, now), isFalse);
+      await store.save(legacy);
+      mediaAnswer = firstCandidate;
+      final LibraryCurateRun probe = (await curator().runAuto())!;
+      expect(probe.aiStopped, isNull);
+      expect((await store.load()).aiBlock, isNull);
     });
 
     test('非致命 AI 失败：单元退避，自动路径下次触发不重问，手动照样重试', () async {
@@ -1928,6 +2079,123 @@ void main() {
       expect(mediaAsked, hasLength(2));
       expect(sinceFacts.bookSince, contains(null), reason: '按全库再取一次退避单元');
       expect(bookWrites.keys, <String>['book:k1']);
+    });
+
+    test('搁下的单元多于单趟上限：解除停用的那一趟没轮到的留给下一趟，不丢', () async {
+      const List<String> titles = <String>[
+        'Eta',
+        'Theta',
+        'Iota',
+        'Kappa',
+        'Lambda',
+        'Mu',
+        'Nu',
+        'Xi',
+        'Omicron',
+        'Pi',
+        'Rho',
+        'Sigma',
+      ];
+      facts.bookUnits = <LibraryCurateBookUnit>[
+        for (int i = 0; i < titles.length; i++)
+          single(vol('k${i + 1}', titles[i])),
+      ];
+      for (final String q in titles) {
+        bookFound[q] = <Map<String, Object?>>[
+          book('$q-1', '$q (novel)'),
+          book('$q-2', '$q (manga)'),
+        ];
+      }
+      final Set<String> allKeys = <String>{
+        for (int i = 1; i <= titles.length; i++) 'scrape.books:book:k$i',
+      };
+      mediaAnswer = (AiMediaIdentityQuery q) =>
+          throw const AiChatFailure('quota_exhausted');
+      // 撞墙的一趟看了前 10 个（单趟上限），带着停用的下一趟把剩下 2 个也搁下。
+      expect((await curator().runAuto())!.aiStopped, 'quota_exhausted');
+      expect((await curator().runAuto())!.aiStopped, 'quota_exhausted');
+      expect(mediaAsked, hasLength(1));
+      expect((await store.load()).aiWaiting, allKeys);
+      // 停用期间库有变化的一趟：搁下的全被跳过，阶段做完、水位越过它们。
+      facts.stamp = 's2';
+      final LibraryCurateRun passed = (await curator().runAuto())!;
+      expect(
+        stageOf(passed, LibraryCurateStage.scrapeBooks).status,
+        LibraryCurateStageStatus.done,
+      );
+      final LibraryCurateState blocked = await store.load();
+      expect(blocked.watermarks.containsKey('scrape.books'), isTrue);
+      expect(blocked.aiWaiting, allKeys);
+
+      // 到期：开着 AI 的一趟只做得了 10 个，剩下 2 个还欠着。
+      facts = _SinceFacts(facts);
+      now = blocked.aiBlock!.untilMs;
+      mediaAnswer = firstCandidate;
+      final LibraryCurateRun probe = (await curator().runAuto())!;
+      expect(probe.aiStopped, isNull);
+      expect(bookWrites, hasLength(10));
+      final LibraryCurateState afterProbe = await store.load();
+      expect(afterProbe.aiBlock, isNull);
+      expect(afterProbe.aiWaiting, hasLength(2));
+      expect(afterProbe.autoResume, isTrue);
+
+      // 库没变，下一趟接着把剩下的做完；之后门关上。
+      expect(await curator().runAuto(), isNotNull);
+      expect(bookWrites.keys.toSet(), <String>{
+        for (int i = 1; i <= titles.length; i++) 'book:k$i',
+      });
+      expect((await store.load()).aiWaiting, isEmpty);
+      expect(await curator().runAuto(), isNull);
+    });
+
+    test('搁下的单元已经不在库里：全库取数时从名单里剪掉，不靠收尾整批清', () async {
+      await hitQuotaWall();
+      facts.stamp = 's2';
+      await curator().runAuto();
+      expect((await store.load()).aiWaiting, <String>{
+        'scrape.books:book:k1',
+        'scrape.books:book:k2',
+      });
+      // k2 被删了。
+      facts.bookUnits = <LibraryCurateBookUnit>[single(vol('k1', 'Eta'))];
+      now = (await store.load()).aiBlock!.untilMs;
+      mediaAnswer = firstCandidate;
+      expect(await curator().runAuto(), isNotNull);
+      expect(bookWrites.keys, <String>['book:k1']);
+      expect((await store.load()).aiWaiting, isEmpty);
+      expect(await curator().runAuto(), isNull);
+    });
+
+    test('重新打开自动开关：退避立即到期但键不丢，水位之前的失败单元下一趟捞得回来', () async {
+      facts.bookUnits = <LibraryCurateBookUnit>[single(vol('k1', 'Eta'))];
+      bookFound['Eta'] = <Map<String, Object?>>[
+        book('1', 'Eta (novel)'),
+        book('2', 'Eta (manga)'),
+      ];
+      mediaAnswer = (AiMediaIdentityQuery q) =>
+          throw const AiChatFailure('network_error');
+      await curator().runAuto();
+      // 下一趟（k1 退避中被跳过）阶段做完、水位越过 k1。
+      facts.stamp = 's2';
+      await curator().runAuto();
+      expect(
+        (await store.load()).watermarks.containsKey('scrape.books'),
+        isTrue,
+      );
+      expect(mediaAsked, hasLength(1));
+
+      await curator().resumeAuto();
+      final LibraryCurateState resumed = await store.load();
+      expect(resumed.deferred.keys, contains('scrape.books:book:k1'));
+      expect(resumed.isDeferred('scrape.books:book:k1', now), isFalse);
+
+      facts = _SinceFacts(facts);
+      mediaAnswer = (AiMediaIdentityQuery q) =>
+          const AiVideoIdentityDecision(key: 'bangumi:1', confidence: 0.95);
+      expect(await curator().runAuto(), isNotNull);
+      expect(mediaAsked, hasLength(2));
+      expect(bookWrites.keys, <String>['book:k1']);
+      expect((await store.load()).deferred, isEmpty);
     });
 
     test('targetBookUnits：单元 id 命中整个单元，卷键只留那一卷，找不到为空', () {
@@ -2044,7 +2312,7 @@ void main() {
 
     test('跑的过程中重新打开自动开关：解除由这一趟收尾合进去，不被整份写回盖掉', () async {
       final LibraryCurateState s0 = await store.load()
-        ..aiBlocked = 'quota';
+        ..blockAi('quota', config: aiConfig, nowMs: now);
       await store.save(s0);
       final Completer<void> entered = Completer<void>();
       final Completer<void> gate = Completer<void>();
@@ -2066,7 +2334,7 @@ void main() {
       gate.complete();
       await running;
       final LibraryCurateState after = await store.load();
-      expect(after.aiBlocked, isNull);
+      expect(after.aiBlock, isNull);
       expect(after.autoStamp, isNull, reason: '下一次触发照常跑');
     });
   });
@@ -2141,18 +2409,38 @@ void main() {
     }
     expect(state.deferred['scrape:w1']!.untilMs, 7 * 24 * h);
     state
-      ..aiBlocked = 'quota_exhausted'
+      ..blockAi('quota_exhausted', config: 'cfg', nowMs: 0)
+      ..aiWaiting.add('scrape.books:book:k1')
       ..autoStamp = 'x'
       ..autoResume = true;
     final LibraryCurateState back = LibraryCurateState.decode(state.encode());
     expect(back.deferred['scrape:w1']!.failures, 12);
-    expect(back.aiBlocked, 'quota_exhausted');
+    expect(back.aiBlock!.code, 'quota_exhausted');
+    expect(back.aiBlock!.config, 'cfg');
+    expect(back.aiBlock!.failures, 1);
+    expect(back.aiBlock!.untilMs, kLibraryCurateAiBlockBase.inMilliseconds);
+    expect(back.aiBlock!.activeFor('cfg', 0), isTrue);
+    expect(back.aiBlock!.activeFor('other', 0), isFalse);
+    expect(back.aiWaiting, <String>{'scrape.books:book:k1'});
     expect(back.autoStamp, 'x');
     expect(back.autoResume, isTrue);
+    // 重新打开自动开关：停用解除、退避立即到期（次数归零），欠着的键一个不丢。
     back.resume();
-    expect(back.aiBlocked, isNull);
-    expect(back.deferred, isEmpty);
+    expect(back.aiBlock, isNull);
+    expect(back.aiWaiting, <String>{'scrape.books:book:k1'});
+    expect(back.deferred.keys, <String>['scrape:w1']);
+    expect(back.isDeferred('scrape:w1', 0), isFalse);
+    expect(back.deferred['scrape:w1']!.failures, 0);
     expect(back.autoStamp, isNull);
+    // 单元自己失败了：从「等 AI」转进退避，不两边都记。
+    back.defer('scrape.books:book:k1', 0);
+    expect(back.aiWaiting, isEmpty);
+    expect(back.deferred.keys, contains('scrape.books:book:k1'));
+    // 不在库里的单元从名单里剪掉；别的阶段前缀不受影响。
+    back
+      ..aiWaiting.add('scrape.books:book:gone')
+      ..pruneHeld('scrape.books:', <String>{'book:k1'});
+    expect(back.heldKeys, <String>{'scrape:w1', 'scrape.books:book:k1'});
   });
 
   test('书名是文件名的判据', () {

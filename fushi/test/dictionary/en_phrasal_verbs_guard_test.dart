@@ -19,6 +19,28 @@ Map<String, dynamic> _readJson(String name) {
   return jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
 }
 
+/// [name] 连同它的全部子条件（递归展开），与引擎 Deinflector::load_transforms_json 的
+/// subConditions 不动点展开同一口径：规则写 `v` 时匹配的是这整个集合。
+Set<String> _expand(Map<String, dynamic> conditions, String name) {
+  final Set<String> out = <String>{};
+  final List<String> pending = <String>[name];
+  while (pending.isNotEmpty) {
+    final String c = pending.removeLast();
+    if (!out.add(c)) continue;
+    final Map<String, dynamic>? def = conditions[c] as Map<String, dynamic>?;
+    for (final dynamic sub
+        in (def?['subConditions'] as List<dynamic>?) ?? <dynamic>[]) {
+      pending.add(sub as String);
+    }
+  }
+  return out;
+}
+
+Set<String> _expandAll(Map<String, dynamic> conditions, List<dynamic> names) =>
+    <String>{
+      for (final dynamic n in names) ..._expand(conditions, n as String),
+    };
+
 void main() {
   final Map<String, dynamic> en = _readJson('en.json');
   final Map<String, dynamic> irregular = _readJson('en_irregular.json');
@@ -32,9 +54,10 @@ void main() {
         en['phrasalVerbs'] as Map<String, dynamic>;
     final String condition = phrasal['condition'] as String;
     expect(enConditions, contains(condition));
-    // 输出条件必须是 v 的子条件，否则 rules "v" 的词条会被 filter_by_pos 挡掉。
-    final Map<String, dynamic> verb = enConditions['v'] as Map<String, dynamic>;
-    expect(verb['subConditions'], contains(condition));
+    // 输出条件必须落在 v 与 v_phr 的展开集里，否则 rules "v" / "v_phr" 的词条会被
+    // filter_by_pos 挡掉。
+    expect(_expand(enConditions, 'v'), contains(condition));
+    expect(_expand(enConditions, 'v_phr'), contains(condition));
 
     final RegExp lowerAscii = RegExp(r'^[a-z]+$');
     for (final String key in <String>['particles', 'prepositions']) {
@@ -71,11 +94,23 @@ void main() {
             reason:
                 '${group.key}: only suffix/wholeWord rules apply to a verb head',
           );
-          expect(rule['conditionsIn'], <String>['v'], reason: group.key);
-          expect(rule['conditionsOut'], <String>['v'], reason: group.key);
+          // BUG-6173：输入是「带屈折的动词」（单词或宾语插入后的短语），输出是剥完屈折
+          // 的原形 v_base——不再满足本组的输入条件，同一个词不会被剥两次（singing → s）。
+          expect(rule['conditionsIn'], <String>[
+            'v_infl',
+            'v_phr_infl',
+          ], reason: group.key);
+          expect(rule['conditionsOut'], <String>['v_base'], reason: group.key);
         }
       }
     }
+    // 原形照旧被 rules "v" 与 "v_phr" 的词条收下（修前输出 v，展开集含 v_phr）。
+    expect(_expand(enConditions, 'v'), contains('v_base'));
+    expect(_expand(enConditions, 'v_phr'), contains('v_base'));
+    expect(
+      _expand(enConditions, 'v'),
+      containsAll(<String>['v_infl', 'v_phr_infl']),
+    );
     // Yomitan 的三组 + 本仓不规则表的动词组。
     expect(
       flagged,
@@ -92,7 +127,7 @@ void main() {
   });
 
   test(
-    'interposed object rule exists once and outputs the phrasal condition',
+    'interposed object output feeds the verb-head rules, the head output does not',
     () {
       final Map<String, dynamic> group =
           enTransforms['interposed object'] as Map<String, dynamic>;
@@ -103,11 +138,59 @@ void main() {
       final Map<String, dynamic> rule = rules.single as Map<String, dynamic>;
       expect(rule['type'], 'phrasalVerbInterposedObject');
       expect(rule['conditionsIn'], isEmpty);
-      expect(rule['conditionsOut'], <String>[
-        (en['phrasalVerbs'] as Map<String, dynamic>)['condition'],
-      ]);
+      // "picked it up" →(宾语插入) "picked up" →(首词 past) "pick up"：插入的输出要被首词
+      // 规则接住；首词规则的输出（phrasalVerbs.condition）不能再被接住，否则首词被剥两次
+      // （"singing it up" → "s up"）。
+      final Set<String> headIn = _expand(enConditions, 'v_infl')
+        ..addAll(_expand(enConditions, 'v_phr_infl'));
+      final Set<String> out = _expandAll(
+        enConditions,
+        rule['conditionsOut'] as List<dynamic>,
+      );
+      expect(out.intersection(headIn), isNotEmpty);
+      final String headOut =
+          (en['phrasalVerbs'] as Map<String, dynamic>)['condition'] as String;
+      expect(_expand(enConditions, headOut).intersection(headIn), isEmpty);
+      expect(_expand(enConditions, 'v_phr'), containsAll(out));
     },
   );
+
+  // BUG-6171：宾语插入的边界。引擎对缺字段静默退回 Yomitan 的不设限（"was hauled up" →
+  // "be up"），所以三项约束的形状钉在这里。
+  test('interposed object is bounded by word count and exclusion lists', () {
+    final Map<String, dynamic> phrasal =
+        en['phrasalVerbs'] as Map<String, dynamic>;
+    final int maxWords = phrasal['interposedMaxWords'] as int;
+    expect(maxWords, inInclusiveRange(1, 6));
+
+    final List<String> particles = (phrasal['particles'] as List<dynamic>)
+        .cast<String>();
+    final RegExp lowerAscii = RegExp(r'^[a-z]+$');
+    for (final String key in <String>[
+      'interposedHeadExclude',
+      'interposedObjectExclude',
+    ]) {
+      final List<String> words = (phrasal[key] as List<dynamic>).cast<String>();
+      expect(words, isNotEmpty, reason: key);
+      expect(words.toSet().length, words.length, reason: '$key has duplicates');
+      for (final String word in words) {
+        expect(word, matches(lowerAscii), reason: '$key: $word');
+        // 小品词由引擎单独认，放进排除表会让 "turn it off" 的 off 永远等不到。
+        expect(particles, isNot(contains(word)), reason: '$key: $word');
+      }
+    }
+    final List<String> head =
+        (phrasal['interposedHeadExclude'] as List<dynamic>).cast<String>();
+    final List<String> object =
+        (phrasal['interposedObjectExclude'] as List<dynamic>).cast<String>();
+    // 助动词 / 系动词不当动词头，也不会出现在宾语里。
+    expect(head, containsAll(<String>['was', 'is', 'had', 'will', 'the']));
+    expect(object, containsAll(<String>['was', 'and', 'which', 'they']));
+    // 宾语常见的限定词 / 宾格代词不能被挡掉（"turn the lights off"、"pick him up"）。
+    expect(object, isNot(contains('the')));
+    expect(object, isNot(contains('him')));
+    expect(object, isNot(contains('it')));
+  });
 
   // 多词词条的代词占位（Deinflector::deinflect_placeholders）。引擎对缺字段静默不生效，
   // 词表形状在这里钉死：组非空、全是小写词、占位词不与原文代词重名的自换不算数。
@@ -152,6 +235,66 @@ void main() {
       expect(rule['conditionsOut'], isEmpty);
     },
   );
+
+  // BUG-6173：屈折组的输出条件不得再满足屈折组的输入条件（Yomitan 照抄的 v → v、adj → adj
+  // 会让 singing → s[ing, ing]、seeded → see[past, past]、ceilings → ceil[3sg, ing]、
+  // bitterer → bit[comparative, comparative]）。名词复数本来就是 np → ns。
+  test('inflection groups cannot stack on their own output', () {
+    const Map<String, Set<String>> families = <String, Set<String>>{
+      'verb': <String>{
+        'past',
+        'ing',
+        '3rd pers. sing. pres',
+        'irregular past',
+        'irregular past participle',
+        'irregular past/participle',
+        'irregular present',
+      },
+      'degree': <String>{
+        'comparative',
+        'superlative',
+        'irregular comparative',
+        'irregular superlative',
+      },
+      'plural': <String>{'plural', 'irregular plural'},
+    };
+    for (final MapEntry<String, Set<String>> family in families.entries) {
+      final Set<String> ins = <String>{};
+      final Set<String> outs = <String>{};
+      final Set<String> seen = <String>{};
+      for (final Map<String, dynamic> file in <Map<String, dynamic>>[
+        en,
+        irregular,
+      ]) {
+        final Map<String, dynamic> conditions =
+            file['conditions'] as Map<String, dynamic>;
+        final Map<String, dynamic> transforms =
+            file['transforms'] as Map<String, dynamic>;
+        for (final MapEntry<String, dynamic> group in transforms.entries) {
+          if (!family.value.contains(group.key)) continue;
+          seen.add(group.key);
+          final Map<String, dynamic> t = group.value as Map<String, dynamic>;
+          for (final dynamic raw in t['rules'] as List<dynamic>) {
+            final Map<String, dynamic> rule = raw as Map<String, dynamic>;
+            // 副词的不规则比较级（better → well）不在形容词的链上，单独是 adv → adv 的
+            // 整词规则，不可能叠用（well 不是任何整词规则的 from）。
+            if ((rule['conditionsIn'] as List<dynamic>).contains('adv')) {
+              continue;
+            }
+            ins.addAll(
+              _expandAll(conditions, rule['conditionsIn'] as List<dynamic>),
+            );
+            outs.addAll(
+              _expandAll(conditions, rule['conditionsOut'] as List<dynamic>),
+            );
+          }
+        }
+      }
+      expect(seen, family.value, reason: family.key);
+      expect(ins, isNotEmpty, reason: family.key);
+      expect(outs.intersection(ins), isEmpty, reason: family.key);
+    }
+  });
 
   test('phraseHead groups are noun plural rules only', () {
     final Set<String> flagged = <String>{};

@@ -2942,7 +2942,9 @@ class AdapterStructureTest(unittest.TestCase):
                      "uint32_t SampleUmFungus(",
                      "void SampleUmGlyph(",
                      "LRESULT CALLBACK UmLookupWindowProc(",
-                     "bool UmPressEligible("):
+                     "bool ReadUmTmpRuby(",
+                     "bool UmPressEligibleGuarded(",
+                     "bool UmPointEligible("):
             body = self._function_body(runtime, name)
             for forbidden in ("UmLookupLog(", "CreateFile", "WriteFile",
                               "malloc(", "std::wstring", "PublishHit(",
@@ -2954,10 +2956,30 @@ class AdapterStructureTest(unittest.TestCase):
             self.assertNotIn(forbidden, role)
         self.assertIn("g_unity_mono_main_thread", role)
         # The claim never skips the host's native-input admission.
-        eligible = self._function_body(runtime, "bool UmPressEligible(")
+        eligible = self._function_body(runtime, "bool UmPointEligible(")
         self.assertIn("NativeInputAllowed(", eligible)
         self.assertIn("UmShieldActive(", eligible)
         self.assertIn("GetForegroundWindow()", eligible)
+        # Hover shares the click admission and cannot submit a lookup.
+        press = self._function_body(runtime, "bool UmPressEligibleGuarded(")
+        hover = self._function_body(runtime, "bool ShowUmHover(")
+        for body in (press, hover):
+            self.assertIn("UmPointEligible(", body)
+        self.assertIn("RequestLookupHoverHighlight(", hover)
+        self.assertNotIn("PublishUmLookupHit(", hover)
+        self.assertNotIn("pending_submit", hover)
+        tick = self._function_body(runtime, "void ProcessUnityMonoLookupTick(")
+        self.assertIn("ShowUmHover(", tick)
+        self.assertIn("ClearLookupHoverHighlight(", tick)
+        # Both candidate selection and final source mapping use the same
+        # bounded matcher. Only TMP samples can supply reading ranges.
+        sample = self._function_body(runtime, "uint32_t SampleUmTmp(")
+        self.assertIn("ReadUmTmpRuby(", sample)
+        model = self._function_body(runtime, "bool BuildUmModel(")
+        self.assertEqual(model.count("MatchUmLine("), 2)
+        match = self._function_body(runtime, "bool MatchUmLine(")
+        self.assertIn("kUmFrameworkTmp", match)
+        self.assertIn("MatchTmpMarkup(", match)
         # The subclass is bound only to the engine's own window class.
         window = self._function_body(runtime, "HWND FindUmGameWindow(")
         self.assertIn("kUmGameWindowClass", window)
@@ -3192,7 +3214,7 @@ class AdapterStructureTest(unittest.TestCase):
         tick = self._function_body(runtime, "void ProcessUnityMonoLookupTick(")
         self.assertLess(tick.index("InstallUmSubclass("),
                         tick.index("lookup_enabled"))
-        eligible = self._function_body(runtime, "bool UmPressEligible(")
+        eligible = self._function_body(runtime, "bool UmPointEligible(")
         self.assertIn("lookup_enabled", eligible)
         # The dialogue surface is never evicted before the host selects it.
         self.assertIn("rt.dialogue_surface", remember)

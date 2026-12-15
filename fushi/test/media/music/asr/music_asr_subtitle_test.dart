@@ -82,7 +82,7 @@ void main() {
       musicProfileProbes++;
       return musicProfile;
     },
-    completerFactory: (AiProviderConfig _) =>
+    completerFactory: (AiProviderConfig _, {required Future<void> cancelled}) =>
         (completer: FakeAiCompleter(answerAll), close: () {}),
   );
 

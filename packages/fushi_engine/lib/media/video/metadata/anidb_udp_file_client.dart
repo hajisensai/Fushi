@@ -32,12 +32,20 @@ class AnidbUdpConfig {
   final String apiKey;
   final int clientVersion, port, localPort;
   final Duration timeout;
+
+  /// 用户要补的凭据项（按设置页自上而下的顺序），空 = 用户侧已配齐。
+  /// 「测试登录」按它逐项提示缺什么，与 [isAvailable] 同一判据，不另写一份。
+  List<AnidbUdpCredentialGap> get credentialGaps => <AnidbUdpCredentialGap>[
+    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(username))
+      AnidbUdpCredentialGap.username,
+    if (password.isEmpty) AnidbUdpCredentialGap.password,
+    if (apiKey.isEmpty) AnidbUdpCredentialGap.apiKey,
+    if (!RegExp(r'^[a-z]{4,16}$').hasMatch(clientName) || clientVersion <= 0)
+      AnidbUdpCredentialGap.client,
+  ];
+
   bool get isAvailable =>
-      RegExp(r'^[a-z]{4,16}$').hasMatch(clientName) &&
-      clientVersion > 0 &&
-      RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(username) &&
-      password.isNotEmpty &&
-      apiKey.isNotEmpty &&
+      credentialGaps.isEmpty &&
       host.isNotEmpty &&
       port > 0 &&
       port <= 65535 &&
@@ -45,6 +53,10 @@ class AnidbUdpConfig {
       localPort <= 65535 &&
       timeout > Duration.zero;
 }
+
+/// [AnidbUdpConfig.credentialGaps] 的一项。[client] 只会在用户填了自定义客户端
+/// 却不合法（名非 4～16 位小写字母或版本缺失）时出现：留空走随包身份，总是完整的。
+enum AnidbUdpCredentialGap { username, password, apiKey, client }
 
 enum AnidbUdpFailure {
   unavailable,

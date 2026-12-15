@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/font_preview/font_file_metadata.dart';
 import 'package:fushi/src/pages/implementations/font_preview/font_specimen.dart';
 import 'package:fushi/src/pages/implementations/font_preview/font_target_preview.dart';
+import 'package:fushi/src/reader/font_variation_axes.dart';
 import 'package:fushi/src/reader/reader_settings.dart'
     show FontTarget, isFontTargetAvailableOnPlatform;
 import 'package:fushi/src/settings/settings_kit_core.dart';
@@ -56,6 +58,17 @@ String fontTargetShortLabel(FontTarget target) => switch (target) {
   FontTarget.gameLookup => t.font_target_game_lookup_short,
   FontTarget.floatingLyric => t.font_target_floating_lyric_short,
   FontTarget.srsCard => t.font_target_srs_card_short,
+};
+
+/// 可变轴的显示名：OpenType 注册轴与常见的 `GRAD` 用本地化名，字体自定义轴用
+/// 字体 `name` 表里起的名字，都没有就显示轴标签本身。
+String fontAxisLabel(FontVariationAxis axis) => switch (axis.tag) {
+  kFontOpticalSizeAxisTag => t.font_library_axis_opsz,
+  'wdth' => t.font_library_axis_wdth,
+  'slnt' => t.font_library_axis_slnt,
+  'ital' => t.font_library_axis_ital,
+  'GRAD' => t.font_library_axis_grad,
+  _ => axis.name ?? axis.tag,
 };
 
 /// 用途图标（徽标与详情页按钮共用）。
@@ -760,6 +773,8 @@ class FontLibraryDetailPanel extends StatefulWidget {
     required this.customSample,
     required this.onToggleTarget,
     required this.onDelete,
+    this.axisValues = const <String, double>{},
+    this.onAxisValuesChanged,
     this.onMoveUp,
     this.onMoveDown,
     this.chainPosition,
@@ -767,6 +782,12 @@ class FontLibraryDetailPanel extends StatefulWidget {
     this.scrollController,
     super.key,
   });
+
+  /// 这款字体已保存的手动可变轴值（轴标签 → 值）；没设过的轴不在表里。
+  final Map<String, double> axisValues;
+
+  /// 用户调完一根轴（滑块松手 / 重置 / 切换自动）后回传**整份**新值。
+  final ValueChanged<Map<String, double>>? onAxisValuesChanged;
 
   final FontLibraryEntryView entry;
   final FontSampleScript script;
@@ -792,6 +813,138 @@ class FontLibraryDetailPanel extends StatefulWidget {
 class _FontLibraryDetailPanelState extends State<FontLibraryDetailPanel> {
   double _fontSize = 28;
   bool _vertical = false;
+
+  /// 面板内的轴值草稿：拖动滑块时只改这里（样张即时跟着变），松手才回传落盘。
+  late Map<String, double> _axes = Map<String, double>.of(widget.axisValues);
+
+  @override
+  void didUpdateWidget(FontLibraryDetailPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!mapEquals(oldWidget.axisValues, widget.axisValues)) {
+      _axes = Map<String, double>.of(widget.axisValues);
+    }
+  }
+
+  void _emitAxes() =>
+      widget.onAxisValuesChanged?.call(Map<String, double>.of(_axes));
+
+  /// 把一根轴设成手动值，或（[value] 为 null）交还给字体默认 / 自动。
+  void _commitAxis(String tag, double? value) {
+    setState(() {
+      if (value == null) {
+        _axes.remove(tag);
+      } else {
+        _axes[tag] = value;
+      }
+    });
+    _emitAxes();
+  }
+
+  /// 没有手动值时这根轴实际落在哪：`opsz` 跟随字号（与浏览器的
+  /// `font-optical-sizing: auto` 同义），其余是字体默认值。
+  double _restingAxisValue(FontVariationAxis axis) =>
+      axis.tag == kFontOpticalSizeAxisTag
+      ? _fontSize.clamp(axis.min, axis.max).toDouble()
+      : axis.defaultValue;
+
+  /// 样张用的轴值：手动值优先；Flutter 文本不会自己做光学尺寸，「自动」档在这里
+  /// 显式按样张字号给出。
+  List<FontVariation> _specimenVariations(
+    List<FontVariationAxis> axes,
+  ) => <FontVariation>[
+    for (final FontVariationAxis axis in axes)
+      if (_axes.containsKey(axis.tag) || axis.tag == kFontOpticalSizeAxisTag)
+        FontVariation(
+          axis.tag,
+          (_axes[axis.tag] ?? _restingAxisValue(axis))
+              .clamp(axis.min, axis.max)
+              .toDouble(),
+        ),
+  ];
+
+  Widget _axisRow(BuildContext context, FontVariationAxis axis) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final bool optical = axis.tag == kFontOpticalSizeAxisTag;
+    final double? manual = _axes[axis.tag];
+    final double shown = (manual ?? _restingAxisValue(axis))
+        .clamp(axis.min, axis.max)
+        .toDouble();
+    final TextStyle? figures = theme.textTheme.labelLarge?.copyWith(
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    );
+    return Padding(
+      key: ValueKey<String>('font-detail-axis-${axis.tag}'),
+      padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
+                    children: <InlineSpan>[
+                      TextSpan(text: fontAxisLabel(axis)),
+                      TextSpan(
+                        text: '  ${axis.tag}',
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Text(formatFontAxisValue(shown), style: figures),
+              const SizedBox(width: 8),
+              if (optical) ...<Widget>[
+                Text(
+                  t.font_library_axis_auto,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                FushiTooltip(
+                  message: t.font_library_axis_opsz_auto_hint,
+                  child: FushiSwitch(
+                    key: const ValueKey<String>('font-detail-axis-opsz-auto'),
+                    value: manual == null,
+                    onChanged: (bool auto) =>
+                        _commitAxis(axis.tag, auto ? null : axis.snap(shown)),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ] else
+                FushiIconButton(
+                  key: ValueKey<String>('font-detail-axis-reset-${axis.tag}'),
+                  icon: FushiIcons.refresh,
+                  tooltip: t.font_library_axis_reset,
+                  enabled: manual != null,
+                  onTap: () => _commitAxis(axis.tag, null),
+                ),
+            ],
+          ),
+          FushiSlider(
+            key: ValueKey<String>('font-detail-axis-slider-${axis.tag}'),
+            value: shown,
+            min: axis.min,
+            max: axis.max,
+            label: formatFontAxisValue(shown),
+            // 光学尺寸在「自动」档时滑块只读地显示当前字号对应的位置。
+            onChanged: optical && manual == null
+                ? null
+                : (double value) =>
+                      setState(() => _axes[axis.tag] = axis.snap(value)),
+            onChangeEnd: (_) => _emitAxes(),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _sectionTitle(BuildContext context, String text) {
     return Padding(
@@ -822,12 +975,18 @@ class _FontLibraryDetailPanelState extends State<FontLibraryDetailPanel> {
       context,
       skin.specimenTone,
     )?.onContainer;
-    final TextStyle body = _specimenStyle(
-      context,
-      family: entry.family,
-      fontSize: _fontSize,
-      height: 1.9,
-    ).copyWith(color: onSpecimen);
+    final List<FontVariationAxis> adjustableAxes =
+        entry.metadata?.adjustableAxes ?? const <FontVariationAxis>[];
+    final TextStyle body =
+        _specimenStyle(
+          context,
+          family: entry.family,
+          fontSize: _fontSize,
+          height: 1.9,
+        ).copyWith(
+          color: onSpecimen,
+          fontVariations: _specimenVariations(adjustableAxes),
+        );
     final TextStyle ruby = body.copyWith(fontSize: _fontSize * 0.5, height: 1);
 
     final Widget header = Row(
@@ -1021,6 +1180,28 @@ class _FontLibraryDetailPanelState extends State<FontLibraryDetailPanel> {
       ),
     );
 
+    final Widget axisList = FushiCard(
+      variant: FushiCardVariant.outlined,
+      pressScale: false,
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (final FontVariationAxis axis in adjustableAxes)
+            _axisRow(context, axis),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Text(
+              t.font_library_axes_hint,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+
     final Widget usage = Wrap(
       spacing: 8,
       runSpacing: 8,
@@ -1095,6 +1276,11 @@ class _FontLibraryDetailPanelState extends State<FontLibraryDetailPanel> {
       usage,
       _sectionTitle(context, t.font_library_weights_title),
       weightList,
+      // 只有字体真带可调轴时才出现：静态字体、只有字重轴的可变字体都没有这一节。
+      if (adjustableAxes.isNotEmpty) ...<Widget>[
+        _sectionTitle(context, t.font_library_axes_title),
+        axisList,
+      ],
       _sectionTitle(context, t.font_library_priority_title),
       priority,
       const SizedBox(height: 12),

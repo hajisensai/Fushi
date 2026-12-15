@@ -105,6 +105,10 @@ void main() {
     expect(endpoints.actionParams['card_creation.anki.sync_client.sign_in'], {
       'server',
     });
+    // 云备份「服务器设置」子页：凭据表单的地址参数（WebDAV url、FTP / SFTP host）。
+    expect(endpoints.actionParams['sync.webdav_config'], {'url'});
+    expect(endpoints.actionParams['sync.ftp_config'], {'host'});
+    expect(endpoints.actionParams['sync.sftp_config'], {'host'});
     // 没有凭据的地址不拦（弹幕服务器、联网资料站点）。
     expect(endpoints.valueKeys, isNot(contains('services.danmaku.server_url')));
     expect(

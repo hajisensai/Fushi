@@ -77,6 +77,29 @@ void main() {
     );
   });
 
+  // BUG-6169：点英语缩合形撇号后半截，从整个缩合形起查；法语省音的实词后半截不退。
+  test('点 don’t 的 t / it’s 的 s：从整个缩合形起查', () async {
+    final fake = fakeScanner(<String>{'don’t', "it's"});
+    expect(
+      await lookupWordAtIndex('I don’t know', 6, wordFromIndex: fake.scan),
+      'don’t',
+    );
+    expect(fake.starts, <int>[2]);
+    expect(
+      await lookupWordAtIndex("it's fine", 3, wordFromIndex: fake.scan),
+      "it's",
+    );
+    expect(latinWordRangeAt('they’re here', 6), (start: 0, end: 7));
+    expect(latinWordRangeAt('you shouldn’t’ve gone', 15)?.start, 4);
+  });
+
+  test('法语省音（l’homme）点后半截仍从被点的词起查', () async {
+    expect(latinWordRangeAt('l’homme est', 3), (start: 2, end: 7));
+    expect(latinWordRangeAt('dell’arte', 6), (start: 5, end: 9));
+    // 撇号前不是字母（引号起头）不退。
+    expect(latinWordRangeAt('say ’s ok', 5), (start: 5, end: 6));
+  });
+
   test('越界返回空串', () async {
     final fake = fakeScanner(<String>{});
     expect(await lookupWordAtIndex('abc', -1, wordFromIndex: fake.scan), '');

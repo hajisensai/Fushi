@@ -506,6 +506,8 @@
   "music_plugin_subtitle": "Plugin · v$version",
   "music_plugin_tags_show_all": "All $count tags",
   "music_plugin_unplayable": "Not playable",
+  "music_plugin_view_wide_cards": "Wide cards",
+  "music_plugin_wide_card_subtitles": "Subs",
   "music_plugins_broken": "Plugin files were modified or are incomplete; reinstall it",
   "music_plugins_cap_lyrics": "Lyrics",
   "music_plugins_cap_lyrics_search": "Lyrics source",

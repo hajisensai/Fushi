@@ -441,6 +441,25 @@ void main() {
       },
     );
 
+    test('反馈 j4a5o-RX_W：持久值 300% 在手机视口下按上限生效，换到大屏原值照常生效', () async {
+      await notifier.setAppUiScale(3.0);
+
+      final double phone = notifier.resolveAppUiScaleForViewport(
+        viewport: const Size(360, 800),
+        platform: TargetPlatform.android,
+      );
+      expect(phone, 1.5, reason: '手机上封顶，设置入口始终够得着');
+      expect(notifier.appUiScale, 1.5, reason: '所有消费方读同一个生效值');
+      expect(notifier.appUiScaleCap, 1.5);
+      expect(notifier.customAppUiScale, 3.0, reason: '持久值不被改写');
+
+      final double desktop = notifier.resolveAppUiScaleForViewport(
+        viewport: const Size(1920, 1080),
+        platform: TargetPlatform.windows,
+      );
+      expect(desktop, 3.0);
+    });
+
     test('setCustomThemeSeed persists color', () async {
       await notifier.setCustomThemeSeed(const Color(0xFFFF0000));
       expect(notifier.customThemeSeed, const Color(0xFFFF0000));

@@ -81,18 +81,31 @@ void main() {
   });
 
   test('互联「下载配置」走 importAndSwitchProfile 并刷新设置页（源码守卫）', () {
-    final String src = File(
-      'lib/src/sync/sync_settings_schema/interconnect.part.dart',
-    ).readAsStringSync();
-    final int at = src.indexOf('Future<String?> _download(AppModel appModel)');
+    final String cli = File(
+      'lib/src/sync/interconnect_settings_cli.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+    final int at = cli.indexOf(
+      'Future<String?> downloadInterconnectProfile(SettingsContext settings)',
+    );
     expect(at, greaterThanOrEqualTo(0));
-    final String body = src.substring(at, src.indexOf('\n  }\n', at));
+    final String body = cli.substring(at, cli.indexOf('\n}\n', at));
     expect(body, contains('importAndSwitchProfile('));
     expect(
       body,
       isNot(contains('importProfileFromJson(')),
       reason: '绕过视图模型直接写库就不会切换，也不会刷新界面',
     );
-    expect(src, contains('if (!_isUpload) widget.settingsContext.refresh();'));
+    final String widget = File(
+      'lib/src/sync/sync_settings_schema/interconnect.part.dart',
+    ).readAsStringSync().replaceAll('\r\n', '\n');
+    expect(
+      widget,
+      contains('downloadInterconnectProfile(widget.settingsContext)'),
+      reason: '设置页「下载配置」行必须经共享的 downloadInterconnectProfile',
+    );
+    expect(
+      widget,
+      contains('if (!_isUpload) widget.settingsContext.refresh();'),
+    );
   });
 }

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 
 import 'package:fushi/src/mining/adts_duration.dart';
 import 'package:fushi/src/mining/gal_game_exit_watch.dart';
@@ -22,6 +23,7 @@ import 'package:fushi/src/mining/galgame_line_voice_window.dart';
 import 'package:fushi/src/mining/gal_loopback_voice_detector.dart';
 import 'package:fushi/src/mining/galgame_play_tracker.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
+import 'package:fushi/src/mining/galgame_scrape_controller.dart';
 import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/mining/gal_hook_tick_clock.dart';
@@ -6024,19 +6026,24 @@ class GalHookSessionController extends ChangeNotifier {
     final FushiDatabase? database = _activityDatabaseResolver?.call();
     if (database == null) return;
     final GalgameEntry entry;
+    final List<GalgameSourceRow> sources;
     try {
       final GalgameRow? row = await database.getGalgame(gameId);
       if (row == null) return;
-      entry = galgameEntryFromRow(
-        row,
-        sources: await database.getGalgameSources(gameId),
-      );
+      sources = await database.getGalgameSources(gameId);
+      entry = galgameEntryFromRow(row, sources: sources);
     } on Object {
       return;
     }
     // 读库期间换了游戏 / 停了会话：这段结果作废。
     if (slot.isClosed || _activityGameKey != gameId) return;
-    slot.update(galgamePresenceActivity(entry, startedAt: startedAt));
+    slot.update(
+      galgamePresenceActivity(
+        entry,
+        startedAt: startedAt,
+        pageUrl: galgamePresencePageUrl(entry, sources),
+      ),
+    );
   }
 
   void _endPresence() {
@@ -8674,12 +8681,47 @@ class _TyranoDomVoiceGroup {
 PresenceActivity galgamePresenceActivity(
   GalgameEntry entry, {
   required DateTime startedAt,
+  Uri? pageUrl,
 }) => PresenceActivity(
   kind: PresenceKind.game,
   subject: PresenceGameSubject(entry.id, adult: entry.isNsfw),
   title: entry.displayName,
   remoteCoverUrl: presenceRemoteCoverUrl(entry.metadata.coverUrl),
+  remotePageUrl: pageUrl,
   startedAt: startedAt,
   studyMediaKind: kActivityMediaGame,
   studyMediaKey: entry.id,
 );
+
+/// 一部 galgame 在刮削源上的公开条目页（动态「查看作品」按钮的后备链接）：主显示源绑了
+/// 外部 id 就用它，否则按 bgm → vndb → dlsite 取第一个绑了的。外链写法只认各源 adapter
+/// （`GalgameScrapeController.externalUrl`，与详情页「查看条目」同一处）。
+Uri? galgamePresencePageUrl(
+  GalgameEntry entry,
+  List<GalgameSourceRow> sources,
+) {
+  Uri? urlOf(GalgameSourceRow row) {
+    final GalgameMetadataSource? source = GalgameMetadataSource.fromKey(
+      row.source,
+    );
+    final String? id = row.externalId?.trim();
+    if (source == null || id == null || id.isEmpty) return null;
+    return presenceRemoteUrl(
+      GalgameScrapeController.instance.externalUrl(source, id),
+    );
+  }
+
+  final GalgameMetadataSource? primary = GalgameMetadataSource.fromKey(
+    entry.primarySource,
+  );
+  final List<GalgameSourceRow> ordered = <GalgameSourceRow>[
+    ...sources.where((GalgameSourceRow r) => r.source == primary?.key),
+    for (final GalgameMetadataSource s in GalgameMetadataSource.values)
+      ...sources.where((GalgameSourceRow r) => r.source == s.key),
+  ];
+  for (final GalgameSourceRow row in ordered) {
+    final Uri? url = urlOf(row);
+    if (url != null) return url;
+  }
+  return null;
+}

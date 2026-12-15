@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "The host has no usable AI provider (or the chosen one was removed). Set one up on the host",
   "ai_error_relay_operation_unsupported": "Interconnect host providers can't do this (only chat requests are forwarded)",
   "ai_error_relay_unavailable": "This device can't reach interconnect hosts for AI",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API key was rejected",
   "ai_error_unsupported_protocol": "This provider's protocol has no transcription endpoint (use an OpenAI-compatible provider)",
   "ai_feature_acquire": "AI download",

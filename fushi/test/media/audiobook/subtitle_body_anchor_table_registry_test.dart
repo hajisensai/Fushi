@@ -1,7 +1,6 @@
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/audiobook/subtitle_body_anchor_remap.dart';
 import 'package:test/test.dart';
 
 /// 守卫：库里每张带书内锚点（`section_index` 列）的表都登记在字幕书正文重建的锚点迁移

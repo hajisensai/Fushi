@@ -226,4 +226,44 @@ void main() {
     expect(visual.width, 200);
     expect(visual.height, 200);
   });
+
+  group('maxScaleForViewport（反馈 j4a5o-RX_W：缩放不得把界面锁死）', () {
+    test('手机视口封顶，缩放后画布短边不低于下限', () {
+      for (final Size v in const <Size>[
+        Size(360, 800),
+        Size(411, 891),
+        Size(320, 568),
+        Size(800, 360),
+      ]) {
+        final double max = FushiAppUiScale.maxScaleForViewport(v);
+        final double shortest = v.shortestSide;
+        expect(max, lessThan(FushiAppUiScale.maxScale), reason: '$v');
+        expect(max, greaterThanOrEqualTo(FushiAppUiScale.defaultScale));
+        expect(
+          shortest / max,
+          greaterThanOrEqualTo(FushiAppUiScale.minCanvasShortSide - 1e-6),
+          reason: '$v',
+        );
+      }
+      expect(FushiAppUiScale.maxScaleForViewport(const Size(360, 800)), 1.5);
+    });
+
+    test('大屏恢复到 300% 上限，极小视口也至少 100%', () {
+      expect(
+        FushiAppUiScale.maxScaleForViewport(const Size(1920, 1080)),
+        FushiAppUiScale.maxScale,
+      );
+      expect(
+        FushiAppUiScale.maxScaleForViewport(const Size(100, 100)),
+        FushiAppUiScale.defaultScale,
+      );
+    });
+
+    test('视口未知时不设限', () {
+      expect(
+        FushiAppUiScale.maxScaleForViewport(Size.zero),
+        FushiAppUiScale.maxScale,
+      );
+    });
+  });
 }

@@ -213,7 +213,7 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
         '(files on disk are kept).',
     risk: OpRisk.write,
     params: const <OpParam>[
-      OpParam.string(
+      OpParam.readPath(
         'path',
         description: 'Absolute folder path.',
         required: true,

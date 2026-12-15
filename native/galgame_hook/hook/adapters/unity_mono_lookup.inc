@@ -118,6 +118,7 @@ struct UmInstanceSnapshot {
   uint32_t visible_count = 0u;
   std::array<uint16_t, umono_lookup::kMaxRenderedLines> line_glyphs{};
   std::array<wchar_t, umono_lookup::kMaxLineUnits> text{};
+  umono_lookup::TmpRuby ruby{};
   std::array<umono_lookup::GlyphCell, umono_lookup::kMaxGlyphs> cells{};
   // Fungus: each glyph's index in `text` (framework 1 derives it from
   // line_glyphs instead).
@@ -129,11 +130,7 @@ struct UmSnapshot {
   std::array<UmInstanceSnapshot, umono_lookup::kInstanceSlots> instances{};
 };
 
-struct UmModelGlyph {
-  umono_lookup::GlyphCell cell;  // Unity screen pixels
-  umono_lookup::PixelRect rect;  // physical client pixels
-  uint16_t source = umono_lookup::kNoSource;
-};
+using UmModelGlyph = umono_lookup::ModelGlyph;
 
 struct UmModel {
   uint64_t generation = 0u;
@@ -875,6 +872,43 @@ size_t FindUmTmpCandidate(uintptr_t object) {
   return umono_lookup::kInstanceSlots;
 }
 
+// Main thread, inside SampleUmGuarded. Keep only the validated ranges;
+// no managed link, string or array reference crosses to the worker.
+bool ReadUmTmpRuby(uintptr_t info, uint32_t units, umono_lookup::TmpRuby* ruby) {
+  auto& rt = g_um_lookup;
+  const auto& links = rt.tmp.links;
+  if (!links.stride) return true;
+  int32_t count = 0;
+  if (!ReadUmValue(info + links.count, &count) || count < 0 ||
+      static_cast<uint32_t>(count) > units) return false;
+  if (!count) return true;
+  uintptr_t items = 0u;
+  if (!ReadUmValue(info + links.items, &items) || !items ||
+      rt.array_length(reinterpret_cast<void*>(items)) <
+          static_cast<uint32_t>(count)) return false;
+  const char* base = rt.array_addr(reinterpret_cast<void*>(items),
+                                   static_cast<int32_t>(links.stride), 0u);
+  if (!base) return false;
+  constexpr auto ruby_id = umono_lookup::kTmpRubyId;
+  for (int32_t i = 0; i < count; ++i) {
+    const char* entry = base + static_cast<size_t>(i) * links.stride;
+    int32_t size = 0, first = 0, length = 0;
+    std::memcpy(&size, entry + links.id_length, sizeof(size));
+    if (size != static_cast<int32_t>(ruby_id.size())) continue;
+    void* id = nullptr;
+    std::memcpy(&id, entry + links.id, sizeof(id));
+    if (!id || rt.array_length(id) < ruby_id.size()) return false;
+    const auto* data = reinterpret_cast<const wchar_t*>(
+        rt.array_addr(id, static_cast<int32_t>(sizeof(wchar_t)), 0u));
+    if (!data) return false;
+    std::memcpy(&first, entry + links.first, sizeof(first));
+    std::memcpy(&length, entry + links.length, sizeof(length));
+    if (!umono_lookup::MarkTmpRuby({data, ruby_id.size()}, first, length,
+                                   units, ruby)) return false;
+  }
+  return true;
+}
+
 // Fills `out` from one TextMeshProUGUI after this frame's canvas update.  POD
 // + engine reads only (runs under __try); no engine write.
 uint32_t SampleUmTmp(uintptr_t object, UmInstanceSnapshot* out) {
@@ -925,6 +959,8 @@ uint32_t SampleUmTmp(uintptr_t object, UmInstanceSnapshot* out) {
     out->text[static_cast<size_t>(i)] = unit;
   }
   out->units = static_cast<uint32_t>(count);
+  out->ruby.fill(0u);
+  if (!ReadUmTmpRuby(info, out->units, &out->ruby)) out->ruby.fill(0u);
 
   void* self = reinterpret_cast<void*>(object);
   bool active_and_enabled = false;
@@ -1010,6 +1046,7 @@ uint32_t SampleUmTmp(uintptr_t object, UmInstanceSnapshot* out) {
   }
 
   for (int32_t i = 0; i < count; ++i) {
+    if (out->ruby[static_cast<size_t>(i)]) continue;  // no reading hit box
     const wchar_t unit = out->text[static_cast<size_t>(i)];
     if (unit == L'\n' || unit == L'\r') continue;  // never drawn
     const char* entry = base + static_cast<size_t>(i) * t.char_stride;
@@ -1284,6 +1321,9 @@ uint64_t UmInstanceFingerprint(const UmInstanceSnapshot& instance) {
                                    sizeof(instance.units));
   hash = umono_lookup::Fingerprint(
       hash, instance.text.data(), instance.units * sizeof(wchar_t));
+  if (instance.framework == kUmFrameworkTmp) {
+    hash = umono_lookup::Fingerprint(hash, instance.ruby.data(), instance.units);
+  }
   hash = umono_lookup::Fingerprint(
       hash, instance.line_glyphs.data(), instance.lines * sizeof(uint16_t));
   for (uint32_t i = 0u; i < instance.glyph_count; ++i) {
@@ -1466,22 +1506,19 @@ bool UmShieldActive(HWND game) {
              static_cast<uint64_t>(reinterpret_cast<uintptr_t>(game));
 }
 
-// A left press delivered to the Unity window: may it become a lookup?  Only
-// a bare press on exactly one mapped glyph of the current model, in the
+// Shared eligibility for hover and a plain left press. One current glyph, in the
 // foreground game window, with the host's native-input admission applied, no
 // card shielding the game, nothing sampled as changed since the model was
 // built and the model's message still showing the same text.
-bool UmPressEligible(HWND hwnd, WPARAM wparam, LPARAM lparam,
-                     UmSubmit* submit) {
+bool UmPointEligible(HWND hwnd, WPARAM wparam, POINT point,
+                     const UmModel& model, UmSubmit* submit) {
   auto& rt = g_um_lookup;
   if (!rt.live.load(std::memory_order_acquire) || g_header == nullptr ||
       g_stop || !fushi_voice_hook::HasLookupRegion(g_header) ||
       fushi_voice_hook::AtomicLoadShared32(&g_header->lookup_enabled) == 0u) {
     return false;
   }
-  UmModel& model = rt.input_model;
-  if (!ReadUmSlot(rt.model_seq, rt.models, rt.published_model, &model) ||
-      model.generation == 0u || model.count == 0u ||
+  if (model.generation == 0u || model.count == 0u ||
       model.slot >= umono_lookup::kInstanceSlots) {
     return false;
   }
@@ -1506,7 +1543,7 @@ bool UmPressEligible(HWND hwnd, WPARAM wparam, LPARAM lparam,
       (GetKeyState(VK_MENU) & 0x8000) != 0) {
     return false;
   }
-  // lparam and GetClientRect here are in the window's own DPI context, the
+  // The point and GetClientRect here are in the window's own DPI context, the
   // grid Unity's Screen reports.
   RECT client = {};
   if (!GetClientRect(hwnd, &client) ||
@@ -1514,22 +1551,10 @@ bool UmPressEligible(HWND hwnd, WPARAM wparam, LPARAM lparam,
       client.bottom - client.top != model.screen_h) {
     return false;
   }
-  float x = 0.0f, y = 0.0f;
-  if (!umono_lookup::ClientToScreenPoint(
-          static_cast<int16_t>(LOWORD(lparam)),
-          static_cast<int16_t>(HIWORD(lparam)), model.screen_w,
-          model.screen_h, &x, &y)) {
-    return false;
-  }
-  std::array<umono_lookup::GlyphCell, umono_lookup::kMaxGlyphs> cells;
-  std::array<uint16_t, umono_lookup::kMaxGlyphs> sources;
-  for (uint32_t index = 0u; index < model.count; ++index) {
-    cells[index] = model.glyphs[index].cell;
-    sources[index] = model.glyphs[index].source;
-  }
   size_t hit = 0u;
-  if (!umono_lookup::HitTestCells(cells.data(), sources.data(), model.count, x,
-                                  y, &hit)) {
+  if (!umono_lookup::HitTestClient(model.glyphs.data(), model.count,
+                                    model.screen_w, model.screen_h, point.x,
+                                    point.y, &hit)) {
     return false;
   }
   submit->generation = model.generation;
@@ -1548,7 +1573,12 @@ LRESULT CallUmOriginalProc(HWND hwnd, UINT message, WPARAM wparam,
 bool UmPressEligibleGuarded(HWND hwnd, WPARAM wparam, LPARAM lparam,
                             UmSubmit* submit) {
   __try {
-    return UmPressEligible(hwnd, wparam, lparam, submit);
+    auto& rt = g_um_lookup;
+    const POINT point{static_cast<int16_t>(LOWORD(lparam)),
+                      static_cast<int16_t>(HIWORD(lparam))};
+    return ReadUmSlot(rt.model_seq, rt.models, rt.published_model,
+                      &rt.input_model) &&
+           UmPointEligible(hwnd, wparam, point, rt.input_model, submit);
   } __except (EXCEPTION_EXECUTE_HANDLER) {
     return false;
   }
@@ -2006,14 +2036,15 @@ bool InstallUnityMonoLookupHooks(void* code) {
     UmLookupLog(
         L"%s: tmp sites will=%p text=+%u info=+%u alpha=+%u "
         L"first=+%u max=+%u canvas=+%u renderer=+%u count=+%u chars=+%u "
-        L"stride=%u ch=+%u bl=+%u tr=+%u vis=+%u ca=+%u cached=+%u forms=%hs "
+        L"stride=%u ch=+%u bl=+%u tr=+%u vis=+%u ca=+%u cached=+%u links=%u forms=%hs "
         L"main=%lu hooks=%d why=%s",
         rt.log_tag, code, t.text_string_offset, t.text_info_offset, t.font_alpha_offset,
         t.first_visible_offset, t.max_visible_offset, t.canvas_offset,
         t.renderer_offset, t.info_count_offset, t.info_chars_offset,
         t.char_stride, t.char_character_offset, t.char_bottom_left_offset,
         t.char_top_right_offset, t.char_visible_offset, t.char_alpha_offset,
-        t.cached_ptr_offset, bindings.tmp, main_thread, hooked ? 1 : 0, why);
+        t.cached_ptr_offset, t.links.stride, bindings.tmp, main_thread,
+        hooked ? 1 : 0, why);
   } else if (tmp) {
     // unreachable: a canvas framework resolved at least one kind
   } else if (fungus) {
@@ -2045,6 +2076,8 @@ bool InstallUnityMonoLookupHooks(void* code) {
 
 void RetireUmLookup() {
   auto& rt = g_um_lookup;
+  ClearLookupHoverHighlight(
+      fushi_voice_hook::kLookupGeometryProviderIdUnityMono);
   InvalidateUmModel();
   rt.model.generation = 0u;
   rt.model.count = 0u;
@@ -2092,6 +2125,17 @@ bool UmTmpLaneSelected(const UmInstanceSnapshot& instance, uint64_t selected) {
   return UmLanesSelected(instance.instance, instance.lane_hooks, selected);
 }
 
+bool MatchUmLine(const UmInstanceSnapshot& instance, const std::wstring& line,
+                 uint16_t* map) {
+  if (umono_lookup::MatchShownToLine(instance.text.data(), instance.units,
+                                      line.data(), line.size(), map)) {
+    return true;
+  }
+  return instance.framework == kUmFrameworkTmp &&
+         umono_lookup::MatchTmpMarkup({instance.text.data(), instance.units},
+                                     line, instance.ruby, map);
+}
+
 bool BuildUmModel(const UmSnapshot& snapshot, const std::wstring& line,
                   uint64_t selected_thread, HWND game, UmModel* model) {
   auto& rt = g_um_lookup;
@@ -2117,8 +2161,7 @@ bool BuildUmModel(const UmSnapshot& snapshot, const std::wstring& line,
       continue;
     }
     ++fresh;
-    if (!umono_lookup::MatchShownToLine(instance.text.data(), instance.units,
-                                        line.data(), line.size(), nullptr)) {
+    if (!MatchUmLine(instance, line, nullptr)) {
       if (rt.framework == kUmFrameworkCanvas && selected_units < 0 &&
           UmTmpLaneSelected(instance, selected_thread)) {
         selected_units = static_cast<int32_t>(instance.units);
@@ -2185,9 +2228,7 @@ bool BuildUmModel(const UmSnapshot& snapshot, const std::wstring& line,
   }
   // Glyph sources index the shown text; the model's index the selected line
   // (the host reads `char_index` against it), line breaks aside.
-  if (mapped && !umono_lookup::MatchShownToLine(
-                    instance.text.data(), instance.units, line.data(),
-                    line.size(), rt.line_map.data())) {
+  if (mapped && !MatchUmLine(instance, line, rt.line_map.data())) {
     mapped = false;
   }
   for (uint32_t index = 0u; mapped && index < instance.glyph_count; ++index) {
@@ -2411,6 +2452,33 @@ void NoteUmDialogueSurface() {
       rt.dialogue_runner_up.load(), rt.advance_inputs.load(), changes);
 }
 
+// Worker only. Use its own model, never the window thread's input_model.
+// Hit-test in the window's DPI context, present in physical desktop pixels.
+// A hover neither claims an input event nor submits a lookup.
+bool ShowUmHover(HWND game, const UmModel& model) {
+  if (GetForegroundWindow() != game) return false;
+  UmSubmit hit;
+  {
+    UmDpiScope own(GetWindowDpiAwarenessContext(game));
+    POINT cursor{};
+    if (!own.previous || !GetCursorPos(&cursor)) return false;
+    const HWND under = WindowFromPoint(cursor);
+    if (under != game && !IsChild(game, under)) return false;
+    if (!ScreenToClient(game, &cursor) ||
+        !UmPointEligible(game, 0u, cursor, model, &hit)) {
+      return false;
+    }
+  }
+  UmDpiScope aware(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  POINT origin{};
+  if (!aware.previous || !ClientToScreen(game, &origin)) return false;
+  const auto& rect = model.glyphs[hit.glyph].rect;
+  RequestLookupHoverHighlight(
+      fushi_voice_hook::kLookupGeometryProviderIdUnityMono,
+      origin.x + rect.x, origin.y + rect.y, rect.w, rect.h);
+  return true;
+}
+
 void ProcessUnityMonoLookupTick(UmRuntime owner = kUmRuntimeMono) {
   auto& rt = g_um_lookup;
   if (!rt.installed || rt.runtime != owner) return;
@@ -2511,6 +2579,10 @@ void ProcessUnityMonoLookupTick(UmRuntime owner = kUmRuntimeMono) {
     return;
   }
 
+  if (!ShowUmHover(game, rt.model)) {
+    ClearLookupHoverHighlight(
+        fushi_voice_hook::kLookupGeometryProviderIdUnityMono);
+  }
   UmSubmit submit;
   if (ReadLatestUmSubmit(&submit)) (void)PublishUmLookupHit(submit);
 }

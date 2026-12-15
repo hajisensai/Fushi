@@ -1,5 +1,7 @@
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
+import 'package:fushi/src/media/video/media_server/media_server_browser.dart'
+    show MediaServerBrowser;
 import 'package:fushi/src/sync/remote_video_client.dart'
     show RemoteVideoPlayedMark, RemoteVideoSource;
 
@@ -73,6 +75,16 @@ Map<RemoteVideoSource, List<RemoteVideoInfo>> groupRemoteVideosBySource(
 /// 这条远端视频的归属来源若有「已播放」协议（媒体服务器）就给出它，否则 null。
 RemoteVideoPlayedMark? remoteVideoPlayedMarkOf(Object? owner) =>
     owner is RemoteVideoPlayedMark ? owner : null;
+
+/// 这条远端视频的归属来源若是媒体服务器（Jellyfin / Emby / Plex 的浏览能力）就给出
+/// 它，否则 null（互联 host / 云盘）。
+///
+/// [MediaServerBrowser] 与 [RemoteVideoSource] 是两个互不继承的能力接口，对
+/// `RemoteVideoSource?` 做 `is MediaServerBrowser` 不会类型提升，调用点只能再写一次
+/// `as`。所以「来源 → 媒体服务器能力」只在这里问一次（参数是 `Object?`，`is` 直接
+/// 提升），调用点不写 `as MediaServerBrowser`。
+MediaServerBrowser? mediaServerBrowserOf(Object? owner) =>
+    owner is MediaServerBrowser ? owner : null;
 
 /// 多源下的「已播放」协议：按 id 把标记派给产出这条视频的来源。
 ///

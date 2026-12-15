@@ -666,6 +666,7 @@ class _CommitOnReleaseSliderState extends State<_CommitOnReleaseSlider> {
       label: item.label?.call(value),
       step: item.step,
       readout: item.titleReadout ? item.label?.call(value) : null,
+      stepButtons: item.stepButtons,
       onChanged: (double next) async {
         _dragSession++;
         setState(() => _dragValue = next);

@@ -12,6 +12,8 @@
 /// 取消）停下整个运行。
 library;
 
+import 'dart:async';
+
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
@@ -114,6 +116,9 @@ class TtsSeriesRun extends ChangeNotifier {
 
   Future<void>? _future;
   bool _cancelled = false;
+
+  /// [cancel] 时完成：正在标注的那本靠它立刻放弃在途的 AI 请求。
+  final Completer<void> _cancelSignal = Completer<void>();
   bool running = true;
 
   /// 正在处理第几本（0 起）。
@@ -140,6 +145,7 @@ class TtsSeriesRun extends ChangeNotifier {
 
   void cancel() {
     _cancelled = true;
+    if (!_cancelSignal.isCompleted) _cancelSignal.complete();
     final MangaAnnotateTask? task = _mangaTask;
     if (task != null) mangaAnnotateTasksFor(appModel).cancel(task.bookKey);
     notifyListeners();
@@ -337,7 +343,7 @@ class TtsSeriesRun extends ChangeNotifier {
           annotateTotal = total;
           notifyListeners();
         },
-        isCancelled: () => _cancelled,
+        cancelled: _cancelSignal.future,
       );
       return null;
     } on TtsCastAnnotateFailure catch (e) {

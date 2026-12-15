@@ -27,6 +27,22 @@ class SrsMiningChoices {
   /// 笔记类型 id → 制卡方案编辑器（拍板台 b1JDe8McbS）给这个类型列的字段：方案里记模板用的
   /// 名字 + 不覆盖时继承的模板（`srsMiningSchemeFieldsFor`，与制卡同一口径）。
   final Map<String, List<SrsSchemeField>> schemeFieldsByType;
+
+  /// 制卡此刻落进的笔记类型（[resolved]，null = 内置 Lapis）的字段，与 [schemeFieldsByType]
+  /// 同一口径（制卡方案按这些名字记模板，卡型开关也按这些名字认）。
+  List<SrsSchemeField> get resolvedSchemeFields =>
+      schemeFieldsByType[resolved.noteType?.id ?? lapisNoteTypeId] ??
+      const <SrsSchemeField>[];
+
+  /// 制卡此刻落进的笔记类型的名字；内置 Lapis 没有类型记录时为 null。
+  String? get resolvedNoteTypeName {
+    final SrsNoteTypeView? type = resolved.noteType;
+    if (type != null) return type.name;
+    for (final SrsNoteTypeView v in noteTypes) {
+      if (v.id == lapisNoteTypeId) return v.name;
+    }
+    return null;
+  }
 }
 
 /// 制卡方案编辑器里的一个复习字段：方案按 [name] 记模板，[template] 是继承来的模板。

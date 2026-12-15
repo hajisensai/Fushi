@@ -134,8 +134,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'sched/sched_model.dart' show kSchedPriorityEnv;
+import 'sched/sched_model.dart' show kSchedPriorityEnv, localGatePriority;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
+import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
 import 'test_flow/unit_status.dart';
 import 'test_flow/git_changed_paths.dart';
@@ -144,6 +145,7 @@ import 'test_flow/local_gate_lock.dart';
 import 'test_flow/local_gate_reads.dart';
 import 'test_flow/local_gate_reuse.dart';
 import 'test_flow/local_gate_status.dart';
+import 'test_flow/merge_permission.dart';
 import 'tests_for_changes.dart'
     show
         RepoFs,
@@ -152,7 +154,9 @@ import 'tests_for_changes.dart'
         extractRepoPathReferences,
         globToRegExp;
 
-const String kLocalGateDefaultRepo = 'hajisensai/Fushi';
+export 'test_flow/gh.dart' show kLocalGateDefaultRepo;
+export 'test_flow/merge_permission.dart';
+
 const String kLocalGateContextPrefix = 'local-gate/';
 
 /// The one status the develop ruleset requires (see the file header).
@@ -291,54 +295,8 @@ class LocalGateOptions {
   final bool cancelHosted;
 }
 
-/// The merge allowlist's single source of truth: `ALLOWED_AUTHORS` in this
-/// workflow (pinned by fushi/test/tools/pr_merge_gate_allowlist_guard_test.dart).
-/// Read from the PR's *base* ref, never from the PR's own head: a PR must not be
-/// able to put its author on the list.
-const String kMergeAllowlistWorkflow = '.github/workflows/pr-merge-gate.yml';
-
-/// The one way past the allowlist: a user with write access labels the PR.
-const String kMergeApprovalLabel = 'merge-approved';
-
 /// Exit code when the PR's author may not be merged (EX_NOPERM).
 const int kLocalGateNotPermitted = 77;
-
-/// The logins in `ALLOWED_AUTHORS: '<a> <b>'` of [workflowYaml]; null when the
-/// line is missing (the caller must treat that as "nobody is allowed").
-List<String>? parseMergeAllowlist(String workflowYaml) {
-  final RegExpMatch? m = RegExp(
-    r"ALLOWED_AUTHORS:\s*'([^']*)'",
-  ).firstMatch(workflowYaml);
-  if (m == null) return null;
-  return m
-      .group(1)!
-      .split(RegExp(r'\s+'))
-      .where((String s) => s.isNotEmpty)
-      .toList();
-}
-
-/// Whether a PR by [author] carrying [labels] may get `gate` (and so be merged):
-/// the author is on [allowlist] (GitHub logins compare case-insensitively), or
-/// the PR carries [kMergeApprovalLabel]. Returns null when permitted, else the
-/// reason. Same rule as pr-merge-gate.yml's author-allowlist job and main.yml's
-/// gate-status job ("合并 PR 看作者").
-String? mergeNotPermittedReason({
-  required String author,
-  required List<String> labels,
-  required List<String>? allowlist,
-}) {
-  final String a = author.toLowerCase();
-  if (allowlist != null && allowlist.any((String s) => s.toLowerCase() == a)) {
-    return null;
-  }
-  if (labels.contains(kMergeApprovalLabel)) return null;
-  return allowlist == null
-      ? 'no ALLOWED_AUTHORS in $kMergeAllowlistWorkflow on the base ref, and no '
-            "'$kMergeApprovalLabel' label"
-      : "PR author '$author' is not on the merge allowlist "
-            "(${allowlist.join(' ')}) and the PR has no '$kMergeApprovalLabel' "
-            'label: a user with write access must review it and add the label';
-}
 
 /// A commit status state (the subset this tool posts).
 enum GateState { pending, success, failure, error }
@@ -800,8 +758,10 @@ class _Ran {
 }
 
 /// Runs `dart tool/dist_test.dart [args]` in [cwd] (a checkout's `fushi/`)
-/// at the merge gate's priority -- every dist_test run of the gate goes
-/// through here (test/tools/sched_priority_test.dart).
+/// at this run's priority -- the merge gate's, unless whoever started this
+/// run lowered it ([localGatePriority]: the scheduler's automatic claim of
+/// an ordinary pull request, sched/sched_auto_gate.dart). Every dist_test
+/// run of the gate goes through here (test/tools/sched_priority_test.dart).
 ///
 /// The priority goes in [kSchedPriorityEnv], not as `--priority=gate`: the
 /// merge base's runs use the base's own dist_test.dart, which may not know
@@ -818,7 +778,9 @@ Future<_Ran> _runDistTest(
   <String>['tool/dist_test.dart', ...args],
   cwd: cwd,
   log: log,
-  environment: const <String, String>{kSchedPriorityEnv: 'gate'},
+  environment: <String, String>{
+    kSchedPriorityEnv: localGatePriority(Platform.environment).name,
+  },
 );
 
 /// Runs [exe] in [cwd], output to [log] and returned (stdout + stderr).
@@ -1253,7 +1215,7 @@ Future<int> _gate(LocalGateOptions o) async {
   );
 
   // ---- what earlier runs answer ------------------------------------------
-  final Directory recordsDir = Directory('$commonDir/fushi-local-gate/records');
+  final Directory recordsDir = gateRecordsDir(commonDir);
   // Only results judged by this very gate code answer.
   final String gateCode = gateCodeHash(File(Platform.script.toFilePath()));
   final List<GateRecord> records = readGateRecords(
@@ -1357,7 +1319,7 @@ Future<int> _gate(LocalGateOptions o) async {
   // ---- one run of this head at a time (test_flow/local_gate_lock.dart) ----
   // Before any status is posted or any file of a running gate is touched.
   final GateLockAttempt attempt = acquireGateRunLock(
-    dir: Directory('$commonDir/fushi-local-gate/locks'),
+    dir: gateLocksDir(commonDir),
     sha: sha,
   );
   final GateRunLock lock;
@@ -1380,7 +1342,7 @@ Future<int> _gate(LocalGateOptions o) async {
       lock.reapDied(root);
     }
     for (final GateLockHolder h in reapDeadGateRuns(
-      dir: Directory('$commonDir/fushi-local-gate/locks'),
+      dir: gateLocksDir(commonDir),
       root: root,
       except: sha,
     )) {

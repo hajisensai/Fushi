@@ -306,10 +306,14 @@ pub fn parse_vtt(content: &[u16]) -> DResult<Vec<Cue>> {
             continue;
         }
         let first = lines[0];
-        if starts_with_ascii(first, b"WEBVTT")
-            || starts_with_ascii(first, b"NOTE")
-            || starts_with_ascii(first, b"STYLE")
-            || starts_with_ascii(first, b"REGION")
+        let keyword = first
+            .split(|&c| c == u(' ') || c == u('\t'))
+            .next()
+            .unwrap_or_default();
+        if eq_ascii(keyword, b"WEBVTT")
+            || eq_ascii(keyword, b"NOTE")
+            || eq_ascii(first, b"STYLE")
+            || eq_ascii(first, b"REGION")
         {
             continue;
         }
@@ -320,7 +324,7 @@ pub fn parse_vtt(content: &[u16]) -> DResult<Vec<Cue>> {
             continue;
         };
         let raw = join_text_lines(&lines, idx + 1);
-        let markup = parse_markup(&strip_html_tags(&raw), None, None, 0)?;
+        let markup = super::markup::parse_vtt_markup(&raw)?;
         if markup.plain_text.is_empty() {
             continue;
         }
@@ -795,11 +799,65 @@ mod tests {
     }
 
     #[test]
+    fn vtt_character_references_are_literal_text() {
+        let input = concat!(
+            "WEBVTT\n\n00:01.000 --> 00:03.000\n",
+            "<b>R&amp;D</b> &#x1F431;\n",
+            "&lt;i&gt; &amp;lt; &unknown; &#123;A&#125; &#92;N",
+        );
+        let cues = parse_vtt(&w(input)).unwrap();
+        assert_eq!(cues.len(), 1);
+        let markup = &cues[0].markup;
+        assert_eq!(markup.plain_text, w(r"R&D 🐱 <i> &lt; &unknown; {A} \N"));
+        assert_eq!(markup.line_breaks, Some(vec![5]));
+        assert!(markup.spans.is_empty());
+    }
+
+    #[test]
+    fn vtt_malformed_reference_keeps_the_rest_of_the_cue() {
+        let input = "WEBVTT\n\n00:00.000 --> 00:02.000\n&#9999999999999999999999; &amp; tea";
+        let cues = parse_vtt(&w(input)).unwrap();
+        assert_eq!(
+            cues[0].markup.plain_text,
+            w("&#9999999999999999999999; & tea")
+        );
+    }
+
+    #[test]
     fn vtt_basic_and_empty_start() {
         let cues = parse_vtt(&w("WEBVTT\n\n01:02.5 --> 01:03.000 align:left\n<b>x</b>\n")).unwrap();
         assert_eq!(cues.len(), 1);
         assert_eq!((cues[0].start_ms, cues[0].end_ms), (62500, 63000));
         assert_eq!(parse_vtt(&w("--> 00:01.000\nx")).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn vtt_block_keywords_do_not_hide_cue_identifiers() {
+        for id in ["NOTE-1", "NOTES", "STYLE-A", "REGION-2", "WEBVTT-1"] {
+            let src = format!("WEBVTT\n\n{id}\n00:01.000 --> 00:02.000\nHello");
+            let cues = parse_vtt(&w(&src)).unwrap();
+            assert_eq!(cues.len(), 1, "{id}");
+            assert_eq!((cues[0].start_ms, cues[0].end_ms), (1000, 2000));
+            assert_eq!(cues[0].markup.plain_text, w("Hello"));
+        }
+        for marker in [
+            "WEBVTT - title",
+            "NOTE",
+            "NOTE text",
+            "NOTE\ttext",
+            "STYLE",
+            "REGION",
+        ] {
+            let src = format!("{marker}\n00:01.000 --> 00:02.000\nIgnored");
+            assert!(parse_vtt(&w(&src)).unwrap().is_empty(), "{marker}");
+        }
+    }
+
+    #[test]
+    fn vtt_note_colon_is_cue_identifier() {
+        // 规范：NOTE 后必须是空格 / 制表符 / 换行，`NOTE:` 是普通标识符。
+        let cues = parse_vtt(&w("NOTE:\n00:01.000 --> 00:02.000\nHi")).unwrap();
+        assert_eq!(cues.len(), 1);
     }
 
     #[test]

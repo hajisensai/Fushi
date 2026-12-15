@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/mining/immersion_capture_channel.dart';
+import 'package:fushi/src/mining/immersion_capture.dart';
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
@@ -352,34 +352,37 @@ void main() {
     String codeOnly(String src) => maskComments(src);
 
     test('mineImmersion 读 videoMiningAnimatedFormat 并成对下发', () {
-      final String src = libFile(
-        'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+      // 只看沉浸制卡的唯一媒体管线 mineImmersionPayload（主机替扩展制卡与 app 内浏览器弹窗
+      // 制卡共用），避免别处的同名符号把守卫拖成自洽废话。注释已掩成空白：否则「解释这个
+      // bug」的散文就能把守卫喂绿。
+      final DartSource mining = DartSource.library(
+        'lib/src/mining/immersion_payload_mining.dart',
       );
-      // 只看 mineImmersion 这一段，避免别处的同名符号把守卫拖成自洽废话。
-      // 公开入口 mineImmersion 只套视图作用域、转调 _mineImmersion；两段一起看。注释已掩成
-      // 空白：否则「解释这个 bug」的散文就能把守卫喂绿。
-      final DartSource lookup = DartSource.library(
-        'lib/src/sync/sync_host_assembly.dart',
-      );
-      final String body = <String>[
-        for (final String name in <String>['mineImmersion', '_mineImmersion'])
-          lookup.declarationCode(name, owner: '_HostRemoteLookupService'),
-      ].join('\n');
+      final String body = mining.declarationCode('mineImmersionPayload');
 
       expect(
         body,
-        contains('_videoMiningAnimatedFormat'),
+        contains('settings.animatedFormat'),
         reason: '远端制卡（YouTube/Netflix）必须读用户的动图格式偏好。BUG-1330。',
       );
-
-      // 反馈 biLEesNqWb：私有 getter 有扩展所选配置的只读视图时读视图，否则读 AppModel。
       expect(
-        RegExp(
-          r'get _videoMiningAnimatedFormat =>\s*_view\?\.prefs\.videoMiningAnimatedFormat\s*\?\?\s*'
-          r'_assembly\._prefs\.videoMiningAnimatedFormat;',
-        ).hasMatch(src),
-        isTrue,
-        reason: '_videoMiningAnimatedFormat 必须读用户偏好（视图或 AppModel），不能写死',
+        mining.declarationCode('immersionMiningMediaSettingsOf'),
+        contains('animatedFormat: prefs.videoMiningAnimatedFormat'),
+        reason: '动图格式必须读用户偏好，不能写死',
+      );
+
+      // 反馈 biLEesNqWb：主机有扩展所选配置的只读视图时读视图，否则读 AppModel。
+      expect(
+        DartSource.library(
+          'lib/src/sync/sync_host_assembly.dart',
+        ).declarationCode('_mineImmersion', owner: '_HostRemoteLookupService'),
+        matches(
+          RegExp(
+            r'immersionMiningMediaSettingsOf\(\s*_view\?\.prefs\s*\?\?\s*'
+            r'_assembly\._prefs,?\s*\)',
+          ),
+        ),
+        reason: '主机替扩展制卡的媒体偏好必须按视图或 AppModel 读',
       );
       expect(
         body,
@@ -406,9 +409,7 @@ void main() {
     });
 
     test('Netflix 捕获链路不得再出现 .gif 硬编码', () {
-      final String src = libFile(
-        'lib/src/mining/immersion_capture_channel.dart',
-      );
+      final String src = libFile('lib/src/mining/immersion_capture.dart');
       final String code = codeOnly(src);
       expect(
         code.contains('clip.gif'),

@@ -110,11 +110,13 @@ typedef AppMusicAsrAudioProfileResolver =
     Future<AsrAudioProfile> Function(VideoSubtitleLanguage language);
 
 /// 按提供商建 AI 出口（生产实现 [AiChatTextCompleter]）。返回的 `close` 在任务结束
-/// 时调用（释放 HTTP 连接）。
+/// 时调用（释放 HTTP 连接）。`cancelled` 是这件工作的取消信号，交给客户端
+/// （`AiChatClient(cancelled: …)`）：取消时在途的请求立刻放弃，不等它写完。
 typedef AppVideoSubtitleCompleterFactory =
     ({AiTextCompleter completer, void Function() close}) Function(
-      AiProviderConfig provider,
-    );
+      AiProviderConfig provider, {
+      required Future<void> cancelled,
+    });
 
 /// 读视频时长（毫秒；读不出 null）。
 typedef AppVideoSubtitleDurationProbe = Future<int?> Function(String videoPath);
@@ -571,9 +573,10 @@ Future<Directory> defaultVideoSubtitleJobsRoot() async =>
     videoSubtitleJobsRootUnder(await AppPaths.supportRootDirectory());
 
 ({AiTextCompleter completer, void Function() close}) _defaultCompleter(
-  AiProviderConfig provider,
-) {
-  final AiChatClient client = AiChatClient();
+  AiProviderConfig provider, {
+  required Future<void> cancelled,
+}) {
+  final AiChatClient client = AiChatClient(cancelled: cancelled);
   return (
     completer: AiChatTextCompleter(client: client, provider: provider),
     close: client.close,
@@ -1291,7 +1294,7 @@ class AppVideoSubtitleService {
     ({AiTextCompleter completer, void Function() close})? ai;
     WebKnowledgeClient? web;
     try {
-      ai = _completerFactory(provider);
+      ai = _completerFactory(provider, cancelled: cancel.whenCancelled);
       final List<WebKnowledgeSite> sites = _settings.webKnowledgeSites;
       web = sites.isEmpty ? null : _webKnowledge(sites);
       final Directory root = await _jobsRoot();
@@ -1633,7 +1636,7 @@ class AppVideoSubtitleService {
               );
       VideoSubtitleAiConfig? aiConfig;
       if (provider != null) {
-        ai = _completerFactory(provider);
+        ai = _completerFactory(provider, cancelled: job._cancel.whenCancelled);
         final List<WebKnowledgeSite> sites = _settings.webKnowledgeSites;
         web = sites.isEmpty ? null : _webKnowledge(sites);
         final WebSearchConfig? searchConfig = _settings.webSearch;

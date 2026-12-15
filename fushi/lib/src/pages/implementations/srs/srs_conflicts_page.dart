@@ -721,7 +721,6 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
 
   Widget _buildTopBar(BuildContext context, FushiToolbarItem? bulk) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -731,14 +730,7 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
       ),
       child: FushiFloatingTopBar(
         title: t.srs_conflicts_title,
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
         actions: <List<FushiToolbarItem>>[
           if (bulk != null) <FushiToolbarItem>[bulk],
         ],

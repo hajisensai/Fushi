@@ -245,11 +245,13 @@ Fushi/                      # Repository root (Melos workspace: fushi_workspace)
 
 ## الترخيص
 
-موزَّع بموجب رخصة GNU General Public License v3.0. راجع [LICENSE](../../LICENSE) للتفاصيل.
+موزَّع بموجب رخصة GNU General Public License v3.0 مع شروط إضافية بموجب المادة 7 منها. راجع [LICENSE](../../LICENSE) و[ADDITIONAL_TERMS.md](../../ADDITIONAL_TERMS.md) للتفاصيل. تسري هذه الشروط على كل ملف مصدري في هذا المستودع كتبه Fushi Authors (راجع قسم Scope في ADDITIONAL_TERMS.md).
+
+**إصدارات Fushi الرسمية مجانية.** إذا دفعتَ مقابل Fushi فقد بيع لك تطبيق مجاني، وعلى البائع أن يزوّدك بشيفرته المصدرية الكاملة بموجب GPL. التنزيلات الرسمية: [GitHub Releases](https://github.com/hajisensai/Fushi/releases) و[fushi.moe](https://fushi.moe).
 
 ## المشرف على المشروع
 
-يتولّى [hajisensai](https://github.com/hajisensai) صيانة Fushi. الموقع: [fushi.moe](https://fushi.moe). للتواصل: [contact@fushi.moe](mailto:contact@fushi.moe).
+يتولّى [hajisensai](https://github.com/hajisensai) صيانة Fushi. الموقع: [fushi.moe](https://fushi.moe). للتواصل: [contact@fushi.moe](mailto:contact@fushi.moe). إذا أفادك Fushi، يمكنك دعم التطوير والتوزيع والصيانة عبر [GitHub Sponsors](https://github.com/sponsors/hajisensai) أو [Ko-fi](https://ko-fi.com/hajisensai).
 
 <div align="center">
 

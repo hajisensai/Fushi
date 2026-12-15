@@ -556,14 +556,25 @@ class WordAudioResolver {
     return null;
   }
 
+  /// 把远端音频源模板里的 `{term}` / `{reading}` 代成 [expression] / [reading]
+  /// （各自 `Uri.encodeComponent`，IPA 的 `/`、`ˈ` 等都会编码，不会拼坏 URL）。
+  ///
+  /// [reading] 为空时 `{reading}` 代 [expression]——与 Yomitan 同一语义：Yomitan
+  /// 导入词典时把空读音补成词头（`dictionary-importer.js` 的
+  /// `reading = reading.length > 0 ? reading : expression`），所以 Yomitan 兼容的
+  /// 音频源（local-audio-yomichan、自建 `?kanji={term}&kana={reading}` 一类）从来
+  /// 收不到空读音。本仓的引擎保留空读音（MDX / StarDict / DSL 词典、英语等无读音
+  /// 词典、日语只写假名的词条都是空），以前原样代成空串：`…/{reading}.mp3` 拼成
+  /// `…/.mp3`、按读音查的源一律落空。
   static String expandTemplate({
     required String template,
     required String expression,
     required String reading,
   }) {
+    final String effectiveReading = reading.isEmpty ? expression : reading;
     return template
         .replaceAll('{term}', Uri.encodeComponent(expression))
-        .replaceAll('{reading}', Uri.encodeComponent(reading));
+        .replaceAll('{reading}', Uri.encodeComponent(effectiveReading));
   }
 
   // BUG-1498：远端发音源默认是公网 Cloudflare Worker，用户也可自填任意源；原先是裸

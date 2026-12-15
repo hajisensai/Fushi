@@ -42,6 +42,7 @@ import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import app.fushi.reader.AnkiDroidTarget
+import app.fushi.reader.AnkiUris
 import app.fushi.reader.R
 import com.ichi2.anki.FlashCardsContract
 import kotlinx.coroutines.Dispatchers
@@ -86,8 +87,7 @@ internal data class AnkiDue(
                 if (context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
                     return AnkiDue(Status.NO_PERMISSION, packageName = pkg)
                 }
-                val uri = FlashCardsContract.Deck.CONTENT_ALL_URI.buildUpon()
-                    .authority(AnkiDroidTarget.authorityFor(pkg)).build()
+                val uri = AnkiUris.decksForPackage(pkg)
                 var learn = 0
                 var review = 0
                 var new = 0

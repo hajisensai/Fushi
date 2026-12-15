@@ -9,6 +9,7 @@
 library fushi_anki_core;
 
 export 'src/anki_compact_glossaries.dart';
+export 'src/anki_context_slots.dart';
 export 'src/anki_glossary_css.dart';
 export 'src/anki_media_dedup.dart';
 export 'src/anki_models.dart';
@@ -21,6 +22,7 @@ export 'src/anki_synchronized_clip_template.dart';
 export 'src/anki_template_render.dart';
 export 'src/anki_type_answer.dart';
 export 'src/card_source_link.dart';
+export 'src/card_type.dart';
 export 'src/fushi_card_blocks.dart';
 export 'src/fushi_card_fields.dart';
 export 'src/fushi_field_role.dart';
@@ -36,6 +38,7 @@ export 'src/note_type_default_mappings.dart';
 export 'src/lapis_style_preview.dart';
 export 'src/lapis_styling.dart';
 export 'src/lapis_template_preview.dart';
+export 'src/mining_field_mappings.dart';
 export 'src/mining_request_overrides.dart';
 
 export 'src/anki_video_template.dart';

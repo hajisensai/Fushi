@@ -48,7 +48,7 @@ List<OpDescription> describeLibraryScrapeOps(
       OpParam.storedAddress('detailUrl', description: 'Source page URL.'),
       OpParam.string('source', description: 'Source name; default manual.'),
       OpParam.string('subjectId', description: 'Id within the source.'),
-      OpParam.string(
+      OpParam.readPath(
         'backdropPath',
         description: 'Absolute local image for the landscape backdrop.',
       ),
@@ -56,7 +56,7 @@ List<OpDescription> describeLibraryScrapeOps(
         'backdropUrl',
         description: 'http(s) image URL for the landscape backdrop.',
       ),
-      OpParam.string('logoPath', description: 'Absolute local logo image.'),
+      OpParam.readPath('logoPath', description: 'Absolute local logo image.'),
       OpParam.remoteUrl('logoUrl', description: 'http(s) logo image URL.'),
       OpParam.boolean(
         'replace',

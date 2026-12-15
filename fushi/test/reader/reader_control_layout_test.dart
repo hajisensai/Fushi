@@ -28,6 +28,7 @@ void main() {
         ReaderControlItem.fullscreen,
         ReaderControlItem.bookmarks,
         ReaderControlItem.jumpHistory,
+        ReaderControlItem.floatingLyric,
       ]);
       // 常驻按钮数（不含书名）= 4：返回 + 三颗主操作。
       final int pinned = <ReaderControlSlot>[
@@ -71,6 +72,7 @@ void main() {
         ReaderControlItem.fullscreen,
         ReaderControlItem.bookmarks,
         ReaderControlItem.jumpHistory,
+        ReaderControlItem.floatingLyric,
       ]);
       expect(c.hasBottomItems, isTrue);
     });
@@ -99,11 +101,12 @@ void main() {
         ReaderControlItem.fullscreen,
         ReaderControlItem.settings,
       ]);
-      // 旧 JSON 里没有「书签」（2026-10）与「跳转记录」（2026-11）键：按出厂表
-      // 回填到「更多」，其余按钮一颗不动。
+      // 旧 JSON 里没有「书签」（2026-10）、「跳转记录」（2026-11）与「悬浮字幕」
+      // （2026-12）键：按出厂表回填到「更多」，其余按钮一颗不动。
       expect(d.itemsIn(ReaderControlSlot.overflow), <ReaderControlItem>[
         ReaderControlItem.bookmarks,
         ReaderControlItem.jumpHistory,
+        ReaderControlItem.floatingLyric,
       ]);
       // 往返不漂。
       expect(ReaderControlLayout.decode(d.encode()), d);
@@ -250,6 +253,49 @@ void main() {
         ),
         isFalse,
       );
+    });
+
+    test('悬浮字幕键（反馈 dtjK3Qx_ol）：出厂在「更多」，存量布局缺它时回填，可拖去顶栏 / 底栏', () {
+      for (final ReaderControlLayout base in <ReaderControlLayout>[
+        ReaderControlLayout.defaults,
+        ReaderControlLayout.compactDefaults,
+      ]) {
+        expect(
+          base.core.slotOf(ReaderControlItem.floatingLyric),
+          ReaderControlSlot.overflow,
+        );
+        // 存过的自定义布局（改造前的 JSON 不认识这颗）：回填进「更多」。
+        final ReaderControlLayout stored = ReaderControlLayout.decode(
+          '{"version":1,"slots":{"topLeft":["back"],"topCenter":["title"],'
+          '"topRight":["settings"]}}',
+          fallback: base,
+        );
+        expect(
+          stored.core.slotOf(ReaderControlItem.floatingLyric),
+          ReaderControlSlot.overflow,
+        );
+      }
+      // 用户把它拖到底栏：持久化往返保留位置。
+      final ReaderControlLayout moved = ReaderControlLayout.decode(
+        '{"version":1,"slots":{'
+        '"topLeft":["back"],"topCenter":["title"],"topRight":["settings"],'
+        '"bottomCenter":["floatingLyric"]}}',
+      );
+      expect(
+        moved.core.slotOf(ReaderControlItem.floatingLyric),
+        ReaderControlSlot.bottomCenter,
+      );
+      expect(ReaderControlLayout.decode(moved.encode()), moved);
+      // 移出（removed）后不再回填。
+      final ReaderControlLayout removed = ReaderControlLayout.decode(
+        '{"version":1,"slots":{"topLeft":["back"],"topRight":["settings"]},'
+        '"removed":["floatingLyric"]}',
+      );
+      expect(
+        removed.core.removedItems,
+        contains(ReaderControlItem.floatingLyric),
+      );
+      expect(ReaderControlItem.floatingLyric.isAudiobookTransport, isFalse);
     });
 
     test('返回不进「更多」；其余按钮可进；书名只在顶栏中间', () {

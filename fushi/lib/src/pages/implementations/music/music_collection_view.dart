@@ -395,6 +395,8 @@ class MusicStyledCollection extends StatelessWidget {
     this.gridCardBuilder,
     this.gridDelegate,
     this.gridMaterial,
+    this.wideCardBuilder,
+    this.wideDelegate,
     this.padding = EdgeInsets.zero,
     this.leading,
     this.header,
@@ -418,6 +420,11 @@ class MusicStyledCollection extends StatelessWidget {
 
   /// 原有网格卡的封面材质（专辑 = 方形「唱片」）。
   final ShelfCoverMaterial? gridMaterial;
+
+  /// [MusicViewStyle.wide] 的 4:3 宽封面卡与它的网格几何；两者都给才认 wide，
+  /// 没给（该视图种类没有宽卡片）时 wide 退回单列行。宽卡片不分库页布局，一律排网格。
+  final IndexedWidgetBuilder? wideCardBuilder;
+  final MusicGridDelegateBuilder? wideDelegate;
   final EdgeInsetsGeometry padding;
   final Widget? leading;
   final Widget? header;
@@ -442,7 +449,21 @@ class MusicStyledCollection extends StatelessWidget {
       gridDelegate != null &&
       shellContentLayoutOf(context) == ShellContentLayout.grid;
 
+  bool get _useWideCards =>
+      style == MusicViewStyle.wide &&
+      wideCardBuilder != null &&
+      wideDelegate != null;
+
   Widget _body(BuildContext context, double viewportWidth) {
+    if (_useWideCards) {
+      return SliverGrid(
+        gridDelegate: wideDelegate!(context, viewportWidth),
+        delegate: SliverChildBuilderDelegate(
+          fushiStaggeredItemBuilder(wideCardBuilder!),
+          childCount: itemCount,
+        ),
+      );
+    }
     if (!_useGridCards(context) && !musicCoverBlocksActive(context, style)) {
       return SliverList(
         delegate: SliverChildBuilderDelegate(
@@ -507,7 +528,12 @@ class MusicStyledCollection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => FushiEntranceScope(
-    child: _useGridCards(context)
+    child: _useWideCards
+        ? LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints c) =>
+                _scroll(context, c.maxWidth),
+          )
+        : _useGridCards(context)
         ? LayoutBuilder(
             builder: (BuildContext context, BoxConstraints c) =>
                 _zoomable(context, c.maxWidth, _scroll(context, c.maxWidth)),

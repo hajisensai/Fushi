@@ -506,6 +506,8 @@
   "music_plugin_subtitle": "플러그인 · v$version",
   "music_plugin_tags_show_all": "태그 $count개 모두",
   "music_plugin_unplayable": "재생할 수 없음",
+  "music_plugin_view_wide_cards": "Wide cards",
+  "music_plugin_wide_card_subtitles": "Subs",
   "music_plugins_broken": "플러그인 파일이 수정되었거나 불완전합니다. 다시 설치하세요",
   "music_plugins_cap_lyrics": "가사",
   "music_plugins_cap_lyrics_search": "가사 소스",

@@ -116,6 +116,24 @@ typedef _ToRgbaDart =
 typedef _BgraToRgbaC =
     Int32 Function(Pointer<Uint8>, Size, Size, Uint32, Uint32);
 typedef _BgraToRgbaDart = int Function(Pointer<Uint8>, int, int, int, int);
+typedef _BackdropSubjectC =
+    Int32 Function(
+      Pointer<Uint8>,
+      Size,
+      Uint32,
+      Uint32,
+      Pointer<Double>,
+      Pointer<Int32>,
+    );
+typedef _BackdropSubjectDart =
+    int Function(
+      Pointer<Uint8>,
+      int,
+      int,
+      int,
+      Pointer<Double>,
+      Pointer<Int32>,
+    );
 typedef _MosaicC =
     Int32 Function(
       Pointer<Uint8>,
@@ -128,6 +146,16 @@ typedef _MosaicC =
     );
 typedef _MosaicDart =
     int Function(Pointer<Uint8>, int, int, int, int, Pointer<Int32>, int);
+typedef _SeedColorsC =
+    Int32 Function(
+      Pointer<Uint8>,
+      Size,
+      Uint32,
+      Pointer<Uint32>,
+      Pointer<Uint32>,
+    );
+typedef _SeedColorsDart =
+    int Function(Pointer<Uint8>, int, int, Pointer<Uint32>, Pointer<Uint32>);
 typedef _DhashC =
     Int32 Function(
       Pointer<Uint8>,
@@ -609,6 +637,20 @@ class FushiComputeImage {
     }
   }
 
+  NativeFn<_BackdropSubjectDart>? _backdropSubject;
+
+  NativeFn<_BackdropSubjectDart> get _backdropSubjectFunction {
+    try {
+      return _backdropSubject ??= NativeFn(
+        'ffc_image_backdrop_subject',
+        (String s) => _lib.library
+            .lookupFunction<_BackdropSubjectC, _BackdropSubjectDart>(s),
+      );
+    } on ArgumentError catch (e) {
+      throw _lib.missingSymbols('image backdrop subject', e.message ?? e);
+    }
+  }
+
   NativeFn<_ToPngDart>? _toPng;
 
   NativeFn<_ToPngDart> get _toPngFunction {
@@ -619,6 +661,20 @@ class FushiComputeImage {
       );
     } on ArgumentError catch (e) {
       throw _lib.missingSymbols('image to png', e.message ?? e);
+    }
+  }
+
+  NativeFn<_SeedColorsDart>? _seedColors;
+
+  NativeFn<_SeedColorsDart> get _seedColorsFunction {
+    try {
+      return _seedColors ??= NativeFn(
+        'ffc_image_seed_colors',
+        (String s) =>
+            _lib.library.lookupFunction<_SeedColorsC, _SeedColorsDart>(s),
+      );
+    } on ArgumentError catch (e) {
+      throw _lib.missingSymbols('image seed colors', e.message ?? e);
     }
   }
 
@@ -912,6 +968,69 @@ class FushiComputeImage {
     final int n = width * height * 4;
     return Uint8List(headerBytes + n)
       ..setRange(headerBytes, headerBytes + n, buf.asTypedListOutOfLine(n));
+  }
+
+  /// 横版背景图里主体的水平位置（`ffc_image_backdrop_subject`，判据与阈值见
+  /// native/fushi_compute/src/image/backdrop.rs）：[rgba] 是行紧排的非预乘 RGBA8888
+  /// （[width] × [height]，通常是缩到长边 160 像素的小图）。认出主体返回它的重心与左右缘
+  /// （占图宽的比例，0 = 左缘，`start <= center <= end`）；没有清楚的主体（满幅照片、空图、
+  /// 前景铺满、主体过宽、图太小）返回 null。
+  ///
+  /// 尺寸非正或 [rgba] 不够 `width * height * 4` 字节是调用方的错，抛 [ContractError]。
+  ({double center, double start, double end})? backdropSubject(
+    Uint8List rgba,
+    int width,
+    int height,
+  ) {
+    if (width <= 0 || height <= 0 || rgba.length < width * height * 4) {
+      throw ContractError(
+        'expected ${width * height * 4} RGBA bytes for ${width}x$height, '
+        'got ${rgba.length}',
+      );
+    }
+    final NativeFn<_BackdropSubjectDart> call = _backdropSubjectFunction;
+    final int n = width * height * 4;
+    final Pointer<Uint8> src = NativeScratch.input.reserve(n);
+    src.asTypedListOutOfLine(n).setRange(0, n, rgba);
+    // 输出槽：3 个 f64（重心 / 左缘 / 右缘）后接 1 个 i32（认出主体与否）。
+    final Pointer<Uint8> out = NativeScratch.output.reserve(32);
+    final Pointer<Double> values = out.cast<Double>();
+    final Pointer<Int32> found = (out + 24).cast<Int32>();
+    _check(call, (f) => f(src, n, width, height, values, found));
+    if (found.value == 0) return null;
+    return (center: values[0], start: values[1], end: values[2]);
+  }
+
+  /// 一次最多要的候选种子色个数（`ffc_image_seed_colors` 的 `MAX_DESIRED`：量化最多出
+  /// 这么多个颜色）。
+  static const int seedColorsMaxDesired = 128;
+
+  /// 从非预乘 RGBA8888 像素（每像素 4 字节，不需要行列信息）里取最多 [desired] 个候选主题
+  /// 种子色（`ffc_image_seed_colors`：Celebi 量化 + Score，算法与口径见
+  /// native/fushi_compute/src/image/seed_color.rs）。返回 ARGB（alpha 恒 0xFF），按适合程度
+  /// 排序、彼此色相错开；整张图都是灰阶时只有一个灰；没有可用像素（全透明 / 空输入）返回空表。
+  ///
+  /// 112×112 的图约 8～18 ms，放后台 isolate 调。[desired] 不在 `1..=seedColorsMaxDesired`
+  /// 抛 [ContractError]。
+  List<int> seedColors(Uint8List rgba, int desired) {
+    if (desired < 1 || desired > seedColorsMaxDesired) {
+      throw ContractError.value(
+        desired,
+        'desired',
+        'must be 1..$seedColorsMaxDesired',
+      );
+    }
+    final NativeFn<_SeedColorsDart> call = _seedColorsFunction;
+    final int n = rgba.length;
+    final Pointer<Uint8> src = NativeScratch.input.reserve(n);
+    src.asTypedListOutOfLine(n).setRange(0, n, rgba);
+    // 输出槽：desired 个 u32（候选色）后接 1 个 u32（实际个数）。
+    final Pointer<Uint32> out = NativeScratch.output
+        .reserve((desired + 1) * 4)
+        .cast<Uint32>();
+    final Pointer<Uint32> count = out + desired;
+    _check(call, (f) => f(src, n, desired, out, count));
+    return <int>[for (int i = 0; i < count.value; i++) out[i]];
   }
 
   /// 就地给 RGBA8888 缓冲 [rgba] 打码。[rects] 每项是已夹进图像的像素范围

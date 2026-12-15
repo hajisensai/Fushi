@@ -425,7 +425,8 @@ class ReaderFushiSource extends ReaderMediaSource {
 
   // HBK-AUDIT-127: percent-encode the href when building the URL so it is
   // symmetric with the consumer side, which decodes the whole post-'/epub/'
-  // path with Uri.decodeComponent (reader_fushi_page.dart, epub_book.dart).
+  // path once through `epubPathOfResourceUrlPath` (fushi_engine epub_book.dart,
+  // BUG-6206) — [href] must therefore be the already-decoded path.
   // Encoding per path segment (and rejoining with '/') preserves the path
   // structure while escaping spaces and literal '%' (which a raw href would
   // leave to be mis-decoded or to throw on decode). Mirrors fontUrl's encoding.
@@ -443,6 +444,20 @@ class ReaderFushiSource extends ReaderMediaSource {
       return '$kResourceScheme://$kHost/fonts/$encoded';
     }
     return 'https://$kHost/fonts/$encoded';
+  }
+
+  /// [fontUrl] 的反向：`/fonts/` 之后那一段（整段 [Uri.encodeComponent] 过的盘上绝对
+  /// 路径）→ 字体文件路径。[fontUrl] 只会写出合法转义，解不开说明 URL 不是我们发的，
+  /// 返回 null 由拦截器拒绝（不抛错）。字体路径是本机盘上路径，与 EPUB 书内引用无关，
+  /// 所以不走 `decodeEpubHrefComponent` 的「坏转义退回原文」口径。
+  static String? fontPathOfUrlSegment(String segment) {
+    try {
+      return Uri.decodeComponent(segment);
+    } on ArgumentError {
+      return null;
+    } on FormatException {
+      return null;
+    }
   }
 
   // BUG-097: decide whether a navigation URL belongs to the OS browser. Internal
@@ -2815,8 +2830,9 @@ class ReaderFushiSource extends ReaderMediaSource {
   bool get audiobookTextLeads =>
       audiobookLinkDirection == kAudiobookLinkDirectionText;
 
-  /// 分页模式「跨页句子」：[kAudiobookPageSplitPageEdge]（默认，读到页边就翻）或
-  /// [kAudiobookPageSplitNextSentence]（等下一句再翻）。全局偏好，见
+  /// 分页模式「跨页句子」：[kAudiobookPageSplitPageEdge]（默认，读到页边就翻）、
+  /// [kAudiobookPageSplitNextSentence]（等下一句再翻）或
+  /// [kAudiobookPageSplitLineAdvance]（按行推进，不翻整页）。全局偏好，见
   /// `media/audiobook/audiobook_follow_style.dart`。
   String get audiobookPageSplitFollow => getPreference<String>(
     key: 'audiobook_page_split_follow',
@@ -3187,11 +3203,11 @@ class ReaderFushiSource extends ReaderMediaSource {
     await setCustomFonts(list);
   }
 
-  ({String fontFamily, String fontFaces}) buildCustomFontCss() {
+  ReaderFontCss buildCustomFontCss() {
     return customFontCssForEntries(customFonts);
   }
 
-  static ({String fontFamily, String fontFaces}) customFontCssForEntries(
+  static ReaderFontCss customFontCssForEntries(
     Iterable<Map<String, dynamic>> fonts, {
     Iterable<String> allowedDirectories = const <String>[],
   }) => ReaderSettings.customFontCssForEntries(

@@ -40,5 +40,13 @@
       "slots": 1,
       "capabilities": []
     }
-  ]
+  ],
+  "autoGate": {
+    "enabled": false,
+    "checkout": "/absolute/path/to/the/main/checkout",
+    "repo": "hajisensai/Fushi",
+    "base": "develop",
+    "pollSeconds": 120,
+    "maxRunning": 2
+  }
 }

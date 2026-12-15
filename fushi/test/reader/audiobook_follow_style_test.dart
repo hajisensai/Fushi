@@ -22,6 +22,9 @@ import '../helpers/reader_engine_sources.dart';
 ///   （`audioCuePageSplit`），分界前的字在句首页的正文框里、分界那个字不在；
 ///   `revealAudioCueTail` 恰好前进一页并让后半截露出来；同一句再揭示停在后半截页，
 ///   `dropAudioCueTail` 后回到句首页；整句在一页里的句子不报分界。
+/// * 分页「按行推进」（拍板 WAOxWX1qp3）：开关开着时逐句揭示，没整句落在本页的句子只
+///   让出装得下它的行数——视口仍在整页网格上、整句进页、刚读完的上一句还在页内；本来就
+///   整句在页内的句子一行不动；开了翻页动效时走行移快照动画；开关关掉回到整页翻。
 /// * 连续「整行对齐」（方案 B）：句子不在正文带内时，句首所在行的行框起始边对齐
 ///   正文起始边；整句已在带内时再揭示不滚；开关关掉时仍是旧的 15% 边距跟随。
 void main() {
@@ -53,6 +56,9 @@ void main() {
     required String writingMode,
     required String viewMode,
     required bool lineAlign,
+    bool lineAdvance = false,
+    bool animated = false,
+    int sentencesPerParagraph = 30,
   }) async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
@@ -70,6 +76,7 @@ void main() {
               'src: url("${dataUri('test/reader/fixtures/eink_cjk_subset.woff2')}") '
               'format("woff2"); }',
           fontFamily: '"$_fixtureFamily"',
+          paginatedLineFlow: lineAdvance,
         ).replaceAll(
           ReaderCustomFontCss.resourceUrl(
             ReaderVerticalPunctuationFont.urlPath,
@@ -84,7 +91,9 @@ void main() {
     final StringBuffer body = StringBuffer();
     int start = 0;
     for (int i = 0; i < texts.length; i++) {
-      if (i % 30 == 0) body.write(i == 0 ? '<p>' : '</p><p>');
+      if (i % sentencesPerParagraph == 0) {
+        body.write(i == 0 ? '<p>' : '</p><p>');
+      }
       body.write('${texts[i]}。');
       cues.add(<String, Object>{
         'id': 'c$i',
@@ -112,6 +121,9 @@ void main() {
       'vnPreserveDialogue': true,
       'vnMergeCrossScreenSentenceAudioCues': false,
       'audiobookLineAlignFollow': lineAlign,
+      'audiobookPageLineAdvance': lineAdvance,
+      if (animated) 'pageTurnAnimation': 'slide',
+      if (animated) 'pageTurnDurationMs': 120,
       'navigationGeneration': 1,
       'revealedKeys': <String>[],
       'blurImages': false,
@@ -141,6 +153,7 @@ void main() {
       }
       final List<Map<String, String>> paginated = <Map<String, String>>[];
       final List<Map<String, String>> continuous = <Map<String, String>>[];
+      final List<Map<String, String>> lineAdvance = <Map<String, String>>[];
       for (final String writingMode in <String>[
         'vertical-rl',
         'horizontal-tb',
@@ -161,10 +174,27 @@ void main() {
             lineAlign: true,
           ),
         });
+        for (final bool animated in <bool>[false, true]) {
+          lineAdvance.add(<String, String>{
+            'name':
+                '$writingMode/paginated line advance'
+                '${animated ? ' (animated)' : ''}',
+            'html': await page(
+              writingMode: writingMode,
+              viewMode: 'paginated',
+              lineAlign: true,
+              lineAdvance: true,
+              animated: animated,
+              // 短段落：段间距让各页行数不齐，复核 / 再挪那条路才走得到。
+              sentencesPerParagraph: 4,
+            ),
+          });
+        }
       }
       final Map<String, Object> payload = <String, Object>{
         'paginated': paginated,
         'continuous': continuous,
+        'lineAdvance': lineAdvance,
       };
       // 留一份给本机直接 `node test/reader/audiobook_follow_style_harness.mjs < 它` 调试。
       File(
@@ -174,7 +204,7 @@ void main() {
         nodeExe,
         'test/reader/audiobook_follow_style_harness.mjs',
         payload,
-        timeout: const Duration(seconds: 100),
+        timeout: const Duration(seconds: 200),
       );
       if (run.exitCode == 77) {
         markTestSkipped('Chrome unavailable: ${run.stdout}');
@@ -183,10 +213,12 @@ void main() {
       expect(run.exitCode, 0, reason: '${run.stdout}\n${run.stderr}');
       expect(
         run.stdout,
-        contains('PASS 2 paginated pages, 2 continuous pages'),
+        contains(
+          'PASS 2 paginated pages, 2 continuous pages, 4 line advance pages',
+        ),
       );
     },
-    timeout: const Timeout(Duration(seconds: 150)),
+    timeout: const Timeout(Duration(seconds: 260)),
   );
 }
 

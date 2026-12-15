@@ -871,7 +871,6 @@ class _MusicKaraokeStagePageState extends ConsumerState<MusicKaraokeStagePage>
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState navigator = Navigator.of(context);
     final LyricTimeline? lyrics = _lyrics?.timeline;
     final List<MusicKaraokeOverlay> overlays = musicKaraokeAvailableOverlays(
       hasRawAss: _assPath != null,
@@ -926,13 +925,7 @@ class _MusicKaraokeStagePageState extends ConsumerState<MusicKaraokeStagePage>
               child: FushiFloatingTopBar(
                 title: widget.track.title,
                 adaptiveOverflow: true,
-                leading: <FushiToolbarItem>[
-                  FushiToolbarItem(
-                    icon: FushiIcons.back,
-                    label: MaterialLocalizations.of(context).backButtonTooltip,
-                    onPressed: () => unawaited(navigator.maybePop()),
-                  ),
-                ],
+                leading: <FushiToolbarItem>[fushiBackToolbarItem(context)],
                 actions: <List<FushiToolbarItem>>[controls],
               ),
             ),

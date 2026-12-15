@@ -68,6 +68,7 @@ class ReaderEngineConfig {
     required this.vnMergeCrossScreenSentenceAudioCues,
     this.sentenceAudioCuesJson,
     this.audiobookLineAlignFollow = false,
+    this.audiobookPageLineAdvance = false,
     this.seamlessChapters = false,
     this.seamlessChapterIndex = -1,
     this.seamlessChapterOrder = const <ReaderSeamlessChapterEntry>[],
@@ -178,6 +179,11 @@ class ReaderEngineConfig {
   /// 行框起始边滚到正文起始边。false = 旧的「离屏边 15% 就滚」。只连续 shell 读，可热更新。
   final bool audiobookLineAlignFollow;
 
+  /// 分页模式有声书跟读是否「按行推进」（拍板 WAOxWX1qp3，偏好
+  /// `audiobook_page_split_follow` == `line_advance`）：当前句没有整句落在本页时只让出
+  /// 装得下它的行数，不翻整页。只分页 shell 读，可热更新。
+  final bool audiobookPageLineAdvance;
+
   // ── 连续模式章节无缝衔接（反馈 R7k887yaJI ③，只连续 shell 读）────────────
   /// 是否在本文档里挂邻章（`reader_seamless_chapters_script.dart`）。只在「连续模式 +
   /// 开关开 + 非双页文档」时为 true（[readerSeamlessChaptersActive]）；false 时 JS 侧
@@ -245,6 +251,7 @@ class ReaderEngineConfig {
     'vnPreserveDialogue': vnPreserveDialogue,
     'vnMergeCrossScreenSentenceAudioCues': vnMergeCrossScreenSentenceAudioCues,
     'audiobookLineAlignFollow': audiobookLineAlignFollow,
+    'audiobookPageLineAdvance': audiobookPageLineAdvance,
     'seamlessChapters': seamlessChapters,
     'seamlessChapterIndex': seamlessChapterIndex,
     'seamlessChapterOrder': <Map<String, Object?>>[
@@ -291,6 +298,7 @@ class ReaderEngineConfig {
     int? continuousTurnPullPx,
     bool? continuousTurnPinMidGesture,
     bool? audiobookLineAlignFollow,
+    bool? audiobookPageLineAdvance,
   }) {
     final String patch = jsonEncode(<String, Object?>{
       'marginTop': marginTop,
@@ -312,6 +320,8 @@ class ReaderEngineConfig {
         'continuousTurnPinMidGesture': continuousTurnPinMidGesture,
       if (audiobookLineAlignFollow != null)
         'audiobookLineAlignFollow': audiobookLineAlignFollow,
+      if (audiobookPageLineAdvance != null)
+        'audiobookPageLineAdvance': audiobookPageLineAdvance,
     });
     return '(window.__fushiEngine && window.__fushiEngine.updateLive) '
         '? window.__fushiEngine.updateLive($patch) : false;';

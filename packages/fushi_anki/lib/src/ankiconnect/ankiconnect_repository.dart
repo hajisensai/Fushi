@@ -10,6 +10,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 import '../anki_media_dedup.dart';
 import '../anki_media_naming.dart';
 import '../anki_local_media.dart' show writeAnkiMediaStagingFile;
+import '../anki_context_slots.dart';
 import '../anki_models.dart';
 import '../anki_remote_media_http.dart';
 import '../anki_note_type_definition.dart';
@@ -284,6 +285,11 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   Future<AnkiConnectService> _getService() async =>
       _serviceForSettings(await loadSettings());
 
+  /// AnkiConnect 此刻在配置的地址上答话（`version`，不弹窗、不开 Anki）。
+  @override
+  Future<bool> probeLocalAnkiPresent() async =>
+      (await _getService()).isAvailable();
+
   /// 集合级长任务（媒体去重、卡组新卡重排）用的服务：同一组连接设置，单请求
   /// 预算换成 [AnkiConnectService.kLongTaskTimeout]。不改缓存实例——制卡等交互
   /// 路径仍要 10 秒内失败（BUG-2824）。
@@ -535,6 +541,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
           noteId: noteId,
           deckName: deck.name,
           audioWarning: audioWarning,
+          noteTypeFallback: loaded.noteTypeFallbackFor(payload.overrides),
         );
       } on AnkiConnectDuplicateException {
         await mediaTransaction.rollback();
@@ -784,10 +791,14 @@ class AnkiConnectRepository extends BaseAnkiRepository {
           'overwrite a card of a different note type.',
         );
       }
+      // 反馈 u1ikGj0ams：这种笔记类型选了「追加语境」时不覆写，写进下一个空编号槽
+      // （下面 [planAppendContext]）；「覆写哪些字段」只管覆写，此时不参与。
+      final String? existingModel = existing.modelName ?? targetModel;
+      final bool append = settings.appendsContextFor(existingModel);
       // 拍板 lt2wobUYfE：一个字段都没勾就不渲染、不写，直接拒绝。
-      final Set<String>? onlyFields = settings.overwriteFieldsFor(
-        existing.modelName ?? targetModel,
-      );
+      final Set<String>? onlyFields = append
+          ? null
+          : settings.overwriteFieldsFor(existingModel);
       final MineOutcome? noneSelected = rejectNoOverwriteFieldsSelectedOutcome(
         onlyFields,
       );
@@ -812,19 +823,33 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         keepEmpty: true,
       );
       final RenderedMinedFields rendered = prepared.rendered;
-      final Map<String, String> toWrite = BaseAnkiRepository.fieldsForOverwrite(
-        existingFieldNames: existingFields.keys,
-        rendered: rendered.fields,
-        onlyFields: onlyFields,
-      );
+      final Map<String, String> toWrite;
+      if (append) {
+        switch (planAppendContext(
+          existingFields: existingFields,
+          rendered: rendered.fields,
+        )) {
+          case final AnkiAppendContextRejected rejected:
+            return rejected.toOutcome();
+          case AnkiAppendContextWrite(:final Map<String, String> fields):
+            toWrite = fields;
+        }
+      } else {
+        toWrite = BaseAnkiRepository.fieldsForOverwrite(
+          existingFieldNames: existingFields.keys,
+          rendered: rendered.fields,
+          onlyFields: onlyFields,
+        );
 
-      // 要写的字段渲染皆空白说明会把它们（整卡覆写时 = 整卡）清空——拒绝。部分字段
-      // 有内容时按覆盖语义替换（空字段随之清空，Never break userspace 见 BUG-858）。
-      final MineOutcome? empty = BaseAnkiRepository.rejectEmptyOverwrite(
-        toWrite,
-        onlyFields: onlyFields,
-      );
-      if (empty != null) return empty;
+        // 要写的字段渲染皆空白说明会把它们（整卡覆写时 = 整卡）清空——拒绝。部分
+        // 字段有内容时按覆盖语义替换（空字段随之清空，Never break userspace 见
+        // BUG-858）。
+        final MineOutcome? empty = BaseAnkiRepository.rejectEmptyOverwrite(
+          toWrite,
+          onlyFields: onlyFields,
+        );
+        if (empty != null) return empty;
+      }
 
       // BUG-2606：与 [mineEntry] 同一组标签、同一个 helper——覆盖后的卡不该比新制
       // 的少 `fushi` / 分类 / 书名标签。

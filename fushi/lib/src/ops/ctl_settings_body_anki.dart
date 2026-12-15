@@ -940,6 +940,7 @@ Future<Object?> _createLapis(
       LapisSetupOutcome.failed => t.anki_create_lapis_failed(
         error: result.message ?? '',
       ),
+      LapisSetupOutcome.superseded => t.anki_create_lapis_superseded,
     },
     if (result.code != null) 'code': result.code,
   };

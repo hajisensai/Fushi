@@ -274,6 +274,11 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      // 删 Profile 的离开通知记账（发件箱 + 已读集合），删了就丢提醒。
+      'srs_departures.json': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'srs_rwkv': (StorageCategoryId.models, StorageEntryDeletability.no),
       'gpt_sovits': (StorageCategoryId.models, StorageEntryDeletability.no),
       'irodori_tts': (StorageCategoryId.models, StorageEntryDeletability.no),
@@ -290,6 +295,10 @@ void main() {
       'srs_backups': (StorageCategoryId.database, StorageEntryDeletability.no),
       'combo_migration_backups': (
         StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'dictionary_script_storage': (
+        StorageCategoryId.dictionaries,
         StorageEntryDeletability.no,
       ),
       'sync-data': (StorageCategoryId.database, StorageEntryDeletability.no),

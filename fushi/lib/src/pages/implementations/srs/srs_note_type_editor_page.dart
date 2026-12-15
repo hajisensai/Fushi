@@ -53,6 +53,7 @@ enum _ItemAction { rename, moveUp, moveDown, delete }
 String srsTemplatePresetLabel(SrsTemplatePresetKind kind) => switch (kind) {
   SrsTemplatePresetKind.reverse => t.srs_template_preset_reverse,
   SrsTemplatePresetKind.listening => t.srs_template_preset_listening,
+  SrsTemplatePresetKind.cloze => t.srs_template_preset_cloze,
   SrsTemplatePresetKind.blank => t.srs_template_preset_blank,
 };
 
@@ -76,6 +77,13 @@ String srsTemplatePresetSubtitle(SrsTemplatePreset p) {
               audio: name(p.audio),
               term: name(p.term),
             ),
+    SrsTemplatePresetKind.cloze =>
+      p.missingField
+          ? t.srs_template_preset_cloze_missing
+          : t.srs_template_preset_cloze_desc(
+              sentence: name(p.sentence),
+              term: name(p.term),
+            ),
     SrsTemplatePresetKind.blank => t.srs_template_preset_blank_desc,
   };
 }
@@ -83,6 +91,7 @@ String srsTemplatePresetSubtitle(SrsTemplatePreset p) {
 IconData _presetIcon(SrsTemplatePresetKind kind) => switch (kind) {
   SrsTemplatePresetKind.reverse => FushiIcons.swap,
   SrsTemplatePresetKind.listening => FushiIcons.volumeUp,
+  SrsTemplatePresetKind.cloze => FushiIcons.visibilityOff,
   SrsTemplatePresetKind.blank => FushiIcons.edit,
 };
 
@@ -453,7 +462,7 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
     ]),
   );
 
-  /// 加模板：先选这张卡考什么（[srsTemplatePresets]：反向 / 听力 / 空白，按字段自动映射），再起名、确认
+  /// 加模板：先选这张卡考什么（[srsTemplatePresets]：反向 / 听力 / 挖空 / 空白，按字段自动映射），再起名、确认
   /// 会出多少张卡。不再照抄第一个模板：照抄 = 同一道题考两遍、两张卡各自排期（Discord 反馈）。
   Future<void> _addTemplate(SrsNoteTypeView type) async {
     if (type.isCloze) {
@@ -545,6 +554,7 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
     final String? n = switch (kind) {
       SrsTemplatePresetKind.reverse => t.srs_template_preset_reverse_name,
       SrsTemplatePresetKind.listening => t.srs_template_preset_listening_name,
+      SrsTemplatePresetKind.cloze => t.srs_template_preset_cloze_name,
       SrsTemplatePresetKind.blank => null,
     };
     return n != null && _validateTemplate(type, n) == null
@@ -766,7 +776,6 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
 
   Widget _buildTopBar(BuildContext context, String title) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -776,14 +785,7 @@ class _SrsNoteTypeEditorPageState extends ConsumerState<SrsNoteTypeEditorPage> {
       ),
       child: FushiFloatingTopBar(
         title: title,
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
       ),
     );
   }

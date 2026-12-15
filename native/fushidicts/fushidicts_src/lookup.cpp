@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <cstdlib>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -156,6 +157,78 @@ std::string explicit_rules(std::string_view rules) {
   }
 }
 
+// 以空格分隔的词数（BUG-6174 打平时的次级键）。
+int count_words(std::string_view text) {
+  int n = 0;
+  bool in_word = false;
+  for (const char c : text) {
+    if (c == ' ') {
+      in_word = false;
+    } else if (!in_word) {
+      in_word = true;
+      ++n;
+    }
+  }
+  return n;
+}
+
+// 重定向的 rule 文本是否说「这是一个屈折形」（BUG-6175）。wty / kaikki 的 form-of 行把
+// kaikki 的标准标签原样写进 rule（语言无关的英文标签：`past participle`、`plural`、
+// `third-person singular present indicative simple`、`comparative` …，几条标签有时被
+// 拼成一串 `past past participle simple and`），这里只认这套屈折标签词；`alt-of`、
+// `alternative`、`misspelling`、`abbreviation`、LDOCE 的 `redirect`、Jitendex 的
+// `alternative kanji`、wty-zh 的 `redirected from X`（X 是原页标题，可能恰好含这些词，
+// 整条跳过）都不算。
+bool is_inflection_label(std::string_view label) {
+  static constexpr std::string_view kInflectionTags[] = {
+      "past",       "participle",      "plural",      "present",   "singular",
+      "gerund",     "indicative",      "subjunctive", "preterite", "comparative",
+      "superlative", "third-person",   "second-person", "first-person", "first/second/third-person",
+  };
+  if (label.starts_with("redirected from")) return false;
+  constexpr std::string_view kSpace = " \t\n\v\f\r";
+  std::size_t pos = 0;
+  while (true) {
+    const std::size_t begin = label.find_first_not_of(kSpace, pos);
+    if (begin == std::string_view::npos) return false;
+    std::size_t end = label.find_first_of(kSpace, begin);
+    if (end == std::string_view::npos) end = label.size();
+    const std::string_view token = label.substr(begin, end - begin);
+    if (std::ranges::find(kInflectionTags, token) != std::end(kInflectionTags)) return true;
+    pos = end;
+  }
+}
+
+// 两行词性是否相容（BUG-6172，跟随重定向时核对目标行）：落在同一变形条件里
+// （rules_to_conditions 有交集，n 与 np 这类父子条件算相容），或带同一个词性标记（pron /
+// prep 这类变形表里没有的词性）。任一方是通配 "*" 恒相容。切分口径同 explicit_rules。
+bool rows_share_pos(const Deinflector& deinflector, std::string_view a, std::string_view b) {
+  const uint64_t ca = deinflector.rules_to_conditions(a);
+  const uint64_t cb = deinflector.rules_to_conditions(b);
+  if (ca == ~uint64_t{0} || cb == ~uint64_t{0} || (ca & cb) != 0) return true;
+  constexpr std::string_view kSpace = " \t\n\v\f\r";
+  auto contains_token = [&](std::string_view rules, std::string_view token) {
+    std::size_t pos = 0;
+    while (true) {
+      const std::size_t begin = rules.find_first_not_of(kSpace, pos);
+      if (begin == std::string_view::npos) return false;
+      std::size_t end = rules.find_first_of(kSpace, begin);
+      if (end == std::string_view::npos) end = rules.size();
+      if (rules.substr(begin, end - begin) == token) return true;
+      pos = end;
+    }
+  };
+  std::size_t pos = 0;
+  while (true) {
+    const std::size_t begin = a.find_first_not_of(kSpace, pos);
+    if (begin == std::string_view::npos) return false;
+    std::size_t end = a.find_first_of(kSpace, begin);
+    if (end == std::string_view::npos) end = a.size();
+    if (contains_token(b, a.substr(begin, end - begin))) return true;
+    pos = end;
+  }
+}
+
 // 扫描窗口内紧跟在候选 [candidate_bytes] 之后的码点；候选到窗口末尾时为 0。只看窗口内
 // 的文本，理由同 protected_structure_follows。已知限制：候选恰好到窗口末尾（窗口在片假名
 // 词中间截断）时取不到下一个字，片假名词边界保护对这个候选不生效；通常还有更短的候选
@@ -177,6 +250,12 @@ char32_t next_char_in_window(std::string_view window, std::size_t candidate_byte
 bool more_direct(std::size_t trace_a, int steps_a, std::size_t trace_b, int steps_b) {
   if (trace_a != trace_b) return trace_a < trace_b;
   return steps_a < steps_b;
+}
+
+// more_direct 的变形链长：不带 rule 的重定向跳转也算一步（BUG-6199，见
+// LookupResult::unlabeled_redirect）。result_map 同键取舍与排序比较器都经它算，口径一致。
+std::size_t redirect_chain_length(std::size_t trace_size, int unlabeled_redirect) {
+  return trace_size + static_cast<std::size_t>(unlabeled_redirect);
 }
 }
 
@@ -295,33 +374,104 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
         std::string form_of;
         std::vector<TransformGroup> trace;
         int language;
+        bool unlabeled;  // 重定向没带 rule 文本，trace 与源词条的相同（见 unlabeled_redirect）
+        std::string source_dict;   // 重定向行所在的词典
+        std::string source_rules;  // 重定向行自己的词性 rules（GlossaryEntry::rules）
       };
       std::vector<RedirectTarget> redirect_targets;
 
+      // 见下方跟随重定向处（BUG-6172）。
+      auto redirect_lands = [&](const std::vector<TermResult>& terms, const std::string& source_dict,
+                                const std::string& source_rules) {
+        const std::string source_pos = explicit_rules(source_rules);
+        bool any_row = false;          // 本词典收了目标
+        bool same_pos_row = false;     // 本词典对目标有词性相容的行
+        bool same_pos_lemma = false;   // ……且其中有正式释义
+        bool any_lemma = false;        // 本词典对目标有任何正式释义
+        for (const TermResult& term : terms) {
+          for (const GlossaryEntry& g : term.glossaries) {
+            if (g.dict_name != source_dict) continue;
+            const bool pos_match = !source_pos.empty() && rows_share_pos(deinflector_, source_pos, g.rules);
+            const bool is_redirect =
+                redirect_check_needed(g) &&
+                fushi::redirect_glossary::parse(
+                    DictionaryQuery::decompress_glossary(g.compressed_data, g.compressed_size, g.zstd_dict))
+                    .has_value();
+            any_row = true;
+            same_pos_row = same_pos_row || pos_match;
+            same_pos_lemma = same_pos_lemma || (pos_match && !is_redirect);
+            any_lemma = any_lemma || !is_redirect;
+          }
+        }
+        if (!any_row) return true;
+        return same_pos_row ? same_pos_lemma : any_lemma;
+      };
+
       // 把查库命中并入 result_map：纯重定向 glossary 摘掉（记下目标，跟随时 [follow]
       // 为真才记——Yomitan 只跟一层），摘空的词条不入结果。
+      //
+      // BUG-6199：经变形还原（[trace] 非空）查到的键已经被当成原形了。同一本词典对这个
+      // 键另有正式释义时，它就是那本词典里的一个原形，不再跟随它的重定向——那些重定向说的
+      // 是「这个键本身又是别的词的变形 / 异体」，接在变形还原后面就成了两层变形：
+      // running →(ing) run →(run 是 rin 的过去分词) rin、houses →(复数) house →(异体)
+      // housekey。只有这本词典里这个键**只剩**重定向（释义全在目标词条上：LDOCE 的
+      // brush off → brush somebody/something off、Jitendex 的异体词条）才跟随，否则这本
+      // 词典查不出任何东西。原样命中（trace 为空，含大小写等预处理）照旧全跟随：
+      // better 本身就是 good 的比较级。哪些行算数已由 filter_by_pos 逐行把过词性关。
       auto merge_terms = [&](std::vector<TermResult>& terms, const std::string& query_text,
-                             const std::vector<TransformGroup>& trace, int language, bool follow) {
+                             const std::vector<TransformGroup>& trace, int language, bool follow,
+                             int unlabeled_redirect = 0) {
         for (auto& term : terms) {
-          std::erase_if(term.glossaries, [&](const GlossaryEntry& g) {
-            if (!redirect_check_needed(g)) return false;
-            auto redirects = fushi::redirect_glossary::parse(
+          std::vector<std::optional<std::vector<fushi::redirect_glossary::Redirect>>> redirects(
+              term.glossaries.size());
+          bool any_redirect = false;
+          for (std::size_t i = 0; i < term.glossaries.size(); ++i) {
+            const GlossaryEntry& g = term.glossaries[i];
+            if (!redirect_check_needed(g)) continue;
+            redirects[i] = fushi::redirect_glossary::parse(
                 DictionaryQuery::decompress_glossary(g.compressed_data, g.compressed_size, g.zstd_dict));
-            if (!redirects) return false;
+            any_redirect = any_redirect || redirects[i].has_value();
+          }
+          if (any_redirect) {
             if (follow) {
-              for (auto& redirect : *redirects) {
-                if (redirect.form_of == term.expression) continue;
-                std::vector<TransformGroup> chained = trace;
-                for (auto& rule : redirect.rules) {
-                  chained.push_back(TransformGroup{.name = std::move(rule), .description = {}});
+              auto defined_in_same_dict = [&](const GlossaryEntry& source) {
+                for (std::size_t i = 0; i < term.glossaries.size(); ++i) {
+                  if (!redirects[i] && term.glossaries[i].dict_name == source.dict_name) return true;
                 }
-                redirect_targets.push_back({.form_of = std::move(redirect.form_of),
-                                            .trace = std::move(chained),
-                                            .language = language});
+                return false;
+              };
+              for (std::size_t i = 0; i < term.glossaries.size(); ++i) {
+                if (!redirects[i]) continue;
+                if (!trace.empty() && defined_in_same_dict(term.glossaries[i])) continue;
+                for (auto& redirect : *redirects[i]) {
+                  if (redirect.form_of == term.expression) continue;
+                  // BUG-6175：经变形还原查到的键已被当成原形，再跟随「它是 X 的过去分词 /
+                  // 复数 / 比较级」就是第二层屈折（seeded →(past) seed →(wty-en-zh：seed 是
+                  // see 的过去分词) see）。只挡带屈折标签的；异体、拼写变体、LDOCE 短语
+                  // 重定向这类不改变形层数的照旧跟随（见 is_inflection_label）。
+                  if (!trace.empty() && std::ranges::any_of(redirect.rules, is_inflection_label)) continue;
+                  std::vector<TransformGroup> chained = trace;
+                  for (auto& rule : redirect.rules) {
+                    chained.push_back(TransformGroup{.name = std::move(rule), .description = {}});
+                  }
+                  const bool unlabeled = redirect.rules.empty();
+                  redirect_targets.push_back({.form_of = std::move(redirect.form_of),
+                                              .trace = std::move(chained),
+                                              .language = language,
+                                              .unlabeled = unlabeled,
+                                              .source_dict = term.glossaries[i].dict_name,
+                                              .source_rules = term.glossaries[i].rules});
+                }
               }
             }
-            return true;
-          });
+            std::size_t kept = 0;
+            for (std::size_t i = 0; i < term.glossaries.size(); ++i) {
+              if (redirects[i]) continue;
+              if (kept != i) term.glossaries[kept] = std::move(term.glossaries[i]);
+              ++kept;
+            }
+            term.glossaries.resize(kept);
+          }
           if (term.glossaries.empty()) continue;
 
           // deduplicate glossaries
@@ -339,7 +489,8 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
                                         .deinflected = query_text,
                                         .trace = trace,
                                         .term = std::move(term),
-                                        .preprocessor_steps = variant.steps};
+                                        .preprocessor_steps = variant.steps,
+                                        .unlabeled_redirect = unlabeled_redirect};
               continue;
             }
             if (kansai_short_match_wins(scan_window, held_result.matched.size(), held_result.trace,
@@ -361,20 +512,23 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
             //（more_direct）。同一变体内（步数相同）仍是先到先得。
             if (incoming > held ||
                 (incoming == held && variant.steps != it->second.preprocessor_steps &&
-                 more_direct(trace.size(), variant.steps, it->second.trace.size(),
+                 more_direct(redirect_chain_length(trace.size(), unlabeled_redirect), variant.steps,
+                             redirect_chain_length(it->second.trace.size(), it->second.unlabeled_redirect),
                              it->second.preprocessor_steps))) {
               it->second = LookupResult{.matched = search_str,
                                         .deinflected = query_text,
                                         .trace = trace,
                                         .term = std::move(term),
-                                        .preprocessor_steps = variant.steps};
+                                        .preprocessor_steps = variant.steps,
+                                        .unlabeled_redirect = unlabeled_redirect};
             }
           } else {
             result_map.emplace(key, LookupResult{.matched = search_str,
                                                  .deinflected = query_text,
                                                  .trace = trace,
                                                  .term = std::move(term),
-                                                 .preprocessor_steps = variant.steps});
+                                                 .preprocessor_steps = variant.steps,
+                                                 .unlabeled_redirect = unlabeled_redirect});
           }
         }
       };
@@ -442,9 +596,23 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
 
       // 词典重定向的目标不经词性过滤（Yomitan 给它的 deinflection 不带条件），
       // 也不再跟随第二层。匹配长度仍是本轮 search_str。
+      //
+      // BUG-6172：重定向行是**本词典内**的交叉引用。wty-en-en 的
+      // `["better", "", "non-lemma", "adv", 0, [["we'll", ["comparative"]]]]` 指的是这本词典里
+      // we'll 的**副词**义项，而 wty 的 we'll 副词行本身又只是「well 的异体 / 误拼」重定向，
+      // 正式释义只有一条无词性的缩约（we will）。按目标串整键去查，就把这个同形异义词
+      // 当成 better 的原形摆了出来（better → we'll〔comparative〕）。所以先核对引用能否在
+      // 发出它的那本词典里落地：那本词典对目标有与重定向行词性相容的行时，其中得有正式
+      // 释义（全是重定向 = 引用的那个义项本身又是非原形，再跟就是两层、且落到同形异义词
+      // 上）；没有词性相容的行时（LDOCE 的短语目标行不写词性），有任何正式释义即可；
+      // 本词典收了目标却全是重定向，同样是悬空引用（wty 的 our → are：are 只是 be 的
+      // 变形）。落了地照旧整键跟随、并入所有词典的同键词条（Yomitan 的行为）；本词典
+      // 根本没收目标（wty-ja-zh 的 此の → 此 跳到中文条目页）时无从核对，也照旧跟随。
       for (RedirectTarget& target : redirect_targets) {
         auto terms = query_.query_raw(target.form_of, scope_for(target.language));
-        merge_terms(terms, target.form_of, target.trace, target.language, /*follow=*/false);
+        if (!redirect_lands(terms, target.source_dict, target.source_rules)) continue;
+        merge_terms(terms, target.form_of, target.trace, target.language, /*follow=*/false,
+                    target.unlabeled ? 1 : 0);
       }
     }
   }
@@ -548,6 +716,22 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
     query_.enrich_freq(r.term, scope);
   }
 
+  // 打平时的次级键（BUG-6174）：结果里最靠前的词典在 term 词典注册顺序里的下标。
+  {
+    std::unordered_map<std::string_view, int> dictionary_index;
+    for (std::size_t i = 0; i < query_.term_dicts_.size(); ++i) {
+      dictionary_index.try_emplace(query_.term_dicts_[i].name, static_cast<int>(i));
+    }
+    for (auto& r : results) {
+      int rank = INT_MAX;
+      for (const GlossaryEntry& g : r.term.glossaries) {
+        const auto it = dictionary_index.find(g.dict_name);
+        if (it != dictionary_index.end()) rank = std::min(rank, it->second);
+      }
+      r.dictionary_rank = rank;
+    }
+  }
+
   // 原文振假名一致度每条只算一次（比较器里会被反复比较）。
   const ruby_reading::Matcher ruby_matcher(options.ruby_readings);
   if (!ruby_matcher.empty()) {
@@ -615,9 +799,12 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
           return a.ruby_agreement > b.ruby_agreement;
         }
 
-        // 变形链长先于预处理步数（与 Yomitan 相反，见 more_direct）。
-        if (a.trace.size() != b.trace.size() || a.preprocessor_steps != b.preprocessor_steps) {
-          return more_direct(a.trace.size(), a.preprocessor_steps, b.trace.size(), b.preprocessor_steps);
+        // 变形链长先于预处理步数（与 Yomitan 相反，见 more_direct）。不带 rule 的重定向
+        // 跳转也算一步（BUG-6199，见 LookupResult::unlabeled_redirect）。
+        const std::size_t chain_a = redirect_chain_length(a.trace.size(), a.unlabeled_redirect);
+        const std::size_t chain_b = redirect_chain_length(b.trace.size(), b.unlabeled_redirect);
+        if (chain_a != chain_b || a.preprocessor_steps != b.preprocessor_steps) {
+          return more_direct(chain_a, a.preprocessor_steps, chain_b, b.preprocessor_steps);
         }
 
         auto match_a = a.term.expression == a.deinflected;
@@ -661,7 +848,32 @@ std::vector<LookupResult> Lookup::lookup(const std::string& lookup_string, int m
 
         auto a_reading_expr_match = a.term.expression == a.term.reading;
         auto b_reading_expr_match = b.term.expression == b.term.reading;
-        return a_reading_expr_match > b_reading_expr_match;
+        if (a_reading_expr_match != b_reading_expr_match) {
+          return a_reading_expr_match > b_reading_expr_match;
+        }
+
+        // BUG-6174：以上全部打平时，partial_sort 不稳定，先后取决于输入排列——别的结果
+        // 增减一条，同分的两条就可能互换（LDOCE 的 "be meant to be something" 与
+        // "be meant to be good/excellent/bad etc" 随一条无关重定向的去留来回换首条）。
+        // 补成全序，依次：
+        //  1) 词头词数与点中的原文词数之差小的先（多词词条才会分出先后）："going to
+        //     press" 的 go to press 先于把 going to 当将来时剥掉的 press，"bear it in
+        //     mind" 的 bear something in mind 先于丢了宾语的 bear in mind，"falling to
+        //     pieces" 的 fall to pieces 先于多出 be 的 be falling to pieces/bits；
+        //  2) 词典注册顺序（用户排在前面的词典优先，与 Yomitan 的词典序一致）；
+        //  3) (表记, 读音) 字典序——result_map 的键，结果间唯一，所以是全序。
+        const int word_gap_a = std::abs(count_words(a.term.expression) - count_words(a.matched));
+        const int word_gap_b = std::abs(count_words(b.term.expression) - count_words(b.matched));
+        if (word_gap_a != word_gap_b) {
+          return word_gap_a < word_gap_b;
+        }
+        if (a.dictionary_rank != b.dictionary_rank) {
+          return a.dictionary_rank < b.dictionary_rank;
+        }
+        if (a.term.expression != b.term.expression) {
+          return a.term.expression < b.term.expression;
+        }
+        return a.term.reading < b.term.reading;
       });
 
   if (results.size() > static_cast<size_t>(max_results)) {
@@ -688,13 +900,37 @@ void Lookup::filter_by_pos(std::vector<TermResult>& terms, const DeinflectionRes
   // 只认词条自带的真词性，通配 "*" 不算数；其余位照常做词性匹配。
   const bool requires_pos = (d.conditions & fushi::kRequiresPartOfSpeechBit) != 0;
   const uint64_t pos_conditions = d.conditions & ~fushi::kRequiresPartOfSpeechBit;
-  std::erase_if(terms, [&](const TermResult& term) {
+  auto row_matches = [&](std::string_view rules) {
     if (requires_pos) {
-      const std::string own = explicit_rules(term.rules);
-      if (own.empty()) return true;
-      return pos_conditions != 0 && (deinflector_.rules_to_conditions(own) & pos_conditions) == 0;
+      const std::string own = explicit_rules(rules);
+      if (own.empty()) return false;
+      return pos_conditions == 0 || (deinflector_.rules_to_conditions(own) & pos_conditions) != 0;
     }
-    auto dict_conditions = deinflector_.rules_to_conditions(term.rules);
-    return (dict_conditions & pos_conditions) == 0;
-  });
+    return (deinflector_.rules_to_conditions(rules) & pos_conditions) != 0;
+  };
+  // BUG-6199：逐行（逐条 glossary）把关，不拿同键各行 rules 的并集——并集会让 `ly` 的
+  // 纯重定向行（rules v，「lie 的废弃异体」）替它的名词行放行 lying → ly，也会让名词行
+  // 替重定向行放行 lying → ly → light year。Yomitan 的 _addEntriesToDeinflections 同样
+  // 按行判。词条的 rules 改成留下那些行的并集，与 query_raw 的拼法一致。
+  for (TermResult& term : terms) {
+    std::string last_rules;  // 拷贝：erase_if 会挪动元素，不能留指向它们的视图
+    bool last_match = false;
+    bool have_last = false;
+    std::erase_if(term.glossaries, [&](const GlossaryEntry& g) {
+      if (!have_last || g.rules != last_rules) {
+        last_rules = g.rules;
+        last_match = row_matches(g.rules);
+        have_last = true;
+      }
+      return !last_match;
+    });
+    std::string rules;
+    for (const GlossaryEntry& g : term.glossaries) {
+      if (g.rules.empty()) continue;
+      if (!rules.empty()) rules += ' ';
+      rules += g.rules;
+    }
+    term.rules = std::move(rules);
+  }
+  std::erase_if(terms, [](const TermResult& term) { return term.glossaries.empty(); });
 }

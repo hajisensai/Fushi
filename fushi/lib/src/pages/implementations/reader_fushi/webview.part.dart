@@ -154,7 +154,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
 
     if (path.startsWith('/fonts/')) {
       final String raw = path.substring('/fonts/'.length);
-      final String fontPath = Uri.decodeComponent(raw);
+      final String? fontPath = ReaderFushiSource.fontPathOfUrlSegment(raw);
+      if (fontPath == null) return _forbidden('font url undecodable: $raw');
       final String? safeFontPath = ReaderFushiSource.safeCustomFontPath(
         fontPath,
         allowedRoots: <String>[
@@ -209,13 +210,13 @@ extension _ReaderWebView on _ReaderFushiPageState {
       );
     }
 
-    if (!path.startsWith('/epub/')) return _notFound('unknown path: $path');
+    // BUG-6206：剥 `/epub/` 与解码只经引擎的单一实现（[epubPathOfResourceUrlPath]），
+    // 与解析器 / 图片查看器 / 防剧透 key 同口径；坏转义退回原文（可能正是盘上的字面
+    // 文件名），不再让整个请求抛 ArgumentError。
+    final String? epubPath = epubPathOfResourceUrlPath(path);
+    if (epubPath == null) return _notFound('unknown path: $path');
     final EpubExtractRoot? root = _session.root;
     if (root == null) return _notFound('extractDir not ready: $path');
-
-    final String epubPath = Uri.decodeComponent(
-      path.substring('/epub/'.length),
-    );
     // BUG-1218：越界判据与大小写规则只在 [EpubExtractRoot.resolve] 里（校验
     // canonicalize、真实路径保留大小写）；章节 LRU / 样式表缓存的键也是同一个
     // [EpubResolvedPath]，与预取（[_chapterFilePath]）算出的键必然一致。
@@ -640,17 +641,15 @@ extension _ReaderWebView on _ReaderFushiPageState {
 
     final StringBuffer figures = StringBuffer();
     for (final int imageChapter in merged) {
-      final String chapterDir = p.posix.dirname(
-        normalizeHref(book.chapters[imageChapter].href),
-      );
+      final String chapterHref = book.chapters[imageChapter].href;
       for (final String src in book.chapterImageSrcs(imageChapter)) {
         if (src.trim().isEmpty) continue;
         final bool isAbsolute = src.startsWith('data:') || src.contains('://');
+        // BUG-6206：相对 src 经 [resolveImageHref] 解码一次再交 epubUrl 编码，
+        // 原文直接编码会把 `%20` 编成 `%2520`，请求的文件不存在。
         final String absoluteUrl = isAbsolute
             ? src
-            : ReaderFushiSource.epubUrl(
-                p.posix.normalize(p.posix.join(chapterDir, src)),
-              );
+            : ReaderFushiSource.epubUrl(resolveImageHref(chapterHref, src));
         figures.write(
           '<div class="fushi-merged-image">'
           '<img src="${htmlEscape.convert(absoluteUrl)}" class="block-img"/>'
@@ -773,9 +772,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
     final List<String> srcs = book.chapterImageSrcs(index);
     if (srcs.isEmpty) return;
     final EpubExtractRoot? root = _session.root;
-    final String chapterDir = p.posix.dirname(
-      normalizeHref(book.chapters[index].href),
-    );
+    final String chapterHref = book.chapters[index].href;
     final List<String> urls = <String>[];
     int budget = _ReaderFushiPageState._kImagePrefetchMaxBytes;
     for (final String src in srcs) {
@@ -785,7 +782,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       if (trimmed.isEmpty) continue;
       // data: / 绝对 URL 不经我们的拦截器，预热无意义。
       if (trimmed.startsWith('data:') || trimmed.contains('://')) continue;
-      final String rel = p.posix.normalize(p.posix.join(chapterDir, trimmed));
+      final String rel = resolveImageHref(chapterHref, trimmed);
       budget -= _imageFileSizeBytes(root, rel);
       urls.add(ReaderFushiSource.epubUrl(rel));
     }
@@ -924,6 +921,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
           s.visualNovelMergeCrossScreenSentenceAudioCues,
       sentenceAudioCuesJson: sentenceAudioCuesJson,
       audiobookLineAlignFollow: _audiobookLineAlignFollow,
+      audiobookPageLineAdvance: _audiobookPageLineAdvance,
       seamlessChapters: seamless.active,
       seamlessChapterIndex: seamless.index,
       seamlessChapterOrder: seamless.order,
@@ -973,6 +971,7 @@ extension _ReaderWebView on _ReaderFushiPageState {
       continuousTurnPinMidGesture:
           s.continuousChapterTurnResistance.pinMidGesture,
       audiobookLineAlignFollow: _audiobookLineAlignFollow,
+      audiobookPageLineAdvance: _audiobookPageLineAdvance,
     );
   }
 
@@ -980,6 +979,11 @@ extension _ReaderWebView on _ReaderFushiPageState {
   bool get _audiobookLineAlignFollow =>
       ReaderFushiSource.instance.audiobookScrollFollow ==
       kAudiobookScrollFollowLineAlign;
+
+  /// 分页模式有声书跟读是否按行推进（偏好 `audiobook_page_split_follow`，拍板 WAOxWX1qp3）。
+  bool get _audiobookPageLineAdvance =>
+      ReaderFushiSource.instance.audiobookPageSplitFollow ==
+      kAudiobookPageSplitLineAdvance;
 
   /// 实际播放的翻页效果：用户所选按墨水屏 / 系统「减弱动态效果」降级（规则唯一出处
   /// [effectivePageTurnAnimation]）。JS 侧只认这个结果，不再自己判减弱动态效果。

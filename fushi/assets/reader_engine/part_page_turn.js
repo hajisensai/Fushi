@@ -116,7 +116,13 @@ window.__fushiReaderParts.pageTurn = function(C) {
     if (!pt || pt.applied) return;
     pt.applied = true;
     this._resetFollowDragVisual();
-    this._setPagePositionNow(pt.context, pt.target);
+    if (pt.settle) {
+      // 「按行推进」：新页不是一个滚动坐标，而是「改正文流前导 + 落位」；挪了几行要等
+      // 落位后才知道，行移关键帧的位移在这里才写。
+      this._setLineTurnOffset(pt, pt.settle());
+    } else {
+      this._setPagePositionNow(pt.context, pt.target);
+    }
     // 动画开始即广播新位置：进度按新页算，打断也不丢进度。
     window.fushiBridge.emit('onReaderScroll');
     var queue = pt.queue;
@@ -185,7 +191,16 @@ window.__fushiReaderParts.pageTurn = function(C) {
         'to{transform:translateX(var(--fushi-pt-old-to,0px));}}',
       '@keyframes fushi-pt-new-move{from{transform:translateX(var(--fushi-pt-new-from,0px));}' +
         'to{transform:translateX(0px);}}',
-      '@keyframes fushi-pt-fade-in{from{opacity:0;}to{opacity:1;}}'
+      '@keyframes fushi-pt-fade-in{from{opacity:0;}to{opacity:1;}}',
+      // 行移（有声书「按行推进」）：旧 / 新快照沿行进方向同步平移同一段距离，两张快照里
+      // 留在页内的那几行全程重合；新快照同时淡入，移出去的行淡掉、补进来的行淡入。
+      'html[data-fushi-pt-old="line"]::view-transition-old(root){animation-name:fushi-pt-old-line;}',
+      'html[data-fushi-pt-new="line"]::view-transition-new(root){animation-name:fushi-pt-new-line;}',
+      '@keyframes fushi-pt-old-line{from{transform:translate(0px,0px);}' +
+        'to{transform:translate(var(--fushi-pt-line-x,0px),var(--fushi-pt-line-y,0px));}}',
+      '@keyframes fushi-pt-new-line{from{opacity:0;transform:translate(' +
+        'calc(0px - var(--fushi-pt-line-x,0px)),calc(0px - var(--fushi-pt-line-y,0px)));}' +
+        'to{opacity:1;transform:translate(0px,0px);}}'
     ].join('\n');
     var style = document.createElement('style');
     style.id = id;
@@ -241,7 +256,7 @@ window.__fushiReaderParts.pageTurn = function(C) {
       'data-fushi-pt-new', 'data-fushi-pt-top'];
     for (var i = 0; i < names.length; i++) root.removeAttribute(names[i]);
     var props = ['--fushi-pt-duration', '--fushi-pt-old-from', '--fushi-pt-old-to',
-      '--fushi-pt-new-from', '--fushi-pt-bg'];
+      '--fushi-pt-new-from', '--fushi-pt-bg', '--fushi-pt-line-x', '--fushi-pt-line-y'];
     for (var j = 0; j < props.length; j++) root.style.removeProperty(props[j]);
   },
   // 相邻翻页的唯一动画入口。forward = 阅读方向上的前进；effect 缺省读配置。
@@ -309,6 +324,73 @@ window.__fushiReaderParts.pageTurn = function(C) {
       transition.finished.then(cleanup, cleanup);
     }
     return Math.min(Math.max(0, target), context.physicalMaxScroll);
+  },
+  // 「按行推进」的动画入口（mode_paginated 的 _advanceAudioCueLines）：settle() 在 update
+  // 回调里改正文流前导并落位，返回挪了几行。pitch = 行距（> 0 播行移，0 = 多栏屏，淡入）。
+  // 与 turnPageAnimated 共用同一个在途翻页状态（_pageTurn）：落位前有人读几何照样先同步
+  // 落位、跳过动画；pendingPageTurnTarget 回当前页（进度先按旧页估，落位后的滚动事件补刷）。
+  // 调用方已确认效果不是 none 且支持快照动画。
+  turnLinesAnimated: function(context, settle, pitch) {
+    this.finishPageTurnAnimation();
+    // 松手待翻的跟手位移不接力给行移：先复位。
+    var release = this._takeFollowDragRelease(true);
+    if (release) this._restoreFollowBase(release.fd);
+    var plan = pitch > 0
+      ? { old: 'line', next: 'line', top: '', oldFrom: 0, oldTo: 0, newFrom: 0 }
+      : this.pageTurnPlan('fade', 0, 0, 0, 0, true, false);
+    this._ensurePageTurnStyle();
+    this._setPageTurnAttributes(pitch > 0 ? 'line' : 'fade', this.pageTurnMoveDirection(true),
+      plan, this.pageTurnDurationMs());
+    var pt = {
+      context: context, target: this.getPagePosition(context), applied: false,
+      transition: null, queue: [], settle: settle, linePitch: pitch
+    };
+    this._pageTurn = pt;
+    var self = this;
+    var transition = null;
+    try {
+      transition = document.startViewTransition(function() { self._applyPageTurn(pt); });
+    } catch (e) {
+      transition = null;
+    }
+    if (!transition) {
+      this._pageTurn = null;
+      this._clearPageTurnAttributes();
+      this._applyPageTurn(pt);
+      return;
+    }
+    pt.transition = transition;
+    var cleanup = function() {
+      if (self._pageTurn !== pt) return;
+      self._pageTurn = null;
+      self._clearPageTurnAttributes();
+    };
+    if (transition.ready && transition.ready.catch) transition.ready.catch(function() {});
+    if (transition.updateCallbackDone && transition.updateCallbackDone.catch) {
+      transition.updateCallbackDone.catch(function() {});
+    }
+    if (transition.finished && transition.finished.then) {
+      transition.finished.then(cleanup, cleanup);
+    }
+  },
+  // 行移位移：正文沿「下一行」的反方向移动 rows 行。横排下一行在下方，正文上移；竖排
+  // vertical-rl 下一行在左侧，正文右移（vertical-lr 相反）。至多移一屏。
+  _setLineTurnOffset: function(pt, rows) {
+    if (!(pt.linePitch > 0)) return;
+    var x = 0;
+    var y = 0;
+    var wm = '';
+    try { wm = String(getComputedStyle(document.body).writingMode || ''); } catch (e) {}
+    if (wm.indexOf('vertical') === 0 || wm.indexOf('sideways') === 0) {
+      var w = window.innerWidth || 0;
+      x = Math.min(w, Math.max(0, rows) * pt.linePitch);
+      if (wm.indexOf('-lr') > 0) x = -x;
+    } else {
+      y = -Math.min(window.innerHeight || 0, Math.max(0, rows) * pt.linePitch);
+    }
+    var style = document.documentElement.style;
+    style.setProperty('--fushi-pt-line-x', x + 'px');
+    style.setProperty('--fushi-pt-line-y', y + 'px');
   },
   // ── 拖动跟手 ──
   followDragEnabled: function() {

@@ -135,8 +135,11 @@ abstract final class HostJobOps {
     description: 'Kind-specific job parameters.',
   );
 
-  static const OpParam files = OpParam.objectList(
+  /// 值是上传清单（名字 + 摘要），不是文件系统路径（[OpParamRole.entityRef]）。
+  static const OpParam files = OpParam(
     'files',
+    OpParamType.objectList,
+    role: OpParamRole.entityRef,
     description:
         'Inputs the client would upload: [{name, sha256, size}]; the host '
         'claims the ones it already has.',

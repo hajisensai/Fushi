@@ -13,8 +13,6 @@
 /// 返回用户确认的 [SrsAnkiMigrationSettings]；返回 null = 取消。选择记在偏好里，下次沿用。
 library;
 
-import 'dart:async';
-
 import 'package:fushi_engine/srs/apkg/srs_import_options.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -110,7 +108,6 @@ class _SrsAnkiMigrationSetupPageState extends State<SrsAnkiMigrationSetupPage> {
 
   Widget _buildTopBar(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -120,14 +117,7 @@ class _SrsAnkiMigrationSetupPageState extends State<SrsAnkiMigrationSetupPage> {
       ),
       child: FushiFloatingTopBar(
         title: t.srs_anki_migrate_setup_title,
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
       ),
     );
   }
