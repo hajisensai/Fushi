@@ -35,6 +35,14 @@
 //      requiresFollowingWord → G8 红；占位词表里与原词相同的项若仍算一个取值（重复
 //      递归同一串）→ G12 红。
 //
+//   6) 剥整词的助动词前缀规则（视频字幕 "Why would you do that?" 点 would 弹出 you）：
+//      en.json 的 will / going to / don't / do not 前缀规则把前导助动词整个剥掉，
+//      在词性通配词典（LDOCE5++ / COBUILD 这类 MDX）上剩下的任何词都算「动词」——
+//      "would you" → (不规则过去式) "will you" → (will 将来时) "you"，而且匹配段比
+//      "would" 长，排到最前。修法是这四条规则带 requiresPartOfSpeech：只对自带词性
+//      的词典成立。H 组覆盖；去掉 en.json 里的标记 → H1~H6 红；C7/C8 钉住带词性词典
+//      上 "will go" → "go" 照常、"will you" → "you"（代词）被挡。
+//
 //   4) 正字法约束（BUG-5904）：词性通配词典上 used → us、bigger → bigg / bigge 这类拼写
 //      上不可能的假原形。修法是 en.json 规则的 stemExclude（Deinflector::stem_admitted
 //      执行）+ 自带双写辅音的真词（add / egg / odd …）进 wholeWord 例外。E / F 组覆盖；
@@ -258,7 +266,7 @@ int main(int argc, char** argv) {
     const std::string dict_dir = import_yomitan("en_pos", "EnPos",
                                                 {term_row("walk", "v"), term_row("walke", ""), term_row("go", "v"),
                                                  term_row("child", "n"), term_row("give up", "v"),
-                                                 term_row("pick up", "n")},
+                                                 term_row("pick up", "n"), term_row("you", "pron")},
                                                 out_dir);
     if (dict_dir.empty()) return 1;
     expect_flag(dict_dir, '1', "C0 importer records POS present");
@@ -273,6 +281,38 @@ int main(int argc, char** argv) {
     // 而 rules "n" 的 "pick up" 必须继续被 filter_by_pos 挡掉。
     expect_lemma(lk, "gave up", "give up", "C5 phrasal head deinflection accepted by POS 'v'");
     expect_no_lemma(lk, "picked up", "pick up", "C6 phrasal head deinflection rejected by POS 'n'");
+    // 剥整词的助动词前缀规则（requiresPartOfSpeech）在带词性词典上照常生效。
+    expect_lemma(lk, "will go", "go", "C7 will-future accepted by POS 'v'");
+    expect_no_lemma(lk, "will you", "you", "C8 will-future rejected by non-verb POS");
+  }
+
+  // ---- H) 剥整词的助动词前缀规则不作用于词性通配词典 ------------------------------
+  {
+    std::vector<SimpleEntry> entries;
+    for (const char* w : {"you", "would", "will", "the", "panic", "go", "do"}) {
+      entries.push_back({w, std::string("definition of ") + w});
+    }
+    ImportResult r = dictionary_importer::write_simple_dict("EnAuxPrefixSimple", entries, out_dir);
+    if (!r.success) {
+      fail(r.errors.empty() ? "write_simple_dict failed" : r.errors.front());
+      return 1;
+    }
+    DictionaryQuery q;
+    q.add_term_dict(out_dir + "/" + r.title);
+    Lookup lk(q, d);
+
+    expect_no_lemma(lk, "would you", "you", "H1 would you must not become you");
+    expect_no_lemma(lk, "will you", "you", "H2 will you must not become you");
+    expect_no_lemma(lk, "don't you", "you", "H3 don't you must not become you");
+    expect_no_lemma(lk, "going to the", "the", "H4 going to the must not become the");
+    expect_no_lemma(lk, "do not panic", "panic", "H5 do not panic must not become panic");
+    // 截图原场景：点 would，首条结果必须是 would 本身。
+    const std::vector<LookupResult> results = lk.lookup("would you do that?", 32, 16);
+    if (results.empty() || results.front().term.expression != "would") {
+      fail("H6 lookup(\"would you do that?\") should rank \"would\" first; got " + dump(results));
+    }
+    // 单词级的不规则形不受影响。
+    expect_lemma(lk, "went", "go", "H7 suppletive past unaffected");
   }
 
   // ---- D) 短语动词：动词头变形 + 宾语插入 --------------------------------------
