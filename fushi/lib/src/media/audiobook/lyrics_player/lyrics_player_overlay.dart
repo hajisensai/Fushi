@@ -16,6 +16,8 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
 import 'package:fushi/src/utils/misc/fushi_toast.dart'
     show FushiToast, FushiToastCornerAnchor;
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_page_skin.dart';
+import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
+    show coverColorSchemeCache;
 
 /// 新版宽屏播放中：鼠标指针静止多久后隐藏。
 const Duration kLyricsCursorIdleHideDelay = Duration(seconds: 3);
@@ -23,7 +25,8 @@ const Duration kLyricsCursorIdleHideDelay = Duration(seconds: 3);
 /// 歌词播放覆盖层外壳：盖在阅读器之上，阅读器在下面照常存活、跟随音频、记统计
 /// （见 [LyricsPlayerData] 文件头）。本组件只负责：
 ///  * 按设计系统选外观（[isGlassDesign] → Apple，否则 MD3）；
-///  * MD3 下从封面取动态配色（[ColorScheme.fromImageProvider]），整棵子树换上它；
+///  * MD3 下从封面取动态配色（[coverColorSchemeCache]，与封面卡同一份 Rust 取色），
+///    整棵子树换上它；
 ///  * 把歌词 WebView 放进外观给出的矩形——**它在 Stack 里的位置恒定**（第 2 个
 ///    孩子），宽窄布局切换 / 旋转只改矩形，不重建平台视图；
 ///  * 外观算出的歌词 HTML 主题变化时回调 [onHtmlThemeChanged]，由页面热更 CSS；
@@ -185,7 +188,8 @@ class _ReaderLyricsPlayerOverlayState extends State<ReaderLyricsPlayerOverlay>
     }
   }
 
-  /// 封面的「动态取色」（与系统壁纸取色同一算法）。MD3：整棵子树换上这套配色；
+  /// 封面的「动态取色」（[coverColorSchemeCache]：后台 isolate 跑 Rust 取色，透明像素
+  /// 不参与，灰阶封面得灰配色）。MD3：整棵子树换上这套配色；
   /// Apple：底色就是模糊封面本身，取色只用来定顶边与桌面标题栏接缝的底色（恒深色，
   /// Apple Music 歌词页恒为深底）。异步取色期间先用应用主题，取到后换色。
   void _resolveCoverScheme() {
@@ -204,14 +208,13 @@ class _ReaderLyricsPlayerOverlayState extends State<ReaderLyricsPlayerOverlay>
       if (_coverScheme != null) setState(() => _coverScheme = null);
       return;
     }
-    ColorScheme.fromImageProvider(provider: cover, brightness: brightness)
-        .then((ColorScheme scheme) {
-          if (!mounted || request != _schemeRequest) return;
-          setState(() => _coverScheme = scheme);
-        })
-        .catchError((Object _) {
-          // 封面解码失败：保留应用主题配色，不是错误。
-        });
+    // 没有可用像素（透明占位）/ 解码失败得到 null：退回应用主题配色。
+    coverColorSchemeCache.resolve(cover, brightness).then((
+      ColorScheme? scheme,
+    ) {
+      if (!mounted || request != _schemeRequest) return;
+      setState(() => _coverScheme = scheme);
+    });
   }
 
   void _reportHtmlTheme(LyricsHtmlTheme theme) {

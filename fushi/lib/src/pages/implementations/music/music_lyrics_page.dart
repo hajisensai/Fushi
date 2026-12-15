@@ -181,6 +181,8 @@ import 'package:fushi/src/second_screen/input/controller_lookup_target.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
+    show coverColorSchemeCache;
 part 'music_lyrics_controller_lookup.part.dart';
 part 'music_lyrics_page_apple.part.dart';
 
@@ -524,7 +526,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// AB 循环覆盖的行（含）；没开为 null。
   (int, int)? _loopLines;
 
-  // 封面取色（与有声书歌词播放器同一算法 [ColorScheme.fromImageProvider]）：MD3 下
+  // 封面取色（与有声书歌词播放器、封面卡同一份 [coverColorSchemeCache]）：MD3 下
   // 整页按钮 / 进度条 / 高亮换成封面的颜色，不再是应用主题色。取色是异步的，取到
   // 前先用应用主题。
   ImageProvider? _schemeSource;
@@ -560,14 +562,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       _coverScheme = null;
       return;
     }
-    ColorScheme.fromImageProvider(provider: cover, brightness: brightness)
-        .then((ColorScheme scheme) {
-          if (!mounted || request != _schemeRequest) return;
-          setState(() => _coverScheme = scheme);
-        })
-        .catchError((Object _) {
-          // 封面解码失败：保留应用主题配色，不是错误。
-        });
+    // 没有可用像素（透明占位）/ 解码失败得到 null：退回应用主题配色。
+    coverColorSchemeCache.resolve(cover, brightness).then((
+      ColorScheme? scheme,
+    ) {
+      if (!mounted || request != _schemeRequest) return;
+      setState(() => _coverScheme = scheme);
+    });
   }
 
   /// [rethemeFushiWithScheme] 按 (base, scheme) 缓存，整页重建不重算组件主题。
