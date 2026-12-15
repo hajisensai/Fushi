@@ -2175,7 +2175,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
       case ReaderControlItem.floatingLyric:
         // 与阅读设置里的「显示悬浮字幕」同一个入口（[_toggleFloatingLyric]：拉起 /
         // 收起 + 偏好读写 + 失败提示，成功后 _rebuild 换图标）。
-        final bool on = appModel.prefsRepo.showFloatingLyric;
+        final bool on = ref
+            .read(preferencesRepositoryProvider)
+            .showFloatingLyric;
         return ReaderHeaderAction(
           key: const ValueKey<String>('fushi_reader_floating_lyric_button'),
           icon: on ? FushiIcons.subtitles : FushiIcons.subtitlesOff,

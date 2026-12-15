@@ -259,11 +259,17 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// 台词 TTS 设置（偏好 [kGalLineTtsSettingsPrefKey]，整份 JSON）。
   GalLineTtsSettings _ttsSettings = const GalLineTtsSettings();
 
-  /// 台词 TTS 设置的偏好来源（设置页接上的）。与浮窗启动解耦：游戏模块是本次启动
-  /// 之后才打开的（[start] 只在启动时按模块门调一次）、或启动链失败时，浮窗没启动，
-  /// 但设置页照样可见、照样要读写这份设置——以前写入走 `_appModel?.prefsRepo`，
+  /// 设置入口接上的偏好来源（台词 TTS 设置、样式方案共用这一份）。与浮窗启动解耦：
+  /// 游戏模块是本次启动之后才打开的（[start] 只在启动时按模块门调一次）、或启动链失败时，
+  /// 浮窗没启动，但设置页照样可见、照样要读写这些设置——以前写入走 `_appModel?.prefsRepo`，
   /// 没启动就静默丢掉，界面上改了、重启就回去。
-  PreferencesRepository? _ttsPrefs;
+  PreferencesRepository? _attachedSettingsPrefs;
+
+  /// 设置类读写的偏好来源：浮窗启动了用 AppModel 当前一代的仓库，没启动用设置入口接上的
+  /// 那份（[attachLineTtsPreferences] / [attachStylePresetPreferences]）；都没有为 null。
+  /// 台词 TTS 与样式方案只经这一处取，不各写一遍「启动了没有」的回落。
+  PreferencesRepository? get _settingsPrefs =>
+      _appModel?.prefsRepo ?? _attachedSettingsPrefs;
   bool _ttsSettingsLoaded = false;
 
   /// 台词 TTS 播放编排（换句打断 / 等配对证据 / 原声来了就让）。
@@ -355,15 +361,11 @@ class GalHookTextOverlayController extends ChangeNotifier {
 
   // ── 样式方案（拍板台 OX0GaMWn7M，模型见 gal_hook_text_style_presets.dart）──────
 
-  /// 样式方案的偏好来源（设置页接上的）。与浮窗启动解耦，理由同 [_ttsPrefs]：游戏模块
-  /// 是本次启动之后才打开的、或启动链失败时浮窗没启动，但「样式方案」页照样可见、
-  /// 照样要读写方案簿——只认 `_appModel` 的话页面一直是空簿、存方案静默丢掉。
-  PreferencesRepository? _stylePrefs;
-
-  /// 设置入口（分组行 / 方案页）在读写样式方案前调：浮窗没启动时接上偏好来源；
-  /// 已接过则什么都不做。
+  /// 设置入口（分组行 / 方案页）在读写样式方案前调：浮窗没启动时接上偏好来源
+  /// （[_settingsPrefs]）——只认 `_appModel` 的话「样式方案」页一直是空簿、存方案静默
+  /// 丢掉；已接过则什么都不做。
   void attachStylePresetPreferences(PreferencesRepository prefs) {
-    _stylePrefs ??= prefs;
+    _attachedSettingsPrefs ??= prefs;
   }
 
   GalHookTextStylePresetService? get _stylePresets {
@@ -371,7 +373,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     if (injected != null) return GalHookTextStylePresetService(injected);
     // 偏好读写被替身接管的宿主（测试）没有真实偏好仓库可落方案簿。
     if (_preferenceReader != null) return null;
-    final PreferencesRepository? prefs = _appModel?.prefsRepo ?? _stylePrefs;
+    final PreferencesRepository? prefs = _settingsPrefs;
     return prefs == null
         ? null
         : GalHookTextStylePresetService(GalHookTextStylePrefsStore(prefs));
@@ -2244,7 +2246,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// 设置入口（设置分组 / 规则页）在读写台词 TTS 设置前调：浮窗没启动时接上偏好
   /// 来源并读一次已存设置；已启动或已接过则什么都不做。
   void attachLineTtsPreferences(PreferencesRepository prefs) {
-    _ttsPrefs ??= prefs;
+    _attachedSettingsPrefs ??= prefs;
     if (_ttsSettingsLoaded) return;
     _ttsSettings = GalLineTtsSettings.decode(
       prefs.getPref(kGalLineTtsSettingsPrefKey, defaultValue: ''),
@@ -2257,7 +2259,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// 抛 [StateError]，不静默丢。
   Future<void> setLineTtsSettings(GalLineTtsSettings settings) async {
     final GalHookPreferenceWriter? writer = _preferenceWriter;
-    final PreferencesRepository? prefs = _appModel?.prefsRepo ?? _ttsPrefs;
+    final PreferencesRepository? prefs = _settingsPrefs;
     if (writer != null) {
       await writer(kGalLineTtsSettingsPrefKey, settings.encode());
     } else if (prefs != null) {

@@ -56,7 +56,6 @@ import 'package:fushi/src/sync/interconnect_host_channel.dart'
 import 'package:fushi/src/updates/host_self_update_service.dart'
     show hostRemoteUpdatePlatformSupported;
 import 'package:fushi/src/sync/interconnect_source_share_items.dart';
-import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_book_client.dart' show RemoteBookClient;
 import 'package:fushi/src/sync/hidden_remote_books.dart'
     show resolveShelfRemoteBookSources;

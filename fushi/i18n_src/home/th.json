@@ -96,7 +96,7 @@
   "home_widget_desc_continue_watching": "วิดีโอที่กำลังดู",
   "home_widget_desc_favorites": "ประโยคที่เพิ่งบันทึกเป็นรายการโปรด แตะเพื่อกลับไปยังต้นทาง",
   "home_widget_desc_language_goals": "เป้าหมายรายวัน รายสัปดาห์ และรายเดือนของหนึ่งภาษา",
-  "home_widget_desc_pending_cards": "Cards waiting to be sent to Anki. Tap to view or delete them.",
+  "home_widget_desc_pending_cards": "การ์ดที่รอส่งไปยัง Anki แตะเพื่อดูหรือลบ",
   "home_widget_desc_recently_added": "ผลงานที่เพิ่มล่าสุด",
   "home_widget_desc_srs_review": "การ์ดที่ต้องทบทวนวันนี้และปุ่มเริ่มทบทวน",
   "home_widget_desc_today": "จำนวนตัวอักษรที่อ่านและเวลาที่เรียนวันนี้",

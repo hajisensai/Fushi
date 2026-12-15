@@ -521,7 +521,7 @@ SettingsDestination _layerDestination(
   );
 }
 
-ThemeNotifier _theme(SettingsContext c) => c.appModel.themeNotifier;
+ThemeNotifier _theme(SettingsContext c) => c.theme;
 
 bool _isShapePreset(ThemeNotifier theme) => switch (theme.pageBackdropPreset) {
   PageBackdropPreset.plain || PageBackdropPreset.custom => false,
@@ -839,7 +839,7 @@ class _PageBackdropPresetPicker extends StatelessWidget {
   /// 本选择器的格子：全局选择器是全部预设；模块 / 页面选择器先是「跟随全局 / 跟随模块」
   /// 再是全部预设。
   List<_PresetChoice> _choices() {
-    final ThemeNotifier theme = settingsContext.appModel.themeNotifier;
+    final ThemeNotifier theme = settingsContext.theme;
     final PageBackdropSettings global = pageBackdropSettings.value;
     final PageBackdropTier? layer = this.layer;
     if (layer == null) {
@@ -883,7 +883,7 @@ class _PageBackdropPresetPicker extends StatelessWidget {
   }
 
   Future<void> _select(_PresetChoice choice) async {
-    final ThemeNotifier theme = settingsContext.appModel.themeNotifier;
+    final ThemeNotifier theme = settingsContext.theme;
     final PageBackdropTier? layer = this.layer;
     if (choice.needsImage) {
       await pickPageBackdropImage(
@@ -1026,7 +1026,7 @@ class _PageBackdropAccentCandidates extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeNotifier theme = settingsContext.appModel.themeNotifier;
+    final ThemeNotifier theme = settingsContext.theme;
     final ThemeData themeData = Theme.of(context);
     final ColorScheme cs = themeData.colorScheme;
     final List<Color> candidates = theme.pageBackdropSeedCandidates;

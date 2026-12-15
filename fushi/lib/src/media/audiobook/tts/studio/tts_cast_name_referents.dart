@@ -8,7 +8,6 @@
 library;
 
 import 'package:fushi_engine/ai/ai_chat_client.dart';
-import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referent_pass.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referents.dart';
@@ -16,6 +15,8 @@ import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart'
+    show resolveTtsCastProvider;
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 
 /// 单次回复的输出上限（一批最多 [kCastNameReferentLinesPerRequest] 行，每行一个小对象）。
@@ -116,8 +117,7 @@ Future<CastNameReferentSummary> runTtsCastNameReferents({
 ({CastNameReferentAsk ask, void Function() close})? ttsCastNameReferentAsk(
   AudioProductionHost appModel,
 ) {
-  final AiProviderConfig? provider = appModel.prefsRepo.aiFeatureAssignments
-      .resolve(AiFeature.audiobookCast, appModel.prefsRepo.aiProviders);
+  final AiProviderConfig? provider = resolveTtsCastProvider(appModel);
   if (provider == null) return null;
   return castNameReferentAskOn(provider);
 }

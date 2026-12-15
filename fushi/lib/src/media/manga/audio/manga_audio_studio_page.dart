@@ -236,7 +236,8 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
     final CastNameReferentSummary done;
     try {
       done = await resolveMangaVolumeNameReferents(widget.appModel, volume);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
+      // 只接运行期失败（存储 / 网络）；没装载就读偏好这类编程错误照常抛出，不改道。
       ErrorLogService.instance.log('MangaAudioStudio.nameReferents', e, stack);
       FushiToast.show(msg: t.audiobook_studio_failure_internal);
       return;

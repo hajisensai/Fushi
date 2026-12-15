@@ -72,7 +72,8 @@ import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
 import 'package:fushi_engine/utils/archive/archive_passwords.dart'
     show ArchivePasswords;
 import 'package:fushi_engine/srs/srs_miner.dart' show SrsMiner;
-import 'package:fushi/src/srs/srs_providers.dart' show srsProfileStoresProvider;
+import 'package:fushi/src/srs/srs_providers.dart'
+    show miningDestinationProvider, srsProfileStoresProvider;
 import 'package:fushi/src/stats/wrapped/year_wrapped_handoff.dart';
 import 'package:fushi/src/stats/wrapped/year_wrapped_link.dart';
 import 'package:fushi/src/sync/interconnect_lan_relocation.dart'
@@ -206,7 +207,7 @@ import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dar
 import 'package:fushi/src/mining/mining_destination_choice_dialog.dart'
     show miningDestinationAskerFor;
 import 'package:fushi_engine/mining/mining_destination.dart'
-    show ChoicePendingDestination;
+    show ChoicePendingDestination, MiningDestination;
 import 'package:fushi/src/mining/mining_destination_chooser.dart'
     show MiningDestinationChooser;
 import 'package:fushi/src/anki/pending_mining/pending_mines_page.dart';
@@ -1464,21 +1465,6 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     ownSubscription(
       PendingMineRelay.arrivals.listen((_) => _flushPendingMines()),
     );
-    // 制卡去向定下来（在去向选择里选了，或在设置里改了）→ 放行去向没定时冻结的卡
-    // （拍板台 pr5205b，[PendingMiningAnkiRepository.flush]）。
-    // 偏好在初始化完成后才读得到，所以订阅的是「初始化完了没有 + 去向是不是待选」；选过的
-    // 设备（绝大多数）只读一个偏好就得出 false，不必每次通知都整套解析去向。
-    ref.listenManual<bool?>(
-      appProvider.select(
-        (AppModel app) => app.isInitialised
-            ? app.prefsRepo.miningDestinationChoice.pending &&
-                  app.miningDestination is ChoicePendingDestination
-            : null,
-      ),
-      (bool? wasPending, bool? pending) {
-        if (wasPending == true && pending == false) _flushPendingMines();
-      },
-    );
     // BUG-772：仅 Windows 挂 present-watchdog——runApp 后 30s 仍无一帧 rasterize
     // （firstFrameRasterized==false）判定 raster/present 楔死（快速进出视频的
     // libmpv/ANGLE/WGC churn 污染进程共享 D3D device），落盘取证 + 一次性自动重启。
@@ -1767,6 +1753,24 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
             s,
           ),
         );
+  }
+
+  /// 制卡去向定下来（在去向选择里选了，或在设置里改了）→ 放行去向没定时冻结的卡
+  /// （拍板台 pr5205b，[PendingMiningAnkiRepository.flush]）。订阅去向的唯一来源
+  /// [miningDestinationProvider]（它按键监听去向读的每个偏好）。
+  ///
+  /// 只在首次初始化完成后挂一次（启动那条首帧回调里），之后直接读偏好、不按装载状态改道：
+  /// 偏好仓库一经装载，换库窗口里读到的仍是上一代已装载的值（[AppModel.prefsRepo]）。
+  void _listenMiningDestinationDecided() {
+    ref.listenManual<MiningDestination>(miningDestinationProvider, (
+      MiningDestination? previous,
+      MiningDestination next,
+    ) {
+      if (previous is ChoicePendingDestination &&
+          next is! ChoicePendingDestination) {
+        _flushPendingMines();
+      }
+    });
   }
 
   /// 之前有制卡在没法弹窗的入口（应用外悬浮窗、后台、操作目录）因为制卡去向没选被拦下：
@@ -3671,6 +3675,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     if (!_startupPendingMinesFlushed) {
       _startupPendingMinesFlushed = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _listenMiningDestinationDecided();
         _flushPendingMines();
         _promptMiningDestinationIfDue();
       });
