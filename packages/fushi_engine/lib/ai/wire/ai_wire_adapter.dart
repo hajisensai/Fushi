@@ -40,10 +40,12 @@ abstract interface class AiWireAdapter {
   AiWireStreamAccumulator streamAccumulator();
 
   /// 这家 + 所配模型会不会**一声不吭地**思考：推理在服务端进行、流里不吐任何思考
-  /// 内容，第一口输出之前可能沉默很久（OpenAI 官方推理模型、Gemini thinking）。
-  /// 是 true 时第一口输出前的沉默只能按输出上限界定（`aiChatSilentThinkingAllowance`），
-  /// 否则按固定的起步宽限判活。思考内容会流出来（Anthropic 的 thinking 块、本地
-  /// 推理服务的 `reasoning_content`）的算 false：那些字节本身就是活着的证据。
+  /// 内容，第一口输出之前可能沉默很久（OpenAI 官方推理模型、Gemini thinking、
+  /// 思考显示默认 `omitted` 的 Claude）。是 true 时第一口输出前的沉默只能按输出
+  /// 上限界定（`aiChatSilentThinkingAllowance`），否则按固定的起步宽限判活。思考
+  /// 内容确定会流出来的（本地推理服务的 `reasoning_content`）才算 false：那些字节
+  /// 本身就是活着的证据。拿不准时取 true——误判成 false 的代价是模型还在想就被
+  /// 掐断、且超时不重试。
   bool mayThinkSilently(AiProviderConfig provider);
 
   /// 合法应答体里必有的顶层键（`choices` / `content` / `candidates`）：没有它却有

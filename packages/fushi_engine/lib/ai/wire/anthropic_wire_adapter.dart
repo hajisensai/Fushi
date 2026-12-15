@@ -342,9 +342,12 @@ class AnthropicWireAdapter implements AiWireAdapter {
   @override
   AiWireStreamAccumulator streamAccumulator() => _AnthropicStreamAccumulator();
 
-  /// 思考以 `thinking_delta` 流出来，等待期间服务端还发 `ping`：沉默本身就是异常。
+  /// Claude 5 / Opus 4.7 起思考常开，且思考显示默认是 `omitted`：流里只有一个空的
+  /// `thinking_delta` 与思考结束时的 `signature_delta`，想多久就沉默多久（官方
+  /// 「Controlling thinking display」/「Streaming thinking」）。请求不发
+  /// `thinking.display`，第三方中转背后也常是这些模型，所以不按 host / 模型名分。
   @override
-  bool mayThinkSilently(AiProviderConfig provider) => false;
+  bool mayThinkSilently(AiProviderConfig provider) => true;
 }
 
 /// Messages 流式事件 → 非流式应答体（`message_start` 的 message，`content` 按块
@@ -434,26 +437,27 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
     Map<Object?, Object?> block,
     Map<Object?, Object?> delta,
   ) {
-    void append(String field, Object? piece) {
-      if (piece is String) block[field] = '${block[field] ?? ''}$piece';
+    /// 接上一片，返回这片有没有内容：`omitted` 思考开头那个空的 `thinking_delta`
+    /// 不是输出，算成输出会在随后的沉默思考里按输出间停顿误判超时。
+    bool append(String field, Object? piece) {
+      if (piece is! String) return false;
+      block[field] = '${block[field] ?? ''}$piece';
+      return piece.isNotEmpty;
     }
 
     switch (delta['type']) {
       case 'text_delta':
-        append('text', delta['text']);
-        return true;
+        return append('text', delta['text']);
       case 'thinking_delta':
-        append('thinking', delta['thinking']);
-        return true;
+        return append('thinking', delta['thinking']);
       case 'signature_delta':
         append('signature', delta['signature']);
         return false;
       case 'input_json_delta':
         final Object? piece = delta['partial_json'];
-        if (piece is String) {
-          _partialJson.putIfAbsent(index, StringBuffer.new).write(piece);
-        }
-        return true;
+        if (piece is! String) return false;
+        _partialJson.putIfAbsent(index, StringBuffer.new).write(piece);
+        return piece.isNotEmpty;
       case 'citations_delta':
         final Object? citation = delta['citation'];
         if (citation != null) {

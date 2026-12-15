@@ -47,6 +47,11 @@ const String kAiRelayChatPath = '${kAiRelayPathPrefix}chat';
 /// `/api/capabilities` 的能力位：主机接了 AI 转发**且**开关开着。
 const String kAiRelayCapability = 'aiRelayV1';
 
+/// `/api/capabilities` 的能力位：主机的 `chat` 路由边算边写心跳（与
+/// [kAiRelayCapability] 同时声明）。没有它的是老主机，[aiRelayRequestDeadline] 的
+/// 兼容层只为它们存在。
+const String kAiRelayHeartbeatCapability = 'aiRelayHeartbeatV1';
+
 /// 单次请求输出上限的封顶：客户端填得再大，主机也只按这个发。
 const int kAiRelayMaxTokensCap = 65536;
 
@@ -120,8 +125,10 @@ const Duration kAiRelayIdleTimeout = Duration(seconds: 60);
 /// [kAiChatMaxAttempts] 轮、每轮至多一个 [aiChatSilentThinkingAllowance]（老主机的
 /// 整体时限就是这条公式）、轮间退避至多 [kAiChatMaxRetryWait]。
 ///
-/// 兼容层：影响范围是本机连不会心跳的老主机；配对的主机都升级到会心跳的版本
-/// （互联能力表可区分）后，这里收成一个固定的应答头时限。
+/// 兼容层：影响范围是本机连不会心跳的老主机（`/api/capabilities` 不声明
+/// [kAiRelayHeartbeatCapability]）。清理条件：互联对端的最低支持版本不早于第一个
+/// 声明该能力位的版本（即不再支持与老主机互联）时，这里收成一个固定的应答头时限
+/// （几个 [kAiRelayHeartbeatInterval]），删掉按输出上限推算的这条公式。
 ///
 /// [maxTokens] 按主机实际会用的值算（封顶 [kAiRelayMaxTokensCap]）。
 Duration aiRelayRequestDeadline(int maxTokens) {

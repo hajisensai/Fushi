@@ -145,7 +145,8 @@ class InterconnectHostClient {
   /// 同 [postJson]，但不设整段期限，按「多久没收到字节」判活：[headersTimeout] 管
   /// 「发出 → 应答头」，之后应答体两次到达字节之间最多停 [idleTimeout]。给 host 边算
   /// 边写心跳的长请求用（AI 转发：host 执行期间往 JSON 前面写空格）。应答体停滞
-  /// 超过 [idleTimeout] 抛 [TimeoutException]。
+  /// 超过 [idleTimeout] 抛 [TimeoutException]；应答体中途断开抛 unreachable 的
+  /// [InterconnectHostError]（与 [postJson] 同一套错误，不透出传输层原始异常）。
   Future<Map<String, dynamic>> postJsonLive(
     String path, {
     Map<String, dynamic> body = const <String, dynamic>{},
@@ -167,6 +168,12 @@ class InterconnectHostClient {
       bytes = buffer.takeBytes();
     } on InterconnectChannelException catch (e) {
       throw _channelFailure(e, authErrorMessage);
+    } on TimeoutException {
+      rethrow;
+    } on Exception {
+      // 应答头之后连接断了（host 崩了 / 中途掉线 / host 执行出错中止了应答体）：
+      // 与「没连上」同一种失败。传输层原始异常不往上透（调用方只认这几种错误）。
+      throw const InterconnectHostError(InterconnectHostError.unreachableCode);
     }
     Map<String, dynamic>? json;
     if (bytes.isNotEmpty) {

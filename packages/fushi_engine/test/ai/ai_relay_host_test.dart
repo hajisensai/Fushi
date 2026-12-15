@@ -397,8 +397,10 @@ void main() {
     }
 
     expect((await capabilities())[kAiRelayCapability], isTrue);
+    expect((await capabilities())[kAiRelayHeartbeatCapability], isTrue);
     await prefs.setPref(kInterconnectAiRelayEnabledPref, false);
     expect((await capabilities())[kAiRelayCapability], isNull);
+    expect((await capabilities())[kAiRelayHeartbeatCapability], isNull);
     await expectLater(
       client().complete(
         provider: _relayProvider(),

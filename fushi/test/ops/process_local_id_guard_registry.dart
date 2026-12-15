@@ -937,6 +937,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'API key fingerprint',
   '../packages/fushi_engine/lib/ai/mcp_client/mcp_client_toolbox.dart#McpClientToolbox._connections':
       'MCP server config id (persisted setting)',
+  '../packages/fushi_engine/lib/ai/wire/anthropic_wire_adapter.dart#_AnthropicStreamAccumulator._partialJson':
+      'content block index from the Anthropic SSE stream, scoped to one response',
   '../packages/fushi_engine/lib/epub/epub_book.dart#EpubBook._resources':
       'resource path inside the EPUB',
   '../packages/fushi_engine/lib/leaderboard/leaderboard_sync.dart#_ShelfSyncRun.byKey':

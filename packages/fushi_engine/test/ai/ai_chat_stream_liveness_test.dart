@@ -36,6 +36,41 @@ final AiProviderConfig _silentThinker = AiProviderConfig(
   protocol: AiWireProtocol.openAiCompatible,
 );
 
+/// Anthropic 官方（Claude 5 / Opus 4.7 起思考显示默认 `omitted`）。
+final AiProviderConfig _claude = AiProviderConfig(
+  id: 'c',
+  presetId: 'anthropic',
+  name: 'c',
+  baseUrl: Uri.parse('https://api.anthropic.com'),
+  apiKey: 'sk-ant-test',
+  model: 'claude-opus-5-5',
+  protocol: AiWireProtocol.anthropicMessages,
+);
+
+String _anthropicEvent(String type, Map<String, Object?> data) =>
+    'event: $type\ndata: ${jsonEncode(<String, Object?>{'type': type, ...data})}\n\n';
+
+/// 应答头永远不来的上游：请求带中止触发器（[http.Abortable]）时等它触发，记下
+/// [aborted] 并以 [http.RequestAbortedException] 收场——与 `IOClient` 对中止的
+/// 处理一致；不带触发器的请求就一直挂着（连接断不掉）。
+class _NeverAnswers {
+  final List<http.BaseRequest> sent = <http.BaseRequest>[];
+  bool aborted = false;
+
+  http.Client get client => MockClient.streaming((
+    http.BaseRequest request,
+    http.ByteStream body,
+  ) async {
+    sent.add(request);
+    if (request case http.Abortable(:final Future<void> abortTrigger?)) {
+      await abortTrigger;
+      aborted = true;
+      throw http.RequestAbortedException(request.url);
+    }
+    return Completer<http.StreamedResponse>().future;
+  });
+}
+
 final AiProviderConfig _relayProvider = AiProviderConfig.interconnectHost(
   id: 'r',
   name: 'r',
@@ -298,6 +333,170 @@ void main() {
       );
       client.close();
       stuckClient.close();
+    });
+  });
+
+  test('应答头还没到就超时 / 被 close()：经中止触发器真正断开连接，不只是不再等', () {
+    fakeAsync((FakeAsync async) {
+      final _NeverAnswers hung = _NeverAnswers();
+      final AiChatClient client = AiChatClient(
+        client: hung.client,
+        rateLimiter: AiRateLimiter(),
+      );
+      expect(
+        _settle(
+          async,
+          client.complete(provider: _local, messages: _messages),
+          kAiChatStartAllowance + const Duration(seconds: 1),
+        ),
+        _failure(kAiTimeoutCode),
+      );
+      expect(hung.aborted, isTrue, reason: '挂着不回的连接要断开，不能一直占着');
+
+      final _NeverAnswers hungList = _NeverAnswers();
+      final AiChatClient lister = AiChatClient(
+        client: hungList.client,
+        rateLimiter: AiRateLimiter(),
+      );
+      expect(
+        _settle(
+          async,
+          lister.listModels(_local),
+          kAiChatStartAllowance * kAiChatMaxAttempts +
+              const Duration(minutes: 5),
+        ),
+        _failure(kAiTimeoutCode),
+      );
+      expect(hungList.sent, isNotEmpty);
+      expect(hungList.aborted, isTrue, reason: '非流式的小请求超时同样要断开');
+
+      final _NeverAnswers cancelled = _NeverAnswers();
+      final AiChatClient closing = AiChatClient(
+        client: cancelled.client,
+        rateLimiter: AiRateLimiter(),
+      );
+      Object? outcome;
+      closing
+          .complete(provider: _local, messages: _messages)
+          .then<void>(
+            (String _) {},
+            onError: (Object error) {
+              outcome = error;
+            },
+          );
+      async.elapse(const Duration(seconds: 5));
+      closing.close();
+      async.flushMicrotasks();
+      expect(outcome, _failure(kAiCancelledCode));
+      expect(cancelled.aborted, isTrue, reason: '注入的 client 不归它关，在途请求也要断开');
+      client.close();
+      lister.close();
+    });
+  });
+
+  test('Claude 的 omitted 思考：开头一个空 thinking_delta 后长时间沉默，不算超时', () {
+    fakeAsync((FakeAsync async) {
+      const Duration thinking = Duration(minutes: 5);
+      expect(thinking, greaterThan(kAiChatStartAllowance));
+      expect(thinking, lessThan(aiChatSilentThinkingAllowance(8192)));
+      final _Upstream upstream = _Upstream(<(Duration, String)>[
+        (
+          Duration.zero,
+          _anthropicEvent('message_start', <String, Object?>{
+            'message': <String, Object?>{
+              'id': 'msg_1',
+              'type': 'message',
+              'role': 'assistant',
+              'content': <Object?>[],
+              'model': 'claude-opus-5-5',
+              'stop_reason': null,
+              'usage': <String, Object?>{
+                'input_tokens': 10,
+                'output_tokens': 1,
+              },
+            },
+          }),
+        ),
+        (
+          Duration.zero,
+          _anthropicEvent('content_block_start', <String, Object?>{
+            'index': 0,
+            'content_block': <String, Object?>{
+              'type': 'thinking',
+              'thinking': '',
+              'signature': '',
+            },
+          }),
+        ),
+        (
+          Duration.zero,
+          _anthropicEvent('content_block_delta', <String, Object?>{
+            'index': 0,
+            'delta': <String, Object?>{
+              'type': 'thinking_delta',
+              'thinking': '',
+            },
+          }),
+        ),
+        (
+          thinking,
+          _anthropicEvent('content_block_delta', <String, Object?>{
+            'index': 0,
+            'delta': <String, Object?>{
+              'type': 'signature_delta',
+              'signature': 'sig',
+            },
+          }),
+        ),
+        (
+          Duration.zero,
+          _anthropicEvent('content_block_stop', <String, Object?>{'index': 0}),
+        ),
+        (
+          Duration.zero,
+          _anthropicEvent('content_block_start', <String, Object?>{
+            'index': 1,
+            'content_block': <String, Object?>{'type': 'text', 'text': ''},
+          }),
+        ),
+        (
+          Duration.zero,
+          _anthropicEvent('content_block_delta', <String, Object?>{
+            'index': 1,
+            'delta': <String, Object?>{'type': 'text_delta', 'text': 'answer'},
+          }),
+        ),
+        (
+          Duration.zero,
+          _anthropicEvent('content_block_stop', <String, Object?>{'index': 1}),
+        ),
+        (
+          Duration.zero,
+          _anthropicEvent('message_delta', <String, Object?>{
+            'delta': <String, Object?>{'stop_reason': 'end_turn'},
+            'usage': <String, Object?>{'output_tokens': 40},
+          }),
+        ),
+        (Duration.zero, _anthropicEvent('message_stop', <String, Object?>{})),
+      ]);
+      final AiChatClient client = AiChatClient(
+        client: upstream.client,
+        rateLimiter: AiRateLimiter(),
+      );
+      expect(
+        _settle(
+          async,
+          client.complete(
+            provider: _claude,
+            messages: _messages,
+            maxTokens: 8192,
+          ),
+          const Duration(minutes: 6),
+        ),
+        'answer',
+      );
+      expect(upstream.sent, hasLength(1));
+      client.close();
     });
   });
 
