@@ -40,7 +40,9 @@ void main() {
       'Future<void> _openImageViewer(String imgUrl',
     );
     expect(helper, contains('ReaderFushiSource.kHost'));
-    expect(helper, contains("uri.path.startsWith('/epub/')"));
+    // BUG-6169：剥 `/epub/` 与解码只经引擎的单一实现（与资源拦截器同口径）。
+    expect(helper, contains('epubPathOfResourceUrlPath(uri.path)'));
+    expect(helper, isNot(contains("startsWith('/epub/')")));
     // 越界判据只在 EpubExtractRoot.resolve 里（见 epub_path_resolution_guard_test）。
     expect(helper, contains('root.resolve(epubPath)?.file'));
     expect(helper, isNot(contains('p.isWithin')));

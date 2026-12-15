@@ -387,6 +387,17 @@ void main() {
     app = _LyricsAppModel(db: db, backend: backend, prefs: prefs, dir: dir);
     app.shortcutRegistry.loadDefaults(TargetPlatform.windows);
     anki = _RecordingAnki();
+    // 卡型有字段要 `{sentence-audio}`：句子音频只在落点有字段接时才裁（反馈
+    // fvCxyVxE9l，BaseAnkiRepository.wantsSentenceAudio）；制卡用例要的是「映射了
+    // 句子音频」这一前提，「不要音频」仍由 MiningRequestOverrides.omitAudio 单独覆盖。
+    await anki.saveSettings(
+      const AnkiSettings(
+        fieldMappings: <String, String>{
+          'Sentence': '{sentence}',
+          'SentenceAudio': '{sentence-audio}',
+        },
+      ),
+    );
     await app.musicHost.musicSession.engine.playQueue(<MusicPlayItem>[item()]);
     // 暂停态：歌词视图不挂逐帧 Ticker，pumpAndSettle 能停下来。
     await app.musicHost.musicSession.engine.pause();

@@ -116,9 +116,11 @@ void main() {
 
   group('desktop floating-lyric routes are overlay-first (source scan)', () {
     test('reader 路由（lyrics.part.dart）：覆盖窗优先，切 tab 回落保留', () {
-      final String fn = DartSource.file(
-        'lib/src/pages/implementations/reader_fushi/lyrics.part.dart',
-      ).bodyCode('_lookupFromFloatingLyric');
+      // 按「类型 + 成员名」取（BUG-5876）：_lookupFromFloatingLyric 在 lyrics.part.dart 的
+      // extension _ReaderLyrics 上。
+      final String fn = DartSource.library(
+        'lib/src/pages/implementations/reader_fushi_page.dart',
+      ).bodyCode('_lookupFromFloatingLyric', owner: '_ReaderLyrics');
       final int overlayAt = fn.indexOf('tryFloatingLyricGlobalLookup(');
       final int tabAt = fn.indexOf('requestHomeDictionaryTab()');
       expect(
@@ -132,10 +134,9 @@ void main() {
         reason: '原「切主窗词典 tab」路由必须保留为回落（覆盖窗不可用时）',
       );
       // BUG-6170：回落路由与覆盖窗同一把取词（拉丁词从词首起查），不得直调日语分词器。
-      final int wordAt = fn.indexOf('lookupWordAtIndex(text, index)');
       expect(
-        wordAt > overlayAt && wordAt < tabAt,
-        isTrue,
+        fn.indexOf('lookupWordAtIndex(text, index)'),
+        inExclusiveRange(overlayAt, tabAt),
         reason: '回落路由必须走 lookupWordAtIndex（点 understand 的 s 查 understand）',
       );
       expect(
@@ -152,19 +153,27 @@ void main() {
       final DartSource sessionHost = DartSource.library(
         'lib/src/models/audiobook_session_host.dart',
       );
-      // 去掉空白再比：调用带不带命名参数、怎么折行都不影响判据。
-      final String lookup = sessionHost
-          .code(sessionHost.namedArgument('onFloatingLyricLookup'))
-          .replaceAll(RegExp(r'\s+'), '');
-      expect(
-        lookup,
-        contains('_context.routeFloatingLyricLookup(text,index,wordRect'),
-        reason: '无 reader attach 时的点词必须走宿主口的统一路由',
+      final String sessionRoute = sessionHost.code(
+        sessionHost.namedArgument('onFloatingLyricLookup'),
       );
       expect(
-        lookup,
-        contains('onShown:()=>audiobookSession.noteFloatingLyricLookupShown()'),
-        reason: '真要弹卡时按「查词时暂停」按住播放（悬浮字幕下查词不暂停的修复）',
+        sessionRoute,
+        matches(
+          RegExp(
+            r'_context\.routeFloatingLyricLookup\(\s*text,\s*index,\s*wordRect,',
+          ),
+        ),
+        reason: '无 reader attach 时的点词必须走宿主口的统一路由',
+      );
+      // 真弹出查词卡时才按住听书（悬浮字幕「查词时暂停」）：onShown 交给会话记账。
+      expect(
+        sessionRoute,
+        matches(
+          RegExp(
+            r'onShown:\s*\(\)\s*=>\s*audiobookSession\.noteFloatingLyricLookupShown\(\)',
+          ),
+        ),
+        reason: '覆盖窗弹卡后由会话按住播放、接关卡信号',
       );
       final String handler = DartSource.library(
         'lib/src/models/app_model.dart',
