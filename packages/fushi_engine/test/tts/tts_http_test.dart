@@ -203,5 +203,87 @@ void main() {
         );
       },
     );
+
+    Future<HttpServer> serveError(int status, String body) async {
+      final HttpServer server = await HttpServer.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      servers.add(server);
+      server.listen((HttpRequest request) async {
+        await request.drain<void>();
+        request.response.statusCode = status;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(body);
+        await request.response.close();
+      });
+      return server;
+    }
+
+    Future<TtsFailure> failureOf(
+      HttpServer server, {
+      TtsErrorClassifier? classify,
+    }) async {
+      try {
+        await ttsSendForJson(
+          client: client,
+          method: 'POST',
+          uri: Uri.parse('http://127.0.0.1:${server.port}/x'),
+          cancel: TtsCancelToken(),
+          classifyError: classify,
+        );
+      } on TtsFailure catch (f) {
+        return f;
+      }
+      throw StateError('expected a TtsFailure');
+    }
+
+    test('402 maps to quotaExceeded through the shared status table', () async {
+      final TtsFailure f = await failureOf(await serveError(402, '{}'));
+      expect(f.code, TtsFailureCode.quotaExceeded);
+    });
+
+    test('provider classifier sees the decoded body and wins', () async {
+      final HttpServer server = await serveError(
+        401,
+        '{"detail":{"code":"quota_exceeded"}}',
+      );
+      final TtsFailure f = await failureOf(
+        server,
+        classify: (int status, Object? body, Duration? retryAfter) =>
+            body is Map && (body['detail'] as Map)['code'] == 'quota_exceeded'
+            ? const TtsFailure(TtsFailureCode.quotaExceeded)
+            : null,
+      );
+      expect(f.code, TtsFailureCode.quotaExceeded);
+    });
+
+    test(
+      'a classifier that declines falls through to unsupported-parameter detection',
+      () async {
+        final HttpServer server = await serveError(
+          400,
+          '{"error":{"message":"x","param":"instructions","code":"unsupported_parameter"}}',
+        );
+        final TtsFailure f = await failureOf(
+          server,
+          classify: (int status, Object? body, Duration? retryAfter) => null,
+        );
+        expect(f.code, TtsFailureCode.unsupportedParameter);
+        expect(f.param, 'instructions');
+      },
+    );
+
+    test('an unparsable error body falls back to the status code', () async {
+      final HttpServer server = await serveError(401, 'not json');
+      final TtsFailure f = await failureOf(
+        server,
+        classify: (int status, Object? body, Duration? retryAfter) =>
+            body == null
+            ? null
+            : const TtsFailure(TtsFailureCode.quotaExceeded),
+      );
+      expect(f.code, TtsFailureCode.unauthorized);
+    });
   });
 }
