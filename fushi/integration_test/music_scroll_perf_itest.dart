@@ -23,7 +23,7 @@
 // 首次约 1 分钟），之后复用；目录里已有不是本探针造的内容时当真实曲库直接扫。
 //
 // 跑法（profile 才有可信的 build 段；离屏、不抢焦点、数据根隔离）：
-//   FLUTTER_ROOT=D:\flutter_sdk\flutter_3.50.0
+//   FLUTTER_ROOT=D:\flutter_sdk\flutter_3.50.3
 //   FUSHI_TEST_WINDOW_RECT=-32000,-32000,2880,1800
 //   MUSIC_PERF_LIB=D:\hibiki-tmp\music-perf-lib
 //   dart tool/heavy.dart -- powershell -ExecutionPolicy Bypass

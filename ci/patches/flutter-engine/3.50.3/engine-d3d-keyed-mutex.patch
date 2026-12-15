@@ -1,39 +1,23 @@
 diff --git a/engine/src/flutter/shell/platform/windows/egl/manager.cc b/engine/src/flutter/shell/platform/windows/egl/manager.cc
-index 929fcc8d..63b7f00e 100644
+index 02b6e9b..7797838 100644
 --- a/engine/src/flutter/shell/platform/windows/egl/manager.cc
 +++ b/engine/src/flutter/shell/platform/windows/egl/manager.cc
-@@ -4,6 +4,8 @@
- 
- #include "flutter/shell/platform/windows/egl/manager.h"
- 
-+#include <d3d10.h>  // Fushi patch: ID3D10Multithread
-+
- #include <string_view>
- #include <vector>
- 
-@@ -89,6 +91,20 @@ Manager::Manager(GpuPreference gpu_preference,
-     return;
+@@ -460,6 +460,13 @@ void Manager::EnableMultithreadProtection() {
    }
  
+   multithread->SetMultithreadProtected(TRUE);
 +  // Fushi patch (keyed mutex external textures): |ExternalTextureD3d| copies
 +  // keyed-mutex shared textures with D3D11 calls on ANGLE's immediate context
-+  // from the raster thread, outside ANGLE's share-context lock, while the
-+  // resource context may be inside ANGLE on the IO thread. Turn on the D3D11
-+  // runtime's immediate-context lock now, before any other thread can use the
-+  // device (toggling it later would race the calls already in flight).
-+  if (InitializeDevice()) {
-+    Microsoft::WRL::ComPtr<ID3D10Multithread> multithread;
-+    if (SUCCEEDED(resolved_device_.As(&multithread))) {
-+      multithread->SetMultithreadProtected(TRUE);
-+      multithread_protected_ = true;
-+    }
-+  }
-+
-   is_valid_ = true;
++  // from the raster thread, outside ANGLE's share-context lock. The lock above
++  // is turned on in the constructor, before any other thread can use the
++  // device; record that so |protected_device| only hands the device out when
++  // those calls are safe.
++  multithread_protected_ = true;
  }
  
+ void Manager::CleanUp() {
 diff --git a/engine/src/flutter/shell/platform/windows/egl/manager.h b/engine/src/flutter/shell/platform/windows/egl/manager.h
-index c6b53bf9..f01ba992 100644
+index cb78a13..395a3f8 100644
 --- a/engine/src/flutter/shell/platform/windows/egl/manager.h
 +++ b/engine/src/flutter/shell/platform/windows/egl/manager.h
 @@ -132,6 +132,20 @@ class Manager {
@@ -57,7 +41,7 @@ index c6b53bf9..f01ba992 100644
    // Get the EGL context used to render Flutter views.
    virtual Context* render_context() const;
  
-@@ -216,6 +230,10 @@ class Manager {
+@@ -223,6 +237,10 @@ class Manager {
    // The current D3D device.
    Microsoft::WRL::ComPtr<ID3D11Device> resolved_device_ = nullptr;
  
@@ -69,7 +53,7 @@ index c6b53bf9..f01ba992 100644
  };
  
 diff --git a/engine/src/flutter/shell/platform/windows/external_texture_d3d.cc b/engine/src/flutter/shell/platform/windows/external_texture_d3d.cc
-index 7228c4b6..5012b1b7 100644
+index 7228c4b..5012b1b 100644
 --- a/engine/src/flutter/shell/platform/windows/external_texture_d3d.cc
 +++ b/engine/src/flutter/shell/platform/windows/external_texture_d3d.cc
 @@ -60,6 +60,103 @@ void ExternalTextureD3d::ReleaseImage() {
@@ -231,7 +215,7 @@ index 7228c4b6..5012b1b7 100644
  
  }  // namespace flutter
 diff --git a/engine/src/flutter/shell/platform/windows/external_texture_d3d.h b/engine/src/flutter/shell/platform/windows/external_texture_d3d.h
-index cb8943bb..5cfc07bb 100644
+index cb8943b..5cfc07b 100644
 --- a/engine/src/flutter/shell/platform/windows/external_texture_d3d.h
 +++ b/engine/src/flutter/shell/platform/windows/external_texture_d3d.h
 @@ -5,6 +5,10 @@
@@ -286,7 +270,7 @@ index cb8943bb..5cfc07bb 100644
    FML_DISALLOW_COPY_AND_ASSIGN(ExternalTextureD3d);
  };
 diff --git a/engine/src/flutter/shell/platform/windows/flutter_windows.cc b/engine/src/flutter/shell/platform/windows/flutter_windows.cc
-index 2122b883..24c9e225 100644
+index 2122b88..24c9e22 100644
 --- a/engine/src/flutter/shell/platform/windows/flutter_windows.cc
 +++ b/engine/src/flutter/shell/platform/windows/flutter_windows.cc
 @@ -307,6 +307,10 @@ void FlutterDesktopViewSetUnderlayComposition(FlutterDesktopViewRef view,
@@ -301,7 +285,7 @@ index 2122b883..24c9e225 100644
    auto engine = ViewFromHandle(view)->GetEngine();
    IDXGIAdapter* adapter;
 diff --git a/engine/src/flutter/shell/platform/windows/public/flutter_windows.h b/engine/src/flutter/shell/platform/windows/public/flutter_windows.h
-index 248a1dcb..417eab6e 100644
+index 248a1dc..417eab6 100644
 --- a/engine/src/flutter/shell/platform/windows/public/flutter_windows.h
 +++ b/engine/src/flutter/shell/platform/windows/public/flutter_windows.h
 @@ -344,6 +344,19 @@ FLUTTER_EXPORT void FlutterDesktopViewSetUnderlayComposition(

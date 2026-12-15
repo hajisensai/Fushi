@@ -47,7 +47,7 @@ New-Item -ItemType Directory -Force $Cache | Out-Null
 $Cache = (Resolve-Path $Cache).Path
 if ($Cache -match '[^\x00-\x7F]') { throw "-Cache 路径含非 ASCII 字符：$Cache" }
 
-$flutterBin = "D:\flutter_sdk\flutter_3.50.0\bin"
+$flutterBin = "D:\flutter_sdk\flutter_3.50.3\bin"
 $dart = if (Test-Path "$flutterBin\dart.bat") { "$flutterBin\dart.bat" } else { "dart" }
 if (Test-Path "$flutterBin\flutter.bat") {
   # runner 按 FLUTTER_ROOT 选 SDK；本机环境变量里可能还是旧版本（引擎与框架对不上，零测试执行）。

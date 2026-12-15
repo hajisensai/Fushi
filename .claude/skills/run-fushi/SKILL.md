@@ -15,18 +15,18 @@ Fushi 有一条已验证的落地路径：**Windows 离屏集成测试 runner**�
 
 ## 0. 工具链
 
-一律用 `D:/flutter_sdk/flutter_3.50.0/bin/flutter.bat`（Flutter 3.50.0，与 CI 和 `fushi/.fvmrc` 同版），
+一律用 `D:/flutter_sdk/flutter_3.50.3/bin/flutter.bat`（Flutter 3.50.3，与 CI 和 `fushi/.fvmrc` 同版），
 `dart.bat` 同目录（用户 PATH 已指向它；PATH 修改前启动的进程仍按完整路径写）。3.47 起 Material/Cupertino
-拆成 material_ui/cupertino_ui 包，3.44 编不过本仓；用错版本后删 `.dart_tool/hooks_runner` 再用 3.50.0 重跑。
+拆成 material_ui/cupertino_ui 包，3.44 编不过本仓；用错版本后删 `.dart_tool/hooks_runner` 再用 3.50.3 重跑。
 
 **runner 用本 checkout 的 Flutter SDK 条目**（`run_windows_itest.ps1` 的 `Resolve-FlutterExecutable` →
 `tool/flutter_sdk_env.ps1`：`.dart_tool/fushi_flutter_root`，由 `bash ci/apply-patches.sh` / heavy 建好；安装版 SDK
-不打补丁）。条目从 3.50.0 安装版建：`FLUTTER_ROOT` 若指向别的版本，建条目前
-（新 worktree 第一次）要让它认到 3.50.0，否则版本不符直接报错。经 heavy 跑时同一条命令里先导出再用 3.50.0 的 dart：
+不打补丁）。条目从 3.50.3 安装版建：`FLUTTER_ROOT` 若指向别的版本，建条目前
+（新 worktree 第一次）要让它认到 3.50.3，否则版本不符直接报错。经 heavy 跑时同一条命令里先导出再用 3.50.3 的 dart：
 
 ```bash
-export FLUTTER_ROOT='D:\flutter_sdk\flutter_3.50.0'; export FUSHI_FLUTTER='D:\flutter_sdk\flutter_3.50.0\bin\flutter.bat'
-/d/flutter_sdk/flutter_3.50.0/bin/dart.bat tool/heavy.dart -- powershell -ExecutionPolicy Bypass -File tool/run_windows_itest.ps1 integration_test/<x>_itest.dart
+export FLUTTER_ROOT='D:\flutter_sdk\flutter_3.50.3'; export FUSHI_FLUTTER='D:\flutter_sdk\flutter_3.50.3\bin\flutter.bat'
+/d/flutter_sdk/flutter_3.50.3/bin/dart.bat tool/heavy.dart -- powershell -ExecutionPolicy Bypass -File tool/run_windows_itest.ps1 integration_test/<x>_itest.dart
 ```
 
 ## 1. 写一个驱动脚本（integration_test/*.dart）
@@ -141,7 +141,7 @@ Get-Process fushi -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "
 # --dart-define=FUSHI_TEST_ROOT 不能省：不带就吃下载版的生产数据根（%APPDATA%\Fushi\Fushi），
 # 开发版 schema 领先，裸启动一次就把生产库迁到新版，下载版随后 FushiDatabaseDowngradeException 打不开。
 # 编进二进制后优先级高于环境变量，双击 / agent 拉起都碰不到生产库。Git Bash 里传参写正斜杠。
-D:\flutter_sdk\flutter_3.50.0\bin\flutter.bat build windows --release --no-pub --dart-define=FUSHI_TEST_ROOT=D:\hibiki-dev-data
+D:\flutter_sdk\flutter_3.50.3\bin\flutter.bat build windows --release --no-pub --dart-define=FUSHI_TEST_ROOT=D:\hibiki-dev-data
 # flutter_extracted 是旧 3.44.0，编不过本仓
 ```
 

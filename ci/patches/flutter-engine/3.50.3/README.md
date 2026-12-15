@@ -1,4 +1,4 @@
-# Flutter 3.50.0 Windows 引擎补丁：合成器内 HDR 输出、无障碍树加固
+# Flutter 3.50.3 Windows 引擎补丁：合成器内 HDR 输出、无障碍树加固
 
 让 HDR 视频画在 Flutter **自己的**交换链里（R16G16B16A16_FLOAT + scRGB），
 不再需要把 libmpv 的 gpu-next 画进主窗后面的独立宿主窗（该宿主窗已于 2026-10-18 删除）。只改 Windows 嵌入层
@@ -8,11 +8,11 @@
 
 | 仓库 | 提交 |
 |---|---|
-| flutter/flutter（tag 3.50.0） | `ab2912035e160d9cad6306df307576da6128ebdb` |
-| 引擎版本（`bin/internal/engine.version`） | `371f77202a73e8dff57a8b3bff75bca55c090aee` |
+| flutter/flutter（tag 3.50.3） | `493b58a7f990b9f69491a0116208c713946ece77` |
+| 引擎版本（`bin/internal/engine.version`） | `95122026668d749d712dbdb069255e7385e5029f` |
 | ANGLE（`engine/src/flutter/third_party/angle`，DEPS 拉取） | `a8d74ca3e5e9e4ffa241330ceedcbe302443e472` |
 
-升级 Flutter 时全部补丁都要重新对齐基线（3.44.0 → 3.47.6、3.47.6 → 3.50.0 的移植记录见文末）；`fushi/tool/flutter_sdk_store.dart` 会拒绝把引擎版本不符的产物装进 SDK 条目。
+升级 Flutter 时全部补丁都要重新对齐基线（3.44.0 → 3.47.6、3.47.6 → 3.50.0、3.50.0 → 3.50.3 的移植记录见文末）；`fushi/tool/flutter_sdk_store.dart` 会拒绝把引擎版本不符的产物装进 SDK 条目。
 
 ## 补丁（按顺序 `git apply`）
 
@@ -79,7 +79,7 @@ legacy `D3D11_RESOURCE_MISC_SHARED` 资源只靠 OS 隐式串行化，生产端�
   `WAIT_TIMEOUT`）就沿用上一份副本，生产端放锁后再 mark 会重新 resolve。锁从不跨 ANGLE 的 draw 持有
   （ANGLE 注释：keyed mutex 释放会把资源从管线上解绑，打乱它的状态缓存），raster 线程从不等锁。
   不带 keyed mutex 的纹理走原版路径不变。
-- `egl::Manager`：构造时解析 ANGLE 的 D3D11 设备并 `ID3D10Multithread::SetMultithreadProtected(TRUE)`——
+- `egl::Manager`：构造时让 ANGLE 的 D3D11 设备 `ID3D10Multithread::SetMultithreadProtected(TRUE)`（3.50.3 起上游自己的 `EnableMultithreadProtection` 就做这件事，补丁只在它成功后记 `multithread_protected_`）——
   上面的 D3D11 调用发生在 ANGLE 的共享上下文锁之外，而 IO 线程的 resource context 可能同时在 ANGLE
   里用同一个 immediate context；必须在任何别的线程用设备之前打开（中途切换会和在途调用竞争）。
   设备没被保护时，带 keyed mutex 的纹理不显示（报错日志），绝不无锁采样。
@@ -311,15 +311,15 @@ pack（连同 pdb 打 zip——`flutter build windows` 要求缓存里有 `flutt
 
 ## 当前产物
 
-3.50.0 当前的补丁引擎是 `hdr-output-3`（2026-11-23 本机在 `hdr-output-2` 的源码树上增量编，**全部九份**引擎补丁 +
-ANGLE 补丁，比 `-2` 多 BUG-5338 的 `engine-gpu-texture-from-image`；三种模式 + 匹配的 pdb，
-`flutter-engine-windows-3.50.0-hdr-output-3.zip`，SHA-256
-`e553fdce6d657c289f708944ec40ad56a5f31e9aec1e56854157e621b2b56094`）。已发 release
-`flutter-engine-3.50.0-hdr-output-3`（prerelease、非 Latest；tag 不以数字 / `v`+数字开头），
+3.50.3 当前的补丁引擎是 `hdr-output-1`（2026-12-16 本机在 3.50.0 `hdr-output-3` 的源码树上 fetch tag 3.50.3、反向撤掉旧补丁后
+增量 `gclient sync` + 重编，**全部九份**引擎补丁 + ANGLE 补丁，三种模式 + 匹配的 pdb，
+`flutter-engine-windows-3.50.3-hdr-output-1.zip`，SHA-256
+`111f2f07cc3657f3c461c4b12745cfdbb0583735c78b63eacf2909c5540cb77a`）。已发 release
+`flutter-engine-3.50.3-hdr-output-1`（prerelease、非 Latest；tag 不以数字 / `v`+数字开头），
 `artifacts.json` 的 `engineVersion` / `url` / `sha256` 均指向它，Windows 上的 SDK 条目（本机与 CI）自动装它。
 
 改补丁后重编要换一个新的 `patchVersion` 发新 release，再改本目录的 `artifacts.json`；在那之前出的包
-仍是旧引擎。旧 release 留着给旧提交复现用（3.50.0：`flutter-engine-3.50.0-hdr-output-2` 是前八份、不含 BUG-5338 的第九份，`-1` 是前七份、不含
+仍是旧引擎。旧 release 留着给旧提交复现用（3.50.0：`flutter-engine-3.50.0-hdr-output-3` 是全部九份，`flutter-engine-3.50.0-hdr-output-2` 是前八份、不含 BUG-5338 的第九份，`-1` 是前七份、不含
 BUG-5200 的第八份；3.47.6 时代：`flutter-engine-3.47.6-hdr-output-5` 是全部八份，`-4` 是前七份，
 `-3` 是前四份补丁，`-2` 是前三份、无 keyed mutex，`-1` 只有 Skia 路径的 HDR、不含 underlay；3.44.0 时代的是
 `flutter-engine-3.44.0-hdr-output-2`）。
@@ -375,6 +375,21 @@ BUG-5200 的第八份；3.47.6 时代：`flutter-engine-3.47.6-hdr-output-5` 是
   `ComPtr<IDXGISwapChain>*`），`createScrgbSwapChain` 随之改写；上游删掉了 `supportsDXGI1_2`（默认 DXGI 1.2），
   Win32 构建无条件声明 `EGL_EXT_gl_colorspace_scrgb_linear`——缺 DXGI 1.4 / 色彩空间不可呈现时照旧让
   surface 创建失败，不静默降级。上游 D3D11 后端仍不声明 scRGB 扩展，补丁仍需要。
+
+## 3.50.0 → 3.50.3 移植记录（2026-12-16，BUG-5625）
+
+升级起因是 Linux：3.50.0 的 Wayland 子表面渲染器拿锁交换会死锁（flutter/flutter#196945，经 #197353 进 3.50.2 / 3.50.3），
+与 Windows 补丁无关。3.50.0 → 3.50.3 上游 35 个提交里，与补丁涉及文件重叠的只有 `shell/platform/windows/egl/manager.{cc,h}`
+（#196618 的修复：`EnableMultithreadProtection`）。ANGLE 版本没变（DEPS 未改 ANGLE），`angle-scrgb-swapchain.patch` 原样沿用。
+
+- **`engine-d3d-keyed-mutex.patch` 重新生成**：上游在 `Manager` 构造末尾新增 `EnableMultithreadProtection()`，对 ANGLE 设备的
+  immediate context `SetMultithreadProtected(TRUE)`（原因：EGL 调用改成只拿每显示器锁，raster 线程 present 与 IO 线程纹理
+  上传会并发进 D3D11 immediate context）。这与补丁原来在构造函数里自己做的事是同一件，补丁去掉自己的 `<d3d10.h>` 与
+  `InitializeDevice` + `SetMultithreadProtected` 那段，改为在上游函数成功打开保护之后记 `multithread_protected_ = true`；
+  `protected_device()` 的语义（只在保护已开时交出设备）不变。差别只在 QI 的对象：上游从 immediate context 取
+  `ID3D10Multithread`（微软文档的做法），补丁原来从设备取，两者指向同一把运行时锁。
+- 其余八份引擎补丁对 3.50.3 源按序 `git apply` 零冲突（只有行号偏移），原样沿用；`engine-program-binary-cache` 原先打不上
+  只是因为它叠在 keyed mutex 之后，重新生成 keyed mutex 后照常可打。
 
 ## 运行时契约
 
