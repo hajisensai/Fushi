@@ -25,7 +25,7 @@ import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_protocol.dart' show kSchedGeneration;
 import '../../tool/sched/sched_remote.dart' show SchedRemote;
 import '../../tool/test_flow/local_gate_lock.dart';
-import '../../tool/test_flow/local_gate_reuse.dart';
+import '../../tool/test_flow/local_gate_conclusion.dart';
 
 const List<String> _allow = <String>['hajisensai', 'W1ght'];
 
@@ -167,21 +167,26 @@ class _World {
     return gateCodeHash(gate);
   }
 
-  /// A gate record of [sha] with results for [items], by [gateCode].
-  void record(String sha, List<String> items, {required String gateCode}) =>
-      writeGateRecord(
-        gateRecordsDir(common),
-        GateRecord(
-          sha: sha,
-          mergeBase: _sha(999),
-          at: DateTime.now(),
-          gateCode: gateCode,
-          items: <String, GateItemRecord>{
-            for (final String i in items)
-              i: const GateItemRecord(ok: true, summary: 'ok'),
-          },
-        ),
-      );
+  /// A gate record of [sha] with results for [items], by [gateCode]: the
+  /// fields readGateConclusion reads, as local_gate_reuse.dart
+  /// writeGateRecord writes them (local_gate_reuse_test pins that the two
+  /// agree; this file stays off the gate's judging code, as the daemon does).
+  void record(String sha, List<String> items, {required String gateCode}) {
+    final Directory dir = gateRecordsDir(common)..createSync(recursive: true);
+    File('${dir.path}/$sha.json').writeAsStringSync(
+      jsonEncode(<String, Object?>{
+        'v': kLocalGateRecordVersion,
+        'gateCode': gateCode,
+        'sha': sha,
+        'mergeBase': _sha(999),
+        'at': DateTime.now().toUtc().toIso8601String(),
+        'items': <String, Object?>{
+          for (final String i in items)
+            i: <String, Object?>{'ok': true, 'summary': 'ok'},
+        },
+      }),
+    );
+  }
 
   /// The run of [pid] ends with [code]; lets the gate take note.
   Future<void> end(int pid, int code) async {

@@ -33,8 +33,9 @@
 //    directory (local_gate_reuse.dart writeGateRecord, one `<sha>.json` per
 //    gated commit, green or red) holds no conclusion about it -- a whole
 //    run judged by the gate code this checkout would run
-//    (local_gate_reuse.dart readGateConclusion; an `--only` run's record, or
-//    one of other gate code, concludes nothing about `gate`) -- and the
+//    (local_gate_conclusion.dart readGateConclusion; an `--only` run's
+//    record, or one of other gate code, concludes nothing about `gate`) --
+//    and the
 //    claim ledger beside them ([AutoGateLedger]) does not say it was claimed
 //    to a conclusion before. So a head that came out red is not run again
 //    by itself -- a red is answered by a push (a new head) or by a person
@@ -96,7 +97,7 @@ import '../test_flow/bounded_log.dart' show BoundedLogLines;
 import '../test_flow/gh.dart';
 import '../test_flow/local_gate_lock.dart'
     show gateLocksDir, gateRecordsDir, gateRunLockHeld, kLocalGateStateDir;
-import '../test_flow/local_gate_reuse.dart'
+import '../test_flow/local_gate_conclusion.dart'
     show gateCodeHash, readGateConclusion;
 import '../test_flow/merge_permission.dart';
 import '../test_flow/suite_load_stall.dart' show killProcessTree;
@@ -897,8 +898,7 @@ class SchedAutoGate {
     if (_running.containsKey(sha)) return 'its automatic run is stopping';
     final String? gateCode = _gateCode;
     if (gateCode != null &&
-        readGateConclusion(gateRecordsDir(common), sha, gateCode: gateCode) !=
-            null) {
+        readGateConclusion(gateRecordsDir(common), sha, gateCode: gateCode)) {
       return 'a whole local gate run of this head is on record';
     }
     if (gateRunLockHeld(gateLocksDir(common), sha)) {
