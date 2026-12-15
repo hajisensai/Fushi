@@ -1013,5 +1013,12 @@ describe('installStats：每表只读一次、JS 聚合，与旧的逐条 SQL �
     expect(days.filter((s) => /WHERE day >= \?1$/.test(s))).toHaveLength(1);
     expect(days.some((s) => /ORDER BY day LIMIT 1/.test(s))).toBe(true);
     expect(days.some((s) => /INDEXED BY idx_install_days_version_first .*ORDER BY d\.day LIMIT 1/.test(s))).toBe(true);
+    // 读量靠的是访问路径，不是语句条数：install_days 上的每条都不许整表扫、不许排序（排序 = 先把匹配行全读出来）。
+    // 「最早已验证日」曾被规划器改走 idx_install_days_version_first 整条扫描 + 临时 B 树排序（≈ 全部已验证行）。
+    for (const s of days) {
+      const plan = env.DB.raw.prepare(`EXPLAIN QUERY PLAN ${s}`).all().map((r) => r.detail);
+      expect(plan.filter((d) => /TEMP B-TREE/.test(d)), s).toEqual([]);
+      expect(plan.filter((d) => /^SCAN (install_days|d)\b(?!.*INDEX)/.test(d)), s).toEqual([]);
+    }
   });
 });

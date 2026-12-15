@@ -399,14 +399,15 @@ async function loadWindowDays(env, now) {
 }
 
 /**
- * 全历史里最早的已验证心跳日（留存的 seeded 判定）。沿 PK 的 day 序读到第一条已验证行就停，
- * 读量 ≈ 最早几行（不用 MIN(day) + WHERE verified：那会退化成全表扫描）。
+ * 全历史里最早的已验证心跳日（留存的 seeded 判定）。钉在部分索引 idx_install_days_verified_day（迁移 0035）上
+ * 按 day 序取第一条就停，读 1 行。不交给规划器挑：idx_install_days_version_first 对这条也是覆盖索引，
+ * 规划器会改走「整条部分索引扫一遍 + 临时 B 树排序」，读量 ≈ 全部已验证行。
  * @param {*} env
  * @returns {Promise<string|null>}
  */
 async function firstVerifiedDay(env) {
   const row = await env.DB.prepare(
-    'SELECT day FROM install_days WHERE verified = 1 ORDER BY day LIMIT 1',
+    'SELECT day FROM install_days INDEXED BY idx_install_days_verified_day WHERE verified = 1 ORDER BY day LIMIT 1',
   ).first();
   return row?.day ?? null;
 }
