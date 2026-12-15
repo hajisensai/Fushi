@@ -22,3 +22,4 @@
   漫画 OCR（逐字节点，生产控制器光标脚本）点 `DON’T` 的 T → 选区从 D 起 `DON’T GO`；`L’HOMME` 点 H → `HOMME`。
   runner 退出码 0、`+1: All tests passed!`。证据：`D:\fushi-wt\verify-evidence\pr5247-en-normalize-20261215\`
   （`en-normalize.json`、`screenshots/en-lookup-<mode>-*.png`、`screenshots/observe-en-manga-ocr.png`）。
+  2026-12-15 WebKit 复测通过（Mac，macOS 27.2 真 app，WKWebView，同一份 itest `-d macos`，系统语言 zh-Hans，PR 头 e63b0eba26b）：三模式点 `don’t` 的 t → `don’t know.` → know + don't；`it’s` 的 s → `it’s fine.` → it's；`they’re` 的 r → `they’re here.` → they're；`l’homme` 的 h → `homme.` → homme；均未命中 t / s / re / l。漫画 OCR 点 `DON’T` 的 T → `DON’T GO`，`L’HOMME` 点 H → `HOMME`。退出码 0、`+1: All tests passed!`。证据：`D:\fushi-wt\verify-evidence\pr5247-en-normalize-mac-20261215\`。
