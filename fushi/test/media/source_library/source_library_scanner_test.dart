@@ -178,12 +178,9 @@ ArchiveUnpacker _hookedUnpacker(Future<void> Function() onExtract) {
     nativeExtract:
         (
           String archivePath,
-          String destDir, {
-          String? password,
-          Set<String> includeExtensions = const <String>{},
-          int maxTotalBytes = 0,
-          int maxEntries = 0,
-        }) async {
+          String destDir,
+          ArchiveNativeExtractOptions options,
+        ) async {
           await onExtract();
           throw FfcArchiveException(FfcArchiveFailure.corrupt, archivePath, -3);
         },

@@ -239,8 +239,6 @@ class _GptSovitsLocalPageState extends State<GptSovitsLocalPage>
     null => null,
     GptSovitsInstallFailure.network => t.audiobook_tts_local_failure_network,
     GptSovitsInstallFailure.corrupt => t.audiobook_tts_local_failure_corrupt,
-    GptSovitsInstallFailure.noExtractor =>
-      t.audiobook_tts_local_failure_no_extractor,
     GptSovitsInstallFailure.extractFailed =>
       t.audiobook_tts_local_failure_extract,
     GptSovitsInstallFailure.layoutMissing =>
@@ -390,7 +388,7 @@ class _GptSovitsLocalPageState extends State<GptSovitsLocalPage>
       ),
       GptSovitsInstallStep.extracting => (
         t.audiobook_tts_local_step_extracting(n: installer.extractedEntries),
-        null,
+        installer.extractProgress?.fraction,
       ),
       GptSovitsInstallStep.configuring => (
         t.audiobook_tts_local_step_configuring,

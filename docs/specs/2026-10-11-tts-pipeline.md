@@ -94,7 +94,7 @@ class TtsResult {
 用户反馈「下模型、部署全在 app 外，太难用」。Windows 上改为 app 内完成：
 
 - 引擎层 `packages/fushi_engine/lib/tts/local/`：
-  - `GptSovitsInstaller`：从 HF 官方 / ModelScope 镜像清单取最新整合包 → `ResumableDownloader` 断点续传 + sha256 → 系统 `System32\tar.exe`（libarchive + liblzma）解 7z → 按内容找 `runtime/python.exe` + `api_v2.py` → 写 app 自己的 `fushi_tts_infer.yaml` 副本（api_v2 会回写 `-c` 指定的配置）→ 删包。
+  - `GptSovitsInstaller`：从 HF 官方 / ModelScope 镜像清单取最新整合包 → `ResumableDownloader` 断点续传 + sha256 → 内置原生解包库（`fushi_compute` 的 `ffc_archive_*`，2026-12-15 起；此前是系统 `System32\tar.exe`）解 7z → 按内容找 `runtime/python.exe` + `api_v2.py` → 写 app 自己的 `fushi_tts_infer.yaml` 副本（api_v2 会回写 `-c` 指定的配置）→ 删包。
   - `GptSovitsLocalServer`：经 `HelperProcessRegistry` 起 `runtime\python.exe -I api_v2.py -a 127.0.0.1 -p <port> -c <副本>`，`GET /openapi.json` 探活，端口上已有服务则借用，保留 200 行日志尾。
   - `GptSovitsLocalEngine`：偏好 `tts_gpt_sovits_local`（设备本地）。RTX 50 系按 `nvidia-smi` 选 nvidia50x0 包；没有 N 卡用普通包，api_v2 自动降到 CPU。
 - 自动拉起：`TtsServices` 注册表里 GPT-SoVITS 换成 `AutoStartGptSovitsTtsDescriptor`（id / 参数 / 缓存键不变），指向托管端口的声音合成前先确保服务就绪；退出链停服务（Windows 不连坐子进程）。

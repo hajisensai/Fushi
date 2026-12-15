@@ -8,11 +8,18 @@
 /// [ArchivePasswords.provider]）——先试按归档指纹记住的口令，不对就删掉它再问用户；口令错
 /// 就带「上次不对」再问，直到解开或用户取消。每次尝试都解进一个新的兄弟暂存目录，成功才
 /// 并进 `intoDir`，失败整目录删掉，所以错口令不会在目标目录里留下半截文件。
+///
+/// 软件包（本机语音引擎等「钉版 + 校验过摘要、解出来要运行」的发行包）也走这里：
+/// `softwarePackage: true` 还原包里的 Unix 可执行位与符号链接，上限由调用方按包的量级逐次给
+/// （几个 GB、上万条目），不动导入链路的上限；几 GB 的包要解几分钟，所以能取消
+/// （[ArchiveUnpackCancel]）、能报进度（`onProgress`）。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_ffi_view/fushi_ffi_view.dart' show NativeCallCancelled;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/utils/archive/archive_passwords.dart';
@@ -27,12 +34,98 @@ typedef ArchiveProbeFn = Future<FfcArchiveInfo> Function(String archivePath);
 typedef ArchiveNativeExtractFn =
     Future<FfcArchiveExtractStats> Function(
       String archivePath,
-      String destDir, {
-      String? password,
-      Set<String> includeExtensions,
-      int maxTotalBytes,
-      int maxEntries,
-    });
+      String destDir,
+      ArchiveNativeExtractOptions options,
+    );
+
+/// 一次原生解包的参数（[ArchiveNativeExtractFn] 的第三个参数；测试替身从它读调用方给了什么）。
+final class ArchiveNativeExtractOptions {
+  const ArchiveNativeExtractOptions({
+    this.password,
+    this.includeExtensions = const <String>{},
+    this.maxTotalBytes = 0,
+    this.maxEntries = 0,
+    this.softwarePackage = false,
+    this.cancel,
+    this.onProgress,
+  });
+
+  final String? password;
+  final Set<String> includeExtensions;
+
+  /// 解出总字节数 / 文件数的上限（按实际写出量强制，0 = 不限）。
+  final int maxTotalBytes;
+  final int maxEntries;
+
+  /// 还原 Unix 可执行位与符号链接（见 [ArchiveUnpacker.extract]）。
+  final bool softwarePackage;
+  final ArchiveUnpackCancel? cancel;
+
+  /// 已写出的文件数与字节数（解包期间定时报，结束时再报一次终值）。
+  final void Function(int files, int bytes)? onProgress;
+}
+
+/// 一次解包的取消令牌：[cancel] 之后在途的解包在下一个条目 / 下一块写出前停下，
+/// [ArchiveUnpacker.extract] 抛 [ArchiveUnpackCancelled]，暂存目录照常清掉。
+final class ArchiveUnpackCancel {
+  bool _cancelled = false;
+  final List<void Function()> _listeners = <void Function()>[];
+
+  bool get isCancelled => _cancelled;
+
+  /// 置位（幂等）。
+  void cancel() {
+    if (_cancelled) return;
+    _cancelled = true;
+    for (final void Function() listener in List<void Function()>.of(
+      _listeners,
+    )) {
+      listener();
+    }
+  }
+
+  /// 登记取消时要做的事（已取消就立刻做）；返回注销函数。
+  void Function() listen(void Function() onCancel) {
+    if (_cancelled) {
+      onCancel();
+      return () {};
+    }
+    _listeners.add(onCancel);
+    return () => _listeners.remove(onCancel);
+  }
+}
+
+/// 解包被 [ArchiveUnpackCancel] 取消。
+final class ArchiveUnpackCancelled implements Exception {
+  const ArchiveUnpackCancelled(this.archivePath);
+
+  final String archivePath;
+
+  @override
+  String toString() => 'ArchiveUnpackCancelled: $archivePath';
+}
+
+/// [ArchiveUnpacker.extract] 的进度。
+final class ArchiveUnpackProgress {
+  const ArchiveUnpackProgress({
+    required this.files,
+    required this.bytes,
+    required this.totalFiles,
+    required this.totalBytes,
+  });
+
+  /// 已写出的文件数 / 字节数。
+  final int files;
+  final int bytes;
+
+  /// 条目表声明的文件数 / 解出总字节数（只作显示用，可谎报；读不出时为 0）。
+  final int totalFiles;
+  final int totalBytes;
+
+  /// 0–1 的完成比例；总量未知时为 null。
+  double? get fraction =>
+      totalBytes <= 0 ? null : (bytes / totalBytes).clamp(0.0, 1.0);
+}
 
 /// 列文件条目名（缺省：后台 isolate 里 [ffcArchiveEntryNamesSync]）。
 typedef ArchiveEntryNamesFn = Future<List<String>> Function(String archivePath);
@@ -114,14 +207,27 @@ class ArchiveUnpacker {
   /// 把 [archivePath] 解进 [intoDir]（不存在会建；已存在则并入、同名覆盖）。
   ///
   /// [includeExtensions]（小写带点）非空时只解这些扩展名；[maxTotalBytes] / [maxEntries]
-  /// 是解出总量的上限（0 = 不限）。失败抛 [ArchiveUnpackException]。
+  /// 是解出总量的上限（0 = 不限），按这一次要解的东西的量级给。失败抛
+  /// [ArchiveUnpackException]。
+  ///
+  /// [softwarePackage]：这个包来源可信（钉版 + 校验过摘要）、解出来是要运行的软件——还原包里的
+  /// Unix 可执行位与符号链接（只在 Unix 上、对 zip / 7z 生效）。导入链路的不可信包不要开：
+  /// 缺省不写权限位、跳过符号链接。
+  ///
+  /// [cancel] 置位后抛 [ArchiveUnpackCancelled]；[onProgress] 在解包期间定时报已写出量。
   Future<ArchiveUnpackResult> extract(
     String archivePath, {
     required String intoDir,
     Set<String> includeExtensions = const <String>{},
     int maxTotalBytes = 0,
     int maxEntries = 0,
+    bool softwarePackage = false,
+    ArchiveUnpackCancel? cancel,
+    void Function(ArchiveUnpackProgress progress)? onProgress,
   }) async {
+    if (cancel?.isCancelled ?? false) {
+      throw ArchiveUnpackCancelled(archivePath);
+    }
     final FfcArchiveInfo info = await probe(archivePath);
     if (info.format == FfcArchiveFormat.unknown) {
       throw ArchiveUnpackException(
@@ -136,16 +242,35 @@ class ArchiveUnpacker {
       encrypted: info.encryption.isEncrypted,
       intoDir: intoDir,
       attempt: (String? password, Directory staging) async {
+        if (cancel?.isCancelled ?? false) {
+          throw ArchiveUnpackCancelled(archivePath);
+        }
         try {
           final FfcArchiveExtractStats stats = await _nativeExtract(
             archivePath,
             staging.path,
-            password: password,
-            includeExtensions: includeExtensions,
-            maxTotalBytes: maxTotalBytes,
-            maxEntries: maxEntries,
+            ArchiveNativeExtractOptions(
+              password: password,
+              includeExtensions: includeExtensions,
+              maxTotalBytes: maxTotalBytes,
+              maxEntries: maxEntries,
+              softwarePackage: softwarePackage,
+              cancel: cancel,
+              onProgress: onProgress == null
+                  ? null
+                  : (int files, int bytes) => onProgress(
+                      ArchiveUnpackProgress(
+                        files: files,
+                        bytes: bytes,
+                        totalFiles: info.entryCount,
+                        totalBytes: info.unpackedSize,
+                      ),
+                    ),
+            ),
           );
           return stats.files;
+        } on NativeCallCancelled {
+          throw ArchiveUnpackCancelled(archivePath);
         } on FfcArchiveException catch (e) {
           throw switch (e.failure) {
             FfcArchiveFailure.passwordRequired ||
@@ -174,8 +299,7 @@ class ArchiveUnpacker {
           };
         } on FileSystemException catch (e) {
           // 原生解包读写失败（ioError 经 NativeCalls.classify 定性成 NativeIoFailure，是
-          // FileSystemException）：对用户仍是「解压失败」，原因带进 detail。本入口不传取消旗标，
-          // 不会有 NativeCallCancelled。
+          // FileSystemException）：对用户仍是「解压失败」，原因带进 detail。
           throw ArchiveUnpackException(
             ArchiveUnpackFailure.corrupt,
             archivePath,
@@ -306,6 +430,17 @@ class ArchiveUnpacker {
           await File(dest).delete();
         }
         await entity.rename(dest);
+      } else if (entity is Link) {
+        // 软件包里的符号链接：原样搬过去（不跟随）。
+        switch (await FileSystemEntity.type(dest, followLinks: false)) {
+          case FileSystemEntityType.directory:
+            await Directory(dest).delete(recursive: true);
+          case FileSystemEntityType.notFound:
+            break;
+          default:
+            await File(dest).delete();
+        }
+        await entity.rename(dest);
       }
     }
   }
@@ -343,13 +478,66 @@ Future<FfcArchiveInfo> _probeInBackground(String archivePath) =>
 Future<List<String>> _entryNamesInBackground(String archivePath) =>
     runIsolateWithRoots(() => ffcArchiveEntryNamesSync(archivePath));
 
+/// 解包期间从原生进度内存读数的间隔。
+const Duration _progressPollInterval = Duration(milliseconds: 200);
+
+/// 后台 isolate 里解包。取消旗标与进度都是调用方 isolate 分配的原生内存、按地址交给后台：
+/// 取消是往旗标里写一个字，进度是定时读两个计数，都不需要消息往返。
 Future<FfcArchiveExtractStats> _extractInBackground(
   String archivePath,
+  String destDir,
+  ArchiveNativeExtractOptions options,
+) async {
+  final ArchiveUnpackCancel? cancel = options.cancel;
+  final void Function(int files, int bytes)? onProgress = options.onProgress;
+  final FfcCancelFlag? flag = cancel == null ? null : FfcCancelFlag.create();
+  final FfcArchiveProgress? progress = onProgress == null
+      ? null
+      : FfcArchiveProgress.create();
+  final void Function()? unlisten = flag == null
+      ? null
+      : cancel!.listen(flag.cancel);
+  final Timer? poll = progress == null
+      ? null
+      : Timer.periodic(
+          _progressPollInterval,
+          (_) => onProgress!(progress.files, progress.bytes),
+        );
+  try {
+    final FfcArchiveExtractStats stats = await _spawnExtract(
+      archivePath,
+      destDir,
+      password: options.password,
+      includeExtensions: options.includeExtensions,
+      maxTotalBytes: options.maxTotalBytes,
+      maxEntries: options.maxEntries,
+      softwarePackage: options.softwarePackage,
+      cancelAddress: flag?.address ?? 0,
+      progressAddress: progress?.address ?? 0,
+    );
+    onProgress?.call(stats.files, stats.bytes);
+    return stats;
+  } finally {
+    // 后台 isolate 已返回（原生调用结束），这两块内存没有别人在用了。
+    poll?.cancel();
+    unlisten?.call();
+    progress?.dispose();
+    flag?.dispose();
+  }
+}
+
+/// 起后台 isolate 跑 [ffcArchiveExtractSync]。单独一个函数：交给 isolate 的闭包只能捕获可发送的
+/// 值，不能和上面那些回调 / 定时器落在同一个作用域里。
+Future<FfcArchiveExtractStats> _spawnExtract(
+  String archivePath,
   String destDir, {
-  String? password,
-  Set<String> includeExtensions = const <String>{},
-  int maxTotalBytes = 0,
-  int maxEntries = 0,
+  required String? password,
+  required Set<String> includeExtensions,
+  required int maxTotalBytes,
+  required int maxEntries,
+  required bool softwarePackage,
+  required int cancelAddress,
+  required int progressAddress,
 }) => runIsolateWithRoots(
   () => ffcArchiveExtractSync(
     archivePath,
@@ -358,5 +546,11 @@ Future<FfcArchiveExtractStats> _extractInBackground(
     includeExtensions: includeExtensions,
     maxTotalBytes: maxTotalBytes,
     maxEntries: maxEntries,
+    restoreUnixMode: softwarePackage,
+    restoreSymlinks: softwarePackage,
+    cancel: cancelAddress == 0 ? null : FfcCancelFlag.attach(cancelAddress),
+    progress: progressAddress == 0
+        ? null
+        : FfcArchiveProgress.attach(progressAddress),
   ),
 );
