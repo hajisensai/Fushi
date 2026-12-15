@@ -14,6 +14,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassTip;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -4723,15 +4724,17 @@ void _appleHomeTests() {
         findsNothing,
         reason: '必须选一个选项才算处理完',
       );
-      for (final String key in <String>[
-        'srs-limit-unit-keep-cards',
-        'srs-limit-unit-accept',
+      // 库的 TipKit 内联提示（GlassTip.inline）：两个胶囊动作，没有关闭钮。
+      expect(
+        find.descendant(of: notice, matching: find.byType(GlassTip)),
+        findsOneWidget,
+      );
+      for (final String label in <String>[
+        t.srs_limit_unit_notice_keep_cards,
+        t.srs_limit_unit_notice_accept,
       ]) {
         expect(
-          find.descendant(
-            of: notice,
-            matching: find.byKey(ValueKey<String>(key)),
-          ),
+          find.descendant(of: notice, matching: find.text(label)),
           findsOneWidget,
         );
       }

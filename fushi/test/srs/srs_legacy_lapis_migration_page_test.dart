@@ -350,7 +350,11 @@ void main() {
         findsOneWidget,
       );
       await tester.tap(
-        find.byKey(const ValueKey<String>('srs-lapis-migration-reminder-open')),
+        _tipAction(
+          apple,
+          'srs-lapis-migration-reminder-open',
+          t.srs_lapis_migration_migrate,
+        ),
       );
       await _settle(tester);
       expect(find.byType(SrsLegacyLapisMigrationPage), findsOneWidget);
@@ -382,8 +386,10 @@ void main() {
       );
       expect(reminder, findsOneWidget);
       await tester.tap(
-        find.byKey(
-          const ValueKey<String>('srs-lapis-migration-reminder-dismiss'),
+        _tipAction(
+          apple,
+          'srs-lapis-migration-reminder-dismiss',
+          t.srs_lapis_migration_reminder_dismiss,
         ),
       );
       await _settle(tester);
@@ -392,3 +398,12 @@ void main() {
     });
   }
 }
+
+/// 迁移提醒里的动作：M3E 横幅的按钮带 key；Apple 是库的 TipKit 内联提示
+/// （GlassTip.inline），动作胶囊没有 key，在提醒卡内按文案找。
+Finder _tipAction(bool apple, String key, String label) => apple
+    ? find.descendant(
+        of: find.byKey(const ValueKey<String>('srs-lapis-migration-reminder')),
+        matching: find.text(label),
+      )
+    : find.byKey(ValueKey<String>(key));
