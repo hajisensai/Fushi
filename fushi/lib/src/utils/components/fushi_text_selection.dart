@@ -4,7 +4,7 @@ import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassEditMenu;
+    show GlassEditMenu, GlassTextMagnifier;
 
 // 文本选区（长按 / 右键菜单、选区手柄、放大镜）的唯一外观分派。
 //
@@ -14,8 +14,8 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 // 外观下的形态**：桌面（macOS / Windows / Linux）是指针处弹出的上下文菜单、桌面
 // 手柄、没有放大镜；其余是触屏工具条、触屏手柄与放大镜。
 //
-// Apple 触屏形态的菜单是 `liquid_glass_widgets` 1.30 的 iOS 27 件
-// （[GlassEditMenu]，用户 2026-12-16「液态玻璃新组件都用」），
+// Apple 触屏形态的菜单与放大镜是 `liquid_glass_widgets` 1.30 的 iOS 27 件
+// （[GlassEditMenu] / [GlassTextMagnifier]，用户 2026-12-16「液态玻璃新组件都用」），
 // 画质跟 [FushiGlassScope] 给的 GlassTheme（唯一判据 `glassMaterialOf`），减弱动效
 // 跟 [FushiGlassScope] 挂的 GlassAccessibilityScope。Apple 桌面形态仍是 macOS 的
 // 纵向上下文菜单（库没有对应件：GlassEditMenu 是 iOS 的横向编辑胶囊）。
@@ -202,23 +202,23 @@ TextSelectionControls fushiTextSelectionHandleControls(BuildContext context) {
       : materialTextSelectionHandleControls;
 }
 
-/// 拖动选区 / 光标时的放大镜：桌面没有；触屏下 Apple 是 Cupertino 圆角放大镜（框内
-/// 带手柄），MD3 是 Material 放大镜。外观在构造处按 [context] 定死，放大镜浮层里的
-/// context 不一定还在同一主题下。
+/// 拖动选区 / 光标时的放大镜：桌面没有；触屏下 Apple 是 iOS 27 液态玻璃放大镜
+/// （[GlassTextMagnifier]，框内不画手柄），MD3 是 Material 放大镜。外观在构造处按
+/// [context] 定死，放大镜浮层里的 context 不一定还在同一主题下。
 TextMagnifierConfiguration fushiTextMagnifierConfiguration(
   BuildContext context,
 ) {
   if (_desktopForm(context)) return TextMagnifierConfiguration.disabled;
   final bool glass = isGlassDesign(context);
   return TextMagnifierConfiguration(
-    shouldDisplayHandlesInMagnifier: glass,
+    shouldDisplayHandlesInMagnifier: false,
     magnifierBuilder:
         (
           BuildContext context,
           MagnifierController controller,
           ValueNotifier<MagnifierInfo> magnifierInfo,
         ) => glass
-        ? CupertinoTextMagnifier(
+        ? GlassTextMagnifier(
             controller: controller,
             magnifierInfo: magnifierInfo,
           )

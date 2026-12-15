@@ -3,13 +3,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassEditMenu;
+    show GlassEditMenu, GlassTextMagnifier;
 import 'package:material_ui/material_ui.dart';
 
 // 拍板台 design-arch-b1-platform-look 选 a：选区菜单 / 手柄 / 放大镜的外观只按
 // 设计系统分。MD3 在 iOS / macOS 上也是 Material；Apple 设计在 Android / Windows
 // 上也是 Apple 外观。平台只决定形态（触屏工具条 / 桌面上下文菜单）。Apple 触屏
-// 形态的菜单是 liquid_glass_widgets 的 GlassEditMenu
+// 形态的菜单 / 放大镜是 liquid_glass_widgets 的 GlassEditMenu / GlassTextMagnifier
 // （用户 2026-12-16「液态玻璃新组件都用」），桌面形态仍是 macOS 纵向上下文菜单。
 
 Widget _app(
@@ -132,7 +132,8 @@ void main() {
       if (desktop) {
         expect(loupe, isNull);
       } else if (c.apple) {
-        expect(loupe, isA<CupertinoTextMagnifier>());
+        expect(loupe, isA<GlassTextMagnifier>());
+        expect(magnifier.shouldDisplayHandlesInMagnifier, isFalse);
       } else {
         expect(loupe, isA<TextMagnifier>());
       }
