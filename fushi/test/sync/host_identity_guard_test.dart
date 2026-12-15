@@ -102,6 +102,10 @@ const Map<String, ({int count, String why})> _allowed =
         count: 1,
         why: 'AI provider 配置相等比较（已存的 hostId）',
       ),
+      'packages/fushi_engine/lib/ai/ai_key_rotation.dart': (
+        count: 1,
+        why: 'AI provider 配置指纹的一个分量（中继目标里已存的 hostId，没指派为空串），不判是哪台 host',
+      ),
     };
 
 bool _generated(String path) =>

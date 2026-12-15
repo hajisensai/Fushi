@@ -91,6 +91,13 @@ class SrsProfileDeparture {
   /// 这条通知的身份（已读集合按它记）。
   String get key => '$dir/$device/$at';
 
+  /// 通知的展示顺序（唯一一处）：按离开时刻从早到晚，同一时刻按 [key]（同一集合目录里即按设备）
+  /// 排，跨机器 / 跨次读取顺序确定。只是排列展示，不是在两份记录里挑胜者。
+  static int byTime(SrsProfileDeparture a, SrsProfileDeparture b) {
+    final int byAt = a.at.compareTo(b.at);
+    return byAt != 0 ? byAt : a.key.compareTo(b.key);
+  }
+
   bool get _wellFormed =>
       _kDirText.hasMatch(dir) &&
       dir != '.' &&
@@ -196,10 +203,7 @@ Future<List<SrsProfileDeparture>> srsReadLeaveNotices(
       out.add(d);
     }
   }
-  out.sort((SrsProfileDeparture a, SrsProfileDeparture b) {
-    final int byAt = a.at.compareTo(b.at);
-    return byAt != 0 ? byAt : a.device.compareTo(b.device);
-  });
+  out.sort(SrsProfileDeparture.byTime);
   return out;
 }
 
@@ -419,11 +423,7 @@ class SrsProfileDepartures {
 
   /// 用户还没确认的通知（按时刻排）。
   List<SrsProfileDeparture> get notices =>
-      _unseen.values.toList()
-        ..sort((SrsProfileDeparture a, SrsProfileDeparture b) {
-          final int byAt = a.at.compareTo(b.at);
-          return byAt != 0 ? byAt : a.key.compareTo(b.key);
-        });
+      _unseen.values.toList()..sort(SrsProfileDeparture.byTime);
 
   /// 本机删掉了一份 profile：记进发件箱，之后的同步轮次投递。
   Future<void> record(SrsProfileDeparture departure) =>
