@@ -403,6 +403,8 @@ void main() {
         // 键盘 / 手柄：焦点落在库的 toggle 上，Enter 切换。
         await pressEnter(tester, node);
         expect(on, isTrue);
+        // 库的键盘激活留一拍按下态（150ms 定时器）再松开，等它走完。
+        await tester.pump(const Duration(milliseconds: 200));
       },
     );
 
