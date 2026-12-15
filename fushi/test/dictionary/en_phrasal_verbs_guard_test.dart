@@ -36,7 +36,8 @@ void main() {
     final Map<String, dynamic> verb = enConditions['v'] as Map<String, dynamic>;
     expect(verb['subConditions'], contains(condition));
 
-    final RegExp lowerAscii = RegExp(r'^[a-z]+$');
+    // 否定缩约（wasn't / didn't）后面只跟动词短语、不跟宾语，也进两张表。
+    final RegExp lowerAscii = RegExp(r"^[a-z]+(?:n't)?$");
     for (final String key in <String>['particles', 'prepositions']) {
       final List<String> words = (phrasal[key] as List<dynamic>).cast<String>();
       expect(words, isNotEmpty, reason: key);
@@ -87,6 +88,8 @@ void main() {
         'irregular past participle',
         'irregular past/participle',
         'irregular present',
+        // "wasn't around" → "was around" → "be around"。
+        'negative contraction',
       ]),
     );
   });
@@ -119,7 +122,8 @@ void main() {
 
     final List<String> particles = (phrasal['particles'] as List<dynamic>)
         .cast<String>();
-    final RegExp lowerAscii = RegExp(r'^[a-z]+$');
+    // 否定缩约（wasn't / didn't）后面只跟动词短语、不跟宾语，也进两张表。
+    final RegExp lowerAscii = RegExp(r"^[a-z]+(?:n't)?$");
     for (final String key in <String>[
       'interposedHeadExclude',
       'interposedObjectExclude',
@@ -138,12 +142,33 @@ void main() {
     final List<String> object =
         (phrasal['interposedObjectExclude'] as List<dynamic>).cast<String>();
     // 助动词 / 系动词不当动词头，也不会出现在宾语里。
-    expect(head, containsAll(<String>['was', 'is', 'had', 'will', 'the']));
+    expect(
+      head,
+      containsAll(<String>[
+        'was',
+        'is',
+        'had',
+        'will',
+        'the',
+        "wasn't",
+        "didn't",
+      ]),
+    );
     expect(object, containsAll(<String>['was', 'and', 'which', 'they']));
     // 宾语常见的限定词 / 宾格代词不能被挡掉（"turn the lights off"、"pick him up"）。
     expect(object, isNot(contains('the')));
     expect(object, isNot(contains('him')));
     expect(object, isNot(contains('it')));
+  });
+
+  // 首词变形跳过的首词：只放否定的 do 助动词（"didn't want" 不还原成 "do want"）。
+  // 肯定的 did / does 必须留着做首词（"did up her coat" → "do up"）。
+  test('phraseHeadExclude only lists negative do-support heads', () {
+    final Map<String, dynamic> phrasal =
+        en['phrasalVerbs'] as Map<String, dynamic>;
+    final List<String> words = (phrasal['phraseHeadExclude'] as List<dynamic>)
+        .cast<String>();
+    expect(words, unorderedEquals(<String>["don't", "doesn't", "didn't"]));
   });
 
   // 多词词条的代词占位（Deinflector::deinflect_placeholders）。引擎对缺字段静默不生效，

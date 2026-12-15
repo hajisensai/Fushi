@@ -108,6 +108,8 @@ class Deinflector {
     std::size_t interposed_max_words = 0;
     std::unordered_set<std::string> interposed_head_exclude;
     std::unordered_set<std::string> interposed_object_exclude;
+    // 首词变形跳过的首词（`phrasalVerbs.phraseHeadExclude`，小写）。
+    std::unordered_set<std::string> phrase_head_exclude;
     // 代词 → 可换成的占位词（`phrasePlaceholders`，见 deinflect_placeholders）。
     std::unordered_map<std::string, std::vector<Placeholder>> placeholder_forms;
     // `phrasePlaceholder` 规则：只提供 trace 组名与条件，形状同宾语插入规则。
@@ -119,10 +121,12 @@ class Deinflector {
   static constexpr size_t kMaxPlaceholderSlots = 2;
 
   // [language]：链上已用规则的语言（-1 = 链首）；[allowed_languages] 只约束链首。
+  // [phrase_only]：链上走过短语还原，之后的候选串必须仍含空格（见实现处注释）。
   void deinflect_recursive(const std::string& text, uint64_t conditions,
                            std::vector<TransformGroup>& trace,
                            std::vector<DeinflectionResult>& results,
-                           int depth, int language, uint64_t allowed_languages) const;
+                           int depth, int language, uint64_t allowed_languages,
+                           bool phrase_only) const;
 
   void deinflect_phrasal(const std::string& text, uint64_t conditions,
                          std::vector<TransformGroup>& trace,
