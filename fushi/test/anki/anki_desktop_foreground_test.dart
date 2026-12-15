@@ -33,6 +33,14 @@ void main() {
     return MockClient((http.Request req) async {
       final Map<String, dynamic> body =
           jsonDecode(req.body) as Map<String, dynamic>;
+      // 打开前先核对句柄的收藏（拍板台 pr5240a）：这一问在前台让渡之前、与本组钉的
+      // 前台时序无关，答「User 1」、不记进时间线。
+      if (body['action'] == 'getActiveProfile') {
+        return http.Response(
+          jsonEncode({'result': 'User 1', 'error': null}),
+          200,
+        );
+      }
       events.add('http:${body['action']}');
       return http.Response(jsonEncode({'result': null, 'error': null}), 200);
     });
@@ -51,7 +59,7 @@ void main() {
       service: AnkiConnectService(client: clientRecording(events)),
     );
 
-    final bool ok = await repo.openNoteInAnki(305);
+    final bool ok = await repo.openNoteInAnki(_note305);
 
     expect(ok, isTrue);
     expect(events, <String>[
@@ -76,7 +84,7 @@ void main() {
       service: AnkiConnectService(client: clientRecording(events)),
     );
 
-    await repo.openNoteInAnki(305);
+    await repo.openNoteInAnki(_note305);
 
     expect(events, <String>[
       'listen:8765',
@@ -101,7 +109,7 @@ void main() {
       ),
     );
 
-    final bool ok = await repo.openNoteInAnki(305);
+    final bool ok = await repo.openNoteInAnki(_note305);
 
     expect(ok, isTrue);
     expect(events, <String>[
@@ -120,7 +128,7 @@ void main() {
       service: AnkiConnectService(client: clientRecording(events)),
     );
 
-    final bool ok = await repo.openNoteInAnki(305);
+    final bool ok = await repo.openNoteInAnki(_note305);
 
     expect(ok, isTrue);
     expect(events, <String>['listen:8765', 'find', 'http:guiBrowse']);
@@ -138,7 +146,7 @@ void main() {
       service: AnkiConnectService(client: clientRecording(events)),
     );
 
-    await repo.openNoteInAnki(305);
+    await repo.openNoteInAnki(_note305);
 
     expect(
       events.where((String e) => e == 'raise:4321').length,
@@ -153,7 +161,7 @@ void main() {
       service: AnkiConnectService(client: clientRecording(<String>[])),
     );
 
-    expect(await repo.openNoteInAnki(305), isTrue);
+    expect(await repo.openNoteInAnki(_note305), isTrue);
   });
 
   /// BUG-1837：认 Anki 进程的判据。用户装的 `anki.exe` 在新 launcher 架构下只是个
@@ -174,7 +182,7 @@ void main() {
         service: AnkiConnectService(client: clientRecording(events)),
       );
 
-      final bool ok = await repo.openNoteInAnki(305);
+      final bool ok = await repo.openNoteInAnki(_note305);
 
       expect(ok, isTrue);
       expect(events, <String>[
@@ -202,7 +210,16 @@ void main() {
         ),
       );
 
-      await repo.openNoteInAnki(305);
+      await repo.openNoteInAnki(
+        AnkiNoteHandle(
+          collection: AnkiNoteHandle.ankiConnectCollection(
+            host: 'localhost',
+            port: 8790,
+            profile: 'User 1',
+          ),
+          noteId: 305,
+        ),
+      );
 
       expect(events.first, 'listen:8790');
     });
@@ -350,3 +367,13 @@ class _ThrowingForegroundBackend implements AnkiDesktopForegroundBackend {
   @override
   String? processImagePath(int pid) => throw StateError('user32 unavailable');
 }
+
+/// localhost:8765 上 profile「User 1」那份收藏里的 305 号笔记。
+final AnkiNoteHandle _note305 = AnkiNoteHandle(
+  collection: AnkiNoteHandle.ankiConnectCollection(
+    host: 'localhost',
+    port: 8765,
+    profile: 'User 1',
+  ),
+  noteId: 305,
+);

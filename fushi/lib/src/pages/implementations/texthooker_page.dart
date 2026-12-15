@@ -722,13 +722,13 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
   /// （见其文档），因此 Anki 没开着的时候本方法什么都不做，而不是把满屏徽章清空。
   Future<void> _revalidateMinedLines() async {
     if (_revalidatingMined) return;
-    final Set<int> noteIds = TexthookerService.instance.minedNoteIds;
-    if (noteIds.isEmpty || !mounted) return;
+    final Set<AnkiNoteHandle> notes = TexthookerService.instance.minedNotes;
+    if (notes.isEmpty || !mounted) return;
     _revalidatingMined = true;
     try {
       final BaseAnkiRepository repo = _appModel.platformServices
           .createAnkiRepository();
-      final Set<int> deleted = await repo.findDeletedNotes(noteIds);
+      final Set<AnkiNoteHandle> deleted = await repo.findDeletedNotes(notes);
       if (deleted.isEmpty) return;
       TexthookerService.instance.clearMinedForNotes(deleted);
     } catch (e, stack) {
@@ -936,8 +936,8 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
       );
       final String? lineId = _activeLineId;
       if (result.ankiConnect && lineId != null) {
-        // BUG-1799：带上 note id，供日后向 Anki 复核这张卡是否还在。
-        TexthookerService.instance.markLineMined(lineId, noteId: result.noteId);
+        // BUG-1799：带上笔记句柄，供日后向 Anki 复核这张卡是否还在。
+        TexthookerService.instance.markLineMined(lineId, note: result.note);
       }
       return result;
     }
@@ -949,25 +949,25 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
 
   @override
   Future<MinePopupResult> onUpdateEntry(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
     final GalHookSessionState sessionState = _session.state;
     if (!sessionState.externalWindowMode ||
         sessionState.boundWindow == null ||
         !_hookCapture) {
-      return super.onUpdateEntry(noteId, _fieldsForMine(fields));
+      return super.onUpdateEntry(note, _fieldsForMine(fields));
     }
     return _mineActiveLine(
       fields: fields,
-      updateNoteId: noteId,
+      updateNote: note,
       overrides: MiningRequestOverrides.readFrom(fields),
     );
   }
 
   Future<MinePopupResult> _mineActiveLine({
     required Map<String, String> fields,
-    int? updateNoteId,
+    AnkiNoteHandle? updateNote,
     MiningRequestOverrides? overrides,
   }) async {
     // 打码只对高级制卡对话框冻结的那一帧做（同步读走，对话框关后不再依赖页面状态）。
@@ -1020,7 +1020,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
             format: mining.animatedFormat,
           ),
           repo: repo,
-          updateNoteId: updateNoteId,
+          updateNote: updateNote,
           addTitleTag: prefs.autoAddBookNameToTags,
           imageMode: mining.imageMode,
           animatedFormat: mining.animatedFormat,
@@ -1042,11 +1042,11 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     final MineOutcome outcome = result.outcome!;
     final described = describeMineOutcome(
       outcome,
-      overwrite: updateNoteId != null,
+      overwrite: updateNote != null,
     );
-    if (updateNoteId == null && described.record) {
+    if (updateNote == null && described.record) {
       unawaited(recordMined());
-      unawaited(recordMinedSentence(effectiveFields, outcome.noteId));
+      unawaited(recordMinedSentence(effectiveFields, outcome.note));
     }
     // 失败原因交给弹窗就地说，不另弹 toast（见 MinePopupResult.message）。
     if (described.success) {
@@ -1061,7 +1061,7 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
           repo,
           outcome,
           expression: fields['expression'],
-          overwrite: updateNoteId != null,
+          overwrite: updateNote != null,
         ),
       );
     }

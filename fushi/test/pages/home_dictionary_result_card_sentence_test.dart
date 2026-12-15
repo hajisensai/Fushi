@@ -154,17 +154,22 @@ class _ExistingCardRepo extends BaseAnkiRepository {
   Future<List<MinedNoteRef>> findMatchingNotes(
     String expression,
     String reading,
-  ) async => const <MinedNoteRef>[MinedNoteRef(noteId: 42, preview: 'と言いつつ')];
+  ) async => const <MinedNoteRef>[
+    MinedNoteRef(
+      note: AnkiNoteHandle(collection: 'test', noteId: 42),
+      preview: 'と言いつつ',
+    ),
+  ];
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
     overwriteSentences.add(context.sentence);
     overwritePayloads.add(jsonDecode(rawPayloadJson) as Map<String, dynamic>);
-    return MineOutcome.success(noteId: noteId);
+    return MineOutcome.success(note: note);
   }
 
   @override
@@ -261,7 +266,7 @@ void main() {
     await tester.pumpAndSettle();
     final MinePopupResult result = await pending;
 
-    expect(result.noteId, 42);
+    expect(result.note?.noteId, 42);
     expect(repo.overwriteSentences, <String>[_firstSentence]);
     expect(repo.overwritePayloads.single['sentence'], _firstSentence);
   });

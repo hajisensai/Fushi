@@ -2847,8 +2847,10 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
 
   /// 覆盖最新那张卡：没有可裁的媒体，只覆盖字段（mixin 路径）。
   @override
-  Future<MinePopupResult> updateEntry(int noteId, Map<String, String> fields) =>
-      _state._updateFieldsOnly(noteId, fields);
+  Future<MinePopupResult> updateEntry(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) => _state._updateFieldsOnly(note, fields);
 
   /// 没有可抽帧 / 裁音的本地媒体（dump-cache），高级制卡分区一个都给不出。
   @override

@@ -198,7 +198,7 @@ void main() {
     );
 
     expect(out.result, MineResult.success, reason: '${out.errorDetail}');
-    expect(out.noteId, isNotNull, reason: '带回句柄：覆写 / 撤回要用');
+    expect(out.note?.noteId, isNotNull, reason: '带回句柄：覆写 / 撤回要用');
     expect(out.deckName, isNotNull, reason: '成功提示「已添加到『…』」要牌组名');
     await pumpEventQueue();
     expect(written, greaterThan(0), reason: '主进程的副本写完发了本机写入事件');
@@ -254,7 +254,7 @@ void main() {
     final String id = (await statusIn(primary, '雪'))['雪']!.noteId;
 
     final MineOutcome overwritten = await repo.updateMinedNote(
-      noteId: mined.noteId!,
+      note: mined.note!,
       rawPayloadJson: _payload('雪', 'ゆき', gloss: 'snowfall'),
       context: const AnkiMiningContext(sentence: '雪が積もる。'),
     );
@@ -263,13 +263,13 @@ void main() {
       MineResult.success,
       reason: '${overwritten.errorDetail}',
     );
-    expect(overwritten.noteId, mined.noteId);
+    expect(overwritten.note, mined.note);
     final SrsNoteView after = (await primary.note(id))!;
     expect(after.field(fid('Sentence')), contains('積もる'));
     expect(after.field(fid('Glossary')), contains('snowfall'));
     expect(await repo.findMatchingNotes('雪', 'ゆき'), hasLength(1));
 
-    expect(await repo.deleteMinedNote(mined.noteId!), isTrue);
+    expect(await repo.deleteMinedNote(mined.note!), isTrue);
     expect((await primary.note(id))?.deletedAt, isNotNull);
     expect(await repo.isDuplicate('雪', 'ゆき'), isFalse);
   });
@@ -306,7 +306,7 @@ void main() {
     final MineOutcome s = decodeMineOutcome(
       encodeMineOutcome(
         const MineOutcome.success(
-          noteId: 42,
+          note: AnkiNoteHandle(collection: 'test', noteId: 42),
           deckName: 'D',
           audioWarning: 'w',
           notice: 'n',
@@ -314,7 +314,7 @@ void main() {
       ),
     );
     expect(s.result, MineResult.success);
-    expect(s.noteId, 42);
+    expect(s.note, const AnkiNoteHandle(collection: 'test', noteId: 42));
     expect(s.deckName, 'D');
     expect(s.audioWarning, 'w');
     expect(s.notice, 'n');

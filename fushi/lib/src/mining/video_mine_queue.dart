@@ -272,7 +272,7 @@ class VideoMineQueue {
       await _store.markFailed(row.id, reason);
       return _Failed(reason);
     }
-    await _recordLanded(meta, fields, row.sentence, outcome.noteId, now());
+    await _recordLanded(meta, fields, row.sentence, outcome.note, now());
     // 写完即出表（行与暂存媒体一起）：完成行没有读取方，见 [WebMineQueueStore.markDone]。
     await _store.markDone(row.id);
     try {
@@ -286,7 +286,7 @@ class VideoMineQueue {
     VideoMineStagedMeta meta,
     Map<String, String> fields,
     String sentence,
-    int? noteId,
+    AnkiNoteHandle? note,
     DateTime at,
   ) async {
     await recordVideoMineStat(
@@ -308,7 +308,7 @@ class VideoMineQueue {
       sectionIndex: meta.historySectionIndex,
       positionMs: meta.historyCueStartMs,
       durationMs: meta.historyCueLengthMs,
-      noteId: noteId,
+      note: note,
     );
   }
 
@@ -384,7 +384,7 @@ Future<void> recordVideoMinedSentence(
   required int? sectionIndex,
   required int? positionMs,
   required int? durationMs,
-  required int? noteId,
+  required AnkiNoteHandle? note,
 }) async {
   try {
     await db.addMinedSentence(
@@ -399,7 +399,7 @@ Future<void> recordVideoMinedSentence(
       sectionIndex: sectionIndex,
       positionMs: positionMs,
       durationMs: durationMs,
-      noteId: noteId,
+      note: note?.stored,
     );
   } catch (e, st) {
     debugPrint('[fushi-stats] video addMinedSentence failed: $e\n$st');

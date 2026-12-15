@@ -66,7 +66,7 @@ class _ServingSourceSender implements RemoteMineSender, RemoteSourceNoteSender {
     served = true;
     return AnkiSourceNote(
       sourceId: sourceId,
-      noteId: noteId,
+      note: AnkiNoteHandle(collection: 'test', noteId: noteId),
       fields: fields,
       location: const _PeerLocation('https://desktop:8765', 'pairing'),
     );
@@ -113,7 +113,7 @@ class _BindingSourceSender implements RemoteMineSender, RemoteSourceNoteSender {
     reads++;
     return AnkiSourceNote(
       sourceId: sourceId,
-      noteId: 17,
+      note: AnkiNoteHandle(collection: 'test', noteId: 17),
       fields: const <String, String>{'Sentence': 'on desktop'},
       location: _PeerLocation(_peer, _peerIdentity),
     );
@@ -221,7 +221,7 @@ class _Repository implements BaseAnkiRepository {
 
   AnkiSourceNote get snapshot => AnkiSourceNote(
     sourceId: _sourceId,
-    noteId: 17,
+    note: AnkiNoteHandle(collection: 'test', noteId: 17),
     fields: current,
     location: const LocalAnkiSourceNoteLocation(),
   );
@@ -350,7 +350,7 @@ void main() {
     () async {
       final AnkiSourceNote original = AnkiSourceNote(
         sourceId: _sourceId,
-        noteId: 17,
+        note: AnkiNoteHandle(collection: 'test', noteId: 17),
         fields: <String, String>{'Sentence': 'old'},
       );
       await store.savePatch(
@@ -383,7 +383,10 @@ void main() {
     // 对端读回的原卡与草稿原卡同号同字段：拦住写入的只能是设备校验，不是换卡 / 冲突校验。
     final AnkiSourceNote original = AnkiSourceNote(
       sourceId: _sourceId,
-      noteId: _ServingSourceSender.noteId,
+      note: AnkiNoteHandle(
+        collection: 'test',
+        noteId: _ServingSourceSender.noteId,
+      ),
       fields: Map<String, String>.of(_ServingSourceSender.fields),
     );
     await tester.runAsync(
@@ -419,7 +422,7 @@ void main() {
       () => store.read(_sourceId),
     ))!;
     expect(draft.patch!.fields['Sentence'], 'saved draft');
-    expect(draft.patch!.original.noteId, _ServingSourceSender.noteId);
+    expect(draft.patch!.original.note.noteId, _ServingSourceSender.noteId);
     expect(draft.peerUrl, isNull);
     expect(draft.peerIdentity, isNull);
     await tester.pumpWidget(const SizedBox());
@@ -490,7 +493,10 @@ void main() {
         () => store.savePatch(
           original: AnkiSourceNote(
             sourceId: _sourceId,
-            noteId: SrsIds.ankiNumericId(_HitReview.noteId),
+            note: AnkiNoteHandle(
+              collection: AnkiNoteHandle.fushiReviewCollection,
+              noteId: SrsIds.ankiNumericId(_HitReview.noteId),
+            ),
             fields: Map<String, String>.of(review.fields),
           ),
           fields: <String, String>{'Sentence': 'saved draft'},

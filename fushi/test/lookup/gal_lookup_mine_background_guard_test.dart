@@ -41,7 +41,7 @@ void main() {
       reason: '只有采样失败 / 覆写既有卡才陪等完整结果，且必须排在 queued 分支之后',
     );
     expect(
-      body.contains('ticket.captured&&updateNoteId==null'),
+      body.contains('ticket.captured&&updateNote==null'),
       isTrue,
       reason: '覆写（updateEntry 路径不认 queued）与采样失败必须继续陪等',
     );

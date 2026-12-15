@@ -929,7 +929,7 @@ mixin DictionaryPageMixin {
     // standalone/home lookup (no book context), so locator anchors stay null
     // (shown as non-navigable in collections, same as existing lookup-only).
     if (described.record) {
-      unawaited(recordMinedSentence(fields, outcome.noteId));
+      unawaited(recordMinedSentence(fields, outcome.note));
     }
     // TODO-1325 #6：MD3 着色 + 图标 toast。着色状态由 describeMineOutcome 单一真相
     // 带出（added 绿 / duplicate 橙 / failed 红），此处不再本地 switch。
@@ -958,11 +958,11 @@ mixin DictionaryPageMixin {
     return MinePopupResult.failed(outcome, message: described.message);
   }
 
-  /// TODO-270 D：覆盖「最新制的那张卡」（[noteId]）的字段——走 repo.updateMinedNote
-  /// 按 id 真实覆盖（不删旧建新、不查重、不计入统计）。后端不支持覆盖（AnkiDroid）时
-  /// repo 返回明确失败 → 这里弹 toast 提示，不崩。
+  /// TODO-270 D：覆盖「最新制的那张卡」（[note] 句柄）的字段——走 repo.updateMinedNote
+  /// 按句柄真实覆盖（不删旧建新、不查重、不计入统计）。后端不支持覆盖、或 Anki 已换了
+  /// 收藏（拍板台 pr5240a）时 repo 返回明确失败 → 这里弹 toast 提示，不崩。
   Future<MinePopupResult> onUpdateEntry(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
     final repo = ref.read(ankiRepositoryProvider);
@@ -976,12 +976,12 @@ mixin DictionaryPageMixin {
         await _prepareMiningSentenceAudio(
           repo,
           overrides,
-          into: ExistingNoteTarget.note(noteId),
+          into: ExistingNoteTarget.note(note),
         );
     try {
       return await _updateEntryWithCover(
         repo,
-        noteId,
+        note,
         fields,
         cover?.path,
         audio?.path,
@@ -994,7 +994,7 @@ mixin DictionaryPageMixin {
 
   Future<MinePopupResult> _updateEntryWithCover(
     BaseAnkiRepository repo,
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
     String? coverPath,
     String? sentenceAudioPath,
@@ -1015,7 +1015,7 @@ mixin DictionaryPageMixin {
       reading: fields['reading'],
     );
     final outcome = await repo.updateMinedNote(
-      noteId: noteId,
+      note: note,
       rawPayloadJson: jsonEncode(fields),
       context: miningContext,
     );
@@ -1066,15 +1066,15 @@ mixin DictionaryPageMixin {
   }
 
   /// TODO-614：当用户把覆写范围设为「全部」（[AnkiOverwriteScope.all]）时，按与查重
-  /// 同一条件反查一张可覆写的已存在 note id（多张取最近），让弹窗把更早的卡也标成
-  /// 「最新可改」✓↩ 第三态、点它走 [onUpdateEntry] 按 id 覆写。范围为默认 latest 或
-  /// 后端（AnkiDroid）拿不到 id 时回 null → 弹窗维持旧的两态行为（Never break userspace）。
-  Future<int?> findOverwriteTargetNoteId(
+  /// 同一条件反查一张可覆写的已存在笔记句柄（多张取最近），让弹窗把更早的卡也标成
+  /// 「最新可改」✓↩ 第三态、点它走 [onUpdateEntry] 按句柄覆写。范围为默认 latest 或
+  /// 后端拿不到时回 null → 弹窗维持旧的两态行为（Never break userspace）。
+  Future<AnkiNoteHandle?> findOverwriteTargetNote(
     String expression,
     String reading,
   ) async {
     final repo = ref.read(ankiRepositoryProvider);
-    return repo.findOverwriteTargetNoteId(expression, reading);
+    return repo.findOverwriteTargetNote(expression, reading);
   }
 
   /// TODO-1007/1008：点 ✓（卡已存在）的编排入口（视频/首页/独立查词车道）。据当前
@@ -1105,12 +1105,12 @@ mixin DictionaryPageMixin {
         );
         minedNew = res;
         if (!res.accepted) failed = res;
-        return (ankiConnect: res.ankiConnect, noteId: res.noteId);
+        return (ankiConnect: res.ankiConnect, note: res.note);
       },
-      overwrite: (noteId) async {
-        final res = await onUpdateEntry(noteId, fields);
+      overwrite: (AnkiNoteHandle note) async {
+        final res = await onUpdateEntry(note, fields);
         if (!res.accepted) failed = res;
-        return (ankiConnect: res.ankiConnect, noteId: res.noteId);
+        return (ankiConnect: res.ankiConnect, note: res.note);
       },
       // BUG-1040：对话框期间停靠查词弹窗，否则原生平台视图盖住它（用户报「看不见」）。
       runHidden: runWithLookupPopupHidden,
@@ -1119,7 +1119,7 @@ mixin DictionaryPageMixin {
     );
     if (minedNew?.queued ?? false) return minedNew!;
     if (!r.ankiConnect && failed != null) return failed!;
-    return MinePopupResult(ankiConnect: r.ankiConnect, noteId: r.noteId);
+    return MinePopupResult(ankiConnect: r.ankiConnect, note: r.note);
   }
 
   /// BUG-3492：卡还在后台写入 Anki 时的覆盖请求（弹窗显示「已加入」时再点 ✓ / 从
@@ -1246,7 +1246,7 @@ mixin DictionaryPageMixin {
   @protected
   Future<void> recordMinedSentence(
     Map<String, String> fields,
-    int? noteId,
+    AnkiNoteHandle? note,
   ) async {
     try {
       final ({String key, String? title})? origin = minedSentenceOrigin;
@@ -1260,7 +1260,7 @@ mixin DictionaryPageMixin {
         reading: fields['reading'] ?? '',
         glossary: fields['glossary'] ?? '',
         sentence: fields['sentence'] ?? '',
-        noteId: noteId,
+        note: note?.stored,
       );
     } catch (e, st) {
       debugPrint('[fushi-stats] addMinedSentence failed: $e\n$st');
@@ -1676,9 +1676,9 @@ mixin DictionaryPageMixin {
               if (mounted) onPop(0);
             },
           ),
-          onUpdateEntry: (int noteId, Map<String, String> fields) =>
+          onUpdateEntry: (AnkiNoteHandle note, Map<String, String> fields) =>
               onUpdateEntry(
-                noteId,
+                note,
                 miningFieldsForLayer(index, controller, fields),
               ),
           // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。
@@ -1690,7 +1690,7 @@ mixin DictionaryPageMixin {
               mixinAppModel.moduleVisibility.isEnabled(ModuleId.cardCreation) &&
               popupResourceSource == null,
           onDuplicateCheck: checkDuplicate,
-          onOverwriteTargetNoteId: findOverwriteTargetNoteId,
+          onOverwriteTargetNoteId: findOverwriteTargetNote,
           onMinedCardAction:
               (Map<String, String> fields, {bool openChooser = false}) =>
                   onMinedCardAction(

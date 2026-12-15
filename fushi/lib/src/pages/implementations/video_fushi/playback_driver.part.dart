@@ -210,7 +210,10 @@ abstract class _VideoPlaybackDriver {
   });
 
   /// 覆盖最新那张卡。
-  Future<MinePopupResult> updateEntry(int noteId, Map<String, String> fields);
+  Future<MinePopupResult> updateEntry(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  );
 
   /// 高级制卡分区（要可抽帧 / 裁音的本地媒体）。
   Future<AdvancedMiningSections> advancedMiningSections();
@@ -574,8 +577,10 @@ abstract final class _PlayerVideoPlaybackDriver extends _VideoPlaybackDriver {
       _state._mineFromPlayerMedia(fields, awaitLocalLanding: awaitLocalLanding);
 
   @override
-  Future<MinePopupResult> updateEntry(int noteId, Map<String, String> fields) =>
-      _state._updateFromPlayerMedia(noteId, fields);
+  Future<MinePopupResult> updateEntry(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) => _state._updateFromPlayerMedia(note, fields);
 
   @override
   Future<AdvancedMiningSections> advancedMiningSections() =>

@@ -4,7 +4,7 @@ import 'dart:ui' show PointerDeviceKind;
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiOpenWordOutcome, MiningRequestOverrides;
+    show AnkiNoteHandle, AnkiOpenWordOutcome, MiningRequestOverrides;
 import 'package:flutter/services.dart' show KeyDownEvent, KeyEvent;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
@@ -1525,10 +1525,10 @@ class DictionaryPopupLayer extends StatelessWidget {
   final Future<MinePopupResult> Function(Map<String, String> fields)?
   onMineEntry;
 
-  /// TODO-270 D：覆盖「最新制的那张卡」（[noteId] + 新字段）。null 时弹窗不进
+  /// TODO-270 D：覆盖「最新制的那张卡」（笔记句柄 + 新字段）。null 时弹窗不进
   /// 「最新可改」第三态，点 ✓ 仍走旧的查重/再制流程（向后兼容）。
   final Future<MinePopupResult> Function(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   )?
   onUpdateEntry;
@@ -1548,10 +1548,10 @@ class DictionaryPopupLayer extends StatelessWidget {
   )?
   onDuplicateCheck;
 
-  /// TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在 note id（多张取最近），
+  /// TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在笔记句柄（多张取最近），
   /// 透传给 [DictionaryPopupWebView] 让更早的卡也能进「✓↩ 最新可改」态。null 时弹窗
-  /// 维持旧两态行为（默认 latest / AnkiDroid 降级）。
-  final Future<int?> Function(String expression, String reading)?
+  /// 维持旧两态行为（默认 latest）。
+  final Future<AnkiNoteHandle?> Function(String expression, String reading)?
   onOverwriteTargetNoteId;
 
   /// TODO-1007/1008：点 ✓（卡已存在）弹操作选择（覆写/新增重复卡/查看·在 Anki 中打开），

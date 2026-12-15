@@ -113,7 +113,7 @@ void main() {
     );
     expect(
       flat,
-      contains('onUpdateEntry(noteId,_withSourceSentence(fields))'),
+      contains('onUpdateEntry(note,_withSourceSentence(fields))'),
       reason: '覆写最新卡与新制卡同一口径',
     );
     expect(flat, contains('sourceLookupMiningSentence('));

@@ -355,7 +355,10 @@ void main() {
         page.onMineEntry(<String, String>{'sentence': 's'}),
         throwsUnimplementedError,
       );
-      await page.onUpdateEntry(7, <String, String>{'sentence': 's'});
+      await page.onUpdateEntry(
+        const AnkiNoteHandle(collection: 'test', noteId: 7),
+        <String, String>{'sentence': 's'},
+      );
       await tester.pump(const Duration(seconds: 5));
       expect(repo.minedContexts, hasLength(2));
       return repo.minedContexts;
@@ -439,7 +442,7 @@ void main() {
       expect(repo.minedContexts.single.sourceUrl, 'https://example.jp/v/1');
       expect(repo.minedContexts.single.documentTitle, 'ページ');
       expect(result!.ankiConnect, isTrue);
-      expect(result.noteId, 7, reason: '与纯文本制卡同一呈现口：带回 note id 进「最新可改」');
+      expect(result.note?.noteId, 7, reason: '与纯文本制卡同一呈现口：带回 note id 进「最新可改」');
     });
 
     testWidgets('没有媒体（表面回 null）：照常走纯文本制卡', (WidgetTester tester) async {
@@ -466,7 +469,7 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       expect(source.calls, hasLength(1));
       expect(repo.minedContexts, hasLength(1));
-      expect(result!.noteId, 7);
+      expect(result!.note?.noteId, 7);
     });
 
     testWidgets('落卡前就中止（时间窗无效）：原因交给弹窗就地说，不碰仓库', (WidgetTester tester) async {
@@ -899,7 +902,10 @@ class _LandingAnkiRepository extends FakeAnkiRepository {
     required AnkiMiningContext context,
   }) async {
     minedContexts.add(context);
-    return const MineOutcome.success(noteId: 7, deckName: 'Deck');
+    return const MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 7),
+      deckName: 'Deck',
+    );
   }
 }
 

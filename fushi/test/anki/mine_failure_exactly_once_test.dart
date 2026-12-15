@@ -239,7 +239,7 @@ class _FailingAnkiRepo extends BaseAnkiRepository {
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async => MineOutcome.failure(
@@ -248,9 +248,9 @@ class _FailingAnkiRepo extends BaseAnkiRepository {
   );
 
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async => null;
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async => null;
   @override
-  Future<bool> openNoteInAnki(int noteId) async => false;
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) async => false;
   @override
   Future<AnkiFetchResult> fetchConfiguration() async =>
       const AnkiFetchResult.error('stub');
@@ -335,7 +335,10 @@ void main() {
 
     test('被收下 / 没有原因 / 已报过的结果不 toast', () {
       for (final Map<String, Object?> reply in <Map<String, Object?>>[
-        const MinePopupResult(ankiConnect: true, noteId: 1).toJson(),
+        const MinePopupResult(
+          ankiConnect: true,
+          note: AnkiNoteHandle(collection: 'test', noteId: 1),
+        ).toJson(),
         const MinePopupResult.queued().toJson(),
         // 已制卡操作单里用户取消：没有要说的话。
         const MinePopupResult().toJson(),

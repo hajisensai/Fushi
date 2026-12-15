@@ -157,9 +157,14 @@ void main() {
     });
 
     test('覆写同样回分类码', () async {
-      final MineOutcome out = await repoThrowing(
-        const SrsStoreNotMigrated('x', SrsGenState.migrationFailed),
-      ).updateMinedNote(noteId: 1, rawPayloadJson: _payload(), context: _ctx);
+      final MineOutcome out =
+          await repoThrowing(
+            const SrsStoreNotMigrated('x', SrsGenState.migrationFailed),
+          ).updateMinedNote(
+            note: _review1,
+            rawPayloadJson: _payload(),
+            context: _ctx,
+          );
       expect(out.errorCode, AnkiErrorCode.srsMigrationFailed);
       expect(mineFailureMessage(out), t.srs_mining_error_migration_failed);
     });
@@ -168,15 +173,15 @@ void main() {
       final SrsMiningAnkiRepository repo = repoThrowing(_needsMigration);
       expect(await repo.isDuplicate('雪', 'ゆき'), isFalse);
       expect(await repo.findMatchingNotes('雪', 'ゆき'), isEmpty);
-      expect(await repo.noteFields(1), isNull);
-      expect(await repo.findDeletedNotes(<int>{1}), isEmpty);
-      expect(await repo.openNoteInAnki(1), isFalse);
+      expect(await repo.noteFields(_review1), isNull);
+      expect(await repo.findDeletedNotes(<AnkiNoteHandle>{_review1}), isEmpty);
+      expect(await repo.openNoteInAnki(_review1), isFalse);
     });
 
     test('一定要读写复习的操作把代际异常原样抛给调用方（看得到真正的原因）', () async {
       final SrsMiningAnkiRepository repo = repoThrowing(_needsMigration);
       await expectLater(
-        repo.deleteMinedNote(1),
+        repo.deleteMinedNote(_review1),
         throwsA(same(_needsMigration)),
       );
       await expectLater(
@@ -310,3 +315,9 @@ void main() {
     });
   });
 }
+
+/// 复习库那份收藏里的 1 号笔记（拍板台 pr5240a）。
+const AnkiNoteHandle _review1 = AnkiNoteHandle(
+  collection: AnkiNoteHandle.fushiReviewCollection,
+  noteId: 1,
+);

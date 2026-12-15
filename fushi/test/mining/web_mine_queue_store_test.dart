@@ -121,7 +121,11 @@ void main() {
     expect(rows.first.status, WebMineQueueStatus.pending);
     expect(await store.pendingCount('video/stream/a'), 2);
 
-    await store.markDone(a, noteId: 123, warning: 'loopback_empty');
+    await store.markDone(
+      a,
+      note: AnkiNoteHandle(collection: 'test', noteId: 123),
+      warning: 'loopback_empty',
+    );
     await store.markFailed(b, 'play_timeout');
     rows = await store.pending('video/stream/a');
     expect(rows, isEmpty);
@@ -204,7 +208,10 @@ void main() {
     final int current = await enqueue('video/stream/a', 2000);
     await markLegacyDone(<int>[legacy]);
 
-    await store.markDone(current, noteId: 7);
+    await store.markDone(
+      current,
+      note: AnkiNoteHandle(collection: 'test', noteId: 7),
+    );
 
     expect(await allIds(), <int>[legacy]);
   });
@@ -234,10 +241,17 @@ void main() {
     final int quiet = await enqueue('video/stream/a', 1000);
     final int noisy = await enqueue('video/stream/a', 2000);
 
-    await store.markDone(quiet, noteId: 1);
+    await store.markDone(
+      quiet,
+      note: AnkiNoteHandle(collection: 'test', noteId: 1),
+    );
     expect(logged(), hasLength(before), reason: '没有 warning 不记');
 
-    await store.markDone(noisy, noteId: 123, warning: 'loopback_empty');
+    await store.markDone(
+      noisy,
+      note: AnkiNoteHandle(collection: 'test', noteId: 123),
+      warning: 'loopback_empty',
+    );
     final String entry = logged().last;
     expect(logged(), hasLength(before + 1));
     expect(entry, contains('row $noisy'));
@@ -279,7 +293,10 @@ void main() {
     await enqueue('book-b', 2000);
     await enqueue('book-a', 3000);
     final int c1 = await enqueue('book-c', 4000);
-    await store.markDone(c1, noteId: 1);
+    await store.markDone(
+      c1,
+      note: AnkiNoteHandle(collection: 'test', noteId: 1),
+    );
     expect(await store.pendingBookUids(), <String>['book-a', 'book-b']);
     await store.markFailed(a1, 'x');
     expect(await store.pendingBookUids(), <String>['book-b', 'book-a']);

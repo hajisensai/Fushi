@@ -68,7 +68,7 @@ class _FakeAnki extends BaseAnkiRepository {
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
@@ -77,7 +77,7 @@ class _FakeAnki extends BaseAnkiRepository {
   }
 
   @override
-  Future<bool> openNoteInAnki(int noteId) async {
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) async {
     ankiCalls++;
     return true;
   }
@@ -88,7 +88,9 @@ class _FakeAnki extends BaseAnkiRepository {
     String reading,
   ) async {
     ankiCalls++;
-    return const <MinedNoteRef>[MinedNoteRef(noteId: 1)];
+    return const <MinedNoteRef>[
+      MinedNoteRef(note: AnkiNoteHandle(collection: 'test', noteId: 1)),
+    ];
   }
 
   /// 出处不在复习里时才会问到 Anki。
@@ -543,7 +545,7 @@ void main() {
       const SrsMiningDestination(),
     ).mineEntry(rawPayloadJson: _payload('雪', 'ゆき'), context: bookContext());
     expect(mined.result, MineResult.success);
-    final int handle = mined.noteId!;
+    final AnkiNoteHandle handle = mined.note!;
     final String audioField = fid('SentenceAudio');
     expect((await noteOf('雪', 'ゆき')).field(audioField), contains('[sound:'));
 
@@ -574,7 +576,7 @@ void main() {
       ..writeAsBytesSync(<int>[8, 8, 8, 8]);
     final bool wants = await repo.wantsSentenceAudio(into: into);
     final MineOutcome out = await repo.updateMinedNote(
-      noteId: handle,
+      note: handle,
       rawPayloadJson: _payload('雪', 'ゆき'),
       context: AnkiMiningContext(
         sentence: '雪が止む。',
@@ -609,20 +611,18 @@ void main() {
     final SrsMiningAnkiRepository repo = repoWith(const SrsMiningDestination());
     expect(await repo.wantsSentenceAudio(), isTrue);
     expect(
-      await repo.wantsSentenceAudio(
-        into: ExistingNoteTarget.note(mined.noteId!),
-      ),
+      await repo.wantsSentenceAudio(into: ExistingNoteTarget.note(mined.note!)),
       isFalse,
     );
     expect(
       await repo.effectiveFieldMappings(
-        into: const ExistingNoteTarget.note(987654321),
+        into: ExistingNoteTarget.note(_review(987654321)),
       ),
       isNull,
     );
     expect(
       await repo.wantsSentenceAudio(
-        into: const ExistingNoteTarget.note(987654321),
+        into: ExistingNoteTarget.note(_review(987654321)),
       ),
       isTrue,
     );
@@ -668,7 +668,7 @@ void main() {
     final String ankiSource = CardSourceLink.newSourceId();
     anki.sourceNote = AnkiSourceNote(
       sourceId: ankiSource,
-      noteId: 7,
+      note: const AnkiNoteHandle(collection: 'com.ichi2.anki', noteId: 7),
       fields: const <String, String>{},
       location: const LocalAnkiSourceNoteLocation(),
     );
@@ -776,7 +776,7 @@ void main() {
       context: bookContext(),
     );
     expect(mined.result, MineResult.success);
-    final int handle = mined.noteId!;
+    final AnkiNoteHandle handle = mined.note!;
     final SrsNoteView before = await noteOf('雪', 'ゆき');
     expect(before.field('fs'), contains('降る'));
     expect(before.field('fs2'), isEmpty);
@@ -786,7 +786,7 @@ void main() {
       append: true,
     );
     final MineOutcome out = await repo.updateMinedNote(
-      noteId: handle,
+      note: handle,
       rawPayloadJson: _payload('雪', 'ゆき'),
       context: const AnkiMiningContext(sentence: '雪が積もる。'),
     );
@@ -798,7 +798,7 @@ void main() {
 
     // 槽满了：明确拒绝，笔记不动。
     final MineOutcome full = await repo.updateMinedNote(
-      noteId: handle,
+      note: handle,
       rawPayloadJson: _payload('雪', 'ゆき'),
       context: const AnkiMiningContext(sentence: '三つ目。'),
     );
@@ -1021,19 +1021,19 @@ void main() {
       );
     });
 
-    Future<int> mine(String expression, String reading) async {
+    Future<AnkiNoteHandle> mine(String expression, String reading) async {
       final MineOutcome out = await repo.mineEntry(
         rawPayloadJson: _payload(expression, reading, allowDuplicate: true),
         context: bookContext(),
       );
       expect(out.result, MineResult.success);
-      expect(out.noteId, isNotNull, reason: '有整数句柄才能进「可覆写」态');
-      return out.noteId!;
+      expect(out.note, isNotNull, reason: '有句柄才能进「可覆写」态');
+      return out.note!;
     }
 
     test('撤回制卡（反馈 JNyykxvuY9）：按句柄删复习笔记（软删墓碑），判重随之变回否；再删报已不在', () async {
       expect(repo.canDeleteMinedNotes, isTrue);
-      final int handle = await mine('霧', 'きり');
+      final AnkiNoteHandle handle = await mine('霧', 'きり');
       final SrsNoteView note = await noteOf('霧', 'きり');
       expect(await repo.isDuplicate('霧', 'きり'), isTrue);
 
@@ -1050,10 +1050,10 @@ void main() {
     });
 
     test('覆写：按句柄改同一条复习笔记的字段，标签只增不减，不新建', () async {
-      final int handle = await mine('雪', 'ゆき');
+      final AnkiNoteHandle handle = await mine('雪', 'ゆき');
       final SrsNoteView before = await noteOf('雪', 'ゆき');
       final MineOutcome out = await repo.updateMinedNote(
-        noteId: handle,
+        note: handle,
         rawPayloadJson: jsonEncode(<String, Object?>{
           'expression': '雪',
           'reading': 'ゆき',
@@ -1064,7 +1064,7 @@ void main() {
         context: const AnkiMiningContext(sentence: '雪が積もる。'),
       );
       expect(out.result, MineResult.success);
-      expect(out.noteId, handle);
+      expect(out.note, handle);
       final SrsNoteView after = (await store.note(before.id))!;
       expect(after.field(fid('Sentence')), contains('積もる'));
       expect(after.field(fid('Glossary')), contains('snowfall'));
@@ -1079,7 +1079,7 @@ void main() {
     });
 
     test('覆写只改勾选的字段（反馈 nWWjBp3Clo）：按这条笔记自己的笔记类型取选择，其余字段原样', () async {
-      final int handle = await mine('雪', 'ゆき');
+      final AnkiNoteHandle handle = await mine('雪', 'ゆき');
       final SrsNoteView before = await noteOf('雪', 'ゆき');
       final String? typeName = await repo.overwriteNoteTypeName(handle);
       expect(typeName, isNotNull);
@@ -1087,7 +1087,7 @@ void main() {
         'Sentence',
       ]);
       final MineOutcome out = await repo.updateMinedNote(
-        noteId: handle,
+        note: handle,
         rawPayloadJson: jsonEncode(<String, Object?>{
           'expression': '雪',
           'reading': 'ゆき',
@@ -1110,14 +1110,14 @@ void main() {
     });
 
     test('覆写只改勾选的字段：勾的字段这次全空 → 拒绝，笔记不动', () async {
-      final int handle = await mine('雪', 'ゆき');
+      final AnkiNoteHandle handle = await mine('雪', 'ゆき');
       final SrsNoteView before = await noteOf('雪', 'ゆき');
       final String typeName = (await repo.overwriteNoteTypeName(handle))!;
       inner.settings = inner.settings.withOverwriteFields(typeName, <String>[
         'Sentence',
       ]);
       final MineOutcome out = await repo.updateMinedNote(
-        noteId: handle,
+        note: handle,
         rawPayloadJson: _payload('雪', 'ゆき'),
         context: const AnkiMiningContext(sentence: ''),
       );
@@ -1128,7 +1128,7 @@ void main() {
     });
 
     test('覆写：「覆写哪些字段」一个都没勾（拍板 lt2wobUYfE）→ 拒绝，笔记不动', () async {
-      final int handle = await mine('雪', 'ゆき');
+      final AnkiNoteHandle handle = await mine('雪', 'ゆき');
       final SrsNoteView before = await noteOf('雪', 'ゆき');
       final String typeName = (await repo.overwriteNoteTypeName(handle))!;
       inner.settings = inner.settings.withOverwriteFields(
@@ -1136,7 +1136,7 @@ void main() {
         const <String>[],
       );
       final MineOutcome out = await repo.updateMinedNote(
-        noteId: handle,
+        note: handle,
         rawPayloadJson: _payload('雪', 'ゆき'),
         context: const AnkiMiningContext(sentence: '雪が積もる。'),
       );
@@ -1148,12 +1148,12 @@ void main() {
     });
 
     test('追加语境（反馈 u1ikGj0ams）：笔记类型没有编号字段 → 拒绝，笔记不动', () async {
-      final int handle = await mine('雪', 'ゆき');
+      final AnkiNoteHandle handle = await mine('雪', 'ゆき');
       final SrsNoteView before = await noteOf('雪', 'ゆき');
       final String typeName = (await repo.overwriteNoteTypeName(handle))!;
       inner.settings = inner.settings.withAppendContext(typeName, append: true);
       final MineOutcome out = await repo.updateMinedNote(
-        noteId: handle,
+        note: handle,
         rawPayloadJson: _payload('雪', 'ゆき'),
         context: const AnkiMiningContext(sentence: '雪が積もる。'),
       );
@@ -1165,10 +1165,10 @@ void main() {
     });
 
     test('覆写：原笔记已删 → 明确失败', () async {
-      final int handle = await mine('雪', 'ゆき');
+      final AnkiNoteHandle handle = await mine('雪', 'ゆき');
       await store.deleteNote((await noteOf('雪', 'ゆき')).id);
       final MineOutcome out = await repo.updateMinedNote(
-        noteId: handle,
+        note: handle,
         rawPayloadJson: _payload('雪', 'ゆき'),
         context: const AnkiMiningContext(sentence: ''),
       );
@@ -1178,39 +1178,47 @@ void main() {
 
     test('覆写范围：仅最近一张 → null；全部 → 这个词最新的复习笔记', () async {
       await mine('雪', 'ゆき');
-      final int newer = await mine('雪', 'ゆき');
-      expect(await repo.findOverwriteTargetNoteId('雪', 'ゆき'), isNull);
+      final AnkiNoteHandle newer = await mine('雪', 'ゆき');
+      expect(await repo.findOverwriteTargetNote('雪', 'ゆき'), isNull);
       inner.settings = inner.settings.copyWith(
         overwriteScope: AnkiOverwriteScope.all,
       );
-      expect(await repo.findOverwriteTargetNoteId('雪', 'ゆき'), newer);
-      expect(await repo.findOverwriteTargetNoteId('雨', 'あめ'), isNull);
+      expect(await repo.findOverwriteTargetNote('雪', 'ゆき'), newer);
+      expect(await repo.findOverwriteTargetNote('雨', 'あめ'), isNull);
     });
 
     test('同词反查新建的在前；读字段按字段名；已删复核只报明确删掉的', () async {
-      final int older = await mine('雪', 'ゆき');
-      final int newer = await mine('雪', 'ゆき');
+      final AnkiNoteHandle older = await mine('雪', 'ゆき');
+      final AnkiNoteHandle newer = await mine('雪', 'ゆき');
       final List<MinedNoteRef> refs = await repo.findMatchingNotes('雪', 'ゆき');
-      expect(refs.map((MinedNoteRef r) => r.noteId), <int>[newer, older]);
+      expect(refs.map((MinedNoteRef r) => r.note), <AnkiNoteHandle>[
+        newer,
+        older,
+      ]);
       expect(refs.first.preview, '雪');
       expect((await repo.noteFields(newer))!['Term'], '雪');
-      expect(await repo.noteFields(12345), isNull);
+      expect(await repo.noteFields(_review(12345)), isNull);
 
-      final String olderId = (await store.noteIdForAnkiNumericId(older))!;
+      final String olderId = (await store.noteIdForAnkiNumericId(
+        older.noteId,
+      ))!;
       await store.deleteNote(olderId);
-      expect(await repo.findDeletedNotes(<int>{older, newer}), <int>{older});
+      expect(
+        await repo.findDeletedNotes(<AnkiNoteHandle>{older, newer}),
+        <AnkiNoteHandle>{older},
+      );
       expect(inner.ankiCalls, 0);
     });
 
     test('打开笔记 / 打开这个词：打开复习的笔记编辑页', () async {
-      final int handle = await mine('雪', 'ゆき');
-      final String id = (await store.noteIdForAnkiNumericId(handle))!;
+      final AnkiNoteHandle handle = await mine('雪', 'ゆき');
+      final String id = (await store.noteIdForAnkiNumericId(handle.noteId))!;
       expect(await repo.openNoteInAnki(handle), isTrue);
       expect(opened, <String>[id]);
       expect(await repo.openWordInAnki('雪', 'ゆき'), AnkiOpenWordOutcome.opened);
       expect(opened, <String>[id, id]);
       expect(await repo.openWordInAnki('雨', 'あめ'), AnkiOpenWordOutcome.noMatch);
-      expect(await repo.openNoteInAnki(98765), isFalse);
+      expect(await repo.openNoteInAnki(_review(98765)), isFalse);
       expect(inner.ankiCalls, 0);
     });
 
@@ -1223,7 +1231,7 @@ void main() {
       final String sourceId = ctx.sourceLink!.sourceId;
       final AnkiSourceNote? original = await repo.readSourceNote(sourceId);
       expect(original, isNotNull, reason: 'MiscInfo 的出处链接带着 sourceId');
-      expect(original!.noteId, out.noteId);
+      expect(original!.note, out.note);
       expect(inner.sourceLookups, 0);
 
       await repo.patchSourceNote(
@@ -1253,13 +1261,13 @@ void main() {
       // 只能靠句柄自己带的位置。
       final AnkiSourceNote readInAnki = AnkiSourceNote(
         sourceId: sourceId,
-        noteId: out.noteId!,
+        note: out.note!,
         fields: <String, String>{'Sentence': reviewSentence},
         location: const LocalAnkiSourceNoteLocation(),
       );
       // (1) 同一仓库上别的会话 / 路径又读了一次，这次读在复习里。
       final AnkiSourceNote? other = await repo.readSourceNote(sourceId);
-      expect(other!.noteId, out.noteId);
+      expect(other!.note, out.note);
       expect(other.location, isNot(isA<LocalAnkiSourceNoteLocation>()));
       await repo.patchSourceNote(
         original: readInAnki,
@@ -1289,7 +1297,7 @@ void main() {
       final AnkiSourceNote read = (await repo.readSourceNote(sourceId))!;
       final AnkiSourceNote decoded = AnkiSourceNote(
         sourceId: read.sourceId,
-        noteId: read.noteId,
+        note: read.note,
         fields: read.fields,
       );
 
@@ -1345,7 +1353,7 @@ void main() {
         );
         expect(out.result, MineResult.success);
         final String noteId = (await store.noteIdForAnkiNumericId(
-          out.noteId!,
+          out.note!.noteId,
         ))!;
         await store.updateNote(
           noteId,
@@ -1917,3 +1925,9 @@ class _MemoryMiningClientSyncHost extends SyncHostAssembly {
     repo: SyncRepository(FushiDatabase.forTesting(NativeDatabase.memory())),
   );
 }
+
+/// 复习库那份收藏里的 [id] 号笔记（拍板台 pr5240a）。
+AnkiNoteHandle _review(int id) => AnkiNoteHandle(
+  collection: AnkiNoteHandle.fushiReviewCollection,
+  noteId: id,
+);

@@ -4770,12 +4770,12 @@ $liveConfigJs
 
   @override
   Future<MinePopupResult> onUpdateFromPopup(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) {
     // TODO-644 / BUG-357：覆盖同样经制卡串行队列，与制卡共用同一条队列尾（两者都读
     // 同一组共享成员），避免「连制 + 覆盖」交错。
-    return _mining.enqueueMining(() => _onUpdateFromPopupInner(noteId, fields));
+    return _mining.enqueueMining(() => _onUpdateFromPopupInner(note, fields));
   }
 
   /// 本页键盘焦点的单一所有者：所有「把焦点收回正文 [_focusNode]」的回收都走它，

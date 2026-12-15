@@ -22,7 +22,7 @@ typedef RemoteMiningAuthReporter = void Function(String message);
 /// 主机上，样式客制化就必须改主机的模板；这同时让手机端（AnkiDroid 无模板 API）
 /// 第一次拥有可视化配置 Lapis 的通道。
 ///
-/// 覆盖/查看类方法（[updateMinedNote]/[findOverwriteTargetNoteId]/[findMatchingNotes]/
+/// 覆盖/查看类方法（[updateMinedNote]/[findOverwriteTargetNote]/[findMatchingNotes]/
 /// [noteFields]/[openNoteInAnki]）保留基类降级默认（不委派本地——那会在远端制卡时错误地
 /// 操作**本机** Anki 的卡片；远端 note id 本就为 null，本会话覆写第三态不激活，与 AnkiDroid
 /// 现状一致）。

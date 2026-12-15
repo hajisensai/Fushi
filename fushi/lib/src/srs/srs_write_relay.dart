@@ -101,7 +101,7 @@ SrsMiningDestination decodeSrsMiningDestination(Object? json) {
 /// [MineOutcome] ↔ JSON。诊断（[MineOutcome.error] / [MineOutcome.stackTrace]）只能带文本过去：辅助进程据它记错误日志。
 Map<String, Object?> encodeMineOutcome(MineOutcome o) => <String, Object?>{
   'result': o.result.name,
-  if (o.noteId != null) 'noteId': o.noteId,
+  ...?o.note?.toJson(),
   if (o.deckName != null) 'deckName': o.deckName,
   if (o.audioWarning != null) 'audioWarning': o.audioWarning,
   if (o.notice != null) 'notice': o.notice,
@@ -122,7 +122,7 @@ MineOutcome decodeMineOutcome(Object? json) {
   switch (json['result']) {
     case 'success':
       return MineOutcome.success(
-        noteId: (json['noteId'] as num?)?.toInt(),
+        note: AnkiNoteHandle.fromMap(json),
         deckName: deckName,
         audioWarning: json['audioWarning'] as String?,
         notice: json['notice'] as String?,

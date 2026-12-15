@@ -27,7 +27,7 @@ final CardSourceLink sourceLink = CardSourceLink(
 );
 final AnkiSourceNote original = AnkiSourceNote(
   sourceId: sourceId,
-  noteId: 17,
+  note: AnkiNoteHandle(collection: 'test', noteId: 17),
   fields: <String, String>{'Sentence': 'original', 'Meaning': 'hand edit'},
 );
 final String ownerIdentity = sourcePeerPairingIdentity(
@@ -117,7 +117,7 @@ void main() {
         'https://owner:8765',
         pairingIdentity: ownerIdentity,
       );
-      expect((await client.readSourceNote(sourceId))!.noteId, 17);
+      expect((await client.readSourceNote(sourceId))!.note.noteId, 17);
       expect(hosts, <String>['owner']);
       await expectLater(
         client.bindSourcePeer(
@@ -351,7 +351,7 @@ void main() {
         },
       );
       final AnkiSourceNote? note = await client.readSourceNote(sourceId);
-      expect(note!.noteId, 17);
+      expect(note!.note.noteId, 17);
       await expectLater(
         client.patchSourceNote(
           original: note,

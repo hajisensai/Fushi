@@ -132,6 +132,8 @@ void main() {
       '--allow-duplicate',
       '--update',
       '55',
+      '--update-collection',
+      'ankiconnect:127.0.0.1:8765/User 1',
     ]);
     expect(spec.path, '/api/admin/game/mine');
     expect(spec.body, <String, Object?>{
@@ -141,10 +143,16 @@ void main() {
       'lookup': false,
       'allowDuplicate': true,
       'updateNoteId': 55,
+      'updateNoteCollection': 'ankiconnect:127.0.0.1:8765/User 1',
     });
     expect(_build('mine', <String>['猫']).body, <String, Object?>{'word': '猫'});
     expect(() => _build('mine', <String>[]), _usageError());
     expect(() => _build('mine', <String>['猫', '--update', '0']), _usageError());
+    // 只给 id 不给收藏：拒绝（id 离开签发它的收藏就没有意义）。
+    expect(
+      () => _build('mine', <String>['猫', '--update', '55']),
+      _usageError(),
+    );
   });
 
   test('status 渲染逐级列出阶段，不压成一个结论', () {

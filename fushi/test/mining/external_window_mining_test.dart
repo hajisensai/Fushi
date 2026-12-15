@@ -47,19 +47,22 @@ void main() {
       expect(req.mediaSource, isNull);
     });
 
-    test('透传 fields / cueSentence / updateNoteId / bookTitleTag', () {
+    test('透传 fields / cueSentence / updateNote / bookTitleTag', () {
       final req = buildExternalWindowRequest(
         fields: const {'expression': '本', 'reading': 'ほん'},
         sentence: '本を読む',
         cueSentence: '本を読む。',
         bookTitleTag: 'game-title',
-        updateNoteId: 42,
+        updateNote: const AnkiNoteHandle(collection: 'test', noteId: 42),
         source: AnkiMiningSource.book,
       );
       expect(req.fields, {'expression': '本', 'reading': 'ほん'});
       expect(req.cueSentence, '本を読む。');
       expect(req.bookTitleTag, 'game-title');
-      expect(req.updateNoteId, 42);
+      expect(
+        req.updateNote,
+        const AnkiNoteHandle(collection: 'test', noteId: 42),
+      );
       expect(req.source, AnkiMiningSource.book);
     });
 

@@ -11,7 +11,7 @@
 /// `MusicPlayerEngine.position` 同一坐标）。
 library;
 
-import 'package:fushi_anki/fushi_anki.dart' show CardSourceLink;
+import 'package:fushi_anki/fushi_anki.dart' show AnkiNoteHandle, CardSourceLink;
 import 'package:fushi_audio/fushi_audio.dart' show kFavoriteSentenceSourceMusic;
 import 'package:fushi_core/fushi_core.dart';
 
@@ -50,7 +50,7 @@ Future<void> recordMusicMinedSentence({
   String reading = '',
   String glossary = '',
   String sentence = '',
-  int? noteId,
+  AnkiNoteHandle? note,
 }) {
   final int start = lineStartMs < 0 ? 0 : lineStartMs;
   final int? duration = lineEndMs == null || lineEndMs < start
@@ -70,6 +70,6 @@ Future<void> recordMusicMinedSentence({
     bookKey: trackUid,
     positionMs: start,
     durationMs: duration,
-    noteId: noteId,
+    note: note?.stored,
   );
 }

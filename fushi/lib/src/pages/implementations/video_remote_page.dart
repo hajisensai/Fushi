@@ -55,7 +55,7 @@ import 'package:fushi/src/lookup/lookup_audio_playback.dart'
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/overlay_entry_lifecycle.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiOpenWordOutcome, MiningRequestOverrides;
+    show AnkiNoteHandle, AnkiOpenWordOutcome, MiningRequestOverrides;
 import 'package:fushi_core/fushi_core.dart'
     show kStatSourceVideo, mimeTypeForFilePath;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -1672,7 +1672,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
 
   @override
   Future<MinePopupResult> onUpdateEntry(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) async => const MinePopupResult();
 

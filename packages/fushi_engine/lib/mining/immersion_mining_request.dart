@@ -4,6 +4,7 @@ import 'package:fushi_anki/fushi_anki_core.dart'
     show
         AnkiMiningSource,
         AnkiMiningContext,
+        AnkiNoteHandle,
         CardSourceLink,
         MineOutcome,
         MiningMosaicRegion,
@@ -386,7 +387,7 @@ class ImmersionMiningRequest {
     this.bookTitleTag,
     this.collectionTag,
     this.seriesTitle,
-    this.updateNoteId,
+    this.updateNote,
     this.sourceLink,
     this.sourceLinkResolver,
     this.sourceReviewMine,
@@ -472,8 +473,9 @@ class ImmersionMiningRequest {
   /// 出处的上一级（系列原名，不清洗、不看标签开关）：透传进 [AnkiMiningContext.seriesTitle]。
   final String? seriesTitle;
 
-  /// 非 null = 覆盖现有卡（走 updateMinedNote，不计统计）。
-  final int? updateNoteId;
+  /// 非 null = 覆盖这张现有卡（走 updateMinedNote，不计统计）。句柄带收藏：Anki 换了
+  /// 收藏后后端拒绝、不碰任何卡（拍板台 pr5240a）。
+  final AnkiNoteHandle? updateNote;
   final CardSourceLink? sourceLink;
 
   /// Computes full-file identity inside the mining queue from frozen inputs.
@@ -645,7 +647,7 @@ class ImmersionMiningRequest {
         bookTitleTag: bookTitleTag,
         collectionTag: collectionTag,
         seriesTitle: seriesTitle,
-        updateNoteId: updateNoteId,
+        updateNote: updateNote,
         sourceLink: sourceLink,
         sourceLinkResolver: sourceLinkResolver,
         sourceReviewMine: sourceReviewMine,
@@ -713,7 +715,7 @@ class ImmersionMiningRequest {
     bookTitleTag: bookTitleTag,
     collectionTag: collectionTag,
     seriesTitle: seriesTitle,
-    updateNoteId: updateNoteId,
+    updateNote: updateNote,
     sourceLink: sourceLink,
     sourceLinkResolver: sourceLinkResolver,
     sourceReviewMine: sourceReviewMine,

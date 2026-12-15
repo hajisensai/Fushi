@@ -52,7 +52,7 @@ typedef OverlayBridgeResolver = Future<void> Function(int id, Object? value);
 typedef OverlayMiningHandler =
     Future<Map<String, Object?>> Function({
       required Map<String, String> fields,
-      int? updateNoteId,
+      AnkiNoteHandle? updateNote,
     });
 
 /// Dispatches [handler] if it is one of the natively-DEFERRED bridges.
@@ -595,7 +595,7 @@ Future<void> _handleMineBridge(
             recordOverlayMinedStats(
               model,
               fields,
-              (handled['noteId'] as num?)?.toInt(),
+              AnkiNoteHandle.fromMap(handled),
               resolveMineSentence(fields, sentenceContext),
             ),
           );
@@ -717,7 +717,7 @@ Future<Map<String, Object?>> _mineEntry(
   // queued（popup.js 画 ✓ 不回查），重复回 duplicate（BUG-1908）。
   final described = describeMineOutcome(outcome);
   if (recordStats && described.record) {
-    unawaited(recordOverlayMinedStats(model, fields, outcome.noteId, sentence));
+    unawaited(recordOverlayMinedStats(model, fields, outcome.note, sentence));
   }
   if (toastOutcome) {
     // 发起制卡的浮窗已经收起（截屏识字框选页在主窗里，见
@@ -792,7 +792,7 @@ class ScreenOcrFramePick {
 /// 放回原处、前台还给原程序、查词卡放回原位，反馈 6RETmKY1TH）；返回 null = 用户
 /// 放弃，这张卡不制。结果照常回给放回来的查词卡就地说；卡放不回来时
 /// （[ScreenOcrFramePick.reportOutcomeOnHost]）才由宿主在主窗 toast。覆盖已制卡片
-/// （[updateNoteId]）不弹框选，照旧自动裁。
+/// （[updateNote]）不弹框选，照旧自动裁。
 OverlayMiningHandler screenOcrOverlayMiningHandler({
   required AppModel model,
   required ScreenOcrCardImage cardImage,
@@ -800,11 +800,14 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   Future<ScreenOcrFramePick?> Function(ScreenOcrCardImage source)? pickFrame,
 }) {
-  return ({required Map<String, String> fields, int? updateNoteId}) async {
+  return ({
+    required Map<String, String> fields,
+    AnkiNoteHandle? updateNote,
+  }) async {
     final PreferencesRepository prefs = model.prefsRepo;
     final bool cardImageEnabled = prefs.screenOcrCardImage;
     ScreenOcrFramePick? frame;
-    if (updateNoteId == null &&
+    if (updateNote == null &&
         pickFrame != null &&
         screenOcrCardFrameNeeded(
           cardImageEnabled: cardImageEnabled,
@@ -828,7 +831,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
           );
     final SentenceAudioFormat audioFormat = prefs.miningAudioFormat;
     try {
-      return updateNoteId == null
+      return updateNote == null
           ? await _mineEntry(
               model,
               fields,
@@ -841,7 +844,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
             )
           : await _updateEntry(
               model,
-              updateNoteId,
+              updateNote,
               fields,
               sentenceContext,
               coverPath: cover?.path,
@@ -863,7 +866,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
 Future<void> recordOverlayMinedStats(
   AppModel model,
   Map<String, String> fields,
-  int? noteId,
+  AnkiNoteHandle? note,
   String sentence,
 ) async {
   try {
@@ -886,7 +889,7 @@ Future<void> recordOverlayMinedStats(
       glossary: fields['glossary'] ?? '',
       // 与制卡卡片同一句（剪贴板全文 / UIA 前台句），制卡历史行不再空句。
       sentence: sentence,
-      noteId: noteId,
+      note: note?.stored,
     );
   } catch (e, st) {
     glog('mine: record stats FAILED (non-fatal): $e\n$st');
@@ -1000,7 +1003,8 @@ Future<void> _handleSrsOpenCardBridge(
 /// surfaces' equivalent of the in-app [runAnkiMinedCardAction] pre-step. Returns
 /// EVERY Anki note matching [expression]/[reading]
 /// ([BaseAnkiRepository.findMatchingNotes] — the same call the in-app action
-/// dialog makes) as a popup.js-shaped list `[{noteId, preview}, ...]`, so the
+/// dialog makes) as a popup.js-shaped list `[{noteId, noteCollection, preview}, ...]`
+/// (each row a whole note handle, decision pr5240a), so the
 /// in-page action panel can list the existing cards. An empty list means「探测时
 /// 显示已制卡但现在查不到」(deleted elsewhere) — popup.js then falls through to a
 /// plain re-mine, mirroring the in-app `matches.isEmpty -> mineNew()` branch.
@@ -1039,8 +1043,7 @@ Future<void> _handleFindMinedMatchesBridge(
         _overridesArg(data),
       );
       reply = <Map<String, Object?>>[
-        for (final MinedNoteRef note in matches)
-          <String, Object?>{'noteId': note.noteId, 'preview': note.preview},
+        for (final MinedNoteRef note in matches) note.toJson(),
       ];
     }
   } catch (e, st) {
@@ -1056,7 +1059,8 @@ Future<void> _handleFindMinedMatchesBridge(
   }
 }
 
-/// BUG-1064 — resolves a DEFERRED `openMinedNote` call by opening note [noteId]
+/// BUG-1064 — resolves a DEFERRED `openMinedNote` call by opening the note handle
+/// popup.js sends back (`noteId` + `noteCollection`)
 /// in Anki ([BaseAnkiRepository.openNoteInAnki]: AnkiConnect guiBrowse /
 /// AnkiDroid ACTION_VIEW), the same jump the in-app action dialog's 「查看·打开」
 /// performs. Replies with the bool so the panel can show a failure hint instead
@@ -1070,13 +1074,10 @@ Future<void> _handleOpenMinedNoteBridge(
   bool reply = false;
   try {
     final Map<Object?, Object?> data = _firstMapArg(message);
-    final Object? rawNoteId = data['noteId'];
-    final int? noteId = (rawNoteId is num)
-        ? rawNoteId.toInt()
-        : int.tryParse('$rawNoteId');
-    if (model != null && noteId != null) {
+    final AnkiNoteHandle? note = AnkiNoteHandle.fromMap(data);
+    if (model != null && note != null) {
       final BaseAnkiRepository repo = model.miningAnkiRepository;
-      reply = await repo.openNoteInAnki(noteId);
+      reply = await repo.openNoteInAnki(note);
     }
   } catch (e, st) {
     glog('mined-open: EXCEPTION $e\n$st');
@@ -1121,24 +1122,28 @@ Future<void> _handleOpenInAnkiBridge(
 }
 
 /// TODO-1225 — resolves a DEFERRED `overwriteTargetNoteId` probe via
-/// [BaseAnkiRepository.findOverwriteTargetNoteId] (same path as the in-app
-/// [DictionaryPageMixin.findOverwriteTargetNoteId]). Non-null only when
-/// [AnkiSettings.overwriteScope] is `all` AND the backend (AnkiConnect) can
-/// resolve one; popup.js expects a BARE number (or null). Always resolves.
+/// [BaseAnkiRepository.findOverwriteTargetNote] (same path as the in-app
+/// [DictionaryPageMixin.findOverwriteTargetNote]). Non-null only when
+/// [AnkiSettings.overwriteScope] is `all` AND the backend can resolve one;
+/// popup.js expects a note handle `{noteId, noteCollection}` (or null). Always
+/// resolves.
 Future<void> _handleOverwriteTargetBridge(
   AppModel? model,
   Map<String, Object?> message,
   OverlayBridgeResolver resolveBridge,
 ) async {
   final int? id = _bridgeIdOf(message);
-  int? reply;
+  Map<String, Object?>? reply;
   try {
     final Map<Object?, Object?> data = _firstMapArg(message);
     final String expression = data['expression']?.toString() ?? '';
     final String reading = data['reading']?.toString() ?? '';
     if (model != null && expression.isNotEmpty) {
       final BaseAnkiRepository repo = model.miningAnkiRepository;
-      reply = await repo.findOverwriteTargetNoteId(expression, reading);
+      reply = (await repo.findOverwriteTargetNote(
+        expression,
+        reading,
+      ))?.toJson();
     }
   } catch (e, st) {
     glog('overwrite-target: EXCEPTION $e\n$st');
@@ -1151,9 +1156,9 @@ Future<void> _handleOverwriteTargetBridge(
 }
 
 /// TODO-1225 — resolves a DEFERRED `updateEntry` bridge call: OVERWRITES an
-/// EXISTING note ([noteId]) in place via [BaseAnkiRepository.updateMinedNote]
+/// EXISTING note (a whole handle) in place via [BaseAnkiRepository.updateMinedNote]
 /// (the SAME contract as the in-app [DictionaryPageMixin.onUpdateEntry]).
-/// popup.js sends `{ noteId, fields }` (fields one level down). Always
+/// popup.js sends `{ noteId, noteCollection, fields }` (fields one level down). Always
 /// resolves — even on error / no model / missing note id.
 Future<void> _handleUpdateBridge(
   AppModel? model,
@@ -1177,9 +1182,7 @@ Future<void> _handleUpdateBridge(
   );
   try {
     final Map<Object?, Object?> envelope = _firstMapArg(message);
-    final int? noteId = (envelope['noteId'] is num)
-        ? (envelope['noteId'] as num).toInt()
-        : null;
+    final AnkiNoteHandle? note = AnkiNoteHandle.fromMap(envelope);
     final Object? rawFields = envelope['fields'];
     final Map<Object?, Object?> raw = rawFields is Map
         ? rawFields
@@ -1191,7 +1194,7 @@ Future<void> _handleUpdateBridge(
     final String expression = requested['expression'] ?? '';
     // 反馈 uEnwXmBIR0：覆写已制卡片同样可以先改例句（同 [_handleMineBridge]）。
     final Map<String, String>? fields =
-        model == null || noteId == null || expression.isEmpty
+        model == null || note == null || expression.isEmpty
         ? requested
         : await applyPreMineSentenceEdit(
             requested,
@@ -1200,11 +1203,11 @@ Future<void> _handleUpdateBridge(
           );
     if (fields == null) {
       reply = const MinePopupResult.cancelled().toJson();
-    } else if (model != null && noteId != null && expression.isNotEmpty) {
+    } else if (model != null && note != null && expression.isNotEmpty) {
       if (miningHandler == null) {
         reply = await _updateEntry(
           model,
-          noteId,
+          note,
           fields,
           sentenceContext,
           sentenceAudio: sentenceAudio,
@@ -1212,7 +1215,7 @@ Future<void> _handleUpdateBridge(
         );
       } else {
         await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
-        reply = await miningHandler(fields: fields, updateNoteId: noteId);
+        reply = await miningHandler(fields: fields, updateNote: note);
       }
     }
   } on NativeLibraryUnavailableError {
@@ -1236,13 +1239,13 @@ Future<void> _handleUpdateBridge(
   }
 }
 
-/// TODO-1225 — overwrites note [noteId] with [fields] through
+/// TODO-1225 — overwrites note [note] with [fields] through
 /// [BaseAnkiRepository.updateMinedNote] WITHOUT recording stats (an overwrite
 /// fixes an existing card in place; it does not count). Returns the
-/// popup.js-shaped {ankiConnect, noteId} reply.
+/// popup.js-shaped {ankiConnect, noteId, noteCollection} reply.
 Future<Map<String, Object?>> _updateEntry(
   AppModel model,
-  int noteId,
+  AnkiNoteHandle note,
   Map<String, String> fields,
   String sentenceContext, {
   String? coverPath,
@@ -1257,12 +1260,12 @@ Future<Map<String, Object?>> _updateEntry(
         repo: repo,
         fields: fields,
         audioFormat: audioFormat,
-        into: ExistingNoteTarget.note(noteId),
+        into: ExistingNoteTarget.note(note),
       );
   final MineOutcome outcome;
   try {
     outcome = await repo.updateMinedNote(
-      noteId: noteId,
+      note: note,
       rawPayloadJson: jsonEncode(fields),
       context: AnkiMiningContext(
         sentence: resolveMineSentence(fields, sentenceContext),
@@ -1282,7 +1285,9 @@ Future<Map<String, Object?>> _updateEntry(
       : describeMineOutcome(outcome, overwrite: true).message;
   return <String, Object?>{
     'ankiConnect': success,
-    'noteId': success ? outcome.noteId : null,
+    'noteId': success ? outcome.note?.noteId : null,
+    if (success && outcome.note?.collection != null)
+      AnkiNoteHandle.collectionKey: outcome.note!.collection,
     if (message != null && message.isNotEmpty) 'message': message,
   };
 }

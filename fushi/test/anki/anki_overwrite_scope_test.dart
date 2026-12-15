@@ -50,7 +50,7 @@ void main() {
       service: AnkiConnectService(client: client),
     );
 
-    final id = await repo.findOverwriteTargetNoteId('日本語', 'にほんご');
+    final id = await repo.findOverwriteTargetNote('日本語', 'にほんご');
 
     expect(id, isNull, reason: 'latest scope must not promote older cards');
     expect(calls, 0, reason: 'latest scope must not hit AnkiConnect at all');
@@ -74,7 +74,7 @@ void main() {
       service: AnkiConnectService(client: client),
     );
 
-    final id = await repo.findOverwriteTargetNoteId('日本語', 'にほんご');
+    final id = await repo.findOverwriteTargetNote('日本語', 'にほんご');
 
     expect(id, 305, reason: 'newest (largest) note id wins');
     expect(captured['action'], 'findNotes');
@@ -97,7 +97,7 @@ void main() {
       service: AnkiConnectService(client: client),
     );
 
-    final id = await repo.findOverwriteTargetNoteId('未登録', '');
+    final id = await repo.findOverwriteTargetNote('未登録', '');
 
     expect(id, isNull);
   });
@@ -113,7 +113,7 @@ void main() {
         service: AnkiConnectService(client: client),
       );
 
-      final id = await repo.findOverwriteTargetNoteId('日本語', 'にほんご');
+      final id = await repo.findOverwriteTargetNote('日本語', 'にほんご');
 
       expect(
         id,

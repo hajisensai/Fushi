@@ -158,7 +158,7 @@ void main() {
     expect(
       read(
         'lib/src/pages/implementations/dictionary_page_mixin.dart',
-      ).contains('onOverwriteTargetNoteId: findOverwriteTargetNoteId'),
+      ).contains('onOverwriteTargetNoteId: findOverwriteTargetNote'),
       isTrue,
       reason: 'dictionary surfaces (home dict / standalone popup) wire it',
     );

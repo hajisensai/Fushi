@@ -26,7 +26,9 @@ class _FakeRepo implements BaseAnkiRepository {
   Future<MineOutcome> mineEntry({
     required String rawPayloadJson,
     required AnkiMiningContext context,
-  }) async => const MineOutcome.success(noteId: 1);
+  }) async => const MineOutcome.success(
+    note: AnkiNoteHandle(collection: 'test', noteId: 1),
+  );
 
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);

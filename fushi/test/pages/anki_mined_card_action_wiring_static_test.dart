@@ -173,7 +173,7 @@ void main() {
         ).hasMatch(compactCode(src)),
         isTrue,
       );
-      expect(src.contains('repo.openNoteInAnki(noteId)'), isTrue);
+      expect(src.contains('repo.openNoteInAnki(note)'), isTrue);
     });
 
     test('注入把「宿主有没有原生对话框」告诉 popup.js', () {

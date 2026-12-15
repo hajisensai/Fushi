@@ -81,7 +81,7 @@ class _PeerSender implements RemoteMineSender, RemoteSourceNoteSender {
     served.add(sourceId);
     return AnkiSourceNote(
       sourceId: sourceId,
-      noteId: 7,
+      note: AnkiNoteHandle(collection: 'test', noteId: 7),
       fields: const <String, String>{'Sentence': 'anki'},
       location: const _PeerLocation(),
     );
@@ -315,7 +315,7 @@ void main() {
         ),
       );
       final AnkiSourceNote? note = await repo.readSourceNote(_sourceId);
-      expect(note?.noteId, 7);
+      expect(note?.note.noteId, 7);
       // 句柄带着读到它的设备穿过整条链（不看最外层类型），会话据此把草稿绑到这台设备。
       expect(note!.peerUrl, _PeerSender.peer);
       expect(note.peerIdentity, _PeerSender.identity);

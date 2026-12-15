@@ -173,7 +173,13 @@ class AnkiSyncMiner with AnkiNoteComposer {
       ),
     );
     return MineOutcome.success(
-      noteId: noteId,
+      // 本机 rslib collection 的句柄；这个后端没有按 id 的操作，收藏只标明出处。
+      note: noteId == null
+          ? null
+          : AnkiNoteHandle(
+              collection: AnkiNoteHandle.ankiSyncClientCollection,
+              noteId: noteId,
+            ),
       deckName: deck.name,
       audioWarning: rendered.audioWarning,
       noteTypeFallback: loaded.noteTypeFallbackFor(payload.overrides),

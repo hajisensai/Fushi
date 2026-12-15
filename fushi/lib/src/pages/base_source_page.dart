@@ -15,7 +15,11 @@ import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiMiningPayload, AnkiOpenWordOutcome, MiningRequestOverrides;
+    show
+        AnkiMiningPayload,
+        AnkiNoteHandle,
+        AnkiOpenWordOutcome,
+        MiningRequestOverrides;
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/anki_mined_card_action_sheet.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
@@ -1379,12 +1383,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                 return repo.isDuplicateFor(expression, reading, overrides);
               }
             : (String expression, String reading, _) async => false,
-        // TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在 note id，让阅读器/
-        // 有声书/视频弹窗里更早制的卡也能点绿 ✓↩ 覆写（默认 latest / AnkiDroid 回 null）。
+        // TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在笔记句柄，让阅读器/
+        // 有声书/视频弹窗里更早制的卡也能点绿 ✓↩ 覆写（默认 latest 回 null）。
         onOverwriteTargetNoteId: cardCreationEnabled
             ? (expression, reading) async {
                 final repo = ref.read(ankiRepositoryProvider);
-                return repo.findOverwriteTargetNoteId(expression, reading);
+                return repo.findOverwriteTargetNote(expression, reading);
               }
             : null,
         // TODO-1007/1008：点 ✓（卡已存在）弹操作选择（覆写/新增重复卡/查看·在 Anki
@@ -1903,7 +1907,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// `updateMinedNote`（与新制共用同一份制卡上下文），否则点 ✓「覆盖这张」静默不写卡；
   /// `test/pages/source_page_overwrite_wiring_guard_test.dart` 按目录枚举守着。
   Future<MinePopupResult> onUpdateFromPopup(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
     return const MinePopupResult();
@@ -1944,12 +1948,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         );
         minedNew = res;
         if (!res.accepted) failed = res;
-        return (ankiConnect: res.ankiConnect, noteId: res.noteId);
+        return (ankiConnect: res.ankiConnect, note: res.note);
       },
-      overwrite: (noteId) async {
-        final res = await onUpdateFromPopup(noteId, fields);
+      overwrite: (AnkiNoteHandle note) async {
+        final res = await onUpdateFromPopup(note, fields);
         if (!res.accepted) failed = res;
-        return (ankiConnect: res.ankiConnect, noteId: res.noteId);
+        return (ankiConnect: res.ankiConnect, note: res.note);
       },
       // BUG-1040：对话框期间停靠查词弹窗，否则原生平台视图盖住它（用户报「看不见」）。
       runHidden: runWithLookupPopupHidden,
@@ -1958,7 +1962,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     );
     if (minedNew?.queued ?? false) return minedNew!;
     if (!r.ankiConnect && failed != null) return failed!;
-    return MinePopupResult(ankiConnect: r.ankiConnect, noteId: r.noteId);
+    return MinePopupResult(ankiConnect: r.ankiConnect, note: r.note);
   }
 
   /// TODO-1360 / BUG-2051：已制卡的词旁 ↗「在 Anki 中打开卡片」按钮的 reader/有声书

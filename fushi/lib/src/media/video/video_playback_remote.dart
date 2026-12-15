@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi_cli/fushi_cli.dart'
     show ProcessLocalId, ProcessLocalTable;
@@ -267,7 +268,7 @@ class VideoRemoteMineResult {
     required this.success,
     required this.queued,
     required this.duplicate,
-    this.noteId,
+    this.note,
     this.sentence,
   });
 
@@ -277,7 +278,9 @@ class VideoRemoteMineResult {
   /// 在线视频后台制卡 / 看完再制卡：请求已收下，卡稍后落地（暂存队列可查）。
   final bool queued;
   final bool duplicate;
-  final int? noteId;
+
+  /// 落地那张卡的句柄（note id + 收藏，拍板台 pr5240a）。
+  final AnkiNoteHandle? note;
   final String? sentence;
 }
 

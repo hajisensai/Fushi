@@ -706,12 +706,13 @@ void main() {
         local: _FakeLocal(),
         client: _FakeSender(null),
       );
-      expect(await repo.findOverwriteTargetNoteId('a', 'b'), isNull);
+      expect(await repo.findOverwriteTargetNote('a', 'b'), isNull);
       expect(await repo.findMatchingNotes('a', 'b'), isEmpty);
-      expect(await repo.noteFields(1), isNull);
-      expect(await repo.openNoteInAnki(1), isFalse);
+      const AnkiNoteHandle note = AnkiNoteHandle(collection: 'test', noteId: 1);
+      expect(await repo.noteFields(note), isNull);
+      expect(await repo.openNoteInAnki(note), isFalse);
       final MineOutcome up = await repo.updateMinedNote(
-        noteId: 1,
+        note: AnkiNoteHandle(collection: 'test', noteId: 1),
         rawPayloadJson: '{}',
         context: const AnkiMiningContext(sentence: ''),
       );

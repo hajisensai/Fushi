@@ -143,7 +143,9 @@ class _RecordingAnki extends FakeAnkiRepository {
     required AnkiMiningContext context,
   }) async {
     mined.add(context);
-    return const MineOutcome.success(noteId: 77);
+    return const MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 77),
+    );
   }
 
   /// 覆写（点 ✓ 选「覆盖这张」）收到的 (noteId, 上下文)。
@@ -152,12 +154,12 @@ class _RecordingAnki extends FakeAnkiRepository {
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
-    updated.add((noteId: noteId, context: context));
-    return MineOutcome.success(noteId: noteId);
+    updated.add((noteId: note.noteId, context: context));
+    return MineOutcome.success(note: note);
   }
 }
 
@@ -1174,7 +1176,7 @@ void main() {
     );
     final MinePopupResult overwriteResult = overwrite! as MinePopupResult;
     expect(overwriteResult.ankiConnect, isTrue);
-    expect(overwriteResult.noteId, 41);
+    expect(overwriteResult.note?.noteId, 41);
     expect(clips, hasLength(2), reason: '覆写同样重截句子音频');
     expect(clips.last.gainDb, isNull, reason: '开关关：不跟随播放音量');
     expect(anki.mined, hasLength(1), reason: '覆写不走 mineEntry 新建卡');

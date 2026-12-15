@@ -187,7 +187,7 @@ class SourceReviewSession extends ChangeNotifier {
       return MineOutcome.failure(t.card_source_review_draft_saved);
     }
     await _patch(original, selected);
-    return MineOutcome.success(noteId: original.noteId);
+    return MineOutcome.success(note: original.note);
   }
 
   Future<MineOutcome> mine({
@@ -286,7 +286,7 @@ class SourceReviewSession extends ChangeNotifier {
       final SourceReviewPatchDraft? patch = draft.patch;
       final SourceReviewMiningDraft? mining = draft.mining;
       if (patch != null) {
-        if (current.noteId != patch.original.noteId) {
+        if (!current.note.sameNoteAs(patch.original.note)) {
           throw StateError('The original note was replaced');
         }
         // Compare the current note to the saved candidate again. The user must

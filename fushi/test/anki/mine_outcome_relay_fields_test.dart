@@ -25,7 +25,7 @@ import '../helpers/dart_decl_ast.dart';
 /// MineOutcome 每个字段的可比较值（异常 / 栈按文本比：转运只能带文本）。
 Map<String, Object?> _fieldsOf(MineOutcome o) => <String, Object?>{
   'result': o.result,
-  'noteId': o.noteId,
+  'noteId': o.note?.noteId,
   'deckName': o.deckName,
   'audioWarning': o.audioWarning,
   'notice': o.notice,
@@ -38,7 +38,7 @@ Map<String, Object?> _fieldsOf(MineOutcome o) => <String, Object?>{
 
 /// 每个字段都有值的成功 / 失败结果（两者合起来覆盖全部字段）。
 const MineOutcome _fullSuccess = MineOutcome.success(
-  noteId: 42,
+  note: AnkiNoteHandle(collection: 'test', noteId: 42),
   deckName: 'Deck',
   audioWarning: 'HTTP 404',
   notice: 'Target reset',
@@ -127,7 +127,7 @@ void main() {
       if (_notOnInterconnectWire.containsKey(field)) continue;
       expect(got[field], want[field], reason: field);
     }
-    expect(back.noteId, isNull);
+    expect(back.note?.noteId, isNull);
     expect(_declaredFields().containsAll(_notOnInterconnectWire.keys), isTrue);
   });
 

@@ -686,13 +686,13 @@ class ImmersionMiningEngine {
             rawPayloadJson: jsonEncode(req.fields),
             context: context,
           )
-        : req.updateNoteId == null
+        : req.updateNote == null
         ? await repo.mineEntry(
             rawPayloadJson: jsonEncode(req.fields),
             context: context,
           )
         : await repo.updateMinedNote(
-            noteId: req.updateNoteId!,
+            note: req.updateNote!,
             rawPayloadJson: jsonEncode(req.fields),
             context: context,
           );

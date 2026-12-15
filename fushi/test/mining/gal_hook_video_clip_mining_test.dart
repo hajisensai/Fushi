@@ -27,7 +27,9 @@ class _RecordingRepo extends BaseAnkiRepository {
   }) async {
     jsonDecode(rawPayloadJson);
     contexts.add(context);
-    return MineOutcome.success(noteId: 100 + contexts.length);
+    return MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 100 + contexts.length),
+    );
   }
 
   @override

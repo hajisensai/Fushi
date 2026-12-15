@@ -270,12 +270,29 @@ const selectedDictionaries = {};
 // supersedes the previous latest — only the single most-recently-mined word in
 // this popup session stays editable; older ones fall back to an ordinary ✓.
 //
-// `lastMinedNoteId` is the note id to overwrite; `lastMinedEntryKey` identifies
-// which expression / reading owns that id. AnkiDroid never returns an id
-// (noteId stays null) → the latest state is never entered → graceful degrade to
-// the existing two-state behaviour.
-let lastMinedNoteId = null;
+// `lastMinedNote` is the note HANDLE to overwrite — `{noteId, noteCollection}`
+// (decision pr5240a: a note id only means something inside the collection that
+// issued it; after the user switches Anki app / profile the same id names a
+// different card, so the host checks the collection and refuses a stale handle).
+// The handle is kept and sent back whole, never as a bare id. `lastMinedEntryKey`
+// identifies which expression / reading owns it. No handle → the latest state is
+// never entered → graceful degrade to the existing two-state behaviour.
+let lastMinedNote = null;
 let lastMinedEntryKey = null;
+
+// A host-issued note handle `{noteId, noteCollection}` read from any reply / row;
+// null when there is no usable id. A missing collection stays missing (the host
+// treats such a handle as "collection unknown" and refuses id operations).
+function noteHandleOf(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const id = raw.noteId;
+    if (typeof id !== 'number' || !Number.isFinite(id) || id <= 0) return null;
+    const collection = raw.noteCollection;
+    return {
+        noteId: id,
+        noteCollection: (typeof collection === 'string' && collection) ? collection : null,
+    };
+}
 
 // Stable identity for a popup entry (expression + reading): the same key the
 // Dart side and the lookup-time duplicateCheck use.
@@ -700,16 +717,13 @@ function scheduleEntryStateCheck(anchor, key, fetchState, applyState) {
     entryStateCheckObserver.observe(anchor);
 }
 
-// Normalize the mineEntry/updateEntry handler reply into {ankiConnect, noteId}.
+// Normalize the mineEntry/updateEntry handler reply into {ankiConnect, note}.
 // The Dart handler now returns the structured MinePopupResult JSON; older/edge
 // returns (a bare boolean, or null) are tolerated so a handler that has not been
 // wired for updates still drives the ✓ refresh exactly as before.
 function parseMineResult(reply) {
     if (reply && typeof reply === 'object') {
-        const rawId = reply.noteId;
-        const noteId = (typeof rawId === 'number' && Number.isFinite(rawId))
-            ? rawId
-            : null;
+        const note = noteHandleOf(reply);
         // BUG-1908：把失败原因一起带出来。此前这里只取两个字段，宿主即便算出了
         // 「没选卡组 / 字段映射对不上 / Anki 没开」也没地方放，浮窗里就成了静默失败。
         const message = typeof reply.message === 'string' ? reply.message : '';
@@ -718,7 +732,7 @@ function parseMineResult(reply) {
         // 唯一能让浮窗在不回查 Anki（TODO-448）的前提下知道卡确实存在的通道。
         return {
             ankiConnect: reply.ankiConnect === true,
-            noteId,
+            note,
             message,
             duplicate: reply.duplicate === true,
             queued: reply.queued === true,
@@ -732,7 +746,7 @@ function parseMineResult(reply) {
             hostReported: reply.hostReported === true,
         };
     }
-    return { ankiConnect: reply === true, noteId: null, message: '', duplicate: false };
+    return { ankiConnect: reply === true, note: null, message: '', duplicate: false };
 }
 
 // BUG-3652 续：制卡失败的原因**恰好说一次**。
@@ -765,14 +779,15 @@ function reportMineFailure(button, result) {
 }
 
 // Records the just-mined word as the editable "latest" card when the backend
-// returned a note id; clears it otherwise (AnkiDroid / failure) so the button
+// returned a note handle; clears it otherwise (failure / no handle) so the button
 // never shows a green ✓⤺ it cannot honour.
-function rememberLatestMined(expression, reading, noteId, slot) {
-    if (typeof noteId === 'number' && Number.isFinite(noteId)) {
-        lastMinedNoteId = noteId;
+function rememberLatestMined(expression, reading, note, slot) {
+    const handle = noteHandleOf(note);
+    if (handle) {
+        lastMinedNote = handle;
         lastMinedEntryKey = mineEntryKey(expression, reading, slot);
     } else {
-        lastMinedNoteId = null;
+        lastMinedNote = null;
         lastMinedEntryKey = null;
     }
 }
@@ -780,7 +795,7 @@ function rememberLatestMined(expression, reading, noteId, slot) {
 // True when [expression]/[reading] is the single most-recently-mined word whose
 // card can still be overwritten in place (a real note id is held for it).
 function isLatestEditable(expression, reading, slot) {
-    return lastMinedNoteId !== null &&
+    return lastMinedNote !== null &&
         lastMinedEntryKey === mineEntryKey(expression, reading, slot);
 }
 
@@ -3215,20 +3230,26 @@ async function mineEntry(expression, reading, frequencies, pitches, rules, match
     return await window.flutter_inappwebview.callHandler('mineEntry', payload);
 }
 
-// TODO-270 D: overwrite an EXISTING card ([noteId]) in place with freshly-built
+// TODO-270 D: overwrite an EXISTING card ([note], a host handle) in place with freshly-built
 // fields (same payload as mineEntry). Used by the green ✓⤺ "latest editable"
 // state so "I mined the wrong content, fix the last card" truly updates that
 // note instead of creating a second one.
-async function updateEntry(noteId, expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides) {
+async function updateEntry(note, expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides) {
     const fields = await buildMinePayload(
         expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides);
-    return await window.flutter_inappwebview.callHandler('updateEntry', { noteId, fields });
+    // The whole handle goes back (decision pr5240a): the host refuses it when the
+    // collection it came from is no longer the one Anki is using.
+    return await window.flutter_inappwebview.callHandler('updateEntry', {
+        noteId: note.noteId,
+        noteCollection: note.noteCollection,
+        fields,
+    });
 }
 
 // TODO-1007/1008: clicking ✓ (the card already exists) hands the FULL mine
 // payload to the host, which finds every matching note in Anki and shows an
 // action sheet (overwrite which card / add a new duplicate / view & open in
-// Anki). The host returns the post-action {ankiConnect, noteId} so the button
+// Anki). The host returns the post-action {ankiConnect, note} so the button
 // can refresh. This replaces the old silent "re-verify then return with no
 // feedback" path (TODO-1007 root cause: clicking ✓ did nothing).
 //
@@ -3388,11 +3409,10 @@ async function findMinedMatches(expression, reading, openChooser, overrides) {
         if (!Array.isArray(reply)) return null;
         return reply
             .map((row) => ({
-                noteId: (row && typeof row.noteId === 'number' && Number.isFinite(row.noteId))
-                    ? row.noteId : null,
+                note: noteHandleOf(row),
                 preview: (row && typeof row.preview === 'string') ? row.preview : '',
             }))
-            .filter((row) => row.noteId !== null);
+            .filter((row) => row.note !== null);
     } catch (_) {
         return [];
     }
@@ -3400,16 +3420,19 @@ async function findMinedMatches(expression, reading, openChooser, overrides) {
 
 // 在 Anki 中打开一张卡（AnkiConnect guiBrowse / AnkiDroid ACTION_VIEW）。返回是否成功，
 // 失败时面板就地显示提示而不是假装成功。
-async function openMinedNoteInAnki(noteId) {
+async function openMinedNoteInAnki(note) {
     try {
-        return await window.flutter_inappwebview.callHandler('openMinedNote', { noteId }) === true;
+        return await window.flutter_inappwebview.callHandler('openMinedNote', {
+            noteId: note.noteId,
+            noteCollection: note.noteCollection,
+        }) === true;
     } catch (_) {
         return false;
     }
 }
 
 // 渲染页内操作面板，resolve 用户的选择：
-//   {action:'cancel'} / {action:'duplicate'} / {action:'overwrite', noteId}
+//   {action:'cancel'} / {action:'duplicate'} / {action:'overwrite', note}
 // 「在 Anki 中打开」就地执行、不结束面板（用户可能只是想先看一眼再决定覆写）。
 // 与 app 内对话框一致：点遮罩不关闭（制卡/覆写有副作用，误触不该丢掉整次操作），
 // 只有「取消」与 Esc 能取消。
@@ -3484,7 +3507,7 @@ function showMinedCardActionPanel(matches, options) {
             const row = el('div', { className: 'mined-action-row' });
             row.appendChild(el('div', {
                 className: 'mined-action-preview',
-                textContent: note.preview || ('#' + note.noteId),
+                textContent: note.preview || ('#' + note.note.noteId),
             }));
             const rowButtons = el('div', { className: 'mined-action-row-buttons' });
             const overwriteBtn = el('button', {
@@ -3493,7 +3516,7 @@ function showMinedCardActionPanel(matches, options) {
                 onclick: () => {
                     if (busy) return;
                     setBusy(true);
-                    finish({ action: 'overwrite', noteId: note.noteId });
+                    finish({ action: 'overwrite', note: note.note });
                 },
             });
             const viewBtn = el('button', {
@@ -3502,7 +3525,7 @@ function showMinedCardActionPanel(matches, options) {
                 onclick: async () => {
                     if (busy) return;
                     setBusy(true);
-                    const ok = await openMinedNoteInAnki(note.noteId);
+                    const ok = await openMinedNoteInAnki(note.note);
                     setBusy(false);
                     if (ok) {
                         finish({ action: 'cancel' });
@@ -4255,7 +4278,7 @@ async function runInPageMinedCardAction(
         openChooser, miningOverrides) {
     let matches = await findMinedMatches(expression, reading, openChooser, miningOverrides);
     if (matches === MINED_TAP_MINE_NEW) {
-        return { outcome: 'mineNew', result: { ankiConnect: false, noteId: null } };
+        return { outcome: 'mineNew', result: { ankiConnect: false, note: null } };
     }
     if (matches === null) {
         // 宿主列不出命中卡（浏览器扩展）：用画 ✓ 的同一判据再核一次「卡还在不在」。还在就
@@ -4272,16 +4295,16 @@ async function runInPageMinedCardAction(
             stillMined = false;
         }
         if (!stillMined) {
-            return { outcome: 'fallthrough', result: { ankiConnect: false, noteId: null } };
+            return { outcome: 'fallthrough', result: { ankiConnect: false, note: null } };
         }
         matches = [];
     } else if (!matches.length) {
-        return { outcome: 'fallthrough', result: { ankiConnect: false, noteId: null } };
+        return { outcome: 'fallthrough', result: { ankiConnect: false, note: null } };
     }
     const choice = await showMinedCardActionPanel(matches);
     if (choice.action === 'overwrite') {
         const reply = await updateEntry(
-            choice.noteId, expression, reading, frequencies, pitches, rules, matched,
+            choice.note, expression, reading, frequencies, pitches, rules, matched,
             entryIndex, popupSelectionText, miningOverrides);
         return { outcome: 'handled', result: parseMineResult(reply) };
     }
@@ -4293,7 +4316,7 @@ async function runInPageMinedCardAction(
             true, miningOverrides);
         return { outcome: 'handled', result: parseMineResult(reply) };
     }
-    return { outcome: 'handled', result: { ankiConnect: false, noteId: null } };
+    return { outcome: 'handled', result: { ankiConnect: false, note: null } };
 }
 
 const INLINE_HTML_RE = /<(?:ruby|rt|rp|b|i|em|strong|span|sup|sub|br)\b[^>]*>/i;
@@ -7918,13 +7941,13 @@ function createEntryHeader(entry, idx) {
                         // carries a real note id → OVERWRITE that note in place with
                         // the freshly-built fields (does NOT create a second card).
                         const reply = await updateEntry(
-                            lastMinedNoteId, expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
+                            lastMinedNote, expression, reading, frequencies, pitches, rules, matched, idx, lastSelection,
                             miningOverrides);
                         const result = parseMineResult(reply);
                         // A successful update keeps the same note id (handler echoes it)
                         // → stays the editable latest. A failed update drops the latest
                         //   flag back to a plain ✓ (the card is still mined).
-                        rememberLatestMined(expression, reading, result.noteId, slot);
+                        rememberLatestMined(expression, reading, result.note, slot);
                         // BUG-1908：覆写失败以前把 result.message 直接丢掉。宿主
                         // （gal_hook_text_overlay_controller）**专门为覆写失败算好了**本地化
                         // 文案 —— toPopupReply(message: failureMessage)，updateNoteId != null
@@ -7932,7 +7955,7 @@ function createEntryHeader(entry, idx) {
                         // 用户看到的是一个「成功」的绿勾外加零解释。
                         //
                         // 按钮态本身不用改：这条路进来时卡**已经**在 Anki 里，覆写成不成功它
-                        // 都还在，所以 ✓ 是真的；失败时 result.noteId 为 null，上一行的
+                        // 都还在，所以 ✓ 是真的；失败时 result.note 为 null，上一行的
                         // rememberLatestMined 已经把「最新可改」降级回普通 ✓。要补的只是原因。
                         if (!result.ankiConnect) {
                             reportMineFailure(mineButton, result);
@@ -7979,7 +8002,7 @@ function createEntryHeader(entry, idx) {
                                 }
                                 window.resetSelectedDictionariesForEntry(idx);
                                 if (action.result.ankiConnect) {
-                                    rememberLatestMined(expression, reading, action.result.noteId, slot);
+                                    rememberLatestMined(expression, reading, action.result.note, slot);
                                 }
                                 // BUG-1908：宿主给了原因就说出来。这条分支也覆盖「用户取消」
                                 // ——取消不带 message，所以判据是 message 非空，而不是
@@ -8046,7 +8069,7 @@ function createEntryHeader(entry, idx) {
                         // TODO-270 D: a freshly mined card with a real note id becomes
                         // the new "latest editable"; this also supersedes any prior
                         // latest word (only one editable card at a time).
-                        rememberLatestMined(expression, reading, result.noteId, slot);
+                        rememberLatestMined(expression, reading, result.note, slot);
                         await refreshFromAnki();
                         // BUG-4287：成功结果带回的提示（如「保存到」被主机退回默认）。只有 app 外
                         // 浮窗的宿主会在成功回包里放 message（它那边没有结果 toast）；应用内表面
@@ -8184,8 +8207,7 @@ function createEntryHeader(entry, idx) {
             retryToken = null;
             if (outcome === 'landed') {
                 // 与陪等路径的成功分支同口径：带回真 note id 的这张卡成为「最新可改」✓↩。
-                rememberLatestMined(expression, reading,
-                    typeof settlement.noteId === 'number' ? settlement.noteId : null, slot);
+                rememberLatestMined(expression, reading, noteHandleOf(settlement), slot);
                 await mineButton.__fushiRefreshMineState();
                 return true;
             }
@@ -8222,13 +8244,14 @@ function createEntryHeader(entry, idx) {
                 // findOverwriteTargetNoteId 没有方案维度）：方案按钮不把别处的卡提成「最新可改」。
                 if (!scheme && isDuplicate && !isLatestEditable(expression, reading)) {
                     try {
-                        const noteId = await window.flutter_inappwebview.callHandler(
-                            'overwriteTargetNoteId', { expression, reading });
+                        // 回包是句柄 `{noteId, noteCollection}` 或 null（拍板台 pr5240a）。
+                        const target = noteHandleOf(await window.flutter_inappwebview.callHandler(
+                            'overwriteTargetNoteId', { expression, reading }));
                         if (stateEpoch !== entryStateCheckEpoch ||
                             stateVersion !== (mineButton.__fushiEntryStateVersion || 0) ||
                             mineButton.isConnected === false) return;
-                        if (typeof noteId === 'number' && Number.isFinite(noteId)) {
-                            rememberLatestMined(expression, reading, noteId, slot);
+                        if (target) {
+                            rememberLatestMined(expression, reading, target, slot);
                             setMineState(true);
                         }
                     } catch (e) {

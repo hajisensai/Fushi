@@ -1042,7 +1042,7 @@ class _VideoPagePlaybackRemote
       success: result.accepted,
       queued: result.queued,
       duplicate: result.duplicate,
-      noteId: result.noteId,
+      note: result.note,
       sentence: sentence.isEmpty ? null : sentence,
     );
   }
