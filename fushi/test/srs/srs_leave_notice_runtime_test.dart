@@ -13,6 +13,8 @@ import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/srs/srs_app_runtime.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show FushiGlassMaterial;
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -21,6 +23,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/memory_prefs.dart';
+import '../helpers/pump_real_until.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 
@@ -58,6 +61,14 @@ Future<void> _settle(WidgetTester tester, {int rounds = 8}) async {
     await tester.pump(const Duration(milliseconds: 60));
   }
 }
+
+/// 等离开通知对话框弹出（只看对话框在不在，不按轮数猜）。
+Future<void> _untilNoticeShown(WidgetTester tester) => pumpRealUntil(
+  tester,
+  () => find.text(t.srs_sync_departure_title).evaluate().isNotEmpty,
+  what: '进复习页后离开通知对话框弹出',
+  pumpStep: const Duration(milliseconds: 60),
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -134,7 +145,7 @@ void main() {
 
     // 进复习页：弹一次。选「稍后」（Esc 关掉）。
     homeShellTabNotifier.value = HomeTab.srs;
-    await _settle(tester);
+    await _untilNoticeShown(tester);
     expect(find.text(t.srs_sync_departure_title), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await _settle(tester);
@@ -151,7 +162,7 @@ void main() {
     homeShellTabNotifier.value = HomeTab.home;
     await _settle(tester);
     homeShellTabNotifier.value = HomeTab.srs;
-    await _settle(tester);
+    await _untilNoticeShown(tester);
     expect(find.text(t.srs_sync_departure_title), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await _settle(tester);

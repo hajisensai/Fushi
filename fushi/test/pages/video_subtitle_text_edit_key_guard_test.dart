@@ -12,6 +12,7 @@ import 'package:analyzer/dart/ast/ast.dart'
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/control_dependence_scan.dart';
+import '../helpers/dart_decl_ast.dart' show namedArgumentNodes;
 import '../helpers/source_guard.dart';
 
 void main() {
@@ -45,9 +46,10 @@ void main() {
     )!;
     expect(invocationsNamed(editBody, '_saveCueOverride'), hasLength(1));
     expect(
-      RegExp(
-        r'keys:(\w+)',
-      ).allMatches(compactCode(code)).map((RegExpMatch m) => m.group(1)),
+      namedArgumentNodes(
+        editBody,
+        'keys',
+      ).map((Expression e) => e.toSource()).toList(),
       <String>['keys'],
     );
   });

@@ -154,16 +154,21 @@ void main() {
       if (hint == null) continue;
       String? verb;
       String prefix = '';
-      for (final RegExpMatch m in RegExp(r'`([^`]+)`').allMatches(hint)) {
-        final String seg = m.group(1)!.trim();
-        final RegExpMatch? cfg = RegExp(
-          r'^config (set|run) (\S+)$',
-        ).firstMatch(seg);
-        if (cfg != null) {
-          verb = cfg.group(1);
-          final String key = cfg.group(2)!;
+      // 指路是给人看的文案：反引号里的一段是一条命令 / 键（奇数下标的段）。
+      final List<String> quoted = hint.split('`');
+      for (int i = 1; i < quoted.length - 1; i += 2) {
+        final String seg = quoted[i].trim();
+        if (seg.isEmpty) continue;
+        final List<String> cfg = seg.split(' ');
+        if (cfg.length == 3 &&
+            cfg[0] == 'config' &&
+            (cfg[1] == 'set' || cfg[1] == 'run') &&
+            cfg[2].isNotEmpty &&
+            !cfg[2].contains(RegExp(r'\s'))) {
+          verb = cfg[1];
+          final String key = cfg[2];
           prefix = key.substring(0, key.lastIndexOf('.') + 1);
-          checkKey(item.id, verb!, key);
+          checkKey(item.id, cfg[1], key);
           continue;
         }
         if (verb != null && RegExp(r'^[a-z][a-z0-9_]*$').hasMatch(seg)) {

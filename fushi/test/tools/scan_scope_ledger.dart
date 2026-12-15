@@ -117,7 +117,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/media/manga/manga_archive_importer_test.dart': (
-    sites: 1,
+    sites: 2,
     reason: _fixture,
   ),
   'fushi/test/media/manga/manga_download_service_test.dart': (
@@ -311,6 +311,8 @@ kUnscopedListings = <String, UnscopedListing>{
   ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),
+  // 本机门自动认领的日志目录（<状态目录>/auto-gate）按保留期清扫。
+  'fushi/tool/sched/sched_auto_gate.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/sched/sched_batch_logs.dart': (sites: 2, reason: _toolRuntime),
   'fushi/tool/sched/sched_remote_nodes.dart': (sites: 1, reason: _toolRuntime),
   'fushi/tool/site_previews/fetch_library_fixtures.dart': (

@@ -1,7 +1,10 @@
+// tests-for-changes: fushi/lib/src/sync/sync_settings_schema.dart
+// tests-for-changes: fushi/lib/src/sync/sync_settings_schema/**
+
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
-import 'sync_settings_schema_source_corpus.dart';
 
 /// 配对与设备页布局守卫（拍板 zkMTrSuzyy）：
 ///  (1)「词典查词」小节排在「添加 / 扫码配对」按钮行之后，不再夹在对端列表与按钮之间；
@@ -10,12 +13,12 @@ void main() {
   late String client;
 
   setUpAll(() {
-    final String corpus = readSyncSettingsSchemaSource();
-    final int start = corpus.indexOf('class _FushiServerConfigWidgetState');
-    expect(start, greaterThanOrEqualTo(0), reason: '客户端配置 widget 丢失');
-    final int end = corpus.indexOf('class _ServerModeWidget', start);
-    expect(end, greaterThan(start));
-    client = compactCode(corpus.substring(start, end));
+    // 主库 + 全部 part（跨 part 按类型名取，类搬到别的 part 不用改守卫）。
+    client = compactCode(
+      DartSource.library(
+        'lib/src/sync/sync_settings_schema.dart',
+      ).typeCode('_FushiServerConfigWidgetState'),
+    );
   });
 
   int at(String needle) =>

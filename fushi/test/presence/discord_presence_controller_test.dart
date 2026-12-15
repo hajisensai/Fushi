@@ -285,22 +285,23 @@ void main() {
     expect(transport.lastDetails, 'Flashcards');
   });
 
+  // 隐私快照载入（startAndLoad）之后，动态更新与链接变化通知都在通知回调里同步重算、
+  // 同步下发（PresenceHub._reevaluate → _recompute → _send），断言不用再等。
   test('leaderboard link changes (login / sync) re-send the buttons', () async {
     await startAndLoad();
     hub.open().update(book('pub'));
-    await settle();
     final int before = transport.sets.length;
     expect(transport.sets.last, contains('Get Fushi'));
     links = DiscordPresenceLinks(
       profile: Uri.parse('https://rank.fushi.moe/u/me'),
     );
     linksChanged.value++;
-    await settle();
     expect(transport.sets.length, before + 1);
     expect(transport.sets.last, contains('https://rank.fushi.moe/u/me'));
     // 同样的链接再通知一次：内容没变，不重发。
+    final int lookups = linkLookups;
     linksChanged.value++;
-    await settle();
+    expect(linkLookups, lookups + 1, reason: '通知后确实重算过');
     expect(transport.sets.length, before + 1);
   });
 
@@ -310,7 +311,6 @@ void main() {
       settings.value = const DiscordPresenceSettings(showButtons: false);
       await startAndLoad();
       hub.open().update(book('pub'));
-      await settle();
       expect(linkLookups, 0);
       expect(transport.sets.last, isNot(contains('buttons')));
     },

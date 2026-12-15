@@ -18,12 +18,17 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 /// 生产 mode_continuous.js 里 `_readContinuousScroll` + `tryScrollAlongAxis` 两个方法原文
 /// （对象字面量成员写法），供真 Chrome 跑手装成 `window.fushiReader` 的试滚原语。
 String _scrollPrimitiveSource() {
-  final String mode = readerEngineFile('mode_continuous');
-  final int start = mode.indexOf('_readContinuousScroll: function');
-  final int end = mode.indexOf('// 原生 / 转发 / 程序化滚动', start);
-  expect(start, isNonNegative);
-  expect(end, greaterThan(start));
-  return mode.substring(start, end).replaceAll('\r\n', '\n').trimRight();
+  final String mode = readerEngineFile(
+    'mode_continuous',
+  ).replaceAll('\r\n', '\n');
+  // 两个成员各按花括号配对取（JS 词法），拼回对象字面量成员写法。
+  return <String>[
+    for (final String member in <String>[
+      '_readContinuousScroll: function',
+      'tryScrollAlongAxis: function',
+    ])
+      '${methodBody(mode, member, lexicon: SourceLexicon.js)},',
+  ].join('\n');
 }
 
 void main() {

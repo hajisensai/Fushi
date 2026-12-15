@@ -144,15 +144,10 @@ void main() {
   });
 
   test('对端覆盖导入不是删除：不经清理口（只有删除调它）', () {
-    final String dictionaries = File(
+    final String importBody = DartSource.file(
       '../packages/fushi_engine/lib/sync/local_library_host_service/'
       'dictionaries.part.dart',
-    ).readAsStringSync();
-    final int import = dictionaries.indexOf('Future<void> importDictionary(');
-    final int delete = dictionaries.indexOf('Future<void> deleteDictionary(');
-    expect(import, isNonNegative);
-    expect(delete, isNonNegative);
-    final String importBody = dictionaries.substring(import, delete);
+    ).bodyCode('importDictionary');
     expect(importBody, isNot(contains('_deletedCleanup')));
   });
 
