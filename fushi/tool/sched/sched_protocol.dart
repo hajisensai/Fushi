@@ -435,7 +435,16 @@ const int kSchedProtocol = 1;
 /// sets off a node whose measured ones mostly met its limit, BUG-6154;
 /// neither reached develop: the tiers became prices, decision pr5182b, and
 /// the statistic went with its cause, BUG-6161, decision pr5182a.)
-const int kSchedGeneration = 46;
+///
+/// 47: an automatic gate run starts from the environment the daemon was
+/// started with (SchedDaemon.launchEnv), not its own with FUSHI_HEAVY_DIR,
+/// so a gated PR's unreleased scheduler gets a private daemon; a daemon
+/// that retires starts no more automatic runs but lets its own finish and
+/// exits after them; only a whole run judged by this gate code counts as
+/// a head's conclusion (test_flow/local_gate_conclusion.dart); a run's
+/// output goes to a capped log. Wire unchanged. (#5208's follow-up, after
+/// 46 reached develop.)
+const int kSchedGeneration = 47;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

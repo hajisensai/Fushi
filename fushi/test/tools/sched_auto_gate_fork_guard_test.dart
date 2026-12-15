@@ -20,11 +20,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_auto_gate.dart';
 import '../../tool/sched/sched_model.dart';
-import '../helpers/dart_decl_ast.dart' show DartSource;
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_mask.dart';
 
 const List<String> _allow = <String>['hajisensai', 'W1ght'];
@@ -190,30 +191,30 @@ void main() {
   });
 
   test('the source keeps the boundary where it is', () {
-    final String src = maskComments(
-      File('tool/sched/sched_auto_gate.dart').readAsStringSync(),
+    final DartSource lib = DartSource.library(
+      'tool/sched/sched_auto_gate.dart',
     );
     // One place starts a process, and its arguments come from the one
     // function that refuses a fork.
-    expect(RegExp(r'Process\.start\(').allMatches(src), hasLength(1));
-    final String launch = src.substring(
-      src.indexOf('Future<AutoGateChild> autoGateLaunch('),
-    );
+    final String all = <String>[
+      for (final CompilationUnit u in lib.units) lib.code(u),
+    ].join('\n');
+    expect(RegExp(r'Process\.start\(').allMatches(all), hasLength(1));
+    final String launch = lib.bodyCode('autoGateLaunch');
     expect(launch, contains('autoGateCommand(c, claim)'));
     expect(
       launch.indexOf('autoGateCommand(c, claim)'),
       lessThan(launch.indexOf('Process.start(')),
     );
     // The skip rule's first statement is the fork check.
-    final String rule = src.substring(
-      src.indexOf('String? autoGateSkipReason('),
+    final FunctionBody rule = lib.body('autoGateSkipReason');
+    expect(rule, isA<BlockFunctionBody>());
+    expect(
+      (rule as BlockFunctionBody).block.statements.first.toSource(),
+      startsWith('if (pr.fork) return'),
     );
-    final String body = rule.substring(rule.indexOf(') {') + 3).trimLeft();
-    expect(body, startsWith('if (pr.fork) return'));
     // The poller checks again before it starts anything.
-    final String start = DartSource.file(
-      'tool/sched/sched_auto_gate.dart',
-    ).bodyCode('_start');
+    final String start = lib.bodyCode('_start', owner: 'SchedAutoGate');
     expect(start, contains('if (pr.fork) {'));
     expect(
       start.indexOf('if (pr.fork) {'),

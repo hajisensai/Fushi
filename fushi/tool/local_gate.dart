@@ -156,20 +156,12 @@ import 'tests_for_changes.dart'
 
 export 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 export 'test_flow/merge_permission.dart';
+export 'test_flow/local_gate_reuse.dart' show kLocalGateItems;
 
 const String kLocalGateContextPrefix = 'local-gate/';
 
 /// The one status the develop ruleset requires (see the file header).
 const String kGateContext = 'gate';
-
-/// Every item, in the order they report. The ruleset requires all of them.
-const List<String> kLocalGateItems = <String>[
-  'format',
-  'browser-extension',
-  'analyze',
-  'tests',
-  'packages',
-];
 
 /// GitHub truncates nothing for us: a status description over 140 characters
 /// is a 422.
