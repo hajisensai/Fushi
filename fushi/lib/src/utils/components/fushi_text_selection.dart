@@ -3,8 +3,9 @@ import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/rendering.dart' show SelectedContent;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/apple/apple_text_context_menu.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassEditMenu, GlassTextMagnifier;
+    show GlassTextMagnifier;
 
 // 文本选区（长按 / 右键菜单、选区手柄、放大镜）的唯一外观分派。
 //
@@ -15,7 +16,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 // 手柄、没有放大镜；其余是触屏工具条、触屏手柄与放大镜。
 //
 // Apple 触屏形态的菜单与放大镜是 `liquid_glass_widgets` 1.30 的 iOS 27 件
-// （[GlassEditMenu] / [GlassTextMagnifier]，用户 2026-12-16「液态玻璃新组件都用」），
+// （`GlassEditMenu`（见 [AppleTextContextMenu]）/ [GlassTextMagnifier]，用户 2026-12-16「液态玻璃新组件都用」），
 // 画质跟 [FushiGlassScope] 给的 GlassTheme（唯一判据 `glassMaterialOf`），减弱动效
 // 跟 [FushiGlassScope] 挂的 GlassAccessibilityScope。Apple 桌面形态仍是 macOS 的
 // 纵向上下文菜单（库没有对应件：GlassEditMenu 是 iOS 的横向编辑胶囊）。
@@ -62,21 +63,10 @@ class FushiTextContextMenu extends StatelessWidget {
       anchors,
     );
     if (isGlassDesign(context)) {
-      // 桌面形态：macOS 纵向上下文菜单（SDK 的 Cupertino 自适应工具条在桌面
-      // 平台给的就是它）。
-      if (_desktopForm(context)) {
-        return CupertinoAdaptiveTextSelectionToolbar.buttonItems(
-          anchors: local,
-          buttonItems: buttonItems,
-        );
-      }
-      // 触屏形态：iOS 27 液态玻璃编辑胶囊（放不下的项收进纵向溢出菜单）。
-      // 锚点已换算到菜单所在 Overlay 的本地坐标，与库的约定一致。默认项的
-      // 名字由库经 SDK 的 CupertinoLocalizations 取——app 根的
-      // LegacyDesignCompatibility 把 cupertino_ui 的本地化桥给它（各窗口入口都挂）。
-      return GlassEditMenu.buttonItems(
+      return AppleTextContextMenu(
         anchors: local,
         buttonItems: buttonItems,
+        desktopForm: _desktopForm(context),
       );
     }
     return _materialTextContextMenu(context, local, buttonItems);
