@@ -364,12 +364,16 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
           icon: FushiIcons.lyrics,
           options: <SettingsSegmentOption<MusicLyricsBackdropStyle>>[
             for (final MusicLyricsBackdropStyle style
-                in MusicLyricsBackdropStyle.values)
+                in MusicLyricsBackdropStyle.fluidStyles)
               SettingsSegmentOption<MusicLyricsBackdropStyle>(
                 value: style,
                 label: musicLyricsBackdropStyleLabel(style),
               ),
           ],
+          // 封面 / 图片是静态铺图，只从上面的「背景」分段进；选着它们时这个下拉没有对应项，不出。
+          visible: (SettingsContext c) => !MusicLyricsBackdropStyle.fromPref(
+            _prefs(c).musicLyricsBackdropStyle,
+          ).isStill,
           selected: (SettingsContext c) => MusicLyricsBackdropStyle.fromPref(
             _prefs(c).musicLyricsBackdropStyle,
           ),

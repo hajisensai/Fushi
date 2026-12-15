@@ -56,6 +56,13 @@ enum MusicLyricsBackdropStyle {
   /// 静态铺图（封面 / 自选图片 + 可调模糊），不是流动的流体背景。
   bool get isStill => this == classic || this == image;
 
+  /// 真正的流体样式（设置页「流体样式」下拉只列这些；封面 / 图片只从「背景」分段进）。
+  static List<MusicLyricsBackdropStyle> get fluidStyles =>
+      <MusicLyricsBackdropStyle>[
+        for (final MusicLyricsBackdropStyle s in values)
+          if (!s.isStill) s,
+      ];
+
   /// 出厂默认（反馈 l1ERGmWxjF：默认用 Pixi 渲染器）。
   static const MusicLyricsBackdropStyle defaultStyle = pixi;
 

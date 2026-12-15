@@ -389,7 +389,7 @@ void main() {
       expect(blur.isVisible(c), isFalse, reason: '流体样式不读模糊强度');
 
       // 控制通道给图片文件：存进库并切到图片背景。
-      final Object? added = await tester.runAsync(
+      final Object? added = await tester.runAsync<Object?>(
         () => image.cli!.run!(c, <String, String>{'path': picture.path}),
       );
       final String? stored = store.image.value;
@@ -429,7 +429,7 @@ void main() {
       );
 
       // 控制通道不给 path = 移除：图删掉，正选着「图片」的样式回到出厂默认（删行）。
-      final Object? removed = await tester.runAsync(
+      final Object? removed = await tester.runAsync<Object?>(
         () => image.cli!.run!(c, <String, String>{}),
       );
       expect(removed, <String, Object?>{'image': null});

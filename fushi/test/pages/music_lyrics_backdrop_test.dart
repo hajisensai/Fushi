@@ -328,7 +328,11 @@ void main() {
     expect(style.defaultValue, MusicLyricsBackdropStyle.pixi);
     // 恢复默认要删行（回到「跟出厂默认」），不能把默认值写成手选（BUG-5167）。
     expect(style.storedChoice, isNotNull);
-    expect(style.options.map((o) => o.value), MusicLyricsBackdropStyle.values);
+    // 下拉只列真正的流体样式；封面（经典）/ 图片只从「背景」分段进。
+    expect(style.options.map((o) => o.value), <MusicLyricsBackdropStyle>[
+      MusicLyricsBackdropStyle.pixi,
+      MusicLyricsBackdropStyle.meshGradient,
+    ]);
 
     final SettingsSliderItem saturation =
         byId('music.lyrics_backdrop_saturation') as SettingsSliderItem;
