@@ -1012,6 +1012,6 @@ describe('installStats：每表只读一次、JS 聚合，与旧的逐条 SQL �
     expect(days).toHaveLength(3);
     expect(days.filter((s) => /WHERE day >= \?1$/.test(s))).toHaveLength(1);
     expect(days.some((s) => /ORDER BY day LIMIT 1/.test(s))).toBe(true);
-    expect(days.some((s) => /day < \?1 AND version IN/.test(s))).toBe(true);
+    expect(days.some((s) => /INDEXED BY idx_install_days_version_first .*ORDER BY d\.day LIMIT 1/.test(s))).toBe(true);
   });
 });

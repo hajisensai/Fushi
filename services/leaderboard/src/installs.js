@@ -682,8 +682,8 @@ export async function versionAdoption(env, now) {
 
 /**
  * 窗口外（day < statsWindowStart）已验证心跳里 [versions] 各自最早出现的日子；版本没在窗口外出现过则无键。
- * install_days 没有 version 索引，这一条要扫窗口之前的全部行（一次，≈ 表的 5/6），是这套统计里剩下
- * 最大的一笔读量；将来要压它就给 install_days 建 (version, day) 索引（需要新迁移）。
+ * 每个版本走部分索引 idx_install_days_version_first（迁移 0035）按 day 升序取第一条就停，一个版本读约 1 行；
+ * 不写成 MIN(day) … GROUP BY（那会把每个版本窗口前的全部行都读一遍）。
  * @param {*} env
  * @param {number} now
  * @param {string[]} versions
@@ -691,12 +691,13 @@ export async function versionAdoption(env, now) {
  */
 async function adoptionFirstDays(env, now, versions) {
   if (versions.length === 0) return new Map();
-  const marks = versions.map((_, i) => `?${i + 2}`).join(', ');
   const rows = (await env.DB.prepare(
-    `SELECT version, MIN(day) AS first_day FROM install_days
-     WHERE verified = 1 AND day < ?1 AND version IN (${marks}) GROUP BY version`,
-  ).bind(statsWindowStart(now), ...versions).all()).results;
-  return new Map(rows.map((r) => [r.version, r.first_day]));
+    `SELECT v.value AS version,
+       (SELECT d.day FROM install_days d INDEXED BY idx_install_days_version_first
+         WHERE d.version = v.value AND d.verified = 1 AND d.day < ?1 ORDER BY d.day LIMIT 1) AS first_day
+     FROM json_each(?2) v`,
+  ).bind(statsWindowStart(now), JSON.stringify(versions)).all()).results;
+  return new Map(rows.filter((r) => r.first_day !== null).map((r) => [r.version, r.first_day]));
 }
 
 /**
