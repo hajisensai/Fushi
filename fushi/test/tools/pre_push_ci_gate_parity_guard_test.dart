@@ -102,7 +102,7 @@ void main() {
       expect(ciComputedEnvOf(lints), <String>{'BASE_SHA'});
       // 带条件的步骤。
       expect(
-        stepOf('main.yml/build', 'Run package tests').condition,
+        stepOf('main.yml/package-tests', 'Run package tests').condition,
         contains('needs.plan.outputs.packages'),
       );
       // 只带先后依赖（显式 success()，ci_step_independence 规则 1）= 没有选择条件。

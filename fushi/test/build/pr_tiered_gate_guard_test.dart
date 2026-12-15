@@ -109,6 +109,10 @@ void main() {
     for (final String alt in r8) {
       expect(plan, contains(alt), reason: 'plan pattern 缺 R8 门的分支 $alt');
     }
+    expect(r8, contains(r'native/(?![^/]+/tests/.*[.](rs|cpp)$)'));
+    expect(job('plan'), contains(r'grep -m1 -P "$pattern"'));
+    expect(job('build'), contains(r'grep -qP "$pattern"'));
+    expect(job('plan'), contains('previous_filename'));
     // 选测看不见影响面的测试基础设施：改了就全量。
     for (final String alt in <String>[
       'fushi/tool/',
@@ -133,7 +137,7 @@ void main() {
       'Run package tests',
     ]) {
       expect(
-        stepOf('build', step).selection,
+        stepOf('package-tests', step).selection,
         gate,
         reason: '$step 没挂 packages 门（或多挂了别的选择条件）',
       );
@@ -287,6 +291,8 @@ void main() {
     test('干活的 job 在改动不碰本 workflow 时跳过', () {
       for (final String name in <String>[
         'build',
+        'host-test-libs',
+        'package-tests',
         'unit-tests',
         'affected-tests',
       ]) {
@@ -333,6 +339,26 @@ void main() {
         expect(gate, contains('sys.exit(1)'));
       },
     );
+    test(
+      'analysis and Android verification never wait for host test libraries',
+      () {
+        expect(job('build'), contains('    needs: [plan]'));
+        expect(
+          job('build'),
+          isNot(contains('uses: ./.github/actions/host-test-libs')),
+        );
+        final String pkg = job('package-tests');
+        expect(pkg, contains('    needs: [plan, host-test-libs]'));
+        expect(
+          pkg,
+          contains(
+            "if: needs.plan.outputs.relevant == 'true' && needs.plan.outputs.packages == 'true'",
+          ),
+        );
+        expect(job('host-test-libs'), contains('    needs: [plan]'));
+      },
+    );
+
     test('需要 ci-required 的 job 不用 success() 判上游：快门跳过的 job 会让它整条链判假', () {
       final List<String> jobs = RegExp(
         r'^  ([a-z][a-z0-9-]*):$',

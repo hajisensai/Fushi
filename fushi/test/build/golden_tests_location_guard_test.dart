@@ -47,6 +47,39 @@ void main() {
   final String workflow = File(
     '${root.path}/.github/workflows/golden-tests.yml',
   ).readAsStringSync();
+  test('普通 PR 提前验证金图、共享控件和同步页，保留显式全量与合并后全量', () {
+    final RegExp inputs = RegExp(
+      RegExp("GOLDEN_INPUTS: '(.+)'").firstMatch(workflow)!.group(1)!,
+    );
+    for (final String path in <String>[
+      'fushi/test/goldens/golden_files/example.png',
+      'fushi/test/goldens/example_test.dart',
+      'fushi/test/flutter_test_config.dart',
+      'fushi/test/sync/helpers/sync_compare_fixture.dart',
+      'fushi/lib/src/utils/components/fushi_tag.dart',
+      'fushi/lib/src/sync/sync_compare_dialog.dart',
+      'fushi/lib/src/settings/material_settings_renderer.dart',
+      'fushi/i18n_src/sync/en.json',
+      'fushi/assets/fonts/example.ttf',
+      'fushi/assets/icon_fonts/example.ttf',
+      'pubspec.lock',
+      '.github/workflows/golden-tests.yml',
+    ]) {
+      expect(inputs.hasMatch(path), isTrue, reason: path);
+    }
+    expect(inputs.hasMatch('native/fushidicts/src/lib.rs'), isFalse);
+    expect(inputs.hasMatch('fushi/assets/transforms/en.json'), isFalse);
+    expect(workflow, contains("github.event_name == 'pull_request'"));
+    expect(workflow, contains("github.base_ref == 'develop'"));
+    expect(
+      workflow,
+      contains("!contains(github.event.pull_request.labels.*.name, 'full-ci')"),
+    );
+    expect(workflow, contains("needs.plan.outputs.skip != 'true'"));
+    expect(workflow, contains('workflow_dispatch:'));
+    expect(workflow, contains("push:\n    branches: ['develop']"));
+  });
+
   final RegExpMatch? grep = _grepLine.firstMatch(workflow);
 
   test('workflow 用 grep -z（整文件一条记录），否则多行 @Tags 漏网', () {

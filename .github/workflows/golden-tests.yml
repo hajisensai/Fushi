@@ -5,8 +5,9 @@
 # 所以此前**没有任何 CI job 跑 golden**；Windows 开发机本地又不跑全量测试。10-04～10-16
 # 的 M3E 改版批次因此把 18 张基准悄悄弄过期，直到有人手动跑才发现（BUG-3494）。
 #
-# 这里在参考平台 Windows 上只跑 `--tags golden`：每个 PR 与 develop push 都跑，不挑路径
-# （golden 覆盖的是共享组件 / 设置页 / 同步对话框，改动面散在 lib/ 各处，路径过滤必漏）。
+# Windows 冷编主机库 23m35s，实际比图 2m31s（run 49531181757）。普通 develop PR
+# 只提前验证金图、共享控件和同步设置页等直接输入。跨模块间接影响由 develop push
+# 全量兜底，main PR、full-ci 和手动运行也跑全量。
 # 红了只显示、不拦合并：develop 的必过检查只有 commit status gate（托管快门 / 本机门 local_gate.dart 谁先绿算谁）
 # （docs/agent/rules-detail.md「合并走集成 PR」），平台渲染类的这条不在里面。失败时 test/goldens/failures/ 的对比图作为 artifact 上传。
 #
@@ -14,11 +15,6 @@
 # `flutter test --update-goldens <文件> --plain-name <用例>`，与改界面的代码同一个 PR 提交。
 name: Golden tests
 
-# paths-ignore：纯文档改动（docs/、任意 *.md）不可能改变渲染结果，不为它烧一次
-# Windows runner。只排除确定不进 widget 树的路径——lib/、test/、assets/、pubspec、
-# 本 workflow 自身都照常触发（golden 覆盖面散在 lib/ 各处，正向 paths 过滤必漏）。
-# 与 `[skip ci]` 互不影响：GitHub 先看提交信息里的 skip 指令，再看路径过滤，任一
-# 命中都不跑；混合提交（文档 + 代码）不被 paths-ignore 跳过。
 on:
   workflow_dispatch:
   pull_request:
@@ -40,7 +36,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # 不检出 PR 内容。只有拿到完整路径且没有直接输入变化才跳过 Windows。
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.paths.outputs.skip }}
+    steps:
+      - name: Select Windows golden coverage
+        id: paths
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'develop' && !contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          COUNT: ${{ github.event.pull_request.changed_files }}
+          GOLDEN_INPUTS: '^(fushi/(test/(goldens/|helpers/|sync/helpers/|flutter_test_config\.dart$)|lib/src/(utils/|media/sources/reader_fushi_source\.dart$|focus/|settings/|sync/|models/)|lib/i18n/|i18n_src/|assets/(fonts|icon_fonts)/|dart_test\.yaml$|pubspec\.yaml$)|pubspec\.(yaml|lock)$|ci/|\.github/(actions/|workflows/golden-tests\.yml$))'
+        run: |
+          set -euo pipefail
+          if gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" |
+            python3 -c '
+          import json, os, re, sys
+          files = [f for page in json.load(sys.stdin) for f in page]
+          paths = re.compile(os.environ["GOLDEN_INPUTS"])
+          complete = 0 < len(files) < 3000 and len(files) == int(os.environ["COUNT"])
+          sys.exit(0 if complete and not any(
+              paths.match(f["filename"]) or paths.match(f.get("previous_filename", ""))
+              for f in files
+          ) else 1)
+          '; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
   goldens:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' }}
     runs-on: windows-latest
     # 本机实测编译 + 跑 43 张约 2 分钟；冷 runner 的 pub get + 首次编译留足余量。
     timeout-minutes: 45

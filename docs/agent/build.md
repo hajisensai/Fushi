@@ -691,12 +691,14 @@ Linux 静态 torrent bridge。规则：
 
 **起因（实测）**：近 3 天 `main.yml`（Build Android APK）占全仓 runner 分钟的 59%，把并发槽顶满——Linux job 排队 p75 29 分钟、p90 56 分钟；一次 PR 运行真正干活约 50 分钟，墙钟中位数 102 分钟、p90 199 分钟，被后一次 push 取消而白烧 2394 分钟。近 7 天各会话为等 CI 纯空等约 27 小时（平均每次 67 分钟）。而 PR 上这份全量，`develop` 每次 push 的 `release.yml` 本来就再跑一遍。
 
+2026-12-15 调整了 PR 的执行顺序。静态分析和 Android 验证在 plan 后直接开始，主机测试库只在应用相关时编译，包测试独立并行。快门按 pub 依赖图选中改动包及其直接、间接依赖方，无法识别时跑全部包。单改 native/*/tests/ 下的 .cpp 或 .rs 测试源码不再触发应用全量和 R8，原生工作流仍按原路径运行。Windows 金图在普通 develop PR 上按直接输入选跑，间接 UI 影响由合并后全量兜底。full-ci 可提前验证。
+
 **现在的形态**（`main.yml` 的 `plan` job 决定，判据写在它的注释里）：
 
 | 层 | 跑什么 | 什么时候 |
 |---|---|---|
 | 快门 | `build`：analyze + JS 测试（`packages/` 有改动时加包测试）；`affected-tests`：目录枚举守卫整批 + 路径字面量点名的守卫 + 直接 import 改动库的测试 + 改动的测试文件 | 进 `develop` 的 PR，每次 push |
-| 全量 | `unit-tests` 4 片 + 包测试 + R8 / JVM 校验 | 改了原生 / Android / 插件集合 / pubspec / `fushi/tool/` / workflow 自身；进 `main` 的 PR；fork PR；带 `full-ci` 标签；手动 dispatch；改动清单取不到 |
+| 全量 | `unit-tests` 6 片 + 独立包测试 + 按路径运行 R8 / JVM 校验 | 改了原生 / Android / 插件集合 / pubspec / `fushi/tool/` / workflow 自身；进 `main` 的 PR；fork PR；带 `full-ci` 标签；手动 dispatch；改动清单取不到 |
 | 合并后 | `release.yml` 的 4 片单测 + analyze + 包测试 | `develop` / `main` 每次 push（一直如此） |
 
 - **要在某条分支上跑全量**：`gh workflow run main.yml --ref <分支>`（结果挂在同一个 head commit 上，PR 页看得到）；或先给 PR 打 `full-ci` 标签再 push（标签在 push 时读，打完标签不会自动重跑）。
@@ -704,7 +706,7 @@ Linux 静态 torrent bridge。规则：
 - 选测与本地预检 `fushi/tool/pre_push_check.dart` 是同一份实现：从选测里删一条规则，等于从 PR 门里删。CI 上放开了 hub 上限（本地默认跳过「被 40 个以上测试 import 的库」）。
 - 回放最近 80 个已合并 PR：72 个会触发主门，其中 50 个走快门、22 个走全量。
 - 守卫：`fushi/test/build/pr_tiered_gate_guard_test.dart`（两层互斥、判不出来一律全量、全量 pattern 是 R8 门的超集、合并后的全量兜底还在）。
-- **全量单测与本机门分摊（2026-12-09）**：全量的第 i 片是一个工作单元，做完记成 PR 头提交上的 commit status `unit-tests/<i>-of-4`=success（描述带整个分区的 digest，换表 / 片数 / 测试树不混算）。`unit-plan` job 把耗时表钉成 `unit-tests/table`（本机门先钉了就沿用最早那份），各片按它分区；分片开跑前查自己的单元，已绿（本机门跑过）就跳过准备与测试，自己跑绿了写 success。全量时 `unit-tests` 检出 PR 头提交（不是合并引用：status 挂在头提交上，本机门测的也是它），fork PR 照旧。全量时只读的 `units-green` job（进 `ci-required`）按 status 核「每个单元对同一 digest 都是 success」，它红 `gate-status` 就不写 `gate`。两边都只写 success，红了归跑的一方。实现与纯函数：`fushi/tool/test_flow/unit_status.dart`、`fushi/tool/unit_status_ci.dart`；本机门一侧见 [rules-detail.md](rules-detail.md#合并走集成-prdevelop-有必过检查)。
+- **全量单测与本机门分摊（2026-12-09）**：全量的第 i 片是一个工作单元，做完记成 PR 头提交上的 commit status `unit-tests/<i>-of-6`=success（描述带整个分区的 digest，换表 / 片数 / 测试树不混算）。`unit-plan` job 把耗时表钉成 `unit-tests/table`（本机门先钉了就沿用最早那份），各片按它分区；分片开跑前查自己的单元，已绿（本机门跑过）就跳过准备与测试，自己跑绿了写 success。全量时 `unit-tests` 检出 PR 头提交（不是合并引用：status 挂在头提交上，本机门测的也是它），fork PR 照旧。全量时只读的 `units-green` job（进 `ci-required`）按 status 核「每个单元对同一 digest 都是 success」，它红 `gate-status` 就不写 `gate`。两边都只写 success，红了归跑的一方。实现与纯函数：`fushi/tool/test_flow/unit_status.dart`、`fushi/tool/unit_status_ci.dart`；本机门一侧见 [rules-detail.md](rules-detail.md#合并走集成-prdevelop-有必过检查)。
 
 ## 一个检查红了不吞别的检查，红了绝不发布（2026-12-02）
 

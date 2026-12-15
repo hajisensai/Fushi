@@ -61,6 +61,10 @@ def clean_env(**extra: str) -> Dict[str, str]:
         for k, v in os.environ.items()
         if not (k.startswith("FUSHI_") and k.endswith("_LIB")) and k != "FUSHI_HOST_LIBS_BUILT"
     }
+    # Python launches Windows PowerShell directly, bypassing pwsh's removal
+    # of its own (incompatible) modules. Let powershell.exe find its defaults.
+    if sys.platform == "win32":
+        env.pop("PSMODULEPATH", None)
     env.update(extra)
     return env
 

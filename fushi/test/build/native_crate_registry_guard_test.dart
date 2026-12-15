@@ -137,12 +137,32 @@ void main() {
   test('tool/native_crates_test.py 通过（登记表 check + 手写接线棘轮 + 源码键）', () {
     final ProcessResult r = runPython(repo, <String>[
       p.join(repo, 'tool', 'native_crates_test.py'),
+      '--verbose',
     ]);
     expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
     expect('${r.stderr}', contains('OK'));
     if (Platform.isWindows) {
       // Windows 上有 PowerShell：native_libs.ps1 -PrintKeys 那条必须真跑，不能以 skip 过关。
-      expect('${r.stderr}', isNot(contains('skipped')));
+      // Assert the actual Windows probes ran. A summary like OK (skipped=4)
+      // can refer to the unrelated Linux shell fixtures on a Windows host.
+      final List<String> lines = r.stderr.toString().split('\n');
+      for (final String probe in <String>[
+        'test_native_libs_ps1_prints_the_same_keys',
+        'test_concurrent_sibling_copies_run_with_file',
+        'test_concurrent_sibling_copies_called_from_another_script',
+        'test_stamp_written_by_powershell_is_read_back',
+      ]) {
+        expect(
+          lines.singleWhere((String l) => l.startsWith('$probe (')).trim(),
+          endsWith(' ... ok'),
+        );
+      }
+      for (final String line in lines.where(
+        (String l) => l.contains(' ... skipped'),
+      )) {
+        expect(line, contains('NativeLibsShTest.'));
+        expect(line, contains('no bash on this host'));
+      }
     }
   });
 
@@ -1177,7 +1197,7 @@ void main() {
       expect(
         seen,
         containsAll(<String>[
-          'main.yml/build',
+          'main.yml/package-tests',
           'main.yml/unit-tests',
           'main.yml/affected-tests',
           'release.yml/tests',
