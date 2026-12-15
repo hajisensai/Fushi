@@ -8,8 +8,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_audio/fushi_audio.dart' show StudyClock;
 import 'package:fushi_compute/fushi_compute.dart' show FfcPresenceClient;
+import 'package:fushi_engine/leaderboard/local_shelf.dart'
+    show videoShelfUnitKeyFor;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/presence/discord_presence_controller.dart';
@@ -17,6 +20,7 @@ import 'package:fushi/src/presence/discord_presence_payload.dart';
 import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/presence/presence_privacy.dart';
+import 'package:fushi/src/presence/presence_work_links.dart';
 import 'package:fushi/src/settings/settings_schema_discord_presence.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show FushiSnackBar;
@@ -67,6 +71,7 @@ final class DiscordPresenceSettingsSource extends ChangeNotifier
       },
       showCover: p.discordPresenceCover,
       showElapsed: p.discordPresenceElapsed,
+      showButtons: p.discordPresenceButtons,
     );
   }
 
@@ -174,6 +179,7 @@ bool showDiscordPresenceOffer({
 DiscordPresenceHandle? startDiscordPresence(
   AppModel appModel, {
   required PreferencesRepository prefs,
+  required LeaderboardService leaderboard,
 }) {
   if (!isDesktopPlatform || !discordPresenceConfigured) return null;
   final PresenceHub hub = PresenceHub.instance;
@@ -185,6 +191,13 @@ DiscordPresenceHandle? startDiscordPresence(
     prefs,
   );
   final FfcPresenceClient client = FfcPresenceClient();
+  final DiscordPresenceLinkSource links = DiscordPresenceLinkSource(
+    profileUrl: () => leaderboard.publicProfileUrl,
+    workUrl: leaderboard.publicWorkUrl,
+    videoUnitKey: (String bookUid) =>
+        videoShelfUnitKeyFor(appModel.database, bookUid),
+    changes: leaderboard,
+  );
   final DiscordPresenceOffer offer = DiscordPresenceOffer(
     discordPresent: client.discordPresent,
     enabled: () => prefs.discordPresenceEnabled,
@@ -202,11 +215,14 @@ DiscordPresenceHandle? startDiscordPresence(
     strings: discordPresenceStrings,
     privacyChanges: presencePrivacyReloadTriggers(appModel.database),
     loadPrivacy: () => PresencePrivacyView.load(appModel.database),
+    linksFor: links.linksFor,
+    linksChanged: links,
     platformSupported: isDesktopPlatform,
   )..start();
   return DiscordPresenceHandle._(() {
     offer.dispose();
     controller.dispose();
+    links.dispose();
     settings.dispose();
     prefs.removeListener(syncIdle);
     if (StudyClock.activitySink == hub.touchStudy) {

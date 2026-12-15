@@ -4,6 +4,8 @@
 /// 选路）POST 过去；连接层的各种失败折成 `relay_*` 短码，界面经 `aiFailureText` 说清楚。
 library;
 
+import 'dart:async';
+
 import 'package:fushi/src/sync/interconnect_host_client.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
     show interconnectPeerRepresentatives;
@@ -13,10 +15,6 @@ import 'package:fushi/src/sync/video_remote_targets.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
 import 'package:fushi_engine/ai/ai_relay.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
-
-/// 一次转发的整体时限：主机那边一次补全最多重试 3 轮（每轮 90 s 上限 + 退避），
-/// 推理模型也确实慢；比主机侧的总预算宽一点，免得主机还在算、这边先放弃。
-const Duration kAiRelayRequestTimeout = Duration(minutes: 6);
 
 /// 把 [InterconnectHostClient] 的失败折成 `relay_*` 短码。
 ///
@@ -76,8 +74,10 @@ class AppAiRelayTransport implements AiRelayTransport {
   Future<Map<String, Object?>> post(
     String hostId,
     String path,
-    Map<String, Object?> body,
-  ) async {
+    Map<String, Object?> body, {
+    required Duration timeout,
+    Future<void>? cancelled,
+  }) async {
     final FushiClientUrl? peer = await pairedInterconnectHostPeer(
       _repository,
       hostId,
@@ -86,11 +86,14 @@ class AppAiRelayTransport implements AiRelayTransport {
     final InterconnectHostClient client =
         _clientFactory?.call(peer) ??
         InterconnectHostClient(repository: _repository, peer: peer);
+    // 调用方不要结果了：断开在途请求（这个通道只为这一次请求建，finally 里本来
+    // 也要关），不等主机把这次补全算完。
+    unawaited(cancelled?.then((_) => client.cancelPending()));
     try {
       return await client.postJson(
         path,
         body: body,
-        timeout: kAiRelayRequestTimeout,
+        timeout: timeout,
         authErrorMessage: 'AI relay authentication rejected',
       );
     } on SyncAuthError catch (e) {

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:test/test.dart';
@@ -675,6 +676,145 @@ void main() {
       expect(result.failures.single.kind, testCase.kind);
     });
   }
+
+  group('preferredLanguages 补查（与 SubDL 同类：单页混全部语言）', () {
+    String body(int id, String lang, {int? totalPages}) =>
+        jsonEncode(<String, Object?>{
+          if (totalPages != null) 'total_pages': totalPages,
+          'data': <Object?>[
+            <String, Object?>{
+              'attributes': <String, Object?>{
+                'language': lang,
+                'files': <Object?>[
+                  <String, Object?>{'file_id': id, 'file_name': '$id.srt'},
+                ],
+              },
+            },
+          ],
+        });
+
+    test('命中档再按想要的语言补查一轮并按 file_id 去重', () async {
+      final List<Uri> seen = <Uri>[];
+      final OpenSubtitlesClient client = OpenSubtitlesClient(
+        config: OpenSubtitlesConfig(apiKey: 'k'),
+        client: MockClient((http.Request request) async {
+          seen.add(request.url);
+          return http.Response(
+            request.url.queryParameters.containsKey('languages')
+                ? body(2, 'ja')
+                : body(1, 'en'),
+            200,
+          );
+        }),
+      );
+      final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+          .search(
+            VideoSubtitleSearchRequest(
+              query: 'Test',
+              preferredLanguages: const <String>['ja'],
+            ),
+          );
+      expect(result.failures, isEmpty);
+      expect(result.items, hasLength(2));
+      expect(seen, hasLength(2));
+      expect(seen.last.queryParameters['languages'], isNotEmpty);
+    });
+
+    test('补查失败不吞：带着结果一起报出去', () async {
+      final OpenSubtitlesClient client = OpenSubtitlesClient(
+        config: OpenSubtitlesConfig(apiKey: 'k'),
+        client: MockClient((http.Request request) async {
+          if (request.url.queryParameters.containsKey('languages')) {
+            return http.Response('{}', 500);
+          }
+          return http.Response(body(1, 'en'), 200);
+        }),
+      );
+      final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+          .search(
+            VideoSubtitleSearchRequest(
+              query: 'Test',
+              preferredLanguages: const <String>['ja'],
+            ),
+          );
+      expect(result.items, hasLength(1));
+      expect(result.failures, hasLength(1));
+      expect(result.isPartial, isTrue);
+    });
+
+    test('服务端报了只有一页：全部语言那页已是全集，不补查', () async {
+      int calls = 0;
+      final OpenSubtitlesClient client = OpenSubtitlesClient(
+        config: OpenSubtitlesConfig(apiKey: 'k'),
+        client: MockClient((http.Request request) async {
+          calls++;
+          return http.Response(body(1, 'en', totalPages: 1), 200);
+        }),
+      );
+      final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+          .search(
+            VideoSubtitleSearchRequest(
+              query: 'Test',
+              preferredLanguages: const <String>['ja'],
+            ),
+          );
+      expect(result.items, hasLength(1));
+      expect(calls, 1);
+    });
+
+    test('服务端报了还有下一页：补查', () async {
+      int calls = 0;
+      final OpenSubtitlesClient client = OpenSubtitlesClient(
+        config: OpenSubtitlesConfig(apiKey: 'k'),
+        client: MockClient((http.Request request) async {
+          calls++;
+          return http.Response(body(1, 'en', totalPages: 3), 200);
+        }),
+      );
+      await client.search(
+        VideoSubtitleSearchRequest(
+          query: 'Test',
+          preferredLanguages: const <String>['ja'],
+        ),
+      );
+      expect(calls, 2);
+    });
+
+    test('网络失败的请求只发一次，不原地重发', () async {
+      int calls = 0;
+      final OpenSubtitlesClient client = OpenSubtitlesClient(
+        config: OpenSubtitlesConfig(apiKey: 'k'),
+        client: MockClient((http.Request request) async {
+          calls++;
+          throw const HandshakeException('reset');
+        }),
+      );
+      final ProviderBatchResult<VideoSubtitleCandidate> result = await client
+          .search(VideoSubtitleSearchRequest(query: 'Test'));
+      expect(calls, 1);
+      expect(result.failures.single.kind, ExternalProviderFailureKind.network);
+      expect(result.failures.single.retryable, isTrue);
+    });
+
+    test('硬语言过滤下不补查', () async {
+      int calls = 0;
+      final OpenSubtitlesClient client = OpenSubtitlesClient(
+        config: OpenSubtitlesConfig(apiKey: 'k'),
+        client: MockClient((http.Request request) async {
+          calls++;
+          return http.Response(body(1, 'en'), 200);
+        }),
+      );
+      await client.search(
+        VideoSubtitleSearchRequest(
+          query: 'Test',
+          languages: const <String>['en'],
+          preferredLanguages: const <String>['ja'],
+        ),
+      );
+      expect(calls, 1);
+    });
+  });
 
   test('B1：解析 upload_date / ai_translated / from_trusted（版本卡信号）', () {
     final List<OpenSubtitlesSearchRecord> records =

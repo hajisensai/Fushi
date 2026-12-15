@@ -1966,6 +1966,28 @@
     return Promise.resolve(out);
   }
 
+  // app 内浏览器：扩展查词交给 app 自己的查词弹窗，弹窗里点制卡时 app 发这条来取「立即出卡」
+  // 素材。请求体与扩展页内弹窗同一份拼装（bridge-shim.js 的 `fushiImmediateMineRequest`），
+  // 只是强制立即出卡（app 内没有批量队列：YouTube 由 app 按 `clip` 身份从真实视频流直裁）。
+  // B 站的 playurl 由页面带用户会话取回（同 background.js / 手机遥控制卡）。扩展里没人发这条。
+  function lookupMineContext(msg) {
+    if (typeof window.fushiImmediateMineRequest !== 'function') {
+      return Promise.resolve({ ok: false });
+    }
+    var req = window.fushiImmediateMineRequest(
+      typeof msg.popupSelectionText === 'string' ? msg.popupSelectionText : '',
+      { forceImmediate: true });
+    var out = { ok: true, body: req.body, clip: req.clip };
+    var kind = req.clip && req.clip.kind;
+    if (kind === 'bilibili' || kind === 'bilibili-pgc') {
+      return remoteBilibiliPlayurl(req.clip).then(function (body) {
+        if (body) out.playurlBody = body;
+        return out;
+      }, function () { return out; });
+    }
+    return Promise.resolve(out);
+  }
+
   // 浏览器 Side Panel 与当前标签之间的唯一契约。列表 DOM 完全位于扩展页面；这里仅做
   // 序列化、seek、偏移、外挂轨安装和查词命令，不向宿主网页挂字幕列表节点。
   try {
@@ -1982,6 +2004,10 @@
       }
       if (msg.type === 'fushiRemoteMineContext') {
         remoteMineContext().then(sendResponse, function () { sendResponse({ ok: false }); });
+        return true;
+      }
+      if (msg.type === 'fushiLookupMineContext') {
+        lookupMineContext(msg).then(sendResponse, function () { sendResponse({ ok: false }); });
         return true;
       }
       if (msg.type === 'fushiSubtitleSidePanelState') {

@@ -274,10 +274,10 @@ void main() {
       );
     });
     test(
-      'immersion_capture_channel.dart transcodeClipToCapture 无 window/gifEnd 参数',
+      'immersion_capture.dart transcodeClipToCapture 无 window/gifEnd 参数',
       () {
         final String src = File(
-          'lib/src/mining/immersion_capture_channel.dart',
+          'lib/src/mining/immersion_capture.dart',
         ).readAsStringSync();
         expect(
           src.contains('windowStartMs'),

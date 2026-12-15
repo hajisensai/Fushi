@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 
 /// 「拖进来的这个 `.zip` / `.rar` 是不是装着一批书」的预判，离开拖放回调的同步栈跑完
-/// （zip 读中央目录在后台 isolate，rar 经 7-Zip 列目录是子进程）。结果喂回
+/// （zip 读中央目录、rar 由原生库列条目名，都在后台 isolate）。结果喂回
 /// [classifyDroppedFiles] 的 `isBookArchive` 查表谓词，分类函数保持纯函数。
 ///
 /// [imageArchives] 是 `probeDroppedImageArchives` 的结果：已判成页图包的路径分类层

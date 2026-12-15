@@ -606,6 +606,9 @@ const Set<String> _schemaDerivedSettingsViews = <String>{
 
 const Set<String> _handBuiltSettingsSections = <String>{
   'anki/sync_client/anki_sync_client_section.dart',
+  // galgame 台词窗「样式方案」页（拍板台 OX0GaMWn7M）：列的是方案簿里的方案（启用 / 改名 /
+  // 删除 / 把当前样式存成新方案），不是偏好行；各样式项本身仍在 schema（设置 › 游戏）里声明。
+  'lookup/gal_hook_text_style_presets_page.dart',
   'lookup/gal_line_tts_settings_page.dart',
   'lookup/gal_line_tts_voice_overrides_page.dart',
   'media/audiobook/asr_transcribe_sheet.dart',

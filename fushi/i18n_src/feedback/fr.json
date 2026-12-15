@@ -196,6 +196,8 @@
   "feedback_reopen_submitted": "Renvoyé et lié au retour d'origine",
   "feedback_reopen_title": "Renvoyer le retour",
   "feedback_reopened_as": "Renvoyé sous le n° #${id}",
+  "feedback_reply_copied": "Reply copied",
+  "feedback_reply_copy": "Copy reply",
   "feedback_reply_notice": "Les développeurs ont mis à jour ${n} de vos retours",
   "feedback_reply_notice_open": "Voir",
   "feedback_reply_notification_title": "Un développeur a répondu à votre retour",

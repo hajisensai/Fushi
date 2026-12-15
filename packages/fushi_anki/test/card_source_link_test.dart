@@ -539,7 +539,10 @@ void main() {
 
       repo.candidateFields[41] = <String, String>{'MiscInfo': book().toHtml()};
       repo.matches = <int>[41, 42];
-      await expectLater(repo.readSourceNote(_sourceId), throwsStateError);
+      await expectLater(
+        repo.readSourceNote(_sourceId),
+        throwsA(isA<AnkiSourceNoteException>()),
+      );
     },
   );
 
@@ -734,7 +737,7 @@ void main() {
         original: original,
         fields: <String, String>{'Sentence': 'replacement'},
       ),
-      throwsStateError,
+      throwsA(isA<AnkiSourceNoteException>()),
     );
     expect(repo.written, isNull);
   });
@@ -750,7 +753,7 @@ void main() {
           original: original,
           fields: <String, String>{'Sentence': 'replacement'},
         ),
-        throwsStateError,
+        throwsA(isA<AnkiSourceNoteException>()),
       );
       expect(repo.writeCount, 1);
       expect(repo.saved['Sentence'], 'newer external edit');
@@ -774,7 +777,7 @@ void main() {
             original: original,
             fields: <String, String>{'Sentence': 'replacement'},
           ),
-          throwsStateError,
+          throwsA(isA<AnkiSourceNoteException>()),
         );
         expect(repo.written, isNull);
       }

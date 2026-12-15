@@ -268,7 +268,7 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
       risk: OpRisk.write,
       params: const <OpParam>[
         _fileUidParam,
-        OpParam.string(
+        OpParam.scopedPath(
           'directory',
           description:
               'Target folder relative to the library root, "/"-separated '
@@ -392,7 +392,7 @@ List<OpDescription> describeVideoOrganizeOps(OpDescribeKit kit) {
           description: 'Video file uids (files[].uid from video.work.get).',
           required: true,
         ),
-        OpParam.string(
+        OpParam.entityRef(
           'to',
           description:
               'standalone, new (with name), or collection:<id> of an existing '

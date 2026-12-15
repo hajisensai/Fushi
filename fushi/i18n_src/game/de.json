@@ -623,6 +623,8 @@
   "game_stream_settings_input_focus": "Eingabe im Spielfenster",
   "game_stream_settings_input_focus_hint": "Mit „Nur Fenster“ kann das Spiel im Hintergrund bleiben. Einige Engines ignorieren Eingaben ohne Fokus; wechsle zu „In den Vordergrund holen“, wenn Tippen nichts bewirkt.",
   "game_stream_settings_input_foreground": "In den Vordergrund holen",
+  "game_stream_settings_lookup_panel": "Game text and dictionary",
+  "game_stream_settings_lookup_panel_hint": "Turn off to show only the game picture, for example when the game is already translated",
   "game_stream_settings_mute_host": "Host-PC stummschalten",
   "game_stream_settings_mute_host_failed": "Der Host konnte seine Lautsprecher nicht stummschalten; das Spiel ist dort weiterhin hörbar",
   "game_stream_settings_mute_host_hint": "Das Spiel auf den Lautsprechern des Hosts stummschalten; der Stream behält seinen Ton",

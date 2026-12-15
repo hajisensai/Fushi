@@ -4,6 +4,8 @@ import 'package:fushi/src/media/downloads/download_task_browser.dart'
     show DownloadTaskGrouping;
 import 'package:fushi/src/media/downloads/download_task_card.dart'
     show DownloadTaskTone;
+import 'package:fushi/src/utils/components/fushi_neutral_decor.dart'
+    show FushiStatusTone, fushiStatusColor;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 
@@ -51,6 +53,10 @@ final class _MaterialDownloadPageSkin extends DownloadPageSkin {
       DownloadTaskTone.active => cs.primary,
       DownloadTaskTone.paused => cs.outline,
       DownloadTaskTone.completed => cs.tertiary,
+      DownloadTaskTone.warning => fushiStatusColor(
+        context,
+        FushiStatusTone.warning,
+      ),
       DownloadTaskTone.error => cs.error,
       DownloadTaskTone.neutral => cs.primary,
     };
@@ -74,6 +80,7 @@ final class _AppleDownloadPageSkin extends DownloadPageSkin {
       DownloadTaskTone.active => apple.accent,
       DownloadTaskTone.paused => apple.secondaryLabel,
       DownloadTaskTone.completed => apple.success,
+      DownloadTaskTone.warning => apple.warning,
       DownloadTaskTone.error => apple.destructive,
       DownloadTaskTone.neutral => apple.accent,
     };

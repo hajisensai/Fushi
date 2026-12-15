@@ -223,7 +223,7 @@ Fushi builds on the following projects and ecosystem:
 
 > The manga panel detection model and PP-OCRv6_manga are trained with the Manga109-s dataset (Matsui et al. 2017; Aizawa et al. 2020), whose terms require this use of the dataset to be clearly indicated. PP-OCRv6_manga (Apache-2.0) is additionally trained with the AnimeText dataset, which is licensed CC BY-NC-SA 4.0; the app downloads that model from its Hugging Face repository and does not redistribute it.
 >
-> The manga-ocr-charspot and manga-ocr-nar-small weights (muscgab) are licensed CC BY-NC-SA 4.0: non-commercial use only, with attribution, and derivatives under the same licence. The app only offers them as an optional download from the author's Hugging Face repositories and never bundles them. If you use Fushi commercially, do not download these models.
+> The manga-ocr-charspot and manga-ocr-nar-small weights (muscgab) are licensed CC BY-NC-SA 4.0: non-commercial use only, with attribution, and derivatives under the same license. The app only offers them as an optional download from the author's Hugging Face repositories and never bundles them. If you use Fushi commercially, do not download these models.
 
 ### Content sources and integrations
 

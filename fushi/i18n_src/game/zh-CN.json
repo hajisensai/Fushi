@@ -623,6 +623,8 @@
   "game_stream_settings_input_focus": "游戏窗口输入",
   "game_stream_settings_input_focus_hint": "「仅窗口」时游戏可留在后台。部分引擎在后台不接收输入，触控无效时改为「切到前台」。",
   "game_stream_settings_input_foreground": "切到前台",
+  "game_stream_settings_lookup_panel": "台词与查词面板",
+  "game_stream_settings_lookup_panel_hint": "关闭后只显示游戏画面，不再显示台词和查词（例如已汉化的游戏）",
   "game_stream_settings_mute_host": "静音主机",
   "game_stream_settings_mute_host_failed": "主机未能静音，游戏声音仍会在主机外放",
   "game_stream_settings_mute_host_hint": "主机扬声器不出声，串流音频照常",

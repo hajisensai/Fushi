@@ -184,7 +184,7 @@ void main() {
 
     await _openMenu(tester, '食べる');
     await _tapText(tester, t.srs_browse_card_type_set);
-    await _tapText(tester, t.srs_browse_card_type_sentence);
+    await _tapText(tester, t.card_type_sentence);
     expect(
       find.textContaining(t.srs_browse_field_edit_confirm(n: 1)),
       findsOneWidget,

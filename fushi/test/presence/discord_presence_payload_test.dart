@@ -1,9 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/presence/discord_presence_payload.dart';
 import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/utils/misc/official_links.dart';
 
 /// [buildDiscordActivity]：活动类型、三档详略、三种名字（D8）、封面只用远程 URL、
-/// 不发按钮、播放类时间戳、Discord 长度限制。
+/// 按钮（主页 / 获取 Fushi + 查看作品）、播放类时间戳、Discord 长度限制。
 void main() {
   final DiscordPresenceStrings s = DiscordPresenceStrings(
     neutralName: (PresenceKind k) => 'neutral-${k.name}',
@@ -18,6 +19,9 @@ void main() {
     byArtist: (String a) => 'by $a',
     cardsLeft: (int n) => '$n left',
     appName: 'Fushi',
+    buttonProfile: 'My profile',
+    buttonGetApp: 'Get Fushi',
+    buttonWork: 'View title',
   );
   final DateTime now = DateTime.utc(2026, 11, 28, 12);
   final Uri cover = Uri.parse('https://s4.anilist.co/cover.jpg');
@@ -38,7 +42,22 @@ void main() {
   Map<String, Object?> build(
     PresenceActivity a, [
     DiscordPresenceSettings settings = const DiscordPresenceSettings(),
-  ]) => buildDiscordActivity(a, settings, s, now: now);
+    DiscordPresenceLinks links = DiscordPresenceLinks.none,
+  ]) => buildDiscordActivity(a, settings, s, now: now, links: links);
+
+  final Uri profile = Uri.parse('https://rank.fushi.moe/u/acc1');
+  final Uri lbWork = Uri.parse('https://rank.fushi.moe/w/work1');
+  final Uri scrapedPage = Uri.parse('https://anidb.net/anime/1');
+  final PresenceActivity novelWithPage = PresenceActivity(
+    kind: PresenceKind.book,
+    subject: const PresenceBookSubject('bk'),
+    title: '銀河鉄道の夜',
+    remotePageUrl: scrapedPage,
+  );
+
+  List<Map<String, Object?>> buttonsOf(Map<String, Object?> json) =>
+      (json['buttons'] as List<Object?>? ?? const <Object?>[])
+          .cast<Map<String, Object?>>();
 
   test('defaults: Fushi name, title + progress, remote cover, elapsed', () {
     final Map<String, Object?> json = build(novel);
@@ -56,9 +75,14 @@ void main() {
         'start':
             DateTime.utc(2026, 11, 28, 11, 20).millisecondsSinceEpoch ~/ 1000,
       },
+      'buttons': <Map<String, Object?>>[
+        <String, Object?>{
+          'label': 'Get Fushi',
+          'url': kOfficialDownloadPageUrl,
+        },
+      ],
     });
     expect(json.containsKey('name'), isFalse);
-    expect(json.containsKey('buttons'), isFalse, reason: 'D6: no buttons');
   });
 
   test('activity types: Playing / Listening / Watching', () {
@@ -296,5 +320,102 @@ void main() {
     expect(DiscordPresenceDetail.parse(null), DiscordPresenceDetail.full);
     expect(DiscordPresenceName.parse('bogus'), DiscordPresenceName.fushi);
     expect(DiscordPresenceName.parse('none'), DiscordPresenceName.none);
+  });
+
+  group('buttons (D6, 2026-12-14)', () {
+    test('leaderboard account: my profile, then the leaderboard work page', () {
+      final Map<String, Object?> json = build(
+        novelWithPage,
+        const DiscordPresenceSettings(),
+        DiscordPresenceLinks(profile: profile, leaderboardWork: lbWork),
+      );
+      expect(buttonsOf(json), <Map<String, Object?>>[
+        <String, Object?>{'label': 'My profile', 'url': profile.toString()},
+        <String, Object?>{'label': 'View title', 'url': lbWork.toString()},
+      ]);
+    });
+
+    test('no account: get Fushi; work falls back to the scraped page', () {
+      final Map<String, Object?> json = build(novelWithPage);
+      expect(buttonsOf(json), <Map<String, Object?>>[
+        <String, Object?>{
+          'label': 'Get Fushi',
+          'url': kOfficialDownloadPageUrl,
+        },
+        <String, Object?>{'label': 'View title', 'url': scrapedPage.toString()},
+      ]);
+    });
+
+    test('no work link at all: only the first button', () {
+      final Map<String, Object?> json = build(
+        novel,
+        const DiscordPresenceSettings(),
+        DiscordPresenceLinks(profile: profile),
+      );
+      expect(buttonsOf(json).single['url'], profile.toString());
+    });
+
+    test('buttons off: none at all', () {
+      final Map<String, Object?> json = build(
+        novelWithPage,
+        const DiscordPresenceSettings(showButtons: false),
+        DiscordPresenceLinks(profile: profile, leaderboardWork: lbWork),
+      );
+      expect(json.containsKey('buttons'), isFalse);
+    });
+
+    test('detail "kind" hides the title, so no work button', () {
+      final Map<String, Object?> json = build(
+        novelWithPage,
+        const DiscordPresenceSettings(detail: DiscordPresenceDetail.kind),
+        DiscordPresenceLinks(profile: profile, leaderboardWork: lbWork),
+      );
+      expect(buttonsOf(json).single['url'], profile.toString());
+    });
+
+    test('name "none": no Fushi-hosted link, only the scraped page', () {
+      final Map<String, Object?> json = build(
+        novelWithPage,
+        const DiscordPresenceSettings(name: DiscordPresenceName.none),
+        DiscordPresenceLinks(profile: profile, leaderboardWork: lbWork),
+      );
+      expect(buttonsOf(json), <Map<String, Object?>>[
+        <String, Object?>{'label': 'View title', 'url': scrapedPage.toString()},
+      ]);
+      expect(json.toString(), isNot(contains('fushi')));
+    });
+
+    test('Discord limits: long label is cut to 32, over-long url dropped', () {
+      final DiscordPresenceStrings long = DiscordPresenceStrings(
+        neutralName: s.neutralName,
+        activityLine: s.activityLine,
+        chapter: s.chapter,
+        chapterOf: s.chapterOf,
+        volume: s.volume,
+        page: s.page,
+        pageOf: s.pageOf,
+        seasonEpisode: s.seasonEpisode,
+        episode: s.episode,
+        byArtist: s.byArtist,
+        cardsLeft: s.cardsLeft,
+        appName: s.appName,
+        buttonProfile: 'x' * 40,
+        buttonGetApp: s.buttonGetApp,
+        buttonWork: s.buttonWork,
+      );
+      final Map<String, Object?> json = buildDiscordActivity(
+        novel,
+        const DiscordPresenceSettings(),
+        long,
+        now: now,
+        links: DiscordPresenceLinks(
+          profile: profile,
+          leaderboardWork: Uri.parse('https://e.com/${'a' * 600}'),
+        ),
+      );
+      final List<Map<String, Object?>> buttons = buttonsOf(json);
+      expect(buttons, hasLength(1));
+      expect((buttons.single['label']! as String).length, 32);
+    });
   });
 }

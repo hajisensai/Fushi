@@ -21,6 +21,8 @@ library;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart'
     show kDefaultMangaOcrLocalModel;
+import 'package:fushi/src/lookup/gal_hook_text_style_presets.dart'
+    show kGalHookTextStylePresetsPref;
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart'
     show kDefaultMangaOcrEnginePreference;
 import 'package:fushi/src/media/video/video_hdr_output.dart'
@@ -106,4 +108,6 @@ final List<PrefKeyDef> kDeviceCapabilityPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.deviceVisible,
     kind: PrefKind.setting,
   ),
+  // galgame Hook 台词窗的样式方案簿：游戏绑定按本机 exe 路径记，换一台设备对不上。
+  kGalHookTextStylePresetsPref,
 ];

@@ -17,6 +17,7 @@ import 'package:fushi/src/utils/components/fushi_cover_block.dart'
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
     show SliverFushiCoverBlocks;
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -244,7 +245,9 @@ class _MediaServerHomeViewState extends State<MediaServerHomeView>
           tokens.spacing.gap,
         ),
         leading: widget.showBackButton
-            ? BackButton(onPressed: () => Navigator.of(context).maybePop())
+            ? FushiRouteBackButton(
+                onPressed: () => Navigator.of(context).maybePop(),
+              )
             : null,
         actions: actions,
       ),

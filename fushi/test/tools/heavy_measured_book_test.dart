@@ -272,7 +272,7 @@ void main() {
       ];
       final HeavyLocalBook b = book(whole, scope: 'fushi:0123abcd');
       expect(b.bookMb, heavyPadMb(12000));
-      expect(b.measured, isFalse, reason: 'a prior, not its measurement');
+      expect(b.authoritative, isFalse, reason: 'a prior, not its measurement');
       expect(
         b.capMb,
         48640,
@@ -300,7 +300,7 @@ void main() {
       ];
       final HeavyLocalBook b = book(h, scope: 'fushi:0123abcd');
       expect(b.bookMb, heavyPadMb(7000));
-      expect(b.measured, isTrue);
+      expect(b.authoritative, isTrue);
     });
 
     test('nothing measured: the ceiling, no fixed 8 GB', () {
@@ -317,13 +317,51 @@ void main() {
       ], scope: 'fushi:0123abcd');
       expect(b.bookMb, heavyPadMb(16384));
       expect(b.capMb, 48640);
-      expect(b.measured, isTrue, reason: 'checked against the budget');
+      expect(b.authoritative, isTrue, reason: 'checked against the budget');
       expect(b.why, contains('ceiling'));
       final HeavyLocalBook below = book(<HeavyHistoryEntry>[
         scoped('fushi:0123abcd', 9000, capMb: 16384),
       ], scope: 'fushi:0123abcd');
       expect(below.bookMb, isNot(heavyPadMb(16384)));
       expect(below.capMb, 48640);
+    });
+
+    test('an explicit --cap-mb is the ceiling and the booking whatever the '
+        'class measured, the booking held to the whole budget: past it the '
+        'run books the machine and runs alone, it is not a run that cannot '
+        'start here (review of #5186)', () {
+      HeavyLocalBook explicit(int capMb, {int? limitMb = 48640}) =>
+          heavyLocalBook(
+            <HeavyHistoryEntry>[
+              for (int i = 0; i < kHeavyMeasuredMinSamples; i++)
+                scoped(null, 18000, staticMb: 16384),
+            ],
+            kind: 'analyze',
+            scope: null,
+            staticMb: 16384,
+            kindCapMb: 16384,
+            limitMb: limitMb,
+            now: _now,
+            explicitCapMb: capMb,
+          );
+      final HeavyLocalBook within = explicit(4096);
+      expect(within.bookMb, 4096, reason: 'not the 18000 MB its class took');
+      expect(within.capMb, 4096);
+      expect(within.authoritative, isTrue);
+      expect(within.why, isNull);
+      final HeavyLocalBook at = explicit(48640);
+      expect((at.bookMb, at.capMb, at.why), (48640, 48640, null));
+      final HeavyLocalBook past = explicit(60000);
+      expect(past.bookMb, 48640, reason: 'the whole budget, so it can start');
+      expect(past.capMb, 60000, reason: 'the Job lets it reach what was asked');
+      expect(past.authoritative, isTrue);
+      expect(past.why, contains('--cap-mb=60000'));
+      expect(past.why, contains('48640 MB budget'));
+      final HeavyLocalBook unknown = explicit(60000, limitMb: null);
+      expect(
+        (unknown.bookMb, unknown.capMb, unknown.why),
+        (60000, 60000, null),
+      );
     });
 
     test('BUG-5862: a class never measured is held to the machine\'s limit '

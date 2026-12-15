@@ -9,7 +9,8 @@
 // （install.js）也不许再读 C.viewMode。
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DartLibraryIndex, MAX_VARIANTS, WINDOW, dartStringExpressions, dartStringLiterals } from "./dart_string_literals.mjs";
@@ -18,6 +19,7 @@ import {
   ENGINE_DIR,
   MODES,
   ENGINE_CONSTANTS,
+  engineConfig,
   installEngine,
   readEngineFile,
   readManifest,
@@ -36,6 +38,28 @@ for (const mode of MODES) {
     const restore = calls.find((c) => c[0] === "onRestoreComplete" || c[0] === "onRestoreFailed");
     assert.ok(restore, `no restore receipt: ${JSON.stringify(calls)}`);
     assert.equal(restore[0], "onRestoreComplete", JSON.stringify(restore));
+  });
+}
+
+for (const mode of MODES) {
+  test(`${mode}: promoted illustrations stay inside their paragraph after an HTML round trip`, async (t) => {
+    const { window, dispose } = await installEngine(mode);
+    t.after(dispose);
+    const { document } = window;
+    const p = document.createElement("p");
+    p.innerHTML = '前<img src="a.png">中<svg viewBox="0 0 400 300"><image href="b.png"/></svg>後';
+    document.body.appendChild(p);
+    Object.defineProperties(p.querySelector("img"), {
+      complete: { value: true },
+      naturalWidth: { value: 400 },
+    });
+    if (mode === "vn") window.fushiReader.promoteBlockImages(p);
+    else window.__fushiReaderCore.initImages(engineConfig(mode));
+    assert.equal(p.querySelectorAll(".block-img-wrapper > .block-img").length, 2);
+    const copy = new window.DOMParser().parseFromString(p.outerHTML, "text/html");
+    assert.equal(copy.body.querySelectorAll("p").length, 1);
+    assert.equal(copy.body.firstElementChild.textContent, "前中後");
+    assert.equal(copy.querySelectorAll("p > .block-img-wrapper > .block-img").length, 2);
   });
 }
 
@@ -287,15 +311,26 @@ const OTHER_DOCUMENT_DART = {
   "src/web_browser/tab_view/web_browser_page_scripts.dart": "内置浏览器网页",
 };
 
-function dartFilesUnder(dir, rel = "") {
-  const out = [];
-  for (const name of readdirSync(join(dir, rel))) {
-    const relPath = rel ? `${rel}/${name}` : name;
-    if (statSync(join(dir, relPath)).isDirectory()) out.push(...dartFilesUnder(dir, relPath));
-    else if (name.endsWith(".dart")) out.push(relPath);
-  }
-  return out;
+/**
+ * `dir` 下扩展名是 `ext` 的源文件（相对 `dir` 的路径，`/` 分隔）：git 管的源码——已跟踪的，加上
+ * 未跟踪但没被忽略的（刚写、还没 add 的照样查）。本文件里扫源码的守卫都从这里取文件。
+ * 被 .gitignore 忽略的是构建产物，不是写注入脚本 / 调 fushiReader 的地方：gen_i18n 生成的
+ * `lib/i18n/strings.g.dart`（17 种语言 × 1.6 万条文案，各语言类覆盖同一张常量表）有没有、长什么样
+ * 取决于本机跑没跑过生成、生成器用哪种输出形态。扫它的话同一个提交的守卫结果随工作区变，生成器
+ * 换个形态就能让守卫跑上几十分钟或对翻译文案判红。
+ */
+function gitSourceFiles(dir, ext) {
+  const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", `*${ext}`], {
+    cwd: dir,
+    encoding: "utf8",
+    maxBuffer: 256 * 1024 * 1024,
+  });
+  // `--cached` 也列出工作区里已删掉的跟踪文件。
+  return listed.split("\0").filter((path) => path.length > 0 && existsSync(join(dir, path)));
 }
+
+/** `dir` 下的 Dart 源文件（相对路径，见 [gitSourceFiles]）。 */
+const sourceDartFiles = (dir) => gitSourceFiles(dir, ".dart");
 
 /**
  * 仓库里别的 Dart 包（`packages/*`、`third_party/*` 里带 pubspec 与 lib/ 的）：`{ 包名: lib 目录 }`。
@@ -323,9 +358,9 @@ function repoPackageLibs() {
  * 别的包，见 dart_string_literals.mjs）。值位置上折叠不了的表达式 `[路径, 原文]` 收进 [unfoldable]。
  */
 function libDartLiterals(unfoldable = []) {
-  const files = dartFilesUnder(FUSHI_LIB).sort();
+  const files = sourceDartFiles(FUSHI_LIB).sort();
   const others = repoPackageLibs();
-  const otherFiles = Object.entries(others).flatMap(([name, lib]) => dartFilesUnder(lib).map((p) => `@${name}/${p}`));
+  const otherFiles = Object.entries(others).flatMap(([name, lib]) => sourceDartFiles(lib).map((p) => `@${name}/${p}`));
   const read = (path) => {
     if (!path.startsWith("@")) return readFileSync(join(FUSHI_LIB, path), "utf8");
     const slash = path.indexOf("/");
@@ -500,6 +535,52 @@ test("Dart string literals are read back as the runtime text that gets injected"
   ]) {
     assert.ok(!red(src), src);
   }
+});
+
+// 取元素：集合形状定死、下标是整数字面量时只取那个槽位（生成的文案常量表 `_literalTable[1104]`
+// 取出的就是那一条），不把整张表并起来——表比候选预算长时并集收不下覆盖集，每处引用都判红；
+// 并集按定义缓存，同一张表被成千上万处运行期下标引用时只并一次（以前每处引用都把整张表并一遍、
+// 再逐窗口收覆盖集，耗时是「表长 × 引用数」，生成的文案表让守卫跑不完）。
+test("picking an element reads the slot at a literal index and unions a table once", { timeout: 20_000 }, () => {
+  const big = Array.from({ length: MAX_VARIANTS + 1 }, (_, i) => `'entry number ${i} of the table'`).join(", ");
+  const table = `const List<String> kT = [${big}];`;
+  for (const [use, want] of [
+    ["'a${kT[3]}'", "aentry number 3 of the table"],
+    ["'a${kT[0x10]}'", "aentry number 16 of the table"],
+    ["'a${kT.first}'", "aentry number 0 of the table"],
+    [`'a\${kT.last}'`, `aentry number ${MAX_VARIANTS} of the table`],
+    ["'a${kT.elementAt(5)}'", "aentry number 5 of the table"],
+  ]) {
+    const got = dartStringExpressions(`${table} final k = ${use};`);
+    assert.deepEqual(got.unfoldable, [], use);
+    assert.ok(got.literals.includes(want), use);
+    assert.ok(!got.literals.includes("aentry number 1 of the table"), use);
+  }
+  // 运行期下标、形状随运行期变（集合 if / for、展开运行期集合）照旧取各槽位的并集。
+  const union = (src) => dartStringExpressions(src).literals;
+  assert.ok(union("const t = ['x', 'y']; final k = 'a${t[i]}';").includes("ay"));
+  assert.ok(union("const t = [if (c) 'x', 'y']; final k = 'a${t[0]}';").includes("ay"));
+  assert.ok(union("const t = [...?o, 'y']; final k = 'a${t[0]}';").includes("ay"));
+  // 形状定死的已知列表展开进来，位置照样算得出。
+  const spread = union("const p = ['x', 'y']; const t = ['w', ...p]; final k = 'a${t[2]}';");
+  assert.ok(spread.includes("ay") && !spread.includes("ax"), JSON.stringify(spread));
+  // 同一张收不下覆盖集的表（互不相同的短串）被几千处运行期下标引用：每处都判红（值看不见），但表
+  // 只并一次——实测 0.3 秒；每处引用各并一遍时是 60 秒。
+  const shortTable = `const List<String> kS = [${Array.from({ length: 4 * MAX_VARIANTS }, (_, i) => `'v${i}'`).join(", ")}];`;
+  const refs = Array.from({ length: 3000 }, (_, i) => `final k${i} = '${i}:\${kS[j]}';`).join("\n");
+  const reds = dartStringExpressions(`${shortTable}\n${refs}`).unfoldable.filter((text) => text.endsWith("${kS[j]}'"));
+  assert.equal(reds.length, 3000);
+});
+
+// 扫源码的守卫只看 git 管的源文件：被忽略的生成物（gen_i18n 的 strings.g.dart）不在里面，
+// 刚写还没 add 的源文件在里面。
+test("source scans read the files git tracks or would track, not ignored build outputs", () => {
+  const files = sourceDartFiles(FUSHI_LIB);
+  assert.ok(files.length > 1000, String(files.length));
+  assert.ok(files.includes("src/media/audiobook/audiobook_bridge.dart"));
+  assert.ok(!files.includes("i18n/strings.g.dart"));
+  const ignored = execFileSync("git", ["check-ignore", "--no-index", "-v", "i18n/strings.g.dart"], { cwd: FUSHI_LIB, encoding: "utf8" });
+  assert.match(ignored, /strings\.g\.dart/);
 });
 
 test("names in Dart string expressions are traced through parts, imports and exports", () => {
@@ -828,14 +909,9 @@ test("work queued with whenInitialRestoreSettled runs once, after the restore re
 
 const FUSHI = fileURLToPath(new URL("../../fushi/", import.meta.url));
 
+/** `dir` 下扩展名是 `ext` 的源文件（绝对路径，见 [gitSourceFiles]）。 */
 function sourceFiles(dir, ext) {
-  const out = [];
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name);
-    if (statSync(path).isDirectory()) out.push(...sourceFiles(path, ext));
-    else if (name.endsWith(ext)) out.push(path);
-  }
-  return out;
+  return gitSourceFiles(dir, ext).map((path) => join(dir, path));
 }
 
 /** 三种 mode 下 `window.fushiReader` 上全部方法名的并集（运行时解析，不靠手抄）。 */
@@ -1071,4 +1147,93 @@ test("only core maps C.viewMode to a mode; nothing else in the engine reads it",
     }
   }
   assert.deepEqual(readers, [`${join("assets", "reader_engine", "core.js")}: return C.viewMode;`]);
+});
+
+test("continuous: small trackpad gestures only cross chapters at a real boundary", async () => {
+  const { window, calls, dispose } = await installEngine("continuous");
+  try {
+    const root = window.document.scrollingElement || window.document.documentElement;
+    root.scrollTop = 50;
+    window.scrollBy = ({ top }) => {
+      root.scrollTop = Math.max(0, Math.min(100, Math.round(root.scrollTop + top)));
+    };
+    let now = window.Date.now();
+    window.Date.now = () => now;
+    const swipe = (deltaY) => {
+      now += 2000;
+      window.document.dispatchEvent(new window.WheelEvent("wheel", {
+        deltaX: 0.01, deltaY, cancelable: true, bubbles: true,
+      }));
+    };
+    const turns = () => calls.filter(([name]) => name === "onBoundarySwipe").map(([, dir]) => dir);
+    swipe(1);
+    assert.equal(root.scrollTop, 51);
+    swipe(-0.2);
+    assert.deepEqual(turns(), []);
+    root.scrollTop = 99;
+    swipe(3);
+    assert.equal(root.scrollTop, 100);
+    assert.deepEqual(turns(), []);
+    swipe(0.2);
+    root.scrollTop = 0;
+    swipe(-1);
+    assert.deepEqual(turns(), ["forward", "backward"]);
+  } finally {
+    dispose();
+  }
+});
+
+test("continuous vertical-rl: small trackpad gestures only cross chapters at a real boundary", async () => {
+  const { window, calls, dispose } = await installEngine("continuous");
+  try {
+    window.document.body.style.writingMode = "vertical-rl";
+    assert.equal(window.fushiReader.isVertical(), true, "jsdom must report vertical-rl");
+    // vertical-rl：章首 scrollX = 0，往后读为负，章末 = -100。
+    let x = -50;
+    Object.defineProperty(window, "scrollX", { get: () => x, configurable: true });
+    window.scrollBy = ({ left }) => {
+      x = Math.max(-100, Math.min(0, Math.round(x + left)));
+    };
+    let now = window.Date.now();
+    window.Date.now = () => now;
+    const swipe = (deltaY) => {
+      now += 2000;
+      window.document.dispatchEvent(new window.WheelEvent("wheel", {
+        deltaX: 0.01, deltaY, cancelable: true, bubbles: true,
+      }));
+    };
+    const turns = () => calls.filter(([name]) => name === "onBoundarySwipe").map(([, dir]) => dir);
+    swipe(1);
+    assert.equal(x, -51, "forward 1px moves toward the chapter end");
+    swipe(-0.2);
+    assert.deepEqual(turns(), [], "sub-pixel first tick in mid chapter must not cross");
+    x = -99;
+    swipe(3);
+    assert.equal(x, -100);
+    assert.deepEqual(turns(), [], "scrolling to the boundary is not crossing it");
+    swipe(0.2);
+    x = 0;
+    swipe(-1);
+    assert.deepEqual(turns(), ["forward", "backward"]);
+  } finally {
+    dispose();
+  }
+});
+
+test("continuous paginate and wheel share one try-scroll primitive: a 1px step counts as moved", async () => {
+  const { window, dispose } = await installEngine("continuous");
+  try {
+    const root = window.document.scrollingElement || window.document.documentElement;
+    root.scrollTop = 99;
+    window.scrollBy = ({ top }) => {
+      root.scrollTop = Math.max(0, Math.min(100, Math.round(root.scrollTop + top)));
+    };
+    const tried = window.fushiReader.tryScrollAlongAxis(500);
+    assert.deepEqual({ ...tried }, { before: 99, after: 100, moved: true });
+    root.scrollTop = 99;
+    assert.equal(window.fushiReader.paginate("forward"), "scrolled", "1px left is still a real scroll, not the limit");
+    assert.equal(root.scrollTop, 100);
+  } finally {
+    dispose();
+  }
 });

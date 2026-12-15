@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "ホストに使用できる AI プロバイダーがありません（または選択したものが削除されました）。ホストで設定してください",
   "ai_error_relay_operation_unsupported": "インターコネクトホストのプロバイダーではこの操作はできません（転送されるのはチャットリクエストのみです）",
   "ai_error_relay_unavailable": "このデバイスは AI 用のインターコネクトホストに接続できません",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API キーが拒否されました",
   "ai_error_unsupported_protocol": "このプロバイダーのプロトコルには文字起こしエンドポイントがありません（OpenAI 互換のプロバイダーを使用してください）",
   "ai_feature_acquire": "AI ダウンロード",

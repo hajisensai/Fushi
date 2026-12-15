@@ -454,6 +454,22 @@ class LocalAnkiSourceNoteLocation extends AnkiSourceNoteLocation {
   const LocalAnkiSourceNoteLocation();
 }
 
+/// The source note could not be resolved or edited at runtime: the source
+/// identity matches more than one note, the backend handed back a malformed
+/// candidate, or the paired device answered with a failure / not at all.
+///
+/// A runtime state, not a programming error: receivers (the mining pre-check,
+/// source review) catch this type instead of branching on `StateError`
+/// (fushi_lints `fushi_no_state_error_receiver`, BUG-5724).
+class AnkiSourceNoteException implements Exception {
+  const AnkiSourceNoteException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// Immutable original fields, bound to an unambiguous source marker.
 class AnkiSourceNote {
   AnkiSourceNote({

@@ -9,6 +9,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_profile_departure.dart'
+    show SrsProfileDeparture;
 import 'package:fushi_engine/srs/srs_profile_link.dart' show SrsRemoteProfile;
 
 import 'package:fushi/src/models/app_model.dart';
@@ -219,6 +221,72 @@ Future<SrsProfileConflictChoice?> showSrsProfileConflictDialog(
     ],
   ),
 );
+
+/// 离开通知一行的副标题：被删的配置名（有才显示）+ 删除时刻（那台设备的时钟，换成本机时区）。
+String srsLeaveNoticeSubtitle(SrsProfileDeparture n) {
+  String two(int v) => v.toString().padLeft(2, '0');
+  final DateTime d = DateTime.fromMillisecondsSinceEpoch(n.at).toLocal();
+  final String when =
+      '${d.year}-${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+  return <String>[
+    if (n.profileName.isNotEmpty)
+      t.srs_sync_departure_profile(name: n.profileName),
+    t.srs_sync_departure_deleted_at(date: when),
+  ].join(' · ');
+}
+
+/// 别的设备删掉了使用这份复习库的配置（`srs_profile_departure.dart` 的离开通知）：告诉用户是哪台设备、什么
+/// 时候删的，并说明本机的数据没有动。只是提醒，不提供「本机也删」的按钮——删配置要走配置管理里带备份的那条
+/// 流程。返回 true = 用户确认看过了（之后不再提醒）；「稍后」/ 关掉返回 false。
+Future<bool> showSrsLeaveNoticeDialog(
+  BuildContext context,
+  List<SrsProfileDeparture> notices,
+) async =>
+    await showAppDialog<bool>(
+      context: context,
+      builder: (BuildContext dialogContext) => FushiAlertDialog(
+        icon: const FushiDialogHeroIcon(icon: FushiIcons.cloudSync),
+        title: Text(t.srs_sync_departure_title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Text(t.srs_sync_departure_body),
+            const SizedBox(height: 8),
+            // 与冲突弹窗的候选行同一约束：只用普通 Text（AlertDialog 用 IntrinsicWidth 量内容）。
+            for (final SrsProfileDeparture n in notices)
+              FushiListItem(
+                key: ValueKey<String>('srs-leave-notice-${n.key}'),
+                leading: const FushiIcon(FushiIcons.devices),
+                title: Text(
+                  n.deviceName.isEmpty
+                      ? t.srs_sync_departure_unknown_device
+                      : n.deviceName,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(srsLeaveNoticeSubtitle(n)),
+                subtitleMaxLines: 3,
+              ),
+          ],
+        ),
+        actions: <Widget>[
+          FushiDialogAction(
+            label: t.srs_sync_profile_conflict_later,
+            kind: FushiDialogActionKind.secondary,
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+          ),
+          FushiDialogAction(
+            key: const ValueKey<String>('srs-leave-notice-acknowledge'),
+            label: t.srs_sync_departure_acknowledge,
+            kind: FushiDialogActionKind.primary,
+            // 弹出即聚焦「知道了」：键盘 / 手柄直接 Enter 确认，Esc 仍是「稍后」。
+            autofocus: true,
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+          ),
+        ],
+      ),
+    ) ??
+    false;
 
 /// 同步与历史页的说明：复习数据随已有的同步通道走（附两个分类的入口）。
 class SrsSyncSettingsNotice extends StatelessWidget {

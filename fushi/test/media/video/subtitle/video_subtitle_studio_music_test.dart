@@ -24,6 +24,8 @@ void main() {
     bool Function()? canSyncPlainText,
     bool fineTune = true,
     bool Function()? canSetCueStart,
+    bool setEnd = false,
+    bool Function()? canSetCueEnd,
   }) async {
     tester.view
       ..physicalSize = const Size(900, 1600)
@@ -64,6 +66,11 @@ void main() {
                               calls.add('start ${c.sentenceIndex} $ms')
                         : null,
                     canSetCueStart: canSetCueStart,
+                    setCueEnd: setEnd
+                        ? (AudioCue c) async =>
+                              calls.add('end ${c.sentenceIndex}')
+                        : null,
+                    canSetCueEnd: canSetCueEnd,
                   ),
                 ),
                 child: const Text('open'),
@@ -134,6 +141,25 @@ void main() {
     await tester.tap(byKey('video-subtitle-studio-set-start-4000'));
     await tester.pumpAndSettle();
     expect(calls, <String>['start 1 4200']);
+  });
+
+  // 反馈 N1s4veFrjT：逐句表格把这一句的终点设到播放头。
+  testWidgets('per-line set-end button hands the line to setCueEnd', (
+    WidgetTester tester,
+  ) async {
+    final List<String> calls = await pump(tester, setEnd: true);
+    await tester.tap(byKey('video-subtitle-studio-set-end-1000'));
+    await tester.pumpAndSettle();
+    expect(calls, <String>['end 0']);
+  });
+
+  testWidgets('no set-end button unless the track can change line ends', (
+    WidgetTester tester,
+  ) async {
+    await pump(tester);
+    expect(byKey('video-subtitle-studio-set-end-1000'), findsNothing);
+    await pump(tester, setEnd: true, canSetCueEnd: () => false);
+    expect(byKey('video-subtitle-studio-set-end-1000'), findsNothing);
   });
 
   testWidgets('no per-line button when the track cannot be fine-tuned', (

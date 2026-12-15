@@ -360,6 +360,7 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
         // BUG-1289：字幕轨选择器的显示标签合成（可读语言名 + ASR/翻译标注）。
         youtubeCaptionTrackLabel,
         YoutubeVariantSet,
+        YoutubeVideoVariant,
         isYoutubeUrl,
         youtubeVideoIdOrNull,
         YoutubeManifestException;
@@ -518,6 +519,7 @@ import 'package:fushi/src/media/video/subtitle/subtitle_search_seed.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_series_season.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_folder_memory.dart';
 import 'package:fushi/src/pages/implementations/subtitle_workbench_page.dart';
+import 'package:fushi/src/media/video/video_quality_menu.dart';
 import 'package:fushi/src/media/video/video_quick_settings_host.dart';
 import 'package:fushi/src/media/video/video_quick_settings_sheet.dart';
 // 前缀：fushi_engine 的文件名解析器也导出了一个 VideoGroup。
@@ -564,6 +566,7 @@ import 'package:fushi/src/prefs/pref_providers.dart'
     show activeStatCalendarProvider, activeStatCalendarReader;
 import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_source_playback.dart';
+import 'package:fushi/src/presence/presence_work_links.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart'
@@ -632,6 +635,7 @@ import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show
         FushiFloatingTopBar,
         FushiToolbarButton,
+        fushiBackToolbarItem,
         FushiToolbarItem,
         fushiFloatingToolbarPalette,
         kFushiFloatingToolbarEdgeMargin;
@@ -3980,7 +3984,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _currentSubtitleSourceValue = value;
     unawaited(_refreshPrimarySubtitleAlignment(value));
     // 手改字幕的覆盖层按「视频 + 字幕源」存：源一变就换成那一份（同上，挂在写入点）。
-    unawaited(_reloadSubtitleTextOverrides());
+    unawaited(_reloadSubtitleCueOverrides());
   }
 
   String? _currentSubtitleSourceValue;
@@ -7575,7 +7579,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     controller.onCuesReplaced = (List<AudioCue> cues) {
       // 换上了一份新字幕（换集 / 重载 / 换源）：按此刻的「视频 + 字幕源」重读手改
       // 覆盖。字幕源指针常在 setCues 之后才写，那次写入会再触发一次，序号只认最后一次。
-      unawaited(_reloadSubtitleTextOverrides());
+      unawaited(_reloadSubtitleCueOverrides());
     };
     controller.onEmbeddedSubtitleAutoLoadPending =
         _handleEmbeddedSubtitleAutoLoadPending;
@@ -8099,42 +8103,29 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
     if (_presenceUid != uid) {
       _presenceUid = uid;
-      unawaited(_resolveVideoPresenceCover(uid));
+      unawaited(_resolveVideoPresenceLinks(uid));
     }
   }
 
-  /// 刮削到的海报远程地址（`video_metadata_images` 的 poster，作品挂在合集或单视频上）；
-  /// 本地封面不报。
-  Future<void> _resolveVideoPresenceCover(String uid) async {
+  /// 刮削源的公开封面与条目页（判定在 [resolveVideoPresenceLinks]），查到后补进动态。
+  Future<void> _resolveVideoPresenceLinks(String uid) async {
     try {
-      final FushiDatabase db = appModel.database;
-      final int? collectionId = widget.playlistCollectionId;
-      final VideoMetadataWorkRow? work =
-          (collectionId == null
-              ? null
-              : await db.resolveVideoMetadataWorkForCollection(collectionId)) ??
-          await db.getVideoMetadataWorkByBook(uid);
-      if (work == null) return;
-      final List<VideoMetadataImageRow> images = await db
-          .getVideoMetadataImages(workId: work.id);
-      final List<VideoMetadataImageRow> posters =
-          images.where((VideoMetadataImageRow i) => i.kind == 'poster').toList()
-            ..sort(
-              (VideoMetadataImageRow a, VideoMetadataImageRow b) =>
-                  a.position.compareTo(b.position),
-            );
-      Uri? cover;
-      for (final VideoMetadataImageRow poster in posters) {
-        cover = presenceRemoteCoverUrl(poster.remoteUrl);
-        if (cover != null) break;
+      final VideoPresenceLinks found = await resolveVideoPresenceLinks(
+        appModel.database,
+        bookUid: uid,
+        collectionId: widget.playlistCollectionId,
+      );
+      if ((found.cover == null && found.page == null) ||
+          !mounted ||
+          _presenceUid != uid) {
+        return;
       }
-      if (cover == null || !mounted || _presenceUid != uid) return;
-      final Uri found = cover;
       _presence.updateBase(
-        (PresenceActivity base) => presenceWithCover(base, found),
+        (PresenceActivity base) =>
+            base.withScrapedLinks(cover: found.cover, page: found.page),
       );
     } on Object catch (e, st) {
-      ErrorLogService.instance.log('VideoFushiPage.presenceCover', e, st);
+      ErrorLogService.instance.log('VideoFushiPage.presenceLinks', e, st);
     }
   }
 
@@ -12280,7 +12271,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       case VideoControlItem.playPause:
         return Icons.play_arrow_rounded;
       case VideoControlItem.back:
-        return Icons.arrow_back;
+        return FushiIcons.back;
       case VideoControlItem.immersiveLock:
         return _immersiveLocked.value
             ? Icons.lock_outline
@@ -14175,6 +14166,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       qualityOptionCount: _qualityOptionCount,
       qualityCurrentLabel: _qualityCurrentLabel,
       onOpenQuality: _hasQualityMenu ? _showQualityMenu : null,
+      qualityMenu: _hasQualityMenu ? _qualityMenu : null,
+      onSelectQuality: _hasQualityMenu ? _selectQualityChoice : null,
       // TODO-1351：轨切换收进设置面板对应 tab（音频轨在「音频」、字幕轨在「字幕」顶部），
       // 由页面构建内容（复用既有切轨/切源方法与数据），删掉外面浮的轨切换侧栏。
       audioTrackSection: _controller != null

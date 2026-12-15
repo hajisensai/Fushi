@@ -60,7 +60,7 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
-import 'package:fushi/src/mining/immersion_capture_channel.dart'
+import 'package:fushi/src/mining/immersion_capture.dart'
     show ImmersionCaptureResult, transcodeClipToCapture;
 import 'package:fushi/src/mining/immersion_mining_engine.dart';
 import 'package:fushi/src/mining/mining_image_mode_target.dart';

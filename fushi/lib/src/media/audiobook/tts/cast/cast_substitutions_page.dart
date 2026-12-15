@@ -12,6 +12,10 @@
 /// 「查找人名读法」（[CastSubstitutionsPage.findReadings]，漫画制作台提供）：给待复核的
 /// 人名条目（含角色表里还没进表的名字）找有出处的读法，出处并进条目后只显示为建议，
 /// 逐条点「采用」才填进读法生效（拍板 TW9ete_FHX 第三期）。
+///
+/// 同一写法、不同角色不同读法（BUG-5271 缺口 2）：人名条目可以选「这是谁的名字」，
+/// 同一写法各角色一条；这样的条目标题带角色名，副标题说明按每句指的是谁来念。逐句
+/// 的判定在制作台做（`cast_name_referent_pass.dart`）。
 library;
 
 import 'dart:async';
@@ -144,6 +148,28 @@ class _CastSubstitutionsPageState extends State<CastSubstitutionsPage> {
       trim: false,
     );
     if (source == null || source.isEmpty || !mounted) return null;
+    // 人名条目：这是谁的名字（同一写法可以各角色一条）。没有角色表就不问，不限角色。
+    String? owner = current?.character;
+    if (name && widget.roster.isNotEmpty) {
+      final (String?,)? picked = await showFushiChoiceDialog<(String?,)>(
+        context: context,
+        title: t.tts_substitutions_name_owner,
+        message: source,
+        icon: FushiIcons.person,
+        selected: (owner,),
+        options: <FushiChoiceOption<(String?,)>>[
+          FushiChoiceOption<(String?,)>(
+            value: (null,),
+            label: t.tts_substitutions_name_owner_any,
+          ),
+          for (final TtsCastCharacter c in widget.roster)
+            if (c.name != kTtsNarrator && c.name != kTtsUnknown)
+              FushiChoiceOption<(String?,)>(value: (c.name,), label: c.name),
+        ],
+      );
+      if (picked == null || !mounted) return null;
+      owner = picked.$1;
+    }
     final String label = name
         ? t.tts_substitutions_name_reading
         : t.tts_substitutions_replacement;
@@ -163,10 +189,18 @@ class _CastSubstitutionsPageState extends State<CastSubstitutionsPage> {
     );
     if (replacement == null || !mounted) return null;
     if (current != null) {
-      return current.copyWith(source: source, replacement: replacement);
+      final CastTextSubstitution edited = current.copyWith(
+        source: source,
+        replacement: replacement,
+      );
+      return owner == edited.character ? edited : edited.withCharacter(owner);
     }
     return name
-        ? CastTextSubstitution.name(written: source, reading: replacement)
+        ? CastTextSubstitution.name(
+            written: source,
+            reading: replacement,
+            character: owner,
+          )
         : CastTextSubstitution(source: source, replacement: replacement);
   }
 
@@ -320,9 +354,13 @@ class _CastSubstitutionsPageState extends State<CastSubstitutionsPage> {
     ],
   );
 
-  /// 一条的副标题：问题 > 人名待填读法（有建议 / 出处冲突 / 无）> 支持当前读法的出处 >
-  /// 人名所属角色。
-  String? _subtitle(CastTextSubstitution e, CastSubstitutionProblem? problem) {
+  /// 一条的副标题：问题 > 人名待填读法（有建议 / 出处冲突 / 无）> 几个角色共用的写法
+  /// （按每句指的是谁来念）> 支持当前读法的出处 > 人名所属角色。
+  String? _subtitle(
+    CastTextSubstitution e,
+    CastSubstitutionProblem? problem, {
+    required bool shared,
+  }) {
     if (problem != null) return castSubstitutionProblemText(problem);
     if (!e.isName) return null;
     if (e.isPendingName) {
@@ -340,6 +378,12 @@ class _CastSubstitutionsPageState extends State<CastSubstitutionsPage> {
       }
       return t.tts_substitutions_name_pending;
     }
+    if (shared) {
+      final String? owner = e.character;
+      return owner == null
+          ? t.tts_substitutions_name_shared_any
+          : t.tts_substitutions_name_shared(name: owner);
+    }
     // 只在读法与某条出处一致时显示出处：手填了别的读法时那条出处不是它的来源。
     final CastNameEvidence? source = e.evidenceForReading;
     if (source != null) {
@@ -353,12 +397,19 @@ class _CastSubstitutionsPageState extends State<CastSubstitutionsPage> {
         : t.tts_substitutions_name_character(name: who);
   }
 
-  Widget _row(int index, CastSubstitutionProblem? problem) {
+  Widget _row(
+    int index,
+    CastSubstitutionProblem? problem, {
+    required bool shared,
+  }) {
     final CastTextSubstitution e = _table[index];
     final String replacement = e.replacement.isEmpty
         ? (e.isName ? '?' : '∅')
         : e.replacement;
-    final String? subtitle = _subtitle(e, problem);
+    final String? subtitle = _subtitle(e, problem, shared: shared);
+    // 几个角色共用的写法：标题带上是谁的（待填读法的那条也分得清）。
+    final String? owner = shared ? e.character : null;
+    final String source = owner == null ? e.source : '${e.source} ($owner)';
     final bool canAccept = e.isPendingName && e.suggestedReading != null;
     return FushiPressScale(
       enabled: !_busy,
@@ -371,7 +422,7 @@ class _CastSubstitutionsPageState extends State<CastSubstitutionsPage> {
               ? FushiIcons.person
               : FushiIcons.swap,
         ),
-        title: Text('${e.source}  →  $replacement'),
+        title: Text('$source  →  $replacement'),
         subtitle: subtitle == null ? null : Text(subtitle),
         onTap: _busy ? null : () => unawaited(_edit(index)),
         trailing: Row(
@@ -414,6 +465,9 @@ class _CastSubstitutionsPageState extends State<CastSubstitutionsPage> {
     final double inset = settingsDetailHorizontalInset(context);
     final Map<int, CastSubstitutionProblem> problems =
         validateCastSubstitutions(_table);
+    final Set<String> sharedNames = CastNameAmbiguity(
+      _table,
+    ).candidates.keys.toSet();
     final int extra = _table.isEmpty ? 2 : 1;
     return SettingsKitScaffold(
       title: t.tts_substitutions_title,
@@ -451,7 +505,17 @@ class _CastSubstitutionsPageState extends State<CastSubstitutionsPage> {
                     ),
                   );
                 }
-                return _row(index - 1, problems[index - 1]);
+                final CastSubstitutionProblem? problem = problems[index - 1];
+                final CastTextSubstitution e = _table[index - 1];
+                return _row(
+                  index - 1,
+                  problem,
+                  shared:
+                      problem == null &&
+                      e.isName &&
+                      e.enabled &&
+                      sharedNames.contains(e.source),
+                );
               }),
             ),
           ),

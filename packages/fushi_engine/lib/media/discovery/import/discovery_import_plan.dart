@@ -20,7 +20,7 @@ final Set<String> kDiscoverySubtitleExtensions = <String>{
   for (final String ext in kAudiobookSubtitleExtensions) '.$ext',
 };
 
-/// 需要先解压的压缩包扩展名。zip / 7z 由原生库解，rar 依赖 7-Zip 命令行。分卷包的
+/// 需要先解压的压缩包扩展名。zip / 7z / rar 都由原生库 `fushi_compute` 解。分卷包的
 /// 第一卷（`book.7z.001`）另由 [isDiscoveryArchivePath] 认，后续卷不算（随第一卷解开）。
 const Set<String> kDiscoveryArchiveExtensions = <String>{'.zip', '.7z', '.rar'};
 
@@ -87,7 +87,8 @@ enum DiscoveryImportBlocker {
   /// 游戏包里找不到可执行文件。
   gameNoExecutable,
 
-  /// RAR 需要 7-Zip 命令行而本机没有（zip / 7z 由原生库解，五端都有）。
+  /// 历史原因码，新代码不再产生：RAR 曾经要靠外部 7-Zip 命令行、本机没有时报它。RAR 现在与
+  /// zip / 7z 一样由原生库解（五端都有）。原因码按名字落库 / 上报，旧记录还要认得出，所以不删。
   archiveToolMissing,
 
   /// 解压失败（损坏 / 不安全的条目路径 / 超限等）。
@@ -104,7 +105,8 @@ enum DiscoveryImportBlocker {
   /// 分卷包拼不全（缺卷，或拿到的不是第一卷 `.001`）。追加在末尾，理由同上。
   archiveVolumesMissing,
 
-  /// 本机的 7-Zip 版本过旧（低于 24.03），解不了 RAR。追加在末尾，理由同上。
+  /// 历史原因码，新代码不再产生（本机 7-Zip 版本过旧、解不了 RAR），理由同
+  /// [archiveToolMissing]。
   archiveToolOutdated,
 
   /// 文档本身打不开（PDF 损坏 / 加密 / 没有页）：内容问题，重试也不会好。追加在末尾，理由同上。

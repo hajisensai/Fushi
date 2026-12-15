@@ -11,6 +11,7 @@
 import 'dart:io';
 import 'dart:math';
 
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_export.dart';
 import 'package:fushi_core/fushi_core.dart' show SrsCardCacheRow;
@@ -253,7 +254,7 @@ void main() {
     late SrsNoteFieldPlan plan;
     expect(
       await maxRead(
-        () async => plan = await srsPlanCardType(s, ids, SrsCardType.sentence),
+        () async => plan = await srsPlanCardType(s, ids, CardType.sentence),
       ),
       lessThanOrEqualTo(kSrsNoteViewsMax),
     );

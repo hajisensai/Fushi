@@ -13,6 +13,8 @@
 /// 只还原之后没被别人动过的字段，被动过的保留现值并列出来（srs_edit_undo.dart）。
 library;
 
+import 'package:fushi_anki/fushi_anki_core.dart'
+    show CardType, CardTypeSwitches;
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi_engine/srs/srs_browse_ops.dart';
@@ -22,51 +24,8 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 ///
 /// 与卡面的判定（`srsFushiFrontKind`，`fushi/lib/src/srs/srs_fushi_card_plan.dart`）同一语义与优先级：
 /// 例句卡 > 单词 + 例句 > 点击卡 > 听音卡 > 单词卡。
-enum SrsCardType {
-  /// 正面只有单词（四个开关全空）。
-  word(null),
-
-  /// 正面只有例句。
-  sentence('IsSentenceCard'),
-
-  /// 正面单词 + 例句（Fushi 卡片新制卡的默认）。
-  wordAndSentence('IsWordAndSentenceCard'),
-
-  /// 正面单词，点一下展开例句。
-  click('IsClickCard'),
-
-  /// 正面播例句音频、例句里目标词遮住。
-  audio('IsAudioCard');
-
-  const SrsCardType(this.flagField);
-
-  /// 打开的那个开关字段；[word] 没有。
-  final String? flagField;
-
-  /// wire 名（控制通道参数）：`word` / `sentence` / `word-and-sentence` / `click` / `audio`。
-  String get wire => switch (this) {
-    SrsCardType.wordAndSentence => 'word-and-sentence',
-    _ => name,
-  };
-
-  static SrsCardType? tryParse(String? raw) {
-    for (final SrsCardType t in values) {
-      if (t.wire == raw || t.name == raw) return t;
-    }
-    return null;
-  }
-}
-
-/// 四个卡型开关字段（顺序 = 卡面判定优先级）。
-const List<String> kSrsCardTypeFlagFields = <String>[
-  'IsSentenceCard',
-  'IsWordAndSentenceCard',
-  'IsClickCard',
-  'IsAudioCard',
-];
-
-/// 卡型开关写入的值（与 Lapis / Fushi 卡片默认制卡映射一致）。
-const String kSrsCardTypeFlagOn = 'x';
+// 卡型（`CardType`）与「哪个字段是哪个开关」（`CardTypeSwitches`，Lapis / Fushi 卡片 / Kiku /
+// Senren 都认）的唯一登记在 fushi_anki 的 card_type.dart：制卡设卡型、Fushi 卡面判正面卡型同一份。
 
 /// 一个字段的一处修改。
 class SrsNoteFieldChange {
@@ -215,24 +174,22 @@ Future<SrsNoteFieldPlan> _plan(
   );
 }
 
-/// 设卡型：打开 [type] 对应的开关（写 [kSrsCardTypeFlagOn]），关掉其余三个。笔记类型一个开关
-/// 字段都没有（不是 Lapis 系模板）的笔记跳过。
+/// 设卡型：打开 [type] 对应的开关、关掉其余开关（[CardTypeSwitches.valuesFor]）。笔记类型没有
+/// [type] 的开关（不是 Lapis 系 / Senren 模板，或 Senren 设点击卡）的笔记跳过——不能只清空其余开关、
+/// 把卡悄悄变成单词卡。
 Future<SrsNoteFieldPlan> srsPlanCardType(
   SrsCollection store,
   Iterable<String> noteIds,
-  SrsCardType type,
+  CardType type,
 ) => _plan(store, noteIds, (SrsNoteView note, SrsNoteTypeView nt) {
-  final Map<String, String> next = <String, String>{};
-  for (final String flag in kSrsCardTypeFlagFields) {
-    final SrsFieldDef? f = srsFieldByName(nt, flag);
-    if (f == null) continue;
-    next[f.id] = flag == type.flagField ? kSrsCardTypeFlagOn : '';
-  }
-  // 要打开的开关在这个类型里不存在：设不成，跳过（不能只清空其余开关、把卡变成单词卡）。
-  if (next.isEmpty) return null;
-  final String? on = type.flagField;
-  if (on != null && srsFieldByName(nt, on) == null) return null;
-  return next;
+  final Map<String, String>? values = CardTypeSwitches.of(
+    nt.fields.map((SrsFieldDef f) => f.name),
+  ).valuesFor(type);
+  if (values == null) return null;
+  return <String, String>{
+    for (final MapEntry<String, String> e in values.entries)
+      srsFieldByName(nt, e.key)!.id: e.value,
+  };
 });
 
 /// 把字段 [fieldName] 设成 [value]（空串 = 清空）。

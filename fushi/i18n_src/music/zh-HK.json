@@ -499,6 +499,8 @@
   "music_plugin_subtitle": "插件 · v$version",
   "music_plugin_tags_show_all": "全部 $count 個標籤",
   "music_plugin_unplayable": "無法播放",
+  "music_plugin_view_wide_cards": "Wide cards",
+  "music_plugin_wide_card_subtitles": "Subs",
   "music_plugins_broken": "插件檔案被改動或不完整，請重新安裝",
   "music_plugins_cap_lyrics": "歌詞",
   "music_plugins_cap_lyrics_search": "歌詞來源",

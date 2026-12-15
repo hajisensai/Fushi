@@ -54,11 +54,15 @@ class AudiobookSession extends ChangeNotifier {
     required Duration Function() studyIdleTimeout,
     int Function() audioJumpThresholdSec = _defaultAudioJumpThresholdSec,
     int Function() imagePauseSec = _defaultImagePauseSec,
+    bool Function() pauseOnLookup = _defaultLookupSwitchOff,
+    bool Function() restartSentenceAfterLookup = _defaultLookupSwitchOff,
     MediaSessionSeat? mediaSeat,
     PresenceHub? presenceHub,
   }) : _presence = PresencePlaybackReporter(hub: presenceHub),
        _audioJumpThresholdSec = audioJumpThresholdSec,
        _imagePauseSec = imagePauseSec,
+       _pauseOnLookup = pauseOnLookup,
+       _restartSentenceAfterLookup = restartSentenceAfterLookup,
        _audioHandlerGetter = audioHandler,
        _showFloatingLyric = showFloatingLyric,
        _showMediaNotification = showMediaNotification,
@@ -128,6 +132,65 @@ class AudiobookSession extends ChangeNotifier {
   final int Function() _imagePauseSec;
 
   static int _defaultImagePauseSec() => kAudiobookImagePauseSecDefault;
+
+  /// 「查词时暂停」与「查词后从句首重播」（阅读器 / 视频 / 漫画共用的那两个设置）。
+  /// 闭包注入、每次查词现读。悬浮字幕点词开的查词卡据此按住 / 放开播放，见
+  /// [noteFloatingLyricLookupShown]。
+  final bool Function() _pauseOnLookup;
+  final bool Function() _restartSentenceAfterLookup;
+
+  static bool _defaultLookupSwitchOff() => false;
+
+  /// 悬浮字幕查词暂停时正在播的那一句：关卡后「从句首重播」跳回它。
+  AudioCue? _floatingLyricLookupCue;
+
+  /// 悬浮字幕点词的查词卡弹出来了：按「查词时暂停」按住播放。
+  ///
+  /// 悬浮字幕的查词卡都开在阅读器之外，阅读器页内弹窗那套「查词时暂停」管不到它
+  /// （BUG：悬浮字幕下查词不暂停）。三条来路汇到这一处：
+  /// - 桌面、阅读器不在场：app 级点词路由真要弹卡时（`routeFloatingLyricLookup` 的
+  ///   `onShown`）；
+  /// - 桌面、阅读器在场：阅读器的点词处理器把词交给全局查词卡之后；
+  /// - Android：原生浮窗自己拉起独立进程的查词窗，经 channel 回报 `lookupShown`。
+  ///
+  /// 账记在控制器的主播放器按住账里（[AudiobookPlayerController.holdForFloatingLyricLookup]），
+  /// 换书 / 停播时随控制器整份作废。
+  void noteFloatingLyricLookupShown() {
+    final AudiobookPlayerController? controller = _controller;
+    if (controller == null) return;
+    final AudioCue? cue = controller.currentCue;
+    if (controller.holdForFloatingLyricLookup(pause: _pauseOnLookup())) {
+      _floatingLyricLookupCue = cue;
+    }
+  }
+
+  /// 悬浮字幕点词的查词卡关掉了：放手，欠着续播就续上。关卡信号是进程级的（别的入口
+  /// 开的全局查词卡关掉也会来），没按着时控制器那边什么都不做。
+  void noteFloatingLyricLookupClosed() {
+    final AudioCue? cue = _floatingLyricLookupCue;
+    _floatingLyricLookupCue = null;
+    final AudiobookPlayerController? controller = _controller;
+    if (controller == null) return;
+    unawaited(
+      controller
+          .releaseFloatingLyricLookup(
+            restartAt: _restartSentenceAfterLookup() ? cue : null,
+          )
+          .catchError((Object e, StackTrace stack) {
+            ErrorLogService.instance.log(
+              'AudiobookSession.floatingLyricLookupResume',
+              e,
+              stack,
+            );
+          }),
+    );
+  }
+
+  /// 制卡后按「关闭弹窗、不续播」关卡之前：销掉悬浮字幕查词欠的续播。
+  void noteFloatingLyricLookupPauseDropped() {
+    _floatingLyricLookupCue = null;
+    _controller?.dropFloatingLyricLookupDebt();
+  }
 
   final FushiAudioHandler? Function() _audioHandlerGetter;
   final bool Function() _showFloatingLyric;
@@ -1061,6 +1124,10 @@ class AudiobookSession extends ChangeNotifier {
       onPreviousCue: () => _controller?.skipToPrevCue(),
       onNextCue: () => _controller?.skipToNextCue(),
       onClose: _onFloatingLyricClose,
+      // Android：原生浮窗自己拉起查词窗，显示 / 关闭经这两条回报。传方法 tear-off
+      // （同一会话恒相等），channel 据此区分「同一宿主重接线」与「换了宿主」。
+      onLookupShown: noteFloatingLyricLookupShown,
+      onLookupClosed: noteFloatingLyricLookupClosed,
       // 不接 onTogglePassThrough / onToggleTransparency：有声书的槽表里已经
       // **没有**这两颗按钮了（hook_toolbar_window.h 的 kAudiobookSlotActions）。
       //

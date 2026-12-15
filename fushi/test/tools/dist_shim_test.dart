@@ -758,7 +758,7 @@ void main() {
       <String, String>{'FAKE_RC': '255'},
     );
     expect(red.code, 255, reason: red.err);
-    expect(red.out, <String>['nonce=', '{"type":"done"}', '$exit 255']);
+    expect(red.out, <String>['nonce=', '{"type":"done"}', '', '$exit 255']);
     expect(red.err, isNot(contains(kDistTmpGoneMarker)));
 
     // The checkout's temp root is there now; an earlier batch's temp dir
@@ -1228,6 +1228,7 @@ wait "\$pid"
       // The last line says the analyzer's exit code (worker_proc.sh
       // wp_exit, BUG-5974), after everything it printed.
       expect(dOut.removeLast(), '$kDistExitMarker 0123456789abcdef 3');
+      expect(dOut.removeLast(), isEmpty, reason: 'worker exit separator');
       expect(
         dOut[dOut.length - 2],
         'dart packages/fushi_engine analyze --fatal-infos ../../packages/fushi_core/lib '
@@ -1247,6 +1248,7 @@ wait "\$pid"
       expect(f.exitCode, 1, reason: '${f.stderr}');
       final List<String> fOut = (f.stdout as String).trim().split('\n');
       expect(fOut.removeLast(), '$kDistExitMarker 0123456789abcdef 1');
+      expect(fOut.removeLast(), isEmpty, reason: 'worker exit separator');
       expect(
         fOut[fOut.length - 2],
         'flutter packages/fushi_engine analyze --no-pub --fatal-infos',

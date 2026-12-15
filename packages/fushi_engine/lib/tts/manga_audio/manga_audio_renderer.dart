@@ -738,6 +738,7 @@ class MangaAudioRenderer {
       probe,
       pageBlocks,
       substitutions: script.substitutions,
+      seriesRoster: script.seriesRoster,
     );
     final String text = texts.text;
     final int seed = req.seed ?? line.effectiveSeed(script.defaultSeed);
@@ -860,6 +861,7 @@ class MangaAudioRenderer {
       line,
       pageBlocks,
       substitutions: script.substitutions,
+      seriesRoster: script.seriesRoster,
     );
     final String text = texts.text;
     final String voice = mangaSynthVoiceFor(

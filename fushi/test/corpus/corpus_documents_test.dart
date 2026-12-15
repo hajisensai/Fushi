@@ -76,7 +76,7 @@ void main() {
     expect(
       corpusNormalizerSignature(
         dictionaries: dicts,
-        scanLength: FushiDicts.defaultScanLength,
+        scanLength: FushiDicts.unsuffixedCacheScanLength,
       ),
       legacy,
     );

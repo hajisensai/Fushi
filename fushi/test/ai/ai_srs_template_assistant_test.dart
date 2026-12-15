@@ -119,6 +119,40 @@ void main() {
     expect(s.front!.single.filter, SrsVisualFilter.cloze);
   });
 
+  test('挖空（masked）：正面字段块读写往返，背面 / 非字段块上丢弃；当前布局里的挖空喂给模型', () {
+    final AiSrsTemplateSuggestion s = _parse(<String, Object?>{
+      'front': <Object?>[
+        <String, Object?>{'kind': 'field', 'field': 'f1', 'masked': true},
+        <String, Object?>{'kind': 'text', 'text': '?', 'masked': true},
+      ],
+      'back': <Object?>[
+        <String, Object?>{'kind': 'field', 'field': 'f1', 'masked': 'true'},
+      ],
+    });
+    expect(s.front!.first.masked, isTrue);
+    expect(s.front![1].masked, isFalse);
+    expect(s.back!.single.masked, isFalse);
+    expect(
+      buildAiSrsTemplateSystemPrompt(isCloze: false),
+      contains('"masked"'),
+    );
+    final String user = buildAiSrsTemplateUserPrompt(
+      request: 'r',
+      noteTypeName: 'Mine',
+      fields: const <AiSrsFieldBrief>[],
+      currentFront: const <SrsVisualBlock>[
+        SrsVisualBlock(
+          id: 'b1',
+          kind: SrsVisualBlockKind.field,
+          fieldId: 'f1',
+          masked: true,
+        ),
+      ],
+      currentBack: null,
+    );
+    expect(user, contains('"masked":true'));
+  });
+
   test('提示词带上字段 id / 说明 / 样例与当前布局，枚举清单与解析器同源', () {
     final String system = buildAiSrsTemplateSystemPrompt(isCloze: false);
     for (final SrsVisualSize v in SrsVisualSize.values) {

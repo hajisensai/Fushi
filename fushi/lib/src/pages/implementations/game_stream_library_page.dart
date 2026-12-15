@@ -82,6 +82,8 @@ class GameStreamLibraryServices {
     required this.openSession,
     required this.readSettings,
     required this.writeSettings,
+    this.readLookupLayout,
+    this.writeLookupLayout,
     this.openInterconnectSettings,
     this.volumeBoostAvailable,
     this.clientId,
@@ -135,6 +137,8 @@ class GameStreamLibraryServices {
           ),
       readSettings: () => prefs.gameStreamVideoSettings,
       writeSettings: prefs.setGameStreamVideoSettings,
+      readLookupLayout: () => prefs.gameStreamLookupLayout,
+      writeLookupLayout: prefs.setGameStreamLookupLayout,
       openInterconnectSettings: _pushInterconnectSettings,
       volumeBoostAvailable: SecondScreenHost.forCurrentPlatform()?.available,
     );
@@ -147,6 +151,11 @@ class GameStreamLibraryServices {
   final GameStreamSessionOpener openSession;
   final GameStreamVideoSettings Function() readSettings;
   final Future<void> Function(GameStreamVideoSettings settings) writeSettings;
+
+  /// 本机的查词面板偏好（显隐 + 尺寸）。两者都给时，串流设置里出「台词与查词面板」
+  /// 开关：进串流前就能关掉台词；缺一个就不出这一行。
+  final GameStreamLookupLayout Function()? readLookupLayout;
+  final Future<void> Function(GameStreamLookupLayout layout)? writeLookupLayout;
 
   /// 空态「去配对」入口；null 时不出按钮。
   final Future<void> Function(BuildContext context)? openInterconnectSettings;
@@ -384,10 +393,21 @@ class _GameStreamLibraryPageState extends State<GameStreamLibraryPage> {
   }
 
   Future<void> _openSettings() async {
+    final Future<void> Function(GameStreamLookupLayout)? writeLookupLayout =
+        _services.writeLookupLayout;
+    final GameStreamLookupLayout? layout = writeLookupLayout == null
+        ? null
+        : _services.readLookupLayout?.call();
     final GameStreamVideoSettings? next = await showGameStreamSettingsSheet(
       context,
       initial: _services.readSettings(),
       volumeAvailable: _services.volumeBoostAvailable,
+      lookupPanelVisible: layout?.panelVisible,
+      onLookupPanelVisibleChanged: layout == null || writeLookupLayout == null
+          ? null
+          : (bool visible) => unawaited(
+              writeLookupLayout(layout.copyWith(panelVisible: visible)),
+            ),
     );
     if (next == null) return;
     await _services.writeSettings(next);

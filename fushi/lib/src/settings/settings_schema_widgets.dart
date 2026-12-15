@@ -500,7 +500,13 @@ class SettingsSchemaItem extends StatefulWidget
       onReset: reset == null
           ? null
           : () async {
-              await number.onChanged(settingsContext, clamp(reset));
+              final Future<void> Function(SettingsContext)? onReset =
+                  number.onReset;
+              if (onReset != null) {
+                await onReset(settingsContext);
+              } else {
+                await number.onChanged(settingsContext, clamp(reset));
+              }
               settingsContext.refresh();
             },
       onChanged: (String value) async {
@@ -660,6 +666,7 @@ class _CommitOnReleaseSliderState extends State<_CommitOnReleaseSlider> {
       label: item.label?.call(value),
       step: item.step,
       readout: item.titleReadout ? item.label?.call(value) : null,
+      stepButtons: item.stepButtons,
       onChanged: (double next) async {
         _dragSession++;
         setState(() => _dragValue = next);

@@ -9,6 +9,7 @@ import 'package:fushi/src/media/video/video_custom_action_bindings.dart';
 import 'package:fushi/src/media/video/video_danmaku_model.dart';
 import 'package:fushi/src/media/video/video_hdr_output.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
+import 'package:fushi/src/media/video/video_quality_menu.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
 import 'package:fushi/src/media/video/video_immersive_mode.dart';
@@ -84,6 +85,8 @@ class VideoQuickSettingsHost extends VideoSettingsHost {
     this.qualityOptionCount = 0,
     this.qualityCurrentLabel,
     this.onOpenQuality,
+    this.qualityMenu,
+    this.onSelectQuality,
     this.onDanmakuEnabledChanged,
     this.onDanmakuOnlineEnabledChanged,
     this.onDanmakuMaxActiveChanged,
@@ -251,6 +254,14 @@ class VideoQuickSettingsHost extends VideoSettingsHost {
   final int qualityOptionCount;
   final String? qualityCurrentLabel;
   final VoidCallback? onOpenQuality;
+
+  /// 画质菜单（[buildVideoQualityMenu] 算出、画质侧栏渲染的同一份；YouTube 流首次问
+  /// 时懒解析，同点开侧栏）。控制通道用；与 [onOpenQuality] 同时接线。
+  final Future<VideoQualityMenu> Function()? qualityMenu;
+
+  /// 切到 [VideoQualityChoice.id] 那一档（与侧栏点选同一个分派函数）；认不出的 id 抛
+  /// [ArgumentError]，置灰的档抛 [StateError]。
+  final Future<void> Function(String id)? onSelectQuality;
 
   // ── 弹幕（页面持久化 + 弹幕层即时刷新 / 实时预览）────────────────────────
   final Future<void> Function(bool value)? onDanmakuEnabledChanged;

@@ -14,6 +14,8 @@ import 'package:fushi_platform/fushi_channels.dart'
     show debugNoNativeChannelHost;
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;
+import 'package:fushi/src/utils/misc/backdrop_subject.dart'
+    show backdropSubjectCache;
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart'
     show resetInterconnectCapabilitiesCache;
@@ -211,8 +213,12 @@ bool _inFakeAsyncWidgetTest() =>
 /// pending`。以前每条挂封面的测试都得在末尾补 `pump(11 秒)`，新挂封面的测试一漏
 /// 就红（reader_remote_interconnect_test 两条）。不设超时后，加载不完的请求只是
 /// 一直挂着，卡面保持中性色；测取色本身的用例注入自己的 `CoverColorSchemeCache`。
+///
+/// 色块背景图的主体定位（进程级 [backdropSubjectCache]）同理：挂背景图的色块一
+/// 渲染就去分析，不设超时，算不完的背景图按原样靠结束侧铺。
 void installNoCoverSeedLoadTimeout() {
   coverColorSchemeCache.loadTimeout = null;
+  backdropSubjectCache.loadTimeout = null;
 }
 
 /// 主库开库后的入库后增强 worker（[debugLibraryEnrichmentWorkerEnabled]，视频缺封面抽帧

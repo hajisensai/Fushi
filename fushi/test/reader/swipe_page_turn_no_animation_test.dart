@@ -172,20 +172,17 @@ void main() {
     final String continuousBranch = wheelBlock.substring(guardIdx, swipeIdx);
     expect(
       continuousBranch,
-      contains('window.scrollBy({left: 0, top: wheelDelta'),
+      contains(
+        'r.tryScrollAlongAxis(vertical ? wheelDelta * sign : wheelDelta)',
+      ),
       reason:
-          'horizontal continuous wheel does a real window.scrollBy along scrollTop',
+          'continuous wheel does a real try-scroll through the shared primitive: '
+          'horizontal along scrollTop, vertical projects deltaY to the horizontal '
+          'axis (browser will not map vertical wheel to the horizontal axis)',
     );
     expect(
       continuousBranch,
-      contains('window.scrollBy({left: wheelDelta * sign'),
-      reason:
-          'vertical continuous wheel projects deltaY to a real horizontal '
-          'window.scrollBy (browser will not map vertical wheel to the horizontal axis)',
-    );
-    expect(
-      continuousBranch,
-      contains('var moved = Math.abs(after - before) > 1'),
+      contains('var moved = tried.moved'),
       reason: 'edge is decided by measured real movement, not geometry/clamp',
     );
     // 连续分支不得回传翻页 handler（90% 整屏跳页与原生滚动轴向冲突）；跨章走

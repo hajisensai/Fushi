@@ -259,10 +259,11 @@ void main() {
         start,
         handler.indexOf('private boolean openNote(', start),
       );
-      expect(
-        body,
-        contains('target.rebase(FlashCardsContract.Note.CONTENT_URI)'),
-      );
+      final String uris = File(
+        'android/app/src/main/java/app/fushi/reader/AnkiUris.java',
+      ).readAsStringSync();
+      expect(body, contains('AnkiUris.notes(target)'));
+      expect(uris, contains('.rebase(FlashCardsContract.Note.CONTENT_URI)'));
       // Same query literal as CardSourceLink.searchQueryForSourceId.
       expect(body, contains('"*:*sourceId=" + sourceId + "*"'));
       expect(body, contains('getColumnIndexOrThrow'));

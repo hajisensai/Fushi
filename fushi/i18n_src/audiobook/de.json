@@ -79,6 +79,7 @@
   "audiobook_page_end_pause": "Pause",
   "audiobook_page_end_title": "Audio am Seitenende",
   "audiobook_page_split_hint": "Gilt, wenn „Audio folgen“ an ist. Legt fest, wann umgeblättert wird, wenn ein Satz über zwei Seiten geht.",
+  "audiobook_page_split_line_advance": "Advance by lines",
   "audiobook_page_split_next_sentence": "Auf nächsten Satz warten",
   "audiobook_page_split_page_edge": "Am Seitenrand umblättern",
   "audiobook_page_split_title": "Seitenübergreifende Sätze",

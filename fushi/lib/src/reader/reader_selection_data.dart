@@ -21,6 +21,7 @@ class ReaderSelectionData {
     this.verticalWriting = false,
     this.mangaPageIndex,
     this.mangaSentenceGroup,
+    this.mangaSentenceTapOffset,
     this.audioCuePayload,
     this.fromHover = false,
     this.carriesLyricsCueContext = false,
@@ -58,6 +59,8 @@ class ReaderSelectionData {
         verticalWriting: json['verticalWriting'] as bool? ?? false,
         mangaPageIndex: (json['mangaPageIndex'] as num?)?.toInt(),
         mangaSentenceGroup: (json['mangaSentenceGroup'] as num?)?.toInt(),
+        mangaSentenceTapOffset: (json['mangaSentenceTapOffset'] as num?)
+            ?.toInt(),
         audioCuePayload: json['audioCuePayload'] as String?,
         fromHover: json['fromHover'] as bool? ?? false,
         carriesLyricsCueContext: json.containsKey('lyricsCueContext'),
@@ -127,6 +130,10 @@ class ReaderSelectionData {
   /// （制卡裁切用）；[rect] 是 WebView 视口像素，经过缩放 / 旋转 / 拆页后对不上原图。
   /// EPUB 与旧 payload 为 null。
   final int? mangaSentenceGroup;
+
+  /// 被点字在 [sentence]（漫画整句分组文本）里的 UTF-16 下标；漫画制卡据此把一整段 OCR
+  /// 截成含被点字的那一句。块没有字格 / 注音块 / EPUB / 旧 payload 为 null。
+  final int? mangaSentenceTapOffset;
 
   /// 这次选词来自指针扫过（Shift 悬停 / 悬停查词），而不是一次明确的点击 / 按键。
   ///

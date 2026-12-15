@@ -1139,6 +1139,22 @@ void main() {
     }
   });
 
+  test('清单自检拒掉没有任何平台原生侧的通道（BUG-5670）', () {
+    // 只有 Dart 半边的通道每次调用都是 MissingPluginException，调用点只能靠 catch 降级，
+    // 用户看到的是「功能静默不生效」。清单不给这种通道留登记位。
+    expect(
+      validateChannelSpecs(const <ChannelSpec>[
+        ChannelSpec(
+          'dartOnly',
+          'app.fushi.reader/dart_only',
+          doc: '',
+          platforms: <ChannelPlatform>[],
+        ),
+      ]),
+      <String>['dartOnly: platforms 为空（没有原生侧的通道不登记，连 Dart 半边一起删）'],
+    );
+  });
+
   test('生成物与清单一致（过期就跑 dart tool/gen_platform_channels.dart）', () {
     for (final MapEntry<String, String Function(List<ChannelSpec>)> out
         in kPlatformChannelOutputs.entries) {
@@ -1595,24 +1611,15 @@ void main() {
         ..._packageRoots,
       ]).where((File f) => f.path.endsWith('.dart')),
     );
-    // 已知死通道（BUG-5670）：原生侧仍注册、Dart 调用方已删。修掉后从这里移除。
-    const Set<String> knownDead = <String>{'cloudflareProxyBrowser'};
+    // 不设豁免表（BUG-5670）：原生侧还注册着、Dart 调用方已删的通道，连原生侧一起删。
     final List<String> unused = <String>[
       for (final ChannelSpec s in kChannelSpecs)
-        if (!knownDead.contains(s.id) &&
-            !RegExp(
-              '(FushiChannels|FushiPlatformViews)\\.${s.id}\\b',
-            ).hasMatch(dart))
+        if (!RegExp(
+          '(FushiChannels|FushiPlatformViews)\\.${s.id}\\b',
+        ).hasMatch(dart))
           s.id,
     ];
     expect(unused, isEmpty);
-    for (final String id in knownDead) {
-      expect(
-        RegExp('(FushiChannels|FushiPlatformViews)\\.$id\\b').hasMatch(dart),
-        isFalse,
-        reason: '$id 已有 Dart 调用方，从 knownDead 移除并关 BUG-5670 对应条',
-      );
-    }
   });
 
   test('清单声明的每个平台都有原生侧', () {

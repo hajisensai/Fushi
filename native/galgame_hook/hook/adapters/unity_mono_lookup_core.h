@@ -52,6 +52,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <string_view>
 
 #include "unity_mono_text.h"
 
@@ -80,6 +81,16 @@ inline constexpr uint32_t kMaxFieldOffset = 4096u;
 
 // ── extra embedding API used by the lookup (on top of MonoEmbeddingApi) ─────
 
+// Some Unity 6 IL2CPP players implement Object.GetInstanceID() without a
+// managed m_InstanceID. Only the IL2CPP facade knows the AOT calling convention.
+struct PlayerInstanceId {
+  using Getter = int32_t(FUSHI_UNITY_ICALL*)(void*, const void*);
+  Getter get = nullptr;
+  const void* method = nullptr;
+
+  bool Valid() const { return get != nullptr && method != nullptr; }
+};
+
 struct MonoLookupApi {
   void* (*class_get_field_from_name)(void* klass, const char* name) = nullptr;
   uint32_t (*field_get_offset)(void* field) = nullptr;
@@ -102,6 +113,7 @@ struct MonoLookupApi {
   // binding fails closed without them (IcallFailure::kGcHandleApi).
   void* (*gchandle_get_target)(void* handle) = nullptr;
   void (*gchandle_free)(void* handle) = nullptr;
+  PlayerInstanceId (*resolve_player_instance_id)(void* klass) = nullptr;
 
   bool Complete() const {
     return class_get_field_from_name != nullptr &&
@@ -281,7 +293,7 @@ enum class IcallFailure : uint8_t {
   kAmbiguous = 2,   // two of one form, or one of each
   kSelfField = 3,   // injected instance: the native self field is missing
   kGcHandleApi = 4, // injected object result: no GC handle reader / instance
-                    // ID field
+                    // ID accessor
   kNoEntry = 5,     // the runtime registered no C entry under the name
 };
 
@@ -308,9 +320,10 @@ struct UnityObjectMarshal {
   uint32_t instance_id_offset = 0u;  // m_InstanceID (0: not resolved)
   void* (*gchandle_get_target)(void* handle) = nullptr;
   void (*gchandle_free)(void* handle) = nullptr;
+  PlayerInstanceId player_id;
   bool CanUnmarshal() const {
-    return instance_id_offset != 0u && gchandle_get_target != nullptr &&
-           gchandle_free != nullptr;
+    return (instance_id_offset != 0u || player_id.Valid()) &&
+           gchandle_get_target != nullptr && gchandle_free != nullptr;
   }
 };
 
@@ -356,9 +369,12 @@ inline void* BindingObjectResult(const IcallBinding& binding,
   void* target = marshal.gchandle_get_target(raw);
   if (target == nullptr) return nullptr;
   int32_t instance_id = 0;
-  if (!read_i32(reinterpret_cast<uintptr_t>(target) +
-                    marshal.instance_id_offset,
-                &instance_id)) {
+  if (marshal.instance_id_offset == 0u) {
+    // Called on the canvas render thread, like the managed Unity binding.
+    instance_id = marshal.player_id.get(target, marshal.player_id.method);
+  } else if (!read_i32(reinterpret_cast<uintptr_t>(target) +
+                           marshal.instance_id_offset,
+                       &instance_id)) {
     return nullptr;
   }
   if (instance_id == 0) {
@@ -661,6 +677,11 @@ inline bool ResolveUnityObjectMarshal(const MonoEmbeddingApi& api,
                   nullptr, &instance_id) &&
       instance_id != out->cached_ptr_offset) {
     out->instance_id_offset = instance_id;
+  } else if (lookup.resolve_player_instance_id != nullptr &&
+             lookup.class_get_field_from_name(unity_object, "m_InstanceID") ==
+                 nullptr) {
+    // An absent field is a known player layout. Do not mask a malformed one.
+    out->player_id = lookup.resolve_player_instance_id(unity_object);
   }
   out->gchandle_get_target = lookup.gchandle_get_target;
   out->gchandle_free = lookup.gchandle_free;
@@ -1009,6 +1030,31 @@ inline bool HitTestCells(const GlyphCell* cells, const uint16_t* source,
   if (best == count || tie) return false;
   *hit = best;
   return true;
+}
+
+struct ModelGlyph {
+  GlyphCell cell;  // Unity screen pixels
+  PixelRect rect;  // physical client pixels
+  uint16_t source = kNoSource;
+};
+
+// Hover and press use the very same half-open cells, including the same
+// overlap and ambiguity rules. The result indexes the physical rect too.
+inline bool HitTestClient(const ModelGlyph* glyphs, size_t count,
+                          int32_t screen_w, int32_t screen_h, int32_t client_x,
+                          int32_t client_y, size_t* hit) {
+  float x = 0.0f, y = 0.0f;
+  if (!glyphs || count > kMaxGlyphs ||
+      !ClientToScreenPoint(client_x, client_y, screen_w, screen_h, &x, &y)) {
+    return false;
+  }
+  std::array<GlyphCell, kMaxGlyphs> cells;
+  std::array<uint16_t, kMaxGlyphs> sources;
+  for (size_t i = 0; i < count; ++i) {
+    cells[i] = glyphs[i].cell;
+    sources[i] = glyphs[i].source;
+  }
+  return HitTestCells(cells.data(), sources.data(), count, x, y, hit);
 }
 
 // ── message-thread click claim ─────────────────────────────────────────────
@@ -1562,6 +1608,82 @@ inline bool MatchShownToLine(const wchar_t* shown, size_t shown_units,
   return drawn && j == line_units;
 }
 
+// Naninovel expands <ruby="reading">base</ruby> to base followed by a
+// NANINOVEL.RUBY link. Only the link text is decoration. Never infer ruby
+// from kana, size, vertical position or a substring match.
+inline constexpr std::wstring_view kTmpRubyId = L"NANINOVEL.RUBY";
+using TmpRuby = std::array<uint8_t, kMaxLineUnits>;
+
+inline bool MarkTmpRuby(std::wstring_view id, int32_t first, int32_t length,
+                        size_t units, TmpRuby* ruby) {
+  if (id != kTmpRubyId) return true;
+  if (units > kMaxLineUnits || first <= 0 || length <= 0 ||
+      static_cast<size_t>(first) >= units ||
+      static_cast<size_t>(length) > units - static_cast<size_t>(first)) {
+    return false;
+  }
+  for (int32_t i = first; i < first + length; ++i) {
+    if ((*ruby)[i]) return false;
+  }
+  for (int32_t i = first; i < first + length; ++i) (*ruby)[i] = 1u;
+  return true;
+}
+
+// Some selected lanes retain literal markup. Match a <br> only at an actual
+// TMP line break. For an unexpanded ruby tag require BOTH its base and its
+// reading to match the layout, with the exact link boundaries. Return offsets
+// into the original selected line, including all markup before each glyph.
+inline bool MatchTmpMarkup(std::wstring_view shown, std::wstring_view line,
+                           const TmpRuby& ruby, uint16_t* map) {
+  if (shown.size() > kMaxLineUnits || line.size() > kMaxLineUnits) return false;
+  size_t i = 0u, j = 0u;
+  bool drawn = false;
+  while (i < shown.size()) {
+    while (j < line.size() && IsLineBreakUnit(line[j])) ++j;
+    if (IsLineBreakUnit(shown[i])) {
+      if (line.substr(j, 4u) == L"<br>") j += 4u;
+      if (map) map[i] = kNoSource;
+      ++i;
+      continue;
+    }
+    if (ruby[i]) {
+      if (map) map[i] = kNoSource;
+      ++i;
+      continue;
+    }
+    if (line.substr(j, 7u) == L"<ruby=\"") {
+      j += 7u;
+      const size_t quote = line.find(L"\">", j);
+      if (quote == line.npos || quote == j) return false;
+      const auto reading = line.substr(j, quote - j);
+      j = quote + 2u;
+      const size_t end = line.find(L"</ruby>", j);
+      if (end == line.npos || end == j) return false;
+      while (j < end) {
+        if (i == shown.size() || ruby[i] || shown[i] != line[j]) return false;
+        if (map) map[i] = static_cast<uint16_t>(j);
+        ++i;
+        ++j;
+      }
+      j += 7u;
+      for (wchar_t unit : reading) {
+        if (i == shown.size() || !ruby[i] || shown[i] != unit) return false;
+        if (map) map[i] = kNoSource;
+        ++i;
+      }
+      if (i < shown.size() && ruby[i]) return false;
+    } else {
+      if (j == line.size() || shown[i] != line[j]) return false;
+      if (map) map[i] = static_cast<uint16_t>(j);
+      ++i;
+      ++j;
+    }
+    drawn = true;
+  }
+  while (j < line.size() && IsLineBreakUnit(line[j])) ++j;
+  return drawn && j == line.size();
+}
+
 // Step-2 diagnostic of a canvas text whose laid-out units differ from the
 // selected line: index of the first differing unit and the coarse kinds of
 // the two units there (never the units themselves -- no dialogue in logs).
@@ -1790,7 +1912,59 @@ inline bool ClassDerivesFrom(const MonoClassHierarchyApi& classes, void* klass,
   return false;
 }
 
+// Optional TMP link metadata. A missing field or an unfamiliar array
+// element type must not disable ordinary TMP lookup.
+struct TmpLinkSites {
+  uint32_t count = 0u, items = 0u, stride = 0u;
+  uint32_t id = 0u, id_length = 0u, first = 0u, length = 0u;
+};
+
+inline TmpLinkSites ResolveTmpLinks(const MonoEmbeddingApi& api,
+                                     const MonoLookupApi& lookup,
+                                     const MonoValueSizeApi& sizes,
+                                     const MonoAssemblyList& list,
+                                     void* text_info) {
+  if (!FindClassInImages(api, list, "Naninovel.UI", "NaninovelTMProText")) {
+    return {};
+  }
+  void* link = FindClassInImages(api, list, "TMPro", "TMP_LinkInfo");
+  void* ch = FindClassInImages(api, list, "System", "Char");
+  auto array = [&](void* klass, const char* name, void* element,
+                   uint32_t* offset) {
+    void* field = nullptr;
+    if (!FieldOfType(api, lookup, klass, name, kMonoTypeSzArray, &field,
+                     offset)) return false;
+    void* type = lookup.class_from_mono_type(lookup.field_get_type(field));
+    return type && lookup.class_get_element_class(type) == element;
+  };
+  TmpLinkSites sites;
+  if (!link || !ch ||
+      !FieldOfType(api, lookup, text_info, "linkCount", kMonoTypeI4, nullptr,
+                   &sites.count) ||
+      !array(text_info, "linkInfo", link, &sites.items) ||
+      sites.count == sites.items ||
+      !array(link, "linkID", ch, &sites.id) ||
+      !ValueFieldOffset(api, lookup, link, "linkIdLength", kMonoTypeI4,
+                        &sites.id_length) ||
+      !ValueFieldOffset(api, lookup, link, "linkTextfirstCharacterIndex",
+                        kMonoTypeI4, &sites.first) ||
+      !ValueFieldOffset(api, lookup, link, "linkTextLength", kMonoTypeI4,
+                        &sites.length)) {
+    return {};
+  }
+  sites.id -= 2u * static_cast<uint32_t>(sizeof(void*));
+  uint32_t align = 0u;
+  const int32_t size = sizes.class_value_size(link, &align);
+  if (size <= 0 || size > static_cast<int32_t>(kMaxFieldOffset)) return {};
+  sites.stride = static_cast<uint32_t>(size);
+  if (sites.id + sizeof(void*) > sites.stride ||
+      sites.id_length + 4u > sites.stride || sites.first + 4u > sites.stride ||
+      sites.length + 4u > sites.stride) return {};
+  return sites;
+}
+
 struct TmpSites {
+  TmpLinkSites links;
   void* will_render = nullptr;   // MonoMethod* Canvas.SendWillRenderCanvases
   void* ugui_class = nullptr;    // MonoClass* TMPro.TextMeshProUGUI
   uint32_t text_string_offset = 0u;       // TMP_Text.m_text
@@ -1987,6 +2161,7 @@ inline TmpSiteResolution ResolveTmpSites(const MonoEmbeddingApi& api,
     return resolution;
   }
   out->char_stride = limit;
+  out->links = ResolveTmpLinks(api, lookup, sizes, list, text_info);
   if (!ResolveUnityObjectMarshal(api, lookup, list, &out->marshal)) {
     resolution.result = TmpSiteResult::kObjectFieldMissing;
     return resolution;

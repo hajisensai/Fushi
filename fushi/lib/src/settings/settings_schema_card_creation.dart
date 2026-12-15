@@ -37,6 +37,7 @@ import 'package:fushi/src/sync/mine_to_server_gate.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_anki/fushi_anki.dart' show AnkiRepository;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show
         MiningAnimatedFormat,
@@ -47,13 +48,19 @@ import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:fushi_engine/mining/sentence_audio_source.dart'
     show SentenceAudioSourcePick;
-import 'package:flutter_riverpod/flutter_riverpod.dart' show WidgetRef;
+import 'package:flutter_riverpod/flutter_riverpod.dart'
+    show AsyncValueX, WidgetRef;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/sync_client/anki_sync_host.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
+import 'package:fushi/src/anki/ankidroid_app_cli.dart';
+import 'package:fushi/src/anki/card_type_note_type.dart';
+import 'package:fushi/src/mining/card_type_label.dart';
+import 'package:fushi_anki/fushi_anki.dart' show CardType;
 import 'package:fushi/src/anki/ankimobile_mined_ledger.dart'
     show ankiMobileLedgerIsDuplicateSource;
 import 'package:fushi/src/pages/implementations/anki_settings_page.dart';
+import 'package:fushi/src/settings/popup_header_buttons_cli.dart';
 import 'package:fushi/src/settings/popup_header_buttons_list.dart';
 import 'package:fushi/src/settings/settings_schema_models.dart'
     show buildMiningTtsFallbackSection;
@@ -87,15 +94,25 @@ SettingsDestination buildCardCreationDestination() {
       // 的分段条里；发往 Fushi 复习时非空的待发队列在「Fushi 复习」分组末尾）。
       _ankiSection(),
       _ankiDeliverySection(),
-      _rowsSection(
+      SettingsSection(
         id: 'card_creation.content',
         title: t.card_creation_section_content,
-        rows: const <AnkiSectionRow>[
-          AnkiSectionRow.allowDuplicates,
-          AnkiSectionRow.overwriteScope,
-          AnkiSectionRow.compactGlossaries,
-          // 制卡位置写进 MiscInfo（反馈 MhQHXQI-sB），是卡片内容，不再属于「默认标签」。
-          AnkiSectionRow.tagCharPosition,
+        items: <SettingsItem>[
+          // 卡型是 schema 声明项（设置页 / 搜索 / fushi_cli config / 伴屏都从它派生），
+          // 不走正文行逃生口。
+          cardCreationCardTypeItem(),
+          _rowsItem(
+            'card_creation.content.rows',
+            (_) => const <AnkiSectionRow>[
+              AnkiSectionRow.allowDuplicates,
+              AnkiSectionRow.overwriteScope,
+              AnkiSectionRow.compactGlossaries,
+              // 制卡位置写进 MiscInfo（反馈 MhQHXQI-sB），是卡片内容，不再属于「默认标签」。
+              AnkiSectionRow.tagCharPosition,
+            ],
+            cliHint:
+                '在命令行用 `config set card_creation.anki.cli.allow_duplicates` / `overwrite_scope` / `compact_glossaries` / `tag_char_position`',
+          ),
         ],
       ),
       // 拍板台 b1JDe8McbS：查词弹窗词条头按钮的顺序 / 显隐，与额外的制卡按钮（各绑一套
@@ -115,6 +132,8 @@ SettingsDestination buildCardCreationDestination() {
       ),
       _rowsSection(
         id: 'card_creation.notices',
+        cliHint:
+            '在命令行用 `config set card_creation.anki.cli.notice_success` / `notice_duplicate`',
         title: t.card_creation_section_notices,
         rows: const <AnkiSectionRow>[
           AnkiSectionRow.noticeSuccess,
@@ -123,6 +142,8 @@ SettingsDestination buildCardCreationDestination() {
       ),
       _rowsSection(
         id: 'card_creation.tags',
+        cliHint:
+            '在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `tag_nest_title_under_category` / `tag_book_name`',
         title: t.anki_tag_default_section,
         rows: const <AnkiSectionRow>[
           AnkiSectionRow.globalTags,
@@ -393,6 +414,7 @@ SettingsDestination _buildPopupHeaderButtonsPage() => SettingsDestination(
           id: 'card_creation.popup_buttons.list',
           searchTitle: t.popup_header_buttons_title,
           subtitle: t.popup_header_buttons_hint,
+          cliList: popupHeaderButtonsCliList,
           builder: (SettingsContext c) => PopupHeaderButtonsList(
             prefs: c.prefs,
             onChanged: c.refresh,
@@ -668,28 +690,100 @@ List<AnkiSectionRow> ankiDeliveryRowsFor(SettingsContext c) {
   ];
 }
 
+/// 「卡型」行看的笔记类型（制卡此刻落进的那个，见 [cardTypeNoteTypeFor]）。
+CardTypeNoteType _cardTypeNoteType(SettingsContext c) => cardTypeNoteTypeFor(
+  toLocalReview: c.appModel.miningDestination.landsInLocalReview,
+  srsChoices: c.ref.watch(srsMiningChoicesProvider).valueOrNull,
+  settings: c.ref.watch(ankiViewModelProvider).settings,
+);
+
+SettingsSegmentOption<String> _cardTypeOption(CardType? type) =>
+    SettingsSegmentOption<String>(
+      value: cardTypeSettingToken(type),
+      label: type == null
+          ? t.anki_card_type_note_type_default
+          : cardTypeLabel(type),
+    );
+
+/// 设置 › 制卡 ›「卡片内容」的「卡型」行（`AnkiSettings.cardType`，组合叶子
+/// `mining.card_type`），两种制卡目标都生效。**只在这里声明一次**：设置页、设置搜索、
+/// `fushi_cli config`、伴屏都从这个 schema 项派生。
+///
+/// * 值是 token：[kCardTypeFollowNoteTypeToken]（照笔记类型 = null，出厂）或 `CardType.wire`。
+/// * 此刻可选的值跟着制卡落进的笔记类型走（[cardTypeSettingChoices]）：它没有开关的卡型不列；
+///   已存而它做不出来的卡型照样列出，副标题换成「不生效」的说明（[cardTypeUnsupportedNoteType]）。
+SettingsSegmentedItem<String> cardCreationCardTypeItem() =>
+    SettingsSegmentedItem<String>(
+      id: 'card_creation.anki.card_type',
+      title: t.anki_card_type,
+      subtitle: t.anki_card_type_hint,
+      subtitleBuilder: (SettingsContext c) {
+        final String? unsupportedIn = cardTypeUnsupportedNoteType(
+          _cardTypeNoteType(c),
+          c.ref.watch(ankiViewModelProvider).settings.cardType,
+        );
+        return unsupportedIn == null
+            ? null
+            : t.anki_card_type_unsupported(noteType: unsupportedIn);
+      },
+      dropdown: true,
+      defaultValue: kCardTypeFollowNoteTypeToken,
+      options: <SettingsSegmentOption<String>>[
+        _cardTypeOption(null),
+        for (final CardType type in CardType.values) _cardTypeOption(type),
+      ],
+      optionsBuilder: (SettingsContext c) => <SettingsSegmentOption<String>>[
+        for (final CardType? type in cardTypeSettingChoices(
+          _cardTypeNoteType(c),
+          c.ref.watch(ankiViewModelProvider).settings.cardType,
+        ))
+          _cardTypeOption(type),
+      ],
+      selected: (SettingsContext c) => cardTypeSettingToken(
+        c.ref.watch(ankiViewModelProvider).settings.cardType,
+      ),
+      onChanged: (SettingsContext c, String token) => c.ref
+          .read(ankiViewModelProvider.notifier)
+          .updateCardType(CardType.tryParse(token)),
+    );
+
 /// 一组 [AnkiSectionRow] 渲染成分组里的独立行（每行一个 [AnkiSettingsBody]）。
+///
+/// 控制通道入口至多给一个：[cliAction] = 能在 CLI 上执行的动作；[cliHint] = 只指路
+/// （[SettingsCliAction.unsupported]，行内操作在别的 CLI 命令 / 设置键上）。
 SettingsCustomItem _rowsItem(
   String id,
-  List<AnkiSectionRow> Function(SettingsContext c) rows,
-) => SettingsCustomItem.rows(
-  id: id,
-  visible: (SettingsContext c) => rows(c).isNotEmpty,
-  rowsBuilder: (SettingsContext c) => <Widget>[
-    for (final AnkiSectionRow row in rows(c))
-      AnkiSettingsBody(key: ValueKey<String>('anki-row-${row.name}'), row: row),
-  ],
-);
+  List<AnkiSectionRow> Function(SettingsContext c) rows, {
+  SettingsCliAction? cliAction,
+  String? cliHint,
+}) {
+  assert(cliAction == null || cliHint == null, '$id：cliAction 与 cliHint 只给一个');
+  return SettingsCustomItem.rows(
+    id: id,
+    cliAction:
+        cliAction ??
+        (cliHint == null ? null : SettingsCliAction.unsupported(cliHint)),
+    visible: (SettingsContext c) => rows(c).isNotEmpty,
+    rowsBuilder: (SettingsContext c) => <Widget>[
+      for (final AnkiSectionRow row in rows(c))
+        AnkiSettingsBody(
+          key: ValueKey<String>('anki-row-${row.name}'),
+          row: row,
+        ),
+    ],
+  );
+}
 
 /// 两种目标都生效的固定行分组（卡片内容 / 制卡提示 / 默认标签）。
 SettingsSection _rowsSection({
   required String id,
   required String title,
   required List<AnkiSectionRow> rows,
+  required String cliHint,
 }) => SettingsSection(
   id: id,
   title: title,
-  items: <SettingsItem>[_rowsItem('$id.rows', (_) => rows)],
+  items: <SettingsItem>[_rowsItem('$id.rows', (_) => rows, cliHint: cliHint)],
 );
 
 /// 「Anki」分组（目标为 Fushi 复习时整组不显示）：制卡去向 → 连接 → 牌组 / 笔记类型
@@ -712,7 +806,13 @@ SettingsSection _ankiSection() => SettingsSection(
       },
       child: () => _buildAnkiPanel(AnkiSettingsPanel.connection, 'AnkiConnect'),
     ),
-    _rowsItem('card_creation.anki.rows', _ankiDeckRows),
+    // 组内「Anki 应用」行（AnkiDroid 包选择）的控制通道入口；其余行见
+    // `card_creation.anki.cli.*`。
+    _rowsItem(
+      'card_creation.anki.rows',
+      _ankiDeckRows,
+      cliAction: ankiDroidAppCliAction,
+    ),
     SettingsNavigationItem(
       id: 'card_creation.fields.open',
       title: t.anki_field_mappings,
@@ -739,7 +839,12 @@ SettingsSection _ankiSection() => SettingsSection(
       child: () =>
           _buildAnkiPanel(AnkiSettingsPanel.lapis, t.anki_lapis_section),
     ),
-    _rowsItem('card_creation.anki.configured_rows', _ankiConfiguredRows),
+    _rowsItem(
+      'card_creation.anki.configured_rows',
+      _ankiConfiguredRows,
+      cliHint:
+          '在命令行用 `config run card_creation.anki.cli.reposition` / `reposition_preview` / `reposition_undo`，`config set card_creation.anki.cli.reposition_auto` / `duplicate_scope`',
+    ),
     SettingsNavigationItem(
       id: 'card_creation.maintenance.open',
       title: t.anki_dedup_section,
@@ -763,7 +868,12 @@ SettingsSection _ankiDeliverySection() => SettingsSection(
   title: t.anki_delivery_section,
   visible: (SettingsContext c) => !_toReview(c),
   items: <SettingsItem>[
-    _rowsItem('card_creation.anki.delivery_rows', ankiDeliveryRowsFor),
+    _rowsItem(
+      'card_creation.anki.delivery_rows',
+      ankiDeliveryRowsFor,
+      cliHint:
+          '在命令行用 `config set card_creation.anki.cli.batch_mining` 等；待发队列用 `fushi_cli anki pending` / `anki send` / `anki retry` / `anki discard`',
+    ),
   ],
 );
 
@@ -1373,4 +1483,54 @@ SettingsSegmentedItem<MiningStillFormat> _stillFormatChoice({
   ],
   selected: read,
   onChanged: write,
+);
+
+/// `card_creation.popup_buttons.list` 的控制通道声明。
+final SettingsCliList popupHeaderButtonsCliList = SettingsCliList(
+  fields: const <SettingsCliParam>[
+    SettingsCliParam('label', help: '制卡按钮上显示的短名（add 必填）', required: false),
+    SettingsCliParam('deck', help: '写进哪个卡组；空 = 跟随设置', required: false),
+    SettingsCliParam('note_type', help: '用哪个笔记类型；空 = 跟随设置', required: false),
+    SettingsCliParam(
+      'field_templates',
+      help: '{"字段名": "模板"} JSON；不列的字段继承字段映射，值为空串 = 留空',
+      required: false,
+    ),
+    SettingsCliParam('omit_audio', help: 'true = 不要句子音频', required: false),
+    SettingsCliParam('omit_image', help: 'true = 不要卡图', required: false),
+    SettingsCliParam('hidden', help: 'true = 在词条头上隐藏', required: false),
+    SettingsCliParam(
+      'position',
+      help: '移到第几位（0 = 最前，只用于 set）',
+      required: false,
+    ),
+  ],
+  list: (SettingsContext c) async => listPopupHeaderButtonsForCli(c.prefs),
+  add: (SettingsContext c, Map<String, String> fields) =>
+      addPopupMiningSchemeForCli(c.prefs, fields),
+  update: (SettingsContext c, String id, Map<String, String> fields) =>
+      updatePopupHeaderButtonForCli(c.prefs, id, fields),
+  remove: (SettingsContext c, String id) =>
+      removePopupMiningSchemeForCli(c.prefs, id),
+);
+
+/// `card_creation.anki.rows` 上的控制通道动作。
+final SettingsCliAction ankiDroidAppCliAction = SettingsCliAction(
+  params: const <SettingsCliParam>[
+    SettingsCliParam(
+      'app',
+      help: 'AnkiDroid 包名（如 com.ichi2.anki）或 auto；不给 = 只列出已装的与当前选择',
+      required: false,
+    ),
+  ],
+  run: (SettingsContext c, Map<String, String> args) => ankiDroidAppForCli(
+    isAndroid: hostPlatform.isAndroid,
+    useAnkiConnect: c.ref
+        .read(ankiViewModelProvider)
+        .settings
+        .useAnkiConnectOnMobile,
+    listApps: AnkiRepository.listApps,
+    choose: (String? packageName) => selectAnkiDroidApp(c.ref, packageName),
+    app: args['app'],
+  ),
 );

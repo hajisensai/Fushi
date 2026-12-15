@@ -131,27 +131,26 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
     final List<RemoteBookInfo> remoteBooks = await backend.listRemoteBooks();
     // 书籍（EPUB 等）与漫画各看各的上传开关（所有者 2026-10-21：书籍和漫画分开）：
     // 开关关着的那类书不进 diff，既不推也不计进度条总数。
-    final List<EpubBookRow> localBooks = <EpubBookRow>[
-      for (final EpubBookRow b in await _db.getAllEpubBooks())
-        if (isBookContentSyncEnabled(
-              b,
-              syncContent: syncContent,
-              syncMangaContent: syncMangaContent,
-            ) &&
-            // host 端按 sanitizeTtuFilename(书名) 派生键入库、记墓碑；本机行键通常与之
-            // 相同，不同时（落地键带后缀等）两个都查。
-            !_hostVetoesPush(
-              hostTombstones,
-              kinds: const <SyncTombstoneKind>[SyncTombstoneKind.book],
-              itemKeys: <String>{b.bookKey, sanitizeTtuFilename(b.title)},
-              presentSinceAt: b.localAddedAt,
-            ))
-          b,
-    ];
-
-    final Set<String> localKeys = <String>{
-      for (final EpubBookRow b in localBooks) sanitizeTtuFilename(b.title),
-    };
+    final Map<String, EpubBookRow> booksByKey = <String, EpubBookRow>{};
+    for (final EpubBookRow book in await _db.getAllEpubBooks()) {
+      if (!isBookContentSyncEnabled(
+        book,
+        syncContent: syncContent,
+        syncMangaContent: syncMangaContent,
+      )) {
+        continue;
+      }
+      final String key = sanitizeTtuFilename(book.title);
+      if (_hostVetoesPush(
+        hostTombstones,
+        kinds: const <SyncTombstoneKind>[SyncTombstoneKind.book],
+        itemKeys: <String>{book.bookKey, key},
+        presentSinceAt: book.localAddedAt,
+      )) {
+        continue;
+      }
+      booksByKey.putIfAbsent(key, () => book);
+    }
     final Map<String, bool> remoteKeyHasContent = <String, bool>{
       // 「远端已有内容」= EPUB 内容树 ∨ 漫画包内容（互联完整支持批次）∨ PDF 原件
       // （反馈 Jq1_ujHa4t）——否则 host 上已有的漫画 / PDF 会被本端当「远端无」反复推送。
@@ -162,15 +161,9 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
 
     // 按 sanitizeTtuFilename(title) union 计算 diff。
     final BookSyncDiff diff = computeBookSyncDiff(
-      localKeys: localKeys,
+      localKeys: booksByKey.keys.toSet(),
       remoteKeyHasContent: remoteKeyHasContent,
     );
-
-    // 需要本地 title 原始值用于端点调用（端点按原始 title 寻址）。
-    final Map<String, String> localKeyToTitle = <String, String>{
-      for (final EpubBookRow b in localBooks)
-        sanitizeTtuFilename(b.title): b.title,
-    };
 
     // BUG-1503：本机用户给这些书改的名字 + LWW 戳，随上传一起走 header。一趟读
     // 完（推多本书只查一次偏好表），没改过名的书查不到 → 不发 header。
@@ -185,19 +178,14 @@ extension _SyncOrchestratorBooks on SyncOrchestrator {
 
     // ── Push：本端独有 → 重打包并上传 ───────────────────────────────────────
     for (final String key in diff.toPush) {
-      final String title = localKeyToTitle[key] ?? key;
+      final EpubBookRow row = booksByKey[key]!;
+      final String title = row.title;
       // 安全检查点：上一项已完整落地，这一项还没开始。
       _checkpoint();
       _emit(SyncPhase.books, itemIndex: index, itemTotal: total, title: title);
       File? tmp;
       try {
-        // 找到本地行取 extractDir。
-        final EpubBookRow? row = localBooks.cast<EpubBookRow?>().firstWhere(
-          (EpubBookRow? b) => sanitizeTtuFilename(b!.title) == key,
-          orElse: () => null,
-        );
-        if (row == null ||
-            rootRegistry.localPathOrEmpty(row.extractDir).isEmpty ||
+        if (rootRegistry.localPathOrEmpty(row.extractDir).isEmpty ||
             !Directory(
               rootRegistry.localPathOrEmpty(row.extractDir),
             ).existsSync()) {

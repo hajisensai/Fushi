@@ -203,7 +203,7 @@ Future<SrsPickedMedia?> _synthesizeSpeech(
       tempo: ttsFallbackSpeedOf(prefs),
     );
     if (file == null) return null;
-    // 媒体库按内容哈希命名，系统语音的固定输出文件名不会让两段音频互相覆盖。
+    // 产物按缓存键命名；进媒体库后再按内容哈希命名。
     return (name: p.basename(file.path), bytes: await file.readAsBytes());
   } on WordAudioUnavailable catch (e, stack) {
     reportWordAudioUnavailable(e, stack, manual: true);

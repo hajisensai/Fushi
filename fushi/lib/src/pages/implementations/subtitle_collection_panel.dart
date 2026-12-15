@@ -1210,21 +1210,23 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
     try {
       final int? season = _memberSeason();
       // 规范身份优先（BUG-2008），构造见 [_searchIdentity]。
-      final ProviderBatchResult<VideoSubtitleCandidate> result = await registry
-          .search(
-            VideoSubtitleSearchRequest(
-              media: _searchIdentity(
-                query: query,
-                anilistId:
-                    anilistId ??
-                    (_isCollectionBindingApplicable
-                        ? _canonicalAnilistId
-                        : null),
-              ),
-              query: query,
-              season: season,
-            ),
-          );
+      final ProviderBatchResult<VideoSubtitleCandidate>
+      result = await registry.search(
+        VideoSubtitleSearchRequest(
+          media: _searchIdentity(
+            query: query,
+            anilistId:
+                anilistId ??
+                (_isCollectionBindingApplicable ? _canonicalAnilistId : null),
+          ),
+          query: query,
+          season: season,
+          // 只当排序提示：单页有上限的来源（SubDL）据此另查一轮该语言，免得
+          // 被别的语言挤出第一页；结果仍是全部语言，语言筛选照旧在本地做。
+          // 语言走批量实际采用的 [_effectiveLanguage]（显式选择 → 视频语言链 BUG-1700 → 默认内容语言）。
+          preferredLanguages: <String>[?_effectiveLanguage],
+        ),
+      );
       if (!mounted || requestGeneration != _generation) return;
       final List<VideoSubtitleCandidate> seasonCandidates =
           filterSubtitleCandidatesForSeason(

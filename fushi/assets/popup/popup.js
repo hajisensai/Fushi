@@ -230,6 +230,14 @@ function audioCacheKey(request) {
         .map((part) => part || '').join('\u0000');
 }
 
+// 播放缓存只属于**当前这一轮**查词结果（下标 = 本轮词条下标）。热槽 WebView 跨查词
+// 不重载，不清的话同一个词再查仍按旧下标、旧键命中上一轮解析出的 URL：用户在
+// 「管理音频来源」/ 本地库「来源顺序」里改了顺序或开关，同一个词永远播改之前的
+// 那条（BUG-6162）。每轮 renderPopup 换代时清空，本轮内的重播与制卡回落照旧复用。
+function resetAudioUrlCache() {
+    for (const key of Object.keys(audioUrls)) delete audioUrls[key];
+}
+
 async function resolveCachedAudioUrl(request, entryIndex) {
     const key = audioCacheKey(request);
     const cached = audioUrls[entryIndex];
@@ -1045,6 +1053,8 @@ const ICON_PATHS = {
     tune: 'M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z',
     // Material Symbols「edit_note」：制卡前编辑例句（反馈 uEnwXmBIR0）。
     editNote: 'M3 10h11v2H3v-2zm0-2h11V6H3v2zm0 8h7v-2H3v2zm15.01-3.13.71-.71c.39-.39 1.02-.39 1.41 0l.71.71c.39.39.39 1.02 0 1.41l-.71.71-2.12-2.12zm-.71.71-5.3 5.3V21h2.12l5.3-5.3-2.12-2.12z',
+    // content_copy（「复制当前句」词条头按钮，默认不显示，设置 → 制卡 → 查词弹窗按钮里打开）
+    copy: 'M16 1H4c-1.1 0-2 .9-2 2v14h2V3h12V1zm3 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h11c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h11v14z',
     // open_in_new（TODO-1360：已制卡的词旁「在 Anki 中打开卡片」按钮，直接跳去
     // Anki 定位该词的已存在卡；仅 data-mined 时显示）
     openInAnki: 'M19 19H5V5h7V3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2v-7h-2v7zM14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7z',
@@ -1079,6 +1089,8 @@ const APPLE_ICON_PATHS = {
     tune: { viewBox: '-68 -22 568 568', d: 'M293 183Q256 183 244 149H17Q0 149 0 131Q0 114 17 114H244Q256 80 293 80Q329 80 341 114H415Q422 114 427.0 119.0Q432 124 432.0 131.0Q432 138 427.0 143.5Q422 149 415 149H341Q329 183 293 183ZM275.0 149.0Q282 156 293.0 156.0Q304 156 311.0 149.0Q318 142 318.0 131.0Q318 120 311.0 113.0Q304 106 293.0 106.0Q282 106 275.0 113.0Q268 120 268.0 131.0Q268 142 275.0 149.0ZM16 245H93Q105 211 141 211Q178 211 190 245H414Q432 245 432.0 262.0Q432 279 414 279H190Q178 314 141 314Q125 314 111.5 304.0Q98 294 93 279H16Q0 279 0.0 262.0Q0 245 16 245ZM123.0 279.5Q130 287 141.0 287.0Q152 287 159.0 279.5Q166 272 166.0 262.0Q166 252 159.0 244.5Q152 237 141.0 237.0Q130 237 123.0 244.5Q116 252 116.0 262.0Q116 272 123.0 279.5ZM293 444Q256 444 244 410H17Q0 410 0.0 393.0Q0 376 17 376H244Q256 342 293 342Q329 342 341 376H415Q422 376 427.0 381.0Q432 386 432.0 393.0Q432 400 427.0 405.0Q422 410 415 410H341Q329 444 293 444ZM275.0 411.0Q282 418 293.0 418.0Q304 418 311.0 411.0Q318 404 318.0 393.0Q318 382 311.0 375.0Q304 368 293.0 368.0Q282 368 275.0 375.0Q268 382 268.0 393.0Q268 404 275.0 411.0Z' },
     // square.and.pencil
     editNote: { viewBox: '-72 -21.4 568 568', d: 'M403 97 374 68 389 52Q402 39 414 51L418 56Q430 68 418 81ZM156 320Q153 321 150.5 318.5Q148 316 150 313L169 273L358 84L387 113L198 302ZM67 480Q0 480 0 413V166Q0 100 67 100H288L253 134H68Q34 134 34 168V411Q34 445 68 445H318Q330 445 337.5 436.0Q345 427 345 411V209L380 175V413Q380 480 319 480Z' },
+    // doc.on.doc（复制当前句；与 Material 同一语义，自绘轮廓）
+    copy: { viewBox: '0 0 24 24', d: 'M9 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM9 9.2c-.44 0-.8.36-.8.8v9c0 .44.36.8.8.8h9c.44 0 .8-.36.8-.8v-9c0-.44-.36-.8-.8-.8H9zM5 3h8a2 2 0 0 1 2 2v1h-1.2V5c0-.44-.36-.8-.8-.8H5c-.44 0-.8.36-.8.8v9c0 .44.36.8.8.8h1V16H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z' },
     // arrow.up.right.square
     openInAnki: { viewBox: '-86.5 -22 568 568', d: 'M67 459Q0 459 0 393V131Q0 65 67 65H327Q395 65 395 131V393Q395 459 327 459ZM68 425H327Q360 425 360 391V133Q360 99 327 99H68Q35 99 35 133V391Q35 425 68 425ZM265 315Q249 315 249 298V261L252 228L221 261L143 339Q138 344 130 344Q114 344 114 329Q114 323 120 317L199 238L232 207L200 210H161Q144 210 144 195Q144 179 161 179H262Q280 179 280 197V298Q280 315 265 315Z' },
     // search
@@ -3686,6 +3698,30 @@ function buildSentenceEditButton() {
     return button;
 }
 
+// 「复制当前句」：宿主（window.__fushiCopySentenceHost 为真时）把本次查词所在的那一句写进
+// 系统剪贴板并给 toast。句子在宿主那一侧（popup 不知道当前句），这里只发信号；
+// 宿主没接这根桥的表面不会注入门控，按钮就不建。
+function buildCopySentenceButton() {
+    const button = el('button', {
+        className: 'inline-action-button ctx-adjust-button copy-sentence-button',
+        onclick: async () => {
+            if (button.dataset.busy === '1') return;
+            button.dataset.busy = '1';
+            try {
+                await window.flutter_inappwebview.callHandler('copySentence');
+            } catch (e) {
+                console.error('copySentence failed', e);
+            } finally {
+                button.dataset.busy = '';
+            }
+        },
+    });
+    setButtonIcon(button, 'copy');
+    if (__fushiPopupReducedMotion()) button.classList.add('no-motion');
+    setInlineButtonTip(button, window.i18nCopySentence || '');
+    return button;
+}
+
 function __fushiDecodeDataUrlBytes(dataUrl) {
     const comma = dataUrl.indexOf(',');
     const binary = atob(dataUrl.slice(comma + 1));
@@ -5100,6 +5136,260 @@ const DICT_SANDBOX_HELPER_JS = `(function () {
   });
 })();`;
 
+// ── 词典脚本的 localStorage（拍板台 c3n-b6Qmjg）─────────────────────────────────────────
+// 沙箱 frame 没有 allow-same-origin，文档是不透明源：读 window.localStorage /
+// sessionStorage 直接抛 SecurityError。带设置页的 MDX 词典（韦氏高阶双解的 maldpeconfig、
+// OALDPEX 的 oaldcfg）开头就读 localStorage 里的选项，一抛错整段初始化脚本中止：选项点不动、
+// 默认该收起的块全部展开。给不了同源（那等于撤掉沙箱），所以存储由宿主代持：
+//   · 沙箱文档里先装一个 Storage 形状的对象顶替 window.localStorage（DICT_SANDBOX_STORAGE_JS，
+//     排在辅助脚本与全部词典脚本之前）。初值是宿主在生成文档时写进去的这本词典的快照，
+//     读是同步的；写入按微任务攒成一条 storage 消息交给父页面。
+//   · 父页面按 frame 所属词典把写入攒一小段时间（DICT_STORAGE_FLUSH_MS），经 dictStorage 桥
+//     交宿主落盘（app：Dart DictScriptStorage，一本词典一个文件；浏览器扩展：chrome.storage.local）。
+//   · 存储按词典名分区：一本词典读不到别的词典写的值；宿主自己的 localStorage / cookie 不经这里。
+//   · sessionStorage 只在这个 frame 里活着，不过桥。document.cookie 不垫（仍按不透明源抛错）。
+// 配额与浏览器的 localStorage 同构（超了抛 QuotaExceededError），三个数与 Dart
+// kDictScriptStorage*、dict-frame.js、bridge-shim.js 同值（dict_script_storage_test.dart 守着）。
+const DICT_STORAGE_MAX_KEY_LENGTH = 256;
+const DICT_STORAGE_MAX_ITEMS = 512;
+const DICT_STORAGE_MAX_SIZE = 262144;
+const DICT_STORAGE_FLUSH_MS = 150;
+
+// 以 (seed, limits) 调用的函数源码。seed 是 [[key, value], …]（不用对象字面量：键可以是
+// __proto__）。不含反斜杠与模板插值，原样拼进沙箱文档。
+const DICT_SANDBOX_STORAGE_JS = `function (seed, limits) {
+  var pending = [];
+  var pendingClear = false;
+  var scheduled = false;
+  function flush() {
+    scheduled = false;
+    var message = { __fushiDictSandbox: 1, type: 'storage', clear: pendingClear, changes: pending };
+    pending = [];
+    pendingClear = false;
+    try { parent.postMessage(message, '*'); } catch (e) {}
+  }
+  // key 为 null 表示 clear：它之前攒下的写入都被它盖掉。
+  function persist(key, value) {
+    if (key === null) {
+      pending = [];
+      pendingClear = true;
+    } else {
+      pending.push([key, value]);
+    }
+    if (scheduled) return;
+    scheduled = true;
+    Promise.resolve().then(flush);
+  }
+  function quota() {
+    try {
+      return new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    } catch (e) {
+      var error = new Error('The quota has been exceeded.');
+      error.name = 'QuotaExceededError';
+      return error;
+    }
+  }
+  function makeStorage(initial, write) {
+    var items = new Map();
+    var size = 0;
+    for (var i = 0; i < initial.length; i++) {
+      var pair = initial[i];
+      if (!pair || typeof pair[0] !== 'string' || typeof pair[1] !== 'string' || items.has(pair[0])) continue;
+      items.set(pair[0], pair[1]);
+      size += pair[0].length + pair[1].length;
+    }
+    var api = {};
+    function method(name, fn) {
+      Object.defineProperty(api, name, { configurable: true, writable: true, enumerable: false, value: fn });
+    }
+    method('getItem', function (key) {
+      key = String(key);
+      return items.has(key) ? items.get(key) : null;
+    });
+    method('setItem', function (key, value) {
+      key = String(key);
+      value = String(value);
+      var had = items.has(key);
+      var old = had ? items.get(key) : '';
+      if (had && old === value) return;
+      var next = had ? size - old.length + value.length : size + key.length + value.length;
+      if (key.length > limits.maxKeyLength || next > limits.maxSize ||
+          (!had && items.size >= limits.maxItems)) throw quota();
+      items.set(key, value);
+      size = next;
+      if (write) write(key, value);
+    });
+    method('removeItem', function (key) {
+      key = String(key);
+      if (!items.has(key)) return;
+      size -= key.length + items.get(key).length;
+      items.delete(key);
+      if (write) write(key, null);
+    });
+    method('clear', function () {
+      if (!items.size) return;
+      items.clear();
+      size = 0;
+      if (write) write(null, null);
+    });
+    method('key', function (index) {
+      var keys = Array.from(items.keys());
+      index = Math.trunc(Number(index)) || 0;
+      return index >= 0 && index < keys.length ? keys[index] : null;
+    });
+    Object.defineProperty(api, 'length', { configurable: true, enumerable: false, get: function () { return items.size; } });
+    // 具名属性访问（localStorage.foo / localStorage['foo'] = 1 / delete / in / Object.keys）
+    // 与 Storage 一致：方法名优先，其余落到条目上。
+    return new Proxy(api, {
+      get: function (target, prop) {
+        if (typeof prop === 'symbol' || prop in target) return target[prop];
+        return items.has(prop) ? items.get(prop) : undefined;
+      },
+      set: function (target, prop, value) {
+        if (typeof prop === 'symbol') {
+          target[prop] = value;
+          return true;
+        }
+        target.setItem(prop, value);
+        return true;
+      },
+      deleteProperty: function (target, prop) {
+        if (typeof prop !== 'symbol') target.removeItem(prop);
+        return true;
+      },
+      has: function (target, prop) {
+        return (typeof prop !== 'symbol' && items.has(prop)) || prop in target;
+      },
+      ownKeys: function () {
+        return Array.from(items.keys());
+      },
+      getOwnPropertyDescriptor: function (target, prop) {
+        if (typeof prop === 'symbol' || !items.has(prop)) return undefined;
+        return { value: items.get(prop), writable: true, enumerable: true, configurable: true };
+      },
+    });
+  }
+  function install(name, storage) {
+    try {
+      Object.defineProperty(window, name, { configurable: true, enumerable: true, get: function () { return storage; } });
+    } catch (e) {}
+  }
+  install('localStorage', makeStorage(seed, persist));
+  install('sessionStorage', makeStorage([], null));
+}`;
+
+// 沙箱文档里装存储的那段 <script>。[seed] 是 __dictStorageLoad 的结果。
+function __dictSandboxStorageScript(seed) {
+    const limits = {
+        maxKeyLength: DICT_STORAGE_MAX_KEY_LENGTH,
+        maxItems: DICT_STORAGE_MAX_ITEMS,
+        maxSize: DICT_STORAGE_MAX_SIZE,
+    };
+    // JSON 进 <script>：`<` 转义掉（值里的 </script> 不能收掉标签），U+2028 / U+2029 在旧引擎里
+    // 是脚本源码的行终止符。
+    const json = JSON.stringify(Array.isArray(seed) ? seed : [])
+        .replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029');
+    return `<script>(${DICT_SANDBOX_STORAGE_JS})(${json},${JSON.stringify(limits)});</script>`;
+}
+
+function __dictStorageBridge() {
+    const bridge = window.flutter_inappwebview;
+    return bridge && typeof bridge.callHandler === 'function' ? bridge : null;
+}
+
+// 词典名 → { clear, changes: Map<key, value | null> }：还没交给宿主的写入。同一个键只留最后
+// 一次；clear 盖掉它之前的全部写入。
+const __dictStoragePending = new Map();
+let __dictStorageTimer = null;
+let __dictStoragePagehide = false;
+
+// 沙箱发来的 storage 消息：逐条校验后并进待写队列。形状不对的整条丢弃（辅助脚本不会发出
+// 这种消息，只能是词典脚本伪造的）。不要求用户激活：设置页之外，词典脚本在加载时写默认值
+// 也是正常行为；写入只进这本词典自己的分区，不出本机。
+function __dictStorageQueue(dictName, data) {
+    if (!dictName || !Array.isArray(data.changes) ||
+        data.changes.length > DICT_STORAGE_MAX_ITEMS * 2) return;
+    const changes = [];
+    for (const change of data.changes) {
+        if (!Array.isArray(change) || change.length !== 2) return;
+        const key = change[0];
+        const value = change[1];
+        if (typeof key !== 'string' || key.length > DICT_STORAGE_MAX_KEY_LENGTH) return;
+        if (value !== null && (typeof value !== 'string' || value.length > DICT_STORAGE_MAX_SIZE)) return;
+        changes.push([key, value]);
+    }
+    const clear = data.clear === true;
+    if (!clear && !changes.length) return;
+    let entry = __dictStoragePending.get(dictName);
+    if (!entry) {
+        entry = { clear: false, changes: new Map() };
+        __dictStoragePending.set(dictName, entry);
+    }
+    if (clear) {
+        entry.clear = true;
+        entry.changes.clear();
+    }
+    for (const [key, value] of changes) {
+        entry.changes.delete(key);
+        entry.changes.set(key, value);
+    }
+    if (!__dictStoragePagehide) {
+        __dictStoragePagehide = true;
+        window.addEventListener('pagehide', () => { void __dictStorageFlush(); });
+    }
+    if (__dictStorageTimer === null) {
+        __dictStorageTimer = setTimeout(() => {
+            __dictStorageTimer = null;
+            void __dictStorageFlush();
+        }, DICT_STORAGE_FLUSH_MS);
+    }
+}
+
+// 把待写队列交给宿主（[only] 给了就只交这一本）。宿主回 false = 超配额被整批拒绝（沙箱里的
+// 垫片本该先抛 QuotaExceededError，走到这里说明消息是伪造的），记一条词典脚本错误；
+// 回 null = 这个宿主不存词典设置（样式预览等），设置只在当前 frame 里有效。
+function __dictStorageFlush(only = null) {
+    const bridge = __dictStorageBridge();
+    const sends = [];
+    for (const [dictName, entry] of [...__dictStoragePending]) {
+        if (only !== null && dictName !== only) continue;
+        __dictStoragePending.delete(dictName);
+        if (!bridge) continue;
+        const request = { op: 'apply', dictionary: dictName, clear: entry.clear, changes: [...entry.changes] };
+        sends.push(Promise.resolve()
+            .then(() => bridge.callHandler('dictStorage', request))
+            .then((ok) => {
+                if (ok === false) {
+                    reportDictScriptError(dictName, 'storage', { message: 'storage write rejected by the host' });
+                }
+            })
+            .catch((error) => reportDictScriptError(dictName, 'storage', error)));
+    }
+    return Promise.all(sends);
+}
+
+// 这本词典此刻的存储快照 [[key, value], …]，写进即将生成的沙箱文档。先把这本词典的待写队列
+// 交掉：同一页里刚在设置页改的选项，紧接着渲染的词条就要读到。桥调用失败只记错误、按空存储
+// 渲染——词条本身要照常显示，写入是逐键的增量，不会拿这份空快照去盖掉宿主里的值。
+async function __dictStorageLoad(dictName) {
+    const seed = [];
+    try {
+        await __dictStorageFlush(dictName);
+        const bridge = __dictStorageBridge();
+        const reply = bridge ? await bridge.callHandler('dictStorage', { op: 'load', dictionary: dictName }) : null;
+        if (Array.isArray(reply)) {
+            for (const pair of reply) {
+                if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') {
+                    seed.push([pair[0], pair[1]]);
+                }
+            }
+        }
+    } catch (error) {
+        reportDictScriptError(dictName, 'storage', error);
+    }
+    return seed;
+}
+
 function __dictSandboxEnsureListener() {
     if (__dictSandboxListening) return;
     __dictSandboxListening = true;
@@ -5212,6 +5502,10 @@ function __dictSandboxHandleMessage(frame, data) {
     }
     if (data.type === 'asset') {
         void __dictSandboxServeAsset(frame, data, dictName);
+        return;
+    }
+    if (data.type === 'storage') {
+        __dictStorageQueue(dictName, data);
         return;
     }
     if (data.type !== 'link' && data.type !== 'select') return;
@@ -5406,7 +5700,8 @@ function __dictSandboxDictCss(dictName) {
 // [resourceBase]：词典资源根（dictResourceBaseUrl，BUG-6136），写成 <base href>，词典脚本运行时
 // 拼出的相对地址（动态 <script src>、<img src>）按它解析到同一本词典；浏览器扩展的沙箱页没有
 // 这个资源根，传 null。
-function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null) {
+// [storage]：这本词典的存储快照（__dictStorageLoad）。
+function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null, storage = null) {
     const theme = __dictSandboxHostTheme(host);
     let color = '';
     let font = '';
@@ -5426,6 +5721,7 @@ function __dictSandboxDocument(bodyHtml, dictCss, host, resourceBase = null) {
         `body{color:${color};font:${font};word-break:break-word;}</style>` +
         `<style>${escapeStyle(themedDictCss)}</style>` +
         __dictSandboxMatchMediaShim(theme) +
+        __dictSandboxStorageScript(storage) +
         `<script>${DICT_SANDBOX_HELPER_JS}</script>` +
         `</head><body>${bodyHtml}</body></html>`;
 }
@@ -5461,8 +5757,10 @@ function __dictSandboxMountExtensionFrame(wrapper, html, dictName, frameUrl) {
         // 兑现成 blob:——那是 content script 所在源的 blob，不透明源的沙箱页加载不了；这里先在
         // 父侧把字节取回、内联成 data: / <style>，再整份交给沙箱。
         body = await fushiDictSandboxInlineMedia(body);
+        const storage = await __dictStorageLoad(dictName);
         if (!wrapper.isConnected) return;
-        const documentHtml = __dictSandboxDocument(body, __dictSandboxDictCss(dictName), wrapper);
+        const documentHtml =
+            __dictSandboxDocument(body, __dictSandboxDictCss(dictName), wrapper, null, storage);
         // 不用 new URL().origin：非特殊 scheme 在不少 URL 实现里算出 'null'，postMessage 就投不出去。
         const frameOrigin = /^chrome-extension:\/\/[^/]+/i.exec(frameUrl)[0];
         const frame = document.createElement('iframe');
@@ -5533,6 +5831,7 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
         const budget = fushiDictInlineBudget();
         const dictCss = await fushiDictSandboxInlineCss(__dictSandboxDictCss(dictName), dictName, budget);
         body = await fushiDictSandboxInlineMedia(body, dictName, budget);
+        const storage = await __dictStorageLoad(dictName);
         if (!wrapper.isConnected) return;
         const frame = document.createElement('iframe');
         frame.setAttribute('sandbox', 'allow-scripts');
@@ -5551,7 +5850,8 @@ function mountDictScriptSandbox(wrapper, html, dictName) {
             frame.remove();
             reportDictScriptError(dictName, 'sandbox', { message: 'sandbox navigated away; removed' });
         });
-        frame.srcdoc = __dictSandboxDocument(body, dictCss, wrapper, dictResourceBaseUrl(dictName));
+        frame.srcdoc =
+            __dictSandboxDocument(body, dictCss, wrapper, dictResourceBaseUrl(dictName), storage);
         __dictSandboxEnsureListener();
         __dictSandboxFrames.add(frame);
         __dictSandboxKeepStatic(frame, wrapper);
@@ -8000,6 +8300,11 @@ function createEntryHeader(entry, idx) {
         addHeaderSlot('context', ...contextNodes);
     }
 
+    // 「复制当前句」：与制卡无关，制卡模块关着也能用；默认被排布里的 hidden 藏起来。
+    if (window.__fushiCopySentenceHost === true) {
+        addHeaderSlot('copySentence', buildCopySentenceButton());
+    }
+
     // 「高级制卡」入口（原「调整上下文」按钮）：点开宿主的**原生**对话框，为这一张卡选
     // 卡组 / 句子上下文 / 句子音频起止 / 图片方式 / 漫画裁切，确认后宿主经
     // fushiPopupMineEntryByIndex 回点本词条的「+」并带上覆盖项。一键「+」不受影响。
@@ -8869,20 +9174,21 @@ function buildEntryElement(entry, idx, maximumDictionaryBlocks = Infinity) {
     const exprTags = createExpressionTagsSection(entry);
 
     const deinflection = createDeinflectionSection(entry);
-    if (deinflection) {
-        entryDiv.appendChild(deinflection);
-    }
 
-    // 频率 / 音调 / 词形标签进词头右侧的元数据列（见 createEntryHeader 的
-    // .entry-header-main）。词形标签（用户 10-23）原本在元数据列下方独占一整行，
-    // 跟在音调后面收进同一列，元数据列铺满整行时与其它 chip 共用宽度。
+    // 频率 / 音调 / 词形标签 / 变形链全部进词头旁的**同一条**元数据行（见 createEntryHeader
+    // 的 .entry-header-main 与 popup.css .entry-header-meta）。用户 2026-12-12 群反馈「整体
+    // 协调性极差」：元数据曾是竖排的列（频率一行、词形标签一行，左缘还差几 px），变形链
+    // （`descend on → descend on sb/sth`、redirect）却在词头下方另起一整行——同一页里
+    // 有的词条标签叠两层在右、有的单枚居中、有的掉在词头下面。现在所有 chip 按固定顺序
+    // （频率 → 音调 → 词形 → 变形）横排、可换行，放不下时整行换到词头下方（.meta-stacked）。
     const freqSection = createFrequencySection(entry.frequencies);
     const pitchSection = createPitchSection(entry.pitches, entry.reading);
-    if (freqSection || pitchSection || exprTags) {
+    if (freqSection || pitchSection || exprTags || deinflection) {
         const meta = el('div', { className: 'entry-header-meta' });
         if (freqSection) meta.appendChild(freqSection);
         if (pitchSection) meta.appendChild(pitchSection);
         if (exprTags) meta.appendChild(exprTags);
+        if (deinflection) meta.appendChild(deinflection);
         const headerMain = entryDiv.querySelector('.entry-header-main');
         (headerMain || entryDiv).appendChild(meta);
         if (headerMain) observeEntryHeaderMetaLayout(headerMain.parentNode);
@@ -8918,8 +9224,8 @@ function buildEntryElement(entry, idx, maximumDictionaryBlocks = Infinity) {
 // 共用词头那一行——按钮组下方那一截宽度被白白让掉，窄弹窗里元数据列只剩一百多 px，
 // 频率 chip 一枚一行、音调来源药丸与读音也各占一行，右侧整片空白。纯 CSS 拿不到
 // 「元数据列换行了没有」这个由内容宽度决定的状态，这里量一次：
-//   · 词头 + 元数据列（14em 下限，与 .entry-header-meta 的 flex-basis 一致）+ 按钮组
-//     放得进一行 → 维持原布局（元数据列贴词头右侧）；
+//   · 词头 + 元数据行（排成一行的整宽，至少 14em——与 .entry-header-meta 的 flex-basis
+//     一致）+ 按钮组放得进一行 → 维持原布局（元数据行贴词头右侧）；
 //   · 词头 + 按钮组放得下、元数据列放不下 → 挂 .meta-stacked：左簇 display:contents，
 //     元数据列独占词头行下方的整行宽（含按钮组下方）；
 //   · 词头 + 按钮组本身放不下 → 维持原布局（按钮组整组换行，见 BUG-3320）。
@@ -8955,6 +9261,37 @@ function entryHeaderChildByClass(parent, className) {
     return null;
 }
 
+// 元数据 section 排成一行的固有宽（只读）。section 里的 chip 行（频率 / 词形 / 变形的
+// .tag-row，音调的 .pitch-group）各自是「项宽之和 + 行 gap」；上下叠放的多行取最宽那行，
+// display:none 的行（宽 0，如调和频率的备用行）不计。项（chip）自身不会被 flex 压缩，所以
+// 这个宽与 section 当前被容器封顶成多宽无关。没有 chip 行的 section 退回自己的盒宽。
+function metaSectionRowWidth(section) {
+    if (!section) return 0;
+    const sectionWidth = section.offsetWidth || 0;
+    if (sectionWidth <= 0) return 0;
+    const rows = section.querySelectorAll('.tag-row, .pitch-group');
+    let widest = 0;
+    for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        if (!(row.offsetWidth > 0)) continue;
+        const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
+        let sum = 0;
+        let count = 0;
+        const items = row.children || [];
+        for (let j = 0; j < items.length; j++) {
+            const item = items[j];
+            const w = item.offsetWidth || 0;
+            if (w <= 0) continue;
+            const st = getComputedStyle(item);
+            sum += w + (parseFloat(st.marginLeft) || 0) + (parseFloat(st.marginRight) || 0);
+            count++;
+        }
+        if (count > 1) sum += gap * (count - 1);
+        if (sum > widest) widest = sum;
+    }
+    return widest > 0 ? Math.max(widest, 0) : sectionWidth;
+}
+
 // 只读：该 header 应不应挂 .meta-stacked；null = 不判定（未渲染 / 结构不符），保持原样。
 function measureEntryHeaderMetaStacked(header) {
     if (!header || !header.isConnected) return null;
@@ -8969,12 +9306,31 @@ function measureEntryHeaderMetaStacked(header) {
     const headerGap = parseFloat(getComputedStyle(header).columnGap) || 0;
     const mainGap = parseFloat(getComputedStyle(main).columnGap) || 0;
     const metaMin = 14 * (parseFloat(getComputedStyle(meta).fontSize) || 16);
+    // 元数据行排成**一行**要多宽：各 section 的固有一行宽之和 + 行内 gap。不能读 section
+    // 自己的 offsetWidth：section 是换行 flex 行里的项，比容器宽时盒宽被封顶在容器宽，
+    // 求和会低估整行（单 section 内多枚频率 chip / 长变形链正是这种），长词头旁仍折成多层。
+    // 固有宽按 section 里 chip 行（.tag-row / .pitch-group）的各项宽度加行 gap 算——chip 本身
+    // 不被压缩，与元数据行此刻折没折行、挂没挂类都无关，不会来回振荡（见 metaSectionRowWidth）。
+    // 用户 2026-12-12 群反馈：只留 14em 就肯贴在词头右侧，长词头旁边的频率 / 词形 /
+    // 变形 chip 被折成两三层竖着叠，「上下排布、整体协调性极差」。现在一行放不下就整行
+    // 换到词头下方，词头右侧要么是完整的一行，要么没有。
+    const metaColumnGap = parseFloat(getComputedStyle(meta).columnGap) || 0;
+    let metaRow = 0;
+    let metaItems = 0;
+    const metaKids = meta.children || [];
+    for (let i = 0; i < metaKids.length; i++) {
+        const w = metaSectionRowWidth(metaKids[i]);
+        if (w <= 0) continue;
+        metaRow += w;
+        metaItems++;
+    }
+    if (metaItems > 1) metaRow += metaColumnGap * (metaItems - 1);
     // 滚动容器的 scrollWidth 是词头完整单行宽：被压缩、被 100cqw 封顶、挂不挂类都一样。
     const headwordWidth = headword.scrollWidth;
     const buttonsWidth = buttons.offsetWidth;
     const headwordRow = headwordWidth + headerGap + buttonsWidth;
     return headwordRow <= rowWidth
-        && headwordRow + mainGap + metaMin > rowWidth;
+        && headwordRow + mainGap + Math.max(metaMin, metaRow) > rowWidth;
 }
 
 // 一批 header：先全部量（零写入，至多一次回流），再统一写类（只写真变了的）。
@@ -11086,6 +11442,8 @@ window.renderPopup = function() {
     const gen = ++window._renderGeneration;
     // 单色 SVG 外字的着色色值（dict-media.js fushiDictMediaInk）按本轮主题重新取。
     if (typeof fushiResetDictMediaInk === 'function') fushiResetDictMediaInk();
+    // 上一轮解析出的单词音频 URL 随换代作废：音频源设置可能已改（BUG-6162）。
+    resetAudioUrlCache();
     // 换词重渲染：上一个词的音频源菜单随旧 DOM 作废。
     if (typeof closeAudioSourceMenu === 'function') closeAudioSourceMenu(false);
     // 灯箱挂在 __fushiOverlayParent()（词条容器之外），换 innerHTML 摘不掉它：上一个词的

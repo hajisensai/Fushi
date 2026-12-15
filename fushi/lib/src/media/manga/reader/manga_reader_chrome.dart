@@ -27,10 +27,12 @@
 /// 淡入，墨水屏 / 减弱动态效果下瞬间到位）。
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart'
     show FushiExpressiveLoadingIndicator;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -1025,9 +1027,9 @@ class MangaReaderTopBar extends StatelessWidget {
                 maxScaleFactor: 1.3,
                 child: FushiFloatingTopBar(
                   leading: <FushiToolbarItem>[
-                    FushiToolbarItem(
+                    fushiBackToolbarItem(
+                      context,
                       key: const ValueKey<String>('manga_reader_back_button'),
-                      icon: FushiIcons.back,
                       label: backTooltip,
                       onPressed: onBack,
                     ),
@@ -1217,8 +1219,10 @@ const double kMangaOcrDockedTuck = 14;
 /// 贴屏幕右缘，尽量少挡画面；完整读数 [text] 仍作语义标签。
 ///
 /// 浮标只承载**进度**；OCR 报错走 [MangaOcrErrorNotice]，进度浮标被用户隐藏
-/// 时报错照常可见。浮标只是读数，不吃指针事件。
-class MangaOcrProgressBadge extends StatelessWidget {
+/// 时报错照常可见。完整形态只是读数，不吃指针事件；贴边形态可交互（反馈
+/// PKvHQ-OBcS）：触屏点一下拉出完整胶囊、[kMangaOcrDockedPeekDuration] 后或再点
+/// 一下收回，桌面鼠标悬停拉出、移开收回。贴边浮标那一小块因此会吃掉指针事件。
+class MangaOcrProgressBadge extends StatefulWidget {
   const MangaOcrProgressBadge({
     super.key,
     required this.text,
@@ -1244,21 +1248,82 @@ class MangaOcrProgressBadge extends StatelessWidget {
   final bool docked;
 
   @override
+  State<MangaOcrProgressBadge> createState() => _MangaOcrProgressBadgeState();
+}
+
+/// 触屏点开贴边浮标后自动收回的时长。
+const Duration kMangaOcrDockedPeekDuration = Duration(seconds: 3);
+
+class _MangaOcrProgressBadgeState extends State<MangaOcrProgressBadge> {
+  bool _hovered = false;
+  bool _pinned = false;
+  Timer? _pinTimer;
+
+  bool get _expanded => widget.docked && (_hovered || _pinned);
+
+  @override
+  void didUpdateWidget(MangaOcrProgressBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.docked) {
+      _pinTimer?.cancel();
+      _hovered = false;
+      _pinned = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pinTimer?.cancel();
+    super.dispose();
+  }
+
+  void _togglePinned() {
+    _pinTimer?.cancel();
+    setState(() => _pinned = !_pinned);
+    if (_pinned) {
+      _pinTimer = Timer(kMangaOcrDockedPeekDuration, () {
+        if (mounted) setState(() => _pinned = false);
+      });
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: FushiAppleDarkTier(
-        child: Builder(
-          builder: (BuildContext context) {
-            final MangaChromeSkin colors = MangaChromeSkin.of(context);
-            final Color fg = warning ? colors.warning : colors.badgeForeground;
-            return docked
+    final Widget badge = FushiAppleDarkTier(
+      child: Builder(
+        builder: (BuildContext context) {
+          final MangaChromeSkin colors = MangaChromeSkin.of(context);
+          final Color fg = widget.warning
+              ? colors.warning
+              : colors.badgeForeground;
+          return FushiAnimatedSize(
+            alignment: Alignment.centerRight,
+            duration: fushiMotionDuration(context, FushiMotion.short),
+            curve: FushiMotion.standard,
+            child: widget.docked && !_expanded
                 ? _buildDocked(context, colors, fg)
-                : _buildFull(context, colors, fg);
-          },
-        ),
+                : _buildFull(context, colors, fg),
+          );
+        },
+      ),
+    );
+    if (!widget.docked) return IgnorePointer(child: badge);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _togglePinned,
+        child: badge,
       ),
     );
   }
+
+  String get text => widget.text;
+  String? get shortText => widget.shortText;
+  bool get busy => widget.busy;
+  bool get warning => widget.warning;
+  double? get progress => widget.progress;
 
   Widget _surface(MangaChromeSkin colors, double radius, Widget content) =>
       colors.badgeSurface(radius: radius, warning: warning, child: content);
@@ -1368,7 +1433,9 @@ class MangaOcrProgressBadge extends StatelessWidget {
     // 胶囊整体右移 tuck：右侧圆角落在本框外被 ClipRect 剪掉，框本身贴屏幕右缘。
     return Semantics(
       label: text,
+      button: true,
       excludeSemantics: true,
+      onTap: _togglePinned,
       child: ClipRect(
         child: Transform.translate(
           offset: const Offset(kMangaOcrDockedTuck, 0),

@@ -52,12 +52,32 @@ final class VideoSubtitlePinnedEntry {
   int get hashCode => Object.hash(VideoSubtitlePinnedEntry, provider, entryId);
 }
 
+/// 一页检索结果是否**没装下**这次查询的全部条目（还有别的页）。纯函数。
+///
+/// 单页混全部语言的来源据此决定要不要按 [VideoSubtitleSearchRequest.preferredLanguages]
+/// 补查：页没截断时再查一次拿不到任何新条目，只是白花用户的额度。判据按证据强弱：
+/// - 返回条数已达页大小上限 [pageSize]：按截断算（恰好装满时最多多查一次）；
+/// - 服务端报了总页数 [totalPages]：与当前页 [page] 比；
+/// - 只知道页大小且没装满：没截断；
+/// - 两样都不知道：证明不了「全在这一页」，按截断算。
+bool isSubtitleSearchPageTruncated({
+  required int returned,
+  required int page,
+  int? totalPages,
+  int? pageSize,
+}) {
+  if (pageSize != null && returned >= pageSize) return true;
+  if (totalPages != null) return totalPages > page;
+  return pageSize == null;
+}
+
 class VideoSubtitleSearchRequest {
   VideoSubtitleSearchRequest({
     this.media,
     this.query,
     Iterable<String> alternateTitles = const <String>[],
     Iterable<String> languages = const <String>[],
+    Iterable<String> preferredLanguages = const <String>[],
     this.season,
     this.episode,
     this.fingerprint,
@@ -66,12 +86,25 @@ class VideoSubtitleSearchRequest {
     this.pinnedEntry,
   }) : alternateTitles = List<String>.unmodifiable(alternateTitles),
        languages = List<String>.unmodifiable(languages),
+       preferredLanguages = List<String>.unmodifiable(preferredLanguages),
        assert(page > 0);
 
   final VideoMediaReference? media;
   final String? query;
   final List<String> alternateTitles;
   final List<String> languages;
+
+  /// 用户**想要**的语言（排序提示，不是过滤）：[languages] 为空、结果按全部语言
+  /// 返回时，单页有上限的来源（SubDL 每页 30 条混全部语言）据此另查一轮该语言并
+  /// 并进结果，免得想要的语言被挤出第一页、面板的语言筛选里根本没有它。
+  /// [languages] 非空时它已是硬过滤，本字段无意义。
+  ///
+  /// 各来源的处置（BUG-6164 盘点）：SubDL、OpenSubtitles 单页混全部语言、有页大小
+  /// 上限，消费本字段补查；Jimaku 按作品条目列出整套文件、没有分页截断，无需消费。
+  /// 只在 [isSubtitleSearchPageTruncated] 判定「这一页没装下全部条目」时才补查
+  /// （页没截断时全部语言那一页已含该语言的全部条目），补查与原查询串行、各发一次。
+  /// 补查失败必须随结果以 failures 并存返回（部分成功），不得吞掉，也不原地重发。
+  final List<String> preferredLanguages;
   final int? season;
   final int? episode;
   final LocalVideoFingerprint? fingerprint;

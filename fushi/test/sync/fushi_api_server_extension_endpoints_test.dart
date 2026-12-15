@@ -974,6 +974,7 @@ void main() {
         audioSourcesProvider: () => lookupWordAudioEntries(
           enabledSources: const <String>['hibiki://audio'],
           prefs: MemoryPrefStore(),
+          lookupLanguage: null,
         ),
       );
       final HttpClientResponse resp = await _post(

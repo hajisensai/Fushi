@@ -853,6 +853,12 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
   ),
+  PrefKey<bool>(
+    'discord_presence_buttons',
+    defaultValue: true,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
   // 「检测到 Discord 在运行，可以开启」提示弹过没有：本安装的状态，不随 Profile 切换
   // （切 Profile 不该再弹一次）。
   PrefKey<bool>(

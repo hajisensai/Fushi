@@ -247,7 +247,21 @@ SubtitleWorkClaim? parseOpenSubtitlesFeatureWork(
   );
 }
 
-List<OpenSubtitlesSearchRecord> parseOpenSubtitlesSearchResponse(String body) {
+List<OpenSubtitlesSearchRecord> parseOpenSubtitlesSearchResponse(String body) =>
+    parseOpenSubtitlesSearchPage(body).records;
+
+/// 一页搜索响应：文件级记录 + 服务端自报的分页信息（没报就是 null）。
+///
+/// [entryCount] 是 `data[]` 的条数（分页按它计；一条字幕可以带多个文件，[records]
+/// 的长度与页大小不可比）。
+typedef OpenSubtitlesSearchPage = ({
+  List<OpenSubtitlesSearchRecord> records,
+  int entryCount,
+  int? totalPages,
+  int? perPage,
+});
+
+OpenSubtitlesSearchPage parseOpenSubtitlesSearchPage(String body) {
   final Object? decoded = jsonDecode(body);
   if (decoded is! Map) {
     throw const FormatException('OpenSubtitles response must be an object');
@@ -296,7 +310,12 @@ List<OpenSubtitlesSearchRecord> parseOpenSubtitlesSearchResponse(String body) {
       );
     }
   }
-  return records;
+  return (
+    records: records,
+    entryCount: rawData.length,
+    totalPages: _int(decoded['total_pages']),
+    perPage: _int(decoded['per_page']),
+  );
 }
 
 class OpenSubtitlesClient implements VideoSubtitleProvider {
@@ -405,15 +424,52 @@ class OpenSubtitlesClient implements VideoSubtitleProvider {
       }
       if (config.hasLoginCredentials && _token == null) await login();
       for (final Map<String, String> query in queries) {
-        final List<OpenSubtitlesSearchRecord> records = await _requestSearch(
-          query,
-        );
+        final OpenSubtitlesSearchPage page = await _requestSearch(query);
+        final List<OpenSubtitlesSearchRecord> records = page.records;
         if (records.isEmpty) continue;
-        return ProviderBatchResult<VideoSubtitleCandidate>.success(
-          records.map(
+        // 与 SubDL 同一类问题：一页混全部语言、有页大小上限，用户想要的语言可能被
+        // 挤出第一页。没有硬语言过滤、且命中的这一页没装下全部条目时，再按想要的
+        // 语言补查一轮（页没截断时补查拿不到新条目）；补查失败不吞——带着结果一起
+        // 报出去，面板说「没查全」而不是「没有该语言」。
+        final List<String> preferred = request.languages.isEmpty
+            ? normalizeOpenSubtitlesLanguages(request.preferredLanguages)
+            : const <String>[];
+        final Map<int, OpenSubtitlesSearchRecord> merged =
+            <int, OpenSubtitlesSearchRecord>{
+              for (final OpenSubtitlesSearchRecord r in records) r.fileId: r,
+            };
+        final List<ExternalProviderFailure> failures =
+            <ExternalProviderFailure>[];
+        if (preferred.isNotEmpty &&
+            isSubtitleSearchPageTruncated(
+              returned: page.entryCount,
+              page: request.page,
+              totalPages: page.totalPages,
+              pageSize: page.perPage,
+            )) {
+          try {
+            for (final OpenSubtitlesSearchRecord r in (await _requestSearch(
+              <String, String>{...query, 'languages': preferred.join(',')},
+            )).records) {
+              merged.putIfAbsent(r.fileId, () => r);
+            }
+          } on Object catch (error) {
+            failures.add(
+              ExternalProviderFailure.fromException(
+                providerId: id,
+                operation: 'search',
+                error: error,
+              ),
+            );
+          }
+        }
+        return ProviderBatchResult<VideoSubtitleCandidate>(
+          items: merged.values.map(
             (OpenSubtitlesSearchRecord record) =>
                 _OpenSubtitlesCandidate(record, priority),
           ),
+          failures: failures,
+          successfulProviderCount: 1,
         );
       }
       return ProviderBatchResult<VideoSubtitleCandidate>.success(
@@ -602,7 +658,7 @@ class OpenSubtitlesClient implements VideoSubtitleProvider {
       )
       .timeout(requestTimeout);
 
-  Future<List<OpenSubtitlesSearchRecord>> _requestSearch(
+  Future<OpenSubtitlesSearchPage> _requestSearch(
     Map<String, String> query,
   ) async {
     http.Response response = await _client
@@ -628,7 +684,7 @@ class OpenSubtitlesClient implements VideoSubtitleProvider {
     // In particular, authentication, rate-limit and quota failures must be
     // surfaced exactly and may never be hidden by a title fallback.
     _requireSuccess('search', response);
-    return parseOpenSubtitlesSearchResponse(utf8.decode(response.bodyBytes));
+    return parseOpenSubtitlesSearchPage(utf8.decode(response.bodyBytes));
   }
 
   List<Map<String, String>> _searchQueries(VideoSubtitleSearchRequest request) {

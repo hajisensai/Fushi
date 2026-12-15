@@ -27,6 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_anki/fushi_anki.dart' show CardSourceLink;
 import 'package:fushi_anki/fushi_anki_core.dart'
     show
+        CardType,
         FushiCardBlock,
         FushiCardBlockItem,
         FushiCardFieldItem,
@@ -89,7 +90,7 @@ import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show showImageZoomViewer;
 
 export 'package:fushi/src/srs/srs_fushi_card_plan.dart'
-    show SrsFushiFrontKind, srsFushiBlockVisible, srsFushiFrontKind;
+    show srsFushiBlockVisible, srsFushiEffectiveFrontKind, srsFushiFrontKind;
 
 /// 注音字号 / 基字字号（与模板 `rt` 的 0.36em 同一比例）。
 const double _kSrsRubyRatio = 0.36;
@@ -320,6 +321,9 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
   /// 卡面可用高度（LayoutBuilder 给出）：矮视口收小图片；窄版式把长释义收起高度换成像素。
   double _viewport = 800;
   bool _clickOpen = false;
+
+  /// 挖空卡上折叠的提示是否已揭示（换卡复位）。
+  bool _hintRevealed = false;
   bool _sentenceRuby = false;
 
   /// 「翻译点按显示」开着时，这张卡的翻译是否已点开（换卡复位）。
@@ -388,6 +392,7 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
     if (old.face.cardId != widget.face.cardId) {
       // 内容高度保留上一张的：页面只在高度变化时上报，新卡同高时不会再报。
       _clickOpen = false;
+      _hintRevealed = false;
       _sentenceRuby = false;
       _translationRevealed = false;
       if (_scroll.hasClients) _scroll.jumpTo(0);
@@ -524,7 +529,8 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
 
   Widget _buildFront(BuildContext context, _SrsCardStyle s, BoxConstraints c) {
     final Map<String, String> f = widget.fields;
-    final SrsFushiFrontKind kind = srsFushiFrontKind(f);
+    // 有效卡型：题面区块固定的卡型优先于笔记卡型（见 [srsFushiEffectiveFrontKind]）。
+    final CardType kind = _plan.frontKind;
     // 按正面区块布局自上而下（默认：词频角标 → 题面 → 提示）。
     final List<Widget> blocks = <Widget>[
       for (int i = 0; i < _plan.front.length; i++)
@@ -534,14 +540,14 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
           ],
           FushiCardBlockItem(block: FushiCardFrontBlock.prompt) =>
             switch (kind) {
-              SrsFushiFrontKind.word => <Widget>[_frontTerm(s, c)],
-              SrsFushiFrontKind.sentence => <Widget>[_frontSentence(s, c)],
-              SrsFushiFrontKind.wordAndSentence => <Widget>[
+              CardType.word => <Widget>[_frontTerm(s, c)],
+              CardType.sentence => <Widget>[_frontSentence(s, c)],
+              CardType.wordAndSentence => <Widget>[
                 _frontTerm(s, c),
                 _frontSentence(s, c, context: true),
               ],
-              SrsFushiFrontKind.click => <Widget>[_frontClick(s, c)],
-              SrsFushiFrontKind.audio => <Widget>[
+              CardType.click => <Widget>[_frontClick(s, c)],
+              CardType.audio => <Widget>[
                 _frontSentence(s, c, masked: true),
                 _AudioButton(
                   key: const ValueKey<String>('srs-fushi-front-audio'),
@@ -551,19 +557,11 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
                   onPlay: (String name) => _playNames(<String>[name]),
                 ),
               ],
+              // 静默挖空：只有挖掉目标词的例句，没有发音键（[srsFushiCardPlan] 也不给正面音频）。
+              CardType.cloze => <Widget>[_frontSentence(s, c, masked: true)],
             },
           FushiCardBlockItem(block: FushiCardFrontBlock.hint) => <Widget>[
-            srsLookupText(
-              text: srsPlainText(f['Hint']!),
-              child: Text(
-                srsPlainText(f['Hint']!),
-                textAlign: TextAlign.center,
-                style: s.text(
-                  s.tokens.bodySecondary,
-                  color: s.scheme.onSurfaceVariant,
-                ),
-              ),
-            ),
+            kind == CardType.cloze ? _frontFoldedHint(s) : _frontHint(s),
           ],
           final FushiCardItem x => <Widget>[
             ?_customBlock(s, x, i, front: true),
@@ -672,10 +670,65 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
       emphasis: s.scheme.primary,
       textAlign: centered ? TextAlign.center : TextAlign.start,
       indent: s.indentOf(style, s.appearance.sentenceIndent),
-      // 挖空的听力卡不取词（挖掉的正是答案）。
+      // 挖空的听力卡 / 挖空卡不取词（挖掉的正是答案）。
       lookup: !masked,
     );
     return centered ? text : SizedBox(width: double.infinity, child: text);
+  }
+
+  Widget _frontHint(_SrsCardStyle s) {
+    final String hint = srsPlainText(widget.fields['Hint'] ?? '');
+    return srsLookupText(
+      text: hint,
+      child: Text(
+        hint,
+        key: const ValueKey<String>('srs-fushi-front-hint'),
+        textAlign: TextAlign.center,
+        style: s.text(s.tokens.bodySecondary, color: s.scheme.onSurfaceVariant),
+      ),
+    );
+  }
+
+  /// 挖空卡的提示：默认折叠成「显示提示」，点一下 / Enter / 手柄 A 揭示（与模板的折叠提示同义；
+  /// jp-mining-note 的折叠提示惯例）。揭示后与其它卡型的提示一样。
+  Widget _frontFoldedHint(_SrsCardStyle s) {
+    final Widget folded = Text(
+      t.srs_card_label_show_hint,
+      key: const ValueKey<String>('srs-fushi-front-hint-folded'),
+      textAlign: TextAlign.center,
+      style: s.text(s.tokens.bodySecondary, color: s.scheme.primary),
+    );
+    final Widget body = AnimatedSwitcher(
+      duration: fushiMotionDuration(context, FushiMotion.short),
+      switchInCurve: FushiMotion.enter,
+      switchOutCurve: FushiMotion.enter,
+      child: _hintRevealed ? _frontHint(s) : folded,
+    );
+    if (_hintRevealed) return body;
+    void reveal() => setState(() => _hintRevealed = true);
+    // Enter / 手柄 A 走 ActivateIntent（裸空格已被全局中和，不在这里响应）。
+    return FocusableActionDetector(
+      key: const ValueKey<String>('srs-fushi-front-hint-toggle'),
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (_) {
+            reveal();
+            return null;
+          },
+        ),
+      },
+      mouseCursor: SystemMouseCursors.click,
+      child: Semantics(
+        button: true,
+        child: FushiPressScale(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: reveal,
+            child: body,
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _frontClick(_SrsCardStyle s, BoxConstraints c) {

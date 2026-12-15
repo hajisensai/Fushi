@@ -12,6 +12,7 @@ import 'package:fushi/src/media/downloads/download_task_card.dart';
 import 'package:fushi/src/media/downloads/download_task_browser.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/downloads/download_task_delete_confirm.dart';
+import 'package:fushi/src/media/downloads/video_download_job_display.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi_core/fushi_core.dart'
     show
@@ -163,8 +164,8 @@ typedef _EarlyImportView = ({
   bool canRequest,
 });
 
-/// 一条视频下载任务行 → 统一任务列表条目（[snapshot] 是后端实时观测，没有时按
-/// 持久生命周期判状态）。下载页与侧栏下载速览共用这一份映射
+/// 一条视频下载任务行 → 统一任务列表条目（[snapshot] 是后端实时观测；状态与
+/// 进度取 [videoDownloadJobDisplay] 的结论，与卡片同一来源）。下载页与侧栏下载速览共用这一份映射
 /// （见 `download_task_sources.dart`）。
 DownloadTaskEntry videoDownloadJobTaskEntry(
   VideoDownloadJobRow job, {
@@ -175,18 +176,10 @@ DownloadTaskEntry videoDownloadJobTaskEntry(
   final DownloadTaskKind kind =
       DownloadTaskKind.values.asNameMap()[job.mediaKind] ??
       DownloadTaskKind.video;
-  final DownloadTaskStatus status = switch (job.lifecycle) {
-    VideoDownloadJobLifecycle.completed => DownloadTaskStatus.completed,
-    VideoDownloadJobLifecycle.cancelled => DownloadTaskStatus.cancelled,
-    VideoDownloadJobLifecycle.failed ||
-    VideoDownloadJobLifecycle.needsAttention => DownloadTaskStatus.attention,
-    _ => switch (snapshot?.phase) {
-      TorrentPhase.paused => DownloadTaskStatus.paused,
-      TorrentPhase.queued => DownloadTaskStatus.queued,
-      TorrentPhase.error => DownloadTaskStatus.attention,
-      _ => DownloadTaskStatus.active,
-    },
-  };
+  final VideoDownloadJobDisplay display = videoDownloadJobDisplay(
+    job,
+    snapshot,
+  );
   final String? collectionKey = job.collectionId != null
       ? 'collection:${job.collectionId}'
       : job.metadataProvider != null && job.externalId != null
@@ -197,9 +190,9 @@ DownloadTaskEntry videoDownloadJobTaskEntry(
     id: job.jobId,
     title: job.title,
     kind: kind,
-    status: status,
+    status: display.status,
     createdAt: job.createdAt,
-    progress: snapshot?.progress ?? videoDownloadJobComparableProgress(job),
+    progress: display.progress,
     // 资源名区分同一部作品的不同集 / 版本；没有时退到年份。
     subtitle: resource == null || resource.isEmpty
         ? (job.year == null ? null : '${job.year}')
@@ -211,7 +204,7 @@ DownloadTaskEntry videoDownloadJobTaskEntry(
       job.metadataProvider,
       job.externalId,
     ),
-    seeding: snapshot != null && snapshot.phase == TorrentPhase.seeding,
+    seeding: display.seeding,
     downRateBps: snapshot?.downRateBps,
     upRateBps: snapshot?.upRateBps,
     searchTerms: <String>[
@@ -261,9 +254,7 @@ int videoDownloadLifecycleRank(String lifecycle) => switch (lifecycle) {
 
 /// 任务在没有实时后端快照时的可比进度：完成恒 1，否则用持久的阶段进度。
 double videoDownloadJobComparableProgress(VideoDownloadJobRow job) =>
-    job.lifecycle == VideoDownloadJobLifecycle.completed
-    ? 1
-    : job.stageProgress.clamp(0, 1).toDouble();
+    videoDownloadJobDisplay(job, null).progress;
 
 /// 按 [sort] 返回新的有序列表。纯函数，稳定 tiebreak 用 createdAt 倒序 + jobId。
 List<VideoDownloadJobRow> sortedVideoDownloadJobs(
@@ -1379,11 +1370,17 @@ class _VideoDownloadJobCard extends StatelessWidget {
     return t.download_task_priority_normal;
   }
 
-  double get _progress =>
-      snapshot?.progress.clamp(0, 1).toDouble() ??
-      (job.lifecycle == VideoDownloadJobLifecycle.completed
-          ? 1
-          : job.stageProgress.clamp(0, 1));
+  /// 状态 / 进度 / 色调的唯一来源：lifecycle 说了算，快照只在它允许的范围里
+  /// 细化（BUG-5162）。卡片不再各处自己读 `job.lifecycle` / `snapshot.phase`。
+  VideoDownloadJobDisplay get _display =>
+      videoDownloadJobDisplay(job, snapshot);
+
+  double get _progress => _display.progress;
+
+  String get _statusLabel =>
+      videoDownloadJobDisplayStatusLabel(_display) ??
+      lifecycleLabel?.call(job.lifecycle) ??
+      _defaultLifecycleLabel(job.lifecycle);
 
   @override
   Widget build(BuildContext context) {
@@ -1395,13 +1392,10 @@ class _VideoDownloadJobCard extends StatelessWidget {
         // 视频下载管线只走 torrent 后端（内置引擎 / 外接 qBittorrent）。
         method: DownloadTransferMethod.torrent,
         externalSource: true,
-        status:
-            _torrentStatusLabel ??
-            lifecycleLabel?.call(job.lifecycle) ??
-            _defaultLifecycleLabel(job.lifecycle),
+        status: _statusLabel,
         subtitle: job.resourceTitle,
         progress: _progress,
-        tone: _tone,
+        tone: _display.tone,
         leading: FushiIcon(_kindIcon),
         metrics: _compactMetrics,
         quickAction: _quickAction,
@@ -1415,8 +1409,10 @@ class _VideoDownloadJobCard extends StatelessWidget {
     }
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
-    final Color statusColor =
-        job.lifecycle == VideoDownloadJobLifecycle.completed
+    final VideoDownloadJobDisplay display = _display;
+    final Color statusColor = display.backendIncomplete
+        ? fushiStatusColor(context, FushiStatusTone.warning)
+        : job.lifecycle == VideoDownloadJobLifecycle.completed
         ? FushiRoleColors.of(context).completedStatus
         : _statusColor(colors);
     final Widget content = Column(
@@ -1425,7 +1421,11 @@ class _VideoDownloadJobCard extends StatelessWidget {
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            FushiIcon(_statusIcon(), color: statusColor, size: 20),
+            FushiIcon(
+              display.backendIncomplete ? FushiIcons.warning : _statusIcon(),
+              color: statusColor,
+              size: 20,
+            ),
             const SizedBox(width: 10),
             Expanded(
               child: Column(
@@ -1467,10 +1467,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
           runSpacing: 6,
           children: <Widget>[
             FushiTagChip(
-              label:
-                  _torrentStatusLabel ??
-                  lifecycleLabel?.call(job.lifecycle) ??
-                  _defaultLifecycleLabel(job.lifecycle),
+              label: _statusLabel,
               color: statusColor,
               selected: true,
               tone: FushiTagChipTone.surface,
@@ -1483,7 +1480,11 @@ class _VideoDownloadJobCard extends StatelessWidget {
           ],
         ),
         const SizedBox(height: 10),
-        _TaskMetrics(snapshot: snapshot, selectedSizeBytes: selectedSizeBytes),
+        _TaskMetrics(
+          snapshot: snapshot,
+          transferring: display.transferring,
+          selectedSizeBytes: selectedSizeBytes,
+        ),
         const SizedBox(height: 10),
         Row(
           children: <Widget>[
@@ -1508,6 +1509,10 @@ class _VideoDownloadJobCard extends StatelessWidget {
             Text(_progressLabel, style: theme.textTheme.labelMedium),
           ],
         ),
+        if (display.backendIncomplete) ...<Widget>[
+          const SizedBox(height: 10),
+          _buildRecheckHint(context),
+        ],
         if (job.lastError?.trim().isNotEmpty ?? false) ...<Widget>[
           const SizedBox(height: 10),
           // 摘要一行 + 点击出详情：原始引擎/后端英文诊断串不再整句铺进卡片
@@ -1826,6 +1831,10 @@ class _VideoDownloadJobCard extends StatelessWidget {
             style: context.fushiType.bodySmall.copyWith(color: secondary),
           ),
         ],
+        if (_display.backendIncomplete) ...<Widget>[
+          const SizedBox(height: 6),
+          _buildRecheckHint(context),
+        ],
         if (hasError) ...<Widget>[
           const SizedBox(height: 4),
           // 摘要一行 + 点击出详情：原始引擎/后端英文诊断串不再整句铺进卡片
@@ -1986,26 +1995,23 @@ class _VideoDownloadJobCard extends StatelessWidget {
     ),
   ];
 
-  /// 卡片状态色调：下载中 primary、暂停中性、完成 tertiary、出错 error。
-  DownloadTaskTone get _tone {
-    switch (job.lifecycle) {
-      case VideoDownloadJobLifecycle.completed:
-        return DownloadTaskTone.completed;
-      case VideoDownloadJobLifecycle.cancelled:
-        return DownloadTaskTone.paused;
-      case VideoDownloadJobLifecycle.failed:
-      case VideoDownloadJobLifecycle.needsAttention:
-        return DownloadTaskTone.error;
-    }
-    final TorrentSnapshot? value = snapshot;
-    if (value == null) return DownloadTaskTone.active;
-    return switch (value.phase) {
-      TorrentPhase.paused => DownloadTaskTone.paused,
-      TorrentPhase.error => DownloadTaskTone.error,
-      TorrentPhase.seeding ||
-      TorrentPhase.finished => DownloadTaskTone.completed,
-      _ => DownloadTaskTone.active,
-    };
+  /// 「待校验」说明：任务已完成，但下载后端里这颗种子的数据不完整。
+  Widget _buildRecheckHint(BuildContext context) {
+    final Color color = fushiStatusColor(context, FushiStatusTone.warning);
+    return Row(
+      key: ValueKey<String>('video-download-job-needs-recheck-${job.jobId}'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: <Widget>[
+        FushiIcon(FushiIcons.warning, size: 16, color: color),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            t.download_task_recheck_hint,
+            style: context.fushiType.labelMedium.copyWith(color: color),
+          ),
+        ),
+      ],
+    );
   }
 
   /// 行首徽标里的内容类型图标（状态由徽标色块表达）。
@@ -2037,7 +2043,7 @@ class _VideoDownloadJobCard extends StatelessWidget {
           ),
       ];
     }
-    final bool running = job.lifecycle == VideoDownloadJobLifecycle.active;
+    final bool running = _display.transferring;
     final String? eta = formatTorrentEta(
       amountLeft: value.amountLeft,
       downRateBps: value.downRateBps,
@@ -2291,33 +2297,6 @@ class _VideoDownloadJobCard extends StatelessWidget {
 
   String get _progressLabel => '${(_progress * 100).round()}%';
 
-  String? get _torrentStatusLabel {
-    final TorrentSnapshot? value = snapshot;
-    if (value == null) {
-      if (job.lifecycle == VideoDownloadJobLifecycle.completed) {
-        return t.download_task_status_completed;
-      }
-      if (job.lifecycle == VideoDownloadJobLifecycle.active &&
-          job.stage == VideoDownloadJobStage.download) {
-        return t.download_task_status_downloading;
-      }
-      return null;
-    }
-    return switch (value.phase) {
-      TorrentPhase.downloading => t.download_task_status_downloading,
-      TorrentPhase.seeding => t.download_task_status_seeding,
-      TorrentPhase.finished => t.download_task_status_completed,
-      TorrentPhase.paused => t.download_task_status_paused,
-      TorrentPhase.queued => t.download_task_status_queued,
-      TorrentPhase.stalled => t.download_task_status_stalled,
-      TorrentPhase.checking => t.download_task_status_checking,
-      TorrentPhase.metadata => t.download_task_status_metadata,
-      TorrentPhase.moving => t.download_task_status_moving,
-      TorrentPhase.error => t.download_task_status_error,
-      TorrentPhase.unknown => null,
-    };
-  }
-
   Color _statusColor(ColorScheme colors) => switch (job.lifecycle) {
     VideoDownloadJobLifecycle.needsAttention => colors.tertiary,
     VideoDownloadJobLifecycle.failed => colors.error,
@@ -2336,9 +2315,17 @@ class _VideoDownloadJobCard extends StatelessWidget {
 }
 
 class _TaskMetrics extends StatelessWidget {
-  const _TaskMetrics({required this.snapshot, this.selectedSizeBytes});
+  const _TaskMetrics({
+    required this.snapshot,
+    required this.transferring,
+    this.selectedSizeBytes,
+  });
 
   final TorrentSnapshot? snapshot;
+
+  /// 下载流程还在跑（[VideoDownloadJobDisplay.transferring]）：不在跑的任务
+  /// 不报下行速度与剩余时间——已完成 / 已暂停的任务没有「还剩多久」。
+  final bool transferring;
   final int? selectedSizeBytes;
 
   @override
@@ -2365,7 +2352,7 @@ class _TaskMetrics extends StatelessWidget {
       ),
       (
         '↓',
-        value == null
+        value == null || !transferring
             ? '—'
             : FushiByteFormat.speed(value.downRateBps.toDouble()),
       ),
@@ -2375,7 +2362,7 @@ class _TaskMetrics extends StatelessWidget {
       ),
       (
         t.download_task_eta,
-        value == null
+        value == null || !transferring
             ? '—'
             : formatTorrentEta(
                     amountLeft: value.amountLeft,

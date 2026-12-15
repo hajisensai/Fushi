@@ -19,8 +19,7 @@
 ///   PDFium 加载不了报 `unsupportedOnThisHost`，文档本身打不开报 `documentUnreadable`。
 /// - `import auto` 对 zip / rar / 7z 小说包沿用代下载执行器的行为：解到**压缩包旁**
 ///   的同名目录再分类（执行器为下载目录设计，会在输入目录里留下解压产物）。
-/// - zip / 7z（含加密包）由原生库 `fushi_compute` 解；rar 需要 7-Zip 命令行
-///   （`FUSHI_7ZA` / 可执行文件旁 / PATH），找不到时报 `archiveToolMissing`。无头服务端
+/// - zip / 7z / rar（含加密包）都由原生库 `fushi_compute` 解，不需要外部工具。无头服务端
 ///   没有口令来源，加密包报 `archivePasswordRequired`（漫画包抛
 ///   `MangaArchivePasswordException`）。
 library;

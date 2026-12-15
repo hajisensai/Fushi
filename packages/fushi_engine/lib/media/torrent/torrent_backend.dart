@@ -474,11 +474,13 @@ class TorrentFileEntry {
   final int index;
 }
 
-/// 后端此刻列不出种子（连不上、认证失败、对端报错）：[TorrentBackend.listTorrents]
-/// 的类型化失败。[reason] 是可读原因（后端 / 客户端原文）。
+/// 后端此刻列不出来（连不上、认证失败、对端报错）：[TorrentBackend.listTorrents] 与
+/// [TorrentBackend.listFiles] 的类型化失败。[reason] 是可读原因（后端 / 客户端原文）。
 ///
-/// 只有列种子需要它：「后端里有没有这颗种子」是认领、核对、释放的判据，空列表必须
-/// 只代表「连上了，确实没有」，连不上不能折叠成空——否则调用方会把离线判成丢失。
+/// 两个「列」都要它：「后端里有没有这颗种子」是认领、核对、释放的判据，「种子里有哪些
+/// 文件」是整理、补搬、选文件的判据，空列表必须只代表「连上了，确实没有」，连不上不能
+/// 折叠成空——否则调用方会把离线判成丢失 / 把答不上来判成「种子里没文件」（BUG-5589：
+/// 互联后端把 404 折成空列表，外挂件补搬对 810 个文件逐个报 `<missing>`、一个没搬）。
 final class TorrentBackendUnreachable implements Exception {
   const TorrentBackendUnreachable(this.reason);
 
@@ -492,8 +494,9 @@ final class TorrentBackendUnreachable implements Exception {
 /// 可选能力只由 [capabilities] 回答（运行期事实：DLL 符号组、qB 版本、远端
 /// 宣告），调用方不对后端做类型探测。
 ///
-/// 除 [listTorrents] 外所有方法容错：异常 / 失败 / 能力缺席一律返回 null / false /
-/// 空列表，绝不抛（与现有 qb 客户端契约一致）。
+/// 除 [listTorrents] / [listFiles] 外所有方法容错：异常 / 失败 / 能力缺席一律返回
+/// null / false，绝不抛（与现有 qb 客户端契约一致）。两个「列」列不出来时抛
+/// [TorrentBackendUnreachable]，空列表只代表「连上了，确实没有」。
 abstract interface class TorrentBackend {
   /// 此刻具备的可选能力。
   TorrentBackendCapabilities get capabilities;
@@ -535,7 +538,20 @@ abstract interface class TorrentBackend {
   });
 
   /// 列某个种子内的文件；[torrentId] 是 infohash。
+  ///
+  /// 空列表 = 连上了、这颗种子此刻没有文件可列（后端里没有这颗，或磁力的元数据还没
+  /// 解析出来；要分清这两种先问 [findTorrentByHash]）。列不出来（连不上 / 认证失败 /
+  /// 对端报错）抛 [TorrentBackendUnreachable]，不折叠成空列表。
   Future<List<TorrentFileEntry>> listFiles(String torrentId);
+
+  /// [torrentId] 这颗种子此刻在不在这台后端的引擎里（见 [TorrentPresence]）。
+  ///
+  /// 「不在」要能当确证用：调用方据此绕过引擎直接动磁盘上的文件、或把摘除失败当成
+  /// 已摘。所以只有后端自己的「没有」就是事实时才答 [TorrentPresence.absent]（qB /
+  /// 内置引擎：列的就是引擎本身，[torrentPresenceFromList]）；对外只露出部分种子的后端
+  /// （远程 Fushi 引擎只列这台设备的租约）要分清「引擎里没有」与「有、但不归你」，分不
+  /// 清时答 [TorrentPresence.unconfirmed]。答不上来抛 [TorrentBackendUnreachable]。
+  Future<TorrentPresence> torrentPresence(String torrentId);
 
   /// TODO-1961-c：给种子内的一个文件改名（[newPath] 是种子内相对路径，可含
   /// 子目录，分隔符 `/`）。**必须走后端**而不是 `File.rename` —— 引擎按自己
@@ -660,6 +676,36 @@ Future<TorrentSnapshot?> findTorrentByHash(
   return null;
 }
 
+/// [TorrentBackend.torrentPresence] 的回答。
+enum TorrentPresence {
+  /// 在本后端的引擎里，归调用方（可以经后端操作它）。
+  present,
+
+  /// 确证不在：本后端的引擎里没有这颗，没有引擎在读它的文件。
+  absent,
+
+  /// 在本后端的引擎里，但不归调用方（远程引擎上属于别的已配对设备的租约，或 host
+  /// 自己的种子）：有引擎在读它的文件，调用方也不能经后端操作它。
+  heldElsewhere,
+
+  /// 列表里没有，但后端的「没有」不能当确证（不宣告确证语义的旧 host：只露出它
+  /// 认得的租约，别的一概不列）。
+  unconfirmed;
+
+  /// 种子确已不在任何引擎里：只有这一种回答允许绕过引擎直接动磁盘上的文件、或把
+  /// 摘除失败当成已摘。
+  bool get confirmedAbsent => this == TorrentPresence.absent;
+}
+
+/// 列的就是引擎本身的后端（qB / 内置引擎）的 [TorrentBackend.torrentPresence]：只问
+/// 这一颗，列表里有 = [TorrentPresence.present]，没有 = [TorrentPresence.absent]。
+Future<TorrentPresence> torrentPresenceFromList(
+  TorrentBackend backend,
+  String torrentId,
+) async => await findTorrentByHash(backend, torrentId) == null
+    ? TorrentPresence.absent
+    : TorrentPresence.present;
+
 /// 不具备任何可选能力的后端（只读 / 测试 fake）：[TorrentBackend.capabilities]
 /// 为 [TorrentBackendCapabilities.none]，各可选方法按契约返回失败值。真实后端
 /// 不混入它——编译器逼它们逐个实现。
@@ -667,6 +713,11 @@ mixin TorrentBackendWithoutOptionalOps implements TorrentBackend {
   @override
   TorrentBackendCapabilities get capabilities =>
       TorrentBackendCapabilities.none;
+
+  /// fake 的列表就是它的全部种子：列表里没有即确证不在。
+  @override
+  Future<TorrentPresence> torrentPresence(String torrentId) =>
+      torrentPresenceFromList(this, torrentId);
 
   @override
   Future<bool> addTorrentMetainfo(

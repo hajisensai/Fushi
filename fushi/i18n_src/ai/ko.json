@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "호스트에 사용 가능한 AI 제공자가 없습니다(또는 선택한 제공자가 제거됨). 호스트에서 설정하세요",
   "ai_error_relay_operation_unsupported": "연동 호스트 제공자로는 이 작업을 할 수 없습니다(채팅 요청만 전달됨)",
   "ai_error_relay_unavailable": "이 기기는 AI용 연동 호스트에 연결할 수 없습니다",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API 키가 거부되었습니다",
   "ai_error_unsupported_protocol": "이 제공자의 프로토콜에는 전사 엔드포인트가 없습니다(OpenAI 호환 제공자를 사용하세요)",
   "ai_feature_acquire": "AI 다운로드",

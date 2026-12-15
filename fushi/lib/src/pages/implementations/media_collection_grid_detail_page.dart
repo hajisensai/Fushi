@@ -130,8 +130,13 @@ class MediaCollectionGridDetailPage extends StatefulWidget {
     this.artScrape,
     this.trackingSection,
     this.onPickBanner,
+    this.onRecognizeText,
     super.key,
   });
+
+  /// 「识别文字」：给合集里的漫画卷排整卷 OCR（宿主弹勾选面板，可整套也可只勾
+  /// 几卷）。null = 不出入口（不是漫画库 / 漫画模块关着 / 游戏库）。
+  final Future<void> Function()? onRecognizeText;
 
   /// 「横幅…」：弹面板给合集挑横版背景（附加图组 backdrop，用户选的上来源锁），
   /// 返回横幅是否变了。null = 不出入口（宿主没装配）。
@@ -863,6 +868,13 @@ class _MediaCollectionGridDetailPageState
               tooltip: t.collection_detail_save_order,
               onTap: () => _saveViewOrder(arranged),
             ),
+          if (widget.onRecognizeText != null)
+            FushiIconButton(
+              key: const ValueKey<String>('collection_detail_ocr'),
+              icon: FushiIcons.ocr,
+              tooltip: t.manga_library_ocr_action,
+              onTap: _recognizeText,
+            ),
           if (widget.onPickBanner != null)
             FushiIconButton(
               key: const ValueKey<String>('collection_detail_banner'),
@@ -1067,6 +1079,13 @@ class _MediaCollectionGridDetailPageState
           icon: FushiIcons.download,
           onTap: () => _saveViewOrder(arranged),
         ),
+      if (widget.onRecognizeText != null)
+        FushiIconButton(
+          key: const ValueKey<String>('collection_detail_header_ocr'),
+          tooltip: t.manga_library_ocr_action,
+          icon: FushiIcons.ocr,
+          onTap: _recognizeText,
+        ),
       if (widget.onPickBanner != null)
         FushiIconButton(
           key: const ValueKey<String>('collection_detail_header_banner'),
@@ -1095,6 +1114,20 @@ class _MediaCollectionGridDetailPageState
         onTap: _delete,
       ),
     ];
+  }
+
+  bool _ocrOpen = false;
+
+  /// 「识别文字」：面板开着时不重入（连点 / 键盘连按）。
+  Future<void> _recognizeText() async {
+    final Future<void> Function()? recognize = widget.onRecognizeText;
+    if (recognize == null || _ocrOpen) return;
+    _ocrOpen = true;
+    try {
+      await recognize();
+    } finally {
+      _ocrOpen = false;
+    }
   }
 
   bool _bannerOpen = false;

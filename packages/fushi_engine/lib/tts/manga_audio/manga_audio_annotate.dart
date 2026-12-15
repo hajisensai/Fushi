@@ -586,28 +586,17 @@ int applyMangaSceneReview(
     if (!pages.contains(old.page) || old.source == TtsCastSource.user) {
       continue;
     }
-    final CastEmotion? emotion = e.emotion ?? old.emotion;
-    final MangaScriptLine next = MangaScriptLine(
-      page: old.page,
-      blocks: old.blocks,
-      speaker: e.speaker ?? old.speaker,
-      kind: e.kind ?? old.kind,
-      beatMs: e.beatMs ?? old.beatMs,
-      emotion: emotion,
-      intensity: emotion == null ? null : e.intensity ?? old.intensity,
-      rateOffset: old.rateOffset,
-      pitchOffset: old.pitchOffset,
-      volumeOffset: old.volumeOffset,
-      seed: old.seed,
-      tone: e.tone ?? old.tone,
-      textFixes: old.textFixes,
-      source: old.source,
-      confidence: old.confidence,
-      audio: old.audio,
-      voice: old.voice,
-      say: old.say,
+    // 只换复核给出的字段，其余照旧（[MangaScriptLine.copyWith]：行上以后再加字段
+    // 也不会在这里漏掉）。
+    final MangaScriptLine next = old.copyWith(
+      speaker: e.speaker,
+      kind: e.kind,
+      beatMs: e.beatMs,
+      emotion: e.emotion,
+      intensity: e.intensity,
+      tone: e.tone,
     );
-    if (jsonEncode(next.toJson()) == jsonEncode(old.toJson())) continue;
+    if (next.jsonText == old.jsonText) continue;
     script.lines[i] = next;
     changed++;
   }

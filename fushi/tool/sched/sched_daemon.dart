@@ -358,7 +358,8 @@ class _Job {
   final SchedWork? work;
   final int memMb;
 
-  /// [memMb] is a measurement of runs on this machine (SchedJob.memMeasured).
+  /// [memMb] is the client's authoritative booking for this machine: a
+  /// measurement of runs here or an explicit --cap-mb (SchedJob.memMeasured).
   final bool memMeasured;
   final int localCapMb;
   final bool localAllowed;
@@ -2256,6 +2257,7 @@ class SchedDaemon {
           memBudgetMb: n.memBudgetMb,
           memRoomMb: n.memRoomMbAt(now),
           measuredMb: _measuredOn(n.name),
+          standby: n.remote.standby,
           speed: _liveSpeed(n.name, now),
           healthy: n.healthy,
           unhealthyWhy: n.healthy ? null : n.unhealthyWhy,

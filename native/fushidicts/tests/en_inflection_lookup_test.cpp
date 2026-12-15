@@ -27,6 +27,14 @@
 //      Deinflector::deinflect_phrasal（动词头变形、宾语插入）。D 组覆盖；删掉
 //      deinflect_phrasal 的调用 → D 组红；C5/C6 钉住 v_phr 经 filter_by_pos 的语义。
 //
+//   5) 多词词条的首词变形与代词占位（LDOCE5++ 短语首词点击回测：32 字符下 12.66%
+//      漏查，几乎全是 "broke the ice" / "cover his tracks" 这两类）。首词变形原先只在
+//      第二个词是小品词时才做；代词换占位词（transforms JSON 顶层 phrasePlaceholders）
+//      原先没有。G 组覆盖；把 deinflect_phrasal 1) 的守卫改回 next_is_phrasal_word →
+//      G1/G2/G6/G7 红；删掉 deinflect_placeholders 的调用 → G3~G5 红；去掉
+//      requiresFollowingWord → G8 红；占位词表里与原词相同的项若仍算一个取值（重复
+//      递归同一串）→ G12 红。
+//
 //   4) 正字法约束（BUG-5904）：词性通配词典上 used → us、bigger → bigg / bigge 这类拼写
 //      上不可能的假原形。修法是 en.json 规则的 stemExclude（Deinflector::stem_admitted
 //      执行）+ 自带双写辅音的真词（add / egg / odd …）进 wholeWord 例外。E / F 组覆盖；
@@ -83,8 +91,9 @@ bool has_whole_deinflected_hit(const std::vector<LookupResult>& results, const s
   return false;
 }
 
-void expect_lemma(Lookup& lk, const std::string& query, const std::string& want, const char* what) {
-  std::vector<LookupResult> results = lk.lookup(query, 32);
+void expect_lemma(Lookup& lk, const std::string& query, const std::string& want, const char* what,
+                  size_t scan_length = 16) {
+  std::vector<LookupResult> results = lk.lookup(query, 32, scan_length);
   if (!has_whole_deinflected_hit(results, query, want)) {
     fail(std::string(what) + ": lookup(\"" + query + "\") did not deinflect to \"" + want + "\"; got " +
          dump(results));
@@ -101,8 +110,9 @@ void expect_lemma_matched(Lookup& lk, const std::string& query, const std::strin
   }
 }
 
-void expect_no_lemma(Lookup& lk, const std::string& query, const std::string& unwanted, const char* what) {
-  std::vector<LookupResult> results = lk.lookup(query, 32);
+void expect_no_lemma(Lookup& lk, const std::string& query, const std::string& unwanted, const char* what,
+                     size_t scan_length = 16) {
+  std::vector<LookupResult> results = lk.lookup(query, 32, scan_length);
   if (has_whole_deinflected_hit(results, query, unwanted)) {
     fail(std::string(what) + ": lookup(\"" + query + "\") must NOT deinflect to \"" + unwanted + "\"; got " +
          dump(results));
@@ -293,9 +303,10 @@ int main(int argc, char** argv) {
     expect_lemma(lk, "look it up", "look up", "D9 interposed object on an uninflected head");
     // 尾随的词不是整串的一部分时，命中来自短候选 "gave up"（matched 也应是它）。
     expect_lemma_matched(lk, "gave up on me", "gave up", "give up", "D10 phrasal hit inside a longer scan window");
-    // 小品词按整个 token 匹配：Yomitan 的正则不封尾会把 "gave upstairs" 当 "gave up…"，
-    // 这里 "upstairs" 不是小品词，动词头不变形。
-    expect_no_lemma(lk, "gave upstairs", "give upstairs", "D11 particle must match a whole token");
+    // 小品词按整个 token 匹配（宾语插入只认整词小品词），但首词变形不再以小品词为前提：
+    // 词典真有多词词条 "give upstairs" 时，"gave upstairs" 还原到它与 "broke the ice" →
+    // "break the ice" 是同一条路径（G 组）。
+    expect_lemma(lk, "gave upstairs", "give upstairs", "D11 head deinflection does not require a particle");
     // 动词头变形不能丢掉小品词：整串 "gave up" 不得还原成裸 "give"。
     expect_no_lemma(lk, "gave up", "give", "D12 phrasal deinflection keeps the particle");
     // 宾语里夹着短语动词用词就不是宾语插入（"walked up the hill" 的 "up" 是小品词本身）。
@@ -378,6 +389,154 @@ int main(int argc, char** argv) {
     expect_no_lemma(lk, "used", "us", "F2 POS dict: spelling constraint applies regardless of POS");
     expect_no_lemma(lk, "bigger", "bigg", "F3 POS dict: bigger -/-> bigg even if tagged adj");
     expect_lemma(lk, "added", "add", "F4 POS dict: added -> add via exception");
+  }
+
+  // ---- G) 多词词条：首词变形 + 代词换占位词 -----------------------------------
+  // 带词性的 Yomitan 词典（LDOCE5++ 的习语词条带 v_phr / n），所以条件链也一并钉住：
+  // 动词首词输出 v_phr，名词首词（phraseHead）输出规则自己的 ns。
+  {
+    const std::string dict_dir = import_yomitan(
+        "en_phrase_head", "EnPhraseHead",
+        {term_row("break the ice", "n v_phr"), term_row("be in error", "v_phr"),
+         term_row("cover your tracks", "n v_phr"), term_row("drive somebody to distraction", "n v_phr"),
+         term_row("in somebody's power", "n"), term_row("bird of prey", "n"), term_row("man of letters", "n"),
+         term_row("for one", "n"), term_row("on somebody", "n"), term_row("your call", "n"),
+         term_row("excuse yourself", "v_phr")},
+        out_dir);
+    if (dict_dir.empty()) return 1;
+    DictionaryQuery q;
+    q.add_term_dict(dict_dir);
+    Lookup lk(q, d);
+    expect_lemma(lk, "broke the ice", "break the ice", "G1 suppletive past head before a non-particle word");
+    expect_lemma(lk, "is in error", "be in error", "G2 'is' head -> 'be'");
+    expect_lemma(lk, "covered his tracks", "cover your tracks", "G3 possessive pronoun -> 'your', chained with past",
+                 32);
+    expect_lemma(lk, "drove me to distraction", "drive somebody to distraction",
+                 "G4 object pronoun -> 'somebody', chained with suppletive past", 32);
+    expect_lemma(lk, "in their power", "in somebody's power", "G5 possessive pronoun -> \"somebody's\"");
+    expect_lemma(lk, "excused myself", "excuse yourself", "G5b reflexive pronoun -> 'yourself'", 32);
+    expect_lemma(lk, "birds of prey", "bird of prey", "G6 plural noun head");
+    expect_lemma(lk, "men of letters", "man of letters", "G7 irregular plural noun head");
+    // 串尾的所有格限定词不换：否则 "for her" → "for one's" → possessive 剥 's → "for one"。
+    expect_no_lemma(lk, "for her", "for one", "G8 trailing possessive determiner is not replaced");
+    // it 只换 something，不换 somebody。
+    expect_no_lemma(lk, "on it", "on somebody", "G9 'it' never stands for 'somebody'");
+    // 首个 token 不换。
+    expect_no_lemma(lk, "my call", "your call", "G10 the first token is never a placeholder");
+    // 动词规则作用于首词时输出 v_phr_base（v_phr 的子条件），名词词条收不下。
+    expect_no_lemma(lk, "birding of prey", "bird of prey", "G11 verb head rule does not land on a noun entry");
+
+    // 每种代词组合只生成一次：代词本身也是占位词（"your" 的占位词里有 "your"）时，
+    // 「换成自己」与「保留原词」是同一个串，不得各递归一遍。两个代词位里第一个保留、
+    // 第二个换成 one's 的串应恰好出现一次（只经过 pronoun placeholder 一步）。
+    {
+      const std::string query = "give your best to your friends";
+      const std::string want = "give your best to one's friends";
+      int hits = 0;
+      for (const auto& r : d.deinflect(query)) {
+        if (r.text == want && r.trace.size() == 1 && r.trace[0].name == "pronoun placeholder") hits++;
+      }
+      if (hits != 1) {
+        fail("G12 deinflect(\"" + query + "\") produced \"" + want + "\" via one pronoun placeholder step " +
+             std::to_string(hits) + " times, want exactly 1");
+      }
+    }
+  }
+
+  // ---- H) 变形不自我叠加（BUG-6173）--------------------------------------------
+  // en.json 照 Yomitan 把 past / ing / 3sg / 比较级 / 最高级都写成 v → v、adj → adj，输出条件
+  // 又满足自己的输入条件，于是一个词能被同一组（或另一组屈折）剥两次：singing → s[ing, ing]、
+  // seeded → see[past, past]、ceilings → ceil[3sg, ing]、bitterer → bit[comparative, comparative]。
+  // 修法同 Yomitan 名词 np → ns 的写法：屈折组输入 v_infl / v_phr_infl、输出 v_base（形容词
+  // adj_infl → adj_base），屈折剥完的原形不再接受屈折规则；un- / dropped g / archaic / 宾语
+  // 插入等合法前置步骤仍输出可再屈折的条件。词典词性 v / adj 照旧收得下（父条件含子条件）。
+  // 把 en.json 改回 v → v（或 deinflect_phrasal 的首词放行改回只看 admits）→ H2~H9 / H14
+  //（或 H17）红。
+  {
+    std::vector<SimpleEntry> entries;
+    for (const char* w : {"s", "se", "sing", "seed", "see", "ceiling", "ceil", "bitter", "bit", "do", "undo",
+                          "pick up", "sing up", "s up", "walk", "happy", "dirt", "proper", "prop",
+                          "make the front page"}) {
+      entries.push_back({w, std::string("definition of ") + w});
+    }
+    ImportResult r = dictionary_importer::write_simple_dict("EnStackSimple", entries, out_dir);
+    if (!r.success) {
+      fail(r.errors.empty() ? "write_simple_dict failed" : r.errors.front());
+      return 1;
+    }
+    DictionaryQuery q;
+    q.add_term_dict(out_dir + "/" + r.title);
+    Lookup lk(q, d);
+    expect_lemma(lk, "singing", "sing", "H1 singing -> sing");
+    expect_no_lemma(lk, "singing", "s", "H2 -ing does not stack on -ing (singing -> s)");
+    expect_no_lemma(lk, "singing", "se", "H3 -ing does not stack on -ing (singing -> se)");
+    expect_lemma(lk, "seeded", "seed", "H4 seeded -> seed");
+    expect_no_lemma(lk, "seeded", "see", "H5 -ed does not stack on -ed (seeded -> see)");
+    expect_no_lemma(lk, "ceilings", "ceil", "H6 -ing does not stack under 3sg -s (ceilings -> ceil)");
+    expect_lemma(lk, "bitterer", "bitter", "H7 bitterer -> bitter");
+    expect_no_lemma(lk, "bitterer", "bit", "H8 comparative does not stack on comparative (bitterer -> bit)");
+    expect_no_lemma(lk, "properly", "prop", "H9 comparative does not stack under -ly (properly -> prop)");
+    // 合法叠用不受影响。
+    expect_lemma(lk, "undoing", "do", "H10 un- + -ing still chain");
+    expect_lemma(lk, "singin'", "sing", "H11 dropped g + -ing still chain");
+    expect_lemma(lk, "picked it up", "pick up", "H12 interposed object + past head still chain");
+    expect_lemma(lk, "singing it up", "sing up", "H13 interposed object + -ing head still chain");
+    expect_no_lemma(lk, "singing it up", "s up", "H14 the phrasal head is not deinflected twice");
+    expect_lemma(lk, "unhappier", "happy", "H15 un- + comparative still chain");
+    expect_lemma(lk, "dirtily", "dirt", "H16 -ly + -y still chain");
+    // 末词与首词是两个词：末词剥过屈折不妨碍首词还原（Deinflector::deinflect_phrasal 1)）。
+    expect_lemma(lk, "made the front pages", "make the front page", "H17 last-word -s + head irregular past", 32);
+  }
+
+  // ---- I) -able 的条件方向（BUG-6173 顺带）：Yomitan 是 adj → v（readable 是形容词，原形
+  // read 是动词）；本仓曾写反成 v → adj，带词性词典上 kickable 落不到动词 kick。
+  {
+    const std::string dict_dir = import_yomitan("en_able", "EnAble",
+                                                {term_row("kick", "v"), term_row("read", "v"),
+                                                 term_row("unread", "adj"), term_row("wash", "n")},
+                                                out_dir);
+    if (dict_dir.empty()) return 1;
+    DictionaryQuery q;
+    q.add_term_dict(dict_dir);
+    Lookup lk(q, d);
+    expect_lemma(lk, "kickable", "kick", "I1 -able lands on a POS-tagged verb");
+    expect_lemma(lk, "unreadable", "read", "I2 un- + -able lands on a POS-tagged verb");
+    expect_no_lemma(lk, "unreadable", "unread", "I3 -able does not land on an adjective");
+    expect_no_lemma(lk, "washable", "wash", "I4 -able does not land on a noun-only entry");
+  }
+
+  // ---- J) 不规则形挡掉同类规则剥法（BUG-6178）------------------------------------
+  // has / was 在 en_irregular.json 里是 have / be 的不规则形，又恰好以 -s 结尾：修前 3sg 的
+  // -s 照样把它们剥成 ha / wa（hasn't → has → ha）。打了 blocksRegular 的组里，整词规则的
+  // from 不再让输入条件相交的后缀规则剥；名词复数等别的类不受影响（does 仍是 doe 的复数），
+  // 不规则复数不打标记（axes 既是 axis 也是 axe 的复数）。
+  {
+    const std::string dict_dir = import_yomitan(
+        "en_block", "EnBlock",
+        {term_row("ha", "v"), term_row("have", "v"), term_row("wa", "v"), term_row("be", "v"), term_row("ad", "v"),
+         term_row("add", "v"), term_row("b", "adj"), term_row("good", "adj"), term_row("ca", "v"),
+         term_row("can", "v"), term_row("axe", "n"), term_row("axis", "n"), term_row("doe", "n"),
+         term_row("do", "v"), term_row("f", "v"), term_row("feed", "v")},
+        out_dir);
+    if (dict_dir.empty()) return 1;
+    DictionaryQuery q;
+    q.add_term_dict(dict_dir);
+    Lookup lk(q, d);
+    expect_lemma(lk, "has", "have", "J1 has -> have (irregular present)");
+    expect_no_lemma(lk, "has", "ha", "J2 the irregular form has is not also a regular 3sg of ha");
+    expect_no_lemma(lk, "hasn't", "ha", "J3 hasn't -> has is not stripped again to ha");
+    expect_no_lemma(lk, "was", "wa", "J4 was is not a regular 3sg of wa");
+    // en.json 的双写拼写例外（added / putting …）不打标记：它们给的是**多一种**读法，
+    // putting 既是 putt 也是 put 的 -ing（E29）。
+    expect_lemma(lk, "added", "add", "J5 added -> add (spelling exception)");
+    expect_no_lemma(lk, "best", "b", "J7 best is not a regular superlative of b");
+    expect_no_lemma(lk, "can't", "ca", "J8 can't -> can blocks the regular n't parse");
+    expect_no_lemma(lk, "fed", "f", "J9 fed -> feed blocks the regular -ed parse");
+    expect_lemma(lk, "fed", "feed", "J10 fed -> feed");
+    expect_lemma(lk, "axes", "axe", "J11 irregular plural does not block: axes is also the plural of axe");
+    expect_lemma(lk, "axes", "axis", "J12 axes -> axis");
+    expect_lemma(lk, "does", "doe", "J13 noun plural is another class: does is the plural of doe");
+    expect_lemma(lk, "does", "do", "J14 does -> do");
   }
 
   if (g_fail) {

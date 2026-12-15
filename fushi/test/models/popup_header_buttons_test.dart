@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
+import 'package:fushi_anki/fushi_anki.dart'
+    show CardType, MiningRequestOverrides;
 
 /// 拍板台 b1JDe8McbS：查词弹窗词条头按钮排布（顺序 / 隐藏 / 额外制卡按钮）的存储模型。
 void main() {
@@ -18,10 +20,12 @@ void main() {
       'mine',
       'openAnki',
       'context',
+      'copySentence',
       'crossAppAudio',
       'advanced',
     ]);
     expect(d.isDefault, isTrue);
+    expect(d.hidden, <String>{'copySentence'}, reason: '复制当前句出厂不显示');
     expect(PopupHeaderButtonsConfig.parse(null), d);
     expect(PopupHeaderButtonsConfig.parse(''), d);
     expect(PopupHeaderButtonsConfig.parse('{not json'), d);
@@ -39,12 +43,13 @@ void main() {
       'mine',
       'openAnki',
       'context',
+      'copySentence',
       'crossAppAudio',
       'audio',
       'favorite',
       'srs',
     ]);
-    expect(c.hidden, <String>{'favorite'});
+    expect(c.hidden, <String>{'favorite', 'copySentence'});
     expect(c.order.toSet(), wires(PopupHeaderButton.values).toSet());
   });
 
@@ -72,8 +77,43 @@ void main() {
 
     c = c.withHidden('scheme:kana', true).withoutScheme('kana');
     expect(c.order.contains('scheme:kana'), isFalse);
-    expect(c.hidden, isEmpty);
+    expect(c.hidden, <String>{'copySentence'});
     expect(c.schemes.single.id, 'sent');
+  });
+
+  test('出厂隐藏的按钮：老用户存下的排布补回它时也隐藏，用户打开后不再被藏回去', () {
+    // 老版本存的排布（没有 copySentence）：补回的按钮不能凭空冒出来。
+    final PopupHeaderButtonsConfig upgraded = PopupHeaderButtonsConfig.parse(
+      jsonEncode(<String, Object?>{
+        'order': <String>[
+          'audio',
+          'favorite',
+          'srs',
+          'mine',
+          'openAnki',
+          'context',
+          'crossAppAudio',
+          'advanced',
+        ],
+      }),
+    );
+    expect(upgraded.order, contains('copySentence'));
+    expect(upgraded.isHidden('copySentence'), isTrue);
+
+    final PopupHeaderButtonsConfig shown = upgraded.withHidden(
+      'copySentence',
+      false,
+    );
+    expect(shown.isHidden('copySentence'), isFalse);
+    final PopupHeaderButtonsConfig reloaded = PopupHeaderButtonsConfig.parse(
+      shown.encode(),
+    );
+    expect(
+      reloaded.isHidden('copySentence'),
+      isFalse,
+      reason: '排布里已有这颗按钮 = 用户见过，打开后落库再读回仍是打开',
+    );
+    expect(reloaded.isDefault, isFalse);
   });
 
   test('withScheme 按 id 替换而不是追加', () {
@@ -91,7 +131,7 @@ void main() {
 
   test('moved 按最终下标移动', () {
     final PopupHeaderButtonsConfig c = PopupHeaderButtonsConfig.defaults.moved(
-      7,
+      8,
       0,
     );
     expect(c.order.first, 'advanced');
@@ -136,6 +176,43 @@ void main() {
       jsonEncode(raw),
     );
     expect(back.schemes.length, 1);
+  });
+
+  test('卡型：wire 名往返、随覆盖项走、清除回到跟随设置；认不出的卡型 = 跟随设置', () {
+    const PopupMiningScheme audio = PopupMiningScheme(
+      id: 'audio',
+      label: '听力',
+      cardType: CardType.wordAndSentence,
+    );
+    final Map<String, Object?> json = audio.toJson();
+    expect(json['cardType'], 'word-and-sentence');
+    final PopupMiningScheme? back = PopupMiningScheme.fromJson(
+      jsonDecode(jsonEncode(json)),
+    );
+    expect(back, audio);
+    expect(back!.cardType, CardType.wordAndSentence);
+    expect(audio.overrides.cardType, CardType.wordAndSentence);
+    // 覆盖项经弹窗 JSON 往返（popup.js 原样带回）后卡型还在。
+    expect(
+      MiningRequestOverrides.fromJson(
+        jsonDecode(jsonEncode(audio.overrides.toJson())),
+      ).cardType,
+      CardType.wordAndSentence,
+    );
+    expect(audio.copyWith(cardType: CardType.audio).cardType, CardType.audio);
+    expect(audio.copyWith(label: 'x').cardType, CardType.wordAndSentence);
+    final PopupMiningScheme cleared = audio.copyWith(clearCardType: true);
+    expect(cleared.cardType, isNull);
+    expect(cleared.toJson().containsKey('cardType'), isFalse);
+    expect(cleared == audio, isFalse);
+    expect(
+      PopupMiningScheme.fromJson(<String, Object?>{
+        'id': 'x',
+        'label': 'X',
+        'cardType': 'hologram',
+      })!.cardType,
+      isNull,
+    );
   });
 
   test('toPopupJson：方案按槽位给出按钮名与单次制卡覆盖项', () {

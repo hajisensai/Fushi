@@ -117,7 +117,7 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'fushi/test/media/manga/manga_archive_importer_test.dart': (
-    sites: 1,
+    sites: 2,
     reason: _fixture,
   ),
   'fushi/test/media/manga/manga_download_service_test.dart': (
@@ -301,6 +301,13 @@ kUnscopedListings = <String, UnscopedListing>{
         '列 `<appDir>/i18n_src` 与其下的域目录：appDir 是构造参数（工具取 Platform.script，'
         '测试取工作目录或临时目录），追不到根；读的仓库树就是 fushi/i18n_src，由本文件头的 '
         '`// tests-for-changes: fushi/i18n_src/**` 覆盖',
+  ),
+  'fushi/tool/baked_secrets.dart': (
+    sites: 1,
+    reason:
+        '列 `<app>/lib` 找 `*_secret.example.dart` 模板：app 是参数（gen_i18n.dart 取 '
+        'Platform.script 求出的 fushi/），追不到根；i18n_literal_table_test 只为 '
+        'compactLocaleLiterals 相对 import gen_i18n.dart，不调用这处列目录',
   ),
   'fushi/tool/patched_pub.dart': (sites: 8, reason: _toolRuntime),
   'fushi/tool/sched/sched_daemon.dart': (sites: 2, reason: _toolRuntime),

@@ -37,18 +37,27 @@ abstract interface class AgentLlm {
   /// 当前模型的单价（每轮用量按它折算进会话费用）；没填单价 = 空 [AiModelPricing]。
   AiModelPricing get pricing;
 
+  /// 一次模型请求。[cancelled] 是这一轮的停止信号：完成时在途的请求立刻放弃、以
+  /// `cancelled`（[kAiCancelledCode]）失败收场，不等模型写完。
   Future<AiChatTurn> chat(
     List<AiChatMessage> messages,
-    List<AiChatToolSpec> tools,
-  );
+    List<AiChatToolSpec> tools, {
+    required Future<void> cancelled,
+  });
 }
 
 /// 用 [AiChatClient] + 已指派提供商实现 [AgentLlm]。
+///
+/// 每次请求一个客户端，接上那一轮的停止信号（`AiChatClient(cancelled: …)`）：会话
+/// 跨很多轮，停止只作废当前这一轮，不能把整场共用的客户端关掉。
 class AiClientAgentLlm implements AgentLlm {
-  AiClientAgentLlm({required this.client, required this.provider});
+  AiClientAgentLlm({
+    required this.provider,
+    AiCancellableClientFactory? clientFactory,
+  }) : _clientFactory = clientFactory ?? AiChatClient.new;
 
-  final AiChatClient client;
   final AiProviderConfig provider;
+  final AiCancellableClientFactory _clientFactory;
 
   @override
   bool get supportsTools => provider.supportsToolCalling;
@@ -59,8 +68,20 @@ class AiClientAgentLlm implements AgentLlm {
   @override
   Future<AiChatTurn> chat(
     List<AiChatMessage> messages,
-    List<AiChatToolSpec> tools,
-  ) => client.chat(provider: provider, messages: messages, tools: tools);
+    List<AiChatToolSpec> tools, {
+    required Future<void> cancelled,
+  }) async {
+    final AiChatClient client = _clientFactory(cancelled: cancelled);
+    try {
+      return await client.chat(
+        provider: provider,
+        messages: messages,
+        tools: tools,
+      );
+    } finally {
+      client.close();
+    }
+  }
 }
 
 /// 运行时限额（spec §5.2）。
@@ -896,6 +917,10 @@ class AgentSession {
   /// 轮与轮之间保持，被停掉的那一轮结束后不自动接着续（[_drainTaskEvents]）。
   bool _cancelled = false;
 
+  /// 当前这一轮的停止信号：[_beginTurn] 换新的，[cancel] / [dispose] 完成它——
+  /// 交给模型请求（[AgentLlm.chat]），在途的那次请求立刻放弃，不等它写完。
+  Completer<void> _turnStop = Completer<void>();
+
   /// 会话已关掉（[dispose]）。没有任何路径复位它：之后不起任何一轮。
   bool _disposed = false;
   int _seq = 0;
@@ -968,6 +993,7 @@ class AgentSession {
   void dispose() {
     _disposed = true;
     _cancelled = true;
+    _stopTurn();
     _voidQueuedSend(AgentSendOutcome.disposed);
     unawaited(_changes.close());
   }
@@ -976,8 +1002,16 @@ class AgentSession {
   /// （用户按停止的意思是别再跑了，[send] 回 [AgentSendOutcome.cancelled]）；这一轮
   /// 期间结束的任务结果留着，随下一句话 / 下一次任务通知交给模型，不立刻再续一轮。
   void cancel() {
-    if (_running) _cancelled = true;
+    if (_running) {
+      _cancelled = true;
+      _stopTurn();
+    }
     _voidQueuedSend(AgentSendOutcome.cancelled);
+  }
+
+  /// 放弃当前这一轮在途的模型请求（没有在跑的轮时信号无人在听）。
+  void _stopTurn() {
+    if (!_turnStop.isCompleted) _turnStop.complete();
   }
 
   /// 作废排队的那句话，[why] 就是它的下场（先到的原因算数：先按停止再关掉的仍是
@@ -1003,6 +1037,7 @@ class AgentSession {
     if (_disposed) return false;
     _running = true;
     _cancelled = false;
+    _turnStop = Completer<void>();
     return true;
   }
 
@@ -1342,9 +1377,12 @@ class AgentSession {
                 <AiChatToolSpec>[
                   for (final AgentToolSpec t in tools) _wireSpec(t),
                 ],
+                cancelled: _turnStop.future,
               )
             : await _jsonTurn(tools, note);
       } on AiChatFailure catch (failure) {
+        // 按了停止：在途请求被放弃（`cancelled`），是停止不是模型出错。
+        if (_cancelled) return _stop(AgentStopCode.cancelled);
         return _stop(AgentStopCode.llmError, failure.message);
       }
       if (_cancelled) return _stop(AgentStopCode.cancelled);
@@ -1446,12 +1484,16 @@ class AgentSession {
 
   /// 降级协议：把工具清单写进 system，让模型只回一个 JSON 动作。
   Future<AiChatTurn> _jsonTurn(List<AgentToolSpec> tools, String? note) async {
-    final AiChatTurn raw = await _llm.chat(<AiChatMessage>[
-      AiChatMessage.system(
-        buildAgentJsonSystemPrompt(tools, toolboxNote: note),
-      ),
-      ..._history,
-    ], const <AiChatToolSpec>[]);
+    final AiChatTurn raw = await _llm.chat(
+      <AiChatMessage>[
+        AiChatMessage.system(
+          buildAgentJsonSystemPrompt(tools, toolboxNote: note),
+        ),
+        ..._history,
+      ],
+      const <AiChatToolSpec>[],
+      cancelled: _turnStop.future,
+    );
     final Map<String, Object?>? action = decodeAiJsonObject(raw.text);
     final Object? tool = action?['tool'];
     if (action == null || tool is! String || tool.trim().isEmpty) {

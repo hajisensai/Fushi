@@ -11,6 +11,7 @@ import 'lapis_blocks.dart';
 import 'note_type_preset.dart';
 import 'note_type_default_mappings.dart';
 import 'card_source_link.dart';
+import 'card_type.dart';
 import 'mining_request_overrides.dart';
 
 class AnkiDeck {
@@ -93,6 +94,16 @@ Map<String, List<String>> overwriteFieldsByNoteTypeFromJson(Object? raw) {
     ];
   }
   return out;
+}
+
+/// 解析持久化的 [AnkiSettings.appendContextNoteTypes]：缺键 / 形状不对一律视为空
+/// （= 每种笔记类型点已有卡都是覆写，旧存档升级后行为不变）。
+List<String> appendContextNoteTypesFromJson(Object? raw) {
+  if (raw is! List) return const <String>[];
+  return <String>{
+    for (final Object? name in raw)
+      if (name is String && name.isNotEmpty) name,
+  }.toList();
 }
 
 /// 拍板 lt2wobUYfE：用户在「覆写哪些字段」里一个都没勾（[onlyFields] 是
@@ -250,8 +261,10 @@ class AnkiSettings {
     this.allowDupes = false,
     this.compactGlossaries = false,
     this.embedMedia = true,
+    this.cardType,
     this.overwriteScope = AnkiOverwriteScope.latest,
     this.overwriteFieldsByNoteType = const <String, List<String>>{},
+    this.appendContextNoteTypes = const <String>[],
     this.duplicateScope = AnkiDuplicateScope.deck,
     this.ankiConnectHost = 'localhost',
     this.ankiConnectPort = 8765,
@@ -311,12 +324,16 @@ class AnkiSettings {
         json['tagNestTitleUnderCategory'] as bool? ?? false,
     allowDupes: json['allowDupes'] as bool? ?? false,
     compactGlossaries: json['compactGlossaries'] as bool? ?? false,
+    cardType: CardType.tryParse(json['cardType'] as String?),
     embedMedia: json['embedMedia'] as bool? ?? true,
     overwriteScope: ankiOverwriteScopeFromName(
       json['overwriteScope'] as String?,
     ),
     overwriteFieldsByNoteType: overwriteFieldsByNoteTypeFromJson(
       json['overwriteFieldsByNoteType'],
+    ),
+    appendContextNoteTypes: appendContextNoteTypesFromJson(
+      json['appendContextNoteTypes'],
     ),
     duplicateScope: ankiDuplicateScopeFromName(
       json['duplicateScope'] as String?,
@@ -399,6 +416,11 @@ class AnkiSettings {
   final bool compactGlossaries;
   final bool embedMedia;
 
+  /// 制卡时设的卡型（`card_type.dart`）；null = 照笔记类型的字段映射（出厂行为）。
+  /// 笔记类型没有对应开关字段时不生效（[applyCardType]）。制卡按钮的
+  /// [MiningRequestOverrides.cardType] 优先于它。
+  final CardType? cardType;
+
   /// TODO-614：覆写已制卡片的范围（默认 [AnkiOverwriteScope.latest] = 仅最近一张）。
   final AnkiOverwriteScope overwriteScope;
 
@@ -438,6 +460,28 @@ class AnkiSettings {
       next[noteTypeName] = fields.toSet().toList();
     }
     return copyWith(overwriteFieldsByNoteType: next);
+  }
+
+  /// 反馈 u1ikGj0ams：点已有卡时**追加语境**（写进下一个空编号槽，见
+  /// `anki_context_slots.dart`）而不是覆写的笔记类型名。没有条目 = 覆写（旧行为）。
+  ///
+  /// 与 [overwriteFieldsByNoteType] 同样按笔记类型名记、不进 Profile 快照；读写一律
+  /// 经 [appendsContextFor] / [withAppendContext]。
+  final List<String> appendContextNoteTypes;
+
+  /// [noteTypeName] 这种笔记类型点已有卡是不是追加语境。
+  bool appendsContextFor(String? noteTypeName) =>
+      noteTypeName != null && appendContextNoteTypes.contains(noteTypeName);
+
+  /// 记住 [noteTypeName] 点已有卡是追加语境（[append]）还是覆写。
+  AnkiSettings withAppendContext(String noteTypeName, {required bool append}) {
+    final Set<String> next = <String>{...appendContextNoteTypes};
+    if (append) {
+      next.add(noteTypeName);
+    } else {
+      next.remove(noteTypeName);
+    }
+    return copyWith(appendContextNoteTypes: next.toList());
   }
 
   /// 查重 / 反查已存在卡的搜索范围（默认 [AnkiDuplicateScope.deck] = 旧行为：
@@ -619,25 +663,33 @@ class AnkiSettings {
   /// 都从这一份出发，于是「这张卡用哪个笔记类型、哪套映射」只在这里算一次，渲染里按映射
   /// 判定的规则（视频片段、句子音频字段……）看到的也是同一份。
   ///
-  /// * 没有方案（或方案只调音频 / 画面）→ 原样返回。
+  /// * 没有方案（或方案只调音频 / 画面）、也没设卡型 → 原样返回。
+  /// * 卡型（设置的 [cardType] 与方案的 [MiningRequestOverrides.cardType]）与字段模板一起由
+  ///   [MiningRequestOverrides.effectiveMapping] 叠上去（复习后端同一实现）。
   /// * 方案换笔记类型且 [availableNoteTypes] 里按名命中 → 选中它；它的每个字段取
   ///   方案模板 → 当前映射里同名字段 → 按字段名推的出厂默认（[NoteTypePresets]），都
   ///   没有就留空串（新建时不写这个字段）。
   /// * 名字找不到 → 留在设置的笔记类型上（不新建，与卡组覆盖同一纪律），只叠字段模板。
   /// * 卡组不在这里换：由后端的 `resolveTargetDeck` 按同一份覆盖项决定。
   AnkiSettings forRequest(MiningRequestOverrides? overrides) {
-    if (overrides == null ||
-        (overrides.noteTypeName == null && overrides.fieldTemplates.isEmpty)) {
+    final bool swapsOrTemplates =
+        overrides != null &&
+        (overrides.noteTypeName != null || overrides.fieldTemplates.isNotEmpty);
+    if (!swapsOrTemplates && cardType == null && overrides?.cardType == null) {
       return this;
     }
-    final String? wanted = overrides.noteTypeName;
     final AnkiNoteType? current = selectedNoteType;
-    final AnkiNoteType? target = wanted == null || wanted == current?.name
-        ? null
-        : availableNoteTypes.firstWhereOrNull((t) => t.name == wanted);
+    final AnkiNoteType? target = _swapTargetFor(overrides?.noteTypeName);
     if (target == null) {
       return copyWith(
-        fieldMappings: overrides.applyFieldTemplates(fieldMappings),
+        fieldMappings: MiningRequestOverrides.effectiveMapping(
+          fieldMappings,
+          overrides: overrides,
+          settingsCardType: cardType,
+          fieldNameOfKey: <String, String>{
+            for (final String f in current?.fields ?? fieldMappings.keys) f: f,
+          },
+        ),
       );
     }
     final Map<String, String> presets = NoteTypePresets.applyDefaults(
@@ -647,15 +699,37 @@ class AnkiSettings {
     return copyWith(
       selectedNoteTypeId: target.id,
       selectedNoteTypeName: target.name,
-      fieldMappings: <String, String>{
-        for (final String field in target.fields)
-          field:
-              overrides.fieldTemplates[field] ??
-              fieldMappings[field] ??
-              presets[field] ??
-              '',
-      },
+      fieldMappings: MiningRequestOverrides.effectiveMapping(
+        <String, String>{
+          for (final String field in target.fields)
+            field: fieldMappings[field] ?? presets[field] ?? '',
+        },
+        overrides: overrides,
+        settingsCardType: cardType,
+        fieldNameOfKey: <String, String>{
+          for (final String f in target.fields) f: f,
+        },
+      ),
     );
+  }
+
+  /// [forRequest] 要换去的笔记类型：方案点名了、不是当前类型、且在 [availableNoteTypes] 里按名
+  /// 命中；否则 null（不换）。
+  AnkiNoteType? _swapTargetFor(String? wanted) =>
+      wanted == null || wanted == selectedNoteType?.name
+      ? null
+      : availableNoteTypes.firstWhereOrNull((t) => t.name == wanted);
+
+  /// 方案点名的笔记类型（[MiningRequestOverrides.noteTypeName]）在这里**没有**、[forRequest]
+  /// 只能留在设置的笔记类型上时，为点名的那个名字；没点名、点的就是当前类型、或换成了，为 null。
+  /// Anki 各后端据它填 [MineOutcome.noteTypeFallback]（判定只在这里，与 [forRequest] 同一个
+  /// [_swapTargetFor]）。
+  String? noteTypeFallbackFor(MiningRequestOverrides? overrides) {
+    final String? wanted = overrides?.noteTypeName;
+    if (wanted == null || _swapTargetFor(wanted) != null) return null;
+    return wanted == (selectedNoteType?.name ?? selectedNoteTypeName)
+        ? null
+        : wanted;
   }
 
   /// 查重 / 反查同词卡时拿去比的**第一字段值**：本设置叠上这一次的制卡方案
@@ -707,8 +781,11 @@ class AnkiSettings {
     bool? allowDupes,
     bool? compactGlossaries,
     bool? embedMedia,
+    CardType? cardType,
+    bool clearCardType = false,
     AnkiOverwriteScope? overwriteScope,
     Map<String, List<String>>? overwriteFieldsByNoteType,
+    List<String>? appendContextNoteTypes,
     AnkiDuplicateScope? duplicateScope,
     String? ankiConnectHost,
     int? ankiConnectPort,
@@ -762,9 +839,12 @@ class AnkiSettings {
     allowDupes: allowDupes ?? this.allowDupes,
     compactGlossaries: compactGlossaries ?? this.compactGlossaries,
     embedMedia: embedMedia ?? this.embedMedia,
+    cardType: clearCardType ? null : (cardType ?? this.cardType),
     overwriteScope: overwriteScope ?? this.overwriteScope,
     overwriteFieldsByNoteType:
         overwriteFieldsByNoteType ?? this.overwriteFieldsByNoteType,
+    appendContextNoteTypes:
+        appendContextNoteTypes ?? this.appendContextNoteTypes,
     duplicateScope: duplicateScope ?? this.duplicateScope,
     ankiConnectHost: ankiConnectHost ?? this.ankiConnectHost,
     ankiConnectPort: ankiConnectPort ?? this.ankiConnectPort,
@@ -820,8 +900,10 @@ class AnkiSettings {
     'allowDupes': allowDupes,
     'compactGlossaries': compactGlossaries,
     'embedMedia': embedMedia,
+    'cardType': cardType?.wire,
     'overwriteScope': overwriteScope.name,
     'overwriteFieldsByNoteType': overwriteFieldsByNoteType,
+    'appendContextNoteTypes': appendContextNoteTypes,
     'duplicateScope': duplicateScope.name,
     'ankiConnectHost': ankiConnectHost,
     'ankiConnectPort': ankiConnectPort,
@@ -2297,6 +2379,18 @@ class AnkiErrorCode {
   static const String overwriteNoFieldsSelected =
       'ANKI_OVERWRITE_NO_FIELDS_SELECTED';
 
+  /// 反馈 u1ikGj0ams：追加语境，但字段映射里的字段在这张卡上没有编号兄弟
+  /// （`Sentence1` / `Sentence2`…）——没有槽可追加。是笔记类型的形状问题，换个词也
+  /// 一样，但不是字段映射配错，不进 [isFieldMappingConfigError]。
+  static const String appendContextNoSlots = 'ANKI_APPEND_CONTEXT_NO_SLOTS';
+
+  /// 反馈 u1ikGj0ams：追加语境，这张卡的编号槽全都填过了，没有改动。
+  static const String appendContextSlotsFull = 'ANKI_APPEND_CONTEXT_SLOTS_FULL';
+
+  /// 反馈 u1ikGj0ams：追加语境，但这次要进编号槽的字段渲染全空（没句子、没图、
+  /// 没音频），没有改动。
+  static const String appendContextEmpty = 'ANKI_APPEND_CONTEXT_EMPTY';
+
   /// BUG-2380：「创建并选用 Lapis」建完之后，Lapis 牌组 / 笔记类型仍然不在后端
   /// 回读的清单里 —— 也就是后端把创建**静默吞掉**了（AnkiDroid 的 `addNewDeck`
   /// 失败返回 null 而 native 侧照样 `result.success`，是已知形态）。
@@ -2312,6 +2406,12 @@ class AnkiErrorCode {
 
   /// 本机找不到 `fushi-anki-sync`（这个平台 / 安装包没带它）。
   static const String syncClientUnavailable = 'ANKI_SYNC_UNAVAILABLE';
+
+  /// A paired client without a local Anki has not chosen where its cards go
+  /// yet, and this entry could not ask (decision pr5045a): out-of-app windows,
+  /// background work and op-catalog calls never open a dialog. The app asks the
+  /// next time it is in front; the card was not saved.
+  static const String miningDestinationUnchosen = 'MINING_DESTINATION_UNCHOSEN';
 }
 
 /// [code] 是不是「复习库在换代途中」一类（[AnkiErrorCode.srsNeedsMigration] 等四个，BUG-5085）。与具体词条无关，
@@ -2376,6 +2476,7 @@ class MineOutcome {
     this.deckName,
     this.audioWarning,
     this.notice,
+    this.noteTypeFallback,
     this.errorDetail,
     this.errorCode,
     this.error,
@@ -2403,11 +2504,15 @@ class MineOutcome {
   /// [notice]：随成功结果一起告诉用户的另一件事（已本地化的整句），例如「保存到」所选的落点
   /// 主机已不再提供、卡落进了它的默认（BUG-4287）。它必须跟结果走同一条提示：单独再弹一条
   /// 会被紧随其后的结果提示顶掉。
+  ///
+  /// [noteTypeFallback]：制卡按钮点名的笔记类型在这里没有、卡用了设置里的笔记类型时，为点名的
+  /// 那个名字（原始名字，界面自己本地化成整句）。
   const MineOutcome.success({
     this.noteId,
     this.deckName,
     this.audioWarning,
     this.notice,
+    this.noteTypeFallback,
   }) : result = MineResult.success,
        errorDetail = null,
        errorCode = null,
@@ -2420,6 +2525,7 @@ class MineOutcome {
       deckName = null,
       audioWarning = null,
       notice = null,
+      noteTypeFallback = null,
       errorDetail = null,
       errorCode = null,
       error = null,
@@ -2430,11 +2536,14 @@ class MineOutcome {
   /// [deckName] 非空 = 卡进的是**本机后台写入队列**（挖词目标 = Fushi 复习时的
   /// 「后台制卡」，入队即返回、随后依次写进这个牌组），不是等着发往 Anki 的待发卡片；
   /// 提示文案据此区分。Anki 待发队列不知道补发时落进哪个牌组，恒为 null。
-  const MineOutcome.queued({this.deckName})
+  ///
+  /// [notice] 非空 = 这张卡不是在等后端可达，而是在等别的事（已本地化的整句，例如这台设备的
+  /// 制卡去向还没选）；提示用它代替「稍后发送到 Anki」。
+  const MineOutcome.queued({this.deckName, this.notice})
     : result = MineResult.queued,
       noteId = null,
       audioWarning = null,
-      notice = null,
+      noteTypeFallback = null,
       errorDetail = null,
       errorCode = null,
       error = null,
@@ -2446,6 +2555,7 @@ class MineOutcome {
       deckName = null,
       audioWarning = null,
       notice = null,
+      noteTypeFallback = null,
       errorDetail = null,
       errorCode = null,
       error = null,
@@ -2465,6 +2575,7 @@ class MineOutcome {
        deckName = null,
        audioWarning = null,
        notice = null,
+       noteTypeFallback = null,
        errorDetail = detail,
        errorCode = errorCode,
        error = error,
@@ -2489,8 +2600,30 @@ class MineOutcome {
   /// 下载成功（TODO-779）。
   final String? audioWarning;
 
-  /// 仅成功时可能非空：随结果一起提示的另一件事（见 [MineOutcome.success]）。
+  /// 成功时可能非空：随结果一起提示的另一件事（见 [MineOutcome.success]）。
+  /// [MineResult.queued] 时可能非空：这张卡在等什么（见 [MineOutcome.queued]）。
   final String? notice;
+
+  /// 仅成功时可能非空：制卡按钮（[MiningRequestOverrides.noteTypeName]）点名的笔记类型在这次
+  /// 落卡的库里没有，卡留在了设置的笔记类型上——这里是点名的那个名字。不报的话用户以为按钮
+  /// 生效了（例如「听力卡」按钮在另一个复习库里悄悄制成普通卡）。Anki 后端由
+  /// [AnkiSettings.noteTypeFallbackFor]、复习后端由 `resolveSrsMiningDestination` 判定。
+  final String? noteTypeFallback;
+
+  /// 同一个结果、只换掉牌组名（转发结果按本地设置补牌组名时用）：其余字段原样带上，新加的
+  /// 字段不会在这一步被丢掉。
+  MineOutcome withDeckName(String? deckName) => MineOutcome(
+    result,
+    noteId: noteId,
+    deckName: deckName,
+    audioWarning: audioWarning,
+    notice: notice,
+    noteTypeFallback: noteTypeFallback,
+    errorDetail: errorDetail,
+    errorCode: errorCode,
+    error: error,
+    stackTrace: stackTrace,
+  );
 
   /// 仅在 [result] == [MineResult.error] 时非空：简短的人类可读失败原因（回退文案）。
   final String? errorDetail;

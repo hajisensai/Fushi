@@ -253,9 +253,12 @@ abstract final class DownloadOps {
   );
 
   /// 旧名 `fileIndexes`：#2015 先上线的同义字段，互联对端可能在发。
-  static const OpParam files = OpParam.stringList(
+  /// 值是种子内的文件序号，不是文件系统路径（[OpParamRole.entityRef]）。
+  static const OpParam files = OpParam(
     'files',
+    OpParamType.stringList,
     description: 'Torrent file indexes to download (default all).',
+    role: OpParamRole.entityRef,
     legacyNames: <String>['fileIndexes'],
   );
 
@@ -309,10 +312,14 @@ abstract final class DownloadOps {
 
   /// app：磁链、本机 .torrent 绝对路径或 http(s) 直链（由 app 的门面按形态分流）。
   /// 旧名 `magnet`：迁移前 app 控制通道的新建收过这个同义字段，外部脚本可能在发。
-  static const OpParam target = OpParam.string(
+  /// 路径形态只读取那个 .torrent（[OpParamRole.readPath]）；磁链 / 直链形态由门面
+  /// 分流后各自把关。
+  static const OpParam target = OpParam(
     'target',
+    OpParamType.string,
     description: 'Magnet link, absolute .torrent path, or http(s) URL.',
     required: true,
+    role: OpParamRole.readPath,
     legacyNames: <String>['magnet'],
   );
 

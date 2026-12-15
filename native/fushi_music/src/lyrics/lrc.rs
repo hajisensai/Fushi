@@ -51,6 +51,8 @@ pub fn parse(text: &str, duration_ms: Option<i64>) -> Timeline {
             let inner = &r[..end];
             if let Some(ms) = lrc_stamp(inner) {
                 stamps.push(ms);
+            } else if !stamps.is_empty() {
+                break;
             } else if let Some((k, v)) = inner.split_once(':') {
                 let key = k.trim().to_ascii_lowercase();
                 if !key.chars().all(|c| c.is_ascii_alphabetic()) || key.is_empty() {
@@ -276,6 +278,36 @@ mod tests {
             t.lines[0].translations,
             vec![("und".to_string(), "你好".to_string())]
         );
+    }
+
+    #[test]
+    fn timed_labels_survive_lrc_round_trip() {
+        let mut original = Timeline::new("lrc", TimingQuality::Line);
+        original.meta.artist = Some("Band".into());
+        original.lines = vec![
+            Line::whole("[Chorus: Jane]", 1000, 2000),
+            Line::whole("[ar: Solo] Hello", 2000, 3000),
+            Line::whole("[offset:+500]", 3000, 4000),
+        ];
+        let exported = super::super::export::to_lrc(&original);
+        let back = super::super::parse(exported.as_bytes(), "lrc", Some(4000)).unwrap();
+        assert_eq!(back.meta.artist, original.meta.artist);
+        assert_eq!(back.lines, original.lines);
+    }
+
+    #[test]
+    fn labels_after_repeat_stamps_are_part_of_the_lyric() {
+        let t = parse(
+            "[ti:Song][offset:100][00:01][00:02][Verse: A] Hi\n[00:01][Voice: B] Hola",
+            None,
+        );
+        assert_eq!(t.meta.title.as_deref(), Some("Song"));
+        assert_eq!(t.lines.len(), 2);
+        assert_eq!(t.lines[0].text(), "[Verse: A] Hi");
+        assert_eq!(t.lines[0].start_ms, 900);
+        assert_eq!(t.lines[0].translations[0].1, "[Voice: B] Hola");
+        assert_eq!(t.lines[1].text(), "[Verse: A] Hi");
+        assert_eq!(t.lines[1].start_ms, 1900);
     }
 
     #[test]

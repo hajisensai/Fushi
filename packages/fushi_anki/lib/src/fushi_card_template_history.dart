@@ -244,4 +244,76 @@ kFushiCardTemplateHistory = <FushiCardTemplateVersion>[
       '025560cecaa6c27e350a0b3384ae146b4b2e6326968cf40c5cd144657e014c55',
     ),
   ),
+  FushiCardTemplateVersion(
+    commit: 'bfc183eac0',
+    cssSha256:
+        '43ca23674b7404c6596cf6a515d2a896a1160259d45a40516c7cb50b47edd5ae',
+    front: FushiCardSideSpec.markers(
+      '59dcba9477ad33fd3e682cd3e66d3c24164799e24112cef9aa9d0f1e149ec2f2',
+    ),
+    back: FushiCardSideSpec.markers(
+      '025560cecaa6c27e350a0b3384ae146b4b2e6326968cf40c5cd144657e014c55',
+    ),
+  ),
+];
+
+/// 各版内置模板（带区块标记的）里内置区块的原文（旧的在前，只追加）：认冻住的旧区块用，
+/// 见 fushi_card_blocks.dart 的 _isHistoricBlock。
+const List<FushiCardBlockSnippet>
+kFushiCardHistoricBlockSnippets = <FushiCardBlockSnippet>[
+  FushiCardBlockSnippet(
+    FushiCardSide.front,
+    'frequency',
+    '{{#FrequencyRank}}<div class="fc-front-freq" data-fc-block="frequency"><span class="fc-chip fc-chip--freq">{{FrequencyRank}}</span></div>{{/FrequencyRank}}',
+  ),
+  FushiCardBlockSnippet(
+    FushiCardSide.front,
+    'prompt',
+    '<div class="fc-front-prompt" data-fc-block="prompt">\n  {{^IsSentenceCard}}{{^IsWordAndSentenceCard}}{{^IsClickCard}}{{^IsAudioCard}}\n  <div class="fc-front-term">\n    <div class="fc-term fc-term--hero fc-term--plain">{{Term}}</div>\n    {{#TermFurigana}}<div class="fc-term fc-term--hero fc-term--ruby">{{furigana:TermFurigana}}</div>{{/TermFurigana}}\n    <div class="fc-front-pitch">{{PitchPosition}}</div>\n  </div>\n  {{/IsAudioCard}}{{/IsClickCard}}{{/IsWordAndSentenceCard}}{{/IsSentenceCard}}\n\n  {{#IsSentenceCard}}\n  <div class="fc-front-sentence">{{kanji:Sentence}}</div>\n  {{/IsSentenceCard}}\n\n  {{#IsWordAndSentenceCard}}\n  <div class="fc-front-term">\n    <div class="fc-term fc-term--hero fc-term--plain">{{Term}}</div>\n    {{#TermFurigana}}<div class="fc-term fc-term--hero fc-term--ruby">{{furigana:TermFurigana}}</div>{{/TermFurigana}}\n    <div class="fc-front-pitch">{{PitchPosition}}</div>\n  </div>\n  <div class="fc-front-context">{{kanji:Sentence}}</div>\n  {{/IsWordAndSentenceCard}}\n\n  {{#IsClickCard}}\n  <div class="fc-click" role="button" tabindex="0">\n    <div class="fc-term fc-term--hero fc-click-term">{{Term}}</div>\n    <div class="fc-front-sentence fc-click-sentence">{{kanji:Sentence}}</div>\n  </div>\n  {{/IsClickCard}}\n\n  {{#IsAudioCard}}\n  <div class="fc-front-audio">\n    <div class="fc-front-sentence fc-front-sentence--masked">{{kanji:Sentence}}</div>\n    <div class="fc-audio fc-audio--large">\n      {{#SentenceAudio}}{{SentenceAudio}}{{/SentenceAudio}}\n      {{^SentenceAudio}}{{TermAudio}}{{/SentenceAudio}}\n    </div>\n  </div>\n  {{/IsAudioCard}}\n  </div>',
+  ),
+  FushiCardBlockSnippet(
+    FushiCardSide.front,
+    'hint',
+    '{{#Hint}}<div class="fc-hint" data-fc-block="hint">{{Hint}}</div>{{/Hint}}',
+  ),
+  FushiCardBlockSnippet(
+    FushiCardSide.back,
+    'term',
+    '<div class="fc-term" data-fc-block="term">{{#TermFurigana}}{{furigana:TermFurigana}}{{/TermFurigana}}{{^TermFurigana}}{{Term}}{{/TermFurigana}}</div>',
+  ),
+  FushiCardBlockSnippet(
+    FushiCardSide.back,
+    'reading',
+    '<div class="fc-reading-row" data-fc-block="reading">\n          <span class="fc-reading">{{#TermFurigana}}{{kana:TermFurigana}}{{/TermFurigana}}{{^TermFurigana}}{{TermReading}}{{/TermFurigana}}</span>\n          {{#PitchPosition}}<span class="fc-pitch-tags">{{PitchPosition}}</span>{{/PitchPosition}}\n          {{#TermAudio}}<span class="fc-audio">{{TermAudio}}</span>{{/TermAudio}}\n          {{#FrequencyRank}}<span class="fc-chip fc-chip--freq">{{FrequencyRank}}</span>{{/FrequencyRank}}\n        </div>',
+  ),
+  FushiCardBlockSnippet(
+    FushiCardSide.back,
+    'picture',
+    '{{#Media}}<figure class="fc-media {{Tags}}" data-fc-block="picture">{{Media}}</figure>{{/Media}}',
+  ),
+  FushiCardBlockSnippet(
+    FushiCardSide.back,
+    'sentence',
+    '{{#Sentence}}\n    <section class="fc-sentence-block" data-fc-block="sentence">\n      <div class="fc-sentence-body">\n        <div class="fc-sentence">{{furigana:Sentence}}</div>\n        {{#SentenceTranslation}}<div class="fc-translation" lang="">{{SentenceTranslation}}</div>{{/SentenceTranslation}}\n      </div>\n      {{#SentenceAudio}}<span class="fc-audio">{{SentenceAudio}}</span>{{/SentenceAudio}}\n    </section>\n    {{/Sentence}}',
+  ),
+  FushiCardBlockSnippet(
+    FushiCardSide.back,
+    'definitions',
+    '<section class="fc-defs" data-fc-block="definitions">\n    {{#LookupSelection}}<blockquote class="fc-selection">{{LookupSelection}}</blockquote>{{/LookupSelection}}\n    {{#DefinitionMedia}}<div class="fc-def-media">{{DefinitionMedia}}</div>{{/DefinitionMedia}}\n    {{#MainDefinition}}<div class="fc-gloss fc-gloss--main">{{MainDefinition}}</div>{{/MainDefinition}}\n    {{#Glossary}}\n    <details class="fc-more"{{^MainDefinition}} open{{/MainDefinition}}>\n      <summary class="fc-more-label"><span class="fc-more-title"></span><span class="fc-more-count"></span></summary>\n      <div class="fc-gloss fc-gloss--all">{{Glossary}}</div>\n    </details>\n    {{/Glossary}}\n  </section>',
+  ),
+  FushiCardBlockSnippet(
+    FushiCardSide.back,
+    'frequency',
+    '{{#Frequency}}\n    <section class="fc-meta-row fc-meta-row--freq" data-fc-block="frequency">\n      <span class="fc-meta-label fc-meta-label--freq"></span>\n      <div class="fc-freq-list">{{Frequency}}</div>\n    </section>\n    {{/Frequency}}',
+  ),
+  FushiCardBlockSnippet(
+    FushiCardSide.back,
+    'source',
+    '{{#Source}}\n    <section class="fc-meta-row fc-meta-row--source" data-fc-block="source">\n      <span class="fc-meta-label fc-meta-label--source"></span>\n      <div class="fc-source">{{Source}}</div>\n    </section>\n    {{/Source}}',
+  ),
+  FushiCardBlockSnippet(
+    FushiCardSide.front,
+    'prompt',
+    '<div class="fc-front-prompt" data-fc-block="prompt">\n  {{^IsSentenceCard}}{{^IsWordAndSentenceCard}}{{^IsClickCard}}{{^IsAudioCard}}{{^IsClozeCard}}\n  <div class="fc-front-term">\n    <div class="fc-term fc-term--hero fc-term--plain">{{Term}}</div>\n    {{#TermFurigana}}<div class="fc-term fc-term--hero fc-term--ruby">{{furigana:TermFurigana}}</div>{{/TermFurigana}}\n    <div class="fc-front-pitch">{{PitchPosition}}</div>\n  </div>\n  {{/IsClozeCard}}{{/IsAudioCard}}{{/IsClickCard}}{{/IsWordAndSentenceCard}}{{/IsSentenceCard}}\n\n  {{#IsSentenceCard}}\n  <div class="fc-front-sentence">{{kanji:Sentence}}</div>\n  {{/IsSentenceCard}}\n\n  {{#IsWordAndSentenceCard}}\n  <div class="fc-front-term">\n    <div class="fc-term fc-term--hero fc-term--plain">{{Term}}</div>\n    {{#TermFurigana}}<div class="fc-term fc-term--hero fc-term--ruby">{{furigana:TermFurigana}}</div>{{/TermFurigana}}\n    <div class="fc-front-pitch">{{PitchPosition}}</div>\n  </div>\n  <div class="fc-front-context">{{kanji:Sentence}}</div>\n  {{/IsWordAndSentenceCard}}\n\n  {{#IsClickCard}}\n  <div class="fc-click" role="button" tabindex="0">\n    <div class="fc-term fc-term--hero fc-click-term">{{Term}}</div>\n    <div class="fc-front-sentence fc-click-sentence">{{kanji:Sentence}}</div>\n  </div>\n  {{/IsClickCard}}\n\n  {{#IsAudioCard}}\n  <div class="fc-front-audio">\n    <div class="fc-front-sentence fc-front-sentence--masked">{{kanji:Sentence}}</div>\n    <div class="fc-audio fc-audio--large">\n      {{#SentenceAudio}}{{SentenceAudio}}{{/SentenceAudio}}\n      {{^SentenceAudio}}{{TermAudio}}{{/SentenceAudio}}\n    </div>\n  </div>\n  {{/IsAudioCard}}\n\n  {{#IsClozeCard}}\n  <div class="fc-front-cloze">\n    <div class="fc-front-sentence fc-front-sentence--masked">{{kanji:Sentence}}</div>\n  </div>\n  {{/IsClozeCard}}\n  </div>',
+  ),
 ];

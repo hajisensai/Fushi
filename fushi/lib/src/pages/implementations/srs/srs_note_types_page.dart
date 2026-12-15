@@ -357,7 +357,6 @@ class _SrsNoteTypesPageState extends ConsumerState<SrsNoteTypesPage> {
 
   Widget _buildTopBar(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -367,14 +366,7 @@ class _SrsNoteTypesPageState extends ConsumerState<SrsNoteTypesPage> {
       ),
       child: FushiFloatingTopBar(
         title: t.srs_note_types_title,
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(context),
         actions: <List<FushiToolbarItem>>[
           <FushiToolbarItem>[_addItem],
         ],

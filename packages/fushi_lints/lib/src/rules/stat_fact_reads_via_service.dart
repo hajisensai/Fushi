@@ -157,6 +157,10 @@ class _Collector extends CodeVisitor {
     final String library = element.baseElement.library.uri.toString();
     if (!library.startsWith(_databaseDirUri)) return;
     if (table != null) {
+      // 表访问器是库 / 访问器对象上的实例成员；数据库目录里同名的静态成员（表登记枚举
+      // 的枚举项，如 `SubtitleBodyAnchorTable.favoriteSentences`）只是点名这张表，
+      // 拿不到表、读不了行。
+      if (element.isStatic) return;
       _add(
         node,
         table,

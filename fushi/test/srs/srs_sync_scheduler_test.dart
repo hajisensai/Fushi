@@ -24,8 +24,10 @@ import 'package:fushi/src/sync/sync_module_gate.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
+import 'package:fushi_engine/srs/srs_profile_departure.dart';
 import 'package:fushi_engine/srs/srs_profile_link.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
@@ -246,6 +248,7 @@ void main() {
     Future<List<SrsFolderLocation>> Function()? folderLocations,
     DateTime Function()? clock,
     bool Function(String locationId)? locationDisabled,
+    SrsProfileDepartures? departures,
   }) => SrsSyncScheduler(
     readStore: () async => s ?? store,
     channels:
@@ -264,6 +267,7 @@ void main() {
     onNotice: notices.add,
     clock: clock,
     locationDisabled: locationDisabled,
+    departures: departures,
   );
 
   /// [r] 下这个集合的目录（`fushi-srs/<dir>/`）：dir 取内核 identity 回包的（[srsLocationDir]，设计 §5.1），不用
@@ -305,6 +309,119 @@ void main() {
             l.cast<String, Object?>(),
     ];
   }
+
+  // 删 Profile 之后给对端的离开通知（反馈 qnvdPQBWoF）：调度器每轮成功同步后收发，加入时刻取自集合绑定。
+  group('离开通知的收发接线', () {
+    late Directory ledgerDir;
+    late FushiDatabase otherDb;
+    late SrsDbStore other;
+    final List<SrsProfileDeparture> received = <SrsProfileDeparture>[];
+
+    SrsProfileDepartures departuresFor(String name) => SrsProfileDepartures(
+      ledger: SrsDepartureLedger(
+        file: () async => File(p.join(ledgerDir.path, '$name.json')),
+      ),
+      onNotices: (List<SrsProfileDeparture> n) {
+        received
+          ..clear()
+          ..addAll(n);
+      },
+    );
+
+    setUp(() async {
+      received.clear();
+      ledgerDir = Directory.systemTemp.createTempSync('fushi_srs_leave_');
+      (otherDb, other) = await openSrsTestStore(deviceId: 'other');
+      await other.createNote(
+        noteTypeId: other.lapisNoteTypeId,
+        fieldsById: <String, String>{
+          srsLapisFieldId(kSrsTestProfile, 'Expression'): '雨',
+        },
+      );
+      addTearDown(() async {
+        await otherDb.close();
+        ledgerDir.deleteSync(recursive: true);
+      });
+    });
+
+    Future<SrsProfileDeparture> goneDeparture() async => SrsProfileDeparture(
+      dir: await srsLocationDir(store),
+      device: store.sync2Device!,
+      deviceName: 'Pixel 9',
+      profileName: '日语',
+      // 晚于对端加入集合的时刻（对端绑定取真实时钟）。
+      at: DateTime.now().add(const Duration(hours: 1)).millisecondsSinceEpoch,
+    );
+
+    /// 两台设备都在这个位置上同步过（各有设备目录），然后离开的一方记下离开并再跑一轮投递。
+    Future<SrsSyncScheduler> deliverFromGone(SrsProfileDepartures gone) async {
+      final SrsSyncScheduler a = scheduler(departures: gone);
+      addTearDown(a.dispose);
+      await a.syncNow();
+      final SrsSyncScheduler b = scheduler(s: other);
+      addTearDown(b.dispose);
+      await b.syncNow();
+      await gone.record(await goneDeparture());
+      await a.syncNow();
+      return a;
+    }
+
+    test('对端已定下集合：离开通知投递后被对端读到一次，确认后不再提醒', () async {
+      await deliverFromGone(departuresFor('a'));
+      await other.setCollectionBinding(
+        SrsCollectionBindingState.settled,
+        via: 'local:${root.path}',
+      );
+      final SrsProfileDepartures peer = departuresFor('b');
+      final SrsSyncScheduler b = scheduler(s: other, departures: peer);
+      addTearDown(b.dispose);
+
+      await b.syncNow();
+      expect(received, hasLength(1));
+      expect(received.single.device, store.sync2Device);
+      expect(received.single.profileName, '日语');
+
+      await peer.acknowledge(received.toList());
+      expect(peer.notices, isEmpty);
+      await b.syncNow();
+      expect(peer.notices, isEmpty, reason: '确认过的不再提醒');
+    });
+
+    test('对端还没定下集合（没有加入时刻）：不收通知', () async {
+      await deliverFromGone(departuresFor('a'));
+      final SrsProfileDepartures peer = departuresFor('b');
+      final SrsSyncScheduler b = scheduler(s: other, departures: peer);
+      addTearDown(b.dispose);
+
+      await b.syncNow();
+      expect(peer.notices, isEmpty);
+      expect(received, isEmpty);
+    });
+
+    test('位置被关掉的一轮不算成功：不投递发件箱', () async {
+      final SrsProfileDepartures gone = departuresFor('a');
+      final SrsSyncScheduler a = scheduler(departures: gone);
+      addTearDown(a.dispose);
+      await a.syncNow();
+      final SrsSyncScheduler b = scheduler(s: other);
+      addTearDown(b.dispose);
+      await b.syncNow();
+      await gone.record(await goneDeparture());
+
+      final Set<String> disabled = <String>{'local:${root.path}'};
+      final SrsSyncScheduler off = scheduler(
+        departures: gone,
+        locationDisabled: disabled.contains,
+      );
+      addTearDown(off.dispose);
+      await off.syncNow();
+
+      final List<SrsProfileDeparture> pending = await gone.ledger.pendingFor(
+        'local:${root.path}',
+      );
+      expect(pending, hasLength(1), reason: '没跑成功的轮次发件箱原样留着');
+    });
+  });
 
   // 用户截图：谷歌云盘位置卡在一次性迁移里、也关不掉。关掉的位置整轮跳过（不建目录、不迁移），不算成功也不算失败。
   test('关掉的位置：整轮跳过、不报错；打开后照常同步', () async {

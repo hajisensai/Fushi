@@ -21,6 +21,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/video/anilist_client.dart';
@@ -190,6 +191,19 @@ List<String> availableLanguages(List<JimakuCandidate> candidates) {
   }
   out.addAll(present);
   return out;
+}
+
+/// 用户想要的语言 [wanted] 在这批候选里一条都没有、但别的语言有结果时返回它，
+/// 供面板明说「没有 X 字幕，下面是其它语言」；否则 null。纯函数。
+///
+/// 只在「有结果」时才说：一条都没有是另一种提示（找不到 / 没问到），不能混成语言
+/// 问题。
+String? missingPreferredSubtitleLanguage(
+  String? wanted,
+  List<JimakuCandidate> candidates,
+) {
+  if (wanted == null || wanted.isEmpty || candidates.isEmpty) return null;
+  return availableLanguages(candidates).contains(wanted) ? null : wanted;
 }
 
 /// 按字幕类型（扩展名）筛选候选。[format] 为 null（= 全部）时原样返回；非 null 时只留
@@ -374,6 +388,7 @@ class SubtitleSearchPanel extends StatefulWidget {
     required this.saveDirectory,
     this.subtitleRegistry,
     this.initialPreferredLanguage,
+    this.globalDefaultContentLanguage,
     this.onPreferredLanguageChanged,
     this.httpClientFactory,
     this.seed = const SubtitleSearchSeed(),
@@ -462,6 +477,10 @@ class SubtitleSearchPanel extends StatefulWidget {
 
   /// 上次为该系列选过的字幕语言代码（按系列记忆，调起处从偏好读出）；null = 无记忆。
   final String? initialPreferredLanguage;
+
+  /// 设置里的默认内容语言（如 `zh-Hans`）：该系列没有语言记忆、设置也是「跟随视频
+  /// 语言」时，拿它推出想要的字幕语言，只当检索的排序提示，不预选筛选 chip。
+  final String? globalDefaultContentLanguage;
 
   /// 选中语言时的持久化回调（TODO-674，与 [onApiKeyChanged] 同范式）；null = 不持久化。
   final Future<void> Function(String langCode)? onPreferredLanguageChanged;
@@ -625,6 +644,14 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
   /// 失败原因一次也没露过面（BUG-1844）。
   String? _error;
 
+  /// 想要的语言本次一条没有（别的语言有）：提示条说明，见
+  /// [missingPreferredSubtitleLanguage]。
+  String? _missingLanguage;
+
+  /// 本次检索有结果、但某个来源的一次请求失败：结果可能没查全。与
+  /// [_missingLanguage] 互斥——没问到不能说成没有。
+  bool _partialFailure = false;
+
   @override
   void initState() {
     super.initState();
@@ -756,6 +783,8 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
       _searching = true;
       _searched = false;
       _error = null;
+      _missingLanguage = null;
+      _partialFailure = false;
       _candidates = const <JimakuCandidate>[];
       // 勾选跟着结果走（BUG-4802）：上一轮的候选已经不在列表里，留着会让批量栏
       // 继续显示「已选 N」、点下载下的是看不见的文件。
@@ -900,6 +929,8 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
     setState(() {
       _searching = true;
       _error = null;
+      _missingLanguage = null;
+      _partialFailure = false;
       _candidates = const <JimakuCandidate>[];
       _selectedCandidates.clear();
       // 这一次是用户**自己点的**：后续同番名重搜直接在该系列内重列，零结果也不偷偷
@@ -919,6 +950,15 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
       if (_isCurrentSearch(generation)) setState(() => _searching = false);
     }
   }
+
+  /// 用户想要的字幕语言（检索排序提示 + 缺失提示用）：当前选中 → 该系列记忆 →
+  /// 设置里的默认内容语言，与合集面板同走 [resolveSubtitleDownloadLanguage] 这一个
+  /// 解析入口。都没有 → null（不表态）。
+  String? _wantedLanguage() => resolveSubtitleDownloadLanguage(
+    explicitSubtitlePreference:
+        _selectedLanguage ?? widget.initialPreferredLanguage,
+    globalDefaultContentLanguage: widget.globalDefaultContentLanguage,
+  );
 
   /// 用给定 [anilistId]（null 时回退文本 [queryFallback]）向**统一字幕来源**
   /// （[VideoSubtitleRegistry]：Jimaku + OpenSubtitles）搜候选 → **排序**
@@ -967,6 +1007,7 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
     // 分支在播放页永远走不到（只有下载流水线传）。
     final LocalVideoFingerprint? fingerprint = await _fingerprint();
     if (!_isCurrentSearch(generation)) return;
+    final String? wantedLanguage = _wantedLanguage();
     {
       final ProviderBatchResult<VideoSubtitleCandidate> result = await registry
           .search(
@@ -999,6 +1040,10 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
               season: untouchedQuery ? widget.initialSeason : null,
               episode: episode,
               fingerprint: fingerprint,
+              // 只当排序提示（不是过滤）：SubDL 每页 30 条混全部语言，热门剧第一页
+              // 常被别的语言占满，用户要的语言连筛选 chip 都出不来。选中的语言与
+              // 该系列记忆的语言都带上，由单页有上限的来源另查一轮。
+              preferredLanguages: <String>[?wantedLanguage],
             ),
           );
       final List<JimakuCandidate> candidates = <JimakuCandidate>[
@@ -1022,6 +1067,10 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
         _searchedWithEpisode = episode != null;
         _selectedSeriesId = effectiveAnilistId;
         _probedGroupLanguages = <String, SubtitleContentLanguage>{};
+        _partialFailure = sorted.isNotEmpty && result.failures.isNotEmpty;
+        _missingLanguage = _partialFailure
+            ? null
+            : missingPreferredSubtitleLanguage(wantedLanguage, sorted);
         if (failure != null) {
           _error = describeSubtitleFailure(
             t.video_jimaku_search_failed,
@@ -1652,6 +1701,25 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
         onRetry: _search,
       );
     }
+    if (_partialFailure && !_searching) {
+      return _noticeBanner(
+        theme,
+        severity: FushiNoticeSeverity.warning,
+        message: t.video_subtitle_search_partial_failed,
+        onRetry: _search,
+      );
+    }
+    final String? missing = _missingLanguage;
+    if (missing != null && !_searching) {
+      return _noticeBanner(
+        theme,
+        severity: FushiNoticeSeverity.info,
+        message: t.video_subtitle_preferred_language_missing(
+          language: jimakuLanguageLabel(missing),
+        ),
+        onRetry: null,
+      );
+    }
     return null;
   }
 
@@ -1670,9 +1738,11 @@ class _SubtitleSearchPanelState extends State<SubtitleSearchPanel>
       child: FushiInlineNotice(
         key: kSubtitleNoticeBannerKey,
         severity: severity,
-        icon: severity == FushiNoticeSeverity.error
-            ? FushiIcons.error
-            : FushiIcons.warning,
+        icon: switch (severity) {
+          FushiNoticeSeverity.error => FushiIcons.error,
+          FushiNoticeSeverity.info => FushiIcons.info,
+          _ => FushiIcons.warning,
+        },
         message: message,
         actionsInline: true,
         actions: <Widget>[

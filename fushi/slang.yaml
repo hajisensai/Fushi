@@ -6,7 +6,7 @@ input_directory: .dart_tool/fushi_i18n
 input_file_pattern: .i18n.json
 output_directory: lib/i18n
 output_file_name: strings.g.dart
-# strings.g.dart 不入库，由 tool/gen_i18n.dart（slang + dart format）生成。关掉文件头的
+# strings.g.dart 不入库，由 tool/gen_i18n.dart（slang + 共享常量表后处理 + dart format，见 docs/agent/build.md「多语言代码的编译开销」）生成。关掉文件头的
 # 「Built on <时刻>」：生成结果只取决于输入，gen_i18n 的戳记与「同输入同字节」才成立。
 timestamp: false
 # BUG-4640：不生成 flat map（每种语言一个 `_flatMapFunction`，1.2 万分支的 string switch +

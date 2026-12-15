@@ -174,6 +174,7 @@ class SrsVisualBlock {
     this.hideWhenEmpty = true,
     this.spacing = SrsVisualSpacing.normal,
     this.imageSize = SrsVisualImageSize.auto,
+    this.masked = false,
   });
 
   /// 块 id（`b1` / `b2` …），只在本面内唯一；编辑器靠它做列表 key。
@@ -220,6 +221,14 @@ class SrsVisualBlock {
   /// [SrsVisualBlockKind.field] 用：字段里图片的显示宽度。
   final SrsVisualImageSize imageSize;
 
+  /// [SrsVisualBlockKind.field] 用：挖空——字段里的粗体（`<b>`，制卡时标的目标词）遮住，显示成
+  /// `［…］`（与 Fushi 卡片挖空卡同一字样，宿主变量 `--fushi-srs-label-masked`）。编译结果自带
+  /// 作用域样式与一小段脚本（[srsCompileVisualBody]），Anki 里同样成立。「添加卡片模板 › 挖空」用。
+  ///
+  /// 挖空的字段就是这一面要考的内容：整面包在它的 `{{#字段}}…{{/字段}}` 里，字段为空时这一面
+  /// 不引用任何非空字段，Anki 判空卡、不出卡（提示等其它块有内容也不单独成卡）。
+  final bool masked;
+
   SrsVisualBlock copyWith({
     String? id,
     SrsVisualBlockKind? kind,
@@ -239,6 +248,7 @@ class SrsVisualBlock {
     bool? hideWhenEmpty,
     SrsVisualSpacing? spacing,
     SrsVisualImageSize? imageSize,
+    bool? masked,
   }) => SrsVisualBlock(
     id: id ?? this.id,
     kind: kind ?? this.kind,
@@ -258,6 +268,7 @@ class SrsVisualBlock {
     hideWhenEmpty: hideWhenEmpty ?? this.hideWhenEmpty,
     spacing: spacing ?? this.spacing,
     imageSize: imageSize ?? this.imageSize,
+    masked: masked ?? this.masked,
   );
 
   /// 持久化形态：只写与默认值不同的项，注释更短。
@@ -279,6 +290,7 @@ class SrsVisualBlock {
     if (!hideWhenEmpty) 'show': true,
     if (spacing != SrsVisualSpacing.normal) 'sp': spacing.name,
     if (imageSize != SrsVisualImageSize.auto) 'img': imageSize.name,
+    if (masked) 'mask': true,
   };
 
   /// 解析持久化形态；认不出种类 / 字段块没有字段时返回 null（整块丢弃，不猜）。
@@ -318,6 +330,7 @@ class SrsVisualBlock {
       imageSize:
           _byName(SrsVisualImageSize.values, raw['img']) ??
           SrsVisualImageSize.auto,
+      masked: raw['mask'] == true,
     );
   }
 }
@@ -443,16 +456,49 @@ String _labelHtml(SrsVisualBlock b) => b.label.trim().isEmpty
 /// 图片宽度的类名（只有设了宽度的字段块才挂）。
 String _imageClass(SrsVisualImageSize size) => 'fv-img-${size.percent}';
 
+/// 挖空块的作用域样式：脚本跑之前粗体字号为 0（答案不露、也不露长度），脚本把粗体换成占位
+/// 字样后加 `fv-masked` 恢复字号。没有脚本的环境里挖空处只是空着，答案照样不露。
+const String _kMaskCss =
+    '.fushi-visual .fv-mask b{font-size:0}'
+    '.fushi-visual .fv-mask b.fv-masked{font-size:inherit;color:$_kAccent}';
+
+/// 挖空块的脚本：把 `.fv-mask` 里每个粗体的文字换成占位字样（宿主变量
+/// `--fushi-srs-label-masked`，默认 `［…］`，与 Fushi 卡片挖空卡同一字样）——只靠样式遮住时，
+/// 复制 / 读屏仍会露出答案。可重复执行（Anki 换卡会重放脚本）。不得出现连续两个花括号
+/// （模板解析器会当成字段标签）。
+const String _kMaskScript =
+    '<script>(function(){'
+    'var v=getComputedStyle(document.documentElement)'
+    '.getPropertyValue("--fushi-srs-label-masked").trim()'
+    '.replace(/^["\']|["\']\$/g,"");'
+    'var l=v||"［…］";'
+    'var bs=document.querySelectorAll(".fushi-visual .fv-mask b");'
+    'for(var i=0;i<bs.length;i++){bs[i].textContent=l;'
+    'bs[i].classList.add("fv-masked");} '
+    '})();</script>';
+
 /// 编译一面（不含注释标记）。字段块引用的字段已不存在时整块跳过（字段被删了）。
 ///
 /// 设了图片宽度的字段块挂 `fv-img-<百分比>` 类，正文末尾追加一段只作用于本面
-/// （`.fushi-visual` 下）的 `<style>`；没设时输出与旧版逐字节一致。
+/// （`.fushi-visual` 下）的 `<style>`；挖空的字段块（[SrsVisualBlock.masked]）挂 `fv-mask` 类，
+/// 同一段 `<style>` 里加挖空样式、末尾再加一段脚本。都没设时输出与旧版逐字节一致。
 String srsCompileVisualBody(
   List<SrsVisualBlock> blocks,
   SrsVisualCompileContext ctx,
 ) {
-  final StringBuffer out = StringBuffer('<div class="fushi-visual">\n');
+  // 挖空字段是这一面的出卡前提（[SrsVisualBlock.masked]）：整面包在它的条件段里。
+  final Set<String> gates = <String>{
+    for (final SrsVisualBlock b in blocks)
+      if (b.kind == SrsVisualBlockKind.field && b.masked)
+        ?ctx.fieldNameById[b.fieldId],
+  };
+  final StringBuffer out = StringBuffer();
+  for (final String g in gates) {
+    out.write('{{#$g}}');
+  }
+  out.write('<div class="fushi-visual">\n');
   final Set<SrsVisualImageSize> imageSizes = <SrsVisualImageSize>{};
+  bool anyMasked = false;
   for (final SrsVisualBlock b in blocks) {
     switch (b.kind) {
       case SrsVisualBlockKind.field:
@@ -467,9 +513,12 @@ String srsCompileVisualBody(
             : '{{${filter.ankiFilter}:$name}}';
         final bool sized = b.imageSize.percent != null;
         if (sized) imageSizes.add(b.imageSize);
-        final String cls = sized
-            ? 'fv-block ${_imageClass(b.imageSize)}'
-            : 'fv-block';
+        if (b.masked) anyMasked = true;
+        final String cls = <String>[
+          'fv-block',
+          if (sized) _imageClass(b.imageSize),
+          if (b.masked) 'fv-mask',
+        ].join(' ');
         final String div =
             '<div class="$cls" style="${_style(b)}">'
             '${_labelHtml(b)}$tag</div>';
@@ -495,7 +544,10 @@ String srsCompileVisualBody(
     }
   }
   out.write('</div>');
-  if (imageSizes.isNotEmpty) {
+  for (final String g in gates.toList().reversed) {
+    out.write('{{/$g}}');
+  }
+  if (imageSizes.isNotEmpty || anyMasked) {
     final List<SrsVisualImageSize> sizes = imageSizes.toList()
       ..sort(
         (SrsVisualImageSize a, SrsVisualImageSize b) =>
@@ -508,8 +560,10 @@ String srsCompileVisualBody(
         'max-width:${size.percent}%;width:${size.percent}%;height:auto}',
       );
     }
+    if (anyMasked) out.write(_kMaskCss);
     out.write('</style>');
   }
+  if (anyMasked) out.write('\n$_kMaskScript');
   return out.toString();
 }
 

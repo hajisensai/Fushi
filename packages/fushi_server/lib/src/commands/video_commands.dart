@@ -341,16 +341,24 @@ AnidbUdpConfig resolveAniDbUdpConfig(
 }
 
 /// AniDB 不可用的原因（发请求前判）；可用返回 null。
+/// 缺哪项凭据只认 [AnidbUdpConfig.credentialGaps]（与设置页「测试登录」同一判据），
+/// 这里只负责把每项映射成 CLI 文案，不再自备校验规则。
 String? aniDbUnavailableReason(AnidbUdpConfig config) {
   if (config.isAvailable) return null;
   final List<String> missing = <String>[
-    if (!RegExp(r'^[a-z]{4,16}$').hasMatch(config.clientName) ||
-        config.clientVersion <= 0)
-      tr('已登记的 AniDB UDP 客户端身份', 'a registered AniDB UDP client identity'),
-    if (!RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(config.username))
-      tr('AniDB 用户名', 'an AniDB username'),
-    if (config.password.isEmpty) tr('AniDB 密码', 'an AniDB password'),
-    if (config.apiKey.isEmpty) tr('AniDB UDP API Key', 'an AniDB UDP API key'),
+    for (final AnidbUdpCredentialGap gap in config.credentialGaps)
+      switch (gap) {
+        AnidbUdpCredentialGap.username => tr('AniDB 用户名', 'an AniDB username'),
+        AnidbUdpCredentialGap.password => tr('AniDB 密码', 'an AniDB password'),
+        AnidbUdpCredentialGap.apiKey => tr(
+          'AniDB UDP API Key',
+          'an AniDB UDP API key',
+        ),
+        AnidbUdpCredentialGap.client => tr(
+          '已登记的 AniDB UDP 客户端身份',
+          'a registered AniDB UDP client identity',
+        ),
+      },
   ];
   return tr(
     'AniDB 不可用：缺${missing.isEmpty ? '有效配置' : missing.join('、')}。'
