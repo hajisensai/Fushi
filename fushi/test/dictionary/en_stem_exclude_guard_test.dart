@@ -4,7 +4,7 @@
 // 词性兜底，剥后缀造出的假原形只要恰好是词条就会冒出来：used → us、bigger → bigg /
 // bigge。修法是规则上的 `stemExclude`：还原出的词形**整串**匹配这个 ECMAScript 正则时
 // 规则不成立（引擎 `Deinflector::stem_admitted`）。引擎对写错的模式只记日志、按「不约束」
-// 处理，对写在非 suffix 规则上的字段直接忽略——所以数据形状与模式语义在这里钉死；
+// 处理，对写在 suffix / prefix 以外规则上的字段直接忽略——所以数据形状与模式语义在这里钉死；
 // 端到端行为由原生 `native/fushidicts/tests/en_inflection_lookup_test.cpp` 的 E / F 组覆盖。
 import 'dart:convert';
 import 'dart:io';
@@ -44,8 +44,9 @@ void main() {
   final Map<String, dynamic> transforms =
       en['transforms'] as Map<String, dynamic>;
 
-  test('stemExclude only sits on suffix rules and compiles', () {
+  test('stemExclude only sits on suffix / prefix rules and compiles', () {
     int count = 0;
+    int prefixCount = 0;
     for (final MapEntry<String, dynamic> group in transforms.entries) {
       final List<dynamic> rules =
           (group.value as Map<String, dynamic>)['rules'] as List<dynamic>;
@@ -54,17 +55,58 @@ void main() {
         if (!rule.containsKey('stemExclude')) continue;
         count++;
         expect(
-          rule['type'],
-          'suffix',
+          <String>['suffix', 'prefix'],
+          contains(rule['type']),
           reason: '${group.key}: the engine ignores stemExclude elsewhere',
         );
+        if (rule['type'] == 'prefix') prefixCount++;
         final String source = rule['stemExclude'] as String;
         expect(source, isNotEmpty, reason: group.key);
         expect(() => RegExp(source), returnsNormally, reason: source);
       }
     }
-    // past / ing / -able / comparative / superlative / -y 各两条（剥离、还原 e）。
-    expect(count, 12);
+    // past / ing / -able / comparative / superlative / -y 各两条（剥离、还原 e）；
+    // 前缀：going to / will / don't / do not 四条（BUG-6182）。
+    expect(count, 16);
+    expect(prefixCount, 4);
+  });
+
+  // 助动词前缀（will / don't / do not / going to）剥完若以代词 / 副词起头，说明后面不是
+  // 动词短语（"don't you guys" → "you"、"will I?" → "I"、"will just" → "just"），规则不成立。
+  test('auxiliary prefixes reject remainders that start with a pronoun', () {
+    for (final String group in <String>[
+      'going-to future',
+      'will future',
+      'imperative negative',
+    ]) {
+      final List<dynamic> rules =
+          (transforms[group] as Map<String, dynamic>)['rules'] as List<dynamic>;
+      for (final dynamic raw in rules) {
+        final Map<String, dynamic> rule = raw as Map<String, dynamic>;
+        expect(rule['type'], 'prefix', reason: group);
+        final RegExp pattern = RegExp('^(?:${rule['stemExclude']})\$');
+        for (final String rest in <String>[
+          'I',
+          'I?',
+          'you guys get off my back?',
+          'just stand there',
+          'not give up',
+          'it',
+          'just',
+        ]) {
+          expect(pattern.hasMatch(rest), isTrue, reason: '$group: $rest');
+        }
+        for (final String rest in <String>[
+          'give up',
+          'go bust',
+          'itch',
+          'justify it',
+          'youth',
+        ]) {
+          expect(pattern.hasMatch(rest), isFalse, reason: '$group: $rest');
+        }
+      }
+    }
   });
 
   test('plain-strip rules reject stems whose spelling would have doubled', () {

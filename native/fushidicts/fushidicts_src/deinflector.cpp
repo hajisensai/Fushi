@@ -72,6 +72,10 @@ struct PhrasalVerbs {
   std::size_t interposedMaxWords = 0;
   std::vector<std::string> interposedHeadExclude;
   std::vector<std::string> interposedObjectExclude;
+  // 首词变形（deinflect_phrasal 1)）不处理的首词。否定的 do 助动词（didn't / doesn't /
+  // don't）后面跟的是动词原形，"didn't want" 还原成 "do want" 只会撞上强调 do 的词条、
+  // 意思还反了；肯定的 did / does 不能进来（"did up her coat" → "do up"）。
+  std::vector<std::string> phraseHeadExclude;
 };
 
 // 代词换占位词的一组词表（transforms JSON 顶层 `phrasePlaceholders` 的元素）。
@@ -139,7 +143,8 @@ struct glz::meta<fushidicts_json::PhrasalVerbs> {
     "prepositions", &T::prepositions,
     "interposedMaxWords", &T::interposedMaxWords,
     "interposedHeadExclude", &T::interposedHeadExclude,
-    "interposedObjectExclude", &T::interposedObjectExclude
+    "interposedObjectExclude", &T::interposedObjectExclude,
+    "phraseHeadExclude", &T::phraseHeadExclude
   );
 };
 
@@ -356,6 +361,7 @@ void Deinflector::load_transforms_json(const std::string& json) {
     pl.interposed_max_words = pv.interposedMaxWords;
     for (const auto& w : pv.interposedHeadExclude) pl.interposed_head_exclude.insert(ascii_lower(w));
     for (const auto& w : pv.interposedObjectExclude) pl.interposed_object_exclude.insert(ascii_lower(w));
+    for (const auto& w : pv.phraseHeadExclude) pl.phrase_head_exclude.insert(ascii_lower(w));
   }
 
   // 代词换占位词词表：同一个代词可能出现在几组里（"her" 既是宾格又是所有格），
@@ -406,7 +412,9 @@ void Deinflector::load_transforms_json(const std::string& json) {
         auto& vec = prefix_transforms_[rule.fromPrefix];
         vec.push_back({.from = rule.fromPrefix, .to = rule.toPrefix,
                        .conditions_in = cond_in, .conditions_out = cond_out,
-                       .group_id = group_id, .language = language});
+                       .group_id = group_id, .language = language,
+                       .stem_exclude = rule.stemExclude.empty() ? nullptr
+                                                                : compile_stem_pattern(rule.stemExclude, lang)});
         size_t len = utf8::distance(rule.fromPrefix.begin(), rule.fromPrefix.end());
         max_prefix_length_ = std::max(max_prefix_length_, len);
       } else if (rule.type == "wholeWord") {
@@ -479,6 +487,10 @@ bool Deinflector::stem_admitted(const SuffixRule& rule, const std::string& stem)
   return rule.stem_exclude == nullptr || !std::regex_match(stem, *rule.stem_exclude);
 }
 
+bool Deinflector::stem_admitted(const PrefixRule& rule, const std::string& stem) {
+  return rule.stem_exclude == nullptr || !std::regex_match(stem, *rule.stem_exclude);
+}
+
 uint64_t Deinflector::pos_to_conditions(const std::vector<std::string>& part_of_speech) const {
   uint64_t result = 0;
   for (const auto& p : part_of_speech) {
@@ -527,17 +539,23 @@ uint64_t Deinflector::rules_to_conditions(std::string_view rules) const {
 std::vector<DeinflectionResult> Deinflector::deinflect(const std::string& text, uint64_t allowed_languages) const {
   std::vector<DeinflectionResult> results;
   std::vector<TransformGroup> trace;
-  deinflect_recursive(text, 0, trace, results, 0, -1, allowed_languages);
+  deinflect_recursive(text, 0, trace, results, 0, -1, allowed_languages, false);
   return results;
 }
 
 void Deinflector::deinflect_recursive(const std::string& text, uint64_t conditions,
                                       std::vector<TransformGroup>& trace,
                                       std::vector<DeinflectionResult>& results,
-                                      int depth, int language, uint64_t allowed_languages) const {
+                                      int depth, int language, uint64_t allowed_languages,
+                                      bool phrase_only) const {
   size_t text_len = utf8::distance(text.begin(), text.end());
   if (text_len == 0) return;
   if (depth > kMaxRecursionDepth) return;
+  // 链上走过短语还原（首词变形 / 宾语插入 / 代词占位）的候选串必须仍是多词：短语还原
+  // 是为了够到多词词条，之后再被整串前缀规则剥成单词（"won't I?" → "will I" → "I"、
+  // "would even" → "will even" → "even"）就只剩把助动词后面那个词顶到首条的噪声。
+  // 单词串也不再往下展开：后缀 / 前缀规则都不会把它变回多词。
+  if (phrase_only && text.find(' ') == std::string::npos) return;
 
   results.emplace_back(text, conditions, trace, language);
 
@@ -568,7 +586,7 @@ void Deinflector::deinflect_recursive(const std::string& text, uint64_t conditio
         if (!stem_admitted(rule, transformed)) continue;
         trace.push_back(groups_[rule.group_id]);
         deinflect_recursive(transformed, chain(conditions, rule.conditions_out), trace, results, depth + 1,
-                            rule.language, allowed_languages);
+                            rule.language, allowed_languages, phrase_only);
         trace.pop_back();
       }
     }
@@ -592,9 +610,10 @@ void Deinflector::deinflect_recursive(const std::string& text, uint64_t conditio
           if (!language_admits(language, rule.language, allowed_languages)) continue;
           if (!admits(conditions, rule.conditions_in)) continue;
           std::string transformed = rule.to + remainder;
+          if (!stem_admitted(rule, transformed)) continue;
           trace.push_back(groups_[rule.group_id]);
           deinflect_recursive(transformed, chain(conditions, rule.conditions_out), trace, results, depth + 1,
-                              rule.language, allowed_languages);
+                              rule.language, allowed_languages, phrase_only);
           trace.pop_back();
         }
       }
@@ -645,7 +664,8 @@ void Deinflector::deinflect_phrasal(const std::string& text, uint64_t conditions
     //    子条件，不满足屈折组的输入条件，所以首词不会被剥两次），只有自带
     //    动词词性（或无词性）的词条收得下；phraseHead 组（名词复数）输出规则自己的条件
     //    （ns），"birds of prey" → "bird of prey" 只落到名词词条上。
-    {
+    //    phraseHeadExclude 里的首词（否定 do 助动词）不做首词变形。
+    if (pl.phrase_head_exclude.count(ascii_lower(head)) == 0) {
       const size_t head_len = utf8::distance(head.begin(), head.end());
       const size_t start = std::min(max_suffix_length_, head_len);
       auto prefix_it = head.begin();
@@ -682,7 +702,7 @@ void Deinflector::deinflect_phrasal(const std::string& text, uint64_t conditions
                 : rule.conditions_out;
             trace.push_back(groups_[rule.group_id]);
             deinflect_recursive(transformed, chain(conditions, out),
-                                trace, results, depth + 1, pl.language, allowed_languages);
+                                trace, results, depth + 1, pl.language, allowed_languages, true);
             trace.pop_back();
           }
         }
@@ -721,7 +741,7 @@ void Deinflector::deinflect_phrasal(const std::string& text, uint64_t conditions
           std::string transformed = head + " " + tail.substr(particle_start);
           trace.push_back(groups_[rule.group_id]);
           deinflect_recursive(transformed, chain(conditions, rule.conditions_out), trace, results, depth + 1,
-                              pl.language, allowed_languages);
+                              pl.language, allowed_languages, true);
           trace.pop_back();
         }
       }
@@ -800,7 +820,7 @@ void Deinflector::deinflect_placeholders(const PhrasalLanguage& pl, const std::s
       for (size_t j = 1; j < out.size(); j++) transformed += " " + out[j];
       trace.push_back(groups_[rule.group_id]);
       deinflect_recursive(transformed, next_conditions, trace, results, depth + 1, pl.language,
-                          allowed_languages);
+                          allowed_languages, true);
       trace.pop_back();
     }
   }
