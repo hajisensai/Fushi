@@ -1,3 +1,6 @@
+import 'dart:io';
+import 'dart:ui' as ui;
+
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -287,6 +290,16 @@ void main() {
       },
     );
 
+    // 反馈 z4z3oO-4Il：静态铺图的模糊强度，默认 = 原来经典样式的模糊。
+    test('blur defaults to 100% and round-trips', () async {
+      expect(repo.musicLyricsBackdropBlur, kMusicLyricsBackdropBlurDefault);
+      await repo.setMusicLyricsBackdropBlur(0.4);
+      final PreferencesRepository reloaded = PreferencesRepository(db);
+      await reloaded.loadFromDb();
+      expect(reloaded.musicLyricsBackdropBlur, 0.4);
+      reloaded.dispose();
+    });
+
     test('values round-trip', () async {
       await repo.setMusicLyricsBackdropAnimate(false);
       await repo.setMusicLyricsBackdropStyle('pixi');
@@ -315,7 +328,11 @@ void main() {
     expect(style.defaultValue, MusicLyricsBackdropStyle.pixi);
     // 恢复默认要删行（回到「跟出厂默认」），不能把默认值写成手选（BUG-5167）。
     expect(style.storedChoice, isNotNull);
-    expect(style.options.map((o) => o.value), MusicLyricsBackdropStyle.values);
+    // 下拉只列真正的流体样式；封面（经典）/ 图片只从「背景」分段进。
+    expect(style.options.map((o) => o.value), <MusicLyricsBackdropStyle>[
+      MusicLyricsBackdropStyle.pixi,
+      MusicLyricsBackdropStyle.meshGradient,
+    ]);
 
     final SettingsSliderItem saturation =
         byId('music.lyrics_backdrop_saturation') as SettingsSliderItem;
@@ -323,6 +340,126 @@ void main() {
     expect(saturation.max, 200);
     expect(saturation.divisions, 15);
     expect(saturation.defaultValue, 100);
+
+    // 反馈 z4z3oO-4Il：背景四选一多了「图片」，另有选图入口与模糊强度。
+    final SettingsSegmentedItem<MusicLyricsBackdropKind> kind =
+        byId('music.lyrics_backdrop_kind')
+            as SettingsSegmentedItem<MusicLyricsBackdropKind>;
+    expect(kind.options.map((o) => o.value), MusicLyricsBackdropKind.values);
+
+    final SettingsActionItem image =
+        byId('music.lyrics_backdrop_image') as SettingsActionItem;
+    expect(image.cli?.run, isNotNull, reason: '控制通道用 path 参数代替文件选择器');
+
+    final SettingsSliderItem blur =
+        byId('music.lyrics_backdrop_blur') as SettingsSliderItem;
+    expect(blur.min, 0);
+    expect(blur.max, 200);
+    expect(blur.defaultValue, 100);
+  });
+
+  group('still backdrops (cover / custom image)', () {
+    test('image is a still style and derives the image kind', () {
+      expect(
+        MusicLyricsBackdropStyle.fromPref('image'),
+        MusicLyricsBackdropStyle.image,
+      );
+      expect(
+        <MusicLyricsBackdropStyle>[
+          for (final MusicLyricsBackdropStyle s
+              in MusicLyricsBackdropStyle.values)
+            if (s.isStill) s,
+        ],
+        <MusicLyricsBackdropStyle>[
+          MusicLyricsBackdropStyle.classic,
+          MusicLyricsBackdropStyle.image,
+        ],
+      );
+      MusicLyricsBackdropKind kindOf(
+        MusicLyricsBackdropStyle style, {
+        bool mv = false,
+      }) => MusicLyricsBackdropKind.of(mvBackdrop: mv, style: style);
+      expect(
+        kindOf(MusicLyricsBackdropStyle.image),
+        MusicLyricsBackdropKind.image,
+      );
+      expect(
+        kindOf(MusicLyricsBackdropStyle.classic),
+        MusicLyricsBackdropKind.cover,
+      );
+      expect(
+        kindOf(MusicLyricsBackdropStyle.pixi),
+        MusicLyricsBackdropKind.fluid,
+      );
+      expect(
+        kindOf(MusicLyricsBackdropStyle.meshGradient),
+        MusicLyricsBackdropKind.fluid,
+      );
+      expect(
+        kindOf(MusicLyricsBackdropStyle.image, mv: true),
+        MusicLyricsBackdropKind.mv,
+      );
+    });
+
+    test('render size grows as blur drops, capped at the physical canvas', () {
+      const Size logical = Size(1200, 600);
+      final Size base = musicBackdropRenderSize(logical);
+      expect(base.longestSide, 200);
+      Size at(double blur, {double dpr = 2}) => musicStillBackdropRenderSize(
+        logical,
+        blur: blur,
+        devicePixelRatio: dpr,
+      );
+      // 默认及更强的模糊：与流体样式同一张小图（观感、开销与原经典样式一致）。
+      expect(at(1), base);
+      expect(at(2), base);
+      // 模糊减半 → 离屏图长边翻倍（离屏图上的 σ 像素数不变）。
+      expect(at(0.5).longestSide, 400);
+      expect(at(0.5).aspectRatio, closeTo(2, 0.01));
+      // 不模糊：画布的物理像素，封顶 2048。
+      expect(at(0, dpr: 1).longestSide, 1200);
+      expect(at(0).longestSide, 2048);
+      expect(at(0.01).longestSide, 2048);
+      expect(
+        musicStillBackdropRenderSize(Size.zero, blur: 0, devicePixelRatio: 2),
+        Size.zero,
+      );
+    });
+
+    test('decode width: 160 unless a still style needs more detail', () {
+      int width(MusicLyricsBackdropStyle style, double blur) =>
+          musicBackdropDecodeWidth(
+            style: style,
+            blur: blur,
+            logical: const Size(1200, 600),
+            devicePixelRatio: 2,
+          );
+      expect(width(MusicLyricsBackdropStyle.pixi, 0), 160);
+      expect(width(MusicLyricsBackdropStyle.meshGradient, 0.2), 160);
+      expect(width(MusicLyricsBackdropStyle.classic, 1), 160);
+      expect(width(MusicLyricsBackdropStyle.image, 2), 160);
+      // 长边 400 → 640 档；不模糊 → 2048。
+      expect(width(MusicLyricsBackdropStyle.image, 0.5), 640);
+      expect(width(MusicLyricsBackdropStyle.classic, 0.5), 640);
+      expect(width(MusicLyricsBackdropStyle.image, 0), 2048);
+    });
+
+    test('cover rect keeps the picture aspect and fills the canvas', () {
+      const Size canvas = Size(300, 600);
+      // 横图铺竖屏：高对齐，左右裁掉。
+      final Rect wide = musicBackdropCoverRect(canvas, const Size(400, 200));
+      expect(wide.height, 600);
+      expect(wide.width, 1200);
+      expect(wide.center, const Offset(150, 300));
+      // 方图（专辑封面）放大 1.2 倍 = 原经典样式的「长边 ×1.2 见方」。
+      final Rect square = musicBackdropCoverRect(
+        canvas,
+        const Size(160, 160),
+        zoom: 1.2,
+      );
+      expect(square.width, closeTo(720, 1e-9));
+      expect(square.height, closeTo(720, 1e-9));
+    });
   });
 
   group('MusicLyricsBackdrop rendering', () {
@@ -367,6 +504,90 @@ void main() {
       }
       expect(renders, 1);
     });
+
+    testWidgets('custom image never animates even in flowing mode', (
+      WidgetTester tester,
+    ) async {
+      await tester.pumpWidget(
+        host(
+          const MusicLyricsBackdrop(
+            coverPath: null,
+            style: MusicLyricsBackdropStyle.image,
+          ),
+        ),
+      );
+      for (int i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(renders, 1);
+    });
+
+    testWidgets(
+      'custom image: one render per blur setting, track changes ignored',
+      (WidgetTester tester) async {
+        final Directory dir = Directory.systemTemp.createTempSync(
+          'fushi_backdrop_image_',
+        );
+        addTearDown(() => dir.deleteSync(recursive: true));
+        final File file = File('${dir.path}/backdrop.png');
+        await tester.runAsync(() async {
+          final ui.PictureRecorder recorder = ui.PictureRecorder();
+          Canvas(recorder).drawRect(
+            const Rect.fromLTWH(0, 0, 64, 32),
+            Paint()..color = const Color(0xFF3366CC),
+          );
+          final ui.Image image = await recorder.endRecording().toImage(64, 32);
+          file.writeAsBytesSync(
+            (await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            ))!.buffer.asUint8List(),
+          );
+          image.dispose();
+        });
+        final List<MusicLyricsBackdropStyle> styles =
+            <MusicLyricsBackdropStyle>[];
+        MusicLyricsBackdrop.debugOnFrameRendered = styles.add;
+        Widget backdrop(double blur, {String? cover}) => host(
+          MusicLyricsBackdrop(
+            coverPath: cover,
+            imagePath: file.path,
+            style: MusicLyricsBackdropStyle.image,
+            blur: blur,
+          ),
+        );
+        Future<void> settle(Widget widget, int expected) async {
+          await tester.pumpWidget(widget);
+          // 解码与取色在真实异步里跑：轮流放行真实时间与帧，直到这一张画出来。
+          for (int i = 0; i < 100 && styles.length < expected; i++) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+            await tester.pump(const Duration(milliseconds: 20));
+          }
+          await tester.pumpAndSettle();
+        }
+
+        await settle(backdrop(1), 1);
+        expect(styles, <MusicLyricsBackdropStyle>[
+          MusicLyricsBackdropStyle.image,
+        ]);
+        for (int i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(styles, hasLength(1), reason: '静态铺图只渲染一次');
+        // 图片样式下素材只看自选图：换歌（封面变了）不重新载入、不换层、不重画。
+        await tester.pumpWidget(backdrop(1, cover: 'Z:/no/such/cover.png'));
+        await tester.pumpAndSettle();
+        expect(styles, hasLength(1));
+        // 调模糊：离屏图按新强度重画（0.5 换了解码档位 → 新素材层；0.45 同档 → 同一层重画）。
+        await settle(backdrop(0.5), 2);
+        final int afterHalf = styles.length;
+        expect(afterHalf, greaterThan(1));
+        await settle(backdrop(0.45), afterHalf + 1);
+        expect(styles.length, afterHalf + 1);
+        await tester.pumpWidget(host(const SizedBox()));
+      },
+    );
 
     testWidgets('flowing mode re-renders at a throttled (~30fps) rate', (
       WidgetTester tester,

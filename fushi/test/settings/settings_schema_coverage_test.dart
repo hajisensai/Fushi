@@ -331,6 +331,11 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'music/Background motion': 'test/pages/music_lyrics_backdrop_test.dart',
   'music/Fluid style': 'test/pages/music_lyrics_backdrop_test.dart',
   'music/Background saturation': 'test/pages/music_lyrics_backdrop_test.dart',
+  // 静态铺图（封面 / 自选图片）的模糊强度（反馈 z4z3oO-4Il）：生效点同上。强度 → 离屏图
+  // 尺寸 / 重画由 music_lyrics_backdrop_test 咬住，滑条读写与显隐由
+  // music_lyrics_settings_test 咬住。
+  'music/Background blur':
+      'test/pages/music_lyrics_backdrop_test.dart + test/pages/music/music_lyrics_settings_test.dart',
   // 网页广告拦截：生效点在 InAppWebView 的逐请求拦截 / cosmetic 注入，harness 设置页
   // 没有 WebView。总开关、订阅集、白名单都是 Rust 核心（fushi_web_core）的状态，行改动经
   // WebAdblockService 转成命令，由 web_adblock_service_test（开关 / 白名单下一次请求即生效、

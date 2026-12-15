@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -25,7 +26,11 @@ import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 //   → 压亮）再糊一遍，当贴图铺到一张随机扭曲的双三次 Hermite 曲面网格上
 //   （drawVertices + ImageShader 贴图坐标），贴图坐标随时间绕偏心点慢转，于是
 //   封面颜色被拉成一道道流动的色带；再叠一圈暗角；
-// - classic：静态大模糊封面。
+// - classic：静态大模糊封面；
+// - image：用户自选的一张图片，画法与 classic 相同（静态铺满 + 模糊）。没选过图时铺封面。
+//
+// classic / image 是「静态铺图」（[MusicLyricsBackdropStyle.isStill]）：模糊强度可调
+// （偏好 `music_lyrics_backdrop_blur`），越清晰离屏图越大（见 [musicStillBackdropRenderSize]）。
 //
 // 没有封面时 pixi / mesh 都退回主题色的 Catmull-Rom 顶点色网格。
 //
@@ -40,12 +45,23 @@ import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 enum MusicLyricsBackdropStyle {
   pixi('pixi'),
   meshGradient('mesh'),
-  classic('classic');
+  classic('classic'),
+  image('image');
 
   const MusicLyricsBackdropStyle(this.prefValue);
 
   /// 持久化值（冻结）。
   final String prefValue;
+
+  /// 静态铺图（封面 / 自选图片 + 可调模糊），不是流动的流体背景。
+  bool get isStill => this == classic || this == image;
+
+  /// 真正的流体样式（设置页「流体样式」下拉只列这些；封面 / 图片只从「背景」分段进）。
+  static List<MusicLyricsBackdropStyle> get fluidStyles =>
+      <MusicLyricsBackdropStyle>[
+        for (final MusicLyricsBackdropStyle s in values)
+          if (!s.isStill) s,
+      ];
 
   /// 出厂默认（反馈 l1ERGmWxjF：默认用 Pixi 渲染器）。
   static const MusicLyricsBackdropStyle defaultStyle = pixi;
@@ -59,14 +75,15 @@ enum MusicLyricsBackdropStyle {
   }
 }
 
-/// 歌词页背景「放什么」的三选一（设置 › 音乐 › 歌词「背景」与歌词页快捷面板）。不是一个
+/// 歌词页背景「放什么」的四选一（设置 › 音乐 › 歌词「背景」与歌词页快捷面板）。不是一个
 /// 新偏好：由存量两键派生——MV = `music_lyrics_mv_backdrop` 开；流体 = MV 关 + 流体样式
-/// 不是经典；封面 = MV 关 + 样式经典（经典样式就是铺满的模糊封面）。选 MV 时没有 MV 的
-/// 曲目照旧用流体样式那一键的背景。
+/// 不是静态铺图；封面 = MV 关 + 样式经典（经典样式就是铺满的模糊封面）；图片 = MV 关 +
+/// 样式 image（铺用户自选的图片）。选 MV 时没有 MV 的曲目照旧用流体样式那一键的背景。
 enum MusicLyricsBackdropKind {
   mv,
   fluid,
-  cover;
+  cover,
+  image;
 
   /// 从两键的当前值读出。
   static MusicLyricsBackdropKind of({
@@ -74,13 +91,35 @@ enum MusicLyricsBackdropKind {
     required MusicLyricsBackdropStyle style,
   }) => mvBackdrop
       ? mv
-      : (style == MusicLyricsBackdropStyle.classic ? cover : fluid);
+      : switch (style) {
+          MusicLyricsBackdropStyle.classic => cover,
+          MusicLyricsBackdropStyle.image => image,
+          MusicLyricsBackdropStyle.pixi ||
+          MusicLyricsBackdropStyle.meshGradient => fluid,
+        };
 }
 
 /// 背景饱和度下限 / 上限 / 默认（倍数；设置页按 % 显示）。
 const double kMusicLyricsBackdropSaturationMin = 0.5;
 const double kMusicLyricsBackdropSaturationMax = 2.0;
 const double kMusicLyricsBackdropSaturationDefault = 1.0;
+
+/// 静态铺图背景的模糊强度下限 / 上限 / 默认（倍数；设置页按 % 显示）。1 = 原来经典样式
+/// 的模糊（σ = 长边的 [_kStillBlurSigmaFraction]），0 = 不模糊。
+const double kMusicLyricsBackdropBlurMin = 0.0;
+const double kMusicLyricsBackdropBlurMax = 2.0;
+const double kMusicLyricsBackdropBlurDefault = 1.0;
+
+/// 模糊强度 1 时的高斯 σ 占画布长边的比例。
+const double _kStillBlurSigmaFraction = 0.06;
+
+/// 静态铺图离屏图的长边上限（像素）：模糊调低时离屏图要跟着变大才看得清，封顶在这里
+/// （只渲染一次，不是每帧）。
+const int _kStillMaxRenderSide = 2048;
+
+/// 封面只当流体背景的颜色来源、或模糊不低于默认时的解码宽度：糊到看不出细节，省解码、
+/// 内存与贴图带宽。
+const int _kBlurredDecodeWidth = 160;
 
 /// 深色主题下背景的亮度保留比例（其余压向黑）：歌词是浅色字，背景压暗保证可读。
 const double kMusicBackdropDarkScrimKeep = 0.62;
@@ -669,6 +708,75 @@ Size musicBackdropRenderSize(Size logical) {
   );
 }
 
+/// 静态铺图（[MusicLyricsBackdropStyle.isStill]）的离屏图尺寸：模糊强度 [blur] ≥ 1 时与
+/// [musicBackdropRenderSize] 相同；调低时按 1/blur 放大——离屏图上的 σ（像素）保持不变，
+/// 清晰度随模糊变弱而上去——封顶在画布的物理像素与 [_kStillMaxRenderSide]。
+Size musicStillBackdropRenderSize(
+  Size logical, {
+  required double blur,
+  required double devicePixelRatio,
+}) {
+  final Size base = musicBackdropRenderSize(logical);
+  if (base.isEmpty) return base;
+  final double b = blur.clamp(
+    kMusicLyricsBackdropBlurMin,
+    kMusicLyricsBackdropBlurMax,
+  );
+  if (b >= 1) return base;
+  final double cap = math.max(
+    base.longestSide,
+    math.min(
+      logical.longestSide * devicePixelRatio,
+      _kStillMaxRenderSide.toDouble(),
+    ),
+  );
+  final double target = b <= base.longestSide / cap
+      ? cap
+      : base.longestSide / b;
+  final double scale = target / logical.longestSide;
+  return Size(
+    math.max(1, (logical.width * scale).ceil()).toDouble(),
+    math.max(1, (logical.height * scale).ceil()).toDouble(),
+  );
+}
+
+/// 背景素材的解码宽度：流体样式与模糊不低于默认的静态铺图只要 [_kBlurredDecodeWidth]；
+/// 模糊调低的静态铺图按离屏图长边取 2 的幂档（拖模糊滑条时不至于每一格都重新解码）。
+int musicBackdropDecodeWidth({
+  required MusicLyricsBackdropStyle style,
+  required double blur,
+  required Size logical,
+  required double devicePixelRatio,
+}) {
+  if (!style.isStill || blur >= 1) return _kBlurredDecodeWidth;
+  final double side = musicStillBackdropRenderSize(
+    logical,
+    blur: blur,
+    devicePixelRatio: devicePixelRatio,
+  ).longestSide;
+  int width = _kBlurredDecodeWidth;
+  while (width < side && width < _kStillMaxRenderSide) {
+    width *= 2;
+  }
+  return math.min(width, _kStillMaxRenderSide);
+}
+
+/// 画一张 [imageSize] 的图铺满 [canvas]（保持宽高比、居中、多出的裁掉）时的目标矩形，
+/// 再按 [zoom] 放大。
+Rect musicBackdropCoverRect(Size canvas, Size imageSize, {double zoom = 1}) {
+  final double scale =
+      math.max(
+        canvas.width / imageSize.width,
+        canvas.height / imageSize.height,
+      ) *
+      zoom;
+  return Rect.fromCenter(
+    center: canvas.center(Offset.zero),
+    width: imageSize.width * scale,
+    height: imageSize.height * scale,
+  );
+}
+
 /// 封面地址 → ImageProvider（委托歌词动画框架的共享封面工具 [lyricVisualizerCoverProvider]）：
 /// `http(s)://` 走全应用代理，本地文件存在才用 [FileImage]；没有封面文件时用
 /// [embeddedFromPath] 的内嵌封面（[MusicEmbeddedCoverImage]），都没有为 null（背景改用主题色 mesh）。
@@ -690,14 +798,18 @@ ImageProvider? musicLyricsBackdropCoverProvider(
 
 /// 歌词页流体背景：按 [style] 渲染封面派生的流动背景，叠主题相关的压暗 / 提亮
 /// 保证歌词可读；换歌时新旧背景交叉淡化。[animate] = false（静态）只渲染一次。
+///
+/// 与设计系统无关：纯内容层（Canvas 画的背景），MD3 与 Apple 两套皮肤共用。
 class MusicLyricsBackdrop extends StatefulWidget {
   const MusicLyricsBackdrop({
     super.key,
     required this.coverPath,
     this.embeddedFromPath,
+    this.imagePath,
     this.style = MusicLyricsBackdropStyle.defaultStyle,
     this.animate = true,
     this.saturation = kMusicLyricsBackdropSaturationDefault,
+    this.blur = kMusicLyricsBackdropBlurDefault,
   });
 
   /// 封面：本地文件路径或 `http(s)://` 地址；null = 用主题色。
@@ -705,10 +817,18 @@ class MusicLyricsBackdrop extends StatefulWidget {
 
   /// 没有 [coverPath] 时从这个音频文件读内嵌封面；null = 没有。
   final String? embeddedFromPath;
+
+  /// 用户自选的背景图（本地文件路径）；[style] 是 [MusicLyricsBackdropStyle.image] 时
+  /// 铺它，null = 没选过（照旧铺封面）。
+  final String? imagePath;
   final MusicLyricsBackdropStyle style;
 
   /// false = 静态（只渲染一次）。
   final bool animate;
+
+  /// 静态铺图的模糊强度倍数（[kMusicLyricsBackdropBlurMin]–[kMusicLyricsBackdropBlurMax]）；
+  /// 流体样式不读。
+  final double blur;
 
   /// 饱和度倍数（[kMusicLyricsBackdropSaturationMin]–[kMusicLyricsBackdropSaturationMax]）。
   final double saturation;
@@ -816,25 +936,53 @@ class _MusicLyricsBackdropState extends State<MusicLyricsBackdrop>
     with StateResourceScope<MusicLyricsBackdrop> {
   _BackdropSource? _source;
   int _loadToken = 0;
-  bool _loadedOnce = false;
   ImageStreamListener? _pendingListener;
+
+  /// 当前素材是按什么载入的（图片来源 + 解码宽度）；变了才重新载入。
+  ({String? image, String? cover, String? embedded, int width})? _loadedKey;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_loadedOnce) {
-      _loadedOnce = true;
-      _load(widget.coverPath, widget.embeddedFromPath, rebuild: false);
-    }
+    // 首次载入，以及画布 / 像素密度变了导致解码档位变化时重新载入。
+    _syncSource(rebuild: false);
   }
 
   @override
   void didUpdateWidget(covariant MusicLyricsBackdrop oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.coverPath != widget.coverPath ||
-        oldWidget.embeddedFromPath != widget.embeddedFromPath) {
-      _load(widget.coverPath, widget.embeddedFromPath, rebuild: true);
-    }
+    _syncSource(rebuild: true);
+  }
+
+  /// 按当前 widget 算出素材来源：样式是自选图片且有图时只看那张图（换歌不重新载入），
+  /// 否则看封面。
+  void _syncSource({required bool rebuild}) {
+    final String? image = widget.style == MusicLyricsBackdropStyle.image
+        ? widget.imagePath
+        : null;
+    final ({String? image, String? cover, String? embedded, int width}) key = (
+      image: image,
+      cover: image == null ? widget.coverPath : null,
+      embedded: image == null ? widget.embeddedFromPath : null,
+      width: musicBackdropDecodeWidth(
+        style: widget.style,
+        blur: widget.blur,
+        logical: MediaQuery.sizeOf(context),
+        devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+      ),
+    );
+    if (key == _loadedKey) return;
+    _loadedKey = key;
+    _load(
+      image != null
+          ? FileImage(File(image))
+          : musicLyricsBackdropCoverProvider(
+              key.cover,
+              embeddedFromPath: key.embedded,
+            ),
+      key.width,
+      rebuild: rebuild,
+    );
   }
 
   @override
@@ -861,16 +1009,12 @@ class _MusicLyricsBackdropState extends State<MusicLyricsBackdrop>
   }
 
   void _load(
-    String? coverPath,
-    String? embeddedFromPath, {
+    ImageProvider? provider,
+    int decodeWidth, {
     required bool rebuild,
   }) {
     _cancelPending();
     final int token = ++_loadToken;
-    final ImageProvider? provider = musicLyricsBackdropCoverProvider(
-      coverPath,
-      embeddedFromPath: embeddedFromPath,
-    );
     if (provider == null) {
       _replaceSource(
         _BackdropSource(id: token, palette: MusicBackdropPalette.empty),
@@ -878,9 +1022,9 @@ class _MusicLyricsBackdropState extends State<MusicLyricsBackdrop>
       );
       return;
     }
-    // 只要一张 160px 宽的缩略图：糊到看不出细节，省解码、内存与贴图带宽。
+    // 只解码到用得上的宽度（见 [musicBackdropDecodeWidth]）。
     final ImageStream stream = ResizeImage.resizeIfNeeded(
-      160,
+      decodeWidth,
       null,
       provider,
     ).resolve(createLocalImageConfiguration(context));
@@ -899,7 +1043,7 @@ class _MusicLyricsBackdropState extends State<MusicLyricsBackdrop>
         releaseSlot(#coverStream);
         if (!mounted || token != _loadToken) return;
         _pendingListener = null;
-        // 封面解码失败：退回主题色 mesh（与封面缺失同一路径）。
+        // 封面 / 自选图解码失败：退回主题色 mesh（与封面缺失同一路径）。
         _replaceSource(
           _BackdropSource(id: token, palette: MusicBackdropPalette.empty),
           rebuild: true,
@@ -950,6 +1094,7 @@ class _MusicLyricsBackdropState extends State<MusicLyricsBackdrop>
             style: widget.style,
             animate: widget.animate,
             saturation: widget.saturation,
+            blur: widget.blur,
           ),
       ],
     );
@@ -1003,12 +1148,14 @@ class _BackdropScene extends StatefulWidget {
     required this.style,
     required this.animate,
     required this.saturation,
+    required this.blur,
   });
 
   final _BackdropSource source;
   final MusicLyricsBackdropStyle style;
   final bool animate;
   final double saturation;
+  final double blur;
 
   @override
   State<_BackdropScene> createState() => _BackdropSceneState();
@@ -1115,7 +1262,7 @@ class _BackdropSceneState extends State<_BackdropScene>
   void _syncDriver() {
     final bool motion =
         widget.animate &&
-        widget.style != MusicLyricsBackdropStyle.classic &&
+        !widget.style.isStill &&
         fushiMotionEnabled(context) &&
         TickerMode.valuesOf(context).enabled;
     if (motion && !_driver.isActive) {
@@ -1152,6 +1299,8 @@ class _BackdropSceneState extends State<_BackdropScene>
           from: _from,
           pixiShader: _pixiShader,
           saturation: widget.saturation,
+          blur: widget.blur,
+          devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
           scheme: cs,
         ),
       ),
@@ -1205,7 +1354,7 @@ class _BackdropLayer {
     source.release();
   }
 
-  void _paintScene(Canvas canvas, Size size, double p) {
+  void _paintScene(Canvas canvas, Size size, double p, double blur) {
     final Rect bounds = Offset.zero & size;
     canvas.drawRect(bounds, Paint()..color = base);
     final ui.Image? cover = image;
@@ -1222,7 +1371,8 @@ class _BackdropLayer {
             ? _paintMesh(canvas, size, p)
             : _paintCoverMesh(canvas, size, texture, p);
       case MusicLyricsBackdropStyle.classic:
-        _paintClassic(canvas, size, cover!);
+      case MusicLyricsBackdropStyle.image:
+        _paintStill(canvas, size, cover!, blur);
     }
   }
 
@@ -1407,32 +1557,40 @@ class _BackdropLayer {
     vertices.dispose();
   }
 
-  void _paintClassic(Canvas canvas, Size size, ui.Image cover) {
+  /// 静态铺图（经典封面 / 自选图片）：图片保持宽高比铺满，按 [blur] 模糊。模糊越强
+  /// 放得越大（最多 1.2 倍，模糊边缘不露底）；[blur] = 0 时原样铺满、不开模糊层。
+  void _paintStill(Canvas canvas, Size size, ui.Image picture, double blur) {
     final Rect bounds = Offset.zero & size;
-    // 封面 cover 铺满并放大 1.2 倍（模糊边缘不露底）。
-    final double coverSide = size.longestSide * 1.2;
-    final Rect dst = Rect.fromCenter(
-      center: bounds.center,
-      width: coverSide,
-      height: coverSide,
+    final double b = blur.clamp(
+      kMusicLyricsBackdropBlurMin,
+      kMusicLyricsBackdropBlurMax,
     );
-    final double sigma = size.longestSide * 0.06;
-    canvas.saveLayer(
-      bounds,
-      Paint()
-        ..imageFilter = ui.ImageFilter.blur(
-          sigmaX: sigma,
-          sigmaY: sigma,
-          tileMode: TileMode.mirror,
-        ),
+    final Rect dst = musicBackdropCoverRect(
+      size,
+      Size(picture.width.toDouble(), picture.height.toDouble()),
+      zoom: 1 + 0.2 * math.min(1.0, b),
     );
+    final double sigma = size.longestSide * _kStillBlurSigmaFraction * b;
+    final bool blurred = sigma > 0;
+    if (blurred) {
+      canvas.saveLayer(
+        bounds,
+        Paint()
+          ..imageFilter = ui.ImageFilter.blur(
+            sigmaX: sigma,
+            sigmaY: sigma,
+            tileMode: TileMode.mirror,
+          ),
+      );
+    }
     canvas.drawImageRect(
-      cover,
-      Rect.fromLTWH(0, 0, cover.width.toDouble(), cover.height.toDouble()),
+      picture,
+      Rect.fromLTWH(0, 0, picture.width.toDouble(), picture.height.toDouble()),
       dst,
-      Paint()..filterQuality = FilterQuality.low,
+      Paint()
+        ..filterQuality = blurred ? FilterQuality.low : FilterQuality.medium,
     );
-    canvas.restore();
+    if (blurred) canvas.restore();
   }
 }
 
@@ -1447,6 +1605,8 @@ class _BackdropPainter extends CustomPainter {
     required this.from,
     required this.pixiShader,
     required this.saturation,
+    required this.blur,
+    required this.devicePixelRatio,
     required this.scheme,
   }) : super(repaint: Listenable.merge(<Listenable>[phase, fade]));
 
@@ -1461,6 +1621,10 @@ class _BackdropPainter extends CustomPainter {
   final _BackdropLayer? from;
   final ui.FragmentShader? pixiShader;
   final double saturation;
+
+  /// 静态铺图的模糊强度倍数。
+  final double blur;
+  final double devicePixelRatio;
   final ColorScheme scheme;
 
   bool _shaderReady(_BackdropLayer l) =>
@@ -1507,13 +1671,26 @@ class _BackdropPainter extends CustomPainter {
       _drawShader(canvas, size, a: l, b: l, mix: 0, alpha: alpha);
       return;
     }
-    final Size low = musicBackdropRenderSize(size);
+    // 有图的静态铺图按模糊强度定离屏图大小；流体样式（含没有图时的主题色回退）用小图。
+    final bool still = l.style.isStill && l.image != null;
+    final Size low = still
+        ? musicStillBackdropRenderSize(
+            size,
+            blur: blur,
+            devicePixelRatio: devicePixelRatio,
+          )
+        : musicBackdropRenderSize(size);
     if (low.isEmpty) return;
     final double p = phase.value;
-    final ui.Image frame = l.cache.resolve(low, p, (Canvas c, Size s) {
-      l._paintScene(c, s, p);
-      MusicLyricsBackdrop.debugOnFrameRendered?.call(l.style);
-    });
+    final ui.Image frame = l.cache.resolve(
+      low,
+      p,
+      variant: still ? blur : null,
+      (Canvas c, Size s) {
+        l._paintScene(c, s, p, blur);
+        MusicLyricsBackdrop.debugOnFrameRendered?.call(l.style);
+      },
+    );
     canvas.drawImageRect(
       frame,
       Rect.fromLTWH(0, 0, frame.width.toDouble(), frame.height.toDouble()),
@@ -1581,26 +1758,36 @@ class _BackdropPainter extends CustomPainter {
       !identical(old.from, from) ||
       !identical(old.pixiShader, pixiShader) ||
       old.saturation != saturation ||
+      old.blur != blur ||
+      old.devicePixelRatio != devicePixelRatio ||
       old.scheme != scheme ||
       old.phase != phase ||
       old.fade != fade;
 }
 
-/// 低分辨率离屏图缓存：尺寸与相位都没变时复用上一张（静态模式就此只渲染一次）。
+/// 低分辨率离屏图缓存：尺寸、相位与画法参数 [variant]（静态铺图的模糊强度）都没变时
+/// 复用上一张（静态模式就此只渲染一次）。
 class _LowResCache {
   ui.Image? _image;
   Size? _size;
   double? _phase;
+  double? _variant;
 
   void invalidate() => _phase = null;
 
   ui.Image resolve(
     Size size,
     double phase,
-    void Function(Canvas canvas, Size size) paint,
-  ) {
+    void Function(Canvas canvas, Size size) paint, {
+    double? variant,
+  }) {
     final ui.Image? cached = _image;
-    if (cached != null && _size == size && _phase == phase) return cached;
+    if (cached != null &&
+        _size == size &&
+        _phase == phase &&
+        _variant == variant) {
+      return cached;
+    }
     final int w = size.width.round();
     final int h = size.height.round();
     final ui.PictureRecorder recorder = ui.PictureRecorder();
@@ -1612,6 +1799,7 @@ class _LowResCache {
     _image = image;
     _size = size;
     _phase = phase;
+    _variant = variant;
     return image;
   }
 

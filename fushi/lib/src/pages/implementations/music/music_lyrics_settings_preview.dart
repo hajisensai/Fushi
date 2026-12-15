@@ -4,7 +4,8 @@
 /// 内容来源：音乐会话已经在放一首有同步歌词的歌 → 用那首的当前歌词与播放时钟（「正在
 /// 播放」）；否则用内置示例歌词循环播（「示例歌词」）。不为预览去建音乐会话。
 ///
-/// 外观与歌词页同源：背景是同一个 [MusicLyricsBackdrop]（样式 / 动效 / 饱和度读同一组偏好），
+/// 外观与歌词页同源：背景是同一个 [MusicLyricsPrefBackdrop]（样式 / 动效 / 饱和度 / 模糊 /
+/// 自选图片读同一组偏好），
 /// 歌词是同一个 [KaraokeLyricsView]，外观 = 各设计系统的基准外观
 /// `.withDisplay(prefs.musicLyricsDisplay)`——歌词页怎么画，这里就怎么画。「全屏动画」页签
 /// 换成同一个 [MusicLyricVisualizerView] 的动画小窗（不接输入）。
@@ -24,7 +25,7 @@ import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/models/music_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
-import 'package:fushi/src/pages/implementations/music/music_lyrics_backdrop.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_pref_backdrop.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_appearance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -182,14 +183,10 @@ class _MusicLyricsSettingsPreviewState extends State<MusicLyricsSettingsPreview>
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
-        MusicLyricsBackdrop(
+        MusicLyricsPrefBackdrop(
+          prefs: _prefs,
           coverPath: item?.coverPath,
           embeddedFromPath: item?.embeddedCoverPath,
-          style: MusicLyricsBackdropStyle.fromPref(
-            _prefs.musicLyricsBackdropStyle,
-          ),
-          animate: _prefs.musicLyricsBackdropAnimate,
-          saturation: _prefs.musicLyricsBackdropSaturation,
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 40, 24, 0),
