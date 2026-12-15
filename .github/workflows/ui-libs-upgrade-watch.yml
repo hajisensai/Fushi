@@ -1,0 +1,115 @@
+# UI 库新版本巡检（用户 2026-12-16 拍板）。
+#
+# material_ui / cupertino_ui / liquid_glass_widgets 不让版本浮动（根 pubspec.lock 照常锁），
+# 改为每天查一次 pub.dev：同一大版本内有新版就把 fushi/pubspec.yaml 的约束下限抬到新版、
+# 重新 pub get 更新锁文件，推到固定分支 `deps/ui-libs-upgrade` 并开 / 更新一个 PR，
+# 描述里附各包新增的 CHANGELOG 与升级规程清单。
+#
+# 这个 PR 只是升级工作的起点，**不能原样合并**：合并任务要按 docs/agent/material-ui-upgrade.md
+# 把官方新覆盖的 M3E 组件切到官方实现、liquid_glass_widgets 先测速，补完再合。
+# 用 GITHUB_TOKEN 开的 PR 不会触发 PR CI（GitHub 防递归），合并任务在分支上补提交时 CI 照常跑。
+#
+# 同一组版本的 PR 已开着就什么都不做；版本又更新了就强推分支、改 PR 标题与描述。
+# 查不到 pub.dev / 解析失败一律红，不当成「没有新版」。
+# 逻辑在 tool/ui_libs_upgrade_watch.py（离线单测 tool/ui_libs_upgrade_watch_test.py）。
+name: UI libs upgrade watch
+
+on:
+  schedule:
+    # 每天 02:41 UTC。
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ui-libs-upgrade-watch
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        id: checkout
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Check pub.dev for newer UI libs
+        id: detect
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        run: |
+          python3 tool/ui_libs_upgrade_watch.py check \
+            --lock pubspec.lock \
+            --pubspec fushi/pubspec.yaml \
+            --body "$RUNNER_TEMP/ui-libs-pr-body.md" \
+            --github-output "$GITHUB_OUTPUT"
+
+      # 只有有新版时才装 Flutter 重新求解锁文件（与 main.yml 同样的 Flutter 与补丁包）。
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: ${{ success() && steps.detect.outputs.updates != '' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        with:
+          flutter-version: '3.50.0'
+          cache: true
+
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ success() && steps.detect.outputs.updates != '' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        run: |
+          chmod +x ci/apply-patches.sh
+          bash ci/apply-patches.sh
+
+      # 不加 --enforce-lockfile：就是要按抬高的约束重新求解这三个包，其余依赖保持锁定版本。
+      - name: Flutter pub get (re-resolve the bumped packages)
+        if: ${{ success() && steps.detect.outputs.updates != '' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        working-directory: fushi
+        run: flutter pub get
+
+      - name: Push branch and open / update the upgrade PR
+        if: ${{ success() && steps.detect.outputs.updates != '' }}
+        env:
+          FUSHI_CI_EFFECT: store
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.repository.default_branch }}
+          UPDATES: ${{ steps.detect.outputs.updates }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch=deps/ui-libs-upgrade
+          title="deps(ui): 升级 ${UPDATES}（自动巡检，按 material-ui-upgrade 规程补完再合）"
+
+          existing_json="$(gh pr list --repo "$REPO" --head "$branch" --state open --json number,title)"
+          number="$(jq -r '.[0].number // empty' <<<"$existing_json")"
+          existing_title="$(jq -r '.[0].title // empty' <<<"$existing_json")"
+          if [[ -n "$number" && "$existing_title" == "$title" ]]; then
+            echo "PR #$number 已是这组版本，不动。"
+            exit 0
+          fi
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git switch -c "$branch"
+          git add fushi/pubspec.yaml pubspec.lock
+          git commit -m "deps(ui): 升级 ${UPDATES}" -m "由 .github/workflows/ui-libs-upgrade-watch.yml 自动生成。"
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/${branch}"
+
+          if [[ -n "$number" ]]; then
+            gh pr edit "$number" --repo "$REPO" --title "$title" --body-file "$RUNNER_TEMP/ui-libs-pr-body.md"
+          else
+            gh pr create --repo "$REPO" --base "$BASE" --head "$branch" \
+              --title "$title" --body-file "$RUNNER_TEMP/ui-libs-pr-body.md"
+          fi
