@@ -1158,6 +1158,8 @@ void main() {
     expect(mined.single.durationMs, 4000);
     expect(mined.single.sentence, '沈むように');
     expect(mined.single.noteId, 77);
+    // 制卡历史里 id 与收藏成对落库（拍板台 pr5240a）。
+    expect(mined.single.ankiCollection, 'test');
 
     // 关掉「跟随播放音量」→ 片段按原始电平裁（gainDb = null，参数与现状逐字节相同）。
     app.prefsRepo.toggleMiningAudioFollowPlaybackVolume();
@@ -1167,11 +1169,14 @@ void main() {
     // 不写），上下文与新制同一口径（句子 / 句子音频 / 出处）；覆写不新建卡、不进制卡历史。
     final Object? overwrite = await tester.runAsync<Object?>(
       () =>
-          (state as dynamic).onUpdateFromPopup(41, <String, String>{
-                'expression': '沈む',
-                'reading': 'しずむ',
-                'glossary': 'sink',
-              })
+          (state as dynamic).onUpdateFromPopup(
+                const AnkiNoteHandle(collection: 'test', noteId: 41),
+                <String, String>{
+                  'expression': '沈む',
+                  'reading': 'しずむ',
+                  'glossary': 'sink',
+                },
+              )
               as Future<Object?>,
     );
     final MinePopupResult overwriteResult = overwrite! as MinePopupResult;

@@ -25,7 +25,7 @@ import '../helpers/dart_decl_ast.dart';
 /// MineOutcome 每个字段的可比较值（异常 / 栈按文本比：转运只能带文本）。
 Map<String, Object?> _fieldsOf(MineOutcome o) => <String, Object?>{
   'result': o.result,
-  'noteId': o.note?.noteId,
+  'note': o.note,
   'deckName': o.deckName,
   'audioWarning': o.audioWarning,
   'notice': o.notice,
@@ -53,7 +53,7 @@ final MineOutcome _fullFailure = MineOutcome.failure(
 
 /// 成功字段里刻意不上互联 wire 的，及原因。
 const Map<String, String> _notOnInterconnectWire = <String, String>{
-  'noteId': '主机库里的 note id，对客户端没有意义（客户端不能按它覆写）',
+  'note': '主机库里的笔记句柄，对客户端没有意义（客户端不能按它覆写）',
   'notice': '客户端按回包的 targetUnavailable 自己本地化',
   'errorDetail': '失败分支各主机各自映射（message / detail）',
   'errorCode': '失败分支各主机各自映射',

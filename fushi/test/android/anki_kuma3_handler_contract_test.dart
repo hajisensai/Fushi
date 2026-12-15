@@ -1480,8 +1480,9 @@ public final class AnkiHandlerContractHarness {
             }
             case "stale-note-handle-after-switch-touches-nothing": {
                 // 拍板台 pr5240a：official 与 kuma3 都有 SHARED_NOTE_ID（kuma3 导入官方备份）。
-                // :popup 拿着 official 发的句柄，主进程切到 kuma3 之后，按这个句柄的读、写、删、
-                // 打开都必须回 ANKI_TARGET_CHANGED，且两份收藏一处都不碰。
+                // :popup 拿着 kuma3 发的句柄，主进程切回 official 之后，按这个句柄的读、写、删、
+                // 打开都必须回 ANKI_TARGET_CHANGED，且两份收藏一处都不碰。（先选 kuma3：official
+                // 在本 harness 里走 AddContentApi 桩，读不出笔记，当不了「切换前能读」的那一份。）
                 FakeActivity mainProc = new FakeActivity();
                 FakeCollection official = new FakeCollection(MAIN_PKG, "o_");
                 FakeCollection kuma = new FakeCollection(KUMA3_PKG, "k_");
@@ -1493,21 +1494,26 @@ public final class AnkiHandlerContractHarness {
                 AnkiChannelHandler mainHandler = new AnkiChannelHandler(mainProc);
                 AnkiChannelHandler popupHandler = new AnkiChannelHandler(popupProc, null);
 
+                Map<String, Object> pickKuma = new HashMap<>();
+                pickKuma.put("package", KUMA3_PKG);
+                check(invoke(mainHandler, "setAnkiApp", pickKuma).errorCode == null, "main setAnkiApp kuma3");
+
                 Map<String, Object> staleHandle = new HashMap<>();
                 staleHandle.put("noteId", SHARED_NOTE_ID);
-                staleHandle.put("package", MAIN_PKG);
+                staleHandle.put("package", KUMA3_PKG);
                 CallOutcome before = invoke(popupHandler, "notesInfo", staleHandle);
                 check(before.errorCode == null && before.value instanceof Map,
-                    "handle of the active collection must read: " + before.errorMessage);
+                    "handle of the active collection must read: " + before.errorCode + "/" + before.value);
 
                 Map<String, Object> pick = new HashMap<>();
-                pick.put("package", KUMA3_PKG);
-                check(invoke(mainHandler, "setAnkiApp", pick).errorCode == null, "main setAnkiApp");
+                pick.put("package", MAIN_PKG);
+                check(invoke(mainHandler, "setAnkiApp", pick).errorCode == null, "main setAnkiApp official");
 
                 final String kumaBefore = kuma.noteFlds.get(SHARED_NOTE_ID);
                 final String officialBefore = official.noteFlds.get(SHARED_NOTE_ID);
                 final int kumaHits = kuma.hits;
                 final int officialHits = official.hits;
+                final int officialApiCalls = AddContentApi.officialApiCalls;
 
                 CallOutcome info = invoke(popupHandler, "notesInfo", staleHandle);
                 check("ANKI_TARGET_CHANGED".equals(info.errorCode),
@@ -1535,7 +1541,8 @@ public final class AnkiHandlerContractHarness {
                 check(kumaBefore.equals(kuma.noteFlds.get(SHARED_NOTE_ID))
                         && officialBefore.equals(official.noteFlds.get(SHARED_NOTE_ID)),
                     "a rejected handle must not change either collection");
-                check(kuma.hits == kumaHits && official.hits == officialHits,
+                check(kuma.hits == kumaHits && official.hits == officialHits
+                        && AddContentApi.officialApiCalls == officialApiCalls,
                     "a rejected handle must not touch either provider");
 
                 // 不带收藏的裸 id 一律不受理（旧调用方）。

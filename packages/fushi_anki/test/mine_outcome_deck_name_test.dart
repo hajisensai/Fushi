@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
+import 'support/ankidroid_channel_fakes.dart';
 
 // BUG-1549：成功 toast「已添加到『…』」的牌组名必须由后端随 MineOutcome 带回
 // **实际落卡**的 deck 名，而不是调用方事后读 settings.selectedDeckName 猜。
@@ -144,7 +145,7 @@ void main() {
                   call.arguments as Map,
                 );
                 addedDecks.add(args['deck'] as String);
-                return 42;
+                return ankiDroidAddNoteReply(42);
               default:
                 fail('Unexpected AnkiDroid channel call: ${call.method}');
             }

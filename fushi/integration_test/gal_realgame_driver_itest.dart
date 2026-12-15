@@ -539,7 +539,7 @@ void main() {
               out(
                 '#$seq mine lineId=${entry.id} '
                 'result=${result.outcome?.result.name} '
-                'noteId=${result.outcome?.noteId} '
+                'note=${result.outcome?.note} '
                 'aborted=${result.aborted} success=${result.success} '
                 'audioMissing=${result.sentenceAudioMissing} '
                 'audioWarning=${result.outcome?.audioWarning} '

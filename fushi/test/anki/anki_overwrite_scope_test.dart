@@ -6,7 +6,7 @@ import 'package:http/testing.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// TODO-614：`findOverwriteTargetNoteId` 行为守卫。
+/// TODO-614：`findOverwriteTargetNote` 行为守卫。
 ///
 /// scope=latest（默认）时一律回 null，不查 Anki（现状不破）。scope=all 时复用与
 /// 查重同一条件（deck + 第一字段=expression）经 findNotes 反查已存在 note id，多张
@@ -15,7 +15,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   /// 预置一份已配置好牌组/笔记类型的 Anki 设置到 SharedPreferences，[scope] 决定
-  /// 覆写范围。第一字段名固定为 `Expression`（findOverwriteTargetNoteId 用它查重）。
+  /// 覆写范围。第一字段名固定为 `Expression`（findOverwriteTargetNote 用它查重）。
   Future<void> seedSettings(AnkiOverwriteScope scope) async {
     final settings = AnkiSettings(
       selectedDeckId: 0,
@@ -60,7 +60,16 @@ void main() {
     await seedSettings(AnkiOverwriteScope.all);
     late Map<String, dynamic> captured;
     final client = MockClient((req) async {
-      captured = jsonDecode(req.body) as Map<String, dynamic>;
+      final Map<String, dynamic> body =
+          jsonDecode(req.body) as Map<String, dynamic>;
+      // 拍板台 pr5240a：句柄的收藏身份 = 地址 + 当前 profile。
+      if (body['action'] == 'getActiveProfile') {
+        return http.Response(
+          jsonEncode({'result': 'User 1', 'error': null}),
+          200,
+        );
+      }
+      captured = body;
       // Anki returns matches in arbitrary order; the newest note id is the max.
       return http.Response(
         jsonEncode({
@@ -76,7 +85,18 @@ void main() {
 
     final id = await repo.findOverwriteTargetNote('日本語', 'にほんご');
 
-    expect(id, 305, reason: 'newest (largest) note id wins');
+    expect(
+      id,
+      AnkiNoteHandle(
+        collection: AnkiNoteHandle.ankiConnectCollection(
+          host: 'localhost',
+          port: 8765,
+          profile: 'User 1',
+        ),
+        noteId: 305,
+      ),
+      reason: 'newest (largest) note id wins, as a handle of this collection',
+    );
     expect(captured['action'], 'findNotes');
     final query = (captured['params'] as Map)['query'] as String;
     expect(query, contains('deck:'));

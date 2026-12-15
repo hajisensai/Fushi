@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
+import 'support/ankidroid_channel_fakes.dart';
 
 // TODO-062 / BUG-166:
 //  (1) Every Fushi-mined card must carry the `fushi` tag, appended to the
@@ -176,7 +177,7 @@ void main() {
               case 'addNote':
                 final args = Map<String, dynamic>.from(call.arguments as Map);
                 addedTags.add(List<String>.from(args['tags'] as List));
-                return true;
+                return ankiDroidAddNoteReply(1);
               default:
                 fail('Unexpected AnkiDroid channel call: ${call.method}');
             }
@@ -235,7 +236,7 @@ void main() {
                 case 'addNote':
                   final args = Map<String, dynamic>.from(call.arguments as Map);
                   addedTags.add(List<String>.from(args['tags'] as List));
-                  return true;
+                  return ankiDroidAddNoteReply(1);
                 default:
                   fail('Unexpected AnkiDroid channel call: ${call.method}');
               }
@@ -408,7 +409,7 @@ void main() {
                 case 'addNote':
                   final args = Map<String, dynamic>.from(call.arguments as Map);
                   addedTags.add(List<String>.from(args['tags'] as List));
-                  return true;
+                  return ankiDroidAddNoteReply(1);
                 default:
                   fail('Unexpected AnkiDroid channel call: ${call.method}');
               }
@@ -565,7 +566,7 @@ void main() {
                 case 'addNote':
                   final args = Map<String, dynamic>.from(call.arguments as Map);
                   addedTags.add(List<String>.from(args['tags'] as List));
-                  return true;
+                  return ankiDroidAddNoteReply(1);
                 default:
                   fail('Unexpected AnkiDroid channel call: ${call.method}');
               }

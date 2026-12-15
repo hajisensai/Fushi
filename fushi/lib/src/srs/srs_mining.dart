@@ -736,7 +736,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   ) async {
     if (original.location != null) return (original, null);
     final AnkiSourceNote? fresh = await readSourceNote(original.sourceId);
-    if (fresh == null || !fresh.note.sameNoteAs(original.note)) {
+    if (fresh == null || !original.note.isRefoundAs(fresh.note)) {
       throw const AnkiSourceNoteException('Source note identity changed');
     }
     final AnkiSourceNoteLocation? at = fresh.location;
@@ -763,7 +763,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     final AnkiSourceNote? current =
         fresh ?? await readSourceNote(original.sourceId);
     _requireReviewNote(current, srsId);
-    if (current == null || !current.note.sameNoteAs(original.note)) {
+    if (current == null || !original.note.isRefoundAs(current.note)) {
       throw const AnkiSourceNoteException('Source note identity changed');
     }
     for (final String field in fields.keys) {

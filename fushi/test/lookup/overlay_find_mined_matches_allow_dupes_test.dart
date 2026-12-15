@@ -100,7 +100,11 @@ void main() {
     final _Repo repo = _Repo(allowDupes: true);
     final Object? reply = await _ask(repo, openChooser: true);
     expect(reply, <Map<String, Object?>>[
-      <String, Object?>{'noteId': 42, 'preview': '刀 A'},
+      <String, Object?>{
+        'noteId': 42,
+        'noteCollection': 'test',
+        'preview': '刀 A',
+      },
     ]);
     expect(repo.findCalls, 1);
   });

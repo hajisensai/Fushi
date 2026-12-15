@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
+import 'support/ankidroid_channel_fakes.dart';
 
 /// 视频片段封面：mp4 的封面引用必须渲染成 `[sound:]`（Anki 桌面用 mpv 播、AnkiDroid
 /// 用内置 VideoView 播；webm 走卡片内 `<video>`，见 inline_video_cover_test），图片仍是
@@ -181,7 +182,7 @@ void main() {
                 call.arguments as Map,
               );
               addedFieldArrays.add(List<String>.from(args['fields'] as List));
-              return true;
+              return ankiDroidAddNoteReply(1);
             default:
               fail('Unexpected AnkiDroid channel call: ${call.method}');
           }

@@ -7,6 +7,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'support/ankidroid_channel_fakes.dart';
 
 const String _sourceId = '12345678-1234-4234-8234-123456789abc';
 const String _fingerprint =
@@ -36,6 +37,9 @@ class _SourceRepository extends BaseAnkiRepository {
   /// Fields per candidate note; falls back to [saved] for unknown ids.
   Map<int, Map<String, String>> candidateFields = <int, Map<String, String>>{};
   Map<String, String>? written;
+
+  /// 写入落到的句柄（必须是这次按出处找回的、收藏明确的那个）。
+  AnkiNoteHandle? writtenTo;
   String? concurrentSentenceAfterWrite;
   int writeCount = 0;
 
@@ -71,6 +75,7 @@ class _SourceRepository extends BaseAnkiRepository {
     AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
+    writtenTo = note;
     written = fields;
     saved.addAll(fields);
     writeCount++;
@@ -590,7 +595,7 @@ void main() {
             return true;
           case 'findNotesBySourceId':
             expect((call.arguments as Map)['sourceId'], _sourceId);
-            return <int>[42];
+            return ankiDroidSourceLookupReply(<int>[42]);
           case 'notesInfo':
             return fields;
           case 'updateNoteFields':
@@ -616,6 +621,7 @@ void main() {
       );
       expect(write.arguments, <String, Object>{
         'noteId': 42,
+        'package': kFakeAnkiDroidPackage,
         'fieldValues': <String, String>{'Sentence': 'replacement'},
       });
     },
@@ -740,6 +746,102 @@ void main() {
       expect(repo.written, <String, String>{'Sentence': 'replacement'});
     },
   );
+
+  group(
+    'pr5240a snapshot without a collection (pre-upgrade draft / old peer)',
+    () {
+      test('is continued by the note re-found by source id, written through '
+          'the re-found handle', () async {
+        final _SourceRepository repo = _SourceRepository();
+        final AnkiSourceNote read = (await repo.readSourceNote(_sourceId))!;
+        // 升级前存下的草稿原件：wire 形状里没有 noteCollection。
+        final AnkiSourceNote legacy = AnkiSourceNote(
+          sourceId: read.sourceId,
+          note: AnkiNoteHandle(collection: null, noteId: read.note.noteId),
+          fields: read.fields,
+        );
+        await repo.patchSourceNote(
+          original: legacy,
+          fields: <String, String>{'Sentence': 'replacement'},
+        );
+        expect(repo.written, <String, String>{'Sentence': 'replacement'});
+        expect(
+          repo.writtenTo,
+          const AnkiNoteHandle(collection: _collection, noteId: 42),
+        );
+      });
+
+      test('still needs the same note id and unchanged fields', () async {
+        final _SourceRepository repo = _SourceRepository();
+        final AnkiSourceNote read = (await repo.readSourceNote(_sourceId))!;
+        await expectLater(
+          repo.patchSourceNote(
+            original: AnkiSourceNote(
+              sourceId: read.sourceId,
+              note: const AnkiNoteHandle(collection: null, noteId: 43),
+              fields: read.fields,
+            ),
+            fields: <String, String>{'Sentence': 'replacement'},
+          ),
+          throwsA(isA<AnkiSourceNoteException>()),
+        );
+        repo.saved['Sentence'] = 'edited elsewhere';
+        await expectLater(
+          repo.patchSourceNote(
+            original: AnkiSourceNote(
+              sourceId: read.sourceId,
+              note: const AnkiNoteHandle(collection: null, noteId: 42),
+              fields: read.fields,
+            ),
+            fields: <String, String>{'Sentence': 'replacement'},
+          ),
+          throwsA(isA<AnkiSourceNoteException>()),
+        );
+        expect(repo.written, isNull);
+      });
+
+      test(
+        'a known snapshot from another collection is still rejected',
+        () async {
+          final _SourceRepository repo = _SourceRepository();
+          final AnkiSourceNote read = (await repo.readSourceNote(_sourceId))!;
+          await expectLater(
+            repo.patchSourceNote(
+              original: AnkiSourceNote(
+                sourceId: read.sourceId,
+                note: const AnkiNoteHandle(
+                  collection: 'imported-copy',
+                  noteId: 42,
+                ),
+                fields: read.fields,
+              ),
+              fields: <String, String>{'Sentence': 'replacement'},
+            ),
+            throwsA(isA<AnkiSourceNoteException>()),
+          );
+          expect(repo.written, isNull);
+        },
+      );
+    },
+  );
+
+  test('isRefoundAs: unknown snapshot needs only the id, known needs both, '
+      'an unknown re-found handle never matches', () {
+    const AnkiNoteHandle known = AnkiNoteHandle(collection: 'a', noteId: 1);
+    const AnkiNoteHandle unknown = AnkiNoteHandle(collection: null, noteId: 1);
+    expect(unknown.isRefoundAs(known), isTrue);
+    expect(known.isRefoundAs(known), isTrue);
+    expect(
+      known.isRefoundAs(const AnkiNoteHandle(collection: 'b', noteId: 1)),
+      isFalse,
+    );
+    expect(
+      unknown.isRefoundAs(const AnkiNoteHandle(collection: 'a', noteId: 2)),
+      isFalse,
+    );
+    expect(unknown.isRefoundAs(unknown), isFalse);
+    expect(known.isRefoundAs(unknown), isFalse);
+  });
 
   test('selected-field conflicts reject before writing', () async {
     final _SourceRepository repo = _SourceRepository();

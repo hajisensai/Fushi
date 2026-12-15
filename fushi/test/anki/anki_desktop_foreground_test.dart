@@ -109,7 +109,17 @@ void main() {
       ),
     );
 
-    final bool ok = await repo.openNoteInAnki(_note305);
+    // 句柄出自这台远端 Anki（地址是收藏身份的一半，拍板台 pr5240a）。
+    final bool ok = await repo.openNoteInAnki(
+      AnkiNoteHandle(
+        collection: AnkiNoteHandle.ankiConnectCollection(
+          host: '192.168.1.34',
+          port: 8765,
+          profile: 'User 1',
+        ),
+        noteId: 305,
+      ),
+    );
 
     expect(ok, isTrue);
     expect(events, <String>[

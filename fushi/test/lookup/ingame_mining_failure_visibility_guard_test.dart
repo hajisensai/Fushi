@@ -162,7 +162,7 @@ void main() {
         'finalint?targetHwnd=_session.state.boundWindow?.hwnd',
       );
       final int deferredMining = handler.indexOf(
-        'return({requiredMap<String,String>fields,AnkiNoteHandle?updateNote})async',
+        'return({requiredMap<String,String>fields,AnkiNoteHandle?updateNote',
       );
       expect(sessionSnapshot, greaterThanOrEqualTo(0));
       expect(hwndSnapshot, greaterThan(sessionSnapshot));

@@ -59,7 +59,7 @@ Future<_Mined> _noteOf(SrsDbStore store, String noteId) async {
 
 Future<_Mined> _mined(SrsDbStore store, MineOutcome out) async {
   expect(out.result, MineResult.success, reason: out.errorDetail);
-  final String? id = await store.noteIdForAnkiNumericId(out.note?.noteId!);
+  final String? id = await store.noteIdForAnkiNumericId(out.note!.noteId);
   return _noteOf(store, id!);
 }
 

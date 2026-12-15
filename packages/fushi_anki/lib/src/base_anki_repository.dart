@@ -457,8 +457,9 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     final Map<String, String> patch = Map<String, String>.of(fields);
     final AnkiSourceNote? current = await readSourceNote(original.sourceId);
     // 句柄比对带收藏：用户切换了 Anki 应用 / profile 后，新那份收藏里即使有同号、
-    // 同出处、字段一模一样的笔记（导入备份），也不是读到快照的那一条。
-    if (current == null || !current.note.sameNoteAs(original.note)) {
+    // 同出处、字段一模一样的笔记（导入备份），也不是读到快照的那一条。收藏不明的旧
+    // 快照（升级前存下的草稿 / 旧对端）以这次按出处找回为准（见 isRefoundAs）。
+    if (current == null || !original.note.isRefoundAs(current.note)) {
       throw const AnkiSourceNoteException('Source note identity changed');
     }
     for (final String field in patch.keys) {

@@ -1665,7 +1665,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   ]) async => false;
 
   @override
-  Future<int?> findOverwriteTargetNoteId(
+  Future<AnkiNoteHandle?> findOverwriteTargetNote(
     String expression,
     String reading,
   ) async => null;

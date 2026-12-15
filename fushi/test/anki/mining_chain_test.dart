@@ -8,6 +8,7 @@ import 'package:fushi/src/sync/fushi_remote_mining_client.dart'
     show RemoteMineSender, RemoteSourceNoteSender;
 import 'package:fushi_anki/fushi_anki.dart'
     show
+        AnkiNoteHandle,
         AnkiSourceNote,
         AnkiSourceNoteLocation,
         BaseAnkiRepository,

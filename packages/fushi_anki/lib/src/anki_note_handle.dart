@@ -19,7 +19,8 @@ import 'package:meta/meta.dart';
 ///
 /// `null` = **不知道**是哪一份：只来自本契约之前持久化的旧数据（制卡历史、网页制卡队列
 /// 的旧行）或没带收藏的旧对端。不知道就不能按 id 动它——所有按 id 的操作都拒绝，
-/// 调用方要按内容重新反查（`findMatchingNotes`）拿到新句柄。
+/// 调用方要按内容重新反查（`findMatchingNotes`）拿到新句柄。出处笔记的快照（升级前存下
+/// 的改卡草稿）按出处 sourceId 找回后以找回的句柄续上，见 [isRefoundAs]。
 @immutable
 final class AnkiNoteHandle {
   const AnkiNoteHandle({required this.collection, required this.noteId});
@@ -42,6 +43,22 @@ final class AnkiNoteHandle {
       collection != null &&
       collection == other.collection &&
       noteId == other.noteId;
+
+  /// 本句柄是早先存下的快照（出处笔记的草稿原件、对端传来的原件），[refound] 是刚按
+  /// **内容**（卡里唯一的出处 sourceId）在后端此刻那份收藏里重新找回的句柄：两者是不是
+  /// 同一条笔记。
+  ///
+  /// - 快照收藏明确：同 [sameNoteAs]（同收藏同号）。切换了 Anki 应用 / profile 后，新那份
+  ///   收藏里同号、同出处的笔记（导入备份）不算。
+  /// - 快照收藏不明（本契约之前存下的草稿、没带收藏的旧对端）：按内容找回本身就是身份
+  ///   确认，只要求同号。这是旧数据唯一能续上的路——事后无从得知它当时落在哪份收藏；
+  ///   之后的写一律用 [refound]（收藏明确），身份从这一刻补齐。
+  ///
+  /// [refound] 收藏不明（后端没给出收藏）时恒为 false：找回的那份也说不清是哪份。
+  bool isRefoundAs(AnkiNoteHandle refound) {
+    if (refound.collection == null || refound.noteId != noteId) return false;
+    return collection == null || collection == refound.collection;
+  }
 
   /// 读 `{noteId, noteCollection}`（[idKey] / [collectionKey] 可换成宿主自己的键名）。
   /// 没有可用的正整数 id 时返回 null；没有收藏键 = 收藏不明。

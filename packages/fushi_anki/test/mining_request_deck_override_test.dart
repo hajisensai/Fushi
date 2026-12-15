@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
+import 'support/ankidroid_channel_fakes.dart';
 
 // 「高级制卡」卡组覆盖：用户在对话框里为**这一张卡**挑的卡组随 fields map 的
 // `miningOverrides` 键走到后端（与 BUG-2605 allowDuplicate 同一先例）。这里钉死：
@@ -137,7 +138,7 @@ Future<(MineOutcome, List<String>)> _mineViaAnkiDroid(
               call.arguments as Map,
             );
             addedDecks.add(args['deck'] as String);
-            return 42;
+            return ankiDroidAddNoteReply(42);
           default:
             fail('Unexpected AnkiDroid channel call: ${call.method}');
         }

@@ -836,6 +836,49 @@ void main() {
     },
   );
 
+  testWidgets(
+    'pr5240a: a draft saved before note handles carried a collection still '
+    'resumes, continued by the note re-found by source id',
+    (WidgetTester tester) async {
+      // 升级前落盘的草稿：原件 wire 形状里没有 noteCollection（解出收藏不明的句柄）。
+      await tester.runAsync(
+        () => store.savePatch(
+          original: AnkiSourceNote(
+            sourceId: _sourceId,
+            note: const AnkiNoteHandle(collection: null, noteId: 17),
+            fields: Map<String, String>.of(repository.current),
+          ),
+          fields: <String, String>{'Sentence': 'draft sentence'},
+        ),
+      );
+      expect(
+        (await tester.runAsync<SourceReviewDraft?>(
+          () => store.read(_sourceId),
+        ))!.patch!.original.note.collection,
+        isNull,
+      );
+      await mount(tester);
+      final Future<void> pending = session.resumeDraft();
+      await _chooseSentenceAndSave(tester);
+      await _until(tester, () => !session.busy);
+      await pending;
+      expect(repository.patches, 1);
+      // 写用的是这次按出处找回的句柄（收藏明确），不是收藏不明的旧原件。
+      expect(
+        repository.patchedOriginal!.note,
+        const AnkiNoteHandle(collection: 'test', noteId: 17),
+      );
+      expect(repository.patchedFields, <String, String>{
+        'Sentence': 'draft sentence',
+      });
+      expect(
+        await tester.runAsync<SourceReviewDraft?>(() => store.read(_sourceId)),
+        isNull,
+      );
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('existing draft blocks new mining from replacing saved work', (
     WidgetTester tester,
   ) async {

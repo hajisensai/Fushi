@@ -286,7 +286,9 @@ class SourceReviewSession extends ChangeNotifier {
       final SourceReviewPatchDraft? patch = draft.patch;
       final SourceReviewMiningDraft? mining = draft.mining;
       if (patch != null) {
-        if (!current.note.sameNoteAs(patch.original.note)) {
+        // 升级前存下的草稿原件没有收藏身份：按出处找回的 [current] 就是它（同号），
+        // 之后的比对与写都用 [current]（拍板台 pr5240a）。
+        if (!patch.original.note.isRefoundAs(current.note)) {
           throw StateError('The original note was replaced');
         }
         // Compare the current note to the saved candidate again. The user must
