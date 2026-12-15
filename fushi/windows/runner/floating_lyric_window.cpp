@@ -3264,13 +3264,11 @@ int FloatingLyricWindow::CharIndexAt(float x, float y,
     // 横排路径不进这里，下面的换算一字不动。
     const float origin_x = TextOriginX();
     const float origin_y = TextOriginY();
-    BOOL v_trailing = FALSE;
-    BOOL v_inside = FALSE;
+    // 续行缩进留出的空白不算字（HitTestChar 切掉首字字元里缩进那一截）。
     DWRITE_HIT_TEST_METRICS v_metrics = {};
-    if (FAILED(text_layout_->HitTestPoint(x - origin_x, y - origin_y,
-                                          &v_trailing, &v_inside,
-                                          &v_metrics)) ||
-        !v_inside) {
+    if (!fushi::lyric_continuation_indent::HitTestChar(
+            text_layout_.Get(), indented_positions_, /*vertical=*/true,
+            x - origin_x, y - origin_y, &v_metrics)) {
       return -1;
     }
     if (out_char_rect != nullptr) {
@@ -3282,14 +3280,10 @@ int FloatingLyricWindow::CharIndexAt(float x, float y,
     return static_cast<int>(v_metrics.textPosition);
   }
   const float local_y = viewport_y + scroll_offset_px_;
-  BOOL is_trailing = FALSE;
-  BOOL is_inside = FALSE;
   DWRITE_HIT_TEST_METRICS metrics = {};
-  if (FAILED(text_layout_->HitTestPoint(local_x, local_y, &is_trailing,
-                                        &is_inside, &metrics))) {
-    return -1;
-  }
-  if (!is_inside) {
+  if (!fushi::lyric_continuation_indent::HitTestChar(
+          text_layout_.Get(), indented_positions_, /*vertical=*/false,
+          local_x, local_y, &metrics)) {
     return -1;
   }
   if (out_char_rect != nullptr) {

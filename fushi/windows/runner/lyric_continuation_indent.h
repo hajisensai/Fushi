@@ -23,7 +23,8 @@
 // hanging indent 同义：有声书多句上下文、台词里自带的换行都是新段落）。
 //
 // leading spacing 落在首字的字元里，所以 HitTestTextRange 回来的首字矩形会把缩进
-// 那一截一起算进去；画高亮框 / 注音时用 TrimLeading() 把那一截切掉，框才贴着字。
+// 那一截一起算进去；画高亮框 / 注音时用 TrimLeading() 把那一截切掉，框才贴着字；
+// 点字命中（CharIndexAt）走 HitTestChar()，点在缩进空白里不算点在字上。
 
 #include <dwrite_1.h>
 #include <windows.h>
@@ -157,6 +158,29 @@ inline void TrimLeading(const std::vector<IndentedPosition>& indented,
     }
     return;
   }
+}
+
+// 点字命中（CharIndexAt 横排 / 竖排两条路径共用）：|x|、|y| 是 layout 局部坐标。
+// HitTestPoint 把缩进留出的空白算进续行首字的字元（leading spacing 属于那个字），
+// 不切掉的话点空白会查到行首字、点击也不再穿给游戏，查词卡还锚在含空白的框上。
+// 这里与高亮框 / 注音用同一个 TrimLeading：点在被切掉的那一截里 = 没点在字上，
+// 返回 false；命中时 |out| 拿到的是切过的字框。
+inline bool HitTestChar(IDWriteTextLayout* layout,
+                        const std::vector<IndentedPosition>& indented,
+                        bool vertical, float x, float y,
+                        DWRITE_HIT_TEST_METRICS* out) {
+  if (layout == nullptr) return false;
+  BOOL is_trailing = FALSE;
+  BOOL is_inside = FALSE;
+  DWRITE_HIT_TEST_METRICS metrics = {};
+  if (FAILED(layout->HitTestPoint(x, y, &is_trailing, &is_inside, &metrics)) ||
+      !is_inside) {
+    return false;
+  }
+  TrimLeading(indented, vertical, &metrics);
+  if (vertical ? y < metrics.top : x < metrics.left) return false;
+  if (out != nullptr) *out = metrics;
+  return true;
 }
 
 }  // namespace fushi::lyric_continuation_indent

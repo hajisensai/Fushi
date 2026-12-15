@@ -127,6 +127,20 @@ int main() {
     assert(SUCCEEDED(layout->HitTestTextRange(10, 1, 0, 0, &m, 1, &count)));
     indent::TrimLeading(applied, false, &m);
     assert(Near(m.width, advance));
+    // 点字命中：缩进留出的空白不算字（点击穿给游戏、不查行首字）；点在字上命中
+    // 行首字，回来的字框已切掉缩进那一截（查词卡锚在字上）。
+    const float line1_y = m.top + m.height / 2.0f;
+    DWRITE_HIT_TEST_METRICS hit = {};
+    assert(!indent::HitTestChar(layout.Get(), applied, false, one_char / 2.0f,
+                                line1_y, &hit));
+    assert(indent::HitTestChar(layout.Get(), applied, false,
+                               one_char + advance / 2.0f, line1_y, &hit));
+    assert(hit.textPosition == 10);
+    assert(Near(hit.left, one_char) && Near(hit.width, advance));
+    // 没缩进的第一行：行首字照常命中。
+    assert(indent::HitTestChar(layout.Get(), applied, false, advance / 2.0f,
+                               line1_y - m.height, &hit));
+    assert(hit.textPosition == 0);
     ++cases;
   }
 
@@ -204,6 +218,18 @@ int main() {
     assert(Near(starts[0], 0.0f));
     assert(Near(starts[1], v_advance));
     assert(Near(starts[2], v_advance));
+    // 竖排点字命中：缩进沿阅读方向（向下）留出的空白不算字。
+    DWRITE_HIT_TEST_METRICS col = {};
+    UINT32 col_count = 0;
+    assert(SUCCEEDED(layout->HitTestTextRange(10, 1, 0, 0, &col, 1,
+                                              &col_count)));
+    const float col_x = col.left + col.width / 2.0f;
+    DWRITE_HIT_TEST_METRICS hit = {};
+    assert(!indent::HitTestChar(layout.Get(), applied, true, col_x,
+                                v_advance / 2.0f, &hit));
+    assert(indent::HitTestChar(layout.Get(), applied, true, col_x,
+                               v_advance * 1.5f, &hit));
+    assert(hit.textPosition == 10 && Near(hit.top, v_advance));
     ++cases;
   }
 

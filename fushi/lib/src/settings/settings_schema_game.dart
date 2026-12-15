@@ -511,7 +511,7 @@ SettingsDestination buildGameDestination() {
             id: 'game.gal_hook_text_continuation_indent',
             title: t.gal_hook_text_continuation_indent,
             subtitle: t.gal_hook_text_continuation_indent_hint,
-            icon: Icons.format_indent_increase,
+            icon: FushiIcons.indent,
             defaultValue:
                 PreferencesRepository.galHookTextContinuationIndentDefault,
             min: PreferencesRepository.galHookTextContinuationIndentMin,
@@ -519,16 +519,17 @@ SettingsDestination buildGameDestination() {
             divisions: 16,
             step: 0.5,
             titleReadout: true,
-            label: (double value) => value.toStringAsFixed(1),
-            value: (SettingsContext settingsContext) => settingsContext
-                .appModel
-                .prefsRepo
-                .galHookTextContinuationIndent,
+            label: (double value) => t.gal_hook_text_continuation_indent_value(
+              value: value.toStringAsFixed(1),
+            ),
+            value: (SettingsContext settingsContext) =>
+                settingsContext.prefs.galHookTextContinuationIndent,
             onChanged: (SettingsContext settingsContext, double value) =>
                 _commitGalHookAppearance(
                   settingsContext,
-                  () => settingsContext.appModel.prefsRepo
-                      .setGalHookTextContinuationIndent(value),
+                  () => settingsContext.prefs.setGalHookTextContinuationIndent(
+                    value,
+                  ),
                 ),
           ),
           SettingsSwitchItem(
