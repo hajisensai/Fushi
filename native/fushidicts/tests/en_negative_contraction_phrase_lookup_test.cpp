@@ -3,12 +3,14 @@
 // "be around"。同时钉住它带出来的三类噪声不出现：
 //   - 否定 do 助动词不当首词（phraseHeadExclude）："didn't want" ↛ "do want"；
 //   - 否定缩约不当宾语插入的动词头（interposedHeadExclude）："didn't turn up" ↛ "do up"；
-//   - 经短语还原的链不再被整串前缀剥成单词："won't I?" ↛ "I"、"would even" ↛ "even"。
+//   - 经短语还原的链不再被整串前缀剥成单词："won't I?" ↛ "I"、"would even" ↛ "even"；
+//   - 助动词整串前缀剥完以代词 / 副词起头的不成立："don't you guys" ↛ "you"、"will I?" ↛ "I"。
 //
 // 本测试跑真 importer 导入的 Yomitan 词典 + 仓库里那份真 en.json / en_irregular.json。
 // Red/green：en_irregular.json 的 negative contraction 组去掉 phrasalVerb → H1–H4 红；
 // 删 phraseHeadExclude → N1 红；删 interposedHeadExclude 里的否定缩约 → N2 红；
-// 删 deinflect_recursive 的 phrase_only 判断 → N3 红。P1–P3 前后都必须绿。
+// 删 deinflect_recursive 的 phrase_only 判断 → N3 红；删 en.json 助动词前缀规则的 stemExclude
+// 或引擎对 prefix 规则的 stem_admitted 判断 → N4 红。P1–P5 前后都必须绿。
 //
 // Usage: en_negative_contraction_phrase_lookup_test <en.json> <en_irregular.json>
 #include <cstdio>
@@ -76,11 +78,13 @@ int main(int argc, char** argv) {
     return 1;
   }
 
-  // 无词性的 "I" / "even" 模拟不带词性的词典：词性过滤挡不住，只能靠还原链本身不产出。
+  // "I" / "even" / "you" / "just" 带 v：wty 把同形各义项的词性并在一行（"I" 有 v），
+  // 词性过滤挡不住，只能靠还原链本身不产出。
   const std::vector<std::string> rows = {
       row("be around", "v"), row("have got", "v"), row("do want", "v"), row("do up", "v"),
       row("give up", "v"),   row("be", "v"),       row("have", "v"),    row("do", "v"),
-      row("will", "v"),      row("I", ""),         row("even", ""),
+      row("will", "v"),      row("I", "v"),        row("even", "v"),    row("you", "v"),
+      row("just", "v"),
   };
   std::string bank = "[";
   for (size_t i = 0; i < rows.size(); i++) {
@@ -137,12 +141,18 @@ int main(int argc, char** argv) {
   // N3：短语还原后的链不剥成单词。
   expect_no_hit("N3a", "won't I?", "I");
   expect_no_hit("N3b", "would even", "even");
+  // N4：助动词整串前缀（will / don't / going to）剥完以代词 / 副词起头的不成立（stemExclude）。
+  expect_no_hit("N4a", "don't you guys get off my back?", "you");
+  expect_no_hit("N4b", "will I?", "I");
+  expect_no_hit("N4c", "will just", "just");
+  expect_no_hit("N4d", "going to even", "even");
 
   // P：原有路径不受影响。
   expect_hit("P1", "did up her coat", "do up", "did up");          // 肯定 did 仍当首词
   expect_hit("P2", "will give up", "give up", "will give up");    // 整串前缀照旧
   expect_hit("P3", "would give up", "give up", "would give up");  // 首词 + 前缀，仍是多词
   expect_hit("P4", "wasn't there", "be", "wasn't");                // 单词还原照旧
+  expect_hit("P5", "don't give up", "give up", "don't give up");  // 前缀约束不挡动词
 
   if (g_fail == 0) {
     std::printf("en_negative_contraction_phrase_lookup_test: all checks passed\n");

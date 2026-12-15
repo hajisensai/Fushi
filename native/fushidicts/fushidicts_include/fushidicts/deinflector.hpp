@@ -79,6 +79,9 @@ class Deinflector {
     uint64_t conditions_out;
     int group_id;
     int language = -1;  // languages_ 的下标
+    // 同 SuffixRule::stem_exclude：剥掉前缀后的整串匹配它时这条规则不成立。英语的
+    // will / don't / going to 前缀用它挡「剥完以代词 / 副词起头」（"don't you" → "you"）。
+    std::shared_ptr<const std::regex> stem_exclude;
   };
 
   // 「宾语插在动词与小品词之间」规则（Yomitan `phrasalVerbInterposedObjectRule`）：
@@ -149,6 +152,7 @@ class Deinflector {
   std::shared_ptr<const std::regex> compile_stem_pattern(const std::string& pattern, const std::string& lang);
   // [stem] 是否满足 [rule] 的正字法约束（不带 stemExclude 的规则恒为真）。
   static bool stem_admitted(const SuffixRule& rule, const std::string& stem);
+  static bool stem_admitted(const PrefixRule& rule, const std::string& stem);
 
   std::unordered_map<std::string, uint64_t> condition_bits_;
   std::unordered_map<std::string, uint64_t> pos_to_condition_cache_;

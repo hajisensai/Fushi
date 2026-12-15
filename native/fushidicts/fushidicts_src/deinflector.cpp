@@ -407,7 +407,9 @@ void Deinflector::load_transforms_json(const std::string& json) {
         auto& vec = prefix_transforms_[rule.fromPrefix];
         vec.push_back({.from = rule.fromPrefix, .to = rule.toPrefix,
                        .conditions_in = cond_in, .conditions_out = cond_out,
-                       .group_id = group_id, .language = language});
+                       .group_id = group_id, .language = language,
+                       .stem_exclude = rule.stemExclude.empty() ? nullptr
+                                                                : compile_stem_pattern(rule.stemExclude, lang)});
         size_t len = utf8::distance(rule.fromPrefix.begin(), rule.fromPrefix.end());
         max_prefix_length_ = std::max(max_prefix_length_, len);
       } else if (rule.type == "wholeWord") {
@@ -458,6 +460,10 @@ std::shared_ptr<const std::regex> Deinflector::compile_stem_pattern(const std::s
 // 里（en.json），这里只负责执行：还原出的词形整串匹配即拒绝。与词性无关，所以对带词性
 // 的词典同样成立。
 bool Deinflector::stem_admitted(const SuffixRule& rule, const std::string& stem) {
+  return rule.stem_exclude == nullptr || !std::regex_match(stem, *rule.stem_exclude);
+}
+
+bool Deinflector::stem_admitted(const PrefixRule& rule, const std::string& stem) {
   return rule.stem_exclude == nullptr || !std::regex_match(stem, *rule.stem_exclude);
 }
 
@@ -573,6 +579,7 @@ void Deinflector::deinflect_recursive(const std::string& text, uint64_t conditio
           if (!language_admits(language, rule.language, allowed_languages)) continue;
           if (!admits(conditions, rule.conditions_in)) continue;
           std::string transformed = rule.to + remainder;
+          if (!stem_admitted(rule, transformed)) continue;
           trace.push_back(groups_[rule.group_id]);
           deinflect_recursive(transformed, chain(conditions, rule.conditions_out), trace, results, depth + 1,
                               rule.language, allowed_languages, phrase_only);
