@@ -66,7 +66,7 @@ void main() {
       }
     }
     // past / ing / -able / comparative / superlative / -y 各两条（剥离、还原 e）；
-    // 前缀：going to / will / don't / do not 四条（BUG-6182）。
+    // 前缀：going to / will / don't / do not 四条（BUG-6214）。
     expect(count, 16);
     expect(prefixCount, 4);
   });

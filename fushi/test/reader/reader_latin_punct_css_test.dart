@@ -6,7 +6,7 @@ import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:fushi_core/fushi_core.dart';
 
-/// BUG-6181：英文书在 CJK 界面语言的 Windows 上，正文 `font-family: serif` 被 Chromium
+/// BUG-6213：英文书在 CJK 界面语言的 Windows 上，正文 `font-family: serif` 被 Chromium
 /// 按界面语言解析成 CJK 字体，’ “ ” ‘ 取全角字形（「don’ t」）。正文 CSS 必须给已知
 /// 非 CJK 语言钉拉丁 face 并请求 `pwid`，三种阅读模式（同一份 CSS 生成器的三套 body
 /// 规则）都一样；日文书与语言未知时不变。

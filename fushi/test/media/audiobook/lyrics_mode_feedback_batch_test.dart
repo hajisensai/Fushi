@@ -239,7 +239,7 @@ void main() {
             }
           }
           // 与正文 _bodyFontFamily 同口径：无主题落 serif。语言已知的非 CJK 内容在
-          // Windows 上先钉拉丁 face（BUG-6181：Chromium 的通用族在 CJK 界面语言下
+          // Windows 上先钉拉丁 face（BUG-6213：Chromium 的通用族在 CJK 界面语言下
           // 落到 CJK 字体，’ “ ” 变全角）。
           if (lang != null && p == TargetPlatform.windows) {
             expect(plain, '"Times New Roman", serif');

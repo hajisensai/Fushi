@@ -749,7 +749,7 @@ body::after {
       columnGapPx: columnGapPx,
     );
 
-    // BUG-6181：内容语言已知且不是 CJK（英文书）时，请求东亚字符的比例宽度变体
+    // BUG-6213：内容语言已知且不是 CJK（英文书）时，请求东亚字符的比例宽度变体
     // （OpenType `pwid`）。默认字体链已给拉丁 face（[contentFontFamilyCss]），这一条
     // 管的是用户把正文字体设成 CJK 字体再读英文书：’ “ ” ‘ 在 CJK 字体里默认是全角
     // 字形（「don’ t」），支持 `pwid` 的字体（思源 / Noto CJK 等）会换成比例字形。

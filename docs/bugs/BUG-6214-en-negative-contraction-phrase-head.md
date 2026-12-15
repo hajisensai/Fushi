@@ -1,4 +1,4 @@
-## BUG-6182 · 英语否定缩约当短语首词查不到短语词条（wasn't around ↛ be around）
+## BUG-6214 · 英语否定缩约当短语首词查不到短语词条（wasn't around ↛ be around）
 - **报告**：2026-12-15（用户：视频字幕「...I wasn't around for that part.」点 wasn't 只出 wasn't / be，查词页手搜 be around 却有词条）
 - **真实性**：✅ 真 bug。`fushi/assets/transforms/en_irregular.json` 的 `negative contraction` 组没打 `phrasalVerb`，
   `Deinflector::deinflect_phrasal` 1)（`native/fushidicts/fushidicts_src/deinflector.cpp`）只让打了标记的组参与首词变形，

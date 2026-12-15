@@ -32,7 +32,7 @@ void main() {
       expect(css, contains('Yu Gothic UI'));
     });
 
-    test('BUG-6181 默认内容语言是英语时根链先给拉丁 face，CJK 兜底随后（Windows）', () {
+    test('BUG-6213 默认内容语言是英语时根链先给拉丁 face，CJK 兜底随后（Windows）', () {
       // Chromium 在 CJK 界面语言的 Windows 上把通用族解析成 CJK 字体，英文释义的
       // ’ “ ” 会取全角字形；拉丁 face 排在 CJK 兜底之前，汉字假名仍落到 CJK 链。
       final String css = dictionaryLanguageFontCss(

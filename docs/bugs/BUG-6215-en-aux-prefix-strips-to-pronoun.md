@@ -1,4 +1,4 @@
-## BUG-6183 · en-aux-prefix-strips-to-pronoun
+## BUG-6215 · en-aux-prefix-strips-to-pronoun
 - **报告**：2026-12-15（用户：视频字幕 "Why would you do that?" 点 would，弹窗词头却是 you，标签挂着「will 将来时 · 不规则过去式」，高亮框住 "would you"）
 - **真实性**：✅ 真 bug。`fushi/assets/transforms/en.json` 的 `will future` / `going-to future` / `imperative negative`（`will ` / `going to ` / `don't ` / `do not ` → 空串）把前导助动词整个剥掉，只要求剩下的是动词；词性通配词典（rules = `*`，`native/fushidicts/fushidicts_src/deinflector.cpp` `pos_to_conditions` / `rules_to_conditions`）上任何词都过 `Lookup::filter_by_pos`（`native/fushidicts/fushidicts_src/lookup.cpp` `filter_by_pos`）。于是 "would you" →（en_irregular 不规则过去式）"will you" →（will 将来时）"you"，匹配段 9 字符长于 "would"，排第一。同类还有 "will you" / "don't you" → you、"going to the" → the、"do not panic" → panic。
 - **[x] ① 已修复** — 四条剥整词的前缀规则加 `"requiresPartOfSpeech": true`（既有机制，`util/pos_required.hpp`）：还原形只对自带词性且是动词的词条成立；带词性词典上 "will go" → go 照常。

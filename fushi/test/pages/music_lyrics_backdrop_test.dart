@@ -11,6 +11,8 @@ import 'package:fushi/src/settings/settings_schema_music_lyrics.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/pump_real_until.dart';
+
 double _chroma(Color c) {
   final double hi = [c.r, c.g, c.b].reduce((a, b) => a > b ? a : b);
   final double lo = [c.r, c.g, c.b].reduce((a, b) => a < b ? a : b);
@@ -557,13 +559,14 @@ void main() {
         );
         Future<void> settle(Widget widget, int expected) async {
           await tester.pumpWidget(widget);
-          // 解码与取色在真实异步里跑：轮流放行真实时间与帧，直到这一张画出来。
-          for (int i = 0; i < 100 && styles.length < expected; i++) {
-            await tester.runAsync(
-              () => Future<void>.delayed(const Duration(milliseconds: 20)),
-            );
-            await tester.pump(const Duration(milliseconds: 20));
-          }
+          // 解码与取色在真实异步里跑：只看「这一张画出来了没有」，不按轮数封顶。
+          await pumpRealUntil(
+            tester,
+            () => styles.length >= expected,
+            what: 'backdrop frame #$expected rendered',
+            realStep: const Duration(milliseconds: 5),
+            pumpStep: const Duration(milliseconds: 20),
+          );
           await tester.pumpAndSettle();
         }
 

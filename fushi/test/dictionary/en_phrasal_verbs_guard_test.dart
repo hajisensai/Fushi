@@ -79,7 +79,7 @@ void main() {
     final Set<String> flagged = <String>{};
     // 输出没定型动词（v）的组：首词还原后仍可能带屈折（wasn't → was），引擎让首词输出
     // 上级条件 v_phr（含 v_phr_infl），下一步屈折组才接得上（was around → be around，
-    // BUG-6182）。这一形状不挡「同一个词剥两次」，所以逐组点名，新增要当场决定。
+    // BUG-6214）。这一形状不挡「同一个词剥两次」，所以逐组点名，新增要当场决定。
     const Set<String> openHeadGroups = <String>{'negative contraction'};
     final Set<String> openFlagged = <String>{};
     for (final Map<String, dynamic> file in <Map<String, dynamic>>[

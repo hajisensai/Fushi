@@ -35,7 +35,7 @@
 /// `serif` / `sans-serif` / `system-ui` 取默认字体时，Latin / Common 文种用的是
 /// **按浏览器界面语言本地化的默认值**：CJK 语言的 Windows 上，`lang="en"` 的正文写
 /// `serif` 照样落到 CJK 明朝 / 宋体，拉丁字母是比例字形，可 ’ “ ” ‘ 这些东亚宽度
-/// 「模糊」的标点取的是 CJK 字体的全角字形——`don’t` 显示成「don’ t」（BUG-6181）。
+/// 「模糊」的标点取的是 CJK 字体的全角字形——`don’t` 显示成「don’ t」（BUG-6213）。
 /// Flutter 侧的消费者（字幕覆盖层、复习卡）不经 CSS 通用族解析，不受影响，所以
 /// [contentFontFamilies] 默认不加。
 ///

@@ -167,7 +167,7 @@ void main() {
     });
   });
 
-  group('BUG-6181 已知非 CJK 内容在 WebView 里钉拉丁 face', () {
+  group('BUG-6213 已知非 CJK 内容在 WebView 里钉拉丁 face', () {
     test('Windows：英文 / 法文 / 俄文正文链首是拉丁 face，不含任何 CJK face', () {
       for (final String lang in <String>['en', 'en-US', 'fr', 'ru']) {
         expect(

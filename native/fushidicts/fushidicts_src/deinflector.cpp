@@ -705,7 +705,7 @@ void Deinflector::deinflect_phrasal(const std::string& text, uint64_t conditions
             // 动词头输出的是规则自己输出条件在短语格里的对应：规则输出原形（en: v_base，屈折组）
             // → phrasalVerbs.condition（en: v_phr_base），首词不再剥第二次；规则输出的是没定型的
             // 动词（en: v，否定缩约 wasn't → was）→ 上级条件（en: v_phr，含 v_phr_infl），首词还能
-            // 再走一步屈折还原（was around → be around，BUG-6182），与主循环里 wasn't → was → be
+            // 再走一步屈折还原（was around → be around，BUG-6214），与主循环里 wasn't → was → be
             // 的链一致。名词头输出规则自己的条件。
             const uint64_t rule_out_pos = rule.conditions_out & ~fushi::kRequiresPartOfSpeechBit;
             const bool head_still_open = pl.open_conditions_out != 0 &&

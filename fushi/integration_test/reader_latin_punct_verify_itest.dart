@@ -16,7 +16,7 @@
 ///
 /// Windows：tool/run_windows_itest.ps1 integration_test/reader_latin_punct_verify_itest.dart
 /// macOS：`flutter test integration_test/reader_latin_punct_verify_itest.dart -d macos`
-/// （WebKit；BUG-6181 Apple 侧复测）
+/// （WebKit；BUG-6213 Apple 侧复测）
 library;
 
 import 'dart:convert';

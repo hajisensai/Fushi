@@ -1,4 +1,4 @@
-## BUG-6181 · reader-latin-punct-cjk-fullwidth
+## BUG-6213 · reader-latin-punct-cjk-fullwidth
 - **报告**：2026-12-15（用户：PR #5247 复测截图，英文 EPUB 的 `don’t` 显示成「don’ t」）
 - **真实性**：✅ 真 bug，Windows 离屏 runner 复现（`fushi/integration_test/reader_latin_punct_verify_itest.dart`，修前 paginated / continuous / vn 三模式 ’ “ ” ‘ 实测宽 1.001em）。
   - 书的语言链路本身是对的：OPF `dc:language en` → `EpubBooks.language` → `_session.contentLanguage`（`fushi/lib/src/pages/implementations/reader_fushi_page.dart:4291`），章节 `<html lang="en">` 原样保留（实测 `htmlLang=en`、段落继承 `lang=en`），没有 `font-feature-settings` / `text-spacing` 介入（实测 `featureSettings=normal`）。
