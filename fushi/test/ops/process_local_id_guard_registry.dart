@@ -1196,6 +1196,20 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'stale-callback generation, printed in a debug log line',
   'lib/src/lookup/gal_attached_text_controller.dart#GalAttachedTextController._logCalibrationState:_calibrationLogCount(interpolated)':
       'debug log line counter',
+  // 漫画页图诊断窗口的统计量（页数 / 降采样数 / 在飞数）：只拼进内存采样时间轴的
+  // `mpg=[…]` 一行，数的是次数，不是给任何对象发的身份。
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_pages(interpolated)':
+      'diagnostic window tally (page requests), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_fitted(interpolated)':
+      'diagnostic window tally (downsampled pages), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_raw(interpolated)':
+      'diagnostic window tally (pages served raw), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_rawNoFit(interpolated)':
+      'diagnostic window tally (raw because no fit was needed), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_fitFailed(interpolated)':
+      'diagnostic window tally (downsample failures), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_active(interpolated)':
+      'diagnostic gauge (in-flight page requests), printed in a memory timeline line',
   // 给 Mihon 运行时的翻页请求号：一次阅读会话内配对请求 / 回调，不出进程。
   'lib/src/media/manga/library/online_manga_runtime_adapter.dart#MihonLibraryAdapter.mihonPageRequestId:_nextPageRequestId(interpolated)':
       'request id pairing page requests with the source runtime, in process',
