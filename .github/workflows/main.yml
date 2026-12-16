@@ -868,7 +868,7 @@ jobs:
   # 各片只把自己的 suite 路径交给 flutter test，并集恰好是整个 test/（契约测试
   # fushi/test/tools/test_file_shards_test.dart）。同一张表本地也能算出同一分区：
   # `dart tool/test_file_shard.dart --file-shard=<i>/<n> --suite-timings=<表>`。分片数只改这里的
-  # matrix：job 名、--file-shard 的分母、单元数（unit-tests/<i>-of-<n>，本机门与 units-green 都从这个
+  # matrix：job 名、--file-shard 的分母、单元数（unit-tests/<i>-of-<n>，本机门从这个
   # matrix 读，unit_status.dart parseUnitShardCount）都取 strategy.job-total。2026-12-09 由 4 片改 6 片：
   # 4 片时每片实测 41~56 分钟，贴着 60 分钟上限，runner 稍慢就被取消（run 48191363145 的 3/4）。
   # 只在全量时跑（plan 的 full 输出，判据见文件顶部 plan job 的注释）；快门跑下面的 affected-tests。
@@ -877,6 +877,9 @@ jobs:
   # 合并引用：status 挂在头提交上、本机门测的也是头提交，测合并结果却给头提交记绿等于把两棵树当一棵；
   # 与最新 develop 合起来的回归由合并后 develop 上的全量兜住。fork PR 照旧测合并引用、不跳过不写。
   unit-tests:
+    outputs:
+      # Identical for all shards. No value from a script or repository file.
+      shard_count: ${{ strategy.job-total }}
     needs: [plan, host-test-libs]
     if: needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true'
     runs-on: ubuntu-latest
@@ -1321,39 +1324,6 @@ jobs:
         echo "::error title=Merge not permitted::PR author '$author' is not on the merge allowlist ($allowed_authors) and the PR has no 'merge-approved' label; gate is not set."
         exit 1
 
-  # 全量时 `gate` 的前提之一：PR 头提交上每个 unit-tests/<i>-of-<n> 都对同一个 digest 是 success
-  # （本机门写 gate 前判同一条：fushi/tool/test_flow/unit_status.dart fullyGreenDigest）。分片可能因为
-  # 单元已被本机门做完而跳过，所以分片全绿还不够，这里按 status 核一遍。只读 token；fork PR 的单元
-  # 不记 status，跳过（fork 也拿不到托管的 gate）。unit-tests 没跑（快门）或红了时被跳过，红由
-  # ci-required 看 unit-tests 判。
-  units-green:
-    needs: [plan, unit-tests]
-    if: ${{ success() && github.event.pull_request.head.repo.fork != true && needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true' }}
-    runs-on: ubuntu-latest
-    # 一两次 API 调用；上限只兜卡死。
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      statuses: read
-    steps:
-    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      with:
-        ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
-        sparse-checkout: |
-          fushi/tool
-          .github/workflows
-        persist-credentials: false
-    - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
-      if: ${{ success() }}
-      with:
-        sdk: '3.12.0'
-    - name: Every unit of the full suite is green on this commit
-      if: ${{ success() }}
-      env:
-        GH_TOKEN: ${{ github.token }}
-        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      run: dart fushi/tool/unit_status_ci.dart gate --workflow=.github/workflows/main.yml
-
   # 托管 CI 的汇总结论（2026-12-07，拍板 infra-develop-required-checks）。它绿了由下面的 gate-status 给
   # PR 头提交挂 develop ruleset 必过的 gate（本机门 local_gate.dart 也能挂，谁先绿算谁）；
   # 普通失败仍须汇总并判红。只有 PR 的整个 run 已取消时才停止排队，否则旧 run 的汇总
@@ -1363,7 +1333,7 @@ jobs:
   # On success this job is skipped by the scheduler without allocating a runner.
   # Upstream failures remain red even though the privileged job must not start.
   ci-failure:
-    needs: [plan, host-test-libs, browser-extension, build, package-tests, unit-tests, units-green, affected-tests, merge-permission]
+    needs: [plan, host-test-libs, browser-extension, build, package-tests, unit-tests, affected-tests, merge-permission]
     if: ${{ (!cancelled() || github.event_name != 'pull_request') && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -1375,7 +1345,7 @@ jobs:
         exit 1
 
   ci-required:
-    needs: [plan, host-test-libs, browser-extension, build, package-tests, unit-tests, units-green, affected-tests, merge-permission, ci-failure]
+    needs: [plan, host-test-libs, browser-extension, build, package-tests, unit-tests, affected-tests, merge-permission, ci-failure]
     if: >-
       ${{ !cancelled() &&
           (needs.ci-failure.result == 'skipped' && !(contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))) &&
@@ -1386,12 +1356,11 @@ jobs:
           (needs.host-test-libs.result == 'success' || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.host-test-libs.result == 'skipped' && !(needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true'))) &&
           (needs.package-tests.result == 'success' || (needs.package-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.package-tests.result == 'skipped' && needs.plan.outputs.packages != 'true')) &&
           (needs.unit-tests.result == 'success' || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.full != 'true') || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
-          (needs.units-green.result == 'success' || (needs.units-green.result == 'skipped' && needs.plan.outputs.full != 'true') || (needs.units-green.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.units-green.result == 'skipped' && !(github.event.pull_request.head.repo.fork != true))) &&
           (needs.affected-tests.result == 'success' || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.full != 'false') || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) }}
     runs-on: ubuntu-latest
-    # 只读 needs 的结论，秒级；上限只兜卡死。
+    # 汇总上游结论，并按当前提交的 status 核分片。
     timeout-minutes: 5
-    # No checkout, actions, artifacts or upstream outputs. Only the final step receives GH_TOKEN.
+    # No checkout, actions or artifacts. The only matrix output is its size.
     permissions:
       statuses: write
     steps:
@@ -1405,7 +1374,6 @@ jobs:
         RESULT_build: ${{ needs.build.result }}
         RESULT_package_tests: ${{ needs.package-tests.result }}
         RESULT_unit_tests: ${{ needs.unit-tests.result }}
-        RESULT_units_green: ${{ needs.units-green.result }}
         RESULT_affected_tests: ${{ needs.affected-tests.result }}
         RESULT_merge_permission: ${{ needs.merge-permission.result }}
         RESULT_ci_failure: ${{ needs.ci-failure.result }}
@@ -1434,15 +1402,61 @@ jobs:
   # 任选其一、谁先绿谁算（ruleset 表达不了「或」，两边写同一个 context）。只写 success，绝不写
   # pending / failure：那会盖掉另一边先到的绿；红的细节看 ci-required 与各 job。fork PR 的
   # GITHUB_TOKEN 只读、写不了 status，跳过：外部 PR 只能在许可后跑 local_gate。
-  # 全量时 ci-required 经 units-green 已要求每个单元同一 digest 全绿，这里不另判。
+  # 全量由下方 units-green 步骤核对每个单元的 digest。
   # `gate` 两边同一含义（2026-12-08）：这次改动不带进新红。本机门对 merge-base 比，只挡新红，
   # 既有红须有开着的 BUG 文件登记；这里不做基线比较，要求托管快门全绿——全绿蕴含无新红，是同一
   # 含义下更严的证明。develop 带着既有红时这里写不出 gate，走本机门。改语义两边一起改
   # （local_gate.dart 文件头、docs/agent/rules-detail.md「合并走集成 PR」）。
     # Step success is local to this job. A skipped aggregate must never publish.
+    # Read only GitHub statuses. Never check out PR code in this job.
+    - name: Every unit of the full suite is green on this commit
+      id: units-green
+      if: ${{ success() && steps.aggregate.outcome == 'success' && github.event.pull_request.head.repo.fork != true }}
+      env:
+        FUSHI_CI_EFFECT: read
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        UNIT_RESULT: ${{ needs.unit-tests.result }}
+        UNIT_COUNT: ${{ needs.unit-tests.outputs.shard_count }}
+      run: |
+        set -euo pipefail
+        # The job condition permits skipped units only outside a relevant full run.
+        if [[ "$UNIT_RESULT" == skipped ]]; then exit 0; fi
+        [[ "$UNIT_RESULT" == success ]]
+        gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" \
+          --jq '.[] | {id, context, state, description} | @json' |
+        python3 -c '
+        import json, os, re, sys
+        count = os.environ["UNIT_COUNT"]
+        if not re.fullmatch(r"[1-9][0-9]{0,2}", count):
+            sys.exit("Invalid or missing matrix size")
+        required = {f"unit-tests/{i}-of-{count}" for i in range(int(count))}
+        by_digest = {}
+        for line in sys.stdin:
+            if not line.strip():
+                continue
+            status = json.loads(line)
+            if isinstance(status, str):
+                status = json.loads(status)
+            context, state = status["context"], status["state"]
+            description = status.get("description")
+            if (type(status["id"]) is not int or not isinstance(context, str)
+                    or not isinstance(state, str)
+                    or (description is not None and not isinstance(description, str))):
+                sys.exit("Invalid commit status")
+            if state != "success" or context not in required:
+                continue
+            match = re.search(r"(?:^|\s)digest=([0-9a-f]{16})(?=\s|$)", description or "")
+            if match:
+                by_digest.setdefault(match[1], set()).add(context)
+        if required not in by_digest.values():
+            sys.exit("No partition digest covers every successful unit")
+        print("Confirmed all", count, "units on one partition")
+        '
+
     - name: Mark the commit's gate green (hosted)
       id: gate-status
-      if: ${{ success() && steps.aggregate.outcome == 'success' && github.event.pull_request.head.repo.fork != true }}
+      if: ${{ success() && steps.aggregate.outcome == 'success' && steps.units-green.outcome == 'success' && github.event.pull_request.head.repo.fork != true }}
       env:
         FUSHI_CI_EFFECT: publish
         GH_TOKEN: ${{ github.token }}

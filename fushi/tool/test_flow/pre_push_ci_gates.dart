@@ -344,17 +344,13 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
       'changed files); it checks nothing',
   'main.yml/ci-failure': 'reports upstream failure without write permission',
   'main.yml/ci-required':
-      'aggregates hosted check results and publishes gate only on success; '
+      'checks hosted results and unit digests and publishes gate only on success; '
       'locally tool/local_gate.dart sets the same status',
   'main.yml/merge-permission':
       'checks the pull request author against the merge allowlist (or the '
       'merge-approved label) from the live pull request; locally '
       'tool/local_gate.dart --pr applies the same rule before it runs '
       'anything',
-  'main.yml/units-green':
-      'reads the unit-tests/<i>-of-<n> statuses: every work '
-      'unit of the full suite green for one partition digest; locally '
-      'tool/local_gate.dart judges the same before it sets gate',
   'main.yml/host-test-libs':
       'builds the Linux host test libraries for the other jobs; a local '
       'checkout gets its own from tool/bootstrap',

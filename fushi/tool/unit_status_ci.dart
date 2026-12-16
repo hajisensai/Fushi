@@ -20,7 +20,7 @@
 //       --digest: the tree did not change under the job) and posts the unit
 //       success.
 //   dart tool/unit_status_ci.dart gate --workflow=<main.yml>
-//       main.yml units-green: exit 0 when every unit of HEAD_SHA is success
+//       Local equivalent of the hosted units-green step: exit 0 when every unit of HEAD_SHA is success
 //       for one digest, else 1. The unit count is the workflow's unit-tests
 //       matrix (parseUnitShardCount), never written a second time.
 //   dart tool/unit_status_ci.dart partition --total=<n> [--suite-timings=<table.json>]

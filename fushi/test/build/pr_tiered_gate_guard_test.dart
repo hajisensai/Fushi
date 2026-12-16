@@ -1,8 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/ci_workflows.dart';
+import '../../tool/test_flow/unit_status.dart';
+import '../helpers/native_registry.dart' show resolvePython3;
 
 /// PR 主门分层（.github/workflows/main.yml 的 plan job）：PR 上默认只跑快门
 /// （analyze + 受影响测试），全量按需 / 合并后跑。这里钉住让这个取舍成立的几条不变量。
@@ -408,7 +411,12 @@ void main() {
       expect(aggregate.env.containsKey('GH_TOKEN'), isFalse);
       expect(gate, isNot(contains('toJSON(needs)')));
       expect(
-        gate.substring(gate.indexOf('    steps:')),
+        gate
+            .substring(gate.indexOf('    steps:'))
+            .replaceFirst(
+              r'UNIT_COUNT: ${{ needs.unit-tests.outputs.shard_count }}',
+              '',
+            ),
         isNot(contains('.outputs.')),
       );
       expect(gate, contains('results.get("plan") != "success"'));
@@ -472,6 +480,7 @@ void main() {
       ).jobs.singleWhere((CiJob j) => j.id == 'ci-required');
       expect(summary.sequence.map((CiStep s) => s.id), <String>[
         'aggregate',
+        'units-green',
         'gate-status',
       ]);
       expect(summary.sequence.every((CiStep s) => s.uses == null), isTrue);
@@ -479,7 +488,7 @@ void main() {
       expect(
         g,
         contains(
-          r"if: ${{ success() && steps.aggregate.outcome == 'success' && github.event.pull_request.head.repo.fork != true }}",
+          r"if: ${{ success() && steps.aggregate.outcome == 'success' && steps.units-green.outcome == 'success' && github.event.pull_request.head.repo.fork != true }}",
         ),
       );
       expect(summary.sequence.last.env['GH_TOKEN'], r'${{ github.token }}');
@@ -596,48 +605,134 @@ void main() {
         isFalse,
         reason: '单元 status 只许经 unit_status_ci.dart 写 success',
       );
-      // 分片数只在矩阵写一次：--file-shard 分母取 strategy.job-total，units-green 从 workflow
-      // 读矩阵（parseUnitShardCount），不再另写一个总数。
       expect(
-        job('units-green'),
-        contains(
-          'unit_status_ci.dart gate --workflow=.github/workflows/main.yml',
-        ),
+        job('unit-tests'),
+        contains(r'shard_count: ${{ strategy.job-total }}'),
       );
-      expect(job('units-green'), isNot(contains('--total=')));
       expect(mainWorkflow, contains('shard: [0, 1, 2, 3, 4, 5]'));
     });
 
-    test('units-green：按 status 核每个单元同一 digest 全绿，进 ci-required，gate 才能写', () {
-      final String u = job('units-green');
-      // unit-tests 跳过（快门）或红时它也跳过；只在本仓（非 fork）的全量上核。
-      expect(u, contains('    needs: [plan, unit-tests]'));
+    test('ci-required 无检出，汇总后按当前提交核对分片，再写 gate', () {
+      final String summary = job('ci-required');
+      expect(mainWorkflow, isNot(contains('\n  units-green:\n')));
+      expect(summary, isNot(contains('actions/checkout')));
       expect(
-        u,
-        contains(
-          r"if: ${{ success() && github.event.pull_request.head.repo.fork != true && needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true' }}",
-        ),
+        summary,
+        contains('permissions:\n      statuses: write\n    steps:'),
       );
-      expect(u, contains('statuses: read'));
-      expect(u, isNot(contains('write')), reason: '只读 token');
-      expect(u, contains(headSha));
-      final CiStep step = stepOf(
+      final CiJob gate = parseCiWorkflow(
+        'main.yml',
+        mainWorkflow,
+      ).jobs.singleWhere((CiJob j) => j.id == 'ci-required');
+      expect(gate.sequence.map((CiStep step) => step.id), <String>[
+        'aggregate',
         'units-green',
-        'Every unit of the full suite is green on this commit',
-      );
+        'gate-status',
+      ]);
+      final CiStep verify = gate.sequence[1];
+      expect(verify.continueOnError, isFalse);
+      expect(verify.env['FUSHI_CI_EFFECT'], 'read');
+      expect(verify.env['GH_TOKEN'], r'${{ github.token }}');
       expect(
-        step.script.join('\n'),
-        contains(
-          'dart fushi/tool/unit_status_ci.dart gate '
-          '--workflow=.github/workflows/main.yml',
-        ),
-      );
-      // 它红 -> ci-required 红 -> gate-status 不写 gate。
-      expect(job('ci-required'), contains('units-green'));
-      expect(
-        job('ci-required'),
+        verify.condition,
         contains("steps.aggregate.outcome == 'success'"),
       );
+      expect(
+        verify.condition,
+        contains('github.event.pull_request.head.repo.fork != true'),
+      );
+      expect(
+        verify.env['HEAD_SHA'],
+        r'${{ github.event.pull_request.head.sha || github.sha }}',
+      );
+      expect(verify.env['UNIT_RESULT'], r'${{ needs.unit-tests.result }}');
+      expect(
+        verify.env['UNIT_COUNT'],
+        r'${{ needs.unit-tests.outputs.shard_count }}',
+      );
+      final String body = verify.script.join('\n');
+      expect(body, contains('set -euo pipefail'));
+      expect(
+        body,
+        contains(
+          r'gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100"',
+        ),
+      );
+      expect(
+        body,
+        contains(r'if [[ "$UNIT_RESULT" == skipped ]]; then exit 0; fi'),
+      );
+      expect(body, contains(r'[[ "$UNIT_RESULT" == success ]]'));
+      expect(
+        gate.sequence.last.condition,
+        contains("steps.units-green.outcome == 'success'"),
+      );
+      expect(
+        gate.sequence.last.condition,
+        contains("steps.aggregate.outcome == 'success'"),
+      );
+    });
+
+    test('托管内联核验与 fullyGreenDigest 对缺片、混表、重复、失败的判断一致', () {
+      final String script = job('ci-required').split('id: units-green').last;
+      final String code = script
+          .split("python3 -c '\n")
+          .last
+          .split("\n        '")
+          .first
+          .split('\n')
+          .map((String line) => line.substring(8))
+          .join('\n');
+      final List<String> python = resolvePython3();
+      bool accepts(String input, String count) {
+        final ProcessResult result = Process.runSync(
+          python.first,
+          <String>[
+            ...python.skip(1),
+            '-c',
+            'import io,sys\nsys.stdin=io.StringIO(${jsonEncode(input)})\n$code',
+          ],
+          environment: <String, String>{'UNIT_COUNT': count},
+        );
+        return result.exitCode == 0;
+      }
+
+      String status(
+        int i, {
+        String digest = '0123456789abcdef',
+        String state = 'success',
+      }) => jsonEncode(<String, Object>{
+        'id': i + 1,
+        'context': 'unit-tests/$i-of-2',
+        'state': state,
+        'description': 'digest=$digest table=checked-in hosted',
+      });
+      final String a = status(0);
+      final String b = status(1);
+      final String other = status(1, digest: 'fedcba9876543210');
+      for (final List<String> rows in <List<String>>[
+        <String>[],
+        [a],
+        [a, a],
+        [a, other],
+        [a, status(1, state: 'failure')],
+        [a, status(1, digest: '0123456789abcdef0')],
+        [a, b],
+        [a, other, b],
+        [a, b, status(1, state: 'failure')],
+        [jsonEncode(a), jsonEncode(b)],
+      ]) {
+        final String lines = rows.join('\n');
+        expect(
+          accepts(lines, '2'),
+          fullyGreenDigest(parseStatusLines(lines), total: 2) != null,
+          reason: lines,
+        );
+      }
+      for (final String count in <String>['', '0', '-1', '3', '2x']) {
+        expect(accepts('$a\n$b', count), isFalse);
+      }
+      expect(accepts('$a\n$b\n{}', '2'), isFalse);
     });
   });
 }
