@@ -72,6 +72,7 @@ String irodoriModelLabel(IrodoriModelChoice model) => switch (model) {
   IrodoriModelChoice.small => t.audiobook_tts_irodori_local_model_small,
   IrodoriModelChoice.smallMeanFlow => t.audiobook_tts_irodori_local_model_mf,
   IrodoriModelChoice.large => t.audiobook_tts_irodori_local_model_large,
+  IrodoriModelChoice.v5Small => t.audiobook_tts_irodori_local_model_v5_small,
 };
 
 String irodoriSourceLabel(IrodoriDownloadSource source) => switch (source) {
@@ -362,6 +363,10 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage>
       params: <String, String>{
         ...ttsDefaultParams(descriptor),
         IrodoriServerTtsDescriptor.endpointKey: _engine.endpoint,
+        // 新声音记下本机服务的代际（换本机模型后以引擎为准，见
+        // AutoStartIrodoriServerTtsDescriptor）。
+        IrodoriServerTtsDescriptor.modelVersionKey:
+            _engine.settings.model.generation.name,
         if (_lastUploaded != null)
           IrodoriServerTtsDescriptor.voiceKey: _lastUploaded!,
       },

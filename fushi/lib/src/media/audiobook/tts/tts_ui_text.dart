@@ -121,6 +121,10 @@ String ttsParamLabel(String key) => switch (key) {
   GptSovitsTtsDescriptor.promptLangKey => t.audiobook_tts_param_prompt_lang,
   AzureTtsDescriptor.regionKey => t.audiobook_tts_param_region,
   IrodoriServerTtsDescriptor.captionKey => t.audiobook_tts_param_caption,
+  IrodoriServerTtsDescriptor.modelVersionKey =>
+    t.audiobook_tts_param_model_version,
+  IrodoriServerTtsDescriptor.styleCaptionKey =>
+    t.audiobook_tts_param_style_caption,
   OpenAiCompatibleTtsDescriptor.modelKey => t.audiobook_tts_param_model,
   OpenAiCompatibleTtsDescriptor.deliveryInstructionsKey =>
     t.audiobook_tts_param_delivery_instructions,
@@ -190,6 +194,14 @@ String ttsChoiceLabel(String providerId, String key, String value) => switch ((
     value == ElevenLabsTtsDescriptor.autoLanguage
         ? t.audiobook_tts_lang_auto
         : contentLanguageLabelOf(value),
+  (
+    IrodoriServerTtsDescriptor.providerId,
+    IrodoriServerTtsDescriptor.modelVersionKey,
+  ) =>
+    switch (IrodoriServerModelVersion.parse(value)) {
+      IrodoriServerModelVersion.v4 => t.audiobook_tts_irodori_model_v4,
+      IrodoriServerModelVersion.v5 => t.audiobook_tts_irodori_model_v5,
+    },
   _ => ttsLanguageLabel(value),
 };
 
@@ -265,6 +277,16 @@ String? ttsParamHint(String providerId, String key) => switch ((
     IrodoriServerTtsDescriptor.captionKey,
   ) =>
     t.audiobook_tts_param_caption_hint,
+  (
+    IrodoriServerTtsDescriptor.providerId,
+    IrodoriServerTtsDescriptor.modelVersionKey,
+  ) =>
+    t.audiobook_tts_param_irodori_model_version_hint,
+  (
+    IrodoriServerTtsDescriptor.providerId,
+    IrodoriServerTtsDescriptor.styleCaptionKey,
+  ) =>
+    t.audiobook_tts_param_irodori_style_caption_hint,
   (
     IrodoriServerTtsDescriptor.providerId,
     IrodoriServerTtsDescriptor.apiKeyKey,
@@ -383,6 +405,8 @@ String ttsFailureText(
                   param: failure.param!,
                 )
               : t.audiobook_tts_failure_unsupported_parameter,
+        TtsFailureCode.irodoriServerNeedsV5 =>
+          t.audiobook_tts_failure_irodori_server_needs_v5,
         TtsFailureCode.cancelled => t.audiobook_tts_failure_cancelled,
       };
 

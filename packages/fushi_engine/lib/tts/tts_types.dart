@@ -168,6 +168,10 @@ enum TtsFailureCode {
   /// 整段开关错配会逐句都挂，必须让任务停下。
   unsupportedParameter(TtsFailureScope.task),
 
+  /// Irodori 官方服务端已是 v5，而声音还按 v4 发请求（v5 拒绝 `caption`）。把声音的
+  /// 模型版本改成 v5 才会好：不重试、不拆句。
+  irodoriServerNeedsV5(TtsFailureScope.task),
+
   /// 服务正忙（HTTP 409：本机工作台有别的任务在跑）。稍后重试即可。
   busy(TtsFailureScope.line),
 

@@ -22,6 +22,7 @@ export 'src/ctl_command_probe.dart';
 export 'src/ctl_command_registry.dart';
 export 'src/commands/library_commands.dart' show kLibrarySourceKinds;
 export 'src/commands/reader_commands.dart' show kOcrEngineKeys;
+export 'src/commands/settings_model_commands.dart' show kIrodoriModelCliNames;
 export 'src/commands/srs_commands.dart';
 export 'src/commands/tts_commands.dart' show kTtsMangaLineEmotions;
 export 'src/ctl_commands.dart';
