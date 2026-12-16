@@ -97,6 +97,9 @@ void main() {
     if (shape is RoundedRectangleBorder) {
       return shape.borderRadius.resolve(TextDirection.ltr);
     }
+    if (shape is StadiumBorder) {
+      return BorderRadius.circular(tester.getSize(material).shortestSide / 2);
+    }
     if (shape is FushiMorphBorder) {
       final Size size = tester.getSize(material);
       final Path path = shape.getOuterPath(Offset.zero & size);
@@ -144,32 +147,6 @@ void main() {
           <double>[96, 28, 16, 32, 2],
           <double>[136, 28, 16, 40, 3],
         ],
-      );
-    });
-
-    test('toggle：圆形选中变方、方形选中变圆', () {
-      expect(
-        fushiButtonMorphSpec(
-          FushiButtonSize.m,
-          FushiButtonShape.round,
-          selected: true,
-        ).squared,
-        isTrue,
-      );
-      expect(
-        fushiButtonMorphSpec(
-          FushiButtonSize.m,
-          FushiButtonShape.square,
-          selected: true,
-        ).squared,
-        isFalse,
-      );
-      expect(
-        fushiButtonMorphSpec(
-          FushiButtonSize.m,
-          FushiButtonShape.square,
-        ).squared,
-        isTrue,
       );
     });
   });
@@ -247,7 +224,7 @@ void main() {
       }
     });
 
-    testWidgets('按下圆角收缩（弹簧），松手复原', (WidgetTester tester) async {
+    testWidgets('按下圆角收缩（官方 M3E 形变），松手复原', (WidgetTester tester) async {
       await pumpHost(
         tester,
         (_) => FushiFilledButton(
@@ -280,7 +257,7 @@ void main() {
     for (final (String name, Widget Function() build)
         in <(String, Widget Function())>[
           (
-            'FushiFilledButton（FushiPressMorph）',
+            'FushiFilledButton（官方 M3E）',
             () => FushiFilledButton(
               size: FushiButtonSize.l,
               onPressed: () {},

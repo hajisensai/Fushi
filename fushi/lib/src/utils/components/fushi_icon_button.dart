@@ -483,8 +483,8 @@ class _FushiIconButtonState extends State<FushiIconButton>
 
   /// MD3（M3 Expressive）标准图标按钮 = 官方 M3E [IconButton]（主题工厂把
   /// IconButtonThemeData.variant 设成 material3Expressive）：配色、state
-  /// layer、各状态目标形状（按下圆角 8、选中方圆角 12）由官方实现，状态间的
-  /// M3E 弹簧由 [FushiIconButtonSpring] 在官方按钮上补齐。尺寸沿用本
+  /// layer、各状态形状（按下圆角 8、选中方圆角 12）与其间的过渡都由官方实现
+  /// （官方是定时补间、没有 M3E 弹簧，等官方支持，不自补）。尺寸沿用本
   /// 组件口径——内边距（默认 [FushiSpacing.gap]）+ 图标，不另撑 40 最小尺寸与
   /// 48 外扩命中区，存量布局不变。调用方给了非圆 [FushiIconButton.shapeBorder]
   /// 的固定用它、不形变；减少动画下形状瞬时切换（墨水屏主题不开 Expressive）。
@@ -535,37 +535,20 @@ class _FushiIconButtonState extends State<FushiIconButton>
     // 钮），框架给官方容器算出的矩形是空的，报「Invisible SemanticsNodes
     // should not be added to the tree」。
     final String? tooltip = widget.tooltip.isEmpty ? null : widget.tooltip;
-    Widget official(WidgetStatesController? states, ButtonStyle? spring) =>
-        IconButton(
-          style: spring == null ? style : spring.merge(style),
-          statesController: states,
-          isSelected: widget.selected,
-          iconSize: widget.size,
-          // 墨水屏沿用主题 iconTheme（纯黑）；其余交给官方配色，调用方显式色优先。
-          color: widget.enabledColor ?? (eink ? enabledColor : null),
-          disabledColor: widget.disabledColor ?? (eink ? disabledColor : null),
-          onPressed: _tapHandler,
-          tooltip: tooltip,
-          icon: Semantics(
-            label: tooltip,
-            child: FushiIcon(widget.icon, size: widget.size),
-          ),
-        );
-    // 官方 M3E 形变是定时补间、没有 M3E 弹簧：在官方按钮上补齐（见
-    // [FushiIconButtonSpring]）。填充槽 / 固定形状 / 墨水屏不形变。
-    Widget button = slot != null || fixedShape != null || eink
-        ? official(null, null)
-        : FushiIconButtonSpring(
-            size: ButtonSizeVariant.small,
-            shapeVariant: ButtonShapeVariant.round,
-            selected: widget.selected ?? false,
-            builder:
-                (
-                  BuildContext context,
-                  WidgetStatesController states,
-                  ButtonStyle? spring,
-                ) => official(states, spring),
-          );
+    Widget button = IconButton(
+      style: style,
+      isSelected: widget.selected,
+      iconSize: widget.size,
+      // 墨水屏沿用主题 iconTheme（纯黑）；其余交给官方配色，调用方显式色优先。
+      color: widget.enabledColor ?? (eink ? enabledColor : null),
+      disabledColor: widget.disabledColor ?? (eink ? disabledColor : null),
+      onPressed: _tapHandler,
+      tooltip: tooltip,
+      icon: Semantics(
+        label: tooltip,
+        child: FushiIcon(widget.icon, size: widget.size),
+      ),
+    );
     final FutureOr<void> Function(TapDownDetails)? onTapDown = widget.onTapDown;
     if (onTapDown != null && _tapHandler != null) {
       // 官方 IconButton 没有 onTapDown；用不进手势竞技场的 Listener 补上，

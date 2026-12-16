@@ -68,9 +68,9 @@ ButtonShapeVariant fushiButtonShapeVariant(FushiButtonShape shape) =>
 /// 官方把这些 token 放在包私有的默认样式类里、不导出，本表是它们的镜像，只用于
 /// 官方够不到的地方：① 主题里的默认尺寸档几何（用户 2026-10-04 拍板的偏离）
 /// 按解析顺序会盖掉官方的分档默认值，带尺寸档的按钮要在组件层把几何给回去
-/// （[fushiButtonSizeStyle]）；墨水屏不开 M3E 变体、官方分档不生效，同样靠它；
-/// ② M3E 弹簧形变的目标圆角（[FushiPressMorph]，官方形变是定时补间）；③ 官方
-/// 没有的 split button 与布局估算。官方导出 token 后删掉本表。
+/// （[fushiButtonSizeStyle]）；墨水屏不开 M3E 变体、官方分档不生效，方形 /
+/// toggle 选中态的静态圆角同样靠它；② 官方没有的 split button 与布局估算。
+/// 官方导出 token 后删掉本表。
 @immutable
 class FushiButtonMetrics {
   const FushiButtonMetrics._({
@@ -173,8 +173,9 @@ class FushiButtonMetrics {
 }
 
 /// 尺寸档对应的 ButtonStyle 片段（高度 / 留白 / 图标 / 字阶 / 描边宽），合并在
-/// 调用方 style **之下**（调用方显式给的字段优先）。不含 shape：形状由
-/// [FushiPressMorph] 逐帧给出（见 [fushiButtonMorphSpec]）。
+/// 调用方 style **之下**（调用方显式给的字段优先）。不含 shape：MD3 下形状
+/// （静止 / 按压 / 方形 / toggle 选中）由官方 M3E 按 [ButtonStyle.shapeVariant]
+/// 给，墨水屏见 [fushiOfficialButtonStyle]。
 ButtonStyle fushiButtonSizeStyle(
   BuildContext context,
   FushiButtonSize size, {
@@ -219,41 +220,55 @@ ButtonStyle fushiButtonSizeStyle(
   );
 }
 
-/// [FushiPressMorph] 的形变参数：(按下圆角, 是否常驻方形, 方形圆角)。
+/// 设计系统按钮（[FushiFilledButton] / [FushiOutlinedButton] /
+/// [FushiTextButton] / [FushiToggleButton] 的 MD3 分支）交给官方按钮的样式。
 ///
-/// - 圆形：静止全胶囊，按下弹到 [FushiButtonMetrics.pressedRadius]；
-/// - 方形：常驻 [FushiButtonMetrics.squareRadius]，按下再收到 pressedRadius；
-/// - toggle（[selected] 非 null）：圆形按钮选中变方，方形按钮选中变圆
-///   （Compose `ToggleButtonDefaults.shapes` 的 checkedShape）。
-({double pressedRadius, bool squared, double squareRadius})
-fushiButtonMorphSpec(
-  FushiButtonSize size,
-  FushiButtonShape shape, {
+/// - 尺寸档 / 形状经 [ButtonStyle.sizeVariant] / [ButtonStyle.shapeVariant] 交给
+///   官方 M3E 按钮：静止、按压收角、方形、toggle 选中的形状与其间的过渡全是
+///   官方行为。官方缺的 M3E 特性（如状态间的弹簧，官方是 200 ms 定时补间）等
+///   官方支持，不在官方组件上自补（用户 2026-12-16 拍板，推翻 2026-10-23
+///   「官方缺的在官方组件上补齐」）。
+/// - [applyGeometry] 为 true 时叠回该档几何（[fushiButtonSizeStyle]）：主题里
+///   用户拍板的默认档几何按解析顺序会盖掉官方的分档默认值。
+/// - 减弱动态效果：`animationDuration` 归零，形状 / 配色瞬时切换（官方按钮
+///   不读 `disableAnimations`）。
+/// - 墨水屏不开 M3E 变体、官方形状不生效：方形按钮（toggle 为圆形选中 /
+///   方形未选）给静态圆角矩形 [FushiButtonMetrics.squareRadius]。调用方 style
+///   显式给了 shape 的不动。
+///
+/// [style] 是调用方的样式，字段优先于这里给的。
+ButtonStyle fushiOfficialButtonStyle(
+  BuildContext context, {
+  required FushiButtonSize size,
+  required FushiButtonShape shape,
+  bool applyGeometry = true,
+  bool outlined = false,
   bool? selected,
+  ButtonStyle? style,
 }) {
-  final FushiButtonMetrics m = FushiButtonMetrics.of(size);
+  ButtonStyle official = applyGeometry
+      ? fushiButtonSizeStyle(context, size, outlined: outlined, shape: shape)
+      : ButtonStyle(
+          sizeVariant: fushiButtonSizeVariant(size),
+          shapeVariant: fushiButtonShapeVariant(shape),
+        );
+  if (!fushiMotionEnabled(context)) {
+    official = official.copyWith(animationDuration: Duration.zero);
+  }
+  final ButtonStyle merged = style?.merge(official) ?? official;
+  if (!isEinkTheme(context) || merged.shape != null) return merged;
   final bool square = shape == FushiButtonShape.square;
   final bool squared = selected == null
       ? square
       : (square ? !selected : selected);
-  return (
-    pressedRadius: m.pressedRadius,
-    squared: squared,
-    squareRadius: m.squareRadius,
-  );
-}
-
-/// 不做动效（墨水屏 / 减少动画）时 [FushiPressMorph] 原样透传 style：方形与
-/// toggle 选中态仍要静态圆角矩形。调用方 style 显式给了 shape 的不动。
-ButtonStyle? fushiStaticSquareShape(
-  ButtonStyle? style, {
-  required bool squared,
-  required double radius,
-}) {
-  if (!squared || style?.shape != null) return style;
-  return (style ?? const ButtonStyle()).copyWith(
+  if (!squared) return merged;
+  return merged.copyWith(
     shape: WidgetStatePropertyAll<OutlinedBorder>(
-      RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius)),
+      RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(
+          FushiButtonMetrics.of(size).squareRadius,
+        ),
+      ),
     ),
   );
 }
@@ -265,21 +280,21 @@ ButtonStyle? fushiStaticSquareShape(
 /// [FushiToggleButton] 的配色变体（Compose `ToggleButtonDefaults`）。
 enum FushiToggleButtonVariant { filled, tonal, outlined, elevated }
 
-/// M3 Expressive toggle 按钮：选中态由按钮本身表达——颜色切换 + **形状变形**
-/// （圆形按钮选中弹成方圆角，方形选中弹成胶囊，default spatial 弹簧），按下
-/// 再收圆角（fast spatial）。
+/// M3 Expressive toggle 按钮：选中态由按钮本身表达——颜色切换 + 形状变化
+/// （圆形按钮选中变方圆角，方形选中变胶囊），按下再收圆角。
 ///
-/// MD3 本体是官方 M3E toggle 按钮（Filled / Filled.tonal / Outlined / Elevated
-/// + `isSelected`，material_ui 1.13 / 1.14）：配色（filled 未选 surfaceContainer、
-/// 选中 primary；tonal 选中 secondary；outlined 选中 inverseSurface 且去描边；
-/// elevated 选中 primary）与目标形状都由官方给；弹簧形变在官方按钮上补齐
-/// （[FushiPressMorph]）。主题里用户拍板的未选配色（描边按钮 onSurface 字、
-/// elevated surfaceContainerHigh 底）叠在官方之上，选中态让位给官方。
+/// MD3 本体就是官方 M3E toggle 按钮（Filled / Filled.tonal / Outlined /
+/// Elevated + `isSelected`，material_ui 1.13 / 1.14）：配色（filled 未选
+/// surfaceContainer、选中 primary；tonal 选中 secondary；outlined 选中
+/// inverseSurface 且去描边；elevated 选中 primary）、各状态形状与其间的过渡都
+/// 用官方的（官方是 200 ms 定时补间、没有 M3E 弹簧，等官方支持，不自补；见
+/// [fushiOfficialButtonStyle]）。主题里用户拍板的未选配色（描边按钮 onSurface
+/// 字、elevated surfaceContainerHigh 底）叠在官方之上，选中态让位给官方。
 ///
 /// 读屏：`toggled` 语义；键盘 / 手柄：Enter 切换（App 把裸空格中和了）。
 /// Apple 设计系统：未选 = `.bordered`（tertiaryFill 灰底 + 强调色字），选中 =
 /// `.borderedProminent`（强调色实底 + onAccent 字），按下变淡，不变形。
-class FushiToggleButton extends StatefulWidget {
+class FushiToggleButton extends StatelessWidget {
   const FushiToggleButton({
     super.key,
     required this.selected,
@@ -309,19 +324,6 @@ class FushiToggleButton extends StatefulWidget {
   final bool autofocus;
   final String? tooltip;
 
-  @override
-  State<FushiToggleButton> createState() => _FushiToggleButtonState();
-}
-
-class _FushiToggleButtonState extends State<FushiToggleButton> {
-  final WidgetStatesController _states = WidgetStatesController();
-
-  @override
-  void dispose() {
-    _states.dispose();
-    super.dispose();
-  }
-
   /// 官方 M3E toggle 按钮（material_ui 1.13 / 1.14：`isSelected` 非 null 即
   /// toggle，未选 / 选中配色、选中描边按钮去描边都由官方默认样式给，与
   /// Compose `ToggleButtonDefaults` 同值）。这里只叠尺寸档几何（主题的默认档
@@ -329,163 +331,123 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
   Widget _official(
     BuildContext context,
     ButtonStyle? style,
-    WidgetStatesController? controller,
     VoidCallback? onPressed,
     Widget? icon,
   ) {
     final bool eink = isEinkTheme(context);
-    final bool? selected = eink ? null : widget.selected;
-    final FushiToggleButtonVariant variant = eink
-        ? FushiToggleButtonVariant.filled
-        : widget.variant;
+    final bool? isSelected = eink ? null : selected;
     if (icon == null) {
-      return switch (variant) {
+      return switch (eink ? FushiToggleButtonVariant.filled : variant) {
         FushiToggleButtonVariant.filled => FilledButton(
           onPressed: onPressed,
           style: style,
-          statesController: controller,
-          focusNode: widget.focusNode,
-          autofocus: widget.autofocus,
-          isSelected: selected,
-          child: widget.label,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          isSelected: isSelected,
+          child: label,
         ),
         FushiToggleButtonVariant.tonal => FilledButton.tonal(
           onPressed: onPressed,
           style: style,
-          statesController: controller,
-          focusNode: widget.focusNode,
-          autofocus: widget.autofocus,
-          isSelected: selected,
-          child: widget.label,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          isSelected: isSelected,
+          child: label,
         ),
         FushiToggleButtonVariant.outlined => OutlinedButton(
           onPressed: onPressed,
           style: style,
-          statesController: controller,
-          focusNode: widget.focusNode,
-          autofocus: widget.autofocus,
-          isSelected: selected,
-          child: widget.label,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          isSelected: isSelected,
+          child: label,
         ),
         FushiToggleButtonVariant.elevated => ElevatedButton(
           onPressed: onPressed,
           style: style,
-          statesController: controller,
-          focusNode: widget.focusNode,
-          autofocus: widget.autofocus,
-          isSelected: selected,
-          child: widget.label,
+          focusNode: focusNode,
+          autofocus: autofocus,
+          isSelected: isSelected,
+          child: label,
         ),
       };
     }
-    return switch (variant) {
+    return switch (eink ? FushiToggleButtonVariant.filled : variant) {
       FushiToggleButtonVariant.filled => FilledButton.icon(
         onPressed: onPressed,
         style: style,
-        statesController: controller,
-        focusNode: widget.focusNode,
-        autofocus: widget.autofocus,
-        isSelected: selected,
+        focusNode: focusNode,
+        autofocus: autofocus,
+        isSelected: isSelected,
         icon: icon,
-        label: widget.label,
+        label: label,
       ),
       FushiToggleButtonVariant.tonal => FilledButton.tonalIcon(
         onPressed: onPressed,
         style: style,
-        statesController: controller,
-        focusNode: widget.focusNode,
-        autofocus: widget.autofocus,
-        isSelected: selected,
+        focusNode: focusNode,
+        autofocus: autofocus,
+        isSelected: isSelected,
         icon: icon,
-        label: widget.label,
+        label: label,
       ),
       FushiToggleButtonVariant.outlined => OutlinedButton.icon(
         onPressed: onPressed,
         style: style,
-        statesController: controller,
-        focusNode: widget.focusNode,
-        autofocus: widget.autofocus,
-        isSelected: selected,
+        focusNode: focusNode,
+        autofocus: autofocus,
+        isSelected: isSelected,
         icon: icon,
-        label: widget.label,
+        label: label,
       ),
       FushiToggleButtonVariant.elevated => ElevatedButton.icon(
         onPressed: onPressed,
         style: style,
-        statesController: controller,
-        focusNode: widget.focusNode,
-        autofocus: widget.autofocus,
-        isSelected: selected,
+        focusNode: focusNode,
+        autofocus: autofocus,
+        isSelected: isSelected,
         icon: icon,
-        label: widget.label,
+        label: label,
       ),
     };
   }
 
   @override
   Widget build(BuildContext context) {
-    final bool enabled = widget.onChanged != null;
-    final Widget? icon = widget.selected
-        ? (widget.selectedIcon ?? widget.icon)
-        : widget.icon;
+    final bool enabled = onChanged != null;
+    final Widget? shownIcon = selected ? (selectedIcon ?? icon) : icon;
     VoidCallback? onPressed;
-    if (enabled) onPressed = () => widget.onChanged!(!widget.selected);
+    if (enabled) onPressed = () => onChanged!(!selected);
     Widget result;
     if (isGlassDesign(context)) {
       result = fushiAppleBorderedButton(
         context,
-        prominent: widget.selected,
+        prominent: selected,
         onPressed: onPressed,
-        focusNode: widget.focusNode,
-        autofocus: widget.autofocus,
-        icon: icon,
-        label: widget.label,
+        focusNode: focusNode,
+        autofocus: autofocus,
+        icon: shownIcon,
+        label: label,
       );
     } else {
-      final ({double pressedRadius, bool squared, double squareRadius}) spec =
-          fushiButtonMorphSpec(
-            widget.size,
-            widget.shape,
-            selected: widget.selected,
-          );
-      // 官方 M3E toggle 的选中形变（圆 ↔ 方）与按压收角是 200 ms 定时补间，
-      // 没有 M3E 弹簧：[FushiPressMorph] 在官方按钮上按官方同一组目标圆角用
-      // 弹簧逐帧给出 shape（default spatial 选中、fast spatial 按压），官方带
-      // 弹簧后删掉这层。
-      result = FushiPressMorph(
-        enabled: enabled,
-        style: isEinkTheme(context)
-            ? null
-            : fushiButtonSizeStyle(
-                context,
-                widget.size,
-                outlined: widget.variant == FushiToggleButtonVariant.outlined,
-                shape: widget.shape,
-              ),
-        statesController: _states,
-        pressedRadius: spec.pressedRadius,
-        selected: spec.squared,
-        selectedRadius: spec.squareRadius,
-        builder:
-            (
-              BuildContext context,
-              ButtonStyle? style,
-              WidgetStatesController? controller,
-            ) => _official(
-              context,
-              fushiStaticSquareShape(
-                style,
-                squared: spec.squared && !fushiMotionEnabled(context),
-                radius: spec.squareRadius,
-              ),
-              controller,
-              onPressed,
-              icon,
-            ),
+      // 墨水屏不开 M3E：不叠尺寸档几何（沿用原件），选中态只给静态方圆角。
+      final bool eink = isEinkTheme(context);
+      result = _official(
+        context,
+        fushiOfficialButtonStyle(
+          context,
+          size: size,
+          shape: shape,
+          applyGeometry: !eink,
+          outlined: variant == FushiToggleButtonVariant.outlined,
+          selected: selected,
+        ),
+        onPressed,
+        shownIcon,
       );
     }
-    result = Semantics(toggled: widget.selected, child: result);
-    final String? tip = widget.tooltip;
+    result = Semantics(toggled: selected, child: result);
+    final String? tip = tooltip;
     if (tip != null && tip.isNotEmpty) {
       result = FushiTooltip(message: tip, child: result);
     }
@@ -523,6 +485,9 @@ enum FushiSplitButtonVariant { filled, tonal, outlined, elevated }
 /// 点开 [FushiMenuAnchor] 的系统菜单；主操作是菜单首项（与 [menuChildren]
 /// 之间一条分隔线）。没有菜单项时就是一颗直接触发 [onPressed] 的按钮。无缝、
 /// 无弹簧、无箭头旋转。
+///
+/// 官方还没有 M3E split button，整件自研；官方出了就切官方并删除本件
+/// （用户 2026-12-16 拍板：M3E 以官方组件为主）。
 class FushiSplitButton extends StatefulWidget {
   const FushiSplitButton({
     super.key,
@@ -945,6 +910,10 @@ fushiFabMetrics(FushiFabSize size) => switch (size) {
 /// Apple 设计系统：iOS 没有 FAB，画成强调色着色的玻璃圆钮（移动 50 / 桌面
 /// 44，`.glassProminent`，onAccent 图标）；扩展态是同高的强调色玻璃胶囊 +
 /// 17 号 semibold 文字。[size] / [color] 尺寸档与配色、heroTag 都只影响 MD3。
+///
+/// 官方 M3E FAB（material_ui 1.14）只有 56 / 96 两档、缺 Medium 80 与 FAB menu
+/// 的展开形变，本件整件自研；官方补齐就切官方 [FloatingActionButton] 并删除本件
+/// （用户 2026-12-16 拍板：M3E 以官方组件为主）。
 class FushiFab extends StatefulWidget {
   const FushiFab({
     super.key,
@@ -1312,6 +1281,9 @@ class FushiFabMenuItem {
 ///   无形变、无旋转、无错峰弹簧；[open] / [close] / [onOpenChanged] 照旧。
 ///
 /// 放在 `Scaffold.floatingActionButton` 即可：整体向上生长，底边锚定。
+///
+/// 官方还没有 M3E FAB menu，整件自研；官方出了就切官方并删除本件
+/// （用户 2026-12-16 拍板：M3E 以官方组件为主）。
 class FushiFabMenu extends StatefulWidget {
   const FushiFabMenu({
     super.key,
