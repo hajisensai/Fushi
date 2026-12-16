@@ -103,25 +103,50 @@ void main() {
   late GitHttpsServer server;
   late String bash;
 
+  late String seed;
+  late SecurityContext context;
+
+  // Only immutable inputs are shared. Keep the key outside both the seed
+  // repository and the HTTP document root.
+  setUpAll(() {
+    bash = _bash();
+    final Directory suite = Directory.systemTemp.createTempSync('dist_seed_');
+    addTearDown(() => suite.deleteSync(recursive: true));
+    context = GitHttpsServer.createContext(_slash(suite.path), bash: bash);
+    seed = _slash('${suite.path}/seed');
+    final String dir = '$seed/fushi/$_dist';
+    Directory(dir).createSync(recursive: true);
+    for (final (String f, String _) in _manifest()) {
+      File('$_dist/$f').copySync('$dir/$f');
+    }
+    _git(seed, <String>['init', '-q', '-b', 'develop']);
+    _git(seed, <String>['add', '-A']);
+    _git(seed, <String>['commit', '-q', '-m', 'initial worker files']);
+  });
+
+  // Independent refs and objects, with the same partial-clone support as
+  // before. The actual worker still fetches from the test HTTPS server.
+  void seedRepo(String repo) {
+    _git(server.root, <String>[
+      'clone',
+      '-q',
+      '--no-hardlinks',
+      '-c',
+      'uploadpack.allowFilter=true',
+      '-c',
+      'uploadpack.allowAnySHA1InWant=true',
+      seed,
+      repo,
+    ]);
+  }
+
   /// Repository [name] on the server gets a develop commit with [files]
   /// (name under fushi/tool/dist_test -> content; null = this checkout's
   /// copy) on top of the real worker files; returns the commit.
   String publish(Map<String, String?> files, {String name = 'official'}) {
     final String repo = '${server.root}/$name';
-    if (!Directory(repo).existsSync()) {
-      Directory(repo).createSync(recursive: true);
-      _git(repo, <String>['init', '-q', '-b', 'develop']);
-      // What a partial, shallow clone of it needs.
-      _git(repo, <String>['config', 'uploadpack.allowFilter', 'true']);
-      _git(repo, <String>['config', 'uploadpack.allowAnySHA1InWant', 'true']);
-    }
+    if (!Directory(repo).existsSync()) seedRepo(repo);
     final String dir = '$repo/fushi/$_dist';
-    Directory(dir).createSync(recursive: true);
-    for (final (String f, String _) in _manifest()) {
-      if (!File('$dir/$f').existsSync()) {
-        File('$_dist/$f').copySync('$dir/$f');
-      }
-    }
     for (final MapEntry<String, String?> e in files.entries) {
       File('$dir/${e.key}').writeAsStringSync(
         e.value ?? File('$_dist/${e.key}').readAsStringSync(),
@@ -145,14 +170,17 @@ void main() {
   );
 
   setUp(() async {
-    bash = _bash();
     root = Directory.systemTemp.createTempSync('dist_update_');
     home = _slash('${root.path}/worker');
     Directory(home).createSync();
-    server = await GitHttpsServer.start(_slash(root.path), bash: bash);
+    server = await GitHttpsServer.start(
+      _slash(root.path),
+      bash: bash,
+      context: context,
+    );
     fakeBin = _slash('${root.path}/fakebin');
     pointOfficialAt(server.urlOf('official'));
-    publish(const <String, String?>{});
+    seedRepo('${server.root}/official');
     installCurrent();
   });
 
