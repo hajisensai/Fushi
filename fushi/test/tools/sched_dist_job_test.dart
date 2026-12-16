@@ -369,7 +369,6 @@ Future<SchedJobSource?> fakeSource(
       tree: 'tree',
     ),
     flutterVersion: '3.50.0',
-    prepareKey: 'pubkey',
   );
 }
 
@@ -583,7 +582,7 @@ void main() {
       final FakeHandle h = client.handles.single;
       expect(h.request.snapshot!.commit, startsWith('c0ffee'));
       expect(h.request.flutterVersion, '3.50.0');
-      expect(h.request.prepareKey, 'pubkey');
+      expect(h.request.prepareKey, 'tree:tree');
       expect((h.request.work as SchedTestWork).package, 'packages/demo');
       expect(local.prepares, 0);
       expect(local.started, isEmpty);
@@ -1784,68 +1783,120 @@ void main() {
     });
   });
 
-  test("prepare key: the snapshot's own worker_prepare.sh pub_key line, run by "
-      'bash on a checkout of it, gives the same key (review of #4694: a '
-      'copied input list missed patched_pub.dart)', () async {
-    Future<ProcessResult> git(List<String> args) =>
-        Process.run('git', <String>['-C', repo, ...args]);
-    await git(<String>['init', '-q']);
-    await git(<String>['config', 'user.email', 't@example.invalid']);
-    await git(<String>['config', 'user.name', 't']);
-    await git(<String>['config', 'core.autocrlf', 'false']);
-    // This checkout's script, plus an input it may gain later: the key
-    // follows whatever the snapshot's script says.
-    final String real = File(
-      '${Directory.current.parent.path}/$kSchedWorkerPreparePath',
-    ).readAsStringSync();
-    // Appended on the pub_key line itself (its only `| git hash-object`),
-    // whatever its last pathspec is today.
-    const String pubKeyEnd = ' | git hash-object --stdin)';
-    expect(pubKeyEnd.allMatches(real), hasLength(1));
-    final String script = real.replaceFirst(
-      pubKeyEnd,
-      ' \\\n  fushi/tool/extra_input.dart$pubKeyEnd',
-    );
-    for (final String p in <String>[
-      'pubspec.yaml',
-      'pubspec.lock',
-      'a/pubspec.yaml',
-      'a.b/pubspec.yaml',
-      'packages/x/pubspec.lock',
-      'ci/patches/one.patch',
-      'ci/apply-patches.sh',
-      'ci/other.sh',
-      'fushi/tool/extra_input.dart',
-      'lib/main.dart',
-    ]) {
-      File('$repo/$p')
+  test(
+    "pub warm key: the snapshot's own worker_prepare.sh pub_key line, run by "
+    'bash on a checkout of it, gives the same key (review of #4694: a '
+    'copied input list missed patched_pub.dart)',
+    () async {
+      Future<ProcessResult> git(List<String> args) =>
+          Process.run('git', <String>['-C', repo, ...args]);
+      await git(<String>['init', '-q']);
+      await git(<String>['config', 'user.email', 't@example.invalid']);
+      await git(<String>['config', 'user.name', 't']);
+      await git(<String>['config', 'core.autocrlf', 'false']);
+      // This checkout's script, plus an input it may gain later: the key
+      // follows whatever the snapshot's script says.
+      final String real = File(
+        '${Directory.current.parent.path}/$kSchedWorkerPreparePath',
+      ).readAsStringSync();
+      // Appended on the pub_key line itself (its only `| git hash-object`),
+      // whatever its last pathspec is today.
+      const String pubKeyEnd = ' | git hash-object --stdin)';
+      expect(pubKeyEnd.allMatches(real), hasLength(1));
+      final String script = real.replaceFirst(
+        pubKeyEnd,
+        ' \\\n  fushi/tool/extra_input.dart$pubKeyEnd',
+      );
+      for (final String p in <String>[
+        'pubspec.yaml',
+        'pubspec.lock',
+        'a/pubspec.yaml',
+        'a.b/pubspec.yaml',
+        'packages/x/pubspec.lock',
+        'ci/patches/one.patch',
+        'ci/apply-patches.sh',
+        'ci/other.sh',
+        'fushi/tool/extra_input.dart',
+        'lib/main.dart',
+      ]) {
+        File('$repo/$p')
+          ..parent.createSync(recursive: true)
+          ..writeAsStringSync('content of $p\n');
+      }
+      File('$repo/$kSchedWorkerPreparePath')
         ..parent.createSync(recursive: true)
-        ..writeAsStringSync('content of $p\n');
-    }
-    File('$repo/$kSchedWorkerPreparePath')
-      ..parent.createSync(recursive: true)
-      ..writeAsStringSync(script);
-    await git(<String>['add', '-A']);
-    await git(<String>['commit', '-q', '-m', 'x']);
-    expect(
-      schedPubKeyPathspecs(script),
-      contains('fushi/tool/extra_input.dart'),
-    );
-    // The worker's own computation: the script's pub_key assignment
-    // evaluated by bash in the checkout.
-    final RegExpMatch line = RegExp(
-      r'^pub_key=\$\((?:[^\n]*\\\r?\n)*[^\n]*\)\s*$',
-      multiLine: true,
-    ).firstMatch(script)!;
-    final ProcessResult bash = await Process.run('bash', <String>[
-      '-c',
-      '${line.group(0)!.trim()}\nprintf %s "\$pub_key"',
-    ], workingDirectory: repo);
-    expect(bash.exitCode, 0, reason: '${bash.stderr}');
-    final String tree =
-        '${(await git(<String>['rev-parse', 'HEAD^{tree}'])).stdout}'.trim();
-    expect(await schedPrepareKey(repo, tree), '${bash.stdout}');
-  });
+        ..writeAsStringSync(script);
+      await git(<String>['add', '-A']);
+      await git(<String>['commit', '-q', '-m', 'x']);
+      expect(
+        schedPubKeyPathspecs(script),
+        contains('fushi/tool/extra_input.dart'),
+      );
+      // The worker's own computation: the script's pub_key assignment
+      // evaluated by bash in the checkout.
+      final RegExpMatch line = RegExp(
+        r'^pub_key=\$\((?:[^\n]*\\\r?\n)*[^\n]*\)\s*$',
+        multiLine: true,
+      ).firstMatch(script)!;
+      final ProcessResult bash = await Process.run('bash', <String>[
+        '-c',
+        '${line.group(0)!.trim()}\nprintf %s "\$pub_key"',
+      ], workingDirectory: repo);
+      expect(bash.exitCode, 0, reason: '${bash.stderr}');
+      final String tree =
+          '${(await git(<String>['rev-parse', 'HEAD^{tree}'])).stdout}'.trim();
+      expect(await schedPubWarmKey(repo, tree), '${bash.stdout}');
+    },
+  );
+
+  test(
+    'a native-only fix keeps pub warm but escapes a failed preparation',
+    () async {
+      Future<String> git(List<String> args) async {
+        final ProcessResult result = await Process.run('git', <String>[
+          '-C',
+          repo,
+          ...args,
+        ]);
+        expect(result.exitCode, 0, reason: result.stderr.toString());
+        return result.stdout.toString().trim();
+      }
+
+      await git(<String>['init', '-q']);
+      File('$repo/$kSchedWorkerPreparePath')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync(
+          File(
+            '${Directory.current.parent.path}/$kSchedWorkerPreparePath',
+          ).readAsStringSync(),
+        );
+      File('$repo/pubspec.lock').writeAsStringSync('locked');
+      final File rust = File('$repo/native/fushi_fsrs/src/store/caches.rs')
+        ..parent.createSync(recursive: true)
+        ..writeAsStringSync('#[cfg(test)] fn lineage_ids() {}');
+      await git(<String>['add', '-A']);
+      final String broken = await git(<String>['write-tree']);
+      rust.writeAsStringSync('fn lineage_ids() {}');
+      await git(<String>['add', '-A']);
+      final String fixed = await git(<String>['write-tree']);
+      expect(
+        await schedPubWarmKey(repo, broken),
+        await schedPubWarmKey(repo, fixed),
+      );
+      String key(String tree, String commit) => SchedJobSource(
+        snapshot: SchedSnapshot(
+          repoRoot: repo,
+          commit: commit,
+          base: 'base',
+          tree: tree,
+        ),
+      ).prepareKey;
+      final String failedKey = key(broken, 'first');
+      expect(key(fixed, 'first'), isNot(failedKey));
+      expect(key(broken, 'other'), failedKey);
+      expect(failedKey, isNot(await schedPubWarmKey(repo, broken)));
+    },
+  );
 
   test('schedPubKeyPathspecs: the real script parses; a changed formula '
       'fails loudly', () {

@@ -218,17 +218,17 @@ class SchedSingleJobSpec {
 }
 
 /// What remote batches of a job run: the snapshot, the Flutter version it
-/// pins, the hash of its dependency inputs.
+/// pins and the identity of all inputs to remote preparation.
 class SchedJobSource {
-  const SchedJobSource({
-    required this.snapshot,
-    this.flutterVersion,
-    this.prepareKey,
-  });
+  const SchedJobSource({required this.snapshot, this.flutterVersion});
 
   final SchedSnapshot snapshot;
   final String? flutterVersion;
-  final String? prepareKey;
+
+  /// A prepare also compiles native code and generates sources. Keep a failed
+  /// tree off the node, without penalizing its fix or crediting another tree's
+  /// success to this one. The prefix separates old persisted pub hashes.
+  String get prepareKey => 'tree:${snapshot.tree}';
 }
 
 /// Makes the snapshot of [repoRoot]'s working tree (createDistSnapshot) with
@@ -263,12 +263,6 @@ Future<SchedJobSource?> schedJobSource(
     '${snapshot.isHead ? ' (= HEAD)' : ' (HEAD + working tree)'}; '
     'held at HEAD: ${snapshot.protectedPaths.join(', ')}',
   );
-  String? prepareKey;
-  try {
-    prepareKey = await schedPrepareKey(repoRoot, snapshot.tree);
-  } on Object catch (e) {
-    log('no prepare key for the snapshot: $e');
-  }
   return SchedJobSource(
     snapshot: SchedSnapshot(
       repoRoot: repoRoot,
@@ -277,7 +271,6 @@ Future<SchedJobSource?> schedJobSource(
       tree: snapshot.tree,
     ),
     flutterVersion: readFvmrcFlutterVersion(repoRoot),
-    prepareKey: prepareKey,
   );
 }
 
@@ -301,9 +294,8 @@ const String kSchedWorkerPreparePath = 'fushi/tool/dist_test/worker_prepare.sh';
 /// The pathspecs of worker_prepare.sh's
 /// `pub_key=$(git ls-files -s -- <pathspecs> | git hash-object --stdin)`,
 /// read from the script itself [script] (continuation lines joined, quotes
-/// dropped). The daemon computes a snapshot's prepare key from the
-/// snapshot's own script instead of a copy of the list here: a copy went
-/// stale the day an input was added (review of #4694: patched_pub.dart).
+/// dropped). Used for the worker warm-cache parity check only. The
+/// scheduler's failure key must never depend on this input subset.
 /// Throws [FormatException] when the script has no such line -- a changed
 /// formula must fail loudly, not key every snapshot alike.
 List<String> schedPubKeyPathspecs(String script) {
@@ -342,7 +334,7 @@ List<String> schedPubKeyPathspecs(String script) {
 /// index read from [tree] (what a fresh checkout's index holds), piped to
 /// `git hash-object --stdin`. Git does the matching; nothing here repeats
 /// it.
-Future<String> schedPrepareKey(String repoRoot, String tree) async {
+Future<String> schedPubWarmKey(String repoRoot, String tree) async {
   Future<ProcessResult> git(
     List<String> args, {
     Map<String, String>? environment,

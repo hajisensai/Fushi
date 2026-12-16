@@ -238,7 +238,7 @@ class SchedNode {
   /// probed yet): treated as unhealthy for remote nodes.
   final String? flutterVersion;
 
-  /// Prepare keys (pub key of a snapshot, see [SchedJob.prepareKey]) this
+  /// Prepare keys (snapshot tree identity, see [SchedJob.prepareKey]) this
   /// node failed to prepare recently (e.g. pub get could not reach github):
   /// jobs with such a key do not go here until the daemon forgets it.
   final Set<String> cannotPrepare;
@@ -733,7 +733,7 @@ class SchedJob {
   /// fushi/.fvmrc of the job's snapshot; remote nodes must match.
   final String? flutterVersion;
 
-  /// Hash of the snapshot's dependency inputs (worker_prepare pub.key);
+  /// Identity of the full preparation inputs, including native sources;
   /// see [SchedNode.cannotPrepare].
   final String? prepareKey;
 
