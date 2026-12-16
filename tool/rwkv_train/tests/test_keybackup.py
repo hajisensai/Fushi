@@ -63,9 +63,9 @@ class ShamirTest(unittest.TestCase):
 
 
 def _write_job(paths: TrainPaths, name: str, doc: dict) -> Path:
-    pending = paths.jobs / "pending"
-    pending.mkdir(parents=True, exist_ok=True)
-    p = pending / name
+    running = paths.jobs / "running"
+    running.mkdir(parents=True, exist_ok=True)
+    p = running / name
     p.write_text(json.dumps(doc), encoding="utf-8")
     return p
 
@@ -411,7 +411,7 @@ class BackupRestoreTest(unittest.TestCase):
                 self.assertTrue(out.getvalue().startswith(keybackup.ARMOR_BEGIN))
                 share_files.append(self.scratch / f"{name}-{i}.armored.txt")
                 share_files[-1].write_text(out.getvalue(), encoding="ascii")
-            job = target.jobs / "pending" / "restore-identity.json"
+            job = target.jobs / "running" / "restore-identity.json"
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(recover_share.main(["make-job", "--manifest", str(set_dir / "manifest.json"), "--out", str(job),
                                                      *map(str, share_files)]), 0)

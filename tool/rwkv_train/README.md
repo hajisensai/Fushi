@@ -188,6 +188,10 @@ generated; or any machine whose `secrets\` is empty).** The restore refuses if a
    stores it DPAPI-protected, re-exports `public\recipient.txt`, and deletes the transport key. Compare
    `public\recipient.txt` with the app constant.
 
+Only a claimed JSON file directly under `jobs\running` can be executed. The runner rejects redirected
+directories, reparse points and files with more than one hard link. It parses and scrubs the same open
+file, exclusively held on Windows. A rejected path is never itself a cleanup target.
+
 The job file of a `restore_identity` job (and of any job file that does not parse) is overwritten in place
 by the job before it does anything else, so the copy the runner moves to `jobs\done` / `jobs\failed` holds
 only `{"kind": ..., "scrubbed": true}`. Plain share lines (`fushi-shamir-v1:…`, from `decrypt` without
