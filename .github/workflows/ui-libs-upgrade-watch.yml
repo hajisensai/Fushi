@@ -2,14 +2,14 @@
 #
 # material_ui / cupertino_ui / liquid_glass_widgets 不让版本浮动（根 pubspec.lock 照常锁），
 # 改为每天查一次 pub.dev：同一大版本内有新版就把 fushi/pubspec.yaml 的约束下限抬到新版、
-# 重新 pub get 更新锁文件，推到固定分支 `deps/ui-libs-upgrade` 并开 / 更新一个 PR，
+# 重新 pub get 更新锁文件，按版本组合创建独立分支并开 PR，
 # 描述里附各包新增的 CHANGELOG 与升级规程清单。
 #
 # 这个 PR 只是升级工作的起点，**不能原样合并**：合并任务要按 docs/agent/material-ui-upgrade.md
 # 把官方新覆盖的 M3E 组件切到官方实现、liquid_glass_widgets 先测速，补完再合。
 # 用 GITHUB_TOKEN 开的 PR 不会触发 PR CI（GitHub 防递归），合并任务在分支上补提交时 CI 照常跑。
 #
-# 同一组版本的 PR 已开着就什么都不做；版本又更新了就强推分支、改 PR 标题与描述。
+# 每组版本只建一次分支，后续巡检保留人工迁移提交。
 # 查不到 pub.dev / 解析失败一律红，不当成「没有新版」。
 # 逻辑在 tool/ui_libs_upgrade_watch.py（离线单测 tool/ui_libs_upgrade_watch_test.py）。
 name: UI libs upgrade watch
@@ -59,7 +59,7 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.3'
           cache: true
 
       - name: Patched pub packages + Flutter SDK patches (before pub get)
@@ -78,7 +78,7 @@ jobs:
         working-directory: fushi
         run: flutter pub get
 
-      - name: Push branch and open / update the upgrade PR
+      - name: Create the upgrade branch and PR
         if: ${{ success() && steps.detect.outputs.updates != '' }}
         env:
           FUSHI_CI_EFFECT: store
@@ -89,27 +89,25 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          branch=deps/ui-libs-upgrade
+          branch="deps/ui-libs-upgrade-$(printf %s "$UPDATES" | sha256sum | cut -d" " -f1)"
           title="deps(ui): 升级 ${UPDATES}（自动巡检，按 material-ui-upgrade 规程补完再合）"
 
-          existing_json="$(gh pr list --repo "$REPO" --head "$branch" --state open --json number,title)"
-          number="$(jq -r '.[0].number // empty' <<<"$existing_json")"
-          existing_title="$(jq -r '.[0].title // empty' <<<"$existing_json")"
-          if [[ -n "$number" && "$existing_title" == "$title" ]]; then
-            echo "PR #$number 已是这组版本，不动。"
+          # PR 标题和分支内容都允许人工修改。按版本组合去重，绝不覆盖远端分支。
+          number="$(gh pr list --repo "$REPO" --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$number" ]]; then
+            echo "PR #$number 已跟进这组版本。"
             exit 0
           fi
 
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git switch -c "$branch"
-          git add fushi/pubspec.yaml pubspec.lock
-          git commit -m "deps(ui): 升级 ${UPDATES}" -m "由 .github/workflows/ui-libs-upgrade-watch.yml 自动生成。"
-          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/${branch}"
-
-          if [[ -n "$number" ]]; then
-            gh pr edit "$number" --repo "$REPO" --title "$title" --body-file "$RUNNER_TEMP/ui-libs-pr-body.md"
-          else
-            gh pr create --repo "$REPO" --base "$BASE" --head "$branch" \
-              --title "$title" --body-file "$RUNNER_TEMP/ui-libs-pr-body.md"
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          existing="$(git ls-remote --heads "$remote" "refs/heads/$branch")"
+          if [[ -z "$existing" ]]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add fushi/pubspec.yaml pubspec.lock
+            git commit -m "deps(ui): 升级 ${UPDATES}" -m "由 .github/workflows/ui-libs-upgrade-watch.yml 自动生成。"
+            git push "$remote" "HEAD:refs/heads/$branch"
           fi
+          # 上一轮若已推送但未能开 PR，直接复用原分支。
+          gh pr create --repo "$REPO" --base "$BASE" --head "$branch" \
+            --title "$title" --body-file "$RUNNER_TEMP/ui-libs-pr-body.md"

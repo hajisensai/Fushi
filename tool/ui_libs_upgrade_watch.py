@@ -4,7 +4,7 @@
 盯 material_ui / cupertino_ui / liquid_glass_widgets 三个包：根 pubspec.lock 锁的版本
 落后 pub.dev 最新版时，把 fushi/pubspec.yaml 里的约束下限抬到最新版，并写一份升级 PR
 描述（各包新增的 CHANGELOG 段落 + 升级规程清单）。之后由 workflow 重新 pub get、推到
-固定分支、开 / 更新 PR；PR 合并前由合并任务按 docs/agent/material-ui-upgrade.md 做完
+独立的版本组合分支、开 PR；PR 合并前由合并任务按 docs/agent/material-ui-upgrade.md 做完
 「M3E 自研件切官方实现」与 liquid_glass_widgets 测速（用户 2026-12-16 拍板：不让版本
 浮动，改为定时检查、自动发起升级 PR）。
 

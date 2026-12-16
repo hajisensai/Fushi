@@ -293,7 +293,7 @@ void main() {
 
       if (hdr) {
         // 白点：生产配置已按 HDR 片源改写 target-peak=100；C 组退回 mpv 默认。
-        final String prodPeak = '${await mpv.getProperty('target-peak')}';
+        final String prodPeak = await mpv.getProperty('target-peak');
         await mpv.setProperty('target-trc', 'srgb');
         await mpv.setProperty('target-prim', 'bt.709');
         await mpv.setProperty('target-peak', 'auto');

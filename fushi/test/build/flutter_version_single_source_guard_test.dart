@@ -78,11 +78,13 @@ String _pinnedFlutter() {
 
 /// `x.y.z`（可带 `-pre` / `+build` 后缀，比较时忽略）解析成三段整数；不是就返回 null。
 List<int>? _parseVersion(String version) {
-  final RegExpMatch? m = RegExp(
-    r'^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$',
-  ).firstMatch(version.trim());
-  if (m == null) return null;
-  return <int>[for (int i = 1; i <= 3; i++) int.parse(m.group(i)!)];
+  final String core = version.trim().split('-').first.split('+').first;
+  final List<String> parts = core.split('.');
+  if (parts.length != 3 ||
+      parts.any((String v) => !RegExp(r'^[0-9]+$').hasMatch(v))) {
+    return null;
+  }
+  return parts.map(int.parse).toList();
 }
 
 /// 逐段比较两个三段版本号：a < b 为负，相等为 0，a > b 为正。

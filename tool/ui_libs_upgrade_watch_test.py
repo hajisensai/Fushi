@@ -5,7 +5,10 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
+import subprocess
 import sys
+import textwrap
 import tarfile
 import unittest
 from pathlib import Path
@@ -82,6 +85,45 @@ class UiLibsUpgradeWatchTest(unittest.TestCase):
         self.assertIn('material_ui: ^1.11.0', out)
         with self.assertRaises(ValueError):
             w.bump_constraint(PUBSPEC, 'absent_pkg', '1.0.0')
+
+    @unittest.skipUnless(shutil.which("bash"), "requires Bash like the hosted runner")
+    def test_workflow_preserves_manual_commits(self) -> None:
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/ui-libs-upgrade-watch.yml"
+        script = textwrap.dedent(workflow.read_text(encoding="utf-8").rsplit("run: |", 1)[1])
+        # Exercise the actual workflow script with offline substitutes for GitHub and Git.
+        def run(version: str, number: str = "", head: str = "") -> list[str]:
+            stub = r"""
+                REPO=owner/repo BASE=develop GH_TOKEN=dummy RUNNER_TEMP=/tmp
+                UPDATES="$1" NUMBER="$2" HEAD_SHA="$3"
+                gh() {
+                    case "$2" in
+                        list) echo "$NUMBER" ;;
+                        create) echo "create $branch" ;;
+                        *) exit 1 ;;
+                    esac
+                }
+                git() {
+                    case "$1" in
+                        ls-remote) echo "$HEAD_SHA" ;;
+                        config|add|commit) ;;
+                        push) echo "push $2 $3" ;;
+                        *) exit 1 ;;
+                    esac
+                }
+            """
+            result = subprocess.run(
+                ["bash", "-c", stub + script, "_", version, number, head],
+                capture_output=True, check=True, encoding="utf-8",
+            )
+            return result.stdout.splitlines()
+
+        push, create = run("material_ui 1.14.0")
+        branch = create.removeprefix("create ")
+        self.assertTrue(branch.startswith("deps/ui-libs-upgrade-"))
+        self.assertEqual(push, f"push https://x-access-token:dummy@github.com/owner/repo.git HEAD:refs/heads/{branch}")
+        self.assertNotEqual(create, run("material_ui 1.15.0")[1])
+        self.assertEqual([create], run("material_ui 1.14.0", head="manual"))
+        self.assertEqual(["PR #42 已跟进这组版本。"], run("material_ui 1.14.0", number="42"))
 
     def test_find_updates_and_body(self) -> None:
         pub = {
