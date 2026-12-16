@@ -1,12 +1,46 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-16T02:32:48Z",
+ "generatedAt": "2026-12-16T04:33:23Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "7cd6800f963ee19668d6b2b71b6d9b581ba94379",
   "seq": 37769
  },
  "builds": [
+  {
+   "seq": 37769,
+   "version": "3.4.2",
+   "sha": "7cd6800f963ee19668d6b2b71b6d9b581ba94379",
+   "unknown": false,
+   "publishedAt": "2026-12-16T04:33:05Z",
+   "testflight": true,
+   "baseSeq": 37766,
+   "prs": [
+    5286
+   ],
+   "direct": [
+    {
+     "sha": "50ce2447c56f0be145a13576589ee7cc41447cc5",
+     "subject": "chore(bugs): settle BUG numbers and rebuild index on cedb9fb6d [skip ci]"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "queued",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/49700941909"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 37766,
    "version": "3.4.2",
@@ -84,7 +118,7 @@
    "sha": "94bcf6840466c8bdec0a30fe98d0d3c8e7adb3a1",
    "unknown": false,
    "publishedAt": "2026-12-14T23:48:20Z",
-   "testflight": true,
+   "testflight": false,
    "baseSeq": 37175,
    "prs": [
     5202,
@@ -110,13 +144,16 @@
      "state": "ok"
     },
     "windows": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/49304120579"
     },
     "macos": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/49304120579"
     },
     "ios": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/49304120579"
     }
    }
   },
@@ -170,38 +207,7 @@
    }
   }
  ],
- "pending": {
-  "headSha": "7cd6800f963ee19668d6b2b71b6d9b581ba94379",
-  "headSeq": 37769,
-  "prs": [
-   5286
-  ],
-  "direct": [
-   {
-    "sha": "50ce2447c56f0be145a13576589ee7cc41447cc5",
-    "subject": "chore(bugs): settle BUG numbers and rebuild index on cedb9fb6d [skip ci]"
-   }
-  ],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/49700941909"
-   },
-   "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/49700942002"
-   },
-   "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/49700942002"
-   },
-   "ios": {
-    "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/49700942002"
-   }
-  }
- },
+ "pending": null,
  "prs": {
   "5136": {
    "number": 5136,
