@@ -331,6 +331,16 @@ const String _pageOverPopupGamepad = '手柄重设计 P2：弹窗层排在页面
 /// 默认绑定在弹窗开着时永远触发不到；弹窗关着时覆盖层不生效，键照旧归页面。
 const String _popupOverPageGamepad = '手柄重设计 P2 可达性：弹窗可见时弹窗绑定优先';
 
+/// 查词弹窗「目录 / 内容内搜索」（T / Ctrl+F）压过页面同键的统一理由（阅读器 / 视频页：
+/// 覆盖层排在页面层之前）。弹窗关着时覆盖层不生效，键照旧归页面。
+const String _popupOverPageFindKeys =
+    '弹窗可见时 T / Ctrl+F 归弹窗的目录 / 内容内搜索，弹窗关着时归页面';
+
+/// 首页库搜索 / 浏览器页内查找的 Ctrl+F 压过弹窗内容内搜索（覆盖层排在页面层之后，与这两
+/// 个界面的手柄键同一位置）。弹窗自己持焦时按键经回传 token 只问弹窗，搜索仍可达。
+const String _pageOverPopupFindKey =
+    '覆盖层排在页面之后：Flutter 持焦时 Ctrl+F 归页面搜索，弹窗持焦时归弹窗';
+
 /// 查词弹窗可见时的条件覆盖层（见 [ShortcutLayerDispatch.overlay]），排在页面层
 /// 之后的界面共用这一份；排在页面层之前的界面（阅读器 / 视频页）各自带遮蔽登记。
 ///
@@ -414,6 +424,24 @@ enum ShortcutSurface {
       ScopeLayer(
         ShortcutScope.home,
         intentionalShadows: <ShortcutAction, List<IntentionalShadow>>{
+          ShortcutAction.librarySearch: <IntentionalShadow>[
+            IntentionalShadow(
+              ShortcutAction.popupOpenFind,
+              InputBinding(
+                key: LogicalKeyboardKey.keyF,
+                modifiers: <ModifierKey>{ModifierKey.ctrl},
+              ),
+              reason: _pageOverPopupFindKey,
+            ),
+            IntentionalShadow(
+              ShortcutAction.popupOpenFind,
+              InputBinding(
+                key: LogicalKeyboardKey.keyF,
+                modifiers: <ModifierKey>{ModifierKey.meta},
+              ),
+              reason: _pageOverPopupFindKey,
+            ),
+          ],
           ShortcutAction.homeFocusSearch: <IntentionalShadow>[
             IntentionalShadow(
               ShortcutAction.popupPlayAudio,
@@ -438,6 +466,31 @@ enum ShortcutSurface {
         ShortcutScope.dictionaryPopup,
         dispatch: ShortcutLayerDispatch.overlay,
         intentionalShadows: <ShortcutAction, List<IntentionalShadow>>{
+          ShortcutAction.popupToggleToc: <IntentionalShadow>[
+            IntentionalShadow(
+              ShortcutAction.readerOpenMenu,
+              InputBinding(key: LogicalKeyboardKey.keyT),
+              reason: _popupOverPageFindKeys,
+            ),
+          ],
+          ShortcutAction.popupOpenFind: <IntentionalShadow>[
+            IntentionalShadow(
+              ShortcutAction.readerOpenNavigation,
+              InputBinding(
+                key: LogicalKeyboardKey.keyF,
+                modifiers: <ModifierKey>{ModifierKey.ctrl},
+              ),
+              reason: _popupOverPageFindKeys,
+            ),
+            IntentionalShadow(
+              ShortcutAction.readerOpenNavigation,
+              InputBinding(
+                key: LogicalKeyboardKey.keyF,
+                modifiers: <ModifierKey>{ModifierKey.meta},
+              ),
+              reason: _popupOverPageFindKeys,
+            ),
+          ],
           ShortcutAction.popupPlayAudio: <IntentionalShadow>[
             IntentionalShadow(
               ShortcutAction.readerToggleChrome,
@@ -550,6 +603,24 @@ enum ShortcutSurface {
         ShortcutScope.dictionaryPopup,
         dispatch: ShortcutLayerDispatch.overlay,
         intentionalShadows: <ShortcutAction, List<IntentionalShadow>>{
+          ShortcutAction.popupOpenFind: <IntentionalShadow>[
+            IntentionalShadow(
+              ShortcutAction.videoSearchSubtitleList,
+              InputBinding(
+                key: LogicalKeyboardKey.keyF,
+                modifiers: <ModifierKey>{ModifierKey.ctrl},
+              ),
+              reason: _popupOverPageFindKeys,
+            ),
+            IntentionalShadow(
+              ShortcutAction.videoSearchSubtitleList,
+              InputBinding(
+                key: LogicalKeyboardKey.keyF,
+                modifiers: <ModifierKey>{ModifierKey.meta},
+              ),
+              reason: _popupOverPageFindKeys,
+            ),
+          ],
           ShortcutAction.popupMineEntry: <IntentionalShadow>[
             IntentionalShadow(
               ShortcutAction.videoPreviousSubtitle,
@@ -600,7 +671,29 @@ enum ShortcutSurface {
       ),
     ],
     ShortcutSurface.webBrowser => const <ScopeLayer>[
-      ScopeLayer(ShortcutScope.webBrowser),
+      ScopeLayer(
+        ShortcutScope.webBrowser,
+        intentionalShadows: <ShortcutAction, List<IntentionalShadow>>{
+          ShortcutAction.webBrowserFindInPage: <IntentionalShadow>[
+            IntentionalShadow(
+              ShortcutAction.popupOpenFind,
+              InputBinding(
+                key: LogicalKeyboardKey.keyF,
+                modifiers: <ModifierKey>{ModifierKey.ctrl},
+              ),
+              reason: _pageOverPopupFindKey,
+            ),
+            IntentionalShadow(
+              ShortcutAction.popupOpenFind,
+              InputBinding(
+                key: LogicalKeyboardKey.keyF,
+                modifiers: <ModifierKey>{ModifierKey.meta},
+              ),
+              reason: _pageOverPopupFindKey,
+            ),
+          ],
+        },
+      ),
       _dictionaryPopupOverlay,
     ],
     ShortcutSurface.musicLibrary => const <ScopeLayer>[

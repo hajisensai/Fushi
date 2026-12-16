@@ -246,3 +246,63 @@ test('各模块的 tr() 没有 i18n 时退回键名而不崩；HTML 与 JS 不�
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'connection-diagnostics.js'), 'utf8'), sandbox);
   assert.strictEqual(sandbox.self.FUSHI_CONNECTION.copy('connected', 19633).title, 'conn_state_connected_title');
 });
+
+// popup.js 目录 + 内容内搜索文案（window.i18nToc<名字>）：app 内由 popupTocI18nJs() 注入，扩展里由
+// i18n.js 的 POPUP_TOC_KEYS 装成 getter。按类守住：① 两边名字 → 键逐项一致（app 新加一条、扩展
+// 漏接就红）；② 扩展字典里这些键的值与 app 单一真相源 fushi/i18n_src/popup 逐语言一致（只能经
+// scripts/sync-app-popup-strings.mjs 派生）；③ 运行时 getter 跟着当前扩展语言走。
+const POPUP_INJECTION_DART = path.join(__dirname, '..', '..', 'fushi', 'lib', 'src', 'pages',
+  'implementations', 'popup_settings_injection.dart');
+
+function appTocNames() {
+  const src = fs.readFileSync(POPUP_INJECTION_DART, 'utf8');
+  const start = src.indexOf('String popupTocI18nJs(');
+  assert.ok(start >= 0, 'popup_settings_injection.dart 里找不到 popupTocI18nJs()');
+  const body = src.slice(start, src.indexOf('\n}\n', start));
+  return [...body.matchAll(/'(\w+)': t\.(\w+),/g)].map((m) => [m[1], m[2]]);
+}
+
+function extTocNames(i18n) {
+  return Object.keys(i18n.POPUP_TOC_KEYS).map((n) => [n, i18n.POPUP_TOC_KEYS[n]]);
+}
+
+test('popup 目录文案：扩展 POPUP_TOC_KEYS 与 app popupTocI18nJs() 名字和键逐项一致', () => {
+  const app = appTocNames();
+  assert.ok(app.length >= 24, 'popupTocI18nJs() 至少 24 项，实际 ' + app.length);
+  assert.deepStrictEqual(extTocNames(loadI18n().i18n).sort(), app.slice().sort(),
+    'app 新增 / 改了 window.i18nToc* 文案时，i18n.js 的 POPUP_TOC_KEYS 要同步');
+});
+
+test('popup 目录文案：扩展各语言字典的值与 fushi/i18n_src/popup 一致（由同步脚本派生）', () => {
+  const en = loadEn();
+  const keys = Object.values(loadI18n().i18n.POPUP_TOC_KEYS);
+  const tags = ['en'].concat(fs.readdirSync(LOCALES).filter((f) => f.endsWith('.json'))
+    .map((f) => f.replace(/\.json$/, '')));
+  const drift = [];
+  for (const tag of tags) {
+    const dict = tag === 'en' ? en : loadDict(tag);
+    const app = JSON.parse(fs.readFileSync(path.join(APP_I18N_SRC, 'popup', tag + '.json'), 'utf8'));
+    for (const k of keys) {
+      if (typeof app[k] !== 'string') drift.push(tag + ':' + k + ' app 侧缺键');
+      else if (dict[k] !== app[k]) drift.push(tag + ':' + k);
+    }
+  }
+  assert.deepStrictEqual(drift, [],
+    '跑 node tools/browser-extension/scripts/sync-app-popup-strings.mjs 从 app 真相源同步');
+});
+
+test('popup 目录文案：window.i18nToc* 跟当前扩展语言，占位符原样留给 popup.js 填', async () => {
+  const h = loadI18n({ stored: { appLocale: 'ja' } });
+  await flush();
+  const ja = loadDict('ja');
+  assert.strictEqual(h.sandbox.i18nTocDictMenuTitle, ja.popup_toc_dict_title);
+  assert.ok(h.sandbox.i18nTocDictMenuTitle.includes('{name}'));
+  assert.strictEqual(h.sandbox.i18nTocFoldedCount, ja.popup_find_folded);
+  h.set({ extensionLanguage: 'de' });
+  await flush();
+  assert.strictEqual(h.sandbox.i18nTocFindPlaceholder, loadDict('de').popup_find_placeholder);
+  for (const name of Object.keys(h.i18n.POPUP_TOC_KEYS)) {
+    const v = h.sandbox['i18nToc' + name];
+    assert.ok(typeof v === 'string' && v && !v.startsWith('popup_'), name + ' 没解析成文案: ' + v);
+  }
+});

@@ -562,12 +562,21 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             ),
             methods: _kPost,
           ),
+          // 查词弹窗内容内搜索的变形匹配（词元 + 原形），只读、不出音频 id。
+          _of(
+            const InterconnectPath.exact('/api/lookup/lemmas'),
+            f.lookup,
+            (InterconnectRequest r, FushiRemoteLookupService service) =>
+                _lookupRoutes.lemmas(r.raw, service),
+            methods: _kPost,
+          ),
           for (final String path in const <String>[
             '/api/lookup/dictionary',
             '/api/lookup/dictionary/styles',
             '/api/lookup/dictionary/media',
             '/api/lookup/audio',
             '/api/lookup/audio/list',
+            '/api/lookup/lemmas',
           ])
             _otherMethods(InterconnectPath.exact(path)),
           // `/api/lookup/` 下其余的路径不是端点 → 404（不落进 WebDAV 文件树）。

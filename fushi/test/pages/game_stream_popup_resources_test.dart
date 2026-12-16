@@ -135,6 +135,9 @@ class _StubResources implements DictionaryPopupResourceSource {
   Future<DictionaryPopupMedia?> mediaFile(String d, String p) async => null;
   @override
   Future<String?> wordAudioRef(WordAudioRequest request) async => null;
+
+  @override
+  Future<List<List<LemmaToken>>?> lemmaTokens(List<String> texts) async => null;
 }
 
 class _HostLookup implements GameStreamDictionaryLookup {

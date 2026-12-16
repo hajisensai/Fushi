@@ -849,6 +849,8 @@ const Map<ShortcutAction, String> popupScopeJsActionIds =
       ShortcutAction.popupPrevEntry: 'prev',
       ShortcutAction.popupMineEntry: 'mine',
       ShortcutAction.popupPlayAudio: 'audio',
+      ShortcutAction.popupToggleToc: 'toc',
+      ShortcutAction.popupOpenFind: 'find',
     };
 
 /// 按 [popupScopeJsActionIds] 把 dictionaryPopup scope 全部动作编码成 popup.js 的绑定表。
@@ -960,6 +962,32 @@ String popupMineShortcutHint(
   );
 }
 
+/// 目录按钮提示与目录菜单「在内容中搜索」行的按键显示（`window.__fushiPopupTocKeys`
+/// = `{toc, find}`）：取 [ShortcutAction.popupToggleToc] / [ShortcutAction.popupOpenFind]
+/// 当前的第一条键盘绑定，改键 / 清空后提示跟着变（清空 = 空串，popup.js 不写按了没反应的键）。
+/// 所有宿主都注入（app 内由 Dart 派发，显示的仍是同一张注册表）；没注入（浏览器扩展）
+/// 时 popup.js 用它内置的默认键。
+String popupTocKeyHintsJson(
+  FushiShortcutRegistry registry,
+  TargetPlatform platform,
+) {
+  String hint(ShortcutAction action) {
+    final List<InputBinding> keys = registry
+        .bindingsFor(action)
+        .keyboardBindings;
+    if (keys.isEmpty) return '';
+    return joinShortcutDisplayParts(
+      keys.first.displayPartsOn(platform),
+      platform: platform,
+    );
+  }
+
+  return jsonEncode(<String, String>{
+    'toc': hint(ShortcutAction.popupToggleToc),
+    'find': hint(ShortcutAction.popupOpenFind),
+  });
+}
+
 /// BUG-717 ③：[buildPopupStaticSettingsJs] 的产物 memo（按 options 组合分槽，
 /// in-app / mobile-external / global-lookup 三类调用方互不冲刷）。命中判据是
 /// 产物的**全部输入**的廉价投影：小串直接 ==（Dart == 先走 identical 短路）、
@@ -986,6 +1014,7 @@ class _PopupStaticSettingsMemo {
     required this.wheelBindingsJson,
     required this.popupKeyBindings,
     required this.mineShortcutHint,
+    required this.tocKeyHintsJson,
     required this.audioSourcesJson,
     required this.lookupAudioVolume,
     required this.localeTag,
@@ -1023,6 +1052,7 @@ class _PopupStaticSettingsMemo {
   final String wheelBindingsJson;
   final String popupKeyBindings;
   final String mineShortcutHint;
+  final String tocKeyHintsJson;
   final String audioSourcesJson;
   final String lookupAudioVolume;
   final String localeTag;
@@ -1120,6 +1150,10 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     appModel.shortcutRegistry,
     theme.platform,
     options.mineShortcutAction,
+  );
+  final String tocKeyHintsJson = popupTocKeyHintsJson(
+    appModel.shortcutRegistry,
+    theme.platform,
   );
   final PreferencesRepository prefs = appModel.prefsRepo;
   // ♪ / 自动朗读的渲染判据：已启用音频源 + 选过的 TTS 兜底声音（BUG-5944）。
@@ -1220,6 +1254,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       cached.wheelBindingsJson == wheelBindingsJson &&
       cached.popupKeyBindings == popupKeyBindings &&
       cached.mineShortcutHint == mineShortcutHint &&
+      cached.tocKeyHintsJson == tocKeyHintsJson &&
       cached.audioSourcesJson == audioSourcesJson &&
       cached.lookupAudioVolume == lookupAudioVolume &&
       cached.localeTag == localeTag &&
@@ -1344,6 +1379,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window.i18nMineRetryUnavailable = ${jsonEncode(t.popup_mine_retry_unavailable)};
     // 「＋」按钮的制卡快捷键提示；空串 = 本表面没有键盘制卡派发，不提示。
     window.i18nMineShortcutHint = ${jsonEncode(mineShortcutHint)};
+    window.__fushiPopupTocKeys = $tocKeyHintsJson;
     // BUG-1064：点已制卡 ✓ 的「卡片已在 Anki 中」操作面板归属。
     // true  = 宿主自己接了 `minedCardAction` JS handler，会弹 Flutter 居中对话框
     //         （dictionary_popup_webview 的三个 in-app 表面：app 内弹窗 / Android
@@ -1452,6 +1488,7 @@ ${popupTocI18nJs()}
     wheelBindingsJson: wheelBindingsJson,
     popupKeyBindings: popupKeyBindings,
     mineShortcutHint: mineShortcutHint,
+    tocKeyHintsJson: tocKeyHintsJson,
     audioSourcesJson: audioSourcesJson,
     lookupAudioVolume: lookupAudioVolume,
     localeTag: localeTag,

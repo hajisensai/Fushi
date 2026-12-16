@@ -97,7 +97,9 @@ abstract class HomeDictionarySearchDebug {
   Future<void> debugSearch(String term, {bool writeHistory});
 
   /// 直接走 HomeDictionaryPage 的生产 `_pushNestedPopup` 路径打开 app 内查词浮层。
-  Future<int> debugOpenPopup(String term);
+  /// [selectionRect] 是被查词的屏幕矩形（缺省为左上角附近的固定点），用来把浮卡摆到
+  /// 指定位置（如软键盘避让的真机复测要让卡片落在屏幕下半）。
+  Future<int> debugOpenPopup(String term, {Rect? selectionRect});
 
   /// 走同一条生产路径在当前栈顶之上再压一层**嵌套**浮层（不复用常驻热槽，与用户在
   /// 弹窗里点词的路径一致）。BUG-2039 ③ 的停驻 realm 接管只在这条路径上发生。
@@ -2054,11 +2056,12 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   }
 
   @override
-  Future<int> debugOpenPopup(String term) => _pushNestedPopup(
-    term,
-    const Rect.fromLTWH(180, 180, 24, 24),
-    reuseWarmSlot: true,
-  );
+  Future<int> debugOpenPopup(String term, {Rect? selectionRect}) =>
+      _pushNestedPopup(
+        term,
+        selectionRect ?? const Rect.fromLTWH(180, 180, 24, 24),
+        reuseWarmSlot: true,
+      );
 
   @override
   Future<int> debugOpenNestedPopup(String term) => _pushNestedPopup(

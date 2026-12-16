@@ -217,8 +217,54 @@
     }
   } catch (_) {}
 
+  // popup.js 目录 + 内容内搜索的文案：popup.js 经 __fushiTocText 读 window.i18nToc<名字>。app 内由
+  // popup_settings_injection.dart 的 popupTocI18nJs() 按 app 语言注入；扩展里在这里一次装成
+  // getter——content script、侧栏、嵌套弹层 iframe 都先装 i18n.js 再装 vendor/popup.js，三处同一
+  // 份，读到的永远是当前扩展语言（切语言即生效，宿主不必每次渲染前重写）。名字与键必须与
+  // popupTocI18nJs() 逐项一致，值由 scripts/sync-app-popup-strings.mjs 从 fushi/i18n_src/popup
+  // 派生（守卫 i18n.test.js）。值里的 {name} / {count} / {term} 是 popup.js 自己填的占位，原样保留。
+  var POPUP_TOC_KEYS = {
+    ButtonTip: 'popup_toc_button_tip',
+    AllMenuTitle: 'popup_toc_all_title',
+    DictMenuTitle: 'popup_toc_dict_title',
+    SearchInDict: 'popup_toc_search_in_dict',
+    SearchInContent: 'popup_toc_search_in_content',
+    SourceTags: 'popup_toc_source_tags',
+    SourceAnchors: 'popup_toc_source_anchors',
+    SourceLayout: 'popup_toc_source_layout',
+    NoStructure: 'popup_toc_no_structure',
+    ContextHint: 'popup_toc_context_hint',
+    ItemCount: 'popup_toc_item_count',
+    FindPlaceholder: 'popup_find_placeholder',
+    FindPrev: 'popup_find_prev',
+    FindNext: 'popup_find_next',
+    FindClose: 'popup_find_close',
+    ModeAll: 'popup_find_mode_all',
+    ModeHits: 'popup_find_mode_hits',
+    ScopeTitle: 'popup_find_scope_title',
+    ScopeAll: 'popup_find_scope_all',
+    ScopeEntry: 'popup_find_scope_entry',
+    HitCount: 'popup_find_hit_count',
+    OutOfScope: 'popup_find_out_of_scope',
+    NoMatches: 'popup_find_no_matches',
+    FoldedCount: 'popup_find_folded',
+  };
+  if (typeof window !== 'undefined' && g === window) {
+    Object.keys(POPUP_TOC_KEYS).forEach(function (name) {
+      var key = POPUP_TOC_KEYS[name];
+      try {
+        Object.defineProperty(g, 'i18nToc' + name, {
+          configurable: true,
+          enumerable: true,
+          get: function () { return t(key); },
+        });
+      } catch (_) {}
+    });
+  }
+
   g.fushiI18n = {
     SUPPORTED: SUPPORTED.slice(),
+    POPUP_TOC_KEYS: POPUP_TOC_KEYS,
     t: t,
     get locale() { return current; },
     get setting() { return setting; },

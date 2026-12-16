@@ -951,6 +951,15 @@
           return response && response.ok && Array.isArray(response.audioSources) ? response.audioSources : [];
         });
       }
+      if (name === 'popupLemmas') {
+        // 「内容内搜索」变形匹配：与 bridge-shim 同一条 background 消息（/api/lookup/lemmas）。
+        const payload = args[0] || {};
+        return sendRuntime({
+          type: 'lookupLemmas', texts: Array.isArray(payload.texts) ? payload.texts : [],
+        }).then(function (response) {
+          return { tokens: response && response.ok && Array.isArray(response.tokens) ? response.tokens : null };
+        });
+      }
       if (name === 'mineEntry') {
         return sendToTab({
           type: 'fushiSubtitleSidePanelMine', fields: args[0] || {}, cue: currentLookupCue,

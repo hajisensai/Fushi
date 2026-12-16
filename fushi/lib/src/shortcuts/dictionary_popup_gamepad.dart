@@ -31,6 +31,8 @@ class DictionaryPopupGamepadHooks {
     required this.mineFirstEntry,
     required this.playFirstAudio,
     required this.scrollBy,
+    this.toggleToc,
+    this.openFind,
     this.visibilityChanges,
   });
 
@@ -49,6 +51,14 @@ class DictionaryPopupGamepadHooks {
 
   /// 右摇杆连续滚动弹窗内容 [dy] CSS 像素（正=内容向下滚）。
   final Future<void> Function(double dy) scrollBy;
+
+  /// 开关总目录（popup.js `fushiPopupToggleToc`）。null = 该弹窗表面没有目录入口，
+  /// 动作不认领（输入交还下层）。
+  final Future<void> Function()? toggleToc;
+
+  /// 打开内容内搜索并把键盘焦点交进弹窗（popup.js `fushiPopupOpenFind`）。null = 该
+  /// 表面收不到键盘（游戏内查词卡片永不得焦），动作不认领。
+  final Future<void> Function()? openFind;
 
   /// [hasVisiblePopup] 可能变化时通知（弹窗栈 controller 自己；独立弹窗 WebView 的
   /// 「在不在台上」）。登记处据此维护 [DictionaryPopupGamepadRegistry.visible]，不轮询。

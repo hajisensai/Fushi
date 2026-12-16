@@ -78,6 +78,9 @@ function load(extraGlobals) {
       'findStep: __fushiFindStep,',
       'findScopeCount: __fushiFindScopeCount,',
       'tocReset: __fushiTocReset,',
+      'tocSchedule: __fushiTocSchedule,',
+      'tipWithKey: __fushiTocTipWithKey,',
+      'keyHint: __fushiTocKeyHint,',
     ].join('\n'),
   });
   return sb.window.__test;
@@ -417,6 +420,169 @@ function testBlocksAndCrumb() {
   assert.ok(container);
 }
 
+// 变形匹配：正文词形去重后一批问宿主（popupLemmas），按「查询词原形 ∩ 正文词元原形」命中，
+// 高亮落在真实词形整词上；宿主给不出时只做子串匹配。
+async function testLemmaMatching() {
+  const api = load();
+  const container = h('div', { id: 'entries-container' });
+  sb.document.body.appendChild(container);
+  const entryEl = h('div', { class: 'entry' });
+  entryEl.dataset.fushiEntryIdx = '0';
+  const body = h('div', { class: 'category-body' });
+  const details = h('details', { class: 'glossary-group' },
+    h('summary', { class: 'dict-label' }, h('span', { class: 'dict-name' }, 'D')));
+  details.open = true;
+  details.appendChild(h('div', { attrs: { 'data-dictionary': 'D' } },
+    h('div', {}, 'She took it. It was taken away. Taking part. Takeaway food.'),
+    h('div', {}, '猫がした。犬がする。')));
+  body.appendChild(details);
+  entryEl.appendChild(h('div', { class: 'glossary-section' }, body));
+  container.appendChild(entryEl);
+  sb.window.lookupEntries = [{ expression: 'take', deinflectionTrace: [] }];
+
+  const LEMMAS = { took: 'take', taken: 'take', Taking: 'take', take: 'take', Takeaway: 'takeaway', She: 'she', it: 'it', It: 'it', was: 'be', away: 'away', part: 'part', Part: 'part', food: 'food', する: 'する' };
+  const calls = [];
+  sb.window.flutter_inappwebview = {
+    callHandler(name, arg) {
+      if (name !== 'popupLemmas') return Promise.resolve(false);
+      calls.push(arg.texts.slice());
+      const tokens = arg.texts.map((t) => {
+        if (t === '猫がした') return [[0, 1, '猫'], [2, 2, 'する']];
+        if (t === '犬がする') return [[0, 1, '犬'], [2, 2, 'する']];
+        return LEMMAS[t] ? [[0, t.length, LEMMAS[t]]] : [];
+      });
+      return Promise.resolve({ tokens });
+    },
+  };
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  api.findOpen({ kind: 'all' });
+  const find = api.findState();
+  api.findQuery('take');
+  // 原形还没回来：先给子串结果（taken / Takeaway 里的 take；taking 不含 take）。
+  assert.strictEqual(find.hits.length, 2, 'substring first');
+  assert.strictEqual(calls.length, 1, 'query and all body units go in ONE batch');
+  assert.ok(calls[0].includes('take') && calls[0].includes('took') && calls[0].includes('猫がした'));
+  assert.strictEqual(new Set(calls[0]).size, calls[0].length, 'units are deduplicated');
+  await flush();
+  const text = find.blocks[0].bodyEl.textContent;
+  const words = find.hits.map((x) => text.slice(x.start, x.end));
+  eq(words, ['took', 'taken', 'Taking', 'Take'], 'whole inflected forms are highlighted; Takeaway keeps a substring hit');
+  assert.strictEqual(find.countEl.textContent.split(' / ')[1], '4');
+
+  // 同一次弹窗里换查询词：正文单元已缓存，只补问查询词本身。
+  api.findQuery('する');
+  assert.strictEqual(calls.length, 2);
+  eq(calls[1], ['する']);
+  await flush();
+  eq(find.hits.map((x) => text.slice(x.start, x.end)), ['した', 'する'], 'した matches する by lemma');
+
+  // 宿主给不出（预览 / 旧 app）：只做子串，且本次弹窗不再问。
+  api.tocReset();
+  sb.window.flutter_inappwebview = { callHandler() { calls.push('x'); return Promise.resolve(null); } };
+  api.findOpen({ kind: 'all' });
+  const find2 = api.findState();
+  api.findQuery('took');
+  await flush();
+  api.findQuery('taken');
+  await flush();
+  assert.strictEqual(calls.filter((c) => c === 'x').length, 1, 'gives up after one failed batch');
+  assert.strictEqual(find2.hits.length, 1);
+}
+
+// 长词条分块渲染：搜索条开着时后续分块到齐（往已有词典块里追加），命中按新正文重算。
+function testFindRerunsWhenChunksArrive() {
+  const api = load();
+  buildEntries();
+  api.findOpen({ kind: 'all' });
+  api.findQuery('place');
+  const find = api.findState();
+  const before = find.hits.length;
+  const block = find.blocks[0];
+  block.bodyEl.appendChild(h('div', {}, '4 a late chunk mentions place twice: place'));
+  api.tocSchedule();
+  assert.strictEqual(find.hits.length, before + 2, 'appended chunk text is searched after render completes');
+  api.tocReset();
+}
+
+// 目录 / 搜索键的唯一消费者：app 内宿主注入 __fushiPopupKeyBindings = null（Dart 经分派计划
+// 的弹窗覆盖层派发，键桥把按键交回 Flutter），JS 监听一下都不能动，否则同一次 T 开关两次；
+// app 外查词窗 / 扩展（未注入 → 内置默认 T / Ctrl+F / ⌘F）由 JS 自己处理。
+function testTocFindKeyOwnership() {
+  const key = (k, mods, target) => Object.assign({
+    key: k, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false,
+    isComposing: false, repeat: false, target: target || sb.document.body,
+    defaultPrevented: false,
+    preventDefault() { this.defaultPrevented = true; },
+    stopPropagation() {},
+  }, mods || {});
+  const press = (ev) => { (sb.document.listeners.keydown || []).slice().forEach((fn) => fn(ev)); return ev; };
+
+  // app 内：null → T / Ctrl+F 都不碰，留给 Dart。
+  load();
+  sb.window.__fushiPopupKeyBindings = null;
+  buildEntries();
+  let ev = press(key('t'));
+  assert.ok(sb.window.__fushiTocDebug.menu() === null, 'host-owned: T must not toggle the TOC in JS');
+  assert.strictEqual(ev.defaultPrevented, false);
+  ev = press(key('f', { ctrlKey: true }));
+  assert.ok(sb.window.__fushiTocDebug.find() === null, 'host-owned: Ctrl+F must not open find in JS');
+  assert.strictEqual(sb.window.__fushiTocKeyListener, undefined, 'no second key listener for T / Ctrl+F');
+  // Dart 走的统一执行体照常可用。
+  assert.strictEqual(sb.window.fushiPopupRunAction('toc'), true);
+  assert.ok(sb.window.__fushiTocDebug.menu(), 'runAction(toc) opens the contents menu');
+  assert.strictEqual(sb.window.fushiPopupRunAction('toc'), true);
+  assert.ok(sb.window.__fushiTocDebug.menu() === null, 'runAction(toc) closes it again');
+  assert.strictEqual(sb.window.fushiPopupRunAction('find'), true);
+  assert.ok(sb.window.__fushiTocDebug.find(), 'runAction(find) opens the search bar');
+  sb.window.__test.findClose();
+
+  // 扩展（未注入）：内置默认，T 开关目录、Ctrl+F / ⌘F 打开搜索；输入框里不抢。
+  load();
+  buildEntries();
+  ev = press(key('t'));
+  assert.ok(sb.window.__fushiTocDebug.menu(), 'default T opens the contents menu');
+  assert.strictEqual(ev.defaultPrevented, true);
+  press(key('t'));
+  assert.ok(sb.window.__fushiTocDebug.menu(), 'menu open: keys belong to the menu, T does not close it here');
+  sb.window.fushiPopupToggleToc();
+  assert.ok(sb.window.__fushiTocDebug.menu() === null);
+  const input = h('input', {});
+  sb.document.body.appendChild(input);
+  ev = press(key('t', {}, input));
+  assert.ok(sb.window.__fushiTocDebug.menu() === null, 'typing T in a field is left alone');
+  ev = press(key('f', { metaKey: true }));
+  assert.ok(sb.window.__fushiTocDebug.find(), 'default ⌘F opens find');
+  assert.strictEqual(ev.defaultPrevented, true);
+  sb.window.__test.findClose();
+  ev = press(key('f', { ctrlKey: true, shiftKey: true }));
+  assert.ok(sb.window.__fushiTocDebug.find() === null, 'modifiers must match exactly');
+
+  // app 外查词窗：用户改键后吃注入表；清空 = 关掉。
+  load();
+  sb.window.__fushiPopupKeyBindings = { mine: [], next: [], prev: [], audio: [], toc: [{ key: 'o', mods: [] }], find: [] };
+  buildEntries();
+  press(key('t'));
+  assert.ok(sb.window.__fushiTocDebug.menu() === null, 'rebound: T no longer toggles');
+  press(key('o'));
+  assert.ok(sb.window.__fushiTocDebug.menu(), 'rebound key toggles the TOC');
+  sb.window.fushiPopupToggleToc();
+  press(key('f', { ctrlKey: true }));
+  assert.ok(sb.window.__fushiTocDebug.find() === null, 'cleared find binding stays off');
+}
+
+// 目录 / 搜索键的提示跟着注册表走：宿主注入当前绑定，清空 = 不写键（连括号一起去掉）。
+function testKeyHints() {
+  const api = load();
+  assert.strictEqual(api.keyHint('toc'), 'T', 'extension default');
+  sb.window.__fushiPopupTocKeys = { toc: 'O', find: '' };
+  assert.strictEqual(api.keyHint('toc'), 'O');
+  assert.strictEqual(api.keyHint('find'), '');
+  assert.strictEqual(api.tipWithKey('Contents ({key})', 'O'), 'Contents (O)');
+  assert.strictEqual(api.tipWithKey('Contents ({key})', ''), 'Contents');
+  assert.strictEqual(api.tipWithKey('目录（{key}）', ''), '目录');
+}
+
 testTagsSource();
 testAnchorsSource();
 testLayoutSource();
@@ -427,4 +593,12 @@ testFindScopesAndCounts();
 testFoldAndClose();
 testUserSelectNoneFallsBackToMark();
 testBlocksAndCrumb();
-console.log('popup toc/search: all assertions passed');
+testFindRerunsWhenChunksArrive();
+testTocFindKeyOwnership();
+testKeyHints();
+testLemmaMatching().then(() => {
+  console.log('popup toc/search: all assertions passed');
+}, (e) => {
+  console.error(e);
+  process.exitCode = 1;
+});

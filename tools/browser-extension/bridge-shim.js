@@ -456,6 +456,21 @@ window.flutter_inappwebview = {
             return [];
           }
         })();
+      case 'popupLemmas':
+        // 「内容内搜索」变形匹配：经 background 向 server POST /api/lookup/lemmas，回
+        // {tokens}；旧 app / 失败 → tokens:null，popup.js 退回子串匹配。
+        return (async function () {
+          try {
+            var payload = args[0] || {};
+            var resp = await chrome.runtime.sendMessage({
+              type: 'lookupLemmas',
+              texts: Array.isArray(payload.texts) ? payload.texts : [],
+            });
+            return { tokens: resp && resp.ok && Array.isArray(resp.tokens) ? resp.tokens : null };
+          } catch (_) {
+            return { tokens: null };
+          }
+        })();
       case 'getDictAsset':
         // 带脚本词条的外链 <script src>：popup.js 的 __dictSandboxInlineScripts 经这里取源码、
         // 内联进扩展沙箱文档（沙箱里 connect-src 'none'，取不了）。与图片同一条词典媒体端点；

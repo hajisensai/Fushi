@@ -57,7 +57,14 @@ void main() {
       final Map<String, dynamic> cfg = decode(
         popupKeyBindingsJson(registryFor(TargetPlatform.windows)),
       );
-      expect(cfg.keys.toSet(), <String>{'mine', 'next', 'prev', 'audio'});
+      expect(cfg.keys.toSet(), <String>{
+        'mine',
+        'next',
+        'prev',
+        'audio',
+        'toc',
+        'find',
+      });
       expect(
         ShortcutAction.actionsForScope(ShortcutScope.dictionaryPopup).length,
         cfg.keys.length,

@@ -42,6 +42,8 @@ import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_dictionary/fushi_dictionary_core.dart'
+    show popupLemmasBridgeReply;
 
 /// Pushes a deferred-bridge reply back to the owning overlay window's JS realm
 /// (window.__fushiBridgeResolve via the channel's resolveBridge).
@@ -113,6 +115,18 @@ bool maybeHandleOverlayDeferredBridge({
         _resolveBridgeValue(message, resolveBridge, () {
           final Object? args = message['args'];
           return dictAssetBridgeReply(
+            args is List && args.isNotEmpty ? args.first : null,
+          );
+        }, fallback: null),
+      );
+      return true;
+    // 「内容内搜索」变形匹配：与 app 内弹窗同一个出口 [popupLemmasBridgeReply]；应用外
+    // 查词结果只来自本机，走本机词典引擎。
+    case 'popupLemmas':
+      unawaited(
+        _resolveBridgeValue(message, resolveBridge, () {
+          final Object? args = message['args'];
+          return popupLemmasBridgeReply(
             args is List && args.isNotEmpty ? args.first : null,
           );
         }, fallback: null),

@@ -26,6 +26,10 @@ abstract interface class DictionaryPopupResourceSource {
   /// 单词发音的可播放引用（URL / 本地文件路径）；没有返回 null。[request] 是整个
   /// 词条上下文（BUG-5946），原样交给结果所在的那台设备。
   Future<String?> wordAudioRef(WordAudioRequest request);
+
+  /// 弹窗「内容内搜索」变形匹配用的词元 + 原形（`popupLemmas` 桥）：一批文本一次问
+  /// 结果所在的那台设备的词典引擎。给不出返回 null（弹窗退回子串匹配）。
+  Future<List<List<LemmaToken>>?> lemmaTokens(List<String> texts);
 }
 
 /// [DictionaryPopupResourceSource.mediaFile] 的结果。
@@ -50,14 +54,19 @@ class RemoteDictionaryPopupResources implements DictionaryPopupResourceSource {
     )
     fetchMedia,
     required Future<String?> Function(WordAudioRequest request) fetchWordAudio,
+    required Future<List<List<LemmaToken>>?> Function(List<String> texts)
+    fetchLemmaTokens,
     this.mediaCacheMaxBytes = 16 * 1024 * 1024,
   }) : _fetchStyles = fetchStyles,
        _fetchMedia = fetchMedia,
-       _fetchWordAudio = fetchWordAudio;
+       _fetchWordAudio = fetchWordAudio,
+       _fetchLemmaTokens = fetchLemmaTokens;
 
   final Future<Map<String, String>> Function() _fetchStyles;
   final Future<DictionaryPopupMedia?> Function(String, String) _fetchMedia;
   final Future<String?> Function(WordAudioRequest) _fetchWordAudio;
+  final Future<List<List<LemmaToken>>?> Function(List<String>)
+  _fetchLemmaTokens;
 
   /// 媒体缓存的总字节上限（超出按最久未用淘汰）。
   final int mediaCacheMaxBytes;
@@ -159,4 +168,8 @@ class RemoteDictionaryPopupResources implements DictionaryPopupResourceSource {
   @override
   Future<String?> wordAudioRef(WordAudioRequest request) =>
       _fetchWordAudio(request);
+
+  @override
+  Future<List<List<LemmaToken>>?> lemmaTokens(List<String> texts) =>
+      _fetchLemmaTokens(texts);
 }

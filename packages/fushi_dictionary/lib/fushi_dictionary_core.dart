@@ -24,6 +24,7 @@ export 'src/language/merge_search_results.dart';
 export 'src/language/transform_description_i18n.dart';
 export 'src/lookup/dictionary_selection.dart';
 export 'src/lookup/local_lookup.dart';
+export 'src/lookup/lemma_tokens.dart';
 export 'src/lookup/lookup_document.dart';
 export 'src/lookup/lookup_text.dart';
 export 'src/lookup/tokenization_service.dart';

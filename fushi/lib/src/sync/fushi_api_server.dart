@@ -75,6 +75,7 @@ const Set<String> _kExtensionSeenPaths = <String>{
   '/api/lookup/dictionary',
   '/api/lookup/audio',
   '/api/lookup/audio/list',
+  '/api/lookup/lemmas',
   '/api/mine',
   '/api/duplicate',
   '/api/anki/open',
@@ -704,6 +705,8 @@ class FushiApiServer {
         return _routesFor(services).audioLookup(request, services.lookup);
       case '/api/lookup/audio/list':
         return _routesFor(services).audioList(request, services.lookup);
+      case '/api/lookup/lemmas':
+        return _routesFor(services).lemmas(request, services.lookup);
       case '/api/mine':
         return _miningOr404(
           _routesFor(services),

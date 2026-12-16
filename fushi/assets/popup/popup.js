@@ -2016,6 +2016,8 @@ const SELECTION_HTML_DROPPED_SELECTOR = [
     'style', 'link', 'img', 'picture', 'source', 'video', 'audio', 'canvas', 'track',
     'button', 'input', 'select', 'option', 'textarea', 'label', 'dialog',
     '.gloss-image-link', '[hidden]',
+    // 内容内搜索开着时插进正文的折叠提示行（只看命中模式），不是词典内容。
+    '.fushi-find-fold',
 ].join(',');
 
 // 屏幕 DOM 上的属性：只留描述外观的（class / style / lang / dir / data-sc-* 等词典
@@ -2048,6 +2050,14 @@ function sanitizeSelectionElementAttributes(element) {
 function sanitizeSelectionHtmlTree(root) {
     root.querySelectorAll(`${DICT_HTML_BLOCKED_SELECTOR},${SELECTION_HTML_DROPPED_SELECTOR}`)
         .forEach(node => node.remove());
+    // 内容内搜索在 user-select:none 文字上的高亮退路（<mark class="fushi-find-mark">）：
+    // 拆回纯文字，搜索高亮不跟着选区进卡片。
+    root.querySelectorAll('.fushi-find-mark').forEach(node => {
+        const parent = node.parentNode;
+        if (!parent) return;
+        while (node.firstChild) parent.insertBefore(node.firstChild, node);
+        node.remove();
+    });
     root.querySelectorAll('*').forEach(sanitizeSelectionElementAttributes);
 }
 
@@ -8439,24 +8449,26 @@ window.fushiPopupPlayFirstAudio = function() {
 // 查词弹窗 scope 的动作 id（Dart 侧唯一登记源是 popup_settings_injection.dart 的
 // popupScopeJsActionIds；注入表 __fushiPopupKeyBindings / __fushiPopupWheelBindings 的
 // 键就是它们）。数组序 = 同一输入命中多条时的判定优先序。
-const FUSHI_POPUP_ACTIONS = ['mine', 'next', 'prev', 'audio'];
+const FUSHI_POPUP_ACTIONS = ['mine', 'next', 'prev', 'audio', 'toc', 'find'];
 
 // 执行一个弹窗动作，同步返回是否真的执行了。键盘 / 滚轮监听与 app 外宿主的手柄转发
 // （global_lookup_host.js gamepadAction）共用这一个执行体，不各写一份分派：
 //   · next / prev：只有词条焦点真的移动了（'moved'）才算执行；单词条 / 已到首尾是
 //     'blocked'，返回 false，调用方把这一下交还给页面（滚轮照常滚动内容）；
 //   · mine / audio：点当前词条的既有按钮（三态 / 单飞门 / 查重全在按钮 onclick 里，
-//     绝不另起第二条桥）；没有可点的按钮返回 false。
+//     绝不另起第二条桥）；没有可点的按钮返回 false；
+//   · toc / find：开关总目录 / 打开内容内搜索（没有词条时返回 false）。app 内由 Dart 经
+//     DictionaryPopupWebViewState 调同两个入口，搜索还要把键盘焦点交进 WebView。
 window.fushiPopupRunAction = function(action) {
-    // 目录菜单开着：上 / 下一个词条的键（手柄十字键）改为在菜单里移动；搜索条开着：跳上 / 下一处命中。
-    if ((action === 'next' || action === 'prev') && __fushiTocMenu) {
-        return __fushiTocMenuMove(action === 'next' ? 1 : -1);
-    }
-    if ((action === 'next' || action === 'prev') && __fushiFind && __fushiFind.hits.length) {
-        return __fushiFindStep(action === 'next' ? 1 : -1);
-    }
+    // 目录菜单 / 搜索条开着时由它们先接（见 window.__fushiTocRouteAction）：执行体只认这一个
+    // 挂钩，不直接引用目录模块的状态——键盘监听被单独切出来执行时也不会因未定义而失效。
+    const routed = typeof window.__fushiTocRouteAction === 'function'
+        ? window.__fushiTocRouteAction(action) : undefined;
+    if (routed !== undefined) return routed;
     if (action === 'mine') return window.fushiPopupMineFirstEntry() === true;
     if (action === 'audio') return window.fushiPopupPlayFirstAudio() === true;
+    if (action === 'toc') return typeof window.fushiPopupToggleToc === 'function' && window.fushiPopupToggleToc() === true;
+    if (action === 'find') return typeof window.fushiPopupOpenFind === 'function' && window.fushiPopupOpenFind() === true;
     if ((action === 'next' || action === 'prev') &&
         typeof window.fushiFocusDictionaryEntryMove === 'function') {
         return window.fushiFocusDictionaryEntryMove(action) === 'moved';
@@ -8519,6 +8531,9 @@ const FUSHI_POPUP_KEY_DEFAULT_BINDINGS = {
     next: [],
     prev: [],
     audio: [],
+    // 目录 / 内容内搜索：Dart 出厂表是 T / Ctrl+F（macOS ⌘F）；扩展不知道平台，两个修饰键都认。
+    toc: [{ key: 't', mods: [] }],
+    find: [{ key: 'f', mods: ['ctrl'] }, { key: 'f', mods: ['meta'] }],
 };
 // 本次 keydown 命中哪个弹窗动作（FUSHI_POPUP_ACTIONS 之一）/ null。判据与滚轮那套同构：
 // 键名归一后相等，且修饰键集合全等（fushiPopupMatchAction）。
@@ -8552,6 +8567,10 @@ window.__fushiPopupKeyListener = function(e) {
     if (fushiPopupIsEditableTarget(e.target)) return;
     const action = fushiPopupKeyAction(e);
     if (!action) return;
+    // 目录 / 搜索：由目录模块判这一下归不归它（菜单开着时按键归菜单；扩展里本监听挂在宿主页
+    // document 上，只认来自弹窗内部的按键，否则弹窗开着时宿主页自己的 T / Ctrl+F 全被吞）。
+    if ((action === 'toc' || action === 'find') &&
+        !(typeof window.__fushiTocAcceptsKey === 'function' && window.__fushiTocAcceptsKey(e))) return;
     let handled = false;
     // 与滚轮同一执行体（fushiPopupRunAction）：词条到首尾、没有可点的按钮时返回 false，
     // 这一下交还给页面（不吞按键）。
@@ -12089,6 +12108,8 @@ const FUSHI_POPUP_WHEEL_DEFAULT_BINDINGS = {
     next: [{ dir: 'down', mods: ['alt'] }],
     prev: [{ dir: 'up', mods: ['alt'] }],
     audio: [],
+    toc: [],
+    find: [],
 };
 // 本次 wheel 事件命中哪个弹窗动作（FUSHI_POPUP_ACTIONS 之一）/ null。
 // 判据：deltaY 的符号给方向，修饰键集合全等（fushiPopupMatchAction）。裸滚轮永远留给
@@ -12885,6 +12906,24 @@ function __fushiTocText(name, fallback, params) {
     return s;
 }
 
+// 目录 / 搜索键的显示：宿主按注册表注入（window.__fushiPopupTocKeys，改键 / 清空后跟着变，
+// 清空 = 空串）；没注入（浏览器扩展）用本文件键盘监听的内置默认 T / Ctrl F（Mac ⌘F）。
+function __fushiTocKeyHint(action) {
+    const injected = window.__fushiPopupTocKeys;
+    if (injected && typeof injected[action] === 'string') return injected[action];
+    if (action === 'toc') return 'T';
+    const mac = typeof navigator !== 'undefined' &&
+        /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '');
+    return mac ? '⌘F' : 'Ctrl F';
+}
+
+// 「目录（{key}）」：没有键时连同括号一起去掉，不写一个按了没反应的键。
+function __fushiTocTipWithKey(template, key) {
+    const text = String(template || '');
+    if (key) return text.split('{key}').join(key);
+    return text.replace(/\s*[(（]\{key\}[)）]/g, '').split('{key}').join('').trim();
+}
+
 function __fushiTocPosOf(text) {
     const s = String(text || '');
     if (!s) return '';
@@ -13548,6 +13587,13 @@ function __fushiTocSchedule() {
     }
     __fushiTocWatchScroll();
     __fushiTocLoadSentence(generation);
+    // 搜索条在长词条分块渲染期间就开了：后续块（含往已有词典块里追加的分块）到齐后，
+    // 文字流缓存作废、按新正文重算命中，停在原来那处。
+    const find = __fushiFind;
+    if (find) {
+        find.flowGen++;
+        if (find.query) __fushiFindRun({ keepIndex: true });
+    }
     if (__fushiTocState.pending) return;
     __fushiTocState.pending = true;
     const idle = typeof requestIdleCallback === 'function'
@@ -13580,6 +13626,7 @@ function __fushiTocSchedule() {
 
 // 换词（renderPopup）：菜单、搜索条、小地图属于上一轮结果，一律收掉。
 function __fushiTocReset() {
+    __fushiLemma = null;
     __fushiTocCloseMenu();
     __fushiFindClose({ keepPosition: false, silent: true });
     __fushiTocState = null;
@@ -14107,7 +14154,7 @@ function __fushiTocOpenAllMenu(anchor) {
     const multiEntry = new Set(blocks.map((b) => b.entryIdx)).size > 1;
     const rows = [{
         kind: 'action', icon: 'search',
-        kbd: typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent || '') ? '⌘F' : 'Ctrl F',
+        kbd: __fushiTocKeyHint('find'),
         label: __fushiTocText('SearchInContent', 'Search in content…'),
         onActivate: () => { __fushiTocCloseMenu(); __fushiFindOpen({ kind: 'all' }); },
     }, { kind: 'sep' }];
@@ -14151,7 +14198,7 @@ function __fushiTocOpenAllMenu(anchor) {
     return true;
 }
 
-// 宿主顶栏按钮 / 词条头 ☰ / 键 T：开关总目录。
+// 宿主顶栏按钮 / 词条头 ☰ / 弹窗动作 toc（默认 T、手柄 Select）：开关总目录。
 window.fushiPopupToggleToc = function (anchor) {
     if (__fushiTocMenu && __fushiTocMenu.kind === 'all') { __fushiTocCloseMenu(); return true; }
     let a = anchor || null;
@@ -14177,7 +14224,7 @@ function buildTocButton() {
     button.setAttribute('aria-haspopup', 'menu');
     setButtonIcon(button, 'toc');
     if (__fushiPopupReducedMotion()) button.classList.add('no-motion');
-    setInlineButtonTip(button, __fushiTocText('ButtonTip', 'Contents (T)'));
+    setInlineButtonTip(button, __fushiTocTipWithKey(__fushiTocText('ButtonTip', 'Contents ({key})', { key: '{key}' }), __fushiTocKeyHint('toc')));
     return button;
 }
 
@@ -14349,6 +14396,96 @@ function __fushiFindPieces(flow, start, end) {
     return pieces;
 }
 
+// ---------- 变形匹配（搜 take 命中 took / taken，搜 する 命中 した）----------
+// 词形还原不在 JS 里另写一份：正文按「词」（字母 / 数字连续段，CJK 连续段整段）切成单元、
+// 去重后一批交给宿主（popupLemmas 桥：app 内 / 应用外覆盖窗走本机词典引擎，浏览器扩展经
+// /api/lookup/lemmas 问 app 或服务端），回每个单元的词元（UTF-16 区间 + 原形）。命中判据：
+// 查询词整词的原形集合 ∩ 正文词元的原形。结果按单元缓存到本次弹窗；分块渲染后到的新块、
+// 新查询词只补问缺的那部分。宿主给不出（预览、旧 app、没装词典）就只做子串匹配。
+const FUSHI_LEMMA_UNIT = /[\p{L}\p{M}\p{N}]+/gu;
+const FUSHI_LEMMA_BATCH_TEXTS = 5000;
+const FUSHI_LEMMA_BATCH_CHARS = 150000;
+var __fushiLemma = null;
+
+function __fushiLemmaState() {
+    const generation = window._renderGeneration;
+    if (!__fushiLemma || __fushiLemma.generation !== generation) {
+        __fushiLemma = { generation, off: false, tokens: new Map(), pending: new Set() };
+    }
+    return __fushiLemma;
+}
+
+function __fushiLemmaBridge() {
+    const bridge = window.flutter_inappwebview;
+    return bridge && typeof bridge.callHandler === 'function' ? bridge : null;
+}
+
+function __fushiLemmaUnits(text) {
+    const units = [];
+    FUSHI_LEMMA_UNIT.lastIndex = 0;
+    let m;
+    while ((m = FUSHI_LEMMA_UNIT.exec(text)) !== null) units.push({ text: m[0], start: m.index });
+    return units;
+}
+
+// 缺的单元一批（超上限再分几批）问宿主；回来后存进缓存并重跑当前搜索。
+function __fushiLemmaRequest(texts) {
+    const state = __fushiLemmaState();
+    const bridge = __fushiLemmaBridge();
+    if (state.off || !bridge) { state.off = true; return; }
+    const missing = [];
+    for (const t of texts) {
+        if (!state.tokens.has(t) && !state.pending.has(t)) { state.pending.add(t); missing.push(t); }
+    }
+    let batch = [];
+    let chars = 0;
+    const flush = () => {
+        if (!batch.length) return;
+        const sent = batch;
+        batch = [];
+        chars = 0;
+        const done = (reply) => {
+            if (__fushiLemma !== state) return;
+            for (const t of sent) state.pending.delete(t);
+            const tokens = reply && Array.isArray(reply.tokens) ? reply.tokens : null;
+            if (!tokens || tokens.length !== sent.length) { state.off = true; return; }
+            for (let i = 0; i < sent.length; i++) {
+                const list = Array.isArray(tokens[i]) ? tokens[i] : [];
+                state.tokens.set(sent[i], list.filter((t) => Array.isArray(t) && t.length === 3)
+                    .map((t) => ({ start: t[0] | 0, length: t[1] | 0, lemma: String(t[2]).toLowerCase() })));
+            }
+            if (__fushiFind && __fushiFind.query) __fushiFindRun({ keepIndex: true });
+        };
+        try {
+            Promise.resolve(bridge.callHandler('popupLemmas', { texts: sent }))
+                .then(done, () => done(null));
+        } catch (_) {
+            done(null);
+        }
+    };
+    for (const t of missing) {
+        if (batch.length >= FUSHI_LEMMA_BATCH_TEXTS || chars + t.length > FUSHI_LEMMA_BATCH_CHARS) flush();
+        batch.push(t);
+        chars += t.length;
+    }
+    flush();
+}
+
+// 查询词的原形集合：查询整串是一个词元时取它的原形；短语 / 宿主给不出时为空（只做子串）。
+function __fushiLemmaQuerySet(query) {
+    const state = __fushiLemmaState();
+    if (state.off) return null;
+    const q = String(query || '').trim();
+    if (!q) return null;
+    const units = __fushiLemmaUnits(q);
+    if (units.length !== 1 || units[0].text.length !== q.length) return null;
+    const tokens = state.tokens.get(q);
+    if (!tokens) return undefined;
+    const set = new Set();
+    for (const t of tokens) if (t.start === 0 && t.length === q.length) set.add(t.lemma);
+    return set.size ? set : null;
+}
+
 function __fushiFindCollect(blocks, query) {
     const q = String(query || '');
     const hits = [];
@@ -14358,17 +14495,46 @@ function __fushiFindCollect(blocks, query) {
         needle += l.length === ch.length ? l : ch;
     }
     needle = needle.trim() ? needle : '';
+    const state = needle ? __fushiLemmaState() : null;
+    // undefined = 查询词的原形还在路上（先出子串结果，回来再重跑）；null = 不做变形匹配。
+    let lemmas = needle ? __fushiLemmaQuerySet(q) : null;
+    const ask = [];
+    if (lemmas === undefined) { ask.push(q.trim()); lemmas = null; }
     for (const block of blocks) {
         block.hitCount = 0;
         if (!needle) continue;
         const flow = __fushiFindFlow(block);
+        const found = [];
+        if (lemmas) {
+            for (const unit of __fushiLemmaUnits(flow.text)) {
+                const tokens = state.tokens.get(unit.text);
+                if (!tokens) { ask.push(unit.text); continue; }
+                for (const t of tokens) {
+                    if (!lemmas.has(t.lemma)) continue;
+                    const start = unit.start + t.start;
+                    found.push({ start, end: start + t.length });
+                }
+            }
+        } else if (state && !state.off && ask.length) {
+            // 查询词的原形回来之前，顺手把正文单元一起问掉（同一批跨边界）。
+            for (const unit of __fushiLemmaUnits(flow.text)) if (!state.tokens.has(unit.text)) ask.push(unit.text);
+        }
+        // 子串命中：与变形命中重叠的让位给变形命中（高亮落在真实词形 took / taking 整词上）。
+        const covered = (a, b) => found.some((h) => a < h.end && b > h.start);
         let at = flow.lower.indexOf(needle);
+        const lemmaCount = found.length;
         while (at >= 0) {
-            hits.push({ block, start: at, end: at + needle.length, pieces: __fushiFindPieces(flow, at, at + needle.length) });
-            block.hitCount++;
+            const end = at + needle.length;
+            if (!lemmaCount || !covered(at, end)) found.push({ start: at, end });
             at = flow.lower.indexOf(needle, at + Math.max(1, needle.length));
         }
+        found.sort((a, b) => a.start - b.start);
+        for (const h of found) {
+            hits.push({ block, start: h.start, end: h.end, pieces: __fushiFindPieces(flow, h.start, h.end) });
+            block.hitCount++;
+        }
     }
+    if (ask.length && state && !state.off) __fushiLemmaRequest(Array.from(new Set(ask)));
     return hits;
 }
 
@@ -14667,12 +14833,17 @@ function __fushiFindRun(opts) {
     if (!find) return;
     __fushiFindClearPaint();
     __fushiFindClearFolds();
+    const prev = opts && opts.keepIndex && find.index >= 0 ? find.hits[find.index] : null;
     find.blocks = __fushiTocBlocks();
     find.hits = __fushiFindCollect(find.blocks, find.query);
     const scoped = __fushiFindScopedHits();
     find.index = scoped.length ? scoped[0] : -1;
-    // 从当前位置往下找第一处（视口里已经在看的那处优先），不总是跳回开头。
-    if (scoped.length && !(opts && opts.fromStart)) {
+    // 变形结果晚到的重跑：停在原来那处（或它所在位置之后的第一处），不把用户拽走。
+    const kept = prev ? scoped.find((i) => find.hits[i].block === prev.block && find.hits[i].end > prev.start) : undefined;
+    if (kept !== undefined) {
+        find.index = kept;
+    } else if (scoped.length && !(opts && opts.fromStart)) {
+        // 从当前位置往下找第一处（视口里已经在看的那处优先），不总是跳回开头。
         const scroller = __fushiTocScroller();
         const view = __fushiTocViewport(scroller);
         for (const i of scoped) {
@@ -14926,8 +15097,20 @@ function __fushiFindClose(opts) {
 
 window.fushiPopupOpenFind = function () { return __fushiFindOpen({ kind: 'all' }); };
 
-// 键：T 开关总目录，Ctrl/⌘+F 打开内容内搜索。输入框 / 组词期间 / 菜单开着时不抢；
-// 扩展里监听挂在宿主页 document 上，只认来自弹窗内部的按键（否则宿主页的 T / Ctrl+F 全被吞）。
+// 弹窗动作执行体（fushiPopupRunAction）的前置挂钩：目录菜单开着时上 / 下一个词条的键
+// （手柄十字键）改为在菜单里移动；搜索条开着且有命中时跳上 / 下一处命中。没接返回 undefined。
+window.__fushiTocRouteAction = function (action) {
+    if (action !== 'next' && action !== 'prev') return undefined;
+    const step = action === 'next' ? 1 : -1;
+    if (__fushiTocMenu) return __fushiTocMenuMove(step);
+    if (__fushiFind && __fushiFind.hits.length) return __fushiFindStep(step);
+    return undefined;
+};
+
+// 目录 / 内容内搜索的键（默认 T / Ctrl+F）是弹窗 scope 的两个动作（toc / find），与制卡等
+// 同一个键盘监听（__fushiPopupKeyListener）、同一张注入表：app 内注入 null 由 Dart 派发
+// （同一次按键不会让 JS 与 Flutter 各开关一次目录），app 外查词窗吃注入的绑定，扩展吃内置
+// 默认。扩展里监听挂在宿主页 document 上，只认来自弹窗内部的按键。
 function __fushiTocEventInPopup(e) {
     const root = window.__fushiRoot;
     if (!root) return true;
@@ -14935,27 +15118,9 @@ function __fushiTocEventInPopup(e) {
     return path.includes(root) || (root.host && path.includes(root.host));
 }
 
-window.__fushiTocKeyListener = function (e) {
-    if (!e || e.isComposing || e.repeat) return;
-    if (window.__fushiAudioMenuOpen === true || __fushiTocMenu) return;
-    const key = String(e.key || '').toLowerCase();
-    const mod = e.ctrlKey || e.metaKey;
-    const findKey = mod && !e.altKey && !e.shiftKey && key === 'f';
-    const tocKey = !mod && !e.altKey && !e.shiftKey && key === 't';
-    if (!findKey && !tocKey) return;
-    if (fushiPopupIsEditableTarget(e.target)) return;
-    const container = __fushiContainer();
-    if (!container || typeof container.querySelector !== 'function' || !container.querySelector('.entry')) return;
-    if (!__fushiTocEventInPopup(e)) return;
-    const handled = findKey ? __fushiFindOpen({ kind: 'all' }) : window.fushiPopupToggleToc();
-    if (handled) {
-        e.preventDefault();
-        e.stopPropagation();
-    }
+window.__fushiTocAcceptsKey = function (e) {
+    return !__fushiTocMenu && __fushiTocEventInPopup(e);
 };
-try {
-    document.addEventListener('keydown', window.__fushiTocKeyListener, true);
-} catch (_) { /* 无 document（node 单测直接 require 本文件）：跳过 */ }
 
 // 测试钩子（node 单测经 window.__test 取不到闭包里的 let，这里挂只读入口）。
 window.__fushiTocDebug = {

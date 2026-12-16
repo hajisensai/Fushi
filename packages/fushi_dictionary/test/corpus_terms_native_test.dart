@@ -130,6 +130,19 @@ void main() {
       expect(tokens[2], isEmpty);
     });
 
+    test('查词弹窗变形匹配（lemmaTokensFor）：同一条原生路径，took/went → 原形', () async {
+      final List<List<LemmaToken>>? tokens = await lemmaTokensFor(<String>[
+        'went',
+        '食べた',
+        '',
+      ]);
+      expect(tokens, isNotNull);
+      expect(tokens!, hasLength(3));
+      expect(tokens[0], <LemmaToken>[(start: 0, length: 4, lemma: 'go')]);
+      expect(tokens[1], <LemmaToken>[(start: 0, length: 3, lemma: '食べる')]);
+      expect(tokens[2], isEmpty);
+    });
+
     test('引擎里没装任何集合：不跑作业，返回 null', () async {
       await FushiDicts.withMappingsReleased(() async {
         bool ran = false;

@@ -1089,14 +1089,13 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     final ColorScheme effectiveCs = popupTheme.colorScheme;
     final fillColor = appModel.overrideDictionaryColor ?? effectiveCs.surface;
 
-    return Positioned(
+    // 与弹窗层同一落位原语：软键盘弹起时占位卡与弹窗卡一起避让（[KeyboardAvoidingPositioned]）。
+    return KeyboardAvoidingPositioned(
       // 占位层也要有稳定 key（与弹窗层的 ObjectKey(item) 配套）：barrier 插拔时
       // Stack 里 keyed 子项按 key 匹配，占位/弹窗层不会被按位置错配成对方。
       key: const ValueKey<String>('base-source-popup-loading-placeholder'),
-      left: pos.left,
-      top: pos.top,
-      width: pos.width,
-      height: pos.height,
+      rect: pos,
+      screen: screen,
       // 查询中：卡壳先铺上，加载指示器（MD3 Expressive 变形 / Apple 菊花 / 墨水屏
       // 沙漏）150ms 后才露出——快查询只看到卡壳一闪而过、不闪转圈；绝不画「未找到」。
       child: FushiPopupSurface(

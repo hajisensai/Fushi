@@ -30,6 +30,7 @@ void main() {
             },
             fetchMedia: (String d, String p) async => null,
             fetchWordAudio: (WordAudioRequest request) async => null,
+            fetchLemmaTokens: (List<String> texts) async => null,
           );
 
       expect(resources.dictionaryStyles, isEmpty);
@@ -63,6 +64,7 @@ void main() {
           },
           fetchMedia: (String d, String p) async => null,
           fetchWordAudio: (WordAudioRequest request) async => null,
+          fetchLemmaTokens: (List<String> texts) async => null,
         );
     await expectLater(
       resources.prefetchStyles(resultFrom(<String>['明鏡'])),
@@ -91,6 +93,7 @@ void main() {
               );
             },
             fetchWordAudio: (WordAudioRequest request) async => null,
+            fetchLemmaTokens: (List<String> texts) async => null,
             mediaCacheMaxBytes: 8,
           );
 
@@ -135,6 +138,7 @@ void main() {
         );
         return 'https://desk/api/lookup/audio/file?id=x';
       },
+      fetchLemmaTokens: (List<String> texts) async => null,
     );
     expect(
       await resources.wordAudioRef(
@@ -144,5 +148,28 @@ void main() {
     );
     // 整个词条上下文原样交给远端（BUG-5946）：词典名是那台设备的词典。
     expect(asked, <String>['猫/ねこ/D']);
+  });
+
+  test('lemma tokens are asked of the remote source in one batch', () async {
+    final List<List<String>> asked = <List<String>>[];
+    final RemoteDictionaryPopupResources resources =
+        RemoteDictionaryPopupResources(
+          fetchStyles: () async => const <String, String>{},
+          fetchMedia: (String d, String p) async => null,
+          fetchWordAudio: (WordAudioRequest request) async => null,
+          fetchLemmaTokens: (List<String> texts) async {
+            asked.add(texts);
+            return <List<LemmaToken>>[
+              <LemmaToken>[(start: 0, length: 4, lemma: 'take')],
+            ];
+          },
+        );
+    final List<List<LemmaToken>>? tokens = await resources.lemmaTokens(<String>[
+      'took',
+    ]);
+    expect(asked, <List<String>>[
+      <String>['took'],
+    ]);
+    expect(tokens!.single.single.lemma, 'take');
   });
 }

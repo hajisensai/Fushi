@@ -202,7 +202,7 @@
   "popup_source_text_collapse": "Collapse source text",
   "popup_source_text_expand": "Expand source text",
   "popup_toc_all_title": "Contents",
-  "popup_toc_button_tip": "Contents (T)",
+  "popup_toc_button_tip": "Contents ({key})",
   "popup_toc_context_hint": "Related to the sentence",
   "popup_toc_dict_title": "Contents of {name}",
   "popup_toc_item_count": "{count} items",

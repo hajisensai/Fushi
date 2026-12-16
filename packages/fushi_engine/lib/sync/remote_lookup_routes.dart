@@ -3,6 +3,8 @@ import 'dart:math';
 import 'dart:typed_data';
 import 'package:fushi_anki/fushi_anki_core.dart' show AnkiOpenWordOutcome;
 
+import 'package:fushi_dictionary/fushi_dictionary_core.dart'
+    show LemmaToken, lemmaTokensToJson, parseLemmaTokensRequest;
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';
@@ -249,6 +251,26 @@ class RemoteLookupRoutes {
       'type': 'audioResult',
       'url': url.toString(),
       'contentType': found.contentType,
+    });
+  }
+
+  /// 查词弹窗变形匹配：`POST /api/lookup/lemmas`（请求体 `{texts:[…]}`）→
+  /// `{type:'lemmaTokens', tokens:[[[start, length, lemma], …], …] | null}`。service 没实现
+  /// [FushiRemoteLemmaService]、请求超限或引擎给不出时 `tokens` 为 null（弹窗退回子串匹配）。
+  Future<shelf.Response> lemmas(
+    shelf.Request request,
+    FushiRemoteLookupService service,
+  ) async {
+    final Map<String, dynamic>? body = await readJsonObjectBody(request);
+    if (body == null) return shelf.Response(400, body: 'Invalid JSON');
+    final List<String>? texts = parseLemmaTokensRequest(body);
+    final List<List<LemmaToken>>? tokens =
+        texts == null || service is! FushiRemoteLemmaService
+        ? null
+        : await (service as FushiRemoteLemmaService).lemmaTokens(texts);
+    return jsonResponse(<String, Object?>{
+      'type': 'lemmaTokens',
+      ...lemmaTokensToJson(tokens),
     });
   }
 

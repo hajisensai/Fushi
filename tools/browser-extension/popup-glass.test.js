@@ -117,6 +117,11 @@ test('墨水屏（--fushi-glass: 0）两个钩子都不在（同一弹窗上切�
   assert.strictEqual(q.hostAttrs['data-fushi-glass'], 'light');
 });
 
+// 浮在弹窗真内容之上的部件，背后有真内容可模糊，自带材质是有意例外（不是卡片材质）：
+// 「选择音频源」菜单、目录菜单、内容内搜索条、滚动时粘顶的词典标题行。整条规则一起剔除。
+const FLOATING_CHROME_RULES =
+  /[^{}]*(?:\.fushi-audio-menu|\.fushi-toc-menu|\.fushi-find-bar|\.dict-label\.fushi-stuck)[^{}]*\{[^}]*\}/g;
+
 // 取出 content.css 里玻璃 @supports 段（花括号配平）。
 function glassSupportsBlock(css) {
   const start = css.indexOf('@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)))');
@@ -150,7 +155,7 @@ test('content.css：玻璃样式整段在 @supports 内，数值与 Flutter 侧�
   // 例外两类：「选择音频源」菜单（.fushi-audio-menu.is-glass / .is-eink）自带材质；共享 popup.css 的
   // 强调色段 `:where(html.fushi-apple, .fushi-glass) …` 只给标签 / 按钮上主题主色，不碰材质。
   const outside = css.replace(block, '').replace(/\/\*[\s\S]*?\*\//g, '')
-    .replace(/\.fushi-audio-menu[^{]*\{[^}]*\}/g, '')
+    .replace(FLOATING_CHROME_RULES, '')
     // theme.css 重根进来的玻璃兼容层只用 backdrop-filter 当 @supports 的**条件**（判断内核支不支持），
     // 块里只有 token、不挂任何材质，不算泄漏。
     .replace(/@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)/g, '@supports not (x)');
@@ -179,7 +184,7 @@ function assertGlassHooksAreAccentOnly(css, where) {
 test('共享 popup.css 不含卡片材质（app 内弹窗的玻璃由 Flutter 画，文档里无可模糊的内容）', () => {
   const popupCss = fs.readFileSync(POPUP_CSS, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
     // 音频源菜单浮在同一文档的词条之上，背后有真内容可模糊，是本条的有意例外。
-    .replace(/\.fushi-audio-menu[^{]*\{[^}]*\}/g, '')
+    .replace(FLOATING_CHROME_RULES, '')
     // theme.css 重根进来的玻璃兼容层只用 backdrop-filter 当 @supports 的**条件**（判断内核支不支持），
     // 块里只有 token、不挂任何材质，不算泄漏。
     .replace(/@supports not \(\(backdrop-filter: blur\(1px\)\) or \(-webkit-backdrop-filter: blur\(1px\)\)\)/g, '@supports not (x)');

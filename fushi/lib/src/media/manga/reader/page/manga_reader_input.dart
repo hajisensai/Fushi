@@ -71,13 +71,15 @@ enum MangaReaderInputAction {
   readAloudPrevious,
   readAloudNext,
 
-  /// 查词弹窗自己的四个动作（[ShortcutScope.dictionaryPopup]：下 / 上一个词条、制卡、
-  /// 发音）。漫画计划里弹窗覆盖层排在页面层之后，只有本页没占的键才落到这里；由输入
+  /// 查词弹窗自己的动作（[ShortcutScope.dictionaryPopup]：下 / 上一个词条、制卡、
+  /// 发音、目录、内容内搜索）。漫画计划里弹窗覆盖层排在页面层之后，只有本页没占的键才落到这里；由输入
   /// controller 在可见弹窗上执行（BUG-5968，与手柄同一个执行体）。
   popupNextEntry,
   popupPrevEntry,
   popupMineEntry,
   popupPlayAudio,
+  popupToggleToc,
+  popupOpenFind,
 }
 
 /// [MangaReaderInputAction] 里查词弹窗动作 ↔ [ShortcutAction] 的一一对应（两个方向都从
@@ -88,6 +90,8 @@ const Map<ShortcutAction, MangaReaderInputAction> kMangaPopupInputActions =
       ShortcutAction.popupPrevEntry: MangaReaderInputAction.popupPrevEntry,
       ShortcutAction.popupMineEntry: MangaReaderInputAction.popupMineEntry,
       ShortcutAction.popupPlayAudio: MangaReaderInputAction.popupPlayAudio,
+      ShortcutAction.popupToggleToc: MangaReaderInputAction.popupToggleToc,
+      ShortcutAction.popupOpenFind: MangaReaderInputAction.popupOpenFind,
     };
 
 /// 一次键盘平移移动的视口比例。按比例而非像素，1080p 与 4K 手感一致。

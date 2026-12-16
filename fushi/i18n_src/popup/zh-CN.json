@@ -202,7 +202,7 @@
   "popup_source_text_collapse": "折叠原文",
   "popup_source_text_expand": "展开原文",
   "popup_toc_all_title": "总目录",
-  "popup_toc_button_tip": "目录（T）",
+  "popup_toc_button_tip": "目录（{key}）",
   "popup_toc_context_hint": "与原句有关",
   "popup_toc_dict_title": "{name} 的目录",
   "popup_toc_item_count": "{count} 项",
