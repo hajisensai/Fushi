@@ -64,7 +64,8 @@ import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/srs_profile_departure.dart';
 import 'package:fushi_engine/srs/srs_profile_link.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
-import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
+import 'package:fushi_srs/fushi_srs.dart' show SrsCore, SrsKernelOp;
+import 'package:path/path.dart' as p;
 
 /// 两次「进入复习 tab」触发之间的最小间隔。
 const Duration kSrsSyncMinInterval = Duration(seconds: 60);
@@ -2202,8 +2203,8 @@ class SrsSyncScheduler {
 
   /// Rebuilds this profile's SRS collection into a fresh clean collection from
   /// the current effective projection (excluding rejected/untrusted held
-  /// deletes and purges), wipes the old collection's `fushi-srs/<oldDir>` on
-  /// sync locations, and triggers a sync round to upload the clean collection.
+  /// deletes and purges), uploads the new collection first, and only wipes the
+  /// old collection's `fushi-srs/<oldDir>` once the upload succeeds.
   Future<SrsSyncNowResult> rebuildCleanCollectionAndSync() async {
     if (_halted) return const SrsSyncNowResult(ran: 0);
     final SrsDbStore? store = await _readStore();
@@ -2217,13 +2218,17 @@ class SrsSyncScheduler {
     )).map;
     final String? oldDir = res['oldDir'] as String?;
     _onDataChanged();
-    await wipeAllRemoteSrs(dir: oldDir);
-    return syncNow();
+    final SrsSyncNowResult uploaded = await syncNow();
+    if (oldDir != null && uploaded.ran > 0 && uploaded.errors.isEmpty) {
+      await wipeAllRemoteSrs(dir: oldDir);
+    }
+    return uploaded;
   }
 
-  /// Discards ONLY this profile's local SRS collection (preserving books,
-  /// dictionaries, and settings) and adopts the remote candidate [uid] from
-  /// [conflict], then pulls the remote collection.
+  /// Pulls the remote candidate [uid] into an isolated staging store first,
+  /// exports & verifies it locally, and ONLY then discards this profile's old
+  /// local SRS collection (preserving books, dictionaries, and settings) and
+  /// imports the staged collection. If pulling fails, local SRS is untouched.
   Future<SrsSyncNowResult> replaceLocalWithRemote(
     SrsProfileConflict conflict,
     String uid,
@@ -2241,19 +2246,65 @@ class SrsSyncScheduler {
           '(${conflict.localUid} -> ${store.profileUid})',
         );
       }
-      await store.sync2Command(SrsKernelOp.profilePurge, <String, Object?>{
-        'profile': store.profileUid,
-      });
-      await store.sync2Command(SrsKernelOp.identity, <String, Object?>{
-        'profile': store.profileUid,
-        'now': _clock().millisecondsSinceEpoch,
-      });
-      await linker.adopt(
-        store,
-        uid,
-        within: backend,
-        directoryKey: conflict.directoryKey,
+      final Directory stageDir = await Directory.systemTemp.createTemp(
+        'fushi_srs_stage_',
       );
+      SrsCore? stageCore;
+      SrsDbStore? stageStore;
+      try {
+        stageCore = SrsCore.open(stageDir.path);
+        stageStore = await SrsDbStore.open(
+          core: stageCore,
+          profileUid: store.profileUid,
+          deviceId: store.deviceId,
+          engine: store.engine,
+        );
+        await linker.adopt(
+          stageStore,
+          uid,
+          within: backend,
+          directoryKey: conflict.directoryKey,
+        );
+        final SrsSync2Report stageReport = await _runRoundOn(
+          backend,
+          stageStore,
+          conflict.directoryKey,
+          locationKey: _locationKey?.call(conflict.directoryKey),
+        );
+        if (stageReport.error != null || stageReport.errors.isNotEmpty) {
+          throw StateError(
+            'staging pull failed: '
+            '${stageReport.error ?? stageReport.errors.first}',
+          );
+        }
+        final String stageOpsPath = p.join(stageDir.path, 'stage.ops.bin');
+        final Map<String, Object?> manifest = await stageStore.sync2ExportOps(
+          stageOpsPath,
+        );
+        await stageStore.close();
+        stageStore = null;
+        await stageCore.close();
+        stageCore = null;
+
+        await store.sync2Command(SrsKernelOp.profilePurge, <String, Object?>{
+          'profile': store.profileUid,
+        });
+        await store.sync2ImportOps(
+          path: stageOpsPath,
+          manifest: manifest,
+          confirmed: true,
+        );
+      } finally {
+        await stageStore?.close();
+        await stageCore?.close();
+        try {
+          if (stageDir.existsSync()) {
+            await stageDir.delete(recursive: true);
+          }
+        } catch (_) {
+          // Best-effort temp cleanup.
+        }
+      }
       if (identical(profileConflict, conflict) ||
           profileConflict?.directoryKey == conflict.directoryKey) {
         profileConflict = null;
