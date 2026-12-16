@@ -80,6 +80,8 @@
   "onboarding_features_setup_title": "Thiết lập tiếp theo",
   "onboarding_features_title": "Bạn sẽ dùng những gì?",
   "onboarding_finish_body": "Bạn có thể mở lại hướng dẫn này bất cứ lúc nào từ Cài đặt → Hệ thống.",
+  "onboarding_finish_feedback_desc": "Use Feedback on the Home toolbar, or Settings → System → About → Feedback, to report problems or suggest features. You can attach screenshots, a screen recording and logs; you'll be notified when the developers reply.",
+  "onboarding_finish_feedback_title": "Hit a problem or have an idea? Tell us",
   "onboarding_finish_import_desc": "Trên trang Ôn tập, chạm Nhập ở thanh trên cùng và chọn tệp .apkg hoặc .colpkg đã xuất từ Anki.",
   "onboarding_finish_import_title": "Mang bộ thẻ Anki của bạn vào",
   "onboarding_finish_next_title": "Các bước tiếp theo",

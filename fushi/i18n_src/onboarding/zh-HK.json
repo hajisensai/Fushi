@@ -80,6 +80,8 @@
   "onboarding_features_setup_title": "接下來設定",
   "onboarding_features_title": "你想用 Fushi 做甚麼",
   "onboarding_finish_body": "之後隨時可以在「設定 → 系統」重新打開本引導。",
+  "onboarding_finish_feedback_desc": "點首頁頂欄的「意見回饋」按鈕，或在「設定 → 系統 → 關於 → 意見回饋」裡提交問題和建議，可以附截圖、錄影和日誌；開發者回覆後會通知你。",
+  "onboarding_finish_feedback_title": "遇到問題或有想法？告訴我們",
   "onboarding_finish_import_desc": "在「複習」頁頂欄點「匯入」，選擇從 Anki 匯出的 .apkg 或 .colpkg 檔案。",
   "onboarding_finish_import_title": "匯入已有的 Anki 牌組",
   "onboarding_finish_next_title": "下一步",

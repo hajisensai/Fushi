@@ -80,6 +80,8 @@
   "onboarding_features_setup_title": "Sırada kurulacaklar",
   "onboarding_features_title": "Neleri kullanacaksınız?",
   "onboarding_finish_body": "Bu rehberi istediğiniz zaman Ayarlar → Sistem'den yeniden açabilirsiniz.",
+  "onboarding_finish_feedback_desc": "Use Feedback on the Home toolbar, or Settings → System → About → Feedback, to report problems or suggest features. You can attach screenshots, a screen recording and logs; you'll be notified when the developers reply.",
+  "onboarding_finish_feedback_title": "Hit a problem or have an idea? Tell us",
   "onboarding_finish_import_desc": "Tekrar sayfasında üst çubuktaki İçe aktar'a dokun ve Anki'den dışa aktarılmış bir .apkg veya .colpkg dosyası seç.",
   "onboarding_finish_import_title": "Anki destelerini getir",
   "onboarding_finish_next_title": "Sonraki adımlar",
