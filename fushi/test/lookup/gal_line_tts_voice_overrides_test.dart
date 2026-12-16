@@ -275,6 +275,7 @@ void main() {
           (
             String text, {
             required String? presetId,
+            required String? language,
             required TtsCancelToken cancel,
           }) async {
             synthesized.add((text: text, presetId: presetId));
@@ -287,7 +288,7 @@ void main() {
           if (!c.isCompleted) c.complete(false);
         }
       },
-      maxInputLength: (_) => 140,
+      maxInputLength: (_, _) => 140,
     );
 
     setUp(() {

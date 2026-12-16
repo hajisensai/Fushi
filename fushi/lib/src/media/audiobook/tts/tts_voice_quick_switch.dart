@@ -153,7 +153,9 @@ Future<TtsVoiceQuickSwitchChoice?> showTtsVoiceQuickSwitch(
   final TtsMediaVoice? media = scope == null
       ? null
       : services.voiceForMedia(scope);
-  final TtsVoicePreset? defaultPreset = services.store.activePreset();
+  final TtsVoicePreset? defaultPreset = scope == null
+      ? services.store.activePreset()
+      : services.defaultForMedia(scope);
   final String? activeId = media?.preset.id ?? defaultPreset?.id;
   final bool hasOwnVoice =
       media != null && media.source != TtsVoiceSource.defaultVoice;

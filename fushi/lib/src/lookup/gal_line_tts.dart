@@ -14,7 +14,9 @@
 ///
 /// 默认声音分层（[GalLineTtsSettings.voiceFor]）：规则指定的声音 > 按游戏 >
 /// 按语言 > 全局默认 > 跟随「朗读声音」。同时玩日语和中文游戏时按语言 / 按游戏
-/// 自动换声音，不用来回手动切。
+/// 自动换声音，不用来回手动切。一层都没点名时（`voiceFor` 返回 null），播放侧按
+/// 这一局的内容语言取默认声音：「朗读声音」读得了这门语言就用它，否则换成这门
+/// 语言的声音（`tts_language_default_voice.dart`）。
 library;
 
 import 'dart:convert';

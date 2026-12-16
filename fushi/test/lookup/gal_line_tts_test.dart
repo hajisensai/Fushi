@@ -320,6 +320,7 @@ void main() {
           (
             String text, {
             required String? presetId,
+            required String? language,
             required TtsCancelToken cancel,
           }) async {
             synthesized.add(text);
@@ -337,7 +338,7 @@ void main() {
           if (!c.isCompleted) c.complete(false);
         }
       },
-      maxInputLength: (_) => 140,
+      maxInputLength: (_, _) => 140,
     );
 
     setUp(() {
@@ -492,11 +493,12 @@ void main() {
             (
               String text, {
               required String? presetId,
+              required String? language,
               required TtsCancelToken cancel,
             }) async => throw const GalLineTtsUnavailable('no_voice'),
         playToEnd: (String path, double volume, double speed) async => true,
         stopPlayback: () async {},
-        maxInputLength: (_) => 140,
+        maxInputLength: (_, _) => 140,
       );
       player.onLatestLine(_line('1', '雨。'));
       await pumpEventQueue();
