@@ -14,8 +14,8 @@ import 'package:fushi_server/src/commands/dict_commands.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-/// `dict ls / add / rm`：参数解析与退出码、`--json` 形状、导入落盘形状（假导入器），
-/// 有 libfushidicts_ffi 时再用真导入器端到端跑一遍。
+/// `dict ls / add / rm`：参数解析与退出码、导入落盘形状（假导入器）。
+/// 真导入与 JSON 契约由 built_cli_test.dart 在独立进程中验证。
 void main() {
   late Directory tmp;
   late File config;
@@ -96,32 +96,6 @@ void main() {
           ]),
         ),
         66,
-      );
-    });
-
-    test('dict ls --json：空库输出 []；dict rm 不存在的词典 → 1', () async {
-      final _Captured out = await _capture(
-        () => runFushiServerCli(<String>[
-          '-c',
-          config.path,
-          'dict',
-          'ls',
-          '--json',
-        ]),
-      );
-      expect(out.code, 0);
-      expect(jsonDecode(out.stdout.trim()), <Object>[]);
-      expect(
-        await _quiet(
-          () => runFushiServerCli(<String>[
-            '-c',
-            config.path,
-            'dict',
-            'rm',
-            'Nope',
-          ]),
-        ),
-        1,
       );
     });
   });
@@ -383,116 +357,10 @@ void main() {
       expect(sanitizeDictionaryTitle('a/b'), 'b');
     });
   });
-
-  // libfushidicts_ffi 是硬依赖（登记表 host_test_lib）：缺库这条直接失败，不 skip。
-  test('端到端：dict add 真导入 → dict ls 列出 → dict rm 删除', () async {
-    final File zip = File(p.join(tmp.path, 'cli.zip'));
-    final Archive archive = Archive();
-    void add(String name, Object json) {
-      final List<int> bytes = utf8.encode(jsonEncode(json));
-      archive.addFile(ArchiveFile(name, bytes.length, bytes));
-    }
-
-    add('index.json', <String, Object>{
-      'title': 'CliDict',
-      'revision': '1',
-      'sourceLanguage': 'ja',
-      'format': 3,
-    });
-    add('term_bank_1.json', <Object>[
-      <Object>[
-        '食べる',
-        'たべる',
-        'v1',
-        'v1',
-        100,
-        <String>['to eat'],
-        1,
-        '',
-      ],
-    ]);
-    zip.writeAsBytesSync(ZipEncoder().encode(archive)!);
-
-    final _Captured added = await _capture(
-      () => runFushiServerCli(<String>[
-        '-c',
-        config.path,
-        'dict',
-        'add',
-        zip.path,
-        '--json',
-      ]),
-    );
-    expect(added.code, 0, reason: added.stderr);
-    final Map<String, dynamic> outcome = Map<String, dynamic>.from(
-      jsonDecode(added.stdout.trim()) as Map,
-    );
-    expect(outcome['name'], 'CliDict');
-    expect(outcome['termCount'], 1);
-
-    final _Captured listed = await _capture(
-      () => runFushiServerCli(<String>[
-        '-c',
-        config.path,
-        'dict',
-        'ls',
-        '--json',
-      ]),
-    );
-    final List<dynamic> rows =
-        jsonDecode(listed.stdout.trim()) as List<dynamic>;
-    expect(rows.single, containsPair('name', 'CliDict'));
-    expect(rows.single, containsPair('present', true));
-    // 原生导入器写回的 index.json 带着 sourceLanguage，进了 metadataJson。
-    expect(rows.single, containsPair('language', 'ja'));
-
-    expect(
-      await _quiet(
-        () => runFushiServerCli(<String>[
-          '-c',
-          config.path,
-          'dict',
-          'rm',
-          'CliDict',
-        ]),
-      ),
-      0,
-    );
-    final _Captured after = await _capture(
-      () => runFushiServerCli(<String>[
-        '-c',
-        config.path,
-        'dict',
-        'ls',
-        '--json',
-      ]),
-    );
-    expect(jsonDecode(after.stdout.trim()), <Object>[]);
-    FushiDicts.nativeLibraryPath = null;
-  });
 }
 
-class _Captured {
-  _Captured(this.code, this.stdout, this.stderr);
-  final int code;
-  final String stdout;
-  final String stderr;
-}
-
-Future<int> _quiet(Future<int> Function() body) async =>
-    (await _capture(body)).code;
-
-/// 把 stdout / stderr 截进内存（CLI 命令直接写 `stdout`）。
-Future<_Captured> _capture(Future<int> Function() body) async {
-  final _Sink out = _Sink();
-  final _Sink err = _Sink();
-  final int code = await IOOverrides.runZoned(
-    body,
-    stdout: () => out,
-    stderr: () => err,
-  );
-  return _Captured(code, out.buffer.toString(), err.buffer.toString());
-}
+Future<int> _quiet(Future<int> Function() body) =>
+    IOOverrides.runZoned(body, stdout: () => _Sink(), stderr: () => _Sink());
 
 class _Sink implements Stdout {
   final StringBuffer buffer = StringBuffer();

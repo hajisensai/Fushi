@@ -35,9 +35,8 @@ void main() {
     return h;
   }
 
-  test('缺词典原生库：dict add 经 CLI 总出口退 69，stderr 点名库与修法（不导入）', () async {
+  Future<CommandHarness> dictHarness() async {
     final CommandHarness h = await harness(withConfig: false);
-    final Directory tmp = h.tmp;
     final File config = h.configFile;
     expect(
       await runFushiServerCli(<String>[
@@ -49,6 +48,93 @@ void main() {
       ]),
       0,
     );
+    return h;
+  }
+
+  // --json redirects file descriptor 1 for the whole POSIX process. Never
+  // redirect the test runner: concurrent suites need its JSON event stream.
+  Future<ProcessResult> dict(CommandHarness h, String exe, List<String> args) =>
+      Process.run(exe, <String>[
+        '-c',
+        h.configFile.path,
+        'dict',
+        ...args,
+      ], stdoutEncoding: utf8);
+
+  test('dict ls --json：空库输出 []；dict rm 不存在的词典 → 1', () async {
+    final CommandHarness h = await dictHarness();
+    final String exe = await installFushiServerCli(
+      await template,
+      p.join(h.tmp.path, 'cli'),
+    );
+    final ProcessResult out = await dict(h, exe, <String>['ls', '--json']);
+    expect(out.exitCode, 0, reason: '${out.stderr}');
+    expect(jsonDecode(out.stdout as String), <Object>[]);
+    expect((await dict(h, exe, <String>['rm', 'Nope'])).exitCode, 1);
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  // libfushidicts_ffi 是硬依赖（登记表 host_test_lib）：缺库这条直接失败，不 skip。
+  test('端到端：dict add 真导入 → dict ls 列出 → dict rm 删除', () async {
+    final CommandHarness h = await dictHarness();
+    final String exe = await installFushiServerCli(
+      await template,
+      p.join(h.tmp.path, 'cli'),
+    );
+    final Directory tmp = h.tmp;
+    final File zip = File(p.join(tmp.path, 'cli.zip'));
+    final Archive archive = Archive();
+    void add(String name, Object json) {
+      final List<int> bytes = utf8.encode(jsonEncode(json));
+      archive.addFile(ArchiveFile(name, bytes.length, bytes));
+    }
+
+    add('index.json', <String, Object>{
+      'title': 'CliDict',
+      'revision': '1',
+      'sourceLanguage': 'ja',
+      'format': 3,
+    });
+    add('term_bank_1.json', <Object>[
+      <Object>[
+        '食べる',
+        'たべる',
+        'v1',
+        'v1',
+        100,
+        <String>['to eat'],
+        1,
+        '',
+      ],
+    ]);
+    zip.writeAsBytesSync(ZipEncoder().encode(archive)!);
+
+    final ProcessResult added = await dict(h, exe, <String>[
+      'add',
+      zip.path,
+      '--json',
+    ]);
+    expect(added.exitCode, 0, reason: '${added.stderr}');
+    final Map<String, dynamic> outcome =
+        jsonDecode(added.stdout as String) as Map<String, dynamic>;
+    expect(outcome['name'], 'CliDict');
+    expect(outcome['termCount'], 1);
+    final ProcessResult listed = await dict(h, exe, <String>['ls', '--json']);
+    expect(listed.exitCode, 0, reason: '${listed.stderr}');
+    final List<dynamic> rows =
+        jsonDecode(listed.stdout as String) as List<dynamic>;
+    expect(rows.single, containsPair('name', 'CliDict'));
+    expect(rows.single, containsPair('present', true));
+    expect(rows.single, containsPair('language', 'ja'));
+    expect((await dict(h, exe, <String>['rm', 'CliDict'])).exitCode, 0);
+    final ProcessResult after = await dict(h, exe, <String>['ls', '--json']);
+    expect(after.exitCode, 0, reason: '${after.stderr}');
+    expect(jsonDecode(after.stdout as String), <Object>[]);
+  }, timeout: const Timeout(Duration(minutes: 10)));
+
+  test('缺词典原生库：dict add 经 CLI 总出口退 69，stderr 点名库与修法（不导入）', () async {
+    final CommandHarness h = await dictHarness();
+    final Directory tmp = h.tmp;
+    final File config = h.configFile;
     // FUSHI_DICTS_LIB 是进程环境，测试进程里改不了：起一个子进程跑真正的 CLI 入口。子进程用
     // `dart build cli` 的产物（见 built_cli.dart：JIT 子进程的 sqlite3 映射来自共享的
     // `.dart_tool/native_assets.yaml`，会指向已删除的临时目录，开库先 255 退出、到不了词典库），
