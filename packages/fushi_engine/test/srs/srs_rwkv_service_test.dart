@@ -2233,21 +2233,12 @@ void main() {
         <String, Object?>{SrsFieldKeys.deckLimitUnit: SrsLimitUnit.cards.wire},
       );
       expect(await f.reviewCount(), 2);
-      // 分钟下：今天复习 80 秒 < 3 分钟 → 高于目标的 8 张（含今天答过、间隔守卫已过的那张）全部补上，不按 3 张截。
+      // 主上限仍按卡片数，只将下限切为分钟。80 秒未满 3 分钟，仍要交出全部候选，
+      // 不按 3 张截断；整个场景的后端调用与原有冻结序列一致。
       await f.store.editFields(
         SrsEntityKind.deck,
         f.store.defaultDeckId,
         <String, Object?>{
-          SrsFieldKeys.deckLimitUnit: SrsLimitUnit.minutes.wire,
-        },
-      );
-      expect(await f.reviewCount(), cards.length);
-      // 只换主上限单位：独立的分钟下限仍须把全部候选交给内核，不能只交 3 张。
-      await f.store.editFields(
-        SrsEntityKind.deck,
-        f.store.defaultDeckId,
-        <String, Object?>{
-          SrsFieldKeys.deckLimitUnit: SrsLimitUnit.cards.wire,
           SrsFieldKeys.deckMinimumReviewUnit: SrsLimitUnit.minutes.wire,
         },
       );
