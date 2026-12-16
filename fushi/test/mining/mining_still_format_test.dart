@@ -47,7 +47,9 @@ class _FakeRepo implements BaseAnkiRepository {
     if (cover != null && File(cover).existsSync()) {
       _coverAtImport[cover] = File(cover).readAsBytesSync();
     }
-    return const MineOutcome.success(noteId: 1);
+    return const MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 1),
+    );
   }
 
   @override

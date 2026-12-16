@@ -2,7 +2,8 @@ import 'dart:convert';
 
 import 'package:drift/drift.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi_anki/fushi_anki_core.dart' show SubtitleTrackTexts;
+import 'package:fushi_anki/fushi_anki_core.dart'
+    show AnkiNoteHandle, SubtitleTrackTexts;
 import 'package:fushi_core/fushi_core.dart';
 
 /// `web_mine_queue`（schema v90）的读写：网页播放器观看时入队、重放时按书取待办、
@@ -137,12 +138,12 @@ class WebMineQueueStore {
   /// 行不在了，[warning]（网页档重放时「没录到音频」「片段合成失败退回封面」之类，卡
   /// 照样建成但缺东西）就没有列可写，改记一条诊断日志，带上行 id 与 [noteId]：用户反馈
   /// 「卡没声音」时凭它对得上是哪张卡、当时缺了什么。[noteId] 本身不必留——卡已在 Anki 里。
-  Future<void> markDone(int id, {int? noteId, String? warning}) async {
+  Future<void> markDone(int id, {AnkiNoteHandle? note, String? warning}) async {
     await remove(id);
     if (warning != null && warning.isNotEmpty) {
       ErrorLogService.instance.logDiagnostic(
         'web_mine_queue.markDone',
-        'row $id mined with warnings: $warning (noteId: ${noteId ?? 'none'})',
+        'row $id mined with warnings: $warning (note: ${note ?? 'none'})',
       );
     }
   }

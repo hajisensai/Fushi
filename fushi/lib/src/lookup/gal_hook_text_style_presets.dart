@@ -106,6 +106,13 @@ class GalHookTextStyle {
           p.setGalHookTextLineHeight(v as double),
     ),
     GalHookTextStyleField._(
+      'gal_hook_text_continuation_indent',
+      PreferencesRepository.galHookTextContinuationIndentDefault,
+      (PreferencesRepository p) => p.galHookTextContinuationIndent,
+      (PreferencesRepository p, Object v) =>
+          p.setGalHookTextContinuationIndent(v as double),
+    ),
+    GalHookTextStyleField._(
       'gal_hook_text_bold',
       true,
       (PreferencesRepository p) => p.galHookTextBold,

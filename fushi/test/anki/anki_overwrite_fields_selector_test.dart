@@ -21,15 +21,16 @@ class _FakeRepo extends BaseAnkiRepository {
   bool numberedFields = false;
 
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async => <String, String>{
-    'Expression': '仕業',
-    'Sentence': '旧句',
-    'Picture': '',
-    if (numberedFields) 'Sentence2': '',
-  };
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async =>
+      <String, String>{
+        'Expression': '仕業',
+        'Sentence': '旧句',
+        'Picture': '',
+        if (numberedFields) 'Sentence2': '',
+      };
 
   @override
-  Future<String?> overwriteNoteTypeName(int noteId) async => 'Lapis';
+  Future<String?> overwriteNoteTypeName(AnkiNoteHandle note) async => 'Lapis';
 
   @override
   Future<AnkiFetchResult> fetchConfiguration() async =>
@@ -63,7 +64,7 @@ Future<void> _pump(
         home: Scaffold(
           body: AnkiOverwriteFieldsSelector(
             repo: repo,
-            noteId: 1,
+            note: AnkiNoteHandle(collection: 'test', noteId: 1),
             onNothingSelectedChanged: reports.add,
             onAppendContextChanged: appendReports?.add,
           ),

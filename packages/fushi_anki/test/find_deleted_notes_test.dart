@@ -19,6 +19,12 @@ class _NotesService extends AnkiConnectService {
 
   final List<List<int>> queries = <List<int>>[];
 
+  /// 此刻 Anki 打开的 profile（拍板台 pr5240a：句柄只在这份收藏里复核）。
+  String profile = 'User 1';
+
+  @override
+  Future<String> activeProfile() async => profile;
+
   @override
   Future<Map<int, Map<String, String>>> notesInfoMany(List<int> noteIds) async {
     queries.add(List<int>.from(noteIds));
@@ -32,6 +38,20 @@ class _NotesService extends AnkiConnectService {
     };
   }
 }
+
+/// localhost:8765 上 profile「User 1」那份收藏里的句柄。
+AnkiNoteHandle _h(int id, {String profile = 'User 1'}) => AnkiNoteHandle(
+  collection: AnkiNoteHandle.ankiConnectCollection(
+    host: 'localhost',
+    port: 8765,
+    profile: profile,
+  ),
+  noteId: id,
+);
+
+Set<AnkiNoteHandle> _hs(Iterable<int> ids) => <AnkiNoteHandle>{
+  for (final int id in ids) _h(id),
+};
 
 class _Repo extends AnkiConnectRepository {
   _Repo({required AnkiConnectService service}) : super(service: service);
@@ -55,32 +75,32 @@ void main() {
   group('BUG-1799 findDeletedNotes 只报「确认已删除」', () {
     test('Anki 应答里缺席的 note 被判为已删除', () async {
       final service = _NotesService(present: <int>{11, 33});
-      final Set<int> deleted = await _Repo(
+      final Set<AnkiNoteHandle> deleted = await _Repo(
         service: service,
-      ).findDeletedNotes(<int>{11, 22, 33});
-      expect(deleted, <int>{22}, reason: '只有 22 不在应答里，它才是被用户删掉的那张');
+      ).findDeletedNotes(_hs(<int>{11, 22, 33}));
+      expect(deleted, _hs(<int>{22}), reason: '只有 22 不在应答里，它才是被用户删掉的那张');
     });
 
     test('全部都还在时返回空集（一个徽章都不该清）', () async {
       final service = _NotesService(present: <int>{11, 22});
-      final Set<int> deleted = await _Repo(
+      final Set<AnkiNoteHandle> deleted = await _Repo(
         service: service,
-      ).findDeletedNotes(<int>{11, 22});
+      ).findDeletedNotes(_hs(<int>{11, 22}));
       expect(deleted, isEmpty);
     });
 
     test('一次批量往返查完，不是每个 id 一次', () async {
       final service = _NotesService(present: <int>{1, 2, 3});
-      await _Repo(service: service).findDeletedNotes(<int>{3, 1, 2});
+      await _Repo(service: service).findDeletedNotes(_hs(<int>{3, 1, 2}));
       expect(service.queries.length, 1, reason: '常数 1 次往返，不随 id 数增长');
       expect(service.queries.single, <int>[1, 2, 3], reason: '排序后送出，便于复现');
     });
 
     test('空输入不打网络', () async {
       final service = _NotesService();
-      final Set<int> deleted = await _Repo(
+      final Set<AnkiNoteHandle> deleted = await _Repo(
         service: service,
-      ).findDeletedNotes(<int>{});
+      ).findDeletedNotes(_hs(<int>{}));
       expect(deleted, isEmpty);
       expect(service.queries, isEmpty);
     });
@@ -91,9 +111,9 @@ void main() {
         present: <int>{},
         failure: const SocketExceptionStub(),
       );
-      final Set<int> deleted = await _Repo(
+      final Set<AnkiNoteHandle> deleted = await _Repo(
         service: service,
-      ).findDeletedNotes(<int>{11, 22});
+      ).findDeletedNotes(_hs(<int>{11, 22}));
       expect(deleted, isEmpty, reason: 'Anki 没开着时必须一张都不清，否则满屏徽章会被误清空');
     });
 
@@ -101,16 +121,43 @@ void main() {
       final service = _NotesService(
         failure: StateError('AnkiConnect: model not found'),
       );
-      final Set<int> deleted = await _Repo(
+      final Set<AnkiNoteHandle> deleted = await _Repo(
         service: service,
-      ).findDeletedNotes(<int>{7});
+      ).findDeletedNotes(_hs(<int>{7}));
       expect(deleted, isEmpty);
+    });
+  });
+
+  // 拍板台 pr5240a：note id 只在签发它的那份收藏里有意义。别的 profile / 地址、收藏
+  // 不明的句柄，这里查不到也不等于被删——一律不报、也不拿去问 Anki。
+  group('只复核当前那份收藏的句柄', () {
+    test('别的 profile 的同号笔记不被判删除，也不发查询', () async {
+      final service = _NotesService(present: <int>{});
+      final Set<AnkiNoteHandle> deleted = await _Repo(service: service)
+          .findDeletedNotes(<AnkiNoteHandle>{
+            _h(11, profile: 'User 2'),
+            const AnkiNoteHandle(collection: null, noteId: 12),
+          });
+      expect(deleted, isEmpty);
+      expect(service.queries, isEmpty);
+    });
+
+    test('混在一起时只查、只报当前收藏那几张', () async {
+      final service = _NotesService(present: <int>{11});
+      final Set<AnkiNoteHandle> deleted = await _Repo(service: service)
+          .findDeletedNotes(<AnkiNoteHandle>{
+            _h(11),
+            _h(22),
+            _h(22, profile: 'User 2'),
+          });
+      expect(deleted, <AnkiNoteHandle>{_h(22)});
+      expect(service.queries.single, <int>[11, 22]);
     });
   });
 
   group('BUG-1799 基类默认降级', () {
     test('拿不到 note 存在性的后端恒返回空集（保持旧 latch 行为）', () async {
-      expect(await _DegradedRepo().findDeletedNotes(<int>{1, 2}), isEmpty);
+      expect(await _DegradedRepo().findDeletedNotes(_hs(<int>{1, 2})), isEmpty);
     });
   });
 }

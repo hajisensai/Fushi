@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "ไม่มีการจับคู่ฟิลด์ใดตรงกับประเภทโน้ตที่เลือก Anki จึงปฏิเสธบัตรนี้ เปิด ตั้งค่า Anki เพื่อจับคู่ฟิลด์ใหม่ หรือใช้ 'สร้างเด็ค Lapis'",
   "anki_error_first_field_empty": "ฟิลด์แรกของประเภทโน้ตที่เลือกว่างอยู่ และ Anki ไม่รับโน้ตแบบนั้น โปรดจับคู่ฟิลด์ให้มันใน ตั้งค่า Anki",
   "anki_error_http": "ไม่สามารถส่งออกไปยัง Anki: เกิดข้อผิดพลาด HTTP ขณะติดต่อ AnkiConnect",
+  "anki_error_note_collection_changed": "Anki has switched to another collection (app, profile or address) since this card was made, so nothing was changed. Look the word up again to find the card.",
   "anki_error_overwrite_fields_empty": "ฟิลด์ที่เลือกให้เขียนทับว่างทั้งหมดสำหรับการ์ดนี้ จึงไม่มีการเปลี่ยนแปลง ปรับ ฟิลด์ที่จะเขียนทับ หากจำเป็น",
   "anki_error_overwrite_no_fields_selected": "ไม่ได้เลือกฟิลด์ใดใน ฟิลด์ที่จะเขียนทับ จึงไม่มีการเปลี่ยนแปลง เลือกอย่างน้อยหนึ่งฟิลด์ก่อน",
   "anki_error_paired_device_mine_failed": "การ์ดไปถึงเซิร์ฟเวอร์ Fushi Interconnect แล้ว แต่ Anki บนอุปกรณ์นั้นสร้างการ์ดไม่ได้: $reason",

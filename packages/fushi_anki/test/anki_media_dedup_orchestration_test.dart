@@ -17,6 +17,9 @@ import 'support/fake_anki_search.dart';
 /// **首次请求时**才构造的，所以子类覆写掉所有用到的方法就等于一个不触网的
 /// 假 Anki；媒体目录用真的临时目录 + 真的文件，删除是真删。
 class _FakeAnkiConnectService extends AnkiConnectService {
+  /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   _FakeAnkiConnectService({
     required this.mediaDirPath,
     required this.notes,

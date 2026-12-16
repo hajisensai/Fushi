@@ -29,7 +29,9 @@ class _StubRepo extends BaseAnkiRepository {
   Future<MineOutcome> mineEntry({
     required String rawPayloadJson,
     required AnkiMiningContext context,
-  }) async => const MineOutcome.success(noteId: 1);
+  }) async => const MineOutcome.success(
+    note: AnkiNoteHandle(collection: 'test', noteId: 1),
+  );
 
   @override
   Future<AnkiSettings> loadSettings() async => const AnkiSettings(

@@ -22,7 +22,9 @@ class _FakeRepo implements BaseAnkiRepository {
     required AnkiMiningContext context,
   }) async {
     minedContext = context;
-    return const MineOutcome.success(noteId: 1);
+    return const MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 1),
+    );
   }
 
   @override

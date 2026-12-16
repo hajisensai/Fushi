@@ -6,6 +6,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart'
     show createScratchTemp, scratchRootDirectory;
 import 'package:fushi_platform/fushi_channels.dart';
+import 'support/ankidroid_channel_fakes.dart';
 
 /// BUG-827 回归守卫：安卓阅读器制卡书籍封面缺失。
 ///
@@ -81,7 +82,7 @@ void main() {
               // 原生实现回传媒体在 collection 内的真实文件名；这里回 preferredName 足够。
               return args['preferredName'] as String;
             case 'addNote':
-              return true;
+              return ankiDroidAddNoteReply(1);
             default:
               fail('Unexpected AnkiDroid channel call: ${call.method}');
           }

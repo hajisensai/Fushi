@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "Nessuna delle tue mappature dei campi corrisponde al tipo di nota selezionato, perciò Anki ha rifiutato la carta. Apri Impostazioni Anki per rimappare i campi, oppure usa 'Crea mazzo Lapis'.",
   "anki_error_first_field_empty": "Il primo campo del tipo di nota selezionato è vuoto e Anki rifiuta una nota di questo tipo. Mappagli un campo in Impostazioni Anki.",
   "anki_error_http": "Impossibile esportare in Anki: errore HTTP durante la connessione ad AnkiConnect.",
+  "anki_error_note_collection_changed": "Anki has switched to another collection (app, profile or address) since this card was made, so nothing was changed. Look the word up again to find the card.",
   "anki_error_overwrite_fields_empty": "I campi scelti per la sovrascrittura sono tutti vuoti per questa carta, quindi non è stato modificato nulla. Se serve, modifica Campi da sovrascrivere.",
   "anki_error_overwrite_no_fields_selected": "Nessun campo è selezionato in Campi da sovrascrivere, quindi non è stato modificato nulla. Seleziona prima almeno un campo.",
   "anki_error_paired_device_mine_failed": "La carta ha raggiunto il server Fushi Interconnect, ma Anki su quel dispositivo non è riuscito a crearla: $reason",

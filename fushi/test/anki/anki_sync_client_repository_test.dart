@@ -193,7 +193,7 @@ void main() {
     expect(outcome.result, MineResult.duplicate);
     expect(helper.added, isEmpty);
     expect(await repo.isDuplicate('猫', ''), isTrue);
-    expect((await repo.findMatchingNotes('猫', '')).single.noteId, 1);
+    expect((await repo.findMatchingNotes('猫', '')).single.note.noteId, 1);
   });
 
   test('没登录：制卡报稳定错误码，不抛', () async {

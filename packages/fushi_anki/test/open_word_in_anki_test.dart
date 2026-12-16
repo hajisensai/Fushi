@@ -490,28 +490,32 @@ void main() {
   /// `findNotesByContent` 都传 `models:[当前笔记类型]`），两者同源，不存在本 bug。
   group('BUG-2051 基类默认实现（AnkiDroid 车道）', () {
     test('多张命中打开最近一张（note id 最大），不弹选择框', () async {
-      final _IdOnlyRepo repo = _IdOnlyRepo(const <MinedNoteRef>[
-        MinedNoteRef(noteId: 200, preview: 'older'),
-        MinedNoteRef(noteId: 300, preview: 'newest'),
+      final _IdOnlyRepo repo = _IdOnlyRepo(<MinedNoteRef>[
+        MinedNoteRef(note: _droid(200), preview: 'older'),
+        MinedNoteRef(note: _droid(300), preview: 'newest'),
       ]);
       expect(await repo.openWordInAnki('語', ''), AnkiOpenWordOutcome.opened);
-      expect(repo.openedNoteId, 300);
+      // 打开的是那张笔记的完整句柄（拍板台 pr5240a），不是裸 id。
+      expect(repo.openedNote, _droid(300));
     });
 
     test('一张都没有 → noMatch，不调打开', () async {
       final _IdOnlyRepo repo = _IdOnlyRepo(const <MinedNoteRef>[]);
       expect(await repo.openWordInAnki('語', ''), AnkiOpenWordOutcome.noMatch);
-      expect(repo.openedNoteId, isNull);
+      expect(repo.openedNote, isNull);
     });
 
     test('打开失败 → failed（不冒充成功）', () async {
-      final _IdOnlyRepo repo = _IdOnlyRepo(const <MinedNoteRef>[
-        MinedNoteRef(noteId: 7),
+      final _IdOnlyRepo repo = _IdOnlyRepo(<MinedNoteRef>[
+        MinedNoteRef(note: _droid(7)),
       ], openSucceeds: false);
       expect(await repo.openWordInAnki('語', ''), AnkiOpenWordOutcome.failed);
     });
   });
 }
+
+AnkiNoteHandle _droid(int id) =>
+    AnkiNoteHandle(collection: 'com.ichi2.anki', noteId: id);
 
 /// 只会「按 note id 打开」的后端替身（AnkiDroid 形状）。
 class _IdOnlyRepo extends BaseAnkiRepository {
@@ -519,7 +523,7 @@ class _IdOnlyRepo extends BaseAnkiRepository {
 
   final List<MinedNoteRef> matches;
   final bool openSucceeds;
-  int? openedNoteId;
+  AnkiNoteHandle? openedNote;
 
   @override
   Future<List<MinedNoteRef>> findMatchingNotes(
@@ -528,8 +532,8 @@ class _IdOnlyRepo extends BaseAnkiRepository {
   ) async => matches;
 
   @override
-  Future<bool> openNoteInAnki(int noteId) async {
-    openedNoteId = noteId;
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) async {
+    openedNote = note;
     return openSucceeds;
   }
 

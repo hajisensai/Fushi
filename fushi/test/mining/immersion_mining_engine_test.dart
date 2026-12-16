@@ -28,18 +28,22 @@ class _FakeRepo implements BaseAnkiRepository {
     coverLengthAtImport = cover != null && File(cover).existsSync()
         ? File(cover).lengthSync()
         : null;
-    return const MineOutcome.success(noteId: 42);
+    return const MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 42),
+    );
   }
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
-    updatedNoteId = noteId;
+    updatedNoteId = note.noteId;
     minedContext = context;
-    return const MineOutcome.success(noteId: 99);
+    return const MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 99),
+    );
   }
 
   @override
@@ -169,7 +173,9 @@ void main() {
                 required AnkiMiningContext context,
               }) async {
                 edited = context;
-                return const MineOutcome.success(noteId: 77);
+                return const MineOutcome.success(
+                  note: AnkiNoteHandle(collection: 'test', noteId: 77),
+                );
               },
         ),
         compression: MiningMediaCompression.compressed,
@@ -179,7 +185,7 @@ void main() {
       expect(res.aborted, isFalse);
       expect(edited!.sourceLink, same(source));
       expect(repo.minedContext, isNull);
-      expect((res.outcome as MineOutcome).noteId, 77);
+      expect((res.outcome as MineOutcome).note?.noteId, 77);
     },
   );
 
@@ -630,7 +636,7 @@ void main() {
     },
   );
 
-  test('updateNoteId routes to updateMinedNote', () async {
+  test('updateNote routes to updateMinedNote', () async {
     final repo = _FakeRepo();
     await build(gif: okGif, audio: okAudio, frame: okFrame).mine(
       const ImmersionMiningRequest(
@@ -640,7 +646,7 @@ void main() {
         clipStartMs: 0,
         clipEndMs: 2000,
         sentence: 's',
-        updateNoteId: 7,
+        updateNote: AnkiNoteHandle(collection: 'test', noteId: 7),
       ),
       compression: MiningMediaCompression.compressed,
       tempDir: tmp.path,

@@ -768,6 +768,7 @@ void main() {
     preferences.addAll(<String, Object?>{
       'gal_hook_text_letter_spacing': 2.0,
       'gal_hook_text_line_height': 1.35,
+      'gal_hook_text_continuation_indent': 1.0,
       'gal_hook_text_bold': false,
       'gal_hook_text_alignment': 'left',
       'gal_hook_text_color': 0xFF102030,
@@ -790,6 +791,7 @@ void main() {
     final Map<Object?, Object?> args = show.arguments as Map<Object?, Object?>;
     expect(args['letterSpacing'], 2.0);
     expect(args['lineHeight'], 1.35);
+    expect(args['continuationIndent'], 1.0);
     expect(args['bold'], isFalse);
     expect(args['textAlignment'], 1);
     expect(args['textColor'], 0xFF102030);
@@ -806,6 +808,8 @@ void main() {
       'gal_hook_text_color': 0xFFABCDEF,
       'gal_hook_text_letter_spacing': 3.5,
       'gal_hook_text_outline_width': 0.0,
+      // 越界的脏值收敛到合法区间再下发。
+      'gal_hook_text_continuation_indent': -99.0,
     });
 
     await controller.applyAppearanceFromPreferences();
@@ -817,6 +821,10 @@ void main() {
     expect(args['textColor'], 0xFFABCDEF);
     expect(args['letterSpacing'], 3.5);
     expect(args['outlineWidth'], 0.0);
+    expect(
+      args['continuationIndent'],
+      PreferencesRepository.galHookTextContinuationIndentMin,
+    );
   });
 
   test('applyFontSizeFromPreferences 立刻把新字号经 updateStyle 推给 native', () async {

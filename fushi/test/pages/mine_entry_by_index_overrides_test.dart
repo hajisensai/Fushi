@@ -67,7 +67,10 @@ void main() {
               onOpenAdvancedMining: null,
               onMineEntry: (Map<String, String> fields) async {
                 mined.add(fields);
-                return const MinePopupResult(ankiConnect: true, noteId: 1);
+                return const MinePopupResult(
+                  ankiConnect: true,
+                  note: AnkiNoteHandle(collection: 'test', noteId: 1),
+                );
               },
               onMinedCardAction:
                   (
@@ -75,12 +78,16 @@ void main() {
                     bool openChooser = false,
                   }) async {
                     actions.add(fields);
-                    return const MinePopupResult(ankiConnect: true, noteId: 2);
+                    return const MinePopupResult(
+                      ankiConnect: true,
+                      note: AnkiNoteHandle(collection: 'test', noteId: 2),
+                    );
                   },
-              onUpdateEntry: (int noteId, Map<String, String> fields) async {
-                updated.add((noteId, fields));
-                return MinePopupResult(ankiConnect: true, noteId: noteId);
-              },
+              onUpdateEntry:
+                  (AnkiNoteHandle note, Map<String, String> fields) async {
+                    updated.add((note.noteId, fields));
+                    return MinePopupResult(ankiConnect: true, note: note);
+                  },
               onQueueOverwrite: queued == null
                   ? null
                   : (Map<String, String> fields) async {

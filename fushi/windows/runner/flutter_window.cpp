@@ -892,6 +892,8 @@ FloatingLyricWindow::Style StyleFromArgs(const flutter::EncodableMap* args) {
   style.letter_spacing =
       DoubleFromValue(args, "letterSpacing", style.letter_spacing);
   style.line_height = DoubleFromValue(args, "lineHeight", style.line_height);
+  style.continuation_indent = DoubleFromValue(args, "continuationIndent",
+                                              style.continuation_indent);
   style.bold = BoolFromValue(args, "bold", style.bold);
   style.text_alignment =
       IntFromValue(args, "textAlignment", style.text_alignment);

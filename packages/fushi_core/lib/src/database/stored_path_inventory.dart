@@ -1044,6 +1044,7 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'chapter_label',
     'book_key',
     'date_key',
+    'anki_collection',
   ], _kPlain),
   NotStoredPathText('mining_statistics', <String>[
     'source_type',

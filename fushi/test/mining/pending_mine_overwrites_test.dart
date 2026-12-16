@@ -1,5 +1,6 @@
 import 'package:test/test.dart';
 import 'package:fushi/src/mining/pending_mine_overwrites.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 
 /// BUG-3492（所有者拍板的方案 B）：卡还在后台写入 Anki 时发起的覆盖先排队，写入落地后
 /// 自动执行；写入失败不覆盖并说明；同一个词连续排多次只保留最后一次。
@@ -27,12 +28,13 @@ void main() {
     forKey ?? key,
     addId,
     landed: landed,
-    noteId: noteId,
-    findNoteId: (String _) async {
+    note: noteId == null ? null : _h(noteId),
+    findNote: (String _) async {
       lookups++;
-      return foundNoteId;
+      return foundNoteId == null ? null : _h(foundNoteId);
     },
-    overwrite: (int id, String request) async => overwritten.add((id, request)),
+    overwrite: (AnkiNoteHandle note, String request) async =>
+        overwritten.add((note.noteId, request)),
     onCancelled: (String request, PendingOverwriteCancel reason) =>
         cancelled.add((request, reason)),
   );
@@ -208,3 +210,5 @@ void main() {
     });
   });
 }
+
+AnkiNoteHandle _h(int id) => AnkiNoteHandle(collection: 'test', noteId: id);

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -2521,13 +2522,15 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                             onMineEntry: (Map<String, String> fields) =>
                                 onMineEntry(_withSourceSentence(fields)),
                             onUpdateEntry:
-                                (int noteId, Map<String, String> fields) =>
-                                    onUpdateEntry(
-                                      noteId,
-                                      _withSourceSentence(fields),
-                                    ),
+                                (
+                                  AnkiNoteHandle note,
+                                  Map<String, String> fields,
+                                ) => onUpdateEntry(
+                                  note,
+                                  _withSourceSentence(fields),
+                                ),
                             onDuplicateCheck: checkDuplicate,
-                            onOverwriteTargetNoteId: findOverwriteTargetNoteId,
+                            onOverwriteTargetNoteId: findOverwriteTargetNote,
                             // 反馈 -xJWu33WgJ：结果区以前只接了 + 与覆写最新卡两条，点 ✓
                             // （这个词以前就制过卡）时 popup.js 按「app 内宿主有原生操作单」
                             // 调 minedCardAction，这里没接 → 桥回空结果、静默无反应，以前
@@ -3464,7 +3467,7 @@ class _DictBrowseArticleSurface implements DictBrowseArticleSurface {
             onMineEntry: page.onMineEntry,
             onUpdateEntry: page.onUpdateEntry,
             onDuplicateCheck: page.checkDuplicate,
-            onOverwriteTargetNoteId: page.findOverwriteTargetNoteId,
+            onOverwriteTargetNoteId: page.findOverwriteTargetNote,
             onMinedCardAction:
                 (Map<String, String> fields, {bool openChooser = false}) =>
                     page.onMinedCardAction(fields, openChooser: openChooser),

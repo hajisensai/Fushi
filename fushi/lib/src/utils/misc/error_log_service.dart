@@ -947,6 +947,10 @@ String? localizeAnkiMineError(String? code) {
       return t.anki_error_permission_permanently_denied;
     case AnkiErrorCode.ankiDroidUnavailable:
       return t.anki_error_ankidroid_unavailable;
+    // 拍板台 pr5240a：按句柄覆写 / 删除时收藏已经换了（或是收藏不明的旧记录），后端
+    // 一张卡都没碰；告诉用户重新查词拿新句柄，而不是「失败请重试」——重试永远同样被拒。
+    case AnkiErrorCode.noteCollectionChanged:
+      return t.anki_error_note_collection_changed;
     // BUG-2150：iOS 上 `anki://` 打不开 = 没装 AnkiMobile。fetch 与制卡两条路径共用
     // 这一个码，所以放在这里（[localizeAnkiFetchError] 会回落到本函数）。
     case AnkiErrorCode.ankiMobileUnavailable:

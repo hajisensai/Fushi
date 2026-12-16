@@ -2048,9 +2048,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   Future<MinePopupResult> onUpdateFromPopup(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => _lookup.mine(fields, overwriteNoteId: noteId);
+  ) => _lookup.mine(fields, overwriteNote: note);
 
   // ── MangaLookupMiningHost ────────────────────────────────────────────
 

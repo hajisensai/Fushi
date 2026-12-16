@@ -1233,8 +1233,8 @@ class LookupMiningCounters extends Table {
 /// [source] 分流（书内 → 阅读器、视频 → 视频页），跳转锚点与收藏句完全同构，故
 /// collections_page 可零改复用 `_openBook` / `_openVideoSentence`。
 ///
-/// [noteId] 仅 AnkiConnect（桌面）成功制卡时非空，AnkiDroid 恒 null（优雅降级），故可空。
-/// 书内/视频制卡才有定位锚点；独立查词页 / 首页词典制卡无书无章，定位列存 null（展示为
+/// [noteId] + [ankiCollection] 是制出的那张卡的句柄（`AnkiNoteHandle`，拍板台 pr5240a）；
+/// 后端没回句柄时都为 null。书内/视频制卡才有定位锚点；独立查词页 / 首页词典制卡无书无章，定位列存 null（展示为
 /// 不可跳转条目，与收藏夹现有非视频纯查词条目一致）。
 @DataClassName('MinedSentenceRow')
 class MinedSentences extends Table {
@@ -1273,8 +1273,13 @@ class MinedSentences extends Table {
   /// 漫画页码（0 起；v132）。
   IntColumn get pageIndex => integer().nullable()();
 
-  /// AnkiConnect 成功制卡带回的 note id；AnkiDroid 恒 null。
+  /// 成功制卡带回的 note id（句柄的一半，见 [ankiCollection]）。
   IntColumn get noteId => integer().nullable()();
+
+  /// [noteId] 出自哪一份收藏（`AnkiNoteHandle.collection`：AnkiDroid 包名 / AnkiConnect
+  /// 地址 + profile / Fushi 复习，v187 段 12，拍板台 pr5240a）。存量行为 NULL = 不知道是
+  /// 哪一份：只读，不能按 [noteId] 覆写 / 删除 / 打开，要按内容重新反查。
+  TextColumn get ankiCollection => text().nullable()();
   TextColumn get dateKey => text()();
   IntColumn get createdAt => integer()();
 }

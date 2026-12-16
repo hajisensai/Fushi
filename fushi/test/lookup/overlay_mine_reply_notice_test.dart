@@ -12,7 +12,10 @@ void main() {
   const String notice = 'Save to was reset to the host default.';
 
   test('成功且结果带提示：回包 message 是这句提示', () {
-    const MineOutcome outcome = MineOutcome.success(noteId: 7, notice: notice);
+    const MineOutcome outcome = MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 7),
+      notice: notice,
+    );
     final Map<String, Object?> reply = overlayMineReply(outcome, (
       message: 'Card exported. $notice',
       detail: null,
@@ -26,7 +29,9 @@ void main() {
   });
 
   test('成功不带提示：回包不带 message（浮窗 ➕→✓ 已表达成功）', () {
-    const MineOutcome outcome = MineOutcome.success(noteId: 7);
+    const MineOutcome outcome = MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 7),
+    );
     final Map<String, Object?> reply = overlayMineReply(outcome, (
       message: 'Card exported.',
       detail: null,

@@ -112,7 +112,10 @@ class _FakeHost implements GameCtlHost {
   Map<String, String>? minedFields;
   String? minedSentence;
   GalHookMiningResult mineResult = const GalHookMiningResult(
-    outcome: MineOutcome(MineResult.success, noteId: 9),
+    outcome: MineOutcome(
+      MineResult.success,
+      note: AnkiNoteHandle(collection: 'test', noteId: 9),
+    ),
   );
 
   @override
@@ -240,9 +243,9 @@ class _FakeHost implements GameCtlHost {
     required String lineId,
     required Map<String, String> fields,
     required String sentence,
-    int? updateNoteId,
+    AnkiNoteHandle? updateNote,
   }) async {
-    calls.add('mine:$lineId:$updateNoteId');
+    calls.add('mine:$lineId:${updateNote?.collection}:${updateNote?.noteId}');
     minedFields = fields;
     minedSentence = sentence;
     return mineResult;
@@ -1276,15 +1279,21 @@ void main() {
                 _gameRoutes(host),
                 'POST',
                 '/api/admin/game/mine',
-                body: {'word': '猫', 'updateNoteId': 4},
+                body: {
+                  'word': '猫',
+                  'updateNoteId': 4,
+                  'updateNoteCollection': 'com.ichi2.anki',
+                },
               )
               as Map<String, Object?>;
-      expect(host.calls, <String>['mine:l2:4']);
+      // 覆盖目标是 id + 收藏成对的句柄（拍板台 pr5240a）。
+      expect(host.calls, <String>['mine:l2:com.ichi2.anki:4']);
       expect(host.minedSentence, '猫が好き');
       expect(host.minedFields!['sentence'], '猫が好き');
       expect(out['ok'], isTrue);
       expect(out['result'], 'success');
       expect(out['noteId'], 9);
+      expect(out['noteCollection'], 'test');
     });
 
     test('指定行不在会话 404；无台词 409；缺 word 400', () async {

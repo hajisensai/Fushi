@@ -155,7 +155,7 @@ void main() {
     );
     expect(
       mine,
-      contains('_recordMinedSentenceForVideo(historySnapshot, result.noteId)'),
+      contains('_recordMinedSentenceForVideo(historySnapshot, result.note)'),
       reason: '成功历史落库必须只消费点击时快照。',
     );
     final int mountedIndex = mine.indexOf(

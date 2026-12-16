@@ -69,7 +69,7 @@ void main() {
       const reason = 'HTTP 500 for https://dict.example/a.mp3';
       final r = describeMineOutcome(
         const MineOutcome.success(
-          noteId: 7,
+          note: AnkiNoteHandle(collection: 'test', noteId: 7),
           deckName: 'Deck1',
           audioWarning: reason,
         ),

@@ -10,7 +10,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiOpenWordOutcome, MineOutcome, MineResult, MiningRequestOverrides;
+    show
+        AnkiNoteHandle,
+        AnkiOpenWordOutcome,
+        MineOutcome,
+        MineResult,
+        MiningRequestOverrides;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/anki/anki_view_model.dart'
     show ankiRepositoryChainLabel, ankiRepositoryProvider;
@@ -165,14 +170,14 @@ String get kPopupEntriesUrlPrefix => kPopupDocumentServedViaCustomScheme
 ///
 /// [ankiConnect] 沿用旧的 `Future<bool>` 字段名，但现在作为「制卡成功，可立即
 /// 刷新 Anki 真实状态」信号；false 表示失败/重复/未配置/不确定，popup.js 不再安排
-/// 延时 duplicateCheck 把失败后验改成成功。新增 [noteId] 带回后端 note id（仅
-/// AnkiConnect 成功制卡时非空），供 popup.js 把刚制的这张标记为「最新可改」第三态，
-/// 再点 ✓ 时按 id 走 `updateEntry` 覆盖而非新建。AnkiDroid 恒 `null` → 永远进不了
-/// 第三态（优雅降级）。失败/重复/未配置时 [noteId] 为 `null`。
+/// 延时 duplicateCheck 把失败后验改成成功。[note] 带回后端的笔记句柄（note id + 收藏，
+/// 拍板台 pr5240a），供 popup.js 把刚制的这张标记为「最新可改」第三态，再点 ✓ 时把
+/// 整个句柄（`noteId` + `noteCollection`）原样送回 `updateEntry` 覆盖而非新建——宿主按
+/// 收藏比对，切换过 Anki 应用 / profile 的旧句柄被拒绝。失败/重复/未配置时为 `null`。
 class MinePopupResult {
   const MinePopupResult({
     this.ankiConnect = false,
-    this.noteId,
+    this.note,
     this.duplicate = false,
   }) : queued = false,
        cancelled = false,
@@ -185,7 +190,7 @@ class MinePopupResult {
   /// 在后台完成时用 OSD 报告。
   const MinePopupResult.queued()
     : ankiConnect = false,
-      noteId = null,
+      note = null,
       duplicate = false,
       queued = true,
       cancelled = false,
@@ -196,7 +201,7 @@ class MinePopupResult {
   /// 不是失败：popup.js 把按钮放回可点的「+」，不说「制卡失败」、不回查 Anki。
   const MinePopupResult.cancelled()
     : ankiConnect = false,
-      noteId = null,
+      note = null,
       duplicate = false,
       queued = false,
       cancelled = true,
@@ -210,7 +215,7 @@ class MinePopupResult {
   factory MinePopupResult.mined(MineOutcome outcome) =>
       outcome.result == MineResult.queued
       ? const MinePopupResult.queued()
-      : MinePopupResult(ankiConnect: true, noteId: outcome.noteId);
+      : MinePopupResult(ankiConnect: true, note: outcome.note);
 
   /// BUG-1915：一次**未成功**的制卡结果。
   ///
@@ -234,7 +239,7 @@ class MinePopupResult {
   /// 弹窗在制卡按钮旁就地显示它；不传则弹窗退回通用的「导出卡片失败」。
   MinePopupResult.failed(MineOutcome outcome, {this.message})
     : ankiConnect = false,
-      noteId = null,
+      note = null,
       duplicate = outcome.result == MineResult.duplicate,
       queued = false,
       cancelled = false;
@@ -242,8 +247,8 @@ class MinePopupResult {
   /// 旧 `isAnkiConnect` 语义：true 表示制卡后可同步刷新 ✓ 状态。
   final bool ankiConnect;
 
-  /// 后端返回的 note id；仅 AnkiConnect 成功制卡时非空。
-  final int? noteId;
+  /// 后端返回的笔记句柄；仅成功制卡且后端回了句柄时非空。
+  final AnkiNoteHandle? note;
 
   /// BUG-1908 / BUG-1915：这次失败是不是**因为 Anki 里已经有这张卡**
   /// （[MineResult.duplicate]，见 [MinePopupResult.failed]）。
@@ -274,7 +279,10 @@ class MinePopupResult {
   /// 序列化成 JS 可读的 Map（经 inappwebview callHandler 回传）。
   Map<String, Object?> toJson() => <String, Object?>{
     'ankiConnect': ankiConnect,
-    'noteId': noteId,
+    // 句柄两半成对出去：popup.js 原样存、原样送回（`noteId` + `noteCollection`）。
+    'noteId': note?.noteId,
+    if (note?.collection != null)
+      AnkiNoteHandle.collectionKey: note!.collection,
     // 只在为真时带上：popup.js 的 `reply.duplicate === true` 对缺字段与 false
     // 同解，省一个恒 false 的字段；守卫 popup_mine_failure_hint_test 逐字钉这行。
     if (duplicate) 'duplicate': true,
@@ -559,10 +567,11 @@ final class PopupMiningBridge {
   final Future<MinePopupResult> Function(Map<String, String> fields)?
   onMineEntry;
 
-  /// TODO-270 D：覆盖「最新制的那张卡」。[noteId] 是要覆盖的卡片 id，[fields] 是新
-  /// 内容。返回 [MinePopupResult]（成功时带回同一 [noteId]，保持 ✓ 第三态）。
+  /// TODO-270 D：覆盖「最新制的那张卡」。[note] 是要覆盖的卡片句柄（popup.js 原样送回的
+  /// `noteId` + `noteCollection`），[fields] 是新内容。返回 [MinePopupResult]（成功时带回
+  /// 同一句柄，保持 ✓ 第三态）。
   final Future<MinePopupResult> Function(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   )?
   onUpdateEntry;
@@ -582,10 +591,10 @@ final class PopupMiningBridge {
   )?
   onDuplicateCheck;
 
-  /// TODO-614：覆写范围=「全部」时，按与查重同一条件反查一张可覆写的已存在 note id
+  /// TODO-614：覆写范围=「全部」时，按与查重同一条件反查一张可覆写的已存在笔记的句柄
   /// （多张取最近一张），供 popup.js 把更早的卡也标成「最新可改」✓↩ 态。范围为默认
-  /// latest 或后端拿不到 id 时返回 `null` → 弹窗维持旧两态行为（Never break userspace）。
-  final Future<int?> Function(String expression, String reading)?
+  /// latest 或后端拿不到时返回 `null` → 弹窗维持旧两态行为（Never break userspace）。
+  final Future<AnkiNoteHandle?> Function(String expression, String reading)?
   onOverwriteTargetNoteId;
 
   /// TODO-1007/1008：点 ✓（卡已存在）时弹宿主操作选择（覆写/新增重复卡/查看·在 Anki
@@ -4219,8 +4228,8 @@ JSON.stringify((function(){
       return AnkiOpenWordOutcome.failed.name;
     },
 
-    // TODO-270 D：覆盖「最新制的那张卡」——popup.js 点绿 ✓ 时带 noteId+新字段
-    // 调本处理器，走 repo.updateMinedNote 按 id 真实覆盖（不删旧建新、不查重）。
+    // TODO-270 D：覆盖「最新制的那张卡」——popup.js 点绿 ✓ 时带笔记句柄和新字段
+    // 调本处理器，走 repo.updateMinedNote 按句柄 真实覆盖（不删旧建新、不查重）。
     PopupBridge.updateEntry => (args) async {
       // BUG-293: same boundary contract as mineEntry above — an escaping
       // exception from the update-in-place override (re-mining the just-
@@ -4232,9 +4241,9 @@ JSON.stringify((function(){
             args[0] is Map &&
             widget.host.mining?.onUpdateEntry != null) {
           final data = args[0] as Map;
-          final int? noteId = (data['noteId'] as num?)?.toInt();
+          final AnkiNoteHandle? note = AnkiNoteHandle.fromMap(data);
           final fieldsRaw = data['fields'];
-          if (noteId == null || fieldsRaw is! Map) {
+          if (note == null || fieldsRaw is! Map) {
             return const MinePopupResult().toJson();
           }
           // 覆写同样带上本次「高级制卡」的覆盖项（媒体类调整照样生效；
@@ -4252,7 +4261,7 @@ JSON.stringify((function(){
           // BUG-2634：与 mineEntry 同一条纪律（覆写路径同样在首个 await 之前
           // 读走草稿），同样按宿主的担保决定是提前关窗还是只解除超时。
           return await _runMineBridge(
-            () => widget.host.mining!.onUpdateEntry!(noteId, fields),
+            () => widget.host.mining!.onUpdateEntry!(note, fields),
             afterHostEntered: _markConfirmMinePayloadConsumed,
           );
         }
@@ -4323,7 +4332,7 @@ JSON.stringify((function(){
     // （多张取最近一张）。回 null（默认 latest / 无匹配 / 后端拿不到 id）时 popup.js
     // 不改态，维持旧两态行为。
     PopupBridge.overwriteTargetNoteId => (args) async {
-      return _guardJsBridge<int?>(
+      return _guardJsBridge<Map<String, Object?>?>(
         'DictPopupWebview.overwriteTargetNoteId',
         null,
         ErrorLogService.instance,
@@ -4335,10 +4344,10 @@ JSON.stringify((function(){
             final expression = data['expression']?.toString() ?? '';
             final reading = data['reading']?.toString() ?? '';
             if (expression.isEmpty) return null;
-            return widget.host.mining!.onOverwriteTargetNoteId!(
+            return (await widget.host.mining!.onOverwriteTargetNoteId!(
               expression,
               reading,
-            );
+            ))?.toJson();
           }
           return null;
         },

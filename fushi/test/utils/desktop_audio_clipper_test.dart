@@ -1431,9 +1431,11 @@ void main() {
       final _ScriptedWatchedBackend backend = _ScriptedWatchedBackend((
         _FakeFfmpegProcess proc,
         Map<int, String> outputs,
-      ) async {
+        FakeAsync time,
+      ) {
         for (int i = 1; i <= 20; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 40));
+          time.elapse(const Duration(milliseconds: 40));
+          expect(proc.killed, isEmpty, reason: 'progress tick $i');
           proc.progress(i * 1000000);
         }
         outputs.forEach((int idx, String out) {
@@ -1441,7 +1443,8 @@ void main() {
             out,
           ).writeAsStringSync('1\n00:00:01,000 --> 00:00:02,000\ncue $idx\n');
         });
-        await proc.finish(0);
+        expect(time.elapsed, const Duration(milliseconds: 800));
+        unawaited(proc.finish(0));
       });
       final EmbeddedSubtitleExtractResult result =
           await extractEmbeddedSubtitlesViaFfmpeg(
@@ -1453,14 +1456,15 @@ void main() {
             backend: backend,
             stallTimeout: const Duration(milliseconds: 200),
           );
-      expect(
-        backend.elapsedAtExit,
-        const Duration(milliseconds: 800),
-        reason: '总耗时远超卡死判据（200 ms），以证明判据不是总时长',
-      );
       expect(backend.processes.single.killed, isEmpty);
       expect(result.failure, isNull);
       expect(result.written.keys.toSet(), <int>{0, 1});
+      for (final MapEntry<int, String> track in result.written.entries) {
+        expect(
+          File(track.value).readAsStringSync(),
+          contains('cue ${track.key}'),
+        );
+      }
       // 观察式运行，绝不走固定总超时的 run()。
       expect(backend.plainRunCount, 0);
       // 伴随 null 输出在参数里（进度跟着读盘位置走）。
@@ -1471,7 +1475,8 @@ void main() {
       final _ScriptedWatchedBackend backend = _ScriptedWatchedBackend((
         _FakeFfmpegProcess proc,
         Map<int, String> outputs,
-      ) async {
+        FakeAsync time,
+      ) {
         // 已经写出一截（被强杀的真进程也可能留下非空半截文件）……
         outputs.forEach((int idx, String out) {
           File(
@@ -1479,7 +1484,11 @@ void main() {
           ).writeAsStringSync('1\n00:00:01,000 --> 00:00:02,000\nhalf $idx\n');
         });
         proc.progress(1000000);
-        // ……然后读盘卡住，再无进度（直到被 watchdog 杀掉）。
+        // 最后一次推进后的 149 ms 仍存活，150 ms 的检查才强杀。
+        time.elapse(const Duration(milliseconds: 149));
+        expect(proc.killed, isEmpty);
+        time.elapse(const Duration(milliseconds: 1));
+        expect(proc.killed, <ProcessSignal>[ProcessSignal.sigkill]);
       });
       final Map<int, String> outputs = <int, String>{
         0: '${dir.path}/sub_0.srt',
@@ -1508,17 +1517,19 @@ void main() {
     });
 
     test('取消会强杀进程并返回 cancelled，不逐轨回退', () async {
+      final Completer<void> cancel = Completer<void>.sync();
       final _ScriptedWatchedBackend backend = _ScriptedWatchedBackend((
         _FakeFfmpegProcess proc,
         Map<int, String> outputs,
-      ) async {
-        // 一直在推进，永不自行结束。
-        for (int i = 1; i <= 200 && !proc.exited; i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 20));
-          proc.progress(i * 1000000);
-        }
+        FakeAsync time,
+      ) {
+        proc.progress(1000000);
+        time.flushMicrotasks();
+        expect(proc.killed, isEmpty);
+        cancel.complete();
+        time.flushMicrotasks();
+        expect(proc.killed, <ProcessSignal>[ProcessSignal.sigkill]);
       });
-      final Completer<void> cancel = Completer<void>();
       final Future<EmbeddedSubtitleExtractResult> pending =
           extractEmbeddedSubtitlesViaFfmpeg(
             inputPath: video,
@@ -1527,8 +1538,6 @@ void main() {
             cancel: cancel.future,
             stallTimeout: const Duration(seconds: 30),
           );
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      cancel.complete();
       final EmbeddedSubtitleExtractResult result = await pending.timeout(
         const Duration(seconds: 5),
       );
@@ -2044,8 +2053,6 @@ class _FakeFfmpegProcess implements Process {
   final Completer<int> _exit = Completer<int>();
   final List<ProcessSignal> killed = <ProcessSignal>[];
 
-  bool get exited => _exit.isCompleted;
-
   void progress(int outTimeUs) {
     if (_out.isClosed) return;
     _out.add(utf8.encode('out_time_us=$outTimeUs\nprogress=continue\n'));
@@ -2082,7 +2089,11 @@ class _FakeFfmpegProcess implements Process {
 }
 
 typedef _FakeFfmpegScript =
-    Future<void> Function(_FakeFfmpegProcess proc, Map<int, String> outputs);
+    void Function(
+      _FakeFfmpegProcess proc,
+      Map<int, String> outputs,
+      FakeAsync time,
+    );
 
 /// 支持观察式运行的假后端：每次 runWatched 起一个 [_FakeFfmpegProcess] 交给脚本驱动，
 /// 由**真的** [watchFfmpegProcess] 按进度判活 / 响应取消。[run]（固定总超时）只记数。
@@ -2091,7 +2102,6 @@ class _ScriptedWatchedBackend
   _ScriptedWatchedBackend(this.script);
 
   final _FakeFfmpegScript script;
-  Duration? elapsedAtExit;
   final List<List<String>> calls = <List<String>>[];
   final List<_FakeFfmpegProcess> processes = <_FakeFfmpegProcess>[];
   int plainRunCount = 0;
@@ -2113,35 +2123,26 @@ class _ScriptedWatchedBackend
     FfmpegWatch watch,
   ) {
     calls.add(args);
-    Future<ffmpeg.FfmpegRunResult> start(DateTime Function() clock) {
+    // Real file I/O stays outside the virtual clock. Install the actual
+    // watcher before driving stdout. A late script cannot outlive tearDown.
+    final ffmpeg.FfmpegRunResult result = fakeAsync((FakeAsync time) {
       final _FakeFfmpegProcess proc = _FakeFfmpegProcess();
       processes.add(proc);
-      unawaited(script(proc, _outputs(args)));
-      return watchFfmpegProcess(
-        proc,
-        watch,
-        executable: 'fake-ffmpeg',
-        clock: clock,
-      );
-    }
-
-    // 取消信号来自外部异步调用。其余脚本让进度、周期看门狗和判活时钟一起推进，
-    // 只虚拟子进程，不影响抽取入口的真实异步文件检查。
-    if (watch.cancel != null) return start(DateTime.now);
-    final ffmpeg.FfmpegRunResult result = fakeAsync((FakeAsync time) {
-      final DateTime epoch = DateTime.utc(2026);
-      ffmpeg.FfmpegRunResult? completed;
+      late final ffmpeg.FfmpegRunResult completed;
       unawaited(
-        start(() => epoch.add(time.elapsed)).then((
-          ffmpeg.FfmpegRunResult value,
-        ) {
-          elapsedAtExit = time.elapsed;
+        watchFfmpegProcess(
+          proc,
+          watch,
+          executable: 'fake-ffmpeg',
+          clock: () => DateTime.utc(2026).add(time.elapsed),
+        ).then<void>((ffmpeg.FfmpegRunResult value) {
           completed = value;
         }),
       );
-      time.elapse(const Duration(seconds: 1));
-      expect(completed, isNotNull, reason: '脚本必须退出或由看门狗终止');
-      return completed!;
+      script(proc, _outputs(args), time);
+      time.flushMicrotasks();
+      expect(time.periodicTimerCount, 0, reason: 'watchdog still running');
+      return completed;
     });
     return Future<ffmpeg.FfmpegRunResult>.value(result);
   }

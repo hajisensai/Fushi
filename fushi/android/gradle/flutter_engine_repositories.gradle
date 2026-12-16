@@ -1,0 +1,17 @@
+// FlutterPlugin.apply adds its engine repository to every project. Other
+// Maven repositories (including ones registered later by plugins) must not
+// be queried first for io.flutter: an unrelated 429 aborts resolution.
+// Keep the SDK in charge of the host, engine realm and local engine URL.
+allprojects { target ->
+    def localEngine = target.findProperty('local-engine-repo')
+    def localUri = localEngine == null ? null : target.uri(localEngine)
+    target.repositories.withType(MavenArtifactRepository).all { repo ->
+        def url = repo.url
+        def engine = localUri != null
+            ? url == localUri
+            : url?.path?.replaceFirst('/+$', '')?.endsWith('/download.flutter.io')
+        if (!engine) {
+            repo.content { excludeGroup 'io.flutter' }
+        }
+    }
+}

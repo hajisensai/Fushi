@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "Alan eşlemelerinizin hiçbiri seçili not türüyle uyuşmuyor, bu yüzden Anki kartı reddetti. Alanları yeniden eşlemek için Anki ayarları'nı açın veya 'Lapis destesi oluştur' seçeneğini kullanın.",
   "anki_error_first_field_empty": "Seçili not türünün ilk alanı boş ve Anki böyle bir notu kabul etmiyor. Anki ayarları'ndan buna bir alan eşleyin.",
   "anki_error_http": "Anki'ye aktarılamadı: AnkiConnect ile iletişim kurulurken bir HTTP hatası oluştu.",
+  "anki_error_note_collection_changed": "Anki has switched to another collection (app, profile or address) since this card was made, so nothing was changed. Look the word up again to find the card.",
   "anki_error_overwrite_fields_empty": "Üzerine yazmak için seçilen alanların hepsi bu kartta boş, bu yüzden hiçbir şey değiştirilmedi. Gerekirse Üzerine yazılacak alanlar'ı ayarlayın.",
   "anki_error_overwrite_no_fields_selected": "Üzerine yazılacak alanlar'da işaretli alan yok, bu yüzden hiçbir şey değiştirilmedi. Önce en az bir alanı işaretleyin.",
   "anki_error_paired_device_mine_failed": "Kart Fushi Interconnect sunucusuna ulaştı, ancak o cihazdaki Anki kartı oluşturamadı: $reason",

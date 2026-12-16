@@ -265,7 +265,17 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
         ),
         OpParam.integer(
           'updateNoteId',
-          description: 'Overwrite this existing Anki note instead of adding.',
+          description:
+              'Overwrite this existing Anki note instead of adding. Pass it '
+              'together with updateNoteCollection (both come from an earlier '
+              'mine reply); an id whose collection is missing or no longer '
+              'current is refused with ANKI_TARGET_CHANGED and nothing changes.',
+        ),
+        OpParam.string(
+          'updateNoteCollection',
+          description:
+              'Collection the updateNoteId belongs to (the noteCollection '
+              'field of the mine reply).',
         ),
       ],
     ),

@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "None of your field mappings match the selected note type, so Anki rejected the card. Open Anki settings to re-map the fields, or use 'Create Lapis deck'.",
   "anki_error_first_field_empty": "The first field of the selected note type is empty, and Anki refuses such a note. Map a field to it in Anki settings.",
   "anki_error_http": "Could not export to Anki: an HTTP error occurred while contacting AnkiConnect.",
+  "anki_error_note_collection_changed": "Anki has switched to another collection (app, profile or address) since this card was made, so nothing was changed. Look the word up again to find the card.",
   "anki_error_overwrite_fields_empty": "The fields chosen for overwriting are all empty for this card, so nothing was changed. Adjust Fields to overwrite if needed.",
   "anki_error_overwrite_no_fields_selected": "No fields are checked in Fields to overwrite, so nothing was changed. Check at least one field first.",
   "anki_error_paired_device_mine_failed": "The card reached the Fushi Interconnect server, but Anki on that device could not create it: $reason",

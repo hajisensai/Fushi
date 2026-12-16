@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "Aucune de vos correspondances des champs ne correspond au type de note sélectionné ; Anki a donc refusé la carte. Ouvrez Paramètres Anki pour remapper les champs, ou utilisez « Créer un paquet Lapis ».",
   "anki_error_first_field_empty": "Le premier champ du type de note sélectionné est vide, et Anki refuse une telle note. Associez-lui un champ dans Paramètres Anki.",
   "anki_error_http": "Export vers Anki impossible : une erreur HTTP est survenue lors de la communication avec AnkiConnect.",
+  "anki_error_note_collection_changed": "Anki has switched to another collection (app, profile or address) since this card was made, so nothing was changed. Look the word up again to find the card.",
   "anki_error_overwrite_fields_empty": "Les champs choisis pour l'écrasement sont tous vides pour cette carte, rien n'a donc été modifié. Ajustez Champs à écraser si nécessaire.",
   "anki_error_overwrite_no_fields_selected": "Aucun champ n'est coché dans Champs à écraser, rien n'a donc été modifié. Cochez d'abord au moins un champ.",
   "anki_error_paired_device_mine_failed": "La carte a atteint le serveur Fushi Interconnect, mais Anki sur cet appareil n'a pas pu la créer : $reason",

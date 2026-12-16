@@ -35,7 +35,9 @@ class _FakeRepo implements BaseAnkiRepository {
     minedContext = context;
     coverLengthAtImport = _lengthOf(context.coverPath);
     audioLengthAtImport = _lengthOf(context.sentenceAudioPath);
-    return const MineOutcome.success(noteId: 1);
+    return const MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 1),
+    );
   }
 
   @override

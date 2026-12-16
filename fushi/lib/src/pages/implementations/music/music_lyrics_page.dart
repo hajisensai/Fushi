@@ -1332,15 +1332,15 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// 最后一步换成 `updateMinedNote`。BUG-4933：此前落到基类空实现，覆写静默无效。
   @override
   Future<MinePopupResult> onUpdateFromPopup(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => _mineFromPopup(fields, overwriteNoteId: noteId);
+  ) => _mineFromPopup(fields, overwriteNote: note);
 
-  /// [overwriteNoteId] 非空 = 覆写那张卡：不计入制卡统计 / 历史，也不给「撤销」（撤销 =
+  /// [overwriteNote] 非空 = 覆写那张卡：不计入制卡统计 / 历史，也不给「撤销」（撤销 =
   /// 删卡，会把被覆写的旧卡一并删掉）。
   Future<MinePopupResult> _mineFromPopup(
     Map<String, String> fields, {
-    int? overwriteNoteId,
+    AnkiNoteHandle? overwriteNote,
   }) async {
     // 第一个 await 之前把这次制卡用到的状态读齐：排队期间用户可能已经点了别的行。
     final MusicPlayItem? item = _engine.current;
@@ -1377,9 +1377,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     // 覆写按被覆写那条笔记自己的类型判。同步启动、下面才 await，不拖后上面读齐的状态快照。
     final Future<bool> wantAudioFuture = repo.wantsSentenceAudio(
       overrides: overrides,
-      into: overwriteNoteId == null
+      into: overwriteNote == null
           ? null
-          : ExistingNoteTarget.note(overwriteNoteId),
+          : ExistingNoteTarget.note(overwriteNote),
     );
     final String rawPayloadJson = jsonEncode(fields);
     appModel.musicHost.musicStudy.noteLearningAction();
@@ -1523,9 +1523,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         term: fields['expression'],
         reading: fields['reading'],
       );
-      final MineOutcome outcome = overwriteNoteId != null
+      final MineOutcome outcome = overwriteNote != null
           ? await repo.updateMinedNote(
-              noteId: overwriteNoteId,
+              note: overwriteNote,
               rawPayloadJson: rawPayloadJson,
               context: miningContext,
             )
@@ -1535,7 +1535,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             );
       final described = describeMineOutcome(
         outcome,
-        overwrite: overwriteNoteId != null,
+        overwrite: overwriteNote != null,
       );
       if (described.record && item != null) {
         unawaited(
@@ -1544,7 +1544,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             window: window,
             fields: fields,
             sentence: sentence,
-            noteId: outcome.noteId,
+            note: outcome.note,
           ),
         );
       }
@@ -1563,7 +1563,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           term: fields['expression'],
           reading: fields['reading'],
           // 反馈 JNyykxvuY9：成功带「撤销」；进待发队列带「查看队列」；复习库要升级带「打开复习」。
-          action: overwriteNoteId != null
+          action: overwriteNote != null
               ? null
               : mineResultToastAction(repo, outcome),
         );
@@ -1592,7 +1592,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     required MusicLyricLineWindow? window,
     required Map<String, String> fields,
     required String sentence,
-    required int? noteId,
+    required AnkiNoteHandle? note,
   }) async {
     final FushiDatabase db = appModel.database;
     try {
@@ -1618,7 +1618,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         reading: fields['reading'] ?? '',
         glossary: fields['glossary'] ?? '',
         sentence: sentence,
-        noteId: noteId,
+        note: note,
       );
     } catch (e, stack) {
       ErrorLogService.instance.log('MusicLyricsPage.recordMined', e, stack);

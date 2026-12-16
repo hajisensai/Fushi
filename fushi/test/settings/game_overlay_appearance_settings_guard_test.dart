@@ -16,6 +16,7 @@ void main() {
       'game.gal_hook_text_font_size',
       'game.gal_hook_text_letter_spacing',
       'game.gal_hook_text_line_height',
+      'game.gal_hook_text_continuation_indent',
       'game.gal_hook_text_bold',
       'game.gal_hook_text_alignment',
       'game.gal_hook_text_color',

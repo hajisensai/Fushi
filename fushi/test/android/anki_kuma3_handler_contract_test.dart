@@ -90,6 +90,7 @@ void main() {
     'permission-callback-cancellation-identity-and-preflight',
     'null-guards-and-storage-not-configured-code',
     'nfc-reading-filter-and-incomplete-model-retry',
+    'stale-note-handle-after-switch-touches-nothing',
   ]) {
     test(scenario, () async {
       final ProcessResult result = await Process.run(jdkTool('java'), <String>[
@@ -1128,6 +1129,7 @@ public final class AnkiHandlerContractHarness {
         // 1. notesInfo (formerly hit bare Note.CONTENT_URI in modelIdForNote!)
         Map<String, Object> infoArgs = new HashMap<>();
         infoArgs.put("noteId", SHARED_NOTE_ID);
+        infoArgs.put("package", secondaryPkg);
         CallOutcome info = invoke(handler, "notesInfo", infoArgs);
         check(info.errorCode == null && info.value instanceof Map, "notesInfo failed: " + info.errorMessage);
         Map<String, String> fields = (Map<String, String>) info.value;
@@ -1136,6 +1138,7 @@ public final class AnkiHandlerContractHarness {
         // 2. updateNoteFields (keep sourceId link in Meaning so step 5 finds it too)
         Map<String, Object> updArgs = new HashMap<>();
         updArgs.put("noteId", SHARED_NOTE_ID);
+        updArgs.put("package", secondaryPkg);
         Map<String, String> newFields = new HashMap<>();
         newFields.put("Meaning", prefix + "updated fushi://source?sourceId=11111111-1111-4111-8111-111111111111");
         updArgs.put("fieldValues", newFields);
@@ -1182,7 +1185,10 @@ public final class AnkiHandlerContractHarness {
         Map<String, Object> srcArgs = new HashMap<>();
         srcArgs.put("sourceId", "11111111-1111-4111-8111-111111111111");
         CallOutcome srcRes = invoke(handler, "findNotesBySourceId", srcArgs);
-        check(srcRes.errorCode == null && ((List<?>) srcRes.value).contains(SHARED_NOTE_ID), "findNotesBySourceId failed");
+        check(srcRes.errorCode == null
+                && secondaryPkg.equals(((Map<String, Object>) srcRes.value).get("package"))
+                && ((List<?>) ((Map<String, Object>) srcRes.value).get("noteIds")).contains(SHARED_NOTE_ID),
+            "findNotesBySourceId failed: " + srcRes.value);
 
         // 6. addFileToMedia
         Map<String, Object> mediaArgs = new HashMap<>();
@@ -1199,7 +1205,10 @@ public final class AnkiHandlerContractHarness {
         addArgs.put("fields", new ArrayList<>(Arrays.asList(prefix + "犬", "dog")));
         addArgs.put("tags", new ArrayList<>(Collections.singletonList("fushi")));
         CallOutcome addRes = invoke(handler, "addNote", addArgs);
-        check(addRes.errorCode == null && addRes.value instanceof Long, "addNote failed: " + addRes.errorMessage);
+        check(addRes.errorCode == null && addRes.value instanceof Map
+                && secondaryPkg.equals(((Map<String, Object>) addRes.value).get("package"))
+                && ((Map<String, Object>) addRes.value).get("noteId") instanceof Long,
+            "addNote must return {noteId, package}: " + addRes.errorMessage + "/" + addRes.value);
 
         Map<String, Object> dupArgs = new HashMap<>();
         dupArgs.put("models", new ArrayList<>(Collections.singletonList("Lapis")));
@@ -1210,6 +1219,7 @@ public final class AnkiHandlerContractHarness {
         // 8. openNote
         Map<String, Object> openArgs = new HashMap<>();
         openArgs.put("noteId", SHARED_NOTE_ID);
+        openArgs.put("package", secondaryPkg);
         CallOutcome openRes = invoke(handler, "openNote", openArgs);
         check(Boolean.TRUE.equals(openRes.value), "openNote failed");
         check(secondaryPkg.equals(act.startedIntents.get(0).getPackage()), "openNote targeted wrong package");
@@ -1285,14 +1295,18 @@ public final class AnkiHandlerContractHarness {
                 addArgs.put("fields", new ArrayList<>(Arrays.asList("k_new", "meaning")));
                 int officialHits = official.hits;
                 CallOutcome added = invoke(popupHandler, "addNote", addArgs);
-                check(added.errorCode == null && added.value instanceof Long,
-                    "popup addNote failed: " + added.errorMessage);
-                check(kuma.noteFlds.containsKey((Long) added.value) && official.hits == officialHits,
+                check(added.errorCode == null && added.value instanceof Map
+                        && KUMA3_PKG.equals(((Map<String, Object>) added.value).get("package")),
+                    "popup addNote failed: " + added.errorMessage + "/" + added.value);
+                check(kuma.noteFlds.containsKey((Long) ((Map<String, Object>) added.value).get("noteId"))
+                        && official.hits == officialHits,
                     "popup addNote must land in kuma3 only");
                 CallOutcome popupPerm = invoke(popupHandler, "hasAnkidroidPermission", null);
                 check(Boolean.TRUE.equals(popupPerm.value), "popup hasAnkidroidPermission");
-                CallOutcome popupOpen = invoke(popupHandler, "openNote",
-                    Collections.singletonMap("noteId", SHARED_NOTE_ID));
+                Map<String, Object> kumaHandle = new HashMap<>();
+                kumaHandle.put("noteId", SHARED_NOTE_ID);
+                kumaHandle.put("package", KUMA3_PKG);
+                CallOutcome popupOpen = invoke(popupHandler, "openNote", kumaHandle);
                 check(Boolean.TRUE.equals(popupOpen.value)
                         && KUMA3_PKG.equals(popupProc.startedIntents.get(0).getPackage()),
                     "popup openNote must target kuma3");
@@ -1464,6 +1478,80 @@ public final class AnkiHandlerContractHarness {
                     "storage not configured must map to ANKI_COLLECTION_UNAVAILABLE");
                 break;
             }
+            case "stale-note-handle-after-switch-touches-nothing": {
+                // 拍板台 pr5240a：official 与 kuma3 都有 SHARED_NOTE_ID（kuma3 导入官方备份）。
+                // :popup 拿着 kuma3 发的句柄，主进程切回 official 之后，按这个句柄的读、写、删、
+                // 打开都必须回 ANKI_TARGET_CHANGED，且两份收藏一处都不碰。（先选 kuma3：official
+                // 在本 harness 里走 AddContentApi 桩，读不出笔记，当不了「切换前能读」的那一份。）
+                FakeActivity mainProc = new FakeActivity();
+                FakeCollection official = new FakeCollection(MAIN_PKG, "o_");
+                FakeCollection kuma = new FakeCollection(KUMA3_PKG, "k_");
+                mainProc.register(official, 2);
+                mainProc.register(kuma, 2);
+                mainProc.grantedPermissions.add(AnkiDroidTarget.permissionFor(MAIN_PKG));
+                mainProc.grantedPermissions.add(AnkiDroidTarget.permissionFor(KUMA3_PKG));
+                FakeActivity popupProc = mainProc.siblingProcess();
+                AnkiChannelHandler mainHandler = new AnkiChannelHandler(mainProc);
+                AnkiChannelHandler popupHandler = new AnkiChannelHandler(popupProc, null);
+
+                Map<String, Object> pickKuma = new HashMap<>();
+                pickKuma.put("package", KUMA3_PKG);
+                check(invoke(mainHandler, "setAnkiApp", pickKuma).errorCode == null, "main setAnkiApp kuma3");
+
+                Map<String, Object> staleHandle = new HashMap<>();
+                staleHandle.put("noteId", SHARED_NOTE_ID);
+                staleHandle.put("package", KUMA3_PKG);
+                CallOutcome before = invoke(popupHandler, "notesInfo", staleHandle);
+                check(before.errorCode == null && before.value instanceof Map,
+                    "handle of the active collection must read: " + before.errorCode + "/" + before.value);
+
+                Map<String, Object> pick = new HashMap<>();
+                pick.put("package", MAIN_PKG);
+                check(invoke(mainHandler, "setAnkiApp", pick).errorCode == null, "main setAnkiApp official");
+
+                final String kumaBefore = kuma.noteFlds.get(SHARED_NOTE_ID);
+                final String officialBefore = official.noteFlds.get(SHARED_NOTE_ID);
+                final int kumaHits = kuma.hits;
+                final int officialHits = official.hits;
+                final int officialApiCalls = AddContentApi.officialApiCalls;
+
+                CallOutcome info = invoke(popupHandler, "notesInfo", staleHandle);
+                check("ANKI_TARGET_CHANGED".equals(info.errorCode),
+                    "stale notesInfo must be rejected, got " + info.errorCode + "/" + info.value);
+
+                Map<String, Object> upd = new HashMap<>(staleHandle);
+                Map<String, String> overwrite = new HashMap<>();
+                overwrite.put("Word", "overwritten");
+                upd.put("fieldValues", overwrite);
+                upd.put("clearUnspecified", Boolean.TRUE);
+                CallOutcome updRes = invoke(popupHandler, "updateNoteFields", upd);
+                check("ANKI_TARGET_CHANGED".equals(updRes.errorCode),
+                    "stale updateNoteFields must be rejected, got " + updRes.errorCode);
+
+                CallOutcome delRes = invoke(popupHandler, "deleteNote", staleHandle);
+                check("ANKI_TARGET_CHANGED".equals(delRes.errorCode),
+                    "stale deleteNote must be rejected, got " + delRes.errorCode);
+
+                CallOutcome openRes = invoke(popupHandler, "openNote", staleHandle);
+                check("ANKI_TARGET_CHANGED".equals(openRes.errorCode)
+                        && popupProc.startedIntents.isEmpty(),
+                    "stale openNote must be rejected without starting an activity, got "
+                        + openRes.errorCode);
+
+                check(kumaBefore.equals(kuma.noteFlds.get(SHARED_NOTE_ID))
+                        && officialBefore.equals(official.noteFlds.get(SHARED_NOTE_ID)),
+                    "a rejected handle must not change either collection");
+                check(kuma.hits == kumaHits && official.hits == officialHits
+                        && AddContentApi.officialApiCalls == officialApiCalls,
+                    "a rejected handle must not touch either provider");
+
+                // 不带收藏的裸 id 一律不受理（旧调用方）。
+                CallOutcome bare = invoke(popupHandler, "deleteNote",
+                    Collections.singletonMap("noteId", SHARED_NOTE_ID));
+                check("MISSING_ARG".equals(bare.errorCode),
+                    "a bare note id must be refused, got " + bare.errorCode);
+                break;
+            }
             case "nfc-reading-filter-and-incomplete-model-retry": {
                 FakeActivity act = new FakeActivity();
                 FakeCollection kuma = new FakeCollection(KUMA3_PKG, "k_");
@@ -1484,7 +1572,9 @@ public final class AnkiHandlerContractHarness {
                 CallOutcome dupRes = invoke(handler, "checkForDuplicates", qArgs);
                 check(Boolean.TRUE.equals(dupRes.value), "checkForDuplicates must match NFC/NFD reading");
                 CallOutcome contentRes = invoke(handler, "findNotesByContent", qArgs);
-                check(contentRes.errorCode == null && ((List<?>) contentRes.value).size() == 1,
+                check(contentRes.errorCode == null
+                        && KUMA3_PKG.equals(((Map<String, Object>) contentRes.value).get("package"))
+                        && ((List<?>) ((Map<String, Object>) contentRes.value).get("notes")).size() == 1,
                     "findNotesByContent must match NFC/NFD reading: " + contentRes.value);
 
                 // createNoteType: template update fails on 1st attempt -> CREATE_MODEL_FAILED,

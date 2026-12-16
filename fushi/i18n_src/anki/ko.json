@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "필드 매핑 중 어느 것도 선택한 노트 유형과 맞지 않아 Anki가 카드를 거부했습니다. Anki 설정을 열어 필드를 다시 매핑하거나 'Lapis 덱 만들기'를 사용하세요.",
   "anki_error_first_field_empty": "선택한 노트 유형의 첫 번째 필드가 비어 있어 Anki가 이런 노트를 받지 않습니다. Anki 설정에서 필드를 매핑하세요.",
   "anki_error_http": "Anki로 내보낼 수 없습니다: AnkiConnect에 연결하는 중 HTTP 오류가 발생했습니다.",
+  "anki_error_note_collection_changed": "Anki has switched to another collection (app, profile or address) since this card was made, so nothing was changed. Look the word up again to find the card.",
   "anki_error_overwrite_fields_empty": "덮어쓰기로 선택한 필드가 이 카드에서는 모두 비어 있어 아무것도 변경하지 않았습니다. 필요하면 덮어쓸 필드를 조정하세요.",
   "anki_error_overwrite_no_fields_selected": "덮어쓸 필드에서 체크된 필드가 없어 아무것도 변경하지 않았습니다. 먼저 필드를 하나 이상 체크하세요.",
   "anki_error_paired_device_mine_failed": "카드가 Fushi 연동 서버에 도착했지만 해당 기기의 Anki에서 만들지 못했습니다: $reason",

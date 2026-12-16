@@ -446,7 +446,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
             outcome.result == MineResult.success ||
             outcome.result == MineResult.queued,
         'result': outcome.result.name,
-        if (outcome.noteId != null) 'noteId': outcome.noteId,
+        ...?outcome.note?.toJson(),
         if (outcome.deckName != null) 'deckName': outcome.deckName,
         if (view.message != null) 'message': view.message,
         if (view.detail != null) 'detail': view.detail,

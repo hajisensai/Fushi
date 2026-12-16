@@ -3,6 +3,8 @@ import 'dart:math';
 
 import 'package:fushi_core/sha256_digest.dart';
 
+import 'anki_note_handle.dart';
+
 /// Source identities are library UIDs, never device-local filenames. Book and
 /// manga UIDs are machine-local (`book_<time>` minted at import), so those
 /// links also carry the cross-device `bookKey` that sync/backup/interconnect
@@ -474,13 +476,16 @@ class AnkiSourceNoteException implements Exception {
 class AnkiSourceNote {
   AnkiSourceNote({
     required this.sourceId,
-    required this.noteId,
+    required this.note,
     required Map<String, String> fields,
     this.location,
   }) : fields = Map<String, String>.unmodifiable(fields);
 
   final String sourceId;
-  final int noteId;
+
+  /// 读到这份快照的那条笔记的句柄（带收藏身份，拍板台 pr5240a）：写回前按它确认
+  /// 「还是同一份收藏的同一条笔记」，收藏换了即使同号、字段相同也不写。
+  final AnkiNoteHandle note;
   final Map<String, String> fields;
 
   /// Where this snapshot was read; null when it was decoded from the wire or a
@@ -496,7 +501,7 @@ class AnkiSourceNote {
   /// The same snapshot (identity and comparison base) located at [location].
   AnkiSourceNote locatedAt(AnkiSourceNoteLocation location) => AnkiSourceNote(
     sourceId: sourceId,
-    noteId: noteId,
+    note: note,
     fields: fields,
     location: location,
   );

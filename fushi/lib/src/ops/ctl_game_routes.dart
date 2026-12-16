@@ -651,7 +651,7 @@ abstract interface class GameCtlHost {
     required String lineId,
     required Map<String, String> fields,
     required String sentence,
-    int? updateNoteId,
+    AnkiNoteHandle? updateNote,
   });
 }
 
@@ -1154,7 +1154,7 @@ class _AppGameCtlHost implements GameCtlHost {
     required String lineId,
     required Map<String, String> fields,
     required String sentence,
-    int? updateNoteId,
+    AnkiNoteHandle? updateNote,
   }) {
     final AppModel model = _app;
     // 全局 + 当前游戏覆盖（反馈 3dRZdakRdJ），与浮窗 / texthooker 页同一个解析入口。
@@ -1172,7 +1172,7 @@ class _AppGameCtlHost implements GameCtlHost {
         format: mining.animatedFormat,
       ),
       repo: model.miningAnkiRepository,
-      updateNoteId: updateNoteId,
+      updateNote: updateNote,
       addTitleTag: _prefs.autoAddBookNameToTags,
       imageMode: mining.imageMode,
       animatedFormat: mining.animatedFormat,
@@ -1623,7 +1623,15 @@ class _GameCtl {
       lineId: entry.id,
       fields: fields,
       sentence: sentence,
-      updateNoteId: call.optInt('updateNoteId'),
+      // 覆盖目标是完整句柄（拍板台 pr5240a）：只给 id 不给收藏 = 收藏未知，后端拒绝、
+      // 不碰任何卡，回 ANKI_TARGET_CHANGED。
+      updateNote: switch (call.optInt('updateNoteId')) {
+        final int id => AnkiNoteHandle(
+          collection: call.optString('updateNoteCollection'),
+          noteId: id,
+        ),
+        null => null,
+      },
     );
     final MineOutcome? outcome = result.outcome;
     return <String, Object?>{
@@ -1634,7 +1642,7 @@ class _GameCtl {
       'expression': fields['expression'],
       'reading': fields['reading'],
       'glossaryFilled': (fields['glossary'] ?? '').isNotEmpty,
-      if (outcome?.noteId != null) 'noteId': outcome!.noteId,
+      ...?outcome?.note?.toJson(),
       if (outcome?.deckName != null) 'deckName': outcome!.deckName,
       if (outcome?.errorDetail != null) 'errorDetail': outcome!.errorDetail,
       if (outcome?.audioWarning != null) 'audioWarning': outcome!.audioWarning,
@@ -2967,7 +2975,9 @@ Map<String, Object?> galHookCtlLineJson(
   if (line.fallbackReason != null) 'fallbackReason': line.fallbackReason,
   'mined': line.mined,
   'favorited': line.favorited,
-  if (line.minedNoteId != null) 'minedNoteId': line.minedNoteId,
+  if (line.minedNote != null) 'minedNoteId': line.minedNote!.noteId,
+  if (line.minedNote?.collection != null)
+    'minedNoteCollection': line.minedNote!.collection,
 };
 
 // ── 能力阶段 ──────────────────────────────────────────────────────────────

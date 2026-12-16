@@ -28,13 +28,13 @@ class FakeAnkiRepository extends BaseAnkiRepository {
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) {
     minedContexts.add(context);
     return super.updateMinedNote(
-      noteId: noteId,
+      note: note,
       rawPayloadJson: rawPayloadJson,
       context: context,
     );

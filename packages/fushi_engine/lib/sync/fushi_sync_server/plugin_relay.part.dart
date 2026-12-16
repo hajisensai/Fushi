@@ -181,7 +181,7 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
         'Cache-Control': 'no-store',
       },
       // 媒体流不进 gzip / 不缓冲：按块直接写给播放器。
-      context: const <String, Object>{'shelf.io.buffer_output': false},
+      context: const <String, Object>{kShelfIoBufferOutput: false},
     );
   }
 }

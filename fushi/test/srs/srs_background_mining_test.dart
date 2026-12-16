@@ -274,7 +274,7 @@ void main() {
       context: const AnkiMiningContext(sentence: ''),
     );
     expect(out.result, MineResult.success);
-    expect(out.noteId, isNotNull, reason: '同步路径照旧回句柄（弹窗可立即覆写 / 撤销）');
+    expect(out.note?.noteId, isNotNull, reason: '同步路径照旧回句柄（弹窗可立即覆写 / 撤销）');
     expect(await statusOf('雪'), contains('雪'));
     expect(reported, isEmpty, reason: '同步结果直接回给调用方，不走后台出口');
   });

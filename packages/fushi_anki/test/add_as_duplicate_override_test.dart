@@ -6,6 +6,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'support/ankidroid_channel_fakes.dart';
 
 /// BUG-2605：「卡已在 Anki」对话框的「新增为重复卡」必须真的能加出第二张。
 ///
@@ -183,7 +184,7 @@ void main() {
                 // 这台假机上这个词**确实**已有——不带位的请求必须在这里被拦。
                 return true;
               case 'addNote':
-                return 1654000000123;
+                return ankiDroidAddNoteReply(1654000000123);
               default:
                 fail('unexpected channel call: ${call.method}');
             }

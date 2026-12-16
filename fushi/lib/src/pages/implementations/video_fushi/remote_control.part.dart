@@ -460,7 +460,7 @@ extension _VideoRemoteControl on _VideoFushiPageState {
             cueEndMs: historyAnchor.ms + (cue.endMs - cue.startMs),
             dateKey: await historyDb.resolveActiveStatDateKey(minedAt),
           );
-      await _recordMinedSentenceForVideo(history, result.noteId, db: historyDb);
+      await _recordMinedSentenceForVideo(history, result.note, db: historyDb);
     }
     return <String, Object?>{
       ...result.toJson(),

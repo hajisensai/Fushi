@@ -1913,6 +1913,9 @@ mixin _FushiDbStatistics
   ///
   /// 时间轴来源误传字符偏移会被断言拦下（[source] 为 video / music 时
   /// [normCharOffset] / [normCharLength] 必须为 null）。
+  ///
+  /// [note] 是制出的那张卡的句柄（`AnkiNoteHandle` 的两半，拍板台 pr5240a）：id 与收藏
+  /// 成对传、成对存，不能只存 id。
   Future<void> addMinedSentence({
     required String source,
     required String dateKey,
@@ -1929,7 +1932,7 @@ mixin _FushiDbStatistics
     int? positionMs,
     int? durationMs,
     int? pageIndex,
-    int? noteId,
+    ({int noteId, String? collection})? note,
   }) {
     assert(
       !((source == 'video' || source == 'music') &&
@@ -1955,7 +1958,8 @@ mixin _FushiDbStatistics
           positionMs: Value(positionMs),
           durationMs: Value(durationMs),
           pageIndex: Value(pageIndex),
-          noteId: Value(noteId),
+          noteId: Value(note?.noteId),
+          ankiCollection: Value(note?.collection),
           createdAt: DateTime.now().millisecondsSinceEpoch,
         ),
       );

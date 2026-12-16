@@ -9,6 +9,7 @@ library;
 
 import 'package:fushi_engine/ai/ai_chat_wire_types.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/ai/wire/ai_wire_stream.dart';
 import 'package:fushi_engine/ai/wire/anthropic_wire_adapter.dart';
 import 'package:fushi_engine/ai/wire/gemini_wire_adapter.dart';
 import 'package:fushi_engine/ai/wire/openai_wire_adapter.dart';
@@ -20,14 +21,32 @@ abstract interface class AiWireAdapter {
   /// 请求头（含鉴权）；[key] 为空串表示没有 key（本地推理服务）。
   Map<String, String> headers(String key);
 
-  /// 一次 chat 请求。[tools] 为空时载荷不带任何工具字段。
+  /// 一次 chat 请求，一律**流式**（应答按 [streamAccumulator] 拼回非流式的形状）。
+  /// [tools] 为空时载荷不带任何工具字段。
+  ///
+  /// [streamUsage]：要不要另外请求流末的用量块。只有 OpenAI 兼容协议需要显式要
+  /// （`stream_options.include_usage`），个别严格校验的兼容端点不认这个字段、回 400，
+  /// 调用层记下后对那个端点发 false；另两家流里本来就带用量，忽略它。
   AiWireRequest chatRequest({
     required AiProviderConfig provider,
     required String key,
     required List<AiChatMessage> messages,
     required int maxTokens,
     required List<AiChatToolSpec> tools,
+    required bool streamUsage,
   });
+
+  /// 这次流式应答的拼装器（一次请求一个）。
+  AiWireStreamAccumulator streamAccumulator();
+
+  /// 这家 + 所配模型会不会**一声不吭地**思考：推理在服务端进行、流里不吐任何思考
+  /// 内容，第一口输出之前可能沉默很久（OpenAI 官方推理模型、Gemini thinking、
+  /// 思考显示默认 `omitted` 的 Claude）。是 true 时第一口输出前的沉默只能按输出
+  /// 上限界定（`aiChatSilentThinkingAllowance`），否则按固定的起步宽限判活。思考
+  /// 内容确定会流出来的（本地推理服务的 `reasoning_content`）才算 false：那些字节
+  /// 本身就是活着的证据。拿不准时取 true——误判成 false 的代价是模型还在想就被
+  /// 掐断、且超时不重试。
+  bool mayThinkSilently(AiProviderConfig provider);
 
   /// 合法应答体里必有的顶层键（`choices` / `content` / `candidates`）：没有它却有
   /// `error` 的 2xx 应答是端点不对；「测试连接」也拿它判应答形状。

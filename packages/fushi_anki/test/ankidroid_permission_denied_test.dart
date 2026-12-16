@@ -162,7 +162,7 @@ void main() {
 
       final repo = _ConfiguredAnkiRepository(_settings());
       final outcome = await repo.updateMinedNote(
-        noteId: 42,
+        note: _droidNote(42),
         rawPayloadJson: _payload,
         context: const AnkiMiningContext(sentence: 's'),
       );
@@ -227,3 +227,7 @@ void main() {
     });
   });
 }
+
+/// 拍板台 pr5240a：AnkiDroid 默认包名那份收藏的句柄。
+AnkiNoteHandle _droidNote(int id) =>
+    AnkiNoteHandle(collection: 'com.ichi2.anki', noteId: id);

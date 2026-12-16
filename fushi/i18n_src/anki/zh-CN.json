@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "当前的字段映射没有一个属于所选的笔记类型，Anki 因此拒收了这张卡。请在 Anki 设置里重新映射字段，或使用「一键创建 Lapis 卡组」。",
   "anki_error_first_field_empty": "所选笔记类型的第一个字段为空，Anki 不接受这样的卡片。请在 Anki 设置里给它映射一个字段。",
   "anki_error_http": "无法导出到 Anki：连接 AnkiConnect 时发生 HTTP 错误。",
+  "anki_error_note_collection_changed": "这张卡制成之后 Anki 换了一份收藏（换了 Anki 应用、profile 或地址），没有改动任何卡。请重新查词找到这张卡。",
   "anki_error_overwrite_fields_empty": "要覆写的字段这次都是空的，卡片没有改动。如有需要请调整「覆写哪些字段」。",
   "anki_error_overwrite_no_fields_selected": "「覆写哪些字段」一个都没勾，卡片没有改动。请先至少勾选一个字段。",
   "anki_error_paired_device_mine_failed": "卡片已发到 Fushi 互联服务端，但那台设备上的 Anki 制卡失败：$reason",

@@ -1,5 +1,6 @@
 import 'package:fushi/src/media/favorites/favorite_mining_item.dart';
-import 'package:fushi_anki/fushi_anki.dart' show AnkiMiningSource;
+import 'package:fushi_anki/fushi_anki.dart'
+    show AnkiMiningSource, AnkiNoteHandle;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart'
     show
@@ -285,14 +286,14 @@ class FavoriteBatchItemResult {
     required this.status,
     this.message,
     this.textOnlyReason,
-    this.noteId,
+    this.note,
   });
 
   const FavoriteBatchItemResult.pending()
     : status = FavoriteBatchItemStatus.pending,
       message = null,
       textOnlyReason = null,
-      noteId = null;
+      note = null;
 
   final FavoriteBatchItemStatus status;
 
@@ -301,7 +302,9 @@ class FavoriteBatchItemResult {
 
   /// 非 null = 这张卡没有句子媒体（纯文字卡），以及原因。
   final FavoriteTextOnlyReason? textOnlyReason;
-  final int? noteId;
+
+  /// 落进 Anki 的那张卡的句柄（note id + 收藏，拍板台 pr5240a）。
+  final AnkiNoteHandle? note;
 
   bool get isFinished =>
       status != FavoriteBatchItemStatus.pending &&

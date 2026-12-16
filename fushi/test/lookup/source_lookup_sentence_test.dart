@@ -113,7 +113,7 @@ void main() {
     );
     expect(
       flat,
-      contains('onUpdateEntry(noteId,_withSourceSentence(fields))'),
+      contains('onUpdateEntry(note,_withSourceSentence(fields))'),
       reason: '覆写最新卡与新制卡同一口径',
     );
     // 反馈 -xJWu33WgJ：✓ 操作单覆写 / 新增重复卡也要带源文本那一句；右键 / 长按的

@@ -9,6 +9,7 @@ import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/lookup/overlay_window_channel.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 
 import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
@@ -35,8 +36,10 @@ Future<int> _mine(Map<String, Object?> handled) async {
     },
     resolveBridge: (int id, Object? value) async => replied.complete(value),
     miningHandler:
-        ({required Map<String, String> fields, int? updateNoteId}) async =>
-            handled,
+        ({
+          required Map<String, String> fields,
+          AnkiNoteHandle? updateNote,
+        }) async => handled,
     onMineAccepted: () => accepted++,
   );
   await replied.future.timeout(const Duration(seconds: 10));

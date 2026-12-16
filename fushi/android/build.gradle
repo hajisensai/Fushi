@@ -1,3 +1,5 @@
+apply from: 'gradle/flutter_engine_repositories.gradle'
+
 allprojects {
     repositories {
         // The Flutter integration_test plugin requests dynamic test deps

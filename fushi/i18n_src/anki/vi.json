@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "Không có ánh xạ trường nào của bạn khớp với loại ghi chú đã chọn, nên Anki đã từ chối thẻ này. Hãy mở Cài đặt Anki để ánh xạ lại các trường, hoặc dùng 'Tạo bộ thẻ Lapis'.",
   "anki_error_first_field_empty": "Trường đầu tiên của loại ghi chú đã chọn đang trống, và Anki không nhận ghi chú như vậy. Hãy ánh xạ một trường vào đó trong Cài đặt Anki.",
   "anki_error_http": "Không thể xuất sang Anki: đã xảy ra lỗi HTTP khi liên hệ với AnkiConnect.",
+  "anki_error_note_collection_changed": "Anki has switched to another collection (app, profile or address) since this card was made, so nothing was changed. Look the word up again to find the card.",
   "anki_error_overwrite_fields_empty": "Các trường được chọn để ghi đè đều trống với thẻ này, nên không có gì thay đổi. Điều chỉnh Trường cần ghi đè nếu cần.",
   "anki_error_overwrite_no_fields_selected": "Chưa đánh dấu trường nào trong Trường cần ghi đè, nên không có gì thay đổi. Hãy đánh dấu ít nhất một trường trước.",
   "anki_error_paired_device_mine_failed": "Thẻ đã đến máy chủ Fushi Interconnect, nhưng Anki trên thiết bị đó không tạo được thẻ: $reason",

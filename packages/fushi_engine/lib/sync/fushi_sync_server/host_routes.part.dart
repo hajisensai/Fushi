@@ -1558,6 +1558,10 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
             kAiRelayCapability,
             () => _trueOrAbsent(_aiRelayAdvertised),
           ),
+          InterconnectCapability(
+            kAiRelayHeartbeatCapability,
+            () => _trueOrAbsent(_aiRelayAdvertised),
+          ),
         ],
         routes: <InterconnectRoute<Object?>>[
           _of(

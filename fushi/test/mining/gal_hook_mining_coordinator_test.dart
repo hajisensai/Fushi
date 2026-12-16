@@ -74,7 +74,9 @@ class _RecordingRepo extends BaseAnkiRepository {
             .cast<String, Object?>(),
       );
       contexts.add(context);
-      return MineOutcome.success(noteId: 100 + contexts.length);
+      return MineOutcome.success(
+        note: AnkiNoteHandle(collection: 'test', noteId: 100 + contexts.length),
+      );
     } finally {
       activeCalls--;
     }
@@ -88,11 +90,11 @@ class _RecordingRepo extends BaseAnkiRepository {
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) {
-    updatedNoteIds.add(noteId);
+    updatedNoteIds.add(note.noteId);
     return _record(rawPayloadJson, context);
   }
 
@@ -567,7 +569,7 @@ void main() {
       fields: const <String, String>{'expression': '台詞'},
       compression: MiningMediaCompression.highFidelity,
       repo: repo,
-      updateNoteId: 731,
+      updateNote: const AnkiNoteHandle(collection: 'test', noteId: 731),
     );
 
     expect(firstResult.success, isTrue);
@@ -1385,7 +1387,9 @@ void main() {
     test('startMineLine 采样完即返回，写卡还在跑', () async {
       final TexthookerLineEntry entry = service.appendLine('慢い台詞')!;
       final _ScriptedRepo repo = _ScriptedRepo(<MineOutcome>[
-        const MineOutcome.success(noteId: 42),
+        const MineOutcome.success(
+          note: AnkiNoteHandle(collection: 'test', noteId: 42),
+        ),
       ])..gate = Completer<void>();
 
       final GalHookMiningTicket ticket =
@@ -1406,7 +1410,7 @@ void main() {
       repo.gate!.complete();
       final GalHookMiningResult result = await ticket.result;
       expect(result.success, isTrue);
-      expect(result.outcome!.noteId, 42);
+      expect(result.outcome!.note?.noteId, 42);
       expect(result.retryWrite, isNull);
     });
 
@@ -1434,7 +1438,9 @@ void main() {
       ]);
       // 用户看到失败后去改了设置（换了制卡目标）：重试写进点重试那一刻的仓库。
       final _ScriptedRepo retryRepo = _ScriptedRepo(<MineOutcome>[
-        const MineOutcome.success(noteId: 7),
+        const MineOutcome.success(
+          note: AnkiNoteHandle(collection: 'test', noteId: 7),
+        ),
       ]);
       final GalHookMiningCoordinator subject = coordinator(
         validator: (_) => true,
@@ -1476,7 +1482,7 @@ void main() {
         repo: retryRepo,
       );
       expect(retried.success, isTrue);
-      expect(retried.outcome!.noteId, 7);
+      expect(retried.outcome!.note?.noteId, 7);
       expect(repo.writes, 1, reason: '重试不能写回失败那一刻的旧仓库');
       expect(retryRepo.writes, 1);
       expect(gifCalls, 1, reason: '重试不能重抓窗口画面');

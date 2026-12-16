@@ -40,7 +40,7 @@ void main() {
       final repo = _DegradingRepo();
 
       final MineOutcome outcome = await repo.updateMinedNote(
-        noteId: 123,
+        note: const AnkiNoteHandle(collection: 'x', noteId: 123),
         rawPayloadJson: '{"expression":"勉強"}',
         context: const AnkiMiningContext(sentence: ''),
       );
@@ -53,7 +53,7 @@ void main() {
             'never silently succeed',
       );
       expect(outcome.errorDetail, isNotNull);
-      expect(outcome.noteId, isNull);
+      expect(outcome.note, isNull);
     },
   );
 }

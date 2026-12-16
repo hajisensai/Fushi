@@ -30,7 +30,12 @@ class _Repo extends BaseAnkiRepository {
     String reading,
   ) async {
     findCalls++;
-    return const <MinedNoteRef>[MinedNoteRef(noteId: 42, preview: '刀 A')];
+    return const <MinedNoteRef>[
+      MinedNoteRef(
+        note: AnkiNoteHandle(collection: 'test', noteId: 42),
+        preview: '刀 A',
+      ),
+    ];
   }
 
   @override
@@ -40,9 +45,9 @@ class _Repo extends BaseAnkiRepository {
   }) async => MineOutcome.failure('unused');
 
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async => null;
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async => null;
   @override
-  Future<bool> openNoteInAnki(int noteId) async => false;
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) async => false;
   @override
   Future<AnkiFetchResult> fetchConfiguration() async =>
       const AnkiFetchResult.error('stub');
@@ -96,7 +101,11 @@ void main() {
     final _Repo repo = _Repo(allowDupes: true);
     final Object? reply = await _ask(repo, openChooser: true);
     expect(reply, <Map<String, Object?>>[
-      <String, Object?>{'noteId': 42, 'preview': '刀 A'},
+      <String, Object?>{
+        'noteId': 42,
+        'noteCollection': 'test',
+        'preview': '刀 A',
+      },
     ]);
     expect(repo.findCalls, 1);
   });

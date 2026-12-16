@@ -1,7 +1,9 @@
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../pages/reader_fushi_page_source_corpus.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
+import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// TODO-644 / BUG-357 回归守卫：制卡并发 race（句子/cue 句 + 加粗偏移错配）。
 ///
@@ -127,20 +129,26 @@ void main() {
             '必须有制卡串行队列（ReaderMiningController 持有，委托给纯 helper '
             'SerialTaskQueue）。',
       );
-      expect(
-        source,
-        contains(
-          'return _mining.enqueueMining(() => _onMineFromPopupInner(fields));',
-        ),
-        reason: 'onMineFromPopup 必须经串行队列 enqueue。',
-      );
-      expect(
-        source,
-        contains(
-          'return _mining.enqueueMining(() => _onUpdateFromPopupInner(noteId, fields));',
-        ),
-        reason: 'onUpdateFromPopup 必须经串行队列 enqueue。',
-      );
+      // 从两个入口的语法树取参数，改名不影响守卫，漏传或换序仍会失败。
+      final DartSource page = DartSource.files(readerFushiPageFiles());
+      for (final String operation in <String>['Mine', 'Update']) {
+        final String entry = 'on${operation}FromPopup';
+        final MethodDeclaration method =
+            page.declaration(entry) as MethodDeclaration;
+        final List<FormalParameter> parameters = method.parameters!.parameters;
+        expect(parameters, hasLength(operation == 'Mine' ? 1 : 2));
+        final String arguments = parameters
+            .map((FormalParameter p) => p.name!.lexeme)
+            .join(', ');
+        expect(
+          hasStatement(
+            method.body,
+            'return _mining.enqueueMining(() => _${entry}Inner($arguments));',
+          ),
+          isTrue,
+          reason: '$entry 必须经串行队列 enqueue 并原样传参。',
+        );
+      }
     });
   });
 }

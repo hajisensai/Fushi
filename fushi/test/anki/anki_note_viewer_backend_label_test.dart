@@ -20,9 +20,8 @@ class _Repo extends BaseAnkiRepository {
   bool get canOpenMinedNote => canOpen;
 
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async => <String, String>{
-    'Expression': 'めげる',
-  };
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async =>
+      <String, String>{'Expression': 'めげる'};
 
   @override
   Future<AnkiSettings> loadSettings() async => AnkiSettings();
@@ -64,9 +63,9 @@ void main() {
                   onPressed: () => showAnkiNoteViewer(
                     context: context,
                     repo: repo,
-                    noteId: 1,
-                    overwrite: (int id) async =>
-                        (ankiConnect: false, noteId: id),
+                    note: AnkiNoteHandle(collection: 'test', noteId: 1),
+                    overwrite: (AnkiNoteHandle note) async =>
+                        (ankiConnect: false, note: note),
                   ),
                   child: const Text('open'),
                 ),

@@ -32,6 +32,12 @@ class _RecordingService extends AnkiConnectService {
   @override
   Future<bool> mediaFileExists(String filename) async => false;
 
+  /// 拍板台 pr5240a：句柄核对要问当前 profile；不覆写就打真 localhost:8765。
+  String profile = 'User 1';
+
+  @override
+  Future<String> activeProfile() async => profile;
+
   @override
   Future<AnkiConnectNoteInfo?> noteInfo(int noteId) async {
     final Map<String, String>? fields = existingFields;
@@ -119,6 +125,16 @@ AnkiSettings _settings() => const AnkiSettings(
 );
 
 const String _payload = '{"expression":"勉強","reading":"べんきょう"}';
+
+/// 默认服务（localhost:8765）+ profile「User 1」那份收藏。
+final String _collection = AnkiNoteHandle.ankiConnectCollection(
+  host: 'localhost',
+  port: 8765,
+  profile: 'User 1',
+);
+
+AnkiNoteHandle _note(int id) =>
+    AnkiNoteHandle(collection: _collection, noteId: id);
 
 void main() {
   // ── service-level request shaping (real IPC envelope via MockClient) ──────
@@ -250,21 +266,24 @@ void main() {
   // ── repository-level: noteId threading + updateMinedNote reuse ────────────
 
   group('mineEntry carries the note id (task A, repository layer)', () {
-    test('MineOutcome.noteId == the id addNote returned', () async {
-      final service = _RecordingService(addNoteId: 12345);
-      final repo = _ConfiguredRepo(service: service, settings: _settings());
+    test(
+      'MineOutcome.note == the id addNote returned, in the current collection',
+      () async {
+        final service = _RecordingService(addNoteId: 12345);
+        final repo = _ConfiguredRepo(service: service, settings: _settings());
 
-      final MineOutcome outcome = await repo.mineEntry(
-        rawPayloadJson: _payload,
-        context: const AnkiMiningContext(sentence: ''),
-      );
+        final MineOutcome outcome = await repo.mineEntry(
+          rawPayloadJson: _payload,
+          context: const AnkiMiningContext(sentence: ''),
+        );
 
-      expect(outcome.result, MineResult.success);
-      expect(outcome.noteId, 12345);
-    });
+        expect(outcome.result, MineResult.success);
+        expect(outcome.note, _note(12345));
+      },
+    );
 
     test(
-      'a null backend id surfaces as noteId == null (still success)',
+      'a null backend id surfaces as note == null (still success)',
       () async {
         final service = _RecordingService(addNoteId: null);
         final repo = _ConfiguredRepo(service: service, settings: _settings());
@@ -275,7 +294,7 @@ void main() {
         );
 
         expect(outcome.result, MineResult.success);
-        expect(outcome.noteId, isNull);
+        expect(outcome.note, isNull);
       },
     );
   });
@@ -309,7 +328,7 @@ void main() {
             ),
           );
           final MineOutcome outcome = await repo.updateMinedNote(
-            noteId: 888,
+            note: _note(888),
             rawPayloadJson: _payload,
             context: const AnkiMiningContext(
               sentence: '',
@@ -331,13 +350,13 @@ void main() {
           final repo = _ConfiguredRepo(service: service, settings: _settings());
 
           final MineOutcome outcome = await repo.updateMinedNote(
-            noteId: 888,
+            note: _note(888),
             rawPayloadJson: _payload,
             context: const AnkiMiningContext(sentence: ''),
           );
 
           expect(outcome.result, MineResult.success);
-          expect(outcome.noteId, 888);
+          expect(outcome.note, _note(888));
           expect(service.updateCalls, hasLength(1));
           final call = service.updateCalls.single;
           expect(call.noteId, 888);
@@ -360,7 +379,7 @@ void main() {
         );
 
         final MineOutcome outcome = await repo.updateMinedNote(
-          noteId: 1,
+          note: _note(1),
           rawPayloadJson: _payload,
           context: const AnkiMiningContext(sentence: ''),
         );
@@ -379,7 +398,7 @@ void main() {
         final repo = _ConfiguredRepo(service: service, settings: _settings());
 
         final MineOutcome outcome = await repo.updateMinedNote(
-          noteId: 1,
+          note: _note(1),
           rawPayloadJson: 'not json',
           context: const AnkiMiningContext(sentence: ''),
         );
@@ -425,7 +444,7 @@ void main() {
 
         // Overwrite when the live selection sentence is gone (context.sentence '').
         final MineOutcome outcome = await repo.updateMinedNote(
-          noteId: 5,
+          note: _note(5),
           rawPayloadJson: _payload,
           context: const AnkiMiningContext(sentence: ''),
         );
@@ -453,7 +472,7 @@ void main() {
       );
 
       final MineOutcome outcome = await repo.updateMinedNote(
-        noteId: 5,
+        note: _note(5),
         rawPayloadJson: _payload,
         context: const AnkiMiningContext(sentence: '新しい例文'),
       );
@@ -502,7 +521,7 @@ void main() {
         );
 
         final MineOutcome outcome = await repo.updateMinedNote(
-          noteId: 5,
+          note: _note(5),
           rawPayloadJson: '{"expression":"","reading":""}',
           context: const AnkiMiningContext(sentence: ''),
         );
@@ -514,23 +533,99 @@ void main() {
     );
   });
 
-  group('MineOutcome.noteId backward compatibility (task A)', () {
-    test('success() with no arg still works and has a null noteId', () {
+  group('MineOutcome.note backward compatibility (task A)', () {
+    test('success() with no arg still works and has a null note', () {
       const MineOutcome o = MineOutcome.success();
       expect(o.result, MineResult.success);
-      expect(o.noteId, isNull);
+      expect(o.note, isNull);
     });
 
-    test('success(noteId:) carries the id', () {
-      const MineOutcome o = MineOutcome.success(noteId: 7);
+    test('success(note:) carries the handle', () {
+      const MineOutcome o = MineOutcome.success(
+        note: AnkiNoteHandle(collection: 'com.ichi2.anki', noteId: 7),
+      );
       expect(o.result, MineResult.success);
-      expect(o.noteId, 7);
+      expect(
+        o.note,
+        const AnkiNoteHandle(collection: 'com.ichi2.anki', noteId: 7),
+      );
     });
 
-    test('duplicate/notConfigured/failure have a null noteId', () {
-      expect(const MineOutcome.duplicate().noteId, isNull);
-      expect(const MineOutcome.notConfigured().noteId, isNull);
-      expect(MineOutcome.failure('x').noteId, isNull);
+    test('duplicate/notConfigured/failure have a null note', () {
+      expect(const MineOutcome.duplicate().note, isNull);
+      expect(const MineOutcome.notConfigured().note, isNull);
+      expect(MineOutcome.failure('x').note, isNull);
     });
+  });
+
+  // 拍板台 pr5240a：note id 只在签发它的那份收藏里有意义。用户切了 profile（或收藏
+  // 不明的旧句柄）时，按 id 的写一律拒绝、不碰任何卡，回 ANKI_TARGET_CHANGED。
+  group('updateMinedNote refuses a handle from another collection', () {
+    test(
+      'profile switched since the card was made: nothing is written',
+      () async {
+        final _RecordingService service = _RecordingService()
+          ..profile = 'User 2';
+        final _ConfiguredRepo repo = _ConfiguredRepo(
+          service: service,
+          settings: _settings(),
+        );
+
+        final MineOutcome outcome = await repo.updateMinedNote(
+          note: _note(888),
+          rawPayloadJson: _payload,
+          context: const AnkiMiningContext(sentence: ''),
+        );
+
+        expect(outcome.result, MineResult.error);
+        expect(outcome.errorCode, AnkiErrorCode.noteCollectionChanged);
+        expect(service.updateCalls, isEmpty);
+        expect(service.addTagsCalls, isEmpty);
+      },
+    );
+
+    test('a legacy handle with no collection is refused too', () async {
+      final _RecordingService service = _RecordingService();
+      final _ConfiguredRepo repo = _ConfiguredRepo(
+        service: service,
+        settings: _settings(),
+      );
+
+      final MineOutcome outcome = await repo.updateMinedNote(
+        note: const AnkiNoteHandle(collection: null, noteId: 888),
+        rawPayloadJson: _payload,
+        context: const AnkiMiningContext(sentence: ''),
+      );
+
+      expect(outcome.errorCode, AnkiErrorCode.noteCollectionChanged);
+      expect(service.updateCalls, isEmpty);
+    });
+
+    test(
+      'another Anki address with the same profile name is another collection',
+      () async {
+        final _RecordingService service = _RecordingService();
+        final _ConfiguredRepo repo = _ConfiguredRepo(
+          service: service,
+          settings: _settings(),
+        );
+
+        final MineOutcome outcome = await repo.updateMinedNote(
+          note: AnkiNoteHandle(
+            collection: AnkiNoteHandle.ankiConnectCollection(
+              host: '192.168.1.5',
+              port: 8765,
+              profile: 'User 1',
+            ),
+            noteId: 888,
+          ),
+          rawPayloadJson: _payload,
+          context: const AnkiMiningContext(sentence: ''),
+        );
+
+        expect(outcome.errorCode, AnkiErrorCode.noteCollectionChanged);
+        expect(service.updateCalls, isEmpty);
+      },
+    );
   });
 }

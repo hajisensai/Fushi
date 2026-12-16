@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "Keine deiner Feldzuordnungen passt zum ausgewählten Notiztyp, deshalb hat Anki die Karte abgelehnt. Öffne die Anki-Einstellungen, um die Felder neu zuzuordnen, oder verwende „Lapis-Stapel erstellen“.",
   "anki_error_first_field_empty": "Das erste Feld des ausgewählten Notiztyps ist leer, und Anki lehnt eine solche Notiz ab. Ordne ihm in den Anki-Einstellungen ein Feld zu.",
   "anki_error_http": "Export zu Anki fehlgeschlagen: beim Verbinden mit AnkiConnect ist ein HTTP-Fehler aufgetreten.",
+  "anki_error_note_collection_changed": "Anki has switched to another collection (app, profile or address) since this card was made, so nothing was changed. Look the word up again to find the card.",
   "anki_error_overwrite_fields_empty": "Die zum Überschreiben gewählten Felder sind bei dieser Karte alle leer, daher wurde nichts geändert. Passe bei Bedarf „Zu überschreibende Felder“ an.",
   "anki_error_overwrite_no_fields_selected": "In „Zu überschreibende Felder“ ist kein Feld angehakt, daher wurde nichts geändert. Hake zuerst mindestens ein Feld an.",
   "anki_error_paired_device_mine_failed": "Die Karte hat den Fushi-Interconnect-Server erreicht, aber Anki auf diesem Gerät konnte sie nicht erstellen: $reason",

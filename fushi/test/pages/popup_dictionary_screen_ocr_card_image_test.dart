@@ -157,7 +157,7 @@ class _RecordingAnkiRepo extends BaseAnkiRepository {
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
@@ -304,7 +304,7 @@ void main() {
       await pumpPopup(tester, memorySource());
       await tester.runAsync(
         () => baseLayer(tester).onUpdateEntry!(
-          42,
+          const AnkiNoteHandle(collection: 'test', noteId: 42),
           fieldsWith(const MiningRequestOverrides(crop: _quarterCrop)),
         ),
       );

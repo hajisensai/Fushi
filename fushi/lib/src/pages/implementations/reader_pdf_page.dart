@@ -1280,15 +1280,15 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// 一步换成 `updateMinedNote`。BUG-4933：此前落到基类空实现，覆写静默无效。
   @override
   Future<MinePopupResult> onUpdateFromPopup(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => _mineFromPopup(fields, overwriteNoteId: noteId);
+  ) => _mineFromPopup(fields, overwriteNote: note);
 
-  /// [overwriteNoteId] 非空 = 覆写那张卡：不计入制卡统计，也不给「撤销」（撤销 = 删卡，
+  /// [overwriteNote] 非空 = 覆写那张卡：不计入制卡统计，也不给「撤销」（撤销 = 删卡，
   /// 会把被覆写的旧卡一并删掉）。
   Future<MinePopupResult> _mineFromPopup(
     Map<String, String> fields, {
-    int? overwriteNoteId,
+    AnkiNoteHandle? overwriteNote,
   }) async {
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     Directory? tempDir;
@@ -1333,9 +1333,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         term: fields['expression'],
         reading: fields['reading'],
       );
-      final MineOutcome outcome = overwriteNoteId != null
+      final MineOutcome outcome = overwriteNote != null
           ? await repo.updateMinedNote(
-              noteId: overwriteNoteId,
+              note: overwriteNote,
               rawPayloadJson: jsonEncode(fields),
               context: miningContext,
             )
@@ -1345,7 +1345,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
             );
       final described = describeMineOutcome(
         outcome,
-        overwrite: overwriteNoteId != null,
+        overwrite: overwriteNote != null,
       );
       if (described.record) {
         unawaited(_recordMinedCount());
@@ -1358,7 +1358,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
           term: fields['expression'],
           reading: fields['reading'],
           // 反馈 JNyykxvuY9：成功带「撤销」；进待发队列带「查看队列」；复习库要升级带「打开复习」。
-          action: overwriteNoteId != null
+          action: overwriteNote != null
               ? null
               : mineResultToastAction(
                   repo,
