@@ -176,10 +176,6 @@ const double _kScrimOpacity = 0.06;
 
 /// [FushiSharedAxisPageTransitionsBuilder] 的转场本体，单独暴露给效果图脚本与
 /// 测试直接驱动。
-///
-/// 官方页面转场还没有 M3E 弹簧（material_ui 1.14 的 page_transitions_theme 仍写
-/// not yet supported），整件自研；官方出了就切官方并删除本件
-/// （用户 2026-12-16 拍板：M3E 以官方组件为主）。
 class FushiSharedAxisTransition extends StatelessWidget {
   const FushiSharedAxisTransition({
     required this.animation,

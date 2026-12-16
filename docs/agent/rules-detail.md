@@ -114,7 +114,6 @@
 ## material_ui 迁移
 
 - **Material / Cupertino 走 pub 包 `material_ui` / `cupertino_ui`**（Flutter 3.47 起从 SDK 拆出；2026-10-06 迁移）：fushi/、packages/、third_party/ vendored 包一律 `import 'package:material_ui/material_ui.dart'` / `'package:cupertino_ui/cupertino_ui.dart'`，**禁止新写 `package:flutter/material.dart` / `cupertino.dart`**——SDK 内与新包同名符号是不同类型，混用编译常能过、运行时 Theme / Material 祖先却互相看不见（analyzer 规则 `fushi_no_legacy_design_import`，`packages/fushi_lints`；合并带旧 import 的分支后跑 `bash tool/migrate_design_widgets.sh` 收尾）。本地化用 `GlobalMaterialLocalizations.delegates`（material_ui 的，已含 Cupertino + Widgets）。仍用旧 SDK Material/Cupertino 的第三方包（flutter_markdown、liquid_glass_widgets 等；flutter_colorpicker 已 vendored 到 `third_party/flutter_colorpicker` 并改用 material_ui，见其 PATCHES.md）靠三个 entry point 根上的 `LegacyDesignCompatibility`（`lib/src/utils/adaptive/legacy_design_compat.dart`：两个官方 CompatibilityBridge + 一层透明旧 Material）读到 app 主题；公开 API 收旧类型的（flutter_markdown 的 `MarkdownStyleSheet.fromTheme`）在调用处用 `as legacy` 前缀取桥出来的旧 Theme。`dynamic_color` 已升 2.x（依赖 material_ui，ColorScheme 同型）。
-- **M3E 以官方组件为主、缺的等官方（用户 2026-12-16 拍板）**：推翻 2026-10-23「先遵循 m3e 所有特性，替换官方实现的时候如果有损失了，则在官方组件上改到符合」。官方组件缺的 M3E 特性（如按钮形变的弹簧）不再在官方组件上自补，直接用官方行为；无障碍 / 平台行为（减弱动态效果、墨水屏、焦点 / 语义、命中区）与用户拍板的视觉偏离照旧保留；官方没有对应组件的整件自研保留到官方出了再切。细节见 [material-ui-upgrade.md](material-ui-upgrade.md)。
 
 ## Impeller
 

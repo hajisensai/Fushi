@@ -147,10 +147,6 @@ double _amplitudeEase(double value) {
 ///
 /// 布局高度 = 线宽 + 2 × 振幅（默认 4 + 6 = 10）；父级高度不够时振幅自动压小
 /// 以适配（极端情况下退成直线），不撑破调用点原有的布局。
-///
-/// 官方 [LinearProgressIndicator]（material_ui 1.14）还没有 M3E 波浪形，整件
-/// 自研；官方出了就切官方并删除本件
-/// （用户 2026-12-16 拍板：M3E 以官方组件为主）。
 class FushiWavyLinearProgress extends StatefulWidget {
   const FushiWavyLinearProgress({
     super.key,
@@ -452,10 +448,6 @@ class _WavyLinearPainter extends CustomPainter {
 /// M3 Expressive 波浪圆形进度。默认外框 40、内边距 4（与 Flutter M3 2024 版
 /// CircularProgressIndicator 的布局尺寸一致，替换后不跳布局）；父级紧约束更小
 /// 时跟着缩，线宽与振幅等比收小。
-///
-/// 官方 [CircularProgressIndicator]（material_ui 1.14）还没有 M3E 波浪形，整件
-/// 自研；官方出了就切官方并删除本件
-/// （用户 2026-12-16 拍板：M3E 以官方组件为主）。
 class FushiWavyCircularProgress extends StatefulWidget {
   const FushiWavyCircularProgress({
     super.key,
@@ -912,7 +904,7 @@ class _SegmentedRingPainter extends CustomPainter {
 ///   官方实现，本仓原先的自绘版已删）。外框 [size] × [size]（默认 48，与官方
 ///   默认一致）。系统「减少动态效果」/ 墨水屏时用 [TickerMode] 停住官方 ticker，
 ///   停在序列首项（软爆裂形）不动画——官方组件本身不读 disableAnimations，
-///   这是无障碍行为（不属于自补 M3E 特性），官方读 disableAnimations 后可删。
+///   这一项在官方组件之上补齐，官方支持后删掉这层。
 /// - Apple 设计系统：iOS / macOS 的不定态「加载」是菊花，不变形、不铺 contained
 ///   圆底；颜色只认调用方显式给的，否则系统灰。外框同为 [size] × [size]，切
 ///   设计系统不跳布局。

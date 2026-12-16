@@ -11,14 +11,12 @@ import 'package:fushi/src/utils/components/fushi_segment_widths.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
-// Material 3 Expressive（Google 2025-05，Android 16）的按钮动效共享件——
+// Material 3 Expressive（Google 2025-05，Android 16）的按钮动效：Flutter 3.44
+// 核心库还没有 Expressive 组件，这里自己实现三样共享件——
 //
 // - [FushiPressMorph]：按压变形。保留 Material 按钮本体（行为 / 焦点 / 语义
 //   不变），只把 `style.shape` 换成随弹簧插值的 [FushiMorphBorder]：静止全胶囊，
-//   按下弹到小圆角，松手弹回；toggle 选中态常驻方圆角。设计系统按钮
-//   （Filled / Outlined / Text / Toggle / 图标按钮）已改用官方 M3E 按钮自己的
-//   形变，不再套这层（用户 2026-12-16 拍板：官方缺的 M3E 特性等官方支持，不在
-//   官方组件上自补）；现只剩播放器 chrome 的 `VideoM3eIconButton` 在用，待定。
+//   按下弹到小圆角，松手弹回；toggle 选中态常驻方圆角。
 // - [FushiConnectedButtonGroup]：连接式按钮组（MD3 的 SegmentedButton）。段间
 //   2px 缝、外端全圆角、内侧小圆角，选中段弹成全胶囊，按下的段变宽、邻段让出。
 // - [FushiButtonGroup]：标准按钮组。一排按钮，按下的变宽、邻居只让出富余（不折行）。
@@ -85,6 +83,18 @@ class FushiSpring {
   void dispose() => _controller.dispose();
 }
 
+/// M3E 图标按钮各尺寸档的方形 / 按下圆角（与官方 M3E [IconButton] 默认样式
+/// 同表：xSmall / small 12→8，medium 16→12，large / xLarge 28→16）。
+({double square, double pressed}) fushiExpressiveIconButtonRadii(
+  ButtonSizeVariant size,
+) => switch (size) {
+  ButtonSizeVariant.xSmall ||
+  ButtonSizeVariant.small => (square: 12, pressed: 8),
+  ButtonSizeVariant.medium => (square: 16, pressed: 12),
+  ButtonSizeVariant.large ||
+  ButtonSizeVariant.xLarge => (square: 28, pressed: 16),
+};
+
 /// 标准图标按钮选中态的浅色底（用户 2026-10-23 拍板保留）：官方 M3E 标准
 /// toggle 选中只把图标染 primary、不加容器，选中与否不好认；这里在官方按钮上
 /// 只给**选中态**叠 secondaryContainer 底 + onSecondaryContainer 图标与 state
@@ -121,6 +131,125 @@ ButtonStyle fushiSelectedTonalIconButtonStyle(
       return null;
     }),
   );
+}
+
+/// 在官方 M3E [IconButton] 上补齐 M3E 弹簧形变。
+///
+/// material_ui 1.8～1.10 的官方 M3E IconButton 只给出各状态的目标形状（round：静止
+/// 胶囊、选中方圆角；square：静止方圆角、选中胶囊；按下统一收到小圆角），状态
+/// 之间是 200 ms 定时补间（`kThemeChangeDuration`），没有 M3E 的 spatial 弹簧。
+/// 这里经官方按钮自己的 [WidgetStatesController] 读 pressed、[selected] 由调用方
+/// 给，用 [FushiSpring] 在**官方同一组目标形状**之间插值，结果作为固定 shape
+/// 交回官方按钮（animationDuration 归零，盖掉官方补间）。官方自带弹簧后删掉这层。
+///
+/// 减少动画 / 墨水屏下 [builder] 收到的 springStyle 为 null：直接用官方状态形状。
+class FushiIconButtonSpring extends StatefulWidget {
+  const FushiIconButtonSpring({
+    super.key,
+    required this.size,
+    required this.shapeVariant,
+    required this.selected,
+    required this.builder,
+  });
+
+  final ButtonSizeVariant size;
+  final ButtonShapeVariant shapeVariant;
+  final bool selected;
+  final Widget Function(
+    BuildContext context,
+    WidgetStatesController states,
+    ButtonStyle? springStyle,
+  )
+  builder;
+
+  @override
+  State<FushiIconButtonSpring> createState() => _FushiIconButtonSpringState();
+}
+
+class _FushiIconButtonSpringState extends State<FushiIconButtonSpring>
+    with TickerProviderStateMixin {
+  final WidgetStatesController _states = WidgetStatesController();
+
+  /// 0 = 静止，1 = 按下（fast spatial 弹簧，快速连点带速度续上）。
+  late final FushiSpring _press = FushiSpring(vsync: this);
+
+  /// 0 = 未选，1 = 选中（default spatial 弹簧）。
+  late final FushiSpring _select = FushiSpring(
+    vsync: this,
+    initial: widget.selected ? 1 : 0,
+    spring: fushiExpressiveDefaultSpatial,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    _states.addListener(_onStates);
+  }
+
+  void _onStates() {
+    if (!mounted) return;
+    _press.animateTo(
+      _states.value.contains(WidgetState.pressed) ? 1 : 0,
+      animate: fushiMotionEnabled(context),
+    );
+  }
+
+  @override
+  void didUpdateWidget(FushiIconButtonSpring oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selected != widget.selected) {
+      _select.animateTo(
+        widget.selected ? 1 : 0,
+        animate: fushiMotionEnabled(context),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _states
+      ..removeListener(_onStates)
+      ..dispose();
+    _press.dispose();
+    _select.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!fushiMotionEnabled(context)) {
+      return widget.builder(context, _states, null);
+    }
+    final ({double square, double pressed}) radii =
+        fushiExpressiveIconButtonRadii(widget.size);
+    final bool round = widget.shapeVariant == ButtonShapeVariant.round;
+    return AnimatedBuilder(
+      animation: Listenable.merge(<Listenable>[
+        _press.animation,
+        _select.animation,
+      ]),
+      builder: (BuildContext context, Widget? _) {
+        final double press = _press.value.clamp(0.0, 1.0);
+        final double select = _select.value.clamp(0.0, 1.0);
+        // 静止形状的胶囊度：round 未选 = 胶囊、选中 = 方圆角；square 反之。
+        final double restPill = round ? 1 - select : select;
+        final double pill = restPill * (1 - press);
+        final OutlinedBorder shape = FushiMorphBorder(
+          radius: lerpDouble(radii.square, radii.pressed, press)!,
+          startPill: pill,
+          endPill: pill,
+        );
+        return widget.builder(
+          context,
+          _states,
+          ButtonStyle(
+            shape: WidgetStatePropertyAll<OutlinedBorder>(shape),
+            animationDuration: Duration.zero,
+          ),
+        );
+      },
+    );
+  }
 }
 
 /// 可在「固定圆角」与「全胶囊」之间连续插值的按钮外形。[startPill] /
@@ -763,10 +892,6 @@ const double _kConnectedCheckPadding = 4;
 /// （与 SegmentedButton 一样不下发到段；墨水屏下组给每段补 outline 描边）。
 /// 墨水屏也走本组（主题 segmentedButtonTheme 的反色填充照用），不再退回原生
 /// [SegmentedButton] 的等宽段。
-///
-/// 官方还没有 M3E 连接式按钮组（官方 [SegmentedButton] 是 2024 版、无段宽挤压与
-/// 选中段形变），整件自研；官方出了就切官方并删除本件
-/// （用户 2026-12-16 拍板：M3E 以官方组件为主）。
 class FushiConnectedButtonGroup<T> extends StatefulWidget {
   const FushiConnectedButtonGroup({
     super.key,
@@ -1477,9 +1602,6 @@ class _RenderCheckSlotRow extends RenderBox
 ///
 /// [expanded] = 在有界宽度里按各自固有宽的比例撑满整行（对话框动作行）。
 /// 按压由指针事件判定（不认识子组件的启用态：禁用按钮被按下也会挤一下）。
-///
-/// 官方还没有 M3E 标准按钮组，整件自研；官方出了就切官方并删除本件
-/// （用户 2026-12-16 拍板：M3E 以官方组件为主）。
 class FushiButtonGroup extends StatefulWidget {
   const FushiButtonGroup({
     super.key,

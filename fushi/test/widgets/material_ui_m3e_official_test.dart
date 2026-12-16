@@ -2,8 +2,6 @@
 // 变体就近继承、官方弹簧 token）。
 // material_ui 1.14 升级：Filled / Outlined / Text 按钮 M3E 变体与官方 toggle、
 // 官方 LoadingIndicator、TextTheme 的 emphasized 槽位。
-// 2026-12-16 用户拍板「M3E 以官方组件为主、缺的等官方」：设计系统按钮不再在
-// 官方组件上自补弹簧形变，直接用官方形状与补间。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -11,7 +9,6 @@ import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/components/fushi_fill_slot.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:material_ui/material_ui.dart';
@@ -219,113 +216,6 @@ void main() {
           reason: '${v.$1}',
         );
       }
-    });
-  });
-
-  group('官方缺的 M3E 特性不自补（用户 2026-12-16）', () {
-    Future<void> pump(
-      WidgetTester tester,
-      Widget child, {
-      bool reduceMotion = false,
-    }) => tester.pumpWidget(
-      MaterialApp(
-        theme: _theme(),
-        home: MediaQuery(
-          data: MediaQueryData(disableAnimations: reduceMotion),
-          child: Scaffold(body: Center(child: child)),
-        ),
-      ),
-    );
-
-    Material materialOf(WidgetTester tester, Type button) =>
-        tester.widget<Material>(
-          find
-              .descendant(
-                of: find.byType(button),
-                matching: find.byType(Material),
-              )
-              .first,
-        );
-
-    testWidgets('设计系统按钮 / toggle / 图标按钮不套弹簧层，用官方补间', (
-      WidgetTester tester,
-    ) async {
-      for (final (Widget, Type) c in <(Widget, Type)>[
-        (
-          FushiFilledButton(onPressed: () {}, child: const Text('Go')),
-          FilledButton,
-        ),
-        (
-          FushiOutlinedButton(
-            size: FushiButtonSize.m,
-            onPressed: () {},
-            child: const Text('Go'),
-          ),
-          OutlinedButton,
-        ),
-        (
-          FushiTextButton(onPressed: () {}, child: const Text('Go')),
-          TextButton,
-        ),
-        (
-          FushiToggleButton(
-            selected: true,
-            onChanged: (_) {},
-            label: const Text('Go'),
-          ),
-          FilledButton,
-        ),
-        (
-          FushiIconButtonControl(onPressed: () {}, icon: const Icon(Icons.add)),
-          IconButton,
-        ),
-      ]) {
-        await pump(tester, c.$1);
-        expect(find.byType(FushiPressMorph), findsNothing, reason: '${c.$2}');
-        final Widget button = tester.widget(find.byType(c.$2));
-        final ButtonStyle? style = button is IconButton
-            ? button.style
-            : (button as ButtonStyleButton).style;
-        // 不盖官方补间（弹簧层会把 animationDuration 置零、逐帧给 shape）。
-        expect(style?.animationDuration, isNull, reason: '${c.$2}');
-        expect(style?.shape, isNull, reason: '${c.$2}');
-      }
-    });
-
-    testWidgets('按下圆角取官方值（胶囊 → 8），松手回胶囊', (WidgetTester tester) async {
-      await pump(
-        tester,
-        FushiFilledButton(onPressed: () {}, child: const Text('Go')),
-      );
-      expect(materialOf(tester, FilledButton).shape, isA<StadiumBorder>());
-      final TestGesture g = await tester.startGesture(
-        tester.getCenter(find.byType(FilledButton)),
-      );
-      await tester.pumpAndSettle();
-      expect(
-        materialOf(tester, FilledButton).shape,
-        const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(8)),
-        ),
-      );
-      await g.up();
-      await tester.pumpAndSettle();
-      expect(materialOf(tester, FilledButton).shape, isA<StadiumBorder>());
-    });
-
-    testWidgets('减弱动态效果：官方补间归零（无障碍，保留）', (WidgetTester tester) async {
-      await pump(
-        tester,
-        FushiFilledButton(onPressed: () {}, child: const Text('Go')),
-        reduceMotion: true,
-      );
-      expect(
-        tester
-            .widget<ButtonStyleButton>(find.byType(FilledButton))
-            .style
-            ?.animationDuration,
-        Duration.zero,
-      );
     });
   });
 
