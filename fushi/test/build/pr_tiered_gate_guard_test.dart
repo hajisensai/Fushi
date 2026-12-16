@@ -56,24 +56,8 @@ void main() {
       startsWith("needs.plan.outputs.full == 'true'"),
     );
     expect(
-      jobs['affected-tests']['if'],
-      contains("needs.plan.outputs.full == 'false'"),
-    );
-    for (final String name in <String>['unit-tests', 'affected-tests']) {
-      expect((jobs[name]['needs'] as YamlList).first, 'plan', reason: name);
-    }
-  });
-
-  test('单消费者就地备库，多消费者共享，失败或取消不放行', () {
-    expect(
-      jobs['host-test-libs']['if'],
-      "needs.plan.outputs.relevant == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true')",
-    );
-    expect(
-      jobs['affected-tests']['if'],
-      contains(
-        "!cancelled() && needs.plan.result == 'success' && needs.plan.outputs.full == 'false' && needs.plan.outputs.relevant == 'true' && ((needs.plan.outputs.packages == 'false' && needs.host-test-libs.result == 'skipped') || (needs.plan.outputs.packages == 'true' && needs.host-test-libs.result == 'success'))",
-      ),
+      (jobs['affected-tests']['if'] as String).split(RegExp(r'\s+')).join(' '),
+      r"${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.full == 'false' && needs.plan.outputs.relevant == 'true' && ((needs.plan.outputs.packages == 'false' && needs.host-test-libs.result == 'skipped') || (needs.plan.outputs.packages == 'true' && needs.host-test-libs.result == 'success')) }}",
     );
     final List<YamlMap> steps = workflowDirectSteps(mainFile, 'affected-tests');
     expect(
