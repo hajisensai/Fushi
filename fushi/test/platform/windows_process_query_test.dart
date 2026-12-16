@@ -58,6 +58,23 @@ void main() {
   });
 
   group('进程枚举（真实系统）', () {
+    test('快照和按 PID 取路径都保留真实子进程的父 PID', () async {
+      final Process child = await Process.start('ping', <String>[
+        '-n',
+        '30',
+        '127.0.0.1',
+      ]);
+      try {
+        final WindowsProcessEntry entry = enumerateWindowsProcesses()
+            .singleWhere((WindowsProcessEntry e) => e.pid == child.pid);
+        expect(entry.parentPid, pid);
+        expect(windowsProcessById(child.pid)?.parentPid, pid);
+      } finally {
+        child.kill();
+        await child.exitCode;
+      }
+    });
+
     test('枚举到的进程数是合理量级，且必然包含当前进程', () {
       final List<WindowsProcessEntry> all = enumerateWindowsProcesses();
 
