@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-16T09:16:24Z",
+ "generatedAt": "2026-12-16T09:35:31Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "d4fc5e3790b0ece3b2e2e02622c03b7b44a8a738",
-  "seq": 37777
+  "sha": "996a89f00fa253ce66b11782d1eedd2bc67958f4",
+  "seq": 37778
  },
  "builds": [
   {
@@ -208,14 +208,18 @@
   }
  ],
  "pending": {
-  "headSha": "d4fc5e3790b0ece3b2e2e02622c03b7b44a8a738",
-  "headSeq": 37777,
+  "headSha": "996a89f00fa253ce66b11782d1eedd2bc67958f4",
+  "headSeq": 37778,
   "prs": [
    5308,
    5231,
    5304
   ],
   "direct": [
+   {
+    "sha": "996a89f00fa253ce66b11782d1eedd2bc67958f4",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on d4fc5e379 [skip ci]"
+   },
    {
     "sha": "d7b5f5295963eb279317113db570a385ea0a6fc8",
     "subject": "chore(readme): refresh development activity chart [skip ci]"
