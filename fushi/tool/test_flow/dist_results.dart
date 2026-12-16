@@ -362,16 +362,27 @@ List<String> expandDistItestReports(List<String> lines) {
   return out;
 }
 
+/// Suites confirmed only after every outstanding placement from a stalled
+/// local batch finished its retry. Never a replacement for a batch verdict.
+typedef RecoveredSuites = ({
+  List<String> files,
+  int tests,
+  String worker,
+  Duration elapsed,
+});
+
 /// The whole run.
 class DistRunVerdict {
   DistRunVerdict({
     required this.results,
     required this.requested,
+    this.recovered = const <RecoveredSuites>[],
     this.filtered = false,
     this.noWorker = const <DistNoWorker>[],
   });
 
   final List<DistBatchResult> results;
+  final List<RecoveredSuites> recovered;
 
   /// Placements no worker of the config can run (dist_plan.dart
   /// [distNoWorker]), reported by name. The ones left to CI are not in
@@ -408,6 +419,11 @@ class DistRunVerdict {
         ran[f] = (ran[f] ?? 0) + 1;
       }
     }
+    for (final RecoveredSuites part in recovered) {
+      for (final String f in part.files) {
+        ran[f] = (ran[f] ?? 0) + 1;
+      }
+    }
     final List<String> missing = <String>[];
     for (final String path in requested) {
       final int left = ran[path] ?? 0;
@@ -429,7 +445,7 @@ class DistRunVerdict {
   ];
 
   int get testsCompleted => results.fold<int>(
-    0,
+    recovered.fold<int>(0, (int n, RecoveredSuites part) => n + part.tests),
     (int sum, DistBatchResult r) => sum + r.summary.testsCompleted,
   );
 
@@ -514,6 +530,16 @@ String renderDistSummary({
     verdict.results,
     estimatedMsByBatch,
   );
+  for (final RecoveredSuites part in verdict.recovered) {
+    final DistWorkerStats worker = stats.putIfAbsent(
+      part.worker,
+      DistWorkerStats.new,
+    );
+    worker.batches++;
+    worker.suites += part.files.length;
+    worker.tests += part.tests;
+    worker.busy += part.elapsed;
+  }
   for (final String name in stats.keys.toList()..sort()) {
     final DistWorkerStats s = stats[name]!;
     final String speed = s.estimatedMs == 0
