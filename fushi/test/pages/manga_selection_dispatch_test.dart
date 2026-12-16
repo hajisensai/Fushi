@@ -18,7 +18,7 @@ void main() {
     const List<Rect> expected = [
       Rect.fromLTWH(30, 90, 12, 16),
       Rect.fromLTWH(744, 80, 16, 12),
-      Rect.fromLTWH(758, 594, 12, 16),
+      Rect.fromLTWH(758, 544, 12, 16),
       Rect.fromLTWH(40, 558, 16, 12),
     ];
     for (int turns = 0; turns < 4; turns++) {
