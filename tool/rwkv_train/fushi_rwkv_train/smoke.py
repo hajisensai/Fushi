@@ -57,7 +57,7 @@ def run_smoke(
 
     runs = []
     for name, ablation in (("smoke-full", {}), ("smoke-nocontent", {"content": False, "bucket": False, "lookups": False})):
-        job = paths.jobs / f"{name}.json"
+        job = paths.jobs / "running" / f"{name}.json"
         job.parent.mkdir(parents=True, exist_ok=True)
         job.write_text(json.dumps({"kind": "train", "config": {
             "run": name, "steps": steps, "eval_every": 10, "batch_size": 4096, "ablation": ablation,

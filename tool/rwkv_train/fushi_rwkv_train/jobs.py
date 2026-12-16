@@ -23,10 +23,12 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
+import stat
 import time
-from pathlib import Path
-from typing import Any
+from pathlib import Path, PureWindowsPath
+from typing import Any, BinaryIO
 
 from . import identity, keybackup, secure_log
 from .errors import JobRejected
@@ -44,7 +46,11 @@ SHARE_FREE_KINDS: frozenset[str] = frozenset(
 
 
 def read_job(path: Path) -> dict[str, Any]:
-    raw = path.read_bytes()
+    with path.open("rb") as f:
+        return _parse_job(f.read(MAX_JOB_BYTES + 1))
+
+
+def _parse_job(raw: bytes) -> dict[str, Any]:
     if len(raw) > MAX_JOB_BYTES:
         raise ValueError("job file too large")
     doc = json.loads(raw.decode("utf-8"))
@@ -56,26 +62,74 @@ def read_job(path: Path) -> dict[str, Any]:
     return doc
 
 
-def scrub_job_file(path: Path, kind: str = "unknown") -> None:
-    """Overwrite the job file in place with zeros, then replace its content with a share-free stub.
+# The scheduler prefixes the original filename with yyyyMMdd-HHmmss-.
+_JOB_NAME = re.compile(r"(?:[0-9]{8}-[0-9]{6}-)?[A-Za-z0-9][A-Za-z0-9_.-]{0,80}\.json", re.ASCII | re.I)
 
-    In place (same file, same clusters / MFT record) rather than delete + recreate, so the bytes that held the
-    shares are what gets overwritten. NTFS journaling, shadow copies and SSD remapping are outside what a
-    process can reach; README "Security boundary".
-    """
+
+def _check_file(info: os.stat_result) -> None:
+    if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+        raise ValueError("job must be a single-link regular file")
+
+
+def _open_claimed(paths: TrainPaths, path: Path) -> BinaryIO:
+    """Accept only direct children of the runner-owned jobs/running directory."""
+    running = paths.jobs / "running"
+    if (path.parent != running or not _JOB_NAME.fullmatch(path.name)
+            or PureWindowsPath(path.name).is_reserved()):
+        raise ValueError("expected a claimed job")
+    # The configured root is trusted. Reject symlinks and Windows junctions below it.
+    directories = {}
+    for directory in (paths.jobs, running):
+        info = directory.lstat()
+        if (not stat.S_ISDIR(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError("invalid job directory")
+        directories[directory] = info
+    target = running / path.name
+    expected = target.lstat()
+    _check_file(expected)
+    if os.name == "nt":
+        import _winapi
+        import msvcrt
+
+        # OPEN_EXISTING, no sharing (including delete), FILE_FLAG_OPEN_REPARSE_POINT.
+        handle = _winapi.CreateFile(str(target), 0xC0000000, 0, 0, 3, 0x00200000, 0)
+        try:
+            fd = msvcrt.open_osfhandle(handle, os.O_RDWR | os.O_BINARY)
+        except BaseException:
+            _winapi.CloseHandle(handle)
+            raise
+    else:
+        fd = os.open(target, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
-        size = path.stat().st_size
-    except FileNotFoundError:
-        return
-    with open(path, "r+b") as f:
-        f.write(b"\0" * size)
-        f.flush()
-        os.fsync(f.fileno())
-        f.seek(0)
-        f.truncate()
-        f.write(json.dumps({"kind": kind if kind in KINDS else "unknown", "scrubbed": True}).encode("ascii"))
-        f.flush()
-        os.fsync(f.fileno())
+        opened = os.fstat(fd)
+        _check_file(opened)
+        if any(not os.path.samestat(info, d.lstat()) for d, info in directories.items()):
+            raise ValueError("job directory changed during open")
+        if not os.path.samestat(expected, opened):
+            raise ValueError("job changed during open")
+        return os.fdopen(fd, "r+b")
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def _scrub_job(f: BinaryIO, kind: str) -> None:
+    """Scrub only the already validated handle, never reopen the path after parsing."""
+    info = os.fstat(f.fileno())
+    _check_file(info)
+    f.seek(0)
+    remaining = info.st_size
+    while remaining:
+        remaining -= f.write(bytes(min(remaining, MAX_JOB_BYTES)))
+    f.flush()
+    os.fsync(f.fileno())
+    f.seek(0)
+    f.truncate()
+    f.write(json.dumps({"kind": kind if kind in KINDS else "unknown", "scrubbed": True}).encode("ascii"))
+    f.flush()
+    os.fsync(f.fileno())
 
 
 def _fresh_run_dir(paths: TrainPaths, name: str) -> Path:
@@ -85,12 +139,15 @@ def _fresh_run_dir(paths: TrainPaths, name: str) -> Path:
 
 
 def run_job(paths: TrainPaths, job_path: Path) -> int:
-    doc: dict[str, Any] | None = None
-    try:
-        doc = read_job(job_path)
-    finally:
-        if doc is None or doc["kind"] not in SHARE_FREE_KINDS:
-            scrub_job_file(job_path, doc["kind"] if doc else "unknown")
+    with _open_claimed(paths, job_path) as f:
+        raw = f.read(MAX_JOB_BYTES + 1)
+        doc: dict[str, Any] | None = None
+        try:
+            doc = _parse_job(raw)
+        finally:
+            if doc is None or doc["kind"] not in SHARE_FREE_KINDS:
+                _scrub_job(f, doc["kind"] if doc else "unknown")
+        del raw
     return _run(paths, doc)
 
 
