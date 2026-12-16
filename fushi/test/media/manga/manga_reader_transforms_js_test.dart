@@ -539,9 +539,11 @@ function check(cond, msg){ if (!cond) { console.error(msg); process.exit(1); } }
 function failAgain(){ page.setAttribute('data-load-failed', '1'); }
 // 左右热区：失败页上照常翻页，且不重取。
 _onTap(20, 500);
+timers.pop()();
 check(calls.length === 1 && calls[0][0] === 'onMangaTurn', 'left zone must turn on a failed page: ' + JSON.stringify(calls));
 check(page.getAttribute('data-load-failed') === '1', 'left zone tap must not retry');
 _onTap(980, 500);
+timers.pop()();
 check(calls.length === 2 && calls[1][0] === 'onMangaTurn' && calls[1][1] !== calls[0][1], 'right zone must turn the other way: ' + JSON.stringify(calls));
 check(page.getAttribute('data-load-failed') === '1', 'right zone tap must not retry');
 // 重取后源仍挂、马上又失败：热区依旧能翻走（不会卡在失败页上）。
@@ -550,6 +552,7 @@ check(page.getAttribute('data-load-failed') === null, 'tap on the centre retry i
 check(calls.length === 2, 'retry tap does nothing else: ' + JSON.stringify(calls));
 failAgain();
 _onTap(20, 500);
+timers.pop()();
 check(calls.length === 3 && calls[2][0] === 'onMangaTurn', 'still turns after a failed retry');
 // 命中区 ≥48dp：图标外缘 ±30px 内仍算重试。
 _onTap(530, 470);

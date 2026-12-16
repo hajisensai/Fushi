@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_overlay_html.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
+import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
 /// BUG-3634：用户放大看细节时，点左右热区不再翻页；阅读器自己放大的倍率
@@ -11,22 +12,28 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 /// 跑的是生成文档里**真实的** `_userZoomedIn` / `_tapZoneTurn` / `_onTap` /
 /// `_applyWidePolicy`，不是复刻。
 void main() {
-  String buildDocument({int zoomPercent = 100, int? restZoomPercent}) =>
-      mangaWindowDocument(
-        const <MokuroImage>[
-          MokuroImage(
-            url: 'page.png',
-            size: MokuroSize(1000, 1414),
-            blocks: <MokuroBlock>[],
-          ),
-        ],
-        const <String>['page.png'],
-        mode: MangaReadingMode.spread,
-        spreadDirection: 'rtl',
-        inlineSelectionJs: '',
-        zoomPercent: zoomPercent,
-        restZoomPercent: restZoomPercent,
-      );
+  String buildDocument({
+    int zoomPercent = 100,
+    int? restZoomPercent,
+    bool webtoonZoom = true,
+  }) => mangaWindowDocument(
+    const <MokuroImage>[
+      MokuroImage(
+        url: 'page.png',
+        size: MokuroSize(1000, 1414),
+        blocks: <MokuroBlock>[],
+      ),
+    ],
+    const <String>['page.png'],
+    mode: MangaReadingMode.spread,
+    spreadDirection: 'rtl',
+    inlineSelectionJs: '',
+    readerPreferences: MangaReaderPreferences(
+      webtoonDoubleTapZoom: webtoonZoom,
+    ),
+    zoomPercent: zoomPercent,
+    restZoomPercent: restZoomPercent,
+  );
 
   String section(String document, String start, String end) {
     final int from = document.indexOf(start);
@@ -91,7 +98,7 @@ $zoom
 $display
 $wide
 $tap
-function tap(x){ now+=1000; _onTap(x, 430); }
+function tap(x){ now+=1000; _onTap(x, 430); flush(); }
 function turns(){ return calls.filter(c=>c.startsWith('onMangaTurn')); }
 $body
 ''';
@@ -112,6 +119,44 @@ $body
       dir.deleteSync(recursive: true);
     }
   }
+
+  test('左右热区单击延后，双击只放大，第二击按住不误翻', () async {
+    await runJs(
+      harness(buildDocument(), '''
+for (const x of [20,400]) {
+  now+=1000; _onTap(x,430);
+  assert.deepEqual(calls,[]);
+  now+=240; _armDoubleTapOnDown(x,430); flush();
+  now+=160; _onTap(x,430); flush();
+  assert.deepEqual(calls,[]);
+}
+assert.deepEqual(zoomTo,[2,2]);
+now+=1000; _onTap(20,430); now+=120; _onTap(400,430); flush();
+assert.deepEqual(turns(),['onMangaTurn:next','onMangaTurn:prev']);
+_selectOcrChar=()=>true;
+now+=1000; _onTap(20,430); flush();
+assert.equal(turns().length,2);
+'''),
+    );
+  });
+
+  test('条漫热区启用双击时不误滚，关闭时立即滚动', () async {
+    for (final bool enabled in [true, false]) {
+      await runJs(
+        harness(buildDocument(webtoonZoom: enabled), '''
+IS_WEBTOON=true;
+let scrolls=[];
+window.scrollBy=(x,y)=>scrolls.push(y);
+_onTap(20,430);
+assert.equal(scrolls.length,${enabled ? 0 : 1});
+now+=120; _onTap(20,430); flush();
+assert.equal(scrolls.length,${enabled ? 0 : 2});
+assert.deepEqual(zoomTo,${enabled ? '[2]' : '[]'});
+assert.deepEqual(calls,[]);
+'''),
+      );
+    }
+  });
 
   test('未放大：点左右热区照常翻页（RTL 左 = 下一页）', () async {
     await runJs(

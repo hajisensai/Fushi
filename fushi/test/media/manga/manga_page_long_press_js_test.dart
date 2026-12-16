@@ -101,7 +101,7 @@ function _stopFlick(){} function _stopScrollAnim(){}
 function _armDoubleTapOnDown(){}
 function _start(){ has=true; }
 function _end(x,y){ ends.push([x,y]); }
-function _cancelPendingEmptyTap(){}
+function _cancelPendingTap(){}
 function _snapPinchZoom(){} function _zoomAbout(){}
 function _startFlick(){} function _releaseVelocity(){ return 0; }
 $gestures
