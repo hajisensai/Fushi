@@ -42,7 +42,7 @@ import 'subtitle_parity_corpus.dart';
 const Map<String, String> _oldDartDigestsX64 = <String, String>{
   'markup': '72e2b157fcf311f9',
   'strip': 'e9e4cddfbe457903',
-  'srt': '2e3b607c005744f8',
+  'srt': 'cbb6131e01cc3fe6',
   'vtt': 'e2c1d167d1f85118',
   'ass': '1d369fcf6f54ae6f',
   'sweep': '85c965485af1d588',
@@ -51,7 +51,7 @@ const Map<String, String> _oldDartDigestsX64 = <String, String>{
 const Map<String, String> _oldDartDigestsArm64 = <String, String>{
   'markup': '9e8c3c547a4312bb',
   'strip': 'e9e4cddfbe457903',
-  'srt': '2e3b607c005744f8',
+  'srt': 'cbb6131e01cc3fe6',
   'vtt': 'e2c1d167d1f85118',
   'ass': '71665138dee47163',
   'sweep': '85c965485af1d588',

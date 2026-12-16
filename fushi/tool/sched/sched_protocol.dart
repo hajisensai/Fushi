@@ -412,7 +412,39 @@ const int kSchedProtocol = 1;
 /// unchanged. The class rides the delegate wire too (`submit` field
 /// `priority`, kSchedDelegateProtocol 2), so a gate job a private
 /// daemon's client hands the shared daemon keeps its class there.
-const int kSchedGeneration = 44;
+///
+/// 45: the shared daemon claims open pull requests for the local merge
+/// gate by itself (sched_auto_gate.dart; workers config `"autoGate"`): it
+/// lists them with gh, starts `tool/local_gate.dart --pr=N` for each head
+/// that qualifies -- never a fork's -- and, while that is on, does not exit
+/// when idle. No message or field changed; an older shared daemon simply
+/// claims nothing, which is why it must be replaced for the switch to do
+/// anything.
+///
+/// 46: every choice between slots (the best slot, hold back, where a
+/// speculative copy goes) is by one cost, the estimated run x the node's
+/// price (sched_model.dart SchedNode.timePrice: a regular remote 1, a
+/// standby remote -- workers.local.json `standby` -- kSchedStandbyTimePrice,
+/// this machine kSchedLocalTimePrice), so remotes are preferred and this
+/// machine takes what may go elsewhere only when it is faster by more than
+/// its price; a free slot is given up for a busy node only when that ends
+/// the job sooner at no higher cost. An older daemon compared finish times
+/// alone, this machine last only on a tie. Wire unchanged. (#5216 was
+/// written as 45; #5208 took 45 first, so this is 46. #5182 took 45
+/// with strict tiers and a per-node statistic that kept new analyze path
+/// sets off a node whose measured ones mostly met its limit, BUG-6154;
+/// neither reached develop: the tiers became prices, decision pr5182b, and
+/// the statistic went with its cause, BUG-6161, decision pr5182a.)
+///
+/// 47: an automatic gate run starts from the environment the daemon was
+/// started with (SchedDaemon.launchEnv), not its own with FUSHI_HEAVY_DIR,
+/// so a gated PR's unreleased scheduler gets a private daemon; a daemon
+/// that retires starts no more automatic runs but lets its own finish and
+/// exits after them; only a whole run judged by this gate code counts as
+/// a head's conclusion (test_flow/local_gate_conclusion.dart); a run's
+/// output goes to a capped log. Wire unchanged. (#5208's follow-up, after
+/// 46 reached develop.)
+const int kSchedGeneration = 47;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

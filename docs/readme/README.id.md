@@ -245,11 +245,13 @@ Fushi dibangun di atas proyek dan ekosistem berikut:
 
 ## Lisensi
 
-Didistribusikan di bawah GNU General Public License v3.0. Lihat [LICENSE](../../LICENSE) untuk detailnya.
+Didistribusikan di bawah GNU General Public License v3.0 dengan ketentuan tambahan berdasarkan Bagian 7-nya. Lihat [LICENSE](../../LICENSE) dan [ADDITIONAL_TERMS.md](../../ADDITIONAL_TERMS.md) untuk detailnya. Ketentuan ini berlaku untuk setiap berkas sumber di repositori ini yang ditulis oleh Fushi Authors (lihat bagian Scope pada ADDITIONAL_TERMS.md).
+
+**Build resmi Fushi gratis.** Jika Anda membayar untuk Fushi, Anda dijual aplikasi gratis, dan penjualnya wajib memberi Anda kode sumber lengkapnya berdasarkan GPL. Unduhan resmi: [GitHub Releases](https://github.com/hajisensai/Fushi/releases) dan [fushi.moe](https://fushi.moe).
 
 ## Pengelola
 
-Fushi dikelola oleh [hajisensai](https://github.com/hajisensai). Situs web: [fushi.moe](https://fushi.moe). Kontak: [contact@fushi.moe](mailto:contact@fushi.moe).
+Fushi dikelola oleh [hajisensai](https://github.com/hajisensai). Situs web: [fushi.moe](https://fushi.moe). Kontak: [contact@fushi.moe](mailto:contact@fushi.moe). Jika Fushi bermanfaat bagi Anda, Anda dapat mendukung pengembangan, distribusi, dan pemeliharaan melalui [GitHub Sponsors](https://github.com/sponsors/hajisensai) atau [Ko-fi](https://ko-fi.com/hajisensai).
 
 <div align="center">
 

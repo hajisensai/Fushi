@@ -806,13 +806,9 @@ String subtitleTranscriptLookupTerm(String sentence, int graphemeIndex) =>
   if (graphemeIndex < 0 || graphemeIndex >= graphemes.length) {
     return (start: -1, term: '');
   }
-  int start = graphemeIndex;
-  // 拉丁单词字符：只把起点回退到词首。其余脚本起点即命中字位。
-  if (isLatinWordGrapheme(graphemes[graphemeIndex])) {
-    while (start > 0 && isLatinWordGrapheme(graphemes[start - 1])) {
-      start--;
-    }
-  }
+  // 拉丁单词字符：只把起点回退到词首（点 don’t 的 t / it’s 的 s 时从整个缩合形起查，
+  // BUG-6169）。其余脚本起点即命中字位。
+  int start = latinGraphemeWordStart(graphemes, graphemeIndex);
   // **起点必须跳过前导空白**：查询串在 `pushNestedPopup` 里先 `trim()` 再送引擎，
   // 而引擎回报的匹配长度（matchedRunes）是相对 **trim 后**那个串数的。起点若停在
   // 空白上，[lookupHighlightGraphemeCount] 就把这个长度套回带前导空白的串——高亮

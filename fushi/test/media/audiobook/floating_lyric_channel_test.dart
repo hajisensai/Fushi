@@ -45,6 +45,58 @@ void main() {
       expect(lookupIndex, 2);
     });
 
+    test(
+      'native-owned lookup window: shown / closed reach the host in pairs',
+      () async {
+        final List<String> calls = <String>[];
+        void shown() => calls.add('shown');
+        void closed() => calls.add('closed');
+        FloatingLyricChannel.setEventHandlers(
+          onLookupShown: shown,
+          onLookupClosed: closed,
+        );
+
+        // 连点两个词：原生可能再报一次显示，宿主只看到一次。
+        await invokeFromNative('lookupShown');
+        await invokeFromNative('lookupShown');
+        // 同一宿主重接线不结束这次查词。
+        FloatingLyricChannel.setEventHandlers(
+          onLookupShown: shown,
+          onLookupClosed: closed,
+        );
+        expect(calls, <String>['shown']);
+
+        await invokeFromNative('lookupClosed');
+        await invokeFromNative('lookupClosed');
+        expect(calls, <String>['shown', 'closed']);
+      },
+    );
+
+    test('native-owned lookup window: hiding the overlay or handing it to '
+        'another host closes the open lookup for the old host', () async {
+      final List<String> calls = <String>[];
+      FloatingLyricChannel.setEventHandlers(
+        onLookupClosed: () => calls.add('a-closed'),
+      );
+      await invokeFromNative('lookupShown');
+      // 音乐 ↔ 有声书换手。
+      FloatingLyricChannel.setEventHandlers(
+        onLookupClosed: () => calls.add('b-closed'),
+      );
+      expect(calls, <String>['a-closed']);
+
+      await invokeFromNative('lookupShown');
+      FloatingLyricChannel.clearEventHandlers();
+      expect(calls, <String>['a-closed', 'b-closed']);
+
+      // 没有开着的查词窗时拆 handler 不报。
+      FloatingLyricChannel.setEventHandlers(
+        onLookupClosed: () => calls.add('c-closed'),
+      );
+      FloatingLyricChannel.clearEventHandlers();
+      expect(calls, <String>['a-closed', 'b-closed']);
+    });
+
     test('forwards overlay playback controls', () async {
       final List<String> calls = <String>[];
       FloatingLyricChannel.setEventHandlers(

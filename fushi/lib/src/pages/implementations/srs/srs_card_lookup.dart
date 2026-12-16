@@ -26,6 +26,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult, FushiRubySpan, shiftRubySpans;
+import 'package:fushi_engine/sync/immersion_mine_payload.dart'
+    show ImmersionMinePayload;
 
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart'
@@ -115,6 +117,24 @@ abstract interface class SrsCardLookupSurface {
   void onLookupStateChanged({
     required bool open,
     required SrsCardLookupSurface? origin,
+  });
+}
+
+/// 能给本次查词的制卡提供媒体素材的取词表面（app 内浏览器里扩展的网页视频查词：当前解码帧 +
+/// 字幕时间窗 + 可裁原始流，与浏览器扩展「立即出卡」同一份素材）。
+///
+/// 表面只**提供素材**，不制卡：落卡仓库与结局呈现归查词宿主（本机制卡链 + 与纯文本制卡同一
+/// 个呈现口，见 `DictionaryPageMixin.mineEntryWithImmersionPayload`）。查词宿主制卡时先问本次
+/// 查词的**发起表面**（嵌套层也算在这次查词里）；没实现本接口的表面（复习卡面、网页正文取词）
+/// 照常走纯文本制卡。
+abstract interface class SrsCardLookupMediaSource {
+  /// 本次制卡的沉浸素材。[fields] 已补过例句兜底；[documentTitle] / [sourceUrl] 是宿主的卡片
+  /// 来源（无痕标签页为 null）。返回 null = 此刻没有媒体可带（普通网页、DRM 画面、页面没回
+  /// 应），宿主改走纯文本制卡。
+  Future<ImmersionMinePayload?> miningMediaPayload(
+    Map<String, String> fields, {
+    required String? documentTitle,
+    required String? sourceUrl,
   });
 }
 
@@ -389,8 +409,25 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   String? get miningSourceUrl => widget.cardSource?.call()?.url.toString();
 
   @override
-  Future<MinePopupResult> onMineEntry(Map<String, String> fields) =>
-      super.onMineEntry(withFallbackMiningSentence(fields, _sentence));
+  Future<MinePopupResult> onMineEntry(Map<String, String> fields) async {
+    final Map<String, String> withSentence = withFallbackMiningSentence(
+      fields,
+      _sentence,
+    );
+    if (widget.controller._origin case final SrsCardLookupMediaSource source) {
+      // 向页面取素材要时间（B 站 playurl 由页面取）：先给「制卡中…」即时反馈。
+      showMinePendingToast(withSentence);
+      final ImmersionMinePayload? payload = await source.miningMediaPayload(
+        withSentence,
+        documentTitle: miningDocumentTitle,
+        sourceUrl: miningSourceUrl,
+      );
+      if (payload != null) {
+        return mineEntryWithImmersionPayload(withSentence, payload);
+      }
+    }
+    return super.onMineEntry(withSentence);
+  }
 
   @override
   Future<MinePopupResult> onUpdateEntry(

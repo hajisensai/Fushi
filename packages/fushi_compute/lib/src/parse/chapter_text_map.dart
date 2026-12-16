@@ -65,7 +65,7 @@ extension type const MatchableOffset(int value) {
 typedef StudySpan = ({StudyOffset offset, int length});
 
 /// 一章的坐标映射表：由 Rust 清洗链在产出章节 HTML 的同一次调用里生成
-/// （`ReaderSanitizeNative.chapterHtml(..., withTextMap: true)`），与下发给 WebView 的 DOM
+/// （`ReaderSanitizeNative.chapterDocument(...)`），与下发给 WebView 的 DOM
 /// 同源。文本节点序列 = JS 引擎 `createWalker` 走的序列（body 下文本节点，跳过 ruby 注释
 /// `rt` / `rp` / `rtc` 子树），学习单位逐节点断词——与 JS `countChars(node.textContent)` 同口径。
 ///

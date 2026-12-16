@@ -147,6 +147,11 @@ class QbTorrentBackend implements TorrentBackend {
   Future<List<TorrentFileEntry>> listFiles(String torrentId) =>
       _client.fetchTorrentFiles(torrentId);
 
+  /// 列的就是引擎本身：列表里没有即确证不在。
+  @override
+  Future<TorrentPresence> torrentPresence(String torrentId) =>
+      torrentPresenceFromList(this, torrentId);
+
   @override
   Future<bool> removeTorrent(String torrentId, {bool deleteFiles = false}) =>
       _client.deleteTorrent(torrentId, deleteFiles: deleteFiles);
@@ -160,9 +165,14 @@ class QbTorrentBackend implements TorrentBackend {
     int fileIndex,
     String newPath,
   ) async {
-    final List<TorrentFileEntry> files = await _client.fetchTorrentFiles(
-      torrentId,
-    );
+    final List<TorrentFileEntry> files;
+    try {
+      files = await _client.fetchTorrentFiles(torrentId);
+    } on TorrentBackendUnreachable catch (e) {
+      // 改名的失败原因要原样交给用户（[TorrentStorageResult] 契约）：列不出文件表
+      // 就是这次改名的失败原因，不说成「下标不存在」。
+      return TorrentStorageResult.failure(e.reason);
+    }
     String? oldPath;
     for (final TorrentFileEntry f in files) {
       if (f.index == fileIndex) {

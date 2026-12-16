@@ -332,18 +332,34 @@ void main() {
       },
     );
 
-    test('连续版 isTextOffsetBeforeViewport 仍用 window.innerWidth（竖排首边）', () {
+    test('连续版首末边都走连续滚动轴，竖排首边仍取 window.innerWidth', () {
+      final String count = _functionSource(
+        source,
+        '  countCharsBeforeViewport: function(node, vertical, edge) {',
+        '\n  // TODO-736 A-1：连续模式单字符',
+      );
+      expect(
+        count,
+        contains('if (atFirstEdge) edge = vertical ? window.innerWidth : 0;'),
+      );
+      expect(
+        count,
+        contains(
+          'this.isTextOffsetBeforeViewport(node, offsets[mid], text, vertical, edge)',
+        ),
+      );
+      expect(count, isNot(contains('this.isTextOffsetBeforeViewportPaged(')));
       final String continuousIsBefore = _functionSource(
         source,
-        '  isTextOffsetBeforeViewport: function(node, offset, text, vertical) {',
+        '  isTextOffsetBeforeViewport: function(node, offset, text, vertical, edge) {',
         '\n  // TODO-773 P0：分页版 getFirstVisibleCharOffset',
       );
       expect(
         continuousIsBefore.contains(
-          'return vertical ? rect.left >= window.innerWidth : rect.bottom <= 0;',
+          'return vertical ? rect.left >= edge : rect.bottom <= edge;',
         ),
         isTrue,
-        reason: '连续版（window 量纲）判据必须保持 window.innerWidth / 0，不得被分页改动污染',
+        reason: '连续滚动的首末边均按横排字形底边、竖排字形左边判断',
       );
     });
 

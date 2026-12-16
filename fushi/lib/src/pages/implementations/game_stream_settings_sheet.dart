@@ -16,10 +16,17 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 /// dismissed without saving. [volumeAvailable] shows the receiver-only
 /// "Stream volume" slider while true (the app passes whether this device has a
 /// usable second display); null or false hides it.
+///
+/// [lookupPanelVisible] adds the "Game text and dictionary" switch (null
+/// hides it): a display choice of this device, not a stream parameter, so it
+/// is reported through [onLookupPanelVisibleChanged] when the sheet is saved
+/// with a different value instead of travelling in the returned settings.
 Future<GameStreamVideoSettings?> showGameStreamSettingsSheet(
   BuildContext context, {
   required GameStreamVideoSettings initial,
   ValueListenable<bool>? volumeAvailable,
+  bool? lookupPanelVisible,
+  ValueChanged<bool>? onLookupPanelVisibleChanged,
 }) {
   return adaptiveModalSheet<GameStreamVideoSettings>(
     context: context,
@@ -27,6 +34,8 @@ Future<GameStreamVideoSettings?> showGameStreamSettingsSheet(
     builder: (BuildContext context) => GameStreamSettingsSheet(
       initial: initial,
       volumeAvailable: volumeAvailable,
+      lookupPanelVisible: lookupPanelVisible,
+      onLookupPanelVisibleChanged: onLookupPanelVisibleChanged,
     ),
   );
 }
@@ -35,6 +44,8 @@ class GameStreamSettingsSheet extends StatefulWidget {
   const GameStreamSettingsSheet({
     required this.initial,
     this.volumeAvailable,
+    this.lookupPanelVisible,
+    this.onLookupPanelVisibleChanged,
     super.key,
   });
 
@@ -45,6 +56,16 @@ class GameStreamSettingsSheet extends StatefulWidget {
   /// removes the row. A hidden slider keeps the stored value untouched.
   final ValueListenable<bool>? volumeAvailable;
 
+  /// Whether this device shows the game's text (current line + dictionary)
+  /// beside the stream; null hides the switch.
+  final bool? lookupPanelVisible;
+
+  /// Called on save when the switch was changed.
+  final ValueChanged<bool>? onLookupPanelVisibleChanged;
+
+  static const Key lookupPanelKey = ValueKey<String>(
+    'game-stream-settings-lookup-panel',
+  );
   static const Key saveKey = ValueKey<String>('game-stream-settings-save');
   static const Key volumeKey = ValueKey<String>('game-stream-settings-volume');
   static const Key muteHostKey = ValueKey<String>(
@@ -59,6 +80,7 @@ class GameStreamSettingsSheet extends StatefulWidget {
 class _GameStreamSettingsSheetState extends State<GameStreamSettingsSheet>
     with StateResourceScope<GameStreamSettingsSheet> {
   late GameStreamVideoSettings _settings = widget.initial;
+  late bool? _lookupPanelVisible = widget.lookupPanelVisible;
 
   @override
   void initState() {
@@ -131,7 +153,17 @@ class _GameStreamSettingsSheetState extends State<GameStreamSettingsSheet>
     // would leave the common 5–30 Mbps range in the first tenth of the track.
     final double minLog = _log(GameStreamVideoSettings.minBitrateKbps);
     final double maxLog = _log(GameStreamVideoSettings.maxBitrateKbps);
+    final bool? lookupPanelVisible = _lookupPanelVisible;
     final List<Widget> rows = <Widget>[
+      if (lookupPanelVisible != null)
+        AdaptiveSettingsSwitchRow(
+          key: GameStreamSettingsSheet.lookupPanelKey,
+          title: t.game_stream_settings_lookup_panel,
+          subtitle: t.game_stream_settings_lookup_panel_hint,
+          value: lookupPanelVisible,
+          onChanged: (bool value) =>
+              setState(() => _lookupPanelVisible = value),
+        ),
       AdaptiveSettingsSegmentedRow<int>(
         title: t.game_stream_settings_resolution,
         subtitle: t.game_stream_settings_resolution_hint,
@@ -281,6 +313,7 @@ class _GameStreamSettingsSheetState extends State<GameStreamSettingsSheet>
           FushiTextButton(
             onPressed: () => setState(() {
               _bitrateTouched = false;
+              if (_lookupPanelVisible != null) _lookupPanelVisible = true;
               _settings = const GameStreamVideoSettings().copyWith(
                 bitrateKbps: GameStreamVideoSettings.recommendedBitrateKbps(
                   maxHeight: 1080,
@@ -294,7 +327,14 @@ class _GameStreamSettingsSheetState extends State<GameStreamSettingsSheet>
           const SizedBox(width: 8),
           FushiFilledButton(
             key: GameStreamSettingsSheet.saveKey,
-            onPressed: () => Navigator.of(context).pop(_settings),
+            onPressed: () {
+              final bool? lookupPanelVisible = _lookupPanelVisible;
+              if (lookupPanelVisible != null &&
+                  lookupPanelVisible != widget.lookupPanelVisible) {
+                widget.onLookupPanelVisibleChanged?.call(lookupPanelVisible);
+              }
+              Navigator.of(context).pop(_settings);
+            },
             child: Text(t.game_stream_settings_save),
           ),
         ],

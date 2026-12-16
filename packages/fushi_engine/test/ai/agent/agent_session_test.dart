@@ -7,7 +7,11 @@ import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_model_pricing.dart';
+import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/ai/ai_rate_limiter.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:test/test.dart';
 import '../../support/poll_until.dart';
 
@@ -32,8 +36,9 @@ class _StubLlm implements AgentLlm {
   @override
   Future<AiChatTurn> chat(
     List<AiChatMessage> messages,
-    List<AiChatToolSpec> tools,
-  ) async {
+    List<AiChatToolSpec> tools, {
+    Future<void>? cancelled,
+  }) async {
     requests.add(List<AiChatMessage>.of(messages));
     toolLists.add(tools);
     if (_turns.isEmpty) throw const AiChatFailure('empty_response');
@@ -1002,6 +1007,71 @@ void main() {
     expect(userTexts(session), <String>['现在继续']);
   });
 
+  test('停止：在途的模型请求立刻放弃，记成停止而不是模型出错；下一句照常发', () async {
+    final List<http.Request> sent = <http.Request>[];
+    final Completer<void> firstSent = Completer<void>();
+    final AiRateLimiter limiter = AiRateLimiter();
+    // 第一次请求永远不回（不放弃就要等到时限）；之后的正常作答。
+    final MockClient upstream = MockClient((http.Request request) {
+      sent.add(request);
+      if (sent.length == 1) {
+        firstSent.complete();
+        return Completer<http.Response>().future;
+      }
+      return Future<http.Response>.value(
+        http.Response(
+          jsonEncode(<String, Object?>{
+            'choices': <Object?>[
+              <String, Object?>{
+                'message': <String, Object?>{'content': 'ok'},
+                'finish_reason': 'stop',
+              },
+            ],
+          }),
+          200,
+          headers: <String, String>{'content-type': 'application/json'},
+        ),
+      );
+    });
+    final AgentSession session = AgentSession(
+      id: 's1',
+      llm: AiClientAgentLlm(
+        provider: AiProviderConfig(
+          id: 'p',
+          presetId: kAiCustomPresetId,
+          name: 'p',
+          baseUrl: Uri.parse('https://example.com/v1'),
+          apiKey: 'k',
+          model: 'm',
+          toolCallingOverride: AiToolCallingOverride.forceOn,
+        ),
+        clientFactory: ({Future<void>? cancelled}) => AiChatClient(
+          client: upstream,
+          rateLimiter: limiter,
+          cancelled: cancelled,
+        ),
+      ),
+      toolbox: _Toolbox(),
+      host: _Host(),
+      clock: () => DateTime.fromMillisecondsSinceEpoch(1000),
+    );
+    final Future<AgentSendOutcome> turn = session.send('开始');
+    await firstSent.future;
+    session.cancel();
+    expect(await turn, AgentSendOutcome.delivered);
+    expect(session.running, isFalse);
+    expect(
+      session.entries
+          .where((AgentEntry e) => e.errorCode != null)
+          .map((AgentEntry e) => e.errorCode),
+      <String?>[AgentStopCode.cancelled],
+      reason: '被放弃的请求是停止，不报模型出错',
+    );
+
+    expect(await session.send('继续'), AgentSendOutcome.delivered);
+    expect(sent, hasLength(2), reason: '新的一轮换了新信号，照常发出');
+  });
+
   test('被停掉的一轮留下的任务结果：下一次任务通知到来时按先后一并交出去', () async {
     final _GatedLlm llm = _GatedLlm();
     final AgentSession session = _gatedSession(llm);
@@ -1401,8 +1471,9 @@ class _CrashingLlm implements AgentLlm {
   @override
   Future<AiChatTurn> chat(
     List<AiChatMessage> messages,
-    List<AiChatToolSpec> tools,
-  ) async {
+    List<AiChatToolSpec> tools, {
+    Future<void>? cancelled,
+  }) async {
     throw failure;
   }
 }
@@ -1433,8 +1504,9 @@ class _ThrowingLlm implements AgentLlm {
   @override
   Future<AiChatTurn> chat(
     List<AiChatMessage> messages,
-    List<AiChatToolSpec> tools,
-  ) async => throw StateError('boom');
+    List<AiChatToolSpec> tools, {
+    Future<void>? cancelled,
+  }) async => throw StateError('boom');
 }
 
 /// 第 n 次请求（1 起）等 [gates] 里对应的闸放开才答（模拟一轮正在跑）。
@@ -1451,8 +1523,9 @@ class _GatedLlm implements AgentLlm {
   @override
   Future<AiChatTurn> chat(
     List<AiChatMessage> messages,
-    List<AiChatToolSpec> tools,
-  ) async {
+    List<AiChatToolSpec> tools, {
+    Future<void>? cancelled,
+  }) async {
     seen.add(List<AiChatMessage>.of(messages));
     final int n = seen.length;
     await gates[n]?.future;

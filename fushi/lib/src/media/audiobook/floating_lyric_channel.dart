@@ -131,6 +131,20 @@ class FloatingLyricChannel extends FloatingOverlayChannel {
   static FloatingLyricLockHandler? _onLockChanged;
   static FloatingLyricPassThroughHandler? _onPassThroughChanged;
   static FloatingLyricBoundsHandler? _onBoundsChanged;
+  static FloatingLyricControlHandler? _onLookupShown;
+  static FloatingLyricControlHandler? _onLookupClosed;
+
+  /// 原生开的查词窗此刻开着（收到过 `lookupShown`、还没收到 `lookupClosed`）。
+  /// 浮窗被收起 / 换了宿主时原生不会再回报这次关闭（Android 的回报经浮窗服务转发，
+  /// 服务一停就没人转），所以由 [_endNativeLookup] 在那一刻替它向原宿主报一次关闭：
+  /// 「显示」与「关闭」对每个宿主恒成对，按住的播放不会悬着。
+  static bool _nativeLookupShown = false;
+
+  static void _endNativeLookup() {
+    if (!_nativeLookupShown) return;
+    _nativeLookupShown = false;
+    _onLookupClosed?.call();
+  }
 
   static void setEventHandlers({
     FloatingLyricLookupHandler? onLookupText,
@@ -143,7 +157,15 @@ class FloatingLyricChannel extends FloatingOverlayChannel {
     FloatingLyricLockHandler? onLockChanged,
     FloatingLyricPassThroughHandler? onPassThroughChanged,
     FloatingLyricBoundsHandler? onBoundsChanged,
+    // 原生自己开查词窗的后端（Android：点词直接拉起独立进程的查词窗，不经
+    // [onLookupText]）回报查词窗的显示 / 关闭，宿主据此按住 / 放开播放。桌面后端的
+    // 查词卡由 Dart 开，显示 / 关闭在 Dart 侧就知道，不发这两条。
+    FloatingLyricControlHandler? onLookupShown,
+    FloatingLyricControlHandler? onLookupClosed,
   }) {
+    // 宿主换了（音乐 ↔ 有声书）：原宿主那次原生查词到此为止。同一宿主重接线（阅读器
+    // attach / detach 时会话重设点词路由）不算换。
+    if (_onLookupClosed != onLookupClosed) _endNativeLookup();
     _onLookupText = onLookupText;
     _onPreviousCue = onPreviousCue;
     _onPlayPause = onPlayPause;
@@ -154,10 +176,13 @@ class FloatingLyricChannel extends FloatingOverlayChannel {
     _onLockChanged = onLockChanged;
     _onPassThroughChanged = onPassThroughChanged;
     _onBoundsChanged = onBoundsChanged;
+    _onLookupShown = onLookupShown;
+    _onLookupClosed = onLookupClosed;
     _instance.channel.setMethodCallHandler(_handleNativeCall);
   }
 
   static void clearEventHandlers() {
+    _endNativeLookup();
     _onLookupText = null;
     _onPreviousCue = null;
     _onPlayPause = null;
@@ -168,6 +193,8 @@ class FloatingLyricChannel extends FloatingOverlayChannel {
     _onLockChanged = null;
     _onPassThroughChanged = null;
     _onBoundsChanged = null;
+    _onLookupShown = null;
+    _onLookupClosed = null;
     _instance.channel.setMethodCallHandler(null);
   }
 
@@ -191,6 +218,15 @@ class FloatingLyricChannel extends FloatingOverlayChannel {
         if (text.trim().isNotEmpty) {
           _onLookupText?.call(text, index, wordRect);
         }
+        break;
+      case 'lookupShown':
+        // 连点两个词时原生只在第一次报「显示」；这里再挡一次，宿主看到的恒成对。
+        if (_nativeLookupShown) break;
+        _nativeLookupShown = true;
+        _onLookupShown?.call();
+        break;
+      case 'lookupClosed':
+        _endNativeLookup();
         break;
       case 'togglePassThrough':
         _onTogglePassThrough?.call();

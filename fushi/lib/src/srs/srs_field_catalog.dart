@@ -133,7 +133,8 @@ SrsFieldInfo srsFieldInfoOf(FushiFieldRole role) => switch (role) {
   FushiFieldRole.isWordAndSentenceCard ||
   FushiFieldRole.isClickCard ||
   FushiFieldRole.isSentenceCard ||
-  FushiFieldRole.isAudioCard => SrsFieldInfo(
+  FushiFieldRole.isAudioCard ||
+  FushiFieldRole.isClozeCard => SrsFieldInfo(
     role: role,
     aiDescription: 'card-type flag (non-empty = on)',
     example: 'x',
@@ -200,6 +201,7 @@ String? srsKnownFieldLabel(
   FushiFieldRole.isClickCard => t.srs_field_info_is_click_card_name,
   FushiFieldRole.isSentenceCard => t.srs_field_info_is_sentence_card_name,
   FushiFieldRole.isAudioCard => t.srs_field_info_is_audio_card_name,
+  FushiFieldRole.isClozeCard => t.srs_field_info_is_cloze_card_name,
   FushiFieldRole.pitchPosition => t.srs_field_info_pitch_position_name,
   FushiFieldRole.pitchCategories => t.srs_field_info_pitch_categories_name,
   FushiFieldRole.frequency => t.srs_field_info_frequency_name,
@@ -232,6 +234,7 @@ String? srsKnownFieldDescription(
   FushiFieldRole.isClickCard => t.srs_field_info_is_click_card_desc,
   FushiFieldRole.isSentenceCard => t.srs_field_info_is_sentence_card_desc,
   FushiFieldRole.isAudioCard => t.srs_field_info_is_audio_card_desc,
+  FushiFieldRole.isClozeCard => t.srs_field_info_is_cloze_card_desc,
   FushiFieldRole.pitchPosition => t.srs_field_info_pitch_position_desc,
   FushiFieldRole.pitchCategories => t.srs_field_info_pitch_categories_desc,
   FushiFieldRole.frequency => t.srs_field_info_frequency_desc,

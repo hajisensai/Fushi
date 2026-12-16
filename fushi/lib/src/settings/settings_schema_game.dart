@@ -9,6 +9,8 @@ import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
 import 'package:fushi/src/platform/gal_hook_text_overlay_channel.dart';
 import 'package:fushi/src/lookup/gal_hook_overlay_palette.dart';
 import 'package:fushi/src/lookup/gal_hook_text_overlay_controller.dart';
+import 'package:fushi/src/lookup/gal_hook_text_style_presets.dart';
+import 'package:fushi/src/lookup/gal_hook_text_style_presets_page.dart';
 import 'package:fushi/src/lookup/gal_line_tts.dart';
 import 'package:fushi/src/lookup/gal_line_tts_settings_page.dart';
 import 'package:fushi/src/lookup/gal_line_tts_voice_overrides_page.dart';
@@ -394,6 +396,36 @@ SettingsDestination buildGameDestination() {
         title: t.settings_section_gal_hook_overlay,
         visible: (_) => hostPlatform.isWindows,
         items: <SettingsItem>[
+          // 样式方案（拍板台 OX0GaMWn7M）：下面这些样式项存成几套、按游戏记住。排在
+          // 分组最前——换方案会把下面每一项都换掉。
+          SettingsNavigationItem(
+            id: 'game.gal_hook_text_style_presets',
+            title: t.gal_hook_style_presets_title,
+            subtitle: t.gal_hook_style_presets_hint,
+            subtitleBuilder: (SettingsContext settingsContext) {
+              // 浮窗没启动（游戏模块启动后才打开 / 启动链失败）时方案簿照样从这里读写。
+              GalHookTextOverlayController.instance
+                  .attachStylePresetPreferences(settingsContext.prefs);
+              return galHookStylePresetsSummary(
+                GalHookTextOverlayController.instance.stylePresetBook,
+              );
+            },
+            icon: FushiIcons.appearance,
+            showIcon: true,
+            onTap: (SettingsContext settingsContext) async {
+              GalHookTextOverlayController.instance
+                  .attachStylePresetPreferences(settingsContext.prefs);
+              await pushSettingsPage(
+                settingsContext,
+                (_) => GalHookTextStylePresetsPage(
+                  controller: GalHookTextOverlayController.instance,
+                  liveStyle: () =>
+                      GalHookTextStyle.readFrom(settingsContext.prefs),
+                ),
+              );
+              settingsContext.refresh();
+            },
+          ),
           SettingsNavigationItem(
             id: 'game.gal_hook_text_font',
             title: t.gal_hook_text_font,

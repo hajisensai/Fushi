@@ -6,10 +6,12 @@ import 'package:crypto/crypto.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_engine.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_package.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_server.dart';
+import 'package:fushi_engine/tts/local/local_package_unpack.dart';
 import 'package:fushi_engine/tts/providers/gpt_sovits_tts_provider.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
+import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -26,8 +28,8 @@ void _makeLayout(String root) {
     ..writeAsStringSync('custom:\n  device: cuda\n');
 }
 
-class _FakeTar implements Process {
-  _FakeTar(this.onRun);
+class _FakeProcess implements Process {
+  _FakeProcess(this.onRun);
   final void Function() onRun;
   final StreamController<List<int>> _err = StreamController<List<int>>();
   late final Future<int> _exit = Future<int>(() async {
@@ -143,34 +145,6 @@ void main() {
       );
       expect(gptSovitsVariantForGpu(null), GptSovitsPackageVariant.standard);
     });
-
-    test('tar 版本里没有 liblzma → 不能解 7z', () async {
-      expect(
-        await systemTarSupports7z(
-          run: (String exe, List<String> args) async => (
-            exitCode: 0,
-            output: 'bsdtar 3.8.9 - libarchive 3.8.9 zlib/1.3 liblzma/5.8.1',
-          ),
-        ),
-        isTrue,
-      );
-      expect(
-        await systemTarSupports7z(
-          run: (String exe, List<String> args) async => (
-            exitCode: 0,
-            output: 'bsdtar 3.5.2 - libarchive 3.5.2 zlib/1.2.5',
-          ),
-        ),
-        isFalse,
-      );
-      expect(
-        await systemTarSupports7z(
-          run: (String exe, List<String> args) async =>
-              (exitCode: 0, output: 'tar (GNU tar) 1.35'),
-        ),
-        isFalse,
-      );
-    });
   });
 
   group('布局', () {
@@ -220,12 +194,6 @@ void main() {
     setUp(() => dir = Directory.systemTemp.createTempSync('gsv_install_'));
     tearDown(() => dir.deleteSync(recursive: true));
 
-    GptSovitsCommandRunner tarOk() =>
-        (String exe, List<String> args) async => (
-          exitCode: 0,
-          output: 'bsdtar 3.8.9 - libarchive 3.8.9 liblzma/5.8.1',
-        );
-
     test('下载（校验 sha256）→ 解压 → 找到布局 → 写配置副本 → 删包', () async {
       final List<int> body = utf8.encode('fake 7z bytes');
       final String digest = sha256.convert(body).toString();
@@ -254,21 +222,24 @@ void main() {
       });
       // 把 huggingface.co 的请求改写到本地假服务器。
       HttpClient factory() => _RedirectingClient(server.port);
-      List<String>? tarArgs;
+      const LocalPackageLimits limits = LocalPackageLimits(
+        maxTotalBytes: 40 * 1024 * 1024 * 1024,
+        maxEntries: 123456,
+      );
+      String? unpackedArchive;
+      ArchiveNativeExtractOptions? unpackOptions;
       final GptSovitsInstaller installer = GptSovitsInstaller(
         httpClientFactory: factory,
-        run: tarOk(),
-        spawn: (String exe, List<String> args) async {
-          tarArgs = args;
-          return _FakeTar(
-            () => _makeLayout(
-              p.join(
-                gptSovitsPackageDir(dir.path),
-                'GPT-SoVITS-v2pro-20261006',
-              ),
-            ),
-          );
-        },
+        limits: limits,
+        unpacker: fakePackageUnpacker((
+          String archive,
+          String dest,
+          ArchiveNativeExtractOptions options,
+        ) {
+          unpackedArchive = archive;
+          unpackOptions = options;
+          _makeLayout(p.join(dest, 'GPT-SoVITS-v2pro-20261006'));
+        }),
       );
       final GptSovitsInstallLayout? layout = await installer.install(
         installDir: dir.path,
@@ -281,11 +252,16 @@ void main() {
       expect(installer.package!.name, 'GPT-SoVITS-v9-20300101.7z');
       expect(layout, isNotNull);
       expect(File(layout!.appConfig).existsSync(), isTrue);
-      expect(tarArgs!.first, '-xvf');
       // 解到安装目录下的专属子目录，不直接解进用户选的目录。
-      expect(tarArgs, contains(gptSovitsPackageDir(dir.path)));
-      expect(tarArgs, isNot(contains(dir.path)));
+      expect(p.dirname(unpackedArchive!), gptSovitsPackageDir(dir.path));
+      expect(p.dirname(layout.root), gptSovitsPackageDir(dir.path));
       expect(installer.extractedEntries, 3);
+      expect(installer.extractProgress?.fraction, 1.0);
+      // 十几 GB 的整合包用自己的上限（这一次调用的参数），按软件包解。
+      expect(unpackOptions!.maxTotalBytes, limits.maxTotalBytes);
+      expect(unpackOptions!.maxEntries, limits.maxEntries);
+      expect(unpackOptions!.softwarePackage, isTrue);
+      expect(unpackOptions!.cancel, isNotNull);
       // 解完删包。
       expect(
         File(
@@ -296,27 +272,15 @@ void main() {
       expect(requested.last.path, endsWith('GPT-SoVITS-v9-20300101.7z'));
     });
 
-    test('系统 tar 不认 7z：一字节不下，直接报 noExtractor', () async {
-      int clients = 0;
-      final GptSovitsInstaller installer = GptSovitsInstaller(
-        httpClientFactory: () {
-          clients++;
-          return HttpClient();
-        },
-        run: (String exe, List<String> args) async =>
-            (exitCode: 0, output: 'tar (GNU tar) 1.35'),
-      );
-      expect(
-        await installer.install(
-          installDir: dir.path,
-          source: GptSovitsPackageSource.huggingFace,
-          variant: GptSovitsPackageVariant.standard,
-        ),
-        isNull,
-      );
-      expect(installer.failure, GptSovitsInstallFailure.noExtractor);
-      expect(clients, 1);
-      expect(dir.listSync(), isEmpty);
+    test('默认上限盖得住钉死的整合包', () {
+      for (final GptSovitsPackage pkg in kGptSovitsFallbackPackages) {
+        expect(
+          kGptSovitsPackageLimits.maxTotalBytes,
+          greaterThan(pkg.sizeBytes * 4),
+          reason: pkg.name,
+        );
+      }
+      expect(kGptSovitsPackageLimits.maxEntries, greaterThan(70000 * 4));
     });
 
     test('清单不给 sha256：不装清单里的包，退回钉死摘要的兜底包', () async {
@@ -341,14 +305,16 @@ void main() {
         }
         await request.response.close();
       });
-      int tarRuns = 0;
+      int unpacks = 0;
       final GptSovitsInstaller installer = GptSovitsInstaller(
         httpClientFactory: () => _RedirectingClient(server.port),
-        run: tarOk(),
-        spawn: (String exe, List<String> args) async {
-          tarRuns++;
-          return _FakeTar(() {});
-        },
+        unpacker: fakePackageUnpacker((
+          String archive,
+          String dest,
+          ArchiveNativeExtractOptions options,
+        ) {
+          unpacks++;
+        }),
       );
       final GptSovitsInstallLayout? layout = await installer.install(
         installDir: dir.path,
@@ -361,7 +327,7 @@ void main() {
       expect(installer.package!.sha256, isNotNull);
       // 假服务器回的是篡改内容：兜底包校验失败，一字节不解压。
       expect(installer.failure, GptSovitsInstallFailure.corrupt);
-      expect(tarRuns, 0);
+      expect(unpacks, 0);
     });
 
     test('没有摘要的包只能借用同名同体积的钉死摘要', () {
@@ -405,7 +371,7 @@ void main() {
                 environment,
               }) async {
                 started.add(int.parse(args[args.indexOf('-p') + 1]));
-                return _FakeTar(() {});
+                return _FakeProcess(() {});
               },
           probe: _probeAfter(1),
           probeInterval: Duration.zero,

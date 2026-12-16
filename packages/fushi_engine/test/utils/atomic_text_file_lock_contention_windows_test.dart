@@ -16,7 +16,7 @@ import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-import '../support/peak_rss_subprocess.dart';
+import '../support/compiled_script.dart';
 
 const String _kWorkerScript =
     'test/utils/atomic_text_file_lock_contention_worker.dart';
@@ -29,6 +29,7 @@ int _doneCount(ProcessResult result) {
 }
 
 void main() {
+  final CompiledDartScript worker = compiledDartScript(_kWorkerScript);
   late Directory temporary;
 
   setUp(() {
@@ -50,12 +51,9 @@ void main() {
     final File target = File(p.join(data.path, 'page.json'))
       ..writeAsStringSync(jsonEncode(List<int>.filled(2000, 0)));
     final File stop = File(p.join(temporary.path, 'stop'));
-    final String dart = dartExecutable();
 
-    Future<ProcessResult> spawn(String role, [int? count]) => Process.run(
-      dart,
+    Future<ProcessResult> spawn(String role, [int? count]) => worker.run(
       <String>[
-        _kWorkerScript,
         role,
         privateTemp.path,
         target.path,

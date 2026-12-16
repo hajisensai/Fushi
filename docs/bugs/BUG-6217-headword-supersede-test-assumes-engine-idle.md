@@ -1,0 +1,6 @@
+## BUG-6217 · headword-supersede-test-assumes-engine-idle
+- **报告**：2026-12-16（用户：集成 PR #5292 托管 `build` 作业，run 49633499900 / job 152867841058）
+- **真实性**：✅ 真 bug（测试的时序假设错，实现无误）。`packages/fushi_dictionary/test/headword_browse_native_test.dart:362`「同通道新检索取代旧检索」断言先发的那次 `superseded` 为 true，前提是「第二次的 `headwordCancel` 一定先于第一次在引擎里开跑」。这不成立：`FushiDicts.headwordSearch`（`packages/fushi_dictionary/lib/src/engine/fushidicts.dart:715`）同步领票后经 `_EngineClient.content`（`engine_isolate.dart:895`）立刻 `SendPort.send` 给引擎 isolate；引擎 isolate 是另一条 OS 线程，收到就跑 `fushidicts_headword_search`，测试用的小词典几微秒跑完。本 isolate 在两次调用之间还要同步构造第二条命令，慢机器上线程一被调度走，引擎就已经把第一次跑完了；原生 `HeadwordCancelToken::cancelled()`（`native/fushidicts/fushidicts_src/headword_browser.cpp:206`）只在检索途中查 `floor > ticket`，第二次的 `headword_cancel`（同文件 `:201`）这时还没发生，第一次照常返回完整结果、`superseded == false`。这是正确行为（已跑完的检索不该被事后改判作废），错在测试把它当成必然被作废。
+- **[x] ① 已修复** — 测试自己造出「先发的那次还没进引擎」：调用前 `FushiDicts.noteSpecDerivation(gate.future)` 登记一份未落定的 spec 派生，内容命令先等派生再发给引擎、票据却在调用时同步领取，两次检索都排在引擎之外；`gate.complete()` 后先发的那次开跑时第二次的作废必然已生效。不改实现（实现语义正确），不加重试 / 延迟 / 放宽断言。
+- **[x] ② 已加自动化测试** — 即原用例 `headword_browse_native_test.dart`「同通道新检索取代旧检索；取消票据单调递增」，现在不依赖线程调度。
+- **备注**：原生侧在途取消（检索跑到一半被作废、按块边界提前结束）仍由 ctest `headword_index_test` 覆盖，这一条只钉 Dart 封送与「发出前作废」。

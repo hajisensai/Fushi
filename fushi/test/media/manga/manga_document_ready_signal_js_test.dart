@@ -126,6 +126,8 @@ const window2={__mangaDocumentGeneration: 3, flutter_inappwebview:{}};
         'window.__mangaApplyTranslate = function',
         'window.__mangaScrollToSpread = function',
         'window.__mangaReplaceOcr = function',
+        'window.__mangaSetPageTextBoxes = function',
+        'window.__mangaSetOcrWindow = function',
         'window.__mangaVisiblePages = function',
       ]) {
         final int at = doc.indexOf(hook);

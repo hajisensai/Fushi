@@ -447,7 +447,7 @@ public class MainActivity extends AudioServiceActivity
                                            @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (ankiChannelHandler != null) {
-            ankiChannelHandler.onRequestPermissionsResult(requestCode, grantResults);
+            ankiChannelHandler.onRequestPermissionsResult(requestCode, permissions, grantResults);
         }
     }
 
@@ -616,17 +616,6 @@ public class MainActivity extends AudioServiceActivity
         } catch (Exception e) {
             result.error("INSTALL_ERROR", e.getMessage(), null);
         }
-    }
-
-    private static boolean isAccessibilityServiceEnabled(Context context,
-            Class<?> serviceClass) {
-        String prefString = android.provider.Settings.Secure.getString(
-                context.getContentResolver(),
-                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if (prefString == null) return false;
-        String flatName = context.getPackageName() + "/"
-                + serviceClass.getName();
-        return prefString.contains(flatName);
     }
 
     private void deleteRecursive(File f) {

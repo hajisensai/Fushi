@@ -25,6 +25,7 @@ import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart'
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_endpoint.dart';
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_handler.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_profile_departure.dart';
 import 'package:fushi_engine/srs/srs_profile_link.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart'
     show SrsSync2Report;
@@ -41,6 +42,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_sync_settings.dart'
         SrsProfileConflictAdopt,
         SrsProfileConflictChoice,
         SrsProfileConflictKeepSeparate,
+        showSrsLeaveNoticeDialog,
         showSrsProfileConflictDialog;
 import 'package:fushi/src/profile/combo/srs_library_resolver.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
@@ -148,6 +150,8 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
           SrsMediaStore.mediaRootFor(await ref.read(srsSupportRootProvider)()),
       onError: ErrorLogService.instance.log,
     ),
+    // 删 Profile 之后给同步对端的离开通知：与删除流程（srs_profile_cleanup.dart）同一份记账。
+    departures: ref.read(srsProfileDeparturesProvider),
   );
   // 本机写了复习数据：去抖后经互联与云盘通道各推一轮（设计 §6.3，反馈 O4MSorhpie）。同步拉进来的变更不触发
   // （反馈 I1Bg6uMZ32：拉入 → 又推一轮同步）：来源由库的事件带着（[SrsStoreChange.needsPush]），只有本机写入
@@ -189,7 +193,9 @@ class SrsAppRuntime {
     required void Function() noteSyncRoundChanged,
     Future<SrsDbStore?> Function()? readRemoteStore,
     SrsProfileLinker? profileLinker,
+    SrsProfileDepartures? departures,
   }) : _profileLinker = profileLinker,
+       _departures = departures,
        _readStore = readStore,
        _readRemoteStore = readRemoteStore ?? readStore,
        _readMedia = readMedia,
@@ -233,6 +239,9 @@ class SrsAppRuntime {
   final void Function() _noteSyncRoundChanged;
   final SrsProfileLinker? _profileLinker;
 
+  /// 离开通知的收发（null = 不收发，测试）。
+  final SrsProfileDepartures? _departures;
+
   late final SrsSyncScheduler sync = SrsSyncScheduler(
     readStore: _readStore,
     channels: (Future<void> Function(SyncAssetStore backend) body) =>
@@ -250,6 +259,7 @@ class SrsAppRuntime {
     onForgotten: (String locationId) =>
         app.prefsRepo.markSrsLocationForgotten(locationId),
     profileLinker: _profileLinker,
+    departures: _departures,
     onDataChanged: _noteSyncRoundChanged,
     onNotice: _showSyncNotice,
     readMediaRoot: () async => (await _readMedia())?.root,
@@ -523,6 +533,7 @@ class SrsAppRuntime {
     app.browserExtensionHost.srsAnkiConnectEndpoint = endpoint;
     syncChannelPostRunHook = _postRunHook;
     homeShellTabNotifier.addListener(_onHomeTabChanged);
+    srsLeaveNotices.addListener(_maybeShowLeaveNotices);
     srsActiveReviewSessions.addListener(_onReviewSessionsChanged);
     _lifecycle = AppLifecycleListener(onStateChange: _onLifecycle);
     optimizer.start();
@@ -556,6 +567,7 @@ class SrsAppRuntime {
     if (!_installed) return;
     _installed = false;
     homeShellTabNotifier.removeListener(_onHomeTabChanged);
+    srsLeaveNotices.removeListener(_maybeShowLeaveNotices);
     srsActiveReviewSessions.removeListener(_onReviewSessionsChanged);
     _lifecycle?.dispose();
     _lifecycle = null;
@@ -646,6 +658,8 @@ class SrsAppRuntime {
   void _onHomeTabChanged() {
     if (homeShellTabNotifier.value != HomeTab.srs) return;
     _maybeShowProfileConflict(tabEntry: true);
+    _leaveNoticesDeferred = false;
+    _maybeShowLeaveNotices();
     unawaited(
       _syncOnTabEntry().catchError((Object e, StackTrace stack) {
         ErrorLogService.instance.log('SrsAppRuntime.tabSync', e, stack);
@@ -753,6 +767,38 @@ class SrsAppRuntime {
         msg = t.srs_sync_location_protocol1_root;
     }
     FushiToast.show(msg: msg, severity: ToastSeverity.warning);
+  }
+
+  bool _leaveNoticeDialogOpen = false;
+
+  /// 用户对当前这批离开通知选了「稍后」：同步后台再读到时不当场再弹，等下次进复习页。
+  bool _leaveNoticesDeferred = false;
+
+  /// 别的设备删掉了使用这份复习库的配置（[srsLeaveNotices]）：用户此刻在复习页时提醒一次。确认后记进已读
+  /// （[SrsProfileDepartures.acknowledge]），之后不再提醒；「稍后」留到下次进复习页。只是提醒，不删本机任何数据。
+  void _maybeShowLeaveNotices() {
+    final SrsProfileDepartures? departures = _departures;
+    final List<SrsProfileDeparture> notices = srsLeaveNotices.value;
+    if (departures == null || notices.isEmpty) return;
+    if (_leaveNoticeDialogOpen || _leaveNoticesDeferred) return;
+    if (homeShellTabNotifier.value != HomeTab.srs) return;
+    final BuildContext? context = app.navigatorKey.currentContext;
+    if (context == null || !context.mounted) return;
+    _leaveNoticeDialogOpen = true;
+    unawaited(() async {
+      try {
+        if (await showSrsLeaveNoticeDialog(context, notices)) {
+          await departures.acknowledge(notices);
+          srsLeaveNotices.value = departures.notices;
+        } else {
+          _leaveNoticesDeferred = true;
+        }
+      } on Exception catch (e, stack) {
+        ErrorLogService.instance.log('SrsAppRuntime.leaveNotices', e, stack);
+      } finally {
+        _leaveNoticeDialogOpen = false;
+      }
+    }());
   }
 
   /// 偏好：用户选了「保持分开」的 profile 冲突（[SrsProfileConflict.ignoreKey] 列表）。

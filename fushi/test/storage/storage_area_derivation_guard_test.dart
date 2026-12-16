@@ -1319,7 +1319,7 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
     'pcmSliceToAacBytes（拼名 gal_pcm_…）': 1,
     'transcodeVoiceResourceToMiningAudio（拼名 gal_voice_…）': 1,
   },
-  'lib/src/mining/immersion_capture_channel.dart': <String, int>{
+  'lib/src/mining/immersion_capture.dart': <String, int>{
     'transcodeClipToCapture（拼名 nf_clip_…）': 1,
   },
   'lib/src/mining/immersion_mining_engine.dart': <String, int>{

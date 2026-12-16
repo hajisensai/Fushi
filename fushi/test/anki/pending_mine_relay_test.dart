@@ -165,11 +165,14 @@ class _Device {
   }
 
   /// 本机补发（交给本机 Anki）。
-  Future<void> flushInto(_Anki anki) => PendingMiningAnkiRepository(
-    license: MiningChainLicense.forTesting,
-    inner: anki,
-    store: store,
-  ).flush();
+  Future<void> flushInto(_Anki anki) {
+    final PendingMiningAnkiRepository queue = PendingMiningAnkiRepository(
+      license: MiningChainLicense.forTesting,
+      inner: anki,
+      store: store,
+    );
+    return queue.flush(chain: queue);
+  }
 }
 
 void main() {

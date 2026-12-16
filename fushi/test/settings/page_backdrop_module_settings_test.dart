@@ -10,12 +10,19 @@ import 'package:fushi/src/settings/settings_schema_page_backdrop.dart';
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/memory_prefs.dart';
 import '../helpers/test_platform_services.dart';
+
+/// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：设置页只在初始化完成后可达，
+/// 选择器要读主题里的背景图表（本层恢复跟随后图片还在，见 `pageBackdropPresetNeedsImage`），
+/// 测试按生产同一组接线显式接上（[wireMemoryHost]）。
+late MemoryHost _testHost;
 
 /// 反馈 DYI1IOZxSM：「外观 › 页面背景」里的「按模块设置」入口与模块子页的选择器。
 void main() {
-  setUp(() {
+  setUp(() async {
     LocaleSettings.setLocale(AppLocale.en);
+    _testHost = await openMemoryHost();
   });
 
   tearDown(() {
@@ -117,6 +124,7 @@ void main() {
     SettingsDestination destination,
   ) async {
     final AppModel model = AppModel(testPlatformServices());
+    wireMemoryHost(model, _testHost);
     final SettingsCustomItem item =
         itemsOf(
               destination,

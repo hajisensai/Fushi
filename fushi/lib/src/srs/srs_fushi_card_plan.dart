@@ -11,6 +11,8 @@ library;
 import 'package:flutter/foundation.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show
+        CardType,
+        CardTypeSwitches,
         FushiCardBlock,
         FushiCardBlockItem,
         FushiCardFieldItem,
@@ -19,6 +21,7 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         FushiCardHtmlItem,
         FushiCardItem,
         kFushiCardDefaultBackItems,
+        fushiCardFrontGate,
         kFushiCardDefaultFrontItems,
         kFushiOptAudio;
 
@@ -51,17 +54,24 @@ bool srsFushiBlockVisible(
   };
 }
 
-/// 卡型（正面）：与模板的 Lapis 卡型开关同一语义，都空 = 单词卡。
-enum SrsFushiFrontKind { word, sentence, wordAndSentence, click, audio }
+/// 卡型（正面）：与模板的 Lapis 卡型开关同一语义，都空 = 单词卡。卡型与「哪个字段是哪个开关」的
+/// 唯一登记在 fushi_anki 的 `card_type.dart`（制卡设卡型、浏览批量设卡型同一份）。
+CardType srsFushiFrontKind(Map<String, String> f) =>
+    CardTypeSwitches.of(f.keys).typeOf(f);
 
-SrsFushiFrontKind srsFushiFrontKind(Map<String, String> f) {
-  if (srsFieldFilled(f['IsSentenceCard'])) return SrsFushiFrontKind.sentence;
-  if (srsFieldFilled(f['IsWordAndSentenceCard'])) {
-    return SrsFushiFrontKind.wordAndSentence;
+/// 这一面（正面布局 [front]）实际出的卡型：题面区块固定了卡型（`FushiCardBlockItem.fixedCardType`，
+/// 「添加卡片模板 › 挖空」）就用它，否则跟随笔记的卡型开关（[srsFushiFrontKind]）。与模板同义：
+/// 固定卡型的题面区块在模板里只剩那一段，Anki 里同样不看开关。
+CardType srsFushiEffectiveFrontKind(
+  Map<String, String> fields,
+  List<FushiCardItem> front,
+) {
+  for (final FushiCardItem x in front) {
+    if (x case FushiCardBlockItem(block: FushiCardFrontBlock.prompt)) {
+      return x.fixedCardType ?? srsFushiFrontKind(fields);
+    }
   }
-  if (srsFieldFilled(f['IsClickCard'])) return SrsFushiFrontKind.click;
-  if (srsFieldFilled(f['IsAudioCard'])) return SrsFushiFrontKind.audio;
-  return SrsFushiFrontKind.word;
+  return srsFushiFrontKind(fields);
 }
 
 /// 布局项 [item] 在这张卡上画不画得出来：内置区块按 [srsFushiBlockVisible]（正面区块按
@@ -113,8 +123,9 @@ class SrsFushiCardPlan {
     this.back = const <FushiCardItem>[],
   });
 
-  /// 正面卡型。
-  final SrsFushiFrontKind frontKind;
+  /// 正面**有效**卡型（[srsFushiEffectiveFrontKind]：题面区块固定的卡型优先于笔记卡型）。题面画法、
+  /// 提示折叠与正面音频都按它判。
+  final CardType frontKind;
 
   /// 背面会画出来的内置区块。
   final Set<FushiCardBlock> visible;
@@ -155,7 +166,8 @@ SrsFushiCardPlan srsFushiCardPlan(
   List<FushiCardItem>? front,
   List<FushiCardItem>? back,
 }) {
-  final SrsFushiFrontKind kind = srsFushiFrontKind(fields);
+  final List<FushiCardItem> frontLayout = front ?? kFushiCardDefaultFrontItems;
+  final CardType kind = srsFushiEffectiveFrontKind(fields, frontLayout);
   final Set<Enum> seen = <Enum>{};
   List<FushiCardItem> shown(List<FushiCardItem> items) => <FushiCardItem>[
     for (final FushiCardItem x in items)
@@ -167,9 +179,13 @@ SrsFushiCardPlan srsFushiCardPlan(
   final List<FushiCardItem> backItems = shown(
     back ?? kFushiCardDefaultBackItems,
   );
-  final List<FushiCardItem> frontItems = shown(
-    front ?? kFushiCardDefaultFrontItems,
-  );
+  // 题面固定成例句 / 挖空卡时整面以例句非空为前提（`fushiCardFrontGate`，模板里每个布局项都包在
+  // 它的条件段里，Anki 不出这张卡）：前提字段为空 = 正面什么都不画。
+  final String? gate = fushiCardFrontGate(frontLayout);
+  final List<FushiCardItem> frontItems =
+      gate != null && !srsFieldFilled(fields[gate])
+      ? const <FushiCardItem>[]
+      : shown(frontLayout);
   final Set<FushiCardBlock> visible = <FushiCardBlock>{
     for (final FushiCardItem x in backItems)
       if (x case FushiCardBlockItem(:final FushiCardBlock block)) block,
@@ -204,7 +220,7 @@ SrsFushiCardPlan srsFushiCardPlan(
     for (final FushiCardItem x in frontItems)
       ...switch (x) {
         FushiCardBlockItem(block: FushiCardFrontBlock.prompt) =>
-          kind == SrsFushiFrontKind.audio
+          kind == CardType.audio
               ? <String>[?(rawSentence.firstOrNull ?? rawWord.firstOrNull)]
               : const <String>[],
         _ => srsFushiCustomItemSounds(x, fields),

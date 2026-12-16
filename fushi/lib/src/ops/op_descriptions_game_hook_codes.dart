@@ -32,7 +32,7 @@ List<OpDescription> describeGameHookCodeOps(OpDescribeKit kit) {
           'overwrite.',
       risk: OpRisk.irreversible,
       params: const <OpParam>[
-        OpParam.string(
+        OpParam.writePath(
           'path',
           description: 'Absolute output .tsv path.',
           required: true,
@@ -52,7 +52,7 @@ List<OpDescription> describeGameHookCodeOps(OpDescribeKit kit) {
           'codes"; not merged). Undo restores the previous list.',
       risk: OpRisk.write,
       params: const <OpParam>[
-        OpParam.string(
+        OpParam.readPath(
           'path',
           description: 'Absolute .tsv path.',
           required: true,

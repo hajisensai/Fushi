@@ -21,7 +21,7 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsDayContext;
 import 'package:fushi_engine/srs/srs_stats_loader.dart'
     show SrsStatsLoad, loadSrsStats;
 import 'package:fushi_engine/mining/mining_destination.dart'
-    show MiningInputs, resolveMiningDestination;
+    show resolveMiningDestination;
 import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -72,8 +72,8 @@ import 'package:fushi/src/stats/study_goal_language_scope.dart'
 import 'package:fushi/src/stats/study_goal_record.dart'
     show StudyGoal, encodeStudyGoals;
 import 'package:fushi/src/stats/study_goals.dart';
-import 'package:fushi/src/sync/mine_to_server_gate.dart'
-    show mineToServerForwards;
+import 'package:fushi/src/mining/local_mining_inputs.dart'
+    show localMiningInputs;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/dashboard_server_continue.dart'
     show ServerContinueCandidate, ServerContinueSource;
@@ -501,10 +501,11 @@ class WidgetSnapshotSource {
       // 开关、「制卡到已配对设备」与互联 / 主机开关都是整台设备的（设备本地键，视图里就是 live 值）。
       final WidgetSrsProvider srsProvider = widgetSrsProviderFor(
         resolveMiningDestination(
-          MiningInputs(
+          localMiningInputs(
             srsModuleEnabled: modules.isEnabled(ModuleId.srs),
             target: prefs.srsMiningTarget,
-            forwardToPairedHost: mineToServerForwards(modules, prefs),
+            modules: modules,
+            prefs: prefs,
           ),
         ),
       );

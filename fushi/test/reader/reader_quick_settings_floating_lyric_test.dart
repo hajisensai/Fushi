@@ -61,8 +61,11 @@ void main() {
             'Lookup handler must carry the tapped word rect so the card '
             'anchors to the word instead of the mouse.',
       );
-      // The lookup must reuse the existing segmenter + popup path.
-      expect(reader.contains('wordFromIndex('), isTrue);
+      // The lookup must reuse the shared word picker + popup path. BUG-6170:
+      // the word picker is lookupWordAtIndex (Latin words start at the word
+      // head), the same one the overlay route uses — not the raw Japanese
+      // segmenter.
+      expect(reader.contains('lookupWordAtIndex(text, index)'), isTrue);
       expect(reader.contains('searchDictionaryResult('), isTrue);
     });
 

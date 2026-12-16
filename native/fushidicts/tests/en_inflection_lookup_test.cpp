@@ -35,6 +35,14 @@
 //      requiresFollowingWord → G8 红；占位词表里与原词相同的项若仍算一个取值（重复
 //      递归同一串）→ G12 红。
 //
+//   6) 剥整词的助动词前缀规则（视频字幕 "Why would you do that?" 点 would 弹出 you）：
+//      en.json 的 will / going to / don't / do not 前缀规则把前导助动词整个剥掉，
+//      在词性通配词典（LDOCE5++ / COBUILD 这类 MDX）上剩下的任何词都算「动词」——
+//      "would you" → (不规则过去式) "will you" → (will 将来时) "you"，而且匹配段比
+//      "would" 长，排到最前。修法是这四条规则带 requiresPartOfSpeech：只对自带词性
+//      的词典成立。H 组覆盖；去掉 en.json 里的标记 → H1~H6 红；C7/C8 钉住带词性词典
+//      上 "will go" → "go" 照常、"will you" → "you"（代词）被挡。
+//
 //   4) 正字法约束（BUG-5904）：词性通配词典上 used → us、bigger → bigg / bigge 这类拼写
 //      上不可能的假原形。修法是 en.json 规则的 stemExclude（Deinflector::stem_admitted
 //      执行）+ 自带双写辅音的真词（add / egg / odd …）进 wholeWord 例外。E / F 组覆盖；
@@ -258,7 +266,7 @@ int main(int argc, char** argv) {
     const std::string dict_dir = import_yomitan("en_pos", "EnPos",
                                                 {term_row("walk", "v"), term_row("walke", ""), term_row("go", "v"),
                                                  term_row("child", "n"), term_row("give up", "v"),
-                                                 term_row("pick up", "n")},
+                                                 term_row("pick up", "n"), term_row("you", "pron")},
                                                 out_dir);
     if (dict_dir.empty()) return 1;
     expect_flag(dict_dir, '1', "C0 importer records POS present");
@@ -273,6 +281,38 @@ int main(int argc, char** argv) {
     // 而 rules "n" 的 "pick up" 必须继续被 filter_by_pos 挡掉。
     expect_lemma(lk, "gave up", "give up", "C5 phrasal head deinflection accepted by POS 'v'");
     expect_no_lemma(lk, "picked up", "pick up", "C6 phrasal head deinflection rejected by POS 'n'");
+    // 剥整词的助动词前缀规则（requiresPartOfSpeech）在带词性词典上照常生效。
+    expect_lemma(lk, "will go", "go", "C7 will-future accepted by POS 'v'");
+    expect_no_lemma(lk, "will you", "you", "C8 will-future rejected by non-verb POS");
+  }
+
+  // ---- H) 剥整词的助动词前缀规则不作用于词性通配词典 ------------------------------
+  {
+    std::vector<SimpleEntry> entries;
+    for (const char* w : {"you", "would", "will", "the", "panic", "go", "do"}) {
+      entries.push_back({w, std::string("definition of ") + w});
+    }
+    ImportResult r = dictionary_importer::write_simple_dict("EnAuxPrefixSimple", entries, out_dir);
+    if (!r.success) {
+      fail(r.errors.empty() ? "write_simple_dict failed" : r.errors.front());
+      return 1;
+    }
+    DictionaryQuery q;
+    q.add_term_dict(out_dir + "/" + r.title);
+    Lookup lk(q, d);
+
+    expect_no_lemma(lk, "would you", "you", "H1 would you must not become you");
+    expect_no_lemma(lk, "will you", "you", "H2 will you must not become you");
+    expect_no_lemma(lk, "don't you", "you", "H3 don't you must not become you");
+    expect_no_lemma(lk, "going to the", "the", "H4 going to the must not become the");
+    expect_no_lemma(lk, "do not panic", "panic", "H5 do not panic must not become panic");
+    // 截图原场景：点 would，首条结果必须是 would 本身。
+    const std::vector<LookupResult> results = lk.lookup("would you do that?", 32, 16);
+    if (results.empty() || results.front().term.expression != "would") {
+      fail("H6 lookup(\"would you do that?\") should rank \"would\" first; got " + dump(results));
+    }
+    // 单词级的不规则形不受影响。
+    expect_lemma(lk, "went", "go", "H7 suppletive past unaffected");
   }
 
   // ---- D) 短语动词：动词头变形 + 宾语插入 --------------------------------------
@@ -423,7 +463,7 @@ int main(int argc, char** argv) {
     expect_no_lemma(lk, "on it", "on somebody", "G9 'it' never stands for 'somebody'");
     // 首个 token 不换。
     expect_no_lemma(lk, "my call", "your call", "G10 the first token is never a placeholder");
-    // 动词规则作用于首词时输出 v_phr，名词词条收不下。
+    // 动词规则作用于首词时输出 v_phr_base（v_phr 的子条件），名词词条收不下。
     expect_no_lemma(lk, "birding of prey", "bird of prey", "G11 verb head rule does not land on a noun entry");
 
     // 每种代词组合只生成一次：代词本身也是占位词（"your" 的占位词里有 "your"）时，
@@ -441,6 +481,102 @@ int main(int argc, char** argv) {
              std::to_string(hits) + " times, want exactly 1");
       }
     }
+  }
+
+  // ---- H) 变形不自我叠加（BUG-6173）--------------------------------------------
+  // en.json 照 Yomitan 把 past / ing / 3sg / 比较级 / 最高级都写成 v → v、adj → adj，输出条件
+  // 又满足自己的输入条件，于是一个词能被同一组（或另一组屈折）剥两次：singing → s[ing, ing]、
+  // seeded → see[past, past]、ceilings → ceil[3sg, ing]、bitterer → bit[comparative, comparative]。
+  // 修法同 Yomitan 名词 np → ns 的写法：屈折组输入 v_infl / v_phr_infl、输出 v_base（形容词
+  // adj_infl → adj_base），屈折剥完的原形不再接受屈折规则；un- / dropped g / archaic / 宾语
+  // 插入等合法前置步骤仍输出可再屈折的条件。词典词性 v / adj 照旧收得下（父条件含子条件）。
+  // 把 en.json 改回 v → v（或 deinflect_phrasal 的首词放行改回只看 admits）→ H2~H9 / H14
+  //（或 H17）红。
+  {
+    std::vector<SimpleEntry> entries;
+    for (const char* w : {"s", "se", "sing", "seed", "see", "ceiling", "ceil", "bitter", "bit", "do", "undo",
+                          "pick up", "sing up", "s up", "walk", "happy", "dirt", "proper", "prop",
+                          "make the front page"}) {
+      entries.push_back({w, std::string("definition of ") + w});
+    }
+    ImportResult r = dictionary_importer::write_simple_dict("EnStackSimple", entries, out_dir);
+    if (!r.success) {
+      fail(r.errors.empty() ? "write_simple_dict failed" : r.errors.front());
+      return 1;
+    }
+    DictionaryQuery q;
+    q.add_term_dict(out_dir + "/" + r.title);
+    Lookup lk(q, d);
+    expect_lemma(lk, "singing", "sing", "H1 singing -> sing");
+    expect_no_lemma(lk, "singing", "s", "H2 -ing does not stack on -ing (singing -> s)");
+    expect_no_lemma(lk, "singing", "se", "H3 -ing does not stack on -ing (singing -> se)");
+    expect_lemma(lk, "seeded", "seed", "H4 seeded -> seed");
+    expect_no_lemma(lk, "seeded", "see", "H5 -ed does not stack on -ed (seeded -> see)");
+    expect_no_lemma(lk, "ceilings", "ceil", "H6 -ing does not stack under 3sg -s (ceilings -> ceil)");
+    expect_lemma(lk, "bitterer", "bitter", "H7 bitterer -> bitter");
+    expect_no_lemma(lk, "bitterer", "bit", "H8 comparative does not stack on comparative (bitterer -> bit)");
+    expect_no_lemma(lk, "properly", "prop", "H9 comparative does not stack under -ly (properly -> prop)");
+    // 合法叠用不受影响。
+    expect_lemma(lk, "undoing", "do", "H10 un- + -ing still chain");
+    expect_lemma(lk, "singin'", "sing", "H11 dropped g + -ing still chain");
+    expect_lemma(lk, "picked it up", "pick up", "H12 interposed object + past head still chain");
+    expect_lemma(lk, "singing it up", "sing up", "H13 interposed object + -ing head still chain");
+    expect_no_lemma(lk, "singing it up", "s up", "H14 the phrasal head is not deinflected twice");
+    expect_lemma(lk, "unhappier", "happy", "H15 un- + comparative still chain");
+    expect_lemma(lk, "dirtily", "dirt", "H16 -ly + -y still chain");
+    // 末词与首词是两个词：末词剥过屈折不妨碍首词还原（Deinflector::deinflect_phrasal 1)）。
+    expect_lemma(lk, "made the front pages", "make the front page", "H17 last-word -s + head irregular past", 32);
+  }
+
+  // ---- I) -able 的条件方向（BUG-6173 顺带）：Yomitan 是 adj → v（readable 是形容词，原形
+  // read 是动词）；本仓曾写反成 v → adj，带词性词典上 kickable 落不到动词 kick。
+  {
+    const std::string dict_dir = import_yomitan("en_able", "EnAble",
+                                                {term_row("kick", "v"), term_row("read", "v"),
+                                                 term_row("unread", "adj"), term_row("wash", "n")},
+                                                out_dir);
+    if (dict_dir.empty()) return 1;
+    DictionaryQuery q;
+    q.add_term_dict(dict_dir);
+    Lookup lk(q, d);
+    expect_lemma(lk, "kickable", "kick", "I1 -able lands on a POS-tagged verb");
+    expect_lemma(lk, "unreadable", "read", "I2 un- + -able lands on a POS-tagged verb");
+    expect_no_lemma(lk, "unreadable", "unread", "I3 -able does not land on an adjective");
+    expect_no_lemma(lk, "washable", "wash", "I4 -able does not land on a noun-only entry");
+  }
+
+  // ---- J) 不规则形挡掉同类规则剥法（BUG-6178）------------------------------------
+  // has / was 在 en_irregular.json 里是 have / be 的不规则形，又恰好以 -s 结尾：修前 3sg 的
+  // -s 照样把它们剥成 ha / wa（hasn't → has → ha）。打了 blocksRegular 的组里，整词规则的
+  // from 不再让输入条件相交的后缀规则剥；名词复数等别的类不受影响（does 仍是 doe 的复数），
+  // 不规则复数不打标记（axes 既是 axis 也是 axe 的复数）。
+  {
+    const std::string dict_dir = import_yomitan(
+        "en_block", "EnBlock",
+        {term_row("ha", "v"), term_row("have", "v"), term_row("wa", "v"), term_row("be", "v"), term_row("ad", "v"),
+         term_row("add", "v"), term_row("b", "adj"), term_row("good", "adj"), term_row("ca", "v"),
+         term_row("can", "v"), term_row("axe", "n"), term_row("axis", "n"), term_row("doe", "n"),
+         term_row("do", "v"), term_row("f", "v"), term_row("feed", "v")},
+        out_dir);
+    if (dict_dir.empty()) return 1;
+    DictionaryQuery q;
+    q.add_term_dict(dict_dir);
+    Lookup lk(q, d);
+    expect_lemma(lk, "has", "have", "J1 has -> have (irregular present)");
+    expect_no_lemma(lk, "has", "ha", "J2 the irregular form has is not also a regular 3sg of ha");
+    expect_no_lemma(lk, "hasn't", "ha", "J3 hasn't -> has is not stripped again to ha");
+    expect_no_lemma(lk, "was", "wa", "J4 was is not a regular 3sg of wa");
+    // en.json 的双写拼写例外（added / putting …）不打标记：它们给的是**多一种**读法，
+    // putting 既是 putt 也是 put 的 -ing（E29）。
+    expect_lemma(lk, "added", "add", "J5 added -> add (spelling exception)");
+    expect_no_lemma(lk, "best", "b", "J7 best is not a regular superlative of b");
+    expect_no_lemma(lk, "can't", "ca", "J8 can't -> can blocks the regular n't parse");
+    expect_no_lemma(lk, "fed", "f", "J9 fed -> feed blocks the regular -ed parse");
+    expect_lemma(lk, "fed", "feed", "J10 fed -> feed");
+    expect_lemma(lk, "axes", "axe", "J11 irregular plural does not block: axes is also the plural of axe");
+    expect_lemma(lk, "axes", "axis", "J12 axes -> axis");
+    expect_lemma(lk, "does", "doe", "J13 noun plural is another class: does is the plural of doe");
+    expect_lemma(lk, "does", "do", "J14 does -> do");
   }
 
   if (g_fail) {

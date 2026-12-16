@@ -129,6 +129,13 @@ abstract interface class BrowserExtensionContext {
   /// 已启用的单词音频源（随查词响应下发）。
   List<String> get enabledAudioSources;
 
+  /// 本次查词语言（`AppModel.effectiveLookupLanguage`）：TTS 兜底声音没手动设过时按它
+  /// 取出厂值（英语 = 系统语音），决定查词响应里有没有兜底项。
+  String? effectiveLookupLanguage({
+    String? requested,
+    PreferencesRepository? prefs,
+  });
+
   /// 「查词后自动朗读」全局偏好（与 app 内弹窗同一真相源）。
   bool get autoReadOnLookup;
 
@@ -613,6 +620,7 @@ class BrowserExtensionHost {
       audioSourcesProvider: () => lookupWordAudioEntries(
         enabledSources: _context.enabledAudioSources,
         prefs: _prefs,
+        lookupLanguage: _context.effectiveLookupLanguage(),
       ),
       // 查词后自动朗读：与 app 内弹窗/app 外浮窗/剪贴板面板同一个全局偏好（读同一个
       // ReaderFushiSource 真相源），扩展弹窗渲染后自动播首条词发音，不再只能手动点 ♪。

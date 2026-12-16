@@ -120,6 +120,16 @@ class ReadyModels implements VideoSubtitleAsrModelPort, VideoSubtitleMossPort {
   @override
   Stream<ModelAssetProgress>? resumeEnsure() => null;
 
+  /// 已就绪：没有要下的东西，不起下载。
+  @override
+  bool start(MossBackendPreference backend) => false;
+
+  @override
+  ModelAssetProgress? progress() => null;
+
+  @override
+  String? lastError() => null;
+
   @override
   Future<int> diskBytes() async => 0;
 

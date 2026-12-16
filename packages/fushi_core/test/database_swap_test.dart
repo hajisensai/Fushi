@@ -10,7 +10,7 @@ import 'package:fushi_core/src/database/database_swap.dart'
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-import 'support/dart_executable.dart';
+import 'support/compiled_script.dart';
 
 void main() {
   late Directory tmp;
@@ -106,12 +106,12 @@ void main() {
   });
 
   group('别的进程（真的子进程）', () {
+    // 子进程脚本在 setUpAll 里编成 kernel 快照一次（见 support/compiled_script.dart）。
+    final CompiledDartScript child = compiledDartScript(
+      'test/support/database_swap_child.dart',
+    );
     Future<({Process process, Stream<String> lines})> spawn(String mode) async {
-      final Process process = await Process.start(dartExecutable(), <String>[
-        'test/support/database_swap_child.dart',
-        dir,
-        mode,
-      ]);
+      final Process process = await child.start(<String>[dir, mode]);
       final Stream<String> lines = process.stdout
           .transform(utf8.decoder)
           .transform(const LineSplitter())

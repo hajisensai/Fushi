@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/pages/implementations/video_loading_overlay.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 
 Widget _harness(Widget child) {
   return MaterialApp(
@@ -30,7 +31,7 @@ void main() {
 
     expect(find.text('Attack on Titan - S1E1'), findsOneWidget);
     expect(find.text('Connecting to stream…'), findsOneWidget);
-    expect(find.byIcon(Icons.arrow_back), findsOneWidget);
+    expect(find.byIcon(FushiIcons.back), findsOneWidget);
   });
 
   testWidgets('TODO-1213: empty title hides the title row', (
@@ -106,7 +107,7 @@ void main() {
       ),
     );
 
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.tap(find.byIcon(FushiIcons.back));
     await tester.pump();
     expect(taps, 1);
   });

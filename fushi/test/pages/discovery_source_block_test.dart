@@ -4,6 +4,9 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
 import 'package:fushi/src/media/manga/discovery/manga_source_catalog_section.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_source_block.dart';
+import 'package:fushi/src/models/app_model.dart' show buildFushiColorScheme;
+import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
+    show coverColorSchemeCache;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_generated_cover.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -219,6 +222,44 @@ void main() {
         DiscoverySourceHues.instance.originOf('mihon:pkg:a'),
         DiscoverySourceHueOrigin.nameHash,
       );
+    });
+
+    test('图标取色走封面卡同一份取色缓存；取不到色（全透明 / 加载失败）落到下一档', () async {
+      // 取色结果直接登记进 coverColorSchemeCache（真实路径里是 Rust 内核的取色），
+      // 测的是来源色表消费的是这份缓存、而不是框架另一套量化。
+      final MemoryImage icon = MemoryImage(Uint8List.fromList(<int>[1]));
+      final MemoryImage cover = MemoryImage(Uint8List.fromList(<int>[2]));
+      const int red = 0xFFD03A2F;
+      coverColorSchemeCache.debugStoreSeed(icon, null);
+      coverColorSchemeCache.debugStoreSeed(cover, red);
+      final DiscoverySourceHues hues = DiscoverySourceHues.instance;
+
+      hues.offer(
+        sourceId: 'mihon:pkg:tint',
+        image: icon,
+        origin: DiscoverySourceHueOrigin.icon,
+      );
+      await pumpEventQueue();
+      expect(
+        hues.originOf('mihon:pkg:tint'),
+        DiscoverySourceHueOrigin.nameHash,
+        reason: '图标没有可用像素：这一档记失败，不染成框架兜底的谷歌蓝',
+      );
+
+      hues.offer(
+        sourceId: 'mihon:pkg:tint',
+        image: cover,
+        origin: DiscoverySourceHueOrigin.cover,
+      );
+      await pumpEventQueue();
+      expect(hues.originOf('mihon:pkg:tint'), DiscoverySourceHueOrigin.cover);
+      final double expected = HSLColor.fromColor(
+        buildFushiColorScheme(
+          seedColor: const Color(red),
+          brightness: Brightness.light,
+        ).primary,
+      ).hue;
+      expect(hues.hueOf(sourceId: 'mihon:pkg:tint', name: 'Tint'), expected);
     });
 
     testWidgets('结果行 glyph 与来源块同一配色', (WidgetTester tester) async {

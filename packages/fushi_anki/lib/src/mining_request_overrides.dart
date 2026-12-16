@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
 
+import 'card_type.dart';
+
 /// 漫画卡图的裁切矩形：**相对原页图**（`bakeOrientation` 之后）的 0..1 归一化坐标。
 ///
 /// 与分镜检测 `PanelRect` 同一坐标系，所以「所在分镜」可以不经换算直接落进来。
@@ -201,6 +203,7 @@ class MiningRequestOverrides {
     this.fieldValues = const <String, String>{},
     this.fieldTemplates = const <String, String>{},
     this.noteTypeName,
+    this.cardType,
   });
 
   /// fields map 里的键名。
@@ -267,6 +270,11 @@ class MiningRequestOverrides {
   /// 并留诊断（与 [deckName] 同一纪律），不新建笔记类型。
   final String? noteTypeName;
 
+  /// 这一张卡的卡型（制卡按钮的「卡型」，`card_type.dart`）；null = 照设置
+  /// （`AnkiSettings.cardType`）。优先级：按钮卡型 > 按钮字段模板 > 设置卡型 > 字段映射
+  /// （`AnkiSettings.miningMappingFor`）。笔记类型没有对应开关时不生效。
+  final CardType? cardType;
+
   /// 这套覆盖项会不会改变「这张卡是谁」（落进哪个卡组 / 笔记类型、字段长什么样），
   /// 也就是查重与反查同词卡要不要按它重新算。只调音频 / 画面的覆盖项不改。
   bool get changesNoteIdentity =>
@@ -286,6 +294,52 @@ class MiningRequestOverrides {
     };
   }
 
+  /// 一次制卡**实际**用的字段映射，Anki 与 Fushi 复习两条后端的唯一实现：在 [base]（键 → 模板）上
+  /// 依次叠 设置卡型 [settingsCardType] → 按钮字段模板 → 按钮卡型（[cardType]）。
+  ///
+  /// 于是优先级是「按钮卡型 > 按钮字段模板 > 设置卡型 > 字段映射」：按钮点名了卡型就是它；按钮只
+  /// 手写了开关字段的模板时，手写的开关定出卡型（[_cardTypeWrittenByTemplates]），覆盖设置的卡型。[fieldNameOfKey] 是这个笔记类型**全部**字段的
+  /// 「映射键 → 字段名」（Anki 后端键即字段名，复习后端键是 fieldId）：卡型要能写到 [base] 里还没有的
+  /// 开关字段（内置类型的出厂映射不含开关）。
+  static Map<String, String> effectiveMapping(
+    Map<String, String> base, {
+    required MiningRequestOverrides? overrides,
+    required CardType? settingsCardType,
+    required Map<String, String> fieldNameOfKey,
+  }) {
+    final Map<String, String> withSettings = applyCardType(
+      base,
+      settingsCardType,
+      fieldNameOfKey: fieldNameOfKey,
+    );
+    final Map<String, String> withTemplates =
+        overrides?.applyFieldTemplates(
+          withSettings,
+          fieldNameOf: fieldNameOfKey,
+        ) ??
+        withSettings;
+    return applyCardType(
+      withTemplates,
+      overrides?.cardType ??
+          overrides?._cardTypeWrittenByTemplates(fieldNameOfKey.values),
+      fieldNameOfKey: fieldNameOfKey,
+    );
+  }
+
+  /// 按钮没点名卡型、却手写了开关字段的模板（`IsAudioCard: x`、`IsWordAndSentenceCard` 留空……）时，
+  /// 它手写的开关就是它要的卡型：写了的开关按值判（非空 = 开），没写的开关算关，按
+  /// [CardTypeSwitches.typeOf] 得出卡型，再整组设置（其余开关一并关掉）。否则只替换已有键会
+  /// 够不着内置类型出厂映射里没有的开关，也会和设置的卡型叠出两个开关同时开着。没写任何开关为 null。
+  CardType? _cardTypeWrittenByTemplates(Iterable<String> fieldNames) {
+    if (fieldTemplates.isEmpty) return null;
+    final CardTypeSwitches switches = CardTypeSwitches.of(fieldNames);
+    final Map<String, String> written = <String, String>{
+      for (final String field in switches.fieldOf.values)
+        if (fieldTemplates[field] case final String template) field: template,
+    };
+    return written.isEmpty ? null : switches.typeOf(written);
+  }
+
   bool get hasMosaic => mosaic.isNotEmpty;
 
   bool get hasAudioDelta => audioStartDeltaMs != 0 || audioEndDeltaMs != 0;
@@ -303,7 +357,8 @@ class MiningRequestOverrides {
       mosaic.isEmpty &&
       fieldValues.isEmpty &&
       fieldTemplates.isEmpty &&
-      noteTypeName == null;
+      noteTypeName == null &&
+      cardType == null;
 
   MiningRequestOverrides copyWith({
     String? deckName,
@@ -325,6 +380,8 @@ class MiningRequestOverrides {
     Map<String, String>? fieldTemplates,
     String? noteTypeName,
     bool clearNoteTypeName = false,
+    CardType? cardType,
+    bool clearCardType = false,
   }) => MiningRequestOverrides(
     deckName: clearDeckName ? null : (deckName ?? this.deckName),
     omitAudio: omitAudio ?? this.omitAudio,
@@ -345,6 +402,7 @@ class MiningRequestOverrides {
     noteTypeName: clearNoteTypeName
         ? null
         : (noteTypeName ?? this.noteTypeName),
+    cardType: clearCardType ? null : (cardType ?? this.cardType),
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -364,6 +422,7 @@ class MiningRequestOverrides {
     if (fieldValues.isNotEmpty) 'fields': fieldValues,
     if (fieldTemplates.isNotEmpty) 'fieldTemplates': fieldTemplates,
     if (noteTypeName != null) 'noteType': noteTypeName,
+    if (cardType != null) 'cardType': cardType!.wire,
   };
 
   /// 解析 `fields`：只留「非空字符串键 → 非空白字符串值」，坏项逐个丢弃。
@@ -405,6 +464,7 @@ class MiningRequestOverrides {
     final Object? end = json['audioEndDeltaMs'];
     final Object? source = json['audioSource'];
     final Object? noteType = json['noteType'];
+    final Object? cardType = json['cardType'];
     return MiningRequestOverrides(
       deckName: deck is String && deck.trim().isNotEmpty ? deck : null,
       omitAudio: json['omitAudio'] == true,
@@ -421,6 +481,7 @@ class MiningRequestOverrides {
       noteTypeName: noteType is String && noteType.trim().isNotEmpty
           ? noteType
           : null,
+      cardType: CardType.tryParse(cardType is String ? cardType : null),
     );
   }
 

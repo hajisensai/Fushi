@@ -135,4 +135,32 @@ void main() {
       contains(t.models_tts_fallback_online_notice),
     );
   });
+
+  test('设置页副标题显示生效值：没设过时英语只显示系统语音，其它语言补一行查词不兜底', () {
+    final _MemoryPrefs prefs = _MemoryPrefs();
+    String summary(String? lookupLanguage) => ttsFallbackVoiceSettingSummary(
+      prefs: prefs,
+      lookupLanguage: lookupLanguage,
+      presets: const <TtsVoicePreset>[],
+      descriptorOf: (_) => null,
+      systemEngineName: 'Engine',
+    );
+    final String system = '${t.audiobook_tts_provider_system} · Engine';
+
+    expect(summary('en'), system);
+    expect(
+      summary('ja'),
+      '$system\n${t.models_tts_fallback_lookup_default_off}',
+    );
+    expect(
+      summary(null),
+      '$system\n${t.models_tts_fallback_lookup_default_off}',
+    );
+
+    // 手动选过：两条链同一个值，不再补说明。
+    prefs.values[kMiningTtsFallbackVoicePref] = 'system';
+    expect(summary('ja'), system);
+    prefs.values[kMiningTtsFallbackVoicePref] = 'none';
+    expect(summary('en'), t.models_tts_fallback_off);
+  });
 }

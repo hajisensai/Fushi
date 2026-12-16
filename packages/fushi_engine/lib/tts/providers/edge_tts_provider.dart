@@ -26,6 +26,40 @@ class EdgeTtsDescriptor extends TtsProviderDescriptor {
   static const String voiceKey = 'voice';
   static const String defaultVoice = 'ja-JP-NanamiNeural';
 
+  /// 各语言的开箱声音（键是归一后的语言键：主语言，中文可带 script，如 `zh-Hant`）。
+  /// 每个值都取自 Edge 在线声音清单里现有的声音；`ja` 就是 [defaultVoice]。
+  static const Map<String, String> defaultVoicesByLanguage = <String, String>{
+    'ja': defaultVoice,
+    'en': 'en-US-AriaNeural',
+    'zh': 'zh-CN-XiaoxiaoNeural',
+    'zh-Hant': 'zh-TW-HsiaoChenNeural',
+    'yue': 'zh-HK-HiuGaaiNeural',
+    'ko': 'ko-KR-SunHiNeural',
+    'fr': 'fr-FR-YvetteNeural',
+    'de': 'de-DE-TanjaNeural',
+    'es': 'es-ES-ElviraNeural',
+    'it': 'it-IT-ElsaNeural',
+    'pt': 'pt-BR-FranciscaNeural',
+    'ru': 'ru-RU-SvetlanaNeural',
+    'vi': 'vi-VN-HoaiMyNeural',
+    'th': 'th-TH-PremwadeeNeural',
+    'id': 'id-ID-GadisNeural',
+    'ar': 'ar-SA-ZariyahNeural',
+    'tr': 'tr-TR-EmelNeural',
+    'nl': 'nl-NL-ColetteNeural',
+    'pl': 'pl-PL-ZofiaNeural',
+    'uk': 'uk-UA-PolinaNeural',
+    'hi': 'hi-IN-SwaraNeural',
+  };
+
+  /// [languageKey]（归一后的语言键）的开箱声音：先按整键（`zh-Hant`），再按主语言
+  /// （`zh-Hans` → `zh`）；表里没有这门语言返回 null。
+  static String? defaultVoiceForLanguage(String languageKey) {
+    if (languageKey.isEmpty) return null;
+    return defaultVoicesByLanguage[languageKey] ??
+        defaultVoicesByLanguage[languageKey.split('-').first];
+  }
+
   @override
   String get id => providerId;
 

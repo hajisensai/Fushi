@@ -253,6 +253,17 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.userData,
   ),
 
+  /// 删 Profile 之后给同步对端的离开通知记账 `<support>/srs_departures.json`（单个状态文件，
+  /// `fushi_engine` 的 `srs_profile_departure.dart`）：还没在各同步位置上投递的离开记录 + 别的设备的
+  /// 通知里用户确认过的。设备本地，不进偏好表（不能随偏好同步到别的设备）。
+  srsDepartureLedger(
+    id: 'srs_departure_ledger',
+    root: StorageRootId.support,
+    relativePath: 'srs_departures.json',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// 配置改成「组合」时迁移前的原快照备份 `<support>/combo_migration_backups/combo_<ms>.json`
   /// （拍板台 design-combo-node-split 阶段 3，`ProfileRepository.normalizeCombos`；剔除凭据
   /// 偏好）：迁移出错时手动找回原配置的唯一途径。
@@ -261,6 +272,17 @@ enum AppStorageArea implements StorageArea {
     root: StorageRootId.support,
     relativePath: 'combo_migration_backups',
     category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 词典自带脚本的 localStorage `<support>/dictionary_script_storage/<词典名的 SHA-256>.json`
+  /// （拍板台 c3n-b6Qmjg，`DictScriptStorage`）：用户在词典自带设置页（maldpeconfig /
+  /// oaldcfg 一类）选的选项。删词典时由词典删除链清掉对应的那一份，存储页不放开删除。
+  dictionaryScriptStorage(
+    id: 'dictionary_script_storage',
+    root: StorageRootId.support,
+    relativePath: 'dictionary_script_storage',
+    category: StorageCategoryId.dictionaries,
     lifecycle: StorageLifecycle.userData,
   ),
 
@@ -694,6 +716,15 @@ enum AppStorageArea implements StorageArea {
     id: 'visualizer_assets',
     root: StorageRootId.platformSupport,
     relativePath: 'visualizer_assets',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.userData,
+  ),
+
+  /// 歌词页的自选背景图 `<平台 support>/music_lyrics_backdrop`（用户挑的图片的副本）。
+  musicLyricsBackdrop(
+    id: 'music_lyrics_backdrop',
+    root: StorageRootId.platformSupport,
+    relativePath: 'music_lyrics_backdrop',
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
   ),

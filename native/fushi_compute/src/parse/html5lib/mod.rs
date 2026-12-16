@@ -64,6 +64,7 @@ mod tokenizer;
 pub use dom::{AttrKey, Dom, NodeKind, Ns};
 #[cfg(test)]
 use dump::dump;
+pub(crate) use tokenizer::decode_character_references;
 
 /// 解析失败：对应 Dart 侧 `parse()` 抛出的异常（消息只作诊断，不参与结果）。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,4 +75,14 @@ pub(crate) type Res<T> = Result<T, ParseFailure>;
 /// `package:html` 的 `parse(input)`：document 解析，返回整棵树（下标 0 为 Document）。
 pub fn parse_document(input: &str) -> Result<Dom, ParseFailure> {
     parser::Parser::new(input).parse()
+}
+
+#[cfg(test)]
+pub use parser::CompatMode;
+
+/// 这份文档当 `text/html` 解析时落进哪种文档模式（判据只有 `parser.rs` 的 `initial_doctype`
+/// 这一份，移植自 `package:html`、与 HTML 标准一致）。
+#[cfg(test)]
+pub fn document_compat_mode(input: &str) -> Result<CompatMode, ParseFailure> {
+    parser::Parser::new(input).parse_compat_mode()
 }

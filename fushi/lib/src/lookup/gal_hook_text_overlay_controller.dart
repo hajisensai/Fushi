@@ -14,6 +14,7 @@ import 'package:fushi/src/anki/mined_state_signal.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/lookup/gal_attached_text_controller.dart';
 import 'package:fushi/src/lookup/gal_hook_overlay_palette.dart';
+import 'package:fushi/src/lookup/gal_hook_text_style_presets.dart';
 import 'package:fushi/src/lookup/gal_ingame_lookup_controller.dart';
 import 'package:fushi/src/lookup/gal_ingame_mining_binding.dart';
 import 'package:fushi/src/lookup/gal_lookup_calibration_capture.dart';
@@ -21,12 +22,11 @@ import 'package:fushi/src/lookup/gal_lookup_surface_profile.dart';
 import 'package:fushi/src/lookup/global_lookup_channel.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
+import 'package:fushi/src/lookup/latin_word_lookup.dart';
 import 'package:fushi/src/lookup/gal_line_tts.dart';
 import 'package:fushi/src/lookup/gal_line_tts_player.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
-import 'package:fushi_engine/models/content_language.dart'
-    show resolveContentLanguage;
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/lookup/overlay_queued_mines.dart';
@@ -87,7 +87,8 @@ String galLineTtsErrorText(Object error) => switch (error) {
   _ => t.audiobook_tts_failure_bad_response,
 };
 
-class GalHookTextOverlayController extends ChangeNotifier {
+class GalHookTextOverlayController extends ChangeNotifier
+    implements GalHookTextStylePresetActions {
   static const Duration _geometryAdmissionTimeout = Duration(seconds: 1);
   static const Duration _attachedSyncTimeout = Duration(seconds: 2);
   static final RegExp _captureReasonPattern = RegExp(r'^[a-z0-9_]{1,64}$');
@@ -100,12 +101,14 @@ class GalHookTextOverlayController extends ChangeNotifier {
     GalHookHoverAutoLookupReader? hoverAutoLookupReader,
     GalIngameLookupController? ingameLookup,
     GalAttachedTextController? attachedText,
+    GalHookTextStyleStore? styleStore,
   }) : _session = session ?? GalHookSessionController.instance,
        _miningCoordinator =
            miningCoordinator ?? GalHookMiningCoordinator.instance,
        _preferenceReader = preferenceReader,
        _preferenceWriter = preferenceWriter,
        _hoverAutoLookupReader = hoverAutoLookupReader,
+       _styleStoreOverride = styleStore,
        _ingameLookup = ingameLookup ?? GalIngameLookupController.instance {
     _attachedText =
         attachedText ??
@@ -135,6 +138,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
     GalHookHoverAutoLookupReader? hoverAutoLookupReader,
     GalIngameLookupController? ingameLookup,
     GalAttachedTextController? attachedText,
+    GalHookTextStyleStore? styleStore,
   }) : this._(
          session: session,
          miningCoordinator: miningCoordinator,
@@ -143,6 +147,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
          hoverAutoLookupReader: hoverAutoLookupReader,
          ingameLookup: ingameLookup,
          attachedText: attachedText,
+         styleStore: styleStore,
        );
 
   static const String _rectPreferenceKey = 'gal_hook_text_window_rect';
@@ -181,6 +186,9 @@ class GalHookTextOverlayController extends ChangeNotifier {
   final GalHookPreferenceReader? _preferenceReader;
   final GalHookPreferenceWriter? _preferenceWriter;
   final GalHookHoverAutoLookupReader? _hoverAutoLookupReader;
+
+  /// 样式方案的存取口替身（测试注入）；生产走 [AppModel.prefsRepo]。
+  final GalHookTextStyleStore? _styleStoreOverride;
 
   /// 游戏内查词编排器（KiriKiri in-game lookup）。本控制器是 galgame hook 在 Dart
   /// 侧的接线中心（持有 AppModel、会话监听与 gal channel 的 handler 表），所以由它
@@ -250,11 +258,17 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// 台词 TTS 设置（偏好 [kGalLineTtsSettingsPrefKey]，整份 JSON）。
   GalLineTtsSettings _ttsSettings = const GalLineTtsSettings();
 
-  /// 台词 TTS 设置的偏好来源（设置页接上的）。与浮窗启动解耦：游戏模块是本次启动
-  /// 之后才打开的（[start] 只在启动时按模块门调一次）、或启动链失败时，浮窗没启动，
-  /// 但设置页照样可见、照样要读写这份设置——以前写入走 `_appModel?.prefsRepo`，
+  /// 设置入口接上的偏好来源（台词 TTS 设置、样式方案共用这一份）。与浮窗启动解耦：
+  /// 游戏模块是本次启动之后才打开的（[start] 只在启动时按模块门调一次）、或启动链失败时，
+  /// 浮窗没启动，但设置页照样可见、照样要读写这些设置——以前写入走 `_appModel?.prefsRepo`，
   /// 没启动就静默丢掉，界面上改了、重启就回去。
-  PreferencesRepository? _ttsPrefs;
+  PreferencesRepository? _attachedSettingsPrefs;
+
+  /// 设置类读写的偏好来源：浮窗启动了用 AppModel 当前一代的仓库，没启动用设置入口接上的
+  /// 那份（[attachLineTtsPreferences] / [attachStylePresetPreferences]）；都没有为 null。
+  /// 台词 TTS 与样式方案只经这一处取，不各写一遍「启动了没有」的回落。
+  PreferencesRepository? get _settingsPrefs =>
+      _appModel?.prefsRepo ?? _attachedSettingsPrefs;
   bool _ttsSettingsLoaded = false;
 
   /// 台词 TTS 播放编排（换句打断 / 等配对证据 / 原声来了就让）。
@@ -267,7 +281,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// 台词 TTS 的声音上下文（按游戏 / 按语言选声音用）。游戏身份取会话的捕获 exe
   /// （launch 的启动路径或 attach 时 PID 反查的路径，与捕获记忆同一个锚点），反查
   /// 库条目拿 `galgames.id` 与它声明的内容语言；没声明 / 不在库里时语言落全局默认
-  /// 内容语言——与 [AppModel.enterGameLookupLanguage] 同一套解析。
+  /// 内容语言，但手选过声音时不猜。
   GalLineTtsVoiceContext _lineTtsVoiceContext() {
     // 台词只在 [start]（初始化完成后）之后的会话里来。
     final AppModel appModel = _appModel!;
@@ -277,9 +291,9 @@ class GalHookTextOverlayController extends ChangeNotifier {
         : appModel.galgameRepo.byExePath(exe);
     return GalLineTtsVoiceContext(
       gameId: game?.id,
-      language: resolveContentLanguage(
-        explicit: game?.language,
-        globalDefault: appModel.defaultContentLanguage,
+      language: TtsServices.of(_prefs).voiceLanguage(
+        declared: game?.language,
+        fallback: appModel.defaultContentLanguage,
       ),
     );
   }
@@ -343,6 +357,118 @@ class GalHookTextOverlayController extends ChangeNotifier {
 
   /// BUG-1095：当前台词字号（逻辑 px），与窗口高度无关。
   double get fontSize => _fontSize;
+
+  // ── 样式方案（拍板台 OX0GaMWn7M，模型见 gal_hook_text_style_presets.dart）──────
+
+  /// 设置入口（分组行 / 方案页）在读写样式方案前调：浮窗没启动时接上偏好来源
+  /// （[_settingsPrefs]）——只认 `_appModel` 的话「样式方案」页一直是空簿、存方案静默
+  /// 丢掉；已接过则什么都不做。
+  void attachStylePresetPreferences(PreferencesRepository prefs) {
+    _attachedSettingsPrefs ??= prefs;
+  }
+
+  GalHookTextStylePresetService? get _stylePresets {
+    final GalHookTextStyleStore? injected = _styleStoreOverride;
+    if (injected != null) return GalHookTextStylePresetService(injected);
+    // 偏好读写被替身接管的宿主（测试）没有真实偏好仓库可落方案簿。
+    if (_preferenceReader != null) return null;
+    final PreferencesRepository? prefs = _settingsPrefs;
+    return prefs == null
+        ? null
+        : GalHookTextStylePresetService(GalHookTextStylePrefsStore(prefs));
+  }
+
+  /// 写方案簿的入口：没有任何偏好来源（既没启动、也没
+  /// [attachStylePresetPreferences]）是调用方漏接线，抛 [StateError]，不静默丢。
+  GalHookTextStylePresetService get _requireStylePresets =>
+      _stylePresets ??
+      (throw StateError(
+        'galgame text style presets written before preferences were attached',
+      ));
+
+  /// 方案簿的现值（设置页列方案用）；还没接上偏好来源时是空簿。
+  @override
+  GalHookTextStylePresetBook get stylePresetBook =>
+      _stylePresets?.book ?? GalHookTextStylePresetBook.empty;
+
+  /// 正在跑的这局游戏在方案簿里的键（启动与附着两条路都认：
+  /// [GalHookSessionController.currentCaptureExecutable]）；没有会话 / 反查不出 exe 为 null。
+  String? get stylePresetGameKey => _sessionKey == null
+      ? null
+      : galHookStyleGameKey(_session.currentCaptureExecutable);
+
+  /// 正在跑的这局游戏在库里的名字（方案页告诉用户「会记到哪个游戏头上」）；不在库里时
+  /// 是 exe 文件名，没有游戏身份为 null。
+  @override
+  String? get stylePresetGameLabel {
+    final String? exe = stylePresetGameKey == null
+        ? null
+        : _session.currentCaptureExecutable;
+    if (exe == null) return null;
+    final String? name = _appModel?.galgameRepo.byExePath(exe)?.displayName;
+    if (name != null && name.isNotEmpty) return name;
+    return exe.split(RegExp(r'[\\/]')).last;
+  }
+
+  /// 方案操作的统一收尾：当前样式被换掉了就让台词窗重读并重推，再通知监听者。
+  Future<void> _afterStylePresetChange(bool liveChanged) async {
+    if (liveChanged) await applyAppearanceFromPreferences();
+    notifyListeners();
+  }
+
+  /// 把当前样式存成新方案并改用它；有游戏在跑时这个游戏记住它。
+  @override
+  Future<void> saveStylePreset(String name) async {
+    final GalHookTextStylePresetService presets = _requireStylePresets;
+    await _afterStylePresetChange(
+      await presets.saveAsNew(name, gameKey: stylePresetGameKey),
+    );
+  }
+
+  /// 改用方案 [id]；有游戏在跑时这个游戏记住它。
+  @override
+  Future<void> activateStylePreset(String id) async {
+    final GalHookTextStylePresetService presets = _requireStylePresets;
+    await _afterStylePresetChange(
+      await presets.activate(id, gameKey: stylePresetGameKey),
+    );
+  }
+
+  /// 不再使用方案（样式原样留着）；有游戏在跑时同时解除这个游戏的绑定。
+  @override
+  Future<void> releaseStylePreset() async {
+    final GalHookTextStylePresetService presets = _requireStylePresets;
+    await _afterStylePresetChange(
+      await presets.release(gameKey: stylePresetGameKey),
+    );
+  }
+
+  @override
+  Future<void> renameStylePreset(String id, String name) async {
+    await _requireStylePresets.rename(id, name);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> deleteStylePreset(String id) async {
+    await _requireStylePresets.delete(id);
+    notifyListeners();
+  }
+
+  /// 已经按哪一局会话的哪个游戏换过方案（[_syncFromSession] 的记账，每局每个游戏一次）。
+  int? _stylePresetSessionKey;
+  String? _stylePresetSessionGameKey;
+
+  /// 游戏 [gameKey] 开始：绑过方案就换成它的方案（没绑过的放下使用中的方案），当前
+  /// 样式被换掉时重读进内存——本轮同步稍后的 show / 已可见窗口的重推都用新值。
+  Future<void> _applyStylePresetForGame(String gameKey) async {
+    final GalHookTextStylePresetService? presets = _stylePresets;
+    if (presets == null) return;
+    if (!await presets.onGameStarted(gameKey)) return;
+    _reloadAppearance();
+    notifyListeners();
+    if (_visible) await _pushStyle();
+  }
 
   /// First usable font selected for the managed `gameLookup` target. Imported
   /// files keep their path because the native DirectWrite renderer cannot see
@@ -1170,6 +1296,23 @@ class GalHookTextOverlayController extends ChangeNotifier {
       _sessionKey = nextSessionKey;
     }
 
+    // 样式方案：这局游戏的身份一确定就换成它的方案，排在下面的 show / 重推之前。
+    // 不挂在「新会话」那条边上——附着路径先置 sessionStartedAt、再异步反查 exe，
+    // 新会话那一轮同步里游戏身份可能还没出来；所以按（会话, 游戏）记账，每轮对一次。
+    if (nextSessionKey != null) {
+      final String? gameKey = galHookStyleGameKey(
+        _session.currentCaptureExecutable,
+      );
+      if (gameKey != null &&
+          (_stylePresetSessionKey != nextSessionKey ||
+              _stylePresetSessionGameKey != gameKey)) {
+        await _applyStylePresetForGame(gameKey);
+        if (!_isSyncSnapshotCurrent(syncRevision, nextSessionKey)) return;
+        _stylePresetSessionKey = nextSessionKey;
+        _stylePresetSessionGameKey = gameKey;
+      }
+    }
+
     final bool active =
         state.externalWindowMode &&
         nextSessionKey != null &&
@@ -1775,17 +1918,21 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// accidentally update only part of the native style payload.
   Future<void> applyAppearanceFromPreferences() async {
     if (!_started) return;
-    final double storedOpacity = _readDouble(
+    _reloadAppearance();
+    await _pushStyle();
+    notifyListeners();
+  }
+
+  /// 把底板不透明度与全部外观偏好重读进内存（不推给原生窗）。
+  void _reloadAppearance() {
+    _opacity = _readDouble(
       _opacityPreferenceKey,
       fallback: _defaultOpacity,
       min: 0.0,
       max: 1.0,
     );
-    _opacity = storedOpacity;
     if (_opacity > 0) _lastNonZeroOpacity = _opacity;
     _readAppearancePreferences();
-    await _pushStyle();
-    notifyListeners();
   }
 
   /// Reconciles the global in-game lookup switch across both native and
@@ -2105,7 +2252,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// 设置入口（设置分组 / 规则页）在读写台词 TTS 设置前调：浮窗没启动时接上偏好
   /// 来源并读一次已存设置；已启动或已接过则什么都不做。
   void attachLineTtsPreferences(PreferencesRepository prefs) {
-    _ttsPrefs ??= prefs;
+    _attachedSettingsPrefs ??= prefs;
     if (_ttsSettingsLoaded) return;
     _ttsSettings = GalLineTtsSettings.decode(
       prefs.getPref(kGalLineTtsSettingsPrefKey, defaultValue: ''),
@@ -2118,7 +2265,7 @@ class GalHookTextOverlayController extends ChangeNotifier {
   /// 抛 [StateError]，不静默丢。
   Future<void> setLineTtsSettings(GalLineTtsSettings settings) async {
     final GalHookPreferenceWriter? writer = _preferenceWriter;
-    final PreferencesRepository? prefs = _appModel?.prefsRepo ?? _ttsPrefs;
+    final PreferencesRepository? prefs = _settingsPrefs;
     if (writer != null) {
       await writer(kGalLineTtsSettingsPrefKey, settings.encode());
     } else if (prefs != null) {
@@ -2544,10 +2691,9 @@ class GalHookTextOverlayController extends ChangeNotifier {
       );
       return;
     }
-    final String term = (await JapaneseLanguage.instance.wordFromIndex(
-      text: entry.text,
-      index: index,
-    )).trim();
+    // 与其它点字查词入口同一把取词（拉丁词从词首起查、缩合形后半截退到整词，
+    // BUG-6170 / BUG-6169）；日文仍原样交给日语分词器。
+    final String term = (await lookupWordAtIndex(entry.text, index)).trim();
     if (term.isEmpty) return;
     await GlobalLookupController.instance.lookupText(
       term,

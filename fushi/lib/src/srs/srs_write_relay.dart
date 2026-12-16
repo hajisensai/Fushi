@@ -105,6 +105,7 @@ Map<String, Object?> encodeMineOutcome(MineOutcome o) => <String, Object?>{
   if (o.deckName != null) 'deckName': o.deckName,
   if (o.audioWarning != null) 'audioWarning': o.audioWarning,
   if (o.notice != null) 'notice': o.notice,
+  if (o.noteTypeFallback != null) 'noteTypeFallback': o.noteTypeFallback,
   if (o.errorDetail != null) 'errorDetail': o.errorDetail,
   if (o.errorCode != null) 'errorCode': o.errorCode,
   if (o.error != null) 'error': '${o.error}',
@@ -125,6 +126,7 @@ MineOutcome decodeMineOutcome(Object? json) {
         deckName: deckName,
         audioWarning: json['audioWarning'] as String?,
         notice: json['notice'] as String?,
+        noteTypeFallback: json['noteTypeFallback'] as String?,
       );
     case 'duplicate':
       return const MineOutcome.duplicate();

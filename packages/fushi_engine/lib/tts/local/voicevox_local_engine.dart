@@ -5,13 +5,16 @@
 /// 实查）：
 /// - VOICEVOX ENGINE 0.26.0：每个变体一个 `.vvpp`（就是 zip，引擎文件直接在包根），
 ///   体积超过 2 GB 的 NVIDIA 版拆成 `.001.vvppp` / `.002.vvppp`（按序拼接即原 zip）；
-///   另有 `.7z.001` 分卷，这里不用（zip 在三端都有现成的解压器）。
+///   另有 `.7z.001` 分卷，这里不用（`.vvpp` 一个文件就是整包）。
 /// - AivisSpeech Engine 1.2.0：每个平台一个 `.7z.001`（单卷 7z，包里一层
 ///   `<平台>/` 目录）。
 ///
 /// 解压后在两层以内找 `engine_manifest.json`，可执行文件按它的 `command` 字段定位；
 /// 探活按 `GET /engine_manifest` 的 `uuid` 与磁盘上那份对上才算（端口上随便一个
 /// VOICEVOX 兼容引擎不能被当成自己）。
+///
+/// 解包走内置的原生解包库（local_package_unpack.dart），三端同一条路径、不调用系统里的
+/// 任何解压命令；Linux / macOS 包里的可执行位与符号链接（`libfoo.so -> …`）由它还原。
 ///
 /// 下载走宿主注入的 client（全应用代理）、按 GitHub 给的 sha256 校验、`.part` 断点续传；
 /// 失败 / 取消留着 `.part` 下次续，「删除」清整个专属子目录。桌面三端有入口。
@@ -24,14 +27,13 @@ import 'dart:typed_data' show BytesBuilder;
 
 import 'package:fushi_engine/foundation/engine_notifier.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
-import 'package:fushi_engine/tts/local/gpt_sovits_local_package.dart'
-    show gptSovitsTarExecutable, systemTarSupports7z;
+import 'package:fushi_engine/tts/local/local_package_unpack.dart';
 import 'package:fushi_engine/tts/local/local_service_process.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
 import 'package:fushi_engine/tts/providers/voicevox_tts_provider.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
-import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
+import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:fushi_engine/utils/net/download_failure.dart';
 import 'package:path/path.dart' as p;
@@ -43,7 +45,7 @@ enum VoicevoxLocalKind { voicevox, aivisSpeech }
 /// 推理加速。VOICEVOX 的 DirectML / NVIDIA 版要带 `--use_gpu` 启动。
 enum VoicevoxAccel { cpu, directml, nvidia }
 
-/// 包格式：zip（`.vvpp` / 拼接后的 `.vvppp`）或 7z。
+/// 包格式：zip（`.vvpp` / 拼接后的 `.vvppp`）或 7z。只是清单里的说明——解包按文件内容认格式。
 enum VoicevoxArchiveFormat { zip, sevenZip }
 
 /// 发行包的一个文件（分卷之一）。[sha256] 取自 GitHub Release 资产的 `digest`。
@@ -390,9 +392,6 @@ enum VoicevoxInstallStep {
 enum VoicevoxInstallFailure {
   /// 本平台 / 架构没有官方包。
   unsupported,
-
-  /// 没有能解这种包的系统工具（老 Windows 的 tar 没编 lzma；Linux 缺 unzip / 7z）。
-  noExtractor,
   network,
 
   /// 下完 sha256 / 体积对不上。
@@ -404,79 +403,11 @@ enum VoicevoxInstallFailure {
   layoutMissing,
 }
 
-/// 一条解压命令（[voicevoxExtractCommands] 按平台给候选，依次试到能起的那个）。
-class VoicevoxExtractCommand {
-  const VoicevoxExtractCommand(this.executable, this.arguments);
-
-  final String executable;
-  final List<String> arguments;
-}
-
-/// 解压 [archive] 到 [dest] 的候选命令（纯函数，测试直接调）。
-/// - Windows：System32 的 bsdtar（zip 与 7z 都认；7z 要求编进了 lzma，调用方先判）；
-/// - macOS：系统 bsdtar；
-/// - Linux：GNU tar 不认 zip / 7z，按 unzip → bsdtar → python3（zip）或
-///   7z / 7za / 7zz → bsdtar（7z）依次试。
-List<VoicevoxExtractCommand> voicevoxExtractCommands({
-  required VoicevoxArchiveFormat format,
-  required String archive,
-  required String dest,
-  required String os,
-  String? windowsTar,
-}) {
-  if (os == 'windows') {
-    return <VoicevoxExtractCommand>[
-      VoicevoxExtractCommand(windowsTar ?? gptSovitsTarExecutable, <String>[
-        '-xf',
-        archive,
-        '-C',
-        dest,
-      ]),
-    ];
-  }
-  if (os == 'macos') {
-    return <VoicevoxExtractCommand>[
-      VoicevoxExtractCommand('/usr/bin/tar', <String>[
-        '-xf',
-        archive,
-        '-C',
-        dest,
-      ]),
-    ];
-  }
-  final VoicevoxExtractCommand bsdtar = VoicevoxExtractCommand(
-    'bsdtar',
-    <String>['-xf', archive, '-C', dest],
-  );
-  return switch (format) {
-    VoicevoxArchiveFormat.zip => <VoicevoxExtractCommand>[
-      VoicevoxExtractCommand('unzip', <String>[
-        '-q',
-        '-o',
-        archive,
-        '-d',
-        dest,
-      ]),
-      bsdtar,
-      VoicevoxExtractCommand('python3', <String>[
-        '-m',
-        'zipfile',
-        '-e',
-        archive,
-        dest,
-      ]),
-    ],
-    VoicevoxArchiveFormat.sevenZip => <VoicevoxExtractCommand>[
-      for (final String exe in const <String>['7z', '7za', '7zz'])
-        VoicevoxExtractCommand(exe, <String>['x', '-y', '-o$dest', archive]),
-      bsdtar,
-    ],
-  };
-}
-
-/// 起一个子进程（测试注入）。
-typedef VoicevoxSpawn =
-    Future<Process> Function(String executable, List<String> arguments);
+/// 两家引擎包解出来的上限：实测最大的 NVIDIA 包解出约 5 GB、一两千个文件。
+const LocalPackageLimits kVoicevoxPackageLimits = LocalPackageLimits(
+  maxTotalBytes: 16 * 1024 * 1024 * 1024,
+  maxEntries: 100000,
+);
 
 /// 发一次 GET（下载用；测试注入）。
 typedef VoicevoxHttpOpen =
@@ -490,30 +421,28 @@ class VoicevoxInstaller extends EngineChangeNotifier {
   VoicevoxInstaller({
     required HttpClient Function() httpClientFactory,
     required this.manifest,
-    LocalCommandRunner? run,
-    VoicevoxSpawn? spawn,
     VoicevoxHttpOpen? open,
-    String? os,
+    ArchiveUnpacker? unpacker,
+    this.limits = kVoicevoxPackageLimits,
   }) : _httpClientFactory = httpClientFactory,
-       _run = run ?? runLocalCommand,
-       _spawn =
-           spawn ??
-           ((String exe, List<String> args) =>
-               HelperProcessRegistry.instance.start(exe, args)),
        _open = open ?? openLocalServiceGet,
-       _os = os ?? Platform.operatingSystem;
+       _unpacker = unpacker ?? localPackageUnpacker();
 
   final HttpClient Function() _httpClientFactory;
   final VoicevoxEngineManifest manifest;
-  final LocalCommandRunner _run;
-  final VoicevoxSpawn _spawn;
   final VoicevoxHttpOpen _open;
-  final String _os;
+  final ArchiveUnpacker _unpacker;
+
+  /// 解包上限（按引擎包的量级给，见 [kVoicevoxPackageLimits]）。
+  final LocalPackageLimits limits;
 
   VoicevoxInstallStep step = VoicevoxInstallStep.idle;
   VoicevoxInstallFailure? failure;
   int receivedBytes = 0;
   int? totalBytes;
+
+  /// 解包进度（[VoicevoxInstallStep.extracting] 期间）；还没读到条目表时为 null。
+  ArchiveUnpackProgress? extractProgress;
 
   /// 当前在下的文件名。
   String? currentItem;
@@ -537,7 +466,7 @@ class VoicevoxInstaller extends EngineChangeNotifier {
 
   bool _cancelled = false;
   HttpClient? _client;
-  Process? _extractor;
+  ArchiveUnpackCancel? _unpacking;
 
   void _appendLog(String line) {
     _log.add(line);
@@ -557,10 +486,10 @@ class VoicevoxInstaller extends EngineChangeNotifier {
     if (!isBusy) return;
     _cancelled = true;
     _client?.close(force: true);
-    _extractor?.kill();
+    _unpacking?.cancel();
   }
 
-  /// 取消并等安装函数真正返回（下载 client / 解压子进程 / 暂存目录都已收尾）。
+  /// 取消并等安装函数真正返回（下载 client / 后台解包 / 暂存目录都已收尾）。
   Future<void> cancelAndWait() {
     cancel();
     return _inFlight.idle;
@@ -600,13 +529,8 @@ class VoicevoxInstaller extends EngineChangeNotifier {
     totalBytes = pkg.totalBytes;
     detail = null;
     currentItem = null;
+    extractProgress = null;
     _log.clear();
-    if (pkg.format == VoicevoxArchiveFormat.sevenZip &&
-        _os == 'windows' &&
-        !await systemTarSupports7z(run: _run)) {
-      _set(VoicevoxInstallStep.failed, VoicevoxInstallFailure.noExtractor);
-      return null;
-    }
     final String downloads = p.join(root, 'downloads');
     try {
       await Directory(downloads).create(recursive: true);
@@ -709,17 +633,9 @@ class VoicevoxInstaller extends EngineChangeNotifier {
       }
       bool committed = false;
       try {
-        final bool? extracted = await _extract(
-          pkg.format,
-          archive.path,
-          staging.path,
-        );
+        final bool extracted = await _extract(archive.path, staging.path);
         if (files.length > 1) _deleteQuietly(archive);
         if (_cancelled) return _cancel();
-        if (extracted == null) {
-          _set(VoicevoxInstallStep.failed, VoicevoxInstallFailure.noExtractor);
-          return null;
-        }
         if (!extracted) {
           _set(
             VoicevoxInstallStep.failed,
@@ -738,12 +654,7 @@ class VoicevoxInstaller extends EngineChangeNotifier {
           );
           return null;
         }
-        if (_os != 'windows') {
-          // python3 -m zipfile 不保留可执行位；其余解压器保留，补一次无害。
-          // 可执行位随目录改名保留。
-          await _run('chmod', <String>['+x', staged.executable]);
-        }
-        if (_cancelled) return _cancel();
+        // 可执行位与符号链接由解包还原，随目录改名保留。
         try {
           await _commitStaging(root, staging);
         } on FileSystemException catch (e) {
@@ -806,48 +717,31 @@ class VoicevoxInstaller extends EngineChangeNotifier {
     }
   }
 
-  /// 依次试候选解压器。全部起不来返回 null（没有解压器）；起来了返回是否成功。
-  Future<bool?> _extract(
-    VoicevoxArchiveFormat format,
-    String archive,
-    String dest,
-  ) async {
-    for (final VoicevoxExtractCommand cmd in voicevoxExtractCommands(
-      format: format,
-      archive: archive,
-      dest: dest,
-      os: _os,
-    )) {
-      final Process process;
-      try {
-        process = await _spawn(cmd.executable, cmd.arguments);
-      } on ProcessException catch (e) {
-        _appendLog('${cmd.executable}: ${e.message}');
-        continue;
-      }
-      _extractor = process;
-      // 取消落在「子进程正在起」的那段 await 里时，cancel() 还看不到它：这里补杀，
-      // 否则取消（以及等取消的「删除」）要一直等到整包解完。
-      if (_cancelled) process.kill();
-      _appendLog('extract with ${cmd.executable}');
-      final Future<void> out = process.stdout.drain<void>();
-      final Future<void> err = process.stderr
-          .transform(const Utf8Decoder(allowMalformed: true))
-          .transform(const LineSplitter())
-          .listen((String line) {
-            if (line.trim().isNotEmpty) _appendLog(line);
-          })
-          .asFuture<void>();
-      final int code = await process.exitCode;
-      await Future.wait(<Future<void>>[
-        out,
-        err,
-      ]).catchError((Object _) => <void>[]);
-      _extractor = null;
-      if (code != 0) detail = 'extract exit $code';
-      return code == 0;
+  /// 后台解 [archive] 到 [dest]；返回是否成功（取消也算不成功，调用方先看取消）。
+  Future<bool> _extract(String archive, String dest) async {
+    final ArchiveUnpackCancel cancel = ArchiveUnpackCancel();
+    _unpacking = cancel;
+    // 取消落在进这个阶段之前的那段 await 里时，cancel() 还看不到这枚令牌：这里补上。
+    if (_cancelled) cancel.cancel();
+    _appendLog('extract ${p.basename(archive)}');
+    try {
+      final ({LocalPackageUnpackOutcome outcome, String? detail}) r =
+          await unpackLocalPackage(
+            unpacker: _unpacker,
+            archive: archive,
+            intoDir: dest,
+            limits: limits,
+            cancel: cancel,
+            onProgress: (ArchiveUnpackProgress progress) {
+              extractProgress = progress;
+              notifyListeners();
+            },
+          );
+      if (r.detail != null) detail = r.detail;
+      return r.outcome == LocalPackageUnpackOutcome.done;
+    } finally {
+      _unpacking = null;
     }
-    return null;
   }
 }
 

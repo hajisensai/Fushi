@@ -146,7 +146,7 @@
                  lib/src/media/import/android_open_with.dart 的
                  kAndroidOpenWithBookMimeTypes 逐一对应（守卫 android_open_with_test.dart）。
                  不收 application/zip / octet-stream：会把 Fushi 挂进所有压缩包和未知文件
-                 的打开列表。cbr / cb7 要外部 7-Zip 才导得进，APK 里没有，暂不收。text/plain 只在 VIEW 收；纯文字分享（SEND text/*）仍归
+                 的打开列表（裸 rar / 7z 同理）。cbr / cb7 由原生库解，收。text/plain 只在 VIEW 收；纯文字分享（SEND text/*）仍归
                  PopupDictFlutterActivity 查词。 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
@@ -157,6 +157,9 @@
                 <data android:mimeType="text/plain" />
                 <data android:mimeType="application/vnd.comicbook+zip" />
                 <data android:mimeType="application/x-cbz" />
+                <data android:mimeType="application/vnd.comicbook-rar" />
+                <data android:mimeType="application/x-cbr" />
+                <data android:mimeType="application/x-cb7" />
             </intent-filter>
             <!-- 同一批文件经系统分享面板「分享到 Fushi」（EXTRA_STREAM）。 -->
             <intent-filter>
@@ -166,6 +169,9 @@
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="application/vnd.comicbook+zip" />
                 <data android:mimeType="application/x-cbz" />
+                <data android:mimeType="application/vnd.comicbook-rar" />
+                <data android:mimeType="application/x-cbr" />
+                <data android:mimeType="application/x-cb7" />
             </intent-filter>
         </activity>
 
@@ -365,20 +371,6 @@
         <service android:name=".DownloadKeepAliveService"
             android:exported="false"
             android:foregroundServiceType="dataSync"/>
-        <!-- 暂时取消无障碍权限的申请：注释掉无障碍服务声明，app 不再出现在
-             系统「无障碍」列表里，悬浮词典仅靠剪贴板+手动搜索。后面再决定是否恢复。
-             恢复方法：取消本段注释即可（Java/xml/提示文案均保留未删）。
-        <service android:name=".DictAccessibilityService"
-            android:exported="true"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/fushi_dict_accessibility" />
-        </service>
-        -->
         <service android:name=".FloatingDictTile"
             android:exported="true"
             android:label="Dictionary"

@@ -21,7 +21,9 @@
 /// 客户端的互联通道遇到非 2xx 会换同一台主机的下一条地址再发，那会把一次花钱的
 /// 补全在主机上重跑一遍。非 2xx 只留给「这台主机没有这个端点」（老版本 404）与鉴权。
 ///
-/// 不做流式：[AiChatClient] 本身就不做（见其文件头），转发层跟随。
+/// 不做流式：[AiChatClient] 本身就不做（见其文件头），转发层跟随。时限同样跟着
+/// 请求的输出上限走：主机用自己的 [AiChatClient] 执行，时限由转发来的 `maxTokens`
+/// 推出；本机等主机多久见 [aiRelayRequestDeadline]。
 library;
 
 import 'dart:convert';
@@ -84,14 +86,34 @@ const String kAiRelayOperationUnsupported = 'relay_operation_unsupported';
 
 /// 把一个 JSON 请求发给已配对的主机 [hostId] 的 [path]，返回主机回的 JSON 对象。
 ///
-/// 连接层失败一律抛 [AiChatFailure]（`relay_*` 短码）；主机回了 JSON 就原样返回，
-/// `{ok: false}` 由调用方解释。
+/// 最多等 [timeout]（调用方按请求给，见 [aiRelayRequestDeadline] /
+/// [kAiRelayProvidersTimeout]）；[cancelled] 完成时调用方已不要结果，实现应立刻断开
+/// 在途请求。连接层失败一律抛 [AiChatFailure]（`relay_*` 短码）；主机回了 JSON 就
+/// 原样返回，`{ok: false}` 由调用方解释。
 abstract interface class AiRelayTransport {
   Future<Map<String, Object?>> post(
     String hostId,
     String path,
-    Map<String, Object?> body,
-  );
+    Map<String, Object?> body, {
+    required Duration timeout,
+    Future<void>? cancelled,
+  });
+}
+
+/// 列主机提供商（[fetchAiRelayProviders]）等多久：主机只读自己的设置，不打上游。
+const Duration kAiRelayProvidersTimeout = Duration(seconds: 30);
+
+/// 本机等主机执行一次补全最多多久：主机那边最多 [kAiChatMaxAttempts] 轮，每轮至多
+/// 一个 [aiChatRequestDeadline]，轮间退避至多 [kAiChatMaxRetryWait]。比主机的总预算
+/// 短的话，主机还在算、这边先放弃，那次花钱的补全就白跑了。
+///
+/// [maxTokens] 按主机实际会用的值算（封顶 [kAiRelayMaxTokensCap]）。
+Duration aiRelayRequestDeadline(int maxTokens) {
+  final int capped = maxTokens > kAiRelayMaxTokensCap
+      ? kAiRelayMaxTokensCap
+      : maxTokens;
+  return aiChatRequestDeadline(capped) * kAiChatMaxAttempts +
+      kAiChatMaxRetryWait * (kAiChatMaxAttempts - 1);
 }
 
 /// 全局装配点：app 在偏好与配对表可读之后装成真实实现；null（无头服务端 / 单测）时
@@ -164,9 +186,12 @@ Future<AiRelayProviderList> fetchAiRelayProviders(
   AiRelayTransport? transport,
 }) async {
   final Map<String, Object?> reply = _unwrap(
-    await _transportOrThrow(
-      transport,
-    ).post(hostId, kAiRelayProvidersPath, const <String, Object?>{}),
+    await _transportOrThrow(transport).post(
+      hostId,
+      kAiRelayProvidersPath,
+      const <String, Object?>{},
+      timeout: kAiRelayProvidersTimeout,
+    ),
   );
   final Object? raw = reply['providers'];
   final List<AiRelayProviderInfo> providers = <AiRelayProviderInfo>[
@@ -225,21 +250,26 @@ Future<AiChatTurn> sendAiRelayRequest({
   List<AiChatToolSpec> tools = const <AiChatToolSpec>[],
   int maxTokens = 2048,
   AiRelayTransport? transport,
+  Future<void>? cancelled,
 }) async {
   final AiRelayTarget? relay = provider.relay;
   if (relay == null) {
     throw ArgumentError.value(provider.id, 'provider', 'not a relay provider');
   }
   final Map<String, Object?> reply = _unwrap(
-    await _transportOrThrow(
-      transport,
-    ).post(relay.hostId, kAiRelayChatPath, <String, Object?>{
-      'mode': mode.name,
-      if (relay.providerId != null) 'provider': relay.providerId,
-      'maxTokens': maxTokens,
-      'messages': encodeAiRelayMessages(messages),
-      if (tools.isNotEmpty) 'tools': encodeAiRelayTools(tools),
-    }),
+    await _transportOrThrow(transport).post(
+      relay.hostId,
+      kAiRelayChatPath,
+      <String, Object?>{
+        'mode': mode.name,
+        if (relay.providerId != null) 'provider': relay.providerId,
+        'maxTokens': maxTokens,
+        'messages': encodeAiRelayMessages(messages),
+        if (tools.isNotEmpty) 'tools': encodeAiRelayTools(tools),
+      },
+      timeout: aiRelayRequestDeadline(maxTokens),
+      cancelled: cancelled,
+    ),
   );
   return decodeAiRelayTurn(reply);
 }

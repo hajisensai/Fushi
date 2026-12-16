@@ -1,5 +1,7 @@
 // tests-for-changes: fushi/lib/src/sync/sync_settings_schema/**
 
+import 'dart:io';
+
 import '../helpers/part_corpus.dart';
 
 /// TODO-585: `sync_settings_schema.dart` 被拆成主库 + `sync_settings_schema/*.part.dart`
@@ -26,3 +28,16 @@ List<String> syncSettingsSchemaFiles() =>
 /// 切片/断言。换行统一成 '\n'，与各守卫历史行为一致。
 String readSyncSettingsSchemaSource() =>
     readPartCorpus(syncSettingsSchemaFiles());
+
+/// 互联页自绘行的共享写入 / 执行函数所在文件（设置页 widget 与 `fushi_cli config run|items`
+/// 共用，BUG-6161）。设置页里那几个 widget 现在只剩接线，原来落在 part 里的行为锚点
+/// （测试连接带指纹、编辑换端点清指纹、切 TLS、备份后端失败回读、下载配置切换）跟着
+/// 函数搬到了这里，守卫要读它。**不并进 [readSyncSettingsSchemaSource] 语料**：那份
+/// 语料被几十个负向断言当「设置页源码」读，混进 CLI 文件会改变它们的含义。
+const String kInterconnectSettingsCliSourcePath =
+    'lib/src/sync/interconnect_settings_cli.dart';
+
+/// 读 [kInterconnectSettingsCliSourcePath]（换行归一成 '\n'）。
+String readInterconnectSettingsCliSource() => File(
+  kInterconnectSettingsCliSourcePath,
+).readAsStringSync().replaceAll('\r\n', '\n');

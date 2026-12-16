@@ -10,9 +10,13 @@
 ///   → 记进 [MangaAnnotationLedger]，接着标下一页，整卷不失败。
 /// - **整次运行没法继续**（鉴权被拒、提供商没配全等非临时性失败——后面每页都会一样）
 ///   → 当前页记账后抛 [MangaAnnotateAbort]；没轮到的页保持「未标注」，下次运行接着标。
-/// 取消（[MangaAnnotateRunner.isCancelled] 或客户端已关）抛 [MangaAnnotateAbort]
-/// `cancelled`，不记账。
+/// 取消（[MangaAnnotateRunner.cancelled] 完成）抛 [MangaAnnotateAbort] `cancelled`，不记账。
+/// 同一个信号也交给应用层发请求的客户端（`AiChatClient(cancelled: …)`）：在途的那次
+/// 请求立刻以 `cancelled` 收场，这里不等它自己结束（一次请求的时限按输出上限算，
+/// 长的十几分钟）；两页之间再看一次信号，不发下一页。
 library;
+
+import 'dart:async';
 
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -77,11 +81,13 @@ class MangaAnnotateRunner {
     required this.providerId,
     required this.model,
     required this.checkpoint,
-    required this.isCancelled,
+    required Future<void> cancelled,
     this.onProgress,
     this.substitutions = const <CastTextSubstitution>[],
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now;
+  }) : _clock = clock ?? DateTime.now {
+    unawaited(cancelled.then<void>((void _) => _cancelled = true));
+  }
 
   final MokuroPayload payload;
   final MangaAudioScript script;
@@ -101,7 +107,9 @@ class MangaAnnotateRunner {
   final String model;
 
   final Future<void> Function() checkpoint;
-  final bool Function() isCancelled;
+
+  /// 取消信号已完成（构造时给的 `cancelled`）。
+  bool _cancelled = false;
   final void Function(MangaAnnotatePhase phase, int done, int total)?
   onProgress;
   final DateTime Function() _clock;
@@ -126,7 +134,7 @@ class MangaAnnotateRunner {
   }
 
   void _throwIfCancelled() {
-    if (isCancelled()) throw const MangaAnnotateAbort('cancelled');
+    if (_cancelled) throw const MangaAnnotateAbort('cancelled');
   }
 
   /// 发请求；失败转成账本短码。非临时性失败（后面都会一样）记账后由调用方中止。
@@ -142,7 +150,7 @@ class MangaAnnotateRunner {
       ]);
       return (reply: reply, code: null, detail: null, fatal: false);
     } on AiChatFailure catch (e) {
-      if (e.message == 'cancelled' || isCancelled()) {
+      if (e.message == kAiCancelledCode || _cancelled) {
         throw const MangaAnnotateAbort('cancelled');
       }
       return (

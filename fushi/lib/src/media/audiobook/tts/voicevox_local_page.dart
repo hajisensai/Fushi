@@ -225,7 +225,9 @@ class _VoicevoxLocalPageState extends State<VoicevoxLocalPage>
       },
     );
     await store.savePresets(<TtsVoicePreset>[...store.loadPresets(), preset]);
-    if (store.activePresetId == null) await store.setActivePresetId(preset.id);
+    if (store.activePresetId == null) {
+      await store.setFallbackPresetId(preset.id);
+    }
     if (mounted) Navigator.of(context).pop(preset.id);
   }
 
@@ -233,8 +235,6 @@ class _VoicevoxLocalPageState extends State<VoicevoxLocalPage>
     null => null,
     VoicevoxInstallFailure.unsupported =>
       t.audiobook_tts_voicevox_local_failure_unsupported,
-    VoicevoxInstallFailure.noExtractor =>
-      t.audiobook_tts_voicevox_local_failure_no_extractor,
     VoicevoxInstallFailure.network => t.audiobook_tts_local_failure_network,
     VoicevoxInstallFailure.corrupt => t.audiobook_tts_local_failure_corrupt,
     VoicevoxInstallFailure.disk => t.audiobook_tts_local_failure_disk,
@@ -411,7 +411,10 @@ class _VoicevoxLocalPageState extends State<VoicevoxLocalPage>
         t.audiobook_tts_voicevox_local_step_joining,
         null,
       ),
-      _ => (t.audiobook_tts_voicevox_local_step_extracting, null),
+      _ => (
+        t.audiobook_tts_voicevox_local_step_extracting,
+        installer.extractProgress?.fraction,
+      ),
     };
     return Padding(
       key: ValueKey<String>('$_keyPrefix-progress'),

@@ -14,6 +14,7 @@ import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/manga/import/image_size_probe.dart';
+import 'package:fushi_engine/media/manga/manga_import_events.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -136,6 +137,11 @@ class MangaImporter {
   /// [MangaArchiveImporter.importArchive] 传 OPF 系列描述符（`encodeEpubSeriesMetadata`）：
   /// 页图拷出来后原 EPUB 不在书目录里，存量回填读不到 OPF，导入这一刻是唯一能留下
   /// 系列声明的时机（iycDWb7ys6：分卷名里没有系列线索时靠它归合集）。
+  ///
+  /// [ocrOwner]：这一卷的整卷文字识别归谁，随入库事件带给订阅者。导入之后要自己
+  /// 识别这一卷、或用户明确选了「不识别」的调用方传 [MangaImportOcrOwner.importer]
+  /// （否则「导入后自动识别文字」会再排一份同书识别）。带文字层的入口
+  /// （`.mokuro` / `manga.json`）没有这个参数：它们落库时识别已经做完了。
   static Future<String> importFromImageFolder({
     required FushiDatabase db,
     required String imageDirPath,
@@ -146,6 +152,7 @@ class MangaImporter {
     String? sourceMetadata,
     MangaPageSource pageSource = MangaPageSource.borrowed,
     MangaRebuildTarget? rebuildInto,
+    MangaImportOcrOwner ocrOwner = MangaImportOcrOwner.subscribers,
   }) async {
     final Directory root = Directory(imageDirPath);
     final String proposedTitle = title?.trim().isNotEmpty == true
@@ -172,6 +179,7 @@ class MangaImporter {
       sourceId: sourceId,
       sourceMetadata: sourceMetadata,
       pageSource: pageSource,
+      ocrOwner: ocrOwner,
       rebuildInto: rebuildInto,
     );
   }
@@ -653,6 +661,7 @@ class MangaImporter {
     String? sourceMetadata,
     MangaPageSource pageSource = MangaPageSource.borrowed,
     MangaRebuildTarget? rebuildInto,
+    MangaImportOcrOwner ocrOwner = MangaImportOcrOwner.subscribers,
   }) async {
     // 第一遍：规划每页 destRel（sanitize + 保留子目录 + 去重）并校验源图存在 + 防路径穿越。
     // 全部在任何落盘/落库之前完成——校验失败零副作用，无需回滚。
@@ -779,6 +788,11 @@ class MangaImporter {
         engineLog.log('MangaImporter.addActivityEvent', e, StackTrace.current);
       }
 
+      // 新卷已落库：通知「导入之后」的订阅者（见 [MangaImportEvents]），并把
+      // 导入方声明的识别归属带过去。
+      MangaImportEvents.notifyImported(
+        MangaImportedEvent(bookKey: placed.bookKey, ocrOwner: ocrOwner),
+      );
       return placed.bookKey;
     } catch (e) {
       // 回滚：删掉可能已插入的行，以及**本次自己建的**目录——暂存目录，和已经落位

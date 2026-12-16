@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../helpers/source_guard.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource;
 
 /// PR#1172 复审前置 ②：`mineImmersion` 的 **bilibili 段**（通用可裁流路径）此前
 /// 零覆盖——实测把 `requireAudio` 翻成 false（允许出无声卡）、把封面名换成
@@ -15,7 +15,7 @@ import '../helpers/source_guard.dart';
 /// 钉死五条不变式：
 /// 1. `requireAudio: true` —— 这条路有真实音轨（DASH 音频流），缺音频必须中止，
 ///    不出只有一张图的无声卡；
-/// 2. 零/负长度窗在**进引擎之前**就 `remoteMineError` 返回 —— 引擎的
+/// 2. 零/负长度窗在**进引擎之前**就以 `ImmersionMineAborted` 返回（主机映成 `remoteMineError`） —— 引擎的
 ///    `requireAudio` 在 `hasRange == false` 时不会中止（见
 ///    `immersion_mining_engine.dart` 的 `viaProvidedBytes` 分支），少了这道前置门
 ///    就会静默降级成无声卡；
@@ -32,25 +32,13 @@ import '../helpers/source_guard.dart';
 ///    bilibili 段正夹在中间，本段每多一份同名字面量，就把那条守卫稀释一次
 ///    ——删掉 YouTube 那份**真正生效**的透传，守卫照样绿（实测存活变异 D4）。
 void main() {
-  /// 剥掉注释再扫。本段注释里为解释这几条不变式必然写出同样的符号名，
-  /// 让散文把守卫喂绿是假阳性；判据只应落在真实代码上。
-  String codeOnly(String src) => maskComments(src);
-
   /// 切出 `mineImmersion` 里的 bilibili 段：`clipSourceKind == 'bilibili'` 起，
   /// 到 Netflix 捕获段的锚点 `ImmersionCaptureResult cap =` 止。
   String bilibiliSegment() {
-    final String src = File(
-      'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
-    ).readAsStringSync();
-    final int method = src.indexOf('Future<RemoteMineResult> mineImmersion(');
-    expect(method, greaterThan(0), reason: 'mineImmersion 改名了？守卫锚点失效，请同步更新。');
-    final int methodEnd = src.indexOf('void recordHistory(', method);
-    expect(
-      methodEnd,
-      greaterThan(method),
-      reason: 'mineImmersion 的收尾锚点失效，请同步更新守卫。',
-    );
-    final String body = codeOnly(src.substring(method, methodEnd));
+    // 沉浸制卡的唯一媒体管线（主机替扩展制卡与 app 内浏览器弹窗制卡共用），注释已掩成空白。
+    final String body = DartSource.library(
+      'lib/src/mining/immersion_payload_mining.dart',
+    ).declarationCode('mineImmersionPayload');
 
     final int start = body.indexOf("payload.clipSourceKind == 'bilibili'");
     expect(
@@ -100,7 +88,7 @@ void main() {
       );
     });
 
-    test('零/负长度窗在进引擎之前就 remoteMineError 返回', () {
+    test('零/负长度窗在进引擎之前就中止返回', () {
       final String segment = bilibiliSegment();
       final int guard = segment.indexOf(
         'if (payload.clipEndMs! <= payload.clipStartMs!)',
@@ -114,13 +102,9 @@ void main() {
       );
       final int engine = segment.indexOf('ImmersionMiningEngine().mine(');
       expect(guard, lessThan(engine), reason: '前置门必须在进引擎**之前**，否则等于没有。');
-      final int err = segment.indexOf('remoteMineError(', guard);
+      final int err = segment.indexOf('ImmersionMineAborted(', guard);
       expect(err, greaterThan(guard));
-      expect(
-        err,
-        lessThan(engine),
-        reason: '零/负长度窗必须直接 remoteMineError 返回，不能继续往下走到引擎。',
-      );
+      expect(err, lessThan(engine), reason: '零/负长度窗必须直接中止返回，不能继续往下走到引擎。');
       expect(
         segment,
         contains("'Anki.mineImmersion.bilibili'"),
@@ -237,7 +221,7 @@ void main() {
       // （immersion_mining_engine.dart 的 cardScreenshotEncodingFor）。
       expect(
         segment,
-        contains('stillFormat: _videoMiningStillFormat'),
+        contains('stillFormat: settings.stillFormat'),
         reason:
             '静图格式在这条路上是**真生效**的（provided 字节按它重编码），'
             '不能连它一起删掉。',

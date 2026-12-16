@@ -17,6 +17,58 @@ AudioCue _cue(String t, int s, int e) => AudioCue()
   ..audioFileIndex = 0;
 
 void main() {
+  testWidgets('字幕行与英文词内的字符顺序独立于界面方向', (tester) async {
+    final c = VideoPlayerController();
+    addTearDown(c.dispose);
+    c.setCues([
+      _cue('AB CD', 0, 1000),
+      _cue('אב CD', 1000, 2000),
+      _cue('אב CD EF', 2000, 3000),
+    ]);
+    int? tappedIndex;
+    double x(String ch) => tester.getCenter(find.text(ch)).dx;
+
+    for (final direction in TextDirection.values) {
+      await tester.pumpWidget(
+        buildTestApp(
+          Directionality(
+            textDirection: direction,
+            child: VideoSubtitleOverlay(
+              controller: c,
+              onCharTap: (sentence, index, rect, cue) => tappedIndex = index,
+            ),
+          ),
+        ),
+      );
+      c.debugUpdateCueForPosition(500);
+      await tester.pump();
+      expect(x('A'), lessThan(x('B')));
+      expect(x('B'), lessThan(x('C')));
+      expect(x('C'), lessThan(x('D')));
+
+      c.debugUpdateCueForPosition(1500);
+      await tester.pump();
+      expect(x('א'), greaterThan(x('ב')));
+      expect(x('ב'), greaterThan(x('D')));
+      expect(x('C'), lessThan(x('D')));
+      tappedIndex = null;
+      await tester.tap(find.text('C'));
+      expect(tappedIndex, 3);
+
+      // RTL 行里连着的多个英文词是一个从左往右的整体，不排成「EF CD」。
+      c.debugUpdateCueForPosition(2500);
+      await tester.pump();
+      expect(x('א'), greaterThan(x('ב')));
+      expect(x('ב'), greaterThan(x('F')));
+      expect(x('C'), lessThan(x('D')));
+      expect(x('D'), lessThan(x('E')));
+      expect(x('E'), lessThan(x('F')));
+      tappedIndex = null;
+      await tester.tap(find.text('E'));
+      expect(tappedIndex, 6);
+    }
+  });
+
   testWidgets('renders current cue as tappable chars; fires onCharTap', (
     tester,
   ) async {

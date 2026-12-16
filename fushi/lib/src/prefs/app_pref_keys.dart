@@ -194,6 +194,15 @@ const PrefKey<String> kMusicLyricsInactiveLinesPref = PrefKey<String>(
   kind: PrefKind.setting,
 );
 
+/// 歌词页静态铺图背景（封面 / 自选图片）的模糊强度倍数（0–2；1 = 原来经典样式的模糊，
+/// 0 = 不模糊；反馈 z4z3oO-4Il）。
+const PrefKey<double> kMusicLyricsBackdropBlurPref = PrefKey<double>(
+  'music_lyrics_backdrop_blur',
+  defaultValue: 1.0,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// 逐字高亮：有逐字时间轴时按字擦色；false = 当前行整行一起亮。
 const PrefKey<bool> kMusicLyricsSyllableHighlightPref = PrefKey<bool>(
   'music_lyrics_syllable_highlight',
@@ -214,6 +223,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kMusicLyricsAlignPref,
   kMusicLyricsInactiveLinesPref,
   kMusicLyricsSyllableHighlightPref,
+  kMusicLyricsBackdropBlurPref,
   kAudiobookImagePauseSecPref,
   kPopupHeaderButtonsPref,
   // ── 路径类键（第 3 批 D2）：值在库里存逻辑路径文本，形态见 pref_path_shapes.dart ──
@@ -849,6 +859,12 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   ),
   PrefKey<bool>(
     'discord_presence_elapsed',
+    defaultValue: true,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'discord_presence_buttons',
     defaultValue: true,
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,

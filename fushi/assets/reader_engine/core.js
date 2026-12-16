@@ -102,6 +102,7 @@ R.INTERFACE = [
   'viewportScrollsNatively',
   'blankTapAdvances',
   'claimBoundaryTurn',
+  'tryScrollAlongAxis',
   'caretPagesAtEdge',
 ];
 
@@ -146,6 +147,8 @@ R.nonScrollingSemantics = function() {
     beginRestoreReanchor: function() { return -1; },
     commitUiScaleReanchor: function() { return false; },
     claimBoundaryTurn: function() { return false; },
+    // 不靠原生滚动：没有「沿书写轴试滚」这回事，恒报未移动（调用方只在原生滚动 mode 调它）。
+    tryScrollAlongAxis: function() { return {before: 0, after: 0, moved: false}; },
     noteViewportScroll: function() {},
     noteNativeScrollIntent: function() {},
   };
@@ -905,10 +908,9 @@ R.sharedMethods = function(C) {
   // 的码元处理一致），createWalker 已排除 rt/rp 振假名（分子分母同套，不重复计数）。
   //
   // 可选 edge（viewport 量纲）：缺省 = 视口**首边**（横排 0 / 竖排 window.innerWidth），
-  // 逐字判据走 isTextOffsetBeforeViewport（TODO-773 守卫钉死其 window 量纲三件套，不加
-  // 参数）；显式传入时 = 任意边（连续 getLastVisibleCharOffset 传视口**末边**：横排
-  // window.innerHeight / 竖排 0），逐字判据走同算法的通用边版本 isTextOffsetBeforeViewportPaged
-  // （名字里的 Paged 是它 body-relative 的出身，语义就是「rect 是否已越过给定边」）。
+  // 显式传入时 = 任意边（连续 getLastVisibleCharOffset 传末边：横排 window.innerHeight /
+  // 竖排 0）。两条边沿同一个连续滚动轴测量。分页的横排沿 x 翻栏、竖排可能沿 y 翻栏，
+  // 不可把连续模式的 vertical 当成分页翻栏轴。
   countCharsBeforeViewport: function(node, vertical, edge) {
     var text = node.textContent || '';
     var totalChars = this.countChars(text);
@@ -953,9 +955,7 @@ R.sharedMethods = function(C) {
     var firstVisible = offsets.length;
     while (low <= high) {
       var mid = Math.floor((low + high) / 2);
-      var passed = atFirstEdge
-        ? this.isTextOffsetBeforeViewport(node, offsets[mid], text, vertical)
-        : this.isTextOffsetBeforeViewportPaged(node, offsets[mid], text, vertical, edge);
+      var passed = this.isTextOffsetBeforeViewport(node, offsets[mid], text, vertical, edge);
       if (passed) {
         low = mid + 1;
       } else {
@@ -965,10 +965,10 @@ R.sharedMethods = function(C) {
     }
     return prefixCounts[firstVisible];
   },
-  // TODO-736 A-1：单字符是否已滚出视口首边（横排 rect.bottom<=0 / 竖排 rect.left>=innerWidth）。
+  // TODO-736 A-1：连续模式单字符是否已完全越过指定边（横排向下，竖排从右往左）。
   // 移植安卓 isTextOffsetBeforeViewport（:142-151）。零尺寸矩形（折叠/不可见）当未过，
   // 让二分把视口首边收敛到首个**真正可见**字符。
-  isTextOffsetBeforeViewport: function(node, offset, text, vertical) {
+  isTextOffsetBeforeViewport: function(node, offset, text, vertical, edge) {
     var char = String.fromCodePoint(text.codePointAt(offset));
     if (!char) return false;
     var range = document.createRange();
@@ -976,7 +976,7 @@ R.sharedMethods = function(C) {
     range.setEnd(node, offset + char.length);
     var rect = this.getRect(range);
     if (!rect || rect.width <= 0 || rect.height <= 0) return false;
-    return vertical ? rect.left >= window.innerWidth : rect.bottom <= 0;
+    return vertical ? rect.left >= edge : rect.bottom <= edge;
   },
   // TODO-773 P0：分页版 getFirstVisibleCharOffset 的扫描兜底。竖排切字号/字体/主题后
   // 页顶常落 ruby / 图片 / 折叠盒 → caretRangeFromPoint 返 null → 分页版三个失败出口
@@ -1831,6 +1831,10 @@ R.imageReveal = function(C) {
   // 完全一致 —— 三端（阅读器 WebView / 图片库 / Drift 持久表）共享同一 key，才能双向同步。
   // 用 new URL(raw, baseURI) 折叠 ../ 并解析相对 src → 剥 fushi.local 的 /epub/ 前缀 +
   // decodeURIComponent → 相对路径。host 非本资源域（不该发生）时回退原始串。
+  // BUG-6206：decodeURIComponent 解不开（`%FF` 这类非法 UTF-8 / 坏转义）时回传**解析后的
+  // 整条资源 URL**，交 Dart `ImageRevealKey.normalize` 经引擎的 decodeEpubHrefComponent
+  // 解（坏转义退回原文，与解析器侧同口径）；回传书里的相对 src 原文会被当成解压根相对
+  // 路径，key 与解析器侧对不上。
   function _fushiImageRevealKey(element) {
     if (!element) return '';
     var raw = '';
@@ -1841,15 +1845,15 @@ R.imageReveal = function(C) {
       if (im) raw = im.getAttribute('xlink:href') || im.getAttribute('href') || '';
     }
     if (!raw) return '';
-    try {
-      var u = new URL(raw, document.baseURI);
-      if (u.host !== 'fushi.local') return raw;
-      var path = decodeURIComponent(u.pathname);
-      var pfx = '/epub/';
-      var i = path.indexOf(pfx);
-      if (i < 0) return raw;
-      return path.substring(i + pfx.length);
-    } catch (e) { return raw; }
+    var u;
+    try { u = new URL(raw, document.baseURI); } catch (e) { return raw; }
+    if (u.host !== 'fushi.local') return raw;
+    var path;
+    try { path = decodeURIComponent(u.pathname); } catch (e) { return u.href; }
+    var pfx = '/epub/';
+    var i = path.indexOf(pfx);
+    if (i < 0) return raw;
+    return path.substring(i + pfx.length);
   }
   if (C.blurImages) {
     window.__fushiImageRevealKey = _fushiImageRevealKey;
@@ -1936,7 +1940,7 @@ R.initImages = function(C) {
     }
     if ((iw > 256 || ih > 256) && !svg.closest('.block-img-wrapper')) {
       svg.classList.add('block-img');
-      var swrap = document.createElement('div');
+      var swrap = document.createElement('span');
       swrap.className = 'block-img-wrapper';
       svg.parentNode.insertBefore(swrap, svg);
       swrap.appendChild(svg);
@@ -1957,7 +1961,7 @@ R.initImages = function(C) {
     if (img.naturalWidth > 256 || img.naturalHeight > 256) {
       if (img.closest('.block-img-wrapper')) return false;
       img.classList.add('block-img');
-      var wrapper = document.createElement('div');
+      var wrapper = document.createElement('span');
       wrapper.className = 'block-img-wrapper';
       img.parentNode.insertBefore(wrapper, img);
       wrapper.appendChild(img);

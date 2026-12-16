@@ -217,7 +217,8 @@ Future<void> main(List<String> args) async {
   // What the kind (a test: what it compiles, heavy_budget.dart testBookMb)
   // books by itself, and what runs of that class peaked at on this machine
   // when enough of them are on record (heavy_history.dart
-  // heavyMeasuredBookMb). An explicit --cap-mb books what it asks for.
+  // heavyMeasuredBookMb). An explicit --cap-mb books what it asks for, held
+  // to this machine's whole budget (heavyLocalBook).
   final int staticMb = testPlan?.bookMb ?? classified.bookedMb;
   // An analyze books by what it analyzes (heavy_offload.dart
   // heavyAnalyzeScope): a part of a split whole-app analyze is not the
@@ -239,17 +240,16 @@ Future<void> main(List<String> args) async {
     heavyStateDir(),
     since: DateTime.now().subtract(kHeavyMeasuredWindow),
   );
-  final HeavyLocalBook book = capOverride != null
-      ? (bookMb: capOverride, capMb: capOverride, measured: false, why: null)
-      : heavyLocalBook(
-          recent,
-          kind: classified.kind.name,
-          scope: memScope,
-          staticMb: staticMb,
-          kindCapMb: classified.capMb,
-          limitMb: heavyBudgetMb(readMemorySnapshot()),
-          now: DateTime.now(),
-        );
+  final HeavyLocalBook book = heavyLocalBook(
+    recent,
+    kind: classified.kind.name,
+    scope: memScope,
+    staticMb: staticMb,
+    kindCapMb: classified.capMb,
+    limitMb: heavyBudgetMb(readMemorySnapshot()),
+    now: DateTime.now(),
+    explicitCapMb: capOverride,
+  );
   if (book.why case final String why) stderr.writeln('heavy: $why');
   // The kind's ceiling goes to the scheduler (what a batch books and is
   // held to on another machine); here the command's own job holds it to
@@ -311,8 +311,9 @@ Future<void> main(List<String> args) async {
     commandCapMb: classified.capsItsOwnCommands ? null : book.capMb,
     // BUG-6156: on the existing wire this flag makes the client's local
     // booking authoritative. An explicit limit has the same precedence as
-    // a measured booking. Only the actual step peak goes into the journal.
-    bookMeasured: capOverride != null || book.measured,
+    // a measured booking (heavyLocalBook, which also holds it to this
+    // machine's budget). Only the actual step peak goes into the journal.
+    bookMeasured: book.authoritative,
     memScope: memScope,
     remoteTestMemScope: testPlan?.remoteMemScope,
     waitMax: waitMax > 0 ? Duration(minutes: waitMax) : null,

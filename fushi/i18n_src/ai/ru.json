@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "На хосте нет доступного ИИ-провайдера (или выбранный был удалён). Настройте его на хосте",
   "ai_error_relay_operation_unsupported": "Провайдеры хоста Interconnect этого не умеют (пересылаются только запросы чата)",
   "ai_error_relay_unavailable": "Это устройство не может обращаться к ИИ хостов Interconnect",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API-ключ отклонён",
   "ai_error_unsupported_protocol": "В протоколе этого провайдера нет конечной точки транскрипции (используйте OpenAI-совместимого провайдера)",
   "ai_feature_acquire": "ИИ-загрузка",

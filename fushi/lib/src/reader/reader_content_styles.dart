@@ -49,6 +49,7 @@ typedef _LayoutCssArgs = ({
   _ThemeColors colors,
   String resolvedFontFamily,
   String fontWeightCss,
+  String fontVariationCss,
   String textSpacingCss,
   String paddingCss,
   String gridCss,
@@ -259,6 +260,7 @@ html::after {
     required ReaderSettings settings,
     String? fontFaces,
     String? fontFamily,
+    String? fontVariationSettings,
     String? customBg,
     String? customFg,
     String? selectionColor,
@@ -276,7 +278,7 @@ html::after {
     ReaderSpreadLayout? spreadLayout,
     int? columnGapOverridePx,
   }) {
-    return '<style>\n${css(settings: settings, contentLanguage: contentLanguage, fontFaces: fontFaces, fontFamily: fontFamily, customBg: customBg, customFg: customFg, selectionColor: selectionColor, selectionTextColor: selectionTextColor, sentenceAudioHighlightColor: sentenceAudioHighlightColor, sentenceAudioTextColor: sentenceAudioTextColor, linkColor: linkColor, rubyColor: rubyColor, nativeSelectionColor: nativeSelectionColor, themeOverride: themeOverride, einkMode: einkMode, einkDark: einkDark, motionEnabled: motionEnabled, spreadLayout: spreadLayout, columnGapOverridePx: columnGapOverridePx)}\n</style>';
+    return '<style>\n${css(settings: settings, contentLanguage: contentLanguage, fontFaces: fontFaces, fontFamily: fontFamily, fontVariationSettings: fontVariationSettings, customBg: customBg, customFg: customFg, selectionColor: selectionColor, selectionTextColor: selectionTextColor, sentenceAudioHighlightColor: sentenceAudioHighlightColor, sentenceAudioTextColor: sentenceAudioTextColor, linkColor: linkColor, rubyColor: rubyColor, nativeSelectionColor: nativeSelectionColor, themeOverride: themeOverride, einkMode: einkMode, einkDark: einkDark, motionEnabled: motionEnabled, spreadLayout: spreadLayout, columnGapOverridePx: columnGapOverridePx)}\n</style>';
   }
 
   /// 正文 `font-family` 的值：用户字体 -> 内容语言的明朝体/宋体链 -> `serif`。
@@ -294,7 +296,8 @@ html::after {
   /// 第一版修法（`1376273f4b`）是 `html { -webkit-line-box-contain: block replaced }`，
   /// 让行盒只按块 strut + 替换元素算高。它在 Mac 真机上把注音段落的多出量归了 0，但
   /// BUG-2482 实证它同时把**整条行盒**的 strut 也剔掉了：EPUB 的 XHTML 当 text/html
-  /// 端上、多数没有 DOCTYPE（`document.compatMode === "BackCompat"`），quirks 模式下
+  /// 端上、多数没有 DOCTYPE，当时阅读器不补（`document.compatMode === "BackCompat"`；
+  /// BUG-6189 起清洗链无条件前置 `<!DOCTYPE html>`，章节恒为标准模式），quirks 模式下
   /// WebKit 只给「根 inline 盒里直接有文本节点」的行加 strut，于是整行文字都住在
   /// inline 盒里的行（`<p><a><span>…</span></a></p>`、`<p><span>…</span></p>`、
   /// `<p><em>…</em></p>`、`<p><span><ruby>…</ruby></span></p>`）和只有 `<br/>` 的空行
@@ -310,7 +313,10 @@ html::after {
   /// `rtGap` / `rtCenter` 与第一版修法逐像素相同，行距不变；目录页零高段落 0/18）。
   /// 取 −2em（以注音字号计）：注音盒高 = line-height normal ≈ 1.2em，行高 1.0 时要抵消
   /// 的是整个注音盒，−1.5em 已够，WebKit 对超出的负 margin 只是钳掉（−3em 与 −1.5em
-  /// 结果逐字节相同），留余量给 normal 行高更大的字体。Blink 本就不长高，且旧版
+  /// 结果逐字节相同），留余量给 normal 行高更大的字体。以上数字都是 BackCompat 下量的；
+  /// 标准模式（BUG-6189 之后的唯一模式，此前只有自带 `<!DOCTYPE html>` 的书走它）下每个
+  /// 行盒都有 strut，本修法只抵消注音块自己在流中的高度、与文档模式无关，但 Mac 真书
+  /// 探针还没有在标准模式下重量一遍。Blink 本就不长高，且旧版
   /// Android WebView 的 ruby 实现不同，故仍**按平台门控**只发给 Apple 端；
   /// `-webkit-line-box-contain` 在任何平台都不再发出（BUG-611 / BUG-2482 两道守卫）。
   ///
@@ -509,6 +515,7 @@ body::after {
     required ReaderSettings settings,
     String? fontFaces,
     String? fontFamily,
+    String? fontVariationSettings,
     String? customBg,
     String? customFg,
     String? selectionColor,
@@ -547,6 +554,10 @@ body::after {
     /// 竖向折痕时加宽到盖住铰链（见 [foldColumnGapPx]）。列宽推算与 `column-gap` 同用
     /// 这一个值，JS 的页步又从计算样式回读 column-gap，三者同源、翻页网格不失配。
     int? columnGapOverridePx,
+
+    /// 分页模式有声书跟读选了「按行推进」（偏好 `audiobook_page_split_follow` ==
+    /// `line_advance`）：正文按行填页，段落可以跨页。调用方只在分页模式下置 true。
+    bool paginatedLineFlow = false,
   }) {
     final ReaderSpreadLayout layout =
         spreadLayout ??
@@ -621,13 +632,15 @@ body::after {
 
     String resolvedFontFaces;
     String resolvedFontFamily;
+    String resolvedFontVariation;
     if (fontFaces != null && fontFamily != null) {
       resolvedFontFaces = fontFaces;
       resolvedFontFamily = _bodyFontFamily(fontFamily, contentLanguage);
+      resolvedFontVariation = fontVariationSettings ?? '';
     } else {
-      final ({String fontFamily, String fontFaces}) custom = settings
-          .buildCustomFontCss();
+      final ReaderFontCss custom = settings.buildCustomFontCss();
       resolvedFontFaces = custom.fontFaces;
+      resolvedFontVariation = custom.fontVariationSettings;
       resolvedFontFamily = _bodyFontFamily(
         custom.fontFamily.isNotEmpty ? custom.fontFamily : null,
         contentLanguage,
@@ -736,8 +749,16 @@ body::after {
       columnGapPx: columnGapPx,
     );
 
+    // BUG-6213：内容语言已知且不是 CJK（英文书）时，请求东亚字符的比例宽度变体
+    // （OpenType `pwid`）。默认字体链已给拉丁 face（[contentFontFamilyCss]），这一条
+    // 管的是用户把正文字体设成 CJK 字体再读英文书：’ “ ” ‘ 在 CJK 字体里默认是全角
+    // 字形（「don’ t」），支持 `pwid` 的字体（思源 / Noto CJK 等）会换成比例字形。
+    // 拉丁字体没有这个特性、不受影响；CJK 书与语言未知时不注入。
+    final String eastAsianWidthCss = isKnownNonCjkLanguage(contentLanguage)
+        ? ' font-variant-east-asian: proportional-width;'
+        : '';
     final String textSpacingCss =
-        'line-height: ${settings.lineHeight} !important;';
+        'line-height: ${settings.lineHeight} !important;$eastAsianWidthCss';
 
     // 正文字重。只声明在 `body` 上，靠继承覆盖正文——不下放到 `p`/`*`，因为 UA
     // 样式表给 `<strong>`/`<b>` 的是相对值 `bolder`：挂在 body 上时加粗仍相对用户
@@ -750,6 +771,13 @@ body::after {
     final String fontWeightCss = fontWeight == 400
         ? ''
         : 'font-weight: $fontWeight !important;';
+    // 正文字体链上手动设定的可变轴（opsz / wdth / GRAD…，按字体保存）。与字重同理
+    // 只声明在 `body` 上靠继承生效；字重轴不在其中（由上面的 font-weight 驱动）。
+    // 没有手动轴时整条声明不注入：`opsz` 交给浏览器默认的
+    // `font-optical-sizing: auto` 按字号自动取，其余轴用字体默认值。
+    final String fontVariationCss = resolvedFontVariation.isEmpty
+        ? ''
+        : 'font-variation-settings: $resolvedFontVariation !important;';
 
     // 行首禁则用 `normal` 而不是 `strict`（BUG-2929）：二者唯一的差别是 CJ 类（小假名 っゃゅょ…
     // 与长音 ー）在 `strict` 下也不许出现在行首，于是「たった」「コート」恰好落在列尾时，
@@ -770,7 +798,20 @@ text-align: start !important;
 hanging-punctuation: allow-end !important;
 line-break: normal !important;''';
 
-    const String pageBreakCss = '''
+    // 段落默认不跨页（放不下就整段去下一页）。有声书「按行推进」（拍板 WAOxWX1qp3）要
+    // 正文按行填页——挪一行就得真有一行从下一页补进来——所以这种跟读方式下段落可以跨页，
+    // 孤行寡行也不控制（默认各 2 行：只挪一行时那一行会被扣在下一页）。
+    final String pageBreakCss = paginatedLineFlow
+        ? '''
+p {
+  break-inside: auto !important;
+  -webkit-column-break-inside: auto !important;
+}
+body, body * {
+  orphans: 1 !important;
+  widows: 1 !important;
+}'''
+        : '''
 p {
   break-inside: avoid !important;
   -webkit-column-break-inside: avoid !important;
@@ -849,6 +890,7 @@ svg.block-img.blurred {
       colors: colors,
       resolvedFontFamily: resolvedFontFamily,
       fontWeightCss: fontWeightCss,
+      fontVariationCss: fontVariationCss,
       textSpacingCss: textSpacingCss,
       paddingCss: paddingCss,
       gridCss: gridCss,
@@ -1426,6 +1468,7 @@ a {
     final _ThemeColors colors = a.colors;
     final String resolvedFontFamily = a.resolvedFontFamily;
     final String fontWeightCss = a.fontWeightCss;
+    final String fontVariationCss = a.fontVariationCss;
     final String textSpacingCss = a.textSpacingCss;
     final String paddingCss = a.paddingCss;
     final String gridCss = a.gridCss;
@@ -1457,6 +1500,7 @@ body {
   font-family: $resolvedFontFamily !important;
   font-size: ${settings.fontSize}px !important;
   $fontWeightCss
+  $fontVariationCss
   -webkit-text-size-adjust: none !important;
   /* 高亮窄条层（fushi-hl-lanes）的包含块与层叠上下文：层随正文滚动 / 翻页，z-index:-1 落在
      body 背景之上、正文之下。body 尺寸 / 几何不变（VN 下 body 即视口，舞台位置不变）。 */
@@ -1592,6 +1636,7 @@ html::before {
     final _ThemeColors colors = a.colors;
     final String resolvedFontFamily = a.resolvedFontFamily;
     final String fontWeightCss = a.fontWeightCss;
+    final String fontVariationCss = a.fontVariationCss;
     final String textSpacingCss = a.textSpacingCss;
     final String paddingCss = a.paddingCss;
     final String gridCss = a.gridCss;
@@ -1624,6 +1669,7 @@ body {
   font-family: $resolvedFontFamily !important;
   font-size: ${settings.fontSize}px !important;
   $fontWeightCss
+  $fontVariationCss
   -webkit-text-size-adjust: none !important;
   /* 高亮窄条层（fushi-hl-lanes）的包含块与层叠上下文：层随正文滚动 / 翻页，z-index:-1 落在
      body 背景之上、正文之下。body 尺寸 / 几何不变（VN 下 body 即视口，舞台位置不变）。 */
@@ -1710,6 +1756,7 @@ body {
     final _ThemeColors colors = a.colors;
     final String resolvedFontFamily = a.resolvedFontFamily;
     final String fontWeightCss = a.fontWeightCss;
+    final String fontVariationCss = a.fontVariationCss;
     final String textSpacingCss = a.textSpacingCss;
     final String paddingCss = a.paddingCss;
     final String gridCss = a.gridCss;
@@ -1789,6 +1836,7 @@ body {
   font-family: $resolvedFontFamily !important;
   font-size: ${settings.fontSize}px !important;
   $fontWeightCss
+  $fontVariationCss
   -webkit-text-size-adjust: none !important;
   /* 高亮窄条层（fushi-hl-lanes）的包含块与层叠上下文：层随正文滚动 / 翻页，z-index:-1 落在
      body 背景之上、正文之下。body 尺寸 / 几何不变（VN 下 body 即视口，舞台位置不变）。 */

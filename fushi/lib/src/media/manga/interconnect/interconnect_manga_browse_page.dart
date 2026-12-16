@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart'
     show kShelfBookCardAspectRatio;
@@ -142,7 +143,7 @@ class _InterconnectMangaBrowsePageState
     title: t.audio_source_fushi_interconnect,
     automaticallyImplyLeading: false,
     headerCompact: true,
-    leading: BackButton(
+    leading: FushiRouteBackButton(
       key: const ValueKey<String>('interconnect_manga_back'),
       onPressed: () => Navigator.of(context).maybePop(),
     ),

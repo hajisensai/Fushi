@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
+import 'package:fushi/src/reader/font_variation_axes.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:path/path.dart' as p;
@@ -98,7 +99,11 @@ class FontSyncService {
       final String? path = font.path;
       if (path == null) {
         // 系统字体：只带名字，另一台设备上按族名找。
-        fonts.add(<String, Object?>{'id': font.id, 'name': font.name});
+        fonts.add(<String, Object?>{
+          'id': font.id,
+          'name': font.name,
+          kFontAxesKey: font.axes,
+        });
         continue;
       }
       final File file = File(path);
@@ -118,6 +123,9 @@ class FontSyncService {
           'id': font.id,
           'name': font.name,
           'file': assetName,
+          // 手动可变轴值恒写（没有也写空表）：下载端靠「键在不在」区分「对端清空了
+          // 轴设置」与「对端是不认识这个键的旧版本」，后者不动本机的轴值。
+          kFontAxesKey: font.axes,
         });
       } on Exception catch (e) {
         report.errors.add('${font.name}: $e');
@@ -167,19 +175,19 @@ class FontSyncService {
 
     // 远端字体 id → 本机落地后的 (name, path)。下载失败的字体不进这张表，指向它们
     // 的用途行随之丢掉，不会留下一个指向不存在文件的条目。
-    final Map<String, ({String name, String? path})> resolved =
-        <String, ({String name, String? path})>{};
+    final Map<String, ResolvedRemoteFont> resolved =
+        <String, ResolvedRemoteFont>{};
     for (final RemoteFontRow row in manifest.fonts) {
       final String id = row.id;
       final String name = row.name;
       final String? assetName = row.file;
       if (assetName == null) {
-        resolved[id] = (name: name, path: null);
+        resolved[id] = (name: name, path: null, axes: row.axes);
         continue;
       }
       final String? existing = localPathByAsset[assetName];
       if (existing != null) {
-        resolved[id] = (name: name, path: existing);
+        resolved[id] = (name: name, path: existing, axes: row.axes);
         continue;
       }
       final AssetEntry? entry = remote[assetName];
@@ -190,7 +198,7 @@ class FontSyncService {
       try {
         final String path = await _downloadFont(entry);
         localPathByAsset[assetName] = path;
-        resolved[id] = (name: name, path: path);
+        resolved[id] = (name: name, path: path, axes: row.axes);
         report.filesDownloaded++;
       } on Exception catch (e) {
         report.errors.add('$name: $e');
@@ -269,8 +277,22 @@ bool isFontAssetName(String name) =>
     RegExp('^$kSha256HexPattern\\.[a-z0-9]{1,8}\$').hasMatch(name);
 
 /// 远端字体清单的一行：远端字体 id、名字、字体资产名（系统字体为 null；非 null 时已过
-/// [isFontAssetName]）。
-typedef RemoteFontRow = ({String id, String name, String? file});
+/// [isFontAssetName]）、手动可变轴值（清单行没带 `axes` 键时为 null——旧版本上传的
+/// 清单；带了就是一份洗过的「轴标签 → 值」，可为空表）。
+typedef RemoteFontRow = ({
+  String id,
+  String name,
+  String? file,
+  Map<String, double>? axes,
+});
+
+/// 已落地到本机的远端字体：名字、本机路径（系统字体为 null）、对端的手动可变轴值
+/// （null = 对端清单没带，见 [RemoteFontRow]）。
+typedef ResolvedRemoteFont = ({
+  String name,
+  String? path,
+  Map<String, double>? axes,
+});
 
 /// 远端字体清单里一个用途下的一行：远端字体 id 与是否启用。
 typedef RemoteFontTargetRow = ({String fontId, bool enabled});
@@ -300,10 +322,13 @@ final class RemoteFontManifest {
       final Object? name = row['name'];
       if (id is! String || name is! String || name.isEmpty) continue;
       final Object? file = row['file'];
+      final Map<String, double>? axes = row.containsKey(kFontAxesKey)
+          ? parseFontAxisValues(row[kFontAxesKey])
+          : null;
       if (file == null) {
-        fonts.add((id: id, name: name, file: null));
+        fonts.add((id: id, name: name, file: null, axes: axes));
       } else if (file is String && isFontAssetName(file)) {
-        fonts.add((id: id, name: name, file: file));
+        fonts.add((id: id, name: name, file: file, axes: axes));
       }
     }
     final Object? rawTargets = json['targets'];
@@ -331,9 +356,12 @@ final class RemoteFontManifest {
 ///
 /// [remoteFonts] 是已落地到本机的远端字体（远端 id → 名字 + 本机路径，系统字体
 /// 路径为 null）；[remoteTargets] 是清单里的 `targets`（用途键 → 行列表）。
+///
+/// 手动可变轴值与用途同一语义——以对端为准：对端清单带了轴值（含空表）的字体，
+/// 本机同一款字体的轴值整份换成对端的；清单没带（旧版本上传）的不动本机。
 FontCatalogState mergeRemoteFontConfig({
   required FontCatalogState local,
-  required Map<String, ({String name, String? path})> remoteFonts,
+  required Map<String, ResolvedRemoteFont> remoteFonts,
   required Map<String, List<RemoteFontTargetRow>> remoteTargets,
 }) {
   final List<FontCatalogEntry> fonts = <FontCatalogEntry>[...local.fonts];
@@ -354,12 +382,13 @@ FontCatalogState mergeRemoteFontConfig({
   }
 
   final Map<String, String> localIdByRemoteId = <String, String>{};
-  for (final MapEntry<String, ({String name, String? path})> remote
+  for (final MapEntry<String, ResolvedRemoteFont> remote
       in remoteFonts.entries) {
     final String identity = FontCatalogEntry.identityOf(
       remote.value.name,
       remote.value.path,
     );
+    final Map<String, double>? remoteAxes = remote.value.axes;
     String? id = idByIdentity[identity];
     if (id == null) {
       id = reserveId();
@@ -369,8 +398,12 @@ FontCatalogState mergeRemoteFontConfig({
           id: id,
           name: remote.value.name,
           path: remote.value.path,
+          axes: remoteAxes ?? const <String, double>{},
         ),
       );
+    } else if (remoteAxes != null) {
+      final int at = fonts.indexWhere((FontCatalogEntry f) => f.id == id);
+      fonts[at] = fonts[at].withAxes(remoteAxes);
     }
     localIdByRemoteId[remote.key] = id;
   }

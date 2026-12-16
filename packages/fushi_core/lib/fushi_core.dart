@@ -17,6 +17,7 @@ export 'src/database/managed_file_ledger.dart';
 export 'src/database/stored_path_inventory.dart';
 export 'src/database/stored_path_rewrite.dart';
 export 'src/database/stored_path_roots.dart';
+export 'src/database/subtitle_body_anchor_tables.dart';
 export 'src/database/migrations/v183/i1_audiobook_identity_sql.dart'
     show
         AudiobookTextBindingKind,

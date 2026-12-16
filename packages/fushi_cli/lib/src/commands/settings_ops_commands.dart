@@ -17,7 +17,7 @@ import 'package:fushi_cli/src/commands/settings_commands.dart'
 const List<CtlCommandGroup> settingsOpsCommandGroups = <CtlCommandGroup>[
   CtlCommandGroup(
     name: 'audiosrc',
-    summary: '查词音频来源（远端 / 本地音频库 / 互联）',
+    summary: '查词发音 / 音频来源（远端 / 本地音频数据库 .db / 互联；随当前配置走）',
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: 'ls',

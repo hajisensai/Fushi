@@ -87,7 +87,7 @@ public class FloatingDictService extends BaseFloatingService {
         }
         instanceRef = null;
         // HBK-AUDIT-056: null the view refs so the null-guards in the callbacks
-        // (onClipboardChanged/triggerSearch/setSearchText/onTextSelected/
+        // (onClipboardChanged/triggerSearch/setSearchText/
         // onSearchResult) actually fire if a posted event runs after teardown.
         searchInput = null;
         resultView = null;
@@ -118,9 +118,8 @@ public class FloatingDictService extends BaseFloatingService {
         String contentText;
         if (!monitoringEnabled) {
             contentText = "Clipboard monitoring paused";
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-                && !isAccessibilityEnabled()) {
-            contentText = "Use search bar or enable accessibility service";
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            contentText = "Use the search bar to look up words";
         } else {
             contentText = "Clipboard monitoring active";
         }
@@ -343,34 +342,14 @@ public class FloatingDictService extends BaseFloatingService {
     private void showClipboardRestrictionHint() {
         if (clipboardHintShown) return;
         clipboardHintShown = true;
-        boolean a11yEnabled = isAccessibilityEnabled();
-        if (a11yEnabled) return;
         new Handler(Looper.getMainLooper()).post(() -> {
             if (resultView != null && (resultView.getText() == null
                     || resultView.getText().length() == 0)) {
-                // 暂时取消无障碍权限的申请：不再引导用户去启用无障碍服务
-                // （服务声明已在 AndroidManifest 中注释掉）。后面恢复无障碍时，
-                // 改回下方被注释的原始提示文案即可。
                 resultView.setText(
                     "Android 13+ restricts clipboard access.\n\n"
                     + "Use the search bar to look up words manually.");
-                // resultView.setText(
-                //     "Android 13+ restricts clipboard access.\n\n"
-                //     + "Enable Fushi accessibility service in "
-                //     + "Settings → Accessibility for automatic text detection,"
-                //     + " or use the search bar to look up words manually.");
             }
         });
-    }
-
-    private boolean isAccessibilityEnabled() {
-        String prefString = android.provider.Settings.Secure.getString(
-                getContentResolver(),
-                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if (prefString == null) return false;
-        String flatName = getPackageName() + "/"
-                + DictAccessibilityService.class.getName();
-        return prefString.contains(flatName);
     }
 
     private void triggerSearch(String term) {
@@ -444,15 +423,6 @@ public class FloatingDictService extends BaseFloatingService {
         if (text == null) return;
         new Handler(Looper.getMainLooper()).post(() -> {
             if (searchInput != null) searchInput.setText(text); // HBK-AUDIT-056
-        });
-    }
-
-    public void onTextSelected(String text) {
-        if (text == null || text.trim().isEmpty()) return;
-        new Handler(Looper.getMainLooper()).post(() -> {
-            if (searchInput == null) return; // HBK-AUDIT-056
-            searchInput.setText(text);
-            triggerSearch(text);
         });
     }
 }

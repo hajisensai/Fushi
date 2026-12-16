@@ -1,19 +1,21 @@
 <!--
   Fushi 卡片 · 正面。字段名与 Lapis 逐字一致；卡型开关沿用 Lapis 语义（IsSentenceCard /
-  IsWordAndSentenceCard / IsClickCard / IsAudioCard 都为空 = 单词卡）。
+  IsWordAndSentenceCard / IsClickCard / IsAudioCard 与 Fushi 卡片扩展的 IsClozeCard 都为空 = 单词卡）。
+  挖空卡（IsClozeCard）：正面只有挖掉目标词（例句里全部粗体）的例句、没有音频；提示默认折叠，
+  点一下 / Enter 揭示。
   外观由 Fushi 宿主经 --fushi-srs-* 变量与 fushi-srs-* 类名注入；在 Anki 里没有宿主，按默认外观显示。
 -->
 <div class="fc fc-front" lang="ja">
   {{#FrequencyRank}}<div class="fc-front-freq" data-fc-block="frequency"><span class="fc-chip fc-chip--freq">{{FrequencyRank}}</span></div>{{/FrequencyRank}}
 
   <div class="fc-front-prompt" data-fc-block="prompt">
-  {{^IsSentenceCard}}{{^IsWordAndSentenceCard}}{{^IsClickCard}}{{^IsAudioCard}}
+  {{^IsSentenceCard}}{{^IsWordAndSentenceCard}}{{^IsClickCard}}{{^IsAudioCard}}{{^IsClozeCard}}
   <div class="fc-front-term">
     <div class="fc-term fc-term--hero fc-term--plain">{{Term}}</div>
     {{#TermFurigana}}<div class="fc-term fc-term--hero fc-term--ruby">{{furigana:TermFurigana}}</div>{{/TermFurigana}}
     <div class="fc-front-pitch">{{PitchPosition}}</div>
   </div>
-  {{/IsAudioCard}}{{/IsClickCard}}{{/IsWordAndSentenceCard}}{{/IsSentenceCard}}
+  {{/IsClozeCard}}{{/IsAudioCard}}{{/IsClickCard}}{{/IsWordAndSentenceCard}}{{/IsSentenceCard}}
 
   {{#IsSentenceCard}}
   <div class="fc-front-sentence">{{kanji:Sentence}}</div>
@@ -44,6 +46,12 @@
     </div>
   </div>
   {{/IsAudioCard}}
+
+  {{#IsClozeCard}}
+  <div class="fc-front-cloze">
+    <div class="fc-front-sentence fc-front-sentence--masked">{{kanji:Sentence}}</div>
+  </div>
+  {{/IsClozeCard}}
   </div>
 
   {{#Hint}}<div class="fc-hint" data-fc-block="hint">{{Hint}}</div>{{/Hint}}
@@ -65,6 +73,29 @@
         if (e.key !== "c" && e.key !== "C") return;
         var el = document.querySelector(".fc-click");
         if (el) el.classList.toggle("fc-click--open");
+      });
+    }
+    /* 挖空卡：挖掉的目标词连文字一起清掉（样式只是遮住，复制 / 读屏仍会露出答案）；提示默认折叠，
+       点一下 / Enter 揭示（jp-mining-note 的折叠提示惯例）。其它卡型的提示照常显示。 */
+    var cloze = document.querySelector(".fc-front-cloze");
+    if (cloze) {
+      var blanks = cloze.querySelectorAll("b");
+      for (var i = 0; i < blanks.length; i++) blanks[i].textContent = "";
+    }
+    var hint = document.querySelector(".fc-hint");
+    if (hint && cloze) {
+      hint.classList.add("fc-hint--folded");
+      hint.setAttribute("role", "button");
+      hint.setAttribute("tabindex", "0");
+      var reveal = function () {
+        hint.classList.remove("fc-hint--folded");
+        hint.removeAttribute("role");
+      };
+      hint.addEventListener("click", reveal);
+      hint.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        reveal();
       });
     }
   })();

@@ -19,10 +19,10 @@ import 'package:fushi/src/pages/implementations/interconnect_network_check_page.
 import 'package:fushi/src/pages/implementations/migration_import_page.dart';
 import 'package:fushi/src/pages/implementations/external_reader_import_page.dart';
 import 'package:fushi/src/migration/migration_target_channel.dart';
-import 'package:fushi/src/profile/profile_repository.dart';
-import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/settings/settings_actions.dart' show pushSettingsPage;
 import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/settings/settings_cli_values.dart'
+    show settingsCliFlag;
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
@@ -56,7 +56,6 @@ import 'package:fushi/src/sync/interconnect_host_channel.dart'
 import 'package:fushi/src/updates/host_self_update_service.dart'
     show hostRemoteUpdatePlatformSupported;
 import 'package:fushi/src/sync/interconnect_source_share_items.dart';
-import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/remote_book_client.dart' show RemoteBookClient;
 import 'package:fushi/src/sync/hidden_remote_books.dart'
     show resolveShelfRemoteBookSources;
@@ -70,7 +69,7 @@ import 'package:fushi/src/pages/implementations/library_recovery_page.dart'
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show formatStorageBytes;
 import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
-    show AutoBackupMirrorKind, AutoBackupOutcome;
+    show AutoBackupController, AutoBackupMirrorKind, AutoBackupOutcome;
 import 'package:fushi/src/sync/auto_backup/auto_backup_messages.dart'
     show autoBackupErrorText;
 import 'package:fushi/src/sync/auto_backup/auto_backup_schedule.dart'
@@ -114,6 +113,9 @@ import 'package:fushi/src/sync/onedrive_sync_backend.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi/src/sync/lan_discovery_service.dart';
+import 'package:fushi/src/sync/interconnect_settings_cli.dart';
+import 'package:fushi/src/sync/asset_transfer_cli.dart'
+    show assetTransferCliAction;
 import 'package:fushi/src/sync/manual_sync_ui.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
 import 'package:fushi_engine/sync/pairing/fushi_ping_client.dart';
@@ -196,6 +198,7 @@ SettingsDestination buildSyncBackupDestination() {
     title: t.settings_destination_sync_backup,
     summary: t.settings_sync_summary_cloud_backup,
     icon: FushiIcons.sync,
+    prepare: _prepareSyncSettings,
     sections: <SettingsSection>[
       // ── Group 1: Sync method — the backend + its own auth/config ──────
       // Each control is scoped to the backend it actually applies to:
@@ -222,12 +225,14 @@ SettingsDestination buildSyncBackupDestination() {
             id: 'sync.mode',
             icon: FushiIcons.cloud,
             visible: _cloudSyncOn,
+            cliValue: _syncModeCliValue,
             builder: (SettingsContext ctx) =>
                 _BackendSelectorWidget(settingsContext: ctx),
           ),
           SettingsCustomItem(
             id: 'sync.account_status',
             icon: FushiIcons.account,
+            cliAction: _syncAccountCliAction,
             visible: (SettingsContext ctx) =>
                 _cloudSyncOn(ctx) &&
                 isOAuthSyncBackend(_syncSettings(ctx).backendType),
@@ -475,6 +480,9 @@ SettingsDestination buildSyncBackupDestination() {
           ),
           SettingsCustomItem(
             id: 'sync.sync_now',
+            cliAction: const SettingsCliAction.unsupported(
+              '在命令行用 `fushi_cli sync run [cloud | interconnect]` 立即同步',
+            ),
             icon: FushiIcons.sync,
             applicability: kManualSyncApplicability,
             builder: (SettingsContext ctx) =>
@@ -537,6 +545,10 @@ SettingsDestination buildSyncBackupDestination() {
           ),
           SettingsCustomItem(
             id: 'sync.dictionary_transfer',
+            cliAction: assetTransferCliAction(
+              SyncAssetKind.dictionary,
+              SyncAssetChannelScope.cloud,
+            ),
             searchTitle: t.sync_asset_dictionary,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType != SyncBackendType.fushiServer,
@@ -550,6 +562,10 @@ SettingsDestination buildSyncBackupDestination() {
           ),
           SettingsCustomItem(
             id: 'sync.local_audio_transfer',
+            cliAction: assetTransferCliAction(
+              SyncAssetKind.localAudio,
+              SyncAssetChannelScope.cloud,
+            ),
             searchTitle: t.sync_asset_local_audio,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType != SyncBackendType.fushiServer,
@@ -565,6 +581,10 @@ SettingsDestination buildSyncBackupDestination() {
           // 带字体（BUG-183），这一行补上同步通道：换一台设备点「下载」即得同一套字体。
           SettingsCustomItem(
             id: 'sync.fonts_transfer',
+            cliAction: assetTransferCliAction(
+              SyncAssetKind.fonts,
+              SyncAssetChannelScope.cloud,
+            ),
             searchTitle: t.sync_asset_fonts,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType != SyncBackendType.fushiServer,
@@ -586,12 +606,18 @@ SettingsDestination buildSyncBackupDestination() {
         items: <SettingsItem>[
           SettingsCustomItem(
             id: 'sync.backup_export',
+            cliAction: const SettingsCliAction.unsupported(
+              '在命令行用 `fushi_cli backup create [--all | --book ...]` 导出备份',
+            ),
             icon: FushiIcons.upload,
             builder: (SettingsContext ctx) =>
                 _BackupExportWidget(settingsContext: ctx),
           ),
           SettingsCustomItem(
             id: 'sync.backup_import',
+            cliAction: const SettingsCliAction.unsupported(
+              '在命令行用 `fushi_cli backup restore <文件> --merge | --replace` 导入备份',
+            ),
             icon: FushiIcons.download,
             builder: (SettingsContext ctx) =>
                 _BackupImportWidget(settingsContext: ctx),
@@ -639,7 +665,7 @@ SettingsDestination buildSyncBackupDestination() {
                   runExternalReaderImportFromCli(
                     ctx,
                     args['value']!,
-                    dryRun: args['dry_run'] == 'true',
+                    dryRun: settingsCliFlag(args, 'dry_run'),
                   ),
             ),
             onTap: (SettingsContext ctx) => pushSettingsPage(
@@ -709,6 +735,7 @@ SettingsDestination _buildSyncServerSettingsPage() {
           SettingsCustomItem(
             id: 'sync.webdav_config',
             icon: FushiIcons.server,
+            cliAction: _WebDavConfigWidget.cli,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType == SyncBackendType.webDav,
             builder: (SettingsContext ctx) =>
@@ -717,6 +744,7 @@ SettingsDestination _buildSyncServerSettingsPage() {
           SettingsCustomItem(
             id: 'sync.ftp_config',
             icon: FushiIcons.server,
+            cliAction: _FtpConfigWidget.cli,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType == SyncBackendType.ftp,
             builder: (SettingsContext ctx) =>
@@ -725,6 +753,7 @@ SettingsDestination _buildSyncServerSettingsPage() {
           SettingsCustomItem(
             id: 'sync.sftp_config',
             icon: FushiIcons.server,
+            cliAction: _SftpConfigWidget.cli,
             visible: (SettingsContext ctx) =>
                 _syncSettings(ctx).backendType == SyncBackendType.sftp,
             builder: (SettingsContext ctx) =>
@@ -758,6 +787,9 @@ SettingsSection buildDataStorageLocationSection() {
     items: <SettingsItem>[
       SettingsCustomItem(
         id: 'sync.data_storage_location',
+        cliAction: const SettingsCliAction.unsupported(
+          '在命令行用 `fushi_cli storage migrate <目录>` 迁移数据位置，`fushi_cli storage root` 查看当前位置',
+        ),
         icon: FushiIcons.folder,
         visible: (SettingsContext ctx) => _dataStorageLocationAvailable,
         builder: (SettingsContext ctx) => _DataRootWidget(settingsContext: ctx),
@@ -779,6 +811,7 @@ SettingsDestination buildInterconnectDestination() {
     title: t.settings_destination_interconnect,
     summary: t.interconnect_summary,
     icon: FushiIcons.devices,
+    prepare: _prepareSyncSettings,
     sections: <SettingsSection>[
       // 互联总开关（独立于云备份后端，二者可并存）。开关常显；关闭时下方配置区隐藏，
       // 副标题说明互联与云同步互不排斥。footer 用一句话讲清角色模型（哪台开服务器、
@@ -1054,6 +1087,10 @@ SettingsDestination buildInterconnectDestination() {
           // union、文案却是「上传」；现在与云备份页同形——词典只由显式动作搬。
           SettingsCustomItem(
             id: 'interconnect.dictionary_transfer',
+            cliAction: assetTransferCliAction(
+              SyncAssetKind.dictionary,
+              SyncAssetChannelScope.interconnect,
+            ),
             searchTitle: t.sync_asset_dictionary,
             icon: FushiIcons.readingMode,
             builder: (SettingsContext ctx) => _AssetTransferMenuRow(
@@ -1068,6 +1105,10 @@ SettingsDestination buildInterconnectDestination() {
           // 早已支持（_syncLocalAudioLive），只是互联页缺这一行入口。
           SettingsCustomItem(
             id: 'interconnect.local_audio_transfer',
+            cliAction: assetTransferCliAction(
+              SyncAssetKind.localAudio,
+              SyncAssetChannelScope.interconnect,
+            ),
             searchTitle: t.sync_asset_local_audio,
             icon: FushiIcons.audio,
             builder: (SettingsContext ctx) => _AssetTransferMenuRow(
@@ -1080,6 +1121,10 @@ SettingsDestination buildInterconnectDestination() {
           ),
           SettingsCustomItem(
             id: 'interconnect.fonts_transfer',
+            cliAction: assetTransferCliAction(
+              SyncAssetKind.fonts,
+              SyncAssetChannelScope.interconnect,
+            ),
             searchTitle: t.sync_asset_fonts,
             icon: FushiIcons.font,
             builder: (SettingsContext ctx) => _AssetTransferMenuRow(
@@ -1131,6 +1176,12 @@ SettingsDestination buildInterconnectDestination() {
           SettingsCustomItem(
             id: 'interconnect.backup_backend',
             icon: FushiIcons.backup,
+            cliAction: SettingsCliAction(
+              run: (SettingsContext c, Map<String, String> _) async =>
+                  <String, Object?>{
+                    'backend': (await useInterconnectAsBackupBackend(c)).name,
+                  },
+            ),
             builder: (SettingsContext ctx) =>
                 _InterconnectBackupBackendWidget(settingsContext: ctx),
           ),
@@ -1215,6 +1266,7 @@ SettingsDestination buildInterconnectDestination() {
             id: 'interconnect.profile_upload',
             searchTitle: t.interconnect_profile_upload,
             icon: FushiIcons.restoreBackup,
+            cliAction: interconnectProfileTransferCliAction(upload: true),
             builder: (SettingsContext ctx) =>
                 _InterconnectProfileTransferWidget(
                   settingsContext: ctx,
@@ -1225,6 +1277,7 @@ SettingsDestination buildInterconnectDestination() {
             id: 'interconnect.profile_download',
             searchTitle: t.interconnect_profile_download,
             icon: FushiIcons.restoreBackup,
+            cliAction: interconnectProfileTransferCliAction(upload: false),
             builder: (SettingsContext ctx) =>
                 _InterconnectProfileTransferWidget(
                   settingsContext: ctx,
@@ -1238,6 +1291,7 @@ SettingsDestination buildInterconnectDestination() {
             id: 'interconnect.host_update',
             searchTitle: t.interconnect_host_update_title,
             icon: FushiIcons.server,
+            cliAction: interconnectHostUpdateCliAction(),
             builder: (SettingsContext ctx) => InterconnectHostUpdateTile(
               remote: InterconnectHostUpdateRemote(
                 SyncRepository(ctx.appModel.database),
@@ -1258,6 +1312,9 @@ SettingsDestination buildInterconnectDestination() {
         items: <SettingsItem>[
           SettingsCustomItem(
             id: 'interconnect.remote_debug',
+            cliAction: const SettingsCliAction.unsupported(
+              '在命令行用 `fushi_cli debug open [--hours N]` / `debug close` / `debug status` 管理限时远程调试窗口',
+            ),
             searchTitle: t.interconnect_remote_debug_title,
             icon: FushiIcons.timer,
             builder: (SettingsContext ctx) => RemoteDebugWindowTile(
@@ -1364,12 +1421,18 @@ SettingsDestination _buildInterconnectDevicesPage() {
           SettingsCustomItem(
             id: 'sync.fushi_server_config',
             icon: FushiIcons.devices,
+            // 地址列表（增删改 / 启停 / 排序 / 按 host 的查词开关）+ 测试 / 手动令牌。
+            // 配对走 sync.lan_devices 的 connect 或 peer pair。
+            cliList: interconnectClientUrlsCliList,
+            cliAction: interconnectClientConfigCliAction(),
+            userOnly: true,
             builder: (SettingsContext ctx) =>
                 _FushiServerConfigWidget(settingsContext: ctx),
           ),
           SettingsCustomItem(
             id: 'sync.lan_devices',
             icon: FushiIcons.wifi,
+            cliAction: interconnectLanDevicesCliAction(),
             builder: (SettingsContext ctx) =>
                 _LanDiscoveryWidget(settingsContext: ctx),
           ),
@@ -1393,6 +1456,9 @@ SettingsDestination _buildRemoteDebugViewerPage() {
         items: <SettingsItem>[
           SettingsCustomItem(
             id: 'interconnect.remote_debug_viewer.sources',
+            cliAction: const SettingsCliAction.unsupported(
+              '在命令行用 `fushi_cli debug host-logs` / `debug peers` / `debug peer-logs [-f]` 查看远程调试日志',
+            ),
             icon: FushiIcons.code,
             builder: (SettingsContext ctx) => RemoteDebugSourcesList(
               repository: SyncRepository(ctx.appModel.database),
@@ -1419,6 +1485,7 @@ SettingsDestination _buildSourceShareItemsPage() {
           SettingsCustomItem(
             id: 'interconnect.source_share_items.list',
             icon: FushiIcons.share,
+            cliList: interconnectSourceShareCliList,
             builder: (SettingsContext ctx) =>
                 InterconnectSourceShareItemsList(appModel: ctx.appModel),
           ),
@@ -1444,6 +1511,67 @@ SettingsDestination _buildInterconnectHostPage() {
           SettingsCustomItem(
             id: 'sync.server_mode',
             icon: FushiIcons.server,
+            // 端口 / TLS / 公网地址 / P2P 与中继 / 「我的设备」/ 重置令牌。改的是本机
+            // host 的服务配置（TLS 一翻已配对设备要重新配对、重置令牌旧令牌作废），
+            // 一律带 --yes。启停 host、吊销设备用 peer host start|stop / peer revoke。
+            cliAction: SettingsCliAction(
+              confirm: true,
+              params: const <SettingsCliParam>[
+                SettingsCliParam(
+                  'op',
+                  help: 'status（缺省）/ set / owner / reset_token',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'port',
+                  help: 'op=set：端口 1–65535（下次启动 host 时生效）',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'tls',
+                  help: 'op=set：true / false（host 在跑时立即重启）',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'public_urls',
+                  help: 'op=set：公网 / 反代 / DDNS 地址，逗号或换行分隔；空串 = 清空',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'p2p',
+                  help: 'op=set：true / false，允许经 P2P 隧道远程连接',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'relay_urls',
+                  help: 'op=set：自建中继地址，逗号或换行分隔；空串 = 用默认',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'peer',
+                  help: 'op=owner：已配对设备的 peerId（op=status 里列出）',
+                  required: false,
+                ),
+                SettingsCliParam(
+                  'owner',
+                  help: 'op=owner：true = 标成「我的设备」，false = 取消',
+                  required: false,
+                ),
+              ],
+              run: (SettingsContext c, Map<String, String> args) =>
+                  interconnectHostActionForCli(
+                    SyncRepository(c.appModel.database),
+                    c.ref.read(syncHostProvider).syncServerController,
+                    args,
+                    hooks: (
+                      portChanged: (int port) =>
+                          _syncSettings(c).serverPort = port,
+                      runningChanged: (bool running) =>
+                          _syncSettings(c).setServerEnabled(running),
+                    ),
+                  ),
+            ),
+            userOnly: true,
             builder: (SettingsContext ctx) =>
                 _ServerModeWidget(settingsContext: ctx),
           ),
@@ -1671,6 +1799,11 @@ void resetSyncSettingsStateForTest() {
 /// 自动同步 / 资产传输行全部隐藏——它们在这台设备上已经不会生效。
 bool _cloudSyncOn(SettingsContext ctx) => _syncSettings(ctx).cloudSyncEnabled;
 
+/// 云备份 / 互联两页的 [SettingsDestination.prepare]：两页的行同步读
+/// [_SyncSettingsState]，而它的首载是异步的；控制通道 / 伴屏建索引前等它载完。
+Future<void> _prepareSyncSettings(SettingsContext ctx) =>
+    _syncSettings(ctx).ensureLoaded();
+
 _SyncSettingsState _syncSettings(SettingsContext ctx) {
   final AppModel owner = ctx.appModel;
   if (_activeSyncState == null || !identical(_activeSyncOwner, owner)) {
@@ -1678,7 +1811,7 @@ _SyncSettingsState _syncSettings(SettingsContext ctx) {
     // AppModel（测试/多 Profile 重建）就永久多一个监听者（BUG-1560）。
     _activeSyncState?.dispose();
     _activeSyncOwner = owner;
-    _activeSyncState = _SyncSettingsState(ctx)..load();
+    _activeSyncState = _SyncSettingsState(ctx)..ensureLoaded();
   }
   return _activeSyncState!;
 }
@@ -1764,6 +1897,13 @@ class _SyncSettingsState {
   bool interconnectRemoteUpdate = false;
   bool _loaded = false;
   bool _loading = false;
+  Future<void>? _loadFuture;
+
+  /// 首次加载（[load] 一辈子只跑一次）的 Future。不经设置页读本状态的入口（控制
+  /// 通道、伴屏）经两页的 [SettingsDestination.prepare]（[_prepareSyncSettings]）
+  /// 在建索引前等它；基于已加载值做写入的入口（选择器的 [_selectSyncBackend]）
+  /// 也先等它，否则还在路上的 load 会把刚写进内存态的值盖回旧值。
+  Future<void> ensureLoaded() => _loadFuture ??= load();
 
   /// Bumped whenever the persisted Fushi *client* config (URLs / token) is
   /// mutated from outside the client-config widget (e.g. LAN pairing). The

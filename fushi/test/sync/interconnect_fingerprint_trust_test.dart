@@ -233,8 +233,26 @@ void main() {
       final int end = source.indexOf('Future<void> _attemptManualPair(', start);
       expect(end, greaterThan(start));
       final String edit = source.substring(start, end);
+      // 变换已搬进与 CLI 共用的 editInterconnectClientUrl（行为见
+      // interconnect_settings_cli_test「editInterconnectClientUrl」）：widget 必须经它
+      // 写，不能自己再 copyWith 一份。
       expect(
-        edit.contains('isSameInterconnectEndpoint('),
+        containsIdentifierCall(edit, 'editInterconnectClientUrl'),
+        isTrue,
+        reason: '编辑保存没走共享变换：自己 copyWith 会把旧指纹钉到新机器上（BUG-1557）',
+      );
+      expect(
+        containsIdentifierCall(edit, 'copyWith'),
+        isFalse,
+        reason: 'widget 里不许再自写一份「编辑保存」的 copyWith（BUG-1557）',
+      );
+      final String? shared = topLevelFunctionBody(
+        readInterconnectSettingsCliSource(),
+        'editInterconnectClientUrl',
+      );
+      expect(shared, isNotNull, reason: 'editInterconnectClientUrl 丢失');
+      expect(
+        containsIdentifierCall(shared!, 'isSameInterconnectEndpoint'),
         isTrue,
         reason: 'BUG-1557：编辑保存无条件 copyWith 会把旧指纹钉到新机器上，那条地址就此死掉',
       );

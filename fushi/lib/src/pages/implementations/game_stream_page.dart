@@ -20,6 +20,7 @@ import 'package:fushi/src/sync/game_stream_companion_bridge.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/sync/game_stream_receiver.dart';
 import 'package:fushi/src/sync/game_stream_touch.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -247,9 +248,11 @@ class _GameStreamPageState extends State<GameStreamPage>
   // desktop has a keyboard and mouse, so it starts hidden there.
   bool _controlsVisible = !_isDesktopPlatform;
 
-  /// The user wants the lookup panel shown. Change it only through
-  /// [_setLookupVisible]: hiding the panel also leaves lookup mode.
-  bool _lookupVisible = true;
+  /// The user wants the lookup panel (the game's text) shown: stored with the
+  /// panel's geometry ([GameStreamLookupLayout.panelVisible]), so it holds for
+  /// the next stream too. Change it only through [_setLookupVisible]: hiding
+  /// the panel also leaves lookup mode and takes it off the second display.
+  bool get _lookupVisible => _lookupLayout.panelVisible;
 
   /// A modal sheet is up and the panel (its WebView) steps aside meanwhile.
   /// Separate from [_lookupVisible] so a sheet never changes what the user
@@ -383,6 +386,32 @@ class _GameStreamPageState extends State<GameStreamPage>
     onTeardown(() => lookupMode.releaseRawInput(this));
     _syncVolumeBoost();
     unawaited(_startCompanion());
+    unawaited(_holdFullscreen());
+  }
+
+  // ---- Full screen ----------------------------------------------------------
+
+  /// The stream is a game picture: on a phone / tablet the page hides the
+  /// status and navigation bars for as long as it is open (the same sticky
+  /// immersive mode as the video player; a swipe from the edge shows them
+  /// briefly). Without it the bars stayed up and SafeArea shrank the picture
+  /// by their height on every side they sit on. Desktop has no system bars.
+  Future<void> _holdFullscreen() async {
+    if (!isMobilePlatform || !mounted) return;
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  }
+
+  /// Gives the system bars back to the home shell the stream was opened from.
+  void _releaseFullscreen() {
+    if (!isMobilePlatform) return;
+    unawaited(setHomeShellSystemUiMode());
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Coming back from the notification shade or another app, Android may
+    // have the bars showing again.
+    if (state == AppLifecycleState.resumed) unawaited(_holdFullscreen());
   }
 
   // 登记按槽位走：换了对象再调一次，上一条监听自动摘掉。
@@ -444,6 +473,7 @@ class _GameStreamPageState extends State<GameStreamPage>
     unawaited(_releasePointer());
     unawaited(_releaseHeldInputs());
     _stopCompanion();
+    _releaseFullscreen();
     _volumeBoostAvailable.dispose();
     _statsTimer?.cancel();
     _videoFocus.dispose();
@@ -503,14 +533,17 @@ class _GameStreamPageState extends State<GameStreamPage>
     widget.receiver?.setVolumeBoostAllowed(available);
   }
 
-  /// Puts the panel on the first second display when the setting allows it,
-  /// or takes it down when it does not (or the display went away).
+  /// Puts the panel on the first second display when the setting allows it
+  /// and the panel is wanted at all, or takes it down when not (or the
+  /// display went away).
   void _placeCompanion() {
     final GameStreamPanelHost? display = widget.companionDisplay;
     if (display == null || !_companionStarted || !mounted) return;
     final List<SecondScreenDisplayInfo> displays = display.displays.value;
     final int? target =
-        _secondScreen == GameStreamSecondScreen.auto && displays.isNotEmpty
+        _lookupVisible &&
+            _secondScreen == GameStreamSecondScreen.auto &&
+            displays.isNotEmpty
         ? displays.first.id
         : null;
     if (target == _companionDisplayId) return;
@@ -1638,9 +1671,11 @@ class _GameStreamPageState extends State<GameStreamPage>
   void _setLookupVisible(bool visible) {
     if (!mounted || visible == _lookupVisible) return;
     setState(() {
-      _lookupVisible = visible;
+      _lookupLayout = _lookupLayout.copyWith(panelVisible: visible);
       if (!visible) _inputMode = GameStreamInputMode.game;
     });
+    _commitLookupLayout();
+    _placeCompanion();
   }
 
   /// Switches where controller buttons go. Entering lookup mode lifts every
@@ -1651,10 +1686,9 @@ class _GameStreamPageState extends State<GameStreamPage>
     if (mode == GameStreamInputMode.lookup) {
       unawaited(_releaseHeldInputs());
     }
-    setState(() {
-      _inputMode = mode;
-      if (mode == GameStreamInputMode.lookup) _lookupVisible = true;
-    });
+    setState(() => _inputMode = mode);
+    // Lookup mode lives in the panel: entering it brings the panel back.
+    if (mode == GameStreamInputMode.lookup) _setLookupVisible(true);
   }
 
   /// Graphemes in the current line (0 without one).
@@ -1866,6 +1900,8 @@ class _GameStreamPageState extends State<GameStreamPage>
         context,
         initial: _settings,
         volumeAvailable: _volumeBoostAvailable,
+        lookupPanelVisible: _lookupVisible,
+        onLookupPanelVisibleChanged: _setLookupVisible,
       );
       if (next == null || !mounted) return;
       final GameStreamVideoSettings previous = _settings;

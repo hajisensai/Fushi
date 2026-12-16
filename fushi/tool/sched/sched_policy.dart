@@ -41,15 +41,23 @@
 //    (non-speculative) batches, then the least pending weight, then the
 //    earliest submission, and give it its best feasible slot. A job no node
 //    can serve right now is skipped, not waited for.
-//  - Best slot: the earliest estimated finish = batch weight x node speed
-//    (+ kSchedColdPrepareMs on a remote slot whose SchedNode.warm[slot] is
-//    not the job's snapshot commit, SchedWorldExtras.jobCommit).
-//    Ties: local node last for remote-allowed test
-//    jobs (keep this machine free for work only it can do), else by name.
+//  - Best slot: the least cost, and one cost for every choice between
+//    slots (best, hold back, where a speculative copy goes): the wait for
+//    the slot + the estimated run there x the node's price
+//    (SchedNode.timePrice: 1 on a regular remote, kSchedStandbyTimePrice on
+//    a standby one, kSchedLocalTimePrice on this machine). The estimated
+//    run = batch weight x node speed (+ kSchedColdPrepareMs on a remote
+//    slot whose SchedNode.warm[slot] is not the job's snapshot commit,
+//    SchedWorldExtras.jobCommit). So remotes are preferred and this machine
+//    is kept for what only it can do, by a rate of exchange and not by
+//    rank: a dearer node takes the batch when it is faster by more than
+//    its price. Ties: the cheaper node, then by name.
 //  - Hold back: a single-unit job does not start on a node when another
 //    eligible node that is busy now would, by the estimates of this
 //    scheduler's own running tasks, free a slot and finish it earlier than
-//    this node would. Only those estimates count: a slot held by someone
+//    this node would, at no higher cost (the wait included): a free slot
+//    is given up for an estimate only when the result comes sooner, never
+//    to move the work to a cheaper node later. Only those estimates count: a slot held by someone
 //    else (foreignSlots / foreignLanes here, busySlots on a remote node) or
 //    on a node that is unhealthy / failed the job has no expected end and is
 //    never a reason to wait.
@@ -915,8 +923,9 @@ class _Choice {
   final List<SchedUnit> units;
   final int estMs;
 
-  /// Wall ms per weight ms of the batch: comparable across nodes whose
-  /// batches are cut to different sizes.
+  /// The batch's cost ([_Round._cost]) per weight ms: comparable across
+  /// nodes whose batches are cut to different sizes. A speculative copy's:
+  /// the cost itself (the same units everywhere).
   final double score;
 }
 
@@ -1025,7 +1034,6 @@ class _Round {
   /// The best slot for [s]'s next batch right now, or null.
   _Choice? best(_JobState s) {
     final String? commit = extras.jobCommit[s.job.id];
-    final bool localLast = s.job.remoteAllowed && _splits(s.job.kind);
     _Choice? top;
     for (final SchedNode n in world.nodes) {
       if (_nodeBar(s.job, n, now: true) != null) continue;
@@ -1041,24 +1049,36 @@ class _Round {
         slot: slot,
         units: units,
         estMs: est,
-        score: weight > 0 ? est / weight : est.toDouble(),
+        score: weight > 0 ? _cost(n, est) / weight : _cost(n, est),
       );
-      if (top == null || _better(c, top, localLast)) top = c;
+      if (top == null || _better(c, top)) top = c;
     }
     return top;
   }
 
-  static bool _better(_Choice a, _Choice b, bool localLast) {
+  /// What a run of [estMs] on [node], started after [waitMs], costs: the
+  /// one measure every choice between slots is made by (best, hold back,
+  /// where a copy goes). Waiting takes nobody's machine and counts as it
+  /// is; the run counts at the node's price (SchedNode.timePrice).
+  static double _cost(SchedNode node, int estMs, {int waitMs = 0}) =>
+      waitMs + estMs * node.timePrice;
+
+  /// The lower cost ([_Choice.score]); on a tie the cheaper node, then by
+  /// name and slot.
+  static bool _better(_Choice a, _Choice b) {
     final double eps = 1e-9 * (a.score.abs() + b.score.abs() + 1);
     if ((a.score - b.score).abs() > eps) return a.score < b.score;
-    if (localLast && a.node.local != b.node.local) return !a.node.local;
+    if (a.node.timePrice != b.node.timePrice) {
+      return a.node.timePrice < b.node.timePrice;
+    }
     final int byName = a.node.name.compareTo(b.node.name);
     return byName != 0 ? byName < 0 : a.slot.slot < b.slot.slot;
   }
 
   /// Hold back: [s] is a single unit, and a node busy now with this
   /// scheduler's own tasks would, by their estimates, free a slot and
-  /// finish it before [c] would. [runs] holds only those tasks (and this
+  /// finish it before [c] would, at no higher cost ([_cost], the wait for
+  /// the slot included). [runs] holds only those tasks (and this
   /// round's placements); what others hold (SchedNode.foreignSlots,
   /// SchedNode.busySlots) stays taken in [_slotFor] whatever ends, so it is
   /// never waited for.
@@ -1069,6 +1089,7 @@ class _Round {
     final SchedUnit unit = s.pending.single;
     final String? commit = extras.jobCommit[s.job.id];
     final int hereUs = world.nowUs + c.estMs * 1000;
+    final double here = _cost(c.node, c.estMs);
     for (final SchedNode m in world.nodes) {
       if (identical(m, c.node)) continue;
       if (_nodeBar(s.job, m, now: true) != null) continue;
@@ -1086,9 +1107,13 @@ class _Round {
         final _Slot? slot = _slotFor(s.job, m, left, reserved, commit);
         if (slot == null) continue;
         final int freeUs = r.endUs < world.nowUs ? world.nowUs : r.endUs;
-        final int thereUs =
-            freeUs + _estMs(unit.weightMs, m, slot.slot, commit) * 1000;
-        if (thereUs < hereUs) return true;
+        final int estMs = _estMs(unit.weightMs, m, slot.slot, commit);
+        final double there = _cost(
+          m,
+          estMs,
+          waitMs: (freeUs - world.nowUs) ~/ 1000,
+        );
+        if (freeUs + estMs * 1000 < hereUs && there <= here) return true;
         break;
       }
     }
@@ -1223,6 +1248,10 @@ class _Round {
         final _Slot? slot = _slotFor(s.job, n, runs, reservedOn(n, s), commit);
         if (slot == null) continue;
         final int est = _estMs(weight, n, slot.slot, commit);
+        // A copy exists for the time it saves: a slot that would not finish
+        // it kSchedSpeculateGainMs earlier is no candidate, so an idle node
+        // with no gain cannot hide one that has (adding a candidate never
+        // makes the outcome worse).
         if (world.nowUs + est * 1000 >
             schedExpectedEndUs(r, world.nowUs) - kSchedSpeculateGainMs * 1000) {
           continue;
@@ -1233,10 +1262,12 @@ class _Round {
           slot: slot,
           units: units,
           estMs: est,
-          score: est.toDouble(),
+          score: _cost(n, est),
         );
-        if (top == null || _better(c, top, false)) top = c;
+        if (top == null || _better(c, top)) top = c;
       }
+      // Among the slots that gain enough, the cheapest by cost like any
+      // placement.
       if (top != null) out.add(start(s, top, r.task));
     }
   }

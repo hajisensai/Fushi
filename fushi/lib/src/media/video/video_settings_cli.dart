@@ -12,6 +12,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart' show Color;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/controls/control_layout_cli.dart';
 import 'package:fushi/src/media/video/video_control_customization.dart';
 import 'package:fushi/src/media/video/video_custom_action_bindings.dart';
 import 'package:fushi/src/media/video/video_immersive_control_layout.dart';
@@ -108,8 +109,8 @@ void validateVideoDanmakuBlockRules(String text) {
 /// 控制条 9 槽位布局 + 「快捷键 1..4」按钮绑定。
 ///
 /// 写法是一个 JSON 对象 `{"layout": <布局 JSON>, "customActions": "a,b,,"}`（两段
-/// 都可省略，省略的不改）；也接受直接给布局 JSON。布局解码器对坏输入静默回落
-/// 默认布局，所以这里先校验结构，写坏不会悄悄把用户布局清掉。
+/// 都可省略，省略的不改）；也接受直接给布局 JSON。布局严格解码（坏输入报错），
+/// 写坏不会悄悄把用户布局清掉。
 final SettingsCliValue videoControlLayoutCli = SettingsCliValue(
   help:
       '{"layout": <布局 JSON，含 version 与 slots>, "customActions": '
@@ -152,8 +153,8 @@ final SettingsCliValue videoControlLayoutCli = SettingsCliValue(
 );
 
 /// 沉浸布局（锁定后屏幕左右侧栏的按钮）。写法是布局 JSON（`{"version":1,"slots":{...}}`，
-/// config get 的输出可改后原样写回）；空串 = 恢复默认（按普通布局派生）。解码器对坏
-/// 输入静默回派生默认，所以这里先校验结构，写坏不会悄悄把用户布局清掉。
+/// config get 的输出可改后原样写回）；空串 = 恢复默认（按普通布局派生）。布局严格
+/// 解码（坏输入报错），写坏不会悄悄把用户布局清掉。
 final SettingsCliValue videoImmersiveControlLayoutCli = SettingsCliValue(
   help: '<沉浸布局 JSON，含 version 与 slots>；空串 = 恢复默认',
   offPageWritable: true,
@@ -169,14 +170,8 @@ final SettingsCliValue videoImmersiveControlLayoutCli = SettingsCliValue(
     if (raw.trim().isEmpty) {
       layout = null;
     } else {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic> ||
-          decoded['version'] != 1 ||
-          decoded['slots'] is! Map<String, dynamic>) {
-        throw const FormatException('沉浸布局须是 {"version":1,"slots":{...}}');
-      }
-      layout = VideoImmersiveControlLayout.decode(
-        raw,
+      layout = VideoImmersiveControlLayout.decodeStrict(
+        decodeControlLayoutCliJson(raw),
         base: c.appModel.prefsRepo.videoControlLayout,
       );
     }
@@ -193,12 +188,7 @@ final SettingsCliValue videoImmersiveControlLayoutCli = SettingsCliValue(
 /// [videoControlLayoutCli] 的写法解析（纯函数，便于单测）。
 ({VideoControlLayout? layout, VideoCustomActionBindings? bindings})
 parseVideoControlLayoutCli(String raw) {
-  final Object? decoded;
-  try {
-    decoded = jsonDecode(raw);
-  } on FormatException catch (e) {
-    throw FormatException('不是 JSON：${e.message}');
-  }
+  final Object? decoded = decodeControlLayoutCliJson(raw);
   if (decoded is! Map<String, dynamic>) {
     throw const FormatException('必须是 JSON 对象');
   }
@@ -206,16 +196,7 @@ parseVideoControlLayoutCli(String raw) {
       decoded.containsKey('layout') || decoded.containsKey('customActions');
   final Object? layoutRaw = wrapped ? decoded['layout'] : decoded;
   VideoControlLayout? layout;
-  if (layoutRaw != null) {
-    if (layoutRaw is! Map<String, dynamic> ||
-        !(layoutRaw['slots'] is Map || layoutRaw['placements'] is Map) ||
-        (layoutRaw.containsKey('slots') &&
-            layoutRaw['version'] != 2 &&
-            layoutRaw['version'] != 3)) {
-      throw const FormatException('布局必须含 version(2/3) 与 slots 对象');
-    }
-    layout = VideoControlLayout.decode(jsonEncode(layoutRaw));
-  }
+  if (layoutRaw != null) layout = VideoControlLayout.decodeStrict(layoutRaw);
   VideoCustomActionBindings? bindings;
   final Object? actionsRaw = wrapped ? decoded['customActions'] : null;
   if (actionsRaw != null) {

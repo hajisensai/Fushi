@@ -278,6 +278,11 @@ void main() {
         backend.listTorrents(),
         throwsA(isA<TorrentBackendUnreachable>()),
       );
+      await expectLater(
+        backend.listFiles('0123456789abcdef0123456789abcdef01234567'),
+        throwsA(isA<TorrentBackendUnreachable>()),
+        reason: '答不上来不是「种子里没文件」',
+      );
       backend.close();
     });
 

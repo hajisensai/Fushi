@@ -67,8 +67,10 @@ class _HttpTransport implements AiRelayTransport {
   Future<Map<String, Object?>> post(
     String hostId,
     String path,
-    Map<String, Object?> body,
-  ) async {
+    Map<String, Object?> body, {
+    required Duration timeout,
+    Future<void>? cancelled,
+  }) async {
     final HttpClient client = HttpClient();
     try {
       final HttpClientRequest req = await client.postUrl(
@@ -444,6 +446,7 @@ void main() {
           <String, Object?>{'role': 'wizard', 'content': 'x'},
         ],
       },
+      timeout: kAiRelayProvidersTimeout,
     );
     expect(reply, <String, Object?>{'ok': false, 'error': kAiRelayBadRequest});
     expect(upstream, isEmpty);

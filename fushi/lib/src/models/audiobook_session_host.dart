@@ -95,6 +95,20 @@ abstract interface class AudiobookSessionContext {
     VoidCallback? onShown,
   });
 
+  /// 查词卡收场的两条进程级信号（桌面全局查词卡被关掉、主窗常驻查词宿主关到一层不剩 →
+  /// [onClosed]；制卡后按「关闭弹窗、不续播」关卡之前 → [onPauseDropped]）。悬浮字幕
+  /// 点词按住播放的一方据此放手。
+  void listenFloatingLyricLookupEnds({
+    required VoidCallback onClosed,
+    required VoidCallback onPauseDropped,
+  });
+
+  /// 阅读器的「查词时暂停」（悬浮字幕点词开的查词卡同样听它）。
+  bool get readerPauseOnLookup;
+
+  /// 阅读器的「查词后从句首重播」。
+  bool get readerRestartSentenceAfterLookup;
+
   /// 把一本书解析成后台听书的启动请求（[AudiobookSessionLauncher.resolve]）。
   Future<AudiobookLaunchResult> resolveAudiobookSessionStart(String bookKey);
 }
@@ -130,8 +144,18 @@ class AudiobookSessionHost extends ChangeNotifier {
           // （TODO-354 ①）。reader attach 时会换成 reader 的点词处理器。
           onFloatingLyricLookup: (String text, int index, Rect? wordRect) =>
               unawaited(
-                _context.routeFloatingLyricLookup(text, index, wordRect),
+                _context.routeFloatingLyricLookup(
+                  text,
+                  index,
+                  wordRect,
+                  // 真要弹卡时才按住播放（关卡信号只对弹出过的卡有意义）。
+                  onShown: () =>
+                      audiobookSession.noteFloatingLyricLookupShown(),
+                ),
               ),
+          pauseOnLookup: () => _context.readerPauseOnLookup,
+          restartSentenceAfterLookup: () =>
+              _context.readerRestartSentenceAfterLookup,
           // 媒体会话与音乐 / 后台视频互斥（音乐模块 §7.5、拍板台 42UUu_kcwD-media）：
           // 会话归别人时，锁屏 / 耳机键不发给有声书。
           controlStreams: AudioControlStreams(
@@ -167,7 +191,8 @@ class AudiobookSessionHost extends ChangeNotifier {
         ..floatingLyricWindowRect = floatingLyricWindowRect
         ..onFloatingLyricBoundsPersist = persistFloatingLyricWindowRect
         ..onToggleFloatingLyricFromNotification =
-            toggleFloatingLyricFromControls;
+            toggleFloatingLyricFromControls
+        .._listenLookupEnds(_context);
 
   /// app 级（无 reader）悬浮窗样式：M3E 配色取当前 app 明暗下的配色方案。reader
   /// attach 时会用 reader 明暗的同一套构造覆盖（`_readerFloatingLyricStyle`）。音乐桌面歌词
@@ -355,4 +380,13 @@ class AudiobookSessionHost extends ChangeNotifier {
 
 class _FloatingLyricSettingSignal extends ChangeNotifier {
   void fire() => notifyListeners();
+}
+
+extension on AudiobookSession {
+  /// 悬浮字幕查词的收场接到会话上（会话与进程同寿，监听不拆）。
+  void _listenLookupEnds(AudiobookSessionContext context) =>
+      context.listenFloatingLyricLookupEnds(
+        onClosed: noteFloatingLyricLookupClosed,
+        onPauseDropped: noteFloatingLyricLookupPauseDropped,
+      );
 }

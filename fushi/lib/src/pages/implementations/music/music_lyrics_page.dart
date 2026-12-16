@@ -71,6 +71,7 @@ import 'package:fushi/src/models/app_model.dart'
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_settings_preview.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart'
     show pushAiSettingsPage;
@@ -120,6 +121,7 @@ import 'package:fushi/src/pages/implementations/music/music_preview_badge.dart';
 import 'package:fushi/src/pages/implementations/music/music_item_links.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_backdrop.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_mv_backdrop.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_pref_backdrop.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_companion.dart';
 import 'package:fushi/src/pages/implementations/music/music_queue_panel.dart';
 import 'package:fushi/src/pages/implementations/music/music_shortcuts.dart';
@@ -180,6 +182,8 @@ import 'package:fushi/src/second_screen/input/controller_lookup_target.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
+    show coverColorSchemeCache;
 part 'music_lyrics_controller_lookup.part.dart';
 part 'music_lyrics_page_apple.part.dart';
 
@@ -523,7 +527,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// AB 循环覆盖的行（含）；没开为 null。
   (int, int)? _loopLines;
 
-  // 封面取色（与有声书歌词播放器同一算法 [ColorScheme.fromImageProvider]）：MD3 下
+  // 封面取色（与有声书歌词播放器、封面卡同一份 [coverColorSchemeCache]）：MD3 下
   // 整页按钮 / 进度条 / 高亮换成封面的颜色，不再是应用主题色。取色是异步的，取到
   // 前先用应用主题。
   ImageProvider? _schemeSource;
@@ -559,14 +563,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       _coverScheme = null;
       return;
     }
-    ColorScheme.fromImageProvider(provider: cover, brightness: brightness)
-        .then((ColorScheme scheme) {
-          if (!mounted || request != _schemeRequest) return;
-          setState(() => _coverScheme = scheme);
-        })
-        .catchError((Object _) {
-          // 封面解码失败：保留应用主题配色，不是错误。
-        });
+    // 没有可用像素（透明占位）/ 解码失败得到 null：退回应用主题配色。
+    coverColorSchemeCache.resolve(cover, brightness).then((
+      ColorScheme? scheme,
+    ) {
+      if (!mounted || request != _schemeRequest) return;
+      setState(() => _coverScheme = scheme);
+    });
   }
 
   /// [rethemeFushiWithScheme] 按 (base, scheme) 缓存，整页重建不重算组件主题。
@@ -775,6 +778,16 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       random: prefs.musicVisualizerRandom,
       tunings: prefs.musicVisualizerTunings,
       backgroundId: prefs.musicVisualizerBackground,
+      tuningPreview:
+          (
+            BuildContext context,
+            LyricVisualizerMode mode,
+            Map<String, Map<String, Object?>> tunings,
+          ) => MusicVisualizerTuningPreview(
+            prefs: prefs,
+            mode: mode,
+            tunings: tunings,
+          ),
       onTuningsChanged: (String mode, Map<String, Object?> values) async {
         await prefs.setMusicVisualizerTuning(mode, values);
         if (mounted) setState(() {});
@@ -1318,13 +1331,20 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       startDeltaMs: overrides?.audioStartDeltaMs ?? 0,
       endDeltaMs: overrides?.audioEndDeltaMs ?? 0,
     );
-    final bool wantAudio = !(overrides?.omitAudio ?? false);
     final bool wantImage = !(overrides?.omitImage ?? false);
     final int lookupGeneration = activeLookupGeneration;
     final String sentence = window?.text.isNotEmpty ?? false
         ? window!.text
         : (fields['sentence'] ?? '');
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
+    // 落点没有字段要句子音频就不裁（[BaseAnkiRepository.wantsSentenceAudio]，含「不要音频」）；
+    // 覆写按被覆写那条笔记自己的类型判。同步启动、下面才 await，不拖后上面读齐的状态快照。
+    final Future<bool> wantAudioFuture = repo.wantsSentenceAudio(
+      overrides: overrides,
+      into: overwriteNoteId == null
+          ? null
+          : ExistingNoteTarget.note(overwriteNoteId),
+    );
     final String rawPayloadJson = jsonEncode(fields);
     appModel.musicHost.musicStudy.noteLearningAction();
     Directory? tempDir;
@@ -1334,7 +1354,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       // 成功提示里说明原因。
       bool audioProtected = false;
       MusicClipSource? source;
-      if (wantAudio && item != null && window != null && trackClip != null) {
+      if (await wantAudioFuture &&
+          item != null &&
+          window != null &&
+          trackClip != null) {
         // 逻辑曲目路径（插件 / CD / 光盘章节 / Apple Music）不能直接交给 ffmpeg：先解析成可读源。
         try {
           source = await resolveMusicClipSource(
@@ -1980,14 +2003,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     final Widget background = Stack(
       fit: StackFit.expand,
       children: <Widget>[
-        MusicLyricsBackdrop(
+        MusicLyricsPrefBackdrop(
+          prefs: appModel.prefsRepo,
           coverPath: item?.coverPath,
           embeddedFromPath: item?.embeddedCoverPath,
-          style: MusicLyricsBackdropStyle.fromPref(
-            appModel.prefsRepo.musicLyricsBackdropStyle,
-          ),
-          animate: appModel.prefsRepo.musicLyricsBackdropAnimate,
-          saturation: appModel.prefsRepo.musicLyricsBackdropSaturation,
         ),
         MusicLyricsMvBackdrop(controller: _mvBackdrop),
       ],
@@ -2528,14 +2547,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       // 右上动作与左上返回一样裸露图标，不套悬浮胶囊（用户 2026-10-29）。
       bare: true,
       colors: colors,
-      leading: <FushiToolbarItem>[
-        if (showBack)
-          FushiToolbarItem(
-            icon: FushiIcons.back,
-            label: MaterialLocalizations.of(context).backButtonTooltip,
-            onPressed: () => unawaited(Navigator.of(context).maybePop()),
-          ),
-      ],
+      leading: <FushiToolbarItem>[if (showBack) fushiBackToolbarItem(context)],
       actions: <List<FushiToolbarItem>>[
         <FushiToolbarItem>[
           // 窄屏下「分栏」「舞台」都落成同一个竖排版面，只留一个（选中时记为分栏），

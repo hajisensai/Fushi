@@ -768,6 +768,29 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
             ),
           ),
         ];
+      case BookMenuAction.mangaOcr:
+        // 此前单卷的 OCR 只在作品页 / 有声漫画工作台里（反馈 xermqKZnVP：藏得太深）。
+        if (!_isMangaItem(item) || !modules.isEnabled(ModuleId.manga)) {
+          return const <DialogAction>[];
+        }
+        return <DialogAction>[
+          DialogListAction(
+            label: t.manga_library_ocr_action,
+            icon: FushiIcons.ocr,
+            group: DialogActionGroup.content,
+            onPressed: () {
+              Navigator.pop(menu);
+              unawaited(
+                enqueuePendingMangaOcrForBooks(
+                  context: context,
+                  appModel: appModel,
+                  registry: ref.read(mangaOcrJobRegistryProvider),
+                  bookKeys: <String>[bookKey],
+                ),
+              );
+            },
+          ),
+        ];
       case BookMenuAction.mangaSeries:
         // 漫画作品页：卡片点击已经先进这里，但键盘/手柄用户长按 A 弹的是本对话框，
         // 没有这一条就只能从对话框退出去再确认一次卡片。从作品页「管理本卷」打开时
@@ -1314,19 +1337,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       for (final String key in _selectedLocalKeys)
         if (_parseBookKey(key) case final String bookKey) bookKey,
     };
-    // 合集成员行 epub entryKey = uid（v83）；透传 / 旧行仍是 bookKey。剪枝刚刷新过
-    // bookKey→uid 换算表，这里反查回 bookKey。
-    final Map<String, String> bookKeyByUid = <String, String>{
-      for (final MapEntry<String, String> e in _epubUidByKey.entries)
-        e.value: e.key,
-    };
+    // 剪枝刚刷新过 bookKey→uid 换算表（[_collectionBookKeys] 用它反查）。
     for (final int id in _selectedCollectionIds) {
-      final List<MediaCollectionItemRow> items = await appModel.database
-          .getCollectionItems(id);
-      for (final MediaCollectionItemRow item in items) {
-        if (MediaKind.tryParse(item.mediaType) != MediaKind.epub) continue;
-        bookKeys.add(bookKeyByUid[item.entryKey] ?? item.entryKey);
-      }
+      bookKeys.addAll(await _collectionBookKeys(id));
     }
     if (!mounted || bookKeys.isEmpty) return;
     final int queued = await enqueuePendingMangaOcrForBooks(
@@ -1336,6 +1349,45 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       bookKeys: bookKeys,
     );
     if (queued > 0 && mounted) _exitSelectionMode();
+  }
+
+  /// 合集 [collectionId] 里的书（合集序）的 bookKey。成员行 epub entryKey = uid
+  /// （v83）；透传 / 旧行仍是 bookKey，按本页的 bookKey→uid 换算表反查回 bookKey。
+  Future<List<String>> _collectionBookKeys(int collectionId) async {
+    final Map<String, String> bookKeyByUid = <String, String>{
+      for (final MapEntry<String, String> e in _epubUidByKey.entries)
+        e.value: e.key,
+    };
+    final List<MediaCollectionItemRow> items = await appModel.database
+        .getCollectionItems(collectionId);
+    return <String>[
+      for (final MediaCollectionItemRow item in items)
+        if (MediaKind.tryParse(item.mediaType) == MediaKind.epub)
+          bookKeyByUid[item.entryKey] ?? item.entryKey,
+    ];
+  }
+
+  /// 合集入口的「识别文字」是否出现：只在漫画库页、漫画模块开着时。合集右键菜单
+  /// 与合集页头部按钮共用这一个判据。
+  bool get _collectionOcrAvailable =>
+      _mangaOnly && _moduleVisibility.isEnabled(ModuleId.manga);
+
+  /// 合集「识别文字」（拍板 xermqKZnVP）：[pickVolumes] 为假 = 一键把整套里还没
+  /// 识别的卷全部排上；为真 = 弹勾选面板只识别勾中的卷。分派在
+  /// [recognizeMangaTextForBooks]，两条都落到与书卡 / 多选相同的排队路径。
+  Future<void> _recognizeCollectionText(
+    MediaCollectionRow collection, {
+    required bool pickVolumes,
+  }) async {
+    final List<String> bookKeys = await _collectionBookKeys(collection.id);
+    if (!mounted) return;
+    await recognizeMangaTextForBooks(
+      context: context,
+      appModel: appModel,
+      registry: ref.read(mangaOcrJobRegistryProvider),
+      bookKeys: bookKeys,
+      pickVolumes: pickVolumes,
+    );
   }
 
   /// 批量「重置阅读状态」：与单卡同一确认框、同一落地函数 [resetBookReadingState]。

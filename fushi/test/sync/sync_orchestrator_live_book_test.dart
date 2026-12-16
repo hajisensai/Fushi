@@ -15,6 +15,7 @@ library;
 
 import 'dart:io';
 
+import 'package:archive/archive.dart' show ZipDecoder;
 import 'package:drift/drift.dart' hide isNull, isNotNull;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -283,11 +284,13 @@ void main() {
   group('用例A: 互联 live 上传路径（syncContent=true）', () {
     late FushiSyncServer server;
     late FushiDatabase hostDb;
+    late Map<String, List<int>> uploads;
     late String serverBase;
     const String token = 'orch-live-book-token';
 
     setUp(() async {
       hostDb = _memDb();
+      uploads = <String, List<int>>{};
 
       // host 上植入书籍 Y（有内容）
       final String hostExtract = p.join(work.path, 'host_extract_Y');
@@ -301,6 +304,7 @@ void main() {
         // host 侧 fake 导入：把 epub 写入 host DB 而不用真实 EpubImporter
         importBookFromFile: (File f) async {
           final String title = p.basenameWithoutExtension(f.path);
+          uploads[title] = await f.readAsBytes();
           final String extractDir = p.join(
             work.path,
             'host_extract_${title}_imported',
@@ -607,6 +611,39 @@ void main() {
         );
       },
     );
+
+    test('同一同步键的上传书名与所选内容来自同一行', () async {
+      final FushiDatabase localDb = _memDb();
+      addTearDown(localDb.close);
+      for (final String title in <String>['Volume.', 'Volume~ttu-dend~']) {
+        final String dir = p.join(work.path, 'extract_${title}_local');
+        await _seedBook(db: localDb, title: title, extractDir: dir);
+        File(p.join(dir, 'title.txt')).writeAsStringSync(title);
+      }
+      final List<EpubBookRow> books = await localDb.getAllEpubBooks();
+      expect(books, hasLength(2));
+      expect(
+        sanitizeTtuFilename(books.first.title),
+        sanitizeTtuFilename(books.last.title),
+      );
+      final SyncOrchestrator orch = _bookOrchestrator(
+        db: localDb,
+        backend: await _buildClientBackend(base: serverBase, token: token),
+        tmp: Directory(p.join(work.path, 'collision'))..createSync(),
+        syncContent: true,
+      );
+      final SyncRunReport report = SyncRunReport();
+      await orch.runKinds(report, const <SyncKindId>{SyncKindId.bookContent});
+
+      expect(report.errors, isEmpty);
+      final MapEntry<String, List<int>> upload = uploads.entries.single;
+      final List<int> marker = ZipDecoder()
+          .decodeBytes(upload.value)
+          .findFile('title.txt')!
+          .content;
+      expect(String.fromCharCodes(marker), books.first.title);
+      expect(upload.key, String.fromCharCodes(marker));
+    });
 
     test('upload-only：本地 BookX，host BookY → 只推 BookX，不拉 BookY', () async {
       final FushiDatabase localDb = _memDb();

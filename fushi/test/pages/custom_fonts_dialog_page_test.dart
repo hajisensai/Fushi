@@ -2,14 +2,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
+import 'package:fushi/src/pages/implementations/font_preview/font_file_metadata.dart';
 import 'package:fushi/src/pages/implementations/font_preview/font_library_widgets.dart';
 import 'package:fushi/src/pages/implementations/font_preview/font_specimen.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
+import 'package:fushi/src/reader/font_variation_axes.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import '../helpers/shortcut_scope.dart';
 
 void main() {
@@ -443,5 +446,180 @@ void main() {
       );
       expect(picked!.length, catalog.length - 1);
     });
+  });
+
+  group('可变轴（详情面板）', () {
+    const FontFileMetadata variable = FontFileMetadata(
+      format: 'TTF',
+      sizeBytes: 1024,
+      variableWeightRange: (100, 900),
+      axes: <FontVariationAxis>[
+        FontVariationAxis(tag: 'wght', min: 100, defaultValue: 400, max: 900),
+        FontVariationAxis(tag: 'opsz', min: 8, defaultValue: 14, max: 144),
+        FontVariationAxis(tag: 'wdth', min: 50, defaultValue: 100, max: 150),
+        FontVariationAxis(
+          tag: 'XTRA',
+          min: 323,
+          defaultValue: 468,
+          max: 603,
+          hidden: true,
+        ),
+        FontVariationAxis(
+          tag: 'BNCE',
+          min: 0,
+          defaultValue: 0,
+          max: 1,
+          name: 'Bounce',
+        ),
+      ],
+    );
+
+    FontLibraryEntryView variableEntry({FontFileMetadata? metadata}) =>
+        FontLibraryEntryView(
+          identity: 'Roboto Serif\u0000/fonts/RobotoSerif.ttf',
+          name: 'Roboto Serif',
+          isFile: true,
+          path: '/fonts/RobotoSerif.ttf',
+          family: null,
+          state: FontSpecimenState.ready,
+          targets: const <FontTarget>{FontTarget.body},
+          metadata: metadata,
+        );
+
+    Future<List<Map<String, double>>> pumpPanel(
+      WidgetTester tester, {
+      FontFileMetadata? metadata,
+      Map<String, double> axisValues = const <String, double>{},
+    }) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(420, 2400);
+      addTearDown(tester.view.reset);
+      final List<Map<String, double>> emitted = <Map<String, double>>[];
+      await tester.pumpWidget(
+        buildApp(
+          Scaffold(
+            body: FontLibraryDetailPanel(
+              entry: variableEntry(metadata: metadata),
+              script: FontSampleScript.japanese,
+              customSample: '',
+              axisValues: axisValues,
+              onAxisValuesChanged: emitted.add,
+              onToggleTarget: (_) {},
+              onDelete: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return emitted;
+    }
+
+    Finder axisRow(String tag) =>
+        find.byKey(ValueKey<String>('font-detail-axis-$tag'));
+
+    testWidgets('只列出字体真有的可调轴：不含字重轴与隐藏轴', (WidgetTester tester) async {
+      await pumpPanel(tester, metadata: variable);
+
+      expect(find.text(t.font_library_axes_title), findsOneWidget);
+      expect(axisRow('opsz'), findsOneWidget);
+      expect(axisRow('wdth'), findsOneWidget);
+      expect(axisRow('BNCE'), findsOneWidget);
+      expect(axisRow('wght'), findsNothing);
+      expect(axisRow('XTRA'), findsNothing);
+      // 注册轴用本地化名，自定义轴用字体 name 表里的名字。
+      expect(find.textContaining(t.font_library_axis_opsz), findsOneWidget);
+      expect(find.textContaining('Bounce'), findsOneWidget);
+    });
+
+    testWidgets('静态字体 / 读不出元数据：没有可变轴一节', (WidgetTester tester) async {
+      await pumpPanel(tester);
+      expect(find.text(t.font_library_axes_title), findsNothing);
+
+      await pumpPanel(
+        tester,
+        metadata: const FontFileMetadata(format: 'TTF', sizeBytes: 1),
+      );
+      expect(find.text(t.font_library_axes_title), findsNothing);
+    });
+
+    testWidgets('opsz 默认自动：滑块只读；关掉自动后落成手动值，再打开即清除', (
+      WidgetTester tester,
+    ) async {
+      final List<Map<String, double>> emitted = await pumpPanel(
+        tester,
+        metadata: variable,
+      );
+      final Finder auto = find.byKey(
+        const ValueKey<String>('font-detail-axis-opsz-auto'),
+      );
+      final Finder slider = find.byKey(
+        const ValueKey<String>('font-detail-axis-slider-opsz'),
+      );
+      expect(tester.widget<FushiSwitch>(auto).value, isTrue);
+      expect(tester.widget<FushiSlider>(slider).onChanged, isNull);
+
+      await tester.tap(auto);
+      await tester.pumpAndSettle();
+      // 自动档下显示的是样张字号（28）对应的位置，关掉自动就从那里起手动。
+      expect(emitted.last, <String, double>{'opsz': 28});
+      expect(tester.widget<FushiSwitch>(auto).value, isFalse);
+      expect(tester.widget<FushiSlider>(slider).onChanged, isNotNull);
+
+      await tester.tap(auto);
+      await tester.pumpAndSettle();
+      expect(emitted.last, isEmpty);
+    });
+
+    testWidgets('拖动只改草稿，松手才整份回传；重置把这根轴交还字体默认', (WidgetTester tester) async {
+      final List<Map<String, double>> emitted = await pumpPanel(
+        tester,
+        metadata: variable,
+        axisValues: const <String, double>{'opsz': 20},
+      );
+      final FushiSlider slider = tester.widget<FushiSlider>(
+        find.byKey(const ValueKey<String>('font-detail-axis-slider-wdth')),
+      );
+      expect(slider.value, 100);
+      slider.onChanged!(87.4);
+      await tester.pump();
+      expect(emitted, isEmpty);
+      slider.onChangeEnd!(87.4);
+      await tester.pump();
+      expect(emitted.single, <String, double>{'opsz': 20, 'wdth': 87});
+
+      final Finder reset = find.byKey(
+        const ValueKey<String>('font-detail-axis-reset-wdth'),
+      );
+      await tester.tap(reset);
+      await tester.pumpAndSettle();
+      expect(emitted.last, <String, double>{'opsz': 20});
+    });
+  });
+
+  test('目录行 ↔ 目录状态互转带着手动轴值走（改用途开关不冲掉轴设置）', () {
+    const FontCatalogState state = FontCatalogState(
+      fonts: <FontCatalogEntry>[
+        FontCatalogEntry(
+          id: 'font_1',
+          name: 'Roboto Serif',
+          path: '/fonts/RobotoSerif.ttf',
+          axes: <String, double>{'opsz': 18, 'GRAD': 50},
+        ),
+        FontCatalogEntry(id: 'font_2', name: 'Klee One', path: null),
+      ],
+      targets: <String, List<FontTargetFont>>{
+        ReaderSettings.fontKeyBody: <FontTargetFont>[
+          FontTargetFont(fontId: 'font_1', enabled: true),
+        ],
+      },
+    );
+    final List<CustomFontCatalogRow> rows = customFontCatalogRowsFromState(
+      state,
+    );
+    expect(rows.first.axes, <String, double>{'opsz': 18, 'GRAD': 50});
+    rows.first.targetEnabled[FontTarget.dictionary] = true;
+    final FontCatalogState saved = customFontCatalogStateFromRows(rows);
+    expect(saved.fonts.first.axes, <String, double>{'opsz': 18, 'GRAD': 50});
+    expect(saved.fonts.last.axes, isEmpty);
   });
 }

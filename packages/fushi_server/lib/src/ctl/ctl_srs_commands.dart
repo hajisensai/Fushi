@@ -12,7 +12,7 @@
 library;
 
 import 'package:args/args.dart';
-import 'package:fushi_cli/fushi_cli.dart' show renderCtlTable;
+import 'package:fushi_cli/fushi_cli.dart' show kSrsCardTypes, renderCtlTable;
 import 'package:fushi_cli/cli_output.dart';
 
 const String _root = '/api/admin/srs';
@@ -36,14 +36,9 @@ const Set<String> kCtlSrsDataActions = <String>{
   'retained',
 };
 
-/// 批量设卡型的取值（engine `SrsCardType.wire`；服务端照样会校验）。
-const List<String> _cardTypes = <String>[
-  'word',
-  'sentence',
-  'word-and-sentence',
-  'click',
-  'audio',
-];
+/// 批量设卡型的取值：与 CLI 同一份（[kSrsCardTypes]，它与 engine `CardType.wire` 的一致由
+/// fushi/test/ops/op_srs_note_batch_test.dart 钉住；服务端照样会校验）。
+const List<String> _cardTypes = kSrsCardTypes;
 
 /// 冲突里的实体类型（engine `SrsEntityKind.wire`）。
 const List<String> _entityKinds = <String>[
@@ -190,7 +185,7 @@ fushi_server ctl srs <动作> [参数] [--srs-profile <uid>]
   merge <保留的笔记 id> <并入的笔记 id...>   合并重复笔记（复习历史合并、空字段补齐、被并入的删除）
   not-duplicate <笔记 id> <笔记 id...>      标记这些笔记不是重复，不再提示合并
   card-type <卡型> (--note <id>... | --query <搜索>) [--dry-run]
-                                           批量设卡型：word / sentence / word-and-sentence / click / audio
+                                           批量设卡型：word / sentence / word-and-sentence / click / audio / cloze
   set-field <字段名> [--value <值>] (--note <id>... | --query <搜索>) [--dry-run]
                                            批量给一个字段设值（省略 --value = 清空）
   find-replace <查找> <替换为> (--note <id>... | --query <搜索>) [--in-field 字段] [--regex] [--ignore-case] [--dry-run]
@@ -214,7 +209,7 @@ fushi_server ctl srs <action> [args] [--srs-profile <uid>]
   merge <kept note id> <absorbed note id...>  Merge duplicate notes (review history joined, empty fields filled, absorbed notes deleted)
   not-duplicate <note id> <note id...>     Mark these notes as not duplicates; stop suggesting the merge
   card-type <type> (--note <id>... | --query <search>) [--dry-run]
-                                           Batch-set the card type: word / sentence / word-and-sentence / click / audio
+                                           Batch-set the card type: word / sentence / word-and-sentence / click / audio / cloze
   set-field <field name> [--value <value>] (--note <id>... | --query <search>) [--dry-run]
                                            Batch-set one field (omit --value to clear it)
   find-replace <find> <replace> (--note <id>... | --query <search>) [--in-field name] [--regex] [--ignore-case] [--dry-run]

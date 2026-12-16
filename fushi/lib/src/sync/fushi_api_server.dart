@@ -371,7 +371,7 @@ class FushiApiServer {
     final shelf.Handler handler = const shelf.Pipeline()
         .addMiddleware(_networkAccessMiddleware())
         .addMiddleware(
-          fushiApiCorsMiddleware(
+          fushiApiBrowserOriginMiddleware(
             keyConfigured: () {
               final String? key = _apiKey;
               return key != null && key.isNotEmpty;

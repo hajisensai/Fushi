@@ -353,13 +353,13 @@ void main() {
 
     test('selecting the interconnect as sync method enables interconnect '
         '(BUG-1088)', () {
-      // Source guard: _selectBackend 选中 fushiServer 时必须顺手
+      // Source guard: _selectSyncBackend（选择器与 config set sync.mode 共用）选中 fushiServer 时必须顺手
       // setInterconnectEnabled(true)——不开互联总开关，连接配置区不显示、通道认证
       // 也过不去，选完就是个死后端。
       final String src = File(
         'lib/src/sync/sync_settings_schema/backend_config.part.dart',
       ).readAsStringSync();
-      final int fnAt = src.indexOf('Future<void> _selectBackend(');
+      final int fnAt = src.indexOf('Future<void> _selectSyncBackend(');
       expect(fnAt, greaterThanOrEqualTo(0));
       final String fn = src.substring(fnAt, fnAt + 1200);
       expect(

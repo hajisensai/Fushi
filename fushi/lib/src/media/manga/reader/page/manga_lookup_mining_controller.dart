@@ -25,6 +25,7 @@ import 'package:fushi/src/media/manga/reader/manga_lookup_pause.dart'
     show MangaLookupSentence;
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart'
     show resolveMangaPageImage;
+import 'package:fushi/src/media/manga/reader/page/manga_mining_sentence.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_page_scratch_io.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_panel_navigator.dart';
 import 'package:fushi/src/media/manga/reader/page/manga_selection_dispatch.dart';
@@ -286,13 +287,21 @@ final class MangaLookupMiningController {
           ),
       setSentence: (String sentence) {
         // TODO-956 下限兜底：句子派生不出时退回词本身，绝不让收藏/制卡拿到空句。
+        final MangaMiningSentence cut = cutMangaMiningSentence(
+          sentence,
+          data.mangaSentenceTapOffset,
+          data.text.length,
+          MangaMiningSentenceScope.fromKey(_prefs.mangaMiningSentenceScope),
+        );
         final String resolved =
             ReaderSelectionScripts.resolveCurrentSentenceText(
-              sentence,
+              cut.sentence,
               data.text,
             );
         _lastSentence = resolved;
-        _lastSentenceOffset = data.sentenceOffset;
+        _lastSentenceOffset = data.mangaSentenceTapOffset == null
+            ? data.sentenceOffset
+            : cut.offset;
         _host.lookupHostSetCurrentSentence(resolved);
       },
       search: (String term, Rect selectionRect, bool verticalWriting) async {
@@ -655,6 +664,16 @@ final class MangaLookupMiningController {
     Directory? sentenceAudioTempDir;
     final BaseAnkiRepository repo = _host.lookupHostAnkiRepository;
     final SourceReviewSession? reviewSession = _host.lookupHostReviewSession;
+    // 落点没有字段要句子音频就不取（含「不要音频」）；回到出处改卡 / 覆写按被写的那条
+    // 笔记自己的类型判。同步启动、取音频处才 await。
+    final Future<bool> wantsSentenceAudioFuture = reviewSession != null
+        ? reviewSession.wantsSentenceAudio(overrides: overrides)
+        : repo.wantsSentenceAudio(
+            overrides: overrides,
+            into: overwriteNoteId == null
+                ? null
+                : ExistingNoteTarget.note(overwriteNoteId),
+          );
     final String bookKey = _host.lookupHostBookKey;
     final String? bookUid = _host.lookupHostBookUid;
     final String? title = _host.lookupHostBookTitle;
@@ -736,7 +755,7 @@ final class MangaLookupMiningController {
       String? sentenceAudioPath;
       if (miningPageIndex != null &&
           miningSentenceBlocks != null &&
-          !(overrides?.omitAudio ?? false)) {
+          await wantsSentenceAudioFuture) {
         final ({String path, Directory dir})? audio = await _mangaSentenceAudio(
           payload: miningPayload,
           pageIndex: miningPageIndex,

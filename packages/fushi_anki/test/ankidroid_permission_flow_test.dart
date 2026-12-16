@@ -243,12 +243,24 @@ void main() {
       );
     });
 
-    test('MainActivity 转发系统权限回调——全 app 曾经一个实现都没有', () {
+    test('MainActivity 转发系统权限回调（含 permissions 数组）——全 app 曾经一个实现都没有', () {
       final String src = activity.readAsStringSync();
       expect(
-        src.contains('ankiChannelHandler.onRequestPermissionsResult('),
+        src.contains(
+          'ankiChannelHandler.onRequestPermissionsResult(requestCode, permissions, grantResults)',
+        ),
         isTrue,
-        reason: 'Activity 不转发，handler 里挂起的 Result 就永远等不到结果',
+        reason: 'Activity 必须把 permissions 与 grantResults 一并转发给 handler 核对权限身份',
+      );
+    });
+
+    test('取消/空权限回调不会误判成永久拒绝', () {
+      final String src = handler.readAsStringSync();
+      expect(src.contains('permissions.length == 0'), isTrue);
+      expect(src.contains('grantResults.length == 0'), isTrue);
+      expect(
+        src.contains('pendingPermissionName = target.permission;'),
+        isTrue,
       );
     });
 
@@ -269,7 +281,10 @@ void main() {
 
     test('requirePermission 守卫不再自己发起请求（避免一次操作弹两次框）', () {
       final String src = handler.readAsStringSync();
-      final int idx = src.indexOf('private boolean requirePermission(');
+      // 返回类型不限（守卫现在把本次解析出的目标交给调用方），只按声明定位。
+      final int idx = src.indexOf(
+        RegExp(r'private\s+[\w.<>@ ]+\s+requirePermission\('),
+      );
       expect(idx, greaterThanOrEqualTo(0));
       final String body = src.substring(idx, idx + 600);
       expect(

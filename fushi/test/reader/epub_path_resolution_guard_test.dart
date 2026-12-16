@@ -540,7 +540,7 @@ enum K {
     final String twice = insertIntoMember(
       source,
       '_readerResourcePayload',
-      "if (url.path.startsWith('/epub/')) return null;",
+      "if (url.path.startsWith('/fonts/')) return null;",
     );
     expect(
       reconcileRegistry(<String, String>{file: twice}, table).offenders,
@@ -632,14 +632,17 @@ const String _truncate = '按下标截断文本 / 文件名（扩展名、句子
 const String _scheme = '路径的 URI scheme 判别（`anime-source://`、`sftp://`），不是目录归属';
 const String _textRewrite = '文本 / 标识符的替换改写（去分隔符、折空白、去标签、换占位符），不是路径';
 const String _setMember = '集合成员查找（`Set` / `List` 的 `contains`，实参恰好是插值串），不是子串判定';
+const String _rangeText = '调试 / 显示文本里的数值区间写法（`min..max`），两侧是数值插值，不是路径段';
 
 /// 受守卫文件里用路径判别原语做**非包含**用途的声明：文件（相对 fushi/）→ 声明 →
 /// 逐处的原语形状与理由（[_Use]）。包含判定不进这张表，一律调 path_containment.dart。
 /// 形状照抄守卫报红时给出的 `` `shape` ``。
 const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
   '../packages/fushi_engine/lib/epub/epub_book.dart': <String, _Use>{
-    'EpubBook.resolveInternalLink': _Use(<String>[
-      r"startsWith('/epub/')",
+    // BUG-6206：剥 `/epub/` 并解码的唯一实现，资源拦截器 / 图片查看器 / 防剧透 key /
+    // 内链都经它。
+    'epubPathOfResourceUrlPath': _Use(<String>[
+      r'startsWith(kReaderEpubPathPrefix)',
     ], _httpRoute),
     'normalizeHref': _Use(<String>[
       r"replaceFirst(RegExp('^/'))",
@@ -804,7 +807,7 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       },
   'lib/src/media/manga/reader/page/manga_page_resource_server.dart':
       <String, _Use>{
-        'MangaPageResourceServer.interceptRequest': _Use(<String>[
+        'MangaPageResourceServer._interceptPage': _Use(<String>[
           r"startsWith('/img/')",
         ], _httpRoute),
       },
@@ -844,11 +847,6 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'replaceAll(_sound)',
     ], _textRewrite),
   },
-  'lib/src/pages/implementations/reader_fushi/chrome.part.dart': <String, _Use>{
-    '_ReaderChrome._readerImageFileForUrl': _Use(<String>[
-      r"startsWith('/epub/')",
-    ], _httpRoute),
-  },
   'lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart':
       <String, _Use>{
         'readerControllerCompanionLookup': _Use(<String>[
@@ -870,7 +868,6 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       <String, _Use>{
         '_ReaderWebView._readerResourcePayload': _Use(<String>[
           r"startsWith('/fonts/')",
-          r"startsWith('/epub/')",
         ], _httpRoute),
       },
   'lib/src/pages/implementations/reader_history/books.part.dart':
@@ -894,10 +891,10 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'relative(b.path)',
     ], _relativeKey),
   },
-  'lib/src/reader/image_reveal_key.dart': <String, _Use>{
-    'ImageRevealKey.normalize': _Use(<String>[
-      r'indexOf(_epubPrefix)',
-    ], _httpRoute),
+  'lib/src/reader/font_variation_axes.dart': <String, _Use>{
+    'FontVariationAxis.toString': _Use(<String>[
+      r"""'FontVariationAxis($tag $min..$defaultValue..$max' '${name == null ? '' : ' "$name"'}${hidden ? ' hidden' : ''})'""",
+    ], _rangeText),
   },
   'lib/src/reader/lyrics_cue_search.dart': <String, _Use>{
     '_matchRange': _Use(<String>[r'indexOf(needle)'], _textSearch),

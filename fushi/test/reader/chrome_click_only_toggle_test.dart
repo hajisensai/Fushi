@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_chrome_controller.dart';
 
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
 /// 用户 2026-09-14：**悬浮控制栏只认点击**。
@@ -105,9 +107,20 @@ void main() {
         expect(page.contains(symbol), isFalse, reason: '$symbol 是 hover 唤出残留');
       }
       expect(chrome.contains('onHoverChanged'), isFalse);
+      // 顶栏 / 唤出动画 / 工具条都不挂 MouseRegion。本文件里唯一允许的鼠标进出是 OCR 进度
+      // 浮标贴边形态「悬停拉出完整胶囊」（反馈 PKvHQ-OBcS）——那是浮标自己的展开，不让
+      // 控制栏出现或续命。按声明取（BUG-5876），并要求全文件的 MouseRegion 都落在浮标里，
+      // 别处新增一个照样红。
+      final DartSource chromeAst = DartSource.library(
+        'lib/src/media/manga/reader/manga_reader_chrome.dart',
+      );
+      final RegExp mouseRegion = RegExp(r'\bMouseRegion\(');
+      final int inBadge = mouseRegion
+          .allMatches(chromeAst.typeCode('_MangaOcrProgressBadgeState'))
+          .length;
       expect(
-        chrome.contains('MouseRegion'),
-        isFalse,
+        mouseRegion.allMatches(maskComments(chrome)).length,
+        inBadge,
         reason: '顶栏不再关心鼠标进出——它既不因此出现，也不因此续命',
       );
     });

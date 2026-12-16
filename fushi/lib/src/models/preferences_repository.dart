@@ -21,6 +21,7 @@ import 'package:fushi/src/prefs/app_pref_keys.dart'
         kMiningUntimedAudioModePref,
         kMiningUntimedAudioWindowMsPref,
         kMusicLyricsAlignPref,
+        kMusicLyricsBackdropBlurPref,
         kMusicLyricsFontScalePref,
         kMusicLyricsInactiveLinesPref,
         kMusicLyricsSyllableHighlightPref,
@@ -192,6 +193,8 @@ import 'package:fushi/src/srs/srs_review_layout.dart'
 import 'package:fushi/src/sync/fushi_api_access_policy.dart';
 import 'package:fushi/src/updates/update_probes.dart'
     show kMihonExtensionAutoUpdatePref;
+import 'package:fushi_engine/mining/mining_destination.dart'
+    show MiningDestinationChoiceState;
 import 'package:fushi_engine/srs/srs_mining_target.dart'
     show SrsMiningDestination, SrsMiningTarget;
 import 'package:fushi/src/media/video/video_playlist_order.dart';
@@ -593,15 +596,19 @@ class PreferencesRepository extends ChangeNotifier
     // 词典扫描窗口（反馈 ezCjUoU2QM）：查词、匹配长度、分词散在拿不到 AppModel 的
     // 语言层（JapaneseLanguage）与语料服务里，同一时机绑到偏好，改完下一次调用即生效。
     // 查词 / 分词按当前查词语言取出厂值（英语 32、其余 16），语料与语言无关。
-    FushiDicts.scanLengthReader = () => lookupScanLengthFor(
-      lookupLanguageReader?.call() ?? defaultContentLanguage,
-    );
+    FushiDicts.scanLengthReader = () => lookupScanLengthFor(lookupLanguage);
     FushiDicts.corpusScanLengthReader = () => lookupScanLengthFor(null);
   }
 
   /// 当前查词语言（AppModel 装配为 `effectiveLookupLanguage()`）；没装配（弹窗进程等）
-  /// 落全局默认内容语言。只给 [FushiDicts.scanLengthReader] 选出厂窗口用。
+  /// 落全局默认内容语言。只给拿不到 AppModel 的地方按语言选出厂值用（[lookupLanguage]）。
   String? Function()? lookupLanguageReader;
+
+  /// 当前查词语言：[lookupLanguageReader]，没装配落 [defaultContentLanguage]。按语言分
+  /// 出厂值的设置在拿不到 AppModel 处读它：扫描窗口（[FushiDicts.scanLengthReader]）、
+  /// 设置页 TTS 兜底声音的生效值。
+  String? get lookupLanguage =>
+      lookupLanguageReader?.call() ?? defaultContentLanguage;
 
   /// 整份生效偏好（全局值叠上当前作品会话；只读视图 = 那份快照）：任何键都读得到
   /// （[rawPrefAccess]）。
@@ -747,7 +754,12 @@ class PreferencesRepository extends ChangeNotifier
   ///
   /// - [mineToServerTargetsKey]：弹窗里制卡时主机回 `targetUnavailable`，弹窗把这台主机的
   ///   「保存到」退回主机默认。
-  static const Set<String> popupWrittenKeys = <String>{mineToServerTargetsKey};
+  /// - [miningDestinationChoiceKey]：弹窗里制卡时去向还没选、弹窗问不了，记下「下次打开 app
+  ///   时问」（拍板台 pr5045a），主进程回到前台据此问。
+  static const Set<String> popupWrittenKeys = <String>{
+    mineToServerTargetsKey,
+    miningDestinationChoiceKey,
+  };
 
   /// 按行从库里重读 [popupWrittenKeys]（每键一次索引读），有变化才通知监听者。返回是否变过。
   /// 主进程回到前台时调用（弹窗关掉后主 Activity 会 resume）。
@@ -3246,6 +3258,15 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// Discord 动态下面放「我的主页 / 获取 Fushi」「查看作品」按钮（默认开）。
+  bool get discordPresenceButtons =>
+      getPref('discord_presence_buttons', defaultValue: true) as bool;
+
+  Future<void> setDiscordPresenceButtons(bool value) async {
+    await setPref('discord_presence_buttons', value);
+    notifyListeners();
+  }
+
   /// 「检测到 Discord 在运行，可以开启动态」的提示是否已经弹过（只弹一次，不论用户
   /// 点没点开启）。
   bool get discordPresenceOfferShown =>
@@ -4721,6 +4742,89 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 「制卡去向」选择的偏好键（拍板台 pr5045a）。设备本地（`SyncRepository.prefKeyDefs`），
+  /// 与 [mineToServerKey] 同一策略（不同步、不随 Profile、不进备份）：问的是「这台设备的卡
+  /// 存到哪里」。
+  ///
+  /// 编码：`chosen` = 选过，本机落卡照挖词目标（`srs_mining_target`）；`local_anki` / `review`
+  /// = 选过，而且选的就是这台设备的本机落卡目标（[deviceMiningTarget]，拍板台 pr5205a）；
+  /// `prompt_due` = 没选过，且有一次制卡在没法弹窗的入口被拦下；`unchosen` = 没选过（问过但
+  /// 用户关掉了提醒）。**键缺失**时按存量判（[miningDestinationChoice]）。
+  ///
+  /// 「选过」与「选的是什么」写在同一个键里，作用域必然一致（设备本地、全局）：此前选的内容
+  /// 写进 `srs_mining_target`（作品级、随 Profile / 设置同步），在带作品级配置的书里选只对那
+  /// 本书生效，离开后去向变回去却已记成选过、再也不问；手机上选还会经同步改掉主机的挖词目标。
+  static const String miningDestinationChoiceKey = 'mining_destination_choice';
+
+  static const String _miningDestinationLocalAnkiWire = 'local_anki';
+  static const String _miningDestinationReviewWire = 'review';
+
+  /// 去向选择里给这台设备定下的本机落卡目标；没定（没选过 / 选的是交给已配对设备 / 升级前就
+  /// 存着去向偏好的老设备）为 null，本机落卡照 `srs_mining_target`。
+  ///
+  /// 设备本地、不叠作品会话、不随 Profile：定了以后这台设备的挖词目标就是它
+  /// （[srsMiningTarget] 读它、[setSrsMiningTarget] 改它），别的设备同步来的挖词目标、作品 /
+  /// 配置里的挖词目标都不再改这台设备的去向。
+  SrsMiningTarget? get deviceMiningTarget =>
+      switch (getPref(miningDestinationChoiceKey, defaultValue: null)) {
+        _miningDestinationLocalAnkiWire => SrsMiningTarget.anki,
+        _miningDestinationReviewWire => SrsMiningTarget.srs,
+        _ => null,
+      };
+
+  /// 把这台设备的本机落卡目标定成 [target]，并记「选过」（同一个键，见
+  /// [miningDestinationChoiceKey]）。
+  Future<void> setDeviceMiningTarget(SrsMiningTarget target) async {
+    await setPref(miningDestinationChoiceKey, switch (target) {
+      SrsMiningTarget.anki => _miningDestinationLocalAnkiWire,
+      SrsMiningTarget.srs => _miningDestinationReviewWire,
+    });
+    notifyListeners();
+  }
+
+  /// 这台设备有没有选过制卡去向（显式三态，见 [MiningDestinationChoiceState]）。
+  ///
+  /// 键缺失 = 升级前的设备或新装：存过「制卡到已配对设备」开关（[mineToServerKey]，不论开关）
+  /// 的设备已经就去向做过选择，算 [MiningDestinationChoiceState.chosen]、永远不问；其余算
+  /// [MiningDestinationChoiceState.unchosen]。挖词目标（`srs_mining_target`）不算：它随
+  /// Profile / 设置同步从别的设备带过来，不说明这台设备选过。
+  MiningDestinationChoiceState get miningDestinationChoice {
+    final Object? stored = getPref(
+      miningDestinationChoiceKey,
+      defaultValue: null,
+    );
+    if (stored == _miningDestinationLocalAnkiWire ||
+        stored == _miningDestinationReviewWire) {
+      return MiningDestinationChoiceState.chosen;
+    }
+    for (final MiningDestinationChoiceState state
+        in MiningDestinationChoiceState.values) {
+      if (stored == _miningDestinationChoiceWire(state)) return state;
+    }
+    return containsKey(mineToServerKey)
+        ? MiningDestinationChoiceState.chosen
+        : MiningDestinationChoiceState.unchosen;
+  }
+
+  static String _miningDestinationChoiceWire(MiningDestinationChoiceState s) =>
+      switch (s) {
+        MiningDestinationChoiceState.unchosen => 'unchosen',
+        MiningDestinationChoiceState.promptDue => 'prompt_due',
+        MiningDestinationChoiceState.chosen => 'chosen',
+      };
+
+  /// 记这台设备「选过没有」。写 [MiningDestinationChoiceState.chosen] 表示选过、本机落卡照
+  /// 挖词目标（会清掉 [deviceMiningTarget]）；选的是本机落卡目标时用 [setDeviceMiningTarget]。
+  Future<void> setMiningDestinationChoice(
+    MiningDestinationChoiceState state,
+  ) async {
+    await setPref(
+      miningDestinationChoiceKey,
+      _miningDestinationChoiceWire(state),
+    );
+    notifyListeners();
+  }
+
   /// 「制卡到已配对设备」每台主机的「保存到」（按 hostId；没有条目 = 主机默认）。设备本地
   /// （`SyncRepository.deviceLocalPrefKeys`）。值：`{<hostId>: {kind?, profile?, deck?, label?}}`，
   /// `label` 是选的时候拼好的显示名（设置行副标题用，不必为它连主机）。
@@ -4792,7 +4896,13 @@ class PreferencesRepository extends ChangeNotifier
   // 一次性判定）。判定还没跑过（标记缺失：升级后主进程尚未启动过的 :popup 进程、
   // 刚整层恢复了一份老备份）一律按 'anki'——宁可照旧发 Anki，也不把老用户的卡误送进
   // 复习。
+  //
+  // 这台设备在制卡去向选择里定过本机落卡目标（[deviceMiningTarget]，设备本地）时读写的都是
+  // 它：读不看 `srs_mining_target`（含作品会话那层），写不动 `srs_mining_target`（不随同步
+  // 出境）。配置快照的只读视图里没有设备本地键，读到的是那份配置自己的值。
   SrsMiningTarget get srsMiningTarget {
+    final SrsMiningTarget? device = deviceMiningTarget;
+    if (device != null) return device;
     final Object? stored = getPref(srsMiningTargetKey, defaultValue: null);
     if (stored is String) return SrsMiningTarget.fromWire(stored);
     final Object? installDefault = getPref(
@@ -4805,6 +4915,7 @@ class PreferencesRepository extends ChangeNotifier
   }
 
   Future<void> setSrsMiningTarget(SrsMiningTarget target) async {
+    if (deviceMiningTarget != null) return setDeviceMiningTarget(target);
     await setPref(srsMiningTargetKey, target.wire);
     notifyListeners();
   }
@@ -7072,6 +7183,14 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 歌词页静态铺图背景（封面 / 自选图片）的模糊强度倍数（0–2），默认 1.0。
+  double get musicLyricsBackdropBlur => get(kMusicLyricsBackdropBlurPref);
+
+  Future<void> setMusicLyricsBackdropBlur(double value) async {
+    await set(kMusicLyricsBackdropBlurPref, value);
+    notifyListeners();
+  }
+
   /// 歌词页布局（`split` / `stage` / `disc`），默认 `split`。
   String get musicLyricsLayout =>
       (prefOrNull<String>('music_lyrics_layout', defaultValue: 'split')) ??
@@ -8170,6 +8289,17 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 漫画制卡例句截取范围（`MangaMiningSentenceScope.key`）。
+  String get mangaMiningSentenceScope => prefOf<String>(
+    'manga_mining_sentence_scope',
+    kMangaMiningSentenceScopeDefault,
+  );
+
+  Future<void> setMangaMiningSentenceScope(String value) async {
+    await setPref('manga_mining_sentence_scope', value);
+    notifyListeners();
+  }
+
   Future<void> setMangaPanelNavigationEnabled(bool value) =>
       setMangaPanelNavigation(value);
 
@@ -8322,6 +8452,16 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setMangaDownloadAutoOcr(bool value) async {
     await setPref('manga_download_auto_ocr', value);
+    notifyListeners();
+  }
+
+  /// 「导入后自动识别文字」（拍板 xermqKZnVP）：新入库的漫画卷自动排整卷 OCR
+  /// （`manga_import_auto_ocr.dart`）。默认关，理由同 [mangaDownloadAutoOcr]——
+  /// 自动 OCR 占本机算力或走已配对主机，要用户自己打开。
+  bool get mangaImportAutoOcr => prefOf<bool>('manga_import_auto_ocr', false);
+
+  Future<void> setMangaImportAutoOcr(bool value) async {
+    await setPref('manga_import_auto_ocr', value);
     notifyListeners();
   }
 

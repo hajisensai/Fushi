@@ -133,6 +133,7 @@ final class SettingsDestination {
     this.bodyFillsViewport = false,
     this.tabs = const <SettingsDestinationTab>[],
     this.preview,
+    this.prepare,
   });
 
   final SettingsDestinationId id;
@@ -184,6 +185,14 @@ final class SettingsDestination {
   /// 改设置即时看到效果。预览不是设置正文逃生口——它不声明任何设置项。
   final SettingsPreviewBuilder? preview;
 
+  /// 本页各行（值 / 可见性 / 选项闭包）同步读的内存态若是**异步首载**的，在这里
+  /// 声明「等它载完」。设置页自己开着时载完会 refresh 重画；不经设置页、同步建索引
+  /// 就读值的入口（控制通道 `config ls|get|set|run|items|reset`、伴屏设置）建索引前
+  /// 先 await 它（`prepareSettingsState`），不会在首载落地前读到默认值、也不会拿默认
+  /// 值做判断后写盘。子页（[SettingsItem.subPage]）照样会被走到，共用父页状态的
+  /// 只在父页声明即可。null = 本页没有异步首载的状态。
+  final Future<void> Function(SettingsContext context)? prepare;
+
   /// 推入的详情页走「页签 + 预览」版面（`SettingsPreviewTabsLayout`）。
   bool get hasPreviewLayout => tabs.isNotEmpty || preview != null;
 
@@ -205,6 +214,7 @@ final class SettingsDestination {
         if (tab.id == tabId) tab,
     ],
     preview: preview,
+    prepare: prepare,
   );
 
   /// 第一个含 [itemId] 的分组所在的页签；不在任何页签里为 null。
@@ -253,6 +263,7 @@ final class SettingsDestination {
       bodyFillsViewport: bodyFillsViewport,
       tabs: tabs,
       preview: preview,
+      prepare: prepare,
     );
   }
 
@@ -524,6 +535,12 @@ sealed class SettingsItem {
   /// 拥有它的这一行上声明一次——选择器的回调与 [SettingsCliValue.write] 调同一个
   /// 写入函数，不另在操作层登记一份（架构重构 O3）。null = 本行没有可直接读写的值。
   SettingsCliValue? get cliValue => null;
+
+  /// 本行在控制通道上可执行的动作（`fushi_cli config run`）：动作行的
+  /// [SettingsActionItem.cli]，与行尾带按钮 / 菜单的自绘行的
+  /// [SettingsCustomItem.cliAction]。索引、`config run` 与覆盖守卫只经这一个入口读，
+  /// 不按行的形态分两套。null = 本行没有可执行的动作。
+  SettingsCliAction? get cliAction => null;
 }
 
 class SettingsNavigationItem extends SettingsItem {
@@ -643,6 +660,9 @@ class SettingsActionItem extends SettingsItem {
   /// 直接跑 onTap（无交互）、带参数的入口，或「只是打开界面，用别的命令」。
   /// 守卫：`test/settings/settings_cli_action_coverage_test.dart`。
   final SettingsCliAction? cli;
+
+  @override
+  SettingsCliAction? get cliAction => cli;
 }
 
 /// 控制通道动作 / 列表操作的一个参数（CLI：`--arg name=value`，单参数可用
@@ -684,6 +704,7 @@ class SettingsCliAction {
     required SettingsCliRun this.run,
     this.params = const <SettingsCliParam>[],
     this.confirm = false,
+    this.confirmWhen,
     this.offPageRunnable = false,
   }) : unsupportedHint = null,
        sameAsTap = false;
@@ -694,6 +715,7 @@ class SettingsCliAction {
     this.offPageRunnable = false,
   }) : run = null,
        params = const <SettingsCliParam>[],
+       confirmWhen = null,
        unsupportedHint = null,
        sameAsTap = true;
 
@@ -703,6 +725,7 @@ class SettingsCliAction {
     : run = null,
       params = const <SettingsCliParam>[],
       confirm = false,
+      confirmWhen = null,
       offPageRunnable = false,
       unsupportedHint = hint,
       sameAsTap = false;
@@ -710,6 +733,15 @@ class SettingsCliAction {
   final SettingsCliRun? run;
   final List<SettingsCliParam> params;
   final bool confirm;
+
+  /// 只有部分参数组合是破坏性的（同一行既能查状态又能删除）：按已校验的参数判断
+  /// 这一次要不要 `--yes`。与 [confirm] 取或。
+  final bool Function(Map<String, String> args)? confirmWhen;
+
+  /// 这一次（[args] 已按 [params] 校验）是否需要确认。
+  bool needsConfirm(Map<String, String> args) =>
+      confirm || (confirmWhen?.call(args) ?? false);
+
   final bool sameAsTap;
   final String? unsupportedHint;
 
@@ -992,7 +1024,9 @@ class SettingsSliderItem extends SettingsItem {
     this.titleReadout = false,
     this.commitOnRelease = false,
     this.defaultValue,
+    this.defaultValueBuilder,
     this.boundsOf,
+    this.stepButtons = false,
   }) : assert(
          !commitOnRelease || onChangeEnd == null,
          'commitOnRelease 滑条松手统一走 onChanged 提交，不得再声明 onChangeEnd',
@@ -1022,6 +1056,18 @@ class SettingsSliderItem extends SettingsItem {
 
   /// 出厂默认值；语义同 [SettingsSwitchItem.defaultValue]。
   final double? defaultValue;
+
+  /// 出厂默认值随运行环境变化时的取值（例：界面大小的出厂值是首启按视口种子的
+  /// 自动值）。非 null 时优先于 [defaultValue]，「已修改」判定与「恢复默认」都经
+  /// [defaultValueFor] 取，口径唯一。
+  final double Function(SettingsContext context)? defaultValueBuilder;
+
+  /// 本滑条在 [context] 下的出厂默认值。
+  double? defaultValueFor(SettingsContext context) =>
+      defaultValueBuilder?.call(context) ?? defaultValue;
+
+  /// 为 true 时滑块两端带「−」「＋」步进钮（同一个设置项、同一份范围，不另立步进项）。
+  final bool stepButtons;
 
   /// 运行期取值范围；非 null 时覆盖静态 [min] / [max] / [divisions]。用于上限随
   /// 运行环境变化的滑条（例：视频字幕字号上限随视口短边放大，反馈 CcT_7VQIQr）。
@@ -1165,6 +1211,7 @@ class SettingsCustomItem extends SettingsItem {
     this.reset,
     this.cliValue,
     this.cliList,
+    this.cliAction,
     this.child,
     this.userOnly = false,
     super.subtitle,
@@ -1189,6 +1236,7 @@ class SettingsCustomItem extends SettingsItem {
     this.searchKeywords,
     this.cliValue,
     this.cliList,
+    this.cliAction,
     this.userOnly = false,
     super.subtitle,
     super.icon,
@@ -1231,6 +1279,13 @@ class SettingsCustomItem extends SettingsItem {
 
   /// 控制通道上的记录列表操作（见 [SettingsCliList]）。
   final SettingsCliList? cliList;
+
+  /// 行尾自绘按钮 / 菜单（「传输 ▾」这类）在控制通道上的执行入口，与
+  /// [SettingsActionItem.cli] 同一套 `config run`。自绘行没有 onTap，只能用
+  /// [SettingsCliAction.new]（带 run）或 [SettingsCliAction.unsupported]，不能用
+  /// [SettingsCliAction.tap]（守卫 `settings_cli_action_coverage_test.dart`）。
+  @override
+  final SettingsCliAction? cliAction;
 
   /// 自绘的子页入口行推入的子 schema 页（行要异步状态——「已配置 N 台服务器」
   /// 要读数据库——[SettingsNavigationItem] 画不了时用）。[builder] 负责画行并在

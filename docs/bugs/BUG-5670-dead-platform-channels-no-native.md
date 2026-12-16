@@ -4,6 +4,9 @@
   - `app.fushi.reader/floating_overlay`：只有 `fushi/lib/floating_dict_main.dart` 的 `floatingDictMain` 入口在用，而没有任何原生代码拉起这个入口（Android 悬浮词典走 `FloatingDictService` + `PopupEngineHolder`），整条入口、它的 `FloatingDictApp` / `FloatingDictPage` 与 `FloatingDictService` 里从没被用来造引擎的 `FlutterEngineGroup` 都是死代码。
   - `app.fushi.reader/immersion_capture`：`fushi/lib/src/mining/immersion_capture_channel.dart` 的 `capture` 在所有平台都撞 `MissingPluginException`，降级为截图卡（TODO-1000 第二层 B 的原生侧从未实现）。清单如实登记为 `platforms: []`。
   - `app.fushi.reader/cloudflare_proxy_browser`：反向——iOS / macOS 原生侧 `fushi/apple/FushiChallengeBrowser.swift` 还在注册，但 Dart 调用方随 Aidoku 移除（31680352e6）一起删掉了，清单条目在 Dart 侧无人使用（守卫 `knownDead` 白名单豁免）。
-- **[ ] ① 部分修复** — `floating_overlay`：已删（arch/platform-channels）：`floating_dict_main.dart`、`floating_dict_page.dart`、清单条目与 `FloatingDictService.initEngineGroup`，无行为变化。仍待定：`immersion_capture` 要么补 Windows 原生侧，要么删掉 Dart 半边与调用点（功能取舍，需拍板）；`cloudflare_proxy_browser` 的 Apple 原生侧随之删除或重新接上 Dart 调用方。
-- **[ ] ② 未加自动化测试** — 清单守卫 `platform_channel_manifest_guard_test.dart` 已要求「声明的平台都有原生侧」「每条 Dart 条目都有人用」「Android 每个自建引擎都经生成的绑定入口」；剩下两条修掉时同步改清单的 `platforms` 并从 `knownDead` 移除。
+- **[x] ① 已修复** — 三条都按「死的那半边删掉」收口（拍板台 c43R0eVh6a，2026-12-14）：
+  - `floating_overlay`：已删（arch/platform-channels）：`floating_dict_main.dart`、`floating_dict_page.dart`、清单条目与 `FloatingDictService.initEngineGroup`，无行为变化。
+  - `immersion_capture`：删 `ImmersionCaptureChannel`、`ImmersionCaptureResult.fromMap`、`mineImmersion` 里的调用分支与清单条目。那条分支每次都撞 `MissingPluginException` 后降级截图卡，删掉后没录到片段的来源直接走截图卡，出卡结果不变。文件里剩下的是录制片段转码与请求组装，改名 `fushi/lib/src/mining/immersion_capture.dart`。
+  - `cloudflare_proxy_browser`：删 `fushi/apple/FushiChallengeBrowser.swift`、iOS / macOS `AppDelegate` 的注册、两份 `project.pbxproj` 的引用、清单条目与只守这份 Swift 的 `apple_challenge_proxy_browser_guard_test.dart`。
+- **[x] ② 已加自动化测试** — `fushi/test/platform/platform_channel_manifest_guard_test.dart`：`validateChannelSpecs` 拒掉 `platforms` 为空的条目（「清单自检拒掉没有任何平台原生侧的通道」），只有 Dart 半边的通道登记不进清单；「清单里每条 Dart 条目都有人用」去掉 `knownDead` 豁免表，原生侧注册了而 Dart 无人调用的通道直接红。
 - **备注**：

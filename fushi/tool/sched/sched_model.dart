@@ -22,6 +22,24 @@ import '../test_flow/heavy_history.dart'
     show heavyBookFromPeaks, kHeavyMeasuredMaxSamples;
 import '../test_flow/heavy_worktree_key.dart';
 
+/// What a millisecond of run time on this machine costs next to one on a
+/// regular remote node ([SchedNode.timePrice]): a batch that may go
+/// elsewhere runs here only when this machine finishes it more than twice
+/// as fast as the best remote slot would, cold start included. This
+/// machine is the one the developer works on and the only node for what
+/// cannot leave it (builds, itests, `--here`), so its time is the dearest
+/// -- but it has a price, not a rank: before generation 46 placement
+/// compared finish times alone (and this machine, usually the fastest,
+/// took most single-unit jobs); a strict "remotes first" order instead
+/// sent a 3 s analyze to a cold remote for 23 s and a compile check to a
+/// node three times slower while this machine sat idle (review of #5182,
+/// decision pr5182b, 2026-12-14).
+const double kSchedLocalTimePrice = 2.0;
+
+/// The same for a standby remote ([SchedNode.standby]): between a regular
+/// remote and this machine.
+const double kSchedStandbyTimePrice = 1.5;
+
 /// The name of this machine's node. Every other node is a dist worker slot
 /// group named as in workers.local.json.
 const String kSchedLocalNode = 'local';
@@ -84,6 +102,27 @@ enum SchedPriority {
 /// know it ignores (its job queues as normal) instead of refusing the run.
 const String kSchedPriorityEnv = 'FUSHI_SCHED_PRIORITY';
 
+/// The environment variable that lowers a whole tool/local_gate.dart run to
+/// [SchedPriority.normal]: set to `normal` by the scheduler's automatic gate
+/// claim of an ordinary pull request (sched_auto_gate.dart), which must not
+/// push ahead of the dev sessions' jobs. Anything else, or nothing -- every
+/// run a person or a merge task starts, and the automatic claim of an
+/// `integ/*` pull request -- is [SchedPriority.gate].
+///
+/// A variable, not a flag, for the reason [kSchedPriorityEnv] is one: the
+/// daemon starts the gate of the checkout it is configured with, whose
+/// local_gate.dart may predate a flag and would refuse the run (exit 64);
+/// one that predates the variable runs at gate priority, as it always did.
+/// It can only lower: no value of it asks for more than a gate run has.
+const String kLocalGatePriorityEnv = 'FUSHI_LOCAL_GATE_PRIORITY';
+
+/// The priority of a local_gate.dart run started in [env]
+/// ([kLocalGatePriorityEnv]).
+SchedPriority localGatePriority(Map<String, String> env) =>
+    env[kLocalGatePriorityEnv] == SchedPriority.normal.name
+    ? SchedPriority.normal
+    : SchedPriority.gate;
+
 /// How a slot is named in every log line, note and status: the node and
 /// the slot counted from 1 (`self-linux#1`), the way a worker numbers its
 /// checkouts (`work`, `work-2`; the shim's `lock 1 ...`). Slots are 0-based
@@ -119,10 +158,25 @@ class SchedNode {
     this.busySlots = const <int>{},
     this.measuredMb = const <String, int>{},
     this.trialOnly = false,
+    this.standby = false,
   });
 
   final String name;
   bool get local => name == kSchedLocalNode;
+
+  /// A remote node its owner keeps in reserve (workers.local.json
+  /// `standby`): its time costs more than a regular remote's ([timePrice]).
+  final bool standby;
+
+  /// What a millisecond of a batch's run here costs, in milliseconds on a
+  /// regular remote node: [kSchedLocalTimePrice] for this machine,
+  /// [kSchedStandbyTimePrice] for a [standby] remote, 1 for the rest. The
+  /// one number by which placement prefers one class of node to another
+  /// (sched_policy.dart _cost): every choice between slots compares
+  /// estimated run times at these prices, so a dearer node takes a batch
+  /// exactly when it is faster by more than its price.
+  double get timePrice =>
+      local ? kSchedLocalTimePrice : (standby ? kSchedStandbyTimePrice : 1.0);
   final DistPlatform platform;
   final Set<String> capabilities;
 

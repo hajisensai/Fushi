@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "L'hôte n'a aucun fournisseur IA utilisable (ou celui choisi a été supprimé). Configurez-en un sur l'hôte",
   "ai_error_relay_operation_unsupported": "Les fournisseurs de l'hôte d'interconnexion ne peuvent pas faire cela (seules les requêtes de chat sont transmises)",
   "ai_error_relay_unavailable": "Cet appareil ne peut pas joindre les hôtes d'interconnexion pour l'IA",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "La clé API a été refusée",
   "ai_error_unsupported_protocol": "Le protocole de ce fournisseur n'a pas de point de terminaison de transcription (utilisez un fournisseur compatible OpenAI)",
   "ai_feature_acquire": "Téléchargement par IA",

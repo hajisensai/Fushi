@@ -15,6 +15,8 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart'
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_name_referents.dart';
+import 'package:fushi_engine/tts/cast/cast_name_referent_pass.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:just_audio/just_audio.dart';
@@ -36,7 +38,9 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
+import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_line_editor.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_name_referents.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -132,6 +136,8 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
 
   /// 已出音频、但按当前替换表 / 人名读法该念的文字已变的句子（载入与改表后重算）。
   List<MangaSpokenTextChange> _readingChanges = const <MangaSpokenTextChange>[];
+  int _pendingReferents = 0;
+  bool _resolvingReferents = false;
   CastVoicingLedger _ledger = CastVoicingLedger();
   List<TtsVoicePreset> _presets = const <TtsVoicePreset>[];
   String? _basePresetId;
@@ -207,8 +213,83 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
       _loading = false;
       if (volume?.series == null) _volumeOnly = true;
       _readingChanges = _computeReadingChanges();
+      _pendingReferents = _computePendingReferents();
     });
   }
+
+  /// 本卷里含「几个角色共用的名字写法」、还没判定指的是谁的句子数。
+  int _computePendingReferents() {
+    final MangaAudioVolume? volume = _volume;
+    return volume == null
+        ? 0
+        : pendingMangaNameReferents(
+            script: volume.script,
+            pageBlocks: volume.pageBlocks,
+          ).length;
+  }
+
+  /// 让 AI 判定这些句子里的名字指的是谁并存进演出稿；之后念的文字变了的句子进
+  /// 「读法变了的台词」。
+  Future<void> _resolveNameReferents(MangaAudioVolume volume) async {
+    if (_resolvingReferents || _busy) return;
+    setState(() => _resolvingReferents = true);
+    final CastNameReferentSummary done;
+    try {
+      done = await resolveMangaVolumeNameReferents(widget.appModel, volume);
+    } on Exception catch (e, stack) {
+      // 只接运行期失败（存储 / 网络）；没装载就读偏好这类编程错误照常抛出，不改道。
+      ErrorLogService.instance.log('MangaAudioStudio.nameReferents', e, stack);
+      FushiToast.show(msg: t.audiobook_studio_failure_internal);
+      return;
+    } finally {
+      if (mounted) setState(() => _resolvingReferents = false);
+    }
+    final String? failure = done.failure;
+    FushiToast.show(
+      msg: switch (failure) {
+        null => t.tts_name_referents_done(
+          resolved: done.resolved,
+          asked: done.asked,
+        ),
+        kMangaNameReferentNoProvider => t.manga_audio_error_no_provider,
+        kMangaNameReferentStale => t.manga_audio_review_conflict,
+        final String code => t.tts_name_referents_failed(
+          code: aiFailureText(code),
+        ),
+      },
+    );
+    if (!mounted) return;
+    if (failure == kMangaNameReferentStale) {
+      await _reload();
+      return;
+    }
+    setState(() {
+      _readingChanges = _computeReadingChanges();
+      _pendingReferents = _computePendingReferents();
+    });
+  }
+
+  Widget _nameReferentsSection(MangaAudioVolume volume) =>
+      AdaptiveSettingsSection(
+        key: const ValueKey<String>('manga-audio-name-referents'),
+        title: t.tts_substitutions_title,
+        children: <Widget>[
+          AdaptiveSettingsRow(
+            key: const ValueKey<String>('manga-audio-name-referents-resolve'),
+            icon: FushiIcons.person,
+            showIcon: true,
+            title: t.tts_name_referents_pending(n: _pendingReferents),
+            titleMaxLines: 3,
+            subtitle: _resolvingReferents
+                ? t.tts_name_referents_running
+                : t.tts_name_referents_hint,
+            subtitleMaxLines: 4,
+            onTap: _resolvingReferents || _busy
+                ? null
+                : () => unawaited(_resolveNameReferents(volume)),
+          ),
+        ],
+      );
 
   List<MangaSpokenTextChange> _computeReadingChanges() {
     final MangaAudioVolume? volume = _volume;
@@ -498,13 +579,21 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
             if (fresh.title.isEmpty) fresh.title = series.title;
             volume.series = fresh;
             volume.script.series = fresh.voices;
-            volume.script.substitutions = fresh.substitutions;
+            volume.script.useSeriesText(
+              substitutions: fresh.substitutions,
+              roster: fresh.roster,
+            );
             return fresh.substitutions;
           },
         ),
       ),
     );
-    if (mounted) setState(() => _readingChanges = _computeReadingChanges());
+    if (mounted) {
+      setState(() {
+        _readingChanges = _computeReadingChanges();
+        _pendingReferents = _computePendingReferents();
+      });
+    }
   }
 
   Widget _seriesSection(BuildContext context, MangaAudioVolume volume) {
@@ -852,6 +941,8 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
       _voiceSection(volume),
       _retrySection(volume),
       _unvoicedSection(volume),
+      if (_resolvingReferents || _pendingReferents > 0)
+        _nameReferentsSection(volume),
       if (_readingChanges.isNotEmpty) _readingChangesSection(),
       AdaptiveSettingsSection(
         key: const ValueKey<String>('manga-audio-lines-header'),

@@ -435,8 +435,10 @@ abstract final class NativeLibraryLoader {
     return null;
   }
 
-  /// 进程是不是测试宿主（`dart test` / `dart run` / `flutter test`）。只有它才去仓库里找 prebuilt：
-  /// 正式 app 与服务端不能从当前目录的上级加载库（DLL 投毒面）。
+  /// 进程是不是测试宿主（`dart test` / `dart run` / `flutter test`，以及测试直接用 SDK 的
+  /// `dartvm` 跑的 kernel 快照子进程——`dart` 在 SDK 里是启动器，VM 本体是同目录的 `dartvm`，
+  /// 见各包 `test/support/compiled_script.dart`）。只有它才去仓库里找 prebuilt：正式 app 与
+  /// 服务端不能从当前目录的上级加载库（DLL 投毒面）；两者都不以 `dartvm` 身份运行。
   static bool isTestHost(String executablePath) {
     final String base = executablePath
         .split(RegExp(r'[\\/]'))
@@ -444,6 +446,8 @@ abstract final class NativeLibraryLoader {
         .toLowerCase();
     return base == 'dart' ||
         base == 'dart.exe' ||
+        base == 'dartvm' ||
+        base == 'dartvm.exe' ||
         base == 'flutter_tester' ||
         base == 'flutter_tester.exe';
   }

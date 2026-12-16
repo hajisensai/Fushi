@@ -64,7 +64,7 @@ abstract final class RestorePointOps {
     required: true,
   );
 
-  static const OpParam receivedExportTo = OpParam.string(
+  static const OpParam receivedExportTo = OpParam.writePath(
     'to',
     description:
         'Absolute path on this device to write the backup to: an existing '
@@ -74,7 +74,8 @@ abstract final class RestorePointOps {
   );
 
   /// 导出收到的一份备份：与还原点页「从其他设备收到的备份 › 导出」同一份 zip（界面版只多一步另存为 /
-  /// 分享面板）。写出一个新文件；撤销删掉它写的那个文件。
+  /// 分享面板）。写出一个新文件；撤销删掉它写的那个文件。整库数据会落到调用方指定的任意绝对路径
+  /// （可能是同步盘 / 共享目录），所以执行前必须让用户确认路径（2026-12-14 拍板）。
   static const OpSpec receivedExport = OpSpec(
     id: 'backup.received.export',
     method: 'POST',
@@ -83,8 +84,10 @@ abstract final class RestorePointOps {
         'Copy one backup another device copied to this Interconnect host to a '
         'file on this device (same zip as Restore points › Received from '
         'other devices › Export). Never overwrites; undo deletes the file it '
-        'wrote.',
+        'wrote. The backup holds the whole library and can land anywhere on '
+        'this device, so the user confirms the destination path first.',
     risk: OpRisk.write,
+    confirm: true,
     params: <OpParam>[receivedDevice, receivedExportId, receivedExportTo],
   );
 

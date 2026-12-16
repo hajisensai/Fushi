@@ -147,7 +147,7 @@ extension _FushiSyncServerPluginRelay on FushiSyncServer {
         ? null
         : _pluginRelayTickets.lookup(ticket);
     if (entry == null) return null;
-    if (!await _isPairedPeerToken(entry.peerToken) ||
+    if (await _pairedPeerIdentity(entry.peerToken) == null ||
         !await _isPluginRelayOwner(entry.peerToken)) {
       return null;
     }

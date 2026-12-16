@@ -35,10 +35,12 @@ void main() {
         ('FreqSort', 'FrequencyRank'),
         ('MiscInfo', 'Source'),
         (null, 'SentenceTranslation'),
+        (null, 'IsClozeCard'),
       ],
     );
     expect(LapisNoteType.fields.length, 22);
-    expect(FushiCardNoteType.fields.last, 'SentenceTranslation');
+    // 新字段只追加在末尾（存量字段的 ord 与 Anki 里的字段顺序不动）。
+    expect(FushiCardNoteType.fields.last, 'IsClozeCard');
   });
 
   test('default mappings (placeholder wire names) are frozen', () {

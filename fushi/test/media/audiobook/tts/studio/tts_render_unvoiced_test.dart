@@ -58,6 +58,28 @@ void main() {
       expect(ttsFailureIsPerLine(StateError('bug')), isFalse);
     });
 
+    test(
+      'every failure code has a declared scope that decides placeholders',
+      () {
+        const Set<TtsFailureCode> taskLevel = <TtsFailureCode>{
+          TtsFailureCode.notConfigured,
+          TtsFailureCode.unauthorized,
+          TtsFailureCode.rateLimited,
+          TtsFailureCode.unsupportedParameter,
+          TtsFailureCode.quotaExceeded,
+          TtsFailureCode.planRequired,
+          TtsFailureCode.cancelled,
+        };
+        for (final TtsFailureCode code in TtsFailureCode.values) {
+          expect(
+            ttsFailureIsPerLine(TtsFailure(code)),
+            !taskLevel.contains(code),
+            reason: '${code.name}: 任务级失败不能写静音占位，单句失败可以',
+          );
+        }
+      },
+    );
+
     test('codes recorded in the ledger', () {
       expect(
         ttsUnvoicedCode(const TtsFailure(TtsFailureCode.rejected, 'bad')),

@@ -81,7 +81,7 @@ const Set<String> kDictionarySurfaceDropExtensions = <String>{
 ///
 /// - `mokuro`：mokuro v0.2+ 的 OCR 结果文件（+ 同级图片），走 `MangaImporter`；
 /// - `cbz`：ZIP 图片压缩包，走 `MangaArchiveImporter`；
-/// - `cbr` / `rar` / `cb7`：7-Zip 解包的图片压缩包（Windows 发布包自带）。
+/// - `cbr` / `rar` / `cb7`：RAR / 7z 图片压缩包，由原生库解（五端都有）。
 ///
 /// 不含 `zip`：它同时是词典包扩展名，光看扩展名分不出「一包页图」还是 Yomitan
 /// 词典包，故走 [kDragImageArchiveProbeExtensions] + `isImageArchive` 注入判据。
@@ -133,7 +133,7 @@ const Set<String> kDragMangaSurfaceDirectExtensions = <String>{'pdf'};
 ///
 /// `.zip` 同时可能是页图漫画包、Yomitan 词典包、一批 EPUB / TXT；`.rar` 同时可能是漫画包
 /// 和一批书。判据由调用方注入（widget 层传 `probeDroppedBookArchives` 的结果，即引擎
-/// `looksLikeBookArchive`：zip 读中央目录、rar 经 7-Zip 列目录），分类层不碰文件系统；
+/// `looksLikeBookArchive`：zip 读中央目录、rar 由原生库列条目名），分类层不碰文件系统；
 /// 判据缺席时维持原分类（zip → 词典包、rar → 漫画包），词典页等不注入判据的落点行为不变。
 /// 判定顺序在页图判据之后：一包页图仍归漫画（拍板 83Fe7zQbhv）。
 const Set<String> kDragBookArchiveProbeExtensions = <String>{'zip', 'rar'};

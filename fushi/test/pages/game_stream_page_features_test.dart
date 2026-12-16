@@ -96,6 +96,54 @@ void main() {
     );
   });
 
+  testWidgets('settings sheet: the game text switch reports on save only, and '
+      'is absent when the caller has no panel to switch', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(900, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final List<bool> changes = <bool>[];
+    bool? panel = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (BuildContext context) => TextButton(
+            onPressed: () => showGameStreamSettingsSheet(
+              context,
+              initial: const GameStreamVideoSettings(),
+              lookupPanelVisible: panel,
+              onLookupPanelVisibleChanged: changes.add,
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text(t.game_stream_settings_lookup_panel), findsOneWidget);
+    await tester.tap(find.byKey(GameStreamSettingsSheet.lookupPanelKey));
+    await tester.pumpAndSettle();
+    expect(changes, isEmpty, reason: 'Nothing is applied before Save');
+    await tester.tap(find.byKey(GameStreamSettingsSheet.saveKey));
+    await tester.pumpAndSettle();
+    expect(changes, <bool>[false]);
+
+    // Saved without touching the switch: no report.
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(GameStreamSettingsSheet.saveKey));
+    await tester.pumpAndSettle();
+    expect(changes, <bool>[false]);
+
+    panel = null;
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(GameStreamSettingsSheet.lookupPanelKey), findsNothing);
+  });
+
   testWidgets('settings sheet returns the edited parameters', (
     WidgetTester tester,
   ) async {

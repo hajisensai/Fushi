@@ -134,6 +134,19 @@ void main() {
       expect(r.term, startsWith('She'));
     });
 
+    // BUG-6169：点缩合形撇号后半截（She's 的 s / don’t 的 t）从整个缩合形起查，
+    // 法语省音的实词后半截（l’homme 的 homme）不退。
+    test('点缩合形撇号后半截：起点退到整个缩合形的词首', () {
+      expect(subtitleLookupSpan("She's not going", 4).start, 0);
+      expect(subtitleLookupSpan('I don’t know', 6), (
+        start: 2,
+        term: 'don’t know',
+      ));
+      expect(subtitleLookupSpan('they’re here', 6).start, 0);
+      expect(subtitleLookupSpan('you shouldn’t’ve', 15).start, 4);
+      expect(subtitleLookupSpan('l’homme est', 3).start, 2);
+    });
+
     test('点第二个词：起点是该词词首', () {
       final ({int start, String term}) r = subtitleLookupSpan('hello world', 8);
       expect(r.start, 6);

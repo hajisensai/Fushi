@@ -627,11 +627,7 @@ class _MangaToolbarPreview extends StatelessWidget {
             children: <Widget>[
               FushiFloatingTopBar(
                 leading: <FushiToolbarItem>[
-                  FushiToolbarItem(
-                    icon: FushiIcons.back,
-                    label: t.back,
-                    onPressed: null,
-                  ),
+                  fushiBackToolbarItem(context, label: t.back, inert: true),
                 ],
                 title: t.manga_reader_control_zone_top,
                 titleBacking: true,

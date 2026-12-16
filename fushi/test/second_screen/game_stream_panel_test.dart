@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/game_stream_button_profile.dart';
+import 'package:fushi/src/models/game_stream_lookup_layout.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/pages/implementations/game_stream_companion_page.dart';
 import 'package:fushi/src/pages/implementations/game_stream_page.dart';
@@ -217,6 +218,7 @@ class _Harness {
     GameStreamSecondScreen secondScreen = GameStreamSecondScreen.auto,
     FushiGameStreamReceiver? receiver,
     GameStreamVideoSettings settings = const GameStreamVideoSettings(),
+    GameStreamLookupLayout lookupLayout = const GameStreamLookupLayout(),
   }) async {
     tester.view.physicalSize = const Size(1280, 900);
     tester.view.devicePixelRatio = 1;
@@ -259,6 +261,7 @@ class _Harness {
           videoPlaceholder: const Text('frame'),
           receiver: receiver,
           settings: settings,
+          lookupLayout: lookupLayout,
           companionDisplay: fake,
           secondScreen: secondScreen,
           onSecondScreenChanged: (GameStreamSecondScreen value) =>
@@ -529,16 +532,23 @@ void main() {
     Future<bool> sliderShown(WidgetTester tester) async {
       await tester.tap(find.byTooltip(t.game_stream_settings_title));
       await _pumpFrames(tester);
-      await tester.drag(
-        find
-            .descendant(
-              of: find.byType(GameStreamSettingsSheet),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-        const Offset(0, -2000),
-      );
-      await _pumpFrames(tester);
+      // The slider is the sheet's last row and the list builds lazily, so its
+      // real extent is only known once the last rows are built: go to the end
+      // until the end stops moving.
+      final ScrollPosition list = tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(GameStreamSettingsSheet),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position;
+      do {
+        list.jumpTo(list.maxScrollExtent);
+        await _pumpFrames(tester);
+      } while (list.pixels < list.maxScrollExtent);
       final bool shown = find
           .byKey(GameStreamSettingsSheet.volumeKey)
           .evaluate()
@@ -587,6 +597,21 @@ void main() {
       expect(track.enabled, isTrue);
       expect(await sliderShown(tester), isFalse);
     });
+  });
+
+  testWidgets('game text off: no panel on the second display either, and '
+      'turning it on puts it there', (WidgetTester tester) async {
+    final _Harness h = await _Harness.pump(
+      tester,
+      lookupLayout: const GameStreamLookupLayout(panelVisible: false),
+    );
+    expect(h.display.shown, isEmpty);
+    expect(find.byKey(GameStreamPage.transcriptKey), findsNothing);
+    expect(tester.getSize(find.byKey(GameStreamPage.videoKey)).width, 1280);
+
+    await tester.tap(find.byTooltip(t.game_stream_lookup_toggle));
+    await tester.pumpAndSettle();
+    expect(h.display.shown, <int>[_bottomScreen.id]);
   });
 
   testWidgets('setting Off keeps everything on this screen and is saved', (

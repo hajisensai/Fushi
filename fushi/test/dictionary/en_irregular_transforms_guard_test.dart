@@ -120,4 +120,29 @@ void main() {
     expect(wholeWord['better'], 'good');
     expect(wholeWord['people'], 'person');
   });
+
+  // BUG-6178：blocksRegular 组的整词 from 挡掉同类后缀规则（has 不再被 -s 剥成 ha）。
+  // 只给一读的不规则组打；真有两读的不打——不规则复数（axes 也是 axe 的复数）、en.json 的
+  // 双写拼写例外（putting 也是 put 的 -ing）。引擎对未知键静默忽略，标记位置钉在这里。
+  test('blocksRegular marks the single-reading irregular groups only', () {
+    final Set<String> flagged = <String>{};
+    for (final MapEntry<String, dynamic> group
+        in (irregular['transforms'] as Map<String, dynamic>).entries) {
+      if ((group.value as Map<String, dynamic>)['blocksRegular'] == true) {
+        flagged.add(group.key);
+      }
+    }
+    expect(flagged, <String>{
+      'irregular past',
+      'irregular past participle',
+      'irregular past/participle',
+      'irregular present',
+      'negative contraction',
+      'irregular comparative',
+      'irregular superlative',
+    });
+    for (final dynamic t in (en['transforms'] as Map<String, dynamic>).values) {
+      expect((t as Map<String, dynamic>)['blocksRegular'], isNot(true));
+    }
+  });
 }

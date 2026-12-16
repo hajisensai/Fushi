@@ -50,6 +50,8 @@ import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/interconnect_link_pairing.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
     show withoutInterconnectHost;
+import 'package:fushi/src/sync/manual_sync_preflight.dart'
+    show startManualSyncWhenRunnable;
 import 'package:fushi/src/sync/manual_sync_ui.dart'
     show runManualSyncWithFeedback;
 import 'package:fushi/src/sync/sync_conflict_decider.dart'
@@ -58,12 +60,9 @@ import 'package:fushi/src/sync/sync_auto_trigger.dart'
     show
         ManualSyncOutcome,
         SyncAssetChannelScope,
-        SyncChannel,
         enabledSyncChannelBackends,
         lastFullSweepOutcome,
-        syncAssetChannelScopeOf,
-        syncInProgress,
-        syncModuleGate;
+        syncInProgress;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show
@@ -874,41 +873,19 @@ List<CtlRoute> _syncRoutes(OpContext context) => <CtlRoute>[
             policy,
             tempDir: context.appModel.temporaryDirectory,
           );
-    // 模块门（同步层唯一真值 [syncModuleGate]）：模块关着不开跑，说清楚原因，而不是
-    // 让 detached 模式回一句 started 再静默以 moduleDisabled 收场。
-    if (!syncModuleGate.isOpen) {
-      throw const CtlFailure.rejected('「同步与备份」模块已关闭，先在设置 → 功能模块里打开');
-    }
-    if (syncInProgress.value) {
-      throw const CtlFailure.conflict('已有同步在进行中');
-    }
-    final AppModel appModel = context.appModel;
-    if (only != null) {
-      // 指定了没启用的通道：说清楚，而不是让它静默以「没配置」收场。
-      final Set<SyncAssetChannelScope> enabled = <SyncAssetChannelScope>{
-        for (final SyncChannel channel in await enabledSyncChannelBackends(
-          SyncRepository(appModel.database),
-        ))
-          syncAssetChannelScopeOf(channel),
-      };
-      final List<String> missing = <String>[
-        for (final SyncAssetChannelScope s in only)
-          if (!enabled.contains(s)) s.name,
-      ];
-      if (missing.isNotEmpty) {
-        throw CtlFailure.rejected(
-          '这些通道没有启用：${missing.join(', ')}（sync ls 查看可用通道）',
-        );
-      }
-    }
-    final BuildContext ui = await _uiContext(context);
-    if (!ui.mounted) throw const CtlFailure.conflict('主界面还没就绪，稍后再试');
-    final Future<ManualSyncOutcome> run = runManualSyncWithFeedback(
-      context: ui,
-      appModel: appModel,
+    // 模块门 / 在飞 / 通道启用 / 唤前台取主界面：与设置行「传输 ▾」的 config run
+    // 同一组前置检查（[startManualSyncWhenRunnable]）。
+    final Future<ManualSyncOutcome> run = (await startManualSyncWhenRunnable(
+      appModel: () => context.appModel,
+      focusMainWindow: context.focusMainWindow,
       onlyChannels: only,
-      conflictDecider: decider,
-    );
+      start: (BuildContext ui) => runManualSyncWithFeedback(
+        context: ui,
+        appModel: context.appModel,
+        onlyChannels: only,
+        conflictDecider: decider,
+      ),
+    )).outcome;
     if (call.optBool('wait') != true && policy != SyncConflictPolicy.ask) {
       _runDetached('sync.run', () => run);
       return <String, Object?>{

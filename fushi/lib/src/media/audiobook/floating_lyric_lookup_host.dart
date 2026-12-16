@@ -28,7 +28,8 @@ class FloatingLyricLookupRequest {
   final int index;
 
   /// 这次查词替哪个模块弹（拍板台 8ldy3d8XFA）：音乐桌面歌词 = [ModuleId.music]（它会
-  /// 因查词暂停音乐）；有声书悬浮字幕（app 级、不暂停）/ 悬浮球 / 截屏识字 / 剪贴板等
+  /// 因查词暂停音乐）；有声书悬浮字幕（app 级；按「查词时暂停」按住听书，账在会话的控制器上，
+  /// 与这里的归行无关）/ 悬浮球 / 截屏识字 / 剪贴板等
   /// 为 null（归查词那行、停靠听非模块宿主开关）。宿主据此决定「制卡后行为」听哪一行。
   final ModuleId? hostModule;
 

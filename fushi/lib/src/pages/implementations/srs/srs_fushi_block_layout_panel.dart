@@ -12,6 +12,7 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/mining/card_type_label.dart' show cardTypeLabel;
 import 'package:fushi/src/srs/srs_fushi_card_items.dart'
     show srsHtmlFragmentProbe;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
@@ -58,7 +59,17 @@ String _optionLabel(String name) => switch (name) {
   kFushiOptExpand => t.srs_fushi_opt_expand,
   kFushiOptLabel => t.srs_fushi_opt_label,
   kFushiOptStrokes => t.srs_fushi_opt_strokes,
+  kFushiOptCard => t.srs_fushi_opt_card,
   _ => name,
+};
+
+/// 选择型选项 [name] 的取值 [value] 的显示名（空值 = 默认）。
+String _choiceLabel(String name, String value) => switch (name) {
+  kFushiOptCard => switch (CardType.tryParse(value)) {
+    final CardType type => cardTypeLabel(type),
+    null => t.srs_fushi_opt_card_follow,
+  },
+  _ => value,
 };
 
 String _styleLabel(FushiCardFieldStyle s) => switch (s) {
@@ -381,17 +392,31 @@ class _SrsFushiBlockLayoutPanelState extends State<SrsFushiBlockLayoutPanel> {
     final List<Widget> children = switch (item) {
       FushiCardBlockItem(:final Enum block) => <Widget>[
         for (final FushiCardBlockOption o in fushiCardBlockOptions(block))
-          if (o.kind == FushiCardOptionKind.toggle)
-            FushiSwitchListTile(
+          switch (o.kind) {
+            FushiCardOptionKind.toggle => FushiSwitchListTile(
               key: ValueKey<String>('srs-fushi-layout-$key-opt-${o.name}'),
               title: Text(_optionLabel(o.name)),
               value: item.flag(o.name),
               onChanged: (bool v) => _update(
                 () => e.item = item.withOption(o.name, v ? '1' : '0'),
               ),
-            )
-          else
-            FushiTextField(
+            ),
+            FushiCardOptionKind.choice => GamepadMenuDropdown<String>(
+              key: ValueKey<String>('srs-fushi-layout-$key-opt-${o.name}'),
+              label: _optionLabel(o.name),
+              entries: <GamepadDropdownEntry<String>>[
+                for (final String v in <String>[o.defaultValue, ...o.choices])
+                  (value: v, label: _choiceLabel(o.name, v)),
+              ],
+              selected: item.text(o.name),
+              onChanged: (String v) => _update(
+                () => e.item = (e.item as FushiCardBlockItem).withOption(
+                  o.name,
+                  v,
+                ),
+              ),
+            ),
+            FushiCardOptionKind.text => FushiTextField(
               key: ValueKey<String>('srs-fushi-layout-$key-opt-${o.name}'),
               labelText: _optionLabel(o.name),
               initialValue: item.text(o.name),
@@ -402,6 +427,7 @@ class _SrsFushiBlockLayoutPanelState extends State<SrsFushiBlockLayoutPanel> {
                 ),
               ),
             ),
+          },
       ],
       FushiCardFieldItem() => <Widget>[
         GamepadMenuDropdown<String>(

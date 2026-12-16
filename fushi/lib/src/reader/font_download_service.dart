@@ -206,8 +206,10 @@ class FontDownloadService {
       final String family = uri.queryParameters['family']!.replaceAll(' ', '_');
       return '$family.zip';
     }
+    // [Uri.pathSegments] 已经 percent 解码过；再解一次会把字面 `%` 的文件名
+    // （`a%2520.ttf` → `a .ttf`）解错，或在 `%` 后不是转义时抛错。
     if (uri.pathSegments.isNotEmpty) {
-      return Uri.decodeComponent(uri.pathSegments.last);
+      return uri.pathSegments.last;
     }
     return 'font_${DateTime.now().millisecondsSinceEpoch}';
   }
@@ -219,7 +221,7 @@ class FontDownloadService {
 
   /// 把 [src] 导入字体目录。
   ///
-  /// - 压缩包（zip / 7z 按魔数判，rar 交 7-Zip；含加密包）→ 经 [ArchiveUnpacker]
+  /// - 压缩包（zip / 7z / rar 按魔数判；含加密包）→ 经 [ArchiveUnpacker]
   ///   解出其中所有字体条目；给了 [overrideName] 时只挑一个（优先 `regular` /
   ///   `[wght]` 那一份）并以 [overrideName] 命名。解不开抛 [ArchiveUnpackException]。
   /// - 字体文件（按 [fileName] 扩展名或魔数判）→ 复制为
@@ -235,7 +237,7 @@ class FontDownloadService {
   }) async {
     final String ext = p.extension(fileName).toLowerCase();
     final String? detected = await detectFontExtension(src);
-    if (detected == null && await _isArchive(src, ext)) {
+    if (detected == null && await _isArchive(src)) {
       return _extractFontsFromArchive(src, overrideName: overrideName);
     }
     if (kFontFileExtensions.contains(ext)) {
@@ -292,10 +294,9 @@ class FontDownloadService {
     return family == null || family.isEmpty ? fallback : family;
   }
 
-  /// [src] 是不是解包点认得的压缩包（zip / 7z 按魔数，rar 按魔数或扩展名）。条目表
-  /// 坏的包也算——交给解包点报它自己的错，不当成「不是字体」。
-  Future<bool> _isArchive(File src, String ext) async {
-    if (kRarArchiveExtensions.contains(ext)) return true;
+  /// [src] 是不是解包点认得的压缩包（zip / 7z / rar，按魔数）。条目表坏的包也算——
+  /// 交给解包点报它自己的错，不当成「不是字体」。
+  Future<bool> _isArchive(File src) async {
     try {
       return (await _archiveUnpacker.probe(src.path)).format !=
           FfcArchiveFormat.unknown;
