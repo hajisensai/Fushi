@@ -95,6 +95,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'ci_config_candidates.dart' show selectCiConfigGuards;
 import 'sched/sched_client.dart';
 import 'sched/sched_entry.dart';
 import 'test_flow/ci_workflows.dart';
@@ -539,10 +540,15 @@ Future<void> main(List<String> args) async {
     if (pattern == null) {
       _fail('ci-config-gate.yml: no `grep -rlE` pattern in its guard step');
     }
-    byCiConfig.addAll(<String>[
-      for (final MapEntry<String, String> t in testSources.entries)
-        if (pattern.hasMatch(t.value)) t.key,
-    ]);
+    byCiConfig.addAll(
+      selectCiConfigGuards(
+        root,
+        testSources.keys.where(
+          (String path) => pattern.hasMatch(testSources[path]!),
+        ),
+        testSources,
+      ),
+    );
     if (byCiConfig.length < 40) {
       _fail(
         'ci-config-gate guard enumeration found ${byCiConfig.length} test '

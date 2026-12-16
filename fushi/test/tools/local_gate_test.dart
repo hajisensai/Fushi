@@ -257,38 +257,164 @@ void main() {
       );
     });
 
-    test('cancels the unfinished runs of that branch only', () {
-      expect(
-        hostedRunsToCancel(<Map<String, dynamic>>[
-          <String, dynamic>{
-            'databaseId': 1,
-            'status': 'queued',
-            'headBranch': 'b',
+    const String repo = 'owner/project';
+    const String branch = 'topic';
+    const LocalGateOptions pr = LocalGateOptions(pr: 12, repo: repo);
+    Map<String, dynamic> run(int id, [String status = 'queued']) =>
+        <String, dynamic>{
+          'id': id,
+          'status': status,
+          'event': 'pull_request',
+          'head_branch': branch,
+          'head_sha': sha,
+          'head_repository': <String, dynamic>{'full_name': repo},
+          'pull_requests': <Map<String, int>>[
+            <String, int>{'number': 12},
+          ],
+        };
+
+    test(
+      'only unfinished runs bound to this repo, PR, branch and checked commit',
+      () {
+        expect(
+          hostedRunsToCancel(
+            <dynamic>[
+              run(1),
+              run(2, 'in_progress'),
+              run(3, 'completed'),
+              run(4, 'waiting'),
+              run(5, 'pending'),
+              run(6)..['head_branch'] = 'other',
+              run(7)..['head_sha'] = 'f' * 40,
+              run(8)..['event'] = 'push',
+              run(9)..['event'] = 'workflow_dispatch',
+              run(10)
+                ..['head_repository'] = <String, String>{
+                  'full_name': 'fork/project',
+                },
+              run(11)..['pull_requests'] = <dynamic>[],
+              run(12)
+                ..['pull_requests'] = [
+                  {'number': 13},
+                ],
+              run(13)
+                ..['pull_requests'] = [
+                  {'number': 12},
+                  {'number': 13},
+                ],
+              run(14)..remove('status'),
+              run(15)..remove('head_sha'),
+              run(16)..remove('head_repository'),
+              run(17)..remove('id'),
+              null,
+            ],
+            repo: repo,
+            branch: branch,
+            sha: sha,
+            pr: 12,
+          ),
+          <int>[1, 2, 4, 5],
+        );
+      },
+    );
+
+    test(
+      'no cancellation without a verified gate and an explicit local PR',
+      () async {
+        final List<List<String>> calls = <List<String>>[];
+        Future<void> check(
+          LocalGateOptions options, {
+          bool fork = false,
+          bool verified = true,
+        }) => cancelVerifiedHostedRuns(
+          options: options,
+          sha: sha,
+          branch: branch,
+          fork: fork,
+          verified: verified,
+          gh: (List<String> args) async {
+            calls.add(args);
+            return ProcessResult(
+              1,
+              0,
+              jsonEncode({
+                'workflow_runs': [run(1), run(2)..['head_sha'] = '1' * 40],
+              }),
+              '',
+            );
           },
-          <String, dynamic>{
-            'databaseId': 2,
-            'status': 'in_progress',
-            'headBranch': 'b',
-          },
-          <String, dynamic>{
-            'databaseId': 3,
-            'status': 'completed',
-            'headBranch': 'b',
-          },
-          <String, dynamic>{
-            'databaseId': 4,
-            'status': 'queued',
-            'headBranch': 'other',
-          },
-          <String, dynamic>{
-            'databaseId': 5,
-            'status': 'waiting',
-            'headBranch': 'b',
-          },
-        ], 'b'),
-        <int>[1, 2, 5],
-      );
-    });
+        );
+        await check(pr, verified: false);
+        await check(pr, fork: true);
+        await check(const LocalGateOptions(ref: branch));
+        await check(const LocalGateOptions(pr: 12, cancelHosted: false));
+        await check(const LocalGateOptions(pr: 12, postStatus: false));
+        await check(const LocalGateOptions(pr: 12, dryRun: true));
+        expect(calls, isEmpty);
+        await check(pr);
+        expect(calls, <List<String>>[
+          <String>[
+            'api',
+            'repos/$repo/actions/runs?event=pull_request&head_sha=$sha&per_page=100',
+          ],
+          <String>['run', 'cancel', '1', '--repo', repo],
+        ]);
+      },
+    );
+
+    test(
+      'a failed or malformed Actions listing never issues a cancellation',
+      () async {
+        for (final ProcessResult response in <ProcessResult>[
+          ProcessResult(
+            1,
+            1,
+            jsonEncode({
+              'workflow_runs': [run(7)],
+            }),
+            'offline',
+          ),
+          ProcessResult(1, 0, 'not JSON', ''),
+          ProcessResult(1, 0, '{}', ''),
+        ]) {
+          int calls = 0;
+          await cancelVerifiedHostedRuns(
+            options: pr,
+            sha: sha,
+            branch: branch,
+            fork: false,
+            verified: true,
+            gh: (List<String> args) async {
+              calls++;
+              expect(args.first, 'api');
+              return response;
+            },
+          );
+          expect(calls, 1);
+        }
+      },
+    );
+
+    test(
+      'concurrent claims share one head read; no stale work after a confirmed move',
+      () async {
+        final List<String?> heads = <String?>[sha, null, 'not a SHA', '1' * 40];
+        final UnitHeadCheck check = UnitHeadCheck(
+          sha,
+          () async => heads.removeAt(0),
+        );
+        expect(
+          await Future.wait(<Future<bool>>[check.moved(), check.moved()]),
+          <bool>[false, false],
+        );
+        expect(heads, hasLength(3));
+        expect(await check.moved(), isFalse);
+        expect(await check.moved(), isFalse);
+        expect(await check.moved(), isTrue);
+        expect(await check.moved(), isTrue);
+        expect(heads, isEmpty);
+      },
+    );
   });
 
   group('judgeDistTest', () {
