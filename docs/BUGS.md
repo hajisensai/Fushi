@@ -44,10 +44,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5422 条。点号进各自文件。
+> 共 5423 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6224](bugs/BUG-6224-continuous-window-axis.md) | ✅ | ✅ | 连续阅读跨视口长文本用错末边计数轴 |
 | [BUG-6218](bugs/BUG-6218-server-lock-test-jit-compile-in-test-budget.md) | ✅ | ✅ | server-lock-test-jit-compile-in-test-budget |
 | [BUG-6217](bugs/BUG-6217-headword-supersede-test-assumes-engine-idle.md) | ✅ | ✅ | headword-supersede-test-assumes-engine-idle |
 | [BUG-6216](bugs/BUG-6216-music-materializer-stale-eviction-deletes-newest.md) | ✅ | ✅ | music-materializer-stale-eviction-deletes-newest |
