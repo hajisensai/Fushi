@@ -66,6 +66,7 @@ jobs:
       gpu: ${{ steps.gpu.outputs.run }}
       suite_timings: ${{ steps.resolve.outputs.suite_timings }}
       table: ${{ steps.resolve.outputs.table }}
+      host_ready: ${{ steps.warm.outputs.restored-artifact }}
     steps:
     # 本 workflow 的输入清单与「改动碰没碰它」的判定（原来是 workflow 级 `paths:`，挪进来的原因见
     # 文件头 on: 处）。清单语义与 GitHub paths 过滤逐条相同：按顺序求值、后出现的匹配覆盖先出现的、
@@ -268,11 +269,18 @@ jobs:
     # 34~44 分钟。现在表随 develop 的每次全量自动续：release.yml 的 suite-timings job 把「本轮用的表
     # + 本轮事件日志」合成新表传成 suite-timings 产物；这里只在全量时**选一次**最新那份的 id，
     # 交给每个分片按 id 下载同一份（产物不可变，各片分区一致）；一份都没有就全体用入库表兜底。
-    - name: Check out the suite timing script
+    - name: Check out timing and host cache inputs
       if: ${{ success() && steps.decide.outputs.full == 'true' }}
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
-        sparse-checkout: fushi/tool
+        ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
+        sparse-checkout: |
+          fushi/tool
+          tool
+          native
+          packages
+          .github/actions
+          .github/scripts
         persist-credentials: false
     - name: Pick the suite timing table of the shards
       if: ${{ success() && steps.decide.outputs.full == 'true' }}
@@ -296,6 +304,16 @@ jobs:
         READ_ONLY: ${{ github.event.pull_request.head.repo.fork == true && '--read-only' || '' }}
       run: dart fushi/tool/unit_status_ci.dart resolve "--picked=$PICKED" $READ_ONLY
 
+    # Reuse the plan runner only for a full run. A miss never compiles here.
+    # Stage the verified files once so later cache eviction cannot fan out builds.
+    - name: Share a verified host cache hit with the full suite
+      id: warm
+      if: ${{ success() && steps.decide.outputs.full == 'true' && steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true }}
+      uses: ./.github/actions/host-test-libs
+      with:
+        restore-only: 'true'
+        upload-artifact: host-test-libs-linux-x64
+
   # 主机测试库（登记表 native/crates.json 的 host_test_lib：flutter test / dart test 加载的 Rust 库与 C++ 的词典引擎。
   # Dart 侧没有第二份实现，测试找不到库就失败、不 skip），所以 fushi/ 与 packages/ 的测试 job 都要。
   # 多个消费者时只编一次、以 workflow artifact 交给下游（artifact 不占 Actions 缓存配额）。编哪些库、测试构建带
@@ -306,7 +324,7 @@ jobs:
   host-test-libs:
     needs: [plan]
     # Only shared libraries need a separate producer and artifact.
-    if: needs.plan.outputs.relevant == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true')
+    if: needs.plan.outputs.relevant == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true') && needs.plan.outputs.host_ready != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -357,7 +375,11 @@ jobs:
   # Run package tests alongside the app shards and Android verification.
   package-tests:
     needs: [plan, host-test-libs]
-    if: needs.plan.outputs.relevant == 'true' && needs.plan.outputs.packages == 'true'
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+          needs.plan.outputs.relevant == 'true' && needs.plan.outputs.packages == 'true' &&
+          (needs.host-test-libs.result == 'success' ||
+           (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -881,7 +903,11 @@ jobs:
       # Identical for all shards. No value from a script or repository file.
       shard_count: ${{ strategy.job-total }}
     needs: [plan, host-test-libs]
-    if: needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true'
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+          needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true' &&
+          (needs.host-test-libs.result == 'success' ||
+           (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -1353,7 +1379,7 @@ jobs:
           needs.browser-extension.result == 'success' &&
           (needs.merge-permission.result == 'success' || (needs.merge-permission.result == 'skipped' && github.event_name != 'pull_request')) &&
           (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
-          (needs.host-test-libs.result == 'success' || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.host-test-libs.result == 'skipped' && !(needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true'))) &&
+          (needs.host-test-libs.result == 'success' || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true' && needs.plan.outputs.full == 'true') || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.host-test-libs.result == 'skipped' && !(needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true'))) &&
           (needs.package-tests.result == 'success' || (needs.package-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.package-tests.result == 'skipped' && needs.plan.outputs.packages != 'true')) &&
           (needs.unit-tests.result == 'success' || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.full != 'true') || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
           (needs.affected-tests.result == 'success' || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.full != 'false') || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) }}

@@ -1186,15 +1186,29 @@ void main() {
                         (inputs['server'] == 'true'))
                   other.key,
           ];
-          expect(producers, hasLength(1), reason: '$id 下载 $artifact');
+          if (wf.key == 'main.yml' && artifact == 'host-test-libs-linux-x64') {
+            // Two mutually exclusive producers share this name. Both are
+            // dependencies, and only a verified upload suppresses the build.
+            expect(
+              producers,
+              unorderedEquals(<String>['plan', 'host-test-libs']),
+            );
+            expect(jobs['plan'], contains("restore-only: 'true'"));
+            expect(
+              jobs['host-test-libs'],
+              contains("needs.plan.outputs.host_ready != 'true'"),
+            );
+          } else {
+            expect(producers, hasLength(1), reason: '$id 下载 $artifact');
+          }
           final RegExpMatch? needs = RegExp(
             r'^    needs:[ \t]*\[([^\]\n]*)\]',
             multiLine: true,
           ).firstMatch(job.value);
           expect(
             (needs?.group(1) ?? '').split(',').map((String s) => s.trim()),
-            contains(producers.single),
-            reason: '$id 下载 $artifact，needs 里却没有上传它的 ${producers.single}',
+            containsAll(producers),
+            reason: '$id 下载 $artifact，needs 里却没有上传它的 $producers',
           );
         });
       }

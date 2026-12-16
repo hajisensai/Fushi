@@ -68,7 +68,9 @@ void main() {
   test('全量与快门互斥：unit-tests 只在 full 时跑，affected-tests 只在非 full 时跑', () {
     expect(
       job('unit-tests'),
-      contains("if: needs.plan.outputs.full == 'true'"),
+      contains(
+        "needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true'",
+      ),
     );
     expect(
       job('affected-tests'),
@@ -424,9 +426,57 @@ void main() {
       expect(gate, contains('result not in ("success", "skipped")'));
       expect(gate, contains('sys.exit(1)'));
     });
+    test('仅全量命中且上传成功的缓存可以替代独立备库', () {
+      final CiStep warm = stepOf(
+        'plan',
+        'Share a verified host cache hit with the full suite',
+      );
+      expect(warm.id, 'warm');
+      expect(warm.condition, contains("steps.decide.outputs.full == 'true'"));
+      expect(
+        warm.condition,
+        contains("steps.relevant.outputs.relevant == 'true'"),
+      );
+      expect(
+        warm.condition,
+        contains('github.event.pull_request.head.repo.fork != true'),
+      );
+      expect(warm.inputs['restore-only'], 'true');
+      expect(warm.inputs['upload-artifact'], 'host-test-libs-linux-x64');
+      expect(
+        job('plan'),
+        contains(r'host_ready: ${{ steps.warm.outputs.restored-artifact }}'),
+      );
+      expect(
+        job('host-test-libs'),
+        contains("needs.plan.outputs.host_ready != 'true'"),
+      );
+      for (final String id in <String>['unit-tests', 'package-tests']) {
+        final String consumer = job(id);
+        expect(
+          consumer,
+          contains("!cancelled() && needs.plan.result == 'success'"),
+        );
+        expect(
+          consumer,
+          contains(
+            "needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true'",
+          ),
+        );
+        expect(consumer, contains('from-artifact: host-test-libs-linux-x64'));
+      }
+      expect(
+        job('ci-required'),
+        contains(
+          "needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true' && needs.plan.outputs.full == 'true'",
+        ),
+      );
+    });
+
     test('主机测试库和所有消费者使用同一提交，不能把基线的 ABI 交给旧绑定', () {
       final CiWorkflow wf = parseCiWorkflow('main.yml', mainWorkflow);
       for (final String id in <String>[
+        'plan',
         'host-test-libs',
         'unit-tests',
         'affected-tests',
@@ -465,7 +515,7 @@ void main() {
         expect(
           pkg,
           contains(
-            "if: needs.plan.outputs.relevant == 'true' && needs.plan.outputs.packages == 'true'",
+            "needs.plan.outputs.relevant == 'true' && needs.plan.outputs.packages == 'true'",
           ),
         );
         expect(job('host-test-libs'), contains('    needs: [plan]'));
