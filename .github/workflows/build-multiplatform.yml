@@ -180,10 +180,13 @@ jobs:
           cat "$files"
 
           app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|native/crates\.json$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|fushi/tool/i18n_source\.dart$|fushi/tool/patched_pub\.dart$|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/)'
+          # All four jobs call ci/apply-patches.sh, even when the smoke runner
+          # no longer imports the SDK builder directly.
+          sdk_inputs='^fushi/tool/(flutter_sdk_store|test_flow/(flutter_sdk_paths|sha256_hex))\.dart$'
           # Keep this in sync with the relative imports of the four appSmoke
           # entry points (multiplatform_pr_gating_guard_test). A change to a
           # PR selection tool alone must not rebuild both desktop applications.
-          smoke='^fushi/(integration_test/(app_smoke_test|test_helpers|support/(existing_install_prefs|test_app_launcher)|helpers/(focus_driver|generate_test_epub|generate_test_image))|test_driver/integration_test|test/helpers/glass_unwrap|tool/(comprehensive_test_runner|generate_test_fixtures|flutter_sdk_store|test_flow/(bounded_log|comprehensive_test_(executor|matrix|reporter)|dist_plan|flutter_sdk_executables|heavy_(budget|exit_codes|history|job|worktree_key)|host_native_libs|sha256_hex|step_processes(_windows)?|test_entry|test_fixture_generator)))\.dart$'
+          smoke='^fushi/(integration_test/(app_smoke_test|test_helpers|support/(existing_install_prefs|test_app_launcher)|helpers/(focus_driver|generate_test_epub|generate_test_image))|test_driver/integration_test|test/helpers/glass_unwrap|tool/(comprehensive_test_runner|generate_test_fixtures|test_flow/(bounded_log|comprehensive_test_(executor|matrix|reporter)|dist_plan|flutter_sdk_executables|heavy_(budget|exit_codes|history|job|worktree_key)|host_native_libs|step_processes(_windows)?|test_entry|test_fixture_generator)))\.dart$'
           windows_only='^(fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/)|native/fushi_native_libs\.cmake$|tools/(build_magpie_slim|bundle_7za)\.ps1$)'
           macos_only='^(fushi/(macos|apple)/|packages/[^/]+/(macos|darwin)/|\.github/scripts/verify_torrent_abi\.sh$|third_party/([^/]+/(macos|darwin)/|[^/]*macos[^/]*/))'
           ios_only='^(fushi/(ios|apple)/|packages/[^/]+/(ios|darwin)/|third_party/([^/]+/(ios|darwin)/|[^/]*ios[^/]*/|universal_detector2_pod/))'
@@ -233,10 +236,10 @@ jobs:
             echo "$key=$on"
             echo "$key=$on" >> "$GITHUB_OUTPUT"
           }
-          route windows app_common smoke windows_only windows_tests native_windows
-          route macos app_common smoke macos_only native_macos
-          route ios app_common ios_only native_ios
-          route server server_only native_server
+          route windows sdk_inputs app_common smoke windows_only windows_tests native_windows
+          route macos sdk_inputs app_common smoke macos_only native_macos
+          route ios sdk_inputs app_common ios_only native_ios
+          route server sdk_inputs server_only native_server
 
   android:
     runs-on: ubuntu-latest

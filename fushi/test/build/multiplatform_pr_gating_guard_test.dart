@@ -129,6 +129,7 @@ void main() {
       regexSources.keys.toSet(),
       containsAll(<String>[
         'app_common',
+        'sdk_inputs',
         'smoke',
         'windows_only',
         'macos_only',
@@ -311,9 +312,27 @@ void main() {
         containsAll(<String>[
           'fushi/tool/test_flow/comprehensive_test_matrix.dart',
           'fushi/test/helpers/glass_unwrap.dart',
-          'fushi/tool/flutter_sdk_store.dart',
+          'fushi/tool/test_flow/flutter_sdk_executables.dart',
+          'fushi/tool/test_flow/flutter_sdk_paths.dart',
         ]),
       );
+      // SDK preparation still runs on every platform independently of appSmoke.
+      final Set<String> sdkInputs = relativeImportClosure(
+        'fushi/tool/flutter_sdk_store.dart',
+        source,
+      ).toSet();
+      expect(
+        sdkInputs,
+        containsAll(<String>[
+          'fushi/tool/flutter_sdk_store.dart',
+          'fushi/tool/test_flow/flutter_sdk_paths.dart',
+          'fushi/tool/test_flow/sha256_hex.dart',
+          'fushi/tool/patched_pub.dart',
+        ]),
+      );
+      for (final String path in sdkInputs) {
+        expect(routed(path), gatedJobs.keys.toSet(), reason: path);
+      }
       for (final String input in inputs) {
         expect(
           routed(input),
