@@ -293,10 +293,6 @@ void main() {
         .parseCiWorkflow('build-multiplatform.yml', workflow)
         .jobs
         .singleWhere((ci.CiJob j) => j.id == 'linux-server');
-    expect(
-      workflow.substring(0, workflow.indexOf('\njobs:')),
-      contains("      - '.github/scripts/server_path_filter.py'"),
-    );
     final Set<String> checked = <String>{};
     String? read(String name) {
       final File file = File('../$name');
@@ -780,6 +776,7 @@ void main() {
         '.github/actions/native-store-names/names.sh',
         '.github/scripts/verify_torrent_abi.sh',
         '.github/scripts/check_glibc_baseline.sh',
+        '.github/scripts/server_path_filter.py',
         '.github/workflows/build-multiplatform.yml',
         ...nativeRegistryFiles,
         nativeRegistryCmakeModule,
