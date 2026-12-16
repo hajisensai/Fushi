@@ -45,7 +45,7 @@ import 'package:fushi/src/sync/remote_video_list_store.dart'
     show RemoteVideoListStore;
 import 'package:fushi/src/sync/remote_audiobook_revision.dart'
     show kInterconnectAudiobookRevisionsPrefKey;
-import 'package:fushi/src/sync/sync_backend.dart';
+import 'package:fushi_engine/sync/sync_backend_type.dart' show SyncBackendType;
 import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/host_keyed_state.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';

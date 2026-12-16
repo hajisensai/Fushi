@@ -66,10 +66,6 @@ Future<int> runOnlineMangaUpdateProbe({
   return refreshed;
 }
 
-/// 「后台自动更新扩展」开关（bool，默认 false；漫画 / 视频 / 小说扩展共用，
-/// 持久化名冻结）。
-const String kMihonExtensionAutoUpdatePref = 'mihon_extension_auto_update';
-
 /// 后台自动更新扩展需要的两样东西（自动更新开关关着时整个对象为 null）。
 ///
 /// 全是注入：装不装、什么时候算空闲，都是 `AppModel` 才知道的事；探针只负责

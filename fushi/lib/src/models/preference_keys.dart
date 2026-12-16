@@ -14,6 +14,10 @@
 /// 明文导出**（红线与 MediaSources.configJson / FushiPairedPeers.token 同源）。
 library;
 
+/// 「后台自动更新扩展」开关（bool，默认 false；漫画 / 视频 / 小说扩展共用，
+/// 持久化名冻结）。
+const String kMihonExtensionAutoUpdatePref = 'mihon_extension_auto_update';
+
 /// 「绑定切换前」用户自己选的 Profile id（int，缺失 = 无）。与
 /// `active_profile_id` 同族，不进 Profile 快照；值是**本库**自增 id，换库即失效，
 /// 所以合并导入接管源库偏好时不带它（见 `BackupMergeEngine`）。
