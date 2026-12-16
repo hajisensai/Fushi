@@ -16,7 +16,7 @@
 //
 // 纸背像苹果图书那样透出镜像的正文：采样被翻起那一点的快照（qBack 本身就是镜像
 // 位置），再蒙一层纸色。明暗只随圆柱表面朝向连续变化——平铺背面与圆柱顶（法向都
-// 朝向读者）同一亮度，往圆柱侧面平滑变暗，正反两半在轮廓处（k = 1）取同一值；
+// 朝向读者）同一亮度，往圆柱侧面平滑变暗，纸背的暗部集中在轮廓处；
 // 不画卷边描线，所以卷轴处、纸边转过圆柱处都不会出现一道「折痕」。
 //
 // 双页（uSpread = 1）：纸面只是外侧那一页，书脊是它靠里的边（中缝）。对面那一页
@@ -89,42 +89,17 @@ vec4 backAt(vec2 q, float shade) {
   return vec4(ink * shade, 1.0);
 }
 
-// 圆柱表面明暗：k = 离轴线距离 / r（0 = 圆柱顶 / 底，法向朝读者；1 = 轮廓，法向
-// 水平）。k² 在 0 处导数为 0，与平铺部分（明度 1）无缝接续。
-float rollShade(float k) {
-  return mix(1.0, 0.88, k * k);
-}
-
-// 卷起的纸投在下面那页上的阴影浓度（苹果图书的阴影很淡）。
-const float FLAP_SHADOW = 0.12;
-const float ROLL_SHADOW = 0.10;
-
-// 卷起的纸（翻起的那片 + 圆柱）投在下面的阴影，在整个平面上**连续**定义——
-// 旧实现按「轴线左 / 圆柱带 / 圆柱右」三段各算各的（圆柱带里干脆不画），段与段
-// 交界处阴影突然断开，翻起那片的边碰到圆柱的地方就露出一块没阴影的白楔和一道
-// 硬分界线。
-//   - 翻起那片：沿用平铺背面的反射映射（进到圆柱带里仍延续同一公式），越出纸面的
-//     距离就是离那片外缘的距离；进圆柱带后平滑淡出。
-//   - 圆柱：按离圆柱带（0 ≤ d ≤ r）的距离往两侧衰减；沿轴向越出纸面的部分不画，
-//     不在空白处凭空出现一条暗带。
-// 返回 (翻起那片的阴影, 下面那页受的阴影)：纸面自身（平铺正面 + 正在卷起的圆柱
-// 正面）只受翻起那片投下的阴影——它跨过折痕连续，折痕两侧不会一明一暗；圆柱的
-// 阴影只投在露出来的下面那页上（两者取大），不压到这张纸自己身上。
-vec2 liftShadow(vec2 p, vec2 axisPoint, vec2 n, float d, float r) {
-  vec2 q = p + n * (PI * r - 2.0 * min(d, r));
-  float sf = 1.0 - smoothstep(0.0, max(r * 0.8, 14.0), outside(q));
-  float flap = FLAP_SHADOW * sf * sf * (1.0 - smoothstep(0.0, r, d));
-  float gap = d < 0.0 ? -d : max(0.0, d - r);
-  vec2 qEdge = p + n * (r * PI * 0.5 - d);
-  float along = outside(qEdge - n * dot(qEdge - axisPoint, n));
-  float fall = 1.0 - smoothstep(0.0, r * 1.2 + 10.0, gap);
-  float roll = ROLL_SHADOW * fall * fall * (1.0 - smoothstep(0.0, 24.0, along));
-  return vec2(flap, max(flap, roll));
-}
-
-// 圆柱背面的一道柔和高光（偏向轮廓一侧），k = 0 与 k = 1 处都为 0。
-float rollSheen(float k) {
-  return 0.06 * smoothstep(0.2, 0.55, k) * (1.0 - smoothstep(0.6, 0.95, k));
+// 卷边阴影只落在实际有纸的区域。沿法线求纸边可卷起的弧长，
+// 短弧的投影尚未达到整根圆柱的半径，阴影也要跟着纸边收回。
+float castShade(vec2 p, vec2 n, float d, float r) {
+  if (d <= 0.0 || d >= 1.45 * r) return 0.0;
+  vec2 edge = mix(p, uSize - p, step(vec2(0.0), n));
+  vec2 reach = edge / max(abs(n), vec2(0.00001));
+  float arc = clamp((d + min(reach.x, reach.y)) / r, 0.0, PI * 0.5);
+  float gap = max(0.0, d - r * sin(arc));
+  float penumbra = r * (0.27 + 0.18 * n.y * n.y);
+  float density = 1.0 - smoothstep(0.0, penumbra, gap);
+  return 0.16 * density * smoothstep(0.0, 0.8, arc);
 }
 
 vec4 under(vec2 frag, float shadow) {
@@ -142,16 +117,7 @@ vec4 under(vec2 frag, float shadow) {
   return vec4(0.0, 0.0, 0.0, shadow);
 }
 
-// 平铺的正面（纸面外露出下面），带上方翻起那片投下的阴影。
-vec4 flatAt(vec2 p, vec2 frag, vec2 shadow) {
-  if (outside(p) > 0.0) {
-    return under(frag, shadow.y);
-  }
-  return vec4(sheetAt(p) * (1.0 - shadow.x), 1.0);
-}
-
-void main() {
-  vec2 frag = FlutterFragCoord().xy;
+vec4 renderCurl(vec2 frag) {
   vec2 p = frag - uOrigin;
   if (uMirror > 0.5) {
     p.x = uSize.x - p.x;
@@ -159,49 +125,36 @@ void main() {
   vec2 v = uCorner - uPoint;
   float len = length(v);
   if (len < 0.5) {
-    fragColor = flatAt(p, frag, vec2(0.0));
-    return;
+    return outside(p) > 0.0 ? under(frag, 0.0) : vec4(sheetAt(p), 1.0);
   }
   vec2 n = v / len;
   float r = max(0.5, min(uRadius, len / PI));
   float a = (len - PI * r) * 0.5;
   vec2 axisPoint = uPoint + n * a;
   float d = dot(p - axisPoint, n);
-  vec2 shadow = liftShadow(p, axisPoint, n, d, r);
-
-  if (d <= 0.0) {
-    // 最上层：卷过来平铺的背面，法向朝读者，与圆柱顶同一亮度。
-    vec2 qBack = p + n * (PI * r - 2.0 * d);
-    if (outside(qBack) <= 0.0) {
-      fragColor = backAt(qBack, 1.0);
-      return;
-    }
-    fragColor = flatAt(p, frag, shadow);
-    return;
-  }
-
   if (d <= r) {
-    float k = d / r;
-    float theta = asin(clamp(k, 0.0, 1.0));
-    // 圆柱上半圈（背面朝上，盖在最上面）：顶上与平铺的背面接续，往圆柱侧面
-    // （k → 1）转离视线渐暗，中段一道柔和高光。
-    vec2 qBack = p + n * (r * (PI - theta) - d);
-    if (outside(qBack) <= 0.0) {
-      vec4 c = backAt(qBack, rollShade(k));
-      fragColor = vec4(mix(c.rgb, vec3(1.0), rollSheen(k)), 1.0);
-      return;
+    float k = max(0.0, d / r);
+    float arc = d <= 0.0 ? d : r * asin(min(k, 1.0));
+    vec2 reverse = p + n * (PI * r - d - arc);
+    float margin = outside(reverse);
+    if (margin <= 0.0) {
+      // 纸背保持哑光，只有最靠近轮廓的窄带变暗。
+      float k2 = k * k;
+      return backAt(reverse, 1.0 - 0.04 * k2 * k2 * k2);
     }
-    // 圆柱下半圈（正面，向上翘起）：底部与平铺的正面接续，轮廓处与上半圈同一明度。
-    vec2 qFront = p + n * (r * theta - d);
-    if (outside(qFront) <= 0.0) {
-      // 正在卷起的正面压着翻起那片的阴影，与折痕左侧的平铺正面连续。
-      fragColor = vec4(sheetAt(qFront) * rollShade(k) * (1.0 - shadow.x), 1.0);
-      return;
+    vec2 front = p + n * (arc - d);
+    if (outside(front) <= 0.0) {
+      // 背页在正面的接触阴影沿弧面逐渐收窄。
+      float tilt = n.x * n.x;
+      float width = max(0.5, 0.4 * r * tilt * sqrt(max(0.0, 1.0 - k * k)));
+      float contact = 1.0 - smoothstep(0.0, width, margin);
+      float shade = tilt * (0.15 * contact + 0.018 * k * k);
+      return vec4(sheetAt(front) * (1.0 - shade), 1.0);
     }
-    fragColor = under(frag, shadow.y);
-    return;
   }
+  return under(frag, castShade(p, n, d, r));
+}
 
-  // 卷曲之外：底下的页，带上卷起的纸投下的阴影。
-  fragColor = under(frag, shadow.y);
+void main() {
+  fragColor = renderCurl(FlutterFragCoord().xy);
 }

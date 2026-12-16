@@ -105,10 +105,7 @@ Future<Map<String, Object?>> probePageCurlShading(
   final double len = v.distance;
   final Offset n = len > 1 ? v / len : const Offset(1, 0);
   final Offset m = Offset(-n.dy, n.dx);
-  final double r = math.max(
-    0.5,
-    math.min(pageCurlRadiusFor(paper.size), len / math.pi),
-  );
+  final double r = math.max(0.5, math.min(g.radius, len / math.pi));
   final double a = (len - math.pi * r) * 0.5;
   final Offset axis = g.point + n * a;
   bool inPaper(Offset q, double margin) =>
