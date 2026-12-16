@@ -40,13 +40,17 @@ void main() {
     expect(find.text('editor:n1', skipOffstage: false), findsOneWidget);
   });
 
+  // 路由测试由假前台服务接管桌面插件，避免在 WidgetTester 的假时钟里等待平台回包。
+  Future<bool> openEditor(NavigatorState nav, String id) =>
+      srsPushNoteEditor(nav, id, pageBuilder: page, bringToFront: () async {});
+
   testWidgets('同一条笔记连点只压一页；出栈后可以再开', (WidgetTester tester) async {
     final NavigatorState nav = await pumpApp(tester);
 
     final List<bool> results = <bool>[
-      await srsPushNoteEditor(nav, 'n1', pageBuilder: page),
-      await srsPushNoteEditor(nav, 'n1', pageBuilder: page),
-      await srsPushNoteEditor(nav, 'n1', pageBuilder: page),
+      await openEditor(nav, 'n1'),
+      await openEditor(nav, 'n1'),
+      await openEditor(nav, 'n1'),
     ];
     await tester.pumpAndSettle();
 
@@ -61,7 +65,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('home'), findsOneWidget);
 
-    expect(await srsPushNoteEditor(nav, 'n1', pageBuilder: page), isTrue);
+    expect(await openEditor(nav, 'n1'), isTrue);
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey<String>('editor-n1')),
@@ -72,8 +76,8 @@ void main() {
 
   testWidgets('不同笔记互不挡', (WidgetTester tester) async {
     final NavigatorState nav = await pumpApp(tester);
-    await srsPushNoteEditor(nav, 'n1', pageBuilder: page);
-    await srsPushNoteEditor(nav, 'n2', pageBuilder: page);
+    await openEditor(nav, 'n1');
+    await openEditor(nav, 'n2');
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey<String>('editor-n2')), findsOneWidget);
     expect(

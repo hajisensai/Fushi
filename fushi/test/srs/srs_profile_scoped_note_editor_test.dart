@@ -44,6 +44,9 @@ class _MediaProbe extends ConsumerWidget {
 void main() {
   setUp(debugResetSrsNoteEditorLock);
 
+  // 在作用域测试中替代真实桌面插件；唤窗次数由 srs_push_note_editor_lock_test 覆盖。
+  Future<void> activateWindow() async {}
+
   Future<NavigatorState> pumpApp(WidgetTester tester) async {
     final GlobalKey<NavigatorState> key = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
@@ -72,6 +75,7 @@ void main() {
       await srsPushNoteEditor(
         nav,
         'n1',
+        bringToFront: activateWindow,
         overrides: <Override>[
           srsMediaStoreProvider.overrideWith(
             (Ref ref) async => SrsMediaStore(Directory('media-B')),
@@ -101,6 +105,7 @@ void main() {
     await srsPushNoteEditor(
       nav,
       'n2',
+      bringToFront: activateWindow,
       pageBuilder: (String id) => const _MediaProbe(
         label: 'editor',
         next: _MediaProbe(label: 'history'),
