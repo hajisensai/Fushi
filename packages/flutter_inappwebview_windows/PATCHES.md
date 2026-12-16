@@ -366,11 +366,12 @@ the popup page, and typing must reach it.
   page's last focused element).
 - `windows/in_app_webview/webview_channel_delegate.cpp`: channel method
   `moveFocusIntoWebView` (returns bool).
-- `lib/src/in_app_webview/in_app_webview_controller.dart`:
-  `WindowsInAppWebViewController.moveFocusIntoWebView()`.
 
-The app calls it through one helper, `moveKeyboardFocusIntoWebView`
-(`fushi/lib/src/webview/webview_keyboard_focus.dart`).
+The app calls it over the controller's method channel through one helper,
+`moveKeyboardFocusIntoWebView` (`fushi/lib/src/webview/webview_keyboard_focus.dart`);
+the Android fork (`third_party/flutter_inappwebview_android`) and the macOS
+patch (`ci/patches/hosted/flutter_inappwebview_macos-1.1.2`) answer the same
+method name, so there is no per-platform Dart API.
 
 ## Real main-frame flag and resource type for `WebResourceRequested` (BUG-6139, 2026-12-12)
 

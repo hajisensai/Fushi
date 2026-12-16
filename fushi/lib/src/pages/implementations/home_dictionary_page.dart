@@ -99,6 +99,7 @@ abstract class HomeDictionarySearchDebug {
   /// 直接走 HomeDictionaryPage 的生产 `_pushNestedPopup` 路径打开 app 内查词浮层。
   /// [selectionRect] 是被查词的屏幕矩形（缺省为左上角附近的固定点），用来把浮卡摆到
   /// 指定位置（如软键盘避让的真机复测要让卡片落在屏幕下半）。
+  /// 前提：结果区已挂载（先 [debugSearch]），浮层挂在结果区之后（BUG-6228）。
   Future<int> debugOpenPopup(String term, {Rect? selectionRect});
 
   /// 走同一条生产路径在当前栈顶之上再压一层**嵌套**浮层（不复用常驻热槽，与用户在
@@ -116,6 +117,10 @@ abstract class HomeDictionarySearchDebug {
 
   /// 在当前顶层浮层 WebView 内执行验收脚本（测试功能按钮与 DOM 状态）。
   Future<dynamic> debugEvaluateTopPopup(String source);
+
+  /// 在顶层浮层上走快捷键 popupOpenFind 的同一入口（打开内容内搜索，并把键盘焦点交进
+  /// WebView）。没有可见浮层时返回 false。
+  Future<bool> debugOpenFindInTopPopup();
 
   /// 关闭整条浮层栈，等价于用户从顶层关闭。
   void debugClosePopup();
@@ -2056,12 +2061,21 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   }
 
   @override
-  Future<int> debugOpenPopup(String term, {Rect? selectionRect}) =>
-      _pushNestedPopup(
-        term,
-        selectionRect ?? const Rect.fromLTWH(180, 180, 24, 24),
-        reuseWarmSlot: true,
+  Future<int> debugOpenPopup(String term, {Rect? selectionRect}) {
+    // 浮层由结果区 build 的帧后回调挂到根 Overlay（_syncPopupOverlay）；结果区不在时
+    // 查词照跑、浮层却永远挂不上（BUG-6228）。钩子前提不满足就直接报错。
+    if (!_hasActiveQuery || (_result?.entries.isEmpty ?? true)) {
+      throw StateError(
+        'debugOpenPopup needs the result area mounted: call debugSearch '
+        'first (BUG-6228)',
       );
+    }
+    return _pushNestedPopup(
+      term,
+      selectionRect ?? const Rect.fromLTWH(180, 180, 24, 24),
+      reuseWarmSlot: true,
+    );
+  }
 
   @override
   Future<int> debugOpenNestedPopup(String term) => _pushNestedPopup(
@@ -2093,6 +2107,17 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     final int index = _popup.lastVisibleIndex;
     if (index < 0) return null;
     return _popup.entries[index].webViewKey.webViewState?.debugEval(source);
+  }
+
+  @override
+  Future<bool> debugOpenFindInTopPopup() async {
+    final int index = _popup.lastVisibleIndex;
+    if (index < 0) return false;
+    final DictionaryPopupWebViewState? state =
+        _popup.entries[index].webViewKey.webViewState;
+    if (state == null) return false;
+    await state.openFind();
+    return true;
   }
 
   @override

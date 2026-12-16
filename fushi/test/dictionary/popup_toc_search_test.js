@@ -490,6 +490,66 @@ async function testLemmaMatching() {
   assert.strictEqual(find2.hits.length, 1);
 }
 
+// 全部候选原形与短语（BUG-6226）：宿主每个词元回候选原形数组（saw → [saw, see]），命中判据是
+// 「查询原形集合 ∩ 正文词元原形集合」；多词查询逐词还原，正文里按词序连续（中间只隔空白 /
+// 连字符）且逐位相交才算短语命中，高亮从首词起点到末词终点。
+async function testLemmaCandidatesAndPhrases() {
+  const api = load();
+  const container = h('div', { id: 'entries-container' });
+  sb.document.body.appendChild(container);
+  const entryEl = h('div', { class: 'entry' });
+  entryEl.dataset.fushiEntryIdx = '0';
+  const body = h('div', { class: 'category-body' });
+  const details = h('details', { class: 'glossary-group' },
+    h('summary', { class: 'dict-label' }, h('span', { class: 'dict-name' }, 'D')));
+  details.open = true;
+  details.appendChild(h('div', { attrs: { 'data-dictionary': 'D' } },
+    h('div', {}, 'I saw it. The meeting took place. It took the place. Take-places now.')));
+  body.appendChild(details);
+  entryEl.appendChild(h('div', { class: 'glossary-section' }, body));
+  container.appendChild(entryEl);
+  sb.window.lookupEntries = [{ expression: 'see', deinflectionTrace: [] }];
+
+  const LEMMAS = {
+    I: ['i'], saw: ['saw', 'see'], see: ['see'], it: ['it'], It: ['it'], The: ['the'], the: ['the'],
+    meeting: ['meeting', 'meet'], took: ['take'], take: ['take'], Take: ['take'], place: ['place'],
+    places: ['place'], now: ['now'],
+  };
+  const calls = [];
+  sb.window.flutter_inappwebview = {
+    callHandler(name, arg) {
+      if (name !== 'popupLemmas') return Promise.resolve(false);
+      calls.push(arg.texts.slice());
+      return Promise.resolve({
+        tokens: arg.texts.map((t) => (LEMMAS[t] ? [[0, t.length, LEMMAS[t]]] : [])),
+      });
+    },
+  };
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  api.findOpen({ kind: 'all' });
+  const find = api.findState();
+  api.findQuery('see');
+  await flush();
+  const text = find.blocks[0].bodyEl.textContent;
+  const words = () => find.hits.map((x) => text.slice(x.start, x.end));
+  eq(words(), ['saw'], 'see matches saw through its second candidate lemma');
+
+  // 多词查询：查询词逐词交宿主还原（take、place 各自一个单元），不是整串一个。
+  api.findQuery('take place');
+  // place 已随正文问过（缓存），只补问 take。
+  eq(calls[calls.length - 1], ['take'], 'query words are lemmatized one by one');
+  assert.ok(!calls.some((c) => c.includes('take place')), 'the phrase is not sent as one unit');
+  await flush();
+  eq(words(), ['took place', 'Take-places'],
+    'phrase hit spans first word start → last word end; a word in between (took the place) breaks it');
+
+  // 单词查询行为不变：took 的原形 take 命中每个 take 词形。
+  api.findQuery('take');
+  await flush();
+  eq(words(), ['took', 'took', 'Take']);
+}
+
 // 长词条分块渲染：搜索条开着时后续分块到齐（往已有词典块里追加），命中按新正文重算。
 function testFindRerunsWhenChunksArrive() {
   const api = load();
@@ -596,7 +656,7 @@ testBlocksAndCrumb();
 testFindRerunsWhenChunksArrive();
 testTocFindKeyOwnership();
 testKeyHints();
-testLemmaMatching().then(() => {
+testLemmaMatching().then(testLemmaCandidatesAndPhrases).then(() => {
   console.log('popup toc/search: all assertions passed');
 }, (e) => {
   console.error(e);

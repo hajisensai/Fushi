@@ -8,53 +8,91 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart';
 import 'package:shelf/shelf.dart' as shelf;
 
-/// 查词弹窗「内容内搜索」的变形匹配（搜 take 命中 took）：词形还原只有一份——本机词典引擎的
-/// `fushidicts_corpus_terms`（[lemmaTokensFor]）。本文件钉住：线格式解码、请求上限、
-/// `/api/lookup/lemmas` 路由（浏览器扩展走它），以及每个加载 popup.js 的宿主都接上了
-/// `popupLemmas` 桥（漏接一处 = 那个宿主静默退回子串匹配，别处测不出来）。
+/// 查词弹窗「内容内搜索」的变形匹配（搜 take 命中 took，搜 see 命中 saw）：词形还原只有一份——
+/// 本机词典引擎的 `fushidicts_lemma_candidates`（[lemmaTokensFor]，每个词元给出全部候选原形，
+/// BUG-6226）。本文件钉住：线格式解码、请求上限、`/api/lookup/lemmas` 路由（浏览器扩展走它），
+/// 以及每个加载 popup.js 的宿主都接上了 `popupLemmas` 桥（漏接一处 = 那个宿主静默退回子串匹配，
+/// 别处测不出来）。
 void main() {
-  Uint8List wire(List<List<(int, int, String)>> segments) {
+  Uint8List wire(List<List<(int, int, List<String>)>> segments) {
     final BytesBuilder b = BytesBuilder();
     void u32(int v) {
       final ByteData d = ByteData(4)..setUint32(0, v, Endian.little);
       b.add(d.buffer.asUint8List());
     }
 
-    for (final List<(int, int, String)> tokens in segments) {
+    for (final List<(int, int, List<String>)> tokens in segments) {
       u32(tokens.length);
-      for (final (int start, int length, String lemma) in tokens) {
-        final List<int> bytes = utf8.encode(lemma);
+      for (final (int start, int length, List<String> lemmas) in tokens) {
         u32(start);
         u32(length);
-        u32(bytes.length);
-        b.add(bytes);
+        u32(lemmas.length);
+        for (final String lemma in lemmas) {
+          final List<int> bytes = utf8.encode(lemma);
+          u32(bytes.length);
+          b.add(bytes);
+        }
       }
     }
     return b.toBytes();
   }
 
+  /// 记录里有 List 字段，`==` 不做深比较：比对时摊平成普通列表。
+  List<List<Object>> flat(List<List<LemmaToken>> tokens) => <List<Object>>[
+    for (final List<LemmaToken> segment in tokens)
+      <Object>[
+        for (final LemmaToken t in segment)
+          <Object>[t.start, t.length, t.lemmas],
+      ],
+  ];
+
   group('codec', () {
-    test('decodes the native corpus-terms wire format', () {
-      final List<List<LemmaToken>> out = decodeCorpusTermBytes(
-        wire(<List<(int, int, String)>>[
-          <(int, int, String)>[(0, 4, 'take')],
-          <(int, int, String)>[],
-          <(int, int, String)>[(0, 1, '猫'), (2, 2, 'する')],
+    test('decodes the native lemma-candidates wire format', () {
+      final List<List<LemmaToken>> out = decodeLemmaCandidateBytes(
+        wire(<List<(int, int, List<String>)>>[
+          <(int, int, List<String>)>[
+            (0, 3, <String>['saw', 'see']),
+          ],
+          <(int, int, List<String>)>[],
+          <(int, int, List<String>)>[
+            (0, 1, <String>['猫']),
+            (2, 2, <String>['する']),
+          ],
         ]),
         3,
       );
-      expect(out, hasLength(3));
-      expect(out[0].single, (start: 0, length: 4, lemma: 'take'));
-      expect(out[1], isEmpty);
-      expect(out[2].last, (start: 2, length: 2, lemma: 'する'));
+      expect(flat(out), <Object>[
+        <Object>[
+          <Object>[
+            0,
+            3,
+            <String>['saw', 'see'],
+          ],
+        ],
+        <Object>[],
+        <Object>[
+          <Object>[
+            0,
+            1,
+            <String>['猫'],
+          ],
+          <Object>[
+            2,
+            2,
+            <String>['する'],
+          ],
+        ],
+      ]);
     });
 
     test('truncated wire throws instead of reading garbage', () {
-      final Uint8List full = wire(<List<(int, int, String)>>[
-        <(int, int, String)>[(0, 4, 'take')],
+      final Uint8List full = wire(<List<(int, int, List<String>)>>[
+        <(int, int, List<String>)>[
+          (0, 4, <String>['take']),
+        ],
       ]);
       expect(
-        () => decodeCorpusTermBytes(
+        () => decodeLemmaCandidateBytes(
           Uint8List.sublistView(full, 0, full.length - 2),
           1,
         ),
@@ -91,21 +129,66 @@ void main() {
       );
     });
 
-    test('JSON round trip', () {
+    test('JSON round trip (all candidate lemmas per span)', () {
       final List<List<LemmaToken>> tokens = <List<LemmaToken>>[
-        <LemmaToken>[(start: 0, length: 4, lemma: 'take')],
+        <LemmaToken>[
+          (start: 0, length: 3, lemmas: <String>['saw', 'see']),
+        ],
         <LemmaToken>[],
       ];
       final Object? json = jsonDecode(
         jsonEncode(lemmaTokensToJson(tokens)['tokens']),
       );
-      expect(lemmaTokensFromJson(json), tokens);
+      expect(json, <Object?>[
+        <Object?>[
+          <Object?>[
+            0,
+            3,
+            <Object?>['saw', 'see'],
+          ],
+        ],
+        <Object?>[],
+      ]);
+      expect(flat(lemmaTokensFromJson(json)!), flat(tokens));
       expect(lemmaTokensToJson(null), <String, Object?>{'tokens': null});
       expect(
         lemmaTokensFromJson(<Object?>[
           <Object?>[1],
         ]),
         isNull,
+      );
+      expect(
+        lemmaTokensFromJson(<Object?>[
+          <Object?>[
+            <Object?>[
+              0,
+              3,
+              <Object?>[1],
+            ],
+          ],
+        ]),
+        isNull,
+      );
+    });
+
+    test('a pre-BUG-6226 host (one lemma string per span) still decodes', () {
+      expect(
+        flat(
+          lemmaTokensFromJson(<Object?>[
+            <Object?>[
+              <Object?>[0, 4, 'take'],
+            ],
+          ])!,
+        ),
+        <Object>[
+          <Object>[
+            <Object>[
+              0,
+              4,
+              <String>['take'],
+            ],
+          ],
+        ],
       );
     });
 
@@ -120,7 +203,9 @@ void main() {
           resolve: (List<String> texts) async {
             asked.add(texts);
             return <List<LemmaToken>>[
-              <LemmaToken>[(start: 0, length: 4, lemma: 'take')],
+              <LemmaToken>[
+                (start: 0, length: 4, lemmas: <String>['take']),
+              ],
             ];
           },
         );
@@ -130,7 +215,11 @@ void main() {
         expect(jsonDecode(jsonEncode(reply)), <String, Object?>{
           'tokens': <Object?>[
             <Object?>[
-              <Object?>[0, 4, 'take'],
+              <Object?>[
+                0,
+                4,
+                <Object?>['take'],
+              ],
             ],
           ],
         });
@@ -164,7 +253,11 @@ void main() {
         'type': 'lemmaTokens',
         'tokens': <Object?>[
           <Object?>[
-            <Object?>[0, 4, 'take'],
+            <Object?>[
+              0,
+              4,
+              <Object?>['take'],
+            ],
           ],
           <Object?>[],
         ],
@@ -276,7 +369,9 @@ class _LemmaLookup extends _PlainLookup implements FushiRemoteLemmaService {
     return <List<LemmaToken>>[
       for (final String t in texts)
         t == 'took'
-            ? <LemmaToken>[(start: 0, length: 4, lemma: 'take')]
+            ? <LemmaToken>[
+                (start: 0, length: 4, lemmas: <String>['take']),
+              ]
             : <LemmaToken>[],
     ];
   }

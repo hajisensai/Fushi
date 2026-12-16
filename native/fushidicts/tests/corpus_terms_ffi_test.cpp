@@ -28,6 +28,8 @@ void fushidicts_add_term_dict(void* handle, const char* path);
 void fushidicts_load_transforms(void* handle, const char* json);
 int32_t fushidicts_corpus_terms(void* handle, const uint8_t* input, int32_t input_len, int32_t scan_length,
                                 uint8_t** out, int32_t* out_len);
+int32_t fushidicts_lemma_candidates(void* handle, const uint8_t* input, int32_t input_len, int32_t scan_length,
+                                    uint8_t** out, int32_t* out_len);
 void fushidicts_free_bytes(uint8_t* p);
 }
 
@@ -131,6 +133,53 @@ std::vector<std::vector<Token>> corpus_terms(void* handle, const std::vector<std
   return result;
 }
 
+struct Candidates {
+  uint32_t start;
+  uint32_t length;
+  std::vector<std::string> lemmas;
+};
+
+std::vector<std::vector<Candidates>> lemma_candidates(void* handle, const std::vector<std::string>& sentences) {
+  const std::string in = encode(sentences);
+  uint8_t* out = nullptr;
+  int32_t out_len = 0;
+  const int32_t status = fushidicts_lemma_candidates(handle, reinterpret_cast<const uint8_t*>(in.data()),
+                                                     static_cast<int32_t>(in.size()), 16, &out, &out_len);
+  std::vector<std::vector<Candidates>> result;
+  if (status != 0) {
+    fail("lemma_candidates status " + std::to_string(status));
+    return result;
+  }
+  size_t at = 0;
+  for (size_t s = 0; s < sentences.size(); s++) {
+    const uint32_t count = get_u32(out, at);
+    std::vector<Candidates> tokens;
+    for (uint32_t t = 0; t < count; t++) {
+      Candidates token;
+      token.start = get_u32(out, at);
+      token.length = get_u32(out, at);
+      const uint32_t lemmas = get_u32(out, at);
+      for (uint32_t k = 0; k < lemmas; k++) {
+        const uint32_t bytes = get_u32(out, at);
+        token.lemmas.emplace_back(reinterpret_cast<const char*>(out + at), bytes);
+        at += bytes;
+      }
+      tokens.push_back(token);
+    }
+    result.push_back(tokens);
+  }
+  if (at != static_cast<size_t>(out_len)) fail("trailing bytes in lemma_candidates output");
+  fushidicts_free_bytes(out);
+  return result;
+}
+
+bool has(const std::vector<std::string>& lemmas, const std::string& lemma) {
+  for (const std::string& l : lemmas) {
+    if (l == lemma) return true;
+  }
+  return false;
+}
+
 std::string describe(const std::vector<Token>& tokens) {
   std::string s;
   for (const Token& t : tokens) s += "[" + std::to_string(t.start) + "+" + std::to_string(t.length) + " " + t.lemma + "] ";
@@ -176,6 +225,8 @@ int main(int argc, char** argv) {
                                               row("go", "", "v", "move"),
                                               row("dog", "", "n", "animal"),
                                               row("the", "", "", "article"),
+                                              row("see", "", "v", "perceive"),
+                                              row("saw", "", "n", "cutting tool"),
                                           },
                                           out_dir);
   if (g_fail) return 1;
@@ -206,6 +257,34 @@ int main(int argc, char** argv) {
     fail("expected 5 sentence results, got " + std::to_string(got.size()));
   }
 
+  // 全部候选原形（BUG-6226）：歧义词形 saw 同时给出 saw（名词原样）与 see（不规则过去式），
+  // 走法与 corpus_terms 相同（区间一致、未命中拉丁词跳过、空句 / 非法 UTF-8 回 0）。
+  const std::vector<std::vector<Candidates>> cands =
+      lemma_candidates(handle, {"I saw the dog, zephyr", "食べた", "", std::string("\xFF\xFE", 2)});
+  if (cands.size() == 4) {
+    const std::vector<Candidates>& en = cands[0];
+    if (en.size() != 3 || en[0].start != 2 || en[0].length != 3 || !has(en[0].lemmas, "saw") ||
+        !has(en[0].lemmas, "see") || en[1].start != 6 || en[1].length != 3 || en[1].lemmas.size() < 1 ||
+        en[1].lemmas[0] != "the") {
+      std::string got;
+      for (const Candidates& c : en) {
+        got += "[" + std::to_string(c.start) + "+" + std::to_string(c.length);
+        for (const std::string& l : c.lemmas) got += " " + l;
+        got += "] ";
+      }
+      fail("lemma candidates for saw: got " + got);
+    }
+    if (cands[1].size() != 1 || cands[1][0].lemmas.empty() || cands[1][0].lemmas[0] != "食べる") {
+      fail("lemma candidates for 食べた must start with 食べる");
+    }
+    if (!cands[2].empty() || !cands[3].empty()) fail("empty / invalid sentence must give 0 candidates");
+  } else {
+    fail("expected 4 candidate results, got " + std::to_string(cands.size()));
+  }
+  // corpus_terms 的契约不变：仍是一个词元一个原形。
+  const std::vector<std::vector<Token>> single = corpus_terms(handle, {"saw"});
+  if (single.size() != 1 || single[0].size() != 1 || single[0][0].length != 3) fail("corpus_terms saw must stay 1 token");
+
   // 截断输入：声明 2 句只给 1 句。
   std::string truncated = encode({"日本語"});
   truncated[0] = 2;
@@ -214,6 +293,11 @@ int main(int argc, char** argv) {
   const int32_t status = fushidicts_corpus_terms(handle, reinterpret_cast<const uint8_t*>(truncated.data()),
                                                  static_cast<int32_t>(truncated.size()), 16, &out, &out_len);
   if (status != -1 || out != nullptr) fail("truncated input must return -1, got " + std::to_string(status));
+  const int32_t cand_status = fushidicts_lemma_candidates(handle, reinterpret_cast<const uint8_t*>(truncated.data()),
+                                                          static_cast<int32_t>(truncated.size()), 16, &out, &out_len);
+  if (cand_status != -1 || out != nullptr) {
+    fail("truncated candidates input must return -1, got " + std::to_string(cand_status));
+  }
 
   fushidicts_destroy(handle);
   std::filesystem::remove_all(out_dir);

@@ -288,3 +288,34 @@ The key is only produced by the app's `WebViewFileBodyResponse`
 (`fushi/lib/src/webview/webview_resource_response.dart`), never from response
 headers, so remote content cannot point it at a file.
 Guard: `fushi/test/webview/webview_resource_response_test.dart`.
+
+## Programmatic keyboard focus
+
+`WebViewChannelDelegate` handles a new method `moveFocusIntoWebView`
+(`WebViewChannelDelegateMethods.moveFocusIntoWebView`): it calls
+`webView.requestFocus()` and, when that succeeds,
+`InputMethodManager.showSoftInput(webView, 0)`, returning whether the WebView
+took focus. It reproduces the state a tap on the page leaves, for an app that
+has just focused an editable with script while Flutter held focus (the dictionary
+popup's in-content search opened by Ctrl+F / the toolbar button). Script
+`focus()` alone moves only the DOM focus: Chromium shows the soft keyboard only
+for a user gesture, and without native focus key events keep going to the
+FlutterView. A connected hardware keyboard suppresses the soft keyboard by
+system policy. The Dart side calls it through the controller's method channel
+(`fushi/lib/src/webview/webview_keyboard_focus.dart`); the Windows fork exposes
+the same method name.
+
+## Platform view focus (BUG-6227)
+
+`lib/src/in_app_webview/in_app_webview.dart` passes
+`onFocus: () => params.onFocusChanged(true)` to
+`PlatformViewsService.initExpensiveAndroidView` / `initSurfaceAndroidView`.
+Upstream drops it, so the engine's `viewFocused` (sent when the WebView takes
+native focus, e.g. a tap into a page `<input>`) never reaches
+`PlatformViewLink`: Flutter focus stays on whatever text field had it, that
+field keeps the text-input client, and the IME types into the Flutter field
+while the page shows its own caret. With the callback the platform view's
+`FocusNode` takes focus, the Flutter field loses it, and `PlatformViewLink`
+calls `TextInput.setPlatformViewClient`, the same path Flutter's own
+`AndroidView` uses.
+Guard: `fushi/test/webview/android_webview_platform_view_focus_test.dart`.

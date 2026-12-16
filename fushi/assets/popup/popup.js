@@ -14399,10 +14399,14 @@ function __fushiFindPieces(flow, start, end) {
 // ---------- 变形匹配（搜 take 命中 took / taken，搜 する 命中 した）----------
 // 词形还原不在 JS 里另写一份：正文按「词」（字母 / 数字连续段，CJK 连续段整段）切成单元、
 // 去重后一批交给宿主（popupLemmas 桥：app 内 / 应用外覆盖窗走本机词典引擎，浏览器扩展经
-// /api/lookup/lemmas 问 app 或服务端），回每个单元的词元（UTF-16 区间 + 原形）。命中判据：
-// 查询词整词的原形集合 ∩ 正文词元的原形。结果按单元缓存到本次弹窗；分块渲染后到的新块、
-// 新查询词只补问缺的那部分。宿主给不出（预览、旧 app、没装词典）就只做子串匹配。
+// /api/lookup/lemmas 问 app 或服务端），回每个单元的词元（UTF-16 区间 + 全部候选原形，
+// saw → {saw, see}）。查询词按同一规则切单元、同样交宿主还原成词元序列；命中判据：正文里
+// 连续的词元（相邻两个之间只隔空白 / 连字符这类非词字符）逐位与查询词元的候选原形集合有
+// 交集——单词查询（序列长 1）即「查询原形集合 ∩ 正文词元原形集合」，短语查询（take place）
+// 命中 took place，高亮从首词起点到末词终点。结果按单元缓存到本次弹窗；分块渲染后到的
+// 新块、新查询词只补问缺的那部分。宿主给不出（预览、旧 app、没装词典）就只做子串匹配。
 const FUSHI_LEMMA_UNIT = /[\p{L}\p{M}\p{N}]+/gu;
+const FUSHI_LEMMA_WORD_CHAR = /[\p{L}\p{M}\p{N}]/u;
 const FUSHI_LEMMA_BATCH_TEXTS = 5000;
 const FUSHI_LEMMA_BATCH_CHARS = 150000;
 var __fushiLemma = null;
@@ -14451,8 +14455,14 @@ function __fushiLemmaRequest(texts) {
             if (!tokens || tokens.length !== sent.length) { state.off = true; return; }
             for (let i = 0; i < sent.length; i++) {
                 const list = Array.isArray(tokens[i]) ? tokens[i] : [];
+                // 第三项是候选原形数组；BUG-6226 之前的宿主每个词元只回一个原形字符串。
                 state.tokens.set(sent[i], list.filter((t) => Array.isArray(t) && t.length === 3)
-                    .map((t) => ({ start: t[0] | 0, length: t[1] | 0, lemma: String(t[2]).toLowerCase() })));
+                    .map((t) => ({
+                        start: t[0] | 0,
+                        length: t[1] | 0,
+                        lemmas: new Set((Array.isArray(t[2]) ? t[2] : [t[2]]).map((l) => String(l).toLowerCase())),
+                    }))
+                    .filter((t) => t.lemmas.size));
             }
             if (__fushiFind && __fushiFind.query) __fushiFindRun({ keepIndex: true });
         };
@@ -14471,19 +14481,69 @@ function __fushiLemmaRequest(texts) {
     flush();
 }
 
-// 查询词的原形集合：查询整串是一个词元时取它的原形；短语 / 宿主给不出时为空（只做子串）。
-function __fushiLemmaQuerySet(query) {
+// 查询词的词元序列（每项一个候选原形集合）：查询按单元切开，每个单元必须被宿主的词元
+// 首尾相接完整覆盖，且查询首尾不带非词字符；否则（或宿主给不出）为 null，只做子串匹配。
+// 有单元还没问到原形时返回 { missing: [单元…] }。
+function __fushiLemmaQuerySeq(query) {
     const state = __fushiLemmaState();
     if (state.off) return null;
     const q = String(query || '').trim();
     if (!q) return null;
     const units = __fushiLemmaUnits(q);
-    if (units.length !== 1 || units[0].text.length !== q.length) return null;
-    const tokens = state.tokens.get(q);
-    if (!tokens) return undefined;
-    const set = new Set();
-    for (const t of tokens) if (t.start === 0 && t.length === q.length) set.add(t.lemma);
-    return set.size ? set : null;
+    if (!units.length || units[0].start !== 0) return null;
+    const last = units[units.length - 1];
+    if (last.start + last.text.length !== q.length) return null;
+    const missing = units.filter((u) => !state.tokens.has(u.text)).map((u) => u.text);
+    if (missing.length) return { missing };
+    const seq = [];
+    for (const unit of units) {
+        let at = 0;
+        for (const t of state.tokens.get(unit.text)) {
+            if (t.start !== at || t.length <= 0) return null;
+            seq.push(t.lemmas);
+            at += t.length;
+        }
+        if (at !== unit.text.length) return null;
+    }
+    return seq.length ? seq : null;
+}
+
+// 正文 [flow] 里与查询词元序列 [seq] 逐位相交的连续词元段 → 命中区间。没问到原形的单元
+// 记进 [ask] 并断开序列（不跨它拼短语）。
+function __fushiLemmaMatches(flow, seq, state, ask) {
+    const found = [];
+    let run = [];
+    const scan = () => {
+        for (let i = 0; i + seq.length <= run.length;) {
+            let ok = true;
+            for (let j = 0; ok && j < seq.length; j++) {
+                const t = run[i + j];
+                if (j > 0 && FUSHI_LEMMA_WORD_CHAR.test(flow.text.slice(run[i + j - 1].end, t.start))) ok = false;
+                if (ok) {
+                    let meet = false;
+                    for (const l of t.lemmas) if (seq[j].has(l)) { meet = true; break; }
+                    ok = meet;
+                }
+            }
+            if (ok) {
+                found.push({ start: run[i].start, end: run[i + seq.length - 1].end });
+                i += seq.length;
+            } else {
+                i += 1;
+            }
+        }
+        run = [];
+    };
+    for (const unit of __fushiLemmaUnits(flow.text)) {
+        const tokens = state.tokens.get(unit.text);
+        if (!tokens) { ask.push(unit.text); scan(); continue; }
+        for (const t of tokens) {
+            const start = unit.start + t.start;
+            run.push({ start, end: start + t.length, lemmas: t.lemmas });
+        }
+    }
+    scan();
+    return found;
 }
 
 function __fushiFindCollect(blocks, query) {
@@ -14496,25 +14556,17 @@ function __fushiFindCollect(blocks, query) {
     }
     needle = needle.trim() ? needle : '';
     const state = needle ? __fushiLemmaState() : null;
-    // undefined = 查询词的原形还在路上（先出子串结果，回来再重跑）；null = 不做变形匹配。
-    let lemmas = needle ? __fushiLemmaQuerySet(q) : null;
+    // { missing } = 查询词的原形还在路上（先出子串结果，回来再重跑）；null = 不做变形匹配。
+    let seq = needle ? __fushiLemmaQuerySeq(q) : null;
     const ask = [];
-    if (lemmas === undefined) { ask.push(q.trim()); lemmas = null; }
+    if (seq && !Array.isArray(seq)) { ask.push(...seq.missing); seq = null; }
     for (const block of blocks) {
         block.hitCount = 0;
         if (!needle) continue;
         const flow = __fushiFindFlow(block);
-        const found = [];
-        if (lemmas) {
-            for (const unit of __fushiLemmaUnits(flow.text)) {
-                const tokens = state.tokens.get(unit.text);
-                if (!tokens) { ask.push(unit.text); continue; }
-                for (const t of tokens) {
-                    if (!lemmas.has(t.lemma)) continue;
-                    const start = unit.start + t.start;
-                    found.push({ start, end: start + t.length });
-                }
-            }
+        let found = [];
+        if (seq) {
+            found = __fushiLemmaMatches(flow, seq, state, ask);
         } else if (state && !state.off && ask.length) {
             // 查询词的原形回来之前，顺手把正文单元一起问掉（同一批跨边界）。
             for (const unit of __fushiLemmaUnits(flow.text)) if (!state.tokens.has(unit.text)) ask.push(unit.text);

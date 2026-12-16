@@ -160,7 +160,9 @@ void main() {
           fetchLemmaTokens: (List<String> texts) async {
             asked.add(texts);
             return <List<LemmaToken>>[
-              <LemmaToken>[(start: 0, length: 4, lemma: 'take')],
+              <LemmaToken>[
+                (start: 0, length: 4, lemmas: <String>['take']),
+              ],
             ];
           },
         );
@@ -170,6 +172,6 @@ void main() {
     expect(asked, <List<String>>[
       <String>['took'],
     ]);
-    expect(tokens!.single.single.lemma, 'take');
+    expect(tokens!.single.single.lemmas, <String>['take']);
   });
 }

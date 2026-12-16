@@ -1,6 +1,14 @@
 ## BUG-6225 · popup-find-webview-focus-non-windows
 - **报告**：2026-12-16（PR #5330 自查：查词弹窗内容内搜索）
 - **真实性**：✅ 真缺口。焦点在 Flutter 时按 Ctrl+F / ⌘F 或点弹窗顶栏搜索按钮，`DictionaryPopupWebViewState.openFind()`（`fushi/lib/src/pages/implementations/dictionary_popup_webview.dart`）会转发进 WebView 打开搜索条，接着用 `moveKeyboardFocusIntoWebView`（`fushi/lib/src/webview/webview_keyboard_focus.dart:21`）把系统键盘焦点交给 WebView。只有 Windows 有实现（fork 的 `moveFocusIntoWebView` → WebView2 `MoveFocus`，见 `packages/flutter_inappwebview_windows/PATCHES.md`）。Android / iOS / macOS / Linux 在 `webview_keyboard_focus.dart:32-37` 返回 false：flutter_inappwebview 6.1.x 没有对应 API，搜索条开了，但要先点一下输入框才能打字。
-- **[ ] ① 未修复** — 根本方案：在各平台 inappwebview fork（或 Fushi 自有平台通道）里各加一条同名同语义的「把原生焦点交给这个 WebView」，与 Windows 补丁对齐：Android `View.requestFocus()`、iOS / macOS `becomeFirstResponder` / `makeFirstResponder`、Linux `gtk_widget_grab_focus`。然后去掉 `webview_keyboard_focus.dart` 里的平台分支，改成统一调用。
-- **[ ] ② 未加自动化测试** — 各平台补丁落地后，在对应平台的集成测试里断言：Flutter 侧触发 openFind 后，`document.activeElement` 就是搜索输入框。
-- **备注**：搜索条打开后网页侧已经调了 `input.focus()`；缺的只是系统层焦点。
+- **[x] ① 已修复** — 各平台在控制器自己的 method channel 上答同一个方法 `moveFocusIntoWebView`，Dart 侧只有一个入口 `moveKeyboardFocusIntoWebView`（`fushi/lib/src/webview/webview_keyboard_focus.dart:33`），去掉了按平台分支调各 fork 专有 API 的写法：
+  - Windows：原有 WebView2 `MoveFocus(PROGRAMMATIC)`（`packages/flutter_inappwebview_windows/windows/in_app_webview/webview_channel_delegate.cpp:168`），删掉了 fork 里只给 Dart 侧用的 `WindowsInAppWebViewController.moveFocusIntoWebView()`。
+  - Android：fork 新增 `webView.requestFocus()` + `InputMethodManager.showSoftInput`（`third_party/flutter_inappwebview_android/.../webview/WebViewChannelDelegate.java:477`）。原生焦点一变，引擎发 `viewFocused`，Flutter 焦点和输入法 client 随之交给平台视图（依赖 BUG-6227 的修复）。
+  - macOS：覆盖补丁 `ci/patches/hosted/flutter_inappwebview_macos-1.1.2/macos/Classes/InAppWebView/WebViewChannelDelegate.swift:29`，`window.makeFirstResponder(webView)`。
+  - Linux：WPE 的按键经 Flutter 转发，只有平台视图持 Flutter 焦点时才进网页，所以是一次 Flutter 焦点请求：`CustomPlatformView` 交出 `_focusNode.requestFocus`，控制器的 `moveFocusIntoWebView()`（`packages/flutter_inappwebview_linux/lib/src/in_app_webview/in_app_webview_controller.dart:2292`）调用它，同时设置 WPE 的 focused 状态（说明在该包 `UPSTREAM.md`）。
+  - iOS：**受平台限制，做不到**。WKWebView 只在用户手势里聚焦输入框时弹软键盘（WebKit `WKContentView _elementDidFocus:userIsInteracting:...` 在 `userIsInteracting == false` 时不显示输入外设），没有公开 API 能从原生侧补上；只有私有方法 swizzle 能绕过，有 App Store 审核风险，不做。iOS 的 channel 答 notImplemented，入口返回 false，用户点一下输入框即可打字。iPad 接实体键盘时 `becomeFirstResponder` 理论上能把按键交给网页，本次没做也没验证。
+- **[x] ② 已加自动化测试** —
+  - `fushi/test/webview/webview_keyboard_focus_test.dart`：走 view channel 调用、原生答 false / notImplemented 时返回 false、Linux 走 Flutter 焦点请求不走 channel，并守住 Windows / Android / macOS 三处原生实现都答同一个方法名。
+  - `fushi/integration_test/popup_keyboard_avoidance_itest.dart` 改为走快捷键的同一入口（新调试钩子 `debugOpenFindInTopPopup` → `openFind()`），去掉了「用 Flutter 文本框拉键盘」的兜底：断言软键盘由网页输入框弹起、`document.activeElement` 是搜索框且文档持焦、Flutter 主焦点在浮卡平台视图上。小米 Pad 5 真机通过（`keyboard source=webview-find-input inset=402.35`，`00:47 +2: All tests passed!`），截图 `fushi/build/popup_toc_shots/android/bug6225_openfind_from_flutter_ime.png`。
+  - macOS 真 app（Mac mini，隔离测试根 `FUSHI_TEST_ROOT`）：阅读器开着查词浮卡时按 ⌘F，搜索条打开且接着打字直接进搜索框（「line」命中 1 / 32）。截图 `fushi/build/popup_toc_shots/mac_app/popup_cmdF_*.png`。
+  - Linux 没有真机验证（本机无 Linux 桌面），只有上面的单测。

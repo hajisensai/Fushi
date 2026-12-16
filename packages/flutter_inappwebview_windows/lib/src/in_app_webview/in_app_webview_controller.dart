@@ -1950,19 +1950,6 @@ class WindowsInAppWebViewController extends PlatformInAppWebViewController
     });
   }
 
-  /// Fushi patch (PATCHES.md "Programmatic keyboard focus"): moves Win32 keyboard focus into
-  /// this WebView, the state a click on the page leaves (WebView2 restores the page's last
-  /// focused element). The plugin has no other way in: this fork does not forward keyboard
-  /// input, and the Flutter platform-view focus node does not move Win32 focus (BUG-3858).
-  /// Returns false when the WebView is gone or WebView2 refused.
-  Future<bool> moveFocusIntoWebView() async {
-    final bool? moved = await channel?.invokeMethod<bool>(
-      'moveFocusIntoWebView',
-      <String, dynamic>{},
-    );
-    return moved == true;
-  }
-
   @override
   Future<dynamic> evaluateJavascript(
       {required String source, ContentWorld? contentWorld}) async {

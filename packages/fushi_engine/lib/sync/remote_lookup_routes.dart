@@ -255,7 +255,7 @@ class RemoteLookupRoutes {
   }
 
   /// 查词弹窗变形匹配：`POST /api/lookup/lemmas`（请求体 `{texts:[…]}`）→
-  /// `{type:'lemmaTokens', tokens:[[[start, length, lemma], …], …] | null}`。service 没实现
+  /// `{type:'lemmaTokens', tokens:[[[start, length, [lemma, …]], …], …] | null}`。service 没实现
   /// [FushiRemoteLemmaService]、请求超限或引擎给不出时 `tokens` 为 null（弹窗退回子串匹配）。
   Future<shelf.Response> lemmas(
     shelf.Request request,

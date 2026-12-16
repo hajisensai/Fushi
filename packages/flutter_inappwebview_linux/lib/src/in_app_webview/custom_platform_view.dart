@@ -344,9 +344,17 @@ class CustomPlatformView extends StatefulWidget {
 
   final Function(int id)? onPlatformViewCreated;
 
+  /// Fushi: receives the callback that gives this view Flutter keyboard focus
+  /// (and with it WPE's focused state), the same state a click leaves; `null`
+  /// once the view is gone. Keys reach the page only while this view holds
+  /// Flutter focus, so a host that has just focused a page editable by script
+  /// calls it (UPSTREAM.md, 程序化键盘焦点).
+  final ValueChanged<VoidCallback?>? onKeyboardFocusRequester;
+
   const CustomPlatformView({
     this.creationParams,
     this.onPlatformViewCreated,
+    this.onKeyboardFocusRequester,
     this.scaleFactor,
     this.filterQuality = FilterQuality.none,
     Key? key,
@@ -390,6 +398,8 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
       },
       arguments: widget.creationParams,
     );
+
+    widget.onKeyboardFocusRequester?.call(_focusNode.requestFocus);
 
     // Report initial surface size
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -683,6 +693,7 @@ class _CustomPlatformViewState extends State<CustomPlatformView> {
 
   @override
   void dispose() {
+    widget.onKeyboardFocusRequester?.call(null);
     super.dispose();
     _cursorSubscription?.cancel();
     _controller.dispose();

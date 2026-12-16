@@ -351,7 +351,7 @@ Alt+滚轮下/上 = 下/上一个词条，鼠标按钮不配默认。
 | `popup_mine_entry` | Ctrl+Enter / 手柄 X | 点当前词条的制卡按钮（滚轮 / 鼠标键可绑，默认不绑） |
 | `popup_play_audio` | 手柄 Y | 点当前词条的发音按钮（键盘 / 滚轮 / 鼠标键可绑，默认不绑） |
 | `popup_toggle_toc` | T / 手柄 Select（Xbox View / PS Create / Switch −） | 开关总目录（全部词条 × 词典）。弹窗关着时 T 归阅读器 `readerOpenMenu` |
-| `popup_open_find` | Ctrl+F（macOS ⌘F） | 打开内容内搜索，并把键盘焦点交进弹窗 WebView（Windows 经 fork 的 `moveFocusIntoWebView`，其余平台没有插件 API、要点一下搜索框）。弹窗关着时 Ctrl+F 归页面 |
+| `popup_open_find` | Ctrl+F（macOS ⌘F） | 打开内容内搜索，并把键盘焦点交进弹窗 WebView（Windows / Android / macOS 的原生侧与 Linux 的 Flutter 焦点请求都答 `moveFocusIntoWebView`，入口 `webview_keyboard_focus.dart`；iOS 受 WebKit 限制没有，要点一下搜索框，BUG-6225）。弹窗关着时 Ctrl+F 归页面 |
 
 **目录 / 搜索键的落点（2026-12-16）**：
 - 单一消费者按宿主分：**app 内**是 Dart——弹窗可见时 T / Ctrl+F / Select 经分派计划的弹窗覆盖层解析成

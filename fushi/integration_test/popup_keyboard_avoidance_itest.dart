@@ -48,6 +48,14 @@ void main() {
     final Size screen = tester.view.physicalSize / dpr;
     debugPrint('[kbd-probe] screen=$screen dpr=$dpr');
 
+    // 浮卡只能从结果区点出：根 Overlay 浮层由结果区 build 的帧后回调
+    // _syncPopupOverlay 插入。先查一次把结果区挂上（BUG-6228）。
+    await page.debugSearch('足');
+    for (int i = 0; i < 20 && page.debugIsSearching; i++) {
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    await tester.pump(const Duration(milliseconds: 500));
+
     final int matches = await page.debugOpenPopup(
       '足',
       selectionRect: Rect.fromLTWH(
@@ -65,30 +73,29 @@ void main() {
     debugPrint('[kbd-probe] before card=$before inset=${_inset(tester)}');
     await _shot(tester, 'before');
 
-    // 打开卡内搜索并聚焦输入框（真 popup.js 路径）。
-    final dynamic opened = await page.debugEvaluateTopPopup(
-      "(function(){ window.fushiPopupOpenFind(); "
-      "const i = document.querySelector('.fushi-find-input'); "
-      "if (i) { i.focus(); } return !!i; })()",
+    // 走快捷键 popupOpenFind 的同一入口：Flutter 持焦时打开卡内搜索，再把键盘焦点交进
+    // WebView（BUG-6225 Android：原生 requestFocus + showSoftInput；引擎随之发 viewFocused，
+    // Flutter 焦点与输入法 client 交给平台视图，BUG-6227）。软键盘必须由网页输入框拉起，
+    // 不再拿 Flutter 文本框兜底。
+    expect(await page.debugOpenFindInTopPopup(), isTrue);
+    expect(
+      await _waitInset(tester, (double v) => v > 0, seconds: 8),
+      isTrue,
+      reason: '打开卡内搜索后软键盘应由网页输入框弹起',
     );
-    debugPrint('[kbd-probe] find opened=$opened');
-    String keyboardSource = 'webview-find-input';
-    if (!await _waitInset(tester, (double v) => v > 0, seconds: 6)) {
-      // WebView 内脚本聚焦不算用户手势，Chromium 不弹输入法；改由 Flutter 侧文本框
-      // 拉起真实输入法（集成测试绑定不拦截 TextInput，弹的是系统键盘）——避让规则与
-      // 键盘因谁而起无关，验的是同一条几何。
-      keyboardSource = 'flutter-text-field';
-      final Finder field = find.byType(EditableText);
-      debugPrint(
-        '[kbd-probe] fallback editable count=${field.evaluate().length}',
-      );
-      tester.state<EditableTextState>(field.first).requestKeyboard();
-      expect(
-        await _waitInset(tester, (double v) => v > 0, seconds: 8),
-        isTrue,
-        reason: '软键盘应弹起',
-      );
-    }
+    final dynamic active = await page.debugEvaluateTopPopup(
+      "(function(){ const a = document.activeElement; "
+      "return !!(a && a.classList.contains('fushi-find-input')) && document.hasFocus(); })()",
+    );
+    expect(active, isTrue, reason: '网页焦点应在搜索框上，且文档持有系统焦点');
+    final String primary =
+        FocusManager.instance.primaryFocus?.debugLabel ?? '<none>';
+    expect(
+      primary,
+      contains('PlatformView'),
+      reason: 'Flutter 焦点应交给浮卡平台视图（输入法 client 才归 WebView）',
+    );
+    const String keyboardSource = 'webview-find-input';
     await _settle(tester, 2);
     final double inset = _inset(tester);
     final Rect up = _cardRect(tester, screen);
