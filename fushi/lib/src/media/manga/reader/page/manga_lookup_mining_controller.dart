@@ -271,7 +271,7 @@ final class MangaLookupMiningController {
     _host.lookupHostNoteSentence(_miningSentenceBlocks);
     final Size screen = _host.lookupHostScreenSize;
     final RenderBox? viewport = _host.mangaViewport;
-    if (viewport == null) return;
+    if (viewport == null) return 0;
     final MangaViewportTransform transform = MangaViewportTransform(viewport);
     await dispatchMangaSelection(
       data,
