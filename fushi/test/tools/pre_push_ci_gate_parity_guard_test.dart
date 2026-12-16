@@ -27,6 +27,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/ci_config_candidates.dart' show ciConfigCandidates;
 import '../../tool/test_flow/ci_workflows.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/pre_push_ci_gates.dart';
@@ -649,6 +650,48 @@ jobs:
         for (final CiGateStep s in all)
           if (s.coverage.provisionsPackageTests) s.step.name,
       ], contains(startsWith('Fetch RWKV weights')));
+    });
+
+    test('CI config and pre-push distinguish root tools from local imports', () {
+      const String file = 'fushi/test/tools/example_test.dart';
+      const String local = "import '../../tool/test_flow/example.dart';";
+      bool selected(String test, {String? helper = ''}) {
+        final Map<String, String?> sources = <String, String?>{
+          file: test,
+          'fushi/tool/test_flow/example.dart': helper,
+        };
+        return ciConfigCandidates(<String>[
+          file,
+        ], (String path) => sources[path]).isNotEmpty;
+      }
+
+      expect(selected(local), isFalse);
+      expect(selected("import '../../../tool/bug.dart';"), isTrue);
+      expect(selected('$local\n// ../tool/release.sh'), isTrue);
+      expect(selected('$local\n// .github/workflows/main.yml'), isTrue);
+      expect(
+        selected('$local\n// tests-for-changes: tool/hidden_task_action.ps1'),
+        isTrue,
+      );
+      expect(selected(local, helper: "File('../tool/run.sh');"), isTrue);
+      expect(
+        selected(local, helper: '// tests-for-changes: .github/**'),
+        isTrue,
+      );
+      expect(selected(local, helper: null), isTrue);
+      expect(
+        selected(
+          "import '../../tool/test_flow/example.dart' if (dart.library.io) 'extra.dart';",
+        ),
+        isTrue,
+      );
+      final String script = stepOf(
+        'ci-config-gate.yml/guards',
+        'Run workflow / release-script guard tests',
+      ).script.join('\n');
+      expect(script, contains('dart tool/ci_config_candidates.dart'));
+      expect(script, contains('set -euo pipefail'));
+      expect(prePush, contains('selectCiConfigGuards('));
     });
 
     test('单独分析的包：本机与 CI 用同一条 --list-mounts 命令列，不手抄名单', () {

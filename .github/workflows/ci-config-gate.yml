@@ -11,6 +11,7 @@
 # composite action / 脚本）或根 `tool/`（`../tool/`、`../../tool/`）的测试文件都跑。新加
 # 一条 workflow 守卫自动落进来。另跑一遍 tool/check_release_policy.ps1（发布 workflow 的
 # 第一步），让发布策略红在 PR 上而不是红在发布当天。
+# 仅导入应用内工具、引用闭包也不涉及 CI 的候选由共享脚本排除。
 name: CI config guards
 
 on:
@@ -19,6 +20,7 @@ on:
     branches: ['main', 'develop']
     paths:
       - '.github/**'
+      - 'fushi/tool/ci_config_candidates.dart'
       - 'tool/**'
       # 各包自带的脚本（如 packages/fushi_lints/tool/ 的门入口）：装依赖入口的守卫
       # （standalone_packages_guard_test.dart）读它们。
@@ -36,6 +38,7 @@ on:
     branches: ['develop']
     paths:
       - '.github/**'
+      - 'fushi/tool/ci_config_candidates.dart'
       - 'tool/**'
       # 各包自带的脚本（如 packages/fushi_lints/tool/ 的门入口）：装依赖入口的守卫
       # （standalone_packages_guard_test.dart）读它们。
@@ -175,6 +178,9 @@ jobs:
           set -euo pipefail
           mapfile -t files < <(grep -rlE '\.github/|\.\./tool/|\.\./\.\./tool/' test --include='*_test.dart' | sort)
           # 规模哨兵：枚举写错会让本门一个测试都不跑，而「零个测试」与「全绿」退出码相同。
+          # Keep the sentinel after the filter. A failed filter must stop the job.
+          printf '%s\n' "${files[@]}" | dart tool/ci_config_candidates.dart > "$RUNNER_TEMP/ci-guards.txt"
+          mapfile -t files < "$RUNNER_TEMP/ci-guards.txt"
           # 2026-09-30 实测 51 个文件。
           if [ "${#files[@]}" -lt 40 ]; then
             echo "::error title=Guard enumeration collapsed::只枚举到 ${#files[@]} 个守卫测试文件，实测应有 ~51 个。去修枚举，不要调低这个下界。"
