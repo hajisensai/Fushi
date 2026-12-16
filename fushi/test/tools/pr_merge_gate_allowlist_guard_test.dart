@@ -160,13 +160,22 @@ void main() {
     expect(script, contains('index("merge-approved")'));
     expect(script, contains('::error title=Merge not permitted::'));
     expect(permission.tokenWrites, isFalse, reason: '判定 job 只拿只读 token');
-    // 判不过 -> ci-required 红 -> gate-status（needs ci-required）不写 gate。
+    // 判不过 -> ci-required 红 -> 同 job 的 gate-status 步骤不写 gate。
     expect(
       job('ci-required').needs,
       contains('merge-permission'),
       reason: 'merge-permission 不进 ci-required 的 needs，名单外的 PR 照样拿到 gate',
     );
-    expect(job('gate-status').needs, <String>['ci-required']);
+    final CiJob summary = job('ci-required');
+    expect(
+      summary.sequence.first.env['RESULT_merge_permission'],
+      contains(r'${{ needs.merge-permission.result }}'),
+    );
+    expect(summary.sequence.last.id, 'gate-status');
+    expect(
+      summary.sequence.last.condition,
+      contains("steps.aggregate.outcome == 'success'"),
+    );
   });
 
   test('只在 main / develop 的 PR 上生效', () {

@@ -353,26 +353,38 @@ void main() {
           .toSet();
       expect(
         needed,
-        <String>{...ids}
-          ..remove('ci-required')
-          ..remove('gate-status'),
+        <String>{...ids}..remove('ci-required'),
         reason: '新加的 job 不进 needs，它红了 ci-required 照样绿',
       );
       expect(
-        gate,
-        contains(
-          r"if: ${{ !cancelled() || github.event_name != 'pull_request' }}",
-        ),
+        job('ci-failure'),
+        contains("(!cancelled() || github.event_name != 'pull_request')"),
       );
-      expect(gate, contains('permissions: {}'));
-      expect(gate, isNot(contains('statuses: write')));
-      // An aggregate that did not run can never publish a green status.
+      expect(job('ci-failure'), contains('permissions: {}'));
+      expect(job('ci-failure'), contains('exit 1'));
+      expect(gate, contains("needs.ci-failure.result == 'skipped'"));
+      expect(ids, isNot(contains('gate-status')));
+      final CiStep aggregate = stepOf(
+        'ci-required',
+        'Every job of this workflow passed or was skipped by plan',
+      );
+      expect(aggregate.id, 'aggregate');
+      expect(aggregate.condition, isNull);
+      expect(aggregate.continueOnError, isFalse);
+      for (final String id in needed) {
+        expect(
+          aggregate.env['RESULT_${id.replaceAll('-', '_')}'],
+          '\${{ needs.$id.result }}',
+        );
+      }
+      expect(aggregate.env.containsKey('GH_TOKEN'), isFalse);
+      expect(gate, isNot(contains('toJSON(needs)')));
       expect(
-        job('gate-status'),
-        contains(
-          r"if: ${{ !cancelled() && needs.ci-required.result == 'success' && github.event.pull_request.head.repo.fork != true }}",
-        ),
+        gate.substring(gate.indexOf('    steps:')),
+        isNot(contains('.outputs.')),
       );
+      expect(gate, contains('results.get("plan") != "success"'));
+      expect(gate, contains('results.get("merge-permission") != "success"'));
       expect(gate, contains('result not in ("success", "skipped")'));
       expect(gate, contains('sys.exit(1)'));
     });
@@ -396,40 +408,25 @@ void main() {
       },
     );
 
-    test('需要 ci-required 的 job 不用 success() 判上游：快门跳过的 job 会让它整条链判假', () {
-      final List<String> jobs = RegExp(
-        r'^  ([a-z][a-z0-9-]*):$',
-        multiLine: true,
-      ).allMatches(mainWorkflow).map((Match m) => m.group(1)!).toList();
-      // 自检：认得出 gate-status，免得扫描塌了照样绿。
-      expect(jobs, contains('gate-status'));
-      for (final String name in jobs) {
-        final String body = job(name);
-        if (!RegExp(
-          r'^    needs: .*\bci-required\b',
-          multiLine: true,
-        ).hasMatch(body)) {
-          continue;
-        }
-        expect(
-          RegExp(
-            r'^    if: \$\{\{ success\(\)',
-            multiLine: true,
-          ).hasMatch(body),
-          isFalse,
-          reason: '$name 的 job 级 if 用了 success()，ci-required 绿了它也会被跳过',
-        );
-      }
-    });
-    test('gate-status：ci-required 绿了才跑、只给 PR 头提交写 gate=success，fork 跳过', () {
-      final String g = job('gate-status');
-      expect(g, contains('    needs: [ci-required]'));
+    test('ci-required 同机写 gate，不检出代码，只允许汇总成功后写入', () {
+      final String g = job('ci-required');
+      final CiJob summary = parseCiWorkflow(
+        'main.yml',
+        mainWorkflow,
+      ).jobs.singleWhere((CiJob j) => j.id == 'ci-required');
+      expect(summary.sequence.map((CiStep s) => s.id), <String>[
+        'aggregate',
+        'gate-status',
+      ]);
+      expect(summary.sequence.every((CiStep s) => s.uses == null), isTrue);
+      expect(g, contains('permissions:\n      statuses: write\n    steps:'));
       expect(
         g,
         contains(
-          r"if: ${{ !cancelled() && needs.ci-required.result == 'success' && github.event.pull_request.head.repo.fork != true }}",
+          r"if: ${{ success() && steps.aggregate.outcome == 'success' && github.event.pull_request.head.repo.fork != true }}",
         ),
       );
+      expect(summary.sequence.last.env['GH_TOKEN'], r'${{ github.token }}');
       expect(g, contains('statuses: write'));
       expect(
         g,
@@ -562,7 +559,7 @@ void main() {
       expect(
         u,
         contains(
-          r'if: ${{ success() && github.event.pull_request.head.repo.fork != true }}',
+          r"if: ${{ success() && github.event.pull_request.head.repo.fork != true && needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true' }}",
         ),
       );
       expect(u, contains('statuses: read'));
@@ -581,7 +578,10 @@ void main() {
       );
       // 它红 -> ci-required 红 -> gate-status 不写 gate。
       expect(job('ci-required'), contains('units-green'));
-      expect(job('gate-status'), contains('    needs: [ci-required]'));
+      expect(
+        job('ci-required'),
+        contains("steps.aggregate.outcome == 'success'"),
+      );
     });
   });
 }
