@@ -44,10 +44,18 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5414 条。点号进各自文件。
+> 共 5422 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6218](bugs/BUG-6218-server-lock-test-jit-compile-in-test-budget.md) | ✅ | ✅ | server-lock-test-jit-compile-in-test-budget |
+| [BUG-6217](bugs/BUG-6217-headword-supersede-test-assumes-engine-idle.md) | ✅ | ✅ | headword-supersede-test-assumes-engine-idle |
+| [BUG-6216](bugs/BUG-6216-music-materializer-stale-eviction-deletes-newest.md) | ✅ | ✅ | music-materializer-stale-eviction-deletes-newest |
+| [BUG-6215](bugs/BUG-6215-en-aux-prefix-strips-to-pronoun.md) | ✅ | ✅ | en-aux-prefix-strips-to-pronoun |
+| [BUG-6214](bugs/BUG-6214-en-negative-contraction-phrase-head.md) | ✅ | ✅ | 英语否定缩约当短语首词查不到短语词条（wasn't around ↛ be around） |
+| [BUG-6213](bugs/BUG-6213-reader-latin-punct-cjk-fullwidth.md) | ✅ | ✅ | reader-latin-punct-cjk-fullwidth |
+| [BUG-6212](bugs/BUG-6212-srt-unnumbered-lines.md) | ✅ | ✅ | SRT 缺少序号时单行正文被丢弃 |
+| [BUG-6211](bugs/BUG-6211-decisions-sig-blind-spot.md) | 🚧 | 🚧 | decisions-sig-blind-spot |
 | [BUG-6210](bugs/BUG-6210-lapis-setup-superseded-empty-failure.md) | ✅ | ✅ | 刷新或切换应用顶掉在途的建 Lapis 后弹出空原因的失败提示 |
 | [BUG-6209](bugs/BUG-6209-anki-empty-note-type-first-fields-null.md) | ✅ | ✅ | kuma3 空笔记类型刷新离线已制卡缓存报查询失败 |
 | [BUG-6208](bugs/BUG-6208-anki-direct-card-move-silent-fail.md) | ✅ | ✅ | 并行版加卡后移卡到目标牌组失败被静默吞掉 |
