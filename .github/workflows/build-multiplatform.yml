@@ -1068,6 +1068,10 @@ jobs:
           if-no-files-found: error
 
   # macOS gates the desktop build plus the shared smoke contract.
+  # The macOS and Windows debug apps are disposable smoke targets. Disable
+  # whole-program LTO only on their non-persistent Rust library builds.
+  # Leave shared artifacts (also consumed by releases) and app packaging
+  # untouched. Nightly builds warm the separate Cargo caches for PRs.
   macos:
     needs: changes
     if: needs.changes.outputs.macos == 'true'
@@ -1217,11 +1221,15 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_fsrs -> target
-          key: fushi-fsrs-macos
+          key: fushi-fsrs-macos-smoke-cgu32
       - name: Build fushi_fsrs (macOS arm64 dylib)
         id: fsrs_build
         if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' && steps.fsrs_cache.outcome == 'success' }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
         shell: bash
         run: |
           set -euo pipefail
@@ -1245,11 +1253,15 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_web_core -> target
-          key: fushi-web-core-macos
+          key: fushi-web-core-macos-smoke-cgu32
       - name: Build fushi_web_core (macOS arm64 dylib)
         id: web_core_build
         if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' && steps.web_core_cache.outcome == 'success' }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
         shell: bash
         run: |
           set -euo pipefail
@@ -1273,11 +1285,15 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_compute -> target
-          key: fushi-compute-macos
+          key: fushi-compute-macos-smoke-cgu32
       - name: Build fushi_compute (macOS arm64 dylib)
         id: compute_build
         if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' && steps.compute_cache.outcome == 'success' }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
         shell: bash
         run: |
           set -euo pipefail
@@ -1294,11 +1310,15 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_rwkv -> target
-          key: fushi-rwkv-macos
+          key: fushi-rwkv-macos-smoke-cgu32
       - name: Build fushi_rwkv (macOS arm64 dylib)
         id: rwkv_build
         if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' && steps.rwkv_cache.outcome == 'success' }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
         shell: bash
         run: |
           set -euo pipefail
@@ -1310,6 +1330,9 @@ jobs:
       - name: Build fushi_music (macOS arm64 dylib)
         id: music_build
         if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
         shell: bash
         run: |
           set -euo pipefail
@@ -1321,6 +1344,9 @@ jobs:
       - name: Build fushi_corpus (macOS arm64 dylib)
         id: corpus_build
         if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
         shell: bash
         run: |
           set -euo pipefail
@@ -2288,12 +2314,15 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_fsrs -> target
-          key: fushi-fsrs-windows-x64
+          key: fushi-fsrs-windows-x64-smoke-cgu32
       - name: Build fushi_fsrs DLL
         id: fsrs_build
         if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' && steps.fsrs_cache.outcome == 'success' }}
         env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
           FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |
@@ -2329,12 +2358,15 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_web_core -> target
-          key: fushi-web-core-windows-x64
+          key: fushi-web-core-windows-x64-smoke-cgu32
       - name: Build fushi_web_core DLL
         id: web_core_build
         if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' && steps.web_core_cache.outcome == 'success' }}
         env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
           FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |
@@ -2371,12 +2403,15 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_compute -> target
-          key: fushi-compute-windows-x64
+          key: fushi-compute-windows-x64-smoke-cgu32
       - name: Build fushi_compute DLL
         id: compute_build
         if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' && steps.compute_cache.outcome == 'success' }}
         env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
           FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |
@@ -2405,12 +2440,15 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_rwkv -> target
-          key: fushi-rwkv-windows-x64
+          key: fushi-rwkv-windows-x64-smoke-cgu32
       - name: Build fushi_rwkv DLL
         id: rwkv_build
         if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' && steps.rwkv_cache.outcome == 'success' }}
         env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
           FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |
@@ -2423,6 +2461,8 @@ jobs:
         id: music_build
         if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
         env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
           FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |
@@ -2435,6 +2475,8 @@ jobs:
         id: corpus_build
         if: ${{ !cancelled() && steps.compute_rust.outcome == 'success' }}
         env:
+          CARGO_PROFILE_RELEASE_LTO: 'off'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '32'
           FUSHI_CI_EFFECT: none
         shell: pwsh
         run: |

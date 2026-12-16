@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as path;
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart' as ci;
 import '../../tool/tests_for_changes.dart' show relativeImportClosure;
 import '../helpers/native_registry.dart';
 
@@ -470,6 +471,69 @@ void main() {
               '实际 ${routed(c.key).toList()..sort()}',
     ];
     expect(wrong, isEmpty, reason: wrong.join('\n'));
+  });
+
+  test('fast linking is scoped to disposable desktop libraries only', () {
+    const String lto = 'CARGO_PROFILE_RELEASE_LTO';
+    const String units = 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS';
+    final Set<String> rust = nativeCrates(_repo, <String>[
+      'list',
+      '--host-test',
+      '--language',
+      'rust',
+    ]).toSet();
+    final ci.CiWorkflow parsed = ci.parseCiWorkflow(
+      'build-multiplatform.yml',
+      workflow,
+    );
+    final Set<String> changed = <String>{};
+    int caches = 0;
+    for (final ci.CiJob job in parsed.jobs) {
+      final bool desktop = job.id == 'windows' || job.id == 'macos';
+      final List<String> stores = <String>[
+        for (final ci.CiStep step in job.sequence)
+          if (step.uses == './.github/actions/native-artifact-store' &&
+              step.inputs['mode'] == 'save')
+            step.inputs['path']!.replaceAll('\\', '/'),
+      ];
+      for (final ci.CiStep step in job.sequence) {
+        final String label = '${job.id}/${step.name}';
+        final String script = step.script.join('\n');
+        final bool temporary =
+            desktop &&
+            rust.any(
+              (String crate) =>
+                  script.contains('native/$crate/build_') &&
+                  !stores.any(
+                    (String path) => path.startsWith('native/$crate/'),
+                  ),
+            );
+        if (temporary) {
+          changed.add(label);
+          expect(step.ownEnv[lto], 'off', reason: label);
+          expect(step.ownEnv[units], '32', reason: label);
+          expect(
+            step.condition,
+            isNot(contains('_store.outputs')),
+            reason: label,
+          );
+        } else {
+          expect(step.env.keys, isNot(contains(lto)), reason: label);
+          expect(step.env.keys, isNot(contains(units)), reason: label);
+        }
+        if (step.inputs['key']?.endsWith('-smoke-cgu32') ?? false) {
+          caches++;
+          expect(desktop, isTrue, reason: label);
+          expect(
+            step.inputs['save-if'],
+            r"${{ github.event_name != 'pull_request' }}",
+            reason: label,
+          );
+        }
+      }
+    }
+    expect(changed.length, greaterThanOrEqualTo(12));
+    expect(caches, greaterThanOrEqualTo(8));
   });
 
   test('每个平台 job 调用到的仓库路径都被它的路由覆盖', () {
