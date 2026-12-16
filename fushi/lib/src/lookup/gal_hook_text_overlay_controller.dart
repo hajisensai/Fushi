@@ -168,6 +168,8 @@ class GalHookTextOverlayController extends ChangeNotifier
   static const String _letterSpacingPreferenceKey =
       'gal_hook_text_letter_spacing';
   static const String _lineHeightPreferenceKey = 'gal_hook_text_line_height';
+  static const String _continuationIndentPreferenceKey =
+      'gal_hook_text_continuation_indent';
   static const String _boldPreferenceKey = 'gal_hook_text_bold';
   static const String _alignmentPreferenceKey = 'gal_hook_text_alignment';
   static const String _verticalAlignmentPreferenceKey =
@@ -325,6 +327,8 @@ class GalHookTextOverlayController extends ChangeNotifier
   double _fontSize = kGalHookTextFontSize;
   double _letterSpacing = PreferencesRepository.galHookTextLetterSpacingDefault;
   double _lineHeight = PreferencesRepository.galHookTextLineHeightDefault;
+  double _continuationIndent =
+      PreferencesRepository.galHookTextContinuationIndentDefault;
   bool _bold = true;
   String _textAlignment = 'center';
   String _verticalAlignment = 'center';
@@ -755,6 +759,12 @@ class GalHookTextOverlayController extends ChangeNotifier
       fallback: PreferencesRepository.galHookTextLineHeightDefault,
       min: PreferencesRepository.galHookTextLineHeightMin,
       max: PreferencesRepository.galHookTextLineHeightMax,
+    );
+    _continuationIndent = _readDouble(
+      _continuationIndentPreferenceKey,
+      fallback: PreferencesRepository.galHookTextContinuationIndentDefault,
+      min: PreferencesRepository.galHookTextContinuationIndentMin,
+      max: PreferencesRepository.galHookTextContinuationIndentMax,
     );
     _bold = _readPreference(_boldPreferenceKey, true) == true;
     _textAlignment =
@@ -1553,6 +1563,7 @@ class GalHookTextOverlayController extends ChangeNotifier
         fontPath: _fontSelection?.path,
         letterSpacing: _letterSpacing,
         lineHeight: _lineHeight,
+        continuationIndent: _continuationIndent,
         bold: _bold,
         textAlignment: _textAlignment,
         verticalAlignment: _verticalAlignment,
@@ -1801,6 +1812,7 @@ class GalHookTextOverlayController extends ChangeNotifier
       fontPath: _fontSelection?.path,
       letterSpacing: _letterSpacing,
       lineHeight: _lineHeight,
+      continuationIndent: _continuationIndent,
       bold: _bold,
       textAlignment: _textAlignment,
       verticalAlignment: _verticalAlignment,

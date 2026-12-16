@@ -6292,6 +6292,12 @@ class PreferencesRepository extends ChangeNotifier
   static const double galHookTextLineHeightMin = 0.8;
   static const double galHookTextLineHeightMax = 2.0;
   static const double galHookTextLineHeightDefault = 1.0;
+  // 续行缩进（拍板台 OX0GaMWn7M-ask1）：同一段台词折出来的第二行起相对第一行平移
+  // 多少个字（全角字宽 + 字距），负值 = 第一行相对续行右移。只在靠左对齐时生效。
+  // 上下限与 native floating_lyric_window.cpp 的 kMaxContinuationIndentChars 同值。
+  static const double galHookTextContinuationIndentMin = -4.0;
+  static const double galHookTextContinuationIndentMax = 4.0;
+  static const double galHookTextContinuationIndentDefault = 0.0;
   static const double galHookTextOutlineWidthMin = 0.0;
   static const double galHookTextOutlineWidthMax = 6.0;
   static const double galHookTextOutlineWidthDefault = 1.6;
@@ -6372,6 +6378,26 @@ class PreferencesRepository extends ChangeNotifier
       'gal_hook_text_line_height',
       value
           .clamp(galHookTextLineHeightMin, galHookTextLineHeightMax)
+          .toDouble(),
+    );
+    notifyListeners();
+  }
+
+  double get galHookTextContinuationIndent => _galHookDouble(
+    'gal_hook_text_continuation_indent',
+    fallback: galHookTextContinuationIndentDefault,
+    min: galHookTextContinuationIndentMin,
+    max: galHookTextContinuationIndentMax,
+  );
+
+  Future<void> setGalHookTextContinuationIndent(double value) async {
+    await setPref(
+      'gal_hook_text_continuation_indent',
+      value
+          .clamp(
+            galHookTextContinuationIndentMin,
+            galHookTextContinuationIndentMax,
+          )
           .toDouble(),
     );
     notifyListeners();
