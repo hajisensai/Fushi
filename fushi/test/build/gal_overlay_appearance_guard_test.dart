@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   final String header = File(
     'windows/runner/floating_lyric_window.h',
@@ -49,7 +51,24 @@ void main() {
     expect(runner.contains('SetCharacterSpacing'), isTrue);
     expect(runner.contains('SetLineSpacing'), isTrue);
     expect(runner.contains('style_.text_alignment == 1'), isTrue);
-    expect(runner.contains('text_layout_->HitTestPoint'), isTrue);
+    final String charIndex = compactCode(
+      methodBody(runner, 'int FloatingLyricWindow::CharIndexAt('),
+    );
+    for (final String vertical in <String>['true', 'false']) {
+      expect(
+        charIndex,
+        contains(
+          'HitTestChar(text_layout_.Get(),indented_positions_,$vertical,',
+        ),
+        reason: '横排和竖排都必须使用绘制时的布局和缩进信息。',
+      );
+    }
+    final String hitTest = methodBody(
+      File('windows/runner/lyric_continuation_indent.h').readAsStringSync(),
+      'inline bool HitTestChar(',
+    );
+    expect(hitTest, contains('layout->HitTestPoint('));
+    expect(hitTest, contains('TrimLeading(indented, vertical, &metrics)'));
     expect(runner.contains('text_layout_->HitTestTextRange'), isTrue);
   });
 

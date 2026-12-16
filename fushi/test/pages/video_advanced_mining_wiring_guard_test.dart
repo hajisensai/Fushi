@@ -6,8 +6,10 @@
 // 就是关窗后的状态（覆盖项丢失、截到试听挪过去的画面）。media_kit 在 headless 测试里
 // 起不来，这条时序只能在源码层咬住。
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -31,32 +33,41 @@ void main() {
     // `_<op>FromPlayerMedia`。整条链在入口的同步前缀里：入口在首个 await 之前就转给驱动，
     // 驱动是表达式体直转（没有 await），覆盖项在实现的首个 await 之前读——三段都咬住，
     // 「首个 await 之前」才对整条链成立。
-    for (final (String entry, String forward, String driverCall, String impl)
-        in <(String, String, String, String)>[
-          (
-            'Future<MinePopupResult> _onMineEntryImpl(',
-            '_driver.mineEntry(',
-            '=>_state._mineFromPlayerMedia(fields,awaitLocalLanding:awaitLocalLanding);',
-            'Future<MinePopupResult> _mineFromPlayerMedia(',
-          ),
-          (
-            'Future<MinePopupResult> _onUpdateEntryImpl(',
-            '_driver.updateEntry(',
-            '=>_state._updateFromPlayerMedia(noteId,fields);',
-            'Future<MinePopupResult> _updateFromPlayerMedia(',
-          ),
-        ]) {
+    final DartSource page = DartSource.files(videoFushiPageFiles());
+    for (final (String operation, String driverName) in <(String, String)>[
+      ('Mine', 'mineEntry'),
+      ('Update', 'updateEntry'),
+    ]) {
+      final String entry = 'Future<MinePopupResult> _on${operation}EntryImpl(';
       _expectBeforeFirstAwait(
         methodBody(src, entry),
-        forward,
+        '_driver.$driverName(',
         '$entry：必须在首个 await 之前把字段交给驱动',
       );
+      // 锁定本机驱动的实现，形参改名不影响守卫，漏传句柄或调换顺序仍会失败。
+      final MethodDeclaration driver =
+          page.declaration(driverName, owner: '_PlayerVideoPlaybackDriver')
+              as MethodDeclaration;
+      final List<FormalParameter> parameters = driver.parameters!.parameters;
+      expect(parameters, hasLength(2));
+      final String arguments = parameters
+          .map((FormalParameter parameter) {
+            final String name = parameter.name!.lexeme;
+            return parameter.isNamed ? '$name: $name' : name;
+          })
+          .join(', ');
+      final String impl =
+          '_${driverName.replaceFirst('Entry', 'FromPlayerMedia')}';
+      expect(driver.body.isAsynchronous, isFalse);
+      expect(driver.body, isA<ExpressionFunctionBody>());
+      final ExpressionFunctionBody forward =
+          driver.body as ExpressionFunctionBody;
       expect(
-        compactCode(maskComments(src)),
-        contains(driverCall),
-        reason: '本机播放器驱动必须直转（表达式体、无 await）到 $impl',
+        sameCode(forward.expression.toSource(), '_state.$impl($arguments)'),
+        isTrue,
+        reason: '本机播放器驱动必须同步原样转交所有参数到 $impl',
       );
-      final String signature = impl;
+      final String signature = 'Future<MinePopupResult> $impl(';
       final String body = methodBody(src, signature);
       _expectBeforeFirstAwait(
         body,
