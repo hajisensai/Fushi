@@ -210,7 +210,7 @@ void main() {
     }
     expect(
       main,
-      contains(r'suite_timings: ${{ steps.suite_timings.outputs.artifact }}'),
+      contains(r'suite_timings: ${{ steps.resolve.outputs.suite_timings }}'),
     );
     expect(release, contains('dart tool/update_suite_timings.dart --table='));
     expect(release, contains('        name: suite-timings\n'));

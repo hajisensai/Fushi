@@ -56,6 +56,7 @@ jobs:
       contents: read
       pull-requests: read
       # 「Pick the suite timing table」按名字查本仓 develop run 的 suite-timings 产物。
+      statuses: read
       actions: read
     outputs:
       relevant: ${{ steps.relevant.outputs.relevant }}
@@ -63,7 +64,8 @@ jobs:
       packages: ${{ steps.decide.outputs.packages }}
       changed_packages: ${{ steps.decide.outputs.changed_packages }}
       gpu: ${{ steps.gpu.outputs.run }}
-      suite_timings: ${{ steps.suite_timings.outputs.artifact }}
+      suite_timings: ${{ steps.resolve.outputs.suite_timings }}
+      table: ${{ steps.resolve.outputs.table }}
     steps:
     # 本 workflow 的输入清单与「改动碰没碰它」的判定（原来是 workflow 级 `paths:`，挪进来的原因见
     # 文件头 on: 处）。清单语义与 GitHub paths 过滤逐条相同：按顺序求值、后出现的匹配覆盖先出现的、
@@ -270,8 +272,7 @@ jobs:
       if: ${{ success() && steps.decide.outputs.full == 'true' }}
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
-        sparse-checkout: fushi/tool/test_flow/suite_timings_ci.sh
-        sparse-checkout-cone-mode: false
+        sparse-checkout: fushi/tool
         persist-credentials: false
     - name: Pick the suite timing table of the shards
       if: ${{ success() && steps.decide.outputs.full == 'true' }}
@@ -281,6 +282,19 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: bash tool/test_flow/suite_timings_ci.sh pick
+    - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
+      if: ${{ success() && steps.decide.outputs.full == 'true' && steps.relevant.outputs.relevant == 'true' }}
+      with:
+        sdk: '3.12.0'
+    - name: Resolve the timing table of this commit's units
+      if: ${{ success() && steps.decide.outputs.full == 'true' && steps.relevant.outputs.relevant == 'true' }}
+      id: resolve
+      env:
+        GH_TOKEN: ${{ github.token }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        PICKED: ${{ steps.suite_timings.outputs.artifact }}
+        READ_ONLY: ${{ github.event.pull_request.head.repo.fork == true && '--read-only' || '' }}
+      run: dart fushi/tool/unit_status_ci.dart resolve "--picked=$PICKED" $READ_ONLY
 
   # 主机测试库（登记表 native/crates.json 的 host_test_lib：flutter test / dart test 加载的 Rust 库与 C++ 的词典引擎。
   # Dart 侧没有第二份实现，测试找不到库就失败、不 skip），所以 fushi/ 与 packages/ 的测试 job 都要。
@@ -841,48 +855,8 @@ jobs:
   # 在同一提交是全量时从最大的序号往下认领、跑绿了也写。两边只写 success、从不写 failure / pending
   # （那会盖掉另一边的绿；红了归跑的一方，看它的 job / local-gate/tests）。digest 是整个分区（每片的
   # 文件清单）的摘要，换了耗时表 / 片数 / 测试树的单元永远不会混算。
-  # 两边必须按同一张耗时表分片：本 job 把 plan 选的表钉成 `unit-tests/table`（已有钉的——本机门先到——
-  # 就沿用最早那一份），各分片按它下载。只有本仓 PR / 手动触发的 GITHUB_TOKEN 能写；fork PR 的 token
-  # 只读，照旧（不读不写、不跳过）。
-  unit-plan:
-    needs: [plan]
-    if: needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true'
-    runs-on: ubuntu-latest
-    # 两三次 API 调用；上限只兜卡死。
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      statuses: write
-    outputs:
-      suite_timings: ${{ steps.pin.outputs.suite_timings }}
-      table: ${{ steps.pin.outputs.table }}
-    steps:
-    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      env:
-        FUSHI_CI_EFFECT: none
-      with:
-        ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
-        sparse-checkout: fushi/tool
-        persist-credentials: false
-    # 只用 dart:*，不需要 pub get / Flutter（与 history-guard.yml 同一版本）。
-    - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
-      if: ${{ success() }}
-      env:
-        FUSHI_CI_EFFECT: none
-      with:
-        sdk: '3.12.0'
-    # 钉表是给分片与本机门读的 CI 状态（store），不是发布。
-    - name: Pin the timing table of this commit's units
-      if: ${{ success() }}
-      id: pin
-      env:
-        FUSHI_CI_EFFECT: store
-        GH_TOKEN: ${{ github.token }}
-        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        PICKED: ${{ needs.plan.outputs.suite_timings }}
-        READ_ONLY: ${{ github.event.pull_request.head.repo.fork == true && '--read-only' || '' }}
-      run: dart fushi/tool/unit_status_ci.dart pin "--picked=$PICKED" $READ_ONLY
-
+  # plan 只读选表，六片共用同一快照，不另排一次 runner。
+  # 优先沿用最早的钉表（含本机门），fork 仅读取 plan 候选。units-green 最后核对分区摘要。
   # 主应用单测按**文件**分 4 片并行（2026-09-30）。原来它是 build job 里的一步，
   # 带 coverage 单机串行跑完 3.5k 个 suite，实测 130~175 分钟，平均一直占 6 个
   # runner，而 coverage 产物从没被任何步骤上传或读取；release.yml 同一套不带
@@ -897,12 +871,12 @@ jobs:
   # matrix 读，unit_status.dart parseUnitShardCount）都取 strategy.job-total。2026-12-09 由 4 片改 6 片：
   # 4 片时每片实测 41~56 分钟，贴着 60 分钟上限，runner 稍慢就被取消（run 48191363145 的 3/4）。
   # 只在全量时跑（plan 的 full 输出，判据见文件顶部 plan job 的注释）；快门跑下面的 affected-tests。
-  # 每片是一个工作单元（见上面的 unit-plan）：先查本单元在 PR 头提交上是否已绿（本机门跑过），绿了就
+  # 每片是一个工作单元：先查本单元在 PR 头提交上是否已绿（本机门跑过），绿了就
   # 跳过准备与测试、本片直接过；自己跑绿了写 unit-tests/<i>-of-<n>。为此检出的是 PR **头提交**而不是
   # 合并引用：status 挂在头提交上、本机门测的也是头提交，测合并结果却给头提交记绿等于把两棵树当一棵；
   # 与最新 develop 合起来的回归由合并后 develop 上的全量兜住。fork PR 照旧测合并引用、不跳过不写。
   unit-tests:
-    needs: [plan, host-test-libs, unit-plan]
+    needs: [plan, host-test-libs]
     if: needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -913,7 +887,7 @@ jobs:
     name: unit-tests (${{ matrix.shard }}/${{ strategy.job-total }})
     permissions:
       contents: read
-      # 「Fetch the suite timing table」按 id 下载 unit-plan 钉住的 suite-timings 产物。
+      # 「Fetch the suite timing table」按 id 下载 本提交钉住的 suite-timings 产物。
       actions: read
       # 「Mark this unit green」写 unit-tests/<i>-of-<n>（只写 success）。检出不留凭据，token 只在点名它的
       # 三步里（取表、查单元、写单元）。
@@ -935,17 +909,6 @@ jobs:
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: all
-    # unit-plan 钉住的那一份耗时表（没有就是入库表），各片同一份 → 同一分区；下载失败就红，不各自兜底。
-    - name: Fetch the suite timing table
-      if: ${{ success() }}
-      id: timings
-      working-directory: fushi
-      env:
-        FUSHI_CI_EFFECT: read
-        GH_TOKEN: ${{ github.token }}
-        SUITE_TIMINGS: ${{ needs.unit-plan.outputs.suite_timings }}
-      run: bash tool/test_flow/suite_timings_ci.sh fetch "$SUITE_TIMINGS" "$RUNNER_TEMP/suite-timings/suite_timings.json"
-
     # 钉 commit（v2 = v2.23.0）：第三方 action 按 tag 引用时，tag 可被改指任意提交。
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
       if: ${{ success() }}
@@ -954,6 +917,17 @@ jobs:
       with:
         flutter-version: '3.50.0'
         cache: true
+    # 本提交钉住的那一份耗时表（没有就是入库表），各片同一份 → 同一分区；下载失败就红，不各自兜底。
+    - name: Fetch the suite timing table
+      if: ${{ success() }}
+      id: timings
+      working-directory: fushi
+      env:
+        FUSHI_CI_EFFECT: read
+        GH_TOKEN: ${{ github.token }}
+        SUITE_TIMINGS: ${{ needs.plan.outputs.suite_timings }}
+      run: bash tool/test_flow/suite_timings_ci.sh fetch "$SUITE_TIMINGS" "$RUNNER_TEMP/suite-timings/suite_timings.json"
+
     # 本单元在 PR 头提交上已是 success（同一 digest）就不跑：run=false。setup=false 时连 pub get / i18n /
     # 主机测试库等准备都省掉（第 0 片要跑 Flutter GPU 测试时照样准备）。只读 status，不需要 pub get。
     - name: Is this unit already green on the commit
@@ -964,7 +938,7 @@ jobs:
         FUSHI_CI_EFFECT: read
         GH_TOKEN: ${{ github.token }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        TABLE: ${{ needs.unit-plan.outputs.table }}
+        TABLE: ${{ needs.plan.outputs.table }}
         GPU_HERE: ${{ matrix.shard == 0 && needs.plan.outputs.gpu == 'true' }}
         READ_ONLY: ${{ github.event.pull_request.head.repo.fork == true && '--read-only' || '' }}
       run: dart tool/unit_status_ci.dart check --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json" "--table=$TABLE" "--setup-anyway=$GPU_HERE" $READ_ONLY
@@ -1087,7 +1061,7 @@ jobs:
         FUSHI_CI_EFFECT: store
         GH_TOKEN: ${{ github.token }}
         HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        TABLE: ${{ needs.unit-plan.outputs.table }}
+        TABLE: ${{ needs.plan.outputs.table }}
         DIGEST: ${{ steps.unit.outputs.digest }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
       run: dart tool/unit_status_ci.dart post --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json" "--table=$TABLE" "--digest=$DIGEST" "--target-url=$RUN_URL"
@@ -1388,7 +1362,7 @@ jobs:
   # On success this job is skipped by the scheduler without allocating a runner.
   # Upstream failures remain red even though the privileged job must not start.
   ci-failure:
-    needs: [plan, host-test-libs, browser-extension, build, package-tests, unit-plan, unit-tests, units-green, affected-tests, merge-permission]
+    needs: [plan, host-test-libs, browser-extension, build, package-tests, unit-tests, units-green, affected-tests, merge-permission]
     if: ${{ (!cancelled() || github.event_name != 'pull_request') && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     permissions: {}
@@ -1400,7 +1374,7 @@ jobs:
         exit 1
 
   ci-required:
-    needs: [plan, host-test-libs, browser-extension, build, package-tests, unit-plan, unit-tests, units-green, affected-tests, merge-permission, ci-failure]
+    needs: [plan, host-test-libs, browser-extension, build, package-tests, unit-tests, units-green, affected-tests, merge-permission, ci-failure]
     if: >-
       ${{ !cancelled() &&
           (needs.ci-failure.result == 'skipped' && !(contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))) &&
@@ -1410,7 +1384,6 @@ jobs:
           (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
           (needs.host-test-libs.result == 'success' || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.host-test-libs.result == 'skipped' && !(needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true'))) &&
           (needs.package-tests.result == 'success' || (needs.package-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.package-tests.result == 'skipped' && needs.plan.outputs.packages != 'true')) &&
-          (needs.unit-plan.result == 'success' || (needs.unit-plan.result == 'skipped' && needs.plan.outputs.full != 'true') || (needs.unit-plan.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
           (needs.unit-tests.result == 'success' || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.full != 'true') || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
           (needs.units-green.result == 'success' || (needs.units-green.result == 'skipped' && needs.plan.outputs.full != 'true') || (needs.units-green.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.units-green.result == 'skipped' && !(github.event.pull_request.head.repo.fork != true))) &&
           (needs.affected-tests.result == 'success' || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.full != 'false') || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) }}
@@ -1430,7 +1403,6 @@ jobs:
         RESULT_browser_extension: ${{ needs.browser-extension.result }}
         RESULT_build: ${{ needs.build.result }}
         RESULT_package_tests: ${{ needs.package-tests.result }}
-        RESULT_unit_plan: ${{ needs.unit-plan.result }}
         RESULT_unit_tests: ${{ needs.unit-tests.result }}
         RESULT_units_green: ${{ needs.units-green.result }}
         RESULT_affected_tests: ${{ needs.affected-tests.result }}

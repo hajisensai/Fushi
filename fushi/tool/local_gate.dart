@@ -1231,7 +1231,7 @@ Future<int> _gate(LocalGateOptions o) async {
           ], workingDirectory: root).exitCode ==
           0;
   if (fullReason == null && unitsSupported) {
-    // The hosted plan pins the table only on a full run (main.yml unit-plan).
+    // Hosted shard zero records the table only on a full run (main.yml unit-tests).
     final List<CommitStatus>? statuses = _readStatuses(o.repo, sha);
     if (statuses != null && pinnedTable(statuses) != null) {
       fullReason = 'the hosted run pinned $kUnitTableContext (a full run)';
@@ -2245,7 +2245,7 @@ Future<GateVerdict> _runUnits({
           by: 'local',
         ),
       );
-      // Re-read: a hosted plan that pinned first wins (pinnedTable: oldest).
+      // Re-read: a hosted shard that pinned first wins (pinnedTable: oldest).
       after = _readStatuses(o.repo, sha) ?? first;
     }
     table = pinnedTable(after) ?? pickedLabel;

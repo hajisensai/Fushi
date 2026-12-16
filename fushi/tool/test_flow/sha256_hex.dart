@@ -1,7 +1,7 @@
 // SHA-256 (FIPS 180-4) as lowercase hex, dependency-free: dart:* has none,
 // and its callers run before `pub get` (patched_pub.dart, flutter_sdk_store.dart)
 // or in CI jobs that never resolve fushi/'s packages (unit_status.dart, run
-// by main.yml unit-plan / units-green on a sparse checkout). A leaf module, so
+// by main.yml plan / units-green before pub get). A leaf module, so
 // that using it pulls in nothing else.
 library;
 

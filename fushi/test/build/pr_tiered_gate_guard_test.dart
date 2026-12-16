@@ -478,33 +478,33 @@ void main() {
     const String headSha =
         r'HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}';
 
-    test('unit-plan 钉表，各分片按它取表；只在全量时跑，进 ci-required', () {
-      final String plan = job('unit-plan');
-      expect(plan, contains('    needs: [plan]'));
-      expect(
-        plan,
-        contains(
-          "if: needs.plan.outputs.full == 'true' && "
-          "needs.plan.outputs.relevant == 'true'",
-        ),
-      );
-      expect(plan, contains('statuses: write'));
-      expect(plan, contains('dart fushi/tool/unit_status_ci.dart pin '));
-      expect(
-        plan,
-        contains(r'PICKED: ${{ needs.plan.outputs.suite_timings }}'),
-      );
+    test('plan 只读选一次表，下载、查绿和报绿共用同一快照', () {
+      final String plan = job('plan');
+      expect(plan, contains('statuses: read'));
+      expect(plan, isNot(contains('statuses: write')));
       expect(plan, contains(headSha));
+      expect(
+        plan,
+        contains(r'PICKED: ${{ steps.suite_timings.outputs.artifact }}'),
+      );
+      expect(plan, contains("head.repo.fork == true && '--read-only'"));
+      expect(
+        plan,
+        contains(r'unit_status_ci.dart resolve "--picked=$PICKED" $READ_ONLY'),
+      );
+      expect(plan, contains(r'table: ${{ steps.resolve.outputs.table }}'));
       final String unit = job('unit-tests');
-      expect(unit, contains('    needs: [plan, host-test-libs, unit-plan]'));
-      // 各片取同一份钉住的表，不各自用 plan 的 pick（本机门可能先钉了另一份）。
+      expect(unit, contains('    needs: [plan, host-test-libs]'));
+      expect(unit, contains('statuses: write'));
       expect(
         unit,
-        contains(
-          r'SUITE_TIMINGS: ${{ needs.unit-plan.outputs.suite_timings }}',
-        ),
+        contains(r'SUITE_TIMINGS: ${{ needs.plan.outputs.suite_timings }}'),
       );
-      expect(unit, isNot(contains('needs.plan.outputs.suite_timings')));
+      expect(
+        r'TABLE: ${{ needs.plan.outputs.table }}'.allMatches(unit),
+        hasLength(2),
+      );
+      expect(job('ci-required'), contains('needs.unit-tests.result'));
     });
 
     test('分片：先查单元、绿了跳过；测头提交；跑绿才写 success', () {
