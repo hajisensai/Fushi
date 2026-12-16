@@ -235,7 +235,7 @@ class MangaWindowDocumentLoader {
       // 缩放方式 / 长条边距 / 反转 / 裁边 / 宽页处理 / 识别范围这些视觉项由
       // mangaWindowDocument 直接从 readerPreferences 取（传了 readerPreferences 时
       // 同名参数一律被它覆盖），这里不再逐项传镜像（manga-19）。
-      // 这个值是**双击判定窗口**（`isDouble = now - lastTapT <= DBL_MS`），不是动画
+      // 这个值是**双击判定窗口**（`Date.now() - pendingTap.time <= DBL_MS`），不是动画
       // 时长——关掉「双击缩放动画」不该把双击手势本身废掉（传 0 会被 clamp 成
       // 100ms，常人两击根本打不进这个窗口）。动画开关走 animateDoubleTap，JS 侧的
       // 注释也是这么写的。

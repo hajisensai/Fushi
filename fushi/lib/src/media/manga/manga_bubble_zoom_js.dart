@@ -380,8 +380,8 @@ String mangaBubbleZoomJs({
     if (!bubble) { bzLastTap = null; return false; }
     if (armed || _bzRecentTap(x, y, 0, false)) {
       bzLastTap = null;
-      lastTapT = 0;
-      _cancelPendingEmptyTap();
+      dblArmed = false;
+      _cancelPendingTap();
       _bzOpen(bubble, _bzTakeSelection());
       return true;
     }
@@ -429,7 +429,7 @@ String mangaBubbleZoomJs({
     if (claimed) {
       bzPress = claimed;
       has = false;
-      _cancelPendingEmptyTap();
+      _cancelPendingTap();
       _armLongPress(e);
       return true;
     }
@@ -443,7 +443,7 @@ String mangaBubbleZoomJs({
       btn: !!(target && target.closest('.manga-bz-focus')),
       close: !!(target && target.closest('.manga-bz-close'))};
     has = false;
-    _cancelPendingEmptyTap();
+    _cancelPendingTap();
     // 按在角上按钮上不弹图片动作面板：那是按钮，不是页图。
     if (!bzPress.btn && !bzPress.close) _armLongPress(e);
     return true;
