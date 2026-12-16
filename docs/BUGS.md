@@ -170,7 +170,7 @@
 | [BUG-6030](bugs/BUG-6030-dist-batch-aborted-run-unstarted-suites-red.md) | ✅ | ✅ | dist 批次里某个 flutter test 进程中途退出（255、无 done），没开跑的 suite 被门记成 never started 新红 |
 | [BUG-6029](bugs/BUG-6029-dist-worker-locked-native-asset-never-started.md) | ✅ | ✅ | dist worker 构建目录里的 native asset 被占用时每批 0 条就判 FAILED，门把整批记成新红 |
 | [BUG-6028](bugs/BUG-6028-ci-secret-guard-times-out-on-large-range.md) | 🚧 | 🚧 | History guard 的 no-tracked-secrets 在大范围（集成分支）上撞 10 分钟上限 |
-| [BUG-6027](bugs/BUG-6027-windows-ci-appsmoke-exit-255.md) | 🚧 | 🚧 | Windows CI appSmoke 恒以 255 退出（develop 既有） |
+| [BUG-6027](bugs/BUG-6027-windows-ci-appsmoke-exit-255.md) | 🚧 | ✅ | Windows CI appSmoke 恒以 255 退出（develop 既有） |
 | [BUG-6026](bugs/BUG-6026-screen-ocr-frame-recycle-race.md) | — | — | 截屏识字定格帧跨线程回收，选取层 onDraw 画到已回收位图 SIGABRT |
 | [BUG-6025](bugs/BUG-6025-desktop-fullscreen-exit-not-owned.md) | ✅ | ✅ | 视频页退出时把用户自己开的窗口全屏也退掉（Windows / Linux / 网页视频同类） |
 | [BUG-6024](bugs/BUG-6024-android-mihon-injekt-protobuf.md) | ✅ | ✅ | android-mihon-injekt-protobuf |
