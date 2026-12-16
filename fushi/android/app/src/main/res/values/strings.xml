@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="dict_accessibility_desc">Fushi uses this service to detect text you select in other apps and automatically look it up in the floating dictionary.</string>
     <string name="widget_continue_label">Fushi Continue</string>
     <string name="widget_continue_desc">Pick up your last book, manga or video where you left off.</string>
     <string name="widget_shelf_label">Fushi Library shelf</string>
