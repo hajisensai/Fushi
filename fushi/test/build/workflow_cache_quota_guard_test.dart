@@ -174,6 +174,36 @@ void main() {
           ..sort((File a, File b) => a.path.compareTo(b.path)))
       : <File>[];
 
+  test(
+    'multiple Rust caches in one job must not clean each other’s Cargo tools',
+    () {
+      // GitHub job 153707868406: the first post action removed cargo/bin.
+      // Three subsequent cargo metadata calls failed, saving 2.5 KB caches
+      // that were still reported as exact hits on future runs.
+      int checkedJobs = 0;
+      for (final File workflow in workflows) {
+        final String source = workflow.readAsStringSync();
+        if (!source.contains('Swatinem/rust-cache@')) continue;
+        final String name = workflow.uri.pathSegments.last;
+        for (final job in ci.parseCiWorkflow(name, source).jobs) {
+          final caches = job.sequence
+              .where((s) => s.uses?.startsWith('Swatinem/rust-cache@') ?? false)
+              .toList();
+          if (caches.length < 2) continue;
+          checkedJobs++;
+          for (final cache in caches) {
+            expect(
+              cache.inputs['cache-bin'],
+              'false',
+              reason: '$name/${job.id}: ${cache.name}',
+            );
+          }
+        }
+      }
+      expect(checkedJobs, greaterThanOrEqualTo(8));
+    },
+  );
+
   /// 一个 workflow 步骤块：`- name:` / `- uses:` 起头，延伸到下一个同缩进
   /// （或更浅）的列表项。行号是 0 基，指向原文。
   final List<_CacheStep> allCacheSteps = <_CacheStep>[];

@@ -565,6 +565,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_p2p -> target
+          cache-bin: 'false'
           key: fushi-p2p-linux-x64
       - name: Build fushi_p2p (Linux x64)
         id: p2p_build
@@ -597,6 +598,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_fsrs -> target
+          cache-bin: 'false'
           key: fushi-fsrs-linux-x64
       - name: Build fushi_fsrs (Linux x64)
         id: fsrs_build
@@ -625,6 +627,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_compute -> target
+          cache-bin: 'false'
           key: fushi-compute-linux-x64
       - name: Build fushi_compute (Linux x64)
         id: compute_build
@@ -647,6 +650,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_rwkv -> target
+          cache-bin: 'false'
           key: fushi-rwkv-linux-x64
       - name: Build fushi_rwkv (Linux x64)
         id: rwkv_build
@@ -1205,6 +1209,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_p2p -> target
+          cache-bin: 'false'
           key: fushi-p2p-macos
       - name: Build fushi_p2p (macOS arm64 dylib)
         id: p2p_build
@@ -1248,6 +1253,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_fsrs -> target
+          cache-bin: 'false'
           key: fushi-fsrs-macos-smoke-cgu32
       - name: Build fushi_fsrs (macOS arm64 dylib)
         id: fsrs_build
@@ -1280,6 +1286,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_web_core -> target
+          cache-bin: 'false'
           key: fushi-web-core-macos-smoke-cgu32
       - name: Build fushi_web_core (macOS arm64 dylib)
         id: web_core_build
@@ -1312,6 +1319,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_compute -> target
+          cache-bin: 'false'
           key: fushi-compute-macos-smoke-cgu32
       - name: Build fushi_compute (macOS arm64 dylib)
         id: compute_build
@@ -1337,6 +1345,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_rwkv -> target
+          cache-bin: 'false'
           key: fushi-rwkv-macos-smoke-cgu32
       - name: Build fushi_rwkv (macOS arm64 dylib)
         id: rwkv_build
@@ -2331,6 +2340,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_p2p -> target
+          cache-bin: 'false'
           key: fushi-p2p-windows-x64
       - name: Build fushi_p2p DLL
         id: p2p_build
@@ -2386,6 +2396,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_fsrs -> target
+          cache-bin: 'false'
           key: fushi-fsrs-windows-x64-smoke-cgu32
       - name: Build fushi_fsrs DLL
         id: fsrs_build
@@ -2430,6 +2441,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_web_core -> target
+          cache-bin: 'false'
           key: fushi-web-core-windows-x64-smoke-cgu32
       - name: Build fushi_web_core DLL
         id: web_core_build
@@ -2475,6 +2487,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_compute -> target
+          cache-bin: 'false'
           key: fushi-compute-windows-x64-smoke-cgu32
       - name: Build fushi_compute DLL
         id: compute_build
@@ -2512,6 +2525,7 @@ jobs:
         with:
           save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_rwkv -> target
+          cache-bin: 'false'
           key: fushi-rwkv-windows-x64-smoke-cgu32
       - name: Build fushi_rwkv DLL
         id: rwkv_build
