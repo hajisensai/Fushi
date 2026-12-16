@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-16T12:18:45Z",
+ "generatedAt": "2026-12-16T13:28:34Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "996a89f00fa253ce66b11782d1eedd2bc67958f4",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "0fd0e2631eaefff19ce7532653914ebcf2324b5e",
    "unknown": false,
-   "publishedAt": "2026-12-16T11:33:56Z",
+   "publishedAt": "2026-12-16T13:28:18Z",
    "testflight": true,
    "baseSeq": 37769,
    "prs": [
@@ -27,8 +27,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756753724"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -161,55 +160,6 @@
      "url": "https://github.com/hajisensai/Fushi/actions/runs/49304120579"
     }
    }
-  },
-  {
-   "seq": 37175,
-   "version": "3.4.2",
-   "sha": "ad722c118dac4edad7eb37d3b76905c8d7be515f",
-   "unknown": false,
-   "publishedAt": "2026-12-13T18:30:28Z",
-   "testflight": false,
-   "baseSeq": 36988,
-   "prs": [
-    5164,
-    5136
-   ],
-   "direct": [
-    {
-     "sha": "3d3b7102c733245fa4c7baaf45d5e684024c6d1d",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "746b88c0282a8a4d53d8211de44d6ba457180f80",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "784cfdee422b14dc361c367f064f004f0a7f8a54",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on deabdbf5b [skip ci]"
-    },
-    {
-     "sha": "0a998761aed8fa3ad4a9fa282db53c282b4d60ea",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on cc06488ed [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49135624813"
-    },
-    "macos": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49135624813"
-    },
-    "ios": {
-     "state": "failed",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49135624813"
-    }
-   }
   }
  ],
  "pending": {
@@ -232,38 +182,20 @@
     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806301"
    },
    "windows": {
-    "state": "building",
+    "state": "built",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806288"
    },
    "macos": {
-    "state": "queued",
+    "state": "built",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806288"
    },
    "ios": {
-    "state": "building",
+    "state": "built",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806288"
    }
   }
  },
  "prs": {
-  "5136": {
-   "number": 5136,
-   "title": "integ: 2026-12-11 批次 2（20 个 PR）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-11T18:30:52Z",
-   "additions": 49316,
-   "deletions": 11841,
-   "labels": []
-  },
-  "5164": {
-   "number": 5164,
-   "title": "集成 2026-12-12：12 条 PR + 审查发现的根因修复",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-13T16:41:09Z",
-   "additions": 8819,
-   "deletions": 1835,
-   "labels": []
-  },
   "5181": {
    "number": 5181,
    "title": "集成 2026-12-14：13 条 PR，自动备份三至五期、阅读器、WebView、SRS 与 CI",
