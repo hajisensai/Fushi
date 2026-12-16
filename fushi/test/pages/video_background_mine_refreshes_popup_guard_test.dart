@@ -114,7 +114,7 @@ void main() {
     );
     expect(
       RegExp(
-        r"if \(landed\.ankiConnect\) \{\s*MinedStateSignal\.instance\.notifyWord\(",
+        r'if \(landed\.ankiConnect\) \{\s*MinedStateSignal\.instance\.notifyWord\(',
       ).hasMatch(tracked),
       isTrue,
       reason: '只有卡真进了 Anki 才通知弹窗',
