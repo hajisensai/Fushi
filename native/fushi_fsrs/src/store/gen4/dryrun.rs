@@ -665,8 +665,15 @@ pub(crate) fn profile_stages(
         profile,
         t,
         col,
-        &mut |src: &Connection, profile: &str, cfg: &str| {
-            old_caches(src, profile, cfg, &stale, &mut probe)
+        &mut |src: &Connection, profile: &str, cfg: &str, canon: &CanonMap| {
+            old_caches(
+                src,
+                profile,
+                cfg,
+                &stale,
+                &mut probe,
+                Some(&|x| canon.text(x)),
+            )
         },
         &skip,
     )?;
@@ -1091,6 +1098,7 @@ fn old_caches(
     cfg: &str,
     stale: &[Stale],
     probe: &mut StatsProbe,
+    canonical: Option<&dyn Fn(&str) -> String>,
 ) -> Result<CacheRows, OldCachesError> {
     old_caches_with(
         src,
@@ -1098,7 +1106,16 @@ fn old_caches(
         cfg,
         stale,
         &mut |src: &Connection, profile: &str, cfg| {
-            crate::store::caches::rebuild_probed(src, profile, cfg, Some(&mut *probe)).map(|_| ())
+            crate::store::caches::rebuild_probed(
+                src,
+                profile,
+                cfg,
+                crate::store::caches::Projection {
+                    probe: Some(&mut *probe),
+                    canonical,
+                },
+            )
+            .map(|_| ())
         },
     )
 }
@@ -2374,7 +2391,7 @@ pub(crate) mod tests {
         };
         let n = count(&c);
         let (notes, cards, stats) =
-            old_caches(&c, P, &cfg(), &[], &mut StatsProbe::default()).unwrap();
+            old_caches(&c, P, &cfg(), &[], &mut StatsProbe::default(), None).unwrap();
         assert_eq!((notes.len(), cards.len(), stats.len()), (2, 4, 2));
         assert_eq!(count(&c), n);
         let temps: i64 = c

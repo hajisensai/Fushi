@@ -173,16 +173,22 @@ impl Written {
 /// 这个不带探针的入口留给测试造协议 3 的现成缓存。
 #[cfg(test)]
 pub(crate) fn rebuild(c: &Connection, profile: &str, cfg: &CacheConfig) -> Result<Written, String> {
-    rebuild_probed(c, profile, cfg, None)
+    rebuild_probed(c, profile, cfg, Projection::default())
 }
 
-/// [rebuild]，[probe] 非空时记下统计投影里 Anki 副本去重的落选者（诊断用，`store/gen4/dryrun.rs` 的 `statsTrace`；
-/// 不改任何结果）。
+/// 迁移重建用规范 ID 打破归属并列，投影及日志仍在旧库的原值空间独立计算。
+#[derive(Default)]
+pub(crate) struct Projection<'a> {
+    pub probe: Option<&'a mut StatsProbe>,
+    pub canonical: Option<&'a dyn Fn(&str) -> String>,
+}
+
+/// 迁移时以规范 ID 打破统计归属并列。探针只记录去重的落选者，不改变结果。
 pub(crate) fn rebuild_probed(
     c: &Connection,
     profile: &str,
     cfg: &CacheConfig,
-    probe: Option<&mut StatsProbe>,
+    projection: Projection<'_>,
 ) -> Result<Written, String> {
     // 全量重建覆盖收段会话记下的待刷新实体。
     for t in [
@@ -206,7 +212,7 @@ pub(crate) fn rebuild_probed(
             all_stats: true,
             ..Dirty::default()
         },
-        probe,
+        projection,
     )
 }
 
@@ -217,7 +223,7 @@ pub(crate) fn refresh(
     cfg: &CacheConfig,
     dirty: Dirty,
 ) -> Result<Written, String> {
-    refresh_probed(c, profile, cfg, dirty, None)
+    refresh_probed(c, profile, cfg, dirty, Projection::default())
 }
 
 fn refresh_probed(
@@ -225,7 +231,7 @@ fn refresh_probed(
     profile: &str,
     cfg: &CacheConfig,
     dirty: Dirty,
-    probe: Option<&mut StatsProbe>,
+    projection: Projection<'_>,
 ) -> Result<Written, String> {
     let mut out = Written::default();
     if dirty.is_empty() {
@@ -303,7 +309,7 @@ fn refresh_probed(
             &mut links,
             &stat_seeds,
             !dirty.all_stats,
-            probe,
+            projection,
         )?;
     }
     Ok(out)
@@ -1654,7 +1660,7 @@ fn refresh_stats(
     links: &mut Links,
     seeds: &BTreeSet<String>,
     expand: bool,
-    probe: Option<&mut StatsProbe>,
+    projection: Projection<'_>,
 ) -> Result<(), String> {
     let p_family = super::prof::span("cache.stats.family");
     // 连通分量：沿链接双向扩（链接表是超集；真正的血统下面按修改记录的生效值算）。
@@ -1705,7 +1711,7 @@ fn refresh_stats(
             add_descendants(&chunk[k], lineage, &mut descendants);
         }
     }
-    let (order, groups) = stat_groups(&ids, &visible, &descendants);
+    let (order, groups) = ordered_stat_groups(&ids, &visible, &descendants, projection.canonical);
     drop(p_owners);
     let p_delete = super::prof::span("cache.stats.delete");
     let family: Vec<&String> = family.iter().collect();
@@ -1773,7 +1779,7 @@ fn refresh_stats(
         }
     }
     let pairs = anki_duplicate_pairs(&anki_keys, &order, &visible, &note_of);
-    if let Some(probe) = probe {
+    if let Some(probe) = projection.probe {
         probe.record(&anki_keys, &order, &pairs);
     }
     let losers: Vec<String> = pairs
@@ -1820,10 +1826,29 @@ pub(crate) fn stat_groups(
     visible: &HashSet<String>,
     descendants: &HashMap<String, BTreeSet<String>>,
 ) -> (Vec<String>, HashMap<String, Vec<String>>) {
+    ordered_stat_groups(ids, visible, descendants, None)
+}
+
+fn ordered_stat_groups(
+    ids: &[String],
+    visible: &HashSet<String>,
+    descendants: &HashMap<String, BTreeSet<String>>,
+    canonical: Option<&dyn Fn(&str) -> String>,
+) -> (Vec<String>, HashMap<String, Vec<String>>) {
     let sorted = |xs: Vec<&String>| -> Option<String> {
+        // 带盐 ID 和规范 ID 的字典序可能相反。只在有多个候选时算规范键，
+        // 并列再按原值排，防止两个别名导致顺序不确定。
+        if let (Some(key), true) = (canonical, xs.len() > 1) {
+            return xs
+                .into_iter()
+                .map(|x| (key(x), x))
+                .min_by(|a, b| cmp_utf16(&a.0, &b.0).then_with(|| cmp_utf16(a.1, b.1)))
+                .map(|(_, x)| x.clone());
+        }
         xs.into_iter().min_by(|a, b| cmp_utf16(a, b)).cloned()
     };
-    let owner_of = |id: &String| -> String {
+    let mut terminal = HashMap::<&String, bool>::new();
+    let mut owner_of = |id: &String| -> String {
         if visible.contains(id) {
             return id.clone();
         }
@@ -1840,7 +1865,25 @@ pub(crate) fn stat_groups(
         ) {
             return o;
         }
-        sorted(d.iter().collect()).expect("non-empty")
+        // 无可见后代也没有链尾：找没有出边的环。真后代表不含自己，
+        // 但环上每张卡都应在同一批候选里选代表，否则 A 和 B 会互选。
+        let in_terminal_cycle = |x: &String| {
+            descendants.get(x).is_some_and(|next| {
+                !next.is_empty()
+                    && next
+                        .iter()
+                        .all(|y| descendants.get(y).is_some_and(|back| back.contains(x)))
+            })
+        };
+        let mut candidates: Vec<&String> = d
+            .iter()
+            .filter(|x| *terminal.entry(*x).or_insert_with(|| in_terminal_cycle(x)))
+            .collect();
+        if in_terminal_cycle(id) {
+            candidates.push(id);
+        }
+        // 血统遍历有 256 张的上限，截短的后代表未必能证明哪个环没有出边。
+        sorted(candidates).unwrap_or_else(|| id.clone())
     };
     let mut order: Vec<String> = Vec::new();
     let mut groups: HashMap<String, Vec<String>> = HashMap::new();
@@ -1848,9 +1891,13 @@ pub(crate) fn stat_groups(
         let o = owner_of(id);
         let g = groups.entry(o.clone()).or_insert_with(|| {
             order.push(o.clone());
-            vec![o.clone()]
+            Vec::new()
         });
-        if *id != o {
+        // 仅在遍历到源卡时加入一次。预填归属卡会让同一条日志同时进入两组，
+        // 去重时被当成自己的副本删除（BUG-6222）。
+        if *id == o {
+            g.insert(0, id.clone());
+        } else {
             g.push(id.clone());
         }
     }
@@ -2020,6 +2067,7 @@ pub(crate) fn explain_stat_groups(
     cards: &BTreeSet<String>,
     visible: &HashSet<String>,
     note_of: &HashMap<String, String>,
+    canonical: Option<&dyn Fn(&str) -> String>,
 ) -> Result<Value, String> {
     let mut links = Links::default();
     let family = link_family(c, &mut links, cards)?;
@@ -2039,7 +2087,7 @@ pub(crate) fn explain_stat_groups(
             add_descendants(&chunk[k], lineage, &mut descendants);
         }
     }
-    let (order, groups) = stat_groups(&ids, visible, &descendants);
+    let (order, groups) = ordered_stat_groups(&ids, visible, &descendants, canonical);
     let mut out: Vec<Value> = Vec::new();
     for o in &order {
         let g = &groups[o];
@@ -2575,7 +2623,8 @@ mod tests {
     use std::collections::{BTreeSet, HashMap, HashSet};
 
     use super::{
-        CacheConfig, Dirty, StatsProbe, explain_stat_groups, rebuild, rebuild_probed, refresh,
+        CacheConfig, Dirty, Projection, StatsProbe, explain_stat_groups, ordered_stat_groups,
+        rebuild, rebuild_probed, refresh,
     };
     use crate::store::sync2::in_savepoint;
     use crate::store::sync2::tests::{Device, P, deck_entity, edit, review};
@@ -2671,6 +2720,64 @@ mod tests {
         assert_eq!(stat_count(&d), 4);
     }
 
+    #[test]
+    fn migration_orders_ambiguous_owners_by_canonical_id() {
+        let ids = vec!["A".to_owned(), "B".to_owned(), "C".to_owned()];
+        let canon = |id: &str| match id {
+            "A" => "Z".to_owned(),
+            other => other.to_owned(),
+        };
+        let mut descendants = HashMap::from([(
+            "C".to_owned(),
+            BTreeSet::from([ids[0].clone(), ids[1].clone()]),
+        )]);
+        let visible = HashSet::from([ids[0].clone(), ids[1].clone()]);
+        let (_, groups) = ordered_stat_groups(&ids, &visible, &descendants, Some(&canon));
+        assert_eq!(groups["B"], ["B", "C"]);
+        descendants.insert(ids[0].clone(), BTreeSet::from([ids[1].clone()]));
+        descendants.insert(ids[1].clone(), BTreeSet::from([ids[0].clone()]));
+        let (order, groups) =
+            ordered_stat_groups(&ids, &HashSet::new(), &descendants, Some(&canon));
+        assert_eq!(order, ["B"]);
+        assert_eq!(groups["B"], ["B", "A", "C"]);
+    }
+
+    #[test]
+    fn hidden_history_cycle_keeps_each_anki_log_once() {
+        let d = Device::new("anki-cycle");
+        let deck = crate::store::sync2::config::default_deck_id(P);
+        let cfg = CacheConfig::parse(&json!({"defaultDeck": deck, "builtins": {}})).unwrap();
+        let mut events = vec![deck_entity(&deck)];
+        for (from, to) in [("A", "C"), ("C", "A"), ("B", "C"), ("C", "B")] {
+            events.push(edit(
+                "card",
+                to,
+                &format!("historyFrom/{from}"),
+                json!(true),
+            ));
+        }
+        for i in 1..=5 {
+            events.push(anki_review(&format!("review-{i}"), "B", i * 1000, 3, 5000));
+        }
+        d.apply(T0, events);
+        let w = d.core.writer().unwrap();
+        let mut probe = StatsProbe::default();
+        in_savepoint(&w, |c| {
+            rebuild_probed(
+                c,
+                P,
+                &cfg,
+                Projection {
+                    probe: Some(&mut probe),
+                    canonical: None,
+                },
+            )
+        })
+        .unwrap();
+        assert!(probe.losers.is_empty(), "{probe:?}");
+        assert_eq!(stat_count(&d), 5);
+    }
+
     /// 诊断（反馈 QW3kL_jEQF）：全量重建带探针时记下 Anki 副本去重的每个落选者（它的归属卡、留下的那份与那份的归属卡），
     /// 结果与不带探针的重建逐行相同；[explain_stat_groups] 给出落选那张卡的归属组与组里每条日志的去向（落选是跨组去重，
     /// 组内照样投影出了统计行）。
@@ -2693,7 +2800,18 @@ mod tests {
         let plain = d
             .rows("SELECT srs_idt(log_id), srs_idt(card_id) FROM srs_stat_reviews ORDER BY log_id");
         let mut probe = StatsProbe::default();
-        in_savepoint(&w, |c| rebuild_probed(c, P, &cfg, Some(&mut probe))).unwrap();
+        in_savepoint(&w, |c| {
+            rebuild_probed(
+                c,
+                P,
+                &cfg,
+                Projection {
+                    probe: Some(&mut probe),
+                    canonical: None,
+                },
+            )
+        })
+        .unwrap();
         assert_eq!(
             d.rows(
                 "SELECT srs_idt(log_id), srs_idt(card_id) FROM srs_stat_reviews ORDER BY log_id"
@@ -2718,6 +2836,7 @@ mod tests {
             &BTreeSet::from(["card-old".to_owned()]),
             &HashSet::new(),
             &HashMap::new(),
+            None,
         )
         .unwrap();
         let groups = got["groups"].as_array().unwrap();
