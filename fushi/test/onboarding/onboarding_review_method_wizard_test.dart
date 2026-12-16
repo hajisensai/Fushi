@@ -174,6 +174,24 @@ Future<List<String>> _nextUntil(WidgetTester tester, String title) async {
   fail('没走到「$title」，途经：$seen');
 }
 
+/// 完成页最后一屏是反馈指引：滚到底后能看到标题与入口说明。
+Future<void> _expectFeedbackHint(WidgetTester tester) async {
+  final Finder hint = find.text(t.onboarding_finish_feedback_title);
+  await tester.scrollUntilVisible(
+    hint,
+    200,
+    scrollable: find
+        .ancestor(
+          of: find.text(t.onboarding_finish_title),
+          matching: find.byType(Scrollable),
+        )
+        .first,
+  );
+  await _settle(tester);
+  expect(hint, findsOneWidget);
+  expect(find.text(t.onboarding_finish_feedback_desc), findsOneWidget);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -209,6 +227,7 @@ void main() {
     // 完成页：在哪复习、怎么导入已有 Anki 牌组。
     expect(find.text(t.onboarding_finish_next_title), findsOneWidget);
     expect(find.text(t.onboarding_finish_import_title), findsOneWidget);
+    await _expectFeedbackHint(tester);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 10));
@@ -271,6 +290,8 @@ void main() {
     expect(rest, isNot(contains(t.onboarding_step_manual_resources_title)));
     expect(rest, isNot(contains(t.onboarding_review_method_title)));
     expect(rest, isNot(contains(t.onboarding_srs_title)));
+    // 不走制卡路径的完成页同样收在反馈指引上。
+    await _expectFeedbackHint(tester);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 10));

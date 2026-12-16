@@ -80,6 +80,8 @@
   "onboarding_features_setup_title": "Als Nächstes einrichten",
   "onboarding_features_title": "Was werden Sie nutzen?",
   "onboarding_finish_body": "Sie können diese Anleitung jederzeit unter Einstellungen → System wieder öffnen.",
+  "onboarding_finish_feedback_desc": "Use Feedback on the Home toolbar, or Settings → System → About → Feedback, to report problems or suggest features. You can attach screenshots, a screen recording and logs; you'll be notified when the developers reply.",
+  "onboarding_finish_feedback_title": "Hit a problem or have an idea? Tell us",
   "onboarding_finish_import_desc": "Tippe auf der Seite „Wiederholen“ oben auf „Importieren“ und wähle eine aus Anki exportierte .apkg- oder .colpkg-Datei.",
   "onboarding_finish_import_title": "Deine Anki-Stapel mitnehmen",
   "onboarding_finish_next_title": "Nächste Schritte",

@@ -80,6 +80,8 @@
   "onboarding_features_setup_title": "Hierna instellen",
   "onboarding_features_title": "Wat ga je gebruiken?",
   "onboarding_finish_body": "Je kunt deze gids altijd opnieuw openen via Instellingen → Systeem.",
+  "onboarding_finish_feedback_desc": "Use Feedback on the Home toolbar, or Settings → System → About → Feedback, to report problems or suggest features. You can attach screenshots, a screen recording and logs; you'll be notified when the developers reply.",
+  "onboarding_finish_feedback_title": "Hit a problem or have an idea? Tell us",
   "onboarding_finish_import_desc": "Tik op de pagina Herhalen bovenaan op Importeren en kies een .apkg- of .colpkg-bestand dat uit Anki is geëxporteerd.",
   "onboarding_finish_import_title": "Neem je Anki-stapels mee",
   "onboarding_finish_next_title": "Volgende stappen",
