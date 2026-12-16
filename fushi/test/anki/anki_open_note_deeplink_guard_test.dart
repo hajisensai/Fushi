@@ -76,8 +76,29 @@ void main() {
     });
 
     test('pins the intent to the AnkiDroid package we mine into', () {
-      expect(openNote.contains('AnkiDroidTarget.resolve'), isTrue);
-      expect(openNote.contains('setPackage('), isTrue);
+      // 目标由通道分支解析并核对「就是发出这个 id 的那份收藏」（笔记句柄契约），
+      // openNote 只收解析好的目标，并把 intent 钉在它的包上。
+      expect(
+        java.contains(
+          'private boolean openNote(@NonNull AnkiDroidTarget target,',
+        ),
+        isTrue,
+      );
+      expect(openNote.contains('setPackage(target.packageName)'), isTrue);
+      final int branch = java.indexOf('case "openNote":');
+      final int resolved = java.indexOf(
+        'AnkiDroidTarget.resolve(context)',
+        branch,
+      );
+      final int checked = java.indexOf(
+        'openTarget.packageName.equals(notePackage)',
+        branch,
+      );
+      final int called = java.indexOf('openNote(openTarget,', branch);
+      expect(branch, greaterThanOrEqualTo(0));
+      expect(resolved, greaterThan(branch));
+      expect(checked, greaterThan(resolved));
+      expect(called, greaterThan(checked));
     });
   });
 }

@@ -357,7 +357,10 @@ void main() {
       );
       expect(charIndexAt, greaterThan(0));
       expect(occluded, greaterThan(charIndexAt));
-      expect(occluded, lessThan(window.indexOf('HitTestPoint(', charIndexAt)));
+      // 命中走 HitTestChar（续行缩进留出的空白不算字），胶囊判定排在它之前。
+      final int hitTest = window.indexOf('HitTestChar(', charIndexAt);
+      expect(hitTest, greaterThan(charIndexAt));
+      expect(occluded, lessThan(hitTest));
     });
   });
 }
