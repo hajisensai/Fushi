@@ -93,7 +93,11 @@ import 'package:fushi/src/utils/components/glass/fushi_native_material.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassContainer, LiquidRoundedRectangle, LiquidRoundedSuperellipse;
+    show
+        GlassColorWell,
+        GlassContainer,
+        LiquidRoundedRectangle,
+        LiquidRoundedSuperellipse;
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
@@ -3356,6 +3360,59 @@ class FushiColorSwatch extends StatelessWidget {
       onTap: onTap,
       label: label,
       textColor: textColor,
+    );
+  }
+}
+
+/// 设置行行尾的「当前颜色」指示（点整行打开取色对话框）。
+///
+/// - MD3：[FushiColorSwatch]（[shape] / [size] / [borderColor] 原样转交）。
+/// - Apple：`liquid_glass_widgets` 1.30 的 [GlassColorWell]（iOS 27 UIColorWell：
+///   彩虹色环 + 内圈色块，不带玻璃底座；用户 2026-12-16「液态玻璃新组件都用」）。
+///   只做指示：点按与读屏都交给所在的行（行的 onTap 打开取色器、行标题即读屏
+///   名），色环本身不进焦点链、不单独朗读、不接指针——库的色环即使没给
+///   onPressed 也挂着一个不透明的点按识别器（onTapCancel 恒非空），会在手势竞技场
+///   里吃掉行的点按，所以整个包进 [IgnorePointer]。
+class FushiColorWell extends StatelessWidget {
+  const FushiColorWell({
+    required this.color,
+    super.key,
+    this.size = 24,
+    this.shape = FushiColorSwatchShape.dot,
+    this.borderColor,
+  });
+
+  final Color color;
+
+  /// MD3 色样边长；Apple 色环是库的 iOS 27 定值（28pt）。
+  final double size;
+
+  /// MD3 色样形状（Apple 恒为圆形色环）。
+  final FushiColorSwatchShape shape;
+
+  /// MD3 色样描边色。
+  final Color? borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isGlassDesign(context)) {
+      return FushiColorSwatch(
+        color: color,
+        size: size,
+        shape: shape,
+        borderColor: borderColor,
+      );
+    }
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: ExcludeFocus(
+          child: GlassColorWell(
+            color: color,
+            showGlassPlatter: false,
+            enableHaptics: false,
+          ),
+        ),
+      ),
     );
   }
 }

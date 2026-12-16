@@ -277,8 +277,11 @@ enum FushiToggleButtonVariant { filled, tonal, outlined, elevated }
 /// elevated surfaceContainerHigh 底）叠在官方之上，选中态让位给官方。
 ///
 /// 读屏：`toggled` 语义；键盘 / 手柄：Enter 切换（App 把裸空格中和了）。
-/// Apple 设计系统：未选 = `.bordered`（tertiaryFill 灰底 + 强调色字），选中 =
-/// `.borderedProminent`（强调色实底 + onAccent 字），按下变淡，不变形。
+/// Apple 设计系统：`liquid_glass_widgets` 1.30 的 [GlassToggle.button]（SwiftUI
+/// `Toggle(.button)`，用户 2026-12-16「液态玻璃新组件都用」）——未选 = 透明玻璃
+/// 胶囊、选中 = 强调色 prominent 玻璃，读屏 / 键盘激活 / 44pt 语义命中区由库给；
+/// 表面风格与画质跟档位（[fushiGlassSurfaceStyle]：实色档是 tertiaryFill 凹槽 /
+/// 强调色实底）。
 class FushiToggleButton extends StatefulWidget {
   const FushiToggleButton({
     super.key,
@@ -428,62 +431,78 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
     final Widget? icon = widget.selected
         ? (widget.selectedIcon ?? widget.icon)
         : widget.icon;
-    VoidCallback? onPressed;
-    if (enabled) onPressed = () => widget.onChanged!(!widget.selected);
-    Widget result;
     if (isGlassDesign(context)) {
-      result = fushiAppleBorderedButton(
-        context,
-        prominent: widget.selected,
-        onPressed: onPressed,
+      // 库的 child 不能与 icon 同给：图标 + 文字自己排成一行，前景色经库给的
+      // IconTheme / DefaultTextStyle 传下来。toggled 语义由库挂在同一节点上。
+      Widget result = GlassToggle.button(
+        value: widget.selected,
+        onChanged: widget.onChanged,
+        activeColor: appleColorsOf(context).accent,
+        surfaceStyle: fushiGlassSurfaceStyle(context),
+        quality: fushiGlassQuality(context),
+        useOwnLayer: fushiGlassNeedsOwnLayer(context),
         focusNode: widget.focusNode,
         autofocus: widget.autofocus,
-        icon: icon,
-        label: widget.label,
-      );
-    } else {
-      final ({double pressedRadius, bool squared, double squareRadius}) spec =
-          fushiButtonMorphSpec(
-            widget.size,
-            widget.shape,
-            selected: widget.selected,
-          );
-      // 官方 M3E toggle 的选中形变（圆 ↔ 方）与按压收角是 200 ms 定时补间，
-      // 没有 M3E 弹簧：[FushiPressMorph] 在官方按钮上按官方同一组目标圆角用
-      // 弹簧逐帧给出 shape（default spatial 选中、fast spatial 按压），官方带
-      // 弹簧后删掉这层。
-      result = FushiPressMorph(
-        enabled: enabled,
-        style: isEinkTheme(context)
-            ? null
-            : fushiButtonSizeStyle(
-                context,
-                widget.size,
-                outlined: widget.variant == FushiToggleButtonVariant.outlined,
-                shape: widget.shape,
+        child: icon == null
+            ? widget.label
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 6,
+                children: <Widget>[
+                  icon,
+                  Flexible(child: widget.label),
+                ],
               ),
-        statesController: _states,
-        pressedRadius: spec.pressedRadius,
-        selected: spec.squared,
-        selectedRadius: spec.squareRadius,
-        builder:
-            (
-              BuildContext context,
-              ButtonStyle? style,
-              WidgetStatesController? controller,
-            ) => _official(
-              context,
-              fushiStaticSquareShape(
-                style,
-                squared: spec.squared && !fushiMotionEnabled(context),
-                radius: spec.squareRadius,
-              ),
-              controller,
-              onPressed,
-              icon,
-            ),
       );
+      final String? tip = widget.tooltip;
+      if (tip != null && tip.isNotEmpty) {
+        result = FushiTooltip(message: tip, child: result);
+      }
+      return result;
     }
+    VoidCallback? onPressed;
+    if (enabled) onPressed = () => widget.onChanged!(!widget.selected);
+    final ({double pressedRadius, bool squared, double squareRadius}) spec =
+        fushiButtonMorphSpec(
+          widget.size,
+          widget.shape,
+          selected: widget.selected,
+        );
+    // 官方 M3E toggle 的选中形变（圆 ↔ 方）与按压收角是 200 ms 定时补间，
+    // 没有 M3E 弹簧：[FushiPressMorph] 在官方按钮上按官方同一组目标圆角用
+    // 弹簧逐帧给出 shape（default spatial 选中、fast spatial 按压），官方带
+    // 弹簧后删掉这层。
+    Widget result = FushiPressMorph(
+      enabled: enabled,
+      style: isEinkTheme(context)
+          ? null
+          : fushiButtonSizeStyle(
+              context,
+              widget.size,
+              outlined: widget.variant == FushiToggleButtonVariant.outlined,
+              shape: widget.shape,
+            ),
+      statesController: _states,
+      pressedRadius: spec.pressedRadius,
+      selected: spec.squared,
+      selectedRadius: spec.squareRadius,
+      builder:
+          (
+            BuildContext context,
+            ButtonStyle? style,
+            WidgetStatesController? controller,
+          ) => _official(
+            context,
+            fushiStaticSquareShape(
+              style,
+              squared: spec.squared && !fushiMotionEnabled(context),
+              radius: spec.squareRadius,
+            ),
+            controller,
+            onPressed,
+            icon,
+          ),
+    );
     result = Semantics(toggled: widget.selected, child: result);
     final String? tip = widget.tooltip;
     if (tip != null && tip.isNotEmpty) {

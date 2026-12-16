@@ -178,7 +178,12 @@ void main() {
       await srsUntilWritten(
         tester,
         () => tester.tap(
-          find.byKey(const ValueKey<String>('srs-limit-unit-keep-cards')),
+          _tipAction(
+            notice,
+            apple,
+            'srs-limit-unit-keep-cards',
+            t.srs_limit_unit_notice_keep_cards,
+          ),
         ),
         reloads: <ProviderListenable<AsyncValue<Object?>>>[
           srsLimitUnitLegacyCountProvider,
@@ -205,7 +210,12 @@ void main() {
       await srsUntilWritten(
         tester,
         () => tester.tap(
-          find.byKey(const ValueKey<String>('srs-limit-unit-accept')),
+          _tipAction(
+            notice,
+            apple,
+            'srs-limit-unit-accept',
+            t.srs_limit_unit_notice_accept,
+          ),
         ),
         reloads: <ProviderListenable<AsyncValue<Object?>>>[
           srsLimitUnitLegacyCountProvider,
@@ -231,3 +241,9 @@ void main() {
     });
   }
 }
+
+/// 提示卡里的动作：M3E 横幅的按钮带 key；Apple 是库的 TipKit 内联提示
+/// （GlassTip.inline），动作胶囊没有 key，按文案找。
+Finder _tipAction(Finder notice, bool apple, String key, String label) => apple
+    ? find.descendant(of: notice, matching: find.text(label))
+    : find.byKey(ValueKey<String>(key));

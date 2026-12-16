@@ -1144,10 +1144,9 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
       subtitle: a.followsRubyColor
           ? t.srs_card_appearance_ruby_color_follow
           : t.srs_card_appearance_ruby_color_custom,
-      trailing: FushiColorSwatch(
+      trailing: FushiColorWell(
         color: current,
         size: 28,
-        shape: FushiColorSwatchShape.dot,
         borderColor: app.outlineVariant,
       ),
       onTap: () => unawaited(() async {
