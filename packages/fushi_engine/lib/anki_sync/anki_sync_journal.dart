@@ -37,8 +37,38 @@ class AnkiSyncNote {
   /// 按笔记类型字段顺序排好的值。
   final List<String> fields;
 
-  /// 与值一一对应的制卡时字段名。只有旧日志没有这份身份信息。
+  /// 与值一一对应的制卡时字段名。只有旧日志没有这份身份信息，重放前由
+  /// [adoptingFieldNames] 补上；补不上的不重放。
   final List<String>? fieldNames;
+
+  /// 旧日志条目（没有字段名）认领 [current]——同名笔记类型此刻的字段——作为自己的
+  /// 字段名。这些卡是按「第 i 个值写进第 i 个字段」制的，字段个数对得上时这就是它
+  /// 当时的写法；认领结果落进日志（[AnkiSyncJournal.rewriteNote]），之后与新条目
+  /// 一样按字段名身份重放（[orderedFor]），不再有第二种语义。
+  ///
+  /// 个数对不上 = 笔记类型在制卡之后改过，位置语义已经不成立：抛错说明差在哪，
+  /// 条目留在日志里带着这句原因，不盲写。已有字段名的原样返回。
+  AnkiSyncNote adoptingFieldNames(List<String> current) {
+    if (fieldNames != null) return this;
+    if (current.length != fields.length ||
+        current.toSet().length != current.length) {
+      throw StateError(
+        'This card was made before Fushi recorded field names, with '
+        '${fields.length} field values, but the note type "$notetype" now has '
+        '${current.length} fields. Restore the note type to ${fields.length} '
+        'fields in Anki and sync again, or discard the card.',
+      );
+    }
+    return AnkiSyncNote(
+      notetype: notetype,
+      deck: deck,
+      fields: fields,
+      fieldNames: List<String>.unmodifiable(current),
+      tags: tags,
+      media: media,
+      allowDuplicate: allowDuplicate,
+    );
+  }
 
   /// 当前库可能已经整库替换，绝不可拿旧下标直接写入。
   List<String> orderedFor(List<String> current) {
@@ -219,6 +249,24 @@ class AnkiSyncJournal {
       ),
     ),
   );
+
+  /// 换掉条目里的卡（旧条目补字段名），其余状态原样保留；返回落盘后的条目。
+  Future<AnkiSyncJournalEntry> rewriteNote(
+    AnkiSyncJournalEntry entry,
+    AnkiSyncNote note,
+  ) => _locked(() async {
+    final AnkiSyncJournalEntry next = AnkiSyncJournalEntry(
+      id: entry.id,
+      createdAt: entry.createdAt,
+      note: note,
+      noteId: entry.noteId,
+      guid: entry.guid,
+      lastError: entry.lastError,
+      mediaOnly: entry.mediaOnly,
+    );
+    await _write(next);
+    return next;
+  });
 
   /// 全部条目，按写入先后。读不出的文件跳过（它们不会被 [remove] 删掉，留给人看）。
   Future<List<AnkiSyncJournalEntry>> entries() => _locked(_entries);

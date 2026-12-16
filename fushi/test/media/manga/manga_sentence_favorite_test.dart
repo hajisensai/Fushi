@@ -49,6 +49,9 @@ void main() {
     expect(row.reading, 'ありがとう');
     expect(row.sectionIndex, 3);
     expect(row.originLocator, '/ch/3');
+    // 位置字段只放位置序数：页码、页内气泡序号；章是身份里单独的一段（拍板 pr5155c）。
+    expect(row.normCharOffset, 2);
+    expect(row.mangaChapterKey, '/ch/3');
     expect(row.chapterLabel, contains('第 3 话'));
     expect(row.dateKey, await db.resolveActiveStatDateKey(row.createdAt));
     final FavoriteSentence synced = FavoriteSentence.fromJson(row.toJson());

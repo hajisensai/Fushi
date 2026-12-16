@@ -239,6 +239,7 @@
   "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_book_finish_marks": "Finished marks on books",
   "sync_peer_gap_dim_collections": "Raccolte",
+  "sync_peer_gap_dim_deletion_receipts": "Deletions whose delivery could not be confirmed",
   "sync_peer_gap_dim_deletion_tombstones": "Eliminazioni fatte sull'host",
   "sync_peer_gap_dim_local_audio": "Audio locale (abbinato solo per nome visualizzato)",
   "sync_peer_gap_dim_media_links": "Collegamenti alle opere",

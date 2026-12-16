@@ -1,6 +1,4 @@
-import 'dart:convert';
-
-import 'package:crypto/crypto.dart' show sha256;
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -32,23 +30,17 @@ final class MangaSentenceFavorite {
   final String? chapterKey;
   final String? chapterName;
 
-  // 收藏库的同步键为书、节、偏移、文字四元组。节留给页码，偏移在漫画中表示
-  // 章与气泡的稳定身份，避免跨章同页或同页不同气泡里的同一句短语互相覆盖。
-  // 取 52 位，经过 JSON number 跨端同步也能无损往返。
-  late final int _anchor = int.parse(
-    sha256
-        .convert(utf8.encode(jsonEncode(<Object?>[chapterKey, group])))
-        .toString()
-        .substring(0, 13),
-    radix: 16,
-  );
-
+  // 收藏句的内容身份（[FavoriteSentenceRepository.itemKey]）：书 + 章 + 页 + 页内气泡
+  // 序号 + 文字，各占各的字段——页进 sectionIndex、气泡序号进 normCharOffset（都是
+  // 位置序数），章键进 originLocator（[FavoriteSentence.mangaChapterKey]）。跨章同页、
+  // 同页不同气泡里的同一句短语因此互不覆盖。
   Future<String?> _find(FavoriteSentenceRepository repo) =>
       repo.matchedFavoriteId(
         text: text,
         bookKey: bookKey,
         sectionIndex: page,
-        normCharOffset: _anchor,
+        normCharOffset: group,
+        mangaChapter: Value<String?>(chapterKey),
       );
 
   Future<bool> isSaved(FushiDatabase db) async =>
@@ -97,7 +89,7 @@ final class MangaSentenceFavorite {
         bookTitle: bookTitle,
         chapterLabel: label,
         sectionIndex: page,
-        normCharOffset: _anchor,
+        normCharOffset: group,
         originLocator: chapterKey,
         createdAt: now,
         dateKey: await db.resolveActiveStatDateKey(now),

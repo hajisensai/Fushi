@@ -45,6 +45,7 @@ import 'package:fushi_engine/sync/deletion_tombstone_bundle.dart';
 import 'package:fushi/src/sync/book_change_gate.dart';
 import 'package:fushi/src/sync/book_content_recovery.dart';
 import 'package:fushi/src/sync/cloud_book_content_names.dart';
+import 'package:fushi/src/sync/deletion_push_ledger.dart';
 import 'package:fushi/src/sync/font_sync.dart';
 import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/online_library_items.dart';
@@ -68,7 +69,6 @@ import 'package:fushi_engine/sync/override_title_lookup.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/peer_delete_operation.dart';
-import 'package:fushi_engine/sync/sync_channel_scope.dart' show remoteScopedKey;
 import 'package:fushi_engine/sync/register/register_semantics.dart';
 import 'package:fushi_engine/sync/register/register_sync_kernel.dart';
 import 'package:fushi_engine/sync/manga_chapter_progress_sync.dart'

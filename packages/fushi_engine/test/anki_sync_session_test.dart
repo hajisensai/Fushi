@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_engine/anki_sync/anki_sync_journal.dart';
@@ -838,6 +839,94 @@ void main() {
     expect(helper.calls.where((String c) => c == 'add:猫'), hasLength(1));
     expect(onServer('猫'), 1);
     expect(await unsynced(), 0);
+  });
+
+  // 拍板 pr5155b：升级前离线制的卡（日志里没有字段名、也还没进过本地库）不能
+  // 停在「永远重放不了」。
+  group('没有字段名的旧日志条目', () {
+    /// 往日志里放一条升级前格式的条目，再重开会话（重开才会按日志核对本地库）。
+    Future<File> seedLegacy(String word) async {
+      final File file = File(p.join(root.path, 'journal', 'legacy-$word.json'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync(
+          jsonEncode(<String, Object?>{
+            'id': 'legacy-$word',
+            'createdAt': 1,
+            'note': <String, Object?>{
+              'notetype': 'Basic',
+              'deck': 'Mining',
+              'fields': <String>[word, 'meaning'],
+              'tags': <String>[],
+              'media': <Object>[],
+              'allowDuplicate': false,
+            },
+          }),
+        );
+      await session.close();
+      session = newSession();
+      return file;
+    }
+
+    test('字段个数对得上：按原位置重放一次，推到服务器', () async {
+      await session.signIn(username: 'u', password: 'pw');
+      await seedLegacy('猫');
+      final AnkiSyncState s = await session.syncNow();
+      expect(s.failing, 0);
+      expect(helper.written.single, <String>['猫', 'meaning']);
+      expect(onServer('猫'), 1);
+      expect(await unsynced(), 0);
+    });
+
+    test('认领的字段名落进日志：之后笔记类型换了字段顺序也按名字写', () async {
+      await session.signIn(username: 'u', password: 'pw');
+      final File file = await seedLegacy('猫');
+      helper.failOn.add('猫');
+      expect((await session.syncNow()).failing, 1);
+      final Map<String, Object?> note =
+          ((jsonDecode(file.readAsStringSync()) as Map)['note'] as Map)
+              .cast<String, Object?>();
+      expect(note['fieldNames'], <String>['Front', 'Back']);
+
+      helper.failOn.clear();
+      helper.fieldNames = <String>['Back', 'Front'];
+      await session.syncNow();
+      expect(helper.written.single, <String>['meaning', '猫']);
+      expect(await unsynced(), 0);
+    });
+
+    test('字段个数对不上：不盲写，原因写明差在哪；改回来后补进去', () async {
+      await session.signIn(username: 'u', password: 'pw');
+      final File file = await seedLegacy('猫');
+      helper.fieldNames = <String>['Front', 'Back', 'Extra'];
+      final AnkiSyncState s = await session.syncNow();
+      expect(s.failing, 1);
+      expect(s.lastError, contains('now has 3 fields'));
+      expect(s.lastError, contains('2 field values'));
+      expect(helper.written, isEmpty);
+      expect(
+        (jsonDecode(file.readAsStringSync()) as Map)['note'] as Map,
+        isNot(contains('fieldNames')),
+        reason: '认领不了就不能落一份猜出来的字段名',
+      );
+
+      helper.fieldNames = <String>['Front', 'Back'];
+      expect((await session.syncNow()).failing, 0);
+      expect(onServer('猫'), 1);
+      expect(await unsynced(), 0);
+    });
+
+    test('认领不了但卡早就在库里：照常查重认回，不留在失败里', () async {
+      await session.signIn(username: 'u', password: 'pw');
+      await session.addNote(_note('猫'));
+      await session.syncNow();
+      expect(await unsynced(), 0);
+      await seedLegacy('猫');
+      helper.fieldNames = <String>['Front', 'Back', 'Extra'];
+      final AnkiSyncState s = await session.syncNow();
+      expect(s.failing, 0);
+      expect(helper.calls.where((String c) => c == 'add:猫'), hasLength(1));
+      expect(await unsynced(), 0);
+    });
   });
 
   test('登录已调用、还在排队：这期间制卡一律拒绝', () async {

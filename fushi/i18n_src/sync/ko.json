@@ -239,6 +239,7 @@
   "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_book_finish_marks": "Finished marks on books",
   "sync_peer_gap_dim_collections": "컬렉션",
+  "sync_peer_gap_dim_deletion_receipts": "Deletions whose delivery could not be confirmed",
   "sync_peer_gap_dim_deletion_tombstones": "호스트에서 한 삭제",
   "sync_peer_gap_dim_local_audio": "로컬 오디오 (표시 이름으로만 매칭)",
   "sync_peer_gap_dim_media_links": "작품 링크",
