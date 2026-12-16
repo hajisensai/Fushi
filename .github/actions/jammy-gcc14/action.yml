@@ -39,13 +39,13 @@ runs:
         INDEX: ${{ steps.index.outputs.file }}
       run: |
         set -euo pipefail
-        archives="$(mktemp -d)"
-        chmod 755 "$archives"
-        cache="$RUNNER_TEMP/jammy-gcc14"
-        python3 "$GITHUB_ACTION_PATH/archives.py" "$INDEX" "$cache" "$archives"
+        cd "$RUNNER_TEMP"
+        archives="$PWD/jammy-gcc14-archives"
+        mkdir -m 755 "$archives"
+        python3 "$GITHUB_ACTION_PATH/archives.py" restore < "$INDEX"
         packages=(ninja-build cmake pkg-config gcc-14 g++-14 libstdc++-14-dev)
         apt=(sudo apt-get -o "Dir::Cache::archives=$archives" -y)
         "${apt[@]}" --download-only install "${packages[@]}"
-        python3 "$GITHUB_ACTION_PATH/archives.py" "$INDEX" "$archives" "$cache"
+        python3 "$GITHUB_ACTION_PATH/archives.py" save < "$INDEX"
         if [[ "$WARM_ONLY" == true ]]; then exit 0; fi
         "${apt[@]}" --no-download install "${packages[@]}"

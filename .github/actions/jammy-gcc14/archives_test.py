@@ -3,10 +3,18 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from archives import copy_verified
+from archives import candidates, copy_verified, main
 
 
 class ArchivesTest(unittest.TestCase):
+    def test_rejects_arbitrary_paths(self):
+        for args in (["restore", "../escape"], ["save", "/tmp"], ["../cache"]):
+            with self.assertRaises(SystemExit):
+                main(args)
+        for name in ("../outside", "/tmp/other", "a\\b"):
+            stanza = f"Package: {name}\nVersion: 1\nArchitecture: amd64\nSHA256: abc"
+            self.assertEqual(list(candidates(stanza)), [])
+
     def test_round_trip_missing_corrupt_stale_and_unlisted(self):
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
