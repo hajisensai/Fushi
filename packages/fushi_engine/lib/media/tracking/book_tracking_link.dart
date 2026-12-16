@@ -357,6 +357,7 @@ final class BookTrackingSite {
     required this.kindEnabled,
     required this.isDefaultSite,
     this.link,
+    this.linkFormatStale = false,
     this.suggestions = const <MediaTrackingSuggestionRow>[],
     this.seriesLink,
     this.seriesMember,
@@ -374,6 +375,11 @@ final class BookTrackingSite {
   /// The site searched by title for this kind (MangaBaka for books and manga).
   final bool isDefaultSite;
   final MediaTrackingMappingRow? link;
+
+  /// [link] was made for another kind than the book's format now has
+  /// ([bookFormatTracksAs], BUG-1318): it sends nothing until the book is
+  /// linked again.
+  final bool linkFormatStale;
 
   /// Waiting for the user, best first (not dismissed).
   final List<MediaTrackingSuggestionRow> suggestions;

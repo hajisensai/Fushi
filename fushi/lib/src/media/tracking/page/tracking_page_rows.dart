@@ -298,6 +298,25 @@ class TrackingAttentionRow extends StatelessWidget {
           icon: const FushiIcon(FushiIcons.linkOff),
         ),
       ),
+      // A link made before the book's format changed: the row's kind is the
+      // link's (what it was linked as); tap links it again after a
+      // confirmation.
+      TrackingAttentionReason.formatChanged => (
+        FushiIcons.syncProblem,
+        entry.title,
+        <String>[
+          site,
+          t.media_tracking_format_changed_row(
+            kind: trackingKindLabel(entry.mapping?.kind ?? ''),
+          ),
+        ].where((String part) => part.isNotEmpty).join(' · '),
+        FushiIconButtonControl(
+          key: ValueKey<String>('tracking-attention-relink-$index'),
+          tooltip: t.media_tracking_format_changed_relink,
+          onPressed: onTap,
+          icon: const FushiIcon(FushiIcons.link),
+        ),
+      ),
       TrackingAttentionReason.seriesCardRemoved => (
         FushiIcons.syncProblem,
         entry.title,

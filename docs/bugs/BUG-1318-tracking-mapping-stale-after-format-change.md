@@ -35,13 +35,35 @@
     却继续按漫画卷号往漫画条目上报；且 `media_tracking_service.dart:662-666` 的
     章节伴随映射要求 `mapping.kind == novel`，故转成书之后也永远不会建章节映射。
 
-- **[ ] ① 未修复** — **需要产品口径拍板**，因为这条会写到**外部服务**：
-  转化后应当 (a) 就地重建映射（重新按新 kind 搜条目，可能换成另一个 Bangumi 条目，
-  旧条目上已上报的进度留在远端不动）、(b) 解绑并提示用户手动重连、还是
-  (c) 保留旧映射但在 UI 明示「口径与当前格式不符，已暂停上报」。
-  在拍板前不做代码改动，避免自作主张改远端收藏数据。
+- **[x] ① 已修复**（拍板 `P0qlk0Cd_G`，2026-12-14：用户确认后才重新关联）——
+  根因不在某个调用点，而在「关联的 kind / 进度单位 / 卷号 / 站点条目都由建关联时的
+  format 决定，身份里却没有 kind」。按这一类收口：
+  - **唯一判据**：`bookFormatTracksAs`
+    （`packages/fushi_engine/lib/media/tracking/media_tracking_repository.dart`）。
+    它进了唯一裁决点 `resolveBookTrackingLocalProgress`（新必填参数 `linkKind`），
+    对不上就整条不发；原先「非 Bangumi 才检查、Bangumi 保持旧行为」的两处例外删掉，
+    所有站点同一口径。manga → epub 不再把卷数写到漫画条目，也不再建章节伴随映射。
+  - **看得见**：`MediaTrackingRepository.formatStaleBookMappings` →
+    `MediaTrackingHomeSnapshot.formatStaleMappingIds` → 追踪页「需要处理」新增
+    `TrackingAttentionReason.formatChanged` 行；Track 面板的站点徽标从「已关联」变成
+    「格式已变」（`BookTrackingSite.linkFormatStale`）。
+  - **换关联要用户确认**：`MediaTrackingService.relinkBookAfterFormatChange` 删掉
+    过期关联（含章节伴随行，不记成「用户移除」），再按新 kind 走与首次阅读相同的自动
+    关联并补发当前进度；远端旧条目上已发的进度不动。入口只有一个
+    `confirmTrackingRelinkAfterFormatChange`
+    （`fushi/lib/src/media/tracking/tracking_format_relink.dart`），三处共用：
+    书 ↔ 漫画转化成功后、追踪页那一行、Track 面板。
+  - **写不进去**：`saveManualMappingAndSync` 拒绝 kind 与书的 format 对不上的手动
+    关联（此前只有非 Bangumi 的 `linkBookToSubject` 拒绝，CLI / 互联的
+    `tracking link` 可以给 EPUB 建漫画关联）。
+  - **同类一并收口**：转化前留下的旧 kind 候选（`media_tracking_suggestions`）不再
+    挡住新 kind 的自动关联（`hasSuggestions(kinds:)`）；「用户移除过」的标记照旧有效。
 
-- **[ ] ② 未加自动化测试** —
+- **[x] ② 自动化测试** —
+  `fushi/test/media/tracking/tracking_format_change_relink_test.dart`
+  （Bangumi 两个方向都不再发、PDF 两种 kind 都不算过期、快照 / 追踪页 / Track 面板
+  标出过期、重新关联换成新 kind 并补发、无确定匹配时只移除、手动关联拒绝错 kind、
+  旧 kind 候选不挡新关联）。
 
 - **备注**：现有 tracking 守卫
   （`hibiki/test/media/tracking/media_tracking_repository_test.dart`、

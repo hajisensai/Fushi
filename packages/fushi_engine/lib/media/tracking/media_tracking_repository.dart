@@ -94,9 +94,18 @@ List<TrackingKind> trackingKindsForBookFormat(BookFormat format) =>
     ? const <TrackingKind>[TrackingKind.novel, TrackingKind.manga]
     : <TrackingKind>[trackingKindForBookFormat(format)];
 
-/// A link of [kind] (`kind` value) fits a book of [format] (BUG-1318: a link
-/// made while the book had another format must not send progress for the
-/// wrong entry).
+/// A link of [kind] (`kind` value) fits a book of [format].
+///
+/// BUG-1318: a link's kind, progress unit, number and site entry are all
+/// chosen from the book's format when it is linked, and the link's identity
+/// (`provider, media_type, media_key`) has no kind in it. So a book whose
+/// format changed (book ↔ manga conversion, or the same change synced from
+/// another device) keeps the one link it had, made for the other kind. Such a
+/// link is "format-stale": on every site it sends nothing
+/// ([resolveBookTrackingLocalProgress]), is listed for the user
+/// ([MediaTrackingRepository.formatStaleBookMappings]) and is replaced only
+/// when the user confirms
+/// ([MediaTrackingService.relinkBookAfterFormatChange]).
 bool bookFormatTracksAs(BookFormat format, String kind) =>
     trackingKindsForBookFormat(
       format,
@@ -208,12 +217,17 @@ typedef MangaReadProgressResolver =
 /// 为 null；绝不把页码当章数。volume 模式只在
 /// [completed] 为 true 时把当前卷计入，未完成时用 -1 配合卷号 offset 仅保留此前卷数。
 /// 即时阅读事件和持久化补发必须都走这里，避免两条入口再次漂开。
+///
+/// [linkKind] 是映射建立时的 `kind`：它与书当前的 [format] 对不上
+/// （[bookFormatTracksAs]，BUG-1318）时整条不发，所有站点同一口径。
 int? resolveBookTrackingLocalProgress({
   required BookFormat format,
+  required String linkKind,
   required TrackingProgressMode progressMode,
   required int? chapterProgress,
   required bool completed,
 }) {
+  if (!bookFormatTracksAs(format, linkKind)) return null;
   switch (progressMode) {
     case TrackingProgressMode.chapter:
       return format == BookFormat.pdf ? null : chapterProgress;
@@ -1695,6 +1709,45 @@ class MediaTrackingRepository {
   Future<bool> isMultiSeasonVideoCollection(int collectionId) async =>
       isMultiSeasonGrouped(await loadCollectionVideoGroupKeys(collectionId));
 
+  /// Book links made for another kind than the book's format now has
+  /// ([bookFormatTracksAs], BUG-1318), on every site; [bookKey] limits it to
+  /// one book. They send nothing until the user links the book again. The
+  /// chapter companions are left out: they go with their book link. A link
+  /// whose book is gone is not one of these.
+  Future<List<MediaTrackingMappingRow>> formatStaleBookMappings({
+    String? bookKey,
+  }) async {
+    final List<MediaTrackingMappingRow> links =
+        await (_db.select(_db.mediaTrackingMappings)..where(
+              (t) =>
+                  t.mediaType.equals(TrackingMediaType.book.value) &
+                  (bookKey == null
+                      ? const Constant<bool>(true)
+                      : t.mediaKey.equals(bookKey)),
+            ))
+            .get();
+    if (links.isEmpty) return const <MediaTrackingMappingRow>[];
+    // Only the two columns: the rows carry whole chapter tables.
+    final JoinedSelectStatement<$EpubBooksTable, EpubBookRow> formats =
+        _db.selectOnly(_db.epubBooks)..addColumns(<Expression<Object>>[
+          _db.epubBooks.bookKey,
+          _db.epubBooks.format,
+        ]);
+    if (bookKey != null) formats.where(_db.epubBooks.bookKey.equals(bookKey));
+    final Map<String, BookFormat> formatOf = <String, BookFormat>{
+      for (final TypedResult row in await formats.get())
+        row.read(_db.epubBooks.bookKey)!: BookFormat.parseOrEpub(
+          row.read(_db.epubBooks.format),
+        ),
+    };
+    return <MediaTrackingMappingRow>[
+      for (final MediaTrackingMappingRow link in links)
+        if (formatOf[link.mediaKey] case final BookFormat format
+            when !bookFormatTracksAs(format, link.kind))
+          link,
+    ];
+  }
+
   /// Links that can never send: a video collection link of a collection
   /// that holds more than one season (saved before the link dialog refused
   /// them, or the collection got a second season later). Shown under
@@ -1912,10 +1965,17 @@ class MediaTrackingRepository {
 
   /// Whether this item was ever given suggestions by [provider] (dismissed
   /// ones count: the title search is not repeated behind the user's back).
+  ///
+  /// [kinds] (`TrackingKind.value`s): only suggestions of these kinds count.
+  /// A book's suggestions are searched for its format's kind, so the ones
+  /// kept from before a format change say nothing about the book it is now
+  /// (BUG-1318). A link the user removed ([rejectSubject]) counts whatever
+  /// its kind: that is about the item, not about an entry.
   Future<bool> hasSuggestions({
     required String provider,
     required TrackingMediaType mediaType,
     required String mediaKey,
+    Iterable<String>? kinds,
   }) async {
     final MediaTrackingSuggestionRow? row =
         await (_db.select(_db.mediaTrackingSuggestions)
@@ -1923,7 +1983,11 @@ class MediaTrackingRepository {
                 (t) =>
                     t.provider.equals(provider) &
                     t.mediaType.equals(mediaType.value) &
-                    t.mediaKey.equals(mediaKey),
+                    t.mediaKey.equals(mediaKey) &
+                    (kinds == null
+                        ? const Constant<bool>(true)
+                        : t.subjectKind.isIn(kinds) |
+                              (t.dismissedAt.isNotNull() & t.score.equals(0))),
               )
               ..limit(1))
             .getSingleOrNull();
@@ -2468,13 +2532,6 @@ class MediaTrackingRepository {
           ? manga.allRead
           : completedAt != null;
       final BookFormat format = BookFormat.parseOrEpub(book.format);
-      // BUG-1318: a link made while the book had another format (re-imported
-      // as manga, or the reverse) must not send progress for the wrong entry.
-      // Bangumi keeps its legacy behaviour.
-      if (provider != kTrackingProviderBangumi &&
-          !bookFormatTracksAs(format, mapping.kind)) {
-        continue;
-      }
       final TrackingProgressMode? storedMode = TrackingProgressMode.tryParse(
         mapping.progressMode,
       );
@@ -2498,6 +2555,7 @@ class MediaTrackingRepository {
             );
       final int? localProgress = resolveBookTrackingLocalProgress(
         format: format,
+        linkKind: mapping.kind,
         progressMode: effectiveMode,
         chapterProgress: chapterProgress,
         completed: completed,

@@ -18,6 +18,7 @@ import 'package:fushi/src/media/tracking/page/tracking_link_dialog.dart';
 import 'package:fushi/src/media/tracking/page/tracking_local_targets.dart';
 import 'package:fushi/src/media/tracking/page/tracking_page_data.dart';
 import 'package:fushi/src/media/tracking/page/tracking_page_rows.dart';
+import 'package:fushi/src/media/tracking/tracking_format_relink.dart';
 import 'package:fushi/src/media/tracking/tracking_series_card_opener.dart';
 import 'package:fushi/src/media/tracking/page/tracking_row_facts.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
@@ -288,6 +289,17 @@ class _TrackingPageState extends State<TrackingPage>
     if (!mounted) return;
     if (!merged) _snack(t.tracking_series_merge_stale);
     await _reload();
+  }
+
+  /// "Link again" on a link made before the book's format changed: the
+  /// stale links of the book are replaced after the user confirms.
+  Future<void> _relinkAfterFormatChange(MediaTrackingMappingRow mapping) async {
+    await confirmTrackingRelinkAfterFormatChange(
+      context: context,
+      service: _service,
+      bookKey: mapping.mediaKey,
+    );
+    if (mounted) await _reload();
   }
 
   /// "Don't merge": the card's volume links stay; not offered again.
@@ -850,6 +862,10 @@ class _TrackingPageState extends State<TrackingPage>
       case TrackingAttentionReason.seriesCardRemoved:
         if (entry.mapping case final MediaTrackingMappingRow mapping) {
           unawaited(_removeLink(mapping, title: entry.rawName ?? entry.title));
+        }
+      case TrackingAttentionReason.formatChanged:
+        if (entry.mapping case final MediaTrackingMappingRow mapping) {
+          unawaited(_relinkAfterFormatChange(mapping));
         }
       case TrackingAttentionReason.seriesVolume:
         if ((entry.mapping, entry.seriesMember) case (
