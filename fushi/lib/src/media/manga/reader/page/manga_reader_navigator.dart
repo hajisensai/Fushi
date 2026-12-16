@@ -290,8 +290,9 @@ class MangaReaderNavigator {
   /// 两页以窗口中线为界居中排列。
   double _resolveSpreadGutter(MangaPageLayout layout) {
     if (layout != MangaPageLayout.double ||
-        _settings.preferences.pageQuarterTurns.isOdd)
+        _settings.preferences.pageQuarterTurns.isOdd) {
       return 0;
+    }
     final BuildContext context = _host.navHostContext;
     return fushiHingeGutterPx(
       fold: FushiFoldState.of(context),
