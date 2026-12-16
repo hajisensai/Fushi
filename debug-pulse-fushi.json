@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-16T01:36:40Z",
+ "generatedAt": "2026-12-16T02:26:55Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "50ce2447c56f0be145a13576589ee7cc41447cc5",
-  "seq": 37767
+  "sha": "7cd6800f963ee19668d6b2b71b6d9b581ba94379",
+  "seq": 37769
  },
  "builds": [
   {
@@ -171,9 +171,11 @@
   }
  ],
  "pending": {
-  "headSha": "50ce2447c56f0be145a13576589ee7cc41447cc5",
-  "headSeq": 37767,
-  "prs": [],
+  "headSha": "7cd6800f963ee19668d6b2b71b6d9b581ba94379",
+  "headSeq": 37769,
+  "prs": [
+   5286
+  ],
   "direct": [
    {
     "sha": "50ce2447c56f0be145a13576589ee7cc41447cc5",
@@ -183,16 +185,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49700941909"
    },
    "windows": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49700942002"
    },
    "macos": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49700942002"
    },
    "ios": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49700942002"
    }
   }
  },
@@ -240,6 +246,15 @@
    "mergedAt": "2026-12-15T12:30:53Z",
    "additions": 71824,
    "deletions": 8810,
+   "labels": []
+  },
+  "5286": {
+   "number": 5286,
+   "title": "feat(theme): 其余 4 处封面取色并到 Rust 取色，禁用 ColorScheme.fromImageProvider",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-16T02:22:28Z",
+   "additions": 102,
+   "deletions": 50,
    "labels": []
   },
   "5298": {
