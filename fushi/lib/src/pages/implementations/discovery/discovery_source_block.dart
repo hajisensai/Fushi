@@ -25,6 +25,8 @@ import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_source_block.dart';
 import 'package:fushi/src/pages/implementations/discovery/apple/apple_discovery_widgets.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
+    show coverColorSchemeCache;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_generated_cover.dart';
@@ -113,16 +115,19 @@ class DiscoverySourceHues extends ChangeNotifier {
     ImageProvider image,
     DiscoverySourceHueOrigin origin,
   ) async {
-    double? hue;
-    try {
-      final ColorScheme scheme = await ColorScheme.fromImageProvider(
-        provider: image,
-      );
-      hue = HSLColor.fromColor(scheme.primary).hue;
-    } on Object {
-      // 取色失败是设计稿明写的降级态（「取色失败：源名哈希兜底」），不是要上报
-      // 的错误：记下这一档失败，下一档（图标失败 → 封面）照常尝试，都失败就停在
-      // 源名哈希色。
+    // 与库页封面色块同一份取色（[coverColorSchemeCache]，Rust 内核、后台 isolate，
+    // 透明像素不参与）。色相只看配色的 primary，与明暗无关，按浅色取。
+    final ColorScheme? scheme = await coverColorSchemeCache.resolve(
+      image,
+      Brightness.light,
+    );
+    final double? hue = scheme == null
+        ? null
+        : HSLColor.fromColor(scheme.primary).hue;
+    if (hue == null) {
+      // 没有可用像素（全透明图标）/ 加载失败是设计稿明写的降级态（「取色失败：
+      // 源名哈希兜底」），不是要上报的错误：记下这一档失败，下一档（图标失败 →
+      // 封面）照常尝试，都失败就停在源名哈希色。
       _failed.add((sourceId, origin));
     }
     if (_pending[sourceId] != origin) return; // 已被更高档作废
