@@ -10,7 +10,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassButton;
+    show GlassButton, GlassSurfaceStyle, GlassToggle;
 
 // M3 Expressive 交互控件共享层（fushi_expressive_controls.dart）的契约：
 // ① 尺寸档 / 形状 / toggle / split / FAB / FAB menu / 滑块尺寸 / chip 强调色
@@ -18,8 +18,8 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 //    find.byType 照常命中）；
 // ② 键盘 Enter 能激活（App 把裸空格中和了），FAB menu Esc 收起；
 // ③ 减少动画 / 墨水屏下形变静止（方形按钮仍是静态圆角矩形）；
-// ④ Apple 设计系统下同一 API 映射到 Cupertino 形态（bordered 胶囊 / 强调色
-//    玻璃圆钮 / pull-down 菜单），不出现 Expressive 形变。
+// ④ Apple 设计系统下同一 API 映射到 Cupertino 形态（toggle = 库 GlassToggle.button
+//    胶囊 / 强调色玻璃圆钮 / pull-down 菜单），不出现 Expressive 形变。
 void main() {
   late bool Function() originalShaderSupport;
   setUp(() {
@@ -367,31 +367,73 @@ void main() {
       expect(on, isFalse);
     });
 
-    testWidgets('Apple 设计系统：bordered / borderedProminent，无 Expressive 形变', (
+    testWidgets(
+      'Apple 设计系统：库 GlassToggle.button，点击 / Enter 切换，无 Expressive 形变',
+      (WidgetTester tester) async {
+        bool on = true;
+        final FocusNode node = FocusNode();
+        addTearDown(node.dispose);
+        await pumpHost(
+          tester,
+          (StateSetter setState) => FushiToggleButton(
+            selected: on,
+            focusNode: node,
+            onChanged: (bool v) => setState(() => on = v),
+            icon: const Icon(Icons.bookmark_border),
+            selectedIcon: const Icon(Icons.bookmark),
+            label: const Text('Save'),
+          ),
+          glass: true,
+        );
+        expect(find.byType(FushiPressMorph), findsNothing);
+        expect(find.byType(FilledButton), findsNothing);
+        GlassToggle toggle() =>
+            tester.widget<GlassToggle>(find.byType(GlassToggle));
+        final BuildContext ctx = tester.element(find.text('Save'));
+        // 选中 = 强调色 prominent 玻璃（画质 premium → 玻璃表面）；图标换成选中图标。
+        expect(toggle().value, isTrue);
+        expect(toggle().activeColor, appleColorsOf(ctx).accent);
+        expect(toggle().surfaceStyle, GlassSurfaceStyle.glass);
+        expect(find.byIcon(Icons.bookmark), findsOneWidget);
+        await tester.tap(find.text('Save'));
+        await tester.pump();
+        expect(on, isFalse);
+        expect(toggle().value, isFalse);
+        expect(find.byIcon(Icons.bookmark_border), findsOneWidget);
+        // 键盘 / 手柄：焦点落在库的 toggle 上，Enter 切换。
+        await pressEnter(tester, node);
+        expect(on, isTrue);
+      },
+    );
+
+    testWidgets('Apple 实色档（墨水屏 / 降低透明度）：GlassToggle 走 solid 表面', (
       WidgetTester tester,
     ) async {
-      bool on = true;
-      await pumpHost(
-        tester,
-        (StateSetter setState) => FushiToggleButton(
-          selected: on,
-          onChanged: (bool v) => setState(() => on = v),
-          label: const Text('Save'),
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildFushiThemeData(
+            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+            textTheme: Typography.material2021().black,
+            glass: FushiGlassMaterial.off,
+            glassDesign: true,
+          ),
+          home: FushiGlassScope(
+            child: Scaffold(
+              body: Center(
+                child: FushiToggleButton(
+                  selected: false,
+                  onChanged: (_) {},
+                  label: const Text('Save'),
+                ),
+              ),
+            ),
+          ),
         ),
-        glass: true,
       );
-      expect(find.byType(FushiPressMorph), findsNothing);
-      expect(find.byType(FilledButton), findsNothing);
-      final BuildContext ctx = tester.element(find.text('Save'));
-      final FushiAppleColors apple = appleColorsOf(ctx);
-      FushiPlainButton button() =>
-          tester.widget<FushiPlainButton>(find.byType(FushiPlainButton));
-      // 选中 = 强调色实底；点一下切成未选 = tertiaryFill 灰底。
-      expect(button().fill, apple.accent);
-      await tester.tap(find.text('Save'));
-      await tester.pump();
-      expect(on, isFalse);
-      expect(button().fill, apple.tertiaryFill);
+      expect(
+        tester.widget<GlassToggle>(find.byType(GlassToggle)).surfaceStyle,
+        GlassSurfaceStyle.solid,
+      );
     });
   });
 
