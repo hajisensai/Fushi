@@ -1,10 +1,11 @@
-// tests-for-changes: .github/workflows/**
+// tests-for-changes: .github/workflows/** fushi/tool/**/*.dart fushi/integration_test/** fushi/test_driver/** fushi/test/helpers/**
 
 import 'dart:io';
 
 import 'package:path/path.dart' as path;
 import 'package:test/test.dart';
 
+import '../../tool/tests_for_changes.dart' show relativeImportClosure;
 import '../helpers/native_registry.dart';
 import '../helpers/workflow_yaml.dart';
 
@@ -305,6 +306,42 @@ void main() {
     );
   });
 
+  test(
+    'desktop routes cover the complete relative appSmoke dependency graph',
+    () {
+      String? source(String name) {
+        final File file = File('../$name');
+        return file.existsSync() ? file.readAsStringSync() : null;
+      }
+
+      final Set<String> inputs = <String>{};
+      for (final String entry in <String>[
+        'fushi/integration_test/app_smoke_test.dart',
+        'fushi/test_driver/integration_test.dart',
+        'fushi/tool/comprehensive_test_runner.dart',
+        'fushi/tool/generate_test_fixtures.dart',
+      ]) {
+        expect(source(entry), isNotNull, reason: entry);
+        inputs.addAll(relativeImportClosure(entry, source));
+      }
+      expect(
+        inputs,
+        containsAll(<String>[
+          'fushi/tool/test_flow/comprehensive_test_matrix.dart',
+          'fushi/test/helpers/glass_unwrap.dart',
+          'fushi/tool/flutter_sdk_store.dart',
+        ]),
+      );
+      for (final String input in inputs) {
+        expect(
+          routed(input),
+          containsAll(<String>['windows', 'macos']),
+          reason: input,
+        );
+      }
+    },
+  );
+
   test('路由回放：样例路径开对了 job', () {
     const Set<String> all = <String>{'windows', 'macos', 'ios', 'server'};
     const Set<String> apps = <String>{'windows', 'macos', 'ios'};
@@ -404,6 +441,11 @@ void main() {
       'tool/mihon/build_desktop_runtime.sh': <String>{'windows', 'macos'},
       'tools/build_magpie_slim.ps1': <String>{'windows'},
       // appSmoke 装置。
+      'fushi/tool/test_flow/pre_push_selection.dart': <String>{},
+      'fushi/tool/test_flow/ci_workflows.dart': <String>{},
+      'fushi/tool/test_flow/test_file_shards.dart': <String>{},
+      'fushi/test_driver/integration_test.dart': <String>{'windows', 'macos'},
+      'fushi/test/helpers/glass_unwrap.dart': <String>{'windows', 'macos'},
       'fushi/integration_test/app_smoke_test.dart': <String>{
         'windows',
         'macos',
@@ -464,6 +506,53 @@ void main() {
               '实际 ${routed(c.key).toList()..sort()}',
     ];
     expect(wrong, isEmpty, reason: wrong.join('\n'));
+  });
+
+  test('fast linking is scoped to disposable desktop libraries only', () {
+    const String action = './.github/actions/setup-fushi-native';
+    final List<YamlMap> steps = actionDirectSteps(action, null);
+    final YamlMap cache = steps.singleWhere(
+      (YamlMap s) => s['uses'].toString().startsWith('Swatinem/rust-cache@'),
+    );
+    expect(
+      cache['with']['save-if'],
+      r"${{ github.event_name != 'pull_request' }}",
+    );
+    expect(
+      cache['with']['key'],
+      contains(r"${{ inputs.mode == 'pr' && 'smoke-cgu32' || 'release' }}"),
+    );
+    final YamlMap build = steps.namedStep(
+      'Build and verify the packaged libraries',
+    );
+    expect(build['env']['BUILD_MODE'], r'${{ inputs.mode }}');
+    final String script = build['run'] as String;
+    expect(
+      script,
+      contains(
+        r'''overrides=()
+            if [ "$BUILD_MODE" = pr ] && [ "$crate" != fushi_p2p ]; then
+              overrides=(CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=32)
+            fi'''
+            .replaceAll('            ', '    '),
+      ),
+    );
+    expect(script, contains(r'env $settings "${overrides[@]}" "${cmd[@]}"'));
+    for (final String platform in ['windows', 'macos']) {
+      final YamlMap use = workflowDirectSteps(
+        file,
+        platform,
+      ).singleWhere((YamlMap s) => s['uses'] == action);
+      expect(use['with']['mode'], r'${{ inputs.mode }}');
+      expect(workflowYaml(file)['jobs'][platform]['with']['mode'], 'pr');
+      final List<String> crates = nativeCrates(_repo, [
+        'list',
+        '--host-build',
+        platform,
+      ]);
+      expect(crates, contains('fushi_p2p'));
+      expect(crates.length, greaterThanOrEqualTo(7));
+    }
   });
 
   test('每个平台 job 调用到的仓库路径都被它的路由覆盖', () {

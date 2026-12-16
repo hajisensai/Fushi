@@ -702,12 +702,51 @@ Map<String, String> resolveTextureColorTargetProperties({
   return const <String, String>{'target-prim': 'bt.709', 'target-trc': 'srgb'};
 }
 
+/// Apple 上 HDR 片源映射到 SDR 时，多少尼特落到 SDR 白（mpv `target-peak`）。
+///
+/// 等于 Apple 的 HDR10 约定：`CAEDRMetadata.hdr10(…opticalOutputScale:)` 的
+/// opticalOutputScale 即「映射到 EDR 1.0 的尼特数」，系统播放器取 100。
+const String kAppleHdrSdrWhiteNits = '100';
+
+/// Apple（macOS / iOS）纹理路径上 HDR 片源的色调映射目标峰值（`target-peak`）。纯函数。
+///
+/// **根治「iOS 播 HDR 片比系统播放器暗一截」。** 随包 libmpv 0.36 的 gl_video 把
+/// `MP_REF_WHITE`（203 尼特，BT.2408 参考白）当线性 1.0，SDR 目标的峰值也取 1.0：
+/// 片源里 203 尼特才到 SDR 白，按 100 尼特漫散白调色的画面（流媒体 HDR 的常态）整体
+/// 只剩一半线性亮度——sRGB 码值约 ×0.73，高光、肤色一起暗。系统播放器（AVPlayer）
+/// 把 100 尼特放在 SDR 白，同一帧亮出一倍（用户 2026-12-16 对比截图）。
+/// `target-peak=100` 让 gl_video 把峰值压到 100 尼特后再按它归一（`pass_color_map`
+/// 末尾 `color /= dst.sig_peak`），即 100 尼特 → SDR 白，高于它的部分照旧色调映射。
+///
+/// **只对 HDR 片源下发**：SDR 片源的峰值是 1.0（=203 尼特），`target-peak=100` 会让
+/// SDR 也被色调映射、整体提亮，所以 SDR 片源必须回到 `auto`。片源是否 HDR 要等
+/// `video-params` 到位才知道，由控制器在开片时先按 SDR 下发、参数到位后改写。
+///
+/// HDR 真直通（EDR）在 Apple 上做不到：外部纹理是 BGRA8 `CVPixelBuffer`、合成面固定
+/// sRGB（见 [resolveTextureColorTargetProperties]），能做的只有把这次映射对齐系统。
+/// 其它平台不下发（Windows SDR 屏 / Android 维持 mpv 默认约定）。rawConf 里写了
+/// `target-peak` 的照旧以 rawConf 为准。
+///
+/// [isApplePlatform] 默认取 `Platform.isMacOS || Platform.isIOS`，注入仅为单测。
+Map<String, String> resolveTextureHdrTargetPeakProperties({
+  required bool sourceHdr,
+  bool? isApplePlatform,
+}) {
+  final bool applePlatform =
+      isApplePlatform ?? (Platform.isMacOS || Platform.isIOS);
+  if (!applePlatform) return const <String, String>{};
+  return <String, String>{
+    'target-peak': sourceHdr ? kAppleHdrSdrWhiteNits : 'auto',
+  };
+}
+
 Map<String, String> buildMpvProperties(
   VideoMpvConfig config, {
   bool? isAndroid,
   bool? isMobile,
   bool? isWindows,
   bool? isApplePlatform,
+  bool sourceHdr = false,
   bool? nvdecHigh10Capable,
   double playbackSpeed = 1.0,
   double outputVolume = 100.0,
@@ -778,6 +817,14 @@ Map<String, String> buildMpvProperties(
   // （BUG-2861）。见 [resolveTextureColorTargetProperties]。
   out.addAll(
     resolveTextureColorTargetProperties(isApplePlatform: isApplePlatform),
+  );
+  // Apple：HDR 片源 100 尼特落到 SDR 白，与系统播放器一致；SDR 片源 auto。
+  // 见 [resolveTextureHdrTargetPeakProperties]。
+  out.addAll(
+    resolveTextureHdrTargetPeakProperties(
+      sourceHdr: sourceHdr,
+      isApplePlatform: isApplePlatform,
+    ),
   );
   // 播放
   out['loop-file'] = config.loopFile ? 'inf' : 'no';
@@ -854,6 +901,7 @@ Future<void> applyMpvConfigToPlayer(
   VideoMpvConfig config, {
   double playbackSpeed = 1.0,
   double outputVolume = 100.0,
+  bool sourceHdr = false,
 }) async {
   await setMpvPropertiesInOrder(
     player,
@@ -861,6 +909,7 @@ Future<void> applyMpvConfigToPlayer(
       config,
       playbackSpeed: playbackSpeed,
       outputVolume: outputVolume,
+      sourceHdr: sourceHdr,
     ),
   );
 }

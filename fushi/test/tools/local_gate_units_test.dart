@@ -267,6 +267,21 @@ void main() {
       expect(pattern, isNotNull);
       expect(pattern!.hasMatch('fushi/tool/local_gate.dart'), isTrue);
       expect(pattern.hasMatch('native/fushi_fsrs/src/lib.rs'), isTrue);
+      expect(pattern.hasMatch('native/fushidicts/tests/case.cpp'), isFalse);
+      expect(pattern.hasMatch('native/fushi_fsrs/tests/check.rs'), isFalse);
+      expect(
+        pattern.hasMatch('native/fushi_fsrs/tests/fixtures/data.db'),
+        isTrue,
+      );
+      expect(
+        pattern.hasMatch('native/fushidicts/tests/CMakeLists.txt'),
+        isTrue,
+      );
+      expect(pattern.hasMatch('native/fushidicts/CMakeLists.txt'), isTrue);
+      expect(
+        pattern.hasMatch('native/fushidicts/fushidicts_src/a.cpp'),
+        isTrue,
+      );
       expect(pattern.hasMatch('fushi/lib/main.dart'), isFalse);
       expect(parseFullSuitePattern('pattern=\'^(x)\''), isNull);
     });

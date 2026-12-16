@@ -238,6 +238,7 @@ jobs:
         uses: ./.github/actions/setup-fushi-native
         with:
           platform: windows
+          mode: ${{ inputs.mode }}
           p2p-hit: ${{ steps.p2p_store.outputs.hit }}
 
       # 原生库是硬依赖：加载不了测试直接红，退出码就是判据。

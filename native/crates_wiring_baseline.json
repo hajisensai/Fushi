@@ -95,7 +95,6 @@
     ],
     ".github/workflows/_build-android.yml": [
       "fushi_p2p",
-      "fushi_rwkv",
       "fushi_torrent"
     ],
     ".github/workflows/_build-ios.yml": [

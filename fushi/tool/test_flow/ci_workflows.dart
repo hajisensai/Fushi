@@ -734,6 +734,11 @@ CiWorkflow parseCiWorkflow(
               : _unquote(jobBody[runsOn].substring('    runs-on:'.length)),
           condition: jobIf < 0
               ? null
+              : jobBody[jobIf].trim() == 'if: >-'
+              ? _block(
+                  jobBody,
+                  jobIf,
+                ).map((String line) => line.trim()).join(' ')
               : _unquote(jobBody[jobIf].substring('    if:'.length)),
           needs: needs < 0
               ? const <String>[]

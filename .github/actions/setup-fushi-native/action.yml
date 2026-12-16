@@ -4,6 +4,9 @@ inputs:
   platform:
     description: Desktop target (windows or macos)
     required: true
+  mode:
+    description: The caller's build mode. Only pr uses temporary faster-linked libraries.
+    required: true
   p2p-hit:
     description: Whether the native artifact store restored fushi_p2p
     required: true
@@ -58,7 +61,8 @@ runs:
         FUSHI_CI_EFFECT: none
       with:
         workspaces: ${{ steps.plan.outputs.workspaces }}
-        key: app-${{ inputs.platform }}-${{ steps.rust.outputs.toolchain }}
+        save-if: ${{ github.event_name != 'pull_request' }}
+        key: app-${{ inputs.platform }}-${{ steps.rust.outputs.toolchain }}-${{ inputs.mode == 'pr' && 'smoke-cgu32' || 'release' }}
 
     # Both profiles package the plain optimized libraries. Test features and
     # id_audit belong to host-test-libs, never to a shipped DLL or dylib.
@@ -70,6 +74,7 @@ runs:
         PLATFORM: ${{ inputs.platform }}
         P2P_HIT: ${{ inputs.p2p-hit }}
         PY: ${{ steps.plan.outputs.py }}
+        BUILD_MODE: ${{ inputs.mode }}
         CRATES: ${{ steps.plan.outputs.crates }}
         RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.toolchain }}
       run: |
@@ -91,8 +96,14 @@ runs:
               windows) cmd=(powershell -NoProfile -ExecutionPolicy Bypass -File "native/$crate/$script") ;;
               macos) cmd=(bash "native/$crate/$script") ;;
             esac
+            # Only PR builds use disposable libraries. The persistent p2p
+            # artifact keeps identical release settings for all consumers.
+            overrides=()
+            if [ "$BUILD_MODE" = pr ] && [ "$crate" != fushi_p2p ]; then
+              overrides=(CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=32)
+            fi
             # shellcheck disable=SC2086 # zero or more NAME=VALUE release settings
-            if ! env $settings "${cmd[@]}"; then
+            if ! env $settings "${overrides[@]}" "${cmd[@]}"; then
               echo "::endgroup::"
               echo "::error::Failed to build native/$crate"
               failed=1

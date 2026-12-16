@@ -1456,6 +1456,11 @@ void main() {
             backend: backend,
             stallTimeout: const Duration(milliseconds: 200),
           );
+      expect(
+        backend.elapsedAtExit,
+        const Duration(milliseconds: 800),
+        reason: '总耗时远超卡死判据（200 ms），以证明判据不是总时长',
+      );
       expect(backend.processes.single.killed, isEmpty);
       expect(result.failure, isNull);
       expect(result.written.keys.toSet(), <int>{0, 1});
@@ -2103,6 +2108,7 @@ class _ScriptedWatchedBackend
 
   final _FakeFfmpegScript script;
   final List<List<String>> calls = <List<String>>[];
+  Duration? elapsedAtExit;
   final List<_FakeFfmpegProcess> processes = <_FakeFfmpegProcess>[];
   int plainRunCount = 0;
 
@@ -2136,6 +2142,7 @@ class _ScriptedWatchedBackend
           executable: 'fake-ffmpeg',
           clock: () => DateTime.utc(2026).add(time.elapsed),
         ).then<void>((ffmpeg.FfmpegRunResult value) {
+          elapsedAtExit = time.elapsed;
           completed = value;
         }),
       );

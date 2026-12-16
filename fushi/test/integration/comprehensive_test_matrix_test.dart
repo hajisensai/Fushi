@@ -180,6 +180,51 @@ void main() {
       );
     });
 
+    test('only the Windows smoke driver uses the test build', () {
+      const String target =
+          'flutter drive --target=integration_test/app_smoke_test.dart';
+      const String binary = r'C:\work tree\Debug\fushi.exe';
+      final CommandInvocation command = buildCommandInvocation(
+        target,
+        platform: TestPlatformId.windows,
+        windowsSmokeBinary: binary,
+      );
+      expect(
+        command.args,
+        containsAllInOrder(<String>[
+          'drive',
+          '--target=integration_test/app_smoke_test.dart',
+          '--no-pub',
+          '--use-application-binary=$binary',
+          '--driver=test_driver/integration_test.dart',
+          '-d',
+          'windows',
+        ]),
+      );
+      for (final TestPlatformId platform in TestPlatformId.values) {
+        expect(
+          () => buildCommandInvocation(
+            platform == TestPlatformId.windows
+                ? 'flutter drive --target=integration_test/comprehensive_imports_test.dart'
+                : target,
+            platform: platform,
+            windowsSmokeBinary: binary,
+          ),
+          throwsArgumentError,
+        );
+      }
+      final String launcher = File(
+        '../ci/comprehensive-test.ps1',
+      ).readAsStringSync();
+      expect(
+        launcher,
+        contains(
+          'flutter build windows --debug --no-pub --target=integration_test/app_smoke_test.dart',
+        ),
+      );
+      expect(launcher, contains(r'--windows-smoke-binary=$binary'));
+    });
+
     test('drive command keeps explicit driver when one is provided', () {
       final CommandInvocation invocation = buildCommandInvocation(
         'flutter drive --driver=test_driver/custom.dart --target=integration_test/comprehensive_imports_test.dart',

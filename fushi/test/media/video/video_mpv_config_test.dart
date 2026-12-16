@@ -931,4 +931,67 @@ keep-open=yes
       });
     });
   });
+
+  group('Apple HDR 映射白点 target-peak（iOS HDR 片比系统播放器暗）', () {
+    test('Apple + HDR 片源：100 尼特落到 SDR 白', () {
+      expect(
+        resolveTextureHdrTargetPeakProperties(
+          sourceHdr: true,
+          isApplePlatform: true,
+        ),
+        <String, String>{'target-peak': '100'},
+      );
+    });
+    test('Apple + SDR 片源：回到 auto（否则 SDR 也被色调映射提亮）', () {
+      expect(
+        resolveTextureHdrTargetPeakProperties(
+          sourceHdr: false,
+          isApplePlatform: true,
+        ),
+        <String, String>{'target-peak': 'auto'},
+      );
+    });
+    test('非 Apple：不下发', () {
+      expect(
+        resolveTextureHdrTargetPeakProperties(
+          sourceHdr: true,
+          isApplePlatform: false,
+        ),
+        isEmpty,
+      );
+    });
+    test('buildMpvProperties 端到端：开片默认按 SDR、HDR 时 100、rawConf 可覆盖', () {
+      expect(
+        buildMpvProperties(
+          VideoMpvConfig.defaults,
+          isApplePlatform: true,
+        )['target-peak'],
+        'auto',
+      );
+      expect(
+        buildMpvProperties(
+          VideoMpvConfig.defaults,
+          isApplePlatform: true,
+          sourceHdr: true,
+        )['target-peak'],
+        '100',
+      );
+      expect(
+        buildMpvProperties(
+          VideoMpvConfig.defaults,
+          isApplePlatform: false,
+          sourceHdr: true,
+        ).containsKey('target-peak'),
+        isFalse,
+      );
+      expect(
+        buildMpvProperties(
+          VideoMpvConfig.defaults.copyWith(rawConf: 'target-peak=203'),
+          isApplePlatform: true,
+          sourceHdr: true,
+        )['target-peak'],
+        '203',
+      );
+    });
+  });
 }

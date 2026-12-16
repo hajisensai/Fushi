@@ -48,8 +48,17 @@ void main() {
     final String body = decision['run'] as String;
     expect(
       body,
+      contains(r'PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}'),
+    );
+    expect(
+      body,
+      contains(r'BASE_SHA: ${{ github.event.pull_request.base.sha }}'),
+    );
+    expect(body, isNot(contains(r'"$BASE_SHA"...HEAD')));
+    expect(
+      body,
       contains(
-        r'if ! changed="$(git diff --no-renames --name-only "$BASE_SHA"...HEAD)"; then',
+        r'if ! changed="$(git diff --no-renames --name-only "$BASE_SHA"..."$PR_HEAD_SHA")"; then',
       ),
     );
     expect(body, contains('echo "needed=true"'));

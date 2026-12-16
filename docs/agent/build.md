@@ -30,7 +30,7 @@ bundle 布局：`build/linux/x64/<mode>/bundle/{fushi, lib/, data/, mihon_bridge
 
 **单实例**：runner 以 `G_APPLICATION_HANDLES_COMMAND_LINE` 注册到会话 D-Bus（id `app.fushi.reader`），第二次启动（文件关联 / `fushi://` 深链 / 终端 `fushi <路径>`）把第一条非 flag 参数经 `app.fushi/external_video` 交给已开着的实例并前置窗口（`linux/runner/my_application.cc` + `external_open_handoff.cc`）；Dart 处理器注册前到达的参数在 runner 排队，Dart 发 `externalOpenReady` 后冲出，首帧前不前置窗口（BUG-3089）；首实例退出链开始时 Dart 发 `appExiting`，此后它对二次启动回退出码 75、不接管，二次启动方等名字让出后自己按首实例启动（BUG-3087，对应 Windows「窗口不可见 ⇔ 正在退出」）；`--fushi-restarted` 先等旧实例让出名字；设了 `FUSHI_TEST_HIDDEN` / `FUSHI_TEST_ROOT` 的测试实例不参与单实例；没有会话总线时 GLib 自动退化成多实例。系统关联本身靠打包时装的 `.desktop`（`Exec=fushi %u` + `MimeType=x-scheme-handler/fushi;…`），本仓不随带。
 
-构建依赖（Debian trixie 一条龙）：`clang cmake ninja-build make pkg-config g++`（≥ 14，fushidicts 要 `std::expected`）、`libgtk-3-dev liblzma-dev libmpv-dev libsecret-1-dev libkeybinder-3.0-dev`，要 WebView 再加 `libwpewebkit-2.0-dev libwpebackend-fdo-1.0-dev libwpe-1.0-dev libepoxy-dev libwayland-dev`；要 app 外全局查词卡（`fushi_lookup_card`，独立进程，见 [Linux 全局查词卡](../specs/2026-11-05-linux-global-lookup-card.md)）再加 `libwebkit2gtk-4.1-dev libjson-glib-dev libx11-dev libxi-dev`，缺了只是不编这个 helper；`wayland-protocols`（≥ 1.39）让 runner 能读 Wayland 应用里选中的字，缺了只读 X11 PRIMARY；`libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` 让 Steam Deck 游戏模式的截屏识字能读 Gamescope 的 PipeWire 画面，缺了游戏模式截屏直接报 `capture_failed`。Flutter（3.50.0）用 `CC=clang` 调 CMake，而 Debian 的 clang 配 libstdc++ 时 `std::expected` 不一定可用：在 PATH 前面放两个垫片脚本把 `clang` / `clang++` 指到 `gcc` / `g++`（≥ 14）再 `flutter build linux`。Mihon 运行时：`tool/mihon/build_desktop_runtime.sh bundle/mihon_bridge` 在 Linux 上出宿主架构的 `runtime/` + JAR。
+构建依赖（Debian trixie 一条龙）：`clang cmake ninja-build make pkg-config g++`（≥ 14，fushidicts 要 `std::expected`）、`libgtk-3-dev liblzma-dev libmpv-dev libsecret-1-dev libkeybinder-3.0-dev`，要 WebView 再加 `libwpewebkit-2.0-dev libwpebackend-fdo-1.0-dev libwpe-1.0-dev libepoxy-dev libwayland-dev`；要 app 外全局查词卡（`fushi_lookup_card`，独立进程，见 [Linux 全局查词卡](../specs/2026-11-05-linux-global-lookup-card.md)）再加 `libwebkit2gtk-4.1-dev libjson-glib-dev libx11-dev libxi-dev`，缺了只是不编这个 helper；`wayland-protocols`（≥ 1.39）让 runner 能读 Wayland 应用里选中的字，缺了只读 X11 PRIMARY；`libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev` 让 Steam Deck 游戏模式的截屏识字能读 Gamescope 的 PipeWire 画面，缺了游戏模式截屏直接报 `capture_failed`。Flutter（3.50.3）用 `CC=clang` 调 CMake，而 Debian 的 clang 配 libstdc++ 时 `std::expected` 不一定可用：在 PATH 前面放两个垫片脚本把 `clang` / `clang++` 指到 `gcc` / `g++`（≥ 14）再 `flutter build linux`。Mihon 运行时：`tool/mihon/build_desktop_runtime.sh bundle/mihon_bridge` 在 Linux 上出宿主架构的 `runtime/` + JAR。
 
 本机没有 Linux：用 Docker Desktop（`debian:trixie` + 按 `fushi/.fvmrc` 安装到 `/opt/flutter` 的 SDK）构建；源码以 `git ls-files -co --exclude-standard` 打包进 docker 卷再编，别直接 bind mount 工作区（`.dart_tool/package_config.json` 会被写成 Linux 路径）。跑 app / 集成测试用 `Xvfb :99` + `dbus-run-session`；容器里没有 user namespace，WebView 相关测试要设 `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`（**只限容器测试**）。
 
@@ -699,12 +699,17 @@ Linux 静态 torrent bridge。规则：
 
 **叠层 PR**（BUG-6000）：按仓库规则，整串完成后只把最上层 PR 的目标分支改回 `develop`。即使头提交没变，`main.yml` 也会在改目标分支时检查整串差异。仍指向上一层分支的 PR 不触发主门。普通 PR 开启、重开、推送照旧。只改标题或正文时，工作流跳过各任务，保留已有检查。
 
+2026-12-15 调整了 PR 的执行顺序。静态分析和 Android 验证在 plan 后直接开始，主机测试库只在应用相关时编译，包测试独立并行。快门按 pub 依赖图选中改动包及其直接、间接依赖方，再补跑其他包里读取跨包源码、目录或夹具的测试。共享测试辅助文件命中时跑该包全部测试，依赖图不完整时跑全部包。单改 native/*/tests/ 下的 .cpp 或 .rs 测试源码不再触发应用全量和 R8，原生工作流仍按原路径运行。Windows 金图在普通 develop PR 上按直接输入选跑，间接 UI 影响由合并后全量兜底。full-ci 可提前验证。
+
+- Linux 快门保留同一份选测清单，大批次像全量分片一样共享编译、单并发，小批次保留普通模式，最多 400 个文件一批。Windows 仍按命令行长度切批。R8 按事件里的 base 和 PR head 做三点差异，避免排队期间合成合并提交带入别的改动。
+- 测试库只在 develop push 验证通过后保存到 Actions 缓存，按完整的登记表源码、编译配方、工具链和 runner 镜像精确匹配。PR 只恢复。未命中、缺文件或镜像信息不全时从源码编译。命中仍检查 ABI 和测试特性，不给发布包使用。
+
 **现在的形态**（`main.yml` 的 `plan` job 决定，判据写在它的注释里）：
 
 | 层 | 跑什么 | 什么时候 |
 |---|---|---|
 | 快门 | `build`：analyze + JS 测试（`packages/` 有改动时加包测试）；`affected-tests`：目录枚举守卫整批 + 路径字面量点名的守卫 + 直接 import 改动库的测试 + 改动的测试文件 | 进 `develop` 的 PR，每次 push |
-| 全量 | `unit-tests` 4 片 + 包测试 + R8 / JVM 校验（一次性 keystore + 空密钥桩，见下文「平台构建入口与复用边界」） | 改了原生 / Android / 插件集合 / pubspec / `fushi/tool/` / workflow 自身；进 `main` 的 PR；fork PR；带 `full-ci` 标签；手动 dispatch；改动清单取不到 |
+| 全量 | `unit-tests` 6 片 + 独立包测试 + 按路径运行 R8 / JVM 校验 | 改了原生 / Android / 插件集合 / pubspec / `fushi/tool/` / workflow 自身；进 `main` 的 PR；fork PR；带 `full-ci` 标签；手动 dispatch；改动清单取不到 |
 | 合并后 | `release.yml` 的 4 片单测 + analyze + 包测试 | `develop` / `main` 每次 push（一直如此） |
 
 - **要在某条分支上跑全量**：`gh workflow run main.yml --ref <分支>`（结果挂在同一个 head commit 上，PR 页看得到）；或先给 PR 打 `full-ci` 标签再 push（标签在 push 时读，打完标签不会自动重跑）。
@@ -712,7 +717,7 @@ Linux 静态 torrent bridge。规则：
 - 选测与本地预检 `fushi/tool/pre_push_check.dart` 是同一份实现：从选测里删一条规则，等于从 PR 门里删。CI 上放开了 hub 上限（本地默认跳过「被 40 个以上测试 import 的库」）。
 - 回放最近 80 个已合并 PR：72 个会触发主门，其中 50 个走快门、22 个走全量。
 - 守卫：`fushi/test/build/pr_tiered_gate_guard_test.dart`（两层互斥、判不出来一律全量、全量 pattern 是 R8 门的超集、合并后的全量兜底还在）。
-- **全量单测与本机门分摊（2026-12-09）**：全量的第 i 片是一个工作单元，做完记成 PR 头提交上的 commit status `unit-tests/<i>-of-4`=success（描述带整个分区的 digest，换表 / 片数 / 测试树不混算）。`unit-plan` job 把耗时表钉成 `unit-tests/table`（本机门先钉了就沿用最早那份），各片按它分区；分片开跑前查自己的单元，已绿（本机门跑过）就跳过准备与测试，自己跑绿了写 success。全量时 `unit-tests` 检出 PR 头提交（不是合并引用：status 挂在头提交上，本机门测的也是它），fork PR 照旧。全量时只读的 `units-green` job（进 `ci-required`）按 status 核「每个单元对同一 digest 都是 success」，它红 `gate-status` 就不写 `gate`。两边都只写 success，红了归跑的一方。实现与纯函数：`fushi/tool/test_flow/unit_status.dart`、`fushi/tool/unit_status_ci.dart`；本机门一侧见 [rules-detail.md](rules-detail.md#合并走集成-prdevelop-有必过检查)。
+- **全量单测与本机门分摊（2026-12-09）**：全量的第 i 片是一个工作单元，做完记成 PR 头提交上的 commit status `unit-tests/<i>-of-6`=success（描述带整个分区的 digest，换表 / 片数 / 测试树不混算）。`unit-plan` job 把耗时表钉成 `unit-tests/table`（本机门先钉了就沿用最早那份），各片按它分区；分片开跑前查自己的单元，已绿（本机门跑过）就跳过准备与测试，自己跑绿了写 success。全量时 `unit-tests` 检出 PR 头提交（不是合并引用：status 挂在头提交上，本机门测的也是它），fork PR 照旧。全量时只读的 `units-green` job（进 `ci-required`）按 status 核「每个单元对同一 digest 都是 success」，它红 `gate-status` 就不写 `gate`。两边都只写 success，红了归跑的一方。实现与纯函数：`fushi/tool/test_flow/unit_status.dart`、`fushi/tool/unit_status_ci.dart`；本机门一侧见 [rules-detail.md](rules-detail.md#合并走集成-prdevelop-有必过检查)。
 
 ## 一个检查红了不吞别的检查，红了绝不发布（2026-12-02）
 
@@ -866,7 +871,7 @@ gitignore，消费方（Windows CMake 的 MD5 校验、Gradle、podspec / Makefi
 
 ## 依赖补丁
 
-Flutter 3.50.0 下部分上游依赖未适配，两种补法并存（对个别包**有重叠**）：
+Flutter 3.50.3 下部分上游依赖未适配，两种补法并存（对个别包**有重叠**）：
 
 - **vendored**：`network_to_file_image` / `carousel_slider` / `fading_edge_scrollview` / `flutter_inappwebview_android`（在 `third_party/`）与 `flutter_inappwebview_windows` / `gamepads_android_stub`（在 `packages/`），经 `dependency_overrides` 的 `path:` 从仓库内解析。`third_party/` 的 fork 必须整包入库（`.gitignore` 用 `!third_party/**/*.xml` 豁免 res/manifest）；新增时把其 pubspec 的 SDK 上界 bump 到 `<4.0.0`。
 - **补丁包（`ci/patches/{hosted,git}/<包-版本>/`）**：**全局 pub cache 永远不改**（2026-11-30：旧做法 `cp` 进全机共用的 pub cache 且不还原，一个分支跑一次就污染同机所有 checkout 与 dist 各 slot）。根 `pubspec.yaml` 对每个补丁包提交 `path: .dart_tool/fushi_patched/<包>` 的 override（git 仓库的包写成 `<仓库>/<子目录>`）；`ci/apply-patches.sh` → `fushi/tool/patched_pub.dart sync` 把「校验过 sha256 的上游归档（钉在 `ci/patches/hosted.sha256`）+ 补丁文件」建成 pub cache 之外按「包-版本-补丁内容哈希」寻址的不可变副本（`%LOCALAPPDATA%\fushi\patched-pub` / `~/.cache/fushi/patched-pub`，`FUSHI_PATCHED_PUB_STORE` 可覆盖），再把 per-checkout 链接指过去（**Windows 上不是链接，是条目的完整副本**：没有 symlink 特权时 Windows 的目录链接就是 junction，而 RedirectionGuard 让开了它的进程拒走非管理员建的 junction、报 errno 448，开不开是每个使用方进程自己的事，wight-win 的 ssh 会话里 pub get 因此全红，BUG-5745 / BUG-5805；一套补丁包约 50 MB；新增建链接的地方由 `windows_junction_sites_guard_test.dart` 守），所以**必须在 `pub get` 之前跑**（bootstrap / melos `pre` / workflow / dist prepare 都已如此；heavy.dart 与 gen-i18n hook 每次补跑 `link`）。`sync` 顺带自愈：旧分支留在 pub cache 里的补丁残留按 pub.dev 原包恢复。升级补丁包版本：改补丁目录名 + `hosted.sha256` 那一行，再 `flutter pub get`；git 仓库的补丁（`ci/patches/git/<仓库>-<sha>/`，地址在 `ci/patches/git.urls`，成员 pubspec 只写 `any`）一律 `dart fushi/tool/bump_git_dep.dart <仓库> <sha>` 升级（连带 Cargo rev / lock / 原生许可证），不手改；守卫 `patched_pub_alignment_guard_test.dart` / `patched_pub_workflow_order_guard_test.dart`。**链接缺失或悬空时的报错**：IDE、直接 `flutter run|test|build` 或 `dart run` 解析时，pub 只会报 `could not find package <包> at ".dart_tool/fushi_patched/<包>"`（它不知道这些链接从哪来，报错文字改不了）；`link` 在 `.dart_tool/fushi_patched/README.txt` 留了说明，修法一律是仓库根跑 `bash ci/apply-patches.sh`（或 bootstrap）再重新解析，`dart fushi/tool/patched_pub.dart check` 列出缺哪条、指向哪个不存在 / 不完整的 store 条目。store 条目由 `sync` 回收：只回收没有已登记 checkout 再链、闲置 14 天的；临时构建目录只在属主进程退出后（OS 文件锁）才清，下载无进展 60 秒即失败，条目写完 `.fushi-patched-entry` 清单才落位，缺清单的条目重建。

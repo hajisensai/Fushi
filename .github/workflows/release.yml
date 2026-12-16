@@ -614,11 +614,21 @@ jobs:
       env:
         FUSHI_CI_EFFECT: none
     - name: Build the host test libraries (native/crates.json)
+      id: hostlibs
       if: ${{ success() }}
       uses: ./.github/actions/host-test-libs
       with:
         upload-artifact: host-test-libs-linux-x64
         rust-cache: 'true'
+    - name: Save verified develop host test build
+      if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && steps.hostlibs.outcome == 'success' && steps.hostlibs.outputs.cache-key != '' }}
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      env:
+        FUSHI_CI_CACHE_PRODUCER: hostlibs
+        FUSHI_CI_EFFECT: cache
+      with:
+        path: ${{ runner.temp }}/host-test-libs-upload
+        key: ${{ steps.hostlibs.outputs.cache-key }}
 
   # 单测分片的耗时表（fushi/tool/test_flow/suite_timings.dart）：每轮只选一次最新的 develop
   # suite-timings 产物 id，tests 的每个分片按 id 下载同一份 → 同一分区；没有就全体用入库表。
@@ -884,7 +894,7 @@ jobs:
         #   * vendored / fork / stub —— 上游产物，不归本仓测；
         #   * fushi_torrent —— 测试要 dlopen 真 DLL，Linux 上整组 skip，由
         #     build-multiplatform.yml 里那个带 FUSHI_TORRENT_LIB 的 job 专门跑。
-        skip="flutter_inappwebview_windows gamepads_windows gamepads_android_stub fushi_torrent"
+        skip="$(dart fushi/tool/ci_skipped_packages.dart)"
         ran=0
         for pkg in packages/*/; do
           name=$(basename "$pkg")

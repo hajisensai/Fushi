@@ -60,6 +60,7 @@ class CommandResult {
 CommandInvocation buildCommandInvocation(
   String command, {
   required TestPlatformId platform,
+  String? windowsSmokeBinary,
 }) {
   final List<String> tokens = _splitCommandLine(command);
   if (tokens.isEmpty) {
@@ -70,6 +71,20 @@ CommandInvocation buildCommandInvocation(
     tokens.first,
   );
   final List<String> args = <String>[...tokens.skip(1)];
+  if (windowsSmokeBinary != null) {
+    if (windowsSmokeBinary.isEmpty ||
+        platform != TestPlatformId.windows ||
+        !_isFlutterDrive(tokens) ||
+        !args.contains('--target=integration_test/app_smoke_test.dart')) {
+      throw ArgumentError(
+        'A Windows smoke binary requires the appSmoke drive target',
+      );
+    }
+    args.addAll(<String>[
+      '--no-pub',
+      '--use-application-binary=$windowsSmokeBinary',
+    ]);
+  }
   if (_isFlutterDrive(tokens)) {
     if (!_hasDriverArg(args)) {
       args.add('--driver=test_driver/integration_test.dart');
@@ -95,6 +110,7 @@ Future<ComprehensiveReport> buildExecutionReport({
   String workingDirectory = '.',
   ComprehensiveCommandRunner commandRunner = runProcessCommand,
   bool streamOutput = false,
+  String? windowsSmokeBinary,
 }) async {
   final Directory dir = Directory(outputDir)..createSync(recursive: true);
   final List<ScenarioReport> entries = <ScenarioReport>[];
@@ -130,6 +146,11 @@ Future<ComprehensiveReport> buildExecutionReport({
         final CommandInvocation invocation = buildCommandInvocation(
           command,
           platform: plan.platform,
+          windowsSmokeBinary:
+              plan.platform == TestPlatformId.windows &&
+                  scenario.id == ScenarioId.appSmoke
+              ? windowsSmokeBinary
+              : null,
         );
         final CommandResult result = await commandRunner(
           CommandRequest(

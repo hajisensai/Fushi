@@ -54,7 +54,7 @@ bool budgetTrigger(
 }
 
 /// Packages whose tests CI never runs from the package loop (vendored / forks /
-/// stubs, and fushi_torrent which needs a real DLL). Mirrors main.yml's `skip`.
+/// stubs, and fushi_torrent which needs a real DLL). Read by both PR and release workflows.
 const Set<String> kCiSkippedPackages = <String>{
   'flutter_inappwebview_windows',
   'gamepads_windows',

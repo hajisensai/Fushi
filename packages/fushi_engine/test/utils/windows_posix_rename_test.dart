@@ -83,7 +83,7 @@ void main() {
       File(stopPath).writeAsStringSync('');
     }
     expect(await prober, greaterThan(0));
-    expect(File(targetPath).lengthSync(), 50000);
+    expect(File(targetPath).readAsStringSync(), 'y' * 50000);
   });
 
   test(
