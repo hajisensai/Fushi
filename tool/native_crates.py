@@ -48,8 +48,6 @@ Commands (cwd anywhere inside the repo):
       audited variant). The script is the crate's own `verify_<feature>.sh <binary> absent|present`
       (`check` requires it to exist), so a build script that silently drops a feature is caught on
       the artifact itself, before any test loads it. Nothing is printed for a crate without them.
-  host-test-abi <platform> [--server]
-      Check the ABI handshake of the actual host test libraries against the current Dart bindings.
   host-test-env <platform> --root <dir> [--server]
       `NAME=VALUE` lines that point a test host at those libraries: `<CRATE>_LIB=<dir>/<loaded library>`
       and, for an `id_audit` crate, `<CRATE>_ID_AUDIT=1`; last `FUSHI_HOST_LIBS_BUILT=server|all` (see
@@ -559,62 +557,6 @@ def host_test_checks(crates: Sequence[Crate], platform: str, server: bool) -> Li
             for feature in [*features, *audit]:
                 out.append((feature_verify_script(c, feature), loaded, "present"))
     return out
-
-
-def host_binding_version(root: Path, crate: Crate) -> int:
-    """Read the ABI version from the very spec the test host uses, never from the producer."""
-    if not crate.dart_package or not crate.abi_symbol:
-        raise RegistryError(f"{crate.name}: missing Dart binding or ABI symbol")
-    versions: List[int] = []
-    for path in (root / crate.dart_package / "lib").rglob("*.dart"):
-        source = _read(path)
-        if crate.abi_symbol not in source:
-            continue
-        code = strip_dart_comments(source)
-        for symbol in _ABI_SYMBOL_SPEC.finditer(code):
-            if symbol.group(1) != crate.abi_symbol:
-                continue
-            # Every host spec pairs its symbol with a local integer constant.
-            # An ambiguous or unfamiliar layout must not silently disable the handshake.
-            ref = re.match(r"\s*,\s*abiVersion\s*:\s*([A-Za-z_]\w*)\s*,", code[symbol.end():])
-            if not ref:
-                raise RegistryError(f"{crate.name}: cannot resolve abiVersion in {path}")
-            values = re.findall(r"\bconst\s+int\s+" + re.escape(ref.group(1)) + r"\s*=\s*(\d+)\s*;", code)
-            if len(values) != 1:
-                raise RegistryError(f"{crate.name}: expected one integer for {ref.group(1)} in {path}")
-            versions.append(int(values[0]))
-    if len(versions) != 1:
-        raise RegistryError(f"{crate.name}: expected one binding for {crate.abi_symbol}, found {len(versions)}")
-    return versions[0]
-
-
-def host_abi_version(path: Path, symbol: str) -> int:
-    """Same zero-argument signed 32-bit handshake as the Dart runtime loader."""
-    import ctypes
-
-    try:
-        library = ctypes.CDLL(str(path.resolve(strict=True)))
-        handshake = getattr(library, symbol)
-        handshake.argtypes = []
-        handshake.restype = ctypes.c_int32
-        return handshake()
-    except (OSError, AttributeError) as exc:
-        raise RegistryError(f"{path}: cannot load ABI symbol {symbol}: {exc}") from exc
-
-
-def verify_host_test_abis(root: Path, crates: Sequence[Crate], platform: str, server: bool) -> None:
-    for crate, plain, loaded in host_test_libs(crates, platform, server):
-        if not crate.abi_symbol and crate.language != "rust":
-            continue
-        expected = host_binding_version(root, crate)
-        for rel in dict.fromkeys((plain, loaded)):
-            actual = host_abi_version(root / rel, crate.abi_symbol)
-            if actual != expected:
-                raise RegistryError(
-                    f"{rel}: ABI version {actual}, bindings expect {expected} "
-                    f"({crate.abi_symbol}). Check the producer and consumer revisions before running tests."
-                )
-            print(f"{rel}: {crate.abi_symbol} = {actual}")
 
 
 def host_test_env(crates: Sequence[Crate], platform: str, server: bool, root: Path) -> List[Tuple[str, str]]:
@@ -2002,11 +1944,6 @@ def main(argv: Sequence[str]) -> int:
             raise RegistryError("usage: host-test-checks <platform> [--server]")
         for script, lib, want in host_test_checks(crates, args[0], "--server" in args[1:]):
             print(f"{script}\t{lib}\t{want}")
-        return 0
-    if cmd == "host-test-abi":
-        if not args or args[1:] not in ([], ["--server"]):
-            raise RegistryError("usage: host-test-abi <platform> [--server]")
-        verify_host_test_abis(root, crates, args[0], "--server" in args)
         return 0
     if cmd in ("host-test-libs", "host-test-env"):
         usage = f"usage: {cmd} <platform> [--server]" + (" --root <dir>" if cmd == "host-test-env" else "")

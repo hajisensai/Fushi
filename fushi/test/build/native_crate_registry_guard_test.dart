@@ -1241,7 +1241,7 @@ void main() {
         ),
       );
       final int handshake = action.indexOf(
-        r'"$PY" tool/native_crates.py host-test-abi "$PLATFORM" $SERVER_FLAG',
+        r'"$PY" .github/actions/host-test-libs/verify_abi.py "$PLATFORM" $SERVER_FLAG',
       );
       expect(handshake, greaterThan(action.indexOf('id: verify')));
       expect(

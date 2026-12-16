@@ -248,7 +248,7 @@ runs:
       run: |
         set -euo pipefail
         # shellcheck disable=SC2086
-        "$PY" tool/native_crates.py host-test-abi "$PLATFORM" $SERVER_FLAG
+        "$PY" .github/actions/host-test-libs/verify_abi.py "$PLATFORM" $SERVER_FLAG
         # shellcheck disable=SC2086
         checks="$("$PY" tool/native_crates.py host-test-checks "$PLATFORM" $SERVER_FLAG)"
         # <verify script>\t<library>\tabsent|present; empty when no listed crate has test build settings.
