@@ -62,7 +62,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../test_flow/dist_plan.dart'
-    show DistPlatform, DistSpeed, distHostPlatform, kDistCoverageProcessCost;
+    show
+        DistPlatform,
+        DistSpeed,
+        distHostPlatform,
+        kDistCoverageProcessCost,
+        kDistRestartManager;
 import '../test_flow/bounded_log.dart';
 import '../test_flow/heavy_budget.dart';
 import '../test_flow/heavy_history.dart'
@@ -1050,7 +1055,11 @@ class SchedDaemon {
   /// config's `kind: local` entry and the host executables found at start.
   Set<String> _localConfigured = const <String>{};
   Set<String> _localExes = const <String>{};
-  Set<String> get _localCaps => <String>{..._localConfigured, ..._localExes};
+  Set<String> get _localCaps => <String>{
+    ..._localConfigured, ..._localExes,
+    // Remote owners opt in only after verifying access in the worker session.
+    if (platform == DistPlatform.windows) kDistRestartManager,
+  };
   String? _configPath;
 
   /// The config file changed: its `"autoGate"` is to be read again.

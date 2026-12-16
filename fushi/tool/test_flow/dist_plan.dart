@@ -34,6 +34,9 @@ const Set<DistPlatform> kDistPinnablePlatforms = <DistPlatform>{
   DistPlatform.macos,
 };
 
+/// RmGetList may be denied in an SSH session even on a healthy Windows node.
+const String kDistRestartManager = 'windows-rm';
+
 /// Capabilities only a worker's owner can vouch for (real local fixtures,
 /// the golden reference platform, a device for integration tests): a test
 /// asks for them with a tag, a node has them when its workers.local.json
@@ -42,6 +45,7 @@ const Set<String> kDistConfiguredCapabilities = <String>{
   'golden',
   'realdata',
   kDistItestCapability,
+  kDistRestartManager,
 };
 
 /// How a node finds out it has a host executable (the scheduler daemon's

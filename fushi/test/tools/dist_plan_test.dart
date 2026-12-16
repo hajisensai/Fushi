@@ -210,6 +210,23 @@ void main() {
       );
     });
 
+    test('Restart Manager is separate from ordinary Windows queries', () {
+      SuiteRequirement scan(String name) => scanSuiteRequirement(
+        File('test/platform/windows_${name}_test.dart').readAsStringSync(),
+      );
+      final SuiteRequirement rm = scan('restart_manager');
+      expect(rm.platforms, <DistPlatform>{DistPlatform.windows});
+      expect(rm.capabilities, <String>{kDistRestartManager});
+      expect(
+        scan('process_query').capabilities,
+        isNot(contains(kDistRestartManager)),
+      );
+      expect(
+        File('dart_test.yaml').readAsStringSync(),
+        contains('\n  $kDistRestartManager:\n'),
+      );
+    });
+
     test('platform checks pin to those platforms', () {
       expect(
         scanSuiteRequirement('if (${_platform}isWindows) {}').platforms,

@@ -377,6 +377,53 @@ void main() {
       expect(ps.single.node, 'mac');
     });
 
+    test(
+      'a restricted SSH Windows worker still gets ordinary tests, never RM',
+      () {
+        final SchedJob job = _job(
+          'windows',
+          remoteAllowed: true,
+          localAllowed: false,
+          pending: <SchedUnit>[
+            _u(
+              1,
+              1000,
+              platforms: <DistPlatform>{DistPlatform.windows},
+              capabilities: <String>{'windows-rm'},
+            ),
+            _u(2, 1000, platforms: <DistPlatform>{DistPlatform.windows}),
+          ],
+        );
+        final SchedNode restricted = _remote(
+          'win',
+          platform: DistPlatform.windows,
+        );
+        final SchedNode desktop = _remote(
+          'desktop',
+          platform: DistPlatform.windows,
+          capabilities: <String>{'windows-rm'},
+        );
+        expect(
+          schedPlace(
+            _world(<SchedNode>[restricted], <SchedJob>[job]),
+          ).single.units,
+          <int>[2],
+        );
+        expect(
+          schedUnitOutlet(job, job.pending.first, <SchedNode>[
+            restricted,
+          ]).never,
+          isNotNull,
+        );
+        expect(
+          schedPlace(
+            _world(<SchedNode>[desktop], <SchedJob>[job]),
+          ).expand((SchedPlacement p) => p.units),
+          unorderedEquals(<int>[1, 2]),
+        );
+      },
+    );
+
     test('unit capabilities need a node that has them', () {
       final List<SchedPlacement> ps = schedPlace(
         _world(

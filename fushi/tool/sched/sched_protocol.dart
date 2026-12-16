@@ -447,7 +447,10 @@ const int kSchedProtocol = 1;
 ///
 /// 48: remote test placement ignores startup-dominated samples and packs
 /// short tails exclusive to one remote slot. Wire unchanged.
-const int kSchedGeneration = 48;
+///
+/// 49: keep Restart Manager checks on the local Windows desktop or
+/// an explicitly capable remote. No change to the wire.
+const int kSchedGeneration = 49;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

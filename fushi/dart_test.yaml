@@ -5,6 +5,8 @@
 tags:
   golden:
     description: Golden image tests; only run on the reference platform.
+  windows-rm:
+    description: Requires Windows Restart Manager access on the local desktop or a verified worker.
   realdata:
     description: Tests that need real local fixtures; self-skip when absent.
   node:
