@@ -379,7 +379,7 @@ class _LibraryManageHandlers {
   /// 合集自有封面（合集详情页「设置封面」）：本地图片路径或 http(s) URL；`reset`
   /// 清掉自有封面、回落成员借用链。
   Future<Object?> collectionCover(CtlCall call) async {
-    final int id = _intParam(call, 'id');
+    final int id = persistedCollectionCtlId(_intParam(call, 'id'));
     final MediaCollectionRow? row = await _db.getMediaCollectionById(id);
     if (row == null) throw CtlFailure.notFound('没有 id=$id 的合集');
     if (call.optBool('reset') == true) {

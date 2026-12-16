@@ -6,11 +6,14 @@ import 'package:drift/native.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/ops/ctl_download_support.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/downloads/download_failures.dart'
+    show DownloadUndoUnsupportedByHost;
 import 'package:fushi_engine/sync/downloads/download_ops.dart'
     show DownloadDeleteOutcome;
 import 'package:http/http.dart' as http;
@@ -385,6 +388,61 @@ void main() {
           ),
         ),
       ).timeout(const Duration(seconds: 3));
+    });
+
+    test('要撤销凭据的调用交给没有条件撤销命令的旧 host：发请求之前拒绝并关掉连接'
+        '（拍板 pr5159c）', () async {
+      int requests = 0;
+      InterconnectDownloadClient newClient() => InterconnectDownloadClient(
+        repo: repo,
+        httpClient: MockClient((http.Request req) async {
+          requests++;
+          return http.Response('{}', 200);
+        }),
+      );
+      const HostDownloadTarget old = HostDownloadTarget(
+        baseUrl: 'http://10.0.0.1:8080',
+        deviceName: 'PC',
+        backend: 'embedded',
+      );
+      const HostDownloadTarget current = HostDownloadTarget(
+        baseUrl: 'http://10.0.0.1:8080',
+        deviceName: 'PC',
+        backend: 'embedded',
+        conditionalRestore: true,
+      );
+      expect(
+        () => RemoteDownloadOpFacade.forCall(
+          CtlDownloadDeviceRemote(old, newClient()),
+          undoable: true,
+        ),
+        throwsA(
+          isA<DownloadUndoUnsupportedByHost>()
+              .having((DownloadUndoUnsupportedByHost e) => e.host, 'host', 'PC')
+              .having(
+                (DownloadUndoUnsupportedByHost e) => e.message,
+                'message',
+                allOf(contains('PC'), contains('device=local')),
+              ),
+        ),
+      );
+      expect(requests, 0);
+      // 不记撤销的调用（下载页、CLI 直连）照旧能用旧 host；新 host 两种调用都行。
+      for (final (HostDownloadTarget target, bool undoable)
+          in <(HostDownloadTarget, bool)>[
+            (old, false),
+            (current, true),
+            (current, false),
+          ]) {
+        final RemoteDownloadOpFacade facade = RemoteDownloadOpFacade.forCall(
+          CtlDownloadDeviceRemote(target, newClient()),
+          undoable: undoable,
+        );
+        expect(facade.remote, isTrue);
+        expect(facade.device, 'PC');
+        facade.release();
+      }
+      expect(requests, 0);
     });
 
     test(

@@ -216,7 +216,7 @@
 |---|---|---|
 | J4 弹窗宿主与显示设置 | [#5157](https://github.com/hajisensai/Fushi/pull/5157) | 48 项桥能力与 10 项显示设置。旧宿主缺省能力兼容。与弹窗相关的在途变更合流后，重新同步扩展镜像并验证。 |
 | C4 共用命令框架 | [#5158](https://github.com/hajisensai/Fushi/pull/5158) | 三种传输与同一套命令分发。合入 #5155 的新命令时，批量冲突处理加入共享 SRS 表，模型动作按两端实际能力登记。 |
-| C6 条件撤销 | [#5159](https://github.com/hajisensai/Fushi/pull/5159) | 存储后端核对写入凭据和字段。新 URL 条目只有仍未读取、未改动且能证明由本次创建才可移除，磁盘文件保留。与 #5155 合流时复核配置、书签、复习操作与回执范围。 |
+| C6 条件撤销 | [#5159](https://github.com/hajisensai/Fushi/pull/5159) | 存储后端核对写入凭据和字段。新 URL 条目只有仍未读取、未改动且能证明由本次创建才可移除，磁盘文件保留。与 #5155 合流时复核配置、书签、复习操作与回执范围。拍板 2026-12-14：① 升级前的操作记录（没有写入凭据）不保证可撤销——只会被拒绝（superseded / failed）或交后端按现状比较，逐操作结论钉在 `fushi/test/ops/goldens/op_undo_legacy_payload.json`，「这次什么都没改」只经 `OpUndo.affectedFields` 回空集声明（`opUndoFieldsWhen`），不在 restore 里凭载荷缺键回 done；② 移出成员把合集移空时凭据里记下整个合集，撤销在同一事务按原 id 重建（AI 与直连同一种行为）；合集域的操作只认已落库的合集 id（`persistedCollectionCtlId`），媒体服务器剧名分组的会话级负 id 在入口拒绝、不物化；③ 要撤销凭据的下载写操作落到没有条件撤销命令的旧互联 host 时在写入前拒绝（422 `undo_unsupported`，`DownloadUndoUnsupportedByHost`），要求经 `DownloadOpHost.facade(undoable:)` 显式传递。 |
 | P5 工具链与发布构建复用 | [#5160](https://github.com/hajisensai/Fushi/pull/5160) | i18n 按域拆分已在 #5061 落地。复用构建保留发布入口和审批，合流时同时保留 #5155 的叠层 PR 触发规则。未执行真实签名发布。 |
 | P4 四端动态库 | [评估与测量方法](2026-12-12-native-cdylib-evaluation.md) | Windows x64 实测单库小 22.30%，只载入计算模块时反而增加约 0.85 ms。建议保留分库，待其他平台、缓存和分发组成复核后再决定。 |
 

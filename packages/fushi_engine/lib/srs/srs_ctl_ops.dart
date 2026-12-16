@@ -442,6 +442,12 @@ OpUndo _editUndo(
   SrsEditUndo Function(Map<String, Object?> payload)? legacy,
 }) => opCustomUndo(
   ownedFields: ownedFields,
+  // 凭据是空的 = 这次没有改动任何键：由 [OpUndo.revert] 统一判（旧载荷换出来的空凭据
+  // 不算「已撤销」，那一代的形状可能读不出改动）。
+  affectedFields: opUndoFieldsWhen(
+    (Map<String, Object?> p) => !(_editCredential(p, legacy)?.isEmpty ?? false),
+    ownedFields,
+  ),
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
       <String, Object?>{
         ...show(call, result),
@@ -453,14 +459,11 @@ OpUndo _editUndo(
     Map<String, Object?> payload,
     Set<String> fields,
   ) async {
-    final SrsEditUndo? undo = payload.containsKey('undo')
-        ? SrsEditUndo.fromJson(payload['undo'])
-        : legacy?.call(payload);
+    final SrsEditUndo? undo = _editCredential(payload, legacy);
     if (undo == null) {
       // 早期合并载荷没记删除时刻、哪些卡实际挂了前身。不能拿库里的现值当预期。
       return const OpUndoOutcome.superseded('旧合并记录缺少写入凭据，保留现值');
     }
-    if (undo.isEmpty) return const OpUndoOutcome.done();
     if (undo.items.any((SrsEditUndoItem i) => !_ownsEdit(fields, payload, i))) {
       return const OpUndoOutcome.superseded('撤销凭据超出操作的字段范围，保留现值');
     }
@@ -468,6 +471,15 @@ OpUndo _editUndo(
     return srsUndoOutcome(await target.store.revertEdits(undo));
   }),
 );
+
+/// 载荷里的撤销凭据：现行格式在 `undo` 键下，之前的载荷经 [legacy] 换算；两样都没有
+/// 返回 null。
+SrsEditUndo? _editCredential(
+  Map<String, Object?> payload,
+  SrsEditUndo Function(Map<String, Object?> payload)? legacy,
+) => payload.containsKey('undo')
+    ? SrsEditUndo.fromJson(payload['undo'])
+    : legacy?.call(payload);
 
 /// 动态键的声明限定到键族，裁决操作还须匹配原冲突的种类、实体和字段。
 /// 先验整份凭据，不能因混入其他操作的键而只拆开半份合并。

@@ -243,6 +243,11 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
           },
       describe: (Map<String, Object?> p) => 'music source ${p['id']}',
       ownedFields: _musicFolderFields,
+      // 来源本来就在（added 不为真）：这次没有新建，没有可撤销的。
+      affectedFields: opUndoFieldsWhen(
+        (Map<String, Object?> p) => p['added'] == true,
+        _musicFolderFields,
+      ),
       restore: databaseRestore(kit, (
         FushiDatabase db,
         Map<String, Object?> payload,
@@ -251,7 +256,6 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
         if (!ownedFields.containsAll(_musicFolderFields)) {
           return const OpUndoOutcome.superseded();
         }
-        if (payload['added'] != true) return const OpUndoOutcome.done();
         final Object? id = payload['id'];
         if (id is! int) return const OpUndoOutcome.superseded();
         final MediaSourceRow? source = await db.getMediaSourceById(id);

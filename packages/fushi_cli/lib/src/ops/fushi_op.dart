@@ -559,7 +559,13 @@ final class OpUndo {
           return const OpUndoOutcome.superseded('历史凭据未覆盖本次还原所需字段');
         }
       }
-      if (requiredFields.isEmpty) return const OpUndoOutcome.done();
+      if (requiredFields.isEmpty) {
+        // 「这次什么都没改」只有记账时冻结的字段范围能证明。升级前的记录没有范围键，
+        // 载荷里读不出改动可能只是那一代的形状不同：不能据此报「已撤销」。
+        return scoped
+            ? const OpUndoOutcome.done()
+            : const OpUndoOutcome.superseded(kOpUndoLegacyCredentialMessage);
+      }
       return await restore.restoreIfCurrent(
         data,
         Set<String>.unmodifiable(requiredFields),
@@ -571,6 +577,11 @@ final class OpUndo {
     }
   }
 }
+
+/// 升级前的操作记录（条件撤销之前写下的载荷，没有字段范围键和写入凭据）读不出这次
+/// 改了什么时的说明，见 [OpUndo.revert]。
+const String kOpUndoLegacyCredentialMessage =
+    '这条记录是升级前的版本记下的，没有条件撤销所需的凭据，不能撤销（当前状态保持不变）';
 
 /// 长任务的一次状态读数（[FushiOp.taskStatus]）。
 class OpTaskStatus {

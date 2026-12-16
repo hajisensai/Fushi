@@ -43,32 +43,36 @@ import 'package:fushi/src/ops/op_context.dart';
 
 /// 下载任务操作（路由由 [FushiOp.route] 派生，挂在 `buildDomainOpRoutes` 下）。
 List<FushiOp> buildDownloadJobOps(OpContext context) => <FushiOp>[
-  ...buildDownloadOps(
-    DownloadOpMount.app,
-    DownloadOpHost(
-      facade: (String? device, {required bool forAdd}) =>
-          _facadeFor(context.appModel, device, forAdd: forAdd),
-      targets: () => ctlDownloadTargets(context.appModel),
-      availability: context.gates.downloadCenter,
-    ),
-  ),
+  ...buildDownloadOps(DownloadOpMount.app, appDownloadOpHost(context)),
   ...buildDownloadJobPipelineOpsFor(
     () => context.appModel.downloadCenter.videoDownloadPipelineService,
     availability: context.gates.downloadCenter,
   ),
 ];
 
+/// app 这一面注入 engine 下载操作的宿主（门面、落点清单、下载中心门）。下载任务操作与
+/// 别处新建下载任务的操作（发现页入队的撤销，[downloadJobAddUndo]）用同一份。
+DownloadOpHost appDownloadOpHost(OpContext context) => DownloadOpHost(
+  facade: (String? device, {required bool forAdd, required bool undoable}) =>
+      _facadeFor(context.appModel, device, forAdd: forAdd, undoable: undoable),
+  targets: () => ctlDownloadTargets(context.appModel),
+  availability: context.gates.downloadCenter,
+);
+
 /// 按 `device` 选门面：null / `local` = 本机；其余解析到一台在线、宣告代下载能力的互联
 /// host（解析不到 404）。新建任务没给 `device` 时由本机门面按执行设备偏好决定。
+/// [undoable]（[DownloadOpHost.facade]）：选中的互联 host 做不到条件撤销就在这里拒绝。
 Future<DownloadOpFacade> _facadeFor(
   AppModel appModel,
   String? device, {
   required bool forAdd,
+  required bool undoable,
 }) async {
   if (device == null || device == 'local') {
     return _LocalDownloadFacade(
       appModel,
       followExecutionPreference: forAdd && device == null,
+      undoable: undoable,
     );
   }
   final CtlDownloadDevice resolved = await resolveCtlDownloadDevice(
@@ -76,10 +80,14 @@ Future<DownloadOpFacade> _facadeFor(
     device,
   );
   return switch (resolved) {
-    CtlDownloadDeviceRemote() => RemoteDownloadOpFacade(resolved),
+    CtlDownloadDeviceRemote() => RemoteDownloadOpFacade.forCall(
+      resolved,
+      undoable: undoable,
+    ),
     CtlDownloadDeviceLocal() => _LocalDownloadFacade(
       appModel,
       followExecutionPreference: false,
+      undoable: undoable,
     ),
   };
 }
@@ -89,6 +97,7 @@ class _LocalDownloadFacade implements DownloadOpFacade {
   _LocalDownloadFacade(
     this._appModel, {
     required this.followExecutionPreference,
+    required this.undoable,
   }) : _pipeline = HostDownloadOpFacade(
          _appModel.downloadCenter.appDownloadHost,
          device: 'local',
@@ -99,6 +108,9 @@ class _LocalDownloadFacade implements DownloadOpFacade {
 
   /// 新建磁链 / 种子任务时按「下载执行设备」偏好（与下载页添加任务同一解析）。
   final bool followExecutionPreference;
+
+  /// 这次调用要撤销凭据：新建任务按偏好落到互联 host 时照样要求它能条件撤销。
+  final bool undoable;
 
   final HostDownloadOpFacade _pipeline;
   final _DirectDownloadFacade _direct;
@@ -146,9 +158,8 @@ class _LocalDownloadFacade implements DownloadOpFacade {
         null,
       );
       if (device is CtlDownloadDeviceRemote) {
-        final RemoteDownloadOpFacade remoteFacade = RemoteDownloadOpFacade(
-          device,
-        );
+        final RemoteDownloadOpFacade remoteFacade =
+            RemoteDownloadOpFacade.forCall(device, undoable: undoable);
         _delegate = remoteFacade;
         return remoteFacade.add(values);
       }

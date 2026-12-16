@@ -1,7 +1,6 @@
 import 'package:collection/collection.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show MediaSourceRow, VideoDownloadJobLifecycle;
+import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
 import 'package:fushi_engine/media/external_provider.dart'
     show ExternalProviderFailure, ProviderBatchResult;
 import 'package:fushi_engine/media/torrent/nyaa_resource_provider.dart'
@@ -26,6 +25,8 @@ import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataWork;
 import 'package:fushi_engine/sync/downloads/download_failures.dart';
+import 'package:fushi_engine/sync/downloads/download_ops.dart'
+    show downloadJobAddUndo;
 
 import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
     show videoDiscoveryScrapeConfig;
@@ -34,6 +35,8 @@ import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
+import 'package:fushi/src/ops/ctl_download_job_routes.dart'
+    show appDownloadOpHost;
 import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
@@ -50,7 +53,7 @@ import 'package:fushi/src/ops/op_task_status.dart';
 ///   同一张登记表），每条带挑选所需的信息；集数身份（单集 / 区间 / 整季包）与 `episode` /
 ///   `pack` 过滤只认 [torrentEpisodeScopeOfTitle]——对话框选种列表的筛选与徽标同一个判据；
 /// - 入队 = 资源搜索页 / 「下载动画」对话框的「下载」（[enqueueLocalVideoDownload]，下载
-///   管线，任务出现在下载中心）。撤销由同一管线按任务 id 条件取消。
+///   管线，任务出现在下载中心）。撤销是下载任务「新建」的同一份（[downloadJobAddUndo]）。
 ///
 /// 门：搜作品要视频模块 + 发现源合规门；搜资源与入队属于下载中心，再加下载中心合规门
 /// （[StoreRestrictedCapability.downloads]，iOS 上架构建不提供）与「浏览」模块。
@@ -90,50 +93,12 @@ List<FushiOp> buildVideoDiscoveryOps(OpDescribeKit kit) {
       availability: downloads,
       handler: ctl.acquire,
       taskStatus: (String id) => opDownloadJobTaskStatus(kit, id),
-      undo: opCustomUndo(
-        ownedFields: const <String>{'lifecycle'},
-        payloadOf:
-            (CtlCall call, Map<String, Object?> before, Object? result) =>
-                <String, Object?>{
-                  'jobId': '${_map(result)['jobId']}',
-                  'title': _map(result)['title'],
-                },
-        restore: ConditionalRestore((
-          Map<String, Object?> payload,
-          Set<String> ownedFields,
-        ) async {
-          if (!ownedFields.contains('lifecycle')) {
-            return const OpUndoOutcome.superseded();
-          }
-          if (!downloads().isAvailable) {
-            return const OpUndoOutcome.failed('下载中心不可用');
-          }
-          final VideoDownloadPipelineService? pipeline =
-              ctl._downloads.videoDownloadPipelineService;
-          if (pipeline == null) return const OpUndoOutcome.failed('本机下载后端不可用');
-          final String id = '${payload['jobId']}';
-          try {
-            // 管线内部按持久任务的生命周期 CAS，不能取消已完成的任务。
-            await pipeline.cancelJob(id);
-            return const OpUndoOutcome.done();
-          } on VideoDownloadPipelineActionRequired catch (error) {
-            final String? lifecycle =
-                (await pipeline.database.getVideoDownloadJob(id))?.lifecycle;
-            if (lifecycle == null ||
-                lifecycle == VideoDownloadJobLifecycle.completed) {
-              return OpUndoOutcome.superseded(error.message);
-            }
-            return OpUndoOutcome.failed(error.message);
-          }
-        }),
-        describe: (Map<String, Object?> p) => 'download ${p['jobId']}',
-      ),
+      // 与 `downloads.job.add` 同一份撤销（任务写锁内读任务：已下完 / 已不在判
+      // superseded，否则连同未下完的数据移除），不在这里再写一遍「取消任务」。
+      undo: downloadJobAddUndo(appDownloadOpHost(kit.context)),
     ),
   ]);
 }
-
-Map<String, Object?> _map(Object? value) =>
-    value is Map ? Map<String, Object?>.from(value) : const <String, Object?>{};
 
 /// `video discover` 的作品结果（进程内暂存，id 不透明）。
 final ProcessLocalTable<VideoDiscoveryItem> _discoveredWorks =
@@ -444,6 +409,10 @@ class _VideoDiscoveryCtl {
     );
     return <String, Object?>{
       'jobId': jobId,
+      // 撤销凭据：任务 id 由种子决定，删掉重下会复用，创建时刻用来认「还是这一个」。
+      'createdAt': ?(await pipeline.database.getVideoDownloadJob(
+        jobId,
+      ))?.createdAt,
       'title': entry.resource.title,
       'work': entry.media.title,
       'sourceId': source.id,

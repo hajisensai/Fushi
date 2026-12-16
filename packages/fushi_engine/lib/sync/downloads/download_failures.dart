@@ -26,8 +26,15 @@ import 'package:fushi_engine/media/video/download/video_download_pipeline_servic
 /// - 已有任务管着（[VideoDownloadAlreadyQueued]）→ 409 `conflict`；
 /// - 要用户先处理下载后端（[VideoDownloadPipelineActionRequired]）、下载后端没配好 / 运行库
 ///   缺失（[VideoDownloadBackendUnavailable]）→ 409 `action_required`；
+/// - 调用要撤销凭据、执行设备却做不到条件撤销（[DownloadUndoUnsupportedByHost]）→ 422
+///   `undo_unsupported`；
 /// - 参数不合格（[FormatException] / [ArgumentError]）→ 400 `bad_request`。
 CtlFailure? downloadCtlFailure(Object error) => switch (error) {
+  DownloadUndoUnsupportedByHost(:final String message) => CtlFailure(
+    422,
+    kDownloadUndoUnsupportedCode,
+    message,
+  ),
   // 子类先于父类：已入队是「需要处理」的一种，但调用方据 `conflict` 提示「已在队列」。
   VideoDownloadAlreadyQueued(:final String message) => CtlFailure.conflict(
     message,
@@ -49,6 +56,33 @@ CtlFailure? downloadCtlFailure(Object error) => switch (error) {
 
 /// 「下载后端要用户先处理」的短码（409）。
 const String kDownloadActionRequiredCode = 'action_required';
+
+/// 「这次调用要撤销凭据，执行设备做不到条件撤销」的短码（422）。
+const String kDownloadUndoUnsupportedCode = 'undo_unsupported';
+
+/// 要记撤销凭据的下载写操作（[OpArgs.undoReceipt] 非空：AI 助手与
+/// `/api/admin/ops/call` 的新建 / 暂停 / 重试 / 恢复 / 调优先级）落到了一台没有条件撤销
+/// 命令的互联 host 上（旧版本，能力位 `downloads.conditionalRestore` 缺失）。
+///
+/// 正式契约（拍板 pr5159c，2026-12-14）：**写入之前拒绝**，不放行成一笔撤销不了的写入
+/// ——AI 写操作必须可回滚，而旧 host 的撤销只能是客户端「先读任务再发普通写入」，比较与
+/// 写入不在同一把任务写锁里，会覆盖 host 上别人刚做的改动。调用方的出路写在 [message]
+/// 里：升级那台 host，或改用本机（`device=local`）。不记撤销的调用（下载页、
+/// `fushi_cli dl …` 的 HTTP 直连）不受影响。`downloads.job.targets` 的每台 host 带
+/// `conditionalRestore`，调用前就能看出来。
+final class DownloadUndoUnsupportedByHost implements Exception {
+  const DownloadUndoUnsupportedByHost(this.host);
+
+  /// 那台互联 host 的设备名。
+  final String host;
+
+  String get message =>
+      'host「$host」版本较旧，不支持条件撤销：可撤销的下载写操作不能交给它执行'
+      '（任务没有创建 / 改动）。升级这台 host，或用 device=local 在本机执行';
+
+  @override
+  String toString() => 'DownloadUndoUnsupportedByHost: $message';
+}
 
 /// 把 [downloadCtlFailure] 接到 [ops] 每条操作的路由上，原样交回 [ops]。
 List<FushiOp> mapDownloadFailures(List<FushiOp> ops) {

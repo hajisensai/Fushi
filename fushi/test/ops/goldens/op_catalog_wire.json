@@ -3231,7 +3231,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           },
           {
             "name": "source",
@@ -3292,7 +3292,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           },
           "source": {
             "type": "integer",
@@ -3356,7 +3356,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3369,7 +3369,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3396,7 +3396,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3409,7 +3409,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3436,7 +3436,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3449,7 +3449,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3500,7 +3500,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3509,7 +3509,7 @@
         "properties": {
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": []
@@ -3541,7 +3541,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3558,7 +3558,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3644,7 +3644,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           },
           {
             "name": "deleteFiles",
@@ -3668,7 +3668,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           },
           "deleteFiles": {
             "type": "boolean",
@@ -3700,7 +3700,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3713,7 +3713,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3741,7 +3741,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3754,7 +3754,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3781,7 +3781,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3794,7 +3794,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3806,7 +3806,7 @@
     "downloads.job.targets": {
       "describe": {
         "id": "downloads.job.targets",
-        "summary": "Where a download can go: target video libraries (source ids) and devices (this device or online interconnect hosts).",
+        "summary": "Where a download can go: target video libraries (source ids) and devices (this device or online interconnect hosts, each with conditionalRestore: whether undoable writes can run there).",
         "method": "GET",
         "path": "/api/admin/download-targets",
         "risk": "read",
@@ -7199,7 +7199,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7216,7 +7216,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "keys": {
             "type": "array",
@@ -7244,7 +7244,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7270,7 +7270,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "path": {
             "type": "string",
@@ -7350,7 +7350,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           }
@@ -7361,7 +7361,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           }
         },
         "required": [
@@ -7409,7 +7409,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7426,7 +7426,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "keys": {
             "type": "array",
@@ -7454,7 +7454,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7471,7 +7471,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           }
         },
         "required": [
@@ -7483,7 +7483,7 @@
     "library.collection.remove-members": {
       "describe": {
         "id": "library.collection.remove-members",
-        "summary": "Remove items from a collection (the items stay in the library). A collection emptied this way is deleted automatically.",
+        "summary": "Remove items from a collection (the items stay in the library). A collection emptied this way is deleted automatically; undo brings it back with its members, tags and work links.",
         "method": "DELETE",
         "path": "/api/admin/library/collections/:id/members",
         "risk": "write",
@@ -7492,7 +7492,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7509,7 +7509,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "keys": {
             "type": "array",
@@ -7538,7 +7538,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7555,7 +7555,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "name": {
             "type": "string",
@@ -7581,7 +7581,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7608,7 +7608,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "by": {
             "type": "string",
@@ -7643,7 +7643,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7665,7 +7665,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "tags": {
             "type": "array",
@@ -7698,7 +7698,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7715,7 +7715,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "tags": {
             "type": "array",
@@ -19419,7 +19419,7 @@
     "video.discovery.acquire": {
       "describe": {
         "id": "video.discovery.acquire",
-        "summary": "Queue a resource for download into a managed video source. Returns the download job id (track with the downloads ops). Errors use the same codes as the downloads ops: 409 action_required when the download backend needs setup, 409 conflict when it is already queued. Undo cancels the job.",
+        "summary": "Queue a resource for download into a managed video source. Returns the download job id (track with the downloads ops). Errors use the same codes as the downloads ops: 409 action_required when the download backend needs setup, 409 conflict when it is already queued. Undo cancels the job and deletes its partial data (a finished download is kept).",
         "method": "POST",
         "path": "/api/admin/video/discovery/acquire",
         "risk": "write",

@@ -24,6 +24,10 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
       '${(p['writes'] as List? ?? const <Object?>[]).length} link(s)',
     ),
     ownedFields: _curateLinkFields,
+    affectedFields: opUndoFieldsWhen(
+      (Map<String, Object?> p) => (p['writes'] as List?)?.isNotEmpty ?? false,
+      _curateLinkFields,
+    ),
     restore: databaseRestore(kit, (
       FushiDatabase db,
       Map<String, Object?> payload,
@@ -37,7 +41,9 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
             in payload['writes'] as List? ?? const <Object?>[])
           ?libraryCurateLinkWriteFromJson(raw),
       ];
-      if (writes.isEmpty) return const OpUndoOutcome.done();
+      if (writes.isEmpty) {
+        return const OpUndoOutcome.failed('撤销记录里的连接写入回执读不懂');
+      }
       final int reverted = await revertLibraryCurateLinkWrites(db, writes);
       if (reverted == 0) {
         return const OpUndoOutcome.superseded('这些连接都已被处理过');
@@ -101,6 +107,10 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
             },
         describe: (Map<String, Object?> p) => 'curator run ${p['runId']}',
         ownedFields: const <String>{'curatorRun'},
+        affectedFields: opUndoFieldsWhen(
+          (Map<String, Object?> p) => p['runId'] != null,
+          const <String>{'curatorRun'},
+        ),
         restore: ConditionalRestore((
           Map<String, Object?> payload,
           Set<String> ownedFields,
@@ -109,7 +119,7 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
             return const OpUndoOutcome.superseded();
           }
           final Object? runId = payload['runId'];
-          if (runId == null) return const OpUndoOutcome.done();
+          if (runId == null) return const OpUndoOutcome.failed('撤销记录里没有运行 id');
           final Object? r = await kit.callRoute(
             'POST',
             '$kLibraryCurateCtlRoot/runs/:id/undo',
@@ -210,6 +220,10 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
                 <String, Object?>{'runId': result is Map ? result['id'] : null},
         describe: (Map<String, Object?> p) => 'curator retry ${p['runId']}',
         ownedFields: const <String>{'curatorRun'},
+        affectedFields: opUndoFieldsWhen(
+          (Map<String, Object?> p) => p['runId'] != null,
+          const <String>{'curatorRun'},
+        ),
         restore: ConditionalRestore((
           Map<String, Object?> payload,
           Set<String> ownedFields,
@@ -218,7 +232,7 @@ List<OpDescription> describeLibraryCurateOps(OpDescribeKit kit) {
             return const OpUndoOutcome.superseded();
           }
           final Object? runId = payload['runId'];
-          if (runId == null) return const OpUndoOutcome.done();
+          if (runId == null) return const OpUndoOutcome.failed('撤销记录里没有运行 id');
           final Object? r = await kit.callRoute(
             'POST',
             '$kLibraryCurateCtlRoot/runs/:id/undo',

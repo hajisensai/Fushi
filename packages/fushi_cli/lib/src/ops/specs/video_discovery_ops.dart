@@ -139,7 +139,8 @@ abstract final class VideoDiscoveryOps {
         'download job id (track with the downloads ops). Errors use the same '
         'codes as the downloads ops: 409 action_required when the download '
         'backend needs setup, 409 conflict when it is already queued. Undo '
-        'cancels the job.',
+        'cancels the job and deletes its partial data (a finished download '
+        'is kept).',
     risk: OpRisk.write,
     longRunning: true,
     params: <OpParam>[resourceId, acquireSourceId, acquireSubtitles],
