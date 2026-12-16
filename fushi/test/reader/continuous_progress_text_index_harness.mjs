@@ -98,6 +98,25 @@ const check = (vertical) => `(async () => {
   const ref = reference(undefined);
   const explored = Math.round(r.calculateProgress() * after);
   if (explored !== ref.explored) fails.push('after mutation ' + explored + ' != ' + ref.explored);
+  // 单个长文本节点跨过视口末边。逐字读真实几何作独立预期，
+  // 不能复用待测的 countCharsBeforeViewport，否则两边会同时选错轴。
+  const long = document.createElement('p');
+  long.textContent = '字'.repeat(3000);
+  chapter.prepend(long);
+  scrollToFraction(0);
+  const range = document.createRange();
+  let visibleEnd = 0;
+  for (let i = 0; i < long.textContent.length; i++) {
+    range.setStart(long.firstChild, i);
+    range.setEnd(long.firstChild, i + 1);
+    const rect = range.getBoundingClientRect();
+    if (vertical ? rect.left < 0 : rect.bottom > innerHeight) break;
+    visibleEnd++;
+  }
+  const measured = r.getLastVisibleCharOffset();
+  if (!visibleEnd || visibleEnd === long.textContent.length || measured !== visibleEnd) {
+    fails.push('continuous end ' + measured + ' != ' + visibleEnd);
+  }
   return {fails, calls, nodes};
 })()`;
 
