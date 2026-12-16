@@ -1711,5 +1711,15 @@
   "video_work_metadata_pending": "상세 메타데이터가 아직 스크래핑되지 않았습니다. 소스에서 이 소스를 다시 시도한 후 작품을 다시 여세요.",
   "video_work_studios": "스튜디오",
   "video_work_trailers": "예고편",
-  "video_work_voice_roles": "성우 및 캐릭터"
+  "video_work_voice_roles": "성우 및 캐릭터",
+  "video_youtube_action_failed": "Could not complete this action. Check the link or connection and try again.",
+  "video_youtube_cache_invalid": "The saved subscription list cannot be read. Reset it to subscribe again.",
+  "video_youtube_feed_error": "Some feeds could not be refreshed. Saved videos are still available.",
+  "video_youtube_invalid_subscription": "Enter a YouTube channel or playlist link.",
+  "video_youtube_no_updates": "No videos in this feed yet.",
+  "video_youtube_reset": "Clear saved subscriptions and watched marks?",
+  "video_youtube_subscribe": "Add a YouTube subscription",
+  "video_youtube_subscribe_hint": "Paste a YouTube channel or playlist link to see its latest 15 videos here. No sign-in required.",
+  "video_youtube_subscriptions": "Subscriptions",
+  "video_youtube_unsubscribe": "Unsubscribe"
 }

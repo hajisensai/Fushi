@@ -10,6 +10,7 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart'
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/video/video_library_section.dart';
 import 'package:fushi/src/models/store_compliance.dart';
+import 'package:fushi/src/pages/implementations/youtube_subscriptions_page.dart';
 import 'package:fushi/src/pages/implementations/video_library_drop_port.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
@@ -38,7 +39,7 @@ import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
 /// 扩展、导入和设置各自惰性构建并保活，避免视频页挂载时就触发在线请求，也保证切换
 /// 分区后搜索词和滚动位置不丢失。
 ///
-/// 发现 / 来源 / 扩展与顶层「浏览」模块是同一组组件（2026-10-01 用户拍板加回库页
+/// 发现 / 订阅 / 来源 / 扩展与顶层「浏览」模块是同一组组件（2026-10-01 用户拍板加回库页
 /// 子标签），各自过 iOS 合规门 / 视频源宿主门。
 ///
 /// 顶部是 M3 Expressive 浮动工具栏（2026-10-05「视频库页面也用浮动工具栏统一」，
@@ -140,7 +141,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
   /// 页签回到这里。
   VideoLibrarySection _librarySection = VideoLibrarySection.home;
 
-  /// 「在线」组上次停留的分区（发现 / 来源 / 扩展），点组页签回到这里；null =
+  /// 「在线」组上次停留的分区（发现 / 订阅 / 来源 / 扩展），点组页签回到这里；null =
   /// 还没进过，取组内第一个。网页视频站点 2026-10-19 搬去「网页」模块
   /// （`WebHubPage`）。
   VideoLibrarySection? _onlineSection;
@@ -150,7 +151,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
   bool _mediaServersVisited = false;
   bool _sourcesVisited = false;
 
-  /// 发现 / 在线来源 / 扩展三个分区的已访问集合（惰性构建 + 保活）。
+  /// 发现 / 订阅 / 在线来源 / 扩展四个分区的已访问集合（惰性构建 + 保活）。
   final Set<VideoLibrarySection> _onlineVisited = <VideoLibrarySection>{};
 
   /// 每个保活页面**各自一份**浮动工具栏状态（显隐、页头大字的折叠进度、内容
@@ -230,7 +231,8 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
         _mediaServersVisited = true;
       }
       if (value == VideoLibrarySection.sources) _sourcesVisited = true;
-      if (value == VideoLibrarySection.discover ||
+      if (value == VideoLibrarySection.subscriptions ||
+          value == VideoLibrarySection.discover ||
           value == VideoLibrarySection.onlineSources ||
           value == VideoLibrarySection.extensions) {
         _onlineVisited.add(value);
@@ -276,6 +278,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
     VideoLibrarySection.series ||
     VideoLibrarySection.allVideos => true,
     VideoLibrarySection.mediaServers ||
+    VideoLibrarySection.subscriptions ||
     VideoLibrarySection.discover ||
     VideoLibrarySection.onlineSources ||
     VideoLibrarySection.extensions ||
@@ -327,7 +330,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
             label: t.video_library_all_videos,
           ),
           // 媒体服务器是用户自己的远端库，归「媒体库」组、排在本地视图之后；
-          // 发现 / 来源 / 扩展归「在线」组；导入是工具栏右端的按钮。
+          // 发现 / 订阅 / 来源 / 扩展归「在线」组；导入是工具栏右端的按钮。
           LibrarySectionTab<VideoLibrarySection>(
             value: VideoLibrarySection.mediaServers,
             label: t.video_library_media_servers,
@@ -336,6 +339,11 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
             LibrarySectionTab<VideoLibrarySection>(
               value: VideoLibrarySection.discover,
               label: t.library_view_discover,
+            ),
+          if (StoreRestrictedCapability.onlineVideoSource.isAvailable)
+            LibrarySectionTab<VideoLibrarySection>(
+              value: VideoLibrarySection.subscriptions,
+              label: t.video_youtube_subscriptions,
             ),
           if (online)
             LibrarySectionTab<VideoLibrarySection>(
@@ -353,7 +361,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
           ),
         ];
     // 顶栏只放两组（2026-10-30 用户拍板方案 D，见 [LibrarySectionGroup]）：
-    // 媒体库 = 首页 / 系列 / 全部视频 / 媒体服务器，在线 = 发现 / 来源 / 扩展，
+    // 媒体库 = 首页 / 系列 / 全部视频 / 媒体服务器，在线 = 发现 / 订阅 / 来源 / 扩展，
     // 组内由二级分区切换；导入是工具栏右端的按钮。每组的代表值就是该组「当前 /
     // 上次停留」的分区，点组即回到组内上次的位置，选中判据仍是 `_section`，横滑
     // 顺序仍是上面的扁平分区表。外壳怎么画由 [LibraryLayout] 按设计系统分派。
@@ -448,6 +456,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
     VideoLibrarySection.allVideos => FushiIcons.video,
     VideoLibrarySection.mediaServers => FushiIcons.server,
     VideoLibrarySection.discover => FushiIcons.globe,
+    VideoLibrarySection.subscriptions => FushiIcons.subscriptions,
     VideoLibrarySection.onlineSources => FushiIcons.cloud,
     VideoLibrarySection.extensions => FushiIcons.apps,
     VideoLibrarySection.sources => FushiIcons.libraryAdd,
@@ -551,6 +560,8 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
           ),
         for (final VideoLibrarySection section in <VideoLibrarySection>[
           VideoLibrarySection.discover,
+          if (StoreRestrictedCapability.onlineVideoSource.isAvailable)
+            VideoLibrarySection.subscriptions,
           VideoLibrarySection.onlineSources,
           VideoLibrarySection.extensions,
         ])
@@ -626,6 +637,10 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
 
   Widget _buildOnlineSection(VideoLibrarySection section, Widget navigation) =>
       switch (section) {
+        VideoLibrarySection.subscriptions => YoutubeSubscriptionsPage(
+          repository: widget.repository,
+          navigation: navigation,
+        ),
         VideoLibrarySection.discover => VideoDiscoveryPage(
           key: const ValueKey<String>('video-library-discovery'),
           navigation: navigation,
@@ -651,6 +666,7 @@ LibrarySectionGroup? _groupOf(VideoLibrarySection section) => switch (section) {
   VideoLibrarySection.series ||
   VideoLibrarySection.allVideos ||
   VideoLibrarySection.mediaServers => LibrarySectionGroup.library,
+  VideoLibrarySection.subscriptions ||
   VideoLibrarySection.discover ||
   VideoLibrarySection.onlineSources ||
   VideoLibrarySection.extensions => LibrarySectionGroup.online,
@@ -663,6 +679,7 @@ enum _VideoShellPage {
   local,
   mediaServers,
   discover,
+  subscriptions,
   onlineSources,
   extensions,
   sources;
@@ -673,6 +690,7 @@ enum _VideoShellPage {
     VideoLibrarySection.allVideos => local,
     VideoLibrarySection.mediaServers => mediaServers,
     VideoLibrarySection.discover => discover,
+    VideoLibrarySection.subscriptions => subscriptions,
     VideoLibrarySection.onlineSources => onlineSources,
     VideoLibrarySection.extensions => extensions,
     VideoLibrarySection.sources => sources,
