@@ -5,6 +5,8 @@
 @TestOn('vm')
 library;
 
+import 'dart:async';
+
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -57,7 +59,8 @@ void main() {
       );
       for (final c in await s.cardsOfNote(note)) {
         cards.add(c.id);
-        if (i.isEven) await s.answer(c.id, 1 + i % 4);
+        // 保留未评分卡，同时确保无论卡 ID 如何排序，首批和尾批都有评分。
+        if (i != 1) await s.answer(c.id, 1 + i % 4);
       }
     }
     final List<String> want = shape(await s.rwkvLastRatings(cards));
@@ -74,13 +77,50 @@ void main() {
       "UPDATE derive_cfg SET value = '6' WHERE key = 'cacheRules'",
     );
 
-    final SrsDbStore reopened = await open(storage);
-    expect(cfg(reopened, 'cacheRules'), current, reason: '就地记成当前口径，不整层重建');
+    // open 还会继续初始化内置实体。若回填先跑完，返回时看不到在途 Future。
+    // 用实际的批次边界分开填前、首批提交后、全部完成三个状态。
+    final Completer<void> start = Completer<void>();
+    final Completer<void> firstCommitted = Completer<void>();
+    final Completer<void> resume = Completer<void>();
+    final SrsDbStore reopened = await SrsDbStore.debugWithRwkvFillBarrier((
+      int batch,
+    ) async {
+      if (batch == 0) {
+        await start.future;
+      } else if (batch == 1) {
+        firstCommitted.complete();
+        await resume.future;
+      }
+    }, () => open(storage));
+    int filled() =>
+        reopened.core
+                .debugSelectRaw(
+                  'SELECT COUNT(*) AS n FROM rwkv_last',
+                  const <Object?>[],
+                )
+                .single['n']!
+            as int;
+    final int rated = want.where((String value) => value != '-').length;
     final Future<void>? fill = reopened.debugRwkvLastFill;
-    expect(fill, isNotNull, reason: '开库后在后台回填');
-    // 回填进行中读到的与填满后相同（没填到的卡内核逐卡重放）。
-    expect(shape(await reopened.rwkvLastRatings(cards)), want);
-    await fill;
+    try {
+      expect(cfg(reopened, 'cacheRules'), current, reason: '就地记成当前口径，不整层重建');
+      expect(fill, isNotNull, reason: '开库后在后台回填');
+      expect(cfg(reopened, 'rwkvLastFill'), isEmpty);
+      expect(filled(), 0);
+      expect(shape(await reopened.rwkvLastRatings(cards)), want);
+      start.complete();
+      await Future.any<void>(<Future<void>>[firstCommitted.future, fill!]);
+      expect(firstCommitted.isCompleted, isTrue, reason: '样本应跨批，不能一批完成');
+      expect(reopened.debugRwkvLastFill, same(fill));
+      expect(cfg(reopened, 'rwkvLastFill'), isNotEmpty);
+      expect(filled(), inInclusiveRange(1, rated - 1));
+      expect(shape(await reopened.rwkvLastRatings(cards)), want);
+    } finally {
+      if (!start.isCompleted) start.complete();
+      resume.complete();
+      await fill;
+    }
+    expect(filled(), rated);
     expect(reopened.debugRwkvLastFill, isNull);
     expect(cfg(reopened, 'rwkvLastFill'), isNull, reason: '填完删游标');
     expect(shape(await reopened.rwkvLastRatings(cards)), want);
