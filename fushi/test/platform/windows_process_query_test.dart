@@ -59,10 +59,11 @@ void main() {
 
   group('进程枚举（真实系统）', () {
     test('快照和按 PID 取路径都保留真实子进程的父 PID', () async {
-      final Process child = await Process.start('ping', <String>[
-        '-n',
-        '30',
-        '127.0.0.1',
+      // The open stdin pipe keeps the registered Windows shell alive until
+      // both observations finish. No network probe or fixed lifetime.
+      final Process child = await Process.start('cmd.exe', <String>[
+        '/d',
+        '/q',
       ]);
       try {
         final WindowsProcessEntry entry = enumerateWindowsProcesses()
