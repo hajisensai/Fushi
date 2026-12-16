@@ -1226,8 +1226,10 @@ class _CtlModelState {
     );
     final TtsPresetStore store = _tts.store;
     await store.savePresets(<TtsVoicePreset>[...store.loadPresets(), preset]);
-    if (store.activePresetId == null || call.optBool('use') == true) {
+    if (call.optBool('use') == true) {
       await store.setActivePresetId(preset.id);
+    } else if (store.activePresetId == null) {
+      await store.setFallbackPresetId(preset.id);
     }
     return _voiceResult('已添加', preset.id);
   }
@@ -1275,7 +1277,7 @@ class _CtlModelState {
     final ({List<TtsVoicePreset> presets, String? activeId}) next =
         ttsPresetsAfterDelete(presets, store.activePresetId, target.id);
     await store.savePresets(next.presets);
-    await store.setActivePresetId(next.activeId);
+    await store.setFallbackPresetId(next.activeId);
     await store.forgetMediaVoicePreset(target.id);
     await deleteOrphanedTtsReferenceAudio(target, next.presets);
     return <String, Object?>{

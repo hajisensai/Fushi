@@ -19,6 +19,7 @@ class TtsMediaVoiceScope {
     required this.bookKey,
     this.seriesKey,
     this.language,
+    this.languageIsFallback = false,
   });
 
   final String bookKey;
@@ -29,6 +30,9 @@ class TtsMediaVoiceScope {
   /// 本书的内容语言（BCP-47 / 自由文本均可，[contentLanguageKey] 归一）；
   /// null = 未知。
   final String? language;
+
+  /// 来自全局默认的语言可用于系列键，但不能覆盖手选的声音。
+  final bool languageIsFallback;
 
   /// 归一后的语言键（未知为空串：同系列里语言未知的书共用一格）。
   String get languageKey => contentLanguageKey(language);

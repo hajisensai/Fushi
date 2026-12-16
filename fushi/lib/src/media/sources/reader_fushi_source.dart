@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -21,6 +22,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
+import 'package:fushi_engine/media/source_library/book_source_condition.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart'
@@ -140,6 +142,29 @@ final srtBookMissingAudioUidsProvider = FutureProvider<Set<String>>((
   await ref.watch(srtBooksProvider.future);
   return SrtBookRepository(db).probeMissingAudioUids();
 });
+
+/// 来源成员表有改动的响应式信号：扫描收尾（原件已变更 / 缺失的标记都写在那张表上）与
+/// 「从原件刷新」都会让 [bookSourceConditionsProvider] 重算。
+final _sourceEntriesChangedProvider = StreamProvider<int>((ref) {
+  final FushiDatabase db = ref.watch(appProvider).database;
+  int tick = 0;
+  return db
+      .tableUpdates(TableUpdateQuery.onTable(db.sourceEntries))
+      .map((_) => ++tick);
+});
+
+/// 书架书卡的「不可用 / 原件已变更」状况表（`book_key` → 状况，拍板台 1DaVBFXQEIb /
+/// 1DaVBFXQEIc）：书单变了、来源成员表变了、用户刷新书架时由引擎
+/// [loadBookSourceConditions] 整表算一次（每本书两三次 stat），卡片 build 只查表，不
+/// 逐卡探盘。没有状况的书不在表里。
+final bookSourceConditionsProvider =
+    FutureProvider<Map<String, BookSourceCondition>>((ref) async {
+      // 只要库句柄：重算由下面三个信号触发，不订阅整个 AppModel。
+      final FushiDatabase db = ref.read(appProvider).database;
+      ref.watch(_epubBookKeysProvider);
+      ref.watch(_sourceEntriesChangedProvider);
+      return loadBookSourceConditions(db);
+    });
 
 /// 每本书的「最后阅读时间」（毫秒，key=书稳定身份：
 /// v82 起 epub 行 = `EpubBooks.uid`，非 epub 遗留行沿用其原键。EPUB/SRT 同源——

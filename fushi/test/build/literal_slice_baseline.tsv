@@ -238,7 +238,7 @@ test/media/manga/manga_page_turn_zoom_reset_js_test.dart	1
 test/media/manga/manga_pan_ownership_test.dart	2
 test/media/manga/manga_panel_detection_offload_guard_test.dart	2
 test/media/manga/manga_reader_mode_split_wiring_guard_test.dart	2
-test/media/manga/manga_reader_transforms_js_test.dart	7
+test/media/manga/manga_reader_transforms_js_test.dart	5
 test/media/manga/manga_stats_dwell_guard_test.dart	1
 test/media/manga/manga_swipe_follow_js_test.dart	1
 test/media/manga/manga_swipe_sensitivity_test.dart	1

@@ -180,4 +180,29 @@ void main() {
       reason: '非法值不覆盖全局',
     );
   });
+  test('pageRotation：默认 0；四档往返；非法值回默认；本书覆盖压过全局', () {
+    expect(const MangaReaderPreferences().pageRotation, '0');
+    expect(const MangaReaderPreferences().pageQuarterTurns, 0);
+    for (final String degrees in kMangaPageRotations) {
+      final MangaReaderPreferences value = MangaReaderPreferences.fromJson(
+        <String, Object?>{'pageRotation': degrees},
+      );
+      expect(value.pageRotation, degrees);
+      expect(value.pageQuarterTurns, int.parse(degrees) ~/ 90);
+      expect(value.toJson()['pageRotation'], degrees);
+    }
+    expect(
+      MangaReaderPreferences.fromJson(<String, Object?>{
+        'pageRotation': 45,
+      }).pageRotation,
+      '0',
+    );
+    expect(
+      MangaReaderPreferences.resolve(
+        const MangaReaderPreferences(pageRotation: '90'),
+        <String, Object?>{'pageRotation': '270'},
+      ).pageQuarterTurns,
+      3,
+    );
+  });
 }

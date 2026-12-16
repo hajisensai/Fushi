@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' show Offset, Rect, Size;
+import 'dart:ui' show Rect, Size;
+
+import 'package:flutter/rendering.dart' show RenderBox;
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart'
     show InAppWebViewController;
@@ -103,8 +105,8 @@ abstract interface class MangaLookupMiningHost {
   /// 屏幕尺寸（弹窗栈与 WebView 同是全出血 sibling，坐标空间就是整屏）。
   Size get lookupHostScreenSize;
 
-  /// 顶栏固定态让位时 WebView 顶部下移的高度（JS 视口坐标 → 屏幕坐标）。
-  double get lookupHostChromeTopInset;
+  /// JS 客户区到屏幕的实际布局变换。
+  RenderBox? get mangaViewport;
 
   /// 正文 WebView（画 / 清被查词高亮）；页面卸载后为 null。
   InAppWebViewController? get lookupHostWebView;
@@ -269,11 +271,13 @@ final class MangaLookupMiningController {
     // 查后从句首重播要知道查的是哪句（弹窗或副屏随后打开时认领，BUG-5024）。
     _host.lookupHostNoteSentence(_miningSentenceBlocks);
     final Size screen = _host.lookupHostScreenSize;
-    final double topInset = _host.lookupHostChromeTopInset;
+    final RenderBox? viewport = _host.mangaViewport;
+    if (viewport == null) return 0;
+    final MangaViewportTransform transform = MangaViewportTransform(viewport);
     await dispatchMangaSelection(
       data,
-      fallbackScreen: Size(screen.width, screen.height - topInset),
-      viewportOrigin: Offset(0, topInset),
+      fallbackScreen: viewport.size,
+      transform: transform,
       maxQueryGraphemes: maxQueryGraphemes,
       selectPageForMining: _selectPageForMining,
       // 弹窗栈与 WebView 同是全出血 sibling（见 build 里的「屏幕尺寸 Stack」），

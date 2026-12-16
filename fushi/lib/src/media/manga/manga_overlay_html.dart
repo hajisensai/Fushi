@@ -1495,6 +1495,7 @@ String _mangaGestureJs({
   }
   var SPLIT_WIDE = $splitWidePages;
   var ROTATE_WIDE = $rotateWidePages;
+  // 阅读视口由 Flutter 整体旋转，页内仅处理宽页自动旋转。
   var AUTO_ZOOM_WIDE = $autoZoomWidePages;
   var PAN_WIDE = $panWidePages;
   var PAGE_HALF = 0;
@@ -1685,18 +1686,34 @@ String _mangaGestureJs({
     _layoutSourceBox(page);
     _refitPage(page);
   }
+  // 一页「显示出来」的朝向与宽高（原图像素单位），全文只在这里算一次：裁边取 __crop，
+  // 圈数由宽页自动旋转决定，奇数圈宽高对调。排版盒子（_layoutSourceBox）
+  // 与「是不是宽页」（_pageIsWide → 宽页分半 / 自动放大 / 平移开关）都读它，不各自去读
+  // data-pw / data-ph：按原图判断的话，转了 90° / 270° 的页朝向正好相反。
+  var WIDE_PAGE_RATIO = 1.15;
+  function _pageDisplayBox(page){
+    var pw = Number(page.dataset.pw), ph = Number(page.dataset.ph);
+    var crop = page.__crop || {x:0,y:0,width:pw,height:ph};
+    var turns = (ROTATE_WIDE && crop.width > crop.height * WIDE_PAGE_RATIO ? 1 : 0);
+    var rotated = turns % 2 === 1;
+    return {crop: crop, turns: turns, rotated: rotated,
+        width: rotated ? crop.height : crop.width,
+        height: rotated ? crop.width : crop.height};
+  }
+  function _pageIsWide(page){
+    var box = _pageDisplayBox(page);
+    return box.width > box.height * WIDE_PAGE_RATIO;
+  }
   // 只排版、不换图（manga-22）：拖窗口边框时 resize 一秒几十次，逐次换 `fit=` 档会
   // 让已加载的页每跨过一个 128 px 档就排一次整张转码，旧档请求也不会被丢弃。
   // resize 路径只重排盒子，换图交给 200 ms 合并的 _scheduleRefit，停手后只取最终档。
   function _layoutSourceBox(page){
     // 0×0 视口排出来的盒子是 0 宽（BUG-5938）：不排，保留上一次可用视口下的排版。
     if (!_viewportReady()) return;
-    var pw = Number(page.dataset.pw), ph = Number(page.dataset.ph);
-    var crop = page.__crop || {x:0,y:0,width:pw,height:ph};
-    var rotated = ROTATE_WIDE && crop.width > crop.height * 1.15;
-    page.__rotated = rotated;
-    var vw = rotated ? crop.height : crop.width;
-    var vh = rotated ? crop.width : crop.height;
+    var box = _pageDisplayBox(page);
+    var crop = box.crop, turns = box.turns, rotated = box.rotated;
+    page.__turns = turns;
+    var vw = box.width, vh = box.height;
     var slots = Number(page.dataset.spreadPages) || 1;
     var maxW = (window.innerWidth - RESERVE_R) / slots;
     var maxH = window.innerHeight - RESERVE_B;
@@ -1748,11 +1765,20 @@ String _mangaGestureJs({
     source.style.inset = 'auto'; source.style.left = '0'; source.style.top = '0';
     // Source layout stays proportional to original pixels; cqi text sizing and
     // normalized OCR boxes use this container rather than the cropped frame.
-    source.style.width = pw + 'px'; source.style.height = ph + 'px';
+    // 位图元素本身保持原图尺寸（裁边与旋转都在下面的矩阵里）。
+    source.style.width = Number(page.dataset.pw) + 'px';
+    source.style.height = Number(page.dataset.ph) + 'px';
     source.style.transformOrigin = '0 0';
-    source.style.transform = rotated
+    // 顺时针 turns 个四分之一圈；scaleX / scaleY 是显示框两条边各自的缩放。
+    source.style.transform = turns === 1
       ? 'matrix(0,'+scaleY+','+(-scaleX)+',0,'+
           ((crop.y+crop.height)*scaleX)+','+(-crop.x*scaleY)+')'
+      : turns === 2
+      ? 'matrix('+(-scaleX)+',0,0,'+(-scaleY)+','+
+          ((crop.x+crop.width)*scaleX)+','+((crop.y+crop.height)*scaleY)+')'
+      : turns === 3
+      ? 'matrix(0,'+(-scaleY)+','+scaleX+',0,'+
+          (-crop.y*scaleX)+','+((crop.x+crop.width)*scaleY)+')'
       : 'matrix('+scaleX+',0,0,'+scaleY+','+(-crop.x*scaleX)+','+(-crop.y*scaleY)+')';
   }
   function _inspectSource(page){
@@ -1835,10 +1861,12 @@ String _mangaGestureJs({
   }
   function _currentPageIsWide(){
     var page = document.querySelector('.manga-page[data-spread="'+CURRENT+'"]');
-    if (!page) return false;
-    var pw = Number(page.getAttribute('data-pw') || 0);
-    var ph = Number(page.getAttribute('data-ph') || 1);
-    return pw > ph * 1.15;
+    return !!page && _pageIsWide(page);
+  }
+  // 宽页分半只在页没被转过时做。_applyWidePolicy 与
+  // __mangaTurnWithinPage 共用这一条，两边不会对「这页分不分」各有一套答案。
+  function _currentPageSplits(){
+    return SPLIT_WIDE && !ROTATE_WIDE && !IS_WEBTOON && _currentPageIsWide();
   }
   // 宽页自动放大的记账：{from: 放大前倍率, to: 自动放大到的倍率}，null = 没在放大。
   var AUTO_ZOOM = null;
@@ -1846,9 +1874,7 @@ String _mangaGestureJs({
   // ZOOM 不再等于它，换页时据此判断「整页适配仍是读者当前的状态」。
   var QUICK_FIT_ZOOM = null;
   function _applyWidePolicy(){
-    if (SPLIT_WIDE && !ROTATE_WIDE && !IS_WEBTOON && _currentPageIsWide()) {
-      _applyPageHalf(); return;
-    }
+    if (_currentPageSplits()) { _applyPageHalf(); return; }
     // 快速缩回落定的整页状态跨页保持（见 _resetZoomForNewPage）：静止倍率跟着它，
     // 否则新页上的适应倍率会被当成「放大看细节」，点热区翻不了页。
     ZOOM_REST = QUICK_FIT_ZOOM !== null
@@ -2192,12 +2218,7 @@ String _mangaGestureJs({
   // same page DOM.  Dart may ask this function before a turn; true means that
   // the request was consumed by the second half of the current page.
   window.__mangaTurnWithinPage = function(forward){
-    if (!SPLIT_WIDE || ROTATE_WIDE || IS_WEBTOON) return false;
-    var page = document.querySelector('.manga-page[data-spread="'+CURRENT+'"]');
-    if (!page) return false;
-    var pw = Number(page.getAttribute('data-pw') || 0);
-    var ph = Number(page.getAttribute('data-ph') || 0);
-    if (!(pw > ph * 1.15)) return false;
+    if (!_currentPageSplits()) return false;
     var next = PAGE_HALF + (forward ? 1 : -1);
     if (next < 0 || next > 1) return false;
     PAGE_HALF = next;
@@ -2214,9 +2235,11 @@ String _mangaGestureJs({
     var crop=page.__crop || {x:0,y:0,width:Number(page.dataset.pw),height:Number(page.dataset.ph)};
     var nx=(x-r.left)/r.width,ny=(y-r.top)/r.height;
     var nw=width/r.width,nh=height/r.height;
-    return page.__rotated
-      ? {x:crop.x+ny*crop.width,y:crop.y+(1-nx-nw)*crop.height,width:nh*crop.width,height:nw*crop.height}
-      : {x:crop.x+nx*crop.width,y:crop.y+ny*crop.height,width:nw*crop.width,height:nh*crop.height};
+    var turns = page.__turns || 0;
+    if (turns === 1) return {x:crop.x+ny*crop.width,y:crop.y+(1-nx-nw)*crop.height,width:nh*crop.width,height:nw*crop.height};
+    if (turns === 2) return {x:crop.x+(1-nx-nw)*crop.width,y:crop.y+(1-ny-nh)*crop.height,width:nw*crop.width,height:nh*crop.height};
+    if (turns === 3) return {x:crop.x+(1-ny-nh)*crop.width,y:crop.y+nx*crop.height,width:nh*crop.width,height:nw*crop.height};
+    return {x:crop.x+nx*crop.width,y:crop.y+ny*crop.height,width:nw*crop.width,height:nh*crop.height};
   };
   _applyCanvas();
   // ── spread translateX：把固定 100vw 的 spread 容器平移到视口左边缘 ──
@@ -2637,10 +2660,11 @@ String _mangaGestureJs({
     var top = (Number(panel.top)*Number(page.dataset.ph)-crop.y)/crop.height;
     var right = (Number(panel.right)*Number(page.dataset.pw)-crop.x)/crop.width;
     var bottom = (Number(panel.bottom)*Number(page.dataset.ph)-crop.y)/crop.height;
-    if(page.__rotated){
-      var oldLeft=left,oldRight=right;
-      left=1-bottom;right=1-top;top=oldLeft;bottom=oldRight;
-    }
+    var turns = page.__turns || 0;
+    var oldLeft=left,oldRight=right,oldTop=top,oldBottom=bottom;
+    if(turns===1){left=1-oldBottom;right=1-oldTop;top=oldLeft;bottom=oldRight;}
+    else if(turns===2){left=1-oldRight;right=1-oldLeft;top=1-oldBottom;bottom=1-oldTop;}
+    else if(turns===3){left=oldTop;right=oldBottom;top=1-oldRight;bottom=1-oldLeft;}
     left=Math.max(0,Math.min(1,left));top=Math.max(0,Math.min(1,top));
     right=Math.max(left,Math.min(1,right));bottom=Math.max(top,Math.min(1,bottom));
     // left/top/right/bottom 是**归一化**分数（0..1）。两处几何都容易写错：

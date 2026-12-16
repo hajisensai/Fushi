@@ -119,5 +119,19 @@
   "book_search_failed": "搜索失败，请重试。",
   "book_search_hint": "输入搜索内容…",
   "book_search_no_results": "未找到结果",
-  "book_search_results": "$n 条结果"
+  "book_search_results": "$n 条结果",
+  "book_source_changed_meta": "原件已变更",
+  "book_source_changed_tooltip": "来源文件夹里的原件在导入之后变过。在卡片菜单里点「从原件刷新」更新这本书。",
+  "book_source_refresh_action": "从原件刷新",
+  "book_source_refresh_audiobook_hint": "有声书的对齐还是按旧正文做的；播放跟不上时请重新匹配字幕。",
+  "book_source_refresh_confirm": "用来源文件夹里变更后的原件重建这本书？阅读进度、书签和统计都会保留，但保存的位置可能对不上新内容。",
+  "book_source_refresh_done": "已从原件刷新。",
+  "book_source_refresh_failed": "无法从原件刷新：${error}",
+  "book_source_refresh_not_needed": "原件与这本书已经一致，无需刷新。",
+  "book_source_refresh_positions_hint": "章节结构变了，保存的阅读位置可能对不上。",
+  "book_unavailable_meta": "不可用",
+  "book_unavailable_needs_reimport": "这本书的文件已不在。重新导入原件即可恢复。",
+  "book_unavailable_needs_rescan": "这本书的文件已不在。重新扫描它的来源即可从原件重建。",
+  "book_unavailable_original_missing": "这本书的文件已不在，来源文件夹里也没有原件了。",
+  "book_unavailable_source_offline": "这本书的文件已不在，来源文件夹也读不到。重新连上文件夹后再扫描该来源。"
 }

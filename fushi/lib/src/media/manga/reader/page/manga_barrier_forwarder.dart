@@ -50,11 +50,14 @@ class MangaBarrierForwarder {
   /// barrier 全局坐标 → WebView 局部（CSS）坐标；WebView 不在树上 / 未布局时返回
   /// null（调用方退回默认「点空白关栈」）。逻辑像素与 CSS 像素同尺度，不乘 DPR，
   /// 与阅读器 `onDismissBarrierTap` 同口径。
-  Offset? _webViewLocalFromGlobal(Offset globalPos) {
+  RenderBox? get viewport {
     final RenderObject? obj = hostKey.currentContext?.findRenderObject();
     if (obj is! RenderBox || !obj.attached || !obj.hasSize) return null;
-    return obj.globalToLocal(globalPos);
+    return obj;
   }
+
+  Offset? _webViewLocalFromGlobal(Offset globalPos) =>
+      viewport?.globalToLocal(globalPos);
 
   /// 弹窗开着时点 barrier 不再一律清栈，而是把点击转发到覆盖层选字：
   ///   • 命中新字（'hit'）→ JS fire onTextSelected → `processMangaSelection` 里

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart'
+    show RotatedBox, SizedBox, Padding, EdgeInsets, RenderBox;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
     show calcPopupPosition, choosePopupAnchorRect;
@@ -11,6 +13,66 @@ import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
 
 void main() {
+  testWidgets('整幅旋转后选区与字形按视口定位，奇数圈交换弹窗避让方向', (WidgetTester tester) async {
+    const Rect source = Rect.fromLTWH(30, 40, 12, 16);
+    const List<Rect> expected = [
+      Rect.fromLTWH(30, 90, 12, 16),
+      Rect.fromLTWH(744, 80, 16, 12),
+      Rect.fromLTWH(758, 544, 12, 16),
+      Rect.fromLTWH(40, 558, 16, 12),
+    ];
+    for (int turns = 0; turns < 4; turns++) {
+      await tester.pumpWidget(
+        Padding(
+          padding: const EdgeInsets.only(top: 50),
+          child: RotatedBox(
+            quarterTurns: turns,
+            child: const SizedBox.expand(),
+          ),
+        ),
+      );
+      final RenderBox box = tester.renderObject(find.byType(SizedBox));
+      expect(
+        box.size,
+        turns.isOdd ? const Size(550, 800) : const Size(800, 550),
+      );
+      final MangaViewportTransform transform = MangaViewportTransform(box);
+      expect(transform.project(source), rectMoreOrLessEquals(expected[turns]));
+      expect(
+        box.globalToLocal(expected[turns].center),
+        offsetMoreOrLessEquals(source.center),
+      );
+      final Map<String, double> coords = {
+        'x': 30,
+        'y': 40,
+        'width': 12,
+        'height': 16,
+      };
+      await dispatchMangaSelection(
+        ReaderSelectionData.fromJson(<String, dynamic>{
+          'text': '世界',
+          'verticalWriting': true,
+          'rect': coords,
+          'glyphRect': coords,
+        }),
+        fallbackScreen: box.size,
+        transform: transform,
+        selectPageForMining: (int? page) async {},
+        setSentence: (String s) {},
+        chooseAnchor: (Rect group, Rect? glyph, bool vertical) {
+          expect(group, rectMoreOrLessEquals(expected[turns]));
+          expect(glyph, group);
+          expect(vertical, turns.isEven);
+          return group;
+        },
+        search: (String term, Rect rect, bool vertical) async {
+          expect(rect, rectMoreOrLessEquals(expected[turns]));
+          expect(vertical, turns.isEven);
+        },
+      );
+    }
+  });
+
   group('dispatchMangaSelection', () {
     test('设置框内句子并用扫描词 + 其矩形发起查词', () async {
       String? capturedSentence;

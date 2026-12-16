@@ -397,7 +397,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
     });
     _saveDebounce?.cancel();
     await _store.savePresets(_presets);
-    await _store.setActivePresetId(_activeId);
+    await _store.setFallbackPresetId(_activeId);
     await _store.forgetMediaVoicePreset(id);
     if (removed != null) {
       await deleteOrphanedTtsReferenceAudio(removed, _presets);
@@ -1632,7 +1632,7 @@ Future<String> addTtsPresetFor(
   );
   final String? active = store.activePreset()?.id;
   await store.savePresets(<TtsVoicePreset>[...store.loadPresets(), preset]);
-  await store.setActivePresetId(active ?? preset.id);
+  if (active == null) await store.setFallbackPresetId(preset.id);
   return preset.id;
 }
 

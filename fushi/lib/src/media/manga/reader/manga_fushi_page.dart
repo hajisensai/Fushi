@@ -2101,7 +2101,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   Size get lookupHostScreenSize => MediaQuery.of(context).size;
 
   @override
-  double get lookupHostChromeTopInset => _chrome.topInset(context);
+  RenderBox? get mangaViewport => _barrier.viewport;
 
   @override
   InAppWebViewController? get lookupHostWebView => _controller;
@@ -2247,10 +2247,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         // （[_backgroundCssValue]），否则正文边界会切出一条色差带。
         backgroundColor: _settings.backgroundColor(context),
         resizeToAvoidBottomInset: false,
-        // 屏幕尺寸 Stack：WebView 以 scale 1.0、inset 0 渲染，buildDictionary() 是
-        // 全出血 sibling，calcPopupPosition 才能把 JS getClientRects 视口坐标直接
-        // 当屏幕坐标（弹窗坐标契约）。buildDictionary() 绝不嵌进有 padding/偏移/
-        // 滚动的子树。
+        // 词典弹层保持屏幕方向，JS 视口坐标经 mangaViewport 映射到屏幕。
         // 键盘兜底必须包住正文、chrome 和词典弹层。旧结构只包正文 WebView，
         // 词典 WebView 获得焦点后变成 sibling，左右键/Escape 不再经过本处理器。
         //
@@ -2283,26 +2280,24 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
               child: Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
-                  // 固定态顶栏让位：WebView 顶部下移，JS 视口坐标经
-                  // [_chrome.topInset(context)] 换算回屏幕坐标（选区 / 右键菜单两处）。
+                  // 旋转整个阅读视口。原生滚动、点击区和卷页覆盖共用同一局部坐标系。
                   Positioned.fill(
                     top: _chrome.topInset(context),
                     bottom: _chrome.bottomInset(
                       context,
                       contentReady: _chromeContentReady,
                     ),
-                    child: _buildBody(),
-                  ),
-                  // 卷页覆盖层（与 WebView 同框，不吃指针）。
-                  if (_curl.enabled)
-                    Positioned.fill(
-                      top: _chrome.topInset(context),
-                      bottom: _chrome.bottomInset(
-                        context,
-                        contentReady: _chromeContentReady,
+                    child: RotatedBox(
+                      quarterTurns: _settings.preferences.pageQuarterTurns,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: <Widget>[
+                          _buildBody(),
+                          if (_curl.enabled) _curl.buildOverlay(),
+                        ],
                       ),
-                      child: _curl.buildOverlay(),
                     ),
+                  ),
                   // 全局悬浮球的场景按钮（零尺寸，见 [MangaFloatingBallSceneView]）。
                   Positioned(
                     left: 0,
@@ -2683,9 +2678,6 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   int get pageActionsHostZoomPercent => _settings.zoomPercent;
-
-  @override
-  double get pageActionsHostWebViewTopInset => _chrome.topInset(context);
 
   @override
   EpubBookRow? get pageActionsHostBookRow => _bookRow;

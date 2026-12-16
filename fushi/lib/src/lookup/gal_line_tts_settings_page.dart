@@ -79,7 +79,7 @@ Future<({String? presetId})?> showGalLineTtsVoicePicker(
       FushiChoiceOption<String>(
         value: _kFollowActiveVoice,
         label: nullLabel ?? t.gal_line_tts_voice_follow,
-        subtitle: nullHint ?? t.gal_line_tts_voice_follow_hint,
+        subtitle: nullHint ?? t.gal_line_tts_voice_follow_language_hint,
         icon: FushiIcons.volumeUp,
       ),
       for (final TtsVoiceSwitchEntry e in ttsVoiceSwitchEntries(
@@ -266,6 +266,8 @@ class _GalLineTtsRulesPageState extends State<GalLineTtsRulesPage> {
         _services,
         speak.text,
         presetId: speak.presetId,
+        // 试算框不属于哪一局游戏：没点名声音时就是「朗读声音」的当前声音。
+        language: null,
         cancel: TtsCancelToken(),
       );
       await DesktopAudioPlayback.playFile(

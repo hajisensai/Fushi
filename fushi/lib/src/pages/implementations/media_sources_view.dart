@@ -1224,6 +1224,20 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
         // 只写一列、不碰扫描状态：不随全局忙置灰——慢速网络来源扫描途中也要能关掉。
         onTap: () => _toggleAutoScan(row),
       ),
+      // 引用原地（拍板台 1DaVBFXQEIa）：书籍来源的有声书音频留在来源文件夹、不复制进
+      // 数据目录。只在它真能生效的来源上给入口（本地、非 iOS 书签来源；判据与扫描同一个
+      // [sourceReferencesAudioInPlace]，这里先按「打开后」的配置问一遍）。
+      if (ui.bookAudiobooks && _canReferenceInPlace(row))
+        _SourceRowMenuAction(
+          key: ValueKey<String>('media_source_reference_in_place_${row.id}'),
+          label: sourceReferenceInPlaceFromConfig(row.configJson)
+              ? t.media_source_reference_in_place_disable
+              : t.media_source_reference_in_place_enable,
+          icon: FushiIcons.link,
+          // 只写来源行的配置、不碰扫描状态；下一次扫描起生效。
+          onTap: rowBlocked ? null : () => _toggleReferenceInPlace(row),
+          disabledReason: rowBlockedReason,
+        ),
       _SourceRowMenuAction(
         label: t.media_source_open_folder,
         icon: FushiIcons.folderOpen,
@@ -2190,6 +2204,29 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       msg: next
           ? t.media_source_auto_scan_enabled_toast
           : t.media_source_auto_scan_disabled_toast,
+    );
+  }
+
+  /// 这个来源打开「引用原地」后会不会真的引用原件（本地、非 iOS 书签来源）。
+  bool _canReferenceInPlace(SourceLibraryRow row) =>
+      sourceReferencesAudioInPlace(
+        transport: row.transport,
+        configJson: configWithSourceReferenceInPlace(row.configJson, true),
+      );
+
+  /// 切换书籍来源的「引用原地」（拍板台 1DaVBFXQEIa）。只改来源行的配置，下一次扫描起
+  /// 生效：打开后重扫会把已复制进来的音频副本换成引用原件；关掉只影响之后新挂的有声书。
+  Future<void> _toggleReferenceInPlace(SourceLibraryRow row) async {
+    final bool next = !sourceReferenceInPlaceFromConfig(row.configJson);
+    await _db.updateMediaSourceConfigJson(
+      row.id,
+      configWithSourceReferenceInPlace(row.configJson, next),
+    );
+    await _reloadRow(row.id);
+    FushiToast.show(
+      msg: next
+          ? t.media_source_reference_in_place_enabled_toast
+          : t.media_source_reference_in_place_disabled_toast,
     );
   }
 

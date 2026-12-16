@@ -3340,6 +3340,11 @@ class SyncRepository implements InterconnectPairingSource {
       kind: PrefKind.setting,
     ),
     PrefKey.untyped(
+      'tts_selected_preset_id',
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    PrefKey.untyped(
       'tts_active_preset_id',
       policy: PrefPolicy.local,
       kind: PrefKind.setting,

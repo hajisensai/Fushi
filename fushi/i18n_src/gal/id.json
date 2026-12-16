@@ -150,7 +150,7 @@
   "gal_line_tts_voice_by_game": "Per game",
   "gal_line_tts_voice_by_language": "Per bahasa",
   "gal_line_tts_voice_follow": "Sama dengan suara pembaca",
-  "gal_line_tts_voice_follow_hint": "Gunakan suara yang sedang dipilih di Suara pembaca",
+  "gal_line_tts_voice_follow_language_hint": "Use the voice selected in Read-aloud voices; if it can't read the game's language, switch to a voice for that language",
   "gal_line_tts_voice_game_missing": "Game dihapus dari pustaka",
   "gal_line_tts_voice_no_games": "Tidak ada game lagi di pustaka untuk ditambahkan",
   "gal_line_tts_voice_overrides": "Suara per bahasa atau game",

@@ -143,8 +143,28 @@ class TtsPresetStore {
     return raw is String && raw.isNotEmpty ? raw : null;
   }
 
-  Future<void> setActivePresetId(String? id) =>
-      _prefs.setPref(activePresetKey, id ?? '');
+  // 旧版本初始化也写入 builtin_edge，不能只凭 activePresetId 判断是否手选。
+  static const String _selectedKey = 'tts_selected_preset_id';
+
+  bool get hasSelectedVoice {
+    final String? id = activePresetId;
+    if (id == null) return false;
+    final String? selected = _prefs.prefOrNull<String>(_selectedKey);
+    final bool chosen = selected == null
+        ? id != 'builtin_edge'
+        : selected == id;
+    return chosen && activePreset()?.id == id;
+  }
+
+  /// 初始化、删除后递补等自动切换不视为手选，保留仍然有效的手选记录。
+  Future<void> setFallbackPresetId(String? id) async {
+    if (activePresetId != id) await setActivePresetId(id, selected: false);
+  }
+
+  Future<void> setActivePresetId(String? id, {bool selected = true}) async {
+    await _prefs.setPref(activePresetKey, id ?? '');
+    await _prefs.setPref(_selectedKey, selected ? id ?? '' : '');
+  }
 
   /// 当前预设；未选或已删时取清单第一份。
   TtsVoicePreset? activePreset() {

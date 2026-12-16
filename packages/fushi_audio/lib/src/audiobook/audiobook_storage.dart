@@ -465,6 +465,14 @@ abstract final class AudiobookStorage {
     return paths.where((String path) => !probe(path)).toList();
   }
 
+  /// [sources] 这组音频能不能留在原处、直接按原路径播放（引用导入）：任何一个要在落进
+  /// 持久目录时转码的文件（[flacTranscodedExtensions]）都不行——播放用的是转码产物，
+  /// 原件本身不在播放器的格式表里。整组一起判：一本书的音频不分两处放。
+  static bool canReferenceInPlace(List<String> sources) => !sources.any(
+    (String path) =>
+        flacTranscodedExtensions.contains(p.extension(path).toLowerCase()),
+  );
+
   /// [paths] 中是否存在任一断链文件（引用导入后原文件被移动/删除）。遇到第一个
   /// 断链文件就停，不像 [missingPaths] 那样把整组探完。
   static bool hasMissingPaths(

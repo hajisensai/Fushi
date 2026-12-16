@@ -28,6 +28,9 @@ import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/media_type.dart';
 import 'package:fushi/src/media/sources/manga_fushi_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/media/source_library/source_library_scanner.dart'
+    show BookSourceRefresh, SourceLibraryScanner;
+import 'package:fushi_engine/media/source_library/book_source_condition.dart';
 import 'package:fushi/src/pages/base_history_page.dart';
 import 'package:fushi/src/pages/implementations/history_reader_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
@@ -266,6 +269,7 @@ import 'package:fushi/src/media/links/media_links_section.dart'
 import 'package:fushi/src/media/links/work_kinds_badge.dart';
 import 'package:fushi/src/media/tracking/book_tracking_dialog.dart';
 import 'package:fushi/src/media/tracking/series_card_tracking_section.dart';
+import 'package:fushi/src/media/tracking/tracking_format_relink.dart';
 import 'package:fushi/src/media/tracking/tracking_series_card_open.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
@@ -746,7 +750,15 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     );
   }
 
+  /// 书 [bookKey] 的「不可用 / 原件已变更」状况（整表由 [bookSourceConditionsProvider]
+  /// 在后台算好，这里只查表；还没算完 / 没有状况时 null）。
+  BookSourceCondition? _bookSourceCondition(String? bookKey) => bookKey == null
+      ? null
+      : ref.watch(bookSourceConditionsProvider).valueOrNull?[bookKey];
+
   void _refreshSrtBooks() {
+    // 用户刷新书架：来源盘重新挂上 / 掉线不写库，状况表要跟着重探一次。
+    ref.invalidate(bookSourceConditionsProvider);
     ref.invalidate(srtBooksProvider);
     _batchAudiobookInfoFuture = null;
     _batchAudiobookInfoResult = const {};
@@ -4608,6 +4620,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
             ),
         audiobookDownloadFailed:
             bookKey != null && _failedLandedBookKeys.contains(bookKey),
+        condition: _bookSourceCondition(bookKey),
       ),
       tags: bookKey == null ? const <BookTagRow>[] : _bookTags(bookKey),
       // 这本书的下载任务还没跑完（导入收尾 / 有声书包）→ 本地卡接着画任务进度。
@@ -5326,6 +5339,14 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
     _rebuild(() {});
     FushiToast.show(msg: t.book_convert_done, severity: ToastSeverity.success);
+    // 追踪关联的 kind / 进度单位 / 站点条目都是按转化前的格式定的（BUG-1318）：
+    // 转化后旧关联不再上报，换成新格式的关联会改写到另一个站点条目，所以问一次、
+    // 用户确认才换。没点确认的留在追踪页「需要处理」里，随时可以再换。
+    await confirmTrackingRelinkAfterFormatChange(
+      context: context,
+      service: appModel.mediaTrackingService,
+      bookKey: bookKey,
+    );
   }
 
   /// 把「为什么不能转」翻译成一句给用户看的话。每一条都说清具体原因，不是笼统

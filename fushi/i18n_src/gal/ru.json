@@ -150,7 +150,7 @@
   "gal_line_tts_voice_by_game": "По игре",
   "gal_line_tts_voice_by_language": "По языку",
   "gal_line_tts_voice_follow": "Как голос для чтения вслух",
-  "gal_line_tts_voice_follow_hint": "Использовать голос, выбранный сейчас в разделе «Голоса для чтения вслух»",
+  "gal_line_tts_voice_follow_language_hint": "Use the voice selected in Read-aloud voices; if it can't read the game's language, switch to a voice for that language",
   "gal_line_tts_voice_game_missing": "Игра удалена из библиотеки",
   "gal_line_tts_voice_no_games": "В библиотеке больше нет игр для добавления",
   "gal_line_tts_voice_overrides": "Голоса по языку или игре",

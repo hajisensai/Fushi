@@ -119,5 +119,19 @@
   "book_search_failed": "Tìm kiếm thất bại. Hãy thử lại.",
   "book_search_hint": "Nhập nội dung tìm kiếm…",
   "book_search_no_results": "Không tìm thấy kết quả",
-  "book_search_results": "$n kết quả"
+  "book_search_results": "$n kết quả",
+  "book_source_changed_meta": "Source file changed",
+  "book_source_changed_tooltip": "The file in the source folder changed after this book was imported. Use “Refresh from source file” in the card menu to update it.",
+  "book_source_refresh_action": "Refresh from source file",
+  "book_source_refresh_audiobook_hint": "The audiobook is still aligned to the old text; re-match the subtitles if playback no longer follows.",
+  "book_source_refresh_confirm": "Rebuild this book from the changed file in its source folder? Reading progress, bookmarks and statistics are kept, but saved positions may not match the new content.",
+  "book_source_refresh_done": "Book refreshed from the source file.",
+  "book_source_refresh_failed": "Could not refresh from the source file: ${error}",
+  "book_source_refresh_not_needed": "The source file no longer differs from this book.",
+  "book_source_refresh_positions_hint": "Its chapters changed, so saved reading positions may not match.",
+  "book_unavailable_meta": "Unavailable",
+  "book_unavailable_needs_reimport": "This book's files are gone. Import the original file again to restore it.",
+  "book_unavailable_needs_rescan": "This book's files are gone. Rescan its source to rebuild it from the original.",
+  "book_unavailable_original_missing": "This book's files are gone and the original is no longer in its source folder.",
+  "book_unavailable_source_offline": "This book's files are gone and its source folder can't be reached. Reconnect the folder, then rescan the source."
 }
