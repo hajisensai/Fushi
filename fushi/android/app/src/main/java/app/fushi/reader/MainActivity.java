@@ -618,17 +618,6 @@ public class MainActivity extends AudioServiceActivity
         }
     }
 
-    private static boolean isAccessibilityServiceEnabled(Context context,
-            Class<?> serviceClass) {
-        String prefString = android.provider.Settings.Secure.getString(
-                context.getContentResolver(),
-                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
-        if (prefString == null) return false;
-        String flatName = context.getPackageName() + "/"
-                + serviceClass.getName();
-        return prefString.contains(flatName);
-    }
-
     private void deleteRecursive(File f) {
         if (f.isDirectory()) {
             File[] children = f.listFiles();
