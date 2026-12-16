@@ -1711,5 +1711,15 @@
   "video_work_metadata_pending": "Les métadonnées détaillées n'ont pas encore été récupérées. Relancez cette source depuis les Sources, puis rouvrez l'œuvre.",
   "video_work_studios": "Studios",
   "video_work_trailers": "Bandes-annonces",
-  "video_work_voice_roles": "Doublage et personnages"
+  "video_work_voice_roles": "Doublage et personnages",
+  "video_youtube_action_failed": "Could not complete this action. Check the link or connection and try again.",
+  "video_youtube_cache_invalid": "The saved subscription list cannot be read. Reset it to subscribe again.",
+  "video_youtube_feed_error": "Some feeds could not be refreshed. Saved videos are still available.",
+  "video_youtube_invalid_subscription": "Enter a YouTube channel or playlist link.",
+  "video_youtube_no_updates": "No videos in this feed yet.",
+  "video_youtube_reset": "Clear saved subscriptions and watched marks?",
+  "video_youtube_subscribe": "Add a YouTube subscription",
+  "video_youtube_subscribe_hint": "Paste a YouTube channel or playlist link to see its latest 15 videos here. No sign-in required.",
+  "video_youtube_subscriptions": "Subscriptions",
+  "video_youtube_unsubscribe": "Unsubscribe"
 }

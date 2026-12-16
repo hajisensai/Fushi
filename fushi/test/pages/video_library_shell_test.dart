@@ -1,4 +1,9 @@
 import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/pages/implementations/youtube_subscriptions_page.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
@@ -184,14 +189,7 @@ void main() {
       tester,
       topStrip(),
     );
-    expect(strip.labels, <String>[
-      t.library_view_media,
-      // 在线组只有发现一段时用它自己的名字。
-      if (OnlineSourceKind.anime.isAvailable)
-        t.library_view_online
-      else
-        t.library_view_discover,
-    ]);
+    expect(strip.labels, <String>[t.library_view_media, t.library_view_online]);
     expect(
       strip.values,
       isNot(contains(VideoLibrarySection.sources)),
@@ -224,6 +222,34 @@ void main() {
       VideoLibrarySection.mediaServers,
       VideoLibrarySection.discover,
     ], reason: '媒体库组页签的值是当前分区；在线组还没进过，取组内第一个');
+  });
+
+  testWidgets('订阅在首次访问时创建，离开后保活', (WidgetTester tester) async {
+    final PreferencesRepository prefs = PreferencesRepository(database);
+    addTearDown(prefs.dispose);
+    await tester.runAsync(() => prefs.loadFromDb());
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          preferencesRepositoryProvider.overrideWithValue(prefs),
+        ],
+        child: harness(),
+      ),
+    );
+    await tester.pump();
+    final Finder page = find.byType(
+      YoutubeSubscriptionsPage,
+      skipOffstage: false,
+    );
+    expect(page, findsNothing);
+    await select(tester, VideoLibrarySection.subscriptions);
+    expect(find.text(t.video_youtube_subscribe_hint), findsOneWidget);
+    final State first = tester.state(page);
+    await select(tester, VideoLibrarySection.home);
+    expect(find.byType(YoutubeSubscriptionsPage), findsNothing);
+    await select(tester, VideoLibrarySection.subscriptions);
+    expect(tester.state(page), same(first));
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('非本地分区访问后切走保持 State 和输入文字', (WidgetTester tester) async {
@@ -326,6 +352,7 @@ void main() {
       VideoLibrarySection.allVideos,
       VideoLibrarySection.mediaServers,
       VideoLibrarySection.discover,
+      VideoLibrarySection.subscriptions,
       if (OnlineSourceKind.anime.isAvailable) ...<VideoLibrarySection>[
         VideoLibrarySection.onlineSources,
         VideoLibrarySection.extensions,

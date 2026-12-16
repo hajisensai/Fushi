@@ -1711,5 +1711,15 @@
   "video_work_metadata_pending": "尚未刮削详细资料。请在「来源」中重试此来源，然后重新打开作品。",
   "video_work_studios": "工作室",
   "video_work_trailers": "预告片",
-  "video_work_voice_roles": "声优与角色"
+  "video_work_voice_roles": "声优与角色",
+  "video_youtube_action_failed": "操作失败，请检查链接或网络后重试。",
+  "video_youtube_cache_invalid": "无法读取本机订阅列表，重置后可以重新订阅。",
+  "video_youtube_feed_error": "部分订阅刷新失败，仍可查看上次保存的列表。",
+  "video_youtube_invalid_subscription": "请输入 YouTube 频道或播放列表链接。",
+  "video_youtube_no_updates": "此订阅暂时没有视频。",
+  "video_youtube_reset": "清空本机订阅和已看记录？",
+  "video_youtube_subscribe": "添加 YouTube 订阅",
+  "video_youtube_subscribe_hint": "粘贴 YouTube 频道或播放列表链接，即可在这里查看最近 15 条视频，无需登录。",
+  "video_youtube_subscriptions": "订阅",
+  "video_youtube_unsubscribe": "取消订阅"
 }

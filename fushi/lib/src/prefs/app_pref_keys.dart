@@ -212,9 +212,18 @@ const PrefKey<bool> kMusicLyricsSyllableHighlightPref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// 用户订阅及观看记录是设备本地的内容状态，不进入备份、同步或 Profile。
+const PrefKey<String> kYoutubeSubscriptionsPref = PrefKey<String>(
+  'youtube_subscriptions_json',
+  defaultValue: '',
+  policy: PrefPolicy.local,
+  kind: PrefKind.state,
+);
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
+  kYoutubeSubscriptionsPref,
   kFloatingBallSizePref,
   kFloatingBallIdleOpacityPref,
   kPdfLockHorizontalScrollPref,

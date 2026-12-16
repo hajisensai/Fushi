@@ -15,4 +15,7 @@ enum VideoLibrarySection {
   /// 视频源扩展目录，仓库在页头动作（与「浏览 › 扩展」同一组件）。
   extensions,
   sources,
+
+  /// YouTube 频道和播放列表的 RSS 新视频。
+  subscriptions,
 }

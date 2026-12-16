@@ -297,6 +297,15 @@ void main() {
         video,
         contains('finalboolonline=OnlineSourceKind.anime.isDomainAvailable;'),
       );
+      expect(
+        video,
+        contains(
+          'if(StoreRestrictedCapability.onlineVideoSource.isAvailable)'
+          'LibrarySectionTab<VideoLibrarySection>('
+          'value:VideoLibrarySection.subscriptions,',
+        ),
+        reason: '视频订阅必须挂在在线视频源合规门后。',
+      );
       for (final String section in <String>['onlineSources', 'extensions']) {
         expect(
           video,
