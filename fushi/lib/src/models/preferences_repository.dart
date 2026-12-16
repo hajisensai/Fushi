@@ -73,6 +73,7 @@ import 'package:fushi/src/models/preference_keys.dart'
         kAiWebSearchPageFetchDeny,
         kAiWebSearchPageFetchPref,
         kLibraryManualOrderPrefKeyPrefix,
+        kMihonExtensionAutoUpdatePref,
         kWhatsNewCardDismissedVersionPrefKey,
         kWhatsNewSeenSeqPrefKey,
         kWhatsNewSeenVersionPrefKey;
@@ -191,8 +192,6 @@ import 'package:fushi/src/srs/srs_review_gestures.dart'
 import 'package:fushi/src/srs/srs_review_layout.dart'
     show SrsReviewImageSize, SrsReviewReplayButton;
 import 'package:fushi/src/sync/fushi_api_access_policy.dart';
-import 'package:fushi/src/updates/update_probes.dart'
-    show kMihonExtensionAutoUpdatePref;
 import 'package:fushi_engine/mining/mining_destination.dart'
     show MiningDestinationChoiceState;
 import 'package:fushi_engine/srs/srs_mining_target.dart'

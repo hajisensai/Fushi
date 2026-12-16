@@ -33,6 +33,7 @@ import 'package:fushi/src/mining/untimed_sentence_audio.dart'
 import 'package:fushi/src/models/preference_keys.dart'
     show
         kLibraryManualOrderPrefKeyPrefix,
+        kMihonExtensionAutoUpdatePref,
         kMiningTtsFallbackVoiceProfilePrefKeyPrefix,
         kMusicScanParserRevisionPrefKeyPrefix,
         kSectionTabOrderPrefKeyPrefix,
@@ -548,7 +549,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   // 扩展后台自动更新与 update_auto_install 同族：扩展装在本机、不分 Profile，
   // 切 Profile 把安装策略翻掉没有意义。
   PrefKey.untyped(
-    'mihon_extension_auto_update',
+    kMihonExtensionAutoUpdatePref,
     policy: PrefPolicy.unscoped,
     kind: PrefKind.setting,
   ),
