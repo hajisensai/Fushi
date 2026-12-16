@@ -16,16 +16,10 @@ import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_job.dart';
 import '../../tool/test_flow/step_processes_windows.dart';
 import '../helpers/real_until.dart';
+import '../helpers/windows_step_child.dart';
 
 bool _alive(int pid) {
-  final ProcessResult r = Process.runSync('tasklist', <String>[
-    '/FI',
-    'PID eq $pid',
-    '/NH',
-    '/FO',
-    'CSV',
-  ]);
-  return '${r.stdout}'.contains('"$pid"');
+  return windowsStepChildAlive(pid);
 }
 
 void main() {
@@ -51,9 +45,7 @@ void main() {
       '-NoProfile',
       '-NonInteractive',
       '-Command',
-      r"$p = Start-Process ping -ArgumentList '-n','300','127.0.0.1' "
-          r'-PassThru -WindowStyle Hidden; '
-          r'Write-Output $p.Id; Start-Sleep -Seconds 300',
+      startWindowsSleeper + r'Write-Output $child.Id; Start-Sleep -Seconds 300',
     ]);
     addTearDown(() => parent.kill());
 

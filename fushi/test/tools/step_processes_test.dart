@@ -30,18 +30,12 @@ import '../../tool/test_flow/step_processes_windows.dart'
         debugFailStepWait,
         debugStepResourcesHeld;
 import '../helpers/real_until.dart';
+import '../helpers/windows_step_child.dart';
 
 /// Whether [pid] is a live process (a zombie is not).
 bool _alive(int pid) {
   if (Platform.isWindows) {
-    final ProcessResult r = Process.runSync('tasklist', <String>[
-      '/FI',
-      'PID eq $pid',
-      '/NH',
-      '/FO',
-      'CSV',
-    ]);
-    return '${r.stdout}'.contains('"$pid"');
+    return windowsStepChildAlive(pid);
   }
   final ProcessResult r = Process.runSync('ps', <String>[
     '-o',
@@ -69,23 +63,6 @@ List<int> _groupMembers(int pgid) {
         ...,
       ])
         if (int.tryParse(g) == pgid && !stat.startsWith('Z')) int.parse(p),
-  ];
-}
-
-/// The processes whose parent is [parent] (Windows; recorded at their
-/// creation, so also after [parent] exited): what a step's process started,
-/// found by its pid alone.
-List<int> _childrenOf(int parent) {
-  final ProcessResult r = Process.runSync('powershell', <String>[
-    '-NoProfile',
-    '-NonInteractive',
-    '-Command',
-    "(Get-CimInstance Win32_Process -Filter 'ParentProcessId=$parent')"
-        '.ProcessId',
-  ]);
-  return <int>[
-    for (final String l in const LineSplitter().convert('${r.stdout}'))
-      if (int.tryParse(l.trim()) case final int child) child,
   ];
 }
 
@@ -169,8 +146,7 @@ void main() {
           '-NoProfile',
           '-NonInteractive',
           '-Command',
-          r"$c = Start-Process ping -ArgumentList '-n','300','127.0.0.1' "
-              r'-PassThru -WindowStyle Hidden; Write-Output $c.Id',
+          startWindowsSleeper + r'Write-Output $child.Id',
         ]);
         final int orphan = await _firstPid(p);
         addTearDown(() => Process.killPid(orphan));
@@ -196,10 +172,15 @@ void main() {
   // child in the job.
   group('Windows: nothing a step starts is born outside its job', () {
     late StepProcesses steps;
-    setUp(() => steps = StepProcesses());
+    late Directory tmp;
+    setUp(() {
+      steps = StepProcesses();
+      tmp = Directory.systemTemp.createTempSync('step_children_');
+    });
     tearDown(() async {
       debugAfterStepProcessCreated = null;
       await steps.close();
+      await tmp.delete(recursive: true);
     });
 
     /// Kills [pids] at the end of the test should one survive (only this
@@ -220,28 +201,29 @@ void main() {
             debugAfterStepProcessCreated = (int _) =>
                 sleep(const Duration(seconds: 2));
           }
-          final Process p = await steps.start('cmd', <String>[
-            '/c',
-            'start',
-            '/b',
-            'ping',
-            '-n',
-            '300',
-            '127.0.0.1',
-          ]);
+          final File marker = File('${tmp.path}/child.pid');
+          final Process p = await steps.start(
+            'cmd',
+            <String>[
+              '/d',
+              '/c',
+              'start',
+              '/b',
+              ...reportingWindowsChild('STEP_CHILD'),
+            ],
+            environment: <String, String>{'STEP_CHILD': marker.path},
+          );
           expect(await p.exitCode, 0);
-          final List<int> children = _childrenOf(p.pid);
-          reap(children);
+          final int child = await reportedWindowsPid(marker);
+          reap(<int>[child]);
           expect(
-            children.where(_alive),
-            isNotEmpty,
+            _alive(child),
+            isTrue,
             reason: 'cmd.exe left its child running',
           );
 
           await steps.end(p);
-          for (final int c in children) {
-            await _gone(c);
-          }
+          await _gone(child);
         },
         timeout: const Timeout(Duration(minutes: 1)),
       );
@@ -251,28 +233,31 @@ void main() {
         '(this thread held after creation)', () async {
       debugAfterStepProcessCreated = (int _) =>
           sleep(const Duration(seconds: 2));
-      final Process p = await steps.start('cmd', <String>[
-        '/c',
-        'start',
-        '/b',
-        'ping',
-        '-n',
-        '300',
-        '127.0.0.1',
-        '&',
-        'ping',
-        '-n',
-        '300',
-        '127.0.0.1',
-      ]);
-      List<int> children = <int>[];
-      await untilReal(
-        () => (children = _childrenOf(p.pid)).where(_alive).length >= 2,
-        what: 'both pings run',
-        timeout: const Duration(seconds: 30),
-        interval: const Duration(milliseconds: 500),
+      final File first = File('${tmp.path}/first.pid');
+      final File second = File('${tmp.path}/second.pid');
+      final Process p = await steps.start(
+        'cmd',
+        <String>[
+          '/d',
+          '/c',
+          'start',
+          '/b',
+          ...reportingWindowsChild('STEP_FIRST'),
+          '&',
+          ...reportingWindowsChild('STEP_SECOND'),
+        ],
+        environment: <String, String>{
+          'STEP_FIRST': first.path,
+          'STEP_SECOND': second.path,
+        },
       );
+      final List<int> children = await Future.wait(<Future<int>>[
+        reportedWindowsPid(first),
+        reportedWindowsPid(second),
+      ]);
       reap(<int>[p.pid, ...children]);
+      expect(children.toSet(), hasLength(2));
+      expect(children.every(_alive), isTrue, reason: 'both children running');
 
       await steps.close();
       expect(await p.exitCode.timeout(const Duration(seconds: 15)), isNot(0));
@@ -425,7 +410,7 @@ void main() {
       debugAfterStepProcessCreated = (int pid) => started = pid;
       debugFailStepWait = () => true;
       await expectLater(
-        steps.start('ping', const <String>['-n', '300', '127.0.0.1']),
+        steps.start('powershell.exe', windowsSleeperArgs),
         throwsA(isA<ProcessException>()),
       );
       expect(started, isNotNull, reason: 'it was created');
@@ -497,7 +482,7 @@ void main() {
 
     /// A suite that starts a process meant to outlive it (POSIX: a
     /// background job of a shell that exits, in the batch's group; Windows:
-    /// a detached ping, in the batch's job), writes its pid, and with
+    /// a detached local sleeper, in the batch's job), writes its pid, and with
     /// [hang] then waits.
     File suite({required bool hang}) {
       final String pidFile = '${tmp.path}/orphan.pid'.replaceAll(r'\', '/');
@@ -509,7 +494,7 @@ void main() {
   test('leaves a process behind', () async {
     final int pid;
     if (Platform.isWindows) {
-      pid = (await Process.start('ping', <String>['-n', '300', '127.0.0.1'],
+      pid = (await Process.start('powershell.exe', <String>${jsonEncode(windowsSleeperArgs)},
           mode: ProcessStartMode.detached)).pid;
     } else {
       final Process sh = await Process.start('sh',
