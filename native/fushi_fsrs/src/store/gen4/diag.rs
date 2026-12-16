@@ -11,6 +11,8 @@
 //!
 //! 只有 ID、计数、时刻与规则字段，不含笔记内容。读失败只记进报告（`{"error": …}`），不让迁移因为诊断失败。
 
+pub(super) mod card_trace;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
