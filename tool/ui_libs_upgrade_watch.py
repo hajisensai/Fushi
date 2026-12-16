@@ -136,8 +136,8 @@ def render_body(updates: list[Update]) -> str:
         checklist.append(
             '- [ ] 按 `docs/agent/material-ui-upgrade.md`：通读 CHANGELOG，在包源码里 grep '
             '`material3Expressive` / `MaterialShapes` / `RoundedPolygon` / `MaterialShapeBorder`，'
-            '官方新覆盖的 M3E 组件切官方实现并删自研版；官方缺的 M3E 特性等官方支持，不在官方组件上自补'
-            '（2026-12-16 拍板）。PR 描述逐项列「切了什么 / 仍自研的」。'
+            '官方新覆盖的 M3E 组件切官方实现并删自研版；官方缺的 M3E 特性在官方组件上补齐。'
+            'PR 描述逐项列「切了什么 / 补了什么 / 仍自研的」。'
         )
     if 'liquid_glass_widgets' in names:
         checklist.append(
