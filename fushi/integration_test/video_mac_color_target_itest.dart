@@ -14,6 +14,9 @@
 // Mac：flutter test -d macos integration_test/video_mac_color_target_itest.dart
 // iOS 模拟器：flutter test -d <sim-udid> 同一文件（模拟器上 media_kit 走 TextureSW）。
 // HDR：加 --dart-define=FUSHI_COLOR_PROBE=hdr（同一段灰阶按 BT.2020 + PQ 解释）。
+//   另有 C 组 = `target-peak=auto`（修复前 mpv 把 203 尼特当 SDR 白）：生产配置
+//   `target-peak=100`（`resolveTextureHdrTargetPeakProperties`）下暗部线性光应约是
+//   C 的 203/100 倍——对齐系统播放器的 100 尼特白点。
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
@@ -30,6 +33,8 @@ import 'package:media_kit_video/media_kit_video.dart' show Video;
 
 import 'package:fushi/main.dart' as app;
 import 'package:fushi/src/media/video/url_stream_video.dart';
+import 'package:fushi/src/media/video/video_mpv_config.dart'
+    show kAppleHdrSdrWhiteNits, resolveTextureHdrTargetPeakProperties;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
@@ -185,6 +190,16 @@ void main() {
           'vf',
           'format=primaries=bt.2020:gamma=pq:colormatrix=bt.2020-ncl',
         );
+        // vf 只改 `video-out-params`，解码端的 `video-params` 仍报 bt.1886，控制器
+        // 据后者判 HDR，所以合成灰阶触发不了它的切换（真片源 `video-params` 直接报
+        // pq）。这里按控制器对 HDR 片源会下发的值显式下发，验 mpv 侧的实际效果。
+        for (final MapEntry<String, String> e
+            in resolveTextureHdrTargetPeakProperties(
+              sourceHdr: true,
+              isApplePlatform: true,
+            ).entries) {
+          await mpv.setProperty(e.key, e.value);
+        }
         await tester.pump(const Duration(seconds: 1));
       }
 
@@ -192,6 +207,7 @@ void main() {
         final List<String> keys = <String>[
           'target-trc',
           'target-prim',
+          'target-peak',
           'video-params/gamma',
           'video-params/primaries',
           'video-params/colorlevels',
@@ -276,6 +292,39 @@ void main() {
       }
 
       if (hdr) {
+        // 白点：生产配置已按 HDR 片源改写 target-peak=100；C 组退回 mpv 默认。
+        final String prodPeak = '${await mpv.getProperty('target-peak')}';
+        await mpv.setProperty('target-trc', 'srgb');
+        await mpv.setProperty('target-prim', 'bt.709');
+        await mpv.setProperty('target-peak', 'auto');
+        await tester.pump(const Duration(milliseconds: 500));
+        await dumpParams('C(peak auto)');
+        final List<double> peakAuto = await sampleBands('C(peak auto)');
+        final List<double> ratios = <double>[];
+        for (int i = 0; i < _kLevels.length; i++) {
+          final double linA = _srgbDecode(prod[i] / 255);
+          final double linC = _srgbDecode(peakAuto[i] / 255);
+          debugPrint(
+            '[color-itest] whitepoint Y=${_kLevels[i]} A=${prod[i]} '
+            'C=${peakAuto[i]} linA/linC='
+            '${linC > 0 ? (linA / linC).toStringAsFixed(3) : '-'}',
+          );
+          // 只看远低于膝点、又不贴黑的暗部：那里色调映射是恒等，比值就是白点之比。
+          if (peakAuto[i] >= 15 && peakAuto[i] <= 70) ratios.add(linA / linC);
+        }
+        debugPrint(
+          '[color-itest] RESULT whitepoint prodPeak=$prodPeak ratios=$ratios',
+        );
+        expect(prodPeak, kAppleHdrSdrWhiteNits);
+        expect(ratios, isNotEmpty, reason: '暗部应有可比的灰阶块');
+        for (final double r in ratios) {
+          expect(
+            r,
+            inInclusiveRange(1.75, 2.3),
+            reason: '100 尼特白点应把暗部线性光提到约 2.03 倍',
+          );
+        }
+
         // 色调映射本身不该因输出编码而变：把 A（sRGB 编码）与 B（mpv 对 HDR 片源
         // 在 target-trc=auto 下选 gamma2.2）各自解回线性光，应当一致；A 还应单调、
         // 不被压成一片（暗部可辨、高光不过曝）。
