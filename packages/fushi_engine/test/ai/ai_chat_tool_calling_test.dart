@@ -712,7 +712,9 @@ void main() {
       });
     }
 
-    test('OpenAI 无工具请求体的固定形状（与改造前逐字一致）', () async {
+    // 2026-12 起 chat 一律流式（拍板 pr4327-ask1）：比改造前多了 `stream` 与流末
+    // 用量块请求，其余逐字不变。
+    test('OpenAI 无工具请求体的固定形状（工具调用改造前的形状 + 流式字段）', () async {
       final List<String> raw = <String>[];
       final AiChatClient client = AiChatClient(
         rateLimiter: AiRateLimiter(),
@@ -736,7 +738,8 @@ void main() {
       );
       expect(
         raw.single,
-        '{"model":"m","messages":[{"role":"system","content":"s"},'
+        '{"model":"m","stream":true,"stream_options":{"include_usage":true},'
+        '"messages":[{"role":"system","content":"s"},'
         '{"role":"user","content":"u"},{"role":"assistant","content":"a"}],'
         '"max_tokens":10}',
       );

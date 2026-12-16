@@ -4,6 +4,7 @@
 /// `FushiSyncServer` 的 middleware 统一做（与其它 `/api/*` 同一道门）。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fushi_engine/ai/ai_relay.dart';
@@ -30,6 +31,10 @@ bool readInterconnectAiRelayEnabled(PrefStore? prefs) {
   if (raw is String) return raw.toLowerCase() != 'false';
   return true;
 }
+
+/// shelf_io 的「不缓冲输出」上下文键：应答体每一块写出即发。也是 gzip 中间件
+/// 放过流式应答的判据（`FushiSyncServer._gzipTextMiddleware`）。
+const String kShelfIoBufferOutput = 'shelf.io.buffer_output';
 
 shelf.Response _json(Map<String, Object?> body) => shelf.Response.ok(
   jsonEncode(body),
@@ -71,12 +76,63 @@ Future<shelf.Response> handleAiRelayRequest(
   if (reqPath == kAiRelayProvidersPath) {
     return _json(service.providersReply());
   }
-  try {
-    return _json(await service.chatReply(body));
-  } on FormatException {
-    return _json(const <String, Object?>{
-      'ok': false,
-      'error': kAiRelayBadRequest,
-    });
+  return _heartbeatJson((Future<void> cancelled) async {
+    try {
+      return await service.chatReply(body, cancelled: cancelled);
+    } on FormatException {
+      return const <String, Object?>{'ok': false, 'error': kAiRelayBadRequest};
+    }
+  });
+}
+
+/// 心跳字节：JSON 前导空白，任何 JSON 解析器都跳过。
+const List<int> _kHeartbeat = <int>[0x20];
+
+/// 边算边回的 JSON 应答：应答头与第一个心跳立刻发出，之后每
+/// [kAiRelayHeartbeatInterval] 一个空格，[compute] 完成时写 JSON 本体收尾。请求方
+/// 据此按「多久没收到字节」判活（见 `ai_relay.dart` 文件头），不必猜主机要算多久。
+///
+/// 请求方断开（应答体订阅被取消）时 `cancelled` 完成，[compute] 应放弃在途的上游
+/// 请求。`shelf.io.buffer_output: false` 让每个心跳立即上线；同一标记也让 gzip 中间件
+/// 放过这个应答（压缩要攒齐整个体，心跳就到不了）。
+shelf.Response _heartbeatJson(
+  Future<Map<String, Object?>> Function(Future<void> cancelled) compute,
+) {
+  final Completer<void> cancelled = Completer<void>();
+  Timer? heartbeat;
+  late final StreamController<List<int>> out;
+  void stop() {
+    heartbeat?.cancel();
+    if (!cancelled.isCompleted) cancelled.complete();
   }
+
+  out = StreamController<List<int>>(
+    onListen: () {
+      out.add(_kHeartbeat);
+      heartbeat = Timer.periodic(
+        kAiRelayHeartbeatInterval,
+        (_) => out.add(_kHeartbeat),
+      );
+      compute(cancelled.future).then<void>(
+        (Map<String, Object?> reply) {
+          heartbeat?.cancel();
+          if (out.isClosed) return;
+          out.add(utf8.encode(jsonEncode(reply)));
+          out.close().ignore();
+        },
+        onError: (Object error, StackTrace stack) {
+          heartbeat?.cancel();
+          if (out.isClosed) return;
+          out.addError(error, stack);
+          out.close().ignore();
+        },
+      );
+    },
+    onCancel: stop,
+  );
+  return shelf.Response.ok(
+    out.stream,
+    headers: const <String, String>{'Content-Type': 'application/json'},
+    context: const <String, Object>{kShelfIoBufferOutput: false},
+  );
 }
