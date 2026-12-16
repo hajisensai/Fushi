@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1000,
+ "count": 1002,
  "settings": [
   {
    "key": "appearance.language",
@@ -13135,9 +13135,42 @@
       "en": "Cover",
       "zh-CN": "封面"
      }
+    },
+    {
+     "value": "image",
+     "label": {
+      "en": "Image",
+      "zh-CN": "图片"
+     }
     }
    ],
    "default": "mv"
+  },
+  {
+   "key": "music.lyrics_backdrop_image",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Background image",
+    "zh-CN": "背景图片"
+   },
+   "path": {
+    "en": "Music › Lyrics › Lyrics › Lyrics page background",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 歌词页背景"
+   },
+   "description": {
+    "en": "Use a picture of your own as the lyrics page background",
+    "zh-CN": "用自己的图片作歌词页背景"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "path",
+     "help": "图片文件（png / jpg / webp / gif / bmp，绝对路径）；不给 = 移除当前背景图",
+     "required": false,
+     "path": true
+    }
+   ]
   },
   {
    "key": "music.lyrics_backdrop_animate",
@@ -13199,16 +13232,29 @@
       "en": "Mesh gradient",
       "zh-CN": "网格渐变"
      }
-    },
-    {
-     "value": "classic",
-     "label": {
-      "en": "Classic",
-      "zh-CN": "经典"
-     }
     }
    ],
    "default": "pixi"
+  },
+  {
+   "key": "music.lyrics_backdrop_blur",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Background blur",
+    "zh-CN": "背景模糊"
+   },
+   "path": {
+    "en": "Music › Lyrics › Lyrics › Lyrics page background",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 歌词页背景"
+   },
+   "description": {
+    "en": "Blur of the cover and image backgrounds; 0% shows the picture as it is",
+    "zh-CN": "封面与图片背景的模糊强度，0% 为不模糊"
+   },
+   "min": 0.0,
+   "max": 200.0,
+   "default": 100.0
   },
   {
    "key": "music.lyrics_backdrop_saturation",

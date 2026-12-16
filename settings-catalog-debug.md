@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1000 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1002 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -537,9 +537,11 @@ How to read this:
 | `music.lyrics_syllable_highlight` | Word-by-word highlight | 逐字高亮 | Lyrics › Lyrics › Layout | bool |  | `true` | When lyrics have word timing, light up each word as it is sung; off lights the whole line at once |
 | `music.desktop_lyrics` | Desktop lyrics | 桌面歌词 | Lyrics › Lyrics › Elsewhere | bool |  | `false` | Show the current lyric line in a floating always-on-top window while music plays |
 | `music.lyrics_media_session` | Lyrics on the lock screen | 锁屏显示歌词 | Lyrics › Lyrics › Elsewhere | bool |  | `true` | Show the current line as the subtitle of the media notification and lock screen |
-| `music.lyrics_backdrop_kind` | Background | 背景 | Lyrics › Lyrics › Lyrics page background | choice | `mv`, `fluid`, `cover` | `mv` | The MV plays only for tracks that have one; other tracks use the fluid style below |
+| `music.lyrics_backdrop_kind` | Background | 背景 | Lyrics › Lyrics › Lyrics page background | choice | `mv`, `fluid`, `cover`, `image` | `mv` | The MV plays only for tracks that have one; other tracks use the fluid style below |
+| `music.lyrics_backdrop_image` | Background image | 背景图片 | Lyrics › Lyrics › Lyrics page background | action |  |  | Use a picture of your own as the lyrics page background |
 | `music.lyrics_backdrop_animate` | Background motion | 背景动效 | Lyrics › Lyrics › Lyrics page background | choice | `true`, `false` | `true` |  |
-| `music.lyrics_backdrop_style` | Fluid style | 流体样式 | Lyrics › Lyrics › Lyrics page background | choice | `pixi`, `meshGradient`, `classic` | `pixi` | Switch the fluid background algorithm of the lyrics page |
+| `music.lyrics_backdrop_style` | Fluid style | 流体样式 | Lyrics › Lyrics › Lyrics page background | choice | `pixi`, `meshGradient` | `pixi` | Switch the fluid background algorithm of the lyrics page |
+| `music.lyrics_backdrop_blur` | Background blur | 背景模糊 | Lyrics › Lyrics › Lyrics page background | number | 0.0 – 200.0 | `100.0` | Blur of the cover and image backgrounds; 0% shows the picture as it is |
 | `music.lyrics_backdrop_saturation` | Background saturation | 背景饱和度 | Lyrics › Lyrics › Lyrics page background | number | 50.0 – 200.0 | `100.0` | Saturation of the lyrics page's fluid background; adjust it if the lyrics are hard to read on a background that is too bright or too dark |
 | `music.visualizer_mode` | Animated lyrics style | 歌词动画样式 | Lyrics › Lyrics › Animation | choice | `luminous`, `mindscape`, `fume`, `partita`, `cappella`, `claddagh`, `monet`, `diorama`, `pendolo`, `sonnet`, `tempera`, `lumiere`, `nebbia`, `metaphor`, `hanabi`, `machi`, `tilt`, `still` | `luminous` |  |
 | `music.visualizer_random` | Random style for each song | 每首歌随机样式 | Lyrics › Lyrics › Animation | bool |  | `false` | Switches to a different animation style when the song changes |
