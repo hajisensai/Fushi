@@ -620,9 +620,17 @@ jobs:
     # key 带 runner ImageVersion（镜像决定 vcpkg 修订与工具链 = 决定 ABI hash，
     # 常量 key 会让另一镜像永远冷编且命中即不回存）；distfile 目录第二层兜
     # 「新镜像上线那一次必然冷编」的高危外网取件。
+    - name: Prepare the Gradle NDK
+      id: gradle_ndk
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_java.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
+      timeout-minutes: 10
+      env:
+        FUSHI_CI_EFFECT: none
+      run: bash ci/ensure_android_ndk.sh
+
     - name: Resolve vcpkg cache identity
       id: vcpkg_cache_id
-      if: ${{ !cancelled() && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
+      if: ${{ !cancelled() && steps.gradle_ndk.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       env:
         FUSHI_CI_EFFECT: none
       shell: bash
@@ -647,7 +655,7 @@ jobs:
     # 任何 miss（没有、过期、非可信来源、SHA256SUMS 不符、下载失败）都回落到现编。
     - name: Resolve native artifact store names (Android)
       id: native_store
-      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
+      if: ${{ !cancelled() && steps.gradle_ndk.outcome == 'success' && steps.checkout.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
       env:
         FUSHI_CI_EFFECT: none
       # 名字配方只在 .github/actions/native-store-names/names.sh 写一次（与桌面 / PR 各端

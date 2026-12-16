@@ -279,6 +279,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
       LocalGate.jsBehaviorTests,
     ),
     'Decide whether the Android release verify build is needed': _setup,
+    'Prepare the Gradle NDK': _setup,
     'Android JVM unit tests (:app:testDebugUnitTest)': GateCoverage.ciOnly(
       _androidToolchain,
     ),

@@ -737,6 +737,14 @@ jobs:
           echo "::notice title=R8 verify skipped::no Android / native / plugin / pubspec change in this PR"
         fi
 
+    - name: Prepare the Gradle NDK
+      id: gradle_ndk
+      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true') }}
+      timeout-minutes: 10
+      env:
+        FUSHI_CI_EFFECT: none
+      run: bash ci/ensure_android_ndk.sh
+
     # Android JVM 单测（fushi/android/app/src/test：环形缓冲、OCR 版面、AnkiDroid 线程归属……）
     # 以前没有任何 workflow 执行，flutter build apk 也不跑它们，回归只能等用户撞上。这里跑
     # :app:testDebugUnitTest，红了整个 job 红（不加 continue-on-error / `|| true`）。
@@ -746,7 +754,7 @@ jobs:
     # merge<Variant>JniLibFolders 上，这一步不经过它，所以不需要先备 Android 库。
     # -Ptarget-platform=android-arm64 与下面的 arm64 验证构建同一口径。守卫：fushi/test/build/android_jvm_unit_tests_ci_guard_test.dart。
     - name: Android JVM unit tests (:app:testDebugUnitTest)
-      if: ${{ !cancelled() && steps.pubget.outcome == 'success' && (github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true') }}
+      if: ${{ !cancelled() && steps.gradle_ndk.outcome == 'success' && steps.pubget.outcome == 'success' && (github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true') }}
       working-directory: fushi
       run: |
         set -euo pipefail
@@ -760,7 +768,7 @@ jobs:
     # host-test-libs 同源（native-store-names/names.sh）。
     - name: Build the required Android libraries (arm64-v8a)
       id: android_libs
-      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && steps.checkout.outcome == 'success' }}
+      if: ${{ !cancelled() && steps.gradle_ndk.outcome == 'success' && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && steps.checkout.outcome == 'success' }}
       uses: ./.github/actions/android-native-libs
       with:
         abis: arm64-v8a
