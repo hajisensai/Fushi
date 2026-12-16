@@ -1101,22 +1101,21 @@ Future<SchedEndpoint> schedLaunchDaemon({
       hash: hash,
       log: log,
     );
-    final (int child, SchedSpawnWay way) = await schedSpawnDetached(
-      schedVmExecutable(dart),
-      <String>[
-        build.dill.path,
-        ...schedServeArgs(
-          stateDir: stateDir,
-          hash: hash,
-          resources: build.resources,
-          environment: environment,
-          heavyDir: heavyDir,
-          idleExit: idleExit,
-          private: private,
-        ),
-      ],
-      workingDirectory: stateDir.absolute.path,
-    );
+    final (
+      int child,
+      SchedSpawnWay way,
+    ) = await schedSpawnDetached(schedVmExecutable(dart), <String>[
+      build.dill.path,
+      ...schedServeArgs(
+        stateDir: stateDir,
+        hash: hash,
+        resources: build.resources,
+        environment: environment,
+        heavyDir: heavyDir,
+        idleExit: idleExit,
+        private: private,
+      ),
+    ], workingDirectory: stateDir.absolute.path);
     log?.call('sched: started the scheduler (pid $child, ${way.name})');
     while (true) {
       final SchedEndpoint? ep = SchedEndpoint.read(stateDir);

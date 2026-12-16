@@ -39,8 +39,9 @@ void main() {
     heavyDir = Directory('${tmp.path}/heavy')..createSync();
     File('${toolDir.path}/sched.dart').writeAsStringSync('void main() {}\n');
     Directory('${toolDir.path}/sched').createSync();
-    File('${toolDir.path}/sched/sched_generation.json')
-        .writeAsStringSync('{"generation": 1}\n');
+    File(
+      '${toolDir.path}/sched/sched_generation.json',
+    ).writeAsStringSync('{"generation": 1}\n');
     // 工作区的 package_config：导出时改写成绝对路径放进导出目录。
     File('${repo.path}/.dart_tool/package_config.json')
       ..createSync(recursive: true)
