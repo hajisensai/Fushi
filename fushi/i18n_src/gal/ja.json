@@ -161,6 +161,8 @@
   "gal_line_tts_voice_use_default_hint": "この個別設定を削除し、次の段階の設定に戻します",
   "gal_line_tts_volume": "TTS 音量",
   "gal_mining_animated_format": "ゲームカードのアニメーション形式",
+  "gal_mining_animated_original": "Keep game animations at source resolution",
+  "gal_mining_animated_original_hint": "Skip resizing. The selected format still compresses frames. Cards can be much larger and slower to encode.",
   "gal_mining_audio_mode": "ゲームカードの例文音声",
   "gal_mining_audio_mode_auto": "自動",
   "gal_mining_audio_mode_fixed_length": "固定長",

@@ -142,7 +142,9 @@ class GalWindowAnimationFrames {
   /// 序列里的帧数（≥ 2；不足 2 帧时采样直接返回 null）。
   final int count;
   final int fps;
-  final int maxWidth;
+
+  /// null 保留窗口采样分辨率。
+  final int? maxWidth;
 
   /// 第一帧：采样时它就在 capture lease 之内抓取，是「这句台词当时的画面」。动图编码
   /// 失败时拿它降级成静图，而不是到编码失败那一刻再去抓当前窗口——那时画面可能早已
@@ -169,7 +171,7 @@ Future<GalWindowAnimationFrames?> sampleWindowAnimationFrames({
   int frames = 10,
   int intervalMs = 120,
   int fps = 8,
-  int maxWidth = 480,
+  int? maxWidth = 480,
   GalHookCaptureLeaseFactory? captureLeaseFactory,
   GalWindowFrameCapture capture = WindowCaptureChannel.captureWindow,
   GalAnimationTempDirectoryFactory createTempDirectory =
@@ -402,7 +404,7 @@ Future<GalWindowAnimatedCapture?> captureWindowGifBytes({
   int frames = 10,
   int intervalMs = 120,
   int fps = 8,
-  int maxWidth = 480,
+  int? maxWidth = 480,
   // 动图编码格式。默认 [MiningAnimatedFormat.gif] = 旧行为逐字等价（未传的既有调用点
   // 与测试不受影响）。
   MiningAnimatedFormat format = MiningAnimatedFormat.gif,
@@ -448,17 +450,23 @@ List<String> buildGalWindowAnimatedArgs({
   required String inputPattern,
   required String outputPath,
   required int fps,
-  required int maxWidth,
+  required int? maxWidth,
   // 反馈 ZxyIMK-C5V：true = 只播放一次。见 [animatedLoopArgs]（与视频 cue 动图同一处）。
   bool playOnce = false,
 }) {
   final bool isGif = format == MiningAnimatedFormat.gif;
-  final String scale = isGif
-      ? 'scale=$maxWidth:-1:flags=lanczos'
-      : 'scale=$maxWidth:-2:flags=lanczos';
-  final String filter = isGif
-      ? 'fps=$fps,$scale,split[a][b];[a]palettegen[p];[b][p]paletteuse'
-      : 'fps=$fps,$scale';
+  // 输入速率保留采样时钟。降级时只改输出速率，避免把整句慢放。
+  final int outputFps = format.capFps(fps);
+  final List<String> filters = <String>[
+    'fps=$outputFps',
+    if (maxWidth != null)
+      'scale=${format.capWidth(maxWidth)}:${isGif ? -1 : -2}:flags=lanczos'
+    else if (!isGif)
+      // 奇数尺寸只补边，不缩放原图。
+      'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+    if (isGif) 'split[a][b];[a]palettegen[p];[b][p]paletteuse',
+  ];
+  final String filter = filters.join(',');
   return <String>[
     '-y',
     '-framerate',

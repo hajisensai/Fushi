@@ -1347,6 +1347,17 @@ List<SettingsItem> _galItems() => <SettingsItem>[
     write: (SettingsContext c, MiningAnimatedFormat v) =>
         c.prefs.setGalMiningAnimatedFormat(v),
   ),
+  SettingsSwitchItem(
+    id: 'card_creation.anki.gal_mining_animated_original',
+    title: t.gal_mining_animated_original,
+    subtitle: t.gal_mining_animated_original_hint,
+    icon: FushiIcons.image,
+    visible: _galSupported,
+    defaultValue: false,
+    value: (SettingsContext c) => c.prefs.galMiningAnimatedOriginal,
+    onChanged: (SettingsContext c, bool v) =>
+        c.prefs.setGalMiningAnimatedOriginal(v),
+  ),
   _stillFormatChoice(
     id: 'card_creation.anki.gal_mining_still_format',
     title: t.gal_mining_still_format,

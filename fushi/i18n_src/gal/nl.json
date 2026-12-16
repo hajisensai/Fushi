@@ -161,6 +161,8 @@
   "gal_line_tts_voice_use_default_hint": "Deze afwijking verwijderen en terugvallen op het volgende niveau",
   "gal_line_tts_volume": "TTS-volume",
   "gal_mining_animated_format": "Gamekaart-animatieformaat",
+  "gal_mining_animated_original": "Keep game animations at source resolution",
+  "gal_mining_animated_original_hint": "Skip resizing. The selected format still compresses frames. Cards can be much larger and slower to encode.",
   "gal_mining_audio_mode": "Zinsaudio voor gamekaarten",
   "gal_mining_audio_mode_auto": "Automatisch",
   "gal_mining_audio_mode_fixed_length": "Vaste lengte",

@@ -43,7 +43,7 @@ void main() {
     WidgetTester tester, {
     required List<Map<String, String>> mined,
     required List<Map<String, String>> actions,
-    required List<(int, Map<String, String>)> updated,
+    required List<(AnkiNoteHandle, Map<String, String>)> updated,
     List<Map<String, String>>? queued,
     QueuedOverwriteReply queueReply = const QueuedOverwriteReply(
       accepted: true,
@@ -85,7 +85,7 @@ void main() {
                   },
               onUpdateEntry:
                   (AnkiNoteHandle note, Map<String, String> fields) async {
-                    updated.add((note.noteId, fields));
+                    updated.add((note, fields));
                     return MinePopupResult(ankiConnect: true, note: note);
                   },
               onQueueOverwrite: queued == null
@@ -114,7 +114,7 @@ void main() {
       tester,
       mined: mined,
       actions: <Map<String, String>>[],
-      updated: <(int, Map<String, String>)>[],
+      updated: <(AnkiNoteHandle, Map<String, String>)>[],
     );
     harness.mode = _ClickMode.mineEntry;
 
@@ -159,7 +159,7 @@ void main() {
       tester,
       mined: mined,
       actions: <Map<String, String>>[],
-      updated: <(int, Map<String, String>)>[],
+      updated: <(AnkiNoteHandle, Map<String, String>)>[],
     );
     harness.mode = _ClickMode.mineEntry;
     await tester.runAsync(
@@ -186,7 +186,7 @@ void main() {
       tester,
       mined: <Map<String, String>>[],
       actions: actions,
-      updated: <(int, Map<String, String>)>[],
+      updated: <(AnkiNoteHandle, Map<String, String>)>[],
     );
     harness.mode = _ClickMode.minedCardAction;
     final bool clicked =
@@ -213,8 +213,8 @@ void main() {
   testWidgets('updateEntry（绿 ✓ 覆写）：覆盖项同样并进 fields', (
     WidgetTester tester,
   ) async {
-    final List<(int, Map<String, String>)> updated =
-        <(int, Map<String, String>)>[];
+    final List<(AnkiNoteHandle, Map<String, String>)> updated =
+        <(AnkiNoteHandle, Map<String, String>)>[];
     final DictionaryPopupWebViewState state = await pumpPopup(
       tester,
       mined: <Map<String, String>>[],
@@ -230,7 +230,8 @@ void main() {
       ),
     );
     expect(updated, hasLength(1));
-    expect(updated.single.$1, 42);
+    expect(updated.single.$1.noteId, 42);
+    expect(updated.single.$1.collection, 'test');
     expect(
       MiningRequestOverrides.readFrom(updated.single.$2)?.audioStartDeltaMs,
       -250,
@@ -247,7 +248,7 @@ void main() {
       tester,
       mined: <Map<String, String>>[],
       actions: <Map<String, String>>[],
-      updated: <(int, Map<String, String>)>[],
+      updated: <(AnkiNoteHandle, Map<String, String>)>[],
       queued: queued,
     );
     harness.mode = _ClickMode.queueOverwrite;
@@ -284,7 +285,7 @@ void main() {
       tester,
       mined: <Map<String, String>>[],
       actions: actions,
-      updated: <(int, Map<String, String>)>[],
+      updated: <(AnkiNoteHandle, Map<String, String>)>[],
       queued: queued,
       queueReply: const QueuedOverwriteReply(
         settled: QueuedOverwriteSettled.landed,
@@ -321,7 +322,7 @@ void main() {
       tester,
       mined: <Map<String, String>>[],
       actions: <Map<String, String>>[],
-      updated: <(int, Map<String, String>)>[],
+      updated: <(AnkiNoteHandle, Map<String, String>)>[],
     );
     final Object? reply = await tester.runAsync(
       () => harness.handlers['queueOverwrite']!(<dynamic>[harness.entryFields]),
@@ -376,7 +377,11 @@ class _MineHarness {
         await handlers['minedCardAction']!(<dynamic>[entryFields]);
       case _ClickMode.updateEntry:
         await handlers['updateEntry']!(<dynamic>[
-          <String, Object?>{'noteId': 42, 'fields': entryFields},
+          <String, Object?>{
+            'noteId': 42,
+            'noteCollection': 'test',
+            'fields': entryFields,
+          },
         ]);
       case _ClickMode.queueOverwrite:
         lastReply = await handlers['queueOverwrite']!(<dynamic>[entryFields]);

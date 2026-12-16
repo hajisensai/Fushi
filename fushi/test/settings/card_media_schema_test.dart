@@ -29,6 +29,8 @@ void main() {
   // 新增的行不曾有旧 ctl 键。
   const String subtitleId =
       'card_creation.anki.video_mining_screenshot_subtitles';
+  const String original = 'card_creation.anki.gal_mining_animated_original';
+  const Set<String> withoutLegacyAlias = <String>{subtitleId, original};
 
   /// 子页的全部行（手写面板的原始行序）。
   const List<String> ids = <String>[
@@ -52,6 +54,7 @@ void main() {
     'card_creation.anki.gal_mining_image_mode',
     'card_creation.anki.gal_mining_clip_format',
     'card_creation.anki.gal_mining_animated_format',
+    original,
     'card_creation.anki.gal_mining_still_format',
     'card_creation.anki.gal_mining_audio_mode',
     'card_creation.anki.gal_mining_audio_seconds',
@@ -126,7 +129,9 @@ void main() {
       for (final CtlBodyPage page in buildCtlBodyPages())
         for (final SettingsItem item in page.items) item.id,
     };
-    for (final String id in ids.where((String id) => id != subtitleId)) {
+    for (final String id in ids.where(
+      (String id) => !withoutLegacyAlias.contains(id),
+    )) {
       final String legacy = id.replaceFirst(
         'card_creation.anki.',
         'card_creation.anki.cli.',
@@ -139,7 +144,9 @@ void main() {
   testWidgets('旧 ctl 键与新键在设置索引里落到同一行', (WidgetTester tester) async {
     await captureContext(tester);
     final Map<String, SettingsIndexEntry> index = buildSettingsIndex(settings);
-    for (final String id in ids.where((String id) => id != subtitleId)) {
+    for (final String id in ids.where(
+      (String id) => !withoutLegacyAlias.contains(id),
+    )) {
       final SettingsIndexEntry entry = requireSettingsIndexEntry(index, id);
       expect(
         requireSettingsIndexEntry(
@@ -173,13 +180,28 @@ void main() {
     }
   });
 
-  testWidgets('galgame 六行只在 Windows 可见', (WidgetTester tester) async {
+  testWidgets('游戏动图原画默认关闭，设置写回后独立于清晰度档', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await memoryPrefs(tester);
+    await captureContext(tester, prefs: prefs);
+    final SettingsSwitchItem item =
+        rows(mediaPage()).singleWhere((SettingsItem i) => i.id == original)
+            as SettingsSwitchItem;
+    expect(item.value(settings), isFalse);
+    final int tier = prefs.miningImageQuality;
+    await tester.runAsync(() async {
+      await item.onChanged(settings, true);
+    });
+    expect(item.value(settings), isTrue);
+    expect(prefs.miningImageQuality, tier);
+  });
+
+  testWidgets('galgame 七行只在 Windows 可见', (WidgetTester tester) async {
     await captureContext(tester);
     final List<SettingsItem> gal = <SettingsItem>[
       for (final SettingsItem i in rows(mediaPage()))
         if (i.id.startsWith('card_creation.anki.gal_')) i,
     ];
-    expect(gal, hasLength(6));
+    expect(gal, hasLength(7));
     for (final HostPlatform platform in HostPlatform.values) {
       debugHostPlatformOverride = platform;
       for (final SettingsItem item in gal) {

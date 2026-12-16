@@ -161,6 +161,8 @@
   "gal_line_tts_voice_use_default_hint": "إزالة هذا التجاوز والرجوع إلى المستوى التالي",
   "gal_line_tts_volume": "مستوى صوت TTS",
   "gal_mining_animated_format": "صيغة الرسوم المتحركة لبطاقة اللعبة",
+  "gal_mining_animated_original": "Keep game animations at source resolution",
+  "gal_mining_animated_original_hint": "Skip resizing. The selected format still compresses frames. Cards can be much larger and slower to encode.",
   "gal_mining_audio_mode": "صوت الجملة في بطاقة اللعبة",
   "gal_mining_audio_mode_auto": "تلقائي",
   "gal_mining_audio_mode_fixed_length": "طول ثابت",

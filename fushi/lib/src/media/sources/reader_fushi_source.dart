@@ -1189,13 +1189,11 @@ class ReaderFushiSource extends ReaderMediaSource {
           OnlineMangaLibraryEntry.tryParse(bookRow.sourceMetadata) != null;
       if (keepFiles) {
         try {
-          final EpubBookRow relocated =
-              await OnlineMangaLibraryService.relocateBookDirectory(
-                db,
-                bookRow,
-                layout: await DownloadRoot.current(),
-              );
-          await writeOnlineMangaShelfSidecar(relocated);
+          await OnlineMangaLibraryService.relocateBookDirectory(
+            db,
+            bookRow,
+            layout: await DownloadRoot.current(),
+          );
         } on StorageReadonlyException {
           // 只读不是「删除失败」：原样交给调用面按只读提示 / 回包。
           rethrow;
@@ -1207,17 +1205,6 @@ class ReaderFushiSource extends ReaderMediaSource {
           );
           return DeleteBookResult.failure(e.toString());
         }
-      }
-
-      if (deleteStatistics) {
-        await deleteBookStatistics(
-          db: db,
-          title: bookRow?.title ?? srt!.title,
-          mediaKeys: <String>[
-            bookKey,
-            for (final SrtBook book in srtBooks) book.uid,
-          ],
-        );
       }
 
       // 跨端删除墓碑键：两端键不同的书写**对端键**（BUG-3443 同类）——经互联收下的
@@ -1237,9 +1224,30 @@ class ReaderFushiSource extends ReaderMediaSource {
 
       // TODO-1195 part B: a user shelf delete records a tombstone so a later
       // backup MERGE import never resurrects this book from an old backup.
-      // 条件撤销必须在级联删除的事务里重读身份和阅读状态。磁盘清理只在提交之后做。
+      // 保留下载时，最终侧车与删行必须是同一事务。刷新先完成就读最新行；
+      // 删行先完成，后来的刷新读不到行，不得再把旧快照写回去。
+      Future<int> removeRow() async {
+        if (deleteStatistics) {
+          await deleteBookStatistics(
+            db: db,
+            title: bookRow?.title ?? srt!.title,
+            mediaKeys: <String>[
+              bookKey,
+              for (final SrtBook book in srtBooks) book.uid,
+            ],
+          );
+        }
+
+        return db.deleteEpubBook(bookKey, tombstone: true);
+      }
+
+      Future<int> removeBook() => keepFiles
+          ? removeOnlineMangaKeepingDownloads(db, bookKey, removeRow)
+          : removeRow();
+
+      // 条件撤销的身份与阅读状态必须在同一事务中核实，再执行任何统计或书架行删除。
       final int? deletedRows = !ifUnread
-          ? await db.deleteEpubBook(bookKey, tombstone: true)
+          ? await removeBook()
           : await db.transaction<int?>(() async {
               if (ifBookUid == null ||
                   ifImportedAt == null ||
@@ -1251,7 +1259,7 @@ class ReaderFushiSource extends ReaderMediaSource {
                   )) {
                 return null;
               }
-              return db.deleteEpubBook(bookKey, tombstone: true);
+              return removeBook();
             });
       if (deletedRows == null) return const DeleteBookResult.superseded();
 

@@ -161,6 +161,8 @@
   "gal_line_tts_voice_use_default_hint": "Supprimer ce remplacement et revenir au niveau suivant",
   "gal_line_tts_volume": "Volume du TTS",
   "gal_mining_animated_format": "Format d'animation de carte de jeu",
+  "gal_mining_animated_original": "Keep game animations at source resolution",
+  "gal_mining_animated_original_hint": "Skip resizing. The selected format still compresses frames. Cards can be much larger and slower to encode.",
   "gal_mining_audio_mode": "Audio de phrase des cartes de jeu",
   "gal_mining_audio_mode_auto": "Automatique",
   "gal_mining_audio_mode_fixed_length": "Durée fixe",

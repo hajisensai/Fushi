@@ -1176,6 +1176,7 @@ class _AppGameCtlHost implements GameCtlHost {
       addTitleTag: _prefs.autoAddBookNameToTags,
       imageMode: mining.imageMode,
       animatedFormat: mining.animatedFormat,
+      originalResolution: _prefs.galMiningAnimatedOriginal,
       stillFormat: mining.stillFormat,
       clipFormat: mining.clipFormat,
       audioLimit: mining.audioLimit,

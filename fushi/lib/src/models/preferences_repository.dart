@@ -5723,6 +5723,14 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  bool get galMiningAnimatedOriginal =>
+      prefOf<bool>('gal_mining_animated_original', false);
+
+  Future<void> setGalMiningAnimatedOriginal(bool value) async {
+    await setPref('gal_mining_animated_original', value);
+    notifyListeners();
+  }
+
   MiningAnimatedFormat get galMiningAnimatedFormat =>
       MiningAnimatedFormat.fromWireName(
         prefOrNull<String>('gal_mining_animated_format'),

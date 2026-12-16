@@ -161,6 +161,8 @@
   "gal_line_tts_voice_use_default_hint": "이 개별 설정을 제거하고 다음 단계로 넘어갑니다",
   "gal_line_tts_volume": "TTS 음량",
   "gal_mining_animated_format": "게임 카드 애니메이션 형식",
+  "gal_mining_animated_original": "Keep game animations at source resolution",
+  "gal_mining_animated_original_hint": "Skip resizing. The selected format still compresses frames. Cards can be much larger and slower to encode.",
   "gal_mining_audio_mode": "게임 카드 문장 오디오",
   "gal_mining_audio_mode_auto": "자동",
   "gal_mining_audio_mode_fixed_length": "고정 길이",

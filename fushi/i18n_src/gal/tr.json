@@ -161,6 +161,8 @@
   "gal_line_tts_voice_use_default_hint": "Bu geçersiz kılmayı kaldır ve bir sonraki düzeye geri dön",
   "gal_line_tts_volume": "TTS ses düzeyi",
   "gal_mining_animated_format": "Oyun kartı animasyon formatı",
+  "gal_mining_animated_original": "Keep game animations at source resolution",
+  "gal_mining_animated_original_hint": "Skip resizing. The selected format still compresses frames. Cards can be much larger and slower to encode.",
   "gal_mining_audio_mode": "Oyun kartı cümle sesi",
   "gal_mining_audio_mode_auto": "Otomatik",
   "gal_mining_audio_mode_fixed_length": "Sabit uzunluk",

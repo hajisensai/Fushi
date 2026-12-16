@@ -18,6 +18,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_browse_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_term_status_bridge.dart';
+import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart' show SrsExtensionApi;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/srs/srs_change_note_type.dart';
@@ -109,9 +110,14 @@ Future<bool> srsPushNoteEditor(
   NavigatorState? navigator,
   String noteId, {
   List<Override> overrides = const <Override>[],
+  @visibleForTesting Future<void> Function()? bringToFront,
   @visibleForTesting Widget Function(String noteId)? pageBuilder,
 }) async {
   if (navigator == null || !navigator.mounted) return false;
+  // 外部查词的 ↗ 与复习徽标都经此处。编辑页已打开也要唤回主窗。
+  await (bringToFront ??
+      DesktopLookupService.instance.bringMainWindowToFront)();
+  if (!navigator.mounted) return false;
   if (!_srsOpenNoteEditors.add(noteId)) return true;
   final Widget Function(String) build =
       pageBuilder ?? (String id) => SrsNoteEditorPage(noteId: id);
