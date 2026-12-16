@@ -27,18 +27,12 @@ import '../../tool/test_flow/comprehensive_test_matrix.dart';
 import '../../tool/test_flow/host_native_libs.dart';
 import '../../tool/test_flow/step_processes.dart';
 import '../helpers/real_until.dart';
+import '../helpers/windows_step_child.dart';
 
 /// Whether [pid] is a live process (a zombie is not).
 bool _alive(int pid) {
   if (Platform.isWindows) {
-    final ProcessResult r = Process.runSync('tasklist', <String>[
-      '/FI',
-      'PID eq $pid',
-      '/NH',
-      '/FO',
-      'CSV',
-    ]);
-    return '${r.stdout}'.contains('"$pid"');
+    return windowsStepChildAlive(pid);
   }
   final ProcessResult r = Process.runSync('ps', <String>[
     '-o',
@@ -67,10 +61,8 @@ List<String> _leaver(String pidFile) => Platform.isWindows
         '-NoProfile',
         '-NonInteractive',
         '-Command',
-        r"$c = Start-Process ping -ArgumentList '-n','300','127.0.0.1' "
-            r'-PassThru -WindowStyle Hidden; '
-            "Set-Content -Path '$pidFile' -Value \$c.Id; "
-            r'Write-Output $c.Id',
+        "${startWindowsSleeper}Set-Content -Path '$pidFile' -Value \$child.Id; "
+            r'Write-Output $child.Id',
       ]
     : <String>[
         'sh',
