@@ -12,7 +12,8 @@
 // 要真进程跑服务端用 `support/built_cli.dart` 的 `buildFushiServerCli`（`dart build cli`，
 // native assets 随产物的 `bundle/lib/`）；别的要开库的子进程同样先 `dart build cli --target`
 // （如 fushi_core 的 `buildOpenProcessExecutable`）。不碰 native asset 的小脚本（持锁、打印隔离、
-// 峰值 RSS worker）可以裸跑 `dart <脚本>`，但不许用 `dart run`：它跑完会把共享映射留成悬空。
+// 峰值 RSS worker）经各包 `test/support/compiled_script.dart` 编成 kernel 快照再跑（见下面第二条），
+// 也不许用 `dart run`：它跑完会把共享映射留成悬空。
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -64,4 +65,72 @@ void main() {
       expect(offenders, isEmpty);
     },
   );
+
+  // 同类第二条：裸跑 `dart <脚本>.dart` 时子进程每起一次都要从源码编整条 import 图（持锁脚本
+  // 本机空闲约 15 秒、CI 上超过 30 秒），这笔编译落在用例 30 秒默认预算里就是超时伪红；超时
+  // 的用例体还会接着跑，连带后面的用例一起红（BUG-6218）。脚本子进程一律经各包
+  // `test/support/compiled_script.dart` 在 setUpAll 里编成 kernel 快照再起；直接拿 Dart VM
+  // 起进程只许出现在它和 `dart build cli` 的两个出口里。
+  test('包测试起 Dart 脚本子进程一律经 compiled_script.dart 的 kernel 快照', () {
+    final Directory packages = Directory(
+      p.normalize(p.join(Directory.current.path, '..')),
+    );
+    const List<String> owners = <String>[
+      'fushi_core',
+      'fushi_engine',
+      'fushi_server',
+    ];
+    final List<String> copies = <String>[
+      for (final String pkg in owners)
+        File(
+          p.join(packages.path, pkg, 'test', 'support', 'compiled_script.dart'),
+        ).readAsStringSync(),
+    ];
+    for (int i = 1; i < copies.length; i++) {
+      expect(
+        copies[i],
+        copies.first,
+        reason:
+            '${owners[i]}/test/support/compiled_script.dart 与 ${owners.first} 的那份不一致：三份要逐字节相同',
+      );
+    }
+
+    // 允许直接拿 Dart VM 起进程的文件：快照助手本身，与 `dart build cli` 的两个出口。
+    const Set<String> allowed = <String>{
+      'compiled_script.dart',
+      'built_cli.dart',
+      'concurrent_open.dart',
+    };
+    final RegExp vmCall = RegExp(r'(?<![\w.])dartExecutable\(\)');
+    final RegExp definition = RegExp(r'String\s+dartExecutable\(\)');
+    final RegExp resolvedSpawn = RegExp(
+      r'Process\.(?:run|start)\(\s*Platform\.resolvedExecutable',
+    );
+    final List<String> offenders = <String>[];
+    int scanned = 0;
+    for (final FileSystemEntity pkg in packages.listSync()) {
+      final Directory test = Directory(p.join(pkg.path, 'test'));
+      if (pkg is! Directory || !test.existsSync()) continue;
+      for (final FileSystemEntity e in test.listSync(recursive: true)) {
+        if (e is! File || !e.path.endsWith('.dart')) continue;
+        final String name = p.basename(e.path);
+        if (name == 'jit_subprocess_native_assets_guard_test.dart') continue;
+        scanned++;
+        final String text = e.readAsStringSync();
+        final int calls =
+            vmCall.allMatches(text).length - definition.allMatches(text).length;
+        final String rel = p.relative(e.path, from: packages.path);
+        if (calls > 0 && !allowed.contains(name)) {
+          offenders.add('$rel: 直接拿 Dart VM 起进程（脚本子进程用 compiledDartScript）');
+        }
+        if (resolvedSpawn.hasMatch(text)) {
+          offenders.add(
+            '$rel: Process.run/start(Platform.resolvedExecutable …)（脚本子进程用 compiledDartScript）',
+          );
+        }
+      }
+    }
+    expect(scanned, greaterThan(100), reason: '目录枚举没扫到包测试，守卫失效');
+    expect(offenders, isEmpty);
+  });
 }

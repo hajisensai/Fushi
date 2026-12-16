@@ -98,6 +98,8 @@ void main() {
   });
 
   group('large EPUBs are read entry by entry, not into memory', () {
+    final CompiledDartScript worker = compiledDartScript(_kWorkerScript);
+
     // 2 GiB 以上的纯图 EPUB 漫画：旧实现 `readAsBytesSync` 整本读入，再把每个条目
     // 解压缓存在 ArchiveFile 上做 CRC——峰值≈文件体积 + 全部解压内容。这里用一个
     // 512 MiB 的全零条目（压缩后约 0.5 MB），旧实现会让峰值 RSS 多出 ≥ 512 MiB。
@@ -121,10 +123,11 @@ void main() {
     test('parseSyncFromPath streams entries to disk', () async {
       final String out = p.join(tmp.path, 'out_big');
 
-      final PeakRssReport report = await runPeakRssWorker(
-        _kWorkerScript,
-        <String>['parse', big.path, out],
-      );
+      final PeakRssReport report = await runPeakRssWorker(worker, <String>[
+        'parse',
+        big.path,
+        out,
+      ]);
 
       expect(
         report.growth,
@@ -135,10 +138,10 @@ void main() {
     });
 
     test('readTitleSync only inflates container.xml and the OPF', () async {
-      final PeakRssReport report = await runPeakRssWorker(
-        _kWorkerScript,
-        <String>['title', big.path],
-      );
+      final PeakRssReport report = await runPeakRssWorker(worker, <String>[
+        'title',
+        big.path,
+      ]);
 
       expect(report.extra['title'], 't');
       expect(
@@ -147,9 +150,10 @@ void main() {
         reason: 'peak RSS ${report.baseline} -> ${report.peak}',
       );
     });
-    // 每条用例都起一个全新 Dart VM（从源码 JIT 编 EPUB 解析器）再解压 / 落盘 512 MiB，
-    // 量的是峰值内存、不是耗时；package:test 默认的 30 秒单测上限是给进程内用例的，
-    // CI 分片并发时这一套稳定超过它（run 48061244317 的超时）。按这组的实际工作量给上限。
+    // 每条用例都起一个全新 Dart VM 再解压 / 落盘 512 MiB，量的是峰值内存、不是耗时；
+    // package:test 默认的 30 秒单测上限是给进程内用例的，CI 分片并发时这一套超过它
+    // （run 48061244317 的超时）。当时子进程还要从源码 JIT 编 EPUB 解析器，现在改跑
+    // setUpAll 里编好的快照（BUG-6218），这个上限只剩解压落盘那部分工作量在用。
   }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('intact EPUB still parses', () {

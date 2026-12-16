@@ -3,6 +3,7 @@
 import 'dart:io';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -300,5 +301,92 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('进度出口：原生侧边解边写，结束时等于统计', () {
+    final FfcArchiveProgress progress = FfcArchiveProgress.create();
+    expect((progress.files, progress.bytes), (0, 0));
+    final FfcArchiveExtractStats stats = ffcArchiveExtractSync(
+      _fixture('plain.7z'),
+      p.join(tmp.path, 'progress'),
+      // 另一个 isolate 按地址包一层再传给解包，这里走同一条路。
+      progress: FfcArchiveProgress.attach(progress.address),
+    );
+    expect(stats.files, 4);
+    expect((progress.files, progress.bytes), (stats.files, stats.bytes));
+    progress.dispose();
+    progress.dispose();
+    expect(() => progress.files, throwsA(isA<InvariantError>()));
+    expect(() => FfcArchiveProgress.attach(0), throwsA(isA<ContractError>()));
+  });
+
+  test('取消标志已置位 → NativeCallCancelled', () {
+    final FfcCancelFlag cancel = FfcCancelFlag.create()..cancel();
+    addTearDown(cancel.dispose);
+    expect(
+      () => ffcArchiveExtractSync(
+        _fixture('plain.zip'),
+        p.join(tmp.path, 'cancelled'),
+        cancel: cancel,
+      ),
+      throwsA(isA<NativeCallCancelled>()),
+    );
+  });
+
+  group('软件包（software_package.zip：可执行文件 + 普通文件 + 相对符号链接）', () {
+    final String package = _fixture('software_package.zip');
+
+    test('导入链路的缺省：跳过符号链接、不写权限位', () {
+      final String out = p.join(tmp.path, 'import');
+      final FfcArchiveExtractStats stats = ffcArchiveExtractSync(package, out);
+      expect(stats.files, 2);
+      expect(File(p.join(out, 'engine', 'run')).existsSync(), isTrue);
+      expect(
+        FileSystemEntity.typeSync(
+          p.join(out, 'engine', 'lib', 'libfoo.so'),
+          followLinks: false,
+        ),
+        FileSystemEntityType.notFound,
+      );
+      if (!Platform.isWindows) {
+        expect(
+          File(p.join(out, 'engine', 'run')).statSync().mode & 0x49, // 0o111
+          0,
+          reason: '不可信的包不还原可执行位',
+        );
+      }
+    });
+
+    test('按软件包解：Unix 上还原可执行位与符号链接，Windows 上两样都没有', () {
+      final String out = p.join(tmp.path, 'software');
+      final FfcArchiveExtractStats stats = ffcArchiveExtractSync(
+        package,
+        out,
+        restoreUnixMode: true,
+        restoreSymlinks: true,
+      );
+      final String link = p.join(out, 'engine', 'lib', 'libfoo.so');
+      if (Platform.isWindows) {
+        expect(stats.files, 2);
+        expect(
+          FileSystemEntity.typeSync(link, followLinks: false),
+          FileSystemEntityType.notFound,
+        );
+        return;
+      }
+      expect(stats.files, 3);
+      expect(
+        File(p.join(out, 'engine', 'run')).statSync().mode & 0x1ff, // 0o777
+        0x1ed, // 0o755
+      );
+      expect(
+        File(p.join(out, 'engine', 'lib', 'libfoo.so.1')).statSync().mode &
+            0x1ff,
+        0x1a4, // 0o644
+      );
+      expect(FileSystemEntity.isLinkSync(link), isTrue);
+      expect(Link(link).targetSync(), 'libfoo.so.1');
+      expect(File(link).readAsStringSync(), 'elf');
+    });
   });
 }

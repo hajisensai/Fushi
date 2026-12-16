@@ -167,6 +167,102 @@ void main() {
     });
   });
 
+  group('BUG-6213 已知非 CJK 内容在 WebView 里钉拉丁 face', () {
+    test('Windows：英文 / 法文 / 俄文正文链首是拉丁 face，不含任何 CJK face', () {
+      for (final String lang in <String>['en', 'en-US', 'fr', 'ru']) {
+        expect(
+          contentFontFamilyCss(
+            languageTag: lang,
+            platform: TargetPlatform.windows,
+            style: CjkFontStyle.serif,
+          ),
+          '"Times New Roman", serif',
+          reason: lang,
+        );
+        expect(
+          contentFontFamilyCss(
+            languageTag: lang,
+            platform: TargetPlatform.windows,
+          ),
+          '"Segoe UI", sans-serif',
+          reason: lang,
+        );
+      }
+    });
+
+    test('用户字体仍在最前，拉丁 face 排在 CJK 兜底之前', () {
+      final List<String> chain = contentFontFamilies(
+        languageTag: 'en',
+        platform: TargetPlatform.windows,
+        style: CjkFontStyle.serif,
+        customFamilies: <String>['Noto Serif JP'],
+        latinFaceForNonCjk: true,
+      );
+      expect(chain.first, 'Noto Serif JP');
+      expect(chain[1], 'Times New Roman');
+      expect(chain.indexOf('Yu Mincho'), greaterThan(1));
+    });
+
+    test('CJK 语言、语言未知、und 与非 Windows 平台不变', () {
+      expect(
+        contentFontFamilyCss(
+          languageTag: 'ja',
+          platform: TargetPlatform.windows,
+          style: CjkFontStyle.serif,
+        ),
+        isNot(contains('Times New Roman')),
+      );
+      for (final String? lang in <String?>[null, '', 'und', 'mul']) {
+        expect(
+          contentFontFamilyCss(
+            languageTag: lang,
+            platform: TargetPlatform.windows,
+            style: CjkFontStyle.serif,
+          ),
+          isEmpty,
+          reason: '$lang',
+        );
+      }
+      for (final TargetPlatform p in <TargetPlatform>[
+        TargetPlatform.macOS,
+        TargetPlatform.iOS,
+        TargetPlatform.android,
+        TargetPlatform.linux,
+      ]) {
+        expect(
+          contentFontFamilyCss(
+            languageTag: 'en',
+            platform: p,
+            style: CjkFontStyle.serif,
+          ),
+          isEmpty,
+          reason: '$p',
+        );
+      }
+    });
+
+    test('Flutter 侧（contentFontFamilies 默认）不加拉丁 face', () {
+      expect(
+        contentFontFamilies(
+          languageTag: 'en',
+          platform: TargetPlatform.windows,
+        ),
+        isEmpty,
+      );
+    });
+
+    test('isKnownNonCjkLanguage', () {
+      expect(isKnownNonCjkLanguage('en'), isTrue);
+      expect(isKnownNonCjkLanguage('fr-CA'), isTrue);
+      expect(isKnownNonCjkLanguage('ja'), isFalse);
+      expect(isKnownNonCjkLanguage('zh-Hant'), isFalse);
+      expect(isKnownNonCjkLanguage('ko'), isFalse);
+      expect(isKnownNonCjkLanguage(null), isFalse);
+      expect(isKnownNonCjkLanguage(' '), isFalse);
+      expect(isKnownNonCjkLanguage('und'), isFalse);
+    });
+  });
+
   group('contentFontFamilyCss', () {
     test('空链 → 空串（调用方据此整条声明都不写）', () {
       expect(

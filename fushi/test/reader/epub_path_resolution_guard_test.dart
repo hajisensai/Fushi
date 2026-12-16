@@ -807,7 +807,7 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       },
   'lib/src/media/manga/reader/page/manga_page_resource_server.dart':
       <String, _Use>{
-        'MangaPageResourceServer.interceptRequest': _Use(<String>[
+        'MangaPageResourceServer._interceptPage': _Use(<String>[
           r"startsWith('/img/')",
         ], _httpRoute),
       },

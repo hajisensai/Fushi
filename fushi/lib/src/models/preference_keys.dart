@@ -620,7 +620,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // double（默认 1.0，0.5–2.0）：歌词页流体背景饱和度倍数。
   'music_lyrics_backdrop_saturation',
   // String（默认 'pixi'，只在手选时落库；无行 = 跟出厂默认）：歌词页流体背景算法
-  // pixi / mesh / classic（MusicLyricsBackdropStyle.prefValue）。
+  // pixi / mesh / classic / image（MusicLyricsBackdropStyle.prefValue；image = 自选背景图）。
   'music_lyrics_backdrop_style',
   // bool（默认 true）：旧版「模糊非当前行」开关（GitHub #3354）。已由三态键
   // `music_lyrics_inactive_lines`（app_pref_keys.dart）取代，只在新键没有行时兼容读取

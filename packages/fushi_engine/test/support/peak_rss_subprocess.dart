@@ -8,29 +8,12 @@
 // worker 一侧用 `peak_rss_worker_kit.dart` 的 [measurePeakRss]。
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 
-import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
-/// 跑子进程用的 Dart VM。`dart test` 下就是 [Platform.resolvedExecutable]；包测试
-/// 走 `flutter test` 时它是 `flutter_tester`，配套的 VM 在同一份 Flutter SDK 的
-/// `bin/cache/dart-sdk/bin/` 下，沿祖先目录找。找不到就抛错，不静默跳过。
-String dartExecutable() {
-  final File self = File(Platform.resolvedExecutable);
-  final String name = p.basename(self.path).toLowerCase();
-  if (name == 'dart' || name == 'dart.exe') return self.path;
-  final String exe = Platform.isWindows ? 'dart.exe' : 'dart';
-  for (
-    Directory dir = self.parent;
-    dir.parent.path != dir.path;
-    dir = dir.parent
-  ) {
-    final File candidate = File(p.join(dir.path, 'dart-sdk', 'bin', exe));
-    if (candidate.existsSync()) return candidate.path;
-  }
-  throw StateError('找不到 Dart VM：${self.path} 不是 dart，祖先目录下也没有 dart-sdk');
-}
+import 'compiled_script.dart';
+
+export 'compiled_script.dart' show CompiledDartScript, compiledDartScript;
 
 /// 一次 worker 的测量：[baseline] 是被测操作开始前子进程的峰值 RSS，[peak] 是
 /// 操作（含各个检查点）之后的峰值 RSS，单位字节。
@@ -53,18 +36,15 @@ class PeakRssReport {
   int get growth => peak - baseline;
 }
 
-/// 在全新子进程里跑 [workerScript]（相对包根目录或绝对路径），[args] 原样传入，
-/// 取回 worker 最后一行 stdout 的 JSON。worker 非零退出就让测试失败并带上输出。
+/// 在全新子进程里跑 [worker]（[compiledDartScript] 在声明期登记、`setUpAll` 里编好的快照），
+/// [args] 原样传入，取回 worker 最后一行 stdout 的 JSON。worker 非零退出就让测试失败并带上
+/// 输出。跑快照而不是源码：子进程里不再有前端编译，既不占用例的时间预算（BUG-6218），也
+/// 不让编译器的内存高峰混进 worker 的基线。
 Future<PeakRssReport> runPeakRssWorker(
-  String workerScript,
+  CompiledDartScript worker,
   List<String> args,
 ) async {
-  final Uri? config = await Isolate.packageConfig;
-  final ProcessResult result = await Process.run(dartExecutable(), <String>[
-    if (config != null) '--packages=${config.toFilePath()}',
-    workerScript,
-    ...args,
-  ]);
+  final ProcessResult result = await worker.run(args);
   expect(
     result.exitCode,
     0,

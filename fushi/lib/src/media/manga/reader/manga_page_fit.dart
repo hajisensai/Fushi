@@ -47,6 +47,7 @@ import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:fushi/src/diagnostics/manga_page_diag.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
@@ -289,6 +290,7 @@ bool? mangaFitNeedsTranscode(
   final ({int width, int height, FfcImageFormat format})? head =
       FushiComputeImage.instance.probe(prefix);
   if (head == null) return null;
+  MangaPageDiag.noteHead(head.width, head.height);
   if (head.format == FfcImageFormat.gif) return false;
   return mangaFitTargetFor(
         sourceWidth: head.width,

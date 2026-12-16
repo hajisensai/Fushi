@@ -749,8 +749,16 @@ body::after {
       columnGapPx: columnGapPx,
     );
 
+    // BUG-6213：内容语言已知且不是 CJK（英文书）时，请求东亚字符的比例宽度变体
+    // （OpenType `pwid`）。默认字体链已给拉丁 face（[contentFontFamilyCss]），这一条
+    // 管的是用户把正文字体设成 CJK 字体再读英文书：’ “ ” ‘ 在 CJK 字体里默认是全角
+    // 字形（「don’ t」），支持 `pwid` 的字体（思源 / Noto CJK 等）会换成比例字形。
+    // 拉丁字体没有这个特性、不受影响；CJK 书与语言未知时不注入。
+    final String eastAsianWidthCss = isKnownNonCjkLanguage(contentLanguage)
+        ? ' font-variant-east-asian: proportional-width;'
+        : '';
     final String textSpacingCss =
-        'line-height: ${settings.lineHeight} !important;';
+        'line-height: ${settings.lineHeight} !important;$eastAsianWidthCss';
 
     // 正文字重。只声明在 `body` 上，靠继承覆盖正文——不下放到 `p`/`*`，因为 UA
     // 样式表给 `<strong>`/`<b>` 的是相对值 `bolder`：挂在 body 上时加粗仍相对用户

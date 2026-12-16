@@ -27,6 +27,49 @@ void main() {
     expect(lines.length, lessThan(100));
   });
 
+  test('a child\'s lines: one write per event-loop turn, under the cap, '
+      'nothing after close', () async {
+    final Directory dir = Directory.systemTemp.createTempSync('bounded-log-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final File f = File('${dir.path}/run.log');
+    final BoundedLogLines log = BoundedLogLines(f, maxBytes: 400)
+      ..add('first')
+      ..add('second');
+    // Pending until the turn ends: a burst is one append, not one per line.
+    expect(f.existsSync(), isFalse);
+    await Future<void>.delayed(Duration.zero);
+    expect(f.readAsLinesSync(), <String>['first', 'second']);
+    for (int i = 0; i < 200; i++) {
+      log.add('line $i');
+      if (i.isEven) await Future<void>.delayed(Duration.zero);
+    }
+    log
+      ..add('last')
+      ..close()
+      ..add('after close');
+    await Future<void>.delayed(Duration.zero);
+    final List<String> lines = f.readAsLinesSync();
+    expect(f.lengthSync(), lessThanOrEqualTo(400 + 20));
+    expect(lines.last, 'last');
+    for (final String l in lines) {
+      expect(l, matches(RegExp(r'^(line \d+|last)$')));
+    }
+  });
+
+  test(
+    'a lost write of a child\'s lines goes to onError, not to the caller',
+    () {
+      final Directory dir = Directory.systemTemp.createTempSync('bounded-log-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      // A directory where the file should be: every append fails.
+      final List<FileSystemException> errors = <FileSystemException>[];
+      BoundedLogLines(File(dir.path), onError: errors.add)
+        ..add('x')
+        ..close();
+      expect(errors, hasLength(1));
+    },
+  );
+
   test('state-directory logs append through appendBoundedLog only', () {
     // Every `FileMode.append` under tool/ is the capped append itself, a lock
     // file opened in append mode (never written), or a log of one run's own

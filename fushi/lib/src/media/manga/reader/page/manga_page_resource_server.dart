@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:fushi/src/diagnostics/manga_page_diag.dart';
 import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_fit.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
@@ -91,6 +92,16 @@ final class MangaPageResourceServer {
   /// `shouldInterceptRequest`：只接 `manga.local` 主机，其余交还 WebView。
   Future<WebResourceResponse?> interceptRequest(WebUri url) async {
     if (url.host != kMangaHost) return null;
+    // 在飞数与窗口汇总进内存采样时间轴（拍板台 rResx7cznQ：iOS 4K 图集崩溃缺证据）。
+    MangaPageDiag.begin();
+    try {
+      return await _interceptPage(url);
+    } finally {
+      MangaPageDiag.end();
+    }
+  }
+
+  Future<WebResourceResponse?> _interceptPage(WebUri url) async {
     final String path = url.path;
     if (!path.startsWith('/img/')) return _notFound('unknown path: $path');
     final String? decodedRelative = decodeMangaImagePath(
@@ -104,8 +115,15 @@ final class MangaPageResourceServer {
       try {
         final int? fitWidth = mangaFitWidthOf(url);
         MangaPageBytes? page;
-        Future<Uint8List> loadSource() async =>
-            (page ??= await pageSession.page(pageIndex)).bytes;
+        int sourceBytes = 0;
+        Future<Uint8List> loadSource() async {
+          final Uint8List bytes = (page ??= await pageSession.page(
+            pageIndex,
+          )).bytes;
+          sourceBytes = bytes.length;
+          return bytes;
+        }
+
         // 低清页 AI 超分：URL 带 `sr=` 且结果还在缓存里就以超分图为源（要 `fit=` 的照常按显示宽度
         // 缩放）；结果被淘汰了退回原图并不让 WebView 缓存，重新排队。
         final String? srTag = url.queryParameters[kMangaUpscaleQueryParam];
@@ -121,6 +139,14 @@ final class MangaPageResourceServer {
               () async => srBytes,
               quality: mangaFitQualityOf(url),
               pageIndex: pageIndex,
+            );
+            MangaPageDiag.notePage(
+              kind: srFitted != null
+                  ? MangaPageServe.fitted
+                  : MangaPageServe.raw,
+              sourceBytes: srBytes.length,
+              servedBytes: (srFitted ?? srBytes).length,
+              noFitParam: fitWidth == null,
             );
             return await webViewResponse(
               contentType: 'image/jpeg',
@@ -142,6 +168,13 @@ final class MangaPageResourceServer {
           pageIndex: pageIndex,
           quality: mangaFitQualityOf(url),
         );
+        final Uint8List served = fitted ?? await loadSource();
+        MangaPageDiag.notePage(
+          kind: fitted != null ? MangaPageServe.fitted : MangaPageServe.raw,
+          sourceBytes: sourceBytes,
+          servedBytes: served.length,
+          noFitParam: fitWidth == null,
+        );
         return await webViewResponse(
           contentType: fitted != null
               ? 'image/jpeg'
@@ -154,7 +187,7 @@ final class MangaPageResourceServer {
                 ? 'private, max-age=3600'
                 : 'no-store',
           },
-          data: fitted ?? await loadSource(),
+          data: served,
         );
       } on Object catch (error, stackTrace) {
         ErrorLogService.instance.log('MangaFushiPage.page', error, stackTrace);
@@ -177,10 +210,16 @@ final class MangaPageResourceServer {
       }
       return _notFound('resource not found: $decodedRelative');
     }
+    final int? localFitWidth = mangaFitWidthOf(url);
+    int localSourceBytes = 0;
     final Uint8List? fitted = await _fitPageBytes(
       p.join(imagesDir, decodedRelative),
-      mangaFitWidthOf(url),
-      () => File(filePath).readAsBytes(),
+      localFitWidth,
+      () async {
+        final Uint8List bytes = await File(filePath).readAsBytes();
+        localSourceBytes = bytes.length;
+        return bytes;
+      },
       pageIndex: pageIndex,
       quality: mangaFitQualityOf(url),
     );
@@ -188,6 +227,16 @@ final class MangaPageResourceServer {
       'Access-Control-Allow-Origin': '*',
       'Cache-Control': 'max-age=3600',
     };
+    // 不缩且没读过（URL 没要 fit=）的原图只量文件大小，不为诊断读字节。
+    final int localSourceLength = localSourceBytes > 0
+        ? localSourceBytes
+        : await File(filePath).length();
+    MangaPageDiag.notePage(
+      kind: fitted != null ? MangaPageServe.fitted : MangaPageServe.raw,
+      sourceBytes: localSourceLength,
+      servedBytes: fitted?.length ?? localSourceLength,
+      noFitParam: localFitWidth == null,
+    );
     if (fitted == null) {
       // 不缩的原图：Android 上直接交路径给 WebView 读（BUG-5671），不经 Dart 内存。
       return webViewFileResponse(
@@ -268,6 +317,7 @@ final class MangaPageResourceServer {
             : () => _host.resourcePageOnScreen(pageIndex),
       );
     } on Object catch (error, stackTrace) {
+      MangaPageDiag.noteFitFailed();
       ErrorLogService.instance.log('MangaFushiPage.fitPage', error, stackTrace);
       return null;
     }

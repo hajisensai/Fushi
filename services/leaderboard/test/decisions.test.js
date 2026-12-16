@@ -465,7 +465,7 @@ describe('/dev/decisions', () => {
     expect((await call(env, 'GET', '/dev/decisions.json', { now: NOW })).status).toBe(401);
   });
 
-  it('列表按签名缓存：签名不变不再读 D1，任何写入换签名后读到新内容', async () => {
+  it('列表按签名缓存：签名不变不再读 D1，任何写入换签名后读到新内容（增量见 decisions_list_cache.test.js）', async () => {
     const store = new Map();
     const fakeCache = {
       match: async (k) => (store.has(k) ? new Response(store.get(k)) : undefined),
@@ -497,7 +497,7 @@ describe('/dev/decisions', () => {
       const card = fresh.data.items.find((i) => i.id === 'pr3162a').html;
       expect(card).toContain('悄悄改的标题');
       expect(card).toContain('补充一句');
-      expect(store.size).toBe(2);
+      expect(store.size).toBe(1); // 每个 colo 只存最近一份快照，签名变了以它为底增量读
 
       // 新事项即便 updated_at 比现有最大值还早，rowid 递增也会换签名。
       env.DB.raw.exec(addSql([{ id: 'n3w', title: '新事项', ask: '要不要' }], NOW - 100).sql);

@@ -51,6 +51,12 @@ Duration? ttsParseRetryAfter(String? raw, {DateTime? now}) {
   }
 }
 
+/// 按错误响应的 JSON 正文细分失败（服务端用正文区分「额度用完」与「key 错」这类同一个
+/// HTTP 状态的情况，如 ElevenLabs 额度用完回 401）。返回 null = 按状态码归一
+/// （[ttsFailureForStatus]）。[body] 解析不了时为 null。正文只用来判类，不进日志。
+typedef TtsErrorClassifier =
+    TtsFailure? Function(int status, Object? body, Duration? retryAfter);
+
 /// 非 2xx 错误正文摘要的读取上限（4 KB，只用来识别参数错误码，绝不留存正文）。
 const int kTtsErrorBodyCapBytes = 4096;
 
@@ -150,16 +156,32 @@ Future<List<int>> _readErrorSnippet(HttpClientResponse response) async {
   return bytes.takeBytes();
 }
 
-Future<TtsFailure> _failureForErrorResponse(HttpClientResponse response) async {
+/// 非 2xx 响应 → [TtsFailure] 的唯一路径：有上限地读一次错误正文（[kTtsErrorBodyCapBytes]）
+/// → provider 的 [classify]（如有）→ 通用「不支持的参数」识别 → 按状态码归一。
+Future<TtsFailure> _failureForErrorResponse(
+  HttpClientResponse response,
+  TtsErrorClassifier? classify,
+) async {
   final int status = response.statusCode;
   final Duration? retryAfter = ttsParseRetryAfter(
     response.headers.value(HttpHeaders.retryAfterHeader),
   );
-  final List<int>? errorBody = (status == 400 || status == 422)
+  final List<int>? errorBody =
+      (classify != null || status == 400 || status == 422)
       ? await _readErrorSnippet(response)
       : null;
   if (errorBody == null) {
     await response.drain<void>().catchError((Object _) {});
+  }
+  if (classify != null && errorBody != null) {
+    Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(errorBody, allowMalformed: true));
+    } on FormatException {
+      decoded = null;
+    }
+    final TtsFailure? classified = classify(status, decoded, retryAfter);
+    if (classified != null) return classified;
   }
   return ttsFailureForStatus(
     status,
@@ -192,6 +214,7 @@ TtsFailure ttsFailureForStatus(
   }
   return switch (status) {
     401 || 403 => TtsFailure(TtsFailureCode.unauthorized, 'HTTP $status'),
+    402 => TtsFailure(TtsFailureCode.quotaExceeded, 'HTTP $status'),
     429 => TtsFailure.withRetry(
       TtsFailureCode.rateLimited,
       detail: 'HTTP $status',
@@ -208,7 +231,7 @@ TtsFailure ttsFailureForStatus(
   };
 }
 
-/// 发一个请求，把 2xx 响应体写进 [outputPath]；非 2xx 抛 [TtsFailure]。
+/// 发一个请求，把 2xx 响应体写进 [outputPath]；非 2xx 抛 [TtsFailure]（给了 [classifyError] 先按正文判类）。
 /// 返回写入的字节数。
 Future<int> ttsSendToFile({
   required HttpClient client,
@@ -218,6 +241,7 @@ Future<int> ttsSendToFile({
   required TtsCancelToken cancel,
   Map<String, String> headers = const <String, String>{},
   List<int>? body,
+  TtsErrorClassifier? classifyError,
 }) async {
   cancel.throwIfCancelled();
   HttpClientRequest? request;
@@ -238,7 +262,7 @@ Future<int> ttsSendToFile({
       kTtsRequestTimeout,
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw await _failureForErrorResponse(response);
+      throw await _failureForErrorResponse(response, classifyError);
     }
     final IOSink sink = File(outputPath).openWrite();
     int written = 0;
@@ -289,6 +313,7 @@ Future<Object?> ttsGetJson({
   Map<String, String> headers = const <String, String>{},
   TtsCancelToken? cancel,
   int maxResponseBytes = kTtsMaxResponseBytes,
+  TtsErrorClassifier? classifyError,
 }) async {
   final TtsCancelToken token = cancel ?? TtsCancelToken();
   try {
@@ -298,7 +323,7 @@ Future<Object?> ttsGetJson({
       const Duration(seconds: 30),
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw await _failureForErrorResponse(response);
+      throw await _failureForErrorResponse(response, classifyError);
     }
     token.throwIfCancelled();
     return await _readJsonBody(
@@ -356,6 +381,7 @@ Future<Object?> ttsSendForJson({
   Map<String, String> headers = const <String, String>{},
   List<int>? body,
   int maxResponseBytes = kTtsMaxResponseBytes,
+  TtsErrorClassifier? classifyError,
 }) async {
   cancel.throwIfCancelled();
   HttpClientRequest? request;
@@ -376,7 +402,7 @@ Future<Object?> ttsSendForJson({
       kTtsRequestTimeout,
     );
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw await _failureForErrorResponse(response);
+      throw await _failureForErrorResponse(response, classifyError);
     }
     final Object? decoded = await _readJsonBody(
       response,

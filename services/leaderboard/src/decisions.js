@@ -767,8 +767,12 @@ const DECISION_COLUMNS_SQL = `SELECT d.*, a.nickname AS verdict_nick,
 export const LIST_DECISIONS_SQL = `${DECISION_COLUMNS_SQL}
   ORDER BY d.created_at DESC, d.id LIMIT ${DECISION_LIMITS.listMax}`;
 
+/**
+ * 全部留言（带昵称），给 wrangler 模式的 CLI 用：它按 LIST_DECISIONS_SQL 的事项挑留言（attachNotes），窗口外的自然丢掉。
+ * 不再写成 `decision_id IN (窗口子查询)`：那样要先把事项排一遍、逐条 seek，读量是留言数的近 3 倍。
+ * Worker 端的全量读取见 loadDecisions（昵称另查，读量 = 留言数）。
+ */
 export const LIST_NOTES_SQL = `SELECT n.*, a.nickname AS nick FROM decision_notes n LEFT JOIN accounts a ON a.id = n.account_id
-  WHERE n.decision_id IN (SELECT id FROM decisions ORDER BY created_at DESC, id LIMIT ${DECISION_LIMITS.listMax})
   ORDER BY n.created_at, n.id`;
 
 /**
@@ -806,63 +810,272 @@ export function parseChoices(text) {
 // ---- Worker 端 ----
 
 /**
- * 列表缓存（2026-12-07）：整表列表一次读 ~6500 行（事项 + 每条的 claude_at 子查询 + 留言 + 分享），
- * 处理台每次打开、每个开着的标签页在任何写入后轮询、每个代理经 CLI 拉列表都现算一遍，一天 300+ 次、
- * 占 D1 免费读额度（500 万行 / 天）的六成。列表只是签名的函数（所有写入都会改签名，见 decisionsSig），
- * 所以按签名存进 Cache API（不占 D1），签名不变的读取一律命中；签名变了键就变了，旧条目自然作废。
- * TTL 兜住签名覆盖不到的外部变化（拍板人改昵称、反馈原文被改、分享签发人被降权）。
- * 改了列表行的形状（DECISION_COLUMNS_SQL / 留言 / 分享）就把 LIST_CACHE_VERSION 加一，免得新代码读到旧形状。
+ * 列表缓存（2026-12-07 按签名缓存；2026-12-15 改成签名变了只增量读变化的部分）。
+ *
+ * 为什么要增量：整份列表现算一次读 ~4000 行（LIST_DECISIONS_SQL ~2600：500 条 × 每条的 claude_at / 拍板人 /
+ * 反馈原文 / 阻塞关系子查询；留言 ~1400，旧的窗口子查询写法 ~3900；分享），而处理台几乎每次读取前都有写入（一天 ~200 条留言、
+ * ~130 次 updated_at 变动），只按签名缓存时签名一变整份作废，一天现算 260+ 次、占 D1 免费读额度三成多。
+ *
+ * 机制：每个 colo 的 Cache API 里只存一份「最近快照」（固定键 LIST_CACHE_KEY），带它的签名 sig（n.u.m）、
+ * 种下这条快照链的那次全量读取时刻 full，以及整份行（含留言与分享）。读取时：
+ *  - 快照签名 == 当前签名 → 直接用（不读 D1）；
+ *  - 签名变了 → 以快照为底只读变化：CHANGED_IDS_SQL（新事项 rowid > n、updated_at ≥ u − 回看窗口、
+ *    新留言 id > m 所属的事项）重跑 DECISION_COLUMNS_SQL，新留言追加（按 id 去重），这些事项的分享重读；
+ *    再按 staleDependents 把派生列受它们影响、自己却没被 touch 的行补读一次（正常写路径下为空，见那里的说明）；
+ *    合并后按 created_at DESC, id 重排、截到 listMax。典型一次只读几十行（miniflare 本地 D1 实测 30–50 行，
+ *    703 条事项 / 1418 条留言的规模；签名本身 3 行）；全量刷新每 colo 每 LIST_FULL_REFRESH_MS 至多一次；
+ *  - 没有快照（被逐出 / 首次 / 换版本）、快照的全量已超过 LIST_FULL_REFRESH_MS、或签名倒退 → 全量 loadDecisions。
+ * 增量与全量逐行一致的论证见 deltaDecisions / staleDependents；测试里一串随机写入后每步核对二者 deepEqual。
+ *
+ * 签名覆盖不到、靠 LIST_FULL_REFRESH_MS 兜底的变化（这期间没被 touch 的行最多旧这么久）：拍板人 / 留言人改昵称、
+ * 反馈原文被改、分享签发人被降权、绕过写路径的手工 SQL（含删事项：代码里没有删除路径，删了也只等全量刷新）、
+ * 写入方时钟比已提交的最大 updated_at 落后超过 LIST_UPDATED_LOOKBACK_MS。
+ * 签名只认 rowid / updated_at / 留言 id 递增：事项与留言都不删，事项 created_at / title 都不改（INSERT … DO NOTHING）。
+ * 改了快照形状（DECISION_COLUMNS_SQL / 留言 / 分享 / 快照字段）就把 LIST_CACHE_VERSION 加一。
  */
-const LIST_CACHE_VERSION = 2;
-const LIST_CACHE_SECONDS = 600;
+const LIST_CACHE_VERSION = 3;
+const LIST_CACHE_KEY = `https://decisions-cache.fushi.internal/v${LIST_CACHE_VERSION}/latest`;
+/** 一条快照链最多沿用多久就重新全量读一次（也是签名覆盖不到的外部变化的最长延迟）。 */
+const LIST_FULL_REFRESH_MS = 30 * 60 * 1000;
+/**
+ * updated_at 回看窗口：写入的 updated_at 取写入方的 now，不保证按提交顺序递增（两个请求交错提交、CLI 本机时钟），
+ * 晚提交却带较早 now 的写入在 updated_at > u 下会漏掉。回看 5 分钟只多读这段时间里被改过的几行。
+ */
+const LIST_UPDATED_LOOKBACK_MS = 5 * 60 * 1000;
 
-/** @param {string} sig @returns {string} */
-function listCacheKey(sig) {
-  return `https://decisions-cache.fushi.internal/v${LIST_CACHE_VERSION}/${encodeURIComponent(sig)}`;
+/**
+ * @typedef {{n: number, u: number, m: number}} DecisionsSigParts decisionsSig 的三个分量
+ * @typedef {Record<string, any>} DecisionNoteRow decision_notes 的一行 + nick（留言人昵称）
+ * @typedef {Record<string, any> & {id: string, created_at: number, notes: DecisionNoteRow[], shares: Map<string, string>}} DecisionListRow
+ *   列表的一行：DECISION_COLUMNS_SQL 的列 + 留言（按 created_at, id 升序）+ 有效分享（file_key → token）
+ * @typedef {{sig: string, full: number, rows: DecisionListRow[]}} DecisionListSnapshot
+ */
+
+/**
+ * decisionsSig → 分量；格式不对给 null。
+ * @param {string} sig
+ * @returns {DecisionsSigParts|null}
+ */
+export function parseDecisionsSig(sig) {
+  const p = String(sig).split('.');
+  if (p.length !== 3) return null;
+  const [n, u, m] = p.map(Number);
+  return [n, u, m].every(Number.isSafeInteger) ? { n, u, m } : null;
 }
 
-/** 列表行 → 可 JSON 化（shares 是 Map<file_key, token>）。 */
-function encodeRows(rows) {
-  return JSON.stringify(rows.map((r) => ({ ...r, shares: [...r.shares] })));
+/** @param {DecisionListSnapshot} snap @returns {string} */
+function encodeSnapshot(snap) {
+  return JSON.stringify({ ...snap, rows: snap.rows.map((r) => ({ ...r, shares: [...r.shares] })) });
 }
 
-/** encodeRows 的逆。 */
-function decodeRows(text) {
-  return JSON.parse(text).map((r) => ({ ...r, shares: new Map(r.shares) }));
+/** encodeSnapshot 的逆；坏数据给 null（当没有快照，走全量）。 @param {string} text @returns {DecisionListSnapshot|null} */
+function decodeSnapshot(text) {
+  try {
+    const s = JSON.parse(text);
+    if (!s || typeof s.sig !== 'string' || !Number.isFinite(s.full) || !Array.isArray(s.rows)) return null;
+    return { sig: s.sig, full: s.full, rows: s.rows.map((r) => ({ ...r, shares: new Map(r.shares) })) };
+  } catch {
+    return null;
+  }
 }
 
 /**
- * 最近 listMax 条事项（含留言与有效分享），按签名缓存。
+ * 最近 listMax 条事项（含留言与有效分享）。Cache API 里存最近一份快照，签名变了只增量读变化的部分（见上）。
  * @param {object} env
- * @param {string|null} [sig] 调用方已经取过的 decisionsSig；不传就现取一次
- * @returns {Promise<Array<object>>}
+ * @param {string|null} [sig] 调用方已经取过的 decisionsSig；不传就现取一次（必须在读列表之前取：快照只能标得比内容旧）
+ * @param {number} [now] 当前时刻（ms），判断快照链是否该全量刷新
+ * @returns {Promise<DecisionListRow[]>}
  */
-export async function listDecisions(env, sig = null) {
+export async function listDecisions(env, sig = null, now = Date.now()) {
   const cache = typeof caches !== 'undefined' ? caches.default : null;
   if (!cache) return loadDecisions(env);
-  const key = listCacheKey(sig ?? await decisionsSig(env));
-  const hit = await cache.match(key);
-  if (hit) return decodeRows(await hit.text());
-  const rows = await loadDecisions(env);
-  await cache.put(key, new Response(encodeRows(rows), {
-    headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${LIST_CACHE_SECONDS}` },
+  const cur = sig ?? await decisionsSig(env);
+  const hit = await cache.match(LIST_CACHE_KEY);
+  const snap = hit ? decodeSnapshot(await hit.text()) : null;
+  const fresh = snap && now - snap.full < LIST_FULL_REFRESH_MS;
+  if (fresh && snap.sig === cur) return snap.rows;
+  const from = fresh ? parseDecisionsSig(snap.sig) : null;
+  const to = parseDecisionsSig(cur);
+  // rowid / 留言 id 倒退（库被恢复 / 别的请求刚存了更新的快照而本次签名取得更早）就不拿它当底，全量读。
+  // u 不要求单调：晚提交的写入把持有最大值的那行改回较早的 updated_at 时 MAX 会变小，增量照样从快照的 u 回看。
+  const usable = from && to && to.n >= from.n && to.m >= from.m;
+  const rows = usable ? await deltaDecisions(env, snap.rows, from) : await loadDecisions(env);
+  await cache.put(LIST_CACHE_KEY, new Response(encodeSnapshot({ sig: cur, full: usable ? snap.full : now, rows }), {
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': `max-age=${LIST_FULL_REFRESH_MS / 1000}` },
   }));
   return rows;
 }
 
-/** 不经缓存从 D1 现读列表。 */
-async function loadDecisions(env) {
+/** 留言不联表取昵称（逐条查 accounts 会让读量翻倍），昵称按去重后的账户另查一次。 */
+const ALL_NOTES_SQL = 'SELECT * FROM decision_notes';
+const NOTE_NICKS_SQL = 'SELECT id, nickname FROM accounts WHERE id IN (SELECT value FROM json_each(?1))';
+
+/**
+ * 签名 (n, u, m) 之后变过的事项 id：新事项、updated_at ≥ ?2 的、有新留言的。三段各走 rowid / decisions_updated /
+ * 留言主键的范围扫描，只读变化的行。?2 由调用方减掉回看窗口。
+ */
+const CHANGED_IDS_SQL = `SELECT id FROM decisions WHERE rowid > ?1
+  UNION SELECT id FROM decisions WHERE updated_at >= ?2
+  UNION SELECT decision_id FROM decision_notes WHERE id > ?3`;
+const CHANGED_DECISIONS_SQL = `${DECISION_COLUMNS_SQL} WHERE d.id IN (${CHANGED_IDS_SQL})`;
+const CHANGED_SHARES_SQL = `${LIVE_SHARES_SQL} AND s.decision_id IN (${CHANGED_IDS_SQL})`;
+/** 新留言，加上新事项的全部留言（留言表没有外键，wrangler CLI 能先给还不存在的 id 留言）。新增的少，联表取昵称。 */
+const NEW_NOTES_SQL = `SELECT n.*, a.nickname AS nick FROM decision_notes n LEFT JOIN accounts a ON a.id = n.account_id WHERE n.id > ?1
+  UNION SELECT n.*, a.nickname AS nick FROM decision_notes n LEFT JOIN accounts a ON a.id = n.account_id
+    WHERE n.decision_id IN (SELECT id FROM decisions WHERE rowid > ?2)`;
+const DECISIONS_BY_IDS_SQL = `${DECISION_COLUMNS_SQL} WHERE d.id IN (SELECT value FROM json_each(?1))`;
+
+/**
+ * 留言排序：与 LIST_NOTES_SQL 的 ORDER BY n.created_at, n.id 同序。
+ * @param {DecisionNoteRow} a
+ * @param {DecisionNoteRow} b
+ * @returns {number}
+ */
+function noteOrder(a, b) {
+  return a.created_at - b.created_at || a.id - b.id;
+}
+
+/**
+ * 列表排序：与 LIST_DECISIONS_SQL 的 ORDER BY d.created_at DESC, d.id 同序（id 只含 ASCII，与 BINARY 排序一致）。
+ * @param {{id: string, created_at: number}} a
+ * @param {{id: string, created_at: number}} b
+ * @returns {number}
+ */
+function decisionOrder(a, b) {
+  return b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+
+/**
+ * 不经缓存从 D1 现读列表（全量）。留言整表扫一遍（读量 = 留言数），在 JS 里挑进窗口；
+ * 原来的 `decision_id IN (窗口子查询)` 写法要先排一遍事项、逐条 seek、再逐条联 accounts，读量是留言数的近 3 倍。
+ * @param {object} env
+ * @returns {Promise<DecisionListRow[]>}
+ */
+export async function loadDecisions(env) {
   const [items, notes, shares] = await Promise.all([
     env.DB.prepare(LIST_DECISIONS_SQL).all(),
-    env.DB.prepare(LIST_NOTES_SQL).all(),
+    readAllNotes(env),
     activeDecisionShares(env),
   ]);
   const byId = new Map();
-  for (const n of notes.results || []) {
+  for (const n of notes) {
     if (!byId.has(n.decision_id)) byId.set(n.decision_id, []);
     byId.get(n.decision_id).push(n);
   }
-  return (items.results || []).map((r) => ({ ...r, notes: byId.get(r.id) || [], shares: shares.get(r.id) || new Map() }));
+  return (items.results || []).map((r) => ({
+    ...r, notes: (byId.get(r.id) || []).sort(noteOrder), shares: shares.get(r.id) || new Map(),
+  }));
+}
+
+/**
+ * 全部留言，带 nick（留言人昵称；没有账户或账户已删为 null，与 LEFT JOIN 同义）。
+ * @param {object} env
+ * @returns {Promise<DecisionNoteRow[]>}
+ */
+async function readAllNotes(env) {
+  const notes = (await env.DB.prepare(ALL_NOTES_SQL).all()).results || [];
+  const ids = [...new Set(notes.map((n) => n.account_id).filter((a) => a != null))];
+  const nicks = new Map();
+  if (ids.length) {
+    for (const a of (await env.DB.prepare(NOTE_NICKS_SQL).bind(JSON.stringify(ids)).all()).results || []) nicks.set(a.id, a.nickname);
+  }
+  return notes.map((n) => ({ ...n, nick: n.account_id != null && nicks.has(n.account_id) ? nicks.get(n.account_id) : null }));
+}
+
+/**
+ * 以快照 base（签名 since 时的列表）为底，只读之后变化的部分，得到与 loadDecisions 逐行相同的列表。
+ *
+ * 每列为什么在增量下仍对（「变了的行」= CHANGED_IDS_SQL 选中的，整行重跑 DECISION_COLUMNS_SQL）：
+ *  - d.* 本身：所有写 decisions 的语句都刷新 updated_at（SET_VERDICT / CLOSE / 附件 / 分享 touch / 挂与解等待 /
+ *    RELEASE_PARENTS / TOUCH_BLOCKER），新事项 rowid 递增 → 都在变了的行里。
+ *  - claude_at：只随该事项的新留言变；新留言 id > m 所属事项在变了的行里（加留言不刷新 updated_at，靠这一段）。
+ *  - blocked_title：= 所等事项的标题。本行的 blocked_on 变了本行就被 touch；被等的那条标题不改，
+ *    但它若是新插入的（原来不存在，标题为 null）或标题与快照不同，staleDependents 补读本行。
+ *  - blocking：= 等本条的未结父项。父项挂上 / 解除 / 结单 / 被子项结单释放时，写路径都 touch 了本条
+ *    （BLOCK_ON 带 TOUCH_DECISION、UNBLOCK 带 TOUCH_DECISION、结单带 TOUCH_BLOCKER、释放父项时本条自己在结单），
+ *    即便如此 staleDependents 仍按「变了的父项」的新旧 blocked_on 核一遍，不依赖 touch。
+ *  - 留言：只增不改不删，按 id > m 追加、按 id 去重（快照内容可能比它的签名新，重复读到的不会重复加）；
+ *    新事项另读它的全部留言。
+ *  - 分享：签发（真的新建时）、撤销都 touch 事项 → 变了的行的分享重读，其余沿用快照。
+ *  - verdict_nick / 留言 nick / feedback_*：外部表，只随本行被 touch 时刷新，其余靠全量刷新兜底。
+ * 窗口：created_at 不改、事项不删，窗口外的旧事项永远进不了窗口，所以合并后按同一顺序截到 listMax 就是全量的窗口；
+ * 变了但在窗口外的行排在快照全部行之后，截断时自然掉出（连同它不完整的留言）。
+ * @param {object} env
+ * @param {DecisionListRow[]} base
+ * @param {DecisionsSigParts} since
+ * @returns {Promise<DecisionListRow[]>}
+ */
+async function deltaDecisions(env, base, since) {
+  const changedArgs = [since.n, since.u - LIST_UPDATED_LOOKBACK_MS, since.m];
+  const [changedRes, notesRes, sharesRes] = await Promise.all([
+    env.DB.prepare(CHANGED_DECISIONS_SQL).bind(...changedArgs).all(),
+    env.DB.prepare(NEW_NOTES_SQL).bind(since.m, since.n).all(),
+    env.DB.prepare(CHANGED_SHARES_SQL).bind(...changedArgs).all(),
+  ]);
+  /** @type {Map<string, Record<string, any>>} */
+  const changed = new Map((changedRes.results || []).map((r) => [r.id, r]));
+  const extra = staleDependents(base, changed);
+  if (extra.length) {
+    for (const r of (await env.DB.prepare(DECISIONS_BY_IDS_SQL).bind(JSON.stringify(extra)).all()).results || []) changed.set(r.id, r);
+  }
+
+  const shares = new Map();
+  for (const s of sharesRes.results || []) {
+    if (!shares.has(s.decision_id)) shares.set(s.decision_id, new Map());
+    shares.get(s.decision_id).set(s.file_key, s.token);
+  }
+  const ids = new Set((changedRes.results || []).map((r) => r.id));
+  /** @type {Map<string, DecisionListRow>} */
+  const rows = new Map(base.map((r) => [r.id, r]));
+  for (const r of changed.values()) {
+    const prev = rows.get(r.id);
+    // 只有 CHANGED_IDS 选中的行重读了分享；staleDependents 补读的行自己没被 touch，分享沿用快照。
+    rows.set(r.id, {
+      ...r,
+      notes: prev ? prev.notes : [],
+      shares: ids.has(r.id) ? shares.get(r.id) || new Map() : prev ? prev.shares : new Map(),
+    });
+  }
+  /** @type {Map<string, Map<number, DecisionNoteRow>>} */
+  const added = new Map();
+  for (const n of notesRes.results || []) {
+    if (!rows.has(n.decision_id)) continue;
+    if (!added.has(n.decision_id)) added.set(n.decision_id, new Map(rows.get(n.decision_id).notes.map((x) => [x.id, x])));
+    added.get(n.decision_id).set(n.id, n);
+  }
+  for (const [id, notes] of added) rows.set(id, { ...rows.get(id), notes: [...notes.values()].sort(noteOrder) });
+  return [...rows.values()].sort(decisionOrder).slice(0, DECISION_LIMITS.listMax);
+}
+
+/**
+ * 快照里自己没变、派生列却受变了的行影响的行（要补读）。正常写路径都会 touch 两端，这里通常为空；
+ * 它让增量的正确性不依赖每条写路径都记得 touch。
+ *  - blocking（等本条的未结父项 [{id, title}]）：快照里列着的父项变了，且不再「未结、仍等本条、同标题」；
+ *    或变了的未结父项现在等本条，而快照的 blocking 里没有它（或标题不同）。
+ *  - blocked_title：本条所等的那条变了且标题与快照不同（含所等的那条是新插入的）。
+ * 只看快照里的行：窗口外的行不出现在结果里。
+ * @param {DecisionListRow[]} base
+ * @param {Map<string, Record<string, any>>} changed
+ * @returns {string[]}
+ */
+function staleDependents(base, changed) {
+  const byId = new Map(base.map((r) => [r.id, r]));
+  const out = new Set();
+  for (const p of changed.values()) {
+    if (p.state !== 'open' || !p.blocked_on || changed.has(p.blocked_on)) continue;
+    const t = byId.get(p.blocked_on);
+    if (t && !parseBlocking(t.blocking).some((e) => e.id === p.id && e.title === p.title)) out.add(t.id);
+  }
+  for (const x of base) {
+    if (changed.has(x.id)) continue;
+    const parentMoved = parseBlocking(x.blocking).some((e) => {
+      const p = changed.get(e.id);
+      return p && !(p.state === 'open' && p.blocked_on === x.id && p.title === e.title);
+    });
+    const target = x.blocked_on ? changed.get(x.blocked_on) : null;
+    if (parentMoved || (target && target.title !== x.blocked_title)) out.add(x.id);
+  }
+  return [...out];
 }
 
 /** 行的当前决定，写成表单 v 的形式（'' 表示未拍）。乐观锁拿它和提交方的 base 比。 */
@@ -1176,7 +1389,7 @@ export async function getDecision(env, id) {
 /**
  * 整个拍板台的变化签名：最大事项 rowid + 最晚 updated_at + 最大留言 id。任何写入（新事项、拍板、留言、结单、
  * 附件、分享）都会改变它（事项与留言都不删；新事项 rowid 递增，其余写入都刷新 updated_at）。
- * 客户端轮询时带上次的签名，没变就不回列表；它也是列表缓存的键。三项都走索引（迁移 0032），每次只读几行。
+ * 客户端轮询时带上次的签名，没变就不回列表；它也标着列表快照对应的版本（增量从它往后读，见 listDecisions）。三项都走索引（迁移 0032），每次只读几行。
  * @returns {Promise<string>}
  */
 export async function decisionsSig(env) {

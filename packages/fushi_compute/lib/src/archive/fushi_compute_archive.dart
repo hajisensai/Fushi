@@ -4,6 +4,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
+import 'package:fushi_failures/fushi_failures.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
 import '../fushi_compute_library.dart';
@@ -42,7 +43,9 @@ typedef _ExtractC =
       Size,
       Uint64,
       Uint64,
+      Uint32,
       Pointer<Uint32>,
+      Pointer<Uint64>,
       Pointer<Uint64>,
       Pointer<Uint64>,
     );
@@ -58,7 +61,9 @@ typedef _ExtractDart =
       int,
       int,
       int,
+      int,
       Pointer<Uint32>,
+      Pointer<Uint64>,
       Pointer<Uint64>,
       Pointer<Uint64>,
     );
@@ -206,6 +211,73 @@ final class FfcArchiveExtractStats {
   final int bytes;
 }
 
+/// 跨 isolate 的解包进度：原生内存里的两个 `u64`（已写出文件数、字节数），交给
+/// [ffcArchiveExtractSync] 的 `progress`，原生侧边解边更新。
+///
+/// 用法与 [FfcCancelFlag] 相同：调用方 isolate [FfcArchiveProgress.create]，把 [address] 交给
+/// 后台 isolate，后台 [FfcArchiveProgress.attach] 后传给解包；调用方随时读 [files] / [bytes]
+/// （定时器里读，不需要回调跨 isolate）。内存归 [create] 的那一方，解包调用返回之后才能
+/// [dispose]。读是不加锁的快照，只用来显示进度。
+final class FfcArchiveProgress {
+  FfcArchiveProgress._(this._cells, {required bool owned}) : _owned = owned;
+
+  /// 新建一块清零的进度（调用方负责 [dispose]）。
+  factory FfcArchiveProgress.create() =>
+      FfcArchiveProgress._(calloc<Uint64>(2), owned: true);
+
+  /// 在另一个 isolate 里包住 [create] 出来的那块（同一进程，按 [address]）。不持有内存。
+  factory FfcArchiveProgress.attach(int address) {
+    if (address == 0) {
+      throw ContractError('FfcArchiveProgress.attach: address is 0');
+    }
+    return FfcArchiveProgress._(
+      Pointer<Uint64>.fromAddress(address),
+      owned: false,
+    );
+  }
+
+  final Pointer<Uint64> _cells;
+  final bool _owned;
+  bool _disposed = false;
+
+  /// 原生内存地址，交给别的 isolate 的 [FfcArchiveProgress.attach]。
+  int get address {
+    _checkAlive();
+    return _cells.address;
+  }
+
+  /// 已写出的文件数（含符号链接）。
+  int get files {
+    _checkAlive();
+    return _cells[0];
+  }
+
+  /// 已写出的字节数。
+  int get bytes {
+    _checkAlive();
+    return _cells[1];
+  }
+
+  /// 释放内存（幂等）。只有 [create] 出来的那一方能调，且须在用到它的调用都返回之后。
+  void dispose() {
+    if (!_owned) {
+      throw InvariantError('attached archive progress does not own memory');
+    }
+    if (_disposed) return;
+    _disposed = true;
+    calloc.free(_cells);
+  }
+
+  void _checkAlive() {
+    if (_disposed)
+      throw InvariantError('FfcArchiveProgress used after dispose');
+  }
+}
+
+/// `ffc_archive_extract` 的 `flags` 位（与 archive.rs 的 `extract_flags` 同值）。
+const int _flagUnixMode = 1;
+const int _flagSymlinks = 1 << 1;
+
 /// 归档调用的失败 → 失败类型：归档域码与 `badInput`（包坏了）→ [FfcArchiveException]（带
 /// `ffc_last_error` 的原因）；`ioError`（[NativeIoFailure]，是 `FileSystemException`）与经
 /// [FfcCancelFlag] 取消（[NativeCallCancelled]）按 [NativeCalls.classify] 的通用定性原样抛——通用码在
@@ -280,7 +352,13 @@ FfcArchiveInfo ffcArchiveProbeSync(String path, {FushiCompute? library}) {
 /// isolate 里调）。
 ///
 /// [password] 为 null / 空 = 不给口令；[includeExtensions]（小写带点）非空时只解这些扩展名；
-/// [maxTotalBytes] / [maxEntries] 按实际写出量强制，0 = 不限。失败抛 [FfcArchiveException]
+/// [maxTotalBytes] / [maxEntries] 按实际写出量强制，0 = 不限。
+///
+/// [restoreUnixMode] / [restoreSymlinks]：还原条目的 Unix 权限位 / 符号链接，只给来源可信
+/// （钉版 + 校验过摘要）、解出来要运行的软件包开；导入链路的不可信包保持缺省（不还原权限位、
+/// 跳过符号链接）。只在 Unix 上、对 zip / 7z 生效。[progress] 非空时原生侧边解边写进度。
+///
+/// 失败抛 [FfcArchiveException]
 /// （读写失败抛 [NativeIoFailure]（`FileSystemException`）、经 [cancel] 取消抛 [NativeCallCancelled]），已写出的
 /// 文件不回滚（调用方给的应是自己建、失败就删的暂存目录）。
 FfcArchiveExtractStats ffcArchiveExtractSync(
@@ -290,11 +368,17 @@ FfcArchiveExtractStats ffcArchiveExtractSync(
   Set<String> includeExtensions = const <String>{},
   int maxTotalBytes = 0,
   int maxEntries = 0,
+  bool restoreUnixMode = false,
+  bool restoreSymlinks = false,
   FfcCancelFlag? cancel,
+  FfcArchiveProgress? progress,
   FushiCompute? library,
 }) {
   final FushiCompute compute = library ?? FushiCompute.require();
   final _ArchiveBindings b = _ArchiveBindings.of(compute);
+  final int flags =
+      (restoreUnixMode ? _flagUnixMode : 0) |
+      (restoreSymlinks ? _flagSymlinks : 0);
   return using((Arena arena) {
     int pathLen = 0, destLen = 0, pwLen = 0, includeLen = 0;
     final Pointer<Uint8> p = _utf8(arena, archivePath, (int n) => pathLen = n);
@@ -325,7 +409,11 @@ FfcArchiveExtractStats ffcArchiveExtractSync(
         includeLen,
         maxTotalBytes,
         maxEntries,
+        flags,
         cancel == null ? nullptr : Pointer<Uint32>.fromAddress(cancel.address),
+        progress == null
+            ? nullptr
+            : Pointer<Uint64>.fromAddress(progress.address),
         files,
         bytes,
       ),

@@ -117,8 +117,12 @@ class MusicStreamMaterializer {
   final MusicCddaExtractor _cdda;
   final Map<String, Future<File>> _running = <String, Future<File>>{};
 
-  /// 最近一次产出后台起的淘汰（产出不等它）。
+  /// 后台淘汰的队尾（产出不等它）：一次只跑一轮，后一轮排在前一轮后面。
   Future<void> _eviction = Future<void>.value();
+
+  /// 最近一次产出的成品。淘汰在动手删的那一刻读它，不在排队时记下：一轮淘汰的列目录
+  /// 可能晚于下一次产出，按排队时的文件保护就会把更新的那份删掉（BUG-6216）。
+  String? _latestOutput;
 
   /// 最近一次淘汰跑完时完成（测试用来等淘汰，不靠睡眠猜时长）。
   @visibleForTesting
@@ -229,7 +233,8 @@ class MusicStreamMaterializer {
         );
       }
       await File(part).rename(out.path);
-      unawaited(_eviction = _evict(keep: out.path));
+      _latestOutput = out.path;
+      unawaited(_eviction = _eviction.then((_) => _evict()));
       return out;
     } on TimeoutException {
       throw const MusicMaterializeException('ffmpeg timed out');
@@ -245,8 +250,8 @@ class MusicStreamMaterializer {
     }
   }
 
-  /// 超过 [capacityBytes] 时删最久没用的（刚产出的 [keep] 不删）。
-  Future<void> _evict({required String keep}) async {
+  /// 超过 [capacityBytes] 时删最久没用的（最近一次产出的 [_latestOutput] 不删）。
+  Future<void> _evict() async {
     try {
       // 逐个文件的大小与时刻经唯一的占用遍历取（后台 isolate），不在这里另列目录量一遍；
       // 只算缓存目录第一层的成品（`.part` / `.wav` 是在途中间文件）。
@@ -269,7 +274,7 @@ class MusicStreamMaterializer {
       }
       for (final StorageFileEntry e in entries) {
         if (total <= capacityBytes) break;
-        if (e.path == keep) continue;
+        if (e.path == _latestOutput) continue;
         try {
           await File(e.path).delete();
           total -= e.bytes;

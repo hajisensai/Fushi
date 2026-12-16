@@ -59,7 +59,8 @@ void main() {
     expect(_expand(enConditions, 'v'), contains(condition));
     expect(_expand(enConditions, 'v_phr'), contains(condition));
 
-    final RegExp lowerAscii = RegExp(r'^[a-z]+$');
+    // 否定缩约（wasn't / didn't）后面只跟动词短语、不跟宾语，也进两张表。
+    final RegExp lowerAscii = RegExp(r"^[a-z]+(?:n't)?$");
     for (final String key in <String>['particles', 'prepositions']) {
       final List<String> words = (phrasal[key] as List<dynamic>).cast<String>();
       expect(words, isNotEmpty, reason: key);
@@ -76,6 +77,11 @@ void main() {
 
   test('phrasal-flagged transform groups only carry verb-to-verb rules', () {
     final Set<String> flagged = <String>{};
+    // 输出没定型动词（v）的组：首词还原后仍可能带屈折（wasn't → was），引擎让首词输出
+    // 上级条件 v_phr（含 v_phr_infl），下一步屈折组才接得上（was around → be around，
+    // BUG-6214）。这一形状不挡「同一个词剥两次」，所以逐组点名，新增要当场决定。
+    const Set<String> openHeadGroups = <String>{'negative contraction'};
+    final Set<String> openFlagged = <String>{};
     for (final Map<String, dynamic> file in <Map<String, dynamic>>[
       en,
       irregular,
@@ -94,6 +100,13 @@ void main() {
             reason:
                 '${group.key}: only suffix/wholeWord rules apply to a verb head',
           );
+          if (openHeadGroups.contains(group.key)) {
+            openFlagged.add(group.key);
+            // 缩约只去掉 n't，留下的仍是动词（可能带屈折），与主循环 v → v 同一口径。
+            expect(rule['conditionsIn'], <String>['v'], reason: group.key);
+            expect(rule['conditionsOut'], <String>['v'], reason: group.key);
+            continue;
+          }
           // BUG-6173：输入是「带屈折的动词」（单词或宾语插入后的短语），输出是剥完屈折
           // 的原形 v_base——不再满足本组的输入条件，同一个词不会被剥两次（singing → s）。
           expect(rule['conditionsIn'], <String>[
@@ -104,6 +117,21 @@ void main() {
         }
       }
     }
+    expect(openFlagged, openHeadGroups, reason: '点名的开放首词组都要打 phrasalVerb');
+    // 引擎按「哪个条件把 phrasalVerbs.condition 列为子条件」找开放首词的输出条件：
+    // en 上必须恰好是 v_phr，且它展开后含屈折组的输入 v_phr_infl。
+    final Map<String, dynamic> phrasalBlock =
+        en['phrasalVerbs'] as Map<String, dynamic>;
+    final List<String> parents = <String>[
+      for (final MapEntry<String, dynamic> c in enConditions.entries)
+        if (((c.value as Map<String, dynamic>)['subConditions']
+                    as List<dynamic>? ??
+                <dynamic>[])
+            .contains(phrasalBlock['condition']))
+          c.key,
+    ];
+    expect(parents, <String>['v_phr']);
+    expect(_expand(enConditions, 'v_phr'), contains('v_phr_infl'));
     // 原形照旧被 rules "v" 与 "v_phr" 的词条收下（修前输出 v，展开集含 v_phr）。
     expect(_expand(enConditions, 'v'), contains('v_base'));
     expect(_expand(enConditions, 'v_phr'), contains('v_base'));
@@ -122,6 +150,8 @@ void main() {
         'irregular past participle',
         'irregular past/participle',
         'irregular present',
+        // "wasn't around" → "was around" → "be around"。
+        'negative contraction',
       ]),
     );
   });
@@ -165,7 +195,8 @@ void main() {
 
     final List<String> particles = (phrasal['particles'] as List<dynamic>)
         .cast<String>();
-    final RegExp lowerAscii = RegExp(r'^[a-z]+$');
+    // 否定缩约（wasn't / didn't）后面只跟动词短语、不跟宾语，也进两张表。
+    final RegExp lowerAscii = RegExp(r"^[a-z]+(?:n't)?$");
     for (final String key in <String>[
       'interposedHeadExclude',
       'interposedObjectExclude',
@@ -184,12 +215,33 @@ void main() {
     final List<String> object =
         (phrasal['interposedObjectExclude'] as List<dynamic>).cast<String>();
     // 助动词 / 系动词不当动词头，也不会出现在宾语里。
-    expect(head, containsAll(<String>['was', 'is', 'had', 'will', 'the']));
+    expect(
+      head,
+      containsAll(<String>[
+        'was',
+        'is',
+        'had',
+        'will',
+        'the',
+        "wasn't",
+        "didn't",
+      ]),
+    );
     expect(object, containsAll(<String>['was', 'and', 'which', 'they']));
     // 宾语常见的限定词 / 宾格代词不能被挡掉（"turn the lights off"、"pick him up"）。
     expect(object, isNot(contains('the')));
     expect(object, isNot(contains('him')));
     expect(object, isNot(contains('it')));
+  });
+
+  // 首词变形跳过的首词：只放否定的 do 助动词（"didn't want" 不还原成 "do want"）。
+  // 肯定的 did / does 必须留着做首词（"did up her coat" → "do up"）。
+  test('phraseHeadExclude only lists negative do-support heads', () {
+    final Map<String, dynamic> phrasal =
+        en['phrasalVerbs'] as Map<String, dynamic>;
+    final List<String> words = (phrasal['phraseHeadExclude'] as List<dynamic>)
+        .cast<String>();
+    expect(words, unorderedEquals(<String>["don't", "doesn't", "didn't"]));
   });
 
   // 多词词条的代词占位（Deinflector::deinflect_placeholders）。引擎对缺字段静默不生效，

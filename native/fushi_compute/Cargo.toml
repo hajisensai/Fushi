@@ -109,3 +109,5 @@ fushi_ffi_core = { path = "../fushi_ffi_core", features = ["testing"] }
 # parse::epub 测试按 JSON 读共享夹具 test/js/fixtures/chapter_text_map_cases.json（只在测试里用，
 # 不进产物）。MIT OR Apache-2.0。
 serde_json = "1"
+# archive 测试现造带 Unix 属性 / 符号链接的 7z 软件包夹具（写包只在测试里开，产物只解不写）。
+sevenz-rust2 = { version = "0.25", default-features = false, features = ["compress"] }

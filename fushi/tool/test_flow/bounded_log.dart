@@ -6,6 +6,7 @@
 // Each used to carry its own cap, or none: tasks.jsonl had none and grew
 // without bound (2026-11-30). test/tools/bounded_log_test.dart checks that
 // these files append through [appendBoundedLog] only.
+import 'dart:async';
 import 'dart:io';
 
 /// The cap of every state-directory log: past it the older half goes.
@@ -51,5 +52,55 @@ void replaceFileWhole(File file, String content) {
       // Never written, or already gone.
     }
     rethrow;
+  }
+}
+
+/// A child process's output, line by line, into [file] through
+/// [appendBoundedLog]: the lines that arrive within one turn of the event
+/// loop go in one write (a burst of output is not a write per line), and
+/// the file keeps under [maxBytes] however long the process runs.
+///
+/// A lost write is a lost stretch of diagnostics, not an error of the
+/// process whose output it is: [FileSystemException]s go to [onError]
+/// (default: dropped).
+class BoundedLogLines {
+  BoundedLogLines(
+    this.file, {
+    this.maxBytes = kBoundedLogMaxBytes,
+    void Function(FileSystemException e)? onError,
+  }) : _onError = onError ?? ((FileSystemException _) {});
+
+  final File file;
+  final int maxBytes;
+  final void Function(FileSystemException e) _onError;
+  final StringBuffer _pending = StringBuffer();
+  Timer? _flush;
+  bool _closed = false;
+
+  /// Adds one line (without its line end).
+  void add(String line) {
+    if (_closed) return;
+    _pending.writeln(line);
+    _flush ??= Timer(Duration.zero, flush);
+  }
+
+  /// Writes what is pending now.
+  void flush() {
+    _flush?.cancel();
+    _flush = null;
+    if (_pending.isEmpty) return;
+    final String text = _pending.toString();
+    _pending.clear();
+    try {
+      appendBoundedLog(file, text, maxBytes: maxBytes);
+    } on FileSystemException catch (e) {
+      _onError(e);
+    }
+  }
+
+  /// Writes what is pending; later lines are dropped.
+  void close() {
+    flush();
+    _closed = true;
   }
 }

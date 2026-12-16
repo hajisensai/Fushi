@@ -5,6 +5,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -603,6 +604,159 @@ void main() {
         );
       },
     );
+  });
+
+  group('软件包 / 进度 / 取消', () {
+    test('进度：结束时报终值，总量来自条目表', () async {
+      final List<ArchiveUnpackProgress> seen = <ArchiveUnpackProgress>[];
+      final ArchiveUnpackResult result = await ArchiveUnpacker().extract(
+        _fixture('plain.7z'),
+        intoDir: p.join(tmp.path, 'out'),
+        onProgress: seen.add,
+      );
+      expect(result.files, 4);
+      expect(seen, isNotEmpty);
+      expect(seen.last.files, 4);
+      expect(seen.last.totalFiles, 4);
+      expect(seen.last.bytes, seen.last.totalBytes);
+      expect(seen.last.fraction, 1.0);
+      expect(
+        const ArchiveUnpackProgress(
+          files: 0,
+          bytes: 5,
+          totalFiles: 0,
+          totalBytes: 0,
+        ).fraction,
+        isNull,
+        reason: '总量未知时不给比例',
+      );
+    });
+
+    test('取消令牌已置位 → ArchiveUnpackCancelled，目标目录不留东西', () async {
+      final ArchiveUnpackCancel cancel = ArchiveUnpackCancel()..cancel();
+      final String out = p.join(tmp.path, 'out');
+      await expectLater(
+        ArchiveUnpacker().extract(
+          _fixture('plain.zip'),
+          intoDir: out,
+          cancel: cancel,
+        ),
+        throwsA(isA<ArchiveUnpackCancelled>()),
+      );
+      expect(Directory(out).existsSync(), isFalse);
+      expect(tmp.listSync(), isEmpty);
+    });
+
+    test('解到一半取消：原生库报已取消 → ArchiveUnpackCancelled，暂存目录清掉', () async {
+      final ArchiveUnpackCancel cancel = ArchiveUnpackCancel();
+      bool flagSet = false;
+      final ArchiveUnpacker unpacker = ArchiveUnpacker(
+        nativeExtract:
+            (
+              String archivePath,
+              String destDir,
+              ArchiveNativeExtractOptions options,
+            ) async {
+              File(p.join(destDir, 'half.bin')).writeAsStringSync('half');
+              options.cancel!.listen(() => flagSet = true);
+              cancel.cancel();
+              throw const NativeCallCancelled(
+                'ffc_archive_extract',
+                FfiStatus.cancelled,
+              );
+            },
+      );
+      await expectLater(
+        unpacker.extract(
+          _fixture('plain.zip'),
+          intoDir: p.join(tmp.path, 'out'),
+          cancel: cancel,
+        ),
+        throwsA(isA<ArchiveUnpackCancelled>()),
+      );
+      expect(flagSet, isTrue);
+      expect(tmp.listSync(), isEmpty);
+    });
+
+    test('上限与软件包开关原样传到原生解包', () async {
+      ArchiveNativeExtractOptions? seen;
+      final ArchiveUnpacker unpacker = ArchiveUnpacker(
+        nativeExtract:
+            (
+              String archivePath,
+              String destDir,
+              ArchiveNativeExtractOptions options,
+            ) async {
+              seen = options;
+              return const FfcArchiveExtractStats(files: 0, bytes: 0);
+            },
+      );
+      await unpacker.extract(
+        _fixture('plain.zip'),
+        intoDir: p.join(tmp.path, 'a'),
+      );
+      expect(seen!.softwarePackage, isFalse, reason: '导入链路缺省不还原');
+      expect((seen!.maxTotalBytes, seen!.maxEntries), (0, 0));
+      const int sixteenGiB = 16 * 1024 * 1024 * 1024;
+      await unpacker.extract(
+        _fixture('plain.zip'),
+        intoDir: p.join(tmp.path, 'b'),
+        maxTotalBytes: sixteenGiB,
+        maxEntries: 100000,
+        softwarePackage: true,
+      );
+      expect(seen!.softwarePackage, isTrue);
+      expect((seen!.maxTotalBytes, seen!.maxEntries), (sixteenGiB, 100000));
+    });
+
+    test('超过这一次给的上限 → tooLarge（真原生库）', () async {
+      await expectLater(
+        ArchiveUnpacker().extract(
+          _fixture('software_package.zip'),
+          intoDir: p.join(tmp.path, 'out'),
+          maxTotalBytes: 4,
+          softwarePackage: true,
+        ),
+        throwsA(
+          isA<ArchiveUnpackException>().having(
+            (ArchiveUnpackException e) => e.failure,
+            'failure',
+            ArchiveUnpackFailure.tooLarge,
+          ),
+        ),
+      );
+      expect(tmp.listSync(), isEmpty);
+    });
+
+    test('按软件包解并入已有目录：Unix 上可执行位与符号链接都在', () async {
+      final String out = p.join(tmp.path, 'out');
+      File(p.join(out, 'engine', 'lib', 'keep.txt'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('keep');
+      final ArchiveUnpackResult result = await ArchiveUnpacker().extract(
+        _fixture('software_package.zip'),
+        intoDir: out,
+        softwarePackage: true,
+      );
+      expect(
+        File(p.join(out, 'engine', 'lib', 'keep.txt')).existsSync(),
+        isTrue,
+      );
+      expect(File(p.join(out, 'engine', 'run')).existsSync(), isTrue);
+      final String link = p.join(out, 'engine', 'lib', 'libfoo.so');
+      if (Platform.isWindows) {
+        // Windows 的包里没有这两样，原生库在 Windows 上也不还原。
+        expect(result.files, 2);
+        return;
+      }
+      expect(result.files, 3);
+      expect(FileSystemEntity.isLinkSync(link), isTrue);
+      expect(Link(link).targetSync(), 'libfoo.so.1');
+      expect(
+        File(p.join(out, 'engine', 'run')).statSync().mode & 0x49, // 0o111
+        0x49,
+      );
+    });
   });
 
   test('不认识的格式 → unsupported', () async {

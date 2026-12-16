@@ -103,13 +103,15 @@ typedef SchedEtaFn =
 /// Builds the remote nodes of a workers config (sched_remote_ssh.dart).
 typedef SchedRemotesFn = List<SchedRemote> Function(String configPath);
 
-/// Makes the daemon's automatic gate claims (sched_auto_gate.dart); tests
-/// give one whose GitHub, git and processes are theirs.
+/// Makes the daemon's automatic gate claims (sched_auto_gate.dart);
+/// [environment] is what their runs start from (SchedDaemon.launchEnv).
+/// Tests give one whose GitHub, git and processes are theirs.
 typedef SchedAutoGateFn =
     SchedAutoGate Function({
       required Directory logDir,
       required bool Function() idleCapacity,
       required void Function(String line) log,
+      required Map<String, String> environment,
     });
 
 /// Finds this machine's host executables (sched_exes.dart).
@@ -751,7 +753,13 @@ class SchedDaemon {
        heavyDir = heavyDir ?? stateDir.parent,
        _stepsWhy = stepProcessesWhy ?? stepProcessesUnavailable,
        _autoGateOf = autoGate,
-       env = environment ?? Platform.environment,
+       env = <String, String>{
+         ...environment ?? Platform.environment,
+         'FUSHI_HEAVY_DIR': (heavyDir ?? stateDir.parent).path,
+       },
+       launchEnv = Map<String, String>.unmodifiable(
+         environment ?? Platform.environment,
+       ),
        _workerFiles = SchedWorkerFilesBox(
          files: SchedWorkerFiles.load(_keptWorkerFiles(stateDir)),
          why: 'not read yet',
@@ -782,7 +790,20 @@ class SchedDaemon {
 
   final Directory stateDir;
   final Directory heavyDir;
+
+  /// The daemon's own environment: [launchEnv] with FUSHI_HEAVY_DIR naming
+  /// [heavyDir], the state it serves.
   final Map<String, String> env;
+
+  /// The environment the daemon was started with, without the
+  /// FUSHI_HEAVY_DIR [env] adds. What a process it starts on nobody's
+  /// behalf begins from -- the automatic gate runs ([autoGate]): a
+  /// FUSHI_HEAVY_DIR forces the shared scheduler scope (sched_launch.dart
+  /// schedScope), so with [env] a gated PR's unreleased scheduler would
+  /// take this shared daemon over instead of starting a private one
+  /// (sched_auto_gate.dart autoGateEnvironment). One the launcher itself
+  /// was given stays: then every client here shares that state anyway.
+  final Map<String, String> launchEnv;
   final SchedPlaceFn place;
 
   final SchedEtaFn eta;
@@ -903,15 +924,17 @@ class SchedDaemon {
               required Directory logDir,
               required bool Function() idleCapacity,
               required void Function(String line) log,
+              required Map<String, String> environment,
             }) => SchedAutoGate(
               logDir: logDir,
               idleCapacity: idleCapacity,
               log: log,
-              environment: env,
+              environment: environment,
             ))(
           logDir: Directory('${stateDir.path}/auto-gate'),
           idleCapacity: _idleCapacity,
           log: _log,
+          environment: launchEnv,
         );
 
   /// Nothing waits for a slot and some node has one free: the moment an
@@ -2127,11 +2150,7 @@ class SchedDaemon {
         _end(j, kSchedEndFailed, why: 'scheduler error: $e');
       }
     }
-    if (_retiring &&
-        _tasks.isEmpty &&
-        !_jobs.values.any((_Job j) => !j.ended)) {
-      unawaited(_shutdown('retired'));
-    }
+    if (_retiredDone) unawaited(_shutdown('retired'));
   }
 
   void _roundBody() {
@@ -4132,7 +4151,9 @@ class SchedDaemon {
         _readAutoGate();
       }
     }
-    if (!_retiring) autoGate?.tick();
+    // Retiring too: it starts nothing then, but still ends a run whose PR
+    // moved on (SchedAutoGate.retire).
+    autoGate?.tick();
     if (now - _typicalReadUs > const Duration(hours: 1).inMicroseconds) {
       _readTypical();
     }
@@ -4184,23 +4205,28 @@ class SchedDaemon {
     } else {
       _idleSinceUs = null;
     }
-    if (_retiring &&
-        _tasks.isEmpty &&
-        !_jobs.values.any((_Job j) => !j.ended)) {
-      unawaited(_shutdown('retired'));
-    }
+    if (_retiredDone) unawaited(_shutdown('retired'));
   }
 
   // ------------------------------------------------------- retire & shutdown
 
+  /// Retiring and nothing in flight is left: its tasks, its jobs and the
+  /// automatic gate runs it started (SchedAutoGate.retire lets them finish).
+  bool get _retiredDone =>
+      _retiring &&
+      _tasks.isEmpty &&
+      !_jobs.values.any((_Job j) => !j.ended) &&
+      !(autoGate?.keepsAlive ?? false);
+
   /// Hands over to a newer daemon: lets daemon.lock go, removes
   /// endpoint.json (when still ours), refuses new work, and exits once what
-  /// is in flight is done. Its slot files are foreign to the successor.
+  /// is in flight is done -- automatic gate runs included. Its slot files
+  /// are foreign to the successor.
   void _retire(String why) {
     if (_retiring || _stopped) return;
     _retiring = true;
     _log('retiring: $why');
-    autoGate?.close('retiring');
+    autoGate?.retire();
     SchedEndpoint.deleteIfOurs(stateDir, token);
     _releaseDaemonLock();
     unawaited(_server?.close());

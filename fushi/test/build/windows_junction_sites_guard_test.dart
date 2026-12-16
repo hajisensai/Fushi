@@ -45,6 +45,9 @@ const Map<String, String> _posixOnly = <String, String>{
   'fushi/tool/pack/test_extend_recommended_pack.py':
       'Python 单元测试夹具：在临时目录造一个指出字典目录的符号链接，验越界拒绝'
       '（Windows 上无 symlink 特权时该用例自行跳过）',
+  'native/fushi_compute/src/archive.rs':
+      '软件包解包（本机语音引擎发行包）还原包里的符号链接：`std::os::unix::fs::symlink` '
+      '只在 `#[cfg(unix)]` 的 make_symlink 里，非 Unix 上 restore_symlinks 恒为假、走不到',
   'fushi/tool/flutter_sdk_store.dart':
       '建 SDK 条目时 _linkTree / _copyTree 原样重建来源树里的符号链接（bin/cache 里'
       'macOS framework 的 Versions/Current 之类）；Windows 上列目录跟随链接、拷真实'

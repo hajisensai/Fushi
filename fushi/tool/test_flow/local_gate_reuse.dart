@@ -52,49 +52,12 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 
 import 'local_gate_baseline.dart';
+import 'local_gate_conclusion.dart';
 import 'local_gate_reads.dart';
 
-/// Bump when the record format changes: older records then answer nothing.
-/// A change to what an item checks or how a result is judged needs no bump:
-/// every record carries [gateCodeHash] of the gate that wrote it, and only
-/// records of the same gate code answer ([readGateRecords]).
-const int kLocalGateRecordVersion = 3;
-
-final RegExp _relativeDirective = RegExp(
-  r'''^\s*(?:import|export|part)\s+['"]([^'":]+\.dart)['"]'''
-  r'''|^\s*if\s*\([^)]*\)\s*['"]([^'":]+\.dart)['"]''',
-  multiLine: true,
-);
-
-/// The hash of the gate's own code: [entry] (the running tool/local_gate.dart)
-/// and every Dart file it reaches through relative imports / exports /
-/// parts -- the judging (test_flow/local_gate_baseline.dart, this file), the
-/// selection it trusts (tests_for_changes.dart) and the suite enumeration
-/// (sched/sched_dist_job.dart and what that reaches). It is where the gate
-/// runs from, which need not be the gated commit, so no tree key covers it;
-/// a result judged by other gate code is not re-used. By content only, so the
-/// same code in another checkout hashes the same.
-String gateCodeHash(File entry) {
-  final Set<String> seen = <String>{};
-  final List<String> digests = <String>[];
-  final List<Uri> queue = <Uri>[entry.absolute.uri];
-  while (queue.isNotEmpty) {
-    final Uri u = queue.removeLast();
-    final String path = u.toFilePath();
-    if (!seen.add(path)) continue;
-    final File f = File(path);
-    if (!f.existsSync()) {
-      throw StateError('gate code: $path is imported but missing');
-    }
-    final String text = f.readAsStringSync();
-    digests.add(sha256.convert(utf8.encode(text)).toString());
-    for (final RegExpMatch m in _relativeDirective.allMatches(text)) {
-      queue.add(u.resolve(m.group(1) ?? m.group(2)!));
-    }
-  }
-  digests.sort();
-  return sha256.convert(utf8.encode(digests.join('\n'))).toString();
-}
+// The record's identity (version, gate code, items) lives in the leaf the
+// scheduler daemon reads too; the gate reaches it through here.
+export 'local_gate_conclusion.dart';
 
 /// How many records are kept (the oldest are deleted beyond it).
 const int kLocalGateRecordsKept = 200;
@@ -269,6 +232,10 @@ class GateRecord {
 
   /// [gateCodeHash] of the gate that wrote it.
   final String gateCode;
+
+  /// Every gate item has a result: a whole run, not an `--only` one
+  /// ([isWholeGateRun]).
+  bool get whole => isWholeGateRun(items.keys);
 
   Map<String, Object?> toJson() => <String, Object?>{
     'v': kLocalGateRecordVersion,
