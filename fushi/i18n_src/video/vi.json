@@ -1239,6 +1239,8 @@
   "video_stats_time_to_finish": "Thời gian để xem xong",
   "video_stats_title": "Thống kê video",
   "video_stats_video_total": "Tổng của video này",
+  "video_stream_interrupted_failed": "Playback stopped: the connection to the server keeps dropping at this point",
+  "video_stream_interrupted_resumed": "Connection dropped, resumed from where it stopped",
   "video_stream_protocol_unsupported_apple": "Giao thức luồng này (rtsps / rtmps / rtmpe) chưa được hỗ trợ trên iOS hoặc macOS.",
   "video_strm_file_unreadable": "Không thể đọc tệp .strm.",
   "video_strm_target_local": "Tệp .strm này trỏ tới một đường dẫn tệp cục bộ, điều này không được hỗ trợ. Hãy đặt tệp video thẳng vào thư viện nguồn.",

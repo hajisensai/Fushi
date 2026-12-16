@@ -1239,6 +1239,8 @@
   "video_stats_time_to_finish": "見終わるまで",
   "video_stats_title": "動画の統計",
   "video_stats_video_total": "この動画の累計",
+  "video_stream_interrupted_failed": "Playback stopped: the connection to the server keeps dropping at this point",
+  "video_stream_interrupted_resumed": "Connection dropped, resumed from where it stopped",
   "video_stream_protocol_unsupported_apple": "このストリームプロトコル（rtsps / rtmps / rtmpe）は、iOS と macOS ではまだサポートされていません。",
   "video_strm_file_unreadable": ".strm ファイルを読み込めませんでした。",
   "video_strm_target_local": "この .strm ファイルはローカルのファイルパスを指しており、サポートされていません。動画ファイルをソースライブラリに直接置いてください。",

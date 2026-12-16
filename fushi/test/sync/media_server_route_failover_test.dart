@@ -428,6 +428,24 @@ void main() {
     expect(isInterruptedStreamEnd(positionMs: 1000, durationMs: null), isFalse);
     expect(isInterruptedStreamEnd(positionMs: 0, durationMs: 10000), isFalse);
   });
+
+  test('shouldResumeInterruptedStream：同一处续播后没往前播就又断才不再续（BUG-6229）', () {
+    expect(
+      shouldResumeInterruptedStream(lastResumeAtMs: null, positionMs: 600000),
+      isTrue,
+    );
+    expect(
+      shouldResumeInterruptedStream(lastResumeAtMs: 600000, positionMs: 602000),
+      isFalse,
+    );
+    expect(
+      shouldResumeInterruptedStream(
+        lastResumeAtMs: 600000,
+        positionMs: 600000 + kInterruptedStreamResumeMinProgressMs,
+      ),
+      isTrue,
+    );
+  });
 }
 
 class _Transport implements Exception {

@@ -1239,6 +1239,8 @@
   "video_stats_time_to_finish": "Bitirme süresi",
   "video_stats_title": "Video istatistikleri",
   "video_stats_video_total": "Bu videonun toplamı",
+  "video_stream_interrupted_failed": "Playback stopped: the connection to the server keeps dropping at this point",
+  "video_stream_interrupted_resumed": "Connection dropped, resumed from where it stopped",
   "video_stream_protocol_unsupported_apple": "Bu akış protokolü (rtsps / rtmps / rtmpe) iOS veya macOS'ta henüz desteklenmiyor.",
   "video_strm_file_unreadable": ".strm dosyası okunamadı.",
   "video_strm_target_local": "Bu .strm dosyası desteklenmeyen bir yerel dosya yoluna işaret ediyor. Video dosyasını doğrudan bir kaynak kitaplığına koyun.",

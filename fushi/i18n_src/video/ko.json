@@ -1239,6 +1239,8 @@
   "video_stats_time_to_finish": "완료까지 남은 시간",
   "video_stats_title": "비디오 통계",
   "video_stats_video_total": "이 비디오 총계",
+  "video_stream_interrupted_failed": "Playback stopped: the connection to the server keeps dropping at this point",
+  "video_stream_interrupted_resumed": "Connection dropped, resumed from where it stopped",
   "video_stream_protocol_unsupported_apple": "이 스트림 프로토콜(rtsps / rtmps / rtmpe)은 아직 iOS 또는 macOS에서 지원되지 않습니다.",
   "video_strm_file_unreadable": ".strm 파일을 읽을 수 없습니다.",
   "video_strm_target_local": "이 .strm 파일은 지원되지 않는 로컬 파일 경로를 가리킵니다. 비디오 파일을 소스 라이브러리에 직접 넣으세요.",

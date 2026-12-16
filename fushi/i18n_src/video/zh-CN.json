@@ -1239,6 +1239,8 @@
   "video_stats_time_to_finish": "预计看完",
   "video_stats_title": "视频内统计",
   "video_stats_video_total": "本视频累计",
+  "video_stream_interrupted_failed": "播放中断：与服务器的连接在这里反复断开",
+  "video_stream_interrupted_resumed": "连接中断，已从断点继续播放",
   "video_stream_protocol_unsupported_apple": "iOS 与 macOS 暂不支持这种流协议（rtsps / rtmps / rtmpe）。",
   "video_strm_file_unreadable": "无法读取 .strm 文件。",
   "video_strm_target_local": "该 .strm 文件指向本机文件路径，暂不支持。请直接把视频文件放进来源库。",

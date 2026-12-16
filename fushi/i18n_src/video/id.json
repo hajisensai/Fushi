@@ -1239,6 +1239,8 @@
   "video_stats_time_to_finish": "Waktu hingga selesai",
   "video_stats_title": "Statistik video",
   "video_stats_video_total": "Total video ini",
+  "video_stream_interrupted_failed": "Playback stopped: the connection to the server keeps dropping at this point",
+  "video_stream_interrupted_resumed": "Connection dropped, resumed from where it stopped",
   "video_stream_protocol_unsupported_apple": "Protokol stream ini (rtsps / rtmps / rtmpe) belum didukung di iOS atau macOS.",
   "video_strm_file_unreadable": "Tidak dapat membaca file .strm.",
   "video_strm_target_local": "File .strm ini menunjuk ke path file lokal, yang tidak didukung. Letakkan file video langsung di pustaka sumber.",

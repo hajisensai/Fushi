@@ -124,7 +124,10 @@ import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi/src/media/video/dandanplay_client.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart'
-    show isInterruptedStreamEnd;
+    show
+        isInterruptedStreamEnd,
+        kInterruptedStreamResumeMinProgressMs,
+        shouldResumeInterruptedStream;
 import 'package:fushi_engine/media/video/media_server/media_server_route_failover.dart'
     show MediaServerStreamInterrupted;
 import 'package:fushi/src/media/video/media_server/media_server_library.dart';
@@ -1562,6 +1565,9 @@ abstract class VideoFushiTestHooks {
   /// 「这一程是否已被取代 / 换线路成没成」的判定与清这个标记在同一个同步段里，所以它
   /// 落下就说明这一问已经处理完——测试据此等，而不是转固定轮数猜。
   bool get debugStreamRouteFailoverInFlight;
+
+  /// 自动连播倒计时剩余秒数；null = 没在倒计时。
+  int? get debugAutoAdvanceCountdownSeconds;
   bool get debugVideoFocusAttached;
   bool get debugVideoSurfaceHoldsFocus;
   VideoDiscNavigationState? get debugDiscNavigationState;
@@ -2243,6 +2249,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   @override
   bool get debugStreamRouteFailoverInFlight => _streamRouteFailoverInFlight;
+  @override
+  int? get debugAutoAdvanceCountdownSeconds =>
+      _autoAdvanceCountdownNotifier.value;
 
   @override
   VideoDiscNavigationState? get debugDiscNavigationState =>
@@ -3863,6 +3872,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 流断了之后正在问线路故障转移器（[_recoverInterruptedStream]）：期间再来的
   /// EOF 不重复问。
   bool _streamRouteFailoverInFlight = false;
+
+  /// 上一次断流续播（[_recoverInterruptedStream]）续的是哪一集、从哪续的：同一集
+  /// 从那之后没往前播出 [kInterruptedStreamResumeMinProgressMs] 就又断，就不再续播。
+  ({EpisodeProgressKey key, int positionMs})? _interruptedStreamResume;
 
   /// 本地换集（pushReplacement / 接管全屏路由）在飞标志，见 [_switchEpisode]。
   bool _localEpisodeSwitchInFlight = false;

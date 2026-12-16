@@ -164,3 +164,20 @@ bool isInterruptedStreamEnd({
     durationMs > kInterruptedStreamEndMarginMs &&
     positionMs >= 0 &&
     positionMs < durationMs - kInterruptedStreamEndMarginMs;
+
+/// 断流后按断点续播的那一程至少要往前播这么多，下一次断流才再续播一次
+/// （[shouldResumeInterruptedStream]）。
+const int kInterruptedStreamResumeMinProgressMs = 15000;
+
+/// 流断了、又没有别的线路可换时，是否在同一线路上按 [positionMs] 重新取流续播。
+///
+/// 流断了不是播完（BUG：Emby 长剧集播到一半断流被当成播完、弹了「下一集」）。
+/// [lastResumeAtMs] 是同一集上一次续播的起点（没续播过为 null）：从那之后没往前播出
+/// [kInterruptedStreamResumeMinProgressMs] 就又断，说明这个位置续不上（服务器在这里
+/// 一读就断 / 文件本身在这截断），不再续播，交给调用方停在失败态。
+bool shouldResumeInterruptedStream({
+  required int? lastResumeAtMs,
+  required int positionMs,
+}) =>
+    lastResumeAtMs == null ||
+    positionMs >= lastResumeAtMs + kInterruptedStreamResumeMinProgressMs;
