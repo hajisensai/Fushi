@@ -1237,8 +1237,8 @@ async function loadSrs(){
   const def = st.defaultProfile || cfg.defaultProfile;
   const H = {serve:T('提供'), def:T('默认'), prof:T('配置文件'), dev:T('设备'), state:T('状态')};
   $('#srs-profiles').innerHTML = list.length ? `<table class="data-table is-responsive"><tr class="is-head"><th>${esc(H.serve)}</th><th>${esc(H.def)}</th><th>${esc(H.prof)}</th><th>${esc(H.dev)}</th><th>${esc(H.state)}</th><th></th></tr>${list.map(p=>`<tr>
-      <td data-label="${esc(H.serve)}"><span class="switch"><input type="checkbox" data-srs-serve="${esc(p.uid)}" ${p.served?'checked':''}><span></span></span></td>
-      <td data-label="${esc(H.def)}"><input type="radio" name="srs-def" data-srs-def="${esc(p.uid)}" ${p.uid===def?'checked':''} ${p.served?'':'disabled'}></td>
+      <td data-label="${esc(H.serve)}"><span class="switch"><input type="checkbox" data-srs-serve="${esc(p.uid)}" aria-label="${esc(H.serve+' · '+(p.name||p.uid))}" ${p.served?'checked':''}><span></span></span></td>
+      <td data-label="${esc(H.def)}"><input type="radio" name="srs-def" data-srs-def="${esc(p.uid)}" aria-label="${esc(H.def+' · '+(p.name||p.uid))}" ${p.uid===def?'checked':''} ${p.served?'':'disabled'}></td>
       <td data-label="${esc(H.prof)}"><div>${esc(p.name||p.uid)}<div class="small muted mono">${esc(p.uid)}${p.missing?esc(T(' · 同步目录里已没有')):''}</div></div></td>
       <td class="small" data-label="${esc(H.dev)}"><div>${esc((p.devices||[]).join(T('、')))}${p.noteCount!=null?`<div class="muted">${esc(T('{0} 条笔记', p.noteCount))}</div>`:''}</div></td>
       <td class="small" data-label="${esc(H.state)}" data-srs-status="${esc(p.uid)}">${esc(statusOf(p.uid))}</td>
