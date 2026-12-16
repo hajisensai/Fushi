@@ -3772,6 +3772,19 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 在跑的 `rwkv_last` 回填（[_startRwkvLastFill]）；没有在跑 = null。
   Future<void>? _rwkvLastFill;
 
+  // 只作用于 body 打开的副本，不在并行测试间共享可变回调。
+  static final Object _rwkvFillBatchKey = Object();
+
+  /// 测试按真实事务边界逐批放行回填。首批之前传 0，之后传已提交的批数。
+  @visibleForTesting
+  static Future<T> debugWithRwkvFillBarrier<T>(
+    Future<void> Function(int) beforeBatch,
+    Future<T> Function() body,
+  ) => runZoned(
+    body,
+    zoneValues: <Object, Object>{_rwkvFillBatchKey: beforeBatch},
+  );
+
   /// 在跑的 `rwkv_last` 回填（测试等它跑完）。
   @visibleForTesting
   Future<void>? get debugRwkvLastFill => _rwkvLastFill;
@@ -3789,7 +3802,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   Future<void> _runRwkvLastFill() async {
     // 先让打开走完（`ensureBuiltins` / 根上 ID），回填排在后面。
     await Future<void>.delayed(Duration.zero);
+    final Future<void> Function(int)? beforeBatch =
+        Zone.current[_rwkvFillBatchKey] as Future<void> Function(int)?;
+    int batch = 0;
     while (!isWindingDown && !isClosed) {
+      if (beforeBatch != null) {
+        await beforeBatch(batch++);
+        if (isWindingDown || isClosed) return;
+      }
       final Map<String, Object?> r;
       try {
         r = await _sync2(SrsKernelOp.rwkvLastFill, const <String, Object?>{
