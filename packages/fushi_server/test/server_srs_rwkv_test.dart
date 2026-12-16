@@ -112,6 +112,42 @@ void main() {
   Future<void> until(bool Function() done, String what) =>
       pollUntil(done, reason: what, interval: const Duration(milliseconds: 5));
 
+  // A fresh store may be temporarily unavailable at the generation lock.
+  // Only recheck that explicit state, the same way the server's safety
+  // timer does. A failed migration, open or sync is not a retryable result.
+  Future<void> startSynced(ServerSrs host) async {
+    await host.start();
+    if (host.generation.state == ServerSrsGenState.migratingElsewhere) {
+      final Stopwatch waiting = Stopwatch()..start();
+      await pollUntil(
+        () async {
+          if (waiting.elapsed > const Duration(seconds: 3)) {
+            fail(
+              'Server SRS generation lock still held: ${host.generation.advice}',
+            );
+          }
+          await host.applyConfig();
+          return host.generation.state != ServerSrsGenState.migratingElsewhere;
+        },
+        reason: 'fresh test store released its generation lock',
+        interval: const Duration(milliseconds: 25),
+      );
+    }
+    expect(
+      host.generation.state,
+      ServerSrsGenState.ready,
+      reason: host.generation.advice,
+    );
+    await host.syncNow();
+    final ServerSrsProfile? profile = host.profile(kJa);
+    expect(
+      profile?.state,
+      ServerSrsProfileState.ready,
+      reason: profile?.lastError,
+    );
+    expect(host.storeFor(kJa), isNotNull);
+  }
+
   /// 连续「出下一张 → 答 Good」直到没卡（或 [max] 步）。
   Future<List<String>> study(SrsDbStore s, {int max = 20}) async {
     final List<String> out = <String>[];
@@ -135,8 +171,7 @@ void main() {
     final SrsDbStore app = await phone('phone-a', clock);
     final List<String> cards = await seed(app, 6, clock);
     expect((await phoneSync(app)).error, isNull);
-    await host.start();
-    await host.syncNow();
+    await startSynced(host);
     final SrsDbStore served = host.storeFor(kJa)!;
     expect(served.rwkv, isA<SrsRwkvService>(), reason: '库交出去之前就挂上了 RWKV');
 
@@ -220,8 +255,7 @@ void main() {
     final SrsDbStore app = await phone('phone-a', clock);
     await seed(app, 2, clock);
     expect((await phoneSync(app)).error, isNull);
-    await host.start();
-    await host.syncNow();
+    await startSynced(host);
     await until(
       () => host.profile(kJa)!.rwkvStatus?.phase == SrsRwkvPhase.ready,
       'server RWKV ready',
@@ -270,8 +304,7 @@ void main() {
     final SrsDbStore app = await phone('phone-a', clock);
     await seed(app, 3, clock);
     expect((await phoneSync(app)).error, isNull);
-    await host.start();
-    await host.syncNow();
+    await startSynced(host);
     bool ready() => host.profile(kJa)!.rwkvStatus?.phase == SrsRwkvPhase.ready;
     await until(ready, 'small ready');
     expect(opened, <String>[kSrsRwkvSmallWeightsName]);
@@ -436,8 +469,7 @@ void main() {
     final SrsDbStore app = await phone('phone-a', clock);
     final List<String> cards = await seed(app, 2, clock);
     expect((await phoneSync(app)).error, isNull);
-    await host.start();
-    await host.syncNow();
+    await startSynced(host);
     final SrsDbStore served = host.storeFor(kJa)!;
     final String deck = served.defaultDeckId;
     final SrsDayContext day = await served.dayContext();
