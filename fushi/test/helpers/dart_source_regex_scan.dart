@@ -88,7 +88,6 @@ library;
 
 import 'dart:io';
 
-import 'package:analyzer/dart/analysis/utilities.dart';
 import 'package:analyzer/dart/ast/ast.dart';
 import 'package:analyzer/dart/ast/syntactic_entity.dart';
 import 'package:analyzer/dart/ast/token.dart';
@@ -182,17 +181,24 @@ Future<List<RegexCapture>> dartSourceRegexCaptures(
   String path, {
   List<RegexClearance>? cleared,
 }) async {
-  // 先看不解析的语法树：没有拿正则匹配文本的用途，就不用解析。
-  final CompilationUnit parsed = parseString(
-    content: tree.text(path),
-    throwIfDiagnostics: false,
-  ).unit;
-  if (_uses(parsed).isEmpty) return const <RegexCapture>[];
+  // _uses 只认下方两组方法名。只做子串排除，不假设调用语法或正则的来源；
+  // 被略过的文件仍留在 tree 中，参与反向引用与跨文件数据流。
+  final String source = tree.text(path);
+  if (!_matchCalls.any(source.contains) &&
+      !_mappedMatchCalls.any(source.contains)) {
+    return const <RegexCapture>[];
+  }
+  final CompilationUnit? parsed = tree.parsed(path);
+  if (parsed == null) throw StateError('读不到 $path');
+  // _uses 只读不变的语法树。后续每次补解析都重建 _Program 和 _Flow，
+  // 与第一次取到的节点共享 tree.parsed(path)，不复用上一次的判定。
+  final List<(AstNode, Expression, Expression)> uses = _uses(parsed);
+  if (uses.isEmpty) return const <RegexCapture>[];
   // [ResolvedDartTree.settle] 可能把查询跑好几遍（缺文件时结果作废重跑）：证据按每一遍
   // 单独收，只取最后那一遍（完整的那一遍），不跨遍累加。
   final (List<RegexCapture>, List<RegexClearance>) done = await tree.settle(() {
     final List<RegexClearance> attempt = <RegexClearance>[];
-    return (_captures(tree, path, attempt), attempt);
+    return (_captures(tree, path, uses, attempt), attempt);
   });
   cleared?.addAll(done.$2);
   return done.$1;
@@ -356,6 +362,7 @@ List<String> regexValueCaptureProblems(
 List<RegexCapture> _captures(
   ResolvedDartTree tree,
   String path,
+  List<(AstNode, Expression, Expression)> uses,
   List<RegexClearance>? cleared,
 ) {
   final _Program program = _Program(tree);
@@ -363,9 +370,7 @@ List<RegexCapture> _captures(
   if (main == null) throw StateError('读不到 $path');
   final _Flow flow = _Flow(program, main);
   final List<RegexCapture> out = <RegexCapture>[];
-  for (final (AstNode at, Expression re, Expression subject) in _uses(
-    main.cu,
-  )) {
+  for (final (AstNode at, Expression re, Expression subject) in uses) {
     if (identical(re, subject)) continue;
     // 正则与文本都可能是所在函数的形参：逐个调用点绑定实参分别判，不把 A 处的正则
     // 与 B 处的文本拼在一起。

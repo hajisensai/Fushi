@@ -76,6 +76,8 @@ $root = Split-Path -Parent $PSScriptRoot
 # 登记表读取与源码键的唯一实现（tool/native_crates.py）；缺 Python 时 Resolve-Python3 直接抛错，不静默降级。
 $NativePython = Resolve-Python3
 $NativeCratesPy = Join-Path $PSScriptRoot 'native_crates.py'
+# 只记路径映射，不缓存文件状态。每次复制前后仍由 Python 按当前文件核对树、大小和时间。
+$NativeStampPaths = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
 
 # 跑一次 tool/native_crates.py，返回退出码与 stdout 各行。stderr 原样转给用户（PS 5.1 在
 # ErrorActionPreference=Stop 下会把原生命令的 stderr 变成终止性错误，所以本函数内放宽到 Continue）。
@@ -87,6 +89,9 @@ function Invoke-NativeCrates {
     $global:LASTEXITCODE = 0
     $lines = @()
     $prefix = @($NativePython | Select-Object -Skip 1)
+    # stamp-* commands are stdlib-only; avoid importing the user's site packages
+    # for every source check and every stamp written by a concurrent installer.
+    if ($Arguments[0] -in @('stamp-json', 'stamp-check')) { $prefix += '-S' }
     & $NativePython[0] @prefix $NativeCratesPy @Arguments 2>&1 | ForEach-Object {
         if ($_ -is [System.Management.Automation.ErrorRecord]) {
             Write-Host $_.Exception.Message -ForegroundColor Yellow
@@ -187,9 +192,11 @@ function Get-NativeStampPath {
     [OutputType([string])]
     param([string]$Lib)
 
+    if ($NativeStampPaths.ContainsKey($Lib)) { return $NativeStampPaths[$Lib] }
     $r = Invoke-NativeCrates -Arguments @('stamp-json', $Lib)
     if ($r.Code -ne 0 -or $r.Lines.Count -lt 1) { throw "tool/native_crates.py stamp-json $Lib 失败（exit $($r.Code)）。" }
-    return $r.Lines[0]
+    $NativeStampPaths[$Lib] = $r.Lines[0]
+    return $NativeStampPaths[$Lib]
 }
 
 # $Libs 里戳记对 $Tree 成立的那些（原样返回传入的路径）。一次 Python 调用核对一批。

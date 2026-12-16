@@ -594,6 +594,31 @@ void main() {
       expect(() => bug.bugRepoRoot = '/tmp/x', throwsStateError);
     });
 
+    test('无命令行上下文时目录扫描必须显式指定 fixture', () {
+      expect(bug.repoRootPath, throwsStateError);
+      expect(bug.scanBugs, throwsStateError);
+      expect(() => bug.repoPath('docs/BUGS.md'), throwsStateError);
+      expect(bug.walkFallback, throwsStateError);
+      final Directory root = Directory.systemTemp.createTempSync(
+        'bug_fallback_',
+      );
+      try {
+        writeFile(root, 'lib/example.dart', 'example');
+        bug.runInBugRepoScope(
+          () {
+            bug.bugRepoRoot = root.path;
+            expect(bug.walkFallback(), <String>['lib/example.dart']);
+            expect(bug.scanBugs(), isEmpty);
+          },
+          logOut: (_) {},
+          logWarn: (_) {},
+        );
+      } finally {
+        root.deleteSync(recursive: true);
+      }
+      expect(bug.walkFallback, throwsStateError);
+    });
+
     test('作用域内没设根就读，抛错而不是回落到进程 cwd', () {
       bug.runInBugRepoScope(
         () {

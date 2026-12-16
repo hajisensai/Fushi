@@ -110,6 +110,38 @@ void main() {
     index = buildReferenceIndex(fs);
   });
 
+  test(
+    'relative edge reuse preserves cycles, missing files and traversal order',
+    () {
+      final Map<String, String> files = <String, String>{
+        'tests/a.dart': "import 'helpers/one.dart';",
+        'tests/b.dart': "import 'helpers/two.dart';",
+        'tests/helpers/one.dart': "export 'two.dart';\npart 'missing.dart';",
+        'tests/helpers/two.dart':
+            "import 'one.dart';\nimport '../../other.dart';",
+        'other.dart': '',
+      };
+      final Map<String, List<String>> cache = <String, List<String>>{};
+      String? read(String file) => files[file];
+      for (final String path in files.keys) {
+        expect(
+          relativeImportClosure(path, read, imports: cache),
+          orderedEquals(relativeImportClosure(path, read)),
+        );
+      }
+      expect(cache.keys, unorderedEquals(files.keys));
+      expect(
+        relativeImportClosure('tests/a.dart', read, imports: cache),
+        <String>[
+          'tests/a.dart',
+          'tests/helpers/one.dart',
+          'tests/helpers/two.dart',
+          'other.dart',
+        ],
+      );
+    },
+  );
+
   /// 推导：改了 [changed] 该跑哪些测试（仓库根相对的测试路径）。
   Set<RepoPath> derive(String changed) => selectTestsForChanges(
     changedFiles: <RepoPath>[normalizeChangedPath(changed, fs)],
@@ -499,6 +531,65 @@ void main() {
       expect(byIndex, isNot(contains(scope)));
       // 它们真正守的对象照旧触发。
       expect(derive('tool/bug.dart'), containsAll(<String>[pool, scope]));
+    });
+
+    test(
+      'fixture declarations never mask a recursive scan or an unrelated helper',
+      () {
+        const List<String> declarations = <String>[
+          'example.dart',
+          'fixtures/*',
+          'fixtures/**',
+          'fixtures/*.md',
+          'other/*',
+        ];
+        for (final bool isTool in <bool>[false, true]) {
+          expect(
+            inheritedTriggerGlobs(
+              dependency: isTool ? 'example.dart' : 'helper.dart',
+              declarations: declarations,
+              fixtures: const <String>{'fixtures'},
+            ),
+            orderedEquals(<String>[
+              'example.dart',
+              if (!isTool) 'fixtures/*',
+              'fixtures/**',
+              'fixtures/*.md',
+              'other/*',
+            ]),
+          );
+        }
+      },
+    );
+
+    test('BUG 工具的临时仓库不会把普通应用改动当成 CLI 输入', () {
+      const List<String> fixtures = <String>[
+        'fushi/test/tools/bug_index_merge_test.dart',
+        'fushi/test/tools/bug_status_parity_test.dart',
+        'fushi/test/tools/bug_tool_number_pool_test.dart',
+        'fushi/test/tools/bug_tool_renumber_scope_test.dart',
+      ];
+      // Indirect consumers of bug.statusIcons must still run on tool changes.
+      expect(
+        derive('tool/bug.dart'),
+        containsAll(<String>[
+          ...fixtures,
+          'fushi/test/tools/local_gate_baseline_test.dart',
+          'fushi/test/tools/local_gate_reads_test.dart',
+        ]),
+      );
+      final Set<RepoPath> app = derive(
+        'fushi/lib/src/models/theme_notifier.dart',
+      );
+      expect(app.intersection(fixtures.toSet()), isEmpty);
+      final Set<RepoPath> bugDoc = derive('docs/bugs/BUG-99999-fixture.md');
+      expect(bugDoc.intersection(fixtures.toSet()), <String>{
+        'fushi/test/tools/bug_status_parity_test.dart',
+      });
+      expect(
+        derive('docs/bugs/BUG-99999-fixture.md'),
+        contains('fushi/test/tools/bugs_per_file_guard_test.dart'),
+      );
     });
 
     test('声明的扫描面对 Dart 树的改动也触发，helper 里的声明带给用它的测试', () {

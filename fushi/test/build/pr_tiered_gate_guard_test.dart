@@ -69,11 +69,37 @@ void main() {
     );
     expect(
       job('affected-tests'),
-      contains("if: needs.plan.outputs.full != 'true'"),
+      contains("needs.plan.outputs.full == 'false'"),
     );
     for (final String name in <String>['unit-tests', 'affected-tests']) {
       expect(job(name), contains('needs: [plan, '), reason: name);
     }
+  });
+
+  test('单消费者就地备库，多消费者共享，失败或取消不放行', () {
+    expect(
+      job('host-test-libs'),
+      contains(
+        "if: needs.plan.outputs.relevant == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true')",
+      ),
+    );
+    final String affected = job('affected-tests');
+    expect(
+      affected,
+      contains(
+        r"""!cancelled() && needs.plan.result == 'success' &&
+          needs.plan.outputs.full == 'false' && needs.plan.outputs.relevant == 'true' &&
+          ((needs.plan.outputs.packages == 'false' && needs.host-test-libs.result == 'skipped') ||
+           (needs.plan.outputs.packages == 'true' && needs.host-test-libs.result == 'success'))""",
+      ),
+    );
+    expect(
+      affected,
+      contains(
+        r"from-artifact: ${{ needs.host-test-libs.result == 'success' && 'host-test-libs-linux-x64' || '' }}",
+      ),
+    );
+    expect(affected, contains("steps.hostlibs.outcome == 'success'"));
   });
 
   test('plan 判不出来时一律跑全量（fail safe）', () {
@@ -109,6 +135,10 @@ void main() {
     for (final String alt in r8) {
       expect(plan, contains(alt), reason: 'plan pattern 缺 R8 门的分支 $alt');
     }
+    expect(r8, contains(r'native/(?![^/]+/tests/.*[.](rs|cpp)$)'));
+    expect(job('plan'), contains(r'grep -m1 -P "$pattern"'));
+    expect(job('build'), contains(r'grep -qP "$pattern"'));
+    expect(job('plan'), contains('previous_filename'));
     // 选测看不见影响面的测试基础设施：改了就全量。
     for (final String alt in <String>[
       'fushi/tool/',
@@ -133,7 +163,7 @@ void main() {
       'Run package tests',
     ]) {
       expect(
-        stepOf('build', step).selection,
+        stepOf('package-tests', step).selection,
         gate,
         reason: '$step 没挂 packages 门（或多挂了别的选择条件）',
       );
@@ -236,7 +266,7 @@ void main() {
 
   // main.yml 的汇总 job ci-required（2026-12-07）：托管 CI 的一个结论，合并任务读它作参考（develop
   // ruleset 必过的是 commit status gate，托管侧由下面的 gate-status 在它绿后写，docs/agent/rules-detail.md「合并走集成 PR」）。
-  // 它仍须每个 PR 都上报、不被矩阵名 / 跳过冒充通过，以后要再设必过时不用返工。
+  // 每个未取消的 run 都要聚合；取消后不能有状态写入。
   group('必过检查 ci-required', () {
     test('main.yml 不挂 workflow 级 paths：每个 PR 都建 run，必过检查不会永远等上报', () {
       final String on = mainWorkflow.substring(
@@ -287,6 +317,8 @@ void main() {
     test('干活的 job 在改动不碰本 workflow 时跳过', () {
       for (final String name in <String>[
         'build',
+        'host-test-libs',
+        'package-tests',
         'unit-tests',
         'affected-tests',
       ]) {
@@ -298,41 +330,72 @@ void main() {
       }
     });
 
-    test(
-      'ci-required needs 本 workflow 其余每个 job、always() 且只认 success / skipped',
-      () {
-        final int jobsAt = mainWorkflow.indexOf('\njobs:\n');
-        final List<String> ids = <String>[
-          for (final RegExpMatch m in RegExp(
-            r'^  ([a-z][a-z0-9-]*):$',
-            multiLine: true,
-          ).allMatches(mainWorkflow.substring(jobsAt)))
-            m.group(1)!,
-        ];
-        expect(ids, contains('ci-required'));
-        final String gate = job('ci-required');
-        final RegExpMatch? needs = RegExp(
-          r'^    needs: \[([^\]]*)\]$',
+    test('只在 PR 取消时停止汇总，正常失败时仍汇总并只认 success / skipped', () {
+      final int jobsAt = mainWorkflow.indexOf('\njobs:\n');
+      final List<String> ids = <String>[
+        for (final RegExpMatch m in RegExp(
+          r'^  ([a-z][a-z0-9-]*):$',
           multiLine: true,
-        ).firstMatch(gate);
-        expect(needs, isNotNull, reason: 'ci-required 缺 needs: [...]');
-        final Set<String> needed = needs!
-            .group(1)!
-            .split(',')
-            .map((String s) => s.trim())
-            .toSet();
+        ).allMatches(mainWorkflow.substring(jobsAt)))
+          m.group(1)!,
+      ];
+      expect(ids, contains('ci-required'));
+      final String gate = job('ci-required');
+      final RegExpMatch? needs = RegExp(
+        r'^    needs: \[([^\]]*)\]$',
+        multiLine: true,
+      ).firstMatch(gate);
+      expect(needs, isNotNull, reason: 'ci-required 缺 needs: [...]');
+      final Set<String> needed = needs!
+          .group(1)!
+          .split(',')
+          .map((String s) => s.trim())
+          .toSet();
+      expect(
+        needed,
+        <String>{...ids}
+          ..remove('ci-required')
+          ..remove('gate-status'),
+        reason: '新加的 job 不进 needs，它红了 ci-required 照样绿',
+      );
+      expect(
+        gate,
+        contains(
+          r"if: ${{ !cancelled() || github.event_name != 'pull_request' }}",
+        ),
+      );
+      expect(gate, contains('permissions: {}'));
+      expect(gate, isNot(contains('statuses: write')));
+      // An aggregate that did not run can never publish a green status.
+      expect(
+        job('gate-status'),
+        contains(
+          r"if: ${{ !cancelled() && needs.ci-required.result == 'success' && github.event.pull_request.head.repo.fork != true }}",
+        ),
+      );
+      expect(gate, contains('result not in ("success", "skipped")'));
+      expect(gate, contains('sys.exit(1)'));
+    });
+    test(
+      'analysis and Android verification never wait for host test libraries',
+      () {
+        expect(job('build'), contains('    needs: [plan]'));
         expect(
-          needed,
-          <String>{...ids}
-            ..remove('ci-required')
-            ..remove('gate-status'),
-          reason: '新加的 job 不进 needs，它红了 ci-required 照样绿',
+          job('build'),
+          isNot(contains('uses: ./.github/actions/host-test-libs')),
         );
-        expect(gate, contains(r'if: ${{ always() }}'));
-        expect(gate, contains('result not in ("success", "skipped")'));
-        expect(gate, contains('sys.exit(1)'));
+        final String pkg = job('package-tests');
+        expect(pkg, contains('    needs: [plan, host-test-libs]'));
+        expect(
+          pkg,
+          contains(
+            "if: needs.plan.outputs.relevant == 'true' && needs.plan.outputs.packages == 'true'",
+          ),
+        );
+        expect(job('host-test-libs'), contains('    needs: [plan]'));
       },
     );
+
     test('需要 ci-required 的 job 不用 success() 判上游：快门跳过的 job 会让它整条链判假', () {
       final List<String> jobs = RegExp(
         r'^  ([a-z][a-z0-9-]*):$',
