@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-16T16:28:52Z",
+ "generatedAt": "2026-12-16T18:02:34Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "996a89f00fa253ce66b11782d1eedd2bc67958f4",
-  "seq": 37778
+  "sha": "8965fc01f7816a2f3d08e5b97a5a1ddf88009926",
+  "seq": 37793
  },
  "builds": [
   {
@@ -150,9 +150,11 @@
   }
  ],
  "pending": {
-  "headSha": "996a89f00fa253ce66b11782d1eedd2bc67958f4",
-  "headSeq": 37778,
-  "prs": [],
+  "headSha": "8965fc01f7816a2f3d08e5b97a5a1ddf88009926",
+  "headSeq": 37793,
+  "prs": [
+   5287
+  ],
   "direct": [
    {
     "sha": "996a89f00fa253ce66b11782d1eedd2bc67958f4",
@@ -162,16 +164,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49856835580"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49856835581"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49856835581"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49856835581"
    }
   }
  },
@@ -201,6 +207,15 @@
    "mergedAt": "2026-12-16T02:22:28Z",
    "additions": 102,
    "deletions": 50,
+   "labels": []
+  },
+  "5287": {
+   "number": 5287,
+   "title": "ci: 让应用验证与包测试并行，减少无关原生构建和金图测试",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-16T17:16:00Z",
+   "additions": 2253,
+   "deletions": 481,
    "labels": []
   },
   "5298": {
