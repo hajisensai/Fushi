@@ -57,12 +57,14 @@ import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_wipe.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync4_steps.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/srs_profile_departure.dart';
 import 'package:fushi_engine/srs/srs_profile_link.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 
 /// 两次「进入复习 tab」触发之间的最小间隔。
 const Duration kSrsSyncMinInterval = Duration(seconds: 60);
@@ -2135,6 +2137,137 @@ class SrsSyncScheduler {
     });
     await syncFolderLocations();
     return true;
+  }
+
+  /// Deletes ONLY SRS sync data (`fushi-srs/`) on the sync location identified by
+  /// [directoryKey], leaving all other Fushi data (books, videos, settings) untouched.
+  Future<int> wipeLocationSrs(String directoryKey, {String? dir}) async {
+    if (_halted) return 0;
+    int deleted = 0;
+    final bool found = await _onLocation(directoryKey, (
+      SyncAssetStore backend,
+    ) async {
+      deleted += await srsWipeRemoteSrs(backend, dir: dir);
+    });
+    if (!found) {
+      final Future<List<SrsFolderLocation>> Function()? read = _folderLocations;
+      if (read != null) {
+        for (final SrsFolderLocation l in await read()) {
+          if (l.locationId == directoryKey) {
+            await _serially(() async {
+              deleted += await srsWipeFolderSrs(l, dir: dir);
+            });
+            break;
+          }
+        }
+      }
+    }
+    _linkDecided.clear();
+    if (profileConflict?.directoryKey == directoryKey) {
+      profileConflict = null;
+    }
+    return deleted;
+  }
+
+  /// Deletes ONLY SRS sync data (`fushi-srs/`) across all configured channels,
+  /// local host directories, and folder locations.
+  Future<int> wipeAllRemoteSrs({String? dir}) async {
+    if (_halted) return 0;
+    int deleted = 0;
+    await _channels((SyncAssetStore backend) async {
+      await _serially(() async {
+        deleted += await srsWipeRemoteSrs(backend, dir: dir);
+      });
+    });
+    final Future<List<SrsLocalDirectory>> Function()? local = _localDirectories;
+    if (local != null) {
+      for (final SrsLocalDirectory d in await local()) {
+        await _serially(() async {
+          deleted += await srsWipeRemoteSrs(d.store, dir: dir);
+        });
+      }
+    }
+    final Future<List<SrsFolderLocation>> Function()? read = _folderLocations;
+    if (read != null) {
+      for (final SrsFolderLocation l in await read()) {
+        await _serially(() async {
+          deleted += await srsWipeFolderSrs(l, dir: dir);
+        });
+      }
+    }
+    _linkDecided.clear();
+    profileConflict = null;
+    return deleted;
+  }
+
+  /// Rebuilds this profile's SRS collection into a fresh clean collection from
+  /// the current effective projection (excluding rejected/untrusted held
+  /// deletes and purges), wipes the old collection's `fushi-srs/<oldDir>` on
+  /// sync locations, and triggers a sync round to upload the clean collection.
+  Future<SrsSyncNowResult> rebuildCleanCollectionAndSync() async {
+    if (_halted) return const SrsSyncNowResult(ran: 0);
+    final SrsDbStore? store = await _readStore();
+    if (store == null || _halted) return const SrsSyncNowResult(ran: 0);
+    final Map<String, Object?> res = (await store.sync2Command(
+      SrsKernelOp.collectionRebuild,
+      <String, Object?>{
+        'profile': store.profileUid,
+        'now': _clock().millisecondsSinceEpoch,
+      },
+    )).map;
+    final String? oldDir = res['oldDir'] as String?;
+    _onDataChanged();
+    await wipeAllRemoteSrs(dir: oldDir);
+    return syncNow();
+  }
+
+  /// Discards ONLY this profile's local SRS collection (preserving books,
+  /// dictionaries, and settings) and adopts the remote candidate [uid] from
+  /// [conflict], then pulls the remote collection.
+  Future<SrsSyncNowResult> replaceLocalWithRemote(
+    SrsProfileConflict conflict,
+    String uid,
+  ) async {
+    final SrsProfileLinker? linker = _profileLinker;
+    if (linker == null || _halted) return const SrsSyncNowResult(ran: 0);
+    final bool found = await _onLocation(conflict.directoryKey, (
+      SyncAssetStore backend,
+    ) async {
+      final SrsDbStore? store = await _readStore();
+      if (store == null || _halted) return;
+      if (store.profileUid != conflict.localUid) {
+        throw StateError(
+          'active SRS profile changed since the conflict was detected '
+          '(${conflict.localUid} -> ${store.profileUid})',
+        );
+      }
+      await store.sync2Command(SrsKernelOp.profilePurge, <String, Object?>{
+        'profile': store.profileUid,
+      });
+      await store.sync2Command(SrsKernelOp.identity, <String, Object?>{
+        'profile': store.profileUid,
+        'now': _clock().millisecondsSinceEpoch,
+      });
+      await linker.adopt(
+        store,
+        uid,
+        within: backend,
+        directoryKey: conflict.directoryKey,
+      );
+      if (identical(profileConflict, conflict) ||
+          profileConflict?.directoryKey == conflict.directoryKey) {
+        profileConflict = null;
+      }
+      _linkDecided.clear();
+      _onDataChanged();
+    });
+    if (!found) {
+      throw StateError(
+        'the sync location of the profile conflict is not available '
+        '(${conflict.directoryKey})',
+      );
+    }
+    return syncNow();
   }
 
   void _noticeOnce(SrsSyncNotice notice) {

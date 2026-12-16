@@ -42,8 +42,12 @@ import 'package:fushi/src/pages/implementations/srs/srs_sync_settings.dart'
         SrsProfileConflictAdopt,
         SrsProfileConflictChoice,
         SrsProfileConflictKeepSeparate,
+        SrsProfileConflictReplaceLocal,
         showSrsLeaveNoticeDialog,
         showSrsProfileConflictDialog;
+import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
+    show showFushiConfirmDialog;
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/profile/combo/srs_library_resolver.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
@@ -873,6 +877,39 @@ class SrsAppRuntime {
               kIgnoredProfileConflictsPrefKey,
               <String>[..._ignoredConflicts(), conflict.ignoreKey],
             );
+          case SrsProfileConflictReplaceLocal(:final String uid):
+            if (!context.mounted) return;
+            final String targetLabel =
+                conflict.candidates
+                    .where((c) => c.uid == uid)
+                    .map((c) => c.displayName)
+                    .firstOrNull ??
+                uid;
+            final bool confirmed = await showFushiConfirmDialog(
+              context: context,
+              title: t.srs_sync_profile_conflict_replace_confirm_title,
+              message: t.srs_sync_profile_conflict_replace_confirm_body(
+                target: targetLabel,
+              ),
+              confirmLabel: t.srs_sync_profile_conflict_replace_local,
+              icon: FushiIcons.warning,
+              destructive: true,
+            );
+            if (!confirmed) return;
+            try {
+              await sync.replaceLocalWithRemote(conflict, uid);
+              FushiToast.show(msg: t.srs_sync_profile_conflict_done);
+            } catch (e, stack) {
+              ErrorLogService.instance.log(
+                'SrsAppRuntime.replaceLocalWithRemote',
+                e,
+                stack,
+              );
+              FushiToast.show(
+                msg: t.srs_sync_profile_conflict_failed,
+                severity: ToastSeverity.error,
+              );
+            }
           case SrsProfileConflictAdopt(:final String uid):
             try {
               await sync.adoptProfile(

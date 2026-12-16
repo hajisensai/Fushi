@@ -198,6 +198,7 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("collection_join"),
     op("collection_salts_add"),
     op("collection_adopt"),
+    op("collection_rebuild").projecting(),
     op("canonical_ids").binding_read(),
     op("key_evidence"),
     op("divergence"),

@@ -137,6 +137,7 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     SrsKernelOp.collectionJoin => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionSaltsAdd => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionAdopt => const SrsKernelOpPolicy(),
+    SrsKernelOp.collectionRebuild => const SrsKernelOpPolicy(),
     SrsKernelOp.canonicalIds => const SrsKernelOpPolicy(remote: true),
     SrsKernelOp.keyEvidence => const SrsKernelOpPolicy(),
     SrsKernelOp.divergence => const SrsKernelOpPolicy(),

@@ -517,3 +517,41 @@ fn a_migrated_trusted_peer_stays_trusted() {
 fn a_migrated_pending_peer_stays_pending() {
     migrated_peer_keeps_its_trust("c2mp", Some(TRUST_PENDING));
 }
+
+#[test]
+fn collection_rebuild_discards_rejected_deletes_and_purges_while_preserving_data() {
+    let a = Dev::new("rb_a");
+    let mut b = Dev::new("rb_b");
+    b.write(T1, N1, "alpha");
+    b.write(T1 + 1, N2, "beta");
+    b.write(T1 + 2, N3, "gamma");
+    // B purges N3 itself (trusted on B).
+    purge(&b, T1 + 3, N3);
+
+    let mut loc = Loc::new();
+    sync_all(&[&b, &a], &mut loc, T1 + 4, Opts::default());
+
+    // A deletes N1 and purges N2, then syncs to B. B holds both because A is pending/rejected on B.
+    delete(&a, T1 + 5, N1);
+    purge(&a, T1 + 6, N2);
+    sync_all(&[&a, &b], &mut loc, T1 + 7, Opts::default());
+
+    assert!(distrusted(&mut b) > 0);
+    trust(&b, T1 + 8, &a.device(), false);
+    assert!(!deleted(&mut b, N1));
+    assert!(!deleted(&mut b, N2));
+
+    let (old_id, _) = cmd(b.h, "identity", T1 + 9, json!({}), &[]);
+    let (rebuilt, _) = cmd(b.h, "collection_rebuild", T1 + 10, json!({}), &[]);
+    assert_ne!(rebuilt["collection"], old_id["collection"]);
+    assert_ne!(rebuilt["dir"], old_id["dir"]);
+    assert_eq!(distrusted(&mut b), 0);
+
+    // N1 and N2 remain intact & alive; N3 (legitimately purged before rebuild) remains absent.
+    assert_eq!(b.field(N1), Some(json!("alpha")));
+    assert_eq!(b.field(N2), Some(json!("beta")));
+    assert_eq!(b.field(N3), None);
+    assert!(!deleted(&mut b, N1));
+    assert!(!deleted(&mut b, N2));
+    b.derived();
+}

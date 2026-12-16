@@ -137,6 +137,12 @@ class SrsProfileConflictKeepSeparate extends SrsProfileConflictChoice {
   const SrsProfileConflictKeepSeparate();
 }
 
+/// 放弃本机复习数据（仅 SRS），改用远端候选 [uid]。
+class SrsProfileConflictReplaceLocal extends SrsProfileConflictChoice {
+  const SrsProfileConflictReplaceLocal(this.uid);
+  final String uid;
+}
+
 /// 候选的副标题：写入它的设备（说明文件里报的人读名）、笔记数、最近更新时刻（各项有才显示）+ uid 前 8 位
 /// （同名的几份靠它区分）。反馈 dOv8AdJ6yV：只有名字和 uid 时用户分不清该选哪份。
 String srsProfileCandidateSubtitle(SrsRemoteProfile c) {
@@ -205,6 +211,15 @@ Future<SrsProfileConflictChoice?> showSrsProfileConflictDialog(
       ],
     ),
     actions: <Widget>[
+      if (conflict.localHasNotes && conflict.candidates.length == 1)
+        FushiDialogAction(
+          key: const ValueKey<String>('srs-profile-conflict-replace-local'),
+          label: t.srs_sync_profile_conflict_replace_local,
+          kind: FushiDialogActionKind.destructive,
+          onPressed: () => Navigator.of(
+            dialogContext,
+          ).pop(SrsProfileConflictReplaceLocal(conflict.candidates.first.uid)),
+        ),
       FushiDialogAction(
         label: t.srs_sync_profile_conflict_later,
         kind: FushiDialogActionKind.secondary,

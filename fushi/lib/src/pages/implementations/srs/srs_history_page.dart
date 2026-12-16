@@ -718,19 +718,41 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
                 : FushiIcons.lock,
             showIcon: true,
             subtitleMaxLines: 2,
-            trailing: Semantics(
-              label: t.srs_timeline_location_toggle,
-              child: _locationSwitch(
-                context,
-                key: ValueKey<String>('srs_timeline_channel_toggle_$id'),
-                value: !disabled.contains(id),
-                onChanged: _busy
-                    ? null
-                    : (bool v) => srsRunLogged(
-                        'SrsHistory.toggleChannel',
-                        () => _setChannelEnabled(id, v),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                FushiIconButton(
+                  key: ValueKey<String>('srs_timeline_channel_wipe_$id'),
+                  icon: FushiIcons.delete,
+                  tooltip: t.srs_sync_wipe_remote,
+                  enabled: !_busy,
+                  onTap: () => srsRunLogged(
+                    'SrsHistory.wipeChannel',
+                    () => _wipeLocation(
+                      id,
+                      srsChannelLocationTitle(
+                        id,
+                        ownDeviceId: _ownDeviceId,
+                        hostNames: _hostNames,
                       ),
-              ),
+                    ),
+                  ),
+                ),
+                Semantics(
+                  label: t.srs_timeline_location_toggle,
+                  child: _locationSwitch(
+                    context,
+                    key: ValueKey<String>('srs_timeline_channel_toggle_$id'),
+                    value: !disabled.contains(id),
+                    onChanged: _busy
+                        ? null
+                        : (bool v) => srsRunLogged(
+                            'SrsHistory.toggleChannel',
+                            () => _setChannelEnabled(id, v),
+                          ),
+                  ),
+                ),
+              ],
             ),
             onTap: _busy
                 ? null
@@ -786,6 +808,16 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
                   ),
                 ),
                 FushiIconButton(
+                  key: ValueKey<String>('srs_timeline_folder_wipe_${l.id}'),
+                  icon: FushiIcons.delete,
+                  tooltip: t.srs_sync_wipe_remote,
+                  enabled: !_busy && (l.sync || l.archive),
+                  onTap: () => srsRunLogged(
+                    'SrsHistory.wipeFolder',
+                    () => _wipeLocation(l.locationId, l.path),
+                  ),
+                ),
+                FushiIconButton(
                   key: ValueKey<String>('srs_timeline_folder_remove_${l.id}'),
                   icon: FushiIcons.delete,
                   tooltip: t.srs_timeline_location_remove,
@@ -818,6 +850,27 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
     final SrsMediaStore? media = await ref.read(srsMediaStoreProvider.future);
     return media?.root;
   }
+
+  Future<void> _wipeLocation(String locationId, String label) =>
+      _run('wipeLocation', () async {
+        final bool ok = await showFushiConfirmDialog(
+          context: context,
+          title: t.srs_sync_wipe_remote_confirm_title(location: label),
+          message: t.srs_sync_wipe_remote_confirm_body,
+          confirmLabel: t.srs_sync_wipe_remote,
+          icon: FushiIcons.delete,
+          destructive: true,
+        );
+        if (!ok || !mounted) return;
+        final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
+        if (runtime == null) return;
+        await runtime.sync.wipeLocationSrs(locationId);
+        if (!mounted) return;
+        FushiToast.show(
+          msg: t.srs_sync_wipe_remote_done(location: label),
+          severity: ToastSeverity.success,
+        );
+      });
 
   Future<void> _export() => _run('export', () async {
     final SrsDbStore? store = await readSrsStore(ref);

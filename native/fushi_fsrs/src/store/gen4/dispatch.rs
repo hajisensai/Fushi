@@ -570,6 +570,12 @@ fn run(
             c.refresh_invalidate(profile);
             v
         }
+        "collection_rebuild" => {
+            let v = write_binding(c, |t| {
+                cmd::collection_rebuild::collection_rebuild(t, profile, req)
+            })?;
+            noted(c, profile, v)
+        }
         // ------------------------------------------------------------ profile 数据（cmd/profile_data.rs）
         // 删 profile 时清它的集合（可带 `collection` 核对确认的就是它）与本机状态行。
         "profile_purge" => {

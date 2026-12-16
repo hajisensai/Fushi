@@ -84,6 +84,7 @@ enum SrsKernelOp {
   collectionJoin('collection_join'),
   collectionSaltsAdd('collection_salts_add'),
   collectionAdopt('collection_adopt'),
+  collectionRebuild('collection_rebuild', projecting: true),
   canonicalIds('canonical_ids', bindingRead: true),
   keyEvidence('key_evidence'),
   divergence('divergence'),
