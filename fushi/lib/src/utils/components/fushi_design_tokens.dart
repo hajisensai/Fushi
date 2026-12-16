@@ -769,6 +769,12 @@ abstract final class FushiAppleTypeScale {
 }
 
 /// 把 15 个角色（[FushiTypeScale.roles] 顺序）应用到 [base] 上组成 [TextTheme]。
+///
+/// 同时填官方 [TextTheme] 的 15 个 `*Emphasized` 槽位（material_ui 1.14 起
+/// 官方有了 M3E emphasized 字阶）：字重取各角色的 [FushiTypeSpec.emphasizedWeight]，
+/// 所以官方组件与 `Theme.of(context).textTheme.titleMediumEmphasized` 拿到的
+/// 也是本仓的 CJK 行高 / 平台字重取整口径。不改 `ThemeData.typography`
+/// （官方 `Typography.material2025` 的同名槽位只是 Roboto 口径的默认值）。
 TextTheme fushiTextThemeFromRoles(List<FushiTypeSpec> r, TextStyle base) =>
     TextTheme(
       displayLarge: r[0].applyTo(base),
@@ -786,6 +792,21 @@ TextTheme fushiTextThemeFromRoles(List<FushiTypeSpec> r, TextStyle base) =>
       labelLarge: r[12].applyTo(base),
       labelMedium: r[13].applyTo(base),
       labelSmall: r[14].applyTo(base),
+      displayLargeEmphasized: r[0].applyEmphasizedTo(base),
+      displayMediumEmphasized: r[1].applyEmphasizedTo(base),
+      displaySmallEmphasized: r[2].applyEmphasizedTo(base),
+      headlineLargeEmphasized: r[3].applyEmphasizedTo(base),
+      headlineMediumEmphasized: r[4].applyEmphasizedTo(base),
+      headlineSmallEmphasized: r[5].applyEmphasizedTo(base),
+      titleLargeEmphasized: r[6].applyEmphasizedTo(base),
+      titleMediumEmphasized: r[7].applyEmphasizedTo(base),
+      titleSmallEmphasized: r[8].applyEmphasizedTo(base),
+      bodyLargeEmphasized: r[9].applyEmphasizedTo(base),
+      bodyMediumEmphasized: r[10].applyEmphasizedTo(base),
+      bodySmallEmphasized: r[11].applyEmphasizedTo(base),
+      labelLargeEmphasized: r[12].applyEmphasizedTo(base),
+      labelMediumEmphasized: r[13].applyEmphasizedTo(base),
+      labelSmallEmphasized: r[14].applyEmphasizedTo(base),
     );
 
 /// 设置面板里的效果预览框（滤镜 / 配色示意图）圆角：Apple 14（分组行内的小预览）；

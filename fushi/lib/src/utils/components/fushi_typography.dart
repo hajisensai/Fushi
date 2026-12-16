@@ -55,9 +55,15 @@ class FushiTypography {
 
   TextStyle _role(TextStyle? style) => style ?? const TextStyle();
 
-  TextStyle _emphasized(TextStyle? style, int index) => _role(style).copyWith(
-    fontWeight: fushiPlatformFontWeight(_specs[index].emphasizedWeight),
-  );
+  /// 官方 `*Emphasized` 槽位（[fushiTextThemeFromRoles] 填、
+  /// [fushiResolveTextTheme] 对齐到解析后的基础角色）；不是本仓字阶管线建的
+  /// [TextTheme]（测试里的裸 `TextTheme()` 等）槽位为空时，按字阶的 emphasized
+  /// 字重从基础角色现算。
+  TextStyle _emphasized(TextStyle? official, TextStyle? style, int index) =>
+      official ??
+      _role(style).copyWith(
+        fontWeight: fushiPlatformFontWeight(_specs[index].emphasizedWeight),
+      );
 
   TextStyle get displayLarge => _role(textTheme.displayLarge);
   TextStyle get displayMedium => _role(textTheme.displayMedium);
@@ -76,26 +82,47 @@ class FushiTypography {
   TextStyle get labelSmall => _role(textTheme.labelSmall);
 
   TextStyle get displayLargeEmphasized =>
-      _emphasized(textTheme.displayLarge, 0);
-  TextStyle get displayMediumEmphasized =>
-      _emphasized(textTheme.displayMedium, 1);
+      _emphasized(textTheme.displayLargeEmphasized, textTheme.displayLarge, 0);
+  TextStyle get displayMediumEmphasized => _emphasized(
+    textTheme.displayMediumEmphasized,
+    textTheme.displayMedium,
+    1,
+  );
   TextStyle get displaySmallEmphasized =>
-      _emphasized(textTheme.displaySmall, 2);
-  TextStyle get headlineLargeEmphasized =>
-      _emphasized(textTheme.headlineLarge, 3);
-  TextStyle get headlineMediumEmphasized =>
-      _emphasized(textTheme.headlineMedium, 4);
-  TextStyle get headlineSmallEmphasized =>
-      _emphasized(textTheme.headlineSmall, 5);
-  TextStyle get titleLargeEmphasized => _emphasized(textTheme.titleLarge, 6);
-  TextStyle get titleMediumEmphasized => _emphasized(textTheme.titleMedium, 7);
-  TextStyle get titleSmallEmphasized => _emphasized(textTheme.titleSmall, 8);
-  TextStyle get bodyLargeEmphasized => _emphasized(textTheme.bodyLarge, 9);
-  TextStyle get bodyMediumEmphasized => _emphasized(textTheme.bodyMedium, 10);
-  TextStyle get bodySmallEmphasized => _emphasized(textTheme.bodySmall, 11);
-  TextStyle get labelLargeEmphasized => _emphasized(textTheme.labelLarge, 12);
-  TextStyle get labelMediumEmphasized => _emphasized(textTheme.labelMedium, 13);
-  TextStyle get labelSmallEmphasized => _emphasized(textTheme.labelSmall, 14);
+      _emphasized(textTheme.displaySmallEmphasized, textTheme.displaySmall, 2);
+  TextStyle get headlineLargeEmphasized => _emphasized(
+    textTheme.headlineLargeEmphasized,
+    textTheme.headlineLarge,
+    3,
+  );
+  TextStyle get headlineMediumEmphasized => _emphasized(
+    textTheme.headlineMediumEmphasized,
+    textTheme.headlineMedium,
+    4,
+  );
+  TextStyle get headlineSmallEmphasized => _emphasized(
+    textTheme.headlineSmallEmphasized,
+    textTheme.headlineSmall,
+    5,
+  );
+  TextStyle get titleLargeEmphasized =>
+      _emphasized(textTheme.titleLargeEmphasized, textTheme.titleLarge, 6);
+  TextStyle get titleMediumEmphasized =>
+      _emphasized(textTheme.titleMediumEmphasized, textTheme.titleMedium, 7);
+  TextStyle get titleSmallEmphasized =>
+      _emphasized(textTheme.titleSmallEmphasized, textTheme.titleSmall, 8);
+  TextStyle get bodyLargeEmphasized =>
+      _emphasized(textTheme.bodyLargeEmphasized, textTheme.bodyLarge, 9);
+  TextStyle get bodyMediumEmphasized =>
+      _emphasized(textTheme.bodyMediumEmphasized, textTheme.bodyMedium, 10);
+  TextStyle get bodySmallEmphasized =>
+      _emphasized(textTheme.bodySmallEmphasized, textTheme.bodySmall, 11);
+  TextStyle get labelLargeEmphasized =>
+      _emphasized(textTheme.labelLargeEmphasized, textTheme.labelLarge, 12);
+  TextStyle get labelMediumEmphasized =>
+      _emphasized(textTheme.labelMediumEmphasized, textTheme.labelMedium, 13);
+  TextStyle get labelSmallEmphasized =>
+      _emphasized(textTheme.labelSmallEmphasized, textTheme.labelSmall, 14);
 
   /// 卡片 / 宫格里的条目名（媒体库卡片的库名）：Apple titleMedium emphasized，
   /// M3E titleSmall emphasized。
@@ -205,5 +232,72 @@ TextTheme fushiResolveTextTheme(
   final TextTheme geometry = typography.geometryThemeFor(
     cjk ? ScriptCategory.dense : ScriptCategory.englishLike,
   );
-  return geometry.merge(colors.merge(textTheme));
+  final TextTheme resolved = geometry.merge(colors.merge(textTheme));
+  // 官方 `*Emphasized` 槽位：Typography 2021 没有这 15 档，merge 后它们仍是
+  // 调用方原样（inherit 与基础角色不一致，切主题时 TextStyle.lerp 会断言）。
+  // 以解析后的基础角色为底、只换 emphasized 字重，保证与基础角色同基底。
+  TextStyle? emphasized(TextStyle? base, TextStyle? official) =>
+      official == null ? null : base?.copyWith(fontWeight: official.fontWeight);
+  return resolved.copyWith(
+    displayLargeEmphasized: emphasized(
+      resolved.displayLarge,
+      textTheme.displayLargeEmphasized,
+    ),
+    displayMediumEmphasized: emphasized(
+      resolved.displayMedium,
+      textTheme.displayMediumEmphasized,
+    ),
+    displaySmallEmphasized: emphasized(
+      resolved.displaySmall,
+      textTheme.displaySmallEmphasized,
+    ),
+    headlineLargeEmphasized: emphasized(
+      resolved.headlineLarge,
+      textTheme.headlineLargeEmphasized,
+    ),
+    headlineMediumEmphasized: emphasized(
+      resolved.headlineMedium,
+      textTheme.headlineMediumEmphasized,
+    ),
+    headlineSmallEmphasized: emphasized(
+      resolved.headlineSmall,
+      textTheme.headlineSmallEmphasized,
+    ),
+    titleLargeEmphasized: emphasized(
+      resolved.titleLarge,
+      textTheme.titleLargeEmphasized,
+    ),
+    titleMediumEmphasized: emphasized(
+      resolved.titleMedium,
+      textTheme.titleMediumEmphasized,
+    ),
+    titleSmallEmphasized: emphasized(
+      resolved.titleSmall,
+      textTheme.titleSmallEmphasized,
+    ),
+    bodyLargeEmphasized: emphasized(
+      resolved.bodyLarge,
+      textTheme.bodyLargeEmphasized,
+    ),
+    bodyMediumEmphasized: emphasized(
+      resolved.bodyMedium,
+      textTheme.bodyMediumEmphasized,
+    ),
+    bodySmallEmphasized: emphasized(
+      resolved.bodySmall,
+      textTheme.bodySmallEmphasized,
+    ),
+    labelLargeEmphasized: emphasized(
+      resolved.labelLarge,
+      textTheme.labelLargeEmphasized,
+    ),
+    labelMediumEmphasized: emphasized(
+      resolved.labelMedium,
+      textTheme.labelMediumEmphasized,
+    ),
+    labelSmallEmphasized: emphasized(
+      resolved.labelSmall,
+      textTheme.labelSmallEmphasized,
+    ),
+  );
 }
