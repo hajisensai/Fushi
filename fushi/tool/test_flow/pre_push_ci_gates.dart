@@ -331,6 +331,10 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
 
 /// Jobs a local run reproduces nothing of: `<workflow>/<job>` -> why.
 const Map<String, String> kCiOnlyJobs = <String, String>{
+  'ci-config-gate.yml/rwkv-train':
+      'requires an isolated Windows Python 3.12 environment with CPU PyTorch, '
+      'PyArrow and the pinned age CLI. The hosted job installs those dependencies '
+      'and enforces --no-skips, including Windows-only identity checks.',
   'native-galgame-gate.yml/guards':
       'run_guards.ps1 was tried here (2026-11-29): 190 Python guard tests '
       'took 23 minutes and one mutation case died of MemoryError on the '
