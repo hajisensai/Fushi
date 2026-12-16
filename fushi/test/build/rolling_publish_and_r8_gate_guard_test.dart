@@ -47,12 +47,8 @@ void main() {
     );
     final String body = decision['run'] as String;
     expect(
-      body,
-      contains(r'PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}'),
-    );
-    expect(
-      body,
-      contains(r'BASE_SHA: ${{ github.event.pull_request.base.sha }}'),
+      decision['env']['PR_HEAD_SHA'],
+      r'${{ github.event.pull_request.head.sha }}',
     );
     expect(body, isNot(contains(r'"$BASE_SHA"...HEAD')));
     expect(

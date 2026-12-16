@@ -973,7 +973,7 @@ void main() {
             r'host-local-libs "$PLATFORM" "$crate"',
             r'windows) cmd=(powershell -NoProfile -ExecutionPolicy Bypass -File "native/$crate/$script")',
             r'macos) cmd=(bash "native/$crate/$script")',
-            r'env $settings "${cmd[@]}"',
+            r'env $settings "${overrides[@]}" "${cmd[@]}"',
             r'if [ ! -s "$plain" ]',
             r'bash "native/$crate/verify_abi.sh" "$plain" nm',
             r'echo "${prefix}_LIB=$path" >> "$GITHUB_ENV"',
