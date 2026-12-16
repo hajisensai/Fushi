@@ -1277,7 +1277,7 @@ void main() {
       expect(await db.getAllEpubBooks(), hasLength(1));
     });
 
-    testWidgets('novel-6 内容指纹变了（文件被换成另一本）→ 照常导入新书', (
+    testWidgets('novel-6 同路径的原件指纹和书名同时变化 → 只标记，仍指向原书', (
       WidgetTester tester,
     ) async {
       final FushiDatabase db = _memDb();
@@ -1296,28 +1296,25 @@ void main() {
       await tester.runAsync(() async {
         await SourceLibraryScanner(db, transcribeAudiobook: null).scan(source);
       });
+      final EpubBookRow before = (await db.getAllEpubBooks()).single;
       _writeEpub(path, 'SecondNovelWithALongerTitle');
       File(path).setLastModifiedSync(DateTime(2021, 6, 1));
       source = (await db.getMediaSourceById(sid))!;
-      await tester.runAsync(() async {
-        await SourceLibraryScanner(db, transcribeAudiobook: null).scan(source);
-      });
-      expect(
-        (await db.getAllEpubBooks()).map((EpubBookRow b) => b.title).toSet(),
-        <String>{'FirstNovel', 'SecondNovelWithALongerTitle'},
+      final SourceScanSummary summary = (await tester.runAsync(
+        () => SourceLibraryScanner(db, transcribeAudiobook: null).scan(source),
+      ))!;
+      expect(summary.error, isNull);
+      expect(summary.sourceChangedBookCount, 1);
+      final EpubBookRow after = (await db.getAllEpubBooks()).single;
+      expect(after.uid, before.uid);
+      expect(after.title, 'FirstNovel');
+      final SourceEntryIndex index = await SourceEntryIndex.load(
+        db,
+        sid,
+        SourceLibraryKind.book,
       );
-      final List<EpubBookRow> second = (await db.getAllEpubBooks())
-          .where((EpubBookRow b) => b.title == 'SecondNovelWithALongerTitle')
-          .toList();
-      expect(
-        (await SourceEntryIndex.load(
-          db,
-          sid,
-          SourceLibraryKind.book,
-        )).uidOf('slot.epub'),
-        second.single.uid,
-        reason: '索引改指向换上来的那本',
-      );
+      expect(index.uidOf('slot.epub'), before.uid);
+      expect(index.isChanged('slot.epub'), isTrue);
     });
 
     testWidgets('novel-6 标题预判：dc:title / 回退文件名撞上库里的书 → 不开包按重复跳过', (

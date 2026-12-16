@@ -494,8 +494,9 @@ void main() {
       await scan(tester, db, source);
       final EpubBookRow before = (await db.getAllEpubBooks()).single;
       await savePosition(db, before.uid);
-      _writeEpub(path, 'RefreshNovel', chapters: 3);
-      await scan(tester, db, source);
+      _writeEpub(path, 'RefreshNovel 改订版', chapters: 3);
+      expect((await scan(tester, db, source)).sourceChangedBookCount, 1);
+      expect((await db.getAllEpubBooks()).single.title, 'RefreshNovel');
 
       final BookSourceRefresh? refreshed = await tester
           .runAsync<BookSourceRefresh?>(
@@ -512,6 +513,11 @@ void main() {
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
       expect(row.uid, before.uid);
       expect(row.bookKey, before.bookKey);
+      expect(row.title, before.title, reason: '原始标题派生主键，不可改写');
+      expect(refreshed.previousTitle, 'RefreshNovel');
+      expect(refreshed.sourceTitle, 'RefreshNovel 改订版');
+      expect(refreshed.shouldUpdateTitle(null), isTrue);
+      expect(refreshed.shouldUpdateTitle('我的书名'), isFalse);
       expect(row.chapterCount, 3);
       expect(containerExists(row), true);
       expect((await db.getBookPosition(row.uid))?.sectionIndex, 42);
@@ -534,6 +540,19 @@ void main() {
         ),
         isNull,
       );
+
+      _writeEpub(path, 'RefreshNovel 二版', chapters: 4);
+      await scan(tester, db, source);
+      final BookSourceRefresh? next = await tester.runAsync<BookSourceRefresh?>(
+        () => SourceLibraryScanner(
+          db,
+          transcribeAudiobook: null,
+        ).refreshBookFromSource(source, before.uid),
+      );
+      expect(next!.previousTitle, refreshed.sourceTitle);
+      expect(next.sourceTitle, 'RefreshNovel 二版');
+      expect(next.shouldUpdateTitle(refreshed.sourceTitle), isTrue);
+      expect(next.shouldUpdateTitle('我的书名'), isFalse);
     });
 
     testWidgets('原件只是修改时刻变了（内容相同）→ 标记；刷新报告结构没变', (WidgetTester tester) async {
@@ -591,16 +610,16 @@ void main() {
       expect(fs.downloads, 1);
       final EpubBookRow before = (await db.getAllEpubBooks()).single;
 
-      _writeEpub(fixture, 'RemoteNovel', chapters: 3);
+      _writeEpub(fixture, 'RemoteNovel Revised', chapters: 3);
       fs.modifiedAt = 2000;
       final SourceScanSummary changed = await scanRemote();
       expect(changed.sourceChangedBookCount, 1);
-      expect(fs.downloads, 2, reason: '第一次见到变更：远端 EPUB 要下载下来才认得出标题');
+      expect(fs.downloads, 1, reason: '首次变更也按来源路径认领，无需下载判断书名');
       expect(await entryState(db, sid, 'novel.epub'), 'changed');
 
       final SourceScanSummary again = await scanRemote();
       expect(again.sourceChangedBookCount, 1);
-      expect(fs.downloads, 2, reason: '已标着变更：凭标记认领，不再每轮整本重新下载');
+      expect(fs.downloads, 1, reason: '已标着变更：凭标记认领，不再每轮整本重新下载');
       expect(await entryState(db, sid, 'novel.epub'), 'changed');
       final EpubBookRow row = (await db.getAllEpubBooks()).single;
       expect(row.uid, before.uid);

@@ -1548,7 +1548,18 @@ class BookSourceRefresh {
     required this.bookKey,
     required this.structureChanged,
     required this.hasAudiobook,
+    this.previousTitle,
+    this.sourceTitle,
   });
+
+  final String? previousTitle;
+  final String? sourceTitle;
+
+  /// 只有显示名仍跟随上一版原件时才随新版本改名。用户自定的显示名优先。
+  bool shouldUpdateTitle(String? overrideTitle) =>
+      sourceTitle != null &&
+      sourceTitle != previousTitle &&
+      (overrideTitle == null || overrideTitle == previousTitle);
 
   /// 刷新的那本书（`epub_books.book_key`，没变）。
   final String bookKey;
@@ -1717,14 +1728,11 @@ class _BookSourceIdentity {
     return row;
   }
 
-  /// 书 [path] 是本来源早先导入、之后原件被换过、已标着「原件已变更」的那本（拍板台
-  /// 1DaVBFXQEIb）：是就返回它的书行。标着变更时记下的指纹故意不换成现在的（见
-  /// [record]），[knownRow] 因此每轮都认不出它；这条认领由标记本身担保（标上时已按
-  /// 「同一来源路径 + 同一标题」认过一次），不再每轮按标题重认——网络来源的 EPUB 要整本
-  /// 下载才知道标题，否则在用户刷新之前，每轮扫描都要把它重新下载一遍。
+  /// rev-pr5273-title-changed：已认领的来源路径在指纹变化时仍指向原书。
+  /// 书名是可变元数据，留到用户手动刷新时才读，网络来源也无需下载来判重。
   BookSourceRow? changedRow(String path, ScanBookItem item) {
     final String rel = relOf(path);
-    if (!index.isChanged(rel)) return null;
+    if (!index.isChanged(rel) && !fingerprintChanged(path)) return null;
     final String? uid = index.uidOf(rel);
     if (uid == null) return null;
     final BookSourceRow? row = _rowByUid[uid];
@@ -2109,12 +2117,30 @@ class SourceLibraryScanner {
           'the source file is no longer there: $path',
         );
       }
+      final ScanBookItem item = ScanBookItem(bookPath: path);
+      final String extractDir = row.extractDir;
+      final String fileName = row.epubPath;
+      Future<String?> readTitle() async {
+        if (item.isPdf) return null;
+        return runIsolateWithRoots(
+          () => EpubParser.readExtractedTitle(extractDir, fileName),
+        );
+      }
+
+      // 旧树损坏不能挡住从原件恢复。读不到旧标题时不替换已有的显示名。
+      String? previousTitle;
+      try {
+        previousTitle = await readTitle();
+      } on Exception catch (error) {
+        _log('SourceLibraryScanner could not read old EPUB title: $error');
+      }
       final bool? structureChanged = await _rebuildBookContent(
-        ScanBookItem(bookPath: path),
+        item,
         row,
         files,
       );
       if (structureChanged == null) return null;
+      final String? sourceTitle = await readTitle();
       if (fingerprint != null) index.putSignature(rel, fingerprint);
       index.setChanged(rel, changed: false);
       await index.save(_db);
@@ -2123,6 +2149,8 @@ class SourceLibraryScanner {
         '(structureChanged=$structureChanged)',
       );
       return BookSourceRefresh(
+        previousTitle: previousTitle,
+        sourceTitle: sourceTitle,
         bookKey: row.bookKey,
         structureChanged: structureChanged,
         hasAudiobook:
@@ -3047,7 +3075,7 @@ class SourceLibraryScanner {
           );
         } else if (identity.changedRow(item.bookPath, item)
             case final BookSourceRow changed) {
-          // 已标着「原件已变更」（拍板台 1DaVBFXQEIb）：仍是这本书，标记照旧，等用户
+          // 原件已变更（拍板台 1DaVBFXQEIb）：仍是这本书，保留原指纹，等用户
           // 手动刷新。受管内容丢了的照 BUG-5569 拿（变更后的）原件重建，重建了标记随之撤掉。
           bookKey = changed.bookKey;
           final bool rebuilt = await _repairBookContent(

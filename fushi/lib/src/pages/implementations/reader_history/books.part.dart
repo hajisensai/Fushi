@@ -1044,6 +1044,20 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
       if (refreshed == null) {
         FushiToast.show(msg: t.book_source_refresh_not_needed);
       } else {
+        // epub_books.title 派生跨设备主键。与书架重命名共用显示名覆盖，不重键。
+        final ReaderFushiSource reader = ReaderFushiSource.instance;
+        if (refreshed.shouldUpdateTitle(
+          reader.overrideTitleForBookKey(bookKey),
+        )) {
+          await reader.setOverrideTitleFromMediaItem(
+            item: reader.overrideTitleMediaItemForIdentifier(
+              ReaderFushiSource.mediaIdentifierFor(bookKey),
+            ),
+            title: refreshed.sourceTitle == book?.title
+                ? null
+                : refreshed.sourceTitle,
+          );
+        }
         final bool caveat =
             refreshed.structureChanged || refreshed.hasAudiobook;
         FushiToast.show(
@@ -1071,6 +1085,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
     // 正文换了：书单（封面 / 章节数）与状况表一起重算。
     ref.invalidate(bookSourceConditionsProvider);
     ref.invalidate(fushiBooksProvider(JapaneseLanguage.instance));
+    ref.invalidate(srtBooksProvider);
     _rebuild(() {});
   }
 
