@@ -1,5 +1,5 @@
 // Apple（Cupertino）设计系统里换成 liquid_glass_widgets 1.30 库组件的公共件
-// （用户 2026-12-16「液态玻璃新组件都用」）：Apple 分支渲染库组件、M3E 分支不变，
+// （用户 2026-12-16「液态玻璃新组件都用」）：分组跟随内容层，控件跟随设计系统，
 // 表面风格跟画质档位（唯一判据 glassMaterialOf）。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -15,23 +15,26 @@ import 'package:material_ui/material_ui.dart';
 
 ThemeData _theme({
   required bool apple,
+  bool eink = false,
   FushiGlassMaterial glass = FushiGlassMaterial.premium,
 }) => buildFushiThemeData(
   scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
   textTheme: Typography.material2021().black,
   glass: apple ? glass : FushiGlassMaterial.off,
   glassDesign: apple,
+  eink: eink,
 );
 
 Future<void> _pump(
   WidgetTester tester,
   Widget child, {
   required bool apple,
+  bool eink = false,
   FushiGlassMaterial glass = FushiGlassMaterial.premium,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
-      theme: _theme(apple: apple, glass: glass),
+      theme: _theme(apple: apple, glass: glass, eink: eink),
       home: FushiGlassScope(child: Scaffold(body: child)),
     ),
   );
@@ -59,30 +62,32 @@ void main() {
       ],
     );
 
-    testWidgets('Apple：库 SliverGlassGroupedSection（实色卡、懒建、separator 起点）', (
-      WidgetTester tester,
-    ) async {
-      await _pump(tester, list(), apple: true);
-      final SliverGlassGroupedSection section = tester
-          .widget<SliverGlassGroupedSection>(
-            find.byType(SliverGlassGroupedSection),
+    for (final bool apple in <bool>[true, false]) {
+      testWidgets(
+        '${apple ? 'Apple' : 'Fushi'}：库 SliverGlassGroupedSection（实色卡、懒建、separator 起点）',
+        (WidgetTester tester) async {
+          await _pump(tester, list(), apple: apple);
+          final SliverGlassGroupedSection section = tester
+              .widget<SliverGlassGroupedSection>(
+                find.byType(SliverGlassGroupedSection),
+              );
+          expect(section.surfaceStyle, GlassSurfaceStyle.solid);
+          expect(section.dividerIndent, 64);
+          expect(
+            section.color,
+            appleColorsOf(
+              tester.element(find.byType(CustomScrollView)),
+            ).secondaryGroupedBackground,
           );
-      expect(section.surfaceStyle, GlassSurfaceStyle.solid);
-      expect(section.dividerIndent, 64);
-      expect(
-        section.color,
-        appleColorsOf(
-          tester.element(find.byType(CustomScrollView)),
-        ).secondaryGroupedBackground,
+          expect(find.byType(FushiGroupedListItem), findsNothing);
+          expect(find.text('row 0'), findsOneWidget);
+          // 懒建：屏外的行不建。
+          expect(find.text('row 199'), findsNothing);
+        },
       );
-      expect(find.byType(FushiGroupedListItem), findsNothing);
-      expect(find.text('row 0'), findsOneWidget);
-      // 懒建：屏外的行不建。
-      expect(find.text('row 199'), findsNothing);
-    });
-
-    testWidgets('MD3：每行一张分段卡，不出现库的分组 sliver', (WidgetTester tester) async {
-      await _pump(tester, list(), apple: false);
+    }
+    testWidgets('墨水屏：每行一张分段卡，不出现库的分组 sliver', (WidgetTester tester) async {
+      await _pump(tester, list(), apple: false, eink: true);
       expect(find.byType(SliverGlassGroupedSection), findsNothing);
       expect(find.byType(FushiGroupedListItem), findsWidgets);
       expect(find.text('row 0'), findsOneWidget);

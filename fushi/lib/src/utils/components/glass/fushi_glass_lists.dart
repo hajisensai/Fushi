@@ -1897,8 +1897,8 @@ class FushiGroupedList extends StatelessWidget {
 /// [FushiGroupedList] 的 sliver 版：[itemBuilder] 只建行内容，外壳（圆角 /
 /// 缝 / 分隔线）由本组件按位置套上，长列表懒建。
 ///
-/// - MD3：每行一张分段卡（[FushiGroupedListItem]）。
-/// - Apple：`liquid_glass_widgets` 1.30 的 [SliverGlassGroupedSection]（iOS inset
+/// - 墨水屏：每行一张分段卡（[FushiGroupedListItem]）。
+/// - Apple 和 Fushi 内容层：`liquid_glass_widgets` 1.30 的 [SliverGlassGroupedSection]（iOS inset
 ///   grouped 的懒建 sliver，用户 2026-12-16「液态玻璃新组件都用」）：整组一张
 ///   实色卡（solid 表面，零着色器；分组列表是内容层，各画质档同为实色）、
 ///   secondaryGroupedBackground 底、app 的分组圆角，行间库的 separator 细线从
@@ -1923,7 +1923,7 @@ class SliverFushiGroupedList extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
+    if (usesAppleContentLayer(context)) {
       final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
       return SliverGlassGroupedSection.builder(
         itemCount: itemCount,
