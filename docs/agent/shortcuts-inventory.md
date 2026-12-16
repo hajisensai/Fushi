@@ -310,7 +310,12 @@
 
 ### 2e. 查词弹窗
 
-弹窗自身（`assets/popup/popup.js`）无键盘快捷键；关闭走 Flutter 层（reader 的 Esc→
+弹窗自身（`assets/popup/popup.js`）只有目录 / 内容内搜索两颗键，且只在**按键落进弹窗文档**时
+生效（WebView 持焦、浏览器扩展弹窗内、应用外查词窗）：`T` 开关总目录，`Ctrl/⌘+F` 打开内容内
+搜索（`window.__fushiTocKeyListener`；输入框 / 组词期间 / 菜单开着时不抢）。它们**不进** Flutter
+快捷键注册表——阅读器的 `T` 是 `readerOpenMenu`、`Ctrl+F` 多处占用；Flutter 持焦时由弹窗顶栏
+「目录」按钮进入。目录菜单 / 搜索条开着时，弹窗的「上 / 下一个词条」动作（手柄十字键）改为在菜单
+里移动 / 跳上 / 下一处命中（`fushiPopupRunAction`）。关闭走 Flutter 层（reader 的 Esc→
 readerDismissDict 关栈顶弹窗 / 全局 Navigator pop / 手柄 B）。
 
 阅读器**选字光标**在弹窗上时另有一组硬编码键（`reader_caret_router.dart`，只在光标

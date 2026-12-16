@@ -1396,7 +1396,7 @@ class _PopupTopBarLayout extends MultiChildLayoutDelegate {
 }
 
 /// 顶栏溢出菜单里的动作。
-enum _PopupTopBarOverflowAction { zoomOut, zoomIn }
+enum _PopupTopBarOverflowAction { zoomOut, zoomIn, toc }
 
 class DictionaryPopupLayer extends StatelessWidget {
   const DictionaryPopupLayer({
@@ -2119,6 +2119,7 @@ class DictionaryPopupLayer extends StatelessWidget {
       else ...<Widget>[
         _buildZoomFontButton(context, zoomIn: false),
         _buildZoomFontButton(context, zoomIn: true),
+        if (_hasRenderableResults) _buildTocButton(),
       ],
       // 用户建议 #fiwDIpFep7：制卡目标（配置 / 牌组）就地切换，紧凑档也保留——
       // 它是一颗菜单键，本身就是「收起」形态。
@@ -2207,6 +2208,8 @@ class DictionaryPopupLayer extends StatelessWidget {
             webViewKey.webViewState?.zoomFontStep(zoomIn: false);
           case _PopupTopBarOverflowAction.zoomIn:
             webViewKey.webViewState?.zoomFontStep(zoomIn: true);
+          case _PopupTopBarOverflowAction.toc:
+            webViewKey.webViewState?.toggleTableOfContents();
         }
       },
       itemBuilder: (BuildContext context) =>
@@ -2225,6 +2228,11 @@ class DictionaryPopupLayer extends StatelessWidget {
                 t.popup_font_size_increase,
               ),
             ),
+            if (_hasRenderableResults)
+              PopupMenuItem<_PopupTopBarOverflowAction>(
+                value: _PopupTopBarOverflowAction.toc,
+                child: _overflowMenuLabel(Icons.toc, t.popup_header_button_toc),
+              ),
           ],
       child: ConstrainedBox(
         constraints: _topActionConstraints,
@@ -2264,6 +2272,20 @@ class DictionaryPopupLayer extends StatelessWidget {
       constraints: _topActionConstraints,
       padding: EdgeInsets.zero,
       onTap: () => webViewKey.webViewState?.zoomFontStep(zoomIn: zoomIn),
+    );
+  }
+
+  /// 「目录」：开 / 关弹窗里的总目录（全部词条 × 词典，见 popup.js 文件末「查词弹窗目录 +
+  /// 内容内搜索」）。WebView 未挂载时安全 no-op。
+  Widget _buildTocButton() {
+    return FushiIconButton(
+      key: const ValueKey<String>('popup_topbar_toc'),
+      icon: Icons.toc,
+      size: kDictionaryPopupTopActionIconSize,
+      tooltip: t.popup_toc_button_tip,
+      constraints: _topActionConstraints,
+      padding: EdgeInsets.zero,
+      onTap: () => webViewKey.webViewState?.toggleTableOfContents(),
     );
   }
 

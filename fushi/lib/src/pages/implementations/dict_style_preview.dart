@@ -290,6 +290,8 @@ const List<String> kDictStylePreviewNoopHandlers = <String>[
   'findMinedMatches',
   'getDictAsset',
   'listWordAudioSources',
+  // 目录黄点读原句：只有宿主注入 __fushiLookupSentenceHost 才问；预览不注入，不会真发。
+  'lookupSentence',
   'mineEntry',
   // BUG-3652 续：制卡失败回包到达时发起按钮已被换掉 → 交回宿主 toast；预览不制卡。
   'mineFailureUnseen',

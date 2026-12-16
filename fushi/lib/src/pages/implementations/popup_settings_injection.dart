@@ -1383,6 +1383,9 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     // 主窗、不给），Android 查词窗走 dictionary_popup_webview 的 in-app 固定块。
     window.i18nSentenceEdit = ${jsonEncode(t.popup_sentence_edit_button)};
     window.i18nCopySentence = ${jsonEncode(t.popup_header_button_copy_sentence)};
+    // 目录 + 内容内搜索（popup.js 文件末那一段）的文案：window.i18nToc<名字>，带占位的
+    // 保留 {name} / {count} / {term} 原样，由 JS 填。
+${popupTocI18nJs()}
     // 制卡模块开关（见上方 miningEnabled 的注释）。false ⇒ popup.js 的
     // createEntryHeader 不 append「+」制卡按钮 / ↗ 在 Anki 中打开按钮，也不发查重探测。
     // 浏览器扩展没有本注入通道 → undefined ⇒ popup.js 按 `!== false` 照旧渲染。
@@ -1511,3 +1514,39 @@ List<String> popupExpandedDictionaryNames(AppModel appModel) => appModel
 /// Anki 的那颗（经转发仓库委派本地 Anki），即便本机挖词目标是复习。
 bool popupOpensReviewNote(MiningDestination destination) =>
     destination.landsInLocalReview;
+
+/// 查词弹窗目录 + 内容内搜索的文案注入（`window.i18nToc<名字>`）。占位符 `{name}` /
+/// `{count}` / `{term}` 是字面文字（不是 slang 参数），原样留给 popup.js 填。浏览器扩展不经本注入，popup.js 用内置英文兜底。
+String popupTocI18nJs() {
+  final Map<String, String> strings = <String, String>{
+    'ButtonTip': t.popup_toc_button_tip,
+    'AllMenuTitle': t.popup_toc_all_title,
+    'DictMenuTitle': t.popup_toc_dict_title,
+    'SearchInDict': t.popup_toc_search_in_dict,
+    'SearchInContent': t.popup_toc_search_in_content,
+    'SourceTags': t.popup_toc_source_tags,
+    'SourceAnchors': t.popup_toc_source_anchors,
+    'SourceLayout': t.popup_toc_source_layout,
+    'NoStructure': t.popup_toc_no_structure,
+    'ContextHint': t.popup_toc_context_hint,
+    'ItemCount': t.popup_toc_item_count,
+    'FindPlaceholder': t.popup_find_placeholder,
+    'FindPrev': t.popup_find_prev,
+    'FindNext': t.popup_find_next,
+    'FindClose': t.popup_find_close,
+    'ModeAll': t.popup_find_mode_all,
+    'ModeHits': t.popup_find_mode_hits,
+    'ScopeTitle': t.popup_find_scope_title,
+    'ScopeAll': t.popup_find_scope_all,
+    'ScopeEntry': t.popup_find_scope_entry,
+    'HitCount': t.popup_find_hit_count,
+    'OutOfScope': t.popup_find_out_of_scope,
+    'NoMatches': t.popup_find_no_matches,
+    'FoldedCount': t.popup_find_folded,
+  };
+  final StringBuffer sb = StringBuffer();
+  strings.forEach((String name, String value) {
+    sb.writeln('    window.i18nToc$name = ${jsonEncode(value)};');
+  });
+  return sb.toString();
+}

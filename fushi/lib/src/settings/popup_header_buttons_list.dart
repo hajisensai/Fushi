@@ -98,6 +98,10 @@ class PopupHeaderButtonsList extends StatefulWidget {
     label: t.popup_header_button_advanced,
     icon: FushiIcons.settings,
   ),
+  PopupHeaderButton.toc => (
+    label: t.popup_header_button_toc,
+    icon: FushiIcons.toc,
+  ),
 };
 
 class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {

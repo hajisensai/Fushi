@@ -35,7 +35,10 @@ enum PopupHeaderButton {
   crossAppAudio('crossAppAudio'),
 
   /// 高级制卡。
-  advancedMining('advanced');
+  advancedMining('advanced'),
+
+  /// 目录：打开总目录（全部词条 × 词典，含「在内容中搜索」）。只在第一个词条头上露出。
+  toc('toc');
 
   const PopupHeaderButton(this.wire, {this.defaultHidden = false});
 

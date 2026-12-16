@@ -276,13 +276,11 @@ String legacyBuildPopupJsonFromLookup({
     // 弹窗 JSON 是显示路径 → 翻译；持久化的 extra 不翻（BUG-2038）。
     sb.write(
       jsonEncode(
-        deinflectionTagsToJson(
-          localizeDeinflectionTags(
-            buildDeinflectionTags(
-              matched: groupMatched[key]!,
-              deinflected: groupDeinflected[key]!,
-              trace: groupTrace[key] ?? const <FushiTransformGroup>[],
-            ),
+        deinflectionTagsToPopupJson(
+          buildDeinflectionTags(
+            matched: groupMatched[key]!,
+            deinflected: groupDeinflected[key]!,
+            trace: groupTrace[key] ?? const <FushiTransformGroup>[],
           ),
         ),
       ),

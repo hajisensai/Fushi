@@ -1,0 +1,430 @@
+// 查词弹窗「目录 + 内容内搜索」（popup.js 文件末那一段）的行为测试。
+//
+// 用 Node 真执行 popup.js（vm + 假 DOM，见 ../pages/_popup_dom_host.js），断言：
+//   1. 目录三种来源按顺序取：① 结构化词条的词性标签 ② 词典自带锚点 / 内部链接
+//      ③ 排版推测（编号 + 加粗 / 着色标签、全大写分类归组计数、独立小标题、有序列表）；
+//      推不出就是空目录，不硬造。
+//   2. 和原句有关（黄点）：deinflectionTrace 的英文原文说明给出原形词性 → 同词性节点；
+//      原句里出现的加粗短语 → 所在义项；默认选中短语命中优先。
+//   3. 搜索：大小写不敏感子串、各本词典命中数、范围三档（整个弹窗 / 某词条 / 某本词典）
+//      的计数与 n / m、范围外标记、「只看命中」折叠与点开、Esc 关闭后清干净；
+//      CSS Custom Highlight 可用时走 ::highlight，user-select:none 的命中退回 <mark>。
+//
+// 配对驱动：popup_toc_search_guard_test.dart（flutter test 只跑 .dart）。
+
+const assert = require('assert');
+const { loadPopup, dispatch } = require('../pages/_popup_dom_host.js');
+
+// ---------- 假 DOM 构造 ----------
+let sb = null;
+
+function txt(value) {
+  const node = sb.document.createTextNode(value);
+  node.splitText = function (offset) {
+    const rest = sb.document.createTextNode(this.textContent.slice(offset));
+    rest.splitText = node.splitText;
+    this.textContent = this.textContent.slice(0, offset);
+    const parent = this.parentNode;
+    if (parent) parent.insertBefore(rest, this.nextSibling);
+    return rest;
+  };
+  return node;
+}
+
+// h('div', { id, class, attrs, color, bold, display, userSelect }, ...children)
+function h(tag, props, ...children) {
+  const node = sb.document.createElement(tag);
+  const p = props || {};
+  if (p.id) { node.id = p.id; node.setAttribute('id', p.id); }
+  if (p.class) node.className = p.class;
+  for (const [k, v] of Object.entries(p.attrs || {})) node.setAttribute(k, v);
+  if (p.color) node._fakeColor = p.color;
+  if (p.bold) node._fakeWeight = '700';
+  if (p.display) node._fakeDisplay = p.display;
+  if (p.userSelect) node._fakeUserSelect = p.userSelect;
+  for (const c of children) node.appendChild(typeof c === 'string' ? txt(c) : c);
+  return node;
+}
+
+function fakeComputedStyle(node) {
+  let color = '';
+  for (let n = node; n && !color; n = n.parentNode) color = n._fakeColor || '';
+  return {
+    display: node._fakeDisplay || '',
+    fontWeight: node._fakeWeight || '',
+    color: color || 'rgb(0, 0, 0)',
+    userSelect: node._fakeUserSelect || '',
+    webkitUserSelect: node._fakeUserSelect || '',
+    getPropertyValue(name) { return name === '--dict-columns' ? '1' : ''; },
+  };
+}
+
+function load(extraGlobals) {
+  sb = loadPopup({
+    globals: Object.assign({ getComputedStyle: fakeComputedStyle }, extraGlobals || {}),
+    exports: [
+      'buildBody: __fushiTocBuildBody,',
+      'applyContext: __fushiTocApplyContext,',
+      'defaultNode: __fushiTocDefaultNode,',
+      'phraseMatches: __fushiTocPhraseMatches,',
+      'lookupPos: __fushiTocLookupPos,',
+      'blocks: __fushiTocBlocks,',
+      'tocOf: __fushiTocOf,',
+      'findOpen: __fushiFindOpen,',
+      'findClose: __fushiFindClose,',
+      'findState: () => __fushiFind,',
+      'findQuery: (q) => { __fushiFind.query = q; __fushiFindRun({ fromStart: true }); },',
+      'findMode: (m) => { __fushiFind.mode = m; __fushiFindApplyFolds(); },',
+      'findStep: __fushiFindStep,',
+      'findScopeCount: __fushiFindScopeCount,',
+      'tocReset: __fushiTocReset,',
+    ].join('\n'),
+  });
+  return sb.window.__test;
+}
+
+// vm 沙盒里造的数组与本 realm 的原型不同：先过一遍 JSON 再比。
+const eq = (a, b, msg) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), b, msg);
+const labels = (nodes) => nodes.map((n) => n.label);
+
+// ---------- 1. 目录来源 ----------
+function testTagsSource() {
+  const api = load();
+  const body = h('div', { attrs: { 'data-dictionary': 'JMdict' } });
+  const items = [];
+  ['n', 'n', 'vt', 'vt'].forEach((tag, i) => {
+    body.appendChild(h('li', {}, h('div', { class: 'glossary-content', attrs: { 'data-fushi-gloss': String(i) } }, 'meaning ' + i)));
+    items.push({ glossaryIndex: i, definitionTags: tag });
+  });
+  for (const c of body.querySelectorAll('.glossary-content')) c.dataset.fushiGloss = c.getAttribute('data-fushi-gloss');
+  body.__fushiTocItems = items;
+  const toc = api.buildBody(body);
+  assert.strictEqual(toc.source, 'tags');
+  eq(labels(toc.nodes), ['n', 'vt']);
+  eq(toc.nodes.map((n) => n.pos), ['noun', 'verb']);
+  eq(toc.nodes.map((n) => n.children.length), [2, 2]);
+  assert.strictEqual(toc.flat.length, 6, 'flat = 2 groups + 4 senses');
+
+  // 没有词性标签（全是 ★ 这类非词性标签）：不算来源 ①，往后退。
+  const plain = h('div', {}, h('div', { class: 'glossary-content', attrs: { 'data-fushi-gloss': '0' } }, 'a'),
+    h('div', { class: 'glossary-content', attrs: { 'data-fushi-gloss': '1' } }, 'b'));
+  plain.__fushiTocItems = [{ glossaryIndex: 0, definitionTags: '★' }, { glossaryIndex: 1, definitionTags: '★' }];
+  assert.strictEqual(api.buildBody(plain).source, '', 'no POS tags, no layout → no structure');
+}
+
+function testAnchorsSource() {
+  const api = load();
+  const body = h('div', {},
+    h('div', { class: 'nav' },
+      h('a', { attrs: { href: 'entry://#s1' } }, '1 position'),
+      ' ',
+      h('a', { attrs: { href: '#s2' } }, '2 arrange')),
+    h('div', { id: 's1' }, 'the position where something is'),
+    h('div', { id: 's2' }, 'to arrange things'),
+    h('span', { id: 'unlinked' }, 'ids without links do not count'));
+  const toc = api.buildBody(body);
+  assert.strictEqual(toc.source, 'anchors');
+  eq(labels(toc.nodes), ['1 position', '2 arrange']);
+  assert.strictEqual(toc.nodes[0].el.id, 's1');
+
+  // 没有内部链接：只认 <a name> 空锚点，标签取它所在块的行首。
+  const named = h('div', {},
+    h('div', {}, h('a', { attrs: { name: 'v' } }), 'VERB uses'),
+    h('div', {}, h('a', { attrs: { name: 'n' } }), 'NOUN uses'));
+  const toc2 = api.buildBody(named);
+  assert.strictEqual(toc2.source, 'anchors');
+  eq(labels(toc2.nodes), ['VERB uses', 'NOUN uses']);
+}
+
+// LDOCE 形态：词头行（加粗词头 + 着色词性）下面挂「编号 + 加粗标签 + 释义」。
+function ldoceBody() {
+  return h('div', { attrs: { 'data-dictionary': 'LDOCE5++' } },
+    h('div', { class: 'hw' }, h('b', { bold: true }, 'place¹'), ' ', h('span', { color: 'green' }, 'noun')),
+    h('div', { class: 'sense' }, h('span', {}, '1'), ' ', h('span', { color: 'blue', bold: true }, 'position'),
+      ' the position where something is or happens'),
+    h('div', { class: 'sense' }, '2 ', h('b', { bold: true }, 'area'), ' a particular area of a city',
+      h('div', { class: 'ex' }, h('b', { bold: true }, 'in place of'), ' instead of someone or something')),
+    // 同形词编号用 <sup>（LDOCE 的真实写法）：目录读作上标「²」。
+    h('div', { class: 'hw' }, h('b', { bold: true }, 'place', h('sup', {}, '2')), ' ', h('span', { color: 'green' }, 'verb')),
+    h('div', { class: 'sense' }, '1 ', h('b', { bold: true }, 'put'), ' to put something somewhere carefully'),
+    h('div', { class: 'sense' }, '2 ', h('b', { bold: true }, 'arrange'), ' to arrange for something to happen'));
+}
+
+function testLayoutSource() {
+  const api = load();
+  const toc = api.buildBody(ldoceBody());
+  assert.strictEqual(toc.source, 'layout');
+  eq(labels(toc.nodes), ['place¹ noun', 'place² verb']);
+  eq(toc.nodes.map((n) => n.pos), ['noun', 'verb']);
+  eq(labels(toc.nodes[0].children), ['1 position', '2 area']);
+  eq(labels(toc.nodes[1].children), ['1 put', '2 arrange']);
+  eq(toc.nodes.map((n) => n.count), [2, 2]);
+  // flat 按文档序：组在前、子在后。
+  eq(labels(toc.flat), ['place¹ noun', '1 position', '2 area', 'place² verb', '1 put', '2 arrange']);
+}
+
+// COBUILD 形态：编号 + 全大写语法标签，按出现的标签归组并计数。
+function testCapsCategories() {
+  const api = load();
+  const body = h('div', {},
+    h('div', {}, '1 N-COUNT A ', h('b', { bold: true }, 'place'), ' is any point, building, area, town, or country.'),
+    h('div', {}, '2 N-COUNT A place is the position where something belongs.'),
+    h('div', {}, '3 VERB If you place something somewhere, you put it there.'),
+    h('div', {}, '4 PHRASE If something takes place, it happens.'));
+  const toc = api.buildBody(body);
+  assert.strictEqual(toc.source, 'layout');
+  eq(labels(toc.nodes), ['N-COUNT', 'VERB', 'PHRASE']);
+  eq(toc.nodes.map((n) => n.count), [2, 1, 1]);
+  eq(toc.nodes.map((n) => n.pos), ['noun', 'verb', '']);
+  assert.ok(toc.nodes.every((n) => n.category === true));
+  // 句中加粗的词头不是义项标签：标签取分类标签之后的正文开头。
+  assert.strictEqual(toc.nodes[0].children[0].label, '1 A place is any point, building, are…');
+}
+
+function testHeadingsAndLists() {
+  const api = load();
+  // 方括号小标题独立成行。
+  const brackets = h('div', {},
+    h('div', {}, '【文法】'), h('div', {}, '動詞の連用形に付く。'),
+    h('div', {}, '【類語】'), h('div', {}, '置く・据える'));
+  const t1 = api.buildBody(brackets);
+  assert.strictEqual(t1.source, 'layout');
+  eq(labels(t1.nodes), ['【文法】', '【類語】']);
+
+  // 顶层有序列表（编号由 CSS 画）：按项序编号。
+  const ol = h('div', {}, h('ol', {},
+    h('li', {}, 'first meaning of the word'),
+    h('li', {}, 'second meaning of the word'),
+    h('li', {}, 'third meaning of the word')));
+  const t2 = api.buildBody(ol);
+  assert.strictEqual(t2.source, 'layout');
+  eq(labels(t2.nodes), ['1 first meaning of the word', '2 second meaning of the word', '3 third meaning of the word']);
+
+  // 推不出来：只有一段正文 → 空目录（只显示词典名那一级），不硬造。
+  const flat = h('div', {}, h('p', {}, 'A single paragraph of explanation with no structure at all.'));
+  const t3 = api.buildBody(flat);
+  assert.strictEqual(t3.source, '');
+  assert.strictEqual(t3.nodes.length, 0);
+}
+
+// ---------- 2. 黄点 ----------
+function testContext() {
+  const api = load();
+  const pos = api.lookupPos({ deinflectionTrace: [{ name: '三单', description: '动词第三人称单数', sourceDescription: 'Third person singular present tense of a verb' }] });
+  assert.strictEqual(pos, 'verb');
+  assert.strictEqual(api.lookupPos({ deinflectionTrace: [{ name: 'plural', description: 'Plural form of a noun' }] }), 'noun',
+    'old hosts without sourceDescription fall back to description');
+  assert.strictEqual(api.lookupPos({ deinflectionTrace: [] }), '');
+
+  const toc = api.buildBody(ldoceBody());
+  api.applyContext(toc, { pos: 'verb', sentence: '', forms: ['place', 'places'] });
+  eq(toc.flat.filter((n) => n.ctx).map((n) => n.label), ['place² verb']);
+  assert.strictEqual(api.defaultNode(toc).label, 'place² verb');
+
+  api.applyContext(toc, { pos: 'verb', sentence: 'she went in place of her brother.', forms: ['place'] });
+  const ctx = toc.flat.filter((n) => n.ctx).map((n) => n.label);
+  eq(ctx, ['2 area', 'place² verb']);
+  assert.strictEqual(api.defaultNode(toc).label, '2 area', 'phrase hit beats POS hit');
+  assert.strictEqual(toc.nodes[0].ctxChild, true);
+
+  // 短语比对：占位成分切段、词头认屈折形、词边界、单词 / 词头本身不算。
+  assert.ok(api.phraseMatches('take place', 'the meeting took place yesterday', ['take', 'took']));
+  assert.ok(!api.phraseMatches('take place', 'the meeting took place yesterday', ['take']));
+  assert.ok(api.phraseMatches('put sb in their place', 'he put her in her place', ['put']) === false,
+    'parts must appear in order with exact words except the headword');
+  assert.ok(api.phraseMatches('put sb in place', 'he put the chairs in place', ['put']));
+  assert.ok(!api.phraseMatches('in place', 'the workplace is open', ['place']), 'word boundary');
+  assert.ok(!api.phraseMatches('place', 'in place of', ['place']), 'single word is not a phrase');
+  assert.ok(api.phraseMatches('手を置く', '机に手を置く', ['置く']));
+}
+
+// ---------- 3. 搜索 ----------
+function buildEntries() {
+  const container = h('div', { id: 'entries-container' });
+  sb.document.body.appendChild(container);
+  const entry = (idx, dicts) => {
+    const entryEl = h('div', { class: 'entry' });
+    entryEl.dataset.fushiEntryIdx = String(idx);
+    const body = h('div', { class: 'category-body' });
+    for (const [name, content] of dicts) {
+      const details = h('details', { class: 'glossary-group' },
+        h('summary', { class: 'dict-label' }, h('span', { class: 'dict-name' }, name)));
+      details.open = true;
+      const wrapper = h('div', { attrs: { 'data-dictionary': name } }, ...content);
+      details.appendChild(wrapper);
+      body.appendChild(details);
+    }
+    entryEl.appendChild(h('div', { class: 'glossary-section' }, body));
+    container.appendChild(entryEl);
+  };
+  entry(0, [
+    ['LDOCE', [
+      h('div', {}, '1 position: the Place where something is or happens, a place to stay'),
+      h('div', {}, '2 area: a particular area of a city that has nothing relevant at all'),
+      h('div', {}, '3 home: the house or flat where someone lives, a nice place'),
+    ]],
+    ['COBUILD', [
+      h('div', {}, '1 N-COUNT A place is any point, building, area, town, or country.'),
+      h('div', {}, '2 N-COUNT Something that is somewhere else entirely, nothing to see here.'),
+      h('div', {}, '3 VERB If you put something somewhere, you lay it there carefully.'),
+    ]],
+  ]);
+  entry(1, [
+    ['LDOCE', [h('div', {}, 'placement: the act of putting someone in a job or school')],
+    ],
+  ]);
+  sb.window.lookupEntries = [{ expression: 'place', deinflectionTrace: [] }, { expression: 'placement', deinflectionTrace: [] }];
+  return container;
+}
+
+function testFindScopesAndCounts() {
+  const highlights = new Map();
+  class FakeHighlight { constructor(...ranges) { this.ranges = ranges; } }
+  const api = load({
+    CSS: { highlights: { set(k, v) { highlights.set(k, v); }, delete(k) { highlights.delete(k); } } },
+    Highlight: FakeHighlight,
+  });
+  sb.document.createRange = () => ({
+    setStart(n, o) { this.sn = n; this.so = o; },
+    setEnd(n, o) { this.en = n; this.eo = o; },
+    getBoundingClientRect() { return { top: 10, bottom: 20, left: 0, right: 10, width: 10, height: 10 }; },
+  });
+  buildEntries();
+
+  // 从「在本词典中搜索」进入：范围 = 词条 0 的 COBUILD。
+  assert.strictEqual(api.findOpen({ kind: 'dict', entryIdx: 0, dictName: 'COBUILD' }), true);
+  api.findQuery('PLACE');
+  const find = api.findState();
+  const byKey = new Map(find.blocks.map((b) => [b.entryIdx + ':' + b.dictName, b]));
+  assert.strictEqual(byKey.get('0:LDOCE').hitCount, 3, 'case-insensitive substring');
+  assert.strictEqual(byKey.get('0:COBUILD').hitCount, 1);
+  assert.strictEqual(byKey.get('1:LDOCE').hitCount, 1, 'substring hits inside longer words too');
+  assert.strictEqual(find.hits.length, 5);
+  assert.strictEqual(find.countEl.textContent, '1 / 1', 'counter counts only the scope');
+  assert.strictEqual(find.hits[find.index].block.dictName, 'COBUILD');
+  assert.strictEqual(api.findScopeCount({ kind: 'all' }), 5);
+  assert.strictEqual(api.findScopeCount({ kind: 'entry', entryIdx: 0 }), 4);
+  assert.strictEqual(api.findScopeCount({ kind: 'dict', entryIdx: 1, dictName: 'LDOCE' }), 1);
+  // 范围外的栏变暗，但标题行仍显示自己的命中数。
+  assert.ok(byKey.get('0:LDOCE').groupEl.classList.contains('fushi-find-out'));
+  assert.ok(!byKey.get('0:COBUILD').groupEl.classList.contains('fushi-find-out'));
+  const badge = byKey.get('0:LDOCE').summaryEl.querySelector('.fushi-find-count');
+  assert.ok(badge && /3/.test(badge.textContent) && /Not in scope/.test(badge.textContent), badge && badge.textContent);
+  // ::highlight：当前命中单独一层，其余在另一层。
+  assert.ok(highlights.has('fushi-find-current'));
+  assert.strictEqual(highlights.get('fushi-find').ranges.length, 4);
+
+  // 换到整个弹窗：n / m 跟着变，Enter 在范围内循环。
+  find.scope = { kind: 'all' };
+  api.findQuery('place');
+  assert.strictEqual(find.countEl.textContent, '1 / 5');
+  api.findStep(-1);
+  assert.strictEqual(find.countEl.textContent, '5 / 5', 'Shift+Enter wraps to the last match');
+  assert.ok(!byKey.get('0:LDOCE').groupEl.classList.contains('fushi-find-out'));
+
+  // 无命中。
+  api.findQuery('zzzz');
+  assert.strictEqual(find.countEl.textContent, 'No matches');
+  assert.ok(find.bar.classList.contains('is-empty'));
+}
+
+function testFoldAndClose() {
+  const api = load();
+  const container = buildEntries();
+  api.findOpen({ kind: 'entry', entryIdx: 0 });
+  api.findQuery('place');
+  api.findMode('hits');
+  const find = api.findState();
+  const cobuild = find.blocks.find((b) => b.entryIdx === 0 && b.dictName === 'COBUILD');
+  const ldoce = find.blocks.find((b) => b.entryIdx === 0 && b.dictName === 'LDOCE');
+  // COBUILD 里 2、3 两个义项没命中 → 合成一行虚线提示；LDOCE 第 2 义项单独一行。
+  const folds = cobuild.bodyEl.querySelectorAll('.fushi-find-fold');
+  assert.strictEqual(folds.length, 1);
+  assert.strictEqual(folds[0].textContent, '2 sections without matches');
+  assert.strictEqual(cobuild.bodyEl.querySelectorAll('.fushi-find-folded').length, 2);
+  assert.strictEqual(ldoce.bodyEl.querySelectorAll('.fushi-find-fold').length, 1);
+  assert.strictEqual(ldoce.bodyEl.querySelectorAll('.fushi-find-folded').length, 1);
+  // 范围外（词条 1）不折。
+  const other = find.blocks.find((b) => b.entryIdx === 1);
+  assert.strictEqual(other.bodyEl.querySelectorAll('.fushi-find-fold').length, 0);
+
+  // 点开虚线行：恢复原块、占位消失。
+  dispatch(folds[0], 'click', { preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(cobuild.bodyEl.querySelectorAll('.fushi-find-fold').length, 0);
+  assert.strictEqual(cobuild.bodyEl.querySelectorAll('.fushi-find-folded').length, 0);
+
+  // 不支持 ::highlight 的宿主（这里没有 CSS）：命中包 <mark>，当前那处加 is-current。
+  const marks = container.querySelectorAll('mark.fushi-find-mark');
+  assert.strictEqual(marks.length, 5, 'out-of-scope hits stay painted (dimmed column still shows them)');
+  assert.strictEqual(container.querySelectorAll('mark.is-current').length, 1);
+
+  // Esc：关闭，折叠 / 标记 / 计数徽章 / 变暗全部清掉，正文文字原样。
+  const before = ldoce.bodyEl.textContent;
+  dispatch(find.input, 'keydown', { key: 'Escape', preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(api.findState(), null);
+  assert.strictEqual(container.querySelectorAll('mark').length, 0);
+  assert.strictEqual(container.querySelectorAll('.fushi-find-fold').length, 0);
+  assert.strictEqual(container.querySelectorAll('.fushi-find-folded').length, 0);
+  assert.strictEqual(container.querySelectorAll('.fushi-find-count').length, 0);
+  assert.strictEqual(container.querySelectorAll('.fushi-find-out').length, 0);
+  assert.strictEqual(ldoce.bodyEl.textContent, before.replace('2 sections without matches', '').replace('1 sections without matches', ''));
+  assert.strictEqual(sb.window.__fushiPopupModalDepth, 0);
+}
+
+// user-select:none 的命中：即便支持 ::highlight，也退回 <mark>（WebKit 不画，BUG-2607）。
+function testUserSelectNoneFallsBackToMark() {
+  const highlights = new Map();
+  const api = load({
+    CSS: { highlights: { set(k, v) { highlights.set(k, v); }, delete(k) { highlights.delete(k); } } },
+    Highlight: class { constructor(...r) { this.ranges = r; } },
+  });
+  sb.document.createRange = () => ({ setStart() {}, setEnd() {}, getBoundingClientRect() { return null; } });
+  const container = h('div', { id: 'entries-container' });
+  sb.document.body.appendChild(container);
+  const entryEl = h('div', { class: 'entry' });
+  entryEl.dataset.fushiEntryIdx = '0';
+  const details = h('details', { class: 'glossary-group' }, h('summary', {}, h('span', { class: 'dict-name' }, 'D')));
+  details.appendChild(h('div', { attrs: { 'data-dictionary': 'D' } },
+    h('div', { userSelect: 'none' }, 'locked place'),
+    h('div', {}, 'free place')));
+  entryEl.appendChild(h('div', { class: 'glossary-section' }, h('div', { class: 'category-body' }, details)));
+  container.appendChild(entryEl);
+  sb.window.lookupEntries = [{ expression: 'place' }];
+  api.findOpen({ kind: 'all' });
+  api.findQuery('place');
+  assert.strictEqual(container.querySelectorAll('mark.fushi-find-mark').length, 1, 'only the user-select:none hit is wrapped');
+  const ranges = (highlights.get('fushi-find') ? highlights.get('fushi-find').ranges.length : 0) +
+    (highlights.get('fushi-find-current') ? highlights.get('fushi-find-current').ranges.length : 0);
+  assert.strictEqual(ranges, 1, 'the other hit is painted with ::highlight');
+}
+
+// 目录登记：词条块经 data-fushi-entry-idx 找回词条，标题行插入位置条。
+function testBlocksAndCrumb() {
+  const api = load();
+  const container = buildEntries();
+  const blocks = api.blocks();
+  assert.strictEqual(blocks.length, 3);
+  eq(blocks.map((b) => b.term), ['place', 'place', 'placement']);
+  const toc = api.tocOf(blocks[1]);
+  assert.strictEqual(toc.source, 'layout');
+  assert.ok(blocks[1].summaryEl.querySelector('.fushi-toc-crumb'), 'crumb is added to the dictionary title row');
+  assert.strictEqual(api.tocOf(blocks[1]), toc, 'built once per block');
+  // 推不出结构的那本不加位置条。
+  const toc2 = api.tocOf(blocks[2]);
+  assert.strictEqual(toc2.nodes.length, 0);
+  assert.strictEqual(blocks[2].summaryEl.querySelector('.fushi-toc-crumb'), null);
+  api.tocReset();
+  assert.ok(container);
+}
+
+testTagsSource();
+testAnchorsSource();
+testLayoutSource();
+testCapsCategories();
+testHeadingsAndLists();
+testContext();
+testFindScopesAndCounts();
+testFoldAndClose();
+testUserSelectNoneFallsBackToMark();
+testBlocksAndCrumb();
+console.log('popup toc/search: all assertions passed');

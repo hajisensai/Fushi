@@ -1458,6 +1458,14 @@ class DictionaryPopupWebViewState
     );
   }
 
+  /// 弹窗顶栏「目录」按钮：开 / 关总目录（全部词条 × 词典），与弹窗里词条头的目录按钮、
+  /// WebView 持焦时的 T 键同一个入口 `window.fushiPopupToggleToc`。WebView 未就绪时 no-op。
+  void toggleTableOfContents() {
+    _controller?.evaluateJavascript(
+      source: 'window.fushiPopupToggleToc && window.fushiPopupToggleToc();',
+    );
+  }
+
   /// 顶栏 scrolled-under 判据：正文纵向滚动位置是否离开顶部。捕获阶段监听覆盖内层滚动
   /// 容器（#entries-container 等）；只认纵向主滚动面，横向滚的义项表格不算。状态只在
   /// 翻转时回报一次，换词重渲染把滚动归零时自然翻回 false。
@@ -2666,6 +2674,8 @@ JSON.stringify((function(){
       // 「复制当前句」入口门控（见 [DictionaryPopupWebView.onCopySentence]）：宿主接得出
       // 当前句才为真；是否露出还要看用户在「查词弹窗按钮」排布里有没有打开它。
       window.__fushiCopySentenceHost = $copySentenceHost;
+      // 目录黄点读原句（lookupSentence 处理器）的门控：同一个来源，接得出才问。
+      window.__fushiLookupSentenceHost = $copySentenceHost;
 ''';
   }
 
@@ -3803,6 +3813,27 @@ JSON.stringify((function(){
                 stack,
               );
               return false;
+            }
+          },
+        );
+
+        // 目录「和原句有关」黄点：popup.js 要本次查词所在的句子，只读、不写剪贴板、不弹
+        // toast。与「复制当前句」同一个来源（[DictionaryPopupWebView.onCopySentence]）；
+        // 门控 window.__fushiLookupSentenceHost。拿不到回空串，popup.js 只用词性判据。
+        controller.addJavaScriptHandler(
+          handlerName: 'lookupSentence',
+          callback: (args) async {
+            try {
+              final Future<String> Function()? resolve = widget.onCopySentence;
+              if (resolve == null) return '';
+              return (await resolve()).trim();
+            } on Exception catch (e, stack) {
+              ErrorLogService.instance.log(
+                'DictPopupWebview.lookupSentence',
+                e,
+                stack,
+              );
+              return '';
             }
           },
         );
