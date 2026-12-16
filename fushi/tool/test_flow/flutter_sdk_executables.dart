@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import '../flutter_sdk_store.dart' show kEntryManifest, kRecordFile;
+import 'flutter_sdk_paths.dart';
 
 /// Locates the `flutter` / `dart` launchers the repo tools spawn.
 ///
