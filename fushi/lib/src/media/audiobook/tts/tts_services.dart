@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/models/content_language.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_engine.dart';
 import 'package:fushi_engine/tts/local/irodori_local_engine.dart';
 import 'package:fushi_engine/tts/local/irodori_voice_pack_provider.dart';
@@ -163,8 +164,25 @@ class TtsServices {
       },
     );
     await store.savePresets(const <TtsVoicePreset>[edge]);
-    await store.setActivePresetId(edge.id);
+    await store.setFallbackPresetId(edge.id);
   }
+
+  /// 猜测语言只给尚未选过声音的用户兜底，作品声明的语言始终有效。
+  String? voiceLanguage({
+    required String? declared,
+    required String? fallback,
+  }) => resolveContentLanguage(
+    explicit: declared,
+    globalDefault: store.hasSelectedVoice ? null : fallback,
+  );
+
+  TtsVoicePreset? defaultForMedia(TtsMediaVoiceScope scope) =>
+      defaultPresetForLanguage(
+        voiceLanguage(
+          declared: scope.languageIsFallback ? null : scope.language,
+          fallback: scope.language,
+        ),
+      );
 
   /// 当前预设及其引擎；没配 / 引擎在本平台不可用返回 null。
   ({TtsVoicePreset preset, TtsProviderDescriptor descriptor})? activeVoice() {
@@ -211,12 +229,13 @@ class TtsServices {
         return (preset: preset, descriptor: descriptor, source: c.source);
       }
     }
-    final ({TtsVoicePreset preset, TtsProviderDescriptor descriptor})? active =
-        activeVoice();
-    if (active == null) return null;
+    final TtsVoicePreset? preset = defaultForMedia(scope);
+    if (preset == null) return null;
+    final TtsProviderDescriptor? descriptor = registry[preset.providerId];
+    if (descriptor == null || !descriptor.isAvailable) return null;
     return (
-      preset: active.preset,
-      descriptor: active.descriptor,
+      preset: preset,
+      descriptor: descriptor,
       source: TtsVoiceSource.defaultVoice,
     );
   }

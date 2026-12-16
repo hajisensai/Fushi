@@ -14,7 +14,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
   Future<TtsMediaVoiceScope> _ttsMediaVoiceScope() => resolveTtsMediaVoiceScope(
     appModel,
     widget.bookKey,
-    language: _session.contentLanguage,
+    globalDefault: appModel.defaultContentLanguage,
   );
 
   /// 本书朗读用的默认声音：本书 → 系列 + 语言 → 全局使用中。

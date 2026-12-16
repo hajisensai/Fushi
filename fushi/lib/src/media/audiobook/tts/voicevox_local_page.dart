@@ -225,7 +225,9 @@ class _VoicevoxLocalPageState extends State<VoicevoxLocalPage>
       },
     );
     await store.savePresets(<TtsVoicePreset>[...store.loadPresets(), preset]);
-    if (store.activePresetId == null) await store.setActivePresetId(preset.id);
+    if (store.activePresetId == null) {
+      await store.setFallbackPresetId(preset.id);
+    }
     if (mounted) Navigator.of(context).pop(preset.id);
   }
 

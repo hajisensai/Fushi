@@ -330,11 +330,7 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
     return resolveTtsMediaVoiceScope(
       _production,
       bookKey,
-      language: await ttsMediaContentLanguage(
-        _database,
-        bookKey,
-        globalDefault: _prefs.defaultContentLanguage,
-      ),
+      globalDefault: _prefs.defaultContentLanguage,
     );
   }
 

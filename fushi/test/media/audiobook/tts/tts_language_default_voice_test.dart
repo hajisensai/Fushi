@@ -39,6 +39,9 @@ String? _voiceOf(TtsVoicePreset? preset) =>
     preset?.params[EdgeTtsDescriptor.voiceKey];
 
 void main() {
+  final MemoryPrefStore prefs = MemoryPrefStore();
+  final TtsServices services = TtsServices.of(prefs);
+  setUp(prefs.values.clear);
   final TtsVoicePreset nanami = _edge('ja', 'ja-JP-NanamiNeural');
   final TtsVoicePreset jenny = _edge('en', 'en-US-JennyNeural');
 
@@ -149,10 +152,47 @@ void main() {
     expect(EdgeTtsDescriptor.defaultVoiceForLanguage('la'), isNull);
   });
 
+  test('多语言声音不能只按地区前缀换掉', () {
+    final TtsVoicePreset multi = _edge('multi', 'en-US-AvaMultilingualNeural');
+    expect(pick('ja', active: multi), same(multi));
+  });
+
+  test('游戏和作品共用语言来源规则，猜测只接管未手选的声音', () async {
+    await services.seedBuiltinVoiceIfUnset();
+    const TtsMediaVoiceScope guessed = TtsMediaVoiceScope(
+      bookKey: 'book',
+      language: 'en',
+      languageIsFallback: true,
+    );
+    const TtsMediaVoiceScope declared = TtsMediaVoiceScope(
+      bookKey: 'book',
+      language: 'en',
+    );
+    expect(
+      _voiceOf(services.voiceForMedia(guessed)?.preset),
+      'en-US-AriaNeural',
+    );
+    await services.store.setActivePresetId('builtin_edge');
+    expect(services.voiceForMedia(guessed)?.preset.id, 'builtin_edge');
+    expect(
+      _voiceOf(services.voiceForMedia(declared)?.preset),
+      'en-US-AriaNeural',
+    );
+    await services.store.savePresets(<TtsVoicePreset>[nanami, jenny]);
+    await services.store.setFallbackPresetId(jenny.id);
+    expect(services.voiceLanguage(declared: null, fallback: 'ja'), 'ja');
+    await services.store.setActivePresetId(jenny.id);
+    await services.store.setFallbackPresetId(jenny.id);
+    expect(services.voiceLanguage(declared: ' ', fallback: 'ja'), isNull);
+    expect(services.voiceLanguage(declared: 'ja', fallback: 'ja'), 'ja');
+    await services.store.saveMediaVoices(
+      TtsMediaVoices()..assign(declared, nanami.id),
+    );
+    expect(services.voiceForMedia(declared)?.preset.id, nanami.id);
+  });
+
   group('台词朗读接线', () {
     test('没点名声音时按这一局的内容语言解析；点名的声音原样用', () async {
-      final MemoryPrefStore prefs = MemoryPrefStore();
-      final TtsServices services = TtsServices.of(prefs);
       await services.seedBuiltinVoiceIfUnset();
       // 开箱：清单里只有日语的微软 Edge。
       final ({TtsVoicePreset preset, TtsProviderDescriptor descriptor}) ja =

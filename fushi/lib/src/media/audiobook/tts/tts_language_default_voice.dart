@@ -45,6 +45,10 @@ TtsVoicePreset? ttsBuiltinEdgePresetFor(String? language) {
 bool ttsPresetSpeaksLanguage(TtsVoicePreset preset, String? language) {
   final String want = normalizeLanguageBinding(language).split('-').first;
   if (want.isEmpty) return true;
+  // 多语言声音的地区前缀只代表主语言，不据此替换。
+  if ((preset.params['voice'] ?? '').toLowerCase().contains('multilingual')) {
+    return true;
+  }
   final String? speaks = ttsPresetLanguage(preset);
   return speaks == null || speaks == want;
 }
