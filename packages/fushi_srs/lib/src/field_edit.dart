@@ -126,10 +126,16 @@ abstract final class SrsFieldKeys {
   static const String deckParamsMode = 'paramsMode';
   static const String deckLimits = 'limits';
 
-  /// 每日上限的单位（[SrsLimitUnit.wire]；缺省 = 作答次数）：同时是 [deckLimits] 的 `review` 与
+  /// 主要复习上限的单位（[SrsLimitUnit.wire]；缺省 = 作答次数），也是未单设单位时
   /// [deckRwkvQueue] 的 `minReviews` 的单位，数值仍存在那两个键里。单独一个键而不放进 [deckLimits]：旧版只认
   /// [deckLimits] 的两项，改上限时整份重写会把单位冲掉。牌组自己的值，不随参数继承。
   static const String deckLimitUnit = 'limitUnit';
+
+  /// 其余上限按单位去重，值为非负整数。独立寄存器，旧客户端重写 limits 不会删除它。
+  static const String deckAdditionalReviewLimits = 'additionalReviewLimits';
+
+  /// RWKV 最低复习量的独立单位，未设置沿用参数归属牌组的主上限单位。
+  static const String deckMinimumReviewUnit = 'minimumReviewUnit';
   static const String deckSteps = 'steps';
   static const String deckRetention = 'retention';
 

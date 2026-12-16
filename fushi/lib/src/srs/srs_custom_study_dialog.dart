@@ -81,12 +81,14 @@ Future<SrsCustomStudyChoice?> showSrsCustomStudyDialog({
   required String deckName,
   ({int newCards, int reviews}) todayExtension = (newCards: 0, reviews: 0),
   SrsLimitUnit reviewUnit = SrsLimitUnit.reviews,
+  bool hasAdditionalLimits = false,
 }) => showAppDialog<SrsCustomStudyChoice>(
   context: context,
   builder: (BuildContext _) => SrsCustomStudyDialog(
     deckName: deckName,
     todayExtension: todayExtension,
     reviewUnit: reviewUnit,
+    hasAdditionalLimits: hasAdditionalLimits,
   ),
 );
 
@@ -95,6 +97,7 @@ class SrsCustomStudyDialog extends StatefulWidget {
     required this.deckName,
     this.todayExtension = (newCards: 0, reviews: 0),
     this.reviewUnit = SrsLimitUnit.reviews,
+    this.hasAdditionalLimits = false,
     super.key,
   });
 
@@ -103,6 +106,7 @@ class SrsCustomStudyDialog extends StatefulWidget {
 
   /// 每日复习上限的单位：「今日追加复习」按它显示（次 / 张 / 分钟）。
   final SrsLimitUnit reviewUnit;
+  final bool hasAdditionalLimits;
 
   static const double contentWidth = 520;
 
@@ -209,6 +213,8 @@ class _SrsCustomStudyDialogState extends State<SrsCustomStudyDialog> {
       ),
     ],
     SrsCustomStudyOption.reviewLimit => <Widget>[
+      if (widget.hasAdditionalLimits)
+        Text(t.srs_custom_study_extra_primary_hint),
       _stepper(
         key: const ValueKey<String>('srs-custom-study-extend-reviews'),
         title: t.srs_custom_study_extra_reviews,

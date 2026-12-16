@@ -30,7 +30,7 @@ enum SrsNewCardOrder {
   }
 }
 
-/// 复习顺序（牌组设置 [SrsFieldKeys.deckReviewOrder]）。排序规则只在 Rust（`store/study.rs` `ReviewOrder`）：
+/// 复习顺序（牌组设置 [SrsFieldKeys.deckReviewOrder]）。排序主上限、附加上限与下限可各用不同单位。规则只在 Rust（`store/study.rs` `ReviewOrder`）：
 /// 除 [retrievability] 外都是一天内不变的静态键，同键按当天哈希断平。随参数继承走 own 祖先；
 /// own 祖先按 RWKV 排程时整棵子树固定按 [retrievability]。
 enum SrsReviewCardOrder {
@@ -62,7 +62,7 @@ enum SrsReviewCardOrder {
   }
 }
 
-/// 新卡与复习怎么排（牌组设置 [SrsFieldKeys.deckNewMix]）。规则只在 Rust（`store/study.rs` `NewMix`）；
+/// 新卡与复习怎么排（牌组设置 [SrsFieldKeys.deckNewMix]）。主上限、附加上限与下限可各用不同单位。规则只在 Rust（`store/study.rs` `NewMix`）；
 /// 三种都是到期的学习卡最先。随参数继承走 own 祖先。
 enum SrsNewCardMix {
   /// 复习全部出完再出新卡（缺省，加这项设置之前的行为）。
@@ -87,7 +87,7 @@ enum SrsNewCardMix {
   }
 }
 
-/// 每日复习上限与 RWKV「每天最少复习数」按什么计（牌组设置 [SrsFieldKeys.deckLimitUnit]）。规则只在 Rust
+/// 每日复习上限与 RWKV「每天最少复习数」按什么计（牌组设置 [SrsFieldKeys.deckLimitUnit]）。主上限、附加上限与下限可各用不同单位。规则只在 Rust
 /// （`store/study.rs` `LimitUnit`）：三种都只看今天的复习作答（作答时卡在复习队列；新卡与学习 / 重学步长上的
 /// 作答不算），数值仍存在 [SrsFieldKeys.deckLimits] 的 `review` / [SrsRwkvQueueSettings.minReviewsPerDay] 里。
 /// 上限是牌组自己的值（不随参数继承），单位也是；「每天最少」随参数继承，用参数归属牌组的单位。
@@ -197,7 +197,7 @@ class SrsRwkvQueueSettings {
   static int recommendedMinReviews(int reviewsPerDay) => reviewsPerDay ~/ 5;
 
   /// 每天最少复习数：今天在共用这套设置（同一个参数归属牌组，`SrsDeckTree.paramsOwner`）的牌组里复习的量
-  /// （按归属牌组的 [SrsDeckView.limitUnit]：作答次数 / 卡片数 / 分钟）不到这个数时，从回忆率高于目标保留率
+  /// （按归属牌组的 [SrsDeckView.minimumReviewUnit]：作答次数 / 卡片数 / 分钟）不到这个数时，从回忆率高于目标保留率
   /// （本不该出）的复习卡里按回忆率从低到高补足。随参数继承的子牌组共用一份配额，不是每个子牌组各补一份。
   /// 0 = 不启用。
   final int minReviewsPerDay;
@@ -484,6 +484,8 @@ class SrsDeckView {
     required this.reviewsPerDay,
     this.limitUnit = SrsLimitUnit.reviews,
     this.limitUnitSet = true,
+    Map<SrsLimitUnit, int> additionalReviewLimits = const <SrsLimitUnit, int>{},
+    SrsLimitUnit? minimumReviewUnit,
     required this.learnSteps,
     required this.relearnSteps,
     this.learnStepsSet = true,
@@ -512,7 +514,13 @@ class SrsDeckView {
     required this.edits,
     this.collapsed = false,
     this.position,
-  });
+  }) : minimumReviewUnit = minimumReviewUnit ?? limitUnit,
+       additionalReviewLimits =
+           Map<SrsLimitUnit, int>.unmodifiable(<SrsLimitUnit, int>{
+             for (final MapEntry<SrsLimitUnit, int> e
+                 in additionalReviewLimits.entries)
+               if (e.key != limitUnit && e.value >= 0) e.key: e.value,
+           });
 
   /// 每日复习上限的参考下限：每日新卡数的 10 倍（同 Anki 牌组选项的提示）。低于它时，新卡带来的复习
   /// 会被上限截掉、越积越多。
@@ -530,7 +538,18 @@ class SrsDeckView {
   final int newPerDay;
   final int reviewsPerDay;
 
-  /// [reviewsPerDay] 的单位；参数归属牌组上的这一项同时是 [SrsRwkvQueueSettings.minReviewsPerDay] 的单位。
+  /// 同时生效的所有日复习上限。每个单位只有一项，任何一项达到即停止。
+  Map<SrsLimitUnit, int> get reviewLimits => <SrsLimitUnit, int>{
+    limitUnit: reviewsPerDay,
+    ...additionalReviewLimits,
+  };
+
+  final Map<SrsLimitUnit, int> additionalReviewLimits;
+
+  /// [SrsRwkvQueueSettings.minReviewsPerDay] 的单位，随参数归属牌组继承。
+  final SrsLimitUnit minimumReviewUnit;
+
+  /// [reviewsPerDay] 的单位；仅这一项可在自定义学习中临时追加。
   /// 牌组自己的值（同 [newPerDay]）。
   final SrsLimitUnit limitUnit;
 

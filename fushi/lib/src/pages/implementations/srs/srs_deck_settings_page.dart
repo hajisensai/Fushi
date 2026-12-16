@@ -9,7 +9,7 @@ library;
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show FushiFieldRole;
@@ -118,7 +118,11 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
 
   final TextEditingController _name = TextEditingController();
   final TextEditingController _newPerDay = TextEditingController();
-  final TextEditingController _reviewsPerDay = TextEditingController();
+  final Map<SrsLimitUnit, TextEditingController> _reviewInputs = {
+    for (final SrsLimitUnit u in SrsLimitUnit.values)
+      u: TextEditingController(),
+  };
+  TextEditingController get _reviewsPerDay => _reviewInputs[_limitUnit]!;
   final TextEditingController _learnSteps = TextEditingController();
   final TextEditingController _relearnSteps = TextEditingController();
   final TextEditingController _maxInterval = TextEditingController();
@@ -142,7 +146,9 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
   SrsNewCardOrder _newCardOrder = SrsNewCardOrder.frequency;
   SrsNewCardMix _newCardMix = SrsNewCardMix.afterReviews;
 
-  /// 每日上限（复习上限与 RWKV 每天最少复习数）的单位。牌组自己的值（同每日上限）。
+  SrsLimitUnit _minimumReviewUnit = SrsLimitUnit.reviews;
+
+  /// 主上限兼容旧版，也决定临时追加额度作用于哪一项。
   SrsLimitUnit _limitUnit = SrsLimitUnit.reviews;
   SrsReviewCardOrder _reviewCardOrder = SrsReviewCardOrder.retrievability;
 
@@ -164,7 +170,12 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
   late final List<_FormField> _fields = <_FormField>[
     _textField(_name),
     _textField(_newPerDay),
-    _textField(_reviewsPerDay),
+    for (final TextEditingController input in _reviewInputs.values)
+      _textField(input),
+    _valueField<SrsLimitUnit>(
+      () => _minimumReviewUnit,
+      (SrsLimitUnit v) => _minimumReviewUnit = v,
+    ),
     _valueField<SrsLimitUnit>(
       () => _limitUnit,
       (SrsLimitUnit v) => _limitUnit = v,
@@ -234,7 +245,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
   List<TextEditingController> get _controllers => <TextEditingController>[
     _name,
     _newPerDay,
-    _reviewsPerDay,
+    ..._reviewInputs.values,
     _learnSteps,
     _relearnSteps,
     _maxInterval,
@@ -360,8 +371,13 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
         _conflictKeys = conflictKeys;
         _name.text = deck.name;
         _newPerDay.text = '${deck.newPerDay}';
-        _reviewsPerDay.text = '${deck.reviewsPerDay}';
         _limitUnit = deck.limitUnit;
+        _minimumReviewUnit = deck.minimumReviewUnit;
+        for (final SrsLimitUnit unit in SrsLimitUnit.values) {
+          _reviewInputs[unit]!.text = unit == _limitUnit
+              ? deck.reviewsPerDay.toString()
+              : deck.additionalReviewLimits[unit]?.toString() ?? '';
+        }
         final String? parent = tree.parentOf(deck.id);
         _parentOwner = parent == null ? null : tree.paramsOwner(parent);
         _maxInterval.text = '${deck.maxIntervalDays}';
@@ -454,14 +470,28 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
   void _selectAlgorithm(SrsAlgorithm algorithm) {
     final bool toRwkv = algorithm.usesRwkv && !_algorithm.usesRwkv;
     _changeStepsAlgorithm(() => _algorithm = algorithm);
-    if (toRwkv && (int.tryParse(_rwkvMinReviews.text.trim()) ?? 0) == 0) {
+    final int? limit = _matchingLimit;
+    if (toRwkv &&
+        limit != null &&
+        (int.tryParse(_rwkvMinReviews.text.trim()) ?? 0) == 0) {
       _rwkvMinReviews.text =
-          '${SrsRwkvQueueSettings.recommendedMinReviews(_reviewsLimit)}';
+          '${SrsRwkvQueueSettings.recommendedMinReviews(limit)}';
     }
   }
 
   int get _newLimit => int.tryParse(_newPerDay.text.trim()) ?? 0;
-  int get _reviewsLimit => int.tryParse(_reviewsPerDay.text.trim()) ?? 0;
+  int? get _matchingLimit =>
+      int.tryParse(_reviewInputs[_minimumReviewUnit]!.text.trim());
+
+  void _selectPrimary(SrsLimitUnit unit) {
+    if (unit == _limitUnit) return;
+    // 已填过的单位保留各自额度；首次换单位时沿用原有的数值。
+    if (_reviewInputs[unit]!.text.isEmpty) {
+      _reviewInputs[unit]!.text = _reviewsPerDay.text;
+      _reviewsPerDay.clear();
+    }
+    setState(() => _limitUnit = unit);
+  }
 
   /// 保存后本牌组的每日复习上限是否被「忽略每日复习上限」关掉（规则同内核 `DeckTree::ignores_review_limit`：
   /// 看参数归属牌组的算法与设置）。自己管参数时看页面上的输入；随上级时看加载时的归属牌组。
@@ -523,6 +553,26 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
     // 单位单独一个键（数值仍在 limits / rwkvQueue 里），与每日上限一样是牌组自己的值。
     if (_limitUnit != deck.limitUnit) {
       out[SrsFieldKeys.deckLimitUnit] = _limitUnit.wire;
+    }
+    final Map<SrsLimitUnit, int> additional = {
+      for (final SrsLimitUnit unit in SrsLimitUnit.values)
+        if (unit != _limitUnit && _reviewInputs[unit]!.text.isNotEmpty)
+          unit: (int.tryParse(_reviewInputs[unit]!.text) ?? 99999).clamp(
+            0,
+            99999,
+          ),
+    };
+    if (!mapEquals(additional, deck.additionalReviewLimits)) {
+      out[SrsFieldKeys.deckAdditionalReviewLimits] = <String, int>{
+        for (final entry in additional.entries) entry.key.wire: entry.value,
+      };
+    }
+    // 旧版下限缺省跟随主单位。改主单位时显式固定原下限，切换算法也不能改变它。
+    final SrsLimitUnit minimum = _ownParams || !_hasParent
+        ? _minimumReviewUnit
+        : deck.minimumReviewUnit;
+    if (minimum != deck.minimumReviewUnit || _limitUnit != deck.limitUnit) {
+      out[SrsFieldKeys.deckMinimumReviewUnit] = minimum.wire;
     }
     // 新卡计划与每日上限一样是牌组自己的值（不随参数继承）。
     final SrsNewCardPlan plan = _newCardPlan(deck.newCardPlan);
@@ -1156,51 +1206,95 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
     );
   }
 
-  /// 每日上限：新卡 → 上限单位 → 最多复习 →（RWKV）忽略上限 / 最少复习，挨在一起，并就地提示它们之间的关系
-  /// （复习上限至少新卡的 10 倍、最少复习不超过上限），每条提示带一键改成参考值。只提示不联动改值：
-  /// 用户写下的数不被悄悄覆盖。上限单位（[SrsLimitUnit]）同时管最多复习与最少复习，两个输入框的后缀随它变；
-  /// 「至少新卡的 10 倍」是按张数换算的，单位是分钟时不提示。
+  String _suffix(SrsLimitUnit unit) => switch (unit) {
+    SrsLimitUnit.reviews => t.srs_settings_limit_suffix_reviews,
+    SrsLimitUnit.cards => t.srs_settings_limit_suffix_cards,
+    SrsLimitUnit.minutes => t.srs_settings_limit_suffix_minutes,
+  };
+
+  Widget _unitSelector(
+    String key,
+    String title,
+    SrsLimitUnit unit,
+    ValueChanged<SrsLimitUnit> onChanged, {
+    bool minimum = false,
+  }) => AdaptiveSettingsSegmentedRow<SrsLimitUnit>(
+    key: ValueKey<String>(key),
+    title: title,
+    subtitle: minimum
+        ? null
+        : switch (unit) {
+            SrsLimitUnit.reviews => t.srs_settings_limit_unit_reviews_hint,
+            SrsLimitUnit.cards => t.srs_settings_limit_unit_cards_hint,
+            SrsLimitUnit.minutes => t.srs_settings_limit_unit_minutes_hint,
+          },
+    segments: <ButtonSegment<SrsLimitUnit>>[
+      ButtonSegment<SrsLimitUnit>(
+        value: SrsLimitUnit.reviews,
+        label: Text(t.srs_settings_limit_unit_reviews),
+      ),
+      ButtonSegment<SrsLimitUnit>(
+        value: SrsLimitUnit.cards,
+        label: Text(t.srs_settings_limit_unit_cards),
+      ),
+      ButtonSegment<SrsLimitUnit>(
+        value: SrsLimitUnit.minutes,
+        label: Text(t.srs_settings_limit_unit_minutes),
+      ),
+    ],
+    selected: unit,
+    onChanged: onChanged,
+  );
+
+  /// 上限同时生效。下限只与同单位的上限比较，分钟不能按作答次数换算。
   Widget _limitsGroup(BuildContext context, bool ownsParams) {
     final bool rwkv = (ownsParams ? _algorithm : _stepsAlgorithm).usesRwkv;
     final bool ignored = _reviewLimitIgnored;
     final SrsLimitUnit unit = _limitUnit;
     final bool minutes = unit == SrsLimitUnit.minutes;
-    final String suffix = switch (unit) {
-      SrsLimitUnit.reviews => t.srs_settings_limit_suffix_reviews,
-      SrsLimitUnit.cards => t.srs_settings_limit_suffix_cards,
-      SrsLimitUnit.minutes => t.srs_settings_limit_suffix_minutes,
-    };
     final int newLimit = _newLimit;
-    final int reviewLimit = _reviewsLimit;
+    final int? reviewLimit = _matchingLimit;
     final int recommendedReviews = SrsDeckView.recommendedReviewsPerDay(
       newLimit,
     );
     final int minReviews = int.tryParse(_rwkvMinReviews.text.trim()) ?? 0;
     final List<Widget> notices = <Widget>[
-      if (unit.counts &&
-          !ignored &&
-          newLimit > 0 &&
-          reviewLimit < recommendedReviews)
-        FushiInlineNotice(
-          key: const ValueKey<String>('srs-settings-review-limit-low'),
-          severity: FushiNoticeSeverity.warning,
-          message: t.srs_settings_review_limit_low(
-            n: newLimit,
-            rec: recommendedReviews,
-          ),
-          actions: <Widget>[
-            FushiTextButton(
-              key: const ValueKey<String>('srs-settings-review-limit-fix'),
-              onPressed: () => _reviewsPerDay.text = '$recommendedReviews',
-              child: Text(t.srs_settings_set_to(n: recommendedReviews)),
+      for (final SrsLimitUnit u in SrsLimitUnit.values)
+        if (u.counts &&
+            !ignored &&
+            newLimit > 0 &&
+            (int.tryParse(_reviewInputs[u]!.text) ?? recommendedReviews) <
+                recommendedReviews)
+          FushiInlineNotice(
+            key: ValueKey<String>(
+              u == unit
+                  ? 'srs-settings-review-limit-low'
+                  : 'srs-settings-review-limit-low-${u.wire}',
             ),
-          ],
-        ),
-      if (rwkv && ownsParams && !ignored && minReviews > reviewLimit)
+            severity: FushiNoticeSeverity.warning,
+            message:
+                '${_suffix(u)} · ${t.srs_settings_review_limit_low(n: newLimit, rec: recommendedReviews)}',
+            actions: <Widget>[
+              FushiTextButton(
+                key: ValueKey<String>(
+                  u == unit
+                      ? 'srs-settings-review-limit-fix'
+                      : 'srs-settings-review-limit-fix-${u.wire}',
+                ),
+                onPressed: () => _reviewInputs[u]!.text = '$recommendedReviews',
+                child: Text(t.srs_settings_set_to(n: recommendedReviews)),
+              ),
+            ],
+          ),
+      if (rwkv &&
+          ownsParams &&
+          !ignored &&
+          reviewLimit != null &&
+          minReviews > reviewLimit)
         FushiInlineNotice(
           key: const ValueKey<String>('srs-settings-min-over-limit'),
           severity: FushiNoticeSeverity.warning,
-          message: minutes
+          message: _minimumReviewUnit == SrsLimitUnit.minutes
               ? t.srs_settings_rwkv_min_over_limit_minutes(
                   min: minReviews,
                   limit: reviewLimit,
@@ -1231,30 +1325,11 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
         helper: t.srs_settings_new_per_day_hint,
         key: const ValueKey<String>('srs-settings-new'),
       ),
-      AdaptiveSettingsSegmentedRow<SrsLimitUnit>(
-        key: const ValueKey<String>('srs-settings-limit-unit'),
-        title: t.srs_settings_limit_unit,
-        subtitle: switch (unit) {
-          SrsLimitUnit.reviews => t.srs_settings_limit_unit_reviews_hint,
-          SrsLimitUnit.cards => t.srs_settings_limit_unit_cards_hint,
-          SrsLimitUnit.minutes => t.srs_settings_limit_unit_minutes_hint,
-        },
-        segments: <ButtonSegment<SrsLimitUnit>>[
-          ButtonSegment<SrsLimitUnit>(
-            value: SrsLimitUnit.reviews,
-            label: Text(t.srs_settings_limit_unit_reviews),
-          ),
-          ButtonSegment<SrsLimitUnit>(
-            value: SrsLimitUnit.cards,
-            label: Text(t.srs_settings_limit_unit_cards),
-          ),
-          ButtonSegment<SrsLimitUnit>(
-            value: SrsLimitUnit.minutes,
-            label: Text(t.srs_settings_limit_unit_minutes),
-          ),
-        ],
-        selected: unit,
-        onChanged: (SrsLimitUnit v) => setState(() => _limitUnit = v),
+      _unitSelector(
+        'srs-settings-limit-unit',
+        t.srs_settings_primary_limit_unit,
+        unit,
+        _selectPrimary,
       ),
       _conflictNote(context, SrsFieldKeys.deckLimitUnit),
       _numberField(
@@ -1267,23 +1342,45 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
                   ? t.srs_settings_reviews_per_day_rwkv_minutes_hint
                   : t.srs_settings_reviews_per_day_rwkv_hint)
             : null,
-        suffix: suffix,
+        suffix: _suffix(unit),
         enabled: !ignored,
         key: const ValueKey<String>('srs-settings-review'),
       ),
       _conflictNote(context, SrsFieldKeys.deckLimits),
+      Text(
+        t.srs_settings_extra_limits_hint,
+        style: context.fushiType.bodySmall,
+      ),
+      for (final SrsLimitUnit u in SrsLimitUnit.values)
+        if (u != unit)
+          _numberField(
+            _reviewInputs[u]!,
+            t.srs_settings_reviews_per_day,
+            suffix: _suffix(u),
+            enabled: !ignored,
+            key: ValueKey<String>('srs-settings-extra-${u.wire}'),
+          ),
+      _conflictNote(context, SrsFieldKeys.deckAdditionalReviewLimits),
       if (rwkv && ownsParams) ...<Widget?>[
+        _unitSelector(
+          'srs-settings-minimum-unit',
+          t.srs_settings_minimum_unit,
+          _minimumReviewUnit,
+          (SrsLimitUnit v) => setState(() => _minimumReviewUnit = v),
+          minimum: true,
+        ),
+        _conflictNote(context, SrsFieldKeys.deckMinimumReviewUnit),
         _numberField(
           _rwkvMinReviews,
-          minutes
+          _minimumReviewUnit == SrsLimitUnit.minutes
               ? t.srs_settings_rwkv_min_minutes
               : t.srs_settings_rwkv_min_reviews,
-          helper: switch (unit) {
+          helper: switch (_minimumReviewUnit) {
             SrsLimitUnit.reviews => t.srs_settings_rwkv_min_reviews_hint,
             SrsLimitUnit.cards => t.srs_settings_rwkv_min_cards_hint,
             SrsLimitUnit.minutes => t.srs_settings_rwkv_min_minutes_hint,
           },
-          suffix: suffix,
+          suffix: _suffix(_minimumReviewUnit),
           key: const ValueKey<String>('srs-settings-rwkv-min-reviews'),
         ),
         AdaptiveSettingsSwitchRow(

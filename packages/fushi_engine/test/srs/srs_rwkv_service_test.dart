@@ -2242,6 +2242,16 @@ void main() {
         },
       );
       expect(await f.reviewCount(), cards.length);
+      // 只换主上限单位：独立的分钟下限仍须把全部候选交给内核，不能只交 3 张。
+      await f.store.editFields(
+        SrsEntityKind.deck,
+        f.store.defaultDeckId,
+        <String, Object?>{
+          SrsFieldKeys.deckLimitUnit: SrsLimitUnit.cards.wire,
+          SrsFieldKeys.deckMinimumReviewUnit: SrsLimitUnit.minutes.wire,
+        },
+      );
+      expect(await f.reviewCount(), cards.length);
       // 再答两次到 160 秒仍不满 3 分钟；第三次 200 秒满了：一张也不补。
       for (final int i in <int>[4, 3, 2]) {
         expect(await f.reviewCount(), greaterThan(0));

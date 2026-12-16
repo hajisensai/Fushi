@@ -449,6 +449,14 @@ List<double> _steps(Object? v, List<double> fallback) => v is List
       )
     : fallback;
 
+Map<SrsLimitUnit, int> _additionalLimits(Object? value) {
+  if (value is! Map) return const <SrsLimitUnit, int>{};
+  return <SrsLimitUnit, int>{
+    for (final SrsLimitUnit unit in SrsLimitUnit.values)
+      if (value[unit.wire] case final int limit) unit: limit,
+  };
+}
+
 /// 内核算好的一个牌组（`ffsrs_materialize` 的 `deck` 组那一项，或内核读命令 `read deck_tree` 表 `t` 的 `v`）解成
 /// [SrsDeckView]。[edits] 是它的修改记录，按内核物化时的顺序（[r] 里寄存器的下标指向它）。
 SrsDeckView srsDeckViewOfKernel(
@@ -468,6 +476,10 @@ SrsDeckView srsDeckViewOfKernel(
       reviewsPerDay: v['rp']! as int,
       limitUnit: SrsLimitUnit.fromWire(v['lu'] as String?),
       limitUnitSet: v['lu'] is String,
+      additionalReviewLimits: _additionalLimits(v['arl']),
+      minimumReviewUnit: SrsLimitUnit.values
+          .where((SrsLimitUnit unit) => unit.wire == v['mlu'])
+          .firstOrNull,
       learnSteps: _steps(v['ls'], SrsDeckView.defaultLearnSteps),
       relearnSteps: _steps(v['rs'], SrsDeckView.defaultRelearnSteps),
       learnStepsSet: v['ls'] is List,

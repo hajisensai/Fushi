@@ -31,6 +31,7 @@ Future<void> srsRunCustomStudy(
     todayExtension:
         deck.deck.limitExtension?.on(today) ?? (newCards: 0, reviews: 0),
     reviewUnit: deck.deck.limitUnit,
+    hasAdditionalLimits: deck.deck.additionalReviewLimits.isNotEmpty,
   );
   if (choice == null || !context.mounted) return;
   if (choice.isExtension) {
