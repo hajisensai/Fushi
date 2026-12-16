@@ -23,6 +23,7 @@ import 'dart:async';
 import 'dart:collection';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi/src/anki/mine_failure_notice.dart'
     show MineOriginOnScreen;
 import 'package:fushi/src/lookup/global_lookup_channel.dart';
@@ -54,7 +55,7 @@ class QueuedMineSettlement {
     required this.reading,
     required this.outcome,
     this.token,
-    this.noteId,
+    this.note,
     this.message,
     this.retryable = false,
   });
@@ -74,13 +75,12 @@ class QueuedMineSettlement {
   }) {
     if (reply['queued'] == true) return null;
     if (reply['ankiConnect'] == true) {
-      final Object? noteId = reply['noteId'];
       return QueuedMineSettlement(
         expression: expression,
         reading: reading,
         outcome: QueuedMineOutcome.landed,
         token: token,
-        noteId: noteId is num ? noteId.toInt() : null,
+        note: AnkiNoteHandle.fromMap(reply),
       );
     }
     final bool duplicate = reply['duplicate'] == true;
@@ -111,7 +111,9 @@ class QueuedMineSettlement {
   /// [OverlayQueuedMines.queuedTokenKey] 交给过弹窗）：popup.js 凭它对号认领，
   /// 而不是凭「同词」猜。
   final int? token;
-  final int? noteId;
+
+  /// 落地那张卡的句柄（`noteId` + `noteCollection` 成对推给弹窗，拍板台 pr5240a）。
+  final AnkiNoteHandle? note;
   final String? message;
 
   /// 失败且宿主还留着这张卡做好的画面与句音（[OverlayQueuedMines.retry] 有入口）：
@@ -123,7 +125,7 @@ class QueuedMineSettlement {
     'reading': reading,
     'outcome': outcome.name,
     if (token != null) 'token': token,
-    if (noteId != null) 'noteId': noteId,
+    ...?note?.toJson(),
     if (message != null) 'message': message,
     if (retryable) 'retryable': true,
   };

@@ -7,7 +7,7 @@
 library;
 
 import 'package:fushi_anki/fushi_anki.dart'
-    show BaseAnkiRepository, MineOutcome, MineResult;
+    show AnkiNoteHandle, BaseAnkiRepository, MineOutcome, MineResult;
 
 /// 一次 gal 场景卡**没走到制卡结局**（[GalHookMiningResult.aborted]）时停在哪一步。
 ///
@@ -102,7 +102,9 @@ class GalHookMiningResult {
   /// 游戏全屏时主窗在后台，那些 toast 一个也看不见。
   Map<String, Object?> toPopupReply({String? message}) => <String, Object?>{
     'ankiConnect': success,
-    'noteId': success ? outcome?.noteId : null,
+    'noteId': success ? outcome?.note?.noteId : null,
+    if (success && outcome?.note?.collection != null)
+      AnkiNoteHandle.collectionKey: outcome!.note!.collection,
     if (!success && !queued && message != null && message.isNotEmpty)
       'message': message,
     if (duplicate) 'duplicate': true,

@@ -7,7 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi_anki/fushi_anki_core.dart' show MiningRequestOverrides;
+import 'package:fushi_anki/fushi_anki_core.dart'
+    show AnkiNoteHandle, MiningRequestOverrides;
 
 import '../helpers/source_guard.dart';
 
@@ -39,7 +40,10 @@ _mineThroughBridge(
     resolveBridge: (int id, Object? value) async => replied.complete(value),
     sentenceContext: sentenceContext,
     miningHandler:
-        ({required Map<String, String> fields, int? updateNoteId}) async {
+        ({
+          required Map<String, String> fields,
+          AnkiNoteHandle? updateNote,
+        }) async {
           mined.add(fields);
           return <String, Object?>{'ankiConnect': false, 'noteId': null};
         },

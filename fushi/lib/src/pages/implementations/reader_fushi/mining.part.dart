@@ -443,7 +443,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     // TODO-633: success also lands one mined-sentence history row (sentence +
     // locator anchors to jump back), complementing the per-day count above.
     if (described.record) {
-      unawaited(_recordMinedSentence(fields, miningContext, outcome.noteId));
+      unawaited(_recordMinedSentence(fields, miningContext, outcome.note));
     }
     if (described.success) {
       // 制卡结果一律走 showMine：它过「制卡提示」开关（反馈 iH6RY1kqQn——此前这里
@@ -466,9 +466,9 @@ extension _ReaderMining on _ReaderFushiPageState {
       // TODO-270 F/G：合并卡已落地 → 清空多句草稿（popup.js 同事件把角标清零，
       // 两端在同一事件归零、不漂移）。下一次查词从空草稿重新累积。
       _mining.draft.clear();
-      // TODO-270 D：AnkiConnect 成功制卡带回 note id（noteId 非空），让弹窗把这张
-      // 标记为「最新可改」第三态；AnkiDroid 的 noteId 恒为 null（优雅降级，进不了
-      // 第三态）。ankiConnect 沿用旧的「成功即可同步刷新 ✓」语义。
+      // TODO-270 D：成功制卡带回笔记句柄（note 非空），让弹窗把这张
+      // 标记为「最新可改」第三态；拿不到句柄的后端优雅降级，进不了
+      // 第三态。ankiConnect 沿用旧的「成功即可同步刷新 ✓」语义。
       return MinePopupResult.mined(outcome);
     }
     // BUG-1908/1915：同 DictionaryPageMixin.onMineEntry —— 重复要能与「真的没制成」
@@ -478,7 +478,7 @@ extension _ReaderMining on _ReaderFushiPageState {
   }
 
   Future<MinePopupResult> _onUpdateFromPopupInner(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
     if (_mining.review != null) return _onMineFromPopupInner(fields);
@@ -488,7 +488,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     final prepared = await _prepareMiningContext(
       repo: repo,
       overrides: MiningRequestOverrides.readFrom(fields),
-      into: ExistingNoteTarget.note(noteId),
+      into: ExistingNoteTarget.note(note),
     );
     final AnkiMiningContext? miningContext = prepared.context;
     if (miningContext == null) {
@@ -499,7 +499,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     final MineOutcome outcome;
     try {
       outcome = await repo.updateMinedNote(
-        noteId: noteId,
+        note: note,
         rawPayloadJson: jsonEncode(fields),
         context: miningContext,
       );
@@ -508,7 +508,7 @@ extension _ReaderMining on _ReaderFushiPageState {
     }
 
     // 覆盖路径走收口的单一真相（overwrite=true → card_overwritten + 不记账）。覆盖已有
-    // 卡片不计入统计（不是新制一张），成功仍保留「最新可改」第三态、带回同一 noteId。
+    // 卡片不计入统计（不是新制一张），成功仍保留「最新可改」第三态、带回同一句柄。
     final described = describeMineOutcome(outcome, overwrite: true);
     if (described.success) {
       FushiToast.showMine(
@@ -612,7 +612,7 @@ extension _ReaderMining on _ReaderFushiPageState {
   Future<void> _recordMinedSentence(
     Map<String, String> fields,
     AnkiMiningContext context,
-    int? noteId,
+    AnkiNoteHandle? note,
   ) async {
     try {
       final int section =
@@ -639,7 +639,7 @@ extension _ReaderMining on _ReaderFushiPageState {
         sectionIndex: section,
         normCharOffset: context.sourceLink?.charOffset ?? sentenceRange?.offset,
         normCharLength: context.sourceLink?.charLength ?? sentenceRange?.length,
-        noteId: noteId,
+        note: note?.stored,
       );
     } catch (e, st) {
       debugPrint('[fushi-stats] reader addMinedSentence failed: $e\n$st');

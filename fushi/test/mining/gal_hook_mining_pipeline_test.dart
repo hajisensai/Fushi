@@ -45,7 +45,12 @@ class _GatedRepo extends BaseAnkiRepository {
         await firstWriteGate.future;
       }
       writtenSentences.add(context.sentence);
-      return MineOutcome.success(noteId: 100 + writtenSentences.length);
+      return MineOutcome.success(
+        note: AnkiNoteHandle(
+          collection: 'test',
+          noteId: 100 + writtenSentences.length,
+        ),
+      );
     } finally {
       activeWrites--;
     }

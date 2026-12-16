@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "Ninguno de sus mapeos de campos coincide con el tipo de nota seleccionado, por lo que Anki rechazó la tarjeta. Abra Configuración de Anki para volver a mapear los campos, o use 'Crear mazo Lapis'.",
   "anki_error_first_field_empty": "El primer campo del tipo de nota seleccionado está vacío y Anki no acepta una nota así. Mapee un campo a él en Configuración de Anki.",
   "anki_error_http": "No se pudo exportar a Anki: ocurrió un error HTTP al contactar con AnkiConnect.",
+  "anki_error_note_collection_changed": "Anki has switched to another collection (app, profile or address) since this card was made, so nothing was changed. Look the word up again to find the card.",
   "anki_error_overwrite_fields_empty": "Los campos elegidos para sobrescribir están todos vacíos en esta tarjeta, así que no se cambió nada. Ajusta Campos a sobrescribir si hace falta.",
   "anki_error_overwrite_no_fields_selected": "No hay ningún campo marcado en Campos a sobrescribir, así que no se cambió nada. Marca al menos un campo primero.",
   "anki_error_paired_device_mine_failed": "La tarjeta llegó al servidor de Fushi Interconnect, pero Anki en ese dispositivo no pudo crearla: $reason",

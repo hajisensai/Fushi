@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'anki_media_dedup.dart';
 import 'anki_models.dart';
+import 'anki_note_handle.dart';
 import 'anki_settings_store.dart';
 import 'anki_note_type_definition.dart';
 import 'anki_synchronized_clip_template.dart';
@@ -161,42 +162,43 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     required AnkiMiningContext context,
   });
 
-  /// TODO-270 D：覆盖一张**已存在**的 Fushi 制卡（[noteId]）的字段，用同一字段
+  /// TODO-270 D：覆盖一张**已存在**的 Fushi 制卡（[note]）的字段，用同一字段
   /// 渲染链路从 [rawPayloadJson]+[context] 生成 fields 后按 id 覆盖（不新增卡片、
   /// 不查重）。供「刚制完卡又点 ✓」时真实 update 上一张卡片，而非删旧建新。
   ///
   /// **默认实现 = 优雅降级**：基类返回 [MineResult.error]，说明该后端暂不支持覆盖。
   /// 只有能按 id 覆盖字段的后端（[AnkiConnectRepository]）才覆写它做真实更新；
-  /// AnkiDroid 后端（子任务 B/C2 延后）继承默认降级——它的 [MineOutcome.noteId]
-  /// 恒为 `null`，弹窗根本进不了「最新可改」第三态、不会调本方法，故这条降级仅作
-  /// 防御兜底（万一被调用也不崩、返回明确失败），不破坏现状（Never break userspace）。
+  /// 不能覆写的后端（AnkiMobile 等）继承默认降级（万一被调用也不崩、返回明确失败）。
+  ///
+  /// 句柄的收藏不是后端此刻那份、或收藏不明（旧数据）时，覆写的后端必须回
+  /// [AnkiErrorCode.noteCollectionChanged]、不碰任何笔记（拍板台 pr5240a）。
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async => MineOutcome.failure(
     'This Anki backend does not support overwriting a mined card.',
   );
 
-  /// TODO-614：按「与查重同一条件」反查一张可被覆写的**已存在** note id。
+  /// TODO-614：按「与查重同一条件」反查一张可被覆写的**已存在**笔记的句柄。
   ///
   /// 仅当用户把 [AnkiSettings.overwriteScope] 设为 [AnkiOverwriteScope.all] 时才真正
   /// 查询；为 [AnkiOverwriteScope.latest]（默认）时一律返回 `null`——弹窗只覆写本会话
-  /// 最近一张（旧行为，Never break userspace）。返回非空 id 时，弹窗据此把更早的卡也
-  /// 标记为「最新可改」第三态、点 ✓↩ 走 [updateMinedNote] 按 id 覆写。
+  /// 最近一张（旧行为，Never break userspace）。返回非空句柄时，弹窗据此把更早的卡也
+  /// 标记为「最新可改」第三态、点 ✓↩ 走 [updateMinedNote] 按句柄覆写。
   ///
   /// **默认实现 = 优雅降级**：基类恒返回 `null`，表示该后端拿不到可覆写的 note id。
   /// 只有能按内容反查真实 note id 的后端（[AnkiConnectRepository]）才覆写它。AnkiDroid
   /// 后端（只回 bool）继承默认降级，scope=all 对它仍不可覆写更早卡，与现状一致。
-  Future<int?> findOverwriteTargetNoteId(
+  Future<AnkiNoteHandle?> findOverwriteTargetNote(
     String expression,
     String reading,
   ) async => null;
 
   /// TODO-1007/1008：按「与查重同一条件」（第一字段=expression）反查 Anki 中**所有**
-  /// 已存在的同词卡，返回它们的 [MinedNoteRef]（noteId + 一行预览），**不受
+  /// 已存在的同词卡，返回它们的 [MinedNoteRef]（句柄 + 一行预览），**不受
   /// [AnkiSettings.overwriteScope] 影响**——这是「别处/上次会话建的卡也要能被发现并操作」
-  /// 的根因修复入口。与 [findOverwriteTargetNoteId]（只在 scope=all 时回最近一张）不同，
+  /// 的根因修复入口。与 [findOverwriteTargetNote]（只在 scope=all 时回最近一张）不同，
   /// 本方法恒尝试反查全部命中，交给宿主弹操作选择（命中多张让用户选哪张、点 ✓ 弹三选）。
   ///
   /// 返回顺序：note id 降序（最近的在前），便于宿主默认高亮最近一张。查询失败 / 拿不到
@@ -258,17 +260,40 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// 界面据此不出「撤销」/「删除」按钮，而不是出一个点了只会失败的按钮。
   bool get canDeleteMinedNotes => false;
 
-  /// 删掉 [noteId]（连同它的卡片）。返回 `true` = 删了，`false` = 后端明确回答
+  /// 删掉 [note]（连同它的卡片）。返回 `true` = 删了，`false` = 后端明确回答
   /// 这张 note 已不存在。后端不可达 / 出错照抛（调用方据此提示「删除失败」，不能把
-  /// 「问不到」当成「删掉了」）。[canDeleteMinedNotes] 为 `false` 的后端调用即抛
-  /// [UnsupportedError]。
-  Future<bool> deleteMinedNote(int noteId) async =>
+  /// 「问不到」当成「删掉了」）；句柄的收藏不是此刻那份（或不明）抛
+  /// [AnkiNoteCollectionMismatch]、不删任何笔记。[canDeleteMinedNotes] 为 `false` 的
+  /// 后端调用即抛 [UnsupportedError]。
+  Future<bool> deleteMinedNote(AnkiNoteHandle note) async =>
       throw UnsupportedError('$runtimeType cannot delete notes');
 
-  /// TODO-1007/1008：读取一张已存在 note（[noteId]）的现有字段（字段名 → 值），供
+  /// TODO-1007/1008：读取一张已存在 note（[note]）的现有字段（字段名 → 值），供
   /// note viewer 只读展示。两后端各自覆写（AnkiConnect `notesInfo` / AnkiDroid
-  /// ContentProvider getNote）。note 不存在 / 后端不支持时返回 `null`。
-  Future<Map<String, String>?> noteFields(int noteId) async => null;
+  /// ContentProvider getNote）。note 不存在 / 后端不支持 / 句柄的收藏不是此刻那份
+  /// （或不明）时返回 `null`——别的收藏里同号笔记的字段不是这张卡的。
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async => null;
+
+  /// 句柄核对（在 Dart 侧比对收藏的后端用；AnkiDroid 由 native 在同一次调用里比对）：
+  /// [note] 收藏不明，或不是后端此刻的收藏 [current]，抛 [AnkiNoteCollectionMismatch]。
+  @protected
+  static void requireNoteCollection(AnkiNoteHandle note, String? current) {
+    if (note.collection == null || note.collection != current) {
+      throw AnkiNoteCollectionMismatch(
+        handle: note,
+        currentCollection: current,
+      );
+    }
+  }
+
+  /// [requireNoteCollection] 的失败结果版（覆写入口回 [MineOutcome]）。
+  static MineOutcome noteCollectionChangedOutcome(
+    AnkiNoteCollectionMismatch mismatch,
+  ) => MineOutcome.failure(
+    mismatch.toString(),
+    errorCode: AnkiErrorCode.noteCollectionChanged,
+    error: mismatch,
+  );
 
   /// Updating an ordinary freshly mined card can capture another locator UUID.
   /// Retain the original note's identity, because field updates never add tags.
@@ -278,12 +303,12 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// 见 [fieldsForOverwrite]），省一次 `notesInfo` 往返；为 null 时自己读。
   @protected
   Future<AnkiMiningContext> contextForExistingSourceNote(
-    int noteId,
+    AnkiNoteHandle note,
     AnkiMiningContext context, {
     Map<String, String>? existingFields,
   }) async {
     final Map<String, String>? fields =
-        existingFields ?? await noteFields(noteId);
+        existingFields ?? await noteFields(note);
     if (fields == null) throw const AnkiNoteUnreadableException();
     final Map<String, CardSourceLink> sources = <String, CardSourceLink>{
       for (final String field in fields.values)
@@ -357,24 +382,27 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   }
 
   /// Candidate notes whose fields contain the source ID substring (see
-  /// [CardSourceLink.searchQueryForSourceId]). Must propagate backend failure
-  /// instead of reporting "not found". Candidates are not identities:
-  /// [readSourceNote] confirms each one by parsing its field hrefs.
+  /// [CardSourceLink.searchQueryForSourceId]), as handles of the collection the
+  /// lookup ran in. Must propagate backend failure instead of reporting "not
+  /// found". Candidates are not identities: [readSourceNote] confirms each one
+  /// by parsing its field hrefs.
   @protected
-  Future<List<int>> findSourceNoteCandidates(String sourceId) async =>
-      throw UnsupportedError('Source note lookup is unavailable');
+  Future<List<AnkiNoteHandle>> findSourceNoteCandidates(
+    String sourceId,
+  ) async => throw UnsupportedError('Source note lookup is unavailable');
 
   /// Fields of one candidate note for source identity checks. Returns `null`
   /// only when the note no longer exists; a backend/transport failure must
   /// throw. This is deliberately not [noteFields], whose fail-soft `null`
   /// (viewer convenience) would let a timeout masquerade as "note deleted".
+  /// A handle from another collection throws [AnkiNoteCollectionMismatch].
   @protected
-  Future<Map<String, String>?> sourceNoteFields(int noteId) async =>
+  Future<Map<String, String>?> sourceNoteFields(AnkiNoteHandle note) async =>
       throw UnsupportedError('Source note lookup is unavailable');
 
   @protected
   Future<void> writeSourceNoteFields(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) async => throw UnsupportedError('Source note editing is unavailable');
 
@@ -384,31 +412,33 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   /// Backend failures propagate: "could not ask" is never reported as "gone".
   Future<AnkiSourceNote?> readSourceNote(String sourceId) async {
     CardSourceLink.validateSourceId(sourceId);
-    final Set<int> candidates = (await findSourceNoteCandidates(
+    final Set<AnkiNoteHandle> candidates = (await findSourceNoteCandidates(
       sourceId,
     )).toSet();
-    final Map<int, Map<String, String>> matches = <int, Map<String, String>>{};
-    for (final int noteId in candidates) {
-      if (noteId <= 0) {
+    final Map<AnkiNoteHandle, Map<String, String>> matches =
+        <AnkiNoteHandle, Map<String, String>>{};
+    for (final AnkiNoteHandle note in candidates) {
+      if (note.noteId <= 0 || !note.hasKnownCollection) {
         throw const AnkiSourceNoteException('Invalid source note candidate');
       }
-      final Map<String, String>? fields = await sourceNoteFields(noteId);
+      final Map<String, String>? fields = await sourceNoteFields(note);
       if (fields == null) continue;
       final bool carriesSource = fields.values.any(
         (String field) => CardSourceLink.fromHtml(
           field,
         ).any((CardSourceLink link) => link.sourceId == sourceId),
       );
-      if (carriesSource) matches[noteId] = fields;
+      if (carriesSource) matches[note] = fields;
     }
     if (matches.isEmpty) return null;
     if (matches.length != 1) {
       throw const AnkiSourceNoteException('Card source identity is not unique');
     }
-    final MapEntry<int, Map<String, String>> match = matches.entries.single;
+    final MapEntry<AnkiNoteHandle, Map<String, String>> match =
+        matches.entries.single;
     return AnkiSourceNote(
       sourceId: sourceId,
-      noteId: match.key,
+      note: match.key,
       fields: match.value,
       location: const LocalAnkiSourceNoteLocation(),
     );
@@ -426,7 +456,10 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     requireLocalSourceNote(original);
     final Map<String, String> patch = Map<String, String>.of(fields);
     final AnkiSourceNote? current = await readSourceNote(original.sourceId);
-    if (current == null || current.noteId != original.noteId) {
+    // 句柄比对带收藏：用户切换了 Anki 应用 / profile 后，新那份收藏里即使有同号、
+    // 同出处、字段一模一样的笔记（导入备份），也不是读到快照的那一条。收藏不明的旧
+    // 快照（升级前存下的草稿 / 旧对端）以这次按出处找回为准（见 isRefoundAs）。
+    if (current == null || !original.note.isRefoundAs(current.note)) {
       throw const AnkiSourceNoteException('Source note identity changed');
     }
     for (final String field in patch.keys) {
@@ -436,12 +469,12 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
         throw AnkiSourceNoteException('Source note field changed: $field');
       }
     }
-    await writeSourceNoteFields(current.noteId, patch);
+    await writeSourceNoteFields(current.note, patch);
     // Never retry or restore the old snapshot after a mismatch: another editor
     // may already have saved a newer value. The caller retains its draft and
     // asks the user to resolve the conflict explicitly.
     final AnkiSourceNote? verified = await readSourceNote(original.sourceId);
-    if (verified == null || verified.noteId != current.noteId) {
+    if (verified == null || !verified.note.sameNoteAs(current.note)) {
       throw const AnkiSourceNoteException(
         'Source note identity changed after writing',
       );
@@ -455,12 +488,13 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     }
   }
 
-  /// TODO-1007/1008：在 Anki 中打开 / 浏览 [noteId] 对应的卡片（AnkiConnect 用
+  /// TODO-1007/1008：在 Anki 中打开 / 浏览 [note] 对应的卡片（AnkiConnect 用
   /// `guiBrowse(nid:<id>)`；AnkiDroid 用 ACTION_VIEW intent 跳 ContentProvider note）。
-  /// 成功返回 `true`，后端不支持 / 失败返回 `false`（不抛，供宿主据此提示）。
+  /// 成功返回 `true`，后端不支持 / 失败 / 句柄的收藏不是此刻那份（或不明）返回
+  /// `false`（不抛，供宿主据此提示）。
   ///
   /// **默认实现 = 优雅降级**：基类返回 `false`。
-  Future<bool> openNoteInAnki(int noteId) async => false;
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) async => false;
 
   /// BUG-3790：已制卡片住在哪（界面据此说「Anki」还是「Fushi 复习」）。
   MinedNoteHome get minedNoteHome => MinedNoteHome.anki;
@@ -493,17 +527,21 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
       reading,
     );
     if (matches.isEmpty) return AnkiOpenWordOutcome.noMatch;
-    final int newest = matches
-        .map((MinedNoteRef m) => m.noteId)
-        .reduce((int a, int b) => a > b ? a : b);
+    final AnkiNoteHandle newest = matches
+        .map((MinedNoteRef m) => m.note)
+        .reduce(
+          (AnkiNoteHandle a, AnkiNoteHandle b) => a.noteId >= b.noteId ? a : b,
+        );
     return await openNoteInAnki(newest)
         ? AnkiOpenWordOutcome.opened
         : AnkiOpenWordOutcome.failed;
   }
 
-  /// BUG-1799：复核 [noteIds] 里哪些 note **已经不在 Anki 中了**（用户在 Anki 里删了卡）。
+  /// BUG-1799：复核 [notes] 里哪些 note **已经不在 Anki 中了**（用户在 Anki 里删了卡）。
   ///
-  /// 返回值口径是本方法的全部要害：**只返回「后端明确应答、且应答里没有这张 note」的 id**。
+  /// 返回值口径是本方法的全部要害：**只返回「后端明确应答、且应答里没有这张 note」的句柄**。
+  /// 收藏不明、或不是后端此刻那份收藏的句柄一律不返回——别的收藏里有没有同号笔记
+  /// 说明不了这张卡在不在（拍板台 pr5240a）。
   /// 查询失败、后端不可达、后端不支持一律返回**空集**，而不是「全都当成已删除」——
   /// 调用方拿它去清「已制卡」标记，一旦把「问不到」误判成「已删除」，Anki 没开着就会
   /// 把满屏徽章全部清空，那比不复核更糟。这也是本方法返回**已删除集合**而不是
@@ -512,7 +550,9 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   ///
   /// **默认实现 = 优雅降级**：基类恒返回空集（拿不到 note 存在性的后端 —— AnkiDroid
   /// 只回 bool 查重、AnkiMobile 只有 URL scheme —— 保持既有 latch 行为不变）。
-  Future<Set<int>> findDeletedNotes(Set<int> noteIds) async => const <int>{};
+  Future<Set<AnkiNoteHandle>> findDeletedNotes(
+    Set<AnkiNoteHandle> notes,
+  ) async => const <AnkiNoteHandle>{};
 
   Future<bool> isDuplicate(String expression, String reading);
 
@@ -822,13 +862,13 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
     );
   }
 
-  /// 反馈 nWWjBp3Clo：覆写 [noteId] 时按哪种笔记类型取「只覆写这些字段」的选择
+  /// 反馈 nWWjBp3Clo：覆写 [note] 时按哪种笔记类型取「只覆写这些字段」的选择
   /// （[AnkiSettings.overwriteFieldsFor] 的键）。
   ///
   /// 默认 = 当前选中的笔记类型：Anki 后端只覆写这个类型的卡（AnkiConnect 对别的
   /// 类型直接拒绝，AnkiDroid 按它的字段渲染）。卡按**自己的**笔记类型渲染的后端
   /// （Fushi 复习）覆写本方法。取不到返回 null。
-  Future<String?> overwriteNoteTypeName(int noteId) async {
+  Future<String?> overwriteNoteTypeName(AnkiNoteHandle note) async {
     final AnkiSettings settings = await loadSettings();
     return settings.selectedNoteType?.name ?? settings.selectedNoteTypeName;
   }

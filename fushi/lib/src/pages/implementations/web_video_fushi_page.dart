@@ -2006,7 +2006,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final List<String> warnings = <String>[...cap.warnings, ...media.warnings];
     await _mineQueue.markDone(
       row.id,
-      noteId: outcome.noteId,
+      note: outcome.note,
       warning: warnings.isEmpty ? null : warnings.join(','),
     );
     return null;

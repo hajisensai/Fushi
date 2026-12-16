@@ -52,23 +52,37 @@ void main() {
         ..existing[8] = const <String, String>{'Word': '{expression}'};
       expect(await repo.wantsSentenceAudio(), isFalse);
       expect(
-        await repo.wantsSentenceAudio(into: const ExistingNoteTarget.note(7)),
+        await repo.wantsSentenceAudio(
+          into: const ExistingNoteTarget.note(
+            AnkiNoteHandle(collection: 'c', noteId: 7),
+          ),
+        ),
         isTrue,
       );
       expect(
-        await repo.wantsSentenceAudio(into: const ExistingNoteTarget.note(8)),
+        await repo.wantsSentenceAudio(
+          into: const ExistingNoteTarget.note(
+            AnkiNoteHandle(collection: 'c', noteId: 8),
+          ),
+        ),
         isFalse,
       );
       expect(
         await repo.wantsSentenceAudio(
           overrides: const MiningRequestOverrides(omitAudio: true),
-          into: const ExistingNoteTarget.note(7),
+          into: const ExistingNoteTarget.note(
+            AnkiNoteHandle(collection: 'c', noteId: 7),
+          ),
         ),
         isFalse,
       );
       // 要写的笔记读不到 → 无法判定，当作要。
       expect(
-        await repo.wantsSentenceAudio(into: const ExistingNoteTarget.note(9)),
+        await repo.wantsSentenceAudio(
+          into: const ExistingNoteTarget.note(
+            AnkiNoteHandle(collection: 'c', noteId: 9),
+          ),
+        ),
         isTrue,
       );
     });
@@ -79,7 +93,9 @@ void main() {
       });
       for (final ExistingNoteTarget? into in <ExistingNoteTarget?>[
         null,
-        const ExistingNoteTarget.note(7),
+        const ExistingNoteTarget.note(
+          AnkiNoteHandle(collection: 'c', noteId: 7),
+        ),
         const ExistingNoteTarget.source('s'),
       ]) {
         final MiningFieldMappings? m = await repo.effectiveFieldMappings(
@@ -108,7 +124,7 @@ class _Repo extends BaseAnkiRepository {
   }) async {
     final Map<String, String>? base = switch (into) {
       null => mappings,
-      ExistingNoteById(:final int noteId) => existing[noteId],
+      ExistingNoteById(:final AnkiNoteHandle note) => existing[note.noteId],
       ExistingNoteBySource() => null,
     };
     return base == null

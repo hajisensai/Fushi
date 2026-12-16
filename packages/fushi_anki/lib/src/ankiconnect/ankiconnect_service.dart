@@ -902,6 +902,23 @@ class AnkiConnectService {
     });
   }
 
+  /// AnkiConnect `getActiveProfile`：Anki 此刻打开的 profile 名，笔记句柄的收藏身份
+  /// 的一半（拍板台 pr5240a，见 `AnkiNoteHandle.ankiConnectCollection`）。
+  ///
+  /// 外部限制下的兼容：太老的 AnkiConnect 没有这个动作（回 `unsupported action`），
+  /// 那时回空串——这类版本上收藏身份只剩连接地址，换 profile 区分不出（影响范围：
+  /// 只有该老版本 + 多 profile 的用户）。清理条件：Fushi 要求的 AnkiConnect 最低版本
+  /// 覆盖该动作后删掉这条回退。传输 / 其它业务错误照抛。
+  Future<String> activeProfile() async {
+    try {
+      final Object? result = await _request('getActiveProfile');
+      return result is String ? result : '';
+    } on AnkiConnectException catch (e) {
+      if (e.message.toLowerCase().contains('unsupported action')) return '';
+      rethrow;
+    }
+  }
+
   /// BUG-2606：给已存在的 note 追加标签。AnkiConnect `addTags` 接收
   /// `{notes: [id], tags: "a b c"}`，与现有标签取并集、已有的不重复；重发幂等，
   /// 故同 [updateNoteFields] 不列入 [_nonIdempotentActions]。[tags] 为空时不发请求。

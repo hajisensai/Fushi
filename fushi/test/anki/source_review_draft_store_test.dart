@@ -16,7 +16,7 @@ final CardSourceLink link = CardSourceLink(
 );
 final AnkiSourceNote original = AnkiSourceNote(
   sourceId: sourceId,
-  noteId: 17,
+  note: AnkiNoteHandle(collection: 'test', noteId: 17),
   fields: <String, String>{'Sentence': 'original', 'Meaning': 'hand edit'},
 );
 

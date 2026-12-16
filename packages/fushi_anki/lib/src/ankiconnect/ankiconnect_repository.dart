@@ -12,6 +12,7 @@ import '../anki_media_naming.dart';
 import '../anki_local_media.dart' show writeAnkiMediaStagingFile;
 import '../anki_context_slots.dart';
 import '../anki_models.dart';
+import '../anki_note_handle.dart';
 import '../anki_remote_media_http.dart';
 import '../anki_note_type_definition.dart';
 import '../base_anki_repository.dart';
@@ -285,6 +286,31 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   Future<AnkiConnectService> _getService() async =>
       _serviceForSettings(await loadSettings());
 
+  /// [service] 这条连接此刻的收藏身份：地址 + Anki 当前 profile（拍板台 pr5240a）。
+  /// 换 Anki 地址（另一台电脑）或换 profile，同号 note id 指的是另一张卡。
+  Future<String> _collectionOf(AnkiConnectService service) async =>
+      AnkiNoteHandle.ankiConnectCollection(
+        host: service.host,
+        port: service.port,
+        profile: await service.activeProfile(),
+      );
+
+  /// 按句柄操作前的核对：收藏不明或不是 [service] 此刻那份，抛
+  /// [AnkiNoteCollectionMismatch]，不碰笔记。AnkiConnect 没有原子的「比对再写」，
+  /// 核对与写之间用户恰好切 profile 拦不住（与 [patchSourceNote] 的乐观检查同一限制）。
+  Future<void> _requireCollection(
+    AnkiConnectService service,
+    AnkiNoteHandle note,
+  ) async {
+    if (!note.hasKnownCollection) {
+      throw AnkiNoteCollectionMismatch(handle: note, currentCollection: null);
+    }
+    BaseAnkiRepository.requireNoteCollection(
+      note,
+      await _collectionOf(service),
+    );
+  }
+
   /// AnkiConnect 此刻在配置的地址上答话（`version`，不弹窗、不开 Anki）。
   @override
   Future<bool> probeLocalAnkiPresent() async =>
@@ -518,8 +544,12 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         return rejected;
       }
       try {
-        // TODO-270 A：接住 addNote 返回的 note id，带回 MineOutcome.success，供
-        // 后续「更新已制卡片」（updateMinedNote）按 id 覆盖字段使用。
+        // 拍板台 pr5240a：收藏身份在加卡**之前**取。两步之间用户切了 profile 时，
+        // 句柄标的是旧那份、卡落在新那份——之后按句柄操作只会被拒（安全方向）；
+        // 反过来先加后取，句柄会指向新那份里同号的另一张卡。
+        final String collection = await _collectionOf(service);
+        // TODO-270 A：接住 addNote 返回的 note id，连同收藏带回 MineOutcome.success，
+        // 供后续「更新已制卡片」（updateMinedNote）按句柄覆盖字段使用。
         final int? noteId = await service.addNote(
           deckName: deck.name,
           modelName: noteType.name,
@@ -538,7 +568,9 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         // settings.selectedDeckName 猜（旧存档只有 id 时那是 null → 空引号）。
         // 「高级制卡」覆盖卡组时这里就是覆盖后的卡组。
         return MineOutcome.success(
-          noteId: noteId,
+          note: noteId == null
+              ? null
+              : AnkiNoteHandle(collection: collection, noteId: noteId),
           deckName: deck.name,
           audioWarning: audioWarning,
           noteTypeFallback: loaded.noteTypeFallbackFor(payload.overrides),
@@ -705,27 +737,37 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   bool get supportsSourceNotes => true;
 
   @override
-  Future<List<int>> findSourceNoteCandidates(String sourceId) async {
+  Future<List<AnkiNoteHandle>> findSourceNoteCandidates(String sourceId) async {
     final AnkiSettings settings = await loadSettings();
-    return _serviceForSettings(settings).findNotesBySourceId(sourceId);
+    final AnkiConnectService service = _serviceForSettings(settings);
+    final String collection = await _collectionOf(service);
+    return <AnkiNoteHandle>[
+      for (final int id in await service.findNotesBySourceId(sourceId))
+        AnkiNoteHandle(collection: collection, noteId: id),
+    ];
   }
 
   @override
-  Future<Map<String, String>?> sourceNoteFields(int noteId) async {
+  Future<Map<String, String>?> sourceNoteFields(AnkiNoteHandle note) async {
     final AnkiConnectService service = await _getService();
-    return service.notesInfo(noteId);
+    await _requireCollection(service, note);
+    return service.notesInfo(note.noteId);
   }
 
   @override
   Future<void> writeSourceNoteFields(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
     final AnkiSettings settings = await loadSettings();
-    await _serviceForSettings(settings).updateNoteFields(noteId, fields);
+    final AnkiConnectService service = _serviceForSettings(settings);
+    await _requireCollection(service, note);
+    await service.updateNoteFields(note.noteId, fields);
   }
 
-  /// TODO-270 C1：更新一张**已存在**的 Fushi 制卡（[noteId]）的字段。
+  /// TODO-270 C1：更新一张**已存在**的 Fushi 制卡（[note]）的字段。句柄的收藏不是
+  /// 这条连接此刻那份（换了 profile / 地址）或不明时回
+  /// [AnkiErrorCode.noteCollectionChanged]，不读不写。
   ///
   /// 复用 [_renderMinedFields]（与制卡同一字段渲染 + 媒体上传链路）从
   /// [rawPayloadJson] + [context] 生成 fields，再调 [AnkiConnectService.updateNoteFields]
@@ -747,10 +789,11 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   /// （[AnkiSettings.overwriteFieldsFor]）时，只点名选中的字段，其余字段原样保留。
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
+    final int noteId = note.noteId;
     try {
       final AnkiMiningPayload payload;
       try {
@@ -770,6 +813,11 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         payload.overrides,
       );
       final service = _serviceForSettings(settings);
+      try {
+        await _requireCollection(service, note);
+      } on AnkiNoteCollectionMismatch catch (mismatch) {
+        return BaseAnkiRepository.noteCollectionChangedOutcome(mismatch);
+      }
       // 现有字段名是整体替换的清单来源；读不到（已删 / 不可达）就没法保证
       // 「每个字段都被写」，明确失败而不是退回只写映射字段的半覆盖。
       final AnkiConnectNoteInfo? existing = await service.noteInfo(noteId);
@@ -809,7 +857,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
             (String mapping) => mapping.contains('{source-link}'),
           )) {
         context = await contextForExistingSourceNote(
-          noteId,
+          note,
           context,
           existingFields: existingFields,
         );
@@ -869,7 +917,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         // TODO-779: 覆盖路径同样把音频下载失败原因带给成功 toast。
         // BUG-1549：覆写成功 toast 的牌组名与新制同源（按设置解析的目标牌组）。
         return MineOutcome.success(
-          noteId: noteId,
+          note: note,
           deckName: resolveSelectedDeck(settings)?.name,
           audioWarning: rendered.audioWarning,
         );
@@ -1116,7 +1164,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   // 创建时间戳最新）。scope=latest 直接回 null（不查 Anki，等价旧行为）。查询失败
   // 静默降级为 null（与 isDuplicate 同样 fail-soft，绝不让覆写探测把制卡链路搞崩）。
   @override
-  Future<int?> findOverwriteTargetNoteId(
+  Future<AnkiNoteHandle?> findOverwriteTargetNote(
     String expression,
     String reading,
   ) async {
@@ -1147,9 +1195,12 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       if (matches.isEmpty) return null;
       // 取最近一张：Anki note id 是创建时间戳（毫秒），越大越新。多张同条件命中
       // 时不弹选（用户明确要求别复杂），直接覆写最近那张。
-      return matches.reduce((a, b) => a > b ? a : b);
+      return AnkiNoteHandle(
+        collection: await _collectionOf(service),
+        noteId: matches.reduce((a, b) => a > b ? a : b),
+      );
     } catch (e, stack) {
-      debugPrint('AnkiConnectRepository.findOverwriteTargetNoteId: $e\n$stack');
+      debugPrint('AnkiConnectRepository.findOverwriteTargetNote: $e\n$stack');
       return null;
     }
   }
@@ -1188,6 +1239,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     }
     try {
       final service = _serviceForSettings(settings);
+      final String collection = await _collectionOf(service);
       final List<int> ids = await service.findNotesByField(
         deckName: deck.name,
         fieldName: noteType.fields.first,
@@ -1204,7 +1256,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
         final fields = infos[id];
         final String raw = fields == null ? '' : (fields[firstField] ?? '');
         return MinedNoteRef(
-          noteId: id,
+          note: AnkiNoteHandle(collection: collection, noteId: id),
           preview: BaseAnkiRepository.previewFromFieldValue(raw),
         );
       }).toList();
@@ -1217,10 +1269,11 @@ class AnkiConnectRepository extends BaseAnkiRepository {
 
   // TODO-1007/1008：读取一张已存在 note 的现有字段，供 note viewer 只读展示。
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async {
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async {
     try {
       final service = await _getService();
-      return await service.notesInfo(noteId);
+      await _requireCollection(service, note);
+      return await service.notesInfo(note.noteId);
     } catch (e, stack) {
       debugPrint('AnkiConnectRepository.noteFields: $e');
       debugPrint('$stack');
@@ -1233,17 +1286,18 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   /// 这里也回读卡的 `modelName`——否则命中卡是别的笔记类型（首字段同名也会命中）时，
   /// 选择器列的是那张卡的字段、却存进当前笔记类型的条目里。读不到时退回基类口径。
   @override
-  Future<String?> overwriteNoteTypeName(int noteId) async {
+  Future<String?> overwriteNoteTypeName(AnkiNoteHandle note) async {
     try {
       final AnkiConnectService service = await _getService();
-      final AnkiConnectNoteInfo? info = await service.noteInfo(noteId);
+      await _requireCollection(service, note);
+      final AnkiConnectNoteInfo? info = await service.noteInfo(note.noteId);
       final String? modelName = info?.modelName;
       if (modelName != null && modelName.isNotEmpty) return modelName;
     } catch (e, stack) {
       debugPrint('AnkiConnectRepository.overwriteNoteTypeName: $e');
       debugPrint('$stack');
     }
-    return super.overwriteNoteTypeName(noteId);
+    return super.overwriteNoteTypeName(note);
   }
 
   // BUG-1799：复核哪些 note 已被用户在 Anki 里删掉。一次 `notesInfo` 批量往返
@@ -1257,18 +1311,30 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   // 每词条一发的高频探测省超时的，而本方法是用户切回来才跑一次的低频复核，
   // 借它的短路只会让「Anki 刚重新可达」的那一次复核白跑。
   @override
-  Future<Set<int>> findDeletedNotes(Set<int> noteIds) async {
-    if (noteIds.isEmpty) return const <int>{};
+  Future<Set<AnkiNoteHandle>> findDeletedNotes(
+    Set<AnkiNoteHandle> notes,
+  ) async {
+    if (notes.isEmpty) return const <AnkiNoteHandle>{};
     try {
       final service = await _getService();
+      // 只复核这条连接此刻那份收藏的句柄：别的 profile / 地址、收藏不明的，
+      // 这里查不到也不代表被删了。
+      final String collection = await _collectionOf(service);
+      final List<AnkiNoteHandle> mine = <AnkiNoteHandle>[
+        for (final AnkiNoteHandle n in notes)
+          if (n.collection == collection) n,
+      ];
+      if (mine.isEmpty) return const <AnkiNoteHandle>{};
       final Map<int, Map<String, String>> infos = await service.notesInfoMany(
-        noteIds.toList()..sort(),
+        <int>{for (final AnkiNoteHandle n in mine) n.noteId}.toList()..sort(),
       );
-      return noteIds.where((int id) => !infos.containsKey(id)).toSet();
+      return mine
+          .where((AnkiNoteHandle n) => !infos.containsKey(n.noteId))
+          .toSet();
     } catch (e, stack) {
       debugPrint('AnkiConnectRepository.findDeletedNotes: $e');
       debugPrint('$stack');
-      return const <int>{};
+      return const <AnkiNoteHandle>{};
     }
   }
 
@@ -1289,12 +1355,13 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   bool get canOpenMinedNote => true;
 
   @override
-  Future<bool> deleteMinedNote(int noteId) async {
+  Future<bool> deleteMinedNote(AnkiNoteHandle note) async {
     final AnkiConnectService service = await _getService();
+    await _requireCollection(service, note);
     // `deleteNotes` 不回「原本在不在」：先问一次，删一张已经不在的 note 报 false，
     // 界面据此说「卡已经不在了」而不是「已删除」。
-    if (await service.notesInfo(noteId) == null) return false;
-    await service.deleteNotes(<int>[noteId]);
+    if (await service.notesInfo(note.noteId) == null) return false;
+    await service.deleteNotes(<int>[note.noteId]);
     return true;
   }
 
@@ -1302,15 +1369,16 @@ class AnkiConnectRepository extends BaseAnkiRepository {
   bool get canDeleteMinedNotes => true;
 
   @override
-  Future<bool> openNoteInAnki(int noteId) async {
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) async {
     try {
       final service = await _getService();
+      await _requireCollection(service, note);
       final int? ankiPid = ankiConnectHostIsLoopback(service.host)
           ? AnkiDesktopForeground.grantForegroundToAnki(
               ankiConnectPort: service.port,
             )
           : null;
-      await service.guiBrowse(noteId);
+      await service.guiBrowse(note.noteId);
       await AnkiDesktopForeground.raiseAnkiWindow(ankiPid);
       return true;
     } catch (e, stack) {

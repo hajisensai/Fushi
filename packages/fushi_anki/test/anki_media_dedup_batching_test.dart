@@ -23,6 +23,9 @@ import 'support/fake_anki_search.dart';
 /// **往返数从 O(副本数) 降成 O(副本数 / [kAnkiMediaDedupBatchSize])**，以及批
 /// 量化不许换来任何安全语义的退让（批内单条失败、合并改写、保守跳过）。
 class _BatchCountingService extends AnkiConnectService {
+  /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   _BatchCountingService({required this.mediaDirPath, required this.notes});
 
   final String mediaDirPath;

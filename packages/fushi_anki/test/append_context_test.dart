@@ -257,7 +257,7 @@ void main() {
             service: service,
             settings: settings().withAppendContext('Multi', append: true),
           ).updateMinedNote(
-            noteId: 888,
+            note: _connectNote(888),
             rawPayloadJson: kPayload,
             context: context,
           );
@@ -280,7 +280,7 @@ void main() {
                 .withOverwriteFields('Multi', const <String>[])
                 .withAppendContext('Multi', append: true),
           ).updateMinedNote(
-            noteId: 888,
+            note: _connectNote(888),
             rawPayloadJson: kPayload,
             context: context,
           );
@@ -297,7 +297,7 @@ void main() {
             service: service,
             settings: settings().withAppendContext('Multi', append: true),
           ).updateMinedNote(
-            noteId: 888,
+            note: _connectNote(888),
             rawPayloadJson: kPayload,
             context: context,
           );
@@ -315,7 +315,7 @@ void main() {
         service: service,
         settings: settings().withAppendContext('Other', append: true),
       ).updateMinedNote(
-        noteId: 888,
+        note: _connectNote(888),
         rawPayloadJson: kPayload,
         context: context,
       );
@@ -350,7 +350,7 @@ void main() {
         await _ConfiguredDroidRepo(
           settings().withAppendContext('Multi', append: true),
         ).updateMinedNote(
-          noteId: 42,
+          note: _droidNote(42),
           rawPayloadJson: kPayload,
           context: context,
         ),
@@ -390,6 +390,9 @@ void main() {
 }
 
 class _RecordingService extends AnkiConnectService {
+  /// 拍板台 pr5240a：句柄核对问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   _RecordingService();
 
   Map<String, String>? existingFields = <String, String>{};
@@ -447,3 +450,17 @@ class _ConfiguredDroidRepo extends AnkiRepository {
   @override
   Future<AnkiSettings> loadSettings() async => settings;
 }
+
+/// 拍板台 pr5240a：AnkiConnect 默认服务（localhost:8765）上 profile「User 1」那份收藏的句柄。
+AnkiNoteHandle _connectNote(int id) => AnkiNoteHandle(
+  collection: AnkiNoteHandle.ankiConnectCollection(
+    host: 'localhost',
+    port: 8765,
+    profile: 'User 1',
+  ),
+  noteId: id,
+);
+
+/// 拍板台 pr5240a：AnkiDroid 默认包名那份收藏的句柄。
+AnkiNoteHandle _droidNote(int id) =>
+    AnkiNoteHandle(collection: 'com.ichi2.anki', noteId: id);

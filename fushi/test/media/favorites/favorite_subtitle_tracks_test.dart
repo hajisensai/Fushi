@@ -59,7 +59,10 @@ class _CapturingRepo extends BaseAnkiRepository {
     required AnkiMiningContext context,
   }) async {
     contexts.add(context);
-    return const MineOutcome(MineResult.success, noteId: 1);
+    return const MineOutcome(
+      MineResult.success,
+      note: AnkiNoteHandle(collection: 'test', noteId: 1),
+    );
   }
 
   @override

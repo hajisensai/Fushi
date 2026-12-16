@@ -25,7 +25,7 @@ import '../helpers/dart_decl_ast.dart';
 /// MineOutcome 每个字段的可比较值（异常 / 栈按文本比：转运只能带文本）。
 Map<String, Object?> _fieldsOf(MineOutcome o) => <String, Object?>{
   'result': o.result,
-  'noteId': o.noteId,
+  'note': o.note,
   'deckName': o.deckName,
   'audioWarning': o.audioWarning,
   'notice': o.notice,
@@ -38,7 +38,7 @@ Map<String, Object?> _fieldsOf(MineOutcome o) => <String, Object?>{
 
 /// 每个字段都有值的成功 / 失败结果（两者合起来覆盖全部字段）。
 const MineOutcome _fullSuccess = MineOutcome.success(
-  noteId: 42,
+  note: AnkiNoteHandle(collection: 'test', noteId: 42),
   deckName: 'Deck',
   audioWarning: 'HTTP 404',
   notice: 'Target reset',
@@ -53,7 +53,7 @@ final MineOutcome _fullFailure = MineOutcome.failure(
 
 /// 成功字段里刻意不上互联 wire 的，及原因。
 const Map<String, String> _notOnInterconnectWire = <String, String>{
-  'noteId': '主机库里的 note id，对客户端没有意义（客户端不能按它覆写）',
+  'note': '主机库里的笔记句柄，对客户端没有意义（客户端不能按它覆写）',
   'notice': '客户端按回包的 targetUnavailable 自己本地化',
   'errorDetail': '失败分支各主机各自映射（message / detail）',
   'errorCode': '失败分支各主机各自映射',
@@ -127,7 +127,7 @@ void main() {
       if (_notOnInterconnectWire.containsKey(field)) continue;
       expect(got[field], want[field], reason: field);
     }
-    expect(back.noteId, isNull);
+    expect(back.note?.noteId, isNull);
     expect(_declaredFields().containsAll(_notOnInterconnectWire.keys), isTrue);
   });
 

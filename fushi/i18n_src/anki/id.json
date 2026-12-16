@@ -123,6 +123,7 @@
   "anki_error_field_mapping_mismatch": "Tidak ada pemetaan bidang Anda yang cocok dengan tipe catatan yang dipilih, sehingga Anki menolak kartu ini. Buka Pengaturan Anki untuk memetakan ulang bidang, atau gunakan 'Buat dek Lapis'.",
   "anki_error_first_field_empty": "Bidang pertama dari tipe catatan yang dipilih kosong, dan Anki menolak catatan seperti itu. Petakan sebuah bidang ke sana di Pengaturan Anki.",
   "anki_error_http": "Tidak dapat mengekspor ke Anki: terjadi kesalahan HTTP saat menghubungi AnkiConnect.",
+  "anki_error_note_collection_changed": "Anki has switched to another collection (app, profile or address) since this card was made, so nothing was changed. Look the word up again to find the card.",
   "anki_error_overwrite_fields_empty": "Kolom yang dipilih untuk ditimpa semuanya kosong untuk kartu ini, jadi tidak ada yang diubah. Sesuaikan Kolom yang ditimpa jika perlu.",
   "anki_error_overwrite_no_fields_selected": "Tidak ada kolom yang dicentang di Kolom yang ditimpa, jadi tidak ada yang diubah. Centang setidaknya satu kolom terlebih dahulu.",
   "anki_error_paired_device_mine_failed": "Kartu sampai ke server Fushi Interconnect, tetapi Anki di perangkat itu tidak dapat membuatnya: $reason",

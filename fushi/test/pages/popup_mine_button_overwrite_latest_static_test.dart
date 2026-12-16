@@ -49,18 +49,23 @@ void main() {
 
   test('a separate updateEntry path overwrites an existing note by id', () {
     // The JS layer must expose an updateEntry() that posts to the Dart
-    // `updateEntry` handler carrying the note id + freshly-built fields.
+    // `updateEntry` handler carrying the note handle + freshly-built fields.
     expect(
       source.contains('async function updateEntry('),
       isTrue,
       reason: 'an updateEntry() function must exist for the overwrite path',
     );
+    // 拍板台 pr5240a：句柄整个回传（id 连同收藏），主机按收藏核对后才覆写。
+    final String compact = source.replaceAll(RegExp(r'\s+'), '');
     expect(
-      source.contains("callHandler('updateEntry', { noteId, fields })"),
+      compact.contains(
+        "callHandler('updateEntry',{noteId:note.noteId,"
+        'noteCollection:note.noteCollection,fields,})',
+      ),
       isTrue,
       reason:
           'updateEntry must call the Dart updateEntry handler with '
-          'the note id + fields',
+          'the whole note handle (id + collection) + fields',
     );
   });
 

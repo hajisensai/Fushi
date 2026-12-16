@@ -10088,9 +10088,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       super.onMineEntry(fields);
 
   Future<MinePopupResult> _updateFieldsOnly(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => super.onUpdateEntry(noteId, fields);
+  ) => super.onUpdateEntry(note, fields);
 
   @override
   Future<QueuedOverwriteReply> onQueueOverwrite(Map<String, String> fields) =>
@@ -10112,16 +10112,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     () => session.mine(rawPayloadJson: rawPayloadJson, context: context),
   );
 
-  /// TODO-270 D：覆盖「最新制的那张卡」（[noteId]）。视频页覆写了 [onMineEntry] 绕过
+  /// TODO-270 D：覆盖「最新制的那张卡」（[note] 句柄）。视频页覆写了 [onMineEntry] 绕过
   /// mixin，故覆盖路径也在本页复用视频媒体链路（GIF 封面 + 区间音频），按 id 真实
-  /// 覆盖而非删旧建新（[_mineVideoCard] 的 `updateNoteId` 分支）。覆盖同样吃多句合一
+  /// 覆盖而非删旧建新（[_mineVideoCard] 的 `updateNote` 分支）。覆盖同样吃多句合一
   /// 草稿（合并卡=一张卡，天然吃覆盖，与 270-D 正交）；覆盖成功后清空草稿。
   /// 方法体搬到 [_VideoLookupMining] part（TODO-590 batch14），@override 留瘦转发器。
   @override
   Future<MinePopupResult> onUpdateEntry(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => _onUpdateEntryImpl(noteId, fields);
+  ) => _onUpdateEntryImpl(note, fields);
 
   /// 退出/返回汇聚点：前台浮层还开着就先关一层（逐级退出），一层都没开才发起落库
   /// 并 pop 路由。[PopScope]、Escape 快捷键、手柄 B、以及**屏幕上的返回箭头

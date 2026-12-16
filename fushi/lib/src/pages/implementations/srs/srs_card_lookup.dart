@@ -24,6 +24,7 @@ import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult, FushiRubySpan, shiftRubySpans;
 import 'package:fushi_engine/sync/immersion_mine_payload.dart'
@@ -431,12 +432,9 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
 
   @override
   Future<MinePopupResult> onUpdateEntry(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => super.onUpdateEntry(
-    noteId,
-    withFallbackMiningSentence(fields, _sentence),
-  );
+  ) => super.onUpdateEntry(note, withFallbackMiningSentence(fields, _sentence));
 
   /// 「高级制卡」字段预填的例句兜底：与 [onMineEntry] 同一句（[_sentence]）。不给时
   /// mixin 退回宿主级 [favoriteLookupContext]（本宿主为 null），预填里 Sentence 恒空，

@@ -11,6 +11,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart'
     show Clipboard, KeyDownEvent, KeyEvent, SystemChannels;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/media/favorites/favorite_lookup_context.dart';
 import 'package:fushi/src/media/media_type.dart';
@@ -2250,13 +2251,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                         onMineEntry: (Map<String, String> fields) =>
                             onMineEntry(_withSourceSentence(fields)),
                         onUpdateEntry:
-                            (int noteId, Map<String, String> fields) =>
+                            (AnkiNoteHandle note, Map<String, String> fields) =>
                                 onUpdateEntry(
-                                  noteId,
+                                  note,
                                   _withSourceSentence(fields),
                                 ),
                         onDuplicateCheck: checkDuplicate,
-                        onOverwriteTargetNoteId: findOverwriteTargetNoteId,
+                        onOverwriteTargetNoteId: findOverwriteTargetNote,
                         // 反馈 -xJWu33WgJ：结果区以前只接了 + 与覆写最新卡两条，点 ✓
                         // （这个词以前就制过卡）时 popup.js 按「app 内宿主有原生操作单」
                         // 调 minedCardAction，这里没接 → 桥回空结果、静默无反应，以前

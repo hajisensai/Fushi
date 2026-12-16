@@ -144,7 +144,7 @@ void main() {
               'SentenceFurigana',
             ]),
           ).updateMinedNote(
-            noteId: 888,
+            note: _connectNote(888),
             rawPayloadJson: kPayload,
             context: context,
           );
@@ -172,7 +172,7 @@ void main() {
         service: service,
         settings: settings().withOverwriteFields('Basic', <String>['Back']),
       ).updateMinedNote(
-        noteId: 888,
+        note: _connectNote(888),
         rawPayloadJson: kPayload,
         context: context,
       );
@@ -195,7 +195,7 @@ void main() {
               'Hint',
             ]),
           ).updateMinedNote(
-            noteId: 888,
+            note: _connectNote(888),
             rawPayloadJson: kPayload,
             context: context,
           );
@@ -218,7 +218,7 @@ void main() {
               'OldSentenceName',
             ]),
           ).updateMinedNote(
-            noteId: 888,
+            note: _connectNote(888),
             rawPayloadJson: kPayload,
             context: context,
           );
@@ -237,7 +237,7 @@ void main() {
             service: service,
             settings: settings().withOverwriteFields('Lapis', const <String>[]),
           ).updateMinedNote(
-            noteId: 888,
+            note: _connectNote(888),
             rawPayloadJson: kPayload,
             context: context,
           );
@@ -256,11 +256,11 @@ void main() {
         service: service,
         settings: settings(),
       );
-      expect(await repo.overwriteNoteTypeName(888), 'Basic');
+      expect(await repo.overwriteNoteTypeName(_connectNote(888)), 'Basic');
 
       // 卡读不到 → 退回当前选中的笔记类型。
       service.existingFields = null;
-      expect(await repo.overwriteNoteTypeName(888), 'Lapis');
+      expect(await repo.overwriteNoteTypeName(_connectNote(888)), 'Lapis');
     });
   });
 
@@ -281,12 +281,17 @@ void main() {
             .setMockMethodCallHandler(channel, null);
       });
 
-      final MineOutcome outcome = await _ConfiguredDroidRepo(
-        settings().withOverwriteFields('Lapis', <String>[
-          'Sentence',
-          'SentenceFurigana',
-        ]),
-      ).updateMinedNote(noteId: 42, rawPayloadJson: kPayload, context: context);
+      final MineOutcome outcome =
+          await _ConfiguredDroidRepo(
+            settings().withOverwriteFields('Lapis', <String>[
+              'Sentence',
+              'SentenceFurigana',
+            ]),
+          ).updateMinedNote(
+            note: _droidNote(42),
+            rawPayloadJson: kPayload,
+            context: context,
+          );
 
       expect(outcome.result, MineResult.success);
       final Map<String, dynamic> args = Map<String, dynamic>.from(
@@ -312,9 +317,14 @@ void main() {
             .setMockMethodCallHandler(channel, null);
       });
 
-      final MineOutcome outcome = await _ConfiguredDroidRepo(
-        settings().withOverwriteFields('Lapis', const <String>[]),
-      ).updateMinedNote(noteId: 42, rawPayloadJson: kPayload, context: context);
+      final MineOutcome outcome =
+          await _ConfiguredDroidRepo(
+            settings().withOverwriteFields('Lapis', const <String>[]),
+          ).updateMinedNote(
+            note: _droidNote(42),
+            rawPayloadJson: kPayload,
+            context: context,
+          );
 
       expect(outcome.result, MineResult.error);
       expect(outcome.errorCode, AnkiErrorCode.overwriteNoFieldsSelected);
@@ -327,6 +337,9 @@ void main() {
 }
 
 class _RecordingService extends AnkiConnectService {
+  /// 拍板台 pr5240a：句柄核对问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   _RecordingService();
 
   Map<String, String>? existingFields = <String, String>{};
@@ -384,3 +397,17 @@ class _ConfiguredDroidRepo extends AnkiRepository {
   @override
   Future<AnkiSettings> loadSettings() async => settings;
 }
+
+/// 拍板台 pr5240a：AnkiConnect 默认服务（localhost:8765）上 profile「User 1」那份收藏的句柄。
+AnkiNoteHandle _connectNote(int id) => AnkiNoteHandle(
+  collection: AnkiNoteHandle.ankiConnectCollection(
+    host: 'localhost',
+    port: 8765,
+    profile: 'User 1',
+  ),
+  noteId: id,
+);
+
+/// 拍板台 pr5240a：AnkiDroid 默认包名那份收藏的句柄。
+AnkiNoteHandle _droidNote(int id) =>
+    AnkiNoteHandle(collection: 'com.ichi2.anki', noteId: id);

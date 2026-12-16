@@ -2163,12 +2163,17 @@ async function testLatestMinedCardCanBeOverwrittenInPlace() {
     if (name === 'mineEntry') {
       mined.push(payload);
       cardExists = true;
-      // AnkiConnect-style structured reply with a real note id.
-      return Promise.resolve({ ankiConnect: true, noteId: 555 });
+      // Structured reply with a real note handle (decision pr5240a: the id
+      // only means something inside the collection that issued it).
+      return Promise.resolve({ ankiConnect: true, noteId: 555, noteCollection: 'com.ichi2.anki' });
     }
     if (name === 'updateEntry') {
       updated.push(payload);
-      return Promise.resolve({ ankiConnect: true, noteId: payload.noteId });
+      return Promise.resolve({
+        ankiConnect: true,
+        noteId: payload.noteId,
+        noteCollection: payload.noteCollection,
+      });
     }
     return Promise.resolve(true);
   };
@@ -2191,6 +2196,11 @@ async function testLatestMinedCardCanBeOverwrittenInPlace() {
   assert.equal(mined.length, 1, 'overwriting must NOT create a second card');
   assert.equal(updated.length, 1, 'clicking the green ✓↩ calls updateEntry');
   assert.equal(updated[0].noteId, 555, 'updateEntry targets the latest note id');
+  assert.equal(
+    updated[0].noteCollection,
+    'com.ichi2.anki',
+    'updateEntry sends the whole handle back so the host can refuse a stale collection',
+  );
   assert.ok(updated[0].fields && updated[0].fields.expression === '猫',
     'updateEntry carries the freshly-built fields');
   assert.equal(mineButton.dataset.latest, '1', 'a successful update stays the editable latest');
@@ -2299,7 +2309,10 @@ async function testOverwriteScopeAllPromotesEarlierCardToEditable() {
   context.window.flutter_inappwebview.callHandler = (name, payload) => {
     if (name === 'duplicateCheck') return Promise.resolve(true); // card in Anki
     // scope=all: the host reaches into Anki and hands back the earlier card's id.
-    if (name === 'overwriteTargetNoteId') return Promise.resolve(777);
+    // 回包是整个句柄（拍板台 pr5240a）：note id 连同它所在的收藏。
+    if (name === 'overwriteTargetNoteId') {
+      return Promise.resolve({ noteId: 777, noteCollection: 'ankiconnect:localhost:8765/User 1' });
+    }
     if (name === 'updateEntry') {
       updated.push(payload);
       return Promise.resolve({ ankiConnect: true, noteId: payload.noteId });
@@ -2323,6 +2336,8 @@ async function testOverwriteScopeAllPromotesEarlierCardToEditable() {
   await flush();
   assert.equal(updated.length, 1, 'clicking ✓↩ overwrites the earlier card via updateEntry');
   assert.equal(updated[0].noteId, 777, 'updateEntry targets the earlier card note id');
+  assert.equal(updated[0].noteCollection, 'ankiconnect:localhost:8765/User 1',
+    'the collection the host issued travels back with the id');
 }
 
 // scope=latest (default) / AnkiDroid (no id): overwriteTargetNoteId returns null,

@@ -12,8 +12,10 @@ import '../helpers/source_guard.dart';
 ///
 /// 原生 `openNote` 是 Android 平台边界（`startActivity` 起 AnkiDroid 的浏览器深链），
 /// widget / 单元测试够不到；能落地的最强层是源码守卫，钉住两条：
-/// 1. 深链钉到我们制卡写入的那个 AnkiDroid 包（`AnkiDroidTarget.resolve`）——note id
-///    只存在于那份 collection 里；
+/// 1. 深链钉到发出该 note id 的那个 AnkiDroid 包——note id 只存在于那份 collection
+///    里（拍板台 pr5240a：调用方解析出当前目标并与句柄的包名比对，不一致回
+///    `ANKI_TARGET_CHANGED`，行为见 `anki_kuma3_handler_contract_test.dart` 的
+///    `stale-note-handle-after-switch-touches-nothing`）；
 /// 2. 以 `startActivity` + `ActivityNotFoundException` 为准，不再先问
 ///    `resolveActivity`——后者受包可见性与厂商解析策略影响，误报 null 时我们一次都
 ///    没试就报「打不开」。
@@ -24,7 +26,9 @@ void main() {
         'android/app/src/main/java/app/fushi/reader/AnkiChannelHandler.java',
       ).readAsStringSync(),
     );
-    final int start = src.indexOf('private boolean openNote(long noteId)');
+    final int start = src.indexOf(
+      'private boolean openNote(@NonNull AnkiDroidTarget target, long noteId)',
+    );
     expect(start, greaterThan(0), reason: 'openNote 改名了？守卫锚点失效');
     final int end = src.indexOf('\n    }\n', start);
     expect(end, greaterThan(start));
@@ -35,7 +39,9 @@ void main() {
 
   test('深链钉到制卡写入的那个 AnkiDroid 包', () {
     final String body = openNoteBody();
-    expect(body, contains('AnkiDroidTarget.resolve(context)'));
+    // 目标由调用方解析并与句柄比对后传入；方法体里不能再自己 resolve 一次
+    // （那会绕过比对，打开新那份里的同号笔记）。
+    expect(body.contains('AnkiDroidTarget.resolve'), isFalse);
     expect(body, contains('intent.setPackage(target.packageName)'));
   });
 

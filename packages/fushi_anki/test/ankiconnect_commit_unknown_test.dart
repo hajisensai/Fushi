@@ -3,6 +3,9 @@ import 'package:http/http.dart' as http;
 import 'package:fushi_anki/fushi_anki.dart';
 
 class _CommitUnknownService extends AnkiConnectService {
+  /// 拍板台 pr5240a：句柄核对问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   int addAttempts = 0;
   int duplicateChecks = 0;
   int findCalls = 0;
@@ -51,6 +54,9 @@ class _CommitUnknownService extends AnkiConnectService {
 }
 
 class _DuplicateService extends AnkiConnectService {
+  /// 拍板台 pr5240a：句柄核对问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   int duplicateChecks = 0;
 
   @override
@@ -126,7 +132,7 @@ void main() {
         );
 
         expect(outcome.result, MineResult.error);
-        expect(outcome.noteId, isNull);
+        expect(outcome.note, isNull);
         expect(outcome.errorDetail, contains('may have created'));
         expect(
           service.addAttempts,
@@ -157,7 +163,7 @@ void main() {
       );
 
       expect(outcome.result, MineResult.duplicate);
-      expect(outcome.noteId, isNull);
+      expect(outcome.note, isNull);
       expect(service.duplicateChecks, 0);
     });
 
@@ -176,7 +182,7 @@ void main() {
         );
 
         expect(outcome.result, MineResult.error);
-        expect(outcome.noteId, isNull);
+        expect(outcome.note, isNull);
         expect(service.duplicateChecks, 0);
         expect(service.findCalls, 0);
       },

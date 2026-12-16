@@ -23,7 +23,9 @@ class _RecordingRepo implements BaseAnkiRepository {
         jsonDecode(rawPayloadJson) as Map<String, dynamic>,
       ),
     );
-    return MineOutcome.success(noteId: payloads.length);
+    return MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: payloads.length),
+    );
   }
 
   @override

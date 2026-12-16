@@ -29,7 +29,9 @@ class _CountingRepo implements BaseAnkiRepository {
     required AnkiMiningContext context,
   }) async {
     mines++;
-    return const MineOutcome.success(noteId: 1);
+    return const MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 1),
+    );
   }
 
   @override

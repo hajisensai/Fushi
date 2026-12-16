@@ -145,6 +145,9 @@ class _ResponsePhaseSocketTimeoutException
 }
 
 class _ConcurrentSameHashService extends AnkiConnectService {
+  /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   final Completer<void> _bothChecked = Completer<void>();
   final Set<String> media = <String>{};
   final List<String> deleted = <String>[];
@@ -195,6 +198,9 @@ class _ConcurrentSameHashService extends AnkiConnectService {
 }
 
 class _RemoteAudioCleanupRetryService extends AnkiConnectService {
+  /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   final Set<String> media = <String>{};
   int deleteAttempts = 0;
   int notes = 0;
@@ -239,6 +245,9 @@ class _RemoteAudioCleanupRetryService extends AnkiConnectService {
 enum _AddNoteResult { duplicate, knownFailure, commitUnknown }
 
 class _TerminalAddNoteService extends AnkiConnectService {
+  /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   _TerminalAddNoteService({required this.result, this.preexisting = false});
 
   final _AddNoteResult result;
@@ -293,6 +302,9 @@ class _TerminalAddNoteService extends AnkiConnectService {
 }
 
 class _PeerCommitDuplicateService extends AnkiConnectService {
+  /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   final Completer<void> _bothChecked = Completer<void>();
   final Set<String> media = <String>{};
   final List<String> deleted = <String>[];

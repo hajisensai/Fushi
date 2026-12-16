@@ -12,15 +12,17 @@ void main() {
     final MinePopupResult r = MinePopupResult.mined(const MineOutcome.queued());
     expect(r.queued, isTrue);
     expect(r.ankiConnect, isFalse);
-    expect(r.noteId, isNull);
+    expect(r.note?.noteId, isNull);
   });
 
   test('真的进了 Anki → ankiConnect 带回 note id', () {
     final MinePopupResult r = MinePopupResult.mined(
-      const MineOutcome.success(noteId: 42),
+      const MineOutcome.success(
+        note: AnkiNoteHandle(collection: 'test', noteId: 42),
+      ),
     );
     expect(r.queued, isFalse);
     expect(r.ankiConnect, isTrue);
-    expect(r.noteId, 42);
+    expect(r.note?.noteId, 42);
   });
 }

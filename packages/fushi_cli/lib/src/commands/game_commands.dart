@@ -732,7 +732,11 @@ void _configureMine(ArgParser parser) {
     ..addOption('glossary', help: '释义（缺省查词典）')
     ..addFlag('lookup', defaultsTo: true, help: '缺读音 / 释义时查词典补齐')
     ..addFlag('allow-duplicate', negatable: false, help: '允许重复卡')
-    ..addOption('update', help: '覆盖已有笔记（note id）而不是新建');
+    ..addOption('update', help: '覆盖已有笔记（note id）而不是新建；要连同 --update-collection')
+    ..addOption(
+      'update-collection',
+      help: '--update 那张笔记所在的收藏（制卡回包里的 noteCollection）',
+    );
 }
 
 CtlRequestSpec _buildMine(CtlCommandContext context) {
@@ -740,6 +744,14 @@ CtlRequestSpec _buildMine(CtlCommandContext context) {
   final int? update = context.intOption('update');
   if (update != null && update <= 0) {
     throw const CtlUsageError('--update 必须是正整数 note id');
+  }
+  // note id 只在签发它的那份收藏里有意义（拍板台 pr5240a），覆盖必须成对给出。
+  final String? updateCollection = context.option('update-collection');
+  if (update != null &&
+      (updateCollection == null || updateCollection.isEmpty)) {
+    throw const CtlUsageError(
+      '--update 要连同 --update-collection（制卡回包里的 noteCollection）',
+    );
   }
   return CtlRequestSpec.post(
     '/api/admin/game/mine',
@@ -751,6 +763,7 @@ CtlRequestSpec _buildMine(CtlCommandContext context) {
       if (!context.flag('lookup')) 'lookup': false,
       if (context.flag('allow-duplicate')) 'allowDuplicate': true,
       'updateNoteId': ?update,
+      if (update != null) 'updateNoteCollection': updateCollection,
     },
   );
 }

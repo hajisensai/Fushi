@@ -244,9 +244,22 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     }
   }
 
-  /// 整数句柄 → 现存 SRS 笔记 id（不存在 / 已删 / 复习不可用为 null）。
-  Future<String?> _noteIdOf(SrsMiner miner, int handle) async {
-    final String? id = await miner.store.noteIdForAnkiNumericId(handle);
+  /// 复习笔记的句柄：收藏是 [AnkiNoteHandle.fushiReviewCollection]，id 是笔记 UUID 的数字
+  /// 哈希（[SrsIds.ankiNumericId]，跨库不撞）。
+  static AnkiNoteHandle _handleOf(String srsNoteId) => AnkiNoteHandle(
+    collection: AnkiNoteHandle.fushiReviewCollection,
+    noteId: SrsIds.ankiNumericId(srsNoteId),
+  );
+
+  /// 句柄 → 现存 SRS 笔记 id（不存在 / 已删 / 复习不可用为 null）。句柄不是复习发的
+  /// （Anki 的笔记、收藏不明的旧数据）抛 [AnkiNoteCollectionMismatch]：数字哈希与 Anki 的
+  /// note id 同值域，不能拿别处的 id 来查复习（拍板台 pr5240a）。
+  Future<String?> _noteIdOf(SrsMiner miner, AnkiNoteHandle handle) async {
+    BaseAnkiRepository.requireNoteCollection(
+      handle,
+      AnkiNoteHandle.fushiReviewCollection,
+    );
+    final String? id = await miner.store.noteIdForAnkiNumericId(handle.noteId);
     if (id == null) return null;
     final SrsNoteView? note = await miner.store.note(id);
     return note == null || note.deletedAt != null ? null : id;
@@ -275,8 +288,11 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     switch (into) {
       case null:
         byField = await miner.effectiveFieldMappings(settings, overrides);
-      case ExistingNoteById(:final int noteId):
-        final String? id = await _noteIdOf(miner, noteId);
+      case ExistingNoteById(:final AnkiNoteHandle note):
+        final String? id =
+            note.collection == AnkiNoteHandle.fushiReviewCollection
+            ? await _noteIdOf(miner, note)
+            : null;
         byField = id == null
             ? null
             : await miner.fieldMappingsOfNote(id, settings, overrides);
@@ -492,13 +508,18 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
     final (:SrsMiner? miner, :MineOutcome? failure) = await _minerForWrite();
     if (miner == null) return failure!;
-    final String? id = await _noteIdOf(miner, noteId);
+    final String? id;
+    try {
+      id = await _noteIdOf(miner, note);
+    } on AnkiNoteCollectionMismatch catch (mismatch) {
+      return BaseAnkiRepository.noteCollectionChangedOutcome(mismatch);
+    }
     if (id == null) {
       return MineOutcome.failure(
         'Fushi review: the card to overwrite no longer exists.',
@@ -507,7 +528,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     try {
       // 出处身份跟着原卡走（与 Anki 覆写同口径）：覆写换了句子位置，sourceId 不变。
       context = await contextForExistingSourceNote(
-        noteId,
+        note,
         context,
         existingFields: await miner.fieldsByName(id),
       );
@@ -529,7 +550,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
 
   /// 「覆写范围 = 全部」时返回这个词最新的一条复习笔记；「仅最近一张」恒 null。
   @override
-  Future<int?> findOverwriteTargetNoteId(
+  Future<AnkiNoteHandle?> findOverwriteTargetNote(
     String expression,
     String reading,
   ) async {
@@ -541,7 +562,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
       expression,
       reading,
     );
-    return notes.isEmpty ? null : SrsIds.ankiNumericId(notes.first.id);
+    return notes.isEmpty ? null : _handleOf(notes.first.id);
   }
 
   /// 新建的在前（句柄是哈希、大小不代表新旧，顺序以创建时间为准）。
@@ -558,26 +579,26 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
         reading,
       ))
         MinedNoteRef(
-          noteId: SrsIds.ankiNumericId(n.id),
+          note: _handleOf(n.id),
           preview: BaseAnkiRepository.previewFromFieldValue(n.sortField),
         ),
     ];
   }
 
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async {
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async {
     final SrsMiner? miner = await _probeMiner();
-    if (miner == null) return null;
-    final String? id = await _noteIdOf(miner, noteId);
+    if (miner == null || !_isReviewHandle(note)) return null;
+    final String? id = await _noteIdOf(miner, note);
     return id == null ? null : miner.fieldsByName(id);
   }
 
   /// 复习卡按**它自己的**笔记类型覆写（[SrsMiner.overwrite]），覆写字段选择也按它记。
   @override
-  Future<String?> overwriteNoteTypeName(int noteId) async {
+  Future<String?> overwriteNoteTypeName(AnkiNoteHandle note) async {
     final SrsMiner? miner = await _probeMiner();
-    if (miner == null) return null;
-    final String? id = await _noteIdOf(miner, noteId);
+    if (miner == null || !_isReviewHandle(note)) return null;
+    final String? id = await _noteIdOf(miner, note);
     return id == null ? null : miner.noteTypeNameOf(id);
   }
 
@@ -597,24 +618,31 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   bool get canDeleteMinedNotes => true;
 
   @override
-  Future<bool> deleteMinedNote(int noteId) async {
+  Future<bool> deleteMinedNote(AnkiNoteHandle note) async {
     final SrsMiner miner = await _requireMiner();
-    final String? id = await _noteIdOf(miner, noteId);
+    final String? id = await _noteIdOf(miner, note);
     if (id == null) return false;
     await _writer.deleteNote(miner, id);
     return true;
   }
 
-  /// 只返回明确已不在复习里的句柄（复习不可用时返回空集：不知道 ≠ 已删）。
+  /// 只返回明确已不在复习里的句柄（复习不可用时返回空集：不知道 ≠ 已删；不是复习发的
+  /// 句柄不复核）。
   @override
-  Future<Set<int>> findDeletedNotes(Set<int> noteIds) async {
+  Future<Set<AnkiNoteHandle>> findDeletedNotes(
+    Set<AnkiNoteHandle> notes,
+  ) async {
     final SrsMiner? miner = await _probeMiner();
-    if (miner == null) return const <int>{};
-    return <int>{
-      for (final int handle in noteIds)
-        if (await _noteIdOf(miner, handle) == null) handle,
+    if (miner == null) return const <AnkiNoteHandle>{};
+    return <AnkiNoteHandle>{
+      for (final AnkiNoteHandle handle in notes)
+        if (_isReviewHandle(handle) && await _noteIdOf(miner, handle) == null)
+          handle,
     };
   }
+
+  static bool _isReviewHandle(AnkiNoteHandle note) =>
+      note.collection == AnkiNoteHandle.fushiReviewCollection;
 
   // ------------------------------------------------------------ 打开笔记
 
@@ -627,11 +655,11 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   bool get canOpenMinedNote => _openNote != null;
 
   @override
-  Future<bool> openNoteInAnki(int noteId) async {
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) async {
     final SrsNoteOpener? open = _openNote;
     final SrsMiner? miner = await _probeMiner();
-    if (open == null || miner == null) return false;
-    final String? id = await _noteIdOf(miner, noteId);
+    if (open == null || miner == null || !_isReviewHandle(note)) return false;
+    final String? id = await _noteIdOf(miner, note);
     return id != null && await open(id);
   }
 
@@ -669,7 +697,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     if (match == null) return inner.readSourceNote(sourceId);
     return AnkiSourceNote(
       sourceId: sourceId,
-      noteId: SrsIds.ankiNumericId(match.id),
+      note: _handleOf(match.id),
       fields: match.fields,
       location: _ReviewSourceNoteLocation(match.id),
     );
@@ -708,7 +736,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
   ) async {
     if (original.location != null) return (original, null);
     final AnkiSourceNote? fresh = await readSourceNote(original.sourceId);
-    if (fresh == null || fresh.noteId != original.noteId) {
+    if (fresh == null || !original.note.isRefoundAs(fresh.note)) {
       throw const AnkiSourceNoteException('Source note identity changed');
     }
     final AnkiSourceNoteLocation? at = fresh.location;
@@ -735,7 +763,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     final AnkiSourceNote? current =
         fresh ?? await readSourceNote(original.sourceId);
     _requireReviewNote(current, srsId);
-    if (current == null || current.noteId != original.noteId) {
+    if (current == null || !original.note.isRefoundAs(current.note)) {
       throw const AnkiSourceNoteException('Source note identity changed');
     }
     for (final String field in fields.keys) {
@@ -748,7 +776,7 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     await _writer.writeFieldsByName(await _requireMiner(), srsId, fields);
     final AnkiSourceNote? verified = await readSourceNote(original.sourceId);
     _requireReviewNote(verified, srsId);
-    if (verified == null || verified.noteId != current.noteId) {
+    if (verified == null || !verified.note.sameNoteAs(current.note)) {
       throw const AnkiSourceNoteException(
         'Source note identity changed after writing',
       );

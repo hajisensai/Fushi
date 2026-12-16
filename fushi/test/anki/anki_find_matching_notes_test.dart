@@ -88,14 +88,14 @@ void main() {
 
       final matches = await repo.findMatchingNotes('日本語', 'にほんご');
 
-      expect(matches.map((m) => m.noteId).toList(), [
+      expect(matches.map((m) => m.note.noteId).toList(), [
         305,
         207,
         100,
       ], reason: 'newest (largest id) first');
       // 预览去 HTML / 折叠空白。
-      expect(matches.firstWhere((m) => m.noteId == 305).preview, '日本語');
-      expect(matches.firstWhere((m) => m.noteId == 207).preview, '日本語');
+      expect(matches.firstWhere((m) => m.note.noteId == 305).preview, '日本語');
+      expect(matches.firstWhere((m) => m.note.noteId == 207).preview, '日本語');
     },
   );
 
@@ -126,14 +126,32 @@ void main() {
       await seedSettings();
       late Map<String, dynamic> captured;
       final client = MockClient((req) async {
-        captured = jsonDecode(req.body) as Map<String, dynamic>;
+        final Map<String, dynamic> body =
+            jsonDecode(req.body) as Map<String, dynamic>;
+        // 打开前核对句柄的收藏（拍板台 pr5240a）：当前 profile 是「User 1」。
+        if (body['action'] == 'getActiveProfile') {
+          return http.Response(
+            jsonEncode({'result': 'User 1', 'error': null}),
+            200,
+          );
+        }
+        captured = body;
         return http.Response(jsonEncode({'result': null, 'error': null}), 200);
       });
       final repo = AnkiConnectRepository(
         service: AnkiConnectService(client: client),
       );
 
-      final ok = await repo.openNoteInAnki(305);
+      final ok = await repo.openNoteInAnki(
+        AnkiNoteHandle(
+          collection: AnkiNoteHandle.ankiConnectCollection(
+            host: 'localhost',
+            port: 8765,
+            profile: 'User 1',
+          ),
+          noteId: 305,
+        ),
+      );
 
       expect(ok, isTrue);
       expect(captured['action'], 'guiBrowse');

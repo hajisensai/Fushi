@@ -26,6 +26,21 @@ class _UnresponsiveClient extends http.BaseClient {
   }
 }
 
+/// Answers `getActiveProfile` (the handle's collection is read before
+/// addNote, 拍板台 pr5240a) so the unresponsive client is first hit by the
+/// atomic addNote itself.
+class _ProfileAnsweringService extends AnkiConnectService {
+  _ProfileAnsweringService({
+    required super.host,
+    required super.port,
+    required super.client,
+    required super.timeout,
+  });
+
+  @override
+  Future<String> activeProfile() async => 'User 1';
+}
+
 /// Repository with fixed settings so the mine path reaches the AnkiConnect
 /// isDuplicate query (allowDupes:false forces the dupe check on a non-empty
 /// first field). No media in the context, so isDuplicate is the *first* network
@@ -88,7 +103,7 @@ void main() {
   test('mineEntry returns commit-unknown (no hang, no retry) when atomic '
       'addNote times out', () async {
     final client = _UnresponsiveClient();
-    final service = AnkiConnectService(
+    final service = _ProfileAnsweringService(
       host: '127.0.0.1',
       port: 8765,
       client: client,

@@ -58,7 +58,11 @@ void main() {
           ) async {
             mined.add(screenshot);
             fields.add(request.fields);
-            return GalHookMiningResult(outcome: MineOutcome.success(noteId: 1));
+            return GalHookMiningResult(
+              outcome: MineOutcome.success(
+                note: AnkiNoteHandle(collection: 'test', noteId: 1),
+              ),
+            );
           },
     );
   });

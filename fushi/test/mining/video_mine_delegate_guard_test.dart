@@ -47,7 +47,7 @@ void main() {
 
   test('accounting stays on describeMineOutcome().record, not hand-rolled', () {
     expect(src.contains('described.record'), isTrue);
-    expect(src.contains('success && updateNoteId == null'), isFalse);
+    expect(src.contains('success && updateNote == null'), isFalse);
   });
 
   test('aborted branch still surfaces an OSD (no silent failure)', () {

@@ -429,6 +429,9 @@ class _Composer with AnkiNoteComposer {
 }
 
 class _RecordingAnkiConnectService extends AnkiConnectService {
+  /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   _RecordingAnkiConnectService() : super(host: 'localhost');
 
   final List<Map<String, String>> addedFields = <Map<String, String>>[];

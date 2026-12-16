@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/texthooker_line_fold.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 
 /// 用户报的 Zato 症状：一段台词分多次点击逐步显示，引擎每次点击都重绘整条文本行，
 /// 于是 hook 依次拿到「第一句」「第二段」「整行」三条，工作台里第二句出现两次、
@@ -219,10 +220,16 @@ void main() {
       final TexthookerLineEntry? second0 = append(kZatoFirst, seq: 1);
       final TexthookerLineEntry? second = append(kZatoSecondSegment, seq: 2);
       expect(second0, isNotNull);
-      service.markLineMined(second!.id, noteId: 42);
+      service.markLineMined(
+        second!.id,
+        note: const AnkiNoteHandle(collection: 'com.ichi2.anki', noteId: 42),
+      );
       final TexthookerLineEntry? merged = append(kZatoFullLine, seq: 3);
       expect(merged!.mined, isTrue, reason: '用户刚给第 ② 拍制的卡不该在第 ③ 拍折叠后从工作台上消失');
-      expect(merged.minedNoteId, 42);
+      expect(
+        merged.minedNote,
+        const AnkiNoteHandle(collection: 'com.ichi2.anki', noteId: 42),
+      );
     });
 
     test('Zato 三拍最终只剩一条完整台词', () {

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult, FushiRubySpan, shiftRubySpans;
 import 'package:fushi/src/models/app_model.dart';
@@ -688,11 +689,11 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   }
 
   Future<MinePopupResult> _updateBaseEntry(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) => _editSentenceThen(
     _withSourceSentence(fields),
-    (Map<String, String> edited) => onUpdateEntry(noteId, edited),
+    (Map<String, String> edited) => onUpdateEntry(note, edited),
   );
 
   @override
@@ -1336,16 +1337,17 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
             ),
       onUpdateEntry: isBase
           ? _updateBaseEntry
-          : (int noteId, Map<String, String> fields) => _editSentenceThen(
-              withFallbackMiningSentence(fields, entry.contextSentence),
-              (Map<String, String> edited) => onUpdateEntry(noteId, edited),
-            ),
+          : (AnkiNoteHandle note, Map<String, String> fields) =>
+                _editSentenceThen(
+                  withFallbackMiningSentence(fields, entry.contextSentence),
+                  (Map<String, String> edited) => onUpdateEntry(note, edited),
+                ),
       // 反馈 uEnwXmBIR0：应用外查词窗给「编辑例句后制卡」（编辑框就在本窗口弹）。
       preMineSentenceEdit: true,
       // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。
       isSessionOnScreen: () => _popup.isEntryOnScreen(entry),
       onDuplicateCheck: checkDuplicate,
-      onOverwriteTargetNoteId: findOverwriteTargetNoteId,
+      onOverwriteTargetNoteId: findOverwriteTargetNote,
       // 反馈 z26A3IZcKZ：☆ 收藏此前没接线，webview 的 favoriteEntry 桥见回调为 null 直接回
       // false（点了没反应、不落库）。收藏写主库 FavoriteWords（:popup 已以可写方式开着 Drift
       // 主库，与本窗的查词 / 制卡统计同一个库），与 app 内弹窗同一个 [onFavoriteEntry]；

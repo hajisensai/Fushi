@@ -47,7 +47,10 @@ void main() {
     phone = storeAt(phoneDb, 'phone');
     host = storeAt(hostDb, 'host');
     mined = <String>[];
-    next = () => const MineOutcome.success(noteId: 1, deckName: 'Mining');
+    next = () => const MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 1),
+      deckName: 'Mining',
+    );
   });
 
   tearDown(() async {
@@ -126,7 +129,10 @@ void main() {
     expect(waiting.waiting, 1);
     expect(files(), isNot(contains('$id.landed.json')));
 
-    next = () => const MineOutcome.success(noteId: 2, deckName: 'Mining');
+    next = () => const MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 2),
+      deckName: 'Mining',
+    );
     final AnkiBoxLandingReport done = await landing().runOnce();
     expect(done.delivered, 1);
     expect(files(), contains('$id.landed.json'));
