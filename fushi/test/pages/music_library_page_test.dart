@@ -476,9 +476,22 @@ void main() {
       final Finder open = find.byKey(
         const ValueKey<String>('music_open_search'),
       );
-      expect(open, findsOneWidget);
-
-      await tester.tap(open);
+      final Finder more = find.byKey(
+        const ValueKey<String>('music-library-more'),
+      );
+      // 窄窗有主位（导入钮）时其余动作全收进「⋯」，右上角只留 导入 + ⋯
+      // （2026-12-15 用户）：搜索从「⋯」菜单进；宽窗照常平铺。
+      final bool narrow = size.width < 600;
+      if (narrow) {
+        expect(open, findsNothing);
+        expect(more, findsOneWidget);
+        await tester.tap(more);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(t.music_library_search_hint).last);
+      } else {
+        expect(open, findsOneWidget);
+        await tester.tap(open);
+      }
       await tester.pumpAndSettle();
       final Finder field = find.byKey(
         const ValueKey<String>('music-search-page-field'),
@@ -502,7 +515,7 @@ void main() {
       await tester.tap(find.byTooltip('Back').last);
       await tester.pumpAndSettle();
       expect(field, findsNothing);
-      expect(open, findsOneWidget);
+      expect(narrow ? more : open, findsOneWidget);
       expect(findCoverBlockTitle('Night Album'), findsOneWidget);
       expect(find.byType(FushiSearchBar), findsNothing);
 

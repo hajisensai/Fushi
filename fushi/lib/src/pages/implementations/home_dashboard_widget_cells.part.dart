@@ -203,7 +203,9 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
       );
     }
     final double gap = tokens.spacing.gap;
-    return FushiSkinSwitch(
+    // 内容层（[FushiContentSkinSwitch]）：Fushi 设计也是 Apple 的「继续」大卡，只有
+    // 墨水屏走下面的 M3E 分区卡（2026-12-15 用户）。
+    return FushiContentSkinSwitch(
       apple: (BuildContext context) =>
           _continueHeroApple(tokens, appModel, entries),
       material: (BuildContext context) {
@@ -697,8 +699,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     // 迷你列表（分区卡里的「继续」/「最近」行）：Apple 按 inset grouped 列表口径
     // 排——行与行之间一条 hairline，从文字起始处缩进（封面列不画线），最后一行
     // 下面不画，分隔线占原行距那一段，不改行高（Apple 首页恒为分区卡）；M3E 行间
-    // 只留间距。
-    return FushiSkinSwitch(
+    // 只留间距。按内容层分派：Fushi 设计也是 Apple 迷你列表，墨水屏走 M3E。
+    return FushiContentSkinSwitch(
       apple: (BuildContext context) {
         final int lastRow = (shown.length - 1) ~/ columns;
         return Wrap(

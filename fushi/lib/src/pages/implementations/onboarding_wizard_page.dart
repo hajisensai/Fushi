@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
@@ -558,10 +557,12 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     if (!position.hasContentDimensions || !position.hasViewportDimension) {
       return false;
     }
-    final double target = math.min(
-      position.maxScrollExtent,
-      position.pixels + position.viewportDimension * 0.8,
-    );
+    // 整页滚动后若只剩按钮判定为「已到底」的尾段，本次就把它滚完。
+    final double next = position.pixels + position.viewportDimension * 0.8;
+    final double target =
+        position.maxScrollExtent - next <= kOnboardingMoreBelowSlop
+        ? position.maxScrollExtent
+        : next;
     if (target <= position.pixels) return false;
     // 与步骤切换同一条 spatial 弹簧；墨水屏 / 减弱动态效果下时长归零，直接跳。
     final FushiSpringSpec spatial = context.fushiMotion.spatialDefault;

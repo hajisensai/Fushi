@@ -266,9 +266,15 @@ _TitleRow _measure(WidgetTester tester, Finder row, HomeTab tab) {
     TextBaseline.alphabetic,
   );
   painter.dispose();
+  // 主位（导入 / 头像）：Apple 页头是行尾独立一段（floating-chrome-primary）；
+  // M3E 页头把它并进动作组、排在「⋮」之前（fushi-masthead-primary，2026-12-15）。
   final Finder primary = find.descendant(
     of: row,
-    matching: find.byKey(const ValueKey<String>('floating-chrome-primary')),
+    matching: find.byWidgetPredicate(
+      (Widget w) =>
+          w.key == const ValueKey<String>('floating-chrome-primary') ||
+          w.key == const ValueKey<String>('fushi-masthead-primary'),
+    ),
   );
   return _TitleRow(
     text: title.text.toPlainText(),
@@ -360,9 +366,10 @@ void main() {
         .setMockMethodCallHandler(const MethodChannel('window_manager'), null);
   });
 
+  // 2026-12-15 用户拍板页头大字整体缩小：手机 46 → 34（宽窗 84 → 48）。
   test('规格取自书架（库页）当时的实际代码', () {
     const FushiPageTitleMetrics m = FushiPageTitleMetrics.phone;
-    expect(m.titleFontSize, 46);
+    expect(m.titleFontSize, 34);
     expect(FushiPageTitleMetrics.titleWeight, FontWeight.w900);
     expect(m.badgeExtent, 22);
     expect(FushiPageTitleMetrics.actionExtent, 48);

@@ -137,7 +137,8 @@ void main() {
   });
 
   group('MD3 页头大字', () {
-    testWidgets('出厂：手机 46 / w900 / 正文色，字阶与改前一致', (WidgetTester tester) async {
+    // 2026-12-15 用户拍板页头大字整体缩小：手机 46 → 34、二级 34 → 26、收起 28 → 24。
+    testWidgets('出厂：手机 34 / w900 / 正文色', (WidgetTester tester) async {
       final ThemeData theme = _theme(apple: false);
       final ({TextStyle style, Color ink}) r = await _read(
         tester,
@@ -147,7 +148,7 @@ void main() {
           ink: fushiMastheadPaletteOf(context).ink,
         ),
       );
-      expect(r.style.fontSize, 46);
+      expect(r.style.fontSize, 34);
       expect(r.style.fontWeight, FontWeight.w900);
       expect(r.style.color, r.ink);
     });
@@ -181,14 +182,14 @@ void main() {
           strong: fushiMastheadPaletteOf(context).strong,
         ),
       );
-      expect(r.page.fontSize, closeTo(46 * 0.7, 1e-9));
+      expect(r.page.fontSize, closeTo(34 * 0.7, 1e-9));
       expect(r.page.fontWeight, FontWeight.w700);
       expect(r.page.color, r.strong);
-      expect(r.section.fontSize, closeTo(34 * 0.7, 1e-9));
-      expect(r.scale.collapsedFontSize, closeTo(28 * 0.7, 1e-9));
+      expect(r.section.fontSize, closeTo(26 * 0.7, 1e-9));
+      expect(r.scale.collapsedFontSize, closeTo(24 * 0.7, 1e-9));
       expect(
         r.scale.collapsedFontSize / r.scale.fontSize,
-        closeTo(28 / 46, 1e-9),
+        closeTo(24 / 34, 1e-9),
       );
     });
 

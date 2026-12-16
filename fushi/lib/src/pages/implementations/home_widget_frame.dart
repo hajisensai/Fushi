@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/shell_style.dart' show shellShape;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlockColors, FushiCoverBlockSize, fushiCoverBlockShape;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -125,6 +126,12 @@ const double kHomeWidgetHeaderHeight = 18;
 
 /// 小标题行与内容之间的间距。
 const double kHomeWidgetHeaderGap = 6;
+
+/// 首页分区卡（Fushi 设计）的圆角：iOS 小组件口径的大圆角，经 [shellShape]
+/// 画成连续曲率（平滑外壳开着时半径再 ×1.25）。
+const BorderRadius kHomeWidgetCardRadius = BorderRadius.all(
+  Radius.circular(20),
+);
 
 /// Apple 分区卡小标题行与内容之间的间距（Health 摘要卡标题与大数字之间的留白）。
 const double kHomeWidgetAppleHeaderGap = 10;
@@ -577,16 +584,19 @@ double homeWidgetLineExtent(BuildContext context, TextStyle style) {
       math.max(resolved.height ?? 1.5, 1.0);
 }
 
-/// 首页小组件分区卡（非海报色块）在两套设计系统下的配色、小标题与卡面（页面级皮肤
-/// 契约，[fushiStyleBySkin]）。
+/// 首页小组件分区卡（非海报色块）的配色、小标题与卡面（页面级皮肤契约）。按内容层选
+/// （[fushiStyleByContentSkin]）：Apple 设计系统与 Fushi 设计（非墨水屏）都是 iOS
+/// 小组件卡（[HomeAppleWidgetCard]，强调色取主题色），墨水屏是 M3E 卡（2026-12-15
+/// 用户：Fushi 的首页直接用 Apple 实现）。
 sealed class _FrameSkin implements FushiSkinStyle {
   const _FrameSkin();
 
-  static _FrameSkin of(BuildContext context) => fushiStyleBySkin<_FrameSkin>(
-    context,
-    material: () => const _FrameMaterialSkin(),
-    apple: () => const _FrameAppleSkin(),
-  );
+  static _FrameSkin of(BuildContext context) =>
+      fushiStyleByContentSkin<_FrameSkin>(
+        context,
+        material: () => const _FrameMaterialSkin(),
+        apple: () => const _FrameAppleSkin(),
+      );
 
   /// 正文 / 次要 / 强调色。
   ({Color foreground, Color muted, Color accent}) palette(
@@ -677,8 +687,10 @@ final class _FrameMaterialSkin extends _FrameSkin {
     final bool eink = isEinkTheme(context);
     return Material(
       color: tokens.surfaces.group,
-      shape: RoundedRectangleBorder(
-        borderRadius: FushiBorderRadius.card,
+      // 2026-12-15 用户：首页小组件学 iOS 小组件——更圆、连续曲率（超椭圆）。
+      shape: shellShape(
+        context,
+        kHomeWidgetCardRadius,
         side: eink
             ? BorderSide(color: tokens.surfaces.outline)
             : BorderSide.none,

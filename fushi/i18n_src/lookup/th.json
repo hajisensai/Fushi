@@ -26,7 +26,7 @@
   "lookup_dictionary_servers_none_paired": "ไม่ได้ใช้ · จับคู่เซิร์ฟเวอร์ Fushi",
   "lookup_dictionary_servers_one_in_use": "ใช้ $name อยู่",
   "lookup_dictionary_unified_style": "รวมสไตล์พจนานุกรมให้เหมือนกัน",
-  "lookup_dictionary_unified_style_hint": "เปลี่ยนสีแท็ก ไฮไลต์ และกรอบของพจนานุกรมที่นำเข้าตามสีเน้นปัจจุบัน (Material) ปิดเพื่อคงสีเดิมของแต่ละพจนานุกรม",
+  "lookup_dictionary_unified_style_hint": "เปลี่ยนสีแท็ก ไฮไลต์ และกรอบของพจนานุกรมที่นำเข้าตามสีเน้นปัจจุบัน (Fushi) ปิดเพื่อคงสีเดิมของแต่ละพจนานุกรม",
   "lookup_history_dictionary_count": "พบใน ${count} พจนานุกรม",
   "lookup_history_favorite": "เพิ่มในรายการโปรด",
   "lookup_history_more": "เพิ่มเติม",

@@ -233,7 +233,7 @@ typedef DesignSystemChoice = ({String value, String label});
 /// `utils/components/fushi_skin.dart`，不读这里。
 List<DesignSystemChoice> designSystemChoices() => <DesignSystemChoice>[
   (value: 'auto', label: t.design_system_auto),
-  (value: 'material', label: 'Material'),
+  (value: 'material', label: 'Fushi'),
   (value: 'glass', label: t.design_system_glass),
 ];
 

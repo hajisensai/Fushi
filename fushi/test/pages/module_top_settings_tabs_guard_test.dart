@@ -179,14 +179,20 @@ TorrentSettingsSection()
   });
 
   test('独立设置页与诊断详情都保留真实返回入口', () {
-    final String moduleSettings = source(
-      'lib/src/pages/implementations/module_settings_view.dart',
-    );
-    expect(
-      _containsCode(moduleSettings, 'FushiPageHeader.route(title: title)'),
-      isTrue,
-      reason: '推出来的独立设置页必须有带返回键的页头',
-    );
+    // 推出来的独立设置页（设置 › AI / 互联 / BT 站）与设置主页推出的子页同一个
+    // 详情壳（返回键 + 页头大字），不另画一套顶栏。
+    for (final String path in <String>[
+      'lib/src/pages/implementations/ai_settings_route.dart',
+      'lib/src/pages/implementations/bt_site_settings_route.dart',
+      'lib/src/pages/implementations/game_stream_library_page.dart',
+      'lib/src/pages/implementations/torrent_settings_section.dart',
+    ]) {
+      expect(
+        _containsCode(source(path), 'SettingsDetailPage'),
+        isTrue,
+        reason: '$path 推独立设置页必须走 SettingsDetailPage',
+      );
+    }
 
     final String diagnostics = source(
       'lib/src/pages/implementations/game_diagnostics_page.dart',

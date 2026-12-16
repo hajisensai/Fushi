@@ -192,7 +192,6 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_destructive_confirm_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/fushi_page_masthead.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
@@ -3096,7 +3095,7 @@ class _HomePageState extends BasePageState<HomePage>
   ///
   /// - AI 模块（`ModuleId.ai`）关了 = 用户不要 AI，「设置 › AI」也随之隐藏。入口
   ///   一旦出现，点击就会经 [_pushAiSettings] 推出这个被关掉的页面
-  ///   （`ModuleSettingsView` 不查 `visible`），所以按唯一判据 [isAiModuleEnabled]
+  ///   （这条路径直接推详情页，不经设置主页的可见性过滤），所以按唯一判据 [isAiModuleEnabled]
   ///   收起。
   /// - 下载模块关了：这个功能的产物就是下载任务，与设置里「AI 下视频」段
   ///   （`settings_schema_ai.dart`）同一个门。
@@ -4407,20 +4406,16 @@ class _HomePageState extends BasePageState<HomePage>
         child: FushiShellTitleScope(
           title: _shellTitleFor(tab),
           actionsSlot: _shellActions,
-          // 页头大字旁的徽标与侧栏当前项用同一枚模块多边形。
-          child: FushiMastheadBadgeScope(
-            shape: homeNavRailShapeFor(tab),
-            child: _HomeShellSkin.of(context).inlineTitleScope(
-              tab,
-              compact: _shellWindowCompact(),
-              child: PrimaryScrollController(
-                controller: _tabScrollControllers.putIfAbsent(
-                  tab,
-                  ScrollController.new,
-                ),
-                automaticallyInheritForPlatforms: TargetPlatform.values.toSet(),
-                child: content,
+          child: _HomeShellSkin.of(context).inlineTitleScope(
+            tab,
+            compact: _shellWindowCompact(),
+            child: PrimaryScrollController(
+              controller: _tabScrollControllers.putIfAbsent(
+                tab,
+                ScrollController.new,
               ),
+              automaticallyInheritForPlatforms: TargetPlatform.values.toSet(),
+              child: content,
             ),
           ),
         ),

@@ -329,8 +329,7 @@ class WheelToHorizontalScroll extends StatelessWidget {
 enum WindowSizeClass { compact, medium, expanded }
 
 /// [DesktopContentLayout] 的内容档位。设置不在这里：设置主页是自己的主从布局，
-/// 库页内嵌的设置分区（`ModuleSettingsView`）由渲染器的 `detailHorizontalInsets`
-/// 自持横向缩进（BUG-1658）。
+/// 详情页由渲染器的 `detailHorizontalInsets` 自持横向缩进（BUG-1658）。
 enum DesktopContentKind { readerShelf, dictionary }
 
 enum SupportingPaneSide { start, end }

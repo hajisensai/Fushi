@@ -289,7 +289,7 @@ lib/src/second_screen/companion/companion_main_services.dart	9
 lib/src/second_screen/panel/companion_panel_app.dart	3
 lib/src/second_screen/panel/game_stream_panel_app.dart	3
 lib/src/settings/nav_module_order_list.dart	1
-lib/src/settings/settings_actions.dart	33
+lib/src/settings/settings_actions.dart	31
 lib/src/settings/settings_home_page.dart	2
 lib/src/settings/settings_schema_appearance.dart	65
 lib/src/settings/settings_schema_downloads.dart	3

@@ -26,7 +26,7 @@
   "lookup_dictionary_servers_none_paired": "Không dùng máy chủ nào · hãy ghép nối một máy chủ Fushi",
   "lookup_dictionary_servers_one_in_use": "Đang dùng $name",
   "lookup_dictionary_unified_style": "Thống nhất kiểu từ điển",
-  "lookup_dictionary_unified_style_hint": "Tô lại màu thẻ tag, phần nhấn mạnh và viền của các từ điển đã nhập theo màu nhấn hiện tại (Material). Tắt để giữ màu gốc của từng từ điển.",
+  "lookup_dictionary_unified_style_hint": "Tô lại màu thẻ tag, phần nhấn mạnh và viền của các từ điển đã nhập theo màu nhấn hiện tại (Fushi). Tắt để giữ màu gốc của từng từ điển.",
   "lookup_history_dictionary_count": "Tìm thấy trong ${count} từ điển",
   "lookup_history_favorite": "Thêm vào yêu thích",
   "lookup_history_more": "Thêm",

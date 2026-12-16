@@ -68,7 +68,13 @@ class _VideoOnlineServicesBannerState extends State<VideoOnlineServicesBanner>
     }
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return Padding(
-      padding: EdgeInsets.only(bottom: tokens.spacing.gap),
+      // 放在页头工具区的列里（不带页面左右边距），自己对齐页面内容边距。
+      padding: EdgeInsets.fromLTRB(
+        tokens.spacing.page,
+        0,
+        tokens.spacing.page,
+        tokens.spacing.gap,
+      ),
       child: FushiInlineNotice(
         title: t.video_online_services_setup_title,
         message: t.video_online_services_setup_description,

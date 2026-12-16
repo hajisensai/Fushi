@@ -465,7 +465,7 @@ class ShellRailPreviewMetrics {
     final double height = math.max(0, box.height);
     final double pad = math.min(railWidth * 0.16, height * 0.08);
     final double itemHeight = switch (style) {
-      ShellRailStyle.notch => math.min(
+      ShellRailStyle.standard || ShellRailStyle.notch => math.min(
         railWidth * 0.12,
         math.max(0, height - pad * 2.5) / 10,
       ),
@@ -514,6 +514,11 @@ class ShellRailPreview extends StatelessWidget {
               style,
             );
             return switch (style) {
+              ShellRailStyle.standard => _StandardRail(
+                scheme: scheme,
+                metrics: metrics,
+                content: content,
+              ),
               ShellRailStyle.notch => _NotchRail(
                 scheme: scheme,
                 metrics: metrics,
@@ -547,6 +552,73 @@ class _RailItem extends StatelessWidget {
       borderRadius: BorderRadius.circular(height / 2),
     ),
   );
+}
+
+/// M3E 标准侧栏示意：与内容区同底色的贴边窄条，直角，当前项是多边形指示器。
+class _StandardRail extends StatelessWidget {
+  const _StandardRail({
+    required this.scheme,
+    required this.metrics,
+    required this.content,
+  });
+
+  final ColorScheme scheme;
+  final ShellRailPreviewMetrics metrics;
+  final Widget? content;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color item = scheme.onSurfaceVariant.withValues(alpha: 0.45);
+    final double railWidth = metrics.railWidth;
+    final double itemHeight = metrics.itemHeight;
+    final double pad = metrics.pad;
+    return ColoredBox(
+      color: scheme.surface,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SizedBox(
+            width: railWidth,
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: pad,
+                vertical: pad * 1.5,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  _RailItem(color: item, height: itemHeight),
+                  SizedBox(height: itemHeight),
+                  // 当前项：M3E 多边形指示器（示意成菱形）。
+                  Center(
+                    child: Transform.rotate(
+                      angle: math.pi / 4,
+                      child: Container(
+                        width: itemHeight * 1.6,
+                        height: itemHeight * 1.6,
+                        decoration: BoxDecoration(
+                          color: scheme.secondaryContainer,
+                          borderRadius: BorderRadius.circular(itemHeight * 0.3),
+                        ),
+                      ),
+                    ),
+                  ),
+                  SizedBox(height: itemHeight),
+                  for (int i = 0; i < 2; i++) ...<Widget>[
+                    _RailItem(color: item, height: itemHeight),
+                    SizedBox(height: itemHeight),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: Padding(padding: EdgeInsets.all(pad), child: content),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _NotchRail extends StatelessWidget {
@@ -1122,6 +1194,7 @@ String shellBlockArrangementLabel(ShellBlockArrangement arrangement) =>
 
 /// 侧栏样式的界面名称。
 String shellRailStyleLabel(ShellRailStyle style) => switch (style) {
+  ShellRailStyle.standard => t.home_nav_rail_style_standard,
   ShellRailStyle.notch => t.home_nav_rail_style_notch,
   ShellRailStyle.spine => t.home_nav_rail_style_spine,
 };

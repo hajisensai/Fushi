@@ -1,9 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/pages/implementations/module_settings_view.dart';
-import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema_ai.dart';
-import 'package:fushi/i18n/strings.g.dart';
 
 /// 推一页独立的「设置 › AI」（提供商 + 功能指派），返回即回到原入口。
 /// 直接给构造闭包而不是按 id 在一级分类里找：调用方多在设置页之外，不依赖设置
@@ -14,15 +12,10 @@ import 'package:fushi/i18n/strings.g.dart';
 Future<void> pushAiSettingsPage(BuildContext context) {
   return Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
-      builder: (BuildContext context) => Scaffold(
-        body: SafeArea(
-          child: ModuleSettingsView.route(
-            destinationId: SettingsDestinationId.ai,
-            destination: buildAiDestination,
-            title: t.ai_settings_title,
-          ),
-        ),
-      ),
+      // 与设置主页推出的子页同一个详情壳（页头大字 / 分组跳转 / 搜索），
+      // 不另画一套悬浮胶囊顶栏。
+      builder: (BuildContext context) =>
+          SettingsDetailPage(destination: buildAiDestination()),
     ),
   );
 }
