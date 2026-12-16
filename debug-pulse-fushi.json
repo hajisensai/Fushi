@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-16T04:33:23Z",
+ "generatedAt": "2026-12-16T09:16:24Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "7cd6800f963ee19668d6b2b71b6d9b581ba94379",
-  "seq": 37769
+  "sha": "d4fc5e3790b0ece3b2e2e02622c03b7b44a8a738",
+  "seq": 37777
  },
  "builds": [
   {
@@ -27,7 +27,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "queued",
+     "state": "failed",
      "url": "https://github.com/hajisensai/Fushi/actions/runs/49700941909"
     },
     "windows": {
@@ -207,7 +207,40 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "d4fc5e3790b0ece3b2e2e02622c03b7b44a8a738",
+  "headSeq": 37777,
+  "prs": [
+   5308,
+   5231,
+   5304
+  ],
+  "direct": [
+   {
+    "sha": "d7b5f5295963eb279317113db570a385ea0a6fc8",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   }
+  ],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806301"
+   },
+   "windows": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806288"
+   },
+   "macos": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806288"
+   },
+   "ios": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806288"
+   }
+  }
+ },
  "prs": {
   "5136": {
    "number": 5136,
@@ -245,6 +278,15 @@
    "deletions": 413,
    "labels": []
   },
+  "5231": {
+   "number": 5231,
+   "title": "feat(gal-tts): 台词朗读的默认声音按游戏内容语言取（拍板项 hBtBBvOZrs）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-16T08:47:04Z",
+   "additions": 622,
+   "deletions": 91,
+   "labels": []
+  },
   "5278": {
    "number": 5278,
    "title": "integ: 2026-12-15 审查批（拍板执行 + 新 PR 审查）",
@@ -270,6 +312,24 @@
    "mergedAt": "2026-12-16T00:29:00Z",
    "additions": 9718,
    "deletions": 1082,
+   "labels": []
+  },
+  "5304": {
+   "number": 5304,
+   "title": "chore(android): 整套删除已停用的无障碍查词服务",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-16T08:46:56Z",
+   "additions": 3,
+   "deletions": 110,
+   "labels": []
+  },
+  "5308": {
+   "number": 5308,
+   "title": "fix(reader): 修复连续阅读跨屏长段的可见区间终点（BUG-6224）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-16T08:47:14Z",
+   "additions": 51,
+   "deletions": 14,
    "labels": []
   }
  }
