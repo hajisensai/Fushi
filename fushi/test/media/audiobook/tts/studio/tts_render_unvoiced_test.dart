@@ -58,6 +58,12 @@ void main() {
         ttsFailureIsPerLine(const TtsFailure(TtsFailureCode.quotaExceeded)),
         isFalse,
       );
+      expect(
+        ttsFailureIsPerLine(
+          const TtsFailure(TtsFailureCode.irodoriServerNeedsV5),
+        ),
+        isFalse,
+      );
       expect(ttsFailureIsPerLine(const FileSystemException('x')), isFalse);
       expect(ttsFailureIsPerLine(StateError('bug')), isFalse);
     });
@@ -70,6 +76,7 @@ void main() {
           TtsFailureCode.unauthorized,
           TtsFailureCode.rateLimited,
           TtsFailureCode.unsupportedParameter,
+          TtsFailureCode.irodoriServerNeedsV5,
           TtsFailureCode.quotaExceeded,
           TtsFailureCode.planRequired,
           TtsFailureCode.cancelled,
