@@ -270,7 +270,7 @@ void main() {
       expect(scanned.mediaCount, 0, reason: '重建不是新入库');
     });
 
-    testWidgets('原件换过（指纹变了，退到按标题判重复）→ 仍按原条目重建并提示', (WidgetTester tester) async {
+    testWidgets('原件换过（指纹变了，按来源路径认领）→ 仍按原条目重建并提示', (WidgetTester tester) async {
       final FushiDatabase db = _memDb();
       addTearDown(db.close);
       final String path = p.join(tmp.path, 'novel.epub');

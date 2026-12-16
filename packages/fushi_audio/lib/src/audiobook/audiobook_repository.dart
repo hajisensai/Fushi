@@ -330,6 +330,47 @@ class AudiobookRepository {
     );
   }
 
+  /// 同一组录音换了存放位置（来源「引用原地」模式把持久目录里的副本换成来源原件，
+  /// 拍板台 1DaVBFXQEIa）：只改两行（`audiobooks` 与同一身份的配对 `srt_books`）登记的
+  /// 路径，文件个数与顺序必须不变。cue 按文件下标归文件、断点是全书毫秒，录音没变它们就
+  /// 都还成立，所以**不**走 [replaceAudio] 的「路径变了就归零」。调用方保证每个下标上
+  /// 还是同一份录音；个数对不上 / 这本书不是文件列表模式时抛 [ArgumentError]。
+  Future<void> relocateAudio({
+    required String bookKey,
+    required List<String> audioPaths,
+  }) => _db.transaction(() async {
+    // 只剩配对行的书先接过配对行的登记（与 [replaceAudio] 同一步）。
+    await ensureAudiobook(bookKey);
+    final AudiobookRow before = (await _db.getAudiobookByBookKey(bookKey))!;
+    final List<String> oldPaths = _audioPathsOf(before);
+    if (before.audioRoot != null ||
+        oldPaths.isEmpty ||
+        oldPaths.length != audioPaths.length) {
+      throw ArgumentError.value(
+        audioPaths.length,
+        'audioPaths',
+        'relocateAudio needs the same file-list audiobook '
+            '(registered ${oldPaths.length} file(s))',
+      );
+    }
+    final List<StoredPath> stored = <StoredPath>[
+      for (final String path in audioPaths) rootRegistry.toStored(path),
+    ];
+    await _db.patchAudiobook(
+      bookKey,
+      AudiobooksCompanion(
+        audioPathsJson: Value<List<StoredPathElement>?>(stored),
+      ),
+    );
+    await (_db.update(
+      _db.srtBooks,
+    )..where((t) => t.audiobookId.equals(audiobookIdForBook(bookKey)))).write(
+      SrtBooksCompanion(
+        audioPathsJson: Value<List<StoredPathElement>?>(stored),
+      ),
+    );
+  });
+
   /// 文件结构不变、按下标换掉其中几个文件（漫画有声换某几句的音频 / 撤销放回）：
   /// [cues] 是换完后的整组 cue（条数与文件下标不变），[paths] 是下标 → 新文件的绝对
   /// 路径。cue、音频列表与断点在一个事务里一起改；断点按

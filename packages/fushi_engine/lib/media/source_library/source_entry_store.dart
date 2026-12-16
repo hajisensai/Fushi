@@ -7,8 +7,8 @@
 /// 设备本地：不进 Profile、同步、备份。
 ///
 /// 扫描轮次：每轮扫描收尾调 [SourceEntryStore.completeRound]——`media_sources.last_scan_id`
-/// +1，本轮见到的行记下这个轮次并回到 `present`，其余 `present` 行一句 UPDATE 标成
-/// `missing`（记下首次缺失时刻）。缺失策略（回收 / 保留 / 软删）由各宿主按种类登记取，
+/// +1，本轮见到的行记下这个轮次并回到 `present`（见到了、但内容指纹与入库时记下的不同
+/// 的认领行记 `changed`），其余没缺失的行一句 UPDATE 标成 `missing`（记下首次缺失时刻）。缺失策略（回收 / 保留 / 软删）由各宿主按种类登记取，
 /// 对账只查 `state = missing`，不再各自枚举。
 ///
 /// 两种用法：
@@ -43,8 +43,13 @@ enum SourceEntryRole {
 
 /// `source_entries.state`。落库串冻结。
 enum SourceEntryState {
-  /// 最近一轮扫描见到了。
+  /// 最近一轮扫描见到了（内容指纹与入库时记下的一致，或没有可比的指纹）。
   present('present'),
+
+  /// 最近一轮扫描见到了，但内容指纹与入库时记下的（`unit_signature`）不同：原件在入库
+  /// 之后被换过，库里的内容还是旧的那份。只标记、不自动刷新（拍板台 1DaVBFXQEIb）；
+  /// 用户手动刷新后签名换成当前指纹，下一轮回到 `present`。
+  changed('changed'),
 
   /// 最近一轮扫描没见到。
   missing('missing');
@@ -135,12 +140,13 @@ final class SourceEntryStore {
     });
   }
 
-  /// 收尾一轮扫描：`last_scan_id` +1，[seenRels] 里已有的行记下本轮、回到 `present`，
-  /// 其余 `present` 行标成 `missing`（`first_missing_at` = [nowMs]，已缺失的保留首次时刻）。
-  /// 返回本轮的扫描轮次。一个事务。
+  /// 收尾一轮扫描：`last_scan_id` +1，[seenRels] 里已有的行记下本轮、回到 `present`
+  /// （其中在 [changedRels] 里的记 `changed`），其余没缺失的行标成 `missing`
+  /// （`first_missing_at` = [nowMs]，已缺失的保留首次时刻）。返回本轮的扫描轮次。一个事务。
   Future<int> completeRound(
     int sourceId,
     Iterable<String> seenRels, {
+    Set<String> changedRels = const <String>{},
     required int nowMs,
   }) => _db.transaction(() async {
     await _db.customUpdate(
@@ -159,29 +165,35 @@ final class SourceEntryStore {
         )
         .getSingle();
     final int scanId = row.read<int>('last_scan_id');
-    for (final List<String> part in _chunks(seenRels.toSet().toList())) {
-      await (_db.update(_db.sourceEntries)..where(
-            ($SourceEntriesTable t) =>
-                t.sourceId.equals(sourceId) & t.relPath.isIn(part),
-          ))
-          .write(
-            SourceEntriesCompanion(
-              state: Value<String>(SourceEntryState.present.dbValue),
-              firstMissingAt: const Value<int?>(null),
-              lastSeenScanId: Value<int?>(scanId),
-            ),
-          );
+    final Set<String> seen = seenRels.toSet();
+    Future<void> markSeen(Iterable<String> rels, SourceEntryState state) async {
+      for (final List<String> part in _chunks(rels.toList())) {
+        await (_db.update(_db.sourceEntries)..where(
+              ($SourceEntriesTable t) =>
+                  t.sourceId.equals(sourceId) & t.relPath.isIn(part),
+            ))
+            .write(
+              SourceEntriesCompanion(
+                state: Value<String>(state.dbValue),
+                firstMissingAt: const Value<int?>(null),
+                lastSeenScanId: Value<int?>(scanId),
+              ),
+            );
+      }
     }
+
+    await markSeen(seen.difference(changedRels), SourceEntryState.present);
+    await markSeen(seen.intersection(changedRels), SourceEntryState.changed);
     await _db.customUpdate(
       'UPDATE source_entries SET state = ?, '
       'first_missing_at = coalesce(first_missing_at, ?) '
-      'WHERE source_id = ? AND state = ? '
+      'WHERE source_id = ? AND state <> ? '
       'AND (last_seen_scan_id IS NULL OR last_seen_scan_id < ?)',
       variables: <Variable<Object>>[
         Variable<String>(SourceEntryState.missing.dbValue),
         Variable<int>(nowMs),
         Variable<int>(sourceId),
-        Variable<String>(SourceEntryState.present.dbValue),
+        Variable<String>(SourceEntryState.missing.dbValue),
         Variable<int>(scanId),
       ],
       updates: <TableInfo<Table, Object?>>{_db.sourceEntries},
@@ -329,7 +341,11 @@ final class SourceEntryIndex {
   /// [rel] 认领 [uid]（取代它上面的负向结论）。
   void put(String rel, String uid) {
     final _Entry e = _touch(rel);
-    if (e.uid != uid) e.signature = null;
+    if (e.uid != uid) {
+      e
+        ..signature = null
+        ..changed = false;
+    }
     e
       ..uid = uid
       ..rejectedFp = null;
@@ -340,7 +356,8 @@ final class SourceEntryIndex {
     if (!_entries.containsKey(rel)) return;
     _touch(rel)
       ..uid = null
-      ..signature = null;
+      ..signature = null
+      ..changed = false;
     _dropIfEmpty(rel);
   }
 
@@ -381,6 +398,7 @@ final class SourceEntryIndex {
     _touch(rel)
       ..uid = null
       ..signature = null
+      ..changed = false
       ..rejectedFp = fingerprint;
   }
 
@@ -404,8 +422,19 @@ final class SourceEntryIndex {
   }
 
   /// [rel] 在最近一轮扫描里没被见到（`state = missing`）。
-  bool isMissing(String rel) =>
-      _entries[rel]?.state == SourceEntryState.missing.dbValue;
+  bool isMissing(String rel) => _entries[rel]?.missing ?? false;
+
+  /// [rel] 的原件在入库之后被换过、库里的内容还没刷新（`state = changed`，或本轮扫描
+  /// 刚经 [setChanged] 标上、还没收尾）。
+  bool isChanged(String rel) => _entries[rel]?.changed ?? false;
+
+  /// 记下已认领的 [rel] 的原件与入库时那份是否不同（没认领的 rel 不记）。收尾
+  /// （[save] 带 `seen`）时落成 `changed` / `present`；本轮没见到的行照旧标缺失。
+  void setChanged(String rel, {required bool changed}) {
+    final _Entry? e = _entries[rel];
+    if (e == null || e.uid == null || e.changed == changed) return;
+    _touch(rel).changed = changed;
+  }
 
   /// 最近一次收尾的那一轮扫描计划见到了任何源（没收尾过时 null）。
   bool? get roundFoundAny => _roundFoundAny;
@@ -439,17 +468,22 @@ final class SourceEntryIndex {
       final int scanId = await store.completeRound(
         sourceId,
         seen,
+        changedRels: <String>{
+          for (final MapEntry<String, _Entry> e in _entries.entries)
+            if (e.value.changed) e.key,
+        },
         nowMs: nowMs,
       );
       for (final MapEntry<String, _Entry> e in _entries.entries) {
         if (seen.contains(e.key)) {
           e.value
-            ..state = SourceEntryState.present.dbValue
+            ..missing = false
             ..firstMissingAt = null
             ..lastSeenScanId = scanId;
-        } else if (e.value.state == SourceEntryState.present.dbValue) {
+        } else if (!e.value.missing) {
           e.value
-            ..state = SourceEntryState.missing.dbValue
+            ..missing = true
+            ..changed = false
             ..firstMissingAt ??= nowMs;
         }
       }
@@ -487,7 +521,8 @@ final class _Entry {
       signature = row.unitSignature,
       sizeBytes = row.sizeBytes,
       mtimeMs = row.mtimeMs,
-      state = row.state,
+      missing = row.state == SourceEntryState.missing.dbValue,
+      changed = row.state == SourceEntryState.changed.dbValue,
       firstMissingAt = row.firstMissingAt,
       lastSeenScanId = row.lastSeenScanId;
 
@@ -496,7 +531,12 @@ final class _Entry {
   String? signature;
   int? sizeBytes;
   int? mtimeMs;
-  String state = SourceEntryState.present.dbValue;
+
+  /// 最近一轮扫描没见到（`state = missing`）。
+  bool missing = false;
+
+  /// 见到了、但原件与入库时那份不同（`state = changed`）；只在认领行上有意义。
+  bool changed = false;
   int? firstMissingAt;
   int? lastSeenScanId;
 
@@ -516,7 +556,14 @@ final class _Entry {
       sizeBytes: Value<int?>(sizeBytes),
       mtimeMs: Value<int?>(mtimeMs),
       contentFp: Value<String?>(claimed ? null : rejectedFp),
-      state: Value<String>(state),
+      state: Value<String>(
+        (missing
+                ? SourceEntryState.missing
+                : claimed && changed
+                ? SourceEntryState.changed
+                : SourceEntryState.present)
+            .dbValue,
+      ),
       firstMissingAt: Value<int?>(firstMissingAt),
       lastSeenScanId: Value<int?>(lastSeenScanId),
     );
