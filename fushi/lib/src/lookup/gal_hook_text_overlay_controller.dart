@@ -27,8 +27,6 @@ import 'package:fushi/src/lookup/gal_line_tts.dart';
 import 'package:fushi/src/lookup/gal_line_tts_player.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
-import 'package:fushi_engine/models/content_language.dart'
-    show resolveContentLanguage;
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
 import 'package:fushi/src/lookup/overlay_queued_mines.dart';
@@ -283,7 +281,7 @@ class GalHookTextOverlayController extends ChangeNotifier
   /// 台词 TTS 的声音上下文（按游戏 / 按语言选声音用）。游戏身份取会话的捕获 exe
   /// （launch 的启动路径或 attach 时 PID 反查的路径，与捕获记忆同一个锚点），反查
   /// 库条目拿 `galgames.id` 与它声明的内容语言；没声明 / 不在库里时语言落全局默认
-  /// 内容语言——与 [AppModel.enterGameLookupLanguage] 同一套解析。
+  /// 内容语言，但手选过声音时不猜。
   GalLineTtsVoiceContext _lineTtsVoiceContext() {
     // 台词只在 [start]（初始化完成后）之后的会话里来。
     final AppModel appModel = _appModel!;
@@ -293,9 +291,9 @@ class GalHookTextOverlayController extends ChangeNotifier
         : appModel.galgameRepo.byExePath(exe);
     return GalLineTtsVoiceContext(
       gameId: game?.id,
-      language: resolveContentLanguage(
-        explicit: game?.language,
-        globalDefault: appModel.defaultContentLanguage,
+      language: TtsServices.of(_prefs).voiceLanguage(
+        declared: game?.language,
+        fallback: appModel.defaultContentLanguage,
       ),
     );
   }

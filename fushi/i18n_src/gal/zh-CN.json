@@ -147,7 +147,7 @@
   "gal_line_tts_voice_by_game": "按游戏",
   "gal_line_tts_voice_by_language": "按语言",
   "gal_line_tts_voice_follow": "跟随朗读声音",
-  "gal_line_tts_voice_follow_hint": "使用「朗读声音」里当前选中的声音",
+  "gal_line_tts_voice_follow_language_hint": "使用「朗读声音」里当前选中的声音；它读不了游戏的语言时，自动换成那门语言的声音",
   "gal_line_tts_voice_game_missing": "已移出库的游戏",
   "gal_line_tts_voice_no_games": "游戏库里没有可添加的游戏",
   "gal_line_tts_voice_overrides": "按语言 / 按游戏指定声音",

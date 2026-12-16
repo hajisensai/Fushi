@@ -2,8 +2,7 @@
 ///
 /// 系列与有声书制作台同一口径（[resolveSeriesKey]：制作台里显式关联的系列 → 书架
 /// 合集；显式「不归入系列」的书没有系列），所以制作台里看到的系列与朗读记声音用的
-/// 系列是同一个。语言由调用方给：小说阅读器开书时已解析好（本书语言 > 全局默认
-/// 内容语言），漫画阅读器用 [ttsMediaContentLanguage] 现取。
+/// 系列是同一个。保留语言来源，书和漫画共用同一解析。
 library;
 
 import 'package:fushi_core/fushi_core.dart';
@@ -13,28 +12,21 @@ import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 
-/// [bookKey] 的作品身份；[language] 是本书的内容语言（null = 未知）。
+/// 按作品语言和全局默认解析，同时保留系列分组用的语言。
 Future<TtsMediaVoiceScope> resolveTtsMediaVoiceScope(
   AudioProductionHost host,
   String bookKey, {
-  required String? language,
-}) async => TtsMediaVoiceScope(
-  bookKey: bookKey,
-  seriesKey: await resolveSeriesKey(host, bookKey),
-  language: language,
-);
-
-/// 书 / 漫画（同在 `epub_books`）的内容语言：本书手动指定或导入回填的语言 >
-/// [globalDefault]（全局默认内容语言）。漫画的语言列多半为空（CBZ / 图片包没有语言
-/// 声明），这时就是全局默认。
-Future<String?> ttsMediaContentLanguage(
-  FushiDatabase database,
-  String bookKey, {
   required String? globalDefault,
 }) async {
-  final EpubBookRow? row = await database.getEpubBook(bookKey);
-  return resolveContentLanguage(
-    explicit: row?.language,
-    globalDefault: globalDefault,
+  final EpubBookRow? row = await host.database.getEpubBook(bookKey);
+  final String? declared = resolveContentLanguage(explicit: row?.language);
+  return TtsMediaVoiceScope(
+    bookKey: bookKey,
+    seriesKey: await resolveSeriesKey(host, bookKey),
+    language: resolveContentLanguage(
+      explicit: declared,
+      globalDefault: globalDefault,
+    ),
+    languageIsFallback: declared == null,
   );
 }
