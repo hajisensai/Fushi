@@ -271,9 +271,6 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
     'Analyze the standalone packages (not workspace members)':
         GateCoverage.local(LocalGate.standaloneAnalyze),
-    'Run JS behavior tests (jsdom)': GateCoverage.local(
-      LocalGate.jsBehaviorTests,
-    ),
     'Decide whether the Android release verify build is needed': _setup,
     'Prepare the Gradle NDK': _setup,
     'Android JVM unit tests (:app:testDebugUnitTest)': GateCoverage.ciOnly(
@@ -292,6 +289,9 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
   },
   'main.yml/browser-extension': <String, GateCoverage>{
+    'Run JS behavior tests (jsdom)': GateCoverage.local(
+      LocalGate.jsBehaviorTests,
+    ),
     'Check browser-extension asset mirror is in sync': GateCoverage.local(
       LocalGate.extensionMirror,
     ),

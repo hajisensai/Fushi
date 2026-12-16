@@ -202,13 +202,22 @@ void main() {
       );
     }
     expect(job('plan'), contains("grep -qE '^packages/'"));
-    // analyze 与 JS 测试不挂门：每个 PR 都跑。
-    for (final String step in <String>[
-      'Run dart analyze',
-      'Run JS behavior tests (jsdom)',
-    ]) {
-      expect(stepOf('build', step).selection, isNull, reason: step);
-    }
+    expect(stepOf('build', 'Run dart analyze').selection, isNull);
+    // test/js alone does not trigger the Flutter build. Run it on the
+    // existing Node runner, independent of the Dart plan and native jobs.
+    const String js = 'Run JS behavior tests (jsdom)';
+    final CiJob node = parseCiWorkflow(
+      'main.yml',
+      mainWorkflow,
+    ).jobs.singleWhere((CiJob j) => j.id == 'browser-extension');
+    expect(node.condition, isNull);
+    expect(node.needs, isEmpty);
+    expect(node.sequence.first.inputs['persist-credentials'], 'false');
+    final CiStep tests = stepOf(node.id, js);
+    expect(tests.selection, isNull);
+    expect(tests.script.join('\n'), contains('npm test'));
+    expect(job(node.id), contains('working-directory: test/js'));
+    expect(job('build'), isNot(contains(js)));
   });
 
   test('快门用本地预检同一份选测，且放开 hub 上限', () {
