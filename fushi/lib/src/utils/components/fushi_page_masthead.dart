@@ -799,8 +799,8 @@ class FushiMastheadTrailingScope extends InheritedWidget {
   /// 主位占的宽（动作组按它从收纳预算里扣）。
   final double extent;
 
-  static FushiMastheadTrailingScope? maybeOf(BuildContext context) => context
-      .dependOnInheritedWidgetOfExactType<FushiMastheadTrailingScope>();
+  static FushiMastheadTrailingScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<FushiMastheadTrailingScope>();
 
   @override
   bool updateShouldNotify(FushiMastheadTrailingScope oldWidget) =>
@@ -815,11 +815,7 @@ List<Widget> fushiMastheadItemsWithTrailing(
   required bool Function(Widget item) isOverflow,
 }) {
   if (items.isNotEmpty && isOverflow(items.last)) {
-    return <Widget>[
-      ...items.take(items.length - 1),
-      trailing,
-      items.last,
-    ];
+    return <Widget>[...items.take(items.length - 1), trailing, items.last];
   }
   return <Widget>[...items, trailing];
 }

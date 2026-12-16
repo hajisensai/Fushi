@@ -932,8 +932,9 @@ class FushiExpansionTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // 内容层（[usesAppleContentLayer]）：Fushi 设计也走 iOS 折叠行，墨水屏走 MD3。
-    if (usesAppleContentLayer(context))
+    if (usesAppleContentLayer(context)) {
       return _GlassExpansionTile(config: this);
+    }
     // MD3：Material 默认在展开态上下各画一条 dividerColor 线、收起态无线，
     // 一开一合整块上下跳线。改成展开 / 收起同一个无边 12 圆角形状（水波裁在
     // 圆角里），展开内容与表头留在同一块面上；展开图标仍是 Material 默认的

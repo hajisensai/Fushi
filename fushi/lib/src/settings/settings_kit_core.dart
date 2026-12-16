@@ -52,7 +52,6 @@ import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
         FushiMastheadTitle,
         fushiMastheadBadgeExtent,
         fushiMastheadCompact,
-        fushiMastheadPaletteOf,
         fushiMastheadProgressOf,
         kFushiMastheadTrackedOffset;
 import 'package:fushi/src/utils/components/fushi_skin.dart';

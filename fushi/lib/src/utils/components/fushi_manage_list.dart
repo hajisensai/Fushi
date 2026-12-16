@@ -47,8 +47,9 @@ class FushiManageRowGlyph extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     // 内容层（[usesAppleContentLayer]）：Fushi 设计也是 Apple 素字形。
-    if (usesAppleContentLayer(context))
+    if (usesAppleContentLayer(context)) {
       return FushiIcon(icon, color: cs.primary);
+    }
     return Container(
       width: 40,
       height: 40,

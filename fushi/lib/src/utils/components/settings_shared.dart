@@ -7,7 +7,6 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fading_edge_scrollview/fading_edge_scrollview.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoListSection;
 import 'package:flutter/rendering.dart'
     show
         BoxHitTestResult,
