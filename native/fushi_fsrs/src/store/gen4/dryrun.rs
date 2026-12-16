@@ -90,7 +90,8 @@ use crate::sync2::vv::OpId;
 ///   `swaps`（其中换代表的条数），这类例子写成「日志 卡 op: M -> W keys: [换了的键] … res: …」。
 /// - 7：对拍不过的 profile 报告加 `statsTrace`（统计行差异逐条摊开，`diag.rs`）与 `tableCounts`（本 profile 各表行数）；
 ///   `idTrace` 也摊开 `existingCachesVsRebuilt` 的例子，统计行按日志去重（反馈 QW3kL_jEQF）。
-pub const REPORT_VERSION: i64 = 7;
+/// - 8：卡片差异加匿名映射与调度摘要 anonymousCardTrace（BUG-6230）。
+pub const REPORT_VERSION: i64 = 8;
 
 /// `knownDifferences.entries` 最多列几条（只有 ID；超出的只计数，`truncated` 为真）。
 pub const KNOWN_ENTRIES: usize = 5_000;
@@ -769,6 +770,23 @@ pub(crate) fn profile_stages(
             &Default::default(),
             &mut canonical_diff,
         )?,
+    }
+    if failing || !canonical_diff.is_empty() {
+        let cards = diag::card_trace::collect(
+            src,
+            t,
+            col,
+            &canon,
+            baseline.rows().zip(old_rows.as_ref()),
+            &[&diff, &canonical_diff],
+            opts.examples,
+        );
+        if !cards.is_null() {
+            out.insert(
+                "anonymousCardTrace".into(),
+                json!({"sourceBeforeHealing":!stale.is_empty(),"cards":cards}),
+            );
+        }
     }
     drop(old_rows);
     mark("canonicalPairs");
@@ -2084,6 +2102,7 @@ pub(crate) mod tests {
         assert_eq!(r["verdict"], "pass", "{r:#}");
         let p = &r["profiles"][0];
         assert_eq!(p["verdict"], "pass");
+        assert!(p.get("anonymousCardTrace").is_none());
         assert_eq!(p["cacheBaseline"], "rebuilt");
         assert_eq!(p["parity"], json!([]));
         assert_eq!(p["canonical"], json!([]));
@@ -2098,7 +2117,7 @@ pub(crate) mod tests {
         );
         // 单设备、无改名写入者：没有按类判定的差异，报告里照样有这一节（版本 3）。
         let k = &p["knownDifferences"];
-        assert_eq!(r["version"], 7);
+        assert_eq!(r["version"], 8);
         assert_eq!(
             (&k["total"], &k["unproven"]),
             (&json!(0), &json!(0)),
@@ -2202,6 +2221,56 @@ pub(crate) mod tests {
         assert_eq!(traced["newNote"]["noteType"]["id"], "NT", "{traced:#}");
         assert_eq!(traced["found"], true, "{traced:#}");
         assert!(p["aliases"]["unverifiedExamples"].is_array(), "{p:#}");
+    }
+
+    #[test]
+    fn missing_review_explains_both_replays_without_source_ids() {
+        let d = library("anon-card-trace");
+        // 先让正常库照常过关库对拍，再用独立连接模拟旧投影缺一条复习。
+        d.core.close();
+        let legacy = Connection::open(d._dir.0.join("srs.db")).unwrap();
+        crate::store::ids::register(&legacy).unwrap();
+        crate::store::slim::register(&legacy).unwrap();
+        crate::store::sync2::digest::register(&legacy).unwrap();
+        assert_eq!(
+            legacy
+                .execute("DELETE FROM srs_review_logs WHERE id=srs_id(?1)", ["r2"])
+                .unwrap(),
+            1
+        );
+        drop(legacy);
+        let r = dry(&d, &Stop::new(), &mut |_, _| {});
+        assert_eq!(r["verdict"], "fail");
+        let trace = &r["profiles"][0]["anonymousCardTrace"];
+        let item = &trace["cards"][0];
+        assert_eq!(item["oldCount"], 1, "{trace:#}");
+        let old = &item["members"][0];
+        assert_eq!(old["sourceReplay"]["ordered"], 1, "{trace:#}");
+        assert_eq!(item["new"]["replay"]["ordered"], 2);
+        assert_eq!(
+            old["sourceReplay"]["tail"][0]["log"],
+            item["new"]["replay"]["tail"][0]["log"]
+        );
+        assert_ne!(
+            old["sourceReplay"]["lastEffective"]["log"],
+            item["new"]["replay"]["lastEffective"]["log"]
+        );
+        assert_eq!(old["canonical"]["card"], item["new"]["card"]);
+        assert_ne!(
+            old["canonical"]["intervalDays"],
+            item["new"]["intervalDays"]
+        );
+        assert_eq!(
+            old["canonical"]["lastLog"],
+            old["sourceReplay"]["lastEffective"]["log"]
+        );
+        assert_eq!(
+            item["new"]["lastLog"],
+            item["new"]["replay"]["lastEffective"]["log"]
+        );
+        for sensitive in [N1, P, "猫", "犬", "dart", "r1", "r2", "t1", "1700000000"] {
+            assert!(!trace.to_string().contains(sensitive), "{sensitive}");
+        }
     }
 
     /// `idTrace` 对卡 ID 的派生反查（BUG-5269）：卡行在的给笔记 / 模板 / 序号与「行 ID 正是由这三者派生」，再在相关笔记
