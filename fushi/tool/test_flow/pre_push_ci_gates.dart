@@ -206,18 +206,17 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
   },
   'history-guard.yml/no-old-history': <String, GateCoverage>{
     'Reject pre-rewrite history': GateCoverage.local(LocalGate.oldHistoryGuard),
+    'Reject tracked baked-in secrets': GateCoverage.local(
+      LocalGate.trackedSecretsGuard,
+    ),
   },
   'history-guard.yml/no-shallow-fetch': <String, GateCoverage>{
     'Reject scripts that would truncate a full clone': GateCoverage.local(
       LocalGate.shallowFetchGuard,
     ),
   },
-  'history-guard.yml/no-tracked-secrets': <String, GateCoverage>{
-    'Reject tracked baked-in secrets': GateCoverage.local(
-      LocalGate.trackedSecretsGuard,
-    ),
-  },
   'history-guard.yml/regex-ledger-monotonic': <String, GateCoverage>{
+    'Compare regex guard inputs': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Flutter pub get': _setup,
     'Regex ledger only grows with the criterion': GateCoverage.local(
@@ -244,6 +243,18 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
       hostBound: true,
     ),
   },
+  'main.yml/package-tests': <String, GateCoverage>{
+    'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
+    'Flutter pub get': _setup,
+    'Resolve the standalone packages': _setup,
+    // Not setup: nothing else provides the weights locally, and without them
+    // every local run of the RWKV package's tests was red (2026-11-30).
+    'Fetch RWKV weights (pinned URL, SHA-256 checked)': GateCoverage.local(
+      LocalGate.packageTests,
+      provisionsPackageTests: true,
+    ),
+    'Run package tests': GateCoverage.local(LocalGate.packageTests),
+  },
   'main.yml/build': <String, GateCoverage>{
     'Resolve shared release sequence': _setup,
     'Remove local proxy from gradle.properties': _setup,
@@ -259,13 +270,6 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Run dart analyze': GateCoverage.local(LocalGate.flutterAnalyze),
     'fushi_lints gate (plugin-loaded sentinel + allowance ratchet)':
         GateCoverage.local(LocalGate.fushiLintsGate),
-    // Not setup: nothing else provides the weights locally, and without them
-    // every local run of the RWKV package's tests was red (2026-11-30).
-    'Fetch RWKV weights (pinned URL, SHA-256 checked)': GateCoverage.local(
-      LocalGate.packageTests,
-      provisionsPackageTests: true,
-    ),
-    'Run package tests': GateCoverage.local(LocalGate.packageTests),
     'Analyze packages that mount fushi_lints': GateCoverage.local(
       LocalGate.packageAnalyze,
     ),
@@ -333,16 +337,15 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
       'took 23 minutes and one mutation case died of MemoryError on the '
       'local Python, a red CI does not have; it joins the local gates once '
       'that guard runs in bounded time and memory',
+  'golden-tests.yml/plan':
+      'selects Windows golden coverage from the live pull request file list',
   'main.yml/plan':
       'decides fast gate vs full suite from the pull request (labels, fork, '
       'changed files); it checks nothing',
+  'main.yml/ci-failure': 'reports upstream failure without write permission',
   'main.yml/ci-required':
-      'folds the results of the other main.yml jobs into the one check the '
-      'develop ruleset requires; it checks nothing itself',
-  'main.yml/gate-status':
-      'marks the pull request head commit `gate` = success once ci-required '
-      'is green (the hosted side of the develop ruleset gate); locally '
-      'tool/local_gate.dart sets the same status',
+      'aggregates hosted check results and publishes gate only on success; '
+      'locally tool/local_gate.dart sets the same status',
   'main.yml/merge-permission':
       'checks the pull request author against the merge allowlist (or the '
       'merge-approved label) from the live pull request; locally '

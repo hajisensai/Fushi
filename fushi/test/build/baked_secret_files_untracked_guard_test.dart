@@ -16,6 +16,7 @@
 // push 范围内的每个提交），pre-push 门对 merge base 跑同一个 ci。本测试在临时仓里
 // 真跑这个脚本与钩子，每条规则都有一个「该红」的用例（变异实测：删掉脚本里任一条
 // 规则，对应用例变红）。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart';
@@ -655,6 +656,77 @@ void main() {
       expect(range.out, contains('配置.dart:1'));
       expect(range.out, contains('tab\there.md:1'));
     });
+
+    test(
+      'promisor-only clone batches historical blobs and rejects a reverted value',
+      () {
+        final Directory dir = _scratchRepo();
+        final String base = _git(dir, <String>[
+          'rev-parse',
+          'HEAD',
+        ]).stdout.toString().trim();
+        _ok(
+          _git(dir, <String>['config', 'uploadpack.allowFilter', 'true']),
+          'enable filtering',
+        );
+        _ok(
+          _git(dir, <String>[
+            'config',
+            'uploadpack.allowAnySHA1InWant',
+            'true',
+          ]),
+          'enable blob requests',
+        );
+        for (int i = 0; i < 4; i++) {
+          File(p.join(dir.path, 'sample.dart')).writeAsStringSync(
+            i == 1
+                ? "const String kDemoKey = 'fixture';\n"
+                : '// revision $i\n',
+          );
+          _ok(_git(dir, <String>['add', 'sample.dart']), 'stage');
+          _ok(_git(dir, <String>['commit', '-qm', 'revision $i']), 'commit');
+        }
+        final Directory clone = Directory.systemTemp.createTempSync(
+          'guard_partial_',
+        );
+        addTearDown(() => clone.deleteSync(recursive: true));
+        _ok(
+          _git(dir, <String>[
+            'clone',
+            '--filter=blob:none',
+            dir.uri.toString(),
+            clone.path,
+          ]),
+          'partial clone',
+        );
+        _git(clone, <String>['config', '--unset', 'extensions.partialclone']);
+        expect(
+          _git(clone, <String>[
+            'config',
+            '--get',
+            'extensions.partialclone',
+          ]).exitCode,
+          1,
+        );
+        final File trace = File(p.join(clone.path, '.git', 'trace.json'));
+        final ProcessResult result = Process.runSync(
+          _bash(),
+          <String>['tool/git_hooks/secret_guard.sh', 'ci', base],
+          workingDirectory: clone.path,
+          environment: <String, String>{
+            'GIT_TRACE2_EVENT': trace.path.replaceAll('\\', '/'),
+          },
+        );
+        expect(result.exitCode, 1);
+        expect('${result.stdout}${result.stderr}', contains('sample.dart:1'));
+        final int fetches = trace.readAsLinesSync().where((String line) {
+          final Map<String, dynamic> event =
+              jsonDecode(line) as Map<String, dynamic>;
+          return event['event'] == 'cmd_name' && event['name'] == 'fetch';
+        }).length;
+        expect(fetches, 1);
+      },
+    );
 
     test('取路径的 git 调用只经 git_paths()（强制 -z），源码里没有别的入口', () {
       final String src = File(

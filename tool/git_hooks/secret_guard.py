@@ -185,8 +185,22 @@ class Blobs:
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         ).stdout.decode().strip()
         want = sorted({o for o in oids if o not in self._cache})
-        if not remote or not want:
+        if not want:
             return
+        if not remote:
+            # Modern filtered checkouts may record only remote.<name>.promisor.
+            # Without it each historical blob incurs a separate lazy fetch.
+            config = subprocess.run(
+                ['git', 'config', '--bool', '--get-regexp', r'^remote\..+\.promisor$'],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            )
+            candidates = [line[7:-len('.promisor true')]
+                          for line in config.stdout.decode('utf-8', 'replace').splitlines()
+                          if line.endswith('.promisor true')]
+            # Let Git choose if there is more than one source.
+            if len(candidates) != 1:
+                return
+            remote = candidates[0]
         check = subprocess.run(
             ['git', 'cat-file', '--batch-check'],
             input=('\n'.join(want) + '\n').encode('ascii'),

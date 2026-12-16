@@ -14,7 +14,7 @@
 # origin/develop (git rebase --onto origin/develop <old-develop> <branch>) or
 # re-clone.
 #
-# 第二个 job 守的是同一件事的另一面：仓库里的脚本不得把完整克隆的历史截断成浅克隆
+# 另一项检查守的是同一件事的另一面：仓库里的脚本不得把完整克隆的历史截断成浅克隆
 # （2026-11-28 真的截断过一次，本机的 .git 是主 checkout 与全部 worktree 共用的）。
 # 它扫 `git ls-files` 的全部被追踪文件，所以任何文件被改都得跑——这正是它放在本
 # workflow 的原因：这里对每条 PR、每次推 develop / main 都跑，**不带路径过滤**
@@ -22,7 +22,7 @@
 # paths / paths-ignore 会让一部分改动 PR 上不跑、合并后才把 develop 弄红）。
 # 规则、登记与红了之后怎么办都在 fushi/test/tools/shallow_fetch_guard.dart。
 #
-# 第三个 job 守烘进包里的密钥：真值文件 `*_secret.dart` 一律不入库、模板
+# 同一个全历史 job 也守烘进包里的密钥：真值文件 `*_secret.dart` 一律不入库、模板
 # `*_secret.example.dart` 只许空值、任何文件不许给模板里的密钥常量赋非空值、不许出现
 # Google OAuth client secret；查 HEAD 树，也逐提交查 BASE..HEAD。同样扫全部被追踪
 # 文件，所以同样不带路径过滤。规则只有一份：tool/git_hooks/secret_guard.sh
@@ -30,7 +30,7 @@
 # 「入库占位 + skip-worktree 藏真值」两次把真值提交进了 develop（5fd180a60b、
 # 28ddd5347e），见 docs/bugs/BUG-5786-secret-files-tracked.md。
 #
-# 第四个 job 守正则抠 Dart 源码守卫（fushi/test/build/regex_declaration_body_guard_test.dart）
+# 最后一个 job 守正则抠 Dart 源码守卫（fushi/test/build/regex_declaration_body_guard_test.dart）
 # 的两张表——账本与 `_notDartSource` 豁免表——相对基线只随判据收紧而升、判据只许收紧：
 # 有上调或判据闭包有改动时在同一棵树上用基线版与 HEAD 版判据各扫一遍，逐处按类别比：降级红，
 # 不再算的每一处要有脚本自己核验得过的证据（否则是放宽，红），上调只放行有升级依据的部分。要基线的
@@ -49,18 +49,33 @@ on:
 permissions:
   contents: read
 
+# Re-push replaces only the same PR. Push checks inspect a distinct commit
+# range each time, so even pending runs must never coalesce across pushes.
+concurrency:
+  group: history-guard-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   no-old-history:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
+      # 全历史：不只看 HEAD 树，还要逐提交看 BASE..HEAD——分支中间提交带进真值、
+      # 后面再删掉，树上看不出来，真合并却会把那个提交带进公开历史。
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: history_checkout
         with:
           fetch-depth: 0
           filter: blob:none
       - name: Reject pre-rewrite history
-        if: ${{ success() }}
+        if: ${{ !cancelled() && steps.history_checkout.outcome == 'success' }}
         run: bash tool/history_guard.sh
+      - name: Reject tracked baked-in secrets
+        if: ${{ !cancelled() && steps.history_checkout.outcome == 'success' }}
+        env:
+          # PR：基线提交；push：推送前的尖端（新分支是全 0，脚本退回只查树）。
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash tool/git_hooks/secret_guard.sh ci "$BASE_SHA"
 
   no-shallow-fetch:
     runs-on: ubuntu-latest
@@ -76,23 +91,6 @@ jobs:
         if: ${{ success() }}
         run: dart fushi/test/tools/shallow_fetch_guard.dart
 
-  no-tracked-secrets:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      # 全历史：不只看 HEAD 树，还要逐提交看 BASE..HEAD——分支中间提交带进真值、
-      # 后面再删掉，树上看不出来，真合并却会把那个提交带进公开历史。
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          fetch-depth: 0
-          filter: blob:none
-      - name: Reject tracked baked-in secrets
-        if: ${{ success() }}
-        env:
-          # PR：基线提交；push：推送前的尖端（新分支是全 0，脚本退回只查树）。
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: bash tool/git_hooks/secret_guard.sh ci "$BASE_SHA"
-
   regex-ledger-monotonic:
     runs-on: ubuntu-latest
     # 没有上调时只读两张表（秒级）；有上调时两版判据各全树扫一遍（各约 2～4 分钟）。
@@ -104,36 +102,58 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
+      # Only identical ledger, exemptions and judge closure can bypass SDK setup.
+      # Match the Dart check's merge-base, including on non-fast-forward pushes.
+      - name: Compare regex guard inputs
+        id: inputs
+        if: ${{ success() }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          base="$(git merge-base "$BASE_SHA" HEAD)"
+          if git diff --quiet --no-renames "$base" HEAD -- \
+              fushi/test/helpers/ \
+              fushi/test/build/regex_dart_source_capture_ledger.dart \
+              fushi/test/build/regex_declaration_body_guard_test.dart \
+              fushi/tool/test_flow/regex_ledger_monotonic.dart \
+              .github/workflows/history-guard.yml pubspec.lock pubspec.yaml fushi/pubspec.yaml; then
+            echo "unchanged=true" >> "$GITHUB_OUTPUT"
+          fi
       # 判据按 fushi 包解析 test/ 整棵树（package:fushi、flutter_test），要与 main.yml 同样的
       # Flutter、补丁包、pub get 与 i18n 生成。
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        if: ${{ success() }}
+        id: flutter
+        if: ${{ success() && steps.inputs.outputs.unchanged != 'true' }}
         env:
           FUSHI_CI_EFFECT: none
         with:
           flutter-version: '3.50.0'
           cache: true
       - name: Patched pub packages + Flutter SDK patches (before pub get)
-        if: ${{ success() }}
+        id: patches
+        if: ${{ success() && steps.flutter.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
       - name: Flutter pub get
-        if: ${{ success() }}
+        id: pubget
+        if: ${{ success() && steps.patches.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
         working-directory: fushi
         run: flutter pub get --enforce-lockfile
       # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
       - name: Generate i18n
-        if: ${{ success() }}
+        id: i18n
+        if: ${{ success() && steps.pubget.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/gen-i18n
       - name: Regex ledger only grows with the criterion
-        if: ${{ success() }}
+        if: ${{ !cancelled() && steps.i18n.outcome == 'success' }}
         working-directory: fushi
         env:
           FUSHI_CI_EFFECT: none

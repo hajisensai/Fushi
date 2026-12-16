@@ -1,5 +1,4 @@
-// tests-for-changes: docs/bugs/*
-// tests-for-changes: fushi/**
+// tests-for-changes: tool/bug.dart docs/bugs/*
 // Bug 跟踪工具：一 bug 一文件 + 生成式索引。
 //
 // 背景：旧的单文件 `docs/BUGS.md` + 全局递增 BUG-NNN，对并发 agent 有敌意——
@@ -214,20 +213,25 @@ set bugRepoRoot(String? value) {
 }
 
 /// 仓库根相对路径 → 实际要打开的路径（绝对路径原样返回）。
-String repoPath(String path) {
-  final root = bugRepoRoot;
-  if (root == null || _isAbsolutePath(path)) return path;
-  return '$root/$path';
-}
+String repoPath(String path) =>
+    _isAbsolutePath(path) ? path : '${repoRootPath()}/$path';
 
 bool _isAbsolutePath(String path) =>
     path.startsWith('/') ||
     path.startsWith(r'\') ||
     RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path);
 
-/// 仓库根的绝对路径。
-String repoRootPath() =>
-    Directory(bugRepoRoot ?? Directory.current.path).absolute.path;
+// 只有命令行入口能把当前目录指定为扫描根。库调用方必须通过
+// runInBugRepoScope 指定自己的仓库，不能在 git 不可用时递归扫到真实工作区。
+const Symbol _cliRootKey = #fushiBugCliRoot;
+
+String repoRootPath() {
+  final Object? root = bugRepoRoot ?? Zone.current[_cliRootKey];
+  if (root is! String || root.isEmpty) {
+    throw StateError('仓库扫描需要命令行入口或显式设置的 bugRepoRoot');
+  }
+  return Directory(root).absolute.path;
+}
 
 /// 本地不入库、但同样会引用 BUG 号的文件（`git ls-files` 看不到，改号时单独带上）。
 const List<String> extraScanPaths = <String>['docs/REGRESSION_BUGS.md'];
@@ -3166,7 +3170,12 @@ const String usage =
     '首父链的那个提交；还没进基线 = merge-base 之后本改动引入的文件集），并断言范围外文件\n'
     '一字未变；base 默认取 origin/develop，用 --base 覆盖。';
 
-Future<void> main(List<String> args) async {
+Future<void> main(List<String> args) => runZoned(
+  () => _runCli(args),
+  zoneValues: <Object?, Object?>{_cliRootKey: Directory.current.absolute.path},
+);
+
+Future<void> _runCli(List<String> args) async {
   if (args.isEmpty) {
     logWarn(usage);
     exit(2);
