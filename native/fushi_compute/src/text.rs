@@ -679,11 +679,7 @@ fn match_window(book: &Book, cues: &Cues, p: &Params, search_window: i64) -> Win
         // BUG-2204：搜索起点允许回到游标前 cue_tail_overlap 字（不越过前一条命中的
         // 起点），被前一条多吃掉首字的本句仍能在真实位置命中。
         let search_from = if last_hit >= 0 {
-            if cursor - p.cue_tail_overlap > last_hit_abs + 1 {
-                cursor - p.cue_tail_overlap
-            } else {
-                last_hit_abs + 1
-            }
+            (cursor - p.cue_tail_overlap).max(last_hit_abs + 1)
         } else {
             cursor
         };
@@ -709,7 +705,14 @@ fn match_window(book: &Book, cues: &Cues, p: &Params, search_window: i64) -> Win
             let mut found: i64 = -1;
             let mut match_end: i64 = -1;
             let mut hit = false;
-            if let Some(f) = find_within(big, nc, search_from as usize, window_end as usize) {
+            // BUG-6233：先认游标处逐字接上的正文，避免回看窗口里的同字
+            // 抢走本句（答える。「え？」）。接不上时仍允许 BUG-2204 的尾部纠偏。
+            let exact = if cursor + nc_len <= window_end && big[cursor as usize..].starts_with(nc) {
+                Some(cursor as usize)
+            } else {
+                find_within(big, nc, search_from as usize, window_end as usize)
+            };
+            if let Some(f) = exact {
                 // 短 cue（不足 probe_min_len 字）的精确命中只认靠近游标的位置（「一」
                 // 撞上「第一章」会把游标拽走）。一两个字的只能紧邻游标；三到五字的
                 // （BUG-3530：「すげえ」撞上 170 字后的「すげえよなあ」）上限再加上
