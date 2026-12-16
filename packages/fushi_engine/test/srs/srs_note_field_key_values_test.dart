@@ -107,23 +107,27 @@ void main() {
     const int notes = 20000;
     // 每条笔记一段 4 KiB 的「释义 HTML」：整库字段正文约 80 MiB（真实反馈里是上 GB）。
     final String html = '<div class="gloss">${'意味の説明。' * 680}</div>';
-    final List<String> ids = <String>[];
     final Stopwatch build = Stopwatch()..start();
-    for (int start = 0; start < notes; start += 500) {
+    // Resolve the same kernel IDs in batches instead of crossing FFI per field.
+    final String type = s.fushiCardNoteTypeId;
+    final String word = expression(s);
+    final String gloss = glossary(s);
+    final List<String> ids = SrsKernelIds(
+      kProfile,
+    ).notes(<String>[for (int i = 0; i < notes; i++) 'big-$i']);
+    const int batchSize = 2000;
+    for (int start = 0; start < notes; start += batchSize) {
       final List<SrsEventDraft> drafts = <SrsEventDraft>[];
-      for (int i = start; i < start + 500 && i < notes; i++) {
+      for (int i = start; i < start + batchSize && i < notes; i++) {
         drafts.addAll(
           s.newNoteDrafts(
-            noteTypeId: s.fushiCardNoteTypeId,
-            fieldsById: <String, String>{
-              expression(s): '語$i',
-              glossary(s): html,
-            },
+            noteTypeId: type,
+            noteId: ids[i],
+            fieldsById: <String, String>{word: '語$i', gloss: html},
             guid: 'big-$i',
             source: book(i),
           ),
         );
-        ids.add(SrsKernelIds(kProfile).note('big-$i'));
       }
       await s.importDrafts(drafts);
     }
