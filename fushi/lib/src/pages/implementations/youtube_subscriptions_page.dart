@@ -202,8 +202,9 @@ class _YoutubeSubscriptionsPageState
 
   @override
   Widget build(BuildContext context) {
-    if (!StoreRestrictedCapability.onlineVideoSource.isAvailable)
+    if (!StoreRestrictedCapability.onlineVideoSource.isAvailable) {
       return const SizedBox.shrink();
+    }
     final YoutubeSubscriptions model = ref.watch(_subscriptions);
     final List<YoutubeSubscriptionFeed> feeds = model.feeds;
     final YoutubeSubscriptionFeed? selected = feeds
