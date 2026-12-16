@@ -29,6 +29,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_value_diff.dart';
 import 'package:fushi/src/srs/srs_app_runtime.dart'
     show SrsAppRuntime, srsAppRuntimeProvider;
+import 'package:fushi/src/srs/srs_sync_scheduler.dart' show SrsSyncNowResult;
 import 'package:fushi/src/srs/srs_conflict_groups.dart';
 import 'package:fushi/src/srs/srs_device_view.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
@@ -428,12 +429,20 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
       icon: FushiIcons.refresh,
     );
     if (!ok || !mounted) return false;
-    await runtime.sync.rebuildCleanCollectionAndSync();
+    final SrsSyncNowResult result = await runtime.sync
+        .rebuildCleanCollectionAndSync();
     if (!mounted) return true;
-    FushiToast.show(
-      msg: t.srs_trust_rebuilt_toast,
-      severity: ToastSeverity.success,
-    );
+    if (result.errors.isNotEmpty || result.ran == 0) {
+      FushiToast.show(
+        msg: t.srs_timeline_location_unavailable,
+        severity: ToastSeverity.warning,
+      );
+    } else {
+      FushiToast.show(
+        msg: t.srs_trust_rebuilt_toast,
+        severity: ToastSeverity.success,
+      );
+    }
     return true;
   }
 

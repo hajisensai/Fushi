@@ -36,6 +36,7 @@ struct Snapshot {
     entities: Vec<(EntKind, Key, String)>,
     edits: Vec<Edit4>,
     tags: Vec<(Key, String)>,
+    media: Vec<(String, [u8; 32], u64)>,
     logs: Vec<Log4>,
 }
 
@@ -180,11 +181,14 @@ fn read_snapshot(t: &Truth<'_>, profile: &str) -> Result<Snapshot, String> {
         }
     }
 
-    // Non-voided review logs.
+    // Winning media bindings (including remote-only media not yet downloaded locally).
+    let media = ix.media()?;
+
+    // Winning non-voided review logs.
     let log_keys: Vec<i64> = {
         let mut stmt = t
             .conn()
-            .prepare_cached("SELECT k FROM log_ix WHERE col = ?1 ORDER BY at, k")
+            .prepare_cached("SELECT k FROM log_ix WHERE col = ?1 AND win = 1 ORDER BY at, k")
             .map_err(sql)?;
         let rows = stmt.query_map([col], |r| r.get(0)).map_err(sql)?;
         rows.collect::<Result<_, _>>().map_err(sql)?
@@ -216,6 +220,7 @@ fn read_snapshot(t: &Truth<'_>, profile: &str) -> Result<Snapshot, String> {
         entities,
         edits,
         tags,
+        media,
         logs,
     })
 }
@@ -270,6 +275,10 @@ pub fn collection_rebuild(t: &Truth<'_>, profile: &str, req: &Value) -> Result<E
     for (note, tag) in snap.tags {
         nat.write(&mut new_ix, Body4::TagAdd { note, tag }, now)?;
     }
+    let n_media = snap.media.len();
+    for (name, sha256, size) in snap.media {
+        nat.write(&mut new_ix, Body4::Media { name, sha256, size }, now)?;
+    }
     let n_logs = snap.logs.len();
     for log in snap.logs {
         nat.write(&mut new_ix, Body4::Log(log), now)?;
@@ -287,6 +296,7 @@ pub fn collection_rebuild(t: &Truth<'_>, profile: &str, req: &Value) -> Result<E
         "entities": n_entities,
         "edits": n_edits,
         "tags": n_tags,
+        "media": n_media,
         "logs": n_logs,
         "settled": {
             "cacheNotes": settled.cache_notes,

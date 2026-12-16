@@ -2207,20 +2207,33 @@ class SrsSyncScheduler {
   /// old collection's `fushi-srs/<oldDir>` once the upload succeeds.
   Future<SrsSyncNowResult> rebuildCleanCollectionAndSync() async {
     if (_halted) return const SrsSyncNowResult(ran: 0);
-    final SrsDbStore? store = await _readStore();
-    if (store == null || _halted) return const SrsSyncNowResult(ran: 0);
-    final Map<String, Object?> res = (await store.sync2Command(
-      SrsKernelOp.collectionRebuild,
-      <String, Object?>{
-        'profile': store.profileUid,
-        'now': _clock().millisecondsSinceEpoch,
-      },
-    )).map;
-    final String? oldDir = res['oldDir'] as String?;
-    _onDataChanged();
+    final String? oldDir = await _serially<String?>(() async {
+      final SrsDbStore? store = await _readStore();
+      if (store == null || _halted) return null;
+      final Map<String, Object?> res = (await store.sync2Command(
+        SrsKernelOp.collectionRebuild,
+        <String, Object?>{
+          'profile': store.profileUid,
+          'now': _clock().millisecondsSinceEpoch,
+        },
+      )).map;
+      _linkDecided.clear();
+      profileConflict = null;
+      _onDataChanged();
+      return res['oldDir'] as String?;
+    });
+    if (oldDir == null && _halted) return const SrsSyncNowResult(ran: 0);
     final SrsSyncNowResult uploaded = await syncNow();
     if (oldDir != null && uploaded.ran > 0 && uploaded.errors.isEmpty) {
-      await wipeAllRemoteSrs(dir: oldDir);
+      try {
+        await wipeAllRemoteSrs(dir: oldDir);
+      } catch (e, stack) {
+        ErrorLogService.instance.log(
+          'SrsSyncScheduler.wipeOldRemoteSrs',
+          e,
+          stack,
+        );
+      }
     }
     return uploaded;
   }
@@ -2235,9 +2248,7 @@ class SrsSyncScheduler {
   ) async {
     final SrsProfileLinker? linker = _profileLinker;
     if (linker == null || _halted) return const SrsSyncNowResult(ran: 0);
-    final bool found = await _onLocation(conflict.directoryKey, (
-      SyncAssetStore backend,
-    ) async {
+    Future<void> stageAndSwap(SyncAssetStore backend) async {
       final SrsDbStore? store = await _readStore();
       if (store == null || _halted) return;
       if (store.profileUid != conflict.localUid) {
@@ -2311,7 +2322,9 @@ class SrsSyncScheduler {
       }
       _linkDecided.clear();
       _onDataChanged();
-    });
+    }
+
+    final bool found = await _onLocation(conflict.directoryKey, stageAndSwap);
     if (!found) {
       throw StateError(
         'the sync location of the profile conflict is not available '

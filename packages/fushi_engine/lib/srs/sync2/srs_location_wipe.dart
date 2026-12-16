@@ -35,6 +35,14 @@ Future<int> srsWipeFolderSrs(SrsFolderLocation location, {String? dir}) async {
   final Directory nsDir = Directory(p.join(location.path, kSrsSync2Namespace));
   if (!nsDir.existsSync()) return 0;
   if (dir != null) {
+    if (dir.isEmpty ||
+        dir == '.' ||
+        dir == '..' ||
+        dir.contains('/') ||
+        dir.contains('\\') ||
+        p.isAbsolute(dir)) {
+      throw ArgumentError.value(dir, 'dir', 'must be a single directory name');
+    }
     final Directory target = Directory(p.join(nsDir.path, dir));
     if (!target.existsSync()) return 0;
     await target.delete(recursive: true);
