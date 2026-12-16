@@ -279,6 +279,24 @@ class _MangaReaderQuickSettingsSheetState
           },
         ),
       ),
+      // 条漫 / 横版扫描本在阅读器内转向：与「全部设置」同一个覆盖键，按本书保存。
+      _QuickRow(
+        title: t.manga_reader_page_rotation,
+        child: FushiSegmentedButton<String>(
+          key: const ValueKey<String>('manga_quick_page_rotation'),
+          expandedInsets: EdgeInsets.zero,
+          showSelectedIcon: false,
+          segments: <ButtonSegment<String>>[
+            for (final String degrees in kMangaPageRotations)
+              ButtonSegment<String>(value: degrees, label: Text('$degrees°')),
+          ],
+          selected: <String>{_prefs.pageRotation},
+          onSelectionChanged: (Set<String> next) {
+            if (next.single == _prefs.pageRotation) return;
+            _apply(<String, Object?>{'pageRotation': next.single});
+          },
+        ),
+      ),
       _QuickRow(
         title: t.manga_background,
         child: FushiSegmentedButton<String>(

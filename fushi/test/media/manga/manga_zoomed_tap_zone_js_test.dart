@@ -49,6 +49,11 @@ void main() {
       '  function _recenterPan(){',
       '  function _applyPageHalf(){',
     );
+    final String display = section(
+      document,
+      '  var WIDE_PAGE_RATIO = ',
+      '  // 只排版、不换图',
+    );
     final String tap = section(
       document,
       '  var TAP_ZONE_PAGING',
@@ -60,7 +65,8 @@ var ZOOM_MIN=0.5, ZOOM_MAX=5, PAN_X=0, PAN_Y=0, IS_WEBTOON=false;
 var SPLIT_WIDE=false, ROTATE_WIDE=false, AUTO_ZOOM_WIDE=false, SPLIT_ACTIVE=false;
 var CURRENT=0, PAGE_W=1000, PAGE_H=1414;
 const window={innerWidth:412,innerHeight:860};
-const page={offsetWidth:412,getAttribute:(k)=>k==='data-pw'?String(PAGE_W):String(PAGE_H)};
+const page={offsetWidth:412,
+  dataset:{get pw(){ return String(PAGE_W); },get ph(){ return String(PAGE_H); }}};
 const document={
   addEventListener(){}, getElementById(){ return null; },
   createElement(){ return {style:{},appendChild(){}}; },
@@ -82,6 +88,7 @@ function _doubleTapZoom(x,y){ zoomTo.push(Math.abs(ZOOM-1)>0.01 ? 1 : 2); }
 let now=1000;
 Date.now=()=>now;
 $zoom
+$display
 $wide
 $tap
 function tap(x){ now+=1000; _onTap(x, 430); }

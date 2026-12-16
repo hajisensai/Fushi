@@ -6,6 +6,22 @@ import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import '../../helpers/source_guard.dart';
+
+String _jsFunctions(String document, List<String> names) => names
+    .map(
+      (String name) =>
+          methodBody(document, 'function $name(', lexicon: SourceLexicon.js),
+    )
+    .join('\n');
+
+String _wideFunctions(String document) {
+  final String ratio = RegExp(
+    r'var WIDE_PAGE_RATIO = [0-9.]+;',
+  ).firstMatch(document)!.group(0)!;
+  return '$ratio\n${_jsFunctions(document, ['_pageDisplayBox', '_pageIsWide', '_currentPageIsWide', '_currentPageSplits'])}';
+}
+
 void main() {
   final String document = mangaWindowDocument(
     const <MokuroImage>[
@@ -93,7 +109,7 @@ assert.deepEqual(window.__mangaViewportToPageRect(0,20,30,500,800),
   {x:100,y:50,width:800,height:500});
 assert.deepEqual(window.__mangaViewportToPageRect(0,145,230,125,200),
   {x:300,y:300,width:200,height:125});
-page.__rotated=false;
+page.__turns=0;
 assert.deepEqual(window.__mangaViewportToPageRect(0,20,30,500,800),
   {x:100,y:50,width:800,height:500});
 ''');
@@ -379,30 +395,24 @@ assert.equal(_releaseVelocity(drag,180),0);
           inlineSelectionJs: '',
           splitWidePages: true,
         );
-        final int halfStart = splitDocument.indexOf(
-          '  function _applyPageHalf(){',
+        final String half = _jsFunctions(splitDocument, ['_applyPageHalf']);
+        final String turn = methodBody(
+          splitDocument,
+          'window.__mangaTurnWithinPage = function',
+          lexicon: SourceLexicon.js,
         );
-        final String half = splitDocument.substring(
-          halfStart,
-          splitDocument.indexOf('  function _applyStartPan(){', halfStart),
-        );
-        final int turnStart = splitDocument.indexOf(
-          '  window.__mangaTurnWithinPage = function',
-        );
-        final String turn = splitDocument.substring(
-          turnStart,
-          splitDocument.indexOf('  // Bridge helper', turnStart),
-        );
+        final String wide = _wideFunctions(splitDocument);
         await runJs('''
 const assert=require('node:assert/strict');
 const page={style:{},offsetWidth:1000,offsetHeight:500,offsetLeft:0,offsetTop:0,
-  closest:()=>({offsetLeft:0}),getAttribute:(key)=>key==='data-pw'?'1000':'500'};
+  closest:()=>({offsetLeft:0}),dataset:{pw:'1000',ph:'500'}};
 const document={querySelector:()=>page};
 const window={innerWidth:1000,innerHeight:1000};
 const SPLIT_WIDE=true,ROTATE_WIDE=false,IS_WEBTOON=false,CURRENT=0;
 let PAGE_HALF=0,ZOOM=1,PAN_X=0,PAN_Y=0,SPLIT_ACTIVE=false;
 function _clampZoom(value){return value;}
 function _applyCanvas(){}
+$wide
 $half
 $turn
 _applyPageHalf();
@@ -584,6 +594,109 @@ check(page.getAttribute('data-load-failed') === '1', 'blank centre away from the
       expect(document, contains('source.insertAdjacentHTML'));
     },
   );
+
+  test('翻页和条漫的整幅旋转不改变任何页内排版、热区或截图反算', () {
+    for (final MangaReadingMode mode in [
+      MangaReadingMode.webtoon,
+      MangaReadingMode.spread,
+    ]) {
+      String document(String degrees) => mangaWindowDocument(
+        const <MokuroImage>[
+          MokuroImage(
+            url: 'page.png',
+            size: MokuroSize(720, 2333),
+            blocks: <MokuroBlock>[],
+          ),
+        ],
+        const <String>['page.png'],
+        mode: mode,
+        spreadDirection: 'rtl',
+        inlineSelectionJs: '',
+        readerPreferences: MangaReaderPreferences(pageRotation: degrees),
+      );
+      final String original = document('0');
+      for (final String degrees in ['90', '180', '270']) {
+        expect(document(degrees) == original, isTrue, reason: '$mode $degrees');
+      }
+    }
+  });
+
+  test('宽页判据按显示朝向：宽页自动转 90° 后不自动放大（PR #5222 审查）', () async {
+    final String doc = mangaWindowDocument(
+      const <MokuroImage>[
+        MokuroImage(
+          url: 'page.png',
+          size: MokuroSize(1000, 600),
+          blocks: <MokuroBlock>[],
+        ),
+      ],
+      const <String>['page.png'],
+      mode: MangaReadingMode.spread,
+      spreadDirection: 'rtl',
+      inlineSelectionJs: '',
+      readerPreferences: const MangaReaderPreferences(
+        autoZoomWide: true,
+        pageRotation: '90',
+      ),
+    );
+    expect(doc, contains('var AUTO_ZOOM_WIDE = true;'));
+    final String layout = _jsFunctions(doc, [
+      '_layoutSource',
+      '_layoutSourceBox',
+      '_recenterPan',
+      '_applyWidePolicy',
+    ]);
+    final String wide = _wideFunctions(doc);
+    // 视口 1000×400（横屏）：竖向显示的页受高度限制，两侧留空——按原图把它当宽页
+    // 放大到视口宽，上下就被裁掉。
+    await runJs('''
+const assert=require('node:assert/strict');
+let ROTATE_WIDE=true,AUTO_ZOOM_WIDE=true,PAN_WIDE=false,SPLIT_WIDE=true;
+const IS_WEBTOON=false,IS_VERTICAL_PAGED=false,RESERVE_R=0,RESERVE_B=0,SPREAD_GUTTER=false;
+const CURRENT=0,ZOOM_MAX=5,ZOOM_REST_DEFAULT=1;
+let ZOOM=1,ZOOM_REST=1,PAN_X=0,PAN_Y=0,SPLIT_ACTIVE=false,halves=0,canvas=0;
+let AUTO_ZOOM=null,QUICK_FIT_ZOOM=null;
+const window={innerWidth:1000,innerHeight:400};
+function makePage(pw,ph){
+  const source={style:{}};
+  return {dataset:{pw:String(pw),ph:String(ph),spreadPages:'1'},style:{},
+    querySelector:(selector)=>selector==='.manga-source'?source:null,
+    get offsetWidth(){ return parseFloat(this.style.width); }};
+}
+let page=null;
+const document={querySelector:()=>page};
+function _applyCanvas(){ canvas++; }
+function _clampPan(){}
+function _applyPageHalf(){ halves++; }
+${fitSection(doc)}
+$layout
+$wide
+function show(pw,ph){
+  page=makePage(pw,ph); ZOOM=1; ZOOM_REST=1; AUTO_ZOOM=null; PAN_X=0; PAN_Y=0;
+  _layoutSource(page); _applyWidePolicy();
+}
+const close=(a,b,m)=>assert.ok(Math.abs(a-b)<1e-9,m+'：'+a+' ≠ '+b);
+
+// 横向源页（1000×600）转 90°：显示成 240×400 的竖页，不是宽页。
+show(1000,600);
+assert.equal(page.__turns,1);
+close(page.offsetWidth,240,'显示框是竖的');
+assert.equal(_currentPageIsWide(),false,'显示成竖页的不算宽页');
+assert.equal(ZOOM,1,'不自动放大（此前放大到 1000/240，上下被裁）');
+assert.equal(AUTO_ZOOM,null);
+
+show(600,1000); assert.equal(_currentPageIsWide(),false);
+assert.equal(halves,0);
+
+// 对照：不旋转时横向源页照旧是宽页；裁边后按裁出来的框判断。
+ROTATE_WIDE=false; SPLIT_WIDE=false; show(1000,600);
+close(ZOOM,1000/page.offsetWidth,'未旋转的宽页照常自动放大');
+page=makePage(1000,600); page.__crop={x:300,y:0,width:400,height:600};
+assert.equal(_currentPageIsWide(),false,'裁边后显示成竖页');
+// 分半只认没转过的宽页。
+SPLIT_WIDE=true; show(1000,600); assert.equal(halves,1,'未旋转的宽页分半');
+''');
+  });
 }
 
 String _jsString(String source) =>
