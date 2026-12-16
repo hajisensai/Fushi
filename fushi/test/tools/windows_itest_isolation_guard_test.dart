@@ -236,6 +236,7 @@ void main() {
         expect(script, contains('LOCALAPPDATA'));
         expect(script, contains('TEMP'));
         expect(script, contains('TMP'));
+        expect(script, contains(r'(Join-Path $Paths.userProfile "Documents")'));
         expect(script, contains('USERPROFILE'));
       },
     );

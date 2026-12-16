@@ -107,6 +107,7 @@ import 'test_flow/heavy_job.dart';
 import 'test_flow/host_native_libs.dart';
 import 'test_flow/pre_push_ci_gates.dart';
 import 'test_flow/pre_push_gate_plan.dart';
+import 'test_flow/pre_push_batches.dart';
 import 'test_flow/pre_push_selection.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
@@ -119,7 +120,6 @@ import 'tests_for_changes.dart'
         changeTriggersReference,
         extractRepoPathReferences,
         globToRegExp,
-        listAppTestFiles,
         locateRepoRoot,
         normalizeChangedPath;
 
@@ -406,8 +406,7 @@ Future<void> main(List<String> args) async {
   // Each is due when the workflow that owns it would start for these files
   // (test_flow/pre_push_ci_gates.dart; the workflows' own path filters).
   // --app-tests-only: the caller is CI's affected-tests job, where every
-  // other gate is a job of its own (and package tests / the JS suites run in
-  // the build job, which has the libraries they need).
+  // other gate is a job of its own. Share compilation on the Linux runner.
   final bool appTestsOnly = args.contains('--app-tests-only');
   final Map<String, CiWorkflow> workflows = readCiWorkflows(root);
   final Set<LocalGate> due = appTestsOnly
@@ -415,10 +414,11 @@ Future<void> main(List<String> args) async {
       : localGatesDue(changed, workflows);
 
   // ---- selection ----------------------------------------------------------
-  final Map<String, String> testSources = <String, String>{
-    for (final String t in listAppTestFiles(fs))
-      t: File('$root/$t').readAsStringSync(),
-  };
+  final Map<String, String> testSources = <String, String>{};
+  final Map<String, TestTriggerFace> index = buildReferenceIndex(
+    fs,
+    onTest: (String path, String source) => testSources[path] = source,
+  );
   // Budget mode (default) keeps the local run to a few minutes; --wide uses
   // tests_for_changes' full rule (siblings + any-size directories, all import
   // hubs), which on real PRs selected 600-1500 test files.
@@ -454,18 +454,22 @@ Future<void> main(List<String> args) async {
   // added a test file did not select it).
   final Map<String, Set<String>> byPath = <String, Set<String>>{};
   final Map<String, Set<String>> byScope = <String, Set<String>>{};
-  final Map<String, TestTriggerFace> index = buildReferenceIndex(fs);
+  final Map<String, bool> triggeredScopes = <String, bool>{};
   for (final MapEntry<String, TestTriggerFace> e in index.entries) {
+    final Set<String> refs = e.value.triggeringPaths;
     for (final String c in changed) {
-      for (final String ref in e.value.triggeringPaths) {
+      for (final String ref in refs) {
         if (triggers(c, ref)) {
           byPath.putIfAbsent(e.key, () => <String>{}).add(ref);
         }
       }
-      for (final String g in e.value.declaredGlobs) {
-        if (globToRegExp(g).hasMatch(c)) {
-          byScope.putIfAbsent(e.key, () => <String>{}).add(g);
-        }
+    }
+    for (final String g in e.value.declaredGlobs) {
+      if (triggeredScopes.putIfAbsent(
+        g,
+        () => changed.any(globToRegExp(g).hasMatch),
+      )) {
+        byScope.putIfAbsent(e.key, () => <String>{}).add(g);
       }
     }
   }
@@ -490,16 +494,13 @@ Future<void> main(List<String> args) async {
             : null,
       ),
   };
-  final ({Set<String> kept, Set<String> hubs}) keys = quick
-      ? (kept: <String>{}, hubs: <String>{})
-      : wide
-      ? (kept: importKeys, hubs: <String>{})
-      : splitHubImportKeys(importKeys, testSources, hubLimit: hubLimit);
-  final Set<String> byImport = directImpactTests(
+  final ({Set<String> tests, Set<String> hubs}) impact = indexedImpactTests(
     changed: changed,
     testSources: testSources,
-    importKeys: keys.kept,
+    importKeys: quick ? <String>{} : importKeys,
+    hubLimit: wide ? testSources.length : hubLimit,
   );
+  final Set<String> byImport = impact.tests;
   // One hop through shared test helpers: many guards read their target via a
   // corpus helper (e.g. test/pages/video_fushi_page_source_corpus.dart), so the
   // path literal lives in the helper, not the test, and tests_for_changes'
@@ -604,10 +605,10 @@ Future<void> main(List<String> args) async {
       '${scheduled.isEmpty ? '-' : scheduled.map((LocalGate g) => g.name).join(', ')}',
     )
     ..writeln(
-      keys.hubs.isEmpty
+      impact.hubs.isEmpty
           ? '  import hubs skipped: -'
           : '  import hubs skipped (imported by >$hubLimit tests; the sharded CI '
-                'suite covers their importers): ${keys.hubs.join(', ')}',
+                'suite covers their importers): ${impact.hubs.join(', ')}',
     )
     ..writeln(
       '  package tests: ${packages.isEmpty ? '-' : packages.join(', ')}',
@@ -872,11 +873,18 @@ Future<void> main(List<String> args) async {
 
   Future<List<_Step>> appTestSteps() async {
     final List<_Step> out = <_Step>[];
-    final List<List<String>> batches = chunkByCommandLength(
+    final List<List<String>> batches = appTestBatches(
       appTests.map((String t) => t.substring('fushi/'.length)).toList(),
       maxFiles: batchSize,
+      linux: Platform.isLinux,
     );
     for (int i = 0; i < batches.length; i++) {
+      final ({int concurrency, List<String> args}) execution = appTestExecution(
+        linux: Platform.isLinux,
+        sharedKernel: appTestsOnly,
+        concurrency: concurrency,
+        files: batches[i].length,
+      );
       out.add(
         await _timed(
           'app tests ${i + 1}/${batches.length} (${batches[i].length} files)',
@@ -888,7 +896,8 @@ Future<void> main(List<String> args) async {
               '$root/fushi',
               batches[i],
               '$root/.codex-test/pre-push/app-$i',
-              concurrency,
+              execution.concurrency,
+              ciArgs: execution.args,
               steps: steps,
             ),
           ),
@@ -1061,6 +1070,7 @@ Future<_TestAttempt> _testAttempt(
   final List<String> command = testCommandFor(cwd, argv);
   final Process p = await _spawn(command.first, command.sublist(1), cwd, steps);
   final SuiteLoadGuard guard = SuiteLoadGuard(
+    enabled: loadsSuitesOneByOne(command),
     onStall: (List<String> suites) => unawaited(steps.end(p)),
     // The step's own tree where it has a job (with --parallel the tool's
     // also holds the analyze lane, whose CPU would pass for the load's).
