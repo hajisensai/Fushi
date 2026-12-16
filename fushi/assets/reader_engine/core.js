@@ -908,10 +908,9 @@ R.sharedMethods = function(C) {
   // 的码元处理一致），createWalker 已排除 rt/rp 振假名（分子分母同套，不重复计数）。
   //
   // 可选 edge（viewport 量纲）：缺省 = 视口**首边**（横排 0 / 竖排 window.innerWidth），
-  // 逐字判据走 isTextOffsetBeforeViewport（TODO-773 守卫钉死其 window 量纲三件套，不加
-  // 参数）；显式传入时 = 任意边（连续 getLastVisibleCharOffset 传视口**末边**：横排
-  // window.innerHeight / 竖排 0），逐字判据走同算法的通用边版本 isTextOffsetBeforeViewportPaged
-  // （名字里的 Paged 是它 body-relative 的出身，语义就是「rect 是否已越过给定边」）。
+  // 显式传入时 = 任意边（连续 getLastVisibleCharOffset 传末边：横排 window.innerHeight /
+  // 竖排 0）。两条边沿同一个连续滚动轴测量。分页的横排沿 x 翻栏、竖排可能沿 y 翻栏，
+  // 不可把连续模式的 vertical 当成分页翻栏轴。
   countCharsBeforeViewport: function(node, vertical, edge) {
     var text = node.textContent || '';
     var totalChars = this.countChars(text);
@@ -956,9 +955,7 @@ R.sharedMethods = function(C) {
     var firstVisible = offsets.length;
     while (low <= high) {
       var mid = Math.floor((low + high) / 2);
-      var passed = atFirstEdge
-        ? this.isTextOffsetBeforeViewport(node, offsets[mid], text, vertical)
-        : this.isTextOffsetBeforeViewportPaged(node, offsets[mid], text, vertical, edge);
+      var passed = this.isTextOffsetBeforeViewport(node, offsets[mid], text, vertical, edge);
       if (passed) {
         low = mid + 1;
       } else {
@@ -968,10 +965,10 @@ R.sharedMethods = function(C) {
     }
     return prefixCounts[firstVisible];
   },
-  // TODO-736 A-1：单字符是否已滚出视口首边（横排 rect.bottom<=0 / 竖排 rect.left>=innerWidth）。
+  // TODO-736 A-1：连续模式单字符是否已完全越过指定边（横排向下，竖排从右往左）。
   // 移植安卓 isTextOffsetBeforeViewport（:142-151）。零尺寸矩形（折叠/不可见）当未过，
   // 让二分把视口首边收敛到首个**真正可见**字符。
-  isTextOffsetBeforeViewport: function(node, offset, text, vertical) {
+  isTextOffsetBeforeViewport: function(node, offset, text, vertical, edge) {
     var char = String.fromCodePoint(text.codePointAt(offset));
     if (!char) return false;
     var range = document.createRange();
@@ -979,7 +976,7 @@ R.sharedMethods = function(C) {
     range.setEnd(node, offset + char.length);
     var rect = this.getRect(range);
     if (!rect || rect.width <= 0 || rect.height <= 0) return false;
-    return vertical ? rect.left >= window.innerWidth : rect.bottom <= 0;
+    return vertical ? rect.left >= edge : rect.bottom <= edge;
   },
   // TODO-773 P0：分页版 getFirstVisibleCharOffset 的扫描兜底。竖排切字号/字体/主题后
   // 页顶常落 ruby / 图片 / 折叠盒 → caretRangeFromPoint 返 null → 分页版三个失败出口
