@@ -401,7 +401,7 @@ test/pages/games_library_pending_download_test.dart	1
 test/pages/header_action_focus_static_test.dart	4
 test/pages/home_continue_compose_test.dart	2
 test/pages/home_dashboard_page_test.dart	1
-test/pages/home_dictionary_pull_preserve_query_test.dart	6
+test/pages/home_dictionary_pull_preserve_query_test.dart	4
 test/pages/home_dictionary_source_scan_test.dart	1
 test/pages/home_game_capture_strip_guard_test.dart	2
 test/pages/home_hidden_tab_entry_points_guard_test.dart	5

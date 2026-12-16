@@ -25,6 +25,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart' as raw;
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/pump_until_state.dart';
@@ -211,6 +212,48 @@ void main() {
     EpubStorage.debugBaseDirectoryOverride = null;
     await db.close();
     if (root.existsSync()) root.deleteSync(recursive: true);
+  });
+
+  test('最终侧车写出后、删行前，另一连接不能抢到 WAL 写锁', () async {
+    final String path = p.join(root.path, 'shelf.db');
+    final FushiDatabase disk = FushiDatabase.atFile(path);
+    try {
+      final OnlineMangaLibraryService shelf = OnlineMangaLibraryService(
+        database: disk,
+        rootDirectory: Directory(p.join(root.path, 'disk-books')),
+        adapter: _FakeAdapter(),
+      );
+      final EpubBookRow row = await shelf.add(_entry());
+      final raw.Database other = raw.sqlite3.open(path);
+      try {
+        other.execute('PRAGMA busy_timeout = 0');
+        expect(other.select('PRAGMA journal_mode').single.values.single, 'wal');
+        final int count = await removeOnlineMangaKeepingDownloads(
+          disk,
+          row.bookKey,
+          () async {
+            expect(
+              () => other.execute('BEGIN IMMEDIATE'),
+              throwsA(
+                isA<raw.SqliteException>().having(
+                  (raw.SqliteException error) => error.resultCode,
+                  'SQLITE_BUSY',
+                  5,
+                ),
+              ),
+            );
+            return disk.deleteEpubBook(row.bookKey, tombstone: true);
+          },
+        );
+        expect(count, 1);
+        other.execute('BEGIN IMMEDIATE');
+        other.execute('ROLLBACK');
+      } finally {
+        other.close();
+      }
+    } finally {
+      await disk.close();
+    }
   });
 
   test('移出期间排队的后台刷新不得覆盖保留下载的最终侧车', () async {

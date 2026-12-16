@@ -115,13 +115,14 @@ class OnlineMangaShelfSidecar {
   };
 }
 
-/// 所有写者都在同一个库事务内重新取行并落盘，不接受从事务外带来的旧快照。
+/// 先拿写锁再读取当前行，连只写磁盘的刷新也要与其他数据库连接上的移出互斥。
+/// WAL 的普通读事务允许另一连接删行，不能保护随后写出的侧车。
 /// 后到的刷新若碰上已经移出的书，直接退出；移出时由外层事务覆盖到删行。
 Future<void> writeOnlineMangaShelfSidecar(
   FushiDatabase database,
   String bookKey, {
   bool onlyIfMissing = false,
-}) => database.transaction(
+}) => database.writeLockedTransaction(
   () => _writeLatest(database, bookKey, onlyIfMissing: onlyIfMissing),
 );
 
@@ -130,7 +131,7 @@ Future<int> removeOnlineMangaKeepingDownloads(
   FushiDatabase database,
   String bookKey,
   Future<int> Function() removeRow,
-) => database.transaction(() async {
+) => database.writeLockedTransaction(() async {
   await _writeLatest(database, bookKey, requireRecoverable: true);
   return removeRow();
 });

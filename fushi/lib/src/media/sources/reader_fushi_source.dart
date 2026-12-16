@@ -1248,7 +1248,7 @@ class ReaderFushiSource extends ReaderMediaSource {
       // 条件撤销的身份与阅读状态必须在同一事务中核实，再执行任何统计或书架行删除。
       final int? deletedRows = !ifUnread
           ? await removeBook()
-          : await db.transaction<int?>(() async {
+          : await db.writeLockedTransaction<int?>(() async {
               if (ifBookUid == null ||
                   ifImportedAt == null ||
                   bookRow?.uid != ifBookUid ||
