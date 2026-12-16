@@ -209,13 +209,9 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Reject tracked baked-in secrets': GateCoverage.local(
       LocalGate.trackedSecretsGuard,
     ),
-  },
-  'history-guard.yml/no-shallow-fetch': <String, GateCoverage>{
     'Reject scripts that would truncate a full clone': GateCoverage.local(
       LocalGate.shallowFetchGuard,
     ),
-  },
-  'history-guard.yml/regex-ledger-monotonic': <String, GateCoverage>{
     'Compare regex guard inputs': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Flutter pub get': _setup,
