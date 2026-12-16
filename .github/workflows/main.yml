@@ -284,12 +284,13 @@ jobs:
 
   # 主机测试库（登记表 native/crates.json 的 host_test_lib：flutter test / dart test 加载的 Rust 库与 C++ 的词典引擎。
   # Dart 侧没有第二份实现，测试找不到库就失败、不 skip），所以 fushi/ 与 packages/ 的测试 job 都要。
-  # 只编一次、以 workflow artifact 交给下游（artifact 不占 Actions 缓存配额）。编哪些库、测试构建带
+  # 多个消费者时只编一次、以 workflow artifact 交给下游（artifact 不占 Actions 缓存配额）。编哪些库、测试构建带
   # 哪些 cargo feature、给测试导出哪些环境变量，全由 .github/actions/host-test-libs 读登记表决定，
   # 这里和下游 job 都不列库名。
   host-test-libs:
     needs: [plan]
-    if: needs.plan.outputs.relevant == 'true'
+    # Only shared libraries need a separate producer and artifact.
+    if: needs.plan.outputs.relevant == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -1175,12 +1176,17 @@ jobs:
   #     「交给 CI 分片」；现在 PR 上没有分片了，这些 importer 必须在这里跑；
   #   * --batch-size=400：每次 flutter test 调用有 ~80 秒固定开销，CI 上不需要为让出本机
   #     租约而切小批。
-  # 环境与 unit-tests 同一口径（同一批原生库 artifact、同一份密钥桩），改那边时这里一起改。
+  # 环境与 unit-tests 同一口径（同一批原生库、同一份密钥桩），改那边时这里一起改。
   affected-tests:
     needs: [plan, host-test-libs]
-    if: needs.plan.outputs.full != 'true' && needs.plan.outputs.relevant == 'true'
+    # Accept only a planned producer skip. Include its cold build budget.
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' &&
+          needs.plan.outputs.full == 'false' && needs.plan.outputs.relevant == 'true' &&
+          ((needs.plan.outputs.packages == 'false' && needs.host-test-libs.result == 'skipped') ||
+           (needs.plan.outputs.packages == 'true' && needs.host-test-libs.result == 'success')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     permissions:
       contents: read
       pull-requests: read
@@ -1229,14 +1235,14 @@ jobs:
       id: i18n
       uses: ./.github/actions/gen-i18n
 
-    # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
-    # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
-    - name: Fetch the host test libraries (native/crates.json)
+    # 有包测试时下载共享库，否则在本机恢复精确缓存或编译。两条路径都校验并导出库。
+    - name: Prepare the host test libraries (native/crates.json)
       if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       id: hostlibs
       uses: ./.github/actions/host-test-libs
       with:
-        from-artifact: host-test-libs-linux-x64
+        from-artifact: ${{ needs.host-test-libs.result == 'success' && 'host-test-libs-linux-x64' || '' }}
+        rust-cache: 'true'
 
     # pre_push_check 从仓库根跑 `dart run packages/fushi_lints/tool/gate.dart --list-mounts`
     # 列单独分析的包：fushi_lints 不在根 workspace 里（原因见 tool/pub_get_standalone.sh），

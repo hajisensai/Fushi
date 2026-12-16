@@ -69,11 +69,37 @@ void main() {
     );
     expect(
       job('affected-tests'),
-      contains("if: needs.plan.outputs.full != 'true'"),
+      contains("needs.plan.outputs.full == 'false'"),
     );
     for (final String name in <String>['unit-tests', 'affected-tests']) {
       expect(job(name), contains('needs: [plan, '), reason: name);
     }
+  });
+
+  test('单消费者就地备库，多消费者共享，失败或取消不放行', () {
+    expect(
+      job('host-test-libs'),
+      contains(
+        "if: needs.plan.outputs.relevant == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true')",
+      ),
+    );
+    final String affected = job('affected-tests');
+    expect(
+      affected,
+      contains(
+        r"""!cancelled() && needs.plan.result == 'success' &&
+          needs.plan.outputs.full == 'false' && needs.plan.outputs.relevant == 'true' &&
+          ((needs.plan.outputs.packages == 'false' && needs.host-test-libs.result == 'skipped') ||
+           (needs.plan.outputs.packages == 'true' && needs.host-test-libs.result == 'success'))""",
+      ),
+    );
+    expect(
+      affected,
+      contains(
+        r"from-artifact: ${{ needs.host-test-libs.result == 'success' && 'host-test-libs-linux-x64' || '' }}",
+      ),
+    );
+    expect(affected, contains("steps.hostlibs.outcome == 'success'"));
   });
 
   test('plan 判不出来时一律跑全量（fail safe）', () {
