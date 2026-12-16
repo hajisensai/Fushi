@@ -3,15 +3,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 import tarfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -64,8 +67,9 @@ class UiLibsUpgradeWatchTest(unittest.TestCase):
         )
 
     def test_locked_versions_missing_package_fails(self) -> None:
+        missing = LOCK.replace('  material_ui:', '  other_pkg:')
         with self.assertRaises(ValueError):
-            w.locked_versions(LOCK.replace('  material_ui:', '  other_pkg:'))
+            w.locked_versions(missing)
 
     def test_newest_same_major_skips_prerelease_and_major_jump(self) -> None:
         pub = ['1.10.0', '1.11.0', '1.12.0', '1.14.0', '1.15.0-dev.1', '2.0.0']
@@ -117,13 +121,36 @@ class UiLibsUpgradeWatchTest(unittest.TestCase):
             )
             return result.stdout.splitlines()
 
-        push, create = run("material_ui 1.14.0")
+        version = "material_ui 1.14.0"
+        push, create = run(version)
         branch = create.removeprefix("create ")
         self.assertTrue(branch.startswith("deps/ui-libs-upgrade-"))
         self.assertEqual(push, f"push https://x-access-token:dummy@github.com/owner/repo.git HEAD:refs/heads/{branch}")
         self.assertNotEqual(create, run("material_ui 1.15.0")[1])
-        self.assertEqual([create], run("material_ui 1.14.0", head="manual"))
-        self.assertEqual(["PR #42 已跟进这组版本。"], run("material_ui 1.14.0", number="42"))
+        self.assertEqual([create], run(version, head="manual"))
+        self.assertEqual(["PR #42 已跟进这组版本。"], run(version, number="42"))
+
+    def test_check_fixed_paths_and_exact_targets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'fushi').mkdir()
+            (root / 'pubspec.lock').write_text(LOCK, encoding='utf8')
+            pubspec = root / 'fushi' / 'pubspec.yaml'
+            pubspec.write_text(PUBSPEC, encoding='utf8')
+            with patch.object(w, '__file__', str(root / 'tool' / 'watch.py')), patch.object(w, 'find_updates') as find:
+                find.return_value = []
+                with contextlib.redirect_stdout(io.StringIO()) as no_change:
+                    w.main(['check'])
+                self.assertEqual(json.loads(no_change.getvalue()), dict(updates='', targets='', body=''))
+                self.assertEqual(pubspec.read_text(encoding='utf8'), PUBSPEC)
+                find.return_value = [w.Update('material_ui', '1.11.0', '1.14.0', '')]
+                with contextlib.redirect_stdout(io.StringIO()) as changed:
+                    w.main(['check'])
+                self.assertEqual(json.loads(changed.getvalue())['targets'], 'material_ui@1.14.0')
+                self.assertIn('material_ui: ^1.14.0', pubspec.read_text(encoding='utf8'))
+                self.assertEqual((root / 'pubspec.lock').read_text(encoding='utf8'), LOCK)
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    w.main(['check', '--body', 'other.md'])
 
     def test_find_updates_and_body(self) -> None:
         pub = {

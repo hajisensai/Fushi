@@ -3,7 +3,7 @@
 
 盯 material_ui / cupertino_ui / liquid_glass_widgets 三个包：根 pubspec.lock 锁的版本
 落后 pub.dev 最新版时，把 fushi/pubspec.yaml 里的约束下限抬到最新版，并写一份升级 PR
-描述（各包新增的 CHANGELOG 段落 + 升级规程清单）。之后由 workflow 重新 pub get、推到
+描述（各包新增的 CHANGELOG 段落 + 升级规程清单）。之后由 workflow 按目标版本更新锁文件并校验、推到
 独立的版本组合分支、开 PR；PR 合并前由合并任务按 docs/agent/material-ui-upgrade.md 做完
 「M3E 自研件切官方实现」与 liquid_glass_widgets 测速（用户 2026-12-16 拍板：不让版本
 浮动，改为定时检查、自动发起升级 PR）。
@@ -11,11 +11,10 @@
 只升同一大版本内的新版（约束写 ^x.y.z）：大版本跳跃要改 API，按规程人工开。
 
 用法：
-  python3 tool/ui_libs_upgrade_watch.py check --lock pubspec.lock \
-      --pubspec fushi/pubspec.yaml --body <输出 md> [--github-output $GITHUB_OUTPUT]
-有新版时改写 --pubspec、写出 --body，并在 --github-output 里写 updates=<摘要>；
-没有新版时 updates 为空串、不改任何文件。网络 / 解析失败直接非零退出（不把「查不到」
-当成「没有新版」）。
+  python3 tool/ui_libs_upgrade_watch.py check
+只读仓库根的锁文件、只改同仓 fushi/pubspec.yaml。标准输出为 JSON，
+包含 updates、targets 和 body。无新版时三项为空，不改文件。
+网络或解析失败时非零退出。
 
 离线测试：tool/ui_libs_upgrade_watch_test.py（ci-config-gate.yml 跑）。
 """
@@ -55,7 +54,7 @@ def locked_versions(lock_text: str, packages: tuple[str, ...] = PACKAGES) -> dic
     out: dict[str, str] = {}
     current: str | None = None
     for line in lock_text.splitlines():
-        top = re.match(r'^  ([A-Za-z0-9_]+):\s*$', line)
+        top = re.match(r'^ {2}(\w+):\s*$', line, re.ASCII)
         if top:
             current = top[1]
             continue
@@ -129,7 +128,7 @@ def render_body(updates: list[Update]) -> str:
     rows = '\n'.join(f'| `{u.package}` | {u.locked} | **{u.latest}** |' for u in updates)
     names = {u.package for u in updates}
     checklist = [
-        '- [ ] 本 PR 由定时巡检自动开出，只抬了约束并重新 pub get；**不能原样合并**，'
+        '- [ ] 本 PR 由定时巡检自动开出，只抬了约束并按目标版本更新锁文件并校验；**不能原样合并**，'
         '合并任务按下列规程补完再合。',
     ]
     if names & {'material_ui', 'cupertino_ui'}:
@@ -199,28 +198,28 @@ def find_updates(locked: dict[str, str], get: Callable[[str], bytes] = _http_get
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest='cmd', required=True)
-    check = sub.add_parser('check')
-    check.add_argument('--lock', required=True, type=Path)
-    check.add_argument('--pubspec', required=True, type=Path)
-    check.add_argument('--body', required=True, type=Path)
-    check.add_argument('--github-output', type=Path)
-    args = ap.parse_args(argv)
+    sub.add_parser('check')
+    ap.parse_args(argv)
 
-    locked = locked_versions(args.lock.read_text(encoding='utf-8'))
+    root = Path(__file__).resolve().parents[1]
+    locked = locked_versions((root / 'pubspec.lock').read_text(encoding='utf-8'))
     updates = find_updates(locked)
-    summary = ', '.join(f'{u.package} {u.latest}' for u in updates)
+    for u in updates:
+        if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:\+[0-9A-Za-z.-]+)?', u.latest):
+            raise ValueError(f'非法的正式版本号：{u.latest!r}')
     if updates:
-        text = args.pubspec.read_text(encoding='utf-8')
+        pubspec = root / 'fushi' / 'pubspec.yaml'
+        if pubspec.is_symlink() or pubspec.parent.is_symlink():
+            raise ValueError('不允许通过符号链接修改 pubspec')
+        text = pubspec.read_text(encoding='utf-8')
         for u in updates:
             text = bump_constraint(text, u.package, u.latest)
-        args.pubspec.write_bytes(text.encode('utf-8'))
-        args.body.write_bytes(render_body(updates).encode('utf-8'))
-        print(f'有新版：{summary}')
-    else:
-        print('三个 UI 库都已是同大版本内最新：' + ', '.join(f'{p} {v}' for p, v in locked.items()))
-    if args.github_output:
-        with args.github_output.open('a', encoding='utf-8') as f:
-            f.write(f'updates={summary}\n')
+        pubspec.write_bytes(text.encode('utf-8'))
+    print(json.dumps({
+        'updates': ', '.join(f'{u.package} {u.latest}' for u in updates),
+        'targets': ' '.join(f'{u.package}@{u.latest}' for u in updates),
+        'body': render_body(updates) if updates else '',
+    }))
     return 0
 
 

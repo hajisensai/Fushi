@@ -2,7 +2,7 @@
 #
 # material_ui / cupertino_ui / liquid_glass_widgets 不让版本浮动（根 pubspec.lock 照常锁），
 # 改为每天查一次 pub.dev：同一大版本内有新版就把 fushi/pubspec.yaml 的约束下限抬到新版、
-# 重新 pub get 更新锁文件，按版本组合创建独立分支并开 PR，
+# 按目标版本更新并校验锁文件，按版本组合创建独立分支并开 PR，
 # 描述里附各包新增的 CHANGELOG 与升级规程清单。
 #
 # 这个 PR 只是升级工作的起点，**不能原样合并**：合并任务要按 docs/agent/material-ui-upgrade.md
@@ -43,15 +43,14 @@ jobs:
 
       - name: Check pub.dev for newer UI libs
         id: detect
-        if: ${{ success() }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
         run: |
-          python3 tool/ui_libs_upgrade_watch.py check \
-            --lock pubspec.lock \
-            --pubspec fushi/pubspec.yaml \
-            --body "$RUNNER_TEMP/ui-libs-pr-body.md" \
-            --github-output "$GITHUB_OUTPUT"
+          plan="$RUNNER_TEMP/ui-libs-plan.json"
+          python3 tool/ui_libs_upgrade_watch.py check > "$plan"
+          jq -er '"updates=\(.updates)", "targets=\(.targets)"' "$plan" >> "$GITHUB_OUTPUT"
+          jq -er '.body' "$plan" > "$RUNNER_TEMP/ui-libs-pr-body.md"
 
       # 只有有新版时才装 Flutter 重新求解锁文件（与 main.yml 同样的 Flutter 与补丁包）。
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -66,17 +65,25 @@ jobs:
         if: ${{ success() && steps.detect.outputs.updates != '' }}
         env:
           FUSHI_CI_EFFECT: none
+        id: patches
         run: |
           chmod +x ci/apply-patches.sh
           bash ci/apply-patches.sh
 
-      # 不加 --enforce-lockfile：就是要按抬高的约束重新求解这三个包，其余依赖保持锁定版本。
-      - name: Flutter pub get (re-resolve the bumped packages)
-        if: ${{ success() && steps.detect.outputs.updates != '' }}
+      # 仅解锁本次明确指定的包与版本，验证新锁文件后才允许推送。
+      - name: Resolve exact UI upgrades and verify the new lockfile
+        if: ${{ !cancelled() && steps.patches.outcome == 'success' && steps.detect.outputs.updates != '' }}
         env:
           FUSHI_CI_EFFECT: none
+          TARGETS: ${{ steps.detect.outputs.targets }}
         working-directory: fushi
-        run: flutter pub get
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r -a targets <<< "$TARGETS"
+          (( ${#targets[@]} > 0 ))
+          flutter pub upgrade "${targets[@]}"
+          flutter pub get --enforce-lockfile
 
       - name: Create the upgrade branch and PR
         if: ${{ success() && steps.detect.outputs.updates != '' }}
