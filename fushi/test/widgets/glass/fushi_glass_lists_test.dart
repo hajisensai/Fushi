@@ -13,17 +13,22 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 // 卡片是 [FushiAppleGroupSurface]（secondaryGroupedBackground）、分隔线是
 // separator 细线、Badge 是 systemRed 实色徽标，都不是玻璃组件。列表行可 Tab
 // 聚焦、Enter 激活，选中态有可见高亮。
+//
+// 列表行 / 折叠行属于内容层（`usesAppleContentLayer`，2026-12-15 用户）：Fushi 设计
+// （非玻璃、非墨水屏）也是 Apple 实色行，原 ListTile / ExpansionTile 只剩墨水屏。
 
 Future<void> _pump(
   WidgetTester tester,
   Widget child, {
   required bool glass,
+  bool eink = false,
 }) async {
   final ThemeData theme = buildFushiThemeData(
     scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
     textTheme: Typography.material2021().black,
     glass: glass ? FushiGlassMaterial.premium : FushiGlassMaterial.off,
     glassDesign: glass,
+    eink: eink,
   );
   await tester.pumpWidget(
     MaterialApp(
@@ -38,7 +43,21 @@ Future<void> _pump(
 
 void main() {
   group('FushiListTileControl', () {
-    testWidgets('MD3 builds the original ListTile', (
+    testWidgets('e-ink builds the original ListTile', (
+      WidgetTester tester,
+    ) async {
+      await _pump(
+        tester,
+        FushiListTileControl(title: const Text('row'), onTap: () {}),
+        glass: false,
+        eink: true,
+      );
+      expect(find.byType(ListTile), findsOneWidget);
+      expect(find.byType(FushiAppleRow), findsNothing);
+      expect(find.byType(GlassListTile), findsNothing);
+    });
+
+    testWidgets('Fushi design (non-glass) renders the Apple row', (
       WidgetTester tester,
     ) async {
       await _pump(
@@ -46,7 +65,8 @@ void main() {
         FushiListTileControl(title: const Text('row'), onTap: () {}),
         glass: false,
       );
-      expect(find.byType(ListTile), findsOneWidget);
+      expect(find.byType(FushiAppleRow), findsOneWidget);
+      expect(find.byType(ListTile), findsNothing);
       expect(find.byType(GlassListTile), findsNothing);
     });
 
@@ -182,7 +202,19 @@ void main() {
   });
 
   group('FushiExpansionTile', () {
-    testWidgets('MD3 builds the original ExpansionTile', (
+    testWidgets('e-ink builds the original ExpansionTile', (
+      WidgetTester tester,
+    ) async {
+      await _pump(
+        tester,
+        const FushiExpansionTile(title: Text('head'), children: <Widget>[]),
+        glass: false,
+        eink: true,
+      );
+      expect(find.byType(ExpansionTile), findsOneWidget);
+    });
+
+    testWidgets('Fushi design (non-glass) renders the Apple expansion row', (
       WidgetTester tester,
     ) async {
       await _pump(
@@ -190,7 +222,8 @@ void main() {
         const FushiExpansionTile(title: Text('head'), children: <Widget>[]),
         glass: false,
       );
-      expect(find.byType(ExpansionTile), findsOneWidget);
+      expect(find.byType(ExpansionTile), findsNothing);
+      expect(find.byType(FushiAppleRow), findsOneWidget);
     });
 
     testWidgets('glass expands / collapses on tap and Enter', (
@@ -255,6 +288,8 @@ void main() {
           textTheme: Typography.material2021().black,
           glass: FushiGlassMaterial.off,
           glassDesign: false,
+          // 原 ExpansionTile（Expansible 的 PageStorage）只在墨水屏下还在。
+          eink: true,
         ),
         home: Scaffold(
           // generation 变化 = 整个滚动视图换新元素（切走分类再切回来）。
@@ -320,6 +355,8 @@ void main() {
           textTheme: Typography.material2021().black,
           glass: FushiGlassMaterial.off,
           glassDesign: false,
+          // 原 ExpansionTile（Expansible 的 PageStorage）只在墨水屏下还在。
+          eink: true,
         ),
         home: Scaffold(
           body: KeyedSubtree(

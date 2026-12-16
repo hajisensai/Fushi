@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -108,9 +109,12 @@ class PendingIdentityBanner extends StatelessWidget {
       apple: (BuildContext context) => _buildAppleCard(context),
       material: (BuildContext context) {
         final VoidCallback? open = onOpen;
+        final double page = FushiDesignTokens.of(context).spacing.page;
         return Padding(
           key: ValueKey<String>(keyPrefix),
-          padding: const EdgeInsets.only(bottom: 8),
+          // 宿主都把提醒条放在页头工具区的列里（不带页面左右边距），由提醒条自己
+          // 对齐页面内容边距，否则在宽窗里通栏铺到窗口边。
+          padding: EdgeInsets.fromLTRB(page, 0, page, 8),
           child: FushiCard(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -168,7 +172,12 @@ class PendingIdentityBanner extends StatelessWidget {
     );
     return Padding(
       key: ValueKey<String>(keyPrefix),
-      padding: EdgeInsets.only(bottom: m.groupSpacing / 2),
+      padding: EdgeInsets.fromLTRB(
+        FushiDesignTokens.of(context).spacing.page,
+        0,
+        FushiDesignTokens.of(context).spacing.page,
+        m.groupSpacing / 2,
+      ),
       child: FushiAppleGroupSurface(
         child: Padding(
           padding: EdgeInsets.symmetric(

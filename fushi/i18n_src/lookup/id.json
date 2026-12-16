@@ -26,7 +26,7 @@
   "lookup_dictionary_servers_none_paired": "Tidak ada yang digunakan · pasangkan server Fushi",
   "lookup_dictionary_servers_one_in_use": "$name digunakan",
   "lookup_dictionary_unified_style": "Seragamkan gaya kamus",
-  "lookup_dictionary_unified_style_hint": "Warnai ulang tag, sorotan, dan bingkai kamus yang diimpor dengan warna aksen saat ini (Material). Matikan untuk mempertahankan warna asli setiap kamus.",
+  "lookup_dictionary_unified_style_hint": "Warnai ulang tag, sorotan, dan bingkai kamus yang diimpor dengan warna aksen saat ini (Fushi). Matikan untuk mempertahankan warna asli setiap kamus.",
   "lookup_history_dictionary_count": "Ditemukan di ${count} kamus",
   "lookup_history_favorite": "Tambahkan ke favorit",
   "lookup_history_more": "Lainnya",

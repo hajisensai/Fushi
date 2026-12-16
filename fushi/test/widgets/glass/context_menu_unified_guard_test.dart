@@ -22,7 +22,9 @@ import '../../helpers/design_predicate_scan.dart';
 //     见 fushi_glass_overlays.dart「菜单锚点」节）——调用点已经**编译不过**算好的
 //     RelativeRect，本守卫再钉住「lib/ 里不再手算 RelativeRect」；
 //   - 文本选区菜单的锚点换算收进 `FushiTextContextMenu`（`textContextMenuAnchorsInOverlay`），
-//     工具条控件只在 fushi_text_selection.dart 里构造；
+//     工具条控件只在 fushi_text_selection.dart 与它的 Apple 皮肤实现
+//     apple/apple_text_context_menu.dart（只由 FushiTextContextMenu 调进来，收的是
+//     已换算好的锚点）里构造；
 //   - 右键入口（`ContextMenuTrigger.onInvoke` / `contextMenuInvoker(…)`）同步可达的
 //     执行体里不许直接弹居中面板 / 对话框，除非它按 `activeContextMenuAnchor` 分流
 //     （右键在指针处弹 `showFushiContextMenu` / `showMediaItemActions`，长按 / 键盘才走面板）；
@@ -31,8 +33,14 @@ import '../../helpers/design_predicate_scan.dart';
 
 const String _overlaysFile =
     'lib/src/utils/components/glass/fushi_glass_overlays.dart';
-const String _textSelectionFile =
-    'lib/src/utils/components/fushi_text_selection.dart';
+
+/// 文本选区菜单的实现文件：包装层 + 它的 Apple 皮肤（触屏 / 桌面两种形态按平台
+/// 选，这种「同一皮肤内按平台选形态」只许写在 Apple 皮肤文件里，见
+/// sdk_platform_dispatch_ratchet_test）。
+const Set<String> _textSelectionFiles = <String>{
+  'lib/src/utils/components/fushi_text_selection.dart',
+  'lib/src/utils/components/apple/apple_text_context_menu.dart',
+};
 
 /// 居中 / 底部的模态容器：右键入口直接弹它们 = 右键不在指针处出菜单。
 const Set<String> _modalPresenters = <String>{
@@ -71,6 +79,7 @@ const Set<String> _textToolbars = <String>{
   'CupertinoDesktopTextSelectionToolbar',
   'CupertinoTextSelectionToolbar',
   'AdaptiveTextSelectionToolbar',
+  'GlassEditMenu',
 };
 
 ArgumentList? _argsOf(AstNode node) => switch (node) {
@@ -695,8 +704,8 @@ List<String> _perFileOffenders(_File f) {
     offenders.addAll(_overlayDoubleConvert(f));
   }
 
-  // 2. 文本选区工具条只在 fushi_text_selection.dart 里构造。
-  if (path != _textSelectionFile) {
+  // 2. 文本选区工具条只在 fushi_text_selection.dart（及其 Apple 皮肤）里构造。
+  if (!_textSelectionFiles.contains(path)) {
     for (final AstNode n in <AstNode>[
       ...nodesOf<MethodInvocation>(unit),
       ...nodesOf<InstanceCreationExpression>(unit),

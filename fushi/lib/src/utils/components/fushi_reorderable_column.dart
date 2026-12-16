@@ -40,7 +40,8 @@ class FushiReorderDragProxy extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final bool apple = isGlassDesign(context);
+    // 列表行的拖拽浮层属于内容层（[usesAppleContentLayer]）：Fushi 设计也是 Apple 浮层。
+    final bool apple = usesAppleContentLayer(context);
     final BorderRadius radius =
         borderRadius ??
         BorderRadius.all(

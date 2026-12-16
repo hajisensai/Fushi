@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart' show FushiShellTheme;
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
+    show fushiMotionEnabled;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
@@ -18,10 +20,16 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 /// - off（实色；系统降低透明度 / 增强对比度 / 墨水屏）：minimal + 不透明玻璃色
 ///   + 零模糊——组件族不变，只是玻璃变实心。
 ///
-/// 结构恒定：无论设计系统，[child] 永远挂在同一个 [GlassTheme] 下（MD3 时给
-/// 库默认数据，反正 MD3 子树里没有玻璃组件）。按设计系统增删这一层会让整棵
-/// Navigator（满是 GlobalKey）在 main 的 LayoutBuilder 重建中被重挂，触发
-/// framework `_elements.contains(element)` 断言。
+/// 减弱动效：库组件只读系统的「减弱动态效果」（`MediaQuery.disableAnimations`），
+/// 不认墨水屏静态化。这里挂一层 [GlassAccessibilityScope]，把 [fushiMotionEnabled]
+/// 的结论（墨水屏 / 系统减弱动效）交给库；降低透明度同样显式给（库默认用要求有
+/// MediaQuery 祖先的读法）。编辑菜单、放大镜、提示卡等库件的出入场动画因此与
+/// app 自己的动效（`fushiMotionDuration`）同一开关。
+///
+/// 结构恒定：无论设计系统，[child] 永远挂在同一个 [GlassTheme] 与
+/// [GlassAccessibilityScope] 下（MD3 时给库默认数据，反正 MD3 子树里没有玻璃
+/// 组件）。按设计系统增删这一层会让整棵 Navigator（满是 GlobalKey）在 main 的
+/// LayoutBuilder 重建中被重挂，触发 framework `_elements.contains(element)` 断言。
 class FushiGlassScope extends StatelessWidget {
   const FushiGlassScope({super.key, required this.child});
 
@@ -29,8 +37,13 @@ class FushiGlassScope extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final Widget scoped = GlassAccessibilityScope(
+      reduceMotion: !fushiMotionEnabled(context),
+      reduceTransparency: MediaQuery.maybeHighContrastOf(context) ?? false,
+      child: child,
+    );
     if (!isGlassDesign(context)) {
-      return GlassTheme(data: GlassThemeData.fallback(), child: child);
+      return GlassTheme(data: GlassThemeData.fallback(), child: scoped);
     }
     final GlassThemeVariant variant = fushiGlassVariant(context);
     return GlassTheme(
@@ -40,7 +53,7 @@ class FushiGlassScope extends StatelessWidget {
         style: GlassStyle.ios27,
         brightness: Theme.of(context).colorScheme.brightness,
       ),
-      child: child,
+      child: scoped,
     );
   }
 }
@@ -63,6 +76,23 @@ GlassQuality fushiGlassQuality(BuildContext context, {bool prominent = false}) {
       prominent ? GlassQuality.premium : GlassQuality.standard,
   };
 }
+
+/// 库组件的表面风格（[GlassSurfaceStyle]）跟随画质档位：实色档（off：系统降低
+/// 透明度 / 增强对比度 / 墨水屏）一律 [GlassSurfaceStyle.solid]（零着色器、零模糊
+/// 的 iOS 实色件），其余档位 [GlassSurfaceStyle.glass]。唯一判据 [glassMaterialOf]。
+GlassSurfaceStyle fushiGlassSurfaceStyle(BuildContext context) =>
+    glassMaterialOf(context) == FushiGlassMaterial.off
+    ? GlassSurfaceStyle.solid
+    : GlassSurfaceStyle.glass;
+
+/// 库玻璃件是否自带 LiquidGlassLayer（`useOwnLayer`）：已经浮在别的玻璃面里
+/// （祖先 [InheritedLiquidGlass] 要求避开折射）时走库的嵌套 vibrancy，否则自带一层
+/// ——premium 档的分组路径找不到祖先层会在构建期抛错（BUG-2957）。
+bool fushiGlassNeedsOwnLayer(BuildContext context) =>
+    !(context
+            .dependOnInheritedWidgetOfExactType<InheritedLiquidGlass>()
+            ?.avoidsRefraction ??
+        false);
 
 /// 玻璃填充色。着色器档（standard / premium）与精简档都取库 iOS 27 的中性色调
 /// （浅 #F8F8F8 @53%、深 白 @12%，`GlassThemeSettings.ios27Light` /

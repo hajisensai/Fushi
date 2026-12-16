@@ -138,10 +138,13 @@ void main() {
     expect(scroll.offset, greaterThan(300), reason: '前提：内容仍在页头底下');
 
     final double collapsedTop = tester.getTopLeft(find.byKey(_tagKey)).dy;
+    // 2026-12-15 页头大字缩小（宽窗 84 → 48）后收缩量只剩约 24 px，不再超过整行
+    // 高度；但标签行上半截仍落在原位命中盒之外——下面点上半截（上沿 +4）那一下
+    // 就是在原命中盒外接点击，旧实现在那里点不动。
     expect(
       restTop - collapsedTop,
-      greaterThan(48),
-      reason: '前提：页头收缩把标签行上移超过整行高度（反馈里整行点不动的形态）',
+      greaterThan(12),
+      reason: '前提：页头收缩把标签行上移一大截，上半截移出原位命中盒',
     );
 
     await tester.tap(find.byKey(_tagKey));

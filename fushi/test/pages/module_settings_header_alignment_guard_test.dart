@@ -4,44 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 
-/// BUG-1658 守卫：模块壳（视频/书架/漫画/游戏）的「设置」分区与兄弟分区共享同一个
-/// 分段导航页头，页头必须逐像素对齐——其余分区都是 readerShelf 全出血、页头只有
-/// FushiPageHeader 自身的 spacing.page 内边距。ModuleSettingsView 一旦再把整页
-/// （页头在内）包进带侧向留白 / 居中限宽的 DesktopContentLayout（当年是它的
-/// settings 档，该档位已删），切到「设置」时顶栏选择条就会整体偏移、宽度包络
-/// 也变（用户实报「设置和其他页面的左右边距不同、每个子页的顶栏选择组件宽度
-/// 不同」）。
-///
-/// 正文的横向缩进由 renderer 的 detailHorizontalInsets 自持。
+/// BUG-1658：模块设置分区已移除，查词、下载和扩展页仍须保持页头对齐。
 void main() {
-  test('BUG-1658: ModuleSettingsView 不得用 DesktopContentLayout 包住共享页头', () {
-    final String src = File(
-      'lib/src/pages/implementations/module_settings_view.dart',
-    ).readAsStringSync();
-    // 剥掉行注释再扫：注释里允许提及这些名字（解释为什么不能用），只有真实代码
-    // 引用才算违规。
-    final String code = maskComments(src);
-    expect(
-      code.contains('DesktopContentLayout'),
-      isFalse,
-      reason:
-          '设置分区的页头必须与兄弟分区（readerShelf 全出血）同构对齐，'
-          '不得再叠 DesktopContentLayout 的侧向留白/限宽（BUG-1658）',
-    );
-    expect(
-      code.contains('DesktopContentKind'),
-      isFalse,
-      reason: 'ModuleSettingsView 不应引用任何 DesktopContentKind 档位（BUG-1658）',
-    );
-    expect(
-      code.contains('FushiPageHeader.customTitle'),
-      isTrue,
-      reason:
-          '分段导航页头必须仍经 FushiPageHeader.customTitle 渲染，'
-          '与兄弟分区同一页头组件',
-    );
-  });
-
   test('BUG-1658: 查词页页头必须在 DesktopContentLayout(dictionary) 之外', () {
     final String src = DartSource.file(
       'lib/src/pages/implementations/home_dictionary_page.dart',

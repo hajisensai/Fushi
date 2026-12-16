@@ -236,8 +236,10 @@ void main() {
     testWidgets(
       '+new swatch pushes CustomThemePage(themeId: null), no upsert',
       (WidgetTester tester) async {
+        // 2026-12-15 起自定义主题在色卡行里只占一张卡：已有自定义主题时它代表那一份，
+        // 「+」新建卡只在还没有自定义主题时出现。
         final _RecordingAppModel appModel = _RecordingAppModel(
-          themes: <CustomThemeEntry>[_existing],
+          themes: <CustomThemeEntry>[],
         );
         await tester.pumpWidget(await _swatchRowHost(tester, appModel));
         await tester.pumpAndSettle();
@@ -251,7 +253,7 @@ void main() {
         expect(appModel.upserts, isEmpty, reason: '打开编辑页不得写主题列表（BUG-1841 原症状）');
         expect(
           appModel.themeNotifier.customThemes,
-          hasLength(1),
+          isEmpty,
           reason: '列表不能因为点了 + 就多出一条',
         );
       },

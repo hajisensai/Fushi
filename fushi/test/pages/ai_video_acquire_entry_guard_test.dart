@@ -101,7 +101,7 @@ void main() {
           'lib/src/pages/implementations/ai_settings_route.dart',
         ).readAsStringSync(),
       ),
-      contains('destinationId:SettingsDestinationId.ai,'),
+      contains('SettingsDetailPage(destination:buildAiDestination())'),
       reason: '_pushAiSettings 必须落到「设置 › AI」目的地。',
     );
   });

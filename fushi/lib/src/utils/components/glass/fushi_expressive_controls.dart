@@ -35,12 +35,42 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 // ---------------------------------------------------------------------------
 
 /// M3 Expressive 按钮尺寸档：XS 32 / S 40（默认）/ M 56 / L 96 / XL 136。
+///
+/// 设计系统无关的组件 API（Apple 分支映射到自己的尺寸档）；MD3 下经
+/// [fushiButtonSizeVariant] 交给官方 [ButtonSizeVariant]。
 enum FushiButtonSize { xs, s, m, l, xl }
 
-/// M3 Expressive 按钮形状：圆（全胶囊，默认）/ 方（按尺寸的圆角矩形）。
+/// M3 Expressive 按钮形状：圆（全胶囊，默认）/ 方（按尺寸的圆角矩形）。MD3 下经
+/// [fushiButtonShapeVariant] 交给官方 [ButtonShapeVariant]。
 enum FushiButtonShape { round, square }
 
-/// 一个尺寸档的几何（Compose `Button*Tokens`）。
+/// [FushiButtonSize] → 官方 M3E [ButtonSizeVariant]（material_ui 1.11 / 1.13 /
+/// 1.14 起 Elevated / Filled / Outlined / Text 按钮都认）。
+ButtonSizeVariant fushiButtonSizeVariant(FushiButtonSize size) =>
+    switch (size) {
+      FushiButtonSize.xs => ButtonSizeVariant.xSmall,
+      FushiButtonSize.s => ButtonSizeVariant.small,
+      FushiButtonSize.m => ButtonSizeVariant.medium,
+      FushiButtonSize.l => ButtonSizeVariant.large,
+      FushiButtonSize.xl => ButtonSizeVariant.xLarge,
+    };
+
+/// [FushiButtonShape] → 官方 M3E [ButtonShapeVariant]。
+ButtonShapeVariant fushiButtonShapeVariant(FushiButtonShape shape) =>
+    switch (shape) {
+      FushiButtonShape.round => ButtonShapeVariant.round,
+      FushiButtonShape.square => ButtonShapeVariant.square,
+    };
+
+/// 一个尺寸档的几何（Compose `Button*Tokens`，与官方 M3E 按钮默认样式
+/// `_FilledButtonDefaultsM3E` 等逐项同值）。
+///
+/// 官方把这些 token 放在包私有的默认样式类里、不导出，本表是它们的镜像，只用于
+/// 官方够不到的地方：① 主题里的默认尺寸档几何（用户 2026-10-04 拍板的偏离）
+/// 按解析顺序会盖掉官方的分档默认值，带尺寸档的按钮要在组件层把几何给回去
+/// （[fushiButtonSizeStyle]）；墨水屏不开 M3E 变体、官方分档不生效，同样靠它；
+/// ② M3E 弹簧形变的目标圆角（[FushiPressMorph]，官方形变是定时补间）；③ 官方
+/// 没有的 split button 与布局估算。官方导出 token 后删掉本表。
 @immutable
 class FushiButtonMetrics {
   const FushiButtonMetrics._({
@@ -149,6 +179,7 @@ ButtonStyle fushiButtonSizeStyle(
   BuildContext context,
   FushiButtonSize size, {
   bool outlined = false,
+  FushiButtonShape shape = FushiButtonShape.round,
 }) {
   final FushiButtonMetrics m = FushiButtonMetrics.of(size);
   final ThemeData theme = Theme.of(context);
@@ -167,10 +198,15 @@ ButtonStyle fushiButtonSizeStyle(
     // 尺寸档自己定高，不再让密度 / 48dp 点击区补白二次改高度（XS 例外：
     // 32 高的按钮仍按 M3 规则补到 48 的点击区，见调用方 tapTargetSize）。
     visualDensity: VisualDensity.standard,
+    // 官方 M3E 默认样式按这两项取分档配色 / 描边宽 / 形状（M3 原件忽略）。
+    sizeVariant: fushiButtonSizeVariant(size),
+    shapeVariant: fushiButtonShapeVariant(shape),
     side: outlined
         ? WidgetStateProperty.resolveWith<BorderSide?>((
             Set<WidgetState> states,
           ) {
+            // toggle 选中态交回官方（M3E 选中的描边按钮无描边）。
+            if (states.contains(WidgetState.selected)) return null;
             final ColorScheme cs = theme.colorScheme;
             return BorderSide(
               width: m.outlineWidth,
@@ -233,14 +269,19 @@ enum FushiToggleButtonVariant { filled, tonal, outlined, elevated }
 /// （圆形按钮选中弹成方圆角，方形选中弹成胶囊，default spatial 弹簧），按下
 /// 再收圆角（fast spatial）。
 ///
-/// 配色：filled 未选 surfaceContainer + onSurfaceVariant、选中 primary +
-/// onPrimary；tonal 未选 secondaryContainer、选中 secondary + onSecondary；
-/// outlined 未选透明 + outlineVariant 描边、选中 inverseSurface；elevated 未选
-/// surfaceContainerLow + primary 字、选中 primary + onPrimary。
+/// MD3 本体是官方 M3E toggle 按钮（Filled / Filled.tonal / Outlined / Elevated
+/// + `isSelected`，material_ui 1.13 / 1.14）：配色（filled 未选 surfaceContainer、
+/// 选中 primary；tonal 选中 secondary；outlined 选中 inverseSurface 且去描边；
+/// elevated 选中 primary）与目标形状都由官方给；弹簧形变在官方按钮上补齐
+/// （[FushiPressMorph]）。主题里用户拍板的未选配色（描边按钮 onSurface 字、
+/// elevated surfaceContainerHigh 底）叠在官方之上，选中态让位给官方。
 ///
 /// 读屏：`toggled` 语义；键盘 / 手柄：Enter 切换（App 把裸空格中和了）。
-/// Apple 设计系统：未选 = `.bordered`（tertiaryFill 灰底 + 强调色字），选中 =
-/// `.borderedProminent`（强调色实底 + onAccent 字），按下变淡，不变形。
+/// Apple 设计系统：`liquid_glass_widgets` 1.30 的 [GlassToggle.button]（SwiftUI
+/// `Toggle(.button)`，用户 2026-12-16「液态玻璃新组件都用」）——未选 = 透明玻璃
+/// 胶囊、选中 = 强调色 prominent 玻璃，读屏 / 键盘激活 / 44pt 语义命中区由库给；
+/// 表面风格与画质跟档位（[fushiGlassSurfaceStyle]：实色档是 tertiaryFill 凹槽 /
+/// 强调色实底）。
 class FushiToggleButton extends StatefulWidget {
   const FushiToggleButton({
     super.key,
@@ -284,85 +325,104 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
     super.dispose();
   }
 
-  (Color?, Color) _colors(ColorScheme cs, Set<WidgetState> states) {
-    final bool on = states.contains(WidgetState.selected);
-    if (states.contains(WidgetState.disabled)) {
-      final Color fg = cs.onSurface.withValues(alpha: 0.38);
-      return widget.variant == FushiToggleButtonVariant.outlined && !on
-          ? (null, fg)
-          : (cs.onSurface.withValues(alpha: 0.12), fg);
+  /// 官方 M3E toggle 按钮（material_ui 1.13 / 1.14：`isSelected` 非 null 即
+  /// toggle，未选 / 选中配色、选中描边按钮去描边都由官方默认样式给，与
+  /// Compose `ToggleButtonDefaults` 同值）。这里只叠尺寸档几何（主题的默认档
+  /// 几何会盖掉官方分档，见 [FushiButtonMetrics]）。墨水屏不开 M3E、沿用原件。
+  Widget _official(
+    BuildContext context,
+    ButtonStyle? style,
+    WidgetStatesController? controller,
+    VoidCallback? onPressed,
+    Widget? icon,
+  ) {
+    final bool eink = isEinkTheme(context);
+    final bool? selected = eink ? null : widget.selected;
+    final FushiToggleButtonVariant variant = eink
+        ? FushiToggleButtonVariant.filled
+        : widget.variant;
+    if (icon == null) {
+      return switch (variant) {
+        FushiToggleButtonVariant.filled => FilledButton(
+          onPressed: onPressed,
+          style: style,
+          statesController: controller,
+          focusNode: widget.focusNode,
+          autofocus: widget.autofocus,
+          isSelected: selected,
+          child: widget.label,
+        ),
+        FushiToggleButtonVariant.tonal => FilledButton.tonal(
+          onPressed: onPressed,
+          style: style,
+          statesController: controller,
+          focusNode: widget.focusNode,
+          autofocus: widget.autofocus,
+          isSelected: selected,
+          child: widget.label,
+        ),
+        FushiToggleButtonVariant.outlined => OutlinedButton(
+          onPressed: onPressed,
+          style: style,
+          statesController: controller,
+          focusNode: widget.focusNode,
+          autofocus: widget.autofocus,
+          isSelected: selected,
+          child: widget.label,
+        ),
+        FushiToggleButtonVariant.elevated => ElevatedButton(
+          onPressed: onPressed,
+          style: style,
+          statesController: controller,
+          focusNode: widget.focusNode,
+          autofocus: widget.autofocus,
+          isSelected: selected,
+          child: widget.label,
+        ),
+      };
     }
-    return switch (widget.variant) {
-      FushiToggleButtonVariant.filled =>
-        on
-            ? (cs.primary, cs.onPrimary)
-            : (cs.surfaceContainer, cs.onSurfaceVariant),
-      FushiToggleButtonVariant.tonal =>
-        on
-            ? (cs.secondary, cs.onSecondary)
-            : (cs.secondaryContainer, cs.onSecondaryContainer),
-      FushiToggleButtonVariant.outlined =>
-        on
-            ? (cs.inverseSurface, cs.onInverseSurface)
-            : (null, cs.onSurfaceVariant),
-      FushiToggleButtonVariant.elevated =>
-        on ? (cs.primary, cs.onPrimary) : (cs.surfaceContainerLow, cs.primary),
+    return switch (variant) {
+      FushiToggleButtonVariant.filled => FilledButton.icon(
+        onPressed: onPressed,
+        style: style,
+        statesController: controller,
+        focusNode: widget.focusNode,
+        autofocus: widget.autofocus,
+        isSelected: selected,
+        icon: icon,
+        label: widget.label,
+      ),
+      FushiToggleButtonVariant.tonal => FilledButton.tonalIcon(
+        onPressed: onPressed,
+        style: style,
+        statesController: controller,
+        focusNode: widget.focusNode,
+        autofocus: widget.autofocus,
+        isSelected: selected,
+        icon: icon,
+        label: widget.label,
+      ),
+      FushiToggleButtonVariant.outlined => OutlinedButton.icon(
+        onPressed: onPressed,
+        style: style,
+        statesController: controller,
+        focusNode: widget.focusNode,
+        autofocus: widget.autofocus,
+        isSelected: selected,
+        icon: icon,
+        label: widget.label,
+      ),
+      FushiToggleButtonVariant.elevated => ElevatedButton.icon(
+        onPressed: onPressed,
+        style: style,
+        statesController: controller,
+        focusNode: widget.focusNode,
+        autofocus: widget.autofocus,
+        isSelected: selected,
+        icon: icon,
+        label: widget.label,
+      ),
     };
-  }
-
-  ButtonStyle _style(BuildContext context) {
-    final ColorScheme cs = Theme.of(context).colorScheme;
-    final bool outlined = widget.variant == FushiToggleButtonVariant.outlined;
-    final ButtonStyle size = fushiButtonSizeStyle(
-      context,
-      widget.size,
-      outlined: false,
-    );
-    final FushiButtonMetrics m = FushiButtonMetrics.of(widget.size);
-    return size.copyWith(
-      backgroundColor: WidgetStateProperty.resolveWith<Color?>(
-        (Set<WidgetState> s) => _colors(cs, s).$1,
-      ),
-      foregroundColor: WidgetStateProperty.resolveWith<Color?>(
-        (Set<WidgetState> s) => _colors(cs, s).$2,
-      ),
-      iconColor: WidgetStateProperty.resolveWith<Color?>(
-        (Set<WidgetState> s) => _colors(cs, s).$2,
-      ),
-      overlayColor: WidgetStateProperty.resolveWith<Color?>((
-        Set<WidgetState> s,
-      ) {
-        final Color fg = _colors(cs, s).$2;
-        if (s.contains(WidgetState.pressed)) return fg.withValues(alpha: 0.1);
-        if (s.contains(WidgetState.hovered)) return fg.withValues(alpha: 0.08);
-        if (s.contains(WidgetState.focused)) return fg.withValues(alpha: 0.1);
-        return null;
-      }),
-      side: outlined
-          ? WidgetStateProperty.resolveWith<BorderSide?>((Set<WidgetState> s) {
-              if (s.contains(WidgetState.selected)) return BorderSide.none;
-              return BorderSide(
-                width: m.outlineWidth,
-                color: s.contains(WidgetState.disabled)
-                    ? cs.onSurface.withValues(alpha: 0.12)
-                    : cs.outlineVariant,
-              );
-            })
-          : null,
-      elevation: WidgetStateProperty.resolveWith<double>(
-        (Set<WidgetState> s) =>
-            widget.variant == FushiToggleButtonVariant.elevated &&
-                !s.contains(WidgetState.selected) &&
-                !s.contains(WidgetState.disabled)
-            ? 1
-            : 0,
-      ),
-      shadowColor: WidgetStatePropertyAll<Color>(cs.shadow),
-      surfaceTintColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
-      // 颜色由 WidgetState.selected 切换，交给 Material 的隐式补间；形状另由
-      // 弹簧逐帧给出（FushiPressMorph 会把 animationDuration 置零，颜色此时
-      // 瞬变——形变本身已足够醒目）。
-    );
   }
 
   @override
@@ -371,66 +431,78 @@ class _FushiToggleButtonState extends State<FushiToggleButton> {
     final Widget? icon = widget.selected
         ? (widget.selectedIcon ?? widget.icon)
         : widget.icon;
-    VoidCallback? onPressed;
-    if (enabled) onPressed = () => widget.onChanged!(!widget.selected);
-    Widget result;
     if (isGlassDesign(context)) {
-      result = fushiAppleBorderedButton(
-        context,
-        prominent: widget.selected,
-        onPressed: onPressed,
+      // 库的 child 不能与 icon 同给：图标 + 文字自己排成一行，前景色经库给的
+      // IconTheme / DefaultTextStyle 传下来。toggled 语义由库挂在同一节点上。
+      Widget result = GlassToggle.button(
+        value: widget.selected,
+        onChanged: widget.onChanged,
+        activeColor: appleColorsOf(context).accent,
+        surfaceStyle: fushiGlassSurfaceStyle(context),
+        quality: fushiGlassQuality(context),
+        useOwnLayer: fushiGlassNeedsOwnLayer(context),
         focusNode: widget.focusNode,
         autofocus: widget.autofocus,
-        icon: icon,
-        label: widget.label,
+        child: icon == null
+            ? widget.label
+            : Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 6,
+                children: <Widget>[
+                  icon,
+                  Flexible(child: widget.label),
+                ],
+              ),
       );
-    } else {
-      _states.update(WidgetState.selected, widget.selected);
-      final ({double pressedRadius, bool squared, double squareRadius}) spec =
-          fushiButtonMorphSpec(
-            widget.size,
-            widget.shape,
-            selected: widget.selected,
-          );
-      result = FushiPressMorph(
-        enabled: enabled,
-        style: isEinkTheme(context) ? null : _style(context),
-        statesController: _states,
-        pressedRadius: spec.pressedRadius,
-        selected: spec.squared,
-        selectedRadius: spec.squareRadius,
-        builder:
-            (
-              BuildContext context,
-              ButtonStyle? style,
-              WidgetStatesController? controller,
-            ) {
-              final ButtonStyle? effective = fushiStaticSquareShape(
-                style,
-                squared: spec.squared && !fushiMotionEnabled(context),
-                radius: spec.squareRadius,
-              );
-              return icon == null
-                  ? FilledButton(
-                      onPressed: onPressed,
-                      style: effective,
-                      statesController: controller,
-                      focusNode: widget.focusNode,
-                      autofocus: widget.autofocus,
-                      child: widget.label,
-                    )
-                  : FilledButton.icon(
-                      onPressed: onPressed,
-                      style: effective,
-                      statesController: controller,
-                      focusNode: widget.focusNode,
-                      autofocus: widget.autofocus,
-                      icon: icon,
-                      label: widget.label,
-                    );
-            },
-      );
+      final String? tip = widget.tooltip;
+      if (tip != null && tip.isNotEmpty) {
+        result = FushiTooltip(message: tip, child: result);
+      }
+      return result;
     }
+    VoidCallback? onPressed;
+    if (enabled) onPressed = () => widget.onChanged!(!widget.selected);
+    final ({double pressedRadius, bool squared, double squareRadius}) spec =
+        fushiButtonMorphSpec(
+          widget.size,
+          widget.shape,
+          selected: widget.selected,
+        );
+    // 官方 M3E toggle 的选中形变（圆 ↔ 方）与按压收角是 200 ms 定时补间，
+    // 没有 M3E 弹簧：[FushiPressMorph] 在官方按钮上按官方同一组目标圆角用
+    // 弹簧逐帧给出 shape（default spatial 选中、fast spatial 按压），官方带
+    // 弹簧后删掉这层。
+    Widget result = FushiPressMorph(
+      enabled: enabled,
+      style: isEinkTheme(context)
+          ? null
+          : fushiButtonSizeStyle(
+              context,
+              widget.size,
+              outlined: widget.variant == FushiToggleButtonVariant.outlined,
+              shape: widget.shape,
+            ),
+      statesController: _states,
+      pressedRadius: spec.pressedRadius,
+      selected: spec.squared,
+      selectedRadius: spec.squareRadius,
+      builder:
+          (
+            BuildContext context,
+            ButtonStyle? style,
+            WidgetStatesController? controller,
+          ) => _official(
+            context,
+            fushiStaticSquareShape(
+              style,
+              squared: spec.squared && !fushiMotionEnabled(context),
+              radius: spec.squareRadius,
+            ),
+            controller,
+            onPressed,
+            icon,
+          ),
+    );
     result = Semantics(toggled: widget.selected, child: result);
     final String? tip = widget.tooltip;
     if (tip != null && tip.isNotEmpty) {

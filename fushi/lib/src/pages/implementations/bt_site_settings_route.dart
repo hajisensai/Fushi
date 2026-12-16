@@ -1,10 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/pages/implementations/bt_site_settings_section.dart';
-import 'package:fushi/src/pages/implementations/module_settings_view.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
@@ -26,15 +26,8 @@ SettingsDestination buildBtSiteSettingsDestination() => SettingsDestination(
 Future<void> pushBtSiteSettingsPage(BuildContext context) {
   return Navigator.of(context).push<void>(
     MaterialPageRoute<void>(
-      builder: (BuildContext context) => Scaffold(
-        body: SafeArea(
-          child: ModuleSettingsView.route(
-            destinationId: SettingsDestinationId.services,
-            destination: buildBtSiteSettingsDestination,
-            title: t.bt_site_section_title,
-          ),
-        ),
-      ),
+      builder: (BuildContext context) =>
+          const SettingsDetailPage.subPage(buildBtSiteSettingsDestination),
     ),
   );
 }

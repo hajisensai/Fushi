@@ -26,7 +26,7 @@
   "lookup_dictionary_servers_none_paired": "Nessuno in uso · accoppia un server Fushi",
   "lookup_dictionary_servers_one_in_use": "$name in uso",
   "lookup_dictionary_unified_style": "Uniforma gli stili dei dizionari",
-  "lookup_dictionary_unified_style_hint": "Ricolora tag, evidenziazioni e bordi dei dizionari importati con il colore di accento attuale (Material). Disattiva per mantenere i colori originali di ogni dizionario.",
+  "lookup_dictionary_unified_style_hint": "Ricolora tag, evidenziazioni e bordi dei dizionari importati con il colore di accento attuale (Fushi). Disattiva per mantenere i colori originali di ogni dizionario.",
   "lookup_history_dictionary_count": "Trovato in ${count} dizionari",
   "lookup_history_favorite": "Aggiungi ai preferiti",
   "lookup_history_more": "Altro",

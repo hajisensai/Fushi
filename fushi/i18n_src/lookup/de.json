@@ -26,7 +26,7 @@
   "lookup_dictionary_servers_none_paired": "Keiner in Verwendung · Fushi-Server koppeln",
   "lookup_dictionary_servers_one_in_use": "$name in Verwendung",
   "lookup_dictionary_unified_style": "Wörterbuchstile vereinheitlichen",
-  "lookup_dictionary_unified_style_hint": "Tags, Markierungen und Rahmen importierter Wörterbücher in der aktuellen Akzentfarbe (Material) einfärben. Ausschalten, um die Originalfarben jedes Wörterbuchs zu behalten.",
+  "lookup_dictionary_unified_style_hint": "Tags, Markierungen und Rahmen importierter Wörterbücher in der aktuellen Akzentfarbe (Fushi) einfärben. Ausschalten, um die Originalfarben jedes Wörterbuchs zu behalten.",
   "lookup_history_dictionary_count": "In ${count} Wörterbüchern gefunden",
   "lookup_history_favorite": "Zu Favoriten hinzufügen",
   "lookup_history_more": "Mehr",

@@ -189,7 +189,11 @@ void main() {
         isEmpty,
       );
       _expectGridCellsPainted(tester);
-      expect(find.byType(ShellRailPreview), findsNWidgets(2));
+      // 每种侧栏样式一张示意（standard / notch / spine）。
+      expect(
+        find.byType(ShellRailPreview),
+        findsNWidgets(ShellRailStyle.values.length),
+      );
 
       if (width >= 800) {
         // 紧凑：选择块在行尾、与标题同一行（不再整行铺大卡），每行不高于 120dp

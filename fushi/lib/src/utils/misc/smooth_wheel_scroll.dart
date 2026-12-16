@@ -114,6 +114,11 @@ class WheelGlideSimulation extends Simulation {
   bool isDone(double time) => _u(time) >= 1;
 }
 
+/// 滚轮补间里画面最多落后输入几档（见 `_SmoothWheelScrollScopeState._ease`）。
+/// 一档的距离取当次事件的 delta（系统「每次滚动行数」决定），所以是按档数、
+/// 不按像素。
+const double kWheelMaxLagSteps = 3;
+
 /// 静止起步时的归一化初速（见 [WheelGlideSimulation]）。
 const double kWheelGlideMinStartSlope = 2.4;
 
@@ -362,13 +367,22 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
     // 滚。按滚动方向收放 chrome 的监听者（浮动工具栏 / 大标题）据
     // [SmoothWheelScrollScope.isRewinding] 忽略它，否则每拨一档都会「收起 →
     // 弹回 → 收起」（BUG-2975 的闪烁 / 回弹）。
+    //
+    // 画面最多落后输入 [kWheelMaxLagSteps] 档：一口气拨很多档（快速甩滚轮）时
+    // 目标会远远跑在画面前面，逐档重开的滑行追不上，松手后页面还要滑一大段
+    // 才停——像「输入被攒着慢慢放」。超出的部分立即落地，只把最后这几档交给
+    // 滑行：总距离不变，松手后至多再滑一段 [kDesktopWheelScrollDuration]。
+    final double maxLag = delta.abs() * kWheelMaxLagSteps;
+    final double from = (target - step.from).abs() > maxLag
+        ? target - (forward ? maxLag : -maxLag)
+        : step.from;
     _rewinding = true;
     try {
-      p.jumpTo(step.from);
+      p.jumpTo(from);
     } finally {
       _rewinding = false;
     }
-    if (target == step.from) {
+    if (target == from) {
       _eases.remove(p);
       return;
     }
@@ -385,7 +399,7 @@ class _SmoothWheelScrollScopeState extends State<SmoothWheelScrollScope> {
     final WheelGlideSimulation? glide;
     if (p is ScrollPositionWithSingleContext) {
       glide = WheelGlideSimulation(
-        from: step.from,
+        from: from,
         to: target,
         startVelocity: carry,
         duration: duration,
@@ -484,30 +498,8 @@ class WheelScrollForwarder extends StatelessWidget {
   final Widget child;
 
   void _onPointerSignal(PointerSignalEvent event) {
-    if (event is! PointerScrollEvent) return;
     if (controller.positions.length != 1) return;
-    final ScrollPosition p = controller.position;
-    if (!p.hasContentDimensions || !p.hasPixels) return;
-    if (!p.physics.shouldAcceptUserOffset(p)) return;
-    double delta = p.axis == Axis.vertical
-        ? event.scrollDelta.dy
-        : event.scrollDelta.dx;
-    if (axisDirectionIsReversed(p.axisDirection)) delta = -delta;
-    if (delta == 0) return;
-    final double target = (p.pixels + delta)
-        .clamp(p.minScrollExtent, p.maxScrollExtent)
-        .toDouble();
-    // 已在这一头的边上：不登记，留给外层（与 Scrollable 自己的判据一致）。
-    if (target == p.pixels) return;
-    GestureBinding.instance.pointerSignalResolver.register(event, (
-      PointerSignalEvent _,
-    ) {
-      if (controller.positions.length != 1 ||
-          !identical(controller.position, p)) {
-        return;
-      }
-      SmoothWheelScrollScope.forwardPointerScroll(p, delta);
-    });
+    registerWheelForwardFallback(event, controller.position);
   }
 
   @override
@@ -516,5 +508,129 @@ class WheelScrollForwarder extends StatelessWidget {
     behavior: HitTestBehavior.translucent,
     onPointerSignal: _onPointerSignal,
     child: child,
+  );
+}
+
+/// 把滚轮 [event] 作为**兜底**转给 [target]：指针下的嵌套滚动区先登记者胜出
+/// （[PointerSignalResolver]），只有没人接时才由 [target] 补间滚动。[target] 在
+/// 这一方向已到头、不接受用户偏移或还没布局时不登记，留给外层。
+void registerWheelForwardFallback(
+  PointerSignalEvent event,
+  ScrollPosition target,
+) {
+  if (event is! PointerScrollEvent) return;
+  final ScrollPosition p = target;
+  if (!p.hasContentDimensions || !p.hasPixels) return;
+  if (!p.physics.shouldAcceptUserOffset(p)) return;
+  double delta = p.axis == Axis.vertical
+      ? event.scrollDelta.dy
+      : event.scrollDelta.dx;
+  if (axisDirectionIsReversed(p.axisDirection)) delta = -delta;
+  if (delta == 0) return;
+  final double to = (p.pixels + delta)
+      .clamp(p.minScrollExtent, p.maxScrollExtent)
+      .toDouble();
+  // 已在这一头的边上：不登记，留给外层（与 Scrollable 自己的判据一致）。
+  if (to == p.pixels) return;
+  GestureBinding.instance.pointerSignalResolver.register(event, (
+    PointerSignalEvent _,
+  ) {
+    // 登记到回调之间（同一次分发内）目标被换下 / 卸载：不再转发。
+    if (!p.hasPixels || p.context.notificationContext?.mounted != true) return;
+    SmoothWheelScrollScope.forwardPointerScroll(p, delta);
+  });
+}
+
+/// 叠放页头（页头 / 跳转条 / 浮动工具区浮在正文上、正文铺到它们底下）的
+/// **滚轮兜底层**，挂在叠放框架的根上（与设计系统无关的纯输入层）。
+///
+/// 页头层与正文是 Stack 里的兄弟，不在正文滚动区的命中路径上：鼠标停在页头、
+/// 跳转条、页头的空白处滚滚轮，没有任何滚动区接，页面「卡住」不动。本层把这些
+/// 没人接的滚轮转给这一页的主滚动区：
+/// - 给了 [controller]（且只挂了一个位置）就用它；
+/// - 否则认正文冒上来的**最浅一层竖向**滚动通知（含首次布局的
+///   [ScrollMetricsNotification]）所属的滚动区；并排多栏时取最近滚动过的那栏。
+///
+/// 只是 [PointerSignalResolver] 的兜底：指针下的滚动区（正文本身、横滚 chip
+/// 行的 Shift+滚轮、弹出层里的列表）能往这个方向滚就由它自己接。
+class OverlayChromeWheelForwarder extends StatefulWidget {
+  const OverlayChromeWheelForwarder({
+    required this.child,
+    this.controller,
+    super.key,
+  });
+
+  /// 这一页的主滚动区；null = 从正文的滚动通知里认。
+  final ScrollController? controller;
+
+  final Widget child;
+
+  @override
+  State<OverlayChromeWheelForwarder> createState() =>
+      _OverlayChromeWheelForwarderState();
+}
+
+class _OverlayChromeWheelForwarderState
+    extends State<OverlayChromeWheelForwarder> {
+  static bool _alive(ScrollPosition p) =>
+      p.hasPixels && p.context.notificationContext?.mounted == true;
+
+  /// 最近一次冒上来的最浅竖向滚动区及其深度。
+  ScrollPosition? _learned;
+  int? _learnedDepth;
+
+  bool _onNotification(Notification notification) {
+    final BuildContext? source;
+    final int depth;
+    final Axis axis;
+    switch (notification) {
+      case ScrollNotification():
+        source = notification.context;
+        depth = notification.depth;
+        axis = notification.metrics.axis;
+      case ScrollMetricsNotification():
+        source = notification.context;
+        depth = notification.depth;
+        axis = notification.metrics.axis;
+      default:
+        return false;
+    }
+    if (source == null || axis != Axis.vertical) return false;
+    final int? known = _learnedDepth;
+    final ScrollPosition? current = _learned;
+    if (known != null && depth > known && current != null && _alive(current)) {
+      return false;
+    }
+    final ScrollPosition? position = Scrollable.maybeOf(source)?.position;
+    if (position != null) {
+      _learned = position;
+      _learnedDepth = depth;
+    }
+    return false;
+  }
+
+  ScrollPosition? get _target {
+    final ScrollController? controller = widget.controller;
+    if (controller != null) {
+      return controller.positions.length == 1 ? controller.position : null;
+    }
+    final ScrollPosition? learned = _learned;
+    return learned != null && _alive(learned) ? learned : null;
+  }
+
+  void _onPointerSignal(PointerSignalEvent event) {
+    final ScrollPosition? target = _target;
+    if (target != null) registerWheelForwardFallback(event, target);
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+    // 页头的空白处（Padding / 胶囊间隙）没有子组件命中，也要接住滚轮。
+    behavior: HitTestBehavior.translucent,
+    onPointerSignal: _onPointerSignal,
+    child: NotificationListener<Notification>(
+      onNotification: _onNotification,
+      child: widget.child,
+    ),
   );
 }

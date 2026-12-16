@@ -6,11 +6,18 @@ import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
+    show OverlayChromeWheelForwarder;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 // SelectedContent 住在 rendering 层（selection.dart），material 不转出它。
 import 'package:flutter/rendering.dart'
-    show BoxHitTestResult, BoxParentData, RenderShiftedBox, SelectedContent;
+    show
+        BoxHitTestResult,
+        BoxParentData,
+        RenderProxyBox,
+        RenderShiftedBox,
+        SelectedContent;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart'
     show
@@ -63,6 +70,8 @@ import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart'
 import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
     show
         FushiMastheadActionGroup,
+        FushiMastheadTrailingScope,
+        fushiMastheadItemsWithTrailing,
         FushiMastheadRole,
         fushiMastheadCompact,
         fushiMastheadRoleOf,
@@ -84,7 +93,11 @@ import 'package:fushi/src/utils/components/glass/fushi_native_material.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassContainer, LiquidRoundedRectangle, LiquidRoundedSuperellipse;
+    show
+        GlassColorWell,
+        GlassContainer,
+        LiquidRoundedRectangle,
+        LiquidRoundedSuperellipse;
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
@@ -268,9 +281,13 @@ class FushiCard extends StatefulWidget {
   /// 不缩放，只留状态层 / 高亮反馈。
   final bool pressScale;
 
-  /// 这张卡是分组列表里的一格（[FushiGroupedListItem] 等）。Apple 下 inset
-  /// grouped 的单元格按下只高亮、不缩放（整组里单独一格缩一下会和上下格错开
-  /// 一道缝）；MD3 分段卡不受影响。
+  /// 这张卡是分组列表里的一格（[FushiGroupedListItem] 等）或整组的底（设置分组卡
+  /// `AdaptiveSettingsSurface`）。Apple 下 inset grouped 的单元格按下只高亮、不缩放
+  /// （整组里单独一格缩一下会和上下格错开一道缝）；MD3 分段卡不受影响。
+  ///
+  /// 分组卡属于**内容层**：卡面按 [usesAppleContentLayer] 选——Fushi 设计（非墨水屏）
+  /// 也画 Apple 的实色分组面（2026-12-15 用户：列表都用 Apple 实现），独立卡片
+  /// （grouped = false）仍按 [isGlassDesign] 分两套。
   final bool grouped;
 
   /// 卡片是否把内容裁进自身圆角。封面卡（`shelfCoverCard`，底色透明、封面即
@@ -423,7 +440,10 @@ class _FushiCardState extends State<FushiCard>
         child: content,
       ),
     );
-    final Widget card = isGlassDesign(context)
+    final bool appleSurface = widget.grouped
+        ? usesAppleContentLayer(context)
+        : isGlassDesign(context);
+    final Widget card = appleSurface
         ? _buildGlassCard(context, content, toneColors: toneColors)
         : ContextMenuTrigger(
             // 右键菜单不再硬绑鼠标次按钮：改由绑定表决定哪个鼠标键唤出（默认仍是右键），
@@ -889,7 +909,9 @@ class _FushiListItemState extends State<FushiListItem> {
       ),
     );
 
-    if (isGlassDesign(context)) {
+    // 内容层（[usesAppleContentLayer]）：Apple 设计系统与 Fushi 设计都是 iOS 实色行，
+    // 只有墨水屏走下面的 MD3 行（2026-12-15 用户：列表都用 Apple 实现）。
+    if (usesAppleContentLayer(context)) {
       return _wrapFocus(context, _buildGlassTile(context, pill));
     }
     // **两态都画边框**，未选中时透明：BoxDecoration 的 border 会把子节点向内挤
@@ -950,7 +972,7 @@ class _FushiListItemState extends State<FushiListItem> {
         id: effectiveFocusId,
         // MD3 下 autofocus 落在 InkWell 上；玻璃行没有 InkWell，由焦点目标
         // 自己开屏取焦（Enter 同样经上面的 Actions 激活）。
-        autofocus: widget.autofocus && isGlassDesign(context),
+        autofocus: widget.autofocus && usesAppleContentLayer(context),
         child: material,
       ),
     );
@@ -3342,6 +3364,59 @@ class FushiColorSwatch extends StatelessWidget {
   }
 }
 
+/// 设置行行尾的「当前颜色」指示（点整行打开取色对话框）。
+///
+/// - MD3：[FushiColorSwatch]（[shape] / [size] / [borderColor] 原样转交）。
+/// - Apple：`liquid_glass_widgets` 1.30 的 [GlassColorWell]（iOS 27 UIColorWell：
+///   彩虹色环 + 内圈色块，不带玻璃底座；用户 2026-12-16「液态玻璃新组件都用」）。
+///   只做指示：点按与读屏都交给所在的行（行的 onTap 打开取色器、行标题即读屏
+///   名），色环本身不进焦点链、不单独朗读、不接指针——库的色环即使没给
+///   onPressed 也挂着一个不透明的点按识别器（onTapCancel 恒非空），会在手势竞技场
+///   里吃掉行的点按，所以整个包进 [IgnorePointer]。
+class FushiColorWell extends StatelessWidget {
+  const FushiColorWell({
+    required this.color,
+    super.key,
+    this.size = 24,
+    this.shape = FushiColorSwatchShape.dot,
+    this.borderColor,
+  });
+
+  final Color color;
+
+  /// MD3 色样边长；Apple 色环是库的 iOS 27 定值（28pt）。
+  final double size;
+
+  /// MD3 色样形状（Apple 恒为圆形色环）。
+  final FushiColorSwatchShape shape;
+
+  /// MD3 色样描边色。
+  final Color? borderColor;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isGlassDesign(context)) {
+      return FushiColorSwatch(
+        color: color,
+        size: size,
+        shape: shape,
+        borderColor: borderColor,
+      );
+    }
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: ExcludeFocus(
+          child: GlassColorWell(
+            color: color,
+            showGlassPlatter: false,
+            enableHaptics: false,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Apple 选中环的线宽与环内间隙（iOS 颜色选择器 / UIColorWell 的选中态）。
 const double _kAppleSwatchRingWidth = 2;
 const double _kAppleSwatchRingGap = 2;
@@ -5257,6 +5332,53 @@ FushiHeaderMoreEntry fushiHeaderMoreEntryOf(FushiIconButton action, int index) {
   );
 }
 
+/// 布局后把子节点的**自然宽**（不受当前约束影响的最大固有宽）报给 [onSize]
+/// （变了才报）。报布局后的实际尺寸会成反馈环：预算按它扣 → 收纳结果变 → 子节点
+/// 拿到的约束变、尺寸跟着变 → 又改预算，页头来回跳。纯布局量具，与设计系统无关。
+class _FushiSizeReporter extends SingleChildRenderObjectWidget {
+  const _FushiSizeReporter({
+    required this.onSize,
+    required super.child,
+    super.key,
+  });
+
+  final ValueChanged<Size> onSize;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderFushiSizeReporter(onSize);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderFushiSizeReporter renderObject,
+  ) => renderObject.onSize = onSize;
+}
+
+class _RenderFushiSizeReporter extends RenderProxyBox {
+  _RenderFushiSizeReporter(this.onSize);
+
+  ValueChanged<Size> onSize;
+  Size? _last;
+
+  @override
+  void performLayout() {
+    super.performLayout();
+    final RenderBox? box = child;
+    final Size natural = box == null
+        ? Size.zero
+        : Size(box.getMaxIntrinsicWidth(double.infinity), size.height);
+    if (_last != natural) {
+      _last = natural;
+      onSize(natural);
+    }
+  }
+}
+
+/// [item] 是不是动作行末尾的「⋮」（自适应溢出钮或页面自带的「⋯」）。
+bool fushiIsHeaderOverflowItem(Widget item) =>
+    item.key == kFushiHeaderOverflowMenuKey || item is FushiHeaderMoreButton;
+
 Widget _headerOverflowMenuButton(List<FushiIconButton> collapsed) {
   return Builder(
     key: kFushiHeaderOverflowMenuKey,
@@ -5365,6 +5487,22 @@ class FushiShellHeaderActions extends StatefulWidget {
 class _FushiShellHeaderActionsState extends State<FushiShellHeaderActions> {
   final FushiHeaderOverflowFit _overflowFit = FushiHeaderOverflowFit();
 
+  /// 主位（[FushiMastheadTrailingScope]）上一帧量到的实际宽；null = 还没量到，
+  /// 先按 scope 给的估算宽。主位可能不止一颗按钮（首页头像 + 配置胶囊），
+  /// 只按估算扣预算会把「⋮」挤出可视区。
+  double? _trailingWidth;
+
+  void _onTrailingSize(Size size) {
+    if (_trailingWidth == size.width) return;
+    // 布局阶段量到的尺寸：下一帧再按它重算收纳。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _trailingWidth != size.width) {
+        setState(() => _trailingWidth = size.width);
+      }
+    });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool apple = isGlassDesign(context);
@@ -5381,10 +5519,18 @@ class _FushiShellHeaderActionsState extends State<FushiShellHeaderActions> {
     // 一颗约 44），预算按比例收紧，免得估算放得下、实际排不下。
     final bool masthead =
         fushiMastheadRoleOf(context) == FushiMastheadRole.primary;
+    // M3E 页头大字：主位（导入 / 头像）并进本组，排在「⋮」之前。
+    final FushiMastheadTrailingScope? primary = masthead && !apple
+        ? FushiMastheadTrailingScope.maybeOf(context)
+        : null;
+    final Widget? trailing = primary?.trailing;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
+        final double reserve = trailing == null
+            ? 0
+            : (_trailingWidth ?? primary!.extent) + kFushiMastheadActionGap;
         // −16：Apple 工具栏胶囊两端的内边距与 MD3 按钮组胶囊内边距的余量。
-        final List<Widget> items = fushiResolveHeaderActions(
+        final List<Widget> resolved = fushiResolveHeaderActions(
           context,
           actions: masthead && apple && widget.search != null
               ? <Widget>[
@@ -5394,14 +5540,32 @@ class _FushiShellHeaderActionsState extends State<FushiShellHeaderActions> {
                       action,
                 ]
               : actions,
-          budget: masthead
-              ? (constraints.maxWidth - 16) *
+          // 窄窗有主位时其余动作全收进「⋮」，右上角只留 主位 + ⋮（2026-12-15
+          // 用户：窄屏留账号、配置、更多操作就够了）。
+          budget: masthead && trailing != null && fushiMastheadCompact(context)
+              ? 0
+              : masthead
+              ? (constraints.maxWidth - 16 - reserve) *
                     (44 /
                         (kFushiMastheadActionExtent + kFushiMastheadActionGap))
               : constraints.maxWidth - 16,
           collapsePinned: masthead,
           fit: _overflowFit,
         ).items;
+        final List<Widget> items = trailing == null
+            ? resolved
+            : fushiMastheadItemsWithTrailing(
+                resolved,
+                _FushiSizeReporter(
+                  // 稳定身份：主位随「⋮」出没在组里换下标，按 key 对上才不会被
+                  // 当成新子树重建（重建会丢掉配置胶囊已载入的配置列表，宽度归零
+                  // → 收纳变 → 下标又变，页头来回跳）。
+                  key: const ValueKey<String>('fushi-masthead-primary'),
+                  onSize: _onTrailingSize,
+                  child: trailing,
+                ),
+                isOverflow: fushiIsHeaderOverflowItem,
+              );
         if (masthead && apple) {
           // Apple 库页导航栏：库的 bar button 渲染——每个动作一枚独立的中性
           // 玻璃圆钮（GlassBarItemBackground.separate），跟随画质档位。🔍 不在
@@ -6014,54 +6178,60 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
     return SafeArea(
       top: false,
       bottom: false,
-      child: Stack(
-        children: <Widget>[
-          Positioned.fill(
-            child: MediaQuery(
-              data: media.copyWith(
-                padding: media.padding.copyWith(top: inset, left: 0, right: 0),
-                viewPadding: media.viewPadding.copyWith(top: inset),
-              ),
-              child: NotificationListener<Notification>(
-                onNotification: (Notification notification) {
-                  _trackScrolledUnder(notification);
-                  return _chrome.handleNotification(notification);
-                },
-                child: widget.body,
-              ),
-            ),
-          ),
-          // 顶部可读性：从窗口顶端起、跨过整条页头连续降到 0 的共享渐隐
-          // （无实色段、无硬边），只在内容滚到页头底下时出现。
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            child: ValueListenableBuilder<bool>(
-              valueListenable: _scrolledUnder,
-              builder: (BuildContext context, bool under, Widget? scrim) =>
-                  AnimatedOpacity(
-                    opacity: under ? 1 : 0,
-                    duration: fushiMotionDuration(context, FushiMotion.short),
-                    child: scrim,
+      child: OverlayChromeWheelForwarder(
+        child: Stack(
+          children: <Widget>[
+            Positioned.fill(
+              child: MediaQuery(
+                data: media.copyWith(
+                  padding: media.padding.copyWith(
+                    top: inset,
+                    left: 0,
+                    right: 0,
                   ),
-              child: FushiTopFadeScrim(
-                solidHeight: 0,
-                fadeExtent: inset + kFushiTopFadeExtent,
-                topOpacity: kFushiTopScrimOverlayOpacity,
+                  viewPadding: media.viewPadding.copyWith(top: inset),
+                ),
+                child: NotificationListener<Notification>(
+                  onNotification: (Notification notification) {
+                    _trackScrolledUnder(notification);
+                    return _chrome.handleNotification(notification);
+                  },
+                  child: widget.body,
+                ),
               ),
             ),
-          ),
-          Positioned(
-            top: statusTop,
-            left: 0,
-            right: 0,
-            child: FushiHeightReporter(
-              onHeight: _onHeaderHeight,
-              child: header,
+            // 顶部可读性：从窗口顶端起、跨过整条页头连续降到 0 的共享渐隐
+            // （无实色段、无硬边），只在内容滚到页头底下时出现。
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _scrolledUnder,
+                builder: (BuildContext context, bool under, Widget? scrim) =>
+                    AnimatedOpacity(
+                      opacity: under ? 1 : 0,
+                      duration: fushiMotionDuration(context, FushiMotion.short),
+                      child: scrim,
+                    ),
+                child: FushiTopFadeScrim(
+                  solidHeight: 0,
+                  fadeExtent: inset + kFushiTopFadeExtent,
+                  topOpacity: kFushiTopScrimOverlayOpacity,
+                ),
+              ),
             ),
-          ),
-        ],
+            Positioned(
+              top: statusTop,
+              left: 0,
+              right: 0,
+              child: FushiHeightReporter(
+                onHeight: _onHeaderHeight,
+                child: header,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

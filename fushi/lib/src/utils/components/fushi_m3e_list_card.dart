@@ -208,8 +208,9 @@ enum FushiLeadingShape {
 /// onSecondaryContainer 图标（[tone] 可换成 primary / tertiary 饱和色块）。
 ///
 /// Apple 设计系统下是 iOS「设置」式彩色圆角方块（[FushiAppleMetrics.iconTileSize]
-/// 边长、强调色 / 系统色实底、白色图标），形状参数不影响 Apple 外观。
-/// 墨水屏下退成无底单色图标 + 1px 描边。
+/// 边长、强调色 / 系统色实底、白色图标），形状参数不影响 Apple 外观。列表行首件
+/// 属于内容层（[usesAppleContentLayer]）：Fushi 设计也是这枚 iOS 方块（强调色取
+/// Fushi 主题色）。墨水屏下退成无底单色图标 + 1px 描边。
 class FushiListLeadingIcon extends StatelessWidget {
   const FushiListLeadingIcon(
     this.icon, {
@@ -233,7 +234,7 @@ class FushiListLeadingIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    if (isGlassDesign(context)) {
+    if (usesAppleContentLayer(context)) {
       final FushiAppleColors apple = appleColorsOf(context);
       final double tile = FushiAppleMetrics.of(context).iconTileSize;
       final Color bg = switch (tone) {
@@ -318,7 +319,8 @@ ShapeBorder fushiLeadingShapeBorder(
 ///   tertiaryContainer / onTertiaryContainer；圆角默认卡片 20；
 /// - Apple：系统红（destructive）/ 强调色实底 + 白色图标文字，iOS 行内滑动
 ///   操作口径——满高色块，操作按钮至少 74 宽，图标在上、文字在下（13 号
-///   medium，Mail / 文件 App 的滑动按钮形态）；
+///   medium，Mail / 文件 App 的滑动按钮形态）。列表行的滑动操作属于内容层
+///   （[usesAppleContentLayer]），Fushi 设计（非墨水屏）同样走这一套；
 /// - 墨水屏：页面底 + 实描边。
 class FushiSwipeActionBackground extends StatelessWidget {
   const FushiSwipeActionBackground({
@@ -347,7 +349,7 @@ class FushiSwipeActionBackground extends StatelessWidget {
     final Color bg;
     final Color fg;
     BorderRadius radius = borderRadius ?? FushiM3eShape.cardRadius;
-    final bool apple = isGlassDesign(context);
+    final bool apple = usesAppleContentLayer(context);
     if (apple) {
       final FushiAppleColors apple = appleColorsOf(context);
       bg = destructive ? apple.destructive : apple.accent;
