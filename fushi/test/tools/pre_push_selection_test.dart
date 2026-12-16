@@ -1,8 +1,59 @@
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/pre_push_batches.dart';
 import '../../tool/test_flow/pre_push_selection.dart';
 
 void main() {
+  test('balance the Linux tail without losing targets or exceeding caps', () {
+    final List<String> files = List<String>.generate(
+      801,
+      (int i) => 'test/feature/submodule/application_widget_${i}_test.dart',
+    );
+    for (final bool linux in <bool>[true, false]) {
+      final List<List<String>> batches = appTestBatches(
+        files,
+        linux: linux,
+        maxFiles: 400,
+      );
+      expect(batches.expand((List<String> b) => b), orderedEquals(files));
+      if (linux) {
+        expect(batches.map((List<String> b) => b.length), <int>[267, 267, 267]);
+      } else {
+        expect(
+          batches.every((List<String> b) => b.join(' ').length <= 7500),
+          isTrue,
+        );
+      }
+    }
+    expect(appTestBatches(<String>[], linux: true, maxFiles: 400), isEmpty);
+  });
+
+  test(
+    'only large Linux CI batches share a kernel, always excluding goldens',
+    () {
+      for (final bool linux in <bool>[true, false]) {
+        for (final bool ci in <bool>[true, false]) {
+          for (final int files in <int>[1, 12, 57, 58, 400]) {
+            final bool shared = linux && ci && files >= 58;
+            final ({int concurrency, List<String> args}) execution =
+                appTestExecution(
+                  linux: linux,
+                  sharedKernel: ci,
+                  concurrency: 4,
+                  files: files,
+                );
+            expect(execution.concurrency, shared ? 1 : 4);
+            expect(execution.args, <String>[
+              '--exclude-tags',
+              'golden',
+              if (shared) '--experimental-faster-testing',
+            ]);
+          }
+        }
+      }
+    },
+  );
+
   group('importKeysForChange', () {
     const Map<String, String> names = <String, String>{
       'fushi_core': 'fushi_core',
@@ -181,6 +232,80 @@ void main() {
       expect(hit('native/smallish/x.cpp', 'native/small'), isFalse);
     });
   });
+
+  test(
+    'batched URI lookup agrees with literal matching, including duplicates',
+    () {
+      final Set<String> keys = <String>{
+        for (int i = 0; i < 100; i++) 'package:demo/section_$i.dart',
+        'package:demo/with"quote.dart',
+        'not-a-package',
+      };
+      final Map<String, String> sources = <String, String>{
+        'test1': List<String>.filled(
+          4,
+          "import 'package:demo/section_1.dart'; ",
+        ).join(),
+        'test2': 'export "package:demo/section_12.dart";',
+        'test3': "import 'package:demo/section_12.dart';",
+        'test4': "prefix 'package:demo/section_3.dart.extra'",
+        'test5': 'package:demo/section_9.dart',
+        'test6': "/* 'package:demo/with\"quote.dart' */",
+        'test7': "import 'not-a-package';",
+        'test8': "// 'package:demo/section_8.dart\"",
+        'test9': "// 'package:demo/section_8.dart'",
+      };
+      bool mentions(String text, String key) =>
+          text.contains("'$key'") || text.contains('"$key"');
+      for (final int limit in <int>[0, 1, 2, sources.length, 1000000]) {
+        final Set<String> hubs = keys
+            .where(
+              (String k) =>
+                  sources.values
+                      .where((String text) => mentions(text, k))
+                      .length >
+                  limit,
+            )
+            .toSet();
+        final ({Set<String> kept, Set<String> hubs}) split = splitHubImportKeys(
+          keys,
+          sources,
+          hubLimit: limit,
+        );
+        final ({Set<String> tests, Set<String> hubs}) impact =
+            indexedImpactTests(
+              changed: const <String>[],
+              testSources: sources,
+              importKeys: keys,
+              hubLimit: limit,
+            );
+        expect(impact.hubs, hubs);
+        expect(
+          impact.tests,
+          directImpactTests(
+            changed: const <String>[],
+            testSources: sources,
+            importKeys: split.kept,
+          ),
+        );
+        expect(split.hubs, hubs);
+        expect(split.kept, keys.difference(hubs));
+        expect(
+          directImpactTests(
+            changed: const <String>[],
+            testSources: sources,
+            importKeys: split.kept,
+          ),
+          sources.keys
+              .where(
+                (String path) =>
+                    split.kept.any((String k) => mentions(sources[path]!, k)),
+              )
+              .toSet(),
+        );
+      }
+    },
+  );
 
   test('splitHubImportKeys keeps rare imports and drops hubs', () {
     final Map<String, String> sources = <String, String>{

@@ -173,6 +173,7 @@ jobs:
         uses: ./.github/actions/setup-fushi-native
         with:
           platform: macos
+          mode: ${{ inputs.mode }}
           p2p-hit: ${{ steps.p2p_store.outputs.hit }}
 
       - name: Save fushi_p2p dylib to native artifact store

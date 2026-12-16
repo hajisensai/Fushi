@@ -42,12 +42,23 @@
 IDE（VS Code `dart.flutterSdkPath` / Android Studio 的 Flutter SDK path）指向 `.dart_tool/fushi_flutter_root` 里记的目录，
 见 `docs/agent/build.md`「Flutter SDK 条目」。
 
+## 3.50.3
+
+3.50.0 → 3.50.3（2026-12-16，为修 BUG-5625 的 Linux Wayland 死锁升级）：
+
+- **0001 删除**：3.50.3 的 `semantics.dart` / `semantics_update_test.dart` 已含 #193372（对 3.50.3 源
+  `git apply --check -R 0001` 整份通过，8 个 hunk 只有行号偏移），删除条件满足。app 侧回归测试
+  `semantics_update_no_orphan_nodes_test.dart` 照旧钉住契约。
+- **0002 / 0003 / 0004 原样沿用**：对 3.50.3 的 LF 源按序 `git apply` 零 fuzz 可打（0002 / 0003 只有行号偏移，
+  0004 改的启动脚本 3.50.0 → 3.50.3 上游没动）。核对语义：「3.50.0 + 0001～0004」与「3.50.3 + 0002～0004」打出来的
+  `semantics.dart`、`semantics_update_test.dart` 与 `bin/` 下的启动脚本逐字节相同（忽略 CR），所以补丁行为不变。
+
 ## 3.50.0
 
 3.47.6 → 3.50.0（2026-11-13）：三份补丁原样沿用，对 3.50.0 源按序 `git apply` 零冲突。#193372 于 2026-10-19
 合入 `main`，但 3.50 稳定分支 2026-10-12 已切出（`compare/b304cf18b68...3.50.0` 为 diverged），3.50.0 不含它，0001 仍需带着。
 
-### `0001-semantics-no-orphan-traversal-child.patch`（BUG-2839）
+### `0001-semantics-no-orphan-traversal-child.patch`（BUG-2839，3.50.3 起已删：上游自带）
 
 回移上游 flutter/flutter #193372（修 issue #190357），改
 `packages/flutter/lib/src/semantics/semantics.dart` 并带上游测试
@@ -66,7 +77,7 @@ DropdownMenu 都走它）在锚点被排除出语义树时（例如路由转场�
 
 app 侧回归测试：`fushi/test/widgets/semantics_update_no_orphan_nodes_test.dart`。
 
-**删除条件**：Flutter 升到已包含 #193372 的版本时删掉本目录，并确认上面那条回归测试仍绿。
+**删除条件**：Flutter 升到已包含 #193372 的版本时删掉本目录，并确认上面那条回归测试仍绿。（3.50.3 满足，已删。）
 
 ### `0002-semantics-no-merge-distinct-traversal-parents.patch`（BUG-4073）
 

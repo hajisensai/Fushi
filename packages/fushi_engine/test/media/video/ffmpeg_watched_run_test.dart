@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
 import 'package:fushi_engine/media/video/ffmpeg_watched_run.dart';
 import 'package:test/test.dart';
@@ -65,51 +66,75 @@ void main() {
   });
 
   group('watchFfmpegProcess', () {
-    test('一直推进就不杀，哪怕总耗时远超 stallTimeout', () async {
-      final _FakeProcess process = _FakeProcess();
-      final List<Duration> seen = <Duration>[];
-      final Future<FfmpegRunResult> result = watchFfmpegProcess(
-        process,
-        FfmpegWatch(
-          stallTimeout: const Duration(milliseconds: 200),
-          onProgress: seen.add,
-        ),
-        executable: 'ffmpeg',
-        checkInterval: const Duration(milliseconds: 20),
-      );
-      // 总共跑 ~800 ms（4 倍 stallTimeout），但每 100 ms 推进一次。
-      for (int i = 1; i <= 8; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        process.progress(i * 1000000);
-      }
-      await process.finish(0);
-      final FfmpegRunResult r = await result;
-      expect(process.killed, isEmpty);
-      expect(r.returnCode, 0);
-      expect(seen.last, const Duration(seconds: 8));
-      expect(seen, hasLength(8));
-    });
+    test(
+      '一直推进就不杀，哪怕总耗时远超 stallTimeout',
+      () => fakeAsync((FakeAsync time) {
+        final _FakeProcess process = _FakeProcess();
+        final List<Duration> seen = <Duration>[];
+        late final FfmpegRunResult r;
+        unawaited(
+          watchFfmpegProcess(
+            process,
+            FfmpegWatch(
+              stallTimeout: const Duration(milliseconds: 200),
+              onProgress: seen.add,
+            ),
+            executable: 'ffmpeg',
+            clock: () => DateTime.utc(2026).add(time.elapsed),
+            checkInterval: const Duration(milliseconds: 20),
+          ).then<void>((FfmpegRunResult value) {
+            r = value;
+          }),
+        );
+        // 总共跑 ~800 ms（4 倍 stallTimeout），但每 100 ms 推进一次。
+        for (int i = 1; i <= 8; i++) {
+          time.elapse(const Duration(milliseconds: 100));
+          process.progress(i * 1000000);
+        }
+        expect(time.elapsed, const Duration(milliseconds: 800));
+        unawaited(process.finish(0));
+        time.flushMicrotasks();
+        expect(time.periodicTimerCount, 0);
+        expect(process.killed, isEmpty);
+        expect(r.returnCode, 0);
+        expect(seen.last, const Duration(seconds: 8));
+        expect(seen, hasLength(8));
+      }),
+    );
 
-    test('进度停住超过 stallTimeout：强杀并返回 null + 卡死标记', () async {
-      final _FakeProcess process = _FakeProcess();
-      final Future<FfmpegRunResult> result = watchFfmpegProcess(
-        process,
-        const FfmpegWatch(stallTimeout: Duration(milliseconds: 150)),
-        executable: 'ffmpeg',
-        checkInterval: const Duration(milliseconds: 20),
-      );
-      process.progress(1000000);
-      // 之后只重复同一个时间（ffmpeg 主循环还活着、但读不动）：不算推进。
-      for (int i = 0; i < 6; i++) {
-        await Future<void>.delayed(const Duration(milliseconds: 60));
+    test(
+      '进度停住超过 stallTimeout：强杀并返回 null + 卡死标记',
+      () => fakeAsync((FakeAsync time) {
+        final _FakeProcess process = _FakeProcess();
+        late final FfmpegRunResult r;
+        unawaited(
+          watchFfmpegProcess(
+            process,
+            const FfmpegWatch(stallTimeout: Duration(milliseconds: 150)),
+            executable: 'ffmpeg',
+            clock: () => DateTime.utc(2026).add(time.elapsed),
+            checkInterval: const Duration(milliseconds: 20),
+          ).then<void>((FfmpegRunResult value) {
+            r = value;
+          }),
+        );
         process.progress(1000000);
-      }
-      final FfmpegRunResult r = await result;
-      expect(process.killed, <ProcessSignal>[ProcessSignal.sigkill]);
-      expect(r.returnCode, isNull);
-      expect(r.output, contains('stalled'));
-      expect(r.failureSummary, contains('stalled'));
-    });
+        // 之后只重复同一个时间（ffmpeg 主循环还活着、但读不动）：不算推进。
+        for (int i = 0; i < 6; i++) {
+          time.elapse(const Duration(milliseconds: 60));
+          if (i < 2) {
+            expect(process.killed, isEmpty);
+          }
+          process.progress(1000000);
+        }
+        time.flushMicrotasks();
+        expect(time.periodicTimerCount, 0);
+        expect(process.killed, <ProcessSignal>[ProcessSignal.sigkill]);
+        expect(r.returnCode, isNull);
+        expect(r.output, contains('stalled'));
+        expect(r.failureSummary, contains('stalled'));
+      }),
+    );
 
     test('取消：强杀、返回 null + 取消标记，不等卡死', () async {
       final _FakeProcess process = _FakeProcess();

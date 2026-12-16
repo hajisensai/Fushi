@@ -446,6 +446,9 @@ foreach ($path in @(
     $Paths.localAppData,
     $Paths.temp,
     $Paths.userProfile,
+    # SHGetKnownFolderPath requires an existing Documents folder for the
+    # isolated profile (user exports). Keep it separate from app storage.
+    (Join-Path $Paths.userProfile "Documents"),
     $Paths.documents,
     $Paths.appSupport,
     $Paths.nativeLogs,

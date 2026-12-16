@@ -1,0 +1,117 @@
+# UI 库新版本巡检（用户 2026-12-16 拍板）。
+#
+# material_ui / cupertino_ui / liquid_glass_widgets 不让版本浮动（根 pubspec.lock 照常锁），
+# 改为每天查一次 pub.dev：同一大版本内有新版就把 fushi/pubspec.yaml 的约束下限抬到新版、
+# 按目标版本更新并校验锁文件，按版本组合创建独立分支并开 PR，
+# 描述里附各包新增的 CHANGELOG 与升级规程清单。
+#
+# 这个 PR 只是升级工作的起点，**不能原样合并**：合并任务要按 docs/agent/material-ui-upgrade.md
+# 把官方新覆盖的 M3E 组件切到官方实现、liquid_glass_widgets 先测速，补完再合。
+# 用 GITHUB_TOKEN 开的 PR 不会触发 PR CI（GitHub 防递归），合并任务在分支上补提交时 CI 照常跑。
+#
+# 每组版本只建一次分支，后续巡检保留人工迁移提交。
+# 查不到 pub.dev / 解析失败一律红，不当成「没有新版」。
+# 逻辑在 tool/ui_libs_upgrade_watch.py（离线单测 tool/ui_libs_upgrade_watch_test.py）。
+name: UI libs upgrade watch
+
+on:
+  schedule:
+    # 每天 02:41 UTC。
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ui-libs-upgrade-watch
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        id: checkout
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Check pub.dev for newer UI libs
+        id: detect
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        run: |
+          plan="$RUNNER_TEMP/ui-libs-plan.json"
+          python3 tool/ui_libs_upgrade_watch.py check > "$plan"
+          jq -er '"updates=\(.updates)", "targets=\(.targets)"' "$plan" >> "$GITHUB_OUTPUT"
+          jq -er '.body' "$plan" > "$RUNNER_TEMP/ui-libs-pr-body.md"
+
+      # 只有有新版时才装 Flutter 重新求解锁文件（与 main.yml 同样的 Flutter 与补丁包）。
+      - uses: ./.github/actions/setup-fushi-flutter
+        if: ${{ success() && steps.detect.outputs.updates != '' }}
+        env:
+          FUSHI_CI_EFFECT: none
+
+      - name: Patched pub packages + Flutter SDK patches (before pub get)
+        if: ${{ success() && steps.detect.outputs.updates != '' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        id: patches
+        run: |
+          chmod +x ci/apply-patches.sh
+          bash ci/apply-patches.sh
+
+      # 仅解锁本次明确指定的包与版本，验证新锁文件后才允许推送。
+      - name: Resolve exact UI upgrades and verify the new lockfile
+        if: ${{ !cancelled() && steps.patches.outcome == 'success' && steps.detect.outputs.updates != '' }}
+        env:
+          FUSHI_CI_EFFECT: none
+          TARGETS: ${{ steps.detect.outputs.targets }}
+        working-directory: fushi
+        shell: bash
+        run: |
+          set -euo pipefail
+          read -r -a targets <<< "$TARGETS"
+          (( ${#targets[@]} > 0 ))
+          flutter pub upgrade "${targets[@]}"
+          flutter pub get --enforce-lockfile
+
+      - name: Create the upgrade branch and PR
+        if: ${{ success() && steps.detect.outputs.updates != '' }}
+        env:
+          FUSHI_CI_EFFECT: store
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.repository.default_branch }}
+          UPDATES: ${{ steps.detect.outputs.updates }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          branch="deps/ui-libs-upgrade-$(printf %s "$UPDATES" | sha256sum | cut -d" " -f1)"
+          title="deps(ui): 升级 ${UPDATES}（自动巡检，按 material-ui-upgrade 规程补完再合）"
+
+          # PR 标题和分支内容都允许人工修改。按版本组合去重，绝不覆盖远端分支。
+          number="$(gh pr list --repo "$REPO" --head "$branch" --state open --json number --jq '.[0].number // empty')"
+          if [[ -n "$number" ]]; then
+            echo "PR #$number 已跟进这组版本。"
+            exit 0
+          fi
+
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+          existing="$(git ls-remote --heads "$remote" "refs/heads/$branch")"
+          if [[ -z "$existing" ]]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add fushi/pubspec.yaml pubspec.lock
+            git commit -m "deps(ui): 升级 ${UPDATES}" -m "由 .github/workflows/ui-libs-upgrade-watch.yml 自动生成。"
+            git push "$remote" "HEAD:refs/heads/$branch"
+          fi
+          # 上一轮若已推送但未能开 PR，直接复用原分支。
+          gh pr create --repo "$REPO" --base "$BASE" --head "$branch" \
+            --title "$title" --body-file "$RUNNER_TEMP/ui-libs-pr-body.md"

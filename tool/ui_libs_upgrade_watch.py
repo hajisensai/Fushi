@@ -1,0 +1,227 @@
+#!/usr/bin/env python3
+"""UI 库新版本巡检（.github/workflows/ui-libs-upgrade-watch.yml 每天跑一次）。
+
+盯 material_ui / cupertino_ui / liquid_glass_widgets 三个包：根 pubspec.lock 锁的版本
+落后 pub.dev 最新版时，把 fushi/pubspec.yaml 里的约束下限抬到最新版，并写一份升级 PR
+描述（各包新增的 CHANGELOG 段落 + 升级规程清单）。之后由 workflow 按目标版本更新锁文件并校验、推到
+独立的版本组合分支、开 PR；PR 合并前由合并任务按 docs/agent/material-ui-upgrade.md 做完
+「M3E 自研件切官方实现」与 liquid_glass_widgets 测速（用户 2026-12-16 拍板：不让版本
+浮动，改为定时检查、自动发起升级 PR）。
+
+只升同一大版本内的新版（约束写 ^x.y.z）：大版本跳跃要改 API，按规程人工开。
+
+用法：
+  python3 tool/ui_libs_upgrade_watch.py check
+只读仓库根的锁文件、只改同仓 fushi/pubspec.yaml。标准输出为 JSON，
+包含 updates、targets 和 body。无新版时三项为空，不改文件。
+网络或解析失败时非零退出。
+
+离线测试：tool/ui_libs_upgrade_watch_test.py（ci-config-gate.yml 跑）。
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import re
+import sys
+import tarfile
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+PACKAGES: tuple[str, ...] = ('material_ui', 'cupertino_ui', 'liquid_glass_widgets')
+PUB_API = 'https://pub.dev/api/packages/'
+# 单个包的 CHANGELOG 摘录上限：PR 描述总长 GitHub 限 65536 字符。
+CHANGELOG_LIMIT = 12000
+
+_VERSION_RE = re.compile(r'^(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$')
+
+
+def parse_version(text: str) -> tuple[int, int, int] | None:
+    m = _VERSION_RE.match(text.strip())
+    return (int(m[1]), int(m[2]), int(m[3])) if m else None
+
+
+def is_prerelease(text: str) -> bool:
+    return '-' in text.split('+', 1)[0]
+
+
+def locked_versions(lock_text: str, packages: tuple[str, ...] = PACKAGES) -> dict[str, str]:
+    """从 pubspec.lock（YAML，pub 固定的排版）读各包锁定版本。缺包即报错。"""
+    out: dict[str, str] = {}
+    current: str | None = None
+    for line in lock_text.splitlines():
+        top = re.match(r'^ {2}(\w+):\s*$', line, re.ASCII)
+        if top:
+            current = top[1]
+            continue
+        if current in packages:
+            ver = re.match(r'^    version: "?([^"\s]+)"?\s*$', line)
+            if ver:
+                out[current] = ver[1]
+    missing = [p for p in packages if p not in out]
+    if missing:
+        raise ValueError(f'pubspec.lock 里没有这些包的版本：{", ".join(missing)}')
+    return out
+
+
+def newest_same_major(locked: str, published: list[str]) -> str | None:
+    """同一大版本内比 locked 新的最高正式版；没有返回 None。"""
+    base = parse_version(locked)
+    if base is None:
+        raise ValueError(f'看不懂锁定版本 {locked!r}')
+    best: tuple[tuple[int, int, int], str] | None = None
+    for v in published:
+        parsed = parse_version(v)
+        if parsed is None or is_prerelease(v) or parsed[0] != base[0] or parsed <= base:
+            continue
+        if best is None or parsed > best[0]:
+            best = (parsed, v)
+    return best[1] if best else None
+
+
+def changelog_since(changelog: str, locked: str, latest: str) -> str:
+    """CHANGELOG 里 (locked, latest] 区间的各段（以 `#`/`##` + 版本号开头的标题分段）。"""
+    lo, hi = parse_version(locked), parse_version(latest)
+    sections: list[str] = []
+    keep = False
+    buf: list[str] = []
+    for line in changelog.splitlines():
+        head = re.match(r'^#{1,3}\s*\[?v?(\d+\.\d+\.\d+[^\]\s]*)\]?', line)
+        if head:
+            if keep and buf:
+                sections.append('\n'.join(buf).rstrip())
+            ver = parse_version(head[1])
+            keep = ver is not None and lo < ver <= hi
+            buf = [line] if keep else []
+        elif keep:
+            buf.append(line)
+    if keep and buf:
+        sections.append('\n'.join(buf).rstrip())
+    text = '\n\n'.join(sections).strip()
+    if len(text) > CHANGELOG_LIMIT:
+        text = text[:CHANGELOG_LIMIT].rstrip() + '\n\n…（已截断，完整内容见 pub.dev）'
+    return text
+
+
+def bump_constraint(pubspec_text: str, package: str, version: str) -> str:
+    """把 `  <package>: ^x.y.z` 改成 `^<version>`；找不到恰好一处即报错。"""
+    pattern = re.compile(rf'^(  {re.escape(package)}:\s*)\^[0-9][^\s#]*', re.M)
+    new_text, n = pattern.subn(lambda m: f'{m[1]}^{version}', pubspec_text)
+    if n != 1:
+        raise ValueError(f'fushi/pubspec.yaml 里 {package} 的 ^ 约束应恰好一处，实际 {n} 处')
+    return new_text
+
+
+@dataclass(frozen=True)
+class Update:
+    package: str
+    locked: str
+    latest: str
+    changelog: str
+
+
+def render_body(updates: list[Update]) -> str:
+    rows = '\n'.join(f'| `{u.package}` | {u.locked} | **{u.latest}** |' for u in updates)
+    names = {u.package for u in updates}
+    checklist = [
+        '- [ ] 本 PR 由定时巡检自动开出，只抬了约束并按目标版本更新锁文件并校验；**不能原样合并**，'
+        '合并任务按下列规程补完再合。',
+    ]
+    if names & {'material_ui', 'cupertino_ui'}:
+        checklist.append(
+            '- [ ] 按 `docs/agent/material-ui-upgrade.md`：通读 CHANGELOG，在包源码里 grep '
+            '`material3Expressive` / `MaterialShapes` / `RoundedPolygon` / `MaterialShapeBorder`，'
+            '官方新覆盖的 M3E 组件切官方实现并删自研版；官方缺的 M3E 特性在官方组件上补齐。'
+            'PR 描述逐项列「切了什么 / 补了什么 / 仍自研的」。'
+        )
+    if 'liquid_glass_widgets' in names:
+        checklist.append(
+            '- [ ] liquid_glass_widgets：先测速再合（各玻璃画质档新旧版帧耗时对比，'
+            '有明显退化不合）；Cupertino 分支以库组件 + `GlassThemeData.ios27()` 为准。'
+        )
+    checklist.append('- [ ] 公共组件 M3E / Cupertino 两套复查，受影响的 widget / golden 测试转绿。')
+    parts = [
+        '定时巡检发现 UI 库有新版本（`.github/workflows/ui-libs-upgrade-watch.yml`）。',
+        '',
+        '| 包 | 当前锁定 | 最新 |',
+        '|---|---|---|',
+        rows,
+        '',
+        '## 合并前必须完成',
+        '',
+        *checklist,
+    ]
+    for u in updates:
+        parts += [
+            '',
+            f'## `{u.package}` {u.locked} → {u.latest} CHANGELOG',
+            '',
+            u.changelog or f'（CHANGELOG 里没有找到 {u.locked} 之后的段落，见 https://pub.dev/packages/{u.package}/changelog）',
+        ]
+    return '\n'.join(parts) + '\n'
+
+
+def _http_get(url: str) -> bytes:
+    req = urllib.request.Request(url, headers={'User-Agent': 'fushi-ci-ui-libs-watch'})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        return resp.read()
+
+
+def _changelog_from_archive(archive: bytes) -> str:
+    with tarfile.open(fileobj=io.BytesIO(archive), mode='r:gz') as tar:
+        for member in tar.getmembers():
+            if member.isfile() and member.name.lstrip('./').lower() == 'changelog.md':
+                f = tar.extractfile(member)
+                return f.read().decode('utf-8', errors='replace') if f else ''
+    return ''
+
+
+def find_updates(locked: dict[str, str], get: Callable[[str], bytes] = _http_get) -> list[Update]:
+    updates: list[Update] = []
+    for package in PACKAGES:
+        meta = json.loads(get(PUB_API + package))
+        by_version = {v['version']: v for v in meta['versions']}
+        latest = newest_same_major(locked[package], list(by_version))
+        if latest is None:
+            continue
+        changelog = changelog_since(
+            _changelog_from_archive(get(by_version[latest]['archive_url'])), locked[package], latest
+        )
+        updates.append(Update(package, locked[package], latest, changelog))
+    return updates
+
+
+def main(argv: list[str]) -> int:
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    sub.add_parser('check')
+    ap.parse_args(argv)
+
+    root = Path(__file__).resolve().parents[1]
+    locked = locked_versions((root / 'pubspec.lock').read_text(encoding='utf-8'))
+    updates = find_updates(locked)
+    for u in updates:
+        if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:\+[0-9A-Za-z.-]+)?', u.latest):
+            raise ValueError(f'非法的正式版本号：{u.latest!r}')
+    if updates:
+        pubspec = root / 'fushi' / 'pubspec.yaml'
+        if pubspec.is_symlink() or pubspec.parent.is_symlink():
+            raise ValueError('不允许通过符号链接修改 pubspec')
+        text = pubspec.read_text(encoding='utf-8')
+        for u in updates:
+            text = bump_constraint(text, u.package, u.latest)
+        pubspec.write_bytes(text.encode('utf-8'))
+    print(json.dumps({
+        'updates': ', '.join(f'{u.package} {u.latest}' for u in updates),
+        'targets': ' '.join(f'{u.package}@{u.latest}' for u in updates),
+        'body': render_body(updates) if updates else '',
+    }))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
