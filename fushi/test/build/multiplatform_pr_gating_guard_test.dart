@@ -288,6 +288,62 @@ void main() {
     );
   });
 
+  test('Linux server routes the bundled tests and their relative imports', () {
+    final ci.CiJob job = ci
+        .parseCiWorkflow('build-multiplatform.yml', workflow)
+        .jobs
+        .singleWhere((ci.CiJob j) => j.id == 'linux-server');
+    expect(
+      workflow.substring(0, workflow.indexOf('\njobs:')),
+      contains("      - '.github/scripts/server_path_filter.py'"),
+    );
+    final Set<String> checked = <String>{};
+    String? read(String name) {
+      final File file = File('../$name');
+      return file.existsSync() ? file.readAsStringSync() : null;
+    }
+
+    for (final step in job.sequence) {
+      for (final line in step.script) {
+        if (!RegExp(r'\b(?:dart|flutter) test\b').hasMatch(line)) continue;
+        final String? dir =
+            RegExp(r'\bcd (packages/[\w.-]+) &&').firstMatch(line)?.group(1) ??
+            step.workingDirectory;
+        expect(dir, startsWith('packages/'), reason: line);
+        final targets = RegExp(r'\btest/[\w./-]+\.dart\b').allMatches(line);
+        if (targets.isEmpty) {
+          expect(
+            routed('$dir/test/example_test.dart'),
+            contains('server'),
+            reason: line,
+          );
+          checked.add('$dir/test/');
+        }
+        for (final target in targets) {
+          final String file = '$dir/${target.group(0)}';
+          expect(read(file), isNotNull, reason: line);
+          checked.add(file);
+          expect(routed(file), contains('server'), reason: file);
+          for (final input in relativeImportClosure(file, read)) {
+            expect(routed(input), contains('server'), reason: input);
+          }
+        }
+      }
+    }
+    expect(
+      checked,
+      contains('packages/fushi_server/test/dictionary_host_test.dart'),
+    );
+    expect(checked.length, greaterThanOrEqualTo(6));
+    for (final file in <String>[
+      'packages/fushi_server/test/server_data_lock_test.dart',
+      'packages/fushi_server/test/support/built_cli.dart',
+      'packages/fushi_engine/test/srs/srs_optimizer_test.dart',
+    ]) {
+      expect(routed(file), isNot(contains('server')), reason: file);
+    }
+  });
+
   test(
     'desktop routes cover the complete relative appSmoke dependency graph',
     () {
