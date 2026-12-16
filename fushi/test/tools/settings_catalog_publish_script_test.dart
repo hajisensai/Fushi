@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/git_bash.dart';
 import '../helpers/dart_decl_ast.dart';
 
 /// 设置项目录同步链路（app 设置 schema → update-manifest 分支 → 官网
@@ -55,7 +56,7 @@ void main() {
     }
 
     Future<ProcessResult> publish(Directory dir, String channel) => Process.run(
-      'bash',
+      resolveBash(),
       <String>[script.path],
       workingDirectory: root.path,
       environment: <String, String>{

@@ -17,6 +17,7 @@ import '../../tool/sched/sched_local_task.dart';
 import '../../tool/sched/sched_model.dart';
 import '../../tool/sched/sched_work.dart';
 import '../../tool/test_flow/dist_plan.dart';
+import '../../tool/test_flow/git_bash.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart' show kHeavyRedExit;
 import '../../tool/test_flow/heavy_job.dart';
@@ -1838,7 +1839,7 @@ void main() {
         r'^pub_key=\$\((?:[^\n]*\\\r?\n)*[^\n]*\)\s*$',
         multiLine: true,
       ).firstMatch(script)!;
-      final ProcessResult bash = await Process.run('bash', <String>[
+      final ProcessResult bash = await Process.run(resolveBash(), <String>[
         '-c',
         '${line.group(0)!.trim()}\nprintf %s "\$pub_key"',
       ], workingDirectory: repo);
