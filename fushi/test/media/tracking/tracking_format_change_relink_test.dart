@@ -455,6 +455,15 @@ void main() {
       await db.setEpubBookCompleted(_book, DateTime(2026));
       api.searchResults = const <BangumiSubject>[
         BangumiSubject(
+          id: 999,
+          type: 1,
+          name: 'Other',
+          nameCn: '',
+          platform: '漫画',
+          episodeCount: 0,
+          volumeCount: 1,
+        ),
+        BangumiSubject(
           id: _mangaEntry,
           type: 1,
           name: '化物語',
@@ -466,8 +475,36 @@ void main() {
       ];
       site.catalogue.add(_siteManga);
 
+      final List<MediaTrackingMappingRow> stale = await service
+          .formatStaleBookLinks(_book);
+      final List<BangumiRelinkChoice> choices = await service
+          .bangumiRelinkChoices(
+            stale.singleWhere(
+              (MediaTrackingMappingRow row) =>
+                  row.provider == kTrackingProviderBangumi,
+            ),
+          );
+      expect(choices.map((BangumiRelinkChoice hit) => hit.id), <int>[
+        999,
+        _mangaEntry,
+      ]);
+      expect(api.writtenSubjectIds, isEmpty);
+      expect(
+        (await service.relinkBookAfterFormatChange(
+          _book,
+          confirmedLinks: stale,
+          bangumi: null,
+        )).replaced,
+        isEmpty,
+      );
+      expect(await service.formatStaleBookLinks(_book), stale);
+      api.searchResults = const <BangumiSubject>[];
       final BookFormatRelinkResult result = await service
-          .relinkBookAfterFormatChange(_book);
+          .relinkBookAfterFormatChange(
+            _book,
+            confirmedLinks: stale,
+            bangumi: choices.last,
+          );
       await syncAll();
 
       expect(result.replaced.toSet(), <String>{
@@ -533,7 +570,11 @@ void main() {
       await convertTo(BookFormat.epub);
 
       final BookFormatRelinkResult result = await service
-          .relinkBookAfterFormatChange(_book);
+          .relinkBookAfterFormatChange(
+            _book,
+            confirmedLinks: await service.formatStaleBookLinks(_book),
+            bangumi: null,
+          );
 
       expect(result.replaced, <String>[_siteId]);
       expect(result.linked, isEmpty);
@@ -551,7 +592,11 @@ void main() {
         offset: 1,
       );
       final BookFormatRelinkResult result = await service
-          .relinkBookAfterFormatChange(_book);
+          .relinkBookAfterFormatChange(
+            _book,
+            confirmedLinks: await service.formatStaleBookLinks(_book),
+            bangumi: null,
+          );
       expect(result.replaced, isEmpty);
       expect(
         (await linksOf(

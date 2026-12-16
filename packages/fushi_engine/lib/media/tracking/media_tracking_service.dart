@@ -263,6 +263,16 @@ final class TrackingWatchedItem {
   final DateTime? updatedAt;
 }
 
+/// A read-only search result bound to the stale link it can replace.
+final class BangumiRelinkChoice {
+  const BangumiRelinkChoice._(this._link, this._kind, this._subject);
+  final MediaTrackingMappingRow _link;
+  final TrackingKind _kind;
+  final _BangumiCandidate _subject;
+  int get id => _subject.id;
+  String get name => _subject.displayName;
+}
+
 /// What [MediaTrackingService.relinkBookAfterFormatChange] did: the sites
 /// whose stale link was removed ([replaced], provider ids) and those of them
 /// that have a link for the book's kind again ([linked]).
@@ -4022,27 +4032,85 @@ class MediaTrackingService {
   Future<List<MediaTrackingMappingRow>> formatStaleBookLinks(String bookKey) =>
       _repository.formatStaleBookMappings(bookKey: bookKey);
 
-  /// Links [bookKey] again as the kind its format now has, because the user
-  /// confirmed it (the format changed after it was linked, BUG-1318).
-  ///
-  /// The stale links are removed with their chapter companions and whatever
-  /// they still had queued. Nothing is taken back from the sites: what the
-  /// old entries were sent stays there. Then the book is linked the way a
-  /// book read for the first time is — Bangumi's own title match when the
-  /// stale link was Bangumi's, the other sites by id and by title — and the
-  /// current progress goes to every site that got a link.
-  ///
-  /// A site with no sure match is left without a link (`linked` does not
-  /// name it): the book is then listed as not linked, for the user to link
-  /// by hand. Unlike [unlinkBook] nothing here is remembered as "removed by
-  /// the user".
-  Future<BookFormatRelinkResult> relinkBookAfterFormatChange(
-    String bookKey,
+  static BookLinkPlan _bangumiBookPlan(
+    BookFormat format,
+    _PreparedTrackingTitle prepared,
+    _BangumiCandidate subject,
+  ) {
+    final bool byVolume =
+        format.isPagedImageBook ||
+        prepared.volumeNumber != null ||
+        subject.volumeCount > 1;
+    // PDFs count as one volume regardless of the number in the file name.
+    return (
+      mode: byVolume
+          ? TrackingProgressMode.volume
+          : TrackingProgressMode.chapter,
+      offset: format == BookFormat.pdf
+          ? 1
+          : (byVolume ? (prepared.volumeNumber ?? 1) : 0),
+    );
+  }
+
+  /// Search only. Never remove the old link or send progress during preview.
+  Future<List<BangumiRelinkChoice>> bangumiRelinkChoices(
+    MediaTrackingMappingRow link,
   ) async {
-    final List<MediaTrackingMappingRow> stale = await _repository
-        .formatStaleBookMappings(bookKey: bookKey);
-    if (stale.isEmpty) {
-      return (replaced: const <String>[], linked: const <String>[]);
+    final EpubBookRow? book = await _repository.loadBook(link.mediaKey);
+    if (!isOn ||
+        book == null ||
+        link.provider != kTrackingProviderBangumi ||
+        await _isIgnored(TrackingMediaType.book, link.mediaKey)) {
+      return const <BangumiRelinkChoice>[];
+    }
+    final TrackingKind kind = trackingKindForBookFormat(
+      BookFormat.parseOrEpub(book.format),
+    );
+    if (!_bangumiAcceptsKind(kind)) return const <BangumiRelinkChoice>[];
+    return <BangumiRelinkChoice>[
+      for (final _BangumiCandidate hit in await _searchBangumi(
+        keyword: _prepareTrackingTitle(book.title).query,
+        kind: kind,
+      ))
+        if (hit.kindFits) BangumiRelinkChoice._(link, kind, hit),
+    ];
+  }
+
+  /// Replace only the links the user saw. Bangumi needs an explicit entry,
+  /// since the same title can name several works of the new kind.
+  Future<BookFormatRelinkResult> relinkBookAfterFormatChange(
+    String bookKey, {
+    required List<MediaTrackingMappingRow> confirmedLinks,
+    required BangumiRelinkChoice? bangumi,
+  }) async {
+    const BookFormatRelinkResult unchanged = (
+      replaced: <String>[],
+      linked: <String>[],
+    );
+    final EpubBookRow? book = await _repository.loadBook(bookKey);
+    if (!isOn ||
+        book == null ||
+        await _isIgnored(TrackingMediaType.book, bookKey)) {
+      return unchanged;
+    }
+    final TrackingKind kind = trackingKindForBookFormat(
+      BookFormat.parseOrEpub(book.format),
+    );
+    final List<MediaTrackingMappingRow> stale = await formatStaleBookLinks(
+      bookKey,
+    );
+    if (stale.isEmpty || stale.length != confirmedLinks.length) {
+      return unchanged;
+    }
+    for (final MediaTrackingMappingRow row in stale) {
+      if (!confirmedLinks.contains(row)) return unchanged;
+      if (row.provider == kTrackingProviderBangumi &&
+          (bangumi == null ||
+              bangumi._link != row ||
+              bangumi._kind != kind ||
+              !_bangumiAcceptsKind(kind))) {
+        return unchanged;
+      }
     }
     for (final MediaTrackingMappingRow row in stale) {
       await _repository.deleteMapping(row.id);
@@ -4063,23 +4131,23 @@ class MediaTrackingService {
       _autoMappingErrors.remove(key);
     }
     _statusRevision.value++;
-    final EpubBookRow? book = await _repository.loadBook(bookKey);
-    if (!isOn ||
-        book == null ||
-        await _isIgnored(TrackingMediaType.book, bookKey)) {
-      return (replaced: replaced, linked: const <String>[]);
-    }
-    if (replaced.contains(kTrackingProviderBangumi) &&
-        _bangumiAcceptsKind(
-          trackingKindForBookFormat(BookFormat.parseOrEpub(book.format)),
-        )) {
-      final MediaTrackingMappingRow? mapping = await _ensureAutoBookMapping(
-        bookKey,
+    if (bangumi != null && replaced.contains(kTrackingProviderBangumi)) {
+      final _BangumiCandidate subject = bangumi._subject;
+      final BookLinkPlan plan = _bangumiBookPlan(
+        BookFormat.parseOrEpub(book.format),
+        _prepareTrackingTitle(book.title),
+        subject,
       );
-      if (mapping != null) {
-        await _enqueueCurrentProgress(mapping);
-        _requestSync();
-      }
+      await saveManualMappingAndSync(
+        mediaType: TrackingMediaType.book,
+        mediaKey: bookKey,
+        mediaTitle: book.title,
+        kind: kind,
+        subjectId: subject.id,
+        subjectName: subject.displayName,
+        progressMode: plan.mode,
+        progressOffset: plan.offset,
+      );
     }
     await refreshBookLinks(bookKey);
     _statusRevision.value++;
@@ -4317,10 +4385,7 @@ class MediaTrackingService {
           kind,
         );
         if (subject == null) return null;
-        final bool trackAsVolume =
-            format.isPagedImageBook ||
-            prepared.volumeNumber != null ||
-            subject.volumeCount > 1;
+        final BookLinkPlan plan = _bangumiBookPlan(format, prepared, subject);
         return _saveAutoLink(
           mediaType: TrackingMediaType.book,
           mediaKey: bookKey,
@@ -4328,14 +4393,8 @@ class MediaTrackingService {
           kind: kind,
           subjectId: subject.id,
           subjectName: subject.displayName,
-          progressMode: trackAsVolume
-              ? TrackingProgressMode.volume
-              : TrackingProgressMode.chapter,
-          // 用户选择的 PDF 口径是“一本算一卷”：文件名即使带“第 3 卷”也不能据此
-          // 推断前两卷已读。漫画仍保留卷号识别；手动映射的 offset 也不会被自动路径覆盖。
-          progressOffset: format == BookFormat.pdf
-              ? 1
-              : (trackAsVolume ? (prepared.volumeNumber ?? 1) : 0),
+          progressMode: plan.mode,
+          progressOffset: plan.offset,
         );
       },
     );

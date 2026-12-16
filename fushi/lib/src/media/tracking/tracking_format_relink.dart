@@ -18,7 +18,10 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/tracking/media_tracking_labels.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi_engine/media/tracking/media_tracking_repository.dart'
+    show kTrackingProviderBangumi;
 import 'package:fushi_core/fushi_core.dart' show MediaTrackingMappingRow;
 import 'package:fushi_engine/media/tracking/book_tracking_link.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
@@ -43,14 +46,58 @@ Future<bool> confirmTrackingRelinkAfterFormatChange({
   String sitesOf(Iterable<String> providerIds) =>
       providerIds.toSet().map(service.siteNameOf).join(' · ');
   final String now = trackingKindLabel(book.kind.value);
+  BangumiRelinkChoice? bangumi;
+  for (final MediaTrackingMappingRow link in stale) {
+    if (link.provider != kTrackingProviderBangumi) continue;
+    final List<BangumiRelinkChoice> choices;
+    try {
+      choices = await service.bangumiRelinkChoices(link);
+    } catch (error, stack) {
+      ErrorLogService.instance.log('TrackingRelink.search', error, stack);
+      if (context.mounted) {
+        FushiToast.show(
+          msg: t.media_tracking_track_search_failed,
+          severity: ToastSeverity.warning,
+        );
+      }
+      return false;
+    }
+    if (!context.mounted) return false;
+    if (choices.isEmpty) {
+      FushiToast.show(
+        msg: t.media_tracking_retry_no_match,
+        severity: ToastSeverity.warning,
+      );
+      return false;
+    }
+    bangumi = await showFushiChoiceDialog<BangumiRelinkChoice>(
+      context: context,
+      title: t.media_tracking_format_changed_relink,
+      message: '${book.title} · ${service.siteNameOf(link.provider)} · $now',
+      options: <FushiChoiceOption<BangumiRelinkChoice>>[
+        for (final BangumiRelinkChoice choice in choices)
+          FushiChoiceOption<BangumiRelinkChoice>(
+            value: choice,
+            label: choice.name,
+            subtitle: '#${choice.id}',
+          ),
+      ],
+    );
+    if (bangumi == null || !context.mounted) return false;
+  }
+  if (!context.mounted) return false;
   final bool confirmed = await showFushiConfirmDialog(
     context: context,
     title: t.media_tracking_format_changed_title,
     message: t.media_tracking_format_changed_message(
       title: book.title,
-      sites: sitesOf(<String>[
-        for (final MediaTrackingMappingRow link in stale) link.provider,
-      ]),
+      sites: <String>[
+        for (final MediaTrackingMappingRow link in stale)
+          if (link.provider == kTrackingProviderBangumi && bangumi != null)
+            '${service.siteNameOf(link.provider)} → ${bangumi.name} (#${bangumi.id})'
+          else
+            service.siteNameOf(link.provider),
+      ].join(' · '),
       was: <String>{
         for (final MediaTrackingMappingRow link in stale)
           trackingKindLabel(link.kind),
@@ -63,7 +110,11 @@ Future<bool> confirmTrackingRelinkAfterFormatChange({
   );
   if (!confirmed) return false;
   final BookFormatRelinkResult result = await service
-      .relinkBookAfterFormatChange(bookKey);
+      .relinkBookAfterFormatChange(
+        bookKey,
+        confirmedLinks: stale,
+        bangumi: bangumi,
+      );
   if (result.replaced.isEmpty) return false;
   FushiToast.show(
     msg: result.linked.isEmpty
