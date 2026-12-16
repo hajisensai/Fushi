@@ -1173,7 +1173,7 @@ void main() {
           // Resolve the optional producer before checking its identity and needs.
           final String artifact =
               source ==
-                  r"${{ needs.host-test-libs.result == 'success' && 'host-test-libs-linux-x64' || '' }}"
+                  r"${{ needs.plan.outputs.packages == 'true' && 'host-test-libs-linux-x64' || '' }}"
               ? 'host-test-libs-linux-x64'
               : source;
           // 只下载的 job：同一条 workflow 里得有一个用同一个 action、同样的 server 取值上传这份

@@ -95,13 +95,15 @@ void main() {
         r"""!cancelled() && needs.plan.result == 'success' &&
           needs.plan.outputs.full == 'false' && needs.plan.outputs.relevant == 'true' &&
           ((needs.plan.outputs.packages == 'false' && needs.host-test-libs.result == 'skipped') ||
-           (needs.plan.outputs.packages == 'true' && needs.host-test-libs.result == 'success'))""",
+           (needs.plan.outputs.packages == 'true' &&
+            (needs.host-test-libs.result == 'success' ||
+             (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true'))))""",
       ),
     );
     expect(
       affected,
       contains(
-        r"from-artifact: ${{ needs.host-test-libs.result == 'success' && 'host-test-libs-linux-x64' || '' }}",
+        r"from-artifact: ${{ needs.plan.outputs.packages == 'true' && 'host-test-libs-linux-x64' || '' }}",
       ),
     );
     expect(affected, contains("steps.hostlibs.outcome == 'success'"));
@@ -435,13 +437,28 @@ void main() {
       expect(gate, contains('result not in ("success", "skipped")'));
       expect(gate, contains('sys.exit(1)'));
     });
-    test('仅全量命中且上传成功的缓存可以替代独立备库', () {
+    test('全量或包快门仅在命中且上传成功后替代独立备库', () {
       final CiStep warm = stepOf(
         'plan',
-        'Share a verified host cache hit with the full suite',
+        'Share a verified host cache hit across test jobs',
       );
       expect(warm.id, 'warm');
-      expect(warm.condition, contains("steps.decide.outputs.full == 'true'"));
+      expect(
+        warm.condition,
+        contains(
+          "(steps.decide.outputs.full == 'true' || steps.decide.outputs.packages == 'true')",
+        ),
+      );
+      final CiStep checkout = stepOf(
+        'plan',
+        'Check out timing and host cache inputs',
+      );
+      expect(
+        checkout.condition,
+        contains(
+          "steps.decide.outputs.full == 'true' || (steps.decide.outputs.packages == 'true' && steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true)",
+        ),
+      );
       expect(
         warm.condition,
         contains("steps.relevant.outputs.relevant == 'true'"),
@@ -477,7 +494,7 @@ void main() {
       expect(
         job('ci-required'),
         contains(
-          "needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true' && needs.plan.outputs.full == 'true'",
+          "needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true')",
         ),
       );
     });

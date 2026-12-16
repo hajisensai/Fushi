@@ -270,7 +270,7 @@ jobs:
     # + 本轮事件日志」合成新表传成 suite-timings 产物；这里只在全量时**选一次**最新那份的 id，
     # 交给每个分片按 id 下载同一份（产物不可变，各片分区一致）；一份都没有就全体用入库表兜底。
     - name: Check out timing and host cache inputs
-      if: ${{ success() && steps.decide.outputs.full == 'true' }}
+      if: ${{ success() && (steps.decide.outputs.full == 'true' || (steps.decide.outputs.packages == 'true' && steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true)) }}
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
         ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
@@ -304,11 +304,11 @@ jobs:
         READ_ONLY: ${{ github.event.pull_request.head.repo.fork == true && '--read-only' || '' }}
       run: dart fushi/tool/unit_status_ci.dart resolve "--picked=$PICKED" $READ_ONLY
 
-    # Reuse the plan runner only for a full run. A miss never compiles here.
+    # Reuse the plan runner when multiple jobs need the same libraries. A miss never compiles here.
     # Stage the verified files once so later cache eviction cannot fan out builds.
-    - name: Share a verified host cache hit with the full suite
+    - name: Share a verified host cache hit across test jobs
       id: warm
-      if: ${{ success() && steps.decide.outputs.full == 'true' && steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true }}
+      if: ${{ success() && (steps.decide.outputs.full == 'true' || steps.decide.outputs.packages == 'true') && steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true }}
       uses: ./.github/actions/host-test-libs
       with:
         restore-only: 'true'
@@ -1206,7 +1206,9 @@ jobs:
       ${{ !cancelled() && needs.plan.result == 'success' &&
           needs.plan.outputs.full == 'false' && needs.plan.outputs.relevant == 'true' &&
           ((needs.plan.outputs.packages == 'false' && needs.host-test-libs.result == 'skipped') ||
-           (needs.plan.outputs.packages == 'true' && needs.host-test-libs.result == 'success')) }}
+           (needs.plan.outputs.packages == 'true' &&
+            (needs.host-test-libs.result == 'success' ||
+             (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true')))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -1266,7 +1268,7 @@ jobs:
       id: hostlibs
       uses: ./.github/actions/host-test-libs
       with:
-        from-artifact: ${{ needs.host-test-libs.result == 'success' && 'host-test-libs-linux-x64' || '' }}
+        from-artifact: ${{ needs.plan.outputs.packages == 'true' && 'host-test-libs-linux-x64' || '' }}
         rust-cache: 'true'
 
     # pre_push_check 从仓库根跑 `dart run packages/fushi_lints/tool/gate.dart --list-mounts`
@@ -1389,7 +1391,7 @@ jobs:
           needs.browser-extension.result == 'success' &&
           (needs.merge-permission.result == 'success' || (needs.merge-permission.result == 'skipped' && github.event_name != 'pull_request')) &&
           (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
-          (needs.host-test-libs.result == 'success' || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true' && needs.plan.outputs.full == 'true') || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.host-test-libs.result == 'skipped' && !(needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true'))) &&
+          (needs.host-test-libs.result == 'success' || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true')) || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.host-test-libs.result == 'skipped' && !(needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true'))) &&
           (needs.package-tests.result == 'success' || (needs.package-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.package-tests.result == 'skipped' && needs.plan.outputs.packages != 'true')) &&
           (needs.unit-tests.result == 'success' || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.full != 'true') || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
           (needs.affected-tests.result == 'success' || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.full != 'false') || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) }}
