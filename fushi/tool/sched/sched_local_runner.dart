@@ -24,7 +24,7 @@ import '../test_flow/heavy_budget.dart' show kDefaultTestConcurrency;
 import '../test_flow/host_native_libs.dart';
 import '../test_flow/step_processes.dart';
 import '../test_flow/suite_load_stall.dart'
-    show SuiteLoadGuard, kSuiteLoadStallLimit, loadStallMessage;
+    show SuiteLoadGuard, loadsSuitesOneByOne, loadStallMessage;
 import 'sched_proc.dart'
     show
         DistWorkerStalled,
@@ -310,6 +310,7 @@ class SchedLocalRunner implements SchedLocalExecutor {
           // is ended here and the batch counts as an infrastructure failure
           // (the scheduler runs its suites again, elsewhere if it can).
           watchLoad: !dart,
+          recoverFailedLoads: !coverage && loadsSuitesOneByOne(args),
         );
         if (covFile != null && covFile.existsSync()) {
           lcov.add(covFile.readAsStringSync());
@@ -605,6 +606,7 @@ class _LocalBatch implements SchedLocalBatch {
     required Duration timeout,
     bool echo = false,
     bool watchLoad = false,
+    bool recoverFailedLoads = false,
   }) async {
     _process = process;
     if (cancelled) unawaited(_processes.end(process));
@@ -614,11 +616,13 @@ class _LocalBatch implements SchedLocalBatch {
     // Followed through the JSON reporter on stdout, with this batch's job's
     // CPU time (test_flow/suite_load_stall.dart); where the OS keeps none for
     // a tree (POSIX): nothing is judged.
-    final SuiteLoadGuard? load = watchLoad
+    late final SuiteLoadGuard? load;
+    load = watchLoad
         ? SuiteLoadGuard(
+            recoverFailedLoads: recoverFailedLoads,
             onStall: (List<String> suites) {
               request.stderrLog.writeln(
-                loadStallMessage(suites, kSuiteLoadStallLimit),
+                loadStallMessage(suites, load!.stalledAfter),
               );
               unawaited(_processes.end(process));
             },

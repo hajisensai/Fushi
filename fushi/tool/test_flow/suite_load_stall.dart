@@ -48,6 +48,9 @@ class SuiteLoadWatch {
   final Map<int, String> _suitePaths = <int, String>{};
   final Map<int, int> _testSuite = <int, int>{};
   final Map<int, String> _loadingTests = <int, String>{};
+  final Set<int> _active = <int>{};
+  final Set<int> _failedLoads = <int>{};
+  bool _reportedDone = false;
   final Map<int, int> _expected = <int, int>{};
   final Map<int, int> _done = <int, int>{};
 
@@ -80,6 +83,7 @@ class SuiteLoadWatch {
         final Object? test = event['test'];
         if (test is! Map<String, Object?> || test['id'] is! int) return;
         final int id = test['id']! as int;
+        _active.add(id);
         final int? suite = test['suiteID'] as int?;
         if (suite != null) _testSuite[id] = suite;
         final String name = '${test['name']}';
@@ -87,15 +91,36 @@ class SuiteLoadWatch {
           _loadingTests[id] =
               _suitePaths[suite] ?? name.substring('loading '.length);
         }
+      case 'error':
+        final Object? id = event['testID'];
+        if (id is int &&
+            event['isFailure'] == false &&
+            _loadingTests.containsKey(id) &&
+            !_expected.containsKey(_testSuite[id])) {
+          _failedLoads.add(id);
+        }
+      case 'done':
+        _reportedDone = true;
       case 'testDone':
         final Object? id = event['testID'];
         if (id is! int) return;
+        _active.remove(id);
+        _failedLoads.remove(id);
         if (_loadingTests.remove(id) != null) return;
         if (event['hidden'] == true) return;
         final int? suite = _testSuite[id];
         if (suite != null) _done[suite] = (_done[suite] ?? 0) + 1;
     }
   }
+
+  /// A failed loader can leave its stream open forever. A still-running
+  /// test, a second loader without an error or a partially run group means
+  /// we cannot infer that only broken loaders remain.
+  bool get _onlyFailedLoads =>
+      !_reportedDone &&
+      _active.isNotEmpty &&
+      _active.every(_failedLoads.contains) &&
+      _expected.entries.every((e) => (_done[e.key] ?? 0) == e.value);
 
   /// The run's tree did CPU work ([SuiteLoadGuard] reads it): a sign of
   /// life like an event.
@@ -219,6 +244,7 @@ class SuiteLoadGuard {
     SuiteLoadWatch? watch,
     Duration every = const Duration(seconds: 10),
     bool enabled = true,
+    this.recoverFailedLoads = false,
   }) : watch = watch ?? SuiteLoadWatch(),
        _cpuTime = cpuTime,
        _onStall = onStall {
@@ -229,6 +255,11 @@ class SuiteLoadGuard {
   }
 
   final SuiteLoadWatch watch;
+
+  /// Only the scheduler's per-file runner can recover unfinished files.
+  final bool recoverFailedLoads;
+  Duration? _stalledAfter;
+  Duration get stalledAfter => _stalledAfter ?? watch.limit;
   final Duration? Function()? _cpuTime;
   final void Function(List<String> suites) _onStall;
   Timer? _timer;
@@ -243,9 +274,13 @@ class SuiteLoadGuard {
     if (_timer == null || stalledSuites != null) return;
     final Duration? cpu = _cpuTime!();
     // Unreadable right now: no verdict on this look.
-    if (cpu == null) return;
+    if (cpu == null) {
+      _cpuMark = null;
+      return;
+    }
     final Duration? mark = _cpuMark;
     final DateTime now = watch.now;
+    bool failedLoadIdle = false;
     if (mark == null || cpu < mark) {
       _cpuMark = cpu;
       _cpuMarkAt = now;
@@ -254,12 +289,21 @@ class SuiteLoadGuard {
       _cpuMark = cpu;
       _cpuMarkAt = now;
     } else if (now.difference(_cpuMarkAt) >= kSuiteLoadWorkWindow) {
+      // The entire measured idle window must follow the last event. A
+      // loader may have failed minutes before other suites finish.
+      failedLoadIdle =
+          recoverFailedLoads &&
+          watch._onlyFailedLoads &&
+          !_cpuMarkAt.isBefore(watch._lastEvent);
       // Less than the threshold in a whole window: not work. Start the
       // next window, so that trickles do not add up over minutes.
       _cpuMark = cpu;
       _cpuMarkAt = now;
     }
-    final List<String> suites = watch.stalled();
+    final List<String> suites = failedLoadIdle
+        ? watch.loading
+        : watch.stalled();
+    if (failedLoadIdle) _stalledAfter = kSuiteLoadWorkWindow;
     if (suites.isEmpty) return;
     stalledSuites = suites;
     _onStall(suites);
