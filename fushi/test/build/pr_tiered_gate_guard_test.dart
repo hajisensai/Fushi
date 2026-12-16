@@ -388,6 +388,34 @@ void main() {
       expect(gate, contains('result not in ("success", "skipped")'));
       expect(gate, contains('sys.exit(1)'));
     });
+    test('主机测试库和所有消费者使用同一提交，不能把基线的 ABI 交给旧绑定', () {
+      final CiWorkflow wf = parseCiWorkflow('main.yml', mainWorkflow);
+      for (final String id in <String>[
+        'host-test-libs',
+        'unit-tests',
+        'affected-tests',
+        'package-tests',
+      ]) {
+        final CiJob target = wf.jobs.singleWhere((CiJob j) => j.id == id);
+        final CiStep checkout = target.sequence.singleWhere(
+          (CiStep step) => step.uses?.startsWith('actions/checkout@') ?? false,
+        );
+        expect(
+          checkout.inputs['ref'],
+          r"${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}",
+          reason: id,
+        );
+        expect(checkout.inputs['persist-credentials'], 'false', reason: id);
+        expect(
+          target.sequence.any(
+            (CiStep step) => step.uses == './.github/actions/host-test-libs',
+          ),
+          isTrue,
+          reason: id,
+        );
+      }
+    });
+
     test(
       'analysis and Android verification never wait for host test libraries',
       () {

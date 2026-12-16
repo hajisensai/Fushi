@@ -287,6 +287,8 @@ jobs:
   # 多个消费者时只编一次、以 workflow artifact 交给下游（artifact 不占 Actions 缓存配额）。编哪些库、测试构建带
   # 哪些 cargo feature、给测试导出哪些环境变量，全由 .github/actions/host-test-libs 读登记表决定，
   # 这里和下游 job 都不列库名。
+  # Match the checkout used for unit status. Otherwise a newer base may
+  # produce a shared library with an ABI the PR bindings cannot load.
   host-test-libs:
     needs: [plan]
     # Only shared libraries need a separate producer and artifact.
@@ -295,6 +297,9 @@ jobs:
     timeout-minutes: 30
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
+        persist-credentials: false
     - name: Build the host test libraries (native/crates.json)
       if: ${{ success() }}
       uses: ./.github/actions/host-test-libs
@@ -344,6 +349,9 @@ jobs:
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       id: checkout
+      with:
+        ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
+        persist-credentials: false
     - name: Fetch vendored binaries
       if: ${{ success() }}
       uses: ./.github/actions/fetch-vendored-binaries
@@ -1193,6 +1201,9 @@ jobs:
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       id: checkout
+      with:
+        ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
+        persist-credentials: false
     - name: Fetch vendored binaries
       if: ${{ success() }}
       uses: ./.github/actions/fetch-vendored-binaries
