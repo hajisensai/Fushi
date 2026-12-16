@@ -125,6 +125,34 @@ void main() {
     expect(fullFn[0], contains('echo "packages=true"'));
   });
 
+  test('仅主机测试和 Jammy 工具链变更不编 APK，Android 输入仍全量', () {
+    RegExp trigger(String name) =>
+        RegExp(RegExp(r"pattern='([^']+)'").firstMatch(job(name))![1]!);
+    final RegExp plan = trigger('plan');
+    final RegExp r8 = trigger('build');
+    for (final String dir in <String>['host-test-libs', 'jammy-gcc14']) {
+      final String path = '.github/actions/$dir/action.yml';
+      expect(plan.hasMatch(path), isTrue, reason: path);
+      expect(r8.hasMatch(path), isFalse, reason: path);
+      expect(job('build'), isNot(contains('uses: ./.github/actions/$dir\n')));
+    }
+    for (final String path in <String>[
+      '.github/actions/host-test-libs-android/action.yml',
+      '.github/actions/android-native-libs/action.yml',
+      '.github/actions/native-store-names/names.sh',
+      '.github/actions/new-action/action.yml',
+      '.github/workflows/main.yml',
+      'tool/native_crates.py',
+      'native/crates.json',
+      'fushi/android/app/build.gradle',
+      'packages/example/android/src/Main.kt',
+      'pubspec.lock',
+    ]) {
+      expect(plan.hasMatch(path), isTrue, reason: path);
+      expect(r8.hasMatch(path), isTrue, reason: path);
+    }
+  });
+
   test('plan 的全量 pattern 是 R8 门 pattern 的超集', () {
     // build job 的 R8 / JVM 步骤按 steps.r8 的 pattern 决定跑不跑；R8 门命中的改动面（Android / 原生 /
     // 插件 / pubspec）选测看不全，必须判全量。（Android 的 .so 由同一个门下的 android-native-libs 备，

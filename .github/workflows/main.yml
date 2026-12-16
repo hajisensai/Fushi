@@ -213,7 +213,7 @@ jobs:
         [ "$(wc -l <<< "$changed")" -lt 3000 ] || full "changed-file list may be truncated"
         # Standalone native test sources are not linked into the app.
         # Keep this PCRE compatible with local_gate.dart's RegExp.
-        pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$)|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/vendored_binaries\.(json|py)$|\.github/workflows/main\.yml$|\.github/actions/|tool/|fushi/tool/|fushi/dart_test\.yaml$|fushi/analysis_options\.yaml$|fushi/test/flutter_test_config\.dart$|docs/agent/fast-workflow\.md$)'
+        pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$)|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/main\.yml$|\.github/actions/(?!host-test-libs/|jammy-gcc14/)|\.github/actions/(host-test-libs|jammy-gcc14)/|tool/|fushi/tool/|fushi/dart_test\.yaml$|fushi/analysis_options\.yaml$|fushi/test/flutter_test_config\.dart$|docs/agent/fast-workflow\.md$)'
         if hit="$(grep -m1 -P "$pattern" <<< "$changed")"; then
           full "changed $hit (native / Android / plugin set / test infrastructure)"
         elif [ "$?" -ne 1 ]; then
@@ -743,7 +743,8 @@ jobs:
         fi
         # Standalone native test sources are not linked into the app.
         # Keep this PCRE compatible with local_gate.dart's RegExp.
-        pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$)|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/vendored_binaries\.(json|py)$|\.github/workflows/main\.yml$|\.github/actions/)'
+        # Host-only and Jammy compiler actions do not feed the APK. Keep unknown actions in scope.
+        pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$)|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/main\.yml$|\.github/actions/(?!host-test-libs/|jammy-gcc14/))'
         if grep -qP "$pattern" <<< "$changed" || [ "$?" -ne 1 ]; then
           echo "needed=true" >> "$GITHUB_OUTPUT"
         else
