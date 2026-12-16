@@ -1156,13 +1156,11 @@ class ReaderFushiSource extends ReaderMediaSource {
           OnlineMangaLibraryEntry.tryParse(bookRow.sourceMetadata) != null;
       if (keepFiles) {
         try {
-          final EpubBookRow relocated =
-              await OnlineMangaLibraryService.relocateBookDirectory(
-                db,
-                bookRow,
-                layout: await DownloadRoot.current(),
-              );
-          await writeOnlineMangaShelfSidecar(relocated);
+          await OnlineMangaLibraryService.relocateBookDirectory(
+            db,
+            bookRow,
+            layout: await DownloadRoot.current(),
+          );
         } on StorageReadonlyException {
           // 只读不是「删除失败」：原样交给调用面按只读提示 / 回包。
           rethrow;
@@ -1174,17 +1172,6 @@ class ReaderFushiSource extends ReaderMediaSource {
           );
           return DeleteBookResult.failure(e.toString());
         }
-      }
-
-      if (deleteStatistics) {
-        await deleteBookStatistics(
-          db: db,
-          title: bookRow?.title ?? srt!.title,
-          mediaKeys: <String>[
-            bookKey,
-            for (final SrtBook book in srtBooks) book.uid,
-          ],
-        );
       }
 
       // 跨端删除墓碑键：两端键不同的书写**对端键**（BUG-3443 同类）——经互联收下的
@@ -1204,7 +1191,26 @@ class ReaderFushiSource extends ReaderMediaSource {
 
       // TODO-1195 part B: a user shelf delete records a tombstone so a later
       // backup MERGE import never resurrects this book from an old backup.
-      final int deletedRows = await db.deleteEpubBook(bookKey, tombstone: true);
+      // 保留下载时，最终侧车与删行必须是同一事务。刷新先完成就读最新行；
+      // 删行先完成，后来的刷新读不到行，不得再把旧快照写回去。
+      Future<int> removeRow() async {
+        if (deleteStatistics) {
+          await deleteBookStatistics(
+            db: db,
+            title: bookRow?.title ?? srt!.title,
+            mediaKeys: <String>[
+              bookKey,
+              for (final SrtBook book in srtBooks) book.uid,
+            ],
+          );
+        }
+
+        return db.deleteEpubBook(bookKey, tombstone: true);
+      }
+
+      final int deletedRows = keepFiles
+          ? await removeOnlineMangaKeepingDownloads(db, bookKey, removeRow)
+          : await removeRow();
 
       // 删除传播（显式确认式）：仅当用户在删除弹窗选「同步删除」(syncEverywhere) 才记
       // 一条 sync 删除墓碑，供同步时发布到远端标记、其他设备逐条确认后也删。keepLocalOnly

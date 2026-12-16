@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
@@ -51,9 +52,10 @@ class OnlineMangaShelfSidecar {
   /// 读侧车；文件缺失 / 畸形 / 描述符解析不出 → null（调用方当「无法重建」）。
   static Future<OnlineMangaShelfSidecar?> read(String bookDir) async {
     final File file = onlineMangaShelfSidecarFile(bookDir);
-    if (!await file.exists()) return null;
     try {
-      final Object? decoded = jsonDecode(await file.readAsString());
+      final String? content = await readAtomicallyWrittenTextFileIfExists(file);
+      if (content == null) return null;
+      final Object? decoded = jsonDecode(content);
       if (decoded is! Map<String, Object?>) return null;
       final Object? bookKey = decoded['bookKey'];
       final Object? title = decoded['title'];
@@ -113,24 +115,51 @@ class OnlineMangaShelfSidecar {
   };
 }
 
-/// 把 [row] 的书架字段写进它书目录里的侧车（原子写）。
-///
-/// 非在线漫画行、书目录不存在时什么都不做（不为写侧车凭空建目录）。写失败抛
-/// [FileSystemException]，由调用方决定是报错（删书保留文件）还是记日志（刷新）。
-Future<void> writeOnlineMangaShelfSidecar(EpubBookRow row) async {
-  final OnlineMangaShelfSidecar? sidecar = OnlineMangaShelfSidecar.fromRow(row);
-  if (sidecar == null) return;
-  if (rootRegistry.localPathOrEmpty(row.extractDir).isEmpty ||
-      !await Directory(
-        rootRegistry.localPathOrEmpty(row.extractDir),
-      ).exists()) {
+/// 所有写者都在同一个库事务内重新取行并落盘，不接受从事务外带来的旧快照。
+/// 后到的刷新若碰上已经移出的书，直接退出；移出时由外层事务覆盖到删行。
+Future<void> writeOnlineMangaShelfSidecar(
+  FushiDatabase database,
+  String bookKey, {
+  bool onlyIfMissing = false,
+}) => database.transaction(
+  () => _writeLatest(database, bookKey, onlyIfMissing: onlyIfMissing),
+);
+
+/// 写最终侧车与移出书架串行化。落盘失败时不删统计、书架行或已下载章节。
+Future<int> removeOnlineMangaKeepingDownloads(
+  FushiDatabase database,
+  String bookKey,
+  Future<int> Function() removeRow,
+) => database.transaction(() async {
+  await _writeLatest(database, bookKey, requireRecoverable: true);
+  return removeRow();
+});
+
+Future<void> _writeLatest(
+  FushiDatabase database,
+  String bookKey, {
+  bool onlyIfMissing = false,
+  bool requireRecoverable = false,
+}) async {
+  final EpubBookRow? row = await database.getEpubBook(bookKey);
+  if (row == null) {
+    if (requireRecoverable) throw StateError('Manga already removed: $bookKey');
     return;
   }
-  final File target = onlineMangaShelfSidecarFile(
-    rootRegistry.localPathOrEmpty(row.extractDir),
-  );
-  final File temporary = File('${target.path}.tmp');
-  await temporary.writeAsString(jsonEncode(sidecar.toJson()), flush: true);
-  if (await target.exists()) await target.delete();
-  await temporary.rename(target.path);
+  final OnlineMangaShelfSidecar? sidecar = OnlineMangaShelfSidecar.fromRow(row);
+  final String directory = rootRegistry.localPathOrEmpty(row.extractDir);
+  if (sidecar == null ||
+      directory.isEmpty ||
+      !await Directory(directory).exists()) {
+    if (requireRecoverable) {
+      throw FileSystemException(
+        'Cannot preserve online manga before removal',
+        directory,
+      );
+    }
+    return;
+  }
+  final File target = onlineMangaShelfSidecarFile(directory);
+  if (onlyIfMissing && await target.exists()) return;
+  await writeTextFileAtomically(target, jsonEncode(sidecar.toJson()));
 }

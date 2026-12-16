@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:drift/drift.dart';
 import 'package:path/path.dart' as p;
 
@@ -179,7 +180,7 @@ class OnlineMangaLibraryService {
     final File placeholder = File(
       p.join(directory.path, MangaStorage.kMangaJsonFileName),
     );
-    await _writeAtomic(placeholder, '{"pages":[]}');
+    await writeTextFileAtomically(placeholder, '{"pages":[]}');
 
     final String? coverPath = await _fetchCoverInto(directory, entry);
 
@@ -545,7 +546,7 @@ class OnlineMangaLibraryService {
             rootRegistry.localPathOrEmpty(row.extractDir),
           ).exists() ||
           !await Directory(target).exists()) {
-        await _ensureSidecar(row);
+        await _writeSidecarLogged(database, row.bookKey, onlyIfMissing: true);
         return row;
       }
       // 行指着一个已经不存在的下载根位置、而当前根里有这本书：下载根迁移在
@@ -574,7 +575,7 @@ class OnlineMangaLibraryService {
       p.join(target, MangaStorage.kMangaJsonFileName),
     );
     if (!await placeholder.exists()) {
-      await _writeAtomic(placeholder, '{"pages":[]}');
+      await writeTextFileAtomically(placeholder, '{"pages":[]}');
     }
     await database.updateEpubBookContentPaths(
       row.bookKey,
@@ -585,7 +586,7 @@ class OnlineMangaLibraryService {
         row.copyWith(
           extractDir: Value<StoredPath?>(rootRegistry.toStored(target)),
         );
-    await _writeSidecarLogged(current);
+    await _writeSidecarLogged(database, current.bookKey);
     return current;
   }
 
@@ -608,19 +609,17 @@ class OnlineMangaLibraryService {
     await EpubStorage.deleteBookDir(directory);
   }
 
-  /// 侧车缺失时补写（下载根里每部在线漫画都要能被「重新入库」认出来）。
-  static Future<void> _ensureSidecar(EpubBookRow row) async {
-    if (await onlineMangaShelfSidecarFile(
-      rootRegistry.localPathOrEmpty(row.extractDir),
-    ).exists()) {
-      return;
-    }
-    await _writeSidecarLogged(row);
-  }
-
-  static Future<void> _writeSidecarLogged(EpubBookRow row) async {
+  static Future<void> _writeSidecarLogged(
+    FushiDatabase database,
+    String bookKey, {
+    bool onlyIfMissing = false,
+  }) async {
     try {
-      await writeOnlineMangaShelfSidecar(row);
+      await writeOnlineMangaShelfSidecar(
+        database,
+        bookKey,
+        onlyIfMissing: onlyIfMissing,
+      );
     } on FileSystemException catch (error, stack) {
       ErrorLogService.instance.log(
         'OnlineMangaLibraryService.writeSidecar',
@@ -634,11 +633,8 @@ class OnlineMangaLibraryService {
   ///
   /// 侧车只是「删书后还能重新入库」的冗余副本，刷新章节列表不该因为它写不进去
   /// 而失败：写失败记日志（删书保留文件时会再强制写一次并报错）。
-  Future<void> _refreshSidecar(String bookKey) async {
-    final EpubBookRow? row = await database.getEpubBook(bookKey);
-    if (row == null) return;
-    await _writeSidecarLogged(row);
-  }
+  Future<void> _refreshSidecar(String bookKey) =>
+      _writeSidecarLogged(database, bookKey);
 
   /// 新读者从哪一章开始（[mangaInitialChapterIndex]）。
   static int initialChapterIndex(OnlineMangaLibraryEntry entry) =>
@@ -655,14 +651,6 @@ class OnlineMangaLibraryService {
 
   static String _chaptersJson(List<OnlineMangaChapter> chapters) =>
       onlineMangaChaptersJson(chapters);
-
-  static Future<void> _writeAtomic(File target, String contents) async {
-    await target.parent.create(recursive: true);
-    final File temporary = File('${target.path}.tmp');
-    await temporary.writeAsString(contents, flush: true);
-    if (await target.exists()) await target.delete();
-    await temporary.rename(target.path);
-  }
 
   /// 按魔数定封面扩展名（与页图同一判据 [mangaImageContentType]）；不是 PNG / WebP /
   /// GIF / JPEG / AVIF 返回 null（调用方不落盘）。
