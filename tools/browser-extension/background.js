@@ -1169,6 +1169,11 @@ async function fushiRunYoutubeQueue(toastTabId) {
   let items = [];
   let ok = 0, unconfigured = 0, skipped = 0, movedToFailed = 0;
   let firstNotice = null;
+  // 队列读写（chrome.storage.local）失败：浏览器的扩展存储坏了——典型是磁盘写满后 LevelDB
+  // 停在 IO 错误态，腾出空间也要重启浏览器才恢复。此前这里一抛就冲出循环、连结果 toast 都不弹，
+  // 用户看到的是「生成突然停了」。现在就地停下（成功的卡出不了队，接着制只会在下次重制），
+  // 并如实说明原因与已制张数。
+  let storageError = null;
   try {
     items = (await fushiReadQueue()).filter((it) =>
       it && it.site === 'youtube' && it.youtubeId && self.fushiQueueItemPending(it));
@@ -1192,10 +1197,16 @@ async function fushiRunYoutubeQueue(toastTabId) {
       await fushiYtBatchPublish();
       fushiToastTab(toastTabId, bgT('gen_progress', fushiYtBatch));
     }
+  } catch (e) {
+    storageError = String((e && e.message) || e);
   } finally {
     clearInterval(keepAlive);
     fushiYtBatch = null;
     await fushiYtBatchPublish();
+  }
+  if (storageError !== null) {
+    fushiToastTab(toastTabId, bgT('gen_stopped_storage_failed', { done: ok, error: storageError }), { sticky: true });
+    return;
   }
   const fail = items.length - ok - skipped;
   let summary = unconfigured > 0
