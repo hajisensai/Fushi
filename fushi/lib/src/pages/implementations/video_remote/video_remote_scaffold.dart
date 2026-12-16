@@ -22,6 +22,8 @@ import 'package:fushi/src/utils/components/glass/fushi_expressive.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
+    show coverColorSchemeCache;
 import 'package:material_ui/material_ui.dart';
 
 /// 遥控器页面上的全部操作（纯回调；页面负责网络与确认对话框）。
@@ -254,14 +256,13 @@ class _VideoRemoteScaffoldState extends State<VideoRemoteScaffold> {
       if (_coverScheme != null) setState(() => _coverScheme = null);
       return;
     }
-    ColorScheme.fromImageProvider(provider: cover, brightness: brightness)
-        .then((ColorScheme scheme) {
-          if (!mounted || request != _schemeRequest) return;
-          setState(() => _coverScheme = scheme);
-        })
-        .catchError((Object _) {
-          // 封面解码失败：保留应用主题配色，不是错误。
-        });
+    // 没有可用像素（透明占位）/ 解码失败得到 null：退回应用主题配色。
+    coverColorSchemeCache.resolve(cover, brightness).then((
+      ColorScheme? scheme,
+    ) {
+      if (!mounted || request != _schemeRequest) return;
+      setState(() => _coverScheme = scheme);
+    });
   }
 
   ThemeData _themeFor(ThemeData base) {

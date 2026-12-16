@@ -140,7 +140,7 @@ void main() {
         root.colorScheme.primary,
       );
 
-      // 歌词覆盖层上报封面 scheme（真实路径里由 ColorScheme.fromImageProvider
+      // 歌词覆盖层上报封面 scheme（真实路径里由 coverColorSchemeCache
       // 异步给出；这里直接登记，测的是注入与传递）。
       final Object owner = Object();
       host.currentState!.attach(owner, _coverScheme);
