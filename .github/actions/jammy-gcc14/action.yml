@@ -1,0 +1,51 @@
+name: Jammy GCC 14
+description: Reuse verified toolchain packages on Ubuntu 22.04
+inputs:
+  warm-only:
+    description: Populate the cache without installing when all native artifacts exist
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - name: Refresh signed package lists once
+      id: index
+      env:
+        FUSHI_CI_EFFECT: none
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo add-apt-repository -y --no-update ppa:ubuntu-toolchain-r/test
+        sudo apt-get -o Acquire::Languages=none update
+        lists=(/var/lib/apt/lists/ppa.launchpadcontent.net_ubuntu-toolchain-r_test_ubuntu_dists_jammy_main_binary-amd64_Packages*)
+        index="$(mktemp)"
+        /usr/lib/apt/apt-helper cat-file "${lists[@]}" > "$index"
+        test -s "$index"
+        echo "file=$index" >> "$GITHUB_OUTPUT"
+        echo "digest=$(sha256sum "$index" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      id: packages
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        path: ${{ runner.temp }}/jammy-gcc14
+        key: jammy-gcc14-v1-${{ runner.arch }}-${{ steps.index.outputs.digest }}
+    - name: Install the current APT candidates
+      if: ${{ success() && (inputs.warm-only != 'true' || steps.packages.outputs.cache-hit != 'true') }}
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+        WARM_ONLY: ${{ inputs.warm-only }}
+        INDEX: ${{ steps.index.outputs.file }}
+      run: |
+        set -euo pipefail
+        archives="$(mktemp -d)"
+        chmod 755 "$archives"
+        cache="$RUNNER_TEMP/jammy-gcc14"
+        python3 "$GITHUB_ACTION_PATH/archives.py" "$INDEX" "$cache" "$archives"
+        packages=(ninja-build cmake pkg-config gcc-14 g++-14 libstdc++-14-dev)
+        apt=(sudo apt-get -o "Dir::Cache::archives=$archives" -y)
+        "${apt[@]}" --download-only install "${packages[@]}"
+        python3 "$GITHUB_ACTION_PATH/archives.py" "$INDEX" "$archives" "$cache"
+        if [[ "$WARM_ONLY" == true ]]; then exit 0; fi
+        "${apt[@]}" --no-download install "${packages[@]}"
