@@ -6204,7 +6204,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     for (final MapEntry<String, List<int>> e in above.entries) {
       // 归属牌组按分钟记配额（[SrsLimitUnit.minutes]）：内核在今天复习时长没到之前把高于目标的卡全部补上，
       // 补多少张由时长决定、事先不知道，所以全交。按次数 / 卡片数记时内核每补一张至少扣 1，最多补这么多张。
-      if (tree[e.key]?.limitUnit == SrsLimitUnit.minutes) {
+      if (tree[e.key]?.minimumReviewUnit == SrsLimitUnit.minutes) {
         out.addAll(e.value);
         continue;
       }

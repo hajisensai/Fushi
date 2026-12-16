@@ -28,8 +28,7 @@
 //! 牌组设置里影响计数的「新卡计划」（`newPlan`）与 RWKV 的「忽略每日复习上限」（`rwkvQueue.ignoreLimit`）都从牌组树读
 //! （[NewCardPlan::of] / `DeckTree::ignores_review_limit`）；按 RWKV 排程的牌组（`DeckTree::uses_rwkv`，看参数归属
 //! 祖先的算法）新卡计划不生效，复习预算为 0、调整原因为 null。
-//! 每日复习上限与 RWKV「每天最少复习数」按牌组的「每日上限单位」（`limitUnit`：作答次数 / 卡片数 / 分钟，见
-//! [LimitUnit]）统计今天已用的量，同样从牌组树读。
+//! 每日复习各上限和 RWKV 最低配额独立按 [LimitUnit] 计，任一上限耗尽即停。
 //! 没给 `deck` = 全部牌组（牌组列表）；给了但不在树里 = `counts` 为 null。
 
 use std::collections::{HashMap, HashSet};
@@ -135,9 +134,22 @@ impl LimitUnit {
         }
     }
 
-    /// 牌组视图里写的单位。
-    fn of_view(view: &Value) -> LimitUnit {
-        LimitUnit::from_wire(view["lu"].as_str())
+    /// 最低配额跟随参数归属牌组。没有显式单位时沿用旧的主上限单位。
+    fn minimum(view: &Value) -> LimitUnit {
+        Self::from_wire(view["mlu"].as_str().or_else(|| view["lu"].as_str()))
+    }
+
+    /// 临时加量只给主上限。物化已排除无效或与主上限单位重复的附加项。
+    fn limits(view: &Value, extension: i64) -> impl Iterator<Item = (Self, i64)> + '_ {
+        let primary = Self::from_wire(view["lu"].as_str());
+        let limit = int(view, "rp", 200).saturating_add(extension);
+        std::iter::once((primary, limit)).chain(
+            view["arl"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter_map(|(unit, value)| Some((Self::from_wire(Some(unit)), value.as_i64()?))),
+        )
     }
 
     /// 按这个单位，[t]（一个牌组自己或整棵子树）今天已用了多少（分钟单位下是毫秒，与 [Self::limit_in_usage] 同量纲）。
@@ -174,7 +186,7 @@ impl LimitUnit {
         match self {
             LimitUnit::Minutes => {
                 let left = (self.limit_in_usage(limit) - self.used(t)).max(0);
-                Some((left + 59_999) / 60_000)
+                Some(left / 60_000 + i64::from(left % 60_000 != 0))
             }
             _ => None,
         }
@@ -1021,7 +1033,7 @@ fn instant_eligible(
             ctx.tree
                 .decks
                 .get(o)
-                .map_or(LimitUnit::default(), |n| LimitUnit::of_view(&n.view))
+                .map_or(LimitUnit::default(), |n| LimitUnit::minimum(&n.view))
         };
         let mut remaining: HashMap<String, (LimitUnit, i64)> = HashMap::new();
         for (d, q) in decks.iter().filter(|(_, q)| q.min_reviews > 0) {
@@ -1139,11 +1151,14 @@ fn count_tree(
         let (review_remaining, review_minutes_left) = if ctx.tree.ignores_review_limit(id) {
             (UNLIMITED_REVIEWS, None)
         } else {
-            let unit = LimitUnit::of_view(view);
-            let limit = int(view, "rp", 200) + ext_review;
-            (
-                unit.review_room(limit, &sub),
-                unit.minutes_left(limit, &sub),
+            LimitUnit::limits(view, ext_review).fold(
+                (UNLIMITED_REVIEWS, None),
+                |(room, minutes), (unit, limit)| {
+                    (
+                        room.min(unit.review_room(limit, &sub)),
+                        minutes.or_else(|| unit.minutes_left(limit, &sub)),
+                    )
+                },
             )
         };
         let r = Count {
@@ -1888,18 +1903,21 @@ fn run(src: &mut dyn Source, tree: DeckTree, req: &Value) -> Result<Value, Strin
         let mut load = x.due + x.review_done;
         if let Some(node) = ctx.tree.decks.get(d.as_str()) {
             let (_, ext_review) = today_extension(&node.view["ext"], ctx.today);
-            let limit = int(&node.view, "rp", 200) + ext_review;
             // 负荷上界 = 已复习的卡 + 按牌组单位今天还会出的卡（[LimitUnit::review_room] 同一规则）：卡片数下保持
             // 「上限」本身（加单位之前的口径，已复习超过上限时也按上限）；次数下同一张卡多答的那几次也占额度，但
             // 已复习的卡照算、不会因为多答而让负荷变负；分钟下全天不截：时长上限不折成张数（不预估以后每张用多久），
             // 给不出一个不随作答变化的张数上界——「用满后只剩已复习的」会让负荷在用满那一刻从 到期 + 已复习 掉到
             // 已复习，「暂停」当天自己解除，正是上面要避免的；与复习上限设得很大的牌组同口径。
-            let cap = match LimitUnit::of_view(&node.view) {
-                LimitUnit::Cards => limit,
-                LimitUnit::Reviews => x.review_done + (limit - x.review_answers).max(0),
-                LimitUnit::Minutes => load,
-            };
-            load = load.min(cap);
+            for (unit, limit) in LimitUnit::limits(&node.view, ext_review) {
+                let cap = match unit {
+                    LimitUnit::Cards => limit,
+                    LimitUnit::Reviews => x
+                        .review_done
+                        .saturating_add((limit - x.review_answers).max(0)),
+                    LimitUnit::Minutes => load,
+                };
+                load = load.min(cap);
+            }
         }
         x.load = load;
     }
@@ -3247,6 +3265,17 @@ mod tests {
             "{got}"
         );
         assert_eq!(got["counts"]["CAP"][7], Value::Null, "{got}");
+        edit(
+            &core,
+            &mut n,
+            "FULL",
+            "additionalReviewLimits",
+            json!({"cards": 10}),
+        );
+        assert_eq!(
+            study(&req)["counts"]["FULL"],
+            json!([1, 0, 0, 30, 1, 1, 10, null, null])
+        );
         core.close();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -3418,6 +3447,49 @@ mod tests {
                 .clone()
         };
         assert!(!pick("UM").is_null());
+        // 主上限 5 次，附加 4 张和 5 分钟。今天已答 4 次、2 张、4 分钟。
+        edit(
+            &core,
+            &mut n,
+            "UB",
+            "additionalReviewLimits",
+            json!({"reviews":0, "cards":4, "minutes":5, "unknown":0}),
+        );
+        let got = study(&req);
+        assert_eq!(due(&got, "UB"), 1);
+        assert_eq!(minutes(&got, "UB"), json!(1));
+        edit(
+            &core,
+            &mut n,
+            "UB",
+            "extendLimits",
+            json!({"day":today, "review":10}),
+        );
+        assert_eq!(
+            due(&study(&req), "UB"),
+            2,
+            "仅主上限加量，附加卡片上限仍生效"
+        );
+        edit(
+            &core,
+            &mut n,
+            "UB",
+            "additionalReviewLimits",
+            json!({"cards":4, "minutes":4}),
+        );
+        assert!(pick("UB").is_null());
+        assert_eq!(minutes(&study(&req), "UB"), json!(0));
+        edit(
+            &core,
+            &mut n,
+            "UB",
+            "additionalReviewLimits",
+            json!({"cards":0, "minutes":-1}),
+        );
+        assert_eq!(due(&study(&req), "UB"), 0);
+        assert_eq!(minutes(&study(&req), "UB"), Value::Null);
+        edit(&core, &mut n, "UB", "additionalReviewLimits", json!({}));
+        assert_eq!(due(&study(&req), "UB"), 10);
         // 再各答一次（60 秒）：次数 5 用满、卡片 3、时长 5 分钟用满。
         for d in ["UR", "UC", "UM"] {
             log_ms(
@@ -3664,6 +3736,27 @@ mod tests {
         assert_eq!(due(&study("RWC"), "RWC"), 2);
         assert_eq!(due(&study("RWM"), "RWM"), 5);
         assert_eq!(due(&study("RWI"), "RWI"), 5);
+        edit(&core, &mut n, "RWR", "minimumReviewUnit", json!("cards"));
+        assert_eq!(due(&study("RWR"), "RWR"), 2);
+        edit(&core, &mut n, "RWR", "minimumReviewUnit", json!("minutes"));
+        assert_eq!(due(&study("RWR"), "RWR"), 5);
+        edit(
+            &core,
+            &mut n,
+            "RWR",
+            "additionalReviewLimits",
+            json!({"cards": 2}),
+        );
+        assert_eq!(due(&study("RWR"), "RWR"), 1, "最低配额不能越过附加上限");
+        edit(
+            &core,
+            &mut n,
+            "RWI",
+            "additionalReviewLimits",
+            json!({"cards": 0}),
+        );
+        assert_eq!(due(&study("RWI"), "RWI"), 5, "忽略上限同样忽略附加上限");
+        edit(&core, &mut n, "RWC", "minimumReviewUnit", json!("unknown"));
         // 补上的按 R 升序：卡片数下是 c1、c2（子牌组与归属牌组共用一份配额）。
         let eligible: Vec<String> = study("RWC")["eligible"]
             .as_array()

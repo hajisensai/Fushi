@@ -13,10 +13,12 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:test/test.dart';
 
 import 'apkg/apkg_test_support.dart';
+import 'support/srs_sync2_peers.dart';
 import 'support/srs_test_storage.dart';
 
 const String kProfile = '01928c3e-0000-7000-8000-0000000003a6';
@@ -255,6 +257,60 @@ void main() {
     expect(await s.limitUnitLegacyDecks(), chain.toSet());
   });
 
+  test('多上限与独立下限跨设备同步，旧客户端只重写基础上限不丢额外约束', () async {
+    int now = kUpgradedAt;
+    Future<SrsDbStore> open(String id) => openTestStore(
+      profileUid: kProfile,
+      deviceId: id,
+      now: () => now += 1000,
+    );
+    final SrsDbStore a = await open('a');
+    final SrsDbStore b = await open('b');
+    final SrsMemoryLocationStore location = SrsMemoryLocationStore();
+    final String deck = await a.createDeck('Mixed limits');
+    await a.editFields(SrsEntityKind.deck, deck, <String, Object?>{
+      SrsFieldKeys.deckLimitUnit: 'cards',
+      SrsFieldKeys.deckLimits: <String, int>{'new': 5, 'review': 20},
+    });
+    expect((await a.deckTree())[deck]!.minimumReviewUnit, SrsLimitUnit.cards);
+    await a.editFields(SrsEntityKind.deck, deck, <String, Object?>{
+      SrsFieldKeys.deckAdditionalReviewLimits: <String, int>{
+        'cards': 999,
+        'reviews': 80,
+        'minutes': 10,
+        'unknown': 1,
+      },
+      SrsFieldKeys.deckMinimumReviewUnit: 'reviews',
+    });
+    await srsSyncPeers(<SrsDbStore>[a, b], location, rounds: 3);
+    final SrsDeckView view = (await b.deckTree())[deck]!;
+    expect(view.minimumReviewUnit, SrsLimitUnit.reviews);
+    expect(view.reviewLimits, <SrsLimitUnit, int>{
+      SrsLimitUnit.cards: 20,
+      SrsLimitUnit.reviews: 80,
+      SrsLimitUnit.minutes: 10,
+    });
+    expect((await b.deckSummary(deck))!.reviewMinutesLeft, 10);
+    await b.editField(
+      SrsEntityKind.deck,
+      deck,
+      SrsFieldKeys.deckLimits,
+      <String, int>{'new': 8, 'review': 30},
+    );
+    await a.editField(
+      SrsEntityKind.deck,
+      deck,
+      SrsFieldKeys.deckMinimumReviewUnit,
+      'minutes',
+    );
+    await srsSyncPeers(<SrsDbStore>[b, a], location, rounds: 3);
+    for (final SrsDbStore store in <SrsDbStore>[a, b]) {
+      final SrsDeckView synced = (await store.deckTree())[deck]!;
+      expect(synced.minimumReviewUnit, SrsLimitUnit.minutes);
+      expect(synced.reviewsPerDay, 30);
+      expect(synced.additionalReviewLimits, view.additionalReviewLimits);
+    }
+  });
   test('分钟单位的牌组计数带今天还剩的复习分钟；其余单位没有；线格式往返保留', () async {
     final int t = kUpgradedAt + 5 * day;
     final SrsDbStore s = await openTestStore(
