@@ -1411,10 +1411,7 @@ String _mangaGestureJs({
   }
   var SPLIT_WIDE = $splitWidePages;
   var ROTATE_WIDE = $rotateWidePages;
-  // 读者在阅读器里选的整体旋转（顺时针四分之一圈数 0..3）。它是页的视图变换，与宽页
-  // 自动旋转同一套矩阵：OCR 字框、气泡 / 分镜聚焦、截图反算都跟着页 DOM 走。读者
-  // 显式选了朝向就以它为准，不再叠加宽页自动旋转（否则「转 90°」会被自动旋转转回去）。
-  var USER_TURNS = ${preferences.pageQuarterTurns};
+  // 阅读视口由 Flutter 整体旋转，页内仅处理宽页自动旋转。
   var AUTO_ZOOM_WIDE = $autoZoomWidePages;
   var PAN_WIDE = $panWidePages;
   var PAGE_HALF = 0;
@@ -1606,15 +1603,14 @@ String _mangaGestureJs({
     _refitPage(page);
   }
   // 一页「显示出来」的朝向与宽高（原图像素单位），全文只在这里算一次：裁边取 __crop，
-  // 圈数 = 用户旋转，没有时才轮到宽页自动旋转，奇数圈宽高对调。排版盒子（_layoutSourceBox）
+  // 圈数由宽页自动旋转决定，奇数圈宽高对调。排版盒子（_layoutSourceBox）
   // 与「是不是宽页」（_pageIsWide → 宽页分半 / 自动放大 / 平移开关）都读它，不各自去读
   // data-pw / data-ph：按原图判断的话，转了 90° / 270° 的页朝向正好相反。
   var WIDE_PAGE_RATIO = 1.15;
   function _pageDisplayBox(page){
     var pw = Number(page.dataset.pw), ph = Number(page.dataset.ph);
     var crop = page.__crop || {x:0,y:0,width:pw,height:ph};
-    var turns = USER_TURNS ||
-        (ROTATE_WIDE && crop.width > crop.height * WIDE_PAGE_RATIO ? 1 : 0);
+    var turns = (ROTATE_WIDE && crop.width > crop.height * WIDE_PAGE_RATIO ? 1 : 0);
     var rotated = turns % 2 === 1;
     return {crop: crop, turns: turns, rotated: rotated,
         width: rotated ? crop.height : crop.width,
@@ -1783,10 +1779,10 @@ String _mangaGestureJs({
     var page = document.querySelector('.manga-page[data-spread="'+CURRENT+'"]');
     return !!page && _pageIsWide(page);
   }
-  // 宽页分半只在页没被转过时做（用户旋转 / 宽页自动旋转都让出）。_applyWidePolicy 与
+  // 宽页分半只在页没被转过时做。_applyWidePolicy 与
   // __mangaTurnWithinPage 共用这一条，两边不会对「这页分不分」各有一套答案。
   function _currentPageSplits(){
-    return SPLIT_WIDE && !ROTATE_WIDE && !USER_TURNS && !IS_WEBTOON && _currentPageIsWide();
+    return SPLIT_WIDE && !ROTATE_WIDE && !IS_WEBTOON && _currentPageIsWide();
   }
   // 宽页自动放大的记账：{from: 放大前倍率, to: 自动放大到的倍率}，null = 没在放大。
   var AUTO_ZOOM = null;

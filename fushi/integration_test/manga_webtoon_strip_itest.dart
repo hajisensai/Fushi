@@ -141,6 +141,7 @@ void main() {
     await appModel.database.setMangaReaderOverride(book.uid, <String, Object?>{
       'ocrTrigger': 'manual',
       'mode': 'webtoon',
+      'pageRotation': '90',
       'autoMode': false,
       'showPageGaps': true,
       'automaticBackground': false,
@@ -185,10 +186,19 @@ void main() {
       expect(content, findsOneWidget);
       await tester.pump(const Duration(seconds: 2));
 
+      final RenderBox viewport = tester.renderObject(content);
+      final Offset direction =
+          viewport.localToGlobal(const Offset(0, 1)) -
+          viewport.localToGlobal(Offset.zero);
+      expect(
+        direction,
+        offsetMoreOrLessEquals(const Offset(-1, 0)),
+        reason: '下一个条漫切片须接在左侧',
+      );
       const String geometryJs = '''
         var pages = Array.prototype.slice.call(document.querySelectorAll('.manga-page'));
         var dpr = window.devicePixelRatio || 1;
-        var out = {dpr: dpr, count: pages.length, gaps: [], heights: [], joins: []};
+        var out = {width:window.innerWidth,dpr: dpr, count: pages.length, gaps: [], heights: [], joins: []};
         pages.forEach(function(page, i){
           var r = page.getBoundingClientRect();
           out.gaps.push(getComputedStyle(page).marginBottom);
@@ -219,6 +229,11 @@ void main() {
       // 断言放到取证窗口之后：改前构建（A/B 对照）也要把截图与滑动数据跑完。
       void expectSeamless() {
         expect(geometry['count'], _pageCount);
+        expect(geometry['width'], closeTo(viewport.size.width, 1));
+        expect(
+          (geometry['heights']! as List<Object?>).first! as num,
+          greaterThan(viewport.size.width * 3 * (geometry['dpr']! as num)),
+        );
         expect((geometry['gaps']! as List<Object?>).toSet(), <Object?>{
           '0px',
         }, reason: '「条漫」模式不得有页间距（showPageGaps=true 也一样）');

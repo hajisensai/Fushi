@@ -102,8 +102,8 @@ abstract interface class MangaPageActionsHost {
   /// 本次会话的缩放倍率（菜单缩放项的文案与可用性）。
   int get pageActionsHostZoomPercent;
 
-  /// WebView 顶部在屏幕上的下移量（固定态顶栏让位时 WebView 不从屏幕 0 开始）。
-  double get pageActionsHostWebViewTopInset;
+  /// 正文视口，包含固定栏让位与旋转。
+  RenderBox? get mangaViewport;
 
   /// 本页书行（设为封面写回它）。
   EpubBookRow? get pageActionsHostBookRow;
@@ -381,16 +381,10 @@ class MangaPageActionsController {
       _host.pageActionsHostPayload?.images.length ?? 0,
     );
     final double x = (decoded['x'] as num?)?.toDouble() ?? 0;
-    // JS clientY 是 WebView 视口坐标；固定态顶栏让位时 WebView 顶部不在屏幕 0。
-    final double y =
-        ((decoded['y'] as num?)?.toDouble() ?? 0) +
-        _host.pageActionsHostWebViewTopInset;
-    // BUG-1438（与 BUG-129/261/381/781 同族）：JS 报的 clientX/clientY 是**窗口坐标**
-    // （漫画页整棵子树被 FushiAppUiScaleNeutralizer 中和回净缩放=1，WebView 铺满真实
-    // 视口）。菜单路由在全局 FushiAppUiScale 的缩放画布里，窗口坐标→Overlay 本地坐标
-    // 的换算（含贴边翻转用的边界）由 [showFushiContextMenu] 在路由自己的 Overlay 上
-    // 沿真实渲染变换链做，这里只给窗口坐标。
-    final Offset globalPosition = Offset(x, y);
+    final double y = (decoded['y'] as num?)?.toDouble() ?? 0;
+    final RenderBox? viewport = _host.mangaViewport;
+    if (viewport == null) return;
+    final Offset globalPosition = viewport.localToGlobal(Offset(x, y));
     final _MangaOcrCopyTexts ocrTexts = _ocrCopyTextsAt(decoded);
     final MangaLookupSentence? playFrom = _playFromTargetAt(decoded);
     final MangaLookupSentence? audioLine = await _audioLineTargetAt(decoded);

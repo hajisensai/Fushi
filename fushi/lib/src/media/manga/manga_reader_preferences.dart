@@ -99,7 +99,7 @@ const int kMangaBubbleTextStripSizeDefault = 22;
 const int kMangaBubbleTextStripSizeMin = 14;
 const int kMangaBubbleTextStripSizeMax = 40;
 
-/// 整页旋转的取值（顺时针角度），顺序即「旋转」按钮轮换的顺序。
+/// 阅读画面旋转的取值（顺时针角度），顺序即「旋转」按钮轮换的顺序。
 const List<String> kMangaPageRotations = <String>['0', '90', '180', '270'];
 
 /// Immutable, validated reader defaults. Per-book overrides are sparse JSON:
@@ -209,11 +209,11 @@ class MangaReaderPreferences {
   final bool splitWidePages;
   final bool rotateWidePages;
 
-  /// 读者在阅读器内选的整页旋转（顺时针角度）：`0` / `90` / `180` / `270`。与 [rotation]
-  /// （屏幕方向锁）无关；与宽页自动旋转同属页的视图变换，选了非 0 就以它为准。
+  /// 读者在阅读器内选的阅读画面旋转（顺时针角度）：`0` / `90` / `180` / `270`。与 [rotation]
+  /// （屏幕方向锁）无关；宽页自动旋转只作用于画面内的单页。
   final String pageRotation;
 
-  /// [pageRotation] 折成的顺时针四分之一圈数 0..3，供排版脚本使用。
+  /// [pageRotation] 折成的顺时针四分之一圈数 0..3，供整个阅读视口使用。
   int get pageQuarterTurns => (int.tryParse(pageRotation) ?? 0) ~/ 90 % 4;
   final bool showPageNumber;
   final bool invertHorizontal;
