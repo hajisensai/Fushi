@@ -1,9 +1,9 @@
 /// 「一个压缩包里装着一批书」的定性与导入：书架导入框与桌面拖放共用（拍板 83Fe7zQbhv）。
 ///
 /// - **预判**（[looksLikeBookArchive]）：按包里**装的是什么**判，不只看扩展名。`.zip`
-///   读中央目录的条目名（不解包，后台 isolate）；`.rar` 经 7-Zip 命令行列目录。`.7z`
+///   读中央目录的条目名（不解包，后台 isolate）；`.rar` 由原生库列条目名（五端都有）。`.7z`
 ///   与分卷第一卷（`book.7z.001` / `book.zip.001`）的条目表可能加密、或第一卷本身不是
-///   完整的包，列不出名字；`.rar` 列目录失败（条目表加密、7-Zip 起不来）同理。列不出
+///   完整的包，列不出名字；`.rar` 列条目名失败（条目表加密、包坏了）同理。列不出
 ///   名字的包**不按扩展名猜**是书还是漫画，交给导入这一步「解开一次、按解出来的内容定性」。
 /// - **导入**（[BookArchiveImporter]）：解包走导入链路唯一的解包点 [ArchiveUnpacker]
 ///   （加密包经口令提供方要口令、分卷自动拼），只解书（[kBookArchiveMemberExtensions]）与
@@ -142,7 +142,7 @@ List<String>? zipEntryNamesSync(String zipPath) {
 /// - `false`：列得出名字、不是书（页图包 / 词典包），或打不开的坏 `.zip`；调用方按
 ///   既有分类走（漫画包 / 词典包）。
 ///
-/// [unpacker] 只在 `.rar` 列目录时用（7-Zip 命令行）；不给就现建一个。
+/// [unpacker] 只在 `.rar` 列条目名时用；不给就现建一个。
 Future<bool> looksLikeBookArchive(
   String path, {
   ArchiveUnpacker? unpacker,
@@ -158,9 +158,9 @@ Future<bool> looksLikeBookArchive(
   }
   if (ext == '.rar') {
     final List<String>? names = await (unpacker ?? ArchiveUnpacker())
-        .listEntryNamesWithCli(path);
-    // 列不出名字（条目表加密 / 7-Zip 起不来）≠ 不是书：交解包后定性。解包失败（缺 7-Zip、
-    // 口令取消）由导入汇总如实报原因。
+        .listEntryNames(path);
+    // 列不出名字（条目表加密 / 包坏了）≠ 不是书：交解包后定性。解包失败（包坏了、口令取消）
+    // 由导入汇总如实报原因。
     return names == null || bookArchiveNamesHaveBooks(names);
   }
   return false;
@@ -189,7 +189,7 @@ final class BookArchiveItemResult {
   final String? error;
 }
 
-/// 一个包整包没解开（口令取消 / 缺 7-Zip / 缺分卷 / 坏包……）。
+/// 一个包整包没解开（口令取消 / 缺分卷 / 坏包……）。
 final class BookArchiveUnpackFailure {
   const BookArchiveUnpackFailure({
     required this.archiveName,

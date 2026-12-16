@@ -95,10 +95,14 @@ void main() {
     bool Function()? showMediaNotification,
     PresenceHub? presenceHub,
     int Function()? imagePauseSec,
+    bool Function()? pauseOnLookup,
+    bool Function()? restartSentenceAfterLookup,
   }) {
     return AudiobookSession(
       presenceHub: presenceHub,
       imagePauseSec: imagePauseSec ?? () => 0,
+      pauseOnLookup: pauseOnLookup ?? () => false,
+      restartSentenceAfterLookup: restartSentenceAfterLookup ?? () => false,
       audioHandler: () => handler,
       showFloatingLyric: () => false,
       showMediaNotification: showMediaNotification ?? () => false,
@@ -184,6 +188,225 @@ void main() {
     );
     return session;
   }
+
+  // 反馈 dtjK3Qx_ol（GitHub #5135）：悬浮字幕上点词开的查词卡都在阅读器之外（桌面
+  // 全局查词卡 / 主窗常驻查词宿主 / Android 独立进程的查词窗），阅读器页内弹窗那套
+  // 「查词时暂停」管不到它，听书一直往前播。按住记在会话持有的控制器上。
+  group('悬浮字幕查词按「查词时暂停」按住播放', () {
+    Future<AudiobookSession> playing({
+      bool pauseOnLookup = true,
+      bool restartSentence = false,
+      List<AudioCue> cues = const <AudioCue>[],
+    }) async {
+      installPlatform();
+      final AudiobookSession session = makeSession(
+        pauseOnLookup: () => pauseOnLookup,
+        restartSentenceAfterLookup: () => restartSentence,
+      );
+      addTearDown(session.dispose);
+      await session.start(
+        info: SessionBookInfo(
+          bookKey: 'lookup',
+          audiobook: ab('lookup'),
+          title: 'Book lookup',
+          mediaIdentifier: 'fushi://book/lookup',
+        ),
+        audioFiles: <File>[makeFile('fushi-session-lookup.mp3')],
+        prefs: prefs(),
+        persist: persist(),
+        cues: cues,
+      );
+      await session.controller!.play();
+      await pumpEventQueue();
+      expect(session.controller!.isPlaying, isTrue, reason: '前提：在播');
+      return session;
+    }
+
+    test('查词卡弹出暂停，关掉续播', () async {
+      final AudiobookSession session = await playing();
+      final AudiobookPlayerController c = session.controller!;
+
+      session.noteFloatingLyricLookupShown();
+      await pumpEventQueue();
+      expect(c.isPlaying, isFalse);
+
+      session.noteFloatingLyricLookupClosed();
+      await pumpEventQueue();
+      expect(c.isPlaying, isTrue);
+    });
+
+    test('「查词时暂停」关着：不碰播放', () async {
+      final AudiobookSession session = await playing(pauseOnLookup: false);
+      final AudiobookPlayerController c = session.controller!;
+
+      session.noteFloatingLyricLookupShown();
+      await pumpEventQueue();
+      expect(c.isPlaying, isTrue);
+      session.noteFloatingLyricLookupClosed();
+      await pumpEventQueue();
+      expect(c.isPlaying, isTrue);
+    });
+
+    test('本来就停着：关卡不替用户播起来', () async {
+      final AudiobookSession session = await playing();
+      final AudiobookPlayerController c = session.controller!;
+      await c.pause();
+      await pumpEventQueue();
+
+      session.noteFloatingLyricLookupShown();
+      session.noteFloatingLyricLookupClosed();
+      await pumpEventQueue();
+      expect(c.isPlaying, isFalse);
+    });
+
+    test('没有悬浮字幕查词按着：别处查词卡的关卡信号不起播', () async {
+      final AudiobookSession session = await playing();
+      final AudiobookPlayerController c = session.controller!;
+      await c.pause();
+      await pumpEventQueue();
+
+      // 关卡信号是进程级的：热键 / 音乐桌面歌词开的查词卡关掉也会到这里。
+      session.noteFloatingLyricLookupClosed();
+      session.noteFloatingLyricLookupPauseDropped();
+      await pumpEventQueue();
+      expect(c.isPlaying, isFalse);
+    });
+
+    test('制卡后「关闭弹窗、不续播」：先销账，关卡不续播', () async {
+      final AudiobookSession session = await playing();
+      final AudiobookPlayerController c = session.controller!;
+
+      session.noteFloatingLyricLookupShown();
+      await pumpEventQueue();
+      session.noteFloatingLyricLookupPauseDropped();
+      session.noteFloatingLyricLookupClosed();
+      await pumpEventQueue();
+      expect(c.isPlaying, isFalse);
+    });
+
+    test('查词卡开着时用户自己按了播放：关卡不再多播一次，之后暂停也不被续起来', () async {
+      final AudiobookSession session = await playing();
+      final AudiobookPlayerController c = session.controller!;
+
+      session.noteFloatingLyricLookupShown();
+      await pumpEventQueue();
+      await c.play();
+      await pumpEventQueue();
+      await c.pause();
+      await pumpEventQueue();
+
+      session.noteFloatingLyricLookupClosed();
+      await pumpEventQueue();
+      expect(c.isPlaying, isFalse, reason: '用户接管后不替他续播');
+    });
+
+    test('连点两个词（中间没有关卡）：关一次就续播', () async {
+      final AudiobookSession session = await playing();
+      final AudiobookPlayerController c = session.controller!;
+
+      session.noteFloatingLyricLookupShown();
+      await pumpEventQueue();
+      session.noteFloatingLyricLookupShown();
+      await pumpEventQueue();
+      expect(c.isPlaying, isFalse);
+
+      session.noteFloatingLyricLookupClosed();
+      await pumpEventQueue();
+      expect(c.isPlaying, isTrue);
+    });
+
+    test('插图停留还按着时关查词卡：不续播（同一份按住账）', () async {
+      final AudiobookSession session = await playing();
+      final AudiobookPlayerController c = session.controller!;
+
+      // 插图停留先按住（暂停了正在播的主播放器），查词卡随后弹出。
+      c.imagePauseSecReader = () => 60;
+      c.triggerImagePause();
+      await pumpEventQueue();
+      expect(c.isPlaying, isFalse, reason: '前提：插图停留按住了');
+      session.noteFloatingLyricLookupShown();
+      await pumpEventQueue();
+
+      session.noteFloatingLyricLookupClosed();
+      await pumpEventQueue();
+      expect(c.isPlaying, isFalse, reason: '插图停留还按着');
+    });
+
+    test('「查词后从句首重播」：关卡先跳回暂停时那一句的句首', () async {
+      final List<AudioCue> cues = <AudioCue>[cue(0), cue(1000), cue(2000)];
+      final AudiobookSession session = await playing(
+        restartSentence: true,
+        cues: cues,
+      );
+      final AudiobookPlayerController c = session.controller!;
+      await c.skipToCue(cues[1]);
+      await pumpEventQueue();
+      expect(c.currentCue?.startMs, 1000, reason: '前提：正在播第二句');
+
+      session.noteFloatingLyricLookupShown();
+      await pumpEventQueue();
+      expect(c.isPlaying, isFalse);
+      // 暂停期间位置挪到了别处（用户在浮窗上点了下一句）。
+      await c.skipToCue(cues[2]);
+      await pumpEventQueue();
+
+      session.noteFloatingLyricLookupClosed();
+      await pumpEventQueue();
+      expect(c.isPlaying, isTrue);
+      expect(c.currentCue?.startMs, 1000);
+    });
+
+    test('Android：原生回报的查词窗显示 / 关闭经 channel 落到同一处', () async {
+      final AudiobookSession session = await playing();
+      final AudiobookPlayerController c = session.controller!;
+      // 接线（阅读器 attach / detach 都会重接，这里走 detach 那条）。
+      session.restoreDefaultSurfaces();
+      addTearDown(FloatingLyricChannel.clearEventHandlers);
+
+      Future<void> native(String method) async {
+        const StandardMethodCodec codec = StandardMethodCodec();
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+              'app.fushi.reader/floating_lyric',
+              codec.encodeMethodCall(MethodCall(method)),
+              (ByteData? _) {},
+            );
+      }
+
+      await native('lookupShown');
+      await pumpEventQueue();
+      expect(c.isPlaying, isFalse);
+
+      // 同一宿主重接线（阅读器 attach）不算换宿主：按住不放。
+      session.restoreDefaultSurfaces();
+      await pumpEventQueue();
+      expect(c.isPlaying, isFalse);
+
+      await native('lookupClosed');
+      await pumpEventQueue();
+      expect(c.isPlaying, isTrue);
+    });
+
+    test('Android：查词窗还开着就收起悬浮字幕，播放不悬着', () async {
+      final AudiobookSession session = await playing();
+      final AudiobookPlayerController c = session.controller!;
+      session.restoreDefaultSurfaces();
+      const StandardMethodCodec codec = StandardMethodCodec();
+      await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .handlePlatformMessage(
+            'app.fushi.reader/floating_lyric',
+            codec.encodeMethodCall(const MethodCall('lookupShown')),
+            (ByteData? _) {},
+          );
+      await pumpEventQueue();
+      expect(c.isPlaying, isFalse);
+
+      // 浮窗服务一停，原生的关闭回报没人转：channel 在拆 handler 时替它报一次。
+      FloatingLyricChannel.clearEventHandlers();
+      await pumpEventQueue();
+      expect(c.isPlaying, isTrue);
+    });
+  });
 
   // 拍板台 SKqOPc00k6：「图片暂停」是全局设置，不随书走、也不在会话里另存一份。
   test('图片暂停：每本书的控制器都现读会话注入的全局值，换书不重置、改值即时生效', () async {

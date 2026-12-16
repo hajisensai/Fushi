@@ -10,6 +10,8 @@ import 'package:fushi_engine/stats/stat_facts.dart';
 import 'package:fushi_engine/stats/study_sessions.dart';
 
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/settings/settings_cli_values.dart'
+    show tryParseSettingsCliBool;
 import 'package:fushi/src/sync/pref_redaction_policy.dart';
 
 /// 机密值在应答里的占位。
@@ -38,16 +40,10 @@ bool isCtlSecretSetting(String id, {required bool declaredSecret}) {
 /// 机密值对外展示：有值打码、空值原样空串（让人知道「没设」）。
 String redactCtlSecret(String value) => value.isEmpty ? '' : kCtlRedactedValue;
 
-/// 布尔设置值：true/false/1/0/on/off/yes/no。
-bool parseCtlSettingBool(String raw) {
-  switch (raw.trim().toLowerCase()) {
-    case 'true' || '1' || 'on' || 'yes':
-      return true;
-    case 'false' || '0' || 'off' || 'no':
-      return false;
-  }
-  throw CtlFailure.badRequest('值必须是布尔（true / false），收到「$raw」');
-}
+/// 布尔设置值：写法表见 [tryParseSettingsCliBool]（与动作开关参数同一张表）。
+bool parseCtlSettingBool(String raw) =>
+    tryParseSettingsCliBool(raw) ??
+    (throw CtlFailure.badRequest('值必须是布尔（true / false），收到「$raw」'));
 
 /// 数值设置值：解析 + 整数约束 + 范围校验（越界给 400，不静默夹取）。
 num parseCtlSettingNumber(

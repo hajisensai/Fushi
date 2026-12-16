@@ -442,6 +442,37 @@ inline void* ShimClassGetType(void*) { return nullptr; }
 inline void* ShimTypeGetObject(void*, void*) { return nullptr; }
 inline uint32_t ShimGcHandleNew(void*, int32_t) { return 0u; }
 // Unity 6 object results (unity_mono_lookup_core.h BindingObjectResult).
+// Resolve the public instance method once, without assuming any layout for
+// the native peer. A missing/ambiguous method or a non-AOT entry is unusable.
+inline ul::PlayerInstanceId ResolvePlayerInstanceId(void* klass) {
+  const auto& e = g_exports;
+  const void* getter = nullptr;
+  void* iter = nullptr;
+  for (int guard = 0; guard < 8192; ++guard) {
+    const void* method = e.class_get_methods(klass, &iter);
+    if (method == nullptr) {
+      auto entry = reinterpret_cast<ul::PlayerInstanceId::Getter>(
+          ManagedEntry(getter));
+      return {entry, getter};
+    }
+    const char* name = e.method_get_name(method);
+    if (name == nullptr || std::strcmp(name, "GetInstanceID") != 0) continue;
+    if (!e.method_is_instance(method) || e.method_get_param_count(method) != 0u)
+      continue;
+    const void* ret = e.method_get_return_type(method);
+    uint32_t flags = 0u;
+    e.method_get_flags(method, &flags);
+    if (getter != nullptr || e.method_get_class(method) != klass ||
+        ret == nullptr || e.type_is_byref(ret) ||
+        e.type_get_type(ret) != ul::kMonoTypeI4 ||
+        (flags & ul::kMethodImplInternalCall) != 0u) {
+      return {};
+    }
+    getter = method;
+  }
+  return {};
+}
+
 inline void* ShimGcHandleGetTarget(void* handle) {
   return g_exports.gchandle_get_target(handle);
 }
@@ -527,6 +558,7 @@ inline FacadeResult InstallFacade(const Il2CppExports& exports,
   // Both or neither: an injected object binding then fails closed
   // (IcallFailure::kGcHandleApi) instead of reading a half API.
   if (report.gchandle_exports) {
+    lookup.resolve_player_instance_id = &ResolvePlayerInstanceId;
     lookup.gchandle_get_target = &ShimGcHandleGetTarget;
     lookup.gchandle_free = &ShimGcHandleFree;
   }

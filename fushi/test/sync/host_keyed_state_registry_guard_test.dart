@@ -197,6 +197,10 @@ _users = <String, ({Set<String> states, String why})>{
     states: <String>{'remoteDictionaryCatalog', 'sessionIdentity'},
     why: '词典目录按 host 键；查词开关按身份',
   ),
+  'fushi/lib/src/sync/interconnect_settings_cli.dart': (
+    states: <String>{'sessionIdentity'},
+    why: '控制通道里地址行的 host 身份键（记录里的 host、查词开关按身份分组，与设置页开关同一变换）',
+  ),
   'fushi/lib/src/sync/interconnect_sync_backend.dart': (
     states: <String>{'sessionIdentity', 'syncBaselineSlots'},
     why: '会话身份与基线作用域',

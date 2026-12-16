@@ -129,7 +129,7 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
         '(into). Undo deletes the new profile / restores the overwritten one.',
     risk: OpRisk.write,
     params: const <OpParam>[
-      OpParam.string(
+      OpParam.readPath(
         'path',
         description: 'Absolute path of the profile JSON file.',
         required: true,
@@ -263,11 +263,13 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
     pattern: '/api/admin/profiles/:id/export',
     summary:
         'Export a profile to a JSON file (refuses to overwrite an existing '
-        'file). Undo deletes the exported file.',
+        'file). Undo deletes the exported file. The file can land anywhere on '
+        'this device, so the user confirms the path first.',
     risk: OpRisk.write,
+    confirm: true,
     params: const <OpParam>[
       _profileRef,
-      OpParam.string(
+      OpParam.writePath(
         'path',
         description: 'Absolute path of the new file.',
         required: true,
@@ -353,7 +355,7 @@ List<OpDescription> _profileOps(OpDescribeKit kit) => <OpDescription>[
 ];
 
 List<String> _order(OpDescribeKit kit) => orderModules(
-  kit.context.appModel.prefsRepo.moduleOrder,
+  kit.context.preferences.moduleOrder,
 ).map((ModuleId module) => module.name).toList();
 
 /// `GET /api/admin/profiles` 的快照。
@@ -449,10 +451,13 @@ List<OpDescription> _statsOps(OpDescribeKit kit) => <OpDescription>[
     pattern: '/api/admin/stats/export',
     summary:
         'Write the statistics diagnostic log to a file (same as Settings › '
-        'Diagnostics). Refuses to overwrite. Undo deletes the file.',
+        'Diagnostics). Refuses to overwrite. Undo deletes the file. The file '
+        'can land anywhere on this device, so the user confirms the path '
+        'first.',
     risk: OpRisk.write,
+    confirm: true,
     params: const <OpParam>[
-      OpParam.string(
+      OpParam.writePath(
         'path',
         description: 'Absolute path of the new file.',
         required: true,
@@ -651,7 +656,7 @@ OpUndo _shortcutsUndo(OpDescribeKit kit) => OpUndo(
       now[action.key] = old[action.key];
     }
     registry.loadFromJson(now);
-    await saveShortcutRegistry(registry, kit.context.appModel.prefsRepo.core);
+    await saveShortcutRegistry(registry, kit.context.preferences.core);
     return const OpUndoOutcome.done();
   }, mergeFields: true),
 );
@@ -1043,7 +1048,7 @@ OpUndo _assignmentUndo(OpDescribeKit kit, {required bool feature}) {
 
   String? read(Map<String, String> params) {
     final AiFeatureAssignments assignments =
-        kit.context.appModel.prefsRepo.storedAiFeatureAssignments;
+        kit.context.preferences.storedAiFeatureAssignments;
     final AiFeature? key = target(params);
     return key == null
         ? assignments.defaultProviderId
@@ -1075,7 +1080,7 @@ OpUndo _assignmentUndo(OpDescribeKit kit, {required bool feature}) {
       Map<String, Object?> payload,
       Set<String> fields,
     ) async {
-      final PreferencesRepository prefs = kit.context.appModel.prefsRepo;
+      final PreferencesRepository prefs = kit.context.preferences;
       final Map<String, String> params = _params(payload);
       final String? old = payload['old'] as String?;
       if (!fields.contains(feature ? 'assignment' : 'defaultProviderId') ||
@@ -1100,7 +1105,7 @@ OpUndo _assignmentUndo(OpDescribeKit kit, {required bool feature}) {
 OpUndo _providerUpdateUndo(OpDescribeKit kit) {
   Map<String, Object?> snapshot(String ref) {
     final AiProviderConfig target = resolveCtlAiProvider(
-      kit.context.appModel.prefsRepo.aiProviders,
+      kit.context.preferences.aiProviders,
       ref,
     );
     return <String, Object?>{...ctlAiProviderJson(target), 'name': target.name};
@@ -1118,7 +1123,7 @@ OpUndo _providerUpdateUndo(OpDescribeKit kit) {
     },
     snapshot: snapshot,
     apply: (String id, Map<String, Object?> patch) async {
-      final PreferencesRepository prefs = kit.context.appModel.prefsRepo;
+      final PreferencesRepository prefs = kit.context.preferences;
       final List<AiProviderConfig> providers = prefs.aiProviders;
       final AiProviderConfig target = resolveCtlAiProvider(providers, id);
       final AiProviderConfig updated = updateCtlAiProvider(
@@ -1152,20 +1157,13 @@ OpUndo _providerAddUndo(OpDescribeKit kit) => opCustomUndo(
       final String id = provider['id']! as String;
       before['id'] = id;
       before['digest'] = _digest(
-        resolveCtlAiProvider(
-          kit.context.appModel.prefsRepo.aiProviders,
-          id,
-        ).toJson(),
+        resolveCtlAiProvider(kit.context.preferences.aiProviders, id).toJson(),
       );
     },
   ),
   capture: (CtlCall call) async => <String, Object?>{
-    'oldDefault': kit
-        .context
-        .appModel
-        .prefsRepo
-        .storedAiFeatureAssignments
-        .defaultProviderId,
+    'oldDefault':
+        kit.context.preferences.storedAiFeatureAssignments.defaultProviderId,
     'madeDefault': call.body['makeDefault'] == true,
   },
   payloadOf: (CtlCall call, Map<String, Object?> before, Object? result) =>
@@ -1174,7 +1172,7 @@ OpUndo _providerAddUndo(OpDescribeKit kit) => opCustomUndo(
     Map<String, Object?> payload,
     Set<String> fields,
   ) async {
-    final PreferencesRepository prefs = kit.context.appModel.prefsRepo;
+    final PreferencesRepository prefs = kit.context.preferences;
     final String id = payload['id']! as String;
     final List<AiProviderConfig> providers = prefs.aiProviders;
     final AiFeatureAssignments assignments = prefs.storedAiFeatureAssignments;
@@ -1245,8 +1243,10 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
         'Start downloading / installing a model in the background; poll '
         'settings.model.get. Sizes: ASR packs and OCR models are hundreds of '
         'MB, Irodori-TTS several GB, GPT-SoVITS over 10 GB. Undo cancels the '
-        'download and deletes the downloaded files.',
+        'download and deletes the downloaded files. dir lets the caller pick '
+        'where the files are installed, so the user confirms first.',
     risk: OpRisk.write,
+    confirm: true,
     params: const <OpParam>[
       ..._modelRef,
       OpParam.string(
@@ -1266,7 +1266,7 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
         'backend',
         description: 'irodori torch backend (default by GPU).',
       ),
-      OpParam.string(
+      OpParam.writePath(
         'dir',
         description: 'gpt-sovits / irodori absolute install directory.',
       ),
@@ -1295,7 +1295,7 @@ List<OpDescription> _modelOps(OpDescribeKit kit) => <OpDescription>[
     risk: OpRisk.write,
     params: const <OpParam>[
       ..._modelRef,
-      OpParam.string(
+      OpParam.readPath(
         'dir',
         description: 'Absolute path of the GPT-SoVITS package.',
         required: true,
@@ -1505,7 +1505,7 @@ List<OpDescription> _voiceOps(OpDescribeKit kit) => <OpDescription>[
 ];
 
 TtsPresetStore _voices(OpDescribeKit kit) =>
-    TtsPresetStore(kit.context.appModel.prefsRepo);
+    TtsPresetStore(kit.context.preferences);
 
 OpUndo _voiceUpdateUndo(OpDescribeKit kit) => _editedFieldsUndo(
   kit,

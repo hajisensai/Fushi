@@ -75,6 +75,7 @@ struct ProcessedFile {
   size_t count = 0;
   size_t freq_count = 0;
   size_t pitch_count = 0;
+  std::string_view first_meta_type;
   // Any written term record carried a non-empty `rules` (POS) string. Folded
   // into ImportResult::term_rules_present and persisted as term_rules.flag.
   bool rules_present = false;
@@ -139,38 +140,10 @@ Files get_files(const Zip& zip) {
   return files;
 }
 
-std::string detect_type(const Files& files, const Zip& zip) {
-  // A mixed dictionary that ships both term_bank_*.json and kanji_bank_*.json
-  // (e.g. a JA-JA 国語辞典 with an embedded kanji appendix) is fundamentally a
-  // term dictionary: its 80k+ entries are looked up by word. Classifying it as
-  // "kanji" sent the whole thing into the kanji bucket only, so word lookup
-  // returned nothing. Term wins whenever a term_bank exists; only a pure
-  // kanji_bank-only dictionary (KANJIDIC) stays "kanji". The mixed dictionary's
-  // kanji_bank is still written to blobs.bin and surfaced by routing the
-  // dictionary into BOTH buckets at the Dart layer (metadata['hasKanji']='true').
-  if (!files.term_banks.empty()) {
-    return "term";
-  }
-  if (!files.kanji_banks.empty()) {
-    return "kanji";
-  }
-  if (!files.meta_banks.empty()) {
-    std::string content = zip.read(files.meta_banks[0]);
-    if (!content.empty()) {
-      std::vector<Meta> metas;
-      if (yomitan_parser::parse_meta_bank(content, metas) && !metas.empty()) {
-        if (metas[0].mode == "freq") return "frequency";
-        // IPA transcription dicts (mode "ipa") share the pitch storage/query
-        // path (query_pitch reads both pitch + ipa meta records), so a pure-IPA
-        // dictionary must classify as "pitch" — otherwise it falls through to
-        // "term" and is never registered as a pitch dict, leaving its data
-        // unreachable. Upstream 918744d only widened the count branch and missed
-        // this; Fushi must widen detect_type too (TODO-687 block3).
-        if (metas[0].mode == "pitch" || metas[0].mode == "ipa") return "pitch";
-      }
-    }
-  }
-  return "term";
+std::string_view detect_type(const ImportResult& result, std::string_view meta_type) {
+  if (result.term_count != 0) return "term";
+  if (result.kanji_count != 0) return "kanji";
+  return meta_type.empty() ? "term" : meta_type;
 }
 
 template <typename T>
@@ -466,8 +439,10 @@ ProcessedFile process_meta_bank(const std::string& content, bool preparse) {
     processed.offsets.emplace_back(XXH3_64bits(expr.data(), expr.size()), offset);
     processed.count++;
     if (mode == "freq") {
+      if (processed.first_meta_type.empty()) processed.first_meta_type = "frequency";
       processed.freq_count++;
     } else if (mode == "pitch" || mode == "ipa") {
+      if (processed.first_meta_type.empty()) processed.first_meta_type = "pitch";
       processed.pitch_count++;
     }
   }
@@ -877,13 +852,14 @@ void write_terms(std::ofstream& file, std::vector<std::pair<uint64_t, uint64_t>>
   }
 }
 
-void write_meta(std::ofstream& file, std::vector<std::pair<uint64_t, uint64_t>>& offsets, const Zip& zip,
-                const std::vector<int>& files, uint64_t& write_offset, ImportResult& result, bool low_ram,
-                const std::string& breadcrumb_dir, bool preparse) {
+std::string_view write_meta(std::ofstream& file, std::vector<std::pair<uint64_t, uint64_t>>& offsets, const Zip& zip,
+                            const std::vector<int>& files, uint64_t& write_offset, ImportResult& result, bool low_ram,
+                            const std::string& breadcrumb_dir, bool preparse) {
   if (files.empty()) {
-    return;
+    return {};
   }
 
+  std::string_view first_meta_type;
   size_t max_threads =
       low_ram ? 2 : std::max<size_t>(4, static_cast<const unsigned long>(std::thread::hardware_concurrency()) + 4);
   bool limit_reached = false;
@@ -905,6 +881,7 @@ void write_meta(std::ofstream& file, std::vector<std::pair<uint64_t, uint64_t>>&
     }
 
     write_offset += processed.data.size();
+    if (first_meta_type.empty()) first_meta_type = processed.first_meta_type;
     result.meta_count += processed.count;
     result.freq_count += processed.freq_count;
     result.pitch_count += processed.pitch_count;
@@ -929,6 +906,7 @@ void write_meta(std::ofstream& file, std::vector<std::pair<uint64_t, uint64_t>>&
     write_processed(threads.front().get());
     threads.pop_front();
   }
+  return first_meta_type;
 }
 
 // 键 → 记录的索引，写在记录之后。[entries] 按键哈希升序、一个键一项；[tables] 是要追加
@@ -2272,7 +2250,6 @@ ImportResult import_yomitan(Zip& zip, const std::string& output_dir, bool low_ra
     }
 
     const Files files = get_files(zip);
-    result.detected_type = detect_type(files, zip);
     std::future<size_t> media_thread =
         std::async(std::launch::async, [&path, &zip, &files, &breadcrumb_dir]() {
           return write_media(path, zip, files.media_files, breadcrumb_dir);
@@ -2298,9 +2275,11 @@ ImportResult import_yomitan(Zip& zip, const std::string& output_dir, bool low_ra
     std::vector<std::pair<uint64_t, uint64_t>> offsets;
     uint64_t write_offset = 0;
     write_terms(blobs, offsets, zip, files.term_banks, write_offset, result, low_ram, breadcrumb_dir, cdict.get());
-    write_meta(blobs, offsets, zip, files.meta_banks, write_offset, result, low_ram, breadcrumb_dir, !legacy);
+    const auto meta_type =
+        write_meta(blobs, offsets, zip, files.meta_banks, write_offset, result, low_ram, breadcrumb_dir, !legacy);
     ankerl::unordered_dense::map<uint64_t, uint64_t> kanji_glossaries;
     write_kanji(blobs, offsets, zip, files.kanji_banks, write_offset, result, low_ram, kanji_glossaries, breadcrumb_dir);
+    result.detected_type = detect_type(result, meta_type);
     if (offsets.empty()) {
       // A kanji-only dictionary still produces offsets (one per character), so
       // the only way to reach here is a dictionary with no parseable entries of

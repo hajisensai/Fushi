@@ -6905,6 +6905,50 @@ void main() {
       },
     );
 
+    test(
+      'a failed detach only counts as released when the backend confirms '
+      'the torrent is gone (old host / held by another device: kept)',
+      () async {
+        final _RemovingTorrentBackend backend = _RemovingTorrentBackend(
+          failingIds: <String>{orphanHash, absentHash, stuckHash},
+          presenceOverrides: <String, TorrentPresence>{
+            orphanHash: TorrentPresence.unconfirmed,
+            stuckHash: TorrentPresence.heldElsewhere,
+          },
+        );
+        final _PipelineEnvironment environment =
+            await _PipelineEnvironment.create(backend: backend);
+        addTearDown(environment.close);
+        final int oldSource = await insertSource(environment, 'old');
+        for (final (String jobId, String hash) in <(String, String)>[
+          ('unconfirmed', orphanHash),
+          ('absent', absentHash),
+          ('held', stuckHash),
+        ]) {
+          await insertSeed(
+            environment,
+            jobId: jobId,
+            hash: hash,
+            sourceId: oldSource,
+          );
+        }
+        await environment.database.deleteMediaSource(oldSource);
+
+        expect(await environment.service.releaseOrphanedCompletedSeeds(), 1);
+        expect(await hashOf(environment, 'absent'), isNull);
+        expect(
+          await hashOf(environment, 'unconfirmed'),
+          orphanHash,
+          reason: '旧 host 列表里没有不等于引擎里没有：种子可能还在做种，不当成已摘',
+        );
+        expect(
+          await hashOf(environment, 'held'),
+          stuckHash,
+          reason: '引擎里有、只是归别的设备：不当成已摘',
+        );
+      },
+    );
+
     test('retargeting a subscription detaches its episodes left in the old '
         'source', () async {
       final _RemovingTorrentBackend backend = _RemovingTorrentBackend();
@@ -8227,7 +8271,16 @@ class _RemovingTorrentBackend extends _FakeTorrentBackend {
   _RemovingTorrentBackend({
     super.snapshots,
     this.failingIds = const <String>{},
+    this.presenceOverrides = const <String, TorrentPresence>{},
   });
+
+  /// 非空时 [torrentPresence] 对这些种子照答（远程引擎的「有、但不归你」/ 旧 host 的
+  /// 「说不准」），其余按列表推断。
+  final Map<String, TorrentPresence> presenceOverrides;
+
+  @override
+  Future<TorrentPresence> torrentPresence(String torrentId) async =>
+      presenceOverrides[torrentId] ?? await super.torrentPresence(torrentId);
 
   @override
   TorrentBackendCapabilities get capabilities =>

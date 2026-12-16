@@ -13,11 +13,11 @@
 library;
 
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/media/manga/library/manga_chapter_storage.dart';
-import 'package:fushi/src/media/manga/library/online_manga_chapter_updates.dart';
+import 'package:fushi/src/media/manga/library/manga_ocr_status.dart';
+import 'package:fushi/src/media/manga/library/manga_ocr_volume_picker.dart';
+import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/manga_ocr_engine_probe.dart';
 import 'package:fushi/src/media/manga/manga_ocr_job_stream.dart';
@@ -29,162 +29,9 @@ import 'package:fushi/src/media/manga/ocr/manga_ocr_job_registry.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart' show MangaOcrPageFocus;
-import 'package:path/path.dart' as p;
 
-/// 一个 OCR 任务的目标目录（章目录或本地卷目录）。
-@immutable
-class MangaOcrTarget {
-  const MangaOcrTarget({
-    required this.bookKey,
-    required this.directory,
-    required this.mangaJsonPath,
-    required this.title,
-    this.onlyMissing = true,
-  });
-
-  final String bookKey;
-
-  /// 识别目录（含 `manga.json` 与页图），页图 url 相对它解析。
-  final String directory;
-
-  /// 识别结果落盘的 `manga.json`。
-  final String mangaJsonPath;
-
-  /// 任务显示名（进度横幅 / 通知）。
-  final String title;
-
-  /// false = 丢掉逐页缓存重新识别（见 [MangaOcrJobSpec.onlyMissing]）。
-  final bool onlyMissing;
-}
-
-/// 一份 `manga.json` 的识别状态：一个 block 都没有 = 还没识别过（[empty]）；
-/// 读不出来单独一态（[unreadable]）——坏文件既不排进批量识别，也不当作「已有
-/// 结果」去丢缓存重跑。
-enum MangaOcrResultState { empty, hasResult, unreadable }
-
-/// 读 [mangaJson] 的识别状态（见 [MangaOcrResultState]）。
-Future<MangaOcrResultState> readMangaOcrResultState(File mangaJson) async {
-  try {
-    final MokuroPayload payload = parseMangaJson(
-      await mangaJson.readAsString(),
-    );
-    final bool empty =
-        payload.images.isNotEmpty &&
-        payload.images.every((MokuroImage image) => image.blocks.isEmpty);
-    return empty ? MangaOcrResultState.empty : MangaOcrResultState.hasResult;
-  } on Object {
-    return MangaOcrResultState.unreadable;
-  }
-}
-
-/// [chapterKeys] 里**已有识别结果**的章（章 `manga.json` 至少一个 block，
-/// [MangaOcrResultState.hasResult]）。章节列表逐章「已识别文字」标识的唯一来源：
-/// 直接读识别结果本身，不另存镜像状态（反馈 wCgL364tgM）。调用方只该传已下载的
-/// 章——没下载的章没有 `manga.json`，读失败会被当作 [MangaOcrResultState.unreadable]
-/// 排除。
-///
-/// 每章都要整份解析 `manga.json`（识别过的章带全部 blocks，常见几百 KB 到数
-/// MB），已下载章一多就是几十 ms 以上：放后台 isolate 跑，不卡作品页。
-Future<Set<String>> ocrCompletedChapterKeys(
-  String bookDir,
-  Iterable<String> chapterKeys,
-) {
-  final List<String> keys = chapterKeys.toList(growable: false);
-  if (keys.isEmpty) return Future<Set<String>>.value(const <String>{});
-  return runIsolateWithRoots(() => _ocrCompletedChapterKeys(bookDir, keys));
-}
-
-Future<Set<String>> _ocrCompletedChapterKeys(
-  String bookDir,
-  List<String> keys,
-) async {
-  final List<MangaOcrResultState> states =
-      await Future.wait(<Future<MangaOcrResultState>>[
-        for (final String key in keys)
-          readMangaOcrResultState(
-            mangaChapterJsonFile(mangaChapterDirectory(bookDir, key)),
-          ),
-      ]);
-  return <String>{
-    for (int i = 0; i < keys.length; i++)
-      if (states[i] == MangaOcrResultState.hasResult) keys[i],
-  };
-}
-
-/// 在线作品某一章的识别目标（章目录约定见 `manga_download_auto_ocr.dart`）。
-MangaOcrTarget mangaChapterOcrTarget({
-  required String bookKey,
-  required String bookDir,
-  required OnlineMangaLibraryEntry entry,
-  required OnlineMangaChapter chapter,
-  bool onlyMissing = true,
-}) {
-  final Directory chapterDir = mangaChapterDirectory(bookDir, chapter.key);
-  return MangaOcrTarget(
-    bookKey: bookKey,
-    directory: chapterDir.path,
-    mangaJsonPath: mangaChapterJsonFile(chapterDir).path,
-    title: '${entry.series.title} ${mangaChapterDisplayName(chapter)}',
-    onlyMissing: onlyMissing,
-  );
-}
-
-/// [row] 这本漫画里**还没识别**的目标：在线作品 = 已下载且未识别的章（旧到新），
-/// 本地卷 = 未识别的卷本身。已识别 / 未下载 / 读不出的都不在内。
-Future<List<MangaOcrTarget>> pendingMangaOcrTargets(EpubBookRow row) =>
-    mangaOcrTargetsForBook(row);
-
-/// [pendingMangaOcrTargets] 的一般形态：[force] 为真时连已识别的部分也算进来，
-/// 且目标带 `onlyMissing: false`（丢掉逐页缓存整卷重跑，阅读器「重新识别本卷」
-/// 同一语义）；读不出的 manga.json 两种模式都跳过。未下载的章永远不在内。
-Future<List<MangaOcrTarget>> mangaOcrTargetsForBook(
-  EpubBookRow row, {
-  bool force = false,
-}) async {
-  Future<bool> wanted(File json) async {
-    final MangaOcrResultState state = await readMangaOcrResultState(json);
-    return force
-        ? state != MangaOcrResultState.unreadable
-        : state == MangaOcrResultState.empty;
-  }
-
-  final OnlineMangaLibraryEntry? entry = OnlineMangaLibraryEntry.tryParse(
-    row.sourceMetadata,
-  );
-  if (entry == null) {
-    final File json = File(
-      p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
-    );
-    if (!await wanted(json)) return const <MangaOcrTarget>[];
-    return <MangaOcrTarget>[
-      MangaOcrTarget(
-        bookKey: row.bookKey,
-        directory: rootRegistry.localPathOrEmpty(row.extractDir),
-        mangaJsonPath: json.path,
-        title: row.title,
-        onlyMissing: !force,
-      ),
-    ];
-  }
-  // [row] 是书架行本身（不是章目录副本），extractDir 就是书目录。
-  final String bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
-  final List<MangaOcrTarget> targets = <MangaOcrTarget>[];
-  for (final OnlineMangaChapter chapter in entry.chapters.reversed) {
-    if (!await isChapterDownloaded(bookDir, chapter.key)) continue;
-    final MangaOcrTarget target = mangaChapterOcrTarget(
-      bookKey: row.bookKey,
-      bookDir: bookDir,
-      entry: entry,
-      chapter: chapter,
-      onlyMissing: !force,
-    );
-    if (await wanted(File(target.mangaJsonPath))) targets.add(target);
-  }
-  return targets;
-}
+export 'package:fushi/src/media/manga/library/manga_ocr_status.dart';
 
 /// 解析引擎（一次）、逐个目标排任务。返回排上的任务数；解析不到可用引擎 /
 /// 用户拒绝 Lens 上传 → 0（前者提示「没有可用的识别引擎」）。
@@ -260,18 +107,23 @@ Future<int> enqueueMangaOcrTargets({
 
 /// 库页入口（卡菜单「识别文字」/ 多选「识别文字」）：把 [bookKeys] 里每本漫画
 /// 还没识别的部分排上，并给出结果提示。返回排上的任务数。
+///
+/// [enginesOverride] / [lensGate] 只是测试缝，生产传 null。
 Future<int> enqueuePendingMangaOcrForBooks({
   required BuildContext context,
   required AppModel appModel,
   required MangaOcrJobRegistry registry,
   required Iterable<String> bookKeys,
+  MangaOcrWizardEngines? enginesOverride,
+  GoogleLensDisclosureGate? lensGate,
 }) async {
-  final List<MangaOcrTarget> targets = <MangaOcrTarget>[];
-  for (final String bookKey in bookKeys.toSet()) {
-    final EpubBookRow? row = await appModel.database.getEpubBook(bookKey);
-    if (row == null || row.format != BookFormat.manga.dbValue) continue;
-    targets.addAll(await pendingMangaOcrTargets(row));
-  }
+  final List<MangaBookOcrStatus> statuses = await loadMangaOcrStatusesForBooks(
+    appModel.database,
+    bookKeys,
+  );
+  final List<MangaOcrTarget> targets = <MangaOcrTarget>[
+    for (final MangaBookOcrStatus status in statuses) ...status.pending,
+  ];
   if (!context.mounted) return 0;
   if (targets.isEmpty) {
     FushiToast.show(msg: t.manga_library_ocr_none);
@@ -282,7 +134,72 @@ Future<int> enqueuePendingMangaOcrForBooks({
     appModel: appModel,
     registry: registry,
     targets: targets,
+    enginesOverride: enginesOverride,
+    lensGate: lensGate,
   );
   if (queued > 0) FushiToast.show(msg: t.manga_series_ocr_queued);
   return queued;
+}
+
+/// 一组漫画卷（一个合集）的「识别文字」入口，合集右键菜单与合集页头部按钮共用：
+/// [pickVolumes] 为假 = 一键把这组里还没识别的卷全部排上（与书卡 / 多选同一条
+/// [enqueuePendingMangaOcrForBooks]）；为真 = 弹勾选面板只识别勾中的卷。返回排上的
+/// 任务数。
+///
+/// [enginesOverride] / [lensGate] 只是测试缝，生产传 null。
+Future<int> recognizeMangaTextForBooks({
+  required BuildContext context,
+  required AppModel appModel,
+  required MangaOcrJobRegistry registry,
+  required Iterable<String> bookKeys,
+  required bool pickVolumes,
+  MangaOcrWizardEngines? enginesOverride,
+  GoogleLensDisclosureGate? lensGate,
+}) => pickVolumes
+    ? showMangaOcrVolumePicker(
+        context: context,
+        appModel: appModel,
+        registry: registry,
+        bookKeys: bookKeys,
+        enginesOverride: enginesOverride,
+        lensGate: lensGate,
+      )
+    : enqueuePendingMangaOcrForBooks(
+        context: context,
+        appModel: appModel,
+        registry: registry,
+        bookKeys: bookKeys,
+        enginesOverride: enginesOverride,
+        lensGate: lensGate,
+      );
+
+/// 弹勾选面板并把勾中的卷排进识别队列。返回排上的任务数（取消 / 没有可排的 → 0）。
+///
+/// [enginesOverride] / [lensGate] 只是测试缝，生产传 null。
+Future<int> showMangaOcrVolumePicker({
+  required BuildContext context,
+  required AppModel appModel,
+  required MangaOcrJobRegistry registry,
+  required Iterable<String> bookKeys,
+  MangaOcrWizardEngines? enginesOverride,
+  GoogleLensDisclosureGate? lensGate,
+}) async {
+  final List<String> keys = bookKeys.toList(growable: false);
+  final int? queued = await showAppDialog<int>(
+    context: context,
+    builder: (_) => MangaOcrVolumePickerDialog(
+      database: appModel.database,
+      bookKeys: keys,
+      enqueue: (BuildContext context, List<MangaOcrTarget> targets) =>
+          enqueueMangaOcrTargets(
+            context: context,
+            appModel: appModel,
+            registry: registry,
+            targets: targets,
+            enginesOverride: enginesOverride,
+            lensGate: lensGate,
+          ),
+    ),
+  );
+  return queued ?? 0;
 }

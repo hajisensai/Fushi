@@ -693,10 +693,9 @@ SettingsDestination buildLookupDestination() {
                 label: t.dict_browse_mode_browse,
               ),
             ],
-            selected: (SettingsContext c) =>
-                c.appModel.prefsRepo.dictBrowseOpenMode,
+            selected: (SettingsContext c) => c.prefs.dictBrowseOpenMode,
             onChanged: (SettingsContext c, DictionaryPageMode value) async {
-              await c.appModel.prefsRepo.setDictBrowseOpenMode(value);
+              await c.prefs.setDictBrowseOpenMode(value);
               c.refresh();
             },
             defaultValue: DictionaryPageMode.lookup,
@@ -718,7 +717,8 @@ SettingsDestination buildLookupDestination() {
                     value: '',
                     label: t.dict_browse_default_dictionary_auto,
                   ),
-                  for (final Dictionary d in c.appModel.dictRepo.dictionaries)
+                  for (final Dictionary d
+                      in c.ref.read(dictionaryRepositoryProvider).dictionaries)
                     // 本机导入都以 formatKey 'yomichan' 落库，认不出 MDX；列出全部
                     // 词条词典，选了不能翻阅的就退回「按词典顺序的第一本」。
                     if (d.type == DictionaryType.term)
@@ -728,9 +728,9 @@ SettingsDestination buildLookupDestination() {
                       ),
                 ],
             selected: (SettingsContext c) =>
-                c.appModel.prefsRepo.dictBrowseDefaultDictionary,
+                c.prefs.dictBrowseDefaultDictionary,
             onChanged: (SettingsContext c, String value) async {
-              await c.appModel.prefsRepo.setDictBrowseDefaultDictionary(value);
+              await c.prefs.setDictBrowseDefaultDictionary(value);
               c.refresh();
             },
             defaultValue: '',
@@ -740,10 +740,9 @@ SettingsDestination buildLookupDestination() {
             title: t.dict_browse_vertical_enabled,
             subtitle: t.dict_browse_vertical_enabled_hint,
             icon: FushiIcons.textVertical,
-            value: (SettingsContext c) =>
-                c.appModel.prefsRepo.dictBrowseVerticalEnabled,
+            value: (SettingsContext c) => c.prefs.dictBrowseVerticalEnabled,
             onChanged: (SettingsContext c, bool value) async {
-              await c.appModel.prefsRepo.setDictBrowseVerticalEnabled(value);
+              await c.prefs.setDictBrowseVerticalEnabled(value);
               c.refresh();
             },
             defaultValue: true,

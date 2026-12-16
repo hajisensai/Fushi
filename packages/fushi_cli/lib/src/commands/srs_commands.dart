@@ -206,9 +206,9 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
   CtlCommandSpec(
     name: 'card-type',
     summary:
-        '批量设卡型（Lapis / Fushi 卡片正面开关）：word / sentence / word-and-sentence / click / audio',
+        '批量设卡型（Lapis / Fushi 卡片正面开关）：word / sentence / word-and-sentence / click / audio / cloze（只有 Fushi 卡片）',
     summaryEn:
-        'Batch-set card type to word / sentence / word-and-sentence / click / audio',
+        'Batch-set card type to word / sentence / word-and-sentence / click / audio / cloze (Fushi cards only)',
     usage: '<卡型> $_targets [--dry-run]',
     serverUsage: '<卡型> $_serverTargets [--dry-run]',
     usageEn: '<type> $_serverTargetsEn [--dry-run]',
@@ -642,13 +642,14 @@ String _renderImportMined(Object? data) => data is Map
 
 const String _root = '/api/admin/srs';
 
-/// `card-type` 的卡型（app 侧 `SrsCardType.wire`）。
+/// `card-type` 的卡型（app 侧 `CardType.wire`）。
 const List<String> kSrsCardTypes = <String>[
   'word',
   'sentence',
   'word-and-sentence',
   'click',
   'audio',
+  'cloze',
 ];
 
 /// `conflict-resolve` 的实体类型（app 侧 `SrsEntityKind.wire`）。

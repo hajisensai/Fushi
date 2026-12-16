@@ -147,8 +147,12 @@ function createPopup() {
 }
 
 // 把导出的字段 HTML 当成 Anki 卡片重新解析（Lapis 的 .definition 包着字段）。
-function asCard(win, html) {
-  const card = win.document.createElement("div");
+function asCard(html) {
+  // Anki 在独立的卡片文档中显示字段。让节点连到该文档，避免 jsdom 在脱离文档的
+  // 子树上对 matches(".definition a:has(img)") 返回 false，也不污染导出页。
+  const doc = new JSDOM("<!DOCTYPE html><body></body>").window.document;
+  const card = doc.createElement("div");
+  doc.body.append(card);
   card.className = "definition";
   card.innerHTML = html;
   return card;
@@ -172,7 +176,7 @@ function exportedBuilders(win) {
 test("导出图片外层是 Yomitan 同形的 <a target rel href=媒体文件名>，Lapis 的 a 选择器命中", () => {
   const win = createPopup();
   for (const [name, html] of Object.entries(exportedBuilders(win))) {
-    const card = asCard(win, html);
+    const card = asCard(html);
     const images = Array.from(card.querySelectorAll("img"));
     assert.equal(images.length, 6, `${name}: 4 张插图 + logo + 句图标都要导出`);
     for (const img of images) {
@@ -191,8 +195,11 @@ test("导出图片外层是 Yomitan 同形的 <a target rel href=媒体文件名
     const idiomItem = card.querySelector(`li[data-dictionary="${IDIOM_DICT}"]`);
     const idiomLinks = idiomItem.querySelectorAll("a:has(img)");
     assert.equal(idiomLinks.length, 4, `${name}: 4 张插图都要被 .definition a:has(img) 命中`);
+    // nwsapi 的 matches(:has(...)) 会沿用上一次 :scope 查询的上下文。
+    // 按 Lapis 的真实文档范围取匹配集，逐个断言命中的是这四个链接本身。
+    const zoomable = new Set(card.ownerDocument.querySelectorAll(".definition a:has(img)"));
     for (const link of idiomLinks) {
-      assert.ok(link.matches(".definition a:has(img)"));
+      assert.ok(zoomable.has(link));
       assert.ok(
         link.querySelector(":scope > span").matches(".definition a span"),
         `${name}: 图片容器必须被 .definition a span 命中`,
@@ -204,7 +211,7 @@ test("导出图片外层是 Yomitan 同形的 <a target rel href=媒体文件名
 test("导出义项里没有 gloss-* / structured-content class，属性驱动的样式已内联", () => {
   const win = createPopup();
   for (const [name, html] of Object.entries(exportedBuilders(win))) {
-    const card = asCard(win, html);
+    const card = asCard(html);
     const elements = glossaryContentElements(card);
     assert.ok(elements.length > 20, `${name}: 导出树不能是空的`);
     for (const el of elements) {
@@ -266,7 +273,7 @@ test("导出义项里没有 gloss-* / structured-content class，属性驱动的
 
 test("文本交叉引用照旧改写成 fushi 深链，内含的图标链接保留媒体 href", () => {
   const win = createPopup();
-  const card = asCard(win, win.constructGlossaryHtml(0));
+  const card = asCard(win.constructGlossaryHtml(0));
   const item = card.querySelector(`li[data-dictionary="${SANSEIDO_DICT}"]`);
   // 两层 <a> 在 HTML 解析时会被拆开（Yomitan 卡同样如此），所以按 href 找。
   const anchors = Array.from(item.querySelectorAll("a[href]"));

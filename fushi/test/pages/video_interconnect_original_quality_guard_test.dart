@@ -21,15 +21,17 @@ void main() {
     return src.substring(start, end);
   }
 
+  // 「来源声明支持才列原画、原画行的下标是 kRemoteVideoQualityOriginal」由
+  // buildVideoQualityMenu 决定，行为在 test/media/video/video_quality_menu_test.dart；
+  // 这里钉页面把来源的声明喂进菜单，侧栏渲染的正是这份菜单。
   test('服务端档位面板在来源声明支持时列出「原画」行', () {
-    final String panel = methodBody('Widget _buildQualitySidePanelBody(');
-    final int gate = panel.indexOf('if (server.offersOriginalQuality)');
-    expect(gate, greaterThan(-1));
-    expect(
-      panel.indexOf('index: kRemoteVideoQualityOriginal', gate),
-      greaterThan(gate),
+    // 菜单按入口捕获的那一集出（episode_session_threading），签名带本集状态。
+    final String snapshot = methodBody(
+      'VideoQualityMenu _qualityMenuSnapshot(VideoEpisodeState episode)',
     );
-    expect(panel, contains('t.video_quality_original'));
+    expect(snapshot, contains('offersOriginal: server.offersOriginalQuality,'));
+    final String panel = methodBody('Widget _buildQualitySidePanelBody(');
+    expect(panel, contains('_qualityMenuSnapshot(_episode)'));
   });
 
   test('选「原画」写进 client，且被当作显式选档（自适应停）', () {

@@ -25,6 +25,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart'
     show FushiPinnedPageChromeScope;
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -818,9 +819,21 @@ class _FeedbackMessageTile extends StatelessWidget {
   final FushiDesignTokens tokens;
   final ColorScheme colors;
 
+  /// 屏幕显示与复制共用同一个值：显示层剥掉的隐藏字符不进剪贴板。
+  String get _shownBody => feedbackSafeText(message.body);
+
+  Future<void> _copyReply(BuildContext context) async {
+    await Clipboard.setData(ClipboardData(text: _shownBody));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(FushiSnackBar(content: Text(t.feedback_reply_copied)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final FeedbackMessage m = message;
+    final String shown = _shownBody;
     final String who = m.fromDeveloper
         ? t.feedback_detail_developer(name: m.nickname ?? '')
         : developerView
@@ -846,9 +859,23 @@ class _FeedbackMessageTile extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              Text(
-                '$who · ${feedbackTime(m.createdAt)}',
-                style: tokens.type.metadata,
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      '$who · ${feedbackTime(m.createdAt)}',
+                      style: tokens.type.metadata,
+                    ),
+                  ),
+                  // 开发者回复一键复制（贴给 AI 助手 / 别处用），不必再手动框选。
+                  if (m.fromDeveloper && shown.isNotEmpty)
+                    FushiIconButton(
+                      key: ValueKey<String>('feedback-reply-copy-${m.id}'),
+                      icon: FushiIcons.copy,
+                      tooltip: t.feedback_reply_copy,
+                      onTap: () => unawaited(_copyReply(context)),
+                    ),
+                ],
               ),
               if (status != null)
                 Text(
@@ -861,10 +888,10 @@ class _FeedbackMessageTile extends StatelessWidget {
                         ),
                   style: tokens.type.metadata.copyWith(color: colors.primary),
                 ),
-              if (m.body.isNotEmpty)
+              if (shown.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: FushiSelectableText(feedbackSafeText(m.body)),
+                  child: FushiSelectableText(shown),
                 ),
             ],
           ),

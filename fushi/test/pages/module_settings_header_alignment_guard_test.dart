@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 
 /// BUG-1658 守卫：模块壳（视频/书架/漫画/游戏）的「设置」分区与兄弟分区共享同一个
@@ -42,10 +43,10 @@ void main() {
   });
 
   test('BUG-1658: 查词页页头必须在 DesktopContentLayout(dictionary) 之外', () {
-    final String src = File(
+    final String src = DartSource.file(
       'lib/src/pages/implementations/home_dictionary_page.dart',
-    ).readAsStringSync();
-    final int header = src.indexOf('_buildPageHeader()');
+    ).bodyCode('_buildPageFor', owner: '_HomeDictionaryPageState');
+    final int header = src.indexOf('_buildPageHeader(');
     final int layout = src.indexOf('DesktopContentLayout(');
     expect(header, greaterThanOrEqualTo(0), reason: '查词页应有大标题页头');
     expect(

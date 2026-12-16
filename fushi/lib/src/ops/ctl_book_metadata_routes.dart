@@ -253,7 +253,9 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
               for (final BookMetadataField f in fields) f.name,
             ],
             'applied': <String>[
-              for (final BookMetadataField f in result.applied) f.name,
+              // 保持原有字段顺序，不让事务内的写入顺序改变回包。
+              for (final BookMetadataField f in BookMetadataField.values)
+                if (result.applied.contains(f)) f.name,
             ],
             'before': result.before.toJson(),
             'after': result.after.toJson(),

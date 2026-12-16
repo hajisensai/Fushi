@@ -1,11 +1,13 @@
 /// 浏览页的对话框与小件：搜索帮助、排序选择、批量菜单、行状态文字、旗标选择。
 library;
 
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/mining/card_type_label.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -323,27 +325,15 @@ Future<int?> pickSrsFlag(BuildContext context, {int? selected}) =>
       ],
     );
 
-/// 卡型的文字。
-String srsCardTypeLabel(SrsCardType type) => switch (type) {
-  SrsCardType.word => t.srs_browse_card_type_word,
-  SrsCardType.sentence => t.srs_browse_card_type_sentence,
-  SrsCardType.wordAndSentence => t.srs_browse_card_type_word_and_sentence,
-  SrsCardType.click => t.srs_browse_card_type_click,
-  SrsCardType.audio => t.srs_browse_card_type_audio,
-};
-
 /// 批量设卡型：选一个卡型。返回 null = 取消。
-Future<SrsCardType?> pickSrsCardType(BuildContext context) =>
-    showFushiChoiceDialog<SrsCardType>(
+Future<CardType?> pickSrsCardType(BuildContext context) =>
+    showFushiChoiceDialog<CardType>(
       context: context,
       title: t.srs_browse_card_type_set,
       icon: FushiIcons.viewAgenda,
-      options: <FushiChoiceOption<SrsCardType>>[
-        for (final SrsCardType type in SrsCardType.values)
-          FushiChoiceOption<SrsCardType>(
-            value: type,
-            label: srsCardTypeLabel(type),
-          ),
+      options: <FushiChoiceOption<CardType>>[
+        for (final CardType type in CardType.values)
+          FushiChoiceOption<CardType>(value: type, label: cardTypeLabel(type)),
       ],
     );
 

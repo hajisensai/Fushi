@@ -22,7 +22,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
 import 'package:fushi_engine/ai/agent/agent_session_archive.dart';
 import 'package:fushi_engine/ai/agent/agent_tool.dart';
-import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
@@ -379,14 +378,8 @@ AgentAssistantHost createServerAgentAssistantHost({
       if (ops == null) {
         throw const HostAssistantUnavailable(kHostAssistantReasonNotReady);
       }
-      AiChatClient? client;
-      final AgentLlm llm;
-      if (llmFactory != null) {
-        llm = llmFactory(provider);
-      } else {
-        client = AiChatClient();
-        llm = AiClientAgentLlm(client: client, provider: provider);
-      }
+      final AgentLlm llm =
+          llmFactory?.call(provider) ?? AiClientAgentLlm(provider: provider);
       final ServerAgentToolbox toolbox = ServerAgentToolbox(
         invoker: ops,
         db: db,
@@ -400,7 +393,6 @@ AgentAssistantHost createServerAgentAssistantHost({
         tasks: toolbox.tasks,
         release: () {
           toolbox.dispose();
-          client?.close();
         },
       );
     },

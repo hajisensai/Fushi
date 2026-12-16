@@ -17,6 +17,7 @@ import 'package:fushi/src/anki/anki_view_model.dart'
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/anki/mined_state_signal.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
+import 'package:fushi/src/dictionary/dict_script_storage.dart';
 import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -493,6 +494,7 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.openAdvancedMining => mining?.onOpenAdvancedMining != null,
     PopupBridge.favoriteEntry => favorites?.onFavoriteEntry != null,
     PopupBridge.favoriteCheck => favorites?.onFavoriteCheck != null,
+    PopupBridge.copySentence => sentences?.onCopySentence != null,
     PopupBridge.appendSentence => sentences?.onAppendSentence != null,
     PopupBridge.setSentenceContext => sentences?.onSetSentenceContext != null,
     PopupBridge.clearSentenceDraft => sentences?.onClearSentenceDraft != null,
@@ -512,6 +514,7 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.hostInputToken =>
       input != null ||
           shortcutRouting == DictionaryPopupShortcutRouting.webView,
+    PopupBridge.dictStorage ||
     PopupBridge.getDictAsset ||
     PopupBridge.reportJsError ||
     PopupBridge.mineFailureUnseen ||
@@ -643,6 +646,7 @@ final class PopupFavoriteBridge {
 /// 当前查词会话的例句草稿。
 final class PopupSentenceBridge {
   const PopupSentenceBridge({
+    required this.onCopySentence,
     required this.onAppendSentence,
     required this.onSetSentenceContext,
     required this.onClearSentenceDraft,
@@ -654,6 +658,9 @@ final class PopupSentenceBridge {
   /// popup 更新「已攒 N 句」角标。非空才在 popup 渲染「+句」按钮（书籍/有声书启用；
   /// 视频 E 后续复用同一入口）。
   final Future<int> Function()? onAppendSentence;
+
+  /// 取本次查词所在的句子，未接线的宿主不显示复制按钮。
+  final Future<String> Function()? onCopySentence;
 
   /// TODO-393「上 N 句 / 下 N 句」上下文选择：popup 点「上 N 句 / 下 N 句」经
   /// `setSentenceContext` JS 处理器触发本回调，[prevCount]/[nextCount] 是当前句之前/
@@ -1451,6 +1458,7 @@ class DictionaryPopupWebViewState
     bool advancedMining,
     bool crossAppAudio,
     bool preMineSentenceEdit,
+    bool copySentence,
   })?
   _lastSentInAppExtrasKey;
 
@@ -2786,12 +2794,14 @@ JSON.stringify((function(){
       bool advancedMining,
       bool crossAppAudio,
       bool preMineSentenceEdit,
+      bool copySentence,
     })
     extrasKey = (
       revision: staticSettings.revision,
       advancedMining: advancedMiningEnabled,
       crossAppAudio: crossAppAudioHost,
       preMineSentenceEdit: widget.preMineSentenceEdit,
+      copySentence: widget.host.sentences?.onCopySentence != null,
     );
     final bool extrasChanged = extrasKey != _lastSentInAppExtrasKey;
     if (extrasChanged) {
@@ -2802,6 +2812,7 @@ JSON.stringify((function(){
             advancedMiningEnabled: advancedMiningEnabled,
             crossAppAudioHost: crossAppAudioHost,
             preMineSentenceEdit: widget.preMineSentenceEdit,
+            copySentenceHost: widget.host.sentences?.onCopySentence != null,
           )
         : '';
     final bool idle = identical(
@@ -2919,6 +2930,7 @@ JSON.stringify((function(){
     required bool advancedMiningEnabled,
     required bool crossAppAudioHost,
     required bool preMineSentenceEdit,
+    required bool copySentenceHost,
   }) {
     // `window.__fushiResetPopupScroll`（全量推送前的滚动归零）定义在 popup.js，与 app 外
     // 查词窗 / galgame 内嵌查词的常驻根 iframe 共用一份，不在这里另写。
@@ -2944,6 +2956,9 @@ JSON.stringify((function(){
       window.__fushiCrossAppAudioHost = $crossAppAudioHost;
       // 反馈 uEnwXmBIR0：「编辑例句后制卡」入口门控（见 [DictionaryPopupWebView.preMineSentenceEdit]）。
       window.__fushiPreMineSentenceEdit = $preMineSentenceEdit;
+      // 「复制当前句」入口门控（见 [PopupSentenceBridge.onCopySentence]）：宿主接得出
+      // 当前句才为真；是否露出还要看用户在「查词弹窗按钮」排布里有没有打开它。
+      window.__fushiCopySentenceHost = $copySentenceHost;
 ''';
   }
 
@@ -3655,6 +3670,34 @@ JSON.stringify((function(){
     // 词典自带资源的取回通道（dict-media.js 的 fetchDictAsset / 沙箱媒体内联）：
     // 脚本源码与词典媒体字节都由 [dictAssetBridgeReply] 一个出口回答，应用外查词窗
     // 的同名桥（overlay_bridge_handlers）走同一个函数。
+    PopupBridge.copySentence => (args) async {
+      try {
+        final Future<String> Function()? resolve =
+            widget.host.sentences?.onCopySentence;
+        if (resolve == null) return false;
+        final String sentence = (await resolve()).trim();
+        if (!mounted) return false;
+        if (sentence.isEmpty) {
+          FushiToast.show(
+            msg: Translations.of(context).popup_copy_sentence_empty,
+          );
+          return false;
+        }
+        await _copySelectionToClipboard(sentence);
+        return true;
+      } on Exception catch (e, stack) {
+        ErrorLogService.instance.log('DictPopupWebview.copySentence', e, stack);
+        return false;
+      }
+    },
+    PopupBridge.dictStorage => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.dictStorage',
+        null,
+        ErrorLogService.instance,
+        () => dictStorageBridgeReply(args.isNotEmpty ? args.first : null),
+      );
+    },
     PopupBridge.getDictAsset => (args) {
       return _guardJsBridge<Object?>(
         'DictPopupWebview.getDictAsset',

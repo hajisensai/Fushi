@@ -172,6 +172,8 @@ void main() {
           // 封面写入闸门的 lease 释放：try 里只有一句 await，没有 catch，异常原样
           // 上抛给 runImport 模板。
           '_runVideoImportCoverMutation',
+          // 撤销新建时持有同一维护闸门，在封面临界区退出后释放 lease。
+          'withVideoCreationLock',
         };
         // `(?:<[^>]*>)?` 是必需的：泛型函数 `Future<T> _foo<T>(` 的名字与 `(` 之间
         // 夹着类型参数，少了它整条声明匹配不到，归属会退回 <file-scope>。

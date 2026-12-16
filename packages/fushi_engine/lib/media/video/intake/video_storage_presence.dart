@@ -77,8 +77,10 @@ String? videoStorageVolumeRoot(String path) {
     // 路径就是容器自身（或更短）：不在这个容器下。
     if (segments <= container.length) continue;
     bool under = true;
-    for (int i = 0; i < container.length; i++) {
-      if (container[i] != _anySegment && parts[i + 1] != container[i]) {
+    final Iterator<String> pathSegments = parts.skip(1).iterator;
+    for (final String expected in container) {
+      if (!pathSegments.moveNext() ||
+          (expected != _anySegment && pathSegments.current != expected)) {
         under = false;
         break;
       }

@@ -247,14 +247,9 @@ class _PanoramaPageState extends ConsumerState<PanoramaPage> {
                   builder: (BuildContext context, _) => FushiFloatingTopBar(
                     key: const ValueKey<String>('panorama-top-bar'),
                     leading: <FushiToolbarItem>[
-                      FushiToolbarItem(
+                      fushiBackToolbarItem(
+                        context,
                         key: const ValueKey<String>('panorama-back'),
-                        icon: FushiIcons.back,
-                        label: MaterialLocalizations.of(
-                          context,
-                        ).backButtonTooltip,
-                        onPressed: () =>
-                            unawaited(Navigator.of(context).maybePop()),
                       ),
                     ],
                     title: t.home_panel_panorama_title,

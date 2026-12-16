@@ -196,6 +196,8 @@
   "feedback_reopen_submitted": "Reenviado e vinculado ao feedback original",
   "feedback_reopen_title": "Reenviar feedback",
   "feedback_reopened_as": "Reenviado como #${id}",
+  "feedback_reply_copied": "Reply copied",
+  "feedback_reply_copy": "Copy reply",
   "feedback_reply_notice": "Os desenvolvedores atualizaram ${n} dos seus feedbacks",
   "feedback_reply_notice_open": "Ver",
   "feedback_reply_notification_title": "Um desenvolvedor respondeu ao seu feedback",

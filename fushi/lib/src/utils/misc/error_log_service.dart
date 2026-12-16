@@ -977,6 +977,16 @@ String? localizeAnkiMineError(String? code) {
     // 拍板 lt2wobUYfE：查词弹窗直接点 ✓ 覆写时，「覆写哪些字段」一个都没勾。
     case AnkiErrorCode.overwriteNoFieldsSelected:
       return t.anki_error_overwrite_no_fields_selected;
+    // 拍板台 pr5045a：没选过去向的互联 client、本机没有 Anki，这个入口又没法弹窗问。
+    case AnkiErrorCode.miningDestinationUnchosen:
+      return t.anki_error_destination_unchosen;
+    // 反馈 u1ikGj0ams：已有卡「追加语境」写不进去的三种情形。
+    case AnkiErrorCode.appendContextNoSlots:
+      return t.anki_error_append_context_no_slots;
+    case AnkiErrorCode.appendContextSlotsFull:
+      return t.anki_error_append_context_slots_full;
+    case AnkiErrorCode.appendContextEmpty:
+      return t.anki_error_append_context_empty;
     case AnkiErrorCode.syncClientSignedOut:
       return t.anki_error_sync_signed_out;
     case AnkiErrorCode.syncClientUnavailable:
@@ -994,6 +1004,28 @@ String? localizeAnkiMineError(String? code) {
     default:
       return null;
   }
+}
+
+/// 成功结果随附、要告诉用户的提示（已本地化的整句，按顺序）：[MineOutcome.notice]（如「保存到」
+/// 被主机退回默认，BUG-4287），以及 [MineOutcome.noteTypeFallback]（制卡按钮点名的笔记类型在这次
+/// 落卡的库里没有、用了设置的笔记类型）。不含音频缺失（[MineOutcome.audioWarning] 各处各有说法）。
+///
+/// 制卡结果提示（[describeMineOutcome]）与不弹结果提示的路径（浮窗回话、收藏夹批量、视频待写
+/// 队列、待发补发）都从这里取，新的随附提示只加在这一处，哪条路径都不会漏报。
+List<String> mineOutcomeNotices(MineOutcome outcome) {
+  final String? notice = outcome.notice;
+  final String? noteType = outcome.noteTypeFallback;
+  return <String>[
+    if (notice != null && notice.isNotEmpty) notice,
+    if (noteType != null && noteType.isNotEmpty)
+      t.card_exported_note_type_fallback(name: noteType),
+  ];
+}
+
+/// [mineOutcomeNotices] 连成一句（用 [separator] 隔开）；没有时 null。
+String? mineOutcomeNoticeText(MineOutcome outcome, {String separator = ' '}) {
+  final List<String> notices = mineOutcomeNotices(outcome);
+  return notices.isEmpty ? null : notices.join(separator);
 }
 
 /// 把一次制卡结果映射成「给用户看的消息 + 是否成功 + 是否应计入制卡统计」的单一真相。
@@ -1040,19 +1072,19 @@ describeMineOutcome(MineOutcome outcome, {bool overwrite = false}) {
           : t.card_exported(deck: deckName);
       final bool hasAudioWarning =
           audioWarning != null && audioWarning.isNotEmpty;
-      // BUG-4287：结果附带的另一件事（如「保存到」被退回主机默认）接在同一条提示后面——单独弹会被
-      // 这条结果提示顶掉。
-      final String? notice = outcome.notice;
-      final bool hasNotice = notice != null && notice.isNotEmpty;
+      // BUG-4287：结果附带的另几件事（如「保存到」被退回主机默认、按钮点名的笔记类型这里没有）接在
+      // 同一条提示后面——单独弹会被这条结果提示顶掉。
+      final List<String> notices = mineOutcomeNotices(outcome);
+      final bool hasNotice = notices.isNotEmpty;
       final String message = <String>[
         baseMessage,
         if (hasAudioWarning) t.card_exported_audio_failed(reason: audioWarning),
-        if (hasNotice) notice,
+        ...notices,
       ].join(' ');
       final String detail = <String>[
         if (!hasAudioWarning && !hasNotice && deckName.isNotEmpty) deckName,
         if (hasAudioWarning) t.card_exported_audio_failed(reason: audioWarning),
-        if (hasNotice) notice,
+        ...notices,
       ].join(' ');
       return (
         message: message,
@@ -1090,9 +1122,13 @@ describeMineOutcome(MineOutcome outcome, {bool overwrite = false}) {
       // 代价：补发时若被 Anki 判重复，统计会多算这一张——可接受。
       // deckName 非空 = 进的是 Fushi 复习的后台写入队列（不是等着发往 Anki 的待发卡片），
       // 稍后就写进这个牌组（见 MineOutcome.queued）。
+      // notice 非空 = 这张卡在等的不是后端可达（去向还没选，见 MineOutcome.queued），原样说明。
       final String? queuedDeck = outcome.deckName;
+      final String? queuedNotice = outcome.notice;
       return (
-        message: queuedDeck == null
+        message: queuedNotice != null && queuedNotice.isNotEmpty
+            ? queuedNotice
+            : queuedDeck == null
             ? t.anki_pending_mine_queued
             : t.srs_mining_background_queued(
                 deck: queuedDeck.isEmpty ? t.srs_mining_target_srs : queuedDeck,

@@ -78,6 +78,8 @@ void main() {
         find.text(t.profile_delete_srs_impact(cards: 1820, reviews: 7309)),
         findsOneWidget,
       );
+      // 同步语义：只删本机，别的设备上的那份不动、只收到提醒（反馈 qnvdPQBWoF）。
+      expect(find.text(t.profile_delete_srs_peers_kept), findsOneWidget);
     },
   );
 
@@ -92,6 +94,10 @@ void main() {
 
       expect(
         find.byKey(const ValueKey<String>('profile_delete_srs_impact')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('profile_delete_srs_peers_kept')),
         findsNothing,
       );
     },

@@ -79,8 +79,9 @@ AsrProofreadHost appAsrProofreadHost(
         if (provider == null) {
           throw const SubtitleAiRequestFailure(kSubtitleAiNotConfigured);
         }
-        final AiChatClient client = AiChatClient();
-        cancel.onCancel(client.close);
+        final AiChatClient client = AiChatClient(
+          cancelled: cancel.whenCancelled,
+        );
         try {
           return await proofreadAsrTranscriptFile(
             srtPath: srtPath,

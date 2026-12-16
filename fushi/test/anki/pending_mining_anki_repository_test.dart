@@ -10,6 +10,7 @@ import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dar
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
+import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart';
 
 /// 可编排结果的假后端：按调用顺序吐 [outcomes]，记下每次收到的词与封面字节。
 class _FakeBackend implements BaseAnkiRepository {
@@ -73,6 +74,12 @@ class _FakeBackend implements BaseAnkiRepository {
 
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}
+
+/// 这些用例里待发队列层就是整条链（最外层）。
+extension on PendingMiningAnkiRepository {
+  Future<PendingFlushReport> flushOutermost({bool interactive = false}) =>
+      flush(chain: this, interactive: interactive);
 }
 
 MineOutcome _refused() =>
@@ -226,7 +233,7 @@ void main() {
     await mine(repo, 'q');
     expect(await store.count(), 2);
 
-    final PendingFlushReport auto = await repo.flush();
+    final PendingFlushReport auto = await repo.flushOutermost();
     expect(auto.skipped, isTrue);
     expect(auto.remaining, 2);
     expect(backend.expressions, isEmpty, reason: '回前台 / 启动的自动补发不得发走批量攒的卡');
@@ -237,7 +244,9 @@ void main() {
     expect(autoOne.skipped, isTrue);
     expect(backend.expressions, isEmpty);
 
-    final PendingFlushReport manual = await repo.flush(interactive: true);
+    final PendingFlushReport manual = await repo.flushOutermost(
+      interactive: true,
+    );
     expect(manual.delivered, 2);
     expect(backend.expressions, <String>['p', 'q']);
     expect(await store.count(), 0);
@@ -249,7 +258,7 @@ void main() {
     );
     await mine(offlineRepo, 'n');
     final _FakeBackend online = _FakeBackend();
-    final PendingFlushReport report = await repoOver(online).flush();
+    final PendingFlushReport report = await repoOver(online).flushOutermost();
     expect(report.skipped, isFalse);
     expect(online.expressions, <String>['n']);
   });
@@ -268,7 +277,7 @@ void main() {
     final _FakeBackend flaky = _FakeBackend(
       outcomes: <MineOutcome>[const MineOutcome.success(), _refused()],
     );
-    final PendingFlushReport first = await repoOver(flaky).flush();
+    final PendingFlushReport first = await repoOver(flaky).flushOutermost();
     expect(flaky.expressions, <String>['x', 'y']);
     expect(flaky.coverContents, <String?>['cover-x', 'cover-y']);
     expect(first.delivered, 1);
@@ -278,7 +287,7 @@ void main() {
     expect(first.stopOutcome?.errorCode, AnkiErrorCode.connectionRefused);
 
     final _FakeBackend online = _FakeBackend();
-    final PendingFlushReport second = await repoOver(online).flush();
+    final PendingFlushReport second = await repoOver(online).flushOutermost();
     expect(online.expressions, <String>['y', 'z']);
     expect(second.delivered, 2);
     expect(await store.count(), 0);
@@ -305,7 +314,7 @@ void main() {
           _refused(),
         ],
       ),
-    ).flush();
+    ).flushOutermost();
     expect(stopped.unreachable, isTrue);
     expect(stopped.notice, 'Save to was reset.');
 
@@ -315,13 +324,13 @@ void main() {
           const MineOutcome.success(notice: 'Save to was reset.'),
         ],
       ),
-    ).flush();
+    ).flushOutermost();
     expect(done.delivered, 1);
     expect(done.notice, 'Save to was reset.');
 
     // 没提示的补发不带。
     await mine(offlineRepo, 'd');
-    expect((await repoOver(_FakeBackend()).flush()).notice, isNull);
+    expect((await repoOver(_FakeBackend()).flushOutermost()).notice, isNull);
   });
 
   test('补发：Anki 拒收的标 failed 并继续，重复视为已送达', () async {
@@ -338,7 +347,7 @@ void main() {
         const MineOutcome.success(),
       ],
     );
-    final PendingFlushReport report = await repoOver(backend).flush();
+    final PendingFlushReport report = await repoOver(backend).flushOutermost();
 
     expect(backend.expressions, <String>['p', 'q', 'r']);
     expect(report.failed, 1);
@@ -350,9 +359,9 @@ void main() {
     expect(left.single.lastError, 'bad field');
 
     // failed 不自动补发，重试后才会。
-    expect((await repoOver(_FakeBackend()).flush()).delivered, 0);
+    expect((await repoOver(_FakeBackend()).flushOutermost()).delivered, 0);
     await store.retry(left.single.id);
-    expect((await repoOver(_FakeBackend()).flush()).delivered, 1);
+    expect((await repoOver(_FakeBackend()).flushOutermost()).delivered, 1);
   });
 
   test('反馈 NYjj59uzBY：「全部发送」连失败卡一起重试，不再报 0/0/0；自动补发仍不碰失败卡', () async {
@@ -371,7 +380,7 @@ void main() {
           MineOutcome.failure('AnkiDroid: Unknown URL'),
         ],
       ),
-    ).flush(interactive: true);
+    ).flushOutermost(interactive: true);
     expect(rejected.failed, 3);
     expect(
       (await store.all()).every(
@@ -382,7 +391,7 @@ void main() {
 
     // 自动补发不碰失败卡。
     final _FakeBackend auto = _FakeBackend();
-    expect((await repoOver(auto).flush()).delivered, 0);
+    expect((await repoOver(auto).flushOutermost()).delivered, 0);
     expect(auto.expressions, isEmpty);
 
     // 「全部发送」：第一张又被拒、后两张送达——报告与列表一致。
@@ -391,7 +400,7 @@ void main() {
     );
     final PendingFlushReport report = await repoOver(
       manual,
-    ).flush(interactive: true);
+    ).flushOutermost(interactive: true);
     expect(manual.expressions, <String>['f1', 'f2', 'f3']);
     expect(report.delivered, 2);
     expect(report.failed, 1);
@@ -414,12 +423,12 @@ void main() {
           MineOutcome.failure('old-2'),
         ],
       ),
-    ).flush(interactive: true);
+    ).flushOutermost(interactive: true);
 
     final _FakeBackend down = _FakeBackend(outcomes: <MineOutcome>[_refused()]);
     final PendingFlushReport report = await repoOver(
       down,
-    ).flush(interactive: true);
+    ).flushOutermost(interactive: true);
     expect(report.unreachable, isTrue);
     expect(down.expressions, <String>['g1']);
     final List<PendingMineRow> rows = await store.all();
@@ -438,13 +447,13 @@ void main() {
         switchesApp: true,
         outcomes: <MineOutcome>[MineOutcome.failure('not installed')],
       ),
-    ).flush(interactive: true);
+    ).flushOutermost(interactive: true);
     expect((await store.all()).single.status, PendingMineStatus.failed);
 
     final _FakeBackend mobile = _FakeBackend(switchesApp: true);
     final PendingFlushReport report = await repoOver(
       mobile,
-    ).flush(interactive: true);
+    ).flushOutermost(interactive: true);
     expect(mobile.expressions, <String>['m1']);
     expect(report.awaitingConfirmation, isTrue);
   });
@@ -459,7 +468,7 @@ void main() {
     final PendingMiningAnkiRepository repo = repoOver(backend);
     expect((await mine(repo, 'new')).result, MineResult.success);
     // 自动补发走同一把串行锁：再排一轮空补发即可等到它结束。
-    await repo.flush();
+    await repo.flushOutermost();
     expect(backend.expressions, <String>['new', 'old']);
     expect(await store.count(), 0);
   });
@@ -475,11 +484,11 @@ void main() {
     final PendingMiningAnkiRepository repo = repoOver(mobile);
 
     // 回前台的自动补发：什么都不做。
-    expect((await repo.flush()).skipped, isTrue);
+    expect((await repo.flushOutermost()).skipped, isTrue);
     expect(mobile.expressions, isEmpty);
 
     // 用户点「全部发送」：拉起第一张，行仍在队列里（等回跳确认）。
-    await repo.flush(interactive: true);
+    await repo.flushOutermost(interactive: true);
     expect(mobile.expressions, <String>['m1']);
     expect(await store.count(), 2);
     expect(opened, isEmpty);
@@ -501,7 +510,7 @@ void main() {
     expect(opened, <Uri>[ankiMobileSyncUri]);
 
     // 之后的回前台 / 回跳都不再触发任何东西。
-    await repo.flush();
+    await repo.flushOutermost();
     await repo.confirmAnkiMobileDelivery('m2');
     expect(opened, <Uri>[ankiMobileSyncUri]);
   });
@@ -514,12 +523,12 @@ void main() {
 
     final _FakeBackend mobile = _FakeBackend(switchesApp: true);
     final PendingMiningAnkiRepository repo = repoOver(mobile);
-    await repo.flush(interactive: true);
+    await repo.flushOutermost(interactive: true);
     // 用户在 AnkiMobile 里取消、手动切回：没有 x-success。
-    expect((await repo.flush()).skipped, isTrue);
+    expect((await repo.flushOutermost()).skipped, isTrue);
     expect(await store.count(), 1, reason: '没确认送达就不能出队');
 
-    await repo.flush(interactive: true);
+    await repo.flushOutermost(interactive: true);
     expect(mobile.expressions, <String>['c1', 'c1']);
     await repo.confirmAnkiMobileDelivery('c1');
     expect(await store.count(), 0);
@@ -538,7 +547,7 @@ void main() {
     ).deleteSync();
 
     final _FakeBackend backend = _FakeBackend(throwFor: <String>{'boom'});
-    final PendingFlushReport report = await repoOver(backend).flush();
+    final PendingFlushReport report = await repoOver(backend).flushOutermost();
 
     expect(backend.expressions, <String>['boom', 'ok']);
     expect(report.delivered, 1);
@@ -563,7 +572,7 @@ void main() {
         .write(const PendingMineQueueCompanion(uploaded: Value<bool>(true)));
 
     final _FakeBackend backend = _FakeBackend();
-    await repoOver(backend).flush();
+    await repoOver(backend).flushOutermost();
 
     expect(backend.expressions, isEmpty, reason: '否则两台设备各落一张');
     expect(await store.sendable(), isEmpty);
@@ -594,7 +603,9 @@ void main() {
     File('${dir.path}/half.json.tmp').writeAsStringSync('{');
 
     // 补发一个不可达的后端：卡留在队列里，只看清理效果。
-    await repoOver(_FakeBackend(outcomes: <MineOutcome>[_refused()])).flush();
+    await repoOver(
+      _FakeBackend(outcomes: <MineOutcome>[_refused()]),
+    ).flushOutermost();
 
     final List<String> names = dir
         .listSync()
@@ -609,7 +620,9 @@ void main() {
       repoOver(_FakeBackend(batchMining: true, switchesApp: true)),
       'k1',
     );
-    await repoOver(_FakeBackend(switchesApp: true)).flush(interactive: true);
+    await repoOver(
+      _FakeBackend(switchesApp: true),
+    ).flushOutermost(interactive: true);
 
     // 进程重启：内存里什么都没了，只剩库里那张 sending。
     PendingMiningAnkiRepository.debugReset();
@@ -627,12 +640,14 @@ void main() {
       repoOver(_FakeBackend(batchMining: true, switchesApp: true)),
       'seen',
     );
-    await repoOver(_FakeBackend(switchesApp: true)).flush(interactive: true);
+    await repoOver(
+      _FakeBackend(switchesApp: true),
+    ).flushOutermost(interactive: true);
 
     // 账本里有这个词（例如以前制过卡），但这次被取消了。
     final _FakeBackend mobile = _FakeBackend(switchesApp: true)
       ..inAnki.add('seen');
-    await repoOver(mobile).flush(interactive: true);
+    await repoOver(mobile).flushOutermost(interactive: true);
 
     expect(mobile.expressions, <String>[
       'seen',
@@ -655,7 +670,7 @@ void main() {
       ],
     );
     final PendingMiningAnkiRepository repo = repoOver(mobile);
-    await repo.flush(interactive: true);
+    await repo.flushOutermost(interactive: true);
     await repo.confirmAnkiMobileDelivery('a1');
 
     expect(mobile.expressions, <String>['a1', 'a2']);
@@ -663,5 +678,155 @@ void main() {
     final PendingMineRow left = (await store.all()).single;
     expect(left.expression, 'a2');
     expect(left.status, PendingMineStatus.failed);
+  });
+
+  // 拍板台 pr5205b：没选过去向的互联 client 问不了用户时，卡冻结成「待定去向」而不是丢掉；
+  // 去向定了以后按新去向放行。
+  group('待定去向', () {
+    const MineOutcome unsaved = MineOutcome(
+      MineResult.error,
+      errorCode: AnkiErrorCode.miningDestinationUnchosen,
+    );
+
+    Future<MineOutcome> hold(
+      PendingMiningAnkiRepository repo,
+      String word,
+    ) async {
+      final File cover = File('${tmp.path}/cover_$word.jpg')
+        ..writeAsStringSync('cover-$word');
+      try {
+        return await repo.holdAwaitingDestination(
+          rawPayloadJson: jsonEncode(<String, String>{'expression': word}),
+          context: AnkiMiningContext(sentence: 's', coverPath: cover.path),
+          unsaved: unsaved,
+          notice: 'choose first',
+        );
+      } finally {
+        cover.deleteSync();
+      }
+    }
+
+    /// 去向还没定的链：待发队列层外面套着去向选择层。
+    MiningDestinationChoiceAnkiRepository asking(
+      PendingMiningAnkiRepository queue,
+    ) => MiningDestinationChoiceAnkiRepository(
+      license: MiningChainLicense.forTesting,
+      inner: queue,
+      localBackend: queue,
+      hold: queue.holdAwaitingDestination,
+      deps: MiningDestinationChoiceLayerDeps(
+        choose: () async => MiningDestinationChoiceOutcome.cannotAsk,
+        current: () => queue,
+      ),
+    );
+
+    test('冻结：返回已入队并带说明，行是「待定去向」，不补发、不上传、不能经重试 / 单发绕过', () async {
+      final _FakeBackend backend = _FakeBackend();
+      final PendingMiningAnkiRepository repo = repoOver(backend);
+      final MineOutcome outcome = await hold(repo, '猫');
+      expect(outcome.result, MineResult.queued);
+      expect(outcome.notice, 'choose first');
+
+      final PendingMineRow row = (await store.all()).single;
+      expect(row.status, PendingMineStatus.awaitingDestination);
+      expect(await store.sendable(), isEmpty);
+      expect(await store.sendableIncludingFailed(), isEmpty);
+      expect(await store.markUploaded(row.id), isFalse);
+      expect(await store.markSending(row.id), isFalse);
+      await store.retry(row.id);
+      expect(
+        (await store.byId(row.id))!.status,
+        PendingMineStatus.awaitingDestination,
+      );
+      expect((await repo.flushOne(row.id, interactive: true)).skipped, isTrue);
+
+      // 去向仍没定（链上还有去向选择层）：自动补发与「全部发送」都不动它。
+      await repo.flush(chain: asking(repo));
+      await repo.flush(chain: asking(repo), interactive: true);
+      expect(backend.expressions, isEmpty);
+      expect(
+        (await store.all()).single.status,
+        PendingMineStatus.awaitingDestination,
+      );
+    });
+
+    test('去向定成待发队列补发的那个后端（本机 Anki / 已配对设备）：交给队列并补发，封面还在', () async {
+      await hold(repoOver(_FakeBackend()), '猫');
+      final _FakeBackend backend = _FakeBackend();
+      final PendingFlushReport report = await repoOver(
+        backend,
+      ).flushOutermost();
+      expect(report.delivered, 1);
+      expect(backend.expressions, <String>['猫']);
+      expect(backend.coverContents, <String?>['cover-猫']);
+      expect(await store.count(), 0);
+    });
+
+    test('后端连不上：交给队列后留在待发里等下一次补发（没有丢）', () async {
+      await hold(repoOver(_FakeBackend()), '猫');
+      final PendingFlushReport report = await repoOver(
+        _FakeBackend(outcomes: <MineOutcome>[_refused()]),
+      ).flushOutermost();
+      expect(report.unreachable, isTrue);
+      expect((await store.all()).single.status, PendingMineStatus.pending);
+    });
+
+    test('AnkiMobile：交给队列，但回前台的自动补发不拉起 AnkiMobile', () async {
+      await hold(repoOver(_FakeBackend()), '猫');
+      final _FakeBackend mobile = _FakeBackend(switchesApp: true);
+      expect((await repoOver(mobile).flushOutermost()).skipped, isTrue);
+      expect(mobile.expressions, isEmpty);
+      expect((await store.all()).single.status, PendingMineStatus.pending);
+    });
+
+    test('去向定成队列外面的层（Fushi 复习）：经整条链落卡后出队，不发给队列的后端', () async {
+      final _FakeBackend anki = _FakeBackend();
+      final PendingMiningAnkiRepository queue = repoOver(anki);
+      await hold(queue, '猫');
+      await hold(queue, '犬');
+      final _FakeBackend review = _FakeBackend(
+        outcomes: <MineOutcome>[
+          const MineOutcome.success(),
+          const MineOutcome.duplicate(),
+        ],
+      );
+      final PendingFlushReport report = await queue.flush(chain: review);
+      expect(review.expressions, <String>['猫', '犬']);
+      expect(review.coverContents.first, 'cover-猫');
+      expect(anki.expressions, isEmpty);
+      expect(report.delivered, 0, reason: '没有一张经队列的后端');
+      expect(await store.count(), 0);
+    });
+
+    test('经整条链没落下：留在「待定去向」并记原因；自动放行不再碰，「全部发送」再试', () async {
+      final _FakeBackend anki = _FakeBackend();
+      final PendingMiningAnkiRepository queue = repoOver(anki);
+      await hold(queue, '猫');
+      final _FakeBackend review = _FakeBackend(
+        outcomes: <MineOutcome>[MineOutcome.failure('review store busy')],
+      );
+      await queue.flush(chain: review);
+      PendingMineRow row = (await store.all()).single;
+      expect(row.status, PendingMineStatus.awaitingDestination);
+      expect(row.lastError, 'review store busy');
+
+      await queue.flush(chain: review);
+      expect(review.expressions, <String>['猫'], reason: '自动放行不重试记了原因的卡');
+
+      await queue.flush(chain: review, interactive: true);
+      expect(review.expressions, <String>['猫', '猫']);
+      expect(anki.expressions, isEmpty);
+      expect(await store.count(), 0);
+    });
+
+    test('冻结本身失败：报调用方给的「没有保存」', () async {
+      final PendingMiningAnkiRepository repo = repoOver(_FakeBackend());
+      await db.close();
+      final MineOutcome outcome = await hold(repo, '猫');
+      expect(outcome.errorCode, AnkiErrorCode.miningDestinationUnchosen);
+      db = FushiDatabase.forTesting(
+        DatabaseConnection(NativeDatabase.memory()),
+      );
+    });
   });
 }

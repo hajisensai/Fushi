@@ -43,6 +43,7 @@ Interconnect host (`FushiHostAssembly`; `library.*` rows are `LibraryHostModules
 | 槽位 | 状态 | 说明 |
 |---|---|---|
 | `library.deps.bookDiskCleanup` | 不适用 | 服务端的有声书按引用入库、没有 override 封面与 MediaSource 缓存：删书只删 DB 行 |
+| `library.deps.dictionaryDeletedCleanup` | 不适用 | 服务端不跑词典自带脚本（没有弹窗沙箱与 dictStorage 桥），词典没有 DB 行与资源目录以外的附属数据 |
 | `library.deps.onlineMangaReader` | 不适用 | 服务端没有在线漫画源运行时：只供已下载的章 |
 | `library.deps.onlineLibraryParticipant` | 不适用 | 服务端自己没有在线书架：只当信箱，替各设备转存清单 |
 | `gameStreamService` | 不适用 | 游戏串流要 Windows 桌面 app 与正在跑的游戏 |

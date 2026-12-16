@@ -53,6 +53,11 @@ enum PlaybackHoldReason {
   /// 桌面歌词上点词开的查词（音乐）。
   desktopLyricsLookup,
 
+  /// 有声书悬浮字幕上点词开的查词（查词卡在阅读器之外：桌面全局查词卡 / 主窗常驻
+  /// 查词宿主 / Android 独立进程的查词窗）。记在控制器的主播放器按住账里，不依赖
+  /// 阅读器在不在场。
+  floatingLyricLookup,
+
   /// 有声书插图停留：遇到插图停几秒让用户看图，到点（或阅读器变不可见）放手。
   illustrationStay,
 

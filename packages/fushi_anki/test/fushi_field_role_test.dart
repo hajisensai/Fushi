@@ -35,10 +35,12 @@ void main() {
         ('FreqSort', 'FrequencyRank'),
         ('MiscInfo', 'Source'),
         (null, 'SentenceTranslation'),
+        (null, 'IsClozeCard'),
         (null, 'IPA'),
       ],
     );
     expect(LapisNoteType.fields.length, 22);
+    expect(FushiCardNoteType.fields[23], 'IsClozeCard');
     expect(FushiCardNoteType.fields.last, 'IPA');
   });
 

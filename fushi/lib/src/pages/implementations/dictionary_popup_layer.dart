@@ -1413,6 +1413,7 @@ class DictionaryPopupLayer extends StatelessWidget {
     this.onMinedCardAction,
     this.onQueueOverwrite,
     this.onOpenInAnki,
+    this.onCopySentence,
     this.onUpdateEntry,
     this.isSessionOnScreen,
     this.onFavoriteEntry,
@@ -1576,6 +1577,9 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// （判据与画 ✓ 的查重同源），并回传三态结局供弹窗就地提示。
   final Future<AnkiOpenWordOutcome> Function(String expression, String reading)?
   onOpenInAnki;
+
+  /// 「复制当前句」的宿主回调，透传给 [PopupSentenceBridge.onCopySentence]。
+  final Future<String> Function()? onCopySentence;
   final Future<bool> Function(Map<String, String> fields)? onFavoriteEntry;
   final Future<bool> Function(String expression, String reading)?
   onFavoriteCheck;
@@ -2362,11 +2366,13 @@ class DictionaryPopupLayer extends StatelessWidget {
                         onFavoriteCheck: onFavoriteCheck,
                       ),
                 sentences:
-                    onAppendSentence == null &&
+                    onCopySentence == null &&
+                        onAppendSentence == null &&
                         onSetSentenceContext == null &&
                         onClearSentenceDraft == null
                     ? null
                     : PopupSentenceBridge(
+                        onCopySentence: onCopySentence,
                         onAppendSentence: onAppendSentence,
                         onSetSentenceContext: onSetSentenceContext,
                         onClearSentenceDraft: onClearSentenceDraft,

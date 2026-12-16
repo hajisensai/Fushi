@@ -5,20 +5,22 @@
 /// Fushi 卡片模板 · 正面。
 const String kFushiCardFrontTemplate = r'''<!--
   Fushi 卡片 · 正面。字段名与 Lapis 逐字一致；卡型开关沿用 Lapis 语义（IsSentenceCard /
-  IsWordAndSentenceCard / IsClickCard / IsAudioCard 都为空 = 单词卡）。
+  IsWordAndSentenceCard / IsClickCard / IsAudioCard 与 Fushi 卡片扩展的 IsClozeCard 都为空 = 单词卡）。
+  挖空卡（IsClozeCard）：正面只有挖掉目标词（例句里全部粗体）的例句、没有音频；提示默认折叠，
+  点一下 / Enter 揭示。
   外观由 Fushi 宿主经 --fushi-srs-* 变量与 fushi-srs-* 类名注入；在 Anki 里没有宿主，按默认外观显示。
 -->
 <div class="fc fc-front" lang="ja">
   {{#FrequencyRank}}<div class="fc-front-freq" data-fc-block="frequency"><span class="fc-chip fc-chip--freq">{{FrequencyRank}}</span></div>{{/FrequencyRank}}
 
   <div class="fc-front-prompt" data-fc-block="prompt">
-  {{^IsSentenceCard}}{{^IsWordAndSentenceCard}}{{^IsClickCard}}{{^IsAudioCard}}
+  {{^IsSentenceCard}}{{^IsWordAndSentenceCard}}{{^IsClickCard}}{{^IsAudioCard}}{{^IsClozeCard}}
   <div class="fc-front-term">
     <div class="fc-term fc-term--hero fc-term--plain">{{Term}}</div>
     {{#TermFurigana}}<div class="fc-term fc-term--hero fc-term--ruby">{{furigana:TermFurigana}}</div>{{/TermFurigana}}
     <div class="fc-front-pitch">{{PitchPosition}}</div>
   </div>
-  {{/IsAudioCard}}{{/IsClickCard}}{{/IsWordAndSentenceCard}}{{/IsSentenceCard}}
+  {{/IsClozeCard}}{{/IsAudioCard}}{{/IsClickCard}}{{/IsWordAndSentenceCard}}{{/IsSentenceCard}}
 
   {{#IsSentenceCard}}
   <div class="fc-front-sentence">{{kanji:Sentence}}</div>
@@ -49,6 +51,12 @@ const String kFushiCardFrontTemplate = r'''<!--
     </div>
   </div>
   {{/IsAudioCard}}
+
+  {{#IsClozeCard}}
+  <div class="fc-front-cloze">
+    <div class="fc-front-sentence fc-front-sentence--masked">{{kanji:Sentence}}</div>
+  </div>
+  {{/IsClozeCard}}
   </div>
 
   {{#Hint}}<div class="fc-hint" data-fc-block="hint">{{Hint}}</div>{{/Hint}}
@@ -72,9 +80,32 @@ const String kFushiCardFrontTemplate = r'''<!--
         if (el) el.classList.toggle("fc-click--open");
       });
     }
+    /* 挖空卡：挖掉的目标词连文字一起清掉（样式只是遮住，复制 / 读屏仍会露出答案）；提示默认折叠，
+       点一下 / Enter 揭示（jp-mining-note 的折叠提示惯例）。其它卡型的提示照常显示。 */
+    var cloze = document.querySelector(".fc-front-cloze");
+    if (cloze) {
+      var blanks = cloze.querySelectorAll("b");
+      for (var i = 0; i < blanks.length; i++) blanks[i].textContent = "";
+    }
+    var hint = document.querySelector(".fc-hint");
+    if (hint && cloze) {
+      hint.classList.add("fc-hint--folded");
+      hint.setAttribute("role", "button");
+      hint.setAttribute("tabindex", "0");
+      var reveal = function () {
+        hint.classList.remove("fc-hint--folded");
+        hint.removeAttribute("role");
+      };
+      hint.addEventListener("click", reveal);
+      hint.addEventListener("keydown", function (e) {
+        if (e.key !== "Enter" && e.key !== " ") return;
+        e.preventDefault();
+        reveal();
+      });
+    }
   })();
 </script>
-<!--fushi-card-skeleton:02aa6ce886f04ad68f9842fbb47745fc8c46903241096b1ef49b948795203390-->
+<!--fushi-card-skeleton:59dcba9477ad33fd3e682cd3e66d3c24164799e24112cef9aa9d0f1e149ec2f2-->
 ''';
 
 /// Fushi 卡片模板 · 背面。
@@ -693,6 +724,7 @@ const String kFushiCardStylingCss = r'''/*
   --fc-label-source: var(--fushi-srs-label-source, "Source");
   --fc-label-masked: var(--fushi-srs-label-masked, "［…］");
   --fc-label-show-more: var(--fushi-srs-label-show-more, "Show more");
+  --fc-label-show-hint: var(--fushi-srs-label-show-hint, "Show hint");
 
   /* 窄屏主释义收起后的高度（约半屏；宿主类名 fushi-srs-full-gloss 关掉收起） */
   --fc-clamp: var(--fushi-srs-clamp, 52vh);
@@ -975,7 +1007,7 @@ const String kFushiCardStylingCss = r'''/*
   background: linear-gradient(transparent 60%, var(--fc-highlight) 60%);
 }
 
-/* 听力卡：目标词挖空（替代 Lapis 的 HideTargetWord 脚本） */
+/* 听力卡 / 挖空卡：目标词挖空（替代 Lapis 的 HideTargetWord 脚本） */
 .fc-front-sentence--masked b {
   font-size: 0;
   background: none;
@@ -1022,6 +1054,23 @@ const String kFushiCardStylingCss = r'''/*
   border-radius: var(--fc-radius-small);
   background: var(--fc-accent-container);
   color: var(--fc-on-accent-container);
+  font-size: 15px;
+}
+
+/* 挖空卡的提示：默认折叠成「显示提示」，点一下 / Enter 揭示（脚本在正面模板末尾） */
+.fc-hint--folded {
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+  font-size: 0;
+}
+
+.fc-hint--folded > * {
+  display: none;
+}
+
+.fc-hint--folded::before {
+  content: var(--fc-label-show-hint);
   font-size: 15px;
 }
 

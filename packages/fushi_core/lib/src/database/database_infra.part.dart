@@ -11,8 +11,7 @@ mixin _FushiDbInfra on _$FushiDatabase {
   /// 写锁是整库的，借哪张表无关紧要；「先拿写锁」**只有这一个实现**（守卫
   /// `write_lock_single_impl_guard_test.dart`），条件还原 / 回收核对等 CAS 入口一律用
   /// 它或 [writeLockedTransaction]，不各写一条空 UPDATE。
-  Future<void> acquireWriteLock() =>
-      customStatement('UPDATE preferences SET value = value WHERE 0');
+  Future<void> acquireWriteLock() => _lockViaPreferences(this);
 
   /// 开一个一开始就持写锁的事务（[acquireWriteLock] + [body]），见上。
   Future<T> writeLockedTransaction<T>(Future<T> Function() body) =>

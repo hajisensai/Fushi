@@ -632,7 +632,7 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) => <OpDescription>[
         'list). $_needsPlayer',
     risk: OpRisk.write,
     params: const <OpParam>[
-      OpParam.string(
+      OpParam.readPath(
         'path',
         description: 'Absolute subtitle file path.',
         required: true,
@@ -740,7 +740,7 @@ List<OpDescription> _describePlayerOps(OpDescribeKit kit) => <OpDescription>[
         required: true,
       ),
       OpParam.integer('endMs', description: 'Clip end in ms.', required: true),
-      OpParam.string(
+      OpParam.writePath(
         'output',
         description: 'Absolute output path (default: app video_clips folder).',
       ),

@@ -58,6 +58,9 @@ void main() {
   test('only test hosts search the repository prebuilt directory', () {
     expect(NativeLibraryLoader.isTestHost('/sdk/bin/dart'), isTrue);
     expect(NativeLibraryLoader.isTestHost(r'C:\sdk\bin\dart.exe'), isTrue);
+    // SDK 的 VM 本体（测试跑 kernel 快照的子进程，BUG-6218）。
+    expect(NativeLibraryLoader.isTestHost('/sdk/bin/dartvm'), isTrue);
+    expect(NativeLibraryLoader.isTestHost(r'C:\sdk\bin\dartvm.exe'), isTrue);
     expect(NativeLibraryLoader.isTestHost('/cache/flutter_tester'), isTrue);
     expect(NativeLibraryLoader.isTestHost(r'C:\app\fushi.exe'), isFalse);
     expect(

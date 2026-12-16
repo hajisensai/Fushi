@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -34,7 +35,7 @@ class FushiSettingsSubPageHeader extends StatelessWidget {
     return Row(
       children: <Widget>[
         FushiIconButton(
-          icon: Icons.arrow_back,
+          icon: FushiIcons.back,
           tooltip: t.back,
           padding: EdgeInsets.all(tokens.spacing.gap / 2),
           onTap: onBack,

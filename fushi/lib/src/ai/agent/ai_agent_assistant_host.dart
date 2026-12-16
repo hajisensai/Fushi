@@ -12,7 +12,6 @@ library;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
-import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/sync/assistant/agent_assistant_host.dart';
@@ -138,14 +137,8 @@ AgentAssistantHost createAgentAssistantHostWith({
         clock: clock,
         taskPollInterval: taskPollInterval,
       );
-      AiChatClient? client;
-      final AgentLlm llm;
-      if (llmFactory != null) {
-        llm = llmFactory(provider);
-      } else {
-        client = AiChatClient();
-        llm = AiClientAgentLlm(client: client, provider: provider);
-      }
+      final AgentLlm llm =
+          llmFactory?.call(provider) ?? AiClientAgentLlm(provider: provider);
       return AgentSessionParts(
         llm: llm,
         toolbox: toolbox,
@@ -153,7 +146,6 @@ AgentAssistantHost createAgentAssistantHostWith({
         tasks: toolbox.tasks,
         release: () {
           toolbox.dispose();
-          client?.close();
         },
       );
     },

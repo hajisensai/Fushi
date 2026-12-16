@@ -69,9 +69,11 @@ void main() {
 
     try {
       // 经典替换在这种并发下约 5% 失败（BUG-5651 实测），1500 次里必然撞上。
+      // 这里只测关闭源句柄后的替换与探测竞争。强制刷盘会把宿主磁盘延迟
+      // 乘以 1500，且不增加重命名与目标句柄重叠的机会。
+      final List<int> bytes = ('y' * 50000).codeUnits;
       for (int i = 0; i < 1500; i++) {
-        final File source = File('$targetPath.$i.tmp')
-          ..writeAsStringSync('y' * 50000, flush: true);
+        final File source = File('$targetPath.$i.tmp')..writeAsBytesSync(bytes);
         expect(
           renameReplacingWithPosixSemantics(source.path, targetPath),
           isTrue,

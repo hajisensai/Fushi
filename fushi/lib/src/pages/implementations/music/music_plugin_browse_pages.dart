@@ -163,6 +163,7 @@ class MusicPluginTagChips extends StatefulWidget {
     required this.tags,
     this.maxCollapsed,
     this.expandable = true,
+    this.singleLine = false,
   });
 
   final MusicPluginManifest manifest;
@@ -170,12 +171,31 @@ class MusicPluginTagChips extends StatefulWidget {
   final int? maxCollapsed;
   final bool expandable;
 
+  /// 排成一行（宽卡片的固定高度标签行）：放不下的横向滚，不换行、不折叠；与
+  /// [expandable] 互斥（一行里没有「全部 N 个」入口，调用方只给想露出的几个）。
+  final bool singleLine;
+
   @override
   State<MusicPluginTagChips> createState() => _MusicPluginTagChipsState();
 }
 
 class _MusicPluginTagChipsState extends State<MusicPluginTagChips> {
   bool _expanded = false;
+
+  /// 一个标签：插件声明了 `browse` 时可点（进带这个条件的列表），否则只是文字。
+  Widget _chip(BuildContext context, MusicPluginTag tag, bool linkable) {
+    final Key key = ValueKey<String>('music-plugin-tag-${tag.facet}-${tag.id}');
+    if (!linkable) return FushiChip(key: key, label: Text(tag.name));
+    return FushiPressScale(
+      child: FushiInputChip(
+        key: key,
+        dense: true,
+        label: Text(tag.name),
+        onPressed: () =>
+            unawaited(openMusicPluginTag(context, widget.manifest, tag)),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -187,6 +207,21 @@ class _MusicPluginTagChipsState extends State<MusicPluginTagChips> {
         ? tags.take(max).toList()
         : tags;
     final bool linkable = widget.manifest.can(MusicPluginCapability.browse);
+    if (widget.singleLine) {
+      return HorizontalDragScrollable(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: tokens.spacing.gap / 2,
+            children: <Widget>[
+              for (final MusicPluginTag tag in shown)
+                _chip(context, tag, linkable),
+            ],
+          ),
+        ),
+      );
+    }
     return FushiAnimatedSize(
       duration: fushiMotionDuration(context, FushiMotion.short),
       curve: FushiMotion.standard,
@@ -195,26 +230,7 @@ class _MusicPluginTagChipsState extends State<MusicPluginTagChips> {
         spacing: tokens.spacing.gap / 2,
         runSpacing: tokens.spacing.gap / 2,
         children: <Widget>[
-          for (final MusicPluginTag tag in shown)
-            linkable
-                ? FushiPressScale(
-                    child: FushiInputChip(
-                      key: ValueKey<String>(
-                        'music-plugin-tag-${tag.facet}-${tag.id}',
-                      ),
-                      dense: true,
-                      label: Text(tag.name),
-                      onPressed: () => unawaited(
-                        openMusicPluginTag(context, widget.manifest, tag),
-                      ),
-                    ),
-                  )
-                : FushiChip(
-                    key: ValueKey<String>(
-                      'music-plugin-tag-${tag.facet}-${tag.id}',
-                    ),
-                    label: Text(tag.name),
-                  ),
+          for (final MusicPluginTag tag in shown) _chip(context, tag, linkable),
           if (collapsible && widget.expandable)
             FushiPressScale(
               child: FushiActionChipControl(
@@ -501,6 +517,26 @@ class _MusicPluginBrowseListPageState
     );
   }
 
+  /// 页头的「宽卡片」开关：与「色块 / 行」正交，只管 [MusicViewKind.pluginWorks]
+  /// 这一维的开（[MusicViewStyle.wide]）与关（清键，不写死当时的专辑样式，这页
+  /// 继续跟专辑共用的色块 / 行选择走）。
+  FushiToolbarItem _wideCardsToggle(bool on) {
+    return FushiToolbarItem(
+      key: const ValueKey<String>('music-plugin-wide-cards-toggle'),
+      icon: FushiIcons.image,
+      label: t.music_plugin_view_wide_cards,
+      selected: on,
+      onPressed: () => unawaited(
+        on
+            ? MusicViewStyleStore.instance.clear(MusicViewKind.pluginWorks)
+            : MusicViewStyleStore.instance.set(
+                MusicViewKind.pluginWorks,
+                MusicViewStyle.wide,
+              ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: MusicViewStyleStore.instance,
@@ -512,11 +548,18 @@ class _MusicPluginBrowseListPageState
     final MusicViewKind viewKind = _viewKind;
     // 缺省单列行：作品行带作品编号 / 字幕状态与可点标签（色块只露第一个标签），
     // 按标签发现同类是这一页的主要用途。
-    final MusicViewStyle style = musicViewStyleOf(
+    final MusicViewStyle baseStyle = musicViewStyleOf(
       context,
       viewKind,
       MusicViewStyle.list,
     );
+    // 作品（专辑）列表另可选 4:3 宽卡片：单独一份记忆，没选过跟专辑样式走。
+    final bool wideCapable = _kind == MusicPluginHomeKind.albums;
+    final bool wideOn =
+        wideCapable &&
+        musicViewStyleOf(context, MusicViewKind.pluginWorks, baseStyle) ==
+            MusicViewStyle.wide;
+    final MusicViewStyle style = wideOn ? MusicViewStyle.wide : baseStyle;
     final bool masthead = shellRedesignActive(context);
     final Widget header = _conditions(context);
     final Widget results;
@@ -586,6 +629,13 @@ class _MusicPluginBrowseListPageState
               ),
             ),
             gridMaterial: covers ? ShelfCoverMaterial.glossyAlbum : null,
+            wideCardBuilder: wideCapable
+                ? (BuildContext context, int i) => _PluginWideCard(
+                    manifest: widget.manifest,
+                    item: _items[i],
+                  )
+                : null,
+            wideDelegate: wideCapable ? musicPluginWideGridDelegate : null,
             gridDelegate: covers ? musicAlbumGridDelegate : null,
             gridCardBuilder: covers
                 ? (BuildContext context, int i) => _PluginGridCard(
@@ -654,8 +704,12 @@ class _MusicPluginBrowseListPageState
       apple: (BuildContext context) =>
           scaffold(context, const <FushiToolbarItem>[]),
       material: (BuildContext context) => scaffold(context, <FushiToolbarItem>[
-        if (musicViewStyleSwitchable(context))
-          musicViewStyleToggle(viewKind, style),
+        if (musicViewStyleSwitchable(context)) ...<FushiToolbarItem>[
+          // 色块 / 行切换键永远作用于共用的 [viewKind]；宽卡片开着时它没有可见效果，
+          // 隐藏（文案与动作才不会不一致）。
+          if (!wideOn) musicViewStyleToggle(viewKind, baseStyle),
+          if (wideCapable) _wideCardsToggle(wideOn),
+        ],
       ]),
     );
   }
@@ -998,6 +1052,197 @@ class _MusicPluginBrowseBarState extends ConsumerState<MusicPluginBrowseBar> {
           ),
         );
       },
+    );
+  }
+}
+
+/// 宽卡片的封面宽高比（4:3 横向，尽量完整保留横版原图）。
+const double kMusicPluginWideCardAspect = 4 / 3;
+
+/// 宽卡片网格的列宽上限。
+const double kMusicPluginWideCardMaxExtent = 320;
+
+/// 标签行的固定高度（容得下 dense 的输入芯片）。
+const double _kWideCardTagRowHeight = 32;
+
+/// 宽卡片封面下文字块的高度：标题两行 + 编号 / 语言一行 + 标签行，随文字缩放。
+double _wideCardMetaHeight(BuildContext context) {
+  final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+  final double line = textLineHeight(context, tokens.type.metadata);
+  final double gap = tokens.spacing.gap;
+  return gap * 0.75 +
+      line * 2 +
+      kTextBlockSlack +
+      gap / 2 +
+      line +
+      gap / 2 +
+      _kWideCardTagRowHeight +
+      gap / 2;
+}
+
+/// 宽卡片网格的列数与行高：窄窗口自动减列；列宽按 [kMusicPluginWideCardMaxExtent]
+/// 的 MaxCrossAxisExtent 公式，行高 = 4:3 封面 + [_wideCardMetaHeight]。[width] 是
+/// 滚动视口宽，左右各让一个页边。
+SliverGridDelegate musicPluginWideGridDelegate(
+  BuildContext context,
+  double width,
+) {
+  final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+  final double spacing = tokens.spacing.gap * 1.5;
+  final double available = math.max(1, width - tokens.spacing.page * 2);
+  final int columns = (available / (kMusicPluginWideCardMaxExtent + spacing))
+      .ceil()
+      .clamp(1, 1 << 10);
+  final double cardWidth = (available - (columns - 1) * spacing) / columns;
+  return SliverGridDelegateWithFixedCrossAxisCount(
+    crossAxisCount: columns,
+    mainAxisSpacing: spacing,
+    crossAxisSpacing: spacing,
+    mainAxisExtent:
+        cardWidth / kMusicPluginWideCardAspect + _wideCardMetaHeight(context),
+  );
+}
+
+/// 作品时长的时钟写法：`1:15:04` / `15:04`。
+String musicPluginWideClock(int ms) {
+  final Duration d = Duration(milliseconds: ms);
+  final String mm = d.inMinutes.remainder(60).toString();
+  final String ss = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+  return d.inHours > 0 ? '${d.inHours}:${mm.padLeft(2, '0')}:$ss' : '$mm:$ss';
+}
+
+/// 宽卡片封面右下角的标记：「字幕 · 1:15:04」；没有字幕或时长时省略对应部分，
+/// 都没有返回 null。只读列表里已有的字段，不为补全另外请求详情。
+String? musicPluginWideBadge(MusicPluginAlbum album) {
+  final List<String> parts = <String>[
+    if (album.hasSubtitles == true) t.music_plugin_wide_card_subtitles,
+    if (album.durationMs case final int ms when ms > 0)
+      musicPluginWideClock(ms),
+  ];
+  return parts.isEmpty ? null : parts.join(' · ');
+}
+
+/// 作品列表的「宽卡片」：4:3 封面（右下角字幕 / 时长标记）→ 最多两行标题 → 作品编号 ·
+/// 语言 → 一行可点标签（前三个；标签、声优、社团同属插件给的可点条件，点了进对应筛选
+/// 列表，列表页留在路由栈里，返回时条件与滚动位置原样都在）。点封面 / 标题进详情。
+/// 评分目前没有现成字段，不显示。
+class _PluginWideCard extends ConsumerWidget {
+  const _PluginWideCard({required this.manifest, required this.item});
+
+  final MusicPluginManifest manifest;
+  final Object item;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final Object it = item;
+    if (it is! MusicPluginAlbum) return const SizedBox.shrink();
+    final MusicPluginAlbum album = it;
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final ColorScheme scheme = Theme.of(context).colorScheme;
+    final String info = <String>[?album.code, ?album.language].join(' · ');
+    final String? badge = musicPluginWideBadge(album);
+    final TextStyle titleStyle = tokens.type.metadata.copyWith(
+      color: tokens.surfaces.onSurface,
+      fontWeight: FontWeight.w500,
+    );
+    return musicWithContextMenu(
+      musicPluginEntityMenu(context, ref, manifest, album),
+      FushiHoverLift(
+        key: ValueKey<String>('music-plugin-wide-card-${album.id}'),
+        scale: kMusicHoverLiftScale,
+        builder: (BuildContext context, bool _) => shelfCoverCard(
+          onTap: () => unawaited(
+            _push(
+              context,
+              MusicPluginCollectionPage.album(manifest: manifest, album: album),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              ClipRRect(
+                borderRadius: tokens.radii.cardRadius,
+                child: ColoredBox(
+                  color: scheme.surfaceContainerHighest,
+                  child: Stack(
+                    children: <Widget>[
+                      MusicCover(
+                        coverPath: album.coverUrl,
+                        title: album.title,
+                        aspectRatio: kMusicPluginWideCardAspect,
+                        fit: BoxFit.contain,
+                      ),
+                      if (badge != null)
+                        PositionedDirectional(
+                          end: tokens.spacing.gap / 2,
+                          bottom: tokens.spacing.gap / 2,
+                          child: DecoratedBox(
+                            key: ValueKey<String>(
+                              'music-plugin-wide-badge-${album.id}',
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.65),
+                              borderRadius: FushiBorderRadius.chip,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              child: Text(
+                                badge,
+                                maxLines: 1,
+                                style: tokens.type.metadata.copyWith(
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: EdgeInsets.only(top: tokens.spacing.gap * 0.75),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        album.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: titleStyle,
+                      ),
+                      SizedBox(height: tokens.spacing.gap / 2),
+                      Text(
+                        info,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: tokens.type.metadata,
+                      ),
+                      SizedBox(height: tokens.spacing.gap / 2),
+                      SizedBox(
+                        height: _kWideCardTagRowHeight,
+                        child: album.tags.isEmpty
+                            ? null
+                            : MusicPluginTagChips(
+                                manifest: manifest,
+                                tags: album.tags,
+                                maxCollapsed: 3,
+                                expandable: false,
+                                singleLine: true,
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

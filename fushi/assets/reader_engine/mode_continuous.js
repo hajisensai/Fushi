@@ -42,8 +42,9 @@ window.fushiReader = Object.assign({
   //     重排不是同任务同步生效，这里会量到 1743 → 竖排 body 高度爆到 2.6 倍。而
   //     iOS 是**不占位**的 overlay 滚动条，本修复在 iOS 上收益为零——不能让一个
   //     零收益的平台替桌面的修复背回归。
-  //   · 书中原有的旧式 doctype 仍可能触发 quirks，clientHeight 会退化为
-  //     html 自身的 padding box 高度。没有声明的章节已由下发链补 HTML5 doctype。
+  // 章节文档恒为标准模式（清洗链无条件前置 `<!DOCTYPE html>`，BUG-6189），所以
+  // documentElement.clientHeight 一定是视口量；此前没写 doctype 的书落 quirks、它退
+  // 化成 html 自身 padding box 高度的那种情况已不存在。
   // 桌面竖排的正常值 690 <= 705，夹子不改变本 bug 的修复效果。
   _visibleViewportHeight: function(fallback) {
     var visible = document.documentElement.clientHeight;
@@ -108,6 +109,19 @@ window.fushiReader = Object.assign({
   _readContinuousScroll: function() {
     var root = document.scrollingElement || document.documentElement;
     return this.isVertical() ? window.scrollX : root.scrollTop;
+  },
+  // 「真试滚」唯一原语：沿书写轴 window.scrollBy 一步（step 为已带书写方向符号的像素量），
+  // 读实际位移。是否「移动了」只在这里判（after !== before，章中滚 1px 也算动；亚像素
+  // 取整成零的首拍由调用方保底）——滚轮监听与 paginate 共用，不得各写一份阈值。
+  tryScrollAlongAxis: function(step) {
+    var before = this._readContinuousScroll();
+    if (this.isVertical()) {
+      window.scrollBy({left: step, top: 0, behavior: 'auto'});
+    } else {
+      window.scrollBy({left: 0, top: step, behavior: 'auto'});
+    }
+    var after = this._readContinuousScroll();
+    return {before: before, after: after, moved: after !== before};
   },
   // 原生 / 转发 / 程序化滚动都按内容轴实际坐标判定；重复或子元素 scroll 不清选区。
   // 先更新快照，即使正在拖选也不把这次位移留到松手后再补清。
@@ -490,22 +504,17 @@ window.fushiReader = Object.assign({
     this.clearImageLateAnchor();
     this._setRestoreCharAnchor(null);
     var vertical = this.isVertical();
-    var before = this._readContinuousScroll();
     var wm = window.getComputedStyle(document.body).writingMode;
     var amount = vertical
       ? Math.max(1, Math.floor(window.innerWidth * 0.9))
       : Math.max(1, Math.floor(window.innerHeight * 0.9));
     var forwardSign = vertical && wm === 'vertical-rl' ? -1 : 1;
     var step = amount * (direction === "forward" ? forwardSign : -forwardSign);
-    if (vertical) {
-      window.scrollBy({left: step, top: 0, behavior: 'auto'});
-    } else {
-      window.scrollBy({left: 0, top: step, behavior: 'auto'});
-    }
-    var after = this._readContinuousScroll();
+    var tried = this.tryScrollAlongAxis(step);
+    var after = tried.after;
     // scroll 事件稍后送达时不再重复清理（其间用户可能已经重新选词）。
     this.__selectionViewportScroll = after;
-    var moved = Math.abs(after - before) > 1;
+    var moved = tried.moved;
     if (moved) this._clearSelectionOnViewportChange(true);
     // 墨水屏「每 N 页全刷」：点击区 / 音量键 / 键盘 / 手柄 / 翻页按钮的一步翻页就是
     // 一页。上面已把快照推进到 after，稍后到达的 scroll 事件不会再进 _noteEinkScroll，

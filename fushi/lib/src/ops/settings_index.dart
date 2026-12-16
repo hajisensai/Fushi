@@ -32,8 +32,12 @@ import 'package:fushi/src/utils/fushi_localisations.dart';
 /// （控制通道直接映射成 HTTP 状态，伴屏转成错误应答）。
 
 /// 全局设置上下文（不在任何播放页里）：BuildContext 取主导航器的。主窗口还没
-/// 起来时抛 409。
-SettingsContext settingsIndexContext(WidgetRef ref) {
+/// 起来时抛 409。[focusMainWindow] 是宿主「唤主窗口到前台」的能力（控制通道给
+/// `OpContext.focusMainWindow`；伴屏不给），见 [SettingsContext.focusMainWindow]。
+SettingsContext settingsIndexContext(
+  WidgetRef ref, {
+  Future<void> Function()? focusMainWindow,
+}) {
   final BuildContext? buildContext = ref
       .read(appProvider)
       .navigatorKey
@@ -46,6 +50,7 @@ SettingsContext settingsIndexContext(WidgetRef ref) {
     ref: ref,
     readerSource: ReaderFushiSource.instance,
     refresh: () {},
+    focusMainWindow: focusMainWindow,
   );
 }
 
@@ -272,6 +277,8 @@ class SettingsIndexEntry {
         isSecret ? CtlSettingType.secret : CtlSettingType.text,
       SettingsActionItem() => CtlSettingKind.action,
       SettingsStatusItem() => CtlSettingKind.status,
+      SettingsCustomItem(cliAction: final SettingsCliAction _) =>
+        CtlSettingKind.action,
       SettingsCustomItem(cliList: final SettingsCliList _) =>
         CtlSettingKind.list,
       SettingsCustomItem() => CtlSettingKind.custom,
@@ -284,6 +291,8 @@ class SettingsIndexEntry {
     SettingsActionItem() => CtlSettingKind.action,
     SettingsStatusItem() => CtlSettingKind.status,
     SettingsItem(cliValue: final SettingsCliValue _) => CtlSettingKind.value,
+    SettingsCustomItem(cliAction: final SettingsCliAction _) =>
+      CtlSettingKind.action,
     SettingsCustomItem(cliList: final SettingsCliList _) => CtlSettingKind.list,
     SettingsCustomItem() => CtlSettingKind.custom,
     _ => CtlSettingKind.value,
@@ -303,11 +312,7 @@ class SettingsIndexEntry {
   bool get offPage =>
       cliValue?.offPageWritable == true ||
       cliList?.offPageWritable == true ||
-      switch (item) {
-        SettingsActionItem(:final SettingsCliAction? cli) =>
-          cli?.offPageRunnable == true,
-        _ => false,
-      };
+      item?.cliAction?.offPageRunnable == true;
 }
 
 /// 设置项大类：可读写的值 / 可执行的动作 / 只读状态 / 记录列表 / 自绘行。
@@ -321,6 +326,46 @@ abstract final class CtlSettingKind {
 }
 
 const int _kSubPageMaxDepth = 3;
+
+/// 等各设置页声明的异步首载状态（[SettingsDestination.prepare]）就绪：与
+/// [buildSettingsIndex] 走同一棵树（含子页）。[buildSettingsIndex] 与各行的值闭包都是
+/// 同步读，不先等这一步，冷启动后第一次 `config get` 读到的就是首载落地前的默认值。
+/// 不经设置页读写设置的入口（控制通道、伴屏）一律经 [loadSettingsIndex] 或先调它。
+Future<void> prepareSettingsState(
+  SettingsContext context, {
+  List<SettingsDestination>? destinations,
+}) async {
+  final List<Future<void>> pending = <Future<void>>[];
+  void walk(SettingsDestination page, int depth) {
+    final Future<void> Function(SettingsContext)? prepare = page.prepare;
+    if (prepare != null) pending.add(prepare(context));
+    if (depth >= _kSubPageMaxDepth) return;
+    for (final SettingsSection section in page.sections) {
+      for (final SettingsItem item in section.items) {
+        final SettingsDestination Function()? subPage = item.subPage;
+        if (subPage != null) walk(subPage(), depth + 1);
+      }
+    }
+  }
+
+  for (final SettingsDestination destination
+      in destinations ?? buildSettingsSchema(context)) {
+    walk(destination, 0);
+  }
+  await Future.wait(pending);
+}
+
+/// [prepareSettingsState] 之后的 [buildSettingsIndex]：控制通道读写设置的唯一建索引口。
+Future<Map<String, SettingsIndexEntry>> loadSettingsIndex(
+  SettingsContext context, {
+  List<SettingsDestination>? destinations,
+  List<CtlBodyPage>? bodyPages,
+}) async {
+  final List<SettingsDestination> pages =
+      destinations ?? buildSettingsSchema(context);
+  await prepareSettingsState(context, destinations: pages);
+  return buildSettingsIndex(context, destinations: pages, bodyPages: bodyPages);
+}
 
 /// 把整棵 schema（含不可见项与子页）展平成「键 → 条目」：有值闭包的条目可读写；
 /// 动作行（[SettingsActionItem]）与带按钮的状态行可经 `run` 执行；状态行可读
@@ -577,7 +622,7 @@ Map<String, Object?> settingsIndexEntryJson(
   if (item is SettingsCustomItem && item.cliValue == null && reset != null) {
     display = reset.currentLabel;
   }
-  final SettingsCliAction? cli = item is SettingsActionItem ? item.cli : null;
+  final SettingsCliAction? cli = item?.cliAction;
   final SettingsCliList? list = entry.cliList;
   return <String, Object?>{
     'key': entry.key,
@@ -599,8 +644,8 @@ Map<String, Object?> settingsIndexEntryJson(
     if (reset != null) 'modified': reset.modified,
     if (reset != null && reset.pinnedAtDefault) 'pinnedAtDefault': true,
     if (settingsIndexRunnable(entry)) 'runnable': true,
-    if (item is SettingsActionItem &&
-        (item.destructive || cli?.confirm == true))
+    if ((item is SettingsActionItem && item.destructive) ||
+        cli?.confirm == true)
       'destructive': true,
     if (entry.cliValue?.help != null) 'help': entry.cliValue!.help,
     if (cli?.unsupportedHint != null) 'hint': cli!.unsupportedHint,
@@ -637,9 +682,8 @@ Map<String, Object?> settingsCliParamJson(SettingsCliParam param) =>
 /// 能经 `config run` 执行：动作行，或带按钮的状态行。
 bool settingsIndexRunnable(SettingsIndexEntry entry) {
   final SettingsItem? item = entry.item;
-  return (item is SettingsActionItem &&
-          item.cli != null &&
-          item.cli!.unsupportedHint == null) ||
+  final SettingsCliAction? cli = item?.cliAction;
+  return (cli != null && cli.unsupportedHint == null) ||
       (item is SettingsStatusItem && item.onAction != null);
 }
 

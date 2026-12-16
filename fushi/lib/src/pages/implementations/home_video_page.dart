@@ -11834,6 +11834,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           _remoteCache.invalidateSource(source.remoteLibrarySourceId);
         }
       },
+      mediaServerFor: (String id) => mediaServerBrowserOf(_remoteSourceOf(id)),
     );
   }
 
@@ -13040,9 +13041,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         ? video.workLogoItemId
         : video.workBackdropItemId;
     if (itemId == null || itemId.isEmpty) return null;
-    final RemoteVideoClient? client = _liveClientOf(video.id);
-    if (client is! MediaServerBrowser) return null;
-    return mediaServerWorkArtImage(client as MediaServerBrowser, itemId, kind);
+    final MediaServerBrowser? browser = mediaServerBrowserOf(
+      _liveClientOf(video.id),
+    );
+    if (browser == null) return null;
+    return mediaServerWorkArtImage(browser, itemId, kind);
   }
 
   /// 成员里第一个在媒体服务器上带作品级背景图或 logo 的远端集（同一部剧的集报的

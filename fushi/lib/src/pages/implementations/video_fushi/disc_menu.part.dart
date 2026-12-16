@@ -923,9 +923,9 @@ extension _VideoDiscMenu on _VideoFushiPageState {
         builder: (BuildContext _, String? title, __) => FushiFloatingTopBar(
           // 控制栏里的返回 = 退出原盘（回详情页），不再是「先呼出控制栏」那一步。
           leading: <FushiToolbarItem>[
-            FushiToolbarItem(
+            fushiBackToolbarItem(
+              context,
               key: const ValueKey<String>('bluray-menu-exit'),
-              icon: _videoControlItemIcon(VideoControlItem.back),
               label: t.video_disc_exit,
               onPressed: () => unawaited(_exitDiscSession()),
             ),

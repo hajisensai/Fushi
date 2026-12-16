@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fushi_engine/ai/ai_chat_client.dart';
+import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/ai/ai_rate_limiter.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
@@ -9,6 +12,8 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_prompt_roster.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
 MokuroBlock _block(String text) => MokuroBlock(
@@ -83,6 +88,7 @@ MangaAnnotateRunner _runner(
   List<CastTextSubstitution> substitutions = const <CastTextSubstitution>[],
   Set<int> unreadableImages = const <int>{},
   List<String>? log,
+  Future<void>? cancelled,
 }) => MangaAnnotateRunner(
   payload: payload ?? _payload(),
   script: script ?? MangaAudioScript(),
@@ -95,7 +101,7 @@ MangaAnnotateRunner _runner(
   providerId: providerId,
   model: 'model-x',
   checkpoint: () async => log?.add('save'),
-  isCancelled: () => false,
+  cancelled: cancelled ?? Completer<void>().future,
   clock: () => DateTime.fromMillisecondsSinceEpoch(1),
 );
 
@@ -449,6 +455,62 @@ void main() {
       );
     },
   );
+
+  test('取消：在途的那页请求立刻收场、不记账，后面的页不再发', () async {
+    final Completer<void> cancel = Completer<void>();
+    final List<http.Request> sent = <http.Request>[];
+    final Completer<void> firstSent = Completer<void>();
+    // 真客户端接同一个取消信号：模型永远不回，不取消就等到时限（十几分钟）。
+    final AiChatClient client = AiChatClient(
+      client: MockClient((http.Request request) {
+        sent.add(request);
+        if (!firstSent.isCompleted) firstSent.complete();
+        return Completer<http.Response>().future;
+      }),
+      rateLimiter: AiRateLimiter(),
+      cancelled: cancel.future,
+    );
+    final AiProviderConfig provider = AiProviderConfig(
+      id: 'p',
+      presetId: 'lmstudio',
+      name: 'p',
+      baseUrl: Uri.parse('http://127.0.0.1:8888/v1'),
+      model: 'm',
+      protocol: AiWireProtocol.openAiCompatible,
+    );
+    final MangaAnnotateRunner runner = MangaAnnotateRunner(
+      payload: _payload(),
+      script: MangaAudioScript(),
+      ledger: MangaAnnotationLedger(),
+      seriesRoster: const <String, TtsCastCharacter>{},
+      ask: (List<AiChatMessage> messages) =>
+          client.complete(provider: provider, messages: messages),
+      imageFor: (int page) async => AiChatImage(bytes: <int>[page]),
+      providerId: 'p',
+      model: 'm',
+      checkpoint: () async {},
+      cancelled: cancel.future,
+    );
+    final Future<MangaAnnotateRunSummary> run = runner.run(
+      pages: <int>[0, 1, 3],
+      withRoster: false,
+    );
+    await firstSent.future;
+    cancel.complete();
+    await expectLater(
+      run,
+      throwsA(
+        isA<MangaAnnotateAbort>().having(
+          (MangaAnnotateAbort a) => a.code,
+          'code',
+          'cancelled',
+        ),
+      ),
+    );
+    expect(sent, hasLength(1), reason: '取消后不再发下一页');
+    expect(runner.ledger.failedPages, isEmpty, reason: '取消不是这一页失败');
+    expect(runner.script.annotatedPages, isEmpty);
+  });
 
   test(
     'retry with another provider resolves the failure and keeps user edits',

@@ -872,6 +872,25 @@ void main() {
       expect(bind(_fetch).spec.needsConfirmation, isTrue);
     });
 
+    test('writePath 参数（调用方指定的本机写出位置）的操作必须先确认', () {
+      const OpParam to = OpParam.writePath(
+        'to',
+        description: 'Where to write.',
+      );
+      OpSpec export({bool confirm = false}) => OpSpec(
+        id: 'thing.export',
+        method: 'POST',
+        pattern: '/api/admin/export',
+        summary: 'Export.',
+        risk: OpRisk.write,
+        confirm: confirm,
+        params: const <OpParam>[to],
+      );
+      expect(() => validateOpSpec(export()), throwsArgumentError);
+      expect(() => validateOpSpec(export(confirm: true)), returnsNormally);
+      expect(export(confirm: true).needsConfirmation, isTrue);
+    });
+
     test('旧名与别的参数的正式名 / 旧名撞名：bind 抛错', () {
       OpSpec withParams(List<OpParam> params) => OpSpec(
         id: 'thing.peek',
@@ -1060,6 +1079,130 @@ void main() {
             OpParam.boolean('followLinks', description: 'x'),
           ],
         ),
+      );
+    });
+
+    test('名字 / 说明是本机路径类的参数必须显式选语义角色（默认拒绝）', () {
+      OpSpec export(OpParam p, {bool confirm = false}) => OpSpec(
+        id: 'thing.export',
+        method: 'POST',
+        pattern: '/api/admin/export',
+        summary: 'Export.',
+        risk: OpRisk.write,
+        confirm: confirm,
+        params: <OpParam>[p],
+      );
+      for (final String name in <String>[
+        'to',
+        'out',
+        'output',
+        'dest',
+        'path',
+        'paths',
+        'dir',
+        'directory',
+        'folder',
+        'file',
+        'files',
+        'workdir',
+        'moveTo',
+        'exportTo',
+        'savePath',
+        'exePath',
+        'outputDir',
+        'targetFolder',
+      ]) {
+        expect(
+          () => validateOpSpec(export(OpParam.string(name, description: 'x'))),
+          throwsArgumentError,
+          reason: name,
+        );
+        expect(
+          () => validateOpSpec(
+            export(OpParam.stringList(name, description: 'x')),
+          ),
+          throwsArgumentError,
+          reason: '$name（数组）',
+        );
+        // 往那里写：选了 writePath 还必须先确认，漏不掉。
+        expect(
+          () =>
+              validateOpSpec(export(OpParam.writePath(name, description: 'x'))),
+          throwsArgumentError,
+          reason: '$name（writePath 未确认）',
+        );
+        // 选了角色就行：只读 / 限定在根内 / 不是路径的不必确认。
+        for (final OpParam ok in <OpParam>[
+          OpParam.readPath(name, description: 'x'),
+          OpParam.readPath(
+            name,
+            description: 'x',
+            type: OpParamType.stringList,
+          ),
+          OpParam.scopedPath(name, description: 'x'),
+          OpParam.entityRef(name, description: 'x'),
+        ]) {
+          validateOpSpec(export(ok));
+        }
+        validateOpSpec(
+          export(OpParam.writePath(name, description: 'x'), confirm: true),
+        );
+      }
+      // 名字不像路径、说明里写了 absolute path 的同样要选。
+      expect(
+        () => validateOpSpec(
+          export(
+            const OpParam.string(
+              'manifest',
+              description: 'Absolute path of the manifest.json.',
+            ),
+          ),
+        ),
+        throwsArgumentError,
+      );
+      // 旧描述（OpDescription）走同一组校验。
+      expect(
+        () => const OpDescription(
+          id: 'thing.export',
+          method: 'POST',
+          pattern: '/api/admin/export',
+          summary: 'Export.',
+          risk: OpRisk.irreversible,
+          params: <OpParam>[OpParam.string('output', description: 'x')],
+        ).bind(CtlRoute.post('/api/admin/export', (CtlCall c) async => null)),
+        throwsArgumentError,
+      );
+      // 整词 / 驼峰末词才算；类型装不下路径、取值限定在枚举里的不管。
+      validateOpSpec(export(const OpParam.string('profile', description: 'x')));
+      validateOpSpec(export(const OpParam.string('into', description: 'x')));
+      validateOpSpec(
+        export(const OpParam.boolean('deleteFiles', description: 'x')),
+      );
+      validateOpSpec(
+        export(const OpParam.integer('migrateTo', description: 'x')),
+      );
+      validateOpSpec(
+        export(
+          const OpParam.string(
+            'to',
+            description: 'x',
+            enumValues: <String>['a', 'b'],
+          ),
+        ),
+      );
+      // 路径角色只能挂在装得下路径的类型上。
+      expect(
+        () => validateOpSpec(
+          export(
+            const OpParam(
+              'dir',
+              OpParamType.integer,
+              description: 'x',
+              role: OpParamRole.readPath,
+            ),
+          ),
+        ),
+        throwsArgumentError,
       );
     });
 

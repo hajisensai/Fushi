@@ -5,7 +5,11 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:fushi/src/models/app_model.dart'
-    show dictionaryLookupProvider, dictionaryMaintenanceProvider;
+    show
+        dictionaryLookupProvider,
+        dictionaryMaintenanceProvider,
+        dictionaryRepositoryProvider,
+        preferencesRepositoryProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
     show
@@ -2274,7 +2278,9 @@ class _DictionaryDialogPageState extends BasePageState {
   Widget _buildInstallRecoveryBanner() {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return ValueListenableBuilder<Object?>(
-      valueListenable: appModel.dictRepo.installRecoveryFailure,
+      valueListenable: ref
+          .watch(dictionaryRepositoryProvider)
+          .installRecoveryFailure,
       builder: (BuildContext context, Object? failure, Widget? _) =>
           FushiAnimatedSize(
             duration: context.fushiMotion.spatialDefault.duration,
@@ -2300,9 +2306,11 @@ class _DictionaryDialogPageState extends BasePageState {
                             'dict-install-recovery-retry',
                           ),
                           onPressed: () => unawaited(
-                            appModel.dictRepo.retryDictionaryInstallRecovery(
-                              appModel.dictionaryResourceDirectory,
-                            ),
+                            ref
+                                .read(dictionaryRepositoryProvider)
+                                .retryDictionaryInstallRecovery(
+                                  appModel.dictionaryResourceDirectory,
+                                ),
                           ),
                           child: Text(t.dict_install_recovery_retry),
                         ),
@@ -3722,7 +3730,7 @@ class _DictionaryDialogPageState extends BasePageState {
         child: DictBrowseDictionarySettingsSection(
           key: ValueKey<String>('dict-browse-settings-${dictionary.name}'),
           dictionaryName: dictionary.name,
-          prefs: appModel.prefsRepo,
+          prefs: ref.read(preferencesRepositoryProvider),
         ),
       ),
       fileIssue: _fileIssueOf(dictionary),

@@ -401,3 +401,40 @@ test('扩展已更新导致入队失败 → 提示刷新页面', async () => {
   assert.strictEqual(result.queued, false);
   assert.deepStrictEqual(toasts, ['✗ ' + FUSHI_T('mine_enqueue_context_invalidated')]);
 });
+
+// app 内浏览器（扩展查词交给 app 的查词弹窗）：弹窗制卡经 subtitle-panel.js 的
+// `fushiLookupMineContext` 取与上面「立即出卡」同一份请求体（`fushiImmediateMineRequest`）。
+// 用户报「fushi 内浏览器的扩展制卡没有媒体」：app 内这条路此前根本不问页面。
+test('共用拼装口：立即出卡站点给出与 mine 消息同一份 body', async () => {
+  const { call, sent, windowObj } = load({
+    mineContext: bilibiliContext(),
+    frame: { base64: 'SU1H', width: 1920, height: 1080 },
+  });
+  const req = windowObj.fushiImmediateMineRequest('');
+  assert.strictEqual(req.queue, false);
+  await call('mineEntry', FIELDS);
+  const { type, fields, ...msgBody } = sent[0];
+  assert.strictEqual(type, 'mine');
+  assert.deepStrictEqual({ ...req.body }, msgBody, '两个宿主同一份请求体，不许各拼各的');
+});
+
+test('共用拼装口：queue 档默认不出 body；forceImmediate（app 内无队列）照样带帧与时间窗', () => {
+  const { windowObj } = load({
+    mineContext: {
+      window: { text: 'ユーチューブの字幕', startV: 1000, endV: 3000 },
+      site: 'youtube', clip: { kind: 'youtube', id: 'yt1', mode: 'queue' },
+      youtubeId: 'yt1', netflixId: null, mineAtV: 2000, documentTitle: '',
+    },
+    frame: { base64: 'SU1H' },
+  });
+  const queued = windowObj.fushiImmediateMineRequest('');
+  assert.strictEqual(queued.queue, true);
+  assert.strictEqual(queued.body, null);
+  const forced = windowObj.fushiImmediateMineRequest('', { forceImmediate: true });
+  assert.strictEqual(forced.body.screenshotBase64, 'SU1H');
+  assert.strictEqual(forced.body.cueStartMs, 1000);
+  assert.strictEqual(forced.body.clipStartMs, 800);
+  assert.strictEqual(forced.body.clipEndMs, 3200);
+  assert.strictEqual(forced.clip.kind, 'youtube', 'app 侧据 clip 身份按视频 id 直裁');
+  assert.strictEqual('clipSourceKind' in forced.body, false, 'queue 档不冒充 immediate 可裁流');
+});

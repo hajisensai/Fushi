@@ -136,27 +136,56 @@ class TtsResult {
   final List<TtsBoundary> boundaries;
 }
 
+/// 失败的影响范围：只坏这一句，还是坏掉整个任务。
+///
+/// 每个 [TtsFailureCode] 在声明处必须选一边（构造参数没有默认值），新增失败码时
+/// 编译器强制作者表态，不会默认落进「单句失败」。
+enum TtsFailureScope {
+  /// 只影响这一句：有声书制作可以给这一句写静音占位，继续下一句。
+  line,
+
+  /// 影响整个任务（凭据 / 额度 / 套餐 / 参数配置 / 限流 / 用户取消）：继续逐句请求只会
+  /// 把后面每一句都变成静音，任务应当立刻停下并提示。
+  task,
+}
+
 /// 稳定错误码：UI 只按它出文案，日志也只记它，不记响应正文 / 凭据。
 enum TtsFailureCode {
-  notConfigured,
-  network,
-  timeout,
-  unauthorized,
-  quotaExceeded,
-  rateLimited,
-  serverError,
-  badResponse,
+  notConfigured(TtsFailureScope.task),
+  network(TtsFailureScope.line),
+  timeout(TtsFailureScope.line),
+  unauthorized(TtsFailureScope.task),
+
+  /// 服务端对整个账号 / IP 限流，不是这一句的问题；按任务的「被限流时」等待或暂停。
+  rateLimited(TtsFailureScope.task),
+  serverError(TtsFailureScope.line),
+  badResponse(TtsFailureScope.line),
 
   /// 服务端拒绝了这一句（HTTP 400/404/422：文本或参数不被接受）。重试同一句通常无用。
-  rejected,
+  rejected(TtsFailureScope.line),
 
-  /// 服务端拒绝了请求中的参数（HTTP 400/422 的 `unsupported_parameter` 等）。不重试、不拆句。
-  unsupportedParameter,
+  /// 服务端拒绝了请求中的参数（HTTP 400/422 的 `unsupported_parameter` 等）。不重试、不拆句；
+  /// 整段开关错配会逐句都挂，必须让任务停下。
+  unsupportedParameter(TtsFailureScope.task),
 
   /// 服务正忙（HTTP 409：本机工作台有别的任务在跑）。稍后重试即可。
-  busy,
-  unsupported,
-  cancelled,
+  busy(TtsFailureScope.line),
+
+  /// 额度 / 余额用完（HTTP 402，或服务端在正文里标明额度耗尽）：免费额度当月用完、
+  /// 账户余额不足。等下个计费周期或充值，重试同一句无用，整本书制作应停下。
+  quotaExceeded(TtsFailureScope.task),
+
+  /// 当前套餐不含所选的声音 / 模型 / 输出格式（如免费账户用了声音库里的声音）。额度没用完，
+  /// 换一个声音 / 模型或升级套餐即可；整本书用的是同一个声音，任务应停下。
+  planRequired(TtsFailureScope.task),
+  unsupported(TtsFailureScope.line),
+
+  /// 用户停了任务，不是引擎的失败。
+  cancelled(TtsFailureScope.task);
+
+  const TtsFailureCode(this.scope);
+
+  final TtsFailureScope scope;
 }
 
 class TtsFailure implements Exception {

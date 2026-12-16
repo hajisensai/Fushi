@@ -81,8 +81,9 @@ class _StubLlm implements AgentLlm {
   @override
   Future<AiChatTurn> chat(
     List<AiChatMessage> messages,
-    List<AiChatToolSpec> tools,
-  ) async {
+    List<AiChatToolSpec> tools, {
+    Future<void>? cancelled,
+  }) async {
     requests++;
     return _turns.isEmpty
         ? const AiChatTurn(text: 'done', toolCalls: <AiChatToolCall>[])
@@ -108,11 +109,16 @@ class _GatedLlm implements AgentLlm {
   @override
   Future<AiChatTurn> chat(
     List<AiChatMessage> messages,
-    List<AiChatToolSpec> tools,
-  ) async {
+    List<AiChatToolSpec> tools, {
+    Future<void>? cancelled,
+  }) async {
     requests++;
     await gates[requests]?.future;
-    return _inner.chat(messages, tools);
+    return _inner.chat(
+      messages,
+      tools,
+      cancelled: cancelled ?? Completer<void>().future,
+    );
   }
 }
 

@@ -594,6 +594,62 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  // BUG-5162：引擎回退时已完成任务不再显示「完成色 + 下载中 4%」。
+  testWidgets('completed job whose backend regressed shows needs-recheck at '
+      '100%, not downloading 4%', (WidgetTester tester) async {
+    final _MemoryJobsStore store = _MemoryJobsStore();
+    addTearDown(store.close);
+    await _pumpPanel(
+      tester,
+      size: const Size(1400, 800),
+      panel: VideoDownloadJobsPanel(
+        store: store,
+        snapshotSource: FakeTaskSnapshotSource(
+          (Iterable<VideoDownloadJobRow> jobs) async =>
+              <String, TorrentSnapshot>{
+                'regressed': const TorrentSnapshot(
+                  hash: 'hash',
+                  name: 'Regressed release',
+                  progress: 0.04,
+                  phase: TorrentPhase.downloading,
+                  savePath: r'D:\Downloads',
+                  contentPath: r'D:\Downloads\Regressed release',
+                  amountLeft: 2061584302,
+                  totalSizeBytes: 2147483648,
+                  downRateBps: 1048576,
+                  upRateBps: 0,
+                  downloadedBytes: 85899345,
+                  uploadedBytes: 0,
+                ),
+              },
+        ),
+      ),
+    );
+    store.emit(<VideoDownloadJobRow>[
+      _job(
+        id: 'regressed',
+        title: 'Regressed task',
+        lifecycle: VideoDownloadJobLifecycle.completed,
+      ),
+    ]);
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text(t.download_task_status_needs_recheck), findsOneWidget);
+    expect(find.text(t.download_task_status_downloading), findsNothing);
+    expect(find.text('100%'), findsOneWidget);
+    expect(find.text('4%'), findsNothing);
+    // 已完成任务不显示下行速度 / 剩余时间。
+    expect(find.text('1.0 MB/s'), findsNothing);
+    expect(
+      find.byKey(
+        const ValueKey<String>('video-download-job-needs-recheck-regressed'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('falls back to durable selected file size without live backend', (
     WidgetTester tester,
   ) async {

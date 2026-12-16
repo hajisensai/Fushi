@@ -623,6 +623,8 @@
   "game_stream_settings_input_focus": "Invoer naar gamevenster",
   "game_stream_settings_input_focus_hint": "Alleen venster laat de game op de achtergrond blijven. Sommige engines negeren invoer zonder focus; schakel over naar Naar voren halen als tikken niets doet.",
   "game_stream_settings_input_foreground": "Naar voren halen",
+  "game_stream_settings_lookup_panel": "Game text and dictionary",
+  "game_stream_settings_lookup_panel_hint": "Turn off to show only the game picture, for example when the game is already translated",
   "game_stream_settings_mute_host": "Host-pc dempen",
   "game_stream_settings_mute_host_failed": "De host kon de luidsprekers niet dempen; de game is daar nog te horen",
   "game_stream_settings_mute_host_hint": "Demp de game op de luidsprekers van de host; de stream behoudt het geluid",

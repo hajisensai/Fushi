@@ -107,8 +107,9 @@ List<OpDescription> describeDictionaryOps(OpDescribeKit kit) => <OpDescription>[
         'import added.',
     risk: OpRisk.write,
     params: const <OpParam>[
-      OpParam.stringList(
+      OpParam.readPath(
         'paths',
+        type: OpParamType.stringList,
         description: 'Absolute paths of dictionary files or folders.',
         required: true,
       ),
@@ -457,8 +458,7 @@ ConditionalRestore _dictionaryRestore(
 ) => ConditionalRestore(
   (Map<String, Object?> payload, Set<String> fields) => kit
       .context
-      .appModel
-      .dictRepo
+      .dictionaryRepository
       .withMetadataWrite(() => restore(payload, fields)),
 );
 
@@ -811,7 +811,7 @@ OpUndo _keyedSnapshotUndo(
 }) => OpUndo(
   ownedFields: ownedFields,
   aroundRun: (Future<Object?> Function() run, Map<String, Object?> before) =>
-      kit.context.appModel.dictRepo.withMetadataWrite(run),
+      kit.context.dictionaryRepository.withMetadataWrite(run),
   capture: (CtlCall call) async {
     final Map<String, Object?> key = await keyOf(call);
     return <String, Object?>{'key': key, 'old': await read(key)};

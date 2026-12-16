@@ -185,6 +185,71 @@ void main() {
     expect(b.applied!.fonts.length, 2);
   });
 
+  test('可变轴值随字体配置同步：对端带了就以对端为准（含清空），旧清单没带则不动本机', () async {
+    // 两台设备导入了同一份字体文件（内容相同 → 同一个资产名）。
+    final List<int> bytes = utf8.encode('ROBOTO-SERIF');
+    final _FakeLocal a = device('a', FontCatalogState.empty());
+    final File onA = writeFont(a, 'roboto.ttf', bytes);
+    const Map<String, List<FontTargetFont>> targets =
+        <String, List<FontTargetFont>>{
+          'custom_fonts': <FontTargetFont>[
+            FontTargetFont(fontId: 'font_1', enabled: true),
+          ],
+        };
+    a.state = stateOf(<FontCatalogEntry>[
+      FontCatalogEntry(
+        id: 'font_1',
+        name: 'Roboto Serif',
+        path: onA.path,
+        axes: const <String, double>{'opsz': 14, 'GRAD': 50},
+      ),
+    ], targets);
+    await FontSyncService(store: store, local: a, tempDir: tmp).upload();
+    final List<Object?> uploaded =
+        store.json(kFontSyncManifestName)!['fonts']! as List<Object?>;
+    expect((uploaded.single! as Map<Object?, Object?>)['axes'], <String, num>{
+      'opsz': 14,
+      'GRAD': 50,
+    });
+
+    final _FakeLocal b = device('b', FontCatalogState.empty());
+    final File onB = writeFont(b, 'roboto.ttf', bytes);
+    b.state = stateOf(<FontCatalogEntry>[
+      FontCatalogEntry(
+        id: 'font_1',
+        name: 'Roboto Serif',
+        path: onB.path,
+        axes: const <String, double>{'wdth': 80},
+      ),
+    ], targets);
+    Future<FontCatalogEntry> pull() async {
+      await FontSyncService(store: store, local: b, tempDir: tmp).download();
+      return b.applied!.fonts.single;
+    }
+
+    // 对端的轴值整份换掉本机的（本机的 wdth 不留）。
+    expect((await pull()).axes, <String, double>{'opsz': 14, 'GRAD': 50});
+
+    // 对端清空了轴设置：清单写的是空表，本机也随之清空。
+    a.state = stateOf(<FontCatalogEntry>[
+      FontCatalogEntry(id: 'font_1', name: 'Roboto Serif', path: onA.path),
+    ], targets);
+    await FontSyncService(store: store, local: a, tempDir: tmp).upload();
+    expect((await pull()).axes, isEmpty);
+
+    // 旧版本上传的清单没有 axes 键：不认识这个字段 ≠ 清空，本机轴值原样保留。
+    final Map<String, Object?> manifest = store.json(kFontSyncManifestName)!;
+    for (final Object? row in manifest['fonts']! as List<Object?>) {
+      (row! as Map<Object?, Object?>).remove('axes');
+    }
+    await store.putJsonAsset(
+      kSyncFontsNamespace,
+      kFontSyncManifestName,
+      manifest,
+    );
+    expect((await pull()).axes, <String, double>{'wdth': 80});
+  });
+
   test('下载：清单里的非法文件名（路径穿越）一律不落盘', () async {
     final _FakeLocal b = device('b', FontCatalogState.empty());
     final String ns = await store.ensureNamespace(kSyncFontsNamespace);

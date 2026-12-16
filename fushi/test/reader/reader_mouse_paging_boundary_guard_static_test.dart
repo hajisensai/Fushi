@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/reader_engine_sources.dart';
 import '../helpers/source_guard.dart';
 import '../pages/reader_fushi_page_source_corpus.dart';
 
@@ -142,12 +143,20 @@ void main() {
         // TODO-656：跨章判据改为「真试滚」——真的 scrollBy 一步、读实际位移 moved。滚动了不
         // 跨章，真滚不动才跨章。彻底弃用 scrollTop<=2 / 相邻拍 / clamp 推算（横排误翻/竖排滚不动）。
         expect(
-          containsCodeLine(wheel, 'var moved = Math.abs(after - before) > 1'),
+          containsCodeLine(wheel, 'var moved = tried.moved'),
           isTrue,
           reason: '滚轮跨章须靠真试滚的实际位移判边界',
         );
         expect(
-          containsCodeLine(wheel, 'window.scrollBy'),
+          containsCodeLine(wheel, 'var tried = r.tryScrollAlongAxis('),
+          isTrue,
+          reason: '滚轮试滚走引擎唯一的试滚原语 tryScrollAlongAxis（与 paginate 共用）',
+        );
+        expect(
+          containsCodeLine(
+            continuousTryScrollPrimitiveSource(),
+            'window.scrollBy(',
+          ),
           isTrue,
           reason: '横排/竖排都真的 window.scrollBy 一步再读位移（已验证原语）',
         );

@@ -260,8 +260,8 @@ class VideoPlayerController extends ChangeNotifier
 
   /// 主字幕的用户手改文本覆盖（反馈 gleDreKAvo / dpAsMkUjKT）。[setCues] 与 libmpv
   /// 回流的每一句都按它套一遍；页面在「视频 + 字幕源」变化时经
-  /// [setCueTextOverrides] 换成对应那份。
-  SubtitleTextOverrides _cueTextOverrides = SubtitleTextOverrides.empty;
+  /// [setCueOverrides] 换成对应那份。
+  SubtitleCueOverrides _cueOverrides = SubtitleCueOverrides.empty;
   int _currentCueIndex = -1;
 
   /// TODO-1312：当前**主字幕**活动集（区间 [startMs,endMs] 覆盖 effective 位置的所有
@@ -2505,7 +2505,8 @@ class VideoPlayerController extends ChangeNotifier
     final AudioCue? provisional = _playerDecodedProvisionalCue;
     if (provisional != null) {
       _playerDecodedProvisionalCue = null;
-      closePlayerDecodedCue(provisional, positionAtEvent);
+      // 列表里这条可能是手改副本：收尾落在字幕源那条上。
+      closeProvisionalCueEnd(provisional, positionAtEvent);
     }
     if (text.trim().isEmpty) return;
     final int? startMs = parseMpvSecondsToMs(
@@ -2529,8 +2530,8 @@ class VideoPlayerController extends ChangeNotifier
       positionMs: positionAtEvent,
     );
     if (decoded == null) return;
-    // 用户手改过的句子回流时同样换成改后文本（暂定时长收尾改的是列表里这份副本）。
-    final AudioCue cue = applySubtitleTextOverride(decoded, _cueTextOverrides);
+    // 用户手改过的句子回流时同样换成改后副本（暂定时长的收尾见 [closeProvisionalCueEnd]）。
+    final AudioCue cue = applySubtitleCueOverride(decoded, _cueOverrides);
     if (endMs == null || endMs <= cue.startMs) {
       _playerDecodedProvisionalCue = cue;
     }
@@ -2868,12 +2869,12 @@ class VideoPlayerController extends ChangeNotifier
     // 否则迟到的 sub-text 会把旧轨的句子插进新 cue 列表。
     _stopPlayerDecodedText();
     // `\p` 绘图事件分流到渲染专用流（[_drawingCues]），对白流只留可读字幕。
-    _cues = applySubtitleTextOverrides(
+    _cues = applySubtitleCueOverrides(
       _sortedByStart(<AudioCue>[
         for (final AudioCue c in cues)
           if (!c.isRenderOnly) c,
       ]),
-      _cueTextOverrides,
+      _cueOverrides,
     );
     _drawingCues = _sortedByStart(<AudioCue>[
       for (final AudioCue c in cues)
@@ -2906,13 +2907,14 @@ class VideoPlayerController extends ChangeNotifier
     if (_cues.isNotEmpty) onCuesReplaced?.call(_cues);
   }
 
-  /// 换一份主字幕文本覆盖（用户手改的单条字幕，见 `subtitle_text_override.dart`），
-  /// 并就地套到当前 [cues] 上。只换文本、不动起止时间：下标类状态（当前句 / 活动集 /
-  /// 单句停 / 循环）全部仍指向同一句，不复位播放态。之后 [setCues] 装进来的新列表与
-  /// libmpv 回流的句子也都按它套。
-  void setCueTextOverrides(SubtitleTextOverrides overrides) {
-    _cueTextOverrides = overrides;
-    final List<AudioCue> next = applySubtitleTextOverrides(_cues, overrides);
+  /// 换一份主字幕手改覆盖（用户改过的单条字幕文本 / 终点，见
+  /// `subtitle_text_override.dart`），并就地套到当前 [cues] 上。不动起点：列表顺序与
+  /// 下标不变，下标类状态（当前句 / 单句停 / 循环）全部仍指向同一句，不复位播放态；
+  /// 终点会变，所以套完立刻按当前位置重算当前句与活动集（暂停着改也当场生效，不等
+  /// tick）。之后 [setCues] 装进来的新列表与 libmpv 回流的句子也都按它套。
+  void setCueOverrides(SubtitleCueOverrides overrides) {
+    _cueOverrides = overrides;
+    final List<AudioCue> next = applySubtitleCueOverrides(_cues, overrides);
     if (identical(next, _cues)) return;
     final AudioCue? provisional = _playerDecodedProvisionalCue;
     if (provisional != null) {
@@ -2926,11 +2928,13 @@ class VideoPlayerController extends ChangeNotifier
       _currentCue = _cues[_currentCueIndex];
     }
     _scheduleLuaSubtitleMirrorSync();
+    final int? pos = _graphicSubtitleActive ? null : positionMs;
+    if (pos != null) _syncCueForPosition(pos, persistPosition: false);
     notifyListeners();
   }
 
-  /// 当前生效的主字幕文本覆盖。
-  SubtitleTextOverrides get cueTextOverrides => _cueTextOverrides;
+  /// 当前生效的主字幕手改覆盖。
+  SubtitleCueOverrides get cueOverrides => _cueOverrides;
 
   /// 主字幕 cue 列表整体换成了一份非空的新列表（加载 / 换轨 / 换集）。页面接到
   /// 手改字幕覆盖的重读；null = 不关心。

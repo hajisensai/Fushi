@@ -16,6 +16,7 @@
 
 #include "kanji_standardization_data.h"
 #include "opencc_st_data.h"
+#include "../scan/word_scan.hpp"
 
 namespace {
 // 一个预处理器：[options] 种改写，process(text, 1..options) 各出一种。「不改写」
@@ -315,8 +316,85 @@ std::u32string normalize_apostrophes(const std::u32string& text, char32_t to) {
   return result;
 }
 
+// 空格分词文本的排版痕迹归一（英文 EPUB / 字幕）：软连字符、换行断词、空白串。
+//
+// 词典条目键是干净的拼写，而原文里常夹着三类排版痕迹，不归一则整词 / 短语查不到：
+//   · 软连字符 U+00AD：出版社 EPUB 用 &shy; 标可断词点，不可见，但留在 DOM 文本里——
+//     un&shy;der&shy;stand 送进来是 "un\u00ADder\u00ADstand"，逐字查表必然落空（实测
+//     命中的是 "un" -> UN）。一律删掉。
+//   · 行末连字符断词：字幕两行 `well-` / `known`、EPUB 源文件里 `well-\n known`，取词
+//     层把换行折成空格后变成 "well- known"。字母 + 连字符 + 空白串 + 字母 这一处各出一路：
+//     option 1 留连字符（well-known，复合词本身带连字符）、option 2 去掉连字符
+//     （under- stand -> understand，排版断开的普通词）。悬空连字符（pre- and post-war）
+//     同样会出这两路变体，但 pre-and / preand 不是词条，查不到也就没有误报。
+//   · 空白串：换行 / 制表 / NBSP / 窄 NBSP 等任意空白连写折成一个 U+0020（HTML 渲染
+//     本来就把它们显示成一个空格；词典短语键只用单个 ASCII 空格）。
+//
+// 只对含空格分词类字母的文本生效（判据与 scan/word_scan.cpp 的 is_space_delimited_letter
+// 同一个）：纯日文 / 中文查询串原样返回，变体集与此前逐字节相同，max_rewrite 的尾部逐码点
+// 对齐前提（见 max_rewrite）在这些文本上照旧成立。
+constexpr char32_t SOFT_HYPHEN = 0x00AD;
+
+bool is_reflow_whitespace(char32_t c) {
+  return c == 0x20 || (c >= 0x09 && c <= 0x0D) || c == 0xA0 || c == 0x1680 ||
+         (c >= 0x2000 && c <= 0x200A) || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F;
+}
+
+bool is_line_break_hyphen(char32_t c) {
+  return c == U'-' || c == 0x2010;  // HYPHEN-MINUS / HYPHEN
+}
+
+std::u32string reflow_spaced_text(const std::u32string& text, bool keep_hyphen) {
+  if (std::ranges::none_of(text, is_space_delimited_letter)) {
+    return text;
+  }
+  std::u32string out;
+  out.reserve(text.size());
+  for (size_t i = 0; i < text.size(); ++i) {
+    const char32_t c = text[i];
+    if (c == SOFT_HYPHEN) {
+      continue;
+    }
+    if (is_reflow_whitespace(c)) {
+      size_t end = i;
+      while (end < text.size() && (is_reflow_whitespace(text[end]) || text[end] == SOFT_HYPHEN)) {
+        ++end;
+      }
+      out += U' ';
+      i = end - 1;
+      continue;
+    }
+    if (is_line_break_hyphen(c) && !out.empty() && is_space_delimited_letter(out.back())) {
+      size_t end = i + 1;
+      while (end < text.size() && (is_reflow_whitespace(text[end]) || text[end] == SOFT_HYPHEN)) {
+        ++end;
+      }
+      if (end > i + 1 && end < text.size() && is_space_delimited_letter(text[end])) {
+        if (keep_hyphen) out += c;
+        i = end - 1;
+        continue;
+      }
+    }
+    out += c;
+  }
+  return out;
+}
+
 std::vector<TextProcessor> get_english_processors() {
   return {
+      // 软连字符 / 换行断词 / 空白串归一（见 reflow_spaced_text）。
+      {.options = 2,
+       .process =
+           [](const std::u32string& text, int opt) -> std::u32string {
+             switch (opt) {
+               case 1:
+                 return reflow_spaced_text(text, true);
+               case 2:
+                 return reflow_spaced_text(text, false);
+               default:
+                 return text;
+             }
+           }},
       // BUG-2056：撇号写法归一（见上）。放在 lowercase 之前或之后都一样——两个处理器
       // 互不依赖，变体扇出会把两种组合都算出来。
       {.options = 2,
@@ -506,6 +584,8 @@ size_t katakana_word_length(const std::u32string& text) {
 //
 // 前提：除删掉 っ / 中点、折叠 っっ 外，预处理不改变原文与变体尾部的码点对应。将来加入
 // 会改长度的处理（上游的单个っ删除、强调序列折叠等）时，尾部逐码点对齐失效，要重写本函数。
+// reflow_spaced_text（软连字符 / 断词 / 空白串）也改长度，但只作用于含空格分词类字母的文本，
+// 那类文本里没有っ / 中点，本函数一路走完返回 SIZE_MAX，不受错位影响。
 size_t max_rewrite(const std::u32string& source, const std::u32string& variant) {
   size_t length = 0;
   for (size_t s = source.size(); s > 0 && length < variant.size(); s--, length++) {

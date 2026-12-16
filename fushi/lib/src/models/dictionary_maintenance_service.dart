@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as path;
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/dictionary/dictionary_attached_data.dart';
 import 'package:fushi/src/models/dictionary_download_controller.dart';
 import 'package:fushi/src/models/dictionary_download_resume.dart';
 import 'package:fushi/src/models/dictionary_format_upgrade.dart';
@@ -607,6 +608,8 @@ class DictionaryMaintenanceService {
       } else {
         _resourceDirectory.createSync(recursive: true);
       }
+      // 附属数据（词典自带设置页存下的选项等）跟着词典一起删；与对端经互联删词典同一个实现。
+      await DictionaryAttachedData.instance.forgetAll();
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('deleteDictionaries', e, stack);
       FushiToast.show(
@@ -656,6 +659,10 @@ class DictionaryMaintenanceService {
         // 删完把剩下的词典装回引擎（释放映射时整个引擎被清空了）。
         reloadEngine: _lookup.requestEngineReschedule,
       );
+      // 附属数据（词典自带设置页存下的选项等）跟着这本词典一起删，与对端经互联删词典
+      // （LibraryHostDependencies.dictionaryDeletedCleanup）是同一个实现。覆盖导入 / 更新
+      // 不走这里，选项留着。
+      await DictionaryAttachedData.instance.forget(dictionary.name);
       // 不再把删除传播到远端（BUG-086 / BUG-1566 那套已退役，BUG-2762）：两条同步
       // 通道都不再自动并集同步词典，远端那份不会被下一轮拉回来；它是用户经设置页
       // 「词典 · 传输」显式放上去的备份，本地删一本不该连坐删掉它。

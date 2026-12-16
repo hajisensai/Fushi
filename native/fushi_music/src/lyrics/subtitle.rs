@@ -72,11 +72,10 @@ pub fn parse_vtt(text: &str, duration_ms: Option<i64>) -> Timeline {
     for block in text.split("\n\n") {
         let mut lines = block.lines().peekable();
         let first = lines.peek().map(|l| l.trim()).unwrap_or("");
-        if first.starts_with("WEBVTT")
-            || first.starts_with("NOTE")
-            || first == "STYLE"
-            || first == "REGION"
-        {
+        // 块关键字按整词判定（WEBVTT / NOTE 后须是空白或行尾），
+        // 标识符 NOTE-1、WEBVTT-1 的 cue 不能被当作头 / 注释块丢掉。
+        let keyword = first.split([' ', '\t']).next().unwrap_or("");
+        if keyword == "WEBVTT" || keyword == "NOTE" || first == "STYLE" || first == "REGION" {
             continue;
         }
         let mut timing = None;
@@ -366,6 +365,27 @@ mod tests {
         assert_eq!(t.lines[0].translations[0].1, "你好");
         assert_eq!((t.lines[1].start_ms, t.lines[1].end_ms), (4000, 5000));
         assert_eq!(t.lines[1].text(), "Bye");
+    }
+
+    #[test]
+    fn vtt_block_keywords_do_not_hide_cue_identifiers() {
+        for id in ["NOTE-1", "NOTES", "WEBVTT-1"] {
+            let src = format!("WEBVTT\n\n{id}\n00:01.000 --> 00:02.000\nHello");
+            let t = parse_vtt(&src, None);
+            assert_eq!(t.lines.len(), 1, "{id}");
+            assert_eq!(t.lines[0].text(), "Hello");
+        }
+        for marker in [
+            "WEBVTT - title",
+            "NOTE",
+            "NOTE x",
+            "NOTE\tx",
+            "STYLE",
+            "REGION",
+        ] {
+            let src = format!("{marker}\n00:01.000 --> 00:02.000\nIgnored");
+            assert!(parse_vtt(&src, None).lines.is_empty(), "{marker}");
+        }
     }
 
     #[test]

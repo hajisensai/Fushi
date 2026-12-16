@@ -2457,9 +2457,17 @@ extension BookInsertUndoChecks on FushiDatabase {
       return false;
     }
     return await getReaderPosition(uid) == null &&
-        await getAudiobookByBookKey(bookKey) == null &&
-        await (select(srtBooks)
-                  ..where((t) => t.bookKey.equals(bookKey))
+        // 移除书会同时清除音频登记和字幕配对。两张表分别查键即可，
+        // 撤销前不需要把可能很大的音频对齐数据读进内存。
+        await (selectOnly(audiobooks)
+                  ..addColumns([audiobooks.bookKey])
+                  ..where(audiobooks.bookKey.equals(bookKey))
+                  ..limit(1))
+                .getSingleOrNull() ==
+            null &&
+        await (selectOnly(srtBooks)
+                  ..addColumns([srtBooks.bookKey])
+                  ..where(srtBooks.bookKey.equals(bookKey))
                   ..limit(1))
                 .getSingleOrNull() ==
             null &&

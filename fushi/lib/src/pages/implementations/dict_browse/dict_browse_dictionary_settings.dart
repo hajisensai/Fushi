@@ -6,6 +6,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_engine.dart';
+import 'package:fushi/src/settings/settings_section_container.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -102,7 +103,8 @@ class _DictBrowseDictionarySettingsSectionState
         final bool vertical = widget.prefs.dictBrowseVerticalOf(
           widget.dictionaryName,
         );
-        return AdaptiveSettingsSection(
+        return SettingsSectionContainer(
+          id: 'dict.detail.browse.${widget.dictionaryName}',
           key: ValueKey<String>('dict-detail-browse-${widget.dictionaryName}'),
           title: t.dict_browse_dict_section,
           children: <Widget>[

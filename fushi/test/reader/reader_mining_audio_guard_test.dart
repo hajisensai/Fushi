@@ -127,14 +127,15 @@ void main() {
             'Gating sentence audio on `cue != null` silently drops sentence '
             'audio for gap words; resolve by sentence span instead.',
       );
-      // The only extra condition allowed besides "audio files exist" is the
-      // user's explicit per-card "no audio" choice from advanced mining
-      // (MiningRequestOverrides.omitAudio) — never the lookup cue.
+      // The only extra condition allowed besides "audio files exist" is
+      // whether this card wants sentence audio at all — the single judge
+      // BaseAnkiRepository.wantsSentenceAudio (the user's per-card "no audio"
+      // from advanced mining, MiningRequestOverrides.omitAudio, plus whether the
+      // target note maps {sentence-audio}; see sentence_audio_wanted_guard_test)
+      // — never the lookup cue.
       expect(
         source,
-        contains(
-          'if (audioFiles != null && !(overrides?.omitAudio ?? false)) {',
-        ),
+        contains('if (audioFiles != null && wantsSentenceAudio) {'),
         reason:
             'Sentence-audio mining should attempt a clip whenever audio files '
             'exist (unless the user opted out for this card) and let '

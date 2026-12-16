@@ -118,7 +118,6 @@ const Map<String, int> _ledger = <String, int>{
   '../packages/fushi_engine/test/ai/agent/agent_session_test.dart': 8,
   '../packages/fushi_engine/test/sync/assistant/agent_assistant_host_test.dart':
       2,
-  'test/anki/anki_sync_client_section_test.dart': 3,
   'test/asr_host/asr_model_downloads_test.dart': 7,
   'test/corpus/library_corpus_service_test.dart': 2,
   'test/feedback/feedback_reply_background_test.dart': 2,

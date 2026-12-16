@@ -331,6 +331,11 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'music/Background motion': 'test/pages/music_lyrics_backdrop_test.dart',
   'music/Fluid style': 'test/pages/music_lyrics_backdrop_test.dart',
   'music/Background saturation': 'test/pages/music_lyrics_backdrop_test.dart',
+  // 静态铺图（封面 / 自选图片）的模糊强度（反馈 z4z3oO-4Il）：生效点同上。强度 → 离屏图
+  // 尺寸 / 重画由 music_lyrics_backdrop_test 咬住，滑条读写与显隐由
+  // music_lyrics_settings_test 咬住。
+  'music/Background blur':
+      'test/pages/music_lyrics_backdrop_test.dart + test/pages/music/music_lyrics_settings_test.dart',
   // 网页广告拦截：生效点在 InAppWebView 的逐请求拦截 / cosmetic 注入，harness 设置页
   // 没有 WebView。总开关、订阅集、白名单都是 Rust 核心（fushi_web_core）的状态，行改动经
   // WebAdblockService 转成命令，由 web_adblock_service_test（开关 / 白名单下一次请求即生效、
@@ -579,6 +584,18 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/media/manga/manga_mining_crop_test.dart'
       '（cropToPanelByDefault 决策 + 阅读器接线守卫）',
   'manga/Reading direction': 'test/media/manga/manga_overlay_html_test.dart',
+  // 制卡例句范围（按句 / 前后各一句 / 整段）：生效点是漫画阅读器查词制卡时截例句
+  // （manga_lookup_mining_controller 读偏好 → cutMangaMiningSentence），harness 里没有
+  // 挂漫画阅读器。截句三档与未知键回默认由专项用例咬住。
+  'manga/Mining sentence range':
+      'test/media/manga/reader/manga_mining_sentence_test.dart'
+      '（cutMangaMiningSentence 三档 + MangaMiningSentenceScope.fromKey 回默认）',
+  // 导入后自动识别文字：生效点是入库事件钩子（AppModel 订阅 MangaImportEvents →
+  // runAutoMangaOcrForImportedBook），harness 里不导入漫画。开着时排 / 自带文字层与
+  // 导入方自理时不排、设置项与订阅接线由专项用例咬住。
+  'manga/Recognize text after import':
+      'test/media/manga/manga_import_auto_ocr_test.dart'
+      '（导入钩子排 / 不排 + 设置项与订阅接线守卫）',
   // 「OCR 忽略振假名」（漫画页 / 模型页两处入口同一偏好）：生效点是 CtcColumnOcrRecognizer
   // 识别前裁注音带（开关两态逐列断言）与缓存签名 `_noruby` 后缀；harness 设置页没有 OCR 会话。
   'manga/Ignore furigana': 'test/ocr/ocr_ruby_trim_test.dart',
@@ -1060,6 +1077,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'floatingBall/Rewind 10 seconds': _kFloatingBallSceneButtons,
   'floatingBall/Forward 10 seconds': _kFloatingBallSceneButtons,
   'floatingBall/Follow audio': _kFloatingBallSceneButtons,
+  'floatingBall/Floating subtitle': _kFloatingBallSceneButtons,
   'floatingBall/Previous page': _kFloatingBallSceneButtons,
   'floatingBall/Next page': _kFloatingBallSceneButtons,
   'floatingBall/Show recognized text regions': _kFloatingBallSceneButtons,
@@ -1091,6 +1109,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 查词页两个开关（反馈 3D-JH966Kr / cczhbM7ZOI）：生效点在 HomeDictionaryPage
   // （结果顶部下拉是否清空、导航点进 / 清空后是否聚焦搜索框），开 / 关两态都有
   // 真 widget 行为断言。
+  'lookup/When opening the dictionary page':
+      'test/pages/dict_browse/home_dictionary_browse_mode_test.dart（窄屏根页）',
+  'lookup/Default dictionary':
+      'test/pages/dict_browse/dict_browse_widgets_test.dart（索引首选词典）',
+  'lookup/Show vertical dictionaries vertically':
+      'test/pages/dict_browse/dict_browse_widgets_test.dart（竖排总开关）',
   'lookup/Pull down at the top to clear the search':
       'test/pages/home_dictionary_lookup_page_toggles_test.dart',
   'lookup/Focus search when opening Lookup':
@@ -1229,6 +1253,11 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'cardCreation/Allow duplicates':
       'test/anki/anki_duplicate_check_cooldown_test.dart + '
       'test/srs/srs_mining_test.dart',
+  // 卡型（AnkiSettings.cardType，schema 项 card_creation.anki.card_type）：同上写 AnkiSettings
+  // （SharedPreferences），changed=false。选项随笔记类型、不支持时的说明、token 读写由
+  // schema 项测试咬住；制卡时把卡型叠进字段映射的效果在 fushi_anki
+  // （MiningRequestOverrides.effectiveMapping / applyCardType）与复习制卡测试里。
+  'cardCreation/Card type': 'test/anki/card_type_setting_item_test.dart',
   'cardCreation/Overwrite range':
       'test/anki/anki_overwrite_scope_test.dart + test/srs/srs_mining_test.dart',
   'cardCreation/Compact glossaries':
@@ -1941,7 +1970,7 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 视频制卡图片模式：真下发进 ImmersionMiningRequest，且单帧模式一次都不调动图抽取器。
   'cardCreation/Video card image':
       'test/mining/remote_mining_image_mode_test.dart + '
-      'test/mining/immersion_capture_channel_test.dart',
+      'test/mining/immersion_capture_test.dart',
   // 动图/静图格式：ffmpeg 参数按格式分派 + 扩展名跟实际字节 + 编码器缺失降级。
   'cardCreation/Video card animation format':
       'test/mining/mining_animated_format_test.dart + '
@@ -2303,6 +2332,7 @@ void main() {
         // 静态注册（startup 也调它们），填好 system 分组的语言项才能渲染。
         ..populateLanguages()
         ..populateLocales();
+      await appModel.dictRepo.loadFromDb();
 
       // 探针：reading→T1 reader CSS；appearance→T2 themeNotifier.theme 渲染输入。
       final ReaderCssEffectProbe readerProbe = ReaderCssEffectProbe(

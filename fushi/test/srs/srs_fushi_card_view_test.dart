@@ -27,6 +27,7 @@ import 'package:fushi/src/srs/srs_card_video_channel.dart'
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiCard;
 import 'package:fushi/src/srs/srs_fushi_card_fields.dart';
+import 'package:fushi/src/srs/srs_fushi_card_plan.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -1177,6 +1178,126 @@ void main() {
       final String shown = text.segments.map((SrsInline x) => x.text).join();
       expect(shown, isNot(contains('キャッチ')));
       expect(shown, contains('［…］'));
+    });
+
+    testWidgets('挖空卡：正面只有挖空的例句（多处 <b> 都挖掉），不露出目标词、没有发音键', (
+      WidgetTester tester,
+    ) async {
+      await pump(
+        tester,
+        answer: false,
+        fields: card('IsClozeCard', <String, String>{
+          'Term': 'キャッチ',
+          'Sentence': '<b>キャッチ</b>して、また<b>キャッチ</b>。',
+          'SentenceAudio': '[sound:s.mp3]',
+          'Hint': '',
+        }),
+      );
+      final SrsRubyText text = tester.widget<SrsRubyText>(
+        find.byKey(const ValueKey<String>('srs-fushi-front-masked')),
+      );
+      final String shown = text.segments.map((SrsInline x) => x.text).join();
+      expect(shown, isNot(contains('キャッチ')));
+      expect('［…］'.allMatches(shown), hasLength(2));
+      expect(text.lookup, isFalse, reason: '挖掉的就是答案，不取词');
+      expect(
+        find.byKey(const ValueKey<String>('srs-fushi-front-audio')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('srs-fushi-front-term')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('挖空卡：提示默认折叠，Enter（焦点确认）揭示；其它卡型提示照常显示', (
+      WidgetTester tester,
+    ) async {
+      const ValueKey<String> hint = ValueKey<String>('srs-fushi-front-hint');
+      const ValueKey<String> folded = ValueKey<String>(
+        'srs-fushi-front-hint-folded',
+      );
+      await pump(
+        tester,
+        answer: false,
+        fields: card('IsClozeCard', <String, String>{
+          'Sentence': 'アタシが<b>キャッチ</b>。',
+          'Hint': '受け止める',
+        }),
+      );
+      expect(find.byKey(folded), findsOne);
+      expect(find.byKey(hint), findsNothing);
+      expect(find.text('受け止める'), findsNothing);
+      final Finder toggle = find.byKey(
+        const ValueKey<String>('srs-fushi-front-hint-toggle'),
+      );
+      expect(toggle, findsOne);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byKey(hint), findsOne);
+      expect(find.text('受け止める'), findsOne);
+
+      await pump(
+        tester,
+        answer: false,
+        fields: card('IsSentenceCard', <String, String>{
+          'Sentence': 'アタシが<b>キャッチ</b>。',
+          'Hint': '受け止める',
+        }),
+      );
+      expect(find.byKey(hint), findsOne);
+      expect(find.byKey(folded), findsNothing);
+    });
+
+    testWidgets('题面区块固定挖空（加模板 › 挖空）：笔记是听力卡也画挖空题面、提示折叠、正面不出声', (
+      WidgetTester tester,
+    ) async {
+      final Map<String, String> fields = card('IsAudioCard', <String, String>{
+        'Term': 'キャッチ',
+        'Sentence': 'アタシが<b>キャッチ</b>。',
+        'SentenceAudio': '[sound:s.mp3]',
+        'Hint': '受け止める',
+      });
+      final List<FushiCardItem> front = <FushiCardItem>[
+        FushiCardBlockItem(
+          FushiCardFrontBlock.prompt,
+          options: <String, String>{kFushiOptCard: CardType.cloze.wire},
+        ),
+        FushiCardBlockItem(FushiCardFrontBlock.hint),
+      ];
+      expect(srsFushiEffectiveFrontKind(fields, front), CardType.cloze);
+      final SrsFushiCardPlan plan = srsFushiCardPlan(
+        fields,
+        const SrsCardAppearance(),
+        front: front,
+      );
+      expect(plan.frontKind, CardType.cloze);
+      expect(plan.media.front, isEmpty, reason: '画什么 = 出什么声：挖空题面没有发音键');
+      await pump(tester, answer: false, fields: fields, front: front);
+      final SrsRubyText text = tester.widget<SrsRubyText>(
+        find.byKey(const ValueKey<String>('srs-fushi-front-masked')),
+      );
+      expect(
+        text.segments.map((SrsInline x) => x.text).join(),
+        isNot(contains('キャッチ')),
+      );
+      expect(
+        find.byKey(const ValueKey<String>('srs-fushi-front-audio')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey<String>('srs-fushi-front-hint-folded')),
+        findsOne,
+      );
+      expect(find.text('受け止める'), findsNothing);
+
+      // 默认布局（跟随笔记卡型）照旧是听力题面。
+      expect(
+        srsFushiEffectiveFrontKind(fields, kFushiCardDefaultFrontItems),
+        CardType.audio,
+      );
     });
   });
 

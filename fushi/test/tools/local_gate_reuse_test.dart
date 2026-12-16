@@ -128,6 +128,39 @@ void main() {
       );
     });
 
+    test('what the gate writes is what the daemon reads as a conclusion '
+        '(local_gate_conclusion.dart readGateConclusion): a whole run of '
+        'this gate code only', () {
+      final Directory dir = Directory.systemTemp.createTempSync('gate_rec_');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final Map<String, GateItemRecord> whole = <String, GateItemRecord>{
+        for (final String i in kLocalGateItems)
+          i: GateItemRecord(ok: i != 'tests', summary: 's'),
+      };
+      // A red whole run concludes as much as a green one.
+      writeGateRecord(dir, rec('a' * 40, 'm' * 40, whole));
+      writeGateRecord(
+        dir,
+        rec('b' * 40, 'm' * 40, <String, GateItemRecord>{
+          'analyze': const GateItemRecord(ok: true, summary: 's'),
+        }),
+      );
+      writeGateRecord(dir, rec('c' * 40, 'm' * 40, whole, gateCode: 'old'));
+      bool concluded(String sha) => readGateConclusion(dir, sha, gateCode: 'g');
+      expect(rec('a' * 40, 'm' * 40, whole).whole, isTrue);
+      expect(concluded('a' * 40), isTrue);
+      expect(concluded('b' * 40), isFalse, reason: 'an --only run');
+      expect(concluded('c' * 40), isFalse, reason: 'other gate code');
+      expect(concluded('d' * 40), isFalse, reason: 'no record');
+      File('${dir.path}/${'e' * 40}.json').writeAsStringSync('{"v":');
+      expect(concluded('e' * 40), isFalse, reason: 'cut short');
+      // A record filed under another commit's name answers nothing for it.
+      File(
+        '${dir.path}/${'a' * 40}.json',
+      ).copySync('${dir.path}/${'f' * 40}.json');
+      expect(concluded('f' * 40), isFalse);
+    });
+
     test('the gate code hash covers what the entry reaches by relative '
         'import, by content, wherever it is', () {
       String hashOf(Directory d) => gateCodeHash(File('${d.path}/gate.dart'));

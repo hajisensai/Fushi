@@ -633,6 +633,8 @@ class VideoSubtitleJumpPanel extends StatefulWidget {
     this.onClose,
     this.onEditCue,
     this.onRestoreCue,
+    this.onSetCueEndToPlayhead,
+    this.onRestoreCueEnd,
     this.onLookupCue,
     this.hitTester,
     required this.colorScheme,
@@ -710,8 +712,15 @@ class VideoSubtitleJumpPanel extends StatefulWidget {
   /// 编辑（菜单不出这一项）。触屏长按行、桌面右键行弹出行菜单。
   final Future<void> Function(AudioCue cue)? onEditCue;
 
-  /// 行菜单「还原原文」：只在这句被手改过（[AudioCue.uneditedCue] 非 null）时出现。
+  /// 行菜单「还原原文」：只在这句的文本被手改过（[AudioCue.isTextEdited]）时出现。
   final Future<void> Function(AudioCue cue)? onRestoreCue;
+
+  /// 行菜单「把终点设到播放头」（反馈 N1s4veFrjT：话还没说完字幕就结束了）：这一句的
+  /// 终点改成此刻的播放位置。null = 不提供（菜单不出这一项）。
+  final Future<void> Function(AudioCue cue)? onSetCueEndToPlayhead;
+
+  /// 行菜单「还原终点」：只在这句的终点被手改过（[AudioCue.isEndEdited]）时出现。
+  final Future<void> Function(AudioCue cue)? onRestoreCueEnd;
 
   /// 点列表项字幕文本 → 从点击命中的字符起查词（TODO-340）。[cue] 为被点行的字幕句，
   /// [graphemeIndex] 为点击位置命中的 grapheme 下标（与底部字幕逐字查词同语义，
@@ -3424,8 +3433,10 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   ) async {
     final bool favorited = widget.isCueFavorited(cue);
     final bool canEdit = widget.onEditCue != null;
-    final bool canRestore =
-        widget.onRestoreCue != null && cue.uneditedCue != null;
+    final bool canRestore = widget.onRestoreCue != null && cue.isTextEdited;
+    final bool canSetEnd = widget.onSetCueEndToPlayhead != null;
+    final bool canRestoreEnd =
+        widget.onRestoreCueEnd != null && cue.isEndEdited;
     final int? choice = await showFushiContextMenu<int>(
       context: context,
       globalPosition: globalPosition,
@@ -3455,6 +3466,18 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
             icon: FushiIcons.undo,
             label: t.video_subtitle_list_edit_restore,
           ),
+        if (canSetEnd)
+          FushiPopupMenuItem<int>(
+            value: 5,
+            icon: FushiIcons.lastPage,
+            label: t.video_subtitle_list_end_to_playhead,
+          ),
+        if (canRestoreEnd)
+          FushiPopupMenuItem<int>(
+            value: 6,
+            icon: FushiIcons.undo,
+            label: t.video_subtitle_list_end_restore,
+          ),
       ],
     );
     if (!mounted) return;
@@ -3469,6 +3492,10 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
         await widget.onEditCue?.call(cue);
       case 4:
         await widget.onRestoreCue?.call(cue);
+      case 5:
+        await widget.onSetCueEndToPlayhead?.call(cue);
+      case 6:
+        await widget.onRestoreCueEnd?.call(cue);
       default:
         break;
     }

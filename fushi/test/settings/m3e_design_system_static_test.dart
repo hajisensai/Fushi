@@ -4277,7 +4277,7 @@ class AnotherPopupPart {
     ).readAsStringSync();
     final String searchHeader = _functionSource(
       source,
-      'Widget _buildSearchHeader()',
+      'Widget _buildSearchHeader(',
       'Widget _buildBody()',
     );
     final String historyList = _functionSource(

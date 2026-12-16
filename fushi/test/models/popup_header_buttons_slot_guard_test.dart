@@ -1,0 +1,55 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart';
+
+/// 词条头按钮的「模型 ↔ popup.js」对齐守卫：[PopupHeaderButton] 里登记的每颗内置按钮，
+/// popup.js 的 createEntryHeader 都必须用同名槽位 `addHeaderSlot('<wire>', …)` 登记，
+/// 否则设置里排得出、弹窗里却画不出（或反过来 popup.js 多出一颗设置里管不到的按钮）。
+/// 「复制当前句」的宿主桥（JS 处理器、门控、回调接线）也在这里钉死。
+void main() {
+  final String js = File('assets/popup/popup.js').readAsStringSync();
+
+  test('每颗内置按钮都有同名 addHeaderSlot，popup.js 没有多出管不到的槽位', () {
+    final Set<String> inJs = <String>{
+      for (final RegExpMatch m in RegExp(
+        r"addHeaderSlot\('([A-Za-z]+)'",
+      ).allMatches(js))
+        m.group(1)!,
+    };
+    final Set<String> inModel = <String>{
+      for (final PopupHeaderButton b in PopupHeaderButton.values) b.wire,
+    };
+    expect(inJs, inModel);
+  });
+
+  test('复制当前句：门控 / 桥名 / 宿主回调三处对齐', () {
+    expect(js, contains('window.__fushiCopySentenceHost === true'));
+    expect(js, contains("callHandler('copySentence')"));
+    final String webview = File(
+      'lib/src/pages/implementations/dictionary_popup_webview.dart',
+    ).readAsStringSync();
+    expect(webview, contains("PopupBridge.copySentence => ("));
+    expect(
+      webview,
+      contains('window.__fushiCopySentenceHost = \$copySentenceHost;'),
+    );
+    final String layer = File(
+      'lib/src/pages/implementations/dictionary_popup_layer.dart',
+    ).readAsStringSync();
+    expect(layer, contains('onCopySentence: onCopySentence,'));
+  });
+
+  test('浏览器扩展的 vendor 拷贝与 app 的 popup.js 一致', () {
+    for (final String copy in <String>[
+      'assets/browser_extension/vendor/popup.js',
+      '../tools/browser-extension/vendor/popup.js',
+    ]) {
+      expect(
+        File(copy).readAsStringSync().replaceAll('\r\n', '\n'),
+        js.replaceAll('\r\n', '\n'),
+        reason: copy,
+      );
+    }
+  });
+}

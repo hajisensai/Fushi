@@ -8,8 +8,12 @@ import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/forwarded_mine_codec.dart';
+import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart'
+    show asksMiningDestination;
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/mining_chain.dart' show MiningChainLicense;
+import 'package:fushi/src/utils/misc/error_log_service.dart'
+    show mineOutcomeNoticeText;
 
 /// 打开一个 URL（AnkiMobile 的 `anki://x-callback-url/sync`）。
 typedef PendingMineUrlOpener = Future<bool> Function(Uri uri);
@@ -57,17 +61,15 @@ class PendingFlushReport {
   /// 这一轮第一张被拒收（[failed]）的卡的结果，界面据此说明为什么失败。
   final MineOutcome? failureOutcome;
 
-  /// 这一轮送达的卡随结果带回的提示（[MineOutcome.notice]，如「保存到」被主机退回默认），
+  /// 这一轮送达的卡随结果带回的提示（[mineOutcomeNoticeText]，如「保存到」被主机退回默认），
   /// 取第一条。补发是批量 / 后台的，没有逐张的结果提示可以挂，调用方必须把它报出来，
   /// 否则用户永远不知道落点变了（BUG-4287）。
   final String? notice;
 }
 
-/// [outcome] 带回的非空提示；没有时 null。
-String? _noticeOf(MineOutcome? outcome) {
-  final String? notice = outcome?.notice;
-  return notice == null || notice.isEmpty ? null : notice;
-}
+/// [outcome] 带回的提示（[mineOutcomeNoticeText]）；没有时 null。
+String? _noticeOf(MineOutcome? outcome) =>
+    outcome == null ? null : mineOutcomeNoticeText(outcome);
 
 /// 这次失败是不是「确定没送到」——只有这种才能放心入队、之后原样重发。
 ///
@@ -152,10 +154,28 @@ class PendingMiningAnkiRepository extends DelegatingAnkiRepository {
     }
     if (outcome.result == MineResult.success && !inner.switchesAppPerNote) {
       // 后台补发失败只影响那几张待发卡（它们留在队列里），不能冒泡成未处理异常。
-      unawaited(flush().then((_) {}, onError: (Object _) {}));
+      unawaited(_flushQueue().then((_) {}, onError: (Object _) {}));
     }
     return outcome;
   }
+
+  /// 这台设备的制卡去向还没定（去向选择层问不了用户 / 用户关掉了选择，拍板台 pr5205b）：
+  /// 把卡冻结成「待定去向」（[PendingMineStatus.awaitingDestination]）而不是丢掉，返回
+  /// [MineOutcome.queued]（[notice] 说明它在等什么）。冻结本身失败时报 [unsaved]。
+  ///
+  /// 这种卡不补发、不上传给落地设备；去向定了以后 [flush] 先放行它们。
+  Future<MineOutcome> holdAwaitingDestination({
+    required String rawPayloadJson,
+    required AnkiMiningContext context,
+    required MineOutcome unsaved,
+    String? notice,
+  }) => _enqueueOr(
+    rawPayloadJson: rawPayloadJson,
+    context: context,
+    fallback: unsaved,
+    awaitingDestination: true,
+    notice: notice,
+  );
 
   /// 冻结进队列。冻结本身失败（磁盘满、数据库关闭）时：有 [fallback] 就原样报
   /// 那个失败，没有（批量模式）就报一个说明原因的失败——绝不假装入队成功。
@@ -163,6 +183,8 @@ class PendingMiningAnkiRepository extends DelegatingAnkiRepository {
     required String rawPayloadJson,
     required AnkiMiningContext context,
     required MineOutcome? fallback,
+    bool awaitingDestination = false,
+    String? notice,
   }) async {
     try {
       final ForwardedMinePayload payload = await _payloadBuilder.build(
@@ -173,8 +195,13 @@ class PendingMiningAnkiRepository extends DelegatingAnkiRepository {
         rawPayloadJson,
         context,
       );
-      await _store.enqueue(payload, expression: expression, reading: reading);
-      return const MineOutcome.queued();
+      await _store.enqueue(
+        payload,
+        expression: expression,
+        reading: reading,
+        awaitingDestination: awaitingDestination,
+      );
+      return MineOutcome.queued(notice: notice);
     } catch (e, st) {
       return fallback ??
           MineOutcome.failure(
@@ -219,7 +246,90 @@ class PendingMiningAnkiRepository extends DelegatingAnkiRepository {
   /// 批量制卡的语义是「先存在本机，用户点了才一次性发送」。此前自动补发不看这个开关，
   /// 桌面上切出再切回窗口就算回前台，攒下的卡在用户看到之前就被发走、出队，
   /// 「待发卡片」于是显示为空（反馈 _eqP_ypmq8）。
-  Future<PendingFlushReport> flush({bool interactive = false}) =>
+  ///
+  /// [chain]：此刻的整条本机制卡链（本层所在的那条，`ankiRepositoryProvider`）。补发之前先按它
+  /// 放行去向没定时冻结的卡（[releaseAwaitingDestination]）——调用方必须给，所以没有哪个补发入口
+  /// 会漏掉放行。
+  Future<PendingFlushReport> flush({
+    required BaseAnkiRepository chain,
+    bool interactive = false,
+  }) async {
+    await releaseAwaitingDestination(chain, interactive: interactive);
+    return _flushQueue(interactive: interactive);
+  }
+
+  /// 放行去向没定时冻结的卡（[holdAwaitingDestination]）。[chain] 是此刻的整条本机制卡链：
+  ///
+  /// - 链上还有去向选择层（去向仍没定）：不动；
+  /// - 本层就是链的最外层（落卡端 = 本层补发的那个后端：本机 Anki / 已配对设备）：整批交给
+  ///   队列（→ `pending`），之后与别的待发卡一样补发、中转、在 AnkiMobile 上逐张确认；
+  /// - 本层外面还有落卡的层（Fushi 复习）：那些卡不归本层的后端，逐张经 [chain] 重放——落下 /
+  ///   判重 / 被链上别的队列收下就出队；没落下的留在原状态并记下原因，自动放行不再碰它
+  ///   （与 `failed` 不自动重试同理），用户点「全部发送」（[interactive]）时再试。
+  ///
+  /// 与补发共用串行锁：两个入口同时放行不会把同一张卡落两次。返回这一轮交出去的张数。
+  Future<int> releaseAwaitingDestination(
+    BaseAnkiRepository chain, {
+    bool interactive = false,
+  }) => _serialized<int>(() async {
+    if (asksMiningDestination(chain)) return 0;
+    if (identical(chain, this)) return _store.releaseAwaitingDestination();
+    int released = 0;
+    for (final PendingMineRow row in await _store.awaitingDestination()) {
+      if (!interactive && row.lastError != null) continue;
+      if (await _replayThrough(chain, row)) released++;
+    }
+    return released;
+  });
+
+  /// 把一张「待定去向」的卡经 [chain] 落下。永不抛（与 [_sendOne] 同理）。
+  Future<bool> _replayThrough(
+    BaseAnkiRepository chain,
+    PendingMineRow row,
+  ) async {
+    try {
+      final ForwardedMinePayload? payload = await _store.readPayload(row.id);
+      if (payload == null) {
+        await _store.markAwaitingDestinationError(
+          row.id,
+          'The saved card data is missing.',
+        );
+        return false;
+      }
+      final MineOutcome outcome = await withMaterializedMiningContext(
+        payload,
+        (String raw, AnkiMiningContext context) =>
+            chain.mineEntry(rawPayloadJson: raw, context: context),
+      );
+      switch (outcome.result) {
+        case MineResult.success:
+        case MineResult.duplicate:
+        // 链上别的队列（复习的后台写入、本层的批量 / 没送到入队）已经另存了一份。
+        case MineResult.queued:
+          await _store.remove(row.id);
+          return true;
+        case MineResult.notConfigured:
+          await _store.markAwaitingDestinationError(
+            row.id,
+            'The card destination is not configured.',
+          );
+          return false;
+        case MineResult.error:
+          await _store.markAwaitingDestinationError(
+            row.id,
+            outcome.errorDetail ?? 'Unknown error',
+          );
+          return false;
+      }
+    } catch (e) {
+      try {
+        await _store.markAwaitingDestinationError(row.id, '$e');
+      } catch (_) {}
+      return false;
+    }
+  }
+
+  Future<PendingFlushReport> _flushQueue({bool interactive = false}) =>
       _serialized(() async {
         if (!interactive && await _batchHoldsAutoFlush()) {
           return PendingFlushReport(
@@ -479,3 +589,17 @@ enum _SendResult { delivered, opened, failed, unreachable, skipped }
 
 /// [PendingMiningAnkiRepository._sendOne] 的结果与那张卡的制卡结果（跳过时为 null）。
 typedef _Sent = (_SendResult, MineOutcome?);
+
+/// 制卡链 [repo] 里的待发队列层；链上没有（替对端制卡、遥控本机、来源回看）为 null。
+///
+/// 待发队列不一定在最外层：挖词目标 = Fushi 复习时外面是复习层，去向待选时最外是去向选择层
+/// （拍板台 pr5045a）。补发、确认 AnkiMobile 回跳、ctl 的待发队列操作一律经它沿
+/// [DelegatingAnkiRepository.inner] 往里找，不按最外层类型判断。
+PendingMiningAnkiRepository? pendingQueueLayerOf(BaseAnkiRepository repo) {
+  BaseAnkiRepository cur = repo;
+  while (true) {
+    if (cur is PendingMiningAnkiRepository) return cur;
+    if (cur is! DelegatingAnkiRepository) return null;
+    cur = cur.inner;
+  }
+}

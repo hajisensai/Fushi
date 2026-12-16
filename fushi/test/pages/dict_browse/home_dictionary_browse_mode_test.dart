@@ -292,6 +292,33 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('窄屏：默认打开翻阅时直接以候选页为根', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(400, 860);
+    addTearDown(tester.view.reset);
+    final _BrowseModeAppModel appModel = _BrowseModeAppModel();
+    await ensureMemoryPrefs(appModel, tester: tester);
+    await tester.runAsync(
+      () => appModel.prefsRepo.setDictBrowseOpenMode(DictionaryPageMode.browse),
+    );
+    await tester.pumpWidget(_wrap(appModel));
+    await tester.pump();
+    expect(
+      tester
+          .widget<DictBrowseCompactFlow>(find.byType(DictBrowseCompactFlow))
+          .browseRoot,
+      isTrue,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('dict_browse_compact_list_page')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('home_dictionary_browse_button')),
+      findsNothing,
+    );
+  });
+
   testWidgets('窄屏：没有模式开关，「翻阅 ↗」推入候选页，系统返回退回查词', (WidgetTester tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(400, 860);

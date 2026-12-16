@@ -62,13 +62,12 @@ class DictBrowseBadge extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: bg,
-        borderRadius: BorderRadius.circular(size * 0.27),
+        borderRadius: FushiBorderRadius.chip,
       ),
       child: Text(
         glyphOf(displayName),
-        style: TextStyle(
+        style: FushiDesignTokens.of(context).type.metadata.copyWith(
           color: fg,
-          fontSize: size * 0.55,
           height: 1,
           fontWeight: FontWeight.w600,
         ),
@@ -469,8 +468,8 @@ class DictBrowseBuildingNotice extends StatelessWidget {
       margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(12),
+        color: FushiDesignTokens.of(context).surfaces.card,
+        borderRadius: FushiBorderRadius.card,
       ),
       child: Text(
         t.dict_browse_index_building_names(names: names.join('、')),
@@ -963,12 +962,10 @@ class _SectionCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     // 公共卡片：状态层 / 水波 / 按压下沉由 FushiCard 自己给（Apple 档走玻璃高亮）。
     return FushiHoverLift(
       builder: (BuildContext context, bool _) => FushiCard(
-        color: scheme.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: FushiBorderRadius.card,
         onTap: onTap,
         child: SizedBox(
           width: width,

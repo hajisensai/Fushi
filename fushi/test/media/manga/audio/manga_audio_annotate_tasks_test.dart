@@ -33,6 +33,9 @@ class _FakeRunner {
   int calls = 0;
   Exception? throwOnStart;
 
+  /// 最近一次运行拿到的取消信号（标注运行体把它交给 AI 客户端）。
+  Future<void>? lastCancelled;
+
   Future<void> step() async {
     while (_gates.isEmpty) {
       await Future<void>.delayed(Duration.zero);
@@ -44,14 +47,17 @@ class _FakeRunner {
   Future<MangaAnnotateRunSummary> call(
     MangaAnnotateRequest request,
     MangaAnnotateTaskSink sink,
-    bool Function() isCancelled,
+    Future<void> cancelled,
   ) async {
     calls++;
+    lastCancelled = cancelled;
+    bool isCancelled = false;
+    unawaited(cancelled.then<void>((void _) => isCancelled = true));
     sink.title('Vol ${request.bookKey}');
     final Exception? error = throwOnStart;
     if (error != null) throw error;
     for (int i = 0; i < pages; i++) {
-      if (isCancelled()) throw const MangaAnnotateAbort('cancelled');
+      if (isCancelled) throw const MangaAnnotateAbort('cancelled');
       final Completer<void> gate = Completer<void>();
       _gates.add(gate);
       await gate.future;
@@ -115,8 +121,12 @@ void main() {
       MangaAnnotateRequest.annotate(bookKey: 'b1', provider: _provider()),
     );
     await runner.step();
+    bool signalled = false;
+    unawaited(runner.lastCancelled!.then<void>((void _) => signalled = true));
     expect(tasks.cancel('b1'), isTrue);
     expect(task.cancelRequested, isTrue);
+    await Future<void>.delayed(Duration.zero);
+    expect(signalled, isTrue, reason: '取消当场交出信号：运行体据此关掉在途的 AI 请求，不等这一页写完');
     expect(tasks.cancel('b1'), isFalse, reason: '已在取消');
     await runner.step();
     await task.finished;

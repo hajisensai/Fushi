@@ -25,6 +25,7 @@ import 'package:fushi/src/anki/anki_auto_reposition.dart'
     show AnkiAutoRepositionScheduler;
 import 'package:fushi/src/anki/auto_reposition_anki_repository.dart';
 import 'package:fushi/src/anki/mined_expression_cache.dart';
+import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
@@ -35,8 +36,8 @@ import 'package:fushi/src/sync/fushi_remote_mining_client.dart'
 /// 装饰层 / 转发底座的构造许可。
 ///
 /// [MinedExpressionCacheAnkiRepository]、[AutoRepositionAnkiRepository]、
-/// [PendingMiningAnkiRepository]、[SrsMiningAnkiRepository]、[RemoteMiningAnkiRepository] 的
-/// 构造器都要它；生产代码只能经 [buildMiningChain] 拿到这些对象。
+/// [PendingMiningAnkiRepository]、[SrsMiningAnkiRepository]、[RemoteMiningAnkiRepository]、
+/// [MiningDestinationChoiceAnkiRepository] 的构造器都要它；生产代码只能经 [buildMiningChain] 拿到这些对象。
 final class MiningChainLicense {
   const MiningChainLicense._();
 
@@ -60,9 +61,14 @@ enum MiningChainLayer {
   /// 待发制卡队列：后端不可达 / 批量模式时把卡冻结进队列而不是丢掉，之后补发。
   pendingQueue,
 
-  /// Fushi 复习层（最外）：复习是本机写入，不该因为 Anki 连不上被冻进队列；外面也不套自动
+  /// Fushi 复习层：复习是本机写入，不该因为 Anki 连不上被冻进队列；外面也不套自动
   /// 重排（复习出卡直接按词频名次排）。
   review,
+
+  /// 制卡去向选择层（最外，拍板台 pr5045a）：只在本机制卡链、去向待选
+  /// （[ChoicePendingDestination]）时出现。本机没有 Anki 时先问用户去向，再按选好的去向
+  /// 重新取链落卡（[MiningDestinationChoiceAnkiRepository]）。
+  destinationChoice,
 }
 
 /// 哪一条制卡链。
@@ -107,7 +113,9 @@ MiningChainBase miningChainBase(
 }) => switch (role) {
   MiningChainRole.local => switch (destination) {
     PairedHostDestination() => MiningChainBase.pairedHost,
-    AnkiDestination() || ReviewDestination() => MiningChainBase.localBackend,
+    AnkiDestination() ||
+    ReviewDestination() ||
+    ChoicePendingDestination() => MiningChainBase.localBackend,
   },
   // 替对端制卡与遥控本机制卡的目标解析恒不转发；万一到了 PairedHost 也按本机处理。
   MiningChainRole.host ||
@@ -116,6 +124,13 @@ MiningChainBase miningChainBase(
   // 卡），本机后端读不了（AnkiMobile）就由已配对设备代读写，复习层仍包在外面。
   MiningChainRole.sourceReview => switch (destination) {
     PairedHostDestination() => MiningChainBase.pairedHost,
+    // 来源回看不制新卡、不问去向：按选之前照旧落卡的那个本机去向找出处笔记。
+    ChoicePendingDestination(:final MiningDestination fallback) =>
+      miningChainBase(
+        fallback,
+        role,
+        localBackendReadsSourceNotes: localBackendReadsSourceNotes,
+      ),
     AnkiDestination() || ReviewDestination() =>
       localBackendReadsSourceNotes
           ? MiningChainBase.localBackend
@@ -146,12 +161,21 @@ List<MiningChainLayer> miningChainLayers(
       MiningChainLayer.autoReposition,
       MiningChainLayer.pendingQueue,
     ],
+    // 去向待选：本机有 Anki 时照 fallback 落卡，最外再套去向选择层。
+    ChoicePendingDestination(:final MiningDestination fallback) =>
+      <MiningChainLayer>[
+        ...miningChainLayers(fallback, role),
+        MiningChainLayer.destinationChoice,
+      ],
   },
   MiningChainRole.host => switch (destination) {
     ReviewDestination() => const <MiningChainLayer>[MiningChainLayer.review],
     // 主机侧解析恒不转发（[MiningInputs.forwardToPairedHost] = false），PairedHost 到不了这里；
     // 万一到了按裸本机后端处理。
     AnkiDestination() || PairedHostDestination() => const <MiningChainLayer>[],
+    // 主机侧解析（[MiningInputs.landingHere]）不待选；万一到了按 fallback 处理，不问。
+    ChoicePendingDestination(:final MiningDestination fallback) =>
+      miningChainLayers(fallback, role),
   },
   MiningChainRole.remoteControl => switch (destination) {
     ReviewDestination() => const <MiningChainLayer>[
@@ -164,6 +188,9 @@ List<MiningChainLayer> miningChainLayers(
       MiningChainLayer.minedCache,
       MiningChainLayer.autoReposition,
     ],
+    // 遥控本机制卡的解析（[MiningInputs.landingHere]）不待选；万一到了按 fallback 处理。
+    ChoicePendingDestination(:final MiningDestination fallback) =>
+      miningChainLayers(fallback, role),
   },
   // 来源回看不制新卡：缓存 / 自动重排 / 待发队列都管不到出处笔记，只留决定「出处笔记在哪」的
   // 复习层。出处笔记读在哪台设备由读回的句柄带着（[AnkiSourceNote.location]），续草稿绑主机
@@ -171,6 +198,8 @@ List<MiningChainLayer> miningChainLayers(
   MiningChainRole.sourceReview => switch (destination) {
     ReviewDestination() => const <MiningChainLayer>[MiningChainLayer.review],
     AnkiDestination() || PairedHostDestination() => const <MiningChainLayer>[],
+    ChoicePendingDestination(:final MiningDestination fallback) =>
+      miningChainLayers(fallback, role),
   },
 };
 
@@ -250,6 +279,7 @@ final class MiningLayerDeps {
     this.pendingQueue,
     this.review,
     this.pairedHost,
+    this.destinationChoice,
   });
 
   /// 给被包装的仓库建自动重排调度器（调度器的生命周期归调用方）。
@@ -258,6 +288,7 @@ final class MiningLayerDeps {
   final PendingQueueLayerDeps? pendingQueue;
   final ReviewLayerDeps? review;
   final PairedHostBaseDeps? pairedHost;
+  final MiningDestinationChoiceLayerDeps? destinationChoice;
 }
 
 /// 按 [miningChainBase] / [miningChainLayers] 的声明拼一条链：**唯一**实例化装饰层与转发底座的
@@ -283,7 +314,7 @@ BaseAnkiRepository buildMiningChain({
     base,
     miningChainLayers(destination, role),
     (MiningChainLayer layer, BaseAnkiRepository inner) =>
-        _layer(layer, inner, deps, role),
+        _layer(layer, inner, localBackend, deps, role),
   );
 }
 
@@ -306,6 +337,7 @@ RemoteMiningAnkiRepository _pairedHostBase(
 BaseAnkiRepository _layer(
   MiningChainLayer layer,
   BaseAnkiRepository inner,
+  BaseAnkiRepository localBackend,
   MiningLayerDeps deps,
   MiningChainRole role,
 ) {
@@ -347,6 +379,20 @@ BaseAnkiRepository _layer(
         writer: review.writer,
         backgroundMining: review.backgroundMining,
         onBackgroundOutcome: review.onBackgroundOutcome,
+      );
+    case MiningChainLayer.destinationChoice:
+      // 没选成去向的卡冻结进同一条链上的待发队列（[miningChainLayers]：本机制卡链恒有它）。
+      final PendingMiningAnkiRepository queue =
+          pendingQueueLayerOf(inner) ??
+          (throw InvariantError(
+            '$role chain asks for a destination but has no pending queue',
+          ));
+      return MiningDestinationChoiceAnkiRepository(
+        license: _license,
+        inner: inner,
+        localBackend: localBackend,
+        hold: queue.holdAwaitingDestination,
+        deps: _require(deps.destinationChoice, 'destinationChoice', role),
       );
   }
 }

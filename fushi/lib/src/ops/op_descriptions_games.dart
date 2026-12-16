@@ -682,7 +682,10 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
           'The previous cover file is deleted.',
       const <OpParam>[
         _gameIdParam,
-        OpParam.string('file', description: 'Absolute path of an image file.'),
+        OpParam.readPath(
+          'file',
+          description: 'Absolute path of an image file.',
+        ),
         OpParam.boolean('auto', description: 'true = auto-detect a cover.'),
       ],
     ),
@@ -695,8 +698,8 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
           'Only the given fields change; list fields to empty in clear.',
       const <OpParam>[
         _gameIdParam,
-        OpParam.string('exePath', description: 'Absolute exe path.'),
-        OpParam.string('workdir', description: 'Working directory.'),
+        OpParam.readPath('exePath', description: 'Absolute exe path.'),
+        OpParam.readPath('workdir', description: 'Working directory.'),
         OpParam.string('launchArgs', description: 'Launch arguments.'),
         OpParam.string('summary', description: 'Summary text.'),
         OpParam.string('tags', description: 'Tags, comma separated.'),

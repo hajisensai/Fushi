@@ -5,6 +5,7 @@
 /// 「系统语音」「不使用 TTS 兜底」，末尾一项跳到朗读声音设置页。
 library;
 
+import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:material_ui/material_ui.dart';
@@ -99,6 +100,33 @@ String miningTtsFallbackSummary({
           ? '$head\n${t.models_tts_fallback_online_notice}'
           : head;
   }
+}
+
+/// 设置页「兜底声音」一行的副标题：显示**实际生效**的值。
+///
+/// 一项偏好管两条链：制卡没设过 = 系统语音；查词没设过按 [lookupLanguage] 取出厂值
+/// （[defaultLookupTtsFallbackVoiceFor]：英语 = 系统语音，其余不兜底）。两者相同时
+/// 只显示一个值；没设过且当前查词语言下查词不兜底时，另起一行说明查词的生效值，
+/// 免得副标题写着「系统语音」而查词 ♪ 却是「暂无发音」。
+String ttsFallbackVoiceSettingSummary({
+  required PrefStore prefs,
+  required String? lookupLanguage,
+  required List<TtsVoicePreset> presets,
+  required TtsProviderDescriptor? Function(String providerId) descriptorOf,
+  required String? systemEngineName,
+}) {
+  final String summary = miningTtsFallbackSummary(
+    choice: miningTtsFallbackVoiceOf(prefs),
+    presets: presets,
+    descriptorOf: descriptorOf,
+    systemEngineName: systemEngineName,
+  );
+  final bool lookupDiffers =
+      effectiveLookupTtsFallbackVoice(prefs, lookupLanguage: lookupLanguage) !=
+      miningTtsFallbackVoiceOf(prefs);
+  return lookupDiffers
+      ? '$summary\n${t.models_tts_fallback_lookup_default_off}'
+      : summary;
 }
 
 /// 弹出选择器。返回新选择；取消或去了「管理声音」返回 null。

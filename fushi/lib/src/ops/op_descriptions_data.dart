@@ -20,6 +20,9 @@ import 'package:fushi/src/settings/created_file_undo.dart';
 /// - 立即同步把本机改动推给已配对 / 已配置的后端并拉回对端改动，不可撤回；
 /// - 配对 / 吊销 / 忘记 host 涉及对端持有的令牌，本机撤销不回去；
 /// - 数据目录迁移会关库搬移并重启，撤销不了。
+///
+/// 往调用方给的本机路径写文件的操作（`backup.create` 的 `output`、`storage.migrate` 的
+/// `path`）参数一律是 [OpParam.writePath]，登记期强制先确认（[validateOpSpec]）。
 List<OpDescription> describeDataOps(OpDescribeKit kit) => <OpDescription>[
   // ── 备份 ──────────────────────────────────────────────────────────────
   const OpDescription(
@@ -29,7 +32,7 @@ List<OpDescription> describeDataOps(OpDescribeKit kit) => <OpDescription>[
     summary:
         'List Fushi backup archives in a directory with their version and validity.',
     params: <OpParam>[
-      OpParam.string(
+      OpParam.readPath(
         'dir',
         description: 'Absolute directory path to scan.',
         required: true,
@@ -44,7 +47,7 @@ List<OpDescription> describeDataOps(OpDescribeKit kit) => <OpDescription>[
         'Inspect one backup archive: app / schema version, whether it is newer '
         'than this app, and per-category item counts.',
     params: <OpParam>[
-      OpParam.string(
+      OpParam.readPath(
         'path',
         description: 'Absolute path of the backup file (from backup.list).',
         required: true,
@@ -58,10 +61,13 @@ List<OpDescription> describeDataOps(OpDescribeKit kit) => <OpDescription>[
     summary:
         'Create a backup archive (same as Settings › Backup › Export). Never '
         'overwrites an existing file. Undo deletes the archive it created. '
-        'With wait=false it packs in the background; poll backup.status.',
+        'With wait=false it packs in the background; poll backup.status. '
+        'The archive holds library data and can land anywhere on this device, '
+        'so the user confirms the output path first.',
     risk: OpRisk.write,
+    confirm: true,
     params: const <OpParam>[
-      OpParam.string(
+      OpParam.writePath(
         'output',
         description:
             'Absolute output file path, or an existing directory (default '
@@ -118,7 +124,7 @@ List<OpDescription> describeDataOps(OpDescribeKit kit) => <OpDescription>[
     risk: OpRisk.irreversible,
     needsUi: true,
     params: <OpParam>[
-      OpParam.string(
+      OpParam.readPath(
         'path',
         description: 'Absolute path of the backup file (from backup.list).',
         required: true,
@@ -371,7 +377,7 @@ List<OpDescription> describeDataOps(OpDescribeKit kit) => <OpDescription>[
         'resolved target paths. Cannot be undone automatically.',
     risk: OpRisk.irreversible,
     params: <OpParam>[
-      OpParam.string(
+      OpParam.writePath(
         'path',
         description: 'Absolute target directory.',
         required: true,

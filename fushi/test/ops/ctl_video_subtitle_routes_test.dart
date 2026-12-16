@@ -63,8 +63,9 @@ void main() {
               recognizer: FakeVideoRecognizer(),
             );
           },
-      completerFactory: (AiProviderConfig _) =>
-          (completer: FakeAiCompleter(answerAll), close: () {}),
+      completerFactory:
+          (AiProviderConfig _, {required Future<void> cancelled}) =>
+              (completer: FakeAiCompleter(answerAll), close: () {}),
       // 测试里不起真 ffmpeg。
       frameSource: (String videoPath, int atMs) async => null,
     );

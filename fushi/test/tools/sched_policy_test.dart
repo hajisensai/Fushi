@@ -51,6 +51,7 @@ SchedNode _remote(
   int slots = 2,
   double speed = 1.0,
   bool healthy = true,
+  bool standby = false,
   String? flutterVersion = _flutter,
   Set<String> capabilities = const <String>{},
   Set<String> cannotPrepare = const <String>{},
@@ -69,6 +70,7 @@ SchedNode _remote(
   measuredMb: measuredMb,
   speed: speed,
   healthy: healthy,
+  standby: standby,
   unhealthyWhy: healthy ? null : 'unreachable',
   flutterVersion: flutterVersion,
   cannotPrepare: cannotPrepare,
@@ -1389,33 +1391,149 @@ void main() {
       expect(ps.single.estMs, 100000);
     });
 
-    test('local comes last for remote-allowed test jobs on a tie', () {
-      const SchedWorldExtras extras = SchedWorldExtras(
-        jobCommit: <String, String>{'T': 'c1', 'B': 'c1'},
+    group('one cost for every class of node: the estimated run x the '
+        "node's price (SchedNode.timePrice; decision pr5182b)", () {
+      const SchedWorldExtras warm = SchedWorldExtras(
+        jobCommit: <String, String>{'J': 'c1'},
       );
-      final List<SchedNode> nodes = <SchedNode>[
-        _local(),
-        _remote('zeta', warm: <int, String>{0: 'c1', 1: 'c1'}),
-      ];
-      final List<SchedPlacement> testJob = schedPlace(
-        _world(nodes, <SchedJob>[
-          _job('T', remoteAllowed: true, pending: <SchedUnit>[_u(1, 100000)]),
-        ]),
-        extras: extras,
-      );
-      expect(testJob.single.node, 'zeta');
-      final List<SchedPlacement> buildJob = schedPlace(
-        _world(nodes, <SchedJob>[
-          _job(
-            'B',
-            kind: SchedJobKind.build,
-            remoteAllowed: true,
-            pending: <SchedUnit>[_u(1, 100000)],
+      const Map<int, String> ready = <int, String>{0: 'c1', 1: 'c1'};
+      String where(List<SchedNode> nodes, {int weightMs = 100000}) =>
+          schedPlace(
+            _world(nodes, <SchedJob>[
+              _job(
+                'J',
+                remoteAllowed: true,
+                pending: <SchedUnit>[_u(1, weightMs)],
+              ),
+            ]),
+            extras: warm,
+          ).single.node;
+
+      test('this machine takes what may go elsewhere only when it is faster '
+          'than the best remote slot by more than kSchedLocalTimePrice', () {
+        String at(double localSpeed) => where(<SchedNode>[
+          _local(speed: localSpeed),
+          _remote('r', warm: ready),
+        ]);
+        expect(kSchedLocalTimePrice, 2.0);
+        expect(at(1), 'r', reason: 'as fast: the remote');
+        expect(at(0.51), 'r', reason: 'not yet twice as fast');
+        expect(at(0.5), 'r', reason: 'a tie goes to the cheaper node');
+        expect(at(0.49), kSchedLocalNode, reason: 'more than twice as fast');
+      });
+
+      test('a standby remote likewise, by kSchedStandbyTimePrice; and this '
+          'machine against a standby one by the two prices', () {
+        String at(double spareSpeed) => where(<SchedNode>[
+          _remote('a-spare', standby: true, speed: spareSpeed, warm: ready),
+          _remote('r', warm: ready),
+        ]);
+        expect(kSchedStandbyTimePrice, 1.5);
+        expect(at(1), 'r');
+        expect(at(0.67), 'r');
+        expect(at(0.66), 'a-spare');
+        // 1.5 x 100 s on the standby node, 2 x 70 s here.
+        expect(
+          where(<SchedNode>[
+            _local(speed: 0.7),
+            _remote('spare', standby: true, warm: ready),
+          ]),
+          kSchedLocalNode,
+        );
+        expect(
+          where(<SchedNode>[
+            _local(speed: 0.8),
+            _remote('spare', standby: true, warm: ready),
+          ]),
+          'spare',
+        );
+      });
+
+      test("a remote slot's cold start is part of its run: a short job of "
+          'any kind stays here rather than wait 20 s for a checkout '
+          '(review of #5182: strict "remotes first" sent it there)', () {
+        for (final SchedJobKind kind in SchedJobKind.values) {
+          String at(int weightMs, {required bool warmSlot}) => schedPlace(
+            _world(
+              <SchedNode>[
+                _local(),
+                _remote('z', warm: warmSlot ? ready : const <int, String>{}),
+              ],
+              <SchedJob>[
+                _job(
+                  'J',
+                  kind: kind,
+                  light: kind == SchedJobKind.analyze,
+                  remoteAllowed: true,
+                  pending: <SchedUnit>[_u(1, weightMs)],
+                ),
+              ],
+            ),
+            extras: warm,
+          ).single.node;
+          // 3 s: 6 s at this machine's price, 23 s on the cold slot.
+          expect(at(3000, warmSlot: false), kSchedLocalNode, reason: kind.name);
+          expect(at(3000, warmSlot: true), 'z', reason: kind.name);
+          // 60 s: 120 s at this machine's price, 80 s on the cold slot.
+          expect(at(60000, warmSlot: false), 'z', reason: kind.name);
+        }
+      });
+
+      test('one round fills the remote slots, then this machine takes what '
+          'is left: it is not left idle for a remote slot that would end '
+          'the job later', () {
+        final List<SchedPlacement> ps = schedPlace(
+          _world(
+            <SchedNode>[_local(), _remote('z', warm: ready)],
+            <SchedJob>[
+              for (final String id in <String>['a', 'b', 'c'])
+                _job(
+                  id,
+                  remoteAllowed: true,
+                  pending: <SchedUnit>[_u(1, 100000)],
+                ),
+            ],
           ),
-        ]),
-        extras: extras,
-      );
-      expect(buildJob.single.node, kSchedLocalNode, reason: 'ties by name');
+          extras: const SchedWorldExtras(
+            jobCommit: <String, String>{'a': 'c1', 'b': 'c1', 'c': 'c1'},
+          ),
+        );
+        expect(ps.map((SchedPlacement p) => p.node), <String>[
+          'z',
+          'z',
+          kSchedLocalNode,
+        ]);
+      });
+
+      test('a standby remote listed first does not go before a regular one '
+          'of the same speed; this machine comes after both', () {
+        final List<SchedPlacement> ps = schedPlace(
+          _world(
+            <SchedNode>[
+              _local(),
+              _remote('a', slots: 1, standby: true, warm: ready),
+              _remote('z', slots: 1, warm: ready),
+            ],
+            <SchedJob>[
+              for (int i = 0; i < 3; i++)
+                _job(
+                  'j$i',
+                  submittedUs: i,
+                  remoteAllowed: true,
+                  pending: _units(1, 50000),
+                ),
+            ],
+          ),
+          extras: const SchedWorldExtras(
+            jobCommit: <String, String>{'j0': 'c1', 'j1': 'c1', 'j2': 'c1'},
+          ),
+        );
+        expect(ps.map((SchedPlacement p) => p.node), <String>[
+          'z',
+          'a',
+          kSchedLocalNode,
+        ]);
+      });
     });
   });
 
@@ -1450,6 +1568,53 @@ void main() {
         extras: extras,
       );
       expect(ps.single.node, 'slow');
+    });
+
+    test('a free slot is given up for a busy node only when that ends the '
+        'job sooner and costs no more (the cost of best slot, the wait '
+        'added)', () {
+      const SchedWorldExtras warm = SchedWorldExtras(
+        jobCommit: <String, String>{'J': 'c1'},
+      );
+      SchedJob one() =>
+          _job('J', remoteAllowed: true, pending: <SchedUnit>[_u(1, 100000)]);
+      // A free remote slot (100 s), this machine busy for 10 s more.
+      List<SchedPlacement> busyHere(double localSpeed) => schedPlace(
+        _world(
+          <SchedNode>[
+            _local(slots: 1, speed: localSpeed),
+            _remote('z', warm: <int, String>{0: 'c1', 1: 'c1'}),
+          ],
+          <SchedJob>[one()],
+          running: <SchedRunning>[
+            _run('t', 'X', kSchedLocalNode, 0, estMs: 10000),
+          ],
+        ),
+        extras: warm,
+      );
+      // 50 s instead of 100 s, and 10 s + 2 x 40 s < 100 s: wait for it.
+      expect(busyHere(0.4), isEmpty);
+      // 60 s instead of 100 s, but 10 s + 2 x 50 s > 100 s: sooner is not
+      // worth this machine's price, the remote now.
+      expect(busyHere(0.5).single.node, 'z');
+
+      // This machine free (100 s), the remote's one slot busy.
+      List<SchedPlacement> busyThere(int leftMs, double speed) => schedPlace(
+        _world(
+          <SchedNode>[
+            _local(),
+            _remote('z', slots: 1, speed: speed, warm: <int, String>{0: 'c1'}),
+          ],
+          <SchedJob>[one()],
+          running: <SchedRunning>[_run('t', 'X', 'z', 0, estMs: leftMs)],
+        ),
+        extras: warm,
+      );
+      // 90 s + 100 s costs less than 2 x 100 s here but ends 90 s later:
+      // this machine is not left idle to spare it.
+      expect(busyThere(90000, 1).single.node, kSchedLocalNode);
+      // 10 s + 25 s: sooner and cheaper, wait.
+      expect(busyThere(10000, 0.25), isEmpty);
     });
 
     group('only this scheduler\'s own task estimates are waited for '
@@ -1884,6 +2049,43 @@ void main() {
       expect(schedKindSpeculates(SchedJobKind.itest), isFalse);
       expect(schedKindSpeculates(SchedJobKind.analyze), isTrue);
       expect(schedKindSpeculates(SchedJobKind.build), isTrue);
+    });
+
+    test('a copy goes to the cheapest slot that gains enough time: a node '
+        'with no gain never hides one that has', () {
+      List<SchedPlacement> place({
+        required double local,
+        required double other,
+      }) => schedPlace(
+        _world(
+          <SchedNode>[
+            _local(speed: local),
+            _remote('source'),
+            _remote('other', speed: other, warm: <int, String>{0: 'c'}),
+          ],
+          <SchedJob>[
+            _job(
+              'T',
+              kind: SchedJobKind.analyze,
+              remoteAllowed: true,
+              running: 1,
+              runningUnits: <SchedUnit>[tailUnit],
+            ),
+          ],
+          running: <SchedRunning>[
+            _run('t', 'T', 'source', 0, units: <int>[1], estMs: 300000),
+          ],
+        ),
+        extras: extras,
+      );
+      // 150 s on the other remote, 2 x 150 s here: the remote, 150 s early.
+      expect(place(local: 0.5, other: 0.5).single.node, 'other');
+      // 300 s on the other remote costs less than 2 x 200 s here but gains
+      // nothing, so it is no candidate: the copy goes here (100 s early),
+      // as it would with the other remote gone.
+      expect(place(local: 2 / 3, other: 1).single.node, kSchedLocalNode);
+      // 2 x 30 s here costs less than 300 s there, and ends 270 s early.
+      expect(place(local: 0.1, other: 1).single.node, kSchedLocalNode);
     });
 
     test('a long tail task gets a copy on a faster free node', () {

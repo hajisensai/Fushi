@@ -261,6 +261,16 @@ enum FushiFieldRole {
     fushiCardEditorPrimary: true,
   ),
 
+  /// Fushi 卡片的扩展卡型开关：挖空卡（正面是挖掉目标词的例句，无音频，回忆目标词）。Lapis 没有
+  /// 这个开关，所以 Lapis / Kiku / Senren 不支持挖空卡（`CardTypeSwitches.supports` 为 false）。
+  /// 追加在末尾：内置字段只能追加（字段种子表见 native/fushi_fsrs/src/gen4_ids/builtins.rs），
+  /// 存量字段的 ord 与 Anki 里已导出的字段顺序都不动。
+  isClozeCard(
+    lapisName: null,
+    fushiCardName: 'IsClozeCard',
+    kind: FushiFieldKind.flag,
+  ),
+
   /// 专用词典提供的音标，独立于普通读音和声调。
   ipa(
     lapisName: null,
@@ -424,8 +434,9 @@ enum FieldRoleConsumer {
     ]),
   ),
 
-  /// 复习「添加卡片模板」的起点预设找释义 / 单词音频字段（`srs_template_presets.dart`）：
-  /// 裸「意思 / 释义 / Back」按全部释义认。
+  /// 复习「添加卡片模板」的起点预设找释义 / 单词音频 / 例句 / 提示字段（`srs_template_presets.dart`）：
+  /// 裸「意思 / 释义 / Back」按全部释义认。例句 / 提示的同义名（`Example`、`例句`、`提示` …）是挖空
+  /// 预设加的，只影响这个消费方。
   templatePreset(
     FieldRolePreference(<FushiFieldRole>[FushiFieldRole.glossary]),
   ),
@@ -435,7 +446,12 @@ enum FieldRoleConsumer {
   /// （汉字卡组的字段是单个汉字，不是挖过的词）。真正做判断的是 Rust 内核
   /// （`native/fushi_fsrs/src/registers.rs` 的 `WORD_FIELD_NAMES`），它与本消费方的投影由
   /// `packages/fushi_anki/test/review_word_field_names_parity_test.dart` 对表。
-  reviewWordField(FieldRolePreference(<FushiFieldRole>[FushiFieldRole.term]));
+  reviewWordField(FieldRolePreference(<FushiFieldRole>[FushiFieldRole.term])),
+
+  /// 卡型开关字段（`card_type.dart` 的 `CardTypeSwitches`）：制卡设卡型、复习浏览批量设卡型、
+  /// Fushi 卡面判正面卡型都按它认。认角色自己的名字（Lapis / Fushi 卡片 / Kiku 的
+  /// `IsSentenceCard` …），外加 Senren 的 camelCase 开关（`sentenceCard` / `audioCard`）。
+  cardTypeSwitch(FieldRolePreference.none);
 
   const FieldRoleConsumer(this.preference, {this.ownNames = true});
 
@@ -462,6 +478,11 @@ FieldRoleMatch? fieldRoleOfName(String name, FieldRoleConsumer consumer) {
       ? null
       : FieldRoleMatch(alias.roles);
 }
+
+/// [name] 是不是 [role] **自己的**字段名（Fushi 卡片名或 Lapis 名，归一后比），而不是靠同义名表
+/// 认出来的别的模板的叫法。卡型开关据此分模板族（`card_type.dart` 的 `CardTypeTemplateFamily`）。
+bool isFieldRoleOwnName(String name, FushiFieldRole role) =>
+    _roleByNormalizedOwnName[normalizeFieldRoleName(name)] == role;
 
 /// [fieldRoleOfName] 按 [consumer] 的取向选定的角色；认不出或歧义不认时为 null。
 FushiFieldRole? fieldRoleFor(String name, FieldRoleConsumer consumer) =>
@@ -572,6 +593,7 @@ const Set<FieldRoleConsumer> _cM = <FieldRoleConsumer>{_m};
 const Set<FieldRoleConsumer> _cG = <FieldRoleConsumer>{_g};
 const Set<FieldRoleConsumer> _cL = <FieldRoleConsumer>{_l};
 const Set<FieldRoleConsumer> _cLG = <FieldRoleConsumer>{_l, _g};
+const Set<FieldRoleConsumer> _cLT = <FieldRoleConsumer>{_l, _t};
 const Set<FieldRoleConsumer> _cLGT = <FieldRoleConsumer>{_l, _g, _t};
 const Set<FieldRoleConsumer> _cMG = <FieldRoleConsumer>{_m, _g};
 const Set<FieldRoleConsumer> _cMGT = <FieldRoleConsumer>{_m, _g, _t};
@@ -584,6 +606,9 @@ const Set<FieldRoleConsumer> _cMLGW = <FieldRoleConsumer>{_m, _l, _g, _w};
 const Set<FieldRoleConsumer> _cML = <FieldRoleConsumer>{_m, _l};
 const Set<FieldRoleConsumer> _cMLG = <FieldRoleConsumer>{_m, _l, _g};
 const Set<FieldRoleConsumer> _cMLGT = <FieldRoleConsumer>{_m, _l, _g, _t};
+const Set<FieldRoleConsumer> _cS = <FieldRoleConsumer>{
+  FieldRoleConsumer.cardTypeSwitch,
+};
 
 /// 同义名（已归一）→ 候选角色 + 认它的消费方。英文 / 中文 / 日文 / 韩文常见写法，含 Lapis 各版本 /
 /// 分支模板与常见挖词模板对同一内容的叫法。消费方集合逐条照搬合表前四张已发布的表（`_cM` =
@@ -592,6 +617,13 @@ const Set<FieldRoleConsumer> _cMLGT = <FieldRoleConsumer>{_m, _l, _g, _t};
 const Map<String, FieldRoleAlias> _kFieldRoleAliases = <String, FieldRoleAlias>{
   // 猜映射（[FieldRoleConsumer.noteTypeMapping]）不整体认角色自己的字段名，只认这几个
   // （其余消费方走 [_roleByNormalizedOwnName]，到不了这里）。
+  // Senren 的卡型开关（camelCase，没有 `is` 前缀）：只给卡型开关消费方认（card_type.dart）。
+  'sentencecard': FieldRoleAlias(<FushiFieldRole>{
+    FushiFieldRole.isSentenceCard,
+  }, _cS),
+  'audiocard': FieldRoleAlias(<FushiFieldRole>{
+    FushiFieldRole.isAudioCard,
+  }, _cS),
   'expression': FieldRoleAlias(_term, _cMW),
   'term': FieldRoleAlias(_term, _cMW),
   'expressionreading': FieldRoleAlias(_reading, _cM),
@@ -696,12 +728,12 @@ const Map<String, FieldRoleAlias> _kFieldRoleAliases = <String, FieldRoleAlias>{
   'definitionimage': FieldRoleAlias(_definitionMedia, _cL),
   'primarydefinitionpicture': FieldRoleAlias(_definitionMedia, _cL),
   // 例句
-  'example': FieldRoleAlias(_sentence, _cMLG),
-  'examplesentence': FieldRoleAlias(_sentence, _cMLG),
+  'example': FieldRoleAlias(_sentence, _cMLGT),
+  'examplesentence': FieldRoleAlias(_sentence, _cMLGT),
   'context': FieldRoleAlias(_sentence, _cMLG),
-  '例句': FieldRoleAlias(_sentence, _cMLG),
-  '句子': FieldRoleAlias(_sentence, _cLG),
-  '例文': FieldRoleAlias(_sentence, _cMLG),
+  '例句': FieldRoleAlias(_sentence, _cMLGT),
+  '句子': FieldRoleAlias(_sentence, _cLGT),
+  '例文': FieldRoleAlias(_sentence, _cMLGT),
   '예문': FieldRoleAlias(_sentence, _cM),
   '문장': FieldRoleAlias(_sentence, _cM),
   '文': FieldRoleAlias(_sentence, _cG),
@@ -728,8 +760,8 @@ const Map<String, FieldRoleAlias> _kFieldRoleAliases = <String, FieldRoleAlias>{
   '词典': FieldRoleAlias(_glossary, _cLG),
   '辞書': FieldRoleAlias(_glossary, _cLG),
   // 提示
-  '提示': FieldRoleAlias(_hint, _cL),
-  'ヒント': FieldRoleAlias(_hint, _cL),
+  '提示': FieldRoleAlias(_hint, _cLT),
+  'ヒント': FieldRoleAlias(_hint, _cLT),
   // 音调
   'pitch': FieldRoleAlias(_pitch, _cL),
   'pitchaccent': FieldRoleAlias(_pitch, _cL),

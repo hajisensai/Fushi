@@ -44,13 +44,75 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5360 条。点号进各自文件。
+> 共 5422 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6218](bugs/BUG-6218-server-lock-test-jit-compile-in-test-budget.md) | ✅ | ✅ | server-lock-test-jit-compile-in-test-budget |
+| [BUG-6217](bugs/BUG-6217-headword-supersede-test-assumes-engine-idle.md) | ✅ | ✅ | headword-supersede-test-assumes-engine-idle |
+| [BUG-6216](bugs/BUG-6216-music-materializer-stale-eviction-deletes-newest.md) | ✅ | ✅ | music-materializer-stale-eviction-deletes-newest |
+| [BUG-6215](bugs/BUG-6215-en-aux-prefix-strips-to-pronoun.md) | ✅ | ✅ | en-aux-prefix-strips-to-pronoun |
+| [BUG-6214](bugs/BUG-6214-en-negative-contraction-phrase-head.md) | ✅ | ✅ | 英语否定缩约当短语首词查不到短语词条（wasn't around ↛ be around） |
+| [BUG-6213](bugs/BUG-6213-reader-latin-punct-cjk-fullwidth.md) | ✅ | ✅ | reader-latin-punct-cjk-fullwidth |
+| [BUG-6212](bugs/BUG-6212-srt-unnumbered-lines.md) | ✅ | ✅ | SRT 缺少序号时单行正文被丢弃 |
+| [BUG-6211](bugs/BUG-6211-decisions-sig-blind-spot.md) | 🚧 | 🚧 | decisions-sig-blind-spot |
+| [BUG-6210](bugs/BUG-6210-lapis-setup-superseded-empty-failure.md) | ✅ | ✅ | 刷新或切换应用顶掉在途的建 Lapis 后弹出空原因的失败提示 |
+| [BUG-6209](bugs/BUG-6209-anki-empty-note-type-first-fields-null.md) | ✅ | ✅ | kuma3 空笔记类型刷新离线已制卡缓存报查询失败 |
+| [BUG-6208](bugs/BUG-6208-anki-direct-card-move-silent-fail.md) | ✅ | ✅ | 并行版加卡后移卡到目标牌组失败被静默吞掉 |
+| [BUG-6207](bugs/BUG-6207-anki-direct-checksum-html-nfc.md) | ✅ | ✅ | 并行版查重校验和未剥 HTML / 未做 NFC，带 HTML 或分解形假名的词查不出重复 |
+| [BUG-6206](bugs/BUG-6206-epub-href-decoding.md) | ✅ | ✅ | EPUB 书内链接和目录跳到不同锚点，错误转义可中断解析 |
+| [BUG-6205](bugs/BUG-6205-anki-half-created-note-type-stuck.md) | ✅ | ✅ | 笔记类型模板写入失败后重试报已存在、卡片模板为空 |
+| [BUG-6204](bugs/BUG-6204-en-scan-collapsible-newline-stop.md) | ✅ | ✅ | 取词前向扫描把 HTML 里会折成空格的源码换行当终点，跨行短语 / 断词查不到 |
+| [BUG-6203](bugs/BUG-6203-anki-permission-callback-cancel-misread.md) | ✅ | ✅ | 权限回调被取消（空数组）时误判为永久拒绝 |
+| [BUG-6202](bugs/BUG-6202-en-lookup-soft-hyphen-line-break.md) | ✅ | ✅ | 英文查词：软连字符、行末连字符断词、空白串让整词 / 短语查不到 |
+| [BUG-6201](bugs/BUG-6201-anki-parallel-bare-note-model-uri.md) | ✅ | ✅ | 并行版 / kuma3 读写笔记字段与笔记类型时落到官方主包 provider |
+| [BUG-6200](bugs/BUG-6200-manga-ocr-nodes-pile-up-pageturn-slow.md) | ✅ | ✅ | 漫画整卷 OCR 跑着时翻页越来越慢、退出重进才恢复 |
+| [BUG-6199](bugs/BUG-6199-en-dict-redirect-ignores-rules.md) | ✅ | ✅ | 跟随词典重定向时无视去变形规则与词条 rules（wty 英语查词噪声） |
+| [BUG-6198](bugs/BUG-6198-anki-aux-process-stale-target.md) | ✅ | ✅ | 辅助进程在切换「Anki 应用」后仍读旧选择 |
+| [BUG-6197](bugs/BUG-6197-android-rar-manga-import-needs-external-7zip.md) | ✅ | ✅ | Android / iOS 导入 RAR、CBR 必然失败：RAR 只交外部 7-Zip 命令行，移动端没有 |
+| [BUG-6196](bugs/BUG-6196-remote-collection-add-to-library.md) | ✅ | ✅ | 视频合集详情页：剧集只在媒体服务器上（未入库）时没有「加入媒体库」，只有入库后的「移出媒体库」 |
+| [BUG-6195](bugs/BUG-6195-reader-small-wheel-deltas.md) | ✅ | ✅ | 连续滚动时触控板首拍微移被误判为跨章 |
+| [BUG-6194](bugs/BUG-6194-tcy-edge-after-style-change.md) | 🚧 | 🚧 | 竖排纵中横换样式后贴边（反馈 yL-0SNp6Da，未复现） |
+| [BUG-6193](bugs/BUG-6193-floating-lyric-lookup-no-pause.md) | ✅ | ✅ | 悬浮字幕下查词不触发查词时暂停 |
+| [BUG-6192](bugs/BUG-6192-vtt-character-references.md) | ✅ | ✅ | WebVTT 字幕把字符引用直接显示为源码 |
+| [BUG-6191](bugs/BUG-6191-subtitle-text-direction.md) | ✅ | ✅ | 切换为阿拉伯语界面后英文视频字幕顺序颠倒 |
+| [BUG-6190](bugs/BUG-6190-anidb-login-test-missing-api-key-hint.md) | ✅ | ✅ | anidb-login-test-missing-api-key-hint |
+| [BUG-6189](bugs/BUG-6189-reader-xhtml-standards.md) | ✅ | ✅ | XHTML 章节当 text/html 下发后不进标准模式（缺 DOCTYPE 或带 Transitional 声明） |
+| [BUG-6188](bugs/BUG-6188-vtt-keyword-cue-id.md) | ✅ | ✅ | WebVTT 把标识符以块关键字开头的字幕整条丢弃 |
+| [BUG-6187](bugs/BUG-6187-settings-custom-rows-cli-gaps.md) | 🚧 | ✅ | settings-custom-rows-cli-gaps |
+| [BUG-6186](bugs/BUG-6186-web-browser-extension-mine-no-media.md) | ✅ | ✅ | app 内浏览器里浏览器扩展查词制卡没有媒体 |
+| [BUG-6185](bugs/BUG-6185-reader-illustration-paragraph.md) | ✅ | ✅ | 阅读器大图包装元素使段落在重新解析时断开 |
+| [BUG-6184](bugs/BUG-6184-unity-tmp-ruby-lookup.md) | ✅ | ✅ | Unity TMP 含振假名的台词无法高亮与点击查词 |
+| [BUG-6183](bugs/BUG-6183-gal-lookup-client-recovery.md) | 🚧 | ✅ | 初次绑定时游戏客户区不可用，恢复窗口后内嵌查词仍挂起 |
+| [BUG-6182](bugs/BUG-6182-unity-lookup-hover-feedback.md) | ✅ | ✅ | Unity 内嵌查词已能点击但悬停无高亮 |
+| [BUG-6181](bugs/BUG-6181-unity-il2cpp-player-instance-id.md) | ✅ | ✅ | Unity 6 IL2CPP 缺少 m_InstanceID 时无法在游戏内点词 |
+| [BUG-6180](bugs/BUG-6180-system-tts-fallback-fixed-filename.md) | ✅ | ✅ | system-tts-fallback-fixed-filename |
+| [BUG-6179](bugs/BUG-6179-tts-fallback-subtitle-needs-tts-services.md) | ✅ | ✅ | 设置「兜底声音」副标题要等 TtsServices 建好才显示生效值，全新安装英语查词下看不到「系统语音」 |
+| [BUG-6178](bugs/BUG-6178-en-irregular-form-regular-strip.md) | ✅ | ✅ | 已登记为不规则形的词又被同类规则后缀剥一遍（hasn't → ha、best → b） |
+| [BUG-6177](bugs/BUG-6177-windows-speech-worker-stderr-decode.md) | ✅ | ✅ | Windows 系统语音工作进程 stderr 按 UTF-8 严格解码，中文系统上成未处理异步错误 |
+| [BUG-6176](bugs/BUG-6176-windows-speech-worker-concurrent-write.md) | ✅ | ✅ | Windows 系统语音工作进程并发请求时 write 撞上 flush 的 bound 状态，两个请求一起失败 |
+| [BUG-6175](bugs/BUG-6175-en-redirect-inflection-after-deinflect.md) | ✅ | ✅ | 变形还原后又跟随带屈折标签的词典重定向，成了两层屈折（seeded → see） |
+| [BUG-6174](bugs/BUG-6174-lookup-tie-order-unstable.md) | ✅ | ✅ | 比较器打平的结果先后不确定，随别的结果增减而互换 |
+| [BUG-6173](bugs/BUG-6173-en-inflection-stacking.md) | ✅ | ✅ | 英语屈折规则能对同一个词叠用（singing → s[ing,ing]） |
+| [BUG-6172](bugs/BUG-6172-en-redirect-dangling-target.md) | ✅ | ✅ | 跟随词典重定向时不核对目标在本词典里能否落地（better → we'll） |
+| [BUG-6171](bugs/BUG-6171-en-interposed-object-overmatch.md) | ✅ | ✅ | 英语短语动词「宾语插入」不设边界，大量误配（was hauled up → be up） |
+| [BUG-6170](bugs/BUG-6170-reader-floating-lyric-fallback-latin-word-start.md) | ✅ | ✅ | 阅读器悬浮歌词点词回落路由从被点字母起查英文词 |
+| [BUG-6169](bugs/BUG-6169-en-contraction-tail-word-start.md) | ✅ | ✅ | 点英文缩合形撇号后半截（don’t 的 t / it’s 的 s）从后半截起查 |
+| [BUG-6168](bugs/BUG-6168-live-book-upload-index.md) | ✅ | ✅ | 互联上传书籍时同一同步键下书名与正文可能来自不同记录 |
+| [BUG-6167](bugs/BUG-6167-yomitan-classify-written-records.md) | ✅ | ✅ | Yomitan 空分卷导致词频、音标词典被误判成词条或汉字词典 |
+| [BUG-6166](bugs/BUG-6166-music-lrc-timed-text.md) | ✅ | ✅ | 时间戳后的方括号歌词被误当作 LRC 元数据 |
+| [BUG-6165](bugs/BUG-6165-audio-template-empty-reading.md) | ✅ | ✅ | 音频源模板空读音拼成空串（与 Yomitan 不一致） |
+| [BUG-6164](bugs/BUG-6164-subdl-tier-network-and-language-page.md) | ✅ | ✅ | subdl-tier-network-and-language-page |
+| [BUG-6163](bugs/BUG-6163-fushi-api-web-cors.md) | ✅ | ✅ | fushi-api-web-cors |
+| [BUG-6162](bugs/BUG-6162-popup-audio-url-cache-stale.md) | ✅ | ✅ | popup-audio-url-cache-stale |
+| [BUG-6161](bugs/BUG-6161-analyzer-plugin-scope-whole-workspace.md) | ✅ | ✅ | 点名文件的 `dart analyze` 被 analyzer 插件放大成分析整个工作区 |
+| [BUG-6160](bugs/BUG-6160-fushi-api-nokey-csrf-simple-requests.md) | ✅ | ✅ | fushi-api-nokey-csrf-simple-requests |
 | [BUG-6159](bugs/BUG-6159-native-guard-inherited-module-path.md) | 🚧 | 🚧 | Python 拉起 Windows PowerShell 继承不兼容模块后找不到 Get-FileHash |
 | [BUG-6158](bugs/BUG-6158-ffmpeg-progress-wall-clock-assertion.md) | 🚧 | 🚧 | 持续上报进度的模拟抽取偶发耗时断言失败 |
 | [BUG-6157](bugs/BUG-6157-hosted-linux-native-scratch-mapping.md) | 🚧 | 🚧 | Linux 短命 isolate 退出后，NativeScratch 的旧地址仍有映射 |
+| [BUG-6156](bugs/BUG-6156-heavy-explicit-booking.md) | ✅ | ✅ | heavy 的显式内存上限被分析历史记账覆盖 |
+| [BUG-6155](bugs/BUG-6155-dist-exit-line-framing.md) | ✅ | ✅ | worker 末行无换行时退出报告粘连，丢失内存超限记录 |
+| [BUG-6154](bugs/BUG-6154-sched-analyze-sibling-caps.md) | ✅ | ✅ | 新路径分析反复派到同包多数路径已超内存上限的节点 |
 | [BUG-6153](bugs/BUG-6153-srs-late-field-alias-cache.md) | ✅ | ✅ | SRS 跨设备字段定义迟到后，已收笔记的排序字段仍为空 |
 | [BUG-6152](bugs/BUG-6152-windows-dist-runner-exit-255.md) | 🚧 | 🚧 | Windows 本机测试进程提前退出导致 32 个套件无有效结果 |
 | [BUG-6151](bugs/BUG-6151-local-gate-github-transport.md) | 🚧 | 🚧 | 本机门把 GitHub 连接中断判成测试失败或直接异常退出 |
@@ -461,7 +523,7 @@
 | [BUG-5673](bugs/BUG-5673-update-race-not-in-engine-ledger.md) | ✅ | ✅ | update-race-not-in-engine-ledger |
 | [BUG-5672](bugs/BUG-5672-manga-js-bridge-untyped.md) | 🚧 | 🚧 | manga-js-bridge-untyped |
 | [BUG-5671](bugs/BUG-5671-manga-page-bytes-through-plugin-channel.md) | ✅ | ✅ | manga-page-bytes-through-plugin-channel |
-| [BUG-5670](bugs/BUG-5670-dead-platform-channels-no-native.md) | 🚧 | 🚧 | dead-platform-channels-no-native |
+| [BUG-5670](bugs/BUG-5670-dead-platform-channels-no-native.md) | ✅ | ✅ | dead-platform-channels-no-native |
 | [BUG-5669](bugs/BUG-5669-platform-channel-method-contract-remaining.md) | 🚧 | 🚧 | platform-channel-method-contract-remaining |
 | [BUG-5668](bugs/BUG-5668-manga-ocr-system-rerun-keeps-stale-cache.md) | ✅ | ✅ | 系统 OCR「重新识别」不清旧逐页缓存，中途取消后重开书旧页被当成本轮成果恢复 |
 | [BUG-5667](bugs/BUG-5667-app-onnx-plugin-backend-not-ffi.md) | ✅ | ✅ | app 的 ONNX 推理仍走带补丁栈的 MethodChannel 插件，与服务端的 dart:ffi 后端两套并存 |
@@ -589,7 +651,7 @@
 | [BUG-5541](bugs/BUG-5541-popup-favorite-unwired.md) | ✅ | ✅ | Android 应用外查词卡（:popup）点 ☆ 收藏没反应 |
 | [BUG-5540](bugs/BUG-5540-music-tags-ext-hint.md) | ✅ | ✅ | music-tags-ext-hint |
 | [BUG-5539](bugs/BUG-5539-v182-collection-side-orphans-not-purged.md) | 🚧 | 🚧 | v182-collection-side-orphans-not-purged |
-| [BUG-5538](bugs/BUG-5538-curator-ai-blocked-no-auto-recovery.md) | 🚧 | 🚧 | curator-ai-blocked-no-auto-recovery |
+| [BUG-5538](bugs/BUG-5538-curator-ai-blocked-no-auto-recovery.md) | ✅ | ✅ | curator-ai-blocked-no-auto-recovery |
 | [BUG-5537](bugs/BUG-5537-i18n-merge-driver-corrupts-flutter-sdk.md) | ✅ | ✅ | i18n-merge-driver-corrupts-flutter-sdk |
 | [BUG-5536](bugs/BUG-5536-storage-scan-ui-freeze.md) | ✅ | ✅ | 打开 设置 › 存储 扫描期间整窗冻结（有声书逐文件音频路径在 UI isolate 上 O(n²) 去嵌套） |
 | [BUG-5535](bugs/BUG-5535-masthead-icons-title-misaligned.md) | ✅ | ✅ | 页头大字顶栏的返回键、动作图标和页名上下没对齐（二级页收缩后返回键高出一截，库页动作组和页名错开） |
@@ -811,7 +873,7 @@
 | [BUG-5274](bugs/BUG-5274-srs-apkg-reimport-moves-cards-to-new-deck.md) | ✅ | ✅ | 重导新版 apkg 把已有卡整批挪进新建的同源牌组，删掉新牌组连带删光旧牌组的卡和笔记 |
 | [BUG-5273](bugs/BUG-5273-mihon-desugar-kotlin-abi.md) | ✅ | ✅ | Mihon / Aniyomi 扩展调宿主 kotlin-stdlib 等 java.time 签名 NoSuchMethodError（minSdk 24 脱糖改写成 j$.time） |
 | [BUG-5272](bugs/BUG-5272-jitendex-redirect-not-followed.md) | ✅ | ✅ | jitendex-redirect-not-followed |
-| [BUG-5271](bugs/BUG-5271-manga-audio-name-reading-phase3.md) | 🚧 | 🚧 | 漫画有声人名读法第三期：AI 抄原页振假名 / 查官方资料记出处；同一写法按角色区分读音 |
+| [BUG-5271](bugs/BUG-5271-manga-audio-name-reading-phase3.md) | ✅ | ✅ | 漫画有声人名读法第三期：AI 抄原页振假名 / 查官方资料记出处；同一写法按角色区分读音 |
 | [BUG-5270](bugs/BUG-5270-webview-wgc-worker-occluded-join-hang.md) | ✅ | ✅ | 显示器关着时关掉带 WebView 的页面，Windows app 整个卡死（WGC 取帧线程 join 不回） |
 | [BUG-5269](bugs/BUG-5269-srs4-parity-unverified-card-stats.md) | ✅ | ✅ | srs4-parity-unverified-card-stats |
 | [BUG-5268](bugs/BUG-5268-windows-display-off-black-screen.md) | 🚧 | 🚧 | windows-display-off-black-screen |
@@ -918,7 +980,7 @@
 | [BUG-5165](bugs/BUG-5165-dht-nodes-multi-endpoint-overwrite.md) | ✅ | ✅ | 双栈 / 多网卡下 DHT 节点数被后到的实例覆盖，误报「DHT 一直连不上任何节点」 |
 | [BUG-5164](bugs/BUG-5164-music-split-album-partial-album-artist.md) | ✅ | ✅ | 同一张 CD 只有部分曲目写了专辑艺人，被拆成两张专辑 |
 | [BUG-5163](bugs/BUG-5163-cuda-context-held-after-asr.md) | ✅ | ✅ | ASR/TTS 校对用过 CUDA 后进程常驻约 180 MiB 显存与约 850 MiB 私有提交 |
-| [BUG-5162](bugs/BUG-5162-download-card-completed-live-snapshot-tear.md) | 🚧 | 🚧 | 已完成任务卡片：色调/速度/操作读 DB lifecycle，状态文案/进度读引擎实时快照，引擎回退时显示「完成色 + 下载中 4%」 |
+| [BUG-5162](bugs/BUG-5162-download-card-completed-live-snapshot-tear.md) | ✅ | ✅ | 已完成任务卡片：色调/速度/操作读 DB lifecycle，状态文案/进度读引擎实时快照，引擎回退时显示「完成色 + 下载中 4%」 |
 | [BUG-5161](bugs/BUG-5161-torrent-resume-offline-save-path-zeroes-progress.md) | ✅ | ✅ | 重启时 save_path 暂不可达：fast-resume 被拒后在空路径全检得 0 片，周期快照把全 0 位图写回 .resume，路径恢复后永久跳过校验从 0% 重下 |
 | [BUG-5160](bugs/BUG-5160-server-torrent-upload-off-ignored.md) | ✅ | ✅ | 无头服务端内置 BT：上传关不住、下载被队列卡住、会话设置不可配 |
 | [BUG-5159](bugs/BUG-5159-aggregate-cloud-snapshot-json-codec-on-caller.md) | ✅ | ✅ | aggregate-cloud-snapshot-json-codec-on-caller |
@@ -1995,7 +2057,7 @@
 | [BUG-3812](bugs/BUG-3812-feedback-attach-shot-shows-failed-while-uploading.md) | ✅ | ✅ | 反馈详情追加截图上传中就显示「没上传成功+重试」，反馈人以为第一下必定失败 |
 | [BUG-3811](bugs/BUG-3811-cross-platform-merge-audiobook-backslash-paths.md) | ✅ | ✅ | Windows 备份合并到 Android 后，EPUB 配对有声书不跟字幕、进度归零 |
 | [BUG-3810](bugs/BUG-3810-remote-audio-direct-url-treated-as-json.md) | ✅ | ✅ | 英语查词时直接返回音频的自定义 URL 音源（uapis.cn / GPT-SoVITS /tts）没有声音 |
-| [BUG-3809](bugs/BUG-3809-srs-cross-profile-field-edit-id-collision.md) | 🚧 | ✅ | 空 Profile 导入 APKG 撞 srs_field_edits.id 主键；删 Profile 后 SRS 数据残留 |
+| [BUG-3809](bugs/BUG-3809-srs-cross-profile-field-edit-id-collision.md) | ✅ | ✅ | 空 Profile 导入 APKG 撞 srs_field_edits.id 主键；删 Profile 后 SRS 数据残留 |
 | [BUG-3808](bugs/BUG-3808-mdx-placeholder-title-collision.md) | ✅ | ✅ | 无标题 mdx 都被当成同一本「Title (No HTML code allowed)」 |
 | [BUG-3807](bugs/BUG-3807-stale-ctrl-wheel-zoom.md) | ✅ | ✅ | Ctrl 抬起落在 WebView2 后字幕列表滚轮变成缩放字号 |
 | [BUG-3806](bugs/BUG-3806-settings-textfield-stale-after-profile-switch.md) | ✅ | ✅ | 切换 Profile 后设置输入框仍显示上一个 Profile 的值 |

@@ -401,11 +401,18 @@ int? heavyPastCapMb(
 }
 
 /// What a heavy.dart run books here and the memory ceiling its Job holds
-/// it to ([heavyLocalBook]). [measured]: [bookMb] is a measurement of runs
-/// here (the scheduler checks it against this machine's budget,
-/// sched_model.dart schedBookMbOn); [why]: the line heavy.dart says when
-/// the booking is not the class's fixed one.
-typedef HeavyLocalBook = ({int bookMb, int capMb, bool measured, String? why});
+/// it to ([heavyLocalBook]). [authoritative]: [bookMb] is what the
+/// scheduler books here as it is -- a measurement of runs here, or what an
+/// explicit `--cap-mb` asks for -- and checks against this machine's budget
+/// (sched_model.dart schedBookMbOn), not an estimate it may replace by its
+/// own measurements; [why]: the line heavy.dart says when the booking is
+/// not the class's fixed one.
+typedef HeavyLocalBook = ({
+  int bookMb,
+  int capMb,
+  bool authoritative,
+  String? why,
+});
 
 /// What a run of [kind] and [scope] books on this machine, by [history]:
 ///
@@ -424,6 +431,18 @@ typedef HeavyLocalBook = ({int bookMb, int capMb, bool measured, String? why});
 ///
 /// The same booking rule as the scheduler's for the other machines
 /// (sched_model.dart schedBookMbOn).
+///
+/// [explicitCapMb] (`heavy.dart --cap-mb=N`) stands above all of that: the
+/// Job's ceiling is N and the run books N, whatever its class measured
+/// (BUG-6156) -- held to [limitMb], since no run can book more than the
+/// whole machine. So an N past the limit is the way to give one command
+/// more than this machine's budget (what heavy.dart's "MEMORY CAP HIT ...
+/// raise --cap-mb" asks for, the default ceiling being the limit already):
+/// it books the whole budget, runs here alone, and its Job lets it reach
+/// N. Not a measurement past the limit, which says the class cannot run
+/// here: the two reach the scheduler alike (authoritative), so the
+/// holding is done here, where they are still apart (review of #5186,
+/// decision pr5186a: booked as typed, such a run could never start here).
 HeavyLocalBook heavyLocalBook(
   Iterable<HeavyHistoryEntry> history, {
   required String kind,
@@ -432,7 +451,23 @@ HeavyLocalBook heavyLocalBook(
   required int kindCapMb,
   required int? limitMb,
   required DateTime now,
+  int? explicitCapMb,
 }) {
+  if (explicitCapMb != null) {
+    final int bookMb = limitMb != null && limitMb < explicitCapMb
+        ? limitMb
+        : explicitCapMb;
+    return (
+      bookMb: bookMb,
+      capMb: explicitCapMb,
+      authoritative: true,
+      why: bookMb < explicitCapMb
+          ? '--cap-mb=$explicitCapMb is more than this machine\'s whole '
+                '$bookMb MB budget: books that budget (it runs here alone) '
+                'and is held to $explicitCapMb MB'
+          : null,
+    );
+  }
   final int? classMb = heavyClassStaticMb(kind, staticMb);
   final int? past = heavyPastCapMb(
     history,
@@ -473,7 +508,7 @@ HeavyLocalBook heavyLocalBook(
   return (
     bookMb: bookMb,
     capMb: capMb,
-    measured: own != null || past != null,
+    authoritative: own != null || past != null,
     why: why,
   );
 }

@@ -73,12 +73,14 @@ Future<AppModel> _buildAppModel(String designSystem) async {
       'brightness_mode': PrefCodec.encode('light'),
     });
   addTearDown(notifier.dispose);
-  return _SearchTestAppModel()
+  final AppModel appModel = _SearchTestAppModel()
     ..themeNotifier = notifier
     ..wireLocalAudioForTesting(prefsRepo: prefsRepo, databaseDirectory: tempDir)
     ..wireDatabaseForTesting(db)
     // 书库根目录（生产由 initialise 定）：设置页的广告拦截规则目录从它派生。
     ..wireAppDirectoryForTesting(tempDir);
+  await appModel.dictRepo.loadFromDb();
+  return appModel;
 }
 
 void main() {

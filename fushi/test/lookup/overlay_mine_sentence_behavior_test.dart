@@ -32,6 +32,17 @@ class _CapturingAnkiRepo extends BaseAnkiRepository {
   /// 制卡那一刻句子音频文件在不在（后端要从它拷媒体）。
   bool? sentenceAudioExisted;
 
+  /// 卡型有字段要 `{sentence-audio}`：句子音频只在落点有字段接时才抽（反馈
+  /// fvCxyVxE9l，[BaseAnkiRepository.wantsSentenceAudio]），跨应用语音的用例要的就是
+  /// 「用户映射了句子音频」这一前提。
+  @override
+  Future<AnkiSettings> loadSettings() async => const AnkiSettings(
+    fieldMappings: <String, String>{
+      'Sentence': '{sentence}',
+      'SentenceAudio': '{sentence-audio}',
+    },
+  );
+
   @override
   Future<MineOutcome> mineEntry({
     required String rawPayloadJson,

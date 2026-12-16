@@ -1491,12 +1491,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
                 // 标题压在页面上：Apple 也垫底（与小说 / 漫画阅读器一致）。
                 titleBacking: true,
                 leading: <FushiToolbarItem>[
-                  FushiToolbarItem(
+                  fushiBackToolbarItem(
+                    context,
                     key: const ValueKey<String>('pdf_back'),
-                    icon: FushiIcons.back,
-                    label: t.back,
-                    onPressed: () =>
-                        unawaited(Navigator.of(context).maybePop()),
                   ),
                 ],
                 title: title,

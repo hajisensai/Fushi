@@ -220,7 +220,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // 字幕/正文文件，下载完成后据此自动配齐「正文 + 字幕 + 音频」。见
   // media/audiobook/audiobook_material_library.dart。
   'audiobook_material_dirs',
-  // String（'page_edge' | 'next_sentence'，默认 'page_edge'）：分页模式「跟随音频」
+  // String（'page_edge' | 'next_sentence' | 'line_advance'，默认 'page_edge'）：分页模式「跟随音频」
   // 遇到跨页句子时何时翻页（反馈 tUJsiLpL9d）。见 media/audiobook/audiobook_follow_style.dart。
   'audiobook_page_split_follow',
   // String（'line_align' | 'margin'，默认 'line_align'）：连续模式「跟随音频」的滚动
@@ -498,9 +498,15 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // `manga_download_jobs.auto_ocr`，下载完成钩子据此起整卷 OCR（设计稿 2026-09-12 §5）。
   'manga_download_auto_ocr',
   'manga_external_mokuro_path',
+  // bool（默认 false）：「导入后自动识别文字」——新入库的漫画卷自动排整卷 OCR
+  // （拍板 xermqKZnVP，manga_import_auto_ocr.dart）。
+  'manga_import_auto_ocr',
   // bool（默认 false）：一键制卡的卡图默认裁到查词那句话所在的分镜（需分镜模型，
   // 非条漫；否则整页）。与「分镜导航」开关无关。
   'manga_mining_crop_to_panel',
+  // String（`MangaMiningSentenceScope.key`，默认 `sentence`）：漫画制卡例句取含被点字的
+  // 一句 / 前后各一句 / 整段分组文本。
+  'manga_mining_sentence_scope',
   'manga_ocr_ignore_furigana',
   'manga_ocr_lens_language',
   'manga_online_catalog_base_url',
@@ -614,7 +620,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // double（默认 1.0，0.5–2.0）：歌词页流体背景饱和度倍数。
   'music_lyrics_backdrop_saturation',
   // String（默认 'pixi'，只在手选时落库；无行 = 跟出厂默认）：歌词页流体背景算法
-  // pixi / mesh / classic（MusicLyricsBackdropStyle.prefValue）。
+  // pixi / mesh / classic / image（MusicLyricsBackdropStyle.prefValue；image = 自选背景图）。
   'music_lyrics_backdrop_style',
   // bool（默认 true）：旧版「模糊非当前行」开关（GitHub #3354）。已由三态键
   // `music_lyrics_inactive_lines`（app_pref_keys.dart）取代，只在新键没有行时兼容读取

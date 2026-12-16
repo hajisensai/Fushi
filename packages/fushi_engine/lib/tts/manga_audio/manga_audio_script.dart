@@ -21,8 +21,10 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_kind.dart';
+import 'package:fushi_engine/tts/cast/cast_name_referents.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
+import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 
 export 'package:fushi_engine/tts/cast/cast_line_direction.dart'
@@ -265,6 +267,7 @@ class MangaScriptLine {
     this.audio = const MangaSynthesized(),
     this.voice,
     this.say,
+    this.nameRefs = const <String, String>{},
   }) : blocks = List<int>.unmodifiable(blocks),
        textFixes = Map<int, String>.unmodifiable(
          textFixes ?? const <int, String>{},
@@ -321,6 +324,10 @@ class MangaScriptLine {
   /// [textFixes]）。与小说 `TtsCastLine.say` 同名。
   final String? say;
 
+  /// 这一句里各人名写法指的是谁（见 `cast_name_referents.dart`；与小说
+  /// `TtsCastLine.nameRefs` 同名）。
+  final CastNameReferents nameRefs;
+
   /// 稳定的行身份：页 + 块下标（不用行序号——增删句子后序号会整体错位）。
   /// 音频文件名、未配音账本都按它。行不可变（改行一律 [copyWith] 出新对象），
   /// 所以首次取用后缓存，查行时不再每次拼字符串。
@@ -359,6 +366,7 @@ class MangaScriptLine {
     MangaLineAudioSource? audio,
     String? voice,
     String? say,
+    CastNameReferents? nameRefs,
     bool clearEmotion = false,
     bool clearIntensity = false,
     bool clearVoice = false,
@@ -394,6 +402,7 @@ class MangaScriptLine {
       audio: audio ?? this.audio,
       voice: clearVoice ? null : voice ?? this.voice,
       say: clearSay ? null : say ?? this.say,
+      nameRefs: nameRefs ?? this.nameRefs,
     );
   }
 
@@ -413,6 +422,7 @@ class MangaScriptLine {
     if (audio != const MangaSynthesized()) 'audio': audio.toJson(),
     if (voice != null) 'voice': voice,
     if (say != null) 'say': say,
+    if (nameRefs.isNotEmpty) 'refs': nameRefs,
   };
 
   /// 宽松解析已落盘的行：结构坏（缺页 / 块 / 说话人、类型不认识）返回 null，
@@ -488,6 +498,7 @@ MangaScriptLine mangaLineFromFields(
     say: raw['say'] is String && (raw['say'] as String).trim().isNotEmpty
         ? raw['say'] as String
         : null,
+    nameRefs: castNameReferentsFromJson(raw['refs']),
   );
 }
 
@@ -647,6 +658,38 @@ class MangaAudioScript {
       (audiobookSources.isEmpty ? null : audiobookSources.first);
 
   /// 某页的行（保持顺序）。
+  /// 角色改名 / 合并在本卷里的部分（制作台与 ctl 共用这一个实现）：说话人是 [from]
+  /// 的行改成 [to]（来源记为用户）、本卷角色表里旧名并成新名的别名、本卷声音指派
+  /// 跟着改。[known] = 本卷角色表里没有 [from] 时它的资料（系列角色表里的那个人），
+  /// 别名与特征从它带过来。返回改了说话人的行数。
+  ///
+  /// 行上的人名指代记的是系列角色名，不跟着改（见 `cast_name_referents.dart`）；
+  /// 系列档案的改名是 `SeriesCastProfile.renameCharacter`，由调用方决定做不做。
+  int renameCharacter(String from, String to, {TtsCastCharacter? known}) {
+    if (from == to) return 0;
+    int renamed = 0;
+    for (int i = 0; i < lines.length; i++) {
+      final MangaScriptLine line = lines[i];
+      if (line.speaker != from) continue;
+      lines[i] = line.copyWith(speaker: to, source: TtsCastSource.user);
+      renamed++;
+    }
+    final TtsCastCharacter? gone = roster.remove(from) ?? known;
+    if (to != kTtsUnknown && to != kTtsNarrator) {
+      mergeCastRoster(roster, <TtsCastCharacter>[
+        TtsCastCharacter(
+          name: to,
+          aliases: <String>[from, ...?gone?.aliases],
+          gender: gone?.gender,
+          age: gone?.age,
+          description: gone?.description,
+        ),
+      ]);
+    }
+    voices.renameCharacter(from, to);
+    return renamed;
+  }
+
   List<MangaScriptLine> linesOnPage(int page) => <MangaScriptLine>[
     for (final MangaScriptLine l in lines)
       if (l.page == page) l,
@@ -665,6 +708,21 @@ class MangaAudioScript {
   /// 用于生成端实际念的文字与成品 cue 文本；AI 标注由 runner 接同一张表，有声书匹配仍看原文。单句
   /// 手动填写的念法（`say`）不替换。
   List<CastTextSubstitution> substitutions = const <CastTextSubstitution>[];
+
+  /// 这卷所属系列的角色表（`SeriesCastProfile.roster`，不随本文件落盘）：行上人名
+  /// 指代记的名字在系列里改了名时，靠它认出现在的条目。与 [substitutions] 一起由
+  /// [useSeriesText] 挂上。
+  Map<String, TtsCastCharacter> seriesRoster =
+      const <String, TtsCastCharacter>{};
+
+  /// 挂上所属系列里决定「念什么」的两样：用词替换表与解析人名指代用的角色表。
+  void useSeriesText({
+    required List<CastTextSubstitution> substitutions,
+    required Map<String, TtsCastCharacter> roster,
+  }) {
+    this.substitutions = substitutions;
+    seriesRoster = roster;
+  }
 
   /// 一句该用的声音：单句指定 → 本卷指派表叠在系列上（见
   /// [CastVoiceAssignment.resolveOver]）；null = 当前朗读声音。
@@ -731,10 +789,18 @@ class MangaAudioScript {
           for (int i = 0; i < old.length; i++)
             if (old[i].source == TtsCastSource.user) (index: i, line: old[i]),
         ];
+    // 判定出的人名指代是「这几个块的文字」的事实，与说话人怎么标无关：新标注里
+    // 同一句（行身份相同 = 页与块都没变）接着用，不用再花一次 AI 请求重判。
+    final Map<String, CastNameReferents> refsById = <String, CastNameReferents>{
+      for (final MangaScriptLine l in old)
+        if (l.nameRefs.isNotEmpty) l.lineId: l.nameRefs,
+    };
     final List<MangaScriptLine> merged = <MangaScriptLine>[];
     final Set<int> emitted = <int>{};
-    for (final MangaScriptLine ai in annotated) {
+    for (MangaScriptLine ai in annotated) {
       if (ai.page != page) continue;
+      final CastNameReferents? refs = refsById[ai.lineId];
+      if (refs != null && ai.nameRefs.isEmpty) ai = ai.copyWith(nameRefs: refs);
       int? owner;
       for (int u = 0; u < userLines.length; u++) {
         if (userLines[u].line.blocks.any(ai.blocks.contains)) {

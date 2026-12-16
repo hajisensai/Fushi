@@ -126,9 +126,13 @@ void main() {
         ),
       );
       // BUG-717 ③：静态段有 memo，改设置必须让缓存失效，否则拖完滑杆弹窗不跟。
-      final String key = RegExp(
-        r'memoKey\s*=\s*<Object>\[([^\]]+)\]',
-      ).firstMatch(dart)!.group(1)!;
+      final DartSource injection = DartSource(dart);
+      final String key = injection.code(
+        variableInitializerIn(
+          injection.body('buildPopupStaticSettingsJs'),
+          'memoKey',
+        ),
+      );
       expect(key, contains('prefs.popupInstantScrollWheelStep,'));
       expect(key, contains('prefs.popupInstantScrollTouchStep,'));
       expect(dart, contains('listEquals(cached.key, memoKey)'));

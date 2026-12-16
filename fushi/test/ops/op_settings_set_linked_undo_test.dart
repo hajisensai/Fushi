@@ -20,7 +20,12 @@ class _AppRef implements WidgetRef {
   _AppRef(this.model);
   final AppModel model;
   @override
-  T read<T>(ProviderListenable<T> provider) => model as T;
+  T read<T>(ProviderListenable<T> provider) {
+    if (provider == appProvider) return model as T;
+    if (provider == preferencesRepositoryProvider) return model.prefsRepo as T;
+    throw UnsupportedError('Unexpected provider: $provider');
+  }
+
   @override
   dynamic noSuchMethod(Invocation invocation) =>
       throw UnsupportedError('ref is not used by the settings.set undo');

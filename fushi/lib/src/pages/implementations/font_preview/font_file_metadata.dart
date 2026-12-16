@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/reader/font_variation_axes.dart';
 import 'package:path/path.dart' as p;
 
 /// 字形风格大类（字体库筛选用）。
@@ -9,7 +10,7 @@ enum FontStyleClass { serif, sansSerif, monospace }
 /// 字体文件里**读得出来**的元数据：格式、大小、字重、语言覆盖、风格大类。
 ///
 /// 只读 sfnt 表头与 `OS/2` / `post` / `fvar` 三张小表（随机读，不整文件载入——
-/// CJK 字体动辄 20 MB）。WOFF 的表按 zlib 解压后同样解析；WOFF2 是 Brotli 压缩，
+/// CJK 字体动辄 20 MB）；可变字体再读一次 `name` 表取各轴的名字。WOFF 的表按 zlib 解压后同样解析；WOFF2 是 Brotli 压缩，
 /// 这里不引入解码器，只给出格式与大小，其余字段为 null（UI 退回按名推断）。
 @immutable
 class FontFileMetadata {
@@ -18,6 +19,7 @@ class FontFileMetadata {
     required this.sizeBytes,
     this.weights = const <int>[],
     this.variableWeightRange,
+    this.axes = const <FontVariationAxis>[],
     this.faceCount = 1,
     this.japanese,
     this.simplifiedChinese,
@@ -34,6 +36,17 @@ class FontFileMetadata {
 
   /// 可变字体 `wght` 轴范围；null = 静态字体。
   final (int, int)? variableWeightRange;
+
+  /// `fvar` 表里的全部轴（含 `wght` 与隐藏轴），按表内顺序；静态字体为空。
+  /// TTC 取第 0 个子字体（`@font-face` 只加载它）。
+  final List<FontVariationAxis> axes;
+
+  /// 界面上可调的轴（见 [FontVariationAxis.adjustable]）：字重轴由阅读器的字重
+  /// 设置驱动，不在这里。
+  List<FontVariationAxis> get adjustableAxes => <FontVariationAxis>[
+    for (final FontVariationAxis axis in axes)
+      if (axis.adjustable) axis,
+  ];
 
   /// TTC 里的子字体数（其余格式恒 1）。
   final int faceCount;
@@ -228,6 +241,7 @@ FontFileMetadata _compose({
     sizeBytes: size,
     weights: sorted,
     variableWeightRange: facts?.variableWeightRange,
+    axes: facts?.axes ?? const <FontVariationAxis>[],
     faceCount: faceCount,
     japanese: facts?.japanese,
     simplifiedChinese: facts?.simplifiedChinese,
@@ -242,7 +256,6 @@ const int _tagWoff2 = 0x774F4632; // 'wOF2'
 const int _tagOs2 = 0x4F532F32; // 'OS/2'
 const int _tagPost = 0x706F7374; // 'post'
 const int _tagFvar = 0x66766172; // 'fvar'
-const int _tagWght = 0x77676874; // 'wght'
 const int _tagName = 0x6E616D65; // 'name'
 
 class _FontReader {
@@ -268,6 +281,8 @@ _SfntFacts? _factsOf(_TableReader? tables) {
     os2: tables(_tagOs2, 100),
     post: tables(_tagPost, 32),
     fvar: tables(_tagFvar, 4096),
+    // 只有可变字体才去读 name 表（轴名）；静态字体不多读这一张。
+    name: () => tables(_tagName, 1 << 18),
   );
 }
 
@@ -275,6 +290,7 @@ class _SfntFacts {
   const _SfntFacts({
     this.weight,
     this.variableWeightRange,
+    this.axes = const <FontVariationAxis>[],
     this.japanese,
     this.simplifiedChinese,
     this.traditionalChinese,
@@ -283,6 +299,7 @@ class _SfntFacts {
 
   final int? weight;
   final (int, int)? variableWeightRange;
+  final List<FontVariationAxis> axes;
   final bool? japanese;
   final bool? simplifiedChinese;
   final bool? traditionalChinese;
@@ -343,7 +360,12 @@ _TableReader? _openWoff(_FontReader reader) {
 
 /// `name` 表里家族名的首选记录：nameID 16 优先于 1；同一 nameID 内按
 /// Windows 英语(3/0x409) → 其余 Windows(3) → Unicode(0) → Mac(1) 排序。
-String? _preferredFamilyName(ByteData name) {
+String? _preferredFamilyName(ByteData name) =>
+    _preferredNameRecord(name, const <int>[16, 1]);
+
+/// `name` 表里 [nameIds]（按优先级从高到低）的首选记录；平台排序同上。
+/// 可变轴的名字（`fvar` 的 `axisNameID`）也走这里。
+String? _preferredNameRecord(ByteData name, List<int> nameIds) {
   if (name.lengthInBytes < 6) return null;
   final int count = name.getUint16(2);
   final int storage = name.getUint16(4);
@@ -355,7 +377,8 @@ String? _preferredFamilyName(ByteData name) {
     final int platformId = name.getUint16(rec);
     final int languageId = name.getUint16(rec + 4);
     final int nameId = name.getUint16(rec + 6);
-    if (nameId != 16 && nameId != 1) continue;
+    final int idRank = nameIds.indexOf(nameId);
+    if (idRank < 0) continue;
     final int platformRank = switch (platformId) {
       3 when languageId == 0x409 => 0,
       3 => 1,
@@ -364,7 +387,7 @@ String? _preferredFamilyName(ByteData name) {
       _ => -1,
     };
     if (platformRank < 0) continue;
-    final int rank = (nameId == 16 ? 0 : 10) + platformRank;
+    final int rank = idRank * 10 + platformRank;
     if (rank >= bestRank) continue;
     final int length = name.getUint16(rec + 8);
     final int start = storage + name.getUint16(rec + 10);
@@ -398,6 +421,7 @@ _SfntFacts _factsFromTables({
   required ByteData? os2,
   required ByteData? post,
   required ByteData? fvar,
+  ByteData? Function()? name,
 }) {
   int? weight;
   bool? japanese;
@@ -442,30 +466,75 @@ _SfntFacts _factsFromTables({
     }
   }
 
+  final List<FontVariationAxis> axes = _axesFromFvar(fvar, name);
   (int, int)? variable;
-  if (fvar != null && fvar.lengthInBytes >= 16) {
-    final int axesOffset = fvar.getUint16(4);
-    final int axisCount = fvar.getUint16(8);
-    final int axisSize = fvar.getUint16(10);
-    for (int i = 0; i < axisCount; i++) {
-      final int base = axesOffset + i * axisSize;
-      if (base + 16 > fvar.lengthInBytes) break;
-      if (fvar.getUint32(base) != _tagWght) continue;
-      final int min = (fvar.getInt32(base + 4) / 65536).round();
-      final int max = (fvar.getInt32(base + 12) / 65536).round();
-      if (min > 0 && max >= min) variable = (min, max);
-      break;
-    }
+  for (final FontVariationAxis axis in axes) {
+    if (axis.tag != kFontWeightAxisTag) continue;
+    final int min = axis.min.round();
+    final int max = axis.max.round();
+    if (min > 0 && max >= min) variable = (min, max);
+    break;
   }
 
   return _SfntFacts(
     weight: weight,
     variableWeightRange: variable,
+    axes: axes,
     japanese: japanese,
     simplifiedChinese: simplified,
     traditionalChinese: traditional,
     styleClass: style,
   );
+}
+
+/// `fvar` 的轴记录：tag(4) min(Fixed) default(Fixed) max(Fixed) flags(2) nameID(2)。
+/// 轴名从 [name]（惰性取 `name` 表）按 `axisNameID` 读；标签不合法（非 4 个可打印
+/// ASCII）或范围颠倒的记录丢弃——坏表不该让整份元数据读不出来。
+List<FontVariationAxis> _axesFromFvar(
+  ByteData? fvar,
+  ByteData? Function()? name,
+) {
+  if (fvar == null || fvar.lengthInBytes < 16) {
+    return const <FontVariationAxis>[];
+  }
+  final int axesOffset = fvar.getUint16(4);
+  final int axisCount = fvar.getUint16(8);
+  final int axisSize = fvar.getUint16(10);
+  if (axisSize < 20) return const <FontVariationAxis>[];
+  final List<FontVariationAxis> axes = <FontVariationAxis>[];
+  ByteData? nameTable;
+  bool nameLoaded = false;
+  for (int i = 0; i < axisCount; i++) {
+    final int base = axesOffset + i * axisSize;
+    if (base + 20 > fvar.lengthInBytes) break;
+    final String tag = String.fromCharCodes(<int>[
+      for (int b = 0; b < 4; b++) fvar.getUint8(base + b),
+    ]);
+    if (!isValidFontAxisTag(tag)) continue;
+    final double min = fvar.getInt32(base + 4) / 65536;
+    final double def = fvar.getInt32(base + 8) / 65536;
+    final double max = fvar.getInt32(base + 12) / 65536;
+    if (max < min) continue;
+    final int flags = fvar.getUint16(base + 16);
+    final int nameId = fvar.getUint16(base + 18);
+    if (!nameLoaded) {
+      nameLoaded = true;
+      nameTable = name?.call();
+    }
+    axes.add(
+      FontVariationAxis(
+        tag: tag,
+        min: min,
+        defaultValue: def.clamp(min, max).toDouble(),
+        max: max,
+        name: nameTable == null
+            ? null
+            : _preferredNameRecord(nameTable, <int>[nameId]),
+        hidden: flags & 0x0001 != 0,
+      ),
+    );
+  }
+  return axes;
 }
 
 // ── 按名推断（系统字体与读不出表的文件字体共用） ──────────────────────────────

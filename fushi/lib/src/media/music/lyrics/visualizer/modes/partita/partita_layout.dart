@@ -15,6 +15,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
+import 'package:fushi/src/utils/content_text_direction.dart';
 
 // ---------------------------------------------------------------------------
 // 参数
@@ -600,11 +601,6 @@ class PartitaBlockGeometry {
   }
 }
 
-final RegExp _rtlChars = RegExp(r'[֐-ࣿיִ-﷿ﹰ-﻿]');
-
-/// 粗判 RTL（阿拉伯文 / 希伯来文 / 维吾尔文…），folia `resolveLyricTextDirection`。
-bool partitaIsRtl(String text) => _rtlChars.hasMatch(text);
-
 /// 排行框。[widths] 是每行各显示词测得的宽（px）。列居中，行逐个向下、行内水平居中。
 PartitaBlockGeometry layoutPartitaBlock({
   required List<PartitaRowPlan> rows,
@@ -624,7 +620,7 @@ PartitaBlockGeometry layoutPartitaBlock({
   for (int r = 0; r < rows.length; r++) {
     final PartitaRowPlan row = rows[r];
     final List<double> w = widths[r];
-    final bool isRtl = partitaIsRtl(
+    final bool isRtl = isRtlContent(
       row.displayWords.map((LyricVisualizerWord x) => x.text).join(' '),
     );
     rtl.add(isRtl);

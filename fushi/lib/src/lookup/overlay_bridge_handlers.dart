@@ -17,6 +17,7 @@ import 'package:fushi_engine/mining/sentence_audio_format.dart'
     show SentenceAudioFormat;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
+import 'package:fushi/src/dictionary/dict_script_storage.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_frame.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
@@ -88,6 +89,7 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     // 必须与各平台的原生 deferred 路由和 Dart 分发一致，见 overlay_popup_bridge_host_test。
     PopupBridge.resolveWordAudio ||
     PopupBridge.queryLocalAudio ||
+    PopupBridge.dictStorage ||
     PopupBridge.getDictAsset ||
     PopupBridge.listWordAudioSources ||
     PopupBridge.favoriteEntry ||
@@ -117,6 +119,7 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.popupHostScroll ||
     PopupBridge.popupSelectionChanged ||
     PopupBridge.popupContentResized ||
+    PopupBridge.copySentence ||
     PopupBridge.appendSentence ||
     PopupBridge.setSentenceContext ||
     PopupBridge.clearSentenceDraft ||
@@ -183,6 +186,18 @@ bool maybeHandleOverlayDeferredBridge({
         _resolveBridgeValue(message, resolveBridge, () {
           final Object? args = message['args'];
           return dictAssetBridgeReply(
+            args is List && args.isNotEmpty ? args.first : null,
+          );
+        }, fallback: null),
+      );
+      return true;
+    // 词典自带脚本的 localStorage（拍板台 c3n-b6Qmjg）：与 app 内弹窗同一个出口
+    // [dictStorageBridgeReply]。
+    case PopupBridge.dictStorage:
+      unawaited(
+        _resolveBridgeValue(message, resolveBridge, () {
+          final Object? args = message['args'];
+          return dictStorageBridgeReply(
             args is List && args.isNotEmpty ? args.first : null,
           );
         }, fallback: null),
@@ -748,6 +763,7 @@ Future<Map<String, Object?>> _mineEntry(
   final ({String path, Directory dir})? audio =
       await prepareOverlaySentenceAudio(
         sentenceAudio,
+        repo: repo,
         fields: fields,
         audioFormat: audioFormat,
       );
@@ -799,7 +815,7 @@ Future<Map<String, Object?>> _mineEntry(
 ///
 /// - 失败：`described.message` 是 [describeMineOutcome] 算出的原因。BUG-1908：app 外的裸浮窗连
 ///   Flutter toast 都没有（FushiToast 在拿不到 Overlay 时直接 return），此前失败就是纯静默。
-/// - 成功但结果带了提示（[MineOutcome.notice]，如「保存到」被主机退回默认）：只回这句提示，
+/// - 成功但结果带了提示（[mineOutcomeNoticeText]，如「保存到」被主机退回默认）：只回这句提示，
 ///   浮窗的 ➕→✓ 已经表达了成功。这条路径宿主不弹结果 toast，提示不回浮窗就无处可见（BUG-4287）。
 Map<String, Object?> overlayMineReply(
   MineOutcome outcome,
@@ -815,7 +831,9 @@ Map<String, Object?> overlayMineReply(
   final MinePopupResult reply = described.success
       ? MinePopupResult.mined(outcome)
       : MinePopupResult.failed(outcome, message: described.message);
-  final String? hint = described.success ? outcome.notice : described.message;
+  final String? hint = described.success
+      ? mineOutcomeNoticeText(outcome)
+      : described.message;
   return <String, Object?>{
     ...reply.toJson(),
     if (hint != null && hint.isNotEmpty) 'message': hint,
@@ -1309,8 +1327,10 @@ Future<Map<String, Object?>> _updateEntry(
   final ({String path, Directory dir})? audio =
       await prepareOverlaySentenceAudio(
         sentenceAudio,
+        repo: repo,
         fields: fields,
         audioFormat: audioFormat,
+        into: ExistingNoteTarget.note(noteId),
       );
   final MineOutcome outcome;
   try {
@@ -1364,11 +1384,13 @@ Future<void> _resolveBridgeValue(
 ///
 /// [fields] 是这次制卡的字段：查词卡「调整句子音频」面板拖出的起止偏移（或高级制卡的
 /// 「不要句子音频」）作为 [MiningRequestOverrides] 随它而来（拍板
-/// design-cross-app-audio-trim-ui）。
+/// design-cross-app-audio-trim-ui）。[into] = 这次覆写的那条现存笔记（新建不给）。
 Future<({String path, Directory dir})?> prepareOverlaySentenceAudio(
   Future<CrossAppAudioSnapshot?>? snapshot, {
+  required BaseAnkiRepository repo,
   required SentenceAudioFormat audioFormat,
   Map<String, String> fields = const <String, String>{},
+  ExistingNoteTarget? into,
 }) async {
   if (snapshot == null) return null;
   try {
@@ -1378,6 +1400,8 @@ Future<({String path, Directory dir})?> prepareOverlaySentenceAudio(
       taken,
       overrides: MiningRequestOverrides.readFrom(fields),
       audioFormat: audioFormat,
+      repo: repo,
+      into: into,
     );
   } on Exception catch (error, stack) {
     // 句子音频是附加项：取不到要留痕，但不能让整张卡制不出来。

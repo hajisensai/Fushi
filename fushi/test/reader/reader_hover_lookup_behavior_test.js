@@ -7,13 +7,19 @@ const { installEventBridge } = require('../helpers/webview_event_bridge_fake.js'
 const source = engineFile('selection');
 const window = { CSS: {}, getSelection: () => null };
 installEventBridge(window);
+// 夹具里每个词各占一个段落、段内只有这一个文本节点：树遍历器前后都走不到别的文本节点。
+// 词首回退（BUG-6169 contractionHeadStart → scanCharStep）在节点头尾会跨相邻文本节点找撇号，
+// 走的是生产的 createWalker（document.createTreeWalker + NodeFilter），这里照浏览器契约给。
 const document = { elementFromPoint: () => null, createRange: () => ({
   setStart() {}, setEnd() {}, getClientRects: () => [],
+}), createTreeWalker: (root) => ({
+  root, currentNode: root, nextNode: () => null, previousNode: () => null,
 }) };
+const NodeFilter = { SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2, FILTER_SKIP: 3 };
 // 浏览器全局 Node：highlightSelection 自 BUG-3665（d71855469d）起经 isVerticalTextNode 读 Node.TEXT_NODE。
-vm.runInNewContext(source, { window, document, Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 }, CSS: { highlights: { set() {}, delete() {} } }, Highlight: function() {} });
+vm.runInNewContext(source, { window, document, Node: { ELEMENT_NODE: 1, TEXT_NODE: 3 }, NodeFilter, CSS: { highlights: { set() {}, delete() {} } }, Highlight: function() {} });
 const s = window.fushiSelection;
-const text = (textContent) => ({ textContent, parentElement: { closest: () => null } });
+const text = (textContent) => ({ nodeType: 3, textContent, parentElement: { closest: () => null } });
 let hit, lookups = 0;
 s.getCharacterAtPoint = () => hit;
 s.hideSelectionHandles = () => {};

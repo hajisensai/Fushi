@@ -1622,6 +1622,28 @@ window.fushiSelection = {
   isScanBoundary: function(char) {
     return this.isScanWhitespace(char) || this.isScanStop(char);
   },
+  // BUG-6204：HTML 里会被折成一个空格的空白（white-space: normal / nowrap 下的空格、
+  // 制表、源码换行）在前向扫描里按**一个词间空格**处理。EPUB 源文件常把段落硬换行
+  // （Gutenberg 每 70 字一行；`well-` 换行 `known`），屏幕上是一个空格，DOM 文本里却是
+  // `\n`——而 `\n` 在 scanDelimiters 里，前向扫描一撞上就停：`look` 换行 `forward to`
+  // 只查到 look，`well-` 换行 `known` 只查到 well。pre / pre-wrap / pre-line 等保留换行
+  // 的上下文里换行是真的断行，仍是终点；拿不到计算样式时按旧规则（保守）。与
+  // assets/popup/selection.js 的同名谓词一致；引擎的 reflow_spaced_text 再把空白串折成一个
+  // 空格、把 `well- known` 拼回 well-known。
+  collapsibleWhitespacePattern: /^[ \t\n\r\f]$/,
+  collapsesSegmentBreaks: function(node) {
+    var element = node && node.parentElement;
+    var style = element && window.getComputedStyle ? window.getComputedStyle(element) : null;
+    if (!style) return false;
+    if (style.whiteSpaceCollapse) return style.whiteSpaceCollapse === 'collapse';
+    return style.whiteSpace === 'normal' || style.whiteSpace === 'nowrap';
+  },
+  // [content] 从 [offset] 起的折叠空白串终点（不含）；[offset] 处不是可折叠空白时 = offset。
+  collapsibleWhitespaceEnd: function(content, offset) {
+    var end = offset;
+    while (end < content.length && this.collapsibleWhitespacePattern.test(content[end])) end++;
+    return end;
+  },
   // BUG-3664：点词时「回退到词首」的终点。除了 [isScanBoundary]，还要停在**词内连字符**
   // 上：`time-blackened` 点 blackened，旧逻辑跨过 `-` 一路退到 time 的 t，把
   // 「time-blackened oak…」交给引擎，词典里没有复合词就只匹配出前半截 time
@@ -1657,6 +1679,7 @@ window.fushiSelection = {
   // **只作用于前向扫描，不动词首回退**：回退跨撇号会把法语/意大利语省音写法
   // （l’homme、dell’arte）的锚点从 homme 拖回 l’，反而查不到 homme。前向跨过是纯
   // 增益——scan_candidates 会生成 don’t / don’ / don 三级前缀，短词不会被挤掉。
+  // 例外：英语缩合形的固定后半截（don’t 的 t）由 [contractionHeadStart] 退回词首（BUG-6169）。
   //
   // 撇号集里四个码点的**角色不同**，别当成一视同仁的白名单：
   //   ' U+0027 / ‘ U+2018 / ’ U+2019 —— 都在 scanDelimiters 里，是真正被本判据
@@ -1714,6 +1737,63 @@ window.fushiSelection = {
   // BUG-4622：OCR 每个字格是独立文本节点，词内撇号的两侧字母可能在相邻字格。
   // 只在同一 OCR 块内补齐上下文，再复用小说的字符判据；空白缝、块界仍然阻断。
   // 不改变词首回退：小说点击 l'homme 的 h 也从 homme 开始，漫画保持同一语义。
+  // BUG-6169：点英语缩合形撇号**后半截**（don’t 的 t、it’s 的 s、they’re 的 re）时，
+  // 词首回退停在撇号上（回退刻意不跨撇号：l’homme 点 homme 必须从 homme 起查），查询串
+  // 成了 "t …" / "s …"，命中字母 T / S 的词条。英语缩合 / 所有格的后半截只有一小撮固定
+  // 写法（s t d m re ve ll），法语 / 意大利语省音的后半截是实词（homme / il / est / arte），
+  // 不会落进这张表——后半截在表里、撇号两侧都是空格分词类字母时，起点退到撇号前那个词的
+  // 词首（可连退：shouldn’t’ve 的 ve -> shouldn）。与 assets/popup/selection.js 的同名谓词、
+  // lib/src/lookup/latin_word_lookup.dart 的 backOverContractionTails 一致。
+  //
+  // 与词首回退同样跨相邻文本节点（漫画 OCR 每个字格一个文本节点，DON’T 的 T 自成一个
+  // 节点）：[scanCharStep] 在同一个 [findParagraph] 容器内按文档序走一个字，遇被跳过的
+  // 空白缝即停（与 [tokenStartBeforeNode] 同口径）。[start] 是已回退好的词首 {node, offset}。
+  contractionTailPattern: /^(?:s|t|d|m|re|ve|ll)$/i,
+  scanCharStep: function(pos, forward) {
+    var content = pos.node.textContent;
+    if (forward ? pos.offset + 1 < content.length : pos.offset > 0) {
+      return { node: pos.node, offset: pos.offset + (forward ? 1 : -1) };
+    }
+    var container = this.findParagraph(pos.node);
+    if (!container) return null;
+    var walker = this.createWalker(container);
+    walker.currentNode = pos.node;
+    var current = pos.node;
+    for (var guard = 0; guard < 64; guard++) {
+      var next = forward ? walker.nextNode() : walker.previousNode();
+      if (!next) return null;
+      if (forward ? this.hasSkippedWhitespaceBetween(current, next)
+                  : this.hasSkippedWhitespaceBetween(next, current)) return null;
+      var length = next.textContent.length;
+      if (length > 0) return { node: next, offset: forward ? 0 : length - 1 };
+      current = next;
+    }
+    return null;
+  },
+  contractionHeadStart: function(start) {
+    var self = this;
+    var charAt = function(pos) { return pos ? pos.node.textContent[pos.offset] : undefined; };
+    for (var guard = 0; guard < 8; guard++) {
+      var apostrophe = this.scanCharStep(start, false);
+      if (!apostrophe || !this.intraWordApostrophePattern.test(charAt(apostrophe) || '')) break;
+      var head = this.scanCharStep(apostrophe, false);
+      if (!head || !this.isSpaceDelimitedLetter(charAt(head))) break;
+      var tail = '';
+      var cursor = start;
+      while (cursor && self.isSpaceDelimitedLetter(charAt(cursor)) && tail.length < 3) {
+        tail += charAt(cursor);
+        cursor = this.scanCharStep(cursor, true);
+      }
+      if (!this.contractionTailPattern.test(tail)) break;
+      for (var back = this.scanCharStep(head, false);
+           back && !this.isTokenStartBoundary(charAt(back));
+           back = this.scanCharStep(head, false)) {
+        head = back;
+      }
+      start = head;
+    }
+    return start;
+  },
   isIntraWordApostropheAt: function(node, index) {
     var content = node.textContent;
     if (!this.intraWordApostrophePattern.test(content[index] || '')) return false;
@@ -3185,11 +3265,12 @@ window.fushiSelection = {
       while (startOffset > 0 && !this.isTokenStartBoundary(hitContent[startOffset - 1])) {
         startOffset--;
       }
+      var tokenStart = { node: startNode, offset: startOffset };
       if (startOffset === 0) {
         var crossed = this.tokenStartBeforeNode(startNode);
-        if (crossed) return crossed;
+        if (crossed) tokenStart = crossed;
       }
-      return { node: startNode, offset: startOffset };
+      return this.contractionHeadStart(tokenStart);
     }
     if (startNode && startNode.nodeType === Node.TEXT_NODE) {
       var segment = this.rubySegmentOf(startNode, new Map());
@@ -3296,6 +3377,7 @@ window.fushiSelection = {
     while (text.length < maxLength && scanNode) {
       var content = scanNode.textContent;
       var start = scanOffset;
+      var collapsible = null;
       while (scanOffset < content.length && text.length < maxLength) {
         var char = content[scanOffset];
         // BUG-2056：词内撇号先于终点判定跨过去（don’t 不被截成 don）。
@@ -3312,6 +3394,20 @@ window.fushiSelection = {
           if (period === 'continue') continue;
           endedOnAbbreviationPeriod = true;
           break;
+        }
+        // BUG-6204：折叠上下文里的空白串（含源码换行）是一个词间空格。
+        var runEnd = this.collapsibleWhitespaceEnd(content, scanOffset);
+        if (runEnd > scanOffset) {
+          if (collapsible === null) collapsible = this.collapsesSegmentBreaks(scanNode);
+          if (collapsible) {
+            var after = content[runEnd];
+            if (scanOffset === start || after === undefined ||
+                this.isScanWhitespace(after) || this.isScanStop(after)) break;
+            var runStop = Math.min(runEnd, scanOffset + maxLength - text.length);
+            text += content.slice(scanOffset, runStop);
+            scanOffset = runStop;
+            continue;
+          }
         }
         if (this.isScanStop(char)) break;
         // BUG-1773：空白只当**同一文本节点内**的词间连接符跨过去，且只跨一个：
@@ -3434,6 +3530,23 @@ window.fushiSelection = {
     if (!Number.isInteger(mangaPageIndex) || mangaPageIndex < 0) {
       mangaPageIndex = null;
     }
+    // 被点字在整句（data-manga-sentence）里的 UTF-16 下标 = 块在整句里的起点 + 字格在块
+    // 文本里的起点 + 文本节点内偏移。宿主据此把整句（一整段 OCR 常是多句）截成含被点字的
+    // 那一句 / 前后各一句。块没有字格（无 data-utf16-start）或块不在整句里（注音块）时
+    // 为 null，宿主保持整句。
+    var mangaSentenceTapOffset = null;
+    var tapCharElement = startElement && startElement.closest
+      ? startElement.closest('.ocr-char') : null;
+    var blockOffsetAttr = mangaSentenceElement
+      ? mangaSentenceElement.getAttribute('data-manga-sentence-offset') : null;
+    var charStartAttr = tapCharElement
+      ? tapCharElement.getAttribute('data-utf16-start') : null;
+    if (blockOffsetAttr !== null && charStartAttr !== null) {
+      var tapOffset = Number(blockOffsetAttr) + Number(charStartAttr) + startOffset;
+      if (Number.isInteger(tapOffset) && tapOffset >= 0) {
+        mangaSentenceTapOffset = tapOffset;
+      }
+    }
     var mangaGroupNumber = mangaGroup !== null ? Number(mangaGroup) : null;
     if (!Number.isInteger(mangaGroupNumber) || mangaGroupNumber < 0) {
       mangaGroupNumber = null;
@@ -3517,7 +3630,8 @@ window.fushiSelection = {
       // Sentence group of the hit OCR block. The host maps it back to the
       // page's OCR blocks to get the sentence rect in source-image space
       // (card-image cropping); the viewport rect above cannot provide that.
-      mangaSentenceGroup: mangaGroupNumber
+      mangaSentenceGroup: mangaGroupNumber,
+      mangaSentenceTapOffset: mangaSentenceTapOffset
     };
     // ssJjbvbAbs：起点吸附到 ruby 组首、被点的字在后面时，同时带上从被点字起扫的整份 payload
     // （同一套字段，偏移 / 振假名 / 句子都按那个起点算）与被点字在 text 里的 UTF-16 下标——与宿主

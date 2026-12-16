@@ -665,7 +665,7 @@ void main() {
           (
             MangaAnnotateRequest request,
             MangaAnnotateTaskSink sink,
-            bool Function() isCancelled,
+            Future<void> cancelled,
           ) => Completer<MangaAnnotateRunSummary>().future,
       blocker: (String bookKey) =>
           mangaVolumeImportBlocker(bookKey, packages: packages),

@@ -1,18 +1,23 @@
-// ArchiveUnpacker：导入链路唯一的解包点的口令流程。zip / 7z 用真 7-Zip 打包的加密夹具
-// （packages/fushi_compute/test/fixtures/archive，口令 `fushi-pw`）走真原生库；RAR 走注入的
-// 假 7-Zip 进程。
+// ArchiveUnpacker：导入链路唯一的解包点的口令流程，全部走真原生库。zip / 7z 用真 7-Zip 打包
+// 的加密夹具（packages/fushi_compute/test/fixtures/archive，口令 `fushi-pw`）；RAR 用真 RAR
+// 3.00 / 3.93 / 4.20 / 7.x 打的包（同目录 rar/，来源见那里的 README.md）与测试里现拼的
+// 最小 RAR5（support/minimal_rar5.dart）。
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
+
+import '../../support/minimal_rar5.dart';
 
 const String _fixtures = '../fushi_compute/test/fixtures/archive';
 const String _password = 'fushi-pw';
 
 String _fixture(String name) => p.join(_fixtures, name);
+
+String _rar(String name) => p.join(_fixtures, 'rar', name);
 
 /// 记录调用的口令来源：[answers] 依次作答（null = 取消）。
 final class _ScriptedPasswords implements ArchivePasswordProvider {
@@ -44,8 +49,7 @@ final class _ScriptedPasswords implements ArchivePasswordProvider {
   Future<String?> remembered(String fingerprint) async => saved[fingerprint];
 }
 
-Future<void> main() async {
-  final String? realSevenZip = await SevenZipLocator().find();
+void main() {
   late Directory tmp;
 
   setUp(() => tmp = Directory.systemTemp.createTempSync('archive_unpacker_'));
@@ -271,416 +275,488 @@ Future<void> main() async {
     expectNoStagingLeft();
   });
 
-  group('RAR（7-Zip 命令行）', () {
-    late File rar;
-    setUp(() {
-      rar = File(p.join(tmp.path, 'book.rar'))
-        ..writeAsBytesSync(<int>[0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0]);
+  group('RAR（原生库）', () {
+    Matcher failsWith(ArchiveUnpackFailure failure) => throwsA(
+      isA<ArchiveUnpackException>().having(
+        (ArchiveUnpackException e) => e.failure,
+        'failure',
+        failure,
+      ),
+    );
+
+    test('RAR 3（LZSS / PPMd / 固实）、RAR 5、RAR 7 明文包不问口令', () async {
+      final _ScriptedPasswords passwords = _ScriptedPasswords(
+        <ArchivePasswordAnswer?>[],
+      );
+      final Map<String, (int, String)> cases = <String, (int, String)>{
+        'compressed_text_rar300.rar': (1, 'text.txt'),
+        'ppmd_lorem_rar300.rar': (1, 'lorem_127k.txt'),
+        'solid_rar300.rar': (3, 'bigtext_64k.bin'),
+        'm3_default.rar': (1, 'bigtext_64k.bin'),
+        'rar723_unix_defaults.rar': (2, 'first.txt'),
+      };
+      for (final MapEntry<String, (int, String)> c in cases.entries) {
+        final String out = p.join(tmp.path, c.key);
+        final ArchiveUnpackResult result = await ArchiveUnpacker(
+          passwords: passwords,
+        ).extract(_rar(c.key), intoDir: out);
+        expect(result.encrypted, isFalse, reason: c.key);
+        expect(result.files, c.value.$1, reason: c.key);
+        expect(File(p.join(out, c.value.$2)).existsSync(), isTrue);
+      }
+      expect(
+        File(
+          p.join(tmp.path, 'solid_rar300.rar', 'hello.txt'),
+        ).readAsStringSync(),
+        'Hello, RAR 3.x fixture world.\n',
+      );
+      expect(passwords.asked, isEmpty);
+      expectNoStagingLeft();
     });
 
-    const String listing =
-        'Path = book.rar\n'
-        'Type = Rar5\n\n'
-        '----------\n'
-        'Path = pages\\001.png\n'
-        'Folder = -\n'
-        'Size = 3\n'
-        'Attributes = A\n'
-        'Alternate Stream = -\n'
-        'Encrypted = +\n'
-        'Symbolic Link = \n'
-        'Hard Link = \n'
-        'Copy Link = \n';
-
-    // 两种口令通道：标准输入（Windows 缺省，口令不进命令行）与 `-p`（类 Unix）。
-    for (final bool viaStdin in <bool>[true, false]) {
-      final String mode = viaStdin ? '标准输入' : '-p';
-
-      /// 这次调用给 7-Zip 的口令（没给返回 null）。
-      String? passwordOf(List<String> args, String? stdin) {
-        if (viaStdin) {
-          expect(
-            args.where((String a) => a.startsWith('-p')),
-            isEmpty,
-            reason: '口令经标准输入时命令行里不能出现 -p',
-          );
-          expect(stdin, isNotNull);
-          expect(stdin, endsWith('\n'));
-          final String line = stdin!.substring(0, stdin.length - 1);
-          return line.isEmpty ? null : line;
-        }
-        expect(stdin, isNull);
-        final String flag = args.firstWhere((String a) => a.startsWith('-p'));
-        return flag == '-p-' ? null : flag.substring(2);
-      }
-
-      test('条目表加密：问口令，错了重问，口令经$mode传给 7-Zip', () async {
-        final List<List<String>> calls = <List<String>>[];
-        final List<String?> given = <String?>[];
-        final ArchiveUnpacker unpacker = ArchiveUnpacker(
-          sevenZipOverride: 'fake-7z',
-          passwordViaStdin: viaStdin,
-          passwords: _ScriptedPasswords(<ArchivePasswordAnswer?>[
-            const ArchivePasswordAnswer('nope'),
-            const ArchivePasswordAnswer(_password),
-          ]),
-          runProcess: (String exe, List<String> args, {String? stdin}) async {
-            calls.add(args);
-            final String? password = passwordOf(args, stdin);
-            given.add(password);
-            // 包名前有 `--`：`-` 开头的包名不会被当成开关。
-            expect(args[args.length - 2], '--');
-            expect(args.last, rar.path);
-            if (args.first == 'l') {
-              return password == _password
-                  ? ProcessResult(1, 0, listing, '')
-                  : ProcessResult(
-                      1,
-                      2,
-                      '',
-                      'ERROR: book.rar : Can not open encrypted archive. Wrong password?',
-                    );
-            }
-            final String outDir = args
-                .firstWhere((String a) => a.startsWith('-o'))
-                .substring(2);
-            File(p.join(outDir, 'pages', '001.png'))
-              ..createSync(recursive: true)
-              ..writeAsStringSync('png');
-            return ProcessResult(1, 0, '', '');
-          },
-        );
-        final String out = p.join(tmp.path, 'out');
-        final ArchiveUnpackResult result = await unpacker.extract(
-          rar.path,
-          intoDir: out,
-          includeExtensions: <String>{'.png'},
-        );
-        expect(result.files, 1);
-        expect(File(p.join(out, 'pages', '001.png')).existsSync(), isTrue);
-        expect(calls.map((List<String> c) => c.first), <String>[
-          'l', // 不带口令：列不出
-          'l', // 错口令
-          'l', // 对口令
-          'x',
-        ]);
-        expect(given, <String?>[null, 'nope', _password, _password]);
-        expect(calls.last, contains('-ir!*.png'));
-      });
-
-      test('条目内容加密（$mode）：清单不带口令就能读，解压报口令错就重问', () async {
-        int extractCalls = 0;
+    for (final (String name, String member, String text)
+        in <(String, String, String)>[
+          ('rar4_password.rar', 'file1.txt', 'file1\n'),
+          ('rar4_header_encrypted.rar', 'file1.txt', 'file1\n'),
+          ('password_aes.rar', 'hello.txt', 'Hello, RAR 5.0 fixture world.\n'),
+          (
+            'header_encrypted.rar',
+            'hello.txt',
+            'Hello, RAR 5.0 fixture world.\n',
+          ),
+        ]) {
+      test('$name：错口令提示后重试，对了解开并按指纹记住', () async {
         final _ScriptedPasswords passwords =
             _ScriptedPasswords(<ArchivePasswordAnswer?>[
-              const ArchivePasswordAnswer('nope'),
-              const ArchivePasswordAnswer(_password),
+              const ArchivePasswordAnswer('wrong'),
+              const ArchivePasswordAnswer('password', remember: true),
             ]);
-        final ArchiveUnpacker unpacker = ArchiveUnpacker(
-          sevenZipOverride: 'fake-7z',
-          passwordViaStdin: viaStdin,
+        final String out = p.join(tmp.path, 'out');
+        final ArchiveUnpackResult result = await ArchiveUnpacker(
           passwords: passwords,
-          runProcess: (String exe, List<String> args, {String? stdin}) async {
-            final String? password = passwordOf(args, stdin);
-            if (args.first == 'l') return ProcessResult(1, 0, listing, '');
-            extractCalls++;
-            if (password != _password) {
-              return ProcessResult(
-                1,
-                2,
-                'ERROR: Wrong password : pages\\001.png',
-                '',
-              );
-            }
-            final String outDir = args
-                .firstWhere((String a) => a.startsWith('-o'))
-                .substring(2);
-            File(p.join(outDir, '001.png')).writeAsStringSync('png');
-            return ProcessResult(1, 0, '', '');
-          },
-        );
-        await unpacker.extract(rar.path, intoDir: p.join(tmp.path, 'out'));
-        expect(extractCalls, 2);
+        ).extract(_rar(name), intoDir: out);
+        expect(result.encrypted, isTrue);
+        expect(result.files, 1);
+        expect(File(p.join(out, member)).readAsStringSync(), text);
         expect(
-          passwords.asked.map((ArchivePasswordRequest r) => r.attempt),
-          <int>[0, 1],
+          passwords.asked.map((ArchivePasswordRequest r) => r.previousWrong),
+          <bool>[false, true],
         );
+        expect(passwords.saved.values.single, 'password');
         expectNoStagingLeft();
+
+        // 记住的口令下次直接用，不再问。
+        final _ScriptedPasswords again = _ScriptedPasswords(
+          <ArchivePasswordAnswer?>[],
+          saved: passwords.saved,
+        );
+        await ArchiveUnpacker(
+          passwords: again,
+        ).extract(_rar(name), intoDir: p.join(tmp.path, 'again'));
+        expect(again.asked, isEmpty);
       });
     }
 
-    test('找不到 7-Zip → toolMissing', () async {
-      await expectLater(
-        ArchiveUnpacker(
-          sevenZipOverride: '',
-        ).extract(rar.path, intoDir: p.join(tmp.path, 'out')),
-        throwsA(
-          isA<ArchiveUnpackException>().having(
-            (ArchiveUnpackException e) => e.failure,
-            'failure',
-            ArchiveUnpackFailure.toolMissing,
-          ),
-        ),
-      );
+    test('加密 RAR 没有口令来源 → passwordRequired，用户取消 → passwordCancelled', () async {
+      for (final String name in <String>[
+        'rar4_password.rar',
+        'header_encrypted.rar',
+      ]) {
+        await expectLater(
+          ArchiveUnpacker(
+            passwords: const StoredOnlyArchivePasswords(),
+          ).extract(_rar(name), intoDir: p.join(tmp.path, 'out')),
+          failsWith(ArchiveUnpackFailure.passwordRequired),
+        );
+        await expectLater(
+          ArchiveUnpacker(
+            passwords: _ScriptedPasswords(<ArchivePasswordAnswer?>[null]),
+          ).extract(_rar(name), intoDir: p.join(tmp.path, 'out')),
+          failsWith(ArchiveUnpackFailure.passwordCancelled),
+        );
+      }
+      expect(Directory(p.join(tmp.path, 'out')).existsSync(), isFalse);
+      expectNoStagingLeft();
     });
 
-    test('RAR5 空 Symbolic Link / Hard Link 放行，非空符号链接、备用流与越界硬链接拒收', () async {
-      ArchiveUnpacker unpackerWithListing(String listOutput) => ArchiveUnpacker(
-        sevenZipOverride: 'fake-7z',
-        runProcess: (String exe, List<String> args, {String? stdin}) async {
-          if (args.first == 'l') return ProcessResult(1, 0, listOutput, '');
-          final String outDir = args
-              .firstWhere((String a) => a.startsWith('-o'))
-              .substring(2);
-          File(p.join(outDir, 'game', 'game.exe'))
-            ..createSync(recursive: true)
-            ..writeAsStringSync('mz');
-          return ProcessResult(1, 0, '', '');
-        },
-      );
+    test(
+      'RAR 分卷（.partN.rar / .rar + .r00）：从第一卷解开；后续卷 / 缺卷报 missingVolume',
+      () async {
+        final Map<String, List<String>> sets = <String, List<String>>{
+          'rar5': <String>[
+            'multivol.part1.rar',
+            'multivol.part2.rar',
+            'multivol.part3.rar',
+          ],
+          'rar3-part': <String>[
+            'multivol_newnaming_rar300.part01.rar',
+            'multivol_newnaming_rar300.part02.rar',
+          ],
+          'rar3-old': <String>[
+            'multivol_oldnaming_rar300.rar',
+            'multivol_oldnaming_rar300.r00',
+          ],
+        };
+        for (final MapEntry<String, List<String>> set in sets.entries) {
+          final Directory src = Directory(p.join(tmp.path, set.key))
+            ..createSync();
+          for (final String name in set.value) {
+            File(_rar(name)).copySync(p.join(src.path, name));
+          }
+          final String first = p.join(src.path, set.value.first);
+          final String last = p.join(src.path, set.value.last);
+          final ArchiveUnpackResult result = await ArchiveUnpacker().extract(
+            first,
+            intoDir: p.join(src.path, 'out'),
+          );
+          expect(result.files, 1, reason: set.key);
+          await expectLater(
+            ArchiveUnpacker().extract(last, intoDir: p.join(src.path, 'later')),
+            failsWith(ArchiveUnpackFailure.missingVolume),
+            reason: '${set.key} 给了后续卷',
+          );
+          File(last).deleteSync();
+          await expectLater(
+            ArchiveUnpacker().extract(first, intoDir: p.join(src.path, 'cut')),
+            failsWith(ArchiveUnpackFailure.missingVolume),
+            reason: '${set.key} 缺最后一卷',
+          );
+        }
+      },
+    );
 
-      const String safeListing =
-          'Path = game.rar\nType = Rar5\n\n----------\n'
-          'Path = game\\game.exe\nFolder = -\nSize = 2\nAttributes = A\n'
-          'Alternate Stream = -\nEncrypted = -\n'
-          'Symbolic Link = \nHard Link = \nCopy Link = \n\n'
-          'Path = game\\dup.exe\nFolder = -\nSize = 2\nAttributes = A\n'
-          'Alternate Stream = -\nEncrypted = -\n'
-          'Symbolic Link = \nHard Link = game\\game.exe\nCopy Link = \n';
-      final String out = p.join(tmp.path, 'safe_out');
-      final ArchiveUnpackResult result = await unpackerWithListing(
-        safeListing,
-      ).extract(rar.path, intoDir: out);
-      expect(result.files, 1);
-      expect(File(p.join(out, 'game', 'game.exe')).existsSync(), isTrue);
-
-      for (final String unsafeField in <String>[
-        'Symbolic Link = ..\\secret.txt',
-        'Alternate Stream = +',
-        'Hard Link = ..\\outside.txt',
-        'Copy Link = /etc/passwd',
-      ]) {
-        final String badListing =
-            'Path = bad.rar\nType = Rar5\n\n----------\n'
-            'Path = game\\bad.exe\nFolder = -\nSize = 2\nAttributes = A\n'
-            'Alternate Stream = -\nEncrypted = -\n'
-            'Symbolic Link = \nHard Link = \nCopy Link = \n'
-            '$unsafeField\n';
-        await expectLater(
-          unpackerWithListing(
-            badListing,
-          ).extract(rar.path, intoDir: p.join(tmp.path, 'bad_out')),
-          throwsA(
-            isA<ArchiveUnpackException>().having(
-              (ArchiveUnpackException e) => e.failure,
-              'failure',
-              ArchiveUnpackFailure.unsafeEntry,
-            ),
-          ),
-          reason: unsafeField,
+    test('非 ASCII 路径照原样解出；只解指定扩展名；超限 → tooLarge', () async {
+      final File rar = File(p.join(tmp.path, 'pages.rar'))
+        ..writeAsBytesSync(
+          buildStoredRar5(<String, List<int>>{
+            '测试游戏/主程序.txt': utf8.encode('hello rar5'),
+            '测试游戏/001.png': <int>[0x89, 0x50, 0x4E, 0x47],
+            '测试游戏/002.png': <int>[0x89, 0x50, 0x4E, 0x47],
+          }),
         );
+      final ArchiveUnpacker unpacker = ArchiveUnpacker();
+      expect(await unpacker.listEntryNames(rar.path), <String>[
+        '测试游戏/主程序.txt',
+        '测试游戏/001.png',
+        '测试游戏/002.png',
+      ]);
+      final String all = p.join(tmp.path, 'all');
+      expect((await unpacker.extract(rar.path, intoDir: all)).files, 3);
+      expect(
+        File(p.join(all, '测试游戏', '主程序.txt')).readAsStringSync(),
+        'hello rar5',
+      );
+      final String pages = p.join(tmp.path, 'pages');
+      final ArchiveUnpackResult onlyPages = await unpacker.extract(
+        rar.path,
+        intoDir: pages,
+        includeExtensions: <String>{'.png'},
+      );
+      expect(onlyPages.files, 2);
+      expect(File(p.join(pages, '测试游戏', '主程序.txt')).existsSync(), isFalse);
+      await expectLater(
+        unpacker.extract(
+          rar.path,
+          intoDir: p.join(tmp.path, 'big'),
+          maxTotalBytes: 5,
+        ),
+        failsWith(ArchiveUnpackFailure.tooLarge),
+      );
+      await expectLater(
+        unpacker.extract(
+          rar.path,
+          intoDir: p.join(tmp.path, 'many'),
+          maxEntries: 2,
+        ),
+        failsWith(ArchiveUnpackFailure.tooLarge),
+      );
+      expectNoStagingLeft();
+    });
+
+    test('条目路径越界 / 绝对路径 / 备用流 → unsafeEntry，一个文件都不写', () async {
+      for (final String evil in <String>[
+        '../escape.png',
+        'a/../../escape.png',
+        '/abs/escape.png',
+        'C:/escape.png',
+        'page.png:stream',
+      ]) {
+        final File rar = File(p.join(tmp.path, 'unsafe.rar'))
+          ..writeAsBytesSync(
+            buildStoredRar5(<String, List<int>>{
+              'ok.png': <int>[1, 2, 3],
+              evil: <int>[4, 5, 6],
+            }),
+          );
+        final String out = p.join(tmp.path, 'nested', 'out');
+        await expectLater(
+          ArchiveUnpacker().extract(rar.path, intoDir: out),
+          failsWith(ArchiveUnpackFailure.unsafeEntry),
+          reason: evil,
+        );
+        expect(Directory(out).existsSync(), isFalse, reason: evil);
+        expect(
+          File(p.join(tmp.path, 'nested', 'escape.png')).existsSync(),
+          isFalse,
+        );
+        expect(File(p.join(tmp.path, 'escape.png')).existsSync(), isFalse);
       }
       expectNoStagingLeft();
     });
 
-    test('解包恒带 -smemx2g（不再按失败去掉开关）', () async {
-      final List<List<String>> extractArgs = <List<String>>[];
-      const String plainListing =
-          'Path = book.rar\nType = Rar5\n\n----------\n'
-          'Path = pages\\001.png\nFolder = -\nSize = 3\nAttributes = A\n'
-          'Alternate Stream = -\nEncrypted = -\n'
-          'Symbolic Link = \nHard Link = \nCopy Link = \n';
-      final ArchiveUnpacker unpacker = ArchiveUnpacker(
-        sevenZipOverride: 'new-7z',
-        runProcess: (String exe, List<String> args, {String? stdin}) async {
-          if (args.first == 'l') {
-            return ProcessResult(1, 0, plainListing, '');
-          }
-          extractArgs.add(args);
-          final String outDir = args
-              .firstWhere((String a) => a.startsWith('-o'))
-              .substring(2);
-          File(p.join(outDir, 'pages', '001.png'))
-            ..createSync(recursive: true)
-            ..writeAsStringSync('png');
-          return ProcessResult(1, 0, '', '');
-        },
+    test('链接 / 副本条目不写，普通文件照解', () async {
+      final String out = p.join(tmp.path, 'links');
+      final ArchiveUnpackResult result = await ArchiveUnpacker().extract(
+        _rar('flat_links.rar'),
+        intoDir: out,
       );
-      final ArchiveUnpackResult r = await unpacker.extract(
-        rar.path,
-        intoDir: p.join(tmp.path, 'out1'),
+      expect(result.files, 2);
+      expect(File(p.join(out, 'local.txt')).readAsStringSync(), 'local\n');
+      expect(
+        File(p.join(out, 'c', 'target.txt')).readAsStringSync(),
+        'target\n',
       );
-      expect(r.files, 1);
-      expect(extractArgs, hasLength(1));
-      expect(extractArgs.single, contains('-smemx2g'));
+      expect(Directory(p.join(out, 'a')).existsSync(), isFalse);
+      expect(Directory(p.join(out, 'b')).existsSync(), isFalse);
+      await for (final FileSystemEntity entity in Directory(
+        out,
+      ).list(recursive: true, followLinks: false)) {
+        expect(entity, isNot(isA<Link>()));
+      }
+    });
+
+    test('声明 4 GiB 以上字典的包 → tooLarge（不照单分配）', () async {
+      await expectLater(
+        ArchiveUnpacker().extract(
+          _rar('rar723_rar5_compat_solid.rar'),
+          intoDir: p.join(tmp.path, 'dict'),
+        ),
+        failsWith(ArchiveUnpackFailure.tooLarge),
+      );
       expectNoStagingLeft();
     });
 
-    test('7-Zip 版本过旧（22.01）→ 候选被跳过，解包给出「版本过旧」而非 toolMissing', () async {
-      final List<String> calls = <String>[];
-      final ArchiveUnpacker unpacker = ArchiveUnpacker(
-        runProcess: (String exe, List<String> args, {String? stdin}) async {
-          calls.add('$exe ${args.join(' ')}'.trim());
-          if (exe == 'where' || exe == 'which') {
-            return ProcessResult(1, 0, '/fake/${args.single}\n', '');
-          }
-          if (args.isEmpty) {
-            return ProcessResult(
-              1,
-              0,
-              '\n7-Zip [64] 22.01 : Copyright (c) 1999-2022 Igor Pavlov\n',
-              '',
-            );
-          }
-          fail('过旧的 7-Zip 不应被用来列目录 / 解包：$exe $args');
-        },
-      );
+    test('只有魔数的坏 RAR → corrupt；.rar 扩展名但不是压缩包 → unsupported', () async {
+      final File cut = File(p.join(tmp.path, 'cut.rar'))
+        ..writeAsBytesSync(<int>[
+          0x52,
+          0x61,
+          0x72,
+          0x21,
+          0x1A,
+          0x07,
+          0x01,
+          0x00,
+        ]);
       await expectLater(
-        unpacker.extract(rar.path, intoDir: p.join(tmp.path, 'out_old')),
-        throwsA(
-          isA<ArchiveUnpackException>()
-              .having(
-                (ArchiveUnpackException e) => e.failure,
-                'failure',
-                ArchiveUnpackFailure.toolOutdated,
-              )
-              .having(
-                (ArchiveUnpackException e) => e.detail,
-                'detail',
-                allOf(contains('版本过旧'), contains('22.01')),
-              ),
-        ),
+        ArchiveUnpacker().extract(cut.path, intoDir: p.join(tmp.path, 'out')),
+        failsWith(ArchiveUnpackFailure.corrupt),
       );
-      expect(unpacker.sevenZipLocator.rejectedVersion, '22.01');
+      final File junk = File(p.join(tmp.path, 'junk.cbr'))
+        ..writeAsStringSync('not an archive at all');
+      await expectLater(
+        ArchiveUnpacker().extract(junk.path, intoDir: p.join(tmp.path, 'out')),
+        failsWith(ArchiveUnpackFailure.unsupported),
+      );
     });
 
     test(
-      '真实 7-Zip 解包 RAR5（含非 ASCII 路径与真实空 Symbolic Link 输出）',
-      skip: realSevenZip == null ? '本机没有 ≥$kMinSevenZipVersion 的 7-Zip' : false,
+      'listEntryNames：列得出就给名字；条目表加密 / 坏包 / 不是压缩包 / 文件不存在 → null，不抛',
       () async {
-        final String sevenZip = realSevenZip!;
-        final File realRar = File(p.join(tmp.path, 'real_rar5.rar'))
-          ..writeAsBytesSync(
-            _buildMinimalRar5('测试游戏/主程序.txt', utf8.encode('hello rar5')),
-          );
-        final ArchiveUnpacker unpacker = ArchiveUnpacker(
-          sevenZipOverride: sevenZip,
-        );
-        final List<String>? names = await unpacker.listEntryNamesWithCli(
-          realRar.path,
-        );
-        expect(names, isNotNull);
-        expect(names!.single.replaceAll('\\', '/'), '测试游戏/主程序.txt');
-
-        final String out = p.join(tmp.path, 'real_out');
-        final ArchiveUnpackResult result = await unpacker.extract(
-          realRar.path,
-          intoDir: out,
-        );
-        expect(result.encrypted, isFalse);
-        expect(result.files, 1);
+        final ArchiveUnpacker unpacker = ArchiveUnpacker();
         expect(
-          File(p.join(out, '测试游戏', '主程序.txt')).readAsStringSync(),
-          'hello rar5',
+          await unpacker.listEntryNames(_rar('solid_rar300.rar')),
+          <String>['hello.txt', 'tiny.txt', 'bigtext_64k.bin'],
         );
-        expectNoStagingLeft();
+        // RAR 4 的 Unicode 名（WinRAR 4.20 打的包）；条目内容加密不妨碍列名字。
+        expect(
+          await unpacker.listEntryNames(
+            _rar('rar4_mixed_visible_names_password.rar'),
+          ),
+          <String>['1File.txt', '2中文.txt', '3Sec.txt'],
+        );
+        expect(
+          await unpacker.listEntryNames(_rar('header_encrypted.rar')),
+          isNull,
+        );
+        expect(
+          await unpacker.listEntryNames(_rar('rar4_header_encrypted.rar')),
+          isNull,
+        );
+        final File cut = File(p.join(tmp.path, 'cut.rar'))
+          ..writeAsBytesSync(<int>[
+            0x52,
+            0x61,
+            0x72,
+            0x21,
+            0x1A,
+            0x07,
+            0x01,
+            0x00,
+          ]);
+        expect(await unpacker.listEntryNames(cut.path), isNull);
+        final File junk = File(p.join(tmp.path, 'junk.rar'))
+          ..writeAsStringSync('nope');
+        expect(await unpacker.listEntryNames(junk.path), isNull);
+        expect(
+          await unpacker.listEntryNames(p.join(tmp.path, 'missing.rar')),
+          isNull,
+        );
       },
     );
   });
 
-  group('SevenZipLocator 版本门', () {
-    SevenZipLocator locatorWith(Map<String, String> bannerByExe) =>
-        SevenZipLocator(
-          runProcess: (String exe, List<String> args, {String? stdin}) async {
-            if (exe == 'where' || exe == 'which') {
-              final String name = args.single;
-              return bannerByExe.containsKey('/fake/$name')
-                  ? ProcessResult(1, 0, '/fake/$name\n', '')
-                  : ProcessResult(1, 1, '', '');
-            }
-            return ProcessResult(1, 0, bannerByExe[exe] ?? '', '');
-          },
-        );
-
-    test('banner 解析：各发行形态', () {
+  group('软件包 / 进度 / 取消', () {
+    test('进度：结束时报终值，总量来自条目表', () async {
+      final List<ArchiveUnpackProgress> seen = <ArchiveUnpackProgress>[];
+      final ArchiveUnpackResult result = await ArchiveUnpacker().extract(
+        _fixture('plain.7z'),
+        intoDir: p.join(tmp.path, 'out'),
+        onProgress: seen.add,
+      );
+      expect(result.files, 4);
+      expect(seen, isNotEmpty);
+      expect(seen.last.files, 4);
+      expect(seen.last.totalFiles, 4);
+      expect(seen.last.bytes, seen.last.totalBytes);
+      expect(seen.last.fraction, 1.0);
       expect(
-        SevenZipVersion.parseBanner('7-Zip 24.08 (x64) : Copyright'),
-        isA<SevenZipVersion>().having(
-          (SevenZipVersion v) => '$v',
-          'v',
-          '24.08',
+        const ArchiveUnpackProgress(
+          files: 0,
+          bytes: 5,
+          totalFiles: 0,
+          totalBytes: 0,
+        ).fraction,
+        isNull,
+        reason: '总量未知时不给比例',
+      );
+    });
+
+    test('取消令牌已置位 → ArchiveUnpackCancelled，目标目录不留东西', () async {
+      final ArchiveUnpackCancel cancel = ArchiveUnpackCancel()..cancel();
+      final String out = p.join(tmp.path, 'out');
+      await expectLater(
+        ArchiveUnpacker().extract(
+          _fixture('plain.zip'),
+          intoDir: out,
+          cancel: cancel,
+        ),
+        throwsA(isA<ArchiveUnpackCancelled>()),
+      );
+      expect(Directory(out).existsSync(), isFalse);
+      expect(tmp.listSync(), isEmpty);
+    });
+
+    test('解到一半取消：原生库报已取消 → ArchiveUnpackCancelled，暂存目录清掉', () async {
+      final ArchiveUnpackCancel cancel = ArchiveUnpackCancel();
+      bool flagSet = false;
+      final ArchiveUnpacker unpacker = ArchiveUnpacker(
+        nativeExtract:
+            (
+              String archivePath,
+              String destDir,
+              ArchiveNativeExtractOptions options,
+            ) async {
+              File(p.join(destDir, 'half.bin')).writeAsStringSync('half');
+              options.cancel!.listen(() => flagSet = true);
+              cancel.cancel();
+              throw const NativeCallCancelled(
+                'ffc_archive_extract',
+                FfiStatus.cancelled,
+              );
+            },
+      );
+      await expectLater(
+        unpacker.extract(
+          _fixture('plain.zip'),
+          intoDir: p.join(tmp.path, 'out'),
+          cancel: cancel,
+        ),
+        throwsA(isA<ArchiveUnpackCancelled>()),
+      );
+      expect(flagSet, isTrue);
+      expect(tmp.listSync(), isEmpty);
+    });
+
+    test('上限与软件包开关原样传到原生解包', () async {
+      ArchiveNativeExtractOptions? seen;
+      final ArchiveUnpacker unpacker = ArchiveUnpacker(
+        nativeExtract:
+            (
+              String archivePath,
+              String destDir,
+              ArchiveNativeExtractOptions options,
+            ) async {
+              seen = options;
+              return const FfcArchiveExtractStats(files: 0, bytes: 0);
+            },
+      );
+      await unpacker.extract(
+        _fixture('plain.zip'),
+        intoDir: p.join(tmp.path, 'a'),
+      );
+      expect(seen!.softwarePackage, isFalse, reason: '导入链路缺省不还原');
+      expect((seen!.maxTotalBytes, seen!.maxEntries), (0, 0));
+      const int sixteenGiB = 16 * 1024 * 1024 * 1024;
+      await unpacker.extract(
+        _fixture('plain.zip'),
+        intoDir: p.join(tmp.path, 'b'),
+        maxTotalBytes: sixteenGiB,
+        maxEntries: 100000,
+        softwarePackage: true,
+      );
+      expect(seen!.softwarePackage, isTrue);
+      expect((seen!.maxTotalBytes, seen!.maxEntries), (sixteenGiB, 100000));
+    });
+
+    test('超过这一次给的上限 → tooLarge（真原生库）', () async {
+      await expectLater(
+        ArchiveUnpacker().extract(
+          _fixture('software_package.zip'),
+          intoDir: p.join(tmp.path, 'out'),
+          maxTotalBytes: 4,
+          softwarePackage: true,
+        ),
+        throwsA(
+          isA<ArchiveUnpackException>().having(
+            (ArchiveUnpackException e) => e.failure,
+            'failure',
+            ArchiveUnpackFailure.tooLarge,
+          ),
         ),
       );
-      expect(
-        '${SevenZipVersion.parseBanner('7-Zip (z) 23.01 (x64)')}',
-        '23.01',
-      );
-      expect(
-        '${SevenZipVersion.parseBanner('7-Zip [64] 16.02 : Copyright')}',
-        '16.02',
-      );
-      expect(SevenZipVersion.parseBanner('not a banner'), isNull);
+      expect(tmp.listSync(), isEmpty);
     });
 
-    test('最低版本是 24.03：23.01 / 24.01 过旧，24.03 起放行', () {
-      expect(
-        SevenZipVersion(23, 1).compareTo(kMinSevenZipVersion),
-        lessThan(0),
+    test('按软件包解并入已有目录：Unix 上可执行位与符号链接都在', () async {
+      final String out = p.join(tmp.path, 'out');
+      File(p.join(out, 'engine', 'lib', 'keep.txt'))
+        ..createSync(recursive: true)
+        ..writeAsStringSync('keep');
+      final ArchiveUnpackResult result = await ArchiveUnpacker().extract(
+        _fixture('software_package.zip'),
+        intoDir: out,
+        softwarePackage: true,
       );
       expect(
-        SevenZipVersion(24, 1).compareTo(kMinSevenZipVersion),
-        lessThan(0),
+        File(p.join(out, 'engine', 'lib', 'keep.txt')).existsSync(),
+        isTrue,
       );
-      expect(SevenZipVersion(24, 3).compareTo(kMinSevenZipVersion), 0);
+      expect(File(p.join(out, 'engine', 'run')).existsSync(), isTrue);
+      final String link = p.join(out, 'engine', 'lib', 'libfoo.so');
+      if (Platform.isWindows) {
+        // Windows 的包里没有这两样，原生库在 Windows 上也不还原。
+        expect(result.files, 2);
+        return;
+      }
+      expect(result.files, 3);
+      expect(FileSystemEntity.isLinkSync(link), isTrue);
+      expect(Link(link).targetSync(), 'libfoo.so.1');
       expect(
-        SevenZipVersion(26, 2).compareTo(kMinSevenZipVersion),
-        greaterThan(0),
+        File(p.join(out, 'engine', 'run')).statSync().mode & 0x49, // 0o111
+        0x49,
       );
     });
-
-    test('旧版跳过、新版通过；旧版排在前面时落到后面的新版', () async {
-      final SevenZipLocator locator = locatorWith(<String, String>{
-        '/fake/7z': '7-Zip 22.01 (x64)',
-        '/fake/7za': '7-Zip (a) 24.08 (x64)',
-      });
-      expect(await locator.find(), '/fake/7za');
-    });
-
-    test('全部过旧 → find 为 null 并记下被拒版本', () async {
-      final SevenZipLocator locator = locatorWith(<String, String>{
-        '/fake/7z': '7-Zip 23.01 (x64)',
-      });
-      expect(await locator.find(), isNull);
-      expect(locator.rejectedVersion, '23.01');
-    });
-
-    test('新版 → 通过且无被拒版本', () async {
-      final SevenZipLocator locator = locatorWith(<String, String>{
-        '/fake/7z': '7-Zip 24.03 (x64)',
-      });
-      expect(await locator.find(), '/fake/7z');
-      expect(locator.rejectedVersion, isNull);
-    });
-  });
-
-  test('runArchiveProcess 按调用方声明的编码解码输出（不依赖真实 7-Zip）', () async {
-    final String script = p.join(tmp.path, 'emit_utf8.dart');
-    File(script).writeAsStringSync(
-      "import 'dart:io';\n"
-      'void main() => stdout.add(<int>[0xE6, 0xB5, 0x8B, 0xE8, 0xAF, 0x95]);\n',
-    );
-    final ProcessResult utf8Result = await runSevenZipProcess(
-      Platform.resolvedExecutable,
-      <String>[script],
-    );
-    expect(utf8Result.exitCode, 0);
-    expect(utf8Result.stdout, '测试');
-    final ProcessResult viaStdin = await runArchiveProcess(
-      Platform.resolvedExecutable,
-      <String>[script],
-      stdin: '',
-      outputEncoding: const Utf8Codec(allowMalformed: true),
-    );
-    expect(viaStdin.stdout, '测试');
   });
 
   test('不认识的格式 → unsupported', () async {
@@ -696,76 +772,4 @@ Future<void> main() async {
       ),
     );
   });
-}
-
-/// 构造一个最小合法 RAR5（Store 无压缩，单文件，UTF-8 条目名），用于端到端验证真实 7-Zip 输出。
-Uint8List _buildMinimalRar5(String entryName, List<int> content) {
-  List<int> vint(int value) {
-    final List<int> out = <int>[];
-    int v = value;
-    while (true) {
-      final int byte = v & 0x7F;
-      v >>= 7;
-      if (v != 0) {
-        out.add(byte | 0x80);
-      } else {
-        out.add(byte);
-        break;
-      }
-    }
-    return out;
-  }
-
-  List<int> u32le(int value) => <int>[
-    value & 0xFF,
-    (value >> 8) & 0xFF,
-    (value >> 16) & 0xFF,
-    (value >> 24) & 0xFF,
-  ];
-
-  List<int> block(
-    int type,
-    int flags,
-    List<int> body, [
-    List<int> data = const <int>[],
-  ]) {
-    final List<int> header = <int>[
-      ...vint(type),
-      ...vint(flags),
-      if ((flags & 0x0002) != 0) ...vint(data.length),
-      ...body,
-    ];
-    final List<int> sizePrefix = vint(header.length);
-    final int crc = _crc32(<int>[...sizePrefix, ...header]);
-    return <int>[...u32le(crc), ...sizePrefix, ...header, ...data];
-  }
-
-  final List<int> nameBytes = utf8.encode(entryName);
-  final List<int> fileBody = <int>[
-    ...vint(0x04), // 文件标志：含 CRC32
-    ...vint(content.length), // 解压后大小
-    ...vint(0x20), // Windows Archive 属性
-    ...u32le(_crc32(content)),
-    ...vint(0), // 压缩信息：v0 Store
-    ...vint(0), // 宿主系统：Windows
-    ...vint(nameBytes.length),
-    ...nameBytes,
-  ];
-  return Uint8List.fromList(<int>[
-    0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00, // RAR5 魔数
-    ...block(1, 0, vint(0)), // 主归档头
-    ...block(2, 0x0002, fileBody, content), // 文件头 + 数据
-    ...block(5, 0, vint(0)), // 结束头
-  ]);
-}
-
-int _crc32(List<int> bytes) {
-  int crc = 0xFFFFFFFF;
-  for (final int byte in bytes) {
-    crc ^= byte;
-    for (int i = 0; i < 8; i++) {
-      crc = (crc & 1) != 0 ? (crc >>> 1) ^ 0xEDB88320 : (crc >>> 1);
-    }
-  }
-  return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
 }

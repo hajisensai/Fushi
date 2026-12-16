@@ -281,6 +281,7 @@ final class DictStylePreviewBridgeHost implements PopupBridgeHost {
     PopupBridge.favoriteEntry ||
     PopupBridge.favoriteCheck ||
     PopupBridge.openInAnki => true,
+    PopupBridge.dictStorage ||
     PopupBridge.getDictAsset ||
     PopupBridge.reportJsError ||
     PopupBridge.hostInputToken ||
@@ -303,6 +304,7 @@ final class DictStylePreviewBridgeHost implements PopupBridgeHost {
     PopupBridge.srsTermStatusBatch ||
     PopupBridge.srsOpenCard ||
     PopupBridge.overwriteTargetNoteId ||
+    PopupBridge.copySentence ||
     PopupBridge.appendSentence ||
     PopupBridge.setSentenceContext ||
     PopupBridge.clearSentenceDraft ||

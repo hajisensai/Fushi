@@ -9,6 +9,8 @@ import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
+import '../../support/minimal_rar5.dart';
+
 const String _password = 'fushi-pw';
 
 /// 依次作答的口令来源（null = 用户取消）。
@@ -111,49 +113,47 @@ void main() {
       expect(await looksLikeBookArchive('/x/a.epub'), isFalse);
     });
 
-    test('rar 经 7-Zip 列目录定性；没有 7-Zip 列不出名字 → 交解包后定性', () async {
-      const String listing =
-          '7-Zip\n\n--\nPath = x.rar\nType = Rar\n\n----------\n'
-          'Path = 合集\nFolder = +\n\nPath = 合集\\一.txt\nFolder = -\n\n'
-          'Path = 合集\\二.txt\nFolder = -\n';
-      final ArchiveUnpacker unpacker = ArchiveUnpacker(
-        sevenZipOverride: 'fake-7z',
-        runProcess: (String exe, List<String> args, {String? stdin}) async =>
-            ProcessResult(1, 0, listing, ''),
-      );
-      expect(await unpacker.listEntryNamesWithCli('/x/x.rar'), <String>[
-        '合集\\一.txt',
-        '合集\\二.txt',
+    test('rar 由原生库列条目名定性：一批书 → true，页图包 → false', () async {
+      final File books = File(p.join(tmp.path, 'books.rar'))
+        ..writeAsBytesSync(
+          buildStoredRar5(<String, List<int>>{
+            '合集/一.txt': utf8.encode('一'),
+            '合集/二.txt': utf8.encode('二'),
+          }),
+        );
+      final File pages = File(p.join(tmp.path, 'pages.rar'))
+        ..writeAsBytesSync(
+          buildStoredRar5(<String, List<int>>{
+            '卷1/001.png': <int>[0x89, 0x50, 0x4E, 0x47],
+            '卷1/002.png': <int>[0x89, 0x50, 0x4E, 0x47],
+            '卷1/readme.txt': utf8.encode('readme'),
+          }),
+        );
+      expect(await ArchiveUnpacker().listEntryNames(books.path), <String>[
+        '合集/一.txt',
+        '合集/二.txt',
       ]);
-      expect(
-        await looksLikeBookArchive('/x/x.rar', unpacker: unpacker),
-        isTrue,
-      );
-      expect(
-        await looksLikeBookArchive(
-          '/x/x.rar',
-          unpacker: ArchiveUnpacker(sevenZipOverride: ''),
-        ),
-        isTrue,
-      );
+      expect(await looksLikeBookArchive(books.path), isTrue);
+      expect(await looksLikeBookArchive(pages.path), isFalse);
     });
 
-    test('rar 列目录时 7-Zip 子进程起不来（ProcessException）：不抛，按列不出名字交解包后定性', () async {
-      final ArchiveUnpacker unpacker = ArchiveUnpacker(
-        sevenZipOverride: r'C:\gone\7z.exe',
-        runProcess: (String exe, List<String> args, {String? stdin}) async =>
-            throw const ProcessException(
-              r'C:\gone\7z.exe',
-              <String>['l'],
-              'The system cannot find the file specified.',
-              2,
-            ),
-      );
-      expect(await unpacker.listEntryNamesWithCli('/x/x.rar'), isNull);
-      expect(
-        await looksLikeBookArchive('/x/x.rar', unpacker: unpacker),
-        isTrue,
-      );
+    test('rar 列不出名字（条目表加密 / 坏包）：不抛，交解包后定性', () async {
+      const String headerEncrypted =
+          '../fushi_compute/test/fixtures/archive/rar/header_encrypted.rar';
+      expect(await ArchiveUnpacker().listEntryNames(headerEncrypted), isNull);
+      expect(await looksLikeBookArchive(headerEncrypted), isTrue);
+      final File cut = File(p.join(tmp.path, 'cut.rar'))
+        ..writeAsBytesSync(<int>[
+          0x52,
+          0x61,
+          0x72,
+          0x21,
+          0x1A,
+          0x07,
+          0x01,
+          0x00,
+        ]);
+      expect(await looksLikeBookArchive(cut.path), isTrue);
     });
   });
 

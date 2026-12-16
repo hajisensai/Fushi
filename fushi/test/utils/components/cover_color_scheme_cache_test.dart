@@ -9,6 +9,8 @@ import 'package:transparent_image/transparent_image.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart';
 import 'package:fushi/src/utils/misc/icon_seed_color.dart';
+import 'package:fushi/src/utils/misc/image_provider_rgba.dart'
+    show ImageLoadFailure;
 
 ImageProvider _img(String name) => AssetImage('cover/$name.png');
 
@@ -116,7 +118,9 @@ void main() {
       final CoverColorSchemeCache cache = CoverColorSchemeCache(
         extractSeed: (ImageProvider image) async {
           calls++;
-          if (image == _img('broken')) throw StateError('decode failed');
+          if (image == _img('broken')) {
+            throw const ImageLoadFailure('decode failed');
+          }
           return null;
         },
       );

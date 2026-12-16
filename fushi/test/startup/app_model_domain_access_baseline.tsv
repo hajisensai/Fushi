@@ -104,7 +104,7 @@ lib/src/ops/ctl_ai_download_routes.dart	5
 lib/src/ops/ctl_audiobook_routes.dart	1
 lib/src/ops/ctl_collection_routes.dart	1
 lib/src/ops/ctl_data_routes.dart	7
-lib/src/ops/ctl_dictionary_routes.dart	37
+lib/src/ops/ctl_dictionary_routes.dart	25
 lib/src/ops/ctl_download_job_routes.dart	6
 lib/src/ops/ctl_download_subscription_routes.dart	2
 lib/src/ops/ctl_download_support.dart	4
@@ -116,7 +116,7 @@ lib/src/ops/ctl_library_routes.dart	3
 lib/src/ops/ctl_media_links_routes.dart	1
 lib/src/ops/ctl_music_import_routes.dart	3
 lib/src/ops/ctl_music_routes.dart	3
-lib/src/ops/ctl_online_routes.dart	19
+lib/src/ops/ctl_online_routes.dart	18
 lib/src/ops/ctl_page_backdrop_routes.dart	1
 lib/src/ops/ctl_settings_ai_routes.dart	3
 lib/src/ops/ctl_settings_body_downloads.dart	13
@@ -200,7 +200,7 @@ lib/src/pages/implementations/music/music_item_links.dart	2
 lib/src/pages/implementations/music/music_library_page.dart	5
 lib/src/pages/implementations/music/music_listen_from_video.dart	2
 lib/src/pages/implementations/music/music_local_playlist_page.dart	1
-lib/src/pages/implementations/music/music_lyrics_page.dart	47
+lib/src/pages/implementations/music/music_lyrics_page.dart	45
 lib/src/pages/implementations/music/music_lyrics_page_apple.part.dart	9
 lib/src/pages/implementations/music/music_lyrics_providers.dart	3
 lib/src/pages/implementations/music/music_mv_page.dart	10
@@ -222,7 +222,7 @@ lib/src/pages/implementations/onboarding_wizard_page.dart	17
 lib/src/pages/implementations/opds_server_settings_section.dart	2
 lib/src/pages/implementations/open_stash_dialog_page.dart	7
 lib/src/pages/implementations/popup_dictionary_page.dart	6
-lib/src/pages/implementations/popup_settings_injection.dart	14
+lib/src/pages/implementations/popup_settings_injection.dart	12
 lib/src/pages/implementations/reader_fushi/audiobook.part.dart	6
 lib/src/pages/implementations/reader_fushi/caret.part.dart	1
 lib/src/pages/implementations/reader_fushi/chrome.part.dart	49
@@ -304,7 +304,6 @@ lib/src/settings/settings_schema_manga_ocr.dart	4
 lib/src/settings/settings_schema_media_privacy.dart	4
 lib/src/settings/settings_schema_models.dart	10
 lib/src/settings/settings_schema_music.dart	40
-lib/src/settings/settings_schema_page_backdrop.dart	3
 lib/src/settings/settings_schema_reading.dart	16
 lib/src/settings/settings_schema_services.dart	34
 lib/src/settings/settings_schema_study_goals.dart	22

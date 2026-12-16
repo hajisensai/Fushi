@@ -108,6 +108,16 @@ void main() {
       // 40 分钟超时。
       try {
         final AppModel appModel = await enableFocusNavigation(tester);
+        final FocusDriver driver = FocusDriver(tester);
+        Future<void> activate(Finder target) async {
+          expect(
+            await driver.focusWidget(target),
+            isTrue,
+            reason: '无法聚焦 $target',
+          );
+          await driver.activate();
+        }
+
         for (int i = 0; i < 120 && !appModel.isInitialised; i++) {
           await tester.pump(const Duration(milliseconds: 500));
         }
@@ -198,7 +208,7 @@ void main() {
           (Widget w) =>
               w is DictionaryPopupWebView &&
               w.article == null &&
-              w.browseBridge != null &&
+              w.host.browse != null &&
               w.result.searchTerm == _word,
         );
         final bool lookupShown = await waitFor(
@@ -211,7 +221,7 @@ void main() {
             final DictionaryPopupWebView w = e.widget as DictionaryPopupWebView;
             debugPrint(
               '[dict-browse][diag] webview article=${w.article != null} '
-              'bridge=${w.browseBridge != null} term=${w.result.searchTerm} '
+              'bridge=${w.host.browse != null} term=${w.result.searchTerm} '
               'entries=${w.result.entries.length}',
             );
           }
@@ -367,9 +377,7 @@ void main() {
                 .result
                 .searchTerm;
         final String first = currentKey();
-        await tester.tap(
-          find.byKey(const ValueKey<String>('dict_browse_next')),
-        );
+        await activate(find.byKey(const ValueKey<String>('dict_browse_next')));
         expect(await waitFor(() => currentKey() != first), isTrue);
         final Map<String, Object?> next0 = await waitReadable();
         record('next', <String, Object?>{
@@ -387,9 +395,7 @@ void main() {
         );
         await shot('b4-03-next');
         final String second = currentKey();
-        await tester.tap(
-          find.byKey(const ValueKey<String>('dict_browse_prev')),
-        );
+        await activate(find.byKey(const ValueKey<String>('dict_browse_prev')));
         expect(await waitFor(() => currentKey() != second), isTrue);
         record('prev', <String, Object?>{'from': second, 'to': currentKey()});
         await shot('b4-04-prev');
@@ -408,7 +414,7 @@ void main() {
           final Finder row = rows.at(i);
           await tester.ensureVisible(row);
           await settle(5);
-          await tester.tap(row);
+          await activate(row);
           await settle(10);
           final Map<String, Object?> p = await waitReadable();
           tried.add(<String, Object?>{
@@ -529,7 +535,7 @@ void main() {
         await settle(10);
 
         // ── 6. 索引 → 付録 ────────────────────────────────────────────────
-        await tester.tap(
+        await activate(
           find.byKey(const ValueKey<String>('dict_browse_nav:catalog')),
         );
         await settle(20);
@@ -547,8 +553,8 @@ void main() {
         await captureFlutterFrame(tester, 'b4-07-index', settle: false);
         if (appendix.evaluate().isNotEmpty) {
           await tester.ensureVisible(appendix.first);
-          await tester.tap(appendix.first);
           final String beforeKey = currentKey();
+          await activate(appendix.first);
           await waitFor(() => currentKey() != beforeKey);
           record('appendix', <String, Object?>{
             'key': currentKey(),
@@ -558,15 +564,15 @@ void main() {
         }
 
         // ── 7. 竖排 ───────────────────────────────────────────────────────
-        await tester.tap(
+        await activate(
           find.byKey(const ValueKey<String>('dict_browse_nav:search')),
         );
         await settle(10);
-        await tester.tap(
+        await activate(
           find.byKey(ValueKey<String>('dict_browse_row:$dict:$bodyKey')).first,
         );
         await settle(30);
-        await tester.tap(
+        await activate(
           find.byKey(const ValueKey<String>('dict_browse_reader_vertical')),
         );
         await settle(40);

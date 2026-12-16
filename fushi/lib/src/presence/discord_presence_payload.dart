@@ -7,11 +7,18 @@
 /// - 详略：`full` 标题 + 进度、`title` 只有标题、`kind` 只说在做哪类事（不带标题，封面也不发）；
 /// - 名字：`fushi` 用应用注册名（不发 `name`）、`title` 把作品标题当名字（Fushi 只剩角标）、
 ///   `none` 用中性说法且不带任何 Fushi 图；
-/// - 封面只发 http(s) 刮削 URL，没有就用应用图；不发按钮；复习不发连胜 / 保持率。
+/// - 封面只发 http(s) 刮削 URL，没有就用应用图；复习不发连胜 / 保持率；
+/// - 按钮（D6，维护者 2026-12-14 改拍）：最多两个，只有别人看得到。① 有排行榜账户 =
+///   「我的主页」（`/u/<id>`），没有 = 「获取 Fushi」（官网下载页）；② 标题显示时 =
+///   「查看作品」，优先排行榜作品页（`/w/<id>`），反查不到退回刮削源条目页。名字为
+///   「都不显示」时不放任何指向 Fushi 站点的按钮（只剩刮削源条目页）。
 /// 不写的字段一律不进对象（不是写空串）。
 library;
 
+import 'package:flutter/foundation.dart' show immutable;
+
 import 'package:fushi/src/presence/presence_activity.dart';
+import 'package:fushi/src/utils/misc/official_links.dart';
 
 /// 「显示多少」（设置 `discord_presence_detail`）。
 enum DiscordPresenceDetail {
@@ -48,6 +55,7 @@ class DiscordPresenceSettings {
     this.kindsOff = const <PresenceKind>{},
     this.showCover = true,
     this.showElapsed = true,
+    this.showButtons = true,
   });
 
   final bool enabled;
@@ -56,6 +64,9 @@ class DiscordPresenceSettings {
   final Set<PresenceKind> kindsOff;
   final bool showCover;
   final bool showElapsed;
+
+  /// 状态下面放「我的主页 / 获取 Fushi」「查看作品」按钮。
+  final bool showButtons;
 
   @override
   bool operator ==(Object other) =>
@@ -66,7 +77,8 @@ class DiscordPresenceSettings {
       other.kindsOff.length == kindsOff.length &&
       other.kindsOff.containsAll(kindsOff) &&
       other.showCover == showCover &&
-      other.showElapsed == showElapsed;
+      other.showElapsed == showElapsed &&
+      other.showButtons == showButtons;
 
   @override
   int get hashCode => Object.hash(
@@ -76,7 +88,32 @@ class DiscordPresenceSettings {
     Object.hashAllUnordered(kindsOff),
     showCover,
     showElapsed,
+    showButtons,
   );
+}
+
+/// 按钮用到的、payload 之外反查来的链接（生产 = 排行榜服务，见
+/// `discord_presence_wiring.dart`）。都是公开网页，可空。
+@immutable
+class DiscordPresenceLinks {
+  const DiscordPresenceLinks({this.profile, this.leaderboardWork});
+
+  static const DiscordPresenceLinks none = DiscordPresenceLinks();
+
+  /// 自己的排行榜公开主页；没有排行榜账户为 null。
+  final Uri? profile;
+
+  /// 当前作品的排行榜公开作品页；作品没同步上去 / 不在书架上为 null。
+  final Uri? leaderboardWork;
+
+  @override
+  bool operator ==(Object other) =>
+      other is DiscordPresenceLinks &&
+      other.profile == profile &&
+      other.leaderboardWork == leaderboardWork;
+
+  @override
+  int get hashCode => Object.hash(profile, leaderboardWork);
 }
 
 /// payload 里给好友看的文案（app 端从 i18n 取，测试里直接给）。
@@ -94,6 +131,9 @@ class DiscordPresenceStrings {
     required this.byArtist,
     required this.cardsLeft,
     required this.appName,
+    required this.buttonProfile,
+    required this.buttonGetApp,
+    required this.buttonWork,
   });
 
   /// 名字设为「都不显示」时用的中性名字（跟在 Playing / Watching / Listening to 后面），
@@ -115,6 +155,11 @@ class DiscordPresenceStrings {
 
   /// 小角标的悬停文字（名字不是「都不显示」时）。
   final String appName;
+
+  /// 按钮文字：「我的主页」「获取 Fushi」「查看作品」。
+  final String buttonProfile;
+  final String buttonGetApp;
+  final String buttonWork;
 }
 
 /// Discord 应用里上传的图片键（维护者在 Developer Portal 上传，见 spec「待验证」）。
@@ -136,6 +181,25 @@ int discordActivityType(PresenceKind kind) => switch (kind) {
 /// Discord 对 details / state / name / 图片文字的长度要求（UTF-16 码元）。
 const int _kMinText = 2;
 const int _kMaxText = 128;
+
+/// Discord 按钮：文字 1–32、地址 1–512（UTF-16 码元）。
+const int _kMaxButtonLabel = 32;
+const int _kMaxButtonUrl = 512;
+
+/// 组一个按钮；地址超长（Discord 会整条拒收）就不放。
+Map<String, String>? _button(String label, Uri? url) {
+  if (url == null) return null;
+  final String href = url.toString();
+  if (href.length > _kMaxButtonUrl) return null;
+  final String text = label.trim();
+  if (text.isEmpty) return null;
+  return <String, String>{
+    'label': text.length > _kMaxButtonLabel
+        ? '${text.substring(0, _kMaxButtonLabel - 1)}…'
+        : text,
+    'url': href,
+  };
+}
 
 /// 裁到 Discord 接受的长度：超长截断加省略号，过短（单字标题）补一个零宽空格。
 String _fit(String text) {
@@ -234,6 +298,7 @@ Map<String, Object?> buildDiscordActivity(
   DiscordPresenceSettings settings,
   DiscordPresenceStrings s, {
   required DateTime now,
+  DiscordPresenceLinks links = DiscordPresenceLinks.none,
 }) {
   final bool showTitle = settings.detail != DiscordPresenceDetail.kind;
   final bool showProgress = settings.detail == DiscordPresenceDetail.full;
@@ -307,6 +372,21 @@ Map<String, Object?> buildDiscordActivity(
     };
   }
 
+  final List<Map<String, String>> buttons = <Map<String, String>>[
+    if (settings.showButtons)
+      ...<Map<String, String>?>[
+        if (!neutral)
+          links.profile != null
+              ? _button(s.buttonProfile, links.profile)
+              : _button(s.buttonGetApp, Uri.parse(kOfficialDownloadPageUrl)),
+        if (showTitle && hasTitle)
+          _button(
+            s.buttonWork,
+            (neutral ? null : links.leaderboardWork) ?? a.remotePageUrl,
+          ),
+      ].nonNulls,
+  ];
+
   return <String, Object?>{
     'type': discordActivityType(a.kind),
     if (name != null) 'name': _fit(name),
@@ -315,5 +395,6 @@ Map<String, Object?> buildDiscordActivity(
     if (state != null) 'state': _fit(state),
     if (assets.isNotEmpty) 'assets': assets,
     if (timestamps != null) 'timestamps': timestamps,
+    if (buttons.isNotEmpty) 'buttons': buttons,
   };
 }

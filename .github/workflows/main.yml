@@ -456,7 +456,7 @@ jobs:
     # 同仓 PR 的分片测 head。旧 head（早于 setup-fushi-flutter 的分支）没有安装动作：
     # 另开一个稀疏 checkout，只取运行这份 workflow 的确切提交里的那一个文件，不依赖被测
     # 源码树里的任何脚本。版本始终读 head 的 fushi/.fvmrc，不改 HEAD 或索引。
-    # 过渡期兼容（BUG-6162 登记）：所有开着的同仓 PR
+    # 过渡期兼容（BUG-6225 登记）：所有开着的同仓 PR
     # 的 head 都含 .github/actions/setup-fushi-flutter/action.yml 后，这两步连同下面的
     # 「Restore the original PR head before testing」一起删（共三步）。
     - name: Check out the Flutter installer for older PR heads

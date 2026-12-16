@@ -59,10 +59,6 @@ class VideoSubtitleSyncRow extends StatefulWidget {
 
 class _VideoSubtitleSyncRowState extends State<VideoSubtitleSyncRow>
     with StateResourceScope<VideoSubtitleSyncRow> {
-  /// 调轴 clamp 上界（±600 s，与 VideoPlayerController 一致）。滑条可拖范围不再钉死
-  /// ±10 s，而是按已落盘值扩展（[subtitleDelaySliderRangeMs]，反馈 pHsnXu5YSg）。
-  static const int _subtitleSyncClampMs = kSubtitleDelayClampMs;
-
   // 本地权威镜像（与旧面板同语义）：打开时取页面当前延迟，之后由本行内五个入口经
   // [_commitDelay] 统一提交（页面侧对同值早退，不重复 OSD）。本行**之外**的入口
   // （z/x 微调、Ctrl+Shift+←/→ 对齐快捷键）改了页面延迟时，由 [_syncDelayFromHost]
@@ -172,11 +168,12 @@ class _VideoSubtitleSyncRowState extends State<VideoSubtitleSyncRow>
     super.dispose();
   }
 
-  /// 字幕调轴权威提交：滑条 / ± 按钮 / 数值输入框三处共享。clamp 到 ±[_subtitleSyncClampMs]
+  /// 字幕调轴权威提交：滑条 / ± 按钮 / 数值输入框三处共享。按 [clampSubtitleDelayMs]
+  /// 夹进 ±600 s
   /// （与 VideoPlayerController.setDelayMs 一致），更新本地 [_delayMs]、可选回写输入框文本、
   /// 即时回调 [VideoQuickSettingsHost.onSetDelay] 落盘+实时生效。
   Future<void> _commitDelay(int next, {bool syncField = true}) async {
-    final int clamped = next.clamp(-_subtitleSyncClampMs, _subtitleSyncClampMs);
+    final int clamped = clampSubtitleDelayMs(next);
     // 权威提交路径取消任何待触发的键入去抖，免得一个陈旧的键入值在按钮点击后姗姗迟到
     // 覆盖掉刚设的值（BUG-918）。
     if (syncField) _delayInput.cancelPending();
@@ -194,10 +191,7 @@ class _VideoSubtitleSyncRowState extends State<VideoSubtitleSyncRow>
     final Future<void> Function(int? delayMs)? onSet =
         widget.host.onSetSecondaryDelay;
     if (onSet == null) return;
-    final int? clamped = next?.clamp(
-      -_subtitleSyncClampMs,
-      _subtitleSyncClampMs,
-    );
+    final int? clamped = next == null ? null : clampSubtitleDelayMs(next);
     if (syncField) _secondaryDelayInput.cancelPending();
     setState(() => _secondaryDelayMs = clamped);
     final String fieldText = '${clamped ?? _delayMs}';

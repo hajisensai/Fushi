@@ -15,6 +15,7 @@ import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_routes.dart';
 import 'package:fushi/src/srs/srs_fushi_card_plan.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
@@ -133,10 +134,7 @@ void main() {
       flags: <String, String>{'IsClickCard': 'x'},
     );
     final String noSentence = await _addFushiCard(store, '藍');
-    expect(
-      srsFushiFrontKind(await _byName(store, broken)),
-      SrsFushiFrontKind.word,
-    );
+    expect(srsFushiFrontKind(await _byName(store, broken)), CardType.word);
 
     final int revision = store.revision;
     final (Map<String, Object?> preview, _) = await ops.run(
@@ -150,10 +148,7 @@ void main() {
     expect(preview['notes'], 1);
     expect(preview['dryRun'], isTrue);
     expect(store.revision, revision, reason: '预演不写库');
-    expect(
-      srsFushiFrontKind(await _byName(store, broken)),
-      SrsFushiFrontKind.word,
-    );
+    expect(srsFushiFrontKind(await _byName(store, broken)), CardType.word);
 
     final (Map<String, Object?> done, OpUndoRecord record) = await ops.run(
       'srs.notes.card-type',
@@ -162,23 +157,14 @@ void main() {
     expect(done['notes'], 1);
     expect(
       srsFushiFrontKind(await _byName(store, broken)),
-      SrsFushiFrontKind.wordAndSentence,
+      CardType.wordAndSentence,
     );
     // 查询外的笔记不动：点击卡仍是点击卡，没例句的仍是单词卡。
-    expect(
-      srsFushiFrontKind(await _byName(store, click)),
-      SrsFushiFrontKind.click,
-    );
-    expect(
-      srsFushiFrontKind(await _byName(store, noSentence)),
-      SrsFushiFrontKind.word,
-    );
+    expect(srsFushiFrontKind(await _byName(store, click)), CardType.click);
+    expect(srsFushiFrontKind(await _byName(store, noSentence)), CardType.word);
 
     expect(await ops.undo('srs.notes.card-type', record), OpUndoStatus.done);
-    expect(
-      srsFushiFrontKind(await _byName(store, broken)),
-      SrsFushiFrontKind.word,
-    );
+    expect(srsFushiFrontKind(await _byName(store, broken)), CardType.word);
   });
 
   test('卡型：设成例句卡会关掉其余开关；未知卡型 / 不给目标 → 400', () async {
@@ -351,7 +337,7 @@ void main() {
     final int actionId = data[kCtlOpsUndoActionIdKey]! as int;
     expect(
       srsFushiFrontKind(await _byName(store, a)),
-      SrsFushiFrontKind.wordAndSentence,
+      CardType.wordAndSentence,
     );
 
     final AiAgentActionRow row = (await db.getAiAgentAction(actionId))!;
@@ -364,12 +350,12 @@ void main() {
       (await ops.catalog[row.opId]!.undo!.revert(payload)).status,
       OpUndoStatus.done,
     );
-    expect(srsFushiFrontKind(await _byName(store, a)), SrsFushiFrontKind.word);
+    expect(srsFushiFrontKind(await _byName(store, a)), CardType.word);
   });
 
-  test('CLI 卡型值域与引擎 SrsCardType.wire 一致', () {
+  test('CLI 卡型值域与引擎 CardType.wire 一致', () {
     expect(kSrsCardTypes, <String>[
-      for (final SrsCardType t in SrsCardType.values) t.wire,
+      for (final CardType t in CardType.values) t.wire,
     ]);
   });
 }

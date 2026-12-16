@@ -62,6 +62,7 @@ const List<ReaderControlItem> kLyricsOverlayMenuItems = <ReaderControlItem>[
   ReaderControlItem.audiobookFollow,
   ReaderControlItem.audiobookSeekBack,
   ReaderControlItem.audiobookSeekForward,
+  ReaderControlItem.floatingLyric,
   ReaderControlItem.statistics,
   ReaderControlItem.studyTimer,
   ReaderControlItem.fullscreen,
@@ -249,8 +250,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     // 歌词视图跟正文用同一份自定义字体（FontTarget.body）：它显示的就是这本书的
     // 文本，切个视图不该换字体。readerSettings 为 null（极早期调用）时退回空串，
     // 歌词页保持历史 Noto 链。
-    final ({String fontFamily, String fontFaces})? bodyFont = ReaderFushiSource
-        .readerSettings
+    final ReaderFontCss? bodyFont = ReaderFushiSource.readerSettings
         ?.buildCustomFontCss();
 
     final String html = LyricsModeHtml.generate(
@@ -277,6 +277,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       blur: ReaderFushiSource.instance.lyricsBlur,
       fontFamilyCss: bodyFont?.fontFamily ?? '',
       fontFaceCss: bodyFont?.fontFaces ?? '',
+      fontVariationSettings: bodyFont?.fontVariationSettings ?? '',
       theme: _lyrics.htmlTheme,
       textColorOverride: _lyricsCustomTextColor(),
       currentColorOverride: _lyricsCustomHighlightColor(),
@@ -1794,6 +1795,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     Rect? wordRect,
   ) async {
     if (!mounted) return;
+    // 在 await 之前取会话：覆盖窗查词期间阅读器可能已关掉 / 被换走。
+    final AudiobookSession session = ref
+        .read(audiobookHostProvider)
+        .audiobookSession;
     // TODO-872 — 覆盖窗接手即返回；false 时继续原「切主窗词典 tab」回落路由。
     if (await tryFloatingLyricGlobalLookup(
       appModel: appModel,
@@ -1801,16 +1806,18 @@ extension _ReaderLyrics on _ReaderFushiPageState {
       index: index,
       wordRect: wordRect,
     )) {
+      // 查词卡弹在阅读器之外，页内弹窗那套「查词时暂停」管不到它：交给会话按住，
+      // 关卡信号也由会话自己接（阅读器这时关掉 / 被换走都不影响放手）。
+      session.noteFloatingLyricLookupShown();
       return;
     }
     if (!mounted) return;
+    // BUG-6170：与覆盖窗路由（tryFloatingLyricGlobalLookup）同一把取词：拉丁词从词首起
+    // 查。此前这里直接调日语分词器，点 understand 的 s 查的是 stand。
     final String searchTerm = floatingLyricSearchTerm(
       text: text,
       index: index,
-      word: await JapaneseLanguage.instance.wordFromIndex(
-        text: text,
-        index: index,
-      ),
+      word: await lookupWordAtIndex(text, index),
     );
     if (searchTerm.isEmpty) return;
     if (!DesktopLookupService.isDesktop) return;

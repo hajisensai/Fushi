@@ -624,11 +624,7 @@ class _LyricsControlsPreview extends StatelessWidget {
             children: <Widget>[
               FushiFloatingTopBar(
                 leading: <FushiToolbarItem>[
-                  FushiToolbarItem(
-                    icon: FushiIcons.back,
-                    label: t.back,
-                    onPressed: null,
-                  ),
+                  fushiBackToolbarItem(context, label: t.back, inert: true),
                 ],
                 title: t.lyrics_mode,
                 actions: <List<FushiToolbarItem>>[

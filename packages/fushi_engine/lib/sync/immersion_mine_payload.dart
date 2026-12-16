@@ -12,6 +12,7 @@ class ImmersionMinePayload {
     this.cueSentence,
     this.subtitleTracks,
     this.documentTitle,
+    this.sourceUrl,
     this.timestampMs,
     this.clipStartMs,
     this.clipEndMs,
@@ -41,6 +42,11 @@ class ImmersionMinePayload {
   /// 两侧都可省）。可选：老扩展不发 = null，两个占位符渲染成空串。
   final SubtitleTrackTexts? subtitleTracks;
   final String? documentTitle;
+
+  /// 外部网页来源（`AnkiMiningContext.sourceUrl`，卡面 `{source-link}`）。只有 app 内浏览器
+  /// 进程内构造时给（当前网页网址，无痕标签页不给）；不上 wire——`/api/mine` 的调用方
+  /// （浏览器扩展 / 手机）不发它，[fromJson] 恒 null。
+  final String? sourceUrl;
   final int? timestampMs;
   final int? clipStartMs;
   final int? clipEndMs;

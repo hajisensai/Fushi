@@ -384,7 +384,7 @@ class _CredentialSnapshot {
            Uint8List.fromList(utf8.encode(dictionaryMediaKeyFor(t))),
        ]);
 
-  /// 带稳定 deviceId 配上的设备 token：过普通鉴权，也过「已配对设备」门（`_isPairedPeerToken`）。
+  /// 带稳定 deviceId 配上的设备 token：过普通鉴权，也过「已配对设备」门（`_pairedPeerIdentity`）。
   final Set<String> peerTokens;
 
   /// `legacy-` 行的 token（[kFushiLegacyPeerIdPrefix]）：只过普通鉴权（`_identifyCredential`），认得出是哪台设备、但不到已配对设备信任级。
@@ -686,27 +686,6 @@ class FushiSyncServer {
        _listenScope = listenScope,
        _transport = transport,
        _deviceName = deviceName,
-       // 装配带进来的模块（前七个是服务器无条件登记的功能，装配只给它们的 host：没接时模块照样占住
-       // 路径、回 404，不会落进 WebDAV 文件树）。它们与服务器自带的模块排成一张表（[_modules]，见
-       // host_routes.part.dart）。
-       _injectedModules = <InterconnectHostModule>[
-         MangaOcrInterconnectModule(host.mangaOcrJobs.valueOrNull),
-         HostJobsInterconnectModule(host.hostJobs.valueOrNull),
-         HostDownloadsInterconnectModule(host.downloads.valueOrNull),
-         HostTorrentEngineInterconnectModule(host.torrentEngine.valueOrNull),
-         HostSubscriptionsInterconnectModule(host.subscriptions.valueOrNull),
-         HostAssistantInterconnectModule(host.assistant.valueOrNull),
-         MusicLibraryHostModule(host.musicLibrary.valueOrNull),
-         RemoteDebugInterconnectModule(host.remoteDebug.valueOrNull),
-         ...host.modules,
-         // 章级漫画进度（拍板 design-ic-manga-chapter-progress）是库服务的一个可选模块（同
-         // [BookProgressBatchHost]），读模块表的那个槽位，不另设装配点。
-         MangaChapterProgressInterconnectModule(
-           host.library.valueOrNull?.mangaChapterProgress.valueOrNull,
-           progressOnly:
-               host.library.valueOrNull?.progressOnlyMangaChapters.valueOrNull,
-         ),
-       ],
        _now = internals.now {
     for (final InterconnectHostModule m in _modules.modules) {
       m.streamResolvers.forEach(_mediaStreams.registerResolver);
@@ -770,7 +749,32 @@ class FushiSyncServer {
     retire: retire,
   );
 
-  final List<InterconnectHostModule> _injectedModules;
+  // 装配带进来的模块（前七个是服务器无条件登记的功能，装配只给它们的 host：没接时模块照样占住
+  // 路径、回 404，不会落进 WebDAV 文件树）。它们与服务器自带的模块排成一张表（[_modules]，见
+  // host_routes.part.dart）。
+  late final List<InterconnectHostModule> _injectedModules =
+      <InterconnectHostModule>[
+        MangaOcrInterconnectModule(host.mangaOcrJobs.valueOrNull),
+        HostJobsInterconnectModule(host.hostJobs.valueOrNull),
+        HostDownloadsInterconnectModule(host.downloads.valueOrNull),
+        HostTorrentEngineInterconnectModule(
+          host.torrentEngine.valueOrNull,
+          pairedPeerIdsByCredentialFingerprint: () =>
+              _pairedPeerIdsByCredentialFingerprint(),
+        ),
+        HostSubscriptionsInterconnectModule(host.subscriptions.valueOrNull),
+        HostAssistantInterconnectModule(host.assistant.valueOrNull),
+        MusicLibraryHostModule(host.musicLibrary.valueOrNull),
+        RemoteDebugInterconnectModule(host.remoteDebug.valueOrNull),
+        ...host.modules,
+        // 章级漫画进度（拍板 design-ic-manga-chapter-progress）是库服务的一个可选模块（同
+        // [BookProgressBatchHost]），读模块表的那个槽位，不另设装配点。
+        MangaChapterProgressInterconnectModule(
+          host.library.valueOrNull?.mangaChapterProgress.valueOrNull,
+          progressOnly:
+              host.library.valueOrNull?.progressOnlyMangaChapters.valueOrNull,
+        ),
+      ];
 
   /// 互联端点表：服务器自带的各类功能与构造参数带进来的模块（漫画 OCR 任务、通用任务、代下载、BT 引擎、
   /// 订阅、助手、经 `modules` 注册的新功能如音乐库）。鉴权豁免、分发、能力位、流解析器都是对它的循环；

@@ -25,6 +25,7 @@ import 'package:fushi_engine/mining/mining_destination.dart'
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/models/dictionary_download_controller.dart';
+import 'package:fushi/src/models/dictionary_maintenance_service.dart';
 import 'package:fushi/src/models/dictionary_repository.dart'
     show DictionaryRepository;
 import 'package:fushi/src/dictionary/recommended_dictionary_installer.dart';
@@ -51,7 +52,7 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
     CtlRoute.get('/api/admin/dictionaries', (CtlCall call) async {
       final String? type = call.optString('type');
       final List<Dictionary> sorted = ctlSortedDictionaries(
-        app().dictRepo.dictionaries,
+        context.dictionaryRepository.dictionaries,
       );
       return <String, Object?>{
         'dictionaries': <Map<String, Object?>>[
@@ -60,12 +61,12 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
         ],
       };
     }),
-    CtlRoute.put(
-      '/api/admin/dictionaries/:name',
-      (CtlCall call) => app().dictRepo.withMetadataWrite(() async {
+    CtlRoute.put('/api/admin/dictionaries/:name', (CtlCall call) {
+      final DictionaryRepository repository = context.dictionaryRepository;
+      return repository.withMetadataWrite(() async {
         final AppModel model = app();
         final Dictionary target = resolveCtlDictionary(
-          model.dictRepo.dictionaries,
+          repository.dictionaries,
           call.params['name']!,
         );
         final bool? enabled = call.optBool('enabled');
@@ -100,15 +101,15 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
         }
         if (displayName != null || resetDisplayName) {
           // 词典管理页「重命名」同一入口（空 / 等于真名 = 清掉覆盖；同时清查词缓存）。
-          await model.dictRepo.setDictionaryDisplayName(
-            resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
+          await repository.setDictionaryDisplayName(
+            resolveCtlDictionary(repository.dictionaries, target.name),
             resetDisplayName ? null : displayName,
           );
         }
         if (language != null) {
           // 词典管理页「内容语言」同一入口；null = 恢复自动（读包内 index.json 声明）。
-          await model.dictRepo.setDictionaryLanguageOverride(
-            resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
+          await repository.setDictionaryLanguageOverride(
+            resolveCtlDictionary(repository.dictionaries, target.name),
             ctlParseLanguageOverride(language),
           );
         }
@@ -141,8 +142,8 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
         }
         if (kanjiEnabled != null) {
           // 词典管理页「汉字」分区开关同一入口（只写 kanjiHidden，术语部分不动）。
-          await model.dictRepo.setDictionaryKanjiPartHidden(
-            resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
+          await repository.setDictionaryKanjiPartHidden(
+            resolveCtlDictionary(repository.dictionaries, target.name),
             !kanjiEnabled,
           );
         }
@@ -150,12 +151,12 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
           // 「汉字」分区重排同一入口：混合词典只写 kanjiOrder，纯 kanji 词典写 order。
           // 位置按整个「汉字」分区算。
           final Dictionary current = resolveCtlDictionary(
-            model.dictRepo.dictionaries,
+            repository.dictionaries,
             target.name,
           );
           await model.updateKanjiSectionOrder(
             ctlReorderDictionaries(
-              model.dictRepo.kanjiSectionDictionaries,
+              repository.kanjiSectionDictionaries,
               current,
               kanjiPosition,
               section: DictionaryType.kanji,
@@ -165,36 +166,38 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
         // `model.dictionaries` 借出的是拷贝、提交成功后才发布新状态：回的必须是
         // 提交后重新取的那本，而不是改之前借出的 [target]。
         return ctlDictionaryJson(
-          resolveCtlDictionary(model.dictRepo.dictionaries, target.name),
+          resolveCtlDictionary(repository.dictionaries, target.name),
         );
-      }),
-    ),
+      });
+    }),
 
-    CtlRoute.delete(
-      '/api/admin/dictionaries/:name',
-      (CtlCall call) => app().dictRepo.withMetadataWrite(() async {
+    CtlRoute.delete('/api/admin/dictionaries/:name', (CtlCall call) {
+      final DictionaryRepository repository = context.dictionaryRepository;
+      return repository.withMetadataWrite(() async {
         if (call.optBool('confirm') != true) {
           throw const CtlFailure.badRequest('删除词典需要 confirm=true');
         }
-        final AppModel model = app();
+        final DictionaryMaintenanceService maintenance = context.ref.read(
+          dictionaryMaintenanceProvider,
+        );
         final Dictionary target = resolveCtlDictionary(
-          model.dictRepo.dictionaries,
+          repository.dictionaries,
           call.params['name']!,
         );
-        if (model.dictionaryMaintenance.dictionaryDownloadController.isBusy) {
+        if (maintenance.dictionaryDownloadController.isBusy) {
           throw const CtlFailure.conflict('词典正在下载 / 导入，稍后再删');
         }
         // deleteDictionary 内部吞异常并弹 toast，这里按删后状态判定成败。
-        await model.dictionaryMaintenance.deleteDictionary(target);
-        final bool stillThere = model.dictRepo.dictionaries.any(
+        await maintenance.deleteDictionary(target);
+        final bool stillThere = repository.dictionaries.any(
           (Dictionary d) => d.name == target.name,
         );
         if (stillThere) {
           throw CtlFailure.conflict('词典「${target.name}」删除失败，详见 app 错误日志');
         }
         return <String, Object?>{'deleted': target.name};
-      }),
-    ),
+      });
+    }),
 
     CtlRoute.post('/api/admin/dictionaries/import', (CtlCall call) async {
       final List<String> paths = call.stringList('paths');
@@ -447,8 +450,9 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
         if (outcome.deckName != null) 'deckName': outcome.deckName,
         if (view.message != null) 'message': view.message,
         if (view.detail != null) 'detail': view.detail,
-        // 随结果带回的提示（如「保存到」被主机退回默认，BUG-4287）。
-        'notice': ?outcome.notice,
+        // 随结果带回的提示（如「保存到」被主机退回默认 BUG-4287、按钮点名的笔记类型这里没有）。
+        'notice': ?mineOutcomeNoticeText(outcome),
+        'noteTypeFallback': ?outcome.noteTypeFallback,
         'expression': fields['expression'],
         'reading': fields['reading'],
         'glossaryFilled': (fields['glossary'] ?? '').isNotEmpty,
@@ -497,11 +501,12 @@ List<CtlRoute> buildDictionaryCtlRoutes(OpContext context) {
     }),
     CtlRoute.post('/api/admin/anki/pending/send', (CtlCall call) async {
       // 「全部发送」同一个 flush(interactive: true)；给 id 则只发那一张。
-      final PendingMiningAnkiRepository repo = _pendingRepo(anki());
+      final BaseAnkiRepository chain = anki();
+      final PendingMiningAnkiRepository repo = _pendingRepo(chain);
       final String? id = call.optString('id');
       final PendingFlushReport report;
       if (id == null) {
-        report = await repo.flush(interactive: true);
+        report = await repo.flush(chain: chain, interactive: true);
       } else {
         final PendingMineRow row = resolveCtlPendingMine(
           await repo.store.all(),
@@ -1025,10 +1030,9 @@ _RecommendedCatalog _recommendedCatalog(AppModel model, CtlCall call) {
   );
 }
 
-PendingMiningAnkiRepository _pendingRepo(BaseAnkiRepository repo) {
-  if (repo is PendingMiningAnkiRepository) return repo;
-  throw const CtlFailure.unsupported('当前制卡链路没有待发队列');
-}
+PendingMiningAnkiRepository _pendingRepo(BaseAnkiRepository repo) =>
+    pendingQueueLayerOf(repo) ??
+    (throw const CtlFailure.unsupported('当前制卡链路没有待发队列'));
 
 List<Dictionary> _dictionariesOfType(AppModel model, DictionaryType type) =>
     switch (type) {

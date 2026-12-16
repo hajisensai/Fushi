@@ -161,14 +161,20 @@ SyncBackendType? cloudBackendTypeOfChannel(SyncChannelScope channel) {
 ///    即使中途抛了，也只是下一轮重新记一次账号。
 /// 2. 后端登出、清它的内存缓存。
 /// 3. 只清**这条通道**那格的目录缓存（BUG-1576 / BUG-1578）。
+/// 4. 发 [SyncRepository.syncAccountRevision]（中途抛了也发：登出可能已部分生效），
+///    开着的账号行据此重查登录状态。
 Future<void> signOutSyncBackend(FushiDatabase db, SyncRemote backend) async {
-  final SyncChannelScope channel = syncChannelScopeOf(backend);
-  final SyncBackendType? cloud = cloudBackendTypeOfChannel(channel);
-  if (cloud != null) await clearSyncRemoteAccount(db, cloud);
-  final SyncRepository repo = SyncRepository(db);
-  await backend.signOut(repo: repo);
-  backend.clearCache();
-  await repo.clearFolderCache(channel);
+  try {
+    final SyncChannelScope channel = syncChannelScopeOf(backend);
+    final SyncBackendType? cloud = cloudBackendTypeOfChannel(channel);
+    if (cloud != null) await clearSyncRemoteAccount(db, cloud);
+    final SyncRepository repo = SyncRepository(db);
+    await backend.signOut(repo: repo);
+    backend.clearCache();
+    await repo.clearFolderCache(channel);
+  } finally {
+    SyncRepository.syncAccountRevision.value++;
+  }
 }
 
 /// [backend] 当前连着的远端的基线作用域。解析顺序：

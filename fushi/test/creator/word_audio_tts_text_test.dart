@@ -89,6 +89,26 @@ void main() {
         'take',
       );
     });
+
+    test('多词短语词头（没有真人录音时）念整条短语', () {
+      expect(
+        wordAudioTtsText(
+          expression: 'look forward to',
+          reading: '',
+          matched: 'looking forward to',
+        ),
+        'look forward to',
+      );
+      // 弹窗补了读音（reading || expression）也一样。
+      expect(
+        wordAudioTtsText(
+          expression: 'give up',
+          reading: 'give up',
+          matched: 'gave up',
+        ),
+        'give up',
+      );
+    });
   });
 
   // BUG-5945：读音只有是假名 / 谚文时才念；中文词典的拼音 / 注音 / 粤拼、IPA、罗马字

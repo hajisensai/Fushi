@@ -21,7 +21,9 @@ import '../helpers/source_guard.dart';
 /// **刻意不改词首回退。** 回退跨撇号会把法语/意大利语省音写法（l’homme、
 /// dell’arte）的锚点从 homme 拖回 l’，反而查不到 homme；而前向跨过是纯增益——
 /// C++ `scan_candidates` 会生成 `don’t` / `don’` / `don` 三级前缀，短词不会被
-/// 挤掉。行为测试 ⑥⑦ 与本文件的源码守卫一起把这个取舍钉死。
+/// 挤掉。行为测试 ⑥ 与本文件的源码守卫一起把这个取舍钉死。唯一例外是英语缩合形的
+/// 固定后半截（t / s / d / m / re / ve / ll，BUG-6169 的 contractionHeadStart，行为测试 ⑦）：
+/// 它们不是实词，点 don’t 的 t 从 don 起查。
 ///
 /// 两层守护：
 /// ① 行为级——用 node 真执行两份实现（浮窗/扩展的 selection.js + 阅读器注入脚本

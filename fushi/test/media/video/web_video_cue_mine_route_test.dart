@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/web_video_session.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 
+import '../../helpers/dart_decl_ast.dart' show DartSource;
 import '../../helpers/source_guard.dart';
 import '../../helpers/web_video_controller_source.dart';
 
@@ -177,14 +178,9 @@ void main() {
 
   test('YouTube / bilibili 直裁只在取媒体那一步失败时标 mediaUnavailable', () {
     final String mine = compactCode(
-      maskComments(
-        methodBody(
-          File(
-            'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
-          ).readAsStringSync(),
-          'Future<RemoteMineResult> _mineImmersion(',
-        ),
-      ),
+      DartSource.library(
+        'lib/src/mining/immersion_payload_mining.dart',
+      ).declarationCode('mineImmersionPayload'),
     );
     for (final String marked in <String>[
       'errorKind:youtubeMineResolveErrorKind(e),mediaUnavailable:true,',

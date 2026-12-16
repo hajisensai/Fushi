@@ -8,6 +8,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/lookup/latin_word_lookup.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart';
 import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:fushi/src/anki/mined_card_undo.dart';
@@ -18,6 +19,7 @@ import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi/src/anki/mining_sentence_field_notice.dart';
 import 'package:fushi/src/anki/source_review_session.dart';
 import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 import 'package:fushi/src/second_screen/companion/companion_lookup_routing.dart';
@@ -4167,7 +4169,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                                         'reader_unloaded_back',
                                       ),
                                       tooltip: t.back,
-                                      icon: const FushiIcon(Icons.arrow_back),
+                                      icon: const FushiIcon(FushiIcons.back),
                                       onPressed: () =>
                                           Navigator.of(context).maybePop(),
                                     ),
@@ -4289,6 +4291,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     _cssThemeSignature = _readerThemeSignature();
     return ReaderContentStyles.css(
       settings: _settings!,
+      // 有声书「按行推进」要正文按行填页（段落可跨页），只在分页模式下发。
+      paginatedLineFlow:
+          _settings!.viewMode == ReaderViewMode.paginated &&
+          _audiobookPageLineAdvance,
       // CSS 的 `_themeColors` 对预设 key 用写死纸色、忽略 customBg：预设明暗与 app
       // 不符（[readerPresetFor] 返回 null）时不能再把预设 key 传进去，否则 Dart 侧
       // 已回落到派生深色、正文却仍是浅纸。走 default 分支吃 customBg/customFg。

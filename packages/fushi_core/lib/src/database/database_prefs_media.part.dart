@@ -25,6 +25,11 @@ enum CoverReleaseOutcome {
   referencedElsewhere,
 }
 
+/// [FushiDatabase.acquireWriteLock] 用的空写。偏好表从最低支持的 schema 就存在，
+/// 在升级途中也能取锁。没有任何行会变化，因此无需更新偏好缓存或发出变更通知。
+Future<void> _lockViaPreferences(_$FushiDatabase db) =>
+    db.customStatement('UPDATE preferences SET value = value WHERE 0');
+
 final class _PreferenceWriteConflict implements Exception {
   const _PreferenceWriteConflict();
 }

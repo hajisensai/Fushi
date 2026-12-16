@@ -1097,28 +1097,9 @@ Future<TtsCharacterEdit> editMangaCharacter(
   if (renameRaw != null) {
     final String to = ttsSpeakerFromWire(renameRaw);
     if (to == name) throw const CtlFailure.badRequest('新名字与原名相同');
-    for (int i = 0; i < script.lines.length; i++) {
-      if (script.lines[i].speaker == name) {
-        script.lines[i] = script.lines[i].copyWith(
-          speaker: to,
-          source: TtsCastSource.user,
-        );
-        renamed++;
-      }
-    }
-    final TtsCastCharacter? gone = script.roster.remove(name) ?? roster[name];
-    if (to != kTtsUnknown && to != kTtsNarrator) {
-      mergeCastRoster(script.roster, <TtsCastCharacter>[
-        TtsCastCharacter(
-          name: to,
-          aliases: <String>[name, ...?gone?.aliases],
-          gender: gone?.gender,
-          age: gone?.age,
-          description: gone?.description,
-        ),
-      ]);
-    }
-    script.voices.renameCharacter(name, to);
+    // 只改本卷（与制作台改名的本卷部分是同一个实现）。行上的人名指代记的是系列
+    // 角色名，不跟着改——系列档案没动，它们照旧有效。
+    renamed += script.renameCharacter(name, to, known: roster[name]);
     current = to;
   }
 

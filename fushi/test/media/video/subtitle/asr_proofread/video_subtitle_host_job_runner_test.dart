@@ -113,7 +113,7 @@ void main() {
 
   VideoSubtitleHostJobRunner runner({
     AiSettingsSource? settings,
-    AiChatClient Function()? client,
+    AiCancellableClientFactory? client,
     Future<String?> Function(String, {int episodeIndex})? resolveVideo,
     Future<String?> Function(String, String)? resolveDiscTitle,
     VideoSubtitleAudioStreamResolver? resolveAudioStream,
@@ -737,10 +737,11 @@ void main() {
 
   test('AI 请求失败：任务以「暂停：AI 请求失败（原因）」结束；识别稿已缓存，重提交不再识别', () async {
     final _Settings settings = _Settings();
-    AiChatClient failing() => AiChatClient(
+    AiChatClient failing({Future<void>? cancelled}) => AiChatClient(
       client: MockClient(
         (http.Request request) async => http.Response('{}', 401),
       ),
+      cancelled: cancelled,
     );
     final (HostJobContext ctx, _) = context(const <String, Object?>{});
     File(p.join(ctx.inputsDir.path, 'ep01.mkv')).writeAsBytesSync(<int>[1, 2]);
@@ -833,10 +834,11 @@ void main() {
       isTrue,
     );
 
-    AiChatClient failing() => AiChatClient(
+    AiChatClient failing({Future<void>? cancelled}) => AiChatClient(
       client: MockClient(
         (http.Request request) async => http.Response('{}', 401),
       ),
+      cancelled: cancelled,
     );
     // 管线在第一次 AI 请求（401）之前就把「这次校对带不带画面」记进任务目录。
     Future<bool> recordedFrames(

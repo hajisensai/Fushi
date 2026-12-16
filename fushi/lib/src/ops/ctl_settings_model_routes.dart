@@ -155,7 +155,7 @@ abstract final class CtlModelKind {
 
 OpUndo settingsModelLinkUndo(OpDescribeKit kit) {
   GptSovitsLocalEngine engine() =>
-      TtsServices.of(kit.context.appModel.prefsRepo).localGptSovits;
+      TtsServices.of(kit.context.preferences).localGptSovits;
   return kit.snapshotUndo(
     ownedFields: const <String>{'dir', 'owned'},
     aroundRun: capturePreferenceWrites(kit),

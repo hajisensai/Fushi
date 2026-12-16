@@ -33,9 +33,7 @@ List<OpDescription> describeMusicOps(
     ..._describePlayerOps(
       kit,
       player ??
-          () => EngineMusicCtlPlayer(
-            kit.context.appModel.musicHost.musicSession.engine,
-          ),
+          () => EngineMusicCtlPlayer(kit.context.music.musicSession.engine),
     ),
   ];
 }
@@ -228,7 +226,7 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
         '(files on disk are kept).',
     risk: OpRisk.write,
     params: const <OpParam>[
-      OpParam.string(
+      OpParam.readPath(
         'path',
         description: 'Absolute folder path.',
         required: true,
@@ -268,7 +266,7 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
         }
         await removeSourceLibrary(
           database: db,
-          prefs: kit.context.appModel.prefsRepo,
+          prefs: kit.context.preferences,
           sourceId: id,
         );
         return const OpUndoOutcome.done();

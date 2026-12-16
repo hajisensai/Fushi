@@ -32,6 +32,7 @@ import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
 import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart';
+import 'package:fushi_engine/srs/srs_profile_departure.dart';
 import 'package:fushi_engine/srs/srs_purge.dart';
 import 'package:fushi_engine/srs/srs_rwkv_attach.dart';
 import 'package:fushi_engine/srs/srs_rwkv_models.dart';
@@ -65,6 +66,7 @@ import 'package:fushi/src/srs/srs_review_tts.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/prefs/pref_providers.dart' show prefRawProvider;
+import 'package:fushi/src/mining/local_mining_inputs.dart';
 import 'package:fushi/src/sync/mine_to_server_gate.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -104,19 +106,24 @@ T _watchPref<T>(Ref ref, T Function(PreferencesRepository prefs) read) {
 /// 制卡装饰链（`ankiRepositoryProvider`）、制卡设置页的 Anki 专属项显隐、首页 / 小组件 /
 /// 伴屏的复习数、弹窗词状态标记都只读这一个 provider 与它上面的 getter
 /// （[MiningDestination.landsInLocalReview] / [MiningDestination.reviewsInFushi]）。
-final Provider<MiningDestination> miningDestinationProvider =
-    Provider<MiningDestination>(
-      (Ref ref) => resolveMiningDestination(
-        MiningInputs(
-          srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
-          target: _watchPref(
-            ref,
-            (PreferencesRepository p) => p.srsMiningTarget,
-          ),
-          forwardToPairedHost: ref.watch(mineToServerForwardsProvider),
-        ),
+final Provider<MiningDestination>
+miningDestinationProvider = Provider<MiningDestination>((Ref ref) {
+  final PreferencesRepository prefs = ref.watch(preferencesRepositoryProvider);
+  // 转发判据、互联 client 角色与「制卡去向选过没有」读的键各自按键监听（[localMiningInputs]）。
+  for (final String key in localMiningInputPrefKeys) {
+    ref.watch(prefRawProvider(key));
+  }
+  return resolveMiningDestination(
+    localMiningInputs(
+      srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
+      target: _watchPref(ref, (PreferencesRepository p) => p.srsMiningTarget),
+      modules: ref.watch(
+        appProvider.select((AppModel app) => app.moduleVisibility),
       ),
-    );
+      prefs: prefs,
+    ),
+  );
+});
 
 /// 制卡此刻是否真的转发给已配对主机（[mineToServerForwards]：开关开着、且本机是互联 client——
 /// 互联模块可见、互联开着、有已配对的 host，#4911）。互联开关与配对列表经 `SyncRepository`
@@ -140,13 +147,12 @@ final Provider<bool> mineToServerForwardsProvider = Provider<bool>((Ref ref) {
 final Provider<MiningDestination> localMiningDestinationProvider =
     Provider<MiningDestination>(
       (Ref ref) => resolveMiningDestination(
-        MiningInputs(
+        MiningInputs.landingHere(
           srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
           target: _watchPref(
             ref,
             (PreferencesRepository p) => p.srsMiningTarget,
           ),
-          forwardToPairedHost: false,
         ),
       ),
     );
@@ -156,12 +162,11 @@ final Provider<MiningDestination> localMiningDestinationProvider =
 final Provider<MiningDestination> hostMiningDestinationProvider =
     Provider<MiningDestination>(
       (Ref ref) => resolveMiningDestination(
-        MiningInputs(
+        MiningInputs.landingHere(
           srsModuleEnabled: ref.watch(srsModuleEnabledProvider),
           target: ref.watch(
             appProvider.select((AppModel app) => app.hostSrsMiningTarget),
           ),
-          forwardToPairedHost: false,
         ),
       ),
     );
@@ -670,6 +675,29 @@ final FutureProvider<SrsRwkvStatusSource?> srsRwkvStatusProvider =
 final Provider<Future<Directory> Function()> srsSupportRootProvider =
     Provider<Future<Directory> Function()>(
       (Ref ref) => AppPaths.supportRootDirectory,
+    );
+
+/// 别的设备留下、用户还没确认的离开通知（[srsProfileDeparturesProvider] 每轮同步后更新）：复习运行时
+/// （`srs_app_runtime.dart`）据此在复习页提醒一次。
+final ValueNotifier<List<SrsProfileDeparture>> srsLeaveNotices =
+    ValueNotifier<List<SrsProfileDeparture>>(const <SrsProfileDeparture>[]);
+
+/// 删 Profile 之后给同步对端的离开通知（`srs_profile_departure.dart`）：删除流程往里记
+/// （`srs_profile_cleanup.dart`），同步调度器每轮成功后收发。记账文件在支持目录
+/// （[AppStorageArea.srsDepartureLedger]），与复习模块开没开无关——模块关着时删 Profile 照样要记。
+final Provider<SrsProfileDepartures> srsProfileDeparturesProvider =
+    Provider<SrsProfileDepartures>(
+      (Ref ref) => SrsProfileDepartures(
+        ledger: SrsDepartureLedger(
+          file: () async => File(
+            AppStorageArea.srsDepartureLedger.pathUnder(
+              (await ref.read(srsSupportRootProvider)()).path,
+            ),
+          ),
+        ),
+        onNotices: (List<SrsProfileDeparture> notices) =>
+            srsLeaveNotices.value = notices,
+      ),
     );
 
 /// 复习库 [libraryUid] 的副本：就是复习页正看的那份（[srsStoreProvider]）时直接用它，否则经

@@ -196,6 +196,8 @@
   "feedback_reopen_submitted": "Dikirim ulang dan ditautkan ke masukan asli",
   "feedback_reopen_title": "Kirim ulang masukan",
   "feedback_reopened_as": "Dikirim ulang sebagai #${id}",
+  "feedback_reply_copied": "Reply copied",
+  "feedback_reply_copy": "Copy reply",
   "feedback_reply_notice": "Pengembang memperbarui ${n} item masukan Anda",
   "feedback_reply_notice_open": "Lihat",
   "feedback_reply_notification_title": "Pengembang membalas masukan Anda",

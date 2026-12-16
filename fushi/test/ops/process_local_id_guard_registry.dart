@@ -241,6 +241,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'queued mining entry key (term + reading)',
   'lib/src/lookup/overlay_queued_mines.dart#OverlayQueuedMines._retries':
       'in-process retry ticket token',
+  'lib/src/lookup/popup_bridge_manifest.dart#PopupBridge._byName':
+      'static wire names declared by the PopupBridge enum',
   'lib/src/media/audiobook/audiobook_bridge.dart#SentenceAudioCueIndex._bySection':
       'section index of the open book',
   'lib/src/media/audiobook/lyrics_cue_text.dart#LyricsCueTextResolver._chapters':
@@ -956,6 +958,14 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'shelf entry key of the persisted local shelf',
   '../packages/fushi_engine/lib/leaderboard/local_shelf.dart#_Totals._byMedia':
       'media type name',
+  // 视频书架单位索引：作品元数据行按书的 bookUid / 合集的数据库主键索引。
+  '../packages/fushi_engine/lib/leaderboard/local_shelf.dart#_VideoUnitIndex._workByBook':
+      'persistent book key (bookUid)',
+  '../packages/fushi_engine/lib/leaderboard/local_shelf.dart#_VideoUnitIndex._workByCollection':
+      'collection database primary key',
+  // SRS Profile 离开通知：键是通知自带的 `<集合目录>/<设备 ID>/<离开时刻>`（读自同步位置上的文件）。
+  '../packages/fushi_engine/lib/srs/srs_profile_departure.dart#SrsProfileDepartures._unseen':
+      'departure notice key read from the sync location (dir/device/at)',
   '../packages/fushi_engine/lib/media/collections/book_series_grouper.dart#BookSeriesOrder._byMember':
       'persistent book key',
   '../packages/fushi_engine/lib/media/manga/manga_archive_importer.dart#_ArchiveImageIndex.exact':
@@ -1201,6 +1211,20 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'stale-callback generation, printed in a debug log line',
   'lib/src/lookup/gal_attached_text_controller.dart#GalAttachedTextController._logCalibrationState:_calibrationLogCount(interpolated)':
       'debug log line counter',
+  // 漫画页图诊断窗口的统计量（页数 / 降采样数 / 在飞数）：只拼进内存采样时间轴的
+  // `mpg=[…]` 一行，数的是次数，不是给任何对象发的身份。
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_pages(interpolated)':
+      'diagnostic window tally (page requests), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_fitted(interpolated)':
+      'diagnostic window tally (downsampled pages), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_raw(interpolated)':
+      'diagnostic window tally (pages served raw), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_rawNoFit(interpolated)':
+      'diagnostic window tally (raw because no fit was needed), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_fitFailed(interpolated)':
+      'diagnostic window tally (downsample failures), printed in a memory timeline line',
+  'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_active(interpolated)':
+      'diagnostic gauge (in-flight page requests), printed in a memory timeline line',
   // 给 Mihon 运行时的翻页请求号：一次阅读会话内配对请求 / 回调，不出进程。
   'lib/src/media/manga/library/online_manga_runtime_adapter.dart#MihonLibraryAdapter.mihonPageRequestId:_nextPageRequestId(interpolated)':
       'request id pairing page requests with the source runtime, in process',

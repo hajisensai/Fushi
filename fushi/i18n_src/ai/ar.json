@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "لا يوجد على المضيف مزود ذكاء اصطناعي صالح للاستخدام (أو أُزيل المزود المختار). اضبط واحدًا على المضيف",
   "ai_error_relay_operation_unsupported": "مزودو مضيف الربط لا يستطيعون فعل هذا (تُمرَّر طلبات المحادثة فقط)",
   "ai_error_relay_unavailable": "لا يستطيع هذا الجهاز الوصول إلى مضيفي الربط للذكاء الاصطناعي",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "تم رفض مفتاح API",
   "ai_error_unsupported_protocol": "بروتوكول هذا المزود لا يحتوي على نقطة نهاية للتفريغ الصوتي (استخدم مزودًا متوافقًا مع OpenAI)",
   "ai_feature_acquire": "تنزيل بالذكاء الاصطناعي",

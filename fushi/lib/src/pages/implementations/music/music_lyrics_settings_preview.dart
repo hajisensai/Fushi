@@ -4,7 +4,8 @@
 /// 内容来源：音乐会话已经在放一首有同步歌词的歌 → 用那首的当前歌词与播放时钟（「正在
 /// 播放」）；否则用内置示例歌词循环播（「示例歌词」）。不为预览去建音乐会话。
 ///
-/// 外观与歌词页同源：背景是同一个 [MusicLyricsBackdrop]（样式 / 动效 / 饱和度读同一组偏好），
+/// 外观与歌词页同源：背景是同一个 [MusicLyricsPrefBackdrop]（样式 / 动效 / 饱和度 / 模糊 /
+/// 自选图片读同一组偏好），
 /// 歌词是同一个 [KaraokeLyricsView]，外观 = 各设计系统的基准外观
 /// `.withDisplay(prefs.musicLyricsDisplay)`——歌词页怎么画，这里就怎么画。「全屏动画」页签
 /// 换成同一个 [MusicLyricVisualizerView] 的动画小窗（不接输入）。
@@ -24,7 +25,7 @@ import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/models/music_host.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
-import 'package:fushi/src/pages/implementations/music/music_lyrics_backdrop.dart';
+import 'package:fushi/src/pages/implementations/music/music_lyrics_pref_backdrop.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_appearance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -182,14 +183,10 @@ class _MusicLyricsSettingsPreviewState extends State<MusicLyricsSettingsPreview>
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
-        MusicLyricsBackdrop(
+        MusicLyricsPrefBackdrop(
+          prefs: _prefs,
           coverPath: item?.coverPath,
           embeddedFromPath: item?.embeddedCoverPath,
-          style: MusicLyricsBackdropStyle.fromPref(
-            _prefs.musicLyricsBackdropStyle,
-          ),
-          animate: _prefs.musicLyricsBackdropAnimate,
-          saturation: _prefs.musicLyricsBackdropSaturation,
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 40, 24, 0),
@@ -211,37 +208,112 @@ class _MusicLyricsSettingsPreviewState extends State<MusicLyricsSettingsPreview>
     required MusicPlayItem? item,
   }) {
     final PreferencesRepository prefs = _prefs;
-    return MusicLyricVisualizerView(
+    return musicLyricVisualizerPreviewView(
       key: const ValueKey<String>('music_lyrics_preview_visualizer'),
-      interactive: false,
+      prefs: prefs,
       mode: LyricVisualizerMode.fromPref(prefs.musicVisualizerMode),
+      tunings: prefs.musicVisualizerTunings,
       timeline: timeline,
       clock: clock,
-      offsetMs: timeline.offsetMs,
       playing: playing,
-      trackUid: item?.trackUid ?? 'music_lyrics_settings_preview',
-      tunings: prefs.musicVisualizerTunings,
-      fontScale: prefs.musicVisualizerFontScale,
-      intensity: LyricVisualizerIntensity.fromPref(
-        prefs.musicVisualizerIntensity,
+      item: item,
+    );
+  }
+}
+
+/// 全屏歌词动画的预览小窗（不接输入）。设置页「全屏动画」预览与样式 / 背景参数面板的
+/// 实时预览共用这一处：全局偏好（字号 / 强度 / 背景 / 字幕）取 [prefs]，样式与参数取
+/// 调用方给的 [mode] / [tunings]（参数面板传「还没确定的工作值」，不必先落库）。
+Widget musicLyricVisualizerPreviewView({
+  required PreferencesRepository prefs,
+  required LyricVisualizerMode mode,
+  required Map<String, Map<String, Object?>> tunings,
+  required LyricTimeline timeline,
+  required FushiPlaybackClock clock,
+  required bool playing,
+  required MusicPlayItem? item,
+  Key? key,
+}) {
+  return MusicLyricVisualizerView(
+    key: key,
+    interactive: false,
+    mode: mode,
+    timeline: timeline,
+    clock: clock,
+    offsetMs: timeline.offsetMs,
+    playing: playing,
+    trackUid: item?.trackUid ?? 'music_lyrics_settings_preview',
+    tunings: tunings,
+    fontScale: prefs.musicVisualizerFontScale,
+    intensity: LyricVisualizerIntensity.fromPref(
+      prefs.musicVisualizerIntensity,
+    ),
+    backgroundId: prefs.musicVisualizerBackground,
+    subtitle: LyricVisualizerSubtitleSettings(
+      content: LyricVisualizerSubtitleContent.fromPref(
+        prefs.musicVisualizerSubtitleContent,
       ),
-      backgroundId: prefs.musicVisualizerBackground,
-      subtitle: LyricVisualizerSubtitleSettings(
-        content: LyricVisualizerSubtitleContent.fromPref(
-          prefs.musicVisualizerSubtitleContent,
-        ),
-        hideTranslation: prefs.musicVisualizerSubtitleHide,
-        fontScale: prefs.musicVisualizerSubtitleFontScale,
-        font: LyricVisualizerSubtitleFont.fromPref(
-          prefs.musicVisualizerSubtitleFont,
-        ),
+      hideTranslation: prefs.musicVisualizerSubtitleHide,
+      fontScale: prefs.musicVisualizerSubtitleFontScale,
+      font: LyricVisualizerSubtitleFont.fromPref(
+        prefs.musicVisualizerSubtitleFont,
       ),
-      coverPath: item?.coverPath,
-      title: item?.title ?? t.music_lyrics_preview_sample,
-      artist: item?.artist,
-      album: item?.album,
-      onExit: () {},
-      onPickStyle: () {},
+    ),
+    coverPath: item?.coverPath,
+    title: item?.title ?? t.music_lyrics_preview_sample,
+    artist: item?.artist,
+    album: item?.album,
+    onExit: () {},
+    onPickStyle: () {},
+  );
+}
+
+/// 样式 / 背景参数面板里的实时预览：内置示例歌词循环播，画面随 [tunings] 即时变。
+/// 参数面板的滑杆、开关、颜色等每一项一动，这里同帧重画，不用点确定才看得到。
+class MusicVisualizerTuningPreview extends StatefulWidget {
+  const MusicVisualizerTuningPreview({
+    required this.prefs,
+    required this.mode,
+    required this.tunings,
+    super.key,
+  });
+
+  final PreferencesRepository prefs;
+  final LyricVisualizerMode mode;
+
+  /// 全部样式 / 背景的参数（含面板里正在改的那一份）。
+  final Map<String, Map<String, Object?>> tunings;
+
+  @override
+  State<MusicVisualizerTuningPreview> createState() =>
+      _MusicVisualizerTuningPreviewState();
+}
+
+class _MusicVisualizerTuningPreviewState
+    extends State<MusicVisualizerTuningPreview> {
+  late final LyricTimeline _sample = musicLyricsSampleTimeline();
+  final _SampleClock _clock = _SampleClock();
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        musicLyricVisualizerPreviewView(
+          prefs: widget.prefs,
+          mode: widget.mode,
+          tunings: widget.tunings,
+          timeline: _sample,
+          clock: _clock,
+          playing: true,
+          item: null,
+        ),
+        Positioned(
+          top: 8,
+          right: 8,
+          child: _PreviewTag(label: t.music_lyrics_preview_sample),
+        ),
+      ],
     );
   }
 }

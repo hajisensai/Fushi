@@ -39,21 +39,37 @@ extension _FushiSyncServerAuth on FushiSyncServer {
     }
   }
 
-  /// [password] 是不是某台**当前已配对**设备自己的专属 token：不认 legacy 共享 token，也不认 `legacy-`
-  /// 行（BUG-4393：它与被它取代的共享 token 权限相同）。
-  Future<bool> _isPairedPeerToken(String password) async {
+  /// [password] 是某台**当前已配对**设备自己的专属 token 时回那台设备的稳定身份，否则 null：不认 legacy
+  /// 共享 token，也不认 `legacy-` 行（BUG-4393：它与被它取代的共享 token 权限相同）。
+  ///
+  /// 身份 = 配对记录的 peerId（[_CredentialSnapshot.peerIdByToken]），不随重新配对轮换口令而变。只有
+  /// 没接带 peerId 的凭据供给（[FushiSyncServer.pairedPeerTokensProvider]，测试装配）时配对记录里没有
+  /// peerId 可取，身份取这枚口令的指纹。逐个常量时间比对，不提前返回。
+  Future<String?> _pairedPeerIdentity(String password) async {
     final Uint8List supplied = Uint8List.fromList(utf8.encode(password));
     final _CredentialSnapshot credentials = await _credentialSnapshot();
+    String? identity;
     for (final String peerToken in credentials.peerTokens) {
       if (_constantTimeEquals(
         supplied,
         Uint8List.fromList(utf8.encode(peerToken)),
       )) {
-        return true;
+        identity =
+            credentials.peerIdByToken[peerToken] ??
+            _credentialFingerprint(peerToken);
       }
     }
-    return false;
+    return identity;
   }
+
+  /// 此刻全部已配对设备的「凭据指纹 → peerId」。按凭据指纹落过盘的归属记录（v1 种子租约）据此换算成
+  /// 按 peerId 记（`PeerTorrentLeaseStore.resolveLegacyOwners`）。
+  Future<Map<String, String>> _pairedPeerIdsByCredentialFingerprint() async =>
+      <String, String>{
+        for (final MapEntry<String, String> e
+            in (await _credentialSnapshot()).peerIdByToken.entries)
+          _credentialFingerprint(e.key): e.value,
+      };
 
   /// 当前有效凭据快照（惰性加载 + 缓存 + 单飞）。无 provider 时 peer 集合为空——
   /// 只认共享 [_token]。
@@ -168,7 +184,7 @@ final class _HostGateAuthority implements InterconnectGateAuthority {
       credentialFingerprint: _credentialFingerprint(password),
       password: password,
       sharedCredential: owner == _CredentialOwner.shared,
-      isPairedPeer: () => _server._isPairedPeerToken(password),
+      pairedPeerIdentity: () => _server._pairedPeerIdentity(password),
     );
   }
 

@@ -6,7 +6,7 @@ import 'package:fushi_compute/fushi_compute.dart';
 /// 阅读器下发章节 HTML / 书内 CSS 前的清洗链。
 ///
 /// 实现只有一份，在 `native/fushi_compute/src/parse/sanitize.rs`（经
-/// [ReaderSanitizeNative] 调用），原有步骤的输出与原 Dart 正则实现逐字节一致；这里只是门面。生产路径
+/// [ReaderSanitizeNative] 调用），输出与原 Dart 正则实现逐字节一致；这里只是门面。生产路径
 /// （`webview.part.dart`）走字节入口 [buildChapterHtml] / [sanitizeCssBytes]，整条链
 /// 一次 FFI。下面的 String 入口是同一份原生实现的单步视图，供测试与零散调用（String 先编成
 /// UTF-8 再过界，孤立代理会变成 U+FFFD——生产路径的输入是磁盘字节，不受影响）。
@@ -31,6 +31,12 @@ import 'package:fushi_compute/fushi_compute.dart';
 ///   生效），`headEnd` 紧贴 `</head>` 之前（阅读器样式在 `!important` 平局中胜出，阅读器
 ///   viewport meta 排在书自带的之后——WebKit 取最后一个）。没有 `</head>` 时两段都放 `<head>`
 ///   后；没有 `<head>` 时前置到整篇之前。
+/// - **标准模式**（只在整章入口 [buildChapterHtml] / [chapterTextMap]，BUG-6189）：输出最前面
+///   恒为 `<!DOCTYPE html>`。XHTML 按 XML 解析时没有怪异模式，当 text/html 下发后却由第一个
+///   DOCTYPE 定文档模式——缺声明落 quirks（表格不继承字号、行盒 strut 与百分比高度规则都
+///   不同），HTML 4.01 / XHTML 1.0 Transitional 落 quirks / limited-quirks。所以不看章节自带
+///   什么声明、无条件前置：作者的声明排在它后面，按 HTML 标准被忽略。阅读器的章节文档因此
+///   只有标准模式这一种，布局 / 几何代码不需要再按文档模式分情况。
 /// - **CSS**（[sanitizeCss]）：行首的 `-epub-*` 前缀属性改写成标准 / `-webkit-` 写法，
 ///   `-epub-writing-mode` 删掉（书写方向由阅读器统一控制）。
 abstract final class ReaderResourceSanitizer {
@@ -39,8 +45,8 @@ abstract final class ReaderResourceSanitizer {
   /// 章节 HTML 整条链：[raw] 是磁盘上的原始字节（非 UTF-8 字节按 U+FFFD 容忍，
   /// HBK-AUDIT-118），返回下发给 WebView 的最终 UTF-8 字节，以及同一次调用里从这份输出
   /// 建的 [ChapterTextMap]（章节坐标映射表，与 WebView 拿到的 DOM 同源）。顺序固定为 XHTML
-  /// 自闭合 → 去掉插图 `loading` 属性 → 合并前导插图 [mergedImagesHtml] → head 注入。
-  /// 章节以 text/html 下发，原有文档声明保留，缺失时补 HTML5 doctype 以使用标准模式。
+  /// 自闭合 → 去掉插图 `loading` 属性 → 合并前导插图 [mergedImagesHtml] → head 注入，
+  /// 输出最前面是标准模式 doctype。
   /// 文档里 `</head>` 早于 `<head…>` 结束时抛 [RangeError]（与旧实现相同）。
   static SanitizedChapterHtml buildChapterHtml(
     Uint8List raw, {
@@ -48,25 +54,24 @@ abstract final class ReaderResourceSanitizer {
     required String headStart,
     required String headEnd,
   }) {
-    final ({Uint8List html, ChapterTextMap? textMap}) out = _native.chapterHtml(
-      raw,
-      steps:
-          ReaderSanitizeNative.stepXhtml |
-          ReaderSanitizeNative.stepStripImageLoading |
-          ReaderSanitizeNative.stepBodyImages |
-          ReaderSanitizeNative.stepReaderHead |
-          ReaderSanitizeNative.stepDocument,
-      images: _utf8(mergedImagesHtml),
-      headStart: _utf8(headStart),
-      headEnd: _utf8(headEnd),
-      withTextMap: true,
-    );
+    final ({Uint8List html, ChapterTextMap? textMap}) out = _native
+        .chapterDocument(
+          raw,
+          steps:
+              ReaderSanitizeNative.stepXhtml |
+              ReaderSanitizeNative.stepStripImageLoading |
+              ReaderSanitizeNative.stepBodyImages |
+              ReaderSanitizeNative.stepReaderHead,
+          images: _utf8(mergedImagesHtml),
+          headStart: _utf8(headStart),
+          headEnd: _utf8(headEnd),
+        );
     return SanitizedChapterHtml(out.html, out.textMap);
   }
 
   /// 一章的 [ChapterTextMap]，章节还没下发过（有声书跨章换算、TTS 朗读计划、后台重定位）
-  /// 时用：同 [buildChapterHtml] 一样处理文档声明和 XHTML 自闭合展开。
-  /// 其余几步不产生文本节点——去 `loading` 属性只改属性、合并插图只插 `<img>`、head 注入
+  /// 时用：走 [buildChapterHtml] 同一条链里会改变建出来的树的那两步（XHTML 自闭合展开、
+  /// 标准模式 doctype）。其余几步不产生文本节点——去 `loading` 属性只改属性、合并插图只插 `<img>`、head 注入
   /// 只往 `<head>` 里加样式与 meta——所以映射表与下发出去的那份逐项相同（Rust 侧
   /// `text_map_comes_from_the_served_html` 钉住）。[chapterHtml] 是已解码的章节文本。
   /// 输出解析不了时返回 null（`package:html` 会抛异常的输入）。实现只有一份
@@ -116,15 +121,13 @@ abstract final class ReaderResourceSanitizer {
     String headEnd = '',
   }) {
     return utf8.decode(
-      _native
-          .chapterHtml(
-            _utf8(html),
-            steps: steps | ReaderSanitizeNative.inputIsText,
-            images: _utf8(images),
-            headStart: _utf8(headStart),
-            headEnd: _utf8(headEnd),
-          )
-          .html,
+      _native.chapterHtml(
+        _utf8(html),
+        steps: steps | ReaderSanitizeNative.inputIsText,
+        images: _utf8(images),
+        headStart: _utf8(headStart),
+        headEnd: _utf8(headEnd),
+      ),
     );
   }
 

@@ -99,9 +99,13 @@ void main() {
       );
       // 静态段有 memo（BUG-717 ③）：偏好不进命中判据 = 改了设置也不重建注入串，
       // 开关要等到别的输入变化才生效。
-      final String key = RegExp(
-        r'memoKey\s*=\s*<Object>\[([^\]]+)\]',
-      ).firstMatch(src)!.group(1)!;
+      final DartSource injection = DartSource(src);
+      final String key = injection.code(
+        variableInitializerIn(
+          injection.body('buildPopupStaticSettingsJs'),
+          'memoKey',
+        ),
+      );
       expect(key, contains('prefs.popupInstantScroll,'));
       expect(key, contains('...display.memoValues,'));
       expect(src, contains('listEquals(cached.key, memoKey)'));

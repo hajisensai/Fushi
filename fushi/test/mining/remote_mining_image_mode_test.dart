@@ -9,6 +9,7 @@ import 'package:fushi_engine/mining/immersion_mining_request.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
     show MiningMediaCompression, FfmpegFailureReporter;
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/source_guard.dart';
 
 /// TODO-2519(2a)：远端制卡的 **YouTube** 路径过去只透传了动图**格式**偏好
@@ -207,13 +208,12 @@ void main() {
 
     test('ImmersionMiningRequest 收 _assembly._prefs.videoMiningImageMode', () {
       final String src = File(
-        'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+        'lib/src/mining/immersion_payload_mining.dart',
       ).readAsStringSync();
-      final int start = src.indexOf('Future<RemoteMineResult> mineImmersion(');
-      expect(start, greaterThan(0), reason: 'mineImmersion 改名了？守卫锚点失效，请同步更新。');
-      final int end = src.indexOf('void recordHistory(', start);
-      expect(end, greaterThan(start));
-      final String body = codeOnly(src.substring(start, end));
+      // 沉浸制卡的唯一媒体管线（主机替扩展制卡与 app 内浏览器弹窗制卡共用），注释已掩成空白。
+      final String body = DartSource.library(
+        'lib/src/mining/immersion_payload_mining.dart',
+      ).declarationCode('mineImmersionPayload');
 
       // 只看 YouTube 段：Netflix 段走 buildImmersionRequest（TODO-2519 的 ②③，
       // 另有短路问题未解），不该被这条守卫误判。
@@ -227,31 +227,44 @@ void main() {
 
       expect(
         youtube,
-        contains('imageMode: _videoMiningImageMode'),
+        contains('preferred: settings.imageMode'),
+        reason: '偏好必须经覆盖项解析口（resolveVideoMiningMediaChoice）读进 media。',
+      );
+      expect(
+        youtube,
+        contains('imageMode: media.imageMode'),
         reason:
             'YouTube 的 ImmersionMiningRequest 必须收 imageMode，否则值对象默认 '
             'gif → 用户选的「字幕开头截图 / 制卡时截图」在扩展这条链路上恒被吞成'
             '动图。TODO-2519(2a)。',
       );
 
-      // 反馈 biLEesNqWb：私有 getter 有扩展所选配置的只读视图时读视图，否则读 AppModel。
+      // 媒体偏好由调用方的设置来源给：偏好表逐项读用户偏好，不写死。
+      final String settingsOf = codeOnly(src);
       expect(
-        RegExp(
-          r'get _videoMiningImageMode =>\s*_view\?\.prefs\.videoMiningImageMode\s*\?\?\s*'
-          r'_assembly\._prefs\.videoMiningImageMode;',
-        ).hasMatch(src),
-        isTrue,
-        reason: '_videoMiningImageMode 必须读用户偏好（视图或 AppModel），不能写死',
+        settingsOf,
+        contains('imageMode: prefs.videoMiningImageMode'),
+        reason: '图片方式必须读用户偏好，不能写死',
       );
-
-      // 反馈 biLEesNqWb：私有 getter 有扩展所选配置的只读视图时读视图，否则读 AppModel。
       expect(
-        RegExp(
-          r'get _videoMiningStillFormat =>\s*_view\?\.prefs\.videoMiningStillFormat\s*\?\?\s*'
-          r'_assembly\._prefs\.videoMiningStillFormat;',
-        ).hasMatch(src),
-        isTrue,
-        reason: '_videoMiningStillFormat 必须读用户偏好（视图或 AppModel），不能写死',
+        settingsOf,
+        contains('stillFormat: prefs.videoMiningStillFormat'),
+        reason: '静图格式必须读用户偏好，不能写死',
+      );
+      // 反馈 biLEesNqWb：主机有扩展所选配置的只读视图时读视图，否则读 AppModel。
+      expect(
+        codeOnly(
+          File(
+            'lib/src/sync/sync_host_assembly/host_remote_lookup_service.part.dart',
+          ).readAsStringSync(),
+        ),
+        matches(
+          RegExp(
+            r'immersionMiningMediaSettingsOf\(\s*_view\?\.prefs\s*\?\?\s*'
+            r'_assembly\._prefs,?\s*\)',
+          ),
+        ),
+        reason: '主机替扩展制卡的媒体偏好必须按视图或 AppModel 读',
       );
     });
   });

@@ -16,9 +16,9 @@ import '../helpers/source_guard.dart';
 /// 重新出现「读快照之后才升级写锁」的窗口。
 ///
 /// 判据：产品代码里 `SET <列> = <同一列> WHERE 0`（自赋值 + 恒假条件）这种空写语句，
-/// 只许出现在唯一实现所在的文件里。
+/// 只许出现在偏好表入口里的取锁实现处。
 const String _home =
-    'packages/fushi_core/lib/src/database/database_infra.part.dart';
+    'packages/fushi_core/lib/src/database/database_prefs_media.part.dart';
 
 final RegExp _noOpWrite = RegExp(
   r'SET\s+(\w+)\s*=\s*\1\s+WHERE\s+0\b',

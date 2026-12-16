@@ -39,6 +39,8 @@ Future<Map<int, TtsChapterAudioState>> loadTtsStudioChapterStates({
   final TtsBookPlan plan = ttsPlanWithSubstitutions(
     basePlan,
     bundle.series?.substitutions ?? const <CastTextSubstitution>[],
+    cast: bundle.cast,
+    roster: bundle.series?.roster ?? kTtsNoSeriesRoster,
   );
   final List<TtsRenderChapter> chapters = groupTtsRenderChapters(
     plan.sentences,

@@ -112,6 +112,15 @@ class CtlCall {
   /// （HTTP 直连、撤销 / 组合的内部调用）。处理器据此决定要不要在写入时顺手抓凭据。
   final OpUndoReceipt? undoReceipt;
 
+  /// 当前代码是不是在替一次路由调用干活（[CtlRoute.invoke] / [CtlRoute.invokeWith] 把处理器
+  /// 放进带这次调用的 zone 里跑，异步续体同样看得到）。null = 不在任何路由调用里。
+  ///
+  /// 用途：操作目录 / CLI / AI 调用器 / 互联对端发起的调用没有用户在看着，宿主据此不弹对话框
+  /// （例如制卡去向还没选时返回可读错误，而不是在设备上弹窗等人点，拍板台 pr5045a）。
+  static CtlCall? get current => Zone.current[_zoneKey] as CtlCall?;
+
+  static final Object _zoneKey = Object();
+
   final String method;
   final String path;
 
@@ -493,8 +502,8 @@ class CtlRoute {
       if (now != null && !now.isAvailable) throw now.toDirectFailure();
     }
     Future<Object?> invokeHandler() => aroundHandler == null
-        ? handler(prepared)
-        : aroundHandler(() => handler(prepared));
+        ? _handle(handler, prepared)
+        : aroundHandler(() => _handle(handler, prepared));
 
     final FutureOr<OpAvailability>? forCall = _availabilityFor?.call(prepared);
     // 要查库才能判的门（按条目所在的库种类定模块）是异步的；其余的同步判完，处理器
@@ -510,6 +519,14 @@ class CtlRoute {
     }
     return invokeHandler();
   }
+
+  /// 在带 [call] 的 zone 里调处理器（[CtlCall.current]）。`runZoned` 同步进入，处理器仍在
+  /// 同一个同步段里开始跑。
+  static Future<Object?> _handle(CtlRouteHandler handler, CtlCall call) =>
+      runZoned<Future<Object?>>(
+        () => handler(call),
+        zoneValues: <Object, Object?>{CtlCall._zoneKey: call},
+      );
 
   Future<Object?> _translating(Future<Object?> result) => _translators.isEmpty
       ? result

@@ -66,6 +66,66 @@ async function fushiSrsTermStatusBatch(arg) {
 // 经 background 送进 offscreen 文档播（不受任何页面 CSP 影响）；offscreen 不可用 / 播放失败
 // 回 false，popup.js 照旧回落页面内 <audio>（CSP 宽松的站点仍能出声）。
 window.__fushiWordAudioViaHost = true;
+// 词典脚本的 localStorage（拍板台 c3n-b6Qmjg，契约见 vendor/popup.js「词典脚本的 localStorage」）。
+// app 里由 Dart 落盘；扩展没有那条桥，存在 chrome.storage.local 里，一本词典一个键，
+// 值是 [[key, value], …]（不存成对象：条目的键可以是 __proto__）。
+//   {op:'load', dictionary}                      → [[key, value], …]
+//   {op:'apply', dictionary, clear, changes}     → true；超配额整批不写，回 false
+// 配额与 popup.js DICT_STORAGE_MAX_* 同值（dict_script_storage_test.dart 守着）；名字带前缀：本文件与
+// vendor/popup.js 在同一个 content script 全局作用域里，同名的 var / const 会让后加载的那份整个报错。
+// 读改写按到达顺序串行。
+var FUSHI_EXT_DICT_STORAGE_MAX_KEY_LENGTH = 256;
+var FUSHI_EXT_DICT_STORAGE_MAX_ITEMS = 512;
+var FUSHI_EXT_DICT_STORAGE_MAX_SIZE = 262144;
+var fushiDictStorageTail = Promise.resolve();
+
+async function fushiDictStorageRun(request) {
+  var name = request && typeof request.dictionary === 'string' ? request.dictionary : '';
+  if (!name) return null;
+  var slot = 'fushiDictScriptStorage:' + name;
+  var stored = (await chrome.storage.local.get(slot))[slot];
+  var items = new Map();
+  if (Array.isArray(stored)) {
+    for (var i = 0; i < stored.length; i++) {
+      var pair = stored[i];
+      if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') {
+        items.set(pair[0], pair[1]);
+      }
+    }
+  }
+  if (request.op === 'load') return Array.from(items);
+  if (request.op !== 'apply' || !Array.isArray(request.changes)) return null;
+  if (request.clear === true) items.clear();
+  for (var j = 0; j < request.changes.length; j++) {
+    var change = request.changes[j];
+    if (!Array.isArray(change) || typeof change[0] !== 'string') return false;
+    if (change[1] === null) {
+      items.delete(change[0]);
+    } else if (typeof change[1] === 'string' && change[0].length <= FUSHI_EXT_DICT_STORAGE_MAX_KEY_LENGTH) {
+      items.set(change[0], change[1]);
+    } else {
+      return false;
+    }
+  }
+  var size = 0;
+  items.forEach(function (value, key) { size += key.length + value.length; });
+  if (items.size > FUSHI_EXT_DICT_STORAGE_MAX_ITEMS || size > FUSHI_EXT_DICT_STORAGE_MAX_SIZE) return false;
+  if (items.size) {
+    var update = {};
+    update[slot] = Array.from(items);
+    await chrome.storage.local.set(update);
+  } else {
+    await chrome.storage.local.remove(slot);
+  }
+  return true;
+}
+
+function fushiDictStorageInExtension(request) {
+  var run = fushiDictStorageTail.then(function () { return fushiDictStorageRun(request); });
+  fushiDictStorageTail = run.catch(function () {});
+  return run;
+}
+
 async function fushiPlayWordAudioInExtension(url) {
   try {
     var v = window.lookupAudioVolume;
@@ -80,6 +140,85 @@ async function fushiPlayWordAudioInExtension(url) {
   }
 }
 if (window.__fushiPopupRoutes) window.__fushiBridgeCaps = window.__fushiPopupRoutes.content;
+// 「立即出卡」请求体的**唯一**拼装口：例句来源优先级、当前解码帧、字幕时间窗、可裁原始流身份、
+// 页面标题。两个弹窗宿主共用这一份——
+//   · 扩展页内弹窗（下面 callHandler 的 mineEntry）→ background 的 `mine` → `/api/mine`；
+//   · app 内浏览器（查词交给 app 自己的弹窗；制卡时 app 经 runtime 消息
+//     `fushiLookupMineContext` 来取，见 subtitle-panel.js）。此前 app 内这条路根本不问页面，
+//     制出来的卡没有截图也没有句子音频。
+// 返回 `{ queue, sentence, body, clip }`：queue=true 表示本页此刻该走批量队列（Netflix 录制、
+// YouTube 批量），这时 body 为 null——除非 `options.forceImmediate`（app 内宿主没有批量队列，
+// YouTube 由它按 `clip` 身份直裁）。body 里的媒体字段全部可选，一个都没有就是纯文本卡。
+window.fushiImmediateMineRequest = function (popupSelectionText, options) {
+  var forceImmediate = !!(options && options.forceImmediate);
+  var ctx = (typeof window.fushiMineContext === 'function')
+    ? window.fushiMineContext() : null;
+  // 例句四级优先：
+  //   ① Netflix 字幕 DOM 直读——严格等于「此刻画面上那一行」，优先级最高且**保持原样**；
+  //   ② 当前字幕行（`fushiMineContext`：整集拦截轨 / textTracks 收割 / 用户外挂字幕 /
+  //      DOM 采样，站点无关）；
+  //   ③ 弹窗内选区文本（用户在释义里主动选的，显式意图）；
+  //   ④ 页面正文里这个词**所在的句子**（`fushiMineContext().pageSentence`，来自
+  //      `vendor/selection.js` 的 getSentence）——普通网页（无字幕轨、无视频）上前三级恒空。
+  // 多句合一（⓪，最高）：用户在「调整上下文」里选了上/下文 → 合成句（整轨现算，'\n' 连接）
+  // 压过所有单句来源；裁切窗同样换成上下文并集。
+  // 词在页面正文里（YouTube 评论区等，ctx.pageOrigin）：字幕不是它的例句来源——Netflix DOM
+  // 字幕、当前字幕行都不取（window 为 null），页面所在句压过它们；也不带字幕时间窗 / 剪辑
+  // 来源 / 视频帧——例句与视频此刻的画面无关。
+  var pageOrigin = !!(ctx && ctx.pageOrigin);
+  var cueText = (!pageOrigin && typeof extractNetflixCueText === 'function')
+    ? extractNetflixCueText(netflixSubtitleContainer()) : '';
+  var trackText = (ctx && ctx.window) ? (ctx.window.text || '') : '';
+  var ctxSentence = (ctx && ctx.contextSentence) ? ctx.contextSentence : '';
+  var pageSentence = (ctx && ctx.pageSentence) ? ctx.pageSentence : '';
+  var sentence = ctxSentence || cueText || trackText
+    || popupSelectionText || pageSentence || '';
+  var clip = (!pageOrigin && ctx && ctx.clip) ? ctx.clip : null;
+  // TODO-1271：判据是**能不能拿到可裁的原始媒体**，不是站点名（见 `fushiClipSource`）。
+  // `mode:'queue'` = 必须先回放/逐条解析才拿得到媒体，只适合「看完一集统一生成」。其余一切
+  // 页面——普通网页、以及有字幕轨有视频但还没有流解析器的站点——都「立即出卡」，并带上
+  // **当前解码帧**当封面；没有字幕也照样是一张合法的词卡。
+  var queue = !!(clip && clip.mode === 'queue');
+  if (queue && !forceImmediate) {
+    return { queue: true, sentence: sentence, body: null, clip: clip };
+  }
+  var body = { sentence: sentence };
+  // 主字幕原文（`{primary-subtitle}`）：与入队路同一个来源（fushiMineContext）。
+  if (ctx && ctx.primarySubtitle) body.primarySubtitle = ctx.primarySubtitle;
+  // 当前解码帧（不是截屏，见 frame-capture.js 文件头）。DRM 页面取不到 → 不带图，
+  // 照旧出纯文本卡，绝不改用截屏兜底。
+  var frame = (!pageOrigin && typeof fushiCaptureCurrentFrame === 'function')
+    ? fushiCaptureCurrentFrame() : null;
+  if (frame && frame.base64) body.screenshotBase64 = frame.base64;
+  // 有当前字幕行 → 把时间窗一并带上：服务端据此从原始流裁句子音频/动图
+  // （`immediate` 档的站点），没有流解析器时这些字段被忽略，不影响出卡。
+  if (ctx && ctx.window) {
+    // cueStartMs 是**真句首**（静态帧「字幕开头」档定位那一帧用），不带边距。
+    body.cueStartMs = ctx.window.startV;
+    // 裁切窗带边距，且与入队批量剪辑那条路同源——见 `subtitle-providers.js` 的
+    // fushiClipWindowWithMargin：裸 cue 窗叠上字幕轮询粒度会把句子开头切掉一点。
+    var clipBase = ctx.contextWindow || ctx.window;
+    var clipWin = (typeof fushiClipWindowWithMargin === 'function')
+      ? fushiClipWindowWithMargin(clipBase.startV, clipBase.endV) : null;
+    body.clipStartMs = clipWin ? clipWin.startMs : clipBase.startV;
+    body.clipEndMs = clipWin ? clipWin.endMs : clipBase.endV;
+    if (ctx.mineAtV !== null && ctx.mineAtV !== undefined) {
+      body.mineAtMs = ctx.mineAtV;
+    }
+  }
+  if (clip && clip.mode === 'immediate') {
+    body.clipSourceKind = clip.kind;
+    body.clipSourceId = clip.id;
+    // 分 P / 分集号：B 站不同分 P 是不同 cid，少了它服务端会去裁第 1 P 的音轨
+    // —— 出一张「图和句子是这一集、声音是上一集」的卡。
+    if (typeof clip.part === 'number') body.clipSourcePart = clip.part;
+  }
+  // 页面标题当 Anki 的「视频名」字段：不发则服务端只好回落字面 'Netflix' / 'Web'。
+  if (typeof document !== 'undefined' && document.title) {
+    body.documentTitle = document.title;
+  }
+  return { queue: queue, sentence: sentence, body: body, clip: clip };
+};
 window.flutter_inappwebview = {
   callHandler: function (name, ...args) {
     if (window.__fushiPopupRoutes && window.__fushiPopupRoutes.content[name] !== true) return Promise.resolve(null);
@@ -94,83 +233,12 @@ window.flutter_inappwebview = {
           var toast = function (text, sticky) {
             if (typeof window.fushiToast === 'function') window.fushiToast(text, sticky);
           };
-          var ctx = (typeof window.fushiMineContext === 'function')
-            ? window.fushiMineContext() : null;
-          // 例句四级优先：
-          //   ① Netflix 字幕 DOM 直读——严格等于「此刻画面上那一行」，优先级最高且**保持原样**；
-          //   ② 当前字幕行（`fushiMineContext`：整集拦截轨 / textTracks 收割 / 用户外挂字幕 /
-          //      DOM 采样，站点无关）——此前这一级根本不存在，非 Netflix 的轨全被跳过；
-          //   ③ 弹窗内选区文本（用户在释义里主动选的，显式意图）；
-          //   ④ 页面正文里这个词**所在的句子**（`fushiMineContext().pageSentence`，来自
-          //      `vendor/selection.js` 的 getSentence）——普通网页（无字幕轨、无视频）上
-          //      前三级恒空，用户报的「浏览器扩展查词不取所在句子」就是这一级从来不存在：
-          //      句子一直在页面 DOM 里，扩展装着与 app 阅读器同源的取句函数却没人调用。
-          // ② 是这次补上的那一级：用户在 B 站挂了外挂字幕，轨就在 `fushiActiveFullTrack()` 里，
-          // 面板和覆盖层都在用它，制卡却直接从 ① 掉到 ③ → 卡上没有句子。
-          // 词在页面正文里（YouTube 评论区等，ctx.pageOrigin）：字幕不是它的例句来源——
-          // Netflix DOM 字幕、当前字幕行都不取，页面所在句压过它们（仅次于用户显式的多句合一草稿
-          // 与弹窗内选区）。
-          var pageOrigin = !!(ctx && ctx.pageOrigin);
-          var cueText = (!pageOrigin && typeof extractNetflixCueText === 'function')
-            ? extractNetflixCueText(netflixSubtitleContainer()) : '';
-          var trackText = (ctx && ctx.window) ? (ctx.window.text || '') : '';
-          // 多句合一（⓪，最高）：用户在「调整上下文」里选了上/下文 → 合成句（整轨
-          // 现算，'\n' 连接）压过所有单句来源；裁切窗同样换成上下文并集。
-          var ctxSentence = (ctx && ctx.contextSentence) ? ctx.contextSentence : '';
-          var pageSentence = (ctx && ctx.pageSentence) ? ctx.pageSentence : '';
-          var sentence = ctxSentence || cueText || trackText
-            || (args[0] && args[0].popupSelectionText) || pageSentence || '';
-          // pageOrigin 时 cueText / trackText 已是空（window 为 null），上式自然落到弹窗选区 → 页面句。
-          // TODO-1271：判据是**能不能拿到可裁的原始媒体**，不是站点名（见 `fushiClipSource`）。
-          // `mode:'queue'` = 必须先回放/逐条解析才拿得到媒体（Netflix 录制、YouTube 批量），
-          // 只适合「看完一集统一生成」，保持既有行为不动。其余一切页面——普通网页、以及有字幕轨
-          // 有视频但还没有流解析器的站点（bilibili.com 等）——都走下面的「立即出卡」，并带上
-          // **当前解码帧**当封面。此前这条路只发 {fields,sentence} 纯文本，画面明明就在
-          // `<video>` 里却一张图都不带。
-          // 也不误报「没找到当前字幕」（那条只对入队路成立：批量生成必须有时间窗；立即出卡没有
-          // 字幕也照样是一张合法的词卡，用户报过「这也不是视频，哪来的字幕」）。
-          // 页面正文里的词（pageOrigin）没有字幕可录：即便站点是批量队列站（YouTube / Netflix）也走立即出卡，
-          // 且不带字幕时间窗 / 剪辑来源 / 视频帧——例句与视频此刻的画面无关。
-          if (pageOrigin || !(ctx && ctx.clip && ctx.clip.mode === 'queue')) {
-            var msg = { type: 'mine', fields: args[0], sentence: sentence };
-            // 主字幕原文（`{primary-subtitle}`）：与入队路同一个来源（fushiMineContext）。
-            if (ctx && ctx.primarySubtitle) msg.primarySubtitle = ctx.primarySubtitle;
-            // 当前解码帧（不是截屏，见 frame-capture.js 文件头）。DRM 页面取不到 → 不带图，
-            // 照旧出纯文本卡，绝不改用截屏兜底。
-            var frame = (!pageOrigin && typeof fushiCaptureCurrentFrame === 'function')
-              ? fushiCaptureCurrentFrame() : null;
-            if (frame && frame.base64) msg.screenshotBase64 = frame.base64;
-            // 有当前字幕行 → 把时间窗一并带上：服务端据此从原始流裁句子音频/动图
-            // （`immediate` 档的站点），没有流解析器时这些字段被忽略，不影响出卡。
-            if (ctx && ctx.window) {
-              // cueStartMs 是**真句首**（静态帧「字幕开头」档定位那一帧用），不带边距。
-              msg.cueStartMs = ctx.window.startV;
-              // 裁切窗带边距，且与入队批量剪辑那条路同源——见
-              // `subtitle-providers.js` 的 fushiClipWindowWithMargin：此前这条路发的是裸
-              // cue 窗，叠上字幕轮询粒度会把句子开头切掉一点。
-              var clipBase = ctx.contextWindow || ctx.window;
-              var clipWin = (typeof fushiClipWindowWithMargin === 'function')
-                ? fushiClipWindowWithMargin(clipBase.startV, clipBase.endV) : null;
-              msg.clipStartMs = clipWin ? clipWin.startMs : clipBase.startV;
-              msg.clipEndMs = clipWin ? clipWin.endMs : clipBase.endV;
-              if (ctx.mineAtV !== null && ctx.mineAtV !== undefined) {
-                msg.mineAtMs = ctx.mineAtV;
-              }
-            }
-            if (!pageOrigin && ctx && ctx.clip && ctx.clip.mode === 'immediate') {
-              msg.clipSourceKind = ctx.clip.kind;
-              msg.clipSourceId = ctx.clip.id;
-              // 分 P / 分集号：B 站不同分 P 是不同 cid，少了它服务端会去裁第 1 P 的音轨
-              // —— 出一张「图和句子是这一集、声音是上一集」的卡。
-              if (typeof ctx.clip.part === 'number') {
-                msg.clipSourcePart = ctx.clip.part;
-              }
-            }
-            // 页面标题当 Anki 的「视频名」字段：此前这条路一个都不发，服务端只好回落硬编码的
-            // 'Netflix'，B 站的卡上写着 Netflix。
-            if (typeof document !== 'undefined' && document.title) {
-              msg.documentTitle = document.title;
-            }
+          // 例句优先级、解码帧、字幕时间窗、可裁原始流身份都在 [fushiImmediateMineRequest]
+          // 里拼（与 app 内浏览器宿主同一份）。`mode:'queue'` 的站点入队，末尾统一「生成全部」。
+          var req = window.fushiImmediateMineRequest(args[0] && args[0].popupSelectionText);
+          var sentence = req.sentence;
+          if (!req.queue) {
+            var msg = Object.assign({ type: 'mine', fields: args[0] }, req.body);
             chrome.runtime.sendMessage(
               msg,
               (resp) => {
@@ -411,6 +479,8 @@ window.flutter_inappwebview = {
             return null;
           }
         })();
+      case 'dictStorage':
+        return fushiDictStorageInExtension(args[0]);
       // resolveWordAudio 返回可直接播放的 URL（扩展侧是 sync server 的
       // /api/lookup/audio/file 短命 URL）；页面层的播放走上面的 playWordAudioNative
       // （offscreen 文档），失败才由 popup.js 回落页面内 <audio>。

@@ -6187,3 +6187,46 @@ testHeaderButtonsDefaultOrderUnchangedWithoutConfig()
     process.exitCode = 1;
   },
 );
+
+// BUG-6162：热槽 WebView 跨查词不重载，单词音频的播放缓存只属于当前这一轮结果。
+// 用户在「来源顺序」里改了本地库子来源的顺序 / 开关（或改了音频源列表）后，
+// 同一个词再查一次必须重新问宿主，不能沿用上一轮按旧设置解析出的 URL。
+async function testNewLookupRenderDropsWordAudioCache() {
+  const context = loadPopup();
+  const container = new FakeElement('div');
+  stubRenderPopupRuntime(context, container);
+  const resolved = [];
+  context.window.flutter_inappwebview.callHandler = (name, payload) => {
+    if (name === 'resolveWordAudio') {
+      resolved.push(payload);
+      return Promise.resolve(`audio://${payload.expression}#${resolved.length}`);
+    }
+    return Promise.resolve(null);
+  };
+  const request = context.wordAudioRequestOf({expression: 'quite', reading: ''});
+
+  const first = await context.resolveCachedAudioUrl(request, 0);
+  assert.equal(first, 'audio://quite#1');
+  assert.equal(await context.resolveCachedAudioUrl(request, 0), first,
+    'replaying within the same lookup reuses the cache');
+  assert.equal(resolved.length, 1);
+
+  // 下一轮查词（同一个词、同一个下标）：设置已在宿主侧改过。
+  context.window.lookupEntries = [];
+  context.window.kanjiResults = [];
+  context.window.renderPopup();
+
+  const second = await context.resolveCachedAudioUrl(request, 0);
+  assert.equal(resolved.length, 2,
+    'a new lookup render must re-resolve word audio instead of replaying the previous lookup\'s URL');
+  assert.equal(second, 'audio://quite#2');
+}
+
+testNewLookupRenderDropsWordAudioCache().then(
+  () => console.log('word audio cache lookup-scope tests passed'),
+  (error) => {
+    process.stderr.write(`${error && error.stack || error}
+`);
+    process.exitCode = 1;
+  },
+);

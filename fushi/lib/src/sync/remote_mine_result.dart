@@ -29,14 +29,8 @@ RemoteMineResult remoteMineResultFromOutcome(MineOutcome outcome) {
         errorCode: outcome.errorCode,
       );
     case MineResult.success:
-      final String? warn = outcome.audioWarning;
-      // 部分成功：卡建好了但单词远程音频落空 → 回传警告让扩展区分「真成功 / 没音频」。
-      // BUG-1549：实际落卡的牌组名一并回传，供互联客户端的成功 toast 显示。
-      return RemoteMineResult(
-        result: outcome.result.name,
-        message: warn != null && warn.isNotEmpty ? warn : null,
-        deckName: outcome.deckName,
-      );
+      // 部分成功的音频警告、实际落卡牌组、笔记类型回落：与服务端同一个成功映射。
+      return RemoteMineResult.successOf(outcome);
     case MineResult.duplicate:
     case MineResult.notConfigured:
     // 主机端落卡用本机原始仓库（不套待发队列），不会产生 queued；列出只为穷尽。

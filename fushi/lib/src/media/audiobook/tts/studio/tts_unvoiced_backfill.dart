@@ -274,6 +274,8 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
   final TtsBookPlan plan = ttsPlanWithSubstitutions(
     await buildStudioPlan(loaded.book, tts),
     bundle.series?.substitutions ?? const <CastTextSubstitution>[],
+    cast: bundle.cast,
+    roster: bundle.series?.roster ?? kTtsNoSeriesRoster,
   );
   // 现有有声书按章认（持久目录里的章清单），补回的章与它当初的参数都从这里取。
   final TtsExistingAudiobook existing = await readTtsExistingAudiobook(

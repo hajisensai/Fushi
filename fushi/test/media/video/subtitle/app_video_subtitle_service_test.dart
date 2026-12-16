@@ -10,6 +10,7 @@ import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/ai/ai_rate_limiter.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_angle.dart'
     show blurayAnglePath;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
@@ -28,6 +29,8 @@ import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
     show dvdTitlePath;
 import 'package:fushi_engine/media/video/video_duration_probe.dart'
     show AudioTrackFacts;
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../helpers/fake_ai_text_completer.dart';
@@ -51,6 +54,7 @@ void main() {
     Future<VideoSubtitleRecognizerChoice> Function()? resolve,
     AppVideoSubtitleAudioTrackProbe? probeAudioTracks,
     AppVideoSubtitleDurationProbe? probeDurationMs,
+    AppVideoSubtitleCompleterFactory? completerFactory,
   }) => AppVideoSubtitleService(
     database: db,
     probeAudioTracks: probeAudioTracks,
@@ -80,8 +84,10 @@ void main() {
                 ),
               );
         },
-    completerFactory: (AiProviderConfig _) =>
-        (completer: completer, close: () {}),
+    completerFactory:
+        completerFactory ??
+        (AiProviderConfig _, {required Future<void> cancelled}) =>
+            (completer: completer, close: () {}),
     // 视频目标不该问音乐的判定。
     musicAudioProfile: (VideoSubtitleLanguage _) async =>
         throw StateError('video target asked for the music audio profile'),
@@ -1110,6 +1116,55 @@ void main() {
       await job.done;
       expect(job.status, AppVideoSubtitleJobStatus.cancelled);
       expect(job.mirror.status, VideoRemoteJobStatus.cancelled);
+    });
+
+    test('取消：在途的 AI 请求立刻放弃，任务当场以 cancelled 收场，不等模型写完', () async {
+      // 带 key：请求要真的发到（假）上游，而不是在本地就以「没配全」失败。
+      settings.provider = AiProviderConfig(
+        id: 'p1',
+        presetId: 'openai',
+        name: 'Test AI',
+        baseUrl: Uri.parse('https://example.invalid/v1'),
+        apiKey: 'k',
+        model: 'm1',
+      );
+      await addBook('a', video('ep01.mkv'));
+      final Completer<void> firstSent = Completer<void>();
+      final AppVideoSubtitleService service = buildService(
+        // 生产接法：客户端接上任务的取消信号；模型永远不回（不取消就要等到时限）。
+        completerFactory:
+            (AiProviderConfig provider, {required Future<void> cancelled}) {
+              final AiChatClient client = AiChatClient(
+                client: MockClient((http.Request request) {
+                  if (!firstSent.isCompleted) firstSent.complete();
+                  return Completer<http.Response>().future;
+                }),
+                rateLimiter: AiRateLimiter(),
+                cancelled: cancelled,
+              );
+              return (
+                completer: AiChatTextCompleter(
+                  client: client,
+                  provider: provider,
+                ),
+                close: client.close,
+              );
+            },
+      );
+      final AppVideoSubtitleTarget target = await service.resolveBook('a');
+      final AppVideoSubtitleJob job = service.start(
+        target,
+        const AppVideoSubtitleOptions(proofread: true),
+      );
+      await Future.any(<Future<void>>[firstSent.future, job.done]);
+      expect(
+        firstSent.isCompleted,
+        isTrue,
+        reason: '任务在发出 AI 请求前就结束了：${job.status} ${job.errorMessage}',
+      );
+      expect(job.mirror.cancel(), isTrue);
+      await job.done;
+      expect(job.status, AppVideoSubtitleJobStatus.cancelled);
     });
 
     test('只重跑写法统一：没跑过校对的集不重跑；跑过的删 S4 后重跑并覆盖自己写的字幕', () async {

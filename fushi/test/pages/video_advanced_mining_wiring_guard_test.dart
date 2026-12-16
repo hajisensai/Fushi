@@ -111,7 +111,8 @@ void main() {
     for (final String needle in <String>[
       'advancedSession?.lookupFrame',
       '_snapshotMiningSubtitles(controller, stillFrameAtMs)',
-      'resolveVideoMiningImageMode(',
+      // 图片方式 / 不要音频 / 不要图片 / 打码统一经覆盖项解析口（与主机侧沉浸制卡同一个）。
+      'resolveVideoMiningMediaChoice(',
       'advancedSession?.takeSnapshotCovering(',
     ]) {
       final int at = code.indexOf(needle);

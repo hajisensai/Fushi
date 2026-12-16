@@ -96,6 +96,7 @@
   "home_widget_desc_continue_watching": "Videos you are watching",
   "home_widget_desc_favorites": "Your newest favorited sentences. Tap one to jump back to where it came from.",
   "home_widget_desc_language_goals": "Daily, weekly and monthly goals for one language",
+  "home_widget_desc_pending_cards": "Cards waiting to be sent to Anki. Tap to view or delete them.",
   "home_widget_desc_recently_added": "Items you added recently",
   "home_widget_desc_srs_review": "Cards due today and a button to start reviewing",
   "home_widget_desc_today": "Characters read and time studied today",

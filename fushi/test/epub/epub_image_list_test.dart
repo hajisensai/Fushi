@@ -74,11 +74,11 @@ void main() {
             '</body></html>',
       ]);
       // Chapter href is the root-level `ch0.xhtml` (dir = `.`), so `./images/...`
-      // resolves to `images/...`. The percent-escape survives verbatim in [src]
-      // (resolution is path-only) because that is what the WebView must request;
-      // the decoded form is the reveal key, which is what identifies the file on
-      // disk.
-      expect(book.images.single.src, 'images/p%201.png');
+      // resolves to `images/...`. BUG-6206: [src] is the decoded path —
+      // `ReaderFushiSource.epubUrl` re-encodes it per segment, so a verbatim
+      // `%20` used to be requested as `%2520` and 404. The reveal key folds the
+      // same decoded path.
+      expect(book.images.single.src, 'images/p 1.png');
       expect(book.images.single.revealKey, 'images/p 1.png');
     });
 
@@ -266,6 +266,31 @@ void main() {
   });
 
   group('resolveImageHref', () {
+    test('decodes the markup reference exactly once (BUG-6206)', () {
+      expect(
+        resolveImageHref('OEBPS/text/ch1.xhtml', '../images/p%201.png'),
+        'OEBPS/images/p 1.png',
+      );
+      // Literal Unicode mixed with escapes, as authored by some converters.
+      expect(resolveImageHref('ch.xhtml', '図%201.png'), '図 1.png');
+      // `%2520` is a file literally named `p%201.png`: one decode only.
+      expect(resolveImageHref('ch.xhtml', 'p%25201.png'), 'p%201.png');
+      // The chapter href is already decoded and is never decoded again.
+      expect(
+        resolveImageHref('OEBPS/part%201/ch.xhtml', 'img.png'),
+        'OEBPS/part%201/img.png',
+      );
+      // Malformed / invalid-UTF-8 escapes keep the raw reference.
+      expect(resolveImageHref('ch.xhtml', 'image%FF.jpg'), 'image%FF.jpg');
+      expect(resolveImageHref('ch.xhtml', 'a%zz.png'), 'a%zz.png');
+    });
+
+    test('drops the URL fragment / query (not part of the file name)', () {
+      expect(resolveImageHref('ch.xhtml', 'img.svg#view'), 'img.svg');
+      expect(resolveImageHref('ch.xhtml', 'img.png?v=2'), 'img.png');
+      expect(resolveImageHref('ch.xhtml', 'a%23b.png'), 'a#b.png');
+    });
+
     test('nested chapter + ../images sibling -> root-relative', () {
       expect(
         resolveImageHref('OEBPS/text/ch1.xhtml', '../images/p1.png'),

@@ -96,7 +96,7 @@ Future<String?> importDiscoveryPdf(FushiDatabase db, String filePath) async {
   }
 }
 
-/// 漫画图包：`MangaArchiveImporter.importArchive`（自建 staging、7-Zip/内置解码
+/// 漫画图包：`MangaArchiveImporter.importArchive`（自建 staging、原生库 / 内置解码
 /// 解包、识别包内 `.mokuro` sidecar、防穿越、失败回滚）。它的默认策略是
 /// `.suffix()`（适合用户手动点的导入）；自动入库留副本会让重复下载悄悄堆出
 /// 「XXX (2)」「XXX (3)」，所以这里显式 skip。

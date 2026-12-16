@@ -61,7 +61,11 @@
 ///    `progress_only_manga_chapters`——互联 host 替配对 client 记住它库里**没有**的在线源
 ///    章节式漫画（Mihon / 网页漫画）的每章状态（设计稿同段 9，§7）。纯建表，存量为空，守卫同段 9。
 ///
-/// 段 1 / 2 / 4 / 6 / 7 / 8 的新列、段 9 / 10 的新表没有新索引；段 3 的索引与其余声明一起由台阶收尾的
+/// 11. DDL（拍板台 `N1s4veFrjT`）：`video_subtitle_text_overrides.edited_end_ms`——用户在
+///    字幕列表 / 字幕工作台把一句的终点设到播放头后的终点时刻（字幕时间轴毫秒）。存量全部
+///    NULL = 终点没改过（v187 之前这张表只存改后文本）。
+///
+/// 段 1 / 2 / 4 / 6 / 7 / 8 / 11 的新列、段 9 / 10 的新表没有新索引；段 3 的索引与其余声明一起由台阶收尾的
 /// `_createDeclaredIndexes` 建齐。
 library;
 
@@ -121,6 +125,13 @@ Future<void> runV187Upgrade({
   }
   if (!await columnExists('media_images', 'user_chosen')) {
     await migrator.addColumn(db.mediaImages, db.mediaImages.userChosen);
+  }
+  // 段 11：手改字幕覆盖层的终点列（纯加列）。
+  if (!await columnExists('video_subtitle_text_overrides', 'edited_end_ms')) {
+    await migrator.addColumn(
+      db.videoSubtitleTextOverrides,
+      db.videoSubtitleTextOverrides.editedEndMs,
+    );
   }
   // 段 3：根外路径收成规范形（全库路径列 + 路径类偏好）；一个事务，崩溃后下次开库重跑。
   await db.transaction(() => canonicalizeExternalStoredPaths(db));

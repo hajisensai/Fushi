@@ -115,12 +115,18 @@ class CustomFontCatalogRow {
     required this.name,
     required this.path,
     required Map<FontTarget, bool> targetEnabled,
-  }) : targetEnabled = Map<FontTarget, bool>.of(targetEnabled);
+    Map<String, double> axes = const <String, double>{},
+  }) : targetEnabled = Map<FontTarget, bool>.of(targetEnabled),
+       axes = Map<String, double>.of(axes);
 
   final String? id;
   final String name;
   final String? path;
   final Map<FontTarget, bool> targetEnabled;
+
+  /// 这款字体手动设定的可变轴值（[FontCatalogEntry.axes]）。行 ↔ 目录状态互转时
+  /// 原样带着走，否则改一次用途开关就会把轴设置冲掉。
+  final Map<String, double> axes;
 
   bool get isFile => path != null;
 
@@ -146,6 +152,7 @@ List<CustomFontCatalogRow> customFontCatalogRowsFromState(
             name: font.name,
             path: font.path,
             targetEnabled: <FontTarget, bool>{},
+            axes: font.axes,
           ),
       };
 
@@ -196,7 +203,14 @@ FontCatalogState customFontCatalogStateFromRows(
   for (final CustomFontCatalogRow row in rows) {
     if (row.name.isEmpty) continue;
     final String id = idForRow(row);
-    fonts.add(FontCatalogEntry(id: id, name: row.name, path: row.path));
+    fonts.add(
+      FontCatalogEntry(
+        id: id,
+        name: row.name,
+        path: row.path,
+        axes: Map<String, double>.unmodifiable(row.axes),
+      ),
+    );
     for (final FontTarget target in FontTarget.values) {
       final bool? enabled = row.targetEnabled[target];
       if (enabled == null) continue;
@@ -626,7 +640,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
   }
 
   /// 文件选择器与桌面拖放共用的导入扩展名（字体 + 导入链路解包点认得的压缩包；
-  /// 加密包弹口令框，rar 要 7-Zip，没有时导入报失败）。tar / gz 解包点不认，不列。
+  /// 加密包弹口令框）。tar / gz 解包点不认，不列。
   static const List<String> _importExtensions = <String>[
     'ttf',
     'otf',
@@ -1222,6 +1236,17 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
     _save();
   }
 
+  /// 详情面板调完可变轴：整份换掉这一行的手动轴值并落盘（活着的阅读器随
+  /// `persistCustomFontState` 的刷新立刻重排）。
+  void _setAxes(int index, Map<String, double> axes) {
+    setState(() {
+      _fonts[index].axes
+        ..clear()
+        ..addAll(axes);
+    });
+    _save();
+  }
+
   void _toggleTarget(int index, FontTarget target) {
     setState(() {
       final CustomFontCatalogRow entry = _fonts[index];
@@ -1352,6 +1377,11 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
       script: _script,
       customSample: _sampleController.text,
       chainPosition: index + 1,
+      axisValues: Map<String, double>.of(row.axes),
+      onAxisValuesChanged: (Map<String, double> axes) {
+        final int at = _indexOfIdentity(row.identity);
+        if (at >= 0) _setAxes(at, axes);
+      },
       onToggleTarget: (FontTarget target) {
         final int at = _indexOfIdentity(row.identity);
         if (at >= 0) _toggleTarget(at, target);

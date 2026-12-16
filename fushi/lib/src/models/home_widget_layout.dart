@@ -198,6 +198,18 @@ enum HomeWidgetKind {
     max: HomeWidgetSize(6, 4),
     compactDefault: HomeWidgetSize(2, 2),
     wideDefault: HomeWidgetSize(4, 2),
+  ),
+
+  /// 「待发卡片」：待发制卡队列此刻的张数，点开进待发卡片列表（拍板台 OX0GaMWn7M：
+  /// 入口以前只在设置里）。可选组件，不进默认模板 / 迁移，只能从「添加组件 → 工具」
+  /// 自己加。
+  pendingCards(
+    'pending_cards',
+    HomeWidgetCategory.tools,
+    min: HomeWidgetSize(1, 1),
+    max: HomeWidgetSize(3, 2),
+    compactDefault: HomeWidgetSize(1, 1),
+    wideDefault: HomeWidgetSize(1, 1),
   );
 
   const HomeWidgetKind(
@@ -374,7 +386,8 @@ bool homeWidgetAvailable(
   HomeWidgetKind.recentlyAdded ||
   HomeWidgetKind.panorama ||
   HomeWidgetKind.languageGoals ||
-  HomeWidgetKind.favorites => true,
+  HomeWidgetKind.favorites ||
+  HomeWidgetKind.pendingCards => true,
 };
 
 // ── 尺寸 ────────────────────────────────────────────────────────────────

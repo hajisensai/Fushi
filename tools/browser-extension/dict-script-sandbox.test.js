@@ -2,6 +2,9 @@
 //   ① manifest 声明 sandbox 页与两份 CSP（外层扩展页 frame-src 'self'、内层 connect-src 'none'）；
 //   ② 外层 dict-frame.js 只认父窗口交来的那一个 port、只把白名单类型转出去；
 //   ③ popup.js 在扩展上下文挂外层 frame、经 port 投递文档，不再走 _fushiLockBridge。
+//   ⑤ 词典脚本的 localStorage（拍板台 c3n-b6Qmjg）：沙箱文档里的垫片、外层中继、父页面攒批交
+//      dictStorage 桥、扩展侧 bridge-shim 落到 chrome.storage.local（真浏览器里不透明源下的
+//      行为见 popup_dict_sandbox_harness.mjs 场景 25）。
 //   ④ 两条挂载路径（扩展两层 frame / app 内 srcdoc）共用的两件事：frame 元素声明
 //      color-scheme: normal，静态副本留到沙箱报出第一个高度（真浏览器里的画布见
 //      fushi/test/pages/popup_dict_sandbox_harness.mjs 场景 14、15）。
@@ -261,6 +264,8 @@ function popupWorld({ chrome, lockReply = null } = {}) {
     chrome,
     URL,
     MessageChannel,
+    // 词典脚本存储的写入在父页面攒一小段再交宿主（DICT_STORAGE_FLUSH_MS）。
+    setTimeout,
     getComputedStyle: () => ({ color: 'red', fontSize: '16px', fontFamily: 'serif' }),
     dictHtmlFragment: () => staticNode,
     dictSandboxHtml: (html) => `${html}`,
@@ -427,4 +432,223 @@ test('popup.js（非扩展 / 非 chrome-extension 地址）：仍走原生桥锁
     assert.ok(w.calls.some((c) => c[0] === '_fushiLockBridge'));
     eq(w.wrapper.children, [{ static: true }], '未锁定 → 只留静态内容');
   }
+});
+
+// ---------------------------------------------------------------- 词典脚本的 localStorage
+
+const STORAGE_LIMITS = { maxKeyLength: 256, maxItems: 512, maxSize: 262144 };
+
+// 在一个只有 window / parent 的空世界里跑沙箱文档里那段垫片，返回装好的两个存储与发给父页面的消息。
+function storageWorld(seed, limits = STORAGE_LIMITS) {
+  const source = /const DICT_SANDBOX_STORAGE_JS = `([\s\S]*?)`;/.exec(POPUP);
+  assert.ok(source, 'DICT_SANDBOX_STORAGE_JS 找不到');
+  assert.ok(!source[1].includes('\\') && !source[1].includes('${'), '垫片源码不含反斜杠与模板插值');
+  const posted = [];
+  const ctx = { window: {}, parent: { postMessage(data) { posted.push(JSON.parse(JSON.stringify(data))); } } };
+  vm.createContext(ctx);
+  vm.runInContext(`(${source[1]})(${JSON.stringify(seed)}, ${JSON.stringify(limits)})`, ctx);
+  return { local: ctx.window.localStorage, session: ctx.window.sessionStorage, posted, ctx };
+}
+
+test('沙箱存储垫片：Storage 形状，初值来自宿主快照，写入按微任务攒成一条消息', async () => {
+  const w = storageWorld([['cfg', 'en'], ['__proto__', 'p']]);
+  assert.equal(w.local.getItem('cfg'), 'en');
+  assert.equal(w.local.getItem('__proto__'), 'p', '键可以是 __proto__');
+  assert.equal(w.local.getItem('missing'), null);
+  assert.equal(w.local.length, 2);
+  w.local.setItem('cfg', 'zh');
+  w.local.fold = 1;
+  assert.equal(w.local.fold, '1', '具名属性写入存成字符串');
+  assert.equal('fold' in w.local, true);
+  delete w.local.fold;
+  assert.equal(w.local.fold, undefined);
+  w.local.setItem('n', 42);
+  eq(Object.keys(w.local), ['cfg', '__proto__', 'n']);
+  assert.equal(w.local.key(2), 'n');
+  assert.equal(w.local.key(9), null);
+  assert.equal(typeof w.local.getItem, 'function', '方法名优先于同名条目');
+  w.local.setItem('cfg', 'zh'); // 值没变 → 不产生写入
+  assert.equal(w.posted.length, 0, '同一个任务里的写入还没发出去');
+  await flush();
+  eq(w.posted, [{ __fushiDictSandbox: 1, type: 'storage', clear: false,
+    changes: [['cfg', 'zh'], ['fold', '1'], ['fold', null], ['n', '42']] }]);
+
+  w.local.setItem('gone', 'x');
+  w.local.clear();
+  w.local.setItem('kept', 'y');
+  w.local.removeItem('never-there');
+  await flush();
+  eq(w.posted[1], { __fushiDictSandbox: 1, type: 'storage', clear: true, changes: [['kept', 'y']] },
+    'clear 盖掉它之前攒下的写入');
+  assert.equal(w.local.length, 1);
+});
+
+test('沙箱存储垫片：sessionStorage 只在 frame 里活着，不发消息', async () => {
+  const w = storageWorld([]);
+  w.session.setItem('a', '1');
+  assert.equal(w.session.getItem('a'), '1');
+  assert.equal(w.local.getItem('a'), null);
+  await flush();
+  assert.equal(w.posted.length, 0);
+});
+
+test('沙箱存储垫片：超配额抛 QuotaExceededError，存储不变', async () => {
+  const w = storageWorld([['a', '1']], { maxKeyLength: 4, maxItems: 2, maxSize: 10 });
+  const quota = (fn) => assert.throws(fn, (e) => e.name === 'QuotaExceededError');
+  quota(() => w.local.setItem('toolong', '1'));
+  quota(() => w.local.setItem('b', '123456789'));
+  w.local.setItem('b', '1234567'); // a1 + b1234567 = 10
+  quota(() => w.local.setItem('c', ''));
+  quota(() => { w.local.a = '12'; });
+  w.local.setItem('b', '1');
+  eq(Object.keys(w.local), ['a', 'b']);
+  await flush();
+  eq(w.posted[0].changes, [['b', '1234567'], ['b', '1']]);
+});
+
+test('dict-frame：storage 消息逐项重建后转出，形状或长度不对的整条不转', () => {
+  const w = connectedRelay();
+  const src = w.inner.contentWindow;
+  w.message({ __fushiDictSandbox: 1, type: 'storage', clear: 1, changes: [['k', 'v'], ['d', null]], extra: 'leak' }, src, 'null');
+  w.message({ __fushiDictSandbox: 1, type: 'storage', changes: [['k', 1]] }, src, 'null');
+  w.message({ __fushiDictSandbox: 1, type: 'storage', changes: [['k', 'v', 'x']] }, src, 'null');
+  w.message({ __fushiDictSandbox: 1, type: 'storage', changes: [['k'.repeat(257), 'v']] }, src, 'null');
+  w.message({ __fushiDictSandbox: 1, type: 'storage', changes: 'no' }, src, 'null');
+  w.message({ __fushiDictSandbox: 1, type: 'storage', clear: true,
+    changes: Array.from({ length: 1025 }, (_, i) => [`k${i}`, null]) }, src, 'null');
+  eq(w.sent, [{ __fushiDictSandbox: 1, type: 'storage', clear: false, changes: [['k', 'v'], ['d', null]] }]);
+});
+
+// 父页面：记录 dictStorage 桥调用，load 回 [seed]。
+function storagePopupWorld(seed, options = {}) {
+  const w = popupWorld({ lockReply: 'fushi-bridge-locked-v1', ...options });
+  const original = w.ctx.window.flutter_inappwebview.callHandler;
+  w.storageCalls = [];
+  w.applyReply = true;
+  w.ctx.window.flutter_inappwebview.callHandler = (name, ...args) => {
+    if (name !== 'dictStorage') return original(name, ...args);
+    w.storageCalls.push(JSON.parse(JSON.stringify(args[0])));
+    return Promise.resolve(args[0].op === 'load' ? seed : w.applyReply);
+  };
+  w.errors = [];
+  w.ctx.reportDictScriptError = (dict, kind, error) => w.errors.push([dict, kind, `${error && error.message}`]);
+  return w;
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('popup.js：沙箱文档带这本词典的存储快照，垫片排在辅助脚本之前', async () => {
+  const w = storagePopupWorld([['cfg', 'a</script><b>'], ['bad', 1], 'junk']);
+  w.mount('<script>draw()</script>');
+  await flush();
+  eq(w.storageCalls, [{ op: 'load', dictionary: 'NLT' }]);
+  const srcdoc = w.wrapper.children[1].srcdoc;
+  const shim = srcdoc.indexOf("install('localStorage'");
+  assert.ok(shim > 0 && shim < srcdoc.indexOf('__fushiDictSandbox = 1') &&
+    shim < srcdoc.indexOf('<script>draw()</script>'), '垫片在辅助脚本与词典脚本之前');
+  assert.ok(srcdoc.includes('([["cfg","a\\u003c/script>\\u003cb>"]],{"maxKeyLength":256,"maxItems":512,"maxSize":262144});'),
+    srcdoc.slice(shim - 200, shim + 400));
+});
+
+test('popup.js：storage 消息按 frame 所属词典攒批交 dictStorage 桥；下一次挂载先交掉再取快照', async () => {
+  const w = storagePopupWorld([]);
+  w.ctx.navigator.userActivation.isActive = false; // 写存储不要求用户激活
+  w.mount('<script>draw()</script>');
+  await flush();
+  const frame = w.wrapper.children[1];
+  const onMessage = vm.runInContext('__dictSandboxOnMessage', w.ctx);
+  const send = (data) => onMessage({
+    data: { __fushiDictSandbox: 1, type: 'storage', ...data }, origin: 'null', source: frame.contentWindow,
+  });
+  send({ clear: false, changes: [['a', '1'], ['b', '2']] });
+  send({ clear: false, changes: [['a', '3'], ['b', null]] });
+  // 伪造的消息整条丢弃。
+  send({ clear: true, changes: [['a', 1]] });
+  send({ clear: false, changes: [['k'.repeat(257), 'v']] });
+  send({ clear: false, changes: [['a', '1', 'x']] });
+  send({ changes: 'no' });
+  assert.equal(w.storageCalls.length, 1, '还没到交付时间');
+  await wait(220);
+  eq(w.storageCalls[1], { op: 'apply', dictionary: 'NLT', clear: false, changes: [['a', '3'], ['b', null]] });
+
+  // clear 盖掉之前攒下的；同一页里紧接着渲染的词条先把待写交掉，再取快照。
+  send({ clear: false, changes: [['old', '1']] });
+  send({ clear: true, changes: [['new', '1']] });
+  w.mount('<script>draw()</script>');
+  await flush();
+  eq(w.storageCalls.slice(2), [
+    { op: 'apply', dictionary: 'NLT', clear: true, changes: [['new', '1']] },
+    { op: 'load', dictionary: 'NLT' },
+  ]);
+  eq(w.errors, []);
+
+  // 宿主明确拒绝（超配额）才记错误；回 null（宿主不存词典设置）不记。
+  w.applyReply = false;
+  send({ clear: false, changes: [['x', '1']] });
+  await wait(220);
+  eq(w.errors, [['NLT', 'storage', 'storage write rejected by the host']]);
+  w.applyReply = null;
+  send({ clear: false, changes: [['x', '2']] });
+  await wait(220);
+  assert.equal(w.errors.length, 1);
+});
+
+test('popup.js（扩展上下文）：存储快照写进投递给外层的文档，port 回来的 storage 消息同样交桥', async () => {
+  const w = storagePopupWorld([['cfg', 'en']],
+    { chrome: { runtime: { id: 'abc', getURL: (p) => `chrome-extension://abc/${p}` } } });
+  w.mount('<script>draw()</script>');
+  await flush();
+  const frame = w.wrapper.children[1];
+  frame.listeners.load();
+  const port = w.channels[0].port1;
+  assert.ok(port.sent[0].html.includes('([["cfg","en"]],{"maxKeyLength":256'), '文档里带快照');
+  port.onmessage({ data: { __fushiDictSandbox: 1, type: 'storage', clear: false, changes: [['cfg', 'zh']] } });
+  await wait(220);
+  eq(w.storageCalls, [
+    { op: 'load', dictionary: 'NLT' },
+    { op: 'apply', dictionary: 'NLT', clear: false, changes: [['cfg', 'zh']] },
+  ]);
+});
+
+// bridge-shim.js 里扩展侧的落盘端：只取那一段（整份文件依赖 content script 的全局环境）。
+function extensionStorageWorld() {
+  const shim = fs.readFileSync(path.join(__dirname, 'bridge-shim.js'), 'utf8');
+  const start = shim.indexOf('var FUSHI_EXT_DICT_STORAGE_MAX_KEY_LENGTH');
+  const end = shim.indexOf('async function fushiPlayWordAudioInExtension');
+  assert.ok(start >= 0 && end > start, 'bridge-shim.js 词典存储段落找不到');
+  assert.match(shim, /case 'dictStorage':\s+return fushiDictStorageInExtension\(args\[0\]\);/);
+  const data = {};
+  const chrome = { storage: { local: {
+    async get(key) { return key in data ? { [key]: JSON.parse(JSON.stringify(data[key])) } : {}; },
+    async set(update) { Object.assign(data, JSON.parse(JSON.stringify(update))); },
+    async remove(key) { delete data[key]; },
+  } } };
+  const ctx = { chrome };
+  vm.createContext(ctx);
+  vm.runInContext(shim.slice(start, end), ctx);
+  return { data, call: vm.runInContext('fushiDictStorageInExtension', ctx) };
+}
+
+test('bridge-shim：dictStorage 按词典名分区存 chrome.storage.local，超配额整批不写', async () => {
+  const w = extensionStorageWorld();
+  eq(await w.call({ op: 'load', dictionary: 'A' }), []);
+  // 不等上一条：读改写按到达顺序串行，后一条看得到前一条的结果。
+  const first = w.call({ op: 'apply', dictionary: 'A', clear: false, changes: [['cfg', 'en'], ['__proto__', 'p']] });
+  const second = w.call({ op: 'apply', dictionary: 'A', clear: false, changes: [['cfg', 'zh'], ['tmp', '1'], ['tmp', null]] });
+  eq([await first, await second], [true, true]);
+  eq(await w.call({ op: 'load', dictionary: 'A' }), [['cfg', 'zh'], ['__proto__', 'p']]);
+  eq(await w.call({ op: 'load', dictionary: 'B' }), [], '别的词典读不到');
+  eq(Object.keys(w.data), ['fushiDictScriptStorage:A']);
+
+  eq(await w.call({ op: 'apply', dictionary: 'A', clear: false, changes: [['big', 'x'.repeat(262144)]] }), false);
+  eq(await w.call({ op: 'apply', dictionary: 'A', clear: false, changes: [['k'.repeat(257), 'v']] }), false);
+  eq(await w.call({ op: 'apply', dictionary: 'A', clear: false, changes: [['k', 1]] }), false);
+  eq(await w.call({ op: 'apply', dictionary: 'A', clear: false,
+    changes: Array.from({ length: 512 }, (_, i) => [`k${i}`, '']) }), false, '条目数超限');
+  eq(await w.call({ op: 'load', dictionary: 'A' }), [['cfg', 'zh'], ['__proto__', 'p']], '被拒的批次什么都没写');
+
+  eq(await w.call({ op: 'apply', dictionary: 'A', clear: true, changes: [] }), true);
+  eq(Object.keys(w.data), [], '清空后不留空键');
+  eq(await w.call({ op: 'load', dictionary: '' }), null);
+  eq(await w.call({ op: 'other', dictionary: 'A' }), null);
 });

@@ -62,7 +62,11 @@ const List<_Facade> _facades = <_Facade>[
   _Facade(
     file: 'lib/src/media/video/video_import_dialog.dart',
     className: 'StreamVideoUrlImporter',
-    ctlFiles: <String>['lib/src/ops/ctl_url_import_routes.dart'],
+    ctlFiles: <String>[
+      'lib/src/ops/ctl_url_import_routes.dart',
+      // 批量导入的撤销在整批共用的事务中调用门面，不能逐条另开事务。
+      'lib/src/ops/op_library_import_restore.dart',
+    ],
     uiFiles: <String>[],
     uiForbidden: <String>[],
     sampleMethod: 'importUrl',

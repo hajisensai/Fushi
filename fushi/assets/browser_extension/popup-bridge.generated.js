@@ -1,6 +1,7 @@
 // Generated from popup_bridge_manifest.dart by sync-mirrors.mjs. Do not edit.
 (function (w) {
   const routes = Object.freeze({
+    "dictStorage": "content",
     "getDictAsset": "content",
     "tapOutside": "local",
     "popupRendered": "local",

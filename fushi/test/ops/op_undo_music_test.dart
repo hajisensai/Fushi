@@ -56,7 +56,12 @@ class _Ref implements WidgetRef {
   final AppModel model;
 
   @override
-  T read<T>(ProviderListenable<T> provider) => model as T;
+  T read<T>(ProviderListenable<T> provider) {
+    if (provider == appProvider) return model as T;
+    if (provider == musicHostProvider) return model.musicHost as T;
+    if (provider == preferencesRepositoryProvider) return model.prefsRepo as T;
+    throw UnsupportedError('Unexpected provider: $provider');
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>

@@ -95,12 +95,20 @@ void main() {
       final String prefs = File(
         'lib/src/models/preferences_repository.dart',
       ).readAsStringSync();
+      // 查词语言只在 [PreferencesRepository.lookupLanguage] 一处取（装配的
+      // lookupLanguageReader，没装配落全局默认内容语言），扫描窗口与 TTS 兜底共用。
       expect(
         prefs,
         contains(
-          'FushiDicts.scanLengthReader = () => lookupScanLengthFor(\n'
-          '      lookupLanguageReader?.call() ?? defaultContentLanguage,',
+          'FushiDicts.scanLengthReader = () => lookupScanLengthFor(lookupLanguage);',
         ),
+      );
+      expect(
+        RegExp(
+          r'String\? get lookupLanguage =>\s*'
+          r'lookupLanguageReader\?\.call\(\) \?\? defaultContentLanguage;',
+        ).hasMatch(prefs),
+        isTrue,
       );
       // 语料跨全库多种语言：随当前查词语言走会让语料指纹来回变、整库重建。
       expect(

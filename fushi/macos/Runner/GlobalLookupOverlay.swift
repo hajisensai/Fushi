@@ -1019,6 +1019,9 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     "queueOverwrite", "retryQueuedMine",
     // BUG-6132: dictionary script source / media bytes for the sandbox srcdoc.
     "getDictAsset",
+    // Dictionary scripts' localStorage (decision c3n-b6Qmjg): snapshot load and
+    // writes, answered by the main Dart engine (dictStorageBridgeReply).
+    "dictStorage",
   ]
 
   func userContentController(

@@ -83,6 +83,10 @@ void main() {
       expect(fushi.fields[22].name, 'SentenceTranslation');
       expect(fushi.fields.last.name, 'IPA');
       expect(fushi.fields.last.id, srsFushiCardFieldId(kProfile, 'IPA'));
+      expect(fushi.fields[23].name, 'IsClozeCard');
+      expect(fushi.fields.map((SrsFieldDef f) => f.ord), <int>[
+        for (int i = 0; i < FushiCardNoteType.fields.length; i++) i,
+      ], reason: '新字段追加在末尾，存量字段的 ord 不变');
       expect(fushi.css, FushiCardNoteType.template.css);
       expect(fushi.templates.single.name, FushiCardNoteType.cardName);
       // Lapis 的 ID 与改造前完全一致（存量数据不动）。
@@ -151,6 +155,45 @@ void main() {
       );
     },
   );
+
+  test('IsClozeCard (appended later) reaches libraries whose Fushi card fields '
+      'were edited, and old notes read it as off', () async {
+    final SrsDbStore a = await device('a');
+    final String nt = a.fushiCardNoteTypeId;
+    // 存量笔记（加字段之前就有的那种：没写过 IsClozeCard）。
+    final String note = await a.createNote(
+      noteTypeId: nt,
+      fieldsById: <String, String>{
+        srsFushiCardFieldId(kProfile, 'Expression'): '捕る',
+        srsFushiCardFieldId(kProfile, 'Sentence'): 'ボールを<b>捕る</b>',
+      },
+    );
+    // 用户改过内置类型的字段（写下字段定义修改记录 = 整份快照）：代码里追加的字段照样物化出来。
+    await a.renameField(nt, srsFushiCardFieldId(kProfile, 'Hint'), 'Clue');
+    final SrsNoteTypeView view = (await a.noteType(nt))!;
+    final String cloze = srsFushiCardFieldId(kProfile, 'IsClozeCard');
+    final SrsFieldDef def = view.fields.singleWhere(
+      (SrsFieldDef f) => f.id == cloze,
+    );
+    expect(def.name, 'IsClozeCard');
+    expect(view.fields[23].id, cloze);
+    final String ipa = srsFushiCardFieldId(kProfile, 'IPA');
+    expect(view.fields.last.id, ipa);
+    expect((await a.note(note))!.field(ipa), '');
+    expect(
+      view.fields.map((SrsFieldDef f) => f.name),
+      contains('Clue'),
+      reason: '用户的改名照旧',
+    );
+    expect((await a.note(note))!.field(cloze), '', reason: '旧卡零迁移：开关为空');
+    await a.editField(
+      SrsEntityKind.note,
+      note,
+      SrsFieldKeys.noteField(cloze),
+      'x',
+    );
+    expect((await a.note(note))!.field(cloze), 'x');
+  });
 
   test('Fushi card notes get a reading key like Lapis', () async {
     final SrsDbStore a = await device('a');

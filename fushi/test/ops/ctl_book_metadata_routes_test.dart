@@ -244,7 +244,7 @@ void main() {
               },
             ))!
             as Map<String, Object?>;
-    expect(both['applied'], containsAll(<String>['cover', 'title']));
+    expect(both['applied'], <String>['title', 'cover']);
     final Map<String, Object?> before = both['before']! as Map<String, Object?>;
     // 第二次换封面时已有 override 封面：先留了备份。
     expect(File(before['coverBackupPath']! as String).existsSync(), isTrue);

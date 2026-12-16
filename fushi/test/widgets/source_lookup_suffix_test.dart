@@ -55,6 +55,15 @@ void main() {
       expect(scan?.start, 6);
     });
 
+    // BUG-6169：源文本条（剪贴板面板 / 应用外覆盖窗）点缩合形撇号后半截，同样从整个
+    // 缩合形起查；法语省音的实词后半截不退。
+    test('contraction tails back up to the whole contraction', () {
+      expect(sourceLookupSuffixAt('I don’t know', 6)?.start, 2);
+      expect(sourceLookupSuffixAt("it's fine", 3)?.suffix, "it's fine");
+      expect(sourceLookupSuffixAt('you shouldn’t’ve gone', 15)?.start, 4);
+      expect(sourceLookupSuffixAt('l’homme est', 3)?.start, 2);
+    });
+
     test('out of range returns null', () {
       expect(sourceLookupSuffixAt('天気', 2), isNull);
       expect(sourceLookupSuffixAt('天気', -1), isNull);

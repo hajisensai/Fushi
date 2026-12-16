@@ -39,8 +39,9 @@ List<OpDescription> describeMusicImportOps(
           'once. Non-music files are skipped and listed.',
       risk: OpRisk.irreversible,
       params: const <OpParam>[
-        OpParam.stringList(
+        OpParam.readPath(
           'paths',
+          type: OpParamType.stringList,
           description: 'Absolute file paths.',
           required: true,
         ),
@@ -65,7 +66,7 @@ List<OpDescription> describeMusicImportOps(
           '(music.disc.chapters). Undo removes the newly registered discs.',
       risk: OpRisk.write,
       params: const <OpParam>[
-        OpParam.string(
+        OpParam.readPath(
           'path',
           description: 'Absolute folder or .iso path.',
           required: true,
@@ -229,8 +230,7 @@ List<OpDescription> describeMusicImportOps(
             return const OpUndoOutcome.superseded();
           }
           final MusicPluginManager manager =
-              plugins?.call() ??
-              kit.context.appModel.musicHost.musicPluginManager;
+              plugins?.call() ?? kit.context.music.musicPluginManager;
           final InstalledMusicPlugin? changed = await manager
               .changeInstalledEnabled(
                 id,
@@ -304,7 +304,7 @@ List<OpDescription> describeMusicImportOps(
       risk: OpRisk.irreversible,
       longRunning: true,
       params: const <OpParam>[
-        OpParam.string(
+        OpParam.readPath(
           'dir',
           description: 'Absolute path of the CD drive / mount point.',
           required: true,
@@ -340,7 +340,7 @@ const OpParam _pluginIdParam = OpParam.string(
   inPath: true,
 );
 
-const OpParam _packagePathParam = OpParam.string(
+const OpParam _packagePathParam = OpParam.readPath(
   'path',
   description: 'Absolute path of the .fushiplug / .zip package.',
   required: true,

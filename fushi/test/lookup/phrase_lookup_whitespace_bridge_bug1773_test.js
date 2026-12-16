@@ -118,11 +118,13 @@ function makeTreeWalker(root, filter) {
 
 /// 建一个 <p>，其中每段文字是一个 <span> 里的文本节点（segments 长度 > 1 时用来
 /// 覆盖「跨文本节点续扫」）。返回 { sandbox, textNodes }。
-function buildContext(src, segments) {
+function buildContext(src, segments, style) {
   const body = makeElement('body');
   const p = makeElement('p');
   p.parentElement = body;
   body.childNodes = [p];
+  // 漫画 OCR 块（<p class="ocr-box">，每个字格一个文本节点）。
+  if (style && style.ocrBox) p.classList = { contains: (c) => c === 'ocr-box' };
 
   const textNodes = [];
   for (const seg of segments) {
@@ -146,7 +148,8 @@ function buildContext(src, segments) {
   const window = {
     // 所有 span 都是行内盒 → crossesRenderBoundary 判「同一行连排」，跨节点续扫放行
     // （popup 版的 BUG-1645 路径；阅读器版没有这个函数，行为一致）。
-    getComputedStyle: () => ({ display: 'inline', content: 'none' }),
+    // style（BUG-6204）：叠加 whiteSpace / whiteSpaceCollapse。默认不带 → 「拿不到」，走旧规则。
+    getComputedStyle: () => Object.assign({ display: 'inline', content: 'none' }, style || {}),
     getSelection: () => ({ removeAllRanges() {} }),
     flutter_inappwebview: { callHandler: () => {} },
     scanNonJapaneseText: true,
@@ -173,8 +176,8 @@ function buildContext(src, segments) {
 }
 
 /// 跑一次取词，返回喂给引擎的查询串（没选到返回 null）。
-function scan(src, segments, nodeIndex, offset, maxLength) {
-  const { sandbox, textNodes } = buildContext(src, segments);
+function scan(src, segments, nodeIndex, offset, maxLength, style) {
+  const { sandbox, textNodes } = buildContext(src, segments, style);
   const sel = sandbox.window.fushiSelection;
   sel.selection = null;
   sel.selectFromPosition(textNodes[nodeIndex], offset, maxLength === undefined ? 24 : maxLength);
@@ -241,16 +244,96 @@ function runSuite(label, src) {
   );
 }
 
+// BUG-6204：white-space 会折叠换行的上下文（EPUB 正文默认 normal）里，源码换行 / 连写空白
+// 是**一个**词间空格，前向扫描要跨过去；保留换行的上下文（pre / pre-wrap / pre-line）里换行
+// 仍是终点。
+function runCollapseSuite(label, src) {
+  const normal = { whiteSpace: 'normal' };
+  assert.strictEqual(
+    scan(src, ['I look\nforward to it.'], 0, 3, 40, normal),
+    'look\nforward to it.',
+    `[${label}] 折叠上下文里源码换行必须当空格跨过（look 换行 forward to）`,
+  );
+  assert.strictEqual(
+    scan(src, ['a well-\nknown fact'], 0, 3, 40, normal),
+    'well-\nknown fact',
+    `[${label}] 行末连字符 + 换行必须整段扫进（引擎再拼回 well-known）`,
+  );
+  assert.strictEqual(
+    scan(src, ['look \n\t  forward'], 0, 0, 40, normal),
+    'look \n\t  forward',
+    `[${label}] 折叠上下文里连写空白（缩进）是一个空格`,
+  );
+  assert.strictEqual(
+    scan(src, ['look\nforward'], 0, 0, 40, { whiteSpace: 'nowrap' }),
+    'look\nforward',
+    `[${label}] nowrap 同样折叠换行`,
+  );
+  for (const keep of [{ whiteSpace: 'pre-wrap' }, { whiteSpace: 'pre-line' }, { whiteSpace: 'pre' },
+    { whiteSpace: '', whiteSpaceCollapse: 'preserve-breaks' }]) {
+    assert.strictEqual(
+      scan(src, ['look\nforward'], 0, 0, 40, keep),
+      'look',
+      `[${label}] 保留换行的上下文（${JSON.stringify(keep)}）里换行仍是终点`,
+    );
+  }
+  assert.strictEqual(
+    scan(src, ['look\nforward'], 0, 0, 40, { whiteSpace: 'pre-wrap', whiteSpaceCollapse: 'collapse' }),
+    'look\nforward',
+    `[${label}] whiteSpaceCollapse 优先于 whiteSpace 简写`,
+  );
+  // 终止规则与 BUG-1773 同口径：空白串在节点末尾 / 后接标点 / 新节点开头都不跨。
+  assert.strictEqual(scan(src, ['listen \n'], 0, 0, 40, normal), 'listen', `[${label}] 末尾空白串终止`);
+  assert.strictEqual(scan(src, ['listen \n, to'], 0, 0, 40, normal), 'listen', `[${label}] 空白串后接标点终止`);
+  assert.strictEqual(
+    scan(src, ['listen', '\n to'], 0, 0, 40, normal),
+    'listen',
+    `[${label}] 新节点开头的空白串不桥接`,
+  );
+  // maxLength 仍是硬上限（空白串只扫到上限为止）。
+  assert.strictEqual(scan(src, ['look\n\n\nforward'], 0, 0, 6, normal), 'look\n\n', `[${label}] maxLength 截断空白串`);
+  // 日文不受影响（无空白可跨）。
+  assert.strictEqual(scan(src, ['素晴らしい世界'], 0, 0, 40, normal), '素晴らしい世界', `[${label}] 日文扫描不变`);
+}
+
+// BUG-6169：点英语缩合形撇号后半截，起点退到整个缩合形的词首；法语省音的实词后半截不退。
+function runContractionSuite(label, src) {
+  assert.strictEqual(scan(src, ['I don’t know'], 0, 6, 40), 'don’t know', `[${label}] 点 don’t 的 t 从 don 起查`);
+  assert.strictEqual(scan(src, ["I don't know"], 0, 6, 40), "don't know", `[${label}] 直撇号同样`);
+  assert.strictEqual(scan(src, ['it’s fine'], 0, 3, 40), 'it’s fine', `[${label}] 点 it’s 的 s`);
+  assert.strictEqual(scan(src, ['they’re here'], 0, 6, 40), 'they’re here', `[${label}] 点 they’re 的 re`);
+  assert.strictEqual(scan(src, ['John’s book'], 0, 5, 40), 'John’s book', `[${label}] 所有格`);
+  assert.strictEqual(scan(src, ['you shouldn’t’ve gone'], 0, 15, 40), 'shouldn’t’ve gone', `[${label}] 连退`);
+  // 法语 / 意大利语省音：后半截是实词，仍从被点的词起查（BUG-2056 的取舍不变）。
+  assert.strictEqual(scan(src, ['l’homme est'], 0, 3, 40), 'homme est', `[${label}] l’homme 点 homme 不退`);
+  assert.strictEqual(scan(src, ['dell’arte'], 0, 6, 40), 'arte', `[${label}] dell’arte 点 arte 不退`);
+  // 撇号前不是字母（引号起头）不退。
+  assert.strictEqual(scan(src, ['say ’s ok'], 0, 5, 40), 's ok', `[${label}] 撇号前不是字母不退`);
+  // 点撇号前半截照旧（起点本来就在词首）。
+  assert.strictEqual(scan(src, ['I don’t know'], 0, 3, 40), 'don’t know', `[${label}] 点 don 照旧`);
+}
+
 function run() {
   const popupSrc = fs.readFileSync(
     path.resolve(__dirname, '..', '..', 'assets', 'popup', 'selection.js'),
     'utf8',
   );
   runSuite('popup/extension', popupSrc);
+  runCollapseSuite('popup/extension', popupSrc);
+  runContractionSuite('popup/extension', popupSrc);
 
   const readerJsPath = process.env.FUSHI_READER_SELECTION_JS;
   if (readerJsPath && fs.existsSync(readerJsPath)) {
-    runSuite('reader', fs.readFileSync(readerJsPath, 'utf8'));
+    const readerSrc = fs.readFileSync(readerJsPath, 'utf8');
+    runSuite('reader', readerSrc);
+    runCollapseSuite('reader', readerSrc);
+    runContractionSuite('reader', readerSrc);
+    // 漫画 OCR：DON’T 每个字格一个文本节点，点 T 也要从 D 起查（跨节点退过撇号）。
+    assert.strictEqual(
+      scan(readerSrc, ['D', 'O', 'N', '’', 'T'], 4, 0, 40, { ocrBox: true }),
+      'DON’T',
+      '[reader] 漫画逐字节点里点 DON’T 的 T 从 D 起查',
+    );
   } else {
     console.log('reader selection script not provided; skipped that suite');
   }

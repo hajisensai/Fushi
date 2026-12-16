@@ -6,6 +6,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_audio/fushi_audio.dart' show SrtBookRepository;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 
+import 'package:fushi/src/media/library_finish_marks.dart';
 import 'package:fushi/src/media/video/video_watched_marks.dart'
     show writeBackMediaServerPlayed;
 import 'package:fushi/src/ops/ctl_collection_routes.dart'
@@ -284,8 +285,9 @@ List<OpDescription> _describeItemOps(OpDescribeKit kit) => <OpDescription>[
         'Undo removes the imported entries (files on disk are kept).',
     risk: OpRisk.write,
     params: const <OpParam>[
-      OpParam.stringList(
+      OpParam.readPath(
         'paths',
+        type: OpParamType.stringList,
         description: 'Absolute file or folder paths.',
         required: true,
       ),
@@ -873,7 +875,7 @@ List<OpDescription> _describeCollectionOps(
     risk: OpRisk.irreversible,
     params: <OpParam>[
       _collectionIdParam,
-      OpParam.string('path', description: 'Absolute local image path.'),
+      OpParam.readPath('path', description: 'Absolute local image path.'),
       OpParam.remoteUrl('url', description: 'http(s) image URL.'),
       OpParam.boolean('reset', description: 'Clear the own cover.'),
     ],
@@ -1236,9 +1238,12 @@ ConditionalRestore _restoreCompletion(OpDescribeKit kit) => databaseRestore(
         positionMs: previous['positionMs']! as int,
       );
     } else {
-      await db.setEpubBookCompleted(
-        previous['bookKey']! as String,
-        completedAt,
+      await setBooksFinished(
+        db: db,
+        tracking: LibraryFinishTracking.none, // 事务提交后由 afterCommit 通知。
+        bookKeys: <String>[previous['bookKey']! as String],
+        finished: completedAt != null,
+        now: completedAt,
       );
     }
     return const OpUndoOutcome.done();
@@ -1377,7 +1382,7 @@ List<OpDescription> _describeShelfMiscOps(OpDescribeKit kit) => <OpDescription>[
         'Overwrites the target file.',
     risk: OpRisk.irreversible,
     params: <OpParam>[
-      OpParam.string(
+      OpParam.writePath(
         'path',
         description: 'Absolute output file path.',
         required: true,
@@ -1429,7 +1434,7 @@ List<OpDescription> _describeShelfMiscOps(OpDescribeKit kit) => <OpDescription>[
     risk: OpRisk.irreversible,
     params: <OpParam>[
       _keyParam,
-      OpParam.string('path', description: 'Absolute local image path.'),
+      OpParam.readPath('path', description: 'Absolute local image path.'),
       OpParam.remoteUrl('url', description: 'http(s) image URL.'),
       OpParam.boolean('reset', description: 'Books only: clear the override.'),
     ],
@@ -1524,7 +1529,7 @@ List<OpDescription> _describeSourceOps(OpDescribeKit kit) => <OpDescription>[
         'the source and the entries it imported (files on disk are kept).',
     risk: OpRisk.write,
     params: <OpParam>[
-      OpParam.string(
+      OpParam.readPath(
         'path',
         description: 'Absolute folder path.',
         required: true,
@@ -1701,9 +1706,14 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       taskStatus: (String id) => opAudiobookTaskStatus(kit, id),
       params: const <OpParam>[
         _keyParam,
-        OpParam.stringList('audio', description: 'Absolute audio file paths.'),
-        OpParam.stringList(
+        OpParam.readPath(
+          'audio',
+          type: OpParamType.stringList,
+          description: 'Absolute audio file paths.',
+        ),
+        OpParam.readPath(
           'subtitle',
+          type: OpParamType.stringList,
           description:
               'One absolute subtitle file path (srt / vtt / ass / lrc…).',
         ),
@@ -1774,13 +1784,15 @@ List<OpDescription> _describeAudiobookOps(OpDescribeKit kit) {
       taskIdOf: opTaskIdFromId,
       taskStatus: (String id) => opAudiobookJobTaskStatus(kit, id),
       params: const <OpParam>[
-        OpParam.stringList(
+        OpParam.readPath(
           'audio',
+          type: OpParamType.stringList,
           description: 'Absolute audio file paths, in order.',
           required: true,
         ),
-        OpParam.stringList(
+        OpParam.readPath(
           'text',
+          type: OpParamType.stringList,
           description: 'One absolute text / EPUB file to align to.',
         ),
         OpParam.string(

@@ -506,6 +506,113 @@ void main() {
       expect(movie.localCoverPath, '/c/movie.jpg');
     });
 
+    test('成员 → 单位反查（videoShelfUnitKeyFor）与书架构建同一判定；媒体服务器海报不上传', () async {
+      final DateTime d = DateTime(2026, 8, 1, 12);
+      Future<int> collection(String name, List<String> uids) async {
+        final int c = await db
+            .into(db.mediaCollections)
+            .insert(MediaCollectionsCompanion.insert(name: name, createdAt: 0));
+        for (final String uid in uids) {
+          await db
+              .into(db.mediaCollectionItems)
+              .insert(
+                MediaCollectionItemsCompanion.insert(
+                  collectionId: c,
+                  mediaType: 'video',
+                  entryKey: uid,
+                ),
+              );
+        }
+        return c;
+      }
+
+      for (final String uid in <String>['e1', 'e2', 'movie', 'solo']) {
+        await video(uid, completedAt: d);
+        await segment('video', uid, date: '2026-08-01', ms: 10);
+      }
+      // e2 先进了一个没刮削的播放列表（id 更小），再进刮削过的剧合集：剧合集优先。
+      final int playlist = await collection('播放列表', <String>['e2']);
+      final int show = await collection('剧', <String>['e1', 'e2']);
+      expect(playlist, lessThan(show));
+      final int showWork = await db
+          .into(db.videoMetadataWorks)
+          .insert(
+            VideoMetadataWorksCompanion.insert(
+              collectionId: Value<int?>(show),
+              mediaType: 'tv',
+              title: 'Show',
+              updatedAt: 0,
+            ),
+          );
+      await db
+          .into(db.videoMetadataProviderIdentities)
+          .insert(
+            VideoMetadataProviderIdentitiesCompanion.insert(
+              identityKey: 'work:$showWork:anidb',
+              workId: Value<int?>(showWork),
+              provider: 'anidb',
+              externalId: '1',
+              updatedAt: 0,
+            ),
+          );
+      // 媒体服务器自带的海报排在最前：remoteUrl 是用户私有主机，不能当公开封面。
+      for (final (String provider, int position, String url)
+          in <(String, int, String)>[
+            ('mediaserver', 0, 'https://nas.home.lan/Items/1/Images/Primary'),
+            ('tmdb', 1, 'https://image.tmdb.org/t/p/w500/show.jpg'),
+          ]) {
+        await db
+            .into(db.videoMetadataImages)
+            .insert(
+              VideoMetadataImagesCompanion.insert(
+                workId: Value<int?>(showWork),
+                provider: provider,
+                kind: 'cover',
+                position: Value<int>(position),
+                remoteUrl: url,
+                updatedAt: 0,
+              ),
+            );
+      }
+      await scrapedMovie('movie');
+
+      final Map<String, LocalShelfEntry> m = byKey(
+        await buildLocalShelf(db, profileId: profile),
+      );
+      expect(
+        m.keys,
+        unorderedEquals(<String>[
+          LocalShelfKey.videoCollection(show),
+          LocalShelfKey.videoBook('movie'),
+        ]),
+      );
+      expect(
+        m[LocalShelfKey.videoCollection(show)]!.upload.coverUrl,
+        'https://image.tmdb.org/t/p/w500/show.jpg',
+      );
+
+      // 剧集成员反查到合集单位（不是 video:b<uid>），电影 / 孤片按单片。
+      expect(
+        await videoShelfUnitKeyFor(db, 'e1'),
+        LocalShelfKey.videoCollection(show),
+      );
+      expect(
+        await videoShelfUnitKeyFor(db, 'e2'),
+        LocalShelfKey.videoCollection(show),
+      );
+      expect(
+        await videoShelfUnitKeyFor(db, 'movie'),
+        LocalShelfKey.videoBook('movie'),
+      );
+      expect(
+        await videoShelfUnitKeyFor(db, 'solo'),
+        LocalShelfKey.videoBook('solo'),
+      );
+      for (final String uid in <String>['e1', 'e2', 'movie']) {
+        expect(m, contains(await videoShelfUnitKeyFor(db, uid)), reason: uid);
+      }
+    });
+
     group('剧集读完 = 看完整部（服务端合并同一作品取「任一读完」）', () {
       Future<int> tvWork({int? collectionId, String? bookUid}) async {
         final int w = await db

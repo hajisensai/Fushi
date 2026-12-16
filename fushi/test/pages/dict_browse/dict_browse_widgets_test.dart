@@ -10,6 +10,7 @@ import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_widgets.
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../helpers/memory_prefs.dart';
 import 'fake_dict_browse_engine.dart';
@@ -305,6 +306,7 @@ void main() {
   });
 
   testWidgets('词典设置：隐藏前缀一行一个写回偏好；不能翻阅的词典不画分组', (WidgetTester tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
     final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
     final FakeDictBrowseEngine engine = _engine();
     await tester.pumpWidget(
@@ -717,6 +719,18 @@ void main() {
     await prefs.forgetDictBrowseDictionaries(<String>['A', 'B']);
     expect(prefs.dictBrowseHiddenKeyPrefixesRaw, '');
     expect(prefs.dictBrowseVerticalDictionaries, isEmpty);
+  });
+
+  testWidgets('默认词典优先于词典排列顺序，决定首次进入索引时选中的词典', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await openMemoryPrefs(tester: tester);
+    await tester.runAsync(
+      () => prefs.setDictBrowseDefaultDictionary('KOUJIEN'),
+    );
+    final DictBrowseSession session = _mdxSession(prefs, _engine());
+    addTearDown(session.dispose);
+    await tester.runAsync(session.refresh);
+    expect(session.controller.readyDictionaries.first.name, 'DAIJIRIN');
+    expect(session.controller.indexDictionary, 'KOUJIEN');
   });
 
   testWidgets('本机导入都以 yomichan 落库：词典组按引擎状态认可翻阅的，不看 formatKey', (

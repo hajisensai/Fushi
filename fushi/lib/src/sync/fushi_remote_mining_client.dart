@@ -425,12 +425,15 @@ class FushiRemoteMiningClient
   Map<String, dynamic> _requireSourceResponse(InterconnectPostOutcome outcome) {
     final Map<String, dynamic>? json = outcome.json;
     if (json == null) {
-      throw StateError(
+      throw const AnkiSourceNoteException(
         'The Fushi Interconnect server is unavailable or does not support source editing.',
       );
     }
     if (json['ok'] != true) {
-      throw StateError(json['message'] as String? ?? 'Source edit failed.');
+      final Object? message = json['message'];
+      throw AnkiSourceNoteException(
+        message is String ? message : 'Source edit failed.',
+      );
     }
     return json;
   }

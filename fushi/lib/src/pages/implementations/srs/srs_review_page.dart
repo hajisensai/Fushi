@@ -2581,7 +2581,6 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
 
   Widget _buildTopBar(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -2594,15 +2593,10 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
         subtitle: _finished || !ref.watch(srsReviewShowCountsProvider)
             ? ''
             : _countsText,
-        leading: <FushiToolbarItem>[
-          if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              key: const ValueKey<String>('srs_review_back'),
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
-        ],
+        leading: fushiRouteBackLeading(
+          context,
+          key: const ValueKey<String>('srs_review_back'),
+        ),
         actions: <List<FushiToolbarItem>>[_actionItems()],
         // 牌组名与卡片计数优先完整显示，动作放不下先收进「⋯」（用户 2026-11-03）。
         titleFirst: true,

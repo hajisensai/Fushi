@@ -206,6 +206,21 @@ void main() {
           reason: 'Page $index must be recognized by real $engine',
         );
       }
+      // 拍板台 CL9cgrzfJ1：读者一直停在第 1 页，整卷 $_pageCount 页都识别完了，正文文档里
+      // 也只有屏上这一页挂着 OCR 节点——窗口外的页节点只进不出的话，文档随识别过的页数涨，
+      // 翻页越来越慢、退出重进才恢复。
+      final dynamic reader = tester.state(find.byType(MangaFushiPage));
+      // ignore: avoid_dynamic_calls
+      final Object? ocrPages = await reader.debugEvaluateJavascript('''
+        JSON.stringify(Array.prototype.filter.call(
+          document.querySelectorAll('.manga-page'),
+          function (page) { return !!page.querySelector('.ocr-box'); }
+        ).map(function (page) { return Number(page.dataset.page); }))
+      ''');
+      debugPrint('[auto-volume-ocr] pages with OCR nodes=$ocrPages');
+      expect(jsonDecode(ocrPages! as String), <int>[
+        0,
+      ], reason: 'OCR nodes must only be mounted on the on-screen page');
       for (
         int attempt = 0;
         attempt < 20 && badge.evaluate().isNotEmpty;

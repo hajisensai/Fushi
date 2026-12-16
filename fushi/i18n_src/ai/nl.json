@@ -113,6 +113,7 @@
   "ai_error_relay_no_provider": "De host heeft geen bruikbare AI-provider (of de gekozen provider is verwijderd). Stel er een in op de host",
   "ai_error_relay_operation_unsupported": "Interconnect-hostproviders kunnen dit niet (alleen chatverzoeken worden doorgestuurd)",
   "ai_error_relay_unavailable": "Dit apparaat kan geen interconnect-hosts bereiken voor AI",
+  "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API-sleutel werd geweigerd",
   "ai_error_unsupported_protocol": "Het protocol van deze provider heeft geen transcriptie-endpoint (gebruik een OpenAI-compatibele provider)",
   "ai_feature_acquire": "AI-download",

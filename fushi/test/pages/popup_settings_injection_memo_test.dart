@@ -1142,6 +1142,17 @@ void main() {
       );
     });
 
+    test('英语查词没碰过兜底设置 → 出厂带系统语音兜底项；切回日语即撤掉', () {
+      final MemoAppModel appModel = MemoAppModel()
+        ..currentLookupLanguage = 'en';
+      expect(
+        build(appModel).combined,
+        contains('window.audioSources = ["$kLookupTtsFallbackAudioEntry"]'),
+      );
+      appModel.currentLookupLanguage = 'ja';
+      expect(build(appModel).combined, contains('window.audioSources = []'));
+    });
+
     test('选了「不使用」→ 不带兜底项', () async {
       final MemoAppModel appModel = MemoAppModel();
       await setMiningTtsFallbackVoice(

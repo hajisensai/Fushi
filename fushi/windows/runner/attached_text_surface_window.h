@@ -16,6 +16,7 @@
 #include "attached_magpie_surface_geometry.h"
 #include "attached_measured_layout.h"
 #include "attached_overlayability.h"
+#include "attached_shield_status_policy.h"
 #include "attached_text_layout.h"
 
 // Transparent, no-activate Win32 surface attached to a foreign game client.
@@ -300,11 +301,8 @@ private:
     kMeasured,
   };
 
-  enum class ShieldHandshakeState {
-    kReady,
-    kPending,
-    kUnavailable,
-  };
+  using ShieldHandshakeState =
+      fushi::attached_shield_status_policy::HandshakeState;
 
   static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wparam,
                                   LPARAM lparam) noexcept;

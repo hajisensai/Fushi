@@ -26,6 +26,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show CardType;
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_browse_ops.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
@@ -1445,7 +1446,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
           remove: add ? const <String>[] : tags,
         );
       case SrsBrowseBatchAction.setCardType:
-        final SrsCardType? type = await _focusOwnership.guardOverlay(
+        final CardType? type = await _focusOwnership.guardOverlay(
           () => pickSrsCardType(context),
         );
         if (type == null || !mounted) return;
@@ -1901,7 +1902,6 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
 
   Widget _buildTopBar(BuildContext context, {required bool wide}) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final NavigatorState? navigator = Navigator.maybeOf(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
         tokens.spacing.page,
@@ -1922,12 +1922,8 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
               label: t.srs_browse_select_none,
               onPressed: _clearSelection,
             )
-          else if (navigator != null && navigator.canPop())
-            FushiToolbarItem(
-              icon: FushiIcons.back,
-              label: MaterialLocalizations.of(context).backButtonTooltip,
-              onPressed: () => unawaited(navigator.maybePop()),
-            ),
+          else
+            ...fushiRouteBackLeading(context),
         ],
         actions: <List<FushiToolbarItem>>[_toolbarItems(), _layoutItems(wide)],
         overflow: _overflowItems(),

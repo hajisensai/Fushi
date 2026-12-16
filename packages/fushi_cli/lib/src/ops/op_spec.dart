@@ -34,10 +34,15 @@ typedef OpHandler = Future<Object?> Function(OpArgs args);
 ///   （[OpParam.legacyNames]）在同一条声明里全局唯一（[opParamsByWireName]）；
 /// - 名字是地址类（[kAddressParamName]）的参数必须显式选语义角色（[OpParamRole]），
 ///   不许是 `plain`——默认拒绝；
+/// - 本机路径类参数（名字命中 [kLocalPathParamName]，或说明里写了 absolute path——
+///   [kLocalPathParamDescription]）同样必须显式选角色：`writePath`（往那里写，操作先
+///   确认）/ `readPath`（只读取、只登记）/ `scopedPath`（限定在 app 管理的根内）/
+///   `entityRef`（根本不是路径）——默认拒绝；
 /// - id 是「装第三方代码」形状（[kCodeInstallOpId]）的操作必须声明 [installsCode]；
 /// - 声明了 [OpParamRole.remoteUrl] 参数（向调用方给的地址发请求，撤销收不回，
-///   spec §5.2）或 [installsCode]（装扩展 / 加仓库 = 执行不可信代码，D9）的操作，
-///   必须 [needsConfirmation]。
+///   spec §5.2）、[OpParamRole.writePath] 参数（往调用方给的本机路径写文件）或
+///   [installsCode]（装扩展 / 加仓库 = 执行不可信代码，D9）的操作，必须
+///   [needsConfirmation]。
 ///
 /// 绑定期约束（[OpSpec.bind] / [FushiOp]）：每个表态参数（[OpParam.userGate]）都要
 /// 有一条 [OpGateRule]；[longRunning] 的操作必须给 `taskStatus`。
@@ -262,6 +267,30 @@ final RegExp kAddressParamName = RegExp(
   caseSensitive: false,
 );
 
+/// 「本机路径类」参数名：值可能是调用方给的一个文件系统位置（`path` / `dir` / `output` /
+/// `to` / `exePath` / `moveTo`…；按整词或驼峰末词判，`profile` 这类不算）。命中它的参数
+/// **必须**显式选语义角色（[OpParamRole.writePath] / `readPath` / `scopedPath`；值不是路径
+/// 的选 `entityRef`），不许留在 [OpParamRole.plain]——默认拒绝：新写一个「导出到 output」
+/// 的操作，不标角色过不了登记，标了 `writePath` 就必须先确认，漏不掉。
+final RegExp kLocalPathParamName = RegExp(
+  r'^(to|out|output|dest|destination|workdir|path|dir|directory|folder|file)s?$'
+  r'|[a-z0-9](To|Out|Output|Dest|Destination|Path|Dir|Directory|Folder|File)s?$',
+);
+
+/// 说明里自称「absolute path / absolute folder…」的参数：名字不像路径（`audio`、
+/// `manifest`、`mapping`）也照 [kLocalPathParamName] 同样处理。
+final RegExp kLocalPathParamDescription = RegExp(
+  r'\babsolute\b',
+  caseSensitive: false,
+);
+
+/// 本机路径类角色。
+const Set<OpParamRole> _localPathRoles = <OpParamRole>{
+  OpParamRole.writePath,
+  OpParamRole.readPath,
+  OpParamRole.scopedPath,
+};
+
 /// 「把第三方代码装进来」的操作 id 形状：名词段是扩展 / 插件 / 扩展仓库，动作是
 /// 装 / 升级 / 加 / 导入（`online.extension.install`、`online.repo.add`、
 /// `music.plugin.install`，以及以后的 `…extension.install-from-url` 这类变体）。命中它
@@ -271,7 +300,7 @@ final RegExp kCodeInstallOpId = RegExp(
   r'(install|update|upgrade|add|import|sideload)[a-z0-9-]*$',
 );
 
-/// 能装下一个地址的参数类型（布尔 / 数字装不下，不管名字）。
+/// 能装下一个地址 / 路径的参数类型（布尔 / 数字装不下，不管名字）。
 const Set<OpParamType> _addressCapableTypes = <OpParamType>{
   OpParamType.string,
   OpParamType.stringList,
@@ -328,6 +357,24 @@ void validateOpSpec(OpSpec spec) {
         'storedAddress；本地条目 / 扩展作品引用用 entityRef',
       );
     }
+    // 取值限定在枚举里的参数装不下一个路径，不管名字。
+    if (p.role == OpParamRole.plain &&
+        !p.userGate &&
+        p.enumValues == null &&
+        _addressCapableTypes.contains(p.type) &&
+        (kLocalPathParamName.hasMatch(p.name) ||
+            kLocalPathParamDescription.hasMatch(p.description))) {
+      throw ArgumentError(
+        '${spec.id}：参数 ${p.name} 的名字 / 说明是本机路径类，必须显式选语义角色：操作往那里'
+        '写出或搬入文件用 OpParam.writePath（操作先确认）；只读取 / 只登记用 '
+        'OpParam.readPath；限定在 app 管理的根内的相对路径用 OpParam.scopedPath；'
+        '值不是文件系统路径用 entityRef',
+      );
+    }
+    if (_localPathRoles.contains(p.role) &&
+        !_addressCapableTypes.contains(p.type)) {
+      throw ArgumentError('${spec.id}：路径角色的参数 ${p.name} 必须是字符串 / 列表 / 对象');
+    }
   }
   final Set<String> inPath = <String>{
     for (final OpParam p in spec.params)
@@ -350,6 +397,14 @@ void validateOpSpec(OpSpec spec) {
       if (p.role == OpParamRole.remoteUrl) {
         throw ArgumentError(
           '${spec.id}：参数 ${p.name} 是会被请求的外部地址（remoteUrl），操作必须先确认'
+          '（risk: irreversible，或可撤销写操作 confirm: true）',
+        );
+      }
+    }
+    for (final OpParam p in spec.params) {
+      if (p.role == OpParamRole.writePath) {
+        throw ArgumentError(
+          '${spec.id}：参数 ${p.name} 是调用方指定的本机写出位置（writePath），操作必须先确认'
           '（risk: irreversible，或可撤销写操作 confirm: true）',
         );
       }

@@ -9,8 +9,8 @@
 ///   没有 CPU 专用包——普通包在没有 CUDA 的机器上会自动降到 CPU。
 /// - 解压后的顶层目录名**不跟包名走**（v5 包解出 `GPT-SoVITS-v2pro-20261006/`），
 ///   所以装完按内容找 `runtime/python.exe` + `api_v2.py`，不按名字猜。
-/// - 系统 `tar.exe`（libarchive + liblzma）能解整合包用到的 LZMA2 / BCJ / Delta；
-///   老系统的 tar 可能没编 lzma，安装前按 `tar --version` 判。
+/// - 整合包用到 LZMA2 / BCJ / Delta，由内置的原生解包库解（local_package_unpack.dart），
+///   不依赖系统的 `tar.exe`。
 /// - `api_v2.py` 启动和切权重时会把配置写回 `-c` 指定的 yaml，所以 app 用自己的一份
 ///   副本，不动包里那份。
 library;
@@ -22,8 +22,9 @@ import 'dart:io';
 import 'package:fushi_engine/foundation/engine_notifier.dart';
 import 'package:fushi_engine/model_assets/model_write_revision.dart';
 import 'package:fushi_engine/tts/local/gpt_sovits_local_server.dart';
+import 'package:fushi_engine/tts/local/local_package_unpack.dart';
 import 'package:fushi_engine/tts/local/local_service_support.dart';
-import 'package:fushi_engine/utils/misc/helper_process_registry.dart';
+import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:fushi_engine/utils/net/download_failure.dart';
 import 'package:fushi_core/sha256_digest.dart';
@@ -297,9 +298,6 @@ enum GptSovitsInstallFailure {
   /// 下完体积 / sha256 对不上（已删掉坏文件，重试会从头下）。
   corrupt,
 
-  /// 系统 tar 不能解 7z（老 Windows 没编 lzma）。
-  noExtractor,
-
   /// 解压失败（多半是磁盘满）。
   extractFailed,
 
@@ -310,26 +308,11 @@ enum GptSovitsInstallFailure {
   disk,
 }
 
-typedef GptSovitsCommandRunner = LocalCommandRunner;
-
-/// 系统自带的 bsdtar。Windows 上点名 System32 那份：PATH 里常有别的工具链带的
-/// GNU tar，它不认 7z。
-String get gptSovitsTarExecutable {
-  if (!Platform.isWindows) return 'tar';
-  final String root = Platform.environment['SystemRoot'] ?? r'C:\Windows';
-  return p.join(root, 'System32', 'tar.exe');
-}
-
-/// 系统 tar 能不能解整合包（libarchive 编进了 lzma）。
-Future<bool> systemTarSupports7z({GptSovitsCommandRunner? run}) async {
-  final ({int exitCode, String output}) r = await (run ?? runLocalCommand)(
-    gptSovitsTarExecutable,
-    const <String>['--version'],
-  );
-  return r.exitCode == 0 &&
-      r.output.contains('libarchive') &&
-      r.output.toLowerCase().contains('liblzma');
-}
+/// 整合包解出来的上限：实测约 7 万个文件、十几 GB（包本身约 10 GB）。
+const LocalPackageLimits kGptSovitsPackageLimits = LocalPackageLimits(
+  maxTotalBytes: 64 * 1024 * 1024 * 1024,
+  maxEntries: 1000000,
+);
 
 /// 发起一次 GET（下载与清单共用）。测试注入。
 typedef GptSovitsHttpOpen =
@@ -342,18 +325,16 @@ typedef GptSovitsHttpOpen =
 class GptSovitsInstaller extends EngineChangeNotifier {
   GptSovitsInstaller({
     required HttpClient Function() httpClientFactory,
-    GptSovitsCommandRunner? run,
-    Future<Process> Function(String exe, List<String> args)? spawn,
+    ArchiveUnpacker? unpacker,
+    this.limits = kGptSovitsPackageLimits,
   }) : _httpClientFactory = httpClientFactory,
-       _run = run ?? runLocalCommand,
-       _spawn =
-           spawn ??
-           ((String exe, List<String> args) =>
-               HelperProcessRegistry.instance.start(exe, args));
+       _unpacker = unpacker ?? localPackageUnpacker();
 
   final HttpClient Function() _httpClientFactory;
-  final GptSovitsCommandRunner _run;
-  final Future<Process> Function(String exe, List<String> args) _spawn;
+  final ArchiveUnpacker _unpacker;
+
+  /// 解包上限（按整合包的量级给，见 [kGptSovitsPackageLimits]）。
+  final LocalPackageLimits limits;
 
   GptSovitsInstallStep step = GptSovitsInstallStep.idle;
   GptSovitsInstallFailure? failure;
@@ -363,6 +344,9 @@ class GptSovitsInstaller extends EngineChangeNotifier {
 
   /// 解压已写出的条目数（整合包约 7 万条）。
   int extractedEntries = 0;
+
+  /// 解包进度（[GptSovitsInstallStep.extracting] 期间）；还没读到条目表时为 null。
+  ArchiveUnpackProgress? extractProgress;
 
   /// 失败时的技术细节（进日志，不直接给用户看）。
   String? detail;
@@ -383,7 +367,7 @@ class GptSovitsInstaller extends EngineChangeNotifier {
 
   bool _cancelled = false;
   HttpClient? _client;
-  Process? _tar;
+  ArchiveUnpackCancel? _unpacking;
 
   void _set(GptSovitsInstallStep next, [GptSovitsInstallFailure? why]) {
     step = next;
@@ -398,11 +382,11 @@ class GptSovitsInstaller extends EngineChangeNotifier {
       if (!isBusy) return;
       _cancelled = true;
       _client?.close(force: true);
-      _tar?.kill();
+      _unpacking?.cancel();
     });
   }
 
-  /// 取消并等安装函数真正返回（下载 client / 子进程 / 文件句柄都已收尾）。
+  /// 取消并等安装函数真正返回（下载 client / 后台解包 / 文件句柄都已收尾）。
   /// 「删除」必须先等它，再动安装目录。
   Future<void> cancelAndWait() async {
     await cancel();
@@ -439,15 +423,12 @@ class GptSovitsInstaller extends EngineChangeNotifier {
     receivedBytes = 0;
     totalBytes = null;
     extractedEntries = 0;
+    extractProgress = null;
     detail = null;
     package = null;
     final HttpClient client = _httpClientFactory();
     _client = client;
     try {
-      if (!await systemTarSupports7z(run: _run)) {
-        _set(GptSovitsInstallStep.failed, GptSovitsInstallFailure.noExtractor);
-        return null;
-      }
       _set(GptSovitsInstallStep.listing);
       final GptSovitsPackage pkg =
           await _latest(client, source, variant) ??
@@ -592,45 +573,30 @@ class GptSovitsInstaller extends EngineChangeNotifier {
     Map<String, String> headers,
   ) => openLocalServiceGet(client, uri, headers);
 
+  /// 后台解 [archive] 到 [dest]；返回是否成功（取消也算不成功，调用方先看取消）。
   Future<bool> _extract(String archive, String dest) async {
-    final Process tar;
+    final ArchiveUnpackCancel cancel = ArchiveUnpackCancel();
+    _unpacking = cancel;
+    // 取消落在进这个阶段之前的那段 await 里时，cancel() 还看不到这枚令牌：这里补上。
+    if (_cancelled) cancel.cancel();
     try {
-      tar = await _spawn(gptSovitsTarExecutable, <String>[
-        '-xvf',
-        archive,
-        '-C',
-        dest,
-      ]);
-    } on ProcessException catch (e) {
-      detail = e.message;
-      return false;
+      final ({LocalPackageUnpackOutcome outcome, String? detail}) r =
+          await unpackLocalPackage(
+            unpacker: _unpacker,
+            archive: archive,
+            intoDir: dest,
+            limits: limits,
+            cancel: cancel,
+            onProgress: (ArchiveUnpackProgress progress) {
+              extractProgress = progress;
+              extractedEntries = progress.files;
+              notifyListeners();
+            },
+          );
+      if (r.detail != null) detail = r.detail;
+      return r.outcome == LocalPackageUnpackOutcome.done;
+    } finally {
+      _unpacking = null;
     }
-    _tar = tar;
-    // 取消落在子进程启动的 await 里时 cancel() 还看不到它：补杀。
-    if (_cancelled) tar.kill();
-    final List<String> errors = <String>[];
-    // bsdtar 的 -v 逐条写到 stderr（`x path`）；按行数计进度。
-    final Future<void> err = tar.stderr
-        .transform(const Utf8Decoder(allowMalformed: true))
-        .transform(const LineSplitter())
-        .listen((String line) {
-          if (line.startsWith('x ')) {
-            extractedEntries++;
-            if (extractedEntries % 200 == 0) notifyListeners();
-          } else if (line.trim().isNotEmpty) {
-            errors.add(line);
-            if (errors.length > 20) errors.removeAt(0);
-          }
-        })
-        .asFuture<void>();
-    final Future<void> out = tar.stdout.drain<void>();
-    final int code = await tar.exitCode;
-    await Future.wait(<Future<void>>[
-      err,
-      out,
-    ]).catchError((Object _) => <void>[]);
-    _tar = null;
-    if (code != 0) detail = errors.join('\n');
-    return code == 0;
   }
 }

@@ -1,0 +1,14 @@
+## BUG-6194 · 竖排纵中横换样式后贴边（反馈 yL-0SNp6Da，未复现）
+- **报告**：2026-12-11（应用内反馈 yL-0SNp6Da / GitHub #5147；反馈自己标着「待真机确认」）。称 Chromium 160 里竖排的纵中横（`text-combine-upright: all`）首次布局居中，之后任何由样式变更触发的重排都让它贴向行的一侧；阅读器先渲染章节、再移除遮罩并换样式，所以 Chromium 系 WebView 上「很可能」贴左。
+- **真实性**：❌ **未复现**。在真 Chromium 里按生产装配跑竖排章节，纵中横在换样式前后都在列中线上，前后位置之差不超过 0.5px。
+  - **怎么验的**：`tool/reader_pitch_headless/tcy_style_change_probe.mjs`。章节文档与装章产物同形（`#fushi-cloak` 在 head 最前、原书 `.tcy` 规则、viewport meta、`#fushi-reader-style` 是 `ReaderContentStyles.css` 的生产输出），文档加载并完成首次布局后才注入事件发送口 + 完整引擎（`ReaderEngineBundle.source`）并 `__fushiEngine.install`，遮罩由引擎移除；随后走生产的换样式调用 `beginStyleReanchorInvocation` → `commitStyleReanchorInvocation`（字号 +4 / 换深色主题 / 上边距 +4 各一组），另有一组视口改尺寸（`updatePageSize`，只改根元素 CSS 变量）。`paginated` / `continuous` / `vn` 三种 view mode × 有无 DOCTYPE（quirks / standards）各一遍，纵中横样本 `12` `88` `!?` `2024` `A1`。量的是截图像素：纵中横墨迹包围盒的横向中点相对同列参照字「田」墨迹中点的偏移。
+  - **结果**（2026-12-15，Windows 11，每个二进制 174 次测量、260 条判据）：
+    - Chrome for Testing **160.0.8195.19**（Beta，完整 `chrome.exe`）：全部通过，偏移 −1.5～+0.5px（上限 0.12em = 2.64px；贴边应约 0.32em ≈ 7px），换样式前后之差 ≤0.5px。
+    - Chrome 158.0.8127.108（稳定版）：同上，全部通过。
+    - Edge 159.0.4402.55（WebView2 同源内核）：同上，全部通过。
+    - `chrome-headless-shell` 159.0.8154.59 / 160.0.8195.19：纵中横比参照字偏左 1.5～4.5px，但 **159 与 160 相同、换样式前后之差同样不超过 0.5px，而且不装引擎、不带遮罩、不换样式的首次布局就是这个偏移**——是那个二进制的字体渲染，与「样式变更后重排」无关，也不是任何用户设备上的 WebView。
+    - 另做过不带阅读器的最小页（竖排 + `.tcy`，遮罩移除后再追加 `<style>` 改颜色 / 字号 / 行高 / 字体、改内联样式、改 CSS 变量、改 padding / 高度、加 class、切 multicol 共 13 种触发）：Chrome 158 与 chrome-headless-shell 160 上，不改字号 / 字体的触发前后纵中横的墨迹范围逐像素不变，改字号 / 字体的只随字形等比变化、没有朝一侧挪。
+  - **没验到的**：Android WebView、WKWebView（macOS / iOS）与 WebView2 运行时本体的真机；Chromium 160 正式版（探针用的是 Beta）。反馈没有给出截图、设备或可复现的书，以上范围内拿不到它描述的现象。
+- **[ ] ① 未修复** — 无可修的根因。PR #5228 起初加过一个规避（`install.js` 的 `__fushiRelayoutCombineUpright` + head `MutationObserver`：样式变更后把纵中横临时压成 `text-combine-upright: none` 再还原）。现象未复现，该规避的效果无从验证，且它每次 head 变动都对全文档 `querySelectorAll('*')` 并对短文本叶子逐个读计算样式（日文书的每个 `<rt>` 都命中）、命中时做两次同步全文布局，又覆盖不到 `sheet.disabled` 切换与根元素 CSS 变量这些换样式路径，已在同一 PR 里整体撤回。
+- **[ ] ② 未加自动化测试** — 没有产品行为可钉。留下的是上面的真 Chromium 探针与它的夹具 dump（`fushi/test/reader/reader_headless_shell_dump_test.dart` 写 `fushi_style_change_vertical_<mode>.json`）：以后有人带着截图 / 设备再报，或某个 Chromium 版本真出现这个现象，`CHROME_PATH=<那个版本的 chrome.exe> node tool/reader_pitch_headless/tcy_style_change_probe.mjs` 会直接红（退出码 1），那时再按实际触发条件定方案（优先让全部样式在首次布局前到位，而不是事后逐路径补重排）。
+- **备注**：真机复测待补——需要报告人给出设备 / WebView 版本与一本能看到现象的书（或截图）。拍板项 yL-0SNp6Da 应退回「无法复现」。

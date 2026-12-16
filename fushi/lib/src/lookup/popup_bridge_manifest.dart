@@ -44,6 +44,16 @@ enum PopupExtensionRoute {
 /// 扩展脚本由 tools/browser-extension/scripts/sync-mirrors.mjs 派生。
 /// 原生插件的 _fushiLockBridge 握手独立于业务协议，绝不注册为业务 handler。
 enum PopupBridge {
+  dictStorage(
+    'dictStorage',
+    PopupBridgeGroup.media,
+    PopupExtensionRoute.content,
+  ),
+  copySentence(
+    'copySentence',
+    PopupBridgeGroup.sentence,
+    PopupExtensionRoute.none,
+  ),
   getDictAsset(
     'getDictAsset',
     PopupBridgeGroup.media,

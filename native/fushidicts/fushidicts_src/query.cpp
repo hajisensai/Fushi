@@ -768,6 +768,7 @@ void append_term_records(const Dict& dict, hash::location loc, std::string_view 
     entry.dict_name = name;
     entry.definition_tags = definition_tags;
     entry.term_tags = term_tags;
+    entry.rules = rules;
     memory::blob_span glossary = blobs.view(glossary_offset, glossary_size);
     entry.compressed_data = glossary.data;
     entry.compressed_size = static_cast<uint32_t>(glossary.size);
