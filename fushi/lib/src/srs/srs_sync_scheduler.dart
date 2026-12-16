@@ -2261,10 +2261,9 @@ class SrsSyncScheduler {
         'fushi_srs_stage_',
       );
       SrsCore? stageCore;
-      SrsDbStore? stageStore;
       try {
         stageCore = SrsCore.open(stageDir.path);
-        stageStore = await SrsDbStore.open(
+        final SrsDbStore stageStore = await SrsDbStore.open(
           core: stageCore,
           profileUid: store.profileUid,
           deviceId: store.deviceId,
@@ -2292,8 +2291,6 @@ class SrsSyncScheduler {
         final Map<String, Object?> manifest = await stageStore.sync2ExportOps(
           stageOpsPath,
         );
-        await stageStore.close();
-        stageStore = null;
         await stageCore.close();
         stageCore = null;
 
@@ -2306,7 +2303,6 @@ class SrsSyncScheduler {
           confirmed: true,
         );
       } finally {
-        await stageStore?.close();
         await stageCore?.close();
         try {
           if (stageDir.existsSync()) {
