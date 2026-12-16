@@ -563,6 +563,7 @@ jobs:
         if: ${{ success() && steps.p2p_store.outputs.hit != 'true' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_p2p -> target
           key: fushi-p2p-linux-x64
       - name: Build fushi_p2p (Linux x64)
@@ -594,6 +595,7 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_fsrs -> target
           key: fushi-fsrs-linux-x64
       - name: Build fushi_fsrs (Linux x64)
@@ -621,6 +623,7 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_compute -> target
           key: fushi-compute-linux-x64
       - name: Build fushi_compute (Linux x64)
@@ -642,6 +645,7 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_rwkv -> target
           key: fushi-rwkv-linux-x64
       - name: Build fushi_rwkv (Linux x64)
@@ -743,7 +747,7 @@ jobs:
         if: ${{ !cancelled() && steps.vcpkg_cache_id_server.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
         env:
           FUSHI_CI_EFFECT: none
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ${{ runner.temp }}/vcpkg-downloads
@@ -756,7 +760,7 @@ jobs:
         if: ${{ !cancelled() && steps.vcpkg_cache_id_server.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
         env:
           FUSHI_CI_EFFECT: none
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/vcpkg/archives
           # 末段 = vcpkg.json / overlay ports / triplets 的哈希：改钉版自动换 key，不再靠手动
@@ -1037,6 +1041,26 @@ jobs:
           mode: save
           name: ${{ steps.native_store.outputs.anki_sync_debug }}
           path: native/fushi_anki_sync/target/debug/fushi-anki-sync
+      - name: Save shared vcpkg source distfiles
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.torrent_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.server_smoke.outcome == 'success' && steps.glibc_check.outcome == 'success' && steps.torrent_vcpkg_downloads.outputs.cache-primary-key != '' && steps.torrent_vcpkg_downloads.outputs.cache-hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}/vcpkg-downloads
+            !${{ runner.temp }}/vcpkg-downloads/tools
+          key: ${{ steps.torrent_vcpkg_downloads.outputs.cache-primary-key }}
+      - name: Save shared vcpkg binary archives
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.torrent_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.server_smoke.outcome == 'success' && steps.glibc_check.outcome == 'success' && steps.torrent_vcpkg_archives.outputs.cache-primary-key != '' && steps.torrent_vcpkg_archives.outputs.cache-hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: ${{ steps.torrent_vcpkg_archives.outputs.cache-primary-key }}
       - name: Save torrent bridge .so to native artifact store
         if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.server_smoke.outcome == 'success' && steps.glibc_check.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
         env:
@@ -1179,6 +1203,7 @@ jobs:
         if: ${{ success() && steps.p2p_store.outputs.hit != 'true' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_p2p -> target
           key: fushi-p2p-macos
       - name: Build fushi_p2p (macOS arm64 dylib)
@@ -1387,7 +1412,7 @@ jobs:
         if: ${{ !cancelled() && steps.vcpkg_cache_id_macos.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
         env:
           FUSHI_CI_EFFECT: none
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ${{ runner.temp }}/vcpkg-downloads
@@ -1400,7 +1425,7 @@ jobs:
         if: ${{ !cancelled() && steps.vcpkg_cache_id_macos.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
         env:
           FUSHI_CI_EFFECT: none
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/vcpkg/archives
           key: ${{ runner.os }}-vcpkg-libtorrent-osx-fushi-v1-${{ steps.vcpkg_cache_id_macos.outputs.image }}-${{ hashFiles('native/fushi_torrent/vcpkg.json', 'native/fushi_torrent/vcpkg-ports/**', 'native/fushi_torrent/vcpkg-triplets/**') }}
@@ -1813,6 +1838,7 @@ jobs:
       # 与 windows / linux-server job 同一理由：main.yml / release.yml 的包测试没有原生产物，
       # 这个包在那里整组 skip。这里拿 **app 包里那一份** 跑真实下载管线（本地 rig，零外网）。
       - name: Run fushi_torrent FFI tests against the bundled dylib
+        id: torrent_ffi
         if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         shell: bash
         working-directory: packages/fushi_torrent
@@ -1823,6 +1849,26 @@ jobs:
           test -f "$FUSHI_TORRENT_LIB" || { echo "::error::dylib not found at $FUSHI_TORRENT_LIB"; exit 1; }
           dart pub get
           dart test
+      - name: Save shared vcpkg source distfiles
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.torrent_build.outcome == 'success' && steps.macos_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.torrent_vcpkg_downloads.outputs.cache-primary-key != '' && steps.torrent_vcpkg_downloads.outputs.cache-hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}/vcpkg-downloads
+            !${{ runner.temp }}/vcpkg-downloads/tools
+          key: ${{ steps.torrent_vcpkg_downloads.outputs.cache-primary-key }}
+      - name: Save shared vcpkg binary archives
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.torrent_build.outcome == 'success' && steps.macos_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.torrent_vcpkg_archives.outputs.cache-primary-key != '' && steps.torrent_vcpkg_archives.outputs.cache-hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: ${{ steps.torrent_vcpkg_archives.outputs.cache-primary-key }}
       - name: Run macOS comprehensive automation contract
         if: ${{ !cancelled() && steps.macos_build.outcome == 'success' }}
         id: macos_smoke
@@ -1965,6 +2011,7 @@ jobs:
         if: ${{ success() && steps.ios_native_store.outputs.hit != 'true' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_ios_umbrella -> target
           key: fushi-ios-umbrella
       - name: Build iOS umbrella staticlib (fushi_p2p + fushi_fsrs + fushi_compute + fushi_web_core + fushi_rwkv + fushi_music + fushi_corpus, device)
@@ -2154,8 +2201,9 @@ jobs:
       # vcpkg 修订几乎不变，前缀命中即可把高危取件面清零。排除 downloads\tools（解压
       # 后的树）以免条目撑到 GB 级；重新解压是纯本地操作，不碰网络。
       - name: Cache vcpkg source distfiles (libtorrent)
+        id: torrent_vcpkg_downloads
         if: ${{ success() && steps.torrent_store.outputs.hit != 'true' }}
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ${{ runner.temp }}\vcpkg-downloads
@@ -2164,8 +2212,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-vcpkg-downloads-libtorrent-v1-
       - name: Cache vcpkg binary archives (libtorrent)
+        id: torrent_vcpkg_archives
         if: ${{ success() && steps.torrent_store.outputs.hit != 'true' }}
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~\AppData\Local\vcpkg\archives
           # v2 -> v3：manifest 钉版换掉了 libtorrent/boost/openssl 的 ABI hash，旧条目
@@ -2219,6 +2268,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "dart pub get failed ($LASTEXITCODE)" }
           dart test
           if ($LASTEXITCODE -ne 0) { throw "fushi_torrent FFI tests failed" }
+      - name: Save shared vcpkg source distfiles
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.torrent_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.torrent_vcpkg_downloads.outputs.cache-primary-key != '' && steps.torrent_vcpkg_downloads.outputs.cache-hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}\vcpkg-downloads
+            !${{ runner.temp }}\vcpkg-downloads\tools
+          key: ${{ steps.torrent_vcpkg_downloads.outputs.cache-primary-key }}
+      - name: Save shared vcpkg binary archives
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.torrent_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.torrent_vcpkg_archives.outputs.cache-primary-key != '' && steps.torrent_vcpkg_archives.outputs.cache-hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~\AppData\Local\vcpkg\archives
+          key: ${{ steps.torrent_vcpkg_archives.outputs.cache-primary-key }}
       - name: Save libtorrent DLLs to native artifact store
         if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
         env:
@@ -2260,6 +2329,7 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_p2p -> target
           key: fushi-p2p-windows-x64
       - name: Build fushi_p2p DLL

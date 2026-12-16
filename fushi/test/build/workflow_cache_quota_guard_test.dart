@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart' as ci;
 import '../helpers/source_guard.dart';
 
 /// TODO-2721 守卫：GitHub Actions 缓存必须留在 10 GB 配额里。
@@ -40,6 +41,63 @@ import '../helpers/source_guard.dart';
 ///    加一个记账用的 `journal-1`，不缓存整个 `~/.gradle/caches`。
 void main() {
   final Directory workflowsDir = Directory('../.github/workflows');
+
+  test(
+    'platform PRs restore large Rust and vcpkg caches without publishing',
+    () {
+      final String yaml = File(
+        '../.github/workflows/build-multiplatform.yml',
+      ).readAsStringSync();
+      final jobs = ci.parseCiWorkflow('build-multiplatform.yml', yaml).jobs;
+      int rust = 0;
+      final Map<String, int> vcpkg = <String, int>{};
+      for (final job in jobs) {
+        for (final step in job.sequence) {
+          if (step.uses?.startsWith('Swatinem/rust-cache@') ?? false) {
+            rust++;
+            expect(
+              step.inputs['save-if'],
+              r"${{ github.event_name != 'pull_request' }}",
+              reason: step.name,
+            );
+          }
+          if (!(step.inputs['key']?.contains('-vcpkg-') ?? false)) continue;
+          expect(step.uses, startsWith('actions/cache/restore@'));
+          final String output = 'steps.${step.id}.outputs';
+          final save = job.sequence.singleWhere(
+            (s) => s.inputs['key'] == '\${{ $output.cache-primary-key }}',
+          );
+          expect(save.uses, startsWith('actions/cache/save@'));
+          expect(save.inputs['path'], step.inputs['path']);
+          expect(
+            save.condition,
+            contains("github.event_name != 'pull_request'"),
+          );
+          expect(save.condition, contains("$output.cache-primary-key != ''"));
+          expect(save.condition, contains("$output.cache-hit != 'true'"));
+          for (final id in <String>[
+            'torrent_build',
+            if (job.id == 'macos') 'macos_build',
+            'torrent_ffi',
+            if (job.id == 'linux-server') ...<String>[
+              'server_smoke',
+              'glibc_check',
+            ],
+          ]) {
+            expect(job.sequence.any((s) => s.id == id), isTrue);
+            expect(save.condition, contains("steps.$id.outcome == 'success'"));
+            expect(
+              job.sequence.indexOf(save),
+              greaterThan(job.sequence.indexWhere((s) => s.id == id)),
+            );
+          }
+          vcpkg[job.id] = (vcpkg[job.id] ?? 0) + 1;
+        }
+      }
+      expect(rust, greaterThanOrEqualTo(15));
+      expect(vcpkg, <String, int>{'linux-server': 2, 'macos': 2, 'windows': 2});
+    },
+  );
 
   test('workflows 目录存在', () {
     expect(
