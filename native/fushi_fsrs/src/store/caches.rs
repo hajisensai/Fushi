@@ -1168,7 +1168,7 @@ fn card_materials(
 /// 同一条规则（`registers::card_lineage_flags`），但只读前身链接那几条修改记录（血统只看 `historyFrom/<前身>`
 /// 寄存器，每个键的值与别的键无关）：优化器 / RWKV 取数、卡片历史按卡 id 调，血统在内核里解析
 /// （以前 Dart 先把整条血统的全部修改记录预读回 UI isolate 再交给内核，十万张卡上百次往返）。
-#[cfg(test)]
+/// gen4 迁移诊断也用本函数从旧库重放，必须在非测试构建中可用。
 pub(crate) fn lineage_ids(c: &Connection, cards: &[String]) -> Result<Vec<Vec<String>>, String> {
     if cards.is_empty() {
         return Ok(Vec::new());
