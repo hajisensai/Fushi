@@ -90,8 +90,10 @@ class _Ref implements WidgetRef {
 
   @override
   T read<T>(ProviderListenable<T> provider) {
-    if (provider == appProvider) return model as T;
-    if (provider == preferencesRepositoryProvider) return model.prefsRepo as T;
+    if (identical(provider, appProvider)) return model as T;
+    if (identical(provider, preferencesRepositoryProvider)) {
+      return model.prefsRepo as T;
+    }
     throw UnsupportedError('Unexpected provider: $provider');
   }
 
