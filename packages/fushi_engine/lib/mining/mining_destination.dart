@@ -89,23 +89,15 @@ final class PairedHostDestination extends MiningDestination {
   String toString() => 'PairedHostDestination(reviewsInFushi: $reviewsInFushi)';
 }
 
-/// 这台互联 client 还没选过制卡去向（拍板台 pr5045a）：首次制卡时由 app 让用户在「交给已配对
-/// 主机 / 本机 Anki / Fushi 复习」里选一个并记住，**不**替用户静默选。
-///
-/// 选之前本机 Anki 若在（桌面开着 AnkiConnect、手机装了 AnkiDroid），制卡照 [fallback] 落卡、
-/// 不问——与没有这道选择时逐字节一致；本机没有 Anki 才问（制卡链最外层的去向选择层）。
+/// 仅本机 Anki 路径上的未选配对客户端需要探测 Anki。探测不到才询问去向。
 final class ChoicePendingDestination extends MiningDestination {
   const ChoicePendingDestination({
     required this.fallback,
     this.promptDue = false,
-  }) : assert(
-         fallback is AnkiDestination || fallback is ReviewDestination,
-         'fallback is the local destination the stored prefs give',
-       );
+  });
 
-  /// 不问时（本机有 Anki）照旧落到哪：存着的挖词目标给出的本机去向
-  /// （[AnkiDestination] / [ReviewDestination]）。
-  final MiningDestination fallback;
+  /// 本机 Anki 可用时直接落卡。有效的复习目标不会进入待选状态。
+  final AnkiDestination fallback;
 
   /// 之前有一次制卡在没法弹窗的入口（应用外悬浮窗、后台、操作目录）没问成——那张卡冻结在
   /// 待发队列的「待定去向」里（拍板台 pr5205b）——下次打开 app 时要主动问
@@ -190,24 +182,20 @@ class MiningInputs {
 ///
 /// 1. 开着「制卡到已配对设备」→ [PairedHostDestination]（开关承诺的是「卡交给已配对设备」，
 ///    查重与落卡都在主机）；
-/// 2. 互联 client 还没选过去向 → [ChoicePendingDestination]，[ChoicePendingDestination.fallback]
-///    是下面 3 / 4 给出的本机去向；
-/// 3. 复习模块开着且挖词目标 = Fushi 复习 → [ReviewDestination]；
-/// 4. 其余 → [AnkiDestination]。
+/// 2. 复习模块开着且目标为 Fushi 复习 → [ReviewDestination]，无需探测 Anki；
+/// 3. 剩下的本机 Anki 路径，只有未选过去向的互联 client 需要探测后决定是否询问。
 MiningDestination resolveMiningDestination(MiningInputs inputs) {
   final bool review =
       inputs.srsModuleEnabled && inputs.target == SrsMiningTarget.srs;
   if (inputs.forwardToPairedHost) {
     return PairedHostDestination(reviewsInFushi: review);
   }
-  final MiningDestination local = review
-      ? const ReviewDestination()
-      : const AnkiDestination();
+  if (review) return const ReviewDestination();
   if (inputs.pairedClient && inputs.choice.pending) {
     return ChoicePendingDestination(
-      fallback: local,
+      fallback: const AnkiDestination(),
       promptDue: inputs.choice == MiningDestinationChoiceState.promptDue,
     );
   }
-  return local;
+  return const AnkiDestination();
 }
