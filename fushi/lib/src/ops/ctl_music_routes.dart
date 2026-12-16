@@ -3,10 +3,11 @@ import 'dart:io';
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/music_plugin_identity.dart';
 import 'package:fushi_engine/media/metadata/dlsite/dlsite_client.dart'
     show DlsiteException;
 
-import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/ops/music_ctl_privacy.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/music/metadata/music_dlsite_scraper.dart';
 import 'package:fushi/src/media/music/metadata/music_scrape_service.dart';
@@ -44,6 +45,8 @@ import 'package:fushi/src/pages/implementations/music/music_track_scrape_section
 List<CtlRoute> buildMusicCtlRoutes(OpContext context) => buildMusicCtlRoutesFor(
   database: () => context.appModel.database,
   gates: context.gates,
+  isLockedPlugin: (String id) =>
+      context.appModel.musicHost.musicPluginManager.isLocked(id),
   player: () =>
       EngineMusicCtlPlayer(context.appModel.musicHost.musicSession.engine),
   scraper: () {
@@ -225,6 +228,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
   required MusicCtlScraper Function() scraper,
   required Future<void> Function(FushiDatabase db, int sourceId) removeSource,
   MusicScrapeJobs? jobs,
+  bool Function(String id)? isLockedPlugin,
   int Function()? clock,
 }) {
   final MusicScrapeJobs registry = jobs ?? MusicScrapeJobs.instance;
@@ -232,25 +236,51 @@ List<CtlRoute> buildMusicCtlRoutesFor({
 
   final OpGate music = gates.module(ModuleId.music, kMusicModuleOffMessage);
 
-  /// 曲库快照；上锁（未解锁）的专辑与其曲目不给控制通道 / AI 助手看。
   Future<MusicLibrarySnapshot> snapshot() async {
     final FushiDatabase db = database();
-    return (await MusicLibrarySnapshot.load(
-      db,
-    )).withoutAlbums((await MediaVisibility.load(db)).hidesMusicAlbum);
+    final MusicLibrarySnapshot library = await MusicLibrarySnapshot.load(db);
+    return library.withoutAlbums(
+      (await db.lockedEntryKeys(TagHostKind.musicAlbum)).contains,
+    );
   }
 
-  Future<MusicTrackRow> requireTrack(CtlCall call) async {
-    final String uid = call.params['uid'] ?? '';
-    final MusicTrackRow? track = await database().getMusicTrack(uid);
-    if (track == null || track.deletedAt != null) {
-      throw CtlFailure.notFound('曲库里没有曲目 $uid（见 music tracks）');
+  // 整条队列一起判定，避免续播、跳转或下一首越过隐藏项。
+  Future<bool> visibleQueue(MusicCtlPlayer p) async {
+    final FushiDatabase db = database();
+    final Map<String, MusicTrackRow> tracks = await db.listMusicTracksByUid(
+      <String>[
+        for (final MusicPlayItem item in p.queue) item.trackUid,
+        ?p.current?.trackUid,
+      ],
+    );
+    final Set<String> locked = await db.lockedEntryKeys(TagHostKind.musicAlbum);
+    bool visible(MusicPlayItem item) {
+      final String? plugin = parseMusicPluginTrackPath(item.path)?.pluginId;
+      if (plugin != null) return isLockedPlugin?.call(plugin) == false;
+      if (item.serverTrack != null) return true;
+      final MusicTrackRow? track = tracks[item.trackUid];
+      return track != null &&
+          track.deletedAt == null &&
+          !locked.contains(track.albumUid) &&
+          !locked.contains(item.albumUid);
     }
-    return track;
+
+    return (p.current == null || visible(p.current!)) && p.queue.every(visible);
   }
 
-  Map<String, Object?> playerJson() {
+  Future<void> requireQueue(MusicCtlPlayer p) async {
+    if (!await visibleQueue(p)) throw const CtlFailure.conflict('没有在放音乐');
+  }
+
+  Future<Map<String, Object?>> playerJson() async {
     final MusicCtlPlayer p = player();
+    if (!await visibleQueue(p)) {
+      return const <String, Object?>{
+        'active': false,
+        'playing': false,
+        'queue': <String>[],
+      };
+    }
     final MusicPlayItem? item = p.current;
     final List<MusicPlayItem> queue = p.queue;
     return <String, Object?>{
@@ -270,7 +300,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
     for (final MediaSourceRow row in await database().getMediaSourcesByKind(
       SourceLibraryKind.music.dbValue,
     ))
-      _sourceJson(row),
+      if (!row.isMusicLocked) _sourceJson(row),
   ];
 
   return <CtlRoute>[
@@ -337,12 +367,22 @@ List<CtlRoute> buildMusicCtlRoutesFor({
     CtlRoute.get('$kMusicCtlRoot/artists', (CtlCall call) async {
       final MusicLibrarySnapshot snap = await snapshot();
       final String query = call.optString('search') ?? '';
+      final Set<String> tracks = <String>{
+        for (final MusicTrackRow t in snap.tracks) t.trackUid,
+      };
+      final FushiDatabase db = database();
+      final Set<String> artists = <String>{
+        for (final MusicTrackCreditRow credit
+            in await db.select(db.musicTrackCredits).get())
+          if (tracks.contains(credit.trackUid)) credit.artistUid,
+      };
       final List<MusicArtistRow> hits = <MusicArtistRow>[
         for (final MusicArtistRow a in snap.artists)
-          if (matchesMediaSearch(
-            query: query,
-            titles: <String>[a.name, ?a.sortName],
-          ))
+          if (artists.contains(a.artistUid) &&
+              matchesMediaSearch(
+                query: query,
+                titles: <String>[a.name, ?a.sortName],
+              ))
             a,
       ];
       return <String, Object?>{
@@ -365,9 +405,13 @@ List<CtlRoute> buildMusicCtlRoutesFor({
       final List<MusicTrackRow> source = artistUid != null
           ? await database().listMusicTracksByArtist(artistUid)
           : (albumUid != null ? snap.tracksOfAlbum(albumUid) : snap.tracks);
+      final Set<String> visible = <String>{
+        for (final MusicTrackRow t in snap.tracks) t.trackUid,
+      };
       final List<MusicTrackRow> hits = <MusicTrackRow>[
         for (final MusicTrackRow t in source)
-          if ((albumUid == null || t.albumUid == albumUid) &&
+          if (visible.contains(t.trackUid) &&
+              (albumUid == null || t.albumUid == albumUid) &&
               matchesMediaSearch(
                 query: query,
                 titles: <String>[
@@ -387,7 +431,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
       };
     }, availability: music),
     CtlRoute.get('$kMusicCtlRoot/tracks/:uid', (CtlCall call) async {
-      final MusicTrackRow track = await requireTrack(call);
+      final MusicTrackRow track = await requireCtlMusicTrack(database(), call);
       final FushiDatabase db = database();
       final MusicAlbumRow? album = track.albumUid == null
           ? null
@@ -421,7 +465,10 @@ List<CtlRoute> buildMusicCtlRoutesFor({
     CtlRoute.post(
       '$kMusicCtlRoot/tracks/:uid/scrape',
       (CtlCall call) async {
-        final MusicTrackRow track = await requireTrack(call);
+        final MusicTrackRow track = await requireCtlMusicTrack(
+          database(),
+          call,
+        );
         final String? manual = call.optString('recordingId')?.trim();
         if (manual != null && !_mbid.hasMatch(manual)) {
           throw CtlFailure.badRequest(
@@ -512,6 +559,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         if (!File(path).isAbsolute) {
           throw CtlFailure.badRequest('路径必须是绝对路径：$path');
         }
+        await requireCtlMusicPaths(database(), <String>[path]);
         if (!Directory(path).existsSync()) {
           throw CtlFailure.notFound('目录不存在：$path');
         }
@@ -528,7 +576,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
           'added': result.outcome == AddLocalFolderOutcome.added,
           if (result.sourceId != null) 'id': result.sourceId,
           'path': result.rootPath,
-          'tracks': (await db.listMusicTracks()).length,
+          'tracks': (await snapshot()).tracks.length,
         };
       },
       availability: music,
@@ -543,7 +591,9 @@ List<CtlRoute> buildMusicCtlRoutesFor({
         final MediaSourceRow? row = id == null
             ? null
             : await db.getMediaSourceById(id);
-        if (row == null || row.mediaKind != SourceLibraryKind.music.dbValue) {
+        if (row == null ||
+            row.isMusicLocked ||
+            row.mediaKind != SourceLibraryKind.music.dbValue) {
           throw CtlFailure.notFound('没有 id=${call.params['id']} 的音乐扫描根');
         }
         // 曲目行不挂来源外键，只删来源会留下曲库里的孤儿曲目：先按扫描器「文件已不在」
@@ -573,7 +623,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
           for (final MediaSourceRow row in await db.getMediaSourcesByKind(
             SourceLibraryKind.music.dbValue,
           ))
-            if (only == null || row.id == only) row,
+            if (!row.isMusicLocked && (only == null || row.id == only)) row,
         ];
         if (only != null && targets.isEmpty) {
           throw CtlFailure.notFound('没有 id=$only 的音乐扫描根');
@@ -597,7 +647,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
           if (results.any((Map<String, Object?> r) => r['ok'] == false))
             'ok': false,
           'results': results,
-          'tracks': (await db.listMusicTracks()).length,
+          'tracks': (await snapshot()).tracks.length,
         };
       },
       availability: music,
@@ -610,6 +660,7 @@ List<CtlRoute> buildMusicCtlRoutesFor({
     }, availability: music),
     CtlRoute.post('$kMusicCtlRoot/player/play', (CtlCall call) async {
       final MusicCtlPlayer p = player();
+      await requireQueue(p);
       final String? albumUid = call.optString('album');
       final List<String> trackUids = call.stringList('tracks');
       if (albumUid != null && trackUids.isNotEmpty) {
@@ -669,24 +720,28 @@ List<CtlRoute> buildMusicCtlRoutesFor({
     }, availability: music),
     CtlRoute.post('$kMusicCtlRoot/player/pause', (CtlCall call) async {
       final MusicCtlPlayer p = player();
+      await requireQueue(p);
       if (p.current == null) throw const CtlFailure.conflict('没有在放音乐');
       await p.pause();
       return playerJson();
     }, availability: music),
     CtlRoute.post('$kMusicCtlRoot/player/next', (CtlCall call) async {
       final MusicCtlPlayer p = player();
+      await requireQueue(p);
       if (p.current == null) throw const CtlFailure.conflict('没有在放音乐');
       await p.skipNext();
       return playerJson();
     }, availability: music),
     CtlRoute.post('$kMusicCtlRoot/player/previous', (CtlCall call) async {
       final MusicCtlPlayer p = player();
+      await requireQueue(p);
       if (p.current == null) throw const CtlFailure.conflict('没有在放音乐');
       await p.skipPrevious();
       return playerJson();
     }, availability: music),
     CtlRoute.post('$kMusicCtlRoot/player/jump', (CtlCall call) async {
       final MusicCtlPlayer p = player();
+      await requireQueue(p);
       final int? index = call.optInt('index');
       if (index == null) throw const CtlFailure.badRequest('index 缺失');
       if (index < 0 || index >= p.queue.length) {

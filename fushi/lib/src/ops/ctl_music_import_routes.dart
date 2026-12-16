@@ -24,6 +24,7 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart' show kMusicCtlRoot;
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/ops/music_ctl_privacy.dart';
 import 'package:fushi/src/pages/implementations/music/music_disc_actions.dart'
     show musicDiscChapterDefaultTitle;
 
@@ -294,12 +295,21 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
   /// 插件路由的门（[pluginCall] / [pluginWrite]）已判过本机能跑插件。
   MusicPluginManager pluginManager() => deps.plugins();
 
+  Future<Set<String>> hiddenDiscs(FushiDatabase db) async {
+    final List<MusicAlbumRow> albums = await db.listMusicAlbums();
+    final Set<String> hidden = await db.lockedEntryKeys(TagHostKind.musicAlbum);
+    return <String>{
+      for (final MusicAlbumRow album in albums)
+        if (hidden.contains(album.albumUid)) ?album.discUid,
+    };
+  }
+
   Future<MusicDiscSourceRow> requireDisc(CtlCall call) async {
     final String uid = call.params['uid'] ?? '';
     final MusicDiscSourceRow? disc = await deps.database().getMusicDiscSource(
       uid,
     );
-    if (disc == null) {
+    if (disc == null || (await hiddenDiscs(deps.database())).contains(uid)) {
       throw CtlFailure.notFound('曲库里没有光盘 $uid（见 music discs）');
     }
     return disc;
@@ -335,7 +345,11 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
     Uint8List bytes,
   ) async {
     try {
-      return await manager.inspect(bytes);
+      final MusicPluginPackageInfo info = await manager.inspect(bytes);
+      if (manager.isLocked(info.manifest.id)) {
+        throw CtlFailure.notFound('插件包不可用');
+      }
+      return info;
     } on MusicPluginException catch (e) {
       throw CtlFailure.rejected('插件包校验没过：${e.message}');
     }
@@ -356,6 +370,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           }
         }
         final FushiDatabase db = deps.database();
+        await requireCtlMusicPaths(db, paths);
         final MusicAudioIntakeResult result = await deps.intakeAudioFiles(
           db,
           <String>[for (final String path in paths) p.normalize(path)],
@@ -366,7 +381,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           'rescannedSources': result.rescannedSourceIds,
           'skipped': result.skippedPaths,
           'errors': result.errors,
-          'tracks': (await db.listMusicTracks()).length,
+          'tracks': await ctlMusicTrackCount(db),
         };
       },
       availability: music,
@@ -376,6 +391,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
     // ── 光盘 ───────────────────────────────────────────────────────────
     CtlRoute.get('$kMusicCtlRoot/discs', (CtlCall call) async {
       final FushiDatabase db = deps.database();
+      final Set<String> hidden = await hiddenDiscs(db);
       final Map<String, MusicAlbumRow> albumByDisc = <String, MusicAlbumRow>{
         for (final MusicAlbumRow a in await db.listMusicAlbums())
           if (a.discUid != null) a.discUid!: a,
@@ -383,7 +399,8 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
       return <String, Object?>{
         'discs': <Object?>[
           for (final MusicDiscSourceRow d in await db.listMusicDiscSources())
-            _discJson(d, albumByDisc[d.discUid]),
+            if (!hidden.contains(d.discUid))
+              _discJson(d, albumByDisc[d.discUid]),
         ],
       };
     }, availability: music),
@@ -391,6 +408,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
       '$kMusicCtlRoot/discs',
       (CtlCall call) async {
         final String path = absolutePath(call, 'path');
+        await requireCtlMusicPaths(deps.database(), <String>[path]);
         if (!FileSystemEntity.isDirectorySync(path) &&
             !FileSystemEntity.isFileSync(path)) {
           throw CtlFailure.notFound('路径不存在：$path');
@@ -556,13 +574,14 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           'plugins': <Object?>[
             for (final InstalledMusicPlugin plugin
                 in await manager.listInstalled())
-              <String, Object?>{
-                'id': plugin.id,
-                'enabled': plugin.enabled,
-                if (plugin.info case final MusicPluginPackageInfo info)
-                  ..._packageJson(info),
-                'error': ?plugin.error,
-              },
+              if (!manager.isLocked(plugin.id))
+                <String, Object?>{
+                  'id': plugin.id,
+                  'enabled': plugin.enabled,
+                  if (plugin.info case final MusicPluginPackageInfo info)
+                    ..._packageJson(info),
+                  'error': ?plugin.error,
+                },
           ],
         };
       },
@@ -663,10 +682,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
     ) async {
       final String uid = call.params['uid'] ?? '';
       final FushiDatabase db = deps.database();
-      final MusicTrackRow? track = await db.getMusicTrack(uid);
-      if (track == null || track.deletedAt != null) {
-        throw CtlFailure.notFound('曲库里没有曲目 $uid（见 music tracks）');
-      }
+      final MusicTrackRow track = await requireCtlMusicTrack(db, call);
       final String format = (call.optString('format') ?? 'ttml').toLowerCase();
       if (!kMusicLyricsExportFormats.contains(format)) {
         throw CtlFailure.badRequest(
@@ -721,6 +737,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
       '$kMusicCtlRoot/audio-cd',
       (CtlCall call) async {
         final String dir = absolutePath(call, 'dir');
+        await requireCtlMusicPaths(deps.database(), <String>[dir]);
         final MusicAudioCdJob? running = cdJobs.running;
         if (running != null) {
           throw CtlFailure.conflict('已有抓轨在跑（任务 ${running.id}）');
@@ -783,6 +800,7 @@ Future<InstalledMusicPlugin?> _installed(
   MusicPluginManager manager,
   String id,
 ) async {
+  if (manager.isLocked(id)) return null;
   for (final InstalledMusicPlugin plugin in await manager.listInstalled()) {
     if (plugin.id == id) return plugin;
   }

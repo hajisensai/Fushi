@@ -424,6 +424,8 @@ Future<TagManifest> loadLocalTagManifest(FushiDatabase db) async {
   final Set<String> albumUids = <String>{
     for (final MusicAlbumRow a in await db.listMusicAlbums()) a.albumUid,
   };
+  // 本机上锁的来源不对外发布，包括专辑标识和时钟。单独上锁的专辑仍同步锁。
+  albumUids.removeAll(await db.lockedMusicSourceAlbumUids());
   await addEntries(
     TagHostKind.musicAlbum,
     const <String, TagClockSet>{},
@@ -441,7 +443,8 @@ Future<TagManifest> loadLocalTagManifest(FushiDatabase db) async {
           TagManifestTag(name: t.name, colorValue: t.colorValue),
     ],
     entries: entries,
-    lockCredential: await db.mediaLockCredential(),
+    // 本机锁的摘要和删除时钟都不参与跨设备仲裁，普通作品的标记照常交换。
+    lockCredential: await db.shareableLockCredential(),
   );
 }
 

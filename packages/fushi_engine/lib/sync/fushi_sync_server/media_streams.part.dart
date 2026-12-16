@@ -65,9 +65,16 @@ extension _MediaStreamsDomain on FushiSyncServer {
     final Map<String, Object?> options = rawOptions is Map<String, dynamic>
         ? Map<String, Object?>.unmodifiable(rawOptions)
         : const <String, Object?>{};
+    final String? ticket = request.headers[MusicLibraryHostModule.ticketHeader];
+    final LibraryMediaResolver? scoped =
+        ticket != null &&
+            (kind == LibraryMediaStreamKind.musicTrack ||
+                kind == LibraryMediaStreamKind.musicVideo)
+        ? _musicModule.sessionResolver(ticket, caller, kind)
+        : null;
     final LibraryMediaSource? source;
     try {
-      source = await resolver((id: id, options: options));
+      source = await (scoped ?? resolver)((id: id, options: options));
     } on LibraryMediaUnavailable catch (e) {
       return shelf.Response(e.status, body: e.message);
     }
@@ -77,7 +84,7 @@ extension _MediaStreamsDomain on FushiSyncServer {
       kind: kind,
       id: id,
       issuer: caller.credentialFingerprint,
-      options: options,
+      options: scoped == null ? options : _MusicStreamScope(scoped, options),
     );
     final Uri url = request.requestedUri.replace(
       path: kLibraryMediaStreamPath,
@@ -114,9 +121,13 @@ extension _MediaStreamsDomain on FushiSyncServer {
     _MediaStreamAccess access,
   ) async {
     final LibraryMediaGrant grant = access.grant;
-    final LibraryMediaResolver resolver = access.resolver;
+    final _MusicStreamScope? scope = switch (grant.options) {
+      final _MusicStreamScope s => s,
+      _ => null,
+    };
+    final LibraryMediaResolver resolver = scope?.resolver ?? access.resolver;
     // 只认票上的 id 与参数，不认 URL 里的任何东西。
-    final Object? options = grant.options;
+    final Object? options = scope?.options ?? grant.options;
     final LibraryMediaSource? source;
     try {
       source = await resolver((
@@ -152,4 +163,10 @@ extension _MediaStreamsDomain on FushiSyncServer {
       playback: true,
     );
   }
+}
+
+final class _MusicStreamScope {
+  const _MusicStreamScope(this.resolver, this.options);
+  final LibraryMediaResolver resolver;
+  final Map<String, Object?> options;
 }

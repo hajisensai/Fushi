@@ -43,6 +43,34 @@ void main() {
         ),
       );
 
+  test('仅在上锁曲目署名的艺人不会出现在曲库', () async {
+    await album('restricted');
+    await track('one', 'restricted');
+    await db
+        .into(db.musicArtists)
+        .insert(
+          MusicArtistsCompanion.insert(
+            artistUid: 'artist',
+            name: 'Artist',
+            addedAt: 1,
+          ),
+        );
+    await db
+        .into(db.musicTrackCredits)
+        .insert(
+          MusicTrackCreditsCompanion.insert(
+            trackUid: 'one',
+            artistUid: 'artist',
+            creditName: 'Artist',
+            role: 'artist',
+          ),
+        );
+    await db.setMediaLocked(TagHostKind.musicAlbum, 'restricted', true);
+    expect((await MusicLibrarySnapshot.load(db)).artists, isEmpty);
+    MediaLockSession.instance.unlock();
+    expect((await MusicLibrarySnapshot.load(db)).artists, hasLength(1));
+  });
+
   test('上锁专辑的曲目：歌单不列、歌单计数不数；解锁后都回来', () async {
     await album('locked');
     await album('open');

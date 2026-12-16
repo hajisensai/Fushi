@@ -86,6 +86,37 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
+  test('上锁曲目无本地歌词时不自动联网', () async {
+    await db.writeMusicScanBatch(
+      MusicScanBatchWrite(
+        tracks: <MusicTracksCompanion>[
+          MusicTracksCompanion.insert(
+            trackUid: track().trackUid,
+            path: rootRegistry.toStored(track().path),
+            title: track().title,
+            albumUid: const Value<String?>('a1'),
+            fileMtimeAt: 1,
+            fileSize: 1,
+            addedAt: 1,
+          ),
+        ],
+        albums: <MusicAlbumsCompanion>[
+          MusicAlbumsCompanion.insert(
+            albumUid: 'a1',
+            title: 'Album',
+            addedAt: 1,
+            updatedAt: 1,
+          ),
+        ],
+        artists: const <MusicArtistsCompanion>[],
+        credits: const <MusicTrackCreditsCompanion>[],
+      ),
+    );
+    await db.setMediaLocked(TagHostKind.musicAlbum, 'a1', true);
+    expect(await service().resolve(track()), isNull);
+    expect(lrclib.calls, isEmpty);
+  });
+
   group('pickLyricSidecars', () {
     test('按档位挑正文、语言后缀当翻译、不区分大小写', () {
       final LyricSidecarSet s = pickLyricSidecars('/m/Song.flac', <String>[

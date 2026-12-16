@@ -1375,6 +1375,25 @@ class MusicPlayerEngine extends ChangeNotifier {
     await _afterQueueEdit();
   }
 
+  /// 会话重新上锁时，同步撤下隐藏曲目，同时更新随机播放的原顺序和后端预排。
+  /// 当前曲或不可编辑的外部队列受保护时，停止并释放整个播放上下文。
+  Future<void> hideQueueItems(bool Function(MusicPlayItem) hidden) async {
+    final Set<MusicPlayItem> blocked = Set<MusicPlayItem>.identity()
+      ..addAll(_queue.where(hidden));
+    if (blocked.isEmpty) return;
+    if (!canEditQueue || blocked.contains(current)) {
+      await stop();
+      return;
+    }
+    _index -= _queue.take(_index).where(blocked.contains).length;
+    _queue = _queue.where((MusicPlayItem i) => !blocked.contains(i)).toList();
+    _original = _original
+        .where((MusicPlayItem i) => !blocked.contains(i))
+        .toList();
+    _playNextUids.removeAll(blocked.map((MusicPlayItem i) => i.trackUid));
+    await _afterQueueEdit();
+  }
+
   /// 队列编辑之后：通知界面，并把后端的「下一首」对齐到新队列。
   Future<void> _afterQueueEdit() async {
     notifyListeners();

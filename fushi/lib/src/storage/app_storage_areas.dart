@@ -25,6 +25,7 @@ import 'package:fushi_core/fushi_core.dart'
     show
         databaseMergePendingMarkerFileName,
         kInboxImportsArea,
+        MusicPluginLock,
         databasePreMergeSnapshotFileName,
         databasePreOverwriteSnapshotFileName,
         databasePreRestoreSnapshotFileName,
@@ -576,7 +577,7 @@ enum AppStorageArea implements StorageArea {
   musicPlugins(
     id: 'music_plugins',
     root: StorageRootId.support,
-    relativePath: 'music_plugins',
+    relativePath: MusicPluginLock.directory,
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
   ),

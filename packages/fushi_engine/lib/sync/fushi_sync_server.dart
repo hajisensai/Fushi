@@ -751,6 +751,13 @@ class FushiSyncServer {
   // 装配带进来的模块（前七个是服务器无条件登记的功能，装配只给它们的 host：没接时模块照样占住
   // 路径、回 404，不会落进 WebDAV 文件树）。它们与服务器自带的模块排成一张表（[_modules]，见
   // host_routes.part.dart）。
+  late final MusicLibraryHostModule _musicModule = MusicLibraryHostModule(
+    host.musicLibrary.valueOrNull,
+    usesTls: () => usesTls,
+    isOwner: (String token) async =>
+        await sourceShareHost?.isOwnerDevicePeer(token) ?? false,
+  );
+
   late final List<InterconnectHostModule> _injectedModules =
       <InterconnectHostModule>[
         MangaOcrInterconnectModule(host.mangaOcrJobs.valueOrNull),
@@ -763,7 +770,7 @@ class FushiSyncServer {
         ),
         HostSubscriptionsInterconnectModule(host.subscriptions.valueOrNull),
         HostAssistantInterconnectModule(host.assistant.valueOrNull),
-        MusicLibraryHostModule(host.musicLibrary.valueOrNull),
+        _musicModule,
         RemoteDebugInterconnectModule(host.remoteDebug.valueOrNull),
         ...host.modules,
         // 章级漫画进度（拍板 design-ic-manga-chapter-progress）是库服务的一个可选模块（同

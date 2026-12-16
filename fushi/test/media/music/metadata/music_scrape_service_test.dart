@@ -160,6 +160,15 @@ void main() {
         },
   );
 
+  test('上锁专辑不参与批量或单曲识别', () async {
+    await db.setMediaLocked(TagHostKind.musicAlbum, 'a1', true);
+    final MusicScrapeService subject = service();
+    expect((await subject.scrapeLibrary()).total, 0);
+    expect((await subject.scrapeTrack('t1')).matched, isFalse);
+    expect(mb?.searches ?? 0, 0);
+    expect(await db.getMusicScrapeMeta('t1'), isNull);
+  });
+
   test('识别落库：结论 / 原曲 / 其它版本 / 快照 / 身份叠加；显示列不动', () async {
     final MusicScrapeOutcome o = await service().scrapeTrack('t1');
     expect(o.matched, isTrue);

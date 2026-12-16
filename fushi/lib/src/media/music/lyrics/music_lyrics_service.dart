@@ -18,6 +18,10 @@ import 'dart:io';
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
+    show InterconnectMusicHosts;
+import 'package:fushi/src/media/music/music_remote_tracks.dart'
+    show isTransientMusicPath;
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show MusicHostLyrics, MusicHostLyricsLayer, MusicServerLyrics;
 import 'package:fushi_music/fushi_music.dart';
@@ -278,6 +282,7 @@ class MusicLyricsService {
     required FushiDatabase? Function() database,
     required LrclibClient lrclib,
     required bool Function() onlineEnabled,
+    this.isLockedPlugin,
     MusicLyricsDirLister listDir = listMusicDirFiles,
     MusicEmbeddedLyricsReader? readEmbedded,
     Future<LyricTimeline> Function(Uint8List bytes, String hint, int? durMs)?
@@ -310,6 +315,7 @@ class MusicLyricsService {
   final FushiDatabase? Function() _database;
   final LrclibClient _lrclib;
   final bool Function() _onlineEnabled;
+  final bool Function(String pluginId)? isLockedPlugin;
 
   /// 本地歌词层（sidecar 选取 + 内嵌），与互联 host 共用（BUG-5300）。
   final MusicLocalLyrics _local;
@@ -409,6 +415,9 @@ class MusicLyricsService {
     bool isUserEdited = false,
     int? offsetMs,
   }) async {
+    if (InterconnectMusicHosts.instance?.isTransientUid(trackUid) == true) {
+      return;
+    }
     await db
         .into(db.musicLyrics)
         .insert(
@@ -470,7 +479,9 @@ class MusicLyricsService {
     // host 离线 / 没有歌词时退回本机已有的行与在线查询。
     final MusicHostLyricsLayer? hostLayer = _hostLyrics;
     if (hostLayer != null && hostLayer.handles(track.path)) {
-      _hostPaths[track.trackUid] = track.path;
+      if (!isTransientMusicPath(track.path)) {
+        _hostPaths[track.trackUid] = track.path;
+      }
       MusicHostLyrics? remote;
       try {
         remote = await hostLayer.lyricsFor(track.path);
@@ -478,12 +489,18 @@ class MusicLyricsService {
         debugPrint('[music-lyrics] host lyrics failed: $e');
       }
       if (remote != null && remote.raw.isNotEmpty) {
-        final LyricTimeline t = await _writeHostLyrics(
-          db,
-          trackUid: track.trackUid,
-          durationMs: track.durationMs,
-          lyrics: remote,
-        );
+        final LyricTimeline t = isTransientMusicPath(track.path)
+            ? await _parse(
+                Uint8List.fromList(remote.raw),
+                remote.format,
+                track.durationMs,
+              )
+            : await _writeHostLyrics(
+                db,
+                trackUid: track.trackUid,
+                durationMs: track.durationMs,
+                lyrics: remote,
+              );
         final Uint8List raw = Uint8List.fromList(remote.raw);
         return MusicLyricsResolution(
           timeline: t.copyWith(
@@ -496,6 +513,7 @@ class MusicLyricsService {
       }
     }
 
+    if (isTransientMusicPath(track.path)) return null;
     // ① 用户手动指定。
     for (final MusicLyricRow r in rows) {
       if (r.isUserEdited) {
@@ -586,6 +604,16 @@ class MusicLyricsService {
         timeline: await _timelineOf(db, generated, track.durationMs),
         source: MusicLyricsSource.asr,
       );
+    }
+
+    // 解锁只影响显示，受保护的曲目不自动交给外部服务。
+    if (plugin != null && isLockedPlugin?.call(plugin.pluginId) == true) {
+      return null;
+    }
+    final String? albumUid = (await db.getMusicTrack(track.trackUid))?.albumUid;
+    if (albumUid != null &&
+        await db.isMediaLocked(TagHostKind.musicAlbum, albumUid)) {
+      return null;
     }
 
     // ③' 媒体服务器存的歌词（Jellyfin `/Audio/{id}/Lyrics`、OpenSubsonic

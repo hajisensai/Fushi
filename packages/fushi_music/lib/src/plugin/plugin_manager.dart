@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show MusicPluginLock;
+
 import 'plugin_ffi.dart';
 import 'plugin_instance.dart';
 import 'plugin_models.dart';
@@ -61,6 +63,8 @@ class MusicPluginManager {
     MusicPluginAddressBlocker? addressBlocker,
     MusicPluginMediaProbe? mediaProbe,
     this.relay,
+    this.sessionUnlocked,
+    this.onLockChanged,
   }) : _ensureWritable = ensureWritable,
        _vaultKey = vaultKey,
        _httpClientFactory = httpClientFactory,
@@ -109,6 +113,54 @@ class MusicPluginManager {
   static final RegExp _idPattern = RegExp(
     r'^(?!.*\.\.)[a-z0-9][a-z0-9._-]{0,62}[a-z0-9]$',
   );
+
+  /// 缺少会话时一律按已上锁处理。单独的本机标记独立于启停、升级、卸载和包导出，
+  /// 避免并发修改启停状态覆盖隐私设置。标记只看是否存在，不依赖解析 JSON。
+  final bool Function()? sessionUnlocked;
+  final void Function()? onLockChanged;
+
+  File _marker(String id) => MusicPluginLock.marker(rootDir, id);
+
+  bool isLocked(String id) =>
+      _idPattern.hasMatch(id) && _marker(id).existsSync();
+
+  bool _hidden(String id) => isLocked(id) && sessionUnlocked?.call() != true;
+
+  void _requireVisible(String id) {
+    if (_hidden(id)) {
+      throw MusicPluginUnavailableException(
+        '插件未安装',
+        pluginId: id,
+        reason: MusicPluginUnavailableReason.notInstalled,
+      );
+    }
+  }
+
+  Future<void> setLocked(String id, bool locked) async {
+    if (!_idPattern.hasMatch(id)) throw ArgumentError.value(id);
+    if (!locked && sessionUnlocked?.call() != true) {
+      throw StateError('请先解锁');
+    }
+    _ensureWritable('music plugin privacy');
+    if (isLocked(id) == locked) return;
+    // 标记变更与会话检查间不得让出执行权。
+    if (locked) {
+      _marker(id).createSync(recursive: true);
+    } else {
+      _marker(id).deleteSync();
+    }
+    onLockChanged?.call();
+    _changes.add(null);
+    if (locked) await _dropInstance(id);
+  }
+
+  void sessionChanged() {
+    if (_changes.isClosed) return;
+    for (final String id in _instances.keys.toList()) {
+      if (_hidden(id)) unawaited(_dropInstance(id));
+    }
+    _changes.add(null);
+  }
 
   File get _stateFile => File('${rootDir.path}/.state.json');
 
@@ -164,7 +216,9 @@ class MusicPluginManager {
   Future<List<InstalledMusicPlugin>> list() async {
     final List<InstalledMusicPlugin> local = await listInstalled();
     final MusicPluginRelay? r = relay;
-    if (r == null) return local;
+    if (r == null) {
+      return local.where((InstalledMusicPlugin p) => !_hidden(p.id)).toList();
+    }
     final Set<String> mine = <String>{
       for (final InstalledMusicPlugin p in local) p.id,
     };
@@ -181,6 +235,7 @@ class MusicPluginManager {
             relayedVia: p.via,
           ),
     ];
+    out.removeWhere((InstalledMusicPlugin p) => _hidden(p.id));
     out.sort(_byName);
     return out;
   }
@@ -199,7 +254,7 @@ class MusicPluginManager {
       final String id = e.uri.pathSegments
           .where((String s) => s.isNotEmpty)
           .last;
-      if (!_idPattern.hasMatch(id)) continue;
+      if (!_idPattern.hasMatch(id) || _hidden(id)) continue;
       final Map<String, Object?> r = await MusicPluginNativeAsync.verify(
         e.path,
       );
@@ -218,6 +273,7 @@ class MusicPluginManager {
         ),
       );
     }
+    out.removeWhere((InstalledMusicPlugin p) => _hidden(p.id));
     out.sort(_byName);
     return out;
   }
@@ -260,7 +316,9 @@ class MusicPluginManager {
     _ensureWritable('music plugin install');
     final MusicPluginPackageInfo pending = await inspect(zip);
     final String id = pending.manifest.id;
+    _requireVisible(id);
     final bool reset = await signerChanged(pending);
+    _requireVisible(id);
     if (reset) _uninstalling.add(id);
     try {
       if (reset) await _dropInstance(id);
@@ -299,6 +357,7 @@ class MusicPluginManager {
   Future<void> setEnabled(String id, bool enabled) async {
     _ensureWritable('music plugin enable $id');
     final Map<String, bool> state = await _enabledState();
+    _requireVisible(id);
     state[id] = enabled;
     await _writeEnabled(state);
     if (!enabled) await _dropInstance(id);
@@ -308,13 +367,17 @@ class MusicPluginManager {
   /// 已装插件 [id] 打回安装包（互联「来源共享」用）。只含包目录：插件存储与加密凭据在
   /// 包目录之外，不随包出去。没装返回 null。
   Future<Uint8List?> exportPackage(String id) async {
-    if (!_idPattern.hasMatch(id)) return null;
-    return packInstalledPluginDirectory(Directory('${rootDir.path}/$id'));
+    if (!_idPattern.hasMatch(id) || isLocked(id)) return null;
+    final Uint8List? zip = await packInstalledPluginDirectory(
+      Directory('${rootDir.path}/$id'),
+    );
+    return isLocked(id) ? null : zip;
   }
 
   /// 卸载：删包、插件存储与加密凭据。
   Future<void> uninstall(String id) async {
     if (!_idPattern.hasMatch(id)) return;
+    _requireVisible(id);
     _ensureWritable('music plugin uninstall $id');
     _uninstalling.add(id);
     try {
@@ -363,7 +426,9 @@ class MusicPluginManager {
     _requireUsable(id, enabled);
     final Future<MusicPluginInstance> opening = _openMusic(id);
     _instances[id] = opening;
-    return opening;
+    final MusicPluginInstance opened = await opening;
+    _requireVisible(id);
+    return opened;
   }
 
   /// 打开已装插件 [id]；目录里若是别的种类（追踪插件）的包，先校验出来、不建实例就拒。
@@ -377,7 +442,9 @@ class MusicPluginManager {
       dir: dir,
       storageFile: storageFileFor(id),
       httpClientFactory: _httpClientFactory,
-      log: _log,
+      log: (String plugin, String level, String message) {
+        if (!isLocked(id)) _log(plugin, level, message);
+      },
       vaultRoot: rootDir.path,
       vaultKey: _vaultKey,
       budgetMs: budgetMs,
@@ -395,6 +462,7 @@ class MusicPluginManager {
   }
 
   void _requireUsable(String id, Map<String, bool> enabled) {
+    _requireVisible(id);
     if (_uninstalling.contains(id) ||
         !Directory('${rootDir.path}/$id').existsSync()) {
       throw MusicPluginUnavailableException(
@@ -414,12 +482,15 @@ class MusicPluginManager {
 
   /// 某插件此刻的可调用实例：本机装了就开本机的（[instance]），否则经 [relay]。
   Future<MusicPluginRuntime> runtime(String id) async {
+    _requireVisible(id);
     final MusicPluginRelay? r = relay;
     if (r != null &&
         _idPattern.hasMatch(id) &&
         !_uninstalling.contains(id) &&
         !Directory('${rootDir.path}/$id').existsSync()) {
-      return r.open(id);
+      final MusicPluginRuntime opened = await r.open(id);
+      _requireVisible(id);
+      return opened;
     }
     return instance(id);
   }

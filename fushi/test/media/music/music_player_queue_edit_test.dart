@@ -104,6 +104,20 @@ void main() {
     await Future<void>.delayed(Duration.zero);
   }
 
+  test('重新上锁同步撤下受保护的前后曲目，正在播放的曲目受保护时停播', () async {
+    await engine.playQueue(_items('abcd'), startIndex: 1);
+    await engine.hideQueueItems((MusicPlayItem i) => 'ac'.contains(i.trackUid));
+    expect(_uids(engine.queue), 'bd');
+    expect(engine.index, 0);
+    expect(backend.next?.trackUid, 'd');
+    await engine.setShuffle(true);
+    await engine.setShuffle(false);
+    expect(_uids(engine.queue), 'bd');
+    await engine.hideQueueItems((MusicPlayItem i) => i.trackUid == 'b');
+    expect(engine.queue, isEmpty);
+    expect(backend.log.last, 'stop');
+  });
+
   group('removeFromQueue', () {
     test('移除预排的下一首：后端立刻换成新的下一首，当前曲不打断', () async {
       await engine.playQueue(_items('abcd'));

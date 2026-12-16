@@ -547,10 +547,11 @@ class MusicLibraryScanner {
     // 整源再做：writeMusicScanBatch / softDeleteMissingMusicTracks 各自在同一事务里只对
     // 改动到的目录重算（HBK-AUDIT-027），零变化的增量扫描不读任何归组数据。
     if (reparseAll) await _db.setPref(revisionKey, revision);
-    final ({int created, int updated}) imported = await _importPlaylists(
-      playlists,
-      errors,
-    );
+    // 歌单没有上锁宿主，不能把上锁来源里的歌单名、路径导入公开列表。
+    final ({int created, int updated}) imported =
+        await _db.isMusicSourceLocked(sourceId)
+        ? (created: 0, updated: 0)
+        : await _importPlaylists(playlists, errors);
     return MusicScanSummary(
       trackCount: seen.length,
       parsedTrackCount: parsed,

@@ -1,4 +1,5 @@
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/privacy/music_sync_scope.dart';
 
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
@@ -376,7 +377,17 @@ class _MediaLinkIdentities {
 Future<MediaLinkManifest> loadLocalMediaLinkManifest(FushiDatabase db) async {
   final _MediaLinkIdentities ids = await _MediaLinkIdentities.load(db);
   final List<MediaLinkManifestEntry> links = <MediaLinkManifestEntry>[];
-  for (final MediaLinkRow r in await db.allMediaLinks()) {
+  final List<MediaLinkRow> rows = await db.allMediaLinks();
+  if (rows.isEmpty) return MediaLinkManifest(links: links);
+  final MusicSyncScope scope = await MusicSyncScope.load(db);
+  bool hidden(String kind, String key) =>
+      switch (MediaLinkKind.tryParse(kind)) {
+        MediaLinkKind.musicAlbum => scope.hidesAlbum(key),
+        MediaLinkKind.musicTrack => scope.hidesTrack(key),
+        _ => false,
+      };
+  for (final MediaLinkRow r in rows) {
+    if (hidden(r.fromKind, r.fromKey) || hidden(r.toKind, r.toKey)) continue;
     final MediaLinkWireEndpoint? from = ids.wire(r.fromKind, r.fromKey);
     final MediaLinkWireEndpoint? to = ids.wire(r.toKind, r.toKey);
     if (from == null || to == null) continue;

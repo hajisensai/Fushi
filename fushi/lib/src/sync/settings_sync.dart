@@ -26,6 +26,7 @@ import 'dart:convert';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/prefs/non_portable_setting_shape.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/privacy/music_sync_scope.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:meta/meta.dart';
 
@@ -283,9 +284,14 @@ Future<Map<String, PortableSettingValue>> loadLocalPortableSettings(
   FushiDatabase db,
 ) async {
   final List<PreferenceRow> rows = await db.getAllPrefRows();
+  // 整个列表使用一个 LWW 时钟，删除其中一项再上传会覆盖其它设备的顺序。
+  final bool localSources = db.lockedMusicPluginIds().isNotEmpty;
   return <String, PortableSettingValue>{
     for (final PreferenceRow r in rows)
-      if (PortableSettingsPolicy.isPortable(r.key))
+      if (PortableSettingsPolicy.isPortable(r.key) &&
+          !(localSources &&
+              (r.key == 'music_online_sources' ||
+                  r.key == 'music_lyrics_providers')))
         r.key: PortableSettingValue(
           db.localPrefValue(r.key, r.value),
           r.updatedAt,
@@ -319,9 +325,22 @@ Future<int> applyAdoptedSettings(
 /// 本机状态字段（`state_sync.dart`）按快照键排好；本机快照的 `state` 段。
 Future<Map<String, StateSyncEntry>> loadLocalStateSyncEntries(
   FushiDatabase db,
-) async => <String, StateSyncEntry>{
-  for (final StateSyncEntry e in await db.readStateSyncEntries()) e.key: e,
-};
+) async {
+  final List<StateSyncEntry> entries = await db.readStateSyncEntries();
+  final MusicSyncScope scope = await MusicSyncScope.load(db);
+  bool hidden(StateSyncEntry e) {
+    if (e.table != kStateSyncCoverage) return false;
+    final Object? row = jsonDecode(e.row);
+    return row is List &&
+        row.first == kMediaPlayCoverageMusic &&
+        scope.hidesTrack(row.last as String);
+  }
+
+  return <String, StateSyncEntry>{
+    for (final StateSyncEntry e in entries)
+      if (!hidden(e)) e.key: e,
+  };
+}
 
 /// 本机状态字段相对上一份已发布快照新增 / 改了值的项数（口径同
 /// [countOutgoingSettingChanges]）。

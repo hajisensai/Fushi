@@ -256,9 +256,10 @@ Future<List<MusicServerAlbumRef>> loadMixedServerAlbums(
       int offset = 0;
       while (out.where((MusicServerAlbumRef r) => r.browser == b).length <
           kMusicServerMixAlbumLimit) {
-        final MusicServerPage<MusicServerAlbum> page = await b.listAlbums(
-          offset: offset,
-        );
+        final MusicServerPage<MusicServerAlbum> page =
+            b is InterconnectMusicBrowser
+            ? await b.publicAlbums(offset: offset)
+            : await b.listAlbums(offset: offset);
         out.addAll(<MusicServerAlbumRef>[
           for (final MusicServerAlbum a in page.items)
             MusicServerAlbumRef(browser: b, album: a),

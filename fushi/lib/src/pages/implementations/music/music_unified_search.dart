@@ -54,6 +54,7 @@ import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/media/music/server/music_server_play_item.dart';
 import 'package:fushi/src/media/music/server/music_server_shared.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
+import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_apple_music_pages.dart'
     show appleMusicTrackMenu;
@@ -121,10 +122,9 @@ class MusicServerSearchCache {
       _entries[key] = hit; // 重新插入 = 挪到最近
       return hit;
     }
-    final Future<MusicServerSearchResult> f = server.search(
-      query,
-      limit: kMusicSearchPageSize,
-    );
+    final Future<MusicServerSearchResult> f = server is InterconnectMusicBrowser
+        ? server.publicSearch(query, limit: kMusicSearchPageSize)
+        : server.search(query, limit: kMusicSearchPageSize);
     _entries[key] = f;
     if (_entries.length > _capacity) _entries.remove(_entries.keys.first);
     f.then<void>(

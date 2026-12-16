@@ -110,6 +110,7 @@ Future<bool> musicAddItemsToLocalPlaylist(
   final List<MusicRemoteTracksCompanion> remote =
       <MusicRemoteTracksCompanion>[];
   for (final MusicPlayItem item in items) {
+    if (isTransientMusicPath(item.path)) continue;
     final MusicRemoteTracksCompanion? r = musicRemoteTrackCompanionOf(item);
     if (r != null) {
       if (!musicRemoteTracksAvailable) continue;

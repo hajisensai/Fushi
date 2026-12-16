@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:convert';
 import 'dart:math' show Random;
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:drift/isolate.dart' show DriftIsolate, ComputeWithDriftIsolate;
@@ -54,7 +55,13 @@ import 'migrations/v185/runner.dart';
 import 'migrations/v187/runner.dart';
 import 'stat_calendar.dart';
 import 'media_source_util.dart'
-    show musicAlbumNameKey, musicTrackDirPrefix, musicTrackPathKey;
+    show
+        decodeSourceConfig,
+        encodeSourceConfig,
+        kSourceConfigMusicLockedKey,
+        musicAlbumNameKey,
+        musicTrackDirPrefix,
+        musicTrackPathKey;
 import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
 import 'music_tables.dart';
@@ -76,6 +83,7 @@ import 'upgrade_lock.dart';
 import 'sql_functions.dart';
 import 'video_metadata_identity.dart';
 import 'sqlite_busy_timeout.dart';
+import 'music_plugin_lock.dart';
 import 'source_library_kind.dart';
 import 'state_sync.dart';
 import 'sync_stamp.dart';
@@ -1103,6 +1111,7 @@ final class FushiSharedConnection {
     this._readonly,
     this._hostContext,
     this._storageRoots,
+    this._dbFilePath,
   );
 
   final DriftIsolate _isolate;
@@ -1113,6 +1122,7 @@ final class FushiSharedConnection {
 
   /// 原 isolate 登记的受管根表（没登记时 null）。
   final StorageRootTable? _storageRoots;
+  final String? _dbFilePath;
 
   /// 在当前 isolate 上接上这个库（用完 `close()`）。带着受管根表时先登记进本 isolate 的
   /// `rootRegistry`，开库后绑定库里定义的根（来源根、下载根偏好）——与开库进程同一套
@@ -1125,6 +1135,7 @@ final class FushiSharedConnection {
       _hostContext,
       DatabaseBackgroundWork(),
       StorageWriteGate.linked(_readonly),
+      _dbFilePath,
     );
     if (roots != null) db._rootsBinding = await bindDatabaseDefinedRoots(db);
     return db;
@@ -1608,9 +1619,9 @@ base class FushiDatabase extends _$FushiDatabase
     this.hostContext,
     this.backgroundWork,
     this.writeGate,
+    this._dbFilePath,
   ) : _bindsDefinedRootsOnOpen = false,
       _openedRef = null,
-      _dbFilePath = null,
       super(
         connection
             .interceptWith(DatabaseWorkInterceptor(backgroundWork))
@@ -1639,8 +1650,17 @@ base class FushiDatabase extends _$FushiDatabase
   @override
   PrefKeyRegistry get prefRegistry => hostContext.prefRegistry;
 
-  /// 库文件路径（v183 升级前快照用）；内存库 / 共享连接为 null。
+  /// 库文件路径（v183 升级前快照用）；内存库为 null。
   final String? _dbFilePath;
+
+  /// 本机用户锁定的插件，即使会话已解锁也不对外分享。
+  Set<String> lockedMusicPluginIds() {
+    final String? path = _dbFilePath;
+    if (path == null) return <String>{};
+    return MusicPluginLock.lockedIdsIn(
+      Directory(p.join(p.dirname(path), MusicPluginLock.directory)),
+    );
+  }
 
   /// 本库实例上的后台写库工作（换库的生命周期边界，见 [DatabaseBackgroundWork]）。
   ///
@@ -1731,6 +1751,7 @@ base class FushiDatabase extends _$FushiDatabase
           writeGate.link,
           hostContext,
           rootRegistry.isRegistered ? rootRegistry.hostRoots : null,
+          _dbFilePath,
         );
       }
     }
@@ -1739,6 +1760,7 @@ base class FushiDatabase extends _$FushiDatabase
       writeGate.link,
       hostContext,
       rootRegistry.isRegistered ? rootRegistry.hostRoots : null,
+      _dbFilePath,
     );
   }
 
