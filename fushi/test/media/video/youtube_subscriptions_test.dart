@@ -127,6 +127,33 @@ void main() {
     expect(owner.isWatched(_new), isTrue);
   });
 
+  test('退订后迟到的重复添加和合并刷新不能恢复频道', () async {
+    final YoutubeSubscriptions owner = model();
+    await owner.subscribe(_a);
+    await owner.subscribe(_b);
+    final Completer<YoutubeSubscriptionFeed> stale =
+        Completer<YoutubeSubscriptionFeed>();
+    int calls = 0;
+    fetch = (String url) async {
+      if (url == _b) return _feed(_b, <String>[_new]);
+      calls++;
+      return stale.future;
+    };
+    final Future<void> refresh = owner.refresh();
+    expect(owner.refresh(), same(refresh));
+    final Future<void> rejected = expectLater(
+      owner.subscribe('@same'),
+      throwsStateError,
+    );
+    await owner.unsubscribe(_a);
+    stale.complete(_feed(_a, <String>[_old]));
+    await Future.wait(<Future<void>>[refresh, rejected]);
+    expect(calls, 2, reason: '两个刷新共用一次拉取，另一次是显式添加');
+    expect(owner.feeds.single.url, _b);
+    expect(owner.videos().single.id, _new);
+    expect(model().feeds.single.url, _b);
+  });
+
   test('释放后迟到的刷新不写回；iOS 不展示缓存且不发请求', () async {
     final YoutubeSubscriptions owner = model();
     await owner.subscribe(_a);

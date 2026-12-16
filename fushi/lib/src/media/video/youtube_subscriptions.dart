@@ -124,9 +124,9 @@ class YoutubeSubscriptions extends ChangeNotifier {
       final Duration age = _lastRefresh == null
           ? _interval
           : _now().difference(_lastRefresh!);
-      _schedule(
-        age.isNegative || age >= _interval ? Duration.zero : _interval - age,
-      );
+      // 缓存只决定距离下一轮刷新还剩多久。Timer 将负延时按零处理，
+      // 已过期立即调度；系统时钟回拨时也立即刷新，避免等到未来。
+      _schedule(age.isNegative ? Duration.zero : _interval - age);
     }
     notifyListeners();
   }
@@ -178,9 +178,15 @@ class YoutubeSubscriptions extends ChangeNotifier {
     if (!_available || cacheInvalid) {
       throw StateError('Subscriptions unavailable');
     }
+    // 输入可能是 @handle，下载后才能确定频道。只接受请求开始时仍属同一代
+    // 的订阅，避免重复添加的迟到响应在用户退订后将频道重新插入。
+    final Map<String, Object> started = Map<String, Object>.of(_identity);
     final YoutubeSubscriptionFeed feed = await _load(input.trim());
     if (!_available || cacheInvalid) {
       throw StateError('Subscription owner unavailable');
+    }
+    if (!identical(started[feed.url], _identity[feed.url])) {
+      throw StateError('Subscription changed during lookup');
     }
     _identity[feed.url] = Object();
     _failed.remove(feed.url);
