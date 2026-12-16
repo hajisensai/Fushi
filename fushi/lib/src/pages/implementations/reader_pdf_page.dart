@@ -64,6 +64,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/media/video/video_exit_flush.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// PDF 阅读器页面（Phase 1 渲染 / Phase 2 点选查词 / Phase 3 页码进度 / Phase 4 制卡）。
 ///
@@ -99,6 +100,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
 
   @override
   ModuleId? get lookupHostModule => ModuleId.books;
+
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.reader;
 
   /// 本页查词不按住有声书播放（没有接「查词时暂停」，缺口登记在 BUG-5756），没有
   /// 暂停标记可撤。

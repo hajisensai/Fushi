@@ -10,7 +10,7 @@
 //!   `purge_ix`（彻底清除）、`ent_ops`（实体 → 碰过它、别的索引里查不到的操作）、`hold_ix`（被并发改动扣住的删除）。
 //!   盐与别名（`alias.rs`）：`salt_ix`（带盐的操作）、`alias_ix`（出现过的 ID → 规范 ID）、`alias_writer_ix`（改了名的
 //!   旧写入者 → 最初的写入者）；身份（`identity.rs`）：`join_ix`（本集合日志里的并入操作 `Join`：被并入的集合与它的
-//!   位置目录名；盐另在 `salt_ix`）；语义摘要（`digest.rs`）：`dg_ix`（每个实体一行）、`dg_dirty`（等重算的实体，静止时为空；
+//!   位置目录名；盐另在 `salt_ix`）；查词事件（`cmd/lookups.rs`）：`lookup_ix`（种类 16 `Lookup` 的投影）；语义摘要（`digest.rs`）：`dg_ix`（每个实体一行）、`dg_dirty`（等重算的实体，静止时为空；
 //!   由 `reg_ix` / `tag_ix` / `log_ix` / `ent_ix` / `media_ix` 上的触发器记）。
 //!   缓存层（`cache.rs`）：`notes` / `cards`（出卡、浏览读的缓存，列同协议 3 的两张缓存表）、`stats`（有效复习投影）。
 //! - **本机状态**：`collections`（profile ↔ 集合的绑定，设计 §5.1；`state` / `via` / `at` 是绑定状态，协议 3
@@ -42,7 +42,7 @@
 
 use std::path::Path;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 /// 新代库的 schema 号。只要求远大于协议 3 的任何一个 schema 号（最后一个是 29）；万位是代，低位是这一代里的存储版本。
 ///
@@ -75,8 +75,14 @@ use rusqlite::Connection;
 /// 两边的表合起来才是终态，另起新号，不复用任何一边进过构建的号）。
 /// BUG-5525 起 `40028`（缓存层派生表 `rwkv_last` 与卡行删除时连带删它的触发器 `cards_gone_rwkv_last`，`cache.rs`
 /// `DDL`）：第一次给已有用户的新代库升号，只加对象，走 [ADDITIVE_FROM] 的就地升级。
+/// 查词事件起 `40029`（派生表 `lookup_ix` 与它的两个索引 `lookup_id` / `lookup_word`，种类 16 `Lookup` 的投影，
+/// `derive.rs` `touch`、`cmd/lookups.rs`；docs/specs/2026-12-11-srs-rwkv-content-lookup.md「实现契约 A」）：只加对象，
+/// 就地升级；存量真相里旧版本原样存着的种类 16 由缓存层的就地升级 `LookupFill` 补进来（`cache.rs`）。
+/// 查词彻底清除起 `40030`（`lookup_ix` 的部分索引 `lookup_card`：清卡 / 清笔记时按卡找关联的查词，`cmd/lookups.rs`
+/// `purge_linked`；查词进摘要的标脏触发器 `dg_lookup_i` / `dg_lookup_d`，`digest.rs`）：只加对象，就地升级；40029 里已有的
+/// 查词行由 [install] 记成待重算补进摘要。40029 的形状不改写——它可能已随 debug / TestFlight 包进了用户的库，一个号只对应一种形状。
 /// 整批推送前每个改表的 PR 各自用分到的号。
-pub const SCHEMA: i64 = 40_028;
+pub const SCHEMA: i64 = 40_030;
 
 /// 可以就地升到 [SCHEMA] 的旧号：从这些号到 [SCHEMA] 只**新增**表 / 索引 / 触发器（没改、没删任何已有对象），
 /// [install] 每次开库都跑的 `CREATE … IF NOT EXISTS` 补齐新对象、再写下 [SCHEMA]，就是完整的升级。新对象若是派生
@@ -85,7 +91,12 @@ pub const SCHEMA: i64 = 40_028;
 /// 「旧号形状的库开一次 = 新建库的形状」。升级后的库旧版本打不开（[check_kind] 的「比本版本新」）。
 ///
 /// - 40027 → 40028：`rwkv_last` + `cards_gone_rwkv_last`（BUG-5525）。
-pub(crate) const ADDITIVE_FROM: &[i64] = &[40_027];
+/// - 40028 → 40029：`lookup_ix` + `lookup_id` + `lookup_word`（查词事件）。
+/// - 40029 → 40030：`lookup_card` + `dg_lookup_i` + `dg_lookup_d`（查词彻底清除；已有查词行补进摘要见 [install]）。
+pub(crate) const ADDITIVE_FROM: &[i64] = &[40_027, 40_028, 40_029];
+
+/// 查词进摘要（`digest.rs` `dg_lookup_*` 触发器、`dg_ix` 的 101 类）的第一个号；从更早的号就地升级时 [install] 补记。
+const LOOKUP_DIGEST_FROM: i64 = 40_030;
 
 /// 新代的号段从这里起：`schema` 小于它的都不是新代库（协议 3 的 1～29 与封存值 39999）。
 pub const GEN_FLOOR: i64 = 40_000;
@@ -538,6 +549,26 @@ CREATE TABLE IF NOT EXISTS join_ix (
   dir TEXT NOT NULL,
   PRIMARY KEY (col, k)
 ) WITHOUT ROWID;
+-- 查词事件（种类 16 Lookup，derive.rs touch）：一条操作一行。主键按时间窗读、lookup_word 按词键读、lookup_id 认事件 ID
+-- （本机记录的幂等）。同一时刻的按事件 ID 排（各设备读出同一个顺序；k 是本机的设备下标，只在 ID 也相同时分先后）。
+-- id / card 是引用（Ref：UUID 存 16 字节），cands 是其余候选词键的 JSON 数组 [[词头, 读音], …]。
+CREATE TABLE IF NOT EXISTS lookup_ix (
+  col INTEGER NOT NULL,
+  at INTEGER NOT NULL,
+  k INTEGER NOT NULL,
+  id NOT NULL,
+  hw TEXT NOT NULL,
+  rd TEXT NOT NULL,
+  ksrc TEXT NOT NULL,
+  src TEXT NOT NULL,
+  dwell INTEGER NOT NULL,
+  card,
+  cands TEXT,
+  PRIMARY KEY (col, at, id, k)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS lookup_id ON lookup_ix (col, id);
+CREATE INDEX IF NOT EXISTS lookup_card ON lookup_ix (col, card) WHERE card IS NOT NULL;
+CREATE INDEX IF NOT EXISTS lookup_word ON lookup_ix (col, hw, rd, at, id);
 CREATE TABLE IF NOT EXISTS dg_ix (
   col INTEGER NOT NULL,
   ekind INTEGER NOT NULL,
@@ -555,7 +586,7 @@ CREATE TABLE IF NOT EXISTS dg_dirty (
 ";
 
 /// 派生表的名字（每张都有 `col` 列）。
-pub(crate) const DERIVED_TABLES: [&str; 20] = [
+pub(crate) const DERIVED_TABLES: [&str; 21] = [
     "ent_ix",
     "reg_ix",
     "log_ix",
@@ -569,6 +600,7 @@ pub(crate) const DERIVED_TABLES: [&str; 20] = [
     "alias_ix",
     "alias_writer_ix",
     "join_ix",
+    "lookup_ix",
     "dg_ix",
     "dg_dirty",
     "notes",
@@ -669,7 +701,7 @@ pub(crate) fn check_ready(conn: &Connection) -> Result<(), String> {
 /// 平均剩下的行数；`WITHOUT ROWID` 表的主键那一行 `idx` = 表名。量级取样本库，数字只表达形状、不随数据更新：计划因此
 /// 是 schema 的函数，不因某台设备数据多少而变（`tests::lookups_with_a_key_never_walk_the_whole_collection` 钉住）。
 /// 对这个文件跑 `ANALYZE` / `PRAGMA optimize` 会把它们换成随数据变的统计——下次打开时 [install] 会写回来。
-const PLANNER_STATS: [(&str, &str, &str); 45] = [
+const PLANNER_STATS: [(&str, &str, &str); 49] = [
     ("alias_ix", "alias_canon", "1000000 1000000 2 1"),
     ("alias_ix", "alias_canon_any", "1000000 2"),
     ("alias_ix", "alias_ix", "1000000 1000000 1"),
@@ -698,6 +730,10 @@ const PLANNER_STATS: [(&str, &str, &str); 45] = [
     ("log_ix", "log_ix", "1000000 1000000 20 1 1"),
     ("log_seq", "log_seq", "1000000 1000000 1"),
     ("log_seq", "log_seq_k", "1000000 1000000 1"),
+    ("lookup_ix", "lookup_card", "20000 20000 2"),
+    ("lookup_ix", "lookup_id", "200000 200000 1"),
+    ("lookup_ix", "lookup_ix", "200000 200000 2 1 1"),
+    ("lookup_ix", "lookup_word", "200000 200000 20 15 1 1"),
     ("media_ix", "media_ix", "100000 100000 1 1"),
     ("notes", "notes", "50000 50000 1"),
     ("notes", "notes_anki", "50000 50000 1"),
@@ -771,11 +807,29 @@ pub fn install(conn: &Connection) -> Result<(), String> {
         conn.execute_batch(&format!("PRAGMA application_id = {APPLICATION_ID};"))
             .map_err(sql)?;
     }
+    // 升号前库里记的号（新建库没有）：就地升级按它补派生数据。
+    let before: Option<i64> = conn
+        .query_row("SELECT value FROM srs_meta WHERE key = 'schema'", [], |r| {
+            r.get::<_, String>(0)
+        })
+        .optional()
+        .map_err(sql)?
+        .and_then(|v| v.parse().ok());
     conn.execute_batch(TRUTH).map_err(sql)?;
     conn.execute_batch(LOCAL).map_err(sql)?;
     conn.execute_batch(SYNC).map_err(sql)?;
     conn.execute_batch(DERIVED).map_err(sql)?;
     super::digest::set_triggers(conn, true)?;
+    if before.is_some_and(|v| v < LOOKUP_DIGEST_FROM) {
+        // 40030 起查词进摘要（`digest.rs` 的 `dg_lookup_*` 触发器）：之前的号里已有的查词行没经过触发器、摘要里没有，
+        // 记成待重算，下次收尾按同一条重算补上（与整层重建的 `digest_rebuild` 同一份覆盖）。比 40029 更旧的库这时
+        // `lookup_ix` 还是空的，由缓存层的 `LookupFill` 填、经触发器记下。
+        conn.execute_batch(
+            "INSERT OR IGNORE INTO dg_dirty (col, ekind, ent) \
+             SELECT DISTINCT col, 101, id FROM lookup_ix;",
+        )
+        .map_err(sql)?;
+    }
     conn.execute_batch(super::cache::DDL).map_err(sql)?;
     planner_stats(conn)?;
     conn.execute(
@@ -947,6 +1001,36 @@ pub fn table_bytes(conn: &Connection) -> Vec<(String, i64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 40029 的库里已有查词行，但那一版的摘要不含查词（没有 `dg_lookup_*` 触发器）：就地升到当前号时把它们记成待重算，
+    /// 不然升级后的库与新建 / 重建的库对同一组操作给出不同的摘要。比 40029 新的库重开不再记。
+    #[test]
+    fn an_in_place_upgrade_from_40029_marks_existing_lookups_for_the_digest() {
+        let conn = open_in_memory().unwrap();
+        conn.execute_batch(
+            "DROP TRIGGER dg_lookup_i; DROP TRIGGER dg_lookup_d; DROP INDEX lookup_card;
+             INSERT INTO lookup_ix (col, at, k, id, hw, rd, ksrc, src, dwell, card, cands)
+               VALUES (1, 10, 1, X'01', '鯨', 'くじら', 'local', 'reader', 5, NULL, NULL),
+                      (2, 20, 1, X'02', '海', 'うみ', 'local', 'reader', 5, NULL, NULL);
+             UPDATE srs_meta SET value = '40029' WHERE key = 'schema';",
+        )
+        .unwrap();
+        let dirty = |conn: &Connection| -> Vec<(i64, i64)> {
+            let mut stmt = conn
+                .prepare("SELECT col, ekind FROM dg_dirty ORDER BY col")
+                .unwrap();
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .map(Result::unwrap)
+                .collect()
+        };
+        assert!(dirty(&conn).is_empty());
+        in_tx(&conn, install).unwrap();
+        assert_eq!(dirty(&conn), vec![(1, 101), (2, 101)]);
+        conn.execute_batch("DELETE FROM dg_dirty;").unwrap();
+        in_tx(&conn, install).unwrap();
+        assert!(dirty(&conn).is_empty(), "已是当前号：重开不再记");
+    }
 
     /// 源码里一个字符串字面量的内容（处理行尾续行与常见转义）；[at] 指向开头的引号。返回 (内容, 结束引号之后的位置)。
     fn literal(src: &[u8], at: usize) -> (String, usize) {

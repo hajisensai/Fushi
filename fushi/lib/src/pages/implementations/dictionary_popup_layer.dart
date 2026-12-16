@@ -1408,6 +1408,7 @@ class DictionaryPopupLayer extends StatelessWidget {
     required this.onTextSelected,
     required this.onLinkClick,
     this.onMineEntry,
+    this.onLookupMined,
     this.onDuplicateCheck,
     this.onOverwriteTargetNoteId,
     this.onMinedCardAction,
@@ -1526,6 +1527,13 @@ class DictionaryPopupLayer extends StatelessWidget {
   /// 独立的收藏、选词等能力仍按各自的回调接线。
   final Future<MinePopupResult> Function(Map<String, String> fields)?
   onMineEntry;
+
+  /// 这一层经 [onMineEntry] 制的卡**被收下**（[MinePopupResult.accepted]）之后调：宿主把它交给这一页的查词事件
+  /// （controller 管的层：`controller.noteLookupMined(entry, result.lookupMinedCard(fields)!)`；自己管查词的
+  /// 表面交给自己的 [LookupEventSessionSet]）。app 里每个构造点都要接（停驻层这种不是查词的除外），源码守卫
+  /// `lookup_event_recorder_guard_test.dart` 钉住。
+  final void Function(Map<String, String> fields, MinePopupResult result)?
+  onLookupMined;
 
   /// TODO-270 D：覆盖「最新制的那张卡」（笔记句柄 + 新字段）。null 时弹窗不进
   /// 「最新可改」第三态，点 ✓ 仍走旧的查重/再制流程（向后兼容）。
@@ -1771,6 +1779,21 @@ class DictionaryPopupLayer extends StatelessWidget {
     width: _topActionExtent,
     height: _topActionExtent,
   );
+
+  /// [onMineEntry] 包一层：收下的卡交给 [onLookupMined]（宿主没接查词事件时原样透传）。
+  Future<MinePopupResult> Function(Map<String, String> fields)?
+  _mineEntryReportingLookup() {
+    final Future<MinePopupResult> Function(Map<String, String> fields)? mine =
+        onMineEntry;
+    final void Function(Map<String, String> fields, MinePopupResult result)?
+    report = onLookupMined;
+    if (mine == null || report == null) return mine;
+    return (Map<String, String> fields) async {
+      final MinePopupResult result = await mine(fields);
+      if (result.accepted) report(fields, result);
+      return result;
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2349,7 +2372,7 @@ class DictionaryPopupLayer extends StatelessWidget {
                 mining: onMineEntry == null
                     ? null
                     : PopupMiningBridge(
-                        onMineEntry: onMineEntry,
+                        onMineEntry: _mineEntryReportingLookup(),
                         onUpdateEntry: onUpdateEntry,
                         isSessionOnScreen: isSessionOnScreen,
                         onDuplicateCheck: onDuplicateCheck,

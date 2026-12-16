@@ -1,0 +1,2 @@
+# Installed from https://download.pytorch.org/whl/cu130 (see requirements.txt)
+torch==2.14.1+cu130

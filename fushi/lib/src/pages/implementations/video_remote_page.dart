@@ -79,6 +79,7 @@ import 'package:fushi/src/media/video/subtitle_transcript_text.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show lookupHighlightGraphemeCount;
 import 'package:http/http.dart' as http;
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 手机字幕遥控器：字幕列表 + 收藏 + 在手机上查电脑的词典 / 制卡。
 ///
@@ -186,6 +187,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   final DictionaryPopupController _popup = DictionaryPopupController(
     lowMemory: false,
     onLookupStackDepthChanged: recordLookupStackDepth,
+    lookupSource: SrsLookupSource.video,
   );
 
   /// 电脑端这次查词的上下文（`lookupBegin` 回的 contextId）：整个弹框栈（含嵌套

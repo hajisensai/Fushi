@@ -4,10 +4,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart' show LookupMinedCard;
 import '../helpers/lookup_pause_host_scan.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/source_corpus.dart';
@@ -19,6 +21,74 @@ import '../helpers/source_corpus.dart';
 void main() {
   // 页面 / 弹窗读来源偏好：每条用例接一份内存库（生产由库会话接上）。
   declareMemoryMediaSourceDb();
+  // [MinePopupResult.queuedLanding] 的契约：落地结局永不以错误完成（失败也是一个结果），从它派生的查词事件
+  // 句柄没人等也不会变成未处理的异步错误。
+  group('MinePopupResult.queuedLanding', () {
+    test('后台写入出错：落地结局是失败结果，不抛', () async {
+      final MinePopupResult r = MinePopupResult.queuedLanding(
+        Future<MinePopupResult>.error(StateError('job failed')),
+      );
+      expect(r.queued, isTrue);
+      final MinePopupResult landed = await r.landed!;
+      expect(landed.accepted, isFalse);
+      final LookupMinedCard? card = r.lookupMinedCard(<String, String>{
+        'expression': '鯨',
+        'reading': 'くじら',
+      });
+      expect(await card!.landedNoteHandle, isNull);
+    });
+
+    test('派生的句柄没人等：出错的落地不留未处理的异步错误', () async {
+      final List<Object> uncaught = <Object>[];
+      await runZonedGuarded(() async {
+        final MinePopupResult r = MinePopupResult.queuedLanding(
+          Future<MinePopupResult>.error(StateError('job failed')),
+        );
+        // 卡被丢弃（会话已结束 / 已有别的卡）：没人 await 这个句柄。
+        r.lookupMinedCard(<String, String>{'expression': '鯨'});
+        await pumpEventQueue();
+      }, (Object e, StackTrace _) => uncaught.add(e));
+      expect(uncaught, isEmpty);
+    });
+
+    test('落地成功：结局原样交出', () async {
+      final MinePopupResult r = MinePopupResult.queuedLanding(
+        Future<MinePopupResult>.value(
+          const MinePopupResult(
+            ankiConnect: true,
+            note: AnkiNoteHandle(
+              collection: AnkiNoteHandle.fushiReviewCollection,
+              noteId: 42,
+            ),
+          ),
+        ),
+      );
+      final MinePopupResult landed = await r.landed!;
+      expect(landed.ankiConnect, isTrue);
+      expect(landed.note!.noteId, 42);
+      const Map<String, String> fields = <String, String>{'expression': '鯨'};
+      expect(landed.lookupMinedCard(fields)!.noteHandle, 42);
+      expect(await r.lookupMinedCard(fields)!.landedNoteHandle, 42);
+    });
+
+    test('外部或未知收藏的同号笔记不关联本地复习卡，查词事件仍保留', () async {
+      const Map<String, String> fields = <String, String>{'expression': '鯨'};
+      for (final String? collection in <String?>['com.ichi2.anki', null]) {
+        final MinePopupResult accepted = MinePopupResult(
+          ankiConnect: true,
+          note: AnkiNoteHandle(collection: collection, noteId: 42),
+        );
+        final LookupMinedCard card = accepted.lookupMinedCard(fields)!;
+        expect(card.headword, '鯨');
+        expect(card.noteHandle, isNull);
+        final MinePopupResult queued = MinePopupResult.queuedLanding(
+          Future<MinePopupResult>.value(accepted),
+        );
+        expect(await queued.lookupMinedCard(fields)!.landedNoteHandle, isNull);
+      }
+    });
+  });
+
   group('closePopupAfterAcceptedMine', () {
     /// 返回宿主收到的调用序列（'drop' = 撤查词暂停标记，'close' = 关栈；没动 = 空表）。
     Future<List<String>> run(
@@ -442,7 +512,7 @@ void main() {
       );
       expect(
         RegExp(
-          r'\}\),\s*retry: retry,\s*\);\s*return const MinePopupResult\.queued\(\);',
+          r'\}\),\s*retry: retry,\s*\);\s*return MinePopupResult\.queuedLanding\(landedMine\);',
         ).hasMatch(mining),
         isTrue,
         reason: '后台任务抛错时 _trackBackgroundMine 也要能重试',

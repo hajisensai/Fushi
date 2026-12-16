@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// Builds the dictionary for [entry] (the popup dictionary page; tests pass a
 /// stand-in). [generation] changes on every lookup, also of the same word.
@@ -108,6 +109,8 @@ class _PopupDictionary extends ConsumerWidget {
         sentence != null && sentence != text && text.isNotEmpty && offset >= 0;
     return PopupDictionaryPage(
       searchTerm: text,
+      // 伴屏查的是主屏上任意媒体的字（标题之外不知道是哪类）：记「别的入口」。
+      lookupEventSource: SrsLookupSource.other,
       searchGeneration: generation,
       sourceCharIndex: entry.charIndex,
       sourceBlock: hasBlock ? sentence : null,

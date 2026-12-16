@@ -5,6 +5,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/overlay_entry_lifecycle.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 能把查词弹窗栈画进 [SharedLookupPopupHost] 根 Overlay 浮层的宿主页。
 ///
@@ -25,6 +26,10 @@ abstract interface class SharedLookupPopupOwner {
 
   /// 本页成为弹窗栈的渲染方：把 controller 级的单一回调（查词计数等）接到自己身上。
   void onSharedLookupPopupClaimed(DictionaryPopupController controller);
+
+  /// 本页的查词记成哪个来源（spec 2026-12-11「实现契约 B」）：成为渲染方时由宿主写进共用栈的
+  /// [DictionaryPopupController.lookupSource]（查词 tab = global，游戏 tab = galgame）。
+  SrsLookupSource get lookupEventSource;
 }
 
 /// [SharedLookupPopupOwner] 的 State 侧生命周期，唯一实现：宿主页一律经它接入，不各写
@@ -90,6 +95,8 @@ class SharedLookupPopupHost {
           DictionaryPopupController(
             lowMemory: false,
             onLookupStackDepthChanged: recordLookupStackDepth,
+            // 共用栈的来源随渲染方换（[_setRenderOwner]）；没有渲染方时不记。
+            lookupSource: null,
           );
 
   /// 共用的弹窗栈（含唯一的常驻热槽）。
@@ -130,15 +137,20 @@ class SharedLookupPopupHost {
     return owner == null || !_visibleOwners.contains(owner);
   }
 
+  /// 换渲染方的唯一入口：controller 级的单一回调与查词来源一起换成它的。
+  void _setRenderOwner(SharedLookupPopupOwner? owner) {
+    _renderOwner = owner;
+    if (owner == null) return;
+    controller.lookupSource = owner.lookupEventSource;
+    owner.onSharedLookupPopupClaimed(controller);
+  }
+
   /// 宿主页挂载（initState）时登记。第一个登记的成为渲染方。
   void attach(SharedLookupPopupOwner owner) {
     assert(!_disposed);
     if (_owners.contains(owner)) return;
     _owners.add(owner);
-    if (_renderOwner == null) {
-      _renderOwner = owner;
-      owner.onSharedLookupPopupClaimed(controller);
-    }
+    if (_renderOwner == null) _setRenderOwner(owner);
   }
 
   /// 宿主页销毁（dispose）时注销。渲染方走了就交给另一个仍挂着的宿主页并收栈。
@@ -146,8 +158,7 @@ class SharedLookupPopupHost {
     if (!_owners.remove(owner)) return;
     _visibleOwners.remove(owner);
     if (!identical(_renderOwner, owner)) return;
-    _renderOwner = _owners.isEmpty ? null : _owners.last;
-    _renderOwner?.onSharedLookupPopupClaimed(controller);
+    _setRenderOwner(_owners.isEmpty ? null : _owners.last);
     // dispose 处于树终结阶段，不能当场改栈 / 标脏（controller 的监听者里有正在拆的
     // 层），帧后再收旧会话、按新渲染方重建浮层。
     _prunePending = true;
@@ -171,8 +182,7 @@ class SharedLookupPopupHost {
   void claimForLookup(SharedLookupPopupOwner owner) {
     assert(_owners.contains(owner));
     if (identical(_renderOwner, owner)) return;
-    _renderOwner = owner;
-    owner.onSharedLookupPopupClaimed(controller);
+    _setRenderOwner(owner);
     _prunePending = false;
     controller.pruneToWarmSlot();
     _markNeedsBuild();

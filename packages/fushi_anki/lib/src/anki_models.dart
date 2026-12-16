@@ -2503,7 +2503,7 @@ class MineOutcome {
     this.errorCode,
     this.error,
     this.stackTrace,
-  });
+  }) : landed = null;
 
   /// TODO-270：成功时可携带后端返回的笔记句柄 [note]（哪份收藏的哪条笔记），供后续
   /// 「更新已制卡片」（`updateMinedNote`）按句柄覆盖字段。不关心句柄的调用点
@@ -2537,7 +2537,8 @@ class MineOutcome {
        errorDetail = null,
        errorCode = null,
        error = null,
-       stackTrace = null;
+       stackTrace = null,
+       landed = null;
 
   const MineOutcome.duplicate()
     : result = MineResult.duplicate,
@@ -2549,7 +2550,8 @@ class MineOutcome {
       errorDetail = null,
       errorCode = null,
       error = null,
-      stackTrace = null;
+      stackTrace = null,
+      landed = null;
 
   /// 已存入待发制卡队列（见 [MineResult.queued]）。
   ///
@@ -2559,7 +2561,9 @@ class MineOutcome {
   ///
   /// [notice] 非空 = 这张卡不是在等后端可达，而是在等别的事（已本地化的整句，例如这台设备的
   /// 制卡去向还没选）；提示用它代替「稍后发送到 Anki」。
-  const MineOutcome.queued({this.deckName, this.notice})
+  /// [landed]：本机后台写入队列交出的这次写入的结局（落地后的 [MineOutcome]）；Anki 待发队列补发时机不定，
+  /// 恒为 null。只给进程内的后续消费（查词事件把卡关联到发起它的那次查词），不序列化。
+  const MineOutcome.queued({this.deckName, this.notice, this.landed})
     : result = MineResult.queued,
       note = null,
       audioWarning = null,
@@ -2579,7 +2583,8 @@ class MineOutcome {
       errorDetail = null,
       errorCode = null,
       error = null,
-      stackTrace = null;
+      stackTrace = null,
+      landed = null;
 
   /// 失败：[detail] 简短原因（toast 的**回退**文案），[error]/[stackTrace] 完整诊断
   /// （错误日志）。[errorCode] 非空时表示这是一个**已分类**的失败（见 [AnkiErrorCode]），
@@ -2599,7 +2604,8 @@ class MineOutcome {
        errorDetail = detail,
        errorCode = errorCode,
        error = error,
-       stackTrace = stackTrace;
+       stackTrace = stackTrace,
+       landed = null;
 
   final MineResult result;
 
@@ -2614,6 +2620,9 @@ class MineOutcome {
   /// [MineResult.queued] 时非空 = 进了本机后台写入队列、将落进的牌组（见
   /// [MineOutcome.queued]）。
   final String? deckName;
+
+  /// 见 [MineOutcome.queued]：本机后台写入的结局（没有为 null）。
+  final Future<MineOutcome>? landed;
 
   /// 仅在 [result] == [MineResult.success] 时可能非空：单词远程音频下载失败的
   /// **简短人类可读原因**（含 HTTP 码/URL）。卡片仍已建好，只是 `[sound:]` 落空；

@@ -140,6 +140,22 @@ Future<SrsBatchOutcome> srsBatchSetFlag(
   flag,
 );
 
+/// 每张卡独立写入，避免多台设备各自排除一批卡时整份名单互相覆盖。
+Future<SrsBatchOutcome> srsBatchExcludeFromDonation(
+  SrsCollection store,
+  Iterable<String> cardIds,
+) async => SrsBatchOutcome.ofUndo(
+  await store.editFieldsUndoable(<SrsFieldChange>[
+    for (final String id in cardIds.toSet())
+      SrsFieldChange(
+        SrsEntityKind.card,
+        id,
+        SrsFieldKeys.donationExcluded,
+        true,
+      ),
+  ]),
+);
+
 /// 改牌组。
 Future<SrsBatchOutcome> srsBatchMoveCards(
   SrsCollection store,

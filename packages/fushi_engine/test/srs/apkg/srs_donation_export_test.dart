@@ -225,6 +225,7 @@ void main() {
           nextDayAt: 0,
         ),
         extras: extras,
+        cardSources: const <SrsRevlogCardSource>[],
         utcOffsetMin: 540,
         rolloverHour: 4,
       ),
