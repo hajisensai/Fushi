@@ -3458,56 +3458,52 @@ String _mangaGestureJs({
   function _tapScroll(dir){
     window.scrollBy(0, dir * (window.innerHeight || 0) * 0.9);
   }
-  // 双击缩放：只在**点击本来就是 no-op 的区域**上生效（没命中 OCR 字、也没命中
-  // 翻页热区）。查词与热区翻页在 _onTap 里排在双击判定之前、命中即返回，所以
-  // 它们零延迟——查词响应速度是用户明确抱怨过的一项，绝不能为等第二击推迟它。
-  // 被推迟的只有**空白单击**的 onTapEmpty：它在 Dart 侧会切换悬浮栏，若第一击
-  // 立刻上报，默认悬浮态下每次双击缩放都会连带闪一次顶栏/底栏（放大时弹出、
-  // 缩回时收起）。所以空白单击先挂 DBL_MS 定时器，第二击到达就取消它只做缩放；
-  // 没有第二击才把 onTapEmpty 补发出去。代价是 kindle 布局下中央也是翻页热区，
-  // 双击缩放在该布局下只剩边角，属于该布局自身的取舍。
+  // 反馈 4f837TzXb-：热区和空白处共用双击窗口。查词与气泡在入口同步处理，
+  // 只有翻页、条漫滚动、切换悬浮栏需要等第二击，双击时取消第一击的动作。
   // The window stays enabled when animation is disabled: Mihon separates the
   // double-tap gesture from its visual zoom animation.  A zero timeout would
   // make every double tap two independent empty taps.
   var DBL_MS = ${doubleTapAnimationMs.clamp(100, 600)}, DBL_SLOP = 30;
-  var lastTapT = 0, lastTapX = 0, lastTapY = 0;
-  var pendingEmptyTap = null;
-  // 双击窗口按「第一击松手 → 第二击**按下**」计（反馈 IDF2uWUvlf，与 Android
-  // GestureDetector 的 DOUBLE_TAP_TIMEOUT 同口径）。此前只在第二击**松手**时判，
-  // 窗口里还得塞下第二击按住的那 ~100ms，挂起的 onTapEmpty 定时器又是从第一击
-  // 松手起算——手指还按在屏上它就先发了，悬浮栏被切出来、双击缩放落空，只有
-  // 快速三击（第二、三击凑成一对）才偶尔放大。第二击按下时落在挂起窗口内且离
-  // 第一击够近，就当场取消挂起的单击并武装双击，松手时直接缩放。
-  var dblArmed = false;
+  var pendingTap = null, dblArmed = false;
+  function _sendSingleTap(zone){
+    if (zone && IS_WEBTOON) { _tapScroll(zone === 'next' ? 1 : -1); return; }
+    var b = _bridge();
+    if (!b) return;
+    if (zone) b.callHandler('onMangaTurn', zone);
+    else b.callHandler('onTapEmpty');
+  }
+  function _cancelPendingTap(){
+    if (!pendingTap) return;
+    clearTimeout(pendingTap.timer);
+    pendingTap = null;
+  }
+  function _matchesPendingTap(x, y){
+    if (!pendingTap || Date.now() - pendingTap.time > DBL_MS) return false;
+    var dx = x - pendingTap.x, dy = y - pendingTap.y;
+    return dx * dx + dy * dy <= DBL_SLOP * DBL_SLOP;
+  }
+  // IDF2uWUvlf：以第二击按下为准，按住期间不能让第一击的定时器误翻页。
   function _armDoubleTapOnDown(x, y){
-    dblArmed = false;
-    if (pendingEmptyTap === null) return;
-    var dx = x - lastTapX, dy = y - lastTapY;
-    if ((dx * dx + dy * dy) > DBL_SLOP * DBL_SLOP) return;
-    _cancelPendingEmptyTap();
-    dblArmed = true;
+    dblArmed = _matchesPendingTap(x, y);
+    if (dblArmed) _cancelPendingTap();
   }
   function _consumeDoubleTap(x, y){
-    var now = Date.now();
-    var dx = x - lastTapX, dy = y - lastTapY;
-    var armed = dblArmed;
+    var matched = dblArmed || _matchesPendingTap(x, y);
     dblArmed = false;
-    var isDouble = armed || ((now - lastTapT) <= DBL_MS &&
-        (dx * dx + dy * dy) <= DBL_SLOP * DBL_SLOP);
-    if (isDouble) { lastTapT = 0; return true; }
-    lastTapT = now; lastTapX = x; lastTapY = y;
-    return false;
+    if (matched) _cancelPendingTap();
+    return matched;
   }
-  function _cancelPendingEmptyTap(){
-    if (pendingEmptyTap !== null) { clearTimeout(pendingEmptyTap); pendingEmptyTap = null; }
-  }
-  function _deferEmptyTap(){
-    _cancelPendingEmptyTap();
-    pendingEmptyTap = setTimeout(function(){
-      pendingEmptyTap = null;
-      var b = _bridge();
-      if (b) b.callHandler('onTapEmpty');
-    }, DBL_MS);
+  function _deferSingleTap(x, y, zone){
+    if (pendingTap) {
+      // 不同位置的独立点击不能吞掉前一次翻页。连续空白点击照旧只切一次栏。
+      var previous = pendingTap.zone;
+      _cancelPendingTap();
+      if (previous || zone) _sendSingleTap(previous);
+    }
+    pendingTap = {x:x, y:y, time:Date.now(), zone:zone, timer:setTimeout(function(){
+      pendingTap = null;
+      _sendSingleTap(zone);
+    }, DBL_MS)};
   }
   function _onTap(x, y){
     var b = _bridge();
@@ -3522,29 +3518,17 @@ String _mangaGestureJs({
     // 翻页靠贴边后继续拖（_end 的平移余量判据）。webtoon 的热区是纵向滚一屏，
     // 放大后仍是导航，照常生效。
     if (zone && !IS_WEBTOON && _userZoomedIn()) zone = null;
-    if (zone) {
-      if (IS_WEBTOON) { _tapScroll(zone === 'next' ? 1 : -1); return; }
-      b.callHandler('onMangaTurn', zone);
+    // 失败页只在热区外允许重取，保留从失败页翻走的入口。
+    if (!zone && _retryFailedPageAt(x, y)) return;
+    if (IS_WEBTOON && !${preferences.webtoonDoubleTapZoom}) {
+      _sendSingleTap(zone);
       return;
     }
-    // 翻页热区之外、点中失败页的重试符号：重取它，这一击不再做别的。必须排在
-    // 热区之后——失败页上的左右热区照常翻页，翻走 / 翻回也会触发重取
-    // （__mangaApplyTranslate）。
-    if (_retryFailedPageAt(x, y)) return;
-    // 第二击落在同一块空白上 → 取消第一击挂起的 onTapEmpty（否则悬浮栏会跟着
-    // 闪一次），在该点缩放；等比在「贴合」与 2× 之间切换。
-    if (IS_WEBTOON && !${preferences.webtoonDoubleTapZoom}) {
-      b.callHandler('onTapEmpty'); return;
-    }
     if (_consumeDoubleTap(x, y)) {
-      _cancelPendingEmptyTap();
       _doubleTapZoom(x,y);
       return;
     }
-    // 裸图 / 尚未完成 OCR 的区域不打开大图，继续留在阅读器。空白点是 no-op，
-    // 只回传给 Dart 收回焦点 / 切换悬浮栏；OCR 只能在阅读器外触发，这里不再带
-    // 落页 payload。延后 DBL_MS 发出，给第二击留出取消的窗口。
-    _deferEmptyTap();
+    _deferSingleTap(x, y, zone);
   }
   function _end(x, y){
     // 无配对 pointerdown（has=false）：合成事件或捕获丢失，没有位移可判 swipe →
@@ -3741,7 +3725,7 @@ String _mangaGestureJs({
     has = false;
     _swipeRelease(false);
     panDrag = null;
-    _cancelPendingEmptyTap();
+    _cancelPendingTap();
     dblArmed = false;
     var b = _bridge();
     if (b) b.callHandler('onMangaPageLongPress',

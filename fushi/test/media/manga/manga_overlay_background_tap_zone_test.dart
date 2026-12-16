@@ -119,7 +119,7 @@ void main() {
       final String doc = _doc(mode: MangaReadingMode.webtoon);
       expect(doc.contains('function _tapScroll(dir)'), isTrue);
       expect(
-        doc.contains('if (IS_WEBTOON) { _tapScroll('),
+        doc.contains('if (zone && IS_WEBTOON) { _tapScroll('),
         isTrue,
         reason: 'webtoon 命中热区必须滚动而不是翻页',
       );
@@ -132,59 +132,19 @@ void main() {
   });
 
   group('双击缩放', () {
-    test('注入双击判定，且不给查词/热区单击加延迟', () {
+    test('查词即时处理，热区与空白共享单击确认窗口', () {
       final String doc = _doc();
-      expect(doc.contains('function _consumeDoubleTap(x, y)'), isTrue);
-      expect(doc.contains('var DBL_MS = 300'), isTrue);
-      // 查词响应速度是用户明确抱怨过的一项：不得为了等第二击而 setTimeout 单击。
-      expect(
-        doc.contains('setTimeout(function(){ _onTap'),
-        isFalse,
-        reason: '单击不得被延迟去等双击',
-      );
-      // 查词与热区在双击判定之前就 return，不经过任何定时器。
-      final int selectAt = doc.indexOf(
-        'if (_selectOcrChar(x, y, false)) return;',
-      );
-      final int deferAt = doc.indexOf('_deferEmptyTap();');
-      expect(selectAt, greaterThanOrEqualTo(0));
-      expect(deferAt, greaterThan(selectAt));
-    });
-
-    test('空白单击的 onTapEmpty 延后发出，第二击到达即取消', () {
-      // onTapEmpty 在 Dart 侧会切换悬浮栏；若第一击立刻上报，默认悬浮态下每次
-      // 双击缩放都会连带闪一次顶栏/底栏。
-      final String doc = _doc();
-      expect(doc.contains('function _deferEmptyTap()'), isTrue);
-      expect(doc.contains('function _cancelPendingEmptyTap()'), isTrue);
-      expect(
-        doc.contains("if (b) b.callHandler('onTapEmpty');"),
-        isTrue,
-        reason: 'onTapEmpty 只能从延后的定时器里发出',
-      );
-      expect(
-        doc.contains('if (IS_WEBTOON && !true)'),
-        isTrue,
-        reason: '只有显式关闭长条漫双击后才同步上报空白点击，默认仍延后',
-      );
-      final int dblAt = doc.indexOf('if (_consumeDoubleTap(x, y)) {');
-      final int cancelAt = doc.indexOf('_cancelPendingEmptyTap();', dblAt);
-      final int zoomAt = doc.indexOf('_doubleTapZoom(x,y);', dblAt);
-      expect(dblAt, greaterThanOrEqualTo(0));
-      expect(cancelAt, greaterThan(dblAt));
-      expect(zoomAt, greaterThan(cancelAt), reason: '第二击先取消挂起的 onTapEmpty 再缩放');
-    });
-
-    test('双击只在没命中 OCR 字、也没命中翻页热区时才缩放', () {
-      final String doc = _doc();
+      expect(doc, contains('var DBL_MS = 300'));
       final int selectAt = doc.indexOf(
         'if (_selectOcrChar(x, y, false)) return;',
       );
       final int zoneAt = doc.indexOf('var zone = _tapZoneTurn(x, y);');
       final int dblAt = doc.indexOf('if (_consumeDoubleTap(x, y)) {');
+      final int deferAt = doc.indexOf('_deferSingleTap(x, y, zone);');
       expect(selectAt, greaterThanOrEqualTo(0));
       expect(zoneAt, greaterThan(selectAt));
-      expect(dblAt, greaterThan(zoneAt), reason: '双击判定必须排在选词与热区之后，否则会抢走查词/翻页');
+      expect(dblAt, greaterThan(zoneAt));
+      expect(deferAt, greaterThan(dblAt));
     });
 
     test('不在 100% 就回到正常比例，正好 100% 才放大到 2×（BUG-2908）', () {
