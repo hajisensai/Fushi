@@ -322,6 +322,32 @@ void main() {
       maxWidth: 480,
     );
 
+    test('原画不重采样像素，降级 GIF 保持时长并遵守帧率与宽度限制', () {
+      for (final MiningAnimatedFormat format in MiningAnimatedFormat.values) {
+        List<String> args(int? width) => buildGalWindowAnimatedArgs(
+          format: format,
+          inputPattern: 'frame_%03d.png',
+          outputPath: 'out.${format.fileExtension}',
+          fps: 24,
+          maxWidth: width,
+        );
+        final List<String> original = args(null);
+        expect(original[original.indexOf('-framerate') + 1], '24');
+        final String filter = original[original.indexOf('-vf') + 1];
+        expect(filter, isNot(contains('scale=')));
+        expect(filter, startsWith('fps=${format.maxTierFps}'));
+        expect(
+          filter,
+          contains(
+            format == MiningAnimatedFormat.gif
+                ? 'palettegen'
+                : 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+          ),
+        );
+        expect(args(1440).join(' '), contains('scale=${format.maxTierWidth}:'));
+      }
+    });
+
     test('GIF 保留双趟调色板；WebP/AVIF 单趟且带编码器', () {
       expect(
         galArgs(MiningAnimatedFormat.gif).join(' '),

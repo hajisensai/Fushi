@@ -22,6 +22,24 @@ void main() {
     return key.currentState!;
   }
 
+  testWidgets('只有可用的主窗才唤起，重复跳转也恢复主窗', (WidgetTester tester) async {
+    int activations = 0;
+    Future<void> activate() async {
+      activations++;
+    }
+
+    Future<bool> open(NavigatorState? nav) =>
+        srsPushNoteEditor(nav, 'n1', pageBuilder: page, bringToFront: activate);
+    expect(await open(null), isFalse);
+    expect(activations, 0);
+    final NavigatorState nav = await pumpApp(tester);
+    expect(await open(nav), isTrue);
+    expect(await open(nav), isTrue);
+    await tester.pumpAndSettle();
+    expect(activations, 2);
+    expect(find.text('editor:n1', skipOffstage: false), findsOneWidget);
+  });
+
   testWidgets('同一条笔记连点只压一页；出栈后可以再开', (WidgetTester tester) async {
     final NavigatorState nav = await pumpApp(tester);
 

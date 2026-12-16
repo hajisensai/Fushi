@@ -3040,6 +3040,7 @@ class GalHookTextOverlayController extends ChangeNotifier
       // `imageMode`/`animatedFormat` 默认 gif 会把漏传吞成「看着正常的旧行为」）。
       imageMode: mining.imageMode,
       animatedFormat: mining.animatedFormat,
+      originalResolution: prefs.galMiningAnimatedOriginal,
       stillFormat: mining.stillFormat,
       clipFormat: mining.clipFormat,
       audioLimit: mining.audioLimit,

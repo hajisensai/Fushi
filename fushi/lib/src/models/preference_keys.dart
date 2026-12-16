@@ -362,6 +362,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'gal_hook_toolbar_auto_hide',
   'gal_hook_toolbar_labels',
   'gal_mining_animated_format',
+  'gal_mining_animated_original',
   // String（GalMiningAudioMode.wireName，默认 auto）：gal 制卡句子音频长度策略
   // （auto / max_length / fixed_length / off，反馈 II3jOBIhT5）。
   'gal_mining_audio_mode',

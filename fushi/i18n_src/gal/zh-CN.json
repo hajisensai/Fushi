@@ -158,6 +158,8 @@
   "gal_line_tts_voice_use_default_hint": "删掉这一项，回落到下一层的声音",
   "gal_line_tts_volume": "TTS 音量",
   "gal_mining_animated_format": "游戏制卡动图格式",
+  "gal_mining_animated_original": "游戏制卡动图保留原画分辨率",
+  "gal_mining_animated_original_hint": "不缩放游戏画面，仍按所选格式压缩。卡片可能明显变大，编码也会更慢。",
   "gal_mining_audio_mode": "游戏卡片句子音频",
   "gal_mining_audio_mode_auto": "自动",
   "gal_mining_audio_mode_fixed_length": "固定时长",

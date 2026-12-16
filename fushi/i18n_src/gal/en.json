@@ -158,6 +158,8 @@
   "gal_line_tts_voice_use_default_hint": "Remove this override and fall back to the next level",
   "gal_line_tts_volume": "TTS volume",
   "gal_mining_animated_format": "Game card animation format",
+  "gal_mining_animated_original": "Keep game animations at source resolution",
+  "gal_mining_animated_original_hint": "Skip resizing. The selected format still compresses frames. Cards can be much larger and slower to encode.",
   "gal_mining_audio_mode": "Game card sentence audio",
   "gal_mining_audio_mode_auto": "Automatic",
   "gal_mining_audio_mode_fixed_length": "Fixed length",

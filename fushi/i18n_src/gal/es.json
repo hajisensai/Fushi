@@ -158,6 +158,8 @@
   "gal_line_tts_voice_use_default_hint": "Quita esta anulación y vuelve al siguiente nivel",
   "gal_line_tts_volume": "Volumen del TTS",
   "gal_mining_animated_format": "Formato de animación de tarjeta de juego",
+  "gal_mining_animated_original": "Keep game animations at source resolution",
+  "gal_mining_animated_original_hint": "Skip resizing. The selected format still compresses frames. Cards can be much larger and slower to encode.",
   "gal_mining_audio_mode": "Audio de la frase en tarjetas de juego",
   "gal_mining_audio_mode_auto": "Automático",
   "gal_mining_audio_mode_fixed_length": "Duración fija",

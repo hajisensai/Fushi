@@ -158,6 +158,8 @@
   "gal_line_tts_voice_use_default_hint": "ลบการกำหนดแทนนี้และกลับไปใช้ระดับถัดไป",
   "gal_line_tts_volume": "ระดับเสียง TTS",
   "gal_mining_animated_format": "รูปแบบภาพเคลื่อนไหวการ์ดเกม",
+  "gal_mining_animated_original": "Keep game animations at source resolution",
+  "gal_mining_animated_original_hint": "Skip resizing. The selected format still compresses frames. Cards can be much larger and slower to encode.",
   "gal_mining_audio_mode": "เสียงประโยคของการ์ดเกม",
   "gal_mining_audio_mode_auto": "อัตโนมัติ",
   "gal_mining_audio_mode_fixed_length": "ความยาวคงที่",

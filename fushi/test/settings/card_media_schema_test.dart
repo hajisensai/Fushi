@@ -26,6 +26,8 @@ import '../helpers/test_platform_services.dart';
 /// 没有手写正文、没有手工搜索登记、ctl 正文页里没有第二份；原 ctl 键经别名解析到
 /// schema 行。
 void main() {
+  const String original = 'card_creation.anki.gal_mining_animated_original';
+
   /// 子页的全部行（手写面板的原始行序）。
   const List<String> ids = <String>[
     'card_creation.anki.mining_image_quality',
@@ -47,6 +49,7 @@ void main() {
     'card_creation.anki.gal_mining_image_mode',
     'card_creation.anki.gal_mining_clip_format',
     'card_creation.anki.gal_mining_animated_format',
+    original,
     'card_creation.anki.gal_mining_still_format',
     'card_creation.anki.gal_mining_audio_mode',
     'card_creation.anki.gal_mining_audio_seconds',
@@ -122,6 +125,7 @@ void main() {
         for (final SettingsItem item in page.items) item.id,
     };
     for (final String id in ids) {
+      if (id == original) continue; // 新增设置没有历史 ctl 别名。
       final String legacy = id.replaceFirst(
         'card_creation.anki.',
         'card_creation.anki.cli.',
@@ -135,6 +139,7 @@ void main() {
     await captureContext(tester);
     final Map<String, SettingsIndexEntry> index = buildSettingsIndex(settings);
     for (final String id in ids) {
+      if (id == original) continue; // 新增设置没有历史 ctl 别名。
       final SettingsIndexEntry entry = requireSettingsIndexEntry(index, id);
       expect(
         requireSettingsIndexEntry(
@@ -147,13 +152,28 @@ void main() {
     }
   });
 
-  testWidgets('galgame 六行只在 Windows 可见', (WidgetTester tester) async {
+  testWidgets('游戏动图原画默认关闭，设置写回后独立于清晰度档', (WidgetTester tester) async {
+    final PreferencesRepository prefs = await memoryPrefs(tester);
+    await captureContext(tester, prefs: prefs);
+    final SettingsSwitchItem item =
+        rows(mediaPage()).singleWhere((SettingsItem i) => i.id == original)
+            as SettingsSwitchItem;
+    expect(item.value(settings), isFalse);
+    final int tier = prefs.miningImageQuality;
+    await tester.runAsync(() async {
+      await item.onChanged(settings, true);
+    });
+    expect(item.value(settings), isTrue);
+    expect(prefs.miningImageQuality, tier);
+  });
+
+  testWidgets('galgame 七行只在 Windows 可见', (WidgetTester tester) async {
     await captureContext(tester);
     final List<SettingsItem> gal = <SettingsItem>[
       for (final SettingsItem i in rows(mediaPage()))
         if (i.id.startsWith('card_creation.anki.gal_')) i,
     ];
-    expect(gal, hasLength(6));
+    expect(gal, hasLength(7));
     for (final HostPlatform platform in HostPlatform.values) {
       debugHostPlatformOverride = platform;
       for (final SettingsItem item in gal) {
