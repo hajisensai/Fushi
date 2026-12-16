@@ -11,9 +11,9 @@
     "native/fushi_corpus/Cargo.toml": "6f3dd0283cce59a9c3f469c21cf9f00cb6ec76d01fd773224f84f29a07c84cf2",
     "native/fushi_ffi_core/Cargo.lock": "698ac7e5725df52ea85bf7c487541e0c01ed7b44125ce50a2cf0849b30656586",
     "native/fushi_ffi_core/Cargo.toml": "9ce190af4d932c3923b25f4f53631ab077e756f6e624b8d6a98a6e38fc9ac0ed",
-    "native/fushi_fsrs/Cargo.lock": "a41cf85bae681992d6378ef97de8684a8ed029a29a1a5aa1f397b9b7a8720dab",
-    "native/fushi_fsrs/Cargo.toml": "c20a5a4442458761e924c29083b4aaf1bc57cb74cc4266763295adcc56f07b2b",
-    "native/fushi_ios_umbrella/Cargo.lock": "4b53f5540e1ccab2db7b485f5d8d8cf920f4da7a7f7cae6c48ccca16e3927941",
+    "native/fushi_fsrs/Cargo.lock": "eda8c64b768c5a53643c7f632a98d0c4c60b0e0e10f7d485f5660e50ea2148d6",
+    "native/fushi_fsrs/Cargo.toml": "4622875cdeace26f94e0d72d1d2839dc33115d9e33484210b37ef7ca0e9fdf16",
+    "native/fushi_ios_umbrella/Cargo.lock": "4cdb5121b6015957c12c5139b7bfa7f540745aa52e513e9f6421b9cfcad173b6",
     "native/fushi_ios_umbrella/Cargo.toml": "4ed339300c28218efbd798edb160922a79d1b77b2069937ae85c9a4455e1e9c7",
     "native/fushi_music/Cargo.lock": "9e4b648e94c06379eb0abda1555172b0959ebe5d8cc43f187a6f089df5aeb1d6",
     "native/fushi_music/Cargo.toml": "01a89ffe930b4a5fa854dc056b134301029e278e1e460abf686d220254604616",
@@ -37,7 +37,7 @@
     "native/galgame_hook/third_party/locale_emulator/LICENSE-LGPL.txt": "ea8af5e789cb2d4e9b10bce3874982ade163b749b6bfbdb32e2df21c4d106de1",
     "native/galgame_hook/third_party/lunahook/LICENSE": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
     "native/galgame_hook/third_party/minhook/LICENSE.txt": "2bfff5fa29fc5d1cb2745acfaad9d930e983f5c8dd97e0ec5735d9199cf8f416",
-    "native/third_party_licenses/manifest.json": "4d0f8780da495e0a033037a7b6df9349203c948c65356650a1bc6a3e50b0a4b3",
+    "native/third_party_licenses/manifest.json": "0f0aff05c3b47d066a8adad34fefbba82e97eb805d33d3130540e7cf51965bde",
     "native/third_party_licenses/texts/7zip-26.02/DOC-copying.txt": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
     "native/third_party_licenses/texts/7zip-26.02/License.txt": "32369594a3a9f7c643d124035120eaa6a7707e75e57c4386ef509f801447bc49",
     "native/third_party_licenses/texts/boost-1.91.0-LICENSE_1_0.txt": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566",
@@ -78,10 +78,13 @@
     "native/third_party_licenses/texts/crates/projectfluent-fluent-langneg-rs-7fdc5904/LICENSE-MIT": "016fcc02048817d628b04b140c54db290fd9d29a5e8a55b77871194e810716ac",
     "native/third_party_licenses/texts/crates/quickjs-ng-in-rquickjs-sys-0.14.0/LICENSE": "96f73f9d2a16c21a36b418f06073be26e7d6d5e7c1bc99756b21a4f2c74ef171",
     "native/third_party_licenses/texts/crates/redox-os-seahash-3088c5c9/LICENSE": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+    "native/third_party_licenses/texts/crates/rust-bakery-cookie-factory-d36b805d/MIT.txt": "d09216dc1ea5f273997667935a8d6514d80f00b89fb6954ecc3a43e0a6e360de",
     "native/third_party_licenses/texts/crates/rust-windowing-android-ndk-rs-10f2ba38/LICENSE-APACHE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
     "native/third_party_licenses/texts/crates/rust-windowing-android-ndk-rs-10f2ba38/LICENSE-MIT": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1",
     "native/third_party_licenses/texts/crates/rustls-rustls-platform-verifier-252e2516/LICENSE-APACHE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
     "native/third_party_licenses/texts/crates/rustls-rustls-platform-verifier-252e2516/LICENSE-MIT": "1c7cf76689c837a68ed8d704994e52a0f2940c087958f860d17f3186afbdcc0c",
+    "native/third_party_licenses/texts/crates/str4d-rage-be76859e/LICENSE-APACHE": "3708458dee7f359ac6c9c5558023ed481be87e5372c43ebd7f2ca7ad23c12026",
+    "native/third_party_licenses/texts/crates/str4d-rage-be76859e/LICENSE-MIT": "fe56c030c2d8c3404a37fe711cebb27ebea13d0aacf7e3524db4198335ad8cd1",
     "native/third_party_licenses/texts/crates/zbraniecki-pluralrules-d0715d5b/intl_pluralrules/LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
     "native/third_party_licenses/texts/crates/zbraniecki-pluralrules-d0715d5b/intl_pluralrules/LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
     "native/third_party_licenses/texts/dvd/libdvdcss-1.6.0-COPYING": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
@@ -389,6 +392,7 @@
         "csv-core",
         "memchr",
         "same-file",
+        "walkdir",
         "winapi-util"
       ]
     },
@@ -404,6 +408,12 @@
         "opus",
         "Opus",
         "Opus (in WebRTC)"
+      ]
+    },
+    {
+      "file": "02168781a5b59970.txt",
+      "packages": [
+        "p384"
       ]
     },
     {
@@ -461,6 +471,7 @@
       "packages": [
         "dispatch2",
         "htmlescape",
+        "io_tee",
         "objc2-core-foundation",
         "objc2-core-wlan",
         "objc2-security",
@@ -487,6 +498,14 @@
       ]
     },
     {
+      "file": "083cb05a34eb9c78.txt",
+      "packages": [
+        "shake",
+        "sponge-cursor",
+        "turboshake"
+      ]
+    },
+    {
       "file": "0884e92e74c08412.txt",
       "packages": [
         "lofty",
@@ -498,6 +517,12 @@
       "packages": [
         "freetype",
         "FreeType"
+      ]
+    },
+    {
+      "file": "0967d697f9129783.txt",
+      "packages": [
+        "hpke"
       ]
     },
     {
@@ -631,7 +656,8 @@
         "byteorder-lite",
         "csv",
         "csv-core",
-        "memchr"
+        "memchr",
+        "walkdir"
       ]
     },
     {
@@ -672,6 +698,12 @@
       ]
     },
     {
+      "file": "1264c45618bccf48.txt",
+      "packages": [
+        "secrecy"
+      ]
+    },
+    {
       "file": "129e8edef29e9abc.txt",
       "packages": [
         "zstd"
@@ -687,6 +719,8 @@
       "file": "143368af9701a24e.txt",
       "packages": [
         "addr",
+        "age",
+        "age-core",
         "arc-swap",
         "arrayvec",
         "assert_matches",
@@ -1578,6 +1612,12 @@
       ]
     },
     {
+      "file": "4621bda86773a67b.txt",
+      "packages": [
+        "primefield"
+      ]
+    },
+    {
       "file": "47674f8b7d98c232.txt",
       "packages": [
         "embedded-io"
@@ -1725,13 +1765,14 @@
         "rars",
         "rustls-platform-verifier",
         "rustls-platform-verifier-android",
+        "secrecy",
         "self_cell",
         "serdect",
         "sevenz-rust2",
         "shaderc",
         "siphasher",
-        "spirv-cross",
         "SPIRV-Cross",
+        "spirv-cross",
         "SPIRV-Tools",
         "static_assertions",
         "SwiftShader (vk_swiftshader.dll)",
@@ -1832,8 +1873,18 @@
       "file": "57a4d75c1d095bb9.txt",
       "packages": [
         "argon2",
+        "crypto-bigint",
         "phc",
+        "scrypt",
+        "sec1",
         "spki"
+      ]
+    },
+    {
+      "file": "57f956f285663050.txt",
+      "packages": [
+        "rust-embed",
+        "rust-embed-utils"
       ]
     },
     {
@@ -1847,6 +1898,12 @@
       "file": "58cc3fc8c6d6cb24.txt",
       "packages": [
         "nghttp3"
+      ]
+    },
+    {
+      "file": "58fb6a6162e28b69.txt",
+      "packages": [
+        "i18n-embed"
       ]
     },
     {
@@ -2001,6 +2058,12 @@
       ]
     },
     {
+      "file": "6462612d92b86138.txt",
+      "packages": [
+        "sha3"
+      ]
+    },
+    {
       "file": "6477f5c0674c89dc.txt",
       "packages": [
         "rav1d"
@@ -2144,13 +2207,19 @@
         "digest",
         "elliptic-curve",
         "ghash",
+        "hkdf",
         "hmac",
         "hybrid-array",
         "inout",
+        "keccak",
         "md-5",
         "md4",
+        "ml-kem",
+        "module-lattice",
         "opaque-debug",
         "p256",
+        "p384",
+        "p521",
         "password-hash",
         "pbkdf2",
         "pem-rfc7468",
@@ -2158,13 +2227,22 @@
         "pkcs8",
         "poly1305",
         "polyval",
+        "primefield",
         "primeorder",
+        "salsa20",
+        "scrypt",
         "sec1",
         "sha1",
         "sha2",
+        "sha3",
+        "shake",
         "signature",
         "spki",
-        "universal-hash"
+        "sponge-cursor",
+        "turboshake",
+        "universal-hash",
+        "wnaf",
+        "x-wing"
       ]
     },
     {
@@ -2184,6 +2262,12 @@
       "packages": [
         "ort",
         "ort-sys"
+      ]
+    },
+    {
+      "file": "6bfc9e0412997fc0.txt",
+      "packages": [
+        "salsa20"
       ]
     },
     {
@@ -2214,6 +2298,12 @@
       "file": "6f58f94baa693514.txt",
       "packages": [
         "ecb"
+      ]
+    },
+    {
+      "file": "6fe6d6a54d019097.txt",
+      "packages": [
+        "x25519-dalek"
       ]
     },
     {
@@ -2448,6 +2538,7 @@
         "csv-core",
         "memchr",
         "same-file",
+        "walkdir",
         "winapi-util"
       ]
     },
@@ -2732,6 +2823,7 @@
     {
       "file": "8c7516d4b27b1e49.txt",
       "packages": [
+        "keccak",
         "zeroize"
       ]
     },
@@ -2930,6 +3022,12 @@
       ]
     },
     {
+      "file": "9877c7b48cde1462.txt",
+      "packages": [
+        "bech32"
+      ]
+    },
+    {
       "file": "99272c55f3dcfa07.txt",
       "packages": [
         "pcre2"
@@ -3074,6 +3172,12 @@
       ]
     },
     {
+      "file": "a84d077b0e89c932.txt",
+      "packages": [
+        "hpke"
+      ]
+    },
+    {
       "file": "a89137c40f91e102.txt",
       "packages": [
         "igd-next"
@@ -3215,6 +3319,7 @@
         "block2",
         "dispatch2",
         "htmlescape",
+        "io_tee",
         "objc2",
         "objc2-core-foundation",
         "objc2-core-wlan",
@@ -3529,6 +3634,12 @@
       ]
     },
     {
+      "file": "c1c9d5ca65122bab.txt",
+      "packages": [
+        "wnaf"
+      ]
+    },
+    {
       "file": "c2732c8e1401812c.txt",
       "packages": [
         "D3DCompiler (d3dcompiler_47.dll)"
@@ -3765,6 +3876,20 @@
       ]
     },
     {
+      "file": "d09216dc1ea5f273.txt",
+      "packages": [
+        "cookie-factory"
+      ]
+    },
+    {
+      "file": "d0fb27c23e807f1f.txt",
+      "packages": [
+        "ml-kem",
+        "module-lattice",
+        "x-wing"
+      ]
+    },
+    {
       "file": "d1a664187bf61b2e.txt",
       "packages": [
         "netlink-packet-route"
@@ -3784,6 +3909,12 @@
       ]
     },
     {
+      "file": "d288f9c9b4590446.txt",
+      "packages": [
+        "hkdf"
+      ]
+    },
+    {
       "file": "d2ab5758336489da.txt",
       "packages": [
         "libogg"
@@ -3792,7 +3923,8 @@
     {
       "file": "d2e7ec5355c96eea.txt",
       "packages": [
-        "crypto-common"
+        "crypto-common",
+        "kem"
       ]
     },
     {
@@ -3874,6 +4006,9 @@
     {
       "file": "d8c4ab431f20da84.txt",
       "packages": [
+        "elliptic-curve",
+        "p256",
+        "p521",
         "password-hash"
       ]
     },
@@ -4212,6 +4347,12 @@
       ]
     },
     {
+      "file": "f25e815326bb6e7e.txt",
+      "packages": [
+        "kem"
+      ]
+    },
+    {
       "file": "f367c1b8e1aa2624.txt",
       "packages": [
         "icu_collections",
@@ -4366,6 +4507,13 @@
       "file": "fdb762390f5f85fd.txt",
       "packages": [
         "libcaca"
+      ]
+    },
+    {
+      "file": "fe56c030c2d8c340.txt",
+      "packages": [
+        "age",
+        "age-core"
       ]
     },
     {
@@ -4546,6 +4694,36 @@
         "6aed14a798714567.txt",
         "3c0dfa33fd2e6976.txt"
       ]
+    },
+    {
+      "name": "age",
+      "version": "0.13.0",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "upstream",
+      "texts": [
+        "143368af9701a24e.txt",
+        "fe56c030c2d8c340.txt"
+      ],
+      "note": "crate 包内没有许可文件；原文取自上游 https://github.com/str4d/rage/tree/be76859e15521b697a69a22db6dd6253027a9fc0。age lives in the age/ subdirectory of the rage repo and its crate ships no license file; the repo-root LICENSE-APACHE / LICENSE-MIT at the .cargo_vcs_info.json commit cover the workspace (MIT OR Apache-2.0)"
+    },
+    {
+      "name": "age-core",
+      "version": "0.13.0",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "upstream",
+      "texts": [
+        "143368af9701a24e.txt",
+        "fe56c030c2d8c340.txt"
+      ],
+      "note": "crate 包内没有许可文件；原文取自上游 https://github.com/str4d/rage/tree/be76859e15521b697a69a22db6dd6253027a9fc0。age-core lives in the age-core/ subdirectory of the rage repo (same commit as age 0.13.0); the repo-root license files cover it"
     },
     {
       "name": "aho-corasick",
@@ -4748,6 +4926,19 @@
       "origin": [
         "fushi_ios_umbrella",
         "fushi_p2p"
+      ],
+      "textSource": "package",
+      "texts": [
+        "143368af9701a24e.txt",
+        "ff3f1cd12af8866d.txt"
+      ]
+    },
+    {
+      "name": "arc-swap",
+      "version": "1.9.5",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_fsrs"
       ],
       "textSource": "package",
       "texts": [
@@ -4979,6 +5170,7 @@
       "version": "1.0.0",
       "license": "Apache-2.0 OR MIT",
       "origin": [
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -5010,6 +5202,7 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_anki_sync",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -5035,6 +5228,19 @@
       "texts": [
         "6aed14a798714567.txt",
         "2d1c57bff28344b9.txt"
+      ]
+    },
+    {
+      "name": "bech32",
+      "version": "0.12.0",
+      "license": "MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "9877c7b48cde1462.txt"
       ]
     },
     {
@@ -5785,6 +5991,20 @@
       ]
     },
     {
+      "name": "cookie-factory",
+      "version": "0.3.3",
+      "license": "MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "upstream",
+      "texts": [
+        "d09216dc1ea5f273.txt"
+      ],
+      "note": "crate 包内没有许可文件；原文取自上游 https://github.com/rust-bakery/cookie-factory/tree/d36b805dbd7dd65f2df947235c5bcc573afe2c76。The crate ships no license file; upstream uses REUSE (.reuse/dep5: Files: * Copyright 2017-2023 Geoffroy Couprie, License: MIT) with the text in LICENSES/MIT.txt at the .cargo_vcs_info.json commit"
+    },
+    {
       "name": "cordyceps",
       "version": "0.3.5",
       "license": "MIT",
@@ -5868,6 +6088,7 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_compute",
+        "fushi_fsrs",
         "fushi_ios_umbrella"
       ],
       "textSource": "package",
@@ -6060,6 +6281,20 @@
       ]
     },
     {
+      "name": "crypto-bigint",
+      "version": "0.7.12",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "57a4d75c1d095bb9.txt"
+      ]
+    },
+    {
       "name": "crypto-common",
       "version": "0.1.7",
       "license": "MIT OR Apache-2.0",
@@ -6167,21 +6402,7 @@
       "version": "0.4.2",
       "license": "Apache-2.0 OR MIT",
       "origin": [
-        "fushi_ios_umbrella",
         "fushi_p2p"
-      ],
-      "textSource": "package",
-      "texts": [
-        "50e6751797c50ded.txt",
-        "91585c36e4fb9ab4.txt"
-      ]
-    },
-    {
-      "name": "ctutils",
-      "version": "0.4.5",
-      "license": "Apache-2.0 OR MIT",
-      "origin": [
-        "fushi_fsrs"
       ],
       "textSource": "package",
       "texts": [
@@ -6195,6 +6416,20 @@
       "license": "Apache-2.0 OR MIT",
       "origin": [
         "fushi_compute"
+      ],
+      "textSource": "package",
+      "texts": [
+        "50e6751797c50ded.txt",
+        "91585c36e4fb9ab4.txt"
+      ]
+    },
+    {
+      "name": "ctutils",
+      "version": "0.4.9",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
       ],
       "textSource": "package",
       "texts": [
@@ -6383,6 +6618,19 @@
       "origin": [
         "fushi_ios_umbrella",
         "fushi_p2p"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "73b9dc2e79c73089.txt"
+      ]
+    },
+    {
+      "name": "der",
+      "version": "0.8.3",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs"
       ],
       "textSource": "package",
       "texts": [
@@ -6766,6 +7014,20 @@
       ]
     },
     {
+      "name": "elliptic-curve",
+      "version": "0.14.3",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "d8c4ab431f20da84.txt"
+      ]
+    },
+    {
       "name": "embedded-io",
       "version": "0.4.0",
       "license": "MIT OR Apache-2.0",
@@ -7042,6 +7304,20 @@
       ]
     },
     {
+      "name": "ff",
+      "version": "0.14.0",
+      "license": "MIT/Apache-2.0",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "143368af9701a24e.txt",
+        "8d0c1d1d4b2bebf5.txt"
+      ]
+    },
+    {
       "name": "FFmpeg",
       "version": "9.0.1 (n9.0.1 + Fushi patches 0001-0004, tool/ffmpeg-unified)",
       "license": "GPL-3.0-or-later",
@@ -7178,7 +7454,9 @@
       "version": "0.17.0",
       "license": "Apache-2.0 OR MIT",
       "origin": [
-        "fushi_anki_sync"
+        "fushi_anki_sync",
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
       ],
       "textSource": "package",
       "texts": [
@@ -7191,7 +7469,9 @@
       "version": "0.16.0",
       "license": "Apache-2.0 OR MIT",
       "origin": [
-        "fushi_anki_sync"
+        "fushi_anki_sync",
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
       ],
       "textSource": "package",
       "texts": [
@@ -7204,7 +7484,9 @@
       "version": "0.13.1",
       "license": "Apache-2.0 OR MIT",
       "origin": [
-        "fushi_anki_sync"
+        "fushi_anki_sync",
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
       ],
       "textSource": "upstream",
       "texts": [
@@ -7218,7 +7500,9 @@
       "version": "0.12.0",
       "license": "Apache-2.0 OR MIT",
       "origin": [
-        "fushi_anki_sync"
+        "fushi_anki_sync",
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
       ],
       "textSource": "package",
       "texts": [
@@ -7457,6 +7741,7 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_anki_sync",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -7485,6 +7770,7 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_anki_sync",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -7500,6 +7786,7 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_anki_sync",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -7515,6 +7802,7 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_anki_sync",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -7530,6 +7818,7 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_anki_sync",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -7560,6 +7849,7 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_anki_sync",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -7575,6 +7865,7 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_anki_sync",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -7590,6 +7881,7 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_anki_sync",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -7914,6 +8206,21 @@
       ]
     },
     {
+      "name": "group",
+      "version": "0.14.0",
+      "license": "MIT/Apache-2.0",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "7429802d3e67e330.txt",
+        "143368af9701a24e.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
       "name": "gsm",
       "version": "1.0.24",
       "license": "TU-Berlin-1.0",
@@ -8128,6 +8435,20 @@
       "note": "DLLs: libhwy.dll."
     },
     {
+      "name": "hkdf",
+      "version": "0.13.0",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "d288f9c9b4590446.txt"
+      ]
+    },
+    {
       "name": "hmac",
       "version": "0.12.1",
       "license": "MIT OR Apache-2.0",
@@ -8149,6 +8470,7 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_compute",
+        "fushi_fsrs",
         "fushi_ios_umbrella"
       ],
       "textSource": "package",
@@ -8176,6 +8498,20 @@
         "linux"
       ],
       "note": "Upstream of the dictionary engine (deep fork). Text: upstream LICENSE."
+    },
+    {
+      "name": "hpke",
+      "version": "0.15.2",
+      "license": "MIT/Apache-2.0",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "a84d077b0e89c932.txt",
+        "0967d697f9129783.txt"
+      ]
     },
     {
       "name": "html-escape",
@@ -8364,6 +8700,19 @@
       "textSource": "package",
       "texts": [
         "9e0a97848ea543ae.txt"
+      ]
+    },
+    {
+      "name": "i18n-embed",
+      "version": "0.16.0",
+      "license": "MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "58fb6a6162e28b69.txt"
       ]
     },
     {
@@ -8741,7 +9090,9 @@
       "version": "0.5.3",
       "license": "Apache-2.0 OR MIT",
       "origin": [
-        "fushi_anki_sync"
+        "fushi_anki_sync",
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
       ],
       "textSource": "package",
       "texts": [
@@ -8754,7 +9105,9 @@
       "version": "7.0.2",
       "license": "Apache-2.0/MIT",
       "origin": [
-        "fushi_anki_sync"
+        "fushi_anki_sync",
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
       ],
       "textSource": "upstream",
       "texts": [
@@ -8762,6 +9115,21 @@
         "23f18e03dc49df91.txt"
       ],
       "note": "crate 包内没有许可文件；原文取自上游 https://github.com/zbraniecki/pluralrules/tree/d0715d5b7cca72e228d6e6c4de154bd30dfdd06a"
+    },
+    {
+      "name": "io_tee",
+      "version": "0.1.1",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "spdx",
+      "texts": [
+        "b05785f9f18e6716.txt",
+        "074e6e32c86a4c0e.txt"
+      ],
+      "note": "Upstream has never had a license file (the repository holds only .gitignore, Cargo.toml, README.md and src/ at every commit); README and Cargo.toml state MIT OR Apache-2.0 and Cargo.toml lists no authors, so no copyright line exists to copy。附 MIT OR Apache-2.0 的 SPDX 标准正文；crate 作者："
     },
     {
       "name": "ipconfig",
@@ -9010,6 +9378,34 @@
         "linux"
       ],
       "note": "Variant-kanji table generated into fushidicts_src/text_processor/kanji_standardization_data.*."
+    },
+    {
+      "name": "keccak",
+      "version": "0.2.2",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "8c7516d4b27b1e49.txt"
+      ]
+    },
+    {
+      "name": "kem",
+      "version": "0.3.0",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "f25e815326bb6e7e.txt",
+        "d2e7ec5355c96eea.txt"
+      ]
     },
     {
       "name": "lame",
@@ -10426,6 +10822,7 @@
       "origin": [
         "fushi_anki_sync",
         "fushi_compute",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_web_core"
       ],
@@ -10472,6 +10869,7 @@
       "version": "0.4.35",
       "license": "MIT OR Apache-2.0",
       "origin": [
+        "fushi_fsrs",
         "fushi_shell_thumbs"
       ],
       "textSource": "package",
@@ -10864,6 +11262,34 @@
       "textSource": "package",
       "texts": [
         "07919255c7e04793.txt"
+      ]
+    },
+    {
+      "name": "ml-kem",
+      "version": "0.3.7",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "d0fb27c23e807f1f.txt"
+      ]
+    },
+    {
+      "name": "module-lattice",
+      "version": "0.2.6",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "d0fb27c23e807f1f.txt"
       ]
     },
     {
@@ -11296,6 +11722,7 @@
       "license": "MIT",
       "origin": [
         "fushi_anki_sync",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_web_core"
       ],
@@ -12044,6 +12471,48 @@
       ]
     },
     {
+      "name": "p256",
+      "version": "0.14.0",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "d8c4ab431f20da84.txt"
+      ]
+    },
+    {
+      "name": "p384",
+      "version": "0.14.0",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "02168781a5b59970.txt"
+      ]
+    },
+    {
+      "name": "p521",
+      "version": "0.14.1",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "d8c4ab431f20da84.txt"
+      ]
+    },
+    {
       "name": "papaya",
       "version": "0.2.5",
       "license": "MIT",
@@ -12078,6 +12547,7 @@
       "origin": [
         "fushi_anki_sync",
         "fushi_compute",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_web_core"
       ],
@@ -12094,6 +12564,7 @@
       "origin": [
         "fushi_anki_sync",
         "fushi_compute",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_web_core"
       ],
@@ -12149,6 +12620,7 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_compute",
+        "fushi_fsrs",
         "fushi_ios_umbrella"
       ],
       "textSource": "package",
@@ -12431,6 +12903,19 @@
       ]
     },
     {
+      "name": "pin-project",
+      "version": "1.2.0",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs"
+      ],
+      "textSource": "package",
+      "texts": [
+        "bb28c48e3e078166.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
       "name": "pin-project-lite",
       "version": "0.2.17",
       "license": "Apache-2.0 OR MIT",
@@ -12459,6 +12944,19 @@
       ]
     },
     {
+      "name": "pin-project-lite",
+      "version": "0.2.19",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs"
+      ],
+      "textSource": "package",
+      "texts": [
+        "bb28c48e3e078166.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
       "name": "pkcs8",
       "version": "0.10.2",
       "license": "Apache-2.0 OR MIT",
@@ -12478,6 +12976,7 @@
       "version": "0.11.0",
       "license": "Apache-2.0 OR MIT",
       "origin": [
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -12675,11 +13174,39 @@
       ]
     },
     {
+      "name": "primefield",
+      "version": "0.14.0",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "4621bda86773a67b.txt"
+      ]
+    },
+    {
       "name": "primeorder",
       "version": "0.13.6",
       "license": "Apache-2.0 OR MIT",
       "origin": [
         "fushi_compute",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "233b95ccbf90dc67.txt"
+      ]
+    },
+    {
+      "name": "primeorder",
+      "version": "0.14.0",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
         "fushi_ios_umbrella"
       ],
       "textSource": "package",
@@ -13344,6 +13871,32 @@
       ]
     },
     {
+      "name": "rust-embed",
+      "version": "8.14.0",
+      "license": "MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "57f956f285663050.txt"
+      ]
+    },
+    {
+      "name": "rust-embed-utils",
+      "version": "8.14.0",
+      "license": "MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "57f956f285663050.txt"
+      ]
+    },
+    {
       "name": "rustc-hash",
       "version": "2.1.3",
       "license": "Apache-2.0 OR MIT",
@@ -13352,6 +13905,19 @@
         "fushi_ios_umbrella",
         "fushi_p2p",
         "fushi_web_core"
+      ],
+      "textSource": "package",
+      "texts": [
+        "b30df9a48463d1c9.txt",
+        "23f18e03dc49df91.txt"
+      ]
+    },
+    {
+      "name": "rustc-hash",
+      "version": "2.1.4",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs"
       ],
       "textSource": "package",
       "texts": [
@@ -13566,11 +14132,27 @@
       ]
     },
     {
+      "name": "salsa20",
+      "version": "0.11.0",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "6bfc9e0412997fc0.txt"
+      ]
+    },
+    {
       "name": "same-file",
       "version": "1.0.6",
       "license": "Unlicense/MIT",
       "origin": [
-        "fushi_anki_sync"
+        "fushi_anki_sync",
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
       ],
       "textSource": "package",
       "texts": [
@@ -13599,6 +14181,7 @@
       "origin": [
         "fushi_anki_sync",
         "fushi_compute",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_music",
         "fushi_web_core"
@@ -13607,6 +14190,20 @@
       "texts": [
         "143368af9701a24e.txt",
         "fb77f0a9c53e473a.txt"
+      ]
+    },
+    {
+      "name": "scrypt",
+      "version": "0.12.0",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "57a4d75c1d095bb9.txt"
       ]
     },
     {
@@ -13635,6 +14232,34 @@
       "texts": [
         "6aed14a798714567.txt",
         "4a883ecc3bb1010f.txt"
+      ]
+    },
+    {
+      "name": "sec1",
+      "version": "0.8.1",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "57a4d75c1d095bb9.txt"
+      ]
+    },
+    {
+      "name": "secrecy",
+      "version": "0.10.3",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "50e6751797c50ded.txt",
+        "1264c45618bccf48.txt"
       ]
     },
     {
@@ -13699,7 +14324,9 @@
       "version": "1.3.0",
       "license": "Apache-2.0 OR GPL-2.0-only",
       "origin": [
-        "fushi_anki_sync"
+        "fushi_anki_sync",
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
       ],
       "textSource": "package",
       "texts": [
@@ -13993,6 +14620,20 @@
       ]
     },
     {
+      "name": "sha3",
+      "version": "0.12.0",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "6462612d92b86138.txt"
+      ]
+    },
+    {
       "name": "shaderc",
       "version": "2026.3",
       "license": "Apache-2.0",
@@ -14024,6 +14665,20 @@
         "windows"
       ],
       "note": "Statically linked into libplacebo-360.dll."
+    },
+    {
+      "name": "shake",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "083cb05a34eb9c78.txt"
+      ]
     },
     {
       "name": "sharded-slab",
@@ -14165,6 +14820,7 @@
       "license": "MIT",
       "origin": [
         "fushi_anki_sync",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p"
       ],
@@ -14404,6 +15060,33 @@
       "texts": [
         "6aed14a798714567.txt",
         "57a4d75c1d095bb9.txt"
+      ]
+    },
+    {
+      "name": "spki",
+      "version": "0.8.1",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "57a4d75c1d095bb9.txt"
+      ]
+    },
+    {
+      "name": "sponge-cursor",
+      "version": "0.1.0",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "083cb05a34eb9c78.txt"
       ]
     },
     {
@@ -14724,6 +15407,7 @@
       "version": "1.0.69",
       "license": "MIT OR Apache-2.0",
       "origin": [
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p",
         "fushi_web_core"
@@ -14740,6 +15424,7 @@
       "license": "MIT OR Apache-2.0",
       "origin": [
         "fushi_anki_sync",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_p2p",
         "fushi_web_core"
@@ -14827,6 +15512,7 @@
       "version": "0.8.5",
       "license": "Unicode-3.0",
       "origin": [
+        "fushi_fsrs",
         "fushi_music"
       ],
       "textSource": "package",
@@ -15084,6 +15770,20 @@
       ]
     },
     {
+      "name": "turboshake",
+      "version": "0.7.1",
+      "license": "MIT OR Apache-2.0",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "083cb05a34eb9c78.txt"
+      ]
+    },
+    {
       "name": "twox-hash",
       "version": "2.1.5",
       "license": "MIT",
@@ -15101,7 +15801,9 @@
       "version": "0.5.1",
       "license": "MIT/Apache-2.0",
       "origin": [
-        "fushi_anki_sync"
+        "fushi_anki_sync",
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
       ],
       "textSource": "package",
       "texts": [
@@ -15210,7 +15912,9 @@
       "version": "0.9.6",
       "license": "MIT OR Apache-2.0",
       "origin": [
-        "fushi_anki_sync"
+        "fushi_anki_sync",
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
       ],
       "textSource": "package",
       "texts": [
@@ -15223,7 +15927,9 @@
       "version": "0.9.6",
       "license": "MIT OR Apache-2.0",
       "origin": [
-        "fushi_anki_sync"
+        "fushi_anki_sync",
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
       ],
       "textSource": "package",
       "texts": [
@@ -15534,6 +16240,34 @@
       "note": "Revision inferred."
     },
     {
+      "name": "walkdir",
+      "version": "2.5.0",
+      "license": "Unlicense/MIT",
+      "origin": [
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "01c266bced4a434d.txt",
+        "0f96a83840e146e4.txt",
+        "7e12e5df4bae12cb.txt"
+      ]
+    },
+    {
+      "name": "walkdir",
+      "version": "2.5.1",
+      "license": "Unlicense/MIT",
+      "origin": [
+        "fushi_fsrs"
+      ],
+      "textSource": "package",
+      "texts": [
+        "01c266bced4a434d.txt",
+        "0f96a83840e146e4.txt",
+        "7e12e5df4bae12cb.txt"
+      ]
+    },
+    {
       "name": "want",
       "version": "0.3.1",
       "license": "MIT",
@@ -15690,7 +16424,8 @@
       "version": "0.1.11",
       "license": "Unlicense OR MIT",
       "origin": [
-        "fushi_anki_sync"
+        "fushi_anki_sync",
+        "fushi_fsrs"
       ],
       "textSource": "package",
       "texts": [
@@ -15846,6 +16581,7 @@
       "origin": [
         "fushi_anki_sync",
         "fushi_compute",
+        "fushi_fsrs",
         "fushi_music",
         "fushi_p2p",
         "fushi_shell_thumbs",
@@ -15975,6 +16711,7 @@
       "origin": [
         "fushi_anki_sync",
         "fushi_compute",
+        "fushi_fsrs",
         "fushi_music",
         "fushi_p2p"
       ],
@@ -16051,6 +16788,20 @@
       ]
     },
     {
+      "name": "wnaf",
+      "version": "0.14.1",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "c1c9d5ca65122bab.txt"
+      ]
+    },
+    {
       "name": "writeable",
       "version": "0.6.4",
       "license": "Unicode-3.0",
@@ -16064,6 +16815,33 @@
       "textSource": "package",
       "texts": [
         "f367c1b8e1aa2624.txt"
+      ]
+    },
+    {
+      "name": "x-wing",
+      "version": "0.1.1",
+      "license": "Apache-2.0 OR MIT",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6aed14a798714567.txt",
+        "d0fb27c23e807f1f.txt"
+      ]
+    },
+    {
+      "name": "x25519-dalek",
+      "version": "3.0.0",
+      "license": "BSD-3-Clause",
+      "origin": [
+        "fushi_fsrs",
+        "fushi_ios_umbrella"
+      ],
+      "textSource": "package",
+      "texts": [
+        "6fe6d6a54d019097.txt"
       ]
     },
     {
@@ -16283,6 +17061,7 @@
       "license": "Unicode-3.0",
       "origin": [
         "fushi_anki_sync",
+        "fushi_fsrs",
         "fushi_ios_umbrella",
         "fushi_music",
         "fushi_p2p",
@@ -16359,6 +17138,7 @@
       "version": "0.11.9",
       "license": "Unicode-3.0",
       "origin": [
+        "fushi_fsrs",
         "fushi_music"
       ],
       "textSource": "package",

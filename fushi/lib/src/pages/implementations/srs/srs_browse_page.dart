@@ -1328,6 +1328,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
     SrsBrowseBatchAction.toggleSuspend,
     SrsBrowseBatchAction.toggleBury,
     SrsBrowseBatchAction.flag,
+    SrsBrowseBatchAction.excludeDonation,
     SrsBrowseBatchAction.move,
     SrsBrowseBatchAction.addTags,
     SrsBrowseBatchAction.removeTags,
@@ -1402,6 +1403,8 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
       case SrsBrowseBatchAction.toggleBury:
         final bool bury = !targets.allBuried;
         run = () => srsBatchSetBuried(store, cardIds, buried: bury);
+      case SrsBrowseBatchAction.excludeDonation:
+        run = () => srsBatchExcludeFromDonation(store, cardIds);
       case SrsBrowseBatchAction.flag:
         final Set<int> flags = targets.flags;
         final int? flag = await _focusOwnership.guardOverlay(

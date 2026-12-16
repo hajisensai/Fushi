@@ -397,7 +397,10 @@ pub const RULES_KEY: &str = "cacheRules";
 /// - 10（BUG-6145）：每个笔记类型记下它的缓存签名（[TYPE_SIG_PREFIX]，`caches.rs` `TypeInfo::cache_signature`），改笔记
 ///   类型时签名没变就不重算这一类的笔记，只有笔记部分变了只重算笔记行里由类型派生的列（[Index::refresh_note_keys]）。
 ///   缓存行一行没变，按 9 物化的库只差这几条签名（就地升级见 [IN_PLACE_UPGRADES]）。
-pub const CACHE_RULES: i64 = 10;
+/// - 11（查词事件，docs/specs/2026-12-11-srs-rwkv-content-lookup.md）：派生层多了 `lookup_ix`（种类 16 `Lookup` 的投影）。
+///   不认识种类 16 的旧版本把别的设备写的查词原样存在真相里、没投影；按 10 物化的库要从真相补上（就地升级见
+///   [IN_PLACE_UPGRADES]）。缓存行一行不变。
+pub const CACHE_RULES: i64 = 11;
 
 /// 从上一版就地升到这一版要做的事（[IN_PLACE_UPGRADES]）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,6 +417,8 @@ pub enum InPlaceStep {
     /// 只多了笔记类型的缓存签名（BUG-6145）：按此刻的笔记类型写下全部签名（[Index::write_type_signatures]），缓存行
     /// 不动。
     TypeSignatures,
+    /// 只多了派生表 `lookup_ix`（查词事件）：真相里已有的种类 16 补进来（[Index::fill_lookups]），别的派生行与缓存行不变。
+    LookupFill,
 }
 
 /// 能就地升级的修订：`(修订号, 从上一版升到它要做的事)`，修订号严格递增（BUG-5547 / BUG-5881 / BUG-5943 / BUG-6145）。
@@ -427,6 +432,7 @@ pub const IN_PLACE_UPGRADES: &[(i64, InPlaceStep)] = &[
     (8, InPlaceStep::DeletedPending),
     (9, InPlaceStep::WordField),
     (10, InPlaceStep::TypeSignatures),
+    (11, InPlaceStep::LookupFill),
 ];
 
 /// 从库里记的修订号 [from] 升到 [CACHE_RULES] 的就地升级步骤；有一版不在 [IN_PLACE_UPGRADES] 里（或 [from] 不比当前
@@ -3880,20 +3886,23 @@ mod tests {
             let want = type_sigs(t, col);
             assert_eq!(want.len(), 1);
             let notes = rows(t.conn(), "SELECT * FROM notes");
-            t.tx(|t| {
-                t.conn().execute(CLEAR_TYPE_SIGS_SQL, [col]).unwrap();
-                t.set_derive_cfg(col, RULES_KEY, Some("9"))
-            })
-            .unwrap();
-            let v = t.tx(|t| cache_config_set(t, col, &caches)).unwrap();
-            assert_eq!(v, json!({"changed": false}));
-            assert_eq!(
-                t.derive_cfg(col, RULES_KEY).unwrap(),
-                Some(CACHE_RULES.to_string())
-            );
-            assert_eq!(type_sigs(t, col), want);
-            assert_eq!(rows(t.conn(), "SELECT * FROM notes"), notes);
-            assert_rebuild_is_identity_with_sigs(t, col);
+            // 旧查词分支同样记作 10，却还没有签名。两条升级路径都应刷新签名。
+            for previous in ["9", "10"] {
+                t.tx(|t| {
+                    t.conn().execute(CLEAR_TYPE_SIGS_SQL, [col]).unwrap();
+                    t.set_derive_cfg(col, RULES_KEY, Some(previous))
+                })
+                .unwrap();
+                let v = t.tx(|t| cache_config_set(t, col, &caches)).unwrap();
+                assert_eq!(v, json!({"changed": false}));
+                assert_eq!(
+                    t.derive_cfg(col, RULES_KEY).unwrap(),
+                    Some(CACHE_RULES.to_string())
+                );
+                assert_eq!(type_sigs(t, col), want);
+                assert_eq!(rows(t.conn(), "SELECT * FROM notes"), notes);
+                assert_rebuild_is_identity_with_sigs(t, col);
+            }
             let k = format!("fieldDef/{}", id(0x42).text());
             assert_eq!(
                 nt_step(t, col, 1, &k, json!({"name": "Extra", "ord": 1})),
@@ -4659,7 +4668,7 @@ mod tests {
             );
         }
         // 不在日志排序键上的修订（各自由对应模块的测试钉口径）：(说明, 修订号)。
-        const ELSEWHERE: [(&str, i64); 7] = [
+        const ELSEWHERE: [(&str, i64); 8] = [
             (
                 "改名写入者的旧上下文只换到归回上界（class.rs 的 bounded_writer_rename_* 测试）",
                 4,
@@ -4687,6 +4696,10 @@ mod tests {
             (
                 "笔记类型的缓存签名（本文件 note_type_edits_that_leave_every_row_alone_* / type_signatures_are_written_in_place_* 测试）",
                 10,
+            ),
+            (
+                "查词事件物化进 lookup_ix（cmd/lookups_tests.rs 的 an_old_reader_library_fills_lookups_in_place_on_open）",
+                11,
             ),
         ];
         let latest = table
@@ -4719,23 +4732,33 @@ mod tests {
         assert_eq!(in_place_path(CACHE_RULES), None, "已是当前");
         assert_eq!(in_place_path(CACHE_RULES + 1), None, "比当前新");
         assert_eq!(
+            in_place_path(10),
+            Some(vec![InPlaceStep::LookupFill]),
+            "10 → 11 补查词投影并刷新签名"
+        );
+        assert_eq!(
             in_place_path(9),
-            Some(vec![InPlaceStep::TypeSignatures]),
-            "9 → 10 只写笔记类型签名"
+            Some(vec![InPlaceStep::TypeSignatures, InPlaceStep::LookupFill]),
+            "9 → 11 写签名并补查词投影"
         );
         assert_eq!(
             in_place_path(8),
-            Some(vec![InPlaceStep::WordField, InPlaceStep::TypeSignatures]),
-            "8 → 10 重算笔记行的词条键、写签名"
+            Some(vec![
+                InPlaceStep::WordField,
+                InPlaceStep::TypeSignatures,
+                InPlaceStep::LookupFill
+            ]),
+            "8 → 11 重算笔记行的词条键、写签名并补查词投影"
         );
         assert_eq!(
             in_place_path(7),
             Some(vec![
                 InPlaceStep::DeletedPending,
                 InPlaceStep::WordField,
-                InPlaceStep::TypeSignatures
+                InPlaceStep::TypeSignatures,
+                InPlaceStep::LookupFill
             ]),
-            "7 → 10 三步都就地"
+            "7 → 11 四步都就地"
         );
         assert_eq!(
             in_place_path(6),
@@ -4743,9 +4766,10 @@ mod tests {
                 InPlaceStep::RwkvLastFill,
                 InPlaceStep::DeletedPending,
                 InPlaceStep::WordField,
-                InPlaceStep::TypeSignatures
+                InPlaceStep::TypeSignatures,
+                InPlaceStep::LookupFill
             ]),
-            "6 → 10 四步都就地"
+            "6 → 11 五步都就地"
         );
         assert_eq!(in_place_path(5), None, "6 不是就地升级来的：整层重建");
         assert_eq!(in_place_path(0), None);

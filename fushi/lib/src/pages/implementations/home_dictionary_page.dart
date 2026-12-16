@@ -90,6 +90,8 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
 
 /// 测试可见的查词状态探针：让 widget 行为测试直接断言「查词后 _isSearching 已复位」
 /// 与「_loadMore 不再被永久阻塞」，从而钉住 [TODO-555] 的回归不变量
@@ -208,6 +210,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 首页查词不属于任何功能模块：停靠与制卡后行为都听查词那一行。
   @override
   ModuleId? get lookupHostModule => null;
+
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.global;
 
   /// 首页查词没有自己的播放，查词不按住任何东西，没有暂停标记可撤。
   @override
@@ -421,6 +426,53 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   Timer? _debounceTimer;
   String _sourceLookupText = '';
   int _searchGeneration = 0;
+
+  /// 结果区的查词事件（spec 2026-12-11「实现契约 B」）。结果区不是弹窗：输入框边打边查的中间结果不算一次查词，
+  /// 与查词历史同一个判据——用户「定下」的结果才算（显式查词 / 回车 / 失焦提交 / 源文本条点字 / 点开历史），
+  /// 从定下那一刻起到换词 / 清空 / 离屏（tab 切走、被整页盖住）为止是这一次查词。
+  final LookupEventSessionSet<int> _resultLookupEvents =
+      LookupEventSessionSet<int>();
+
+  /// 结果区「一次查词」的序号：顶层查词 / 扫描查词 / 点开历史各 +1，「加载更多」不变（同一次查词变长）。
+  int _resultLookupSeq = 0;
+
+  /// 已定下的那次查词的序号（见 [_resultLookupEvents]）。
+  int _resultLookupConfirmed = -1;
+
+  /// 因离屏结束的那次查词的序号：回到屏上不再算一次新查词。
+  int _resultLookupRetired = -1;
+
+  /// 结果区此刻在不在屏上（保活 tab 切走 / 被不透明路由盖住时宿主的 [TickerMode] 关闭）。由
+  /// [didChangeDependencies] 按 [TickerMode] 更新，状态迁移（[_confirmResultLookup]）直接用它同步，不经重建。
+  bool _resultOnScreen = true;
+
+  /// 把结果区此刻的状态交给 [_resultLookupEvents]（幂等）。两类触发：状态迁移当场调（定下一次查词：
+  /// [_confirmResultLookup]；可见性变化：[didChangeDependencies]），以及 build 时对齐结果本身的变化（换词 / 清空 /
+  /// 加载更多都在 setState 里改 [_result]）。查词的开始时刻不依赖重建时序。
+  void _syncResultLookupEvents() {
+    // 翻阅层与查词层在同一路由，页面级 TickerMode 看不见两层的交替。
+    // 只记录查词层真正可见的时段，不把翻阅正文的时间算在上一条查词里。
+    final DictBrowseSession? browse = _browseSessionOrNull;
+    final bool lookupVisible = _layoutWide
+        ? DictBrowseSession.lastWideMode == DictionaryPageMode.lookup
+        : browse == null ||
+              (!browse.browseRoot &&
+                  browse.compactDepth == DictBrowseCompactDepth.none);
+    final bool onScreen = _resultOnScreen && lookupVisible;
+    final DictionarySearchResult? result = _result;
+    final int seq = _resultLookupSeq;
+    final bool live =
+        result != null &&
+        seq == _resultLookupConfirmed &&
+        seq != _resultLookupRetired;
+    if (live && !onScreen && _resultLookupEvents.sessionFor(seq) != null) {
+      _resultLookupRetired = seq;
+    }
+    _resultLookupEvents.sync(<LookupEventSurface<int>>[
+      if (live && onScreen && seq != _resultLookupRetired)
+        (key: seq, source: lookupEventSource, result: result),
+    ]);
+  }
 
   /// 拍板台 rf--UcsGta：应用外热键查词开了「抓取上下文」时随请求带来的当前句与前后句
   /// （[DesktopLookupRequest.capturedContext]），以及它对应的源文本。只在源文本条仍是
@@ -790,16 +842,34 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     }
   }
 
+  /// 当前这次查词已定下（见 [_resultLookupEvents]）：当场开始计，不等重建。
+  void _confirmResultLookup() {
+    if (_resultLookupConfirmed == _resultLookupSeq) return;
+    _resultLookupConfirmed = _resultLookupSeq;
+    _syncResultLookupEvents();
+  }
+
+  /// 失焦提交：写查词历史，并把这次结果定为一次查词。
   void _commitHistory() {
-    if (_historyWritten) return;
+    if (!_writeHistory()) return;
+    _confirmResultLookup();
+  }
+
+  /// 把当前结果写进查词历史（已写过 / 没有可写的结果时返回 false）。只写历史，不碰查词事件：销毁时也调它，
+  /// 那时查词事件已经全部结束（[dispose]）。
+  bool _writeHistory() {
+    if (_historyWritten) return false;
     final trimmed = _controller.text.trim();
-    if (trimmed.isEmpty || _result == null || _result!.entries.isEmpty) return;
+    if (trimmed.isEmpty || _result == null || _result!.entries.isEmpty) {
+      return false;
+    }
     _historyWritten = true;
     appModel.mediaHistoryRepo.addToSearchHistory(
       historyKey: mediaType.uniqueKey,
       searchTerm: trimmed,
     );
     appModel.addToDictionaryHistory(result: _result!);
+    return true;
   }
 
   void _onDictionaryEntriesChanged() {
@@ -893,11 +963,13 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   @override
   void dispose() {
+    _resultLookupEvents.endAll();
     _advancedMiningGate.dispose();
     _sourceScrollController.dispose();
     _searchFocusNode.removeListener(_onFocusChanged);
     _imeBinding.detach();
-    _commitHistory();
+    // 销毁只写历史、不再「定下」查词：页面已经没了，这一刻定下的查词停留为零（查词事件上面已全部结束）。
+    _writeHistory();
     _debounceTimer?.cancel();
     _searchFocusNode.dispose();
     _controller.dispose();
@@ -925,6 +997,12 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       this,
       TickerMode.of(context) && sharedLookupPopupOwnerActive,
     );
+    // 结果区离屏 / 回屏是查词事件的状态迁移：当场同步（离屏结束这次查词，回屏不算新的一次）。
+    final bool onScreen = TickerMode.valuesOf(context).enabled;
+    if (onScreen != _resultOnScreen) {
+      _resultOnScreen = onScreen;
+      _syncResultLookupEvents();
+    }
     // 保活 tab 由藏转显：补做「切入查词页」时要做的事——消费切过来之前排入的
     // 待查词（TODO-376）与聚焦请求。本页不保活时这两件事靠每次切入重新挂载、在
     // initState 的后帧回调里做；现在是同一条路换了个触发点。排后帧：外层分区此刻
@@ -1048,6 +1126,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   @override
   Widget build(BuildContext context) {
+    _syncResultLookupEvents();
     // BUG-3685：探针挂在本页路由里，路由被压住 / 回到栈顶时刷新根 Overlay 浮层。
     return LookupOwnerRouteProbe(
       onChanged: _onLookupOwnerRouteChanged,
@@ -1094,6 +1173,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 转成宽屏（旋转 / 拉宽窗口）：推入层清零、宽屏接着翻阅——帧后做，不在 build 里通知。
   void _onLayoutWideChanged(bool wide, {required bool initial}) {
     _layoutWide = wide;
+    _syncResultLookupEvents();
     if (!wide || initial) return;
     final DictBrowseSession? session = _browseSessionOrNull;
     if (session == null ||
@@ -2086,6 +2166,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
   void _showCachedResult(DictionarySearchResult cached) {
     setState(() {
+      // 点开一条历史 = 用户定下的一次查词。
+      _resultLookupConfirmed = ++_resultLookupSeq;
       _result = cached;
       _isSearching = false;
       // Non-empty cache always allows one scroll-to-bottom probe;
@@ -2157,6 +2239,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           _result != null &&
           _result!.entries.isNotEmpty) {
         _historyWritten = true;
+        _confirmResultLookup();
         appModel.mediaHistoryRepo.addToSearchHistory(
           historyKey: mediaType.uniqueKey,
           searchTerm: trimmed,
@@ -2178,6 +2261,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
 
     if (mounted) {
       final int searchGeneration = _mintSearchGeneration();
+      // 「加载更多」是同一次查词变长；其余（顶层 / 扫描查词）是新的一次。
+      if (replaceSourceLookupText || scanAnchor != null) _resultLookupSeq++;
       setState(() {
         _isSearching = true;
         if (replaceSourceLookupText) _sourceLookupText = trimmed;
@@ -2248,6 +2333,8 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       _result = result;
       _allLoaded = !result.truncated;
       if (highlightAnchor != null) _applyScanHighlight(highlightAnchor, result);
+      // 显式查词与源文本条点字是定下的查词（与朗读同一判据）；边打边查的结果等提交。
+      if (autoReadResult) _confirmResultLookup();
 
       if (writeHistory) {
         _historyWritten = true;
@@ -2519,8 +2606,18 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                             // BUG-3216：结果卡制卡补上源文本条那一句作例句（查词页没有书 /
                             // 视频的「当前句」，以前 Sentence 恒空）。只接结果区：浮层里从
                             // 释义点出来的词，源文本那句不是它的语境。
-                            onMineEntry: (Map<String, String> fields) =>
-                                onMineEntry(_withSourceSentence(fields)),
+                            onMineEntry: (Map<String, String> fields) async {
+                              final int lookupSeq = _resultLookupSeq;
+                              final MinePopupResult result = await onMineEntry(
+                                _withSourceSentence(fields),
+                              );
+                              final LookupMinedCard? card = result
+                                  .lookupMinedCard(fields);
+                              if (card != null) {
+                                _resultLookupEvents.noteMined(lookupSeq, card);
+                              }
+                              return result;
+                            },
                             onUpdateEntry:
                                 (
                                   AnkiNoteHandle note,

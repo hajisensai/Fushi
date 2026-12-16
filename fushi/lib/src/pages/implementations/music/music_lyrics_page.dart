@@ -184,6 +184,7 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 part 'music_lyrics_controller_lookup.part.dart';
 part 'music_lyrics_page_apple.part.dart';
 
@@ -1098,6 +1099,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// 模块里，停靠照旧只听总开关。
   @override
   ModuleId? get lookupHostModule => ModuleId.music;
+
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.other;
 
   @override
   ({String? bookKey, String? title})? get lookupBookIdentity {

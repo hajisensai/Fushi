@@ -625,9 +625,9 @@ impl<'t, 'c> Receiver<'t, 'c> {
             return Ok(Some(Taken::Deferred(Defer::PurgePending(p))));
         }
         let covers = candidates.iter().any(|op| {
-            op.id == p
+            s.covered_by_lookup_purge(op) || (op.id == p
                 && op.kind == KIND_PURGE
-                && matches!(op.body(), Ok(Body4::Purge { kind, entity }) if s.covered_by(&p, &(kind, entity.clone())))
+                && matches!(op.body(), Ok(Body4::Purge { kind, entity }) if s.covered_by(&p, &(kind, entity.clone()))))
         });
         if !covers {
             return Ok(Some(Taken::Rejected(Reject::NotPurged(s.id()))));
