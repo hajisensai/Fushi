@@ -935,6 +935,21 @@ void main() {
     DistSpeed measured(double factor) =>
         DistSpeed()..record(wallMs: (1000 * factor).round(), weightMs: 1000);
 
+    test('remote startup is not a throughput sample for a tiny test', () {
+      final DistSpeed speed = DistSpeed();
+      speed.record(wallMs: 67337, weightMs: 1600, remoteTest: true);
+      expect(speed.measured, isFalse);
+      speed.record(wallMs: 97000, weightMs: 119000, remoteTest: true);
+      final double before = speed.factor;
+      expect(before, closeTo(97000 / 119000, 1e-9));
+      for (final int wall in <int>[68071, 67160, 67337]) {
+        speed.record(wallMs: wall, weightMs: 1600, remoteTest: true);
+      }
+      expect(speed.factor, before);
+      speed.record(wallMs: 60000, weightMs: 20000, remoteTest: true);
+      expect(speed.factor, greaterThan(before));
+    });
+
     test('speed follows recent batches (moving average, not a mean)', () {
       final DistSpeed speed = DistSpeed()
         ..record(wallMs: 260, weightMs: 1000)

@@ -1696,7 +1696,15 @@ class DistSpeed {
 
   double get factor => _factor ?? prior;
 
-  void record({required int wallMs, required int weightMs}) {
+  void record({
+    required int wallMs,
+    required int weightMs,
+    bool remoteTest = false,
+  }) {
+    // A short remote test pays a whole runner startup. A 1.6 s suite
+    // that took 67 s must not make the next full batch look 42x slower.
+    // Keep observing live work and timeouts; only omit this throughput sample.
+    if (remoteTest && weightMs < kDistMinBatchWall.inMilliseconds) return;
     if (weightMs <= 0) return;
     final double ratio = wallMs / weightMs;
     final double? previous = _factor;
@@ -1726,6 +1734,10 @@ const int kDistCoverageConcurrency = 1;
 /// Weight of the newest batch in [DistSpeed]'s moving average.
 const double kDistSpeedAlpha = 0.6;
 
+const Duration kDistMinBatchWall = Duration(seconds: 20);
+const Duration kDistMaxBatchWall = Duration(minutes: 4);
+const Duration kDistProbeWall = Duration(minutes: 1);
+
 /// How much weight a worker takes next (guided self-scheduling): half of its
 /// share of what it can still run, its share being its speed over the summed
 /// speed of the live workers. Clamped so one batch lasts between
@@ -1740,9 +1752,9 @@ int distChunkBudgetMs({
   required DistSpeed speed,
   required double liveSpeedSum,
   bool coverage = false,
-  Duration minWall = const Duration(seconds: 20),
-  Duration maxWall = const Duration(minutes: 4),
-  Duration probeWall = const Duration(minutes: 1),
+  Duration minWall = kDistMinBatchWall,
+  Duration maxWall = kDistMaxBatchWall,
+  Duration probeWall = kDistProbeWall,
 }) {
   final double factor = speed.factor;
   final double share = liveSpeedSum <= 0 ? 1 : (1 / factor) / liveSpeedSum;
