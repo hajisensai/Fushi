@@ -106,13 +106,29 @@ void main() {
     HttpClient direct() => HttpClient()..findProxy = (Uri u) => 'DIRECT';
     late HttpServer server;
     final List<String?> hosts = <String?>[];
+    // 每个请求来自哪个客户端端口（= 哪条连接）。
+    final List<int> clientPorts = <int>[];
 
     setUp(() async {
       hosts.clear();
+      clientPorts.clear();
       server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       server.listen((HttpRequest r) async {
         hosts.add(r.headers.value(HttpHeaders.hostHeader));
-        if (r.uri.path == '/hop') {
+        clientPorts.add(r.connectionInfo!.remotePort);
+        if (r.uri.path == '/range') {
+          // 认 Range：bytes=0-0 只回 1 字节。
+          r.response
+            ..statusCode = HttpStatus.partialContent
+            ..contentLength = 1
+            ..add(<int>[0]);
+        } else if (r.uri.path == '/whole') {
+          // 不认 Range、给整首（比探测读完的上限大）。
+          final List<int> body = List<int>.filled(256 * 1024, 1);
+          r.response
+            ..contentLength = body.length
+            ..add(body);
+        } else if (r.uri.path == '/hop') {
           r.response
             ..statusCode = HttpStatus.found
             ..headers.set(HttpHeaders.locationHeader, '/final');
@@ -219,6 +235,33 @@ void main() {
         isNull,
       );
       expect(hosts.length, 2);
+    });
+
+    test('probeRedirect 读完小响应体：连续探测同一主机复用连接；整首响应不读、断开', () async {
+      final MusicPluginGuardedHttp net = MusicPluginGuardedHttp(
+        direct(),
+        resolve: (String h) async => <InternetAddress>[
+          InternetAddress.loopbackIPv4,
+        ],
+        isBlocked: (InternetAddress a) => false,
+      );
+      addTearDown(() => net.close(force: true));
+      final String base = 'http://media.test:${server.port}';
+      Future<String?> probe(String path) =>
+          net.probeRedirect(Uri.parse('$base$path'), <String, String>{});
+
+      expect(await probe('/range'), isNull);
+      expect(await probe('/hop'), '/final');
+      expect(await probe('/range'), isNull);
+      expect(clientPorts.toSet().length, 1, reason: '三次探测走同一条连接');
+
+      expect(await probe('/whole'), isNull);
+      expect(await probe('/range'), isNull);
+      expect(
+        clientPorts.last,
+        isNot(clientPorts[clientPorts.length - 2]),
+        reason: '整首的响应没读完就断开，下一次探测新建连接',
+      );
     });
   });
 

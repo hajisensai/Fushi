@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'plugin_ffi.dart';
 import 'plugin_instance.dart';
 import 'plugin_models.dart';
+import 'plugin_result_cache.dart';
 import 'plugin_net_guard.dart';
 import 'plugin_runtime.dart';
 import 'plugin_package_pack.dart';
@@ -84,6 +85,10 @@ class MusicPluginManager {
   final void Function(String what) _ensureWritable;
   final MusicPluginHttpClientFactory _httpClientFactory;
   final MusicPluginLogSink _log;
+
+  /// 宿主侧给插件日志记一行（[MusicPluginSource] 记缓存读写失败等）。
+  void hostLog(String pluginId, String level, String message) =>
+      _log(pluginId, level, message);
   final MusicPluginHttpPerformer? _httpPerformer;
 
   /// 凭据保险库数据密钥来源（见 [MusicPluginVaultKeyProvider]）。
@@ -113,6 +118,11 @@ class MusicPluginManager {
   File get _stateFile => File('${rootDir.path}/.state.json');
 
   File storageFileFor(String id) => File('${rootDir.path}/.storage/$id.json');
+
+  /// 只读能力结果的磁盘缓存（[MusicPluginSource] 读写；见 [MusicPluginResultCache]）。
+  late final MusicPluginResultCache resultCache = MusicPluginResultCache(
+    Directory('${rootDir.path}/.cache'),
+  );
 
   /// 启停状态的内存副本（首次读盘后常驻；[setEnabled] / [uninstall] 先改它再写盘，
   /// [instance] 据此同步判可用，不会在读盘的空档里放过刚停用的插件）。
@@ -272,6 +282,8 @@ class MusicPluginManager {
       if (r['error'] case final String e) throw MusicPluginException(e);
       final MusicPluginPackageInfo info = MusicPluginPackageInfo.fromJson(r);
       await _dropInstance(info.manifest.id);
+      // 新版本插件的返回内容可能不同：旧结果作废。
+      await resultCache.clear(info.manifest.id);
       if (reset) {
         _log(id, 'warn', '签名者与已安装版本不同：按新插件处理，已清除旧凭据与存储');
         await _clearData(id);
@@ -287,6 +299,7 @@ class MusicPluginManager {
   Future<void> _clearData(String id) async {
     final File storage = storageFileFor(id);
     if (storage.existsSync()) await storage.delete();
+    await resultCache.clear(id);
     final Map<String, Object?> r = await MusicPluginNativeAsync.vault(
       rootDir.path,
       <String, Object?>{'op': 'clear', 'plugin': id},

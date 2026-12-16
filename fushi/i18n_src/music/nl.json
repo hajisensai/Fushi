@@ -496,6 +496,7 @@
   "music_plugin_radio_personal": "Persoonlijke radio",
   "music_plugin_radio_personal_hint": "Non-stop nummers die voor jou zijn gekozen",
   "music_plugin_radio_seeded": "${title}-radio",
+  "music_plugin_refresh_failed": "Couldn't refresh, showing the last loaded content: $error",
   "music_plugin_relay_login_hint": "Meld je aan bij ${name} op het apparaat waarop deze plug-in draait, dan werkt je account hier ook.",
   "music_plugin_relayed_via": "Via ${name}",
   "music_plugin_released_on": "Uitgebracht op ${date}",

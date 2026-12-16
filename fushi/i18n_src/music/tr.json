@@ -496,6 +496,7 @@
   "music_plugin_radio_personal": "Kişisel radyo",
   "music_plugin_radio_personal_hint": "Sizin için seçilmiş kesintisiz şarkılar",
   "music_plugin_radio_seeded": "${title} radyosu",
+  "music_plugin_refresh_failed": "Couldn't refresh, showing the last loaded content: $error",
   "music_plugin_relay_login_hint": "Bu eklentiyi çalıştıran cihazda ${name} hesabına giriş yapın; hesabınız burada da çalışır.",
   "music_plugin_relayed_via": "${name} aracılığıyla",
   "music_plugin_released_on": "Yayın tarihi: ${date}",

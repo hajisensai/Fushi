@@ -496,6 +496,7 @@
   "music_plugin_radio_personal": "Personal radio",
   "music_plugin_radio_personal_hint": "Nonstop songs picked for you",
   "music_plugin_radio_seeded": "${title} radio",
+  "music_plugin_refresh_failed": "Couldn't refresh, showing the last loaded content: $error",
   "music_plugin_relay_login_hint": "Sign in to ${name} on the device that runs this plugin, and your account works here too.",
   "music_plugin_relayed_via": "Via ${name}",
   "music_plugin_released_on": "Released ${date}",

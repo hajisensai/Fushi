@@ -496,6 +496,7 @@
   "music_plugin_radio_personal": "개인 라디오",
   "music_plugin_radio_personal_hint": "나를 위해 고른 노래를 끊임없이",
   "music_plugin_radio_seeded": "${title} 라디오",
+  "music_plugin_refresh_failed": "Couldn't refresh, showing the last loaded content: $error",
   "music_plugin_relay_login_hint": "이 플러그인을 실행하는 기기에서 ${name}에 로그인하면 여기서도 그 계정을 사용할 수 있습니다.",
   "music_plugin_relayed_via": "${name} 경유",
   "music_plugin_released_on": "${date} 발매",
