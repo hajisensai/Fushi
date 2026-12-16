@@ -27,7 +27,8 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_value_diff.dart';
-import 'package:fushi/src/srs/srs_app_runtime.dart' show SrsAppRuntime;
+import 'package:fushi/src/srs/srs_app_runtime.dart'
+    show SrsAppRuntime, srsAppRuntimeProvider;
 import 'package:fushi/src/srs/srs_conflict_groups.dart';
 import 'package:fushi/src/srs/srs_device_view.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
@@ -476,30 +477,6 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
     return true;
   }
 
-  /// Rebuilds a clean SRS collection from this device's intact projection,
-  /// discarding held deletes/purges from [d], wiping `fushi-srs/<oldDir>` on
-  /// remote sync locations, and re-uploading.
-  Future<bool> _rebuildFromThisDevice(SrsDeviceView d) async {
-    final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
-    if (runtime == null || !mounted) return false;
-    final String name = _who(d.id);
-    final bool ok = await showFushiConfirmDialog(
-      context: context,
-      title: t.srs_trust_rebuild_confirm_title,
-      message: t.srs_trust_rebuild_confirm_body(device: name),
-      confirmLabel: t.srs_trust_action_rebuild,
-      icon: FushiIcons.refresh,
-    );
-    if (!ok || !mounted) return false;
-    await runtime.sync.rebuildCleanCollectionAndSync();
-    if (!mounted) return true;
-    FushiToast.show(
-      msg: t.srs_trust_rebuilt_toast,
-      severity: ToastSeverity.success,
-    );
-    return true;
-  }
-
   Future<bool> _mergeDuplicates(SrsDuplicateGroup g, String keepId) async {
     final SrsDbStore? store = await readSrsStore(ref);
     if (store == null) return false;
@@ -518,59 +495,11 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
     return true;
   }
 
-  /// Rebuilds a clean SRS collection from this device's intact projection,
-  /// discarding held deletes/purges from [d], wiping `fushi-srs/<oldDir>` on
-  /// remote sync locations, and re-uploading.
-  Future<bool> _rebuildFromThisDevice(SrsDeviceView d) async {
-    final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
-    if (runtime == null || !mounted) return false;
-    final String name = _who(d.id);
-    final bool ok = await showFushiConfirmDialog(
-      context: context,
-      title: t.srs_trust_rebuild_confirm_title,
-      message: t.srs_trust_rebuild_confirm_body(device: name),
-      confirmLabel: t.srs_trust_action_rebuild,
-      icon: FushiIcons.refresh,
-    );
-    if (!ok || !mounted) return false;
-    await runtime.sync.rebuildCleanCollectionAndSync();
-    if (!mounted) return true;
-    FushiToast.show(
-      msg: t.srs_trust_rebuilt_toast,
-      severity: ToastSeverity.success,
-    );
-    return true;
-  }
-
   Future<bool> _dismissDuplicates(SrsDuplicateGroup g) async {
     final SrsDbStore? store = await readSrsStore(ref);
     if (store == null) return false;
     await store.dismissDuplicates(g.noteIds);
     _dropResolved(duplicates: <SrsDuplicateGroup>{g});
-    return true;
-  }
-
-  /// Rebuilds a clean SRS collection from this device's intact projection,
-  /// discarding held deletes/purges from [d], wiping `fushi-srs/<oldDir>` on
-  /// remote sync locations, and re-uploading.
-  Future<bool> _rebuildFromThisDevice(SrsDeviceView d) async {
-    final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
-    if (runtime == null || !mounted) return false;
-    final String name = _who(d.id);
-    final bool ok = await showFushiConfirmDialog(
-      context: context,
-      title: t.srs_trust_rebuild_confirm_title,
-      message: t.srs_trust_rebuild_confirm_body(device: name),
-      confirmLabel: t.srs_trust_action_rebuild,
-      icon: FushiIcons.refresh,
-    );
-    if (!ok || !mounted) return false;
-    await runtime.sync.rebuildCleanCollectionAndSync();
-    if (!mounted) return true;
-    FushiToast.show(
-      msg: t.srs_trust_rebuilt_toast,
-      severity: ToastSeverity.success,
-    );
     return true;
   }
 
@@ -591,30 +520,6 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
     _applySame.remove(c.group);
     _toastMany(targets.length);
     _dropResolved(conflicts: targets.toSet());
-    return true;
-  }
-
-  /// Rebuilds a clean SRS collection from this device's intact projection,
-  /// discarding held deletes/purges from [d], wiping `fushi-srs/<oldDir>` on
-  /// remote sync locations, and re-uploading.
-  Future<bool> _rebuildFromThisDevice(SrsDeviceView d) async {
-    final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
-    if (runtime == null || !mounted) return false;
-    final String name = _who(d.id);
-    final bool ok = await showFushiConfirmDialog(
-      context: context,
-      title: t.srs_trust_rebuild_confirm_title,
-      message: t.srs_trust_rebuild_confirm_body(device: name),
-      confirmLabel: t.srs_trust_action_rebuild,
-      icon: FushiIcons.refresh,
-    );
-    if (!ok || !mounted) return false;
-    await runtime.sync.rebuildCleanCollectionAndSync();
-    if (!mounted) return true;
-    FushiToast.show(
-      msg: t.srs_trust_rebuilt_toast,
-      severity: ToastSeverity.success,
-    );
     return true;
   }
 
@@ -685,30 +590,6 @@ class _SrsConflictsPageState extends ConsumerState<SrsConflictsPage> {
     }
     FushiToast.show(
       msg: t.srs_conflict_resolved_many(n: done),
-      severity: ToastSeverity.success,
-    );
-    return true;
-  }
-
-  /// Rebuilds a clean SRS collection from this device's intact projection,
-  /// discarding held deletes/purges from [d], wiping `fushi-srs/<oldDir>` on
-  /// remote sync locations, and re-uploading.
-  Future<bool> _rebuildFromThisDevice(SrsDeviceView d) async {
-    final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
-    if (runtime == null || !mounted) return false;
-    final String name = _who(d.id);
-    final bool ok = await showFushiConfirmDialog(
-      context: context,
-      title: t.srs_trust_rebuild_confirm_title,
-      message: t.srs_trust_rebuild_confirm_body(device: name),
-      confirmLabel: t.srs_trust_action_rebuild,
-      icon: FushiIcons.refresh,
-    );
-    if (!ok || !mounted) return false;
-    await runtime.sync.rebuildCleanCollectionAndSync();
-    if (!mounted) return true;
-    FushiToast.show(
-      msg: t.srs_trust_rebuilt_toast,
       severity: ToastSeverity.success,
     );
     return true;

@@ -870,7 +870,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
           msg: t.srs_sync_wipe_remote_done(location: label),
           severity: ToastSeverity.success,
         );
-      });
+      }, failure: (_) => t.srs_timeline_sync_failed);
 
   Future<void> _export() => _run('export', () async {
     final SrsDbStore? store = await readSrsStore(ref);
