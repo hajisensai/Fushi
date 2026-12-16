@@ -27,7 +27,7 @@ $AppRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..")
 Set-Location $AppRoot
 $specJson = Get-Content -Raw -Encoding UTF8 $Spec | ConvertFrom-Json
 if ([string]::IsNullOrWhiteSpace($Only)) { $Only = $specJson.scenes }
-$flutterBin = "D:\flutter_sdk\flutter_3.50.0\bin"
+$flutterBin = "D:\flutter_sdk\flutter_3.50.3\bin"
 $dart = if (Test-Path "$flutterBin\dart.bat") { "$flutterBin\dart.bat" } else { "dart" }
 
 $rawRoot = Join-Path $AppRoot "build\site_previews\raw"

@@ -377,7 +377,7 @@ jobs:
       id: flutter
       if: ${{ success() }}
       with:
-        flutter-version: '3.50.0'
+        flutter-version: '3.50.3'
         cache: true
     # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
     # runner; restore it so a release-asset hiccup cannot fail the build.
@@ -865,7 +865,7 @@ jobs:
       env:
         FUSHI_CI_EFFECT: none
       with:
-        flutter-version: '3.50.0'
+        flutter-version: '3.50.3'
         cache: true
     # 本单元在 PR 头提交上已是 success（同一 digest）就不跑：run=false。setup=false 时连 pub get / i18n /
     # 主机测试库等准备都省掉（第 0 片要跑 Flutter GPU 测试时照样准备）。只读 status，不需要 pub get。
@@ -1118,7 +1118,7 @@ jobs:
     - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
       if: ${{ success() }}
       with:
-        flutter-version: '3.50.0'
+        flutter-version: '3.50.3'
         cache: true
     - uses: ./.github/actions/pdfium-hook-cache
       if: ${{ success() }}
