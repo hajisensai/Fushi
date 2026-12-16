@@ -4078,8 +4078,8 @@ final class _ExpressionHandler {
 }
 
 /// 源码里每一处表达式形态的错误处理（语法树上的方法调用，见 [_ExpressionHandler]）。
-Iterable<_ExpressionHandler> _expressionHandlers(CompilationUnit unit) sync* {
-  for (final MethodInvocation call in _nodesOf<MethodInvocation>(unit)) {
+Iterable<_ExpressionHandler> _expressionHandlers(_Parsed file) sync* {
+  for (final MethodInvocation call in file.nodes<MethodInvocation>()) {
     if (call.operator == null) continue;
     final List<Argument> args = call.argumentList.arguments;
     switch (call.methodName.name) {
@@ -4165,7 +4165,7 @@ final class _Parsed {
     try {
       out._collect(out.code, 0, null);
       out.tries.addAll(_tryBlocks(out.ast));
-      out.errorHandlers.addAll(_expressionHandlers(out.ast));
+      out.errorHandlers.addAll(_expressionHandlers(out));
     } on StateError catch (e) {
       throw StateError('$file: ${e.message}');
     }
@@ -4267,6 +4267,12 @@ final class _Parsed {
   late final List<_Namespace> exports = <_Namespace>[
     for (final Directive d in ast.directives)
       if (d is ExportDirective) ?_namespaceOf(file, d, null),
+  ];
+
+  /// 异步声明只取决于当前文件。全仓变异每轮仍合并所有文件，替换的文件由新实例重新计算。
+  late final List<String> asyncKeys = <String>[
+    for (final _Unit u in units)
+      if (_Carriers.isAsync(this, u)) u.key,
   ];
 
   /// 语法树里全部 [T] 节点（源码顺序），按类型缓存。
@@ -6490,12 +6496,25 @@ final class _ExecutorCandidate {
       FormalParameterList? params,
       FunctionBody body,
     ) {
-      if (params == null || body is EmptyFunctionBody) return;
+      if (params == null ||
+          params.parameters.isEmpty ||
+          body is EmptyFunctionBody) {
+        return;
+      }
       final List<MethodInvocation> calls = _nodesOf<MethodInvocation>(body);
-      final List<Expression> invocations = <Expression>[
+      // 形参逐个查询同一批实参。保留调用与实参次序，每次调用只展开一次。
+      final Map<String, List<(Expression, _ArgSlot)>> forwarded =
+          <String, List<(Expression, _ArgSlot)>>{};
+      for (final Expression call in <Expression>[
         ...calls,
         ..._nodesOf<InstanceCreationExpression>(body),
-      ];
+      ]) {
+        for (final (Expression a, _ArgSlot slot) in _argSlotsOf(call)) {
+          if (a case SimpleIdentifier(:final String name)) {
+            (forwarded[name] ??= <(Expression, _ArgSlot)>[]).add((call, slot));
+          }
+        }
+      }
       int index = 0;
       for (final FormalParameter fp in params.parameters) {
         final bool named = fp.isNamed;
@@ -6511,11 +6530,10 @@ final class _ExecutorCandidate {
         final List<List<_ArgSlot>> sites = <List<_ArgSlot>>[
           for (final MethodInvocation m in calls)
             if (_invokes(m, p)) ?_closureChain(m, body),
-          for (final Expression call in invocations)
-            for (final (Expression a, _ArgSlot slot) in _argSlotsOf(call))
-              if (a case SimpleIdentifier(:final String name) when name == p)
-                if (_closureChain(call, body) case final List<_ArgSlot> chain)
-                  <_ArgSlot>[slot, ...chain],
+          for (final (Expression call, _ArgSlot slot)
+              in forwarded[p] ?? const <(Expression, _ArgSlot)>[])
+            if (_closureChain(call, body) case final List<_ArgSlot> chain)
+              <_ArgSlot>[slot, ...chain],
         ];
         if (sites.isNotEmpty) {
           out.add(_ExecutorCandidate._(name, param, fp, sites, prefixes));
@@ -7145,6 +7163,21 @@ final class _Scan {
         if (callers.keys.isNotEmpty) triggerBy[c][lib.key] = callers;
       }
     }
+    // 对每轮新出口按反向 export 边求可达集。它只是必要条件，不判断可见性：
+    // 有路径的 import 仍按原顺序走 visibleThrough，逐层处理 show / hide 和环。
+    // 每次变异重新建索引，避免沿用被替换文件的旧指令。
+    final Map<String, List<String>> exportedBy = <String, List<String>>{};
+    final Map<String, List<String>> importedBy = <String, List<String>>{};
+    for (final MapEntry<String, List<_Parsed>> lib in byLibrary.entries) {
+      for (final _Parsed f in lib.value) {
+        for (final _Namespace ns in f.imports) {
+          (importedBy[ns.file] ??= <String>[]).add(lib.key);
+        }
+        for (final _Namespace ns in f.exports) {
+          (exportedBy[ns.file] ??= <String>[]).add(f.file);
+        }
+      }
+    }
     // 文件 → 它声明的、会触发库 c 加载的公开出口。
     Map<String, List<_Unit>> exitsOf(int c) => <String, List<_Unit>>{
       for (final MapEntry<String, Set<_Unit>> lib in ownTriggers[c].entries)
@@ -7167,6 +7200,16 @@ final class _Scan {
           }
         }
         if (exits.isEmpty) break;
+        final Set<String> reachable = exits.keys.toSet();
+        final List<String> pending = reachable.toList();
+        final Set<String> importingLibraries = <String>{};
+        while (pending.isNotEmpty) {
+          final String path = pending.removeLast();
+          importingLibraries.addAll(importedBy[path] ?? const <String>[]);
+          for (final String exporter in exportedBy[path] ?? const <String>[]) {
+            if (reachable.add(exporter)) pending.add(exporter);
+          }
+        }
         // [ns] 看得见的出口：它指向的文件里的，加上那个文件经 `export` 转出的（逐层套 show / hide）。
         void visibleThrough(
           _Namespace ns,
@@ -7174,7 +7217,7 @@ final class _Scan {
           Set<String> visited,
           List<_Unit> out,
         ) {
-          if (!visited.add(ns.file)) return;
+          if (!reachable.contains(ns.file) || !visited.add(ns.file)) return;
           final List<_Namespace> filters = <_Namespace>[...chain, ns];
           for (final _Unit u in exits[ns.file] ?? const <_Unit>[]) {
             final String name = u.container ?? u.name;
@@ -7187,13 +7230,16 @@ final class _Scan {
         }
 
         for (final MapEntry<String, List<_Parsed>> lib in byLibrary.entries) {
+          if (!importingLibraries.contains(lib.key)) continue;
           final Set<String> inLibrary = <String>{
             for (final _Parsed f in lib.value) f.file,
           };
           final List<_Unit> visible = <_Unit>[];
           for (final _Parsed f in lib.value) {
             for (final _Namespace ns in f.imports) {
-              if (inLibrary.contains(ns.file)) continue;
+              if (!reachable.contains(ns.file) || inLibrary.contains(ns.file)) {
+                continue;
+              }
               visibleThrough(ns, const <_Namespace>[], <String>{}, visible);
             }
           }
@@ -7378,9 +7424,7 @@ final class _Scan {
     // 声明为异步（返回 Future / FutureOr / Stream，或体前写着 `async`）的声明：它们产出的值在
     // `await` 之前还没把加载失败抛出来。
     final Set<String> asyncKeys = <String>{
-      for (final _Parsed f in parsed.values)
-        for (final _Unit u in f.units)
-          if (_Carriers.isAsync(f, u)) u.key,
+      for (final _Parsed f in parsed.values) ...f.asyncKeys,
     };
     _Carriers carriersOf(_Parsed file, int c) =>
         carriers[(file.file, c)] ??= _Carriers.of(file, reachBy[c], asyncKeys);
@@ -7401,7 +7445,7 @@ final class _Scan {
       // 规则 1：句柄类型不可空。绑定文件里私有的缓存槽除外。
       if (namesHandle) {
         for (final (int at, String what) in _nullableHandleOutlets(
-          file.ast,
+          file,
           scan.handleTypes,
         )) {
           scan.findings.add(_Finding(1, file.file, _lineOf(code, at), what));
@@ -7555,7 +7599,7 @@ final class _Scan {
       }
       // 规则 5：类型测试只能用来「测中了就报出去」。
       if (!namesError) continue;
-      for (final _TypeTest t in _typeTests(file.ast, scan.errorTypes)) {
+      for (final _TypeTest t in _typeTests(file, scan.errorTypes)) {
         if (t.conditional &&
             reportsWhenMatched(file, t.node, t.operand, t.type)) {
           continue;
@@ -7706,15 +7750,13 @@ Set<String> _lossyTypes(
 /// 规则 1 的可空出口：返回类型恰是可空句柄类型（`H?`）的函数 / 方法 / getter、函数类型
 /// （`H? Function()`）、函数类型形参（`H? f()`）与旧式 typedef。`Future<H?>` 这类包在泛型里的
 /// 不认（见文件头）；字段（缓存槽）不是出口。返回（类型名的下标, 描述）。
-List<(int, String)> _nullableHandleOutlets(
-  CompilationUnit unit,
-  Set<String> handles,
-) => <(int, String)>[
-  for (final NamedType t in _nodesOf<NamedType>(unit))
-    if (t.question != null && handles.contains(t.name.lexeme))
-      if (_returnTypeOf(t) case final String owner)
-        (t.offset, '${t.name.lexeme}? $owner'),
-];
+List<(int, String)> _nullableHandleOutlets(_Parsed file, Set<String> handles) =>
+    <(int, String)>[
+      for (final NamedType t in file.nodes<NamedType>())
+        if (t.question != null && handles.contains(t.name.lexeme))
+          if (_returnTypeOf(t) case final String owner)
+            (t.offset, '${t.name.lexeme}? $owner'),
+    ];
 
 /// [t] 是某个函数 / 函数类型的返回类型时，那个函数的名字（getter 带 `get `）。
 String? _returnTypeOf(NamedType t) => switch (t.parent) {
@@ -7742,11 +7784,11 @@ typedef _TypeTest = ({
   bool conditional,
 });
 
-/// [unit] 里对 [errorTypes] 的类型测试：`e is X` / `e is! X` / `e as X`；`e.runtimeType == X`
+/// [file] 里对 [errorTypes] 的类型测试：`e is X` / `e is! X` / `e as X`；`e.runtimeType == X`
 /// （两个方向、`==` / `!=`）；以及模式——`case` / `if-case` / `switch` 表达式分支的模式里提到 X
 /// （`X()`、`A() || X()`、`final X e`、`X _`、对 `runtimeType` 分支的类型常量 `X`）。
 /// 按语法树认：注释、串里的同名字样不算，`when` 守卫里的 `is` 只算类型测试、不算模式。
-List<_TypeTest> _typeTests(CompilationUnit unit, Set<String> errorTypes) {
+List<_TypeTest> _typeTests(_Parsed file, Set<String> errorTypes) {
   String? named(TypeAnnotation t) =>
       t is NamedType && errorTypes.contains(t.name.lexeme)
       ? t.name.lexeme
@@ -7774,7 +7816,7 @@ List<_TypeTest> _typeTests(CompilationUnit unit, Set<String> errorTypes) {
     _ => null,
   };
   final List<_TypeTest> out = <_TypeTest>[
-    for (final IsExpression e in _nodesOf<IsExpression>(unit))
+    for (final IsExpression e in file.nodes<IsExpression>())
       if (named(e.type) case final String type)
         (
           at: e.isOperator.offset,
@@ -7784,7 +7826,7 @@ List<_TypeTest> _typeTests(CompilationUnit unit, Set<String> errorTypes) {
           operand: variable(e.expression),
           conditional: true,
         ),
-    for (final AsExpression e in _nodesOf<AsExpression>(unit))
+    for (final AsExpression e in file.nodes<AsExpression>())
       if (named(e.type) case final String type)
         (
           at: e.asOperator.offset,
@@ -7795,7 +7837,7 @@ List<_TypeTest> _typeTests(CompilationUnit unit, Set<String> errorTypes) {
           conditional: false,
         ),
   ];
-  for (final BinaryExpression b in _nodesOf<BinaryExpression>(unit)) {
+  for (final BinaryExpression b in file.nodes<BinaryExpression>()) {
     final String op = b.operator.lexeme;
     if (op != '==' && op != '!=') continue;
     for (final (Expression probe, Expression other)
@@ -7817,7 +7859,7 @@ List<_TypeTest> _typeTests(CompilationUnit unit, Set<String> errorTypes) {
       break;
     }
   }
-  for (final GuardedPattern g in _nodesOf<GuardedPattern>(unit)) {
+  for (final GuardedPattern g in file.nodes<GuardedPattern>()) {
     final Map<String, int> types = <String, int>{};
     for (final NamedType t in _nodesOf<NamedType>(g.pattern)) {
       if (named(t) case final String type) {

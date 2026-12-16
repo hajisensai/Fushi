@@ -137,12 +137,32 @@ void main() {
   test('tool/native_crates_test.py 通过（登记表 check + 手写接线棘轮 + 源码键）', () {
     final ProcessResult r = runPython(repo, <String>[
       p.join(repo, 'tool', 'native_crates_test.py'),
+      '--verbose',
     ]);
     expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
     expect('${r.stderr}', contains('OK'));
     if (Platform.isWindows) {
       // Windows 上有 PowerShell：native_libs.ps1 -PrintKeys 那条必须真跑，不能以 skip 过关。
-      expect('${r.stderr}', isNot(contains('skipped')));
+      // Assert the actual Windows probes ran. A summary like OK (skipped=4)
+      // can refer to the unrelated Linux shell fixtures on a Windows host.
+      final List<String> lines = r.stderr.toString().split('\n');
+      for (final String probe in <String>[
+        'test_native_libs_ps1_prints_the_same_keys',
+        'test_concurrent_sibling_copies_run_with_file',
+        'test_concurrent_sibling_copies_called_from_another_script',
+        'test_stamp_written_by_powershell_is_read_back',
+      ]) {
+        expect(
+          lines.singleWhere((String l) => l.startsWith('$probe (')).trim(),
+          endsWith(' ... ok'),
+        );
+      }
+      for (final String line in lines.where(
+        (String l) => l.contains(' ... skipped'),
+      )) {
+        expect(line, contains('NativeLibsShTest.'));
+        expect(line, contains('no bash on this host'));
+      }
     }
   });
 
@@ -1091,7 +1111,7 @@ void main() {
     );
     Map<String, String> inputsOf(RegExpMatch use) => <String, String>{
       for (final RegExpMatch m in RegExp(
-        r"^[ \t]+([a-z-]+):[ \t]*'?([^'\n]*?)'?[ \t]*$",
+        r"^[ \t]+([a-z-]+):[ \t]*'?([^\n]*?)'?[ \t]*$",
         multiLine: true,
       ).allMatches(use.group(1) ?? ''))
         m.group(1)!: m.group(2)!,
@@ -1148,8 +1168,14 @@ void main() {
             isEmpty,
             reason: '$id 手写了 <CRATE>_LIB：环境变量由 host-test-libs 读登记表导出，job 里不再写',
           );
-          final String? artifact = inputs['from-artifact'];
-          if (artifact == null) return;
+          final String? source = inputs['from-artifact'];
+          if (source == null) return;
+          // Resolve the optional producer before checking its identity and needs.
+          final String artifact =
+              source ==
+                  r"${{ needs.host-test-libs.result == 'success' && 'host-test-libs-linux-x64' || '' }}"
+              ? 'host-test-libs-linux-x64'
+              : source;
           // 只下载的 job：同一条 workflow 里得有一个用同一个 action、同样的 server 取值上传这份
           // artifact 的 job，并且排在本 job 的 needs 里（否则下载到的是空的 / 别的库集合）。
           final List<String> producers = <String>[
@@ -1177,7 +1203,7 @@ void main() {
       expect(
         seen,
         containsAll(<String>[
-          'main.yml/build',
+          'main.yml/package-tests',
           'main.yml/unit-tests',
           'main.yml/affected-tests',
           'release.yml/tests',

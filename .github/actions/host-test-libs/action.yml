@@ -64,6 +64,10 @@ inputs:
       (cache quota: fushi/test/build/workflow_cache_quota_guard_test.dart).
     required: false
     default: 'false'
+outputs:
+  cache-key:
+    description: Exact key to save after a verified full build on develop, empty otherwise.
+    value: ${{ steps.stage.outputs.cache_key }}
 runs:
   using: composite
   steps:
@@ -119,20 +123,59 @@ runs:
           echo "__HOST_TEST_LIBS__"
         } >> "$GITHUB_OUTPUT"
         cut -f1 <<< "$libs" | sed 's/^/host test library: /'
-    - name: Install pinned Rust toolchain
+        # Hash only immutable Git inputs, never generated files in the checkout.
+        # Consumers within this run use the workflow artifact as before.
+        if [ -z "$FROM_ARTIFACT" ] && [ -n "${ImageOS:-}" ] && [ -n "${ImageVersion:-}" ] && [ -n "${RUNNER_ARCH:-}" ]; then
+          key="$(bash .github/actions/host-test-libs/cache-key.sh "$py" "$platform" "$toolchain")"
+          echo "cache_key=$key" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Restore exact host test build
+      id: cached
+      if: ${{ success() && inputs.from-artifact == '' && steps.plan.outputs.cache_key != '' }}
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        path: ${{ runner.temp }}/host-test-libs-upload
+        key: ${{ steps.plan.outputs.cache_key }}
+    - name: Install pinned Rust toolchain on a cache miss
       id: rust
       if: ${{ success() && inputs.from-artifact == '' }}
       shell: bash
       env:
         FUSHI_CI_EFFECT: none
         TOOLCHAIN: ${{ steps.plan.outputs.toolchain }}
+        PY: ${{ steps.plan.outputs.py }}
+        PLATFORM: ${{ steps.plan.outputs.platform }}
+        SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
+        EXACT: ${{ steps.cached.outputs.cache-hit }}
       run: |
         set -euo pipefail
+        if [ "$EXACT" = true ]; then
+          # A server can load a subset of the full cache. No partial reuse:
+          # every file needed by this job must exist before skipping setup.
+          # shellcheck disable=SC2086
+          libs="$("$PY" tool/native_crates.py host-test-libs "$PLATFORM" $SERVER_FLAG)"
+          complete=true
+          while IFS=$'\t' read -r crate script plain loaded; do
+            for lib in "$plain" "$loaded"; do
+              file="$RUNNER_TEMP/host-test-libs-upload/$lib"
+              if [ ! -s "$file" ] || [ -L "$file" ]; then
+                echo "::warning::Incomplete host cache for $crate, rebuilding"
+                complete=false
+              fi
+            done
+          done <<< "$libs"
+          if [ "$complete" = true ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+        fi
         rustup toolchain install "$TOOLCHAIN" --profile minimal
         if [ "$RUNNER_OS" = macOS ]; then rustup target add --toolchain "$TOOLCHAIN" aarch64-apple-darwin; fi
         rustup run "$TOOLCHAIN" cargo --version
     - name: Install the C++ toolchain (non-Rust host test libraries, Linux)
-      if: ${{ success() && inputs.from-artifact == '' && steps.plan.outputs.cpp != '' && runner.os == 'Linux' }}
+      if: ${{ success() && inputs.from-artifact == '' && steps.rust.outputs.ready != 'true' && steps.plan.outputs.cpp != '' && runner.os == 'Linux' }}
       env:
         FUSHI_CI_EFFECT: none
       shell: bash
@@ -141,13 +184,14 @@ runs:
         sudo apt-get update
         sudo apt-get install -y ninja-build cmake gcc-14 g++-14 libstdc++-14-dev
     - name: Cache Rust build (host test libraries)
-      if: ${{ success() && inputs.from-artifact == '' && inputs.rust-cache == 'true' }}
+      if: ${{ success() && inputs.from-artifact == '' && steps.rust.outputs.ready != 'true' && inputs.rust-cache == 'true' }}
       env:
         FUSHI_CI_EFFECT: none
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
+        save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
         workspaces: ${{ steps.plan.outputs.workspaces }}
-        key: host-test-libs-${{ steps.plan.outputs.platform }}${{ steps.plan.outputs.server_flag }}-rust${{ steps.plan.outputs.toolchain }}
+        key: host-test-libs-no-lto-16-${{ steps.plan.outputs.platform }}${{ steps.plan.outputs.server_flag }}-rust${{ steps.plan.outputs.toolchain }}
     - name: Build the host test libraries
       id: build
       if: ${{ !cancelled() && inputs.from-artifact == '' && steps.plan.outcome == 'success' && steps.rust.outcome == 'success' }}
@@ -156,9 +200,16 @@ runs:
         PY: ${{ steps.plan.outputs.py }}
         PLATFORM: ${{ steps.plan.outputs.platform }}
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
+        RESTORED: ${{ steps.rust.outputs.ready }}
         # Step env, not GITHUB_ENV: an exported RUSTUP_TOOLCHAIN would override other crates'
         # rust-toolchain.toml in later steps of the same job.
         RUSTUP_TOOLCHAIN: ${{ steps.plan.outputs.toolchain }}
+        # Only these disposable test libraries need faster linking. Like .cargo/config.toml's
+        # quick profile, keep release optimizations, panic policy, feature flags and ABI checks,
+        # but skip whole-program LTO and allow parallel codegen. Use Cargo's non-incremental
+        # default of 16 units on cold runners. Never export these settings to packaging steps.
+        CARGO_PROFILE_RELEASE_LTO: 'off'
+        CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
       run: |
         set -euo pipefail
         # shellcheck disable=SC2086
@@ -167,21 +218,28 @@ runs:
         while IFS=$'\t' read -r crate script plain loaded <&3; do
           # NAME=VALUE per line (no whitespace in values); empty when the crate has no test build settings.
           build_env="$("$PY" tool/native_crates.py build-env "$crate" --with-id-audit-variant)"
-          echo "::group::build native/$crate ($build_env)"
-          case "$script" in
-            *.ps1)
-              # The .ps1 scripts take the audited variant as a switch (tool/native_libs.ps1 does the same).
-              audit=
-              case "$build_env" in *_ID_AUDIT_VARIANT=1*) audit=-IdAudit ;; esac
-              # shellcheck disable=SC2086
-              env $build_env powershell -ExecutionPolicy Bypass -File "native/$crate/$script" $audit
-              ;;
-            *)
-              # shellcheck disable=SC2086
-              env $build_env bash "native/$crate/$script"
-              ;;
-          esac
-          echo "::endgroup::"
+          if [ "$RESTORED" = true ]; then
+            for lib in "$plain" "$loaded"; do
+              mkdir -p "$(dirname "$lib")"
+              cp "$RUNNER_TEMP/host-test-libs-upload/$lib" "$lib"
+            done
+          else
+            echo "::group::build native/$crate ($build_env)"
+            case "$script" in
+              *.ps1)
+                # The .ps1 scripts take the audited variant as a switch (tool/native_libs.ps1 does the same).
+                audit=
+                case "$build_env" in *_ID_AUDIT_VARIANT=1*) audit=-IdAudit ;; esac
+                # shellcheck disable=SC2086
+                env $build_env powershell -ExecutionPolicy Bypass -File "native/$crate/$script" $audit
+                ;;
+              *)
+                # shellcheck disable=SC2086
+                env $build_env bash "native/$crate/$script"
+                ;;
+            esac
+            echo "::endgroup::"
+          fi
           for lib in "$plain" "$loaded"; do
             if [ ! -f "$lib" ]; then
               echo "::error title=Missing host test library::$lib was not produced by native/$crate/$script"
@@ -189,7 +247,7 @@ runs:
             fi
           done
           # verify_abi.sh checks a library as it ships (exported symbols, and no test-only feature
-          # in it). A crate built here without any test setting is exactly that library; one built
+          # in it). A crate built here without any test setting has that ABI; one built
           # with test_features / an audited variant is checked feature by feature in the
           # "Verify the test features" step below.
           if [ -z "$build_env" ] && [ "$PLATFORM" != windows ] && [ -f "native/$crate/verify_abi.sh" ]; then
@@ -197,10 +255,13 @@ runs:
           fi
         done 3<<< "$libs"
     - name: Stage the libraries for upload
-      if: ${{ success() && inputs.from-artifact == '' && inputs.upload-artifact != '' }}
+      id: stage
+      if: ${{ success() && inputs.from-artifact == '' && (inputs.upload-artifact != '' || (runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.server != 'true')) }}
       shell: bash
       env:
         FUSHI_CI_EFFECT: none
+        CACHE_KEY: ${{ steps.plan.outputs.cache_key }}
+        CACHE_HIT: ${{ steps.cached.outputs.cache-hit }}
         PY: ${{ steps.plan.outputs.py }}
         PLATFORM: ${{ steps.plan.outputs.platform }}
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
@@ -216,6 +277,9 @@ runs:
             mkdir -p "$stage/$(dirname "$rel")"
             cp "$rel" "$stage/$rel"
           done
+        if [ "$CACHE_HIT" != true ]; then
+          echo "cache_key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
+        fi
     - name: Upload the host test libraries
       if: ${{ success() && inputs.from-artifact == '' && inputs.upload-artifact != '' }}
       env:

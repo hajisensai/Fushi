@@ -1170,6 +1170,7 @@ if ($defs.Count -ne $wanted.Count) { throw "tool/native_libs.ps1 no longer defin
 . (Join-Path (Split-Path -Parent $Script) 'python3.ps1')
 $NativePython = Resolve-Python3
 $NativeCratesPy = Join-Path (Split-Path -Parent $Script) 'native_crates.py'
+$NativeStampPaths = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
 
 $tree = 'a-source-tree'
 $self = Join-Path $Work 'wt'
@@ -1184,6 +1185,11 @@ if ($Worker) {
             if (-not $from) { throw "not copied: $rel" }
             Write-NativeStamp -Lib $lib -Tree $tree
         }
+    }
+    if ($NativeStampPaths.Count -ne $rels.Count) { throw 'stamp paths must be cached once per destination' }
+    # Warming both paths must not cache the source verdict.
+    if (Test-NativeStamp -Lib (Join-Path $sibling $rels[0]) -Tree 'different-tree') {
+        throw 'cached stamp path leaked a stale verdict'
     }
     exit 0
 }

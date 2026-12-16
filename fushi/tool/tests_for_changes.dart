@@ -455,28 +455,65 @@ List<RepoPath> listAppTestFiles(RepoFs fs) {
   return out;
 }
 
+/// A fixture-only directory is not a live input of a tool imported for
+/// testing. Only suppress an inherited, exact one-level listing when the
+/// tool declares itself as an input. Keep the suite's own declarations,
+/// recursive scans, patterns on file types and other helpers intact.
+Iterable<String> inheritedTriggerGlobs({
+  required RepoPath dependency,
+  required List<String> declarations,
+  required Set<RepoPath> fixtures,
+}) {
+  if (fixtures.isEmpty || !declarations.contains(dependency)) {
+    return declarations;
+  }
+  return declarations.where(
+    (String glob) => !fixtures.any((String path) => glob == '$path/*'),
+  );
+}
+
 /// 测试文件 → 它的触发面。
 ///
 /// 声明的 glob 取测试文件自己的，加上它经相对 import / export / part（可传递）拉进来的
 /// 本仓文件里的：扫描写在 helper 里（`test/pages/*_source_corpus.dart` 列 part 目录、
 /// `tool/test_flow/ci_workflows.dart` 列 workflow 目录），声明就写在 helper 里，每个用它的
 /// 测试都带上，不在上百个调用方各抄一行。
-Map<RepoPath, TestTriggerFace> buildReferenceIndex(RepoFs fs) {
+Map<RepoPath, TestTriggerFace> buildReferenceIndex(
+  RepoFs fs, {
+  void Function(RepoPath path, String source)? onTest,
+}) {
   final Map<RepoPath, TestTriggerFace> index = <RepoPath, TestTriggerFace>{};
   final Map<RepoPath, String?> sources = <RepoPath, String?>{};
   String? read(RepoPath path) => sources.putIfAbsent(path, () {
     final File f = File('${fs.root.path}/$path');
     return f.existsSync() ? f.readAsStringSync() : null;
   });
+  // Keep memoization local to this snapshot. Shared helpers can be
+  // imported by thousands of suites, including through cycles.
+  final Map<RepoPath, List<RepoPath>> imports = <RepoPath, List<RepoPath>>{};
+  final Map<RepoPath, List<String>> globs = <RepoPath, List<String>>{};
   for (final RepoPath test in listAppTestFiles(fs)) {
     final String source = read(test)!;
+    onTest?.call(test, source);
+    final Set<RepoPath> fixtures = extractDeclaredIgnoredPaths(source);
     index[test] = TestTriggerFace(
       referencedPaths: extractRepoPathReferences(source, fs),
       declaredGlobs: <String>{
-        for (final RepoPath f in relativeImportClosure(test, read))
-          ...extractDeclaredTriggerGlobs(read(f)!),
+        for (final RepoPath f in relativeImportClosure(
+          test,
+          read,
+          imports: imports,
+        ))
+          ...inheritedTriggerGlobs(
+            dependency: f,
+            declarations: globs.putIfAbsent(
+              f,
+              () => extractDeclaredTriggerGlobs(read(f)!),
+            ),
+            fixtures: f == test ? const <RepoPath>{} : fixtures,
+          ),
       }.toList(),
-      ignoredPaths: extractDeclaredIgnoredPaths(source),
+      ignoredPaths: fixtures,
     );
   }
   return index;
@@ -526,8 +563,9 @@ final RegExp _relativeDirective = RegExp(
 /// [read] 读不到的文件（被删、越出仓库）不进结果。
 List<RepoPath> relativeImportClosure(
   RepoPath file,
-  String? Function(RepoPath) read,
-) {
+  String? Function(RepoPath) read, {
+  Map<RepoPath, List<RepoPath>>? imports,
+}) {
   final List<RepoPath> out = <RepoPath>[];
   final Set<RepoPath> seen = <RepoPath>{};
   final List<RepoPath> queue = <RepoPath>[file];
@@ -537,29 +575,39 @@ List<RepoPath> relativeImportClosure(
     final String? text = read(f);
     if (text == null) continue;
     out.add(f);
-    final int slash = f.lastIndexOf('/');
-    final List<String> dir = slash < 0
-        ? <String>[]
-        : f.substring(0, slash).split('/');
-    for (final RegExpMatch m in _relativeDirective.allMatches(text)) {
-      final List<String> parts = <String>[...dir];
-      bool escaped = false;
-      for (final String seg in m.group(1)!.split('/')) {
-        if (seg.isEmpty || seg == '.') continue;
-        if (seg == '..') {
-          if (parts.isEmpty) {
-            escaped = true;
-            break;
-          }
-          parts.removeLast();
-        } else {
-          parts.add(seg);
-        }
-      }
-      if (!escaped) queue.add(parts.join('/'));
-    }
+    queue.addAll(
+      imports == null
+          ? _relativeEdges(f, text)
+          : imports.putIfAbsent(f, () => _relativeEdges(f, text)),
+    );
   }
   return out;
+}
+
+List<RepoPath> _relativeEdges(RepoPath f, String text) {
+  final List<RepoPath> edges = <RepoPath>[];
+  final int slash = f.lastIndexOf('/');
+  final List<String> dir = slash < 0
+      ? <String>[]
+      : f.substring(0, slash).split('/');
+  for (final RegExpMatch m in _relativeDirective.allMatches(text)) {
+    final List<String> parts = <String>[...dir];
+    bool escaped = false;
+    for (final String seg in m.group(1)!.split('/')) {
+      if (seg.isEmpty || seg == '.') continue;
+      if (seg == '..') {
+        if (parts.isEmpty) {
+          escaped = true;
+          break;
+        }
+        parts.removeLast();
+      } else {
+        parts.add(seg);
+      }
+    }
+    if (!escaped) edges.add(parts.join('/'));
+  }
+  return edges;
 }
 
 /// 这条改动是不是「默认整批 35 条 + 定向测试」已经覆盖的 Dart 源码树。
@@ -601,6 +649,7 @@ Map<RepoPath, Set<String>> selectTestsForChanges({
       .map((RepoPath c) => c.replaceAll('\\', '/'))
       .toList();
   final Map<RepoPath, Set<String>> hits = <RepoPath, Set<String>>{};
+  final Map<String, RegExp> patterns = <String, RegExp>{};
   for (final MapEntry<RepoPath, TestTriggerFace> entry in index.entries) {
     for (final RepoPath changed in all) {
       // 路径字面量触发按 [includeDartTrees] 过滤 Dart 树；声明的扫描面一律生效。
@@ -611,7 +660,11 @@ Map<RepoPath, Set<String>> selectTestsForChanges({
         }
       }
       for (final String glob in entry.value.declaredGlobs) {
-        if (!globToRegExp(glob).hasMatch(changed)) continue;
+        if (!patterns
+            .putIfAbsent(glob, () => globToRegExp(glob))
+            .hasMatch(changed)) {
+          continue;
+        }
         hits.putIfAbsent(entry.key, () => <String>{}).add('glob:$glob');
       }
     }

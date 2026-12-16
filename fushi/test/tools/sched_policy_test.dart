@@ -15,6 +15,7 @@ import '../../tool/sched/sched_protocol.dart'
 import '../../tool/test_flow/dist_plan.dart'
     show
         DistPlatform,
+        DistSpeed,
         distAnalyzeScopeParent,
         kDistMemHeavySuiteMb,
         kDistTestBatchBaseMb;
@@ -211,6 +212,97 @@ Set<String> _nodesOf(List<SchedPlacement> ps) => <String>{
 };
 
 void main() {
+  group('single-slot remote tail', () {
+    List<int> first({
+      List<int> weights = const <int>[28000, 11348, 3900, 1600],
+      double speed = 1,
+      int slots = 1,
+      bool shared = false,
+      bool second = false,
+      int? limit,
+    }) {
+      final SchedJob job = _job(
+        'tail',
+        localAllowed: false,
+        remoteAllowed: true,
+        memShortUnits: <String, int>{if (limit != null) 'win': limit},
+        pending: <SchedUnit>[
+          for (int i = 0; i < weights.length; i++)
+            _u(
+              i + 1,
+              weights[i],
+              platforms: shared ? null : <DistPlatform>{DistPlatform.windows},
+            ),
+        ],
+      );
+      return schedPlace(
+        _world(
+          <SchedNode>[
+            _remote(
+              'win',
+              platform: DistPlatform.windows,
+              slots: slots,
+              speed: speed,
+            ),
+            _remote(
+              'mac',
+              platform: DistPlatform.macos,
+              busySlots: <int>{0},
+              slots: 1,
+            ),
+            if (second)
+              _remote(
+                'win2',
+                platform: DistPlatform.windows,
+                slots: 1,
+                busySlots: <int>{0},
+              ),
+          ],
+          <SchedJob>[job],
+        ),
+      ).first.units;
+    }
+
+    test(
+      'remote Windows replay: startup-heavy probes do not split the next four files',
+      () {
+        // Recorded (model weight, elapsed) milliseconds. Large batches followed
+        // by short diagnostic runs on the same one-slot worker.
+        final DistSpeed measured = DistSpeed();
+        final DistSpeed raw = DistSpeed();
+        for (final (int weight, int wall) in <(int, int)>[
+          (239948, 219278),
+          (262300, 158652),
+          (127648, 97784),
+          (6300, 69495),
+          (11348, 99314),
+          (11348, 97344),
+          (1600, 69458),
+          (1600, 100408),
+        ]) {
+          measured.record(wallMs: wall, weightMs: weight, remoteTest: true);
+          raw.record(wallMs: wall, weightMs: weight);
+        }
+        expect(raw.factor, greaterThan(40));
+        expect(measured.factor, closeTo(0.75, 0.02));
+        expect(first(speed: raw.factor), hasLength(1));
+        expect(first(speed: measured.factor), <int>[1, 2, 3, 4]);
+      },
+    );
+
+    test('coalesces only work pinned to the only eligible slot', () {
+      expect(first(), <int>[1, 2, 3, 4]);
+      expect(first(shared: true), hasLength(1));
+      expect(first(second: true), hasLength(1));
+      expect(first(slots: 2), hasLength(1));
+    });
+    test('respects the probe size, predicted wall time and memory ceiling', () {
+      expect(first(speed: 6), hasLength(1));
+      expect(first(weights: <int>[40000, 21000]), hasLength(1));
+      expect(first(limit: 2), hasLength(2));
+    });
+  });
+
   group('feasibility', () {
     test('schedFeasibleNodes: who may get a job snapshot ahead '
         '(the prefetch set)', () {

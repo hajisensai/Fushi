@@ -32,6 +32,7 @@ import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/pre_push_ci_gates.dart';
 import '../../tool/test_flow/pre_push_gate_plan.dart';
 import '../../tool/test_flow/pre_push_selection.dart';
+import '../../tool/test_flow/regex_ledger_monotonic.dart' as regex_guard;
 
 void main() {
   final String repo = Directory.current.parent.path;
@@ -55,6 +56,45 @@ void main() {
 
   CiStep stepOf(String jobKey, String name) =>
       ci[jobKey]!.steps.singleWhere((CiStep s) => s.name == name);
+
+  test('历史检查共享检出，密钥扫描独立执行，快速判定覆盖判据的完整相对依赖', () {
+    final CiStep secrets = stepOf(
+      'history-guard.yml/no-old-history',
+      'Reject tracked baked-in secrets',
+    );
+    expect(
+      secrets.condition,
+      contains("!cancelled() && steps.history_checkout.outcome == 'success'"),
+    );
+    const String key = 'history-guard.yml/regex-ledger-monotonic';
+    final String diff = stepOf(
+      key,
+      'Compare regex guard inputs',
+    ).script.join(' ');
+    expect(diff, contains(r'git merge-base "$BASE_SHA" HEAD'));
+    expect(diff, contains(r'git diff --quiet --no-renames "$base" HEAD --'));
+    final Iterable<String> inputs = <String>[
+      regex_guard.ledgerFile,
+      regex_guard.guardFile,
+      ...regex_guard
+          .judgeClosure((String path) => File('../$path').readAsStringSync())
+          .keys,
+    ];
+    final List<String> paths = diff
+        .split(RegExp(r'\s+'))
+        .where((String word) => word.startsWith('fushi/'))
+        .toList();
+    for (final String input in inputs) {
+      expect(
+        paths.any(
+          (String path) =>
+              path.endsWith('/') ? input.startsWith(path) : input == path,
+        ),
+        isTrue,
+        reason: input,
+      );
+    }
+  });
 
   group('读 workflow 的那一层', () {
     test('没有塌：../.github/workflows 下每推必跑的 job 都读出来了', () {
@@ -102,7 +142,7 @@ void main() {
       expect(ciComputedEnvOf(lints), <String>{'BASE_SHA'});
       // 带条件的步骤。
       expect(
-        stepOf('main.yml/build', 'Run package tests').condition,
+        stepOf('main.yml/package-tests', 'Run package tests').condition,
         contains('needs.plan.outputs.packages'),
       );
       // 只带先后依赖（显式 success()，ci_step_independence 规则 1）= 没有选择条件。

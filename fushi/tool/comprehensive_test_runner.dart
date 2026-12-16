@@ -45,6 +45,7 @@ Future<void> main(List<String> args) async {
       hostPlatform: host,
       outputDir: outputDir,
       streamOutput: options.verboseOutput,
+      windowsSmokeBinary: options.windowsSmokeBinary,
     );
   }
   writeComprehensiveReport(report, outputDir);
@@ -81,6 +82,7 @@ class _RunnerOptions {
     required this.dryRun,
     required this.reportDir,
     required this.verboseOutput,
+    this.windowsSmokeBinary,
   });
 
   final Set<TestPlatformId> platforms;
@@ -88,6 +90,7 @@ class _RunnerOptions {
   final bool dryRun;
   final String? reportDir;
   final bool verboseOutput;
+  final String? windowsSmokeBinary;
 
   static _RunnerOptions parse(List<String> args) {
     Set<TestPlatformId> platforms = TestPlatformId.values.toSet();
@@ -95,6 +98,7 @@ class _RunnerOptions {
     bool dryRun = false;
     String? reportDir;
     bool verboseOutput = false;
+    String? windowsSmokeBinary;
 
     for (final String arg in args) {
       if (arg == '--dry-run') {
@@ -105,6 +109,8 @@ class _RunnerOptions {
         scenarios = _parseScenarios(arg.substring('--only='.length));
       } else if (arg.startsWith('--report-dir=')) {
         reportDir = arg.substring('--report-dir='.length);
+      } else if (arg.startsWith('--windows-smoke-binary=')) {
+        windowsSmokeBinary = arg.substring('--windows-smoke-binary='.length);
       } else if (arg == '--verbose-output') {
         verboseOutput = true;
       } else {
@@ -119,6 +125,7 @@ class _RunnerOptions {
       dryRun: dryRun,
       reportDir: reportDir,
       verboseOutput: verboseOutput,
+      windowsSmokeBinary: windowsSmokeBinary,
     );
   }
 

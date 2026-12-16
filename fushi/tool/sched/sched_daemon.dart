@@ -3478,10 +3478,11 @@ class SchedDaemon {
         _kick();
         return;
       }
-      _speed(
-        n.name,
-        j.kind,
-      ).record(wallMs: r.ran.inMilliseconds, weightMs: _weight(j, t.units));
+      _speed(n.name, j.kind).record(
+        wallMs: r.ran.inMilliseconds,
+        weightMs: _weight(j, t.units),
+        remoteTest: j.kind == SchedJobKind.test,
+      );
       _resolved(j, t);
       _send(j, 'remoteDone', <String, Object?>{
         'task': t.id,
