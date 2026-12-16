@@ -756,7 +756,8 @@ pub(crate) fn cache_pairs(
             return Ok(CacheBaseline::Unavailable(e));
         }
     };
-    let old = match old_caches(src, profile, &legacy) {
+    let canon = CanonMap::load(t, col)?;
+    let old = match old_caches(src, profile, &legacy, &canon) {
         Ok(v) => v,
         // 协议 3 那边没有行可比（新代那边身份记录不成形的实体没有行、其余照常，单元测试钉）：缓存层没比成，交给调用方
         // 记成基准缺失。
@@ -772,7 +773,6 @@ pub(crate) fn cache_pairs(
         }
     };
     // 协议 3 一侧改写成规范 ID（模块文件头「按规范 ID 比」）；跳过 / 扣住的集合同样改写。
-    let canon = CanonMap::load(t, col)?;
     let (old_notes, mut old_cards, mut old_stats) = canon.rows(&old);
     let old_notes = &old_notes;
     let held = &canon.kinded(held);
@@ -1223,7 +1223,7 @@ pub(crate) type Pair = (&'static str, BTreeSet<String>, BTreeSet<String>);
 /// 协议 3 一侧的缓存行从哪来：(旧库连接, profile, 协议 3 口径的缓存配置 JSON) → (笔记, 卡, 统计)。配置是新代那份经
 /// `class.rs` [legacy_config_for] 换回这个 profile 带盐内置 ID 的（[cache_pairs]）。
 pub(crate) type OldCaches<'a> =
-    dyn FnMut(&Connection, &str, &str) -> Result<CacheRows, OldCachesError> + 'a;
+    dyn FnMut(&Connection, &str, &str, &CanonMap) -> Result<CacheRows, OldCachesError> + 'a;
 
 /// 调用方另外不比的笔记与卡（ID 文本）。
 #[derive(Clone, Debug, Default)]

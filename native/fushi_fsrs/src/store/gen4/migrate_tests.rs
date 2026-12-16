@@ -1750,18 +1750,48 @@ fn two_devices_upgrading_at_once_translate_the_same_bytes() {
 /// 原值与规范值的先后可能相反。挑一对先后相反的 guid，验证归一不改变所选的副本。
 #[test]
 fn anki_copies_across_a_lineage_whose_salted_and_canonical_order_differ_migrate_cleanly() {
-    assert_anki_copies_migrate(false, false);
+    assert_anki_copies_migrate(AnkiHistory::Copies {
+        different_schedules: false,
+        later_review: false,
+    });
 }
 
 // The same revlog may get a different interval and due day when the card is
 // imported again. Choosing its other copy changes the card and later stats.
 #[test]
 fn anki_copies_with_different_schedules_migrate_cleanly() {
-    assert_anki_copies_migrate(true, false);
-    assert_anki_copies_migrate(true, true);
+    assert_anki_copies_migrate(AnkiHistory::Copies {
+        different_schedules: true,
+        later_review: false,
+    });
+    assert_anki_copies_migrate(AnkiHistory::Copies {
+        different_schedules: true,
+        later_review: true,
+    });
 }
 
-fn assert_anki_copies_migrate(different_schedules: bool, later_review: bool) {
+#[test]
+fn cyclic_history_with_reversed_owner_order_migrates() {
+    assert_anki_copies_migrate(AnkiHistory::Cycle);
+}
+
+enum AnkiHistory {
+    Cycle,
+    Copies {
+        different_schedules: bool,
+        later_review: bool,
+    },
+}
+
+fn assert_anki_copies_migrate(history: AnkiHistory) {
+    let cyclic = matches!(history, AnkiHistory::Cycle);
+    let (different_schedules, later_review) = match history {
+        AnkiHistory::Cycle => (false, false),
+        AnkiHistory::Copies {
+            different_schedules,
+            later_review,
+        } => (different_schedules, later_review),
+    };
     use crate::gen4_ids::rules::{self, CANONICAL};
     use crate::store::sync2::config::default_deck_id;
     use crate::store::sync2::tests::{deck_entity, edit};
@@ -1775,12 +1805,18 @@ fn assert_anki_copies_migrate(different_schedules: bool, later_review: bool) {
     let log_of = |salt: Option<&str>, guid: &str| -> String {
         rules::imported_revlog(&card_of(salt, guid), RID).text()
     };
-    // 带盐的两份日志 ID 与规范的两份先后相反的一对 guid。
+    // 副本比较日志 ID，环的统计归属比较卡 ID。两边的比较键都选先后次序相反的样本。
+    let key = |salt: Option<&str>, guid: &str| {
+        if cyclic {
+            card_of(salt, guid).text()
+        } else {
+            log_of(salt, guid)
+        }
+    };
     let (old_g, new_g) = (0..)
         .map(|i| (format!("bug5063-old-{i}"), format!("bug5063-new-{i}")))
         .find(|(a, b)| {
-            (log_of(Some(P), a) < log_of(Some(P), b))
-                != (log_of(CANONICAL, a) < log_of(CANONICAL, b))
+            (key(Some(P), a) < key(Some(P), b)) != (key(CANONICAL, a) < key(CANONICAL, b))
         })
         .unwrap();
     let nt = rules::note_type(Some(P), ANKI_NT);
@@ -1841,12 +1877,22 @@ fn assert_anki_copies_migrate(different_schedules: bool, later_review: bool) {
             edit("card", &c_new, &format!("historyFrom/{c_old}"), json!(true)),
         ],
     );
-    let mut new_copy = anki(&c_new, &log_of(Some(P), &new_g));
-    if different_schedules {
-        new_copy["x"]["res"]["ivl"] = json!(30);
-        new_copy["x"]["res"]["dueDay"] = json!(32);
+    if cyclic {
+        d.apply(
+            T0 + 3,
+            vec![
+                edit("note", &note(&new_g), "deleted", json!(T0 + 3)),
+                edit("card", &c_old, &format!("historyFrom/{c_new}"), json!(true)),
+            ],
+        );
+    } else {
+        let mut new_copy = anki(&c_new, &log_of(Some(P), &new_g));
+        if different_schedules {
+            new_copy["x"]["res"]["ivl"] = json!(30);
+            new_copy["x"]["res"]["dueDay"] = json!(32);
+        }
+        d.apply(T0 + 3, vec![new_copy]);
     }
-    d.apply(T0 + 3, vec![new_copy]);
     if later_review {
         // The review's statistical classification depends on the selected
         // Anki copy's interval crossing the 21-day maturity threshold.
@@ -1892,6 +1938,22 @@ fn assert_anki_copies_migrate(different_schedules: bool, later_review: bool) {
     assert_eq!(p["verdict"], "pass", "{p:#}");
     assert_eq!(p["parity"], json!([]), "{p:#}");
     assert_eq!(p["canonical"], json!([]), "{p:#}");
+    if cyclic {
+        let c = Connection::open(dir.0.join(GEN4_FILE)).unwrap();
+        let rows: i64 = c
+            .query_row("SELECT COUNT(*) FROM stats", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 1);
+        let owner: Vec<u8> = c
+            .query_row("SELECT card FROM stats", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(
+            owner,
+            card_of(CANONICAL, &old_g)
+                .0
+                .min(card_of(CANONICAL, &new_g).0)
+        );
+    }
     // Both engines select the same copy even though the saved card and
     // statistics refer to canonical IDs.
     let k = &p["knownDifferences"];
