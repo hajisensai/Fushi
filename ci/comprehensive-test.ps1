@@ -87,8 +87,27 @@ try {
     }
   }
   $started = Get-Date
-  & $Dart @argsList
-  $result = $LASTEXITCODE
+  $result = 0
+  if (-not $DryRun -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_OS -eq 'Windows' -and
+      $Platform -eq 'windows' -and $Only -eq 'appSmoke') {
+    # BUG-6027: drive exited 255 inside its nested Windows build. Build the
+    # actual test entry point in the job shell, keeping compiler output live.
+    # The earlier main.dart build is not an integration-test executable.
+    Write-Host 'Building Windows appSmoke test entry point'
+    & flutter build windows --debug --no-pub --target=integration_test/app_smoke_test.dart
+    $result = $LASTEXITCODE
+    if ($result -eq 0) {
+      $binary = Join-Path $AppDir 'build/windows/x64/runner/Debug/fushi.exe'
+      if (-not (Test-Path -LiteralPath $binary -PathType Leaf)) {
+        throw "Missing Windows appSmoke executable: $binary"
+      }
+      $argsList += "--windows-smoke-binary=$binary"
+    }
+  }
+  if ($result -eq 0) {
+    & $Dart @argsList
+    $result = $LASTEXITCODE
+  }
   try {
     if ($result -ne 0 -and $env:GITHUB_ACTIONS -eq 'true' -and $env:RUNNER_OS -eq 'Windows' -and
         $Platform -eq 'windows' -and $Only -eq 'appSmoke') {

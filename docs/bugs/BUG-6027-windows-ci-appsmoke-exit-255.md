@@ -9,6 +9,7 @@
   1. `Bad state: 偏好还没装载：偏好只在 AppModel 初始化完成后读`（`PrefsNotLoadedError`，即上面本机复现到的那条）；
   2. `Looking up a deactivated widget's ancestor is unsafe`，栈为 `_FushiReaderAppState.initState` 里 `ref.listenManual(rootShellInputsProvider, …)` 的回调 → `_syncShellIntegrations`（`fushi/lib/main.dart:3934` `ref.read(appProvider)`）→ `ProviderScope.containerOf`：根 State 已被 deactivate 时 provider 刷新仍回调进来。
   同两条错在 develop 上也出现过：develop 的 macos job（2026-12-08 18:44Z，`checkout -B develop refs/remotes/origin/develop`）报第 1 条；基于 develop 的 #5044（windows，2026-12-09 09:18Z）与 #5069（macos，15:15Z）报第 2 条。develop 尖端 `3849946746` 另有一轮 macos / windows 均绿（148595458591 / 148595458657），即时序相关、不是每轮都红。修法方向：找出首帧提前读 `prefsRepo` 的调用点；`_syncShellIntegrations` 的回调在 State 失活后不要再 `ref.read`（例如缓存 container 或在 deactivate 时撤订阅）。
-- **[ ] ① 未修复** — 先让 CI 在 appSmoke 失败时把 `.codex-test/comprehensive/` 上传成 artifact（或把 stdout 尾部打进 job 日志），拿到真实失败原因再修；同时查本机隔离 runner 缺「文档」目录的问题与首帧提前读偏好的调用点。
-- **[ ] ② 未加自动化测试** — 修好后就是 appSmoke 本身（windows job）。
+- **2026-12-16 复核** · [#5287 的 Windows 记录](https://github.com/hajisensai/Fushi/actions/runs/49698955742/job/153091318378) 中普通 Debug 构建成功，随后 drive 的输出停在 “Building Windows application...” 并以 255 退出。未观察到系统资源耗尽或进程崩溃事件，事后剩余内存不能证明峰值。此前的首帧错误与本次构建阶段失败须分别诊断。
+- **[ ] ① 本机隔离路径已修，托管 255 待验证** · 本机临时 USERPROFILE 缺 Documents，导致 AppDatabaseHostContexts.liveRoots 取用户导出目录失败，测试随后读到未装载的偏好。run_windows_itest.ps1 建好该目录后，真实应用启动测试及预编译驱动测试均通过。Windows CI 在外层单独编译冒烟入口，随后交给 drive 验证。保留普通构建和原断言，编译失败直接判红。其他环境的失活回调问题仍待单独核实。
+- **[x] ② 已加自动化测试** · windows_itest_isolation_guard_test.dart 钉住临时文档目录，comprehensive_test_matrix_test.dart 核对测试入口、二进制和驱动参数，appSmoke 保留真实渲染与导航验证。
 - **备注**：不挡 #5075（托管侧只有 `ci-required` 快门算数，windows 不在其中；集成分支与 develop 表现相同）。
