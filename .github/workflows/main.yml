@@ -1342,7 +1342,7 @@ jobs:
   # ci-required 看 unit-tests 判。
   units-green:
     needs: [plan, unit-tests]
-    if: ${{ success() && github.event.pull_request.head.repo.fork != true }}
+    if: ${{ success() && github.event.pull_request.head.repo.fork != true && needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true' }}
     runs-on: ubuntu-latest
     # 一两次 API 调用；上限只兜卡死。
     timeout-minutes: 5
@@ -1373,31 +1373,75 @@ jobs:
   # 普通失败仍须汇总并判红。只有 PR 的整个 run 已取消时才停止排队，否则旧 run 的汇总
   # 会占住同一 PR 的并发组，新提交连 plan 都启动不了（49546553482 / 49552251911）。
   # 手动运行保留取消后的汇总。必过的是 gate status，gate-status 只在未取消且
-  # ci-required 明确 success 时写入。不能把可跳过的汇总 job 单独当成 ruleset 必过项。
-  ci-required:
+  # 汇总步骤明确 success 时写入。不能把可跳过的汇总 job 单独当成 ruleset 必过项。
+  # On success this job is skipped by the scheduler without allocating a runner.
+  # Upstream failures remain red even though the privileged job must not start.
+  ci-failure:
     needs: [plan, host-test-libs, browser-extension, build, package-tests, unit-plan, unit-tests, units-green, affected-tests, merge-permission]
-    if: ${{ !cancelled() || github.event_name != 'pull_request' }}
+    if: ${{ (!cancelled() || github.event_name != 'pull_request') && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    permissions: {}
+    timeout-minutes: 5
+    steps:
+    - name: Report unsuccessful checks
+      run: |
+        echo "::error title=Required CI failed::An upstream job failed or was cancelled"
+        exit 1
+
+  ci-required:
+    needs: [plan, host-test-libs, browser-extension, build, package-tests, unit-plan, unit-tests, units-green, affected-tests, merge-permission, ci-failure]
+    if: >-
+      ${{ !cancelled() &&
+          (needs.ci-failure.result == 'skipped' && !(contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))) &&
+          needs.plan.result == 'success' &&
+          needs.browser-extension.result == 'success' &&
+          (needs.merge-permission.result == 'success' || (needs.merge-permission.result == 'skipped' && github.event_name != 'pull_request')) &&
+          (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
+          (needs.host-test-libs.result == 'success' || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.host-test-libs.result == 'skipped' && !(needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true'))) &&
+          (needs.package-tests.result == 'success' || (needs.package-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.package-tests.result == 'skipped' && needs.plan.outputs.packages != 'true')) &&
+          (needs.unit-plan.result == 'success' || (needs.unit-plan.result == 'skipped' && needs.plan.outputs.full != 'true') || (needs.unit-plan.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
+          (needs.unit-tests.result == 'success' || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.full != 'true') || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
+          (needs.units-green.result == 'success' || (needs.units-green.result == 'skipped' && needs.plan.outputs.full != 'true') || (needs.units-green.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.units-green.result == 'skipped' && !(github.event.pull_request.head.repo.fork != true))) &&
+          (needs.affected-tests.result == 'success' || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.full != 'false') || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) }}
     runs-on: ubuntu-latest
     # 只读 needs 的结论，秒级；上限只兜卡死。
     timeout-minutes: 5
-    permissions: {}
+    # No checkout, actions, artifacts or upstream outputs. Only the final step receives GH_TOKEN.
+    permissions:
+      statuses: write
     steps:
     - name: Every job of this workflow passed or was skipped by plan
+      id: aggregate
       env:
-        NEEDS_JSON: ${{ toJSON(needs) }}
+        FUSHI_CI_EFFECT: none
+        RESULT_plan: ${{ needs.plan.result }}
+        RESULT_host_test_libs: ${{ needs.host-test-libs.result }}
+        RESULT_browser_extension: ${{ needs.browser-extension.result }}
+        RESULT_build: ${{ needs.build.result }}
+        RESULT_package_tests: ${{ needs.package-tests.result }}
+        RESULT_unit_plan: ${{ needs.unit-plan.result }}
+        RESULT_unit_tests: ${{ needs.unit-tests.result }}
+        RESULT_units_green: ${{ needs.units-green.result }}
+        RESULT_affected_tests: ${{ needs.affected-tests.result }}
+        RESULT_merge_permission: ${{ needs.merge-permission.result }}
+        RESULT_ci_failure: ${{ needs.ci-failure.result }}
+        IS_PR: ${{ github.event_name == 'pull_request' }}
       run: |
         set -euo pipefail
         python3 -c '
-        import json, os, sys
-        needs = json.loads(os.environ["NEEDS_JSON"])
+        import os, sys
+        results = {k[7:].replace("_", "-"): v for k, v in os.environ.items() if k.startswith("RESULT_")}
         bad = []
-        for job, info in sorted(needs.items()):
-            result = info.get("result")
+        for job, result in sorted(results.items()):
             print(f"{job}: {result}")
             if result not in ("success", "skipped"):
                 bad.append(f"{job}={result}")
-        if not needs or bad:
-            print("::error title=Required CI failed::" + (" ".join(bad) or "no needs results"))
+        if results.get("plan") != "success":
+            bad.append("missing successful plan")
+        if os.environ["IS_PR"] == "true" and results.get("merge-permission") != "success":
+            bad.append("missing successful merge permission")
+        if bad:
+            print("::error title=Required CI failed::" + " ".join(bad))
             sys.exit(1)
         '
 
@@ -1411,19 +1455,10 @@ jobs:
   # 既有红须有开着的 BUG 文件登记；这里不做基线比较，要求托管快门全绿——全绿蕴含无新红，是同一
   # 含义下更严的证明。develop 带着既有红时这里写不出 gate，走本机门。改语义两边一起改
   # （local_gate.dart 文件头、docs/agent/rules-detail.md「合并走集成 PR」）。
-  gate-status:
-    needs: [ci-required]
-    # 不能用 success()：它看的是整条上游链，快门模式下 plan 按计划跳过的 job 会让它判假，
-    # ci-required 绿了这里照样被跳过、gate 永远写不上。只认直接上游 ci-required 的结论。
-    if: ${{ !cancelled() && needs.ci-required.result == 'success' && github.event.pull_request.head.repo.fork != true }}
-    runs-on: ubuntu-latest
-    # 一次 API 调用；上限只兜卡死。
-    timeout-minutes: 5
-    permissions:
-      statuses: write
-    steps:
+    # Step success is local to this job. A skipped aggregate must never publish.
     - name: Mark the commit's gate green (hosted)
-      if: ${{ success() }}
+      id: gate-status
+      if: ${{ success() && steps.aggregate.outcome == 'success' && github.event.pull_request.head.repo.fork != true }}
       env:
         FUSHI_CI_EFFECT: publish
         GH_TOKEN: ${{ github.token }}

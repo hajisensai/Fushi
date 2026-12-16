@@ -345,13 +345,10 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
   'main.yml/plan':
       'decides fast gate vs full suite from the pull request (labels, fork, '
       'changed files); it checks nothing',
+  'main.yml/ci-failure': 'reports upstream failure without write permission',
   'main.yml/ci-required':
-      'folds the results of the other main.yml jobs into the one check the '
-      'develop ruleset requires; it checks nothing itself',
-  'main.yml/gate-status':
-      'marks the pull request head commit `gate` = success once ci-required '
-      'is green (the hosted side of the develop ruleset gate); locally '
-      'tool/local_gate.dart sets the same status',
+      'aggregates hosted check results and publishes gate only on success; '
+      'locally tool/local_gate.dart sets the same status',
   'main.yml/merge-permission':
       'checks the pull request author against the merge allowlist (or the '
       'merge-approved label) from the live pull request; locally '
