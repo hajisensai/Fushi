@@ -174,6 +174,21 @@ void main() {
       expect(xhtml, contains('名前はまだない。'));
     });
 
+    test(
+      '章と nav は xml:lang と同値の lang も持つ（text/html 下発では xml:lang が効かない）',
+      () async {
+        final zip = await _generateAndRead(
+          tmpDir,
+          cues: [_cue(idx: 0, startMs: 0, endMs: 1000, text: '猫')],
+        );
+        expect(
+          zip['OEBPS/chapter-1.xhtml'],
+          contains('xml:lang="ja" lang="ja"'),
+        );
+        expect(zip['OEBPS/nav.xhtml'], contains('xml:lang="ja" lang="ja"'));
+      },
+    );
+
     test('cue なしでも chapter-1.xhtml が生成される', () async {
       final zip = await _generateAndRead(tmpDir, cues: []);
       expect(zip['OEBPS/chapter-1.xhtml'], isNotNull);
