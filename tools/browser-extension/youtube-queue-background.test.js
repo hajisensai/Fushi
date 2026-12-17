@@ -105,7 +105,7 @@ function loadBackground(queue, respond) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'mine-outcome.js'), 'utf8'), sandbox, { filename: 'mine-outcome.js' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'background.js'), 'utf8'), sandbox, { filename: 'background.js' });
   return {
-    store, posts, toasts, broadcasts, tabUpdates,
+    store, posts, toasts, broadcasts, tabUpdates, sandbox,
     holdFetch() { releaseFetch = () => {}; },
     holdNth(n) { holdAt = n; },
     failWrites(message) { writeError = message; },
@@ -316,6 +316,28 @@ test('browser storage that cannot be written stops the batch with the real cause
   assert.ok(last.msg.text.includes('gen_stopped_storage_failed'), last.msg.text);
   assert.strictEqual(last.msg.sticky, true);
   // 进度归零：下次点击能重新开跑。
+  const status = bg.send({ type: 'fushiYtBatchStatus' });
+  assert.ok(!status || !status.batch, JSON.stringify(status));
+});
+
+// BUG-6230 复审：只有队列存储本身失败才报「浏览器存储写不进去」。分类器 / 逻辑 bug 不是存储故障，
+// 不能把用户引去腾磁盘、重启浏览器；批次占位照样清掉，下次点击能重新开跑。
+test('a non-storage error in the batch loop is not reported as a storage failure', async () => {
+  const bg = loadBackground([yt('a', 'vidA'), yt('b', 'vidB')],
+    () => ({ result: 'error', message: 'YouTube 视频流解析失败，未制卡' }));
+  bg.sandbox.fushiQueueAfterMineFailure = () => { throw new TypeError('classifier bug'); };
+  const unhandled = [];
+  const onUnhandled = (e) => { unhandled.push(e); };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    bg.send({ type: 'fushiIconAction', tab: { id: 6, url: 'https://example.com/' } });
+    await flush();
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+  assert.ok(!bg.toasts.some((t) => String(t.msg && t.msg.text).includes('gen_stopped_storage_failed')),
+    JSON.stringify(bg.toasts));
+  assert.deepStrictEqual(bg.store.fushiQueue.map((q) => q.id), ['a', 'b'], '队列不动');
   const status = bg.send({ type: 'fushiYtBatchStatus' });
   assert.ok(!status || !status.batch, JSON.stringify(status));
 });

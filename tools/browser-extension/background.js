@@ -1076,9 +1076,34 @@ async function fushiMineYoutubeItem(q) {
   }
 }
 
+/**
+ * 队列存储（chrome.storage.local）本身读写失败。只由下面三个队列存取函数包出来，批量循环只对这一类
+ * 报「浏览器存储写不进去」；其余异常（分类器 / 逻辑 bug）照旧抛出，不被误报成存储故障（BUG-6230）。
+ */
+class FushiQueueStorageError extends Error {
+  /** @param {unknown} cause */
+  constructor(cause) {
+    super(String((cause && cause.message) || cause));
+    this.name = 'FushiQueueStorageError';
+  }
+}
+
+/**
+ * @template T
+ * @param {() => Promise<T>} op 一次 chrome.storage.local 调用
+ * @returns {Promise<T>}
+ */
+async function fushiQueueStorage(op) {
+  try {
+    return await op();
+  } catch (e) {
+    throw new FushiQueueStorageError(e);
+  }
+}
+
 /** @returns {Promise<object[]>} 当前队列（storage 是跨标签唯一真相源）。 */
 async function fushiReadQueue() {
-  const got = await chrome.storage.local.get(['fushiQueue']);
+  const got = await fushiQueueStorage(() => chrome.storage.local.get(['fushiQueue']));
   return Array.isArray(got.fushiQueue) ? got.fushiQueue : [];
 }
 
@@ -1089,7 +1114,7 @@ async function fushiReadQueue() {
  */
 async function fushiRemoveQueuedId(id) {
   const fresh = await fushiReadQueue();
-  await chrome.storage.local.set({ fushiQueue: fresh.filter((it) => !it || it.id !== id) });
+  await fushiQueueStorage(() => chrome.storage.local.set({ fushiQueue: fresh.filter((it) => !it || it.id !== id) }));
 }
 
 /**
@@ -1101,7 +1126,7 @@ async function fushiRemoveQueuedId(id) {
  */
 async function fushiRecordQueuedFailure(id, outcome) {
   const r = self.fushiQueueAfterMineFailure(await fushiReadQueue(), id, outcome);
-  await chrome.storage.local.set({ fushiQueue: r.queue });
+  await fushiQueueStorage(() => chrome.storage.local.set({ fushiQueue: r.queue }));
   return r.movedToFailed;
 }
 
@@ -1198,7 +1223,9 @@ async function fushiRunYoutubeQueue(toastTabId) {
       fushiToastTab(toastTabId, bgT('gen_progress', fushiYtBatch));
     }
   } catch (e) {
-    storageError = String((e && e.message) || e);
+    // 只认队列存储本身的失败；别的异常不是「存储坏了」，照旧抛出（finally 仍会清掉批次占位）。
+    if (!(e instanceof FushiQueueStorageError)) throw e;
+    storageError = e.message;
   } finally {
     clearInterval(keepAlive);
     fushiYtBatch = null;

@@ -150,7 +150,13 @@ class YoutubeProbingHttpClient extends yt.YoutubeHttpClient {
       ..headers.addAll(head.headers)
       ..headers['Range'] = youtubeProbeRange(head.url);
     final http.StreamedResponse response = await super.send(get);
-    await response.stream.drain<void>();
+    // 206 的 body 就是请求的那一个字节，读完让连接回池；其余状态（对端不理 Range 回 200 整条流、
+    // 403 等）不读 body、直接断开——探测要的只有状态与头，绝不能被放大成整条视频的下载。
+    if (response.statusCode == 206) {
+      await response.stream.drain<void>();
+    } else {
+      await response.stream.listen(null).cancel();
+    }
     final Map<String, String> headers = Map<String, String>.of(
       response.headers,
     );
