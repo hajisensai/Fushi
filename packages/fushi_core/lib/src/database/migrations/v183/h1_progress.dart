@@ -55,6 +55,24 @@ const List<String> kH1DroppedVideoBookColumns = <String>[
   'completed_at',
 ];
 
+/// 本段建的视图 `video_book_entries`——**v183 那一版的形状，冻结**。
+///
+/// 不能用 `createView(db.videoBookEntries)`：那是当前版的定义，引用的是阶梯走到头才有的
+/// `video_books` 列（v187 的 `archived_at`）。SQLite 建视图时不核对列，但视图一旦引用了
+/// 不存在的列，阶梯后面任何 `RENAME` / `DROP COLUMN`（会重校验全部视图）都会失败，停在
+/// 183～186 的库（迁移测试的 `migrateToVersion`）也读不了这张视图。视图定义改了的台阶
+/// 自己删掉重建（v187 段 12）。
+const String kV183VideoBookEntriesViewSql =
+    'CREATE VIEW video_book_entries AS SELECT vb.video_grouping_mode, '
+    'vb.book_uid, vb.title, vb.video_path, vb.language, vb.subtitle_source, '
+    'vb.subtitle_format, vb.embedded_subtitle_track, vb.cover_path, '
+    'COALESCE(vp.position_ms, 0) AS last_position_ms, vp.played_at AS '
+    'last_played_at, vb.imported_at, vb.local_added_at, vb.playlist_json, '
+    'vb.current_episode, CAST(vp.completed_at / 1000 AS INT) AS completed_at, '
+    'vb.source_id, vb.stream_spec_json, vp.duration_ms AS duration_ms FROM '
+    'video_books AS vb LEFT JOIN video_progress AS vp ON vp.video_uid = '
+    'vb.book_uid AND vp.episode_index = 0';
+
 /// 建 `video_books` 的插入触发器（新装库 `onCreate` 与本段共用）。
 Future<void> createVideoProgressRowTrigger(Migrator m) => m.createTrigger(
   Trigger(kVideoBookProgressRowTrigger, kVideoBookProgressRowTriggerName),
@@ -247,7 +265,7 @@ Future<void> runH1Progress(V183SegmentContext ctx) async {
   for (final String column in kH1DroppedVideoBookColumns) {
     await db.customStatement('ALTER TABLE video_books DROP COLUMN $column');
   }
-  await ctx.migrator.createView(db.videoBookEntries);
+  await db.customStatement(kV183VideoBookEntriesViewSql);
   await createVideoProgressRowTrigger(ctx.migrator);
 
   ctx.detail

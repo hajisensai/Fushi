@@ -56,6 +56,8 @@ const Map<String, OpSpec> _declared = <String, OpSpec>{
   'InterconnectHostJobOps.delete': InterconnectHostJobOps.delete,
   'LeaderboardOps.status': LeaderboardOps.status,
   'LeaderboardOps.recoveryImport': LeaderboardOps.recoveryImport,
+  'LibraryArchiveOps.archive': LibraryArchiveOps.archive,
+  'LibraryArchiveOps.unarchive': LibraryArchiveOps.unarchive,
   'ProfileComboOps.show': ProfileComboOps.show,
   'ProfileComboOps.split': ProfileComboOps.split,
   'ProfileComboOps.restore': ProfileComboOps.restore,

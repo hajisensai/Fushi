@@ -12,7 +12,9 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -48,6 +50,96 @@ Future<DeleteDecision?> showDeleteScopeConfirm(
   String? localFilesSubtitle,
   String? statisticsSubtitle,
 }) async {
+  final DeleteConfirmChoice? choice = await _showDeleteScopeDialog(
+    context,
+    title: title,
+    message: message,
+    disclosure: disclosure,
+    db: db,
+    localFilesSubtitle: localFilesSubtitle,
+    statisticsSubtitle: statisticsSubtitle,
+    archive: null,
+  );
+  return switch (choice) {
+    DeleteEntriesChoice(:final DeleteDecision decision) => decision,
+    ArchiveFilesChoice() || null => null,
+  };
+}
+
+/// 删除确认框的结果：删条目（带范围决定），或只删文件、保留记录（视频归档）。
+sealed class DeleteConfirmChoice {
+  const DeleteConfirmChoice();
+}
+
+/// 删条目：[decision] 是用户在框里勾的范围 / 原件 / 统计。
+final class DeleteEntriesChoice extends DeleteConfirmChoice {
+  const DeleteEntriesChoice(this.decision);
+  final DeleteDecision decision;
+}
+
+/// 只删本机原件、条目留作纪念（视频「删除文件，保留记录与封面」，用户 2026-12-17）。
+final class ArchiveFilesChoice extends DeleteConfirmChoice {
+  const ArchiveFilesChoice();
+}
+
+/// 「只删文件，保留记录」这一档的文案：分段标签、说明、确认按钮。
+class DeleteArchiveOption {
+  const DeleteArchiveOption({
+    required this.deleteLabel,
+    required this.archiveLabel,
+    required this.description,
+    required this.confirmLabel,
+  });
+
+  /// 分段里「删除条目」那一档。
+  final String deleteLabel;
+
+  /// 分段里「只删文件」那一档。
+  final String archiveLabel;
+
+  /// 选了「只删文件」时正文下的说明（删什么、留什么）。
+  final String description;
+
+  /// 选了「只删文件」时确认按钮的字。
+  final String confirmLabel;
+}
+
+/// [showDeleteScopeConfirm] 加一档「只删文件，保留记录」（[archive]，null = 这次没有可归档
+/// 的对象，框与 [showDeleteScopeConfirm] 相同、只会返回 [DeleteEntriesChoice]）：框顶是两档分段
+/// （删除条目 / 只删文件），选了后者勾选项收起、换成说明，确认按钮换成 [DeleteArchiveOption.confirmLabel]，
+/// 返回 [ArchiveFilesChoice]。只给真有本机原件可删的入口用（调用方判，与
+/// `localFilesSubtitle` 同一纪律：兑现不了就不摆）。每次打开都从「删除条目」开始——
+/// 破坏面不同的两件事不沿用上次的选择。
+Future<DeleteConfirmChoice?> showDeleteOrArchiveConfirm(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required DeleteArchiveOption? archive,
+  DeletionDisclosure? disclosure,
+  FushiDatabase? db,
+  String? localFilesSubtitle,
+  String? statisticsSubtitle,
+}) => _showDeleteScopeDialog(
+  context,
+  title: title,
+  message: message,
+  disclosure: disclosure,
+  db: db,
+  localFilesSubtitle: localFilesSubtitle,
+  statisticsSubtitle: statisticsSubtitle,
+  archive: archive,
+);
+
+Future<DeleteConfirmChoice?> _showDeleteScopeDialog(
+  BuildContext context, {
+  required String title,
+  required String message,
+  required DeletionDisclosure? disclosure,
+  required FushiDatabase? db,
+  required String? localFilesSubtitle,
+  required String? statisticsSubtitle,
+  required DeleteArchiveOption? archive,
+}) async {
   final DeletePromptPreferenceStore? preferenceStore = db == null
       ? null
       : DeletePromptPreferenceStore(db);
@@ -56,7 +148,7 @@ Future<DeleteDecision?> showDeleteScopeConfirm(
   final bool canSyncEverywhere =
       db == null || await hasDeletionPropagationChannel(SyncRepository(db));
   if (!context.mounted) return null;
-  return showAppDialog<DeleteDecision>(
+  return showAppDialog<DeleteConfirmChoice>(
     context: context,
     builder: (_) => _DeleteScopeConfirmDialog(
       title: title,
@@ -65,6 +157,7 @@ Future<DeleteDecision?> showDeleteScopeConfirm(
       canSyncEverywhere: canSyncEverywhere,
       localFilesSubtitle: localFilesSubtitle,
       statisticsSubtitle: statisticsSubtitle,
+      archive: archive,
       rememberedChoices: rememberedChoices,
       onPersistChoices: preferenceStore?.write,
     ),
@@ -79,6 +172,7 @@ class _DeleteScopeConfirmDialog extends StatefulWidget {
     this.canSyncEverywhere = true,
     this.localFilesSubtitle,
     this.statisticsSubtitle,
+    this.archive,
     this.rememberedChoices,
     this.onPersistChoices,
   });
@@ -99,6 +193,9 @@ class _DeleteScopeConfirmDialog extends StatefulWidget {
   /// 与另外两个勾选不同，它**不沿用**上次的状态，每次都从未勾开始（见
   /// [DeleteStatisticsRow]）。
   final String? statisticsSubtitle;
+
+  /// 非 null = 框顶摆「删除条目 / 只删文件」两档分段（见 [showDeleteOrArchiveConfirm]）。
+  final DeleteArchiveOption? archive;
   final DeletePromptRememberedChoices? rememberedChoices;
   final Future<void> Function(DeletePromptRememberedChoices)? onPersistChoices;
 
@@ -113,6 +210,9 @@ class _DeleteScopeConfirmDialogState extends State<_DeleteScopeConfirmDialog> {
   bool _deleteStatistics = false;
   bool _saving = false;
 
+  /// 选的是「只删文件，保留记录」（只在 [_DeleteScopeConfirmDialog.archive] 非 null 时可切）。
+  bool _archiveMode = false;
+
   @override
   void initState() {
     super.initState();
@@ -122,6 +222,11 @@ class _DeleteScopeConfirmDialogState extends State<_DeleteScopeConfirmDialog> {
 
   Future<void> _confirm() async {
     if (_saving) return;
+    if (_archiveMode && widget.archive != null) {
+      // 只删文件：同步范围 / 统计勾选都不适用，也不写回勾选记忆。
+      Navigator.pop(context, const ArchiveFilesChoice());
+      return;
+    }
     // 「从所有设备删除」不可撤销 → 二次确认；取消则留在本框、不写回勾选记忆。
     if (widget.canSyncEverywhere && _syncDelete) {
       final bool ok = await confirmSyncEverywhereDeletion(context);
@@ -142,17 +247,75 @@ class _DeleteScopeConfirmDialogState extends State<_DeleteScopeConfirmDialog> {
     if (!mounted) return;
     Navigator.pop(
       context,
-      DeleteDecision(
-        scope: widget.canSyncEverywhere && _syncDelete
-            ? DeleteScope.syncEverywhere
-            : DeleteScope.keepLocalOnly,
-        deleteLocalFiles:
-            widget.localFilesSubtitle != null && _deleteLocalFiles,
-        deleteStatistics:
-            widget.statisticsSubtitle != null && _deleteStatistics,
+      DeleteEntriesChoice(
+        DeleteDecision(
+          scope: widget.canSyncEverywhere && _syncDelete
+              ? DeleteScope.syncEverywhere
+              : DeleteScope.keepLocalOnly,
+          deleteLocalFiles:
+              widget.localFilesSubtitle != null && _deleteLocalFiles,
+          deleteStatistics:
+              widget.statisticsSubtitle != null && _deleteStatistics,
+        ),
       ),
     );
   }
+
+  /// 「删除条目 / 只删文件」两档分段（[DeleteArchiveOption]）。
+  Widget _modeSelector(DeleteArchiveOption archive) => KeyedSubtree(
+    key: const ValueKey<String>('delete-confirm-mode'),
+    child: adaptiveSegmentedButton<bool>(
+      context: context,
+      segments: <ButtonSegment<bool>>[
+        ButtonSegment<bool>(value: false, label: Text(archive.deleteLabel)),
+        ButtonSegment<bool>(value: true, label: Text(archive.archiveLabel)),
+      ],
+      selected: <bool>{_archiveMode},
+      onSelectionChanged: (Set<bool> next) {
+        if (next.isEmpty) return;
+        setState(() => _archiveMode = next.first);
+      },
+    ),
+  );
+
+  /// 删除条目这一档的勾选项（同步范围 / 本地原件 / 统计）。
+  Widget _deleteOptions(FushiDesignTokens tokens) => Column(
+    key: const ValueKey<String>('delete-confirm-options'),
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      if (!widget.canSyncEverywhere) ...<Widget>[
+        const DeleteScopeUnavailableNote(),
+        SizedBox(height: tokens.spacing.gap / 2),
+      ],
+      // M3E：勾选项收成一组分段卡片（首尾大圆角、行间 2）。
+      FushiGroupedList(
+        children: <Widget>[
+          if (widget.canSyncEverywhere)
+            DeleteConfirmCheckboxRow(
+              title: t.delete_scope_sync_everywhere,
+              // 反馈 TXKXSgDhP6：副标题是条件句、不随勾选翻面。旧版不勾时显示「其他设备
+              // 保留」，和标题「从所有设备删除」并排读成自相矛盾。
+              subtitle: t.delete_scope_sync_everywhere_desc,
+              value: _syncDelete,
+              onChanged: (bool v) => setState(() => _syncDelete = v),
+            ),
+          if (widget.localFilesSubtitle != null)
+            DeleteLocalFilesRow(
+              value: _deleteLocalFiles,
+              subtitle: widget.localFilesSubtitle!,
+              onChanged: (bool v) => setState(() => _deleteLocalFiles = v),
+            ),
+          if (widget.statisticsSubtitle != null)
+            DeleteStatisticsRow(
+              value: _deleteStatistics,
+              subtitle: widget.statisticsSubtitle!,
+              onChanged: (bool v) => setState(() => _deleteStatistics = v),
+            ),
+        ],
+      ),
+    ],
+  );
 
   /// 披露跟着两个二级勾选翻面：勾了哪个，对应条目就从「会被保留」挪进「会被删除」。
   DeletionDisclosure _shownDisclosure(DeletionDisclosure base) {
@@ -191,45 +354,34 @@ class _DeleteScopeConfirmDialogState extends State<_DeleteScopeConfirmDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.archive
+                case final DeleteArchiveOption archive) ...<Widget>[
+              _modeSelector(archive),
+              SizedBox(height: tokens.spacing.gap),
+            ],
             Text(widget.message, style: tokens.type.listSubtitle),
-            if (widget.disclosure != null) ...<Widget>[
+            if (widget.disclosure != null && !_archiveMode) ...<Widget>[
               SizedBox(height: tokens.spacing.gap),
               DeletionDisclosureView(
                 disclosure: _shownDisclosure(widget.disclosure!),
               ),
             ],
             SizedBox(height: tokens.spacing.gap),
-            if (!widget.canSyncEverywhere) ...<Widget>[
-              const DeleteScopeUnavailableNote(),
-              SizedBox(height: tokens.spacing.gap / 2),
-            ],
-            // M3E：勾选项收成一组分段卡片（首尾大圆角、行间 2）。
-            FushiGroupedList(
-              children: <Widget>[
-                if (widget.canSyncEverywhere)
-                  DeleteConfirmCheckboxRow(
-                    title: t.delete_scope_sync_everywhere,
-                    // 反馈 TXKXSgDhP6：副标题是条件句、不随勾选翻面。旧版不勾时显示「其他设备
-                    // 保留」，和标题「从所有设备删除」并排读成自相矛盾。
-                    subtitle: t.delete_scope_sync_everywhere_desc,
-                    value: _syncDelete,
-                    onChanged: (bool v) => setState(() => _syncDelete = v),
-                  ),
-                if (widget.localFilesSubtitle != null)
-                  DeleteLocalFilesRow(
-                    value: _deleteLocalFiles,
-                    subtitle: widget.localFilesSubtitle!,
-                    onChanged: (bool v) =>
-                        setState(() => _deleteLocalFiles = v),
-                  ),
-                if (widget.statisticsSubtitle != null)
-                  DeleteStatisticsRow(
-                    value: _deleteStatistics,
-                    subtitle: widget.statisticsSubtitle!,
-                    onChanged: (bool v) =>
-                        setState(() => _deleteStatistics = v),
-                  ),
-              ],
+            // 两档之间切换：勾选项与「只删文件」说明交叉淡入，高度随之过渡。
+            FushiAnimatedSize(
+              duration: fushiMotionDuration(context, FushiMotion.medium),
+              curve: FushiMotion.standard,
+              alignment: Alignment.topCenter,
+              child: AnimatedSwitcher(
+                duration: fushiMotionDuration(context, FushiMotion.short),
+                child: _archiveMode && widget.archive != null
+                    ? Text(
+                        widget.archive!.description,
+                        key: const ValueKey<String>('delete-confirm-archive'),
+                        style: tokens.type.listSubtitle,
+                      )
+                    : _deleteOptions(tokens),
+              ),
             ),
           ],
         ),
@@ -247,7 +399,11 @@ class _DeleteScopeConfirmDialogState extends State<_DeleteScopeConfirmDialog> {
               context: context,
               isDestructiveAction: true,
               onPressed: _saving ? null : _confirm,
-              child: Text(t.dialog_delete),
+              child: Text(
+                _archiveMode && widget.archive != null
+                    ? widget.archive!.confirmLabel
+                    : t.dialog_delete,
+              ),
             ),
           ],
         ),

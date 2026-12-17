@@ -1046,6 +1046,17 @@ class VideoBooks extends Table {
   /// 在书架持久、可重复打开。null = 无外挂字幕/header 的直链流或本地视频。
   TextColumn get streamSpecJson => text().nullable()();
 
+  /// v187：「已归档」时刻（毫秒）——用户选了「删除文件，保留记录与封面」：本机原件（含 sidecar
+  /// 字幕）已删，条目连同封面 / 刮削资料 / 观看记录 / 合集成员关系留作纪念。NULL = 没归档。
+  ///
+  /// 与「文件缺失」是两回事：缺失是本机文件意外不见了（盘没挂、被挪走），归档是用户故意
+  /// 删的。书架据此画「已归档」、点开进详情不进播放器、不弹「资源缺失」；重扫 / 刮削 /
+  /// 服务端对账 / 死条目清理都不把它当缺失条目处置。文件重新出现（重扫或重新导入认回
+  /// 这一行）时由入库单一入口清掉（[VideoLibraryIntake]），用户也可以手动「取消归档」。
+  ///
+  /// 设备本地（与 [videoPath] 同理：本机有没有原件是本机事实），不进任何同步 wire。
+  IntColumn get archivedAt => integer().nullable()();
+
   @override
   Set<Column> get primaryKey => {bookUid};
 }

@@ -245,6 +245,7 @@ void main() {
       'folder': null,
       'collections': <String>['C1'],
       'endpoint': 'book:b1',
+      'archived': null,
     });
     expect(rowOf(items, 4)['collections'], isEmpty);
     final String dump = r.toString();
@@ -254,6 +255,8 @@ void main() {
   });
 
   test('video 视图：文件夹只给末级名，合集带视频合集端点', () async {
+    // 已归档的视频（删了原件、留了记录）标 archived，没归档的为 null。
+    expect(await db.markVideoBooksArchived(<String>['v2'], 1), 1);
     final Map<String, Object?> r = await map(<String, Object?>{
       'view': 'video',
     });
@@ -265,6 +268,9 @@ void main() {
     expect(rowOf(items, 0)['ref'], 'video:v1');
     expect(rowOf(items, 0)['folder'], 'Kimetsu S1');
     expect(rowOf(items, 0)['endpoint'], 'video_episode:v1');
+    expect(rowOf(items, 0)['archived'], isNull);
+    expect(rowOf(items, 1)['ref'], 'video:v2');
+    expect(rowOf(items, 1)['archived'], isTrue);
     expect(r.toString(), isNot(contains(_animeRootName)));
   });
 

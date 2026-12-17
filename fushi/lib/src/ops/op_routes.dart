@@ -30,6 +30,7 @@ import 'package:fushi/src/ops/ctl_remote_debug_routes.dart';
 import 'package:fushi/src/ops/ctl_dictionary_routes.dart';
 import 'package:fushi/src/ops/ctl_game_routes.dart';
 import 'package:fushi/src/ops/ctl_game_hook_code_routes.dart';
+import 'package:fushi/src/ops/ctl_library_archive_routes.dart';
 import 'package:fushi/src/ops/ctl_library_routes.dart';
 import 'package:fushi/src/ops/ctl_online_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_routes.dart';
@@ -111,6 +112,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
   final OpDescribeKit kit = OpDescribeKit(context);
   final List<CtlRoute> routes = <CtlRoute>[
     ...buildLibraryCtlRoutes(context),
+    ..._routesOf(buildLibraryArchiveOps(context)),
     ...buildDictionaryCtlRoutes(context),
     ..._routesOf(buildDictionaryBrowseOps(context)),
     ...buildSettingsCtlRoutes(context),

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ops/specs/library_archive_ops.dart';
 import 'package:fushi_cli/src/commands/reader_commands.dart';
 import 'package:fushi_cli/src/commands/shelf_commands.dart';
 
@@ -40,6 +41,24 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
         configure: _configureRm,
         build: _buildRm,
         render: _renderRemoved,
+      ),
+      CtlCommandSpec(
+        name: 'archive',
+        summary: '删除视频文件，保留记录与封面（标为已归档；文件删了不能恢复，需 --yes）',
+        usage: '<video:key...>',
+        configure: _configureArchive,
+        op: LibraryArchiveOps.archive,
+        call: _callArchive,
+        render: _renderArchived,
+      ),
+      CtlCommandSpec(
+        name: 'unarchive',
+        summary: '取消视频的已归档标记（不碰文件）',
+        usage: '<video:key...>',
+        configure: _configureArchiveTargets,
+        op: LibraryArchiveOps.unarchive,
+        call: _callArchiveTargets,
+        render: _renderUnarchived,
       ),
       CtlCommandSpec(
         name: 'import',
@@ -547,6 +566,66 @@ String _renderRemoved(Object? data) {
     out.write('\n以下本地文件没删掉：\n  ${failures.join('\n  ')}');
   }
   return out.toString();
+}
+
+// ── archive / unarchive ────────────────────────────────────────────────
+
+void _configureArchiveTargets(ArgParser parser) => parser.addMultiOption(
+  'collection',
+  help: '视频合集 id（collection ls）：合集里的全部视频一起；合集本身保留',
+);
+
+void _configureArchive(ArgParser parser) {
+  _configureArchiveTargets(parser);
+  parser.addFlag('yes', abbr: 'y', negatable: false, help: '确认删除文件（必需）');
+}
+
+CtlOpCall _callArchiveTargets(CtlCommandContext context) {
+  final List<String> keys = context.rest;
+  final List<String> collections = context.multiOption('collection');
+  if (keys.isEmpty && collections.isEmpty) {
+    throw const CtlUsageError('给出至少一个条目键（video:<id>）或 --collection <合集 id>');
+  }
+  return CtlOpCall(
+    args: <String, Object?>{
+      if (keys.isNotEmpty) LibraryArchiveOps.keys.name: keys,
+      if (collections.isNotEmpty)
+        LibraryArchiveOps.collections.name: collections,
+    },
+  );
+}
+
+CtlOpCall _callArchive(CtlCommandContext context) {
+  if (!context.flag('yes')) {
+    throw const CtlUsageError('删掉的文件不能恢复，确认请加 --yes');
+  }
+  return _callArchiveTargets(context);
+}
+
+String _renderArchived(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  final StringBuffer out = StringBuffer(
+    '已归档 ${(data['archived'] as List?)?.length ?? 0} 条'
+    '，删掉本地文件 ${data['removedFiles'] ?? 0} 个',
+  );
+  final Object? remain = data['filesRemain'];
+  if (remain is List && remain.isNotEmpty) {
+    out.write('\n文件没删干净（或还被别的条目使用）、没有归档：\n  ${remain.join('\n  ')}');
+  }
+  final Object? skipped = data['notArchivable'];
+  if (skipped is List && skipped.isNotEmpty) {
+    out.write('\n不在库里或没有本机文件可删：\n  ${skipped.join('\n  ')}');
+  }
+  final Object? failures = data['fileFailures'];
+  if (failures is List && failures.isNotEmpty) {
+    out.write('\n以下本地文件没删掉：\n  ${failures.join('\n  ')}');
+  }
+  return out.toString();
+}
+
+String _renderUnarchived(Object? data) {
+  if (data is! Map) return renderCtlJson(data);
+  return '已取消归档 ${(data['unarchived'] as List?)?.length ?? 0} 条';
 }
 
 // ── import ─────────────────────────────────────────────────────────────

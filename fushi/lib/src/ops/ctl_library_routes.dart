@@ -392,6 +392,7 @@ class _LibraryCtlHandlers {
     completed: row.completedAt != null,
     importedAt: row.importedAt,
     recentAt: row.lastPlayedAt,
+    archived: row.archivedAt != null,
   );
 
   Future<List<GalgameEntry>> _games() async {
@@ -494,6 +495,8 @@ class _LibraryCtlHandlers {
               'subtitleSource': text,
           'currentEpisode': row.currentEpisode,
           'hasPlaylist': row.playlistJson != null,
+          // 已归档：原件按用户意愿删了、记录留着（不是缺文件的死条目）。
+          if (row.archivedAt != null) 'archivedAt': row.archivedAt,
           if (row.sourceId != null) 'sourceId': row.sourceId,
           if (row.language != null) 'language': row.language,
         };

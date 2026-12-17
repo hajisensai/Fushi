@@ -1196,6 +1196,17 @@ class $VideoBooksTable extends VideoBooks
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _archivedAtMeta = const VerificationMeta(
+    'archivedAt',
+  );
+  @override
+  late final GeneratedColumn<int> archivedAt = GeneratedColumn<int>(
+    'archived_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     videoGroupingMode,
@@ -1213,6 +1224,7 @@ class $VideoBooksTable extends VideoBooks
     currentEpisode,
     sourceId,
     streamSpecJson,
+    archivedAt,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -1314,6 +1326,12 @@ class $VideoBooksTable extends VideoBooks
         ),
       );
     }
+    if (data.containsKey('archived_at')) {
+      context.handle(
+        _archivedAtMeta,
+        archivedAt.isAcceptableOrUnknown(data['archived_at']!, _archivedAtMeta),
+      );
+    }
     return context;
   }
 
@@ -1391,6 +1409,10 @@ class $VideoBooksTable extends VideoBooks
         DriftSqlType.string,
         data['${effectivePrefix}stream_spec_json'],
       ),
+      archivedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}archived_at'],
+      ),
     );
   }
 
@@ -1462,6 +1484,17 @@ class VideoBookRecord extends DataClass implements Insertable<VideoBookRecord> {
   /// UrlStreamVideoClient（YouTube 按 videoPath 重解析），使流媒体像本地视频一样入库、
   /// 在书架持久、可重复打开。null = 无外挂字幕/header 的直链流或本地视频。
   final String? streamSpecJson;
+
+  /// v187：「已归档」时刻（毫秒）——用户选了「删除文件，保留记录与封面」：本机原件（含 sidecar
+  /// 字幕）已删，条目连同封面 / 刮削资料 / 观看记录 / 合集成员关系留作纪念。NULL = 没归档。
+  ///
+  /// 与「文件缺失」是两回事：缺失是本机文件意外不见了（盘没挂、被挪走），归档是用户故意
+  /// 删的。书架据此画「已归档」、点开进详情不进播放器、不弹「资源缺失」；重扫 / 刮削 /
+  /// 服务端对账 / 死条目清理都不把它当缺失条目处置。文件重新出现（重扫或重新导入认回
+  /// 这一行）时由入库单一入口清掉（[VideoLibraryIntake]），用户也可以手动「取消归档」。
+  ///
+  /// 设备本地（与 [videoPath] 同理：本机有没有原件是本机事实），不进任何同步 wire。
+  final int? archivedAt;
   const VideoBookRecord({
     this.videoGroupingMode,
     required this.bookUid,
@@ -1478,6 +1511,7 @@ class VideoBookRecord extends DataClass implements Insertable<VideoBookRecord> {
     required this.currentEpisode,
     this.sourceId,
     this.streamSpecJson,
+    this.archivedAt,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -1529,6 +1563,9 @@ class VideoBookRecord extends DataClass implements Insertable<VideoBookRecord> {
     if (!nullToAbsent || streamSpecJson != null) {
       map['stream_spec_json'] = Variable<String>(streamSpecJson);
     }
+    if (!nullToAbsent || archivedAt != null) {
+      map['archived_at'] = Variable<int>(archivedAt);
+    }
     return map;
   }
 
@@ -1573,6 +1610,9 @@ class VideoBookRecord extends DataClass implements Insertable<VideoBookRecord> {
       streamSpecJson: streamSpecJson == null && nullToAbsent
           ? const Value.absent()
           : Value(streamSpecJson),
+      archivedAt: archivedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(archivedAt),
     );
   }
 
@@ -1605,6 +1645,7 @@ class VideoBookRecord extends DataClass implements Insertable<VideoBookRecord> {
       currentEpisode: serializer.fromJson<int>(json['currentEpisode']),
       sourceId: serializer.fromJson<int?>(json['sourceId']),
       streamSpecJson: serializer.fromJson<String?>(json['streamSpecJson']),
+      archivedAt: serializer.fromJson<int?>(json['archivedAt']),
     );
   }
   @override
@@ -1630,6 +1671,7 @@ class VideoBookRecord extends DataClass implements Insertable<VideoBookRecord> {
       'currentEpisode': serializer.toJson<int>(currentEpisode),
       'sourceId': serializer.toJson<int?>(sourceId),
       'streamSpecJson': serializer.toJson<String?>(streamSpecJson),
+      'archivedAt': serializer.toJson<int?>(archivedAt),
     };
   }
 
@@ -1649,6 +1691,7 @@ class VideoBookRecord extends DataClass implements Insertable<VideoBookRecord> {
     int? currentEpisode,
     Value<int?> sourceId = const Value.absent(),
     Value<String?> streamSpecJson = const Value.absent(),
+    Value<int?> archivedAt = const Value.absent(),
   }) => VideoBookRecord(
     videoGroupingMode: videoGroupingMode.present
         ? videoGroupingMode.value
@@ -1675,6 +1718,7 @@ class VideoBookRecord extends DataClass implements Insertable<VideoBookRecord> {
     streamSpecJson: streamSpecJson.present
         ? streamSpecJson.value
         : this.streamSpecJson,
+    archivedAt: archivedAt.present ? archivedAt.value : this.archivedAt,
   );
   VideoBookRecord copyWithCompanion(VideoBooksCompanion data) {
     return VideoBookRecord(
@@ -1711,6 +1755,9 @@ class VideoBookRecord extends DataClass implements Insertable<VideoBookRecord> {
       streamSpecJson: data.streamSpecJson.present
           ? data.streamSpecJson.value
           : this.streamSpecJson,
+      archivedAt: data.archivedAt.present
+          ? data.archivedAt.value
+          : this.archivedAt,
     );
   }
 
@@ -1731,7 +1778,8 @@ class VideoBookRecord extends DataClass implements Insertable<VideoBookRecord> {
           ..write('playlistJson: $playlistJson, ')
           ..write('currentEpisode: $currentEpisode, ')
           ..write('sourceId: $sourceId, ')
-          ..write('streamSpecJson: $streamSpecJson')
+          ..write('streamSpecJson: $streamSpecJson, ')
+          ..write('archivedAt: $archivedAt')
           ..write(')'))
         .toString();
   }
@@ -1753,6 +1801,7 @@ class VideoBookRecord extends DataClass implements Insertable<VideoBookRecord> {
     currentEpisode,
     sourceId,
     streamSpecJson,
+    archivedAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -1772,7 +1821,8 @@ class VideoBookRecord extends DataClass implements Insertable<VideoBookRecord> {
           other.playlistJson == this.playlistJson &&
           other.currentEpisode == this.currentEpisode &&
           other.sourceId == this.sourceId &&
-          other.streamSpecJson == this.streamSpecJson);
+          other.streamSpecJson == this.streamSpecJson &&
+          other.archivedAt == this.archivedAt);
 }
 
 class VideoBooksCompanion extends UpdateCompanion<VideoBookRecord> {
@@ -1791,6 +1841,7 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRecord> {
   final Value<int> currentEpisode;
   final Value<int?> sourceId;
   final Value<String?> streamSpecJson;
+  final Value<int?> archivedAt;
   final Value<int> rowid;
   const VideoBooksCompanion({
     this.videoGroupingMode = const Value.absent(),
@@ -1808,6 +1859,7 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRecord> {
     this.currentEpisode = const Value.absent(),
     this.sourceId = const Value.absent(),
     this.streamSpecJson = const Value.absent(),
+    this.archivedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   VideoBooksCompanion.insert({
@@ -1826,6 +1878,7 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRecord> {
     this.currentEpisode = const Value.absent(),
     this.sourceId = const Value.absent(),
     this.streamSpecJson = const Value.absent(),
+    this.archivedAt = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : bookUid = Value(bookUid),
        title = Value(title),
@@ -1846,6 +1899,7 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRecord> {
     Expression<int>? currentEpisode,
     Expression<int>? sourceId,
     Expression<String>? streamSpecJson,
+    Expression<int>? archivedAt,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -1865,6 +1919,7 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRecord> {
       if (currentEpisode != null) 'current_episode': currentEpisode,
       if (sourceId != null) 'source_id': sourceId,
       if (streamSpecJson != null) 'stream_spec_json': streamSpecJson,
+      if (archivedAt != null) 'archived_at': archivedAt,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -1885,6 +1940,7 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRecord> {
     Value<int>? currentEpisode,
     Value<int?>? sourceId,
     Value<String?>? streamSpecJson,
+    Value<int?>? archivedAt,
     Value<int>? rowid,
   }) {
     return VideoBooksCompanion(
@@ -1904,6 +1960,7 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRecord> {
       currentEpisode: currentEpisode ?? this.currentEpisode,
       sourceId: sourceId ?? this.sourceId,
       streamSpecJson: streamSpecJson ?? this.streamSpecJson,
+      archivedAt: archivedAt ?? this.archivedAt,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -1966,6 +2023,9 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRecord> {
     if (streamSpecJson.present) {
       map['stream_spec_json'] = Variable<String>(streamSpecJson.value);
     }
+    if (archivedAt.present) {
+      map['archived_at'] = Variable<int>(archivedAt.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -1990,6 +2050,7 @@ class VideoBooksCompanion extends UpdateCompanion<VideoBookRecord> {
           ..write('currentEpisode: $currentEpisode, ')
           ..write('sourceId: $sourceId, ')
           ..write('streamSpecJson: $streamSpecJson, ')
+          ..write('archivedAt: $archivedAt, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -2568,6 +2629,7 @@ class VideoBookRow extends DataClass {
   final int? sourceId;
   final String? streamSpecJson;
   final int? durationMs;
+  final int? archivedAt;
   const VideoBookRow({
     this.videoGroupingMode,
     required this.bookUid,
@@ -2588,6 +2650,7 @@ class VideoBookRow extends DataClass {
     this.sourceId,
     this.streamSpecJson,
     this.durationMs,
+    this.archivedAt,
   });
   factory VideoBookRow.fromJson(
     Map<String, dynamic> json, {
@@ -2622,6 +2685,7 @@ class VideoBookRow extends DataClass {
       sourceId: serializer.fromJson<int?>(json['source_id']),
       streamSpecJson: serializer.fromJson<String?>(json['stream_spec_json']),
       durationMs: serializer.fromJson<int?>(json['duration_ms']),
+      archivedAt: serializer.fromJson<int?>(json['archived_at']),
     );
   }
   @override
@@ -2651,6 +2715,7 @@ class VideoBookRow extends DataClass {
       'source_id': serializer.toJson<int?>(sourceId),
       'stream_spec_json': serializer.toJson<String?>(streamSpecJson),
       'duration_ms': serializer.toJson<int?>(durationMs),
+      'archived_at': serializer.toJson<int?>(archivedAt),
     };
   }
 
@@ -2674,6 +2739,7 @@ class VideoBookRow extends DataClass {
     Value<int?> sourceId = const Value.absent(),
     Value<String?> streamSpecJson = const Value.absent(),
     Value<int?> durationMs = const Value.absent(),
+    Value<int?> archivedAt = const Value.absent(),
   }) => VideoBookRow(
     videoGroupingMode: videoGroupingMode.present
         ? videoGroupingMode.value
@@ -2704,6 +2770,7 @@ class VideoBookRow extends DataClass {
         ? streamSpecJson.value
         : this.streamSpecJson,
     durationMs: durationMs.present ? durationMs.value : this.durationMs,
+    archivedAt: archivedAt.present ? archivedAt.value : this.archivedAt,
   );
   @override
   String toString() {
@@ -2726,7 +2793,8 @@ class VideoBookRow extends DataClass {
           ..write('completedAt: $completedAt, ')
           ..write('sourceId: $sourceId, ')
           ..write('streamSpecJson: $streamSpecJson, ')
-          ..write('durationMs: $durationMs')
+          ..write('durationMs: $durationMs, ')
+          ..write('archivedAt: $archivedAt')
           ..write(')'))
         .toString();
   }
@@ -2752,6 +2820,7 @@ class VideoBookRow extends DataClass {
     sourceId,
     streamSpecJson,
     durationMs,
+    archivedAt,
   );
   @override
   bool operator ==(Object other) =>
@@ -2775,7 +2844,8 @@ class VideoBookRow extends DataClass {
           other.completedAt == this.completedAt &&
           other.sourceId == this.sourceId &&
           other.streamSpecJson == this.streamSpecJson &&
-          other.durationMs == this.durationMs);
+          other.durationMs == this.durationMs &&
+          other.archivedAt == this.archivedAt);
 }
 
 class VideoBookEntries extends ViewInfo<VideoBookEntries, VideoBookRow>
@@ -2805,6 +2875,7 @@ class VideoBookEntries extends ViewInfo<VideoBookEntries, VideoBookRow>
     sourceId,
     streamSpecJson,
     durationMs,
+    archivedAt,
   ];
   @override
   String get aliasedName => _alias ?? entityName;
@@ -2813,7 +2884,7 @@ class VideoBookEntries extends ViewInfo<VideoBookEntries, VideoBookRow>
   @override
   Map<SqlDialect, String> get createViewStatements => {
     SqlDialect.sqlite:
-        'CREATE VIEW video_book_entries AS SELECT vb.video_grouping_mode, vb.book_uid, vb.title, vb.video_path, vb.language, vb.subtitle_source, vb.subtitle_format, vb.embedded_subtitle_track, vb.cover_path, COALESCE(vp.position_ms, 0) AS last_position_ms, vp.played_at AS last_played_at, vb.imported_at, vb.local_added_at, vb.playlist_json, vb.current_episode, CAST(vp.completed_at / 1000 AS INT) AS completed_at, vb.source_id, vb.stream_spec_json, vp.duration_ms AS duration_ms FROM video_books AS vb LEFT JOIN video_progress AS vp ON vp.video_uid = vb.book_uid AND vp.episode_index = 0',
+        'CREATE VIEW video_book_entries AS SELECT vb.video_grouping_mode, vb.book_uid, vb.title, vb.video_path, vb.language, vb.subtitle_source, vb.subtitle_format, vb.embedded_subtitle_track, vb.cover_path, COALESCE(vp.position_ms, 0) AS last_position_ms, vp.played_at AS last_played_at, vb.imported_at, vb.local_added_at, vb.playlist_json, vb.current_episode, CAST(vp.completed_at / 1000 AS INT) AS completed_at, vb.source_id, vb.stream_spec_json, vp.duration_ms AS duration_ms, vb.archived_at FROM video_books AS vb LEFT JOIN video_progress AS vp ON vp.video_uid = vb.book_uid AND vp.episode_index = 0',
   };
   @override
   VideoBookEntries get asDslTable => this;
@@ -2904,6 +2975,10 @@ class VideoBookEntries extends ViewInfo<VideoBookEntries, VideoBookRow>
       durationMs: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}duration_ms'],
+      ),
+      archivedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}archived_at'],
       ),
     );
   }
@@ -3032,6 +3107,12 @@ class VideoBookEntries extends ViewInfo<VideoBookEntries, VideoBookRow>
   );
   late final GeneratedColumn<int> durationMs = GeneratedColumn<int>(
     'duration_ms',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+  );
+  late final GeneratedColumn<int> archivedAt = GeneratedColumn<int>(
+    'archived_at',
     aliasedName,
     true,
     type: DriftSqlType.int,
@@ -105971,6 +106052,7 @@ typedef $$VideoBooksTableCreateCompanionBuilder =
       Value<int> currentEpisode,
       Value<int?> sourceId,
       Value<String?> streamSpecJson,
+      Value<int?> archivedAt,
       Value<int> rowid,
     });
 typedef $$VideoBooksTableUpdateCompanionBuilder =
@@ -105990,6 +106072,7 @@ typedef $$VideoBooksTableUpdateCompanionBuilder =
       Value<int> currentEpisode,
       Value<int?> sourceId,
       Value<String?> streamSpecJson,
+      Value<int?> archivedAt,
       Value<int> rowid,
     });
 
@@ -106286,6 +106369,11 @@ class $$VideoBooksTableFilterComposer
     builder: (column) => ColumnFilters(column),
   );
 
+  ColumnFilters<int> get archivedAt => $composableBuilder(
+    column: $table.archivedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
   $$MediaSourcesTableFilterComposer get sourceId {
     final $$MediaSourcesTableFilterComposer composer = $composerBuilder(
       composer: this,
@@ -106573,6 +106661,11 @@ class $$VideoBooksTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get archivedAt => $composableBuilder(
+    column: $table.archivedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   $$MediaSourcesTableOrderingComposer get sourceId {
     final $$MediaSourcesTableOrderingComposer composer = $composerBuilder(
       composer: this,
@@ -106665,6 +106758,11 @@ class $$VideoBooksTableAnnotationComposer
 
   GeneratedColumn<String> get streamSpecJson => $composableBuilder(
     column: $table.streamSpecJson,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get archivedAt => $composableBuilder(
+    column: $table.archivedAt,
     builder: (column) => column,
   );
 
@@ -106932,6 +107030,7 @@ class $$VideoBooksTableTableManager
                 Value<int> currentEpisode = const Value.absent(),
                 Value<int?> sourceId = const Value.absent(),
                 Value<String?> streamSpecJson = const Value.absent(),
+                Value<int?> archivedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => VideoBooksCompanion(
                 videoGroupingMode: videoGroupingMode,
@@ -106949,6 +107048,7 @@ class $$VideoBooksTableTableManager
                 currentEpisode: currentEpisode,
                 sourceId: sourceId,
                 streamSpecJson: streamSpecJson,
+                archivedAt: archivedAt,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -106970,6 +107070,7 @@ class $$VideoBooksTableTableManager
                 Value<int> currentEpisode = const Value.absent(),
                 Value<int?> sourceId = const Value.absent(),
                 Value<String?> streamSpecJson = const Value.absent(),
+                Value<int?> archivedAt = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => VideoBooksCompanion.insert(
                 videoGroupingMode: videoGroupingMode,
@@ -106987,6 +107088,7 @@ class $$VideoBooksTableTableManager
                 currentEpisode: currentEpisode,
                 sourceId: sourceId,
                 streamSpecJson: streamSpecJson,
+                archivedAt: archivedAt,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
