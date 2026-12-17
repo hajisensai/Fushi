@@ -107,6 +107,15 @@ class UiLibsUpgradeWatchTest(unittest.TestCase):
         self.assertIn('先测速再合', body)
         self.assertIn('不能原样合并', body)
 
+    def test_branch_state(self) -> None:
+        bot = 'github-actions[bot]'
+        self.assertEqual(w.branch_state([]), 'absent')
+        self.assertEqual(w.branch_state(['', '\n']), 'absent')
+        self.assertEqual(w.branch_state([bot, bot]), 'bot-only')
+        self.assertEqual(w.branch_state([bot, 'hajisensai']), 'human')
+        self.assertEqual(w.branch_state(['hajisensai']), 'human')
+        self.assertEqual(w.branch_state([bot + ' ', 'someone-else[bot]']), 'human')
+
 
 if __name__ == '__main__':
     unittest.main()

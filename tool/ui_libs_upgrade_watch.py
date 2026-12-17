@@ -17,6 +17,9 @@
 没有新版时 updates 为空串、不改任何文件。网络 / 解析失败直接非零退出（不把「查不到」
 当成「没有新版」）。
 
+另有子命令 branch-state：stdin 读 `git log origin/develop..origin/<分支> --format=%an`，
+打印 absent / bot-only / human；workflow 据此决定能否重建分支（有人的提交就不覆盖）。
+
 离线测试：tool/ui_libs_upgrade_watch_test.py（ci-config-gate.yml 跑）。
 """
 
@@ -196,6 +199,22 @@ def find_updates(locked: dict[str, str], get: Callable[[str], bytes] = _http_get
     return updates
 
 
+BOT_AUTHOR = 'github-actions[bot]'
+
+
+def branch_state(authors: list[str]) -> str:
+    """升级分支（相对 develop 多出来的提交的作者列表）能否被机器人重建。
+
+    - 'absent'：没有多出的提交（分支不存在 / 已并入 develop），可以新建；
+    - 'bot-only'：多出的提交全是机器人自己的，可以整体重建（强推）；
+    - 'human'：含非机器人提交（人 / 合并任务按升级规程补的活），绝不能覆盖。
+    """
+    names = [a.strip() for a in authors if a.strip()]
+    if not names:
+        return 'absent'
+    return 'bot-only' if all(n == BOT_AUTHOR for n in names) else 'human'
+
+
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest='cmd', required=True)
@@ -204,7 +223,12 @@ def main(argv: list[str]) -> int:
     check.add_argument('--pubspec', required=True, type=Path)
     check.add_argument('--body', required=True, type=Path)
     check.add_argument('--github-output', type=Path)
+    sub.add_parser('branch-state')
     args = ap.parse_args(argv)
+
+    if args.cmd == 'branch-state':
+        print(branch_state(sys.stdin.read().splitlines()))
+        return 0
 
     locked = locked_versions(args.lock.read_text(encoding='utf-8'))
     updates = find_updates(locked)

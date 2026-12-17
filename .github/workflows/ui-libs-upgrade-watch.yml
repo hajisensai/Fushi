@@ -9,7 +9,9 @@
 # 把官方新覆盖的 M3E 组件切到官方实现、liquid_glass_widgets 先测速，补完再合。
 # 用 GITHUB_TOKEN 开的 PR 不会触发 PR CI（GitHub 防递归），合并任务在分支上补提交时 CI 照常跑。
 #
-# 同一组版本的 PR 已开着就什么都不做；版本又更新了就强推分支、改 PR 标题与描述。
+# 同一组版本的 PR 已开着就什么都不做；版本又更新了：升级分支上只有机器人自己的提交才重建
+# （强推）并改 PR 标题与描述；只要有人 / 合并任务补过提交就绝不覆盖，改为红掉并在 PR 里留言，
+# 让人把新版本并进去。
 # 查不到 pub.dev / 解析失败一律红，不当成「没有新版」。
 # 逻辑在 tool/ui_libs_upgrade_watch.py（离线单测 tool/ui_libs_upgrade_watch_test.py）。
 name: UI libs upgrade watch
@@ -40,6 +42,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+          # 要比较 origin/develop 与升级分支的提交作者，需要完整历史。
+          fetch-depth: 0
 
       - name: Check pub.dev for newer UI libs
         id: detect
@@ -100,12 +104,30 @@ jobs:
             exit 0
           fi
 
+          # 升级分支上有非机器人提交（人 / 合并任务补的活）就不覆盖：红掉并在 PR 里留言。
+          lease=()
+          if git rev-parse --verify --quiet "refs/remotes/origin/$branch" >/dev/null; then
+            state="$(git log "origin/${BASE}..origin/${branch}" --format=%an | python3 tool/ui_libs_upgrade_watch.py branch-state)"
+            if [[ "$state" == human ]]; then
+              msg="origin/${branch} 上有非 github-actions[bot] 的提交，不覆盖。巡检发现了新版本（${UPDATES}），请人工把新版本并进该分支（抬 fushi/pubspec.yaml 约束并 pub get），并改 PR 标题 / 描述。"
+              echo "::error::${msg}"
+              if [[ -n "$number" ]]; then
+                marker="<!-- ui-libs-upgrade-watch: ${UPDATES} -->"
+                if ! gh pr view "$number" --repo "$REPO" --json comments --jq '.comments[].body' | grep -qF -- "$marker"; then
+                  gh pr comment "$number" --repo "$REPO" --body "${msg}"$'\n\n'"${marker}"
+                fi
+              fi
+              exit 1
+            fi
+            lease=("--force-with-lease=refs/heads/${branch}:$(git rev-parse "refs/remotes/origin/$branch")")
+          fi
+
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git switch -c "$branch"
           git add fushi/pubspec.yaml pubspec.lock
           git commit -m "deps(ui): 升级 ${UPDATES}" -m "由 .github/workflows/ui-libs-upgrade-watch.yml 自动生成。"
-          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/${branch}"
+          git push "${lease[@]}" "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git" "HEAD:refs/heads/${branch}"
 
           if [[ -n "$number" ]]; then
             gh pr edit "$number" --repo "$REPO" --title "$title" --body-file "$RUNNER_TEMP/ui-libs-pr-body.md"

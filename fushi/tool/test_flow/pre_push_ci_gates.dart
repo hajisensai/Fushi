@@ -182,6 +182,9 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Server release plan unit tests': GateCoverage.local(
       LocalGate.toolPythonTests,
     ),
+    'UI libs upgrade watch unit tests': GateCoverage.local(
+      LocalGate.toolPythonTests,
+    ),
     'Symbol index unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Server path filter unit tests': GateCoverage.local(
       LocalGate.toolPythonTests,
