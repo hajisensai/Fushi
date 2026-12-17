@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/base_page.dart';
@@ -1167,7 +1168,18 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         // native 分层窗只吃裸 sfnt；WOFF/WOFF2 勾了游戏用途下游会静默跳过，
         // 详情页直接把那枚用途按钮置灰，别让用户白设。
         unsupportedTargets: _unsupportedTargetsFor(row),
+        unavailableReason: _unavailableReasonFor(row),
       );
+
+  /// 文件字体用不了的具体原因：与 app 界面 / 阅读器 / 词典 / 卡面同一个判据
+  /// （`FontFileHealth`，解析时已算好并缓存），这里只取不算。
+  String? _unavailableReasonFor(CustomFontCatalogRow row) {
+    final String? path = row.path;
+    if (path == null) return null;
+    final FontFileHealth? health = FontFileHealth.peek(path);
+    final FontFileProblem? problem = health?.problem;
+    return problem == null ? null : fontFileProblemLabel(problem);
+  }
 
   FontLibraryTraits _traitsOf(CustomFontCatalogRow row) => fontLibraryTraitsFor(
     name: row.name,
