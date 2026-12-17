@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-17T09:54:13Z",
+ "generatedAt": "2026-12-17T10:25:09Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "b667931a612d6dc541ae9d5e5dcef67060c537d1",
-  "seq": 37898
+  "sha": "ccfb98a262624468bb0af1c5c272a22c41c517e4",
+  "seq": 37904
  },
  "builds": [
   {
@@ -112,10 +112,17 @@
   }
  ],
  "pending": {
-  "headSha": "b667931a612d6dc541ae9d5e5dcef67060c537d1",
-  "headSeq": 37898,
-  "prs": [],
+  "headSha": "ccfb98a262624468bb0af1c5c272a22c41c517e4",
+  "headSeq": 37904,
+  "prs": [
+   5365,
+   5363
+  ],
   "direct": [
+   {
+    "sha": "ccfb98a262624468bb0af1c5c272a22c41c517e4",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 0af755bbf [skip ci]"
+   },
    {
     "sha": "b667931a612d6dc541ae9d5e5dcef67060c537d1",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on b6f72cbba [skip ci]"
@@ -124,16 +131,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50030421347"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50030421344"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50030421344"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50030421344"
    }
   }
  },
@@ -208,6 +219,24 @@
    "mergedAt": "2026-12-17T08:18:09Z",
    "additions": 999,
    "deletions": 635,
+   "labels": []
+  },
+  "5363": {
+   "number": 5363,
+   "title": "fix(torrent): 内置引擎在握手前铺好所有者配置，整套配置一条命令 (BUG-6236)",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T10:19:39Z",
+   "additions": 313,
+   "deletions": 148,
+   "labels": []
+  },
+  "5365": {
+   "number": 5365,
+   "title": "feat(stats): 年度总结载荷带上排行榜账户，官网自动署名并链到主页",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T10:21:26Z",
+   "additions": 121,
+   "deletions": 2,
    "labels": []
   }
  }
