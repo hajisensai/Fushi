@@ -15,6 +15,7 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_subtitle_book.dart';
+import 'package:fushi_engine/media/import/generated_book_language.dart';
 import 'package:path/path.dart' as p;
 
 // 三条轨：[0,1000) [1000,3000) [3000,3500)（全书时间轴，毫秒）。
@@ -104,6 +105,7 @@ void main() {
       itemId: 'item_1',
       tracks: _tracks,
       title: 'Fables',
+      language: BookLanguageEvidence.none,
       subtitlePath: writeSrt(),
       subtitleOrigin: origin,
       policy: const DuplicatePolicy.suffix(),
@@ -151,6 +153,7 @@ void main() {
         itemId: 'item_1',
         tracks: _tracks,
         title: 'Fables',
+        language: BookLanguageEvidence.none,
         subtitleOrigin: RemoteAudioBinding.subtitleOriginNone,
         policy: const DuplicatePolicy.suffix(),
         tempDir: work,
@@ -177,6 +180,7 @@ void main() {
           itemId: 'item_1',
           tracks: _tracks,
           title: 'Fables',
+          language: BookLanguageEvidence.none,
           subtitlePath: subtitlePath,
           policy: const DuplicatePolicy.suffix(),
           tempDir: work,
@@ -204,6 +208,7 @@ void main() {
         itemId: 'item_1',
         tracks: const <RemoteAudioTrack>[],
         title: 'Fables',
+        language: BookLanguageEvidence.none,
         subtitlePath: writeSrt(),
         policy: const DuplicatePolicy.suffix(),
         tempDir: work,

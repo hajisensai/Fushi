@@ -328,6 +328,7 @@ void main() {
         db: into,
         repo: SrtBookRepository(into),
         title: title,
+        language: BookLanguageEvidence.none,
         subtitlePath: subs.path,
         audioPaths: <String>[audio.path],
         copyAudio: false,

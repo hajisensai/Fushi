@@ -130,10 +130,12 @@ String cuesToAss(List<AudioCue> cues) {
 
 /// 用项目的 [CuesToEpub] 把 cue 列表打包成 EPUB3 字节（带
 /// `data-cue-id/data-start/data-end`，供有声书高亮定位）。薄封装，写临时文件
-/// 再读回字节（[CuesToEpub.convert] 只产出 [File]）。
+/// 再读回字节（[CuesToEpub.convert] 只产出 [File]）。[language] 是书的语言
+/// （夹具 cue 都是日文，缺省 `ja`）。
 Future<Uint8List> buildAudiobookEpubBytes({
   required String title,
   required List<AudioCue> cues,
+  String language = 'ja',
 }) async {
   final Directory dir = await Directory.systemTemp.createTemp('fushi_fixture');
   try {
@@ -143,6 +145,7 @@ Future<Uint8List> buildAudiobookEpubBytes({
       cues: cues,
       audioFiles: const <AudioFileChapterSource>[],
       outputPath: outPath,
+      language: language,
     );
     return await epub.readAsBytes();
   } finally {

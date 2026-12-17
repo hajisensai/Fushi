@@ -136,11 +136,71 @@ void main() {
     expect(stripLnReaderHtml('一行<br>二行&amp;<p>三</p>'), '一行\n二行&三');
   });
 
+  // BUG-6229：语言未知不写 `und` 进文档：写了就挡住阅读器给没声明语言的章节标会话语言。
+  test('语言未知：dc:language 写 und，章节与目录不标 lang', () {
+    final Archive archive = _unzip(
+      LnReaderEpubAssembler.build(
+        title: 'Book',
+        languageTag: lnReaderLanguageTag('Klingon'),
+        identifier: 'lnreader:test:/x/',
+        chapters: <LnReaderEpubChapter>[
+          (
+            title: 'One',
+            xhtmlBody: '<p>text</p>',
+            images: const <LnReaderEpubImage>[],
+          ),
+        ],
+      ),
+    );
+    expect(
+      _entry(archive, 'OEBPS/content.opf'),
+      contains('<dc:language>und</dc:language>'),
+    );
+    expect(_entry(archive, 'OEBPS/content.opf'), isNot(contains('xml:lang')));
+    for (final String name in <String>[
+      'OEBPS/chapter-1.xhtml',
+      'OEBPS/nav.xhtml',
+    ]) {
+      expect(_entry(archive, name), isNot(contains('lang=')), reason: name);
+    }
+  });
+
+  test('插件语言 → dc:language 与各文档的 xml:lang / lang', () {
+    final Archive archive = _unzip(
+      LnReaderEpubAssembler.build(
+        title: 'Book',
+        languageTag: lnReaderLanguageTag('中文, 汉语'),
+        identifier: 'lnreader:test:/x/',
+        chapters: <LnReaderEpubChapter>[
+          (
+            title: 'One',
+            xhtmlBody: '<p>text</p>',
+            images: const <LnReaderEpubImage>[],
+          ),
+        ],
+      ),
+    );
+    expect(
+      _entry(archive, 'OEBPS/content.opf'),
+      contains('<dc:language>zh</dc:language>'),
+    );
+    for (final String name in <String>[
+      'OEBPS/chapter-1.xhtml',
+      'OEBPS/nav.xhtml',
+    ]) {
+      expect(
+        _entry(archive, name),
+        contains('xml:lang="zh" lang="zh"'),
+        reason: name,
+      );
+    }
+  });
+
   test('语言本地名 → BCP 47', () {
     expect(lnReaderLanguageTag('日本語'), 'ja');
     expect(lnReaderLanguageTag('中文, 汉语, 漢語'), 'zh');
     expect(lnReaderLanguageTag('English'), 'en');
-    expect(lnReaderLanguageTag('Klingon'), 'und');
+    expect(lnReaderLanguageTag('Klingon'), isNull);
   });
 
   test('分页目录合并：保序、按 path 去重', () {

@@ -470,7 +470,7 @@ class LnReaderOnlineEpubRequest {
   });
 
   final String title;
-  final String languageTag;
+  final String? languageTag;
   final String identifier;
   final String? author;
   final String? description;
