@@ -1,0 +1,13 @@
+## BUG-6261 · 「按词清除查词记录」只按原串精确匹配，带空格 / 全半角不同就清 0 条
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 75743c6b43（2026-12-12，按词和时间彻底清除查词记录））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未在设备上复现）。**部分推测**：用户实际会输入带空格 / 全角 / 片假名写法这一点是推测（移动端输入法常自动补空格）。
+  - 触发：复习历史页 → 清除查词 → 「按词头」→ 在自由文本框里输入词，输入与库里存的 `lookup_ix.hw` 不是逐字节相同（末尾带空格、全角 / 半角不同、片假名与平假名不同）。
+  - 根因：三层都只判空、不规整，内核按逐字节等值比较。
+    - `fushi/lib/src/pages/implementations/srs/srs_history_page.dart:340-347` 只做 `word.trim().isEmpty` 判空，传下去的仍是未 trim 的原文：`clear = () => store.purgeLookupWord(word)`；
+    - `packages/fushi_engine/lib/srs/srs_db_store.dart:2902-2910` 同样只判空，原样放进 `{'scope':'word','headword': headword}`；
+    - `native/fushi_fsrs/src/store/gen4/cmd/lookups.rs:344` `.filter(|x| !x.trim().is_empty())` 只判空、返回原串；`:364` `hw=?4 OR EXISTS (… json_extract(value,'$[0]')=?4)` 逐字节等值。
+  - 用户看到的结果：完成提示「清除了 0 条」，这个词的查词事件都还在，之后仍会出现在同步和捐赠内容里。用户以为按词删掉了隐私数据，实际没有。
+  - 已排除的保护：确认对话框只回显输入（`srs_history_page.dart:385-392`），不给候选、不预览命中数；完成 toast 的条数是唯一线索，因此定为 P3。同一功能链上的捐赠排除（`srs_donation_content.dart` 的 `srsDonationWordKeyFold`）已专门折叠空白、全半角、假名，说明「同一个词的不同写法」是已知需求，清除路径没走这套折叠。
+- **[ ] ① 未修复** — 「按词」的判据只写一处：内核清除时按折叠后的词键匹配（`hw` 与候选词头用同一套折叠规则，与 `srsDonationWordKeyFold` 同口径；规则搬进 Rust 作为两边共用的唯一实现），或 UI 改成从已有查词的词头里选、不接受自由文本。至少在内核入口统一 trim。
+- **[ ] ② 未加自动化测试** — `native/fushi_fsrs/src/store/gen4/cmd/lookups_tests.rs` 记 `hw="食べる"` 的事件，用 `"食べる "`（以及按折叠口径的其他写法）调 `purge {kind:lookup, scope:word}`，断言 `clearedLookups == 1` 且读不到。
+- **备注**：P3。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-266。

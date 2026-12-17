@@ -1,0 +1,15 @@
+## BUG-6253 · 小说「补回未配音」与制作任务 / AI 标注并行时互相覆盖选角表与未配音账本
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 b4c6433b39（2026-11-17，补回服务））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未在设备上复现；依赖并发时序，未实测）。
+  - 触发（任选其一）：A. 某书有未配音句，开一次制作任务（后台队列，可跑几十分钟），任务跑着时在制作台点「未配音」补回几句（在线声音，每句几秒到几十秒），任务在补回期间结束。B. 制作台在跑 AI 标注，同时打开「未配音」补回（入口不受 `_castLocked` 限制）。
+  - 根因：选角表与账本两份存储都是整份读-改-写，没有修订号、没有锁，长时间运行的写者整份写回开头读的快照。
+    - 补回：`fushi/lib/src/media/audiobook/tts/studio/tts_unvoiced_backfill.dart:272` `loadTtsCastBundle`（选角表）、`:301` `voicingStore.load(bookKey)`（账本），随后逐句网络合成，`:391-392` 把开头读的两份整份写回；
+    - 制作任务：`fushi/lib/src/media/audiobook/tts/studio/tts_render_runner.dart:202` 开跑时读账本，`:348-360` 入库后 `reconcileTtsVoicingLedger` + `voicingStore.save` 整份写回；
+    - AI 标注：`fushi/lib/src/media/audiobook/tts/studio/tts_cast_annotator.dart:79` 开跑时读选角表，`:134` 每一轮 `store.save(bookKey, cast)` 整份写回；
+    - 存储：`packages/fushi_engine/lib/tts/render/tts_cast.dart:677`、`packages/fushi_engine/lib/tts/cast/cast_line_voicing.dart:222` 只做「写临时文件 → 改名」；
+    - 入口：`fushi/lib/src/media/audiobook/tts/studio/tts_studio_page.dart:2437` 未配音入口只看 `_unvoicedCount > 0`，不看 `_castLocked` / 本书是否有在跑的任务；补回只在最后排任务时才看 `last.isTerminal`（`tts_unvoiced_backfill.dart:404`）。
+  - 用户看到的结果：A 中任务入库时写进账本的新失败句子 F，被补回用旧账本覆盖掉：成品里 F 是占位静音，「未配音 N 句」不再列出它们，用户无从发现；反过来补回先写、任务后写时，补回已销账的句子又被带回来，重复补回会让在线声音再花一次钱。B 中补回写进选角表的单句声音 / 念法被标注下一次整份保存冲掉，账本却已销账，下次制作这句仍用原来失败的声音。
+  - 已排除的保护：漫画那一路有 `mangaAudioWriteGate` 按卷串行，系列档案有 `SeriesCastStore.update` 串行读-改-写，小说的选角表与账本都没有；制作台 `_openUnvoiced` 结束后 `_reloadCast()` 只刷新本页；补回页的 `_busy` 只防本页重复点击。
+- **[ ] ① 未修复** — 把「按书读-改-写选角表与账本」收成一个串行入口（与漫画同一个 `EntityWriteGate<String>`，或给两个 store 加 `update(bookKey, edit)` 并让所有写者只经它：补回、制作入库后的账本对账、标注每轮保存、制作台 `_saveCast`、ctl 各写者）；长时间运行的写者只在锁内「重读最新 → 应用本次增量 → 写回」；账本对账只改本次渲染涉及的行。
+- **[ ] ② 未加自动化测试** — `fushi/test/media/audiobook/tts/studio/` 下用假 provider 让补回卡在合成里，期间对同一本书执行一次「制作入库写账本（新增失败 F）」，放行后断言账本同时含 F 且补回的行已销；选角表同理（补回期间另一写者保存，两边改动都在）。
+- **备注**：P2。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-258。

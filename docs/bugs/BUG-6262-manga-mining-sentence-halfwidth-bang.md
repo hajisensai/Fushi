@@ -1,0 +1,15 @@
+## BUG-6262 · 漫画制卡「只取含被点字的那一句」遇半角 ! ? 把后一句也带上
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 08b112987a（2026-12-15，制卡例句默认只取含被点字的那一句））
+- **真实性**：✅ 真 bug（静态审查沿真实调用链走通，未在设备上复现）。**部分推测**：各 OCR 引擎实际输出半角 `!` / `?` 的频率没证实；英文 OCR 文本必然触发，日文只在 OCR 输出半角感叹号 / 问号时触发。
+  - 触发：漫画 OCR 块文本是 `Wait! Don't go!` 这类半角标点（日文如 `待て!逃げるな!`），「制卡例句范围」保持默认「含被点字的那一句」，点 `Wait` 再制卡或收藏例句。
+  - 根因：句界计算拿「扫描窗口长度」当「被点词长度」，而扫描终止表与句子分隔表对半角 `!?` 口径不一。
+    - `fushi/assets/reader_engine/selection.js:1587` 前向扫描终止表 `scanDelimiters` 有 `。！？` 和 `.`，没有半角 `!` `?`，`:1618` `isScanStop` 只认这张表，扫描窗口跨过半角 `!` 一直扫到 maxLength，得到 `Wait! Don't go`；
+    - `selection.js:3609` payload 的 `text` 是这个扫描窗口，不是词典命中长度；`:3537-3547` `mangaSentenceTapOffset` 是被点字在整句里的起点；
+    - `fushi/lib/src/media/manga/reader/page/manga_lookup_mining_controller.dart:294-299` `cutMangaMiningSentence(sentence, data.mangaSentenceTapOffset, data.text.length, …)`；
+    - `fushi/lib/src/media/manga/reader/page/manga_mining_sentence.dart:51-52` `tapEnd = tapOffset + tapLength` 后调 `sentenceBoundsAt`；
+    - `fushi/lib/src/lookup/sentence_extraction.dart:87` `kSentenceDelimiters = '。！？.!?\n\r'` 含半角 `!?`，向后找句尾从已越过第一个 `!` 的 `tapEnd` 开始，于是落在第二句的 `!` 上。
+  - 用户看到的结果：卡片 / 收藏的例句是 `Wait! Don't go!`（两句），不是设置所说的「含被点字的那一句」；选「前后各一句」时范围再往后多扩一句。
+  - 已排除的保护：日文全角 `。！？` 两边都是分隔符，扫描停在句尾，不触发；`resolveCurrentSentenceText` 只在句子为空时退回词本身，不纠正范围；`fushi/test/media/manga/reader/manga_mining_sentence_test.dart` 一律传词长，生产代码传的是扫描窗口长度，测试没覆盖真实调用路径。
+- **[ ] ① 未修复** — 定句界只需要被点字的位置：调用方改传 0（或词典的实际命中长度），更彻底的是把 `cutMangaMiningSentence` 的参数收窄成只有 `tapOffset`，让签名本身没法再传错。同类位置：小说阅读器的句子由 JS 的 DOM 句界给出、不经这个函数，右键 / 长按收藏用整组文本，目前只此一处。另把「扫描终止集合 ⊇ 句子分隔集合（或显式列出例外）」写成守卫，`scanDelimiters` 与 `kSentenceDelimiters` 的口径不一是这类错位能出现的原因。
+- **[ ] ② 未加自动化测试** — `manga_lookup_mining_controller` 层构造 `ReaderSelectionData(text: 'Wait! Don', mangaSentenceTapOffset: 0, sentence: "Wait! Don't go!")`，断言当前句是 `Wait!`；再加纯函数用例 `cutMangaMiningSentence("Wait! Don't go!", 0, 0, sentence) == 'Wait!'`。
+- **备注**：P3。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-267。

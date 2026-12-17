@@ -1,0 +1,13 @@
+## BUG-6266 · book.scrape.apply 替换已有横版背景后，撤销不还原原图
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 b376816344（2026-11-16，刮削元数据 + 横版背景），2d937a45b5（2026-12-12，条件撤销重构）沿用了这个做法）
+- **真实性**：✅ 真 bug（静态审查沿写入与撤销路径走通，未在设备上复现）。
+  - 触发：书已有一张非用户亲选的横版背景（「获取各卷封面与横幅」贴上的系列横幅，或上一次刮削写入的那张）→ AI 助手（或 CLI）调用 `book.scrape.apply`，`fields` 用默认的 `[cover, details]`，候选来自 AniList、带 `bannerUrl → backdropUrl` → AI 选错了作品，用户撤销。
+  - 根因：写横幅前没有备份原图，撤销按「无从恢复」直接放弃。`fushi/lib/src/media/metadata/book_metadata_scrape_facade.dart`
+    - `:567-575` 只记下 `hadBackdrop = true`，`:639` `writeScrapedImageFromUrl` 把这一格换成新图。普通刮削图的文件名按「条目 + 种类」派生（`packages/fushi_engine/lib/media/item_scrape/item_scrape_store.dart:797` `itemImageFileName`），新图在同一路径上覆盖旧图；共用的系列横幅则是这一格被改指向新图，原共用行引用被释放；
+    - 撤销 `:802` 只在 `!snapshot.hadBackdrop` 时清掉这次写入的图，`hadBackdrop` 为真时什么都不做（快照注释 `:153-155` 写「旧图已被同路径覆盖，无从恢复」）。
+    - 存储层其实已有撤销原语：`ItemScrapeStore.backupImage` / `restoreImageIfCurrent`（`item_scrape_store.dart:324-400`），`fushi/lib/src/ops/ctl_library_scrape_routes.dart:223` 也在用，这个门面没用上。
+  - 用户看到的结果：撤销后简介等资料回到原样，但书详情页 / 书架 / 首页显示的横幅还是 AI 选错的那部作品；原来的系列横幅或旧刮削图丢了，要手动重新获取。撤销结果仍报 done，没有任何提示。
+  - 已排除的保护：用户亲选的图有来源锁，刮削写入会跳过；库管家 `_bookFields` 只写 cover / author / title，不写 details，自动路径碰不到。BUG-6012（已修）处理的是系列横幅的归属、搬家与自身撤销，不涉及这一条。
+- **[ ] ① 未修复** — `applyToBook` 写横幅前在同一格锁内用 `backupImage` 存快照，把备份放进 `BookMetadataSnapshot`；撤销时用 `restoreImageIfCurrent(when: 当前 == 这次写入的)` 写回；删掉 `hadBackdrop`「无从恢复」分支。同类位置：所有经刮削口径写附加图、又声明可撤销的操作（`game.scrape.apply` 的撤销若也写附加图，一起核对）。
+- **[ ] ② 未加自动化测试** — `fushi/test/ops/` 加 `book.scrape.apply` 撤销用例：事先贴好一张共用系列横幅 → apply 一个带 `backdropUrl` 的候选 → undo，断言横幅回到原来那张共用图。
+- **备注**：P3（撤销不完整）。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-271。

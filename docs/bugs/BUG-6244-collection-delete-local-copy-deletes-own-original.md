@@ -1,0 +1,15 @@
+## BUG-6244 · 合集详情页「删除本机副本」会删掉用户自己导入的原片
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 8c9e4db9af（2026-10-23，BUG-3698 的修复），1ea6a9612b（2026-11-25）改过同段但判据未变。早于本月，因后果严重一并登记）
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未在设备上复现）。「配对设备也导入了同名视频」的频率没实测；两台机器挂同一个 NAS / 网盘目录做视频来源时必然满足。
+  - 触发：电脑 A（互联 host）和电脑 B 各自把同一个文件 `ep01.mkv` 导入视频库（各自的本地文件夹来源，或同一个 NAS 目录）→ B 上开互联、显示远端条目，打开含这一集的合集详情页 → 集卡菜单出现「删除本机副本」→ 点它并确认。
+  - 根因：「哪些本机成员是互联下载来的副本」只看 id 是否在对端清单里，而本地导入的 id 只由文件名决定。
+    - `packages/fushi_engine/lib/media/video/video_library_import.dart:44-49` `singleVideoBookUid` 返回 `video/<文件名>`，跨设备、换目录都稳定；
+    - `packages/fushi_engine/lib/sync/local_library_host_service/videos.part.dart:323` host 对外的视频 id 就是它自己的 `bookUid`，所以 A 上的 `video/ep01` 与 B 上用户自己导入的 `video/ep01` 是同一个 id；
+    - `fushi/lib/src/pages/implementations/media_collection_detail_page.dart:489-511` `_refreshPeerCopyKeys`：`if (remoteIds.contains(member.bookUid)) member.bookUid`。`:481-485` 的注释「用户自己导入的本机原件不在其中」这个前提不成立；
+    - `:3260-3263` 据 `_peerCopyKeys` 决定给不给菜单项，`:3438-3440` 调 `deleteLocalCopy(local!)`；
+    - `fushi/lib/src/pages/implementations/home_video_page.dart:11956-11980` `_deleteDownloadedLocalCopy` 写死 `DeleteDecision(scope: keepLocalOnly, deleteLocalFiles: true)` → `fushi/lib/src/media/video/video_library_delete.dart:141-170` → `packages/fushi_engine/lib/media/video/video_local_files.dart:239-256` `deleteLocalVideoFiles`。这条删除链只排除「本机还有别的行引用」的文件，不要求路径落在受管下载根（`AppPaths.remoteVideosDirectory()`）里。视频来源是原地引用（`referencedInPlace`），`videoPath` 就是来源文件夹里的原件。
+  - 用户看到的结果：确认框写「删除『…』下载到本机的副本？配对设备上的原片不受影响」，实际删掉的是用户自己来源目录里的原片和旁边的外挂字幕。两台机器共用同一个 NAS 目录时，删的就是 host 正在引用的同一个文件。
+  - 已排除的保护：`stillReferenced` 只挡「本机还有别的行引用」，这一行本身就是引用者；`_refreshPeerCopyKeys` 问不到对端时退回空集，只挡离线情况；Jellyfin / Emby / 云盘的 id 不是 `video/<名>` 形状，所以只在 Fushi 互联源上成立，而互联正是这个菜单项的主场景。
+- **[ ] ① 未修复** — 「是不是互联下载来的副本」要有落盘事实作判据，不能由 id 相等推断：下载登记（`_registerDownloadedVideo`）时给行打来源标记，或判 `videoPath` 落在受管下载根内且 id 在对端清单里两者同时成立。`_deleteDownloadedLocalCopy` 删文件前再校验路径在受管下载根内，不在就拒删，作第二道闸。同类位置：凡是「本机行 id ∈ 远端清单 ⇒ 下载副本」的推断都过一遍（例如库页混排去重 `dedupeRemoteVideos` 是否把本机原件当副本处理）。
+- **[ ] ② 未加自动化测试** — `fushi/test/pages/collection_detail_remote_members_test.dart` 加用例：本机行 `bookUid=video/ep01`、`videoPath` 在临时「来源目录」里，对端清单也返回 `video/ep01`；断言菜单里没有「删除本机副本」，直接走删除副本入口时文件仍在。
+- **备注**：P1（数据损失）。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-249。

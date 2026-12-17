@@ -1,0 +1,14 @@
+## BUG-6249 · fushi_server ctl 的几条不可逆删除不要 --yes（`libraries contents rm` 会让所有配对设备跟着删）
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 b337cc0180（2026-12-06，`contents rm` 加入时就不要求确认），2026-12-12 的命令搬家照搬；`backup rm`、`profile rm`、`libraries rm --purge` 是更早的行为）
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未实跑）。
+  - 触发：`fushi_server ctl libraries contents rm book <bookKey>`（手误、复制错 id、脚本循环里少了过滤），不带任何确认参数。
+  - 根因：是否要 `--yes` 由命令各自手写，判据是「声明了表态参数（`kServerOpConfirmGate`）的端点才要」（`packages/fushi_server/lib/src/ctl/ctl_admin_commands.dart:819` 注释），而 `exposeToAgent: false` 的端点根本不声明表态参数。
+    - `ctl_admin_commands.dart:123-129` 命令表 `contents rm` → `:866` `_libraryDelete` 直接 `CtlOpCall(op: op, pathArgs: ...)`，不查 `--yes`；
+    - 端点 `packages/fushi_server/lib/src/admin/admin_endpoints.dart:471` 注释原文：会写同步删除墓碑、其它已配对设备随之删除，不可撤销，所以不进操作目录；
+    - WebUI 同一动作要确认：`packages/fushi_server/lib/src/admin/web_ui.dart:842`；
+    - 同文件里轻得多的删除反而要 `--yes`：`_confirmedById`（`:820`，任务 / 下载 / 订阅删除）、`_progressRemove`（`:1041`，删一条下次同步还会重建的进度记录）、`_deviceBackupRemove`（`:1072`）。
+  - 用户看到的结果：一条命令就把设备推送来的书 / 视频从服务端删掉，并经同步墓碑让所有配对设备删除，无确认、无撤销。
+  - 已排除的保护：端点本身不查 `confirm`，只能靠 CLI；`packages/fushi_server/test/ctl_commands_test.dart` 只是「argv → 请求」映射表，没有断言「不需要确认」，不像有意设计。
+- **[ ] ① 未修复** — 把「不可逆」写在端点声明上（`OpSpec.risk = OpRisk.irreversible`，不论是否 `exposeToAgent`），由 `CtlCommandSpec.request` 统一据 `op.risk` 要求 `--yes`（给了表态参数的端点自动带 `confirm`），删掉各命令手写的确认分支；加守卫：DELETE 端点没声明 `risk` 就报错。同类位置：`libraries contents rm book|video`（`:866`）、`backup rm <name>`（`_backupRemove` `:1060`，删整机备份归档）、`profile rm <id>`（`_profileRemove` `:1040`，WebUI 有确认）、`libraries rm <id> --purge`（`_libraryRemove` `:855`，WebUI 有危险确认）。
+- **[ ] ② 未加自动化测试** — `packages/fushi_server/test/ctl_commands_test.dart` 加表驱动用例：每个 `risk: irreversible` 的端点对应的命令不带 `--yes` 时退出 64、不发请求；表从命令注册表派生，新增不可逆命令自动入表。
+- **备注**：P2。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-254。

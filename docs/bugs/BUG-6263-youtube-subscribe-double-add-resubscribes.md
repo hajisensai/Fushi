@@ -1,0 +1,14 @@
+## BUG-6263 · YouTube 订阅连点两次添加，后到的请求让刚退订的频道又出现
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 1451d5d6f5（2026-12-16，阻止退订后迟到的添加与刷新回复回写））
+- **真实性**：✅ 真 bug（静态审查按代码推演走通，未跑测试、未在设备上复现）。
+  - 触发：对同一个还没订阅的频道（或 @handle）连续发起两次 `subscribe`（双击添加按钮、CLI 连发），第一次返回并写入后、第二次返回之前退订这个频道。
+  - 根因：代号随退订一起删掉，于是「开始时为 null、现在也为 null」被当成同一代。`fushi/lib/src/media/video/youtube_subscriptions.dart`
+    - `:183` 两次请求开始时都拍下 `started = Map.of(_identity)`，此时 `started[url]` 都是 null；
+    - `:191` 第一次返回后写入 `_identity[url] = Object()`；
+    - 退订 → 保存 → 偏好监听读回 → `:116` `_identity.removeWhere(...)` 删掉这个 url 的代号，又变回 null；
+    - `:188` 第二次返回时 `identical(started[url], _identity[url])` 比的是 null 与 null，判为同一代，通过并把频道重新写进去。
+  - 用户看到的结果：退订的频道几秒后又回到订阅列表里。
+  - 已排除的保护：现有用例「退订后迟到的重复添加和合并刷新不能恢复频道」（`fushi/test/media/video/youtube_subscriptions_test.dart`）只测了第二次请求在第一次写入之后才开始的情况（那时 started 里已有代号），两次都在写入之前开始的情况没有覆盖。
+- **[ ] ① 未修复** — 代号不随退订删除，改成单调递增的代数（全局计数器，或按 url 保留墓碑代号，退订时递增）；`subscribe` 比较「开始时的代数 == 现在的代数」，不再拿 null 与 null 比。同类位置：同文件 `_fetch` 的快照比对（`:246`、`:261`）用的是同一套机制，一起改。
+- **[ ] ② 未加自动化测试** — 在 `youtube_subscriptions_test.dart` 加用例：两个 `subscribe` 同时挂起 → 完成第一个 → 退订 → 完成第二个，断言第二个抛 `StateError`、`feeds` 为空。
+- **备注**：P3。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-268。

@@ -1,0 +1,14 @@
+## BUG-6257 · 弹窗内容内搜索退回 `<mark>` 时，同一文本节点第二处命中 splitText 越界，高亮 / 计数 / 跳转全部失效
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 bced599e18（2026-12-16，查词弹窗目录 + 内容内搜索））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，依据 DOM 规范 `Text.splitText(offset)` 在 offset > length 时抛 `IndexSizeError`；未在真 WebView 上复现）。
+  - 触发：在查词弹窗按 Ctrl/⌘+F 搜一个词，它在某段释义的同一个文本节点里出现两次以上（如 LDOCE「…the place where…, a place to stay」搜 place），且满足其一：(a) 宿主 WebView 不支持 CSS Custom Highlight API（iOS 17.0 / 17.1，app 部署目标是 17.0，WebKit 17.2 起才有；以及低于 105 的 Android System WebView）；(b) 命中所在元素计算样式是 `user-select:none`（`__fushiFindNeedsMark`，词典自带 CSS 写了 user-select:none 的区块）。
+  - 根因：`fushi/assets/popup/popup.js`
+    - `:15207` `__fushiFindPieces` 为每处命中保存 `{node: 原文本节点, start, end}`，偏移相对于原始内容，在任何 DOM 改动之前一次算好；
+    - `:15507` `__fushiFindPaint` 按命中**从前往后**处理（`:15513`），需要退回时调用 `__fushiFindWrapMarks`；
+    - `:15468-15475` `__fushiFindWrapMarks` 先 `splitText(p.end)` 再 `splitText(p.start)`。第 1 处命中包好后原节点只剩 `[0, hit0.start)`，第 2 处命中的 `p.start` 已超过它的长度，抛 `IndexSizeError`；
+    - 异常冒出 `__fushiFindPaint`，`__fushiFindRun`（`:15709`）里排在后面的计数、搜索条更新、滚动到命中、小地图刷新都不执行；`__fushiFindGo`（`:15758`）同样先调 `__fushiFindPaint`，每按一次抛一次。
+  - 用户看到的结果：搜索条上的「n / m」和各词典的命中数徽章停在旧值或空着，第二处及以后的命中不高亮，Enter / 上一处 / 下一处不滚动；错误日志里每按一次键多一条 popup.js 报错。
+  - 已排除的保护：同文件选区标记（`:2294-2312`）已写明「同一文本节点内多段要从后往前切」，新代码只在同一处命中的多段之间倒序，不同命中之间仍是正序。`fushi/test/dictionary/popup_toc_search_test.js:21-25` 的假 `splitText` 用 `slice` 实现，越界返回空串不抛，`testFoldAndClose` 的 `marks.length === 5` 能过，但第 5 个 mark 包的是空文本节点，测试掩盖了 bug。有 Highlight API 且不是 user-select:none 时走 `CSS.highlights`、不改 DOM，不受影响。
+- **[ ] ① 未修复** — 包 mark 前先跨命中收齐所有 pieces，按「同一节点内 start 从大到小」统一切分（或 `__fushiFindPaint` 按 `find.hits` 倒序调用）；与 `:2294` 的选区标记收成同一个「按片段包 mark」的 helper。三份镜像（`fushi/assets/popup/popup.js`、`fushi/assets/browser_extension/vendor/popup.js`、`tools/browser-extension/vendor/popup.js`，当前内容一致）一起改。
+- **[ ] ② 未加自动化测试** — 把 `popup_toc_search_test.js` 的假 `splitText` 改成与 DOM 规范一致（`offset > length` 抛 `IndexSizeError`），`testFoldAndClose` 应立即变红；修好后断言每个 mark 的 `textContent` 都等于查询词（不分大小写），且计数已更新。再补「Highlight 可用但父元素 user-select:none、同一节点两处命中」的用例。
+- **备注**：P2。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-262。

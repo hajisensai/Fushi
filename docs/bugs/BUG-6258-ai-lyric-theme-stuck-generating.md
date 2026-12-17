@@ -1,0 +1,13 @@
+## BUG-6258 · AI 歌词主题：模型把 animationIntensity 回成数字等非 AiChatFailure 异常时，面板永远停在「生成中」
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 443b76756c（2026-11-23，`as String?` 硬转型）、480e0bd337（2026-11-23，控制器只接 `AiChatFailure`））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未在设备上复现）。
+  - 触发：开 AI 模块并指派提供商，在全屏歌词动画里点「AI 主题 › 生成」（或开「自动生成」），模型回复的 JSON 里 `"animationIntensity": 2`（或 `0.8`、`true`、对象等非字符串；提示词要求字符串，但小模型常给数值）。同类：主题目录不可写 / 磁盘满时 `_store.save` 抛 `FileSystemException`。
+  - 根因：
+    - `fushi/lib/src/ai/ai_music_visualizer_theme_assistant.dart:432-434` `LyricVisualizerIntensity.fromPref(pick('animationIntensity') as String?)`，`pick` 返回 `Object?`，非 String 时抛 `TypeError`（同文件其他字段用的是收 `Object?` 的 `fromWire` / `listFrom`，只有这一处硬转型）；经 `requestAiMusicVisualizerTheme`（`:572`）→ `parseAiMusicVisualizerTheme`（`:441`）原样抛出；
+    - `fushi/lib/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart:209-228`：先把状态置为 `generating`，`try { … } on AiChatFailure catch … finally { _inFlight.remove }` 只接 `AiChatFailure`，`TypeError` 穿出，之后置 `failed` 的分支走不到；`:238` `await _store.save(...)` 也没有接异常；
+    - 面板 `lyric_visualizer_ai_theme_sheet.dart:135` `unawaited(controller.generate())`，异常成为未处理的异步错误。
+  - 用户看到的结果：这首歌的 AI 主题面板一直显示「生成中」、生成按钮置灰，没有失败提示也不能重试；换一首再换回来才恢复，再点照旧卡住。
+  - 已排除的保护：`AiChatClient.complete` 只把网络 / 提供商错误包成 `AiChatFailure`，解析阶段的类型错误不经过它；`decodeAiJsonObject` 只保证顶层是 Map；缓存读回路径写入的总是字符串，所以只在新生成时触发。
+- **[ ] ① 未修复** — ① 校验层对不可信输出一律按 `Object?` 收：给 `LyricVisualizerIntensity` 加 `fromWire(Object?)`（非 String 回默认），去掉 `as String?`；② 控制器状态机不依赖「只会抛某一种异常」：`generate` 用 `catch (Object)` 把任何异常落到 `failed`（短码如 `unexpected`，同时进 `ErrorLogService`），`save` 包进同一个 try。同类位置：按类排查 `fushi/lib/src/ai/` 下解析模型输出时没有先判类型的硬转型（`ai_srs_template_assistant.dart:239-257` 已先判 `is String`，不在其列）。
+- **[ ] ② 未加自动化测试** — `fushi/test/media/music/visualizer/lyric_visualizer_ai_theme_test.dart` 加两例：① `sanitizeAiMusicVisualizerTheme({'animationIntensity': 3, 'backgroundColor': '#000'})` 不抛、强度回默认；② 注入抛 `StateError` 的 generator 和 save 抛 `FileSystemException` 的 store，断言 `status == failed`，且之后可再次 `generate()`。
+- **备注**：P2。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-263。
