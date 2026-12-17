@@ -18,6 +18,24 @@ import 'test_flow/suite_timings.dart';
 import 'test_flow/test_entry.dart';
 import 'test_flow/test_file_shards.dart';
 
+/// dart test defaults to half the available CPUs. On four-core Linux CI,
+/// four workers shortened both engine samples without changing the verdict.
+/// Leave targeted runs, explicit flags and larger runners alone.
+List<String> packageCiDefaults({
+  required bool linuxActions,
+  required int processors,
+  required String directory,
+  required List<String> arguments,
+}) {
+  if (linuxActions &&
+      processors == 4 &&
+      directory.endsWith('/packages/fushi_engine') &&
+      arguments.isEmpty) {
+    return const <String>['--concurrency=4'];
+  }
+  return arguments;
+}
+
 Future<void> main(List<String> args) async {
   final _FlutterTestFailureOptions options = _FlutterTestFailureOptions.parse(
     args,
@@ -111,6 +129,19 @@ Future<void> main(List<String> args) async {
           maxSuitesPerRun: options.maxSuitesPerRun,
         );
 
+  final List<String> testArgs = packageCiDefaults(
+    linuxActions:
+        Platform.isLinux && Platform.environment['GITHUB_ACTIONS'] == 'true',
+    processors: Platform.numberOfProcessors,
+    directory: Directory.current.path,
+    arguments: options.flutterTestArgs,
+  );
+  if (!identical(testArgs, options.flutterTestArgs)) {
+    stdout.writeln(
+      'Engine CI on ${Platform.numberOfProcessors} CPUs: ${testArgs.join(' ')}',
+    );
+  }
+
   final IOSink logSink = jsonLog.openWrite();
   final IOSink stderrSink = stderrLog.openWrite();
   final List<FlutterTestRunSummary> summaries = <FlutterTestRunSummary>[];
@@ -128,7 +159,7 @@ Future<void> main(List<String> args) async {
         'test',
         '--reporter',
         'json',
-        ...options.flutterTestArgs,
+        ...testArgs,
       ],
       batches[i],
       logSink: logSink,
