@@ -293,7 +293,9 @@ void main() {
       expect(prefetch.flags & FfcManaSubmitFlags.urgent, 0);
 
       final ValueListenable<MusicAudioAnalysisSnapshot> nowL = s.analyze(now);
-      await _settle();
+      // 抢占前服务要先异步核对紧急那首（读文件等），等「发出了取消」这件事本身，
+      // 不数事件循环轮次（负载高的 CI 机上固定轮数不够）。
+      await _until(nowL, (_) => engine.cancels.isNotEmpty);
       expect(engine.cancels, <int>[prefetch.token]);
       engine.emit(FfcManaEventKind.cancelled, prefetch.token);
       await _until(nowL, (_) => engine.submits.length == 2);

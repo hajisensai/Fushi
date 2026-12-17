@@ -457,10 +457,15 @@ void main() {
       // ignore: avoid_print
       print('usage: ${describeThreadGroups(usage)}');
       expect(usage, isNotEmpty);
-      expect(usage.first.percentOfOneCore, greaterThan(30));
-      // 忙等发生在测试主 isolate 的线程上：它必须被认成 UI 线程且排第一。
+      // 忙等发生在测试主 isolate 的线程上：这段 CPU 必须记在 UI 线程名下。只看这一组
+      // 自己的占比、不比排名：DartWorker 等组是多条线程（JIT 编译、GC）的合计，负载高的
+      // CI 机上主线程被抢占时，合计可能反超单条主线程，排名就不是归因对不对的信号。
       expect(ui, isNotNull);
-      expect(usage.first.group, kMainIsolateThreadName);
+      final ThreadGroupUsage main = usage.singleWhere(
+        (ThreadGroupUsage g) => g.group == kMainIsolateThreadName,
+      );
+      expect(main.threads, 1);
+      expect(main.percentOfOneCore, greaterThan(30));
       // Windows：没有线程名的线程按入口模块命名，不应再有大片未命名。
       if (Platform.isWindows) {
         expect(
