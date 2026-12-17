@@ -852,7 +852,8 @@ fn run(
 /// 升级（`cache.rs` `IN_PLACE_UPGRADES`，BUG-5547 / BUG-5881）：按顺序做那几步、记下当前修订号，不在这一个写事务里整层
 /// 重建（[InPlaceStep::RwkvLastFill] 记回填游标 [RWKV_FILL_KEY]，表由宿主分批回填 `rwkv_last_fill`；
 /// [InPlaceStep::DeletedPending] 重算标着待裁决的已删笔记；[InPlaceStep::WordField] 逐条笔记只重算 `term_key` /
-/// `reading_key`；[InPlaceStep::LookupFill] 把真相里的查词补进 `lookup_ix`）。回包 `{changed, settled?, rwkvLastFill?}`：
+/// `reading_key`；[InPlaceStep::LookupFill] 把真相里的查词补进 `lookup_ix`；[InPlaceStep::StatOwners] 只重算含环或可能截短的
+/// 血统连通分量）。回包 `{changed, settled?, rwkvLastFill?}`：
 /// `changed` = 缓存行变过（整层重建，或就地升级重算了行；宿主据它作废按刷新键记的缓存）；`rwkvLastFill: true` = 回填
 /// 还没做完（刚就地升级，或上次没填完），宿主接着填。请求要带 `now`：分发处在同一个事务里接着做默认牌组
 /// 不变式的自愈（[cmd::writes_intent::revive_default_deck]），写了时回包另带 `revive`（那笔写的统一回包 + 本机状态行的
@@ -904,6 +905,10 @@ pub(crate) fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Resul
                         let mut lookup = Index::new(t, col);
                         lookup.fill_lookups()?;
                         lookup.execute_purges()?;
+                    }
+                    // 统计归属在环 / 截短血统上的选法（BUG-6222）：只重算含环或可能截短的血统连通分量。
+                    InPlaceStep::StatOwners => {
+                        changed |= Index::new(t, col).recompute_stat_owners()? > 0;
                     }
                 }
             }
