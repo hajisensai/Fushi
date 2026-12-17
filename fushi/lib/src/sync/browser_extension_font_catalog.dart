@@ -48,13 +48,12 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
     return settings;
   }
 
-  Future<List<CustomFontCatalogRow>> _rows(ReaderSettings settings) async {
-    final FontCatalogState state = await readCustomFontCatalogState(
-      database: _appModel.database,
-      settings: settings,
-    );
-    return customFontCatalogRowsFromState(state);
-  }
+  /// 扩展用的是全局（激活配置）那份字体目录，不叠本机此刻打开着的作品会话；写回同口径
+  /// （[FontLibraryScope.global]）。
+  Future<List<CustomFontCatalogRow>> _rows(ReaderSettings settings) async =>
+      customFontCatalogRowsFromState(
+        settings.fontLibraryState(scope: FontLibraryScope.global),
+      );
 
   static ExtensionFontEntry? _entryOf(CustomFontCatalogRow row) {
     final String? id = row.id;
@@ -219,6 +218,7 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
       settings: settings,
       state: state,
       legacy: customFontLegacyListsFromRows(rows),
+      scope: FontLibraryScope.global,
     );
     // id 由 customFontCatalogStateFromRows 分配：按 path 回查拿到带 id 的条目。
     final Set<String> addedPaths = <String>{

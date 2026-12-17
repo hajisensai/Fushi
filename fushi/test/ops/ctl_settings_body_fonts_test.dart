@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -72,21 +71,7 @@ void main() {
             ReaderSettings settings,
             FontCatalogState state,
             Map<String, List<Map<String, dynamic>>> legacy,
-          ) async {
-            await db.setPref(
-              pref(ReaderSettings.fontCatalogKey),
-              jsonEncode(state.toCatalogJson()),
-            );
-            await db.setPref(
-              pref(ReaderSettings.fontTargetsKey),
-              jsonEncode(state.toTargetsJson()),
-            );
-            for (final MapEntry<String, List<Map<String, dynamic>>> e
-                in legacy.entries) {
-              await db.setPref(pref(e.key), jsonEncode(e.value));
-            }
-            await settings.refreshFromDb();
-          },
+          ) => settings.saveFontLibraryState(state, legacy),
     );
   });
 
