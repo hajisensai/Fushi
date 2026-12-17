@@ -1,7 +1,7 @@
 // 播放途中断流（PR #4007，拍板台 design-media-server-failover-transport）的页面级
 // 接线：EOF 远在片尾之前时，播放页问一次线路故障转移器；换到新线路就收尾旧会话
 // （释放流 → 上报停止）并按 EOF 位置重新取流；换不了就在当前线路按断点续播（流断了
-// 不是播完，绝不弹自动连播，BUG-6229）；同一处续播后没往前播就又断才停在失败态；
+// 不是播完，绝不弹自动连播，BUG-6240）；同一处续播后没往前播就又断才停在失败态；
 // 等待期间换了集就什么都不做。故障转移器本身的探测 / 写回见 test/sync/media_server_route_failover_test.dart。
 import 'dart:async';
 import 'dart:io';
@@ -227,7 +227,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('流断了但没有别的可达线路：在当前线路按断点续播，不当播完、不弹下一集（BUG-6229）', (
+  testWidgets('流断了但没有别的可达线路：在当前线路按断点续播，不当播完、不弹下一集（BUG-6240）', (
     WidgetTester tester,
   ) async {
     final (VideoFushiTestHooks hooks, _FailoverRemoteClient client) =
@@ -252,7 +252,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('续播后没往前播就又在同一处断：停在失败态，不再续播、不弹下一集（BUG-6229）', (
+  testWidgets('续播后没往前播就又在同一处断：停在失败态，不再续播、不弹下一集（BUG-6240）', (
     WidgetTester tester,
   ) async {
     final (VideoFushiTestHooks hooks, _FailoverRemoteClient client) =

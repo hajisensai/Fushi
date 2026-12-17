@@ -69,7 +69,7 @@ const String kSchedReleasedDir = 'released';
 
 /// Whether [root] is a finished export of a released tool/ tree: marked
 /// complete and holding the scheduler entry point. The marker alone is not
-/// enough -- an export that wrote nothing still got one (BUG-6219).
+/// enough -- an export that wrote nothing still got one (BUG-6239).
 bool schedReleaseExported(Directory root) =>
     File('${root.path}/.complete').existsSync() &&
     File('${root.path}/tool/sched.dart').existsSync();
@@ -104,7 +104,7 @@ bool schedReleaseExported(Directory root) =>
     '${releasedDir.path}/${tree.substring(0, 16)}',
   );
   if (!schedReleaseExported(root)) {
-    // A directory marked complete without the scheduler in it (BUG-6219) is
+    // A directory marked complete without the scheduler in it (BUG-6239) is
     // not an export: clear it so the rename below can land.
     if (root.existsSync()) root.deleteSync(recursive: true);
     final File config = schedPackageConfigOf(toolDir);

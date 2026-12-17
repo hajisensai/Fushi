@@ -1,4 +1,4 @@
-## BUG-6219 · sched-release-export-empty-from-subdir
+## BUG-6239 · sched-release-export-empty-from-subdir
 - **报告**：2026-12-16（合并任务：集成 worktree 里每次 `dart tool/heavy.dart -- …` 都打印 `other machines are not used: the released scheduler did not start: … the released sched.dart ensure exited 254: Error when reading '…/sched/released/a37f3178030e36fb/tool/sc…'`，之后只用本机跑）
 - **真实性**：✅ 真 bug。`fushi/tool/sched/sched_launch.dart` 的 `schedEnsureReleased` 把 `origin/develop:fushi/tool` 这棵子树 `read-tree` 进私有 index，再 `git checkout-index -a --prefix=<导出目录>/tool/`，两条命令的工作目录都是 `fushi/tool`。私有 index 里是子树自己的路径（`sched.dart`），而 `checkout-index -a` 只写「当前目录在仓库里的路径（`fushi/tool/`）」之下的条目：一条也匹配不上，退出码仍是 0。导出目录里只有 `.complete` 和 `.dart_tool/package_config.json`，没有 `tool/`；`.complete` 照写，所以之后每个会话都认为导出已完成，起共用守护进程时读不到 `tool/sched.dart`。本机 git 2.55.0.windows.3 上实测：同一个私有 index，从仓库根执行写出 51 项，从 `fushi/tool` 执行写出 0 项。
 - **影响**：共用调度器起不来，本机所有会话的重活都退回只用本机，远端节点（self-mac / self-linux / wight-*）用不上；本机门的分片也发不出去。

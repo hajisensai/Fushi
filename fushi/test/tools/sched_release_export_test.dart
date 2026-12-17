@@ -1,4 +1,4 @@
-// BUG-6219：已发布调度器的导出（`schedExportReleased`）。
+// BUG-6239：已发布调度器的导出（`schedExportReleased`）。
 //
 // 导出用私有 index 装 tool/ 子树自己的路径（`sched.dart`，不是 `fushi/tool/sched.dart`）。
 // `git checkout-index -a` 只写「当前目录在仓库里的路径」之下的条目，所以从 tool/ 目录里

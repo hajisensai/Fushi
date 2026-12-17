@@ -429,7 +429,7 @@ void main() {
     expect(isInterruptedStreamEnd(positionMs: 0, durationMs: 10000), isFalse);
   });
 
-  test('shouldReconnectInterruptedStream：同一处续播后没往前播就又断才不再续（BUG-6229）', () {
+  test('shouldReconnectInterruptedStream：同一处续播后没往前播就又断才不再续（BUG-6240）', () {
     expect(
       shouldReconnectInterruptedStream(
         lastReconnectAtMs: null,

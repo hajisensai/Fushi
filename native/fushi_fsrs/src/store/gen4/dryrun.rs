@@ -90,7 +90,7 @@ use crate::sync2::vv::OpId;
 ///   `swaps`（其中换代表的条数），这类例子写成「日志 卡 op: M -> W keys: [换了的键] … res: …」。
 /// - 7：对拍不过的 profile 报告加 `statsTrace`（统计行差异逐条摊开，`diag.rs`）与 `tableCounts`（本 profile 各表行数）；
 ///   `idTrace` 也摊开 `existingCachesVsRebuilt` 的例子，统计行按日志去重（反馈 QW3kL_jEQF）。
-/// - 8：卡片差异加匿名映射与调度摘要 anonymousCardTrace（BUG-6230）。
+/// - 8：卡片差异加匿名映射与调度摘要 anonymousCardTrace（BUG-6241）。
 pub const REPORT_VERSION: i64 = 8;
 
 /// `knownDifferences.entries` 最多列几条（只有 ID；超出的只计数，`truncated` 为真）。
