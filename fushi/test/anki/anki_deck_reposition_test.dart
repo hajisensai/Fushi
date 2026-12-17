@@ -351,6 +351,121 @@ void main() {
     });
   });
 
+  // 反馈 aA3fKlAm45：自动重排只许写本机刚制的卡（已有卡改位置会刷新修改时间，
+  // 在 Anki 同步里覆盖别的设备尚未同步的学习进度）。
+  group('planFreshCardInsertions', () {
+    List<int> written(AnkiRepositionPlan p) => <int>[
+      for (int i = 0; i < p.updates.length; i++)
+        if (p.needsWrite(i)) p.updates[i].cardId,
+    ];
+
+    test('锚点位置连续时新卡与后一张同位，已有卡一张不写', () {
+      final AnkiRepositionPlan p = planFreshCardInsertions(
+        'D',
+        <AnkiRepositionCard>[
+          _rc(1, 10, due: 1),
+          _rc(2, 30, due: 2),
+          _rc(3, 40, due: 3),
+          _rc(4, 20, due: 4),
+        ],
+        freshNoteIds: <int>{40},
+      );
+      expect(written(p), <int>[4]);
+      final int i = p.updates.indexWhere(
+        (AnkiCardDueUpdate u) => u.cardId == 4,
+      );
+      expect(p.updates[i].due, 2);
+      expect(p.changed, 1);
+      expect(p.writableCardIds, <int>{4});
+    });
+
+    test('锚点之间有空位时均匀落在开区间里', () {
+      final AnkiRepositionPlan p = planFreshCardInsertions(
+        'D',
+        <AnkiRepositionCard>[
+          _rc(1, 10, due: 10),
+          _rc(2, 40, due: 20),
+          _rc(3, 20, due: 21),
+          _rc(4, 30, due: 22),
+        ],
+        freshNoteIds: <int>{30, 40},
+      );
+      expect(
+        p.ordered.map((AnkiRepositionCard c) => c.card.cardId).toList(),
+        <int>[1, 3, 4, 2],
+      );
+      expect(p.updates.map((AnkiCardDueUpdate u) => u.due).toList(), <int>[
+        10,
+        13,
+        16,
+        20,
+      ]);
+      expect(written(p), <int>[3, 4], reason: '锚点 1、2 号原样不写');
+    });
+
+    test('词频最低的新卡本来就在队尾：一张都不写', () {
+      final AnkiRepositionPlan p = planFreshCardInsertions(
+        'D',
+        <AnkiRepositionCard>[
+          _rc(1, 10, due: 1),
+          _rc(2, 20, due: 2),
+          _rc(3, null, due: 3),
+        ],
+        freshNoteIds: <int>{30},
+      );
+      expect(p.changed, 0);
+    });
+
+    test('排在所有已有卡之前：位置 ≥ 1，与第一张同位', () {
+      final AnkiRepositionPlan p = planFreshCardInsertions(
+        'D',
+        <AnkiRepositionCard>[
+          _rc(1, 50, due: 1),
+          _rc(2, 60, due: 2),
+          _rc(3, 5, due: 3),
+        ],
+        freshNoteIds: <int>{30},
+      );
+      expect(p.updates.first.cardId, 3);
+      expect(p.updates.first.due, 1);
+      expect(written(p), <int>[3]);
+    });
+
+    test('已有卡本身不按词频排（锚点矛盾）时跟在前一个锚点后，仍不写已有卡', () {
+      final AnkiRepositionPlan p = planFreshCardInsertions(
+        'D',
+        <AnkiRepositionCard>[
+          _rc(1, 10, due: 5),
+          _rc(2, 30, due: 1),
+          _rc(3, 20, due: 9),
+        ],
+        freshNoteIds: <int>{30},
+      );
+      expect(
+        p.ordered.map((AnkiRepositionCard c) => c.card.cardId).toList(),
+        <int>[1, 3, 2],
+      );
+      expect(p.updates[1].due, 5);
+      expect(written(p), <int>[3]);
+    });
+
+    test('牌组里只有新制卡：在它们自己的位置里重新分配', () {
+      final AnkiRepositionPlan p = planFreshCardInsertions(
+        'D',
+        <AnkiRepositionCard>[_rc(1, 30, due: 7), _rc(2, 10, due: 8)],
+        freshNoteIds: <int>{10, 20},
+      );
+      expect(p.updates.map((AnkiCardDueUpdate u) => u.cardId).toList(), <int>[
+        2,
+        1,
+      ]);
+      expect(p.updates.map((AnkiCardDueUpdate u) => u.due).toList(), <int>[
+        7,
+        8,
+      ]);
+    });
+  });
+
   // 用户拍板⑱：设置页入口的门控。探测明确说没有原生重排 → 置灰并给版本提示；
   // 连不上 → 保持未知，入口照常可点（真跑时 runner 当场再探）。
   group('AnkiViewModel 重排能力探测', () {

@@ -325,7 +325,7 @@
   "anki_reposition_ankiconnect_unsupported": "この AnkiConnect のバージョンでは新規カードを並べ替えられません。カードの位置を直接書き込むことができなくなっており、ネイティブの scheduling.repositionNewCards API も提供していません。対応するバージョンに AnkiConnect を更新してください。",
   "anki_reposition_apply": "適用",
   "anki_reposition_auto_failed": "「$deck」の自動並べ替えに失敗しました",
-  "anki_reposition_auto_hint": "最後のカードを作成してから約 30 秒後に、頻度順で新規カードを並べ替えます。",
+  "anki_reposition_auto_hint": "最後のカードを作成してから約 30 秒後に、今回作成したカードを頻度順で新規カードの列の適切な位置に挿入します。既存のカードは動かさないため、他の端末でまだ同期されていない学習状況が上書きされることはありません。",
   "anki_reposition_auto_title": "カード作成後に自動で並べ替え",
   "anki_reposition_cancelled": "並べ替えをキャンセルしました。何も書き込まれていません。",
   "anki_reposition_dicts_hint": "非表示の頻度辞書は読み込まれません。先に辞書管理で非表示を解除してください。何も選択しない場合は、読み込み済みのすべての辞書を使います。",

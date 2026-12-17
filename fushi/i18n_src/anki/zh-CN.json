@@ -325,7 +325,7 @@
   "anki_reposition_ankiconnect_unsupported": "当前 AnkiConnect 版本不支持重排新卡：它已禁止直接写卡片位置，又没有提供原生的 scheduling.repositionNewCards 接口。请升级到支持该接口的 AnkiConnect 版本。",
   "anki_reposition_apply": "执行",
   "anki_reposition_auto_failed": "「$deck」自动重排失败",
-  "anki_reposition_auto_hint": "最后一张卡制好约 30 秒后，自动按词频重排该牌组的新卡。",
+  "anki_reposition_auto_hint": "最后一张卡制好约 30 秒后，按词频把这次新制的卡插到新卡队列的合适位置。已有卡片不会被移动，其他设备尚未同步的学习进度不会被覆盖。",
   "anki_reposition_auto_title": "制卡后自动重排",
   "anki_reposition_cancelled": "已取消，未写入任何改动。",
   "anki_reposition_dicts_hint": "隐藏的词频词典不会装载，先在词典管理里取消隐藏。一本都不勾 = 使用全部已装载词典。",

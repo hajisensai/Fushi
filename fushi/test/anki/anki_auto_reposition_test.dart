@@ -124,7 +124,7 @@ AnkiCardInfo _card(int id, int due, String expression) => AnkiCardInfo(
   fields: <String, String>{'Expression': expression, 'Meaning': ''},
 );
 
-/// 假词频表：`common` 排名 1、`rare` 排名 9999。
+/// 假词频表：`common` 排名 1、`mid` 排名 500、`rare` 排名 9999。
 Future<List<List<FushiTermResult>>> _lookupBatch(
   List<String> expressions,
 ) async => <List<FushiTermResult>>[
@@ -132,7 +132,11 @@ Future<List<List<FushiTermResult>>> _lookupBatch(
 ];
 
 List<FushiTermResult> _lookup(String expression) {
-  final int rank = expression == 'common' ? 1 : 9999;
+  final int rank = switch (expression) {
+    'common' => 1,
+    'mid' => 500,
+    _ => 9999,
+  };
   return <FushiTermResult>[
     FushiTermResult(
       expression: expression,
@@ -203,7 +207,7 @@ void main() {
   test('防抖：窗口内多次制卡只触发一轮写回', () async {
     final r = build();
     for (int i = 0; i < 5; i++) {
-      r.scheduler.notifyMined('Mining');
+      r.scheduler.notifyMined('Mining', 2);
     }
     await r.scheduler.flushNow();
 
@@ -212,7 +216,11 @@ void main() {
       hasLength(1),
       reason: '五次制卡应合并成一次写回，而不是一张卡刷一次 AnkiConnect',
     );
-    expect(r.repo.writes.single, hasLength(2));
+    expect(
+      r.repo.writes.single,
+      hasLength(1),
+      reason: '只写这次新制的卡（cardId 2），已有的卡（cardId 1）一张都不碰',
+    );
     // common(cardId 2) 应被排到第一个位置。
     final AnkiCardDueUpdate first = r.repo.writes.single.reduce(
       (AnkiCardDueUpdate a, AnkiCardDueUpdate b) => a.due <= b.due ? a : b,
@@ -223,7 +231,7 @@ void main() {
 
   test('开关关着一次都不跑', () async {
     final r = build(enabled: false);
-    r.scheduler.notifyMined('Mining');
+    r.scheduler.notifyMined('Mining', 2);
     await r.scheduler.flushNow();
     expect(r.repo.writes, isEmpty);
     r.scheduler.dispose();
@@ -231,7 +239,7 @@ void main() {
 
   test('后端不支持卡片级读写时一次都不跑', () async {
     final r = build(supported: false);
-    r.scheduler.notifyMined('Mining');
+    r.scheduler.notifyMined('Mining', 2);
     await r.scheduler.flushNow();
     expect(r.repo.writes, isEmpty);
     r.scheduler.dispose();
@@ -246,7 +254,7 @@ void main() {
           reports.add(error),
     );
     r.repo.nativeReposition = false;
-    r.scheduler.notifyMined('Mining');
+    r.scheduler.notifyMined('Mining', 2);
     await r.scheduler.flushNow();
     expect(r.repo.listCalls, 0);
     expect(r.repo.writes, isEmpty);
@@ -259,12 +267,12 @@ void main() {
     final Completer<void> gate = Completer<void>();
     r.repo.gate = gate;
 
-    r.scheduler.notifyMined('Mining');
+    r.scheduler.notifyMined('Mining', 2);
     final Future<void> firstRun = r.scheduler.flushNow();
     await Future<void>.delayed(Duration.zero);
 
     // 第一轮卡在写回上，此时又制了一张卡并立刻催它跑。
-    r.scheduler.notifyMined('Mining');
+    r.scheduler.notifyMined('Mining', 2);
     final Future<void> secondCall = r.scheduler.flushNow();
     await Future<void>.delayed(Duration.zero);
     expect(r.repo.writes, isEmpty, reason: '第一轮还没写完，不该有任何写回落地');
@@ -286,7 +294,7 @@ void main() {
             reports.add((deck, error, stack)),
       );
       r.repo.rejectReason = 'card was not found';
-      r.scheduler.notifyMined('Mining');
+      r.scheduler.notifyMined('Mining', 2);
       await r.scheduler.flushNow();
 
       expect(reports, hasLength(1));
@@ -295,8 +303,8 @@ void main() {
       expect(error, isA<AnkiAutoRepositionWriteFailures>());
       final AnkiAutoRepositionWriteFailures f =
           error as AnkiAutoRepositionWriteFailures;
-      expect(f.failed, 2);
-      expect(f.attempted, 2);
+      expect(f.failed, 1);
+      expect(f.attempted, 1);
       expect(f.firstReason, 'card was not found');
       expect(
         error.toString(),
@@ -318,7 +326,7 @@ void main() {
         const Duration(seconds: 10),
       );
       r.repo.listError = boom;
-      r.scheduler.notifyMined('Mining');
+      r.scheduler.notifyMined('Mining', 2);
       await r.scheduler.flushNow();
 
       expect(reports, hasLength(1));
@@ -337,7 +345,7 @@ void main() {
   test('dispose 之后的制卡不再触发', () async {
     final r = build();
     r.scheduler.dispose();
-    r.scheduler.notifyMined('Mining');
+    r.scheduler.notifyMined('Mining', 2);
     await r.scheduler.flushNow();
     expect(r.repo.writes, isEmpty);
   });
@@ -383,8 +391,21 @@ void main() {
 
     test('制卡成功且带落卡牌组 → 触发', () async {
       final w = wrap();
-      w.repo.mineResult = const MineOutcome.success(deckName: 'Mining');
+      w.repo.mineResult = const MineOutcome.success(
+        deckName: 'Mining',
+        noteId: 2,
+      );
       expect(await minesThenFlush(w), 1);
+    });
+
+    test('成功但没有 note id → 不触发', () async {
+      final w = wrap();
+      w.repo.mineResult = const MineOutcome.success(deckName: 'Mining');
+      expect(
+        await minesThenFlush(w),
+        0,
+        reason: '认不出新卡是哪张就只能动已有卡——那正是反馈 aA3fKlAm45 覆盖学习进度的根源',
+      );
     });
 
     test('制卡失败 → 不触发', () async {
@@ -395,20 +416,74 @@ void main() {
 
     test('成功但没有落卡牌组名 → 不触发', () async {
       final w = wrap();
-      w.repo.mineResult = const MineOutcome.success();
+      w.repo.mineResult = const MineOutcome.success(noteId: 2);
       expect(await minesThenFlush(w), 0, reason: '牌组名是唯一的重排目标，猜一个比不做更危险');
     });
 
     test('后端不支持卡片级读写 → 不触发', () async {
       final w = wrap(supported: false);
-      w.repo.mineResult = const MineOutcome.success(deckName: 'Mining');
+      w.repo.mineResult = const MineOutcome.success(
+        deckName: 'Mining',
+        noteId: 2,
+      );
       expect(await minesThenFlush(w), 0);
     });
   });
 
+  // 反馈 aA3fKlAm45：电脑上制卡后的自动重排改写了已有新卡的位置（刷新修改时间），
+  // 而那些卡已在手机上学过、只是电脑还没同步到；Anki 同步按修改时间裁决，手机的
+  // 学习进度被电脑这份「仍是新卡」的旧状态覆盖。自动重排只能写这次新制的卡。
+  test('自动重排只写这次新制的卡，已有卡（可能已在别的设备学过）一张都不写', () async {
+    final r = build();
+    r.repo.cards['Mining'] = <AnkiCardInfo>[
+      _card(1, 1, 'common'),
+      _card(2, 2, 'rare'),
+      _card(3, 3, 'rare'),
+      _card(4, 4, 'mid'), // 本机刚制的卡，Anki 把它追加在队尾
+    ];
+    r.scheduler.notifyMined('Mining', 4);
+    await r.scheduler.flushNow();
+
+    expect(r.repo.writes, hasLength(1));
+    expect(r.repo.writes.single.map((AnkiCardDueUpdate u) => u.cardId), <int>[
+      4,
+    ], reason: '整组重排会把 2、3 号卡往后挪——它们的修改时间一变，同步就会覆盖别的设备的进度');
+    expect(
+      r.repo.writes.single.single.due,
+      2,
+      reason: 'mid 应排在 common(1) 之后、rare(2) 一带；位置连续时与后一张同位',
+    );
+    r.scheduler.dispose();
+  });
+
+  test('这批新制的卡已不在牌组的新卡里（被删 / 已学）时一张都不写', () async {
+    final r = build();
+    r.scheduler.notifyMined('Mining', 99);
+    await r.scheduler.flushNow();
+    expect(r.repo.writes, isEmpty);
+    r.scheduler.dispose();
+  });
+
+  test('apply(auto: true) 拒绝不限定可写卡的整组计划', () async {
+    final r = build();
+    final AnkiDeckRepositionRunner runner = AnkiDeckRepositionRunner(
+      r.repo,
+      lookup: _lookupBatch,
+      snapshotDirectory: () async => tempDir,
+    );
+    final AnkiRepositionPlan? whole = await runner.plan(
+      deckName: 'Mining',
+      settings: await r.repo.loadSettings(),
+      options: const AnkiRepositionRankOptions(),
+    );
+    await expectLater(runner.apply(whole!, auto: true), throwsStateError);
+    expect(r.repo.writes, isEmpty);
+    r.scheduler.dispose();
+  });
+
   test('位置本来就对时一张卡都不写、也不留快照', () async {
     final r = build(alreadySorted: true);
-    r.scheduler.notifyMined('Mining');
+    r.scheduler.notifyMined('Mining', 2);
     await r.scheduler.flushNow();
 
     expect(
@@ -425,7 +500,7 @@ void main() {
 
   test('词典来源下一张都没查到词频时不重排', () async {
     final r = build(noFrequencies: true);
-    r.scheduler.notifyMined('Mining');
+    r.scheduler.notifyMined('Mining', 2);
     await r.scheduler.flushNow();
 
     expect(
@@ -463,7 +538,7 @@ void main() {
       _card(1, 1, 'rare'),
       _card(2, 2, 'common'),
     ];
-    r.scheduler.notifyMined('Mining');
+    r.scheduler.notifyMined('Mining', 2);
     await r.scheduler.flushNow();
     expect(r.repo.writes, isNotEmpty, reason: '自动那轮应该真的写了');
 
