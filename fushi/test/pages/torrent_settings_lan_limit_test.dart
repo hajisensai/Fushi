@@ -202,8 +202,9 @@ void main() {
     // widget/单测都探不到。少了这一行，用户翻开关就完全没反应，而且**没有任何
     // 其它测试会红**——所以这条守卫是必要的，不是凑数。
     // BUG-5071 起下发序列收进 EmbeddedTorrentHostClient.postConfig（app 与无头服务端
-    // 共用）：AppModel → postConfig → applyLimits 命令 → 工作 isolate 里的
-    // EmbeddedTorrentHost.applyLimits，三环各钉一处。
+    // 共用）；BUG-6236 起整套是一条命令：AppModel →
+    // postConfig → _applyConfig 命令 → 工作 isolate 里的 EmbeddedTorrentHost.applyConfig
+    // → applyLimits，各环各钉一处。
     final File f = File('lib/src/models/download_center_host.dart');
     expect(f.existsSync(), isTrue, reason: 'run from the fushi/ package root');
     final String app = maskComments(f.readAsStringSync());
@@ -221,25 +222,36 @@ void main() {
         'embedded_torrent_host_client.dart',
       ).readAsStringSync(),
     );
-    final String post = methodBody(
-      client,
-      'void postConfig(QbConnectionConfig config',
-    );
-    final int call = post.indexOf('applyLimits(');
-    expect(call, greaterThanOrEqualTo(0), reason: 'postConfig 必须下发限速');
     expect(
-      post.substring(call, post.indexOf(');', call)),
+      methodBody(client, 'void postConfig(QbConnectionConfig config'),
+      contains('_applyConfig(config,'),
+      reason: 'postConfig 必须把整套配置作为一条命令投给工作 isolate',
+    );
+    final int command = client.indexOf(
+      'EmbeddedTorrentCommand<void> _applyConfig(',
+    );
+    expect(command, greaterThanOrEqualTo(0), reason: '缺 _applyConfig 命令');
+    expect(
+      client.substring(command, client.indexOf(';', command)),
+      contains('s.host.applyConfig(config,'),
+      reason: '工作 isolate 里必须调 EmbeddedTorrentHost.applyConfig',
+    );
+    final String host = maskComments(
+      File(
+        '../packages/fushi_engine/lib/media/torrent/'
+        'embedded_torrent_host.dart',
+      ).readAsStringSync(),
+    );
+    final String apply = methodBody(
+      host,
+      'void applyConfig(QbConnectionConfig config',
+    );
+    final int call = apply.indexOf('applyLimits(');
+    expect(call, greaterThanOrEqualTo(0), reason: 'applyConfig 必须下发限速');
+    expect(
+      apply.substring(call, apply.indexOf(');', call)),
       contains('limitLocalPeers: config.limitLocalPeers'),
       reason: 'the LAN toggle must reach native, or it silently does nothing',
-    );
-    final String command = methodBody(
-      client,
-      'EmbeddedTorrentCommand<bool> _applyLimits(',
-    );
-    expect(
-      command,
-      contains('limitLocalPeers: limitLocalPeers'),
-      reason: '工作 isolate 里调 EmbeddedTorrentHost.applyLimits 时不能把开关丢掉',
     );
   });
 }

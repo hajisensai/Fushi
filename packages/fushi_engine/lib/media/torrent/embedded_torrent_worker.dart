@@ -4,8 +4,10 @@ import 'dart:isolate';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_host_bindings.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
+import 'package:fushi_engine/media/torrent/torrent_memory.dart';
 import 'package:fushi_engine/media/torrent/torrent_retention.dart';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 import 'package:meta/meta.dart';
@@ -37,6 +39,7 @@ class EmbeddedTorrentHostOpenArgs {
   const EmbeddedTorrentHostOpenArgs({
     this.libraryPath,
     required this.baseSavePath,
+    required this.config,
     this.legacySavePaths = const <String>[],
     required this.resumeDir,
     this.retention = TorrentRetention.incomplete,
@@ -47,6 +50,12 @@ class EmbeddedTorrentHostOpenArgs {
 
   final String? libraryPath;
   final String baseSavePath;
+
+  /// 所有者当前的完整引擎配置：工作 isolate 打开宿主后、回握手与开始打维护拍子之前
+  /// 先整套铺上（[EmbeddedTorrentHost.applyConfig]）。宿主一旦对外可用 / 开始自己的
+  /// 维护时钟，跑的就是这份配置，而不是 [QbConnectionConfig] 的默认值
+  /// （BUG-6236）。之后的变更走客户端的 `postConfig`。
+  final QbConnectionConfig config;
   final List<String> legacySavePaths;
   final String resumeDir;
 
@@ -273,6 +282,14 @@ Future<void> _serveWorker(_WorkerBoot boot, ReceivePort requests) async {
     return;
   }
   final _EmbeddedTorrentWorkerState state = _EmbeddedTorrentWorkerState(host);
+  // 所有者的配置先于一切：握手（之后才有命令进来）与维护时钟（下面才起）都排在它
+  // 后面，宿主从不按默认配置跑一拍策略。失败与客户端 `postConfig` 投递的配置命令
+  // 同口径：记日志，宿主照常可用。
+  try {
+    host.applyConfig(boot.args.config, totalRamMb: detectTotalMemoryMb() ?? 0);
+  } on Object catch (e, s) {
+    engineLog.log('EmbeddedTorrentWorker.applyConfig', e, s);
+  }
   boot.handshakePort.send(
     _Handshake(requests.sendPort, host.capabilities, host.hasRestored),
   );

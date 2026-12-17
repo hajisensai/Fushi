@@ -106,6 +106,33 @@ int _pauseTorrent(Pointer<Void> session, Pointer<Char> infoHash, int pause) {
   return 1;
 }
 
+int _applyLimits(Pointer<Void> session, int down, int up, int connections) {
+  _calls.add('limits($down,$up,$connections)');
+  return 1;
+}
+
+int _applyMemory(Pointer<Void> s, int connections, int disk, int send, int pl) {
+  _calls.add('memory($connections)');
+  return 1;
+}
+
+int _applySession(
+  Pointer<Void> session,
+  int port,
+  int dht,
+  int lsd,
+  int upnp,
+  int natpmp,
+  int enc,
+  int anonymous,
+  int activeDownloads,
+  int activeSeeds,
+  int uploadSlots,
+) {
+  _calls.add('session($activeDownloads,$activeSeeds,$uploadSlots)');
+  return 1;
+}
+
 Pointer<Char> _saveResumeData(
   Pointer<Void> session,
   Pointer<Char> dir,
@@ -143,6 +170,33 @@ FushiTorrentBindings _bindings({required bool withUploadControl}) {
         return Pointer.fromFunction<
               Pointer<Char> Function(Pointer<Void>, Pointer<Char>, Int)
             >(_saveResumeData)
+            .cast<T>();
+      case 'ht_apply_limits':
+        return Pointer.fromFunction<Int Function(Pointer<Void>, Int, Int, Int)>(
+          _applyLimits,
+          0,
+        ).cast<T>();
+      case 'ht_apply_memory_settings':
+        return Pointer.fromFunction<
+              Int Function(Pointer<Void>, Int, Int, Int, Int)
+            >(_applyMemory, 0)
+            .cast<T>();
+      case 'ht_apply_session_settings':
+        return Pointer.fromFunction<
+              Int Function(
+                Pointer<Void>,
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+                Int,
+              )
+            >(_applySession, 0)
             .cast<T>();
       case 'ht_set_unchoke_slots':
         if (withUploadControl) {
@@ -258,11 +312,29 @@ class _RecordingEngineLog implements EngineLogSink {
 List<String> _readCalls(EmbeddedTorrentWorkerState state) =>
     List<String>.of(_calls);
 
+/// 只留配置 / 策略下发的调用（滤掉维护拍子里的 resume 落盘等无关记录）。
+List<String> _configCalls(List<String> calls) => calls
+    .where(
+      (String c) =>
+          c.startsWith('limits(') ||
+          c.startsWith('memory(') ||
+          c.startsWith('session(') ||
+          c.startsWith('unchoke(') ||
+          c.startsWith('pause('),
+    )
+    .toList();
+
 // ── UI isolate 侧 ───────────────────────────────────────────────────────
 
-EmbeddedTorrentHostOpenArgs _args(Directory dir) => EmbeddedTorrentHostOpenArgs(
+EmbeddedTorrentHostOpenArgs _args(
+  Directory dir, {
+  QbConnectionConfig config = const QbConnectionConfig(),
+  Duration maintenanceInterval = EmbeddedTorrentHost.maintenanceInterval,
+}) => EmbeddedTorrentHostOpenArgs(
   baseSavePath: '${dir.path}/content',
+  config: config,
   resumeDir: '${dir.path}/resume',
+  maintenanceInterval: maintenanceInterval,
 );
 
 void main() {
@@ -281,14 +353,8 @@ void main() {
   });
 
   test('native 同步阻塞 1.5s 时 UI isolate 的事件循环照常跑', () async {
-    final EmbeddedTorrentHostClient? client =
-        await EmbeddedTorrentHostClient.open(
-          _args(dir),
-          factory: _blockingHostFactory,
-        );
-    expect(client, isNotNull);
-    addTearDown(() => client!.dispose());
-
+    // 首轮上传策略扫描（含「清 upload_mode 残留」）在打开时、握手之前就在工作
+    // isolate 里跑（初始配置随打开参数铺上），阻塞因此落在 open 期间。
     final Stopwatch sinceLastTick = Stopwatch()..start();
     int maxGapMs = 0;
     int ticks = 0;
@@ -298,14 +364,20 @@ void main() {
       ticks++;
       sinceLastTick.reset();
     });
-    final Stopwatch sweep = Stopwatch()..start();
-    await client!.sweepUploadPolicy();
-    sweep.stop();
+    final Stopwatch opening = Stopwatch()..start();
+    final EmbeddedTorrentHostClient? client =
+        await EmbeddedTorrentHostClient.open(
+          _args(dir),
+          factory: _blockingHostFactory,
+        );
+    opening.stop();
     timer.cancel();
+    expect(client, isNotNull);
+    addTearDown(() => client!.dispose());
 
     // 阻塞真的发生了（在工作 isolate 里）……
-    expect(sweep.elapsedMilliseconds, greaterThanOrEqualTo(1400));
-    expect(await client.runForTesting(_readCalls), contains('upload_mode(1)'));
+    expect(opening.elapsedMilliseconds, greaterThanOrEqualTo(1400));
+    expect(await client!.runForTesting(_readCalls), contains('upload_mode(1)'));
     // ……而 UI isolate 期间一直在跑：定时器几乎每 10ms 一跳。整段被冻住时
     // 这里只会有 1 跳、间隔 ≈1500ms。
     expect(ticks, greaterThan(50));
@@ -479,15 +551,21 @@ void main() {
     await client.flushResumeForExit();
   });
 
-  test('对 config 的上传策略下发经工作 isolate 落到 C ABI', () async {
+  test('打开参数里的配置在握手前经工作 isolate 落到 C ABI', () async {
     final EmbeddedTorrentHostClient client =
         (await EmbeddedTorrentHostClient.open(
           _args(dir),
           factory: _plainHostFactory,
         ))!;
     addTearDown(client.dispose);
-    await client.setUploadPolicy(const QbConnectionConfig());
     final List<String> calls = await client.runForTesting(_readCalls);
+    // 整套按序：限速 → 内存 → 会话级设置 → 上传策略。
+    expect(_configCalls(calls), <Object>[
+      'limits(0,0,0)',
+      startsWith('memory('),
+      'session(0,0,0)',
+      'unchoke(0)',
+    ]);
     // 默认关上传：会话级 unchoke 清零（BUG-1293），绝不下发 upload_mode=0。
     expect(calls, contains('unchoke(0)'));
     expect(calls, isNot(contains('upload_mode(0)')));
@@ -496,6 +574,50 @@ void main() {
       isNot(contains('pause($_torrentId,1)')),
       reason: '下载中的种子绝不 pause',
     );
+  });
+
+  test('BUG-6236：维护时钟从不按默认配置跑策略', () async {
+    // 维护拍子 1ms 一拍：旧实现（打开后再由主 isolate 投递配置）里，握手到配置
+    // 送达之间的拍子按 QbConnectionConfig() 默认值（关上传）扫一轮，先下发
+    // unchoke(0) 再被配置改回。配置随打开参数在握手前铺好后，第一拍看到的就是
+    // 所有者的配置。
+    final EmbeddedTorrentHostClient client =
+        (await EmbeddedTorrentHostClient.open(
+          _args(
+            dir,
+            config: const QbConnectionConfig(uploadEnabled: true),
+            maintenanceInterval: const Duration(milliseconds: 1),
+          ),
+          factory: _plainHostFactory,
+        ))!;
+    addTearDown(client.dispose);
+    final List<String> unchokes = (await client.runForTesting(
+      _readCalls,
+    )).where((String c) => c.startsWith('unchoke(')).toList();
+    expect(unchokes, <String>['unchoke(-1)']);
+  });
+
+  test('postConfig 整套是一条命令：维护拍子插不进限速与上传策略之间', () async {
+    final EmbeddedTorrentHostClient client =
+        (await EmbeddedTorrentHostClient.open(
+          _args(dir, maintenanceInterval: const Duration(milliseconds: 1)),
+          factory: _plainHostFactory,
+        ))!;
+    addTearDown(client.dispose);
+    final int before = (await client.runForTesting(_readCalls)).length;
+    client.postConfig(
+      const QbConnectionConfig(uploadEnabled: true, maxActiveDownloads: 4),
+      totalRamMb: 8192,
+    );
+    final List<String> after = (await client.runForTesting(
+      _readCalls,
+    )).skip(before).toList();
+    expect(_configCalls(after), <Object>[
+      'limits(0,0,0)',
+      startsWith('memory('),
+      'session(4,0,0)',
+      'unchoke(-1)',
+    ]);
   });
 
   group('工作 isolate 意外退出', () {

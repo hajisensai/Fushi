@@ -626,6 +626,11 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
           EmbeddedTorrentHostOpenArgs(
             libraryPath: _torrentLibraryPath,
             baseSavePath: downloadRoot.path,
+            // 整套配置（限速 / 内存 / 会话 / 反吸血 / 上传策略）与 app 同一份下发序列，
+            // 由工作 isolate 在握手与维护时钟之前铺上（BUG-5160：此前服务端只铺会话级
+            // 设置，「关上传」从未生效；BUG-6236：打开后再投递时，维护时钟会先按
+            // 默认配置跑一拍策略）。
+            config: _qbConfig,
             resumeDir: paths.torrentResume.path,
             retention: retention,
             listenInterfaces: config.torrentListen,
@@ -640,10 +645,6 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
       );
       return null;
     }
-    // 整套配置（限速 / 内存 / 会话 / 反吸血 / 上传策略）与 app 同一份下发序列。
-    // BUG-5160：此前这里只铺会话级设置，上传策略从未下发、也没有维护 tick，
-    // unchoke 槽位停在 libtorrent 默认值，「关上传」在服务端从未生效。
-    host.postConfig(_qbConfig);
     engineLog.logDiagnostic(
       'ServerDownloadHost',
       'embedded libtorrent ${host.libtorrentVersion} on ${config.torrentListen}',
