@@ -31,7 +31,7 @@ test('router pins model by type and redirects general-purpose to general', () =>
   assert.deepEqual(routeAgentInput({ subagent_type: 'general', model: 'sonnet' }), { subagent_type: 'general', model: 'opus' });
   assert.deepEqual(routeAgentInput({ subagent_type: 'architect' }), { subagent_type: 'architect', model: 'opus' });
   assert.deepEqual(routeAgentInput({ subagent_type: 'worker', model: 'opus' }), { subagent_type: 'worker', model: 'sonnet' });
-  assert.deepEqual(routeAgentInput({ subagent_type: 'scout' }), { subagent_type: 'scout', model: 'sonnet' });
+  assert.deepEqual(routeAgentInput({ subagent_type: 'scout' }), { subagent_type: 'scout', model: 'opus' });
   assert.equal(routeAgentInput({ subagent_type: 'reviewer', model: 'opus' }), null);
   assert.equal(routeAgentInput({ subagent_type: 'fork' }), null);
   assert.equal(routeAgentInput({ subagent_type: 'Explore' }), null);
@@ -71,7 +71,7 @@ test('rewritten script defaults agentType and pins model by type at runtime', as
     { agentType: 'general', schema: {}, model: 'opus' },
     { agentType: 'general', label: 'a', model: 'opus' },
     { agentType: 'general', label: 'b', model: 'opus' },
-    { agentType: 'scout', model: 'sonnet' },
+    { agentType: 'scout', model: 'opus' },
     { agentType: 'general', model: 'opus' },
     { agentType: 'general', model: 'opus' },
   ]);
