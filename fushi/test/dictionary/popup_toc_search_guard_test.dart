@@ -8,7 +8,10 @@
 //      同一个 JS 入口。
 import 'dart:io';
 
-import 'package:test/test.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 void main() {
   test('popup toc / in-content search (executes popup.js via node)', () async {
@@ -43,18 +46,20 @@ void main() {
           m.group(1)!,
       };
       expect(used, isNotEmpty);
-      final String injection = File(
+      // 注入表走语法树：popupTocI18nJs 里 `strings` 这张 Map 字面量的键（不拿正则抠源码原文）。
+      final DartSource injectionSrc = DartSource.file(
         'lib/src/pages/implementations/popup_settings_injection.dart',
-      ).readAsStringSync();
+      );
+      final AstNode injectFn = injectionSrc.declaration('popupTocI18nJs');
+      final Expression table = variableInitializerIn(injectFn, 'strings');
+      expect(table, isA<SetOrMapLiteral>());
       final Set<String> injected = <String>{
-        for (final RegExpMatch m in RegExp(
-          r"^\s*'([A-Za-z]+)': t\.popup_(?:toc|find)_",
-          multiLine: true,
-        ).allMatches(injection))
-          m.group(1)!,
+        for (final CollectionElement e in (table as SetOrMapLiteral).elements)
+          if (e is MapLiteralEntry) stringValue(e.key),
       };
       expect(injected, used);
-      expect(injection, contains(r"window.i18nToc$name = "));
+      final String injection = injectionSrc.code(injectFn);
+      expect(injection, contains(r'window.i18nToc$name = '));
       expect(js, contains("window['i18nToc' + name]"));
     });
 

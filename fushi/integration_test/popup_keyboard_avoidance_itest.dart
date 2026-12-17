@@ -84,7 +84,7 @@ void main() {
       reason: '打开卡内搜索后软键盘应由网页输入框弹起',
     );
     final dynamic active = await page.debugEvaluateTopPopup(
-      "(function(){ const a = document.activeElement; "
+      '(function(){ const a = document.activeElement; '
       "return !!(a && a.classList.contains('fushi-find-input')) && document.hasFocus(); })()",
     );
     expect(active, isTrue, reason: '网页焦点应在搜索框上，且文档持有系统焦点');
@@ -115,8 +115,8 @@ void main() {
 
     // 收起键盘。
     await page.debugEvaluateTopPopup(
-      "(function(){ const a = document.activeElement; if (a && a.blur) a.blur(); "
-      "return true; })()",
+      '(function(){ const a = document.activeElement; if (a && a.blur) a.blur(); '
+      'return true; })()',
     );
     FocusManager.instance.primaryFocus?.unfocus();
     await SystemChannels.textInput.invokeMethod<void>('TextInput.hide');
