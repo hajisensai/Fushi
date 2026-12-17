@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1002,
+ "count": 1010,
  "settings": [
   {
    "key": "appearance.language",
@@ -719,6 +719,50 @@
    "hint": "The unlock passcode can only be removed in the app (the owner must verify first)."
   },
   {
+   "key": "general.media_backup_create",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Create encrypted backup",
+    "zh-CN": "创建加密备份"
+   },
+   "path": {
+    "en": "General › Title privacy",
+    "zh-CN": "通用 › 作品隐私"
+   },
+   "description": {
+    "en": "Save all files in locked music folders, including subtitles and artwork. Plugins and the database are excluded.",
+    "zh-CN": "保存已上锁音乐文件夹内的所有文件，包括字幕和封面。不含插件和数据库。"
+   },
+   "platforms": [
+    "windows",
+    "macos"
+   ],
+   "hint": "Requires local password entry and file selection."
+  },
+  {
+   "key": "general.media_backup_restore",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Restore encrypted backup",
+    "zh-CN": "恢复加密备份"
+   },
+   "path": {
+    "en": "General › Title privacy",
+    "zh-CN": "通用 › 作品隐私"
+   },
+   "description": {
+    "en": "Restore to a new folder and add it as a locked source. Files on disk will be readable. Choose a local folder outside shared or synced folders.",
+    "zh-CN": "解密到新文件夹并作为上锁来源添加。磁盘上的文件可直接读取，请选择共享和同步范围之外的本机目录。"
+   },
+   "platforms": [
+    "windows",
+    "macos"
+   ],
+   "hint": "Requires local password entry and file selection."
+  },
+  {
    "key": "general.archive_passwords_clear",
    "kind": "action",
    "type": "action",
@@ -1104,8 +1148,8 @@
     {
      "value": "material",
      "label": {
-      "en": "Material",
-      "zh-CN": "Material"
+      "en": "Fushi",
+      "zh-CN": "Fushi"
      }
     },
     {
@@ -1672,6 +1716,10 @@
    },
    "options": [
     {
+     "value": "standard",
+     "label": {}
+    },
+    {
      "value": "notch",
      "label": {}
     },
@@ -1680,7 +1728,7 @@
      "label": {}
     }
    ],
-   "default": "notch"
+   "default": "standard"
   },
   {
    "key": "appearance.shell_smooth_corners",
@@ -14115,6 +14163,29 @@
    ]
   },
   {
+   "key": "game.gal_hook_text_continuation_indent",
+   "kind": "value",
+   "type": "number",
+   "title": {
+    "en": "Wrapped line indent",
+    "zh-CN": "续行缩进"
+   },
+   "path": {
+    "en": "Game › Caption overlay · text",
+    "zh-CN": "游戏 › 台词浮窗 · 文字"
+   },
+   "description": {
+    "en": "Shift the second and later wrapped lines of a caption by this many characters, to line up with games that indent continuation lines. Negative values indent the first line instead. Only applies with left alignment.",
+    "zh-CN": "同一句台词折出来的第二行起整体右移几个字，用来对齐把续行缩进的游戏字幕；负值改为缩进第一行。仅靠左对齐时生效。"
+   },
+   "min": -4.0,
+   "max": 4.0,
+   "default": 0.0,
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
    "key": "game.gal_hook_text_bold",
    "kind": "value",
    "type": "bool",
@@ -14869,8 +14940,8 @@
     "zh-CN": "查词 › 词典"
    },
    "description": {
-    "en": "Recolor imported dictionaries' tags, highlights and borders with the current accent color (Material). Turn off to keep each dictionary's original colors.",
-    "zh-CN": "将导入词典自带的标签、强调字与边框按当前强调色（Material）重新着色；关闭则保留各词典原样式。"
+    "en": "Recolor imported dictionaries' tags, highlights and borders with the current accent color (Fushi). Turn off to keep each dictionary's original colors.",
+    "zh-CN": "将导入词典自带的标签、强调字与边框按当前强调色（Fushi）重新着色；关闭则保留各词典原样式。"
    },
    "default": false
   },
@@ -14891,6 +14962,71 @@
     "zh-CN": "查中文时也查另一种字形的词条（这个 ↔ 這個）"
    },
    "default": false
+  },
+  {
+   "key": "lookup.dict_browse_open_mode",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "When opening the dictionary page",
+    "zh-CN": "打开词典页时"
+   },
+   "path": {
+    "en": "Lookup › Browse",
+    "zh-CN": "查词 › 翻阅"
+   },
+   "description": {
+    "en": "Phones only. On wider screens, switch at the top of the dictionary page.",
+    "zh-CN": "只对手机生效；电脑端在词典页顶部直接切换。"
+   },
+   "options": [
+    {
+     "value": "lookup",
+     "label": {
+      "en": "Look up",
+      "zh-CN": "查词"
+     }
+    },
+    {
+     "value": "browse",
+     "label": {
+      "en": "Browse",
+      "zh-CN": "翻阅"
+     }
+    }
+   ],
+   "default": "lookup"
+  },
+  {
+   "key": "lookup.dict_browse_default_dictionary",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Default dictionary",
+    "zh-CN": "默认词典"
+   },
+   "path": {
+    "en": "Lookup › Browse",
+    "zh-CN": "查词 › 翻阅"
+   }
+  },
+  {
+   "key": "lookup.dict_browse_vertical_enabled",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Show vertical dictionaries vertically",
+    "zh-CN": "竖排词典按竖排显示"
+   },
+   "path": {
+    "en": "Lookup › Browse",
+    "zh-CN": "查词 › 翻阅"
+   },
+   "description": {
+    "en": "Dictionaries set to vertical text read top to bottom, right to left, a full screen high.",
+    "zh-CN": "设为竖排的词典在阅读区整屏高、从右到左阅读。"
+   },
+   "default": true
   },
   {
    "key": "lookup.auto_search",
@@ -16905,6 +17041,24 @@
    "default": "jpg"
   },
   {
+   "key": "card_creation.anki.video_mining_screenshot_subtitles",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Include subtitles in video card screenshots",
+    "zh-CN": "视频制卡截图带字幕"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "Include the selected subtitles on still images. Bitmap subtitles are supported only on the current frame. Animations and clips are unchanged.",
+    "zh-CN": "在静态截图上叠加选中的主副字幕。图形字幕仅支持制卡时的当前画面，不影响动图和视频片段。"
+   },
+   "default": false
+  },
+  {
    "key": "card_creation.anki.video_online_mining_mode",
    "kind": "value",
    "type": "choice",
@@ -17059,6 +17213,27 @@
     }
    ],
    "default": "avif",
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
+   "key": "card_creation.anki.gal_mining_animated_original",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Keep game animations at source resolution",
+    "zh-CN": "游戏制卡动图保留原画分辨率"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "Skip resizing. The selected format still compresses frames. Cards can be much larger and slower to encode.",
+    "zh-CN": "不缩放游戏画面，仍按所选格式压缩。卡片可能明显变大，编码也会更慢。"
+   },
+   "default": false,
    "platforms": [
     "windows"
    ]

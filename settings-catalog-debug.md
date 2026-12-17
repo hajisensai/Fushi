@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1002 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1010 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -34,6 +34,8 @@ How to read this:
 | `general.media_lock_show` | Show locked titles | 显示已上锁的作品 | Title privacy | bool |  | `false` | Off every time the app starts. Turning it on asks for your passcode or system verification. · *user only* |
 | `general.media_lock_passcode` | Unlock passcode | 解锁口令 | Title privacy | action |  |  | Set or change the passcode for showing locked titles. Changing it asks you to verify first. |
 | `general.media_lock_passcode_remove` | Remove unlock passcode | 删除解锁口令 | Title privacy | action |  |  | Asks you to verify first. While titles are still locked, only possible on devices with system verification. |
+| `general.media_backup_create` | Create encrypted backup | 创建加密备份 | Title privacy | action |  |  | Save all files in locked music folders, including subtitles and artwork. Plugins and the database are excluded. · *only on windows, macos* |
+| `general.media_backup_restore` | Restore encrypted backup | 恢复加密备份 | Title privacy | action |  |  | Restore to a new folder and add it as a locked source. Files on disk will be readable. Choose a local folder outside shared or synced folders. · *only on windows, macos* |
 | `general.archive_passwords_clear` | Clear remembered archive passwords | 清除已记住的压缩包密码 | Title privacy | action |  |  | Passwords saved with “Remember password” when importing encrypted zip / 7z / rar archives · *destructive* |
 | `appearance.nsfw_blur_covers` | Blur NSFW covers | 模糊 NSFW 封面 | Title privacy | bool |  | `true` | Covers of titles marked NSFW (title menu › Privacy; games also follow Adult title), and of everything in an NSFW collection, are blurred in the library and on Continue cards. |
 | `appearance.nsfw_blur_card_images` | Blur card images too | 制卡图片也模糊 | Title privacy | bool |  | `false` | Cards mined from an NSFW book or manga get a blurred cover or page image. The blurred image is what gets saved in the card, so turning NSFW off later does not restore cards already made. |
@@ -71,7 +73,7 @@ How to read this:
 | `appearance.glass_material` | Glass quality | 玻璃画质 | Theme | choice | `off`, `minimal`, `standard`, `premium` | `minimal` | Only affects floating controls such as buttons, bars and menus; text and video stay the same. Higher levels look closer to the system effect and use more power. Solid is used automatically in e-ink mode and when the system's Reduce Transparency is on. |
 | `appearance.shell_content_layout` | Library layout | 库页布局 | Theme | text | `collage`, `grid` | `collage` |  |
 | `appearance.shell_block_arrangement` | Block arrangement | 色块摆放 | Theme | text | `aligned`, `staggered`, `scattered` | `aligned` | How color blocks sit on library pages. Does not apply to the cover grid. |
-| `appearance.shell_rail_style` | Sidebar style | 侧栏样式 | Theme | text | `notch`, `spine` | `notch` |  |
+| `appearance.shell_rail_style` | Sidebar style | 侧栏样式 | Theme | text | `standard`, `notch`, `spine` | `standard` |  |
 | `appearance.shell_smooth_corners` | Smooth corners | 平滑圆角 | Theme | bool |  | `true` | Continuous-curvature corners, like app icons |
 | `appearance.second_screen_mode` | Second screen | 第二块屏幕 | Theme | choice | `auto`, `always`, `off` | `auto` | Show controls and dictionary on a connected second screen, such as the bottom screen of a dual-screen handheld. |
 | `appearance.second_screen_lookup_screen` | Lookups open on | 查词结果显示在 | Theme | choice | `bottom`, `top` | `bottom` | Where words you look up on the main screen show while the second screen is in use |
@@ -599,6 +601,7 @@ How to read this:
 | `game.gal_hook_text_font_size` | Font size | 字号 | Caption overlay · text | number | 12.0 – 72.0 | `30.0` | Dragging the overlay's corner only resizes the window; the font size is set here. · *only on windows* |
 | `game.gal_hook_text_letter_spacing` | Letter spacing | 字间距 | Caption overlay · text | number | -2.0 – 12.0 | `0.0` | Adjust spacing between characters without changing lookup hit testing. · *only on windows* |
 | `game.gal_hook_text_line_height` | Line height | 行高 | Caption overlay · text | number | 0.8 – 2.0 | `1.0` | Adjust the vertical spacing of wrapped lines. · *only on windows* |
+| `game.gal_hook_text_continuation_indent` | Wrapped line indent | 续行缩进 | Caption overlay · text | number | -4.0 – 4.0 | `0.0` | Shift the second and later wrapped lines of a caption by this many characters, to line up with games that indent continuation lines. Negative values indent the first line instead. Only applies with left alignment. · *only on windows* |
 | `game.gal_hook_text_bold` | Bold text | 粗体文字 | Caption overlay · text | bool |  | `true` | Use semibold text for better readability over game graphics. · *only on windows* |
 | `game.gal_hook_text_alignment` | Text alignment | 文字对齐 | Caption overlay · text | choice | `center`, `left` | `center` | *only on windows* |
 | `game.gal_hook_text_vertical_alignment` | Vertical alignment | 垂直对齐 | Caption overlay · text | choice | `center`, `top` | `center` | *only on windows* |
@@ -641,8 +644,11 @@ How to read this:
 |---|---|---|---|---|---|---|---|
 | `lookup.custom_css` | Dictionary styling | 词典样式 | Dictionaries | action |  |  | Adjust how entries look with custom CSS |
 | `lookup.custom_css.cli.visual_rules` | Dictionary styling | 词典样式 | Dictionaries › Dictionary styling | list |  |  |  |
-| `lookup.dictionary_unified_style` | Unify dictionary styles | 统一词典样式 | Dictionaries | bool |  | `false` | Recolor imported dictionaries' tags, highlights and borders with the current accent color (Material). Turn off to keep each dictionary's original colors. |
+| `lookup.dictionary_unified_style` | Unify dictionary styles | 统一词典样式 | Dictionaries | bool |  | `false` | Recolor imported dictionaries' tags, highlights and borders with the current accent color (Fushi). Turn off to keep each dictionary's original colors. |
 | `lookup.chinese_script_variants` | Match simplified and traditional Chinese | 简繁互查 | Dictionaries | bool |  | `false` | When looking up Chinese, also find entries written in the other script (这个 ↔ 這個) |
+| `lookup.dict_browse_open_mode` | When opening the dictionary page | 打开词典页时 | Browse | choice | `lookup`, `browse` | `lookup` | Phones only. On wider screens, switch at the top of the dictionary page. |
+| `lookup.dict_browse_default_dictionary` | Default dictionary | 默认词典 | Browse | choice |  |  |  |
+| `lookup.dict_browse_vertical_enabled` | Show vertical dictionaries vertically | 竖排词典按竖排显示 | Browse | bool |  | `true` | Dictionaries set to vertical text read top to bottom, right to left, a full screen high. |
 | `lookup.auto_search` | Auto search | 自动搜索 | Lookup page | bool |  | `true` | Search as you type, no need to press Enter |
 | `lookup.auto_search_debounce_delay` | Auto search debounce delay | 自动搜索防抖延迟 | Lookup page | number | 0 –  | `100` | How many milliseconds after you stop typing before searching |
 | `lookup.page_auto_show_keyboard` | Focus search when opening Lookup | 进入查词页时自动聚焦搜索框 | Lookup page | bool |  | `true` | Focus the search box when opening the lookup page or clearing the query (shows the keyboard on phones) |
@@ -734,10 +740,12 @@ How to read this:
 | `card_creation.anki.video_mining_animated_format` | Video card animation format | 视频制卡动图格式 | Card media › Card media | choice | `avif`, `webp`, `gif` | `avif` |  |
 | `card_creation.anki.mining_animated_play_once` | Play animated images once | 动图只播放一次 | Card media › Card media | bool |  | `false` | Animated card images (GIF / WebP / AVIF) play through once in Anki instead of looping, like video clips. Applies to newly mined cards. |
 | `card_creation.anki.video_mining_still_format` | Video card screenshot format | 视频卡片截图格式 | Card media › Card media | choice | `jpg`, `png` | `jpg` | Encoding used when the card image is a still screenshot. JPG is much smaller; PNG is lossless but several times larger. Animated covers are unaffected — they follow the animation format setting. |
+| `card_creation.anki.video_mining_screenshot_subtitles` | Include subtitles in video card screenshots | 视频制卡截图带字幕 | Card media › Card media | bool |  | `false` | Include the selected subtitles on still images. Bitmap subtitles are supported only on the current frame. Animations and clips are unchanged. |
 | `card_creation.anki.video_online_mining_mode` | Online video mining | 在线视频制卡 | Card media › Card media | choice | `background`, `deferred` | `background` |  |
 | `card_creation.anki.gal_mining_image_mode` | Galgame card image | Galgame 制卡配图 | Card media › Card media | choice | `gif`, `currentFrame`, `videoClip` | `gif` | *only on windows* |
 | `card_creation.anki.gal_mining_clip_format` | Game clip format | 游戏片段格式 | Card media › Card media | choice | `webmVp9`, `webmAv1`, `mp4H264` | `webmVp9` (android, windows, macos) · `mp4H264` (ios) | WebM plays inside the card, but AnkiMobile on iPhone cannot play it — choose MP4 if you review on iPhone. If WebM cannot be encoded on this device, Fushi falls back to MP4. · *only on windows* |
 | `card_creation.anki.gal_mining_animated_format` | Game card animation format | 游戏制卡动图格式 | Card media › Card media | choice | `avif`, `webp`, `gif` | `avif` | *only on windows* |
+| `card_creation.anki.gal_mining_animated_original` | Keep game animations at source resolution | 游戏制卡动图保留原画分辨率 | Card media › Card media | bool |  | `false` | Skip resizing. The selected format still compresses frames. Cards can be much larger and slower to encode. · *only on windows* |
 | `card_creation.anki.gal_mining_still_format` | Game card screenshot format | 游戏卡片截图格式 | Card media › Card media | choice | `jpg`, `png` | `jpg` | *only on windows* |
 | `card_creation.anki.gal_mining_audio_mode` | Game card sentence audio | 游戏卡片句子音频 | Card media › Card media | choice | `auto`, `maxLength`, `fixedLength`, `off` | `auto` | For games without voice acting only background music can be captured. Limit its length or skip it. The game's own voice files are never trimmed. · *only on windows* |
 | `card_creation.anki.gal_mining_audio_seconds` | Game card audio length | 游戏卡片音频时长 | Card media › Card media | number | 1.0 – 60.0 | `8.0` | Used by Max length and Fixed length. Fixed length pads shorter audio with silence. · *only on windows* |
