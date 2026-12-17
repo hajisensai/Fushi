@@ -1997,6 +1997,9 @@ void main() {
       'subscriptions: * /api/subscriptions/** → credential @subscriptions',
       'assistant: * /api/assistant/history/** → pairedPeer @assistant',
       'assistant: * /api/assistant/** → credential @assistant',
+      // 私密音乐临时读票：只给「我的设备」、只在 HTTPS 上（媒体锁的配对设备临时访问）。
+      'music: GET/POST /api/library/music/unlock → ownerDevice @musicUnlock+tls',
+      'music: POST /api/library/music/relock → ownerDevice @musicUnlock+tls',
       'music: POST /api/library/music/**? → credential @music.videoMatch',
       'music: GET /api/library/music/**? → credential @music.videoMatch',
       'music: POST /api/library/music/**? → credential @music.videoMatch',
