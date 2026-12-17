@@ -82,9 +82,9 @@ dashboard 的 Email Sending 里 Onboard 发件域名），否则用 Resend（`wr
 > `0027_srs_donations.sql`（SRS 捐赠四张新表 + `media_usage.donation_bytes` 捐赠配额池）：没迁移就部署时捐赠上传 / 撤回 / 统计会 500（其余接口不受影响）——**先迁移**。
 > `0033_srs_donation_format.sql`（`srs_donations.format`，捐赠改交 `.revlog`）：没迁移就部署时捐赠上传 / 查询 / 撤回 / feed 会 500——**先迁移**；迁移后旧 Worker 照常（列有默认值）。
 > `0034_srs_donation_extras.sql`（`srs_donations.extras_bytes` / `extras_updated_at`，捐赠附加文件）：没迁移就部署时捐赠上传 / 查询 / 撤回 / feed 会 500——**先迁移**；只加可空列，迁移后旧 Worker 照常。
-> `0035_srs_donation_content.sql`（`srs_donations.content_bytes` / `content_updated_at`，捐赠内容密文）：没迁移就部署时捐赠上传 / 查询 / 撤回 / feed 会 500——**先迁移**；只加可空列，迁移后旧 Worker 照常。
-> `0036_srs_donation_side_objects.sql`（附加文件与内容文件的对象名、撤回代号）：先迁移，旧键仍可读取。
-> `0037_install_days_verified_day.sql`：早期已执行 0035 的库缺少第二个索引，先补齐才能部署使用 INDEXED BY 的统计查询。
+> `0036_srs_donation_content.sql`（`srs_donations.content_bytes` / `content_updated_at`，捐赠内容密文）：没迁移就部署时捐赠上传 / 查询 / 撤回 / feed 会 500——**先迁移**；只加可空列，迁移后旧 Worker 照常。
+> `0037_srs_donation_side_objects.sql`（附加文件与内容文件的对象名、撤回代号）：先迁移，旧键仍可读取。
+> `0038_install_days_verified_day.sql`：早期已执行 0035 的库缺少第二个索引，先补齐才能部署使用 INDEXED BY 的统计查询。
 > `0029_srs_donation_feeds.sql`（新表 `srs_donation_feeds`；删 `srs_donation_batches` 与 `srs_donation_withdrawals.reported_batch`）：没迁移就部署时 feed 下载 / 管理与撤回会 500——**先迁移**；迁移后、部署前旧 Worker 的撤回会 500（只有一次部署的窗口）。
 > 例如 `0006_feedback_dev_notes.sql`：新代码的处理台列表显式选 `ai_summary` 列，没迁移就部署时 `/v1/dev/feedback` 与网页 `/dev` 会整页 500（反馈人接口不受影响）。迁移只加列，先迁移、旧代码照跑不受影响。
 > `0011_install_stats.sql`（`installs` / `install_days` 两张表 + `feedback.install_id`）：没迁移就部署时 `POST /v1/ping`、反馈提交、处理台详情与定时清理都会 500——**这条迁移碰了反馈提交，务必先迁移**。
@@ -215,7 +215,7 @@ Run workflow），push / PR 永远不会部署。维护者不需要在自己机�
 gzip JSON，存为同一 donorId 的第二个对象 `srs-donations/<donorId>.<obj>.extras.json.gz`，同占捐赠池。它逐条对齐当时那份 `.revlog`：
 上传必须带那份的 `updatedAt`，`.revlog` 重传时旧附加文件删掉；撤回一并删。可选：旧客户端没有它，照常。
 
-内容文件（迁移 0035，设计 `docs/specs/2026-12-11-srs-rwkv-content-lookup.md`「C」）：卡片的词与查词事件由客户端本机 age（ML-KEM-768 + X25519 混合收件人）加密后上传，存为
+内容文件（迁移 0036，设计 `docs/specs/2026-12-11-srs-rwkv-content-lookup.md`「C」）：卡片的词与查词事件由客户端本机 age（ML-KEM-768 + X25519 混合收件人）加密后上传，存为
 `srs-donations/<donorId>.<obj>.content.age`，同占捐赠池；服务端只见密文。每次上传使用独立对象名；另须传 `x-donation-content-gen`（状态返回的 `contentGen`）。对齐规则同附加文件（带 `.revlog` 的 `updatedAt`，`.revlog` 重传 / 撤回时删）；用户在捐赠页关掉「词与查词数据」时 app 立即调
 `DELETE …/content` 单独删掉它。
 **不进 anki-rwkv feed**（清单、下载路径都不认它），只给 Fushi 自用：管理端清单 + 逐个下载，脚本 `scripts/srs_content_pull.mjs` 增量拉到本机目录
