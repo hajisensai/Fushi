@@ -11,8 +11,8 @@ part of '../reader_fushi_page.dart';
 ///   (d) `_buildWebView` 里调 @protected 的 `prunePopupStack` / `topPopupState`
 ///       改走主壳新增的 `_webviewPrunePopupStack` / `_webviewTopPopupState` 转发器
 ///       （扩展不能直接读写基类 @protected 成员），与 caret 域的 `_caret*` 转发同款。
-///   (e) `_notFound` / `_forbidden` / `_isValidFontData` /
-///       `_stripScriptTags` 五个 static 连同其唯一调用者一起搬来，作扩展 static 保留
+///   (e) `_notFound` / `_forbidden` /
+///       `_stripScriptTags` 等 static 连同其唯一调用者一起搬来，作扩展 static 保留
 ///       （裸名可解析）。
 /// 样式/主题域（`_computeStyleTag` / `_applyStylesLive` 等）被 chrome / lyrics /
 /// navigation part 广泛引用，属另一域，留在主壳；本 part 通过共享私有作用域调用它们
@@ -156,33 +156,24 @@ extension _ReaderWebView on _ReaderFushiPageState {
       final String raw = path.substring('/fonts/'.length);
       final String? fontPath = ReaderFushiSource.fontPathOfUrlSegment(raw);
       if (fontPath == null) return _forbidden('font url undecodable: $raw');
-      final String? safeFontPath = ReaderFushiSource.safeCustomFontPath(
+      // 判定与查词弹窗、复习卡面同一份（serveCustomFontFile）；白名单是正文用途启用
+      // 的导入文件。
+      final CustomFontFileReply reply = await serveCustomFontFile(
         fontPath,
         allowedRoots: <String>[
           AppStorageArea.customFonts.pathUnder(appModel.appDirectory.path),
         ],
+        whitelist: enabledFontFilePaths(
+          _settings?.fontsForTarget(FontTarget.body) ??
+              const <Map<String, dynamic>>[],
+        ),
       );
-      if (safeFontPath == null) {
-        return _forbidden('font outside allowed directory: $fontPath');
-      }
-      final Set<String> allowedPaths =
-          (_settings?.customFonts ?? <Map<String, dynamic>>[])
-              .map((e) => e['path'])
-              .whereType<String>()
-              .map(p.canonicalize)
-              .toSet();
-      if (!allowedPaths.contains(safeFontPath)) {
-        return _forbidden('font not in whitelist: $fontPath');
-      }
-      final File fontFile = File(safeFontPath);
-      if (!fontFile.existsSync()) {
-        return _notFound('font not found: $fontPath');
-      }
-      final Uint8List fileBytes = await fontFile.readAsBytes();
-      if (!_isValidFontData(fileBytes)) {
-        return _notFound(
-          'font corrupted: $fontPath (${fileBytes.length} bytes)',
-        );
+      final CustomFontFileServed served;
+      switch (reply) {
+        case CustomFontFileRefused(:final int statusCode, :final String reason):
+          return statusCode == 403 ? _forbidden(reason) : _notFound(reason);
+        case final CustomFontFileServed ok:
+          served = ok;
       }
       // Apple 竖排：错设「x = 0 是竖排基线」的字体整列偏出行盒半个字（见
       // clearVerticalBaselineFlag），下发前清掉。按字体身份缓存、重活在后台 isolate
@@ -190,22 +181,19 @@ extension _ReaderWebView on _ReaderFushiPageState {
       final VerticalBaselineFontResult fixed =
           await readerVerticalBaselineFontCache.resolve(
             key: VerticalBaselineFontCache.keyFor(
-              safeFontPath,
-              await fontFile.stat(),
+              served.health.path,
+              await File(served.health.path).stat(),
             ),
-            data: fileBytes,
+            data: served.bytes,
           );
       final Uint8List data = fixed.data;
-      final String mime = fixed.mime ?? fallbackMimeType(safeFontPath);
+      final String mime = fixed.mime ?? served.mimeType;
       return _ReaderResourceResponse(
         contentType: mime,
         contentEncoding: _contentEncodingForMime(mime),
         statusCode: 200,
         reasonPhrase: 'OK',
-        headers: <String, String>{
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'max-age=3600',
-        },
+        headers: kCustomFontResponseHeaders,
         data: data,
       );
     }
@@ -813,8 +801,6 @@ extension _ReaderWebView on _ReaderFushiPageState {
       return 0;
     }
   }
-
-  static bool _isValidFontData(Uint8List data) => isValidFontData(data);
 
   /// EPUB 里字体资源的 media-type：`font/*` 与历史上的 `application/font-*`、
   /// `application/x-font-*`、`application/vnd.ms-opentype`。

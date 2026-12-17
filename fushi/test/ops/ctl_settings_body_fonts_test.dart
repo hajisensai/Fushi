@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -23,6 +22,7 @@ import 'package:fushi_engine/media/media_pref_keys.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/test_sfnt.dart';
 
 /// 字体库控制通道条目：导入 / 系统字体 / 用途 / 排序 / 删除真写穿目录偏好，
 /// 删除连带清理不再被引用的字体文件。
@@ -72,21 +72,7 @@ void main() {
             ReaderSettings settings,
             FontCatalogState state,
             Map<String, List<Map<String, dynamic>>> legacy,
-          ) async {
-            await db.setPref(
-              pref(ReaderSettings.fontCatalogKey),
-              jsonEncode(state.toCatalogJson()),
-            );
-            await db.setPref(
-              pref(ReaderSettings.fontTargetsKey),
-              jsonEncode(state.toTargetsJson()),
-            );
-            for (final MapEntry<String, List<Map<String, dynamic>>> e
-                in legacy.entries) {
-              await db.setPref(pref(e.key), jsonEncode(e.value));
-            }
-            await settings.refreshFromDb();
-          },
+          ) => settings.saveFontLibraryState(state, legacy),
     );
   });
 
@@ -121,14 +107,8 @@ void main() {
 
   File fakeFont(String name) {
     final File f = File('${tempDir.path}${Platform.pathSeparator}$name');
-    // TrueType 魔数 + 填充：按扩展名直接落库（与页面导入同一条路径）。
-    f.writeAsBytesSync(<int>[
-      0x00,
-      0x01,
-      0x00,
-      0x00,
-      ...List<int>.filled(64, 0),
-    ]);
+    // 结构合法的 TrueType：落地要过 FontFileHealth 判定（与页面导入同一条路径）。
+    f.writeAsBytesSync(buildTestSfnt());
     return f;
   }
 
@@ -217,13 +197,7 @@ void main() {
         0,
       );
       server.listen((HttpRequest request) async {
-        final List<int> bytes = <int>[
-          0x00,
-          0x01,
-          0x00,
-          0x00,
-          ...List<int>.filled(64, 0),
-        ];
+        final List<int> bytes = buildTestSfnt();
         request.response
           ..contentLength = bytes.length
           ..add(bytes);

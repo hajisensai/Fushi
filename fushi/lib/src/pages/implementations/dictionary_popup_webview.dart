@@ -45,7 +45,8 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_preview.dart'
     show crossAppAudioAvailableReply, crossAppAudioPreviewReply;
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
-import 'package:path/path.dart' as p;
+import 'package:fushi/src/reader/custom_font_file_serving.dart'
+    show enabledFontFilePaths;
 import 'package:fushi/src/platform/selection_external_actions.dart';
 import 'package:fushi/src/reader/dictionary_font_css.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart';
@@ -452,12 +453,7 @@ Set<String> configuredDictionaryFontPaths(AppModel appModel) {
 /// 词典字体列表里**启用中**条目的规范化路径（[configuredDictionaryFontPaths] 与浏览器
 /// 扩展所选配置的视图共用这一份判据）。
 Set<String> enabledDictionaryFontPaths(List<Map<String, dynamic>> fonts) =>
-    fonts
-        .where(DictionaryFontCss.isEntryEnabled)
-        .map((Map<String, dynamic> e) => e['path'] as String?)
-        .whereType<String>()
-        .map(p.canonicalize)
-        .toSet();
+    enabledFontFilePaths(fonts);
 
 /// 「高级制卡」确认往返回点出来的制卡 fields 在交宿主前要并进的两样选择：
 ///
