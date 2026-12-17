@@ -3236,6 +3236,65 @@ void main() {
       },
     );
 
+    test('多重上限：Anki 取较紧计数，Fushi 保留主限、附加限制及独立下限单位', () async {
+      final SrsDbStore s = await openTestStore(
+        profileUid: kProfile,
+        deviceId: 'a',
+        now: () => t,
+      );
+      final String parent = await s.createDeck('Root');
+      final String child = await s.createDeck('Child', parentId: parent);
+      await s.editFields(SrsEntityKind.deck, parent, <String, Object?>{
+        SrsFieldKeys.deckLimitUnit: SrsLimitUnit.minutes.wire,
+        SrsFieldKeys.deckAdditionalReviewLimits: <String, int>{
+          'cards': 35,
+          'reviews': 51,
+        },
+        SrsFieldKeys.deckMinimumReviewUnit: SrsLimitUnit.cards.wire,
+      });
+      await s.editFields(SrsEntityKind.deck, child, <String, Object?>{
+        SrsFieldKeys.deckParamsMode: 'inherit',
+        SrsFieldKeys.deckAdditionalReviewLimits: <String, int>{
+          'cards': 0,
+          'minutes': 10,
+        },
+      });
+      for (final String id in <String>[parent, child]) {
+        await s.createNote(
+          noteTypeId: s.lapisNoteTypeId,
+          deckId: id,
+          fieldsById: <String, String>{
+            srsLapisFieldId(kProfile, 'Expression'): '聞く$id',
+          },
+        );
+      }
+      final Uint8List pkg = await exportAnkiPackage(store: s);
+      expect((await exportedPreset(pkg, 'Root')).reviewsPerDay, 35);
+      expect((await exportedPreset(pkg, 'Root::Child')).reviewsPerDay, 0);
+      final SrsDbStore other = await openTestStore(
+        profileUid: kProfile2,
+        deviceId: 'b',
+        now: () => t,
+      );
+      await importInto(other, pkg);
+      final SrsDeckTree back = await other.deckTree();
+      final SrsDeckView root = back[srsImportedDeckId(kProfile2, 'Root')]!;
+      final SrsDeckView sub =
+          back[srsImportedDeckId(kProfile2, 'Root::Child')]!;
+      expect(root.minimumReviewUnit, SrsLimitUnit.cards);
+      expect(root.reviewLimits, <SrsLimitUnit, int>{
+        SrsLimitUnit.minutes: 200,
+        SrsLimitUnit.cards: 35,
+        SrsLimitUnit.reviews: 51,
+      });
+      expect(sub.ownParams, isFalse);
+      expect(sub.reviewLimits, <SrsLimitUnit, int>{
+        SrsLimitUnit.reviews: 200,
+        SrsLimitUnit.minutes: 10,
+        SrsLimitUnit.cards: 0,
+      });
+    });
+
     test('每日上限单位：重新导入恢复被删的牌组时保留它原来明写的单位，不改回缺省', () async {
       final SrsDbStore s = await openTestStore(
         profileUid: kProfile,
@@ -3260,6 +3319,8 @@ void main() {
         expect(first[id]!.limitUnitSet, isTrue, reason: id);
         await s.editFields(SrsEntityKind.deck, id, <String, Object?>{
           SrsFieldKeys.deckLimitUnit: SrsLimitUnit.cards.wire,
+          SrsFieldKeys.deckAdditionalReviewLimits: <String, int>{'minutes': 15},
+          SrsFieldKeys.deckMinimumReviewUnit: SrsLimitUnit.reviews.wire,
         });
       }
       for (final String id in imported) {
@@ -3275,6 +3336,10 @@ void main() {
       for (final String id in imported) {
         expect(back[id], isNotNull, reason: id);
         expect(back[id]!.limitUnit, SrsLimitUnit.cards, reason: id);
+        expect(back[id]!.additionalReviewLimits, <SrsLimitUnit, int>{
+          SrsLimitUnit.minutes: 15,
+        }, reason: id);
+        expect(back[id]!.minimumReviewUnit, SrsLimitUnit.reviews, reason: id);
       }
     });
   });

@@ -1174,7 +1174,7 @@ fn deck_view(ent: &Entity<'_, '_>, payload: &Value) -> Result<Value, String> {
         Value::Null if builtin == Some("default") => json!({ "minReviews": 40 }),
         v => v.clone(),
     };
-    Ok(json!({
+    let mut view = json!({
         "nm": as_str(ent.value("name"), "name")?.unwrap_or("Default"),
         "pa": parent,
         "own": parent.is_none() || *ent.value("paramsMode") == Value::String("own".to_owned()),
@@ -1212,7 +1212,34 @@ fn deck_view(ent: &Entity<'_, '_>, payload: &Value) -> Result<Value, String> {
         "da": ent.deleted_at(),
         "bk": builtin,
         "ca": created_at(payload)?,
-    }))
+    });
+    // 旧客户端重写 limits / rwkvQueue 时保留独立设置。没配置的旧牌组不增键。
+    let units = ["reviews", "cards", "minutes"];
+    let primary = view["lu"]
+        .as_str()
+        .filter(|u| units.contains(u))
+        .unwrap_or("reviews");
+    if let Some(limits) = ent.value("additionalReviewLimits").as_object() {
+        let extra: serde_json::Map<String, Value> = units
+            .into_iter()
+            .filter(|unit| *unit != primary)
+            .filter_map(|unit| {
+                let limit = limits.get(unit)?.as_i64().filter(|n| *n >= 0)?;
+                Some((unit.to_owned(), Value::from(limit)))
+            })
+            .collect();
+        if !extra.is_empty() {
+            view["arl"] = Value::Object(extra);
+        }
+    }
+    if let Some(unit) = ent
+        .value("minimumReviewUnit")
+        .as_str()
+        .filter(|u| units.contains(u))
+    {
+        view["mlu"] = Value::from(unit);
+    }
+    Ok(view)
 }
 
 // ---------------------------------------------------------------- 卡片血统
