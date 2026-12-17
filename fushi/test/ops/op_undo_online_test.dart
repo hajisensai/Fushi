@@ -746,15 +746,14 @@ void main() {
 
     test('历史小说记录无创建凭据，或同键同时间已换 uid 均不删除', () async {
       final OpUndoRecord record = await run('online.source.add', novel);
-      const OpUndoRecord legacy = OpUndoRecord(
-        payload: <String, Object?>{
-          'kind': 'novel',
-          'bookKey': 'm1',
-          'before': <String>[],
-        },
-      );
+      // 升级前写下的记录：落盘的就是这份载荷本身（没有字段范围键）。
+      const Map<String, Object?> legacy = <String, Object?>{
+        'kind': 'novel',
+        'bookKey': 'm1',
+        'before': <String>[],
+      };
       expect(
-        (await revert('online.source.add', legacy)).status,
+        (await catalog['online.source.add']!.undo!.revert(legacy)).status,
         OpUndoStatus.superseded,
       );
       world.shelf['book:m1']!['bookUid'] = 'replacement';

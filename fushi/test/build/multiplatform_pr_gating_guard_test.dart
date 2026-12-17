@@ -325,8 +325,11 @@ void main() {
     for (final step in job.sequence) {
       for (final line in step.script) {
         if (!RegExp(r'\b(?:dart|flutter) test\b').hasMatch(line)) continue;
+        // `cd packages/<名> && …` 里的那个目录（取整段匹配再拆词，不用捕获组）。
         final String? dir =
-            RegExp(r'\bcd (packages/[\w.-]+) &&').firstMatch(line)?.group(1) ??
+            RegExp(
+              r'\bcd packages/[\w.-]+ &&',
+            ).firstMatch(line)?[0]!.split(' ')[1] ??
             step.workingDirectory;
         expect(dir, startsWith('packages/'), reason: line);
         final targets = RegExp(r'\btest/[\w./-]+\.dart\b').allMatches(line);

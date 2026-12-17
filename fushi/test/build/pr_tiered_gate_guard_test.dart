@@ -470,25 +470,12 @@ void main() {
     });
 
     test('只在 PR 取消时停止汇总，正常失败时仍汇总并只认 success / skipped', () {
-      final int jobsAt = mainWorkflow.indexOf('\njobs:\n');
-      final List<String> ids = <String>[
-        for (final RegExpMatch m in RegExp(
-          r'^  ([a-z][a-z0-9-]*):$',
-          multiLine: true,
-        ).allMatches(mainWorkflow.substring(jobsAt)))
-          m.group(1)!,
-      ];
+      final YamlMap jobs = workflowYaml('main.yml')['jobs'] as YamlMap;
+      final List<String> ids = jobs.keys.cast<String>().toList();
       expect(ids, contains('ci-required'));
       final String gate = job('ci-required');
-      final RegExpMatch? needs = RegExp(
-        r'^    needs: \[([^\]]*)\]$',
-        multiLine: true,
-      ).firstMatch(gate);
-      expect(needs, isNotNull, reason: 'ci-required 缺 needs: [...]');
-      final Set<String> needed = needs!
-          .group(1)!
-          .split(',')
-          .map((String s) => s.trim())
+      final Set<String> needed = (jobs['ci-required']['needs'] as YamlList)
+          .cast<String>()
           .toSet();
       expect(
         needed,

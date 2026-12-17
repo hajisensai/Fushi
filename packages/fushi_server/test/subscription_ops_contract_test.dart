@@ -807,15 +807,17 @@ void main() {
 
     test('撤销拒绝凭据越权写非编辑字段，也不删掉改过规则的同名订阅', () async {
       const String edit = 'server.subscription.edit';
-      final OpUndoRecord invalid = OpUndoRecord(
-        payload: <String, Object?>{
-          'id': 's1',
-          'columns': <String>['enabled'],
-          'old': <String, Object?>{'enabled': false},
-          'new': <String, Object?>{'enabled': true},
-        },
+      // 伪造的落盘凭据：声称拥有非编辑字段 enabled。
+      const Map<String, Object?> invalid = <String, Object?>{
+        'id': 's1',
+        'columns': <String>['enabled'],
+        'old': <String, Object?>{'enabled': false},
+        'new': <String, Object?>{'enabled': true},
+      };
+      expect(
+        (await catalog[edit]!.undo!.revert(invalid)).status,
+        OpUndoStatus.superseded,
       );
-      expect(await revert(edit, invalid), OpUndoStatus.superseded);
       expect(host.rows['s1']!.enabled, isTrue);
       const String create = 'server.subscription.create';
       await expectLater(run(create, frieren), throwsA(isA<CtlFailure>()));
