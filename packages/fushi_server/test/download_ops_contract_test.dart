@@ -453,6 +453,50 @@ void main() {
   );
 
   test(
+    '删除时种子没能从下载后端摘掉（任务已删）：三个面同一个 200 回包——'
+    'retainedTorrent 是留在后端的种子 + 说明；文件照删（deletedFiles: true）（BUG-6242）',
+    () async {
+      final String hash = 'b' * 40;
+      final List<Map<String, Object?>> bodies = <Map<String, Object?>>[];
+      await onEach((_Surface s) async {
+        final Map<String, String> confirm = s.name == 'app'
+            ? <String, String>{'confirm': 'true'}
+            : <String, String>{};
+        host
+          ..put('j1')
+          ..retainedTorrents['j1'] = hash;
+        final _Reply r = await s.send(
+          'DELETE',
+          '${s.root}/j1',
+          query: <String, String>{...confirm, 'deleteFiles': 'true'},
+        );
+        expect(r.status, 200, reason: '${s.name} ${r.body}');
+        final Map<String, Object?> body = obj(r);
+        expect(body['ok'], isTrue, reason: s.name);
+        expect(body['deletedFiles'], isTrue, reason: s.name);
+        expect(body['undeletedFiles'], isEmpty, reason: s.name);
+        expect(body['retainedTorrent'], hash, reason: s.name);
+        expect(body['message'], contains(hash), reason: s.name);
+        expect(host.jobs, isNot(contains('j1')), reason: s.name);
+        bodies.add(<String, Object?>{
+          for (final String k in <String>[
+            'ok',
+            'jobId',
+            'deletedFiles',
+            'undeletedFiles',
+            'retainedTorrent',
+            'message',
+          ])
+            k: body[k],
+        });
+      });
+      for (final Map<String, Object?> b in bodies.skip(1)) {
+        expect(b, bodies.first);
+      }
+    },
+  );
+
+  test(
     '删除时文件被占用（任务已删、部分文件没删掉）：三个面同一个 200 回包——'
     'deletedFiles: false + undeletedFiles 列出没删掉的文件 + 说明；不回 500（BUG-5864）',
     () async {
@@ -613,6 +657,18 @@ void main() {
         'magnet': _magnet,
       });
       host.lockedFiles['j1'] = <String>['/downloads/Frieren/E01.mkv.part'];
+      expect(
+        await revert(server, 'server.download.add', r.payload),
+        OpUndoStatus.partial,
+      );
+      expect(host.jobs, isEmpty);
+    });
+
+    test('新建 → 撤销时种子没能从下载后端摘掉：任务已移除，撤销报部分完成（BUG-6242）', () async {
+      final OpUndoRecord r = await run('server.download.add', <String, Object?>{
+        'magnet': _magnet,
+      });
+      host.retainedTorrents['j1'] = 'a' * 40;
       expect(
         await revert(server, 'server.download.add', r.payload),
         OpUndoStatus.partial,

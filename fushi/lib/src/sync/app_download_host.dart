@@ -167,6 +167,8 @@ class AppDownloadHost with PipelineHostDownloadJobs {
       job: job,
       deleteFiles: effective,
       pathMappings: _pathMappings(job.backendProfileId),
+      // 没有管线就问不了后端：任务行记着的种子如实报「可能还在」。
+      backendTorrent: kVideoDownloadNoPipelineTorrentFate,
     );
     return effective;
   }

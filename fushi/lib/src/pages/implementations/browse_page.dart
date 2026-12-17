@@ -1225,6 +1225,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
             deleteFiles: deleteFiles,
             pathMappings: appModel.downloadCenter
                 .downloadPathMappingsForProfile(job.backendProfileId),
+            // 没有管线就问不了后端：任务行记着的种子如实报「可能还在」。
+            backendTorrent: kVideoDownloadNoPipelineTorrentFate,
           );
         }
       },
