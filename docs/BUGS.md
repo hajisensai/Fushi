@@ -44,10 +44,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5430 条。点号进各自文件。
+> 共 5431 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6235](bugs/BUG-6235-ios-hdr-video-dark.md) | ✅ | ✅ | iOS 播 HDR 视频比系统播放器暗一截 |
 | [BUG-6233](bugs/BUG-6233-audiobook-exact-cursor.md) | ✅ | ✅ | 有声书连续原文匹配把下一句的短词定位到上一句尾部 |
 | [BUG-6232](bugs/BUG-6232-desktop-wheel-dead-all-pages.md) | 🚧 | 🚧 | 桌面端滚轮在所有页面失效（拖滚动条正常） |
 | [BUG-6231](bugs/BUG-6231-yt-rqh-head-probe-403.md) | ✅ | ✅ | yt-rqh-head-probe-403 |
@@ -576,7 +577,7 @@
 | [BUG-5628](bugs/BUG-5628-torrent-local-seeder-metadata-stall.md) | ✅ | ✅ | 本地 rig 拿不到元数据：做种端 UDP 被挪走后，重复 connect_peer 撤销 uTP→TCP 回退 |
 | [BUG-5627](bugs/BUG-5627-ios-umbrella-check-sigpipe-guard-gap.md) | ✅ | ✅ | iOS 伞形库检查 SIGPIPE 假红（BUG-2804 同一机制重演）：pipefail + `\| grep -q` 守卫只扫 workflow |
 | [BUG-5626](bugs/BUG-5626-torrent-upload-gate-swallowed-requests-stall.md) | ✅ | ✅ | 单种子停上传闸静默吞请求：截停期间被 unchoke 的连接，解除后下载卡满一分钟 |
-| [BUG-5625](bugs/BUG-5625-linux-home-screen-freeze.md) | 🚧 | ✅ | Linux 版停在主页卡死（外部反馈，等看门狗记录） |
+| [BUG-5625](bugs/BUG-5625-linux-home-screen-freeze.md) | ✅ | ✅ | Linux 版启动即卡死（Flutter 3.50.0 Wayland 子表面死锁，上游 3.50.2 已修） |
 | [BUG-5624](bugs/BUG-5624-flatpak-portal-hotkeys-ping-access-denied.md) | ✅ | ✅ | Flatpak 版应用外快捷键永远绑不上：GlobalShortcuts portal 的屏障调用 Peer.Ping 被沙箱总线拒（AccessDenied） |
 | [BUG-5623](bugs/BUG-5623-global-lookup-popup-design-layer-missing.md) | ✅ | ✅ | global-lookup-popup-design-layer-missing |
 | [BUG-5622](bugs/BUG-5622-fsrs-cancel-test-races-fast-optimizer.md) | ✅ | ✅ | ffi_fsrs_engine_test 的跨 isolate 取消用例在快机器上红：优化在取消前就跑完 |

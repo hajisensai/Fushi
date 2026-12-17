@@ -95,6 +95,10 @@ jobs:
       - name: Server release plan unit tests
         if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
         run: python3 tool/server_release_plan_test.py
+      # UI 库新版本巡检（ui-libs-upgrade-watch.yml）：读锁文件 / 选版本 / 摘 CHANGELOG / 抬约束。
+      - name: UI libs upgrade watch unit tests
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        run: python3 tool/ui_libs_upgrade_watch_test.py
       # 符号索引（tool/symindex）：改动文件判定 / 自动降级 / Rust hover 解析。
       - name: Symbol index unit tests
         if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
@@ -125,7 +129,7 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.3'
           cache: true
       # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
       # runner; restore it so a release-asset hiccup cannot fail the build.

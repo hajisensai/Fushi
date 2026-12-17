@@ -19,7 +19,7 @@ import 'test_helpers.dart';
 /// 回归测试（2026-11-23 镜台整机卡死）：上游 3.50.0 引擎的 Flutter GPU `Texture.fromImage` 在 UI
 /// 线程现造 `ContentContext`，其 GLES 提交永不完成，卡死 `GpuSubmissionTracker`，之后真渲染器
 /// 每帧 `HostBuffer::Reset` 都退役整格 arena 再新分配——进程私有提交每 300 帧涨约 900 MB，且与
-/// Flutter GPU 是否还在用无关。修复在 `ci/patches/flutter-engine/3.50.0/engine-gpu-texture-from-image.patch`。
+/// Flutter GPU 是否还在用无关。修复在 `ci/patches/flutter-engine/3.50.3/engine-gpu-texture-from-image.patch`。
 ///
 /// 逐段（`toImageSync` / 异步 `toImage` / `fromImage` / 镜台 CPU 场景 step）各推 300 帧，再在空闲帧上
 /// 量增长；结果同时追加到 `%TEMP%/stage-probe.log`。只在装了补丁引擎的 SDK 上会绿。

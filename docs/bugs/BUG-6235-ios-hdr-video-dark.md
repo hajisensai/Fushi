@@ -1,0 +1,6 @@
+## BUG-6235 · iOS 播 HDR 视频比系统播放器暗一截
+- **报告**：2026-12-16（用户：QQ 截图对比，怪奇物语 S1 同一帧，网易爆米花明显更亮，Fushi 整体发暗、高光肤色一起暗）
+- **真实性**：✅ 真 bug。随包 libmpv 0.36 的 gl_video 以 `MP_REF_WHITE`=203 尼特为线性 1.0，SDR 目标峰值也是 1.0（`video/out/gpu/video.c` `pass_colormanage`），HDR 片源里 203 尼特才到 SDR 白；系统播放器（AVPlayer / `CAEDRMetadata` opticalOutputScale）取 100 尼特。按 100 尼特漫散白调色的流媒体 HDR 在 Fushi 里只剩一半线性亮度（sRGB 码值约 ×0.73），与截图吻合。Apple 端此前只下发 `target-prim`/`target-trc`（`fushi/lib/src/media/video/video_mpv_config.dart` `resolveTextureColorTargetProperties`），没有处理白点。
+- **[x] ① 已修复** — Apple 上 `video-params` 判出 HDR / 杜比视界后下发 `target-peak=100`（`resolveTextureHdrTargetPeakProperties`），SDR 片源回 `auto`；开片先按 SDR 下发（`VideoPlayerController._syncHdrTargetPeak`）。rawConf 写了 `target-peak` 的以 rawConf 为准。
+- **[x] ② 已加自动化测试** — `fushi/test/media/video/video_mpv_config_test.dart`（属性下发与 rawConf 覆盖）；真 libmpv 像素探针 `fushi/integration_test/video_mac_color_target_itest.dart` HDR 模式新增 C 组：Mac 实测暗部线性光 1.99 / 2.07 / 1.96 倍（≈203/100），高光进膝点平滑压缩、峰值 255 不过曝；SDR 模式 `target-peak=auto`、sRGB 误差 0.44 未回归。
+- **备注**：iPhone 真机未复测——iOS 模拟器 mpv 走软件渲染、不做色彩管理（验不了），真机走 GLES 与 macOS 同一套 gl_video；待用户在 TestFlight 包上用原片肉眼复测。HDR 真直通（EDR）在 Apple 上做不到：外部纹理是 BGRA8、合成面固定 sRGB。Windows SDR 屏 / Android 维持 mpv 203 尼特约定，未改。
