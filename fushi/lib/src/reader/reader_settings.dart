@@ -91,6 +91,17 @@ bool isFontTargetAvailableOnPlatform(FontTarget target) => switch (target) {
   FontTarget.srsCard => true,
 };
 
+/// 字体库读写落在哪一份配置上（[ReaderSettings.fontLibraryState] /
+/// [ReaderSettings.saveFontLibraryState]）。
+enum FontLibraryScope {
+  /// 当前生效的那份：作品级配置会话接管字体时是会话绑定的配置（与阅读器渲染用的同一份）。
+  /// 字体库页、控制通道。
+  effective,
+
+  /// 全局（激活配置）那一份，不叠本机作品会话：浏览器扩展字体端点、跨设备字体同步。
+  global,
+}
+
 /// All reader display/behavior settings, decoupled from the media source.
 ///
 /// Reads/writes share the same Drift `preferences` table keys as
@@ -1086,6 +1097,13 @@ class ReaderSettings {
     ..._fontTargetKeys,
   ];
 
+  /// 值里带字体文件路径的短键（目录 + 各用途旧列表；`font_targets` 只有 id）：都是路径类
+  /// 偏好（`PrefKey.pathShape`），库里存逻辑路径。
+  static const List<String> fontPathPersistenceKeys = <String>[
+    fontCatalogKey,
+    ..._fontTargetKeys,
+  ];
+
   bool get _hasAnyFontPrefs =>
       _cache.containsKey(fontCatalogKey) ||
       _cache.containsKey(fontTargetsKey) ||
@@ -1200,6 +1218,49 @@ class ReaderSettings {
       debugPrint('[ReaderSettings] write error: $e');
     }
   }
+
+  /// 字体库（字体库页、控制通道、浏览器扩展字体端点、字体同步）读写的目录状态：存下的 v2
+  /// 目录 + 用途指派；解析不出来就从各用途的旧列表合成。
+  ///
+  /// 字体目录只有这一个读口：值经连接的 [PrefsCore] 读出，路径类键（`font_catalog` 与各
+  /// 用途旧列表）在那里换回本机路径、作品级配置会话接管时读会话的值。直接按键读
+  /// `preferences` 行拿到的是库内形态（`fushi-root://…` 逻辑路径），文件全都「打不开」。
+  ///
+  /// [scope] 为 [FontLibraryScope.global] 时读全局（激活配置）那一份，不叠本机作品会话：
+  /// 给替浏览器扩展 / 别的设备干活的链路用（本机此刻打开着哪部作品与对端无关）。
+  FontCatalogState fontLibraryState({
+    FontLibraryScope scope = FontLibraryScope.effective,
+  }) => _inScope(
+    scope,
+    () =>
+        _readFontCatalogState() ??
+        FontCatalogState.fromLegacy(<String, List<Map<String, dynamic>>>{
+          for (final FontTarget target in FontTarget.values)
+            fontKeyForTarget(target): fontsForTarget(target),
+        }),
+  );
+
+  /// 把字体库的目录状态写进偏好：目录、用途指派与 [legacy] 各用途旧列表一次写下（同事务
+  /// 落盘、一批信号）。经 [PrefsCore] 写：作品级配置会话接管时写进会话绑定的配置
+  /// （[FontLibraryScope.global] 时一律写全局）。失败照样抛给调用方。
+  Future<void> saveFontLibraryState(
+    FontCatalogState state,
+    Map<String, List<Map<String, dynamic>>> legacy, {
+    FontLibraryScope scope = FontLibraryScope.effective,
+  }) {
+    final Map<String, String> rows = <String, String>{
+      fontCatalogKey: jsonEncode(state.toCatalogJson()),
+      fontTargetsKey: jsonEncode(state.toTargetsJson()),
+      for (final MapEntry<String, List<Map<String, dynamic>>> entry
+          in legacy.entries)
+        entry.key: jsonEncode(entry.value),
+    };
+    // 叠加层改不改道在 setRawMany 被调用时同步决定，所以 withoutOverlay 包住调用即可。
+    return _inScope(scope, () => _cache.writeMany(rows));
+  }
+
+  T _inScope<T>(FontLibraryScope scope, T Function() body) =>
+      scope == FontLibraryScope.global ? _cache.withoutOverlay(body) : body();
 
   /// TODO-1393 startup self-heal: recovers custom-font entries whose stored
   /// absolute path no longer resolves by relocating them onto a same-basename
@@ -1687,7 +1748,10 @@ final class _ReaderPrefsView {
     final Map<String, String>? detached = _detached;
     if (detached == null) return _core.getUntyped(dbKey);
     final String? raw = detached[dbKey];
-    return raw == null ? null : PrefCodec.decodeUntyped(raw);
+    // 快照里是库内形态（路径类键是逻辑路径），读出换算与 live 读同一个（[PrefsCore.rawOf]）。
+    return raw == null
+        ? null
+        : PrefCodec.decodeUntyped(_core.liveValueOf(dbKey, raw));
   }
 
   bool containsKey(String shortKey) {
@@ -1710,6 +1774,9 @@ final class _ReaderPrefsView {
     _detached?.addAll(rows);
     return _core.setRawMany(rows);
   }
+
+  /// 同步执行 [body]，期间读写都落全局值、不叠作品会话（[PrefsCore.withoutOverlay]）。
+  T withoutOverlay<T>(T Function() body) => _core.withoutOverlay(body);
 
   Future<void> delete(String shortKey) {
     final String dbKey = '$_prefix$shortKey';

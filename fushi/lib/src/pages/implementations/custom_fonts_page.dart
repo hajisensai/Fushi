@@ -53,7 +53,10 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, PrefCodec, PrefsCore;
+import 'package:fushi/src/models/prefs_core_access.dart';
+import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:path/path.dart' as p;
 
 /// A font added from a target-specific entry point must immediately belong to
@@ -245,17 +248,101 @@ bool customFontFileStillReferenced(
   List<CustomFontCatalogRow> rows,
   String filePath,
 ) {
-  return rows.any((CustomFontCatalogRow row) => row.path == filePath);
+  return rows.any((CustomFontCatalogRow row) {
+    final String? path = row.path;
+    return path != null && p.equals(path, filePath);
+  });
 }
 
-/// 删除字体行后清理文件：[rows] 是删除后的目录，仍有别的行引用 [filePath] 时
-/// 不删。返回是否真删了文件；IO 失败抛 [FileSystemException]（调用方决定怎么
-/// 报）。字体库页与控制通道（`CustomFontLibrary`）共用。
-Future<bool> deleteCustomFontFileIfUnreferenced(
-  List<CustomFontCatalogRow> rows,
-  String filePath,
-) async {
+/// 字体文件在**本份目录之外**还有没有引用：`<appDirectory>/custom_fonts` 是所有配置共用的
+/// 一个目录，一份配置删掉一行，别的配置（`profile_settings` 快照，含作品级组合）或全局 /
+/// 作品会话那一份可能还挂着同一个文件。
+///
+/// 口径：连接偏好缓存里字体路径键的生效值与全局值（经 [PrefsCore] 读出，已是本机路径），
+/// 加上**非激活**配置快照里的同名行（库内形态，经 [FushiDatabase.localPrefValue] 换成本机
+/// 路径；激活配置的快照是切走时才刷新的旧副本，它的当前值就是 live 偏好）。路径按本机
+/// 平台的规则比较（[p.equals]）。
+Future<bool> customFontFileReferencedElsewhere({
+  required FushiDatabase database,
+  required String filePath,
+}) async {
+  final PrefsCore core = appPrefsCore(database);
+  for (final String shortKey in ReaderSettings.fontPathPersistenceKeys) {
+    final String dbKey = dbSourcePrefKey(kReaderSourcePersistedKey, shortKey);
+    for (final String? value in <String?>[
+      core.rawOf(dbKey),
+      core.baseRawOf(dbKey),
+    ]) {
+      if (value != null && _fontPrefValueReferences(value, filePath)) {
+        return true;
+      }
+    }
+  }
+  final int activeProfileId = await database.resolveActiveProfileId();
+  for (final String shortKey in ReaderSettings.fontPathPersistenceKeys) {
+    final String dbKey = dbSourcePrefKey(kReaderSourcePersistedKey, shortKey);
+    for (final Map<int, String> rows in <Map<int, String>>[
+      await database.profileSettingValuesOf(ProfileKeys.categoryPref, dbKey),
+      // 存量整份快照的旧 category（`reader` + 短键，见 normalizeLegacySettingKey）。
+      await database.profileSettingValuesOf(
+        ProfileKeys.categoryReader,
+        shortKey,
+      ),
+    ]) {
+      for (final MapEntry<int, String> row in rows.entries) {
+        if (row.key == activeProfileId) continue;
+        if (_fontPrefValueReferences(
+          database.localPrefValue(dbKey, row.value),
+          filePath,
+        )) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/// 一条字体路径偏好值（目录 `{fonts: [{path}]}` 或列表 `[{path}]`，本机形态）里有没有
+/// 指向 [filePath] 的条目。解不开的值当没有引用（坏数据不该挡住别的配置删文件）。
+bool _fontPrefValueReferences(String raw, String filePath) {
+  final Object? decoded = PrefCodec.decodeUntyped(raw);
+  if (decoded is! String) return false;
+  final Object? json = _tryJsonDecode(decoded);
+  final Object? rows = json is Map<String, dynamic> ? json['fonts'] : json;
+  if (rows is! List<dynamic>) return false;
+  return rows.any(
+    (dynamic row) =>
+        row is Map<String, dynamic> &&
+        row['path'] is String &&
+        p.equals(row['path'] as String, filePath),
+  );
+}
+
+Object? _tryJsonDecode(String text) {
+  try {
+    return jsonDecode(text);
+  } on FormatException {
+    return null;
+  }
+}
+
+/// 删除字体行后清理文件：[rows] 是删除后的目录，仍有别的行引用 [filePath]、或别的配置 /
+/// 全局那一份还引用它（[customFontFileReferencedElsewhere]）时不删。返回是否真删了文件；
+/// IO 失败抛 [FileSystemException]（调用方决定怎么报）。字体库页与控制通道
+/// （`CustomFontLibrary`）共用。
+Future<bool> deleteCustomFontFileIfUnreferenced({
+  required FushiDatabase database,
+  required List<CustomFontCatalogRow> rows,
+  required String filePath,
+}) async {
   if (customFontFileStillReferenced(rows, filePath)) return false;
+  if (await customFontFileReferencedElsewhere(
+    database: database,
+    filePath: filePath,
+  )) {
+    return false;
+  }
   final File file = File(filePath);
   if (!await file.exists()) return false;
   await file.delete();
@@ -450,64 +537,19 @@ class CustomFontsPage extends BasePage {
   BasePageState createState() => _CustomFontsPageState();
 }
 
-/// 阅读器设置的 DB 偏好 key：经单一真相编码器 [dbSourcePrefKey]（`reader_fushi`
-/// 是冻结的历史 sourceId，旧数据兼容，勿改）。
-String _readerPrefKey(String shortKey) =>
-    dbSourcePrefKey(kReaderSourcePersistedKey, shortKey);
-
-/// 读字体目录状态：优先 v2 的 `font_catalog` + `font_targets` 两键，解析不出来
-/// 就从各用途的旧列表（`fontsForTarget`）合成。页面与浏览器扩展字体端点共用。
-Future<FontCatalogState> readCustomFontCatalogState({
-  required FushiDatabase database,
-  required ReaderSettings settings,
-}) async {
-  final String? catalogJson = await database.getPref(
-    _readerPrefKey(ReaderSettings.fontCatalogKey),
-  );
-  final String? targetsJson = await database.getPref(
-    _readerPrefKey(ReaderSettings.fontTargetsKey),
-  );
-  if (catalogJson != null && targetsJson != null) {
-    final FontCatalogState? state = FontCatalogState.tryParse(
-      catalogJson: catalogJson,
-      targetsJson: targetsJson,
-      targetKeys: <String>[
-        for (final FontTarget target in FontTarget.values)
-          ReaderSettings.fontKeyForTarget(target),
-      ],
-    );
-    if (state != null) return state;
-  }
-  return FontCatalogState.fromLegacy(<String, List<Map<String, dynamic>>>{
-    for (final FontTarget target in FontTarget.values)
-      ReaderSettings.fontKeyForTarget(target): settings.fontsForTarget(target),
-  });
-}
-
-/// 把字体目录状态写穿 DB（v2 两键 + 各用途旧列表），再刷新所有消费端：
+/// 把字体目录状态写进偏好（v2 两键 + 各用途旧列表，经 [ReaderSettings.saveFontLibraryState]
+/// 走连接的偏好缓存：路径换算、作品级配置会话改道都在那里），再刷新所有消费端：
 /// [ReaderSettings] 缓存、app 全局字体、Windows 的 galgame 分层窗、活着的阅读器。
-/// 页面与浏览器扩展字体端点共用——扩展下载的字体也要立刻在 app 里生效。
+/// 页面、控制通道、浏览器扩展字体端点与字体同步共用——扩展下载的字体也要立刻在 app 里生效。
+/// 读目录状态的对应口是 [ReaderSettings.fontLibraryState]，[scope] 两边要一致。
 Future<void> persistCustomFontState({
   required AppModel appModel,
   required ReaderSettings settings,
   required FontCatalogState state,
   required Map<String, List<Map<String, dynamic>>> legacy,
+  FontLibraryScope scope = FontLibraryScope.effective,
 }) async {
-  await appModel.database.setPref(
-    _readerPrefKey(ReaderSettings.fontCatalogKey),
-    jsonEncode(state.toCatalogJson()),
-  );
-  await appModel.database.setPref(
-    _readerPrefKey(ReaderSettings.fontTargetsKey),
-    jsonEncode(state.toTargetsJson()),
-  );
-  for (final MapEntry<String, List<Map<String, dynamic>>> entry
-      in legacy.entries) {
-    await appModel.database.setPref(
-      _readerPrefKey(entry.key),
-      jsonEncode(entry.value),
-    );
-  }
+  await settings.saveFontLibraryState(state, legacy, scope: scope);
   await settings.initialise();
   await appModel.refreshAppFont();
   // 平台门在**取单例之前**：GalHookTextOverlayController.instance 会把整套 galgame
@@ -556,10 +598,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         ReaderFushiSource.readerSettings = settings;
       }
       _settings = settings;
-      final FontCatalogState state = await readCustomFontCatalogState(
-        database: appModelNoUpdate.database,
-        settings: settings,
-      );
+      final FontCatalogState state = settings.fontLibraryState();
       if (!mounted) return;
       setState(() {
         _fonts = customFontCatalogRowsFromState(state);
@@ -1192,7 +1231,11 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
     await _save();
     if (filePath != null) {
       try {
-        await deleteCustomFontFileIfUnreferenced(_fonts, filePath);
+        await deleteCustomFontFileIfUnreferenced(
+          database: appModel.database,
+          rows: _fonts,
+          filePath: filePath,
+        );
       } catch (e, stack) {
         ErrorLogService.instance.log('CustomFontsPage.deleteFont', e, stack);
         debugPrint('[Fushi] failed to delete font file $filePath: $e');
