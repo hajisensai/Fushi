@@ -381,7 +381,10 @@ void main() {
 
   // Shoko `CrossRef_AniDB_TMDB_Movie`：一个目录里两部剧场版，文件名带序号被计划
   // 器当成一个剧集单元；哈希说它们是两个不同的 AniDB 电影作品 → 拆成两部电影各
-  // 自刮，而不是「成员分属不同作品，请拆分合集」悬着。
+  // 自刮，而不是「成员分属不同作品，请拆分合集」悬着。文件名不带电影提示：带
+  // `Movie` 的剧场版文件解析层就不给集号、计划器一部一个作品（BUG-6240，
+  // `movie_series_folder_test.dart`），走不到哈希拆分；这里守的是「文件名看着像
+  // 剧集、哈希说是电影」的那一半。
   test('members hashed to different AniDB movie works split into one movie '
       'work per file (Shoko movie cross-reference)', () async {
     const String fribbMovies =
@@ -420,17 +423,13 @@ void main() {
     final _MalProvider mal = _MalProvider();
     final _TmdbProvider tmdb = _TmdbProvider();
     final _HashService hash = _HashService(<String, AnidbHashIdentityResult>{
-      'Bleach Movie 01.mkv': movie(4835, 9001, 'Bleach: Memories of Nobody'),
-      'Bleach Movie 02.mkv': movie(
-        5586,
-        9002,
-        'Bleach: The DiamondDust Rebellion',
-      ),
+      'Bleach 01.mkv': movie(4835, 9001, 'Bleach: Memories of Nobody'),
+      'Bleach 02.mkv': movie(5586, 9002, 'Bleach: The DiamondDust Rebellion'),
     });
     final SourceScrapeReport report = await scrape(
       mal,
       tmdb,
-      fileNames: <String>['Bleach Movie 01.mkv', 'Bleach Movie 02.mkv'],
+      fileNames: <String>['Bleach 01.mkv', 'Bleach 02.mkv'],
       fribb: fribbMovies,
       hash: hash,
     );

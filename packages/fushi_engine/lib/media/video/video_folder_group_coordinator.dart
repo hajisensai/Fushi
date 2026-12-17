@@ -577,7 +577,7 @@ bool _sameMemberOrder(
 }
 
 String _seriesKeyForPath(String path) =>
-    _seriesKey(parseVideoFilename(p.basename(path)).series);
+    _seriesKey(videoGroupingSeries(parseVideoFilename(p.basename(path))));
 
 String _seriesKey(String value) => value.trim().toLowerCase();
 

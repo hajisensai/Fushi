@@ -828,14 +828,14 @@ class VideoSourceScrapeCoordinator
         : VideoMetadataMediaKind.movie;
   }
 
-  /// 没有身份证据时的形态判据：多集作品是剧；单文件作品解出集号也是剧，**除非**
-  /// 文件名带电影关键词——`Doraemon Movie 01 (1980)` 的 `01` 是剧场版序号，按剧
-  /// 搜会让「Doraemon」唯一命中 TMDB 的 TV 本体并自动绑上（下载整理器
-  /// `video_download_organizer.dart` 同样是电影提示优先于集号）。
+  /// 没有身份证据时的形态判据：多集作品是剧；单文件作品解出集号也是剧。带电影
+  /// 关键词的文件（`Doraemon Movie 01 (1980)`）解析层就不给集号（`01` 是剧场版序号，
+  /// 见 [VideoNameInfo.isMovieHint]），按剧搜会让「Doraemon」唯一命中 TMDB 的 TV
+  /// 本体并自动绑上。
   static bool _looksEpisodic(
     VideoSourceScrapeWork work,
     VideoNameInfo parsed,
-  ) => work.isEpisodic || (parsed.episode != null && !parsed.isMovieHint);
+  ) => work.isEpisodic || parsed.episode != null;
 
   @override
   Future<SourceScrapeReport> scrapeSource(
