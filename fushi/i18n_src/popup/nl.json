@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "Eerste frame ${time}",
   "popup_advanced_mining_image_frame_back": "Vorig frame",
   "popup_advanced_mining_image_frame_forward": "Volgend frame",
+  "popup_advanced_mining_image_frame_unavailable": "Dit frame kon niet worden vastgelegd",
   "popup_advanced_mining_image_last_frame": "Laatste frame ${time}",
   "popup_advanced_mining_image_mode_animated": "Geanimeerd",
   "popup_advanced_mining_image_mode_clip": "Videoclip",

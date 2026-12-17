@@ -179,4 +179,71 @@ void main() {
     skip: skip,
     timeout: const Timeout(Duration(seconds: 60)),
   );
+
+  // BUG-6269：`screenshot-raw` 被拒时结果码与 libmpv 的说明要交回来（上游丢掉了，
+  // 失败与「还没有帧」同是 null）；截到帧时结果码为 0。参数表按指针个数 + 1 分配、
+  // 以 nullptr 收尾，两种模式（video / subtitles）都要能跑。
+  test(
+    'screenshotWithResult reports a refused capture and succeeds on a frame',
+    () async {
+      final Player player = Player();
+      addTearDown(player.dispose);
+      final NativePlayer native = player.platform! as NativePlayer;
+      await native.setProperty('vo', 'null');
+      await native.setProperty('ao', 'null');
+
+      // 还没有视频：libmpv 拒绝 screenshot-raw。
+      final NativeScreenshotResult refused = await native.screenshotWithResult(
+        format: null,
+      );
+      expect(refused.error, lessThan(0));
+      expect(refused.bytes, isNull);
+      expect(refused.errorMessage, isNotEmpty);
+
+      final Directory temp = await Directory.systemTemp.createTemp(
+        'screenshot-result-',
+      );
+      addTearDown(() => temp.delete(recursive: true));
+      final String fixture = p.join(temp.path, 'v.mkv');
+      final ProcessResult made = await Process.run(ffmpeg!, <String>[
+        '-hide_banner',
+        '-loglevel',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'testsrc2=size=320x180:rate=24:duration=2',
+        '-c:v',
+        'libx264',
+        '-preset',
+        'ultrafast',
+        fixture,
+      ]);
+      expect(made.exitCode, 0, reason: '${made.stderr}');
+      await player.open(Media(fixture), play: false);
+      await native.setProperty('vid', '1');
+
+      final DateTime deadline = DateTime.now().add(const Duration(seconds: 10));
+      NativeScreenshotResult shot = await native.screenshotWithResult(
+        format: null,
+      );
+      while (shot.bytes == null) {
+        if (DateTime.now().isAfter(deadline)) fail('no decoded frame');
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        shot = await native.screenshotWithResult(format: null);
+      }
+      expect(shot.error, 0);
+      expect(shot.errorMessage, isNull);
+      expect(shot.bytes!.length, greaterThanOrEqualTo(320 * 180 * 4));
+
+      final NativeScreenshotResult withSubs = await native.screenshotWithResult(
+        format: null,
+        includeLibassSubtitles: true,
+      );
+      expect(withSubs.error, 0);
+      expect(withSubs.bytes, isNotNull);
+    },
+    skip: skip,
+    timeout: const Timeout(Duration(seconds: 60)),
+  );
 }

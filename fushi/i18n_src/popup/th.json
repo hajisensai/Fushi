@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "เฟรมแรก ${time}",
   "popup_advanced_mining_image_frame_back": "เฟรมก่อนหน้า",
   "popup_advanced_mining_image_frame_forward": "เฟรมถัดไป",
+  "popup_advanced_mining_image_frame_unavailable": "ไม่สามารถจับภาพเฟรมนี้ได้",
   "popup_advanced_mining_image_last_frame": "เฟรมสุดท้าย ${time}",
   "popup_advanced_mining_image_mode_animated": "ภาพเคลื่อนไหว",
   "popup_advanced_mining_image_mode_clip": "คลิปวิดีโอ",

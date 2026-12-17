@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "الإطار الأول ${time}",
   "popup_advanced_mining_image_frame_back": "الإطار السابق",
   "popup_advanced_mining_image_frame_forward": "الإطار التالي",
+  "popup_advanced_mining_image_frame_unavailable": "تعذّر التقاط هذا الإطار",
   "popup_advanced_mining_image_last_frame": "الإطار الأخير ${time}",
   "popup_advanced_mining_image_mode_animated": "متحركة",
   "popup_advanced_mining_image_mode_clip": "مقطع فيديو",
