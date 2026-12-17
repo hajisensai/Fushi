@@ -57,6 +57,24 @@ void main() {
   });
 
   group('进程枚举（真实系统）', () {
+    test('快照和按 PID 取路径都保留真实子进程的父 PID', () async {
+      // The open stdin pipe keeps the registered Windows shell alive until
+      // both observations finish. No network probe or fixed lifetime.
+      final Process child = await Process.start('cmd.exe', <String>[
+        '/d',
+        '/q',
+      ]);
+      try {
+        final WindowsProcessEntry entry = enumerateWindowsProcesses()
+            .singleWhere((WindowsProcessEntry e) => e.pid == child.pid);
+        expect(entry.parentPid, pid);
+        expect(windowsProcessById(child.pid)?.parentPid, pid);
+      } finally {
+        child.kill();
+        await child.exitCode;
+      }
+    });
+
     test('枚举到的进程数是合理量级，且必然包含当前进程', () {
       final List<WindowsProcessEntry> all = enumerateWindowsProcesses();
 

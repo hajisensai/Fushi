@@ -21,7 +21,7 @@
 /// ## 为什么比 tasklist / Get-CimInstance 更轻
 ///
 /// 那两者取一次信息就把**全机每个进程**的元数据都拉一遍。本模块把「枚举」和
-/// 「取完整路径」拆成两步：[enumerateWindowsProcesses] 只读快照里的 PID + image 名
+/// 「取完整路径」拆成两步：[enumerateWindowsProcesses] 只读快照里的 PID、父进程 ID 和 image 名
 /// （不 `OpenProcess` 任何进程），调用方按名字/PID 过滤完，再对**命中的少数几个**
 /// 调 [windowsProcessImagePath]。全机 `OpenProcess` 从此不在正常路径上发生。
 ///
@@ -45,9 +45,17 @@ import 'package:meta/meta.dart';
 /// 调用方压根没要求解析路径——见 [enumerateWindowsProcesses] 的惰性契约）。
 @immutable
 class WindowsProcessEntry {
-  const WindowsProcessEntry({required this.pid, required this.name, this.path});
+  const WindowsProcessEntry({
+    required this.pid,
+    required this.name,
+    this.parentPid,
+    this.path,
+  });
 
   final int pid;
+
+  /// 创建时的父进程 ID。Restart Manager 的记录不含该字段。
+  final int? parentPid;
 
   /// image 名（`PROCESSENTRY32W.szExeFile`），如 `fushi.exe`。
   final String name;
@@ -55,8 +63,12 @@ class WindowsProcessEntry {
   /// exe 完整路径，取不到为 null。
   final String? path;
 
-  WindowsProcessEntry withPath(String? resolved) =>
-      WindowsProcessEntry(pid: pid, name: name, path: resolved ?? path);
+  WindowsProcessEntry withPath(String? resolved) => WindowsProcessEntry(
+    pid: pid,
+    name: name,
+    parentPid: parentPid,
+    path: resolved ?? path,
+  );
 
   @override
   String toString() =>
@@ -76,7 +88,7 @@ enum WindowsRegistryRoot {
 
 // ── 公开 API ─────────────────────────────────────────────────────────────────
 
-/// 枚举全机进程，**只取 PID + image 名**（不 `OpenProcess`，不解析路径）。
+/// 枚举全机进程，**只取 PID、父进程 ID 和 image 名**（不 `OpenProcess`，不解析路径）。
 ///
 /// 路径按需单独取（[windowsProcessImagePath]）——这是本模块相对 `tasklist` /
 /// `Get-CimInstance` 的核心差别：不为了拿几个进程的路径而访问全机每个进程。
@@ -413,6 +425,7 @@ class _Win32 {
           result.add(
             WindowsProcessEntry(
               pid: pid,
+              parentPid: entry.ref.th32ParentProcessID,
               name: _exeNameFrom(entry.ref.szExeFile),
             ),
           );
