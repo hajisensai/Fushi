@@ -6122,7 +6122,10 @@ async function testBridgeCapsSwitchWithinOneRealm() {
   const mineOnly = build();
   assert.deepStrictEqual(slotClassesOf(mineOnly), ['mine-button', 'ctx-adjust-button']);
   await flush();
-  findByClassDeep(mineOnly, 'ctx-adjust-button').onclick();
+  // 「目录」钮也带 ctx-adjust-button 样式类，点的是句子上下文调整钮。
+  Array.from(headerButtonsOf(mineOnly)).find((node) =>
+    node.classList.contains('ctx-adjust-button') &&
+    !node.classList.contains('toc-button')).onclick();
   assert.deepStrictEqual(calls, ['duplicateCheck', 'openSentenceContextModal']);
   calls.length = 0;
   win.__fushiBridgeCaps = {};
