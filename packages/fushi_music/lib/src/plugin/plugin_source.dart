@@ -1,6 +1,9 @@
+import 'dart:io';
+
 import 'plugin_manager.dart';
 import 'plugin_models.dart';
 import 'plugin_net_guard.dart';
+import 'plugin_result_cache.dart';
 import 'plugin_runtime.dart';
 
 /// 登录挑战里 `appUrl` 允许的自定义 scheme：只收各音乐平台 / 其账号体系的官方 App，宿主
@@ -15,6 +18,13 @@ const Set<String> kMusicPluginAppSchemes = <String>{
   'migu',
   'snssdk1128',
 };
+
+/// 艺人详情（[MusicPluginSource.artist]）。
+typedef MusicPluginArtistDetail = ({
+  MusicPluginArtist artist,
+  List<MusicPluginAlbum> albums,
+  List<MusicPluginTrack> tracks,
+});
 
 /// 某个插件的类型化能力调用（返回值按契约 §4 解析；形状不对抛 [MusicPluginException]）。
 ///
@@ -34,7 +44,48 @@ class MusicPluginSource {
     if (!inst.info.manifest.can(cap)) {
       throw MusicPluginException('插件不支持 ${cap.wire}', pluginId: pluginId);
     }
-    return (inst, await inst.invoke(cap.wire, args));
+    final Object? v = await inst.invoke(cap.wire, args);
+    // 登录 / 退出可能换了账号：缓存的推荐页、歌单（含「我喜欢」）都是上一个账号的。
+    if (cap == MusicPluginCapability.login &&
+        const <Object?>{'poll', 'submit', 'logout'}.contains(args['op'])) {
+      await _manager.resultCache.clear(pluginId);
+    }
+    return (inst, v);
+  }
+
+  /// 只读能力的结果：先按契约解析（解析不过的不缓存），再写缓存（后台 isolate，几十毫秒；写完才
+  /// 返回，不留没收尾的后台写）。写缓存失败只记日志，不影响这次结果。
+  Future<T> _fetchAndRemember<T>(
+    MusicPluginCapability cap,
+    Map<String, Object?> args,
+    String key,
+    Future<T> Function(MusicPluginRuntime inst, Object? v) parse,
+  ) async {
+    // 取之前记下缓存代次：取的过程中登录状态变了（缓存被清），这份结果属于旧账号，不写。
+    final MusicPluginResultCache cache = _manager.resultCache;
+    final int generation = cache.generationOf(pluginId);
+    final (MusicPluginRuntime inst, Object? v) = await _call(cap, args);
+    final T result = await parse(inst, v);
+    try {
+      await cache.write(pluginId, key, v, generation: generation);
+    } on FileSystemException catch (e) {
+      _manager.hostLog(pluginId, 'warn', '写结果缓存失败（$key）：$e');
+    }
+    return result;
+  }
+
+  /// 上次成功的结果（[MusicPluginResultCache]），照常解析与核对封面；没有缓存返回 null。
+  /// 插件已不可用（卸载 / 停用）、不再声明该能力时也返回 null。
+  Future<T?> _cached<T>(
+    MusicPluginCapability cap,
+    String key,
+    Future<T> Function(MusicPluginRuntime inst, Object? v) parse,
+  ) async {
+    final Object? raw = await _manager.resultCache.read(pluginId, key);
+    if (raw == null) return null;
+    final MusicPluginRuntime inst = await _manager.runtime(pluginId);
+    if (!inst.info.manifest.can(cap)) return null;
+    return parse(inst, raw);
   }
 
   Map<String, Object?> _object(Object? v, String what) {
@@ -184,11 +235,25 @@ class MusicPluginSource {
   /// 推荐页：整批核对全部封面一次。空段、未知种类的段丢弃。
   /// [refresh] = 用户点了「换一批」：插件可以借此换掉可替换的段（推荐歌单等），
   /// 每日推荐这类按天固定的内容照旧。
-  Future<List<MusicPluginHomeSection>> home({bool refresh = false}) async {
-    final (MusicPluginRuntime inst, Object? v) = await _call(
-      MusicPluginCapability.home,
-      <String, Object?>{if (refresh) 'refresh': true},
-    );
+  Future<List<MusicPluginHomeSection>> home({bool refresh = false}) =>
+      _fetchAndRemember(
+        MusicPluginCapability.home,
+        <String, Object?>{if (refresh) 'refresh': true},
+        MusicPluginResultCache.keyOf('home'),
+        _parseHome,
+      );
+
+  /// 上次的推荐页（见 [_cached]）。
+  Future<List<MusicPluginHomeSection>?> cachedHome() => _cached(
+    MusicPluginCapability.home,
+    MusicPluginResultCache.keyOf('home'),
+    _parseHome,
+  );
+
+  Future<List<MusicPluginHomeSection>> _parseHome(
+    MusicPluginRuntime inst,
+    Object? v,
+  ) async {
     // 段的「查看全部」条件只对声明了 browse 的插件有意义（列表靠 browse 的 list 取）。
     final bool canBrowse = inst.info.manifest.can(MusicPluginCapability.browse);
     final Object? raw = _object(v, 'home')['sections'];
@@ -287,11 +352,25 @@ class MusicPluginSource {
 
   Future<({MusicPluginAlbum album, List<MusicPluginTrack> tracks})> album(
     String id,
+  ) => _fetchAndRemember(
+    MusicPluginCapability.album,
+    <String, Object?>{'id': id},
+    MusicPluginResultCache.keyOf('album', id),
+    _parseAlbum,
+  );
+
+  /// 上次的专辑详情（见 [_cached]）。
+  Future<({MusicPluginAlbum album, List<MusicPluginTrack> tracks})?>
+  cachedAlbum(String id) => _cached(
+    MusicPluginCapability.album,
+    MusicPluginResultCache.keyOf('album', id),
+    _parseAlbum,
+  );
+
+  Future<({MusicPluginAlbum album, List<MusicPluginTrack> tracks})> _parseAlbum(
+    MusicPluginRuntime inst,
+    Object? v,
   ) async {
-    final (MusicPluginRuntime inst, Object? v) = await _call(
-      MusicPluginCapability.album,
-      <String, Object?>{'id': id},
-    );
     final Map<String, Object?> r = _object(v, 'album');
     final MusicPluginAlbum? album = MusicPluginAlbum.detailFromJson(r['album']);
     if (album == null) {
@@ -328,11 +407,23 @@ class MusicPluginSource {
   }
 
   Future<({MusicPluginPlaylist playlist, List<MusicPluginTrack> tracks})>
-  playlist(String id) async {
-    final (MusicPluginRuntime inst, Object? v) = await _call(
-      MusicPluginCapability.playlist,
-      <String, Object?>{'id': id},
-    );
+  playlist(String id) => _fetchAndRemember(
+    MusicPluginCapability.playlist,
+    <String, Object?>{'id': id},
+    MusicPluginResultCache.keyOf('playlist', id),
+    _parsePlaylist,
+  );
+
+  /// 上次的歌单详情（见 [_cached]）。
+  Future<({MusicPluginPlaylist playlist, List<MusicPluginTrack> tracks})?>
+  cachedPlaylist(String id) => _cached(
+    MusicPluginCapability.playlist,
+    MusicPluginResultCache.keyOf('playlist', id),
+    _parsePlaylist,
+  );
+
+  Future<({MusicPluginPlaylist playlist, List<MusicPluginTrack> tracks})>
+  _parsePlaylist(MusicPluginRuntime inst, Object? v) async {
     final Map<String, Object?> r = _object(v, 'playlist');
     final MusicPluginPlaylist? p = MusicPluginPlaylist.fromJson(r['playlist']);
     if (p == null) {
@@ -354,18 +445,24 @@ class MusicPluginSource {
     );
   }
 
-  Future<
-    ({
-      MusicPluginArtist artist,
-      List<MusicPluginAlbum> albums,
-      List<MusicPluginTrack> tracks,
-    })
-  >
-  artist(String id) async {
-    final (MusicPluginRuntime inst, Object? v) = await _call(
-      MusicPluginCapability.artist,
-      <String, Object?>{'id': id},
-    );
+  Future<MusicPluginArtistDetail> artist(String id) => _fetchAndRemember(
+    MusicPluginCapability.artist,
+    <String, Object?>{'id': id},
+    MusicPluginResultCache.keyOf('artist', id),
+    _parseArtist,
+  );
+
+  /// 上次的艺人详情（见 [_cached]）。
+  Future<MusicPluginArtistDetail?> cachedArtist(String id) => _cached(
+    MusicPluginCapability.artist,
+    MusicPluginResultCache.keyOf('artist', id),
+    _parseArtist,
+  );
+
+  Future<MusicPluginArtistDetail> _parseArtist(
+    MusicPluginRuntime inst,
+    Object? v,
+  ) async {
     final Map<String, Object?> r = _object(v, 'artist');
     final MusicPluginArtist? a = MusicPluginArtist.fromJson(r['artist']);
     if (a == null) {

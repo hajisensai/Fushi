@@ -18,6 +18,7 @@ export 'src/plugin/plugin_models.dart';
 export 'src/plugin/plugin_net_guard.dart';
 export 'src/plugin/plugin_package_pack.dart';
 export 'src/plugin/plugin_pager.dart';
+export 'src/plugin/plugin_result_cache.dart';
 export 'src/plugin/plugin_runtime.dart';
 export 'src/plugin/plugin_source.dart';
 export 'src/scan_wire.dart';

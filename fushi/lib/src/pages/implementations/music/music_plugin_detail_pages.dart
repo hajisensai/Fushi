@@ -321,7 +321,10 @@ String? _collectionCover(_Collection c) =>
 class _MusicPluginCollectionPageState
     extends ConsumerState<MusicPluginCollectionPage>
     with StateResourceScope<MusicPluginCollectionPage> {
-  late Future<_Collection> _data = _load();
+  late Future<_Collection> _data = _load(useCache: true);
+
+  /// 第几次加载：旧一轮的新结果晚到时不覆盖新一轮的。
+  int _loadGen = 0;
 
   /// 歌单模式下订阅的收藏状态：这张歌单是该插件账号的喜欢歌单时，喜欢集合一变就重拉
   /// 曲目（喜欢 / 取消喜欢后列表要跟着变）。专辑模式不订阅。
@@ -368,23 +371,59 @@ class _MusicPluginCollectionPageState
     });
   }
 
-  Future<_Collection> _load() async {
+  /// [useCache]：首次打开先显示上次的内容（[musicPluginStaleThenFresh]），新的到了再换上；
+  /// 加歌 / 移除、喜欢集合变了、出错重试这些重拉要的就是新内容，不用缓存。
+  Future<_Collection> _load({bool useCache = false}) {
+    final int gen = ++_loadGen;
     final MusicPluginSource src = ref
         .read(musicHostProvider)
         .musicPluginManager
         .source(widget.manifest.id);
+    final Future<_Collection> fresh = _fetch(
+      src,
+      cached: false,
+    ).then((_Collection? c) => c!);
+    if (!useCache) return fresh;
+    return musicPluginStaleThenFresh<_Collection>(
+      cached: _fetch(src, cached: true),
+      fresh: fresh,
+      onFresh: (_Collection c) {
+        if (!mounted || gen != _loadGen) return;
+        setState(() {
+          _data = Future<_Collection>.value(c);
+        });
+      },
+      onFreshError: (Object e) {
+        if (!mounted || gen != _loadGen) return;
+        FushiToast.show(
+          msg: t.music_plugin_refresh_failed(error: musicPluginErrorText(e)),
+          severity: ToastSeverity.error,
+        );
+      },
+      onCacheError: logMusicPluginCacheError,
+    );
+  }
+
+  /// 取一次合集：[cached] = 读上次的缓存（没有时为 null），否则向插件取新的（不为 null）。
+  Future<_Collection?> _fetch(
+    MusicPluginSource src, {
+    required bool cached,
+  }) async {
     final MusicPluginAlbum? album = widget.album;
     if (album != null) {
-      final ({MusicPluginAlbum album, List<MusicPluginTrack> tracks}) r =
-          await src.album(album.id);
+      final ({MusicPluginAlbum album, List<MusicPluginTrack> tracks})? r =
+          cached ? await src.cachedAlbum(album.id) : await src.album(album.id);
+      if (r == null) return null;
       return (
         album: r.album.withCover(r.album.coverUrl ?? album.coverUrl),
         playlist: null,
         tracks: r.tracks,
       );
     }
-    final ({MusicPluginPlaylist playlist, List<MusicPluginTrack> tracks}) r =
-        await src.playlist(widget.playlist!.id);
+    final String id = widget.playlist!.id;
+    final ({MusicPluginPlaylist playlist, List<MusicPluginTrack> tracks})? r =
+        cached ? await src.cachedPlaylist(id) : await src.playlist(id);
+    if (r == null) return null;
     return (
       album: null,
       playlist: r.playlist.withCover(
@@ -831,7 +870,10 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
   /// 离底部不到这么多就取下一页。
   static const double _loadMoreExtent = 600;
 
-  late Future<_ArtistData> _data = _load();
+  late Future<_ArtistData> _data = _load(useCache: true);
+
+  /// 第几次加载：旧一轮的新结果晚到时不覆盖新一轮的。
+  int _loadGen = 0;
   final ScrollController _scroll = ScrollController();
   _ArtistTab? _tab;
   List<_ArtistTab> _tabs = const <_ArtistTab>[];
@@ -855,13 +897,46 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
     super.dispose();
   }
 
-  Future<_ArtistData> _load() async {
-    final _ArtistData d = await _src.artist(widget.artist.id);
+  /// [useCache]：首次打开先显示上次的内容（[musicPluginStaleThenFresh]），新的到了再换上；
+  /// 出错重试要的是新内容，不用缓存。
+  Future<_ArtistData> _load({bool useCache = false}) {
+    final int gen = ++_loadGen;
+    final MusicPluginSource src = _src;
+    final String id = widget.artist.id;
+    final Future<_ArtistData> fresh = src
+        .artist(id)
+        .then((_ArtistData d) => _adopt(d, fresh: true));
+    if (!useCache) return fresh;
+    return musicPluginStaleThenFresh<_ArtistData>(
+      cached: src
+          .cachedArtist(id)
+          .then((_ArtistData? d) => d == null ? null : _adopt(d, fresh: false)),
+      fresh: fresh,
+      onFresh: (_ArtistData d) {
+        if (!mounted || gen != _loadGen) return;
+        setState(() {
+          _data = Future<_ArtistData>.value(d);
+        });
+      },
+      onFreshError: (Object e) {
+        if (!mounted || gen != _loadGen) return;
+        FushiToast.show(
+          msg: t.music_plugin_refresh_failed(error: musicPluginErrorText(e)),
+          severity: ToastSeverity.error,
+        );
+      },
+      onCacheError: logMusicPluginCacheError,
+    );
+  }
+
+  /// 换上一份艺人数据：重算页签、取首个页签的分页；相似艺人只按新结果取一次（缓存与新结果
+  /// 各取一次是重复的网络请求）。
+  _ArtistData _adopt(_ArtistData d, {required bool fresh}) {
     if (mounted) {
       _tabs = _tabsFor(d);
       final _ArtistTab? first = _tab ?? _tabs.firstOrNull;
       if (first != null) _ensureLoaded(first);
-      unawaited(_loadSimilar(d));
+      if (fresh) unawaited(_loadSimilar(d));
     }
     return d;
   }

@@ -113,6 +113,9 @@ Future<InternetAddress> resolveMusicPluginPublicAddress(
 /// 走代理（app 代理装配给了 `findProxy`）时连接由代理建立、目标由代理解析，本机钉不住 IP：
 /// 仍要求本机能解析且结果不在私网（插件不能把私网目标交给代理），代理端的二次解析是已知边界
 /// ——代理是用户自己配置的出口，它把请求送到哪里由代理规则决定。
+/// 媒体探测响应体不超过这么多字节时读完（保活连接），否则断开。
+const int _kProbeDrainMaxBytes = 64 * 1024;
+
 class MusicPluginGuardedHttp {
   MusicPluginGuardedHttp(
     this.client, {
@@ -180,7 +183,15 @@ class MusicPluginGuardedHttp {
         const Duration(seconds: 20),
       );
       final String? location = res.headers.value(HttpHeaders.locationHeader);
-      await res.listen(null).cancel();
+      // 206（`bytes=0-0`）与重定向的响应体只有几个字节：读完，连接回到连接池，下一首探测同一
+      // CDN 不用再做一次 TLS 握手（到境外 CDN 一次握手 0.3～1 秒）。服务器不认 Range、给了整首
+      // （或长度未知）时不读，直接断开。
+      final int length = res.contentLength;
+      if (length >= 0 && length <= _kProbeDrainMaxBytes) {
+        await res.drain<void>().timeout(const Duration(seconds: 20));
+      } else {
+        await res.listen(null).cancel();
+      }
       return res.isRedirect ? location : null;
     } on TimeoutException {
       throw const MusicPluginHttpException('媒体地址探测超时');

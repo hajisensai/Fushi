@@ -15,6 +15,7 @@ import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
@@ -67,17 +68,35 @@ class _Platform implements MusicPluginLikeHost {
   }
 }
 
+typedef _Playlist = ({
+  MusicPluginPlaylist playlist,
+  List<MusicPluginTrack> tracks,
+});
+
 /// 插件源：`playlist(id)` 的结果取自平台当前状态（喜欢歌单 = 喜欢集合）。
+/// [_Manager.cached] 里有的歌单 `cachedPlaylist` 给它（上次的内容）；[_Manager.freshGate] 不为
+/// null 时新结果等它放行，[_Manager.freshError] 不为 null 时新结果抛它。
 class _Source extends MusicPluginSource {
-  _Source(super.manager, super.pluginId, this.platform, this.calls);
+  _Source(
+    _Manager super.manager,
+    super.pluginId,
+    this.platform,
+    this.calls,
+    this.owner,
+  );
 
   final _Platform platform;
   final List<String> calls;
+  final _Manager owner;
 
   @override
-  Future<({MusicPluginPlaylist playlist, List<MusicPluginTrack> tracks})>
-  playlist(String id) async {
+  Future<_Playlist?> cachedPlaylist(String id) async => owner.cached[id];
+
+  @override
+  Future<_Playlist> playlist(String id) async {
     calls.add(id);
+    if (owner.freshGate case final Completer<void> gate) await gate.future;
+    if (owner.freshError case final Exception e) throw e;
     final List<String> ids = id == _likedPlaylistId
         ? (platform.liked.toList()..sort())
         : <String>['9'];
@@ -99,10 +118,13 @@ class _Manager extends MusicPluginManager {
 
   final _Platform platform;
   final List<String> playlistCalls = <String>[];
+  final Map<String, _Playlist> cached = <String, _Playlist>{};
+  Completer<void>? freshGate;
+  Exception? freshError;
 
   @override
   MusicPluginSource source(String id) =>
-      _Source(this, id, platform, playlistCalls);
+      _Source(this, id, platform, playlistCalls, this);
 }
 
 class _Backend implements MusicOutputBackend {
@@ -220,13 +242,20 @@ void main() {
     dir.deleteSync(recursive: true);
   });
 
-  Future<void> pumpPage(WidgetTester tester, String playlistId) async {
+  Future<void> pumpPage(
+    WidgetTester tester,
+    String playlistId, {
+    bool settle = true,
+  }) async {
     LocaleSettings.setLocale(AppLocale.en);
+    final GlobalKey<NavigatorState> navigator = GlobalKey<NavigatorState>();
+    FushiToast.navigatorKey = navigator;
     await tester.pumpWidget(
       ProviderScope(
         overrides: <Override>[appProvider.overrideWith((Ref ref) => app)],
         child: TranslationProvider(
           child: MaterialApp(
+            navigatorKey: navigator,
             theme: ThemeData(useMaterial3: true),
             builder: (BuildContext context, Widget? child) => MediaQuery(
               data: MediaQuery.of(context).copyWith(disableAnimations: true),
@@ -240,7 +269,7 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    if (settle) await tester.pumpAndSettle();
   }
 
   Finder trackRow(String id) =>
@@ -271,6 +300,56 @@ void main() {
     await tester.pumpAndSettle();
     expect(app.manager.playlistCalls, hasLength(3));
 
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('首次打开先显示上次的内容，新结果到了换上', (WidgetTester tester) async {
+    app.manager.cached['other'] = (
+      playlist: const MusicPluginPlaylist(id: 'other', title: 'Liked'),
+      tracks: <MusicPluginTrack>[_track('old')],
+    );
+    final Completer<void> gate = app.manager.freshGate = Completer<void>();
+    await pumpPage(tester, 'other', settle: false);
+    await tester.pumpAndSettle();
+    expect(trackRow('old'), findsOneWidget, reason: '新结果还没到：先显示缓存');
+    expect(trackRow('9'), findsNothing);
+
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(trackRow('9'), findsOneWidget, reason: '新结果到了换上');
+    expect(trackRow('old'), findsNothing);
+    expect(app.manager.playlistCalls, <String>['other']);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('显示着缓存时新结果失败：保留缓存并提示', (WidgetTester tester) async {
+    app.manager.cached['other'] = (
+      playlist: const MusicPluginPlaylist(id: 'other', title: 'Liked'),
+      tracks: <MusicPluginTrack>[_track('old')],
+    );
+    final Completer<void> gate = app.manager.freshGate = Completer<void>();
+    app.manager.freshError = const MusicPluginException('network down');
+    await pumpPage(tester, 'other', settle: false);
+    await tester.pumpAndSettle();
+    expect(trackRow('old'), findsOneWidget);
+
+    gate.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(trackRow('old'), findsOneWidget, reason: '保留上次的内容，不换成错误页');
+    expect(find.textContaining('network down'), findsOneWidget);
+
+    FushiToast.debugReset();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('没有缓存时等新结果；新结果失败照常显示错误页', (WidgetTester tester) async {
+    app.manager.freshError = const MusicPluginException('network down');
+    await pumpPage(tester, 'other');
+    expect(trackRow('9'), findsNothing);
+    expect(find.textContaining('network down'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

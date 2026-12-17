@@ -496,6 +496,7 @@
   "music_plugin_radio_personal": "Radio cá nhân",
   "music_plugin_radio_personal_hint": "Phát liên tục các bài hát chọn cho bạn",
   "music_plugin_radio_seeded": "Radio ${title}",
+  "music_plugin_refresh_failed": "Couldn't refresh, showing the last loaded content: $error",
   "music_plugin_relay_login_hint": "Đăng nhập ${name} trên thiết bị đang chạy plugin này, tài khoản của bạn cũng sẽ dùng được ở đây.",
   "music_plugin_relayed_via": "Qua ${name}",
   "music_plugin_released_on": "Phát hành ${date}",

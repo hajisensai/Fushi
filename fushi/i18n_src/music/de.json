@@ -496,6 +496,7 @@
   "music_plugin_radio_personal": "Persönliches Radio",
   "music_plugin_radio_personal_hint": "Endlos Songs, für dich ausgewählt",
   "music_plugin_radio_seeded": "${title}-Radio",
+  "music_plugin_refresh_failed": "Couldn't refresh, showing the last loaded content: $error",
   "music_plugin_relay_login_hint": "Melde dich auf dem Gerät, auf dem dieses Plugin läuft, bei ${name} an – dann funktioniert dein Konto auch hier.",
   "music_plugin_relayed_via": "Über ${name}",
   "music_plugin_released_on": "Erschienen ${date}",

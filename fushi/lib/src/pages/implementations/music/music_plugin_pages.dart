@@ -35,6 +35,7 @@ import 'package:fushi/src/media/music/plugin/music_plugin_favorites.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_download.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_intro_text.dart';
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin/music_plugin_stale_load.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart'
     show SourceScanSummary;
@@ -1776,17 +1777,100 @@ class _MusicPluginRecommendViewState
   /// 曲目段最多直接列出的条数（其余进「播放全部」的队列）。
   static const int _trackPreview = 12;
 
-  late Future<List<_HomeResult>> _data = _load();
+  late Future<List<_HomeResult>> _data = _load(useCache: true);
+
+  /// 第几次加载：旧一轮的新结果晚到时不覆盖新一轮的。
+  int _loadGen = 0;
 
   /// 最近一次拿到的内容：刷新期间继续显示它。
   List<_HomeResult>? _shown;
   bool _refreshing = false;
 
-  Future<List<_HomeResult>> _load({bool refresh = false}) {
+  /// [useCache]：首次打开（含换了来源）先显示各插件上次的推荐页（[musicPluginStaleThenFresh]），
+  /// 全部新结果到齐后整体换上；某插件新结果失败而有上次的内容时保留上次的并提示。
+  /// 「刷新 / 换一批」要的是新内容，不用缓存。
+  Future<List<_HomeResult>> _load({
+    bool refresh = false,
+    bool useCache = false,
+  }) {
+    final int gen = ++_loadGen;
     final MusicPluginManager manager = ref
         .read(musicHostProvider)
         .musicPluginManager;
-    return Future.wait(<Future<_HomeResult>>[
+    final List<Future<_HomeResult>> fresh = _freshHome(manager, refresh);
+    final Future<List<_HomeResult>> freshAll = Future.wait(fresh);
+    if (!useCache) return freshAll;
+    final List<Future<_HomeResult?>> cached = <Future<_HomeResult?>>[
+      for (final MusicPluginManifest m in widget.sources)
+        if (!m.can(MusicPluginCapability.home))
+          Future<_HomeResult?>.value()
+        else
+          manager
+              .source(m.id)
+              .cachedHome()
+              .then<_HomeResult?>(
+                (List<MusicPluginHomeSection>? s) =>
+                    s == null ? null : (manifest: m, sections: s, error: null),
+              )
+              .catchError((Object e) {
+                logMusicPluginCacheError(e);
+                return null;
+              }),
+    ];
+    final List<bool> fromCache = List<bool>.filled(fresh.length, false);
+    final Future<List<_HomeResult>> first = Future.wait(<Future<_HomeResult>>[
+      for (int i = 0; i < fresh.length; i++)
+        musicPluginStaleThenFresh<_HomeResult>(
+          cached: cached[i],
+          fresh: fresh[i],
+          // 逐插件不单独换：全部新结果到齐后整体换（见下），免得推荐页一段段跳。
+          onFresh: (_HomeResult _) {},
+          onFreshError: (Object _) {},
+          onCachedShown: () => fromCache[i] = true,
+        ),
+    ]);
+    unawaited(
+      first.then((List<_HomeResult> shown) async {
+        if (!fromCache.contains(true)) return;
+        if (mounted && gen == _loadGen) {
+          setState(() => _refreshing = true);
+          widget.refreshHandle?._setRefreshing(this, true);
+        }
+        final List<_HomeResult> news = await freshAll;
+        if (!mounted || gen != _loadGen) return;
+        // 新结果失败而这个插件显示的是上次的内容：保留上次的，提示一次。
+        final List<_HomeResult> merged = <_HomeResult>[
+          for (int i = 0; i < news.length; i++)
+            fromCache[i] && news[i].error != null ? shown[i] : news[i],
+        ];
+        final Object? kept = <Object?>[
+          for (int i = 0; i < news.length; i++)
+            if (fromCache[i]) news[i].error,
+        ].nonNulls.firstOrNull;
+        setState(() {
+          _data = Future<List<_HomeResult>>.value(merged);
+          _refreshing = false;
+        });
+        widget.refreshHandle?._setRefreshing(this, false);
+        if (kept != null) {
+          FushiToast.show(
+            msg: t.music_plugin_refresh_failed(
+              error: musicPluginErrorText(kept),
+            ),
+            severity: ToastSeverity.error,
+          );
+        }
+      }),
+    );
+    return first;
+  }
+
+  /// 逐插件向插件取推荐页（失败收进 [_HomeResult.error]，不让一个插件拖垮整页）。
+  List<Future<_HomeResult>> _freshHome(
+    MusicPluginManager manager,
+    bool refresh,
+  ) {
+    return <Future<_HomeResult>>[
       for (final MusicPluginManifest m in widget.sources)
         // 只声明了 browse 的插件没有推荐段，只露浏览入口（[MusicPluginBrowseBar]）。
         if (!m.can(MusicPluginCapability.home))
@@ -1810,7 +1894,7 @@ class _MusicPluginRecommendViewState
                   error: e,
                 ),
               ),
-    ]);
+    ];
   }
 
   /// 经互联中继的插件 → 代跑它的设备名（Apple 版组头的「经 <设备>」）。只有本机
