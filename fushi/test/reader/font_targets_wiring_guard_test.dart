@@ -136,8 +136,9 @@ void main() {
     );
     expect(page.contains('customFontCatalogRowsFromState'), isTrue);
     expect(page.contains('customFontCatalogStateFromRows'), isTrue);
-    expect(page.contains('ReaderSettings.fontCatalogKey'), isTrue);
-    expect(page.contains('ReaderSettings.fontTargetsKey'), isTrue);
+    // 目录状态只经 ReaderSettings 的字体库读写口（路径换算 + 作品会话改道）。
+    expect(page.contains('settings.fontLibraryState()'), isTrue);
+    expect(page.contains('settings.saveFontLibraryState('), isTrue);
     expect(page.contains('customFontLegacyListsFromRows'), isTrue);
   });
 
@@ -146,7 +147,7 @@ void main() {
       'lib/src/pages/implementations/custom_fonts_page.dart',
     );
     final int start = page.indexOf('Future<void> _initializeFonts()');
-    // 读/写目录状态已提升为顶层 readCustomFontCatalogState /
+    // 读/写目录状态经 ReaderSettings.fontLibraryState / 顶层
     // persistCustomFontState（与扩展字体端点共用）；页面里的初始化区间到 _save()
     // 为止，其间仍不得碰 ref.watch 驱动的 appModel。
     final int end = page.indexOf('Future<void> _save()');

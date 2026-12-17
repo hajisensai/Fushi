@@ -111,20 +111,15 @@ class CustomFontLibrary {
     return settings;
   }
 
-  Future<List<CustomFontCatalogRow>> _rows(ReaderSettings settings) async =>
-      customFontCatalogRowsFromState(
-        await readCustomFontCatalogState(
-          database: _database,
-          settings: settings,
-        ),
-      );
+  List<CustomFontCatalogRow> _rows(ReaderSettings settings) =>
+      customFontCatalogRowsFromState(settings.fontLibraryState());
 
   /// 读 → [change] 原地改行 → 写穿；返回写穿后的行（新行已分配 id）。
   Future<List<CustomFontCatalogRow>> _mutate(
     FutureOr<void> Function(List<CustomFontCatalogRow> rows) change,
   ) => _serial(() async {
     final ReaderSettings settings = await _settings();
-    final List<CustomFontCatalogRow> rows = await _rows(settings);
+    final List<CustomFontCatalogRow> rows = _rows(settings);
     await change(rows);
     final FontCatalogState state = customFontCatalogStateFromRows(rows);
     await _persist(settings, state, customFontLegacyListsFromRows(rows));
@@ -335,7 +330,7 @@ class CustomFontLibrary {
     return _requireRow(after, id);
   }
 
-  /// 从字体库删除一行；文件字体在没有别的行引用同一文件时连文件一起删。
+  /// 从字体库删除一行；文件字体在没有别的行、别的配置引用同一文件时连文件一起删。
   Future<CustomFontRemoval> remove(String id) async {
     late CustomFontCatalogRow removed;
     final List<CustomFontCatalogRow> after = await _mutate((
@@ -350,8 +345,9 @@ class CustomFontLibrary {
     }
     try {
       final bool deleted = await deleteCustomFontFileIfUnreferenced(
-        after,
-        path,
+        database: _database,
+        rows: after,
+        filePath: path,
       );
       return CustomFontRemoval(row: removed, fileDeleted: deleted);
     } on FileSystemException catch (e) {
