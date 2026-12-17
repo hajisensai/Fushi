@@ -1407,6 +1407,7 @@
   "srs_settings_retention_hint": "Xác suất bạn vẫn nhớ một thẻ khi nó đến hạn. Cao hơn nghĩa là nhiều lượt ôn tập hơn.",
   "srs_settings_retention_value": "Tỷ lệ ghi nhớ mục tiêu: $p%",
   "srs_settings_review_limit_low": "Nếu thêm $n thẻ mới mỗi ngày, giới hạn ôn tập của bạn nên ít nhất là $rec.",
+  "srs_settings_review_limit_low_scoped": "$unit · $message",
   "srs_settings_review_order": "Thứ tự ôn tập",
   "srs_settings_review_order_difficulty": "Khó nhất trước",
   "srs_settings_review_order_due_date": "Ngày đến hạn",

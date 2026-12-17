@@ -161,9 +161,11 @@ class SrsDeckSummary {
   final SrsNewCardBudget newBudget;
   final int totalCards;
 
-  /// 牌组按分钟计每日复习上限（[SrsLimitUnit.minutes]）时今天还剩的复习分钟（内核按同一份已用量算，不足一分钟
-  /// 记一分钟，用满为 0）；其余单位 / 这一层忽略复习上限时为 null。分钟单位下 [reviewCount] 是没用满就不截的
-  /// 全部到期 / 合格卡（可能成千），界面的到期一格改显示这个剩余量（[SrsReviewCell]）。
+  /// 这一层的到期数由分钟上限（[SrsLimitUnit.minutes]，主上限或附加上限）决定时今天还剩的复习分钟（内核按同一份
+  /// 已用量算，不足一分钟记一分钟，用满为 0）；没有分钟上限、这一层忽略复习上限、或另有次数 / 卡片数上限把到期数
+  /// 截得更少（例如卡片上限只剩 1 张、分钟还剩 30）时为 null。非 null 时 [reviewCount] 是没用满就不截的全部到期 /
+  /// 合格卡（可能成千），界面的到期一格改显示这个剩余量（[SrsReviewCell]）；null 时照常显示 [reviewCount]。判定只在
+  /// 内核（`review_room_and_minutes`）做一次，界面不再自己比较各条上限。
   final int? reviewMinutesLeft;
 
   /// 子树里有 RWKV 牌组而 RWKV 还没准备好（下载 / 回放 / 出错）：这些牌组的复习卡这一次一张没算进

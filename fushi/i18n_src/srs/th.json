@@ -1407,6 +1407,7 @@
   "srs_settings_retention_hint": "โอกาสที่คุณยังจำการ์ดได้เมื่อถึงกำหนด ยิ่งสูงยิ่งต้องทบทวนมาก",
   "srs_settings_retention_value": "อัตราการจำเป้าหมาย: $p%",
   "srs_settings_review_limit_low": "หากเพิ่มการ์ดใหม่วันละ $n ใบ ขีดจำกัดการทบทวนของคุณควรเป็นอย่างน้อย $rec",
+  "srs_settings_review_limit_low_scoped": "$unit · $message",
   "srs_settings_review_order": "ลำดับการทบทวน",
   "srs_settings_review_order_difficulty": "ยากที่สุดก่อน",
   "srs_settings_review_order_due_date": "วันครบกำหนด",

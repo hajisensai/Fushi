@@ -1407,6 +1407,7 @@
   "srs_settings_retention_hint": "Вероятность, что вы ещё помните карточку, когда подходит срок её повторения. Выше — больше повторений.",
   "srs_settings_retention_value": "Целевое запоминание: $p%",
   "srs_settings_review_limit_low": "Если добавлять по $n новых карточек в день, лимит повторений должен быть не меньше $rec.",
+  "srs_settings_review_limit_low_scoped": "$unit · $message",
   "srs_settings_review_order": "Порядок повторения",
   "srs_settings_review_order_difficulty": "Сначала самые трудные",
   "srs_settings_review_order_due_date": "По сроку",

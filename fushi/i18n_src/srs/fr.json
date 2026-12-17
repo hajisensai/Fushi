@@ -1407,6 +1407,7 @@
   "srs_settings_retention_hint": "La probabilité que vous vous souveniez encore d'une carte à son échéance. Plus elle est élevée, plus il y a de révisions.",
   "srs_settings_retention_value": "Rétention cible : $p%",
   "srs_settings_review_limit_low": "Si vous ajoutez $n nouvelles cartes par jour, votre limite de révisions devrait être d'au moins $rec.",
+  "srs_settings_review_limit_low_scoped": "$unit · $message",
   "srs_settings_review_order": "Ordre des révisions",
   "srs_settings_review_order_difficulty": "Plus difficiles d'abord",
   "srs_settings_review_order_due_date": "Date d'échéance",

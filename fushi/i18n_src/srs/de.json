@@ -1407,6 +1407,7 @@
   "srs_settings_retention_hint": "Die Wahrscheinlichkeit, dass du dich an eine Karte noch erinnerst, wenn sie fällig wird. Höher bedeutet mehr Wiederholungen.",
   "srs_settings_retention_value": "Ziel-Behaltensrate: $p%",
   "srs_settings_review_limit_low": "Wenn du täglich $n neue Karten hinzufügst, sollte dein Wiederholungslimit mindestens $rec betragen.",
+  "srs_settings_review_limit_low_scoped": "$unit · $message",
   "srs_settings_review_order": "Wiederholungsreihenfolge",
   "srs_settings_review_order_difficulty": "Schwierigste zuerst",
   "srs_settings_review_order_due_date": "Fälligkeitsdatum",

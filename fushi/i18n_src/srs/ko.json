@@ -1407,6 +1407,7 @@
   "srs_settings_retention_hint": "카드의 복습 시기가 왔을 때 아직 기억하고 있을 확률입니다. 높을수록 복습이 많아집니다.",
   "srs_settings_retention_value": "목표 기억 유지율: $p%",
   "srs_settings_review_limit_low": "매일 새 카드를 $n장 추가한다면 복습 한도는 최소 $rec 이상이어야 합니다.",
+  "srs_settings_review_limit_low_scoped": "$unit · $message",
   "srs_settings_review_order": "복습 순서",
   "srs_settings_review_order_difficulty": "어려운 카드 먼저",
   "srs_settings_review_order_due_date": "복습 예정일",
