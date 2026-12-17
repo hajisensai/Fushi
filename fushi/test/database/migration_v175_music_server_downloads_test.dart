@@ -6,21 +6,12 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v175：新表 `music_server_downloads`（Jellyfin / Subsonic 曲目的离线副本，设备本地）。
 /// 纯新增：升级建表、不碰存量远程曲目；建过的库幂等跳过。另钉死专辑 / 艺人整体入库与
 /// 移出（一个事务）、「下载 ⊂ 音乐库」的读写 API。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   bool hasTable(sqlite.Database raw) => raw
       .select(
         "SELECT name FROM sqlite_master WHERE type='table' "
@@ -55,12 +46,9 @@ void main() {
       'musdlv173',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
-    final FushiDatabase seeded = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase seeded = openThroughV182(path);
     await seeded.addMusicRemoteTrackToLibrary(server('a'), at: 5);
     await seeded.close();
 
@@ -102,11 +90,8 @@ void main() {
       'musdlv173idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
-    final FushiDatabase seeded = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final String path = createV182In(directory);
+    final FushiDatabase seeded = openThroughV182(path);
     await seeded.recordMusicServerDownload(
       download('b', '/music/b.mp3'),
       track: server('b'),

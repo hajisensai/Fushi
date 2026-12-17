@@ -24,6 +24,7 @@ import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult, FushiRubySpan, shiftRubySpans;
 import 'package:fushi_engine/sync/immersion_mine_payload.dart'
@@ -56,6 +57,7 @@ import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 卡面取词的交互设置（与阅读器同源）。
 typedef SrsCardLookupSettings = ({bool tap, bool hoverAuto});
@@ -329,12 +331,17 @@ class SrsCardLookupHost extends ConsumerStatefulWidget {
   const SrsCardLookupHost({
     super.key,
     required this.controller,
+    required this.lookupEventSource,
     required this.child,
     this.onClosed,
     this.cardSource,
   });
 
   final SrsCardLookupController controller;
+
+  /// 这块卡面上的查词记成哪个来源（spec 2026-12-11「实现契约 B」）：复习页 = [SrsLookupSource.srsReview]
+  /// （训练按泄漏规则只取作答之后的），卡片浏览预览与 app 内浏览器 = [SrsLookupSource.other]。
+  final SrsLookupSource lookupEventSource;
   final Widget child;
 
   /// 整栈关掉之后（页面据此经 PageFocusOwnership 回收焦点）。
@@ -354,6 +361,7 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
   late final DictionaryPopupController _popup = DictionaryPopupController(
     lowMemory: false,
     onLookupStackDepthChanged: recordLookupStackDepth,
+    lookupSource: widget.lookupEventSource,
   );
 
   OverlayEntry? _overlayEntry;
@@ -431,12 +439,9 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
 
   @override
   Future<MinePopupResult> onUpdateEntry(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => super.onUpdateEntry(
-    noteId,
-    withFallbackMiningSentence(fields, _sentence),
-  );
+  ) => super.onUpdateEntry(note, withFallbackMiningSentence(fields, _sentence));
 
   /// 「高级制卡」字段预填的例句兜底：与 [onMineEntry] 同一句（[_sentence]）。不给时
   /// mixin 退回宿主级 [favoriteLookupContext]（本宿主为 null），预填里 Sentence 恒空，

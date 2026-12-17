@@ -496,6 +496,7 @@
   "music_plugin_radio_personal": "パーソナルラジオ",
   "music_plugin_radio_personal_hint": "あなたのために選んだ曲をノンストップで",
   "music_plugin_radio_seeded": "「${title}」ラジオ",
+  "music_plugin_refresh_failed": "Couldn't refresh, showing the last loaded content: $error",
   "music_plugin_relay_login_hint": "このプラグインを実行している端末で${name}にログインすると、ここでもそのアカウントが使えます。",
   "music_plugin_relayed_via": "${name} 経由",
   "music_plugin_released_on": "${date} リリース",

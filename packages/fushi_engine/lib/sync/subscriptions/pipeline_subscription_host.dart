@@ -9,7 +9,7 @@
 /// 客户端只提供内容身份。
 library;
 
-import 'dart:async' show FutureOr;
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart' show sha256;
@@ -175,9 +175,41 @@ class PipelineSubscriptionHost implements HostSubscriptionHost {
       db.getVideoDownloadSubscriptionItemStatusCounts();
 
   @override
-  Future<VideoDownloadSubscriptionRow> create(
-    HostSubscriptionCreateRequest request,
+  Future<T> atomicWrite<T>(
+    Future<T> Function(HostSubscriptionHost host) write,
   ) async {
+    final List<Future<void> Function()> effects = <Future<void> Function()>[];
+    final T value = await db.transaction(
+      () => runZoned(
+        () => write(this),
+        zoneValues: <Object, Object>{this: effects},
+      ),
+    );
+    for (final Future<void> Function() effect in effects) {
+      await effect();
+    }
+    return value;
+  }
+
+  Future<void> _afterWrite({String? retargeted}) async {
+    Future<void> dispatch() async {
+      if (retargeted != null) await releaseSeedsOutsideTarget?.call(retargeted);
+      await service?.checkNow();
+    }
+
+    final Object? pending = Zone.current[this];
+    if (pending is List<Future<void> Function()>) {
+      pending.add(dispatch);
+    } else {
+      await dispatch();
+    }
+  }
+
+  @override
+  Future<VideoDownloadSubscriptionRow> create(
+    HostSubscriptionCreateRequest request, {
+    bool insertOnly = false,
+  }) async {
     if (!_supported) {
       throw const HostSubscriptionRejected(
         409,
@@ -201,6 +233,13 @@ class PipelineSubscriptionHost implements HostSubscriptionHost {
     final String id = request.subscriptionId ?? _deriveSubscriptionId(request);
     final VideoDownloadSubscriptionRow? previous = await db
         .getVideoDownloadSubscription(id);
+    if (insertOnly && previous != null) {
+      throw const HostSubscriptionRejected(
+        409,
+        'already_exists',
+        'subscription already exists',
+      );
+    }
     await db.upsertVideoDownloadSubscription(
       VideoDownloadSubscriptionsCompanion.insert(
         subscriptionId: id,
@@ -239,7 +278,7 @@ class PipelineSubscriptionHost implements HostSubscriptionHost {
         updatedAt: now,
       ),
     );
-    await service!.checkNow();
+    await _afterWrite();
     return (await db.getVideoDownloadSubscription(id))!;
   }
 
@@ -275,7 +314,7 @@ class PipelineSubscriptionHost implements HostSubscriptionHost {
         updatedAt: Value<int>(now),
       ),
     );
-    if (enabled) await service?.checkNow();
+    if (enabled) await _afterWrite();
   }
 
   /// [subscriptionId] 为 null = 「全部检查」：所有启用的订阅立即到期，再跑一轮。
@@ -363,10 +402,9 @@ class PipelineSubscriptionHost implements HostSubscriptionHost {
       ),
       nowAt: now,
     );
-    if (edit.targetSourceId.present) {
-      await releaseSeedsOutsideTarget?.call(subscriptionId);
-    }
-    await service?.checkNow();
+    await _afterWrite(
+      retargeted: edit.targetSourceId.present ? subscriptionId : null,
+    );
     return _requireRow(subscriptionId);
   }
 

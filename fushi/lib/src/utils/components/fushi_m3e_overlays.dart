@@ -1178,6 +1178,7 @@ Future<T?> showFushiChoiceDialog<T>({
   T? selected,
   String? message,
   IconData? icon,
+  Widget? Function(T value)? trailingBuilder,
 }) {
   return showAppDialog<T>(
     context: context,
@@ -1196,6 +1197,9 @@ Future<T?> showFushiChoiceDialog<T>({
             icon: option.icon,
             selected: option.value == selected,
             autofocus: option.value == selected,
+            trailing: option.enabled
+                ? trailingBuilder?.call(option.value)
+                : null,
             onTap: option.enabled
                 ? () => Navigator.of(dialogContext).pop(option.value)
                 : null,
@@ -1224,6 +1228,7 @@ Future<Set<T>?> showFushiMultiChoiceDialog<T>({
   required String title,
   required List<FushiChoiceOption<T>> options,
   Set<T> initial = const <Never>{},
+  Widget? Function(T value)? trailingBuilder,
   String? message,
   String? confirmLabel,
   String? cancelLabel,
@@ -1236,6 +1241,7 @@ Future<Set<T>?> showFushiMultiChoiceDialog<T>({
       title: title,
       options: options,
       initial: initial,
+      trailingBuilder: trailingBuilder,
       message: message,
       confirmLabel: confirmLabel,
       cancelLabel: cancelLabel,
@@ -1250,6 +1256,7 @@ class _FushiMultiChoiceDialog<T> extends StatefulWidget {
     required this.title,
     required this.options,
     required this.initial,
+    required this.trailingBuilder,
     required this.message,
     required this.confirmLabel,
     required this.cancelLabel,
@@ -1260,6 +1267,7 @@ class _FushiMultiChoiceDialog<T> extends StatefulWidget {
   final String title;
   final List<FushiChoiceOption<T>> options;
   final Set<T> initial;
+  final Widget? Function(T value)? trailingBuilder;
   final String? message;
   final String? confirmLabel;
   final String? cancelLabel;
@@ -1300,6 +1308,9 @@ class _FushiMultiChoiceDialogState<T>
               icon: option.icon,
               selected: _selected.contains(option.value),
               multiSelect: true,
+              trailing: option.enabled
+                  ? widget.trailingBuilder?.call(option.value)
+                  : null,
               onTap:
                   option.enabled && (!full || _selected.contains(option.value))
                   ? () => setState(() {
@@ -1342,6 +1353,7 @@ class FushiChoiceRow extends StatelessWidget {
     this.selected = false,
     this.multiSelect = false,
     this.autofocus = false,
+    this.trailing,
   });
 
   final String label;
@@ -1352,8 +1364,23 @@ class FushiChoiceRow extends StatelessWidget {
   final bool autofocus;
   final VoidCallback? onTap;
 
+  /// 独立的行尾操作。放在两套外观的选择命中区外，点击、键盘确认都不选中这一行。
+  final Widget? trailing;
+
   @override
   Widget build(BuildContext context) {
+    final Widget choice = _buildChoice(context);
+    if (trailing == null) return choice;
+    return Row(
+      children: <Widget>[
+        Expanded(child: choice),
+        trailing!,
+        const SizedBox(width: 12),
+      ],
+    );
+  }
+
+  Widget _buildChoice(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme cs = theme.colorScheme;
     if (isGlassDesign(context)) {

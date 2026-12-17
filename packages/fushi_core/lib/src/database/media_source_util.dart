@@ -13,6 +13,14 @@ import 'dart:convert';
 import 'package:fushi_compute/fushi_compute.dart' show foldWidthCodePoint;
 import 'package:path/path.dart' as p;
 
+/// 本地来源的传输落库串（`MediaSources.transport`，持久化名冻结）。判「来源是不是本机目录」
+/// 一律走 [isLocalSourceTransport]，不在各处手写 `transport == 'local'`。
+const String kLocalSourceTransport = 'local';
+
+/// [transport] 是否是本机目录来源。
+bool isLocalSourceTransport(String transport) =>
+    transport == kLocalSourceTransport;
+
 /// 归一化来源根路径：
 /// - 本地（transport=='local'）：统一正斜杠分隔符、去掉末尾斜杠（盘符根如 `C:/` 保留）。
 /// - 网络（sftp/ftp/http）：保 scheme 原样，仅去末尾斜杠（不动 scheme 后的 `//`）。
@@ -22,7 +30,7 @@ String normalizeSourceRootPath(String raw, {required String transport}) {
   if (raw.isEmpty) {
     return raw;
   }
-  final bool isLocal = transport == 'local';
+  final bool isLocal = isLocalSourceTransport(transport);
   // 本地统一分隔符为正斜杠；网络保 scheme（含 `://`）。
   String result = isLocal ? raw.replaceAll(r'\', '/') : raw;
 
@@ -112,7 +120,42 @@ const Set<String> kSourceConfigAllowedKeys = <String>{
   'baseUrl',
   kSourceConfigIosBookmarkKey,
   kSourceConfigOneShotKey,
+  kSourceConfigReferenceInPlaceKey,
+  kSourceConfigMusicLockedKey,
 };
+
+/// 书籍来源「引用原地」模式在 configJson 里的键（值为 true；关着时不写这个键）。
+///
+/// 打开后，扫描给书挂有声书时音频**留在来源文件夹**，库里记原件的绝对路径，不再复制进
+/// 数据目录（拍板台 1DaVBFXQEIa）；字幕副本与 EPUB 解包目录仍在数据目录里。只对本地、
+/// 非 iOS 书签来源生效（判据 [sourceReferencesAudioInPlace]）——网络来源的音频不在本机，
+/// 书签的访问窗口只撑一次扫描。
+const String kSourceConfigReferenceInPlaceKey = 'referenceInPlace';
+
+/// configJson 里是否打开了「引用原地」（没有 / 不是布尔 = 关）。
+bool sourceReferenceInPlaceFromConfig(String? configJson) =>
+    decodeSourceConfig(configJson).flag(kSourceConfigReferenceInPlaceKey) ??
+    false;
+
+/// 把「引用原地」开关写进 configJson，其余已有键原样保留；关掉时删掉这个键。
+String? configWithSourceReferenceInPlace(String? configJson, bool enabled) =>
+    encodeSourceConfig(<String, Object?>{
+      ...decodeSourceConfig(configJson),
+      kSourceConfigReferenceInPlaceKey: enabled ? true : null,
+    });
+
+/// 这个来源的有声书音频是否引用原件（唯一判据，扫描与来源页共用）：开关开着、本地
+/// 传输、没有 iOS 安全作用域书签。
+bool sourceReferencesAudioInPlace({
+  required String transport,
+  required String? configJson,
+}) =>
+    transport == 'local' &&
+    sourceReferenceInPlaceFromConfig(configJson) &&
+    sourceBookmarkFromConfig(configJson) == null;
+
+/// 音乐来源的本机锁定策略。书签更新时必须一并保留。
+const String kSourceConfigMusicLockedKey = 'musicLocked';
 
 /// 「导入文件夹（仅此一次）」的临时来源行在 configJson 里的标记键（值恒为 true）。
 ///

@@ -31,6 +31,7 @@ import 'package:fushi/src/srs/kanji_stroke_library.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_sample.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/srs/srs_web_inspector.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_followable_color_dialog.dart';
@@ -778,6 +779,14 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
             value: a.designSkin,
             onChanged: (bool v) => _set(a.copyWith(designSkin: v)),
           ),
+          if (srsWebInspectorSupported)
+            AdaptiveSettingsSwitchRow(
+              key: const ValueKey<String>('srs-web-inspector'),
+              title: t.srs_web_inspector_title,
+              subtitle: t.srs_web_inspector_hint,
+              value: ref.watch(srsWebInspectorProvider),
+              onChanged: ref.read(srsWebInspectorProvider.notifier).setEnabled,
+            ),
         ],
       ),
       AdaptiveSettingsSection(
@@ -1144,10 +1153,9 @@ class _SrsCardAppearancePageState extends ConsumerState<SrsCardAppearancePage> {
       subtitle: a.followsRubyColor
           ? t.srs_card_appearance_ruby_color_follow
           : t.srs_card_appearance_ruby_color_custom,
-      trailing: FushiColorSwatch(
+      trailing: FushiColorWell(
         color: current,
         size: 28,
-        shape: FushiColorSwatchShape.dot,
         borderColor: app.outlineVariant,
       ),
       onTap: () => unawaited(() async {

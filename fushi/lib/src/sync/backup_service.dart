@@ -49,6 +49,7 @@ import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/storage/v182_local_audio_copies.dart';
 
 part 'backup_service/blob_paths.part.dart';
+part 'backup_service/music_privacy.part.dart';
 part 'backup_service/fs_retry.part.dart';
 part 'backup_service/restore.part.dart';
 part 'backup_service/srs_restore.part.dart';
@@ -265,6 +266,19 @@ final class UnsupportedBackupFormatException implements Exception {
   String toString() =>
       'UnsupportedBackupFormatException: backup format $formatVersion is newer '
       'than this app supports ($kBackupFormatVersion)';
+}
+
+/// 上一次覆盖导入已经换进了主库、但本机层的回灌还没做完（标记与换库前快照都在）：这一步
+/// 只能在开库之前由启动恢复（[BackupRestoreService.recoverPendingRestore]）做完，活库开着时
+/// 不能重放。新的导入在动任何文件之前拒绝，提示重启 app。没走到提交点的失败现场不走这里，
+/// 导入当场收尾。
+final class RestoreRecoveryPendingException implements Exception {
+  const RestoreRecoveryPendingException();
+
+  @override
+  String toString() =>
+      'RestoreRecoveryPendingException: the previous restore still has to be '
+      'finished at startup; restart the app before importing again';
 }
 
 class BackupMeta {
@@ -1341,26 +1355,38 @@ Future<void> _retainGames(String dbDirectory, Set<String> keep) async {
     );
     // 作品图谱里的游戏端点是本机 id：游戏不在了连接就是死行（BUG-5457）。
     await db.purgeDanglingMediaLinks();
-    await db.customStatement(
-      'DELETE FROM study_segments WHERE media_kind = ? AND media_key '
-      'NOT IN (SELECT id FROM galgames)',
-      <Object>[kActivityMediaGame],
-    );
-    await db.customStatement(
-      'DELETE FROM study_segment_tombstones WHERE media_kind = ? AND '
-      'media_key NOT IN (SELECT id FROM galgames)',
-      <Object>[kActivityMediaGame],
-    );
-    await db.customStatement(
-      'DELETE FROM activity_events WHERE media_type = ? AND '
-      '(media_key IS NULL OR media_key NOT IN (SELECT id FROM galgames))',
-      <Object>[kActivityMediaGame],
-    );
+    await _stripBackupActivity(db, games: true);
     await db.customStatement('VACUUM');
     await db.customStatement('PRAGMA wal_checkpoint(TRUNCATE)');
   } finally {
     await db.close();
   }
+}
+
+/// 仅改导出副本。游戏按保留集合反选，音乐按本次导出事务里的受保护集合正选。
+Future<void> _stripBackupActivity(
+  FushiDatabase db, {
+  required bool games,
+}) async {
+  final String kind = games ? kActivityMediaGame : kActivityMediaMusic;
+  final String predicate = games
+      ? 'media_key NOT IN (SELECT id FROM galgames)'
+      : '(media_key IN (SELECT uid FROM protected_tracks) OR media_key IN (SELECT uid FROM protected_albums))';
+  final String eventPredicate = games
+      ? '(media_key IS NULL OR $predicate)'
+      : predicate;
+  await db.customStatement(
+    'DELETE FROM study_segments WHERE media_kind = ? AND $predicate',
+    <Object>[kind],
+  );
+  await db.customStatement(
+    'DELETE FROM study_segment_tombstones WHERE media_kind = ? AND $predicate',
+    <Object>[kind],
+  );
+  await db.customStatement(
+    'DELETE FROM activity_events WHERE media_type = ? AND $eventPredicate',
+    <Object>[kind],
+  );
 }
 
 /// 一次导出里词典的**逐本**打包计划（BUG-2193）。
@@ -1908,7 +1934,11 @@ class BackupService {
       // (TODO-1195 part C). This keeps the switch consistent: a book that isn't
       // packed never appears after import.
       final bool includeBooks = wants(BackupCategory.books);
-      await _stripCredentials(tmpDir.path);
+      await _stripCredentials(
+        tmpDir.path,
+        liveRoot: _dbDirectory,
+        hostRoots: _treeRoots,
+      );
       if (fullDatabase) {
         // 整库：词典行原样留着。没带词典文件时覆盖恢复从本机回灌词典行（BUG-454 路径），
         // 与原样不动的本机词典文件一致。
@@ -2283,7 +2313,11 @@ class BackupService {
   /// strip is what keeps those out of the exported copy, with no migration.
   ///
   /// VACUUM + checkpoint so values are not recoverable from freelist/WAL pages.
-  static Future<void> _stripCredentials(String dbDirectory) async {
+  static Future<void> _stripCredentials(
+    String dbDirectory, {
+    String? liveRoot,
+    StorageRootTable? hostRoots,
+  }) async {
     final db = FushiDatabase.open(
       dbDirectory,
       access: _backupAccess,
@@ -2300,6 +2334,15 @@ class BackupService {
         )..where((t) => t.key.isIn(redactedPrefKeys))).go();
       }
       await _stripCredentialRowsFromProfileSnapshots(db);
+      await stripLockedMusicForBackup(
+        db,
+        hostRoots: hostRoots,
+        lockedPlugins: liveRoot == null
+            ? null
+            : MusicPluginLock.lockedIdsIn(
+                Directory(AppStorageArea.musicPlugins.pathUnder(liveRoot)),
+              ),
+      );
       // BUG-816: device-local tables (LAN pairing token + sync baselines) live
       // outside `preferences`, so the key sweeps above never touched them and a
       // shared backup leaked the plaintext pairing `token`. Wipe them from the

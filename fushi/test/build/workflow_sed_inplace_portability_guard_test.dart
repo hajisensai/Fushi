@@ -1,11 +1,9 @@
-// tests-for-changes: .github/actions/**
-// tests-for-changes: .github/workflows/**
-
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
+import '../helpers/workflow_yaml.dart' show ciYamlFile, ciYamlFiles;
 
 /// BUG-1353 守卫：跑在 macOS runner 上的 workflow 作业不得使用裸 `sed -i`。
 ///
@@ -93,35 +91,33 @@ void main() {
     );
   });
 
-  /// 扫描面 = `.github/workflows/*.yml` **+** `.github/actions/**/action.yml`。
+  /// 扫描面 = CI YAML 的唯一枚举入口 `ciYamlSourcePaths`（workflows + composite actions）。
   ///
   /// composite action 里跑的是同样的 shell，`sed -i` 的 BSD/GNU 差异一字不差地
   /// 适用。BUG-1588 把四段密钥注入从 11 个 job 收进了一个 composite action，
   /// TMDB 那段（本守卫的主要对象）随之搬家——只扫 workflows 目录会让这条守卫
   /// 静默跑空。是它自己的反向锚 `injectionSites > 0` 把这次搬家抓了出来。
-  final Directory actionsDir = Directory('../.github/actions');
+  final List<String> paths = ciYamlFiles();
   final List<File> workflows = <File>[
-    if (workflowsDir.existsSync())
-      ...workflowsDir.listSync().whereType<File>().where(
-        (File f) => f.path.endsWith('.yml') || f.path.endsWith('.yaml'),
-      ),
-    if (actionsDir.existsSync())
-      ...actionsDir
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where(
-            (File f) => f.path.endsWith('.yml') || f.path.endsWith('.yaml'),
-          ),
-  ]..sort((File a, File b) => a.path.compareTo(b.path));
+    for (final String path in paths) ciYamlFile(path),
+  ];
 
-  for (final File workflow in workflows) {
-    final String name = workflow.uri.pathSegments.last;
-    test('$name: macOS 作业不得用裸 sed -i（BSD sed 会把文件名当脚本）', () {
+  for (final String path in paths) {
+    final File workflow = ciYamlFile(path);
+    test('$path: macOS 作业不得用裸 sed -i（BSD sed 会把文件名当脚本）', () {
       final String source = workflow.readAsStringSync();
       final List<String> offenders = <String>[];
 
-      for (final MapEntry<String, String> job in splitJobs(source)) {
-        if (!mayRunOnMacos(job.value)) continue;
+      // composite action 没有 `jobs:`、也不定 runner：在哪种 runner 上跑由调用它的
+      // job 决定（复用构建的 macOS / iOS job 都调 composite），所以整份按「可能是
+      // macOS」检查——宁可严，不可漏。
+      final List<MapEntry<String, String>> jobs = path.endsWith('/action.yml')
+          ? <MapEntry<String, String>>[MapEntry<String, String>(path, source)]
+          : splitJobs(source);
+      for (final MapEntry<String, String> job in jobs) {
+        if (!path.endsWith('/action.yml') && !mayRunOnMacos(job.value)) {
+          continue;
+        }
         // 注释行不算实际命令：走共享等长掩码，顺带掩掉行尾 `# ...`（旧写法只跳
         // 整行注释），且引号内的 `#`（`sed 's/#x/y/'`）不会被误当注释抹半条命令。
         // 注意只掩**命令扫描**这一侧：mayRunOnMacos 仍看原文，保持「宁可严、

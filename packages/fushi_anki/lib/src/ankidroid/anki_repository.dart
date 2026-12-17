@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../anki_local_media.dart' show writeAnkiMediaStagingFile;
 import '../anki_context_slots.dart';
 import '../anki_models.dart';
+import '../anki_note_handle.dart';
 import '../card_source_link.dart';
 import '../fushi_card_fields.dart';
 import '../anki_note_type_definition.dart';
@@ -390,12 +391,10 @@ class AnkiRepository extends BaseAnkiRepository {
     );
 
     try {
-      // TODO-270 B：接住 native addNote 返回的真实 note id（Long → int），带回
-      // MineOutcome.success，供「制卡后更新已有卡片」（updateMinedNote）按 id 覆盖
-      // 字段使用。与 AnkiConnect 后端对称。旧版 native 返回字符串 "Added note"（无 id），
-      // 升级前装的 app 仍可工作：_asNoteId 解析失败时返回 null = 优雅降级（弹窗进不了
-      // 「最新可改」第三态，与现状一致，Never break userspace）。
-      final dynamic addResult = await _channel
+      // TODO-270 B / 拍板台 pr5240a：native addNote 回 `{noteId, package}`——新建
+      // note 的 id 连同**这一次**落进的那份 AnkiDroid（包名 = 收藏身份）一起带回，
+      // 之后按句柄覆写 / 删除 / 打开时 native 比对包名，切换过 Anki 应用就拒绝。
+      final Object? addResult = await _channel
           .invokeMethod('addNote', <String, dynamic>{
             'deck': deck.name,
             'model': noteType.name,
@@ -404,7 +403,7 @@ class AnkiRepository extends BaseAnkiRepository {
           });
       // BUG-1549：实际落卡的牌组名随成功结果带回（与 AnkiConnect 后端对称）。
       return MineOutcome.success(
-        noteId: _asNoteId(addResult),
+        note: _handleFrom(addResult),
         deckName: deck.name,
         audioWarning: audioWarning,
         noteTypeFallback: loaded.noteTypeFallbackFor(payload.overrides),
@@ -441,6 +440,8 @@ class AnkiRepository extends BaseAnkiRepository {
         return AnkiErrorCode.ankiDroidUnavailable;
       case AnkiErrorCode.collectionUnavailable:
         return AnkiErrorCode.collectionUnavailable;
+      case AnkiErrorCode.noteCollectionChanged:
+        return AnkiErrorCode.noteCollectionChanged;
     }
     final String msg = (e.message ?? '').toLowerCase();
     if (msg.contains('permission not granted')) {
@@ -449,15 +450,37 @@ class AnkiRepository extends BaseAnkiRepository {
     return null;
   }
 
-  /// TODO-270 B：把 native addNote 返回值解析成 note id。新版 native 返回 `Long`
-  /// （平台通道解码成 Dart `int`）；旧版返回常量字符串 `"Added note"`（无 id）或
-  /// 测试桩可能返回 `true`。无法解析成正整数时返回 `null`（优雅降级，弹窗据此不进
-  /// 「最新可改」第三态）。
-  static int? _asNoteId(Object? value) {
-    if (value is int) return value;
-    if (value is num) return value.toInt();
-    final int? parsed = int.tryParse(value?.toString() ?? '');
-    return parsed;
+  /// native addNote 的回包 `{noteId, package}` → 句柄。native 与 Dart 同包构建，
+  /// 回包形状不对是契约破了：抛出，不退回「没有句柄」掩盖。
+  static AnkiNoteHandle _handleFrom(Object? value) {
+    if (value is Map) {
+      final Object? id = value['noteId'];
+      final Object? package = value['package'];
+      if (id is int && id > 0 && package is String && package.isNotEmpty) {
+        return AnkiNoteHandle(collection: package, noteId: id);
+      }
+    }
+    throw StateError('Invalid AnkiDroid addNote response: $value');
+  }
+
+  /// 按句柄的通道参数：id 连同收藏（包名）。native 与本次解析出的 AnkiDroid 比对，
+  /// 不一致回 `ANKI_TARGET_CHANGED`、不碰笔记。收藏不明（旧数据）的句柄在 Dart 侧
+  /// 就拒绝（[AnkiNoteCollectionMismatch]），不发给 native。
+  static Map<String, Object> _noteArgs(AnkiNoteHandle note) {
+    final String? package = note.collection;
+    if (package == null) {
+      throw AnkiNoteCollectionMismatch(handle: note, currentCollection: null);
+    }
+    return <String, Object>{'noteId': note.noteId, 'package': package};
+  }
+
+  /// native 查询类回包 `{package, ...}` 里的包名（这一次查询落在的那份 AnkiDroid）。
+  static String _packageOf(Map<Object?, Object?> raw) {
+    final Object? package = raw['package'];
+    if (package is! String || package.isEmpty) {
+      throw StateError('AnkiDroid response carries no package');
+    }
+    return package;
   }
 
   /// TODO-270 C2：把 [payload] + [context] 按 [settings] 的字段映射渲染成 Anki note
@@ -512,7 +535,7 @@ class AnkiRepository extends BaseAnkiRepository {
     );
   }
 
-  /// TODO-270 C2：更新一张**已存在**的 AnkiDroid 制卡（[noteId]）的字段。
+  /// TODO-270 C2：更新一张**已存在**的 AnkiDroid 制卡（[note]）的字段。
   ///
   /// 复用 [_renderMinedFields]（与制卡同一字段渲染 + 媒体写入链路）从
   /// [rawPayloadJson] + [context] 生成 fields，再经平台通道 `updateNoteFields`
@@ -535,10 +558,15 @@ class AnkiRepository extends BaseAnkiRepository {
   /// （没映射到的选中字段写空串），`clearUnspecified: false` 让 native 保留其余字段。
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
+    if (!note.hasKnownCollection) {
+      return BaseAnkiRepository.noteCollectionChangedOutcome(
+        AnkiNoteCollectionMismatch(handle: note, currentCollection: null),
+      );
+    }
     try {
       // BUG-2098：native 的 requirePermission 只做「没权限就干净失败」的兜底，
       // **不再自己弹框**（那次请求无人等待，会被静默丢弃）。发起与等待的单一职责
@@ -579,7 +607,13 @@ class AnkiRepository extends BaseAnkiRepository {
           settings.fieldMappings.values.any(
             (String mapping) => mapping.contains('{source-link}'),
           )) {
-        context = await contextForExistingSourceNote(noteId, context);
+        // 经会抛的 [notesInfo] 读：收藏换了是 ANKI_TARGET_CHANGED（下面统一分类），
+        // 不能被 [noteFields] 的 fail-soft 折成「读不到」。
+        context = await contextForExistingSourceNote(
+          note,
+          context,
+          existingFields: await notesInfo(note),
+        );
       }
 
       final rendered = await _renderMinedFields(
@@ -592,7 +626,7 @@ class AnkiRepository extends BaseAnkiRepository {
       if (append) {
         // 找空槽要看现有字段的值：这一条路径才经通道回读一次。读不到就没法知道哪个
         // 槽是空的，明确失败而不是盲写 1 号槽（那就是覆盖）。
-        final Map<String, String>? existingFields = await noteFields(noteId);
+        final Map<String, String>? existingFields = await notesInfo(note);
         if (existingFields == null) {
           return MineOutcome.failure(
             'AnkiDroid: the card to add context to could not be read '
@@ -641,7 +675,7 @@ class AnkiRepository extends BaseAnkiRepository {
 
       try {
         await _channel.invokeMethod('updateNoteFields', <String, dynamic>{
-          'noteId': noteId,
+          ..._noteArgs(note),
           'fieldValues': fields,
           'clearUnspecified': !append && onlyFields == null,
           'tags': tags,
@@ -649,7 +683,7 @@ class AnkiRepository extends BaseAnkiRepository {
         // TODO-779: 覆盖路径同样把音频下载失败原因带给成功 toast。
         // BUG-1549：覆写成功 toast 的牌组名与新制同源（按设置解析的目标牌组）。
         return MineOutcome.success(
-          noteId: noteId,
+          note: note,
           deckName: resolveSelectedDeck(settings)?.name,
           audioWarning: rendered.audioWarning,
         );
@@ -675,13 +709,16 @@ class AnkiRepository extends BaseAnkiRepository {
     }
   }
 
-  /// TODO-270 C2：按 [noteId] 覆盖该 note 的给定字段（字段名 → 值，未给出的字段
+  /// TODO-270 C2：按句柄 [note] 覆盖该 note 的给定字段（字段名 → 值，未给出的字段
   /// 保留）。直接经平台通道 `updateNoteFields` 调 AnkiDroid `AddContentApi`。
   /// 与 AnkiConnect 的 `AnkiConnectService.updateNoteFields` 对称的低层入口；高层「制卡后覆盖」
-  /// 走 [updateMinedNote]（含字段渲染 + 媒体写入）。带固定 [noteId] 幂等。
-  Future<void> updateNoteFields(int noteId, Map<String, String> fields) async {
+  /// 走 [updateMinedNote]（含字段渲染 + 媒体写入）。幂等。
+  Future<void> updateNoteFields(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) async {
     await _channel.invokeMethod('updateNoteFields', <String, dynamic>{
-      'noteId': noteId,
+      ..._noteArgs(note),
       'fieldValues': fields,
     });
   }
@@ -712,44 +749,67 @@ class AnkiRepository extends BaseAnkiRepository {
   bool get supportsSourceNotes => true;
 
   @override
-  Future<List<int>> findSourceNoteCandidates(String sourceId) async {
+  Future<List<AnkiNoteHandle>> findSourceNoteCandidates(String sourceId) async {
     await _ensurePermission();
     // The native side validates the UUID and builds the field substring query
-    // itself; no free-form search string crosses the channel.
+    // itself; no free-form search string crosses the channel. The reply names
+    // the installation the lookup ran in: candidates are handles of it.
     final Object? raw = await _channel.invokeMethod<Object?>(
       'findNotesBySourceId',
       <String, Object>{'sourceId': CardSourceLink.validateSourceId(sourceId)},
     );
-    if (raw is! List ||
-        raw.any((dynamic value) => value is! int || value <= 0)) {
+    final Object? ids = raw is Map ? raw['noteIds'] : null;
+    if (raw is! Map ||
+        ids is! List ||
+        ids.any((dynamic value) => value is! int || value <= 0)) {
       throw StateError('Invalid source note lookup response');
     }
-    return raw.cast<int>();
+    final String package = _packageOf(raw);
+    return <AnkiNoteHandle>[
+      for (final int id in ids.cast<int>())
+        AnkiNoteHandle(collection: package, noteId: id),
+    ];
   }
 
   @override
-  Future<Map<String, String>?> sourceNoteFields(int noteId) async {
+  Future<Map<String, String>?> sourceNoteFields(AnkiNoteHandle note) async {
     await _ensurePermission();
-    return notesInfo(noteId);
+    return _translateTargetChanged(note, () => notesInfo(note));
   }
 
   @override
   Future<void> writeSourceNoteFields(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
     await _ensurePermission();
-    await updateNoteFields(noteId, fields);
+    await _translateTargetChanged(note, () => updateNoteFields(note, fields));
   }
 
-  /// TODO-270 C2：读取 [noteId] 对应 note 的现有字段（字段名 → 值），用于覆盖前
-  /// 回显/合并。note 不存在时返回 `null`。直接经平台通道 `notesInfo` 调 AnkiDroid
-  /// `AddContentApi.getNote`（native 端把位置数组按 model 字段名拍平成
-  /// name→value）。与 AnkiConnect 的 `AnkiConnectService.notesInfo` 对称。
-  Future<Map<String, String>?> notesInfo(int noteId) async {
-    final result = await _channel.invokeMethod('notesInfo', <String, dynamic>{
-      'noteId': noteId,
-    });
+  /// native 回 `ANKI_TARGET_CHANGED` 时改抛 [AnkiNoteCollectionMismatch]（运行期状态的
+  /// 类型化异常），其余异常原样往上。
+  Future<T> _translateTargetChanged<T>(
+    AnkiNoteHandle note,
+    Future<T> Function() op,
+  ) async {
+    try {
+      return await op();
+    } on PlatformException catch (e) {
+      if (e.code != AnkiErrorCode.noteCollectionChanged) rethrow;
+      throw AnkiNoteCollectionMismatch(
+        handle: note,
+        currentCollection: e.details is String ? e.details as String : null,
+      );
+    }
+  }
+
+  /// TODO-270 C2：读取句柄 [note] 对应 note 的现有字段（字段名 → 值），用于覆盖前
+  /// 回显/合并。note 不存在时返回 `null`；收藏换了抛（native `ANKI_TARGET_CHANGED`）。
+  /// 直接经平台通道 `notesInfo` 调 AnkiDroid `AddContentApi.getNote`（native 端把位置
+  /// 数组按 model 字段名拍平成 name→value）。与 AnkiConnect 的
+  /// `AnkiConnectService.notesInfo` 对称。
+  Future<Map<String, String>?> notesInfo(AnkiNoteHandle note) async {
+    final result = await _channel.invokeMethod('notesInfo', _noteArgs(note));
     if (result is! Map) return null;
     return result.map(
       (dynamic key, dynamic value) =>
@@ -797,9 +857,13 @@ class AnkiRepository extends BaseAnkiRepository {
           'readingFieldIndices': [readingIdx],
         },
       );
-      if (raw is! List) return const <MinedNoteRef>[];
+      // 回包 `{package, notes: [{noteId, preview}]}`：命中全部属于这一次查询落在的
+      // 那份 AnkiDroid（拍板台 pr5240a）。
+      final Object? notes = raw is Map ? raw['notes'] : null;
+      if (raw is! Map || notes is! List) return const <MinedNoteRef>[];
+      final String package = _packageOf(raw);
       final result = <MinedNoteRef>[];
-      for (final item in raw) {
+      for (final item in notes) {
         if (item is! Map) continue;
         final rawId = item['noteId'];
         final int? id = rawId is int
@@ -808,7 +872,7 @@ class AnkiRepository extends BaseAnkiRepository {
         if (id == null) continue;
         result.add(
           MinedNoteRef(
-            noteId: id,
+            note: AnkiNoteHandle(collection: package, noteId: id),
             preview: BaseAnkiRepository.previewFromFieldValue(
               item['preview']?.toString() ?? '',
             ),
@@ -826,9 +890,9 @@ class AnkiRepository extends BaseAnkiRepository {
   // TODO-1007/1008：读取一张已存在 note 的现有字段，供 note viewer 只读展示（复用
   // 已有的 [notesInfo] 平台通道）。
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async {
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async {
     try {
-      return await notesInfo(noteId);
+      return await notesInfo(note);
     } catch (e, stack) {
       debugPrint('AnkiRepository.noteFields: $e');
       debugPrint('$stack');
@@ -840,12 +904,13 @@ class AnkiRepository extends BaseAnkiRepository {
   bool get canOpenMinedNote => true;
 
   @override
-  Future<bool> deleteMinedNote(int noteId) async {
+  Future<bool> deleteMinedNote(AnkiNoteHandle note) async {
     // 原生侧 `AnkiProvider.deleteNote`（CardContentProvider.delete notes/<id>）；
-    // 没权限 / provider 出错经 PlatformException 照抛。
-    final Object? deleted = await _channel.invokeMethod<Object?>(
-      'deleteNote',
-      <String, dynamic>{'noteId': noteId},
+    // 没权限 / provider 出错经 PlatformException 照抛；切换过 Anki 应用抛
+    // [AnkiNoteCollectionMismatch]（native 比对包名，不删任何笔记）。
+    final Object? deleted = await _translateTargetChanged(
+      note,
+      () => _channel.invokeMethod<Object?>('deleteNote', _noteArgs(note)),
     );
     return deleted == true;
   }
@@ -855,12 +920,12 @@ class AnkiRepository extends BaseAnkiRepository {
 
   // TODO-1007/1008：用 ACTION_VIEW intent 在 AnkiDroid 中打开该 note（native `openNote`）。
   @override
-  Future<bool> openNoteInAnki(int noteId) async {
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) async {
     try {
       await _ensurePermission();
       final dynamic ok = await _channel.invokeMethod(
         'openNote',
-        <String, dynamic>{'noteId': noteId},
+        _noteArgs(note),
       );
       return ok == true;
     } catch (e, stack) {

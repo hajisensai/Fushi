@@ -149,9 +149,10 @@ class _CmdMedia extends _ContentCmd {
 }
 
 class _CmdBorrowedJob extends _ContentCmd {
-  const _CmdBorrowedJob(this.job, this.scanLength);
+  const _CmdBorrowedJob(this.job, this.scanLength, this.terms);
   final Object? Function(FushiCorpusTermsFn terms) job;
   final int scanLength;
+  final _BorrowedTerms terms;
 }
 
 // ── 词典翻阅（读引擎内容，spec docs/specs/2026-12-10-mdx-browse-mode.md §5.2）──
@@ -676,7 +677,13 @@ class _EngineOwner {
     _borrows.track<void>(returned.future);
     final Future<Object?> running =
         runIsolateWithRoots<Object?>(
-          _borrowedJobEntry(address, libraryPath, scanLength, job),
+          _borrowedJobEntry(
+            address,
+            libraryPath,
+            scanLength,
+            command.terms,
+            job,
+          ),
           debugName: kCorpusIngestIsolateName,
         ).whenComplete(() {
           try {
@@ -695,20 +702,25 @@ class _Deferred {
   final Future<Object?> result;
 }
 
-/// 作业 isolate 的入口闭包。单独一个顶层函数来造：闭包只捕获这四个可发送的值——
+/// 作业 isolate 的入口闭包。单独一个顶层函数来造：闭包只捕获这几个可发送的值——
 /// 写在 [_EngineOwner._lend] 里的话会连同那里的 `Completer` 一起进上下文，
 /// `Isolate.run` 发不过去。
 Object? Function() _borrowedJobEntry(
   int address,
   String? libraryPath,
   int scanLength,
+  _BorrowedTerms terms,
   Object? Function(FushiCorpusTermsFn terms) job,
 ) => () {
   FushidictsFfiBindings.libraryPathOverride = libraryPath;
-  return job(
-    (List<String> sentences) =>
-        FushiDictsEngine.corpusTermsAt(address, scanLength, sentences),
-  );
+  return job(switch (terms) {
+    _BorrowedTerms.corpusTerms =>
+      (List<String> sentences) =>
+          FushiDictsEngine.corpusTermsAt(address, scanLength, sentences),
+    _BorrowedTerms.lemmaCandidates =>
+      (List<String> sentences) =>
+          FushiDictsEngine.lemmaCandidatesAt(address, scanLength, sentences),
+  });
 };
 
 /// 维护 / 探测的目标不在（目录已不存在、没有记录文件、记录文件不足一个头；

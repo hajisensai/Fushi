@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v163：`media_link_ai_verdicts`——作品图谱 AI 裁决的本机缓存。纯建表、幂等；设备
 /// 本地缓存不挂外键；同一对端点只留最新一条；按裁决时刻过期清理。
 void main() {
@@ -44,19 +46,14 @@ void main() {
 
   test('v162 → v163 建表；重跑不报错不清数据；无外键', () async {
     final String path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags(); // 触发建库
-    await db.close();
+    createV182File(path);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('DROP TABLE media_link_ai_verdicts');
     raw.execute('PRAGMA user_version = 162');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     await migrated.upsertMediaLinkAiVerdicts(<MediaLinkAiVerdictsCompanion>[
       row(judgedAt: 100, related: true),
     ]);
@@ -65,7 +62,7 @@ void main() {
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     expect(tableExists(probe, 'media_link_ai_verdicts'), isTrue);
     expect(

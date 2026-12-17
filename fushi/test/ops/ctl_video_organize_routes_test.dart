@@ -274,6 +274,39 @@ void main() {
     expect(await db.getVideoEpisodeBindingOverride('ep2'), isNull);
   });
 
+  test('手动指定没变但后台改过分集绑定，整组不恢复', () async {
+    final Map<Object?, Object?> result =
+        await call(
+              'POST',
+              '$kVideoOrganizeCtlRoot/files/:uid/episode',
+              params: <String, String>{'uid': 'ep2'},
+              body: <String, Object?>{'season': 1, 'episode': 2},
+            )
+            as Map<Object?, Object?>;
+    await (db.update(
+      db.videoMetadataEpisodes,
+    )..where((tbl) => tbl.bookUid.equals('ep2'))).write(
+      const VideoMetadataEpisodesCompanion(
+        anidbMatchRating: Value<String?>('changed'),
+      ),
+    );
+    expect(
+      await restoreVideoEpisodePin(
+        db,
+        bookUid: 'ep2',
+        applied: result['applied'],
+        snapshot: result['previous'],
+      ),
+      isFalse,
+    );
+    expect(
+      (await db.getVideoMetadataEpisodesByBook('ep2')).single.anidbMatchRating,
+      'changed',
+    );
+    expect((await db.getVideoEpisodeBindingOverride('ep2'))?.episodeNumber, 2);
+    expect(await slotsOf('ep2'), <String>['S1E2']);
+  });
+
   test('撤销季集指定的读与写之间别处改了指定：新值不被旧快照盖掉（HBK-AUDIT-029）', () async {
     final Map<String, Object?> payload =
         jsonDecode(

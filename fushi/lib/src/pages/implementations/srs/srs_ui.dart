@@ -102,8 +102,9 @@ class SrsMetaLine extends StatelessWidget {
 /// - [due] 就是到期数：FSRS 牌组按存下的到期日；RWKV 牌组 = 今天结束前回忆率会降到目标保留率以下的卡（内核计数，
 ///   随作答实时重算，出卡同一口径）。以前 RWKV 那部分显示过近 30 天日均，用户 2026-11-03 拍板删掉；
 /// - [pending]：RWKV 准备中（RWKV 牌组的卡这时本就没算进计数），文字后面跟「准备中」；
-/// - [minutesLeft]：牌组按分钟计复习上限（[SrsDeckSummary.reviewMinutesLeft]）。这时 [due] 是没用满就不截的全部
-///   到期 / 合格卡（可能成千），格子改显示今天还剩的复习分钟；[due] 为 0（没有可复习的卡或已用满）照旧显示 0。
+/// - [minutesLeft]：这一层的到期数由分钟上限决定（[SrsDeckSummary.reviewMinutesLeft]，内核判定；另有更紧的次数 /
+///   卡片数上限时为 null）。这时 [due] 是没用满就不截的全部到期 / 合格卡（可能成千），格子改显示今天还剩的复习
+///   分钟；[due] 为 0（没有可复习的卡或已用满）照旧显示 0。
 @immutable
 class SrsReviewCell {
   const SrsReviewCell({

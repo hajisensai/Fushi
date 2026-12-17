@@ -101,7 +101,7 @@ function _stopFlick(){} function _stopScrollAnim(){}
 function _armDoubleTapOnDown(){}
 function _start(){ has=true; }
 function _end(x,y){ ends.push([x,y]); }
-function _cancelPendingEmptyTap(){}
+function _cancelPendingTap(){}
 function _snapPinchZoom(){} function _zoomAbout(){}
 function _startFlick(){} function _releaseVelocity(){ return 0; }
 $gestures
@@ -242,6 +242,29 @@ ev('pointerdown',{pointerType:'mouse',button:2,clientX:50,clientY:60});
 ev('pointerup',{pointerType:'mouse',button:2,clientX:50,clientY:60});
 assert.deepEqual(calls,['onMangaContextMenu:{"page":3,"group":0,"x":50,"y":60}']);
 '''),
+    );
+  });
+
+  test('桌面右键按下冻结选中的原文，点击选区外不用旧选区', () async {
+    await runJs(
+      harness('''
+ocrBox={page:3,group:0};
+const selection = {
+  rangeCount:1, isCollapsed:false, toString:()=> ' 選択した文字 ',
+  getRangeAt:()=>({getClientRects:()=>[{left:10,right:80,top:40,bottom:70}]}),
+};
+window.getSelection=()=>selection;
+ev('pointerdown',{pointerType:'mouse',button:2,clientX:50,clientY:60});
+selection.isCollapsed=true;
+ev('pointerup',{pointerType:'mouse',button:2,clientX:50,clientY:60});
+selection.isCollapsed=false;
+ev('pointerdown',{pointerType:'mouse',button:2,clientX:110,clientY:60});
+ev('pointerup',{pointerType:'mouse',button:2,clientX:110,clientY:60});
+assert.deepEqual(calls,[
+  'onMangaContextMenu:{"page":3,"group":0,"selectedText":"選択した文字","x":50,"y":60}',
+  'onMangaContextMenu:{"page":3,"group":0,"x":110,"y":60}'
+]);
+''', enableMouseTextSelection: true),
     );
   });
 

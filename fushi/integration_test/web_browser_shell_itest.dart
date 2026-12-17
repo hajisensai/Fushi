@@ -29,6 +29,8 @@ import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/pages/implementations/fushi_web_browser_page.dart';
 import 'package:fushi/src/web_browser/data/web_browser_store.dart';
 import 'package:fushi/src/web_browser/tabs/web_browser_tab.dart';
+import 'package:fushi/src/web_browser/tabs/web_browser_tabs_controller.dart'
+    show kWebBrowserMaxLiveTabs;
 import 'package:fushi/src/web_browser/web_browser_prefs.dart';
 
 import 'helpers/library_fixture.dart';
@@ -545,6 +547,42 @@ void main() {
         );
         await waitFor(() => !(active()?.loading ?? true));
         await shot('new-window-open');
+
+        // 回收后不能再用已经认领过的 windowId。直接查新 WebView 的 DOM，
+        // 避免旧标签上的地址和标题让空白页面误判通过。
+        final WebBrowserTab popup = active()!;
+        final InAppWebViewController? original = popup.controller;
+        final List<WebBrowserTab> others = <WebBrowserTab>[
+          for (int i = 0; i < kWebBrowserMaxLiveTabs; i++)
+            page().openTab(Uri.parse('$base/article?from=other$i')),
+        ];
+        expect(await waitFor(() => popup.controller == null), isTrue);
+        page().tabsController.activate(popup);
+        expect(await waitFor(() => popup.controller != null), isTrue);
+        expect(popup.controller, isNot(same(original)));
+        final InAppWebViewController rebuilt = popup.controller!;
+        final DateTime deadline = DateTime.now().add(
+          const Duration(seconds: 20),
+        );
+        bool restored = false;
+        while (DateTime.now().isBefore(deadline)) {
+          final Object? matches = await plat<dynamic>(
+            'popup content',
+            () => rebuilt.evaluateJavascript(
+              source:
+                  'location.href === "$base/article?from=open" && !!document.body && document.body.innerText.includes("from=open")',
+            ),
+          );
+          if (matches == true) {
+            restored = true;
+            break;
+          }
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        result('window.open 弹出页回收后按地址恢复内容', restored);
+        for (final WebBrowserTab other in others) {
+          page().closeTab(other);
+        }
 
         // 5. 快捷键：Ctrl+T 新标签页 / Ctrl+W 关 / Ctrl+Shift+T 重开 / Ctrl+Tab
         await focusChrome();

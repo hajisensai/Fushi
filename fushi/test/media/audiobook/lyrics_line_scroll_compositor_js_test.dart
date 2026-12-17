@@ -180,6 +180,15 @@ assert.ok(Math.abs(before - (160 + mid.x)) < 1e-6, '视觉偏移 = 新目标剩�
 anims[1].currentTime = 10;
 assert.ok(Math.abs(_lyShiftState().x - __lyricsSpringAt(before, mid.v, 0.01).x) < 1e-9);
 
+// 快速反向跳到原点，旧速度朝远离新目标方向，不应先继续前冲再折返。
+const reverse = {offset: 0};
+const beforeReverse = visualOffset(reverse);
+assert.ok(beforeReverse < 0 && _lyShiftState().v < 0);
+scrollToCenter(reverse);
+assert.ok(Math.abs(visualOffset(reverse) - beforeReverse) < 1e-6);
+assert.equal(_lyShift.v0, 0);
+assert.ok(axisValue(anims.at(-1).frames[1]) > beforeReverse);
+
 // 滚到底被钳住：只滚了 40，位移 = 视觉偏移起点，终点停在钳位处。
 scroller.pos = 0; scroller.max = 40;
 anims.length = 0;

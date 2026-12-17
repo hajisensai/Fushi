@@ -140,6 +140,22 @@ test('dict-frame：render 建 sandbox 内层，ready 后只投递一次文档', 
   eq(inner.contentWindow.posted[0].data, { __fushiDictSandboxRender: 1, html: '<p>doc</p>' });
 });
 
+test('dict-frame：中继只收已连接端口的合法明暗，文档加载前的切换不会丢', () => {
+  const w = relayWorld();
+  w.message({ __fushiDictFrame: 1, type: 'connect' }, w.parent, 'http://host.example', [w.port]);
+  w.port.onmessage({ data: { type: 'render', html: '<p>doc</p>' } });
+  w.port.onmessage({ data: { type: 'theme', theme: 'dark' } });
+  const src = w.inner.contentWindow;
+  w.message({ __fushiDictSandbox: 1, type: 'ready' }, src, 'null');
+  w.inner.listeners.load();
+  eq(src.posted.at(-1).data, { __fushiDictTheme: 1, theme: 'dark' });
+  w.port.onmessage({ data: { type: 'theme', theme: 'light', extra: 1 } });
+  w.port.onmessage({ data: { type: 'theme', theme: 'auto' } });
+  w.message({ type: 'theme', theme: 'dark' }, w.parent);
+  eq(src.posted.at(-1).data, { __fushiDictTheme: 1, theme: 'light' });
+  assert.equal(src.posted.length, 3);
+});
+
 test('dict-frame：内层消息按白名单逐字段重建后转给 port', () => {
   const w = connectedRelay();
   const src = w.inner.contentWindow;
@@ -182,7 +198,7 @@ test('dict-frame：渲染后超过两次 load（被导航走）就拆掉内层',
 
 // ---------------------------------------------------------------- popup.js
 
-const POPUP = fs.readFileSync(path.join(__dirname, 'vendor', 'popup.js'), 'utf8');
+const { popupSource: POPUP, popupBridgeSource } = require('./scripts/popup-source-fixture.js');
 const SLICE_START = "const FUSHI_BRIDGE_LOCKED = 'fushi-bridge-locked-v1';";
 const SLICE_END = '// 把文本节点里的裸 URL 换成 <a>';
 
@@ -269,7 +285,9 @@ function popupWorld({ chrome, lockReply = null } = {}) {
     isDangerousDictUrl: () => false,
   };
   vm.createContext(ctx);
-  vm.runInContext(POPUP.slice(start, end), ctx);
+  // 与扩展生产环境相同，先装 dict-media.js 中唯一的明暗改写器。
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'vendor', 'dict-media.js'), 'utf8'), ctx);
+  vm.runInContext(popupBridgeSource + POPUP.slice(start, end), ctx);
   // 沙箱 link 消息按 entry://<键> 回查（BUG-6136）：真实解析函数在 popup.js 主文档链接那段。
   vm.runInContext(POPUP.match(/function dictEntryLinkTarget\(href\) \{[\s\S]*?\n\}/)[0], ctx);
   return { ctx, calls, posted, channels, wrapper, staticNode,
@@ -380,6 +398,30 @@ test('popup.js（app 内 srcdoc 沙箱）：桥锁定后挂 frame，静态副本
   send({ value: 139, viewport: true });
   assert.equal(frame.hasAttribute('data-viewport'), true);
   assert.equal(frame.style.height, '480px');
+});
+
+// 沙箱段落须自洽（本文件按 SLICE_START ～ SLICE_END 截出来单独执行）：词典翻阅的整条阅读
+// 状态下，沙箱文档带呈现标记、frame 回报的宽度与锚点都在段内处理；父页面问锚点只经 frame
+// 随 articleReady 交来的 port，不对不透明源的 frame 用 window.postMessage 广播。
+test('popup.js（app 内 srcdoc 沙箱）：整条阅读状态下挂载、宽度与锚点回报只在沙箱段内处理', async () => {
+  const w = popupWorld({ lockReply: 'fushi-bridge-locked-v1' });
+  w.ctx.window.__fushiArticle = { dictionary: 'NLT', vertical: true, scale: 1, emptyLabel: '' };
+  w.ctx.window.__fushiArticlePendingAnchor = 'mk1';
+  w.mount('<p>語</p><script>draw()</script>');
+  await flush();
+  const frame = w.wrapper.children[1];
+  assert.equal(frame.tag, 'iframe');
+  assert.match(frame.srcdoc, /^<!doctype html><html[^>]*data-fushi-article="vertical"/);
+  const onMessage = vm.runInContext('__dictSandboxOnMessage', w.ctx);
+  const send = (data, ports) => onMessage({
+    data: { __fushiDictSandbox: 1, ...data }, origin: 'null', source: frame.contentWindow, ports,
+  });
+  send({ type: 'width', value: 1700 });
+  assert.equal(frame.style.width, '1700px');
+  const port = { sent: [], postMessage(d) { this.sent.push(d); } };
+  send({ type: 'articleReady' }, [port]);
+  eq(port.sent, [{ type: 'fushi-article-anchor', id: 'mk1' }], '经 frame 交来的 port 问锚点');
+  eq(w.posted, [], '不对沙箱 frame 用 window.postMessage');
 });
 
 test('popup.js（非扩展 / 非 chrome-extension 地址）：仍走原生桥锁定路径', async () => {

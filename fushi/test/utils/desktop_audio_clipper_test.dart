@@ -1456,6 +1456,11 @@ void main() {
             backend: backend,
             stallTimeout: const Duration(milliseconds: 200),
           );
+      expect(
+        backend.elapsedAtExit,
+        const Duration(milliseconds: 800),
+        reason: '总耗时远超卡死判据（200 ms），以证明判据不是总时长',
+      );
       expect(backend.processes.single.killed, isEmpty);
       expect(result.failure, isNull);
       expect(result.written.keys.toSet(), <int>{0, 1});
@@ -1577,9 +1582,18 @@ void main() {
       final String ff = resolveFfmpegExecutable();
       // 30 s 的片子按 1 倍速读（-readrate 1 模拟慢读），完整跑要 ~30 s。
       final String mkv = await _muxSrtTracksMkv(ff, dir, seconds: 30);
-      final _ReadrateCliBackend backend = _ReadrateCliBackend(ff);
-      final Completer<void> cancel = Completer<void>();
-      final Stopwatch sw = Stopwatch()..start();
+      // 以实际进度同步取消。墙钟延迟无法保证进程已经启动，也不能保证尚未结束。
+      final Completer<void> cancel = Completer<void>.sync();
+      final Stopwatch sw = Stopwatch();
+      Duration? firstProgress;
+      final _ReadrateCliBackend backend = _ReadrateCliBackend(ff, (
+        Duration at,
+      ) {
+        if (cancel.isCompleted) return;
+        firstProgress = at;
+        sw.start();
+        cancel.complete();
+      });
       final Future<EmbeddedSubtitleExtractResult> pending =
           extractEmbeddedSubtitlesViaFfmpeg(
             inputPath: mkv,
@@ -1587,10 +1601,11 @@ void main() {
             backend: backend,
             cancel: cancel.future,
           );
-      await Future<void>.delayed(const Duration(seconds: 1));
-      cancel.complete();
       final EmbeddedSubtitleExtractResult result = await pending;
       sw.stop();
+      expect(firstProgress, isNotNull, reason: '必须先收到真实的进度事件');
+      expect(firstProgress!, greaterThan(Duration.zero));
+      expect(firstProgress!, lessThan(const Duration(seconds: 30)));
 
       expect(result.failure, EmbeddedSubtitleExtractFailure.cancelled);
       expect(result.written, isEmpty);
@@ -2103,6 +2118,7 @@ class _ScriptedWatchedBackend
 
   final _FakeFfmpegScript script;
   final List<List<String>> calls = <List<String>>[];
+  Duration? elapsedAtExit;
   final List<_FakeFfmpegProcess> processes = <_FakeFfmpegProcess>[];
   int plainRunCount = 0;
 
@@ -2136,6 +2152,7 @@ class _ScriptedWatchedBackend
           executable: 'fake-ffmpeg',
           clock: () => DateTime.utc(2026).add(time.elapsed),
         ).then<void>((ffmpeg.FfmpegRunResult value) {
+          elapsedAtExit = time.elapsed;
           completed = value;
         }),
       );
@@ -2172,7 +2189,9 @@ class _ScriptedWatchedBackend
 /// 真 ffmpeg 的观察式运行，只是在 `-i` 前插 `-readrate 1`（按 1 倍速读，模拟慢读），
 /// 让取消测试有一个确实在读文件的长进程可杀。
 class _ReadrateCliBackend implements ffmpeg.FfmpegBackend, FfmpegWatchedRunner {
-  const _ReadrateCliBackend(this.executable);
+  const _ReadrateCliBackend(this.executable, this.onProgress);
+
+  final void Function(Duration) onProgress;
 
   final String executable;
 
@@ -2188,7 +2207,18 @@ class _ReadrateCliBackend implements ffmpeg.FfmpegBackend, FfmpegWatchedRunner {
       '1',
       ...args.sublist(i),
     ];
-    return runFfmpegWatchedProcess(executable, slowed, watch);
+    return runFfmpegWatchedProcess(
+      executable,
+      slowed,
+      FfmpegWatch(
+        stallTimeout: watch.stallTimeout,
+        cancel: watch.cancel,
+        onProgress: (Duration at) {
+          watch.onProgress?.call(at);
+          onProgress(at);
+        },
+      ),
+    );
   }
 
   @override

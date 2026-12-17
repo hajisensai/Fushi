@@ -4,6 +4,7 @@ class _HostRemoteLookupService
     implements
         FushiRemoteLookupService,
         FushiRemoteAudioListService,
+        FushiRemoteLemmaService,
         FushiRemoteMiningService,
         FushiRemoteMiningTargetService,
         FushiRemoteDuplicatePolicyService,
@@ -26,6 +27,11 @@ class _HostRemoteLookupService
         ? _host.hostMiningAnkiRepository
         : _assembly.hostMiningRepositoryForView(view);
   }
+
+  /// 浏览器扩展弹窗的变形匹配：本机词典引擎代算（与 app 内弹窗同一份 [lemmaTokensFor]）。
+  @override
+  Future<List<List<LemmaToken>>?> lemmaTokens(List<String> texts) =>
+      lemmaTokensFor(texts);
 
   @override
   Future<RemoteMineResult> mineEntry({
@@ -324,6 +330,14 @@ class _HostRemoteLookupService
 
   @override
   void recordHistory(DictionarySearchResult result) {
+    // spec 2026-12-11「实现契约 B」：对端（浏览器扩展）请求记历史 = 那边的用户查了这个词。对端弹窗开了多久这边
+    // 不知道，停留记 0；对端是网页阅读，来源记「别的入口」。
+    unawaited(
+      LookupEventRecorder.instance.recordInstant(
+        source: SrsLookupSource.other,
+        result: result,
+      ),
+    );
     _assembly._mediaHistory.addToSearchHistory(
       historyKey: DictionaryMediaType.instance.uniqueKey,
       searchTerm: result.searchTerm,

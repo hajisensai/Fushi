@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -8,6 +9,32 @@ import 'package:fushi/src/utils/misc/present_watchdog.dart';
 /// 与取证/marker 的读写。
 void main() {
   group('PresentWatchdog 触发逻辑', () {
+    for (final bool stalled in <bool>[true, false]) {
+      testWidgets(stalled ? '初始化完成但首帧卡住，只重启一次且迟到首帧不清标记' : '首帧如期光栅化，清标记且不重启', (
+        WidgetTester tester,
+      ) async {
+        final Completer<void> firstFrame = Completer<void>();
+        int restarts = 0;
+        int clears = 0;
+        final PresentWatchdog watchdog = PresentWatchdog(
+          timeout: const Duration(seconds: 30),
+          isFirstFrameRasterized: () => firstFrame.isCompleted,
+          onStall: () => restarts++,
+        );
+        watchdog.watchFirstFrame(firstFrame.future, () => clears++);
+        await tester.pump(const Duration(seconds: 1));
+        expect(clears, 0);
+        if (!stalled) firstFrame.complete();
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 31));
+        expect(restarts, stalled ? 1 : 0);
+        if (stalled) firstFrame.complete();
+        await tester.pump(const Duration(seconds: 31));
+        expect(restarts, stalled ? 1 : 0);
+        expect(clears, stalled ? 0 : 1);
+      });
+    }
+
     test('超时后首帧仍未 rasterize → onStall 恰好一次', () {
       void Function()? fired;
       int stalls = 0;

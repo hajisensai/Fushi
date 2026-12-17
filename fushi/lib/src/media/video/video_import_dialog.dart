@@ -1,4 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:drift/drift.dart' show Value;
@@ -25,11 +28,15 @@ import 'package:fushi_engine/media/video/video_local_files.dart'
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
 import 'package:fushi_engine/media/video/scraper/cover_meta_store.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
+import 'package:fushi/src/media/video/video_playback_remote.dart'
+    show videoPlaybackRemotes;
 import 'package:fushi/src/media/video/video_subtitle_attach.dart';
 import 'package:fushi/src/media/video/web_video_bridge.dart'
     show shouldOpenInWebVideoPlayer;
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import 'package:fushi_engine/stats/stat_facts.dart' show StatFactsService;
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
@@ -188,6 +195,7 @@ class StreamVideoUrlImporter {
     String? subtitleUrl,
     String? referer,
     String? userAgent,
+    void Function(Map<String, Object?> receipt)? onCreated,
   }) async {
     if (!isPlayableStreamUrl(url)) {
       throw ArgumentError.value(url, 'url', 'not an http(s) stream url');
@@ -268,6 +276,19 @@ class StreamVideoUrlImporter {
               ),
             ],
             atomicity: VideoAdmissionAtomicity.allOrNothing,
+            // 只有准入在写事务里确认确实由本次新增，才签发撤销凭据。
+            // 若另一个写手抢先创建，准入结果是 reused，不会获得凭据。
+            alongside: onCreated == null
+                ? null
+                : (List<VideoAdmissionOutcome> outcomes) async {
+                    final VideoAdmitted item = outcomes.single.admittedOrThrow;
+                    if (!item.isNew) return;
+                    final VideoBookRow? row = await repo.getByBookUid(
+                      item.bookUid,
+                    );
+                    if (row == null) return;
+                    onCreated(await videoCreationReceipt(repo.database, row));
+                  },
           )).single.admittedOrThrow;
       bookUid = admitted.bookUid;
       created = admitted.isNew;
@@ -313,6 +334,164 @@ class StreamVideoUrlImporter {
     await repo.updateStreamSpec(bookUid, after);
     return (title: row.title, specUpdate: (before: before, after: after));
   });
+
+  /// 由实际新建行的事务签发。URL 与本地导入共用同一版本和播放状态判据。
+  static Future<Map<String, Object?>> videoCreationReceipt(
+    FushiDatabase db,
+    VideoBookRow row,
+  ) async {
+    final VideoScrapeJournalCursor cursor = await db
+        .videoScrapePresentationJournalCursor();
+    return <String, Object?>{
+      'epoch': cursor.epoch,
+      'seq': cursor.seq,
+      'digest': _creationDigest(row, cursor),
+    };
+  }
+
+  /// 只在账本里保存摘要，绑定入库行的全部列和当时的日志游标，不泄露请求头。
+  static String _creationDigest(
+    VideoBookRow row,
+    VideoScrapeJournalCursor cursor,
+  ) {
+    final String encoded = jsonEncode(
+      <Object?>[cursor.epoch, cursor.seq, row.toJson()],
+      toEncodable: (Object? value) => switch (value) {
+        StoredPath path => path.encode(),
+        StoredSubtitleSource source => source.encode(),
+        _ => throw ArgumentError('无法校验 URL 视频行'),
+      },
+    );
+    return sha256.convert(utf8.encode(encoded)).toString();
+  }
+
+  /// URL 新建撤销仅限本次新增、未播放、未改动的单条库记录。
+  /// 与导入一样先拿维护和封面门再入事务。日志缺失或被裁剪时不猜测身份。
+  /// 不调通用删除路由，不扩展关联文件，不做磁盘删除、整库压缩或跨端删除。
+  Future<bool> revertCreationIfCurrent(String uid, Object? receipt) =>
+      withVideoCreationLock(
+        repo.database,
+        <String>[uid],
+        () => repo.database.transaction(
+          () => revertVideoCreationInTransaction(uid, receipt, local: false),
+        ),
+      );
+
+  /// 先等最后一拍进度，再依次取得维护和封面锁。批量撤销只拿一次锁，在内部开主库事务。
+  static Future<bool> withVideoCreationLock(
+    FushiDatabase db,
+    Iterable<String> uids,
+    Future<bool> Function() body,
+  ) async {
+    if (uids.isEmpty) return body();
+    final VideoProgressStore progress = VideoProgressStore.of(db);
+    for (final String uid in uids) {
+      await progress.flush(VideoProgressKey(uid));
+    }
+    final VideoScrapeOperationLease? lease =
+        VideoScrapeOperationGate.tryEnterOperation();
+    if (lease == null) return false;
+    try {
+      return await VideoCoverMutationGate.runExclusive(body);
+    } finally {
+      lease.release();
+    }
+  }
+
+  /// 仅在 [withVideoCreationLock] 下的主库事务中执行；检查和单行删除不可拆开。
+  Future<bool> revertVideoCreationInTransaction(
+    String uid,
+    Object? receipt, {
+    required bool local,
+    int? sourceId,
+  }) async {
+    final FushiDatabase db = repo.database;
+    final VideoProgressStore progress = VideoProgressStore.of(db);
+    if (receipt is! Map ||
+        receipt['epoch'] is! int ||
+        receipt['seq'] is! int ||
+        receipt['digest'] is! String) {
+      return false;
+    }
+    final VideoScrapeJournalCursor cursor = VideoScrapeJournalCursor(
+      epoch: receipt['epoch'] as int,
+      seq: receipt['seq'] as int,
+    );
+    final VideoBookRow? row = await repo.getByBookUid(uid);
+    final String? url = row?.videoPath?.encode();
+    if (row == null ||
+        url == null ||
+        (local
+            ? isPlayableStreamUrl(url)
+            : !isPlayableStreamUrl(url) || streamVideoBookUid(url) != uid) ||
+        row.localAddedAt == null ||
+        row.playlistJson != null ||
+        row.sourceId != sourceId ||
+        row.completedAt != null ||
+        row.lastPlayedAt != null ||
+        row.lastPositionMs != 0 ||
+        _creationDigest(row, cursor) != receipt['digest']) {
+      return false;
+    }
+    final VideoBookRowChanges? changes = await db.readVideoBookRowChanges(
+      cursor,
+    );
+    if (changes == null ||
+        cursor.seq > changes.cursor.seq ||
+        changes.bookUids.contains(uid)) {
+      return false;
+    }
+    // 刮削资料、图组、季集绑定也属于用户此后可能补充的内容。
+    final VideoScrapePresentationDelta? metadata = await db
+        .readVideoScrapePresentationDelta(cursor);
+    if (metadata == null ||
+        metadata.bookUids.contains(uid) ||
+        await db.getVideoEpisodeBindingOverride(uid) != null ||
+        (await db.getVideoCollectionSectionOverrides(<String>[
+          uid,
+        ])).isNotEmpty ||
+        (await db.getTagsForVideoBook(uid)).isNotEmpty ||
+        (await (db.select(db.mediaCollectionItems)
+                  ..where((t) => t.entryKey.equals(uid))
+                  ..limit(1))
+                .get())
+            .isNotEmpty ||
+        (await (db.select(db.collectionRelations)
+                  ..where((t) => t.bookUid.equals(uid))
+                  ..limit(1))
+                .get())
+            .isNotEmpty ||
+        (await (db.select(db.collectionRelations)
+                  ..where((t) => t.targetBookUid.equals(uid))
+                  ..limit(1))
+                .get())
+            .isNotEmpty ||
+        (await (db.select(db.videoPlaybackSettings)
+                  ..where((t) => t.videoUid.equals(uid))
+                  ..limit(1))
+                .get())
+            .isNotEmpty ||
+        // 新建视频的触发器会补一行全零进度；只有实际进度或写入戳
+        // 才算发生过播放 / 用户操作，同 uid 遗留的远端进度也要保留。
+        (await progress.readMany(<String>[uid])).values.any(
+          (VideoProgress p) =>
+              p.positionMs != 0 ||
+              p.positionAt != 0 ||
+              p.playedAt != null ||
+              p.durationMs != null ||
+              p.completedAt != null ||
+              p.completedStampAt != 0,
+        ) ||
+        await StatFactsService.of(db).hasRecordedVideoWatch(uid) ||
+        videoPlaybackRemotes.current.value?.snapshot()?.bookUid == uid) {
+      return false;
+    }
+    // 只撤销这一行。使用稳定主键，无资产回收或用户磁盘操作。
+    final int removed = await (db.delete(
+      db.videoBooks,
+    )..where((t) => t.bookUid.equals(uid))).go();
+    return removed == 1;
+  }
 
   /// 撤销复用时并进的流规格：那一行还在、流规格仍是 [update] 的 `after` 时还原成
   /// `before`，返回 true；行已删或之后被别处改过返回 false（撤销记 superseded，不覆盖

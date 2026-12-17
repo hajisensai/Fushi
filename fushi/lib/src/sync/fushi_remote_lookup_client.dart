@@ -375,6 +375,21 @@ class FushiRemoteLookupClient {
     };
   }
 
+  /// 查词结果来自对端时，弹窗「内容内搜索」的变形匹配问**对端**的词典引擎
+  /// （`/api/lookup/lemmas`）：本机可能一部词典都没装。老 host 没这个端点 / 全部不可达 /
+  /// 回包不对时返回 null（弹窗退回子串匹配）；凭据被拒照传输层惯例抛出，由桥记日志。
+  Future<List<List<LemmaToken>>?> lemmaTokens(List<String> texts) async {
+    if (texts.isEmpty) return const <List<LemmaToken>>[];
+    final InterconnectPostOutcome outcome = await _postLookup(
+      path: '/api/lookup/lemmas',
+      body: <String, dynamic>{'texts': texts},
+    );
+    final Map<String, dynamic>? json = outcome.json;
+    if (json == null || json['type'] != 'lemmaTokens') return null;
+    final List<List<LemmaToken>>? tokens = lemmaTokensFromJson(json['tokens']);
+    return tokens != null && tokens.length == texts.length ? tokens : null;
+  }
+
   /// 远端词典媒体文件（外字 / 音调图 / 词典脚本，`/api/lookup/dictionary/media`）。
   /// 路径先在本端按与 host 同一判据（[safeDictionaryMediaPath]）收紧，越级的请求根本
   /// 不发出去；回包超过 [kRemoteDictionaryMediaMaxBytes] 视为无效。

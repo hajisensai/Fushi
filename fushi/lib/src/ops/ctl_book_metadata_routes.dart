@@ -253,7 +253,9 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
               for (final BookMetadataField f in fields) f.name,
             ],
             'applied': <String>[
-              for (final BookMetadataField f in result.applied) f.name,
+              // 保持原有字段顺序，不让事务内的写入顺序改变回包。
+              for (final BookMetadataField f in BookMetadataField.values)
+                if (result.applied.contains(f)) f.name,
             ],
             'before': result.before.toJson(),
             'after': result.after.toJson(),
@@ -302,7 +304,7 @@ List<CtlRoute> buildBookMetadataCtlRoutes(OpContext context) {
           return <String, Object?>{
             'collectionId': collectionId,
             ...result.toJson(),
-            if (!dryRun) ...await _undoState(app(), result.snapshots),
+            if (!dryRun) ..._undoState(result.snapshots),
           };
         } finally {
           service.close();
@@ -358,38 +360,33 @@ Future<Map<String, Object?>> _removeArt(
   );
   final List<BookArtSnapshot> snapshots = <BookArtSnapshot>[];
   for (final String key in bookKeys) {
-    if (!store.hasCover(key) && store.recordFor(key) == null) continue;
-    snapshots.add(await store.snapshot(key));
-    if (reject) {
-      await store.rejectCover(key);
-    } else {
-      await store.remove(key);
-    }
+    await store.updateBooks(<String>[key], () async {
+      if (!store.hasCover(key) && store.recordFor(key) == null) return;
+      final BookArtSnapshot before = await store.snapshot(key);
+      if (reject) {
+        await store.rejectCover(key);
+      } else {
+        await store.remove(key);
+      }
+      snapshots.add(before.withWritten(await store.fingerprint(key)));
+    });
   }
   invalidate();
   return <String, Object?>{
     'removed': <String>[for (final BookArtSnapshot s in snapshots) s.bookKey],
-    ...await _undoState(app, snapshots),
+    ..._undoState(snapshots),
   };
 }
 
 /// 撤销载荷：执行前快照 + 执行后各书刮削层指纹（撤销前比对，之后被改过就 superseded）。
-Future<Map<String, Object?>> _undoState(
-  AppModel app,
-  List<BookArtSnapshot> snapshots,
-) async {
-  final BookArtStore store = BookArtStore.of(
-    app.thumbnailsDirectory,
-    database: app.database,
-  );
+Map<String, Object?> _undoState(List<BookArtSnapshot> snapshots) {
   return <String, Object?>{
     'undo': <String, Object?>{
       'snapshots': <Map<String, Object?>>[
         for (final BookArtSnapshot s in snapshots) s.toJson(),
       ],
       'after': <String, Object?>{
-        for (final BookArtSnapshot s in snapshots)
-          s.bookKey: await store.fingerprint(s.bookKey),
+        for (final BookArtSnapshot s in snapshots) s.bookKey: s.written,
       },
     },
   };

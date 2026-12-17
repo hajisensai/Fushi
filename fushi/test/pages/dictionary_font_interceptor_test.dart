@@ -529,7 +529,11 @@ void main() {
       expect(src, contains('dictionaryFontCustomSchemeResponse('));
       expect(
         src,
-        contains('if (html == null && mounted) widget.onRenderError'),
+        matches(
+          RegExp(
+            r'if \(html == null && mounted\)\s*\{?\s*widget\.host\.layout\?\.onRenderError\?\.call\(\)',
+          ),
+        ),
         reason: '空文档加载成功不触发 onReceivedError，必须显式报渲染失败',
       );
       expect(

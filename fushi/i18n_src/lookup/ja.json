@@ -26,7 +26,7 @@
   "lookup_dictionary_servers_none_paired": "使用していません · Fushi サーバーとペアリングしてください",
   "lookup_dictionary_servers_one_in_use": "$name を使用中",
   "lookup_dictionary_unified_style": "辞書スタイルを統一",
-  "lookup_dictionary_unified_style_hint": "インポートした辞書のタグ、ハイライト、枠線を現在のアクセントカラー（Material）で塗り直します。オフにすると各辞書の元の色のままになります。",
+  "lookup_dictionary_unified_style_hint": "インポートした辞書のタグ、ハイライト、枠線を現在のアクセントカラー（Fushi）で塗り直します。オフにすると各辞書の元の色のままになります。",
   "lookup_history_dictionary_count": "${count} 個の辞書で見つかりました",
   "lookup_history_favorite": "お気に入りに追加",
   "lookup_history_more": "その他",

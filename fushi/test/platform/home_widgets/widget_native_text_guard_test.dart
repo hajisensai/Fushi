@@ -193,4 +193,26 @@ void main() {
       );
     }
   });
+
+  test('Android appends profile only to the actions Dart accepts with one', () {
+    // 两边各有一份「哪些落点可以带配置」：对不上时固定配置小组件的点击会被 Dart
+    // 整条丢弃（Kotlin 多了）或打开到激活配置（Kotlin 少了）。
+    final String kotlin = File('$androidDir/WidgetLinks.kt').readAsStringSync();
+    final RegExpMatch? decl = RegExp(
+      r'PROFILE_SCOPED_ACTIONS[^=]*=\s*setOf\(([^)]*)\)',
+    ).firstMatch(kotlin);
+    expect(decl, isNotNull, reason: 'WidgetLinks.PROFILE_SCOPED_ACTIONS');
+    final Set<String> android = <String>{
+      for (final RegExpMatch m in RegExp(
+        r'"([^"]+)"',
+      ).allMatches(decl!.group(1)!))
+        m.group(1)!,
+    };
+    expect(android, kProfileScopedWidgetActions);
+    expect(
+      File('$androidDir/WidgetCommon.kt').readAsStringSync(),
+      contains('in WidgetLinks.PROFILE_SCOPED_ACTIONS'),
+      reason: 'openLink 按登记表决定是否追加 profile',
+    );
+  });
 }

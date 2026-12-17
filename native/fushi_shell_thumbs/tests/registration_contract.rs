@@ -107,10 +107,11 @@ fn locked_handler_is_set_aside_before_files_are_copied() {
 
 #[test]
 fn release_workflow_bundles_both_artifacts_beside_their_dependencies() {
-    let wf = repo_file(".github/workflows/release-desktop.yml");
+    // Windows 打包与签名只写在复用构建里（release-desktop / build-multiplatform 都调它）。
+    let wf = repo_file(".github/workflows/_build-windows.yml");
     let step = &wf[wf
         .find("- name: Build and bundle fushi_shell_thumbs")
-        .expect("release-desktop.yml bundles fushi_shell_thumbs")..];
+        .expect("_build-windows.yml bundles fushi_shell_thumbs")..];
     assert!(step.contains("native/fushi_shell_thumbs/build_windows_dll.ps1 -InstallDirectory"));
     for name in [
         "'fushi_shell_thumbs.dll'",

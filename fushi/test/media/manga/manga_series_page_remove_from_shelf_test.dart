@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -24,10 +25,10 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart' as raw;
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/pump_until_state.dart';
-import '../../helpers/real_until.dart';
 
 /// 作品页「移出漫画书架」（用户 2026-09-13：加入书架应可取消，取消并删除这本
 /// 书）：在库态按钮变成「移出」，确认后 DB 行 + 解压目录（含已下载章节）+ 章节
@@ -163,15 +164,17 @@ Future<void> _writeDownloadedChapter(String bookDir, String chapterKey) async {
   );
 }
 
-Future<void> _pumpUntil(WidgetTester tester, Finder finder) => untilRealAsync(
-  () async {
-    if (finder.evaluate().isNotEmpty) return true;
-    await tester.pump();
-    return finder.evaluate().isNotEmpty;
-  },
-  what: 'finder 出现',
-  interval: const Duration(milliseconds: 20),
-);
+// 页面发起的读盘和数据库事务在 runAsync 里运行。逐帧推进弹窗动画，
+// 控件入树后还要等命中测试通过，不能只等文字出现。
+Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
+  await pumpUntilFound(tester, finder, step: const Duration(milliseconds: 16));
+}
+
+Future<void> _tapReady(WidgetTester tester, Finder finder) async {
+  final Finder target = finder.hitTestable();
+  await _pumpUntil(tester, target);
+  await tester.tap(target);
+}
 
 void main() {
   late Directory root;
@@ -209,6 +212,95 @@ void main() {
     EpubStorage.debugBaseDirectoryOverride = null;
     await db.close();
     if (root.existsSync()) root.deleteSync(recursive: true);
+  });
+
+  test('最终侧车写出后、删行前，另一连接不能抢到 WAL 写锁', () async {
+    final String path = p.join(root.path, 'shelf.db');
+    final FushiDatabase disk = FushiDatabase.atFile(path);
+    try {
+      final OnlineMangaLibraryService shelf = OnlineMangaLibraryService(
+        database: disk,
+        rootDirectory: Directory(p.join(root.path, 'disk-books')),
+        adapter: _FakeAdapter(),
+      );
+      final EpubBookRow row = await shelf.add(_entry());
+      final raw.Database other = raw.sqlite3.open(path);
+      try {
+        other.execute('PRAGMA busy_timeout = 0');
+        expect(other.select('PRAGMA journal_mode').single.values.single, 'wal');
+        final int count = await removeOnlineMangaKeepingDownloads(
+          disk,
+          row.bookKey,
+          () async {
+            expect(
+              () => other.execute('BEGIN IMMEDIATE'),
+              throwsA(
+                isA<raw.SqliteException>().having(
+                  (raw.SqliteException error) => error.resultCode,
+                  'SQLITE_BUSY',
+                  5,
+                ),
+              ),
+            );
+            return disk.deleteEpubBook(row.bookKey, tombstone: true);
+          },
+        );
+        expect(count, 1);
+        other.execute('BEGIN IMMEDIATE');
+        other.execute('ROLLBACK');
+      } finally {
+        other.close();
+      }
+    } finally {
+      await disk.close();
+    }
+  });
+
+  test('移出期间排队的后台刷新不得覆盖保留下载的最终侧车', () async {
+    final OnlineMangaLibraryEntry entry = _entry();
+    final EpubBookRow row = await library.add(entry);
+    final String dir = rootRegistry.localPathOrEmpty(row.extractDir);
+    final Completer<void> ready = Completer<void>();
+    final Completer<void> release = Completer<void>();
+    await library.setSubscription(
+      bookKey: row.bookKey,
+      entry: entry,
+      subscribed: true,
+      autoDownload: false,
+    );
+    final Future<int> removal = removeOnlineMangaKeepingDownloads(
+      db,
+      row.bookKey,
+      () async {
+        ready.complete();
+        await release.future;
+        return db.deleteEpubBook(row.bookKey, tombstone: true);
+      },
+    );
+    await Future.any<void>(<Future<void>>[
+      ready.future,
+      removal.then<void>((int _) {
+        if (!ready.isCompleted) fail('移出时未调用删行回调');
+      }),
+    ]);
+    final Future<OnlineMangaLibraryEntry?> refresh = library.refresh(
+      bookKey: row.bookKey,
+      existing: entry,
+      series: entry.series,
+      chapters: entry.chapters.reversed.toList(),
+    );
+    final Future<void> queued = writeOnlineMangaShelfSidecar(db, row.bookKey);
+    release.complete();
+    expect(await removal, 1);
+    await refresh;
+    await queued;
+    expect(await db.getEpubBook(row.bookKey), isNull);
+    final OnlineMangaShelfSidecar? latest = await OnlineMangaShelfSidecar.read(
+      dir,
+    );
+    expect(latest!.entry.subscribed, isTrue);
+    expect(latest.entry.chapters.first.key, entry.chapters.first.key);
+    expect(latest.uid, row.uid);
   });
 
   testWidgets('在库态按钮是「移出」；确认后书、下载目录、章节状态一起删，页面退回未入库', (
@@ -254,7 +346,10 @@ void main() {
       find.byKey(const ValueKey<String>('manga_chapter_download_downloaded')),
       findsOneWidget,
     );
-    expect(await db.getMangaChapterStates(bookUid), isNotEmpty);
+    // 刷新事务横跨侧车文件 IO；不能在没有推进真实事件循环的 fake zone 里排队查库。
+    await tester.runAsync(() async {
+      expect(await db.getMangaChapterStates(bookUid), isNotEmpty);
+    });
     expect(
       find.byKey(const ValueKey<String>('manga_series_remove_from_bookshelf')),
       findsOneWidget,
@@ -266,7 +361,8 @@ void main() {
     );
 
     await tester.runAsync(() async {
-      await tester.tap(
+      await _tapReady(
+        tester,
         find.byKey(
           const ValueKey<String>('manga_series_remove_from_bookshelf'),
         ),
@@ -274,23 +370,26 @@ void main() {
       // 与书架长按删除同一个确认框：披露 + 「删除」。「保留已下载章节」默认勾上，
       // 这条用例验「连目录一起删」，先取消勾选。
       await _pumpUntil(tester, find.text(t.dialog_delete));
-      await tester.tap(
+      await _tapReady(
+        tester,
         find.byKey(const ValueKey<String>('delete-keep-downloads')),
       );
       await tester.pump();
-      await tester.tap(find.text(t.dialog_delete));
+      await _tapReady(tester, find.text(t.dialog_delete));
       await _pumpUntil(
         tester,
         find.byKey(const ValueKey<String>('manga_series_add_to_bookshelf')),
       );
     });
 
-    expect(await db.getEpubBook(bookKey), isNull, reason: 'DB 行已删');
-    expect(
-      await db.getMangaChapterStates(bookUid),
-      isEmpty,
-      reason: '章节状态随书级联删',
-    );
+    await tester.runAsync(() async {
+      expect(await db.getEpubBook(bookKey), isNull, reason: 'DB 行已删');
+      expect(
+        await db.getMangaChapterStates(bookUid),
+        isEmpty,
+        reason: '章节状态随书级联删',
+      );
+    });
     expect(
       Directory(extractDir).existsSync(),
       isFalse,
@@ -337,7 +436,8 @@ void main() {
           const ValueKey<String>('manga_series_remove_from_bookshelf'),
         ),
       );
-      await tester.tap(
+      await _tapReady(
+        tester,
         find.byKey(
           const ValueKey<String>('manga_series_remove_from_bookshelf'),
         ),
@@ -346,14 +446,16 @@ void main() {
         tester,
         find.byKey(const ValueKey<String>('delete-keep-downloads')),
       );
-      await tester.tap(find.text(t.dialog_delete));
+      await _tapReady(tester, find.text(t.dialog_delete));
       await _pumpUntil(
         tester,
         find.byKey(const ValueKey<String>('manga_series_add_to_bookshelf')),
       );
     });
 
-    expect(await db.getEpubBook(bookKey), isNull, reason: '书架行已删');
+    await tester.runAsync(() async {
+      expect(await db.getEpubBook(bookKey), isNull, reason: '书架行已删');
+    });
     expect(
       p.isWithin(p.join(root.path, 'anime_downloads', 'content'), extractDir),
       isTrue,
@@ -399,13 +501,20 @@ void main() {
           const ValueKey<String>('manga_series_remove_from_bookshelf'),
         ),
       );
-      await tester.tap(
+      await _tapReady(
+        tester,
         find.byKey(
           const ValueKey<String>('manga_series_remove_from_bookshelf'),
         ),
       );
       await _pumpUntil(tester, find.text(t.dialog_cancel));
-      await tester.tap(find.text(t.dialog_cancel));
+      await _tapReady(tester, find.text(t.dialog_cancel));
+      // 取消不会等待进页时的自动刷新，写侧车结束后才能释放临时目录。
+      await pumpUntilGone(
+        tester,
+        find.byKey(const ValueKey<String>('manga_series_refreshing')),
+        step: const Duration(milliseconds: 16),
+      );
       // 取消 = 关弹窗：等弹窗真的关了（关闭动画走 fake 时钟），再断言书还在、按钮还在。
       await pumpUntilGone(
         tester,
@@ -413,7 +522,9 @@ void main() {
         step: const Duration(milliseconds: 50),
       );
     });
-    expect(await db.getEpubBook(bookKey), isNotNull);
+    await tester.runAsync(() async {
+      expect(await db.getEpubBook(bookKey), isNotNull);
+    });
     expect(
       find.byKey(const ValueKey<String>('manga_series_remove_from_bookshelf')),
       findsOneWidget,

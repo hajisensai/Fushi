@@ -59,6 +59,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'
 import 'package:fushi_engine/media/video/metadata/video_metadata_wire.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
+import 'package:fushi_engine/sync/peer_delete_operation.dart';
 import 'package:fushi_engine/sync/host_manifest_bodies.dart';
 import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart'
@@ -751,6 +752,13 @@ class FushiSyncServer {
   // 装配带进来的模块（前七个是服务器无条件登记的功能，装配只给它们的 host：没接时模块照样占住
   // 路径、回 404，不会落进 WebDAV 文件树）。它们与服务器自带的模块排成一张表（[_modules]，见
   // host_routes.part.dart）。
+  late final MusicLibraryHostModule _musicModule = MusicLibraryHostModule(
+    host.musicLibrary.valueOrNull,
+    usesTls: () => usesTls,
+    isOwner: (String token) async =>
+        await sourceShareHost?.isOwnerDevicePeer(token) ?? false,
+  );
+
   late final List<InterconnectHostModule> _injectedModules =
       <InterconnectHostModule>[
         MangaOcrInterconnectModule(host.mangaOcrJobs.valueOrNull),
@@ -763,7 +771,7 @@ class FushiSyncServer {
         ),
         HostSubscriptionsInterconnectModule(host.subscriptions.valueOrNull),
         HostAssistantInterconnectModule(host.assistant.valueOrNull),
-        MusicLibraryHostModule(host.musicLibrary.valueOrNull),
+        _musicModule,
         RemoteDebugInterconnectModule(host.remoteDebug.valueOrNull),
         ...host.modules,
         // 章级漫画进度（拍板 design-ic-manga-chapter-progress）是库服务的一个可选模块（同
@@ -1482,7 +1490,11 @@ class FushiSyncServer {
                 mime == 'application/xml' ||
                 mime == 'text/xml') &&
             innerResponse.headers['content-encoding'] == null;
-        if (!compressible) return innerResponse;
+        // 声明「不缓冲输出」的是边写边发的流（AI 转发的心跳 JSON 等）：压缩要攒齐
+        // 整个体，流里的每一块就都被扣到最后才发。
+        final bool streamed =
+            innerResponse.context[kShelfIoBufferOutput] == false;
+        if (!compressible || streamed) return innerResponse;
         // 表示随 Accept-Encoding 变（RFC 9110 §12.5.5）：发不发 gzip 都声明，缓存
         // 才不会把 gzip 体交给不认 gzip 的请求。清单端点的 ETag 因此是弱的
         // （[weakContentEtag]）：两种表示共用一个验证器。

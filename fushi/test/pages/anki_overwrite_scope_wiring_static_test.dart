@@ -143,7 +143,7 @@ void main() {
     expect(
       read(
         'lib/src/pages/implementations/dictionary_popup_webview.dart',
-      ).contains("handlerName: 'overwriteTargetNoteId'"),
+      ).contains('PopupBridge.overwriteTargetNoteId => ('),
       isTrue,
       reason: 'webview must register the JS handler',
     );
@@ -158,7 +158,7 @@ void main() {
     expect(
       read(
         'lib/src/pages/implementations/dictionary_page_mixin.dart',
-      ).contains('onOverwriteTargetNoteId: findOverwriteTargetNoteId'),
+      ).contains('onOverwriteTargetNoteId: findOverwriteTargetNote'),
       isTrue,
       reason: 'dictionary surfaces (home dict / standalone popup) wire it',
     );

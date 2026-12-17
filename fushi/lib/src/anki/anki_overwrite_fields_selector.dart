@@ -64,7 +64,7 @@ bool isOverwriteSelectionEmpty(Set<String>? selection) =>
 /// 设置（按笔记类型记住，[AnkiSettings.withOverwriteFields]）——对话框里的覆写按钮、
 /// 查词弹窗里直接点 ✓ 覆写都读同一份选择，由各后端的 `updateMinedNote` 统一执行。
 ///
-/// [noteId] 是用来取字段清单与笔记类型的那张已有卡。后端读不到字段（远端制卡等不
+/// [note] 是用来取字段清单与笔记类型的那张已有卡。后端读不到字段（远端制卡等不
 /// 支持覆写的后端）时整行不出。
 ///
 /// [onNothingSelectedChanged]：「一个字段都没勾」状态变化时回调（加载完成时也报一次），
@@ -79,14 +79,14 @@ class AnkiOverwriteFieldsSelector extends StatefulWidget {
   const AnkiOverwriteFieldsSelector({
     super.key,
     required this.repo,
-    required this.noteId,
+    required this.note,
     this.enabled = true,
     this.onNothingSelectedChanged,
     this.onAppendContextChanged,
   });
 
   final BaseAnkiRepository repo;
-  final int noteId;
+  final AnkiNoteHandle note;
   final bool enabled;
   final ValueChanged<bool>? onNothingSelectedChanged;
   final ValueChanged<bool>? onAppendContextChanged;
@@ -121,8 +121,8 @@ class _AnkiOverwriteFieldsSelectorState
     String? noteTypeName;
     AnkiSettings? settings;
     try {
-      fields = await widget.repo.noteFields(widget.noteId);
-      noteTypeName = await widget.repo.overwriteNoteTypeName(widget.noteId);
+      fields = await widget.repo.noteFields(widget.note);
+      noteTypeName = await widget.repo.overwriteNoteTypeName(widget.note);
       settings = await widget.repo.loadSettings();
     } catch (e, stack) {
       // 读不到字段（主机掉线 / Anki 没开）：这一行不出，覆写照旧按已存的选择执行。

@@ -290,7 +290,13 @@ void main() {
     expect(
       charJump,
       contains('progress: target.progress,'),
-      reason: '字符跳转把章内分数烘进导航',
+      reason: '分数作为尾图等无字符锚位置的兼容落点',
+    );
+    expect(charJump, contains('charOffset: charOffset,'));
+    expect(
+      charJump,
+      contains(r'restoreToCharOffset($charOffset)'),
+      reason: '同章精确跳转也必须保留字符偏移',
     );
   });
 }

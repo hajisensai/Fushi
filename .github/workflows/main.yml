@@ -10,6 +10,9 @@ name: Build Android APK
 on:
   pull_request:
     branches: ['main', 'develop']
+    # BUG-6000：叠层 PR 只把最上层改投 develop，按整个差异跑一次。改 base 不必有新提交，
+    # 因此在默认三种事件外监听 edited。纯改标题 / 正文时所有入口和汇总都跳过，不写 gate。
+    types: [opened, synchronize, reopened, edited]
     # 不挂 workflow 级 `paths:`（2026-12-07，拍板 infra-develop-required-checks）：下面的
     # ci-required 汇总要每个 PR 都上报（develop ruleset 必过的 gate status 由它绿后
     # 的 gate-status 写，本机门也能写；以后若把 ci-required 设为必过，被 paths 过滤掉的 workflow 根本不建 run，
@@ -25,7 +28,8 @@ permissions:
 # runs on pull_request / workflow_dispatch now -- see the TODO-1208 note above --
 # so there is no push-to-main/develop run to protect from cancellation.)
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # 纯编辑也会先进入 workflow 级并发队列。用独立组，不能取消或替换正在等槽的真正检查。
+  group: ${{ github.workflow }}-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -50,6 +54,7 @@ jobs:
   # import 闭包选会选中 1400～3000 个测试文件，等于全量，所以不做）。这类回归由合并后
   # develop 上的 release.yml 全量兜住，红了按根因修。
   plan:
+    if: ${{ github.event.action != 'edited' || github.event.changes.base != null }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -118,6 +123,7 @@ jobs:
           tool/ffmpeg-unified/**
           tool/release_sequence.sh
           .github/workflows/main.yml
+          .github/workflows/_build-android.yml
           .github/actions/provide-baked-secrets/**
           # strings.g.dart 不入库：analyze / test / build 前由它生成（生成器在 fushi/** 里）。
           .github/actions/gen-i18n/**
@@ -127,7 +133,9 @@ jobs:
           .github/actions/host-test-libs/**
           .github/actions/android-native-libs/**
           # host-test-libs / android-native-libs 从这里读 Rust / cargo-ndk 钉版。
-          .github/actions/native-store-names/names.sh
+          .github/actions/setup-fushi-rust/**
+          .github/actions/setup-fushi-flutter/**
+          rust-toolchain.toml
           pubspec.yaml
           pubspec.lock
           # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
@@ -214,7 +222,7 @@ jobs:
         [ "$(wc -l <<< "$changed")" -lt 3000 ] || full "changed-file list may be truncated"
         # Standalone native test sources are not linked into the app.
         # Keep this PCRE compatible with local_gate.dart's RegExp.
-        pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$)|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/main\.yml$|\.github/actions/(?!host-test-libs/|jammy-gcc14/)|\.github/actions/(host-test-libs|jammy-gcc14)/|tool/|fushi/tool/|fushi/dart_test\.yaml$|fushi/analysis_options\.yaml$|fushi/test/flutter_test_config\.dart$|docs/agent/fast-workflow\.md$)'
+        pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$)|rust-toolchain\.toml$|fushi/\.fvmrc$|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/(main|_build-android)\.yml$|\.github/actions/(?!host-test-libs/|jammy-gcc14/)|\.github/actions/(host-test-libs|jammy-gcc14)/|tool/|fushi/tool/|fushi/dart_test\.yaml$|fushi/analysis_options\.yaml$|fushi/test/flutter_test_config\.dart$|docs/agent/fast-workflow\.md$)'
         if hit="$(grep -m1 -P "$pattern" <<< "$changed")"; then
           full "changed $hit (native / Android / plugin set / test infrastructure)"
         elif [ "$?" -ne 1 ]; then
@@ -258,7 +266,7 @@ jobs:
         fi
         [ -n "$changed" ] || run true "empty changed-file list"
         [ "$(wc -l <<< "$changed")" -lt 3000 ] || run true "changed-file list may be truncated"
-        gpu_paths='^(fushi/(shaders/|hook/|lib/src/media/music/lyrics/visualizer/|test/media/music/visualizer/|pubspec\.yaml$|dart_test\.yaml$)|pubspec\.lock$|\.github/workflows/main\.yml$)'
+        gpu_paths='^(fushi/(shaders/|hook/|lib/src/media/music/lyrics/visualizer/|test/media/music/visualizer/|pubspec\.yaml$|dart_test\.yaml$)|pubspec\.lock$|\.github/workflows/(main|_build-android)\.yml$)'
         if hit="$(grep -m1 -E "$gpu_paths" <<< "$changed")"; then
           run true "changed $hit"
         fi
@@ -347,6 +355,7 @@ jobs:
   # 漂移随批量合并进了 develop，到合并后的全量才由 Dart 字节守卫报红。毫秒级、零依赖的
   # 检查不许排在几十分钟、会被别的失败跳过的 job 后面：单独成 job，每个 PR 都当场出结论。
   browser-extension:
+    if: ${{ github.event.action != 'edited' || github.event.changes.base != null }}
     runs-on: ubuntu-latest
     # 也运行 test/js，覆盖只改 JS 测试、无需应用构建的 PR。
     timeout-minutes: 10
@@ -408,11 +417,8 @@ jobs:
       with:
         groups: all
 
-    - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+    - uses: ./.github/actions/setup-fushi-flutter
       if: ${{ success() }}
-      with:
-        flutter-version: '3.50.3'
-        cache: true
     - uses: ./.github/actions/pdfium-hook-cache
       if: ${{ success() }}
       with:
@@ -488,7 +494,7 @@ jobs:
         #   * vendored / fork / stub —— 上游产物，不归本仓测；
         #   * fushi_torrent —— 测试要 dlopen 真 DLL，Linux 上整组 skip，由
         #     build-multiplatform.yml 里那个带 FUSHI_TORRENT_LIB 的 job 专门跑。
-        skip="flutter_inappwebview_windows gamepads_windows gamepads_android_stub fushi_torrent"
+        skip="$(dart fushi/tool/ci_skipped_packages.dart)"
         python3 fushi/tool/ci_package_selection_test.py
         selected="$(python3 fushi/tool/ci_package_selection.py "$CHANGED_PACKAGES" "$skip")"
         echo "Test packages (including reverse dependencies): $selected"
@@ -527,360 +533,12 @@ jobs:
   build:
     needs: [plan]
     if: needs.plan.outputs.relevant == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      id: checkout
-      with:
-        # TODO-414: versionCode derives from the commit count, so the validation
-        # builds below need the FULL history. A shallow checkout would make
-        # `git rev-list --count HEAD` report a truncated (smaller) sequence,
-        # producing a versionCode that disagrees with release.yml's. Keep this in
-        # lockstep with release.yml's `fetch-depth: 0`.
-        # 2026-08-12: 序号统一由 tool/release_sequence.sh 算（计数 + 一次性地板）。
-        # 地板只补「历史重写导致计数倒退」，补不了「浅克隆导致计数截断」——
-        # 后者每次 checkout 都可能不同，仍然只能靠 fetch-depth: 0 兜住。
-        fetch-depth: 0
-        # Keep all commits for versionCode, fetch file contents on demand.
-        filter: blob:none
-    # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
-    - name: Fetch vendored binaries
-      if: ${{ success() }}
-      uses: ./.github/actions/fetch-vendored-binaries
-      with:
-        groups: android
-
-    - name: Resolve shared release sequence
-      if: ${{ success() }}
-      shell: bash
-      run: |
-        set -euo pipefail
-        RELEASE_SEQUENCE=$(bash tool/release_sequence.sh)
-        if ! [[ "$RELEASE_SEQUENCE" =~ ^[0-9]+$ ]] || [ "$RELEASE_SEQUENCE" -le 0 ]; then
-          echo "::error title=Invalid release sequence::Expected positive git rev-list count, got $RELEASE_SEQUENCE"
-          exit 1
-        fi
-        # Same monotonic commit-count build number release.yml feeds Android, so
-        # main.yml's validation APKs carry the identical versionCode formula.
-        echo "RELEASE_SEQUENCE=$RELEASE_SEQUENCE" >> "$GITHUB_ENV"
-
-    - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
-      if: ${{ success() }}
-      with:
-        distribution: 'zulu'
-        java-version: '21'
-
-    - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-      id: flutter
-      if: ${{ success() }}
-      with:
-        flutter-version: '3.50.3'
-        cache: true
-    # pdfium_dart's build hook downloads PDFium from GitHub on every fresh
-    # runner; restore it so a release-asset hiccup cannot fail the build.
-    - uses: ./.github/actions/pdfium-hook-cache
-      if: ${{ success() }}
-      with:
-        purpose: android
-
-    - name: Remove local proxy from gradle.properties
-      if: ${{ success() }}
-      working-directory: fushi/android
-      run: |
-        sed -i '/systemProp\.http\.proxyHost/d' gradle.properties
-        sed -i '/systemProp\.http\.proxyPort/d' gradle.properties
-        sed -i '/systemProp\.https\.proxyHost/d' gradle.properties
-        sed -i '/systemProp\.https\.proxyPort/d' gradle.properties
-        sed -i '/systemProp\.http\.nonProxyHosts/d' gradle.properties
-
-    # 烘进包里的密钥统一由 composite action 注入 —— 这批注入曾被逐字抄进 11 个
-    # job，抄到最后 TMDB 有 3 个变体、两条发布 workflow 一处都没有，导致发出去
-    # 的包里 TMDB 恒「未配置」而 CI 全绿（BUG-1588）。真相源只留一份。
-    - name: Provide baked-in secret stubs
-      if: ${{ success() }}
-      uses: ./.github/actions/provide-baked-secrets
-      with:
-        google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
-        dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
-        dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
-        tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
-        opensubtitles-api-key: ${{ secrets.OPENSUBTITLES_API_KEY }}
-        acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
-    # TODO-2721: 只缓存 Gradle 的下载物（modules-2 / wrapper dists），不缓存
-    # <ver>/transforms 这类可从 modules-2 重算的派生产物。三个 workflow
-    # （main / release / build-multiplatform）的 path + key 必须逐字相同，且此步
-    # 之前不得 sed 改 build.gradle / settings.gradle —— 否则同一份内容会被存成
-    # 两条各 2.7 GB 的缓存。理由见 docs/agent/build.md 的「CI 缓存配额」，守卫见
-    # fushi/test/build/workflow_cache_quota_guard_test.dart。
-    # 只读（2026-09-30）：只有 release.yml 的 push 写 Gradle 缓存，见 workflow_cache_quota_guard_test。
-    - name: Cache Gradle caches
-      if: ${{ success() }}
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
-      with:
-        path: |
-          ~/.gradle/caches/modules-2
-          ~/.gradle/caches/journal-1
-          ~/.gradle/wrapper/dists
-        key: ${{ runner.os }}-gradle-v2-${{ hashFiles('fushi/android/**/*.gradle*', 'fushi/android/gradle/wrapper/gradle-wrapper.properties') }}
-        restore-keys: |
-          ${{ runner.os }}-gradle-v2-
-
-    - name: Remove aliyun mirrors from gradle files
-      if: ${{ success() }}
-      working-directory: fushi/android
-      run: |
-        sed -i "/maven.*aliyun/d" build.gradle
-        sed -i "/maven.*aliyun/d" settings.gradle
-
-    - name: Patched pub packages + Flutter SDK patches (before pub get)
-      if: ${{ success() }}
-      run: |
-        chmod +x ci/apply-patches.sh
-        bash ci/apply-patches.sh
-    - name: Flutter pub get
-      if: ${{ success() }}
-      id: pubget
-      working-directory: fushi
-      run: flutter pub get
-    # Not a blank pub cache: flutter-action (cache: true) restores the one an earlier
-    # run saved, which a run of the old ci/apply-patches.sh may have polluted. The
-    # `sync` above heals such residue before pub get, so a patch file found here means
-    # this checkout's ci/apply-patches.sh wrote the global cache, or its heal missed
-    # one (either is the bug fushi/tool/patched_pub.dart exists to prevent); stale
-    # links fail too. A diagnostic of the host, so it runs here and not in flutter test.
-    - name: Patched packages diagnostic (links current, pub cache untouched)
-      if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
-      run: dart fushi/tool/patched_pub.dart check
-
-    # fushi/lib/i18n/strings.g.dart is not tracked: generate it (needs the pub get above).
-    - name: Generate i18n
-      id: i18n
-      if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
-      env:
-        FUSHI_CI_EFFECT: none
-      uses: ./.github/actions/gen-i18n
-    # build/shaderbundles/*.shaderbundle is hook output listed in pubspec assets; analyze runs no hook.
-    - name: Generate Flutter GPU shader bundles
-      id: shaders
-      if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
-      env:
-        FUSHI_CI_EFFECT: none
-      uses: ./.github/actions/gen-shader-bundles
-
-    - name: Run dart analyze
-      if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' }}
-      working-directory: fushi
-      run: flutter analyze
-
-    # 上面这步的「零诊断」有一半是 packages/fushi_lints 的插件规则给的，而插件装不上
-    # 时分析器不报错、只是不出诊断，analyze 照样绿。这道门每次都跑（不看 packages/
-    # 有没有改动）：在每个挂了插件的包里带哨兵环境变量起一次 dart analyze，断言
-    # 插件报回的路径换算 / 注册表与当前源码一致、每条该生效的规则都自己报了「在
-    # 跑」；同时核账本结构、规则作用域内的文件没被挡在分析器之外、没有用 ignore
-    # 注释或 analysis_options 绕过账本、规则的放行面不比 base 宽（只减不增——base
-    # 的账由门从 base 提交的源码现算，仓库里不存派生文件）。基线怎么取见
-    # ci_gate.sh（本 workflow 只有 pull_request 与手动触发，后者比 origin/develop）。
-    # 说明见 packages/fushi_lints/CLAUDE.md。
-    - name: fushi_lints gate (plugin-loaded sentinel + allowance ratchet)
-      if: ${{ !cancelled() && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' }}
-      shell: bash
-      env:
-        BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      run: bash packages/fushi_lints/tool/ci_gate.sh "$BASE_SHA"
-
-    # 不参加根 workspace 的包（packages/fushi_lints 本身、tool/barrel_imports、tool/symindex，
-    # 清单在 tool/pub_get_standalone.sh）：上面的 flutter analyze 只看 fushi/，下面的挂载点分析
-    # 不含插件包自己，它们的 analyze 红以前在 PR 上没有任何一步会报。快门每次都跑（不看
-    # packages/ 有没有改动），几十秒。对齐守卫 fushi/test/build/standalone_packages_guard_test.dart。
-    # 只要 Flutter SDK（取它的 dart）：这些包自己 pub get，上面 analyze / fushi_lints 门红了它照跑。
-    - name: Analyze the standalone packages (not workspace members)
-      if: ${{ !cancelled() && steps.flutter.outcome == 'success' }}
-      shell: bash
-      run: bash tool/analyze_standalone.sh
-
-    # packages/fushi_lints 的规则只在分析挂了插件的包时生效：上面的 flutter analyze
-    # 只分析 fushi/，server-gate.yml 只在服务端 / 引擎改动时分析 fushi_server。包有
-    # 改动就把其余挂载点各分析一遍。挂载点清单由门从各包 analysis_options.yaml 的
-    # plugins 段读出来（规则作用域内的包没挂插件，门自己会红），这里不另抄一份。
-    - name: Analyze packages that mount fushi_lints
-      if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.pubget.outcome == 'success' }}
-      shell: bash
-      run: |
-        set -euo pipefail
-        mounts="$(dart run packages/fushi_lints/tool/gate.dart --list-mounts)"
-        dirs=()
-        while IFS= read -r dir; do
-          # fushi/ 已由上面的 flutter analyze 覆盖。
-          if [ -z "$dir" ] || [ "$dir" = "fushi" ]; then continue; fi
-          dirs+=("$dir")
-        done <<< "$mounts"
-        if [ "${#dirs[@]}" -lt 4 ]; then
-          echo "::error title=fushi_lints mount enumeration collapsed::只分析了 ${#dirs[@]} 个挂载点，实测应有 4 个包。去修枚举，不要调低这个下界。"
-          exit 1
-        fi
-        # 一次 dart analyze 带上全部挂载点：每起一次分析服务都要重新加载整个 pub
-        # workspace 和 fushi_lints 插件（实测每包约 5 分钟），逐包起十几次会把 build
-        # job 拖过 120 分钟上限被取消（run 48164169543）。
-        echo "dart analyze ${dirs[*]}"
-        dart analyze "${dirs[@]}"
-
-    # The release build (minify/R8/proguard + C++23 native) is the variant that
-    # ships; without a keystore it was never exercised on PRs, so R8/keep-rule
-    # regressions stayed invisible until a tagged release (HBK-AUDIT-026).
-    # build.gradle refuses debug-signed release APKs, so we mint a throwaway
-    # keystore to run the full release pipeline (artifact is NOT distributable).
-    #
-    # TODO-950: this verification APK only runs on PULL REQUESTS. On push to
-    # main/develop, release.yml already does the real release-signed arm64 build
-    # (debug channel) and publishes it -- so a second release build here was a
-    # redundant duplicate APK ("why two APKs on push"). PRs do NOT trigger
-    # release.yml (no pull_request trigger there), so the PR-only verification
-    # below stays the sole R8/proguard/native gate for PRs (HBK-AUDIT-026). It is
-    # also arm64-only now (matches the shipped debug-channel slice; no need to
-    # raster the unshipped armv7/x86_64 slices just to exercise R8 keep-rules).
-    # R8 / proguard / the Android native build only see Java/Kotlin (app +
-    # plugins), Gradle config, native sources and the plugin set pinned by
-    # pubspec. A Dart-only PR cannot change what they do: upstream 09-20..30
-    # ran this verify 48 times with 0 failures while it cost ~14 min per PR run
-    # (build job ~20 -> ~6 min without it). develop pushes still build the
-    # release-signed APK through R8 in release.yml, so nothing ships unverified.
-    # tool/vendored_binaries.(json|py) count as native: the FFmpegKit AAR and the
-    # bluray-menu jars live in the vendored-binaries release, so a bump changes
-    # only the manifest (guard: vendored_binaries_manifest_guard_test.dart).
-    # If the diff cannot be computed, the verify runs (fail safe).
-    - name: Decide whether the Android release verify build is needed
-      id: r8
-      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.checkout.outcome == 'success' }}
-      shell: bash
-      env:
-        FUSHI_CI_EFFECT: none
-        # The synthetic merge can contain later base changes after queueing.
-        PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        BASE_SHA: ${{ github.event.pull_request.base.sha }}
-      run: |
-        set -euo pipefail
-        if ! changed="$(git diff --no-renames --name-only "$BASE_SHA"..."$PR_HEAD_SHA")"; then
-          echo "needed=true" >> "$GITHUB_OUTPUT"
-          echo "::warning title=R8 verify gate::could not diff against $BASE_SHA; running the verify build"
-          exit 0
-        fi
-        # Standalone native test sources are not linked into the app.
-        # Keep this PCRE compatible with local_gate.dart's RegExp.
-        # Host-only and Jammy compiler actions do not feed the APK. Keep unknown actions in scope.
-        pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$)|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/main\.yml$|\.github/actions/(?!host-test-libs/|jammy-gcc14/))'
-        if grep -qP "$pattern" <<< "$changed" || [ "$?" -ne 1 ]; then
-          echo "needed=true" >> "$GITHUB_OUTPUT"
-        else
-          echo "needed=false" >> "$GITHUB_OUTPUT"
-          echo "::notice title=R8 verify skipped::no Android / native / plugin / pubspec change in this PR"
-        fi
-
-    - name: Prepare the Gradle NDK
-      id: gradle_ndk
-      if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true') }}
-      timeout-minutes: 10
-      env:
-        FUSHI_CI_EFFECT: none
-      run: bash ci/ensure_android_ndk.sh
-
-    # Android JVM 单测（fushi/android/app/src/test：环形缓冲、OCR 版面、AnkiDroid 线程归属……）
-    # 以前没有任何 workflow 执行，flutter build apk 也不跑它们，回归只能等用户撞上。这里跑
-    # :app:testDebugUnitTest，红了整个 job 红（不加 continue-on-error / `|| true`）。
-    # 与 R8 校验同一个路径门：JVM 单测只看 fushi/android/ 与插件集合，Dart-only PR 改不动它们；
-    # workflow_dispatch 上照跑。--config-only 生成 local.properties（gradlew 要 flutter.sdk），
-    # 插件注册由上面的 flutter pub get 生成。JVM 单测不打包 .so：app 的 checkFushiNativeLibs 挂在
-    # merge<Variant>JniLibFolders 上，这一步不经过它，所以不需要先备 Android 库。
-    # -Ptarget-platform=android-arm64 与下面的 arm64 验证构建同一口径。守卫：fushi/test/build/android_jvm_unit_tests_ci_guard_test.dart。
-    - name: Android JVM unit tests (:app:testDebugUnitTest)
-      if: ${{ !cancelled() && steps.gradle_ndk.outcome == 'success' && steps.pubget.outcome == 'success' && (github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true') }}
-      working-directory: fushi
-      run: |
-        set -euo pipefail
-        flutter build apk --config-only
-        cd android
-        ./gradlew :app:testDebugUnitTest -Ptarget-platform=android-arm64 --no-daemon
-
-    # Android 硬依赖的原生库：fushi/android/app/build.gradle 的 checkFushiNativeLibs 逐 ABI 核对登记表
-    # （native/crates.json）里 platforms.android.required: always 的每个 Rust 库，缺一个就拒绝出包。
-    # 本验证构建只出 arm64，备这一个 ABI。清单由 action 读登记表（这里不列库名）；工具链钉版与
-    # host-test-libs 同源（native-store-names/names.sh）。
-    - name: Build the required Android libraries (arm64-v8a)
-      id: android_libs
-      if: ${{ !cancelled() && steps.gradle_ndk.outcome == 'success' && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && steps.checkout.outcome == 'success' }}
-      uses: ./.github/actions/android-native-libs
-      with:
-        abis: arm64-v8a
-
-    - name: Generate throwaway keystore (no signing secret present)
-      id: throwaway_keystore
-      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE != 'true' }}
-      working-directory: fushi/android
-      run: |
-        keytool -genkeypair -v -keystore fushi-release.jks \
-          -storepass ci_throwaway -keypass ci_throwaway -alias ci \
-          -keyalg RSA -keysize 2048 -validity 1 \
-          -dname "CN=Fushi CI, O=CI, C=US"
-        cat > key.properties <<EOF
-        storePassword=ci_throwaway
-        keyPassword=ci_throwaway
-        keyAlias=ci
-        storeFile=fushi-release.jks
-        EOF
-      env:
-        FUSHI_CI_EFFECT: none
-        HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
-
-    - name: Verify release build (minify/R8/proguard/native)
-      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE != 'true' && steps.i18n.outcome == 'success' && steps.android_libs.outcome == 'success' && steps.throwaway_keystore.outcome == 'success' }}
-      working-directory: fushi
-      run: >-
-        flutter build apk --release --target-platform android-arm64
-        --build-number "$RELEASE_SEQUENCE"
-      env:
-        HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
-
-    - name: Decode keystore
-      id: decode_keystore
-      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true' }}
-      run: |
-        echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > fushi/android/fushi-release.jks
-      env:
-        FUSHI_CI_EFFECT: none
-        HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
-
-    - name: Create key.properties
-      id: key_properties
-      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true' && steps.decode_keystore.outcome == 'success' }}
-      working-directory: fushi/android
-      run: |
-        cat > key.properties <<EOF
-        storePassword=${{ secrets.KEYSTORE_PASSWORD }}
-        keyPassword=${{ secrets.KEY_PASSWORD }}
-        keyAlias=${{ secrets.KEY_ALIAS }}
-        storeFile=fushi-release.jks
-        EOF
-      env:
-        FUSHI_CI_EFFECT: none
-        HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
-
-    # TODO-950: arm64-only + PR-only (see the keystore-gen comment above). This
-    # is the keystore-present twin of "Verify release build"; on push it would
-    # otherwise duplicate release.yml's published arm64 APK.
-    - name: Verify release build (signed, minify/R8/proguard/native)
-      if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && env.HAS_KEYSTORE == 'true' && steps.i18n.outcome == 'success' && steps.android_libs.outcome == 'success' && steps.key_properties.outcome == 'success' }}
-      working-directory: fushi
-      run: >-
-        flutter build apk --release --target-platform android-arm64
-        --build-number "$RELEASE_SEQUENCE"
-      env:
-        HAS_KEYSTORE: ${{ secrets.KEYSTORE_BASE64 != '' }}
-
-    - name: Check dependency health
-      if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
-      working-directory: fushi
-      run: |
-        flutter pub outdated || true
+    permissions:
+      contents: read
+    uses: ./.github/workflows/_build-android.yml
+    with:
+      mode: pr
+      packages: ${{ needs.plan.outputs.packages == 'true' }}
 
   # 全量单测的「工作单元」与本机门分摊（2026-12-09，设计见 fushi/tool/test_flow/unit_status.dart）：
   # 第 i 片 = 单元 i，PR 头提交上的 commit status `unit-tests/<i>-of-<n>`=success（描述带分区摘要 digest）
@@ -949,14 +607,49 @@ jobs:
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: all
-    # 钉 commit（v2 = v2.23.0）：第三方 action 按 tag 引用时，tag 可被改指任意提交。
-    - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-      if: ${{ success() }}
+    # 同仓 PR 的分片测 head。旧 head（早于 setup-fushi-flutter 的分支）没有安装动作：
+    # 另开一个稀疏 checkout，只取运行这份 workflow 的确切提交里的那一个文件，不依赖被测
+    # 源码树里的任何脚本。版本始终读 head 的 fushi/.fvmrc，不改 HEAD 或索引。
+    # 过渡期兼容（BUG-6237 登记）：所有开着的同仓 PR
+    # 的 head 都含 .github/actions/setup-fushi-flutter/action.yml 后，这两步连同下面的
+    # 「Restore the original PR head before testing」一起删（共三步）。
+    - name: Check out the Flutter installer for older PR heads
+      if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('.github/actions/setup-fushi-flutter/action.yml') == '' }}
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       env:
         FUSHI_CI_EFFECT: none
       with:
-        flutter-version: '3.50.3'
-        cache: true
+        ref: ${{ github.workflow_sha }}
+        path: .ci-toolchain
+        persist-credentials: false
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          /.github/actions/setup-fushi-flutter/action.yml
+    - name: Provide Flutter installer for older PR heads
+      id: old_head_flutter
+      if: ${{ success() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && hashFiles('.github/actions/setup-fushi-flutter/action.yml') == '' }}
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+      run: |
+        set -euo pipefail
+        mkdir .github/actions/setup-fushi-flutter
+        cp .ci-toolchain/.github/actions/setup-fushi-flutter/action.yml .github/actions/setup-fushi-flutter/action.yml
+        rm -rf .ci-toolchain
+    - uses: ./.github/actions/setup-fushi-flutter
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
+    # 旧版原生库守卫会枚举 setup-fushi-* 目录。测试前撤掉上一步临时补入的唯一文件。
+    - name: Restore the original PR head before testing
+      if: ${{ success() && steps.old_head_flutter.outcome == 'success' }}
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+      run: |
+        set -euo pipefail
+        unlink .github/actions/setup-fushi-flutter/action.yml
+        rmdir .github/actions/setup-fushi-flutter
     # 本提交钉住的那一份耗时表（没有就是入库表），各片同一份 → 同一分区；下载失败就红，不各自兜底。
     - name: Fetch the suite timing table
       if: ${{ success() }}
@@ -1226,11 +919,8 @@ jobs:
       with:
         groups: all
 
-    - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+    - uses: ./.github/actions/setup-fushi-flutter
       if: ${{ success() }}
-      with:
-        flutter-version: '3.50.3'
-        cache: true
     - uses: ./.github/actions/pdfium-hook-cache
       if: ${{ success() }}
       with:
@@ -1326,7 +1016,7 @@ jobs:
   # 不持写凭据。非 PR 事件（workflow_dispatch）由有写权限的人对本仓分支触发，跳过。许可标签是
   # push 之后才打的，重跑本 run 或跑本机门即可。
   merge-permission:
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ github.event_name == 'pull_request' && (github.event.action != 'edited' || github.event.changes.base != null) }}
     runs-on: ubuntu-latest
     # 两次 API 调用；上限只兜卡死。
     timeout-minutes: 5

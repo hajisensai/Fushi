@@ -4,21 +4,12 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v157：`media_sources` 加「自动扫描」开关 `auto_scan`（拍板台 C_8oheua0H /
 /// ICOLa6LZLU / enSm2GOuFA）。纯加列、默认关，存量来源 false；列已存在（早期步骤
 /// 按当前定义建的表）时跳过。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   Set<String> columnsOf(sqlite.Database raw) => <String>{
     for (final sqlite.Row row in raw.select(
       "PRAGMA table_info('media_sources')",
@@ -31,7 +22,7 @@ void main() {
       'sourceautoscan157',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     // 退回 v156 形态：没有 auto_scan 列，已有两条来源。
     final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -100,7 +91,7 @@ void main() {
       'sourceautoscan157idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('PRAGMA user_version = 156');

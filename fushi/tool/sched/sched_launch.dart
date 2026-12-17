@@ -67,6 +67,95 @@ typedef SchedReleased = ({int generation, String behaviourHash});
 /// released tree, swept after a week.
 const String kSchedReleasedDir = 'released';
 
+/// Whether [root] is a finished export of a released tool/ tree: marked
+/// complete and holding the scheduler entry point. The marker alone is not
+/// enough -- an export that wrote nothing still got one (BUG-6239).
+bool schedReleaseExported(Directory root) =>
+    File('${root.path}/.complete').existsSync() &&
+    File('${root.path}/tool/sched.dart').existsSync();
+
+/// Exports [kSchedReleasedRef]'s tool/ (as seen from [toolDir]'s repository)
+/// under `<heavyDir>/sched/released/<tree id>/` unless a finished export of
+/// that tree is already there, and says where it is. The export step of
+/// [schedEnsureReleased], on its own so it can be tested without starting a
+/// daemon. Throws [StateError] saying what failed.
+({Directory root, Directory releasedDir, String tree}) schedExportReleased({
+  required String toolDir,
+  required Directory heavyDir,
+}) {
+  String git(List<String> args, {Map<String, String>? env, String? cwd}) {
+    final ProcessResult r = Process.runSync(
+      'git',
+      args,
+      workingDirectory: cwd ?? toolDir,
+      environment: env,
+    );
+    if (r.exitCode != 0) {
+      throw StateError('git ${args.join(' ')}: ${r.stderr}'.trim());
+    }
+    return '${r.stdout}'.trim();
+  }
+
+  final String tree = git(<String>['rev-parse', '$kSchedReleasedRef:./']);
+  final Directory releasedDir = Directory(
+    '${heavyDir.absolute.path}/sched/$kSchedReleasedDir',
+  )..createSync(recursive: true);
+  final Directory root = Directory(
+    '${releasedDir.path}/${tree.substring(0, 16)}',
+  );
+  if (!schedReleaseExported(root)) {
+    // A directory marked complete without the scheduler in it (BUG-6239) is
+    // not an export: clear it so the rename below can land.
+    if (root.existsSync()) root.deleteSync(recursive: true);
+    final File config = schedPackageConfigOf(toolDir);
+    // The private index holds the tool/ subtree's own paths (`sched.dart`,
+    // not `fushi/tool/sched.dart`). `checkout-index -a` only writes entries
+    // under the current directory's path inside the repository, so run from
+    // toolDir it matches nothing and exits 0; from the top level the prefix
+    // is empty and every entry is written.
+    final String top = git(<String>['rev-parse', '--show-toplevel']);
+    final Directory tmp = Directory('${root.path}.$pid.tmp');
+    if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    tmp.createSync(recursive: true);
+    final String index = '${tmp.path}.index';
+    try {
+      final Map<String, String> env = <String, String>{'GIT_INDEX_FILE': index};
+      git(<String>['read-tree', tree], env: env, cwd: top);
+      git(
+        <String>[
+          'checkout-index',
+          '-a',
+          '-f',
+          '--prefix=${tmp.path.replaceAll(r'\', '/')}/tool/',
+        ],
+        env: env,
+        cwd: top,
+      );
+      if (!File('${tmp.path}/tool/sched.dart').existsSync()) {
+        throw StateError(
+          'exporting $kSchedReleasedRef tool/ ($tree) wrote no sched.dart '
+          'under ${tmp.path}/tool',
+        );
+      }
+      File('${tmp.path}/.dart_tool/package_config.json')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(schedAbsolutePackageConfig(config));
+      File('${tmp.path}/.complete').writeAsStringSync(tree);
+      try {
+        tmp.renameSync(root.path);
+      } on FileSystemException {
+        // Another client exported the same tree first: theirs is the same.
+        tmp.deleteSync(recursive: true);
+        if (!schedReleaseExported(root)) rethrow;
+      }
+    } finally {
+      if (File(index).existsSync()) File(index).deleteSync();
+      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
+    }
+  }
+  return (root: root, releasedDir: releasedDir, tree: tree);
+}
+
 /// Starts the machine's shared daemon from the released scheduler --
 /// [kSchedReleasedRef]'s tool/, as seen from [toolDir]'s repository --
 /// unless a current one already runs: the tree is exported under
@@ -88,57 +177,8 @@ Future<void> schedEnsureReleased({
   required String? distConfig,
   void Function(String line)? log,
 }) async {
-  String git(List<String> args, {Map<String, String>? env}) {
-    final ProcessResult r = Process.runSync(
-      'git',
-      args,
-      workingDirectory: toolDir,
-      environment: env,
-    );
-    if (r.exitCode != 0) {
-      throw StateError('git ${args.join(' ')}: ${r.stderr}'.trim());
-    }
-    return '${r.stdout}'.trim();
-  }
-
-  final String tree = git(<String>['rev-parse', '$kSchedReleasedRef:./']);
-  final Directory releasedDir = Directory(
-    '${heavyDir.absolute.path}/sched/$kSchedReleasedDir',
-  )..createSync(recursive: true);
-  final Directory root = Directory(
-    '${releasedDir.path}/${tree.substring(0, 16)}',
-  );
-  if (!File('${root.path}/.complete').existsSync()) {
-    final File config = schedPackageConfigOf(toolDir);
-    final Directory tmp = Directory('${root.path}.$pid.tmp');
-    if (tmp.existsSync()) tmp.deleteSync(recursive: true);
-    tmp.createSync(recursive: true);
-    final String index = '${tmp.path}.index';
-    try {
-      final Map<String, String> env = <String, String>{'GIT_INDEX_FILE': index};
-      git(<String>['read-tree', tree], env: env);
-      git(<String>[
-        'checkout-index',
-        '-a',
-        '-f',
-        '--prefix=${tmp.path.replaceAll(r'\', '/')}/tool/',
-      ], env: env);
-      File('${tmp.path}/.dart_tool/package_config.json')
-        ..createSync(recursive: true)
-        ..writeAsStringSync(schedAbsolutePackageConfig(config));
-      File('${tmp.path}/.complete').writeAsStringSync(tree);
-      try {
-        tmp.renameSync(root.path);
-      } on FileSystemException {
-        // Another client exported the same tree first: theirs is the same.
-        tmp.deleteSync(recursive: true);
-        if (!File('${root.path}/.complete').existsSync()) rethrow;
-      }
-    } finally {
-      if (File(index).existsSync()) File(index).deleteSync();
-      if (tmp.existsSync()) tmp.deleteSync(recursive: true);
-    }
-  }
+  final (:Directory root, :Directory releasedDir, :String tree) =
+      schedExportReleased(toolDir: toolDir, heavyDir: heavyDir);
   schedSweepBin(
     releasedDir,
     keep: <FileSystemEntity>[root],

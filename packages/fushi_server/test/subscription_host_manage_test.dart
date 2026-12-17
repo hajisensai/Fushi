@@ -78,6 +78,37 @@ void main() {
     ),
   );
 
+  test('订阅事务失败同时回滚规则和目标库，提交前不派发旧来源清理', () async {
+    final VideoDownloadSubscriptionRow before = await create('show');
+    await expectLater(
+      host.atomicWrite<void>((HostSubscriptionHost tx) async {
+        await tx.update(
+          'show',
+          VideoDownloadSubscriptionRuleEdit(
+            targetSourceId: const Value<int?>(9),
+            searchQuery: const Value<String>('new'),
+          ),
+        );
+        expect(released, isEmpty);
+        throw StateError('rollback');
+      }),
+      throwsStateError,
+    );
+    final VideoDownloadSubscriptionRow after = (await db
+        .getVideoDownloadSubscription('show'))!;
+    expect(after.targetSourceId, before.targetSourceId);
+    expect(after.searchQuery, before.searchQuery);
+    expect(released, isEmpty);
+    await host.atomicWrite<void>((HostSubscriptionHost tx) async {
+      await tx.update(
+        'show',
+        VideoDownloadSubscriptionRuleEdit(targetSourceId: const Value<int?>(9)),
+      );
+      expect(released, isEmpty);
+    });
+    expect(released, <String>['show']);
+  });
+
   test('重新启用已完成的 oneShot：同时清 fulfilledAt（表级 CHECK 只许停用态带完成位）', () async {
     await create('movie', mode: 'oneShot');
     await db.updateVideoDownloadSubscription(

@@ -426,10 +426,10 @@ packages:
     dependency: transitive
     description:
       name: cupertino_ui
-      sha256: "369e39a1c5c030a6212589c3da1809920b1c2cfade7b02aade7695bfa4b88c3a"
+      sha256: "97e193a476a8aae209594f9378dfffe4912ab9a4fe9616a8caacdcb788a8133f"
       url: "https://pub.dev"
     source: hosted
-    version: "1.1.6"
+    version: "1.1.8"
   dart_style:
     dependency: transitive
     description:
@@ -1397,10 +1397,10 @@ packages:
     dependency: transitive
     description:
       name: liquid_glass_widgets
-      sha256: ce7e1a23731a5e697acc5ce82b3badf4bedcd7c298972d2856946a701e0245bd
+      sha256: "013d252e7462618ef399e80b6af58f019f4d78275fc904a8088030777d66cccb"
       url: "https://pub.dev"
     source: hosted
-    version: "1.20.0"
+    version: "1.30.0"
   list_counter:
     dependency: transitive
     description:
@@ -1477,10 +1477,10 @@ packages:
     dependency: transitive
     description:
       name: material_ui
-      sha256: "474c135fd46b56ff1d35ca982155e8863d28fbc6464d1192acf4ee53a738680e"
+      sha256: "78e38fa3f51c5210da9f4880a5ced6104286d03bec9852bc36339f204e80c626"
       url: "https://pub.dev"
     source: hosted
-    version: "1.11.0"
+    version: "1.14.0"
   media_kit:
     dependency: "direct overridden"
     description:

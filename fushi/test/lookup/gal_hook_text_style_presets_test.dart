@@ -3,6 +3,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/gal_hook_text_style_presets.dart';
 import 'package:fushi/src/models/preference_keys.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -43,11 +44,14 @@ const String _gameB = r'c:\games\b\b.exe';
 void main() {
   group('按类守卫', () {
     test('方案覆盖全部 gal_hook_text_* 外观偏好：新增一项不进方案就红', () {
-      // 台词窗外观偏好都在存量名单里按 gal_hook_text_ 前缀登记；位置矩形与方案簿自己
-      // 在登记表里（设备本地），不属于样式。
+      // 台词窗外观偏好按 gal_hook_text_ 前缀登记：存量的在名字表里，新增的进带类型的
+      // App 偏好登记（名字表只减不增）。两处都扫，新增一项落在哪边都逃不掉。位置矩形与
+      // 方案簿自己在设备能力登记表里（设备本地），不属于样式。
       final Set<String> appearance = <String>{
         for (final String key in kKnownPreferenceKeys)
           if (key.startsWith('gal_hook_text_')) key,
+        for (final PrefKeyDef def in kAppPrefKeyDefs)
+          if (def is PrefKey && def.name.startsWith('gal_hook_text_')) def.name,
       };
       expect(appearance, isNotEmpty);
       expect(<String>{

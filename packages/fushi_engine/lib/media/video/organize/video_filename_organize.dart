@@ -23,7 +23,9 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/media_extensions.dart' show kVideoExtensions;
 import 'package:fushi_engine/media/video/video_library_naming.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
-    show sidecarSubtitlesForDeletedVideo;
+    show hasOtherSidecarOwner;
+import 'package:fushi_engine/media/video/video_sidecar.dart'
+    show listSidecarSubtitles;
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 
 /// 整理的布局。
@@ -147,7 +149,7 @@ final RegExp _metadataSidecarSuffix = RegExp(
 /// 纯函数：同目录 [dirFileNames] 里跟着 [videoFileName] 走的 sidecar 文件名
 /// （外挂字幕 + 刮削元数据），原样返回。
 ///
-/// 字幕复用删除流程的归属判据（[sidecarSubtitlesForDeletedVideo]：`ep01.5.srt`
+/// 字幕复用删除流程的归属判据（[listSidecarSubtitles]：`ep01.5.srt`
 /// 属于 `ep01.5.mkv` 而不是 `ep01.mkv`）；元数据后缀是固定词表，没有这种歧义。
 List<String> videoFollowingSidecars({
   required String videoFileName,
@@ -158,10 +160,7 @@ List<String> videoFollowingSidecars({
   final String stemLower = stem.toLowerCase();
   final Set<String> seen = <String>{};
   final List<String> out = <String>[];
-  for (final String name in sidecarSubtitlesForDeletedVideo(
-    videoFileName: videoFileName,
-    dirFileNames: dirFileNames,
-  )) {
+  for (final String name in listSidecarSubtitles(stem, dirFileNames)) {
     if (seen.add(name.toLowerCase())) out.add(name);
   }
   for (final String name in dirFileNames) {
@@ -270,16 +269,26 @@ VideoFilenameItemDraft planVideoFileMoves({
   if (sameDir && oldStem == newStem) {
     return const VideoFilenameItemDraft(VideoFilenamePlanStatus.unchanged);
   }
+  final List<String> sidecars = videoFollowingSidecars(
+    videoFileName: fileName,
+    dirFileNames: dirFileNames,
+  );
+  // 整理逐条提交，不能由先搬的一条独占共享字幕或封面，也不能只搬视频而拆散配对。
+  if (sidecars.isNotEmpty &&
+      hasOtherSidecarOwner(
+        videoFileName: fileName,
+        dirFileNames: dirFileNames,
+        included: (String name) => p.equals(name, fileName),
+      )) {
+    return const VideoFilenameItemDraft(VideoFilenamePlanStatus.conflict);
+  }
   final List<VideoFileMove> moves = <VideoFileMove>[
     VideoFileMove(
       from: videoPath,
       to: p.join(toDir, '$newStem$extension'),
       isVideo: true,
     ),
-    for (final String sidecar in videoFollowingSidecars(
-      videoFileName: fileName,
-      dirFileNames: dirFileNames,
-    ))
+    for (final String sidecar in sidecars)
       VideoFileMove(
         from: p.join(dir, sidecar),
         to: p.join(toDir, '$newStem${sidecar.substring(oldStem.length)}'),

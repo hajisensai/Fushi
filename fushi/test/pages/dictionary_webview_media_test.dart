@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart';
 import 'package:fushi_engine/dictionary/word_audio_request.dart';
+import 'package:fushi_dictionary/fushi_dictionary_core.dart' show LemmaToken;
 
 /// 远端资源源的替身：按 (词典, 路径) 回固定字节，记下被问过什么。
 class _Files implements DictionaryPopupResourceSource {
@@ -24,6 +25,9 @@ class _Files implements DictionaryPopupResourceSource {
 
   @override
   Future<String?> wordAudioRef(WordAudioRequest request) async => null;
+
+  @override
+  Future<List<List<LemmaToken>>?> lemmaTokens(List<String> texts) async => null;
 }
 
 DictionaryPopupMedia _media(String text, String type) => DictionaryPopupMedia(

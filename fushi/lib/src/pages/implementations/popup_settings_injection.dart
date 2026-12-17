@@ -11,12 +11,13 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:fushi/src/dictionary/dictionary_file_health.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/lookup/popup_display_settings.dart';
 import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -849,6 +850,8 @@ const Map<ShortcutAction, String> popupScopeJsActionIds =
       ShortcutAction.popupPrevEntry: 'prev',
       ShortcutAction.popupMineEntry: 'mine',
       ShortcutAction.popupPlayAudio: 'audio',
+      ShortcutAction.popupToggleToc: 'toc',
+      ShortcutAction.popupOpenFind: 'find',
     };
 
 /// 按 [popupScopeJsActionIds] 把 dictionaryPopup scope 全部动作编码成 popup.js 的绑定表。
@@ -960,6 +963,32 @@ String popupMineShortcutHint(
   );
 }
 
+/// 目录按钮提示与目录菜单「在内容中搜索」行的按键显示（`window.__fushiPopupTocKeys`
+/// = `{toc, find}`）：取 [ShortcutAction.popupToggleToc] / [ShortcutAction.popupOpenFind]
+/// 当前的第一条键盘绑定，改键 / 清空后提示跟着变（清空 = 空串，popup.js 不写按了没反应的键）。
+/// 所有宿主都注入（app 内由 Dart 派发，显示的仍是同一张注册表）；没注入（浏览器扩展）
+/// 时 popup.js 用它内置的默认键。
+String popupTocKeyHintsJson(
+  FushiShortcutRegistry registry,
+  TargetPlatform platform,
+) {
+  String hint(ShortcutAction action) {
+    final List<InputBinding> keys = registry
+        .bindingsFor(action)
+        .keyboardBindings;
+    if (keys.isEmpty) return '';
+    return joinShortcutDisplayParts(
+      keys.first.displayPartsOn(platform),
+      platform: platform,
+    );
+  }
+
+  return jsonEncode(<String, String>{
+    'toc': hint(ShortcutAction.popupToggleToc),
+    'find': hint(ShortcutAction.popupOpenFind),
+  });
+}
+
 /// BUG-717 ③：[buildPopupStaticSettingsJs] 的产物 memo（按 options 组合分槽，
 /// in-app / mobile-external / global-lookup 三类调用方互不冲刷）。命中判据是
 /// 产物的**全部输入**的廉价投影：小串直接 ==（Dart == 先走 identical 短路）、
@@ -972,81 +1001,12 @@ String popupMineShortcutHint(
 ///     各自的标量或小串；
 ///   - 切语言：localeTag（head 内嵌全部 i18n 文案）；
 ///   - 换词典集：stylesJson 身份 + 折叠/隐藏名单。
-class _PopupStaticSettingsMemo {
-  const _PopupStaticSettingsMemo({
-    required this.themeVarsJs,
-    required this.fontCacheKey,
-    required this.fontArtifactToken,
-    required this.popupUiScale,
-    required this.dictionaryFontSize,
-    required this.popupWheelSpeed,
-    required this.popupInstantScroll,
-    required this.popupInstantScrollWheelStep,
-    required this.popupInstantScrollTouchStep,
-    required this.wheelBindingsJson,
-    required this.popupKeyBindings,
-    required this.mineShortcutHint,
-    required this.audioSourcesJson,
-    required this.lookupAudioVolume,
-    required this.localeTag,
-    required this.miningEnabled,
-    required this.srsEnabled,
-    required this.srsMiningToReview,
-    required this.headerButtonsJson,
-    required this.deduplicatePitchAccents,
-    required this.harmonicFrequency,
-    required this.showExpressionTags,
-    required this.collapseDictionaries,
-    required this.compactGlossaries,
-    required this.dictionaryUnifiedStyle,
-    required this.autoExpandRows,
-    required this.collapsedNames,
-    required this.expandedNames,
-    required this.kanjiCollapsedNames,
-    required this.kanjiExpandedNames,
-    required this.dictionaryDisplayNames,
-    required this.stylesJson,
-    required this.globalDictCSS,
-    required this.customDictCSSJson,
-    required this.product,
-  });
-
-  final String themeVarsJs;
-  final String fontCacheKey;
-  final Object fontArtifactToken;
-  final double popupUiScale;
-  final double dictionaryFontSize;
-  final double popupWheelSpeed;
-  final bool popupInstantScroll;
-  final double popupInstantScrollWheelStep;
-  final double popupInstantScrollTouchStep;
-  final String wheelBindingsJson;
-  final String popupKeyBindings;
-  final String mineShortcutHint;
-  final String audioSourcesJson;
-  final String lookupAudioVolume;
-  final String localeTag;
-  final bool miningEnabled;
-  final bool srsEnabled;
-  final bool srsMiningToReview;
-  final String headerButtonsJson;
-  final bool deduplicatePitchAccents;
-  final bool harmonicFrequency;
-  final bool showExpressionTags;
-  final bool collapseDictionaries;
-  final bool compactGlossaries;
-  final bool dictionaryUnifiedStyle;
-  final int autoExpandRows;
-  final String collapsedNames;
-  final String expandedNames;
-  final String kanjiCollapsedNames;
-  final String kanjiExpandedNames;
-  final String dictionaryDisplayNames;
-  final String stylesJson;
-  final String globalDictCSS;
-  final String customDictCSSJson;
-  final PopupStaticSettingsJs product;
-}
+typedef _PopupStaticSettingsMemo = ({
+  List<Object> key,
+  Object fontArtifactToken,
+  String stylesJson,
+  PopupStaticSettingsJs product,
+});
 
 final Map<String, _PopupStaticSettingsMemo> _staticSettingsMemo =
     <String, _PopupStaticSettingsMemo>{};
@@ -1121,6 +1081,10 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     theme.platform,
     options.mineShortcutAction,
   );
+  final String tocKeyHintsJson = popupTocKeyHintsJson(
+    appModel.shortcutRegistry,
+    theme.platform,
+  );
   final PreferencesRepository prefs = appModel.prefsRepo;
   // ♪ / 自动朗读的渲染判据：已启用音频源 + 选过的 TTS 兜底声音（BUG-5944）。
   final String audioSourcesJson = jsonEncode(
@@ -1138,27 +1102,9 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
   final String localeTag = LocaleSettings.currentLocale.languageTag;
 
   final String stylesJson = DictionaryPopupWebViewState.dictionaryStylesJson();
-  final String collapsedNames = jsonEncode(
-    popupCollapsedDictionaryNames(appModel),
-  );
-  // BUG-2158：与 collapsedNames 成对的第二个名单。缺了它，popup.js 就只能在
-  // 「显式折叠」和「没表态」之间二选一，用户点的「展开」无处可去。
-  final String expandedNames = jsonEncode(
-    popupExpandedDictionaryNames(appModel),
-  );
-  // 拍板台 6uasoIUvSR：汉字卡（默认折叠成一行）的逐本三态。混合词典的汉字部分有自己
-  // 的一份（BUG-3573），不能复用上面两个按术语部分算的名单。
-  final String kanjiCollapsedNames = jsonEncode(
-    popupKanjiCardNamesIn(
-      appModel.lookupViewDictionaries,
-      DictionaryCollapseState.collapsed,
-    ),
-  );
-  final String kanjiExpandedNames = jsonEncode(
-    popupKanjiCardNamesIn(
-      appModel.lookupViewDictionaries,
-      DictionaryCollapseState.expanded,
-    ),
+  final PopupDisplaySnapshot display = PopupDisplaySnapshot.read(
+    prefs,
+    appModel.lookupViewDictionaries,
   );
   // 词典改名：真名 -> 显示名的**旁路映射表**。popupJson 里的 `dictionary` 字段
   // 恒为真名（它同时是 CSS 作用域 key、媒体 URL 参数、隐藏/折叠/排序 key 和
@@ -1206,48 +1152,39 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       '${options.globalLookup}|${options.mobileExternal}'
       '|${options.sentenceDraftEnabled}'
       '|${options.mineShortcutAction?.name}';
+  // BUG-2158：所有显示偏好的注入和命中判据都消费同一份快照，新增设置
+  // 自动进入 key。字体产物和大样式串只按身份比，不放进逐值比较的列表。
+  final List<Object> memoKey = <Object>[
+    themeVarsJs,
+    fontStyle.cacheKey,
+    appModel.popupDictionary.popupUiScale,
+    prefs.dictionaryFontSize,
+    prefs.popupWheelSpeed,
+    prefs.popupInstantScroll,
+    prefs.popupInstantScrollWheelStep,
+    prefs.popupInstantScrollTouchStep,
+    wheelBindingsJson,
+    popupKeyBindings,
+    mineShortcutHint,
+    tocKeyHintsJson,
+    audioSourcesJson,
+    lookupAudioVolume,
+    localeTag,
+    miningEnabled,
+    srsEnabled,
+    srsMiningToReview,
+    headerButtonsJson,
+    ...display.memoValues,
+    prefs.dictionaryUnifiedStyle,
+    dictionaryDisplayNames,
+    globalDictCSS,
+    customDictCSSJson,
+  ];
   final _PopupStaticSettingsMemo? cached = _staticSettingsMemo[slotKey];
   if (cached != null &&
-      cached.themeVarsJs == themeVarsJs &&
-      cached.fontCacheKey == fontStyle.cacheKey &&
       identical(cached.fontArtifactToken, fontStyle.cacheToken) &&
-      cached.popupUiScale == appModel.popupDictionary.popupUiScale &&
-      cached.dictionaryFontSize == prefs.dictionaryFontSize &&
-      cached.popupWheelSpeed == prefs.popupWheelSpeed &&
-      cached.popupInstantScroll == prefs.popupInstantScroll &&
-      cached.popupInstantScrollWheelStep == prefs.popupInstantScrollWheelStep &&
-      cached.popupInstantScrollTouchStep == prefs.popupInstantScrollTouchStep &&
-      cached.wheelBindingsJson == wheelBindingsJson &&
-      cached.popupKeyBindings == popupKeyBindings &&
-      cached.mineShortcutHint == mineShortcutHint &&
-      cached.audioSourcesJson == audioSourcesJson &&
-      cached.lookupAudioVolume == lookupAudioVolume &&
-      cached.localeTag == localeTag &&
-      cached.miningEnabled == miningEnabled &&
-      cached.srsEnabled == srsEnabled &&
-      cached.srsMiningToReview == srsMiningToReview &&
-      cached.headerButtonsJson == headerButtonsJson &&
-      cached.deduplicatePitchAccents == prefs.deduplicatePitchAccents &&
-      cached.harmonicFrequency == prefs.harmonicFrequency &&
-      cached.showExpressionTags == prefs.showExpressionTags &&
-      cached.collapseDictionaries == prefs.collapseDictionaries &&
-      cached.compactGlossaries == prefs.compactGlossaries &&
-      cached.dictionaryUnifiedStyle == prefs.dictionaryUnifiedStyle &&
-      cached.autoExpandRows ==
-          appModel.popupDictionary.popupAutoExpandDictionaries &&
-      cached.collapsedNames == collapsedNames &&
-      // BUG-2158 补修：命中判据必须是产物**全部输入**的廉价投影（本类文档写死的
-      // 契约）。漏掉它时「继承 → 显式展开」这一档转移不改 collapsedNames，命中判据
-      // 全等 → memo 命中 → 用户点『展开』毫无反应。今天没中招只是因为
-      // persistDictionary 顺带让 stylesJson 换了新实例（每次点击整个重载 native
-      // 词典引擎），一旦那条被优化掉就静默失效。
-      cached.expandedNames == expandedNames &&
-      cached.kanjiCollapsedNames == kanjiCollapsedNames &&
-      cached.kanjiExpandedNames == kanjiExpandedNames &&
-      cached.dictionaryDisplayNames == dictionaryDisplayNames &&
       identical(cached.stylesJson, stylesJson) &&
-      cached.globalDictCSS == globalDictCSS &&
-      cached.customDictCSSJson == customDictCSSJson) {
+      listEquals(cached.key, memoKey)) {
     return cached.product;
   }
 
@@ -1344,6 +1281,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window.i18nMineRetryUnavailable = ${jsonEncode(t.popup_mine_retry_unavailable)};
     // 「＋」按钮的制卡快捷键提示；空串 = 本表面没有键盘制卡派发，不提示。
     window.i18nMineShortcutHint = ${jsonEncode(mineShortcutHint)};
+    window.__fushiPopupTocKeys = $tocKeyHintsJson;
     // BUG-1064：点已制卡 ✓ 的「卡片已在 Anki 中」操作面板归属。
     // true  = 宿主自己接了 `minedCardAction` JS handler，会弹 Flutter 居中对话框
     //         （dictionary_popup_webview 的三个 in-app 表面：app 内弹窗 / Android
@@ -1383,6 +1321,9 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     // 主窗、不给），Android 查词窗走 dictionary_popup_webview 的 in-app 固定块。
     window.i18nSentenceEdit = ${jsonEncode(t.popup_sentence_edit_button)};
     window.i18nCopySentence = ${jsonEncode(t.popup_header_button_copy_sentence)};
+    // 目录 + 内容内搜索（popup.js 文件末那一段）的文案：window.i18nToc<名字>，带占位的
+    // 保留 {name} / {count} / {term} 原样，由 JS 填。
+${popupTocI18nJs()}
     // 制卡模块开关（见上方 miningEnabled 的注释）。false ⇒ popup.js 的
     // createEntryHeader 不 append「+」制卡按钮 / ↗ 在 Anki 中打开按钮，也不发查重探测。
     // 浏览器扩展没有本注入通道 → undefined ⇒ popup.js 按 `!== false` 照旧渲染。
@@ -1397,19 +1338,11 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window._noResultsMessage = ${jsonEncode(t.no_search_results)};
     window._noResultsHint = ${jsonEncode(dictionaryLookupFileNotice(DictionaryFileHealthMonitor.instance.value) ?? t.settings_search_empty_hint)};
     window.embedMedia = true;
-    window.deduplicatePitchAccents = ${prefs.deduplicatePitchAccents};
+    ${display.injectionJs}
     window.i18nPitchSourceCount = ${jsonEncode(t.dictionary_pitch_source_count(count: '{count}'))};
     // 界面文案节点（popup.js uiText）挂的 lang：界面串按界面语言选字体，不吃词典内容的
     // 兜底链（反馈 9GSrEkVLai：日文链下「音调」的「调」掉字形）。
     window.__fushiUiLanguage = ${jsonEncode(localeTag)};
-    window.harmonicFrequency = ${prefs.harmonicFrequency};
-    window.showExpressionTags = ${prefs.showExpressionTags};
-    window.collapseDictionaries = ${prefs.collapseDictionaries};
-    // 对齐 Hoshi Reader Android 的 "Compact Glossaries"：popup.js 的
-    // createDictionaryBlock 早就按这个全局产出「释义列表 inline + ` | ` 分隔」的
-    // 紧凑 CSS（assets/popup/popup.js 的 compactCss），但此前全 app 无人给它赋值，
-    // 恒 undefined = 恒关。这里补上唯一的写入点。
-    window.compactGlossaries = ${prefs.compactGlossaries};
     // 词典样式统一（默认开）：popup.js 把导入词典自带的颜色按语义换成当前
     // ColorScheme 令牌（__fushiUnifyDictStyles）。值变了才就地重排已渲染的词条，
     // 每次查词都重注入的宿主不会白白把旧 DOM 再分类一遍。
@@ -1417,11 +1350,6 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       window.__fushiDictUnifiedStyle = ${prefs.dictionaryUnifiedStyle};
       window.__fushiApplyDictUnifiedStyle?.();
     }
-    window.autoExpandRows = ${appModel.popupDictionary.popupAutoExpandDictionaries};
-    window.collapsedDictionaryNames = $collapsedNames;
-    window.expandedDictionaryNames = $expandedNames;
-    window.kanjiCollapsedDictionaryNames = $kanjiCollapsedNames;
-    window.kanjiExpandedDictionaryNames = $kanjiExpandedNames;
     window.i18nKanjiSection = ${jsonEncode(t.dict_category_kanji)};
     window.dictionaryDisplayNames = $dictionaryDisplayNames;
 ''';
@@ -1436,41 +1364,10 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     revision: ++_staticSettingsRevision,
     themeVarsJs: themeVarsJs,
   );
-  _staticSettingsMemo[slotKey] = _PopupStaticSettingsMemo(
-    themeVarsJs: themeVarsJs,
-    fontCacheKey: fontStyle.cacheKey,
+  _staticSettingsMemo[slotKey] = (
+    key: memoKey,
     fontArtifactToken: fontStyle.cacheToken,
-    popupUiScale: appModel.popupDictionary.popupUiScale,
-    dictionaryFontSize: prefs.dictionaryFontSize,
-    popupWheelSpeed: prefs.popupWheelSpeed,
-    popupInstantScroll: prefs.popupInstantScroll,
-    popupInstantScrollWheelStep: prefs.popupInstantScrollWheelStep,
-    popupInstantScrollTouchStep: prefs.popupInstantScrollTouchStep,
-    wheelBindingsJson: wheelBindingsJson,
-    popupKeyBindings: popupKeyBindings,
-    mineShortcutHint: mineShortcutHint,
-    audioSourcesJson: audioSourcesJson,
-    lookupAudioVolume: lookupAudioVolume,
-    localeTag: localeTag,
-    miningEnabled: miningEnabled,
-    srsEnabled: srsEnabled,
-    srsMiningToReview: srsMiningToReview,
-    headerButtonsJson: headerButtonsJson,
-    deduplicatePitchAccents: prefs.deduplicatePitchAccents,
-    harmonicFrequency: prefs.harmonicFrequency,
-    showExpressionTags: prefs.showExpressionTags,
-    collapseDictionaries: prefs.collapseDictionaries,
-    compactGlossaries: prefs.compactGlossaries,
-    dictionaryUnifiedStyle: prefs.dictionaryUnifiedStyle,
-    autoExpandRows: appModel.popupDictionary.popupAutoExpandDictionaries,
-    collapsedNames: collapsedNames,
-    expandedNames: expandedNames,
-    kanjiCollapsedNames: kanjiCollapsedNames,
-    kanjiExpandedNames: kanjiExpandedNames,
-    dictionaryDisplayNames: dictionaryDisplayNames,
     stylesJson: stylesJson,
-    globalDictCSS: globalDictCSS,
-    customDictCSSJson: customDictCSSJson,
     product: product,
   );
   return product;
@@ -1479,35 +1376,51 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
 /// 词典管理里逐本设成「折叠」的词典名：查词弹窗（`collapsedDictionaryNames`）与复习卡面
 /// 释义页共用这一个真相源。作品会话里按作品配置的视图（[AppModel.lookupViewDictionaries]），
 /// 与弹窗按会话视图出结果同一口径。
-List<String> popupCollapsedDictionaryNames(AppModel appModel) => appModel
-    .lookupViewDictionaries
-    .where((d) => d.isCollapsed(JapaneseLanguage.instance))
-    .map((d) => d.name)
-    .toList();
+List<String> popupCollapsedDictionaryNames(AppModel appModel) =>
+    popupCollapsedNamesIn(appModel.prefsRepo, appModel.lookupViewDictionaries);
 
-/// 汉字卡折叠态为 [state] 的词典名（拍板台 6uasoIUvSR）：查词弹窗
-/// （`kanjiCollapsedDictionaryNames` / `kanjiExpandedDictionaryNames`）与浏览器扩展
-/// theme 通道共用这一个判据（[Dictionary.kanjiCardCollapseStateFor]）。
-List<String> popupKanjiCardNamesIn(
-  Iterable<Dictionary> dictionaries,
-  DictionaryCollapseState state,
-) => <String>[
-  for (final Dictionary d in dictionaries)
-    if (d.isInKanjiSection &&
-        d.kanjiCardCollapseStateFor(JapaneseLanguage.instance) == state)
-      d.name,
-];
-
-/// 词典管理里逐本设成「展开」的词典名（BUG-2158 三态里优先级最高的一档）：查词弹窗
-/// （`expandedDictionaryNames`）与复习卡面释义页共用这一个真相源。
-List<String> popupExpandedDictionaryNames(AppModel appModel) => appModel
-    .lookupViewDictionaries
-    .where((d) => d.isExplicitlyExpanded(JapaneseLanguage.instance))
-    .map((d) => d.name)
-    .toList();
+/// 词典管理里逐本设成「展开」的词典名（BUG-2158 三态里优先级最高的一档）。
+List<String> popupExpandedDictionaryNames(AppModel appModel) =>
+    popupExpandedNamesIn(appModel.prefsRepo, appModel.lookupViewDictionaries);
 
 /// 弹窗词条头的「在 Anki 中打开」↗ 是不是打开复习笔记（只留复习状态标记一颗）：只看卡是否真落进
 /// **本机**复习（[MiningDestination.landsInLocalReview]）。转发给已配对设备时卡在主机，↗ 仍是
 /// Anki 的那颗（经转发仓库委派本地 Anki），即便本机挖词目标是复习。
 bool popupOpensReviewNote(MiningDestination destination) =>
     destination.landsInLocalReview;
+
+/// 查词弹窗目录 + 内容内搜索的文案注入（`window.i18nToc<名字>`）。占位符 `{name}` /
+/// `{count}` / `{term}` 是字面文字（不是 slang 参数），原样留给 popup.js 填。浏览器扩展不经本注入，popup.js 用内置英文兜底。
+String popupTocI18nJs() {
+  final Map<String, String> strings = <String, String>{
+    'ButtonTip': t.popup_toc_button_tip,
+    'AllMenuTitle': t.popup_toc_all_title,
+    'DictMenuTitle': t.popup_toc_dict_title,
+    'SearchInDict': t.popup_toc_search_in_dict,
+    'SearchInContent': t.popup_toc_search_in_content,
+    'SourceTags': t.popup_toc_source_tags,
+    'SourceAnchors': t.popup_toc_source_anchors,
+    'SourceLayout': t.popup_toc_source_layout,
+    'NoStructure': t.popup_toc_no_structure,
+    'ContextHint': t.popup_toc_context_hint,
+    'ItemCount': t.popup_toc_item_count,
+    'FindPlaceholder': t.popup_find_placeholder,
+    'FindPrev': t.popup_find_prev,
+    'FindNext': t.popup_find_next,
+    'FindClose': t.popup_find_close,
+    'ModeAll': t.popup_find_mode_all,
+    'ModeHits': t.popup_find_mode_hits,
+    'ScopeTitle': t.popup_find_scope_title,
+    'ScopeAll': t.popup_find_scope_all,
+    'ScopeEntry': t.popup_find_scope_entry,
+    'HitCount': t.popup_find_hit_count,
+    'OutOfScope': t.popup_find_out_of_scope,
+    'NoMatches': t.popup_find_no_matches,
+    'FoldedCount': t.popup_find_folded,
+  };
+  final StringBuffer sb = StringBuffer();
+  strings.forEach((String name, String value) {
+    sb.writeln('    window.i18nToc$name = ${jsonEncode(value)};');
+  });
+  return sb.toString();
+}

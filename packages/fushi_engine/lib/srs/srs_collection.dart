@@ -174,11 +174,15 @@ abstract interface class SrsCollection {
     String? studyDeckId,
     SrsCustomStudy? custom,
   });
-  Future<bool> undo(String cardId, String logId);
+
+  /// [requestId] 仅远程调用使用，同一撤销步骤在回包不明时沿用同一请求，见 [revertEdits]。
+  Future<bool> undo(String cardId, String logId, {String? requestId});
 
   /// 批量撤销日志 `(cardId, logId)`；返回撤不了的条数（那条已不是该卡最后一条有效日志）。
   Future<int> undoLogs(List<(String, String)> targets);
-  Future<void> resetCard(String cardId);
+
+  /// 返回本次写入的重置日志 ID。未写入（例如非本集合的卡）则为 null。
+  Future<String?> resetCard(String cardId);
   Future<List<SrsReviewLog>> resetCards(Iterable<String> cardIds);
   Future<List<SrsReviewLog>> setDueDays(Map<String, int> dueDays);
   Future<int> rescheduleDeck(String deckId);
@@ -242,7 +246,7 @@ abstract interface class SrsCollection {
   });
   Future<List<SrsFieldEdit>> editFieldsBatch(List<SrsFieldChange> changes);
   Future<SrsEditUndo> editFieldsUndoable(List<SrsFieldChange> changes);
-  Future<SrsEditUndoResult> revertEdits(SrsEditUndo undo);
+  Future<SrsEditUndoResult> revertEdits(SrsEditUndo undo, {String? requestId});
 
   /// 条件写笔记字段：现值不是期望值的笔记被拒，交回被拒的笔记。
   Future<Set<String>> editNoteFieldsIf(

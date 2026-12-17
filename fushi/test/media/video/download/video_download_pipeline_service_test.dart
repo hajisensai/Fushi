@@ -4005,6 +4005,76 @@ void main() {
     );
   });
 
+  test('投递进行中暂停等交接完成，恢复复用同一后端任务', () async {
+    final _FakeTorrentBackend backend = _FakeTorrentBackend(
+      snapshots: <TorrentSnapshot>[_downloadingSnapshot(progress: 0.25)],
+      pauseAdd: true,
+    );
+    final _PipelineEnvironment environment = await _PipelineEnvironment.create(
+      backend: backend,
+    );
+    addTearDown(environment.close);
+    final String jobId = await environment.service.enqueue(
+      environment.enqueueRequest(),
+    );
+    await backend.addEntered.future.timeout(const Duration(seconds: 2));
+    final Future<void> pause = environment.service.cancelJob(jobId);
+    // 以同一数据库的读取作为屏障，暂停请求先于 add 的回执发出。
+    final VideoDownloadJobRow pending = (await environment.database
+        .getVideoDownloadJob(jobId))!;
+    backend.releaseAdd();
+    await pause;
+    expect(pending.backendTaskId, isNull);
+    final VideoDownloadJobRow paused = (await environment.database
+        .getVideoDownloadJob(jobId))!;
+    expect(paused.lifecycle, VideoDownloadJobLifecycle.cancelled);
+    expect(paused.stage, VideoDownloadJobStage.download);
+    expect(paused.backendTaskId, _torrentHash);
+    expect(backend.pausedTorrentIds, <String>[_torrentHash]);
+
+    await environment.service.resumeJob(jobId);
+    expect(backend.resumedTorrentIds, <String>[_torrentHash]);
+    expect(backend.addCalls, 1);
+  });
+
+  test('检查点失败后保留投递回执，仍能暂停，恢复只重做检查点', () async {
+    final _FakeTorrentBackend backend = _FakeTorrentBackend(
+      snapshots: <TorrentSnapshot>[_downloadingSnapshot(progress: 0.25)],
+    );
+    int checkpoints = 0;
+    final _PipelineEnvironment environment = await _PipelineEnvironment.create(
+      backend: backend,
+      onBackendTaskAdded: (VideoDownloadJobRow job) async {
+        if (++checkpoints == 1) {
+          throw const VideoDownloadPipelineActionRequired('checkpoint failed');
+        }
+      },
+    );
+    addTearDown(environment.close);
+    final String jobId = await environment.service.enqueue(
+      environment.enqueueRequest(),
+    );
+    final VideoDownloadJobRow failed = await _waitForJob(
+      environment.database,
+      jobId,
+      (VideoDownloadJobRow row) =>
+          row.lifecycle == VideoDownloadJobLifecycle.needsAttention,
+    );
+    expect(failed.backendTaskId, _torrentHash);
+    expect(failed.stage, VideoDownloadJobStage.enqueue);
+    await environment.service.cancelJob(jobId);
+    expect(backend.pausedTorrentIds, <String>[_torrentHash]);
+    await environment.service.resumeJob(jobId);
+    await _waitForJob(
+      environment.database,
+      jobId,
+      (VideoDownloadJobRow row) => row.stage == VideoDownloadJobStage.download,
+    );
+    expect(checkpoints, 2);
+    expect(backend.addCalls, 1);
+    expect(backend.resumedTorrentIds, <String>[_torrentHash]);
+  });
+
   test(
     'cancel pauses the exact backend task and never deletes its files',
     () async {
@@ -4820,6 +4890,45 @@ void main() {
       );
       addTearDown(service.dispose);
       return (environment: environment, backend: backend, service: service);
+    }
+
+    for (final bool deleteFiles in <bool>[false, true]) {
+      test('选择下载拒绝接管后删除记录不碰原任务（deleteFiles=$deleteFiles）', () async {
+        final (
+          :_PipelineEnvironment environment,
+          :_FakePausedMetainfoBackend backend,
+          :VideoDownloadPipelineService service,
+        ) = await setUpSelective();
+        final InspectedTorrentMetainfo metainfo = inspectTorrentMetainfo(
+          _manualPackMetainfo(),
+        );
+        final String hash = metainfo.torrentId.toLowerCase();
+        backend.held.add(hash);
+        final String jobId = await service.enqueueManual(
+          VideoDownloadManualEnqueueRequest(
+            title: 'Existing pack',
+            backendTarget: _expectedTarget,
+            metainfo: metainfo,
+            selectedFileIndexes: <int>{1},
+            targetSourceId: environment.sourceId,
+          ),
+        );
+        final VideoDownloadJobRow refused = await _waitForJob(
+          environment.database,
+          jobId,
+          (VideoDownloadJobRow row) =>
+              row.lifecycle == VideoDownloadJobLifecycle.needsAttention,
+        );
+        expect(refused.lastError, contains('already exists'));
+        expect(refused.torrentHash, hash);
+        expect(refused.backendTaskId, isNull);
+        expect((await service.loadJobDetails(jobId)).backend, isNull);
+        await service.deleteJob(jobId, deleteFiles: deleteFiles);
+        expect(await environment.database.getVideoDownloadJob(jobId), isNull);
+        expect(backend.held, <String>{hash});
+        expect(backend.removeDeleteFiles, isEmpty);
+        expect(backend.pausedAdds, isEmpty);
+      });
     }
 
     test('只有选中的文件交给后端下载，其余标 skip；年份与 TMDB 身份落任务行', () async {

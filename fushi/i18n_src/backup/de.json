@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "Der überschreibende Import hat deine Bibliothek ersetzt. Bibliothek, Lesefortschritt und Statistiken von vor dem Import werden als Snapshot ($size) bis $date aufbewahrt und danach automatisch gelöscht. War das Überschreiben ein Versehen, kannst du sie unter $path wiederherstellen; dort kannst du den Snapshot auch sofort löschen, um Speicherplatz freizugeben.",
   "backup_overwrite_snapshot_notice_open": "Bibliothek wiederherstellen öffnen",
   "backup_overwrite_snapshot_notice_title": "Vorherige Bibliothek als Snapshot aufbewahrt",
+  "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "Dieses Backup erfordert eine neuere Version der App (Schema $version). Bitte zuerst aktualisieren.",
   "backup_srs_merge_confirm": "Die Wiederholungsdaten dieser Sicherung stammen aus einer anderen Wiederholungsbibliothek oder bringen alte Profil-IDs oder Geräte mit, die diese Bibliothek noch nicht kennt. Beim Zusammenführen werden sie in diese Bibliothek aufgenommen, und ab dann synchronisiert jedes Gerät die zusammengeführte Bibliothek. Fahre nur fort, wenn die Sicherung von dir ist.",
   "backup_srs_merge_confirm_ok": "Wiederholungsdaten auch zusammenführen",

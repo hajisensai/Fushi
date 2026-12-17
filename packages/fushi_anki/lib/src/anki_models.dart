@@ -10,6 +10,7 @@ import 'package:meta/meta.dart';
 import 'lapis_blocks.dart';
 import 'note_type_preset.dart';
 import 'note_type_default_mappings.dart';
+import 'anki_note_handle.dart';
 import 'card_source_link.dart';
 import 'card_type.dart';
 import 'mining_request_overrides.dart';
@@ -190,42 +191,42 @@ enum MinedNoteHome {
 /// 建的同词卡」挡死——`findOverwriteTargetNoteId` 在 `overwriteScope != all` 时恒返回
 /// `null`，AnkiDroid 后端更是无法按内容反查 note id。本类是新可达性链路的数据载体：
 /// 两后端用「与查重同一条件」（第一字段=expression）反查所有命中卡，返回它们的
-/// [noteId] + 一行预览（[preview]），交给宿主弹操作选择（命中多张时让用户选哪张），
+/// [note] + 一行预览（[preview]），交给宿主弹操作选择（命中多张时让用户选哪张），
 /// 而不再默默取最近一张或静默无反应。
 ///
-/// - [noteId]：Anki note id（AnkiConnect = findNotes 返回的 id；AnkiDroid = NoteInfo.getId）。
+/// - [note]：笔记句柄（哪份收藏的哪条笔记，见 [AnkiNoteHandle]；拍板台 pr5240a）。
 /// - [preview]：给用户区分多张命中卡用的一行文本（第一字段去 HTML 后的纯文本，可能为空）。
 @immutable
 class MinedNoteRef {
-  const MinedNoteRef({required this.noteId, this.preview = ''});
+  const MinedNoteRef({required this.note, this.preview = ''});
 
-  factory MinedNoteRef.fromJson(Map<String, dynamic> json) => MinedNoteRef(
-    noteId: (json['noteId'] as num).toInt(),
-    preview: json['preview']?.toString() ?? '',
-  );
+  /// 读 `{noteId, noteCollection?, preview}`；没有可用 id 时返回 null。
+  static MinedNoteRef? fromJson(Map<String, dynamic> json) {
+    final AnkiNoteHandle? note = AnkiNoteHandle.fromMap(json);
+    if (note == null) return null;
+    return MinedNoteRef(note: note, preview: json['preview']?.toString() ?? '');
+  }
 
-  /// Anki note id（创建时间戳毫秒，越大越新）。
-  final int noteId;
+  /// 这张卡的句柄（note id 是创建时间戳毫秒，越大越新）。
+  final AnkiNoteHandle note;
 
   /// 给用户区分多张命中卡用的一行预览文本（第一字段去 HTML 后的纯文本，可能为空）。
   final String preview;
 
   Map<String, Object?> toJson() => <String, Object?>{
-    'noteId': noteId,
+    ...note.toJson(),
     'preview': preview,
   };
 
   @override
   bool operator ==(Object other) =>
-      other is MinedNoteRef &&
-      other.noteId == noteId &&
-      other.preview == preview;
+      other is MinedNoteRef && other.note == note && other.preview == preview;
 
   @override
-  int get hashCode => Object.hash(noteId, preview);
+  int get hashCode => Object.hash(note, preview);
 
   @override
-  String toString() => 'MinedNoteRef(noteId: $noteId, preview: "$preview")';
+  String toString() => 'MinedNoteRef($note, preview: "$preview")';
 }
 
 /// 卡组新卡按词频重排的词频来源。
@@ -1260,6 +1261,8 @@ class AnkiMiningContext {
   const AnkiMiningContext({
     required this.sentence,
     this.cueSentence,
+    this.sentenceFurigana = '',
+    this.sentenceReading = '',
     this.subtitleTracks,
     this.documentTitle,
     this.coverPath,
@@ -1278,6 +1281,10 @@ class AnkiMiningContext {
   });
   final String sentence;
   final String? cueSentence;
+
+  /// 来源明确标注的整句读音。没有来源 ruby 时两个映射都留空。
+  final String sentenceFurigana;
+  final String sentenceReading;
 
   /// 制卡句时间窗内主 / 副字幕流的原文（`{primary-subtitle}` / `{secondary-subtitle}`）。
   /// 只有带字幕流的来源（视频页）有值；其余来源为 null，两个占位符渲染成空串。
@@ -1362,6 +1369,8 @@ class AnkiMiningContext {
   AnkiMiningContext withSourceLink(CardSourceLink? value) => AnkiMiningContext(
     sentence: sentence,
     cueSentence: cueSentence,
+    sentenceFurigana: sentenceFurigana,
+    sentenceReading: sentenceReading,
     subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverPath,
@@ -1395,6 +1404,8 @@ class AnkiMiningContext {
   }) => AnkiMiningContext(
     sentence: sentence,
     cueSentence: cueSentence,
+    sentenceFurigana: sentenceFurigana,
+    sentenceReading: sentenceReading,
     subtitleTracks: subtitleTracks,
     documentTitle: documentTitle,
     coverPath: coverRef,
@@ -1434,6 +1445,8 @@ enum AnkiHandlebar {
   popupSelectionText('{popup-selection-text}'),
   popupSelectionHtml('{popup-selection-html}'),
   sentence('{sentence}'),
+  sentenceFurigana('{sentence-furigana}'),
+  sentenceReading('{sentence-reading}'),
   cueSentence('{cue-sentence}'),
   primarySubtitle('{primary-subtitle}'),
   secondarySubtitle('{secondary-subtitle}'),
@@ -1545,6 +1558,10 @@ class AnkiHandlebarRenderer {
         return popupSelectionHtmlValue(payload);
       case AnkiHandlebar.sentence:
         return _sentenceValue(payload, context);
+      case AnkiHandlebar.sentenceFurigana:
+        return context.sentenceFurigana;
+      case AnkiHandlebar.sentenceReading:
+        return context.sentenceReading;
       case AnkiHandlebar.cueSentence:
         return _cueSentenceValue(payload, context);
       case AnkiHandlebar.primarySubtitle:
@@ -2239,6 +2256,11 @@ class AnkiErrorCode {
   /// Mirror of the Java `ANKI_COLLECTION_UNAVAILABLE` channel error code.
   static const String collectionUnavailable = 'ANKI_COLLECTION_UNAVAILABLE';
 
+  /// 拍板台 pr5240a：按句柄操作笔记时，句柄的收藏不是后端此刻那份（用户切换了 Anki
+  /// 应用 / profile / 连接地址），或句柄收藏不明（旧数据）。后端没碰任何笔记；界面
+  /// 提示「Anki 已切换，请重新查找这张卡」。与 native 的 `ANKI_TARGET_CHANGED` 同值。
+  static const String noteCollectionChanged = 'ANKI_TARGET_CHANGED';
+
   /// BUG-824：AnkiDroid 运行时权限（`READ_WRITE_DATABASE`）未授予的稳定分类码。
   /// native `requirePermission` 守卫返回的 `PERMISSION_DENIED` 码（见
   /// AnkiChannelHandler.java）映射到这里，让主 app 用本地化、可操作的文案提醒用户
@@ -2472,7 +2494,7 @@ enum MineResult { success, duplicate, notConfigured, error, queued }
 class MineOutcome {
   const MineOutcome(
     this.result, {
-    this.noteId,
+    this.note,
     this.deckName,
     this.audioWarning,
     this.notice,
@@ -2481,13 +2503,11 @@ class MineOutcome {
     this.errorCode,
     this.error,
     this.stackTrace,
-  });
+  }) : landed = null;
 
-  /// TODO-270：成功时可携带后端返回的 note id（AnkiConnect `addNote` 返回的整数
-  /// 主键），供后续「更新已制卡片」（[updateMinedNote]）按 id 覆盖字段。
-  /// [noteId] 默认为 `null`，现有不关心 id 的调用点 `MineOutcome.success()` 行为
-  /// 不变（向后兼容，Never break userspace）。AnkiDroid 后端暂不回传 id（子任务 B），
-  /// 仍走默认 `null`。
+  /// TODO-270：成功时可携带后端返回的笔记句柄 [note]（哪份收藏的哪条笔记），供后续
+  /// 「更新已制卡片」（`updateMinedNote`）按句柄覆盖字段。不关心句柄的调用点
+  /// `MineOutcome.success()` 行为不变。
   ///
   /// TODO-779：[audioWarning] 是**部分成功**信号——卡片已建好，但单词远程音频下载
   /// 失败（非 200 / 网络异常），`[sound:]` 落空。非空时带**简短人类可读原因**
@@ -2508,7 +2528,7 @@ class MineOutcome {
   /// [noteTypeFallback]：制卡按钮点名的笔记类型在这里没有、卡用了设置里的笔记类型时，为点名的
   /// 那个名字（原始名字，界面自己本地化成整句）。
   const MineOutcome.success({
-    this.noteId,
+    this.note,
     this.deckName,
     this.audioWarning,
     this.notice,
@@ -2517,11 +2537,12 @@ class MineOutcome {
        errorDetail = null,
        errorCode = null,
        error = null,
-       stackTrace = null;
+       stackTrace = null,
+       landed = null;
 
   const MineOutcome.duplicate()
     : result = MineResult.duplicate,
-      noteId = null,
+      note = null,
       deckName = null,
       audioWarning = null,
       notice = null,
@@ -2529,7 +2550,8 @@ class MineOutcome {
       errorDetail = null,
       errorCode = null,
       error = null,
-      stackTrace = null;
+      stackTrace = null,
+      landed = null;
 
   /// 已存入待发制卡队列（见 [MineResult.queued]）。
   ///
@@ -2539,9 +2561,11 @@ class MineOutcome {
   ///
   /// [notice] 非空 = 这张卡不是在等后端可达，而是在等别的事（已本地化的整句，例如这台设备的
   /// 制卡去向还没选）；提示用它代替「稍后发送到 Anki」。
-  const MineOutcome.queued({this.deckName, this.notice})
+  /// [landed]：本机后台写入队列交出的这次写入的结局（落地后的 [MineOutcome]）；Anki 待发队列补发时机不定，
+  /// 恒为 null。只给进程内的后续消费（查词事件把卡关联到发起它的那次查词），不序列化。
+  const MineOutcome.queued({this.deckName, this.notice, this.landed})
     : result = MineResult.queued,
-      noteId = null,
+      note = null,
       audioWarning = null,
       noteTypeFallback = null,
       errorDetail = null,
@@ -2551,7 +2575,7 @@ class MineOutcome {
 
   const MineOutcome.notConfigured()
     : result = MineResult.notConfigured,
-      noteId = null,
+      note = null,
       deckName = null,
       audioWarning = null,
       notice = null,
@@ -2559,7 +2583,8 @@ class MineOutcome {
       errorDetail = null,
       errorCode = null,
       error = null,
-      stackTrace = null;
+      stackTrace = null,
+      landed = null;
 
   /// 失败：[detail] 简短原因（toast 的**回退**文案），[error]/[stackTrace] 完整诊断
   /// （错误日志）。[errorCode] 非空时表示这是一个**已分类**的失败（见 [AnkiErrorCode]），
@@ -2571,7 +2596,7 @@ class MineOutcome {
     Object? error,
     StackTrace? stackTrace,
   }) : result = MineResult.error,
-       noteId = null,
+       note = null,
        deckName = null,
        audioWarning = null,
        notice = null,
@@ -2579,13 +2604,15 @@ class MineOutcome {
        errorDetail = detail,
        errorCode = errorCode,
        error = error,
-       stackTrace = stackTrace;
+       stackTrace = stackTrace,
+       landed = null;
 
   final MineResult result;
 
-  /// 仅在 [result] == [MineResult.success] 时可能非空：后端返回的 note id。
-  /// 用于「制卡后更新同一张卡片字段」（[updateMinedNote]）。AnkiDroid 暂为 `null`。
-  final int? noteId;
+  /// 仅在 [result] == [MineResult.success] 时可能非空：新建 / 覆写的那条笔记的句柄
+  /// （带收藏身份，见 [AnkiNoteHandle]）。用于「制卡后更新同一张卡片字段」
+  /// （`updateMinedNote`）、撤销、打开；持久化时收藏与 id 一起存（拍板台 pr5240a）。
+  final AnkiNoteHandle? note;
 
   /// 仅在 [result] == [MineResult.success] 时可能非空：后端实际落卡（或覆写目标
   /// 所属配置）的牌组名，成功 toast「已添加到『…』」的**唯一**来源（BUG-1549）。
@@ -2593,6 +2620,9 @@ class MineOutcome {
   /// [MineResult.queued] 时非空 = 进了本机后台写入队列、将落进的牌组（见
   /// [MineOutcome.queued]）。
   final String? deckName;
+
+  /// 见 [MineOutcome.queued]：本机后台写入的结局（没有为 null）。
+  final Future<MineOutcome>? landed;
 
   /// 仅在 [result] == [MineResult.success] 时可能非空：单词远程音频下载失败的
   /// **简短人类可读原因**（含 HTTP 码/URL）。卡片仍已建好，只是 `[sound:]` 落空；
@@ -2611,10 +2641,10 @@ class MineOutcome {
   final String? noteTypeFallback;
 
   /// 同一个结果、只换掉牌组名（转发结果按本地设置补牌组名时用）：其余字段原样带上，新加的
-  /// 字段不会在这一步被丢掉。
-  MineOutcome withDeckName(String? deckName) => MineOutcome(
+  /// 字段不会在这一步被丢掉（含只在进程内的 [landed]）。
+  MineOutcome withDeckName(String? deckName) => MineOutcome._copy(
     result,
-    noteId: noteId,
+    note: note,
     deckName: deckName,
     audioWarning: audioWarning,
     notice: notice,
@@ -2623,7 +2653,24 @@ class MineOutcome {
     errorCode: errorCode,
     error: error,
     stackTrace: stackTrace,
+    landed: landed,
   );
+
+  /// 逐字段拷贝（[withDeckName] 用）：公开构造器不收 [landed]（只有 [MineOutcome.queued] 产生它），
+  /// 拷贝时要原样带上。
+  const MineOutcome._copy(
+    this.result, {
+    required this.note,
+    required this.deckName,
+    required this.audioWarning,
+    required this.notice,
+    required this.noteTypeFallback,
+    required this.errorDetail,
+    required this.errorCode,
+    required this.error,
+    required this.stackTrace,
+    required this.landed,
+  });
 
   /// 仅在 [result] == [MineResult.error] 时非空：简短的人类可读失败原因（回退文案）。
   final String? errorDetail;

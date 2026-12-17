@@ -927,3 +927,39 @@ fn a_join_restarts_location_progress_but_keeps_the_seal() {
     }
     m.h = open(&m.dir.0, 0).unwrap();
 }
+
+/// BUG-5720：真实 C ABI。命令作用于整库，位置和媒体均用新键读；重复提交不改已经归并的值。
+#[test]
+fn location_rename_rebinds_all_profiles_and_preserves_media() {
+    let dir = tempdir::new("rename_all");
+    let h = open(&dir.0, 0).unwrap();
+    let old = "interconnect:https://lan/old";
+    let new = "interconnect:host";
+    for profile in [P, Q] {
+        as_profile(h, profile, "identity", json!({}));
+        as_profile(
+            h,
+            profile,
+            "binding_set",
+            json!({"state":"settled","via":old}),
+        );
+    }
+    media_seen_at(h, old);
+    media_seen_at(h, "interconnect:https://lan/old/other");
+    let req = json!({"op":"location_rename","locations":{(old):new}});
+    for _ in 0..2 {
+        call(h, &req, None).unwrap();
+        for profile in [P, Q] {
+            let reply = as_profile(h, profile, "binding_get", json!({}));
+            assert_eq!(reply["binding"]["via"], new);
+            assert_eq!(reply["binding"]["state"], "settled");
+        }
+        assert_eq!(media_known_at(h, new)["present"], json!([SHA_A]));
+        assert_eq!(media_known_at(h, old)["present"], json!([]));
+        assert_eq!(
+            media_known_at(h, "interconnect:https://lan/old/other")["present"],
+            json!([SHA_A])
+        );
+    }
+    ffsrs_store_close(h);
+}

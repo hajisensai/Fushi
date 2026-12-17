@@ -1272,8 +1272,13 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
                   : 'srs-settings-review-limit-low-${u.wire}',
             ),
             severity: FushiNoticeSeverity.warning,
-            message:
-                '${_suffix(u)} · ${t.srs_settings_review_limit_low(n: newLimit, rec: recommendedReviews)}',
+            message: t.srs_settings_review_limit_low_scoped(
+              unit: _suffix(u),
+              message: t.srs_settings_review_limit_low(
+                n: newLimit,
+                rec: recommendedReviews,
+              ),
+            ),
             actions: <Widget>[
               FushiTextButton(
                 key: ValueKey<String>(

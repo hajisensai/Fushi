@@ -139,6 +139,7 @@ async function fushiPlayWordAudioInExtension(url) {
     return false;
   }
 }
+if (window.__fushiPopupRoutes) window.__fushiBridgeCaps = window.__fushiPopupRoutes.content;
 // 「立即出卡」请求体的**唯一**拼装口：例句来源优先级、当前解码帧、字幕时间窗、可裁原始流身份、
 // 页面标题。两个弹窗宿主共用这一份——
 //   · 扩展页内弹窗（下面 callHandler 的 mineEntry）→ background 的 `mine` → `/api/mine`；
@@ -220,6 +221,7 @@ window.fushiImmediateMineRequest = function (popupSelectionText, options) {
 };
 window.flutter_inappwebview = {
   callHandler: function (name, ...args) {
+    if (window.__fushiPopupRoutes && window.__fushiPopupRoutes.content[name] !== true) return Promise.resolve(null);
     switch (name) {
       case 'popupRendered':
         if (window.__fushiOnRendered) window.__fushiOnRendered(args[0]);
@@ -457,6 +459,21 @@ window.flutter_inappwebview = {
             return (resp && resp.ok && Array.isArray(resp.audioSources)) ? resp.audioSources : [];
           } catch (_) {
             return [];
+          }
+        })();
+      case 'popupLemmas':
+        // 「内容内搜索」变形匹配：经 background 向 server POST /api/lookup/lemmas，回
+        // {tokens}；旧 app / 失败 → tokens:null，popup.js 退回子串匹配。
+        return (async function () {
+          try {
+            var payload = args[0] || {};
+            var resp = await chrome.runtime.sendMessage({
+              type: 'lookupLemmas',
+              texts: Array.isArray(payload.texts) ? payload.texts : [],
+            });
+            return { tokens: resp && resp.ok && Array.isArray(resp.tokens) ? resp.tokens : null };
+          } catch (_) {
+            return { tokens: null };
           }
         })();
       case 'getDictAsset':

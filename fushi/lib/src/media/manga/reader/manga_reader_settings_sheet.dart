@@ -228,6 +228,12 @@ List<MangaReaderPreferenceDescriptor> mangaReaderPreferenceDescriptors(
     title: t.manga_reader_rotate_wide_pages,
   ),
   MangaReaderPreferenceDescriptor(
+    key: 'pageRotation',
+    kind: MangaReaderPreferenceKind.choice,
+    title: t.manga_reader_page_rotation,
+    choices: kMangaPageRotations,
+  ),
+  MangaReaderPreferenceDescriptor(
     key: 'automaticBackground',
     kind: MangaReaderPreferenceKind.toggle,
     title: t.manga_reader_automatic_background,
@@ -741,6 +747,7 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
       'smart' => t.manga_scale_smart,
       _ => t.manga_scale_fit_screen,
     },
+    'pageRotation' => '$value°',
     'zoomOutLimit' =>
       value == 'fit_height'
           ? t.manga_scale_fit_height
@@ -795,6 +802,7 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
     'longStripSidePadding' => FushiIcons.gridView,
     'splitWidePages' => FushiIcons.image,
     'rotateWidePages' => FushiIcons.refresh,
+    'pageRotation' => FushiIcons.refresh,
     'cropBorders' => FushiIcons.zoomOut,
     'showPageGaps' => FushiIcons.listView,
     'webtoonDoubleTapZoom' => FushiIcons.zoomIn,
@@ -1130,7 +1138,12 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
       ),
       (
         () => t.manga_reader_group_wide_pages,
-        <String>['splitWidePages', 'rotateWidePages', 'cropBorders'],
+        <String>[
+          'splitWidePages',
+          'rotateWidePages',
+          'pageRotation',
+          'cropBorders',
+        ],
       ),
       (
         () => t.manga_reader_group_long_strip,

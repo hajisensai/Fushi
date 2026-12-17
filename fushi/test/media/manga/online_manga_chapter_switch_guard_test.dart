@@ -8,34 +8,43 @@ import '../../helpers/source_guard.dart';
 /// （`MangaChapterLoader.openShelfChapter` 要真源站、两个 `catch` 分支都不是可从
 /// 外部驱动的 API），所以在源码层钉住。
 void main() {
-  test('书架在线章必须显式给 initialPage，不得回落到书级 reader_positions', () {
+  test('书架在线章必须显式给 start，不得回落到书级 reader_positions', () {
     final String source = File(
       'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
     ).readAsStringSync();
     final String body = methodBody(source, 'Future<void> openShelfChapter({');
     final String code = maskComments(body);
 
-    // 关键判据：声明必须是**非空** `int`。写成 `int? initialPage;` 时，未读章
+    // 关键判据：声明必须是**非空** `MangaChapterStart`。写成 `MangaChapterStart? start;` 时，未读章
     // 与已读完章都会带着 null 走进 `_loadLocalPayload`，那里
-    // （`initialPage == null` 分支）会去读整本**唯一那行** `reader_positions`
+    // （`start == null` 分支）会去读整本**唯一那行** `reader_positions`
     // —— 装的是上一章读到哪。读完第 3 话第 20 页自动换到第 4 话，第 4 话就从
     // 第 20 页开始，整章整章跳过内容。
     // BUG-3222 起往回翻进上一章的起始页是 kMangaLandOnLastPage（越界即末页），
-    // 其余仍从 0 起；两种都是非空 int。
+    // 其余仍从 0 起；两种都是非空落点。
     expect(
       code,
-      contains('int initialPage = landOnLastPage ? kMangaLandOnLastPage : 0;'),
+      matches(
+        RegExp(
+          r'MangaChapterStart start = mangaPageStart\(\s*landOnLastPage \? kMangaLandOnLastPage : 0,?\s*\);',
+        ),
+      ),
       reason: '每章进度的真相源是 manga_chapter_states，不是书级那一行',
     );
     expect(
       code,
-      isNot(contains('int? initialPage')),
-      reason: '可空的 initialPage 会把「未读章」交给书级位置行去猜',
+      isNot(contains('MangaChapterStart? start')),
+      reason: '可空的 start 会把「未读章」交给书级位置行去猜',
     );
     expect(
-      code,
-      contains('initialPage: initialPage'),
-      reason: '算出来的页码必须真的传给 _loadLocalPayload',
+      RegExp(r'start: start,').allMatches(code),
+      hasLength(2),
+      reason: '直读与下载两条链路都要传完整落点',
+    );
+    expect(
+      maskComments(source),
+      contains('restoredFraction = landing.fraction;'),
+      reason: '装载必须采用恢复的页内偏移',
     );
   });
 

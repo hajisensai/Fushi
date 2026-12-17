@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v132：mined_sentences 拆出显式定位列（docs/specs/2026-10-24-cross-media-links.md §4）。
 ///
 /// v132 前视频来源把 norm_char_offset / norm_char_length 复用成 cue 起点 / 时长毫秒；
@@ -17,9 +19,7 @@ void main() {
 
   Future<String> legacyDbAtV131(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags(); // 触发建库
-    await db.close();
+    createV182File(path);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     for (final String column in <String>[
@@ -109,10 +109,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = await legacyDbAtV131(directory);
-    final FushiDatabase first = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase first = openThroughV182(path);
     await first.getAllMinedSentences();
     await first.close();
 

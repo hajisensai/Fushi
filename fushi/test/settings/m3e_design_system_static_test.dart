@@ -2157,6 +2157,8 @@ class AnotherPopupPart {
       'return FushiSkinSwitch(material: m, apple: a);',
       'return fushiPresentBySkin(context, material: m, apple: a);',
       'final S s = fushiStyleBySkin<S>(context, material: m, apple: a);',
+      'return FushiContentSkinSwitch(material: m, apple: a);',
+      'final S s = fushiStyleByContentSkin<S>(context, material: m, apple: a);',
     ]) {
       expect(
         _m3eChromeHits('$tonal\n$structural', forbidden),
@@ -4277,7 +4279,7 @@ class AnotherPopupPart {
     ).readAsStringSync();
     final String searchHeader = _functionSource(
       source,
-      'Widget _buildSearchHeader()',
+      'Widget _buildSearchHeader(',
       'Widget _buildBody()',
     );
     final String historyList = _functionSource(
@@ -4517,7 +4519,8 @@ String _withoutTransparentInkHosts(String source) {
 ///   M3E 组件直接读它们是规范用法。但 Apple 设计系统不认这套色调——读它们的文件
 ///   必须同时处理 Apple 分支（`isGlassDesign(` / `appleColorsOf(` /
 ///   `FushiAppleColors`，或经组件层的结构性分派：`FushiSkinSwitch(` /
-///   `fushiPresentBySkin(` / 样式契约 `fushiStyleBySkin<`——
+///   `fushiPresentBySkin(` / 样式契约 `fushiStyleBySkin<`，及内容层版
+///   `FushiContentSkinSwitch(` / `fushiStyleByContentSkin<`——
 ///   后者的 Apple 实现与 M3E 实现分写在各自的类里），
 ///   否则 Apple 下会漏出 Material 色调，这类仍判违规。
 ///   语义色入口 `FushiRoleColors` / `fushiTintedColors(` 不算证据：文件里取一次
@@ -4528,7 +4531,8 @@ String _withoutTransparentInkHosts(String source) {
 List<String> _m3eChromeHits(String source, List<String> forbidden) {
   final bool appleAware = RegExp(
     r'isGlassDesign\(|appleColorsOf\(|FushiAppleColors|FushiSkinSwitch\('
-    r'|fushiPresentBySkin\(|fushiStyleBySkin<',
+    r'|FushiContentSkinSwitch\(|fushiPresentBySkin\(|fushiStyleBySkin<'
+    r'|fushiStyleByContentSkin<',
   ).hasMatch(source);
   return _forbiddenChromeHits(source, forbidden)
       .where((String token) {

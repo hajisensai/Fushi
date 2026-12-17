@@ -42,8 +42,8 @@ Future<T> _runDirect<T>(Future<T> Function() body) => body();
 /// 新增为重复卡。两后端解耦：repo 提供 findMatchingNotes/noteFields/openNoteInAnki；
 /// mineNew/overwrite 复用宿主已有制卡/覆盖链路，本文件只负责 UI 选择。
 
-/// 宿主制卡 / 覆写动作的回传：是否 AnkiConnect 成功（可进第三态）+ note id。
-typedef AnkiCardMutationResult = ({bool ankiConnect, int? noteId});
+/// 宿主制卡 / 覆写动作的回传：是否 AnkiConnect 成功（可进第三态）+ 笔记句柄。
+typedef AnkiCardMutationResult = ({bool ankiConnect, AnkiNoteHandle? note});
 
 /// 用户选定动作的结果（回传 popup.js 刷新 ✓/+ 态）。
 @immutable
@@ -51,17 +51,17 @@ class AnkiMinedCardActionResult {
   const AnkiMinedCardActionResult({
     required this.mined,
     this.ankiConnect = false,
-    this.noteId,
+    this.note,
   });
 
   const AnkiMinedCardActionResult.unchanged()
     : mined = true,
       ankiConnect = false,
-      noteId = null;
+      note = null;
 
   final bool mined;
   final bool ankiConnect;
-  final int? noteId;
+  final AnkiNoteHandle? note;
 }
 
 /// 弹出操作选择并执行用户选择，返回结果。matches 由调用方先用
@@ -80,7 +80,8 @@ Future<AnkiMinedCardActionResult> showAnkiMinedCardActionSheet({
   required List<MinedNoteRef> matches,
   required BaseAnkiRepository repo,
   required Future<AnkiCardMutationResult> Function() mineNew,
-  required Future<AnkiCardMutationResult> Function(int noteId) overwrite,
+  required Future<AnkiCardMutationResult> Function(AnkiNoteHandle note)
+  overwrite,
   String? expression,
 }) async {
   final result = await showAppDialog<AnkiMinedCardActionResult>(
@@ -113,7 +114,7 @@ class _MinedCardActionDialog extends StatefulWidget {
   final String? expression;
   final BaseAnkiRepository repo;
   final Future<AnkiCardMutationResult> Function() mineNew;
-  final Future<AnkiCardMutationResult> Function(int noteId) overwrite;
+  final Future<AnkiCardMutationResult> Function(AnkiNoteHandle note) overwrite;
 
   @override
   State<_MinedCardActionDialog> createState() => _MinedCardActionDialogState();
@@ -128,7 +129,7 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
   /// 反馈 u1ikGj0ams：这种笔记类型选了「追加语境」——同一颗按钮写的是下一个空编号槽，
   /// 文案跟着换。
   bool _appendContext = false;
-  int? _viewingNoteId;
+  AnkiNoteHandle? _viewingNote;
 
   /// 还在的命中卡：删掉一张就从这里摘掉，删光了关对话框。
   late List<MinedNoteRef> _matches = List<MinedNoteRef>.of(widget.matches);
@@ -141,7 +142,7 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
     setState(() => _busy = true);
     final MinedCardDeleteResult result = await deleteMinedCard(
       repo: widget.repo,
-      noteId: note.noteId,
+      note: note.note,
       expression: widget.expression,
     );
     if (!mounted) return;
@@ -158,7 +159,7 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
     }
     final List<MinedNoteRef> remaining = <MinedNoteRef>[
       for (final MinedNoteRef m in _matches)
-        if (m.noteId != note.noteId) m,
+        if (m.note != note.note) m,
     ];
     if (remaining.isEmpty) {
       // 删光了：这个词已不在库里。弹窗收到回包后照常重问 duplicateCheck，✓ 变回 +。
@@ -177,7 +178,7 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
 
   Widget _buildDeleteConfirm(BuildContext context, MinedNoteRef note) {
     final String preview = note.preview.isEmpty
-        ? '#${note.noteId}'
+        ? '#${note.note.noteId}'
         : note.preview;
     return FushiAlertDialog(
       icon: const FushiDialogHeroIcon(
@@ -243,18 +244,18 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
       AnkiMinedCardActionResult(
         mined: true,
         ankiConnect: r.ankiConnect,
-        noteId: r.noteId,
+        note: r.note,
       ),
     );
   }
 
-  Future<void> _runOverwrite(int noteId) async {
+  Future<void> _runOverwrite(AnkiNoteHandle note) async {
     if (_busy) return;
     setState(() => _busy = true);
     // TODO-1007 健壮性：同 _runMineNew，宿主覆写回调抛错时复位 _busy + 反馈。
     final AnkiCardMutationResult r;
     try {
-      r = await widget.overwrite(noteId);
+      r = await widget.overwrite(note);
     } catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -271,30 +272,30 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
       AnkiMinedCardActionResult(
         mined: true,
         ankiConnect: r.ankiConnect,
-        noteId: r.noteId,
+        note: r.note,
       ),
     );
   }
 
-  void _viewNote(int noteId) {
+  void _viewNote(AnkiNoteHandle note) {
     if (_busy) return;
     // BUG-2503: viewing a candidate is a state transition inside this route,
     // not a second modal placed over the still-open candidate dialog.
-    setState(() => _viewingNoteId = noteId);
+    setState(() => _viewingNote = note);
   }
 
   @override
   Widget build(BuildContext context) {
     final MinedNoteRef? confirming = _confirmingDelete;
     if (confirming != null) return _buildDeleteConfirm(context, confirming);
-    final int? viewingNoteId = _viewingNoteId;
+    final AnkiNoteHandle? viewingNoteId = _viewingNote;
     if (viewingNoteId != null) {
       return _AnkiNoteViewerDialog(
-        key: ValueKey<int>(viewingNoteId),
+        key: ValueKey<AnkiNoteHandle>(viewingNoteId),
         repo: widget.repo,
-        noteId: viewingNoteId,
+        note: viewingNoteId,
         overwrite: widget.overwrite,
-        onBack: () => setState(() => _viewingNoteId = null),
+        onBack: () => setState(() => _viewingNote = null),
       );
     }
     final theme = Theme.of(context);
@@ -330,9 +331,9 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
             // 字段保留。字段清单取第一张命中卡（命中卡同为当前笔记类型）。
             if (matches.isNotEmpty)
               AnkiOverwriteFieldsSelector(
-                key: ValueKey<int>(matches.first.noteId),
+                key: ValueKey<AnkiNoteHandle>(matches.first.note),
                 repo: widget.repo,
-                noteId: matches.first.noteId,
+                note: matches.first.note,
                 enabled: !_busy,
                 onNothingSelectedChanged: (bool nothing) =>
                     setState(() => _nothingSelected = nothing),
@@ -348,7 +349,7 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
                 itemBuilder: (context, i) {
                   final note = matches[i];
                   final preview = note.preview.isEmpty
-                      ? '#${note.noteId}'
+                      ? '#${note.note.noteId}'
                       : note.preview;
                   // M3E 分段卡片：一张已有卡一段（首尾大圆角、行间 2px），
                   // 行首 Anki 卡方形色块。
@@ -378,21 +379,21 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
                             ),
                             onPressed: _busy || _nothingSelected
                                 ? null
-                                : () => _runOverwrite(note.noteId),
+                                : () => _runOverwrite(note.note),
                           ),
                           FushiIconButtonControl(
                             tooltip: _viewLabel(widget.repo),
                             icon: const FushiIcon(FushiIcons.openInNew),
                             onPressed: _busy
                                 ? null
-                                : () => _viewNote(note.noteId),
+                                : () => _viewNote(note.note),
                           ),
                           // 反馈 JNyykxvuY9：次要动作「从 Anki 删除这张卡」，点下先在
                           // 本对话框里确认。后端删不了（AnkiMobile / 互联转发）就不出。
                           if (canDelete)
                             FushiIconButtonControl(
                               key: ValueKey<String>(
-                                'anki-mined-delete-${note.noteId}',
+                                'anki-mined-delete-${note.note.noteId}',
                               ),
                               tooltip: _deleteLabel(widget.repo),
                               icon: const FushiIcon(FushiIcons.delete),
@@ -404,7 +405,7 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
                             ),
                         ],
                       ),
-                      onTap: _busy ? null : () => _viewNote(note.noteId),
+                      onTap: _busy ? null : () => _viewNote(note.note),
                     ),
                   );
                 },
@@ -442,15 +443,16 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
 Future<AnkiMinedCardActionResult?> showAnkiNoteViewer({
   required BuildContext context,
   required BaseAnkiRepository repo,
-  required int noteId,
-  required Future<AnkiCardMutationResult> Function(int noteId) overwrite,
+  required AnkiNoteHandle note,
+  required Future<AnkiCardMutationResult> Function(AnkiNoteHandle note)
+  overwrite,
 }) {
   return showAppDialog<AnkiMinedCardActionResult>(
     context: context,
     barrierDismissible: false,
     studyClockTransparent: true,
     builder: (_) =>
-        _AnkiNoteViewerDialog(repo: repo, noteId: noteId, overwrite: overwrite),
+        _AnkiNoteViewerDialog(repo: repo, note: note, overwrite: overwrite),
   );
 }
 
@@ -458,14 +460,14 @@ class _AnkiNoteViewerDialog extends StatefulWidget {
   const _AnkiNoteViewerDialog({
     super.key,
     required this.repo,
-    required this.noteId,
+    required this.note,
     required this.overwrite,
     this.onBack,
   });
 
   final BaseAnkiRepository repo;
-  final int noteId;
-  final Future<AnkiCardMutationResult> Function(int noteId) overwrite;
+  final AnkiNoteHandle note;
+  final Future<AnkiCardMutationResult> Function(AnkiNoteHandle note) overwrite;
   final VoidCallback? onBack;
 
   @override
@@ -493,7 +495,7 @@ class _AnkiNoteViewerDialogState extends State<_AnkiNoteViewerDialog> {
   Future<void> _load() async {
     Map<String, String>? fields;
     try {
-      fields = await widget.repo.noteFields(widget.noteId);
+      fields = await widget.repo.noteFields(widget.note);
     } catch (e, stack) {
       // 拉字段失败（主机掉线 / Anki 没开 / 请求超时）不能就停在转圈上：一个永远
       // 转圈、又没有关闭按钮的框，在 iOS 上和卡死没有区别（见下面 actions 里补的
@@ -510,7 +512,7 @@ class _AnkiNoteViewerDialogState extends State<_AnkiNoteViewerDialog> {
   Future<void> _openInAnki() async {
     if (_busy) return;
     setState(() => _busy = true);
-    final ok = await widget.repo.openNoteInAnki(widget.noteId);
+    final ok = await widget.repo.openNoteInAnki(widget.note);
     if (!mounted) return;
     setState(() => _busy = false);
     if (!ok) {
@@ -530,7 +532,7 @@ class _AnkiNoteViewerDialogState extends State<_AnkiNoteViewerDialog> {
     // TODO-1007 健壮性：note viewer 覆写同样可能抛错，复位 _busy + 反馈，不卡进度。
     final AnkiCardMutationResult r;
     try {
-      r = await widget.overwrite(widget.noteId);
+      r = await widget.overwrite(widget.note);
     } catch (e) {
       if (!mounted) return;
       setState(() => _busy = false);
@@ -547,7 +549,7 @@ class _AnkiNoteViewerDialogState extends State<_AnkiNoteViewerDialog> {
       AnkiMinedCardActionResult(
         mined: true,
         ankiConnect: r.ankiConnect,
-        noteId: r.noteId,
+        note: r.note,
       ),
     );
   }
@@ -602,7 +604,7 @@ class _AnkiNoteViewerDialogState extends State<_AnkiNoteViewerDialog> {
             // 反馈 nWWjBp3Clo：从这里覆写同样只改勾选的字段。
             AnkiOverwriteFieldsSelector(
               repo: widget.repo,
-              noteId: widget.noteId,
+              note: widget.note,
               enabled: !_busy,
               onNothingSelectedChanged: (bool nothing) =>
                   setState(() => _nothingSelected = nothing),
@@ -895,7 +897,7 @@ class _UnverifiedMinedCardDialogState
       AnkiMinedCardActionResult(
         mined: true,
         ankiConnect: r.ankiConnect,
-        noteId: r.noteId,
+        note: r.note,
       ),
     );
   }
@@ -1003,7 +1005,7 @@ class _UnverifiedMinedCardDialogState
 ///   - 无命中（探测后被删 / 已不在）→ 直接按新卡制（[mineNew]），相当于「+」。
 ///   - 有命中 → 弹 [showAnkiMinedCardActionSheet] 让用户选（覆写哪张 / 新增重复卡 /
 ///     查看·在 Anki 中打开）。
-/// 返回值映射成 popup.js 用的 (ankiConnect, noteId) 元组，由调用方包成 MinePopupResult。
+/// 返回值映射成 popup.js 用的 (ankiConnect, note) 元组，由调用方包成 MinePopupResult。
 ///
 /// BUG-2605：[mineNew] 的三条触发路径（「新增为重复卡」/ AnkiMobile「再加一张」/
 /// 反查为空后重制）都发生在用户已被告知「这张卡已有」并选择继续之后，所以调用方
@@ -1021,7 +1023,8 @@ Future<AnkiCardMutationResult> runAnkiMinedCardAction({
   required String expression,
   required String reading,
   required Future<AnkiCardMutationResult> Function() mineNew,
-  required Future<AnkiCardMutationResult> Function(int noteId) overwrite,
+  required Future<AnkiCardMutationResult> Function(AnkiNoteHandle note)
+  overwrite,
   LookupPopupHiddenRunner? runHidden,
   bool openChooser = false,
   MiningRequestOverrides? overrides,
@@ -1048,7 +1051,7 @@ Future<AnkiCardMutationResult> runAnkiMinedCardAction({
     // 重制（卡还在时就默默多出第二张）。这个判断只有用户知道答案，交还给他。
     if (repo.canVerifyExistingCards) return mineNew();
     if (!context.mounted) {
-      return const (ankiConnect: false, noteId: null);
+      return const (ankiConnect: false, note: null);
     }
     final LookupPopupHiddenRunner hideUnverified = runHidden ?? _runDirect;
     final AnkiMinedCardActionResult unverified =
@@ -1060,10 +1063,10 @@ Future<AnkiCardMutationResult> runAnkiMinedCardAction({
             mineNew: mineNew,
           ),
         );
-    return (ankiConnect: unverified.ankiConnect, noteId: unverified.noteId);
+    return (ankiConnect: unverified.ankiConnect, note: unverified.note);
   }
   if (!context.mounted) {
-    return const (ankiConnect: false, noteId: null);
+    return const (ankiConnect: false, note: null);
   }
   final LookupPopupHiddenRunner hide = runHidden ?? _runDirect;
   final result = await hide<AnkiMinedCardActionResult>(
@@ -1076,5 +1079,5 @@ Future<AnkiCardMutationResult> runAnkiMinedCardAction({
       expression: expression,
     ),
   );
-  return (ankiConnect: result.ankiConnect, noteId: result.noteId);
+  return (ankiConnect: result.ankiConnect, note: result.note);
 }

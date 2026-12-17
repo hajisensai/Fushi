@@ -128,7 +128,10 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
         }
 
       case 'DELETE':
-        await delete();
+        await PeerDeleteOperation.receive(
+          request.headers[PeerDeleteOperation.header],
+          delete,
+        );
         return shelf.Response(204);
 
       default:

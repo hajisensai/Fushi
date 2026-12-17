@@ -1,0 +1,32 @@
+// From android/: gradlew --offline -p gradle/engine-routing-test verifyRouting
+// Repeat with -Plocal-engine-repo=build/local to exercise the local SDK path.
+def fixture = { String repo, String group, String text ->
+    def dir = file("$repo/${group.replace('.', '/')}/probe/1")
+    dir.mkdirs()
+    new File(dir, 'probe-1.pom').text = """<project><modelVersion>4.0.0</modelVersion>
+        <groupId>$group</groupId><artifactId>probe</artifactId><version>1</version></project>"""
+    new File(dir, 'probe-1.jar').text = text
+}
+fixture('build/central', 'io.flutter', 'wrong')
+fixture('build/central', 'org.example', 'central')
+fixture('build/late', 'io.flutter', 'wrong')
+def engine = findProperty('local-engine-repo') ?: 'build/realm/download.flutter.io'
+assert engine in ['build/local', 'build/realm/download.flutter.io']
+fixture(engine, 'io.flutter', 'engine')
+
+repositories.maven { url = uri('build/central') }
+apply from: '../flutter_engine_repositories.gradle'
+repositories.maven { url = uri('build/late') }
+repositories.maven { url = uri(engine) }
+
+configurations { probe }
+dependencies {
+    probe 'io.flutter:probe:1'
+    probe 'org.example:probe:1'
+}
+tasks.register('verifyRouting') {
+    def artifacts = configurations.probe
+    doLast {
+        assert artifacts.files.collect { it.text }.sort() == ['central', 'engine']
+    }
+}

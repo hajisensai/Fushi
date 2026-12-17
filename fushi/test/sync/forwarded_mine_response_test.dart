@@ -102,7 +102,7 @@ void main() {
 
     test('成功的随附字段经主机两条回包原样回到客户端（RemoteMineResult 唯一编解码）', () async {
       const MineOutcome host = MineOutcome.success(
-        noteId: 7,
+        note: AnkiNoteHandle(collection: 'test', noteId: 7),
         deckName: 'Host deck',
         audioWarning: 'HTTP 404',
         noteTypeFallback: 'Fushi audio',
@@ -128,7 +128,7 @@ void main() {
         expect(client.noteTypeFallback, 'Fushi audio');
         expect(client.notice, 'n');
         // 主机的 note id 对客户端没有意义，不上 wire。
-        expect(client.noteId, isNull);
+        expect(client.note?.noteId, isNull);
       }
     });
 

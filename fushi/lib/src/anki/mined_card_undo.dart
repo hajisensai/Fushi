@@ -27,19 +27,25 @@ enum MinedCardDeleteResult {
 
   /// 删除请求失败（后端不可达 / 出错），卡可能还在。
   failed,
+
+  /// 拍板台 pr5240a：这张卡出自的那份收藏已不是 Anki 此刻用的那份（换了 Anki 应用 /
+  /// profile / 地址），后端没删任何卡——同号的是另一份收藏里的别的卡。
+  collectionChanged,
 }
 
-/// 删掉 [noteId] 并通知制卡态变了。[expression] 已知时只让这个词重新探测。
+/// 删掉 [note] 并通知制卡态变了。[expression] 已知时只让这个词重新探测。
 Future<MinedCardDeleteResult> deleteMinedCard({
   required BaseAnkiRepository repo,
-  required int noteId,
+  required AnkiNoteHandle note,
   String? expression,
 }) async {
   final MinedCardDeleteResult result;
   try {
-    result = await repo.deleteMinedNote(noteId)
+    result = await repo.deleteMinedNote(note)
         ? MinedCardDeleteResult.deleted
         : MinedCardDeleteResult.alreadyGone;
+  } on AnkiNoteCollectionMismatch {
+    return MinedCardDeleteResult.collectionChanged;
   } catch (e, stack) {
     ErrorLogService.instance.log('deleteMinedCard', e, stack);
     return MinedCardDeleteResult.failed;
@@ -55,12 +61,12 @@ Future<MinedCardDeleteResult> deleteMinedCard({
 
 /// 制卡成功提示上「撤销」按钮背后的动作。
 ///
-/// 只由 [MinedCardUndo.of] 构造：拿得到 note id、且后端删得了时才有；否则为 null，
+/// 只由 [MinedCardUndo.of] 构造：拿得到笔记句柄、且后端删得了时才有；否则为 null，
 /// 提示上就不出按钮（AnkiMobile、互联转发、进了待发队列的卡都属于这一类）。
 class MinedCardUndo {
   const MinedCardUndo._({
     required this.repo,
-    required this.noteId,
+    required this.note,
     required this.expression,
   });
 
@@ -70,19 +76,19 @@ class MinedCardUndo {
     MineOutcome outcome, {
     String? expression,
   }) {
-    final int? noteId = outcome.noteId;
-    if (outcome.result != MineResult.success || noteId == null) return null;
+    final AnkiNoteHandle? note = outcome.note;
+    if (outcome.result != MineResult.success || note == null) return null;
     if (!repo.canDeleteMinedNotes) return null;
-    return MinedCardUndo._(repo: repo, noteId: noteId, expression: expression);
+    return MinedCardUndo._(repo: repo, note: note, expression: expression);
   }
 
   final BaseAnkiRepository repo;
-  final int noteId;
+  final AnkiNoteHandle note;
   final String? expression;
 
   /// 删掉刚加的卡。
   Future<MinedCardDeleteResult> run() =>
-      deleteMinedCard(repo: repo, noteId: noteId, expression: expression);
+      deleteMinedCard(repo: repo, note: note, expression: expression);
 }
 
 /// 删除结局的用户文案（toast 与视频 OSD 共用）。
@@ -91,6 +97,8 @@ String minedCardDeleteResultText(MinedCardDeleteResult result) =>
       MinedCardDeleteResult.deleted => t.anki_mined_card_deleted,
       MinedCardDeleteResult.alreadyGone => t.anki_mined_card_already_gone,
       MinedCardDeleteResult.failed => t.anki_mined_delete_failed,
+      MinedCardDeleteResult.collectionChanged =>
+        t.anki_error_note_collection_changed,
     };
 
 /// 删除结局的提示语义色。
@@ -99,6 +107,7 @@ ToastSeverity minedCardDeleteResultSeverity(MinedCardDeleteResult result) =>
       MinedCardDeleteResult.deleted => ToastSeverity.success,
       MinedCardDeleteResult.alreadyGone => ToastSeverity.info,
       MinedCardDeleteResult.failed => ToastSeverity.error,
+      MinedCardDeleteResult.collectionChanged => ToastSeverity.warning,
     };
 
 /// 一次制卡结果提示上的**唯一**动作按钮（用户 2026-11-22 重设计：每种结果有自己的下一步）：

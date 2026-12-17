@@ -404,6 +404,60 @@ void main() {
     expect(prefs.hiddenRemoteBooks, isEmpty);
   });
 
+  for (final bool fail in <bool>[false, true]) {
+    testWidgets('云端删除等待时不能重复打开菜单，${fail ? "失败恢复卡片并允许重试" : "成功后等待新清单也不显示旧卡"}', (
+      WidgetTester tester,
+    ) async {
+      final Completer<void> request = Completer<void>();
+      final Completer<void> reload = Completer<void>();
+      final _FakeCloudDeleter client =
+          _FakeCloudDeleter(type: SyncBackendType.googleDrive)
+            ..deleteGate = request.future
+            ..refreshGate = reload.future
+            ..failDelete = fail;
+      await tester.pumpWidget(buildApp(client));
+      await tester.pumpAndSettle();
+
+      Future<void> confirm() async {
+        await openMenu(tester);
+        await tester.tap(find.text(t.remote_book_delete_everywhere));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: confirmDialog(),
+            matching: find.text(t.remote_book_delete_everywhere),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await confirm();
+      expect(client.attempts, 1);
+      expect(card, findsNothing, reason: '请求尚未返回，旧卡不能再次操作');
+      expect(prefs.hiddenRemoteBooks, isEmpty);
+      request.complete();
+      if (fail) {
+        await tester.pumpAndSettle();
+        expect(card, findsOneWidget);
+        expect(find.text(t.remote_delete_failed), findsOneWidget);
+        client.failDelete = false;
+        reload.complete();
+        await confirm();
+        expect(client.attempts, 2);
+      } else {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(client.refreshStarted, isTrue);
+        expect(card, findsNothing, reason: '重拉清单的 waiting 快照仍是删除前的清单');
+        reload.complete();
+      }
+      await tester.pumpAndSettle();
+      expect(client.deleted, <String>['Remote Book']);
+      expect(card, findsNothing);
+      expect(prefs.hiddenRemoteBooks, isEmpty);
+    });
+  }
+
   testWidgets('云盘来源：删除失败如实提示，卡片留在原地', (WidgetTester tester) async {
     final _FakeCloudDeleter client = _FakeCloudDeleter()..failDelete = true;
     await tester.pumpWidget(buildApp(client));
@@ -629,24 +683,30 @@ void main() {
 
 /// 云盘备份来源（[CloudRemoteBookClient]），网络与删除都换成可控的假实现。
 class _FakeCloudDeleter extends CloudRemoteBookClient {
-  _FakeCloudDeleter()
-    : super(
-        backend: _UnusedBackend(),
-        backendType: SyncBackendType.webDav,
-        rootFolderId: 'root',
-      );
+  _FakeCloudDeleter({SyncBackendType type = SyncBackendType.webDav})
+    : super(backend: _UnusedBackend(), backendType: type, rootFolderId: 'root');
 
   final List<String> deleted = <String>[];
+  Future<void>? deleteGate;
+  Future<void>? refreshGate;
+  int attempts = 0;
+  bool refreshStarted = false;
   bool failDelete = false;
   int probes = 0;
   Future<RemoteSourceReachability> Function() reachability = () async =>
       RemoteSourceReachability.reachable;
 
   @override
-  Future<List<RemoteBookInfo>> listRemoteBooks() async => <RemoteBookInfo>[
-    if (!deleted.contains('Remote Book'))
-      const RemoteBookInfo(title: 'Remote Book', hasContent: true),
-  ];
+  Future<List<RemoteBookInfo>> listRemoteBooks() async {
+    if (deleted.contains('Remote Book')) {
+      refreshStarted = true;
+      await refreshGate;
+      return const <RemoteBookInfo>[];
+    }
+    return const <RemoteBookInfo>[
+      RemoteBookInfo(title: 'Remote Book', hasContent: true),
+    ];
+  }
 
   @override
   Future<RemoteSourceReachability> probeRemoteReachability() {
@@ -656,6 +716,8 @@ class _FakeCloudDeleter extends CloudRemoteBookClient {
 
   @override
   Future<void> deleteRemoteBook(RemoteBookInfo book) async {
+    attempts++;
+    await deleteGate;
     if (failDelete) throw SyncBackendError('403');
     deleted.add(book.title);
   }

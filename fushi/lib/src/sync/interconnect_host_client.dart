@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/sync_backend.dart'
@@ -135,25 +137,83 @@ class InterconnectHostClient {
         timeout: timeout,
       );
     } on InterconnectChannelException catch (e) {
-      throw switch (e.kind) {
-        InterconnectChannelFailure.authRejected => SyncAuthError(
-          authErrorMessage,
-          kind: SyncAuthFailureKind.pairingRejected,
-        ),
-        InterconnectChannelFailure.certificateMismatch =>
-          const InterconnectHostError(
-            InterconnectHostError.certificateMismatchCode,
-          ),
-        // 没有候选、谁都没回答、调用方已 cancelPending：都是「没连上」。
-        InterconnectChannelFailure.notPaired ||
-        InterconnectChannelFailure.unreachable ||
-        InterconnectChannelFailure.cancelled => const InterconnectHostError(
-          InterconnectHostError.unreachableCode,
-        ),
-      };
+      throw _channelFailure(e, authErrorMessage);
     }
-    final int status = response.statusCode;
-    final Map<String, dynamic>? json = response.jsonObject;
+    return _jsonReply(response.statusCode, response.jsonObject);
+  }
+
+  /// 同 [postJson]，但不设整段期限，按「多久没收到字节」判活：[headersTimeout] 管
+  /// 「发出 → 应答头」，之后应答体两次到达字节之间最多停 [idleTimeout]。给 host 边算
+  /// 边写心跳的长请求用（AI 转发：host 执行期间往 JSON 前面写空格）。应答体停滞
+  /// 超过 [idleTimeout] 抛 [TimeoutException]；应答体中途断开抛 unreachable 的
+  /// [InterconnectHostError]（与 [postJson] 同一套错误，不透出传输层原始异常）。
+  Future<Map<String, dynamic>> postJsonLive(
+    String path, {
+    Map<String, dynamic> body = const <String, dynamic>{},
+    required Duration headersTimeout,
+    required Duration idleTimeout,
+    required String authErrorMessage,
+  }) async {
+    final InterconnectChannelStream response;
+    final Uint8List bytes;
+    try {
+      response = await _channel.open(
+        'POST',
+        path,
+        body: InterconnectRequestBody.json(body),
+        firstByteTimeout: headersTimeout,
+      );
+      final BytesBuilder buffer = BytesBuilder(copy: false);
+      await response.stream.timeout(idleTimeout).forEach(buffer.add);
+      bytes = buffer.takeBytes();
+    } on InterconnectChannelException catch (e) {
+      throw _channelFailure(e, authErrorMessage);
+    } on TimeoutException {
+      rethrow;
+    } on Exception {
+      // 应答头之后连接断了（host 崩了 / 中途掉线 / host 执行出错中止了应答体）：
+      // 与「没连上」同一种失败。传输层原始异常不往上透（调用方只认这几种错误）。
+      throw const InterconnectHostError(InterconnectHostError.unreachableCode);
+    }
+    Map<String, dynamic>? json;
+    if (bytes.isNotEmpty) {
+      try {
+        final Object? decoded = jsonDecode(
+          utf8.decode(bytes, allowMalformed: true),
+        );
+        json = decoded is Map ? Map<String, dynamic>.from(decoded) : null;
+      } on FormatException {
+        json = null;
+      }
+    }
+    return _jsonReply(response.statusCode, json);
+  }
+
+  static Exception _channelFailure(
+    InterconnectChannelException e,
+    String authErrorMessage,
+  ) => switch (e.kind) {
+    InterconnectChannelFailure.authRejected => SyncAuthError(
+      authErrorMessage,
+      kind: SyncAuthFailureKind.pairingRejected,
+    ),
+    InterconnectChannelFailure.certificateMismatch =>
+      const InterconnectHostError(
+        InterconnectHostError.certificateMismatchCode,
+      ),
+    // 没有候选、谁都没回答、调用方已 cancelPending：都是「没连上」。
+    InterconnectChannelFailure.notPaired ||
+    InterconnectChannelFailure.unreachable ||
+    InterconnectChannelFailure.cancelled => const InterconnectHostError(
+      InterconnectHostError.unreachableCode,
+    ),
+  };
+
+  /// 2xx 且是 JSON 对象 → 原样返回；否则抛带 host 错误码的 [InterconnectHostError]。
+  static Map<String, dynamic> _jsonReply(
+    int status,
+    Map<String, dynamic>? json,
+  ) {
     if (status >= 200 && status < 300 && json != null) return json;
     throw InterconnectHostError(
       json?['error']?.toString() ??

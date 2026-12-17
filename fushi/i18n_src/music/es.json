@@ -496,6 +496,7 @@
   "music_plugin_radio_personal": "Radio personal",
   "music_plugin_radio_personal_hint": "Canciones sin parar elegidas para ti",
   "music_plugin_radio_seeded": "Radio de ${title}",
+  "music_plugin_refresh_failed": "Couldn't refresh, showing the last loaded content: $error",
   "music_plugin_relay_login_hint": "Inicia sesión en ${name} en el dispositivo que ejecuta este complemento y tu cuenta también funcionará aquí.",
   "music_plugin_relayed_via": "Vía ${name}",
   "music_plugin_released_on": "Publicado el ${date}",

@@ -52,51 +52,83 @@ extension _VideoEpisode on _VideoFushiPageState {
     if (_sourceReviewActive) return;
     // EOF 属于此刻在放的这一程：断流重载与「播完」收尾都绑它。
     final VideoEpisodeSession session = _episodeSlot.current;
-    // 媒体服务器的流在播放途中断了（EOF 远在片尾之前）：先问一次线路故障转移器，
-    // 换到另一条可达线路就按当前位置重新取流接着播；换不了才按「播完」处理
-    // （拍板台 design-media-server-failover-transport）。
-    final RemoteVideoRouteFailover? client = _backend
-        .capability<RemoteVideoRouteFailover>();
-    if (client != null &&
+    // 远端的流在播放途中断了（EOF 远在片尾之前）：流断了不是播完，绝不进自动连播
+    // （否则长剧集播到一半断流就弹「下一集」）。媒体服务器先问一次线路故障转移器，
+    // 换到另一条可达线路就按当前位置重新取流；换不了 / 没有线路概念就在当前线路上
+    // 按断点续播；同一处续不上才停在失败态（拍板台 design-media-server-failover-transport）。
+    if (session.remotePlayback != null &&
         !_streamRouteFailoverInFlight &&
         isInterruptedStreamEnd(
           positionMs: positionMs,
           durationMs: durationMs,
         )) {
-      unawaited(_recoverInterruptedStream(session, client, positionMs!));
+      unawaited(
+        _recoverInterruptedStream(
+          session,
+          _backend.capability<RemoteVideoRouteFailover>(),
+          positionMs!,
+        ),
+      );
       return;
     }
     _finishPlaybackCompleted(session, positionMs);
   }
 
-  /// 流断了之后换线路重载（[_handlePlaybackCompleted]）：[client] 改走新线路成功时
-  /// 与换档同一条路收尾旧会话、按 [positionMs] 重新取流（取流地址带新 host），弹
-  /// OSD；没有别的可达线路 / 当前线路其实还通时按「播完」处理。整程绑定发起时的
-  /// 那一程（[_reloadRemoteEpisode]）：问线路、停止上报、重新取流任一等待期间用户
-  /// 换了集（那一程被取代）或退出页面，就什么都不做（HBK-AUDIT-005）。
+  /// 流断了之后的恢复（[_handlePlaybackEnded]）：[failover] 在（媒体服务器）且改走了
+  /// 新线路时，与换档同一条路收尾旧会话、按 [positionMs] 重新取流（取流地址带新
+  /// host），弹「已换线路」OSD；换不了 / 没有 [failover] 时在当前线路上同样按
+  /// [positionMs] 续播（HTTP 连接掉了，重新取流就能接着播）。同一集上一次续播之后没
+  /// 往前播出 [kInterruptedStreamReconnectMinProgressMs] 就又断
+  /// （[shouldReconnectInterruptedStream]），说明这里续不上：上报停止（断点落在
+  /// [positionMs]）并停在失败态，用户可重试或返回——不当作播完，不弹自动连播。整程
+  /// 绑定发起时的那一程（[_reloadRemoteEpisode]）：问线路、停止上报、重新取流任一
+  /// 等待期间用户换了集（那一程被取代）或退出页面，就什么都不做（HBK-AUDIT-005）。
   Future<void> _recoverInterruptedStream(
     VideoEpisodeSession session,
-    RemoteVideoRouteFailover client,
+    RemoteVideoRouteFailover? failover,
     int positionMs,
   ) async {
-    _streamRouteFailoverInFlight = true;
     bool switched = false;
-    try {
-      switched = await client.failoverRemoteVideoRoute(
-        const MediaServerStreamInterrupted(),
-      );
-    } finally {
-      _streamRouteFailoverInFlight = false;
+    if (failover != null) {
+      _streamRouteFailoverInFlight = true;
+      try {
+        switched = await failover.failoverRemoteVideoRoute(
+          const MediaServerStreamInterrupted(),
+        );
+      } finally {
+        _streamRouteFailoverInFlight = false;
+      }
+      if (!mounted || !session.isCurrent) return;
     }
-    if (!mounted || !session.isCurrent) return;
-    if (!switched) {
-      _finishPlaybackCompleted(session, positionMs);
+    final EpisodeProgressKey key = session.identity.progressKey;
+    final ({EpisodeProgressKey key, int positionMs})? last =
+        _interruptedStreamReconnect;
+    if (!switched &&
+        !shouldReconnectInterruptedStream(
+          lastReconnectAtMs: last != null && last.key == key
+              ? last.positionMs
+              : null,
+          positionMs: positionMs,
+        )) {
+      unawaited(session.reportRemoteStopped(positionMs));
+      _rebuild(() {
+        _failed = true;
+        _failureHealsOnOpen = false;
+        _failReason = t.video_stream_interrupted_failed;
+        _failTorrentVideo = null;
+      });
       return;
     }
+    _interruptedStreamReconnect = (key: key, positionMs: positionMs);
     if (!await _reloadRemoteEpisode(session, positionMs: positionMs)) {
       return;
     }
-    _showOsd(t.video_media_server_route_switched, icon: FushiIcons.swap);
+    _showOsd(
+      switched
+          ? t.video_media_server_route_switched
+          : t.video_stream_interrupted_resumed,
+      icon: FushiIcons.swap,
+    );
   }
 
   /// [session] 这一程「播完」的收尾：上报这一程的流停止，满足条件时进自动连播倒计时。
@@ -154,6 +186,19 @@ extension _VideoEpisode on _VideoFushiPageState {
     return target;
   }
 
+  /// 只允许由本页（或其持有的全屏页）占据栈顶时换页。弹窗、其它内容页
+  /// 都不是本页的路由，pushReplacement 会把它们提前关闭并留下旧集页。
+  bool get _episodeRouteIsCurrent {
+    final ModalRoute<Object?>? page = _ownerRoute;
+    if (page == null || !page.isActive) return false;
+    final PageRoute<void>? fullscreen = _videoFullscreenRoute;
+    if (fullscreen != null && fullscreen.isActive) {
+      return fullscreen.isCurrent &&
+          (identical(fullscreen.navigator, page.navigator) || page.isCurrent);
+    }
+    return page.isCurrent;
+  }
+
   /// 启动自动连播倒计时(TODO-639)。每秒 -1，归零调 [_runAutoAdvance] 进下一集。
   void _startAutoAdvanceCountdown(int targetEpisode) {
     _autoAdvanceCountdownTimer?.cancel();
@@ -166,6 +211,8 @@ extension _VideoEpisode on _VideoFushiPageState {
         _cancelAutoAdvanceCountdown();
         return;
       }
+      // 遮挡期间暂停计数，回到播放页后仍有机会取消。
+      if (!_episodeRouteIsCurrent) return;
       final int remaining = (_autoAdvanceCountdownNotifier.value ?? 0) - 1;
       if (remaining <= 0) {
         final int? target = _autoAdvanceCountdownTarget;
@@ -240,11 +287,23 @@ extension _VideoEpisode on _VideoFushiPageState {
       // 统一合集 Phase 3：本地每集是独立 VideoBooks 行 → 换集 = pushReplacement 到兄弟集
       // 的单视频页（同 playlistCollectionId 让新页仍带剧集面板/上下集/连播；_activeBookUid
       // 恒为当前集，整套单视频 load/cue/收藏/持久化机制原样复用）。先落当前集精确位置
-      // （tick 只整秒写，补这一下避免丢尾部几百 ms）；新页 _init 从该集行 lastPositionMs 续播。
+      // （tick 只整秒写，补这一下避免丢尾部几百 ms）；新页按本次意图决定是否续播。
       final String? targetUid = openBlurayMenu
           ? _activeBookUid
           : await _episodeTargetBookUid(index);
       if (targetUid == null || !context.mounted) return;
+      // 目标书解析与暂停都会让出执行权。只在本页仍持有导航权时提交换集。
+      // 若连播刚归零就被弹窗盖住，恢复可取消的倒计时；手动换集不排队。
+      bool canNavigate() {
+        if (_episodeRouteIsCurrent) return true;
+        if (intent == EpisodeStartIntent.autoAdvance &&
+            _ownerRoute?.isActive == true) {
+          _startAutoAdvanceCountdown(index);
+        }
+        return false;
+      }
+
+      if (!canNavigate()) return;
       // BUG-839：全屏播放时 app 全屏路由压在剧集页之上（fullscreen.part.dart 推到 root
       // navigator）。裸 pushReplacement 会替换掉栈顶的**全屏路由**、把本集页漏在栈里 →
       // 每连播一集残留一层、ESC 需逐层退。
@@ -258,22 +317,6 @@ extension _VideoEpisode on _VideoFushiPageState {
       // removeRoute 静默摘掉旧全屏路由与本页——removeRoute 不经 pop，不触发 PopScope 的
       // 原生退全屏，栈仍恒平（[home, 新集页] → 新集页就绪后 [home, 新集页, 新全屏路由]）。
       // 新页若就绪失败 / 中途退出，由它自己释放原生全屏（[_releaseHandedOverNativeFullscreen]）。
-      final PageRoute<void>? oldFullscreenRoute = _videoFullscreenRoute;
-      // 捕获 NavigatorState / 本页路由（在 await 前），避免跨 async gap 用 context。
-      final NavigatorState navigator = Navigator.of(context);
-      final NavigatorState rootNavigator = Navigator.of(
-        context,
-        rootNavigator: true,
-      );
-      final Route<Object?>? currentRoute = ModalRoute.of(context);
-      // 「接管 vs 顶替」与「是否把原生全屏交给新页」收敛进纯函数（真值表单测：
-      // test/media/video/video_episode_start_policy_test.dart）。这里不再手写布尔
-      // 表达式，杜绝「条件被改成恒真/恒假、接管块整体变死代码」这类源码守卫抓不到的回归。
-      final EpisodeSwitchPlan plan = resolveEpisodeSwitchPlan(
-        fullscreenRouteActive: oldFullscreenRoute?.isActive ?? false,
-        ownsHandedOverNativeFullscreen: _ownsHandedOverNativeFullscreen,
-        hasCurrentRoute: currentRoute != null,
-      );
       final int? curPos = _controller?.positionMs;
       if (curPos != null) {
         // BUG-2119：换集不等落库（同退出汇聚点 [_handleBackOrExit]）。此前 `await`
@@ -301,10 +344,28 @@ extension _VideoEpisode on _VideoFushiPageState {
       // 不再依赖延迟 dispose。远端分支同样先 pause（在线源扩展取流可达数十秒，旧集不能响着等）。
       await _controller?.pause();
       if (!context.mounted) return;
+      if (!canNavigate()) return;
+      final PageRoute<void>? oldFullscreenRoute = _videoFullscreenRoute;
+      // 以暂停完成时的全屏状态和路由归属为准。
+      final NavigatorState navigator = Navigator.of(context);
+      final NavigatorState rootNavigator = Navigator.of(
+        context,
+        rootNavigator: true,
+      );
+      final Route<Object?>? currentRoute = ModalRoute.of(context);
+      // 「接管 vs 顶替」与「是否把原生全屏交给新页」收敛进纯函数（真值表单测：
+      // test/media/video/video_episode_start_policy_test.dart）。这里不再手写布尔
+      // 表达式，杜绝「条件被改成恒真/恒假、接管块整体变死代码」这类源码守卫抓不到的回归。
+      final EpisodeSwitchPlan plan = resolveEpisodeSwitchPlan(
+        fullscreenRouteActive: oldFullscreenRoute?.isActive ?? false,
+        ownsHandedOverNativeFullscreen: _ownsHandedOverNativeFullscreen,
+        hasCurrentRoute: currentRoute != null,
+      );
       final Route<void> nextRoute = adaptivePageRoute<void>(
         context: context,
         builder: (_) => VideoFushiPage.neutralized(
           bookUid: targetUid,
+          initialEpisodeIntent: intent,
           openBlurayMenu: openBlurayMenu,
           repo: widget.repo,
           playlistCollectionId: widget.playlistCollectionId,

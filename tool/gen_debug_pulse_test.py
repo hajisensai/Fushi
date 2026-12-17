@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from typing import Dict, List, Optional
 
 TOOL_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -27,6 +28,21 @@ sys.path.insert(0, TOOL_DIR)
 import gen_debug_pulse as gp  # noqa: E402
 
 FLOOR = gp.read_sequence_floor(os.path.join(TOOL_DIR, "release_sequence.sh"))
+
+
+def workflow_jobs(file: str) -> Dict[str, str]:
+    text = (Path(REPO_ROOT) / ".github/workflows" / file).read_text(encoding="utf-8")
+    body = text.split("\njobs:\n", 1)[1]
+    parts = re.split(r"(?m)^  ([\w-]+):\n", body)
+    return dict(zip(parts[1::2], parts[2::2]))
+
+
+def called_job(block: str) -> str:
+    use = re.search(r"^    uses: \./\.github/workflows/([\w.-]+)$", block, re.MULTILINE)
+    if not use:
+        return block
+    job, = workflow_jobs(use[1]).values()
+    return job
 
 
 def _git(repo: str, *args: str) -> str:
@@ -181,6 +197,11 @@ class PureTest(unittest.TestCase):
         self.assertEqual(gp.jobs_state(
             [job("ios", "completed", "failure"), job("windows", "in_progress")], names), "building")
         self.assertIsNone(gp.jobs_state([job("tests (1)", "completed", "failure")], names))
+        for platform, keys in gp.PLATFORM_JOBS.items():
+            build = keys[0]
+            self.assertEqual(gp.jobs_state(
+                [job(f"{build} / {build}", "completed", "failure")], keys), "failed", platform)
+            self.assertIsNone(gp.jobs_state([job(f"other / {build}", "completed", "failure")], keys))
 
     def test_pick_run_prefers_live(self) -> None:
         old_live = run("release.yml", "a", "in_progress", None, updated="2026-01-01")
@@ -195,8 +216,10 @@ class PureTest(unittest.TestCase):
 
     def test_rolling_tag_matches_release_workflows(self) -> None:
         for wf in gp.RELEASE_WORKFLOWS:
-            with open(os.path.join(REPO_ROOT, ".github", "workflows", wf), encoding="utf-8") as f:
-                tags = set(re.findall(r"ROLLING_DEBUG_TAG=([\w.-]+)", f.read()))
+            text = "\n".join(called_job(block) for block in workflow_jobs(wf).values())
+            if "uses: ./.github/actions/resolve-desktop-channel" in text:
+                text += (Path(REPO_ROOT) / ".github/actions/resolve-desktop-channel/action.yml").read_text(encoding="utf-8")
+            tags = set(re.findall(r"ROLLING_DEBUG_TAG=([\w.-]+)", text))
             self.assertEqual(tags, {gp.ROLLING_TAG}, wf)
 
     def test_pulse_jobs_grant_the_scopes_the_generator_uses(self) -> None:
@@ -204,18 +227,14 @@ class PureTest(unittest.TestCase):
         # pushes update-manifest (contents: write), lists runs / jobs (actions)
         # and reads PR metadata over GraphQL (pull-requests: read) -- without
         # the last one every PR silently degrades to a "#N" placeholder.
-        job_re = re.compile(r"^  ([A-Za-z0-9_-]+):\n", re.MULTILINE)
         seen = 0
         for wf in gp.RELEASE_WORKFLOWS:
-            with open(os.path.join(REPO_ROOT, ".github", "workflows", wf), encoding="utf-8") as f:
-                text = f.read()
-            body = text[text.index("\njobs:\n"):]
-            starts = [(m.group(1), m.start()) for m in job_re.finditer(body)]
-            for i, (job, start) in enumerate(starts):
-                end = starts[i + 1][1] if i + 1 < len(starts) else len(body)
-                block = body[start:end]
-                if "tool/publish_debug_pulse.sh" not in block:
+            for job, block in workflow_jobs(wf).items():
+                implementation = called_job(block)
+                if "tool/publish_debug_pulse.sh" not in implementation:
                     continue
+                if implementation != block:
+                    self.assertNotRegex(implementation, r"(?m)^    permissions:")
                 seen += 1
                 grants = set(re.findall(r"^      ([a-z-]+: (?:read|write))\s*$", block, re.MULTILINE))
                 self.assertIn("contents: write", grants, f"{wf}:{job}")

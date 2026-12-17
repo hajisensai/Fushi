@@ -17,6 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/diagnostics/previous_exit_log.dart'
     show activityNameFromBreadcrumbFileName;
+import 'package:fushi/src/startup/startup_preparation.dart';
 import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi/src/storage/android_library_db_witness.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -1582,10 +1583,12 @@ class AppPaths {
     final Directory? test = fushiTestDirectory('app-documents');
     if (test != null) return test;
     // 生产分支只解析 + 搬迁一次（多个日志服务并发 init 共用同一个 future）。
-    return _diagnosticsDirectory ??= _resolveDiagnosticsDirectory();
+    return _diagnosticsDirectory.run();
   }
 
-  static Future<Directory>? _diagnosticsDirectory;
+  static StartupTask<Directory> _diagnosticsDirectory = StartupTask<Directory>(
+    _resolveDiagnosticsDirectory,
+  );
 
   /// 必须撑过「书库被外部清空」的诊断落点（BUG-5492）：数据位置取证环
   /// （`ErrorLogService.logDataLocation`）就是为丢数据之后追查写的，却和外部书库一起住在
@@ -1613,7 +1616,9 @@ class AppPaths {
 
   @visibleForTesting
   static void resetDiagnosticsDirectoryForTesting() {
-    _diagnosticsDirectory = null;
+    _diagnosticsDirectory = StartupTask<Directory>(
+      _resolveDiagnosticsDirectory,
+    );
     _diagnosticsMigrationFailures.clear();
   }
 

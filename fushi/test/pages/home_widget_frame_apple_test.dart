@@ -1,7 +1,8 @@
 // 首页小组件外框 / 周柱 / 大数字在 Cupertino（isGlassDesign）下不混 M3E 组件：
 // 外框是 [HomeAppleWidgetCard]（无 InkWell 墨水、无 M3E 圆角 Material），周柱挂
-// Swift Charts 式星期首字母，大数字是 Apple label 色；MD3 下原样（InkWell 分区卡、
-// 不画星期行）。
+// Swift Charts 式星期首字母，大数字是 Apple label 色。首页小组件属于内容层
+// （`usesAppleContentLayer`，2026-12-15 用户）：Fushi 设计（非玻璃、非墨水屏）也是
+// 这套 Apple 外框；M3E 原样（InkWell 分区卡、不画星期行）只剩墨水屏。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart';
@@ -13,18 +14,20 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
-  ThemeData theme({required bool apple}) => buildFushiThemeData(
-    scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-    textTheme: Typography.material2021().black,
-    glass: FushiGlassMaterial.off,
-    glassDesign: apple,
-  );
+  ThemeData theme({required bool apple, bool eink = false}) =>
+      buildFushiThemeData(
+        scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+        textTheme: Typography.material2021().black,
+        glass: FushiGlassMaterial.off,
+        glassDesign: apple,
+        eink: eink,
+      );
 
   const List<String> axis = <String>['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   int taps = 0;
 
-  Widget app({required bool apple}) => MaterialApp(
-    theme: theme(apple: apple),
+  Widget app({required bool apple, bool eink = false}) => MaterialApp(
+    theme: theme(apple: apple, eink: eink),
     builder: (BuildContext context, Widget? child) =>
         FushiGlassScope(child: child!),
     home: Scaffold(
@@ -113,9 +116,29 @@ void main() {
     expect(taps, 1);
   });
 
-  testWidgets('MD3：仍是 InkWell 分区卡、不画星期行', (WidgetTester tester) async {
+  testWidgets('Fushi 设计（非玻璃）：同样是 Apple 外框与星期行', (WidgetTester tester) async {
     taps = 0;
     await tester.pumpWidget(app(apple: false));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(HomeAppleWidgetCard), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (Widget w) =>
+            w is InkWell && w.key == const ValueKey<String>('frame-tap'),
+      ),
+      findsNothing,
+    );
+    expect(find.text('M'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey<String>('frame-tap')));
+    await tester.pumpAndSettle();
+    expect(taps, 1);
+  });
+
+  testWidgets('墨水屏：仍是 InkWell 分区卡、不画星期行', (WidgetTester tester) async {
+    taps = 0;
+    await tester.pumpWidget(app(apple: false, eink: true));
     await tester.pumpAndSettle();
 
     expect(find.byType(HomeAppleWidgetCard), findsNothing);

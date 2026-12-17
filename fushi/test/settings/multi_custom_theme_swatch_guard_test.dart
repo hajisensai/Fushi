@@ -31,33 +31,39 @@ void main() {
     'lib/src/pages/implementations/custom_theme_page.dart',
   ).readAsStringSync();
 
-  group('M1 swatch row renders one swatch per custom theme', () {
-    test('iterates appModel.themeNotifier.customThemes into swatches', () {
+  // 2026-12-15 用户：一排「自定义 1…N」砍掉，自定义主题只留一张卡（代表当前
+  // 活跃 / 最近一份；没有时是「+」新建卡）。
+  group('M1 swatch row collapses custom themes into one card', () {
+    test('one card stands for the active (or latest) custom theme', () {
       expect(
-        actions.contains(
-          'appModel.themeNotifier.customThemes.asMap().entries.map(',
-        ),
-        isTrue,
-        reason: 'swatch row no longer loops over the custom theme list',
+        actions.contains('appModel.themeNotifier.customThemes.asMap()'),
+        isFalse,
+        reason: 'the swatch row must not grow one card per custom theme again',
       );
-      expect(actions, contains('final CustomThemeEntry e = indexed.value;'));
-      expect(actions, contains('return FushiThemePresetCard('));
-    });
-
-    test('tapping a swatch pins the theme by id (custom-theme:<id>)', () {
       expect(
-        actions.contains(r'custom-theme:${e.id}'),
+        RegExp(
+          r'activeCustomThemeEntry\s*\?\?\s*customs\.last',
+        ).hasMatch(actions),
         isTrue,
-        reason: 'swatch tap must write app_theme_key=custom-theme:<id>',
+        reason: 'the single custom card falls back to the latest entry',
       );
     });
 
-    test('long-press a swatch edits that specific theme', () {
+    test('tapping the card pins the theme by id (custom-theme:<id>)', () {
       expect(
-        actions.contains('CustomThemePage(themeId: e.id)'),
+        actions.contains(r"pickTheme('custom-theme:${customCard.id}')"),
+        isTrue,
+        reason: 'card tap must write app_theme_key=custom-theme:<id>',
+      );
+    });
+
+    test('long-press edits that specific theme', () {
+      expect(
+        actions.contains('onLongPress: () => editCustom(customCard.id)'),
         isTrue,
         reason: 'long-press must open the editor for that entry',
       );
+      expect(actions, contains('CustomThemePage(themeId: id)'));
     });
 
     test(

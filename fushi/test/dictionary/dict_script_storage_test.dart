@@ -439,17 +439,17 @@ void main() {
         );
         expect(
           popupWebview,
-          contains("handlerName: '$name'"),
+          contains('PopupBridge.$name => ('),
           reason: 'app 内弹窗没注册 $name',
         );
         expect(
           overlay,
-          contains("case '$name':"),
+          contains('case PopupBridge.$name:'),
           reason: '应用外查词（Dart 侧）没处理 $name',
         );
         expect(
           preview,
-          contains("  '$name',"),
+          contains('PopupBridge.$name ||'),
           reason: '样式预览的 no-op 名单缺 $name',
         );
         expect(

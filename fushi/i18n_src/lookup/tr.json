@@ -26,7 +26,7 @@
   "lookup_dictionary_servers_none_paired": "Hiçbiri kullanımda değil · bir Fushi sunucusu eşleştirin",
   "lookup_dictionary_servers_one_in_use": "$name kullanımda",
   "lookup_dictionary_unified_style": "Sözlük stillerini birleştir",
-  "lookup_dictionary_unified_style_hint": "İçe aktarılan sözlüklerin etiketlerini, vurgularını ve kenarlıklarını geçerli vurgu rengiyle yeniden renklendir (Material). Her sözlüğün özgün renklerini korumak için kapatın.",
+  "lookup_dictionary_unified_style_hint": "İçe aktarılan sözlüklerin etiketlerini, vurgularını ve kenarlıklarını geçerli vurgu rengiyle yeniden renklendir (Fushi). Her sözlüğün özgün renklerini korumak için kapatın.",
   "lookup_history_dictionary_count": "${count} sözlükte bulundu",
   "lookup_history_favorite": "Favorilere ekle",
   "lookup_history_more": "Daha fazla",

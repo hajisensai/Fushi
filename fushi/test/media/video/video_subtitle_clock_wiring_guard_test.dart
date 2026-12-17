@@ -16,6 +16,8 @@ const List<String> _kCallsReadingSubtitleTime = <String>[
   'resolveVideoLookupAnchorCue(',
   'snapSubtitleDelayMs(',
   'VideoDanmakuOverlay(',
+  'VideoSubtitleStudioReference(',
+  'effectiveSubtitlePositionMs(',
 ];
 
 const List<String> _kSubtitleTimeCallbacks = <String>[

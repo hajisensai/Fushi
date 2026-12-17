@@ -1,7 +1,10 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart' show BlockFunctionBody, IfStatement;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart';
+
+import '../helpers/dart_decl_ast.dart' show DartSource, hasStatement;
 
 /// TODO-501 guard: when swipe-to-close is disabled, nested dictionary popups
 /// still need a visible, focusable X that pops only the current layer.
@@ -493,17 +496,33 @@ void main() {
           'lib/src/pages/implementations/dictionary_popup_webview.dart',
         );
         // result 与 hasChildPopup 必须各自独立的 if，hasChildPopup 不搭 result 便车。
-        final RegExp twoIfs = RegExp(
-          r'if \(oldWidget\.result != widget\.result\) \{[\s\S]*?\}'
-          r'[\s\S]*?'
-          r'if \(oldWidget\.hasChildPopup != widget\.hasChildPopup\) \{',
+        final DartSource source = DartSource(web);
+        final BlockFunctionBody update =
+            source.body('didUpdateWidget', owner: 'DictionaryPopupWebViewState')
+                as BlockFunctionBody;
+        final Iterable<IfStatement> branches = update.block.statements
+            .whereType<IfStatement>();
+        final IfStatement result = branches.singleWhere(
+          (IfStatement branch) => source
+              .code(branch.expression)
+              .contains('oldWidget.result != widget.result'),
+        );
+        final IfStatement child = branches.singleWhere(
+          (IfStatement branch) =>
+              source.code(branch.expression) ==
+              'oldWidget.hasChildPopup != widget.hasChildPopup',
         );
         expect(
-          twoIfs.hasMatch(web),
+          child,
+          isNot(same(result)),
+          reason: 'hasChildPopup 必须独立于 result 更新',
+        );
+        expect(
+          hasStatement(
+            child.thenStatement,
+            '_setHasChildPopupJs(widget.hasChildPopup);',
+          ),
           isTrue,
-          reason:
-              'didUpdateWidget must compare hasChildPopup in its OWN if, '
-              'not piggyback on the result compare',
         );
         expect(
           web,

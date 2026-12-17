@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:ui';
 
+import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
+
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
 import 'package:fushi/src/webview/webview_event_bridge.dart';
 
@@ -10,11 +12,13 @@ import 'package:fushi/src/webview/webview_event_bridge.dart';
 class SurroundingSentence {
   const SurroundingSentence({
     required this.sentence,
+    this.sentenceRubySpans = const <FushiRubySpan>[],
     this.normOffset,
     this.normLength,
   });
 
   final String sentence;
+  final List<FushiRubySpan> sentenceRubySpans;
   final int? normOffset;
   final int? normLength;
 }
@@ -122,6 +126,9 @@ class ReaderSelectionScripts {
             if (item is Map)
               SurroundingSentence(
                 sentence: item['sentence']?.toString() ?? '',
+                sentenceRubySpans: FushiRubySpan.listFromWire(
+                  item['sentenceRubyReadings'],
+                ),
                 normOffset: (item['normOffset'] as num?)?.toInt(),
                 normLength: (item['normLength'] as num?)?.toInt(),
               ),

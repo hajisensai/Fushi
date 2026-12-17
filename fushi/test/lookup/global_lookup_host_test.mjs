@@ -32,6 +32,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { runInNewContext } from 'node:vm';
+import { createRequire } from 'node:module';
+const { installPopupBridgeGate } = createRequire(import.meta.url)('./popup_bridge_gate_fixture.js');
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const hostSrc = readFileSync(
@@ -3083,6 +3085,35 @@ function flushTimers() {
     'BUG-1833: a changed revision installs its new static payload');
 }
 
+// The same physical iframe can display identical entries for a main-window
+// handoff and then an overlay with delegated mining. Only renderJs changes.
+// The second card must see its own capabilities without reinstalling fonts.
+{
+  const { host } = freshHost();
+  const rendered = [];
+  const win = {renderPopup() {
+    rendered.push(this.__fushiBridgeCaps.openAdvancedMining);
+  }};
+  for (const available of [true, false]) {
+    evalLog = [];
+    host.renderStack({
+      popups: [revisionDescriptor(
+        'caps-root', -1, 42, '/* same entries */',
+        'window.__fushiBridgeCaps={openAdvancedMining:' + available +
+          '};window.renderPopup();',
+        available ? '/* shared head */' : undefined,
+        available ? '/* shared tail */' : undefined,
+      )],
+    });
+    const injections = evalLog.filter((e) =>
+      e.frameId === 'caps-root' && e.code.includes('window.renderPopup()'));
+    assert.strictEqual(injections.length, 1);
+    assert.strictEqual(injections[0].code.includes('shared head'), available);
+    runInNewContext(injections[0].code, {window: win});
+  }
+  assert.deepStrictEqual(rendered, [true, false]);
+}
+
 // P1b (BUG-1833) — imported font bytes are materialised once as a same-origin
 // Blob resource. Root, nested, and reloaded iframe realms eval only the compact
 // blob: URL while every @font-face semantic besides src stays unchanged.
@@ -3651,6 +3682,8 @@ function flushTimers() {
         win.chrome.webview.postMessage({ handler: name, args });
       },
     };
+    // popup.js's real capability gate: the host only speaks through it.
+    installPopupBridgeGate(win);
     // selection.js: a stale click-scan record + the CSS-zoom rect transform.
     win.fushiSelection = {
       selection: { stale: true },
@@ -3754,6 +3787,75 @@ function flushTimers() {
   assert.strictEqual(host.settleQueuedMine('{not json'), 0, 'bad JSON is a no-op');
   assert.strictEqual(host.settleQueuedMine(JSON.stringify({ outcome: 'failed' })), 0,
     'no expression -> no-op');
+}
+
+// #5105: move a single card inside the monitor work area. Bounds, anchors
+// and native hit regions must all follow, including after a stack diff.
+{
+  const { host, document } = freshHost();
+  const windowControls = { left: -200, top: -80, width: 1100, height: 800,
+    drag: 'Move', pin: 'Pin', unpin: 'Unpin' };
+  const root = descriptor('desktop', -1);
+  const child = descriptor('second', 0);
+  const payload = { popups: [root, child], windowControls };
+  host.beginLookup('desktop', 'desktop', 4, 8);
+  host.renderStack(payload);
+  const [parent, shell] = shellsOf(document);
+  const item = (s, name) => s.children.find(c => c.className === 'global-lookup-' + name);
+  const handle = item(shell, 'handle');
+  const frame = shell.children.find(c => c.tagName === 'IFRAME');
+  const post = (handler, args) => frame.contentWindow.chrome.webview.postMessage({ handler, args });
+  const fire = (el, name, data) => el._listeners[name][0](data);
+  const point = (x, y, id = 8) =>
+    ({ button: 0, pointerId: id, screenX: x, screenY: y, preventDefault() {} });
+  handle.setPointerCapture = id => assert.strictEqual(id, 8);
+  fire(handle, 'pointerdown', point(100, 100));
+  fire(handle, 'pointermove', point(210, 170, 9));
+  assert.strictEqual(shell.style.left, '0px');
+  fire(handle, 'pointermove', point(210, 170));
+  assert.strictEqual(parent.style.left, '0px');
+  assert.strictEqual(shell.style.left, '110px');
+  assert.strictEqual(shell.style.top, '70px');
+  host.measureAndReport();
+  const rect = hostPostLog.filter(m => m.handler === 'shellRects').at(-1);
+  assert.ok(rect.args[0].includes(';110,70,360,'));
+  post('onLinkClick', ['word', { x: 2, y: 7, width: 2, height: 2 }]);
+  const anchor = hostPostLog.find(m => m.handler === 'onLinkClick').args[1];
+  assert.strictEqual(anchor.x, 112);
+  assert.strictEqual(anchor.y, 77 + parseFloat(frame.style.marginTop));
+  fire(handle, 'pointermove', point(4000, -300));
+  fire(handle, 'lostpointercapture', point(4000, -300));
+  fire(handle, 'pointermove', point(210, 170));
+  assert.strictEqual(shell.style.left, '540px');
+  assert.strictEqual(shell.style.top, '-80px');
+  host.renderStack(payload);
+  assert.strictEqual(shell.style.left, '540px');
+  const pin = item(shell, 'pin');
+  assert.strictEqual(pin.getAttribute('aria-pressed'), 'false');
+  fire(pin, 'click');
+  assert.strictEqual(item(parent, 'pin').getAttribute('aria-pressed'), 'true');
+  assert.strictEqual(hostPostLog.at(-1).handler, 'pinLookup');
+  assert.strictEqual(hostPostLog.at(-1).__lookupEpoch, 8);
+  hostPostLog = [];
+  host.handleGlobalClick(5000, 5000);
+  post('tapOutside', []);
+  post('unpinLookup', []);
+  assert.strictEqual(hostPostLog.length, 0, 'no implicit dismissal or iframe-issued pin changes');
+  fire(item(shell, 'close'), 'click', {});
+  assert.strictEqual(hostPostLog.at(-1).handler, 'dismissPopupAt', 'explicit close still works');
+  fire(pin, 'click');
+  assert.strictEqual(hostPostLog.at(-1).handler, 'unpinLookup');
+  host.handleGlobalClick(5000, 5000);
+  assert.strictEqual(hostPostLog.at(-1).handler, 'dismissPopupAt');
+  fire(pin, 'click');
+  host.beginLookup('desktop', 'desktop', 4, 9);
+  host.renderStack(payload);
+  assert.strictEqual(shell.style.left, '0px');
+  assert.strictEqual(pin.getAttribute('aria-pressed'), 'false');
+  host.beginLookup('desktop', 'galCard', 5, 10);
+  host.renderStack(payload);
+  assert.strictEqual(pin.style.display, 'none');
+  assert.strictEqual(frame.style.height, '100%');
 }
 
 console.log('global_lookup_host_test: PASS');

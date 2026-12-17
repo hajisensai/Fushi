@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import '../helpers/real_until.dart';
@@ -29,7 +30,12 @@ class _Repo extends BaseAnkiRepository {
     String reading,
   ) async {
     findCalls++;
-    return const <MinedNoteRef>[MinedNoteRef(noteId: 42, preview: '刀 A')];
+    return const <MinedNoteRef>[
+      MinedNoteRef(
+        note: AnkiNoteHandle(collection: 'test', noteId: 42),
+        preview: '刀 A',
+      ),
+    ];
   }
 
   @override
@@ -39,9 +45,9 @@ class _Repo extends BaseAnkiRepository {
   }) async => MineOutcome.failure('unused');
 
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async => null;
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async => null;
   @override
-  Future<bool> openNoteInAnki(int noteId) async => false;
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) async => false;
   @override
   Future<AnkiFetchResult> fetchConfiguration() async =>
       const AnkiFetchResult.error('stub');
@@ -60,7 +66,7 @@ Future<Object?> _ask(_Repo repo, {bool? openChooser}) async {
   bool replied = false;
   final bool handled = maybeHandleOverlayDeferredBridge(
     model: _desktopModel(repo),
-    handler: 'findMinedMatches',
+    handler: PopupBridge.findMinedMatches,
     message: <String, Object?>{
       '__bridgeId': 9,
       'args': <Object?>[
@@ -95,7 +101,11 @@ void main() {
     final _Repo repo = _Repo(allowDupes: true);
     final Object? reply = await _ask(repo, openChooser: true);
     expect(reply, <Map<String, Object?>>[
-      <String, Object?>{'noteId': 42, 'preview': '刀 A'},
+      <String, Object?>{
+        'noteId': 42,
+        'noteCollection': 'test',
+        'preview': '刀 A',
+      },
     ]);
     expect(repo.findCalls, 1);
   });

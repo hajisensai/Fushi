@@ -17,6 +17,7 @@ function createHost(routes) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>');
   const requests = [];
   const persisted = [];
+  const generations = [];
   const ctx = vm.createContext({
     console, URL, URLSearchParams, FormData, Blob, Headers, Request, Response,
     TextDecoder, TextEncoder, atob, btoa, setTimeout, clearTimeout,
@@ -31,7 +32,7 @@ function createHost(routes) {
       requests.push(request);
       const entry = routes[request.url];
       // 路由可以是函数：按请求（方法 / 请求体）动态应答，如 POST GraphQL。
-      const route = typeof entry === 'function' ? entry(request) : entry;
+      const route = typeof entry === 'function' ? await entry(request) : entry;
       if (!route) return { error: 'no route' };
       const body = Buffer.from(route.body ?? '', route.encoding ?? 'utf8');
       return {
@@ -41,7 +42,8 @@ function createHost(routes) {
         body: body.toString('base64'),
       };
     },
-    fushiLnStorage({ id, data }) {
+    fushiLnStorage({ id, generation, data }) {
+      generations.push(generation);
       persisted.push({ id, data: JSON.parse(JSON.stringify(data)) });
       return Promise.resolve(true);
     },
@@ -51,7 +53,7 @@ function createHost(routes) {
   };
   vm.runInContext(fs.readFileSync(path.join(assets, 'lnreader_libs.js'), 'utf8'), ctx);
   vm.runInContext(fs.readFileSync(path.join(assets, 'lnreader_host.js'), 'utf8'), ctx);
-  return { ln: ctx.__fushiLnReader, requests, persisted };
+  return { ln: ctx.__fushiLnReader, requests, persisted, generations };
 }
 
 // tsc(ES5, CommonJS) 产物的形态：顶层 require、exports.default = new Plugin()。
@@ -503,4 +505,27 @@ exports.default = {
   const info = ln.describe('aes');
   assert.equal(info.name, '本文');
   assert.equal(info.version, String(6 + 16), '密文 = 明文 6 字节 + 16 字节 tag');
+});
+
+
+test('卸载并重装后，旧搜索返回时不能再发布含旧登录态的缓存快照', async () => {
+  let release;
+  let started;
+  const pending = new Promise((resolve) => { release = resolve; });
+  const searching = new Promise((resolve) => { started = resolve; });
+  const { ln, persisted, generations } = createHost({
+    'https://novel.example/search': () => { started(); return pending; },
+  });
+  const code = PLUGIN.replace('return (await res.json())', 'storage_1.storage.set("cache", term); return (await res.json())');
+  ln.load('test.plugin', code, { token: { value: 'old' } }, 1);
+  const old = ln.search('test.plugin', 'query', 1);
+  await searching;
+  ln.unload('test.plugin');
+  ln.load('test.plugin', code, {}, 2);
+  await ln.novel('test.plugin', '/new');
+  release({ body: '[]' });
+  await old;
+  assert.deepEqual(generations, [2]);
+  assert.equal(persisted[0].data.lastNovel.value, '/new');
+  assert.equal(persisted[0].data.token, undefined);
 });

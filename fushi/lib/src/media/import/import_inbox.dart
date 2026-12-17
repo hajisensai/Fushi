@@ -16,7 +16,7 @@
 ///       视频只能存原处的绝对路径，换容器就悬空（正是本反馈前半段「过半天就要重新导入」的
 ///       同类问题）。`inbox_imports` 在数据根里。
 ///     - **库条目不被「文件」App 删改**：库里的文件只在 app 私有区，用户整理收件箱不会让
-///       库条目指向丢失的文件。批次落点是受管区域 `inbox_imports`：视频行指着的文件归该行，
+///       库条目指向丢失的文件。批次落点是受管区域 `inbox_imports`：同批视频行共同持有批次目录，
 ///       删库条目后只由受管文件账本回收（拍板台 `design-b3-d3-playlist-ledger`）。
 ///
 ///    批次扫描成功后写 [ImportInbox.importedMarkerName] 标记；没有标记的批次（扫描失败、
@@ -56,7 +56,7 @@ import 'package:fushi_engine/media/import/import_carrier.dart'
     show kMangaCarrierFileExtensions;
 import 'package:fushi/src/media/source_library/source_kind_ui.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show SourceContentMode, SourceLibraryKind;
+    show SourceContentMode, SourceLibraryKind, kInboxBatchImportedMarker;
 import 'package:fushi/src/storage/directory_move.dart'
     show moveDirectoryMerging;
 
@@ -131,7 +131,7 @@ class ImportInbox {
   }
 
   /// 批次扫描完成标记（批次目录下的隐藏文件）。没有它的批次是「收走了但还没导入成功」。
-  static const String importedMarkerName = '.fushi_inbox_imported';
+  static const String importedMarkerName = kInboxBatchImportedMarker;
 
   /// 标记 [batch] 已导入成功：之后不再续导。
   static Future<void> markBatchImported(Directory batch) async {

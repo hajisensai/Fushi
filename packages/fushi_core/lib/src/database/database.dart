@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:convert';
 import 'dart:math' show Random;
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:drift/isolate.dart' show DriftIsolate, ComputeWithDriftIsolate;
@@ -54,7 +55,13 @@ import 'migrations/v185/runner.dart';
 import 'migrations/v187/runner.dart';
 import 'stat_calendar.dart';
 import 'media_source_util.dart'
-    show musicAlbumNameKey, musicTrackDirPrefix, musicTrackPathKey;
+    show
+        decodeSourceConfig,
+        encodeSourceConfig,
+        kSourceConfigMusicLockedKey,
+        musicAlbumNameKey,
+        musicTrackDirPrefix,
+        musicTrackPathKey;
 import 'music_scrape_tables.dart';
 import 'music_server_ref.dart';
 import 'music_tables.dart';
@@ -76,6 +83,7 @@ import 'upgrade_lock.dart';
 import 'sql_functions.dart';
 import 'video_metadata_identity.dart';
 import 'sqlite_busy_timeout.dart';
+import 'music_plugin_lock.dart';
 import 'source_library_kind.dart';
 import 'state_sync.dart';
 import 'sync_stamp.dart';
@@ -93,6 +101,7 @@ part 'database_prefs_media.part.dart';
 part 'database_video_domain.part.dart';
 part 'database_video_scrape_journal.part.dart';
 part 'database_library.part.dart';
+part 'database_library_insert_capture.part.dart';
 part 'database_collection_identity.part.dart';
 part 'database_remote_series_prune.part.dart';
 part 'database_statistics.part.dart';
@@ -1103,6 +1112,7 @@ final class FushiSharedConnection {
     this._readonly,
     this._hostContext,
     this._storageRoots,
+    this._dbFilePath,
   );
 
   final DriftIsolate _isolate;
@@ -1113,6 +1123,7 @@ final class FushiSharedConnection {
 
   /// 原 isolate 登记的受管根表（没登记时 null）。
   final StorageRootTable? _storageRoots;
+  final String? _dbFilePath;
 
   /// 在当前 isolate 上接上这个库（用完 `close()`）。带着受管根表时先登记进本 isolate 的
   /// `rootRegistry`，开库后绑定库里定义的根（来源根、下载根偏好）——与开库进程同一套
@@ -1125,6 +1136,7 @@ final class FushiSharedConnection {
       _hostContext,
       DatabaseBackgroundWork(),
       StorageWriteGate.linked(_readonly),
+      _dbFilePath,
     );
     if (roots != null) db._rootsBinding = await bindDatabaseDefinedRoots(db);
     return db;
@@ -1608,9 +1620,9 @@ base class FushiDatabase extends _$FushiDatabase
     this.hostContext,
     this.backgroundWork,
     this.writeGate,
+    this._dbFilePath,
   ) : _bindsDefinedRootsOnOpen = false,
       _openedRef = null,
-      _dbFilePath = null,
       super(
         connection
             .interceptWith(DatabaseWorkInterceptor(backgroundWork))
@@ -1639,8 +1651,17 @@ base class FushiDatabase extends _$FushiDatabase
   @override
   PrefKeyRegistry get prefRegistry => hostContext.prefRegistry;
 
-  /// 库文件路径（v183 升级前快照用）；内存库 / 共享连接为 null。
+  /// 库文件路径（v183 升级前快照用）；内存库为 null。
   final String? _dbFilePath;
+
+  /// 本机用户锁定的插件，即使会话已解锁也不对外分享。
+  Set<String> lockedMusicPluginIds() {
+    final String? path = _dbFilePath;
+    if (path == null) return <String>{};
+    return MusicPluginLock.lockedIdsIn(
+      Directory(p.join(p.dirname(path), MusicPluginLock.directory)),
+    );
+  }
 
   /// 本库实例上的后台写库工作（换库的生命周期边界，见 [DatabaseBackgroundWork]）。
   ///
@@ -1731,6 +1752,7 @@ base class FushiDatabase extends _$FushiDatabase
           writeGate.link,
           hostContext,
           rootRegistry.isRegistered ? rootRegistry.hostRoots : null,
+          _dbFilePath,
         );
       }
     }
@@ -1739,6 +1761,7 @@ base class FushiDatabase extends _$FushiDatabase
       writeGate.link,
       hostContext,
       rootRegistry.isRegistered ? rootRegistry.hostRoots : null,
+      _dbFilePath,
     );
   }
 
@@ -1881,7 +1904,7 @@ base class FushiDatabase extends _$FushiDatabase
 
   /// v97：把 v52 / v57 / v87 / v88 四级台阶里「加列 / 改列名」的幂等语句重放一次，
   /// 补齐漂移库（版本号先于这些台阶被写高的库）。每条都先查 `_columnExists`，
-  /// 正常库全部 no-op。语句与原台阶逐字相同，避免两处定义出现分叉。
+  /// 正常库全部 no-op。只改当时存在的列，后续台阶各自补齐新增列。
   Future<void> _replayColumnStepsForDriftedSchema(Migrator m) async {
     // v52：合集级音轨 / 调轴记忆。
     if (await _tableExists('media_collections')) {
@@ -1916,42 +1939,20 @@ base class FushiDatabase extends _$FushiDatabase
         !await _columnExists('galgames', 'language')) {
       await m.addColumn(galgames, galgames.language);
     }
-    // v57：墓碑表 removed_at → deleted_at（表重建，FK OFF/ON 夹住，与 v57 同款）。
-    final bool renameCollection =
-        await _tableExists('collection_member_tombstones') &&
-        await _columnExists('collection_member_tombstones', 'removed_at') &&
-        !await _columnExists('collection_member_tombstones', 'deleted_at');
-    final bool renameTag =
-        await _tableExists('book_tag_membership_tombstones') &&
-        await _columnExists('book_tag_membership_tombstones', 'removed_at') &&
-        !await _columnExists('book_tag_membership_tombstones', 'deleted_at');
-    if (renameCollection || renameTag) {
-      await customStatement('PRAGMA foreign_keys = OFF');
-      try {
-        if (renameCollection) {
-          await m.alterTable(
-            TableMigration(
-              collectionMemberTombstones,
-              columnTransformer: {
-                collectionMemberTombstones.deletedAt:
-                    const CustomExpression<int>('removed_at'),
-              },
-            ),
-          );
-        }
-        if (renameTag) {
-          await m.alterTable(
-            TableMigration(
-              bookTagMembershipTombstones,
-              columnTransformer: {
-                bookTagMembershipTombstones.deletedAt:
-                    const CustomExpression<int>('removed_at'),
-              },
-            ),
-          );
-        }
-      } finally {
-        await customStatement('PRAGMA foreign_keys = ON');
+    // BUG-6129：v57 的两张墓碑表只需改列名。按当前表定义重建会尝试从旧库
+    // 读取 v124、v126、v186 才增加的列，并丢掉另一条迁移史的扩展列。
+    // SQLite 原位改名会更新关联索引，保留约束与额外列，无需改动外键开关。
+    for (final String table in const <String>[
+      'collection_member_tombstones',
+      'book_tag_membership_tombstones',
+    ]) {
+      // 两列并存时沿用既有 deleted_at，不能让过期的旧列覆盖新值。
+      if (await _tableExists(table) &&
+          await _columnExists(table, 'removed_at') &&
+          !await _columnExists(table, 'deleted_at')) {
+        await customStatement(
+          'ALTER TABLE $table RENAME COLUMN removed_at TO deleted_at',
+        );
       }
     }
   }
@@ -4296,9 +4297,8 @@ base class FushiDatabase extends _$FushiDatabase
       if (due(186)) {
         // v186：collection_member_tombstones.auto_pruned——合集级删除哨兵是存量清理删的
         // 「没人动过的媒体服务器剧名合集」（BUG-5601），视频库临时分组不被它挡下。纯加
-        // 列、存量 0（全是用户 / 整理器删的）。按列存在性守卫：同一趟阶梯里更早的台阶
-        // 按当前表定义重建过这张表（removed_at → deleted_at 的 alterTable）时已带着这一
-        // 列。清理本身不在迁移里做（要读多张表、写同步墓碑，见
+        // 列、存量 0（全是用户 / 整理器删的）。按列存在性守卫，重复升级时保留已有值。
+        // 清理本身不在迁移里做（要读多张表、写同步墓碑，见
         // pruneUnusedRemoteSeriesCollections）。
         if (!await _columnExists(
           'collection_member_tombstones',
@@ -4324,7 +4324,8 @@ base class FushiDatabase extends _$FushiDatabase
         // 存量 0 = 刮削来源，段 8）、互联 host 的
         // progress-only 记录两表（拍板台 pr4665-chain，外部 PR #4665，段 9）、在线源章节式漫画
         // 章状态的 progress-only 记录两表（同一拍板，外部 PR #4666，段 10）、手改字幕覆盖层的
-        // 终点列 `video_subtitle_text_overrides.edited_end_ms`（拍板台 N1s4veFrjT，段 11）。见
+        // 终点列 `video_subtitle_text_overrides.edited_end_ms`（拍板台 N1s4veFrjT，段 11）、
+        // 制卡历史 note id 的收藏身份列 `mined_sentences.anki_collection`（拍板台 pr5240a，段 12）。见
         // migrations/v187/runner.dart；各段可重跑。
         await runV187Upgrade(
           db: this,

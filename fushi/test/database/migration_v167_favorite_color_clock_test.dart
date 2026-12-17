@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v167：`favorite_sentences.color_updated_at_us`——收藏句颜色的 LWW 时钟
 /// （BUG-5081）。纯加列：存量行原样、新列 NULL（= 没改过色）；重跑幂等。
 void main() {
@@ -15,9 +17,7 @@ void main() {
   setUp(() async {
     tmp = Directory.systemTemp.createTempSync('fushi_v167_');
     path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags(); // 触发建库
-    await db.close();
+    createV182File(path);
   });
 
   tearDown(() {

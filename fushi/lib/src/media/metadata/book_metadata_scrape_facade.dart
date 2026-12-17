@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
@@ -128,6 +129,8 @@ class BookMetadataSnapshot {
     required this.state,
     this.coverBackupPath,
     this.hadBackdrop = false,
+    this.titleVersions = const <String, int?>{},
+    this.writtenBackdrop,
   });
 
   factory BookMetadataSnapshot.fromJson(Map<String, Object?> json) =>
@@ -137,6 +140,10 @@ class BookMetadataSnapshot {
         ),
         coverBackupPath: json['coverBackupPath'] as String?,
         hadBackdrop: json['hadBackdrop'] == true,
+        titleVersions:
+            (json['titleVersions'] as Map?)?.cast<String, int?>() ??
+            const <String, int?>{},
+        writtenBackdrop: json['writtenBackdrop'] as String?,
       );
 
   final BookMetadataState state;
@@ -148,10 +155,18 @@ class BookMetadataSnapshot {
   /// 没有则撤销连这次写入的背景一起清掉）。
   final bool hadBackdrop;
 
+  /// 显示名属于偏好，撤销需同时核对所有实际写入的键的版本，避免改回相同值后误撤。
+  final Map<String, int?> titleVersions;
+
+  /// 只有本次新增的横幅才可以随详情撤销。
+  final String? writtenBackdrop;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'state': state.toJson(),
     'coverBackupPath': coverBackupPath,
     'hadBackdrop': hadBackdrop,
+    if (titleVersions.isNotEmpty) 'titleVersions': titleVersions,
+    'writtenBackdrop': ?writtenBackdrop,
   };
 }
 
@@ -539,39 +554,52 @@ class BookMetadataScrapeFacade {
     BookScrapeCandidate? details,
     File? backdrop,
     bool keepBackup = false,
-  }) async {
+  }) => MediaSource.updateOverrides(item, () async {
     final MediaSource source = item.getMediaSource(appModel: appModel);
-    final BookMetadataState beforeState = await currentState(
-      appModel: appModel,
-      item: item,
-    );
-    final ItemScrapeKey? itemKey = await itemScrapeKeyForBook(
-      appModel.database,
-      item,
-    );
-    final bool hadBackdrop =
-        itemKey != null &&
-        (await appModel.database.getItemImages(
-          itemKey.mediaType,
-          itemKey.entryKey,
-        )).any((ItemImageRow r) => r.kind == MediaImageKind.backdrop.dbValue);
-    String? backupPath;
-    if (cover != null && keepBackup && beforeState.coverSha != null) {
-      backupPath = await _backupCover(appModel, source, item);
-    }
+    final FushiDatabase db = appModel.database;
+    final ItemScrapeKey? itemKey = await itemScrapeKeyForBook(db, item);
     final Set<BookMetadataField> applied = <BookMetadataField>{};
+    final Map<String, int?> titleVersions = <String, int?>{};
     final String? trimmedTitle = title?.trim();
-    if (trimmedTitle != null && trimmedTitle.isNotEmpty) {
-      await source.setOverrideTitleFromMediaItem(
-        item: item,
-        title: trimmedTitle,
-      );
-      applied.add(BookMetadataField.title);
-    }
-    if (author != null && source.supportsAuthorEdit) {
-      await source.setAuthorFromMediaItem(item: item, author: author);
-      applied.add(BookMetadataField.author);
-    }
+    String? backupPath;
+    String? writtenBackdrop;
+    late final BookMetadataState beforeState;
+    late final bool hadBackdrop;
+    // 先在一个事务中抓取实际写入的元数据与版本。后续图像下载可能很慢，
+    // 此时别的设备或编辑页改过的属性不能成为这次撤销的期望值。
+    final BookMetadataState written = await db.capturePreferenceVersions(
+      () async {
+        beforeState = await currentState(appModel: appModel, item: item);
+        hadBackdrop =
+            itemKey != null &&
+            (await db.getItemImages(itemKey.mediaType, itemKey.entryKey)).any(
+              (ItemImageRow r) => r.kind == MediaImageKind.backdrop.dbValue,
+            );
+        if (cover != null && keepBackup && beforeState.coverSha != null) {
+          backupPath = await _backupCover(appModel, source, item);
+        }
+        if (trimmedTitle != null && trimmedTitle.isNotEmpty) {
+          await source.setOverrideTitleFromMediaItem(
+            item: item,
+            title: trimmedTitle,
+          );
+          applied.add(BookMetadataField.title);
+        }
+        if (author != null && source.supportsAuthorEdit) {
+          await source.setAuthorFromMediaItem(item: item, author: author);
+          applied.add(BookMetadataField.author);
+        }
+        if (details != null && itemKey != null) {
+          await _itemStore(
+            db,
+          ).writeMeta(itemKey, itemScrapeDetailsOfCandidate(details));
+          applied.add(BookMetadataField.details);
+        }
+        return currentState(appModel: appModel, item: item);
+      },
+      titleVersions,
+    );
+    String? coverSha = written.coverSha;
     if (cover != null) {
       final String expected = await _sha(cover);
       await MediaCoverService.applyBookCoverOverride(
@@ -586,10 +614,11 @@ class BookMetadataScrapeFacade {
         item: item,
       );
       if (landed != null && await _sha(landed) == expected) {
+        coverSha = expected;
         applied.add(BookMetadataField.cover);
       } else if (backupPath != null) {
         // 新图被校验拒写、旧图原样未动：备份用不上了。
-        await _deleteQuietly(backupPath);
+        await _deleteQuietly(backupPath!);
         backupPath = null;
       }
     }
@@ -598,17 +627,16 @@ class BookMetadataScrapeFacade {
       // 不让整次写回失败——封面 / 书名已经写进去了。横版图走刮削口径：用户在
       // 「横幅…」里选过的不被覆盖（v187 段 8 来源锁）。
       final ItemScrapeStore store = _itemStore(appModel.database);
-      await store.writeMeta(itemKey, itemScrapeDetailsOfCandidate(details));
       try {
         if (backdrop != null) {
-          await store.writeScrapedImageFromFile(
+          writtenBackdrop = await store.writeScrapedImageFromFile(
             itemKey,
             MediaImageKind.backdrop,
             backdrop,
             sourceUrl: details.backdropUrl,
           );
         } else if (details.backdropUrl != null) {
-          await store.writeScrapedImageFromUrl(
+          writtenBackdrop = await store.writeScrapedImageFromUrl(
             itemKey,
             MediaImageKind.backdrop,
             details.backdropUrl!,
@@ -621,18 +649,28 @@ class BookMetadataScrapeFacade {
           stack,
         );
       }
-      applied.add(BookMetadataField.details);
     }
     return BookMetadataApplyResult(
       before: BookMetadataSnapshot(
         state: beforeState,
         coverBackupPath: backupPath,
         hadBackdrop: hadBackdrop,
+        titleVersions: titleVersions,
+        writtenBackdrop: rootRegistry
+            .toStoredNullable(writtenBackdrop)
+            ?.encode(),
       ),
-      after: await currentState(appModel: appModel, item: item),
+      after: BookMetadataState(
+        overrideTitle: applied.contains(BookMetadataField.title)
+            ? trimmedTitle
+            : written.overrideTitle,
+        author: written.author,
+        details: written.details,
+        coverSha: coverSha,
+      ),
       applied: applied,
     );
-  }
+  });
 
   /// [item] 当前的显示名覆盖、作者（读库真值，不读 [item] 上可能过期的缓存）与
   /// override 封面摘要。
@@ -668,12 +706,43 @@ class BookMetadataScrapeFacade {
   /// 把 [fields] 写回成 [snapshot] 的值：显示名（null = 清除改名）、作者、封面（有
   /// 备份 → 拷回并删备份；执行前没有 override 封面 → 清除）。执行前有封面但备份
   /// 已不在时抛 [StateError]（不拿别的图凑数）。
-  Future<void> restore({
+  Future<bool> restore({
     required AppModel appModel,
     required MediaItem item,
     required BookMetadataSnapshot snapshot,
     required Set<BookMetadataField> fields,
-  }) async {
+    required BookMetadataState expected,
+  }) => MediaSource.updateOverrides(item, () async {
+    Future<bool> restoreLocked() async {
+      final BookMetadataState now = await currentState(
+        appModel: appModel,
+        item: item,
+      );
+      if (jsonEncode(now.project(fields)) !=
+          jsonEncode(expected.project(fields))) {
+        return false;
+      }
+      await _restoreFields(appModel, item, snapshot, fields);
+      return true;
+    }
+
+    if (fields.contains(BookMetadataField.title)) {
+      // 旧记录缺少版本时不能安全还原显示名。
+      return await appModel.database.restorePreferenceVersions(
+            snapshot.titleVersions,
+            restoreLocked,
+          ) ??
+          false;
+    }
+    return appModel.database.transaction(restoreLocked);
+  });
+
+  Future<void> _restoreFields(
+    AppModel appModel,
+    MediaItem item,
+    BookMetadataSnapshot snapshot,
+    Set<BookMetadataField> fields,
+  ) async {
     final MediaSource source = item.getMediaSource(appModel: appModel);
     if (fields.contains(BookMetadataField.cover)) {
       final String? backup = snapshot.coverBackupPath;
@@ -730,10 +799,13 @@ class BookMetadataScrapeFacade {
           ).restoreMeta(itemKey, itemScrapeDetailsFromJson(previous));
         }
         // 撤销的是刮削写回：只清刮削来的横版图，用户之后选的横幅保留。
-        if (!snapshot.hadBackdrop) {
-          await _itemStore(
-            appModel.database,
-          ).clearScrapedImage(itemKey, MediaImageKind.backdrop);
+        if (!snapshot.hadBackdrop && snapshot.writtenBackdrop != null) {
+          await _itemStore(appModel.database).clearScrapedImage(
+            itemKey,
+            MediaImageKind.backdrop,
+            when: (ItemImageRow? current) =>
+                current?.path.encode() == snapshot.writtenBackdrop,
+          );
         }
       }
     }

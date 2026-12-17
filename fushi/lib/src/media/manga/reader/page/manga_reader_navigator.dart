@@ -281,13 +281,18 @@ class MangaReaderNavigator {
   /// 当前视口是否横屏（宽 > 高）。自动布局的唯一判据。
   bool get _viewportIsLandscape {
     final Size size = MediaQuery.sizeOf(_host.navHostContext);
-    return size.width > size.height;
+    return _settings.preferences.pageQuarterTurns.isOdd
+        ? size.height > size.width
+        : size.width > size.height;
   }
 
   /// 按当前折叠状态与布局解析铰链缝：只有双页才有「两页之间」。WebView 铺满窗口，
   /// 两页以窗口中线为界居中排列。
   double _resolveSpreadGutter(MangaPageLayout layout) {
-    if (layout != MangaPageLayout.double) return 0;
+    if (layout != MangaPageLayout.double ||
+        _settings.preferences.pageQuarterTurns.isOdd) {
+      return 0;
+    }
     final BuildContext context = _host.navHostContext;
     return fushiHingeGutterPx(
       fold: FushiFoldState.of(context),
@@ -303,7 +308,9 @@ class MangaReaderNavigator {
       preference: _settings.spreadPreference,
       isLandscape: _viewportIsLandscape,
       // 折叠姿态变化与窗口尺寸变化同走 didChangeMetrics → applySpreadLayoutIfChanged。
-      bookPosture: FushiFoldState.of(_host.navHostContext).hasSpine,
+      bookPosture:
+          _settings.preferences.pageQuarterTurns.isEven &&
+          FushiFoldState.of(_host.navHostContext).hasSpine,
     );
   }
 
@@ -449,7 +456,13 @@ class MangaReaderNavigator {
   }) {
     final MokuroPayload? payload = _host.navHostPayload;
     if (payload == null) return false;
-    if (nextMode == _mode && !spreadOffsetChanged) return false;
+    final MangaPageLayout layout = _resolveLayout(nextMode);
+    if (nextMode == _mode &&
+        !spreadOffsetChanged &&
+        layout == _pageLayout &&
+        _resolveSpreadGutter(layout) == _spreadGutterPx) {
+      return false;
+    }
     final int currentPage = mangaFirstPageOfSpread(_spreads, _currentSpread);
     final List<MangaSpreadEntry> spreads = _buildSpreadsFor(payload, nextMode);
     _study.rebaseOnNextArrive();

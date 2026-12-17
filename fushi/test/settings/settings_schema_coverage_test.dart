@@ -1109,6 +1109,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 查词页两个开关（反馈 3D-JH966Kr / cczhbM7ZOI）：生效点在 HomeDictionaryPage
   // （结果顶部下拉是否清空、导航点进 / 清空后是否聚焦搜索框），开 / 关两态都有
   // 真 widget 行为断言。
+  'lookup/When opening the dictionary page':
+      'test/pages/dict_browse/home_dictionary_browse_mode_test.dart（窄屏根页）',
+  'lookup/Default dictionary':
+      'test/pages/dict_browse/dict_browse_widgets_test.dart（索引首选词典）',
+  'lookup/Show vertical dictionaries vertically':
+      'test/pages/dict_browse/dict_browse_widgets_test.dart（竖排总开关）',
   'lookup/Pull down at the top to clear the search':
       'test/pages/home_dictionary_lookup_page_toggles_test.dart',
   'lookup/Focus search when opening Lookup':
@@ -1971,6 +1977,12 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/mining/remote_mining_animated_format_test.dart',
   'cardCreation/Video card screenshot format':
       'test/mining/mining_still_format_test.dart',
+  // 设置页没有播放器。schema 写穿偏好，视频页按偏好锁帧并提供字幕图层，
+  // 引擎把合成后的静图导入卡片，动图不叠加。
+  'cardCreation/Include subtitles in video card screenshots':
+      'test/settings/card_media_schema_test.dart + '
+      'test/pages/video_advanced_mining_wiring_guard_test.dart + '
+      'test/mining/immersion_mining_engine_test.dart',
   'cardCreation/Galgame card image':
       'test/mining/gal_hook_mining_coordinator_test.dart',
   'cardCreation/Game card animation format':
@@ -2320,6 +2332,7 @@ void main() {
         // 静态注册（startup 也调它们），填好 system 分组的语言项才能渲染。
         ..populateLanguages()
         ..populateLocales();
+      await appModel.dictRepo.loadFromDb();
 
       // 探针：reading→T1 reader CSS；appearance→T2 themeNotifier.theme 渲染输入。
       final ReaderCssEffectProbe readerProbe = ReaderCssEffectProbe(

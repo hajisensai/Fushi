@@ -156,11 +156,18 @@ void main() {
   int extractSeq = 0;
 
   /// 注入的导入器：按落地文件名（= 书名）建一行真 EpubBooks，返回本机 bookKey。
+  ///
+  /// 书目录里放上 `META-INF/container.xml`：真导入落地的书受管内容完好，书架才按
+  /// 下载 / 有声书状态画副行；缺了它书架会（按拍板台 1DaVBFXQEIc）判这本书「不可用」，
+  /// 那一支优先于其余各支。
   Future<String?> importAs(File file) async {
     final String title = file.uri.pathSegments.last.replaceAll('.epub', '');
     final Directory extract = Directory(
       '${pathProviderDir.path}/extract_${extractSeq++}',
     )..createSync();
+    File('${extract.path}/META-INF/container.xml')
+      ..createSync(recursive: true)
+      ..writeAsStringSync('<container/>');
     final String key = sanitizeTtuFilename(title);
     await db.insertEpubBook(
       EpubBooksCompanion.insert(

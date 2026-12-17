@@ -769,6 +769,7 @@ void main() {
     final FushiDatabase db = _testDb();
     addTearDown(db.close);
     final AppModel appModel = await _prefsBackedAppModel(db);
+    await appModel.dictRepo.loadFromDb();
     final ReaderSettings readerSettings = ReaderSettings(db);
     await readerSettings.refreshFromDb();
     ReaderFushiSource.readerSettings = readerSettings;

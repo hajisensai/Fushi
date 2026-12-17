@@ -224,7 +224,7 @@ void _releaseTopPull(WidgetTester tester) {
   final DictionaryPopupWebView webView = tester.widget<DictionaryPopupWebView>(
     find.byType(DictionaryPopupWebView).first,
   );
-  webView.onTopPullReleased!.call();
+  webView.host.layout!.onTopPullReleased!.call();
 }
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后

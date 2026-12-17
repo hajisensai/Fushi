@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v107（视频在线源扩展）：`manga_extension_stores` / `manga_extensions` /
 /// `manga_online_sources` 三表加 `media_kind`（`'manga'` | `'anime'`，默认漫画），
 /// Aniyomi 视频扩展与 Mihon 漫画扩展共用三张表按它分片。存量行全是漫画，升级后
@@ -19,10 +21,7 @@ void main() {
       );
       addTearDown(() => directory.deleteSync(recursive: true));
       final String path = '${directory.path}/test.db';
-      final FushiDatabase original = FushiDatabase.atFile(
-        path,
-        isMainProcess: false,
-      );
+      final FushiDatabase original = createV182Database(path);
       expect(await original.getMangaExtensionStores(), isEmpty);
       await original.close();
 

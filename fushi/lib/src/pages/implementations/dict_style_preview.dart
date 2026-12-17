@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi/src/dictionary/dict_style_preview_sample.dart';
 import 'package:fushi/src/dictionary/dict_style_rules.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiEinkTheme;
@@ -157,6 +158,7 @@ class _DictStylePreviewState extends State<DictStylePreview> {
       source:
           '''
         document.documentElement.setAttribute('data-theme', '${dark ? 'dark' : 'light'}');
+        ${popupBridgeCapsScript(const DictStylePreviewBridgeHost())}
         window.lookupEntries = ${jsonEncode(kDictStylePreviewEntries)};
         window.kanjiResults = [];
         // 不开这个就没有 .expr-tag 那一段，对应部位在预览里选不中。
@@ -217,9 +219,11 @@ class _DictStylePreviewState extends State<DictStylePreview> {
         onWebViewCreated: (InAppWebViewController controller) {
           _controller = controller;
           DictStylePreviewDebug.lastController = controller;
-          for (final String name in kDictStylePreviewNoopHandlers) {
+          // BUG-1918：即便有脚本没看能力表也必须收到确定答复，不能让未注册的
+          // handler 落到插件的 null 答复路径。原生桥锁和本页的部位点选不属于词典桥。
+          for (final PopupBridge bridge in PopupBridge.values) {
             controller.addJavaScriptHandler(
-              handlerName: name,
+              handlerName: bridge.wireName,
               callback: (List<dynamic> _) => null,
             );
           }
@@ -260,72 +264,77 @@ class _DictStylePreviewState extends State<DictStylePreview> {
   }
 }
 
-/// popup.js / selection.js 能发起的**全部** JS 桥调用名，在预览里一律 no-op。
+/// 样式预览的桥能力：只为「画出和真弹窗一样的词条头」声明能力，不发起任何业务动作。
 ///
-/// 两件事各自成立：
-/// * 行为上——预览只是调样式，制卡 / 播音 / 跳转 / 上报都不该真发生；
-///   `favoriteCheck` / `duplicateCheck` 这类在渲染词条头时**无保护地**被调，
-///   没注册就抛 TypeError、被 renderPopup 的 try/catch 吞掉 → 整张卡片白屏。
-/// * 存活上——BUG-1918：Dart 侧没注册的 handler 名会让插件回一个 **null**
-///   答复（`_handleMethod` 末尾 `return null`），Windows 原生侧把它当非空指针
-///   解引用 → 0xC0000005 整个 app 闪退。原生已根治（webview_channel_delegate.cpp
-///   的 decodeResult 空守卫），但预览本身也不应该依赖平台兜底：每个桥调用
-///   都得有确定的 Dart 侧语义。
-///
-/// 这份名单必须覆盖 popup.html 加载的所有脚本里的 `callHandler('X')`，
-/// 守卫测试：`fushi/test/pages/dict_style_preview_handler_coverage_test.dart`。
-const List<String> kDictStylePreviewNoopHandlers = <String>[
-  'clearSentenceDraft',
-  // 词条头「复制当前句」按钮（PopupHeaderButton.copySentence）：只有宿主注入
-  // __fushiCopySentenceHost 才显示；预览没有查词语境、不注入，不会真发。
-  'copySentence',
-  // 跨应用语音缓存「调整句子音频」：预览从不注入 __fushiCrossAppAudioHost，不会真发。
-  'crossAppAudioAvailable',
-  'crossAppAudioPreview',
-  // 词典自带脚本的 localStorage：预览不落盘，回 null → popup.js 按空存储渲染、写入不出 frame。
-  'dictStorage',
-  'duplicateCheck',
-  'favoriteCheck',
-  'favoriteEntry',
-  'findMinedMatches',
-  'getDictAsset',
-  'listWordAudioSources',
-  'mineEntry',
-  // BUG-3652 续：制卡失败回包到达时发起按钮已被换掉 → 交回宿主 toast；预览不制卡。
-  'mineFailureUnseen',
-  'minedCardAction',
-  'onLinkClick',
-  'openAdvancedMining',
-  'openInAnki',
-  'openLink',
-  'openMinedNote',
-  'openSentenceContextModal',
-  'overwriteTargetNoteId',
-  // BUG-3311：Android 主引擎上 popup.js 把单词音频交宿主原生播放器。预览不出声，
-  // 回 null（非 true）→ popup.js 回落 <audio>，与预览里其它播音桥同样 no-op。
-  'playWordAudioNative',
-  // 裁剪模式（宿主调 __fushiSetVisibleViewportHeight）才会复报内容高度；预览
-  // WebView 占满自身区域、不裁剪，也没有外壳高度可重算，与 popupRendered 同样 no-op。
-  'popupContentResized',
-  'popupRendered',
-  // BUG-3492：卡在后台写入时的排队覆盖；预览不制卡。
-  'queueOverwrite',
-  'reportJsError',
-  'resolveWordAudio',
-  // review-gal-overlay-mine-fail：app 外查词卡上后台写卡失败后的重写；预览不制卡。
-  'retryQueuedMine',
-  'setSentenceContext',
-  // 拍板 design-clipboard-overlay-whole：应用外覆盖窗根卡的源文本条点字。只有覆盖窗
-  // 写 window.__fushiSourceStrip，预览从不出条，不会真发。
-  'sourceStripLookup',
-  // 复习词状态标记：预览不显示复习状态（回 null = 不渲染标记）、不打开卡片。
-  'srsOpenCard',
-  'srsTermStatus',
-  'srsTermStatusBatch',
-  'tapOutside',
-  'textSelected',
-  'updateEntry',
-];
+/// popup.js 按能力决定建不建词条头的 + / ☆ / ↗（`mineEntry` / `favoriteEntry` /
+/// `openInAnki`，+ 建好后立刻 `duplicateCheck`，☆ 立刻 `favoriteCheck`）。预览要和真弹窗
+/// 同宽、同换行，这几颗按钮必须在；它们的桥在 [DictStylePreview] 里一律注册为回 null 的
+/// 空实现，点了不会真的制卡 / 收藏 / 跳转。其余能力（播音、嵌套查词、句子草稿、复习状态、
+/// 上报等）在预览里没有宿主，声明 false，popup.js 就不建对应入口、不发调用。
+final class DictStylePreviewBridgeHost implements PopupBridgeHost {
+  const DictStylePreviewBridgeHost();
+
+  @override
+  bool supports(PopupBridge bridge) => switch (bridge) {
+    PopupBridge.mineEntry ||
+    PopupBridge.duplicateCheck ||
+    PopupBridge.favoriteEntry ||
+    PopupBridge.favoriteCheck ||
+    PopupBridge.openInAnki => true,
+    PopupBridge.dictStorage ||
+    PopupBridge.getDictAsset ||
+    PopupBridge.reportJsError ||
+    PopupBridge.hostInputToken ||
+    PopupBridge.wordAudioPlayed ||
+    PopupBridge.tapOutside ||
+    PopupBridge.popupZoomFont ||
+    PopupBridge.scrolledToBottom ||
+    PopupBridge.popupScrolledUnder ||
+    PopupBridge.popupHostScroll ||
+    PopupBridge.popupSelectionChanged ||
+    PopupBridge.topPullReleased ||
+    PopupBridge.popupContentResized ||
+    PopupBridge.popupEntriesFetchFailed ||
+    PopupBridge.popupRendered ||
+    PopupBridge.mineFailureUnseen ||
+    PopupBridge.minedCardAction ||
+    PopupBridge.queueOverwrite ||
+    PopupBridge.updateEntry ||
+    PopupBridge.srsTermStatus ||
+    PopupBridge.srsTermStatusBatch ||
+    PopupBridge.srsOpenCard ||
+    PopupBridge.overwriteTargetNoteId ||
+    PopupBridge.copySentence ||
+    // 目录黄点读原句、内容内搜索变形匹配：预览没有查词语境 / 引擎，只做子串匹配。
+    PopupBridge.lookupSentence ||
+    PopupBridge.popupLemmas ||
+    PopupBridge.appendSentence ||
+    PopupBridge.setSentenceContext ||
+    PopupBridge.clearSentenceDraft ||
+    PopupBridge.openAdvancedMining ||
+    PopupBridge.crossAppAudioAvailable ||
+    PopupBridge.crossAppAudioPreview ||
+    PopupBridge.textSelected ||
+    PopupBridge.openLink ||
+    PopupBridge.onLinkClick ||
+    // 词典翻阅（spec 2026-12-10-mdx-browse-mode §6–§7）：预览不进整条阅读、不推翻阅桥。
+    PopupBridge.onEntryLink ||
+    PopupBridge.onArticleSwipe ||
+    PopupBridge.openInBrowse ||
+    PopupBridge.queryLocalAudio ||
+    PopupBridge.resolveWordAudio ||
+    PopupBridge.listWordAudioSources ||
+    PopupBridge.playWordAudioNative ||
+    PopupBridge.findMinedMatches ||
+    PopupBridge.openMinedNote ||
+    PopupBridge.retryQueuedMine ||
+    PopupBridge.sourceStripLookup ||
+    PopupBridge.popupZoomFontStep ||
+    PopupBridge.sideSwipeReleased ||
+    PopupBridge.sentenceContextPreview ||
+    PopupBridge.openSentenceContextModal => false,
+  };
+}
 
 /// 注入预览 WebView 的点选逻辑。
 ///

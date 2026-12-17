@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show FushiGlassMaterial;
+    show FushiGlassMaterial, FushiGlassTheme;
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart'
     show
         AdaptiveNavPeekAction,
@@ -23,6 +23,11 @@ import 'package:material_ui/material_ui.dart';
 // 圆角作为 InkWell.borderRadius 传入——InkWell 在 borderRadius 变化时把悬停高亮
 // 销毁重建（从透明重新淡入），于是弹簧走完之前高亮一直被拉回 0。修法：状态层
 // 外形改走 customBorder（变化时原地更新高亮外形），见 FushiCard._buildMd3Surface。
+//
+// 2026-12-15 起分组格属于内容层（`usesAppleContentLayer`）：Fushi 设计（非墨水屏）
+// 也画 Apple 实色分组面（按下变淡，没有 InkWell 状态层），M3E 形变卡只剩墨水屏与
+// 读不到 Fushi 主题扩展的主题。墨水屏会把状态层与形变一起压平、验不了这条根因，
+// 所以这里去掉 [FushiGlassTheme] 扩展（判据文档写明的 M3E 回落）测 M3E 实现。
 
 final ColorScheme _scheme = ColorScheme.fromSeed(seedColor: Colors.indigo);
 
@@ -30,11 +35,16 @@ Future<void> _pump(WidgetTester tester, List<AdaptiveNavPeekEntry> entries) {
   tester.view.physicalSize = const Size(420, 520);
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.reset);
-  final ThemeData theme = buildFushiThemeData(
+  final ThemeData fushi = buildFushiThemeData(
     scheme: _scheme,
     textTheme: Typography.material2021().black,
     glass: FushiGlassMaterial.off,
     glassDesign: false,
+  );
+  final ThemeData theme = fushi.copyWith(
+    extensions: fushi.extensions.values.where(
+      (ThemeExtension<dynamic> e) => e is! FushiGlassTheme,
+    ),
   );
   return tester.pumpWidget(
     MaterialApp(

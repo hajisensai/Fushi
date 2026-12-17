@@ -96,6 +96,7 @@ import 'package:fushi/src/web_browser/web_browser_sites.dart';
 import 'package:fushi/src/web_browser/web_browser_suggestions.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 export 'package:fushi/src/pages/implementations/web_browser/web_browser_layout.dart';
 
 /// 站点书签（偏好 `web_browser_sites`），入口页与新标签页起始页共用同一份解析。
@@ -2489,7 +2490,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
         // Android 发起时 request.url 为 null，地址要等页面加载后由 WebView 回填；
         // 这时必须照常建 WebView 接走 windowId，否则平台侧挂着的新窗口没人认领，
         // 弹窗内容丢失、只剩一张空白起始页。
-        if (tab.url == null && tab.windowId == null) {
+        if (!tab.needsWebView) {
           return _buildStartView(context, tab);
         }
         final WebBrowserLoadError? error = tab.error;
@@ -3079,6 +3080,7 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
               onKeyEvent: _onKeyEvent,
               child: SrsCardLookupHost(
                 controller: _lookup,
+                lookupEventSource: SrsLookupSource.other,
                 // 制卡来源：调用时现读前台标签页（无痕页返回 null，卡片不带来源）。
                 cardSource: () {
                   final WebBrowserTab? active = _tabs.activeTab;

@@ -4800,3 +4800,1098 @@ html.fushi-apple:not(.eink) .header-buttons > .inline-action-button.mine-scheme-
 html.fushi-apple:not(.eink)[data-theme="dark"] .header-buttons > .inline-action-button.mine-scheme-button.latest {
     color: #30d158;
 }
+
+/* =====================================================================
+ * 查词弹窗目录 + 内容内搜索（popup.js 文件末「查词弹窗目录 + 内容内搜索」）。
+ * 词典正文的排版不动，只在外面加导航：标题行粘顶 + 位置条、目录菜单、搜索条、命中高亮、
+ * 「只看命中」的折叠行、滚动条旁的小地图。基础层是墨水屏 / 无设计系统的兜底；M3E 与
+ * Apple 两套各自一段（菜单、搜索条、小地图挂在弹窗外的浮层里时祖先链上没有 html 的
+ * 设计系统类，所以那几样用 JS 镜像过来的 is-m3e / is-apple / is-eink 自身类分流）。
+ * 不写 @media / @supports：generate-content-css.mjs 不处理嵌套 at-rule。
+ * ===================================================================== */
+
+/* ── 标题行粘顶：多栏时每张卡的标题粘在各自卡内，单栏时当前那本粘住、被下一本推走 ── */
+.glossary-section > .category-body > .glossary-group > .dict-label {
+    position: sticky;
+    top: var(--fushi-sticky-top, 0px);
+    z-index: 3;
+}
+
+.glossary-section > .category-body > .glossary-group > .dict-label.fushi-stuck {
+    background-color: var(--background-color);
+}
+
+/* 词条头「目录」按钮只露第一个词条的那颗（总目录本来就覆盖全部词条）。 */
+.entry ~ .entry .header-buttons > .toc-button {
+    display: none;
+}
+
+/* ── 位置条（标题行右侧：这本词典现在滚到哪，点开本词典目录）── */
+.fushi-toc-crumb {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    float: right;
+    max-width: 60%;
+    min-width: 0;
+    margin-left: 8px;
+    padding: 1px 8px 1px 10px;
+    border: 1px solid var(--outline-variant);
+    border-radius: 999px;
+    font-size: 11px;
+    line-height: 16px;
+    font-weight: 400;
+    letter-spacing: 0;
+    white-space: nowrap;
+    color: var(--text-color);
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+    transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.fushi-toc-crumb-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.fushi-toc-crumb-caret {
+    flex: none;
+    box-sizing: border-box;
+    width: 6px;
+    height: 6px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    opacity: 0.7;
+    transform: translateY(-1.5px) rotate(45deg);
+    transition: transform 0.2s ease;
+}
+
+.fushi-toc-crumb[aria-expanded="true"] > .fushi-toc-crumb-caret,
+.fushi-find-scope[aria-expanded="true"] > .fushi-toc-crumb-caret {
+    transform: translateY(1.5px) rotate(-135deg);
+}
+
+.fushi-toc-crumb.no-motion,
+.fushi-toc-crumb.no-motion > .fushi-toc-crumb-caret {
+    transition: none;
+}
+
+/* 标题行带了位置条 / 命中数：词典名不参与收缩（否则被挤成「LDO / CE5 / ++」几截），
+   超过半行才换行（用户 10-09 拍板换行、不省略）；位置条先让、自己省略号。 */
+.glossary-group > .dict-label.fushi-toc-labelled > .dict-name,
+html.fushi-m3e .glossary-group > .dict-label.fushi-toc-labelled > .dict-name,
+html.fushi-apple:not(.eink) .glossary-group > .dict-label.fushi-toc-labelled > .dict-name {
+    flex-shrink: 0;
+    max-width: 50%;
+    /* 不再靠词典名撑满把折叠箭头推到行尾：右侧的命中数 / 位置条 / 箭头整体靠右。 */
+    margin-right: auto;
+}
+
+html.fushi-touch .fushi-find-count-scope {
+    display: none;
+}
+
+/* 命中数（搜索开着时，标题行上每本词典自己的命中数）。 */
+.fushi-find-count {
+    flex: none;
+    margin-left: 8px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 11px;
+    line-height: 16px;
+    white-space: nowrap;
+    background-color: rgba(255, 213, 74, 0.32);
+    color: var(--text-color);
+}
+
+.fushi-find-count.is-zero {
+    background-color: transparent;
+    opacity: 0.6;
+}
+
+/* 范围外的词典：正文变暗，标题行（含自己的命中数）照常可读。 */
+.glossary-group > :not(summary) {
+    transition: opacity 0.2s ease;
+}
+
+.glossary-group.fushi-find-out > :not(summary) {
+    opacity: 0.42;
+}
+
+/* 跳转落点闪一下（描边，不动卡片底色）。 */
+@keyframes fushi-toc-flash {
+    0% { outline-color: var(--md-primary, var(--primary-color)); }
+    100% { outline-color: transparent; }
+}
+
+.fushi-toc-flash {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    border-radius: 6px;
+    animation: fushi-toc-flash 1.2s cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* ── 命中高亮：CSS Custom Highlight，不支持 / user-select:none 文字（WebKit 不画，BUG-2607）
+   时退回 <mark class="fushi-find-mark">。 ── */
+::highlight(fushi-find) {
+    background-color: rgba(255, 213, 74, 0.42);
+    color: inherit;
+}
+
+::highlight(fushi-find-current) {
+    background-color: #ff9f1c;
+    color: #1b1200;
+}
+
+.fushi-find-mark {
+    padding: 0;
+    border-radius: 2px;
+    background-color: rgba(255, 213, 74, 0.42);
+    color: inherit;
+}
+
+.fushi-find-mark.is-current {
+    background-color: #ff9f1c;
+    color: #1b1200;
+}
+
+/* 「只看命中」折起的块：不用 display:none——有序列表的项被 display:none 后不再计数，可见
+   的义项会被重新编号；收成零高的隐形盒，编号照旧。 */
+.fushi-find-folded {
+    visibility: hidden !important;
+    height: 0 !important;
+    min-height: 0 !important;
+    max-height: 0 !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+    border-top-width: 0 !important;
+    border-bottom-width: 0 !important;
+    overflow: hidden !important;
+}
+
+.fushi-find-fold {
+    margin: 4px 0 4px 2px;
+    padding: 3px 10px;
+    border-left: 2px dashed var(--outline-variant);
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--text-color);
+    opacity: 0.62;
+    cursor: pointer;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.fushi-find-fold:hover,
+.fushi-find-fold:focus-visible {
+    opacity: 0.95;
+    outline: none;
+}
+
+/* ── 搜索条：粘在滚动容器顶上，标题行的粘顶位置让到它下面（--fushi-sticky-top）── */
+.fushi-find-bar {
+    position: sticky;
+    top: 0;
+    z-index: 6;
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 0 -10px 8px;
+    padding: 8px 10px;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--text-color);
+    background-color: var(--background-color);
+    border-bottom: 1px solid var(--outline-variant);
+    opacity: 0;
+    transform: translateY(-6px);
+    transition: opacity 0.18s ease, transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.fushi-find-bar.visible {
+    opacity: 1;
+    transform: none;
+}
+
+.fushi-find-bar.no-motion {
+    transform: none;
+    transition: none;
+}
+
+.fushi-find-field {
+    flex: 1 1 180px;
+    min-width: 140px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 34px;
+    padding: 0 10px;
+    box-sizing: border-box;
+    border: 1px solid var(--outline-variant);
+    border-radius: 10px;
+    cursor: text;
+}
+
+.fushi-find-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 14px;
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+.fushi-find-input::-webkit-search-cancel-button {
+    display: none;
+}
+
+.fushi-find-counter {
+    flex: none;
+    font-size: 12px;
+    opacity: 0.7;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.fushi-find-bar.is-empty .fushi-find-counter {
+    opacity: 1;
+    color: var(--md-error, #ba1a1a);
+}
+
+.fushi-find-glass,
+.fushi-toc-icon {
+    flex: none;
+    display: inline-flex;
+    opacity: 0.7;
+}
+
+.fushi-find-glass > svg,
+.fushi-find-btn > svg,
+.fushi-toc-icon > svg {
+    display: block;
+    width: 18px;
+    height: 18px;
+}
+
+.fushi-find-btn {
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.fushi-find-btn:disabled {
+    opacity: 0.38;
+    cursor: default;
+}
+
+.fushi-find-scope {
+    flex: 0 1 auto;
+    max-width: 42%;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 10px 0 12px;
+    border: 1px solid var(--outline-variant);
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.fushi-find-scope-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.fushi-find-seg {
+    flex: none;
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 10px;
+    border: 1px solid var(--outline-variant);
+}
+
+.fushi-find-mode {
+    padding: 4px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.fushi-find-mode[aria-pressed="true"] {
+    background-color: var(--text-color);
+    color: var(--background-color);
+}
+
+/* ── 目录菜单（单本目录 / 总目录 / 搜索范围），挂在 __fushiAudioMenuMount() 浮层里 ── */
+.fushi-toc-menu {
+    position: fixed;
+    z-index: 10001;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    width: max-content;
+    min-width: min(260px, calc(100vw - 16px));
+    max-width: min(400px, calc(100vw - 16px));
+    padding: 6px 0;
+    overflow: hidden;
+    border-radius: 16px;
+    color: var(--text-color);
+    background: var(--md-surface-container-high, var(--surface-container-high));
+    border: 1px solid var(--md-outline-variant, var(--outline-variant));
+    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.24);
+    font-size: 13.5px;
+    line-height: 1.35;
+    -webkit-user-select: none;
+    user-select: none;
+    opacity: 0;
+    transform: scale(0.96) translateY(-4px);
+    transition: opacity 0.16s ease, transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.fushi-toc-menu.visible {
+    opacity: 1;
+    transform: none;
+}
+
+.fushi-toc-menu.no-motion {
+    transform: none;
+    transition: none;
+}
+
+.fushi-toc-title {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px 6px;
+    font-size: 12px;
+    letter-spacing: 0.02em;
+}
+
+.fushi-toc-title-text {
+    flex: 1 1 auto;
+    min-width: 0;
+    opacity: 0.72;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.fushi-toc-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.fushi-toc-foot {
+    flex: none;
+}
+
+.fushi-toc-chip {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: 5px;
+    font-size: 10.5px;
+    line-height: 15px;
+    white-space: nowrap;
+    background-color: rgba(127, 209, 185, 0.22);
+}
+
+.fushi-toc-chip.is-guess {
+    background-color: rgba(233, 196, 106, 0.28);
+}
+
+.fushi-toc-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+    margin: 0 6px;
+    padding: 4px 12px 4px 16px;
+    box-sizing: border-box;
+    border-radius: 10px;
+    cursor: pointer;
+    outline: none;
+}
+
+.fushi-toc-row.level-2 {
+    padding-left: 32px;
+    font-size: 13px;
+}
+
+.fushi-toc-row.level-3 {
+    padding-left: 48px;
+    font-size: 12.5px;
+}
+
+.fushi-toc-row.level-2 > .fushi-toc-label,
+.fushi-toc-row.level-3 > .fushi-toc-label {
+    opacity: 0.86;
+}
+
+.fushi-toc-header {
+    min-height: 26px;
+    padding-top: 8px;
+    font-size: 11.5px;
+    letter-spacing: 0.04em;
+    opacity: 0.6;
+    cursor: default;
+}
+
+.fushi-toc-label {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.fushi-toc-meta {
+    flex: none;
+    font-size: 11px;
+    opacity: 0.6;
+    font-variant-numeric: tabular-nums;
+}
+
+.fushi-toc-kbd {
+    flex: none;
+    padding: 3px 5px;
+    border: 1px solid var(--md-outline-variant, var(--outline-variant));
+    border-radius: 5px;
+    font: 11px/1 ui-monospace, Consolas, monospace;
+    opacity: 0.7;
+}
+
+/* 黄点：和原句有关。实心 = 本条，空心 = 里面有。 */
+.fushi-toc-dot {
+    flex: none;
+    width: 6px;
+    height: 6px;
+    margin: 0 -2px 0 -10px;
+    border-radius: 50%;
+}
+
+.fushi-toc-row.is-ctx > .fushi-toc-dot {
+    background-color: #f5b400;
+}
+
+.fushi-toc-row.has-ctx:not(.is-ctx) > .fushi-toc-dot {
+    box-shadow: inset 0 0 0 1.5px #f5b400;
+}
+
+.fushi-toc-row.is-dim > .fushi-toc-label {
+    opacity: 0.55;
+}
+
+.fushi-toc-row:hover,
+.fushi-toc-row:focus,
+.fushi-toc-row:focus-visible {
+    background-color: color-mix(in srgb, var(--text-color) 8%, transparent);
+}
+
+.fushi-toc-row.is-current {
+    font-weight: 600;
+    background-color: color-mix(in srgb, var(--md-primary, var(--primary-color)) 16%, transparent);
+}
+
+.fushi-toc-action {
+    color: var(--md-primary, var(--primary-color));
+}
+
+.fushi-toc-action > .fushi-toc-icon {
+    opacity: 1;
+}
+
+.fushi-toc-expander {
+    flex: none;
+    box-sizing: border-box;
+    width: 7px;
+    height: 7px;
+    margin: 0 4px;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    opacity: 0.6;
+    transform: rotate(-45deg);
+    transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.fushi-toc-row[aria-expanded="true"] > .fushi-toc-expander {
+    transform: rotate(45deg);
+}
+
+.fushi-toc-children {
+    display: none;
+}
+
+.fushi-toc-children.is-open {
+    display: block;
+}
+
+.fushi-toc-sep {
+    flex: none;
+    height: 1px;
+    margin: 6px 0;
+    background-color: var(--md-outline-variant, var(--outline-variant));
+}
+
+.fushi-toc-menu.no-motion .fushi-toc-expander {
+    transition: none;
+}
+
+/* ── 小地图：滚动条旁的细刻度（目录节点起点 / 与原句有关 / 搜索命中），点刻度跳转 ── */
+.fushi-minimap {
+    position: fixed;
+    right: 9px;
+    width: 4px;
+    z-index: 5;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.2s ease;
+}
+
+.fushi-minimap.visible {
+    opacity: 1;
+}
+
+.fushi-minimap > i {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 3px;
+    margin-top: -1.5px;
+    border-radius: 2px;
+    pointer-events: auto;
+    cursor: pointer;
+}
+
+.fushi-minimap > i::after {
+    content: "";
+    position: absolute;
+    left: -5px;
+    right: -5px;
+    top: -4px;
+    bottom: -4px;
+}
+
+.fushi-minimap > .t-sec {
+    background-color: var(--md-primary, var(--primary-color));
+    opacity: 0.5;
+}
+
+.fushi-minimap > .t-ctx {
+    left: -1px;
+    right: -1px;
+    height: 5px;
+    margin-top: -2.5px;
+    background-color: #f5b400;
+}
+
+.fushi-minimap > .t-hit {
+    background-color: #ffc21a;
+}
+
+.fushi-minimap > .t-cur {
+    left: -1px;
+    right: -1px;
+    height: 4px;
+    margin-top: -2px;
+    background-color: #ff7a00;
+}
+
+.fushi-minimap > .t-thumb {
+    position: absolute;
+    left: -1px;
+    right: -1px;
+    border-radius: 3px;
+    background-color: color-mix(in srgb, var(--text-color) 12%, transparent);
+    pointer-events: none;
+}
+
+/* ── M3 Expressive ── */
+html.fushi-m3e .glossary-section > .category-body > .glossary-group > .dict-label.fushi-stuck {
+    background-color: var(--md-sys-color-surface-container);
+    box-shadow: 0 1px 0 var(--md-sys-color-outline-variant), 0 6px 10px -8px rgba(0, 0, 0, 0.45);
+    border-top-left-radius: 0 !important;
+    border-top-right-radius: 0 !important;
+}
+
+html.fushi-m3e .glossary-group > .dict-label:active {
+    background-image: linear-gradient(color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed-opacity, 10%), transparent), color-mix(in srgb, var(--md-sys-color-on-surface) var(--md-sys-state-pressed-opacity, 10%), transparent));
+}
+
+html.fushi-m3e .glossary-group > .dict-label.fushi-stuck:active {
+    background-color: var(--md-sys-color-surface-container);
+}
+
+/* 位置条比词典名先让：词典名放不下才换行（用户 10-09 拍板不省略），位置条自己省略号。 */
+html.fushi-m3e .fushi-toc-crumb {
+    float: none;
+    flex: 0 100 auto;
+    min-width: 3em;
+    height: 24px;
+    margin-left: 0;
+    padding: 0 10px 0 12px;
+    border: 0;
+    border-radius: var(--md-sys-shape-corner-full, 999px);
+    background-color: var(--md-sys-color-surface-container-high);
+    color: var(--md-sys-color-on-surface-variant);
+    font-size: var(--md-sys-typescale-label-medium-size);
+    line-height: var(--md-sys-typescale-label-medium-line-height);
+    font-weight: var(--md-sys-typescale-weight-medium, 500);
+}
+
+html.fushi-m3e .fushi-toc-crumb:hover {
+    background-image: linear-gradient(color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent), color-mix(in srgb, var(--md-sys-color-on-surface) 8%, transparent));
+}
+
+html.fushi-m3e .fushi-toc-crumb[aria-expanded="true"] {
+    background-color: var(--md-sys-color-secondary-container);
+    color: var(--md-sys-color-on-secondary-container);
+}
+
+html.fushi-m3e .fushi-find-count {
+    margin-left: 0;
+    background-color: var(--md-sys-color-tertiary-container);
+    color: var(--md-sys-color-on-tertiary-container);
+    font-size: var(--md-sys-typescale-label-medium-size);
+}
+
+html.fushi-m3e .fushi-find-count.is-zero {
+    background-color: transparent;
+    color: var(--md-sys-color-on-surface-variant);
+}
+
+html.fushi-m3e ::highlight(fushi-find) {
+    background-color: color-mix(in srgb, var(--md-sys-color-tertiary) 30%, transparent);
+    color: inherit;
+}
+
+html.fushi-m3e ::highlight(fushi-find-current) {
+    background-color: var(--md-sys-color-tertiary);
+    color: var(--md-sys-color-on-tertiary);
+}
+
+html.fushi-m3e .fushi-find-mark {
+    background-color: color-mix(in srgb, var(--md-sys-color-tertiary) 30%, transparent);
+}
+
+html.fushi-m3e .fushi-find-mark.is-current {
+    background-color: var(--md-sys-color-tertiary);
+    color: var(--md-sys-color-on-tertiary);
+}
+
+html.fushi-m3e .fushi-find-fold {
+    border-left-color: var(--md-sys-color-outline-variant);
+    color: var(--md-sys-color-on-surface-variant);
+    opacity: 1;
+    border-radius: 0 8px 8px 0;
+}
+
+html.fushi-m3e .fushi-find-fold:hover {
+    background-color: color-mix(in srgb, var(--md-sys-color-on-surface) 6%, transparent);
+}
+
+html.fushi-m3e .fushi-toc-flash {
+    border-radius: var(--md-sys-shape-corner-medium, 12px);
+}
+
+.fushi-find-bar.is-m3e {
+    gap: 4px 6px;
+    background-color: var(--md-sys-color-surface, var(--background-color));
+    border-bottom: 0;
+    box-shadow: 0 1px 0 var(--md-sys-color-outline-variant, var(--outline-variant));
+}
+
+.fushi-find-bar.is-m3e .fushi-find-field {
+    height: 40px;
+    padding: 0 6px 0 14px;
+    border: 0;
+    border-radius: 999px;
+    background-color: var(--md-sys-color-surface-container-high, var(--md-surface-container-high));
+    color: var(--md-sys-color-on-surface, var(--text-color));
+}
+
+.fushi-find-bar.is-m3e .fushi-find-field:focus-within {
+    box-shadow: inset 0 0 0 2px var(--md-sys-color-primary, var(--md-primary));
+}
+
+.fushi-find-bar.is-m3e .fushi-find-scope {
+    height: 32px;
+    border: 0;
+    border-radius: var(--md-sys-shape-corner-small, 8px);
+    background-color: var(--md-sys-color-secondary-container, var(--md-secondary-container));
+    color: var(--md-sys-color-on-secondary-container, var(--md-on-secondary-container));
+    font-weight: var(--md-sys-typescale-weight-medium, 500);
+}
+
+.fushi-find-bar.is-m3e .fushi-find-btn {
+    width: 40px;
+    height: 40px;
+    color: var(--md-sys-color-on-surface-variant, var(--text-color));
+}
+
+.fushi-find-bar.is-m3e .fushi-find-btn:where(:not(:disabled)):hover {
+    background-color: color-mix(in srgb, var(--md-sys-color-on-surface, var(--text-color)) 8%, transparent);
+}
+
+.fushi-find-bar.is-m3e .fushi-find-seg {
+    border: 0;
+    border-radius: 999px;
+    background-color: var(--md-sys-color-surface-container-high, var(--md-surface-container-high));
+}
+
+.fushi-find-bar.is-m3e .fushi-find-mode {
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    color: var(--md-sys-color-on-surface-variant, var(--text-color));
+    font-weight: var(--md-sys-typescale-weight-medium, 500);
+}
+
+.fushi-find-bar.is-m3e .fushi-find-mode[aria-pressed="true"] {
+    background-color: var(--md-sys-color-secondary-container, var(--md-secondary-container));
+    color: var(--md-sys-color-on-secondary-container, var(--md-on-secondary-container));
+}
+
+.fushi-toc-menu.is-m3e {
+    padding: 8px 0;
+    border: 0;
+    border-radius: var(--md-sys-shape-corner-large, 16px);
+    background: var(--md-surface-container, var(--md-surface-container-high, var(--surface-container-high)));
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15), 0 10px 28px rgba(0, 0, 0, 0.22);
+}
+
+.fushi-toc-menu.is-m3e .fushi-toc-row {
+    min-height: 40px;
+    border-radius: 12px;
+    margin: 0 8px;
+}
+
+.fushi-toc-menu.is-m3e .fushi-toc-row.is-current {
+    font-weight: 600;
+    background-color: var(--md-secondary-container, color-mix(in srgb, var(--md-primary, var(--primary-color)) 18%, transparent));
+    color: var(--md-on-secondary-container, inherit);
+}
+
+.fushi-toc-menu.is-m3e .fushi-toc-row.is-ctx > .fushi-toc-dot {
+    background-color: var(--md-tertiary, #f5b400);
+}
+
+.fushi-toc-menu.is-m3e .fushi-toc-row.has-ctx:not(.is-ctx) > .fushi-toc-dot {
+    box-shadow: inset 0 0 0 1.5px var(--md-tertiary, #f5b400);
+}
+
+.fushi-toc-menu.is-m3e .fushi-toc-chip {
+    background-color: var(--md-secondary-container, rgba(127, 209, 185, 0.22));
+    color: var(--md-on-secondary-container, inherit);
+}
+
+.fushi-toc-menu.is-m3e .fushi-toc-chip.is-guess {
+    background-color: var(--md-tertiary-container, rgba(233, 196, 106, 0.28));
+    color: var(--md-on-tertiary-container, inherit);
+}
+
+.fushi-toc-menu.is-m3e .fushi-toc-sep {
+    margin: 8px 0;
+}
+
+.fushi-minimap.is-m3e > .t-ctx,
+.fushi-minimap.is-m3e > .t-hit {
+    background-color: var(--md-tertiary, #f5b400);
+}
+
+.fushi-minimap.is-m3e > .t-cur {
+    background-color: var(--md-error, #ff7a00);
+}
+
+/* ── Apple（Cupertino / 液态玻璃，背后采不到真模糊时 is-solid 实底）── */
+html.fushi-apple:not(.eink) .glossary-section > .category-body > .glossary-group > .dict-label.fushi-stuck {
+    background-color: color-mix(in srgb, var(--background-color) 80%, transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(1.8);
+    backdrop-filter: blur(20px) saturate(1.8);
+    box-shadow: inset 0 -0.5px 0 var(--fa-separator);
+    border-top-left-radius: 0 !important;
+    border-top-right-radius: 0 !important;
+}
+
+html.fushi-apple:not(.eink).fushi-solid-backdrop .glossary-section > .category-body > .glossary-group > .dict-label.fushi-stuck {
+    background-color: var(--background-color);
+}
+
+html.fushi-apple:not(.eink) .fushi-toc-crumb {
+    float: none;
+    flex: 0 100 auto;
+    min-width: 3em;
+    margin-left: 0;
+    padding: 2px 9px 2px 10px;
+    border: 0;
+    background-color: var(--fa-tertiary-fill);
+    color: var(--fa-accent);
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+}
+
+html.fushi-apple:not(.eink) .fushi-toc-crumb[aria-expanded="true"] {
+    background-color: var(--fa-accent);
+    color: #ffffff;
+}
+
+html.fushi-apple:not(.eink) .fushi-find-count {
+    margin-left: 0;
+    background-color: rgba(255, 204, 0, 0.3);
+    font-size: 12px;
+}
+
+html.fushi-apple:not(.eink) .fushi-find-count.is-zero {
+    background-color: transparent;
+    color: var(--fa-secondary-label);
+}
+
+html.fushi-apple:not(.eink) ::highlight(fushi-find) {
+    background-color: rgba(255, 204, 0, 0.45);
+    color: inherit;
+}
+
+html.fushi-apple:not(.eink) ::highlight(fushi-find-current) {
+    background-color: #ff9500;
+    color: #ffffff;
+}
+
+html.fushi-apple:not(.eink) .fushi-find-mark {
+    background-color: rgba(255, 204, 0, 0.45);
+}
+
+html.fushi-apple:not(.eink) .fushi-find-mark.is-current {
+    background-color: #ff9500;
+    color: #ffffff;
+}
+
+html.fushi-apple:not(.eink) .fushi-find-fold {
+    border-left-color: var(--fa-separator);
+    color: var(--fa-secondary-label);
+    opacity: 1;
+    font-size: 12.5px;
+}
+
+.fushi-find-bar.is-apple {
+    gap: 6px 8px;
+    margin-bottom: 6px;
+    border-bottom: 0;
+    background-color: color-mix(in srgb, var(--background-color) 74%, transparent);
+    -webkit-backdrop-filter: blur(24px) saturate(1.8);
+    backdrop-filter: blur(24px) saturate(1.8);
+    box-shadow: inset 0 -0.5px 0 var(--fa-separator, rgba(60, 60, 67, 0.2));
+}
+
+html.fushi-solid-backdrop .fushi-find-bar.is-apple {
+    background-color: var(--background-color);
+}
+
+.fushi-find-bar.is-apple .fushi-find-field {
+    height: 36px;
+    border: 0;
+    border-radius: 10px;
+    background-color: var(--fa-tertiary-fill, rgba(118, 118, 128, 0.12));
+    font-size: 15px;
+}
+
+.fushi-find-bar.is-apple .fushi-find-glass {
+    color: var(--fa-secondary-label, inherit);
+    opacity: 1;
+}
+
+.fushi-find-bar.is-apple .fushi-find-scope {
+    height: 30px;
+    border: 0;
+    background-color: var(--fa-tertiary-fill, rgba(118, 118, 128, 0.12));
+    color: var(--fa-accent, var(--md-primary));
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.fushi-find-bar.is-apple .fushi-find-btn {
+    color: var(--fa-accent, var(--md-primary));
+}
+
+.fushi-find-bar.is-apple .fushi-find-btn.is-close {
+    background-color: var(--fa-tertiary-fill, rgba(118, 118, 128, 0.12));
+    color: var(--fa-secondary-label, inherit);
+    width: 30px;
+    height: 30px;
+}
+
+.fushi-find-bar.is-apple .fushi-find-seg {
+    border: 0;
+    border-radius: 9px;
+    background-color: var(--fa-tertiary-fill, rgba(118, 118, 128, 0.12));
+}
+
+.fushi-find-bar.is-apple .fushi-find-mode {
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.fushi-find-bar.is-apple .fushi-find-mode[aria-pressed="true"] {
+    background-color: #ffffff;
+    color: #000000;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+}
+
+html[data-theme="dark"] .fushi-find-bar.is-apple .fushi-find-mode[aria-pressed="true"] {
+    background-color: #636366;
+    color: #ffffff;
+}
+
+.fushi-toc-menu.is-apple {
+    padding: 6px 0;
+    border: 0;
+    border-radius: 22px;
+    background: color-mix(in srgb, var(--background-color, #ffffff) 80%, transparent);
+    -webkit-backdrop-filter: blur(30px) saturate(1.8);
+    backdrop-filter: blur(30px) saturate(1.8);
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.55), 0 18px 50px rgba(0, 0, 0, 0.24);
+    font-size: 15px;
+}
+
+.fushi-toc-menu.is-apple[data-theme="dark"] {
+    box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.14), 0 18px 50px rgba(0, 0, 0, 0.55);
+}
+
+.fushi-toc-menu.is-apple.is-solid {
+    background: var(--background-color, #ffffff);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+
+.fushi-toc-menu.is-apple .fushi-toc-row {
+    min-height: 40px;
+    border-radius: 12px;
+}
+
+.fushi-toc-menu.is-apple .fushi-toc-row:hover,
+.fushi-toc-menu.is-apple .fushi-toc-row:focus,
+.fushi-toc-menu.is-apple .fushi-toc-row:focus-visible {
+    background-color: rgba(120, 120, 128, 0.16);
+}
+
+.fushi-toc-menu.is-apple .fushi-toc-row.is-current {
+    font-weight: 600;
+    background-color: color-mix(in srgb, var(--md-primary, #007aff) 16%, transparent);
+    color: var(--md-primary, #007aff);
+}
+
+.fushi-toc-menu.is-apple .fushi-toc-row.is-ctx > .fushi-toc-dot {
+    background-color: #ff9500;
+}
+
+.fushi-toc-menu.is-apple .fushi-toc-row.has-ctx:not(.is-ctx) > .fushi-toc-dot {
+    box-shadow: inset 0 0 0 1.5px #ff9500;
+}
+
+.fushi-toc-menu.is-apple .fushi-toc-action {
+    color: var(--md-primary, #007aff);
+}
+
+.fushi-toc-menu.is-apple .fushi-toc-sep {
+    height: 0.5px;
+    background-color: rgba(60, 60, 67, 0.29);
+}
+
+.fushi-toc-menu.is-apple[data-theme="dark"] .fushi-toc-sep {
+    background-color: rgba(84, 84, 88, 0.65);
+}
+
+.fushi-toc-menu.is-apple .fushi-toc-chip {
+    background-color: rgba(52, 199, 89, 0.18);
+}
+
+.fushi-toc-menu.is-apple .fushi-toc-chip.is-guess {
+    background-color: rgba(255, 204, 0, 0.26);
+}
+
+.fushi-toc-menu.is-apple .fushi-toc-title {
+    font-size: 13px;
+}
+
+.fushi-minimap.is-apple > .t-sec {
+    background-color: var(--md-primary, #007aff);
+}
+
+.fushi-minimap.is-apple > .t-ctx,
+.fushi-minimap.is-apple > .t-hit {
+    background-color: #ffcc00;
+}
+
+.fushi-minimap.is-apple > .t-cur {
+    background-color: #ff9500;
+}
+
+/* ── 墨水屏：纯黑白、实线、无阴影无模糊无动画 ── */
+.fushi-toc-menu.is-eink,
+.fushi-find-bar.is-eink {
+    background: var(--background-color);
+    color: var(--text-color);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    transition: none;
+    transform: none;
+}
+
+.fushi-toc-menu.is-eink {
+    border: 1px solid var(--text-color);
+    border-radius: 0;
+}
+
+.fushi-find-bar.is-eink {
+    border-bottom: 1px solid var(--text-color);
+}
+
+.fushi-toc-menu.is-eink .fushi-toc-row:hover,
+.fushi-toc-menu.is-eink .fushi-toc-row:focus,
+.fushi-toc-menu.is-eink .fushi-toc-row.is-current {
+    background: var(--text-color);
+    color: var(--background-color);
+}
+
+.fushi-minimap.is-eink {
+    display: none;
+}

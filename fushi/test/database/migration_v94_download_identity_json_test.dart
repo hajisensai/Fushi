@@ -4,6 +4,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v94（刮削重设计 P1，BUG-2003）：`video_download_jobs` /
 /// `video_download_subscriptions` 各加 `identity_json`——发现页完整身份
 /// （原名/别名/全部外部 id）的 JSON 快照。
@@ -25,13 +27,10 @@ void main() {
     }
   });
 
-  /// 建一个真实的 v93 形状库：当前 schema 建满，摘掉两张表的 identity_json，
+  /// 建一个真实的 v93 形状库：v182 发版结构建满，摘掉两张表的 identity_json，
   /// 版本写回 93。
   Future<void> seedV93() async {
-    final FushiDatabase fresh = FushiDatabase.atFile(
-      dbPath,
-      isMainProcess: false,
-    );
+    final FushiDatabase fresh = createV182Database(dbPath);
     await fresh.customStatement(
       'INSERT INTO video_download_jobs (job_id, resource_provider, '
       'selected_resource_id, media_kind, title, backend_kind, fingerprint, '

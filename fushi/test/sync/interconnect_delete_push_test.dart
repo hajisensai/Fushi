@@ -24,6 +24,7 @@ import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi/src/sync/deletion_push_ledger.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
@@ -43,7 +44,41 @@ class _LegacyHostWithoutVideoDelete implements FushiLibraryHostService {
       throw UnimplementedError('${invocation.memberName} not needed here');
 }
 
+class _PartialDeleteBackend extends InterconnectSyncBackend {
+  _PartialDeleteBackend()
+    : super.withProbe((String url, String token) async => true);
+
+  final Map<String, int> calls = <String, int>{};
+  @override
+  Future<bool> deleteRemoteVideo(String id) async {
+    final int count = calls.update(
+      id,
+      (int value) => value + 1,
+      ifAbsent: () => 1,
+    );
+    if (count == 1 && id == 'video/retry') {
+      throw const SocketException('not delivered');
+    }
+    final bool supported = await super.deleteRemoteVideo(id);
+    if (count == 1 && id == 'video/lost') {
+      throw const SocketException('lost response after commit');
+    }
+    return supported;
+  }
+}
+
+/// 不发删除回执的老 host：[receipts] 为 false 时探不到 host 时钟，DELETE 不带操作头。
+/// 翻成 true = 这台 host 升级了。
+class _ReceiptlessHostBackend extends _PartialDeleteBackend {
+  bool receipts = false;
+
+  @override
+  Future<int?> deletionReceiptClock(InterconnectHostPin pin) async =>
+      receipts ? super.deletionReceiptClock(pin) : null;
+}
+
 Future<InterconnectSyncBackend> _buildClientBackend({
+  InterconnectSyncBackend? instance,
   required String base,
   required String token,
 }) async {
@@ -54,9 +89,9 @@ Future<InterconnectSyncBackend> _buildClientBackend({
     FushiClientUrl(url: base, enabled: true),
   ]);
   await repo.applyManualFushiClientToken(token);
-  final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
-    (String u, String t) async => true,
-  );
+  final InterconnectSyncBackend backend =
+      instance ??
+      InterconnectSyncBackend.withProbe((String u, String t) async => true);
   await backend.restoreAuth(repo);
   await backend.authenticate(repo: repo);
   return backend;
@@ -272,6 +307,242 @@ void main() {
       (await hostDb.allVideoBooks()).length,
       1,
       reason: '基线之下的旧墓碑不该反复删掉 host 上重新加回来的条目',
+    );
+  });
+
+  test('部分成功、未送达、丢回包：同键重新导入后只删除未送达的一项', () async {
+    final FushiDatabase local = _memDb();
+    addTearDown(local.close);
+    final _PartialDeleteBackend backend = _PartialDeleteBackend();
+    await _buildClientBackend(base: base, token: token, instance: backend);
+    Future<void> add(String id, {bool fresh = false}) async {
+      await hostDb.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: id,
+          title: fresh ? 'new' : 'old',
+          videoPath: rootRegistry.toStored(hostOwnVideo.path),
+          // 旧时刻下仍须靠回执去重，不能只依赖时钟。
+          localAddedAt: const Value<int?>(1),
+        ),
+      );
+    }
+
+    final int at = DateTime.now().millisecondsSinceEpoch - 1000;
+    for (final String id in <String>['video/ok', 'video/lost', 'video/retry']) {
+      await add(id);
+      await local.writeSyncDeletionTombstone(
+        SyncTombstoneKind.video.dbValue,
+        id,
+        at,
+      );
+    }
+    Future<SyncRunReport> run() async {
+      final SyncRunReport report = SyncRunReport();
+      await _orchestrator(
+        db: local,
+        backend: backend,
+        tmp: work,
+      ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
+      return report;
+    }
+
+    expect((await run()).errors, isNotEmpty);
+    expect((await hostDb.allVideoBooks()).single.bookUid, 'video/retry');
+    await add('video/ok', fresh: true);
+    await add('video/lost', fresh: true);
+    expect((await run()).errors, isEmpty);
+    expect((await run()).errors, isEmpty);
+    expect(backend.calls, <String, int>{
+      'video/ok': 1,
+      'video/lost': 2,
+      'video/retry': 2,
+    });
+    expect(
+      (await hostDb.allVideoBooks()).map((VideoBookRow row) => row.bookUid),
+      unorderedEquals(<String>['video/ok', 'video/lost']),
+    );
+  });
+
+  // 拍板 pr5155a：老 host 上「发了但没回包」不是一个读到就抛错的终态。
+  test('老 host 丢回包 / 未送达：按 host 墓碑了结，了结不了的不阻塞别的删除，'
+      'host 升级后带回执重发', () async {
+    final FushiDatabase local = _memDb();
+    addTearDown(local.close);
+    final _ReceiptlessHostBackend backend = _ReceiptlessHostBackend();
+    await _buildClientBackend(base: base, token: token, instance: backend);
+    Future<void> hostAdd(String id) => hostDb.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: id,
+        title: id,
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
+        localAddedAt: const Value<int?>(1),
+      ),
+    );
+    Future<void> localDelete(String id) => local.writeSyncDeletionTombstone(
+      SyncTombstoneKind.video.dbValue,
+      id,
+      DateTime.now().millisecondsSinceEpoch - 1000,
+    );
+    Future<SyncRunReport> run() async {
+      final SyncRunReport report = SyncRunReport();
+      await _orchestrator(
+        db: local,
+        backend: backend,
+        tmp: work,
+      ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
+      return report;
+    }
+
+    Future<List<String>> hostVideos() async => <String>[
+      for (final VideoBookRow row in await hostDb.allVideoBooks()) row.bookUid,
+    ];
+
+    for (final String id in <String>['video/lost', 'video/retry']) {
+      await hostAdd(id);
+      await localDelete(id);
+    }
+    // 第一轮：一条删成了但回包丢了，一条根本没送到。两条都是真的网络失败，如实报。
+    expect((await run()).errors, hasLength(2));
+    expect(await hostVideos(), <String>['video/retry']);
+    expect(
+      await SyncRepository(local).getDeletionTombstonesPushBaselineMs(),
+      0,
+    );
+
+    // 第二轮（host 仍是老版本）：丢回包那条在 host 墓碑里 → 了结；没送到那条没有任何
+    // 证据 → 不重发、不抛错，只记一条「对端版本过旧」。期间新删的照常推出去。
+    await hostAdd('video/later');
+    await localDelete('video/later');
+    final SyncRunReport second = await run();
+    expect(
+      second.peerGaps.map((SyncPeerGap g) => (g.dimension, g.outdated)),
+      <(SyncPeerGapDimension, bool)>[
+        (SyncPeerGapDimension.deletionReceipts, true),
+      ],
+      reason: '${second.errors}',
+    );
+    expect(second.errors, <String>[second.peerGaps.single.message]);
+    expect(await hostVideos(), <String>['video/retry']);
+    expect(backend.calls, <String, int>{
+      'video/lost': 1,
+      'video/retry': 1,
+      'video/later': 1,
+    });
+    expect(
+      await SyncRepository(local).getDeletionTombstonesPushBaselineMs(),
+      greaterThan(0),
+      reason: '了结不了的那条不能拖住整批基线',
+    );
+
+    // 再跑多少轮都一样：不重发、不累积错误。
+    final SyncRunReport third = await run();
+    expect(third.errors, <String>[third.peerGaps.single.message]);
+    expect(backend.calls['video/retry'], 1);
+
+    // host 升级到发回执：那条落在基线之下的未了结操作照样被捡起来，带回执重发。
+    backend.receipts = true;
+    expect((await run()).errors, isEmpty);
+    expect(await hostVideos(), isEmpty);
+    expect(backend.calls['video/retry'], 2);
+    // 了结之后不再碰它。
+    await hostAdd('video/retry');
+    final SyncRunReport last = await run();
+    expect(last.errors, isEmpty);
+    expect(last.peerGaps, isEmpty);
+    expect(backend.calls['video/retry'], 2);
+    expect(await hostVideos(), <String>['video/retry']);
+  });
+
+  test('待回包的操作遇上不再发回执的 host：归入结果不明，不原样重发', () async {
+    final FushiDatabase local = _memDb();
+    addTearDown(local.close);
+    final _ReceiptlessHostBackend backend = _ReceiptlessHostBackend()
+      ..receipts = true;
+    await _buildClientBackend(base: base, token: token, instance: backend);
+    await hostDb.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: 'video/retry',
+        title: 'old',
+        videoPath: rootRegistry.toStored(hostOwnVideo.path),
+        localAddedAt: const Value<int?>(1),
+      ),
+    );
+    await local.writeSyncDeletionTombstone(
+      SyncTombstoneKind.video.dbValue,
+      'video/retry',
+      DateTime.now().millisecondsSinceEpoch - 1000,
+    );
+    Future<SyncRunReport> run() async {
+      final SyncRunReport report = SyncRunReport();
+      await _orchestrator(
+        db: local,
+        backend: backend,
+        tmp: work,
+      ).runKinds(report, const <SyncKindId>{SyncKindId.deletionTombstones});
+      return report;
+    }
+
+    expect((await run()).errors, hasLength(1));
+    backend.receipts = false;
+    final SyncRunReport report = await run();
+    expect(report.errors, <String>[report.peerGaps.single.message]);
+    expect(
+      report.peerGaps.single.dimension,
+      SyncPeerGapDimension.deletionReceipts,
+    );
+    expect(backend.calls['video/retry'], 1);
+    expect((await hostDb.allVideoBooks()).single.bookUid, 'video/retry');
+  });
+
+  test('删除推送账本：一个操作同一时刻只占一个状态', () async {
+    final FushiDatabase db = _memDb();
+    addTearDown(db.close);
+    const String op = 'op';
+    Future<DeletionPushState> reloaded() async =>
+        (await DeletionPushLedger.load(db, 'host')).stateOf(op);
+    final DeletionPushLedger ledger = await DeletionPushLedger.load(db, 'host');
+    expect(ledger.stateOf(op), isA<DeletionPushUnsent>());
+    expect(ledger.isOpen(op), isFalse);
+
+    await ledger.mark(op, const DeletionPushUnacknowledged(), deletedAt: 5);
+    expect(await reloaded(), isA<DeletionPushUnacknowledged>());
+    expect(ledger.isOpen(op), isTrue);
+
+    await ledger.mark(op, const DeletionPushPending(42), deletedAt: 5);
+    expect(
+      await reloaded(),
+      isA<DeletionPushPending>().having(
+        (DeletionPushPending s) => s.hostCutoff,
+        'hostCutoff',
+        42,
+      ),
+    );
+
+    await ledger.mark(op, const DeletionPushConfirmed(), deletedAt: 5);
+    expect(await reloaded(), isA<DeletionPushConfirmed>());
+    expect(ledger.isOpen(op), isFalse);
+    // 另一台 host 名下是另一本账。
+    expect(
+      (await DeletionPushLedger.load(db, 'other')).stateOf(op),
+      isA<DeletionPushUnsent>(),
+    );
+    // 落库的只有「已确认」这一行，没有残留的待确认 / 结果不明。
+    final List<SyncBaselineRow> rows = await db.select(db.syncBaselines).get();
+    expect(rows.map((SyncBaselineRow r) => r.dimension), <String>[
+      '${DeletionPushLedger.confirmedDimension}@host',
+    ]);
+
+    expect(
+      resolveUnacknowledged(hostHasTombstone: true, hostIssuesReceipts: false),
+      UnacknowledgedDeletionStep.confirm,
+    );
+    expect(
+      resolveUnacknowledged(hostHasTombstone: false, hostIssuesReceipts: true),
+      UnacknowledgedDeletionStep.resendWithReceipt,
+    );
+    expect(
+      resolveUnacknowledged(hostHasTombstone: false, hostIssuesReceipts: false),
+      UnacknowledgedDeletionStep.park,
     );
   });
 

@@ -325,6 +325,7 @@ fn run(
         // profile 数据（G9-5，`cmd/profile_data.rs`）：不针对单个 profile 的几条。
         "profile_uids" => return c.read(cmd::profile_data::profile_uids),
         "profile_of_dir" => return c.read(|t| cmd::identity::profile_of_dir(t, req)),
+        "location_rename" => return c.write_local(|t| cmd::sync::rename::run(t, req)),
         // 只删本机状态行与写完成标记：不碰真相与派生层，不推进写入代数。
         "orphan_sweep_done" => {
             return c.write_local(|t| cmd::profile_data::orphan_sweep_done(t, req));
@@ -511,6 +512,12 @@ fn run(
                 cmd::writes_intent::note_fields_if(t, col, req, &items)
             })?
         }
+        "revert_edits" => {
+            let items = items_of(blobs)?;
+            local_write(c, profile, req, |t, col| {
+                cmd::writes_intent::revert_edits(t, col, req, &items)
+            })?
+        }
         "merge_notes" => local_write(c, profile, req, |t, col| {
             cmd::writes_intent::merge_notes(t, col, req)
         })?,
@@ -532,6 +539,10 @@ fn run(
             cmd::writes_local::trust(t, col, req)
         })?,
         "dedup" => local_write(c, profile, req, cmd::writes_local::dedup)?,
+        "lookup_record" => {
+            local_write(c, profile, req, |t, col| cmd::lookups::record(t, col, req))?
+        }
+        "lookup_read" => read_col(c, profile, |t, col| cmd::lookups::read(t, col, req))?,
         "digest_heal" => local_write(c, profile, req, |t, col| {
             cmd::writes_local::digest_heal(t, col, req)
         })?,
@@ -841,7 +852,8 @@ fn run(
 /// 升级（`cache.rs` `IN_PLACE_UPGRADES`，BUG-5547 / BUG-5881）：按顺序做那几步、记下当前修订号，不在这一个写事务里整层
 /// 重建（[InPlaceStep::RwkvLastFill] 记回填游标 [RWKV_FILL_KEY]，表由宿主分批回填 `rwkv_last_fill`；
 /// [InPlaceStep::DeletedPending] 重算标着待裁决的已删笔记；[InPlaceStep::WordField] 逐条笔记只重算 `term_key` /
-/// `reading_key`）。回包 `{changed, settled?, rwkvLastFill?}`：
+/// `reading_key`；[InPlaceStep::LookupFill] 把真相里的查词补进 `lookup_ix`；[InPlaceStep::StatOwners] 只重算含环或可能截短的
+/// 血统连通分量）。回包 `{changed, settled?, rwkvLastFill?}`：
 /// `changed` = 缓存行变过（整层重建，或就地升级重算了行；宿主据它作废按刷新键记的缓存）；`rwkvLastFill: true` = 回填
 /// 还没做完（刚就地升级，或上次没填完），宿主接着填。请求要带 `now`：分发处在同一个事务里接着做默认牌组
 /// 不变式的自愈（[cmd::writes_intent::revive_default_deck]），写了时回包另带 `revive`（那笔写的统一回包 + 本机状态行的
@@ -886,12 +898,23 @@ pub(crate) fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Resul
                     InPlaceStep::WordField => {
                         changed |= Index::new(t, col).refresh_term_keys()? > 0;
                     }
-                    // 笔记类型的缓存签名（BUG-6145）：缓存行不变，只写下签名（宿主不用作废任何东西）。
-                    InPlaceStep::TypeSignatures => {
-                        Index::new(t, col).write_type_signatures()?;
+                    // 升级结束时统一写入最终版本的签名。
+                    InPlaceStep::TypeSignatures => {}
+                    // 查词事件（`lookup_ix`）：旧版本原样存着的种类 16 从真相补进投影；缓存行不变，不算 `changed`。
+                    InPlaceStep::LookupFill => {
+                        let mut lookup = Index::new(t, col);
+                        lookup.fill_lookups()?;
+                        lookup.execute_purges()?;
+                    }
+                    // 统计归属在环 / 截短血统上的选法（BUG-6222）：只重算含环或可能截短的血统连通分量。
+                    InPlaceStep::StatOwners => {
+                        changed |= Index::new(t, col).recompute_stat_owners()? > 0;
                     }
                 }
             }
+            // 签名带 CACHE_RULES 前缀。无论旧库是签名版还是查词分支的 10，
+            // 任何就地升级都要按最终口径重写一次，不重建缓存行。
+            Index::new(t, col).write_type_signatures()?;
             t.set_derive_cfg(col, RULES_KEY, Some(&CACHE_RULES.to_string()))?;
             return Ok(if t.derive_cfg(col, RWKV_FILL_KEY)?.is_some() {
                 json!({"changed": changed, "rwkvLastFill": true})

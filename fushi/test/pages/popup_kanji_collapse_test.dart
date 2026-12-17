@@ -1,6 +1,10 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:fushi/src/lookup/popup_display_settings.dart';
+import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
+
+import '../helpers/pref_defaults.dart';
 
 /// 拍板台 6uasoIUvSR：查词弹窗的汉字卡仍排在词条之上，但整块默认折叠成一行
 /// （「汉字 · 粉  词典名…」），点开才展开；折叠态吃词典管理「汉字」分区的逐本三态
@@ -39,26 +43,16 @@ void main() {
       final String injection = File(
         'lib/src/pages/implementations/popup_settings_injection.dart',
       ).readAsStringSync();
-      expect(
-        injection,
-        contains(
-          r'window.kanjiCollapsedDictionaryNames = $kanjiCollapsedNames;',
-        ),
-      );
-      expect(
-        injection,
-        contains(r'window.kanjiExpandedDictionaryNames = $kanjiExpandedNames;'),
-      );
+      final String js = PopupDisplaySnapshot.read(
+        emptyPrefsView(),
+        const <Dictionary>[],
+      ).injectionJs;
+      expect(js, contains('window.kanjiCollapsedDictionaryNames = [];'));
+      expect(js, contains('window.kanjiExpandedDictionaryNames = [];'));
       expect(injection, contains('window.i18nKanjiSection = '));
-      // 静态设置 memo 的命中判据必须包含这两个名单，否则改了汉字分区的三态弹窗不跟。
-      expect(
-        injection,
-        contains('cached.kanjiCollapsedNames == kanjiCollapsedNames'),
-      );
-      expect(
-        injection,
-        contains('cached.kanjiExpandedNames == kanjiExpandedNames'),
-      );
+      // 混合词典只改汉字部分的两种值都必须失效，见 popup_settings_injection_memo_test。
+      expect(injection, contains(r'${display.injectionJs}'));
+      expect(injection, contains('...display.memoValues,'));
     },
   );
 }

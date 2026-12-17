@@ -6,6 +6,8 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/pages/implementations/music/music_plugin_page_guard.dart';
+
 import 'package:flutter/services.dart' show HardwareKeyboard, KeyDownEvent;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -26,6 +28,7 @@ import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart';
 import 'package:fushi/src/media/music/music_disc_art.dart'
     show MusicDiscArtIndex;
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/music/music_history.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
@@ -35,6 +38,7 @@ import 'package:fushi/src/media/music/plugin/music_plugin_favorites.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_download.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_intro_text.dart';
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin/music_plugin_stale_load.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart'
     show SourceScanSummary;
@@ -459,7 +463,7 @@ class _TrackRow extends StatelessWidget {
 }
 
 /// 一个插件音源：搜索框 + 类型分段 + 分页结果。
-class MusicPluginBrowsePage extends ConsumerStatefulWidget {
+class MusicPluginBrowsePage extends ConsumerWidget {
   const MusicPluginBrowsePage({
     super.key,
     required this.manifest,
@@ -476,17 +480,30 @@ class MusicPluginBrowsePage extends ConsumerStatefulWidget {
   final MusicPluginSearchType? initialType;
 
   @override
-  ConsumerState<MusicPluginBrowsePage> createState() =>
+  Widget build(BuildContext context, WidgetRef ref) => MusicPluginPageGuard(
+    manager: ref.read(musicHostProvider).musicPluginManager,
+    pluginId: manifest.id,
+    child: _MusicPluginBrowsePageBody(this),
+  );
+}
+
+class _MusicPluginBrowsePageBody extends ConsumerStatefulWidget {
+  const _MusicPluginBrowsePageBody(this.page);
+  final MusicPluginBrowsePage page;
+
+  @override
+  ConsumerState<_MusicPluginBrowsePageBody> createState() =>
       _MusicPluginBrowsePageState();
 }
 
-class _MusicPluginBrowsePageState extends ConsumerState<MusicPluginBrowsePage> {
+class _MusicPluginBrowsePageState
+    extends ConsumerState<_MusicPluginBrowsePageBody> {
   static const int _pageSize = 30;
 
   final TextEditingController _controller = TextEditingController();
   final FocusNode _focus = FocusNode();
-  late MusicPluginSearchType _type = _types.contains(widget.initialType)
-      ? widget.initialType!
+  late MusicPluginSearchType _type = _types.contains(widget.page.initialType)
+      ? widget.page.initialType!
       : _types.first;
   String _query = '';
   final List<Object> _items = <Object>[];
@@ -500,16 +517,18 @@ class _MusicPluginBrowsePageState extends ConsumerState<MusicPluginBrowsePage> {
 
   List<MusicPluginSearchType> get _types => <MusicPluginSearchType>[
     for (final MusicPluginSearchType st in MusicPluginSearchType.values)
-      if (widget.manifest.searchTypes.contains(st.wire)) st,
+      if (widget.page.manifest.searchTypes.contains(st.wire)) st,
   ];
 
-  MusicPluginSource get _source =>
-      ref.read(musicHostProvider).musicPluginManager.source(widget.manifest.id);
+  MusicPluginSource get _source => ref
+      .read(musicHostProvider)
+      .musicPluginManager
+      .source(widget.page.manifest.id);
 
   @override
   void initState() {
     super.initState();
-    final String q = widget.initialQuery?.trim() ?? '';
+    final String q = widget.page.initialQuery?.trim() ?? '';
     if (q.isNotEmpty) {
       _controller.text = q;
       _query = q;
@@ -594,7 +613,7 @@ class _MusicPluginBrowsePageState extends ConsumerState<MusicPluginBrowsePage> {
   };
 
   Widget _itemTile(BuildContext context, int i) =>
-      musicPluginItemTile(context, ref, widget.manifest, _items, i);
+      musicPluginItemTile(context, ref, widget.page.manifest, _items, i);
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -715,7 +734,7 @@ class _MusicPluginBrowsePageState extends ConsumerState<MusicPluginBrowsePage> {
                   musicPluginItemBlock(
                     context,
                     ref,
-                    widget.manifest,
+                    widget.page.manifest,
                     _items,
                     i,
                     size,
@@ -765,7 +784,7 @@ class _MusicPluginBrowsePageState extends ConsumerState<MusicPluginBrowsePage> {
     }
     return musicBrowseScaffold(
       context,
-      title: widget.manifest.name,
+      title: widget.page.manifest.name,
       actions: <FushiToolbarItem>[
         if (musicViewStyleSwitchable(context))
           musicViewStyleToggle(viewKind, style),
@@ -1536,7 +1555,7 @@ class _CoverCarousel extends ConsumerWidget {
 /// 推荐页歌单 / 专辑栏目的「查看全部」：该栏目全部条目的封面网格，点卡片进专辑 /
 /// 歌单详情（与横排卡同一个去处、同一份右键 / 长按菜单）。几何与服务器曲库专辑
 /// 网格同一套（[musicAlbumGridDelegate]）。
-class MusicPluginHomeSectionPage extends StatelessWidget {
+class MusicPluginHomeSectionPage extends ConsumerWidget {
   const MusicPluginHomeSectionPage({
     super.key,
     required this.manifest,
@@ -1547,7 +1566,13 @@ class MusicPluginHomeSectionPage extends StatelessWidget {
   final MusicPluginHomeSection section;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) => MusicPluginPageGuard(
+    manager: ref.read(musicHostProvider).musicPluginManager,
+    pluginId: manifest.id,
+    child: Builder(builder: _buildSection),
+  );
+
+  Widget _buildSection(BuildContext context) {
     final List<Object> items = section.items
         .where((Object o) => _pluginCoverTarget(manifest, o) != null)
         .toList();
@@ -1776,17 +1801,100 @@ class _MusicPluginRecommendViewState
   /// 曲目段最多直接列出的条数（其余进「播放全部」的队列）。
   static const int _trackPreview = 12;
 
-  late Future<List<_HomeResult>> _data = _load();
+  late Future<List<_HomeResult>> _data = _load(useCache: true);
+
+  /// 第几次加载：旧一轮的新结果晚到时不覆盖新一轮的。
+  int _loadGen = 0;
 
   /// 最近一次拿到的内容：刷新期间继续显示它。
   List<_HomeResult>? _shown;
   bool _refreshing = false;
 
-  Future<List<_HomeResult>> _load({bool refresh = false}) {
+  /// [useCache]：首次打开（含换了来源）先显示各插件上次的推荐页（[musicPluginStaleThenFresh]），
+  /// 全部新结果到齐后整体换上；某插件新结果失败而有上次的内容时保留上次的并提示。
+  /// 「刷新 / 换一批」要的是新内容，不用缓存。
+  Future<List<_HomeResult>> _load({
+    bool refresh = false,
+    bool useCache = false,
+  }) {
+    final int gen = ++_loadGen;
     final MusicPluginManager manager = ref
         .read(musicHostProvider)
         .musicPluginManager;
-    return Future.wait(<Future<_HomeResult>>[
+    final List<Future<_HomeResult>> fresh = _freshHome(manager, refresh);
+    final Future<List<_HomeResult>> freshAll = Future.wait(fresh);
+    if (!useCache) return freshAll;
+    final List<Future<_HomeResult?>> cached = <Future<_HomeResult?>>[
+      for (final MusicPluginManifest m in widget.sources)
+        if (!m.can(MusicPluginCapability.home))
+          Future<_HomeResult?>.value()
+        else
+          manager
+              .source(m.id)
+              .cachedHome()
+              .then<_HomeResult?>(
+                (List<MusicPluginHomeSection>? s) =>
+                    s == null ? null : (manifest: m, sections: s, error: null),
+              )
+              .catchError((Object e) {
+                logMusicPluginCacheError(e);
+                return null;
+              }),
+    ];
+    final List<bool> fromCache = List<bool>.filled(fresh.length, false);
+    final Future<List<_HomeResult>> first = Future.wait(<Future<_HomeResult>>[
+      for (int i = 0; i < fresh.length; i++)
+        musicPluginStaleThenFresh<_HomeResult>(
+          cached: cached[i],
+          fresh: fresh[i],
+          // 逐插件不单独换：全部新结果到齐后整体换（见下），免得推荐页一段段跳。
+          onFresh: (_HomeResult _) {},
+          onFreshError: (Object _) {},
+          onCachedShown: () => fromCache[i] = true,
+        ),
+    ]);
+    unawaited(
+      first.then((List<_HomeResult> shown) async {
+        if (!fromCache.contains(true)) return;
+        if (mounted && gen == _loadGen) {
+          setState(() => _refreshing = true);
+          widget.refreshHandle?._setRefreshing(this, true);
+        }
+        final List<_HomeResult> news = await freshAll;
+        if (!mounted || gen != _loadGen) return;
+        // 新结果失败而这个插件显示的是上次的内容：保留上次的，提示一次。
+        final List<_HomeResult> merged = <_HomeResult>[
+          for (int i = 0; i < news.length; i++)
+            fromCache[i] && news[i].error != null ? shown[i] : news[i],
+        ];
+        final Object? kept = <Object?>[
+          for (int i = 0; i < news.length; i++)
+            if (fromCache[i]) news[i].error,
+        ].nonNulls.firstOrNull;
+        setState(() {
+          _data = Future<List<_HomeResult>>.value(merged);
+          _refreshing = false;
+        });
+        widget.refreshHandle?._setRefreshing(this, false);
+        if (kept != null) {
+          FushiToast.show(
+            msg: t.music_plugin_refresh_failed(
+              error: musicPluginErrorText(kept),
+            ),
+            severity: ToastSeverity.error,
+          );
+        }
+      }),
+    );
+    return first;
+  }
+
+  /// 逐插件向插件取推荐页（失败收进 [_HomeResult.error]，不让一个插件拖垮整页）。
+  List<Future<_HomeResult>> _freshHome(
+    MusicPluginManager manager,
+    bool refresh,
+  ) {
+    return <Future<_HomeResult>>[
       for (final MusicPluginManifest m in widget.sources)
         // 只声明了 browse 的插件没有推荐段，只露浏览入口（[MusicPluginBrowseBar]）。
         if (!m.can(MusicPluginCapability.home))
@@ -1810,7 +1918,7 @@ class _MusicPluginRecommendViewState
                   error: e,
                 ),
               ),
-    ]);
+    ];
   }
 
   /// 经互联中继的插件 → 代跑它的设备名（Apple 版组头的「经 <设备>」）。只有本机
@@ -2195,7 +2303,17 @@ class _MusicPluginRecommendViewState
       future: _data,
       builder: (BuildContext context, AsyncSnapshot<List<_HomeResult>> snap) {
         if (snap.hasData) _shown = snap.data;
-        final List<_HomeResult>? data = snap.data ?? _shown;
+        // 刷新时只复用仍可见的来源，不能在另一插件加载期间保留上锁的旧卡片。
+        final MediaVisibility visibility = MediaVisibility.of(context);
+        final Set<String> visible = <String>{
+          for (final MusicPluginManifest source in widget.sources)
+            if (!visibility.hidesMusicPlugin(source.id)) source.id,
+        };
+        final List<_HomeResult>? data = (snap.data ?? _shown)
+            ?.where(
+              (_HomeResult result) => visible.contains(result.manifest.id),
+            )
+            .toList();
         // Cupertino：Apple Music「主页」式独立布局（方案 A），数据与动作同一份。
         return FushiSkinSwitch(
           apple: (BuildContext context) {
@@ -2350,6 +2468,9 @@ class _MusicPluginLibrarySectionState
   @override
   Widget build(BuildContext context) {
     final MusicPluginManifest m = widget.manifest;
+    if (MediaVisibility.of(context).hidesMusicPlugin(m.id)) {
+      return const SizedBox.shrink();
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -3498,7 +3619,24 @@ class _RecentPlaysState extends ConsumerState<_RecentPlays> {
         future: _data,
         builder: (BuildContext context, AsyncSnapshot<_Recent> snap) {
           if (snap.hasData) _shown = snap.data;
-          final _Recent? r = snap.data ?? _shown;
+          final _Recent? cached = snap.data ?? _shown;
+          final MediaVisibility visibility = MediaVisibility.of(context);
+          final _Recent? r = cached == null
+              ? null
+              : (
+                  sources: cached.sources
+                      .where(
+                        (MusicRecentPlaySource entry) =>
+                            !hidesRecentMusicSource(visibility, entry.source),
+                      )
+                      .toList(),
+                  tracks: cached.tracks
+                      .where(
+                        (MusicRecentTrack entry) =>
+                            !hidesRecentMusicTrack(visibility, entry.item),
+                      )
+                      .toList(),
+                );
           final _Recent? shown =
               r == null || (r.sources.isEmpty && r.tracks.isEmpty) ? null : r;
           return FushiSkinSwitch(

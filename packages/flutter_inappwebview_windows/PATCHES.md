@@ -351,6 +351,28 @@ Order does not matter: if the answer arrives first, `true` runs nothing and the
 decline then completes the entry; if the decline arrives first, the entry is
 gone and the answer is a no-op.
 
+## Programmatic keyboard focus (dictionary popup in-content search, 2026-12-16)
+
+Upstream exposes no way to give a WebView keyboard focus on Windows: the fork
+does not forward keyboard input, and since BUG-3858 the platform-view focus
+node no longer moves Win32 focus. A WebView only got keys after the user
+clicked its page. The dictionary popup's "search in results" shortcut
+(`popupOpenFind`, fired while Flutter holds focus) opens a search field inside
+the popup page, and typing must reach it.
+
+- `windows/in_app_webview/in_app_webview.{h,cpp}`: `moveFocusIntoWebView()`
+  calls `ICoreWebView2Controller::MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)`,
+  which leaves the same state as a click on the page (WebView2 restores the
+  page's last focused element).
+- `windows/in_app_webview/webview_channel_delegate.cpp`: channel method
+  `moveFocusIntoWebView` (returns bool).
+
+The app calls it over the controller's method channel through one helper,
+`moveKeyboardFocusIntoWebView` (`fushi/lib/src/webview/webview_keyboard_focus.dart`);
+the Android fork (`third_party/flutter_inappwebview_android`) and the macOS
+patch (`ci/patches/hosted/flutter_inappwebview_macos-1.1.2`) answer the same
+method name, so there is no per-platform Dart API.
+
 ## Real main-frame flag and resource type for `WebResourceRequested` (BUG-6139, 2026-12-12)
 
 Upstream builds every `WebResourceRequested` request with

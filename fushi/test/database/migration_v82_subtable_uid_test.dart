@@ -5,6 +5,8 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../../../packages/fushi_core/test/support/real_schema_seed.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v82 迁移（P3 Stage 1b）定向测试：四张子表（reader_positions / bookmarks /
 /// book_custom_css / revealed_images）书键从 book_key(=sanitize(title)) 切到
 /// 本机稳定 uid（v81 地基），create-copy-drop-rename。
@@ -33,16 +35,18 @@ void main() {
           rawDb.execute('PRAGMA foreign_keys = OFF');
           // v81 真实形状：五张表照 v75 定义（v76–v80 没动过它们），再按 v81 台阶
           // 给 epub_books 加 uid 列与 partial 唯一索引。
-          seedRealV75Schema(
-            rawDb,
-            tables: <String>[
-              'epub_books',
-              'reader_positions',
-              'bookmarks',
-              'book_custom_css',
-              'revealed_images',
-            ],
-          );
+          seedV182Schema(rawDb);
+          const List<String> oldTables = <String>[
+            'epub_books',
+            'reader_positions',
+            'bookmarks',
+            'book_custom_css',
+            'revealed_images',
+          ];
+          for (final String table in oldTables) {
+            rawDb.execute('DROP TABLE "$table"');
+          }
+          seedRealV75Schema(rawDb, tables: oldTables);
           rawDb.execute(
             "ALTER TABLE epub_books ADD COLUMN uid TEXT NOT NULL DEFAULT ''",
           );
@@ -230,11 +234,19 @@ void main() {
       NativeDatabase.memory(
         setup: (rawDb) {
           rawDb.execute('PRAGMA foreign_keys = OFF');
-          // v80 真实形状：两张表照 v75 定义（v76–v80 没动过它们）。
-          seedRealV75Schema(
-            rawDb,
-            tables: <String>['epub_books', 'reader_positions'],
-          );
+          // v80 真实形状：五张表照 v75 定义（v76–v80 没动过它们）。
+          seedV182Schema(rawDb);
+          const List<String> oldTables = <String>[
+            'epub_books',
+            'reader_positions',
+            'bookmarks',
+            'book_custom_css',
+            'revealed_images',
+          ];
+          for (final String table in oldTables) {
+            rawDb.execute('DROP TABLE "$table"');
+          }
+          seedRealV75Schema(rawDb, tables: oldTables);
           rawDb.execute(
             'INSERT INTO epub_books (book_key, title, epub_path, extract_dir, '
             'chapter_count, chapters_json, imported_at) '

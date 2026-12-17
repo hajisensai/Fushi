@@ -42,29 +42,48 @@ Future<void> _pump(
   required List<StudySession> sessions,
   required Future<void> Function(StudySession) onDelete,
   StatSessionEditOf? onEdit,
+  StatSessionSource? readSessions,
   StatSessionClearAll? onClearAll,
   StatSessionCollectionOf? collectionOf,
   StatSessionCoverOf? coverOf,
   StatSessionTitleOf? titleOf,
   int limit = 8,
 }) async {
+  // 模拟页面持有的重聚合结果。部分测试自行提供派生器，允许段集合变化。
+  List<StudySession> current = sessions;
   await tester.pumpWidget(
     TranslationProvider(
       child: MaterialApp(
         home: Scaffold(
           body: SingleChildScrollView(
-            child: Builder(
-              builder: (BuildContext context) => buildStatSessionSection(
-                context,
-                sessions: sessions,
-                titleOf: titleOf ?? (StudySession s) => s.title,
-                collectionOf: collectionOf,
-                coverOf: coverOf,
-                onDelete: onDelete,
-                onEdit: onEdit ?? (StudySession s, StudySessionEdit e) async {},
-                onClearAll: onClearAll ?? (List<StudySession> b) async {},
-                limit: limit,
-              ),
+            child: StatefulBuilder(
+              builder: (BuildContext context, StateSetter rebuild) =>
+                  buildStatSessionSection(
+                    context,
+                    readSessions: readSessions ?? () => current,
+                    titleOf: titleOf ?? (StudySession s) => s.title,
+                    collectionOf: collectionOf,
+                    coverOf: coverOf,
+                    onDelete: (StudySession s) async {
+                      await onDelete(s);
+                      rebuild(
+                        () => current = current
+                            .where((StudySession row) => row != s)
+                            .toList(),
+                      );
+                    },
+                    onEdit: (StudySession s, StudySessionEdit e) async {
+                      await onEdit?.call(s, e);
+                      rebuild(
+                        () => current = <StudySession>[
+                          for (final StudySession row in current)
+                            if (row == s) row.withEdit(e) else row,
+                        ],
+                      );
+                    },
+                    onClearAll: onClearAll ?? (List<StudySession> b) async {},
+                    limit: limit,
+                  ),
             ),
           ),
         ),
@@ -457,16 +476,94 @@ void main() {
     expect(edits, hasLength(1));
     expect(edits.single.chars, 900);
     expect(edits.single.date, isNull, reason: '没动日期就别传，避免一次无谓的平移写');
-    // sheet 拿的是打开那一刻的快照，页面在它底下重聚合不会传上来——改完还显示旧值
-    // 是用户第一眼就能看见的假。真相仍以关掉之后的重聚合为准。
     expect(
       find.textContaining(formatStatSessionMeta(_session('a', chars: 900))),
       findsOneWidget,
-      reason: '那一行当场换成编辑后的展示副本',
+      reason: '那一行当场换成重聚合结果',
     );
     expect(
       find.textContaining(formatStatSessionMeta(_session('a', chars: 1200))),
       findsNothing,
+    );
+  });
+
+  testWidgets('全部会话在同一弹层连续编辑后，删除使用重聚合得到的段 uid', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    StudySession game(int chars) => StudySession(
+      mediaKind: kActivityMediaGame,
+      mediaKey: 'g',
+      title: 'Game',
+      format: '',
+      deviceId: 'dev',
+      startAt: 0,
+      endAt: 60000,
+      durationMs: 60000,
+      chars: chars,
+      pages: 0,
+      segmentUids: <String>[if (chars > 0) 'persisted'],
+      gameSessionId: 1,
+    );
+    List<StudySession> current = <StudySession>[
+      game(0),
+      for (int i = 1; i < 9; i++) _session('s$i', title: 'S$i'),
+    ];
+    final List<List<String>> seen = <List<String>>[];
+    await _pump(
+      tester,
+      sessions: current,
+      readSessions: () => current,
+      onEdit: (StudySession s, StudySessionEdit e) async {
+        seen.add(s.segmentUids);
+        current = <StudySession>[game(e.chars!), ...current.skip(1)];
+      },
+      onDelete: (StudySession s) async {
+        seen.add(s.segmentUids);
+        current = current.skip(1).toList();
+      },
+    );
+    final Finder all = find.byKey(
+      const ValueKey<String>('stat-sessions-show-all'),
+    );
+    await tester.ensureVisible(all);
+    await tester.pumpAndSettle();
+    await tester.tap(all);
+    await tester.pumpAndSettle();
+    final Finder sheet = find.byType(BottomSheet);
+    final Finder row = find.descendant(of: sheet, matching: find.text('Game'));
+    for (final String chars in <String>['100', '200']) {
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey<String>('stat-session-edit-chars')),
+        chars,
+      );
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, t.dialog_save));
+      await tester.pumpAndSettle();
+    }
+    expect(current.first.chars, 200);
+    await tester.tap(
+      find
+          .descendant(of: sheet, matching: find.byIcon(Icons.delete_outline))
+          .first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(t.dialog_delete));
+    await tester.pumpAndSettle();
+    expect(seen, <List<String>>[
+      <String>[],
+      <String>['persisted'],
+      <String>['persisted'],
+    ]);
+    expect(row, findsNothing);
+    expect(
+      find.descendant(
+        of: sheet,
+        matching: find.text(t.stat_sessions_count(n: 8)),
+      ),
+      findsOneWidget,
     );
   });
 

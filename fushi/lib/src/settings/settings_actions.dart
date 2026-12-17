@@ -33,8 +33,6 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
 
-const double _swatchSize = 48.0;
-
 Future<void> pushSettingsPage(
   SettingsContext settingsContext,
   WidgetBuilder builder,
@@ -340,6 +338,23 @@ Widget buildThemeSelector(SettingsContext settingsContext) {
         settingsContext.refresh();
       }
 
+      final List<CustomThemeEntry> customs =
+          appModel.themeNotifier.customThemes;
+      final CustomThemeEntry? customCard = customs.isEmpty
+          ? null
+          : (appModel.themeNotifier.activeCustomThemeEntry ?? customs.last);
+      Color customSeed(CustomThemeEntry e) => e.followSystemAccent
+          ? (appModel.themeNotifier.systemPrimaryColor ??
+                Color(e.primaryColor ?? e.seed))
+          : Color(e.primaryColor ?? e.seed);
+      Future<void> editCustom(String id) async {
+        await pushSettingsPage(
+          settingsContext,
+          (_) => CustomThemePage(themeId: id),
+        );
+        notifyReaderSettingsChanged(settingsContext);
+      }
+
       return AdaptiveSettingsRow(
         title: t.reader_theme,
         // TODO-928: 提示自定义主题「点击切换 · 长按编辑」的发现性文案。
@@ -351,6 +366,34 @@ Widget buildThemeSelector(SettingsContext settingsContext) {
         },
         icon: Icons.color_lens_outlined,
         controlBelow: true,
+        // 「编辑当前自定义主题」挂在标题旁（2026-12-15 用户：此前排在色卡网格
+        // 末尾、单独掉到第二行，与色卡对不齐，看着奇怪）。
+        // TODO-930 M1: 焦点/手柄没有长按，故保留一个焦点可达的「编辑」按钮，编辑
+        // 当前活跃的自定义主题（先切到某个自定义 swatch，再用此按钮编辑它）。
+        // BUG-1894: 当前不在自定义主题上时**没有可编辑的对象**，按钮禁用。它以前
+        // 回落到打开空草稿编辑页，与左邻「+」卡片逐字节等价——同一行里两个按钮做
+        // 同一件事，其中挂着「编辑」图标的那个却在新建，和 tooltip 自相矛盾。修法
+        // 是承认这个空状态而不是给它编个目标：enabled=false 会同时置灰图标、把
+        // InkWell.onTap 置 null、并让 FushiFocusTarget(enabled: false) 把按钮摘出
+        // 焦点/手柄遍历，于是新建入口唯一收敛在「+」卡片上。
+        // Material 祖先：玻璃渲染器下没有 Material，FushiIconButton 的
+        // InkWell 需要 Material 祖先；各 swatch 自带 Material，独立按钮要自己补。
+        titleTrailing: Material(
+          type: MaterialType.transparency,
+          child: FushiIconButton(
+            icon: Icons.edit_outlined,
+            tooltip: t.edit_custom_theme,
+            enabled: activeCustomThemeId != null,
+            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+            onTap: () async {
+              await pushSettingsPage(
+                settingsContext,
+                (_) => CustomThemePage(themeId: activeCustomThemeId),
+              );
+              notifyReaderSettingsChanged(settingsContext);
+            },
+          ),
+        ),
         trailing: LayoutBuilder(
           builder: (BuildContext context, BoxConstraints constraints) {
             final double cellWidth = themePresetCellWidth(
@@ -396,97 +439,48 @@ Widget buildThemeSelector(SettingsContext settingsContext) {
                     onTap: () => pickTheme(entry.key),
                   );
                 }),
-                // TODO-930 M1: 每个自定义主题一张卡。单击=切换到该主题
-                // （写 app_theme_key=custom-theme:<id>），长按=进编辑页编辑该主题。
-                // 预览读各 entry 的种子+角色色 + 当前真实全局明暗（自定义主题跟随
-                // 全局明暗，custom_theme_dark 已停写、不是真值）。
-                ...appModel.themeNotifier.customThemes.asMap().entries.map((
-                  MapEntry<int, CustomThemeEntry> indexed,
-                ) {
-                  final CustomThemeEntry e = indexed.value;
-                  final String key = 'custom-theme:${e.id}';
-                  final Color seed = e.followSystemAccent
-                      ? (appModel.themeNotifier.systemPrimaryColor ??
-                            Color(e.primaryColor ?? e.seed))
-                      : Color(e.primaryColor ?? e.seed);
-                  return FushiThemePresetCard(
+                // 自定义主题只占一张卡（2026-12-15 用户：一排「自定义 1…6」砍掉，
+                // 留一个自定义）。有自定义主题时卡代表当前活跃的那份（不在自定义
+                // 上时取最近一份）：单击切过去，已选中时再点 / 长按进编辑页；还没有
+                // 自定义主题时它是「+」新建卡——打开空草稿，点「应用」才落库
+                // （BUG-1841：进编辑页前不得 upsert）。
+                if (customCard == null)
+                  FushiThemePresetCard(
                     cellWidth: cellWidth,
-                    key: ValueKey<String>('theme-preset-$key'),
-                    seed: seed,
-                    scheme: appModel.buildCustomThemeColorScheme(e, brightness),
-                    label: e.name.trim().isNotEmpty
-                        ? e.name.trim()
-                        : t.custom_theme_default_name(n: indexed.key + 1),
-                    // 选中 = 当前 app_theme_key 指向这个 entry（精确 custom-theme:<id>，
-                    // 或裸 custom-theme 解析到的当前活跃 entry）。
-                    selected:
-                        appModel.themeNotifier.appThemeKey == key ||
-                        (appModel.themeNotifier.appThemeKey == 'custom-theme' &&
-                            appModel.themeNotifier.activeCustomThemeEntry?.id ==
-                                e.id),
-                    onTap: () => pickTheme(key),
-                    onLongPress: () async {
-                      await pushSettingsPage(
-                        settingsContext,
-                        (_) => CustomThemePage(themeId: e.id),
-                      );
-                      notifyReaderSettingsChanged(settingsContext);
-                    },
-                  );
-                }),
-                // TODO-930 M1: 末尾「+新建」卡。打开一个空草稿编辑页（种子取品牌默认色，
-                // 沿用 928），用户点「应用」才写进列表。焦点/手柄用户单击（Enter / A）
-                // 即可新建，无需长按。
-                // BUG-1841：进编辑页前不得 upsert——否则只是点开看看也会多出一个主题。
-                FushiThemePresetCard(
-                  cellWidth: cellWidth,
-                  key: const ValueKey<String>('theme-preset-new-custom'),
-                  seed: const Color(kCustomThemeDefaultSeed),
-                  scheme: buildFushiColorScheme(
-                    seedColor: const Color(kCustomThemeDefaultSeed),
-                    brightness: brightness,
-                    pureBlack: pureBlack,
-                  ),
-                  label: t.custom_theme,
-                  overlay: Icons.add,
-                  selected: false,
-                  onTap: () async {
-                    await pushSettingsPage(
-                      settingsContext,
-                      (_) => const CustomThemePage(),
-                    );
-                    notifyReaderSettingsChanged(settingsContext);
-                  },
-                ),
-                // TODO-930 M1: 焦点/手柄没有长按，故保留一个焦点可达的「编辑」按钮，编辑
-                // 当前活跃的自定义主题（先切到某个自定义 swatch，再用此按钮编辑它）。
-                // BUG-1894: 当前不在自定义主题上时**没有可编辑的对象**，按钮禁用。它以前
-                // 回落到打开空草稿编辑页，与左邻「+」卡片逐字节等价——同一行里两个按钮做
-                // 同一件事，其中挂着「编辑」图标的那个却在新建，和 tooltip 自相矛盾。修法
-                // 是承认这个空状态而不是给它编个目标：enabled=false 会同时置灰图标、把
-                // InkWell.onTap 置 null、并让 FushiFocusTarget(enabled: false) 把按钮摘出
-                // 焦点/手柄遍历，于是新建入口唯一收敛在「+」卡片上。
-                // Material 祖先：玻璃渲染器下没有 Material，FushiIconButton 的
-                // InkWell 需要 Material 祖先；各 swatch 自带 Material，独立按钮要自己补。
-                Material(
-                  type: MaterialType.transparency,
-                  child: FushiIconButton(
-                    icon: Icons.edit_outlined,
-                    tooltip: t.edit_custom_theme,
-                    enabled: activeCustomThemeId != null,
-                    constraints: BoxConstraints.tightFor(
-                      width: _swatchSize,
-                      height: _swatchSize,
+                    key: const ValueKey<String>('theme-preset-new-custom'),
+                    seed: const Color(kCustomThemeDefaultSeed),
+                    scheme: buildFushiColorScheme(
+                      seedColor: const Color(kCustomThemeDefaultSeed),
+                      brightness: brightness,
+                      pureBlack: pureBlack,
                     ),
+                    label: t.custom_theme,
+                    overlay: Icons.add,
+                    selected: false,
                     onTap: () async {
                       await pushSettingsPage(
                         settingsContext,
-                        (_) => CustomThemePage(themeId: activeCustomThemeId),
+                        (_) => const CustomThemePage(),
                       );
                       notifyReaderSettingsChanged(settingsContext);
                     },
+                  )
+                else
+                  FushiThemePresetCard(
+                    cellWidth: cellWidth,
+                    key: const ValueKey<String>('theme-preset-custom'),
+                    seed: customSeed(customCard),
+                    scheme: appModel.buildCustomThemeColorScheme(
+                      customCard,
+                      brightness,
+                    ),
+                    label: t.custom_theme,
+                    selected: activeCustomThemeId == customCard.id,
+                    onTap: activeCustomThemeId == customCard.id
+                        ? () => editCustom(customCard.id)
+                        : () => pickTheme('custom-theme:${customCard.id}'),
+                    onLongPress: () => editCustom(customCard.id),
                   ),
-                ),
               ],
             );
           },
@@ -593,7 +587,7 @@ Widget buildReaderPaperSelector(
           child: FushiColorSwatch(
             key: ValueKey<String>('reader-paper-$side-$id'),
             color: colors.bg,
-            width: 64,
+            width: _kPaperCardWidth,
             height: 44,
             selected: selected,
             label: label,
@@ -612,7 +606,10 @@ Widget buildReaderPaperSelector(
             ? t.reader_paper_eink_hint
             : (dark ? t.reader_paper_dark_hint : t.reader_paper_light_hint),
         icon: dark ? FushiIcons.darkMode : FushiIcons.lightMode,
-        controlBelow: true,
+        // 纸色只有四张小卡：与同组「深色模式」等行一样放行尾（2026-12-15 用户：
+        // 堆在标题下靠左一小撮、右边大片空着，看着奇怪）。窄到放不下时行本身
+        // 按 [trailingWidth] 折到标题下面。
+        trailingWidth: _kPaperCardWidth * 4 + tokens.spacing.gap * 3,
         trailing: Wrap(
           spacing: tokens.spacing.gap,
           runSpacing: tokens.spacing.gap,
@@ -677,3 +674,6 @@ SettingsCliValue readerPaperCliValue({required bool dark}) {
 // uses `customFontsTitlePlaceholder` (settings_schema.dart). Keeping both a
 // static placeholder and an unused dynamic title is a maintenance trap, so the
 // disconnected dynamic helper is deleted.
+
+/// 阅读纸色预览卡的宽（[buildReaderPaperSelector]）。
+const double _kPaperCardWidth = 64;

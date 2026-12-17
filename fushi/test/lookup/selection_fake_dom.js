@@ -6,6 +6,7 @@
 // 就是两份要同步维护的假实现。
 
 const vm = require('node:vm');
+const { installPopupBridgeGate } = require('./popup_bridge_gate_fixture.js');
 
 function matchesSelectorPart(node, part) {
   if (part.startsWith('.')) {
@@ -119,6 +120,7 @@ function loadSelectionScript(src, paragraph, callHandler) {
     console,
   };
   sandbox.globalThis = sandbox;
+  installPopupBridgeGate(window);
   vm.createContext(sandbox);
   vm.runInContext(src, sandbox);  // NOSONAR: harness 在本地 Node 沙箱里执行仓库自身的取词脚本（固定路径读入），无用户可控数据（S1523 误报）
   return sandbox.window.fushiSelection;

@@ -23,6 +23,14 @@ typedef _Call = ({
   Object? json,
 });
 
+class _TransientHosts extends InterconnectMusicHosts {
+  _TransientHosts()
+    : super(() => throw StateError('unexpected network request'));
+
+  @override
+  bool isUnlocked(String hostId) => true;
+}
+
 class _FakeTransport implements InterconnectMusicTransport {
   _FakeTransport(this.handler);
 
@@ -404,6 +412,19 @@ void main() {
       expect(item.path, fushiHostMusicTrackPath(serverId, 'uid-1'));
       expect(item.coverPath, fushiHostMusicCoverPath(serverId, 't:uid-1'));
       expect(musicItemIsRemoteTrack(item), isTrue);
+    });
+
+    test('临时授权的互联曲目能播放但不能生成本地库、歌单或下载记录', () {
+      final InterconnectMusicHosts? saved = InterconnectMusicHosts.instance;
+      addTearDown(() {
+        InterconnectMusicHosts.instance = saved;
+      });
+      InterconnectMusicHosts.instance = _TransientHosts();
+      final MusicPlayItem item = musicServerPlayItem(b, track);
+      expect(isTransientMusicPath(item.path), isTrue);
+      expect(musicItemIsRemoteTrack(item), isFalse);
+      expect(musicServerRemoteTrackCompanion(b, track), isNull);
+      expect(musicRemoteTrackCompanionOf(item), isNull);
     });
 
     test('加入音乐库 / 歌单：落成 fushi_host 行，再还原成同一个播放项', () {

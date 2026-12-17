@@ -20,7 +20,7 @@ void _checkItemScrapeKind(MediaKind kind) {
   }
 }
 
-mixin _FushiDbItemScrape on _$FushiDatabase {
+mixin _FushiDbItemScrape on _$FushiDatabase, _FushiDbInfra {
   /// 条目刮削资料 / 附加图变了（任何写入者：刮削写回、控制通道脚本、删书清行）。
   /// 库页的批量预取映射据此重载；同 [watchCollectionTablesChanged] 用手动
   /// [StreamController] + [tableUpdates]，不用 drift keyed `.watch()`（BUG-834）。
@@ -213,11 +213,8 @@ mixin _FushiDbItemScrape on _$FushiDatabase {
     required Future<T> Function(ItemImageRow? current) body,
   }) {
     _checkItemScrapeKind(mediaType);
-    return transaction(() async {
-      // 空写先拿写锁（与回收器的 lockForReclaim 同一手法），之后的读与 [body] 都在锁内。
-      await customStatement(
-        'UPDATE item_images SET position = position WHERE 0',
-      );
+    // 先拿写锁（与回收器的 lockForReclaim 同一把），之后的读与 [body] 都在锁内。
+    return writeLockedTransaction(() async {
       return body(
         _firstItemImage(await _itemImageSlot(mediaType, entryKey, kind)),
       );

@@ -6,7 +6,10 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart'
     show VideoDownloadBackendUnavailable;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadAlreadyQueued, VideoDownloadPipelineActionRequired;
+    show
+        VideoDownloadAlreadyQueued,
+        VideoDownloadPipelineActionRequired,
+        downloadJobWrites;
 import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
@@ -157,8 +160,12 @@ void main() {
         for (final FushiOp op in buildDownloadOps(
           DownloadOpMount.app,
           DownloadOpHost(
-            facade: (String? device, {required bool forAdd}) async =>
-                _AppLocalFacade(host),
+            facade:
+                (
+                  String? device, {
+                  required bool forAdd,
+                  required bool undoable,
+                }) async => _AppLocalFacade(host),
           ),
         ))
           op.route,
@@ -240,6 +247,55 @@ void main() {
 
   Map<String, Object?> obj(_Reply r) =>
       (r.body! as Map).cast<String, Object?>();
+
+  test('互联条件撤销在 host 判状态，保留已完成任务和重新开始的任务', () async {
+    final _Surface peer = surfaces.first;
+    const Map<String, String> condition = <String, String>{'ifCurrent': 'true'};
+    host.put('j1', lifecycle: VideoDownloadJobLifecycle.completed);
+    final _Reply remove = await peer.send(
+      'DELETE',
+      '${peer.root}/j1',
+      query: const <String, String>{...condition, 'deleteFiles': 'true'},
+    );
+    expect(obj(remove)['restoreStatus'], 'superseded');
+    expect(host.jobs, contains('j1'));
+    host.put('j2');
+    final _Reply retry = await peer.send(
+      'POST',
+      '${peer.root}/j2/retry',
+      query: condition,
+    );
+    expect(obj(retry)['restoreStatus'], 'superseded');
+    expect(host.calls, isEmpty);
+    host.setLifecycle('j2', VideoDownloadJobLifecycle.cancelled);
+    final _Reply restored = await peer.send(
+      'POST',
+      '${peer.root}/j2/retry',
+      query: condition,
+    );
+    expect(obj(restored)['restoreStatus'], 'done');
+    expect(host.calls, <String>['resume j2']);
+  });
+
+  test('互联条件撤销带 ifCreatedAt：同 id 不是那一次创建的任务就判 superseded、不动它', () async {
+    final _Surface peer = surfaces.first;
+    host.put('j3', lifecycle: VideoDownloadJobLifecycle.cancelled);
+    // 假宿主的任务行 createdAt 是 1：凭据里记的是另一次创建（id 被复用）。
+    final _Reply reused = await peer.send(
+      'POST',
+      '${peer.root}/j3/retry',
+      query: const <String, String>{'ifCurrent': 'true', 'ifCreatedAt': '7'},
+    );
+    expect(obj(reused)['restoreStatus'], 'superseded');
+    expect(host.calls, isEmpty);
+    final _Reply same = await peer.send(
+      'POST',
+      '${peer.root}/j3/retry',
+      query: const <String, String>{'ifCurrent': 'true', 'ifCreatedAt': '1'},
+    );
+    expect(obj(same)['restoreStatus'], 'done');
+    expect(host.calls, <String>['resume j3']);
+  });
 
   test('列表：三个面同一个形状（能力位 + 任务表，任务行字段同名）', () async {
     await onEach((_Surface s) async {
@@ -358,10 +414,15 @@ void main() {
     final FushiOp add = buildDownloadOps(
       DownloadOpMount.app,
       DownloadOpHost(
-        facade: (String? device, {required bool forAdd}) async {
-          asked.add(device);
-          return _AppLocalFacade(host);
-        },
+        facade:
+            (
+              String? device, {
+              required bool forAdd,
+              required bool undoable,
+            }) async {
+              asked.add(device);
+              return _AppLocalFacade(host);
+            },
       ),
     ).singleWhere((FushiOp op) => op.id == AppDownloadOps.add.id);
     expect(
@@ -538,6 +599,125 @@ void main() {
     });
   });
 
+  group('要撤销凭据的调用落到做不到条件撤销的执行设备（拍板 pr5159c）', () {
+    late List<({String? device, bool forAdd, bool undoable})> asked;
+    late OpInvoker app;
+
+    setUp(() {
+      asked = <({String? device, bool forAdd, bool undoable})>[];
+      app = OpInvoker(
+        OpCatalog(
+          buildDownloadOps(
+            DownloadOpMount.app,
+            DownloadOpHost(
+              facade:
+                  (
+                    String? device, {
+                    required bool forAdd,
+                    required bool undoable,
+                  }) async {
+                    asked.add((
+                      device: device,
+                      forAdd: forAdd,
+                      undoable: undoable,
+                    ));
+                    // 与 app 的互联门面同一条契约：旧 host 在任何写入之前拒绝。
+                    if (undoable && device == 'old-nas') {
+                      throw const DownloadUndoUnsupportedByHost('old-nas');
+                    }
+                    return _AppLocalFacade(host);
+                  },
+            ),
+          ),
+        ),
+      );
+    });
+
+    test('新建 / 暂停 / 重试带撤销 → 422 undo_unsupported，host 没被碰；说明里有出路', () async {
+      host.put('j1');
+      for (final (String id, Map<String, Object?> args)
+          in <(String, Map<String, Object?>)>[
+            (
+              AppDownloadOps.add.id,
+              <String, Object?>{'target': _magnet, 'device': 'old-nas'},
+            ),
+            (
+              AppDownloadOps.cancel.id,
+              <String, Object?>{'id': 'j1', 'device': 'old-nas'},
+            ),
+            (
+              AppDownloadOps.retry.id,
+              <String, Object?>{'id': 'j1', 'device': 'old-nas'},
+            ),
+          ]) {
+        await expectLater(
+          app.invoke(id, args, caller: OpCaller.model, captureUndo: true),
+          throwsA(
+            isA<CtlFailure>()
+                .having((CtlFailure f) => f.status, 'status', 422)
+                .having(
+                  (CtlFailure f) => f.code,
+                  'code',
+                  kDownloadUndoUnsupportedCode,
+                )
+                .having(
+                  (CtlFailure f) => f.message,
+                  'message',
+                  allOf(contains('old-nas'), contains('device=local')),
+                ),
+          ),
+          reason: id,
+        );
+        expect(asked.last.undoable, isTrue, reason: id);
+      }
+      expect(host.calls, isEmpty);
+      expect(host.jobs['j1']!.lifecycle, 'active');
+    });
+
+    test('同一调用不要撤销凭据（下载页、CLI 直连）→ 照常执行；要求是显式参数', () async {
+      await app.invoke(AppDownloadOps.add.id, <String, Object?>{
+        'target': _magnet,
+        'device': 'old-nas',
+      });
+      expect(asked.single, (device: 'old-nas', forAdd: true, undoable: false));
+      expect(host.calls, <String>['add j1']);
+      await app.invoke(AppDownloadOps.cancel.id, <String, Object?>{
+        'id': 'j1',
+        'device': 'old-nas',
+      });
+      expect(asked.last, (device: 'old-nas', forAdd: false, undoable: false));
+    });
+
+    test('做得到条件撤销的设备：带撤销照常执行并给出凭据', () async {
+      final OpInvocation added = await app.invoke(
+        AppDownloadOps.add.id,
+        <String, Object?>{'target': _magnet},
+        caller: OpCaller.model,
+        captureUndo: true,
+      );
+      expect(asked.single, (device: null, forAdd: true, undoable: true));
+      expect(added.undo, isNotNull);
+      expect(host.calls, <String>['add j1']);
+    });
+
+    test('读操作与撤销执行从不要求条件撤销（undoable 恒 false）', () async {
+      final OpInvocation added = await app.invoke(
+        AppDownloadOps.add.id,
+        <String, Object?>{'target': _magnet},
+        caller: OpCaller.model,
+        captureUndo: true,
+      );
+      asked.clear();
+      await app.invoke(AppDownloadOps.list.id, const <String, Object?>{});
+      expect(
+        (await added.op.undo!.revert(added.undo!.storagePayload)).status,
+        OpUndoStatus.done,
+      );
+      expect(asked.map((r) => r.undoable), everyElement(isFalse));
+      expect(asked, hasLength(2));
+    });
+  });
+
   group('撤销（同一份 engine 撤销，app 与服务端操作目录都用它）', () {
     late OpCatalog server;
     late OpCatalog appCatalog;
@@ -554,8 +734,12 @@ void main() {
         buildDownloadOps(
           DownloadOpMount.app,
           DownloadOpHost(
-            facade: (String? device, {required bool forAdd}) async =>
-                _AppLocalFacade(host),
+            facade:
+                (
+                  String? device, {
+                  required bool forAdd,
+                  required bool undoable,
+                }) async => _AppLocalFacade(host),
           ),
         ),
       );
@@ -587,7 +771,7 @@ void main() {
         'magnet': _magnet,
       });
       expect(
-        await revert(server, 'server.download.add', r.payload),
+        await revert(server, 'server.download.add', r.storagePayload),
         OpUndoStatus.done,
       );
       expect(host.jobs, isEmpty);
@@ -602,7 +786,7 @@ void main() {
       });
       host.setLifecycle('j2', VideoDownloadJobLifecycle.completed);
       expect(
-        await revert(server, 'server.download.add', r.payload),
+        await revert(server, 'server.download.add', r.storagePayload),
         OpUndoStatus.superseded,
       );
       expect(host.jobs, contains('j2'));
@@ -614,7 +798,7 @@ void main() {
       });
       host.lockedFiles['j1'] = <String>['/downloads/Frieren/E01.mkv.part'];
       expect(
-        await revert(server, 'server.download.add', r.payload),
+        await revert(server, 'server.download.add', r.storagePayload),
         OpUndoStatus.partial,
       );
       expect(host.jobs, isEmpty);
@@ -626,16 +810,36 @@ void main() {
         'id': 'j1',
       });
       expect(
-        await revert(server, 'server.download.cancel', r.payload),
+        await revert(server, 'server.download.cancel', r.storagePayload),
         OpUndoStatus.done,
       );
       expect(host.jobs['j1']!.lifecycle, 'active');
       r = await run('server.download.cancel', <String, Object?>{'id': 'j1'});
       await host.resumeJob('j1');
       expect(
-        await revert(server, 'server.download.cancel', r.payload),
+        await revert(server, 'server.download.cancel', r.storagePayload),
         OpUndoStatus.superseded,
       );
+    });
+
+    test('同任务优先级写入已排队时，撤销在锁内重新读取，不覆盖新值', () async {
+      host.put('j1');
+      final OpUndoRecord record = await run(
+        'server.download.priority',
+        <String, Object?>{'id': 'j1', 'priority': 1},
+      );
+      late Future<OpUndoStatus> outcome;
+      final Future<void> changing = downloadJobWrites.run('j1', () async {
+        outcome = revert(
+          server,
+          'server.download.priority',
+          record.storagePayload,
+        );
+        await host.setJobPriority('j1', -1);
+      });
+      await changing;
+      expect(await outcome, OpUndoStatus.superseded);
+      expect(host.jobs['j1']!.priority, -1);
     });
 
     test('优先级 → 撤销写回旧值；之后又被改过 → superseded', () async {
@@ -646,7 +850,7 @@ void main() {
       });
       expect(host.jobs['j1']!.priority, 1);
       expect(
-        await revert(server, 'server.download.priority', r.payload),
+        await revert(server, 'server.download.priority', r.storagePayload),
         OpUndoStatus.done,
       );
       expect(host.jobs['j1']!.priority, 0);
@@ -656,7 +860,7 @@ void main() {
       });
       await host.setJobPriority('j1', -1);
       expect(
-        await revert(server, 'server.download.priority', r.payload),
+        await revert(server, 'server.download.priority', r.storagePayload),
         OpUndoStatus.superseded,
       );
     });

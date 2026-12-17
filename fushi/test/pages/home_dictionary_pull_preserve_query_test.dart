@@ -17,6 +17,7 @@ import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
+import '../helpers/dart_decl_ast.dart' show DartSource;
 import '../helpers/fake_inappwebview_platform.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
@@ -214,11 +215,9 @@ void main() {
           'typing should stay in the search box after lookup.',
     );
 
-    final int searchHeaderStart = src.indexOf('Widget _buildSearchHeader()');
-    final int bodyStart = src.indexOf('Widget _buildBody()');
-    expect(searchHeaderStart, isNonNegative);
-    expect(bodyStart, greaterThan(searchHeaderStart));
-    final String searchHeader = src.substring(searchHeaderStart, bodyStart);
+    final String searchHeader = DartSource(
+      src,
+    ).bodyCode('_buildSearchHeader', owner: '_HomeDictionaryPageState');
     expect(searchHeader, contains('onSubmitted: _search'));
   });
 
@@ -289,7 +288,7 @@ void main() {
     expect(clearFromPull, contains('_clearSearch();'));
 
     expect(webViewSrc, contains('final VoidCallback? onTopPullReleased;'));
-    expect(webViewSrc, contains("handlerName: 'topPullReleased'"));
+    expect(webViewSrc, contains('PopupBridge.topPullReleased => ('));
     // TODO-854 M1a-2：下滑关闭 JS 收口到 kPopupTopPullReleaseJs（桌面 in-app 弹窗 +
     // Windows 全局查词覆盖窗共用）。WebView 仍注入该脚本（_topPullReleaseJs ＝
     // kPopupTopPullReleaseJs），脚本本身回调 topPullReleased——保护意图不变，只是
@@ -335,11 +334,9 @@ void main() {
       'lib/src/pages/implementations/home_dictionary_page.dart',
     );
 
-    final int searchHeaderStart = src.indexOf('Widget _buildSearchHeader()');
-    final int bodyStart = src.indexOf('Widget _buildBody()');
-    expect(searchHeaderStart, isNonNegative);
-    expect(bodyStart, greaterThan(searchHeaderStart));
-    final String searchHeader = src.substring(searchHeaderStart, bodyStart);
+    final String searchHeader = DartSource(
+      src,
+    ).bodyCode('_buildSearchHeader', owner: '_HomeDictionaryPageState');
 
     expect(
       searchHeader,

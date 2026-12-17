@@ -369,9 +369,10 @@ struct Count {
     new_count: i64,
     review_count: i64,
     learn_count: i64,
-    /// 牌组按分钟计复习上限（[LimitUnit::Minutes]，且这一层没开「忽略每日复习上限」）时今天还剩的复习分钟
-    /// （[LimitUnit::minutes_left]）；其余单位为 None。分钟单位下 [Self::review_count] 是「没用满就不截」后的全部
-    /// 合格 / 到期卡（可能成千），牌组列表的到期一格改显示这个剩余量。
+    /// 这一层的到期数由分钟上限决定时（[review_room_and_minutes]：有分钟上限、这一层没开「忽略每日复习上限」、
+    /// 且没有别的次数 / 卡片数上限把到期数截得更少）今天还剩的复习分钟（[LimitUnit::minutes_left]）；否则 None。
+    /// 这时 [Self::review_count] 是「没用满就不截」后的全部合格 / 到期卡（可能成千），牌组列表的到期一格改显示
+    /// 这个剩余量；None 时到期一格照常显示 [Self::review_count]。
     review_minutes_left: Option<i64>,
 }
 
@@ -1091,6 +1092,35 @@ enum Spacing {
     Blocked,
 }
 
+/// 一个牌组这一层的复习剩余额度与「到期一格按分钟显示」的剩余分钟。
+///
+/// 额度 = 各条上限（主上限 + 附加上限，[LimitUnit::limits]）各自 [LimitUnit::review_room] 的最小值。剩余分钟只在
+/// **分钟上限决定了这一层的到期数**时给出：单看分钟上限截出来的到期数（`min(分钟额度, review_sum)`）等于所有上限
+/// 一起截出来的到期数。分钟没用满时它不截卡，到期数是全部到期卡，界面改显示剩余分钟；若另有次数 / 卡片数上限
+/// 把到期数截得更少（例如卡片上限只剩 1 张、分钟还剩 30），真正出的卡数由那条上限定，这里给 None，界面照常显示
+/// 张数——否则会显示「30 分钟」却只出 1 张。分钟用满（额度 0）时它一定是决定者，给 Some(0)。
+/// 物化已保证每种单位至多一条，所以分钟上限至多一条。
+fn review_room_and_minutes(
+    limits: impl Iterator<Item = (LimitUnit, i64)>,
+    sub: &Tally,
+    review_sum: i64,
+) -> (i64, Option<i64>) {
+    let mut room = UNLIMITED_REVIEWS;
+    let mut minute: Option<(i64, i64)> = None;
+    for (unit, limit) in limits {
+        let r = unit.review_room(limit, sub);
+        room = room.min(r);
+        if let Some(left) = unit.minutes_left(limit, sub) {
+            minute = Some((r, left));
+        }
+    }
+    let shown = room.min(review_sum);
+    let minutes_left = minute
+        .filter(|&(minute_room, _)| minute_room.min(review_sum) == shown)
+        .map(|(_, left)| left);
+    (room, minutes_left)
+}
+
 /// 牌组树计数（对齐 Anki v3 的 limit tree，rslib scheduler/queue/limits.rs）：每个牌组的今日剩余上限 = 自己的
 /// 每日上限（新卡另按复习量缩减）− 今天整棵子树里已学的新卡 / 已复习的卡；新卡 / 到期数自底向上取
 /// min(本牌组剩余上限, 自己的卡 + Σ 子牌组已截断后的数)；学习数不截断；只看 [root] 这棵子树（None = 全部顶层）。
@@ -1151,15 +1181,7 @@ fn count_tree(
         let (review_remaining, review_minutes_left) = if ctx.tree.ignores_review_limit(id) {
             (UNLIMITED_REVIEWS, None)
         } else {
-            LimitUnit::limits(view, ext_review).fold(
-                (UNLIMITED_REVIEWS, None),
-                |(room, minutes), (unit, limit)| {
-                    (
-                        room.min(unit.review_room(limit, &sub)),
-                        minutes.or_else(|| unit.minutes_left(limit, &sub)),
-                    )
-                },
-            )
+            review_room_and_minutes(LimitUnit::limits(view, ext_review), &sub, review_sum)
         };
         let r = Count {
             sub,
@@ -2032,6 +2054,41 @@ mod tests {
     use crate::store::SrsCore;
     use crate::store::queue::{LOGS_SQL, ROW_COLUMNS};
     use std::sync::atomic::Ordering as AtomicOrdering;
+
+    /// 多条复习上限并存时，剩余分钟只在分钟上限决定到期数时给出（[review_room_and_minutes]）：
+    /// 次数 / 卡片数上限把到期数截得更少 → None（界面显示张数）；它们宽过到期数或与分钟上限截得一样 → 剩余分钟；
+    /// 分钟用满 → Some(0)；没有分钟上限 → None。
+    #[test]
+    fn minutes_left_only_when_minute_limit_binds() {
+        use LimitUnit::*;
+        // 今天：复习作答 4 次、2 张、4 分钟。
+        let sub = Tally {
+            review_answers: 4,
+            review_done: 2,
+            review_ms: 240_000,
+            ..Tally::default()
+        };
+        let run = |limits: &[(LimitUnit, i64)], due: i64| {
+            review_room_and_minutes(limits.iter().copied(), &sub, due)
+        };
+        assert_eq!(run(&[(Minutes, 34)], 50), (UNLIMITED_REVIEWS, Some(30)));
+        // 卡片上限剩 1、分钟剩 30：只出 1 张，不报分钟。
+        assert_eq!(run(&[(Minutes, 34), (Cards, 3)], 50), (1, None));
+        assert_eq!(run(&[(Cards, 3), (Minutes, 34)], 50), (1, None));
+        // 次数上限剩 6、卡片剩 98，到期只有 5：到期数不被它们截，分钟上限决定。
+        assert_eq!(
+            run(&[(Reviews, 10), (Cards, 100), (Minutes, 34)], 5),
+            (6, Some(30))
+        );
+        // 次数上限剩的正好等于到期数：两者截出同一个数，仍按分钟显示。
+        assert_eq!(run(&[(Reviews, 9), (Minutes, 34)], 5), (5, Some(30)));
+        // 分钟用满：额度 0，分钟上限决定。
+        assert_eq!(run(&[(Cards, 3), (Minutes, 4)], 50), (0, Some(0)));
+        // 没有到期卡：都截成 0，算分钟决定（界面在到期 0 时照常显示 0）。
+        assert_eq!(run(&[(Cards, 3), (Minutes, 34)], 0), (1, Some(30)));
+        // 没有分钟上限。
+        assert_eq!(run(&[(Reviews, 10), (Cards, 3)], 50), (1, None));
+    }
 
     /// 缺省新卡计划下与旧 Dart `srsComputeNewCardBudget`（已删）的边界逐项一致。
     #[test]
@@ -3457,7 +3514,8 @@ mod tests {
         );
         let got = study(&req);
         assert_eq!(due(&got, "UB"), 1);
-        assert_eq!(minutes(&got, "UB"), json!(1));
+        // 主上限（次数）只剩 1 张、分钟还剩 1 分钟：出几张由次数上限定，到期一格显示张数，不报剩余分钟。
+        assert_eq!(minutes(&got, "UB"), Value::Null, "{got}");
         edit(
             &core,
             &mut n,
@@ -3488,6 +3546,28 @@ mod tests {
         );
         assert_eq!(due(&study(&req), "UB"), 0);
         assert_eq!(minutes(&study(&req), "UB"), Value::Null);
+        // 卡片上限还剩 1 张（已复习 2 张）、分钟还剩 30 分钟：只会出 1 张，不显示「30 分钟」。
+        edit(
+            &core,
+            &mut n,
+            "UB",
+            "additionalReviewLimits",
+            json!({"cards":3, "minutes":34}),
+        );
+        let got = study(&req);
+        assert_eq!(due(&got, "UB"), 1, "{got}");
+        assert_eq!(minutes(&got, "UB"), Value::Null, "卡片上限更紧：{got}");
+        // 次数 / 卡片上限都宽过到期数（主上限加量后 15 次剩 11、卡片 100 剩 98，到期 10）：分钟上限决定，报剩余分钟。
+        edit(
+            &core,
+            &mut n,
+            "UB",
+            "additionalReviewLimits",
+            json!({"cards":100, "minutes":34}),
+        );
+        let got = study(&req);
+        assert_eq!(due(&got, "UB"), 10, "{got}");
+        assert_eq!(minutes(&got, "UB"), json!(30), "分钟上限决定：{got}");
         edit(&core, &mut n, "UB", "additionalReviewLimits", json!({}));
         assert_eq!(due(&study(&req), "UB"), 10);
         // 再各答一次（60 秒）：次数 5 用满、卡片 3、时长 5 分钟用满。

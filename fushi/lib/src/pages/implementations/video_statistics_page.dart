@@ -383,7 +383,7 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
       details: <Widget>[
         buildStatSessionSection(
           context,
-          sessions: _sessions,
+          readSessions: () => mounted && _error == null ? _sessions : null,
           titleOf: (StudySession s) => s.title,
           collectionOf: _sessionCollectionName,
           coverOf: _sessionCover,
@@ -518,21 +518,19 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
   Future<void> _showVideoSessions(VideoStatBookData video) async {
     final String? uid = video.bookUid;
     if (uid == null) return;
-    final bool deleted = await showStatSessionsSheet(
+    await showStatSessionsSheet(
       context,
       title: video.title,
-      sessions: _sessions.where((StudySession s) => s.mediaKey == uid).toList(),
+      readSessions: () => mounted && _error == null
+          ? _sessions.where((StudySession s) => s.mediaKey == uid).toList()
+          : null,
       titleOf: (StudySession s) => s.title,
       collectionOf: _sessionCollectionName,
       coverOf: _sessionCover,
-      onDelete: (StudySession s) =>
-          deleteStudySession(appModelNoUpdate.database, s),
-      onEdit: (StudySession s, StudySessionEdit edit) =>
-          applyStudySessionEdit(appModelNoUpdate.database, s, edit),
-      onClearAll: (List<StudySession> batch) =>
-          deleteStudySessions(appModelNoUpdate.database, batch),
+      onDelete: _deleteSession,
+      onEdit: _editSession,
+      onClearAll: _clearSessions,
     );
-    if (deleted && mounted) await _loadFromDatabase();
   }
 
   /// 同 title 无身份遗留行（[VideoStatBookData.absorbedUnattributed]，与展示层

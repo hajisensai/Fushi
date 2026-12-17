@@ -23,6 +23,7 @@ void main() {
       'copySentence',
       'crossAppAudio',
       'advanced',
+      'toc',
     ]);
     expect(d.isDefault, isTrue);
     expect(d.hidden, <String>{'copySentence'}, reason: '复制当前句出厂不显示');
@@ -40,6 +41,7 @@ void main() {
     // favorite / srs 原本跟在 audio 后面；openAnki 等跟在 mine 后面。
     expect(c.order, <String>[
       'advanced',
+      'toc',
       'mine',
       'openAnki',
       'context',

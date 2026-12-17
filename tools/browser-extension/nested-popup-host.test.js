@@ -98,6 +98,7 @@ function harness(handler = () => null) {
     fushiShowConnectionFailure() {},
     fushiResumeVideo: () => resumeCount++,
   });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, 'popup-bridge.generated.js'), 'utf8'), context);
   vm.runInContext(source, context, { filename: 'nested-popup-host.js' });
   const replyLookup = (index, expression = '子', ready = true) => {
     const before = frames.length;

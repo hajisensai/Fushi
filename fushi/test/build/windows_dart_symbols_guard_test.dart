@@ -14,6 +14,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 import '../helpers/dart_decl_ast.dart';
 
 Directory? _findFlutterRoot() {
@@ -36,20 +38,12 @@ String _read(String path) =>
     File(path).readAsStringSync().replaceAll('\r\n', '\n');
 
 void main() {
-  final String workflow = _read('../.github/workflows/release-desktop.yml');
-
-  String step(String name) {
-    final int at = workflow.indexOf('- name: $name\n');
-    expect(at, isNonNegative, reason: '缺少步骤「$name」');
-    final int next = workflow.indexOf('\n      - name: ', at + 1);
-    return workflow.substring(at, next < 0 ? workflow.length : next);
-  }
-
-  int at(String name) => workflow.indexOf('- name: $name\n');
+  final List<YamlMap> steps = workflowSteps('release-desktop.yml', 'windows');
+  int at(String name) => steps.stepIndex(name);
 
   group('BUG-5568 release-desktop.yml 收 Windows Dart 符号', () {
     test('出包命令另存调试信息、不改 app 内栈格式', () {
-      final String build = step('Build Windows release');
+      final String build = steps.stepRun('Build Windows release');
       expect(
         build,
         contains(
@@ -69,30 +63,27 @@ void main() {
     });
 
     test('出包后核对 build-id，再按发布序号上传，都不挡发版', () {
-      final String verify = step('Verify Windows Dart symbols');
+      final YamlMap verify = steps.namedStep('Verify Windows Dart symbols');
       expect(
-        verify,
+        verify['run'],
         contains(
           'dart tool/windows_dump_symbolize.dart verify '
           'build/windows/x64/runner/Release/data/app.so '
           'build/windows-dart-symbols/app.windows-x64.symbols',
         ),
       );
-      expect(verify, contains('continue-on-error: true'));
-      final String upload = step('Upload Windows Dart symbols');
+      expect(verify['continue-on-error'], isTrue);
+      final YamlMap upload = steps.namedStep('Upload Windows Dart symbols');
+      expect(upload['uses'], startsWith('actions/upload-artifact@'));
       expect(
-        upload,
-        contains(
-          r'name: windows-dart-symbols-${{ steps.channel.outputs.release_sequence }}',
-        ),
+        upload['with']['name'],
+        r'windows-dart-symbols-${{ steps.channel.outputs.release_sequence }}',
       );
-      expect(upload, contains('path: fushi/build/windows-dart-symbols/'));
-      expect(upload, contains('continue-on-error: true'));
+      expect(upload['with']['path'], 'fushi/build/windows-dart-symbols/');
+      expect(upload['continue-on-error'], isTrue);
       expect(
-        upload,
-        contains(
-          r"retention-days: ${{ steps.channel.outputs.channel == 'debug' && 14 || 90 }}",
-        ),
+        upload['with']['retention-days'],
+        r"${{ steps.channel.outputs.channel == 'debug' && 14 || 90 }}",
       );
       expect(
         at('Build Windows release'),

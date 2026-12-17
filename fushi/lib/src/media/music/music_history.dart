@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/music/server/music_server.dart'
         musicServerAlbumUid,
         musicServerTrackUid;
 
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
@@ -288,6 +289,25 @@ Future<Map<String, MusicServerBinding>> _bindingsIfNeeded(
   return loader == null ? const <String, MusicServerBinding>{} : loader();
 }
 
+bool hidesRecentMusicSource(
+  MediaVisibility visibility,
+  MusicPlaySource source,
+) {
+  if (source.kind == MusicPlaySourceKind.album) {
+    return visibility.hidesMusicAlbum(source.id);
+  }
+  if (source.kind == MusicPlaySourceKind.pluginAlbum ||
+      source.kind == MusicPlaySourceKind.pluginPlaylist) {
+    final String? plugin = source.hostRef?.hostId;
+    return plugin == null || visibility.hidesMusicPlugin(plugin);
+  }
+  return false;
+}
+
+bool hidesRecentMusicTrack(MediaVisibility visibility, MusicPlayItem item) =>
+    visibility.hidesMusicTrack(item.trackUid) ||
+    (item.albumUid != null && visibility.hidesMusicAlbum(item.albumUid!));
+
 /// 最近播放的曲目（按曲目去重，新的在前）。服务器曲目经 [servers]（缺省进程级
 /// [musicServerBindingLoader]）找回当前配置的服务器，没配的不列出。
 Future<List<MusicRecentTrack>> loadRecentMusicTracks(
@@ -307,10 +327,11 @@ Future<List<MusicRecentTrack>> loadRecentMusicTracks(
     ),
     servers,
   );
+  final MediaVisibility visibility = await MediaVisibility.load(db);
   return <MusicRecentTrack>[
     for (final MusicRecentPlay p in plays)
-      if (musicPlayItemOfRecent(p, servers: bound)
-          case final MusicPlayItem item)
+      if (musicPlayItemOfRecent(p, servers: bound) case final MusicPlayItem item
+          when !hidesRecentMusicTrack(visibility, item))
         MusicRecentTrack(
           item: item,
           lastPlayedAt: p.lastPlayedAt,
@@ -341,20 +362,25 @@ Future<List<MusicRecentPlaySource>> loadRecentMusicSources(
     ),
     servers,
   );
+  final MediaVisibility visibility = await MediaVisibility.load(db);
   return <MusicRecentPlaySource>[
     for (final MusicRecentSource r in rows)
-      MusicRecentPlaySource(
-        source: MusicPlaySource(
-          kind: MusicPlaySourceKind.fromWire(r.kind),
-          id: r.id,
-          title: r.title,
-          cover: _resolveCover(
-            rootRegistry.tryResolveNullable(r.cover),
-            bound,
-            sourceId: _isServerSourceKind(r.kind) ? r.id : null,
+      if (!hidesRecentMusicSource(
+        visibility,
+        MusicPlaySource(kind: MusicPlaySourceKind.fromWire(r.kind), id: r.id),
+      ))
+        MusicRecentPlaySource(
+          source: MusicPlaySource(
+            kind: MusicPlaySourceKind.fromWire(r.kind),
+            id: r.id,
+            title: r.title,
+            cover: _resolveCover(
+              rootRegistry.tryResolveNullable(r.cover),
+              bound,
+              sourceId: _isServerSourceKind(r.kind) ? r.id : null,
+            ),
           ),
+          lastPlayedAt: r.lastPlayedAt,
         ),
-        lastPlayedAt: r.lastPlayedAt,
-      ),
   ];
 }

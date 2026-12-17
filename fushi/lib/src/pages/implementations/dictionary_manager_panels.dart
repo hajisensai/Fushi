@@ -162,6 +162,7 @@ class DictionaryManagerDetail extends StatelessWidget {
     this.headerTags = const <Widget>[],
     this.serverCopySection,
     this.transferSection,
+    this.browseSection,
     this.fileIssue,
     this.onReimport,
     this.restoreHosts = const <String, String>{},
@@ -221,6 +222,10 @@ class DictionaryManagerDetail extends StatelessWidget {
   /// 「推送到 <服务器>」分组（见 [DictionaryTransferSection]），null = 不画（没有
   /// 还缺这本的查词 host）。
   final Widget? transferSection;
+
+  /// 「翻阅」分组（隐藏前缀、按竖排显示，见 `DictBrowseDictionarySettingsSection`），
+  /// null = 不画。它自己判这本能不能翻阅，不能时画成零尺寸。
+  final Widget? browseSection;
 
   @override
   Widget build(BuildContext context) {
@@ -284,6 +289,7 @@ class DictionaryManagerDetail extends StatelessWidget {
             ),
           ],
         ),
+        if (browseSection case final Widget browse) browse,
         SizedBox(height: gap),
         DictionaryOrderSection(
           position: position,

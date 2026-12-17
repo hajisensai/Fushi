@@ -250,6 +250,35 @@ void main() {
     expect(common, contains('m.link'));
   });
 
+  test(
+    'profile-scoped widgets carry the resolved pin through the native tap',
+    () {
+      final String views = File(
+        '$appleDir/Extension/FushiHomeWidgetViews.swift',
+      ).readAsStringSync();
+      for (final String target in <String>['review', 'cardSettings', 'stats']) {
+        expect(
+          views,
+          contains('.widgetURL(snapshot.tapURL(FushiLinks.$target))'),
+        );
+      }
+      expect(
+        snapshotSwift,
+        contains(
+          'URLQueryItem(name: "profile", value: String(pinnedProfileId))',
+        ),
+      );
+      const String android =
+          'android/app/src/main/java/app/fushi/reader/widgets';
+      final String common = File('$android/WidgetCommon.kt').readAsStringSync();
+      expect(common, contains('LocalPinnedProfile provides target'));
+      expect(
+        common,
+        contains('appendQueryParameter("profile", it.toString())'),
+      );
+    },
+  );
+
   test('every labels key the Swift widgets read is published by Dart', () {
     // `profileLabel(` is `label(` plus the profile name (FushiWidgetEntry).
     final RegExp labelUse = RegExp(

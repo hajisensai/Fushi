@@ -36,11 +36,12 @@ void main() {
         ('MiscInfo', 'Source'),
         (null, 'SentenceTranslation'),
         (null, 'IsClozeCard'),
+        (null, 'IPA'),
       ],
     );
     expect(LapisNoteType.fields.length, 22);
-    // 新字段只追加在末尾（存量字段的 ord 与 Anki 里的字段顺序不动）。
-    expect(FushiCardNoteType.fields.last, 'IsClozeCard');
+    expect(FushiCardNoteType.fields[23], 'IsClozeCard');
+    expect(FushiCardNoteType.fields.last, 'IPA');
   });
 
   test('default mappings (placeholder wire names) are frozen', () {
@@ -66,6 +67,7 @@ void main() {
       for (final MapEntry<String, String> e
           in LapisNoteType.defaultFieldMappings.entries)
         FushiCardFields.canonical(e.key): e.value,
+      'IPA': '{phonetic-transcriptions}',
     });
   });
 
@@ -169,6 +171,8 @@ void main() {
       '{popup-selection-text}',
       '{popup-selection-html}',
       '{sentence}',
+      '{sentence-furigana}',
+      '{sentence-reading}',
       '{cue-sentence}',
       '{primary-subtitle}',
       '{secondary-subtitle}',

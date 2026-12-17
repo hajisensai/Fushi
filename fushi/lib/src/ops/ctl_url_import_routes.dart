@@ -19,10 +19,8 @@ import 'package:fushi/src/ops/op_describe_kit.dart';
 ///   把 URL 当作一种视频源落进视频库（像本地视频一样进库、可重开，重开时 YouTube
 ///   现解析），**不下载视频字节**——这不是下载中心的能力，不受
 ///   `StoreRestrictedCapability.downloads` 管，iOS 上对话框同样有这个入口，只认视频模块门；
-///   撤销 = 删掉刚建的那条（library 域的条目删除路由，只删库里的行；流媒体条目没有本地
-///   视频文件），条目已被删掉 = superseded；同一视频已在库时复用那一条、把这次填的字幕 /
-///   请求头并进它的流规格，撤销 = 还原成并之前的流规格，那一行已删或之后又被改过 =
-///   superseded；
+///   新建条目只在能核实本次创建且仍未播放、未改动时撤销登记。复用已有条目时仅按条件还原
+///   本次合并的流规格，行已删或规格之后被改过时保留用户现状。
 /// - 探测 = 播放页对 YouTube 用的同一组解析：[resolveYoutubeMetadata]（导入取标题 /
 ///   封面）、[resolveYoutubeVideoVariants]（画质菜单）、[resolveYoutubeCaptionTracks]
 ///   （字幕轨选择器）。只读，什么都不落库。
@@ -63,7 +61,7 @@ class UrlImportYoutubeProbe {
 ///
 /// 参数（必填、http(s)、类型、未知参数）在进实现之前由 [OpArgs.parse] 按
 /// [UrlImportOps] 的声明校验完，这里不再手写——参数错误的 400 先于下面的模块门 /
-/// 只读门。[kit] 只给撤销用（删条目还在旧路径的 library 域上）。
+/// 只读门。
 List<FushiOp> buildUrlImportOpsFor({
   required OpDescribeKit kit,
   required StreamVideoUrlImporter Function() importer,
@@ -89,8 +87,10 @@ List<FushiOp> buildUrlImportOpsFor({
       availabilityFor: gates.writes,
       handler: (OpArgs args) async {
         final String url = args.requiredText(UrlImportOps.importUrl);
+        Map<String, Object?>? creation;
         final StreamVideoUrlImport imported = await importer().importUrl(
           url,
+          onCreated: (Map<String, Object?> receipt) => creation = receipt,
           subtitleUrl: args.text(UrlImportOps.importSubtitleUrl),
           referer: args.text(UrlImportOps.importReferer),
           userAgent: args.text(UrlImportOps.importUserAgent),
@@ -104,6 +104,7 @@ List<FushiOp> buildUrlImportOpsFor({
           'kind': importUrlKind(url),
           // 同一视频已在库时复用已有条目：false，撤销不删它。
           'created': imported.created,
+          'creation': ?creation,
           // 复用时这次填的字幕 / 请求头并进了那一行的流规格（与原值不同才为 true）。
           'specUpdated': update != null,
           // 撤销用：并进前后的流规格（只在 specUpdated 时出现）。
@@ -111,31 +112,56 @@ List<FushiOp> buildUrlImportOpsFor({
           if (update != null) 'specAfter': update.after,
         };
       },
-      undo: kit.inverseRouteUndo(
-        // 新建的条目撤销 = 删掉它；复用的条目不是这次建的，撤销只还原这次并进的流规格。
-        payloadOf: (CtlCall call, Object? result) =>
-            result is Map && result['created'] == true
-            ? <String, Object?>{'key': result['key']}
-            : result is Map && result['specUpdated'] == true
-            ? <String, Object?>{
-                'specBookUid': result['bookUid'],
-                'specBefore': result['specBefore'],
-                'specAfter': result['specAfter'],
-              }
-            : const <String, Object?>{'key': null},
+      undo: opCustomUndo(
+        ownedFields: const <String>{'bookUid', 'streamSpecJson'},
+        affectedFields: (Map<String, Object?> payload) => <String>{
+          if (payload['key'] is String) 'bookUid',
+          if (payload['specBookUid'] is String) 'streamSpecJson',
+        },
+        payloadOf:
+            (CtlCall call, Map<String, Object?> before, Object? result) =>
+                result is Map && result['created'] == true
+                ? <String, Object?>{
+                    'key': result['key'],
+                    'creation': result['creation'],
+                  }
+                : result is Map && result['specUpdated'] == true
+                ? <String, Object?>{
+                    'specBookUid': result['bookUid'],
+                    'specBefore': result['specBefore'],
+                    'specAfter': result['specAfter'],
+                  }
+                : const <String, Object?>{'key': null},
         describe: (Map<String, Object?> p) => '${p['key'] ?? p['specBookUid']}',
-        inverse: (Map<String, Object?> payload) async {
+        restore: ConditionalRestore((
+          Map<String, Object?> payload,
+          Set<String> ownedFields,
+        ) async {
           final Object? key = payload['key'];
           if (key is String && key.isNotEmpty) {
-            return kit.callRoute(
-              'DELETE',
-              '/api/admin/library/items/:key',
-              params: <String, String>{'key': key},
-              body: const <String, Object?>{'confirm': true},
+            const String prefix = 'video:';
+            if (!key.startsWith(prefix) || !ownedFields.contains('bookUid')) {
+              return const OpUndoOutcome.superseded('无效的视频登记凭据');
+            }
+            final bool restored = await importer().revertCreationIfCurrent(
+              key.substring(prefix.length),
+              payload['creation'],
             );
+            return restored
+                ? const OpUndoOutcome.done()
+                : OpUndoOutcome.superseded(
+                    '无法确认该视频仍是本次新建且未观看、未改动的条目，请在视频库核对 $key',
+                  );
           }
           final Object? specUid = payload['specBookUid'];
-          if (specUid is! String || specUid.isEmpty) return null;
+          if (specUid is! String || specUid.isEmpty) {
+            return const OpUndoOutcome.done();
+          }
+          if (!ownedFields.contains('streamSpecJson') ||
+              !payload.containsKey('specBefore') ||
+              !payload.containsKey('specAfter')) {
+            return const OpUndoOutcome.superseded('缺少流规格快照');
+          }
           final bool reverted = await importer().revertSpecUpdate(specUid, (
             before: payload['specBefore'] as String?,
             after: payload['specAfter'] as String?,
@@ -144,8 +170,8 @@ List<FushiOp> buildUrlImportOpsFor({
             // 与「条目已被删掉」同一口径：交给撤销记 superseded。
             throw CtlFailure.notFound('流规格已被删除或之后又被改过：$specUid');
           }
-          return null;
-        },
+          return const OpUndoOutcome.done();
+        }),
       ),
     ),
   ];

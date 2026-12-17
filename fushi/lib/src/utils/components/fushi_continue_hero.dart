@@ -139,7 +139,7 @@ class FushiContinueHero extends StatelessWidget {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool eink = isEinkTheme(context);
-    final bool apple = isGlassDesign(context) && !eink;
+    final bool apple = usesAppleContentLayer(context);
     final Color accent = eink
         ? cs.onSurface
         : (apple ? appleColorsOf(context).accent : tokens.surfaces.primary);
@@ -957,7 +957,7 @@ class FushiContinueStillCard extends StatelessWidget {
     // 文字压在底部暗渐变上，深浅主题一律用浅色字；眉标取固定色调的浅主色
     // （Apple 取系统强调色，墨水屏纯白），与 [FushiContinueHero] 同一套分派。
     final bool eink = isEinkTheme(context);
-    final bool apple = isGlassDesign(context) && !eink;
+    final bool apple = usesAppleContentLayer(context);
     // Apple（TV app「接着看」卡）：压在暗渐变上的眉标是深色档 secondaryLabel、
     // 进度是白（深色档 label）配 systemFill 轨道——不在照片上铺强调色。
     final FushiAppleColors? onImage = apple ? appleDarkColorsOf(context) : null;
@@ -1349,7 +1349,7 @@ class _StillMaterial extends StatelessWidget {
   /// 卡内裁切区里的光层：扫光 + 跟指针的镜面高光。Apple（[isGlassDesign]）
   /// 不画——Apple 的卡片只有按压缩放与悬停轻微抬升（用户 2026-11-24）。
   static List<Widget> layers(BuildContext context, bool lifted) =>
-      isGlassDesign(context)
+      usesAppleContentLayer(context)
       ? const <Widget>[]
       : <Widget>[
           IgnorePointer(child: ShelfCoverSheen(active: lifted)),
@@ -1373,7 +1373,7 @@ class _StillMaterial extends StatelessWidget {
     );
     // Apple：不跟指针 3D 倾斜，按下轻压（[FushiPressScale]），悬停抬升由外层
     // [FushiHoverLift] 给；M3E 照旧倾斜。
-    if (isGlassDesign(context)) return FushiPressScale(child: surface);
+    if (usesAppleContentLayer(context)) return FushiPressScale(child: surface);
     return FushiTilt(child: surface);
   }
 }

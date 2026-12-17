@@ -21,6 +21,8 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
+    show OverlayChromeWheelForwarder;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 import 'package:fushi/src/focus/page_scroll_registry.dart';
@@ -346,7 +348,7 @@ class FushiMastheadHeader extends StatelessWidget {
   final List<Widget> actions;
   final FushiMastheadBadgeBuilder? badge;
 
-  /// 页名下一行（设置的当前分组名）。
+  /// 页名下一行。
   final Widget? subtitle;
 
   /// 页名行下方整行（页签 / 搜索框 / 筛选条）。挂在
@@ -1077,11 +1079,16 @@ class _FushiMastheadFrameState extends State<FushiMastheadFrame>
         ? _buildApple(context)
         : _buildM3e(context);
     final ScrollController? primary = _primary;
-    if (primary == null) return page;
+    // 页头浮在正文上、不在正文滚动区的命中路径上：停在页头上的滚轮转给正文。
+    final Widget wheel = OverlayChromeWheelForwarder(
+      controller: primary,
+      child: page,
+    );
+    if (primary == null) return wheel;
     return PrimaryScrollController(
       controller: primary,
       automaticallyInheritForPlatforms: TargetPlatform.values.toSet(),
-      child: page,
+      child: wheel,
     );
   }
 

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
+import 'support/ankidroid_channel_fakes.dart';
 
 /// TODO-1298 端到端守卫：老 note-type 的 {book-cover} Picture 字段在视频制卡时也产 GIF。
 ///
@@ -267,7 +268,7 @@ void main() {
               case 'addNote':
                 final args = Map<String, dynamic>.from(call.arguments as Map);
                 addedFieldArrays.add(List<String>.from(args['fields'] as List));
-                return true;
+                return ankiDroidAddNoteReply(1);
               default:
                 fail('Unexpected AnkiDroid channel call: ${call.method}');
             }
@@ -314,6 +315,9 @@ void main() {
 }
 
 class _RecordingAnkiConnectService extends AnkiConnectService {
+  /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   _RecordingAnkiConnectService({
     String host = 'localhost',
     Set<String>? existingMedia,

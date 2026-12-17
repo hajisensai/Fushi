@@ -211,6 +211,11 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
       present,
       peerToLocalBookKey: await _db.getPeerToLocalBookKeys(),
     );
+    // 旧版复核记录仅作迁移下限，新版不再推进这个标量。
+    final String reviewDimension = deletionReviewDimension(_scope);
+    final Map<String, int> reviewed = await _db.getSyncBaselinesForDimension(
+      reviewDimension,
+    );
     int baseline = await repo.getDeletionTombstonesBaselineMs(_scope);
     if (baseline > nextBaseline) baseline = nextBaseline;
 
@@ -224,6 +229,13 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
       if (c.direction != DeletionPropagationDirection.deleteLocal) continue;
       final int? at = remoteTombstones[c.mediaType]?[c.itemKey];
       if (at == null || at <= baseline) continue;
+      final String asset = deletionReviewAsset(c.mediaType, c.itemKey);
+      if ((reviewed[asset] ?? 0) >= at) continue;
+      report.deletionReviews.add((
+        dimension: reviewDimension,
+        asset: asset,
+        version: at,
+      ));
       report.deletionCandidates.add(c);
       report.noteDeletionHighWater(_scope, at);
     }
@@ -239,9 +251,21 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
   /// `remotePublishedAt`**——那是云通道 `__tombstones__` 的账，互联去标它会让同时配了云
   /// 备份的设备永远跳过这条、只连云的第三台设备再也收不到这次删除。
   ///
+  /// 每条墓碑对这台 host 的推送进度记在 [DeletionPushLedger] 里，四个显式状态：
+  /// * 未发 → host 支持回执就记「待回包」（带操作 ID 与 host 时钟上限）再发，
+  ///   否则记「结果不明」再发；拿到回包记「已确认」。先落状态再发，崩溃或回包
+  ///   丢失也留得下这次派发。
+  /// * 待回包 → 同一个操作 ID 和上限原样重发，host 按回执去重。
+  /// * 结果不明 → 不原样重发（host 无从去重，会误删删后重新入库的同键条目），
+  ///   按证据终结（[resolveUnacknowledged]）：host 墓碑里有这条 → 已确认；host
+  ///   现在支持回执 → 带回执重发；两样都没有 → 留着不动、**不阻塞**别的删除，经
+  ///   [_notePeerGapLive] 记一条「对端版本过旧」，host 升级或墓碑出现后自动了结。
+  ///
+  /// 没终结的操作（待回包 / 结果不明）每轮都再看一次，不论它的墓碑落在基线窗口
+  /// 哪一侧：基线只决定「哪些墓碑是新闻」。
+  ///
   /// 两类失败区别对待：
-  /// * **异常**（网络 / host 5xx）→ 不推进基线，下轮整批重试。这类失败通常是整体性的
-  ///   （断网），整批重试正是想要的；DELETE 端点幂等，重推已成功的无害。
+  /// * **异常**（网络 / host 5xx）→ 本轮记错，不推进整批基线。
   /// * **host 不支持**（视频 DELETE 端点 404/405）→ 经 [_notePeerGapLive] 记一条（每轮
   ///   至多一条：对端版本过旧 / 对端不支持，拍板 other-sync-peer-version-errors）但
   ///   **不**阻塞基线。能力缺失不是暂时性故障，为它永久卡住基线会让书 / 有声书的
@@ -257,22 +281,103 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
     // 时钟回拨钳制：基线晚于本轮取的 now 时按 now 算，否则一次回拨会把窗口永久关死。
     if (baseline > nextBaseline) baseline = nextBaseline;
 
-    final List<SyncDeletionTombstoneRow> rows = await _db
-        .getSyncDeletionTombstones();
+    final List<({SyncDeletionTombstoneRow row, SyncTombstoneKind kind})>
+    pushable = <({SyncDeletionTombstoneRow row, SyncTombstoneKind kind})>[
+      for (final SyncDeletionTombstoneRow row
+          in await _db.getSyncDeletionTombstones())
+        // 晚于 nextBaseline 的（本地时钟超前写出的未来戳）留到下轮，否则推进基线
+        // 会把它一并盖掉、这条删除就此蒸发。未知 kind = 比本端新的版本写的墓碑，
+        // 本端不认识就别猜着删（前向兼容）。
+        if (row.deletedAt <= nextBaseline)
+          if (SyncTombstoneKind.tryParse(row.mediaType)
+              case final SyncTombstoneKind kind
+              when _hasInterconnectDeletionChannel(kind))
+            (row: row, kind: kind),
+    ];
+    if (pushable.isEmpty) {
+      await repo.setDeletionTombstonesPushBaselineMs(nextBaseline);
+      return;
+    }
+
     bool retryable = false;
-    for (final SyncDeletionTombstoneRow row in rows) {
-      // 窗口两端都要卡：晚于 nextBaseline 的（本地时钟超前写出的未来戳）留到下轮，
-      // 否则推进基线会把它一并盖掉、这条删除就此蒸发。
-      if (row.deletedAt <= baseline || row.deletedAt > nextBaseline) continue;
-      final SyncTombstoneKind? kind = SyncTombstoneKind.tryParse(row.mediaType);
-      // 未知 kind = 比本端新的版本写的墓碑，本端不认识就别猜着删（前向兼容）。
-      if (kind == null) continue;
-      if (!_hasInterconnectDeletionChannel(kind)) continue;
+    // 本轮至多各问一次；只在真有要发 / 要核对的操作时才问。host 钉点与推送账本
+    // 也只取一次，但在逐条的 try 里取：取不到时每条照常记错、本轮不推进基线，
+    // 消费一侧照做（失败不变成「这一段正常结束」）。
+    Future<({InterconnectHostPin target, DeletionPushLedger ledger})>? session;
+    Future<int?>? receiptClock;
+    Future<Set<(String, String)>?>? hostTombstones;
+    for (final (:SyncDeletionTombstoneRow row, :SyncTombstoneKind kind)
+        in pushable) {
+      final String operationId = DeletionPushLedger.operationIdOf(
+        deviceId,
+        row,
+      );
       try {
-        final bool supported = await _pushOneDeletionLive(
-          backend,
-          kind,
-          row.itemKey,
+        final (:InterconnectHostPin target, :DeletionPushLedger ledger) =
+            await (session ??= _openDeletionPush(backend));
+        if (row.deletedAt <= baseline && !ledger.isOpen(operationId)) continue;
+        DeletionPushState state = ledger.stateOf(operationId);
+        if (state is DeletionPushConfirmed) continue;
+        final int? clock = await (receiptClock ??= backend.deletionReceiptClock(
+          target,
+        ));
+        // 待回包的操作遇上不发回执的 host（降级 / 换了实现）：那个操作 ID 没人去重，
+        // 与「结果不明」是同一件事，走同一条终结路径。
+        if (state is DeletionPushPending && clock == null) {
+          state = const DeletionPushUnacknowledged();
+          await ledger.mark(operationId, state, deletedAt: row.deletedAt);
+        }
+        if (state is DeletionPushUnacknowledged) {
+          final Set<(String, String)>? onHost = await (hostTombstones ??=
+              _hostDeletionTombstoneKeys(backend));
+          switch (resolveUnacknowledged(
+            hostHasTombstone:
+                onHost?.contains((row.mediaType, row.itemKey)) ?? false,
+            hostIssuesReceipts: clock != null,
+          )) {
+            case UnacknowledgedDeletionStep.confirm:
+              await ledger.mark(
+                operationId,
+                const DeletionPushConfirmed(),
+                deletedAt: row.deletedAt,
+              );
+              continue;
+            case UnacknowledgedDeletionStep.park:
+              await _notePeerGapLive(
+                report,
+                backend,
+                SyncPeerGapDimension.deletionReceipts,
+              );
+              continue;
+            case UnacknowledgedDeletionStep.resendWithReceipt:
+              state = const DeletionPushUnsent();
+          }
+        }
+        final PeerDeleteOperation? operation = switch (state) {
+          DeletionPushPending(:final int hostCutoff) => PeerDeleteOperation(
+            operationId,
+            hostCutoff,
+          ),
+          _ => clock == null ? null : PeerDeleteOperation(operationId, clock),
+        };
+        if (state is! DeletionPushPending) {
+          await ledger.mark(
+            operationId,
+            operation == null
+                ? const DeletionPushUnacknowledged()
+                : DeletionPushPending(operation.cutoff),
+            deletedAt: row.deletedAt,
+          );
+        }
+        final bool supported = await backend.dispatchPeerDeletion(
+          target,
+          operation,
+          () => _pushOneDeletionLive(backend, kind, row.itemKey),
+        );
+        await ledger.mark(
+          operationId,
+          const DeletionPushConfirmed(),
+          deletedAt: row.deletedAt,
         );
         // 只有视频会报「不支持」（[_pushOneDeletionLive]）。
         if (!supported) {
@@ -294,6 +399,28 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
     if (!retryable) {
       await repo.setDeletionTombstonesPushBaselineMs(nextBaseline);
     }
+  }
+
+  /// 这一轮删除推送的对象（host 钉点）与它的推送账本。
+  Future<({InterconnectHostPin target, DeletionPushLedger ledger})>
+  _openDeletionPush(InterconnectSyncBackend backend) async {
+    final InterconnectHostPin target = (await backend.liveHostScope()).pin;
+    return (
+      target: target,
+      ledger: await DeletionPushLedger.load(_db, target.tag),
+    );
+  }
+
+  /// host 此刻的删除墓碑键 `(mediaType, itemKey)`；host 没有墓碑端点 → null。
+  /// 只用来核对「结果不明」的删除推送：host 重新入库一条时会清掉它自己的墓碑，
+  /// 所以墓碑在 = 这条现在就是删除状态，不必比两台设备的时钟。
+  Future<Set<(String, String)>?> _hostDeletionTombstoneKeys(
+    InterconnectSyncBackend backend,
+  ) async {
+    final List<({String mediaType, String itemKey, int deletedAt})>? remote =
+        await backend.getRemoteDeletionTombstones();
+    if (remote == null) return null;
+    return <(String, String)>{for (final r in remote) (r.mediaType, r.itemKey)};
   }
 
   /// 该 kind 在互联 live 通道上有没有删除端点。

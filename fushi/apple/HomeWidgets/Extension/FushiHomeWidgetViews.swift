@@ -31,7 +31,7 @@ struct FushiSrsView: View {
   var body: some View {
     if let snapshot = entry.snapshot, let srs = snapshot.srs {
       if srs.enabled && snapshot.moduleEnabled("srs") {
-        content(srs: srs).widgetURL(FushiLinks.review.fushiURL)
+        content(srs: srs).widgetURL(snapshot.tapURL(FushiLinks.review))
       } else {
         // 复习去向是 Anki / 没开内置复习：Fushi 这边没有计数（两个 provider 的数永不混）。
         VStack(spacing: 6) {
@@ -39,7 +39,7 @@ struct FushiSrsView: View {
           Text(entry.profileLabel("srsOff"))
             .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         }
-        .widgetURL(FushiLinks.cardSettings.fushiURL)
+        .widgetURL(snapshot.tapURL(FushiLinks.cardSettings))
       }
     } else {
       FushiEmptyState(snapshot: entry.snapshot)
@@ -223,7 +223,7 @@ struct FushiStudyView: View {
           small(snapshot: snapshot, streak: streak)
         #endif
       }
-      .widgetURL(FushiLinks.stats.fushiURL)
+      .widgetURL(snapshot.tapURL(FushiLinks.stats))
     } else {
       FushiEmptyState(snapshot: entry.snapshot)
     }

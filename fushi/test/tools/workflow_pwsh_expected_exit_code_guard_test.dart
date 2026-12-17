@@ -1,8 +1,8 @@
-// tests-for-changes: .github/workflows/**
-
 import 'dart:io';
 
 import 'package:test/test.dart';
+
+import '../helpers/workflow_yaml.dart' show ciYamlFile, ciYamlFiles;
 
 /// 守卫：PowerShell 步骤里**有意期待非零退出码**的原生命令，步骤末尾必须显式 `exit 0`。
 ///
@@ -61,13 +61,11 @@ jobs:
   test('期待非零退出码的 PowerShell run 块以显式 exit 0 收尾', () {
     final List<String> offenders = <String>[];
     int checked = 0;
-    for (final FileSystemEntity entity in workflows.listSync()) {
-      if (entity is! File) continue;
-      if (!entity.path.endsWith('.yml') && !entity.path.endsWith('.yaml')) {
-        continue;
-      }
-      final String name = entity.uri.pathSegments.last;
-      for (final _RunBlock block in _runBlocks(entity.readAsStringSync())) {
+    // CI YAML 的唯一枚举入口：composite action 里的 pwsh 步骤经同一个包装执行。
+    for (final String name in ciYamlFiles()) {
+      for (final _RunBlock block in _runBlocks(
+        ciYamlFile(name).readAsStringSync(),
+      )) {
         if (!_expectsNonZeroExit(block)) continue;
         checked++;
         if (!_endsWithExitZero(block)) {

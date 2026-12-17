@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/workflow_yaml.dart';
+
 /// BUG-1481 守卫：**发布通道必须按产品族分开**。
 ///
 /// 改名过渡期两个产品从同一个 GitHub 仓库发版——桥包 `app.hibiki.reader`（bridge 分支）
@@ -196,14 +198,14 @@ void main() {
       for (final List<String> parts in workflows) {
         final File file = File(p.join(repoRoot.path, p.joinAll(parts)));
         expect(file.existsSync(), isTrue, reason: '${file.path} 不存在');
-        final String body = file.readAsStringSync();
+        final String body = workflowRuns(parts.last);
 
         // 同样只解析赋值右值，绕开注释。
         for (final RegExpMatch m in RegExp(
-          r'ROLLING_DEBUG_TAG=(\S+)',
+          r'ROLLING_DEBUG_TAG=\S+',
         ).allMatches(body)) {
           assignments++;
-          final String tag = m.group(1)!;
+          final String tag = m[0]!.substring('ROLLING_DEBUG_TAG='.length);
           expect(
             tag.contains('fushi'),
             isTrue,

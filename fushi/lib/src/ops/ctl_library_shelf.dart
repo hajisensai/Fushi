@@ -22,6 +22,8 @@ import 'package:drift/native.dart' show SqliteException;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/collections/collection_asset_reclaim.dart'
+    show dropMissingCollectionAssetRefs;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 
 import 'package:fushi/src/media/collections/add_to_collection_dialog.dart'
@@ -56,6 +58,41 @@ const int _kSqliteConstraintUnique = 2067;
 
 /// 书签章内进度的满分（与阅读器 `_addBookmarkAtCurrentPosition` 同口径：0–10000）。
 const int kLibraryCtlBookmarkFractionScale = 10000;
+
+/// 操作面（控制通道 / CLI / AI）能点名的合集 id：只有已落库的合集（正整数，
+/// `library.collection.list` 给的那些）。
+///
+/// 视频库把媒体服务器目录按剧名叠加出来的临时分组以**负 id** 出现（BUG-5601），那是本
+/// 进程的会话句柄：换一代库 / 重启后同一个负数指的是别的剧或什么都不是，没有哪条操作
+/// 会把它列出来，也就不能写进撤销凭据（操作记录是持久化数据）。库层的读写入口认负 id
+/// （写之前先物化成真合集），操作面若放它进来，得到的是一笔「先物化、再改」的写入——
+/// 物化本身撤不回去，移空后的撤销只能报失败。所以在入口就拒：合集域每个按 id 取合集
+/// 的入口（[LibraryCtlShelf] 与 `ctl_collection_routes.dart`）都经这里。
+int persistedCollectionCtlId(Object? raw) {
+  final int? id = raw is int ? raw : int.tryParse('${raw ?? ''}');
+  if (id == null || id <= 0) {
+    throw CtlFailure.badRequest(
+      '合集 id 必须是正整数（library.collection.list 给的 id；媒体服务器的剧名分组'
+      '还没存成合集时没有 id）：$raw',
+    );
+  }
+  return id;
+}
+
+/// [LibraryCtlShelf.reviveEmptiedCollection] 的结果。
+enum CollectionRevival {
+  /// 合集按原 id 找回来了，挂在它身上的一切都在。
+  restored,
+
+  /// 找回来了，但它自有的封面 / 附加图文件已被回收，那几条引用清掉了。
+  restoredWithoutAssets,
+
+  /// 现状已变（同名合集已在、这个名字之后被明确删除过、原 id 被占用）：没动。
+  superseded,
+
+  /// 凭据读不懂（缺字段 / 版本不对）：没动。
+  unreadable,
+}
 
 class LibraryCtlShelf {
   LibraryCtlShelf({
@@ -229,6 +266,7 @@ class LibraryCtlShelf {
   // ── 合集 ─────────────────────────────────────────────────────────────
 
   Future<MediaCollectionRow> _requireCollection(int id) async {
+    persistedCollectionCtlId(id);
     final MediaCollectionRow? row = await _db.getMediaCollectionById(id);
     // 上锁（未解锁）的合集对控制通道 / AI 就像不存在：不列、不给详情、不让改。
     if (row == null || (await MediaVisibility.load(_db)).hidesCollection(id)) {
@@ -395,6 +433,23 @@ class LibraryCtlShelf {
     return _collectionJson(renamed, (await _db.getCollectionItems(id)).length);
   }
 
+  /// 在调用方事务内核对真实成员（包括未展示的成员）、标签和封面。
+  Future<bool> removeCreatedCollection(
+    int id,
+    String? name,
+    String? type,
+  ) async {
+    final MediaCollectionRow current = await _requireCollection(id);
+    if (name != current.name ||
+        type != current.collectionType ||
+        current.coverPath != null ||
+        (await _db.getCollectionItems(id)).isNotEmpty ||
+        (await _db.getTagsForCollection(id)).isNotEmpty) {
+      return false;
+    }
+    return await _db.deleteMediaCollection(id) == 1;
+  }
+
   /// 删合集：只删合集与成员引用（连同合集自有封面文件），绝不删条目本身（与合集
   /// 详情页「删除合集」默认选项一致）。
   Future<Map<String, Object?>> deleteCollection(int id) async {
@@ -500,6 +555,94 @@ class LibraryCtlShelf {
       'collectionDeleted': await _db.getMediaCollectionById(id) == null,
       'results': results,
     };
+  }
+
+  /// 移出成员可能把合集移空，移空的合集随最后一个成员自删（合集行、合集标签、作品图谱
+  /// 连接、刮削资料等挂在合集 id 上的一切）。撤销要把它原样找回来，所以在移出**之前**、
+  /// 同一个写事务里记下它：身份快照（[FushiDatabase.captureMediaCollectionSnapshot]，
+  /// 与整理器撤销同一份实现）加全部成员行（含未展示的；按现有顺序）。合集不存在返回
+  /// null。返回值可直接 `jsonEncode`，交 [reviveEmptiedCollection]。
+  Future<Map<String, Object?>?> captureCollectionForRevival(int id) async {
+    final Map<String, Object?>? identity = await _db
+        .captureMediaCollectionSnapshot(id);
+    if (identity == null) return null;
+    return <String, Object?>{
+      'identity': identity,
+      'members': <Map<String, Object?>>[
+        for (final MediaCollectionItemRow row in await _db.getCollectionItems(
+          id,
+        ))
+          <String, Object?>{
+            't': row.mediaType,
+            'k': row.entryKey,
+            if (row.pinnedByUser) 'pinned': true,
+          },
+      ],
+    };
+  }
+
+  /// 按 [captureCollectionForRevival] 的凭据把移空自删的合集找回来（在调用方的写事务
+  /// 里）：按原 id 插回合集行与挂在它身上的一切，成员按原顺序、原「用户钉住」标记放
+  /// 回去（同时清掉移出时写的成员墓碑），不改合集所有权（`origin` 回到移出之前）。
+  /// [withMembers] 为 false 时只找回空合集（撤销「加成员」：加之前它就是空的）。
+  ///
+  /// 现状已经不是「这个合集不在了」就不动（[CollectionRevival.superseded]）：同名同类
+  /// 合集已经在（用户或同步重建了）、这个名字之后被明确删除过（合集级删除墓碑，例如
+  /// 对端删了它）、原 id 已被占用。凭据读不懂是 [CollectionRevival.unreadable]。合集
+  /// 自有封面 / 附加图的文件在移空后可能已被回收：指向不存在文件的引用清掉，回报
+  /// [CollectionRevival.restoredWithoutAssets]。
+  Future<CollectionRevival> reviveEmptiedCollection(
+    Object? credential, {
+    bool withMembers = true,
+  }) async {
+    if (credential is! Map) return CollectionRevival.unreadable;
+    final Object? identity = credential['identity'];
+    final Object? members = credential['members'];
+    if (identity is! Map || members is! List) {
+      return CollectionRevival.unreadable;
+    }
+    final Object? row = identity['row'];
+    if (row is! Map) return CollectionRevival.unreadable;
+    final Object? id = row['id'];
+    final Object? name = row['name'];
+    final Object? type = row['collection_type'];
+    if (id is! int || name is! String || type is! String) {
+      return CollectionRevival.unreadable;
+    }
+    if (await _db.getMediaCollectionById(id) != null ||
+        await _db.getMediaCollectionByNaturalKey(name, type) != null ||
+        await _db.hasCollectionDeletionTombstone(name, type)) {
+      return CollectionRevival.superseded;
+    }
+    final int? revived = await _db.restoreMediaCollectionSnapshot(
+      identity.cast<String, Object?>(),
+    );
+    if (revived == null) return CollectionRevival.unreadable;
+    if (revived != id) return CollectionRevival.superseded;
+    if (withMembers) {
+      for (final Object? member in members) {
+        if (member is! Map ||
+            member['t'] is! String ||
+            member['k'] is! String) {
+          return CollectionRevival.unreadable;
+        }
+        await _db.addToCollectionRaw(
+          id,
+          member['t'] as String,
+          member['k'] as String,
+          userIntent: false,
+          pinnedByUser: member['pinned'] == true,
+        );
+      }
+    }
+    final MediaCollectionRow before = (await _db.getMediaCollectionById(id))!;
+    final int imagesBefore = (await _db.getMediaImagesForCollection(id)).length;
+    await dropMissingCollectionAssetRefs(_db, id);
+    final MediaCollectionRow after = (await _db.getMediaCollectionById(id))!;
+    final int imagesAfter = (await _db.getMediaImagesForCollection(id)).length;
+    return before.coverPath != after.coverPath || imagesBefore != imagesAfter
+        ? CollectionRevival.restoredWithoutAssets
+        : CollectionRevival.restored;
   }
 
   // ── 标签 ─────────────────────────────────────────────────────────────
@@ -616,6 +759,7 @@ class LibraryCtlShelf {
     final List<Map<String, Object?>> results = <Map<String, Object?>>[];
     for (final String name in tags) {
       BookTagRow? tag = await findTag(name);
+      final bool created = tag == null;
       if (tag == null) {
         if (!create) {
           results.add(<String, Object?>{
@@ -632,7 +776,13 @@ class LibraryCtlShelf {
         continue;
       }
       await addTagToHost(_db, tag.id, media: ref, collectionId: collectionId);
-      results.add(<String, Object?>{'tag': tag.name, 'status': 'added'});
+      results.add(<String, Object?>{
+        'tag': tag.name,
+        'id': tag.id,
+        'created': created,
+        'color': formatLibraryCtlColor(tag.colorValue),
+        'status': 'added',
+      });
     }
     return <String, Object?>{
       if (results.any((Map<String, Object?> r) => r['status'] == 'missing'))
@@ -666,7 +816,11 @@ class LibraryCtlShelf {
         media: ref,
         collectionId: collectionId,
       );
-      results.add(<String, Object?>{'tag': tag.name, 'status': 'removed'});
+      results.add(<String, Object?>{
+        'tag': tag.name,
+        'id': tag.id,
+        'status': 'removed',
+      });
     }
     return <String, Object?>{
       'target': key?.wire ?? 'collection:$collectionId',
@@ -812,6 +966,23 @@ class LibraryCtlShelf {
         format,
       ),
     };
+  }
+
+  Future<bool> removeCreatedBookmark(
+    int id,
+    Map<String, Object?> expected,
+  ) async {
+    final BookmarkRow? row = await (_db.select(
+      _db.bookmarks,
+    )..where(($BookmarksTable t) => t.id.equals(id))).getSingleOrNull();
+    if (row == null ||
+        row.label != expected['label'] ||
+        row.createdAt != expected['createdAt'] ||
+        row.sectionIndex + 1 != (expected['chapter'] ?? expected['page'])) {
+      return false;
+    }
+    await BookmarkRepository(_db).removeBookmarkById(id);
+    return true;
   }
 
   Future<Map<String, Object?>> removeBookmark(int id) async {
@@ -1021,11 +1192,22 @@ class LibraryCtlShelf {
           'key': key.wire,
           'completed': completed,
           'positionMs': after?.lastPositionMs ?? 0,
+          'completedAt': after?.completedAt?.millisecondsSinceEpoch,
         };
       case LibraryCtlStore.game:
         throw const CtlFailure.rejected('游戏的游玩状态请用 game 命令设置');
     }
-    return <String, Object?>{'key': key.wire, 'completed': completed};
+    final String bookKey = key.store == LibraryCtlStore.book
+        ? key.id
+        : (await _requireSrt(key)).bookKey;
+    final EpubBookRow? after = await _db.getEpubBook(bookKey);
+    return <String, Object?>{
+      'key': key.wire,
+      'completed': completed,
+      'bookKey': bookKey,
+      'completedAt': after?.completedAt?.millisecondsSinceEpoch,
+      'completedStampAt': after?.completedStampAt,
+    };
   }
 }
 

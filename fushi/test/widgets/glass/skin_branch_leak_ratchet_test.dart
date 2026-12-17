@@ -35,7 +35,8 @@ import '../../helpers/source_guard.dart';
 // - 契约枚举的值：实现 `FushiSkinStyle` 的枚举（`SettingsKitStyle` …），它的值
 //   （`X.apple` / `X.material`，含 `.apple` 简写）在枚举声明体之外被引用，就是
 //   `skin == X.apple` 判皮肤（BUG-5866）。唯一放行 `fushiStyleBySkin` /
-//   `fushiStyleBySkinTheme` 的 `material:` / `apple:` 构造回调——那是选择点本身
+//   `fushiStyleByContentSkin` / `fushiStyleBySkinTheme` 的 `material:` / `apple:`
+//   构造回调——那是选择点本身
 //   （[skinContractEnumValueReads]）。
 // - 皮肤旗名的布尔：`bool` 字段 / 形参 / 局部变量、返回 `bool` 的函数与方法，名字
 //   去掉动词前缀与版式后缀后只剩皮肤旗词（`apple`、`glass`、`isApple`、
@@ -268,9 +269,11 @@ List<SkinRead> skinContractFlagReads(MaskedSources sources) {
 }
 
 /// 按设计系统选契约实现的函数：它们的 `material:` / `apple:` 构造回调就是选择点，
-/// 回调里写契约枚举值是本分。
+/// 回调里写契约枚举值是本分。`fushiStyleByContentSkin` 是内容层（列表 / 首页）的
+/// 选择点，判据 `usesAppleContentLayer` 读 `FushiGlassTheme`，同样在种子闭包里。
 const Set<String> _contractSelectors = <String>{
   'fushiStyleBySkin',
+  'fushiStyleByContentSkin',
   'fushiStyleBySkinTheme',
 };
 

@@ -5,7 +5,11 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:fushi/src/models/app_model.dart'
-    show dictionaryLookupProvider, dictionaryMaintenanceProvider;
+    show
+        dictionaryLookupProvider,
+        dictionaryMaintenanceProvider,
+        dictionaryRepositoryProvider,
+        preferencesRepositoryProvider;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart'
     show
@@ -22,6 +26,7 @@ import 'package:path/path.dart' as path;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/media/types/dictionary_media_type.dart';
 import 'package:fushi/src/pages/base_page.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_dictionary_settings.dart';
 import 'package:fushi/src/pages/implementations/dictionary_dialog_delete_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_dialog_import_page.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
@@ -1005,6 +1010,8 @@ class _DictionaryDialogPageState extends BasePageState {
       _buildFormatUpgradeRow(),
       // BUG-5489：有已登记却找不到 / 读不到文件的词典时的横幅；全都正常时零高度。
       _buildFileHealthBanner(),
+      // 上一次安装的日志没能自动收尾：给出原因与重试；没有待处理的恢复时零高度。
+      _buildInstallRecoveryBanner(),
       if (_hasAnyRows) _buildCategorySelector(),
       // 「来源」条：每台有目录的服务器一张卡片（状态 / 本数 / 用于查词 / 刷新），
       // 取代以前列表底部的按 host 提示。
@@ -2265,6 +2272,52 @@ class _DictionaryDialogPageState extends BasePageState {
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _buildInstallRecoveryBanner() {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    return ValueListenableBuilder<Object?>(
+      valueListenable: ref
+          .watch(dictionaryRepositoryProvider)
+          .installRecoveryFailure,
+      builder: (BuildContext context, Object? failure, Widget? _) =>
+          FushiAnimatedSize(
+            duration: context.fushiMotion.spatialDefault.duration,
+            curve: context.fushiMotion.spatialDefault.curve,
+            alignment: Alignment.topCenter,
+            child: failure == null
+                ? const SizedBox(width: double.infinity)
+                : Padding(
+                    padding: EdgeInsets.only(
+                      bottom: tokens.spacing.gap + tokens.spacing.gap / 2,
+                    ),
+                    child: FushiInlineNotice(
+                      key: const ValueKey<String>(
+                        'dict-install-recovery-banner',
+                      ),
+                      severity: FushiNoticeSeverity.error,
+                      message: t.dict_install_recovery_banner(
+                        reason: '$failure',
+                      ),
+                      actions: <Widget>[
+                        FushiTextButton(
+                          key: const ValueKey<String>(
+                            'dict-install-recovery-retry',
+                          ),
+                          onPressed: () => unawaited(
+                            ref
+                                .read(dictionaryRepositoryProvider)
+                                .retryDictionaryInstallRecovery(
+                                  appModel.dictionaryResourceDirectory,
+                                ),
+                          ),
+                          child: Text(t.dict_install_recovery_retry),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
     );
   }
 
@@ -3669,6 +3722,17 @@ class _DictionaryDialogPageState extends BasePageState {
             ],
       serverCopySection: _buildServerCopySection(dictionary),
       transferSection: _buildTransferSection(dictionary),
+      // 翻阅（spec 2026-12-10-mdx-browse-mode D17）：隐藏前缀 + 按竖排显示。
+      browseSection: Padding(
+        padding: EdgeInsets.only(
+          top: FushiDesignTokens.of(context).spacing.gap,
+        ),
+        child: DictBrowseDictionarySettingsSection(
+          key: ValueKey<String>('dict-browse-settings-${dictionary.name}'),
+          dictionaryName: dictionary.name,
+          prefs: ref.read(preferencesRepositoryProvider),
+        ),
+      ),
       fileIssue: _fileIssueOf(dictionary),
       onReimport: () => _reimportDictionary(dictionary),
       restoreHosts: _restoreHostsFor(dictionary),

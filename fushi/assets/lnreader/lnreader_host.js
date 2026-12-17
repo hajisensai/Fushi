@@ -28,8 +28,8 @@
       fetch: function (request) {
         return host.callHandler('fushiLnFetch', request);
       },
-      persistStorage: function (pluginId, data) {
-        return host.callHandler('fushiLnStorage', { id: pluginId, data: data });
+      persistStorage: function (pluginId, generation, data) {
+        return host.callHandler('fushiLnStorage', { id: pluginId, generation: generation, data: data });
       },
     };
   }
@@ -187,11 +187,15 @@
 
   // ── @libs/storage（每插件一份，同步读写，写后异步落 Dart） ─────────────────
 
-  function createStorage(pluginId, seed) {
+  // 卸载不会取消插件已发出的异步任务。旧闭包不能再发布它持有的整份快照。
+  var storageOwners = new Map();
+
+  function createStorage(pluginId, owner, seed) {
     var data = seed && typeof seed === 'object' ? seed : {};
     function persist() {
+      if (storageOwners.get(pluginId) !== owner) return;
       try {
-        var pending = bridge().persistStorage(pluginId, data);
+        var pending = bridge().persistStorage(pluginId, owner.generation, data);
         if (pending && pending.catch) pending.catch(function () {});
       } catch (_) {}
     }
@@ -235,7 +239,7 @@
 
   // ── require ───────────────────────────────────────────────────────────────
 
-  function makeRequire(pluginId, storageSeed, fetchLib) {
+  function makeRequire(pluginId, owner, storageSeed, fetchLib) {
     var storageModule = null;
     var modules = {
       cheerio: libs.cheerio,
@@ -255,7 +259,7 @@
     };
     return function require(name) {
       if (name === '@libs/storage') {
-        if (!storageModule) storageModule = createStorage(pluginId, storageSeed);
+        if (!storageModule) storageModule = createStorage(pluginId, owner, storageSeed);
         return storageModule;
       }
       if (Object.prototype.hasOwnProperty.call(modules, name)) return modules[name];
@@ -473,7 +477,7 @@
 
   var api = {
     /** 装载插件源码；返回插件自报的元数据。重复装载同 id 即替换。 */
-    load: function (id, code, storageSeed) {
+    load: function (id, code, storageSeed, generation) {
       var module = { exports: {} };
       // 插件里裸调的 `fetch`：LNReader app 跑在 React Native 里，全局 fetch 是原生
       // 网络、没有 CORS，少数插件（ixdzs8 / daotekno / rainofsnow 等）就直接用它。
@@ -486,7 +490,9 @@
         String(code) + '\n;return module.exports.default || exports.default;',
       );
       var fetchLib = createFetchLib(id);
-      var plugin = factory(makeRequire(id, storageSeed, fetchLib), module, module.exports, fetchLib.fetchApi);
+      var owner = { generation: generation };
+      storageOwners.set(id, owner);
+      var plugin = factory(makeRequire(id, owner, storageSeed, fetchLib), module, module.exports, fetchLib.fetchApi);
       if (!plugin || typeof plugin.popularNovels !== 'function') {
         throw new Error('Not an LNReader plugin: ' + id);
       }
@@ -496,6 +502,7 @@
     },
 
     unload: function (id) {
+      storageOwners.delete(id);
       delete plugins[id];
       return true;
     },

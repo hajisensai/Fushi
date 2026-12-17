@@ -23,7 +23,10 @@ void main() {
     });
     // 其它结果不带这个字段（popup.js 对缺字段与 false 同解）。
     expect(
-      const MinePopupResult(ankiConnect: true, noteId: 3).toJson(),
+      const MinePopupResult(
+        ankiConnect: true,
+        note: AnkiNoteHandle(collection: 'test', noteId: 3),
+      ).toJson(),
       isNot(contains('queued')),
     );
   });

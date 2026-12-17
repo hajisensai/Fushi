@@ -385,6 +385,10 @@ class MusicScrapeService {
       return const MusicScrapeOutcome(status: MusicScrapeStatus.error);
     }
     final String? albumUid = track.albumUid;
+    if (albumUid != null &&
+        await db.isMediaLocked(TagHostKind.musicAlbum, albumUid)) {
+      return const MusicScrapeOutcome(status: MusicScrapeStatus.error);
+    }
     final MusicAlbumRow? album = albumUid == null
         ? null
         : await db.getMusicAlbum(albumUid);
@@ -516,9 +520,10 @@ class MusicScrapeService {
   }) async {
     final MusicLibraryScrapeReport report = MusicLibraryScrapeReport();
     report.dlsite = await dlsite.scrapeLibrary(cancelled: cancelled);
-    final List<MusicTrackRow> todo = await db.listMusicTracksNeedingScrape(
+    final Set<String> locked = await db.lockedEntryKeys(TagHostKind.musicAlbum);
+    final List<MusicTrackRow> todo = (await db.listMusicTracksNeedingScrape(
       olderThanVersion: kMusicScraperVersion,
-    );
+    )).where((MusicTrackRow row) => !locked.contains(row.albumUid)).toList();
     report.total = todo.length;
     // 整次刮库一组 provider（BUG-5611）：每首新建一组会把各自的 HTTP 响应缓存一起
     // 丢掉，同专辑的 CAA 封面索引 / VGMdb 查询就每首重发一遍。

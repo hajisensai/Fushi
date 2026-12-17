@@ -222,9 +222,28 @@ impl Scanner {
                 return;
             }
         };
+        self.expand_entries(dir, entries);
+    }
+
+    // 没拿到条目名时只能把父目录报告为未完整枚举；已知名字的错误只影响该路径。
+    fn expand_entries(
+        &mut self,
+        dir: &Path,
+        entries: impl Iterator<Item = std::io::Result<fs::DirEntry>>,
+    ) {
         let mut files: Vec<PathBuf> = Vec::new();
         let mut subdirs: Vec<PathBuf> = Vec::new();
-        for entry in entries.flatten() {
+        for entry in entries {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(e) => {
+                    self.pending.push_back(Item::Error {
+                        path: dir.to_path_buf(),
+                        message: e.to_string(),
+                    });
+                    continue;
+                }
+            };
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             if name.starts_with('.') {
@@ -234,8 +253,19 @@ impl Scanner {
                 Ok(t) if t.is_dir() => subdirs.push(path),
                 Ok(t) if t.is_file() => files.push(path),
                 // 符号链接：跟随到文件（目录链接不跟，避免环）。
-                Ok(t) if t.is_symlink() && path.is_file() => files.push(path),
-                _ => {}
+                Ok(t) if t.is_symlink() => match fs::metadata(&path) {
+                    Ok(meta) if meta.is_file() => files.push(path),
+                    Ok(_) => {}
+                    Err(e) => self.pending.push_back(Item::Error {
+                        path,
+                        message: e.to_string(),
+                    }),
+                },
+                Err(e) => self.pending.push_back(Item::Error {
+                    path,
+                    message: e.to_string(),
+                }),
+                Ok(_) => {}
             }
         }
         files.sort();
@@ -780,6 +810,19 @@ pub(crate) fn cue_track_record(
 #[cfg(test)]
 mod tests {
     use super::canonical_track_path_str;
+
+    #[test]
+    fn unreadable_entry_reports_incomplete_directory() {
+        let mut scanner = super::Scanner::open(".", true).unwrap();
+        let dir = std::path::Path::new("Music/Album");
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        scanner.expand_entries(dir, std::iter::once(Err(denied)));
+        let item = scanner.pending.pop_front().unwrap();
+        assert!(matches!(
+            scanner.process(item).as_slice(),
+            [super::Record::Error { path, .. }] if path == "Music/Album"
+        ));
+    }
 
     #[test]
     fn credits_split_combined_artist_fields_into_one_uid_per_person() {

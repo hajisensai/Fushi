@@ -76,6 +76,95 @@ class _Asset extends ModelAsset {
 }
 
 void main() {
+  test('安装版本在实际写入口推进，旧撤销不会取消新任务', () async {
+    final ModelAssetManager manager = ModelAssetManager();
+    final _Asset asset = _Asset('ocr:undo');
+    int? recorded;
+    await manager
+        .versionOf(asset.id)
+        .capture(
+          () async {
+            expect(manager.start(asset), isTrue);
+          },
+          (int version) {
+            recorded = version;
+          },
+        );
+    await manager.cancel(asset.id);
+    expect(manager.start(asset), isTrue);
+    expect(
+      await manager.versionOf(asset.id).restore(recorded!, () async {
+        await manager.cancel(asset.id);
+        return true;
+      }),
+      isNull,
+    );
+    expect(manager.isInstalling(asset.id), isTrue);
+    await manager.cancel(asset.id);
+  });
+
+  test('撤销收尾期间同目录的下载排在撤销之后起飞（命令不丢），其他模型照常', () async {
+    final ModelAssetManager manager = ModelAssetManager();
+    final _Asset asset = _Asset('ocr:undo');
+    final _Asset other = _Asset('ocr:independent');
+    final Completer<void> held = Completer<void>();
+    final Completer<void> release = Completer<void>();
+    final int version = manager.versionOf(asset.id).revision;
+    final Future<bool?> restore = manager.versionOf(asset.id).restore(
+      version,
+      () async {
+        held.complete();
+        await release.future;
+        return true;
+      },
+    );
+    await held.future;
+    // 接下命令，但撤销占着这份目录时不起飞。
+    expect(manager.start(asset), isTrue);
+    await pumpEventQueue();
+    expect(manager.isInstalling(asset.id), isFalse);
+    expect(manager.start(other), isTrue);
+    expect(manager.isInstalling(other.id), isTrue);
+    release.complete();
+    expect(await restore, isTrue);
+    await pumpEventQueue();
+    // 撤销结束后排队的下载起飞；已在装时再点不另起。
+    expect(manager.isInstalling(asset.id), isTrue);
+    expect(manager.start(asset), isFalse);
+    await manager.cancel(asset.id);
+    await manager.cancel(other.id);
+  });
+
+  test('撤销收尾期间用户点取消：排在撤销之后执行，下载确实停下', () async {
+    final ModelAssetManager manager = ModelAssetManager();
+    final _Asset asset = _Asset('ocr:cancel-queued');
+    expect(manager.start(asset), isTrue);
+    await pumpEventQueue();
+    final Completer<void> held = Completer<void>();
+    final Completer<void> release = Completer<void>();
+    final Future<bool?> restore = manager.versionOf(asset.id).restore(
+      manager.versionOf(asset.id).revision,
+      () async {
+        held.complete();
+        await release.future;
+        return true;
+      },
+    );
+    await held.future;
+    bool cancelled = false;
+    final Future<void> cancel = manager
+        .cancel(asset.id)
+        .then((_) => cancelled = true);
+    await pumpEventQueue();
+    expect(cancelled, isFalse, reason: '撤销占用中，取消排队');
+    expect(manager.isInstalling(asset.id), isTrue);
+    release.complete();
+    expect(await restore, isTrue);
+    await cancel;
+    expect(cancelled, isTrue);
+    expect(manager.isInstalling(asset.id), isFalse);
+  });
+
   test('同一资产已在装时再 ensure 不另起写者，只挂上去；监听方取消不停安装', () async {
     final ModelAssetManager m = ModelAssetManager();
     final _Asset a = _Asset('asr:p');

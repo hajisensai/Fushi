@@ -25,6 +25,8 @@ on:
   pull_request:
     branches: ['main', 'develop']
     paths:
+      - 'rust-toolchain.toml'
+      - '.github/actions/setup-fushi-rust/**'
       - 'native/fushi_fsrs/**'
       # verify_abi.sh 的期望集取自绑定包 lib/ 下全部 NativeFn 声明（native_crates.py abi-inputs fushi_fsrs）。
       - 'packages/fushi_srs/lib/**'
@@ -44,6 +46,8 @@ on:
   push:
     branches: ['develop']
     paths:
+      - 'rust-toolchain.toml'
+      - '.github/actions/setup-fushi-rust/**'
       - 'native/fushi_fsrs/**'
       # verify_abi.sh 的期望集取自绑定包 lib/ 下全部 NativeFn 声明（native_crates.py abi-inputs fushi_fsrs）。
       - 'packages/fushi_srs/lib/**'
@@ -71,12 +75,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      # 工具链钉法与 native-p2p-gate.yml 一致（Rust 1.95.0、cargo-ndk 4.1.2）。
       - name: Set up Rust (fushi_fsrs, Android targets)
         if: ${{ success() }}
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        id: rust
+        uses: ./.github/actions/setup-fushi-rust
         with:
-          toolchain: '1.95.0'
           targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
       - name: Cache Rust build (fushi_fsrs)
         if: ${{ success() }}
@@ -88,7 +91,7 @@ jobs:
         if: ${{ success() }}
         uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
         with:
-          tool: cargo-ndk@4.1.2
+          tool: cargo-ndk@${{ steps.rust.outputs.cargo_ndk }}
       - name: Build fushi_fsrs Android .so (arm64-v8a, armeabi-v7a, x86_64)
         if: ${{ success() }}
         shell: bash
@@ -157,9 +160,7 @@ jobs:
       - name: Set up Rust (fushi_fsrs)
         if: ${{ success() }}
         id: rust
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        with:
-          toolchain: '1.95.0'
+        uses: ./.github/actions/setup-fushi-rust
       - name: Cache Rust build (fushi_fsrs tests)
         if: ${{ success() }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

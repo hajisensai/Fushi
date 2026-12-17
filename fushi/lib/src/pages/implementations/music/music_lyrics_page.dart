@@ -184,6 +184,7 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
     show coverColorSchemeCache;
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 part 'music_lyrics_controller_lookup.part.dart';
 part 'music_lyrics_page_apple.part.dart';
 
@@ -336,6 +337,22 @@ List<FushiRubySpan> musicLyricsRubySpans(
     );
   }
   return spans;
+}
+
+/// 全行歌词制卡：时间窗去掉了两端空白，先核对音节与正文，再平移原文注音。
+List<FushiRubySpan> musicLyricSentenceRubySpans(
+  List<LyricSyllable> syllables,
+  String sentence,
+) {
+  final String source = syllables.map((LyricSyllable s) => s.text).join();
+  if (source.trim() != sentence || sentence.isEmpty) {
+    return const <FushiRubySpan>[];
+  }
+  return musicLyricsRubySpans(
+    syllables,
+    source.length - source.trimLeft().length,
+    termLength: sentence.length,
+  );
 }
 
 /// 截一段音频（制卡句子音频）。生产 = ffmpeg（[TtsChannel.extractAudioSegment]）；widget
@@ -1084,6 +1101,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   ModuleId? get lookupHostModule => ModuleId.music;
 
   @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.other;
+
+  @override
   ({String? bookKey, String? title})? get lookupBookIdentity {
     final MusicPlayItem? item = _engine.current;
     if (item == null) return null;
@@ -1171,8 +1191,13 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         index,
         trackDurationMs: trackDurationMs,
       );
+      final String sentence = w?.text ?? t.lines[index].text.trim();
       return MiningDraftSentence(
-        sentence: w?.text ?? t.lines[index].text.trim(),
+        sentence: sentence,
+        rubySpans: musicLyricSentenceRubySpans(
+          t.lines[index].syllables,
+          sentence,
+        ),
         audioRange: w == null ? null : _musicLineRange(w),
       );
     }
@@ -1311,15 +1336,15 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// 最后一步换成 `updateMinedNote`。BUG-4933：此前落到基类空实现，覆写静默无效。
   @override
   Future<MinePopupResult> onUpdateFromPopup(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => _mineFromPopup(fields, overwriteNoteId: noteId);
+  ) => _mineFromPopup(fields, overwriteNote: note);
 
-  /// [overwriteNoteId] 非空 = 覆写那张卡：不计入制卡统计 / 历史，也不给「撤销」（撤销 =
+  /// [overwriteNote] 非空 = 覆写那张卡：不计入制卡统计 / 历史，也不给「撤销」（撤销 =
   /// 删卡，会把被覆写的旧卡一并删掉）。
   Future<MinePopupResult> _mineFromPopup(
     Map<String, String> fields, {
-    int? overwriteNoteId,
+    AnkiNoteHandle? overwriteNote,
   }) async {
     // 第一个 await 之前把这次制卡用到的状态读齐：排队期间用户可能已经点了别的行。
     final MusicPlayItem? item = _engine.current;
@@ -1336,14 +1361,29 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     final String sentence = window?.text.isNotEmpty ?? false
         ? window!.text
         : (fields['sentence'] ?? '');
+    final MusicLyricLineWindow? current = _lookupWindow;
+    final LyricTimeline? timeline = _timeline;
+    final ({String furigana, String reading}) ruby =
+        current == null ||
+            timeline == null ||
+            window == null ||
+            window.text != sentence
+        ? (furigana: '', reading: '')
+        : _miningDraft.composeRuby(
+            current.text,
+            musicLyricSentenceRubySpans(
+              timeline.lines[current.lineIndex].syllables,
+              current.text,
+            ),
+          );
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     // 落点没有字段要句子音频就不裁（[BaseAnkiRepository.wantsSentenceAudio]，含「不要音频」）；
     // 覆写按被覆写那条笔记自己的类型判。同步启动、下面才 await，不拖后上面读齐的状态快照。
     final Future<bool> wantAudioFuture = repo.wantsSentenceAudio(
       overrides: overrides,
-      into: overwriteNoteId == null
+      into: overwriteNote == null
           ? null
-          : ExistingNoteTarget.note(overwriteNoteId),
+          : ExistingNoteTarget.note(overwriteNote),
     );
     final String rawPayloadJson = jsonEncode(fields);
     appModel.musicHost.musicStudy.noteLearningAction();
@@ -1460,6 +1500,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       final AnkiMiningContext miningContext = AnkiMiningContext(
         sentence: sentence,
         cueSentence: audioPath != null && sentence.isNotEmpty ? sentence : null,
+        sentenceFurigana: ruby.furigana,
+        sentenceReading: ruby.reading,
         documentTitle: item?.title,
         coverPath: cover,
         sentenceAudioPath: audioPath,
@@ -1485,9 +1527,9 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         term: fields['expression'],
         reading: fields['reading'],
       );
-      final MineOutcome outcome = overwriteNoteId != null
+      final MineOutcome outcome = overwriteNote != null
           ? await repo.updateMinedNote(
-              noteId: overwriteNoteId,
+              note: overwriteNote,
               rawPayloadJson: rawPayloadJson,
               context: miningContext,
             )
@@ -1497,7 +1539,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             );
       final described = describeMineOutcome(
         outcome,
-        overwrite: overwriteNoteId != null,
+        overwrite: overwriteNote != null,
       );
       if (described.record && item != null) {
         unawaited(
@@ -1506,7 +1548,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             window: window,
             fields: fields,
             sentence: sentence,
-            noteId: outcome.noteId,
+            note: outcome.note,
           ),
         );
       }
@@ -1525,7 +1567,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           term: fields['expression'],
           reading: fields['reading'],
           // 反馈 JNyykxvuY9：成功带「撤销」；进待发队列带「查看队列」；复习库要升级带「打开复习」。
-          action: overwriteNoteId != null
+          action: overwriteNote != null
               ? null
               : mineResultToastAction(repo, outcome),
         );
@@ -1554,7 +1596,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     required MusicLyricLineWindow? window,
     required Map<String, String> fields,
     required String sentence,
-    required int? noteId,
+    required AnkiNoteHandle? note,
   }) async {
     final FushiDatabase db = appModel.database;
     try {
@@ -1580,7 +1622,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         reading: fields['reading'] ?? '',
         glossary: fields['glossary'] ?? '',
         sentence: sentence,
-        noteId: noteId,
+        note: note,
       );
     } catch (e, stack) {
       ErrorLogService.instance.log('MusicLyricsPage.recordMined', e, stack);
@@ -1907,6 +1949,14 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       context: _themedContext,
       reference: VideoSubtitleStudioReference(
         listenable: _engine,
+        exportSourcePath: () {
+          final MusicPlayItem? current = _engine.current;
+          return current != null &&
+                  current.trackUid == _loadedUid &&
+                  musicLyricsTrackRefOf(current).isLocalFile
+              ? current.path
+              : null;
+        },
         primaryCues: () {
           _refreshStudioCues();
           return _studioPrimary;

@@ -17,6 +17,8 @@ import 'package:test/test.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 
+import '../../helpers/workflow_yaml.dart';
+
 class _RecordingSink implements EngineLogSink {
   final List<String> sources = <String>[];
 
@@ -85,7 +87,9 @@ void main() {
       '.github/workflows/native-torrent-gate.yml',
     ]) {
       test('$workflow 校验 .so 的 C++ 运行时自包含', () {
-        final String code = _stripHashComments(_read(workflow));
+        final String code = _stripHashComments(
+          workflowRuns(workflow.split('/').last),
+        );
         expect(
           code.contains(
             'bash .github/scripts/verify_android_cxx_self_contained.sh "\$so"',

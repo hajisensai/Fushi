@@ -6,6 +6,7 @@ import 'package:test/test.dart';
 import '../../tool/test_flow/ci_workflows.dart';
 import '../../tool/test_flow/unit_status.dart';
 import '../helpers/native_registry.dart' show resolvePython3;
+import '../helpers/workflow_yaml.dart';
 
 /// PR 主门分层（.github/workflows/main.yml 的 plan job）：PR 上默认只跑快门
 /// （analyze + 受影响测试），全量按需 / 合并后跑。这里钉住让这个取舍成立的几条不变量。
@@ -19,6 +20,36 @@ void main() {
       '../.github/workflows/release.yml',
     ).readAsStringSync();
   });
+
+  /// main.yml 的 build job 调复用构建 `_build-android.yml`（mode: pr）：它的步骤按调用处的
+  /// mode 展开（workflow_yaml.dart），不在 main.yml 正文里。
+  List<YamlMap> buildSteps() => workflowDirectSteps('main.yml', 'build');
+  String buildR8() =>
+      buildSteps().singleWhere((YamlMap s) => s['id'] == 'r8')['run'] as String;
+
+  /// 复用构建的原文：R8 门的 `pattern='…'` 在整份文件里只有这一行（下面断言），按原文取
+  /// pattern 与按 main.yml 原文取 plan 的 pattern 同一口径。
+  String androidBuildText() {
+    final String text = File(
+      '../.github/workflows/_build-android.yml',
+    ).readAsStringSync();
+    expect("pattern='".allMatches(text), hasLength(1));
+    return text;
+  }
+
+  /// R8 门的 pattern 正文（不含引号）；同时确认它就是 r8 步骤里那一行。
+  String buildR8Pattern() {
+    final String pattern = RegExp(
+      r"pattern='([^']+)'",
+    ).firstMatch(androidBuildText())![1]!;
+    expect(buildR8(), contains("pattern='$pattern'"));
+    return pattern;
+  }
+
+  /// [step] 在 PR 构建里的选择条件（去掉复用构建自己的 mode 比较）。
+  List<String> buildSelection(YamlMap step) =>
+      ciConditionConjuncts(ciConditionSelection(step['if'] as String?) ?? '')
+        ..remove("inputs.mode == 'pr'");
 
   /// main.yml 里 [jobName] 的步骤 [stepName]（`uses:` 步骤也在内）。
   CiStep stepOf(String jobName, String stepName) {
@@ -136,12 +167,19 @@ void main() {
     RegExp trigger(String name) =>
         RegExp(RegExp(r"pattern='([^']+)'").firstMatch(job(name))![1]!);
     final RegExp plan = trigger('plan');
-    final RegExp r8 = trigger('build');
+    final RegExp r8 = RegExp(buildR8Pattern());
     for (final String dir in <String>['host-test-libs', 'jammy-gcc14']) {
       final String path = '.github/actions/$dir/action.yml';
       expect(plan.hasMatch(path), isTrue, reason: path);
       expect(r8.hasMatch(path), isFalse, reason: path);
-      expect(job('build'), isNot(contains('uses: ./.github/actions/$dir\n')));
+      expect(
+        workflowSteps(
+          'main.yml',
+          'build',
+        ).any((YamlMap s) => s['uses'] == './.github/actions/$dir'),
+        isFalse,
+        reason: dir,
+      );
     }
     for (final String path in <String>[
       '.github/actions/host-test-libs-android/action.yml',
@@ -149,6 +187,7 @@ void main() {
       '.github/actions/native-store-names/names.sh',
       '.github/actions/new-action/action.yml',
       '.github/workflows/main.yml',
+      '.github/workflows/_build-android.yml',
       'tool/native_crates.py',
       'native/crates.json',
       'fushi/android/app/build.gradle',
@@ -165,14 +204,15 @@ void main() {
     // 插件 / pubspec）选测看不全，必须判全量。（Android 的 .so 由同一个门下的 android-native-libs 备，
     // 不再依赖 packages 输出。）
     final List<String> plan = alternatives(job('plan'));
-    final List<String> r8 = alternatives(job('build'));
+    buildR8Pattern(); // 原文里唯一的 pattern 行就是 r8 步骤那一行
+    final List<String> r8 = alternatives(androidBuildText());
     expect(r8.length, greaterThanOrEqualTo(8), reason: 'R8 pattern 解析塌了');
     for (final String alt in r8) {
       expect(plan, contains(alt), reason: 'plan pattern 缺 R8 门的分支 $alt');
     }
     expect(r8, contains(r'native/(?![^/]+/tests/.*[.](rs|cpp)$)'));
     expect(job('plan'), contains(r'grep -m1 -P "$pattern"'));
-    expect(job('build'), contains(r'grep -qP "$pattern"'));
+    expect(buildR8(), contains(r'grep -qP "$pattern"'));
     expect(job('plan'), contains('previous_filename'));
     // 选测看不见影响面的测试基础设施：改了就全量。
     for (final String alt in <String>[
@@ -204,7 +244,18 @@ void main() {
       );
     }
     expect(job('plan'), contains("grep -qE '^packages/'"));
-    expect(stepOf('build', 'Run dart analyze').selection, isNull);
+    final YamlMap call = workflowYaml('main.yml')['jobs']['build'] as YamlMap;
+    expect(
+      call['with']['packages'],
+      r"${{ needs.plan.outputs.packages == 'true' }}",
+    );
+    expect(
+      buildSelection(
+        buildSteps().namedStep('Analyze packages that mount fushi_lints'),
+      ),
+      <String>['inputs.packages'],
+    );
+    expect(buildSelection(buildSteps().namedStep('Run dart analyze')), isEmpty);
     // test/js alone does not trigger the Flutter build. Run it on the
     // existing Node runner, independent of the Dart plan and native jobs.
     const String js = 'Run JS behavior tests (jsdom)';
@@ -212,14 +263,34 @@ void main() {
       'main.yml',
       mainWorkflow,
     ).jobs.singleWhere((CiJob j) => j.id == 'browser-extension');
-    expect(node.condition, isNull);
+    // Only the PR-title / body edits that BUG-6000 skips everywhere.
+    expect(
+      node.condition,
+      r"${{ github.event.action != 'edited' || github.event.changes.base != null }}",
+    );
     expect(node.needs, isEmpty);
     expect(node.sequence.first.inputs['persist-credentials'], 'false');
     final CiStep tests = stepOf(node.id, js);
     expect(tests.selection, isNull);
     expect(tests.script.join('\n'), contains('npm test'));
     expect(job(node.id), contains('working-directory: test/js'));
-    expect(job('build'), isNot(contains(js)));
+    expect(
+      buildSteps().any((YamlMap s) => s['name'] == js),
+      isFalse,
+      reason: 'jsdom 跑在 browser-extension，不进 Flutter 构建',
+    );
+  });
+
+  test('PR 和发布的包测试由本地选测同一份排除表驱动', () {
+    for (final String script in <String>[
+      job('package-tests'),
+      workflowRuns('release.yml', 'tests'),
+    ]) {
+      expect(
+        script,
+        contains(r'skip="$(dart fushi/tool/ci_skipped_packages.dart)"'),
+      );
+    }
   });
 
   test('快门用本地预检同一份选测，且放开 hub 上限', () {
@@ -267,7 +338,7 @@ void main() {
       'lib/src/media/music/lyrics/visualizer/',
       'test/media/music/visualizer/',
       r'pubspec\.lock$',
-      r'\.github/workflows/main\.yml$',
+      r'\.github/workflows/(main|_build-android)\.yml$',
     ]) {
       expect(plan, contains(alt), reason: 'gpu 判定缺路径 $alt');
     }
@@ -293,12 +364,10 @@ void main() {
 
   test('合并后的全量兜底还在：release.yml 在 develop 的 push 上跑 4 片单测', () {
     // 快门选不到只经传递依赖受影响的测试；这条兜底没了，分层就是在裸奔。
-    final String on = releaseWorkflow.substring(
-      releaseWorkflow.indexOf('\non:\n'),
-      releaseWorkflow.indexOf('\nconcurrency:\n'),
-    );
-    expect(on, contains('  push:\n'));
-    expect(on, contains("branches: ['main', 'develop']"));
+    expect(workflowYaml('release.yml')['on']['push']['branches'], <String>[
+      'main',
+      'develop',
+    ]);
     expect(
       releaseWorkflow,
       contains(
@@ -312,28 +381,54 @@ void main() {
   // ruleset 必过的是 commit status gate，托管侧由下面的 gate-status 在它绿后写，docs/agent/rules-detail.md「合并走集成 PR」）。
   // 每个未取消的 run 都要聚合；取消后不能有状态写入。
   group('必过检查 ci-required', () {
+    const String reviewEvent =
+        "github.event.action != 'edited' || github.event.changes.base != null";
+
+    test('BUG-6000 最上层改投 develop 补跑整串，改标题或正文不抢槽、不签发 gate', () {
+      final YamlMap workflow = workflowYaml('main.yml');
+      final YamlMap jobs = workflow['jobs'] as YamlMap;
+      final YamlMap triggers = workflow['on'] as YamlMap;
+      expect(triggers['pull_request']['branches'], ['main', 'develop']);
+      expect(triggers['pull_request']['types'], <String>[
+        'opened',
+        'synchronize',
+        'reopened',
+        'edited',
+      ]);
+      expect(triggers.containsKey('workflow_dispatch'), isTrue);
+      expect(
+        (workflow['concurrency'] as YamlMap)['group'],
+        r"${{ github.workflow }}-${{ github.event.action == 'edited' && github.event.changes.base == null && github.run_id || github.ref }}",
+      );
+      for (final String root in <String>['plan', 'browser-extension']) {
+        expect(jobs[root]['if'], '\${{ $reviewEvent }}', reason: root);
+      }
+      expect(
+        jobs['merge-permission']['if'],
+        "\${{ github.event_name == 'pull_request' && ($reviewEvent) }}",
+      );
+      // 纯改标题时 plan 被跳过，必须没有写状态的机会。
+      expect(jobs['host-test-libs']['needs'], ['plan']);
+      expect(
+        jobs['ci-required']['if'],
+        contains("needs.plan.result == 'success'"),
+      );
+    });
+
     test('main.yml 不挂 workflow 级 paths：每个 PR 都建 run，必过检查不会永远等上报', () {
-      final String on = mainWorkflow.substring(
-        mainWorkflow.indexOf('\non:\n'),
-        mainWorkflow.indexOf('\npermissions:\n'),
-      );
-      final Iterable<String> keys = on
-          .split('\n')
-          .where((String l) => !l.trimLeft().startsWith('#'))
-          .where(
-            (String l) => RegExp(r'^\s*(paths|paths-ignore):').hasMatch(l),
+      final YamlMap triggers = workflowYaml('main.yml')['on'] as YamlMap;
+      for (final YamlMap event in triggers.values.whereType<YamlMap>()) {
+        for (final String key in <String>['paths', 'paths-ignore']) {
+          expect(
+            event.containsKey(key),
+            isFalse,
+            reason:
+                '被 paths 过滤掉的 PR 根本不建 run，ci-required 永远停在等待上报、PR 合不进去；'
+                '输入清单放进 plan 的 FUSHI_PATH_FILTER',
           );
-      expect(
-        keys,
-        isEmpty,
-        reason:
-            '被 paths 过滤掉的 PR 根本不建 run，ci-required 永远停在等待上报、PR 合不进去；'
-            '输入清单放进 plan 的 FUSHI_PATH_FILTER',
-      );
-      expect(
-        on,
-        contains("  pull_request:\n    branches: ['main', 'develop']\n"),
-      );
+        }
+      }
+      expect(triggers['pull_request']['branches'], <String>['main', 'develop']);
     });
 
     test('plan 的 relevant 判定 fail safe，且是 plan 的第一步', () {
@@ -375,25 +470,12 @@ void main() {
     });
 
     test('只在 PR 取消时停止汇总，正常失败时仍汇总并只认 success / skipped', () {
-      final int jobsAt = mainWorkflow.indexOf('\njobs:\n');
-      final List<String> ids = <String>[
-        for (final RegExpMatch m in RegExp(
-          r'^  ([a-z][a-z0-9-]*):$',
-          multiLine: true,
-        ).allMatches(mainWorkflow.substring(jobsAt)))
-          m.group(1)!,
-      ];
+      final YamlMap jobs = workflowYaml('main.yml')['jobs'] as YamlMap;
+      final List<String> ids = jobs.keys.cast<String>().toList();
       expect(ids, contains('ci-required'));
       final String gate = job('ci-required');
-      final RegExpMatch? needs = RegExp(
-        r'^    needs: \[([^\]]*)\]$',
-        multiLine: true,
-      ).firstMatch(gate);
-      expect(needs, isNotNull, reason: 'ci-required 缺 needs: [...]');
-      final Set<String> needed = needs!
-          .group(1)!
-          .split(',')
-          .map((String s) => s.trim())
+      final Set<String> needed = (jobs['ci-required']['needs'] as YamlList)
+          .cast<String>()
           .toSet();
       expect(
         needed,
@@ -509,8 +591,12 @@ void main() {
         'package-tests',
       ]) {
         final CiJob target = wf.jobs.singleWhere((CiJob j) => j.id == id);
+        // 工作区那一份（不带 path）；带 path 的是旁路检出（如旧 PR 头缺 Flutter
+        // 安装器时从 workflow_sha 取 .ci-toolchain），不进工作区、不碰绑定。
         final CiStep checkout = target.sequence.singleWhere(
-          (CiStep step) => step.uses?.startsWith('actions/checkout@') ?? false,
+          (CiStep step) =>
+              (step.uses?.startsWith('actions/checkout@') ?? false) &&
+              step.inputs['path'] == null,
         );
         expect(
           checkout.inputs['ref'],
@@ -533,8 +619,11 @@ void main() {
       () {
         expect(job('build'), contains('    needs: [plan]'));
         expect(
-          job('build'),
-          isNot(contains('uses: ./.github/actions/host-test-libs')),
+          workflowSteps(
+            'main.yml',
+            'build',
+          ).any((YamlMap s) => s['uses'] == './.github/actions/host-test-libs'),
+          isFalse,
         );
         final String pkg = job('package-tests');
         expect(pkg, contains('    needs: [plan, host-test-libs]'));

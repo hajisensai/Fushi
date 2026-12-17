@@ -223,6 +223,11 @@ class _FakeMaintenance extends DictionaryMaintenanceService {
 class _FakeAppModelDict extends Fake implements DictionaryRepository {
   _FakeAppModelDict(this._app);
 
+  @override
+  final ValueNotifier<Object?> installRecoveryFailure = ValueNotifier<Object?>(
+    null,
+  );
+
   final _FakeAppModel _app;
 
   @override

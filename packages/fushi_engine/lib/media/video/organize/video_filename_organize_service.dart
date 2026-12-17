@@ -45,6 +45,7 @@ import 'package:drift/drift.dart' show BooleanExpressionOperators, Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath;
 import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
@@ -349,11 +350,16 @@ class VideoFilenameOrganizeService {
     RoutedTorrentBackend Function()? backendFactory,
     Future<List<VideoDownloadPathMapping>> Function(String backend)?
     pathMappings,
-  }) : _db = database,
+    Future<bool> Function(Directory directory)? directoryIsEmpty,
+  }) : _directoryIsEmpty = directoryIsEmpty ?? _isEmpty,
+       _db = database,
        _backendFactory = backendFactory,
        _pathMappings = pathMappings;
 
   final FushiDatabase _db;
+  final Future<bool> Function(Directory directory) _directoryIsEmpty;
+  static Future<bool> _isEmpty(Directory directory) =>
+      directory.list(followLinks: false).isEmpty;
 
   /// null = 本平台没有下载中心（iOS 商店合规）。
   final RoutedTorrentBackend Function()? _backendFactory;
@@ -668,17 +674,20 @@ class VideoFilenameOrganizeService {
                 ),
           ],
         );
-        await _removeEmptiedDirectories(item, <String>[
-          for (final VideoFilenamePlannedMove m in item.moves) m.move.from,
-        ]);
-        return VideoFilenameItemOutcome(
-          item: item,
-          ok: true,
-          undoMoves: List<VideoFilenamePlannedMove>.unmodifiable(done),
-        );
       } catch (e) {
         error = '$e';
       }
+    }
+    // 事务已提交，后续工作无权再单独回滚磁盘。
+    if (error == null) {
+      await _removeEmptiedDirectories(item, <String>[
+        for (final VideoFilenamePlannedMove m in item.moves) m.move.from,
+      ]);
+      return VideoFilenameItemOutcome(
+        item: item,
+        ok: true,
+        undoMoves: List<VideoFilenamePlannedMove>.unmodifiable(done),
+      );
     }
     // 逆序撤回已做的步骤：失败态 = 这一条什么都没变。
     final List<String> rollbackErrors = <String>[];
@@ -708,13 +717,12 @@ class VideoFilenameOrganizeService {
     if (root == null || vacated.isEmpty) return;
     for (final String dir in emptiedDirectoryCandidates(vacated, root)) {
       final Directory directory = Directory(dir);
-      if (!await directory.exists()) continue;
-      if (!await directory.list(followLinks: false).isEmpty) continue;
       try {
-        await directory.delete();
-      } on FileSystemException {
-        // 空目录删不掉（权限 / 句柄占用）只是留一个空目录，不影响整理结果；
-        // 不能为它把已经成对完成的「磁盘 + 库」整条回滚。
+        if (await directory.exists() && await _directoryIsEmpty(directory)) {
+          await directory.delete();
+        }
+      } on FileSystemException catch (error, stack) {
+        engineLog.log('VideoFilenameOrganize.cleanup', error, stack);
       }
     }
   }

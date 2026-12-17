@@ -15,18 +15,31 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 
 final ColorScheme _scheme = ColorScheme.fromSeed(seedColor: Colors.teal);
 
+/// [m3eContent]：列表行 / 分组格 / 行首件 / 滑动底属于内容层（`usesAppleContentLayer`，
+/// 2026-12-15 用户）——Fushi 设计（非玻璃、非墨水屏）也走 Apple 实现，M3E 实现只剩
+/// 墨水屏与读不到 Fushi 主题扩展的主题。墨水屏会把色调与形变一起压平，验不了 M3E
+/// 实现本身，所以 M3E 内容层的用例去掉 [FushiGlassTheme] 扩展（判据文档写明的
+/// M3E 回落）来测。
 Future<void> _pump(
   WidgetTester tester,
   Widget child, {
   bool glass = false,
   bool reduceMotion = false,
+  bool m3eContent = false,
 }) async {
-  final ThemeData theme = buildFushiThemeData(
+  ThemeData theme = buildFushiThemeData(
     scheme: _scheme,
     textTheme: Typography.material2021().black,
     glass: glass ? FushiGlassMaterial.premium : FushiGlassMaterial.off,
     glassDesign: glass,
   );
+  if (m3eContent) {
+    theme = theme.copyWith(
+      extensions: theme.extensions.values.where(
+        (ThemeExtension<dynamic> e) => e is! FushiGlassTheme,
+      ),
+    );
+  }
   await tester.pumpWidget(
     MaterialApp(
       theme: theme,
@@ -223,30 +236,32 @@ void main() {
         .descendant(of: card(i), matching: find.byType(AnimatedContainer))
         .first;
 
-    testWidgets('组首尾外侧大圆角、中间小圆角、行间 2px', (WidgetTester tester) async {
-      await _pump(tester, group());
+    // 2026-12-15 用户：全应用的列表都是 inset grouped（Cupertino 列表）——M3E 实现
+    // （墨水屏）同样只有组首两上角 / 组尾两下角是大圆角，中间方角、行间无缝。
+    testWidgets('组首尾外侧大圆角、中间方角、行间无缝', (WidgetTester tester) async {
+      await _pump(tester, group(), m3eContent: true);
       expect(_cardRadius(tester, card(0)).topLeft.x, 24);
-      expect(_cardRadius(tester, card(0)).bottomLeft.x, 4);
-      expect(_cardRadius(tester, card(1)).topLeft.x, 4);
+      expect(_cardRadius(tester, card(0)).bottomLeft.x, 0);
+      expect(_cardRadius(tester, card(1)).topLeft.x, 0);
       expect(_cardRadius(tester, card(2)).bottomRight.x, 24);
       final double gap =
           tester.getTopLeft(surface(1)).dy -
           tester.getBottomLeft(surface(0)).dy;
-      expect(gap, closeTo(2, 0.01));
+      expect(gap, closeTo(0, 0.01));
     });
 
     testWidgets('选中项 secondaryContainer 底，内侧角弹到 16', (
       WidgetTester tester,
     ) async {
-      await _pump(tester, group(selected: 1));
+      await _pump(tester, group(selected: 1), m3eContent: true);
       final ShapeDecoration d = _cardDecoration(tester, card(1));
       expect(d.color, _scheme.secondaryContainer);
       expect(_cardRadius(tester, card(1)).topLeft.x, FushiM3eShape.listActive);
-      expect(_cardRadius(tester, card(0)).bottomLeft.x, 4);
+      expect(_cardRadius(tester, card(0)).bottomLeft.x, 0);
     });
 
-    testWidgets('悬停时内侧角形变到 12，移开回到 4', (WidgetTester tester) async {
-      await _pump(tester, group(onTap: () {}));
+    testWidgets('悬停时内侧角形变到 12，移开回到方角', (WidgetTester tester) async {
+      await _pump(tester, group(onTap: () {}), m3eContent: true);
       final TestGesture mouse = await tester.createGesture(
         kind: PointerDeviceKind.mouse,
       );
@@ -258,17 +273,38 @@ void main() {
       );
       await mouse.moveTo(const Offset(-50, -50));
       await tester.pumpAndSettle();
-      expect(_cardRadius(tester, card(1)).topLeft.x, closeTo(4, 0.5));
+      expect(_cardRadius(tester, card(1)).topLeft.x, closeTo(0, 0.5));
       await mouse.removePointer();
     });
 
     testWidgets('减弱动态效果下选中形变瞬间到位（不建弹簧动画）', (WidgetTester tester) async {
-      await _pump(tester, group(selected: 2), reduceMotion: true);
+      await _pump(
+        tester,
+        group(selected: 2),
+        reduceMotion: true,
+        m3eContent: true,
+      );
       expect(_cardRadius(tester, card(2)).topLeft.x, FushiM3eShape.listActive);
     });
 
     testWidgets('Apple：inset grouped，行间无缝', (WidgetTester tester) async {
       await _pump(tester, group(), glass: true);
+      final double gap =
+          tester.getTopLeft(card(1)).dy - tester.getBottomLeft(card(0)).dy;
+      expect(gap, closeTo(0, 0.01));
+    });
+
+    testWidgets('Fushi 设计（非玻璃）：分组格同样是 Apple 实色分组面', (
+      WidgetTester tester,
+    ) async {
+      await _pump(tester, group());
+      expect(
+        find.descendant(
+          of: card(0),
+          matching: find.byType(FushiAppleGroupSurface),
+        ),
+        findsOneWidget,
+      );
       final double gap =
           tester.getTopLeft(card(1)).dy - tester.getBottomLeft(card(0)).dy;
       expect(gap, closeTo(0, 0.01));
@@ -292,11 +328,16 @@ void main() {
             as BorderRadius;
 
     testWidgets('未选中 12、选中 16（corner-large）', (WidgetTester tester) async {
-      await _pump(tester, FushiListItem(title: const Text('a'), onTap: () {}));
+      await _pump(
+        tester,
+        FushiListItem(title: const Text('a'), onTap: () {}),
+        m3eContent: true,
+      );
       expect(highlight(tester).topLeft.x, kFushiMd3RowRadius);
       await _pump(
         tester,
         FushiListItem(title: const Text('a'), selected: true, onTap: () {}),
+        m3eContent: true,
       );
       expect(highlight(tester).topLeft.x, FushiM3eShape.listActive);
     });
@@ -320,12 +361,24 @@ void main() {
             ),
           ],
         ),
+        m3eContent: true,
       );
       // 行外恒有 1px 透明描边（选中不跳高），所以绝对高 = 档位 + 2；量档差。
       double h(int k) => tester.getSize(find.byKey(ValueKey<int>(k))).height;
       expect(h(1), 56 + 2);
       expect(h(2) - h(1), 16);
       expect(h(3) - h(2), 16);
+    });
+
+    testWidgets('Fushi 设计（非玻璃）：是 Apple 实色行', (WidgetTester tester) async {
+      await _pump(tester, FushiListItem(title: const Text('a'), onTap: () {}));
+      expect(
+        find.descendant(
+          of: find.byType(FushiListItem),
+          matching: find.byType(FushiAppleRow),
+        ),
+        findsOneWidget,
+      );
     });
   });
 
@@ -346,6 +399,7 @@ void main() {
             ),
           ],
         ),
+        m3eContent: true,
       );
       final Finder circle = find.byKey(const ValueKey<String>('c'));
       expect(tester.getSize(circle), const Size(40, 40));
@@ -391,21 +445,29 @@ void main() {
       expect(rect.inflate(0.01).contains(bounds.bottomRight), isTrue);
     });
 
-    testWidgets('Apple：强调色圆角方块', (WidgetTester tester) async {
-      await _pump(tester, const FushiListLeadingIcon(Icons.book), glass: true);
-      final DecoratedBox box = tester.widget<DecoratedBox>(
-        find.descendant(
-          of: find.byType(FushiListLeadingIcon),
-          matching: find.byType(DecoratedBox),
-        ),
-      );
-      final ShapeDecoration d = box.decoration as ShapeDecoration;
-      expect(d.shape, isA<RoundedSuperellipseBorder>());
-      final BuildContext context = tester.element(
-        find.byType(FushiListLeadingIcon),
-      );
-      expect(d.color, appleColorsOf(context).accent);
-    });
+    for (final bool glass in <bool>[true, false]) {
+      testWidgets(glass ? 'Apple：强调色圆角方块' : 'Fushi 设计（非玻璃）：同样是强调色圆角方块', (
+        WidgetTester tester,
+      ) async {
+        await _pump(
+          tester,
+          const FushiListLeadingIcon(Icons.book),
+          glass: glass,
+        );
+        final DecoratedBox box = tester.widget<DecoratedBox>(
+          find.descendant(
+            of: find.byType(FushiListLeadingIcon),
+            matching: find.byType(DecoratedBox),
+          ),
+        );
+        final ShapeDecoration d = box.decoration as ShapeDecoration;
+        expect(d.shape, isA<RoundedSuperellipseBorder>());
+        final BuildContext context = tester.element(
+          find.byType(FushiListLeadingIcon),
+        );
+        expect(d.color, appleColorsOf(context).accent);
+      });
+    }
   });
 
   testWidgets('FushiSwipeActionBackground：删除 = errorContainer 圆角底', (
@@ -421,6 +483,7 @@ void main() {
           destructive: true,
         ),
       ),
+      m3eContent: true,
     );
     final DecoratedBox box = tester.widget<DecoratedBox>(
       find

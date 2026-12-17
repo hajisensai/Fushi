@@ -123,6 +123,7 @@ private fun ankiLaunchAction(context: Context, packageName: String): Action? {
 }
 
 /** Action for a "review" entry given the snapshot's provider; null = no sensible action. */
+@Composable
 internal fun reviewAction(context: Context, s: WidgetSnapshot?): Action = when (s?.srsProvider) {
     "fushi" -> openLink(context, WidgetLinks.SRS)
     "anki" -> ankiLaunchAction(context, s.ankiPackage.ifEmpty { AnkiDroidTarget.resolve(context)?.packageName.orEmpty() })

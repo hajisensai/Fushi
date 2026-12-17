@@ -11,15 +11,20 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi/src/media/privacy/media_backup_dialog.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart';
+
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/import/archive_password_prompt.dart';
 import 'package:fushi/src/media/privacy/media_lock_dialogs.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi_core/fushi_core.dart' show SourceLibraryKind;
 
 SettingsSection buildMediaPrivacySection() => SettingsSection(
   id: 'general.section.media_privacy',
@@ -85,6 +90,37 @@ SettingsSection buildMediaPrivacySection() => SettingsSection(
         ),
       ),
     ),
+    for (final bool restore in <bool>[false, true])
+      SettingsActionItem(
+        id: restore
+            ? 'general.media_backup_restore'
+            : 'general.media_backup_create',
+        visible: (_) => isDesktopPlatform,
+        title: restore ? t.media_backup_restore : t.media_backup_create,
+        subtitle: restore
+            ? t.media_backup_restore_hint
+            : t.media_backup_create_hint,
+        icon: restore ? FushiIcons.importFile : FushiIcons.lock,
+        cli: const SettingsCliAction.unsupported(
+          'Requires local password entry and file selection.',
+        ),
+        onTap: (SettingsContext c) => unawaited(
+          runMediaBackup(
+            context: c.context,
+            db: c.appModel.database,
+            storage: c.appModel,
+            restore: restore,
+            addLockedMusicFolder: (String root) async =>
+                (await addLocalFolderAsSource(
+                  db: c.appModel.database,
+                  transcribeAudiobook: null,
+                  kind: SourceLibraryKind.music,
+                  path: root,
+                  locked: true,
+                )).sourceId,
+          ),
+        ),
+      ),
     SettingsActionItem(
       id: 'general.archive_passwords_clear',
       title: t.settings_archive_passwords_clear,

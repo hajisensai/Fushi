@@ -9,6 +9,8 @@ import 'package:drift/native.dart';
 import 'package:fushi_audio/fushi_audio_core.dart' show AudiobookStorage;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/managed_file_keeper.dart';
+import 'package:fushi_engine/media/video/video_local_files.dart'
+    show localVideoFileCandidates;
 import 'package:fushi_engine/storage/storage_ledger_view.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -179,6 +181,14 @@ void main() {
     final File ep1 = await write(support, 'imported_videos/p/0/ep1.mp4');
     final File ep2 = await write(documents, 'inbox_imports/video/b2/ep2.mp4');
     final File own = await write(tmp.path, 'user/own.mp4');
+    for (final String batch in <String>['b1', 'b2']) {
+      await write(
+        documents,
+        'inbox_imports/video/$batch/$kInboxBatchImportedMarker',
+      );
+    }
+    expect(localVideoFileCandidates(videoPath: inbox.path), isEmpty);
+    expect(localVideoFileCandidates(videoPath: picked.path), isEmpty);
     Future<void> row(
       String uid,
       String path, {
@@ -200,9 +210,9 @@ void main() {
     );
     await keeper.runPass();
     expect(await state('imported_videos/v1/0/a.mp4'), 'live');
-    expect(await state('inbox_imports/video/b1/b.mp4'), 'live');
+    expect(await state('inbox_imports/video/b1'), 'live');
     expect(await state('imported_videos/p/0/ep1.mp4'), 'live');
-    expect(await state('inbox_imports/video/b2/ep2.mp4'), 'live');
+    expect(await state('inbox_imports/video/b2'), 'live');
 
     await db.customStatement('DELETE FROM video_books');
     await keeper.runPass();
@@ -216,6 +226,7 @@ void main() {
 
   test('视频副本转交给音乐曲目（纯音频搬进音乐库，BUG-4175）：删视频行后曲目还指着就不删', () async {
     final File audio = await write(documents, 'inbox_imports/video/b1/d.flac');
+    await write(documents, 'inbox_imports/video/b1/$kInboxBatchImportedMarker');
     final String stored = rootRegistry.toStored(audio.path).encode();
     await db.customStatement(
       'INSERT INTO video_books (book_uid, title, video_path) VALUES (?, ?, ?)',
@@ -231,6 +242,114 @@ void main() {
     await keeper.runPass();
     await keeper.reconcile();
     expect(audio.existsSync(), isTrue);
+    await db.customStatement("DELETE FROM music_tracks WHERE track_uid = 't'");
+    await keeper.reconcile();
+    expect(audio.parent.existsSync(), isFalse);
+  });
+
+  group('收件箱整批回收（BUG-5882）', () {
+    const String batch = 'inbox_imports/video/b1';
+    Future<void> addVideo(String uid, File member) async {
+      await db.customStatement(
+        'INSERT INTO video_books (book_uid, title, video_path) VALUES (?, ?, ?)',
+        <Object?>[uid, uid, rootRegistry.toStored(member.path).encode()],
+      );
+    }
+
+    test('主文件与嵌套播放列表共持一个目录，最后一条删除时收掉字幕和完成标记', () async {
+      final File first = await write(documents, '$batch/a.mkv');
+      final File second = await write(documents, '$batch/sub/b.mp4');
+      final File subtitle = await write(documents, '$batch/a.ja.srt');
+      final File marker = await write(
+        documents,
+        '$batch/$kInboxBatchImportedMarker',
+      );
+      await addVideo('first', first);
+      await db.customStatement(
+        'INSERT INTO video_books (book_uid, title, video_path, playlist_json) VALUES (?, ?, ?, ?)',
+        <Object?>[
+          'second',
+          'second',
+          '',
+          jsonEncode(<Map<String, String>>[
+            <String, String>{
+              'path': rootRegistry.toStored(second.path).encode(),
+            },
+          ]),
+        ],
+      );
+      await keeper.runPass();
+      expect(await rows(), <String>['$batch:live']);
+      await db.customStatement(
+        "DELETE FROM video_books WHERE book_uid = 'first'",
+      );
+      await keeper.runPass();
+      expect(first.existsSync(), isTrue);
+      expect(second.existsSync(), isTrue);
+      expect(subtitle.existsSync(), isTrue);
+      expect(marker.existsSync(), isTrue);
+      await db.customStatement(
+        "UPDATE video_books SET cover_path = NULL WHERE book_uid = 'second'",
+      );
+      await keeper.runPass();
+      expect(await state(batch), 'live');
+      await db.customStatement(
+        "DELETE FROM video_books WHERE book_uid = 'second'",
+      );
+      await keeper.runPass();
+      expect(marker.parent.existsSync(), isFalse);
+      expect(await rows(), isEmpty);
+    });
+
+    test('不把域目录、批次目录本身或其他域路径认作视频文件', () async {
+      for (final String rel in <String>[
+        'inbox_imports/video',
+        batch,
+        'inbox_imports/book/b1/a.epub',
+      ]) {
+        await db.customStatement(
+          'INSERT INTO video_books (book_uid, title, video_path) VALUES (?, ?, ?)',
+          <Object?>[rel, rel, 'fushi-root://documents/$rel'],
+        );
+      }
+      await keeper.runPass();
+      expect(await rows(), isEmpty);
+    });
+
+    test('入队后立即删行，未完成扫描的批次仍可续导', () async {
+      final File first = await write(documents, '$batch/a.mp4');
+      final File next = await write(documents, '$batch/b.mp4');
+      await addVideo('first', first);
+      await db.customStatement('DELETE FROM video_books');
+      await keeper.runPass();
+      await keeper.reconcile();
+      expect(first.existsSync(), isTrue);
+      expect(next.existsSync(), isTrue);
+      await addVideo('next', next);
+      await write(documents, '$batch/$kInboxBatchImportedMarker');
+      await keeper.runPass();
+      await db.customStatement('DELETE FROM video_books');
+      await keeper.runPass();
+      expect(first.parent.existsSync(), isFalse);
+    });
+
+    test('旧版文件键在排空前转为批次键，不遗留孤儿也不抢删同批文件', () async {
+      final File old = await write(documents, '$batch/old.mp4');
+      final File other = await write(documents, '$batch/other.mkv');
+      await write(documents, '$batch/$kInboxBatchImportedMarker');
+      await addVideo('other', other);
+      await db.customStatement('DELETE FROM managed_file_intake');
+      await db.customStatement(
+        'INSERT INTO managed_files (root_id,rel_path,area_id,is_dir,state,state_since,created_at) '
+        "VALUES ('documents','$batch/old.mp4','inbox_imports',0,'pending_delete',1,1)",
+      );
+      await keeper.runPass();
+      expect(old.existsSync(), isTrue);
+      expect(await rows(), <String>['$batch:live']);
+      await db.customStatement('DELETE FROM video_books');
+      await keeper.runPass();
+      expect(other.parent.existsSync(), isFalse);
+    });
   });
 
   test('同名覆盖：释放之后又被写过的文件作废待删、不删；再跑回收 / 对账也不删', () async {

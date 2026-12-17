@@ -8,7 +8,7 @@ pin="$3"
 libs="$("$py" tool/native_crates.py host-test-libs "$platform")"
 [ -n "$libs" ] || exit 1
 inputs=(native/crates.json tool/native_crates.py tool/native_atomic.ps1
-        .github/actions/host-test-libs .github/actions/native-store-names/names.sh
+        .github/actions/host-test-libs .github/actions/setup-fushi-rust
         .cargo rust-toolchain.toml tool/vendored_binaries.json)
 while IFS=$'\t' read -r crate rest; do
   paths="$("$py" tool/native_crates.py paths "$crate")"

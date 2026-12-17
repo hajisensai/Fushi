@@ -50,7 +50,9 @@ class _SlowRepo implements BaseAnkiRepository {
     await Future<void>.delayed(const Duration(milliseconds: 5));
     final Object? fields = jsonDecode(rawPayloadJson);
     expressions.add((fields! as Map<String, Object?>)['expression']! as String);
-    return MineOutcome.success(noteId: expressions.length);
+    return MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: expressions.length),
+    );
   }
 
   @override
@@ -149,7 +151,9 @@ void main() {
     final int a = await stageOne('走る');
     final int b = await stageOne('跳ぶ');
     final _Repo repo = _Repo(<MineOutcome>[
-      const MineOutcome.success(noteId: 11),
+      const MineOutcome.success(
+        note: AnkiNoteHandle(collection: 'test', noteId: 11),
+      ),
       const MineOutcome(MineResult.duplicate),
     ]);
     final VideoMineCommitSummary summary = await queue.commitAll(
@@ -405,7 +409,7 @@ void main() {
       sectionIndex: 0,
       positionMs: 1000,
       durationMs: 1500,
-      noteId: 11,
+      note: AnkiNoteHandle(collection: 'test', noteId: 11),
     );
     final MinedSentenceRow row =
         (await db.select(db.minedSentences).get()).single;
@@ -438,7 +442,7 @@ void main() {
       sectionIndex: null,
       positionMs: null,
       durationMs: null,
-      noteId: null,
+      note: null,
     );
   });
 

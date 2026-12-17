@@ -9,8 +9,7 @@ description: >-
 # (every host test library, from the registry) and jobs that build the Android app use
 # .github/actions/android-native-libs; neither goes through here.
 #
-# Toolchain: the pin every Rust crate shares, read from
-# .github/actions/native-store-names/names.sh (P2P_RUST). rustup ships on every GitHub-hosted
+# Toolchain: setup-fushi-rust reads the root rust-toolchain.toml. rustup ships on every GitHub-hosted
 # runner, so no dtolnay step. No Swatinem/rust-cache: the crate builds cold in well under a
 # minute, and GitHub's 10 GB cache quota is this repo's bottleneck
 # (fushi/test/build/workflow_cache_quota_guard_test.dart).
@@ -19,23 +18,11 @@ runs:
   steps:
     - name: Install pinned Rust toolchain (fushi_compute)
       id: rust
+      uses: ./.github/actions/setup-fushi-rust
       env:
         FUSHI_CI_EFFECT: none
-      shell: bash
-      run: |
-        set -euo pipefail
-        names=.github/actions/native-store-names/names.sh
-        toolchain="$(sed -n 's/^P2P_RUST=//p' "$names")"
-        if [ -z "$toolchain" ]; then
-          echo "::error title=No Rust pin::$names has no P2P_RUST= line"
-          exit 1
-        fi
-        rustup toolchain install "$toolchain" --profile minimal
-        if [ "$RUNNER_OS" = macOS ]; then rustup target add --toolchain "$toolchain" aarch64-apple-darwin; fi
-        # Step outputs, not GITHUB_ENV: an exported RUSTUP_TOOLCHAIN would override other
-        # crates' rust-toolchain.toml (fushi_anki_sync) in later steps of the same job.
-        echo "toolchain=$toolchain" >> "$GITHUB_OUTPUT"
-        rustup run "$toolchain" cargo --version
+      with:
+        targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
     - name: Build fushi_compute (runner platform)
       if: ${{ success() && runner.os != 'Windows' }}
       shell: bash

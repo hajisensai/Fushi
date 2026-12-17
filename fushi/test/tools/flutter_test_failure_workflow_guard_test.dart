@@ -2,16 +2,14 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 void main() {
   test(
     'CI full Flutter tests use the failure-only wrapper and skip goldens',
     () {
-      final String mainWorkflow = File(
-        '../.github/workflows/main.yml',
-      ).readAsStringSync();
-      final String releaseWorkflow = File(
-        '../.github/workflows/release.yml',
-      ).readAsStringSync();
+      final String mainWorkflow = workflowRuns('main.yml');
+      final String releaseWorkflow = workflowRuns('release.yml');
 
       // Both full-suite runs are file-sharded matrices (the shard count lives in
       // the matrix and the --file-shard denominator; see main.yml unit-tests).
@@ -55,22 +53,24 @@ void main() {
         }
       }
       // 分母取 strategy.job-total，矩阵必须是从 0 起的连续片号，否则有片号永远没人跑。
-      expect(mainWorkflow, contains('shard: [0, 1, 2, 3, 4, 5]'));
-      expect(releaseWorkflow, contains("part: ['0', '1', '2', '3', checks]"));
+      expect(
+        workflowJob('main.yml', 'unit-tests')['strategy']['matrix']['shard'],
+        [0, 1, 2, 3, 4, 5],
+      );
+      expect(
+        workflowJob('release.yml', 'tests')['strategy']['matrix']['part'],
+        ['0', '1', '2', '3', 'checks'],
+      );
       // Coverage was never uploaded or read by anything and roughly doubled the
       // PR suite (130-175 min vs 73 min without it). Re-adding it needs a
       // consumer first.
       expect(mainWorkflow, isNot(contains('--coverage')));
       expect(releaseWorkflow, isNot(contains('--coverage')));
-      expect(
-        mainWorkflow,
-        isNot(contains('run: flutter test --coverage --exclude-tags golden')),
-      );
-      expect(releaseWorkflow, isNot(contains('run: flutter test')));
-      expect(
-        releaseWorkflow,
-        isNot(contains('run: dart run tool/flutter_test_failures.dart\n')),
-      );
+      for (final YamlMap step in allWorkflowSteps('release.yml')) {
+        final String command = (step['run'] as String? ?? '').trim();
+        expect(command, isNot(startsWith('flutter test')));
+        expect(command, isNot('dart run tool/flutter_test_failures.dart'));
+      }
       expect(
         mainWorkflow,
         contains('dart ../../fushi/tool/flutter_test_failures.dart'),

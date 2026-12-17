@@ -146,6 +146,8 @@ void main() {
         'Numpad4',
         'KeyR',
         'Ctrl+KeyZ',
+        'KeyE',
+        'Ctrl+Delete',
         'Ctrl+Equal',
         'Ctrl+NumpadAdd',
         'Ctrl+NumpadSubtract',
@@ -166,6 +168,39 @@ void main() {
       const InputBinding(key: LogicalKeyboardKey.numpad1).serialize(),
       startsWith('#'),
     );
+  });
+
+  test('复习笔记编辑、删除走页面层，删除不占用裸键，附加动作仅供改绑', () {
+    final FushiShortcutRegistry r = registryFor(TargetPlatform.windows);
+    expect(kb(r, LogicalKeyboardKey.keyE), ShortcutAction.srsReviewEditNote);
+    expect(
+      kb(r, LogicalKeyboardKey.delete),
+      isNot(ShortcutAction.srsReviewDeleteNote),
+    );
+    expect(
+      kb(r, LogicalKeyboardKey.delete, <ModifierKey>{ModifierKey.ctrl}),
+      ShortcutAction.srsReviewDeleteNote,
+    );
+    for (final ShortcutAction action in <ShortcutAction>[
+      ShortcutAction.srsReviewFlag,
+      ShortcutAction.srsReviewBury,
+      ShortcutAction.srsReviewSuspend,
+      ShortcutAction.srsReviewMove,
+      ShortcutAction.srsReviewReset,
+    ]) {
+      expect(r.bindingsFor(action).keyboardBindings, isEmpty);
+      expect(r.bindingsFor(action).gamepadBindings, isEmpty);
+    }
+    r.updateBinding(
+      ShortcutAction.srsReviewEditNote,
+      const ShortcutBindingSet(
+        keyboardBindings: <InputBinding>[
+          InputBinding(key: LogicalKeyboardKey.keyG),
+        ],
+      ),
+    );
+    expect(srsReviewBridgeTokens(r), isNot(contains('KeyE')));
+    expect(kb(r, LogicalKeyboardKey.keyG), ShortcutAction.srsReviewEditNote);
   });
 
   test('改键后桥 token 跟着变：把「良好」改成 G，桥表有 KeyG、没有 Digit3', () {
@@ -221,6 +256,11 @@ void main() {
     expect(ShortcutSurface.srsReview.resolvedScopes, <ShortcutScope>[
       ShortcutScope.srsReview,
       ShortcutScope.universal,
+      ShortcutScope.global,
     ]);
+    // 复习卡面只借用全局鼠标菜单，不能把其它全局动作带进键盘或手柄分派。
+    final ScopeLayer menu = ShortcutSurface.srsReview.resolvedLayers.last;
+    expect(menu.only, <ShortcutAction>{ShortcutAction.globalContextMenu});
+    expect(menu.channels, <ShortcutChannel>{ShortcutChannel.mouse});
   });
 }

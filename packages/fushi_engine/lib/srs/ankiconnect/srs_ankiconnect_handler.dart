@@ -26,6 +26,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_media.dart';
+import 'package:fushi_engine/srs/ankiconnect/srs_ankiconnect_models.dart';
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -295,6 +296,7 @@ class SrsAnkiConnectHandler {
     'findCards',
     'findNotes',
     'fushiIdentify',
+    'fushiUndoModelUpdate',
     'getActiveProfile',
     'getProfiles',
     'getTags',
@@ -304,6 +306,8 @@ class SrsAnkiConnectHandler {
     'modelFieldNames',
     'modelNames',
     'modelNamesAndIds',
+    'modelStyling',
+    'modelTemplates',
     'multi',
     'notesInfo',
     'removeTags',
@@ -314,6 +318,8 @@ class SrsAnkiConnectHandler {
     'suspended',
     'sync',
     'unsuspend',
+    'updateModelStyling',
+    'updateModelTemplates',
     'updateNote',
     'updateNoteFields',
     'version',
@@ -326,6 +332,10 @@ class SrsAnkiConnectHandler {
   }
 
   // ---------------------------------------------------------------- 入口
+
+  // 协议写入仍返回 null，按当前复习库保留最近 30 次模板操作供显式撤销。
+  // 只接受本端产生的凭据，调用方不能传入任意修改记录。
+  final Expando<List<SrsEditUndo>> _modelUndo = Expando<List<SrsEditUndo>>();
 
   Future<void> _tail = Future<void>.value();
 
@@ -451,6 +461,37 @@ class SrsAnkiConnectHandler {
           for (final SrsNoteTypeView t in await (await _store()).noteTypes())
             t.name: t.ankiNum,
         };
+      case 'modelTemplates':
+      case 'modelStyling':
+        return srsReadModel(
+          await _store(),
+          _requireString(p, 'modelName'),
+          styling: action == 'modelStyling',
+        );
+      case 'updateModelTemplates':
+      case 'updateModelStyling':
+        final SrsDbStore store = await _store();
+        final SrsEditUndo undo = await srsUpdateModel(
+          store,
+          _requireMap(p, 'model'),
+          styling: action == 'updateModelStyling',
+        );
+        if (undo.isNotEmpty) {
+          final List<SrsEditUndo> history = _modelUndo[store] ??=
+              <SrsEditUndo>[];
+          history.add(undo);
+          if (history.length > 30) history.removeAt(0);
+        }
+        return null;
+      case 'fushiUndoModelUpdate':
+        final SrsDbStore store = await _store();
+        final List<SrsEditUndo>? history = _modelUndo[store];
+        if (history == null || history.isEmpty) {
+          throw const _AcError('no model update to undo');
+        }
+        final SrsEditUndoResult result = await store.revertEdits(history.last);
+        history.removeLast();
+        return result.toJson();
       case 'modelFieldNames':
         final SrsNoteTypeView? t = _modelByName(
           await (await _store()).noteTypes(),

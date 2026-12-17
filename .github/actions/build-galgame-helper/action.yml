@@ -1,0 +1,43 @@
+name: Build and bundle galgame helper archives
+description: Build and bundle galgame helper archives
+inputs:
+  store-name:
+    description: Native artifact cache key
+    required: true
+outputs:
+  hit:
+    description: Whether the native artifact was restored
+    value: ${{ steps.galgame_helper_store.outputs.hit }}
+runs:
+  using: composite
+  steps:
+    - name: Restore galgame helper archives
+      if: ${{ !cancelled() }}
+      id: galgame_helper_store
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: ./.github/actions/native-artifact-store
+      with:
+        mode: restore
+        name: ${{ inputs.store-name }}
+        path: native\galgame_hook\dist
+
+    - name: Build and bundle galgame helper archives
+      id: galgame_bundle
+      if: ${{ !cancelled() && steps.galgame_helper_store.outcome == 'success' }}
+      env:
+        FUSHI_CI_EFFECT: none
+      shell: pwsh
+      run: |
+        # 两个原生命令分别检查退出码，防止后一个命令覆盖前一个失败。
+        if ('${{ steps.galgame_helper_store.outputs.hit }}' -ne 'true') {
+          powershell -NoProfile -ExecutionPolicy Bypass -File native/galgame_hook/tools/build_distribution.ps1 -RunTests
+          if ($LASTEXITCODE -ne 0) { throw "build_distribution.ps1 -RunTests failed ($LASTEXITCODE)" }
+        }
+        # BUG-1449：把 helper 作为**普通文件**直接装进 bundle 的 voice_hook\<arch>\，
+        # 不再随包发 zip 让运行时解压。zip + 侧车 + 运行时安装那套是 helper 还走网络
+        # 下载时的设计；随包之后它只剩一个后果——磁盘上多出一份需要与本体保持同步的
+        # 解压副本，而「保持同步」正是 BUG-1448 断掉的地方。构建期解压使两者同源，
+        # 漂移在结构上不再可能。完整性校验没有削弱，只是前移到这里（构建期 fail-closed）。
+        powershell -NoProfile -ExecutionPolicy Bypass -File native/galgame_hook/tools/install_into_bundle.ps1 -BundleDirectory "$PWD\fushi\build\windows\x64\runner\$env:BUILD_CONFIGURATION"
+        if ($LASTEXITCODE -ne 0) { throw "install_into_bundle.ps1 failed ($LASTEXITCODE)" }

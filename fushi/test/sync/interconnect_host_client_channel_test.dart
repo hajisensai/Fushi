@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
@@ -314,6 +315,104 @@ void main() {
       <String, dynamic>{'ok': true},
       reason: 'cancelPending 之后重建通道，同一个 client 还能继续用',
     );
+  });
+
+  group('postJsonLive（边算边写心跳的长请求）', () {
+    /// 一台按 [chunks] 逐块写应答体的 host：每块之间等 [gap]；[error] 非空时写完
+    /// 之后让应答体以它出错（host 中途掉线 / 执行出错中止应答）。
+    InterconnectHostClient liveClient(
+      List<String> chunks, {
+      Duration gap = Duration.zero,
+      Duration stallAfter = Duration.zero,
+      Object? error,
+    }) => InterconnectHostClient(
+      repository: repository,
+      peer: liveHttps,
+      pinnedClientFactory: (String pin) => MockClient.streaming((
+        http.BaseRequest r,
+        http.ByteStream _,
+      ) async {
+        final StreamController<List<int>> body = StreamController<List<int>>();
+        unawaited(() async {
+          for (final String chunk in chunks) {
+            await Future<void>.delayed(gap);
+            if (body.isClosed) return;
+            body.add(utf8.encode(chunk));
+          }
+          if (stallAfter > Duration.zero) {
+            await Future<void>.delayed(stallAfter);
+          }
+          if (body.isClosed) return;
+          if (error != null) body.addError(error);
+          await body.close();
+        }());
+        return http.StreamedResponse(
+          body.stream,
+          200,
+          headers: const <String, String>{'content-type': 'application/json'},
+        );
+      }),
+    );
+
+    setUp(() async {
+      await repository.setFushiClientUrls(<FushiClientUrl>[liveHttps]);
+    });
+
+    test('心跳空白之后才到 JSON 本体：照常解析', () async {
+      final InterconnectHostClient client = liveClient(<String>[
+        ' ',
+        ' ',
+        '{"ok":true}',
+      ], gap: const Duration(milliseconds: 20));
+      addTearDown(client.cancelPending);
+      expect(
+        await client.postJsonLive(
+          '/api/x',
+          headersTimeout: const Duration(seconds: 5),
+          idleTimeout: const Duration(seconds: 5),
+          authErrorMessage: 'rejected',
+        ),
+        <String, dynamic>{'ok': true},
+      );
+    });
+
+    test('应答头之后应答体停滞超过 idleTimeout：抛 TimeoutException', () async {
+      final InterconnectHostClient client = liveClient(<String>[
+        ' ',
+      ], stallAfter: const Duration(seconds: 2));
+      addTearDown(client.cancelPending);
+      await expectLater(
+        client.postJsonLive(
+          '/api/x',
+          headersTimeout: const Duration(seconds: 5),
+          idleTimeout: const Duration(milliseconds: 200),
+          authErrorMessage: 'rejected',
+        ),
+        throwsA(isA<TimeoutException>()),
+      );
+    });
+
+    test('应答体中途断开：抛 unreachable 的 InterconnectHostError，不透出传输层异常', () async {
+      final InterconnectHostClient client = liveClient(<String>[
+        ' ',
+      ], error: http.ClientException('Connection closed while receiving data'));
+      addTearDown(client.cancelPending);
+      await expectLater(
+        client.postJsonLive(
+          '/api/x',
+          headersTimeout: const Duration(seconds: 5),
+          idleTimeout: const Duration(seconds: 5),
+          authErrorMessage: 'rejected',
+        ),
+        throwsA(
+          isA<InterconnectHostError>().having(
+            (InterconnectHostError e) => e.message,
+            'message',
+            InterconnectHostError.unreachableCode,
+          ),
+        ),
+      );
+    });
   });
 }
 

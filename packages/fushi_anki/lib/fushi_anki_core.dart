@@ -13,6 +13,7 @@ export 'src/anki_context_slots.dart';
 export 'src/anki_glossary_css.dart';
 export 'src/anki_media_dedup.dart';
 export 'src/anki_models.dart';
+export 'src/anki_note_handle.dart';
 export 'src/anki_note_composer.dart';
 export 'src/anki_media_naming.dart';
 export 'src/anki_local_media.dart';

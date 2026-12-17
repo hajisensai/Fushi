@@ -80,6 +80,8 @@
   "onboarding_features_setup_title": "Configurar a continuación",
   "onboarding_features_title": "¿Qué va a usar?",
   "onboarding_finish_body": "Puede volver a abrir esta guía en cualquier momento desde Ajustes → Sistema.",
+  "onboarding_finish_feedback_desc": "Usa «Comentarios» en la barra de herramientas de Inicio, o Configuración → Sistema → Acerca de → Comentarios, para informar de problemas o sugerir funciones. Puedes adjuntar capturas de pantalla, una grabación de pantalla y registros; recibirás una notificación cuando los desarrolladores respondan.",
+  "onboarding_finish_feedback_title": "¿Tienes un problema o una idea? Cuéntanoslo",
   "onboarding_finish_import_desc": "En la página Repaso, toca Importar en la barra superior y elige un archivo .apkg o .colpkg exportado desde Anki.",
   "onboarding_finish_import_title": "Trae tus mazos de Anki",
   "onboarding_finish_next_title": "Próximos pasos",

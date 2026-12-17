@@ -78,16 +78,34 @@ void main() {
 
   /// 模仿 UI 复核完一批候选后的动作（`DeletionPromptPrompter` 的基线推进段）。
   Future<void> commitBaseline(SyncRunReport report) async {
-    final SyncRepository repo = SyncRepository(db);
-    for (final MapEntry<String, int> e
-        in report.deletionTombstonesHighWaterMsByScope.entries) {
-      if (e.value <= 0) continue;
-      await repo.setDeletionTombstonesBaselineMs(
-        SyncChannelScope.byId(e.key),
-        e.value,
-      );
-    }
+    await SyncRepository(db).recordDeletionReviews(report.deletionReviews);
   }
+
+  test('离线设备早删 X 晚发布：复核 Y 不抑制 X，复核 X 后只接收新版本', () async {
+    await addSrt('srt/X');
+    await addSrt('srt/Y');
+    await putRemoteTombstone('srt/Y', 9000);
+    Future<SyncRunReport> scan() async {
+      final SyncRunReport r = SyncRunReport();
+      await orchestrator().syncDeletionTombstones(r);
+      return r;
+    }
+
+    final SyncRunReport first = await scan();
+    expect(first.deletionCandidates.single.itemKey, 'srt/Y');
+    await commitBaseline(first);
+    await putRemoteTombstone('srt/X', 1000);
+    final SyncRunReport second = await scan();
+    expect(second.deletionCandidates.single.itemKey, 'srt/X');
+    await commitBaseline(second);
+    expect((await scan()).deletionCandidates, isEmpty);
+    await putRemoteTombstone('srt/X', 2000);
+    final SyncRunReport third = await scan();
+    expect(third.deletionCandidates.single.itemKey, 'srt/X');
+    await commitBaseline(third);
+    await commitBaseline(second);
+    expect((await scan()).deletionCandidates, isEmpty);
+  });
 
   test('基准：全部标记读得出来时，照常登记 high-water', () async {
     await addSrt('srt/a');

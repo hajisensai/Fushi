@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// BUG-3492：在线视频后台制卡时弹窗当场只拿到「已加入」（`MinePopupResult.queued`），
 /// 卡真正进 Anki 是在后台任务落地那一刻。落地后必须经 [MinedStateSignal] 通知正在
 /// 显示这个词的弹窗重问 Anki，把「已加入」换成真 ✓——否则同一个弹窗里点 ✓ / 从
@@ -18,7 +20,7 @@ void main() {
     final int background = source.indexOf('_trackBackgroundMine(');
     expect(background, greaterThan(0), reason: '后台落卡分支不见了');
     final int queuedReturn = source.indexOf(
-      'return const MinePopupResult.queued();',
+      'return MinePopupResult.queuedLanding(landedMine);',
       background,
     );
     expect(queuedReturn, greaterThan(background));
@@ -42,9 +44,11 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/video_fushi/lookup_mining.part.dart',
     ).readAsStringSync();
-    final int background = source.indexOf('_trackBackgroundMine(');
+    final int background = source.indexOf(
+      'final Future<MinePopupResult> landedMine = job.then',
+    );
     final int queuedReturn = source.indexOf(
-      'return const MinePopupResult.queued();',
+      'return MinePopupResult.queuedLanding(landedMine);',
       background,
     );
     final String branch = source.substring(background, queuedReturn);
@@ -69,6 +73,40 @@ void main() {
       reason: '每次后台写入领一个代号',
     );
     expect(branch, contains('overwriteAddId,'), reason: '结算时带上这次写入的代号');
+  });
+
+  // 回给弹窗的「已加入」带着落地结局（查词事件据此关联落地的卡）。那个结局经
+  // [MinePopupResult.queuedLanding] 收成「永不抛」，错误只走 _trackBackgroundMine 这一条链报告与重试；
+  // 落地 future 的成功分支与出错分支都要先结算排队的覆盖，通知弹窗仍只在卡真进了 Anki 时发。
+  test('后台落卡：落地结局交给弹窗时不抛，结算与通知各在原位', () {
+    final String body = DartSource.library(
+      'lib/src/pages/implementations/video_fushi_page.dart',
+    ).bodyCode('_mineVideoCard');
+    // 落地结局：成功分支里 land 抛错先结算，出错分支也先结算。
+    expect(
+      RegExp(
+        r'final Future<MinePopupResult> landedMine = job\.then<MinePopupResult>\('
+        r'[\s\S]*?landed = land\(res\);\s*\} on Object catch \(error\) \{\s*'
+        r'settleFailed\(error\);'
+        r'[\s\S]*?onError: \(Object error, StackTrace stack\) \{\s*'
+        r'settleFailed\(error\);'
+        r'[\s\S]*?\);\s*_trackBackgroundMine\(',
+      ).hasMatch(body),
+      isTrue,
+      reason: '落地结局 landedMine 的成功 / 出错分支都要先结算，然后才交给 _trackBackgroundMine',
+    );
+    // 错误由 _trackBackgroundMine 那条链接住；只有卡真进了 Anki 才通知弹窗；弹窗拿到的
+    // 是 queuedLanding（永不抛的落地结局）。
+    expect(
+      RegExp(
+        r'_trackBackgroundMine\(\s*landedMine\.then\('
+        r'[\s\S]*?if \(landed\.ankiConnect\) \{\s*'
+        r'MinedStateSignal\.instance\.notifyWord\('
+        r'[\s\S]*?return MinePopupResult\.queuedLanding\(landedMine\);',
+      ).hasMatch(body),
+      isTrue,
+      reason: '错误走 _trackBackgroundMine 链、通知只在进了 Anki 时发、弹窗拿 queuedLanding',
+    );
   });
 
   test('迟到的覆盖请求按那次写入的结局回 settled，而不是一律说「还在写入」', () {

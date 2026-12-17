@@ -128,6 +128,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart' show SrsDbStore;
+import 'package:fushi_engine/srs/srs_lookup_events.dart' show SrsLookupSource;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart'
     show MokuroBlock, MokuroPayload, parseMangaJson;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart'
@@ -1293,6 +1294,8 @@ class _StandInGamePage extends StatelessWidget {
   Widget build(BuildContext context) {
     return SrsCardLookupHost(
       controller: controller,
+      // 替身游戏画面上的点词：与真游戏查词同一来源。
+      lookupEventSource: SrsLookupSource.galgame,
       child: ColoredBox(
         color: Colors.black,
         child: SizedBox.expand(child: Image.file(background, fit: BoxFit.fill)),

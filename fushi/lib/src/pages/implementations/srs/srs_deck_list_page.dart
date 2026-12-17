@@ -122,6 +122,8 @@ import 'package:fushi/src/srs/srs_change_note_type.dart';
 import 'package:fushi/src/srs/srs_custom_study_flow.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassSurfaceStyle, GlassTip, GlassTipAction;
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
@@ -138,7 +140,6 @@ import 'package:fushi/src/utils/components/fushi_continue_blocks.dart'
     show FushiBlockSectionTitle;
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
     show kFushiCoverBlockSpacing;
-import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 part 'srs_deck_home.dart';

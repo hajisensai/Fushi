@@ -633,7 +633,13 @@ final class CallerPositionsReader extends ReaderOwnership {
 
 /// 单句试听：播到 [stopAtMs]（音频时基，当前文件内）暂停；[returnTo] 非空时回到那里。
 final class CueOncePreview {
-  const CueOncePreview({required this.stopAtMs, this.returnTo});
+  const CueOncePreview({
+    required this.fileIndex,
+    required this.stopAtMs,
+    this.returnTo,
+  });
+
+  final int fileIndex;
 
   final int stopAtMs;
   final ({int fileIndex, int positionMs})? returnTo;
@@ -808,6 +814,17 @@ class AudiobookPlaybackCoordinator {
   AudioCue? get currentCue => _currentCue;
   int get currentCueIndex => _currentCueIndex;
 
+  /// 连按上下句以最近一次还在途的跳句为起点，不提前改变跟读、保存或高亮。
+  /// 章节表可能重灌，按句子身份重新定位。被取代或失败的请求不会留下游标。
+  ({int index, AudioCue? cue}) get chapterNavigationOrigin {
+    final AudioCue? target = _facts.seekInFlight?.targetCue;
+    if (target != null) {
+      final int index = _indexInChapter(target);
+      if (index >= 0) return (index: index, cue: _chapterCues[index]);
+    }
+    return (index: _currentCueIndex, cue: _currentCue);
+  }
+
   /// 播放器此刻所在句（整书下标），每 tick 按真实位置更新，**不受**跨章冻结
   /// （BUG-3777 R1）。-1 = 自上次跨章开始还没有可信 tick。
   int _playbackAllBookIdx = -1;
@@ -852,6 +869,7 @@ class AudiobookPlaybackCoordinator {
   /// 换书（`load`）：上一本书的协调状态全部作废（主播放器的按住账连同欠的续播一起
   /// 作废，不续播）。调用方先把新书的跟随开关写好。
   void resetForLoad() {
+    cancelCueOnce();
     _endImageDwell();
     _holds.clear();
     if (textLeads) _setTextLeads(const TextLeadsFollowing());
@@ -867,6 +885,7 @@ class AudiobookPlaybackCoordinator {
   /// 停播（退出阅读器）：屏末停播、插图停留与片段试听作废，按住账整份作废（不续播）。
   /// 在途 seek 由控制器的 `SeekTracker` 清空。
   void onStopped() {
+    cancelCueOnce();
     _clip = const NoClipPreview();
     _endImageDwell();
     _holds.clear();
@@ -875,6 +894,7 @@ class AudiobookPlaybackCoordinator {
 
   /// 销毁：撤掉句内观察、计时器与在途停留（幂等）。
   void onDisposed() {
+    cancelCueOnce();
     _cueEdgeWatch = null;
     _clip = const NoClipPreview();
     _endImageDwell();
@@ -928,6 +948,7 @@ class AudiobookPlaybackCoordinator {
   /// 在 duration 守卫之前调用：物理 seek 下不下发不影响「离开旧目标」的意图（BUG-903）；
   /// 下发的那次 seek 由控制器登记进 `SeekTracker`、顶替在途的旧 seek。
   void onManualSeek() {
+    cancelCueOnce();
     _textLeadsBackToFollowing();
     notePlaybackJump();
   }
@@ -985,11 +1006,18 @@ class AudiobookPlaybackCoordinator {
   }
 
   /// 单句试听开始：播到 [stopAtMs] 停，回到 [returnTo]。
-  void beginCueOnce({
+  CueOncePreview beginCueOnce({
+    required int fileIndex,
     required int stopAtMs,
     required ({int fileIndex, int positionMs}) returnTo,
   }) {
-    _cueOnce = CueOncePreview(stopAtMs: stopAtMs, returnTo: returnTo);
+    final CueOncePreview preview = CueOncePreview(
+      fileIndex: fileIndex,
+      stopAtMs: stopAtMs,
+      returnTo: returnTo,
+    );
+    _cueOnce = preview;
+    return preview;
   }
 
   /// 单句试听的平台 seek 已落地：写入目标句。
@@ -1002,8 +1030,37 @@ class AudiobookPlaybackCoordinator {
   }
 
   /// 取消单句试听（播放 / 暂停切换、连续播放）。
-  void cancelCueOnce() {
+  void cancelCueOnce([CueOncePreview? owner]) {
+    if (owner == null || identical(owner, _cueOnce)) _cueOnce = null;
+  }
+
+  /// 文件内毫秒在换轨时归零，不能拿下一轨的位置与上一轨的句尾比较。
+  /// 平台可能不发旧轨末帧，或新旧轨恰好位置相同而没有位置事件。
+  bool finishCueOnceIfReached({
+    required int fileIndex,
+    int? positionMs,
+    bool completed = false,
+  }) {
+    final CueOncePreview? preview = _cueOnce;
+    if (preview == null || seekInFlight) return false;
+    if (!completed &&
+        fileIndex == preview.fileIndex &&
+        (positionMs == null || positionMs < preview.stopAtMs)) {
+      return false;
+    }
     _cueOnce = null;
+    _emit(const PauseMainPlayer());
+    final ({int fileIndex, int positionMs})? origin = preview.returnTo;
+    if (origin != null) {
+      _emit(
+        SeekMainPlayer(
+          fileIndex: origin.fileIndex,
+          positionMs: origin.positionMs,
+        ),
+      );
+    }
+    _notifyCueListeners();
+    return true;
   }
 
   /// 按源位置恢复 / 整列换源：当前句作废，手动导航护栏与单句试听一并撤掉。不清跨章
@@ -1102,20 +1159,10 @@ class AudiobookPlaybackCoordinator {
     if (seekInFlight) return;
     // 位置落库在跨章冻结之前（对齐 Sasayaki tick）：跨章 await 几秒内杀进程不丢进度。
     _emit(const SavePlaybackPosition());
-    final CueOncePreview? cueOnce = _cueOnce;
-    if (cueOnce != null && posMs >= cueOnce.stopAtMs) {
-      _cueOnce = null;
-      _emit(const PauseMainPlayer());
-      final ({int fileIndex, int positionMs})? returnTo = cueOnce.returnTo;
-      if (returnTo != null) {
-        _emit(
-          SeekMainPlayer(
-            fileIndex: returnTo.fileIndex,
-            positionMs: returnTo.positionMs,
-          ),
-        );
-      }
-      _notifyCueListeners();
+    if (finishCueOnceIfReached(
+      fileIndex: _facts.fileIndex,
+      positionMs: posMs,
+    )) {
       return;
     }
     // 文字领读：播到本屏末句句末就停，这一 tick 不推进到下一句。

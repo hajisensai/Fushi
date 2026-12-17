@@ -26,7 +26,7 @@
   "lookup_dictionary_servers_none_paired": "Не используются · выполните сопряжение с сервером Fushi",
   "lookup_dictionary_servers_one_in_use": "Используется $name",
   "lookup_dictionary_unified_style": "Единый стиль словарей",
-  "lookup_dictionary_unified_style_hint": "Перекрашивать теги, выделения и рамки импортированных словарей в текущий акцентный цвет (Material). Выключите, чтобы сохранить исходные цвета каждого словаря.",
+  "lookup_dictionary_unified_style_hint": "Перекрашивать теги, выделения и рамки импортированных словарей в текущий акцентный цвет (Fushi). Выключите, чтобы сохранить исходные цвета каждого словаря.",
   "lookup_history_dictionary_count": "Найдено в словарях: ${count}",
   "lookup_history_favorite": "В избранное",
   "lookup_history_more": "Ещё",

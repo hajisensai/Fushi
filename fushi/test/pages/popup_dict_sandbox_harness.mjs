@@ -104,7 +104,7 @@ function page(lockReply, dictStyles, parentActive) {
           return Promise.resolve(Object.prototype.hasOwnProperty.call(MEDIA, args[0].url)
             ? MEDIA[args[0].url] : null);
         }
-        // 场景 25：词典脚本的 localStorage。load 回宿主里存着的快照，apply 只记录。
+        // 场景 27：词典脚本的 localStorage。load 回宿主里存着的快照，apply 只记录。
         if (name === 'dictStorage') {
           return Promise.resolve(args[0] && args[0].op === 'load' ? (window.__dictStorageSeed || []) : true);
         }
@@ -690,25 +690,36 @@ try {
     passed++;
   }
   step('16');
-  // 16. 沙箱文档跟随宿主（app）明暗，不跟系统：prefers-color-scheme 按宿主 data-theme 求值
-  //     （CSS 媒体查询与脚本里的 matchMedia 两条路都要对），<html data-theme> 也带进沙箱。
-  //     词条两条色带：A 靠 CSS @media，B 靠脚本 matchMedia；深色 = 红、浅色 = 蓝（默认绿）。
-  //     宿主 dark / light 各跑一遍：系统实际是哪个都不影响结果。
+  // BUG-6003 / BUG-6023：主文档、用户 CSS、词典沙箱同色，原位切换不重跑脚本。
   {
-    const content = '<style>.a,.b{height:30px;background:rgb(0,200,0)}' +
-      '@media (prefers-color-scheme: dark){.a{background:rgb(255,0,0)}}' +
-      '@media (prefers-color-scheme: light){.a{background:rgb(0,0,255)}}' +
-      'html[data-theme="dark"] .c{background:rgb(255,0,0)}.c{height:30px;background:rgb(0,0,255)}</style>' +
-      '<div class="a"></div><div class="b"></div><div class="c"></div>' +
-      '<script>document.querySelector(".b").style.background=' +
-      'matchMedia("(prefers-color-scheme: dark)").matches?"rgb(255,0,0)":"rgb(0,0,255)";</script>';
+    const palette = (selector, property) =>
+      '@media (prefers-color-scheme: dark){' + selector + '{' + property + ':rgb(255,0,0)}}' +
+      '@media (prefers-color-scheme: light){' + selector + '{' + property + ':rgb(0,0,255)}}';
+    const dict = palette('.a', 'background') +
+      'html[data-theme="dark"] .c{background:rgb(255,0,0)}.c{background:rgb(0,0,255)}';
+    const content = '<style>.a,.b,.c,.d,.e{height:30px}.d{background:rgb(0,0,255)}</style>' +
+      '<style media="(prefers-color-scheme:dark)">.d{background:rgb(255,0,0)}</style>' +
+      '<div class="a"></div><div class="b"></div><div class="c"></div><div class="d"></div><div class="e"></div>' +
+      '<script>const q=matchMedia("(prefers-color-scheme: dark)");' +
+      'function paint(){document.querySelector(".b").style.background=q.matches?"rgb(255,0,0)":"rgb(0,0,255)"}' +
+      'paint(); q.addEventListener("change",paint);' +
+      'const added=document.createElement("style"); added.textContent=' + JSON.stringify(palette('.e', 'background')) +
+      ';document.head.appendChild(added);</script>';
     for (const theme of ['dark', 'light']) {
-      const rect = await driver.evalOnPage(page(LOCKED), `(async () => {
+      const rect = await driver.evalOnPage(page(LOCKED, {D: dict}), `(async () => {
         document.body.replaceChildren();
         document.documentElement.setAttribute('data-theme', '${theme}');
         document.body.style.margin = '0';
         document.body.appendChild(createGlossarySection('D', [{ content: ${JSON.stringify(content)},
           definitionTags: '', termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+        const sample = document.createElement('div');
+        sample.dataset.dictionary = 'D';
+        sample.innerHTML = '<span class="a static"></span><span class="c static"></span>';
+        sample.appendChild(dictHtmlFragment('<style media="(prefers-color-scheme: dark)">.probe{color:red}</style>' +
+          '<picture><source media="(prefers-color-scheme: dark)"></picture>', 'D'));
+        document.body.appendChild(sample);
+        window.customDictCSS = { D: ${JSON.stringify(palette(".static", "color"))} };
+        applyCustomCSS();
         await ${SETTLE};
         for (const deadline = Date.now() + 8000; Date.now() < deadline &&
           [...document.querySelectorAll('iframe')].some((f) => f.style.height === '0px');) {
@@ -717,11 +728,27 @@ try {
         const box = document.querySelector('iframe').getBoundingClientRect();
         return { x: box.left, y: box.top, width: box.width };
       })()`);
-      const expected = theme === 'dark' ? [255, 0, 0] : [0, 0, 255];
-      for (const [index, name] of ['CSS media query', 'matchMedia', 'html[data-theme]'].entries()) {
-        const pixel = await centrePixel({ x: rect.x, y: rect.y + index * 30 + 5, width: 20, height: 20 });
-        assert.deepEqual([...pixel].slice(0, 3), expected,
-          `host ${theme}: sandbox ${name} must follow the host theme (got rgb(${pixel}))`);
+      for (const next of [theme, theme === 'dark' ? 'light' : 'dark']) {
+        const colors = await driver.evalHere(`(async () => {
+          document.documentElement.setAttribute('data-theme', '${next}');
+          await ${SETTLE};
+          const media = [...document.querySelectorAll('[data-dictionary] [media]')];
+          if (media.length < 2 || media.some(node => matchMedia(node.media).matches !== ('${next}' === 'dark'))) {
+            throw new Error('static media attribute mismatch');
+          }
+          return [...document.querySelectorAll('.static')].flatMap(node => {
+            const computed = getComputedStyle(node);
+            return [computed.backgroundColor, computed.color];
+          });
+        })()`);
+        const expected = next === 'dark' ? [255, 0, 0] : [0, 0, 255];
+        assert.deepEqual(colors, Array(4).fill('rgb(' + expected.join(', ') + ')'),
+          'host ' + next + ': static and custom CSS');
+        for (const [index, name] of ['CSS media query', 'matchMedia', 'html[data-theme]', 'media attribute', 'dynamic CSS'].entries()) {
+          const pixel = await centrePixel({ x: rect.x, y: rect.y + index * 30 + 5, width: 20, height: 20 });
+          assert.deepEqual([...pixel].slice(0, 3), expected,
+            'host ' + next + ': sandbox ' + name + ' must follow the host theme (got rgb(' + pixel + '))');
+        }
       }
     }
     passed++;
@@ -1058,7 +1085,94 @@ try {
   }
 
   step('25');
-  // 25. 词典脚本的 localStorage（拍板台 c3n-b6Qmjg，韦氏高阶双解 maldpeconfig / OALDPEX oaldcfg 的
+  // 25. 词典翻阅整条阅读里同一判据（BUG-6046 / D18）：一条词条的记录全是占位（只有脚本、
+  //     跑完也没产出）时不留空白，放一行宿主下发的提示；有一条真内容时占位照常收起、
+  //     不出提示；退出整条阅读时提示撤掉。
+  {
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const container = document.createElement('div');
+      container.id = 'entries-container';
+      document.body.appendChild(container);
+      window.__fushiSetArticle({ dictionary: 'D', vertical: false, scale: 1, emptyLabel: 'NOTHING' });
+      const stub = '<div data-stub="1"><script>0;</script></div>';
+      const render = (items) => {
+        container.replaceChildren();
+        const contents = items.map((content, i) => ({ content, definitionTags: '', termTags: '', glossaryIndex: i }));
+        container.appendChild(createGlossarySection('D', contents, 0, 0, 1));
+      };
+      const waitHidden = async (n) => {
+        for (const deadline = Date.now() + 8000; Date.now() < deadline &&
+          document.querySelectorAll('[data-fushi-empty-record]').length < n;) {
+          await new Promise((r) => setTimeout(r, 20));
+        }
+      };
+      render([stub, stub]);
+      await ${SETTLE};
+      await waitHidden(2);
+      const notice = document.getElementById('fushi-article-empty');
+      const allStub = { notice: notice ? notice.textContent : null };
+      render([stub, '<p>real text</p>']);
+      await ${SETTLE};
+      await waitHidden(1);
+      const mixed = { notice: !!document.getElementById('fushi-article-empty'),
+        hidden: [...document.querySelectorAll('ol > li')].map((li) => li.style.display === 'none') };
+      render([stub]);
+      await ${SETTLE};
+      await waitHidden(1);
+      const single = !!document.getElementById('fushi-article-empty');
+      window.__fushiSetArticle(null);
+      const off = !!document.getElementById('fushi-article-empty');
+      return { allStub, mixed, single, off };
+    })()`);
+    assert.equal(r.allStub.notice, 'NOTHING', `all-placeholder entry shows the notice (${JSON.stringify(r)})`);
+    assert.deepEqual(r.mixed, { notice: false, hidden: [true, false] },
+      `a real record hides the placeholder and no notice (${JSON.stringify(r)})`);
+    assert.equal(r.single, true, `a single placeholder record also gets the notice (${JSON.stringify(r)})`);
+    assert.equal(r.off, false, `leaving article mode removes the notice (${JSON.stringify(r)})`);
+    passed++;
+  }
+
+  step('26');
+  // 26. 词典翻阅整条阅读的页内锚点（entry://#id 指向沙箱里的目标）：父页面看不见沙箱内部，
+  //     经沙箱 frame 随 articleReady 交来的 MessagePort 问目标位置（frame 是不透明源，不对
+  //     '*' 广播），frame 回报后把目标滚到阅读区顶端，等着的锚点随之清掉。
+  {
+    const r = await driver.evalOnPage(page(LOCKED), `(async () => {
+      document.body.replaceChildren();
+      const container = document.createElement('div');
+      container.id = 'entries-container';
+      container.style.cssText = 'height:300px;overflow-y:auto;';
+      document.body.appendChild(container);
+      window.__fushiSetArticle({ dictionary: 'D', vertical: false, scale: 1, emptyLabel: '' });
+      const html = '<p>top</p><div style="height:2000px"></div><p id="far">far</p><script>0;</script>';
+      container.appendChild(createGlossarySection('D', [{ content: html, definitionTags: '',
+        termTags: '', glossaryIndex: 0 }], 0, 0, 1));
+      await ${SETTLE};
+      const frame = () => document.querySelector('iframe.dict-script-sandbox');
+      for (const deadline = Date.now() + 4000; Date.now() < deadline &&
+        !(frame() && parseFloat(frame().style.height) > 2000);) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const before = container.scrollTop;
+      const local = window.__fushiArticleScrollTo('far');
+      for (const deadline = Date.now() + 4000; Date.now() < deadline &&
+        window.__fushiArticlePendingAnchor !== null;) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      const after = container.scrollTop;
+      window.__fushiSetArticle(null);
+      return { local, height: frame() ? frame().style.height : null, before, after,
+        pending: window.__fushiArticlePendingAnchor };
+    })()`);
+    assert.equal(r.local, false, `the anchor lives in the sandbox, not the host doc (${JSON.stringify(r)})`);
+    assert.equal(r.pending, null, `the sandbox answered over its port (${JSON.stringify(r)})`);
+    assert.ok(r.after > r.before + 1500, `the reading area scrolled to the anchor (${JSON.stringify(r)})`);
+    passed++;
+  }
+
+  step('27');
+  // 27. 词典脚本的 localStorage（拍板台 c3n-b6Qmjg，韦氏高阶双解 maldpeconfig / OALDPEX oaldcfg 的
   //     设置页）：沙箱是不透明源，原生 localStorage / sessionStorage 一读就抛 SecurityError，带设置的
   //     词典初始化脚本整段中止。沙箱文档里的垫片让读写照常：初值是宿主存着的这本词典的快照，
   //     写入经父页面攒批交 dictStorage 桥；超配额抛 QuotaExceededError。不要求用户激活。

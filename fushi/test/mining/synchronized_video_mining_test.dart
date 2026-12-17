@@ -32,16 +32,18 @@ class _Repo implements BaseAnkiRepository {
               .map((Directory d) => d.path)
               .toList()
         : const <String>[];
-    return const MineOutcome.success(noteId: 1);
+    return const MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 1),
+    );
   }
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) {
-    updatedId = noteId;
+    updatedId = note.noteId;
     return mineEntry(rawPayloadJson: rawPayloadJson, context: context);
   }
 
@@ -192,7 +194,9 @@ void main() {
                     File('$jobDir/immersion_audio.aac').existsSync(),
                     false,
                   );
-                  return const MineOutcome.success(noteId: 1);
+                  return const MineOutcome.success(
+                    note: AnkiNoteHandle(collection: 'test', noteId: 1),
+                  );
                 },
           ),
           compression: MiningMediaCompression.compressed,
@@ -219,7 +223,9 @@ void main() {
     clipEndMs: 3250,
     sentence: '走り出した。',
     imageMode: VideoMiningImageMode.videoClip,
-    updateNoteId: updateId,
+    updateNote: updateId == null
+        ? null
+        : AnkiNoteHandle(collection: 'test', noteId: updateId),
     providedAudioBytes: Uint8List.fromList(<int>[1, 2, 3]),
     providedAudioName: 'selected.aac',
   );

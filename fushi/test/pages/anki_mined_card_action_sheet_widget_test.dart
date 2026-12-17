@@ -38,15 +38,15 @@ class _FakeRepo extends BaseAnkiRepository {
   }
 
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async => fields;
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async => fields;
 
   // 实现了按 id 打开，按 BUG-3790 的契约同时声明可打开（否则按钮不出）。
   @override
   bool get canOpenMinedNote => true;
 
   @override
-  Future<bool> openNoteInAnki(int noteId) async {
-    openedNoteId = noteId;
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) async {
+    openedNoteId = note.noteId;
     return true;
   }
 
@@ -93,9 +93,9 @@ class _DeletableRepo extends _FakeRepo {
   bool get canDeleteMinedNotes => true;
 
   @override
-  Future<bool> deleteMinedNote(int noteId) async {
+  Future<bool> deleteMinedNote(AnkiNoteHandle note) async {
     if (fail) throw StateError('AnkiConnect unreachable');
-    deleted.add(noteId);
+    deleted.add(note.noteId);
     return true;
   }
 }
@@ -137,9 +137,10 @@ void main() {
           reading: 'けんぶつ',
           mineNew: () async {
             mineNewCalls++;
-            return (ankiConnect: true, noteId: 111);
+            return (ankiConnect: true, note: _h(111));
           },
-          overwrite: (noteId) async => (ankiConnect: true, noteId: noteId),
+          overwrite: (AnkiNoteHandle note) async =>
+              (ankiConnect: true, note: note),
         );
       }),
     );
@@ -160,7 +161,7 @@ void main() {
     expect(mineNewCalls, 0, reason: '纠正记录不该顺手再制一张卡');
     expect(result, isNotNull);
     expect(result!.ankiConnect, isFalse);
-    expect(result!.noteId, isNull);
+    expect(result!.note?.noteId, isNull);
   });
 
   testWidgets('回读不了 Anki 的后端：选「再加一张」才走制卡链路', (tester) async {
@@ -177,9 +178,10 @@ void main() {
           reading: 'けんぶつ',
           mineNew: () async {
             mineNewCalls++;
-            return (ankiConnect: true, noteId: 222);
+            return (ankiConnect: true, note: _h(222));
           },
-          overwrite: (noteId) async => (ankiConnect: true, noteId: noteId),
+          overwrite: (AnkiNoteHandle note) async =>
+              (ankiConnect: true, note: note),
         );
       }),
     );
@@ -190,7 +192,7 @@ void main() {
 
     expect(mineNewCalls, 1);
     expect(repo.forgotten, isEmpty);
-    expect(result!.noteId, 222);
+    expect(result!.note?.noteId, 222);
   });
 
   testWidgets('能回读 Anki 的后端：反查为空仍按旧路直接重制（不多一次弹窗）', (tester) async {
@@ -209,9 +211,10 @@ void main() {
           reading: 'けんぶつ',
           mineNew: () async {
             mineNewCalls++;
-            return (ankiConnect: true, noteId: 333);
+            return (ankiConnect: true, note: _h(333));
           },
-          overwrite: (noteId) async => (ankiConnect: true, noteId: noteId),
+          overwrite: (AnkiNoteHandle note) async =>
+              (ankiConnect: true, note: note),
         );
       }),
     );
@@ -220,14 +223,17 @@ void main() {
 
     expect(find.text(t.anki_mined_unverified_title), findsNothing);
     expect(mineNewCalls, 1);
-    expect(result!.noteId, 333);
+    expect(result!.note?.noteId, 333);
   });
 
   // 反馈 E0sdqm4h-F：勾了「允许重复」，点 ✓ 仍弹覆写 / 新增选择框。允许重复 = 制卡跳过查重，
   // 点 ✓ 直接再制一张，不反查、不弹框。
   testWidgets('允许重复：点 ✓ 直接新增，不反查、不弹选择框', (tester) async {
     final repo = _FakeRepo(const [
-      MinedNoteRef(noteId: 300, preview: '日本語 A'),
+      MinedNoteRef(
+        note: AnkiNoteHandle(collection: 'test', noteId: 300),
+        preview: '日本語 A',
+      ),
     ], allowDupes: true);
     var mineNewCalls = 0;
     var overwriteCalls = 0;
@@ -242,11 +248,11 @@ void main() {
           reading: 'にほんご',
           mineNew: () async {
             mineNewCalls++;
-            return (ankiConnect: true, noteId: 444);
+            return (ankiConnect: true, note: _h(444));
           },
-          overwrite: (noteId) async {
+          overwrite: (AnkiNoteHandle note) async {
             overwriteCalls++;
-            return (ankiConnect: true, noteId: noteId);
+            return (ankiConnect: true, note: note);
           },
         );
       }),
@@ -259,11 +265,16 @@ void main() {
     expect(repo.findMatchingCalls, 0, reason: '允许重复时不必反查');
     expect(mineNewCalls, 1);
     expect(overwriteCalls, 0);
-    expect(result!.noteId, 444);
+    expect(result!.note?.noteId, 444);
   });
 
   testWidgets('不允许重复：有命中照旧弹选择框，不自动新增', (tester) async {
-    final repo = _FakeRepo(const [MinedNoteRef(noteId: 300, preview: '日本語 A')]);
+    final repo = _FakeRepo(const [
+      MinedNoteRef(
+        note: AnkiNoteHandle(collection: 'test', noteId: 300),
+        preview: '日本語 A',
+      ),
+    ]);
     var mineNewCalls = 0;
 
     await tester.pumpWidget(
@@ -275,9 +286,10 @@ void main() {
           reading: 'にほんご',
           mineNew: () async {
             mineNewCalls++;
-            return (ankiConnect: true, noteId: 555);
+            return (ankiConnect: true, note: _h(555));
           },
-          overwrite: (noteId) async => (ankiConnect: true, noteId: noteId),
+          overwrite: (AnkiNoteHandle note) async =>
+              (ankiConnect: true, note: note),
         );
       }),
     );
@@ -293,7 +305,10 @@ void main() {
   // 右键 / 长按 ✓（openChooser）永远弹选择单，且能覆写选中的那张。
   testWidgets('允许重复 + openChooser（右键 / 长按）：照旧弹选择单，覆写入口还在', (tester) async {
     final repo = _FakeRepo(const [
-      MinedNoteRef(noteId: 300, preview: '日本語 A'),
+      MinedNoteRef(
+        note: AnkiNoteHandle(collection: 'test', noteId: 300),
+        preview: '日本語 A',
+      ),
     ], allowDupes: true);
     var mineNewCalls = 0;
     final overwritten = <int>[];
@@ -309,11 +324,11 @@ void main() {
           openChooser: true,
           mineNew: () async {
             mineNewCalls++;
-            return (ankiConnect: true, noteId: 444);
+            return (ankiConnect: true, note: _h(444));
           },
-          overwrite: (noteId) async {
-            overwritten.add(noteId);
-            return (ankiConnect: true, noteId: noteId);
+          overwrite: (AnkiNoteHandle note) async {
+            overwritten.add(note.noteId);
+            return (ankiConnect: true, note: note);
           },
         );
       }),
@@ -330,15 +345,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(overwritten, <int>[300]);
     expect(mineNewCalls, 0);
-    expect(result!.noteId, 300);
+    expect(result!.note?.noteId, 300);
   });
 
   testWidgets('lists every matching card (decision 2) + three options', (
     tester,
   ) async {
     final repo = _FakeRepo(const [
-      MinedNoteRef(noteId: 300, preview: '日本語 A'),
-      MinedNoteRef(noteId: 200, preview: '日本語 B'),
+      MinedNoteRef(
+        note: AnkiNoteHandle(collection: 'test', noteId: 300),
+        preview: '日本語 A',
+      ),
+      MinedNoteRef(
+        note: AnkiNoteHandle(collection: 'test', noteId: 200),
+        preview: '日本語 B',
+      ),
     ]);
     AnkiCardMutationResult? result;
 
@@ -349,8 +370,9 @@ void main() {
           repo: repo,
           expression: '日本語',
           reading: 'にほんご',
-          mineNew: () async => (ankiConnect: true, noteId: 999),
-          overwrite: (noteId) async => (ankiConnect: true, noteId: noteId),
+          mineNew: () async => (ankiConnect: true, note: _h(999)),
+          overwrite: (AnkiNoteHandle note) async =>
+              (ankiConnect: true, note: note),
         );
       }),
     );
@@ -370,7 +392,7 @@ void main() {
     await tester.tap(find.text(t.anki_mined_action_add_duplicate));
     await tester.pumpAndSettle();
     expect(result, isNotNull);
-    expect(result!.noteId, 999);
+    expect(result!.note?.noteId, 999);
     expect(result!.ankiConnect, isTrue);
   });
 
@@ -378,8 +400,14 @@ void main() {
     tester,
   ) async {
     final repo = _FakeRepo(const [
-      MinedNoteRef(noteId: 300, preview: 'A'),
-      MinedNoteRef(noteId: 200, preview: 'B'),
+      MinedNoteRef(
+        note: AnkiNoteHandle(collection: 'test', noteId: 300),
+        preview: 'A',
+      ),
+      MinedNoteRef(
+        note: AnkiNoteHandle(collection: 'test', noteId: 200),
+        preview: 'B',
+      ),
     ]);
     AnkiCardMutationResult? result;
     await tester.pumpWidget(
@@ -389,8 +417,9 @@ void main() {
           repo: repo,
           expression: 'x',
           reading: '',
-          mineNew: () async => (ankiConnect: true, noteId: 999),
-          overwrite: (noteId) async => (ankiConnect: true, noteId: noteId),
+          mineNew: () async => (ankiConnect: true, note: _h(999)),
+          overwrite: (AnkiNoteHandle note) async =>
+              (ankiConnect: true, note: note),
         );
       }),
     );
@@ -402,7 +431,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(result, isNotNull);
     expect(
-      result!.noteId,
+      result!.note?.noteId,
       200,
       reason: 'overwrite targets the user-chosen card, not the newest',
     );
@@ -420,8 +449,9 @@ void main() {
           repo: repo,
           expression: 'gone',
           reading: '',
-          mineNew: () async => (ankiConnect: true, noteId: 42),
-          overwrite: (noteId) async => (ankiConnect: false, noteId: null),
+          mineNew: () async => (ankiConnect: true, note: _h(42)),
+          overwrite: (AnkiNoteHandle note) async =>
+              (ankiConnect: false, note: null),
         );
       }),
     );
@@ -429,14 +459,19 @@ void main() {
     await tester.pumpAndSettle();
     // No sheet shown; mined fresh directly.
     expect(result, isNotNull);
-    expect(result!.noteId, 42);
+    expect(result!.note?.noteId, 42);
   });
 
   testWidgets('note viewer shows fields read-only + open in Anki (decision 5)', (
     tester,
   ) async {
     final repo = _FakeRepo(
-      const [MinedNoteRef(noteId: 300, preview: 'A')],
+      const [
+        MinedNoteRef(
+          note: AnkiNoteHandle(collection: 'test', noteId: 300),
+          preview: 'A',
+        ),
+      ],
       fields: const {'Expression': '日本語', 'Meaning': 'language'},
     );
     await tester.pumpWidget(
@@ -446,8 +481,9 @@ void main() {
           repo: repo,
           expression: '日本語',
           reading: '',
-          mineNew: () async => (ankiConnect: true, noteId: 999),
-          overwrite: (noteId) async => (ankiConnect: true, noteId: noteId),
+          mineNew: () async => (ankiConnect: true, note: _h(999)),
+          overwrite: (AnkiNoteHandle note) async =>
+              (ankiConnect: true, note: note),
         );
       }),
     );
@@ -574,7 +610,12 @@ void main() {
   // 弹窗仍在（未 pop 关闭）、操作可重试（_busy 已复位 → 按钮重新可点）。
 
   testWidgets('回归复现：mineNew 抛错时复位 busy + 弹窗保留可重试（不卡进度条）', (tester) async {
-    final repo = _FakeRepo(const [MinedNoteRef(noteId: 300, preview: 'A')]);
+    final repo = _FakeRepo(const [
+      MinedNoteRef(
+        note: AnkiNoteHandle(collection: 'test', noteId: 300),
+        preview: 'A',
+      ),
+    ]);
     int mineNewCalls = 0;
     await tester.pumpWidget(
       _host((context) async {
@@ -587,7 +628,8 @@ void main() {
             mineNewCalls++;
             throw StateError('host channel failed');
           },
-          overwrite: (noteId) async => (ankiConnect: true, noteId: noteId),
+          overwrite: (AnkiNoteHandle note) async =>
+              (ankiConnect: true, note: note),
         );
       }),
     );
@@ -611,7 +653,12 @@ void main() {
   });
 
   testWidgets('回归复现：overwrite 抛错时复位 busy + 弹窗保留可重试', (tester) async {
-    final repo = _FakeRepo(const [MinedNoteRef(noteId: 200, preview: 'B')]);
+    final repo = _FakeRepo(const [
+      MinedNoteRef(
+        note: AnkiNoteHandle(collection: 'test', noteId: 200),
+        preview: 'B',
+      ),
+    ]);
     int overwriteCalls = 0;
     await tester.pumpWidget(
       _host((context) async {
@@ -620,8 +667,8 @@ void main() {
           repo: repo,
           expression: 'x',
           reading: '',
-          mineNew: () async => (ankiConnect: true, noteId: 999),
-          overwrite: (noteId) async {
+          mineNew: () async => (ankiConnect: true, note: _h(999)),
+          overwrite: (AnkiNoteHandle note) async {
             overwriteCalls++;
             throw StateError('host channel failed');
           },
@@ -645,7 +692,12 @@ void main() {
 
   testWidgets('回归复现：note viewer overwrite 抛错时复位 busy + 对话框保留', (tester) async {
     final repo = _FakeRepo(
-      const [MinedNoteRef(noteId: 300, preview: 'A')],
+      const [
+        MinedNoteRef(
+          note: AnkiNoteHandle(collection: 'test', noteId: 300),
+          preview: 'A',
+        ),
+      ],
       fields: const {'Expression': '日本語'},
     );
     int overwriteCalls = 0;
@@ -656,8 +708,8 @@ void main() {
           repo: repo,
           expression: '日本語',
           reading: '',
-          mineNew: () async => (ankiConnect: true, noteId: 999),
-          overwrite: (noteId) async {
+          mineNew: () async => (ankiConnect: true, note: _h(999)),
+          overwrite: (AnkiNoteHandle note) async {
             overwriteCalls++;
             throw StateError('host channel failed');
           },
@@ -690,12 +742,17 @@ void main() {
     WidgetTester tester, {
     required bool overwrite,
   }) async {
-    final repo = _FakeRepo(const [MinedNoteRef(noteId: 300, preview: 'A')]);
+    final repo = _FakeRepo(const [
+      MinedNoteRef(
+        note: AnkiNoteHandle(collection: 'test', noteId: 300),
+        preview: 'A',
+      ),
+    ]);
     AnkiCardMutationResult? result;
     bool? noticeResult;
     late BuildContext hostContext;
 
-    Future<AnkiCardMutationResult> withNotice(int noteId) async {
+    Future<AnkiCardMutationResult> withNotice(AnkiNoteHandle note) async {
       // 与 installAnkiVideoTemplateFallbackNotice 同形：叠在根导航器上、不 await。
       showAppDialog<bool>(
         context: hostContext,
@@ -710,7 +767,7 @@ void main() {
         ),
       ).then((bool? v) => noticeResult = v);
       await Future<void>.delayed(Duration.zero);
-      return (ankiConnect: true, noteId: noteId);
+      return (ankiConnect: true, note: note);
     }
 
     await tester.pumpWidget(
@@ -721,7 +778,7 @@ void main() {
           repo: repo,
           expression: 'x',
           reading: '',
-          mineNew: () => withNotice(999),
+          mineNew: () => withNotice(_h(999)),
           overwrite: withNotice,
         );
       }),
@@ -738,7 +795,7 @@ void main() {
 
     expect(tester.takeException(), isNull);
     expect(result, isNotNull, reason: '操作对话框关掉并回传结果');
-    expect(result!.noteId, overwrite ? 300 : 999);
+    expect(result!.note?.noteId, overwrite ? 300 : 999);
     expect(find.text(t.anki_mined_action_add_duplicate), findsNothing);
     expect(find.text('fallback-notice'), findsOneWidget, reason: '降级提示仍在');
 
@@ -774,9 +831,10 @@ void main() {
             reading: 'にほんご',
             mineNew: () async {
               mined.add(1);
-              return (ankiConnect: true, noteId: 999);
+              return (ankiConnect: true, note: _h(999));
             },
-            overwrite: (noteId) async => (ankiConnect: true, noteId: noteId),
+            overwrite: (AnkiNoteHandle note) async =>
+                (ankiConnect: true, note: note),
           );
         }),
       );
@@ -788,7 +846,12 @@ void main() {
     testWidgets('删不了的后端不出删除按钮', (tester) async {
       await open(
         tester,
-        _FakeRepo(const [MinedNoteRef(noteId: 300, preview: '日本語 A')]),
+        _FakeRepo(const [
+          MinedNoteRef(
+            note: AnkiNoteHandle(collection: 'test', noteId: 300),
+            preview: '日本語 A',
+          ),
+        ]),
         <int>[],
       );
       expect(find.byIcon(FushiIcons.delete), findsNothing);
@@ -796,7 +859,10 @@ void main() {
 
     testWidgets('点删除先确认；取消回到列表、什么都不删', (tester) async {
       final repo = _DeletableRepo(const [
-        MinedNoteRef(noteId: 300, preview: '日本語 A'),
+        MinedNoteRef(
+          note: AnkiNoteHandle(collection: 'test', noteId: 300),
+          preview: '日本語 A',
+        ),
       ]);
       await open(tester, repo, <int>[]);
       await tester.tap(
@@ -812,8 +878,14 @@ void main() {
 
     testWidgets('删掉其中一张：留在列表、只剩另一张；删光：关对话框、不新增卡', (tester) async {
       final repo = _DeletableRepo(const [
-        MinedNoteRef(noteId: 300, preview: '日本語 A'),
-        MinedNoteRef(noteId: 200, preview: '日本語 B'),
+        MinedNoteRef(
+          note: AnkiNoteHandle(collection: 'test', noteId: 300),
+          preview: '日本語 A',
+        ),
+        MinedNoteRef(
+          note: AnkiNoteHandle(collection: 'test', noteId: 200),
+          preview: '日本語 B',
+        ),
       ]);
       final List<int> mined = <int>[];
       await open(tester, repo, mined);
@@ -845,7 +917,10 @@ void main() {
 
     testWidgets('删除失败：报错、卡留在列表', (tester) async {
       final repo = _DeletableRepo(const [
-        MinedNoteRef(noteId: 300, preview: '日本語 A'),
+        MinedNoteRef(
+          note: AnkiNoteHandle(collection: 'test', noteId: 300),
+          preview: '日本語 A',
+        ),
       ], fail: true);
       await open(tester, repo, <int>[]);
       await tester.tap(
@@ -869,8 +944,9 @@ void main() {
           repo: _UnverifiableRepo(),
           expression: '見物',
           reading: 'けんぶつ',
-          mineNew: () async => (ankiConnect: true, noteId: 1),
-          overwrite: (noteId) async => (ankiConnect: true, noteId: noteId),
+          mineNew: () async => (ankiConnect: true, note: _h(1)),
+          overwrite: (AnkiNoteHandle note) async =>
+              (ankiConnect: true, note: note),
         );
       }),
     );
@@ -883,3 +959,6 @@ void main() {
   // 事（没有对话框、没有多卡选择框），而是仓库层的一次调用。新的行为守卫在
   // packages/fushi_anki/test/open_word_in_anki_test.dart：判据与查重同源、三态结局。
 }
+
+/// 测试替身那份收藏里的 [id] 号笔记。
+AnkiNoteHandle _h(int id) => AnkiNoteHandle(collection: 'test', noteId: id);

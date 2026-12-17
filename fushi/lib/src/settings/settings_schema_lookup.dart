@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_page_mode.dart';
 import 'package:fushi/src/models/local_audio_display_name.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_dialog_page.dart';
@@ -35,7 +36,8 @@ import 'package:fushi/src/settings/content_language_cli.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiDicts;
+import 'package:fushi_dictionary/fushi_dictionary.dart'
+    show Dictionary, DictionaryType, FushiDicts;
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/sync/interconnect_dictionary_lookup_section.dart'
@@ -668,6 +670,83 @@ SettingsDestination buildLookupDestination() {
           // 远端词典查询抽成共享 builder：查词分类与 Fushi 互联分类都引用（它直连
           // 互联对端的词典，逻辑上属互联，故互联分类也提供入口）。
           buildRemoteDictionaryLookupItem(),
+        ],
+      ),
+      // 词典翻阅（spec 2026-12-10-mdx-browse-mode §7.4，设计稿 ④-②）。
+      SettingsSection(
+        id: 'lookup.section.dict_browse',
+        presentation: SettingsSectionPresentation.alwaysExpanded,
+        title: t.dict_browse_settings_section,
+        items: <SettingsItem>[
+          SettingsSegmentedItem<DictionaryPageMode>(
+            id: 'lookup.dict_browse_open_mode',
+            title: t.dict_browse_open_mode_title,
+            subtitle: t.dict_browse_open_mode_hint,
+            icon: FushiIcons.books,
+            options: <SettingsSegmentOption<DictionaryPageMode>>[
+              SettingsSegmentOption<DictionaryPageMode>(
+                value: DictionaryPageMode.lookup,
+                label: t.dict_browse_mode_lookup,
+              ),
+              SettingsSegmentOption<DictionaryPageMode>(
+                value: DictionaryPageMode.browse,
+                label: t.dict_browse_mode_browse,
+              ),
+            ],
+            selected: (SettingsContext c) => c.prefs.dictBrowseOpenMode,
+            onChanged: (SettingsContext c, DictionaryPageMode value) async {
+              await c.prefs.setDictBrowseOpenMode(value);
+              c.refresh();
+            },
+            defaultValue: DictionaryPageMode.lookup,
+          ),
+          SettingsSegmentedItem<String>(
+            id: 'lookup.dict_browse_default_dictionary',
+            dropdown: true,
+            title: t.dict_browse_default_dictionary,
+            icon: FushiIcons.dictionary,
+            options: <SettingsSegmentOption<String>>[
+              SettingsSegmentOption<String>(
+                value: '',
+                label: t.dict_browse_default_dictionary_auto,
+              ),
+            ],
+            optionsBuilder: (SettingsContext c) =>
+                <SettingsSegmentOption<String>>[
+                  SettingsSegmentOption<String>(
+                    value: '',
+                    label: t.dict_browse_default_dictionary_auto,
+                  ),
+                  for (final Dictionary d
+                      in c.ref.read(dictionaryRepositoryProvider).dictionaries)
+                    // 本机导入都以 formatKey 'yomichan' 落库，认不出 MDX；列出全部
+                    // 词条词典，选了不能翻阅的就退回「按词典顺序的第一本」。
+                    if (d.type == DictionaryType.term)
+                      SettingsSegmentOption<String>(
+                        value: d.name,
+                        label: d.effectiveDisplayName,
+                      ),
+                ],
+            selected: (SettingsContext c) =>
+                c.prefs.dictBrowseDefaultDictionary,
+            onChanged: (SettingsContext c, String value) async {
+              await c.prefs.setDictBrowseDefaultDictionary(value);
+              c.refresh();
+            },
+            defaultValue: '',
+          ),
+          SettingsSwitchItem(
+            id: 'lookup.dict_browse_vertical_enabled',
+            title: t.dict_browse_vertical_enabled,
+            subtitle: t.dict_browse_vertical_enabled_hint,
+            icon: FushiIcons.textVertical,
+            value: (SettingsContext c) => c.prefs.dictBrowseVerticalEnabled,
+            onChanged: (SettingsContext c, bool value) async {
+              await c.prefs.setDictBrowseVerticalEnabled(value);
+              c.refresh();
+            },
+            defaultValue: true,
+          ),
         ],
       ),
       // 查词页自己的输入与结果行为，与「在正文里怎么触发查词」分开。

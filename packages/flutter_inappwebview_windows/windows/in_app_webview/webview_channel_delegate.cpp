@@ -165,6 +165,10 @@ namespace flutter_inappwebview_plugin
       webView->declineNewWindow(get_fl_map_value<int64_t>(arguments, "windowId"));
       result->Success(true);
     }
+    else if (string_equals(methodName, "moveFocusIntoWebView")) {
+      // Fushi patch (PATCHES.md "Programmatic keyboard focus").
+      result->Success(webView->moveFocusIntoWebView());
+    }
     else if (string_equals(methodName, "stopLoading")) {
       webView->stopLoading();
       result->Success(true);

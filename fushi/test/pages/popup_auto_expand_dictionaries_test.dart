@@ -2,6 +2,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:fushi/src/lookup/popup_display_settings.dart';
+import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
+
+import '../helpers/pref_defaults.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-845: the lookup popup auto-expands the leading N *rows* of dictionary
@@ -160,49 +164,26 @@ void main() {
     );
   });
 
-  test('host injects window.autoExpandRows next to collapseDictionaries', () {
-    // TODO-895: the shared popup settings body (theme vars + every window.* flag)
-    // moved to the single source of truth popup_settings_injection.dart.
-    final String dart = File(
-      'lib/src/pages/implementations/popup_settings_injection.dart',
-    ).readAsStringSync();
-
-    final int collapseInject = dart.indexOf('window.collapseDictionaries =');
-    expect(collapseInject, greaterThanOrEqualTo(0));
-
-    final int autoExpandInject = dart.indexOf('window.autoExpandRows =');
-    expect(
-      autoExpandInject,
-      greaterThan(collapseInject),
-      reason:
-          'autoExpandRows injection must sit next to '
-          'collapseDictionaries (per-lookup scalar, not the CSS theme path)',
-    );
-
-    expect(
-      dart.contains('appModel.popupDictionary.popupAutoExpandDictionaries'),
-      isTrue,
-      reason:
-          'injected value must come from the appModel proxy '
-          '(legacy getter name, value is the row count)',
-    );
-
-    // BUG-2158：两个名单必须成对注入。只注入 collapsed 的那一半，popup.js 就只能在
-    // 「显式折叠」和「没表态」之间二选一，用户点的「展开」无处可去。
-    expect(
-      dart.indexOf('window.expandedDictionaryNames ='),
-      greaterThan(dart.indexOf('window.collapsedDictionaryNames =')),
-      reason:
-          'expandedDictionaryNames must be injected alongside '
-          'collapsedDictionaryNames',
-    );
-    expect(
-      dart.contains('d.isExplicitlyExpanded(JapaneseLanguage.instance)'),
-      isTrue,
-      reason:
-          '展开名单必须来自「显式展开」判据，而不是 !isCollapsed —— '
-          '后者会把「没表态」也算成展开，等于把全局折叠开关废掉',
-    );
+  test('共用注入段下发行数与显式三态，不把继承算为展开', () {
+    final String js = PopupDisplaySnapshot.read(emptyPrefsView(), <Dictionary>[
+      Dictionary(name: 'inherit', formatKey: 'yomichan', order: 0),
+      Dictionary(
+        name: 'open',
+        formatKey: 'yomichan',
+        order: 1,
+        expandedLanguages: <String>['ja'],
+      ),
+      Dictionary(
+        name: 'shut',
+        formatKey: 'yomichan',
+        order: 2,
+        collapsedLanguages: <String>['ja'],
+      ),
+    ]).injectionJs;
+    expect(js, contains('window.collapseDictionaries = true;'));
+    expect(js, contains('window.autoExpandRows = 1;'));
+    expect(js, contains('window.collapsedDictionaryNames = ["shut"];'));
+    expect(js, contains('window.expandedDictionaryNames = ["open"];'));
   });
 
   // BUG-1264: the per-dictionary collapse flag (词典管理 行首开关 →

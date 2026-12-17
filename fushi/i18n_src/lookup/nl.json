@@ -26,7 +26,7 @@
   "lookup_dictionary_servers_none_paired": "Geen in gebruik · koppel een Fushi-server",
   "lookup_dictionary_servers_one_in_use": "$name in gebruik",
   "lookup_dictionary_unified_style": "Woordenboekstijlen gelijktrekken",
-  "lookup_dictionary_unified_style_hint": "Tags, markeringen en randen van geïmporteerde woordenboeken opnieuw kleuren met de huidige accentkleur (Material). Zet uit om de oorspronkelijke kleuren van elk woordenboek te behouden.",
+  "lookup_dictionary_unified_style_hint": "Tags, markeringen en randen van geïmporteerde woordenboeken opnieuw kleuren met de huidige accentkleur (Fushi). Zet uit om de oorspronkelijke kleuren van elk woordenboek te behouden.",
   "lookup_history_dictionary_count": "Gevonden in ${count} woordenboeken",
   "lookup_history_favorite": "Aan favorieten toevoegen",
   "lookup_history_more": "Meer",

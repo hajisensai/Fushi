@@ -1,0 +1,292 @@
+name: Build Linux
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: Build profile selected by the caller
+        type: string
+        required: true
+    secrets:
+      ACOUSTID_API_KEY:
+        required: false
+      DANDANPLAY_APP_ID:
+        required: false
+      DANDANPLAY_APP_SECRET:
+        required: false
+      FLATPAK_GPG_PRIVATE_KEY:
+        required: false
+      GOOGLE_OAUTH_CLIENT_SECRET:
+        required: false
+      OPENSUBTITLES_API_KEY:
+        required: false
+      TMDB_API_KEY:
+        required: false
+
+# The caller owns the token permissions, concurrency and publication environment.
+jobs:
+  linux:
+    if: ${{ (inputs.mode == 'release' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event_name == 'release')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json). The bundle
+      # container reads only the jogamp jars (`mihon`); tool/linux/build_bundle.sh passes the same
+      # group to bootstrap, which then finds them in place and downloads nothing.
+      - name: Fetch vendored binaries
+        id: vendored
+        if: ${{ success() }}
+        uses: ./.github/actions/fetch-vendored-binaries
+        with:
+          groups: mihon
+          durable: 'true'
+
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save vendored binaries to native artifact store
+        if: ${{ !cancelled() && steps.vendored.outcome == 'success' && steps.vendored.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.vendored.outputs.store-name }}
+          path: ${{ steps.vendored.outputs.store-path }}
+
+      - name: Resolve desktop release channel
+        if: ${{ success() }}
+        id: channel
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/resolve-desktop-channel
+
+      - name: Provide baked-in secret stubs
+        if: ${{ success() }}
+        uses: ./.github/actions/provide-baked-secrets
+        with:
+          google-oauth-client-secret: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          dandanplay-app-id: ${{ secrets.DANDANPLAY_APP_ID }}
+          dandanplay-app-secret: ${{ secrets.DANDANPLAY_APP_SECRET }}
+          tmdb-api-key: ${{ secrets.TMDB_API_KEY }}
+          opensubtitles-api-key: ${{ secrets.OPENSUBTITLES_API_KEY }}
+          acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
+
+      - name: Resolve native artifact store names
+        if: ${{ success() }}
+        id: native_store
+        uses: ./.github/actions/native-store-names
+        with:
+          platform: flatpak
+
+      - name: Restore Flatpak BaseApp from native artifact store
+        if: ${{ success() }}
+        id: baseapp_restore
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          name: ${{ steps.native_store.outputs.baseapp }}
+          path: build/flatpak-baseapp
+
+      - name: Require the Flatpak BaseApp
+        if: ${{ success() && steps.baseapp_restore.outputs.hit != 'true' }}
+        shell: bash
+        env:
+          BASEAPP: ${{ steps.native_store.outputs.baseapp }}
+        run: |
+          echo "::error title=Flatpak BaseApp missing::the flatpak-baseapp job saved $BASEAPP but it cannot be restored here."
+          exit 1
+
+      # Mihon runtime：与 Windows / macOS 一样按输入哈希存进原生产物持久库（名字在 names.sh 的
+      # flatpak 分支）。
+      # 原先每次都在容器里现编，Gradle 现场去 Maven Central 解析依赖，2026-11-27 被 429 打红。
+      - name: Restore Mihon desktop runtime
+        if: ${{ success() }}
+        id: mihon_runtime_store
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          name: ${{ steps.native_store.outputs.mihon }}
+          path: build/mihon-runtime
+
+      # 未命中才构建：离线构建包（third_party/mihon_build/README.md）从 vendored 取，Gradle
+      # --offline，构建期不连 Maven Central / Gradle / JDK 下载站。
+      - name: Fetch Mihon offline build kit
+        id: mihon_kit
+        if: ${{ !cancelled() && steps.mihon_runtime_store.outcome == 'success' && steps.mihon_runtime_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/fetch-vendored-binaries
+        with:
+          groups: mihon-build mihon-jdk-linux-x64
+          durable: 'true'
+
+      # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
+      # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。
+      - name: Save Mihon offline build kit to native artifact store
+        if: ${{ !cancelled() && steps.mihon_kit.outcome == 'success' && steps.mihon_kit.outputs.store-hit == 'false' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') }}
+        uses: ./.github/actions/native-artifact-store
+        env:
+          FUSHI_CI_EFFECT: cache
+        with:
+          mode: save
+          name: ${{ steps.mihon_kit.outputs.store-name }}
+          path: ${{ steps.mihon_kit.outputs.store-path }}
+
+      - name: Free disk space for the Linux build
+        if: ${{ success() }}
+        shell: bash
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Build Linux bundle
+        id: linux_build
+        if: ${{ success() }}
+        shell: bash
+        env:
+          FUSHI_BUILD_NAME: ${{ steps.channel.outputs.build_version_name }}
+          FUSHI_BUILD_NUMBER: ${{ steps.channel.outputs.release_sequence }}
+          # Discord 动态的应用 ID（仓库变量，公开值；没配 = 本构建不提供该功能）。
+          FUSHI_DISCORD_APP_ID: ${{ vars.FUSHI_DISCORD_APP_ID }}
+        run: |
+          set -euo pipefail
+          bash tool/linux/build_image.sh fushi-linux-build
+          mkdir -p build/linux-dist
+          # The checkout is mounted as is (CI has no host-side .dart_tool to protect,
+          # unlike build_in_docker.sh), so the baked secret stubs above are included.
+          docker run --rm -v "$PWD:/src" -v "$PWD/build/linux-dist:/out" \
+            -e FUSHI_SOURCE_COMMIT="$GITHUB_SHA" -e FUSHI_BUILD_NAME -e FUSHI_BUILD_NUMBER             -e FUSHI_DISCORD_APP_ID \
+            -e FUSHI_MIHON_RUNTIME_DIR=/src/build/mihon-runtime \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+            fushi-linux-build bash /src/tool/linux/build_bundle.sh
+          sudo chown -R "$(id -u):$(id -g)" .
+          ls -lh build/linux-dist
+
+      - name: Save Mihon desktop runtime to native artifact store
+        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.mihon_runtime_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.mihon }}
+          path: build/mihon-runtime
+
+      - name: Resolve Flatpak branch and signing
+        if: ${{ success() }}
+        id: flatpak
+        shell: bash
+        env:
+          CHANNEL: ${{ steps.channel.outputs.channel }}
+          PRERELEASE: ${{ steps.channel.outputs.prerelease }}
+          FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+          REPO_URL_OVERRIDE: ${{ vars.FLATPAK_REPO_URL }}
+        run: |
+          set -euo pipefail
+          # One Flatpak branch per update channel; a manually published GitHub Release
+          # is stable unless it is a prerelease.
+          case "$CHANNEL" in
+            debug) BRANCH=debug ;;
+            beta) BRANCH=beta ;;
+            formal) BRANCH=stable ;;
+            github-release) if [ "$PRERELEASE" = true ]; then BRANCH=beta; else BRANCH=stable; fi ;;
+            *) echo "::error title=Unknown channel::$CHANNEL"; exit 1 ;;
+          esac
+          URL="${REPO_URL_OVERRIDE:-https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}}"
+          SIGNED=false
+          if [ -n "$FLATPAK_GPG_PRIVATE_KEY" ]; then
+            GNUPG="$RUNNER_TEMP/flatpak-gnupg"
+            mkdir -p -m 700 "$GNUPG"
+            printf '%s\n' "$FLATPAK_GPG_PRIVATE_KEY" | gpg --homedir "$GNUPG" --batch --import
+            KEY_ID="$(gpg --homedir "$GNUPG" --batch --list-secret-keys --with-colons | awk -F: '/^fpr/ && !n++ {print $10}')"
+            echo "key_id=$KEY_ID" >> "$GITHUB_OUTPUT"
+            echo "gnupg=$GNUPG" >> "$GITHUB_OUTPUT"
+            SIGNED=true
+          else
+            echo "::warning title=Flatpak unsigned::FLATPAK_GPG_PRIVATE_KEY is not set: the bundle is built unsigned without a repo URL, and publish ships neither the Flatpak repo nor the asset."
+          fi
+          {
+            echo "branch=$BRANCH"
+            echo "repo_url=$URL"
+            echo "signed=$SIGNED"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build Flatpak
+        if: ${{ success() }}
+        shell: bash
+        env:
+          BRANCH: ${{ steps.flatpak.outputs.branch }}
+          VERSION: ${{ steps.channel.outputs.build_version_name }}
+          SIGNED: ${{ steps.flatpak.outputs.signed }}
+          KEY_ID: ${{ steps.flatpak.outputs.key_id }}
+          GNUPG: ${{ steps.flatpak.outputs.gnupg }}
+          REPO_URL: ${{ steps.flatpak.outputs.repo_url }}
+        run: |
+          set -euo pipefail
+          docker build -t fushi-flatpak-build tool/linux/flatpak
+          sign=()
+          if [ "$SIGNED" = true ]; then
+            sign=(-v "$GNUPG:/gnupg" -e FLATPAK_GPG_KEY_ID="$KEY_ID" -e FLATPAK_GPG_HOMEDIR=/gnupg
+                  -e FLATPAK_REPO_URL="$REPO_URL/repo/")
+          fi
+          tarball="$(ls build/linux-dist/fushi-*-linux-x64.tar.gz)"
+          docker run --rm --privileged -v "$PWD:/src" -w /src "${sign[@]}" \
+            -e FLATPAK_BUILDER_JOBS="$(nproc)" -e FLATPAK_STATE_DIR=/src/build/flatpak-state \
+            -e BRANCH -e VERSION -e TARBALL="/src/$tarball" \
+            fushi-flatpak-build bash -euo pipefail -c '
+              flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+              flatpak install --user -y --noninteractive build/flatpak-baseapp/*.flatpak
+              bash tool/linux/flatpak/flatpak_build.sh app "$TARBALL" "$BRANCH" "$VERSION" /src/build/flatpak-out'
+          sudo chown -R "$(id -u):$(id -g)" build
+          mkdir -p fushi/build/release-artifacts
+          cp build/flatpak-out/fushi-*-linux-x86_64.flatpak fushi/build/release-artifacts/
+          # The plain bundle tarball ships too: distros without Flatpak (or users who
+          # want a portable copy) run it directly; it has no in-app installer, so the
+          # updater only opens the release page for it (UnsupportedUpdater).
+          cp "$tarball" fushi/build/release-artifacts/
+          # One file instead of thousands of OSTree objects for the artifact upload.
+          tar -C build/flatpak-out -cf build/flatpak-repo.tar repo
+
+      - name: Upload Linux Flatpak artifact
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: store
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-artifacts-linux
+          path: |
+            fushi/build/release-artifacts/fushi-*-linux-x86_64.flatpak
+            fushi/build/release-artifacts/fushi-*-linux-x64.tar.gz
+          if-no-files-found: ignore
+          retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}
+
+      # 失败诊断：上面那步只在全绿时上传（发布 job 要下载它）；红了的 run 也留一份查原因，
+      # 名字不匹配任何发布 job 的下载（ci_step_independence 规则 4：不是 store）。
+      - name: Upload Linux bundle for failure diagnosis
+        if: failure()
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failed-desktop-linux-${{ github.run_attempt }}
+          path: |
+            fushi/build/release-artifacts/fushi-*-linux-x86_64.flatpak
+            fushi/build/release-artifacts/fushi-*-linux-x64.tar.gz
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload Flatpak repo commit artifact
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: store
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flatpak-repo-linux
+          path: build/flatpak-repo.tar
+          if-no-files-found: error
+          retention-days: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 30 || 14 }}

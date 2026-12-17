@@ -96,7 +96,7 @@ void main() {
       // fire-and-forget (silent swallow) and no unconditional fallback (double
       // playback).
       expect(
-        shared.contains("handler != 'wordAudioPlayed'"),
+        shared.contains('handler != PopupBridge.wordAudioPlayed'),
         isTrue,
         reason: 'the shared handler must still dispatch on wordAudioPlayed',
       );
@@ -188,7 +188,7 @@ void main() {
 
     test('overlay gates topPullReleased on enableSwipeToClose preference', () {
       final String src = read('lib/src/lookup/global_lookup_controller.dart');
-      expect(src.contains("handler == 'topPullReleased'"), isTrue);
+      expect(src.contains('bridge == PopupBridge.topPullReleased'), isTrue);
       expect(
         src.contains('ReaderFushiSource.instance.enableSwipeToClose'),
         isTrue,

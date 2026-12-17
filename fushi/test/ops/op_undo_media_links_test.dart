@@ -73,7 +73,7 @@ void main() {
 
   Future<OpUndoStatus> undo(OpInvocation invocation) async {
     final Map<String, Object?> payload =
-        jsonDecode(jsonEncode(invocation.undo!.payload))
+        jsonDecode(jsonEncode(invocation.undo!.storagePayload))
             as Map<String, Object?>;
     return (await catalog[invocation.op.id]!.undo!.revert(payload)).status;
   }
@@ -171,6 +171,28 @@ void main() {
     });
     await db.confirmMediaLink(linkId);
     expect(await undo(again), OpUndoStatus.superseded);
+    expect(await state(), MediaLinkState.confirmed);
+  });
+
+  test('推断出的建议后来换成 AI 生效连接，原撤销不能给它写墓碑', () async {
+    mediaLinkInferOverride = (OpContext _, MediaLinkEndpoint self) => () async {
+      await suggest();
+      return 1;
+    };
+    final OpInvocation inferred = await run('links.infer', <String, Object?>{
+      'endpoint': 'book:原作',
+    });
+    await db.applyAiMediaLink(
+      relation: MediaLinkRelation.adaptation,
+      from: book,
+      to: video,
+      source: MediaLinkSource.ai,
+    );
+    expect(await undo(inferred), OpUndoStatus.superseded);
+    expect(
+      (await db.mediaLinkById(linkId))!.confirmedBy,
+      MediaLinkConfirmer.ai,
+    );
     expect(await state(), MediaLinkState.confirmed);
   });
 

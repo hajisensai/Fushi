@@ -1,7 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const fs = require('node:fs');
-const path = require('node:path');
+const { popupSource: SRC, popupBridgeSource } = require('./scripts/popup-source-fixture.js');
 const vm = require('node:vm');
 
 // BUG-2734：app 内查词框让 WebView 按外壳**最大**高度布局、外壳只做裁剪（内容增减不再
@@ -11,9 +10,6 @@ const vm = require('node:vm');
 //
 // 与 grammar-tooltip-single-surface.test.js 同一套做法：把 popup.js 的真源码切片丢进 vm
 // 执行，切片锚点都断言过，源码重排会让本测试红而不是静默失效。
-const POPUP = path.join(__dirname, 'vendor', 'popup.js');
-const SRC = fs.readFileSync(POPUP, 'utf8');
-
 function sliceBetween(startAnchor, endAnchor) {
   const start = SRC.indexOf(startAnchor);
   assert.ok(start >= 0, `切片锚失效：找不到 ${startAnchor}`);
@@ -107,6 +103,7 @@ function load({ innerHeight = 450, visibleHeight, zoom = 1, tipSize } = {}) {
   ctx.window = ctx;
   vm.createContext(ctx);
   const code = [
+    popupBridgeSource,
     sliceFunction('function uiText(element) {'),
     sliceFunction('function __fushiVisibleViewportHeight(){'),
     sliceFunction('function closeImageLightbox() {'),

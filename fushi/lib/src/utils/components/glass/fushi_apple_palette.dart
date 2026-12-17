@@ -35,6 +35,33 @@ class FushiAppleColors extends ThemeExtension<FushiAppleColors> {
     required this.warning,
   });
 
+  /// Fushi 设计借用 Apple 内容层（[usesAppleContentLayer]：iOS 行 / 分组 / 首页
+  /// 卡）时的色板：结构照 iOS，颜色取 Fushi 主题的色调面（surfaceContainer 一族、
+  /// outlineVariant 分隔线、primary 强调色），不取 iOS 的中性系统灰——否则分组卡
+  /// 是 #1C1C1E 灰、四周侧栏 / 页签 / 搜索是带主题色的色调面，两套观感打架
+  /// （2026-12-15 用户：观感和圆角与 Fushi 不一致）。
+  factory FushiAppleColors.fromScheme(ColorScheme scheme) {
+    final bool dark = scheme.brightness == Brightness.dark;
+    return FushiAppleColors(
+      accent: scheme.primary,
+      onAccent: scheme.onPrimary,
+      groupedBackground: scheme.surface,
+      secondaryGroupedBackground: scheme.surfaceContainer,
+      tertiaryGroupedBackground: scheme.surfaceContainerHigh,
+      label: scheme.onSurface,
+      secondaryLabel: scheme.onSurfaceVariant,
+      tertiaryLabel: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+      separator: scheme.outlineVariant.withValues(alpha: 0.7),
+      opaqueSeparator: scheme.outlineVariant,
+      fill: scheme.surfaceContainerHighest,
+      secondaryFill: scheme.surfaceContainerHigh,
+      tertiaryFill: scheme.surfaceContainer,
+      destructive: scheme.error,
+      success: dark ? const Color(0xFF30D158) : const Color(0xFF34C759),
+      warning: dark ? const Color(0xFFFF9F0A) : const Color(0xFFFF9500),
+    );
+  }
+
   /// 按亮度生成整套系统色；[accent] 已是 iOS 化的强调色（见 [appleAccentFrom]）。
   factory FushiAppleColors.of(Brightness brightness, Color accent) {
     final bool dark = brightness == Brightness.dark;
@@ -158,10 +185,9 @@ FushiAppleColors appleColorsOf(BuildContext context) =>
 /// （判 null 等于判皮肤，皮肤分支外泄守卫计数）。
 FushiAppleColors appleColorsOfTheme(ThemeData theme) =>
     theme.extension<FushiAppleColors>() ??
-    FushiAppleColors.of(
-      theme.colorScheme.brightness,
-      appleAccentFrom(theme.colorScheme.primary, theme.colorScheme.brightness),
-    );
+    // 没挂 Apple 色板 = 不是 Apple 设计（Fushi / 墨水屏 / 裸主题）：Apple 内容层
+    // 在这里取 Fushi 的色调面（[FushiAppleColors.fromScheme]）。
+    FushiAppleColors.fromScheme(theme.colorScheme);
 
 /// 「恒深色」的 Apple 系统色：漫画阅读器 chrome、视频控件、页图上的空状态这类
 /// 永远压在黑底 / 画面上的控件层，不随 app 亮暗换色——浅色 app 里照样要深色档

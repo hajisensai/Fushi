@@ -65,7 +65,13 @@
 ///    字幕列表 / 字幕工作台把一句的终点设到播放头后的终点时刻（字幕时间轴毫秒）。存量全部
 ///    NULL = 终点没改过（v187 之前这张表只存改后文本）。
 ///
-/// 段 1 / 2 / 4 / 6 / 7 / 8 / 11 的新列、段 9 / 10 的新表没有新索引；段 3 的索引与其余声明一起由台阶收尾的
+/// 12. DDL（拍板台 `pr5240a`）：`mined_sentences.anki_collection`——与同表 `note_id` 成对的
+///    收藏身份（`AnkiNoteHandle`：
+///    AnkiDroid 包名 / AnkiConnect 地址 + profile / Fushi 复习）。note id 只在出自的那份收藏
+///    里有意义，切换 Anki 应用后旧 id 会改到另一份收藏的同号笔记。存量全部 NULL = 不知道是
+///    哪一份：只读，不能按 note id 覆写 / 删除 / 打开（不回填：事后无从得知当时落在哪份）。
+///
+/// 段 1 / 2 / 4 / 6 / 7 / 8 / 11 / 12 的新列、段 9 / 10 的新表没有新索引；段 3 的索引与其余声明一起由台阶收尾的
 /// `_createDeclaredIndexes` 建齐。
 library;
 
@@ -131,6 +137,13 @@ Future<void> runV187Upgrade({
     await migrator.addColumn(
       db.videoSubtitleTextOverrides,
       db.videoSubtitleTextOverrides.editedEndMs,
+    );
+  }
+  // 段 12：制卡历史里 note id 的收藏身份列（纯加列）。
+  if (!await columnExists('mined_sentences', 'anki_collection')) {
+    await migrator.addColumn(
+      db.minedSentences,
+      db.minedSentences.ankiCollection,
     );
   }
   // 段 3：根外路径收成规范形（全库路径列 + 路径类偏好）；一个事务，崩溃后下次开库重跑。

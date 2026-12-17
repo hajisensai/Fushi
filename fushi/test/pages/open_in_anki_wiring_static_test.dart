@@ -108,14 +108,14 @@ void main() {
     final src = read(
       'lib/src/pages/implementations/dictionary_popup_webview.dart',
     );
-    expect(src.contains("handlerName: 'openInAnki'"), isTrue);
-    expect(src.contains('widget.onOpenInAnki!'), isTrue);
+    expect(src.contains('PopupBridge.openInAnki => ('), isTrue);
+    expect(src.contains('widget.host.mining!.onOpenInAnki!'), isTrue);
     expect(
       src.contains(
         'Future<AnkiOpenWordOutcome> Function(String expression, String reading)?',
       ),
       isTrue,
-      reason: 'onOpenInAnki field must be declared on the webview',
+      reason: 'onOpenInAnki field must be declared on the mining bridge',
     );
     expect(
       src.contains('return outcome.name;'),

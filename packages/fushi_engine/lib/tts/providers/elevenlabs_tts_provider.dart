@@ -17,19 +17,27 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/tts/providers/cloud_voice_providers.dart'
+    show
+        CloudVoiceDescriptor,
+        CloudVoiceCredentials,
+        cloudVoiceId,
+        backupApiKeySpec,
+        kTtsBackupApiKey;
 import 'package:fushi_engine/tts/providers/tts_http.dart';
 import 'package:fushi_engine/tts/tts_direction.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
-class ElevenLabsTtsDescriptor extends TtsProviderDescriptor {
+class ElevenLabsTtsDescriptor extends CloudVoiceDescriptor {
   const ElevenLabsTtsDescriptor();
 
   static const String providerId = 'elevenlabs';
   static const String apiKeyKey = 'api_key';
   static const String modelKey = 'model';
   static const String voiceKey = 'voice';
+  static const String voiceIdKey = 'voice_id';
   static const String languageKey = 'language';
 
   /// 免费账户可用、29 种语言、读日语稳定的默认模型。
@@ -74,6 +82,7 @@ class ElevenLabsTtsDescriptor extends TtsProviderDescriptor {
       required: true,
       affectsAudio: false,
     ),
+    backupApiKeySpec,
     // 模型列表从服务拉（新模型不用改代码），也能手填。
     TtsParamSpec(
       key: modelKey,
@@ -97,12 +106,42 @@ class ElevenLabsTtsDescriptor extends TtsProviderDescriptor {
     ),
   ];
 
+  // 早期手填预设使用 voice_id，选声页统一写 voice。
+  TtsVoicePreset _normalize(TtsVoicePreset preset) {
+    if (preset.param(voiceKey).isNotEmpty || preset.param(voiceIdKey).isEmpty) {
+      return preset;
+    }
+    return preset.copyWith(
+      params: <String, String>{
+        ...preset.params,
+        voiceKey: preset.param(voiceIdKey),
+      },
+    );
+  }
+
+  @override
+  Map<String, Object?> audioIdentity(TtsVoicePreset preset) =>
+      super.audioIdentity(_normalize(preset));
+
+  @override
+  List<String> validate(TtsVoicePreset preset) {
+    final TtsVoicePreset normalized = _normalize(preset);
+    final List<String> errors = super.validate(normalized);
+    for (final String key in const <String>[voiceKey, modelKey]) {
+      final String value = normalized.param(key).trim();
+      if (value.isNotEmpty && !cloudVoiceId.hasMatch(value)) errors.add(key);
+    }
+    return errors;
+  }
+
   @override
   TtsProvider create(TtsVoicePreset preset, TtsHost host) =>
       ElevenLabsTtsProvider(
         apiKey: preset.param(apiKeyKey),
+        backupApiKey: preset.param(kTtsBackupApiKey),
+        configured: validate(preset).isEmpty,
         model: preset.param(modelKey, fallback: defaultModel),
-        voice: preset.param(voiceKey),
+        voice: _normalize(preset).param(voiceKey),
         language: preset.param(languageKey, fallback: autoLanguage),
         host: host,
       );
@@ -112,19 +151,24 @@ class ElevenLabsTtsProvider extends TtsProvider
     implements TtsDirectedSynthesis {
   ElevenLabsTtsProvider({
     required String apiKey,
+    String backupApiKey = '',
+    bool configured = true,
     required String model,
     required String voice,
     required String language,
     required TtsHost host,
     Uri? apiBase,
-  }) : _apiKey = apiKey.trim(),
+  }) : _credentials = CloudVoiceCredentials(apiKey, backupApiKey),
+       _configured = configured,
        _model = model.trim(),
        _voice = voice.trim(),
        _language = language.trim(),
        _base = apiBase ?? kElevenLabsApiBase,
        _client = host.httpClientFactory();
 
-  final String _apiKey;
+  final CloudVoiceCredentials _credentials;
+  final bool _configured;
+  String get _apiKey => _credentials.current;
   final String _model;
   final String _voice;
   final String _language;
@@ -163,36 +207,39 @@ class ElevenLabsTtsProvider extends TtsProvider
     required TtsCancelToken cancel,
     required TtsDirection direction,
   }) async {
-    if (_apiKey.isEmpty || _voice.isEmpty) {
+    cancel.throwIfCancelled();
+    if (!_configured || _apiKey.isEmpty || _voice.isEmpty) {
       throw const TtsFailure(TtsFailureCode.notConfigured);
     }
-    await ttsSendToFile(
-      client: _client,
-      method: 'POST',
-      uri: _base.replace(
-        path: '/v1/text-to-speech/${Uri.encodeComponent(_voice)}',
-        queryParameters: <String, String>{'output_format': 'mp3_44100_128'},
-      ),
-      outputPath: outputPath,
-      cancel: cancel,
-      body: utf8.encode(
-        jsonEncode(
-          elevenLabsSpeechRequest(
-            text: text,
-            model: _model.isEmpty
-                ? ElevenLabsTtsDescriptor.defaultModel
-                : _model,
-            language: _language,
-            seed: direction.seed,
-          ),
+    final List<int> body = utf8.encode(
+      jsonEncode(
+        elevenLabsSpeechRequest(
+          text: text,
+          model: _model.isEmpty ? ElevenLabsTtsDescriptor.defaultModel : _model,
+          language: _language,
+          seed: direction.seed,
         ),
       ),
-      headers: <String, String>{
-        ..._auth,
-        HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8',
-        HttpHeaders.acceptHeader: 'audio/mpeg',
-      },
-      classifyError: elevenLabsFailureFor,
+    );
+    await _credentials.send(
+      cancel,
+      () => ttsSendToFile(
+        client: _client,
+        method: 'POST',
+        uri: _base.replace(
+          path: '/v1/text-to-speech/${Uri.encodeComponent(_voice)}',
+          queryParameters: <String, String>{'output_format': 'mp3_44100_128'},
+        ),
+        outputPath: outputPath,
+        cancel: cancel,
+        body: body,
+        headers: <String, String>{
+          ..._auth,
+          HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8',
+          HttpHeaders.acceptHeader: 'audio/mpeg',
+        },
+        classifyError: elevenLabsFailureFor,
+      ),
     );
     return const TtsResult(format: TtsAudioFormat.mp3);
   }
@@ -204,18 +251,22 @@ class ElevenLabsTtsProvider extends TtsProvider
     String? token;
     // 账户里的声音一般几十个；翻页设上限，防止服务端一直给 next_page_token。
     for (int page = 0; page < kElevenLabsMaxVoicePages; page++) {
-      final Object? raw = await ttsGetJson(
-        client: _client,
-        uri: _base.replace(
-          path: '/v2/voices',
-          queryParameters: <String, String>{
-            'page_size': '100',
-            if (token != null) 'next_page_token': token,
-          },
+      final String? pageToken = token;
+      final Object? raw = await _credentials.send(
+        cancel,
+        () => ttsGetJson(
+          client: _client,
+          uri: _base.replace(
+            path: '/v2/voices',
+            queryParameters: <String, String>{
+              'page_size': '100',
+              if (pageToken != null) 'next_page_token': pageToken,
+            },
+          ),
+          headers: _auth,
+          cancel: cancel,
+          classifyError: elevenLabsFailureFor,
         ),
-        headers: _auth,
-        cancel: cancel,
-        classifyError: elevenLabsFailureFor,
       );
       voices.addAll(parseElevenLabsVoices(raw));
       token = raw is Map && raw['has_more'] == true
@@ -236,12 +287,15 @@ class ElevenLabsTtsProvider extends TtsProvider
     }
     if (_apiKey.isEmpty) throw const TtsFailure(TtsFailureCode.notConfigured);
     return parseElevenLabsModels(
-      await ttsGetJson(
-        client: _client,
-        uri: _base.replace(path: '/v1/models'),
-        headers: _auth,
-        cancel: cancel,
-        classifyError: elevenLabsFailureFor,
+      await _credentials.send(
+        cancel,
+        () => ttsGetJson(
+          client: _client,
+          uri: _base.replace(path: '/v1/models'),
+          headers: _auth,
+          cancel: cancel,
+          classifyError: elevenLabsFailureFor,
+        ),
       ),
     );
   }

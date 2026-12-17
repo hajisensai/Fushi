@@ -200,6 +200,21 @@ void CorpusLemmaMemo::put(const std::string& window, int32_t length, const std::
   entries_.emplace(window, std::make_pair(length, lemma));
 }
 
+bool CorpusLemmaCandidatesMemo::get(const std::string& window, int32_t& length,
+                                    std::vector<std::string>& lemmas) const {
+  auto it = entries_.find(window);
+  if (it == entries_.end()) return false;
+  length = it->second.first;
+  lemmas = it->second.second;
+  return true;
+}
+
+void CorpusLemmaCandidatesMemo::put(const std::string& window, int32_t length,
+                                    const std::vector<std::string>& lemmas) {
+  if (entries_.size() >= kCapacity) entries_.clear();
+  entries_.emplace(window, std::make_pair(length, lemmas));
+}
+
 namespace {
 
 bool is_corpus_whitespace(char32_t c) {
@@ -208,11 +223,11 @@ bool is_corpus_whitespace(char32_t c) {
          c == 0x205F || c == 0x3000;
 }
 
-}  // namespace
-
-std::vector<CorpusToken> tokenize_corpus(const Lookup& lookup, const std::string& text_utf8,
-                                         std::size_t scan_length, CorpusLemmaMemo* memo) {
-  std::vector<CorpusToken> out;
+// tokenize_corpus / tokenize_corpus_candidates 共用的走法：跳过空白；每个位置拼窗口交给
+// [resolve]（返回命中的 UTF-16 匹配长度，0 = 未命中）；命中时把整段区间交给 [emit]，
+// 未命中时拉丁等空格分词类字母整串跳过（不从词中间起查），其余前进一个码点。
+template <typename Resolve, typename Emit>
+void walk_corpus(const std::string& text_utf8, std::size_t scan_length, Resolve&& resolve, Emit&& emit) {
   const std::vector<CodePoint> cps = decode(text_utf8);
   std::vector<char32_t> values;
   values.reserve(cps.size());
@@ -232,34 +247,79 @@ std::vector<CorpusToken> tokenize_corpus(const Lookup& lookup, const std::string
       advance();
       continue;
     }
-    const std::string window = build_window(text_utf8, cps, i, false, scan_length);
-    int32_t matched = 0;
-    std::string lemma;
-    if (!memo || !memo->get(window, matched, lemma)) {
-      const auto results = lookup.lookup(window, 1, scan_length, tokenize_options());
-      if (!results.empty()) {
-        matched = utf16_length(results.front().matched);
-        lemma = results.front().term.expression;
-      }
-      if (memo) memo->put(window, matched, lemma);
-    }
-    if (matched > 0 && !lemma.empty()) {
-      CorpusToken token{pos16, matched, lemma};
+    const int32_t matched = resolve(build_window(text_utf8, cps, i, false, scan_length));
+    if (matched > 0) {
+      const int32_t start = pos16;
       int32_t units = matched;
       while (units > 0 && i < cps.size()) {
         units -= cps[i].units;
         advance();
       }
-      token.length = pos16 - token.start;
-      out.push_back(std::move(token));
+      emit(start, pos16 - start);
       continue;
     }
-    // 未命中：拉丁等空格分词类字母整串跳过（不从词中间起查），其余前进一个码点。
     const bool letter = is_space_delimited_letter(values[i]);
     advance();
     if (letter) {
       while (i < cps.size() && is_space_delimited_letter(values[i])) advance();
     }
   }
+}
+
+}  // namespace
+
+std::vector<CorpusToken> tokenize_corpus(const Lookup& lookup, const std::string& text_utf8,
+                                         std::size_t scan_length, CorpusLemmaMemo* memo) {
+  std::vector<CorpusToken> out;
+  std::string lemma;
+  walk_corpus(
+      text_utf8, scan_length,
+      [&](const std::string& window) -> int32_t {
+        int32_t matched = 0;
+        lemma.clear();
+        if (!memo || !memo->get(window, matched, lemma)) {
+          const auto results = lookup.lookup(window, 1, scan_length, tokenize_options());
+          if (!results.empty()) {
+            matched = utf16_length(results.front().matched);
+            lemma = results.front().term.expression;
+          }
+          if (memo) memo->put(window, matched, lemma);
+        }
+        return lemma.empty() ? 0 : matched;
+      },
+      [&](int32_t start, int32_t length) { out.push_back(CorpusToken{start, length, lemma}); });
+  return out;
+}
+
+std::vector<CorpusLemmaCandidates> tokenize_corpus_candidates(const Lookup& lookup, const std::string& text_utf8,
+                                                              std::size_t scan_length,
+                                                              CorpusLemmaCandidatesMemo* memo) {
+  std::vector<CorpusLemmaCandidates> out;
+  std::vector<std::string> lemmas;
+  walk_corpus(
+      text_utf8, scan_length,
+      [&](const std::string& window) -> int32_t {
+        int32_t matched = 0;
+        lemmas.clear();
+        if (!memo || !memo->get(window, matched, lemmas)) {
+          const auto results = lookup.lookup(window, kCorpusCandidateResults, scan_length, tokenize_options());
+          if (!results.empty()) {
+            // 结果按匹配长度降序排（Lookup 比较器的第一档），同长度的连在一起。
+            const std::string& front = results.front().matched;
+            matched = utf16_length(front);
+            for (const LookupResult& r : results) {
+              if (r.matched != front && utf16_length(r.matched) != matched) break;
+              const std::string& expression = r.term.expression;
+              if (expression.empty()) continue;
+              if (std::find(lemmas.begin(), lemmas.end(), expression) != lemmas.end()) continue;
+              lemmas.push_back(expression);
+              if (lemmas.size() >= kCorpusCandidateMaxLemmas) break;
+            }
+          }
+          if (memo) memo->put(window, matched, lemmas);
+        }
+        return lemmas.empty() ? 0 : matched;
+      },
+      [&](int32_t start, int32_t length) { out.push_back(CorpusLemmaCandidates{start, length, lemmas}); });
   return out;
 }

@@ -14,9 +14,11 @@ import 'package:fushi_engine/media/music/host/music_stream_materializer.dart';
 import 'package:fushi_engine/media/music/metadata/music_video_match.dart'
     show MusicVideoKind;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
-import 'package:fushi_engine/sync/interconnect_denial.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:fushi_engine/sync/remote_music_dto.dart';
+import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/music_library_host_module.dart';
+import 'package:shelf/shelf.dart' as shelf;
 import 'package:test/test.dart';
 import '../support/host_test_assembly.dart';
 
@@ -210,6 +212,201 @@ void main() {
     await server.stop();
     await db.close();
     if (tmp.existsSync()) await tmp.delete(recursive: true);
+  });
+
+  test('远程口令只交给 TLS 已配对本人设备，独立只读会话绑定凭据、期限与口令代次', () async {
+    final _MusicAuthority authority = _MusicAuthority();
+    int checks = 0;
+    DateTime now = DateTime.utc(2026);
+    await db.setMediaLockCredential('test-v1', at: 1);
+    await db.setMediaLocked(TagHostKind.musicAlbum, 'alb1', true);
+    final EngineMusicLibraryHost host = EngineMusicLibraryHost(
+      database: () => db,
+      verifyPasscode: (String code) async {
+        checks++;
+        return code == 'test-only';
+      },
+    );
+    final MusicLibraryHostModule module = MusicLibraryHostModule(
+      host,
+      usesTls: () => authority.tlsEnabled,
+      isOwner: (String peer) async => peer == 'owner' || peer == 'second',
+      now: () => now,
+    );
+    final InterconnectModuleTable table = InterconnectModuleTable(
+      <InterconnectHostModule>[module],
+    );
+    Future<shelf.Response> call(
+      String method,
+      String path, {
+      String? peer = 'owner',
+      String? ticket,
+      String code = 'test-only',
+    }) async {
+      final String url = '/api/library/music/$path';
+      return (await table.serve(
+        shelf.Request(
+          method,
+          Uri.parse('https://host$url'),
+          headers: <String, String>{
+            'x-peer': ?peer,
+            MusicLibraryHostModule.ticketHeader: ?ticket,
+          },
+          body: method == 'POST'
+              ? jsonEncode(<String, String>{'passcode': code})
+              : null,
+        ),
+        url,
+        authority,
+      ))!;
+    }
+
+    expect((await call('POST', 'unlock')).statusCode, 403);
+    authority.tlsEnabled = true;
+    for (final String? peer in <String?>[null, 'legacy', 'guest']) {
+      expect((await call('POST', 'unlock', peer: peer)).statusCode, 403);
+    }
+    expect((await call('GET', 'unlock')).statusCode, 204);
+    expect(checks, 0);
+    expect((await call('POST', 'unlock', code: 'wrong')).statusCode, 403);
+    Future<String> unlock() async {
+      final shelf.Response response = await call('POST', 'unlock');
+      expect(response.statusCode, 200);
+      return (jsonDecode(await response.readAsString())
+              as Map<String, dynamic>)['ticket']
+          as String;
+    }
+
+    final String ticket = await unlock();
+    expect(await host.track('t1'), isNull);
+    expect((await call('GET', 'tracks/t1', ticket: ticket)).statusCode, 200);
+    expect(
+      (await call(
+        'GET',
+        'tracks/t1',
+        ticket: ticket,
+        peer: 'second',
+      )).statusCode,
+      403,
+    );
+    expect((await call('POST', 'playlists', ticket: ticket)).statusCode, 403);
+    final LibraryMediaResolver resolve = module.sessionResolver(
+      ticket,
+      await authority.authenticate(
+        shelf.Request(
+          'GET',
+          Uri.parse('https://host/'),
+          headers: const <String, String>{'x-peer': 'owner'},
+        ),
+      ),
+      LibraryMediaStreamKind.musicTrack,
+    );
+    const LibraryMediaRequest req = (id: 't1', options: <String, Object?>{});
+    expect(await resolve(req), isA<LibraryMediaFile>());
+    expect((await call('POST', 'relock', ticket: ticket)).statusCode, 204);
+    await expectLater(resolve(req), throwsA(isA<LibraryMediaUnavailable>()));
+    final String next = await unlock();
+    now = now.add(const Duration(hours: 1));
+    expect((await call('GET', 'tracks/t1', ticket: next)).statusCode, 403);
+    final String last = await unlock();
+    await db.setMediaLockCredential('test-v2', at: 2);
+    expect((await call('GET', 'tracks/t1', ticket: last)).statusCode, 403);
+  });
+
+  test('私密来源保护散曲、混合专辑和仅来自该来源的艺人', () async {
+    final EngineMusicLibraryHost host = EngineMusicLibraryHost(
+      database: () => db,
+    );
+    final int sourceId = await db.insertMediaSource(
+      MediaSourcesCompanion.insert(
+        label: 'Library',
+        mediaKind: SourceLibraryKind.music.dbValue,
+        rootPath: tmp.path,
+        createdAt: 1,
+      ),
+    );
+    await track('single', path: song1.path, sourceId: sourceId);
+    await track(
+      'mixed',
+      path: song2.path,
+      albumUid: 'alb1',
+      sourceId: sourceId,
+    );
+    await db
+        .into(db.musicArtists)
+        .insert(
+          MusicArtistsCompanion.insert(
+            artistUid: 'credit',
+            name: 'Credit',
+            addedAt: 1,
+          ),
+        );
+    await db
+        .into(db.musicTrackCredits)
+        .insert(
+          MusicTrackCreditsCompanion.insert(
+            trackUid: 'single',
+            artistUid: 'credit',
+            role: 'artist',
+            creditName: 'Credit',
+          ),
+        );
+    expect((await host.listArtists()).items.single.id, 'credit');
+    await db.updateMediaSourcePrivate(sourceId, true);
+    expect((await host.listArtists()).items, isEmpty);
+    expect((await host.search('Credit')).artists, isEmpty);
+    expect((await host.listAlbums()).items.single.id, 'alb2');
+    expect(await host.track('single'), isNull);
+    expect(await host.cover('a:alb1'), isNull);
+    expect(await host.track('t1'), isNull);
+    expect(await host.track('cd'), isNotNull);
+  });
+
+  test('共享端拒绝私密与上锁专辑、派生歌单、旧票取流与写回', () async {
+    final EngineMusicLibraryHost host = EngineMusicLibraryHost(
+      database: () => db,
+    );
+    final MusicPlaylistRow pl = await db.createMusicPlaylist(
+      'Mix',
+      at: 1,
+      trackUids: <String>['t1', 'cd'],
+    );
+    final _Res issued = await _send(
+      server,
+      'POST',
+      kLibraryMediaStreamUrlPath,
+      json: <String, Object?>{'kind': 'musicTrack', 'id': 't1'},
+    );
+    final Uri url = Uri.parse(_obj(issued)['url']! as String);
+    await db.setMediaLocked(TagHostKind.musicAlbum, 'alb1', true);
+    expect((await host.listAlbums()).items.single.id, 'alb2');
+    expect((await host.search('Title t')).tracks, isEmpty);
+    expect((await host.listPlaylists()).items, isEmpty);
+    expect(await host.playlistTracks(pl.playlistUid), isEmpty);
+    expect(await host.albumTracks('alb1'), isEmpty);
+    expect(await host.track('t1'), isNull);
+    expect(await host.lyrics('t1'), isNull);
+    expect(await host.videos('t1'), isEmpty);
+    expect(await host.videoFile('$mvId'), isNull);
+    expect(await host.cover('t:t1'), isNull);
+    expect(await host.cover('a:alb1'), isNull);
+    expect(await host.unbindVideo('t1', mvId), isFalse);
+    expect(
+      await host.setVideoOffset(mvId, offsetMs: 10, updatedAt: 100),
+      isNull,
+    );
+    expect(
+      (await _send(
+        server,
+        'GET',
+        '${url.path}?${url.query}',
+        auth: false,
+      )).status,
+      404,
+    );
+    await db.setMediaPrivate(TagHostKind.musicAlbum, 'alb2', true);
+    expect((await host.listAlbums()).items, isEmpty);
+    expect(await host.track('cd'), isNull);
   });
 
   test('能力位：music 对象，带回写种类', () async {
@@ -953,4 +1150,27 @@ class _FakeMatcher implements MusicHostVideoMatcher {
           updatedAt: 20,
         ),
       );
+}
+
+class _MusicAuthority implements InterconnectGateAuthority {
+  @override
+  bool tlsEnabled = false;
+  final LibraryMediaStreams streams = LibraryMediaStreams(
+    now: DateTime.now,
+    libraryConnection: () => null,
+  );
+  @override
+  Future<InterconnectCaller> authenticate(shelf.Request request) async {
+    final String? peer = request.headers['x-peer'];
+    return InterconnectCaller(
+      credentialFingerprint: 'fp-$peer',
+      password: peer ?? 'shared',
+      sharedCredential: peer == null,
+      pairedPeerIdentity: () async => peer == 'legacy' ? null : peer,
+    );
+  }
+
+  @override
+  InterconnectRequest request(shelf.Request raw, String path) =>
+      InterconnectRequest(raw: raw, path: path, hostId: null, streams: streams);
 }

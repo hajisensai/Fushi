@@ -94,3 +94,36 @@ class CorpusLemmaMemo {
 
 std::vector<CorpusToken> tokenize_corpus(const Lookup& lookup, const std::string& text_utf8,
                                          std::size_t scan_length, CorpusLemmaMemo* memo);
+
+// ── 一个词元的全部候选原形（查词弹窗「内容内搜索」的变形匹配，BUG-6226） ──────────
+//
+// 与 [tokenize_corpus] 同一条走法（同样的空白跳过、未命中拉丁词整串跳过、UTF-16 区间），
+// 区别只在每个命中位置给出**全部**候选原形，而不是首条结果的那一个：取与首条结果匹配
+// 长度相同的所有结果，按排序先后去重它们的 `term.expression`（首个就是 tokenize_corpus
+// 的那个原形）。歧义词形因此不丢原形：英语 saw → {saw, see}，搜 see 能命中正文里的 saw。
+// 「我库里的例句」的倒排键仍只用 [tokenize_corpus]（一个词元一个键），两者互不影响。
+struct CorpusLemmaCandidates {
+  int32_t start;   // UTF-16 码元偏移
+  int32_t length;  // UTF-16 码元数（≥ 1）
+  std::vector<std::string> lemmas;  // ≥ 1 个，去重，首个 = tokenize_corpus 的原形
+};
+
+// 一个命中位置最多给出的候选原形数、每次查的结果数（同匹配长度的结果排在一起，取前
+// kCorpusCandidateResults 条足够覆盖歧义词形）。
+inline constexpr int kCorpusCandidateResults = 32;
+inline constexpr std::size_t kCorpusCandidateMaxLemmas = 8;
+
+// 批内窗口 → (匹配长度, 候选原形) 记忆，用法同 [CorpusLemmaMemo]。
+class CorpusLemmaCandidatesMemo {
+ public:
+  bool get(const std::string& window, int32_t& length, std::vector<std::string>& lemmas) const;
+  void put(const std::string& window, int32_t length, const std::vector<std::string>& lemmas);
+
+ private:
+  static constexpr std::size_t kCapacity = 200000;
+  std::unordered_map<std::string, std::pair<int32_t, std::vector<std::string>>> entries_;
+};
+
+std::vector<CorpusLemmaCandidates> tokenize_corpus_candidates(const Lookup& lookup, const std::string& text_utf8,
+                                                              std::size_t scan_length,
+                                                              CorpusLemmaCandidatesMemo* memo);

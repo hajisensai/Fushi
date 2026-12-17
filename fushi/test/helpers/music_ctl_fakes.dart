@@ -32,6 +32,8 @@ class FakeMusicPlayer implements MusicCtlPlayer {
 
   @override
   bool get isPlaying => playing;
+  @override
+  bool get playIntent => playing;
 
   @override
   Duration get position => const Duration(seconds: 12);
@@ -45,6 +47,7 @@ class FakeMusicPlayer implements MusicCtlPlayer {
     int? startIndex,
     MusicQueueContext context = MusicQueueContext.mixed,
     bool shuffle = false,
+    bool play = true,
   }) async {
     if (items.isEmpty) return;
     _queue = List<MusicPlayItem>.of(items);
@@ -52,7 +55,7 @@ class FakeMusicPlayer implements MusicCtlPlayer {
     _index = (startIndex ?? 0).clamp(0, items.length - 1);
     lastContext = context;
     lastShuffle = shuffle;
-    playing = true;
+    playing = play;
   }
 
   @override
@@ -78,10 +81,10 @@ class FakeMusicPlayer implements MusicCtlPlayer {
   }
 
   @override
-  Future<void> jumpTo(int index) async {
+  Future<void> jumpTo(int index, {bool play = true}) async {
     if (index < 0 || index >= _queue.length) return;
     _index = index;
-    playing = true;
+    playing = play;
   }
 }
 

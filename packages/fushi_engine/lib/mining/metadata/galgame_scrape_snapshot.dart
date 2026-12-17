@@ -19,6 +19,7 @@
 /// 纯 Dart（不 import flutter / 插件 / `package:fushi`）。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
@@ -176,6 +177,8 @@ class GalgameScrapeAfter {
     required this.coverPath,
     required this.coverStamp,
     required this.externalId,
+    this.sourceRow,
+    this.coverOrigin,
   });
 
   factory GalgameScrapeAfter.fromJson(Object? raw) {
@@ -186,6 +189,10 @@ class GalgameScrapeAfter {
       coverPath: m['coverPath'] as String?,
       coverStamp: m['coverStamp'] as String?,
       externalId: m['externalId'] as String?,
+      sourceRow: m['sourceRow'] is Map
+          ? GalgameScrapeSourceRow.fromJson(m['sourceRow']! as Map)
+          : null,
+      coverOrigin: GalgameCoverOrigin.fromWire(m['coverOrigin'] as String?),
     );
   }
 
@@ -197,12 +204,18 @@ class GalgameScrapeAfter {
   /// 这次写进该源行的外部 id。
   final String? externalId;
 
+  /// 旧记录只有 externalId，新记录对比完整源行，防同 ID 二次刮削。
+  final GalgameScrapeSourceRow? sourceRow;
+  final GalgameCoverOrigin? coverOrigin;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'primarySource': primarySource,
     'releaseDate': releaseDate,
     'coverPath': coverPath,
     'coverStamp': coverStamp,
     'externalId': externalId,
+    if (sourceRow != null) 'sourceRow': sourceRow!.toJson(),
+    'coverOrigin': coverOrigin?.wire,
   };
 }
 
@@ -213,6 +226,7 @@ Future<GalgameScrapeSnapshot> captureGalgameScrapeSnapshot(
   required String source,
   required Directory backupDirectory,
   DateTime Function()? clock,
+  bool backupCover = true,
 }) async {
   final GalgameRow? game = await db.getGalgame(gameId);
   if (game == null) throw StateError('游戏库里没有 game:$gameId');
@@ -226,7 +240,7 @@ Future<GalgameScrapeSnapshot> captureGalgameScrapeSnapshot(
       : localCover;
   final String? stamp = galgameCoverStamp(coverPath);
   String? backup;
-  if (stamp != null) {
+  if (backupCover && stamp != null) {
     await backupDirectory.create(recursive: true);
     await pruneGalgameScrapeBackups(backupDirectory);
     final DateTime now = (clock ?? DateTime.now)();
@@ -249,6 +263,93 @@ Future<GalgameScrapeSnapshot> captureGalgameScrapeSnapshot(
     coverBackup: backup,
     sourceRow: sourceRow,
   );
+}
+
+/// 一次刮削的写入凭据。源行、主源和发行日在写库事务里抓取；封面只有在实际
+/// 换图时才按该次换图的前后值登记，不能把下载期间的其他人修改算成本操作写的。
+final class GalgameScrapeJournal {
+  GalgameScrapeJournal(this.backupDirectory);
+  final Directory backupDirectory;
+  late GalgameScrapeSnapshot _before;
+  late GalgameScrapeAfter _after;
+
+  Future<void> beforeMetadata(
+    FushiDatabase db,
+    String id,
+    String source,
+  ) async {
+    _before = await captureGalgameScrapeSnapshot(
+      db,
+      gameId: id,
+      source: source,
+      backupDirectory: backupDirectory,
+      backupCover: false,
+    );
+  }
+
+  void metadataWritten(
+    GalgameScrapeSourceRow row,
+    String primarySource,
+    String? releaseDate,
+  ) {
+    _after = GalgameScrapeAfter(
+      primarySource: primarySource,
+      releaseDate: releaseDate,
+      coverPath: null,
+      coverStamp: null,
+      externalId: row.externalId,
+      sourceRow: row,
+    );
+  }
+
+  Future<GalgameScrapeSnapshot> beforeCover(FushiDatabase db, String id) =>
+      captureGalgameScrapeSnapshot(
+        db,
+        gameId: id,
+        source: _before.source,
+        backupDirectory: backupDirectory,
+      );
+
+  void coverWritten(
+    GalgameScrapeSnapshot previous,
+    String path,
+    GalgameCoverOrigin origin,
+  ) {
+    _before = GalgameScrapeSnapshot(
+      gameId: _before.gameId,
+      source: _before.source,
+      sourceRow: _before.sourceRow,
+      primarySource: _before.primarySource,
+      releaseDate: _before.releaseDate,
+      cover: previous.cover,
+      coverOrigin: previous.coverOrigin,
+      coverStamp: previous.coverStamp,
+      coverBackup: previous.coverBackup,
+    );
+    _after = GalgameScrapeAfter(
+      primarySource: _after.primarySource,
+      releaseDate: _after.releaseDate,
+      sourceRow: _after.sourceRow,
+      externalId: _after.externalId,
+      coverPath: path,
+      coverStamp: galgameCoverStamp(path),
+      coverOrigin: origin,
+    );
+  }
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'snapshot': <String, Object?>{
+      ..._before.toJson(),
+      // 未换图时既不认领也不检查封面。
+      if (_after.coverPath == null) ...const <String, Object?>{
+        'cover': null,
+        'coverOrigin': null,
+        'coverStamp': null,
+        'coverBackup': null,
+      },
+    },
+    'after': _after.toJson(),
+  };
 }
 
 /// 清掉 [directory] 里超过保留期的备份。
@@ -279,6 +380,14 @@ class GalgameScrapeRevertResult {
   final String? message;
 }
 
+const Set<String> galgameScrapeFields = <String>{
+  'sourceRow',
+  'primarySource',
+  'releaseDate',
+  'coverPath',
+  'coverOrigin',
+};
+
 /// 把 [snapshot] 的游戏恢复到刮削落库前。判据全部在写之前查完：
 /// - 游戏已不在 → superseded；
 /// - 两列、封面路径或封面文件不等于 [after]、该源行不在或外部 id 不等于这次写的
@@ -291,76 +400,97 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
   FushiDatabase db,
   GalgameScrapeSnapshot snapshot, {
   required GalgameScrapeAfter after,
+  Set<String> ownedFields = galgameScrapeFields,
 }) async {
-  final GalgameRow? game = await db.getGalgame(snapshot.gameId);
-  if (game == null) {
+  if (!ownedFields.containsAll(galgameScrapeFields)) {
     return const GalgameScrapeRevertResult(
       GalgameScrapeRevertStatus.superseded,
-      '游戏已不在库里',
+      '刮削撤销字段不完整',
     );
   }
-  GalgameSourceRow? current;
-  for (final GalgameSourceRow row in await db.getGalgameSources(game.id)) {
-    if (row.source == snapshot.source) current = row;
+  final GalgameScrapeSourceRow? expectedSource = after.sourceRow;
+  if (expectedSource == null) {
+    return const GalgameScrapeRevertResult(
+      GalgameScrapeRevertStatus.superseded,
+      '旧记录无法确认此来源是否已再次刮削',
+    );
   }
-  // 封面认身份一律在逻辑路径上比：执行后记下的是本机路径文本，换算回逻辑路径再与列值 /
-  // 执行前的逻辑路径比（列值解析成本机文本再比，本机解析不了的逻辑路径会读成「没有」，
-  // 文本形态也随宿主而变）。
+  final bool primaryChanged = after.primarySource != snapshot.primarySource;
   final StoredPath? afterCover = rootRegistry.toStoredNullable(after.coverPath);
-  if (game.primarySource != after.primarySource ||
-      game.releaseDate != after.releaseDate ||
-      game.coverPath != afterCover ||
-      galgameCoverStamp(rootRegistry.tryResolveNullable(game.coverPath)) !=
-          after.coverStamp ||
-      current == null ||
-      current.externalId != after.externalId) {
-    return const GalgameScrapeRevertResult(
-      GalgameScrapeRevertStatus.superseded,
-      '这次刮削写入的资料或封面之后又被改过，保留现值',
-    );
-  }
+  final bool sameCover = afterCover == snapshot.cover;
   final bool coverChanged =
-      afterCover != snapshot.cover || after.coverStamp != snapshot.coverStamp;
+      !sameCover ||
+      after.coverStamp != snapshot.coverStamp ||
+      after.coverOrigin != snapshot.coverOrigin;
+  final bool releaseChanged = after.releaseDate != snapshot.releaseDate;
   final String? backup = snapshot.coverBackup;
   final String? beforePath = snapshot.coverPath;
-  if (coverChanged &&
-      snapshot.coverStamp != null &&
-      (backup == null || !File(backup).existsSync())) {
-    return const GalgameScrapeRevertResult(
-      GalgameScrapeRevertStatus.failed,
-      '封面撤销备份丢了，未改动',
-    );
-  }
-
-  // ── 封面文件：先拷回，失败回滚 ─────────────────────────────────────────
+  final String? afterPath = after.coverPath;
   String? staged;
   bool restoredCopy = false;
-  final String? afterPath = after.coverPath;
-  // 执行后的封面与执行前是不是同一处（逻辑路径上比）。
-  final bool sameCover = afterCover == snapshot.cover;
-  if (coverChanged && snapshot.coverStamp != null) {
-    try {
-      if (sameCover && File(beforePath!).existsSync()) {
-        staged = '$beforePath.undo_${DateTime.now().microsecondsSinceEpoch}';
-        await File(beforePath).rename(staged);
-      }
-      await File(beforePath!).parent.create(recursive: true);
-      await File(backup!).copy(beforePath);
-      restoredCopy = true;
-    } on FileSystemException catch (e) {
-      if (staged != null && File(staged).existsSync()) {
-        await File(staged).rename(beforePath!);
-      }
-      return GalgameScrapeRevertResult(
-        GalgameScrapeRevertStatus.failed,
-        '封面拷回失败：${e.message}',
-      );
-    }
-  }
-
-  // ── 库：一个事务 ─────────────────────────────────────────────────────
+  // 比对、备份拷回和库写入在同一事务内。提交成功后才能清理备份。
   try {
-    await db.transaction(() async {
+    final failure = await db.transaction<GalgameScrapeRevertResult?>(() async {
+      final GalgameRow? game = await db.getGalgame(snapshot.gameId);
+      if (game == null) {
+        return const GalgameScrapeRevertResult(
+          GalgameScrapeRevertStatus.superseded,
+          '游戏已不在库里',
+        );
+      }
+      GalgameSourceRow? current;
+      for (final GalgameSourceRow row in await db.getGalgameSources(game.id)) {
+        if (row.source == snapshot.source) current = row;
+      }
+      if ((primaryChanged && game.primarySource != after.primarySource) ||
+          (releaseChanged && game.releaseDate != after.releaseDate) ||
+          (coverChanged &&
+              (game.coverPath != afterCover ||
+                  game.coverOrigin != after.coverOrigin ||
+                  galgameCoverStamp(
+                        rootRegistry.tryResolveNullable(game.coverPath),
+                      ) !=
+                      after.coverStamp)) ||
+          current == null ||
+          current.externalId != after.externalId ||
+          jsonEncode(GalgameScrapeSourceRow.fromRow(current).toJson()) !=
+              jsonEncode(expectedSource.toJson())) {
+        return const GalgameScrapeRevertResult(
+          GalgameScrapeRevertStatus.superseded,
+          '这次刮削写入的资料或封面之后又被改过，保留现值',
+        );
+      }
+      if (coverChanged &&
+          snapshot.coverStamp != null &&
+          (backup == null || !File(backup).existsSync())) {
+        return const GalgameScrapeRevertResult(
+          GalgameScrapeRevertStatus.failed,
+          '封面撤销备份丢了，未改动',
+        );
+      }
+
+      // ── 封面文件：先拷回，失败回滚 ─────────────────────────────────────────
+      if (coverChanged && snapshot.coverStamp != null) {
+        try {
+          if (sameCover && File(beforePath!).existsSync()) {
+            staged =
+                '$beforePath.undo_${DateTime.now().microsecondsSinceEpoch}';
+            await File(beforePath).rename(staged!);
+          }
+          await File(beforePath!).parent.create(recursive: true);
+          await File(backup!).copy(beforePath);
+          restoredCopy = true;
+        } on FileSystemException catch (e) {
+          if (staged != null && File(staged!).existsSync()) {
+            await File(staged!).rename(beforePath!);
+          }
+          return GalgameScrapeRevertResult(
+            GalgameScrapeRevertStatus.failed,
+            '封面拷回失败：${e.message}',
+          );
+        }
+      }
+
       final GalgameScrapeSourceRow? row = snapshot.sourceRow;
       if (row == null) {
         await db.deleteGalgameSource(snapshot.gameId, snapshot.source);
@@ -379,8 +509,10 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
       }
       await db.setGalgameScrapeResult(
         snapshot.gameId,
-        primarySource: snapshot.primarySource,
-        releaseDate: snapshot.releaseDate,
+        primarySource: primaryChanged
+            ? snapshot.primarySource
+            : game.primarySource,
+        releaseDate: releaseChanged ? snapshot.releaseDate : game.releaseDate,
       );
       if (coverChanged) {
         await db.setGalgameCover(
@@ -389,13 +521,15 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
           origin: snapshot.cover == null ? null : snapshot.coverOrigin,
         );
       }
+      return null;
     });
+    if (failure != null) return failure;
   } on Object catch (e) {
     // 库没写成：封面也放回执行后的样子。
     if (restoredCopy && beforePath != null) {
       if (staged != null) {
-        await File(staged).copy(beforePath);
-        await File(staged).delete();
+        await File(staged!).copy(beforePath);
+        await File(staged!).delete();
       } else if (!sameCover && File(beforePath).existsSync()) {
         await File(beforePath).delete();
       }

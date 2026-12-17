@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 
 import 'package:fushi/src/focus/webview_key_bridge.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
@@ -226,9 +227,6 @@ bool routeDictionaryPopupInputToken({
   return input != null && tryDictionaryPopupShortcut(registry, input);
 }
 
-/// 弹窗侧桥的 `callHandler` 名。宿主 [DictionaryPopupWebView] 注册同名 handler。
-const String kDictionaryPopupInputHandler = 'hostInputToken';
-
 /// 弹窗表面的**指针**由谁第一手拥有：Flutter 宿主，还是原生 WebView。
 ///
 /// BUG-1269 复诉的根因就在这条分界上，两侧的输入模型是真实不同的：
@@ -324,7 +322,7 @@ String dictionaryPopupInputBridgeScript(
 }) {
   final bool byHost = hostOwnsPointer ?? hostOwnsDictionaryPopupPointerInput;
   return webViewKeyBridgeScript(
-    handlerName: kDictionaryPopupInputHandler,
+    handlerName: PopupBridge.hostInputToken.wireName,
     keys: spec.keyTokens,
     // 宿主拥有指针时连**表**也下发空的，不只是不装 listener：热槽 WebView 跨查词
     // 长期存活，万一某次注入曾装过鼠标监听，空表让它永远不命中（表每次注入都覆盖）。

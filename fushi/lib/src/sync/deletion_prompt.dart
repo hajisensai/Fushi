@@ -434,11 +434,8 @@ class DeletionPromptPrompter with PromptQueue {
   }
 
   /// 按 [shouldPrompt] 决策弹出确认框。用户确认（返回非 null 选择）→ [applyDeletions]
-  /// 删本地 + **逐通道**推进基线到 [highWaterMsByScope]（本轮各通道已复核的最大删除
-  /// 时刻）；取消（null）→ 本会话静默这批候选、不推进基线（下次会话再提醒）。
-  ///
-  /// BUG-1579：基线按通道分槽，故这里收的是「槽位 → 时刻」而不是一个标量。用一条
-  /// 通道的时刻去推另一条通道的基线，会让后者还没复核过的删除被永久压制。
+  /// 删本地并记录 [reviews] 中逐条展示的删除版本。取消时仅本会话静默，不写入。
+  /// [highWaterMsByScope] 仅供老报告兼容，不能用来处理晚发布的删除。
   ///
   /// BUG-1571：双通道 sweep 逐通道调 present，两批候选会在同一次 sweep 内先后到达。
   /// 经 [PromptQueue] 串行排队呈现——旧实现在第一批弹窗还开着时把第二批直接判掉且
@@ -448,6 +445,7 @@ class DeletionPromptPrompter with PromptQueue {
     required FushiDatabase db,
     required List<DeletionCandidateView> views,
     required Map<String, int> highWaterMsByScope,
+    List<DeletionReview> reviews = const <DeletionReview>[],
     required ApplyDeletions applyDeletions,
     required ConflictSource source,
     required bool inBook,
@@ -457,6 +455,7 @@ class DeletionPromptPrompter with PromptQueue {
       db: db,
       views: views,
       highWaterMsByScope: highWaterMsByScope,
+      reviews: reviews,
       applyDeletions: applyDeletions,
       source: source,
       inBook: inBook,
@@ -468,6 +467,7 @@ class DeletionPromptPrompter with PromptQueue {
     required FushiDatabase db,
     required List<DeletionCandidateView> views,
     required Map<String, int> highWaterMsByScope,
+    List<DeletionReview> reviews = const <DeletionReview>[],
     required ApplyDeletions applyDeletions,
     required ConflictSource source,
     required bool inBook,
@@ -489,8 +489,13 @@ class DeletionPromptPrompter with PromptQueue {
         return;
       }
       if (confirmed.isNotEmpty) await applyDeletions(confirmed);
-      // 用户已复核这批（无论删了几条）→ 逐通道推进基线，压制已看过的删除，放行更新的。
+      // 用户已复核这批（无论删了几条），只压制看过的版本。
       final SyncRepository repo = SyncRepository(db);
+      if (reviews.isNotEmpty) {
+        await repo.recordDeletionReviews(reviews);
+        return;
+      }
+      // 仅兼容不携带逐条版本的老报告。
       for (final MapEntry<String, int> e in highWaterMsByScope.entries) {
         if (e.value <= 0) continue;
         await repo.setDeletionTombstonesBaselineMs(

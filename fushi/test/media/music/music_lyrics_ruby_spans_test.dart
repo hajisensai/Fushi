@@ -15,6 +15,20 @@ void main() {
     syl('空', '  '),
   ];
 
+  test('制卡全行按原音节去掉前导空格，文字不一致时不沿用注音', () {
+    final List<LyricSyllable> syllables = <LyricSyllable>[
+      syl('  '),
+      syl('雲', 'くも'),
+      syl('行', 'ゆ'),
+      syl('き '),
+    ];
+    expect(musicLyricSentenceRubySpans(syllables, '雲行き'), const <FushiRubySpan>[
+      FushiRubySpan(start: 0, end: 1, reading: 'くも'),
+      FushiRubySpan(start: 1, end: 2, reading: 'ゆ'),
+    ]);
+    expect(musicLyricSentenceRubySpans(syllables, '行き'), isEmpty);
+  });
+
   test('从行首查词：音节起点作为区间，空读音忽略，片假名原样保留', () {
     expect(musicLyricsRubySpans(line, 0), const <FushiRubySpan>[
       FushiRubySpan(start: 0, end: 1, reading: 'せわ'),

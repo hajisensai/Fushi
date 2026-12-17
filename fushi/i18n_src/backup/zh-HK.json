@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "覆蓋匯入取代了書庫。匯入前的書庫、閱讀進度和統計另存為一份快照（$size），保留到 $date，之後自動刪除。如果覆蓋是誤操作，可在「$path」裏找回；也可以在那裏現在就刪除快照、釋放空間。",
   "backup_overwrite_snapshot_notice_open": "開啟恢復書庫",
   "backup_overwrite_snapshot_notice_title": "匯入前的書庫已另存為快照",
+  "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "此備份需要較新版本的 App（schema $version）。請先更新。",
   "backup_srs_merge_confirm": "這份備份的複習資料來自另一個複習庫，或帶有本庫還不認識的舊檔案標識或裝置。合併會把它們併入本庫，之後所有裝置都同步合併後的庫。只有確定備份是你自己的才繼續。",
   "backup_srs_merge_confirm_ok": "連複習資料一起合併",

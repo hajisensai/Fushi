@@ -729,11 +729,11 @@ class MangaReaderSettingsController {
     final bool resetSessionZoom =
         prefs.zoomStart != _preferences.zoomStart ||
         prefs.scaleType != _preferences.scaleType;
+    _preferences = prefs;
     final bool relayout = _host.settingsHostRelayout(
       nextMode,
       spreadOffsetChanged: spreadOffsetChanged,
     );
-    _preferences = prefs;
     _showOcrBoxes = prefs.showOcrBoxes;
     // 翻页动画只认全局 `manga_page_animation`（animateTransitions 是它的旧投影，
     // 作品覆盖里残留的旧值不再生效）；墨水屏的降级在 [effectivePageAnimation]。

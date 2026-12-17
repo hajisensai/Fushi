@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v122：作品级「私密」标记表 `media_privacy_flags`（不上传排行榜、不推 Bangumi）。
 ///
 /// 迁移只建表、不动数据，重跑幂等；读写 API 的 LWW 语义（设 / 取消各推一只时钟、
@@ -26,9 +28,7 @@ void main() {
     );
     addTearDown(() => directory.deleteSync(recursive: true));
     final String path = '${directory.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags(); // 触发建库
-    await db.close();
+    createV182File(path);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('DROP TABLE media_privacy_flags');
@@ -36,17 +36,14 @@ void main() {
     raw.execute('PRAGMA user_version = 121');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     await migrated.setMediaPrivate(TagHostKind.epub, 'book-a', true, at: 10);
     await migrated.close();
 
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     expect(columnsOf(probe, 'media_privacy_flags'), <String>{
       'media_kind',

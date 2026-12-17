@@ -59,6 +59,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_text_rules_page.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
@@ -495,6 +496,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   Future<void> _pickPreset() async {
     final String? picked = await showTtsVoicePickDialog(
       context: context,
+      previewSource: (services: _tts, presets: _presets),
       title: t.audiobook_studio_voice,
       selected: _presetId,
       options: _voiceOptions,
@@ -807,6 +809,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   Future<void> _pickCastVoice(String speaker) async {
     final String? picked = await showTtsVoicePickDialog(
       context: context,
+      previewSource: (services: _tts, presets: _presets),
       title: ttsCastSpeakerLabel(speaker),
       onAdd: _addVoice,
       message: _series == null
@@ -925,13 +928,18 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     await _reloadCast();
     if (!mounted) return;
     final List<String> current = List<String>.of(_retryVoices);
+    final TtsVoicePreview preview = TtsVoicePreview();
     final Set<String>? picked = await showFushiMultiChoiceDialog<String>(
       context: context,
+      trailingBuilder: ttsPresetPreviewBuilder(preview, (
+        services: _tts,
+        presets: _presets,
+      )),
       title: t.audiobook_studio_retry_voices,
       message: t.audiobook_studio_retry_voices_hint,
       initial: current.toSet(),
       options: _voiceOptions,
-    );
+    ).whenComplete(preview.dispose);
     if (picked == null || !mounted) return;
     // 已有的保持原顺序，新勾的按声音列表顺序接在后面。
     final List<String> next = <String>[
@@ -1097,6 +1105,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
           load: _unvoicedViews,
           backfill: _backfill,
           voiceOptions: () => _voiceOptions,
+          previewSource: () => (services: _tts, presets: _presets),
           onAddVoice: _addVoice,
           retryVoicesSummary: () => _retryVoicesSummary,
           onEditRetryVoices: _editRetryVoices,

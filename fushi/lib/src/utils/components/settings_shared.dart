@@ -67,7 +67,9 @@ class SettingsSectionHeader extends StatelessWidget {
       SettingsSectionAnchor(title: text, child: _build(context));
 
   Widget _build(BuildContext context) {
-    if (isGlassDesign(context)) {
+    // 内容层（[usesAppleContentLayer]）：Apple 设计系统与 Fushi 设计都是 iOS 分组
+    // 标题，只有墨水屏走 M3E sectionLabel（2026-12-15 用户：列表都用 Apple 实现）。
+    if (usesAppleContentLayer(context)) {
       // Apple：与 [AdaptiveSettingsSection] 分组外标题同一口径——13 号 semibold
       // secondaryLabel，缩进到分组行文字起点（桌面 10 / 触屏 16）。调用方显式
       // 传的 padding 照旧生效（它们按自己所在容器排过版）。
@@ -230,7 +232,9 @@ class AdaptiveSettingsSurface extends StatelessWidget {
     // eink 例外由 FushiCard 内部兜住：eink scheme 把所有 surface container 塌
     // 缩成背景色，卡片没有可分层的填充，此时它自己补一圈实描边
     // （fushi_material_components.dart 的 eink 分支），这里不传 borderColor。
-    if (isGlassDesign(context)) {
+    // 内容层（[usesAppleContentLayer]）：Fushi 设计（非墨水屏）也是 iOS 分组卡；
+    // grouped 让 FushiCard 按内容层判据画 Apple 实色分组面。
+    if (usesAppleContentLayer(context)) {
       // 「玻璃」设计系统：iOS 26 inset grouped 分组——实色
       // secondarySystemGroupedBackground、圆角 iOS 24 / 桌面 12，不是玻璃。
       final FushiAppleMetrics apple = FushiAppleMetrics.of(context);
@@ -250,6 +254,7 @@ class AdaptiveSettingsSurface extends StatelessWidget {
             padding: EdgeInsets.zero,
             borderRadius: apple.groupBorderRadius,
             color: color ?? apple.formGroupBackground(context),
+            grouped: true,
             child: content,
           ),
         );
@@ -258,6 +263,7 @@ class AdaptiveSettingsSurface extends StatelessWidget {
         padding: EdgeInsets.zero,
         borderRadius: apple.groupBorderRadius,
         color: color,
+        grouped: true,
         child: content,
       );
     }
@@ -276,8 +282,8 @@ class AdaptiveSettingsSurface extends StatelessWidget {
     // 静态内嵌小标题（onTitleTap == null）是行上方的标签，保持上重下轻贴住下方
     // 设置行，行为不变。
     final bool interactive = onTitleTap != null;
-    final bool glassDesign = isGlassDesign(context);
-    final Widget label = glassDesign
+    final bool appleContent = usesAppleContentLayer(context);
+    final Widget label = appleContent
         ? Padding(
             // 「玻璃」设计系统：分组内标题是 13 号 secondaryLabel（iOS 分组
             // 标题口径；中文不做大写变换）。
@@ -314,7 +320,7 @@ class AdaptiveSettingsSurface extends StatelessWidget {
           ? const SizedBox.shrink()
           : Padding(
               padding: EdgeInsetsDirectional.only(
-                end: glassDesign ? 16 : tokens.spacing.rowHorizontal,
+                end: appleContent ? 16 : tokens.spacing.rowHorizontal,
               ),
               child: titleTrailing!,
             ),
@@ -322,7 +328,7 @@ class AdaptiveSettingsSurface extends StatelessWidget {
     final bool hasFocusRoot = FushiFocusRoot.maybeControllerOf(context) != null;
     // 玻璃：iOS 单元格口径的实色行（按下 systemFill）。无焦点根时行自己是 Tab
     // 停靠点（Enter / 手柄 A 展开收起），有焦点根时交给外层焦点目标。
-    final Widget tappable = glassDesign
+    final Widget tappable = appleContent
         ? FushiAppleRow(
             onTap: onTitleTap,
             focusable: !hasFocusRoot,
@@ -347,17 +353,15 @@ const double kSettingsSegmentInnerRadius = 4;
 /// MD3 分段分组列表：相邻分段卡之间的缝。
 const double kSettingsSegmentGap = 2;
 
-/// 分段分组列表里第 [index] 段（共 [count] 段）的圆角：外侧大、内侧小，独段
-/// 四角都大。导航列表、搜索结果等自己拼分段卡的调用点也走这里，组内圆角规则
-/// 只有这一处。
+/// 分组列表里第 [index] 行（共 [count] 行）的圆角：Cupertino inset grouped
+/// （2026-12-15 用户：全应用的列表都用 Cupertino 列表）——只有组首两上角 / 组尾
+/// 两下角是分组大圆角，中间行方角，整组读作一张圆角卡（行间靠发丝分隔线）。
+/// 导航列表、搜索结果等自己拼行卡的调用点也走这里，组内圆角规则只有这一处。
 BorderRadius settingsSegmentRadius(int index, int count) {
   const Radius outer = Radius.circular(kSettingsSegmentOuterRadius);
-  const Radius inner = Radius.circular(kSettingsSegmentInnerRadius);
-  final bool first = index <= 0;
-  final bool last = index >= count - 1;
   return BorderRadius.vertical(
-    top: first ? outer : inner,
-    bottom: last ? outer : inner,
+    top: index <= 0 ? outer : Radius.zero,
+    bottom: index >= count - 1 ? outer : Radius.zero,
   );
 }
 
@@ -437,13 +441,16 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
   }
 
   Widget _buildSection(BuildContext context) {
-    final bool glassDesign = isGlassDesign(context);
+    // 内容层（[usesAppleContentLayer]）：Apple 设计系统与 Fushi 设计都走下面的 iOS
+    // inset grouped 分组（2026-12-15 用户：列表都用 Apple 实现）；墨水屏走
+    // [_buildMd3Segmented]。
+    final bool appleContent = usesAppleContentLayer(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool titleInside = switch (widget.titlePlacement) {
       SettingsSectionTitlePlacement.inside => true,
       SettingsSectionTitlePlacement.outside => false,
       SettingsSectionTitlePlacement.adaptive =>
-        !glassDesign || widget.collapsible,
+        !appleContent || widget.collapsible,
     };
     final bool collapsible =
         widget.collapsible &&
@@ -452,7 +459,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
     final bool expanded = widget.expanded ?? _expanded;
     // MD3：Android 16「设置」的分段分组列表（每行一张卡）。透明底的调用点
     // （分组只做分段与标题、填充交给外层卡）维持原来的单卡 + 分隔线形态。
-    if (!glassDesign && widget.surfaceColor != Colors.transparent) {
+    if (!appleContent && widget.surfaceColor != Colors.transparent) {
       return _buildMd3Segmented(
         context,
         tokens,
@@ -519,7 +526,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
       );
     }
 
-    final FushiAppleMetrics? apple = glassDesign
+    final FushiAppleMetrics? apple = appleContent
         ? FushiAppleMetrics.of(context)
         : null;
     return Padding(
@@ -597,6 +604,10 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
   /// 分段的缝本身就是分隔。分组标题（titleSmall、primary、w600）在组上方；可折叠
   /// 分组的折叠头自己是第一张分段卡。墨水屏下卡片底塌缩成背景色，FushiCard 给每张
   /// 分段卡补实描边，分段边界照样可辨。
+  ///
+  /// 2026-12-15 起 Fushi 设计（非墨水屏）的分组走内容层的 Apple inset grouped
+  /// （[usesAppleContentLayer]，见 [_buildSection]），这里只剩墨水屏（与读不到 Fushi
+  /// 主题扩展的裸主题）会走到。
   Widget _buildMd3Segmented(
     BuildContext context,
     FushiDesignTokens tokens, {
@@ -606,35 +617,37 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
     final String? title = widget.title;
     final bool hasTitle = title != null && title.isNotEmpty;
     final List<Widget> rows = widget.children;
-    final int rowCount = rows.length;
-    final int headerCount = collapsible ? 1 : 0;
-    final int visibleCount =
-        headerCount + (!collapsible || expanded ? rowCount : 0);
+    const BorderRadius cardRadius = BorderRadius.all(
+      Radius.circular(kSettingsSegmentOuterRadius),
+    );
 
-    Widget segment(int position, Widget child, {Key? key}) {
-      final BorderRadius radius = settingsSegmentRadius(position, visibleCount);
-      return AdaptiveSettingsSurface(
-        key: key,
-        color: widget.surfaceColor,
-        borderRadius: radius,
-        // 行的悬停 / 选中层贴满这张分段卡（见 [FushiSegmentTileScope]）。
-        child: FushiSegmentTileScope(borderRadius: radius, child: child),
+    // Fushi 设计（2026-12-15 用户：全应用的列表都用 Cupertino 列表）：整组一张
+    // 卡，行由 [CupertinoListSection.insetGrouped] 排——行与行之间是从文字起点
+    // 开始的发丝分隔线，不再每行一张分段卡。卡面仍是设置分组卡（Fushi 配色、
+    // 行的水波 / 悬停层、墨水屏补描边都由它提供），CupertinoListSection 只管
+    // 行的排列与分隔。
+    Widget rowList() {
+      final bool anyIcon = rows.any(settingsRowHasLeadingIcon);
+      return CupertinoListSection.insetGrouped(
+        margin: EdgeInsets.zero,
+        backgroundColor: Colors.transparent,
+        decoration: const BoxDecoration(),
+        clipBehavior: Clip.none,
+        separatorColor: fushiGroupedSeparatorColor(context),
+        dividerMargin: tokens.spacing.rowHorizontal,
+        // 有行首图标的组从图标后的文字起点开始画线（图标位 30 + 间距）。
+        additionalDividerMargin: anyIcon ? 30 + tokens.spacing.gap + 4 : 0,
+        children: rows,
       );
     }
 
-    List<Widget> rowSegments() => <Widget>[
-      for (int i = 0; i < rowCount; i++) ...<Widget>[
-        if (i > 0 || collapsible) const SizedBox(height: kSettingsSegmentGap),
-        segment(headerCount + i, rows[i]),
-      ],
-    ];
-
     final Widget group;
     if (collapsible) {
-      final Widget header = AdaptiveSettingsSurface(
+      // 折叠组：标题行与行同在这一张卡里，展开时标题下一条分隔线接着行。
+      group = AdaptiveSettingsSurface(
         title: title,
         color: widget.surfaceColor,
-        borderRadius: settingsSegmentRadius(0, visibleCount),
+        borderRadius: cardRadius,
         onTitleTap: () {
           final bool next = !expanded;
           setState(() => _expanded = next);
@@ -664,35 +677,40 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
             ),
           ],
         ),
-        child: const SizedBox(width: double.infinity),
-      );
-      group = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          header,
-          // 收起时行不入树（不可聚焦、不参与焦点驱动）。
-          ClipRect(
-            child: FushiAnimatedSize(
-              duration: fushiMotionDuration(context, FushiMotion.short),
-              curve: Curves.easeInOut,
-              alignment: Alignment.topCenter,
-              child: expanded
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      mainAxisSize: MainAxisSize.min,
-                      children: rowSegments(),
-                    )
-                  : const SizedBox(width: double.infinity),
-            ),
+        // 收起时行不入树（不可聚焦、不参与焦点驱动）。
+        child: ClipRect(
+          child: FushiAnimatedSize(
+            duration: fushiMotionDuration(context, FushiMotion.short),
+            curve: Curves.easeInOut,
+            alignment: Alignment.topCenter,
+            child: expanded
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Padding(
+                        padding: EdgeInsetsDirectional.only(
+                          start: tokens.spacing.rowHorizontal,
+                        ),
+                        child: SizedBox(
+                          height: fushiHairline(context),
+                          child: ColoredBox(
+                            color: fushiGroupedSeparatorColor(context),
+                          ),
+                        ),
+                      ),
+                      rowList(),
+                    ],
+                  )
+                : const SizedBox(width: double.infinity),
           ),
-        ],
+        ),
       );
     } else {
-      group = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: rowSegments(),
+      group = AdaptiveSettingsSurface(
+        color: widget.surfaceColor,
+        borderRadius: cardRadius,
+        child: rowList(),
       );
     }
 
@@ -725,9 +743,12 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Color dividerColor = Theme.of(context).colorScheme.outlineVariant;
     final List<Widget> result = <Widget>[];
+    // 分隔线是内容层（Fushi 设计也是 iOS separator）；表单行作用域是控件层
+    // （输入框的 iOS 表单形态只在 Apple 设计系统下有），仍按 [isGlassDesign]。
+    final bool appleSeparators = usesAppleContentLayer(context);
     final bool glassDesign = isGlassDesign(context);
     for (int i = 0; i < rows.length; i++) {
-      if (i > 0 && glassDesign) {
+      if (i > 0 && appleSeparators) {
         // 「玻璃」设计系统：iOS 27 inset grouped 的行分隔——物理 1px
         // separator，从上一行的文字起点开始缩进（有行首图标时从图标后开始），
         // 右端同样缩进行内边距（在 chevron 之前结束，左右对称）；最后一行之后
@@ -1122,7 +1143,7 @@ class AdaptiveSettingsRow extends StatelessWidget {
             // （[SettingsCompactRowsScope]）一律收到 gap。
             vertical: SettingsCompactRowsScope.of(context)
                 ? tokens.spacing.gap
-                : stackControls || !isGlassDesign(context)
+                : stackControls || !usesAppleContentLayer(context)
                 ? tokens.spacing.rowVertical
                 : tokens.spacing.gap,
           ),
@@ -1154,7 +1175,8 @@ class AdaptiveSettingsRow extends StatelessWidget {
     // 色焦点描边）；有焦点根时被 ExcludeFocus 排除，由 _SettingsRowFocusTarget
     // 的 ActivateIntent 激活。focusable 恒为 true（只靠 ExcludeFocus 门控），
     // 切实验开关时树结构不变。
-    final Widget tapSurface = isGlassDesign(context)
+    // 内容层（[usesAppleContentLayer]）：Fushi 设计也是 iOS 单元格的按下高亮。
+    final Widget tapSurface = usesAppleContentLayer(context)
         ? FushiAppleRow(onTap: onTap, child: content)
         : InkWell(onTap: onTap, child: content);
     return _SettingsRowFocusTarget(
@@ -1172,8 +1194,9 @@ class AdaptiveSettingsRow extends StatelessWidget {
         minHeight: SettingsCompactRowsScope.of(context)
             // 紧凑档：单行行高 36 + 上下各 gap = 52。
             ? 36
-            : isGlassDesign(context)
-            // 玻璃：iOS 行高 44（桌面 38）；外层 Padding 已有竖直 gap。
+            : usesAppleContentLayer(context)
+            // 内容层（Apple 与 Fushi 设计）：iOS 行高（桌面档另取）；外层 Padding
+            // 已有竖直 gap。
             ? FushiAppleMetrics.of(context).rowMinHeight -
                   2 * tokens.spacing.gap
             // MD3：40 + 上下各 12 = 单行 64（Android 16 设置行）。
@@ -1669,7 +1692,8 @@ double settingsDetailHorizontalInset(BuildContext context) =>
 /// 设置式面板里的说明 / 提示小字：Apple 是脚注字阶（[FushiAppleMetrics.footnoteStyle]）；
 /// M3E 是 bodySmall + onSurfaceVariant。
 TextStyle? settingsHintTextStyle(BuildContext context) {
-  if (isGlassDesign(context)) {
+  // 分组脚注属于内容层（[usesAppleContentLayer]）：Fushi 设计也是 iOS 脚注字阶。
+  if (usesAppleContentLayer(context)) {
     return FushiAppleMetrics.of(context).footnoteStyle(context);
   }
   final ThemeData theme = Theme.of(context);
@@ -4459,7 +4483,8 @@ class AdaptiveSettingsNavigationRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
+    // 内容层（[usesAppleContentLayer]）：Fushi 设计也是 iOS chevron。
+    if (usesAppleContentLayer(context)) {
       // 玻璃：iOS 可导航行的行尾 chevron（chevron_forward，tertiaryLabel）。
       return AdaptiveSettingsRow(
         title: title,
@@ -4513,7 +4538,8 @@ class _SettingsLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     // 玻璃：iOS 行文字——标题 17 label、说明 15 secondaryLabel（桌面 15 / 13）。
-    final FushiAppleMetrics? apple = isGlassDesign(context)
+    // 内容层（[usesAppleContentLayer]）：Fushi 设计也是 iOS 行字阶。
+    final FushiAppleMetrics? apple = usesAppleContentLayer(context)
         ? FushiAppleMetrics.of(context)
         : null;
     // MD3（Android 16 设置）：标题 bodyLarge onSurface、说明 bodyMedium
@@ -4753,7 +4779,8 @@ class _SettingsIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    if (isGlassDesign(context)) {
+    // 内容层（[usesAppleContentLayer]）：Fushi 设计也是 iOS 行首强调色图标。
+    if (usesAppleContentLayer(context)) {
       // 玻璃：行首只是一枚强调色图标，不画底色方块（用户 2026-10-04：图标
       // 不要填充底）。占位宽度沿用 iOS 图标位，保证各行文字左缘对齐。
       final double side = FushiAppleMetrics.of(context).iconTileSize;

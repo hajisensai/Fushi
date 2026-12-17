@@ -5,6 +5,7 @@ library;
 import 'package:fushi_engine/ai/ai_chat_wire_types.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/wire/ai_wire_adapter.dart';
+import 'package:fushi_engine/ai/wire/ai_wire_stream.dart';
 
 /// Gemini `functionDeclarations[].parameters` 不认的 JSON Schema 关键字。
 ///
@@ -65,13 +66,16 @@ class GeminiWireAdapter implements AiWireAdapter {
     required List<AiChatMessage> messages,
     required int maxTokens,
     required List<AiChatToolSpec> tools,
+    required bool streamUsage,
   }) {
     final String system = aiSystemText(messages);
     return (
+      // 流式端点；`alt=sse` 让它按 SSE 吐块（不带时回一整个 JSON 数组，等写完才到）。
+      // 每块都带 `usageMetadata`，不需要另要用量。
       uri: resolveAiUri(
         provider.baseUrl,
-        'models/${provider.model}:generateContent',
-      ).replace(queryParameters: <String, String>{'key': key}),
+        'models/${provider.model}:streamGenerateContent',
+      ).replace(queryParameters: <String, String>{'alt': 'sse', 'key': key}),
       payload: <String, Object?>{
         if (system.isNotEmpty)
           'systemInstruction': <String, Object?>{
@@ -280,4 +284,91 @@ class GeminiWireAdapter implements AiWireAdapter {
   /// Gemini 协议没有语音转录端点。
   @override
   Uri? transcriptionUri(Uri baseUrl) => null;
+
+  @override
+  AiWireStreamAccumulator streamAccumulator() => _GeminiStreamAccumulator();
+
+  /// Gemini 2.5 起的模型默认就思考，不请求 `includeThoughts` 时思考不进流，第一块
+  /// 之前一直沉默；也没有心跳。
+  @override
+  bool mayThinkSilently(AiProviderConfig provider) => true;
+}
+
+/// `streamGenerateContent` 的块 → 非流式应答体：`candidates[0].content.parts`
+/// 按到达顺序相接（相邻的纯文本片段并成一片，与非流式同形），`finishReason`、
+/// `usageMetadata`（每块都是累计值）与 `promptFeedback` 取最后一次出现的。
+class _GeminiStreamAccumulator implements AiWireStreamAccumulator {
+  bool _sawCandidate = false;
+  final List<Map<Object?, Object?>> _parts = <Map<Object?, Object?>>[];
+  String? _role;
+  String? _finishReason;
+  final Map<Object?, Object?> _extra = <Object?, Object?>{};
+  final Map<Object?, Object?> _top = <Object?, Object?>{};
+
+  @override
+  bool add(AiSseEvent event) {
+    final Map<Object?, Object?>? chunk = aiSseJson(event.data);
+    if (chunk == null) return false;
+    final AiWireStreamError? error = aiStreamErrorOf(chunk);
+    if (error != null) throw error;
+    for (final String key in const <String>[
+      'usageMetadata',
+      'promptFeedback',
+      'modelVersion',
+      'responseId',
+    ]) {
+      if (chunk[key] != null) _top[key] = chunk[key];
+    }
+    final Object? candidates = chunk['candidates'];
+    if (candidates is! List || candidates.isEmpty) return false;
+    final Object? first = candidates.first;
+    if (first is! Map) return false;
+    _sawCandidate = true;
+    final Object? finish = first['finishReason'];
+    if (finish is String) _finishReason = finish;
+    for (final MapEntry<Object?, Object?> e in first.entries) {
+      if (e.key != 'content' && e.key != 'finishReason' && e.value != null) {
+        _extra[e.key] = e.value;
+      }
+    }
+    final Object? content = first['content'];
+    if (content is! Map) return false;
+    final Object? role = content['role'];
+    if (role is String) _role = role;
+    final Object? parts = content['parts'];
+    if (parts is! List) return false;
+    bool produced = false;
+    for (final Object? part in parts) {
+      if (part is! Map) continue;
+      produced = true;
+      final Map<Object?, Object?> copy = Map<Object?, Object?>.of(part);
+      final Map<Object?, Object?>? last = _parts.isEmpty ? null : _parts.last;
+      if (last != null && _isPlainText(last) && _isPlainText(copy)) {
+        last['text'] = '${last['text']}${copy['text']}';
+      } else {
+        _parts.add(copy);
+      }
+    }
+    return produced;
+  }
+
+  /// 只有 `text` 一个键的片段（思考签名、函数调用等带别的键的不并）。
+  static bool _isPlainText(Map<Object?, Object?> part) =>
+      part.length == 1 && part['text'] is String;
+
+  @override
+  Map<Object?, Object?> finish() => <Object?, Object?>{
+    ..._top,
+    if (_sawCandidate)
+      'candidates': <Object?>[
+        <Object?, Object?>{
+          ..._extra,
+          'content': <Object?, Object?>{
+            'parts': _parts,
+            'role': _role ?? 'model',
+          },
+          if (_finishReason != null) 'finishReason': _finishReason,
+        },
+      ],
+  };
 }

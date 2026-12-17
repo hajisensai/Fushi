@@ -21,6 +21,8 @@ import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_compose_page.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_detail_page.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_dev_page.dart';
+import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart'
+    show FushiPinnedPageChromeScope;
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
     show ImageZoomFrame;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -1264,6 +1266,14 @@ void main() {
     await tester.pump();
     // 右栏出详情，列表仍在左边（没有 push 新路由）。
     expect(find.byType(FeedbackDetailPage), findsOneWidget);
+    // 两个可滚动区域须共享页头的滚动归属。否则打开右栏时的零偏移
+    // 会使左栏已收起的页头重新展开，遮住反馈文字。
+    for (final Finder pane in <Finder>[
+      find.byType(FeedbackDetailPage),
+      find.byKey(const ValueKey<String>('feedback-ticket-oldoldold0')),
+    ]) {
+      expect(FushiPinnedPageChromeScope.pins(tester.element(pane)), isTrue);
+    }
     expect(
       find.byKey(const ValueKey<String>('feedback-ticket-oldoldold0')),
       findsOneWidget,

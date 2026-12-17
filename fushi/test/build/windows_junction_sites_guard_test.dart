@@ -74,8 +74,10 @@ final RegExp _script = RegExp(
   r'gradle|c|cc|cpp|h|hpp|m|mm|swift)|CMakeLists\.txt)$',
 );
 
+/// 测试不在扫描面里（见上）：Dart 的 `test/`，Rust / Python 的 `tests/` 同一回事。
 bool _skipped(String rel) =>
     rel.contains('/test/') ||
+    rel.contains('/tests/') ||
     rel.contains('integration_test/') ||
     rel.contains('third_party/') ||
     rel.contains('fushidicts_external/');

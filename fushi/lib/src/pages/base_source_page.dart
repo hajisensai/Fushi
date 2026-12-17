@@ -15,7 +15,11 @@ import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/base_page.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiMiningPayload, AnkiOpenWordOutcome, MiningRequestOverrides;
+    show
+        AnkiMiningPayload,
+        AnkiNoteHandle,
+        AnkiOpenWordOutcome,
+        MiningRequestOverrides;
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/anki_mined_card_action_sheet.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
@@ -52,7 +56,9 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
 
 /// 一次查词是怎么发起的。嵌套层不开新的查词诊断流水（见
 /// [BaseSourcePageState.searchDictionaryResult]）。
@@ -94,6 +100,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// 抽象、没有默认值：每个宿主都要显式回答「我属于哪个模块」。此前默认 `null`，
   /// 手机遥控页（控制的是电脑上的视频）漏写，制卡后行为落到了查词那一行。
   ModuleId? get lookupHostModule;
+
+  /// 本页的查词记成哪个来源（spec 2026-12-11「实现契约 B」，[DictionaryPopupController.lookupSource]）。
+  /// 与 [lookupHostModule] 同理没有默认值：每个宿主显式回答。
+  SrsLookupSource get lookupEventSource;
 
   /// 本页查词弹窗实际是否底部停靠（[lookupHostModule] 自己的开关）。
   bool get popupBottomDocked => appModel.popupBottomDockedFor(lookupHostModule);
@@ -197,9 +207,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// Allows customisation of opacity of dictionary entries.
   double get dictionaryEntryOpacity => 1;
 
-  final DictionaryPopupController _popup = DictionaryPopupController(
+  late final DictionaryPopupController _popup = DictionaryPopupController(
     lowMemory: false,
     onLookupStackDepthChanged: recordLookupStackDepth,
+    lookupSource: lookupEventSource,
   );
 
   final ValueNotifier<bool> _isSearchingNotifier = ValueNotifier<bool>(false);
@@ -1089,14 +1100,13 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     final ColorScheme effectiveCs = popupTheme.colorScheme;
     final fillColor = appModel.overrideDictionaryColor ?? effectiveCs.surface;
 
-    return Positioned(
+    // 与弹窗层同一落位原语：软键盘弹起时占位卡与弹窗卡一起避让（[KeyboardAvoidingPositioned]）。
+    return KeyboardAvoidingPositioned(
       // 占位层也要有稳定 key（与弹窗层的 ObjectKey(item) 配套）：barrier 插拔时
       // Stack 里 keyed 子项按 key 匹配，占位/弹窗层不会被按位置错配成对方。
       key: const ValueKey<String>('base-source-popup-loading-placeholder'),
-      left: pos.left,
-      top: pos.top,
-      width: pos.width,
-      height: pos.height,
+      rect: pos,
+      screen: screen,
       // 查询中：卡壳先铺上，加载指示器（MD3 Expressive 变形 / Apple 菊花 / 墨水屏
       // 沙漏）150ms 后才露出——快查询只看到卡壳一闪而过、不闪转圈；绝不画「未找到」。
       child: FushiPopupSurface(
@@ -1197,6 +1207,10 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
       child: DictionaryPopupLayer(
         // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
         shortcutRouting: DictionaryPopupShortcutRouting.stack,
+        onLookupMined: (Map<String, String> fields, MinePopupResult result) {
+          final LookupMinedCard? card = result.lookupMinedCard(fields);
+          if (card != null) _popup.noteLookupMined(item, card);
+        },
         result: item.result,
         restoreScrollTop: item.restoreScrollTop,
         lookupSession: item.lookupSession,
@@ -1379,12 +1393,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
                 return repo.isDuplicateFor(expression, reading, overrides);
               }
             : (String expression, String reading, _) async => false,
-        // TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在 note id，让阅读器/
-        // 有声书/视频弹窗里更早制的卡也能点绿 ✓↩ 覆写（默认 latest / AnkiDroid 回 null）。
+        // TODO-614：覆写范围=「全部」时按内容反查可覆写的已存在笔记句柄，让阅读器/
+        // 有声书/视频弹窗里更早制的卡也能点绿 ✓↩ 覆写（默认 latest 回 null）。
         onOverwriteTargetNoteId: cardCreationEnabled
             ? (expression, reading) async {
                 final repo = ref.read(ankiRepositoryProvider);
-                return repo.findOverwriteTargetNoteId(expression, reading);
+                return repo.findOverwriteTargetNote(expression, reading);
               }
             : null,
         // TODO-1007/1008：点 ✓（卡已存在）弹操作选择（覆写/新增重复卡/查看·在 Anki
@@ -1903,7 +1917,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   /// `updateMinedNote`（与新制共用同一份制卡上下文），否则点 ✓「覆盖这张」静默不写卡；
   /// `test/pages/source_page_overwrite_wiring_guard_test.dart` 按目录枚举守着。
   Future<MinePopupResult> onUpdateFromPopup(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
     return const MinePopupResult();
@@ -1944,12 +1958,12 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
         );
         minedNew = res;
         if (!res.accepted) failed = res;
-        return (ankiConnect: res.ankiConnect, noteId: res.noteId);
+        return (ankiConnect: res.ankiConnect, note: res.note);
       },
-      overwrite: (noteId) async {
-        final res = await onUpdateFromPopup(noteId, fields);
+      overwrite: (AnkiNoteHandle note) async {
+        final res = await onUpdateFromPopup(note, fields);
         if (!res.accepted) failed = res;
-        return (ankiConnect: res.ankiConnect, noteId: res.noteId);
+        return (ankiConnect: res.ankiConnect, note: res.note);
       },
       // BUG-1040：对话框期间停靠查词弹窗，否则原生平台视图盖住它（用户报「看不见」）。
       runHidden: runWithLookupPopupHidden,
@@ -1958,7 +1972,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     );
     if (minedNew?.queued ?? false) return minedNew!;
     if (!r.ankiConnect && failed != null) return failed!;
-    return MinePopupResult(ankiConnect: r.ankiConnect, noteId: r.noteId);
+    return MinePopupResult(ankiConnect: r.ankiConnect, note: r.note);
   }
 
   /// TODO-1360 / BUG-2051：已制卡的词旁 ↗「在 Anki 中打开卡片」按钮的 reader/有声书

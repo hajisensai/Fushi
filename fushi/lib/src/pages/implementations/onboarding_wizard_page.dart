@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
@@ -558,10 +557,12 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
     if (!position.hasContentDimensions || !position.hasViewportDimension) {
       return false;
     }
-    final double target = math.min(
-      position.maxScrollExtent,
-      position.pixels + position.viewportDimension * 0.8,
-    );
+    // 整页滚动后若只剩按钮判定为「已到底」的尾段，本次就把它滚完。
+    final double next = position.pixels + position.viewportDimension * 0.8;
+    final double target =
+        position.maxScrollExtent - next <= kOnboardingMoreBelowSlop
+        ? position.maxScrollExtent
+        : next;
     if (target <= position.pixels) return false;
     // 与步骤切换同一条 spatial 弹簧；墨水屏 / 减弱动态效果下时长归零，直接跳。
     final FushiSpringSpec spatial = context.fushiMotion.spatialDefault;
@@ -1742,6 +1743,11 @@ class _OnboardingWizardPageState extends BasePageState<OnboardingWizardPage>
               isLast: i == fushiReviewFinishNextSteps().length - 1,
             ),
         ],
+        // 收尾一定讲反馈在哪：新用户碰到问题时最需要知道这条路，放在完成页最后一屏
+        // 不打断前面的配置流程。只讲入口、不在向导里直接打开反馈中心（那会把用户
+        // 带离还没点「完成」的向导）。
+        SizedBox(height: tokens.spacing.section),
+        const OnboardingFeedbackHintCard(),
       ],
     );
   }
@@ -3174,6 +3180,47 @@ class OnboardingTutorialStep extends StatelessWidget {
                   ],
                 ],
               ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 完成页末尾的反馈指引：告诉用户遇到问题 / 有建议时去哪里提交。入口写首页顶栏
+/// 与「设置 → 系统 → 关于 → 反馈」：后者不随任何模块开关显隐，保证永远可达
+/// （见 `settings_schema_system.dart` 的 `system.feedback`）。
+class OnboardingFeedbackHintCard extends StatelessWidget {
+  const OnboardingFeedbackHintCard({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final ThemeData theme = Theme.of(context);
+    return FushiCard(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          const FushiListLeadingIcon(FushiIcons.forum),
+          SizedBox(width: tokens.spacing.card),
+          Expanded(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  t.onboarding_finish_feedback_title,
+                  style: tokens.type.listTitle,
+                ),
+                SizedBox(height: tokens.spacing.gap / 4),
+                Text(
+                  t.onboarding_finish_feedback_desc,
+                  style: theme.textTheme.bodyMedium!.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
             ),
           ),
         ],

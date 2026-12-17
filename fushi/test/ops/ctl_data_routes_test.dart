@@ -452,7 +452,21 @@ void main() {
         'backend': 'embedded',
         'kinds': <String>['video'],
         'deleteFilesParam': false,
+        // 旧版本 host 没有条件撤销命令：清单如实标出（拍板 pr5159c）。
+        'conditionalRestore': false,
       });
+      expect(
+        downloadHostToWire(
+          const HostDownloadTarget(
+            baseUrl: 'https://10.0.0.2:7000',
+            deviceName: 'PC',
+            backend: 'embedded',
+            conditionalRestore: true,
+          ),
+          paired,
+        )['conditionalRestore'],
+        isTrue,
+      );
     });
 
     test('远端任务：出参与动作判据同下载页「远端任务」卡', () {

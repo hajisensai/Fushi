@@ -4,6 +4,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v128（内置浏览器完整化）：历史 / 书签（含文件夹）/ 标签页会话 / 最近关闭 / 下载记录
 /// 五张新表。纯新表：升级只建表、不动存量数据，重跑幂等。
 void main() {
@@ -31,7 +33,7 @@ void main() {
     final Directory dir = Directory.systemTemp.createTempSync('web_v128');
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = createV182Database(path);
     await db.createMediaCollection('Keep');
     await db.close();
 
@@ -42,10 +44,7 @@ void main() {
     raw.execute('PRAGMA user_version = 127');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     expect((await migrated.getAllMediaCollections()).single.name, 'Keep');
     await migrated.recordWebBrowserVisit(
       url: 'https://example.com/',
@@ -87,7 +86,7 @@ void main() {
     );
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     // 重跑：表已存在时 _tableExists 守卫让整步 no-op，数据保留。
     probe.execute('PRAGMA user_version = 127');
@@ -111,7 +110,7 @@ void main() {
       );
       addTearDown(() => dir.deleteSync(recursive: true));
       final String path = '${dir.path}/test.db';
-      final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+      final FushiDatabase db = createV182Database(path);
       await db.createMediaCollection('Keep');
       await db.close();
 
@@ -175,7 +174,7 @@ void main() {
     );
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = createV182Database(path);
     await db.createMediaCollection('Keep');
     await db.close();
 
@@ -223,7 +222,7 @@ void main() {
     );
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = createV182Database(path);
     await db.createMediaCollection('Keep');
     await db.close();
 

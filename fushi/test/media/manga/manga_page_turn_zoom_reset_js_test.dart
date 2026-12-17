@@ -55,6 +55,11 @@ void main() {
       '  function _recenterPan(){',
       '  function _applyPageHalf(){',
     );
+    final String display = section(
+      document,
+      '  var WIDE_PAGE_RATIO = ',
+      '  // 只排版、不换图',
+    );
     final String reset = section(
       document,
       '  function _applyStartPan(){',
@@ -67,7 +72,7 @@ var SPLIT_WIDE=false, ROTATE_WIDE=false, AUTO_ZOOM_WIDE=false, SPLIT_ACTIVE=fals
 var CURRENT=0, PAGE_W=1000, PAGE_H=1414;
 const window={innerWidth:412,innerHeight:860};
 const page={get offsetWidth(){ return PAGE_W>PAGE_H*1.15 ? 206 : 300; },
-  getAttribute:(k)=>k==='data-pw'?String(PAGE_W):String(PAGE_H)};
+  dataset:{get pw(){ return String(PAGE_W); },get ph(){ return String(PAGE_H); }}};
 const document={querySelector(){ return page; }};
 let reported=[], cancels=0;
 function _bridge(){ return {callHandler:(n,v)=>{ if(n==='onMangaZoomChanged') reported.push(v); }}; }
@@ -77,6 +82,7 @@ function _applyPageHalf(){}
 function _cancelDoubleTapZoom(){ cancels++; }
 function _clampZoom(z){ return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)); }
 $rest
+$display
 $wide
 $reset
 function turnTo(w,h){ CURRENT++; _resetZoomForNewPage(); PAGE_W=w; PAGE_H=h; _applyWidePolicy(); }

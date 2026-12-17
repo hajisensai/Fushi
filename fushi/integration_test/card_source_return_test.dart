@@ -77,12 +77,13 @@ Future<bool> _focusControl(FocusDriver driver, Finder target) =>
 
 class _ViewerRepository extends BaseAnkiRepository {
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async => <String, String>{
-    'Expression': '全員参加',
-    'ExpressionReading': 'ぜんいんさんか',
-    'Sentence': 'それ 全員参加 ですか？',
-    'MainDefinition': '全員が参加すること。',
-  };
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async =>
+      <String, String>{
+        'Expression': '全員参加',
+        'ExpressionReading': 'ぜんいんさんか',
+        'Sentence': 'それ 全員参加 ですか？',
+        'MainDefinition': '全員が参加すること。',
+      };
   @override
   Future<AnkiFetchResult> fetchConfiguration() async =>
       const AnkiFetchResult.error('unused');
@@ -242,11 +243,15 @@ void main() {
           showAnkiMinedCardActionSheet(
             context: model.navigatorKey.currentContext!,
             matches: const <MinedNoteRef>[
-              MinedNoteRef(noteId: 1, preview: '全員参加'),
+              MinedNoteRef(
+                note: AnkiNoteHandle(collection: 'itest', noteId: 1),
+                preview: '全員参加',
+              ),
             ],
             repo: _ViewerRepository(),
-            mineNew: () async => (ankiConnect: false, noteId: null),
-            overwrite: (int id) async => (ankiConnect: true, noteId: id),
+            mineNew: () async => (ankiConnect: false, note: null),
+            overwrite: (AnkiNoteHandle note) async =>
+                (ankiConnect: true, note: note),
           );
       await _until(
         tester,

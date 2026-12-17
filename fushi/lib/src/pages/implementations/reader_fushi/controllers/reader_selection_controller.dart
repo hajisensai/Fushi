@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
+import 'package:fushi_dictionary/fushi_dictionary.dart' show FushiRubySpan;
 import 'package:flutter/widgets.dart';
 
 import 'package:fushi/src/reader/reader_host_hover_lookup.dart';
@@ -52,6 +53,11 @@ class ReaderSelectionController {
   ({int offset, int length, String text})? _matchableSelectionRange;
   ({int offset, int length})? _matchableSentenceRange;
   int? _sentenceOffset;
+  String _rubySentence = '';
+  List<FushiRubySpan> _sentenceRuby = const <FushiRubySpan>[];
+
+  List<FushiRubySpan> rubyForSentence(String sentence) =>
+      sentence == _rubySentence ? _sentenceRuby : const <FushiRubySpan>[];
   int? _sectionIndex;
   ReaderSelectionImages _images = const <({int normOffset, Uint8List bytes})>[];
   Object _imagesOwner = Object();
@@ -110,6 +116,8 @@ class ReaderSelectionController {
     _matchableSelectionRange = null;
     _matchableSentenceRange = null;
     _sentenceOffset = null;
+    _rubySentence = '';
+    _sentenceRuby = const <FushiRubySpan>[];
     _sectionIndex = null;
     _resetImages();
   }
@@ -122,6 +130,8 @@ class ReaderSelectionController {
     required int sectionIndex,
   }) {
     _sentenceOffset = data.sentenceOffset;
+    _rubySentence = data.sentence;
+    _sentenceRuby = data.sentenceRubySpans;
     _adoptMatchable(data);
     _selectionRange =
         (data.normalizedOffset != null && data.normalizedLength != null)
@@ -148,6 +158,8 @@ class ReaderSelectionController {
   /// 歌词点词不带插图：上一次正文原生选区抽出的图不属于这次查词。
   void adoptLyricsTap(ReaderSelectionData data) {
     _sentenceOffset = data.sentenceOffset;
+    _rubySentence = data.sentence;
+    _sentenceRuby = data.sentenceRubySpans;
     _adoptMatchable(data);
     _selectionRange = null;
     _sentenceRange = null;

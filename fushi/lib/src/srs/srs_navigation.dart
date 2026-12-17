@@ -3,7 +3,7 @@
 /// 复习页面可能跑在子 provider 作用域里：远程复习的 `SrsRemoteCollectionScope`（`srsCollectionProvider` 换成转发到
 /// 主机的库，`srsStoreProvider` 在里面是 null）、浏览器扩展所选的非激活配置（[srsPushNoteEditor] 的 overrides）。路由建在导航器的 overlay 里，
 /// 不在调用方的子树下——裸 `Navigator.push(adaptivePageRoute(...))` 压出的页面会落回根作用域，读写的是
-/// App 激活配置的本机库，而不是调用方那份。所以复习模块可达的页面一律经 [srsPushPage] / [srsPageRoute] 压页，
+/// App 激活配置的本机库，而不是调用方那份。所以复习模块可达的页面一律经 [srsPushPage] / [srsPageRoute] 压页，浮层经 [srsPushOverlay] 打开，
 /// 守卫 `fushi/test/srs/srs_collection_scope_guard_test.dart`（「复习模块里压页面一律经
 /// srsPushPage」）钉住。
 library;
@@ -21,6 +21,23 @@ Widget srsInheritProviderScope(BuildContext from, Widget child) =>
       container: ProviderScope.containerOf(from, listen: false),
       child: child,
     );
+
+/// 全窗口浮层由根导航器承载，保留看图等自定义路由的遮罩与关闭行为。
+/// 压栈前捕获调用方的容器，让 [builder] 自己也能从浮层上下文读到当前复习库。
+Future<T?> srsPushOverlay<T>(
+  BuildContext context,
+  Route<T> Function(BuildContext, WidgetBuilder) route,
+  WidgetBuilder builder,
+) {
+  final Widget scoped = srsInheritProviderScope(
+    context,
+    Builder(builder: builder),
+  );
+  return Navigator.of(
+    context,
+    rootNavigator: true,
+  ).push<T>(route(context, (BuildContext _) => scoped));
+}
 
 /// 沿用 [from] 所在 provider 作用域的页面路由。作用域容器在建路由时就取好：之后 [from] 卸载（下面那页被
 /// 替换掉）也不影响这页的重建。

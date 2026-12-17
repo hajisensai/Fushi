@@ -8,6 +8,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/pages/implementations/music/music_plugin_page_guard.dart';
+
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
@@ -67,7 +69,7 @@ Future<bool> openMusicPluginLogin(
   return ok ?? false;
 }
 
-class MusicPluginLoginPage extends StatefulWidget {
+class MusicPluginLoginPage extends StatelessWidget {
   const MusicPluginLoginPage({
     super.key,
     required this.appModel,
@@ -77,16 +79,30 @@ class MusicPluginLoginPage extends StatefulWidget {
   final AppModel appModel;
   final MusicPluginManifest manifest;
 
+  /// 本页（含网页登录子页）用到的插件管理器，只经这一处取。
+  MusicPluginManager get manager => appModel.musicHost.musicPluginManager;
+
   @override
-  State<MusicPluginLoginPage> createState() => _MusicPluginLoginPageState();
+  Widget build(BuildContext context) => MusicPluginPageGuard(
+    manager: manager,
+    pluginId: manifest.id,
+    child: _MusicPluginLoginPageBody(this),
+  );
 }
 
-class _MusicPluginLoginPageState extends State<MusicPluginLoginPage> {
-  late final MusicPluginSource _source = widget
-      .appModel
-      .musicHost
-      .musicPluginManager
-      .source(widget.manifest.id);
+class _MusicPluginLoginPageBody extends StatefulWidget {
+  const _MusicPluginLoginPageBody(this.page);
+  final MusicPluginLoginPage page;
+
+  @override
+  State<_MusicPluginLoginPageBody> createState() =>
+      _MusicPluginLoginPageState();
+}
+
+class _MusicPluginLoginPageState extends State<_MusicPluginLoginPageBody> {
+  late final MusicPluginSource _source = widget.page.manager.source(
+    widget.page.manifest.id,
+  );
   final String _platform = musicPluginHostPlatform();
   late Future<List<MusicPluginLoginMethod>> _methods = _loadMethods();
   MusicPluginLoginMethod? _method;
@@ -146,7 +162,7 @@ class _MusicPluginLoginPageState extends State<MusicPluginLoginPage> {
     if (c.state == MusicPluginLoginState.done) {
       FushiToast.show(
         msg: t.music_plugin_login_success(
-          name: c.account?.name ?? widget.manifest.name,
+          name: c.account?.name ?? widget.page.manifest.name,
         ),
         severity: ToastSeverity.success,
       );
@@ -205,15 +221,20 @@ class _MusicPluginLoginPageState extends State<MusicPluginLoginPage> {
   }
 
   Future<void> _openWeb(MusicPluginLoginChallenge c) async {
+    final MusicPluginLoginPage page = widget.page;
     final String? cookie = await Navigator.of(context).push<String>(
       MaterialPageRoute<String>(
         fullscreenDialog: true,
-        builder: (_) => FushiAppUiScaleNeutralizer(
-          child: MusicPluginWebLoginPage(
-            title: widget.manifest.name,
-            url: Uri.parse(c.webUrl!),
-            cookieUrl: Uri.parse(c.webCookieUrl!),
-            doneCookie: c.webDoneCookie!,
+        builder: (_) => MusicPluginPageGuard(
+          manager: page.manager,
+          pluginId: page.manifest.id,
+          child: FushiAppUiScaleNeutralizer(
+            child: MusicPluginWebLoginPage(
+              title: page.manifest.name,
+              url: Uri.parse(c.webUrl!),
+              cookieUrl: Uri.parse(c.webCookieUrl!),
+              doneCookie: c.webDoneCookie!,
+            ),
           ),
         ),
       ),
@@ -226,7 +247,7 @@ class _MusicPluginLoginPageState extends State<MusicPluginLoginPage> {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return FushiPageScaffold(
-      title: t.music_plugin_login_title(name: widget.manifest.name),
+      title: t.music_plugin_login_title(name: widget.page.manifest.name),
       body: FutureBuilder<List<MusicPluginLoginMethod>>(
         future: _methods,
         builder:
@@ -569,10 +590,11 @@ class _MusicPluginWebLoginPageState extends State<MusicPluginWebLoginPage>
     final List<Cookie> cookies = await CookieManager.instance(
       webViewEnvironment: _environment,
     ).getCookies(url: WebUri.uri(widget.cookieUrl));
+    if (!mounted || _done) return;
     final bool hit = cookies.any(
       (Cookie c) => c.name == widget.doneCookie && '${c.value}'.isNotEmpty,
     );
-    if (!hit || !mounted || _done) return;
+    if (!hit) return;
     _done = true;
     _timer?.cancel();
     Navigator.of(

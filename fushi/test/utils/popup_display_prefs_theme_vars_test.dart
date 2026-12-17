@@ -2,113 +2,131 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/lookup/popup_display_settings.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi_core/fushi_core.dart' show PrefCodec;
+import 'package:fushi_dictionary/fushi_dictionary.dart';
 
-import 'package:fushi/src/utils/popup_theme_css.dart';
+import '../helpers/memory_prefs.dart';
 
-/// BUG-4935：浏览器扩展查词弹窗不跟随 App 的「自动展开行数」「词频聚合」等显示偏好。
-///
-/// popup.js 读的 `window.autoExpandRows` / `collapseDictionaries` / `harmonicFrequency` …
-/// 在 app 内由 popup_settings_injection 注入，扩展只能经查词响应 theme 拿；此前 theme 里
-/// 只有音调去重一项，其余在扩展里恒 undefined（词典全展开、词频不聚合）。
-///
-/// 本测试钉 app 侧唯一编码点 [buildPopupDisplayPrefsThemeVars] 的输出，以及它与扩展唯一
-/// 解码点（vendor/dict-media.js `applyFushiPopupDisplayPrefs`，两份镜像）键集合一致——
-/// 任一侧加 / 删键而另一侧没跟，这里就红。解码行为由
-/// tools/browser-extension/popup-display-prefs.test.js 用真 popup.js 钉住。
+/// BUG-4935：扩展可以单独升级，不能靠「两侧一起改名，集合仍相同」通过兼容性检查。
 void main() {
-  const PopupDisplayPrefs prefs = (
-    dedupPitch: true,
-    harmonicFrequency: true,
-    showExpressionTags: false,
-    collapseDictionaries: true,
-    compactGlossaries: false,
-    autoExpandRows: 2,
-    collapsedDictionaryNames: <String>['明鏡', 'say "hi"'],
-    expandedDictionaryNames: <String>['JMdict'],
-    kanjiCollapsedDictionaryNames: <String>['KANJIDIC'],
-    kanjiExpandedDictionaryNames: <String>['現代新国語辞典'],
-  );
+  const Set<String> frozenKeys = <String>{
+    '--fushi-dedup-pitch',
+    '--fushi-harmonic-frequency',
+    '--fushi-expression-tags',
+    '--fushi-collapse-dicts',
+    '--fushi-compact-glossaries',
+    '--fushi-auto-expand-rows',
+    '--fushi-collapsed-dicts',
+    '--fushi-expanded-dicts',
+    '--fushi-kanji-collapsed-dicts',
+    '--fushi-kanji-expanded-dicts',
+  };
 
-  test('display prefs are encoded as the extension decoder expects', () {
-    final Map<String, String> vars = buildPopupDisplayPrefsThemeVars(prefs);
-    expect(vars['--fushi-dedup-pitch'], '1');
-    expect(vars['--fushi-harmonic-frequency'], '1');
-    expect(vars['--fushi-expression-tags'], '0');
-    expect(vars['--fushi-collapse-dicts'], '1');
-    expect(vars['--fushi-compact-glossaries'], '0');
-    expect(vars['--fushi-auto-expand-rows'], '2');
-    expect(jsonDecode(vars['--fushi-collapsed-dicts']!), <String>[
-      '明鏡',
-      'say "hi"',
-    ]);
-    expect(jsonDecode(vars['--fushi-expanded-dicts']!), <String>['JMdict']);
-    expect(jsonDecode(vars['--fushi-kanji-collapsed-dicts']!), <String>[
-      'KANJIDIC',
-    ]);
-    expect(jsonDecode(vars['--fushi-kanji-expanded-dicts']!), <String>[
-      '現代新国語辞典',
-    ]);
+  test('已发布的 themeKey 集合冻结，键和全局名均不可重用', () {
+    final List<String> keys = <String>[
+      for (final PopupSetting<Object> s in kPopupDisplaySettings) s.themeKey,
+    ];
+    expect(keys, unorderedEquals(frozenKeys));
+    expect(<String>{
+      for (final PopupSetting<Object> s in kPopupDisplaySettings) s.jsGlobal,
+    }, hasLength(keys.length));
   });
 
-  test('booleans flip to 0 and empty name lists encode as []', () {
-    final Map<String, String> vars = buildPopupDisplayPrefsThemeVars((
-      dedupPitch: false,
-      harmonicFrequency: false,
-      showExpressionTags: true,
-      collapseDictionaries: false,
-      compactGlossaries: true,
-      autoExpandRows: 0,
-      collapsedDictionaryNames: const <String>[],
-      expandedDictionaryNames: const <String>[],
-      kanjiCollapsedDictionaryNames: const <String>[],
-      kanjiExpandedDictionaryNames: const <String>[],
-    ));
-    expect(vars['--fushi-dedup-pitch'], '0');
-    expect(vars['--fushi-harmonic-frequency'], '0');
-    expect(vars['--fushi-expression-tags'], '1');
-    expect(vars['--fushi-collapse-dicts'], '0');
-    expect(vars['--fushi-compact-glossaries'], '1');
-    expect(vars['--fushi-auto-expand-rows'], '0');
-    expect(vars['--fushi-collapsed-dicts'], '[]');
-    expect(vars['--fushi-expanded-dicts'], '[]');
-  });
-
-  test('encoder keys == keys decoded by both dict-media.js mirrors', () {
-    final Set<String> encoded = buildPopupDisplayPrefsThemeVars(
-      prefs,
-    ).keys.toSet();
-    for (final String relPath in <String>[
+  test('两份扩展解码表逐项等于实际 Dart 描述（包括类型）', () {
+    final List<List<String>> expected = <List<String>>[
+      for (final PopupSetting<Object> s in kPopupDisplaySettings)
+        <String>[
+          s.jsGlobal,
+          s.themeKey,
+          switch (s) {
+            PopupSetting<bool>() => 'bool',
+            PopupSetting<int>() => 'int',
+            PopupSetting<List<String>>() => 'List<String>',
+            _ => fail('未定义的显示设置类型'),
+          },
+        ],
+    ];
+    for (final String path in <String>[
       '../tools/browser-extension/vendor/dict-media.js',
       'assets/browser_extension/vendor/dict-media.js',
     ]) {
-      final String js = File(relPath).readAsStringSync();
-      final int start = js.indexOf('function applyFushiPopupDisplayPrefs(');
-      expect(start, greaterThanOrEqualTo(0), reason: '$relPath decoder');
-      final int end = js.indexOf('\n}\n', start);
-      final String body = js.substring(start, end);
-      final Set<String> decoded = RegExp(
-        r"theme\['(--fushi-[a-z-]+)'\]",
-      ).allMatches(body).map((RegExpMatch m) => m.group(1)!).toSet();
-      expect(decoded, encoded, reason: '$relPath must decode every key');
+      final String js = File(path).readAsStringSync();
+      final RegExpMatch? table = RegExp(
+        r'const fushiPopupDisplaySettings = (\[[\s\S]*?\]);',
+      ).firstMatch(js);
+      expect(table, isNotNull, reason: path);
+      expect(jsonDecode(table!.group(1)!), expected, reason: path);
     }
   });
 
-  test('app_model sends the display prefs on both theme input paths', () {
-    // 主题输入两路（App 当前 / 扩展所选配置）在弹窗入口域，组装在浏览器扩展域。
-    final String appModel =
-        File('lib/src/lookup/popup_dictionary_entry.dart').readAsStringSync() +
-        File('lib/src/models/browser_extension_host.dart').readAsStringSync();
-    expect(
-      File('lib/src/models/browser_extension_host.dart').readAsStringSync(),
-      contains('...buildPopupDisplayPrefsThemeVars(inputs.displayPrefs),'),
+  test('同一快照编码 JS 和 theme，术语和混合词典汉字部分使用各自三态', () {
+    final PreferencesRepository prefs = PreferencesRepository.readOnlySnapshot(
+      unwiredTestDatabase(),
+      <String, String>{
+        'deduplicate_pitch_accents': PrefCodec.encode(true),
+        'harmonic_frequency': PrefCodec.encode(true),
+        'show_expression_tags': PrefCodec.encode(false),
+        'collapse_dictionaries': PrefCodec.encode(true),
+        'popup_compact_glossaries': PrefCodec.encode(false),
+        'popup_auto_expand_dictionaries': PrefCodec.encode(2),
+      },
     );
-    // App 当前设置一路 + 扩展所选配置的只读视图一路（反馈 biLEesNqWb）。
-    expect(appModel, contains('autoExpandRows: popupAutoExpandDictionaries,'));
-    expect(
-      appModel,
-      contains('autoExpandRows: p.popupAutoExpandDictionaries,'),
+    final Dictionary mixed = Dictionary(
+      name: 'say "hi"',
+      formatKey: 'yomichan',
+      order: 0,
+      collapsedLanguages: <String>['ja'],
+      metadata: <String, String>{
+        kDictHasKanjiKey: 'true',
+        kDictKanjiCollapseKey: 'expanded',
+      },
     );
-    expect(appModel, contains('harmonicFrequency: _prefs.harmonicFrequency,'));
-    expect(appModel, contains('harmonicFrequency: p.harmonicFrequency,'));
+    final PopupDisplaySnapshot snapshot = PopupDisplaySnapshot.read(
+      prefs,
+      <Dictionary>[
+        mixed,
+        Dictionary(
+          name: '明鏡',
+          formatKey: 'yomichan',
+          order: 1,
+          expandedLanguages: <String>['ja'],
+          metadata: <String, String>{
+            kDictHasKanjiKey: 'true',
+            kDictKanjiCollapseKey: 'collapsed',
+          },
+        ),
+        Dictionary(name: 'inherit', formatKey: 'yomichan', order: 2),
+      ],
+    );
+    mixed.collapsedLanguages = <String>[];
+    expect(snapshot.themeVars, <String, String>{
+      '--fushi-dedup-pitch': '1',
+      '--fushi-harmonic-frequency': '1',
+      '--fushi-expression-tags': '0',
+      '--fushi-collapse-dicts': '1',
+      '--fushi-compact-glossaries': '0',
+      '--fushi-auto-expand-rows': '2',
+      '--fushi-collapsed-dicts': r'["say \"hi\""]',
+      '--fushi-expanded-dicts': '["明鏡"]',
+      '--fushi-kanji-collapsed-dicts': '["明鏡"]',
+      '--fushi-kanji-expanded-dicts': r'["say \"hi\""]',
+    });
+    expect(
+      snapshot.injectionJs.split('\n').map((String line) => line.trim()),
+      unorderedEquals(<String>[
+        'window.deduplicatePitchAccents = true;',
+        'window.harmonicFrequency = true;',
+        'window.showExpressionTags = false;',
+        'window.collapseDictionaries = true;',
+        'window.compactGlossaries = false;',
+        'window.autoExpandRows = 2;',
+        r'window.collapsedDictionaryNames = ["say \"hi\""];',
+        'window.expandedDictionaryNames = ["明鏡"];',
+        'window.kanjiCollapsedDictionaryNames = ["明鏡"];',
+        r'window.kanjiExpandedDictionaryNames = ["say \"hi\""];',
+      ]),
+    );
   });
 }

@@ -104,7 +104,7 @@ lib/src/ops/ctl_ai_download_routes.dart	5
 lib/src/ops/ctl_audiobook_routes.dart	1
 lib/src/ops/ctl_collection_routes.dart	1
 lib/src/ops/ctl_data_routes.dart	7
-lib/src/ops/ctl_dictionary_routes.dart	37
+lib/src/ops/ctl_dictionary_routes.dart	25
 lib/src/ops/ctl_download_job_routes.dart	6
 lib/src/ops/ctl_download_subscription_routes.dart	2
 lib/src/ops/ctl_download_support.dart	4
@@ -115,8 +115,8 @@ lib/src/ops/ctl_library_organize_routes.dart	1
 lib/src/ops/ctl_library_routes.dart	3
 lib/src/ops/ctl_media_links_routes.dart	1
 lib/src/ops/ctl_music_import_routes.dart	3
-lib/src/ops/ctl_music_routes.dart	3
-lib/src/ops/ctl_online_routes.dart	19
+lib/src/ops/ctl_music_routes.dart	2
+lib/src/ops/ctl_online_routes.dart	18
 lib/src/ops/ctl_page_backdrop_routes.dart	1
 lib/src/ops/ctl_settings_ai_routes.dart	3
 lib/src/ops/ctl_settings_body_downloads.dart	13
@@ -222,7 +222,7 @@ lib/src/pages/implementations/onboarding_wizard_page.dart	17
 lib/src/pages/implementations/opds_server_settings_section.dart	2
 lib/src/pages/implementations/open_stash_dialog_page.dart	7
 lib/src/pages/implementations/popup_dictionary_page.dart	6
-lib/src/pages/implementations/popup_settings_injection.dart	14
+lib/src/pages/implementations/popup_settings_injection.dart	12
 lib/src/pages/implementations/reader_fushi/audiobook.part.dart	6
 lib/src/pages/implementations/reader_fushi/caret.part.dart	1
 lib/src/pages/implementations/reader_fushi/chrome.part.dart	49
@@ -289,7 +289,7 @@ lib/src/second_screen/companion/companion_main_services.dart	9
 lib/src/second_screen/panel/companion_panel_app.dart	3
 lib/src/second_screen/panel/game_stream_panel_app.dart	3
 lib/src/settings/nav_module_order_list.dart	1
-lib/src/settings/settings_actions.dart	33
+lib/src/settings/settings_actions.dart	31
 lib/src/settings/settings_home_page.dart	2
 lib/src/settings/settings_schema_appearance.dart	65
 lib/src/settings/settings_schema_downloads.dart	3

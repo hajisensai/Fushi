@@ -24,6 +24,7 @@ import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 
 import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
@@ -157,7 +158,7 @@ class _RecordingAnkiRepo extends BaseAnkiRepository {
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
@@ -234,6 +235,7 @@ void main() {
           child: MaterialApp(
             navigatorKey: appModel.navigatorKey,
             home: PopupDictionaryPage(
+              lookupEventSource: SrsLookupSource.global,
               searchTerm: '吾輩は猫である',
               sourceCharIndex: 0,
               cardImage: source,
@@ -304,7 +306,7 @@ void main() {
       await pumpPopup(tester, memorySource());
       await tester.runAsync(
         () => baseLayer(tester).onUpdateEntry!(
-          42,
+          const AnkiNoteHandle(collection: 'test', noteId: 42),
           fieldsWith(const MiningRequestOverrides(crop: _quarterCrop)),
         ),
       );

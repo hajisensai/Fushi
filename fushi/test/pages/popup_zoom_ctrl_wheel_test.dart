@@ -82,7 +82,7 @@ void main() {
         webviewSrc.contains('evaluateJavascript(source: _zoomWheelJs)'),
         isTrue,
       );
-      expect(webviewSrc.contains("handlerName: 'popupZoomFont'"), isTrue);
+      expect(webviewSrc.contains('PopupBridge.popupZoomFont => ('), isTrue);
       expect(webviewSrc.contains('setDictionaryFontSize('), isTrue);
     });
 

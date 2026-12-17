@@ -389,7 +389,12 @@ Future<File> downloadUpdateAsset({
 }) async {
   final String activeKey = _activeDownloadKey(updatesDir, asset, version);
   final Future<File>? activeDownload = _activeUpdateDownloads[activeKey];
-  if (activeDownload != null) return activeDownload;
+  cancellation?.throwIfCancelled();
+  if (activeDownload != null) {
+    final File completed = await activeDownload;
+    cancellation?.throwIfCancelled();
+    return completed;
+  }
 
   // BUG-2714：切到后台时 Android 会杀进程，自动更新下到一半就断。下载期间挂
   // 保活前台服务（与互联下载等其它来源经同一个 hub 汇总，互不撤对方的保活）。
@@ -434,6 +439,7 @@ Future<File> downloadUpdateAsset({
   _activeUpdateDownloads[activeKey] = download;
   try {
     final File downloaded = await download;
+    cancellation?.throwIfCancelled();
     // 每条返回路径（复用 / promote / 新下载）都已按 asset.sha256Digest 校验过内容；
     // 把这个发布方公布的哈希登记给安装层（BUG-3567：Windows 提权安装只认它）。
     final String? publishedDigest = asset.sha256Digest;

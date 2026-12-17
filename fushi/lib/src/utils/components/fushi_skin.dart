@@ -57,6 +57,30 @@ class FushiSkinSwitch extends StatelessWidget {
       isGlassDesign(context) ? apple(context) : material(context);
 }
 
+/// [FushiSkinSwitch] 的**内容层**版：列表 / 分组 / 首页小组件这类内容层块按
+/// [usesAppleContentLayer] 选实现——Apple 设计系统与 Fushi 设计（非墨水屏）都建
+/// [apple]（2026-12-15 用户：Fushi 的列表与首页直接用 Apple 实现，只留主题色），
+/// 墨水屏建 [material]。控件层（栏、按钮、开关）仍用 [FushiSkinSwitch]。
+///
+/// 本身与设计系统无关的纯分派层（不渲染任何控件外观）。
+class FushiContentSkinSwitch extends StatelessWidget {
+  const FushiContentSkinSwitch({
+    super.key,
+    required this.material,
+    required this.apple,
+  });
+
+  /// 墨水屏（M3E）实现。
+  final WidgetBuilder material;
+
+  /// Apple（iOS 内容层）实现：Apple 设计系统与 Fushi 设计共用。
+  final WidgetBuilder apple;
+
+  @override
+  Widget build(BuildContext context) =>
+      usesAppleContentLayer(context) ? apple(context) : material(context);
+}
+
 /// [FushiSkinSwitch] 的命令式版本：弹 sheet / 对话框 / 菜单这类「呈现」动作按设计
 /// 系统选一套呈现器。只收返回 [Future] 的呈现动作，不当取值三元用。
 Future<T> fushiPresentBySkin<T>(
@@ -75,7 +99,8 @@ PreferredSizeWidget fushiAppBarBySkin(
 
 /// 可导航行的行尾 chevron：Apple 是 [FushiAppleChevron]（chevron_forward、
 /// tertiaryLabel、随度量缩放）；M3E 是 onSurfaceVariant 的 chevron_right，尺寸
-/// [materialSize]。
+/// [materialSize]。列表行附件，按内容层判据 [usesAppleContentLayer] 选（Fushi 设计也是
+/// Apple chevron，只有墨水屏是 M3E）。
 class FushiRowChevron extends StatelessWidget {
   const FushiRowChevron({super.key, this.materialSize = 20});
 
@@ -83,7 +108,7 @@ class FushiRowChevron extends StatelessWidget {
   final double materialSize;
 
   @override
-  Widget build(BuildContext context) => isGlassDesign(context)
+  Widget build(BuildContext context) => usesAppleContentLayer(context)
       ? const FushiAppleChevron()
       : FushiIcon(
           FushiIcons.chevronRight,
@@ -96,7 +121,8 @@ class FushiRowChevron extends StatelessWidget {
 /// 朝下 = 1/4 圈），M3E 是 expand_more（展开时翻转朝上 = 半圈，尺寸
 /// [materialSize]、颜色 [materialColor]，null 跟随 IconTheme）。旋转时长 / 曲线由
 /// 调用方给，时长在此经 [fushiMotionDuration] 门控（减弱动态效果 / 墨水屏直接落位）；
-/// 曲线 null = 线性（[AnimatedRotation] 默认）。
+/// 曲线 null = 线性（[AnimatedRotation] 默认）。列表 / 分组的折叠头附件，按内容层判据
+/// [usesAppleContentLayer] 选（Fushi 设计也是 Apple 披露 chevron，只有墨水屏是 M3E）。
 class FushiDisclosureChevron extends StatelessWidget {
   const FushiDisclosureChevron({
     super.key,
@@ -123,7 +149,7 @@ class FushiDisclosureChevron extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
+    final bool apple = usesAppleContentLayer(context);
     final double turns = expanded ? (apple ? 0.25 : 0.5) : 0.0;
     final Duration gated = fushiMotionDuration(context, duration);
     final Widget glyph = apple
@@ -143,7 +169,8 @@ class FushiDisclosureChevron extends StatelessWidget {
 
 /// 单选列表行的行尾选择标记：Apple 是 iOS 单选列表口径——只在选中行画强调色对勾，
 /// 未选中行是透明对勾占位（行高与对齐不跳），不画空心圆；M3E 是 radio 实心 / 空心
-/// 圆（选中强调色、未选 onSurfaceVariant）。
+/// 圆（选中强调色、未选 onSurfaceVariant）。列表行附件，按内容层判据
+/// [usesAppleContentLayer] 选（Fushi 设计也是 iOS 对勾，只有墨水屏是 radio）。
 class FushiRadioMark extends StatelessWidget {
   const FushiRadioMark({super.key, required this.selected, this.size = 22});
 
@@ -153,7 +180,7 @@ class FushiRadioMark extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final Color accent = FushiRoleColors.of(context).accent;
-    if (isGlassDesign(context)) {
+    if (usesAppleContentLayer(context)) {
       return FushiIcon(
         CupertinoIcons.check_mark,
         size: size,
@@ -285,6 +312,16 @@ T fushiStyleBySkin<T extends FushiSkinStyle>(
   required T Function() material,
   required T Function() apple,
 }) => isGlassDesign(context) ? apple() : material();
+
+/// [fushiStyleBySkin] 的**内容层**版：列表 / 分组 / 首页小组件的样式契约按
+/// [usesAppleContentLayer] 选——Apple 设计系统与 Fushi 设计（非墨水屏）都取
+/// [apple]，墨水屏取 [material]。契约里若混有控件层 / 外壳层的取舍（底栏渐隐、
+/// 页头按钮……），那部分拆进另一个走 [fushiStyleBySkin] 的契约，不跟着内容层换。
+T fushiStyleByContentSkin<T extends FushiSkinStyle>(
+  BuildContext context, {
+  required T Function() material,
+  required T Function() apple,
+}) => usesAppleContentLayer(context) ? apple() : material();
 
 /// [fushiStyleBySkin] 的主题版：没有 BuildContext 的装配点（卡面 WebView 注入、
 /// 主题派生）按 [ThemeData] 选样式契约 [T] 的一套实现，判据与 [isGlassDesign] 同源

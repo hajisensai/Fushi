@@ -76,7 +76,7 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/home_dictionary_page.dart',
     ).readAsStringSync();
-    final int toolbarStart = source.indexOf('Widget _buildSearchHeader()');
+    final int toolbarStart = source.indexOf('Widget _buildSearchHeader(');
     final int bodyStart = source.indexOf('Widget _buildBody()');
     final String toolbar = source.substring(toolbarStart, bodyStart);
 

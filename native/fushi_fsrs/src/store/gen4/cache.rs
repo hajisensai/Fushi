@@ -397,7 +397,15 @@ pub const RULES_KEY: &str = "cacheRules";
 /// - 10（BUG-6145）：每个笔记类型记下它的缓存签名（[TYPE_SIG_PREFIX]，`caches.rs` `TypeInfo::cache_signature`），改笔记
 ///   类型时签名没变就不重算这一类的笔记，只有笔记部分变了只重算笔记行里由类型派生的列（[Index::refresh_note_keys]）。
 ///   缓存行一行没变，按 9 物化的库只差这几条签名（就地升级见 [IN_PLACE_UPGRADES]）。
-pub const CACHE_RULES: i64 = 10;
+/// - 11（查词事件，docs/specs/2026-12-11-srs-rwkv-content-lookup.md）：派生层多了 `lookup_ix`（种类 16 `Lookup` 的投影）。
+///   不认识种类 16 的旧版本把别的设备写的查词原样存在真相里、没投影；按 10 物化的库要从真相补上（就地升级见
+///   [IN_PLACE_UPGRADES]）。缓存行一行不变。
+/// - 12（BUG-6222）：统计归属（`caches.rs` `stat_groups`）在没有可见后代、也没有链尾时不再取后代里 ID 最小的：
+///   没有出边的环上的卡共用同一个代表（环上每张卡连同自己一起选），血统截短（[registers::LINEAGE_MAX]）证明不了
+///   哪个环没有出边的归自己；归属组也不再预填归属卡。按 11 及以前物化的库里，两张不可见卡互相继承时两张卡互选归属，
+///   同一条日志进了两个组、跨组去重把赢家也删掉，这类统计行缺失。只有含环或可能截短的血统连通分量受影响（就地升级见
+///   [IN_PLACE_UPGRADES]）。
+pub const CACHE_RULES: i64 = 12;
 
 /// 从上一版就地升到这一版要做的事（[IN_PLACE_UPGRADES]）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,9 +422,16 @@ pub enum InPlaceStep {
     /// 只多了笔记类型的缓存签名（BUG-6145）：按此刻的笔记类型写下全部签名（[Index::write_type_signatures]），缓存行
     /// 不动。
     TypeSignatures,
+    /// 只多了派生表 `lookup_ix`（查词事件）：真相里已有的种类 16 补进来（[Index::fill_lookups]），别的派生行与缓存行不变。
+    LookupFill,
+    /// 只改了统计归属在环 / 截短血统上的选法（BUG-6222）：只重算含环或可能截短的血统连通分量
+    /// （[stat_owner_suspects] → [Index::recompute_stat_owners]，与增量收尾同一趟 [Index::cache_pass]）。别的分量走不到
+    /// 改了的那一支，逐行不变。
+    StatOwners,
 }
 
-/// 能就地升级的修订：`(修订号, 从上一版升到它要做的事)`，修订号严格递增（BUG-5547 / BUG-5881 / BUG-5943 / BUG-6145）。
+/// 能就地升级的修订：`(修订号, 从上一版升到它要做的事)`，修订号严格递增（BUG-5547 / BUG-5881 / BUG-5943 / BUG-6145 /
+/// 查词事件 / BUG-6222）。
 ///
 /// 开库的 `cache_config_set`（`dispatch.rs`）见库里记的修订号落后：从它到 [CACHE_RULES] 的**每一版**都在这张表里，就在
 /// 开库那一个写事务里按顺序做这几步（只碰受影响的少量行）；有任何一版不在表里，就整层重建——那一次重建要几分钟，
@@ -427,6 +442,8 @@ pub const IN_PLACE_UPGRADES: &[(i64, InPlaceStep)] = &[
     (8, InPlaceStep::DeletedPending),
     (9, InPlaceStep::WordField),
     (10, InPlaceStep::TypeSignatures),
+    (11, InPlaceStep::LookupFill),
+    (12, InPlaceStep::StatOwners),
 ];
 
 /// 从库里记的修订号 [from] 升到 [CACHE_RULES] 的就地升级步骤；有一版不在 [IN_PLACE_UPGRADES] 里（或 [from] 不比当前
@@ -442,6 +459,68 @@ pub fn in_place_path(from: i64) -> Option<Vec<InPlaceStep>> {
                 .find(|(r, _)| *r == rev)
                 .map(|(_, step)| *step)
         })
+        .collect()
+}
+
+/// 统计归属可能按 `CACHE_RULES` 12 之前的口径算错的卡（[InPlaceStep::StatOwners]，BUG-6222）：[edges]（「后继 →
+/// 前身」链接，[Index::history_edges]）的连通分量里，含有向环的、或卡数超过血统上限 [registers::LINEAGE_MAX]（血统会
+/// 截短）的，整个分量的卡。改了的那一支（`caches.rs` `stat_groups` 里「没有可见后代、也没有链尾」）只在这两种分量里
+/// 走得到：血统不截短时，后代表就是全部可达的后继，无环的可达集合里总有链尾。链接按键算、不看值，是生效血统的超集，
+/// 所以这里只会多算、不会漏。自环（别名归一后指向自己）不进血统，不算环。
+fn stat_owner_suspects(edges: &[(Ref, Ref)]) -> BTreeSet<Ref> {
+    let links: BTreeSet<(&Ref, &Ref)> = edges
+        .iter()
+        .filter(|(a, b)| a != b)
+        .map(|(a, b)| (a, b))
+        .collect();
+    let nodes: BTreeSet<&Ref> = links.iter().flat_map(|(a, b)| [*a, *b]).collect();
+    let index: HashMap<&Ref, usize> = nodes.iter().enumerate().map(|(i, n)| (*n, i)).collect();
+    let mut parent: Vec<usize> = (0..nodes.len()).collect();
+    fn find(parent: &mut [usize], mut x: usize) -> usize {
+        while parent[x] != x {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        x
+    }
+    // 前身 → 后继的出边与入度（Kahn 拓扑排序：剥不完的点在环上或在环下游）。
+    let mut out: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    let mut indegree: Vec<usize> = vec![0; nodes.len()];
+    for (succ, pred) in &links {
+        let (s, p) = (index[succ], index[pred]);
+        out[p].push(s);
+        indegree[s] += 1;
+        let (rs, rp) = (find(&mut parent, s), find(&mut parent, p));
+        if rs != rp {
+            parent[rs.max(rp)] = rs.min(rp);
+        }
+    }
+    let mut ready: Vec<usize> = (0..nodes.len()).filter(|&i| indegree[i] == 0).collect();
+    while let Some(i) = ready.pop() {
+        for &s in &out[i] {
+            indegree[s] -= 1;
+            if indegree[s] == 0 {
+                ready.push(s);
+            }
+        }
+    }
+    let mut size: HashMap<usize, usize> = HashMap::new();
+    let mut cyclic: HashSet<usize> = HashSet::new();
+    for (i, left) in indegree.iter().enumerate() {
+        let r = find(&mut parent, i);
+        *size.entry(r).or_default() += 1;
+        if *left > 0 {
+            cyclic.insert(r);
+        }
+    }
+    nodes
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| {
+            let r = find(&mut parent, *i);
+            cyclic.contains(&r) || size[&r] > registers::LINEAGE_MAX
+        })
+        .map(|(_, n)| (*n).clone())
         .collect()
 }
 
@@ -1039,6 +1118,26 @@ impl<'t, 'c> Index<'t, 'c> {
         Ok(n)
     }
 
+    /// 就地升级 [InPlaceStep::StatOwners]（`CACHE_RULES` 12，BUG-6222）：含环或可能截短的血统连通分量
+    /// （[stat_owner_suspects]）按现在的归属口径重算卡行、重放与统计行（与增量收尾同一趟 [Index::cache_pass]，按 Anki
+    /// 复习时刻扩到的分量一起重算、跨组去重照常；变更记录照常写）。别的分量的统计归属走不到改了的那一支。在调用方的
+    /// 写事务里；返回重算的种子卡数（0 = 一行没碰）。
+    pub fn recompute_stat_owners(&mut self) -> Result<usize, String> {
+        self.writing()?;
+        let Some(cfg) = self.cache_config()? else {
+            return Ok(0);
+        };
+        let cards = stat_owner_suspects(&self.history_edges()?);
+        if cards.is_empty() {
+            return Ok(0);
+        }
+        let n = cards.len();
+        let mut out = Settled::default();
+        self.cache_pass(&cfg, BTreeSet::new(), cards, false, &mut out)?;
+        self.cache_log_flush(false)?;
+        Ok(n)
+    }
+
     /// 把这一趟记下的笔记（[Index::cache_touched]）写成一个新代号的变更记录（文件头「变更记录」）；[full] = 整层重建：
     /// 代号 + 1、下限抬到它、清空记录。没有要记的、也不是整层重建 = 什么都不写。在调用方的写事务里。
     pub(super) fn cache_log_flush(&mut self, full: bool) -> Result<(), String> {
@@ -1453,6 +1552,31 @@ impl<'t, 'c> Index<'t, 'c> {
         })
     }
 
+    /// 全库的「后继 → 前身」链接（规范卡 ID；`historyFrom/` 键、不看值，活着的修改）：[Index::all_components] 与
+    /// 就地升级 [InPlaceStep::StatOwners] 共用。
+    fn history_edges(&self) -> Result<Vec<(Ref, Ref)>, String> {
+        let mut edges: Vec<(Ref, Ref)> = Vec::new();
+        let mut stmt = self
+            .t
+            .conn()
+            .prepare_cached(
+                "SELECT ent, key FROM reg_ix WHERE col = ?1 AND ekind = 4 AND state >= ?2",
+            )
+            .map_err(sql)?;
+        let mut rows = stmt.query(params![self.col, R_LIVE]).map_err(sql)?;
+        while let Some(r) = rows.next().map_err(sql)? {
+            let ent: Ref = r.get(0).map_err(sql)?;
+            let key = match r.get_ref(1).map_err(sql)? {
+                ValueRef::Blob(b) => b.to_vec(),
+                _ => return Err("gen4 cache: bad register key".to_owned()),
+            };
+            if let Some(p) = history_from(&key)? {
+                edges.push((self.canon(&ent)?, ref_of(&self.canon_text(&p)?)));
+            }
+        }
+        Ok(edges)
+    }
+
     /// 全集合的卡按链接分成连通分量（全量重建）：笔记应有的卡、有日志的卡、链接的两端。
     fn all_components(&self, plans: &HashMap<Ref, Plan>) -> Result<Vec<Vec<Ref>>, String> {
         let mut nodes: BTreeSet<Ref> = plans.keys().cloned().collect();
@@ -1469,29 +1593,10 @@ impl<'t, 'c> Index<'t, 'c> {
                 nodes.insert(self.canon(&r.map_err(sql)?)?);
             }
         }
-        let mut edges: Vec<(Ref, Ref)> = Vec::new();
-        {
-            let mut stmt = self
-                .t
-                .conn()
-                .prepare_cached(
-                    "SELECT ent, key FROM reg_ix WHERE col = ?1 AND ekind = 4 AND state >= ?2",
-                )
-                .map_err(sql)?;
-            let mut rows = stmt.query(params![self.col, R_LIVE]).map_err(sql)?;
-            while let Some(r) = rows.next().map_err(sql)? {
-                let ent: Ref = r.get(0).map_err(sql)?;
-                let key = match r.get_ref(1).map_err(sql)? {
-                    ValueRef::Blob(b) => b.to_vec(),
-                    _ => return Err("gen4 cache: bad register key".to_owned()),
-                };
-                if let Some(p) = history_from(&key)? {
-                    let (a, b) = (self.canon(&ent)?, ref_of(&self.canon_text(&p)?));
-                    nodes.insert(a.clone());
-                    nodes.insert(b.clone());
-                    edges.push((a, b));
-                }
-            }
+        let edges = self.history_edges()?;
+        for (a, b) in &edges {
+            nodes.insert(a.clone());
+            nodes.insert(b.clone());
         }
         let index: HashMap<&Ref, usize> = nodes.iter().enumerate().map(|(i, n)| (n, i)).collect();
         let mut parent: Vec<usize> = (0..nodes.len()).collect();
@@ -3857,6 +3962,144 @@ mod tests {
         });
     }
 
+    /// BUG-6222：就地升级 [super::InPlaceStep::StatOwners] 只挑含有向环或卡数超过血统上限的连通分量；无环的链、
+    /// 刚好 [crate::registers::LINEAGE_MAX] 张的链、自环都不挑。
+    #[test]
+    fn stat_owner_suspects_are_cyclic_or_possibly_truncated_components() {
+        use super::{ref_of, stat_owner_suspects};
+        use crate::registers::LINEAGE_MAX;
+        let r = |s: &str| ref_of(s);
+        let chain = |prefix: &str, n: usize| -> Vec<(super::Ref, super::Ref)> {
+            (1..n)
+                .map(|i| {
+                    (
+                        ref_of(&format!("{prefix}{i:04}")),
+                        ref_of(&format!("{prefix}{:04}", i - 1)),
+                    )
+                })
+                .collect()
+        };
+        let texts = |xs: std::collections::BTreeSet<super::Ref>| -> Vec<String> {
+            xs.iter().map(super::Ref::text).collect()
+        };
+        // 环 A ↔ C 带一条挂在环下游的 D（D 继承 C）：整个分量都挑；无环的 X ← Y ← Z、自环 S 不挑。
+        let mut edges = vec![
+            (r("A"), r("C")),
+            (r("C"), r("A")),
+            (r("D"), r("C")),
+            (r("Y"), r("X")),
+            (r("Z"), r("Y")),
+            (r("Z"), r("X")),
+            (r("S"), r("S")),
+        ];
+        edges.extend(chain("full", LINEAGE_MAX));
+        assert_eq!(texts(stat_owner_suspects(&edges)), ["A", "C", "D"]);
+        // 比血统上限多一张的链：最后一张的血统截短，整个分量都挑。
+        edges.extend(chain("long", LINEAGE_MAX + 1));
+        let got = stat_owner_suspects(&edges);
+        assert_eq!(got.len(), 3 + LINEAGE_MAX + 1);
+        assert!(got.iter().all(|c| !c.text().starts_with("full")));
+    }
+
+    /// BUG-6222：按 `CACHE_RULES` 11 物化的库里，两张不可见卡经历史链接成环时互选归属，同一条日志进了两个组、跨组
+    /// 去重把赢家也删掉，这类统计行缺失。开库的 `cache_config_set` 不整层重建，走就地升级 `InPlaceStep::StatOwners`
+    /// 只重算含环的分量：缺的行补回、与整层重建逐行相同，修订号记成当前；无环的分量不在重算之列。
+    #[test]
+    fn history_cycle_stats_are_recomputed_in_place_from_rules_11() {
+        history_cycle_stats_recomputed_in_place_from(11);
+    }
+
+    /// 同上，按 `CACHE_RULES` 10 物化的库：就地升级依次走 `InPlaceStep::LookupFill`（11）与 `StatOwners`（12），
+    /// 结果同样与整层重建逐行相同。
+    #[test]
+    fn history_cycle_stats_are_recomputed_in_place_from_rules_10_through_both_steps() {
+        assert_eq!(
+            super::in_place_path(10),
+            Some(vec![
+                super::InPlaceStep::LookupFill,
+                super::InPlaceStep::StatOwners
+            ])
+        );
+        history_cycle_stats_recomputed_in_place_from(10);
+    }
+
+    /// `history_cycle_stats_are_recomputed_in_place_from_rules_11` 的主体：造环上统计行缺失、记成修订 `from` 的库，
+    /// 开库就地升级到当前。
+    fn history_cycle_stats_recomputed_in_place_from(from: i64) {
+        use super::{CACHE_RULES, RULES_KEY, stat_owner_suspects};
+        use crate::store::gen4::dispatch::cache_config_set;
+        use crate::store::gen4::schema::sql;
+        let d = fresh("g4cycle");
+        let deck = default_deck_id(P);
+        let mut events = vec![deck_entity(&deck)];
+        // 环：A ↔ C、B ↔ C，三张都不属于任何笔记（不可见）；无环的链：X ← Y。
+        for (from, to) in [("A", "C"), ("C", "A"), ("B", "C"), ("C", "B"), ("X", "Y")] {
+            events.push(edit(
+                "card",
+                to,
+                &format!("historyFrom/{from}"),
+                json!(true),
+            ));
+        }
+        d.apply(T0, events);
+        let rid = T0 - 100 * DAY;
+        d.apply(
+            T0 + 1,
+            (1..=5)
+                .map(|i| anki_review(&format!("cyc-{i}"), "B", rid + i * DAY))
+                .chain([anki_review("chain-1", "X", rid - DAY)])
+                .collect(),
+        );
+        let (conn, diff) = imported(&d);
+        assert!(diff.is_empty(), "{diff:?}");
+        let t = Truth::new(&conn);
+        let col = t.binding_of(P).unwrap().unwrap().col;
+        let caches: Value =
+            serde_json::from_str(&t.derive_cfg(col, CFG_KEY).unwrap().unwrap()).unwrap();
+        let stats = || rows(&conn, "SELECT at, log, card FROM stats ORDER BY at, log");
+        let want = stats();
+        assert_eq!(want.len(), 6, "环上五条、链上一条，各投影一次：{want:?}");
+        let suspects = t
+            .tx(|t| {
+                let ix = Index::new(t, col);
+                let cyc = ["A", "B", "C"]
+                    .iter()
+                    .map(|c| ix.canon_text(c))
+                    .collect::<Result<std::collections::BTreeSet<String>, String>>()?;
+                let got: std::collections::BTreeSet<String> =
+                    stat_owner_suspects(&ix.history_edges()?)
+                        .iter()
+                        .map(Ref::text)
+                        .collect();
+                Ok((got, cyc))
+            })
+            .unwrap();
+        assert_eq!(suspects.0, suspects.1, "只挑环所在的分量");
+        // 按 [from] 物化的样子：环上五条日志连赢家一起被去重删掉。
+        t.tx(|t| {
+            t.conn()
+                .execute(
+                    "DELETE FROM stats WHERE col = ?1 AND at >= ?2",
+                    rusqlite::params![col, rid],
+                )
+                .map_err(sql)?;
+            t.set_derive_cfg(col, RULES_KEY, Some(&from.to_string()))
+        })
+        .unwrap();
+        assert_eq!(stats().len(), 1);
+        let v = t.tx(|t| cache_config_set(t, col, &caches)).unwrap();
+        assert_eq!(v, json!({"changed": true}), "就地重算、不整层重建");
+        assert_eq!(stats(), want);
+        assert_eq!(
+            t.derive_cfg(col, RULES_KEY).unwrap(),
+            Some(CACHE_RULES.to_string())
+        );
+        assert_rebuild_is_identity(&t, col);
+        assert_eq!(stats(), want, "就地升级 == 整层重建");
+        let v = t.tx(|t| cache_config_set(t, col, &caches)).unwrap();
+        assert_eq!(v, json!({"changed": false}));
+    }
+
     /// BUG-6145：按 `CACHE_RULES` 9 物化的库（没有签名）开库时走就地升级 `InPlaceStep::TypeSignatures`：只写签名、
     /// 缓存行一行不动（`changed: false`），写下的签名与整层重建相同；之后不改行的编辑不重算。
     #[test]
@@ -3880,20 +4123,23 @@ mod tests {
             let want = type_sigs(t, col);
             assert_eq!(want.len(), 1);
             let notes = rows(t.conn(), "SELECT * FROM notes");
-            t.tx(|t| {
-                t.conn().execute(CLEAR_TYPE_SIGS_SQL, [col]).unwrap();
-                t.set_derive_cfg(col, RULES_KEY, Some("9"))
-            })
-            .unwrap();
-            let v = t.tx(|t| cache_config_set(t, col, &caches)).unwrap();
-            assert_eq!(v, json!({"changed": false}));
-            assert_eq!(
-                t.derive_cfg(col, RULES_KEY).unwrap(),
-                Some(CACHE_RULES.to_string())
-            );
-            assert_eq!(type_sigs(t, col), want);
-            assert_eq!(rows(t.conn(), "SELECT * FROM notes"), notes);
-            assert_rebuild_is_identity_with_sigs(t, col);
+            // 旧查词分支同样记作 10，却还没有签名。两条升级路径都应刷新签名。
+            for previous in ["9", "10"] {
+                t.tx(|t| {
+                    t.conn().execute(CLEAR_TYPE_SIGS_SQL, [col]).unwrap();
+                    t.set_derive_cfg(col, RULES_KEY, Some(previous))
+                })
+                .unwrap();
+                let v = t.tx(|t| cache_config_set(t, col, &caches)).unwrap();
+                assert_eq!(v, json!({"changed": false}));
+                assert_eq!(
+                    t.derive_cfg(col, RULES_KEY).unwrap(),
+                    Some(CACHE_RULES.to_string())
+                );
+                assert_eq!(type_sigs(t, col), want);
+                assert_eq!(rows(t.conn(), "SELECT * FROM notes"), notes);
+                assert_rebuild_is_identity_with_sigs(t, col);
+            }
             let k = format!("fieldDef/{}", id(0x42).text());
             assert_eq!(
                 nt_step(t, col, 1, &k, json!({"name": "Extra", "ord": 1})),
@@ -4659,7 +4905,7 @@ mod tests {
             );
         }
         // 不在日志排序键上的修订（各自由对应模块的测试钉口径）：(说明, 修订号)。
-        const ELSEWHERE: [(&str, i64); 7] = [
+        const ELSEWHERE: [(&str, i64); 9] = [
             (
                 "改名写入者的旧上下文只换到归回上界（class.rs 的 bounded_writer_rename_* 测试）",
                 4,
@@ -4687,6 +4933,14 @@ mod tests {
             (
                 "笔记类型的缓存签名（本文件 note_type_edits_that_leave_every_row_alone_* / type_signatures_are_written_in_place_* 测试）",
                 10,
+            ),
+            (
+                "查词事件物化进 lookup_ix（cmd/lookups_tests.rs 的 an_old_reader_library_fills_lookups_in_place_on_open）",
+                11,
+            ),
+            (
+                "统计归属在环 / 截短血统上的选法（caches.rs 的 hidden_history_cycle_* / truncated_lineage_* 测试、本文件 history_cycle_stats_* 测试）",
+                12,
             ),
         ];
         let latest = table
@@ -4718,34 +4972,51 @@ mod tests {
         }
         assert_eq!(in_place_path(CACHE_RULES), None, "已是当前");
         assert_eq!(in_place_path(CACHE_RULES + 1), None, "比当前新");
+        use InPlaceStep::{
+            DeletedPending, LookupFill, RwkvLastFill, StatOwners, TypeSignatures, WordField,
+        };
+        assert_eq!(
+            in_place_path(11),
+            Some(vec![StatOwners]),
+            "11 → 12 只重算含环 / 可能截短的血统分量"
+        );
+        assert_eq!(
+            in_place_path(10),
+            Some(vec![LookupFill, StatOwners]),
+            "10 → 12 补查词投影并刷新签名、重算统计归属"
+        );
         assert_eq!(
             in_place_path(9),
-            Some(vec![InPlaceStep::TypeSignatures]),
-            "9 → 10 只写笔记类型签名"
+            Some(vec![TypeSignatures, LookupFill, StatOwners]),
+            "9 → 12 写签名、补查词投影、重算统计归属"
         );
         assert_eq!(
             in_place_path(8),
-            Some(vec![InPlaceStep::WordField, InPlaceStep::TypeSignatures]),
-            "8 → 10 重算笔记行的词条键、写签名"
+            Some(vec![WordField, TypeSignatures, LookupFill, StatOwners]),
+            "8 → 12 重算笔记行的词条键、写签名、补查词投影、重算统计归属"
         );
         assert_eq!(
             in_place_path(7),
             Some(vec![
-                InPlaceStep::DeletedPending,
-                InPlaceStep::WordField,
-                InPlaceStep::TypeSignatures
+                DeletedPending,
+                WordField,
+                TypeSignatures,
+                LookupFill,
+                StatOwners
             ]),
-            "7 → 10 三步都就地"
+            "7 → 12 五步都就地"
         );
         assert_eq!(
             in_place_path(6),
             Some(vec![
-                InPlaceStep::RwkvLastFill,
-                InPlaceStep::DeletedPending,
-                InPlaceStep::WordField,
-                InPlaceStep::TypeSignatures
+                RwkvLastFill,
+                DeletedPending,
+                WordField,
+                TypeSignatures,
+                LookupFill,
+                StatOwners
             ]),
-            "6 → 10 四步都就地"
+            "6 → 12 六步都就地"
         );
         assert_eq!(in_place_path(5), None, "6 不是就地升级来的：整层重建");
         assert_eq!(in_place_path(0), None);

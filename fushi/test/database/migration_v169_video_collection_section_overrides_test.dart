@@ -6,6 +6,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v169：`video_collection_section_overrides`——用户 / AI 钉死的「文件 → 合集分栏」
 /// （拍板台 iR6ccUys9H）。纯建表、幂等；FK 随视频删除；批量读写与清除。
 void main() {
@@ -34,19 +36,14 @@ void main() {
 
   test('v168 → v169 建表；重跑不报错不清数据；挂 video_books 外键', () async {
     final String path = p.join(tmp.path, 'fushi.db');
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
-    await db.getAllTags(); // 触发建库
-    await db.close();
+    createV182File(path);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('DROP TABLE video_collection_section_overrides');
     raw.execute('PRAGMA user_version = 168');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     await addVideo(migrated, 'video/a');
     await migrated.setVideoCollectionSectionOverrides(<String>[
       'video/a',
@@ -56,7 +53,7 @@ void main() {
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     expect(tableExists(probe, 'video_collection_section_overrides'), isTrue);
     expect(

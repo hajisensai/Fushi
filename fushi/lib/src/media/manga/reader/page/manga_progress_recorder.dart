@@ -105,6 +105,15 @@ final class MangaProgressRecorder {
   /// 没翻过的位置在下一次提交时照样让位给外部落地），屏上的页码也还不属于这一章。
   bool _chapterPresented = false;
 
+  /// 防抖和在途写入只属于发起时的进度会话。换章后即使又回到同一章也已换了会话。
+  Object? get _session => _volumeSession ?? _chapterSession;
+
+  bool _owns(Object session) =>
+      identical(session, _session) &&
+      (_volumeSession != null ||
+          (_chapterPresented &&
+              _chapterSession?.chapterKey == _host.progressShelfChapterKey));
+
   /// 载入本地载荷时（重）开书级会话：单章作品（[bookUid] 非 null 且 [shape] 是
   /// [MangaVolumeProgress]）开，其余关掉。[opened] 是开书此刻库里的书级进度（恢复来源
   /// 兼会话基线）。
@@ -113,6 +122,7 @@ final class MangaProgressRecorder {
     required BookProgressShape shape,
     required ReaderPosition? opened,
   }) {
+    _debounce?.cancel();
     unawaited(_volumeSession?.close());
     if (bookUid == null || shape is! MangaVolumeProgress) {
       _volumeSession = null;
@@ -137,6 +147,7 @@ final class MangaProgressRecorder {
     required BookProgressShape shape,
     required String chapterKey,
   }) async {
+    _debounce?.cancel();
     unawaited(_chapterSession?.close());
     _chapterSession = null;
     _chapterPresented = false;
@@ -180,8 +191,10 @@ final class MangaProgressRecorder {
   /// 翻页 / 滚动落定：600ms debounce，连续翻页 / 滚动只落最后一次。
   void schedule(int page, double fraction) {
     _debounce?.cancel();
+    final Object? session = _session;
+    if (session == null || _host.progressSuspended) return;
     _debounce = Timer(const Duration(milliseconds: 600), () {
-      unawaited(persist(page, fraction));
+      if (_owns(session)) unawaited(persist(page, fraction));
     });
   }
 
@@ -199,9 +212,8 @@ final class MangaProgressRecorder {
   /// 写一次位置：翻到最后一页同时幂等写「已读完」（章级 readAt；读到整本末话再写书行）。
   Future<void> persist(int page, double fraction) async {
     if (_host.progressSuspended) return;
-    _lastSavedPage = page;
-    _lastSavedFraction = fraction;
-    if (_host.progressBookUid == null) return;
+    final Object? session = _session;
+    if (session == null || !_owns(session)) return;
     // 翻到最后一页 → 幂等写「已读完」（判据用总页数；双页展开看整屏，见
     // [mangaSpreadReachesLastPage]）。
     final int pageCount = _host.progressPageCount;
@@ -212,11 +224,14 @@ final class MangaProgressRecorder {
       page,
       pageCount,
     );
-    await _writeChapter(
+    final bool saved = await _writeChapter(
       page: page,
       fraction: fraction,
       readAt: atLastPage ? DateTime.now().millisecondsSinceEpoch : null,
     );
+    if (!saved || !_owns(session)) return;
+    _lastSavedPage = page;
+    _lastSavedFraction = fraction;
     // 「末页」是**当前载荷**的末页：其余章的末页只写上面的章级 readAt。
     if (atLastPage && _host.progressPayloadEndCompletesBook) {
       try {
@@ -225,7 +240,7 @@ final class MangaProgressRecorder {
         ErrorLogService.instance.log('MangaFushiPage.markCompleted', e, stack);
       }
     }
-    _reportTracking(reachedEnd: atLastPage);
+    if (_owns(session)) _reportTracking(reachedEnd: atLastPage);
   }
 
   /// 换章前落下当前章的位置；没装载正文（「本章未下载」态）就没有进度可写：写一行
@@ -235,7 +250,13 @@ final class MangaProgressRecorder {
     if (_host.progressSuspended || !_host.progressHasContent) return;
     if (_host.progressShelfChapterKey == null) return;
     final (int page, double fraction) = _host.progressCurrentPosition;
-    await _writeChapter(page: page, fraction: fraction);
+    // 把上一章排队中的翻页（含章末判定）在切换身份之前落完。
+    if (_debounce?.isActive ?? false) {
+      _debounce?.cancel();
+      await persist(page, fraction);
+    } else {
+      await _writeChapter(page: page, fraction: fraction);
+    }
   }
 
   /// 读到当前章的末尾（往后翻撞到章边界）：即使没有下一章（追到最新话），「读完了」
@@ -245,13 +266,13 @@ final class MangaProgressRecorder {
         _host.progressHasContent &&
         _host.progressShelfChapterKey != null) {
       final (int page, double fraction) = _host.progressCurrentPosition;
-      await _writeChapter(
+      final bool saved = await _writeChapter(
         page: page,
         fraction: fraction,
         readAt: DateTime.now().millisecondsSinceEpoch,
       );
+      if (saved) _reportTracking(reachedEnd: true);
     }
-    _reportTracking(reachedEnd: true);
   }
 
   /// 唯一的写入点。返回位置是否在位（写进去了，或库里本来就是）；被裁决挡下（外部落地
@@ -262,7 +283,8 @@ final class MangaProgressRecorder {
     int? readAt,
   }) async {
     final String? bookUid = _host.progressBookUid;
-    if (bookUid == null) return false;
+    final Object? session = _session;
+    if (bookUid == null || session == null || !_owns(session)) return false;
     final int pageCount = _host.progressPageCount;
     final bool inPlace;
     try {
@@ -277,7 +299,7 @@ final class MangaProgressRecorder {
       ErrorLogService.instance.log('MangaFushiPage._persistPosition', e, stack);
       return false;
     }
-    if (!inPlace) return false;
+    if (!inPlace || !_owns(session)) return false;
     final String? shelfChapterKey = _host.progressShelfChapterKey;
     if (shelfChapterKey != null) {
       _host.onChapterPageSaved(shelfChapterKey, page);

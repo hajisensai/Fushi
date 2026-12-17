@@ -496,6 +496,7 @@
   "music_plugin_radio_personal": "私人電台",
   "music_plugin_radio_personal_hint": "為你連續推薦，聽之不盡",
   "music_plugin_radio_seeded": "「${title}」電台",
+  "music_plugin_refresh_failed": "Couldn't refresh, showing the last loaded content: $error",
   "music_plugin_relay_login_hint": "在執行這個插件的那部裝置上登入${name}，這裡也會一併使用這個帳戶。",
   "music_plugin_relayed_via": "經 ${name}",
   "music_plugin_released_on": "${date} 發行",

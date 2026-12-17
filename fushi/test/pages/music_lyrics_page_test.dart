@@ -143,7 +143,9 @@ class _RecordingAnki extends FakeAnkiRepository {
     required AnkiMiningContext context,
   }) async {
     mined.add(context);
-    return const MineOutcome.success(noteId: 77);
+    return const MineOutcome.success(
+      note: AnkiNoteHandle(collection: 'test', noteId: 77),
+    );
   }
 
   /// 覆写（点 ✓ 选「覆盖这张」）收到的 (noteId, 上下文)。
@@ -152,12 +154,12 @@ class _RecordingAnki extends FakeAnkiRepository {
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async {
-    updated.add((noteId: noteId, context: context));
-    return MineOutcome.success(noteId: noteId);
+    updated.add((noteId: note.noteId, context: context));
+    return MineOutcome.success(note: note);
   }
 }
 
@@ -1156,6 +1158,8 @@ void main() {
     expect(mined.single.durationMs, 4000);
     expect(mined.single.sentence, '沈むように');
     expect(mined.single.noteId, 77);
+    // 制卡历史里 id 与收藏成对落库（拍板台 pr5240a）。
+    expect(mined.single.ankiCollection, 'test');
 
     // 关掉「跟随播放音量」→ 片段按原始电平裁（gainDb = null，参数与现状逐字节相同）。
     app.prefsRepo.toggleMiningAudioFollowPlaybackVolume();
@@ -1165,16 +1169,19 @@ void main() {
     // 不写），上下文与新制同一口径（句子 / 句子音频 / 出处）；覆写不新建卡、不进制卡历史。
     final Object? overwrite = await tester.runAsync<Object?>(
       () =>
-          (state as dynamic).onUpdateFromPopup(41, <String, String>{
-                'expression': '沈む',
-                'reading': 'しずむ',
-                'glossary': 'sink',
-              })
+          (state as dynamic).onUpdateFromPopup(
+                const AnkiNoteHandle(collection: 'test', noteId: 41),
+                <String, String>{
+                  'expression': '沈む',
+                  'reading': 'しずむ',
+                  'glossary': 'sink',
+                },
+              )
               as Future<Object?>,
     );
     final MinePopupResult overwriteResult = overwrite! as MinePopupResult;
     expect(overwriteResult.ankiConnect, isTrue);
-    expect(overwriteResult.noteId, 41);
+    expect(overwriteResult.note?.noteId, 41);
     expect(clips, hasLength(2), reason: '覆写同样重截句子音频');
     expect(clips.last.gainDb, isNull, reason: '开关关：不跟随播放音量');
     expect(anki.mined, hasLength(1), reason: '覆写不走 mineEntry 新建卡');

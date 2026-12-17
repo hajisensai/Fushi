@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 /// 守卫：push / pull_request / pull_request_target 触发的 workflow，每个 job 都必须
 /// 显式写 `timeout-minutes`。
 ///
@@ -14,52 +16,26 @@ import 'package:test/test.dart';
 /// 慢构建。定时 / 手动 / `workflow_call` 的 workflow 不在此列：它们不和 PR / develop
 /// 抢日常槽位。
 ///
-/// 按行解析而不引入 package:yaml（fushi 不直接依赖它）：`jobs:` 下两格缩进的键是
-/// job，四格缩进的 `timeout-minutes:` / `uses:` 属于该 job。
-final RegExp _jobHeader = RegExp(r'^  ([A-Za-z0-9_-]+):\s*$');
-
-List<String> _jobsWithoutTimeout(String yaml) {
-  final List<String> lines = yaml.split('\n');
-  final int jobsAt = lines.indexOf('jobs:');
-  if (jobsAt == -1) return <String>[];
-  final List<String> missing = <String>[];
-  String? job;
-  bool ok = false;
-  void close() {
-    final String? current = job;
-    if (current != null && !ok) missing.add(current);
-  }
-
-  for (int i = jobsAt + 1; i < lines.length; i++) {
-    final String line = lines[i];
-    if (line.isNotEmpty && !line.startsWith(' ') && !line.startsWith('#')) {
-      break; // 下一个顶层键
-    }
-    final RegExpMatch? m = _jobHeader.firstMatch(line);
-    if (m != null) {
-      close();
-      job = m.group(1);
-      ok = false;
-      continue;
-    }
-    if (line.startsWith('    timeout-minutes:') ||
-        line.startsWith('    uses:')) {
-      ok = true;
-    }
-  }
-  close();
-  return missing;
+/// 复用 job 只能在实际运行 runner 的内层声明 timeout，调用方的 uses 不算超时保护。
+List<String> _jobsWithoutTimeout(
+  YamlMap workflow,
+  YamlMap Function(String) resolve,
+) {
+  final YamlMap jobs = workflow['jobs'] as YamlMap;
+  return [
+    for (final String job in jobs.keys.cast<String>())
+      if (resolve(job)['timeout-minutes'] == null) job,
+  ];
 }
 
-bool _sharesDailySlots(String yaml) {
-  final int onAt = yaml.indexOf('\non:');
-  final int jobsAt = yaml.indexOf('\njobs:');
-  if (onAt == -1 || jobsAt == -1) return false;
-  final String on = yaml.substring(onAt, jobsAt);
-  return RegExp(
-    r'^\s{2}(push|pull_request|pull_request_target):',
-    multiLine: true,
-  ).hasMatch(on);
+bool _sharesDailySlots(YamlMap workflow) {
+  final Object? on = workflow['on'];
+  final Iterable<Object?> triggers = on is YamlMap
+      ? on.keys
+      : on is YamlList
+      ? on
+      : [on];
+  return triggers.any({'push', 'pull_request', 'pull_request_target'}.contains);
 }
 
 void main() {
@@ -83,10 +59,17 @@ jobs:
         timeout-minutes: 5
         run: echo
 ''';
-    expect(_sharesDailySlots(yaml), isTrue);
-    expect(_jobsWithoutTimeout(yaml), <String>['bad']);
+    final YamlMap sample = loadYaml(yaml) as YamlMap;
+    expect(_sharesDailySlots(sample), isTrue);
     expect(
-      _sharesDailySlots('on:\n  schedule:\n    - cron: "0 0 * * *"\njobs:\n'),
+      _jobsWithoutTimeout(sample, (String id) => sample['jobs'][id] as YamlMap),
+      ['reusable', 'bad'],
+    );
+    expect(
+      _sharesDailySlots(
+        loadYaml('on:\n  schedule:\n    - cron: "0 0 * * *"\njobs:\n')
+            as YamlMap,
+      ),
       isFalse,
     );
   });
@@ -101,10 +84,14 @@ jobs:
     int scanned = 0;
     final List<String> offenders = <String>[];
     for (final File f in workflows) {
-      final String yaml = f.readAsStringSync();
+      final String file = f.uri.pathSegments.last;
+      final YamlMap yaml = workflowYaml(file);
       if (!_sharesDailySlots(yaml)) continue;
       scanned++;
-      for (final String job in _jobsWithoutTimeout(yaml)) {
+      for (final String job in _jobsWithoutTimeout(
+        yaml,
+        (String id) => workflowJob(file, id),
+      )) {
         offenders.add('${f.uri.pathSegments.last}: $job');
       }
     }

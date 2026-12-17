@@ -667,9 +667,10 @@ void main() {
       isTrue,
       reason: 'the shared disclosure must still render the adaptive surface',
     );
-    // 「玻璃」设计系统下不可折叠分组的标题按 Apple inset grouped 放到卡片上方
-    // （有意设计变化）；MD3 / 可折叠分组仍把标题放在分组面里。按设计系统取位置
-    // 收在组件里（`SettingsSectionTitlePlacement.adaptive`），容器不读皮肤。
+    // Apple 内容层（玻璃设计系统与 2026-12-15 起的 Fushi 设计，非墨水屏）下不可
+    // 折叠分组的标题按 Apple inset grouped 放到卡片上方（有意设计变化）；墨水屏 /
+    // 可折叠分组仍把标题放在分组面里。按内容层判据取位置收在组件里
+    // （`SettingsSectionTitlePlacement.adaptive`），容器不读皮肤。
     final String placement = namedArgumentValues(
       container,
       'titlePlacement',
@@ -686,9 +687,9 @@ void main() {
     );
     expect(
       shared,
-      contains('!glassDesign || widget.collapsible'),
+      contains('!appleContent || widget.collapsible'),
       reason:
-          'only the glass design system may move titles outside the surface',
+          'only the Apple content layer may move titles outside the surface',
     );
     expect(container, contains('children: widget.children'));
     expect(container, contains('title: widget.title'));

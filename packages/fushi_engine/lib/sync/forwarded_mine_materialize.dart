@@ -88,6 +88,8 @@ Future<T> withMaterializedMiningContext<T>(
       sentenceAudioPath: sentenceAudioPath,
       synchronizedVideo: payload.synchronizedVideo,
       sentenceOffset: payload.sentenceOffset,
+      sentenceFurigana: payload.sentenceFurigana,
+      sentenceReading: payload.sentenceReading,
       source: miningSourceFromName(payload.source),
       sourceLink: payload.sourceLink,
       sourceUrl: payload.sourceUrl,

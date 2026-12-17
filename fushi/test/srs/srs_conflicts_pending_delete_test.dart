@@ -175,6 +175,40 @@ void main() {
 
   for (final bool apple in <bool>[false, true]) {
     final String ds = apple ? 'Apple' : 'MD3';
+    testWidgets('[$ds] 全选再排除一条：只裁决选中项，撤销只影响本次写入', (WidgetTester tester) async {
+      final (List<FushiDatabase> dbs, SrsDbStore b, List<String> notes) =
+          await _open(tester, 2);
+      await _pump(tester, b, apple: apple);
+      Finder control(String id) =>
+          find.byKey(ValueKey<String>('srs-pending-$id'));
+      await _pumpUntil(tester, control('select-all'));
+      await tester.tap(control('select-all'));
+      await _pumpUntil(tester, control('keep'));
+      await tester.tap(control('select-${notes.last}'));
+      await tester.pump();
+      await tester.tap(control('keep'));
+      await _pumpUntil(tester, control('undo'));
+      expect((await _io(tester, () => b.note(notes.first)))!.deletedAt, isNull);
+      expect((await _io(tester, b.notesPendingDecision)).single.id, notes.last);
+      expect(
+        control('undo').hitTestable(),
+        findsOneWidget,
+        reason: '撤销按钮不能被浮动页头遮住',
+      );
+      await tester.tap(control('undo'));
+      await pumpRealUntil(
+        tester,
+        () => control('undo').evaluate().isEmpty,
+        what: 'undo pending',
+      );
+      expect(
+        (await _io(tester, () => b.note(notes.first)))!.deletedAt,
+        isNotNull,
+      );
+      expect((await _io(tester, b.notesPendingDecision)).single.id, notes.last);
+      await _close(tester, dbs);
+    });
+
     testWidgets('[$ds] 一台删除、一台修改：标题取笔记内容；全部以删除为准要再确认，确认后清空', (
       WidgetTester tester,
     ) async {
@@ -203,6 +237,11 @@ void main() {
       );
       await tester.tap(find.text(t.dialog_ok));
       await _pumpUntil(tester, find.text(t.srs_conflicts_empty));
+      expect(
+        find.byKey(const ValueKey<String>('srs-pending-undo')).hitTestable(),
+        findsOneWidget,
+        reason: '处理完全部条目后撤销仍可用',
+      );
       expect(await _io(tester, b.notesPendingDecision), isEmpty);
       for (final String id in notes) {
         expect((await _io(tester, () => b.note(id)))!.deletedAt, isNotNull);

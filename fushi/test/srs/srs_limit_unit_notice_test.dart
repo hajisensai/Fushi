@@ -131,6 +131,54 @@ void main() {
       );
     });
 
+    // 多条每日复习上限并存（主上限 + 附加上限）：内核只在分钟上限决定到期数时报剩余分钟。卡片上限只剩 1 张、分钟还剩
+    // 30 分钟时只会出 1 张，到期一格必须写 1，不能写「30 分钟」。
+    test('多条上限：卡片上限更紧时显示张数，分钟上限决定时显示剩余分钟', () async {
+      final SrsTestClock clock = SrsTestClock();
+      final (FushiDatabase db, SrsDbStore store) = await openSrsTestStore(
+        clock: clock,
+      );
+      addTearDown(db.close);
+      final String deck = await store.createDeck('Multi caps');
+      for (int i = 0; i < 3; i++) {
+        final String note = await store.createNote(
+          noteTypeId: store.lapisNoteTypeId,
+          fieldsById: <String, String>{
+            srsLapisFieldId(store.profileUid, 'Expression'): '語$i',
+          },
+          deckId: deck,
+        );
+        await store.answer((await store.cardsOfNote(note)).single.id, 4);
+      }
+      // 三张都进了复习队列；拨到它们全部到期、今天还没复习过。
+      clock.advance(const Duration(days: 400));
+      Future<SrsReviewCell> cellWith(Map<String, int> additional) async {
+        await store.editFields(SrsEntityKind.deck, deck, <String, Object?>{
+          SrsFieldKeys.deckLimits: <String, Object?>{'new': 20, 'review': 200},
+          SrsFieldKeys.deckLimitUnit: SrsLimitUnit.reviews.wire,
+          SrsFieldKeys.deckAdditionalReviewLimits: additional,
+        });
+        return SrsReviewCell.ofDeck((await store.deckSummary(deck))!);
+      }
+
+      final SrsReviewCell tight = await cellWith(<String, int>{
+        'cards': 1,
+        'minutes': 30,
+      });
+      expect(tight.due, 1);
+      expect(tight.minutesLeft, isNull);
+      expect(tight.byMinutes, isFalse);
+      expect(tight.numbers, '1');
+
+      final SrsReviewCell loose = await cellWith(<String, int>{
+        'cards': 100,
+        'minutes': 30,
+      });
+      expect(loose.due, 3);
+      expect(loose.byMinutes, isTrue);
+      expect(loose.numbers, t.srs_count_review_minutes_short(n: 30));
+    });
+
     testWidgets('计数三联：分钟单位那一格写剩余分钟，不写张数', (WidgetTester tester) async {
       await tester.pumpWidget(
         TranslationProvider(
@@ -178,7 +226,12 @@ void main() {
       await srsUntilWritten(
         tester,
         () => tester.tap(
-          find.byKey(const ValueKey<String>('srs-limit-unit-keep-cards')),
+          _tipAction(
+            notice,
+            apple,
+            'srs-limit-unit-keep-cards',
+            t.srs_limit_unit_notice_keep_cards,
+          ),
         ),
         reloads: <ProviderListenable<AsyncValue<Object?>>>[
           srsLimitUnitLegacyCountProvider,
@@ -205,7 +258,12 @@ void main() {
       await srsUntilWritten(
         tester,
         () => tester.tap(
-          find.byKey(const ValueKey<String>('srs-limit-unit-accept')),
+          _tipAction(
+            notice,
+            apple,
+            'srs-limit-unit-accept',
+            t.srs_limit_unit_notice_accept,
+          ),
         ),
         reloads: <ProviderListenable<AsyncValue<Object?>>>[
           srsLimitUnitLegacyCountProvider,
@@ -231,3 +289,9 @@ void main() {
     });
   }
 }
+
+/// 提示卡里的动作：M3E 横幅的按钮带 key；Apple 是库的 TipKit 内联提示
+/// （GlassTip.inline），动作胶囊没有 key，按文案找。
+Finder _tipAction(Finder notice, bool apple, String key, String label) => apple
+    ? find.descendant(of: notice, matching: find.text(label))
+    : find.byKey(ValueKey<String>(key));

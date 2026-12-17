@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:fushi_engine/ai/ai_chat_wire_types.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/wire/ai_wire_adapter.dart';
+import 'package:fushi_engine/ai/wire/ai_wire_stream.dart';
 
 /// OpenAI 官方 API 的 host：只有它要求 `max_completion_tokens`，也只有它上面
 /// Fushi 认得哪些模型不收推理档位。
@@ -42,9 +43,10 @@ class OpenAiWireAdapter implements AiWireAdapter {
     required List<AiChatMessage> messages,
     required int maxTokens,
     required List<AiChatToolSpec> tools,
+    required bool streamUsage,
   }) => (
     uri: resolveAiUri(provider.baseUrl, 'chat/completions'),
-    payload: _payload(provider, messages, maxTokens, tools),
+    payload: _payload(provider, messages, maxTokens, tools, streamUsage),
   );
 
   Map<String, Object?> _payload(
@@ -52,8 +54,13 @@ class OpenAiWireAdapter implements AiWireAdapter {
     List<AiChatMessage> messages,
     int maxTokens,
     List<AiChatToolSpec> tools,
+    bool streamUsage,
   ) => <String, Object?>{
     'model': provider.model,
+    'stream': true,
+    // 流式应答默认不带用量，要显式要一个流末的用量块（费用统计靠它）。
+    if (streamUsage)
+      'stream_options': const <String, Object?>{'include_usage': true},
     'messages': <Map<String, Object?>>[
       for (final AiChatMessage m in messages)
         if (m.isToolResult)
@@ -249,8 +256,168 @@ class OpenAiWireAdapter implements AiWireAdapter {
     return !_kOpenAiNonReasoningModelPrefixes.any(name.startsWith);
   }
 
+  @override
+  AiWireStreamAccumulator streamAccumulator() => _OpenAiStreamAccumulator();
+
+  /// 官方推理模型（o 系列 / gpt-5 系列）的思考一律在服务端、流里不吐任何东西，
+  /// 不论发没发推理档位；其余兼容端点只有用户显式开了推理档位才算——本地推理服务
+  /// 默认思考时把思考流成 `reasoning_content`，那是看得见的输出。
+  @override
+  bool mayThinkSilently(AiProviderConfig provider) =>
+      _isOfficial(provider.baseUrl)
+      ? acceptsReasoningEffort(baseUrl: provider.baseUrl, model: provider.model)
+      : provider.reasoningEffort != AiReasoningEffort.none;
+
   /// `POST {baseUrl}/audio/transcriptions`（OpenAI Whisper、Groq 等）。
   @override
   Uri? transcriptionUri(Uri baseUrl) =>
       resolveAiUri(baseUrl, 'audio/transcriptions');
+}
+
+/// Chat Completions 流式块（`chat.completion.chunk`）→ 非流式应答体
+/// `{choices: [{message: {role, content, tool_calls}, finish_reason}], usage}`。
+///
+/// 只拼 `choices` 里下标 0 那一路（与非流式只读 `choices[0]` 同口径）。工具调用按
+/// `tool_calls[].index` 归位，`arguments` 逐片相接；个别兼容端点不给 `index`，带新
+/// `id` 的片算新调用、不带的接到上一个调用后面。思考（`reasoning_content` /
+/// `reasoning`）只算判活用的输出，不进应答体（非流式解析也不读它）。
+class _OpenAiStreamAccumulator implements AiWireStreamAccumulator {
+  bool _sawChoice = false;
+  String? _role;
+  StringBuffer? _content;
+  String? _finishReason;
+  Object? _usage;
+  final List<_OpenAiToolCallSlot> _calls = <_OpenAiToolCallSlot>[];
+
+  @override
+  bool add(AiSseEvent event) {
+    final Map<Object?, Object?>? chunk = aiSseJson(event.data);
+    if (chunk == null) return false;
+    final AiWireStreamError? error = aiStreamErrorOf(chunk);
+    if (error != null) throw error;
+    final Object? usage = chunk['usage'];
+    if (usage is Map) _usage = usage;
+    final Object? choices = chunk['choices'];
+    if (choices is! List) return false;
+    bool produced = false;
+    for (final Object? choice in choices) {
+      if (choice is! Map) continue;
+      final Object? index = choice['index'];
+      if (index is int && index != 0) continue;
+      _sawChoice = true;
+      final Object? finish = choice['finish_reason'];
+      if (finish is String) _finishReason = finish;
+      final Object? delta = choice['delta'];
+      if (delta is! Map) continue;
+      final Object? role = delta['role'];
+      if (role is String) _role = role;
+      final Object? content = delta['content'];
+      if (content is String && content.isNotEmpty) {
+        (_content ??= StringBuffer()).write(content);
+        produced = true;
+      }
+      for (final String key in const <String>[
+        'reasoning_content',
+        'reasoning',
+      ]) {
+        final Object? thought = delta[key];
+        if (thought is String && thought.isNotEmpty) produced = true;
+      }
+      final Object? calls = delta['tool_calls'];
+      if (calls is List) {
+        for (final Object? call in calls) {
+          if (call is Map && _addToolCallDelta(call)) produced = true;
+        }
+      }
+    }
+    return produced;
+  }
+
+  bool _addToolCallDelta(Map<Object?, Object?> delta) {
+    final Object? index = delta['index'];
+    final Object? id = delta['id'];
+    _OpenAiToolCallSlot? slot;
+    if (index is int) {
+      for (final _OpenAiToolCallSlot s in _calls) {
+        if (s.index == index) slot = s;
+      }
+    } else if (id is String &&
+        id.isNotEmpty &&
+        !_calls.any((_OpenAiToolCallSlot s) => s.id == id)) {
+      slot = null;
+    } else if (_calls.isNotEmpty) {
+      slot = _calls.last;
+    }
+    if (slot == null) {
+      slot = _OpenAiToolCallSlot(index is int ? index : _calls.length);
+      _calls.add(slot);
+    }
+    if (id is String && id.isNotEmpty) slot.id = id;
+    final Object? type = delta['type'];
+    if (type is String) slot.type = type;
+    final Object? function = delta['function'];
+    if (function is! Map) return false;
+    bool produced = false;
+    final Object? name = function['name'];
+    if (name is String && name.isNotEmpty && slot.name.isEmpty) {
+      slot.name = name;
+      produced = true;
+    }
+    final Object? arguments = function['arguments'];
+    if (arguments is String && arguments.isNotEmpty) {
+      slot.arguments.write(arguments);
+      produced = true;
+    } else if (arguments is Map) {
+      slot.objectArguments = arguments;
+      produced = true;
+    }
+    return produced;
+  }
+
+  @override
+  Map<Object?, Object?> finish() {
+    final List<_OpenAiToolCallSlot> calls = List<_OpenAiToolCallSlot>.of(_calls)
+      ..sort(
+        (_OpenAiToolCallSlot a, _OpenAiToolCallSlot b) =>
+            a.index.compareTo(b.index),
+      );
+    return <Object?, Object?>{
+      if (_sawChoice)
+        'choices': <Object?>[
+          <Object?, Object?>{
+            'index': 0,
+            'message': <Object?, Object?>{
+              'role': _role ?? 'assistant',
+              'content': _content?.toString(),
+              if (calls.isNotEmpty)
+                'tool_calls': <Object?>[
+                  for (final _OpenAiToolCallSlot call in calls)
+                    <Object?, Object?>{
+                      if (call.id != null) 'id': call.id,
+                      'type': call.type,
+                      'function': <Object?, Object?>{
+                        'name': call.name,
+                        'arguments':
+                            call.objectArguments ?? call.arguments.toString(),
+                      },
+                    },
+                ],
+            },
+            'finish_reason': _finishReason,
+          },
+        ],
+      if (_usage != null) 'usage': _usage,
+    };
+  }
+}
+
+class _OpenAiToolCallSlot {
+  _OpenAiToolCallSlot(this.index);
+
+  final int index;
+  String? id;
+  String type = 'function';
+  String name = '';
+  final StringBuffer arguments = StringBuffer();
+  Map<Object?, Object?>? objectArguments;
 }

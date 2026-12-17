@@ -5,6 +5,8 @@ import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/media_item.dart';
+import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -19,6 +21,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../helpers/book_stream_overrides.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 import '../helpers/memory_prefs.dart';
@@ -73,12 +76,14 @@ Future<AppModel> _buildAppModel(String designSystem) async {
       'brightness_mode': PrefCodec.encode('light'),
     });
   addTearDown(notifier.dispose);
-  return _SearchTestAppModel()
+  final AppModel appModel = _SearchTestAppModel()
     ..themeNotifier = notifier
     ..wireLocalAudioForTesting(prefsRepo: prefsRepo, databaseDirectory: tempDir)
     ..wireDatabaseForTesting(db)
     // 书库根目录（生产由 initialise 定）：设置页的广告拦截规则目录从它派生。
     ..wireAppDirectoryForTesting(tempDir);
+  await appModel.dictRepo.loadFromDb();
+  return appModel;
 }
 
 void main() {
@@ -186,6 +191,12 @@ void main() {
             ProviderScope(
               overrides: <Override>[
                 appProvider.overrideWith((Ref ref) => model),
+                // 搜索命中外观页后，外壳预览会订阅书架。这里只验证导航，按 schema 覆盖测试的方式
+                // 提供空书架，避免卸载时 drift 查询流的延迟释放阻塞测试关库（BUG-1495）。
+                completedEpubBookKeysOneShotOverride(),
+                fushiBooksProvider.overrideWith(
+                  (ref, language) async => const <MediaItem>[],
+                ),
                 // 全局搜索会求值制卡设置的可见性，进而创建 Anki 仓库；与真实
                 // 宿主一样装配平台服务，复用 AppModel 已持有的测试服务实例。
                 platformServicesProvider.overrideWithValue(

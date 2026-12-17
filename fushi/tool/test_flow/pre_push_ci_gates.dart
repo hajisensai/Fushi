@@ -283,10 +283,6 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Verify release build (minify/R8/proguard/native)': GateCoverage.ciOnly(
       _androidToolchain,
     ),
-    'Decode keystore': _setup,
-    'Create key.properties': _setup,
-    'Verify release build (signed, minify/R8/proguard/native)':
-        GateCoverage.ciOnly(_androidToolchain),
     'Check dependency health': GateCoverage.ciOnly(
       'informational (`flutter pub outdated || true`): it cannot fail the job',
     ),
@@ -332,6 +328,10 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
 
 /// Jobs a local run reproduces nothing of: `<workflow>/<job>` -> why.
 const Map<String, String> kCiOnlyJobs = <String, String>{
+  'ci-config-gate.yml/rwkv-train':
+      'requires an isolated Windows Python 3.12 environment with CPU PyTorch, '
+      'PyArrow and the pinned age CLI. The hosted job installs those dependencies '
+      'and enforces --no-skips, including Windows-only identity checks.',
   'native-galgame-gate.yml/guards':
       'run_guards.ps1 was tried here (2026-11-29): 190 Python guard tests '
       'took 23 minutes and one mutation case died of MemoryError on the '

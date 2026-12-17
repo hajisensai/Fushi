@@ -23,6 +23,7 @@ import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart'
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/platform/widget_links.dart';
+import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart'
     show SettingsDetailPage;
 import 'package:fushi/src/settings/settings_schema_card_creation.dart'
@@ -40,6 +41,27 @@ import 'package:fushi/src/media/media_source.dart';
 
 // 小组件深链的落地动作（接到 [runWidgetLink] 的回调上）。都在 navigator 已退回首页
 // 根路由之后才被调用，各自返回「有没有真的打开」，没打开时调用方停在对应 tab。
+
+/// 先走与配置选择器相同的切换流程，再由宿主读取模块开关、导航栈和复习库。
+/// 已删除的配置在原生侧下次刷新时会恢复跟随模式；旧链接不能误开当前配置的复习库。
+Future<bool> prepareWidgetProfile(WidgetLink link, WidgetRef ref) async {
+  final int? target = link.profileId;
+  if (target == null) return true;
+  final BuildContext context = ref.context;
+  try {
+    await ref.read(profileViewModelProvider.notifier).loaded;
+    if (!context.mounted) return false;
+    final ProfileUiState state = ref.read(profileViewModelProvider);
+    if (!state.profiles.any((ProfileRow row) => row.id == target)) return false;
+    if (state.activeProfileId != target) {
+      await ref.read(profileViewModelProvider.notifier).switchProfile(target);
+    }
+    return true;
+  } catch (error, stack) {
+    debugPrint('[WidgetLink] profile switch failed: $error\n$stack');
+    return false;
+  }
+}
 
 /// 小组件「继续」指向的条目是不是此刻正开着的那一个（纯判定，便于单测）。
 ///

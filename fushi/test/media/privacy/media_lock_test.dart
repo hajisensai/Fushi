@@ -71,6 +71,22 @@ void main() {
     MediaLockSession.instance.resetForTest();
   });
 
+  test('互联验密不解锁主机，并发请求及连续错误受限', () async {
+    final MediaLockAuth auth = _auth(device: _noDevice());
+    expect(await auth.verifyRemote('2468'), RemoteMediaVerification.denied);
+    await auth.passcode.set('2468');
+    final Future<RemoteMediaVerification> first = auth.verifyRemote('2468');
+    expect(await auth.verifyRemote('2468'), RemoteMediaVerification.throttled);
+    expect(await first, RemoteMediaVerification.accepted);
+    expect(MediaLockSession.instance.isUnlocked, isFalse);
+    for (int i = 1; i < MediaLockThrottle.failuresPerRound; i++) {
+      expect(await auth.verifyRemote('1234'), RemoteMediaVerification.denied);
+    }
+    expect(await auth.verifyRemote('1234'), RemoteMediaVerification.throttled);
+    expect(await auth.verifyRemote('2468'), RemoteMediaVerification.throttled);
+    expect(MediaLockSession.instance.isUnlocked, isFalse);
+  });
+
   group('口令', () {
     test('PBKDF2-HMAC-SHA256 对上标准向量', () {
       expect(
@@ -536,6 +552,45 @@ void main() {
 
     for (final bool apple in <bool>[false, true]) {
       final String system = apple ? 'Apple' : 'MD3';
+
+      testWidgets('$system：来源选择取消不会公开，设置上锁不会显示其他作品', (
+        WidgetTester tester,
+      ) async {
+        final MediaLockPasscode passcode = MediaLockPasscode(
+          store: MemoryMediaLockCredentialStore(),
+          iterations: 2,
+        );
+        await tester.runAsync(() => passcode.set('2468'));
+        MediaLockAuth.debugOverride = _auth(
+          passcode: passcode,
+          device: _noDevice(),
+        );
+        bool? choice;
+        await pumpHost(
+          tester,
+          apple: apple,
+          onResult: (bool _) {},
+          action: (BuildContext context, FushiDatabase db) async {
+            choice = await chooseMusicFolderLock(context, db);
+            return choice == true;
+          },
+        );
+        for (final bool? expected in <bool?>[null, false, true]) {
+          choice = expected != true;
+          await tester.tap(find.text('open'));
+          await settle(tester);
+          await tester.tap(
+            find.text(switch (expected) {
+              null => t.dialog_cancel,
+              true => t.media_privacy_level_locked,
+              false => t.media_privacy_level_public,
+            }),
+          );
+          await settle(tester);
+          expect(choice, expected);
+          expect(MediaLockSession.instance.isUnlocked, isFalse);
+        }
+      });
 
       testWidgets('$system：口令错提示、口令对解锁本次会话', (WidgetTester tester) async {
         final MediaLockPasscode passcode = MediaLockPasscode(

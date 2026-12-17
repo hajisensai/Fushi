@@ -1172,6 +1172,53 @@ void main() {
       tmp.deleteSync(recursive: true);
     });
 
+    test('共享外挂字幕不随一个版本单独搬走', () async {
+      await seedMovie();
+      File(p.setExtension(video, '.mp4')).writeAsStringSync('other');
+      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+        database: db,
+      );
+      final VideoFilenameOrganizePlan plan = await service.plan(<String>[
+        'video/re',
+      ], layout: VideoOrganizeLayout.directories);
+      expect(plan.items.single.status, VideoFilenamePlanStatus.conflict);
+      expect(plan.ready, isEmpty);
+    });
+
+    test('迁库提交后无法枚举旧目录，仍保留新路径和撤销计划', () async {
+      await seedMovie();
+      bool attempted = false;
+      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+        database: db,
+        directoryIsEmpty: (Directory dir) async {
+          if (p.equals(dir.path, oldDir)) {
+            attempted = true;
+            throw FileSystemException('list failed', dir.path);
+          }
+          return dir.list(followLinks: false).isEmpty;
+        },
+      );
+      final VideoFilenameOrganizeResult result = await service.apply(
+        await service.plan(<String>[
+          'video/re',
+        ], layout: VideoOrganizeLayout.directories),
+      );
+      expect(attempted, isTrue);
+      expect(result.renamedCount, 1);
+      expect(File(video).existsSync(), isFalse);
+      expect(File(newVideo()).readAsStringSync(), 'mkv!');
+      expect(
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
+        p.normalize(newVideo()),
+      );
+      expect((await service.apply(result.undoPlan!)).renamedCount, 1);
+      expect(File(video).readAsStringSync(), 'mkv!');
+      expect(
+        rootRegistry.resolveNullable((await book('video/re')).videoPath),
+        p.normalize(video),
+      );
+    });
+
     test('电影：搬进 <库根>/标题 (年份)/，搬空的旧目录删掉；撤销原路搬回、新目录收掉', () async {
       await seedMovie();
       final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(

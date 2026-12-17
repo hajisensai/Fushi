@@ -42,8 +42,8 @@ export 'package:fushi/src/media/audiobook/tts/studio/tts_cast_passes.dart'
 
 /// 单块回复的输出上限：100 句全是台词时约 4k token，给推理模型的思考留余量。
 /// 不再调大（gpt-4o-mini 等拒收 >16384）：思考把它用光时由主循环缩块接着问
-/// （BUG-5469）。请求等多久也由它定（`aiChatRequestDeadline`，BUG-5467），这里
-/// 不另给时限。
+/// （BUG-5469）。请求等多久不按它推：调用层是流式的，模型在吐字就一直等
+/// （BUG-5467、拍板 pr4327-ask1），这里不另给时限。
 const int _kAnnotateMaxTokens = 8192;
 
 /// 选角（标注说话人 / 判定人名指代）用的 AI 提供商（[AiFeature.audiobookCast]）；没配为

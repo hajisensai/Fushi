@@ -170,7 +170,7 @@ void main() {
       stackA.push(SrsReviewUndoStep(cardId: 'c$i', logId: 'l$i'));
     }
     expect(stackA.length, kSrsReviewUndoLimit);
-    expect(stackA.pop()!.cardId, 'c${kSrsReviewUndoLimit + 4}');
+    expect(stackA.latest!.cardId, 'c${kSrsReviewUndoLimit + 4}');
     // 切 profile 换了 store：新 store 不继承旧栈，撤不到别的库上。
     expect(SrsReviewUndoStack.of(b).isEmpty, isTrue);
   });

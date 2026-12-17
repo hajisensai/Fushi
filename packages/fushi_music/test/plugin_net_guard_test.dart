@@ -106,13 +106,35 @@ void main() {
     HttpClient direct() => HttpClient()..findProxy = (Uri u) => 'DIRECT';
     late HttpServer server;
     final List<String?> hosts = <String?>[];
+    // 服务端接受过几条连接。连接身份按「接受了几次」数，不按客户端端口：上一条连接被 RST 断开
+    // 后不进 TIME_WAIT，Linux 给同一目标的下一次 connect 常常分到同一个临时端口，端口相同不
+    // 代表复用了连接。
+    late _CountingServerSocket listener;
 
     setUp(() async {
       hosts.clear();
-      server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      listener = _CountingServerSocket(
+        await ServerSocket.bind(InternetAddress.loopbackIPv4, 0),
+      );
+      server = HttpServer.listenOn(listener);
       server.listen((HttpRequest r) async {
         hosts.add(r.headers.value(HttpHeaders.hostHeader));
-        if (r.uri.path == '/hop') {
+        if (r.uri.path == '/range') {
+          // 认 Range：bytes=0-0 只回 1 字节。
+          r.response
+            ..statusCode = HttpStatus.partialContent
+            ..contentLength = 1
+            ..add(<int>[0]);
+        } else if (r.uri.path == '/whole') {
+          // 不认 Range、给整首（比探测读完的上限大）。像真 CDN 一样只先发出头和开头一段，其余
+          // 一直不发完：响应体整段塞进一次套接字读取时客户端会顺手读完、连接照常回池（Linux
+          // 回环上 256 KB 就会这样），测不出「没读完就断开」。探测若去读整首会一直等到超时。
+          r.response
+            ..contentLength = 8 * 1024 * 1024
+            ..add(List<int>.filled(16 * 1024, 1));
+          await r.response.flush();
+          return;
+        } else if (r.uri.path == '/hop') {
           r.response
             ..statusCode = HttpStatus.found
             ..headers.set(HttpHeaders.locationHeader, '/final');
@@ -122,7 +144,11 @@ void main() {
         await r.response.close();
       });
     });
-    tearDown(() => server.close(force: true));
+    tearDown(() async {
+      await server.close(force: true);
+      // listenOn 不替调用方关底层监听套接字。
+      await listener.close();
+    });
 
     test('连接钉在核对时的 IP 上：之后 DNS 再变也连不到别处', () async {
       int lookups = 0;
@@ -219,6 +245,30 @@ void main() {
         isNull,
       );
       expect(hosts.length, 2);
+    });
+
+    test('probeRedirect 读完小响应体：连续探测同一主机复用连接；整首响应不读、断开', () async {
+      final MusicPluginGuardedHttp net = MusicPluginGuardedHttp(
+        direct(),
+        resolve: (String h) async => <InternetAddress>[
+          InternetAddress.loopbackIPv4,
+        ],
+        isBlocked: (InternetAddress a) => false,
+      );
+      addTearDown(() => net.close(force: true));
+      final String base = 'http://media.test:${server.port}';
+      Future<String?> probe(String path) =>
+          net.probeRedirect(Uri.parse('$base$path'), <String, String>{});
+
+      expect(await probe('/range'), isNull);
+      expect(await probe('/hop'), '/final');
+      expect(await probe('/range'), isNull);
+      expect(listener.accepted, 1, reason: '三次探测走同一条连接');
+
+      expect(await probe('/whole'), isNull);
+      expect(listener.accepted, 1, reason: '整首那次探测仍复用池里的连接');
+      expect(await probe('/range'), isNull);
+      expect(listener.accepted, 2, reason: '整首的响应没读完就断开，下一次探测新建连接');
     });
   });
 
@@ -340,4 +390,45 @@ module.exports = {
       );
     });
   });
+}
+
+/// 数服务端接受了几条连接的监听套接字（其余原样转给真套接字）。
+final class _CountingServerSocket extends Stream<Socket>
+    implements ServerSocket {
+  _CountingServerSocket(this._inner);
+
+  final ServerSocket _inner;
+  int accepted = 0;
+
+  @override
+  int get port => _inner.port;
+
+  @override
+  InternetAddress get address => _inner.address;
+
+  @override
+  Future<ServerSocket> close() async {
+    await _inner.close();
+    return this;
+  }
+
+  @override
+  StreamSubscription<Socket> listen(
+    void Function(Socket event)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    return _inner
+        .map((Socket s) {
+          accepted++;
+          return s;
+        })
+        .listen(
+          onData,
+          onError: onError,
+          onDone: onDone,
+          cancelOnError: cancelOnError,
+        );
+  }
 }

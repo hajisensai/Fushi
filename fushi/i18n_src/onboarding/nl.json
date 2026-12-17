@@ -80,6 +80,8 @@
   "onboarding_features_setup_title": "Hierna instellen",
   "onboarding_features_title": "Wat ga je gebruiken?",
   "onboarding_finish_body": "Je kunt deze gids altijd opnieuw openen via Instellingen → Systeem.",
+  "onboarding_finish_feedback_desc": "Gebruik Terugkoppeling in de werkbalk van Start, of Instellingen → Systeem → Over → Terugkoppeling, om problemen te melden of functies voor te stellen. Je kunt schermafbeeldingen, een schermopname en logboeken bijvoegen; je krijgt een melding wanneer de ontwikkelaars reageren.",
+  "onboarding_finish_feedback_title": "Loop je tegen een probleem aan of heb je een idee? Laat het ons weten",
   "onboarding_finish_import_desc": "Tik op de pagina Herhalen bovenaan op Importeren en kies een .apkg- of .colpkg-bestand dat uit Anki is geëxporteerd.",
   "onboarding_finish_import_title": "Neem je Anki-stapels mee",
   "onboarding_finish_next_title": "Volgende stappen",

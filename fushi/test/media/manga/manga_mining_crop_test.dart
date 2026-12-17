@@ -302,7 +302,7 @@ void main() {
 
     String onMineBody() {
       final int start = flat.indexOf(
-        'Future<MinePopupResult>mine(Map<String,String>fields,{int?overwriteNoteId,})async{',
+        'Future<MinePopupResult>mine(Map<String,String>fields,{AnkiNoteHandle?overwriteNote,})async{',
       );
       expect(start, isNonNegative);
       return flat.substring(

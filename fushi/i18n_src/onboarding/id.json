@@ -80,6 +80,8 @@
   "onboarding_features_setup_title": "Disiapkan berikutnya",
   "onboarding_features_title": "Apa yang akan Anda gunakan?",
   "onboarding_finish_body": "Anda bisa membuka lagi panduan ini kapan saja dari Pengaturan → Sistem.",
+  "onboarding_finish_feedback_desc": "Gunakan Masukan di bilah alat Beranda, atau Pengaturan → Sistem → Tentang → Masukan, untuk melaporkan masalah atau menyarankan fitur. Kamu bisa melampirkan tangkapan layar, rekaman layar, dan log; kamu akan diberi tahu saat pengembang membalas.",
+  "onboarding_finish_feedback_title": "Menemukan masalah atau punya ide? Beri tahu kami",
   "onboarding_finish_import_desc": "Di halaman Ulasan, ketuk Impor di bilah atas lalu pilih file .apkg atau .colpkg yang diekspor dari Anki.",
   "onboarding_finish_import_title": "Bawa dek Anki-mu",
   "onboarding_finish_next_title": "Langkah berikutnya",

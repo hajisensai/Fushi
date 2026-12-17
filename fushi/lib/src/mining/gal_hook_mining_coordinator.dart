@@ -262,13 +262,14 @@ class GalHookMiningCoordinator {
     GalIngameMiningBinding? occurrence,
     required MiningMediaCompression compression,
     required BaseAnkiRepository repo,
-    int? updateNoteId,
+    AnkiNoteHandle? updateNote,
     bool addTitleTag = false,
     // 缺省 gif = 旧行为逐字等价（Never break userspace）；调用方透传
     // [AppModel.galMiningImageMode]。
     VideoMiningImageMode imageMode = VideoMiningImageMode.gif,
     // 缺省 gif = 旧行为逐字等价；调用方透传 [AppModel.galMiningAnimatedFormat]（默认 avif）。
     MiningAnimatedFormat animatedFormat = MiningAnimatedFormat.gif,
+    bool originalResolution = false,
     // 静图编码格式。缺省 jpg = 旧行为（BUG-1473 起 gal 截图就走降采样重编码 JPEG）；
     // 调用方透传 [AppModel.galMiningStillFormat]。
     MiningStillFormat stillFormat = MiningStillFormat.jpg,
@@ -295,10 +296,11 @@ class GalHookMiningCoordinator {
       occurrence: occurrence,
       compression: compression,
       repo: repo,
-      updateNoteId: updateNoteId,
+      updateNote: updateNote,
       addTitleTag: addTitleTag,
       imageMode: imageMode,
       animatedFormat: animatedFormat,
+      originalResolution: originalResolution,
       stillFormat: stillFormat,
       clipFormat: clipFormat,
       audioLimit: audioLimit,
@@ -322,13 +324,14 @@ class GalHookMiningCoordinator {
     GalIngameMiningBinding? occurrence,
     required MiningMediaCompression compression,
     required BaseAnkiRepository repo,
-    int? updateNoteId,
+    AnkiNoteHandle? updateNote,
     bool addTitleTag = false,
     // 缺省 gif = 旧行为逐字等价（Never break userspace）；调用方透传
     // [AppModel.galMiningImageMode]。
     VideoMiningImageMode imageMode = VideoMiningImageMode.gif,
     // 缺省 gif = 旧行为逐字等价；调用方透传 [AppModel.galMiningAnimatedFormat]（默认 avif）。
     MiningAnimatedFormat animatedFormat = MiningAnimatedFormat.gif,
+    bool originalResolution = false,
     // 静图编码格式。缺省 jpg = 旧行为（BUG-1473 起 gal 截图就走降采样重编码 JPEG）；
     // 调用方透传 [AppModel.galMiningStillFormat]。
     MiningStillFormat stillFormat = MiningStillFormat.jpg,
@@ -374,10 +377,11 @@ class GalHookMiningCoordinator {
                   occurrence: occurrence,
                   compression: compression,
                   repo: repo,
-                  updateNoteId: updateNoteId,
+                  updateNote: updateNote,
                   addTitleTag: addTitleTag,
                   preferredImageMode: imageMode,
                   animatedFormat: animatedFormat,
+                  originalResolution: originalResolution,
                   stillFormat: stillFormat,
                   clipFormat: clipFormat,
                   audioLimit: audioLimit,
@@ -425,10 +429,11 @@ class GalHookMiningCoordinator {
     required GalIngameMiningBinding? occurrence,
     required MiningMediaCompression compression,
     required BaseAnkiRepository repo,
-    required int? updateNoteId,
+    required AnkiNoteHandle? updateNote,
     required bool addTitleTag,
     required VideoMiningImageMode preferredImageMode,
     required MiningAnimatedFormat animatedFormat,
+    required bool originalResolution,
     required MiningStillFormat stillFormat,
     required MiningClipFormat clipFormat,
     required GalMiningAudioLimit audioLimit,
@@ -661,11 +666,15 @@ class GalHookMiningCoordinator {
               ? null
               : Duration(milliseconds: durationMs);
         });
+        final int fps = animatedFormat.capFps(compression.gifFps);
         final GalWindowAnimationFrames? frames =
             await sampleWindowAnimationFrames(
               hwnd: window.hwnd,
               captureLeaseFactory: captureLeaseFactory,
               targetDuration: targetDuration,
+              fps: fps,
+              intervalMs: (1000 / fps).round(),
+              maxWidth: originalResolution ? null : compression.gifWidth,
             );
         if (frames != null) {
           cover.frames = frames;
@@ -714,7 +723,7 @@ class GalHookMiningCoordinator {
         stillFormat: stillFormat,
         audioLimit: audioLimit,
         repo: repo,
-        updateNoteId: updateNoteId,
+        updateNote: updateNote,
         addTitleTag: addTitleTag,
       ),
     );
@@ -850,12 +859,12 @@ class GalHookMiningCoordinator {
             bookTitleTag: job.addTitleTag && window.title.isNotEmpty
                 ? window.title
                 : null,
-            updateNoteId: job.updateNoteId,
+            updateNote: job.updateNote,
             stillFormat: job.stillFormat,
             synchronizedClip: cover.synchronizedClip,
-            // 覆写既有卡（updateNoteId）时不新给出处：旧卡没有链接就保持没有。
+            // 覆写既有卡（updateNote）时不新给出处：旧卡没有链接就保持没有。
             sourceLink:
-                job.updateNoteId != null || _session.activityGameKey == null
+                job.updateNote != null || _session.activityGameKey == null
                 ? null
                 : CardSourceLink.tryGame(gameId: _session.activityGameKey!),
           ),
@@ -876,15 +885,15 @@ class GalHookMiningCoordinator {
         }
         final MineOutcome outcome = mined.outcome! as MineOutcome;
         // 制卡成功回写行模型：把该行标记为「已制卡」，供捕获工作台列表显示徽章。
-        // 幂等（markLineMined 内部去重），覆写既有卡（updateNoteId）成功同样视作已制卡。
+        // 幂等（markLineMined 内部去重），覆写既有卡（updateNote）成功同样视作已制卡。
         //
-        // BUG-1799：连同后端回传的 note id 一起记下，这行日后才能向 Anki 复核那张卡
-        // 是否还活着（用户在 Anki 里删了就把徽章清掉）。覆写既有卡时 outcome 不带新 id，
-        // 退回本次覆写的目标 id —— 那正是这行现在对应的那张卡。
+        // BUG-1799：连同后端回传的笔记句柄一起记下，这行日后才能向 Anki 复核那张卡
+        // 是否还活着（用户在 Anki 里删了就把徽章清掉）。覆写既有卡时 outcome 不带新句柄，
+        // 退回本次覆写的目标句柄 —— 那正是这行现在对应的那张卡。
         if (outcome.result == MineResult.success) {
           _textService.markLineMined(
             job.entry.id,
-            noteId: outcome.noteId ?? job.updateNoteId,
+            note: outcome.note ?? job.updateNote,
           );
         }
         return GalHookMiningResult(
@@ -1111,7 +1120,7 @@ class _SceneJob {
     required this.stillFormat,
     required this.audioLimit,
     required this.repo,
-    required this.updateNoteId,
+    required this.updateNote,
     required this.addTitleTag,
   });
 
@@ -1129,7 +1138,7 @@ class _SceneJob {
   final MiningStillFormat stillFormat;
   final GalMiningAudioLimit audioLimit;
   final BaseAnkiRepository repo;
-  final int? updateNoteId;
+  final AnkiNoteHandle? updateNote;
   final bool addTitleTag;
 }
 

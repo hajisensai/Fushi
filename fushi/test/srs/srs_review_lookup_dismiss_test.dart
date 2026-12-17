@@ -18,6 +18,7 @@ import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
@@ -193,6 +194,33 @@ Future<void> _settleClose(WidgetTester tester) async {
 void main() {
   setUpAll(installFakeInAppWebViewPlatform);
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
+
+  testWidgets('查词中不编辑或删除，关闭后 Ctrl+Delete 仍须确认', (WidgetTester tester) async {
+    final _Review r = await _pumpReview(tester);
+    final String card = r.face().cardId;
+    await _openPopup(tester, r.lookup());
+    r.face().onBridgeKey('KeyE');
+    r.face().onBridgeKey('Ctrl+Delete');
+    await _settleClose(tester);
+    expect(find.byType(SrsNoteEditorPage), findsNothing);
+    expect(find.text(t.srs_note_delete_confirm), findsNothing);
+    await tester.binding.handlePopRoute();
+    await _settleClose(tester);
+    r.face().onBridgeKey('Ctrl+Delete');
+    await _settleClose(tester);
+    expect(find.text(t.srs_note_delete_confirm), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await _settleClose(tester);
+    expect(_reviewPage, findsOneWidget);
+    expect(r.face().cardId, card);
+  });
+
+  testWidgets('E 从复习问题面打开当前笔记编辑页', (WidgetTester tester) async {
+    final _Review r = await _pumpReview(tester);
+    r.face().onBridgeKey('KeyE');
+    await srsSettle(tester);
+    expect(find.byType(SrsNoteEditorPage), findsOneWidget);
+  });
 
   testWidgets('系统返回 / 根上的「返回上一级」（maybePop）：弹窗开着先关一层，再按才退出复习', (
     WidgetTester tester,

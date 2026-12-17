@@ -31,8 +31,7 @@ description: >-
 # artifact, fails here with one line naming the library and the feature -- not as dozens of test
 # files reporting "channel is not built into this library".
 #
-# Toolchain: the pin every Rust crate here shares, read from
-# .github/actions/native-store-names/names.sh (P2P_RUST). rustup ships on every GitHub-hosted
+# Toolchain: setup-fushi-rust reads the root rust-toolchain.toml. rustup ships on every GitHub-hosted
 # runner, so no dtolnay step. A non-Rust library's build script finds its own compiler (CMake +
 # MSVC on Windows, CMake + Xcode clang on macOS, both part of the runner images); on Linux the
 # C++23 standard library it needs is newer than the image default, so gcc-14 is installed here
@@ -70,7 +69,7 @@ inputs:
 outputs:
   restored-artifact:
     description: A complete exact hit was verified and uploaded for downstream tests.
-    value: ${{ steps.rust.outputs.ready == 'true' && steps.upload.outcome == 'success' && steps.verify.outcome == 'success' && 'true' || 'false' }}
+    value: ${{ steps.restored.outputs.ready == 'true' && steps.upload.outcome == 'success' && steps.verify.outcome == 'success' && 'true' || 'false' }}
   cache-key:
     description: Exact key to save after a verified full build on develop, empty otherwise.
     value: ${{ steps.stage.outputs.cache_key }}
@@ -107,12 +106,6 @@ runs:
           echo "::error title=Empty registry::tool/native_crates.py host-test-libs $platform $server_flag listed nothing (native/crates.json)"
           exit 1
         fi
-        names=.github/actions/native-store-names/names.sh
-        toolchain="$(sed -n 's/^P2P_RUST=//p' "$names")"
-        if [ -z "$toolchain" ]; then
-          echo "::error title=No Rust pin::$names has no P2P_RUST= line"
-          exit 1
-        fi
         # shellcheck disable=SC2086
         rust_libs="$("$py" tool/native_crates.py list --host-test --language rust $server_flag)"
         # shellcheck disable=SC2086
@@ -121,7 +114,6 @@ runs:
           echo "py=$py"
           echo "platform=$platform"
           echo "server_flag=$server_flag"
-          echo "toolchain=$toolchain"
           echo "cpp=${cpp_libs% }"
           # cargo workspaces only: a CMake library has no target/ directory to cache.
           echo "workspaces<<__HOST_TEST_LIBS__"
@@ -132,7 +124,8 @@ runs:
         # Hash only immutable Git inputs, never generated files in the checkout.
         # Consumers within this run use the workflow artifact as before.
         if [ -z "$FROM_ARTIFACT" ] && [ -n "${ImageOS:-}" ] && [ -n "${ImageVersion:-}" ] && [ -n "${RUNNER_ARCH:-}" ]; then
-          key="$(bash .github/actions/host-test-libs/cache-key.sh "$py" "$platform" "$toolchain")"
+          source .github/actions/setup-fushi-rust/pins.sh
+          key="$(bash .github/actions/host-test-libs/cache-key.sh "$py" "$platform" "$P2P_RUST")"
           echo "cache_key=$key" >> "$GITHUB_OUTPUT"
         fi
     - name: Restore exact host test build
@@ -144,17 +137,15 @@ runs:
       with:
         path: ${{ runner.temp }}/host-test-libs-upload
         key: ${{ steps.plan.outputs.cache_key }}
-    - name: Install pinned Rust toolchain on a cache miss
-      id: rust
-      if: ${{ success() && inputs.from-artifact == '' }}
+    - name: Resolve host library cache completeness
+      id: restored
+      if: ${{ success() && steps.cached.outputs.cache-hit == 'true' }}
       shell: bash
       env:
         FUSHI_CI_EFFECT: none
-        TOOLCHAIN: ${{ steps.plan.outputs.toolchain }}
         PY: ${{ steps.plan.outputs.py }}
         PLATFORM: ${{ steps.plan.outputs.platform }}
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
-        RESTORE_ONLY: ${{ inputs.restore-only }}
         EXACT: ${{ steps.cached.outputs.cache-hit }}
       run: |
         set -euo pipefail
@@ -178,15 +169,16 @@ runs:
             exit 0
           fi
         fi
-        if [ "$RESTORE_ONLY" = true ]; then
-          echo "No complete exact cache hit; the producer will build once."
-          exit 0
-        fi
-        rustup toolchain install "$TOOLCHAIN" --profile minimal
-        if [ "$RUNNER_OS" = macOS ]; then rustup target add --toolchain "$TOOLCHAIN" aarch64-apple-darwin; fi
-        rustup run "$TOOLCHAIN" cargo --version
+    - name: Install pinned Rust toolchain on a cache miss
+      id: rust
+      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.restored.outputs.ready != 'true' }}
+      uses: ./.github/actions/setup-fushi-rust
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
     - name: Install the C++ toolchain (non-Rust host test libraries, Linux)
-      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.rust.outputs.ready != 'true' && steps.plan.outputs.cpp != '' && runner.os == 'Linux' }}
+      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.restored.outputs.ready != 'true' && steps.plan.outputs.cpp != '' && runner.os == 'Linux' }}
       env:
         FUSHI_CI_EFFECT: none
       shell: bash
@@ -195,26 +187,26 @@ runs:
         sudo apt-get update
         sudo apt-get install -y ninja-build cmake gcc-14 g++-14 libstdc++-14-dev
     - name: Cache Rust build (host test libraries)
-      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.rust.outputs.ready != 'true' && inputs.rust-cache == 'true' }}
+      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.restored.outputs.ready != 'true' && inputs.rust-cache == 'true' }}
       env:
         FUSHI_CI_EFFECT: none
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
         workspaces: ${{ steps.plan.outputs.workspaces }}
-        key: host-test-libs-no-lto-16-${{ steps.plan.outputs.platform }}${{ steps.plan.outputs.server_flag }}-rust${{ steps.plan.outputs.toolchain }}
+        key: host-test-libs-no-lto-16-${{ steps.plan.outputs.platform }}${{ steps.plan.outputs.server_flag }}-rust${{ steps.rust.outputs.toolchain }}
     - name: Build the host test libraries
       id: build
-      if: ${{ !cancelled() && inputs.from-artifact == '' && steps.plan.outcome == 'success' && steps.rust.outcome == 'success' && (inputs.restore-only != 'true' || steps.rust.outputs.ready == 'true') }}
+      if: ${{ !cancelled() && inputs.from-artifact == '' && steps.plan.outcome == 'success' && (steps.restored.outputs.ready == 'true' || (inputs.restore-only != 'true' && steps.rust.outcome == 'success')) }}
       shell: bash
       env:
         PY: ${{ steps.plan.outputs.py }}
         PLATFORM: ${{ steps.plan.outputs.platform }}
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
-        RESTORED: ${{ steps.rust.outputs.ready }}
+        RESTORED: ${{ steps.restored.outputs.ready }}
         # Step env, not GITHUB_ENV: an exported RUSTUP_TOOLCHAIN would override other crates'
         # rust-toolchain.toml in later steps of the same job.
-        RUSTUP_TOOLCHAIN: ${{ steps.plan.outputs.toolchain }}
+        RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.toolchain }}
         # Only these disposable test libraries need faster linking. Like .cargo/config.toml's
         # quick profile, keep release optimizations, panic policy, feature flags and ABI checks,
         # but skip whole-program LTO and allow parallel codegen. Use Cargo's non-incremental

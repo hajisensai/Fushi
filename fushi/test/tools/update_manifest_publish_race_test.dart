@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart';
 import 'package:path/path.dart' as p;
 
+import '../../tool/test_flow/git_bash.dart';
+
 /// TODO-781 regression: two platform publish jobs (android / desktop) push the
 /// same update-manifest branch for the SAME release tag. The loser used to
 /// clobber the winner's assets, so Android debug auto-update silently received
@@ -499,7 +501,7 @@ class _Fixture {
       'GIT_COMMITTER_EMAIL': 'test@example.com',
     };
     final Process process = await Process.start(
-      'bash',
+      resolveBash(),
       <String>[script.path],
       environment: env,
       workingDirectory: root.path,

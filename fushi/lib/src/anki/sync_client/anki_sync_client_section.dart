@@ -66,7 +66,7 @@ class _AnkiSyncClientSectionState extends ConsumerState<AnkiSyncClientSection>
   final TextEditingController _username = TextEditingController();
   final TextEditingController _password = TextEditingController();
   AnkiSyncState? _state;
-  AnkiSyncAccount? _account;
+  AnkiSyncIdentity? get _account => _state?.identity;
   bool _switching = false;
 
   /// 用户亲手展开 / 折叠过的结果；null = 还没动过，跟随 [_defaultExpanded]。
@@ -107,26 +107,20 @@ class _AnkiSyncClientSectionState extends ConsumerState<AnkiSyncClientSection>
     final AnkiSyncSession? session = _session;
     if (session == null) return;
     ownSubscription(
-      session.states.listen((AnkiSyncState s) {
-        if (mounted) setState(() => _state = s);
-        _armRateLimitExpiry(s.rateLimitedUntil);
-        unawaited(_loadAccount());
+      session.states.listen((AnkiSyncState state) {
+        if (!mounted) return;
+        final AnkiSyncIdentity? account = state.identity;
+        setState(() {
+          _state = state;
+          if (account != null && _username.text.isEmpty) {
+            _server.text = account.server ?? '';
+            _username.text = account.username;
+          }
+        });
+        _armRateLimitExpiry(state.rateLimitedUntil);
       }),
     );
     unawaited(session.refresh());
-    unawaited(_loadAccount());
-  }
-
-  Future<void> _loadAccount() async {
-    final AnkiSyncAccount? account = await _session?.account();
-    if (!mounted) return;
-    setState(() {
-      _account = account;
-      if (account != null && _username.text.isEmpty) {
-        _server.text = account.server ?? '';
-        _username.text = account.username;
-      }
-    });
   }
 
   /// 状态行里的限流说明按「截止时刻 vs 现在」二选一（[_rateLimitLine]）。会话在冷却
@@ -284,7 +278,7 @@ class _AnkiSyncClientSectionState extends ConsumerState<AnkiSyncClientSection>
   }
 
   String _statusTitle() {
-    final AnkiSyncAccount? account = _account;
+    final AnkiSyncIdentity? account = _account;
     if (account == null) return t.anki_sync_client_status_signed_out;
     return t.anki_sync_client_status_signed_in(
       user: account.username,
@@ -307,7 +301,7 @@ class _AnkiSyncClientSectionState extends ConsumerState<AnkiSyncClientSection>
         AnkiSyncPhase.failed => t.anki_sync_client_status_failed(
           error: describeAnkiSyncError(
             state.message ?? '',
-            ankiWeb: _account!.isAnkiWeb,
+            ankiWeb: _account!.server == null,
           ),
         ),
         _ =>
@@ -319,6 +313,7 @@ class _AnkiSyncClientSectionState extends ConsumerState<AnkiSyncClientSection>
       if (state.phase == AnkiSyncPhase.idle && rateLimit != null) rateLimit,
       if (state.phase != AnkiSyncPhase.idle && state.unsynced > 0)
         t.anki_sync_client_status_unsynced(count: state.unsynced),
+      if (state.pendingMedia) t.anki_sync_client_status_pending_media,
       if (state.failing > 0)
         t.anki_sync_client_status_failing(
           count: state.failing,
@@ -377,11 +372,15 @@ class _AnkiSyncClientSectionState extends ConsumerState<AnkiSyncClientSection>
         username: _username.text.trim(),
         password: _password.text,
       );
+      if (!mounted) return;
       _password.clear();
-      if (mounted) setState(() => _relogin = false);
-      await _loadAccount();
+      setState(() => _relogin = false);
     } on AnkiSyncHasUnsyncedNotes catch (e) {
-      _toast(t.anki_sync_client_has_unsynced(count: e.count));
+      _toast(
+        e.pendingMedia
+            ? t.anki_sync_client_status_pending_media
+            : t.anki_sync_client_has_unsynced(count: e.count),
+      );
     } catch (e) {
       _toast(
         t.anki_sync_client_sign_in_failed(
@@ -406,22 +405,24 @@ class _AnkiSyncClientSectionState extends ConsumerState<AnkiSyncClientSection>
       await session.signOut();
     } on AnkiSyncHasUnsyncedNotes catch (e) {
       // 退出会丢掉这些卡：只有用户明确确认放弃才继续。
-      if (!await _confirmDiscard(e.count)) return;
+      if (!mounted || !await _confirmDiscard(e)) return;
       await session.signOut(discardUnsynced: true);
     }
-    await _loadAccount();
   }
 
   /// 破坏性确认：M3E 对话框 + errorContainer 图标徽标 + error 色确认键。
-  Future<bool> _confirmDiscard(int count) => showFushiConfirmDialog(
-    context: context,
-    title: t.anki_sync_client_sign_out,
-    message: t.anki_sync_client_discard_confirm(count: count),
-    cancelLabel: t.cancel,
-    confirmLabel: t.anki_sync_client_discard_action,
-    icon: FushiIcons.logout,
-    destructive: true,
-  );
+  Future<bool> _confirmDiscard(AnkiSyncHasUnsyncedNotes pending) =>
+      showFushiConfirmDialog(
+        context: context,
+        title: t.anki_sync_client_sign_out,
+        message: pending.pendingMedia
+            ? t.anki_sync_client_discard_media
+            : t.anki_sync_client_discard_confirm(count: pending.count),
+        cancelLabel: t.cancel,
+        confirmLabel: t.anki_sync_client_discard_action,
+        icon: FushiIcons.logout,
+        destructive: true,
+      );
 
   Future<bool> _confirmEnable() => showFushiConfirmDialog(
     context: context,

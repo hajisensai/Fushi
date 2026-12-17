@@ -43,9 +43,9 @@ dependencies:
   # （tool/migrate_design_widgets.sh）。lib/ 下禁止再 import
   # package:flutter/material.dart / cupertino.dart（analyzer 规则
   # fushi_no_legacy_design_import，packages/fushi_lints）。
-  cupertino_ui: ^1.1.6
-  material_ui: ^1.11.0
-  liquid_glass_widgets: ^1.20.0
+  cupertino_ui: ^1.1.8
+  material_ui: ^1.14.0
+  liquid_glass_widgets: ^1.30.0
   crop_image: ^1.0.4
   desktop_drop: ^0.5.0
   # XDG desktop portals over the session bus: Linux Flatpak self-update
@@ -140,6 +140,10 @@ dependencies:
   # Linux，必须由 app 直接依赖实现包才会注册；vendored 原因见该包 pubspec 顶部。
   flutter_inappwebview_linux:
     path: ../packages/flutter_inappwebview_linux
+  # 直接依赖接口包只为用 `ChannelController.channel`：把「键盘焦点交进网页」
+  # （`moveFocusIntoWebView`，Windows / Android / macOS 的 fork 或覆盖补丁在原生侧实现）
+  # 走控制器自己的 method channel，见 lib/src/webview/webview_keyboard_focus.dart。
+  flutter_inappwebview_platform_interface: ^1.3.0
   # Windows 实现（workspace 成员 packages/flutter_inappwebview_windows 的 fork）直接依赖只为用它的
   # Fushi 补丁 API `WindowsInAppWebViewController.declineNewWindow`（BUG-5963，见该包 PATCHES.md）。
   flutter_inappwebview_windows: ^0.6.0
@@ -253,6 +257,8 @@ dependencies:
     path: ../packages/fushi_net_trust
 
 dev_dependencies:
+  # 工作流守卫解析触发器、复用 job 和本地 composite。
+  yaml: ^3.1.3
   # native_library_spec_registry_guard_test 逐项比对各绑定包的原生库 spec 与登记表；这两个包的 spec
   # 只经 fushi_engine 间接可达，测试直接 import 要显式声明。
   fushi_p2p:

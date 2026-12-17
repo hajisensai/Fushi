@@ -166,6 +166,8 @@ class GalHookTextOverlayController extends ChangeNotifier
   static const String _letterSpacingPreferenceKey =
       'gal_hook_text_letter_spacing';
   static const String _lineHeightPreferenceKey = 'gal_hook_text_line_height';
+  static const String _continuationIndentPreferenceKey =
+      'gal_hook_text_continuation_indent';
   static const String _boldPreferenceKey = 'gal_hook_text_bold';
   static const String _alignmentPreferenceKey = 'gal_hook_text_alignment';
   static const String _verticalAlignmentPreferenceKey =
@@ -323,6 +325,8 @@ class GalHookTextOverlayController extends ChangeNotifier
   double _fontSize = kGalHookTextFontSize;
   double _letterSpacing = PreferencesRepository.galHookTextLetterSpacingDefault;
   double _lineHeight = PreferencesRepository.galHookTextLineHeightDefault;
+  double _continuationIndent =
+      PreferencesRepository.galHookTextContinuationIndentDefault;
   bool _bold = true;
   String _textAlignment = 'center';
   String _verticalAlignment = 'center';
@@ -753,6 +757,12 @@ class GalHookTextOverlayController extends ChangeNotifier
       fallback: PreferencesRepository.galHookTextLineHeightDefault,
       min: PreferencesRepository.galHookTextLineHeightMin,
       max: PreferencesRepository.galHookTextLineHeightMax,
+    );
+    _continuationIndent = _readDouble(
+      _continuationIndentPreferenceKey,
+      fallback: PreferencesRepository.galHookTextContinuationIndentDefault,
+      min: PreferencesRepository.galHookTextContinuationIndentMin,
+      max: PreferencesRepository.galHookTextContinuationIndentMax,
     );
     _bold = _readPreference(_boldPreferenceKey, true) == true;
     _textAlignment =
@@ -1551,6 +1561,7 @@ class GalHookTextOverlayController extends ChangeNotifier
         fontPath: _fontSelection?.path,
         letterSpacing: _letterSpacing,
         lineHeight: _lineHeight,
+        continuationIndent: _continuationIndent,
         bold: _bold,
         textAlignment: _textAlignment,
         verticalAlignment: _verticalAlignment,
@@ -1799,6 +1810,7 @@ class GalHookTextOverlayController extends ChangeNotifier
       fontPath: _fontSelection?.path,
       letterSpacing: _letterSpacing,
       lineHeight: _lineHeight,
+      continuationIndent: _continuationIndent,
       bold: _bold,
       textAlignment: _textAlignment,
       verticalAlignment: _verticalAlignment,
@@ -2709,11 +2721,11 @@ class GalHookTextOverlayController extends ChangeNotifier
       anchorScreenRect: wordRect,
       physicalPlacement: physicalPlacement,
       miningHandler:
-          ({required Map<String, String> fields, int? updateNoteId}) =>
+          ({required Map<String, String> fields, AnkiNoteHandle? updateNote}) =>
               _mineFromLookup(
                 lineId: entry.id,
                 fields: fields,
-                updateNoteId: updateNoteId,
+                updateNote: updateNote,
                 captureLeaseFactory: captureLeaseFactory,
               ),
       consumeOutsideClicksOwnerHwnd: consumeOutsideClicksOwnerHwnd,
@@ -2936,7 +2948,10 @@ class GalHookTextOverlayController extends ChangeNotifier
             targetHwnd: targetHwnd,
             selectedLines: _session.selectedSessionLines,
           );
-    return ({required Map<String, String> fields, int? updateNoteId}) async {
+    return ({
+      required Map<String, String> fields,
+      AnkiNoteHandle? updateNote,
+    }) async {
       // Windows native hits bind once at popup construction. A whitespace-only
       // redraw may fold a new seq into that same row while the popup survives;
       // preserve its occurrence, then recheck current session/HWND/selection.
@@ -2974,7 +2989,7 @@ class GalHookTextOverlayController extends ChangeNotifier
         lineId: resolved,
         occurrence: occurrence,
         fields: fields,
-        updateNoteId: updateNoteId,
+        updateNote: updateNote,
         sentenceOverride: line,
         captureLeaseFactory: _ingameLookup.acquireMiningCaptureLease,
       );
@@ -2984,7 +2999,7 @@ class GalHookTextOverlayController extends ChangeNotifier
   Future<Map<String, Object?>> _mineFromLookup({
     required String lineId,
     required Map<String, String> fields,
-    required int? updateNoteId,
+    required AnkiNoteHandle? updateNote,
     String? sentenceOverride,
     GalIngameMiningBinding? occurrence,
     GalHookCaptureLeaseFactory? captureLeaseFactory,
@@ -3031,13 +3046,14 @@ class GalHookTextOverlayController extends ChangeNotifier
         format: mining.animatedFormat,
       ),
       repo: repo,
-      updateNoteId: updateNoteId,
+      updateNote: updateNote,
       addTitleTag: prefs.autoAddBookNameToTags,
       // gal 制卡有两个入口：本浮窗与 texthooker 页。两处必须逐字同形地透传同一组
       // 偏好，否则同一个设置在一个入口生效、另一个入口静默用默认值（协调器的
       // `imageMode`/`animatedFormat` 默认 gif 会把漏传吞成「看着正常的旧行为」）。
       imageMode: mining.imageMode,
       animatedFormat: mining.animatedFormat,
+      originalResolution: prefs.galMiningAnimatedOriginal,
       stillFormat: mining.stillFormat,
       clipFormat: mining.clipFormat,
       audioLimit: mining.audioLimit,
@@ -3051,7 +3067,7 @@ class GalHookTextOverlayController extends ChangeNotifier
     //
     // 仍然陪等的两种：采样就已失败（结论现成，原因要就地回给弹窗）；覆写既有卡
     // （popup.js 的 updateEntry 路径不认 queued，且卡本来就在，与视频覆写同口径）。
-    if (ticket.captured && updateNoteId == null) {
+    if (ticket.captured && updateNote == null) {
       // review-gal-overlay-mine-fail：记下这张卡由哪条查词路由（哪个覆盖窗）发起，结局
       // 落地时推回那里——弹窗撤掉「已加入」、就地说原因（全屏游戏里看不到主窗 toast，
       // BUG-1908）；同一弹窗再点 ✓ 的 queueOverwrite 也照这本台账如实回答。
@@ -3081,7 +3097,7 @@ class GalHookTextOverlayController extends ChangeNotifier
       await ticket.result,
       repo: repo,
       fields: fields,
-      updateNoteId: updateNoteId,
+      updateNote: updateNote,
     );
   }
 
@@ -3137,7 +3153,7 @@ class GalHookTextOverlayController extends ChangeNotifier
       result,
       repo: model.miningAnkiRepository,
       fields: fields,
-      updateNoteId: null,
+      updateNote: null,
       // toast 的「重试」与查词卡上的 + 共用台账里同一个一次性入口：谁先点谁生效，
       // 另一处再点不会写出第二张。
       retry: rewrite == null
@@ -3176,7 +3192,7 @@ class GalHookTextOverlayController extends ChangeNotifier
     }
     if (!result.success) return;
     unawaited(
-      recordOverlayMinedStats(model, fields, result.outcome?.noteId, sentence),
+      recordOverlayMinedStats(model, fields, result.outcome?.note, sentence),
     );
     // 弹窗手里是「已加入」：卡真正进 Anki 是现在，让还开着的应用内弹窗重问一次。
     MinedStateSignal.instance.notifyWord(fields['expression'] ?? '');
@@ -3252,7 +3268,7 @@ class GalHookTextOverlayController extends ChangeNotifier
     GalHookMiningResult result, {
     required BaseAnkiRepository repo,
     required Map<String, String> fields,
-    required int? updateNoteId,
+    required AnkiNoteHandle? updateNote,
     VoidCallback? retry,
   }) {
     final MineNoticeAction? retryAction = retry == null
@@ -3276,7 +3292,7 @@ class GalHookTextOverlayController extends ChangeNotifier
     final MineOutcome outcome = result.outcome!;
     final described = describeMineOutcome(
       outcome,
-      overwrite: updateNoteId != null,
+      overwrite: updateNote != null,
     );
     FushiToast.showMine(
       msg: described.message,
@@ -3292,7 +3308,7 @@ class GalHookTextOverlayController extends ChangeNotifier
               repo,
               outcome,
               expression: fields['expression'],
-              overwrite: updateNoteId != null,
+              overwrite: updateNote != null,
             ),
     );
     // BUG-1908：失败时把 describeMineOutcome 算出的**同一句**本地化文案回给浮窗。

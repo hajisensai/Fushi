@@ -57,9 +57,6 @@ void main() {
     final String targetPath = p.join(temporary.path, 'page.json');
     final String stopPath = p.join(temporary.path, 'stop');
     File(targetPath).writeAsStringSync('x' * 50000);
-    // 测的是关闭源文件后替换与元数据探测的竞争。每轮强制刷盘只会拉长
-    // 两次替换之间的空档，且这里并不验证断电持久性。
-    final String payload = 'y' * 50000;
     final Future<int> prober = runIsolateWithRoots<int>(() {
       int probes = 0;
       while (!File(stopPath).existsSync()) {
@@ -72,9 +69,11 @@ void main() {
 
     try {
       // 经典替换在这种并发下约 5% 失败（BUG-5651 实测），1500 次里必然撞上。
+      // 这里只测关闭源句柄后的替换与探测竞争。强制刷盘会把宿主磁盘延迟
+      // 乘以 1500，且不增加重命名与目标句柄重叠的机会。
+      final List<int> bytes = ('y' * 50000).codeUnits;
       for (int i = 0; i < 1500; i++) {
-        final File source = File('$targetPath.$i.tmp')
-          ..writeAsStringSync(payload);
+        final File source = File('$targetPath.$i.tmp')..writeAsBytesSync(bytes);
         expect(
           renameReplacingWithPosixSemantics(source.path, targetPath),
           isTrue,
@@ -84,7 +83,7 @@ void main() {
       File(stopPath).writeAsStringSync('');
     }
     expect(await prober, greaterThan(0));
-    expect(File(targetPath).readAsStringSync(), payload);
+    expect(File(targetPath).readAsStringSync(), 'y' * 50000);
   });
 
   test(

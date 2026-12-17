@@ -7,10 +7,7 @@ const { readFileSync } = require('node:fs');
 const path = require('node:path');
 const { runInNewContext } = require('node:vm');
 
-const source = readFileSync(path.join(__dirname, 'vendor', 'popup.js'), 'utf8');
-const start = source.indexOf('var __fushiM3eToneRoots = null;');
-const end = source.indexOf('// BUG-1898:', start);
-assert.ok(start >= 0 && end > start);
+const { loadPopup } = require('../../fushi/test/pages/_popup_dom_host.js');
 
 function fixture(initialTheme, initialM3e = true) {
   const frames = [];
@@ -49,11 +46,14 @@ function fixture(initialTheme, initialM3e = true) {
   const root = element();
   html.classList.toggle('fushi-m3e', initialM3e);
   html.setAttribute('data-theme', initialTheme);
-  const scope = {
-    // 这里测的是「保留词典原样式」模式的暗色调色层：显式关掉词典样式统一。
-    window: { __fushiDictUnifiedStyle: false }, console,
-    document: { documentElement: html, body: root },
-    __fushiContainer: () => root,
+  // 观察器要驱动完整的词典样式刷新，与扩展一样先载入 dict-media.js 再载入 popup.js。
+  const scope = loadPopup({
+    assetDir: path.join(__dirname, 'vendor'),
+    window: { __fushiDictUnifiedStyle: false },
+  });
+  scope.document.documentElement = html;
+  scope.document._byId['entries-container'] = root;
+  Object.assign(scope, {
     requestAnimationFrame: (callback) => (frames.push(callback), frames.length),
     MutationObserver: function (callback) {
       this.observe = (target, options) => observations.push({ target, options, callback });
@@ -62,8 +62,7 @@ function fixture(initialTheme, initialM3e = true) {
       backgroundColor: node.style.getPropertyValue('background-color') || node.computed.backgroundColor,
       color: node.style.getPropertyValue('color') || node.computed.color,
     }),
-  };
-  runInNewContext(source.slice(start, end), scope);
+  });
   function flush() {
     let count = 0;
     while (frames.length) {
@@ -82,6 +81,21 @@ function fixture(initialTheme, initialM3e = true) {
   }
   return { scope, html, root, flush, replaceCard };
 }
+
+test('observer refreshes dictionary styles in place from the original CSS on every switch', () => {
+  const { scope, html, flush } = fixture('dark');
+  scope.window.dictionaryStyles.Test = '@media (prefers-color-scheme: dark) { .term { color: white; } }';
+  scope.createGlossarySection('Test', [], 0, 0, 1);
+  const style = scope.document.head.querySelector('style.fushi-dict-style');
+  const darkCss = style.textContent;
+  assert.match(darkCss, /min-width:0px/);
+  html.setAttribute('data-theme', 'light');
+  flush();
+  assert.match(style.textContent, /min-width:1000000px/);
+  html.setAttribute('data-theme', 'dark');
+  flush();
+  assert.equal(style.textContent, darkCss);
+});
 
 test('015 observer: dark -> light -> dark restores and reapplies on identical DOM', () => {
   const world = fixture('dark');

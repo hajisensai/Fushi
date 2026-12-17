@@ -6,8 +6,10 @@
 // 就是关窗后的状态（覆盖项丢失、截到试听挪过去的画面）。media_kit 在 headless 测试里
 // 起不来，这条时序只能在源码层咬住。
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 import 'video_fushi_page_source_corpus.dart';
 
@@ -31,32 +33,41 @@ void main() {
     // `_<op>FromPlayerMedia`。整条链在入口的同步前缀里：入口在首个 await 之前就转给驱动，
     // 驱动是表达式体直转（没有 await），覆盖项在实现的首个 await 之前读——三段都咬住，
     // 「首个 await 之前」才对整条链成立。
-    for (final (String entry, String forward, String driverCall, String impl)
-        in <(String, String, String, String)>[
-          (
-            'Future<MinePopupResult> _onMineEntryImpl(',
-            '_driver.mineEntry(',
-            '=>_state._mineFromPlayerMedia(fields,awaitLocalLanding:awaitLocalLanding);',
-            'Future<MinePopupResult> _mineFromPlayerMedia(',
-          ),
-          (
-            'Future<MinePopupResult> _onUpdateEntryImpl(',
-            '_driver.updateEntry(',
-            '=>_state._updateFromPlayerMedia(noteId,fields);',
-            'Future<MinePopupResult> _updateFromPlayerMedia(',
-          ),
-        ]) {
+    final DartSource page = DartSource.files(videoFushiPageFiles());
+    for (final (String operation, String driverName) in <(String, String)>[
+      ('Mine', 'mineEntry'),
+      ('Update', 'updateEntry'),
+    ]) {
+      final String entry = 'Future<MinePopupResult> _on${operation}EntryImpl(';
       _expectBeforeFirstAwait(
         methodBody(src, entry),
-        forward,
+        '_driver.$driverName(',
         '$entry：必须在首个 await 之前把字段交给驱动',
       );
+      // 锁定本机驱动的实现，形参改名不影响守卫，漏传句柄或调换顺序仍会失败。
+      final MethodDeclaration driver =
+          page.declaration(driverName, owner: '_PlayerVideoPlaybackDriver')
+              as MethodDeclaration;
+      final List<FormalParameter> parameters = driver.parameters!.parameters;
+      expect(parameters, hasLength(2));
+      final String arguments = parameters
+          .map((FormalParameter parameter) {
+            final String name = parameter.name!.lexeme;
+            return parameter.isNamed ? '$name: $name' : name;
+          })
+          .join(', ');
+      final String impl =
+          '_${driverName.replaceFirst('Entry', 'FromPlayerMedia')}';
+      expect(driver.body.isAsynchronous, isFalse);
+      expect(driver.body, isA<ExpressionFunctionBody>());
+      final ExpressionFunctionBody forward =
+          driver.body as ExpressionFunctionBody;
       expect(
-        compactCode(maskComments(src)),
-        contains(driverCall),
-        reason: '本机播放器驱动必须直转（表达式体、无 await）到 $impl',
+        sameCode(forward.expression.toSource(), '_state.$impl($arguments)'),
+        isTrue,
+        reason: '本机播放器驱动必须同步原样转交所有参数到 $impl',
       );
-      final String signature = impl;
+      final String signature = 'Future<MinePopupResult> $impl(';
       final String body = methodBody(src, signature);
       _expectBeforeFirstAwait(
         body,
@@ -110,6 +121,7 @@ void main() {
     expect(enqueue, greaterThan(0));
     for (final String needle in <String>[
       'advancedSession?.lookupFrame',
+      '_snapshotMiningSubtitles(controller, stillFrameAtMs)',
       // 图片方式 / 不要音频 / 不要图片 / 打码统一经覆盖项解析口（与主机侧沉浸制卡同一个）。
       'resolveVideoMiningMediaChoice(',
       'advancedSession?.takeSnapshotCovering(',
@@ -121,6 +133,13 @@ void main() {
     final String compact = compactCode(maskComments(body));
     expect(compact, contains('omitAudio:omitAudio,'));
     expect(compact, contains('omitCover:omitCover,'));
+    expect(compact, contains('stillOverlay:overlay,'));
+    expect(
+      compact,
+      contains(
+        'controller.screenshot(includePlayerSubtitles:_prefs.videoMiningScreenshotSubtitles',
+      ),
+    );
     // 不要图片时不启动现场截图。
     expect(compact, contains('forceSubtitleStart||omitCover'));
     // 不再直接读设置值当图片方式（覆盖项会被绕开）。
@@ -130,15 +149,35 @@ void main() {
     );
   });
 
+  test('视频制卡静图仅在开启截图字幕时冻结并叠加相应帧的字幕', () {
+    final String snapshot = compactCode(
+      maskComments(
+        methodBody(src, 'MiningStillOverlay? _snapshotMiningSubtitles('),
+      ),
+    );
+    expect(
+      snapshot,
+      contains('if(!_prefs.videoMiningScreenshotSubtitles)returnnull;'),
+    );
+    expect(
+      snapshot,
+      contains(
+        '_composeSubtitleFrame(bytes,currentFrame?current:anchor,renderer,',
+      ),
+    );
+  });
+
   test('对话框打开时在任何 await 之前锁住查词画面', () {
     final String body = methodBody(
       src,
       'Future<AdvancedMiningSections> _buildAdvancedMiningSectionsImpl(',
     );
-    _expectBeforeFirstAwait(
-      body,
-      'controller.screenshot()',
-      '锁帧必须在任何试听之前（同步前缀里）启动',
+    _expectBeforeFirstAwait(body, '.screenshot(', '锁帧必须在任何试听之前（同步前缀里）启动');
+    expect(
+      compactCode(maskComments(body)),
+      contains(
+        'controller.screenshot(includePlayerSubtitles:_prefs.videoMiningScreenshotSubtitles',
+      ),
     );
     _expectBeforeFirstAwait(
       body,

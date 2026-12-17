@@ -440,6 +440,7 @@ class _LibraryCtlHandlers {
               ? row.title
               : displayTitleForBook(item: item, rawTitle: row.title),
           'rawTitle': row.title,
+          'bookUid': row.uid,
           if (row.author != null) 'author': row.author,
           'format': format.dbValue,
           if (item != null)
@@ -517,6 +518,9 @@ class _LibraryCtlHandlers {
   /// `everywhere` / `deleteFiles` / `deleteStatistics`（默认全不勾，与确认框一致）。
   Future<Object?> removeItem(CtlCall call) async {
     final LibraryCtlKey key = _parseKey(call);
+    if (call.optBool('ifUnread') == true && key.store != LibraryCtlStore.book) {
+      throw const CtlFailure.rejected('该条目不能仅凭未读标记移除，必须核对原始导入凭据');
+    }
     final DeleteDecision decision = DeleteDecision(
       scope: call.optBool('everywhere') == true
           ? DeleteScope.syncEverywhere
@@ -526,7 +530,13 @@ class _LibraryCtlHandlers {
     );
     switch (key.store) {
       case LibraryCtlStore.book:
-        return _removeBook(key, decision);
+        return _removeBook(
+          key,
+          decision,
+          ifUnread: call.optBool('ifUnread') == true,
+          ifImportedAt: call.optInt('ifImportedAt'),
+          ifBookUid: call.optString('ifBookUid'),
+        );
       case LibraryCtlStore.srt:
         return _removeSrtBook(key, decision);
       case LibraryCtlStore.video:
@@ -544,10 +554,26 @@ class _LibraryCtlHandlers {
   /// 书架 EPUB / PDF / 漫画卡「删除」（`_confirmDeleteEpub`）。
   Future<Object?> _removeBook(
     LibraryCtlKey key,
-    DeleteDecision decision,
-  ) async {
+    DeleteDecision decision, {
+    required bool ifUnread,
+    required int? ifImportedAt,
+    required String? ifBookUid,
+  }) async {
+    if (ifUnread &&
+        (decision.deleteLocalFiles ||
+            decision.deleteStatistics ||
+            decision.scope != DeleteScope.keepLocalOnly)) {
+      throw const CtlFailure.badRequest('条件撤销仅支持本机移出书架');
+    }
     final EpubBookRow? row = await _db.getEpubBook(key.id);
     if (row == null) throw CtlFailure.notFound('书架里没有 ${key.wire}');
+    if (ifUnread &&
+        ReaderFushiSource.instance.hasBookCustomization(
+          appModel: _app,
+          bookKey: key.id,
+        )) {
+      throw const CtlFailure.notFound('书籍名称或封面已自定义');
+    }
     if (decision.deleteLocalFiles) {
       // 先停止引用再销毁实体：正在播的就是这本时，句柄不放掉删除必然失败。
       await _app.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
@@ -557,11 +583,15 @@ class _LibraryCtlHandlers {
     final DeleteBookResult result = await ReaderFushiSource.instance.deleteBook(
       db: _db,
       bookKey: key.id,
+      ifUnread: ifUnread,
+      ifImportedAt: ifImportedAt,
+      ifBookUid: ifBookUid,
       thumbnailsDirectory: _app.thumbnailsDirectory,
       scope: decision.scope,
       deleteLocalFiles: decision.deleteLocalFiles,
       deleteStatistics: decision.deleteStatistics,
     );
+    if (result.superseded) throw const CtlFailure.notFound('书籍已变化');
     if (!result.deleted) {
       throw CtlFailure.conflict('删除失败：${result.failureReason ?? '原因未知'}');
     }
@@ -922,6 +952,7 @@ class _LibraryCtlHandlers {
     if (duplicate != 'skip' && duplicate != 'suffix') {
       throw const CtlFailure.badRequest('duplicate 只能是 skip 或 suffix');
     }
+    final List<Map<String, Object?>> createdJobs = <Map<String, Object?>>[];
     final LibraryCtlImporter importer = LibraryCtlImporter(
       db: _db,
       galgameRepo: _app.galgameRepo,
@@ -939,6 +970,11 @@ class _LibraryCtlHandlers {
               audioPaths: audioPaths,
               contentPath: contentPath,
               title: title,
+              onCreated: (job) => createdJobs.add(<String, Object?>{
+                'id': job.id,
+                'createdAt': job.createdAt,
+                'updatedAt': job.updatedAt,
+              }),
             )).id
           : null,
     );
@@ -952,6 +988,7 @@ class _LibraryCtlHandlers {
     );
     return <String, Object?>{
       if (anyFailure) 'ok': false,
+      if (createdJobs.isNotEmpty) 'createdJobs': createdJobs,
       'results': <Object?>[
         for (final LibraryCtlImportResult result in results) result.toJson(),
       ],

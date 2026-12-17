@@ -19,6 +19,7 @@ import 'package:fushi/src/mining/galgame_scrape_controller.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_adapter.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart';
+import 'package:fushi_engine/mining/metadata/galgame_scrape_snapshot.dart';
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/gal_ocr_line_source.dart';
@@ -111,7 +112,10 @@ class _FakeHost implements GameCtlHost {
   Map<String, String>? minedFields;
   String? minedSentence;
   GalHookMiningResult mineResult = const GalHookMiningResult(
-    outcome: MineOutcome(MineResult.success, noteId: 9),
+    outcome: MineOutcome(
+      MineResult.success,
+      note: AnkiNoteHandle(collection: 'test', noteId: 9),
+    ),
   );
 
   @override
@@ -208,7 +212,10 @@ class _FakeHost implements GameCtlHost {
   }
 
   @override
-  Future<bool> selectThread(TexthookerTextThread? thread) async {
+  Future<bool> selectThread(
+    TexthookerTextThread? thread, {
+    bool Function()? ifCurrent,
+  }) async {
     calls.add('select:${thread?.key}:${thread?.nativeThreadId}');
     return selectResult;
   }
@@ -236,9 +243,9 @@ class _FakeHost implements GameCtlHost {
     required String lineId,
     required Map<String, String> fields,
     required String sentence,
-    int? updateNoteId,
+    AnkiNoteHandle? updateNote,
   }) async {
-    calls.add('mine:$lineId:$updateNoteId');
+    calls.add('mine:$lineId:${updateNote?.collection}:${updateNote?.noteId}');
     minedFields = fields;
     minedSentence = sentence;
     return mineResult;
@@ -366,7 +373,11 @@ class _FakeHost implements GameCtlHost {
   int? lineVoiceSourcePtr(String lineId) => lineTrack[lineId];
 
   @override
-  Future<bool> setLineVoiceTrack(String lineId, int sourcePtr) async {
+  Future<bool> setLineVoiceTrack(
+    String lineId,
+    int sourcePtr, {
+    bool Function()? ifCurrent,
+  }) async {
     calls.add('lineTrack:$lineId:$sourcePtr');
     if (lineTrackResult) lineTrack[lineId] = sourcePtr;
     return lineTrackResult;
@@ -420,7 +431,10 @@ class _FakeHost implements GameCtlHost {
   }
 
   @override
-  Future<void> setLookupMode(GalLookupSurfaceMode mode) async {
+  Future<void> setLookupMode(
+    GalLookupSurfaceMode mode, {
+    bool Function()? ifCurrent,
+  }) async {
     calls.add('lookupMode:${mode.wireName}');
     update(attachedMode: mode);
   }
@@ -536,6 +550,7 @@ class _FakeHost implements GameCtlHost {
     String gameId,
     SourceCandidate candidate, {
     bool replaceExistingCover = true,
+    GalgameScrapeJournal? journal,
   }) async {
     applied = candidate;
     appliedReplaceCover = replaceExistingCover;
@@ -1264,15 +1279,21 @@ void main() {
                 _gameRoutes(host),
                 'POST',
                 '/api/admin/game/mine',
-                body: {'word': '猫', 'updateNoteId': 4},
+                body: {
+                  'word': '猫',
+                  'updateNoteId': 4,
+                  'updateNoteCollection': 'com.ichi2.anki',
+                },
               )
               as Map<String, Object?>;
-      expect(host.calls, <String>['mine:l2:4']);
+      // 覆盖目标是 id + 收藏成对的句柄（拍板台 pr5240a）。
+      expect(host.calls, <String>['mine:l2:com.ichi2.anki:4']);
       expect(host.minedSentence, '猫が好き');
       expect(host.minedFields!['sentence'], '猫が好き');
       expect(out['ok'], isTrue);
       expect(out['result'], 'success');
       expect(out['noteId'], 9);
+      expect(out['noteCollection'], 'test');
     });
 
     test('指定行不在会话 404；无台词 409；缺 word 400', () async {

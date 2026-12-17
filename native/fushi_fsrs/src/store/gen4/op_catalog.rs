@@ -161,6 +161,7 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("import_drafts").projecting(),
     op("change").projecting(),
     op("note_fields_if").projecting(),
+    op("revert_edits").projecting(),
     op("merge_notes").projecting(),
     op("sched").projecting(),
     op("deck_delete").projecting(),
@@ -171,6 +172,9 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("trust").projecting(),
     op("dedup").projecting().pulls(),
     op("digest_heal").projecting().pulls(),
+    // 查词事件（`cmd/lookups.rs`；新代才有的命令）：记一条是本机写命令，读是读快照。
+    op("lookup_record").projecting(),
+    op("lookup_read"),
     // 其余写
     op("device_info"),
     op("device_hint"),
@@ -231,6 +235,7 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("rotate"),
     op("location_sealed"),
     op("location_seal"),
+    op("location_rename"),
     op("digest"),
     // 移除位置（G8-7c，`cmd/sync.rs` `location_forget`；新代才有的命令）
     op("location_forget"),

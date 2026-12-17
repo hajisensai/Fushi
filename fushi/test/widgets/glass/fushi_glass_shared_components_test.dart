@@ -19,7 +19,8 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
 // 共享组件层「玻璃」设计系统分支的契约：
-// ① MD3 下树里没有任何 liquid_glass_widgets 组件（MD3 路径零回归）；
+// ① MD3 下树里没有任何 liquid_glass_widgets 组件（MD3 路径零回归）；内容层
+//    （列表行、设置分组）在 Fushi 设计下也是 Apple 实色实现，同样不是玻璃；
 // ② 玻璃下控件 / 浮层是 liquid 组件族、MD3 控件不出现；内容层（卡片、列表
 //    行、设置分组、分隔线）按 Apple 26 规则是实色，不是玻璃；
 // ③ 玻璃下焦点 + Enter 仍经同一条 ActivateIntent 链路激活；
@@ -33,14 +34,19 @@ void main() {
     glassDesign: glass,
   );
 
-  /// liquid_glass_widgets 的组件 / 渲染类型（按类名前缀）。GlassTheme 是挂在
-  /// app 根部的主题作用域，不是组件，排除在外。
+  /// liquid_glass_widgets 的组件 / 渲染类型（按类名前缀）。[FushiGlassScope]
+  /// 在 app 根部无论设计系统都挂的作用域（主题 GlassTheme、减弱动效 / 降低透明度
+  /// GlassAccessibilityScope）不渲染任何东西、不是组件，排除在外——它们按结构恒定
+  /// 原则在 MD3 下也必须在（见 FushiGlassScope 类注释）。
   final RegExp liquidType = RegExp(
     r'^(Glass|Liquid|AdaptiveGlass|AdaptiveLiquid|LightweightLiquid|InheritedLiquid)',
   );
+  const Set<Type> rootScopes = <Type>{GlassAccessibilityScope};
   Finder liquidWidgets() => find.byWidgetPredicate((Widget w) {
     final String name = w.runtimeType.toString();
-    return liquidType.hasMatch(name) && !name.startsWith('GlassTheme');
+    return liquidType.hasMatch(name) &&
+        !name.startsWith('GlassTheme') &&
+        !rootScopes.contains(w.runtimeType);
   });
 
   Widget host(ThemeData data, Widget child, {bool focusRoot = false}) {
@@ -172,6 +178,10 @@ void main() {
   ) async {
     await pumpGallery(tester, glass: false);
     expect(liquidWidgets(), findsNothing);
+    // 内容层（列表行 / 设置分组，`usesAppleContentLayer`）在 Fushi 设计下也是 Apple
+    // 实色实现（2026-12-15 用户），仍不是玻璃组件；控件层照旧是 MD3。
+    expect(find.byType(FushiAppleRow), findsWidgets);
+    expect(find.byType(FushiAppleGroupSurface), findsWidgets);
     // MD3 原控件照旧在。
     expect(find.byType(Switch), findsWidgets);
     expect(find.byType(Slider), findsOneWidget);

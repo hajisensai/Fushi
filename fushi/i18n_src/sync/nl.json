@@ -239,6 +239,7 @@
   "sync_peer_gap_dim_aggregate": "Statistics and favorites",
   "sync_peer_gap_dim_book_finish_marks": "Finished marks on books",
   "sync_peer_gap_dim_collections": "Collecties",
+  "sync_peer_gap_dim_deletion_receipts": "Deletions whose delivery could not be confirmed",
   "sync_peer_gap_dim_deletion_tombstones": "Verwijderingen op de host",
   "sync_peer_gap_dim_local_audio": "Lokale audio (alleen op weergavenaam gekoppeld)",
   "sync_peer_gap_dim_media_links": "Werkkoppelingen",

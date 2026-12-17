@@ -27,6 +27,10 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_bar_cluster.dart'
+    show FushiAppleBarCluster, kFushiAppleBarItemGap;
+import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
+    show fushiMastheadCompact;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -58,10 +62,15 @@ class HomeProfileChip extends StatefulWidget {
     required this.database,
     required this.onManageProfiles,
     required this.onSwitchProfile,
+    this.bare = false,
   });
 
   final double extent;
   final bool floating;
+
+  /// true = Apple 页头：胶囊画成与头像、其它动作同一种玻璃钮
+  /// （[FushiAppleBarCluster] 的同高玻璃胶囊），自己不再铺系统 fill 底。
+  final bool bare;
 
   /// 读配置列表 / 激活 id、听写入通知的库。
   final FushiDatabase database;
@@ -147,6 +156,7 @@ class _HomeProfileChipState extends State<HomeProfileChip>
     final String tooltip = t.home_profile_chip_tooltip(name: shown.name);
     final _ProfileChipSkin skin = _ProfileChipSkin.of(context);
     final (:Color fill, :Color onFill) = skin.colors(context);
+    final Color buttonFill = widget.bare ? const Color(0x00000000) : fill;
     final Widget content = SizedBox(
       height: extent,
       child: Padding(
@@ -192,7 +202,7 @@ class _HomeProfileChipState extends State<HomeProfileChip>
             return skin.button(
               context,
               onTap: open,
-              fill: fill,
+              fill: buttonFill,
               extent: extent,
               floating: widget.floating,
               child: content,
@@ -202,8 +212,15 @@ class _HomeProfileChipState extends State<HomeProfileChip>
       ),
     );
     return Padding(
-      padding: const EdgeInsetsDirectional.only(start: 8),
-      child: chip,
+      padding: EdgeInsetsDirectional.only(
+        start: widget.bare ? kFushiAppleBarItemGap : 8,
+      ),
+      child: widget.bare
+          ? FushiAppleBarCluster(
+              compact: fushiMastheadCompact(context),
+              items: <Widget>[chip],
+            )
+          : chip,
     );
   }
 
@@ -325,7 +342,9 @@ final class _ProfileChipMaterialSkin extends _ProfileChipSkin {
   }) {
     final Widget body = Material(
       shape: const StadiumBorder(),
-      color: fill,
+      // 页头大字里（非浮动）与其它动作同一套无底色钮，不铺 primaryContainer
+      // 实底（2026-12-15 用户：右上角一块大色块很突兀）；浮动工具栏里照旧。
+      color: floating ? fill : Colors.transparent,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         customBorder: const StadiumBorder(),

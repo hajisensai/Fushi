@@ -29,6 +29,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
 import 'package:fushi/src/srs/srs_card_media.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_remote_store_client.dart';
+import 'package:fushi/src/srs/srs_review_undo.dart';
 import 'package:fushi/src/sync/interconnect_host_client.dart'
     show InterconnectHostError;
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
@@ -97,6 +98,9 @@ class _Host {
 
   /// 作答请求「主机处理完、回包丢了」的次数（> 0 时下一次作答回包丢掉）。
   int dropAnswerResponses = 0;
+  String? offlineOp;
+  String? lostReplyOp;
+  Future<void> Function()? afterReset;
 
   /// 操作名 → 代替真实回包发回去的整个回包体（模拟不合契约的主机）。
   final Map<String, Map<String, Object?>> malformed =
@@ -138,6 +142,7 @@ class _Host {
         bodies.add(decoded);
         op = decoded['op'] as String?;
         ops.add(op!);
+        if (offlineOp == op) throw const SocketException('offline');
       } else {
         ops.add(path.substring(kSrsRemoteStoreV2PathPrefix.length));
       }
@@ -157,6 +162,10 @@ class _Host {
       final List<int> bytes = <int>[
         for (final List<int> chunk in await res.read().toList()) ...chunk,
       ];
+      if (op == 'resetCardWithReceipt') await afterReset?.call();
+      if (op != null && lostReplyOp == op) {
+        throw const SocketException('response lost');
+      }
       if (op == 'answerAndStudy' && dropAnswerResponses > 0) {
         dropAnswerResponses--;
         throw const SocketException('response lost');
@@ -895,6 +904,105 @@ void main() {
         expect(await hostStore.limitUnitLegacyDecks(), isEmpty);
       },
     );
+
+    test('重置回包前另一台设备评分，撤销只认自己的重置日志', () async {
+      final SrsRemoteStore remote = await host.remote();
+      final String card = (await remote.studyState(
+        remote.defaultDeckId,
+      ))!.next!;
+      late final String resetId;
+      late final String answerId;
+      host.afterReset = () async {
+        resetId = (await host.store.history(card)).lastEffective!.id;
+        answerId = (await host.store.answer(card, 3)).id;
+      };
+      final String? receipt = await remote.resetCard(card);
+      expect(receipt, resetId);
+      expect(receipt, isNot(answerId));
+      final SrsReviewUndoStack stack = SrsReviewUndoStack.of(remote)
+        ..push(SrsReviewUndoStep(cardId: card, logId: receipt!));
+      expect((await stack.undoLast())!.blocked, isTrue);
+      expect(stack.isEmpty, isTrue);
+      expect((await host.store.history(card)).lastEffective!.id, answerId);
+    });
+
+    for (final bool lostReply in <bool>[false, true]) {
+      test('撤销第二张时${lostReply ? "回包丢失" : "断网"}，重试只撤一次，第一张不动', () async {
+        final SrsRemoteStore remote = await host.remote();
+        final SrsReviewUndoStack stack = SrsReviewUndoStack.of(remote);
+        Future<String> answerNext() async {
+          final String card = (await remote.studyState(
+            remote.defaultDeckId,
+          ))!.next!;
+          await remote.cardDetail(card);
+          final SrsAnswerOutcome out = await remote.answerAndStudy(card, 4);
+          stack.push(SrsReviewUndoStep(cardId: card, logId: out.log.id));
+          return card;
+        }
+
+        final String a = await answerNext();
+        final String b = await answerNext();
+        expect(a, isNot(b));
+        if (lostReply) {
+          host.lostReplyOp = 'undo';
+        } else {
+          host.offlineOp = 'undo';
+        }
+        await expectLater(
+          stack.undoLast(),
+          throwsA(isA<InterconnectHostError>()),
+        );
+        expect(stack.length, 2);
+        expect(stack.latest!.cardId, b);
+        expect((await host.store.history(b)).lastEffective == null, lostReply);
+        host.offlineOp = null;
+        host.lostReplyOp = null;
+        expect((await stack.undoLast())!.blocked, isFalse);
+        final List<Object?> ids = <Object?>[
+          for (final Map<String, Object?> body in host.bodies)
+            if (body['op'] == 'undo') body['request'],
+        ];
+        expect(ids, hasLength(3));
+        expect(ids.toSet(), hasLength(1));
+        expect(ids.first, isNotNull);
+        expect((await host.store.history(a)).lastEffective, isNotNull);
+        final SrsCardHistory history = await host.store.history(b);
+        expect(history.lastEffective, isNull);
+        expect(history.all, hasLength(2));
+        // 写入确认之后的出卡失败不应让已消费的凭据复活。
+        host.offlineOp = 'cardDetail';
+        await expectLater(
+          remote.cardDetail(b),
+          throwsA(isA<InterconnectHostError>()),
+        );
+        expect(stack.length, 1);
+        expect(stack.latest!.cardId, a);
+      });
+    }
+
+    test('撤销编辑丢回包，重试拿到原写入结果，不能当成字段已被覆盖', () async {
+      final SrsRemoteStore remote = await host.remote();
+      final String card = (await remote.studyState(
+        remote.defaultDeckId,
+      ))!.next!;
+      final SrsEditUndo edits = await remote.editFieldsUndoable(
+        <SrsFieldChange>[
+          SrsFieldChange(SrsEntityKind.card, card, SrsFieldKeys.flag, 3),
+        ],
+      );
+      final SrsReviewUndoStack stack = SrsReviewUndoStack.of(remote)
+        ..push(SrsReviewUndoStep(cardId: card, edits: edits));
+      host.lostReplyOp = 'revertEdits';
+      await expectLater(
+        stack.undoLast(),
+        throwsA(isA<InterconnectHostError>()),
+      );
+      expect(stack.length, 1);
+      host.lostReplyOp = null;
+      expect((await stack.undoLast())!.kept, 0);
+      expect(stack.isEmpty, isTrue);
+      expect((await host.store.cardRow(card))!.flag, 0);
+    });
 
     test('回包丢了用同一请求 id 重发：只记一条日志', () async {
       final SrsRemoteStore remote = await host.remote();

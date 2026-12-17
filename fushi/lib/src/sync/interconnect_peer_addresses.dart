@@ -200,10 +200,15 @@ typedef InterconnectAddressProbe =
 /// 随后的请求就把本机 token 用 Basic 发了过去。
 Future<bool> defaultInterconnectAddressProbe(
   FushiClientUrl candidate,
-  String? expectedHostId,
-) async {
+  String? expectedHostId, {
+  void Function()? onUnreachable,
+}) async {
   final InterconnectAddressProbe? override = _probeOverride;
-  if (override != null) return override(candidate, expectedHostId);
+  if (override != null) {
+    final bool ok = await override(candidate, expectedHostId);
+    if (!ok) onUnreachable?.call();
+    return ok;
+  }
   final Uri? uri = Uri.tryParse(candidate.url);
   if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
     return false;
@@ -218,6 +223,10 @@ Future<bool> defaultInterconnectAddressProbe(
   if (result == null) {
     // 签名只取分型（+ 状态码），不取异常原文：原文里可能带每次都不同的本地端口，
     // 用它判「同一失败」会让状态切换判定失效。原文照样写进那一条诊断。
+    if (outcome.failure == FushiPingFailure.timeout ||
+        outcome.failure == FushiPingFailure.unreachable) {
+      onUnreachable?.call();
+    }
     final int? code = outcome.statusCode;
     noteInterconnectAddressProbe(
       candidate.url,

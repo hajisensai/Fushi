@@ -6,21 +6,12 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v148：新表 `music_remote_tracks`（只能串流的远程曲目加入音乐库 / 本地歌单，反馈
 /// 0tRY-D2JgG）。纯新增：升级建表、不碰存量歌单；建过的库幂等跳过。另钉死本地歌单读写
 /// API（此前 `music_playlist_entries` 没有任何写路径）与远程曲目的入库 / 移出语义。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   bool hasTable(sqlite.Database raw) => raw
       .select(
         "SELECT name FROM sqlite_master WHERE type='table' "
@@ -52,7 +43,7 @@ void main() {
       'musremotev148',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('DROP TABLE music_remote_tracks');
@@ -96,12 +87,9 @@ void main() {
       'musremotev148idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
-    final FushiDatabase seeded = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase seeded = openThroughV182(path);
     await seeded.addMusicRemoteTrackToLibrary(yt('bbbbbbbbbbb'), at: 7);
     await seeded.close();
 

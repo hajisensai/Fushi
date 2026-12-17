@@ -8,12 +8,11 @@ import 'package:fushi/src/ops/op_context.dart';
 /// 通用撤销形态与可用性谓词。只拼现有实现，不写业务逻辑（spec §4）。
 ///
 /// 调别的操作有两条路：已迁到 [OpSpec] 的用 [invoke]（按声明对象找，参数照声明校验）；
-/// 还在旧路径上的域只能用字符串引用（[callRoute] / [route] / [readBackUndo] /
+/// 还在旧路径上的域只能用字符串引用（[callRoute] / [route] /
 /// [readListField]，按 `METHOD pattern` 找）。字符串引用由
 /// `fushi/test/ops/op_catalog_ratchet_guard_test.dart` 卡住：每个文件的引用处数只减
 /// 不增（基线 `test/ops/goldens/op_legacy_surface.json`），且不许出现已迁操作的路由
-/// 模式。目标已迁到 [OpSpec] 的字符串引用在 [route] 里抛错；其中声明式的
-/// （[readBackUndo] 的读 / 写路由）在组目录时就查，不等到执行撤销那一刻。
+/// 模式。目标已迁到 [OpSpec] 的字符串引用在 [route] 里抛错。
 class OpDescribeKit {
   /// [routes] 可以后给（[attach]）：[OpSpec] 来路的操作要先拿到 kit 才能构造，
   /// 路由表由它们派生。撤销 / 组合闭包都是执行时才查表。
@@ -24,13 +23,8 @@ class OpDescribeKit {
   final OpContext context;
   Map<String, CtlRoute> _routes = const <String, CtlRoute>{};
   Map<OpSpec, FushiOp> _ops = Map<OpSpec, FushiOp>.identity();
-  bool _attached = false;
 
-  /// 路由表装上之前声明的字符串引用，装上时一并查。
-  final List<(String, String)> _pendingRefs = <(String, String)>[];
-
-  /// 装上整张路由表（含 [OpSpec] 派生的路由）。之前声明的字符串引用
-  /// （[readBackUndo]）当场查：路由不存在或已迁到 [OpSpec] 就抛 [StateError]。
+  /// 装上整张路由表（含 [OpSpec] 派生的路由）。
   void attach(List<CtlRoute> routes) {
     _routes = <String, CtlRoute>{
       for (final CtlRoute route in routes)
@@ -41,20 +35,6 @@ class OpDescribeKit {
         for (final CtlRoute route in routes)
           if (route.op case final FushiOp op) op.decl: op,
       });
-    _attached = true;
-    for (final (String method, String pattern) in _pendingRefs) {
-      route(method, pattern);
-    }
-    _pendingRefs.clear();
-  }
-
-  /// 声明一处字符串引用：路由表已装上就当场查，否则记下等 [attach]。
-  void _declareRouteRef(String method, String pattern) {
-    if (_attached) {
-      route(method, pattern);
-    } else {
-      _pendingRefs.add((method, pattern));
-    }
   }
 
   /// 调另一个已迁到 [OpSpec] 的操作（撤销、组合）：按声明对象找；[pathArgs] 代入
@@ -103,111 +83,43 @@ class OpDescribeKit {
     );
   }
 
-  /// 通用快照撤销：执行前 [read] 旧值，撤销时 [write] 写回。撤销前再读一次：
-  /// 当前值已不是这次执行的结果（[newValue]，之后被手动改过）就报 superseded、
-  /// 不覆盖用户的修改（spec §5.3）。[read] / [write] 拿到的是本次调用的路径参数。
-  ///
-  /// [linked]：这次写入会顺带改掉的其他条目（同一组读写路由，各自的路径参数）。
-  /// 执行前一并快照；撤销时本项写回后，把**当前值与快照不同**的联动条目逐个写回
-  /// （没被改动、或之后已被手动改回的不碰）。联动条目写回失败报 partial。
+  /// 只在正向执行时读取一次前态。撤销时把旧值与操作结果一起交给后端原子比较写入。
+  /// 额外凭据（例如版本号）随快照持久化，不允许覆盖 params、old 或 new。
   OpUndo snapshotUndo({
+    required Set<String> ownedFields,
+    required ConditionalRestore restore,
     required Future<Object?> Function(Map<String, String> params) read,
-    required Future<void> Function(Map<String, String> params, Object? old)
-    write,
     required Object? Function(CtlCall call, Object? result) newValue,
-    List<Map<String, String>> Function(Map<String, String> params)? linked,
+    OpUndoAroundRun? aroundRun,
+    Future<Map<String, Object?>> Function(CtlCall call)? captureExtra,
+    Map<String, Object?> Function(
+      CtlCall call,
+      Map<String, Object?> before,
+      Object? result,
+    )?
+    recordExtra,
   }) => OpUndo(
+    ownedFields: ownedFields,
+    restore: restore,
+    aroundRun: aroundRun,
     capture: (CtlCall call) async => <String, Object?>{
+      if (captureExtra != null) ...await captureExtra(call),
       'params': call.params,
       'old': await read(call.params),
-      if (linked != null)
-        'linked': <Map<String, Object?>>[
-          for (final Map<String, String> params in linked(call.params))
-            <String, Object?>{'params': params, 'old': await read(params)},
-        ],
     },
     record: (CtlCall call, Map<String, Object?> before, Object? result) {
       final Object? after = newValue(call, result);
       return OpUndoRecord(
-        payload: <String, Object?>{...before, 'new': after},
+        payload: <String, Object?>{
+          if (recordExtra != null) ...recordExtra(call, before, result),
+          ...before,
+          'new': after,
+        },
         before: _display(before['old']),
         after: _display(after),
       );
     },
-    revert: (Map<String, Object?> payload) async {
-      final Map<String, String> params = _stringMap(payload['params']);
-      try {
-        if (!sameJson(await read(params), payload['new'])) {
-          return const OpUndoOutcome.superseded();
-        }
-        await write(params, payload['old']);
-      } on CtlFailure catch (failure) {
-        return OpUndoOutcome.failed(failure.message ?? failure.code);
-      }
-      final List<String> failed = <String>[];
-      for (final Object? snapshot
-          in payload['linked'] as List? ?? const <Object?>[]) {
-        if (snapshot is! Map) continue;
-        final Map<String, String> linkedParams = _stringMap(snapshot['params']);
-        try {
-          if (sameJson(await read(linkedParams), snapshot['old'])) continue;
-          await write(linkedParams, snapshot['old']);
-        } on CtlFailure catch (failure) {
-          failed.add(
-            '${linkedParams.values.join('/')}: '
-            '${failure.message ?? failure.code}',
-          );
-        }
-      }
-      if (failed.isNotEmpty) return OpUndoOutcome.partial(failed.join('; '));
-      return const OpUndoOutcome.done();
-    },
   );
-
-  static Map<String, String> _stringMap(Object? raw) => <String, String>{
-    for (final MapEntry<Object?, Object?> e
-        in (raw as Map? ?? const <Object?, Object?>{}).entries)
-      '${e.key}': '${e.value}',
-  };
-
-  /// [snapshotUndo] 的常见形态：读路由与写路由共用同一组路径参数，值都在应答的
-  /// [field] 字段里；写路由把值放进 body 的 [writeField]（默认同 [field]）。
-  OpUndo readBackUndo({
-    required String readMethod,
-    required String readPattern,
-    required String writeMethod,
-    required String writePattern,
-    String field = 'value',
-    String? writeField,
-    Map<String, Object?> extraWriteBody = const <String, Object?>{},
-    List<Map<String, String>> Function(Map<String, String> params)? linked,
-  }) {
-    _declareRouteRef(readMethod, readPattern);
-    _declareRouteRef(writeMethod, writePattern);
-    return snapshotUndo(
-      linked: linked,
-      read: (Map<String, String> params) async {
-        final Object? current = await callRoute(
-          readMethod,
-          readPattern,
-          params: params,
-        );
-        return current is Map ? current[field] : null;
-      },
-      write: (Map<String, String> params, Object? old) async {
-        await callRoute(
-          writeMethod,
-          writePattern,
-          params: params,
-          body: <String, Object?>{...extraWriteBody, writeField ?? field: old},
-        );
-      },
-      newValue: (CtlCall call, Object? result) =>
-          result is Map && result.containsKey(field)
-          ? result[field]
-          : call.body[writeField ?? field],
-    );
-  }
 
   /// 从列表路由（`{listKey: [{idField: …, field: …}]}`）里读一项的一个字段。
   Future<Object?> readListField({
@@ -227,33 +139,23 @@ class OpDescribeKit {
     throw CtlFailure.notFound('$id 已不存在');
   }
 
-  /// 撤销 = 调一条「反向」路由（安装 ↔ 卸载、启用 ↔ 停用、入队 ↔ 取消）。
-  /// [payloadOf] 从执行参数与结果里拼出撤销要的数据（如扩展 id、任务 id），
-  /// [inverse] 用它调反向路由。
-  OpUndo inverseRouteUndo({
-    required Map<String, Object?> Function(CtlCall call, Object? result)
-    payloadOf,
-    required Future<Object?> Function(Map<String, Object?> payload) inverse,
-    String? Function(Map<String, Object?> payload)? describe,
-  }) => OpUndo(
-    record: (CtlCall call, Map<String, Object?> before, Object? result) {
-      final Map<String, Object?> payload = payloadOf(call, result);
-      return OpUndoRecord(payload: payload, after: describe?.call(payload));
-    },
-    revert: (Map<String, Object?> payload) async {
-      try {
-        await inverse(payload);
-        return const OpUndoOutcome.done();
-      } on CtlFailure catch (failure) {
-        return failure.status == 404
-            ? OpUndoOutcome.superseded(failure.message)
-            : OpUndoOutcome.failed(failure.message ?? failure.code);
+  /// 按 JSON 值比较，映射不比较键的插入顺序，字符串不能冒充数字或 null。
+  static bool sameJson(Object? a, Object? b) {
+    if (a is Map && b is Map) {
+      return a.length == b.length &&
+          a.keys.every(
+            (Object? key) => b.containsKey(key) && sameJson(a[key], b[key]),
+          );
+    }
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (int i = 0; i < a.length; i++) {
+        if (!sameJson(a[i], b[i])) return false;
       }
-    },
-  );
-
-  static bool sameJson(Object? a, Object? b) =>
-      jsonEncode(a) == jsonEncode(b) || '$a' == '$b';
+      return true;
+    }
+    return a == b;
+  }
 
   static String? _display(Object? value) {
     if (value == null) return null;

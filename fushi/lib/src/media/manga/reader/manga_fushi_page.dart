@@ -126,6 +126,16 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/pages/base_source_page.dart';
+import 'package:fushi/src/media/favorites/favorite_lookup_context.dart'
+    show leadingHeadwordOf;
+import 'package:fushi/src/media/manga/reader/page/manga_sentence_favorite.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
+    show
+        DictionaryPopupToolGroup,
+        dictionaryPopupTopActionConstraints,
+        kDictionaryPopupTopActionIconSize;
+import 'package:fushi/src/utils/components/fushi_icon_button.dart'
+    show FushiIconButton;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart'
     show DictionaryPopupInputSpec, dictionaryPopupInputSpecArrowPageTurn;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
@@ -138,6 +148,7 @@ import 'package:fushi/src/stats/study_clock_run_gate.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart'
     show MethodChannelSystemOcr, SystemOcrModelSetup;
@@ -149,6 +160,7 @@ import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/media/video/video_exit_flush.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart';
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 正文 WebView 的 `preventGestureDelay`：iOS 上触摸直接进 WKWebView，不经 Flutter
 /// 手势竞技场延后投递（反馈 P2jQzOBBag，原因见 `_buildWebViewSurface`）。页内 JS
@@ -266,6 +278,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   ModuleId? get lookupHostModule => ModuleId.manga;
+
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.reader;
 
   /// 查词弹窗开着时 barrier 上的点按 / 悬停转发到 WebView 覆盖层，见
   /// [MangaBarrierForwarder]。
@@ -1928,8 +1943,64 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   // ── 查词（L7）────────────────────────────────────────────────────────
 
+  MangaSentenceFavorite? _lookupFavorite;
+  Future<bool?>? _lookupFavoriteStatus;
+
+  /// 根弹窗顶栏的句子收藏与词条旁的单词收藏各用自己的身份。
+  @override
+  Widget? buildPopupAudioControls() {
+    final MangaSentenceFavorite? target = _lookupFavorite;
+    if (target == null) return null;
+    return FutureBuilder<bool?>(
+      key: ObjectKey(target),
+      future: _lookupFavoriteStatus,
+      builder: (BuildContext context, AsyncSnapshot<bool?> snapshot) {
+        if (snapshot.connectionState == ConnectionState.done &&
+            !snapshot.hasData) {
+          return const SizedBox.shrink();
+        }
+        final bool saved = snapshot.data ?? false;
+        return FittedBox(
+          fit: BoxFit.scaleDown,
+          child: DictionaryPopupToolGroup(
+            children: <Widget>[
+              FushiIconButton(
+                icon: FushiIcons.resolve(FushiIcons.star, filled: saved),
+                tooltip: saved
+                    ? t.video_remote_control_unfavorite
+                    : t.widget_activity_favorite_sentence,
+                size: kDictionaryPopupTopActionIconSize,
+                enabledColor: saved
+                    ? Theme.of(context).colorScheme.primary
+                    : null,
+                constraints: dictionaryPopupTopActionConstraints(),
+                padding: EdgeInsets.zero,
+                enabled: snapshot.connectionState == ConnectionState.done,
+                onTap: () async {
+                  final bool changed = await target.apply(
+                    appModel.database,
+                    save: !saved,
+                    headword: leadingHeadwordOf(rootLookupResult),
+                  );
+                  if (!mounted ||
+                      !identical(target, _lookupFavorite) ||
+                      !changed) {
+                    return;
+                  }
+                  setState(() {
+                    _lookupFavoriteStatus = Future<bool>.value(!saved);
+                  });
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   /// 处理 OCR 文字命中后的选词 payload：查词与制卡上下文由
-  /// [MangaLookupMiningController.processSelection] 处理，这里只接手柄查词模式。
+  /// [MangaLookupMiningController.processSelection] 处理，这里冻结漫画收藏出处并接手柄查词模式。
   ///
   /// [controllerLookup] 是手柄查词模式盖在 payload 上的令牌（点按 / 悬停为 null）：
   /// 认领到对应请求时，查询词截到它的右端上限，查完把高亮长度（无结果 / 去了副屏
@@ -1941,6 +2012,13 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
     final MangaControllerLookupRequest? request = _controllerLookup.takeRequest(
       controllerLookup,
     );
+    if (mounted && data.text.isNotEmpty) {
+      _lookupFavorite = _pageActions.favoriteAt(
+        data.mangaPageIndex,
+        data.mangaSentenceGroup,
+      );
+      _lookupFavoriteStatus = _lookupFavorite?.readStatus(appModel.database);
+    }
     int matched = 0;
     try {
       matched = await _lookup.processSelection(
@@ -1974,9 +2052,9 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   Future<MinePopupResult> onUpdateFromPopup(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => _lookup.mine(fields, overwriteNoteId: noteId);
+  ) => _lookup.mine(fields, overwriteNote: note);
 
   // ── MangaLookupMiningHost ────────────────────────────────────────────
 
@@ -2027,7 +2105,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   Size get lookupHostScreenSize => MediaQuery.of(context).size;
 
   @override
-  double get lookupHostChromeTopInset => _chrome.topInset(context);
+  RenderBox? get mangaViewport => _barrier.viewport;
 
   @override
   InAppWebViewController? get lookupHostWebView => _controller;
@@ -2173,10 +2251,7 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
         // （[_backgroundCssValue]），否则正文边界会切出一条色差带。
         backgroundColor: _settings.backgroundColor(context),
         resizeToAvoidBottomInset: false,
-        // 屏幕尺寸 Stack：WebView 以 scale 1.0、inset 0 渲染，buildDictionary() 是
-        // 全出血 sibling，calcPopupPosition 才能把 JS getClientRects 视口坐标直接
-        // 当屏幕坐标（弹窗坐标契约）。buildDictionary() 绝不嵌进有 padding/偏移/
-        // 滚动的子树。
+        // 词典弹层保持屏幕方向，JS 视口坐标经 mangaViewport 映射到屏幕。
         // 键盘兜底必须包住正文、chrome 和词典弹层。旧结构只包正文 WebView，
         // 词典 WebView 获得焦点后变成 sibling，左右键/Escape 不再经过本处理器。
         //
@@ -2209,26 +2284,24 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
               child: Stack(
                 fit: StackFit.expand,
                 children: <Widget>[
-                  // 固定态顶栏让位：WebView 顶部下移，JS 视口坐标经
-                  // [_chrome.topInset(context)] 换算回屏幕坐标（选区 / 右键菜单两处）。
+                  // 旋转整个阅读视口。原生滚动、点击区和卷页覆盖共用同一局部坐标系。
                   Positioned.fill(
                     top: _chrome.topInset(context),
                     bottom: _chrome.bottomInset(
                       context,
                       contentReady: _chromeContentReady,
                     ),
-                    child: _buildBody(),
-                  ),
-                  // 卷页覆盖层（与 WebView 同框，不吃指针）。
-                  if (_curl.enabled)
-                    Positioned.fill(
-                      top: _chrome.topInset(context),
-                      bottom: _chrome.bottomInset(
-                        context,
-                        contentReady: _chromeContentReady,
+                    child: RotatedBox(
+                      quarterTurns: _settings.preferences.pageQuarterTurns,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: <Widget>[
+                          _buildBody(),
+                          if (_curl.enabled) _curl.buildOverlay(),
+                        ],
                       ),
-                      child: _curl.buildOverlay(),
                     ),
+                  ),
                   // 全局悬浮球的场景按钮（零尺寸，见 [MangaFloatingBallSceneView]）。
                   Positioned(
                     left: 0,
@@ -2611,10 +2684,16 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
   int get pageActionsHostZoomPercent => _settings.zoomPercent;
 
   @override
-  double get pageActionsHostWebViewTopInset => _chrome.topInset(context);
+  EpubBookRow? get pageActionsHostBookRow => _bookRow;
 
   @override
-  EpubBookRow? get pageActionsHostBookRow => _bookRow;
+  bool get pageActionsHostSwitchingChapter => _nav.switchingChapter;
+
+  @override
+  String? get pageActionsHostChapterKey => _loader.shelfChapterKey;
+
+  @override
+  String get pageActionsHostChapterName => _loader.chapterTitle;
 
   @override
   Future<File?> pageActionsHostPageFileAt(int pageIndex) =>

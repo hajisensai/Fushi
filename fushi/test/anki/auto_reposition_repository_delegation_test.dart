@@ -59,6 +59,14 @@ List<File> _dartFiles(Directory root) => root
     )
     .toList();
 
+/// `Object` 自带的成员：不是 [BaseAnkiRepository] 的契约，装饰器不必委派。
+const Set<String> _objectMembers = <String>{
+  'toString',
+  'hashCode',
+  'noSuchMethod',
+  'runtimeType',
+};
+
 void main() {
   // 测试的工作目录是 `fushi/`。
   final Directory packagesDir = Directory(p.join('..', 'packages'));
@@ -114,9 +122,11 @@ void main() {
       reason: '只扫到 $backendCount 个后端实现，扫描根可能不对',
     );
 
-    // 只关心基类里真实存在的成员：后端自己的私有辅助方法不算。
+    // 只关心基类里真实存在的成员：后端自己的私有辅助方法不算。Object 自带的成员
+    // （同文件里别的类的 toString 等）不是仓库契约，基类源码里出现对它的调用也不算。
     final String baseSource = baseFile.readAsStringSync();
     final Set<String> required = backendOverrides
+        .where((String n) => !_objectMembers.contains(n))
         .where((String n) => RegExp('\\b$n\\s*[({=;]').hasMatch(baseSource))
         .toSet();
 

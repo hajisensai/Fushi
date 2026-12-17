@@ -15,6 +15,7 @@ import 'package:fushi/src/anki/mined_card_undo.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
+import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -344,6 +345,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 // Re-export so existing references to `CaretSurface` via the reader page,
 // and the source-scan guards that read this file, still resolve the enum
@@ -1316,14 +1318,14 @@ String readerColorToCssRgba(Color c, {double? alphaOverride}) {
 /// - [charCounts]：每章字符数（`_chapterCharCounts`）。
 /// - 找最后一个起始累积 `<= globalOffset` 的章作为目标章；用 `(offset - 章起始)
 ///   / 章长` 得章内进度，章长为 0 时进度 0；进度 clamp 到 [0,1]。
-/// 与旧内联实现逐字节一致：空表返回 (0, 0)（调用壳另行处理空表早退）。
+/// 精确跳转直接用章内偏移，分数只作为兼容锚。空表由调用侧提前返回。
 ChapterProgressTarget resolveChapterProgressForGlobalOffset(
   List<int> cumulativeChars,
   List<int> charCounts,
   int globalOffset,
 ) {
   if (cumulativeChars.isEmpty) {
-    return const ChapterProgressTarget(chapter: 0, progress: 0.0);
+    return const ChapterProgressTarget(chapter: 0, offset: 0, chapterLength: 0);
   }
   int targetChapter = 0;
   for (int i = 0; i < cumulativeChars.length; i++) {
@@ -1335,21 +1337,29 @@ ChapterProgressTarget resolveChapterProgressForGlobalOffset(
   }
   final int chapterStart = cumulativeChars[targetChapter];
   final int chapterLen = charCounts[targetChapter];
-  final double progress = chapterLen > 0
-      ? (globalOffset - chapterStart) / chapterLen
-      : 0;
   return ChapterProgressTarget(
     chapter: targetChapter,
-    progress: progress.clamp(0.0, 1.0),
+    offset: (globalOffset - chapterStart).clamp(0, chapterLen),
+    chapterLength: chapterLen,
   );
 }
 
-/// [resolveChapterProgressForGlobalOffset] 的结果：目标章节索引 + 已 clamp 到
-/// [0,1] 的章内进度。
+/// 全书字数跳转的章内落点。以整数为真值，避免长段落内的精确位置丢失。
 class ChapterProgressTarget {
-  const ChapterProgressTarget({required this.chapter, required this.progress});
+  const ChapterProgressTarget({
+    required this.chapter,
+    required this.offset,
+    required this.chapterLength,
+  });
   final int chapter;
-  final double progress;
+  final int offset;
+  final int chapterLength;
+
+  double get progress => chapterLength > 0 ? offset / chapterLength : 0.0;
+
+  /// 总字数位置是末字之后（可能还有尾图），没有对应字符；无文字的章也只走分数。
+  /// 其他位置一律走字符锚，不能把末尾 1% 当成后退跨章的「章末」。
+  int? get charOffset => offset < chapterLength ? offset : null;
 }
 
 /// 收藏句列表「阅读位置百分比」：由 (章节索引, 章内绝对可匹配字符偏移) 求全书进度分数
@@ -1559,6 +1569,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
 
   @override
   ModuleId? get lookupHostModule => ModuleId.books;
+
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.reader;
 
   /// 开书会话：书与解压根、uid、在线取章 / 缺图 / 字数换表、进度仓写口、Kavita、
   /// 同合集卷、配对封面、双页拼合表、内容语言、目录缓存的唯一持有者（G6）。
@@ -4613,6 +4626,7 @@ $liveConfigJs
     final parsed = ReaderSelectionScripts.surroundingSentencesFromResult(raw);
     MiningDraftSentence toEntry(SurroundingSentence s) => MiningDraftSentence(
       sentence: s.sentence,
+      rubySpans: s.sentenceRubySpans,
       audioRange: _sentenceAudioRangeFor(
         sentence: s.sentence,
         normOffset: s.normOffset,
@@ -4770,12 +4784,12 @@ $liveConfigJs
 
   @override
   Future<MinePopupResult> onUpdateFromPopup(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) {
     // TODO-644 / BUG-357：覆盖同样经制卡串行队列，与制卡共用同一条队列尾（两者都读
     // 同一组共享成员），避免「连制 + 覆盖」交错。
-    return _mining.enqueueMining(() => _onUpdateFromPopupInner(noteId, fields));
+    return _mining.enqueueMining(() => _onUpdateFromPopupInner(note, fields));
   }
 
   /// 本页键盘焦点的单一所有者：所有「把焦点收回正文 [_focusNode]」的回收都走它，

@@ -63,6 +63,7 @@ public enum WebViewChannelDelegateMethods {
   zoomIn,
   zoomOut,
   clearFocus,
+  moveFocusIntoWebView,
   setContextMenu,
   requestFocusNodeHref,
   requestImageRef,

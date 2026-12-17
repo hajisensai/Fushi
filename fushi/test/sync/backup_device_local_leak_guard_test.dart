@@ -11,6 +11,9 @@ import 'package:fushi/src/sync/backup_merge/backup_merge_engine.dart';
 /// source: `_deviceLocalTables` must list both tables plus the Mihon runtime and
 /// v78 durable-download state tables, and `_stripCredentials` must delete every
 /// device-local table in FK-safe child-first order.
+/// `_stripCredentials` 的声明头。
+const String _stripCredentialsDecl = 'static Future<void> _stripCredentials(';
+
 void main() {
   test('_stripCredentials wipes the device-local pairing/baseline tables', () {
     final File f = File('lib/src/sync/backup_service.dart');
@@ -95,7 +98,8 @@ void main() {
 
     // _stripCredentials must iterate the device-local tables and DELETE them,
     // so the export copy carries neither the token nor the baselines.
-    final int stripStart = s.indexOf('_stripCredentials(String dbDirectory)');
+    // 锚在声明头上（不带形参表：签名加参数不该让守卫失明）。
+    final int stripStart = s.indexOf(_stripCredentialsDecl);
     expect(stripStart, greaterThan(-1), reason: '_stripCredentials must exist');
     // 命名统一后备份内部子步骤 restore* → reapply*/strip*：锚到下一个 static
     // 方法声明即可，不与具体后继方法名耦合。
@@ -168,7 +172,8 @@ void main() {
       );
     }
 
-    final int stripStart = s.indexOf('_stripCredentials(String dbDirectory)');
+    final int stripStart = s.indexOf(_stripCredentialsDecl);
+    expect(stripStart, greaterThan(-1), reason: '_stripCredentials must exist');
     final String stripBody = s.substring(
       stripStart,
       s.indexOf('static Future<void> _strip', stripStart + 1),

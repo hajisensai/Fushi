@@ -33,6 +33,9 @@ import 'package:fushi/src/media/video/metadata/video_local_index_rebuild.dart';
 /// [kind]（`book` / `video` / `manga` / `music` 等登记种类）由**当前打开的页面**决定，不从文件内容猜；唯一例外是视频来源里扫到的
 /// 纯音频交给音乐库（`music_audio_intake.dart`，反馈 QAondMh4M5），那里登记 `music`。
 ///
+/// [locked] 只适用于音乐。调用方须先完成解锁验证。新来源先原子登记保护再扫描，
+/// 已有来源则补齐当前所有专辑的保护。
+///
 /// [recursive]：来源行的「含子文件夹」。拖放 / 来源页默认递归；音乐库收视频来源里的
 /// 纯音频时，目录的子树里有视频就只收这一层（见 `music_audio_roots.dart`）。
 ///
@@ -57,8 +60,12 @@ Future<AddLocalFolderResult> addLocalFolderAsSource({
   String videoGroupingMode = 'series',
   String? bookmark,
   bool recursive = true,
+  bool locked = false,
   int? autoOwnerSourceId,
 }) async {
+  if (locked && kind != SourceLibraryKind.music) {
+    throw ArgumentError.value(kind, 'kind');
+  }
   final String norm = normalizeSourceRootPath(path, transport: 'local');
   // 同一个来源页里列出的全部种类（书库 = 书 + 有声书文件夹）一起去重、一起排序：与来源页
   // `MediaSourcesViewState.addLocalFolder` 同一口径（[sourceKindsListedWith]）。
@@ -78,6 +85,7 @@ Future<AddLocalFolderResult> addLocalFolderAsSource({
     );
   }
   if (duplicate != null) {
+    if (locked) await db.lockMusicSource(duplicate.id);
     return AddLocalFolderResult(
       outcome: AddLocalFolderOutcome.duplicate,
       rootPath: norm,
@@ -85,7 +93,7 @@ Future<AddLocalFolderResult> addLocalFolderAsSource({
     );
   }
   final int sortOrder = _nextSortOrder(existing);
-  final int newId = await db.insertMediaSource(
+  Future<int> insertSource() => db.insertMediaSource(
     MediaSourcesCompanion(
       label: Value(defaultLabelFromRoot(norm, transport: 'local')),
       mediaKind: Value(kind.dbValue),
@@ -99,6 +107,13 @@ Future<AddLocalFolderResult> addLocalFolderAsSource({
       autoOwnerSourceId: Value(autoOwnerSourceId),
     ),
   );
+  final int newId = locked
+      ? await db.transaction(() async {
+          final int id = await insertSource();
+          await db.lockMusicSource(id);
+          return id;
+        })
+      : await insertSource();
   // 插入后立刻扫描：不扫的话来源列表里是一条 0 媒体的空行，用户以为没生效。
   final SourceLibraryRow? fresh = await db.getMediaSourceById(newId);
   if (fresh != null) {

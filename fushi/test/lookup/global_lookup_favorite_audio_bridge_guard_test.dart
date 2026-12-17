@@ -45,8 +45,8 @@ void main() {
       '_onJsMessage routes favoriteEntry / favoriteCheck to a deferred handler',
       () {
         expect(
-          src.contains("case 'favoriteEntry':") &&
-              src.contains("case 'favoriteCheck':"),
+          src.contains('case PopupBridge.favoriteEntry:') &&
+              src.contains('case PopupBridge.favoriteCheck:'),
           isTrue,
           reason: '_onJsMessage 必须有收藏分支（过去根本没有 → 按钮永挂）',
         );

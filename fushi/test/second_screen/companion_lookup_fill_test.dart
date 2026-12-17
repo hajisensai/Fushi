@@ -15,6 +15,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 import '../helpers/popup_mining_target_overrides.dart';
 import '../helpers/test_platform_services.dart';
@@ -81,6 +82,7 @@ Widget _embeddedPage(
   int generation,
   CompanionLookupController controller,
 ) => PopupDictionaryPage(
+  lookupEventSource: SrsLookupSource.global,
   searchTerm: entry.text,
   searchGeneration: generation,
   closeInApp: controller.close,
@@ -181,6 +183,7 @@ void main() {
           child: MaterialApp(
             navigatorKey: appModel.navigatorKey,
             home: PopupDictionaryPage(
+              lookupEventSource: SrsLookupSource.global,
               searchTerm: '猫',
               closeInApp: () {},
               autoSearchOnOpen: false,

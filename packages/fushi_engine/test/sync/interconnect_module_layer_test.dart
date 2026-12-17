@@ -45,6 +45,7 @@ const String _peerToken = 'peer-token-1';
 /// `liveLibrary.videoSidecarAudio`，远端外挂音轨 1f681d0624 / BUG-5509；`liveLibrary.progressOnly`，
 /// host 替 client 记进度，外部 PR #4665；`liveLibrary.progressOnlyMangaChapters`，在线源漫画章状态的
 /// progress-only 记录，外部 PR #4666）。
+/// `downloads.conditionalRestore`：支持按写入凭据条件撤销的下载 host（#5159）。
 /// `torrentEngine.features`：测试桩只给 supported、不给能力，能力单层化后「未知」
 /// 按全套宣告（真实 host 引擎未起时本来就宣告全套 + 两个 null 位，wire 不变）。
 /// `torrentEngine.leaseOwnerByPeer`：租约按 peerId 认主、点名查询分清「没有」与「有、但不归
@@ -52,7 +53,8 @@ const String _peerToken = 'peer-token-1';
 const String _kLegacyCapabilitiesJson =
     '{"srsChangesV1":true,"mangaOcr":{"supported":false,"modelsReady":fal'
     'se},"jobs":{"kinds":[]},"downloads":{"supported":true,"backend":"emb'
-    'edded","kinds":["video"],"deleteFilesParam":true},"torrentEngine":{"'
+    'edded","kinds":["video"],"deleteFilesParam":true,"conditionalRestore":true},'
+    '"torrentEngine":{"'
     'supported":true,"backend":"embedded","features":["bulkPriority","det'
     'ail","metainfo","pause","pausedMetainfo","removal","trackers"],"pauseControlAvai'
     'lable":null,"detailAvailable":null,"allowedRoots":[],"leaseOwnerByPeer":true},"subscriptions'
@@ -1997,6 +1999,9 @@ void main() {
       'subscriptions: * /api/subscriptions/** → credential @subscriptions',
       'assistant: * /api/assistant/history/** → pairedPeer @assistant',
       'assistant: * /api/assistant/** → credential @assistant',
+      // 私密音乐临时读票：只给「我的设备」、只在 HTTPS 上（媒体锁的配对设备临时访问）。
+      'music: GET/POST /api/library/music/unlock → ownerDevice @musicUnlock+tls',
+      'music: POST /api/library/music/relock → ownerDevice @musicUnlock+tls',
       'music: POST /api/library/music/**? → credential @music.videoMatch',
       'music: GET /api/library/music/**? → credential @music.videoMatch',
       'music: POST /api/library/music/**? → credential @music.videoMatch',
@@ -2012,6 +2017,7 @@ void main() {
       'lookup: POST /api/lookup/dictionary/media → credential @dictionaryMedia',
       'lookup: POST /api/lookup/audio → credential @lookup',
       'lookup: POST /api/lookup/audio/list → credential @lookup',
+      'lookup: POST /api/lookup/lemmas → credential @lookup',
       'lookup: GET/HEAD /api/media/dictionary → queryTicketOrCredential @dictionaryMedia',
       'mining: POST /api/mine → credential @mining',
       'mining: POST /api/mine/targets → credential @miningTargets',

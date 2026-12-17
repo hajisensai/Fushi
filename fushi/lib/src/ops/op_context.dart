@@ -2,6 +2,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/music_host.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/op_gates.dart';
 
 export 'package:fushi/src/ops/op_gates.dart';
@@ -28,6 +31,13 @@ class OpContext {
   final Future<String?> Function(String path)? ingestExternalVideo;
 
   AppModel get appModel => ref.read(appProvider);
+
+  /// 每次操作从当前 ProviderScope 取服务，不让跨库会话复用的操作目录缓存旧仓库。
+  PreferencesRepository get preferences =>
+      ref.read(preferencesRepositoryProvider);
+  DictionaryRepository get dictionaryRepository =>
+      ref.read(dictionaryRepositoryProvider);
+  MusicHost get music => ref.read(musicHostProvider);
 
   /// 本上下文的路由声明门时用的判据来源（模块开关 / 合规 / 平台 / 存储只读）。
   late final OpGates gates = OpGates(() => appModel);

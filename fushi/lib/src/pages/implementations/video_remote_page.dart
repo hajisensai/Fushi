@@ -55,7 +55,7 @@ import 'package:fushi/src/lookup/lookup_audio_playback.dart'
 import 'package:fushi/src/utils/misc/lookup_dismiss_barrier.dart';
 import 'package:fushi/src/utils/overlay_entry_lifecycle.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiOpenWordOutcome, MiningRequestOverrides;
+    show AnkiNoteHandle, AnkiOpenWordOutcome, MiningRequestOverrides;
 import 'package:fushi_core/fushi_core.dart'
     show kStatSourceVideo, mimeTypeForFilePath;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -79,6 +79,7 @@ import 'package:fushi/src/media/video/subtitle_transcript_text.dart';
 import 'package:fushi/src/pages/implementations/video_fushi_page.dart'
     show lookupHighlightGraphemeCount;
 import 'package:http/http.dart' as http;
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// 手机字幕遥控器：字幕列表 + 收藏 + 在手机上查电脑的词典 / 制卡。
 ///
@@ -186,6 +187,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   final DictionaryPopupController _popup = DictionaryPopupController(
     lowMemory: false,
     onLookupStackDepthChanged: recordLookupStackDepth,
+    lookupSource: SrsLookupSource.video,
   );
 
   /// 电脑端这次查词的上下文（`lookupBegin` 回的 contextId）：整个弹框栈（含嵌套
@@ -216,6 +218,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
                 );
         },
         fetchWordAudio: _lookup.lookupAudioUrl,
+        fetchLemmaTokens: (List<String> texts) => _lookup.lemmaTokens(texts),
       );
 
   /// 弹框挂在根 Overlay（盖过 AppBar / 底栏，与视频页、首页词典同范式）。
@@ -1665,14 +1668,14 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
   ]) async => false;
 
   @override
-  Future<int?> findOverwriteTargetNoteId(
+  Future<AnkiNoteHandle?> findOverwriteTargetNote(
     String expression,
     String reading,
   ) async => null;
 
   @override
   Future<MinePopupResult> onUpdateEntry(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) async => const MinePopupResult();
 

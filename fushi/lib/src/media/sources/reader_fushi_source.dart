@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart'
+    show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -21,6 +23,7 @@ import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi_page.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
+import 'package:fushi_engine/media/source_library/book_source_condition.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_theme_host.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_control_layout.dart';
 import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_illustrations.dart'
@@ -140,6 +143,45 @@ final srtBookMissingAudioUidsProvider = FutureProvider<Set<String>>((
   await ref.watch(srtBooksProvider.future);
   return SrtBookRepository(db).probeMissingAudioUids();
 });
+
+/// 状况表所依据的事实（书行 `epub_books`、来源成员表 `source_entries`）有改动的响应式
+/// 信号：导入 / 删除 / 就地恢复正文 / 回填来源（书行），扫描收尾（原件已变更 / 缺失的
+/// 标记）与「从原件刷新」（成员行）都会让 [bookSourceConditionsProvider] 重算。
+///
+/// 用 `tableUpdates` 而不是书键 `.watch()` 流：状况取决于书行的内容（`extractDir` /
+/// `epubPath` / `sourceId`），不只是书键集合——同键就地恢复正文（BUG-5569）后书键不变，
+/// 只订书键会让「不可用」停在旧值；`tableUpdates` 也不经 drift 的查询流缓存，卸载时不
+/// 留零延时 timer（BUG-1495 那类挂死），订它的书架 widget 测试不必再逐个打桩。
+final _bookSourceFactsChangedProvider = StreamProvider<int>((ref) {
+  // 只订库句柄：偏好等 AppModel 其余状态变化不该重建表改动流。
+  final FushiDatabase db = ref.watch(
+    appProvider.select((AppModel m) => m.database),
+  );
+  int tick = 0;
+  return db
+      .tableUpdates(
+        TableUpdateQuery.onAllTables(
+          <ResultSetImplementation<dynamic, dynamic>>[
+            db.epubBooks,
+            db.sourceEntries,
+          ],
+        ),
+      )
+      .map((_) => ++tick);
+});
+
+/// 书架书卡的「不可用 / 原件已变更」状况表（`book_key` → 状况，拍板台 1DaVBFXQEIb /
+/// 1DaVBFXQEIc）：书行或来源成员表变了、用户刷新书架时由引擎
+/// [loadBookSourceConditions] 整表算一次（每本书两三次 stat），卡片 build 只查表，不
+/// 逐卡探盘。没有状况的书不在表里。
+final bookSourceConditionsProvider =
+    FutureProvider<Map<String, BookSourceCondition>>((ref) async {
+      // 只要库句柄：重算由 [_bookSourceFactsChangedProvider] 与显式失效触发，不订阅整个
+      // AppModel。
+      final FushiDatabase db = ref.read(appProvider).database;
+      ref.watch(_bookSourceFactsChangedProvider);
+      return loadBookSourceConditions(db);
+    });
 
 /// 每本书的「最后阅读时间」（毫秒，key=书稳定身份：
 /// v82 起 epub 行 = `EpubBooks.uid`，非 epub 遗留行沿用其原键。EPUB/SRT 同源——
@@ -282,6 +324,7 @@ class DeleteBookResult {
     this.deleted,
     this.failureReason, [
     this.localFiles = const LocalFileDeleteReport(),
+    this.superseded = false,
   ]);
 
   /// 成功删除（DB 行已删）。磁盘副本清理失败不影响成功判定，只记日志。
@@ -291,6 +334,10 @@ class DeleteBookResult {
 
   /// 删除失败，[reason] 是面向诊断的原因（已写入 ErrorLogService）。
   const DeleteBookResult.failure(String reason) : this._(false, reason);
+
+  const DeleteBookResult.superseded()
+    : this._(false, '书籍已变化', const LocalFileDeleteReport(), true);
+  final bool superseded;
 
   /// 是否真正删除了这本书（以 DB 行是否被移除为准）。
   final bool deleted;
@@ -1096,6 +1143,9 @@ class ReaderFushiSource extends ReaderMediaSource {
     bool deleteStatistics = false,
     bool keepDownloadedFiles = false,
     bool compactDatabase = true,
+    bool ifUnread = false,
+    int? ifImportedAt,
+    String? ifBookUid,
   }) async {
     try {
       // 原件位置在 audiobooks / srt_books 行上，deleteEpubBook 的事务会把它们
@@ -1156,13 +1206,11 @@ class ReaderFushiSource extends ReaderMediaSource {
           OnlineMangaLibraryEntry.tryParse(bookRow.sourceMetadata) != null;
       if (keepFiles) {
         try {
-          final EpubBookRow relocated =
-              await OnlineMangaLibraryService.relocateBookDirectory(
-                db,
-                bookRow,
-                layout: await DownloadRoot.current(),
-              );
-          await writeOnlineMangaShelfSidecar(relocated);
+          await OnlineMangaLibraryService.relocateBookDirectory(
+            db,
+            bookRow,
+            layout: await DownloadRoot.current(),
+          );
         } on StorageReadonlyException {
           // 只读不是「删除失败」：原样交给调用面按只读提示 / 回包。
           rethrow;
@@ -1174,17 +1222,6 @@ class ReaderFushiSource extends ReaderMediaSource {
           );
           return DeleteBookResult.failure(e.toString());
         }
-      }
-
-      if (deleteStatistics) {
-        await deleteBookStatistics(
-          db: db,
-          title: bookRow?.title ?? srt!.title,
-          mediaKeys: <String>[
-            bookKey,
-            for (final SrtBook book in srtBooks) book.uid,
-          ],
-        );
       }
 
       // 跨端删除墓碑键：两端键不同的书写**对端键**（BUG-3443 同类）——经互联收下的
@@ -1204,7 +1241,44 @@ class ReaderFushiSource extends ReaderMediaSource {
 
       // TODO-1195 part B: a user shelf delete records a tombstone so a later
       // backup MERGE import never resurrects this book from an old backup.
-      final int deletedRows = await db.deleteEpubBook(bookKey, tombstone: true);
+      // 保留下载时，最终侧车与删行必须是同一事务。刷新先完成就读最新行；
+      // 删行先完成，后来的刷新读不到行，不得再把旧快照写回去。
+      Future<int> removeRow() async {
+        if (deleteStatistics) {
+          await deleteBookStatistics(
+            db: db,
+            title: bookRow?.title ?? srt!.title,
+            mediaKeys: <String>[
+              bookKey,
+              for (final SrtBook book in srtBooks) book.uid,
+            ],
+          );
+        }
+
+        return db.deleteEpubBook(bookKey, tombstone: true);
+      }
+
+      Future<int> removeBook() => keepFiles
+          ? removeOnlineMangaKeepingDownloads(db, bookKey, removeRow)
+          : removeRow();
+
+      // 条件撤销的身份与阅读状态必须在同一事务中核实，再执行任何统计或书架行删除。
+      final int? deletedRows = !ifUnread
+          ? await removeBook()
+          : await db.writeLockedTransaction<int?>(() async {
+              if (ifBookUid == null ||
+                  ifImportedAt == null ||
+                  bookRow?.uid != ifBookUid ||
+                  !await db.canUndoBookInsert(
+                    bookKey,
+                    uid: ifBookUid,
+                    importedAt: ifImportedAt,
+                  )) {
+                return null;
+              }
+              return removeBook();
+            });
+      if (deletedRows == null) return const DeleteBookResult.superseded();
 
       // 删除传播（显式确认式）：仅当用户在删除弹窗选「同步删除」(syncEverywhere) 才记
       // 一条 sync 删除墓碑，供同步时发布到远端标记、其他设备逐条确认后也删。keepLocalOnly

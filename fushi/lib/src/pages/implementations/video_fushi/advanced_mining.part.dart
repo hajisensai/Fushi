@@ -148,18 +148,22 @@ extension _VideoAdvancedMining on _VideoFushiPageState {
   Future<AdvancedMiningSections> _buildAdvancedMiningSectionsImpl() async {
     final VideoPlayerController? controller = _controller;
     if (controller == null) return AdvancedMiningSections.none;
-    final Future<Uint8List?> lookupFrame = controller.screenshot().then(
-      (Uint8List? bytes) => bytes,
-      onError: (Object error, StackTrace stack) {
-        // 锁帧在对话框打开时就启动，必须当场接住异常（同 [_mineVideoCard] 的截图）。
-        ErrorLogService.instance.log(
-          'advancedMining.lockLookupFrame',
-          error,
-          stack,
+    final Future<Uint8List?> lookupFrame = controller
+        .screenshot(
+          includePlayerSubtitles: _prefs.videoMiningScreenshotSubtitles,
+        )
+        .then(
+          (Uint8List? bytes) => bytes,
+          onError: (Object error, StackTrace stack) {
+            // 锁帧在对话框打开时就启动，必须当场接住异常（同 [_mineVideoCard] 的截图）。
+            ErrorLogService.instance.log(
+              'advancedMining.lockLookupFrame',
+              error,
+              stack,
+            );
+            return null;
+          },
         );
-        return null;
-      },
-    );
     _advancedMiningSession?.release();
     final _VideoAdvancedMiningSession session = _VideoAdvancedMiningSession(
       controller: controller,

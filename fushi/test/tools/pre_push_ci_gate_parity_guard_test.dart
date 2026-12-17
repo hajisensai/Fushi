@@ -27,11 +27,13 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/ci_config_candidates.dart' show ciConfigCandidates;
 import '../../tool/test_flow/ci_workflows.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/pre_push_ci_gates.dart';
 import '../../tool/test_flow/pre_push_gate_plan.dart';
 import '../../tool/test_flow/pre_push_selection.dart';
+import '../helpers/workflow_yaml.dart';
 import '../../tool/test_flow/regex_ledger_monotonic.dart' as regex_guard;
 
 void main() {
@@ -141,6 +143,57 @@ void main() {
           .where((CiJob j) => j.steps.isNotEmpty)
           .length;
       expect(withSteps, greaterThanOrEqualTo(33));
+    });
+
+    test('裸 checkout 的 CI 读取器与 YAML 的复用构建调用逐个对齐', () {
+      int calls = 0;
+      final Set<YamlMap> declared = Set<YamlMap>.identity();
+      final Set<YamlMap> selected = Set<YamlMap>.identity();
+      for (final CiWorkflow workflow in workflows.values) {
+        final YamlMap jobs = workflowYaml(workflow.file)['jobs'] as YamlMap;
+        for (final String id in jobs.keys.cast<String>()) {
+          final YamlMap caller = jobs[id] as YamlMap;
+          if (caller['uses'] == null) continue;
+          calls++;
+          final CiJob job = workflow.jobs.singleWhere((CiJob j) => j.id == id);
+          final String location = '${workflow.file}/$id';
+          expect(
+            job.runsOn,
+            workflowJob(workflow.file, id)['runs-on'],
+            reason: location,
+          );
+          expect(
+            job.permissions,
+            caller['permissions'] ?? workflowYaml(workflow.file)['permissions'],
+            reason: location,
+          );
+          expect(job.condition, caller['if'], reason: location);
+          final List<YamlMap> direct = workflowDirectSteps(workflow.file, id);
+          declared.addAll(
+            (workflowJob(workflow.file, id)['steps'] as YamlList)
+                .cast<YamlMap>(),
+          );
+          selected.addAll(direct);
+          expect(
+            job.sequence.map((CiStep step) => step.uses),
+            direct.map((YamlMap step) => step['uses']),
+            reason: location,
+          );
+          expect(
+            job.sequence.map((CiStep step) => step.id),
+            direct.map((YamlMap step) => step['id']),
+            reason: location,
+          );
+        }
+      }
+      expect(calls, greaterThanOrEqualTo(9));
+      // mode 拼错时，两套读取器都可能排除同一步。每个步骤至少要有一个真实入口。
+      expect(
+        declared
+            .difference(selected)
+            .map((YamlMap step) => step['name'] ?? step['uses'] ?? step['run']),
+        isEmpty,
+      );
     });
 
     test('步骤在哪个目录、什么 shell / env / 条件下跑都读得出来（真 workflow 上的实例）', () {
@@ -704,12 +757,62 @@ jobs:
       expect(ciJobRunsOnThisHost('windows-latest', os: 'macos'), isFalse);
       expect(ciJobRunsOnThisHost('ubuntu-24.04-arm', os: 'linux'), isTrue);
       expect(ciJobRunsOnThisHost(r'${{ matrix.os }}', os: 'macos'), isTrue);
-      expect(ciConfigGuardPattern(workflows), isNotNull);
+      final RegExp guardPattern = ciConfigGuardPattern(workflows)!;
+      // 入口切到共享 YAML 读取器后，测试本身不一定再出现工作流路径。
+      for (final String helper in ['workflow_yaml', 'native_registry']) {
+        expect(
+          guardPattern.hasMatch("import '../helpers/$helper.dart';"),
+          isTrue,
+          reason: 'ci-config-gate 必须选中通过 $helper 读取工作流的守卫',
+        );
+      }
       // fushi_rwkv 的端到端测试缺权重判红、不 skip：本机跑包测试前必须有取权重的步骤。
       expect(<String>[
         for (final CiGateStep s in all)
           if (s.coverage.provisionsPackageTests) s.step.name,
       ], contains(startsWith('Fetch RWKV weights')));
+    });
+
+    test('CI config and pre-push distinguish root tools from local imports', () {
+      const String file = 'fushi/test/tools/example_test.dart';
+      const String local = "import '../../tool/test_flow/example.dart';";
+      bool selected(String test, {String? helper = ''}) {
+        final Map<String, String?> sources = <String, String?>{
+          file: test,
+          'fushi/tool/test_flow/example.dart': helper,
+        };
+        return ciConfigCandidates(<String>[
+          file,
+        ], (String path) => sources[path]).isNotEmpty;
+      }
+
+      expect(selected(local), isFalse);
+      expect(selected("import '../../../tool/bug.dart';"), isTrue);
+      expect(selected('$local\n// ../tool/release.sh'), isTrue);
+      expect(selected('$local\n// .github/workflows/main.yml'), isTrue);
+      expect(
+        selected('$local\n// tests-for-changes: tool/hidden_task_action.ps1'),
+        isTrue,
+      );
+      expect(selected(local, helper: "File('../tool/run.sh');"), isTrue);
+      expect(
+        selected(local, helper: '// tests-for-changes: .github/**'),
+        isTrue,
+      );
+      expect(selected(local, helper: null), isTrue);
+      expect(
+        selected(
+          "import '../../tool/test_flow/example.dart' if (dart.library.io) 'extra.dart';",
+        ),
+        isTrue,
+      );
+      final String script = stepOf(
+        'ci-config-gate.yml/guards',
+        'Run workflow / release-script guard tests',
+      ).script.join('\n');
+      expect(script, contains('dart tool/ci_config_candidates.dart'));
+      expect(script, contains('set -euo pipefail'));
+      expect(prePush, contains('selectCiConfigGuards('));
     });
 
     test('单独分析的包：本机与 CI 用同一条 --list-mounts 命令列，不手抄名单', () {

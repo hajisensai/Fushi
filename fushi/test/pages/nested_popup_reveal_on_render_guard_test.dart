@@ -134,7 +134,7 @@ void main() {
     expect(wv.contains('onRenderError'), isTrue, reason: '错误回调字段');
     expect(wv.contains('onReceivedError:'), isTrue, reason: '主框架加载失败回调');
     expect(
-      wv.contains('widget.onRenderError?.call()'),
+      wv.contains('widget.host.layout?.onRenderError?.call()'),
       isTrue,
       reason: '加载失败通知宿主翻可见',
     );

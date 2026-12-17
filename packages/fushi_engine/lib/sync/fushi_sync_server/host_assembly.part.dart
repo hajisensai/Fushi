@@ -27,7 +27,7 @@ typedef HostClientUpload =
 typedef HostSrsSync2Joined = bool Function();
 typedef HostSrsRemoteStore = SrsRemoteStoreService? Function();
 typedef HostAiRelaySettings = AiSettingsSource Function();
-typedef HostAiRelayClientFactory = AiChatClient Function();
+typedef HostAiRelayClientFactory = AiCancellableClientFactory;
 typedef HostPublicUrls = Future<List<String>> Function();
 typedef HostExtraAddresses = List<InterconnectHostAddress> Function();
 

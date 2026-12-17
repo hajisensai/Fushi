@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart';
 
@@ -161,20 +162,72 @@ class MusicLibrarySnapshot {
     FushiDatabase db, {
     bool? remoteAvailable,
     MusicServerBindingLoader? servers,
-  }) async => MusicLibrarySnapshot(
-    albums: await db.listMusicAlbums(),
-    tracks: await db.listMusicTracks(),
-    artists: await db.listMusicArtists(),
-    playlists: await db.listMusicPlaylists(),
-    discs: await db.listMusicDiscSources(),
-    playlistTrackCounts: await db.countMusicPlaylistEntries(),
-    playlistEntryTrackUids: await _playlistEntryTrackUids(db),
-    remoteTracks: await musicRemoteEntriesOf(
+  }) async {
+    final List<MusicAlbumRow> albums = await db.listMusicAlbums();
+    final List<MusicTrackRow> tracks = await db.listMusicTracks();
+    final List<MusicArtistRow> artists = await db.listMusicArtists();
+    final List<MusicPlaylistRow> playlists = await db.listMusicPlaylists();
+    final List<MusicDiscSourceRow> discs = await db.listMusicDiscSources();
+    final Map<String, List<String>> entries = await _playlistEntryTrackUids(db);
+    final List<MusicRemoteEntry> remote = await musicRemoteEntriesOf(
       await db.listMusicRemoteLibraryTracks(),
       online: remoteAvailable ?? musicRemoteTracksAvailable,
       servers: servers,
-    ),
-  );
+    );
+    final MediaVisibility visibility = await MediaVisibility.load(db);
+    final Set<String> hidden = <String>{
+      for (final List<String> uids in entries.values)
+        ...uids.where(visibility.hidesMusicTrack),
+      for (final MusicTrackRow t in tracks)
+        if (visibility.hidesMusicTrack(t.trackUid) ||
+            (t.albumUid != null && visibility.hidesMusicAlbum(t.albumUid!)))
+          t.trackUid,
+      for (final MusicRemoteEntry r in remote)
+        if (visibility.hidesMusicTrack(r.trackUid)) r.trackUid,
+    };
+    final Set<String> visibleArtists = <String>{};
+    if (hidden.isNotEmpty && artists.isNotEmpty) {
+      final Set<String> shown = <String>{
+        for (final MusicTrackRow t in tracks)
+          if (!hidden.contains(t.trackUid)) t.trackUid,
+      };
+      for (final MusicTrackCreditRow credit
+          in await db.select(db.musicTrackCredits).get()) {
+        if (shown.contains(credit.trackUid) &&
+            (credit.role == 'artist' || credit.role == 'album_artist')) {
+          visibleArtists.add(credit.artistUid);
+        }
+      }
+    }
+    for (final List<String> uids in entries.values) {
+      uids.removeWhere(hidden.contains);
+    }
+    return MusicLibrarySnapshot(
+      albums: albums
+          .where((MusicAlbumRow a) => !visibility.hidesMusicAlbum(a.albumUid))
+          .toList(),
+      tracks: tracks
+          .where((MusicTrackRow t) => !hidden.contains(t.trackUid))
+          .toList(),
+      artists: hidden.isEmpty
+          ? artists
+          : artists
+                .where(
+                  (MusicArtistRow a) => visibleArtists.contains(a.artistUid),
+                )
+                .toList(),
+      playlists: playlists,
+      discs: discs,
+      playlistTrackCounts: <String, int>{
+        for (final MapEntry<String, List<String>> entry in entries.entries)
+          if (entry.value.isNotEmpty) entry.key: entry.value.length,
+      },
+      playlistEntryTrackUids: entries,
+      remoteTracks: remote
+          .where((MusicRemoteEntry r) => !hidden.contains(r.trackUid))
+          .toList(),
+    );
+  }
 }
 
 Future<Map<String, List<String>>> _playlistEntryTrackUids(
@@ -352,12 +405,14 @@ Future<List<MusicPlaylistItem>> loadMusicPlaylistItems(
     ))
       e.trackUid: e,
   };
+  final bool Function(String) hide =
+      hiddenTrack ?? (await MediaVisibility.load(db)).hidesMusicTrack;
   return <MusicPlaylistItem>[
     for (final MusicPlaylistEntryRow r in rows)
-      if (local[r.trackUid] case final MusicTrackRow t
-          when hiddenTrack == null || !hiddenTrack(t.trackUid))
+      if (local[r.trackUid] case final MusicTrackRow t when !hide(t.trackUid))
         MusicPlaylistItem(entryId: r.id, entry: MusicLocalEntry(t))
-      else if (remote[r.trackUid] case final MusicRemoteEntry e)
+      else if (remote[r.trackUid] case final MusicRemoteEntry e
+          when !hide(e.trackUid))
         MusicPlaylistItem(entryId: r.id, entry: e),
   ];
 }

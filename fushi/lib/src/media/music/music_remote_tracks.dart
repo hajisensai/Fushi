@@ -21,6 +21,9 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
+    show InterconnectMusicHosts;
+
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart'
@@ -195,8 +198,22 @@ String? musicRemoteTrackPathOf(MusicRemoteIdentity id) => switch (id.kind) {
 /// 这个播放项能不能作为远程曲目加入音乐库 / 本地歌单：路径是远程占位，且 uid 与身份推出来的
 /// 一致（防止别的来源借用了同一种路径却用另一套 uid——那样落库后就对不上歌词 / 统计）。
 bool musicItemIsRemoteTrack(MusicPlayItem item) {
+  if (isTransientMusicPath(item.path)) return false;
   final MusicRemoteIdentity? id = musicRemoteIdentityOfPath(item.path);
   return id != null && musicRemoteTrackUidOf(id) == item.trackUid;
+}
+
+/// 临时授权的互联曲目只在本次会话中播放，不生成本地副本或历史。
+bool isTransientMusicPath(String path) {
+  final ({String hostId, String trackUid})? host = parseFushiHostMusicTrackPath(
+    path,
+  );
+  return host != null &&
+      InterconnectMusicHosts.instance?.isTransient(
+            host.hostId,
+            host.trackUid,
+          ) ==
+          true;
 }
 
 /// 艺人引用 → `artist_refs` 列的 JSON；没有引用回 null。
@@ -232,6 +249,7 @@ List<MusicPlayArtistRef> musicRemoteArtistRefsOf(String? json) {
 
 /// 播放项 → 远程曲目行（不含入库时刻 / 时间戳，由 DB 层填）；不是远程曲目回 null。
 MusicRemoteTracksCompanion? musicRemoteTrackCompanionOf(MusicPlayItem item) {
+  if (isTransientMusicPath(item.path)) return null;
   final MusicRemoteIdentity? id = musicRemoteIdentityOfPath(item.path);
   if (id == null || musicRemoteTrackUidOf(id) != item.trackUid) return null;
   final String? cover = item.coverPath;
@@ -268,6 +286,14 @@ MusicRemoteTracksCompanion? musicServerRemoteTrackCompanion(
 }) {
   if (!musicServerKindStorable(browser.kind)) return null;
   final bool host = browser.kind == MusicServerKind.fushiHost;
+  if (host &&
+      InterconnectMusicHosts.instance?.isTransient(
+            browser.serverId,
+            track.id,
+          ) ==
+          true) {
+    return null;
+  }
   return MusicRemoteTracksCompanion(
     trackUid: Value<String>(
       host ? track.id : musicServerTrackUid(browser.serverId, track.id),

@@ -220,9 +220,15 @@ class AppSubscriptionHost implements HostSubscriptionHost {
   Future<Map<String, Map<String, int>>> itemCounts() => _delegate.itemCounts();
 
   @override
+  Future<T> atomicWrite<T>(
+    Future<T> Function(HostSubscriptionHost host) write,
+  ) => _delegate.atomicWrite(write);
+
+  @override
   Future<VideoDownloadSubscriptionRow> create(
-    HostSubscriptionCreateRequest request,
-  ) => _delegate.create(request);
+    HostSubscriptionCreateRequest request, {
+    bool insertOnly = false,
+  }) => _delegate.create(request, insertOnly: insertOnly);
 
   @override
   Future<void> setEnabled(String subscriptionId, bool enabled) =>

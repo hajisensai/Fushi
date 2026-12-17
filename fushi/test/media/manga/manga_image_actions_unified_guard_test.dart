@@ -139,6 +139,8 @@ void main() {
     );
     expect(longPress, contains('_ocrCopyTextsAt(decoded)'));
     expect(longPress, contains('ImageSheetExtraAction('));
+    expect(longPress, contains("id: 'manga_favorite_text'"));
+    expect(longPress, contains('favorite.apply('));
     expect(longPress, contains('t.manga_ocr_copy_text'));
     expect(longPress, contains('t.manga_ocr_copy_page_text'));
 
@@ -157,6 +159,10 @@ void main() {
       'Future<void> showContextMenu(String payloadJson)',
     );
     expect(menu, contains('_ocrCopyTextsAt(decoded)'));
+    expect(menu, contains("decoded['selectedText']"));
+    expect(menu, contains('value: _MangaContextAction.favoriteText'));
+    expect(menu, contains('case _MangaContextAction.favoriteText:'));
+    expect(menu, contains('favorite.apply('));
     expect(menu, contains('value: _MangaContextAction.copyText'));
     expect(menu, contains('value: _MangaContextAction.copyPageText'));
     expect(menu, contains('case _MangaContextAction.copyText:'));

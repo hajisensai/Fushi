@@ -56,6 +56,12 @@ ed25519-dalek = "3.0"
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 argon2 = { version = "0.6", default-features = false, features = ["alloc"] }
 getrandom = "0.4"
+# 捐赠内容（卡片的词 + 查词事件）在设备端加密成 age 文件（`age-encryption.org/v1`，donation_seal.rs，
+# docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」）。MIT OR Apache-2.0，可链进 GPL-3.0 本体。收件人只认原生后量子
+# 混合收件人 `age1pq1…`（`age::pq`，ML-KEM-768 + X25519，stanza `mlkem768x25519`，与 age >= 1.3 的 Go CLI 同一格式），
+# 不在任何特性之后。关掉默认特性 `legacy`：X25519 / tag / ssh 收件人的加密在编译期就不存在，没有降级路径；
+# 也不开 armor / ssh / plugin。
+age = { version = "0.13", default-features = false }
 libm = "0.2.16"
 
 # 格式升级后整理库文件前查库所在卷的可用空间（store/compact.rs；Windows 直接调 kernel32）。

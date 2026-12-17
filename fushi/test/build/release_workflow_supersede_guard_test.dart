@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 /// 守卫：develop / main 的新 push 把「正在跑、但还很年轻」的旧发布 run 取消掉。
 ///
 /// 演进（都是 2026-09-30 真实 CI 上抓到的）：
@@ -32,6 +34,15 @@ void main() {
       final String yaml = File('../.github/workflows/$name').readAsStringSync();
       expect(yaml, isNot(contains('cancel-superseded:')));
       expect(yaml, isNot(contains('cancel_superseded_runs.sh')));
+      expect(workflowRuns(name), isNot(contains('cancel_superseded_runs.sh')));
+      for (final YamlMap job
+          in (workflowYaml(name)['jobs'] as YamlMap).values.cast<YamlMap>()) {
+        if (job['uses'] case final String uses) {
+          final YamlMap called =
+              workflowYaml(uses.split('/').last)['jobs'] as YamlMap;
+          expect(called.containsKey('cancel-superseded'), isFalse);
+        }
+      }
     });
   }
 

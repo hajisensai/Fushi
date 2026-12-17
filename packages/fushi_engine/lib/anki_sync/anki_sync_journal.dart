@@ -4,12 +4,24 @@ import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
+/// 一条旧日志（没有字段名）认领不了同名笔记类型此刻的字段：制卡后笔记类型改过，
+/// 位置语义不再成立。[message] 告诉用户怎么修，原样进日志的失败原因。
+class AnkiSyncFieldNamesUnadoptable implements Exception {
+  const AnkiSyncFieldNamesUnadoptable(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// 一张已经渲染好、可以直接交给 `add_note` 的卡。
 class AnkiSyncNote {
   const AnkiSyncNote({
     required this.notetype,
     required this.deck,
     required this.fields,
+    this.fieldNames,
     this.tags = const <String>[],
     this.media = const <(String, String)>[],
     this.allowDuplicate = false,
@@ -21,6 +33,7 @@ class AnkiSyncNote {
     fields: <String>[
       for (final Object? f in json['fields']! as List) f! as String,
     ],
+    fieldNames: (json['fieldNames'] as List?)?.cast<String>(),
     tags: <String>[for (final Object? t in json['tags']! as List) t! as String],
     media: <(String, String)>[
       for (final Object? m in json['media']! as List)
@@ -34,6 +47,61 @@ class AnkiSyncNote {
 
   /// 按笔记类型字段顺序排好的值。
   final List<String> fields;
+
+  /// 与值一一对应的制卡时字段名。只有旧日志没有这份身份信息，重放前由
+  /// [adoptingFieldNames] 补上；补不上的不重放。
+  final List<String>? fieldNames;
+
+  /// 旧日志条目（没有字段名）认领 [current]——同名笔记类型此刻的字段——作为自己的
+  /// 字段名。这些卡是按「第 i 个值写进第 i 个字段」制的，字段个数对得上时这就是它
+  /// 当时的写法；认领结果落进日志（[AnkiSyncJournal.rewriteNote]），之后与新条目
+  /// 一样按字段名身份重放（[orderedFor]），不再有第二种语义。
+  ///
+  /// 个数对不上 = 笔记类型在制卡之后改过，位置语义已经不成立：抛
+  /// [AnkiSyncFieldNamesUnadoptable] 说明差在哪，条目留在日志里带着这句原因，不盲写。
+  /// 已有字段名的原样返回。
+  AnkiSyncNote adoptingFieldNames(List<String> current) {
+    if (fieldNames != null) return this;
+    if (current.length != fields.length ||
+        current.toSet().length != current.length) {
+      throw AnkiSyncFieldNamesUnadoptable(
+        'This card was made before Fushi recorded field names, with '
+        '${fields.length} field values, but the note type "$notetype" now has '
+        '${current.length} fields. Restore the note type to ${fields.length} '
+        'fields in Anki and sync again, or discard the card.',
+      );
+    }
+    return AnkiSyncNote(
+      notetype: notetype,
+      deck: deck,
+      fields: fields,
+      fieldNames: List<String>.unmodifiable(current),
+      tags: tags,
+      media: media,
+      allowDuplicate: allowDuplicate,
+    );
+  }
+
+  /// 当前库可能已经整库替换，绝不可拿旧下标直接写入。
+  List<String> orderedFor(List<String> current) {
+    final List<String>? names = fieldNames;
+    if (names == null ||
+        names.length != fields.length ||
+        names.toSet().length != names.length ||
+        current.toSet().length != current.length ||
+        current.isEmpty ||
+        !current.toSet().containsAll(names)) {
+      throw StateError(
+        'Cannot safely match fields for "$notetype". Check the note type in Anki.',
+      );
+    }
+    final Map<String, String> values = Map<String, String>.fromIterables(
+      names,
+      fields,
+    );
+    return <String>[for (final String name in current) values[name] ?? ''];
+  }
+
   final List<String> tags;
 
   /// （Anki 媒体名, 本地源路径）。媒体名按内容哈希，同名即同内容。
@@ -46,6 +114,7 @@ class AnkiSyncNote {
     notetype: notetype,
     deck: deck,
     fields: fields,
+    fieldNames: fieldNames,
     tags: tags,
     media: media,
     allowDuplicate: allowDuplicate,
@@ -55,6 +124,7 @@ class AnkiSyncNote {
     'notetype': notetype,
     'deck': deck,
     'fields': fields,
+    if (fieldNames != null) 'fieldNames': fieldNames,
     'tags': tags,
     'media': <List<String>>[
       for (final (String name, String path) in media) <String>[name, path],
@@ -72,6 +142,7 @@ class AnkiSyncJournalEntry {
     this.noteId,
     this.guid,
     this.lastError,
+    this.mediaOnly = false,
   });
 
   factory AnkiSyncJournalEntry.fromJson(Map<String, Object?> json) =>
@@ -84,6 +155,7 @@ class AnkiSyncJournalEntry {
         noteId: (json['noteId'] as num?)?.toInt(),
         guid: json['guid'] as String?,
         lastError: json['lastError'] as String?,
+        mediaOnly: json['mediaOnly'] == true,
       );
 
   final String id;
@@ -101,6 +173,9 @@ class AnkiSyncJournalEntry {
   /// 最近一次写进本地库失败的原因（下次打开 / 同步时再试）。
   final String? lastError;
 
+  /// 集合已确认，只有附件还需要同步。不得再用此记录重写笔记。
+  final bool mediaOnly;
+
   String get firstField => note.fields.isEmpty ? '' : note.fields.first;
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -110,6 +185,7 @@ class AnkiSyncJournalEntry {
     if (noteId != null) 'noteId': noteId,
     if (guid != null) 'guid': guid,
     if (lastError != null) 'lastError': lastError,
+    if (mediaOnly) 'mediaOnly': true,
   };
 }
 
@@ -170,7 +246,8 @@ class AnkiSyncJournal {
         ),
       );
 
-  /// 写进本地库失败：记下原因，条目留着下次再试。
+  /// 写进本地库（或补附件）失败：记下原因，条目留着下次再试。只等附件的条目仍只等附件，
+  /// 不能因为记了一次错就变回「要重写笔记」（那会在服务器上多出一张重复卡）。
   Future<void> markFailed(AnkiSyncJournalEntry entry, String error) => _locked(
     () => _write(
       AnkiSyncJournalEntry(
@@ -180,17 +257,66 @@ class AnkiSyncJournal {
         noteId: entry.noteId,
         guid: entry.guid,
         lastError: error,
+        mediaOnly: entry.mediaOnly,
       ),
     ),
   );
+
+  /// 换掉条目里的卡（旧条目补字段名），其余状态原样保留；返回落盘后的条目。
+  Future<AnkiSyncJournalEntry> rewriteNote(
+    AnkiSyncJournalEntry entry,
+    AnkiSyncNote note,
+  ) => _locked(() async {
+    final AnkiSyncJournalEntry next = AnkiSyncJournalEntry(
+      id: entry.id,
+      createdAt: entry.createdAt,
+      note: note,
+      noteId: entry.noteId,
+      guid: entry.guid,
+      lastError: entry.lastError,
+      mediaOnly: entry.mediaOnly,
+    );
+    await _write(next);
+    return next;
+  });
 
   /// 全部条目，按写入先后。读不出的文件跳过（它们不会被 [remove] 删掉，留给人看）。
   Future<List<AnkiSyncJournalEntry>> entries() => _locked(_entries);
 
   Future<int> count() async => (await entries()).length;
 
+  /// 笔记和附件分开确认。原子替换成只等附件的记录，在媒体同步
+  /// 成功前继续持有日志内的附件，换号与登出保护也能看到它。
+  Future<void> confirm(Set<String> confirmed, {required bool mediaSynced}) =>
+      _locked(() async {
+        final List<String> done = <String>[];
+        for (final AnkiSyncJournalEntry entry in await _entries()) {
+          if (entry.mediaOnly) {
+            if (mediaSynced) done.add(entry.id);
+          } else if (confirmed.contains(entry.id)) {
+            if (mediaSynced || entry.note.media.isEmpty) {
+              done.add(entry.id);
+            } else {
+              await _write(
+                AnkiSyncJournalEntry(
+                  id: entry.id,
+                  createdAt: entry.createdAt,
+                  note: entry.note,
+                  noteId: entry.noteId,
+                  guid: entry.guid,
+                  mediaOnly: true,
+                ),
+              );
+            }
+          }
+        }
+        await _remove(done);
+      });
+
   /// 出日志（同步确认 / 加卡失败回滚 / 用户放弃），再清掉没有条目引用的媒体。
-  Future<void> remove(Iterable<String> ids) => _locked(() async {
+  Future<void> remove(Iterable<String> ids) => _locked(() => _remove(ids));
+
+  Future<void> _remove(Iterable<String> ids) async {
     for (final String id in ids) {
       final File f = File(p.join(dir.path, '$id.json'));
       if (f.existsSync()) await f.delete();
@@ -203,7 +329,7 @@ class AnkiSyncJournal {
     for (final FileSystemEntity f in _mediaDir.listSync()) {
       if (f is File && !kept.contains(p.basename(f.path))) await f.delete();
     }
-  });
+  }
 
   Future<List<AnkiSyncJournalEntry>> _entries() async {
     if (!dir.existsSync()) return const <AnkiSyncJournalEntry>[];

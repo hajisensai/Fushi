@@ -35,6 +35,12 @@ class SrsRestoreBlockedException implements Exception {
 String _srsStagedDir(String dbDirectory) =>
     AppStorageArea.srsRestoreStaging.pathUnder(dbDirectory);
 
+/// 只清理还原事务生成的暂存树。换库前的回滚与换库后的收尾共用同一落点。
+Future<void> _discardStagedSrsLibrary(String dbDirectory) => deleteWriteResidue(
+  Directory(_srsStagedDir(dbDirectory)),
+  WriteResidueKind.staging,
+);
+
 /// 覆盖还原换下来的本机新代库的回退副本名（[stamp] 是还原开始的时间）。
 String _srsRollbackName(DateTime stamp) {
   String two(int v) => v.toString().padLeft(2, '0');
@@ -260,7 +266,7 @@ Future<List<Map<String, String>>> _stageSrsRestore({
   required List<SrsLocalProfile> finalProfiles,
 }) async {
   final Directory staged = Directory(_srsStagedDir(dbDirectory));
-  if (staged.existsSync()) await staged.delete(recursive: true);
+  await _discardStagedSrsLibrary(dbDirectory);
   await staged.create();
   final List<SrsLocalProfile> profiles = List<SrsLocalProfile>.of(
     finalProfiles,
@@ -287,7 +293,7 @@ Future<List<Map<String, String>>> _stageSrsRestore({
     }
     return pending;
   } on Object {
-    if (staged.existsSync()) await staged.delete(recursive: true);
+    await _discardStagedSrsLibrary(dbDirectory);
     rethrow;
   }
 }
@@ -319,8 +325,7 @@ Future<void> _swapInStagedSrsLibrary(
       if (f.existsSync()) await f.rename('$live$suffix');
     }
   }
-  final Directory d = Directory(stagedDir);
-  if (d.existsSync()) await d.delete(recursive: true);
+  await _discardStagedSrsLibrary(dbDirectory);
 }
 
 /// 覆盖还原第三步（主库换好、档案层回灌之后；幂等）：插 [_stageSrsRestore] 记下的「（备份）」profile，删掉主库里老形态

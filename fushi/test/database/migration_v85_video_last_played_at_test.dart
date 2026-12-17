@@ -1,7 +1,10 @@
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
+import 'package:sqlite3/common.dart' show CommonDatabase;
 import 'package:fushi_core/fushi_core.dart';
+
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
 
 /// v85（BUG-1542）：`video_books` 加 `last_played_at`，给「有进度」这个事实补上
 /// 时刻维度。
@@ -16,43 +19,9 @@ import 'package:fushi_core/fushi_core.dart';
 ///
 /// 回填**只认有身份的统计行**：v39 前的 NULL-uid 遗留行按 title 键控，跨视频同名
 /// 就会互串，拿它回填等于把别的视频的观看时刻按到这一行上。
-void _seedV84(dynamic rawDb) {
-  // v84 形状的 video_books：**没有** last_played_at。列集照抄升级前真实形状，
-  // 多写少写都会让这条迁移在测试里走上一条生产不存在的路径。
-  rawDb.execute('''
-CREATE TABLE video_books (
-  book_uid TEXT NOT NULL,
-  title TEXT NOT NULL,
-  video_path TEXT NOT NULL,
-  subtitle_source TEXT NULL,
-  secondary_subtitle_source TEXT NULL,
-  subtitle_format TEXT NULL,
-  embedded_subtitle_track INTEGER NULL,
-  cover_path TEXT NULL,
-  last_position_ms INTEGER NOT NULL DEFAULT 0,
-  imported_at INTEGER NULL,
-  playlist_json TEXT NULL,
-  current_episode INTEGER NOT NULL DEFAULT 0,
-  audio_track_id TEXT NULL,
-  delay_ms INTEGER NOT NULL DEFAULT 0,
-  completed_at INTEGER NULL,
-  source_id INTEGER NULL,
-  stream_spec_json TEXT NULL,
-  PRIMARY KEY (book_uid)
-)
-''');
-  rawDb.execute('''
-CREATE TABLE video_watch_statistics (
-  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
-  title TEXT NOT NULL,
-  book_uid TEXT NULL,
-  date_key TEXT NOT NULL,
-  subtitle_chars INTEGER NOT NULL,
-  watch_time_ms INTEGER NOT NULL,
-  last_modified INTEGER NOT NULL,
-  UNIQUE (book_uid, date_key)
-)
-''');
+void _seedV84(CommonDatabase rawDb) {
+  seedV182Schema(rawDb);
+  rawDb.execute('ALTER TABLE video_books DROP COLUMN last_played_at');
   rawDb.execute(
     'INSERT INTO video_books (book_uid, title, video_path, last_position_ms) '
     "VALUES ('video/ep0', 'PV 01', '/abs/ep0.mkv', 24000), "
@@ -94,6 +63,27 @@ void main() {
     addTearDown(db.close);
     return db;
   }
+
+  test('v84 完整阶梯跨过 v183，回填时刻保留到当前播放进度', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(
+      NativeDatabase.memory(setup: _seedV84),
+    );
+    addTearDown(db.close);
+    final QueryRow row = await db
+        .customSelect(
+          'SELECT last_played_at, last_position_ms FROM video_book_entries '
+          "WHERE book_uid = 'video/ep0'",
+        )
+        .getSingle();
+    expect(row.read<int>('last_played_at'), 9000);
+    expect(row.read<int>('last_position_ms'), 24000);
+    expect(
+      (await db.customSelect('PRAGMA user_version').getSingle()).read<int>(
+        'user_version',
+      ),
+      kFushiDbSchemaVersion,
+    );
+  });
 
   test('v84 -> v85：加列无损，存量视频行与进度逐列不变', () async {
     final FushiDatabase db = openUpgraded();

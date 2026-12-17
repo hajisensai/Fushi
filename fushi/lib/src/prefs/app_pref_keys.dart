@@ -33,6 +33,7 @@ import 'package:fushi/src/mining/untimed_sentence_audio.dart'
 import 'package:fushi/src/models/preference_keys.dart'
     show
         kLibraryManualOrderPrefKeyPrefix,
+        kMihonExtensionAutoUpdatePref,
         kMiningTtsFallbackVoiceProfilePrefKeyPrefix,
         kMusicScanParserRevisionPrefKeyPrefix,
         kSectionTabOrderPrefKeyPrefix,
@@ -211,9 +212,18 @@ const PrefKey<bool> kMusicLyricsSyllableHighlightPref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// 用户订阅及观看记录是设备本地的内容状态，不进入备份、同步或 Profile。
+const PrefKey<String> kYoutubeSubscriptionsPref = PrefKey<String>(
+  'youtube_subscriptions_json',
+  defaultValue: '',
+  policy: PrefPolicy.local,
+  kind: PrefKind.state,
+);
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
+  kYoutubeSubscriptionsPref,
   kFloatingBallSizePref,
   kFloatingBallIdleOpacityPref,
   kPdfLockHorizontalScrollPref,
@@ -250,6 +260,86 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   // JSON。按词典配置的阅读偏好，随 Profile；设置界面在第 4 批。
   PrefKey<String>(
     'dict_browse_hidden_key_prefixes',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  // 词典翻阅的页面与阅读偏好（spec 2026-12-10-mdx-browse-mode §7.4），随 Profile。
+  // 「打开词典页时」只有手机读；每本词典的「竖排」暂存名单（D12 的数据库列待拍板）。
+  PrefKey<String>(
+    'dict_browse_open_mode',
+    defaultValue: 'lookup',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'dict_browse_default_dictionary',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'dict_browse_vertical_enabled',
+    defaultValue: true,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'dict_browse_match_mode',
+    defaultValue: 'prefix',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<double>(
+    'dict_browse_font_scale',
+    defaultValue: 1.0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'dict_browse_vertical_dictionaries',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  // Galgame 文本窗的续行缩进（字宽倍数，-4..4），与同族 gal_hook_text_* 一起进样式预设；
+  // gal_hook 前缀是不可移植设置（non_portable_setting_shape.dart），随 Profile、不跨设备同步。
+  PrefKey<double>(
+    'gal_hook_text_continuation_indent',
+    defaultValue: 0.0,
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+  ),
+  // 制卡：游戏动图保留原画分辨率 / 视频卡静态封面合成选中的主副字幕，随 Profile。
+  PrefKey<bool>(
+    'gal_mining_animated_original',
+    defaultValue: false,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'video_mining_screenshot_subtitles',
+    defaultValue: false,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  // SRS 捐赠的词与查词数据（docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」），与其余
+  // srs_donation_* 同粒度（跟随 Profile、非凭据）：选择（SrsDonationContentChoice 下标，
+  // 0 = 还没选）、已捐赠者的提示已处理、内容文件里只留卡片 id 的排除牌组（JSON 字符串数组）。
+  PrefKey<int>(
+    'srs_donation_content_choice',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'srs_donation_content_prompted',
+    defaultValue: false,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'srs_donation_content_excluded_decks',
     defaultValue: '',
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
@@ -548,7 +638,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   // 扩展后台自动更新与 update_auto_install 同族：扩展装在本机、不分 Profile，
   // 切 Profile 把安装策略翻掉没有意义。
   PrefKey.untyped(
-    'mihon_extension_auto_update',
+    kMihonExtensionAutoUpdatePref,
     policy: PrefPolicy.unscoped,
     kind: PrefKind.setting,
   ),

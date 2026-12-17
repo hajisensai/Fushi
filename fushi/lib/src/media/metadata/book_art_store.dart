@@ -39,6 +39,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
+import 'package:fushi_core/entity_write_gate.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_platform_hooks.dart'
     show evictImageCacheForFile;
@@ -245,6 +246,7 @@ class BookArtSnapshot {
     this.record,
     this.coverBackupPath,
     this.bannerBackupPath,
+    this.written,
   });
 
   factory BookArtSnapshot.fromJson(Map<String, Object?> json) =>
@@ -260,6 +262,17 @@ class BookArtSnapshot {
       );
 
   final String bookKey;
+
+  /// 正向写入尚未释放该书写锁时取得的凭据，单独存入历史载荷的 after。
+  final Map<String, Object?>? written;
+
+  BookArtSnapshot withWritten(Map<String, Object?> digest) => BookArtSnapshot(
+    bookKey: bookKey,
+    record: record,
+    coverBackupPath: coverBackupPath,
+    bannerBackupPath: bannerBackupPath,
+    written: digest,
+  );
 
   /// 之前的元数据；null = 之前没有刮削层。
   final BookArtRecord? record;
@@ -356,6 +369,53 @@ class BookArtStore extends ChangeNotifier {
       now,
     );
   }
+
+  final EntityWriteGate<String> _writes = EntityWriteGate<String>();
+
+  /// 先做可能涉及其他书的旧数据迁移，再一次性取得本次涉及的书的写权限。
+  Future<T> updateBooks<T>(
+    Iterable<String> keys,
+    Future<T> Function() update,
+  ) async {
+    await migrateLegacyBanners();
+    return _writes.runAllReentrant(keys, update);
+  }
+
+  static const Set<String> artFields = <String>{
+    'coverSha',
+    'recordSha',
+    'scrapedAt',
+    'bannerKey',
+    'backdrop',
+    'backdropFile',
+  };
+
+  /// 确认所有快照与备份后才开始恢复。书籍刮削层通过同一目录实例串行，
+  /// 横幅覆盖条件还会在 item_images 写事务中再次核验。
+  Future<bool> restoreIfCurrent(
+    List<BookArtSnapshot> snapshots,
+    Map<Object?, Object?> expected,
+    Set<String> ownedFields,
+  ) => updateBooks(snapshots.map((BookArtSnapshot s) => s.bookKey), () async {
+    if (!ownedFields.containsAll(artFields)) return false;
+    for (final BookArtSnapshot snapshot in snapshots) {
+      final Object? after = expected[snapshot.bookKey];
+      if (after is! Map) return false;
+      final Map<String, Object?> current = await fingerprint(snapshot.bookKey);
+      for (final String field in ownedFields) {
+        if (!after.containsKey(field) || current[field] != after[field]) {
+          return false;
+        }
+      }
+      if (!await canRestore(snapshot)) {
+        throw StateError('封面备份已不在（超过 ${backupRetention.inDays} 天会被清理）');
+      }
+    }
+    for (final BookArtSnapshot snapshot in snapshots.reversed) {
+      await restore(snapshot);
+    }
+    return true;
+  });
 
   static String _instanceKey(Directory thumbnailsDirectory) =>
       p.normalize(thumbnailsDirectory.absolute.path);
@@ -531,7 +591,7 @@ class BookArtStore extends ChangeNotifier {
     File banner, {
     required String url,
     String? ownedUrl,
-  }) async {
+  }) => _writes.runReentrant(bookKey, () async {
     final ItemScrapeKey? key = await _itemKeyOf(bookKey);
     if (key == null) return false;
     bool alreadyThere = false;
@@ -552,21 +612,22 @@ class BookArtStore extends ChangeNotifier {
     if (written == null) return alreadyThere;
     notifyListeners();
     return true;
-  }
+  });
 
   /// 撤掉这本书背景图——只在它就是本层从 [url] 贴上的那张（[_isFetched]）时；别的
   /// 来源不动。判断与撤除在那一格的写事务里原子完成。返回是否撤了。
-  Future<bool> clearBannerFrom(String bookKey, {required String url}) async {
-    final ItemScrapeKey? key = await _itemKeyOf(bookKey);
-    if (key == null) return false;
-    final bool cleared = await _itemScrape.clearScrapedImage(
-      key,
-      MediaImageKind.backdrop,
-      when: (ItemImageRow? row) => _isFetched(row, url),
-    );
-    if (cleared) notifyListeners();
-    return cleared;
-  }
+  Future<bool> clearBannerFrom(String bookKey, {required String url}) =>
+      _writes.runReentrant(bookKey, () async {
+        final ItemScrapeKey? key = await _itemKeyOf(bookKey);
+        if (key == null) return false;
+        final bool cleared = await _itemScrape.clearScrapedImage(
+          key,
+          MediaImageKind.backdrop,
+          when: (ItemImageRow? row) => _isFetched(row, url),
+        );
+        if (cleared) notifyListeners();
+        return cleared;
+      });
 
   /// 撤掉当前记录说本层贴上去的那张横幅（还是那张时）。
   Future<void> _clearAppliedBanner(String bookKey) async {
@@ -676,7 +737,7 @@ class BookArtStore extends ChangeNotifier {
     required BookArtRecord record,
     List<int>? coverBytes,
     bool removeCover = false,
-  }) async {
+  }) => _writes.runReentrant(record.bookKey, () async {
     _ensureWritable('write');
     final String bookKey = record.bookKey;
     await _coverDir.create(recursive: true);
@@ -696,7 +757,7 @@ class BookArtStore extends ChangeNotifier {
     await tmp.rename(meta.path);
     _records[fileKeyFor(bookKey)] = record;
     notifyListeners();
-  }
+  });
 
   Future<void> _deleteCover(String bookKey) async {
     final File cover = File(coverPathFor(bookKey));
@@ -754,12 +815,12 @@ class BookArtStore extends ChangeNotifier {
 
   /// 删除一本书的刮削层（卷封面 + 元数据 + 本层贴上的横幅；别处来的背景图不动）。书
   /// 还在库里时用（清除、存储页按书删）；删书收尾用 [discardForDeletedBook]。
-  Future<void> remove(String bookKey) async {
-    _ensureWritable('remove');
-    await migrateLegacyBanners();
-    await _clearAppliedBanner(bookKey);
-    await _deleteLayerFiles(bookKey);
-  }
+  Future<void> remove(String bookKey) =>
+      updateBooks(<String>[bookKey], () async {
+        _ensureWritable('remove');
+        await _clearAppliedBanner(bookKey);
+        await _deleteLayerFiles(bookKey);
+      });
 
   /// 删书收尾：只删本层自己的文件（卷封面 + 元数据）。本层贴在书背景图上的横幅是书的
   /// `item_images` 行，已随删书事务删掉（`deleteEpubBook` 清附加图行），文件由受管文件
@@ -772,7 +833,7 @@ class BookArtStore extends ChangeNotifier {
     _ensureWritable('remove');
     final BookArtStore? live = _instances[_instanceKey(thumbnailsDirectory)];
     if (live != null) {
-      await live._deleteLayerFiles(bookKey);
+      await live._writes.run(bookKey, () => live._deleteLayerFiles(bookKey));
       return;
     }
     final File cover = File(_coverPathIn(thumbnailsDirectory, bookKey));
@@ -795,29 +856,29 @@ class BookArtStore extends ChangeNotifier {
 
   /// 用户判定这本书的刮削封面贴错了：删掉卷封面与本层贴上的横幅，只留否决记录
   /// （把这张图的 URL 记进 [BookArtRecord.rejectedCoverUrls]），重刮不会再把它写回来。
-  Future<void> rejectCover(String bookKey) async {
-    _ensureWritable('reject cover');
-    await migrateLegacyBanners();
-    final BookArtRecord? previous = recordFor(bookKey);
-    final String? url = previous?.coverUrl;
-    final List<String> rejected = <String>[
-      ...?previous?.rejectedCoverUrls,
-      if (url != null && !(previous!.rejectedCoverUrls.contains(url))) url,
-    ];
-    if (rejected.isEmpty) {
-      await remove(bookKey);
-      return;
-    }
-    await _clearAppliedBanner(bookKey);
-    await write(
-      record: BookArtRecord.rejection(
-        bookKey: bookKey,
-        rejectedCoverUrls: rejected,
-        scrapedAt: _now().millisecondsSinceEpoch,
-      ),
-      removeCover: true,
-    );
-  }
+  Future<void> rejectCover(String bookKey) =>
+      updateBooks(<String>[bookKey], () async {
+        _ensureWritable('reject cover');
+        final BookArtRecord? previous = recordFor(bookKey);
+        final String? url = previous?.coverUrl;
+        final List<String> rejected = <String>[
+          ...?previous?.rejectedCoverUrls,
+          if (url != null && !(previous!.rejectedCoverUrls.contains(url))) url,
+        ];
+        if (rejected.isEmpty) {
+          await remove(bookKey);
+          return;
+        }
+        await _clearAppliedBanner(bookKey);
+        await write(
+          record: BookArtRecord.rejection(
+            bookKey: bookKey,
+            rejectedCoverUrls: rejected,
+            scrapedAt: _now().millisecondsSinceEpoch,
+          ),
+          removeCover: true,
+        );
+      });
 
   // ── 撤销快照 ──
 
@@ -947,39 +1008,40 @@ class BookArtStore extends ChangeNotifier {
   ///
   /// 记录里的横幅四项只在横幅真的恢复到书上时才照快照写回；书的背景图位置已被
   /// 别处来的图占着（按覆盖策略不动它）时记录不认领横幅，不留指向别人图片的署名。
-  Future<void> restore(BookArtSnapshot snapshot) async {
-    _ensureWritable('restore');
-    await migrateLegacyBanners();
-    final BookArtRecord? record = snapshot.record;
-    final String? backup = snapshot.coverBackupPath;
-    if (record == null && backup == null) {
-      await remove(snapshot.bookKey);
-      return;
-    }
-    if (!await canRestore(snapshot)) {
-      throw StateError('封面备份已不在（超过 ${backupRetention.inDays} 天会被清理）');
-    }
-    final bool bannerRestored = await _restoreBanner(snapshot);
-    final List<int>? bytes = backup == null
-        ? null
-        : await File(backup).readAsBytes();
-    final BookArtRecord restored =
-        record ??
-        BookArtRecord(
-          bookKey: snapshot.bookKey,
-          source: '',
-          seriesId: '',
-          seriesTitle: '',
-          scrapedAt: _now().millisecondsSinceEpoch,
+  @visibleForTesting
+  Future<void> restore(BookArtSnapshot snapshot) =>
+      updateBooks(<String>[snapshot.bookKey], () async {
+        _ensureWritable('restore');
+        final BookArtRecord? record = snapshot.record;
+        final String? backup = snapshot.coverBackupPath;
+        if (record == null && backup == null) {
+          await remove(snapshot.bookKey);
+          return;
+        }
+        if (!await canRestore(snapshot)) {
+          throw StateError('封面备份已不在（超过 ${backupRetention.inDays} 天会被清理）');
+        }
+        final bool bannerRestored = await _restoreBanner(snapshot);
+        final List<int>? bytes = backup == null
+            ? null
+            : await File(backup).readAsBytes();
+        final BookArtRecord restored =
+            record ??
+            BookArtRecord(
+              bookKey: snapshot.bookKey,
+              source: '',
+              seriesId: '',
+              seriesTitle: '',
+              scrapedAt: _now().millisecondsSinceEpoch,
+            );
+        await write(
+          record: restored.withBannerOf(bannerRestored ? record : null),
+          coverBytes: bytes,
+          // 之前只有元数据、没有卷封面文件：删掉现在的卷封面。
+          removeCover: backup == null,
         );
-    await write(
-      record: restored.withBannerOf(bannerRestored ? record : null),
-      coverBytes: bytes,
-      // 之前只有元数据、没有卷封面文件：删掉现在的卷封面。
-      removeCover: backup == null,
-    );
-    await discardSnapshot(snapshot);
-  }
+        await discardSnapshot(snapshot);
+      });
 
   /// 书背景图恢复到快照时本层贴的那张，返回快照的横幅是否在书上（恢复了 / 本来就
   /// 贴着）。快照有横幅且有备份：按与获取同一覆盖策略贴回（[applyBanner]：书没有
@@ -1027,6 +1089,9 @@ class BookArtStore extends ChangeNotifier {
       'coverSha': cover.existsSync()
           ? sha256.convert(await cover.readAsBytes()).toString()
           : null,
+      'recordSha': sha256
+          .convert(utf8.encode(jsonEncode(recordFor(bookKey)?.toJson())))
+          .toString(),
       'scrapedAt': recordFor(bookKey)?.scrapedAt,
       'bannerKey': recordFor(bookKey)?.bannerKey,
       'backdrop': backdrop == null ? null : (backdrop.sourceUrl ?? ''),

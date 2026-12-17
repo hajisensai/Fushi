@@ -312,7 +312,7 @@ void main() {
             'entries payload, not a separate code path.',
       );
 
-      final int pushStart = source.indexOf('void _pushResults()');
+      final int pushStart = source.indexOf('void _pushResults(');
       expect(pushStart, greaterThanOrEqualTo(0));
       final String pushBody = source.substring(pushStart);
 
@@ -792,7 +792,7 @@ void main() {
               )
               as List;
       expect((withTrace.single as Map<String, dynamic>)['deinflectionTrace'], [
-        {'name': '食べた → 食べる', 'description': ''},
+        {'name': '食べた → 食べる', 'description': '', 'sourceDescription': ''},
       ]);
 
       // ② 原形直查（matched == deinflected）→ 空数组，不生成自指痕迹。
@@ -839,7 +839,7 @@ void main() {
               )
               as List;
       expect((oldParsed.single as Map<String, dynamic>)['deinflectionTrace'], [
-        {'name': '食べた → 食べる', 'description': ''},
+        {'name': '食べた → 食べる', 'description': '', 'sourceDescription': ''},
       ]);
     });
 

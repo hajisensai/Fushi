@@ -9,6 +9,8 @@ library;
 
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
+import 'package:fushi_engine/sync/downloads/download_failures.dart'
+    show DownloadUndoUnsupportedByHost;
 import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
 import 'package:fushi_engine/sync/downloads/host_download_host.dart'
@@ -160,8 +162,48 @@ Future<HostDownloadJob> requireCtlHostJob(
 /// 设备」偏好）：与下载页「远端任务」段同一套客户端、同一组动作判据。远端代下载协议
 /// 只有列表 / 新建（磁链）/ 字幕 / 取消 / 重试 / 删除，继续 / 优先级 / 详情明确拒绝。
 /// 门面持有自建的客户端，[release] 时关掉。
-class RemoteDownloadOpFacade implements DownloadOpFacade {
-  RemoteDownloadOpFacade(this._remote);
+class RemoteDownloadOpFacade
+    implements DownloadOpFacade, RemoteDownloadRestore {
+  @override
+  Future<OpUndoOutcome> restoreLifecycle(
+    String id,
+    DownloadRestoreAction action, {
+    int? createdAt,
+  }) async {
+    if (!_target.conditionalRestore) {
+      // 记账时这台 host 还支持、之后被降级：没有条件命令就不撤，不退成「先读再写」。
+      return OpUndoOutcome.failed(
+        DownloadUndoUnsupportedByHost(_target.label).message,
+      );
+    }
+    final Map<String, dynamic> reply = await mapCtlHostErrors(
+      _target,
+      () => _client.restore(_target, id, action, createdAt: createdAt),
+    );
+    final String? message = reply['message'] as String?;
+    return switch (reply['restoreStatus']) {
+      'done' => OpUndoOutcome.done(message),
+      'partial' => OpUndoOutcome.partial(message),
+      'superseded' => OpUndoOutcome.superseded(message),
+      _ => OpUndoOutcome.failed(message ?? '远端未返回撤销结果'),
+    };
+  }
+
+  RemoteDownloadOpFacade._(this._remote);
+
+  /// 为一次调用建门面。[undoable]（[DownloadOpHost.facade]）：这次调用要撤销凭据，而
+  /// 这台 host 没有条件撤销命令（能力位 `conditionalRestore` 缺失的旧版本）时在这里拒绝
+  /// ——任何请求发出之前——并关掉 [remote] 的连接。
+  factory RemoteDownloadOpFacade.forCall(
+    CtlDownloadDeviceRemote remote, {
+    required bool undoable,
+  }) {
+    if (undoable && !remote.target.conditionalRestore) {
+      remote.release();
+      throw DownloadUndoUnsupportedByHost(remote.target.label);
+    }
+    return RemoteDownloadOpFacade._(remote);
+  }
 
   final CtlDownloadDeviceRemote _remote;
 

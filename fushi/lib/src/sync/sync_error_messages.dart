@@ -1,5 +1,5 @@
 import 'package:fushi/src/sync/backup_service.dart'
-    show SrsRestoreBlockedException;
+    show RestoreRecoveryPendingException, SrsRestoreBlockedException;
 import 'package:fushi_engine/srs/srs_backup_bundle.dart'
     show SrsBackupTooNewException;
 import 'package:fushi_engine/sync/interconnect_profile_transfer.dart'
@@ -28,6 +28,9 @@ String? _friendlyClause(Object error) {
   // 换库时别的进程（查词弹窗等）还开着库、没能让它交出：换库整体拒绝，数据没动。
   if (error is DatabaseSwapBusyException) {
     return t.backup_db_swap_busy;
+  }
+  if (error is RestoreRecoveryPendingException) {
+    return t.backup_restore_recovery_pending;
   }
   if (error is SrsRestoreBlockedException) {
     return t.backup_srs_restore_blocked;

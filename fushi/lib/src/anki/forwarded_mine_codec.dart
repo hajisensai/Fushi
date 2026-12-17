@@ -104,6 +104,8 @@ class ForwardedMinePayloadBuilder {
       subtitleTracks: context.subtitleTracks,
       documentTitle: context.documentTitle,
       sentenceOffset: context.sentenceOffset,
+      sentenceFurigana: context.sentenceFurigana,
+      sentenceReading: context.sentenceReading,
       source: context.source?.name,
       sourceLink: context.sourceLink,
       sourceUrl: context.sourceUrl,

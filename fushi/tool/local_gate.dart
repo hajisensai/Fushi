@@ -32,8 +32,8 @@
 // Both only ever write `gate` = success: a pending or failure from the slower
 // side would overwrite the faster side's green. The per-item detail lives in
 // `local-gate/<item>` (and in the hosted jobs). Once green here, the commit's
-// hosted runs still queued or running on that branch (older pushes included)
-// are cancelled to free the hosted queue.
+// own PR runs can be cancelled after readback. A newer push, another PR,
+// a push workflow or a manual run must never lose its checks.
 //
 // Pre-existing reds (head red, merge base red the same way): the item stays
 // green, its status and stdout list them, and each must be named by an open
@@ -283,7 +283,7 @@ class LocalGateOptions {
   final bool dryRun;
   final bool postStatus;
 
-  /// Cancel the hosted runs of the branch once every item is green.
+  /// Cancel only matching PR runs once GitHub confirms this commit's gate.
   final bool cancelHosted;
 }
 
@@ -355,15 +355,133 @@ List<String> gateStatusCommand({
   ];
 }
 
-/// The hosted runs to cancel once the local gate is green: every run of
-/// [branch] (any commit: older pushes are stale anyway) that has not completed.
-/// [runs] is `gh run list --json databaseId,status,headBranch`.
-List<int> hostedRunsToCancel(List<Map<String, dynamic>> runs, String branch) =>
-    <int>[
-      for (final Map<String, dynamic> r in runs)
-        if (r['headBranch'] == branch && r['status'] != 'completed')
-          r['databaseId'] as int,
-    ];
+/// Never infer the run's commit or PR from a branch name. An old local
+/// process can finish after a new push or a fork can reuse a branch name.
+List<int> hostedRunsToCancel(
+  List<dynamic> runs, {
+  required String repo,
+  required String branch,
+  required String sha,
+  required int pr,
+}) {
+  final List<int> ids = <int>[];
+  for (final Object? r in runs) {
+    if (r is! Map<String, dynamic> ||
+        r['event'] != 'pull_request' ||
+        r['head_sha'] != sha ||
+        r['head_branch'] != branch ||
+        !const <String>{
+          'queued',
+          'in_progress',
+          'pending',
+          'waiting',
+          'requested',
+        }.contains(r['status'])) {
+      continue;
+    }
+    final Object? source = r['head_repository'];
+    final Object? pulls = r['pull_requests'];
+    final Object? id = r['id'];
+    if (source is Map<String, dynamic> &&
+        source['full_name'] == repo &&
+        pulls is List &&
+        pulls.length == 1 &&
+        pulls.single is Map<String, dynamic> &&
+        (pulls.single as Map<String, dynamic>)['number'] == pr &&
+        id is int &&
+        id > 0) {
+      ids.add(id);
+    }
+  }
+  return ids;
+}
+
+/// Concurrent shard claimants can share a read, but never reuse a completed
+/// "current" answer. Only a confirmed different SHA stops further claims.
+class UnitHeadCheck {
+  UnitHeadCheck(this.sha, this.readHead);
+
+  final String sha;
+  final Future<String?> Function() readHead;
+  Future<bool>? _pending;
+  bool _moved = false;
+
+  Future<bool> moved() =>
+      _pending ??= _check().whenComplete(() => _pending = null);
+
+  Future<bool> _check() async {
+    if (_moved) return true;
+    final String? head = await readHead();
+    if (head != null &&
+        RegExp(r'^[0-9a-f]{40}$').hasMatch(head) &&
+        head != sha) {
+      _moved = true;
+    }
+    return _moved;
+  }
+}
+
+Future<void> cancelVerifiedHostedRuns({
+  required LocalGateOptions options,
+  required String sha,
+  required String? branch,
+  required bool fork,
+  required bool verified,
+  required GhRunner gh,
+}) async {
+  final int? pr = options.pr;
+  if (!verified ||
+      !options.cancelHosted ||
+      !options.postStatus ||
+      options.dryRun ||
+      fork ||
+      pr == null ||
+      branch == null ||
+      branch.isEmpty) {
+    return;
+  }
+  final ProcessResult list = await gh(<String>[
+    'api',
+    'repos/${options.repo}/actions/runs?event=pull_request&head_sha=$sha&per_page=100',
+  ]);
+  if (list.exitCode != 0) {
+    stderr.writeln('local_gate: cannot list hosted runs, leaving them alone');
+    return;
+  }
+  final Object? payload;
+  try {
+    payload = jsonDecode('${list.stdout}');
+  } on FormatException {
+    stderr.writeln(
+      'local_gate: unreadable run list, leaving hosted runs alone',
+    );
+    return;
+  }
+  if (payload is! Map<String, dynamic> || payload['workflow_runs'] is! List) {
+    return;
+  }
+  final List<int> ids = hostedRunsToCancel(
+    payload['workflow_runs'] as List<dynamic>,
+    repo: options.repo,
+    branch: branch,
+    sha: sha,
+    pr: pr,
+  );
+  for (final int id in ids) {
+    final ProcessResult r = await gh(<String>[
+      'run',
+      'cancel',
+      '$id',
+      '--repo',
+      options.repo,
+    ]);
+    if (r.exitCode == 0) {
+      stdout.writeln('  cancellation requested for PR #$pr run $id on $sha');
+    } else {
+      stderr.writeln('local_gate: could not cancel run $id: ${r.stderr}');
+    }
+  }
+}
 
 /// One item's verdict.
 class GateVerdict {
@@ -1131,19 +1249,6 @@ Future<int> _gate(LocalGateOptions o) async {
         '--pr=<N> (the PR author is checked against the merge allowlist)',
       );
       return kLocalGateNotPermitted;
-    }
-    final String ref = o.ref!.replaceFirst(
-      RegExp(r'^(refs/heads/|origin/)'),
-      '',
-    );
-    if (Process.runSync('git', <String>[
-          'rev-parse',
-          '--verify',
-          '--quiet',
-          'refs/remotes/origin/$ref',
-        ], workingDirectory: root).exitCode ==
-        0) {
-      branch = ref;
     }
     base = o.base ?? 'origin/develop';
   }
@@ -2045,35 +2150,6 @@ Future<int> _gate(LocalGateOptions o) async {
               ? '  [gate] success (local)'
               : '  [gate] could not post after ${statuses.attempts} tries',
         );
-        // A local final: the closure this is in cannot promote `branch`.
-        final String? hosted = branch;
-        if (o.cancelHosted && hosted != null) {
-          final ProcessResult list = await runGh(<String>[
-            'run',
-            'list',
-            '--repo',
-            o.repo,
-            '--branch',
-            hosted,
-            '--limit',
-            '200',
-            '--json',
-            'databaseId,status,headBranch',
-          ]);
-          if (list.exitCode == 0) {
-            final List<int> ids = hostedRunsToCancel(
-              (jsonDecode('${list.stdout}') as List<dynamic>)
-                  .cast<Map<String, dynamic>>(),
-              hosted,
-            );
-            for (final int id in ids) {
-              await runGh(<String>['run', 'cancel', '$id', '--repo', o.repo]);
-            }
-            stdout.writeln(
-              '  cancelled ${ids.length} hosted run(s) of $hosted still queued / running',
-            );
-          }
-        }
       }
       stdout.writeln(
         'LOCAL GATE: ${green ? 'PASSED' : 'FAILED'} - $sha in '
@@ -2089,7 +2165,20 @@ Future<int> _gate(LocalGateOptions o) async {
       repo: o.repo,
       sha: sha,
     );
-    if (differ != null && differ.isEmpty) return verdict;
+    if (differ != null && differ.isEmpty) {
+      await cancelVerifiedHostedRuns(
+        options: o,
+        sha: sha,
+        branch: branch,
+        fork: fork,
+        verified:
+            verdict == 0 &&
+            statuses.wanted[kGateContext] == GateState.success.name &&
+            !statuses.failed.contains(kGateContext),
+        gh: runGh,
+      );
+      return verdict;
+    }
     stderr.writeln(
       differ == null
           ? 'local_gate: could not read the statuses of $sha back from GitHub; '
@@ -2288,8 +2377,26 @@ Future<GateVerdict> _runUnits({
   // reds, suites left to CI): they pass this gate, never written as green.
   final Map<int, GateVerdict> notWhole = <int, GateVerdict>{};
 
+  final UnitHeadCheck? head = o.pr == null || !o.postStatus
+      ? null
+      : UnitHeadCheck(sha, () async {
+          final String? value = await gh(<String>[
+            'api',
+            'repos/${o.repo}/pulls/${o.pr}',
+            '--jq',
+            '.head.sha',
+          ]);
+          return value?.trim();
+        });
+  bool superseded = false;
   Future<void> worker() async {
     while (queue.isNotEmpty) {
+      if (head != null && await head.moved()) {
+        superseded = true;
+        return;
+      }
+      // Another worker may have claimed the last unit during the head read.
+      if (queue.isEmpty) return;
       final int i = queue.removeAt(0);
       final List<CommitStatus>? now = _readStatuses(o.repo, sha);
       if (now != null &&
@@ -2340,6 +2447,12 @@ Future<GateVerdict> _runUnits({
   await Future.wait(<Future<void>>[
     for (int w = 0; w < kLocalGateUnitConcurrency; w++) worker(),
   ]);
+
+  if (superseded) {
+    return GateVerdict.fail(
+      'PR #${o.pr} moved off $sha; stopped claiming units',
+    );
+  }
 
   // ---- the verdict: every unit success for one digest --------------------
   final List<CommitStatus> last =

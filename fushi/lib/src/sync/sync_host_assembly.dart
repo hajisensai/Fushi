@@ -14,8 +14,10 @@ import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/online_sources_host.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi/src/models/music_host.dart';
+import 'package:fushi/src/media/privacy/media_lock_auth.dart';
 import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/models/dictionary_lookup_service.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
@@ -33,6 +35,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
 import 'package:fushi/src/utils/misc/word_audio_resolver.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/srs/srs_generation_kind.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
@@ -323,6 +326,9 @@ class SyncHostAssembly extends ChangeNotifier
 
   final SyncHostContext _context;
 
+  FushiDatabase? _musicDatabase() =>
+      _context.isDatabaseReady ? _context.database : null;
+
   // 各域服务经宿主现取（每次读当前这一代），每个只在这里取一次。
   PreferencesRepository get _prefs => _context.prefsRepo;
   DictionaryRepository get _dictRepo => _context.dictRepo;
@@ -481,7 +487,19 @@ class SyncHostAssembly extends ChangeNotifier
       // 不另设开关）：与无头服务端同一个引擎实现。
       musicLibraryFactory: HostProvided<EngineMusicLibraryHost Function()>(
         () => EngineMusicLibraryHost(
-          database: () => _context.isDatabaseReady ? _context.database : null,
+          // 仅 MusicLibraryHostModule 独立 TLS + ownerDevice 路由使用。
+          verifyPasscode: (String input) async {
+            final FushiDatabase? db = _musicDatabase();
+            if (db == null) return false;
+            final RemoteMediaVerification result =
+                await MediaLockAuth.forDatabase(db).verifyRemote(input);
+            if (result == RemoteMediaVerification.throttled) {
+              throw const MusicHostWriteError(429, 'Too many attempts');
+            }
+            return result == RemoteMediaVerification.accepted &&
+                identical(_musicDatabase(), db);
+          },
+          database: _musicDatabase,
           // 网络来源（SFTP / WebDAV / AList）曲目由 host 用自己的来源解析器代读（design-imusic-q4），
           // 与本机播放同一个解析器（按来源缓存连接）。
           networkSource: (MusicTrackRow row) async {
@@ -823,6 +841,7 @@ class SyncHostAssembly extends ChangeNotifier
       db: _context.database,
       views: views,
       highWaterMsByScope: report.deletionTombstonesHighWaterMsByScope,
+      reviews: report.deletionReviews,
       applyDeletions: _applyConfirmedDeletions,
       source: ConflictSource.auto,
       inBook: _context.isMediaOpen,

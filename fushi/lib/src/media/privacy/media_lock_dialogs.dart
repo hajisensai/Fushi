@@ -151,6 +151,54 @@ Future<bool> ensureMediaLockMethod(
   return changeMediaLockPasscode(context, db);
 }
 
+/// 互联客户端只能使用作品口令，单独的主机系统认证无法用于远程授权。
+Future<bool> ensureMusicPasscode(BuildContext context, FushiDatabase db) async {
+  try {
+    if (await MediaLockAuth.forDatabase(db).passcode.isSet()) return true;
+  } on Object catch (error) {
+    _toastVerifyError(error);
+    return false;
+  }
+  if (!context.mounted) return false;
+  return changeMediaLockPasscode(context, db);
+}
+
+/// 选定扫描根后、写入路径之前决定可见性。取消或凭据设置失败均不导入。
+Future<bool?> chooseMusicFolderLock(
+  BuildContext context,
+  FushiDatabase db,
+) async {
+  final bool? locked = await showAppDialog<bool>(
+    context: context,
+    builder: (BuildContext dialog) => FushiAlertDialog(
+      title: Text(t.media_privacy_level_title),
+      content: Text(t.media_privacy_level_locked_hint),
+      actions: <Widget>[
+        adaptiveDialogAction(
+          context: dialog,
+          onPressed: () => Navigator.of(dialog).pop(),
+          child: Text(t.dialog_cancel),
+        ),
+        for (final bool protect in <bool>[false, true])
+          adaptiveDialogAction(
+            context: dialog,
+            onPressed: () => Navigator.of(dialog).pop(protect),
+            child: Text(
+              protect
+                  ? t.media_privacy_level_locked
+                  : t.media_privacy_level_public,
+            ),
+          ),
+      ],
+    ),
+  );
+  if (locked != true) return locked;
+  if (!context.mounted || !await ensureMusicPasscode(context, db)) {
+    return null;
+  }
+  return true;
+}
+
 /// 设 / 改口令（[MediaLockAuth.passcodeChangePlan]）：已有口令先验证机主；没口令但
 /// 有上锁作品先过系统验证，系统验证不可用就拒绝；都没有直接设。设好返回 true。
 Future<bool> changeMediaLockPasscode(

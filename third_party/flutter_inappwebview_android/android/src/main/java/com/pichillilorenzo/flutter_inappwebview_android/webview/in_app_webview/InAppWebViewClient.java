@@ -785,6 +785,7 @@ public class InAppWebViewClient extends WebViewClient {
   public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
     final InAppWebView webView = (InAppWebView) view;
 
+    if (webView.disposalClient.rendererExited(view)) return true;
     if (webView.customSettings.useOnRenderProcessGone && webView.channelDelegate != null) {
       boolean didCrash = detail.didCrash();
       int rendererPriorityAtExit = detail.rendererPriorityAtExit();

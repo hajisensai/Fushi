@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
@@ -56,9 +57,9 @@ class _CapturingAnkiRepo extends BaseAnkiRepository {
   }
 
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async => null;
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async => null;
   @override
-  Future<bool> openNoteInAnki(int noteId) async => false;
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) async => false;
   @override
   Future<AnkiFetchResult> fetchConfiguration() async =>
       const AnkiFetchResult.error('stub');
@@ -94,7 +95,7 @@ void main() {
 
     final bool handled = maybeHandleOverlayDeferredBridge(
       model: _desktopModel(repo),
-      handler: 'mineEntry',
+      handler: PopupBridge.mineEntry,
       message: _mineMessage(<String, Object?>{
         'expression': '勝負',
         'reading': 'しょうぶ',
@@ -124,7 +125,7 @@ void main() {
 
     maybeHandleOverlayDeferredBridge(
       model: _desktopModel(repo),
-      handler: 'mineEntry',
+      handler: PopupBridge.mineEntry,
       message: _mineMessage(<String, Object?>{
         'expression': '勝負',
         'sentence': 'JS が明示的に送った文',
@@ -147,7 +148,7 @@ void main() {
 
     maybeHandleOverlayDeferredBridge(
       model: _desktopModel(repo),
-      handler: 'mineEntry',
+      handler: PopupBridge.mineEntry,
       message: _mineMessage(<String, Object?>{
         'expression': '勝負',
         'dictionaryMedia': '',
@@ -167,7 +168,7 @@ void main() {
 
     final bool handled = maybeHandleOverlayDeferredBridge(
       model: _desktopModel(repo),
-      handler: 'mineEntry',
+      handler: PopupBridge.mineEntry,
       message: _mineMessage(<String, Object?>{
         'expression': '化け物',
         'reading': 'ばけもの',
@@ -176,9 +177,12 @@ void main() {
       resolveBridge: (int id, Object? value) async => reply = value,
       sentenceContext: '浮窗中的完整台词',
       miningHandler:
-          ({required Map<String, String> fields, int? updateNoteId}) async {
+          ({
+            required Map<String, String> fields,
+            AnkiNoteHandle? updateNote,
+          }) async {
             delegatedFields = fields;
-            expect(updateNoteId, isNull);
+            expect(updateNote, isNull);
             return const <String, Object?>{
               'ankiConnect': false,
               'noteId': null,
@@ -199,17 +203,18 @@ void main() {
 
   test('Hook mining delegate receives update note id', () async {
     final _CapturingAnkiRepo repo = _CapturingAnkiRepo();
-    int? delegatedNoteId;
+    AnkiNoteHandle? delegatedNote;
     bool replied = false;
 
     maybeHandleOverlayDeferredBridge(
       model: _desktopModel(repo),
-      handler: 'updateEntry',
+      handler: PopupBridge.updateEntry,
       message: <String, Object?>{
         '__bridgeId': 8,
         'args': <Object?>[
           <String, Object?>{
             'noteId': 731,
+            'noteCollection': 'ankiconnect:localhost:8765/User 1',
             'fields': <String, Object?>{
               'expression': '怪物',
               'dictionaryMedia': '',
@@ -219,8 +224,11 @@ void main() {
       },
       resolveBridge: (int id, Object? value) async => replied = true,
       miningHandler:
-          ({required Map<String, String> fields, int? updateNoteId}) async {
-            delegatedNoteId = updateNoteId;
+          ({
+            required Map<String, String> fields,
+            AnkiNoteHandle? updateNote,
+          }) async {
+            delegatedNote = updateNote;
             return const <String, Object?>{
               'ankiConnect': false,
               'noteId': null,
@@ -228,8 +236,15 @@ void main() {
           },
     );
 
-    await _pumpUntil(() => delegatedNoteId != null && replied);
-    expect(delegatedNoteId, 731);
+    await _pumpUntil(() => delegatedNote != null && replied);
+    // 弹窗送回的整个句柄原样交给委托（拍板台 pr5240a）。
+    expect(
+      delegatedNote,
+      const AnkiNoteHandle(
+        collection: 'ankiconnect:localhost:8765/User 1',
+        noteId: 731,
+      ),
+    );
     expect(repo.captured, isNull);
   });
 
@@ -273,7 +288,7 @@ void main() {
         bool replied = false;
         maybeHandleOverlayDeferredBridge(
           model: _desktopModel(repo),
-          handler: 'mineEntry',
+          handler: PopupBridge.mineEntry,
           message: _mineMessage(fields()),
           resolveBridge: (int id, Object? value) async => replied = true,
           sentenceContext: '今日は真剣勝負だ。',
@@ -295,7 +310,7 @@ void main() {
       await capture.snapshot(); // 下一次查词顶替了它
       maybeHandleOverlayDeferredBridge(
         model: _desktopModel(repo),
-        handler: 'mineEntry',
+        handler: PopupBridge.mineEntry,
         message: _mineMessage(fields()),
         resolveBridge: (int id, Object? value) async {},
         sentenceAudio: stale,

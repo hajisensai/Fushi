@@ -20,6 +20,7 @@ import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart';
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
+import 'package:fushi_engine/mining/metadata/galgame_scrape_snapshot.dart';
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 
 /// 一次换封面落下的结果：落盘路径（本机绝对路径）与来源。
@@ -383,18 +384,26 @@ class GalgameRepository extends ChangeNotifier {
   /// [write] 返回 null（没找到 / 下载失败）或期间条目被删时什么都不写，返回 null。
   Future<GalgameCoverWrite?> replaceCover(
     String id,
-    Future<GalgameCoverWrite?> Function() write,
-  ) async {
+    Future<GalgameCoverWrite?> Function() write, {
+    GalgameScrapeJournal? journal,
+  }) async {
     final GalgameCoverWrite? written = await GalgameCoverLock.run(id, () async {
       // 期间用户可能已删掉这条：行不在就是空操作。
       if (byId(id) == null) return null;
+      final previous = await journal?.beforeCover(_db, id);
       final GalgameCoverWrite? cover = await write();
-      if (cover == null || byId(id) == null) return null;
+      if (cover == null || byId(id) == null) {
+        if (previous != null) await discardGalgameScrapeBackup(previous);
+        return null;
+      }
       await _db.setGalgameCover(
         id,
         path: rootRegistry.toStored(cover.path),
         origin: cover.origin,
       );
+      if (previous != null) {
+        journal!.coverWritten(previous, cover.path, cover.origin);
+      }
       return cover;
     });
     if (written != null) await load();
@@ -431,25 +440,42 @@ class GalgameRepository extends ChangeNotifier {
     required GalgameMetadataDraft draft,
     required String primarySource,
     DateTime? now,
+    GalgameScrapeJournal? journal,
   }) async {
     final int fetchedAt = (now ?? DateTime.now()).millisecondsSinceEpoch;
-    await _db.upsertGalgameSource(
-      GalgameSourcesCompanion.insert(
-        gameId: gameId,
-        source: source.key,
-        externalId: Value<String?>(draft.externalId),
-        dataJson: draft.encode(),
-        score: Value<double?>(draft.score),
-        rank: Value<int?>(draft.rank),
-        fetchedAt: fetchedAt,
-      ),
-    );
-    final String? releaseDate = draft.releaseDate ?? byId(gameId)?.releaseDate;
-    await _db.setGalgameScrapeResult(
-      gameId,
-      primarySource: primarySource,
-      releaseDate: releaseDate,
-    );
+    final String dataJson = draft.encode();
+    await _db.transaction(() async {
+      await journal?.beforeMetadata(_db, gameId, source.key);
+      await _db.upsertGalgameSource(
+        GalgameSourcesCompanion.insert(
+          gameId: gameId,
+          source: source.key,
+          externalId: Value<String?>(draft.externalId),
+          dataJson: dataJson,
+          score: Value<double?>(draft.score),
+          rank: Value<int?>(draft.rank),
+          fetchedAt: fetchedAt,
+        ),
+      );
+      final String? releaseDate =
+          draft.releaseDate ?? (await _db.getGalgame(gameId))?.releaseDate;
+      await _db.setGalgameScrapeResult(
+        gameId,
+        primarySource: primarySource,
+        releaseDate: releaseDate,
+      );
+      journal?.metadataWritten(
+        GalgameScrapeSourceRow(
+          externalId: draft.externalId,
+          dataJson: dataJson,
+          score: draft.score,
+          rank: draft.rank,
+          fetchedAt: fetchedAt,
+        ),
+        primarySource,
+        releaseDate,
+      );
+    });
     await load();
   }
 

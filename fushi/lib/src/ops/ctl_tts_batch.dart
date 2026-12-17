@@ -36,6 +36,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart'
     show ttsVoicingStoreFor;
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
@@ -351,6 +352,7 @@ Future<Map<String, Object?>> replaceMangaLinesWithLocalAudio(
   }
   final String? backupName = await backup.commit(
     only: outcome.bound.keys.toSet(),
+    expected: manifest,
   );
   return <String, Object?>{
     'key': ttsMangaWireKey(bookKey),
@@ -610,7 +612,19 @@ class _BatchBackup {
 
   /// 写快照；[only] 给了就只留这些句子。一句都没留时删掉整个备份、返回 null，否则返回
   /// 备份名（撤销载荷里存它）。
-  Future<String?> commit({Set<String>? only, String? jobId}) async {
+  Future<String?> commit({
+    Set<String>? only,
+    String? jobId,
+    MangaRenderManifest? expected,
+  }) async {
+    if (expected != null) {
+      final Map<String, MangaRenderedLine> rows = <String, MangaRenderedLine>{
+        for (final MangaRenderedLine row in expected.lines) row.lineId: row,
+      };
+      for (final Map<String, Object?> line in _lines) {
+        line['expectedLine'] = rows[line['id']]?.toJson();
+      }
+    }
     final List<Map<String, Object?>> kept = <Map<String, Object?>>[
       for (final Map<String, Object?> l in _lines)
         if (only == null || only.contains(l['id'])) l,
@@ -647,6 +661,7 @@ class _BatchBackup {
 Future<OpUndoOutcome> revertMangaLineBatch(
   TtsCtlDeps deps,
   Map<String, Object?> payload,
+  Set<String> fields,
 ) async {
   final AppModel appModel = deps.appModel;
   final String bookKey = '${payload['bookKey']}';
@@ -661,7 +676,8 @@ Future<OpUndoOutcome> revertMangaLineBatch(
   if (!await snapshotFile.exists()) {
     return const OpUndoOutcome.failed('旧音频备份已清理，恢复不了');
   }
-  final Object? snapshot = jsonDecode(await snapshotFile.readAsString());
+  final String rawSnapshot = await snapshotFile.readAsString();
+  final Object? snapshot = jsonDecode(rawSnapshot);
   if (snapshot is! Map || snapshot['lines'] is! List) {
     return const OpUndoOutcome.failed('撤销备份读不出来');
   }
@@ -681,140 +697,157 @@ Future<OpUndoOutcome> revertMangaLineBatch(
     }
   }
 
-  final MangaAudioEditTarget target = await mangaUndoTarget(
-    appModel,
-    bookKey,
-    snapshot['manifest'],
-  );
-  final File manifestFile = target.manifestFile;
-  final MangaRenderManifest? manifest = await MangaRenderManifest.load(
-    manifestFile,
-  );
-  if (manifest == null) {
-    return const OpUndoOutcome.superseded('这一卷的成品清单已经不在了，没有覆盖');
-  }
-  final MangaAudioScriptStore scripts = mangaAudioScriptStoreFor(appModel);
-  final MangaAudioScript script = await scripts.load(bookKey);
-  final CastVoicingStore voicing = ttsVoicingStoreFor(appModel);
-  final CastVoicingLedger ledger = await voicing.load(bookKey);
-  final String audioDir = manifestFile.parent.path;
+  // 不能持锁等任务停下。取得锁后重验凭据，第二次并发撤销不得再用同一份备份。
+  return mangaAudioWriteGate.run(bookKey, () async {
+    if (!await snapshotFile.exists() ||
+        await snapshotFile.readAsString() != rawSnapshot) {
+      return const OpUndoOutcome.superseded('撤销记录已经变化');
+    }
+    if (!(queue.latestFor(bookKey)?.isTerminal ?? true)) {
+      return const OpUndoOutcome.failed('这一卷正在生成，结束后再撤销');
+    }
+    final MangaAudioEditTarget target = await mangaUndoTarget(
+      appModel,
+      bookKey,
+      snapshot['manifest'],
+    );
+    final File manifestFile = target.manifestFile;
+    final MangaRenderManifest? manifest = await MangaRenderManifest.load(
+      manifestFile,
+    );
+    if (manifest == null) {
+      return const OpUndoOutcome.superseded('这一卷的成品清单已经不在了，没有覆盖');
+    }
+    final MangaAudioScriptStore scripts = mangaAudioScriptStoreFor(appModel);
+    final MangaAudioScript script = await scripts.load(bookKey);
+    final CastVoicingStore voicing = ttsVoicingStoreFor(appModel);
+    final CastVoicingLedger ledger = await voicing.load(bookKey);
+    final String audioDir = manifestFile.parent.path;
 
-  final List<String> restored = <String>[];
-  int superseded = 0;
-  int lost = 0;
-  bool stopped = false;
-  for (final Object? raw in snapshot['lines']! as List) {
-    if (raw is! Map) continue;
-    final String id = '${raw['id']}';
-    final MangaRenderedLine? old = MangaRenderedLine.fromJson(raw['oldLine']);
-    final MangaRenderedLine? current = _renderedLine(manifest, id);
-    if (old == null || current == null) {
-      superseded++;
-      continue;
-    }
-    final Object? expectFile = raw['expectFile'];
-    final Object? expectSeed = raw['expectSeed'];
-    final bool applied = expectFile is String
-        ? current.file == expectFile
-        : expectSeed is int &&
-              current.seed == expectSeed &&
-              current.file == mangaCandidateFileName(id, expectSeed);
-    if (!applied) {
-      // 这次没改到它（重生成失败保留了旧音频 / 取消时还没轮到）：不算被改过。
-      if (current.file != old.file || current.seed != old.seed) superseded++;
-      continue;
-    }
-    final Object? backup = raw['backup'];
-    final File? backupFile = backup is String
-        ? File(p.join(dir.path, backup))
-        : null;
-    if (backupFile == null || !await backupFile.exists()) {
-      lost++;
-      continue;
-    }
-    if (!stopped) {
-      await deps.stopPlayback(<String>[bookKey]);
-      stopped = true;
-    }
-    await backupFile.copy(p.join(audioDir, old.file));
-    final MangaScriptLine? oldScript = MangaScriptLine.fromJson(
-      raw['oldScriptLine'],
-    );
-    if (oldScript?.audio case final MangaLocalAudio audio) {
-      final Object? local = raw['localBackup'];
-      final File target = File(mangaLocalAudioSourcePath(audioDir, audio));
-      if (local is String && !await target.exists()) {
-        await target.parent.create(recursive: true);
-        await File(p.join(dir.path, local)).copy(target.path);
+    final List<String> restored = <String>[];
+    int superseded = 0;
+    int lost = 0;
+    bool stopped = false;
+    for (final Object? raw in snapshot['lines']! as List) {
+      if (raw is! Map) continue;
+      final String id = '${raw['id']}';
+      final MangaRenderedLine? old = MangaRenderedLine.fromJson(raw['oldLine']);
+      final MangaRenderedLine? current = _renderedLine(manifest, id);
+      if (old == null || current == null) {
+        superseded++;
+        continue;
       }
-    }
-    manifest.replaceLine(
-      id,
-      (MangaRenderedLine now) => mangaRenderedAudioRestored(now, old),
-    );
-    final MangaScriptLine? now = script.lineById(id);
-    final bool scriptApplied =
-        now != null &&
-        (expectFile is String
-            ? now.audio is MangaLocalAudio &&
-                  mangaLocalLineFileName(id, now.audio as MangaLocalAudio) ==
-                      expectFile
-            : now.seed == expectSeed);
-    if (oldScript != null && scriptApplied) {
-      // 只放回这次操作改过的字段：换本地音频改音源，换种子重生成改种子（与音源）。
+      final Object? expectFile = raw['expectFile'];
+      final Object? expectSeed = raw['expectSeed'];
+      final bool applied = expectFile is String
+          ? current.file == expectFile
+          : expectSeed is int &&
+                current.seed == expectSeed &&
+                current.file == mangaCandidateFileName(id, expectSeed);
+      if (!applied) {
+        // 这次没改到它（重生成失败保留了旧音频 / 取消时还没轮到）：不算被改过。
+        if (current.file != old.file || current.seed != old.seed) superseded++;
+        continue;
+      }
+      final MangaScriptLine? oldScript = MangaScriptLine.fromJson(
+        raw['oldScriptLine'],
+      );
+      final MangaScriptLine? now = script.lineById(id);
+      if (oldScript == null ||
+          now == null ||
+          !mangaManifestMatches(current, raw['expectedLine'], fields) ||
+          ledger.entries.containsKey(id) ||
+          (expectFile is String
+              ? now.audio is! MangaLocalAudio ||
+                    mangaLocalLineFileName(id, now.audio as MangaLocalAudio) !=
+                        expectFile
+              : now.seed != expectSeed || now.audio is! MangaSynthesized)) {
+        superseded++;
+        continue;
+      }
+      final Object? backup = raw['backup'];
+      final File? backupFile = backup is String
+          ? File(p.join(dir.path, backup))
+          : null;
+      if (backupFile == null || !await backupFile.exists()) {
+        lost++;
+        continue;
+      }
+      if (!stopped) {
+        await deps.stopPlayback(<String>[bookKey]);
+        stopped = true;
+      }
+      await backupFile.copy(p.join(audioDir, old.file));
+      if (oldScript.audio case final MangaLocalAudio audio) {
+        final Object? local = raw['localBackup'];
+        final File target = File(mangaLocalAudioSourcePath(audioDir, audio));
+        if (local is String && !await target.exists()) {
+          await target.parent.create(recursive: true);
+          await File(p.join(dir.path, local)).copy(target.path);
+        }
+      }
+      manifest.replaceLine(
+        id,
+        (MangaRenderedLine row) => MangaRenderedLine.fromJson(
+          restoreMangaFields(row.toJson(), old.toJson(), fields, 'manifest'),
+        )!,
+      );
       script.replaceLine(
         id,
-        (MangaScriptLine l) =>
-            mangaScriptAudioRestored(l, oldScript, seed: expectFile is! String),
+        (MangaScriptLine l) => MangaScriptLine.fromJson(
+          restoreMangaFields(l.toJson(), oldScript.toJson(), fields, 'script'),
+        )!,
+      );
+      final CastVoicingEntry? entry = CastVoicingEntry.fromJson(
+        raw['ledgerEntry'],
+      );
+      if (entry != null && fields.contains('ledger')) {
+        ledger.entries[id] = entry;
+      }
+      restored.add(id);
+    }
+
+    if (restored.isNotEmpty) {
+      await manifest.save(manifestFile);
+      await scripts.save(bookKey, script);
+      await voicing.save(bookKey, ledger);
+      await updateMangaAudioLines(
+        appModel.database,
+        bookKey: bookKey,
+        manifestFile: manifestFile,
+        manifest: manifest,
+        lineIds: restored,
+      );
+      await target
+          .renderer(const TtsCtlNoSynthesis())
+          .sweepUnreferenced(manifest);
+    }
+    // 音频备份用完就删；快照留下并记上「已撤销」（再撤一次报 superseded，不误报备份
+    // 被清理），整个目录由修剪按份数清掉。
+    for (final FileSystemEntity e in dir.listSync()) {
+      if (e is File && p.basename(e.path) != _kSnapshotFile) {
+        await deleteMangaFileQuietly(e);
+      }
+    }
+    await snapshotFile.writeAsString(
+      jsonEncode(<Object?, Object?>{...snapshot, 'reverted': true}),
+      flush: true,
+    );
+
+    if (restored.isEmpty) {
+      if (lost > 0) return const OpUndoOutcome.failed('旧音频备份已清理，恢复不了');
+      if (superseded > 0) {
+        return const OpUndoOutcome.superseded('这些句子之后又被改过，没有覆盖');
+      }
+      return const OpUndoOutcome.done('这次操作没有改动任何句子');
+    }
+    if (superseded > 0 || lost > 0) {
+      return OpUndoOutcome.partial(
+        '恢复了 ${restored.length} 句；${superseded + lost} 句之后又被改过或备份已清理，没有覆盖',
       );
     }
-    final CastVoicingEntry? entry = CastVoicingEntry.fromJson(
-      raw['ledgerEntry'],
-    );
-    if (entry != null) ledger.entries[id] = entry;
-    restored.add(id);
-  }
-
-  if (restored.isNotEmpty) {
-    await manifest.save(manifestFile);
-    await scripts.save(bookKey, script);
-    await voicing.save(bookKey, ledger);
-    await updateMangaAudioLines(
-      appModel.database,
-      bookKey: bookKey,
-      manifestFile: manifestFile,
-      manifest: manifest,
-      lineIds: restored,
-    );
-    await target
-        .renderer(const TtsCtlNoSynthesis())
-        .sweepUnreferenced(manifest);
-  }
-  // 音频备份用完就删；快照留下并记上「已撤销」（再撤一次报 superseded，不误报备份
-  // 被清理），整个目录由修剪按份数清掉。
-  for (final FileSystemEntity e in dir.listSync()) {
-    if (e is File && p.basename(e.path) != _kSnapshotFile) {
-      await deleteMangaFileQuietly(e);
-    }
-  }
-  await snapshotFile.writeAsString(
-    jsonEncode(<Object?, Object?>{...snapshot, 'reverted': true}),
-    flush: true,
-  );
-
-  if (restored.isEmpty) {
-    if (lost > 0) return const OpUndoOutcome.failed('旧音频备份已清理，恢复不了');
-    if (superseded > 0) {
-      return const OpUndoOutcome.superseded('这些句子之后又被改过，没有覆盖');
-    }
-    return const OpUndoOutcome.done('这次操作没有改动任何句子');
-  }
-  if (superseded > 0 || lost > 0) {
-    return OpUndoOutcome.partial(
-      '恢复了 ${restored.length} 句；${superseded + lost} 句之后又被改过或备份已清理，没有覆盖',
-    );
-  }
-  return const OpUndoOutcome.done();
+    return const OpUndoOutcome.done();
+  });
 }
 
 /// 等 [bookKey] 的任务结束（取消后正在合成的那一句要先停下），最多 [_kCancelSettle]。

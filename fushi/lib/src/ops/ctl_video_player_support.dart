@@ -144,7 +144,7 @@ Map<String, Object?> ctlVideoMineResultJson(VideoRemoteMineResult result) =>
       'ok': result.success,
       'queued': result.queued,
       'duplicate': result.duplicate,
-      if (result.noteId != null) 'noteId': result.noteId,
+      ...?result.note?.toJson(),
       if (result.sentence != null) 'sentence': result.sentence,
     };
 

@@ -26,6 +26,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { installPopupBridgeGate } = require('./popup_bridge_gate_fixture.js');
 
 const selectionSrc = fs.readFileSync(
   path.resolve(__dirname, '..', '..', 'assets', 'popup', 'selection.js'),
@@ -166,6 +167,7 @@ function buildContext(buildDom) {
     NodeFilter: { SHOW_TEXT: 4, FILTER_ACCEPT: 1, FILTER_REJECT: 2 },
     CSS: undefined,
   };
+  installPopupBridgeGate(window);
   vm.createContext(sandbox);
   vm.runInContext(selectionSrc, sandbox);
   return { sandbox, calls, ...built };

@@ -898,6 +898,8 @@ class SourceScanSummary {
     this.audiobookTranscribeQueuedCount = 0,
     this.audiobookUpdatedCount = 0,
     this.retiredMangaSeriesCount = 0,
+    this.sourceChangedBookCount = 0,
+    this.audiobookReferencedCount = 0,
     this.ambiguousAudiobookBookPaths = const <String>[],
     this.newVideoUids = const <String>[],
     this.prune,
@@ -929,6 +931,13 @@ class SourceScanSummary {
 
   /// 漫画来源：被本轮分卷取代、回收掉的旧版合订本数。
   final int retiredMangaSeriesCount;
+
+  /// 书籍来源：原件在入库之后被换过、库里内容还是旧那份的书数（只标记，等用户手动
+  /// 「从原件刷新」，拍板台 1DaVBFXQEIb）。
+  final int sourceChangedBookCount;
+
+  /// 书籍来源（「引用原地」开着）：本轮把持久目录里的音频副本换成引用来源原件的有声书数。
+  final int audiobookReferencedCount;
 
   /// 书籍来源：有声书音频可能属于多本书、放弃配对的书路径。
   final List<String> ambiguousAudiobookBookPaths;
@@ -1533,6 +1542,36 @@ classifyLocalSourceDirectory(
   includePdf: includePdf,
 );
 
+/// [SourceLibraryScanner.refreshBookFromSource] 的结果。
+class BookSourceRefresh {
+  const BookSourceRefresh({
+    required this.bookKey,
+    required this.structureChanged,
+    required this.hasAudiobook,
+    this.previousTitle,
+    this.sourceTitle,
+  });
+
+  final String? previousTitle;
+  final String? sourceTitle;
+
+  /// 只有显示名仍跟随上一版原件时才随新版本改名。用户自定的显示名优先。
+  bool shouldUpdateTitle(String? overrideTitle) =>
+      sourceTitle != null &&
+      sourceTitle != previousTitle &&
+      (overrideTitle == null || overrideTitle == previousTitle);
+
+  /// 刷新的那本书（`epub_books.book_key`，没变）。
+  final String bookKey;
+
+  /// 新内容的章节结构（章节数 / 章节 href 序列；PDF 是页数）与原来不同：保存的阅读位置
+  /// 可能对不上。
+  final bool structureChanged;
+
+  /// 这本书挂着有声书：对齐是按旧正文做的，没有重做。
+  final bool hasAudiobook;
+}
+
 /// 书籍来源一次扫描的导入结局（[SourceLibraryScanner._importBooks]）。
 class _BookImportTally {
   _BookImportTally({required this.ambiguous});
@@ -1553,6 +1592,13 @@ class _BookImportTally {
   /// 其中重建所用的原件与当初入库的那份不一样（内容指纹变了 / 章节结构变了）的书：
   /// 阅读进度与对齐保留在原条目上，但可能对不上新内容，扫描结果里要提示出来。
   final List<String> repairedFromChangedPaths = <String>[];
+
+  /// 原件在入库之后被换过、库里的内容还是旧那份的书（来源路径）：只标记，由用户手动
+  /// 刷新（拍板台 1DaVBFXQEIb）。
+  final List<String> changedPaths = <String>[];
+
+  /// 「引用原地」来源里，持久目录里的音频副本本轮换成了引用来源原件的有声书（来源路径）。
+  final List<String> referencedPaths = <String>[];
 
   /// 挂上 / 补回了有声书、但单时间轴字幕的 cue 没能分到各音频文件（有文件探不出时长，
   /// BUG-5957）的书（来源路径）与第一个原因。健康度已降级，扫描结果里也要报出来。
@@ -1682,6 +1728,18 @@ class _BookSourceIdentity {
     return row;
   }
 
+  /// rev-pr5273-title-changed：已认领的来源路径在指纹变化时仍指向原书。
+  /// 书名是可变元数据，留到用户手动刷新时才读，网络来源也无需下载来判重。
+  BookSourceRow? changedRow(String path, ScanBookItem item) {
+    final String rel = relOf(path);
+    if (!index.isChanged(rel) && !fingerprintChanged(path)) return null;
+    final String? uid = index.uidOf(rel);
+    if (uid == null) return null;
+    final BookSourceRow? row = _rowByUid[uid];
+    if (row == null || !owns(path, item, row)) return null;
+    return row;
+  }
+
   /// [path] 的内容指纹与索引里记下的那份**确实不同**（两边都有值且不等）：文件在
   /// 入库之后被换过。拿不到其中任何一个都不算「变了」（旧版索引没有签名、传输不给
   /// 元数据），只是不知道。
@@ -1714,14 +1772,33 @@ class _BookSourceIdentity {
   /// 文件名一致——PDF 行的 `epubPath` 恒为书目录里的 `document.pdf`，书名就是文件名，
   /// 书名对上即文件名对上）才记进索引并记下内容指纹；别的来源 / 手动导入的同名书不
   /// 认领——它不进索引，下一轮仍按标题预判跳过。
-  void record(String path, ScanBookItem item, BookSourceRow row) {
+  ///
+  /// [contentCurrent]：库里这本书的内容就是由 [path] **现在这份**原件产出的（刚导入、
+  /// 或本轮拿它重建过）。为 false 且 [path] 早已认领这一行、指纹又与入库时记下的确实
+  /// 不同（[fingerprintChanged]）时，原件是在入库之后被换过的：**不**把记下的指纹换成
+  /// 现在的，只标「原件已变更」（拍板台 1DaVBFXQEIb），返回 true。记下的指纹因此始终是
+  /// 「库里内容对应的那份原件」，标记在用户手动刷新（或原件换回去）之前每轮都成立。
+  bool record(
+    String path,
+    ScanBookItem item,
+    BookSourceRow row, {
+    required bool contentCurrent,
+  }) {
     _rowByTitleKey[sanitizeTtuFilename(row.title)] = row;
     if (row.uid.isNotEmpty) _rowByUid[row.uid] = row;
-    if (!owns(path, item, row)) return;
+    if (!owns(path, item, row)) return false;
     final String rel = relOf(path);
+    if (!contentCurrent &&
+        index.uidOf(rel) == row.uid &&
+        fingerprintChanged(path)) {
+      index.setChanged(rel, changed: true);
+      return true;
+    }
     index.put(rel, row.uid);
     final String? fingerprint = fingerprintOf(path);
     if (fingerprint != null) index.putSignature(rel, fingerprint);
+    index.setChanged(rel, changed: false);
+    return false;
   }
 
   /// 撞上的同名行 [row] 没有来源、且宿主认这类行是早年扫描进来的旧行
@@ -1976,6 +2053,130 @@ class SourceLibraryScanner {
         ),
       ),
     );
+  }
+
+  /// 用户手动「从原件刷新」（拍板台 1DaVBFXQEIb）：书 [bookUid] 在来源 [source] 里的
+  /// 原件入库之后被换过（成员行 `state = changed`），拿现在这份原件按**原条目**就地重建
+  /// 正文，bookKey / uid / 进度 / 统计 / 合集 / 有声书对齐都留在原行上；成功后把成员行
+  /// 记下的指纹换成现在的、撤掉标记。
+  ///
+  /// 与扫描同一把来源锁、同一套传输（网络来源先下到临时盘）。重建出的章节结构与原来
+  /// 不同时 [BookSourceRefresh.structureChanged] 为 true：进度 / 对齐不重置，由调用方
+  /// 提示「可能对不上」。没有标着变更的原件（已刷新过 / 原件又换回去了 / 不是本来源的
+  /// 书）返回 null，什么都不做。来源读不了、原件不在、书目录在库外都以异常收场。
+  Future<BookSourceRefresh?> refreshBookFromSource(
+    SourceLibraryRow source,
+    String bookUid, {
+    SourceFileSystem? fs,
+  }) => _host.activity.run(
+    source.id,
+    () => _db.runBackgroundWork<BookSourceRefresh?>(
+      'source.refreshBook',
+      (DatabaseWorkToken _) => _refreshBookFromSource(source, bookUid, fs),
+    ),
+  );
+
+  Future<BookSourceRefresh?> _refreshBookFromSource(
+    SourceLibraryRow source,
+    String bookUid,
+    SourceFileSystem? fs,
+  ) async {
+    final String? accessError = await _host.ensureSourceAccess(source);
+    if (accessError != null) throw SourceContentMissingException(accessError);
+    final SourceEntryIndex index = await SourceEntryIndex.load(
+      _db,
+      source.id,
+      SourceLibraryKind.book,
+    );
+    final List<String> changed = <String>[
+      for (final String rel in index.relsOf(bookUid))
+        if (index.isChanged(rel)) rel,
+    ]..sort();
+    if (changed.isEmpty) return null;
+    final String rel = changed.first;
+    BookSourceRow? row;
+    for (final BookSourceRow r in await loadBookSourceRows(_db)) {
+      if (r.uid == bookUid && r.sourceId == source.id) row = r;
+    }
+    if (row == null) return null;
+    final OpenedSourceFileSystem opened = await _open(
+      source,
+      fs,
+      streamNamespace: false,
+    );
+    try {
+      final SourceFileSystem files = opened.files;
+      final String path = files.isLocal
+          ? bookSourceAbsPath(source.rootPath, rel)
+          : p.url.join(source.rootPath, rel);
+      final String? fingerprint = files.isLocal
+          ? localSourceContentFingerprint(path)
+          : await _remoteContentFingerprint(files, path);
+      if (files.isLocal && fingerprint == null) {
+        throw SourceContentMissingException(
+          'the source file is no longer there: $path',
+        );
+      }
+      final ScanBookItem item = ScanBookItem(bookPath: path);
+      final String extractDir = row.extractDir;
+      final String fileName = row.epubPath;
+      Future<String?> readTitle() async {
+        if (item.isPdf) return null;
+        return runIsolateWithRoots(
+          () => EpubParser.readExtractedTitle(extractDir, fileName),
+        );
+      }
+
+      // 旧树损坏不能挡住从原件恢复。读不到旧标题时不替换已有的显示名。
+      String? previousTitle;
+      try {
+        previousTitle = await readTitle();
+      } on Exception catch (error) {
+        _log('SourceLibraryScanner could not read old EPUB title: $error');
+      }
+      final bool? structureChanged = await _rebuildBookContent(
+        item,
+        row,
+        files,
+      );
+      if (structureChanged == null) return null;
+      final String? sourceTitle = await readTitle();
+      if (fingerprint != null) index.putSignature(rel, fingerprint);
+      index.setChanged(rel, changed: false);
+      await index.save(_db);
+      _log(
+        'SourceLibraryScanner refreshed ${row.title} from $path '
+        '(structureChanged=$structureChanged)',
+      );
+      return BookSourceRefresh(
+        previousTitle: previousTitle,
+        sourceTitle: sourceTitle,
+        bookKey: row.bookKey,
+        structureChanged: structureChanged,
+        hasAudiobook:
+            await AudiobookRepository(_db).registrationForBook(row.bookKey) !=
+            null,
+      );
+    } finally {
+      await opened.close();
+    }
+  }
+
+  /// 远端文件 [path] 现在的内容指纹（列一次它所在的目录，不递归）；传输不给元数据时 null。
+  static Future<String?> _remoteContentFingerprint(
+    SourceFileSystem fs,
+    String path,
+  ) async {
+    final String normalized = p.url.normalize(path);
+    for (final SourceFileEntry entry in await fs.listFiles(
+      p.url.dirname(path),
+      recursive: false,
+    )) {
+      if (!entry.isDirectory && p.url.normalize(entry.path) == normalized) {
+        return entry.contentFingerprint;
+      }
+    }
+    return null;
   }
 
   Future<SourceScanSummary> _scanUnderLock(
@@ -2266,6 +2467,8 @@ class SourceLibraryScanner {
       audiobookTranscribeQueuedCount: bookTally?.transcribeQueued ?? 0,
       audiobookUpdatedCount: out.audiobookTally?.updated ?? 0,
       retiredMangaSeriesCount: out.mangaTally?.retired ?? 0,
+      sourceChangedBookCount: bookTally?.changedPaths.length ?? 0,
+      audiobookReferencedCount: bookTally?.referencedPaths.length ?? 0,
       ambiguousAudiobookBookPaths: bookTally == null
           ? const <String>[]
           : List<String>.unmodifiable(bookTally.ambiguous),
@@ -2426,12 +2629,22 @@ class SourceLibraryScanner {
       ...out.grouping.createdCollectionIds,
       ...out.grouping.updatedCollectionIds,
     ]);
-    out.mediaCount += await _importPlaylists(
+    final ({int imported, List<String> failedPaths, Object? firstError})
+    playlists = await _importPlaylists(
       run.plan,
       run.source.id,
       run.files,
       restoreDissolvedGroups: run.restoreDissolvedGroups,
     );
+    out.mediaCount += playlists.imported;
+    if (playlists.failedPaths.isNotEmpty) {
+      out.notePartial(
+        'Imported ${playlists.imported} playlist(s); '
+        '${playlists.failedPaths.length} failed. First failure: '
+        '${p.basename(playlists.failedPaths.first)} — '
+        '${playlists.firstError}',
+      );
+    }
     out.mediaCount += await _importBlurayDiscs(
       run.plan,
       run.source.id,
@@ -2838,6 +3051,13 @@ class SourceLibraryScanner {
     final bool hasBookmark =
         sourceBookmarkFromConfig(source.configJson) != null;
     final Set<String> ambiguous = plan.ambiguousAudiobookBookPaths.toSet();
+    // 「引用原地」（拍板台 1DaVBFXQEIa）：有声书音频留在来源文件夹，不复制进数据目录。
+    final bool referenceAudio =
+        fs.isLocal &&
+        sourceReferencesAudioInPlace(
+          transport: source.transport,
+          configJson: source.configJson,
+        );
     // R5 候选：导入（或重复跳过）后仍没配上音频的非 PDF 书 → 它在库里的 bookKey。
     final Map<String, String> r5BookKeys = <String, String>{};
     for (final ScanBookItem item in plan.books) {
@@ -2858,6 +3078,31 @@ class SourceLibraryScanner {
             tally,
             sourceChanged: false,
           );
+          // 指纹与入库时一致：上一轮标过「原件已变更」的（原件又换回去了）撤掉。
+          identity.index.setChanged(
+            identity.relOf(item.bookPath),
+            changed: false,
+          );
+        } else if (identity.changedRow(item.bookPath, item)
+            case final BookSourceRow changed) {
+          // 原件已变更（拍板台 1DaVBFXQEIb）：仍是这本书，保留原指纹，等用户
+          // 手动刷新。受管内容丢了的照 BUG-5569 拿（变更后的）原件重建，重建了标记随之撤掉。
+          bookKey = changed.bookKey;
+          final bool rebuilt = await _repairBookContent(
+            item,
+            changed,
+            fs,
+            tally,
+            sourceChanged: identity.fingerprintChanged(item.bookPath),
+          );
+          if (identity.record(
+            item.bookPath,
+            item,
+            changed,
+            contentCurrent: rebuilt,
+          )) {
+            tally.changedPaths.add(item.bookPath);
+          }
         } else {
           final String? title = await _BookSourceIdentity.predictTitle(
             item,
@@ -2871,16 +3116,23 @@ class SourceLibraryScanner {
             // 导入器用 DuplicatePolicy.skip() 也会判它重复：结论一样，不开包。
             // 重建排在 [record] 之前：它要看的是「这份原件与入库时那份是否同一份」，
             // record 会把索引里的指纹换成现在的；重建失败时也不记，下一轮重试。
-            if (identity.canRebuild(item.bookPath, item, taken)) {
-              await _repairBookContent(
-                item,
-                taken,
-                fs,
-                tally,
-                sourceChanged: identity.fingerprintChanged(item.bookPath),
-              );
+            final bool rebuilt =
+                identity.canRebuild(item.bookPath, item, taken) &&
+                await _repairBookContent(
+                  item,
+                  taken,
+                  fs,
+                  tally,
+                  sourceChanged: identity.fingerprintChanged(item.bookPath),
+                );
+            if (identity.record(
+              item.bookPath,
+              item,
+              taken,
+              contentCurrent: rebuilt,
+            )) {
+              tally.changedPaths.add(item.bookPath);
             }
-            identity.record(item.bookPath, item, taken);
             bookKey = taken.bookKey;
             _log(
               'SourceLibraryScanner skip duplicate book '
@@ -2901,6 +3153,7 @@ class SourceLibraryScanner {
           bookKey: bookKey,
           fs: fs,
           hasBookmark: hasBookmark,
+          referenceAudio: referenceAudio,
           tally: tally,
         );
       } on NativeLibraryUnavailableError {
@@ -2943,6 +3196,7 @@ class SourceLibraryScanner {
             bookKey: r5BookKeys[bookPath]!,
             fs: fs,
             hasBookmark: hasBookmark,
+            referenceAudio: referenceAudio,
             tally: tally,
           );
         } on NativeLibraryUnavailableError {
@@ -3004,7 +3258,9 @@ class SourceLibraryScanner {
             );
       tally.imported++;
       final BookSourceRow? row = await identity.rowOf(bookKey);
-      if (row != null) identity.record(item.bookPath, item, row);
+      if (row != null) {
+        identity.record(item.bookPath, item, row, contentCurrent: true);
+      }
     } on DuplicateImportCancelledException catch (e) {
       // TODO-1284：书已导入过。纯重扫时静默跳过是对的（对齐 _importVideos），但若
       // 首次导入后才把字幕+音频放到书旁边（书当初是按纯 EPUB 导入的），重扫必须
@@ -3016,18 +3272,25 @@ class SourceLibraryScanner {
       if (existing != null) {
         // BUG-5569：远端 EPUB 要下载下来才知道标题，走到这里时原件已在本地临时盘上，
         // 受管内容丢了就直接拿它重建（不再下第二遍）。
-        if (identity.canRebuild(item.bookPath, item, existing)) {
-          await _repairBookContent(
-            item,
-            existing,
-            fs,
-            tally,
-            sourceChanged: identity.fingerprintChanged(item.bookPath),
-            localBookPath: localBook,
-          );
-        }
+        final bool rebuilt =
+            identity.canRebuild(item.bookPath, item, existing) &&
+            await _repairBookContent(
+              item,
+              existing,
+              fs,
+              tally,
+              sourceChanged: identity.fingerprintChanged(item.bookPath),
+              localBookPath: localBook,
+            );
         bookKey = existingKey;
-        identity.record(item.bookPath, item, existing);
+        if (identity.record(
+          item.bookPath,
+          item,
+          existing,
+          contentCurrent: rebuilt,
+        )) {
+          tally.changedPaths.add(item.bookPath);
+        }
       }
       _log(
         'SourceLibraryScanner skip duplicate book '
@@ -3054,7 +3317,9 @@ class SourceLibraryScanner {
   ///
   /// [localBookPath]：原件已在本地的副本（远端 EPUB 判重复时刚下载的）；null 时远端
   /// 来源按需下载到本书自己的临时目录、用完即删。
-  Future<void> _repairBookContent(
+  ///
+  /// 返回是否重建了（true = 库里的内容现在就是 [item] 这份原件产出的）。
+  Future<bool> _repairBookContent(
     ScanBookItem item,
     BookSourceRow row,
     SourceFileSystem fs,
@@ -3067,10 +3332,43 @@ class SourceLibraryScanner {
       extractDir: row.extractDir,
       epubPath: row.epubPath,
     )) {
-      return;
+      return false;
     }
+    final bool? structureChanged = await _rebuildBookContent(
+      item,
+      row,
+      fs,
+      localBookPath: localBookPath,
+    );
+    if (structureChanged == null) return false;
+    tally.repairedPaths.add(item.bookPath);
+    if (sourceChanged || structureChanged) {
+      tally.repairedFromChangedPaths.add(item.bookPath);
+    }
+    _log(
+      'SourceLibraryScanner rebuilt missing content of ${row.title} '
+      'from ${item.bookPath} (sourceChanged=$sourceChanged, '
+      'structureChanged=$structureChanged)',
+    );
+    return true;
+  }
+
+  /// 拿来源原件 [item] 按**原条目**就地重建书 [row] 的受管内容（不看内容还在不在：
+  /// 受管内容丢了的修复 [_repairBookContent] 与用户手动「从原件刷新」
+  /// [refreshBookFromSource] 共用这一份）。只回写章节元数据，bookKey / uid / 进度 /
+  /// 统计 / 合集 / 有声书对齐都留在原行上。
+  ///
+  /// 返回重建出的章节结构是否与原行不同（章节数 / 章节 href 序列；PDF 比页数）；书行
+  /// 已不在时返回 null（什么都没做）。书目录不在当前书库根下时抛
+  /// [SourceContentMissingException]。
+  Future<bool?> _rebuildBookContent(
+    ScanBookItem item,
+    BookSourceRow row,
+    SourceFileSystem fs, {
+    String? localBookPath,
+  }) async {
     final EpubBookRow? full = await _db.getEpubBook(row.bookKey);
-    if (full == null) return;
+    if (full == null) return null;
     await _throwIfOutsideLibrary(full);
     Directory? tmp;
     try {
@@ -3112,15 +3410,7 @@ class SourceLibraryScanner {
           tocJson: Value(rebuilt.tocJson),
         );
       }
-      tally.repairedPaths.add(item.bookPath);
-      if (sourceChanged || structureChanged) {
-        tally.repairedFromChangedPaths.add(item.bookPath);
-      }
-      _log(
-        'SourceLibraryScanner rebuilt missing content of ${row.title} '
-        'from ${item.bookPath} (sourceChanged=$sourceChanged, '
-        'structureChanged=$structureChanged)',
-      );
+      return structureChanged;
     } finally {
       _deleteScanTempDir(tmp);
     }
@@ -3146,6 +3436,7 @@ class SourceLibraryScanner {
     required Audiobook existing,
     required AudiobookRepository audiobookRepo,
     required SourceFileSystem fs,
+    required bool copyAudio,
     required _BookImportTally tally,
   }) async {
     final List<String>? stored = existing.audioPaths;
@@ -3211,6 +3502,7 @@ class SourceLibraryScanner {
           title: p.basenameWithoutExtension(item.bookPath),
           subtitlePath: localSubtitle,
           audioPaths: audio,
+          copyAudio: copyAudio,
         );
         changed = result.cueCount != cuesBefore;
         tally.noteCuesNotSplit(item.bookPath, result.cuesNotSplit);
@@ -3219,6 +3511,7 @@ class SourceLibraryScanner {
           db: _db,
           bookKey: bookKey,
           audioPaths: audio,
+          copyAudio: copyAudio,
         );
         tally.noteCuesNotSplit(item.bookPath, replaced.cuesNotSplit);
       }
@@ -3230,6 +3523,65 @@ class SourceLibraryScanner {
       '(subtitle=${alignmentMissing ? 'realigned' : 'kept'}, '
       'audio=${audioMissing.where((bool m) => m).length} file(s))',
     );
+  }
+
+  /// 「引用原地」来源里已挂的有声书 [existing] 还是当初复制进持久目录的那组副本时，
+  /// 把登记换成来源原件 [item]、删掉副本（拍板台 1DaVBFXQEIa：打开开关后重扫就把已有
+  /// 的双份收回来，不用删了重挂）。返回是否换了。
+  ///
+  /// 只换「确实是同一组录音」的：库里每个音频都在这本书的持久目录里、与原件按位同名
+  /// 同扩展名（[audiobookPersistedNameMatches]；扩展名不同 = 落盘时转过码，不是同一份
+  /// 字节），副本还在的还要与原件等长。副本已经丢了的（BUG-5569 的情形）按名字认，直接
+  /// 引用原件，不再复制一遍。对不上的（用户手动重匹配过 / 原件换了一套 / 个数不同）
+  /// 不动——它不是这组原件的副本。
+  ///
+  /// 换的是存放位置、不是录音：走 [AudiobookRepository.relocateAudio]（cue 与播放进度
+  /// 原样保留）；磁盘上由 [AudiobookStorage.syncAudioFiles] 的 `copy: false` 在写库之后
+  /// 才删副本，写库失败原样撤回。
+  Future<bool> _referenceAudiobookOriginals(
+    ScanBookItem item, {
+    required String bookKey,
+    required Audiobook existing,
+    required AudiobookRepository audiobookRepo,
+    required _BookImportTally tally,
+  }) async {
+    final List<String>? stored = existing.audioPaths;
+    final List<String> originals = item.audioPaths;
+    if (existing.audioRoot != null ||
+        stored == null ||
+        stored.isEmpty ||
+        stored.length != originals.length) {
+      return false;
+    }
+    final Directory persistDir = await AudiobookStorage.persistDirOf(bookKey);
+    final PathContainment persistRoot = PathContainment.local(persistDir.path);
+    for (int i = 0; i < stored.length; i++) {
+      if (!persistRoot.contains(stored[i]) ||
+          !audiobookPersistedNameMatches(stored[i], originals[i]) ||
+          p.extension(stored[i]).toLowerCase() !=
+              p.extension(originals[i]).toLowerCase()) {
+        return false;
+      }
+      final File copy = File(stored[i]);
+      if (await copy.exists() &&
+          await copy.length() != await File(originals[i]).length()) {
+        return false;
+      }
+    }
+    await AudiobookStorage.syncAudioFiles(
+      contentSink: ManagedLedgerContentSink(_db),
+      persistDir,
+      originals,
+      copy: false,
+      commit: (List<String> persisted) =>
+          audiobookRepo.relocateAudio(bookKey: bookKey, audioPaths: persisted),
+    );
+    tally.referencedPaths.add(item.bookPath);
+    _log(
+      'SourceLibraryScanner now references ${originals.length} source audio '
+      'file(s) of ${p.basename(item.bookPath)} in place (copies removed)',
+    );
+    return true;
   }
 
   /// 一本书失败之后：来源本身还连得上吗？本地来源恒为 true；远端重新列一次来源根
@@ -3268,19 +3620,36 @@ class SourceLibraryScanner {
   ///   自己的持久目录，落库产物与本地导入同构；
   /// - 有音频没字幕 → 端口非空、本地来源、非 iOS 书签来源时交给转录端口（转完对齐到
   ///   这本书），否则计入「缺字幕」。
+  ///
+  /// [referenceAudio]：来源开着「引用原地」（拍板台 1DaVBFXQEIa）。这组音频能原样播放
+  /// （[AudiobookStorage.canReferenceInPlace]）时不复制：库里记来源原件的绝对路径；
+  /// 已挂的有声书若还是当初复制进来的那组副本，先换成引用原件
+  /// （[_referenceAudiobookOriginals]）。字幕照旧复制进持久目录（它是对齐的输入，很小）。
   Future<void> _attachAudiobook(
     ScanBookItem item, {
     required String bookKey,
     required SourceFileSystem fs,
     required bool hasBookmark,
+    required bool referenceAudio,
     required _BookImportTally tally,
   }) async {
     if (!item.isAudiobook && !item.hasAudioWithoutSubtitle) return;
+    final bool reference =
+        referenceAudio && AudiobookStorage.canReferenceInPlace(item.audioPaths);
     final AudiobookRepository audiobookRepo = AudiobookRepository(_db);
-    final Audiobook? existing = await audiobookRepo.registrationForBook(
-      bookKey,
-    );
+    Audiobook? existing = await audiobookRepo.registrationForBook(bookKey);
     if (existing != null) {
+      if (reference &&
+          await _referenceAudiobookOriginals(
+            item,
+            bookKey: bookKey,
+            existing: existing,
+            audiobookRepo: audiobookRepo,
+            tally: tally,
+          )) {
+        existing = await audiobookRepo.registrationForBook(bookKey);
+        if (existing == null) return;
+      }
       // 已挂过：不重挂、不覆盖用户手动重匹配；只把丢了的持久副本补回（BUG-5569）。
       await _repairAudiobookFiles(
         item,
@@ -3288,6 +3657,7 @@ class SourceLibraryScanner {
         existing: existing,
         audiobookRepo: audiobookRepo,
         fs: fs,
+        copyAudio: !reference,
         tally: tally,
       );
       return;
@@ -3304,6 +3674,7 @@ class SourceLibraryScanner {
               title: p.basenameWithoutExtension(item.bookPath),
               subtitlePath: subtitlePath,
               audioPaths: audioPaths,
+              copyAudio: !reference,
             ),
       );
       tally.attached++;
@@ -4302,40 +4673,20 @@ class SourceLibraryScanner {
     }
   }
 
-  /// Imports every m3u8/m3u playlist in the plan into a playlist VideoBook;
-  /// returns the count successfully inserted (TODO-1237).
-  ///
-  /// Mirrors the dialog's manual / drag-drop playlist import but headless:
-  /// [parseM3u8] parses the manifest (episode paths resolved via
-  /// [resolveM3uEntryPath]: relative -> the m3u8's own dir, absolute /
-  /// backslash / UNC handled), then splits it into N independent per-episode
-  /// VideoBook rows + one `'playlist'` [MediaCollections] (统一合集 Phase 2, via
-  /// [VideoLibraryIntake.admitSplitPlaylist], byte-aligned with the v38
-  /// migration).
-  ///
-  /// Re-scan dedup: there is no single playlist row to key on any more, so the
-  /// manifest is deduped on whether its FIRST episode's path is already imported
-  /// ([VideoBookRepository.isDuplicateVideoPath], same key the dialog folder
-  /// import uses) — a re-scan of an already-imported folder skips it. Unlike the
-  /// old first-episode key this now runs after parse (parsing a small manifest
-  /// on re-scan is cheap); correctness of idempotency wins over the micro-cost.
-  ///
-  /// [fs] is the source file system: the manifest is read via
-  /// [SourceFileSystem.copyToLocal] (local = original path unchanged; network =
-  /// downloaded to a temp dir) then decoded with [readTextWithEncoding], reusing
-  /// the same charset detection as [_importVideos]. Cover extraction needs a
-  /// local path so it only runs for local transport (like [_importVideos]) and
-  /// is applied to the first episode; ffmpeg-missing / any failure degrades to a
-  /// null cover (shelf placeholder) and never aborts the scan. An empty /
-  /// unparsable manifest inserts nothing (skipped, not counted, not an error).
-  /// Returns the number of playlists (collections) newly imported.
-  Future<int> _importPlaylists(
+  /// 每份清单独立准入。与散装视频一样，单份清单的读取或导入失败只计入部分失败，
+  /// 不能让后续清单、已收集的 HLS 或光盘停止导入。空清单保留原合集，不计失败。
+  Future<({int imported, List<String> failedPaths, Object? firstError})>
+  _importPlaylists(
     ScanPlan plan,
     int sourceId,
     SourceFileSystem fs, {
     required bool restoreDissolvedGroups,
   }) async {
-    if (plan.playlists.isEmpty) return 0;
+    final List<String> failedPaths = <String>[];
+    Object? firstError;
+    if (plan.playlists.isEmpty) {
+      return (imported: 0, failedPaths: failedPaths, firstError: null);
+    }
 
     // 统一合集：拆集后无单条 playlist 行 → 用「同名 playlist 合集是否已存在」区分
     // 首次导入 vs 重扫。合集名 = m3u8 basename（**不随 manifest 内集路径编辑而变** →
@@ -4356,88 +4707,99 @@ class SourceLibraryScanner {
       int count = 0;
       for (final ScanPlaylistItem item in plan.playlists) {
         _host.activity.reportImportItem(sourceId, item.playlistPath);
-        // 合集名走解码 basename：网络清单的 href 是百分号编码的。
-        final String collectionName = p.basenameWithoutExtension(
-          sourceEntryBasename(item.playlistPath),
-        );
-
-        playlistTmp ??= createScratchTempSync('m1c_scan_pls_');
-        final String localM3u8 = await fs.copyToLocal(
-          item.playlistPath,
-          playlistTmp.path,
-        );
-        final String content = await readTextWithEncoding(File(localM3u8));
-        // baseDir is the ORIGINAL m3u8 path's directory (source namespace):
-        // locally the real on-disk dir, matching manual / drag-drop import when
-        // resolving relative episode paths; remotely the manifest's URL dir
-        // (resolveM3uEntryPath 对 URL 基底按 URL 语义 join，条目解析成可播的
-        // 远端流 URL，逐集入库后与直扫视频同一条 stream 播放链)。
-        final String baseDir = fs.isLocal
-            ? p.dirname(item.playlistPath)
-            : _remoteParentDir(item.playlistPath);
-        // HLS 媒体 / master 播放列表是**一条流**，不是分集清单：按行拆会把 `.ts`
-        // 分片（或码率档）当成一集一集入库。整份清单按单个视频入库，交给播放内核。
-        if (isHlsStreamPlaylist(content)) {
-          hlsStreams.add(ScanVideoItem(videoPath: item.playlistPath));
-          continue;
-        }
-        final List<PlaylistEntry> entries = parseM3u8(
-          content: content,
-          baseDir: baseDir,
-        );
-        // 空 / 不可解析清单：跳过（不当成「清单变空 → 清光成员」，避免读盘瞬时失败
-        // 误删已存在合集，保守降级）。
-        if (entries.isEmpty) continue;
-
-        final int? existingId = existingPlaylistIds[collectionName];
-        if (existingId != null) {
-          // 已存在同名 playlist 合集：以当前清单为准对齐成员（增删差异），不重导、
-          // 不计入「新增合集数」；封面首导时已抽，无需重抽。
-          await VideoLibraryIntake(_db).reconcileSplitPlaylist(
-            collectionId: existingId,
-            entries: entries,
-            sourceId: sourceId,
+        try {
+          // 合集名走解码 basename：网络清单的 href 是百分号编码的。
+          final String collectionName = p.basenameWithoutExtension(
+            sourceEntryBasename(item.playlistPath),
           );
-          continue;
-        }
 
-        // BUG-1739：用户删过同名 playlist 合集 → 重扫不复活（admitSplitPlaylist
-        // 的 createMediaCollection 会清墓碑，把删除静默撤销）。清单文件还在扫描
-        // 根里不代表用户想要回这个合集；显式重导（导入对话框）不走本路径。
-        if (!restoreDissolvedGroups &&
-            await _db.hasCollectionDeletionTombstone(
-              collectionName,
-              'playlist',
-            )) {
-          continue;
-        }
+          playlistTmp ??= createScratchTempSync('m1c_scan_pls_');
+          final String localM3u8 = await fs.copyToLocal(
+            item.playlistPath,
+            playlistTmp.path,
+          );
+          final String content = await readTextWithEncoding(File(localM3u8));
+          // baseDir is the ORIGINAL m3u8 path's directory (source namespace):
+          // locally the real on-disk dir, matching manual / drag-drop import when
+          // resolving relative episode paths; remotely the manifest's URL dir
+          // (resolveM3uEntryPath 对 URL 基底按 URL 语义 join，条目解析成可播的
+          // 远端流 URL，逐集入库后与直扫视频同一条 stream 播放链)。
+          final String baseDir = fs.isLocal
+              ? p.dirname(item.playlistPath)
+              : _remoteParentDir(item.playlistPath);
+          // HLS 媒体 / master 播放列表是**一条流**，不是分集清单：按行拆会把 `.ts`
+          // 分片（或码率档）当成一集一集入库。整份清单按单个视频入库，交给播放内核。
+          if (isHlsStreamPlaylist(content)) {
+            hlsStreams.add(ScanVideoItem(videoPath: item.playlistPath));
+            continue;
+          }
+          final List<PlaylistEntry> entries = parseM3u8(
+            content: content,
+            baseDir: baseDir,
+          );
+          // 空 / 不可解析清单：跳过（不当成「清单变空 → 清光成员」，避免读盘瞬时失败
+          // 误删已存在合集，保守降级）。
+          if (entries.isEmpty) continue;
 
-        final SplitPlaylistImportResult result = await VideoLibraryIntake(_db)
-            .admitSplitPlaylist(
-              collectionName: collectionName,
+          final int? existingId = existingPlaylistIds[collectionName];
+          if (existingId != null) {
+            // 已存在同名 playlist 合集：以当前清单为准对齐成员（增删差异），不重导、
+            // 不计入「新增合集数」；封面首导时已抽，无需重抽。
+            await VideoLibraryIntake(_db).reconcileSplitPlaylist(
+              collectionId: existingId,
               entries: entries,
               sourceId: sourceId,
-              reuseExistingPaths: true,
             );
-        // 记入 map：同一次扫描里遇到第二个同名清单时走 reconcile，不再重导致重复。
-        existingPlaylistIds[collectionName] = result.collectionId;
+            continue;
+          }
 
-        // BUG-1351：扫描首导的新 playlist 合集也是用户入库（用户把新清单放进扫描根
-        // 再扫描——对常用 m3u8 清单库的用户这就是主导入路径），整本记 1 条 added
-        // 活动事件（title=合集名、mediaKey=首集 uid，与对话框 / 拖拽导入同粒度）。
-        // 重扫走上面的 reconcile 分支天然不 emit；散装单视频扫描仍保持静默（首扫可
-        // 达数百文件，逐条 emit 才是刷屏）。best-effort：方法内自捕获异常，只 log
-        // 不影响导入。
-        await _videoRepo.recordVideoImportActivity(
-          bookUid: result.episodeUids.first,
-          title: collectionName,
-        );
+          // BUG-1739：用户删过同名 playlist 合集 → 重扫不复活（admitSplitPlaylist
+          // 的 createMediaCollection 会清墓碑，把删除静默撤销）。清单文件还在扫描
+          // 根里不代表用户想要回这个合集；显式重导（导入对话框）不走本路径。
+          if (!restoreDissolvedGroups &&
+              await _db.hasCollectionDeletionTombstone(
+                collectionName,
+                'playlist',
+              )) {
+            continue;
+          }
 
-        // BUG-2569：清单封面同样不在扫描里抽。`extractPlaylistCover` 会**逐集重试**
-        // 直到抽出一帧，每集最坏 30s，一个坏清单就能把整次扫描拖到分钟级；拆出来的
-        // 各集都是带真实路径的本地行，入库后增强队列的封面作业会逐个补上（那条产线
-        // 本来就是为「拆集导入只有首集有封面」写的，见 `VideoCoverEnrichment`）。
-        count++;
+          final SplitPlaylistImportResult result = await VideoLibraryIntake(_db)
+              .admitSplitPlaylist(
+                collectionName: collectionName,
+                entries: entries,
+                sourceId: sourceId,
+                reuseExistingPaths: true,
+              );
+          // 记入 map：同一次扫描里遇到第二个同名清单时走 reconcile，不再重导致重复。
+          existingPlaylistIds[collectionName] = result.collectionId;
+
+          // BUG-1351：扫描首导的新 playlist 合集也是用户入库（用户把新清单放进扫描根
+          // 再扫描——对常用 m3u8 清单库的用户这就是主导入路径），整本记 1 条 added
+          // 活动事件（title=合集名、mediaKey=首集 uid，与对话框 / 拖拽导入同粒度）。
+          // 重扫走上面的 reconcile 分支天然不 emit；散装单视频扫描仍保持静默（首扫可
+          // 达数百文件，逐条 emit 才是刷屏）。best-effort：方法内自捕获异常，只 log
+          // 不影响导入。
+          await _videoRepo.recordVideoImportActivity(
+            bookUid: result.episodeUids.first,
+            title: collectionName,
+          );
+
+          // BUG-2569：清单封面同样不在扫描里抽。`extractPlaylistCover` 会**逐集重试**
+          // 直到抽出一帧，每集最坏 30s，一个坏清单就能把整次扫描拖到分钟级；拆出来的
+          // 各集都是带真实路径的本地行，入库后增强队列的封面作业会逐个补上（那条产线
+          // 本来就是为「拆集导入只有首集有封面」写的，见 `VideoCoverEnrichment`）。
+          count++;
+        } on DatabaseWorkCancelledException {
+          rethrow;
+        } on Exception catch (error, stack) {
+          failedPaths.add(item.playlistPath);
+          firstError ??= error;
+          _log(
+            'SourceLibraryScanner playlist import failed for '
+            '${item.playlistPath}: $error\n$stack',
+          );
+        }
       }
       if (hlsStreams.isNotEmpty) {
         // 与散装视频同一条入库路径（重扫按路径去重、网络来源原地流播）。
@@ -4453,8 +4815,14 @@ class SourceLibraryScanner {
           fs,
         );
         count += imported.createdPaths.length;
+        failedPaths.addAll(imported.failedPaths);
+        firstError ??= imported.firstError;
       }
-      return count;
+      return (
+        imported: count,
+        failedPaths: failedPaths,
+        firstError: firstError,
+      );
     } finally {
       if (playlistTmp != null) {
         try {

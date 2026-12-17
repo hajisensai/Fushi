@@ -4,6 +4,47 @@
 part of 'database.dart';
 
 mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
+  Set<String> lockedMusicPluginIds();
+
+  Future<Set<int>> _lockedMusicSourceIds() async => <int>{
+    for (final MediaSourceRow source
+        in await (select(mediaSources)..where(
+              ($MediaSourcesTable t) =>
+                  t.mediaKind.equals(SourceLibraryKind.music.dbValue),
+            ))
+            .get())
+      if (source.isMusicLocked) source.id,
+  };
+
+  /// 本机来源（含空目录）及插件使用本机口令，配对设备不得发送或替换该凭据。
+  Future<bool> hasLocalMusicLocks() async =>
+      (await _lockedMusicSourceIds()).isNotEmpty ||
+      lockedMusicPluginIds().isNotEmpty;
+
+  /// 来源继承的上锁不能由单张专辑或配对设备的解除操作削弱。
+  Future<Set<String>> lockedMusicSourceAlbumUids() async {
+    final Set<int> ids = await _lockedMusicSourceIds();
+    if (ids.isEmpty) return <String>{};
+    final List<TypedResult> rows =
+        await (selectOnly(musicTracks, distinct: true)
+              ..addColumns(<Expression<Object>>[
+                musicTracks.albumUid,
+                musicTracks.scanAlbumUid,
+              ])
+              ..where(musicTracks.sourceId.isIn(ids)))
+            .get();
+    return <String>{
+      for (final TypedResult row in rows) ...<String>{
+        ?row.read(musicTracks.albumUid),
+        ?row.read(musicTracks.scanAlbumUid),
+      },
+    };
+  }
+
+  Future<bool> _inheritsMusicSourceLock(TagHostKind kind, String key) async =>
+      kind == TagHostKind.musicAlbum &&
+      (await lockedMusicSourceAlbumUids()).contains(key);
+
   // ── book tags ───────────────────────────────────────────────────
   Future<List<BookTagRow>> getAllTags() =>
       (select(bookTags)..orderBy([
@@ -748,6 +789,9 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
       // 一直压住这次真实的反向操作（读路径的毒戳判据之外再在源头纠正）。
       int? kept(int? stamp) =>
           stamp == null ? null : trustedStoredSyncStamp(stamp, nowMs: wall);
+      if (!private && await _inheritsMusicSourceLock(kind, entryKey)) {
+        throw ContractError('Cannot weaken inherited music source privacy');
+      }
       final MediaPrivacyClock current = await mediaPrivacyClock(kind, entryKey);
       await into(mediaPrivacyFlags).insertOnConflictUpdate(
         MediaPrivacyFlagsCompanion.insert(
@@ -815,6 +859,7 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     MediaPrivacyClock remote, {
     int? nowMs,
   }) => transaction(() async {
+    if (await _inheritsMusicSourceLock(kind, entryKey)) return false;
     final MediaPrivacyClock local = await mediaPrivacyClock(kind, entryKey);
     final MediaPrivacyClock merged = mergePrivacyClocks(
       local,
@@ -982,6 +1027,18 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
       // 一直压住这次真实的反向操作（读路径的毒戳判据之外再在源头纠正）。
       int? kept(int? stamp) =>
           stamp == null ? null : trustedStoredSyncStamp(stamp, nowMs: wall);
+      if (!locked && await _inheritsMusicSourceLock(kind, entryKey)) {
+        throw ContractError('Cannot weaken inherited music source privacy');
+      }
+      if (locked) {
+        final Map<String, dynamic>? pending = _pendingVerifier(
+          (await mediaLockCredential())?.verifier,
+        );
+        if (pending != null && !await hasLocalMusicLocks()) {
+          pending.remove(_pendingCredential);
+          await setMediaLockCredential(jsonEncode(pending));
+        }
+      }
       final MediaLockClock current = await mediaLockClock(kind, entryKey);
       await into(mediaLockedFlags).insertOnConflictUpdate(
         MediaLockedFlagsCompanion.insert(
@@ -1046,6 +1103,7 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     MediaLockClock remote, {
     int? nowMs,
   }) => transaction(() async {
+    if (await _inheritsMusicSourceLock(kind, entryKey)) return false;
     final MediaLockClock local = await mediaLockClock(kind, entryKey);
     final MediaLockClock merged = mergeLockClocks(
       local,
@@ -1078,6 +1136,50 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     return (verifier: row.verifier, updatedAt: row.updatedAt);
   }
 
+  // 本机初次设置口令时还没有上锁目标，必须等用户给普通作品上锁后才允许
+  // 交换。只由本地 setMediaLocked 激活，远端传来的标记不能触发凭据发布。
+  static const String _pendingCredential = 'pendingLocalLock';
+
+  Map<String, dynamic>? _pendingVerifier(String? verifier) {
+    if (verifier == null || !verifier.contains(_pendingCredential)) return null;
+    try {
+      final Object? value = jsonDecode(verifier);
+      if (value is Map<String, dynamic> && value[_pendingCredential] == true) {
+        return value;
+      }
+    } on FormatException {
+      // 旧版或其它实现的摘要是不可解析的字符串，不用于本机新设口令。
+      return null;
+    }
+    return null;
+  }
+
+  Future<void> setDeviceLockVerifier(String? verifier) => transaction(() async {
+    if (verifier == null) return setMediaLockCredential(null);
+    final bool defer =
+        await hasLocalMusicLocks() ||
+        !(await select(mediaLockedFlags).get()).any(
+          (MediaLockedFlagRow row) => isLockedByClock((
+            lockedAt: row.lockedAt,
+            clearedAt: row.clearedAt,
+          ), nowMs: DateTime.now().millisecondsSinceEpoch),
+        );
+    if (!defer) return setMediaLockCredential(verifier);
+    final Map<String, dynamic> decoded =
+        jsonDecode(verifier) as Map<String, dynamic>;
+    decoded[_pendingCredential] = true;
+    await setMediaLockCredential(jsonEncode(decoded));
+  });
+
+  Future<MediaLockCredential?> shareableLockCredential() =>
+      transaction(() async {
+        final MediaLockCredential? value = await mediaLockCredential();
+        if (_pendingVerifier(value?.verifier) != null ||
+            await hasLocalMusicLocks())
+          return null;
+        return value;
+      });
+
   /// 设置 / 修改（[verifier] 非空）或删除（null）口令。[at] 缺省取当前时刻；
   /// 不早于本机已有记录（时钟回拨时也要让本次写入胜出）。
   Future<void> setMediaLockCredential(String? verifier, {int? at}) =>
@@ -1109,7 +1211,12 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     int? nowMs,
   }) => transaction(() async {
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    // 放在写入事务内，避免凭据检查和合并之间被另一条连接插入本机锁。
     final MediaLockCredential? local = await mediaLockCredential();
+    if (await hasLocalMusicLocks() ||
+        _pendingVerifier(local?.verifier) != null ||
+        _pendingVerifier(remote.verifier) != null)
+      return false;
     final MediaLockCredential merged = local == null
         ? (
             verifier: remote.verifier,

@@ -7,6 +7,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v112：新建 `manga_reader_overrides`（每作品稀疏覆盖 + LWW 墓碑），并把存量
 /// `epub_books.manga_reading_mode` 搬成覆盖。
 ///
@@ -28,10 +30,7 @@ void main() {
       }
     });
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase original = createV182Database(path);
     expect(await original.getCollectionBookAliases(), isEmpty);
     await original.close();
 

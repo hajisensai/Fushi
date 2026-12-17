@@ -424,6 +424,11 @@
     "POST /api/admin/srs/notes/batch/card-type",
     "POST /api/admin/srs/notes/batch/set-field",
     "POST /api/admin/srs/notes/batch/find-replace",
+    "POST /api/admin/srs/conflicts/pending/resolve",
+    "GET /api/admin/srs/model/templates",
+    "GET /api/admin/srs/model/styling",
+    "POST /api/admin/srs/model/templates",
+    "POST /api/admin/srs/model/styling",
     "POST /api/admin/srs/import-mined",
     "GET /api/admin/tts/voices",
     "GET /api/admin/tts/manga/:key",
@@ -3228,7 +3233,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           },
           {
             "name": "source",
@@ -3289,7 +3294,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           },
           "source": {
             "type": "integer",
@@ -3353,7 +3358,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3366,7 +3371,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3393,7 +3398,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3406,7 +3411,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3433,7 +3438,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3446,7 +3451,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3497,7 +3502,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3506,7 +3511,7 @@
         "properties": {
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": []
@@ -3538,7 +3543,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3555,7 +3560,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3641,7 +3646,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           },
           {
             "name": "deleteFiles",
@@ -3665,7 +3670,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           },
           "deleteFiles": {
             "type": "boolean",
@@ -3697,7 +3702,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3710,7 +3715,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3738,7 +3743,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3751,7 +3756,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3778,7 +3783,7 @@
           {
             "name": "device",
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         ]
       },
@@ -3791,7 +3796,7 @@
           },
           "device": {
             "type": "string",
-            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device."
+            "description": "Interconnect host that runs the job (from downloads.job.targets); omit or \"local\" for this device. Hosts listed with conditionalRestore=false (older version) reject undoable writes with undo_unsupported: use \"local\"."
           }
         },
         "required": [
@@ -3803,7 +3808,7 @@
     "downloads.job.targets": {
       "describe": {
         "id": "downloads.job.targets",
-        "summary": "Where a download can go: target video libraries (source ids) and devices (this device or online interconnect hosts).",
+        "summary": "Where a download can go: target video libraries (source ids) and devices (this device or online interconnect hosts, each with conditionalRestore: whether undoable writes can run there).",
         "method": "GET",
         "path": "/api/admin/download-targets",
         "risk": "read",
@@ -5444,7 +5449,12 @@
           {
             "name": "updateNoteId",
             "type": "integer",
-            "description": "Overwrite this existing Anki note instead of adding."
+            "description": "Overwrite this existing Anki note instead of adding. Pass it together with updateNoteCollection (both come from an earlier mine reply); an id whose collection is missing or no longer current is refused with ANKI_TARGET_CHANGED and nothing changes."
+          },
+          {
+            "name": "updateNoteCollection",
+            "type": "string",
+            "description": "Collection the updateNoteId belongs to (the noteCollection field of the mine reply)."
           }
         ]
       },
@@ -5477,7 +5487,11 @@
           },
           "updateNoteId": {
             "type": "integer",
-            "description": "Overwrite this existing Anki note instead of adding."
+            "description": "Overwrite this existing Anki note instead of adding. Pass it together with updateNoteCollection (both come from an earlier mine reply); an id whose collection is missing or no longer current is refused with ANKI_TARGET_CHANGED and nothing changes."
+          },
+          "updateNoteCollection": {
+            "type": "string",
+            "description": "Collection the updateNoteId belongs to (the noteCollection field of the mine reply)."
           }
         },
         "required": [
@@ -7196,7 +7210,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7213,7 +7227,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "keys": {
             "type": "array",
@@ -7241,7 +7255,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7267,7 +7281,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "path": {
             "type": "string",
@@ -7347,7 +7361,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           }
@@ -7358,7 +7372,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           }
         },
         "required": [
@@ -7406,7 +7420,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7423,7 +7437,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "keys": {
             "type": "array",
@@ -7451,7 +7465,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7468,7 +7482,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           }
         },
         "required": [
@@ -7480,7 +7494,7 @@
     "library.collection.remove-members": {
       "describe": {
         "id": "library.collection.remove-members",
-        "summary": "Remove items from a collection (the items stay in the library). A collection emptied this way is deleted automatically.",
+        "summary": "Remove items from a collection (the items stay in the library). A collection emptied this way is deleted automatically; undo brings it back with its members, tags and work links.",
         "method": "DELETE",
         "path": "/api/admin/library/collections/:id/members",
         "risk": "write",
@@ -7489,7 +7503,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7506,7 +7520,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "keys": {
             "type": "array",
@@ -7535,7 +7549,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7552,7 +7566,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "name": {
             "type": "string",
@@ -7578,7 +7592,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7605,7 +7619,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "by": {
             "type": "string",
@@ -7640,7 +7654,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7662,7 +7676,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "tags": {
             "type": "array",
@@ -7695,7 +7709,7 @@
           {
             "name": "id",
             "type": "string",
-            "description": "Collection id from library.collection.list.",
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none).",
             "required": true,
             "inPath": true
           },
@@ -7712,7 +7726,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "Collection id from library.collection.list."
+            "description": "Collection id from library.collection.list (a positive integer; media-server series groups not saved as a collection have none)."
           },
           "tags": {
             "type": "array",
@@ -13457,7 +13471,7 @@
     "online.source.set": {
       "describe": {
         "id": "online.source.set",
-        "summary": "Enable / disable or pin / unpin one online source (give at least one). Undo restores the previous enabled and pinned state.",
+        "summary": "Enable / disable or pin / unpin one online source (give at least one). Undo restores only the source settings changed by this call.",
         "method": "POST",
         "path": "/api/admin/sources/:sourceId/settings",
         "risk": "write",
@@ -14011,7 +14025,7 @@
     "playback.control": {
       "describe": {
         "id": "playback.control",
-        "summary": "Pause / resume / toggle playback or jump to the next / previous cue. Undo returns to the previous position and play state.",
+        "summary": "Pause / resume / toggle playback or jump to the next / previous cue. Undo restores only the affected position or play state.",
         "method": "POST",
         "path": "/api/admin/playback/control",
         "risk": "write",
@@ -15252,7 +15266,7 @@
           {
             "name": "model",
             "type": "string",
-            "description": "irodori model: small / mf / large."
+            "description": "irodori model: small / mf / large (v4) or v5-small (installs a separate v5 environment)."
           },
           {
             "name": "backend",
@@ -15293,7 +15307,7 @@
           },
           "model": {
             "type": "string",
-            "description": "irodori model: small / mf / large."
+            "description": "irodori model: small / mf / large (v4) or v5-small (installs a separate v5 environment)."
           },
           "backend": {
             "type": "string",
@@ -16769,6 +16783,66 @@
       },
       "needsConfirmation": true
     },
+    "srs.conflict.pending.resolve": {
+      "describe": {
+        "id": "srs.conflict.pending.resolve",
+        "summary": "Resolve pendingNotes with reason=delete. Supply all=true or notes. Already resolved notes and field conflicts are skipped. Undo applies the opposite visibility without reopening the conflict.",
+        "method": "POST",
+        "path": "/api/admin/srs/conflicts/pending/resolve",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "decision",
+            "type": "string",
+            "description": "Keep restores the notes. Delete confirms the deletion.",
+            "required": true,
+            "enum": [
+              "keep",
+              "delete"
+            ]
+          },
+          {
+            "name": "all",
+            "type": "boolean",
+            "description": "Explicitly select all pending note deletions. Omit notes."
+          },
+          {
+            "name": "notes",
+            "type": "stringList",
+            "description": "Selected pending note IDs. Omit all."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "decision": {
+            "type": "string",
+            "description": "Keep restores the notes. Delete confirms the deletion.",
+            "enum": [
+              "keep",
+              "delete"
+            ]
+          },
+          "all": {
+            "type": "boolean",
+            "description": "Explicitly select all pending note deletions. Omit notes."
+          },
+          "notes": {
+            "type": "array",
+            "description": "Selected pending note IDs. Omit all.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "decision"
+        ]
+      },
+      "needsConfirmation": false
+    },
     "srs.conflicts.list": {
       "describe": {
         "id": "srs.conflicts.list",
@@ -16902,6 +16976,128 @@
         "required": []
       },
       "needsConfirmation": true
+    },
+    "srs.model.styling": {
+      "describe": {
+        "id": "srs.model.styling",
+        "summary": "Read the stylesheet of a review note type.",
+        "method": "GET",
+        "path": "/api/admin/srs/model/styling",
+        "risk": "read",
+        "params": [
+          {
+            "name": "modelName",
+            "type": "string",
+            "description": "Existing review note type name.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "modelName": {
+            "type": "string",
+            "description": "Existing review note type name."
+          }
+        },
+        "required": [
+          "modelName"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "srs.model.styling.update": {
+      "describe": {
+        "id": "srs.model.styling.update",
+        "summary": "Replace the stylesheet of an existing review note type.",
+        "method": "POST",
+        "path": "/api/admin/srs/model/styling",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "model",
+            "type": "object",
+            "description": "AnkiConnect model with name and either css or templates (template name to Front and/or Back text).",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "object",
+            "description": "AnkiConnect model with name and either css or templates (template name to Front and/or Back text)."
+          }
+        },
+        "required": [
+          "model"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "srs.model.templates": {
+      "describe": {
+        "id": "srs.model.templates",
+        "summary": "Read all card templates using field names.",
+        "method": "GET",
+        "path": "/api/admin/srs/model/templates",
+        "risk": "read",
+        "params": [
+          {
+            "name": "modelName",
+            "type": "string",
+            "description": "Existing review note type name.",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "modelName": {
+            "type": "string",
+            "description": "Existing review note type name."
+          }
+        },
+        "required": [
+          "modelName"
+        ]
+      },
+      "needsConfirmation": false
+    },
+    "srs.model.templates.update": {
+      "describe": {
+        "id": "srs.model.templates.update",
+        "summary": "Update existing review templates by name. Unspecified sides are kept.",
+        "method": "POST",
+        "path": "/api/admin/srs/model/templates",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "model",
+            "type": "object",
+            "description": "AnkiConnect model with name and either css or templates (template name to Front and/or Back text).",
+            "required": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "object",
+            "description": "AnkiConnect model with name and either css or templates (template name to Front and/or Back text)."
+          }
+        },
+        "required": [
+          "model"
+        ]
+      },
+      "needsConfirmation": false
     },
     "srs.note.get": {
       "describe": {
@@ -19141,7 +19337,7 @@
     "url.import": {
       "describe": {
         "id": "url.import",
-        "summary": "Import a video URL into the video library like the import dialog (streamed on open; YouTube re-resolved each time; nothing is downloaded). Returns the item key; a video already in the library (same URL, or any YouTube link to the same video) reuses its item (`created` is false) instead of adding a duplicate, and any subtitle / Referer / User-Agent given this time is merged into that item (`specUpdated`). Undo removes the item if this call created it, otherwise restores the merged-in settings. Importing a direct / HLS link fetches that address to grab a cover frame, so the user confirms the address first.",
+        "summary": "Import a video URL into the video library like the import dialog (streamed on open; YouTube re-resolved each time; nothing is downloaded). Returns the item key; a video already in the library (same URL, or any YouTube link to the same video) reuses its item (`created` is false) instead of adding a duplicate, and any subtitle / Referer / User-Agent given this time is merged into that item (`specUpdated`). Undo restores merged settings if unchanged. For a new URL, undo removes only its verified, unwatched and unchanged library entry. Files stay on disk. Importing a direct / HLS link fetches that address to grab a cover frame, so the user confirms the address first.",
         "method": "POST",
         "path": "/api/admin/url-import",
         "risk": "write",
@@ -19239,7 +19435,7 @@
     "video.discovery.acquire": {
       "describe": {
         "id": "video.discovery.acquire",
-        "summary": "Queue a resource for download into a managed video source. Returns the download job id (track with the downloads ops). Errors use the same codes as the downloads ops: 409 action_required when the download backend needs setup, 409 conflict when it is already queued. Undo cancels the job.",
+        "summary": "Queue a resource for download into a managed video source. Returns the download job id (track with the downloads ops). Errors use the same codes as the downloads ops: 409 action_required when the download backend needs setup, 409 conflict when it is already queued. Undo cancels the job and deletes its partial data (a finished download is kept).",
         "method": "POST",
         "path": "/api/admin/video/discovery/acquire",
         "risk": "write",

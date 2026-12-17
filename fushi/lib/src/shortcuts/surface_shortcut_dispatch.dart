@@ -1,6 +1,6 @@
 /// 页面快捷键在自己界面上的**唯一**解析入口（键盘与手柄共用），连同查词弹窗覆盖层。
 ///
-/// 查词弹窗的四个动作（上 / 下一个词条、制卡、发音）属于 [ShortcutScope.dictionaryPopup]，
+/// 查词弹窗的动作（上 / 下一个词条、制卡、发音、目录、内容内搜索）属于 [ShortcutScope.dictionaryPopup]，
 /// 它们在每个界面的分派计划里是一层条件覆盖层（[ShortcutLayerDispatch.overlay]）：弹窗
 /// 可见时才参与，位置由界面自己的层表写明（阅读器 / 视频页排在页面层之前，其余排在之后）。
 ///
@@ -159,6 +159,16 @@ bool runDictionaryPopupAction(
       return true;
     case ShortcutAction.popupPlayAudio:
       unawaited(hooks.playFirstAudio());
+      return true;
+    case ShortcutAction.popupToggleToc:
+      final Future<void> Function()? toggleToc = hooks.toggleToc;
+      if (toggleToc == null) return false;
+      unawaited(toggleToc());
+      return true;
+    case ShortcutAction.popupOpenFind:
+      final Future<void> Function()? openFind = hooks.openFind;
+      if (openFind == null) return false;
+      unawaited(openFind());
       return true;
     default:
       return false;

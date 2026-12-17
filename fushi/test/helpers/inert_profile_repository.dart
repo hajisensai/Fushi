@@ -41,6 +41,9 @@ class InertProfileRepository implements ProfileRepository {
   }
 
   @override
+  Future<T> inProfileTransaction<T>(Future<T> Function() action) => action();
+
+  @override
   Future<int> getActiveProfileId() async => _activeProfileId;
 
   @override
@@ -219,6 +222,24 @@ class InertProfileRepository implements ProfileRepository {
   Future<bool> replaceComboSplits(
     int profileId,
     ComboDocument document,
+  ) async => false;
+
+  /// 惰性仓库没有可还原的组合：一律按「冲突」返回 null，撤销方判 superseded。
+  @override
+  Future<bool?> restoreComboFields(
+    int id,
+    String node,
+    ComboDocument before,
+    ComboDocument expected,
+  ) async => null;
+
+  /// 惰性仓库没有作品级组合：一律按「冲突」返回 false。
+  @override
+  Future<bool> restoreWorkComboFields(
+    String book,
+    String node,
+    WorkComboSnapshot before,
+    WorkComboSnapshot expected,
   ) async => false;
 
   @override

@@ -115,6 +115,33 @@ abstract interface class PrefsOverlay {
   void removeListener(void Function() listener);
 }
 
+/// 作品会话等不写 preferences 表的叠加层在同步写口推进版本。
+/// 换会话也作废旧凭据。调用方只收到本次调用链实际改动的版本。
+mixin PrefOverlayRevision {
+  int _overlayRevision = 0;
+  final Object _overlayWriteKey = Object();
+
+  int get overlayRevision => _overlayRevision;
+
+  void advanceOverlayRevision() {
+    final Object? beforeWrite = Zone.current[_overlayWriteKey];
+    if (beforeWrite is void Function(int)) beforeWrite(_overlayRevision);
+    _overlayRevision++;
+  }
+
+  void replaceOverlaySession() {
+    _overlayRevision++;
+  }
+
+  Future<T> observeOverlayWrites<T>(
+    Future<T> Function() body,
+    void Function(int) beforeWrite,
+  ) => runZoned(
+    body,
+    zoneValues: <Object?, Object?>{_overlayWriteKey: beforeWrite},
+  );
+}
+
 /// 偏好快照被整体换掉的来源。
 enum PrefsSnapshotCause {
   /// 切 Profile（`profile_settings` 快照写进了 `preferences`）。
@@ -304,15 +331,50 @@ final class PrefsCore {
     );
   }
 
+  /// 核对数据库里刚锁定的那一版；叠加层、在途写和同一毫秒内删后重建都不能覆盖。
+  bool matchesCommittedRow(String key, String? stored, {int? lastOrder}) {
+    requireLoaded();
+    return !_overlaid(key) &&
+        !_pending.containsKey(key) &&
+        _base[key] == stored &&
+        (lastOrder == null || (_committedOrder[key] ?? 0) <= lastOrder);
+  }
+
+  /// 需要给本次操作生成回执时，读口先看当前事务已经执行的 SQL。
+  /// 例如主题是直接写库、提交后才发布，没有乐观凭据可读。仅事务自己的
+  /// zone 能读这层，外部读者仍等提交报告；异步回调逃逸后不再使用它。
+  final Object _transactionReadKey = Object();
+
+  Future<T> withTransactionWrites<T>(
+    List<PrefRowsWrite> Function() writes,
+    Future<T> Function() body,
+  ) => runZoned(
+    body,
+    zoneValues: <Object?, Object?>{_transactionReadKey: writes},
+  );
+
+  List<PrefRowsWrite> get _localWrites {
+    final Object? read = Zone.current[_transactionReadKey];
+    return read is List<PrefRowsWrite> Function()
+        ? read()
+        : const <PrefRowsWrite>[];
+  }
+
   /// 全局生效值（在途层盖已提交层），不看叠加层。
   String? _globalRaw(String key) {
+    final List<PrefRowsWrite> local = _localWrites;
+    for (int i = local.length - 1; i >= 0; i--) {
+      final Map<String, String?> values = local[i].entries;
+      if (values.containsKey(key)) return values[key];
+    }
     final List<PrefWriteTicket>? pending = _pending[key];
     return pending == null ? _base[key] : pending.last._entries[key];
   }
 
   /// 全局生效值整表；没有在途写时就是已提交层本身（不拷贝）。
   Map<String, String> _globalMap() {
-    if (_pending.isEmpty) return _base;
+    final List<PrefRowsWrite> local = _localWrites;
+    if (_pending.isEmpty && local.isEmpty) return _base;
     final Map<String, String> merged = Map<String, String>.of(_base);
     for (final MapEntry<String, List<PrefWriteTicket>> e in _pending.entries) {
       final String? raw = e.value.last._entries[e.key];
@@ -320,6 +382,16 @@ final class PrefsCore {
         merged.remove(e.key);
       } else {
         merged[e.key] = raw;
+      }
+    }
+    for (final PrefRowsWrite write in local) {
+      for (final MapEntry<String, String?> entry in write.entries.entries) {
+        final String? raw = entry.value;
+        if (raw == null) {
+          merged.remove(entry.key);
+        } else {
+          merged[entry.key] = raw;
+        }
       }
     }
     return merged;

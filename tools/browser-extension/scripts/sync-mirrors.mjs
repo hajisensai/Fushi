@@ -14,6 +14,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import url from 'node:url';
+import { syncPopupBridges } from './popup-bridge.mjs';
+import { syncPopupDisplaySettings } from './popup-display-settings.mjs';
 
 const HERE = path.dirname(url.fileURLToPath(import.meta.url));
 const SRC = path.resolve(HERE, '..'); // tools/browser-extension
@@ -50,6 +52,10 @@ function sameBytes(a, b) {
 
 let drift = 0;
 const actions = [];
+
+// 先生成扩展解码表，再把成品同步到 Flutter 镜像。
+drift += syncPopupBridges({ repo: REPO, checkOnly, actions });
+drift += syncPopupDisplaySettings({ repo: REPO, checkOnly, actions });
 
 // ── 真源 → assets 镜像 ──
 const srcFiles = walk(SRC).filter((rel) => !excluded(rel));

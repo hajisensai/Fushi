@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteLookupDictionaryConfig;
 
+import 'package:fushi/src/models/dictionary_install.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/sync_repository.dart'
@@ -20,6 +23,46 @@ import 'package:fushi/src/utils/misc/lru_cache.dart';
 /// subscribed to it, so the reactive base was dead theatre. AppModel pokes its
 /// own ad-hoc notifiers after mutations instead (HBK-AUDIT-065).
 class DictionaryRepository {
+  /// 把 [write] 作为**一个**元数据写排进本仓库唯一的元数据写队列（[_metadataWrites]）。
+  ///
+  /// 控制通道的复合修改（排序会牵涉同分区的所有词典）与撤销的「比较 + 写回」用它：整段
+  /// 在队列里占一个位置，段内调用的仓库写入口按顺序就地执行（不再排到自己后面），所以
+  /// 段外的写不会插进比较与写入之间；[flushPendingWritesNow] / [reloadMetadataIfChangedInDb]
+  /// 排空队列时连这段一起等完。段内必须逐个 await 写入口，不并发发起。
+  ///
+  /// 队列是仓库实例的（一个库会话一份），不跨会话继承。
+  Future<T> withMetadataWrite<T>(Future<T> Function() write) {
+    final Object? active = Zone.current[_metadataScopeKey];
+    if (active is _MetadataWriteScope && active.open) return write();
+    return _enqueueMetadata<T>(() async {
+      final _MetadataWriteScope scope = _MetadataWriteScope();
+      try {
+        return await runZoned(
+          write,
+          zoneValues: <Object?, Object?>{_metadataScopeKey: scope},
+        );
+      } finally {
+        scope.open = false;
+      }
+    });
+  }
+
+  /// 本实例的复合写作用域键（见 [withMetadataWrite]）。
+  final Object _metadataScopeKey = Object();
+
+  /// 排空元数据写队列（重建回调可能再排一笔，所以等到队尾稳定）。在复合写段内调用时
+  /// 段自己就占着队列：段内的写都已就地执行完，段后排的写要等段结束，这里不等（等就是
+  /// 自己等自己）。
+  Future<void> _drainMetadataWrites() async {
+    final Object? active = Zone.current[_metadataScopeKey];
+    if (active is _MetadataWriteScope && active.open) return;
+    Future<void> pending;
+    do {
+      pending = _metadataWrites;
+      await pending;
+    } while (!identical(pending, _metadataWrites));
+  }
+
   DictionaryRepository(
     this._db, {
     VoidCallback? onCacheRebuild,
@@ -92,6 +135,10 @@ class DictionaryRepository {
   /// 静态是因为换库 / 切配置时 AppModel 会换掉仓库实例，页面监听不该跟着丢。
   static final ValueNotifier<int> remoteDictionariesRevision =
       ValueNotifier<int>(0);
+
+  /// 本机词典表（[dictionaries]：导入 / 删除 / 开关 / 排序 / 改语言）每变一次 +1。词典
+  /// 翻阅页据此重读词典组；静态的理由同 [remoteDictionariesRevision]。
+  static final ValueNotifier<int> dictionariesRevision = ValueNotifier<int>(0);
 
   /// 查词热路径要的两样派生数据（被关掉的词典名、term 词典顺序）的缓存；null =
   /// 需要重算。凡是改动 [_dictionariesCache] 的地方都经 [_dictionariesChanged] 清掉它。
@@ -577,6 +624,7 @@ class DictionaryRepository {
   /// [_dictionariesCache] 的任何改动之后调用：作废由它派生的查词快照。
   void _dictionariesChanged() {
     _lookupFilters = null;
+    dictionariesRevision.value++;
   }
 
   // ── loadFromDb ───────────────────────────────────────────────────────
@@ -798,11 +846,7 @@ class DictionaryRepository {
   /// 清查词缓存。先排空本进程自己在途的元数据写，免得把自己写到一半的状态当成外部
   /// 改动读回来。
   Future<bool> reloadMetadataIfChangedInDb() async {
-    Future<void> pending;
-    do {
-      pending = _metadataWrites;
-      await pending;
-    } while (!identical(pending, _metadataWrites));
+    await _drainMetadataWrites();
     final List<DictionaryMetaRow> rows = await _db.getAllDictionaryMetadata();
     final List<DictionaryMetaRow> sorted = List<DictionaryMetaRow>.of(rows)
       ..sort(
@@ -910,11 +954,7 @@ class DictionaryRepository {
   /// A rebuild callback may enqueue a migration, so one captured tail is not
   /// sufficient. The stable-tail check includes those follow-up commits.
   Future<void> flushPendingWritesNow() async {
-    Future<void> pending;
-    do {
-      pending = _metadataWrites;
-      await pending;
-    } while (!identical(pending, _metadataWrites));
+    await _drainMetadataWrites();
     await flushDictionaryHistoryNow();
   }
 
@@ -924,8 +964,24 @@ class DictionaryRepository {
         ..collapsedLanguages = List<String>.of(dictionary.collapsedLanguages)
         ..expandedLanguages = List<String>.of(dictionary.expandedLanguages);
 
-  Future<void> _writeMetadata(Future<void> Function() write) {
-    final Future<void> result = _metadataWrites.then((_) => write());
+  /// 一次元数据写：在复合写（[withMetadataWrite]）段内、且段内没有别的写正在执行时就地
+  /// 执行；否则排进队列。写到一半触发的重建回调再发起的写（不被等待）照旧排在当前这段
+  /// 之后，不与它并发。
+  Future<void> _writeMetadata(Future<void> Function() write) async {
+    final Object? active = Zone.current[_metadataScopeKey];
+    if (active is! _MetadataWriteScope || !active.open || active.writing) {
+      return _enqueueMetadata(write);
+    }
+    active.writing = true;
+    try {
+      await write();
+    } finally {
+      active.writing = false;
+    }
+  }
+
+  Future<T> _enqueueMetadata<T>(Future<T> Function() write) {
+    final Future<T> result = _metadataWrites.then((_) => write());
     // A failed operation is still returned to its caller, but must not poison
     // later writes. Rebuild callbacks may enqueue another write; never await
     // those callbacks' work from inside the current operation.
@@ -957,15 +1013,103 @@ class DictionaryRepository {
     }
   }
 
+  /// 词典安装日志恢复失败的原因；null = 没有待处理的恢复。管理页据它显示错误与重试入口，
+  /// 新的安装在它清掉之前一律拒绝（[DictionaryInstallRecoveryPending] 带着这个原因）。
+  final ValueNotifier<Object?> installRecoveryFailure = ValueNotifier<Object?>(
+    null,
+  );
+
+  /// 启动时只由主进程在首次装载引擎前调用，辅助弹窗不能回滚主进程在途的导入。
+  ///
+  /// 恢复失败（日志损坏、暂存目录被删、回滚改名时文件被占用）收在词典子系统内部：
+  /// 日志原样保留，失败登记到 [installRecoveryFailure]，引擎照常按 DB 现状装载，应用
+  /// 初始化不受影响；之后由管理页的重试（[retryDictionaryInstallRecovery]）或下一次
+  /// 安装前的重试收尾。程序错误（[Error]）照常上抛。
+  Future<void> recoverDictionaryInstall(Directory root) =>
+      _writeMetadata(() => _recoverDictionaryInstall(root));
+
+  /// 管理页「重试」：引擎已装着词典，恢复要改名目录，先放开映射。
+  Future<void> retryDictionaryInstallRecovery(Directory root) => _writeMetadata(
+    () => withDictionaryMappingsReleased<void>(() async {
+      try {
+        await _recoverDictionaryInstall(root);
+      } finally {
+        rebuildEngine();
+      }
+    }),
+  );
+
+  Future<void> _recoverDictionaryInstall(Directory root) async {
+    try {
+      await DictionaryInstall.recover(root, (String name) {
+        for (final Dictionary d in _dictionariesCache) {
+          if (d.name == name) return d.metadata[DictionaryInstall.stampKey];
+        }
+        return null;
+      });
+      installRecoveryFailure.value = null;
+    } on Exception catch (error, stack) {
+      ErrorLogService.instance.log('DictionaryInstall.recover', error, stack);
+      installRecoveryFailure.value = error;
+    }
+  }
+
+  /// 文件切换和元数据写入占同一条队列。先释放映射但不删行，DB 成功
+  /// 才切换缓存。失败时即使从未提交元数据也要重新装回引擎。
+  Future<void> installDictionary({
+    required Directory root,
+    required Dictionary dictionary,
+    required String? previous,
+    required Future<void> Function(Directory destination) publish,
+  }) => _writeMetadata(() async {
+    final Dictionary snapshot = _copyDictionary(dictionary);
+    await withDictionaryMappingsReleased<void>(() async {
+      bool committed = false;
+      try {
+        // 上次恢复失败：先在同一条写队列里再试一次，仍不行就带着原因拒绝这次安装。
+        if (installRecoveryFailure.value != null) {
+          await _recoverDictionaryInstall(root);
+          final Object? failure = installRecoveryFailure.value;
+          if (failure != null) throw DictionaryInstallRecoveryPending(failure);
+        }
+        final DictionaryInstall plan = await DictionaryInstall.prepare(
+          root,
+          snapshot.name,
+          previous,
+        );
+        snapshot.metadata[DictionaryInstall.stampKey] = plan.stamp;
+        try {
+          await plan.saveOriginals();
+          await publish(plan.destination);
+          await _commitDictionaries(
+            <Dictionary>[snapshot],
+            replacing: previous,
+            onCommitted: () => committed = true,
+          );
+        } finally {
+          await plan.finish(committed: committed);
+        }
+      } finally {
+        // 创建日志本身也可能因磁盘满失败，此时同样需要重新装载。
+        if (!committed) rebuildEngine();
+      }
+    });
+  });
+
   /// 元数据的唯一提交点：本机词典整行 upsert、服务器词典只写配置拥有的两列
   /// （[remote]），**同一个事务**——管理页一次混排重编号要么两张表一起落，要么都不落。
   /// 服务器词典不在本机引擎里：只有本机词典变了才重载引擎、清查词缓存。
   Future<void> _commitDictionaries(
     List<Dictionary> dictionaries, {
     List<RemoteDictionary> remote = const <RemoteDictionary>[],
+    String? replacing,
+    VoidCallback? onCommitted,
   }) async {
     if (dictionaries.isEmpty && remote.isEmpty) return;
     await _db.transaction(() async {
+      if (replacing != null && replacing != dictionaries.single.name) {
+        await _db.deleteDictionaryMeta(replacing);
+      }
       for (final Dictionary dictionary in dictionaries) {
         await _db.upsertDictionaryMeta(_dictionaryToCompanion(dictionary));
       }
@@ -984,6 +1128,10 @@ class DictionaryRepository {
         }
       }
     });
+    onCommitted?.call();
+    if (replacing != null) {
+      _dictionariesCache.removeWhere((Dictionary d) => d.name == replacing);
+    }
     if (remote.isNotEmpty) _publishRemoteDictionaries(remote);
     if (dictionaries.isNotEmpty) {
       _publishDictionaries(dictionaries);
@@ -2215,4 +2363,13 @@ int estimateDictionarySearchResultBytes(DictionarySearchResult result) {
     overhead += _kObjectOverheadBytes;
   }
   return chars * 2 + overhead;
+}
+
+/// [DictionaryRepository.withMetadataWrite] 的复合写作用域：段结束后关闭，逃逸出去的异步
+/// 回调（继承了 Zone）不再算段内，照常排队。
+final class _MetadataWriteScope {
+  bool open = true;
+
+  /// 段内有一次写入口正在执行（见 `_writeMetadata`）。
+  bool writing = false;
 }

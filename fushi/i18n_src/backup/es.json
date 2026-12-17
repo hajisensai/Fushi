@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "La importación con sobrescritura reemplazó tu biblioteca. La biblioteca, el progreso de lectura y las estadísticas de antes de la importación se guardan como instantánea ($size) hasta el $date y después se eliminan automáticamente. Si sobrescribir fue un error, restáuralos en $path; allí también puedes eliminar la instantánea ahora para liberar espacio.",
   "backup_overwrite_snapshot_notice_open": "Abrir Recuperar biblioteca",
   "backup_overwrite_snapshot_notice_title": "Biblioteca anterior guardada como instantánea",
+  "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "Esta copia de seguridad requiere una versión más reciente de la app (esquema $version). Actualiza primero.",
   "backup_srs_merge_confirm": "Los datos de repaso de esta copia provienen de otra biblioteca de repaso, o traen ID de perfil antiguos o dispositivos que esta biblioteca aún no conoce. Al fusionar se unen a esta biblioteca, y a partir de entonces todos los dispositivos sincronizan la biblioteca fusionada. Continúa solo si la copia es tuya.",
   "backup_srs_merge_confirm_ok": "Fusionar también los datos de repaso",

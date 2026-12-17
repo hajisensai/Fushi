@@ -279,7 +279,7 @@ class AiAgentToolbox
       confirmation: invocation.confirmed ? 'user' : 'auto',
       resultCode: resultCode,
       undoPayloadJson: Value<String?>(
-        undo == null ? null : jsonEncode(undo.payload),
+        undo == null ? null : jsonEncode(undo.storagePayload),
       ),
       beforeText: Value<String?>(undo?.before),
       afterText: Value<String?>(undo?.after),

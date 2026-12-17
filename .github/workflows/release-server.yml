@@ -317,13 +317,46 @@ jobs:
         with:
           repository: hajisensai/Fushi
           ref: ${{ needs.channel.outputs.source_sha }}
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        if: ${{ success() }}
+      # Supported sources: every app release containing SERVER_BUILD_FLOOR
+      # (tool/server_release_plan.py, b3381069b8). Those already carry
+      # fushi/.fvmrc (added in 74f27f0e21), but sources before the shared
+      # installers (rust-toolchain.toml + setup-fushi-rust / -flutter) lack
+      # them. Take only those files from this workflow's exact commit through
+      # a separate sparse checkout, so nothing depends on scripts in the source
+      # tree being built; HEAD, the source .fvmrc and the Anki pin stay intact.
+      # Cleanup: delete these two steps once SERVER_BUILD_FLOOR contains
+      # rust-toolchain.toml (every buildable source then has the installers).
+      - name: Check out toolchain files for older source tags
+        if: ${{ success() && hashFiles('rust-toolchain.toml') == '' }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env:
           FUSHI_CI_EFFECT: none
         with:
-          flutter-version: '3.50.3'
-          cache: true
+          repository: hajisensai/Fushi
+          ref: ${{ needs.channel.outputs.workflow_sha }}
+          path: .ci-toolchain
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /rust-toolchain.toml
+            /.github/actions/setup-fushi-rust/
+            /.github/actions/setup-fushi-flutter/
+            /.github/actions/ensure-unzip/
+      - name: Provide toolchain files for older source tags
+        if: ${{ success() && hashFiles('rust-toolchain.toml') == '' }}
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+        run: |
+          set -euo pipefail
+          cp .ci-toolchain/rust-toolchain.toml rust-toolchain.toml
+          mkdir -p .github/actions
+          cp -R .ci-toolchain/.github/actions/setup-fushi-rust .ci-toolchain/.github/actions/setup-fushi-flutter .ci-toolchain/.github/actions/ensure-unzip .github/actions/
+          rm -rf .ci-toolchain
+      - uses: ./.github/actions/setup-fushi-flutter
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
       - name: Install build tools
         if: ${{ success() }}
         env:
@@ -392,9 +425,7 @@ jobs:
         if: ${{ success() }}
         env:
           FUSHI_CI_EFFECT: none
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
-        with:
-          toolchain: '1.95.0'
+        uses: ./.github/actions/setup-fushi-rust
       - name: Cache Rust build (fushi_p2p)
         if: ${{ success() }}
         env:
@@ -664,19 +695,46 @@ jobs:
         with:
           repository: hajisensai/Fushi
           ref: ${{ needs.channel.outputs.source_sha }}
-      # flutter-action 的 setup.sh 用 unzip 解 SDK；20261207 起的 Windows 镜像 PATH 上没有它
-      # （BUG-6148，.github/actions/ensure-unzip 写明清理条件）。
-      - uses: ./.github/actions/ensure-unzip
-        if: ${{ success() }}
-        env:
-          FUSHI_CI_EFFECT: none
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        if: ${{ success() }}
+      # Supported sources: every app release containing SERVER_BUILD_FLOOR
+      # (tool/server_release_plan.py, b3381069b8). Those already carry
+      # fushi/.fvmrc (added in 74f27f0e21), but sources before the shared
+      # installers (rust-toolchain.toml + setup-fushi-rust / -flutter) lack
+      # them. Take only those files from this workflow's exact commit through
+      # a separate sparse checkout, so nothing depends on scripts in the source
+      # tree being built; HEAD, the source .fvmrc and the Anki pin stay intact.
+      # Cleanup: delete these two steps once SERVER_BUILD_FLOOR contains
+      # rust-toolchain.toml (every buildable source then has the installers).
+      - name: Check out toolchain files for older source tags
+        if: ${{ success() && hashFiles('rust-toolchain.toml') == '' }}
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         env:
           FUSHI_CI_EFFECT: none
         with:
-          flutter-version: '3.50.3'
-          cache: true
+          repository: hajisensai/Fushi
+          ref: ${{ needs.channel.outputs.workflow_sha }}
+          path: .ci-toolchain
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /rust-toolchain.toml
+            /.github/actions/setup-fushi-rust/
+            /.github/actions/setup-fushi-flutter/
+            /.github/actions/ensure-unzip/
+      - name: Provide toolchain files for older source tags
+        if: ${{ success() && hashFiles('rust-toolchain.toml') == '' }}
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: none
+        run: |
+          set -euo pipefail
+          cp .ci-toolchain/rust-toolchain.toml rust-toolchain.toml
+          mkdir -p .github/actions
+          cp -R .ci-toolchain/.github/actions/setup-fushi-rust .ci-toolchain/.github/actions/setup-fushi-flutter .ci-toolchain/.github/actions/ensure-unzip .github/actions/
+          rm -rf .ci-toolchain
+      - uses: ./.github/actions/setup-fushi-flutter
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
       # 怎么备 workspace（补丁包链接必须先于 pub get、Flutter SDK 补丁）写在源码树里，随
       # source_sha 一起走：这个 workflow 构建的是任意 app 提交，配方写在这里就会拿新配方
       # 去套旧源码。与 linux job 的 build_linux_bundle.sh prepare 对称；不再兼容的旧源码
@@ -739,9 +797,8 @@ jobs:
         if: ${{ success() }}
         env:
           FUSHI_CI_EFFECT: none
-        uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        uses: ./.github/actions/setup-fushi-rust
         with:
-          toolchain: '1.95.0'
           targets: x86_64-pc-windows-msvc
       - name: Cache Rust build (fushi_p2p)
         if: ${{ success() }}

@@ -6,6 +6,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoColors;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_browse_widgets.dart';
@@ -98,6 +99,42 @@ class _DiscoveryServer implements MusicServerBrowser, MusicServerDiscovery {
   @override
   void close() {}
 
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ProtectedHost implements InterconnectMusicBrowser {
+  @override
+  final ValueNotifier<bool> unlocked = ValueNotifier<bool>(false);
+  @override
+  bool get canUnlock => true;
+  @override
+  MusicServerKind get kind => MusicServerKind.fushiHost;
+  @override
+  String get serverId => 'test-device';
+  @override
+  String get displayName => 'Paired device';
+  @override
+  Future<bool> unlock(String passcode) async {
+    unlocked.value = passcode == '1234';
+    return unlocked.value;
+  }
+
+  @override
+  Future<void> relock() async => unlocked.value = false;
+  @override
+  Future<MusicServerPage<MusicServerAlbum>> listAlbums({
+    int offset = 0,
+    int limit = kMusicServerPageSize,
+    MusicServerAlbumSort sort = MusicServerAlbumSort.name,
+  }) async => MusicServerPage<MusicServerAlbum>(
+    items: <MusicServerAlbum>[
+      if (unlocked.value)
+        const MusicServerAlbum(id: 'protected', title: 'Protected album'),
+    ],
+  );
+  @override
+  Uri? coverUri(String? coverRef, {int size = kMusicServerCoverSize}) => null;
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -216,6 +253,36 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   });
+
+  for (final bool glass in <bool>[false, true]) {
+    testWidgets('配对设备解锁与授权失效时刷新浏览页 glass=$glass', (WidgetTester tester) async {
+      final _ProtectedHost browser = _ProtectedHost();
+      addTearDown(browser.unlocked.dispose);
+      await _pump(
+        tester,
+        MusicServerBrowsePage(browser: browser, embedded: true),
+        glass: glass,
+        size: const Size(900, 1200),
+      );
+      expect(find.text('Protected album'), findsNothing);
+      await tester.tap(_key('music-host-lock'));
+      await tester.pumpAndSettle();
+      expect(find.text('Paired device'), findsOneWidget);
+      expect(
+        tester.widget<EditableText>(find.byType(EditableText)).obscureText,
+        isTrue,
+      );
+      await tester.enterText(_key('music-host-passcode'), '1234');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(browser.unlocked.value, isTrue);
+      expect(find.text('Protected album'), findsWidgets);
+      await browser.relock();
+      await tester.pumpAndSettle();
+      expect(find.text('Protected album'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   group('单服务器就地浏览分派', () {
     testWidgets('Cupertino：分区胶囊 + 主页 Apple 货架 / 艺人圆形头像 / 热门歌曲分页列', (

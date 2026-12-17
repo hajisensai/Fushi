@@ -25,7 +25,11 @@ import '../helpers/memory_prefs.dart';
 /// → superseded、不覆盖」。以模型身份经 [OpInvoker] 调用，撤销载荷先过一遍 JSON。
 
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices()) {
+  final FushiDatabase _db;
+  @override
+  FushiDatabase get database => _db;
+
+  _TestAppModel(this._db) : super(testPlatformServices()) {
     wirePreferencesForTesting(fixedTestPrefs());
   }
 
@@ -52,7 +56,14 @@ class _Ref implements WidgetRef {
   final AppModel model;
 
   @override
-  T read<T>(ProviderListenable<T> provider) => model as T;
+  T read<T>(ProviderListenable<T> provider) {
+    if (identical(provider, appProvider)) return model as T;
+    if (identical(provider, musicHostProvider)) return model.musicHost as T;
+    if (identical(provider, preferencesRepositoryProvider)) {
+      return model.prefsRepo as T;
+    }
+    throw UnsupportedError('Unexpected provider: $provider');
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) =>
@@ -82,10 +93,10 @@ void main() {
       },
       jobs: MusicScrapeJobs(),
     );
-    final OpContext context = OpContext(ref: _Ref(_TestAppModel()));
+    final OpContext context = OpContext(ref: _Ref(_TestAppModel(db)));
     catalog = OpCatalog.build(
       routes,
-      describeMusicOps(OpDescribeKit(context, routes)),
+      describeMusicOps(OpDescribeKit(context, routes), player: () => player),
     );
     invoker = OpInvoker(catalog);
   });
@@ -106,8 +117,9 @@ void main() {
   }
 
   Future<OpUndoStatus> undo(OpInvocation invocation) async {
+    // 持久化进操作记录的是带字段范围键的那一份（`storagePayload`）。
     final Map<String, Object?> payload =
-        jsonDecode(jsonEncode(invocation.undo!.payload))
+        jsonDecode(jsonEncode(invocation.undo!.storagePayload))
             as Map<String, Object?>;
     return (await catalog[invocation.op.id]!.undo!.revert(payload)).status;
   }
@@ -152,6 +164,19 @@ void main() {
       expect(queue(), <String>['t-3', 't-4']);
       expect(currentUid(), 't-4');
       expect(player.playing, isFalse);
+    });
+
+    test('撤销正在加载旧队列时切歌，加载完不能再替换用户的队列', () async {
+      await run('music.player.play', <String, Object?>{'album': 'al-2'});
+      final OpInvocation played = await run(
+        'music.player.play',
+        <String, Object?>{'album': 'al-1'},
+      );
+      final Future<OpUndoStatus> restoring = undo(played);
+      await player.skipNext();
+      expect(await restoring, OpUndoStatus.superseded);
+      expect(queue(), <String>['t-1', 't-2']);
+      expect(currentUid(), 't-2');
     });
 
     test('暂停 → 撤销续播；暂停后用户又换了歌 → superseded、不动', () async {
@@ -232,6 +257,17 @@ void main() {
       );
       await db.deleteMediaSource((again.result! as Map)['id'] as int);
       expect(await undo(again), OpUndoStatus.superseded);
+    });
+
+    test('扫描根已被改名，撤销不移除该根和曲目', () async {
+      final OpInvocation added = await run(
+        'music.source.add',
+        <String, Object?>{'path': dir.path},
+      );
+      final int id = (added.result! as Map)['id'] as int;
+      await db.updateMediaSourceLabel(id, 'changed');
+      expect(await undo(added), OpUndoStatus.superseded);
+      expect((await db.getMediaSourceById(id))?.label, 'changed');
     });
 
     test('重复添加（没新建）→ 撤销什么也不删', () async {

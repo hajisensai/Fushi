@@ -30,7 +30,7 @@ void main() {
     final String src = readSource(
       'lib/src/pages/implementations/dictionary_popup_webview.dart',
     );
-    expect(src, contains("handlerName: 'setSentenceContext'"));
+    expect(src, contains('PopupBridge.setSentenceContext => ('));
     expect(src, contains('onSetSentenceContext'));
     // TODO-426：选择器 UI 暂时砍掉——sentenceDraftEnabled 由 kSentenceContextPickerEnabled
     // （恒 false）与宿主回调一起门控；常量为 false 时弹窗不渲染选择器。回调链 / handler /
@@ -42,14 +42,17 @@ void main() {
       compactCode(src),
       contains(
         'sentenceDraftEnabled:kSentenceContextPickerEnabled&&'
-        'widget.onSetSentenceContext!=null',
+        'widget.host.sentences?.onSetSentenceContext!=null',
       ),
       reason:
           'webview must still gate the flag on the SAME predicate '
           '(kSentenceContextPickerEnabled && host callback present) and pass '
           'it into the shared popup-settings builder.',
     );
-    expect(src, contains('widget.onSetSentenceContext != null'));
+    expect(
+      src,
+      contains('widget.host.sentences?.onSetSentenceContext != null'),
+    );
     final String injection = readSource(
       'lib/src/pages/implementations/popup_settings_injection.dart',
     );
@@ -192,7 +195,7 @@ void main() {
     final String src = readSource(
       'lib/src/pages/implementations/dictionary_popup_webview.dart',
     );
-    expect(src, contains("handlerName: 'clearSentenceDraft'"));
+    expect(src, contains('PopupBridge.clearSentenceDraft => ('));
     expect(src, contains('onClearSentenceDraft'));
     expect(src, contains('window.i18nClearSentenceDraftTooltip ='));
   });

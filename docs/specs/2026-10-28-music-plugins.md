@@ -237,6 +237,11 @@ Challenge {
   LRCLIB 之前（插件没有歌词或报错时仍回落 LRCLIB）。有译文时与原文按时间配对合进同一条时间轴、
   落库存 TTML；`romanization` v1 不用。插件说「没有」时负缓存 1 天。
 
+- 结果缓存（2026-12-16）：`home` / `album` / `playlist` / `artist` 每次成功的原始返回值落盘在
+  `music_plugins/.cache/<插件 id>/`（`MusicPluginResultCache`，每插件最多 64 条），推荐页、专辑 / 歌单 /
+  艺人页首次打开先显示上次的内容、同时向插件取新的，到了整体换上（`musicPluginStaleThenFresh`）；新的取失败
+  时保留上次的并提示。缓存读出后照常解析与核对封面授权。登录 / 退出（`login` 的 poll / submit / logout）、
+  装 / 升级 / 卸载插件时清空该插件的缓存；加歌 / 移除、喜欢变化、刷新 / 换一批、出错重试不读缓存。
 - 歌曲收藏（用户 2026-10-29 拍板「歌曲收藏是对应在线媒体的」）：收藏 = 平台账号的「喜欢」，不建本地
   收藏表。`MusicSession.canFavorite / isFavorite / toggleFavorite` 委托
   `media/music/plugin/music_plugin_favorites.dart`：喜欢集合按插件缓存在内存（首次被问到才拉；登录 /

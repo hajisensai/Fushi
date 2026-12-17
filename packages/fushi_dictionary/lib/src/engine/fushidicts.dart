@@ -196,6 +196,13 @@ typedef FushiTokenizedText = ({List<int> lengths, List<String> readings});
 /// 一批句子的语料词元函数（原生线格式的原样字节，见 [FushiDictsEngine.corpusTerms]）。
 typedef FushiCorpusTermsFn = Uint8List Function(List<String> sentences);
 
+/// 一批文本的「每个词元全部候选原形」函数（原生线格式的原样字节，见
+/// [FushiDictsEngine.lemmaCandidatesAt]）。
+typedef FushiLemmaCandidatesFn = Uint8List Function(List<String> texts);
+
+/// 借出的句柄给后台作业的是哪一个批量词元函数。
+enum _BorrowedTerms { corpusTerms, lemmaCandidates }
+
 // ── 宿主一侧：引擎的门面 ─────────────────────────────────────────────
 
 /// 词典引擎的宿主门面：**全部是命令**，原生句柄不在调用方的 isolate 里。
@@ -487,7 +494,28 @@ abstract final class FushiDicts {
   ) async {
     final int window = corpusScanLength;
     final Object? out = await _content<Object?>(
-      _CmdBorrowedJob((FushiCorpusTermsFn terms) => job(terms), window),
+      _CmdBorrowedJob(
+        (FushiCorpusTermsFn terms) => job(terms),
+        window,
+        _BorrowedTerms.corpusTerms,
+      ),
+    );
+    return out as T?;
+  }
+
+  /// 同 [runWithCorpusTerms]，但 [job] 拿到的是「每个词元全部候选原形」的函数
+  /// （[FushiDictsEngine.lemmaCandidatesAt] 的线格式；查词弹窗「内容内搜索」的变形匹配，
+  /// BUG-6226）。窗口与语料同一个（[corpusScanLength]）。
+  static Future<T?> runWithLemmaCandidates<T>(
+    T Function(FushiLemmaCandidatesFn candidates) job,
+  ) async {
+    final int window = corpusScanLength;
+    final Object? out = await _content<Object?>(
+      _CmdBorrowedJob(
+        (FushiCorpusTermsFn candidates) => job(candidates),
+        window,
+        _BorrowedTerms.lemmaCandidates,
+      ),
     );
     return out as T?;
   }
@@ -1148,13 +1176,43 @@ class FushiDictsEngine {
     int address,
     int scanLength,
     List<String> sentences,
+  ) => _batchTermsAt(
+    'fushidicts_corpus_terms',
+    lookupCorpusTerms(),
+    address,
+    scanLength,
+    sentences,
+  );
+
+  /// 一批文本每个词元的**全部**候选原形（原生 `fushidicts_lemma_candidates`，查词弹窗
+  /// 「内容内搜索」的变形匹配，BUG-6226），返回原生线格式的原样字节（`N × {u32 M,
+  /// M × {u32 start16, u32 len16, u32 K, K × str 原形}}`）。用法、调用约定与
+  /// [corpusTermsAt] 相同（后台作业 isolate 拿借来的句柄地址调）。
+  ///
+  /// 随包原生库没有这个导出时抛 [UnsupportedError]；原生失败抛 [StateError]。
+  static Uint8List lemmaCandidatesAt(
+    int address,
+    int scanLength,
+    List<String> sentences,
+  ) => _batchTermsAt(
+    'fushidicts_lemma_candidates',
+    lookupLemmaCandidates(),
+    address,
+    scanLength,
+    sentences,
+  );
+
+  /// [corpusTermsAt] / [lemmaCandidatesAt] 共用的封送：两个导出同签名、同输入格式
+  /// （`u32 N, N × {u32 字节数, UTF-8}`），只是输出线格式不同。
+  static Uint8List _batchTermsAt(
+    String symbol,
+    ({CorpusTermsDart corpusTerms, FreeBytesDart freeBytes})? fns,
+    int address,
+    int scanLength,
+    List<String> sentences,
   ) {
-    final ({CorpusTermsDart corpusTerms, FreeBytesDart freeBytes})? fns =
-        lookupCorpusTerms();
     if (fns == null) {
-      throw UnsupportedError(
-        'fushidicts_corpus_terms is not available in this build',
-      );
+      throw UnsupportedError('$symbol is not available in this build');
     }
     final List<Uint8List> encoded = <Uint8List>[
       for (final String s in sentences) utf8.encode(s),
@@ -1185,7 +1243,7 @@ class FushiDictsEngine {
         outLen,
       );
       if (status != 0) {
-        throw StateError('fushidicts_corpus_terms failed ($status)');
+        throw StateError('$symbol failed ($status)');
       }
       try {
         return Uint8List.fromList(out.value.asTypedListOutOfLine(outLen.value));

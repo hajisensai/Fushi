@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/pages/implementations/module_settings_view.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
+import 'package:fushi/src/settings/settings_detail_page.dart';
+import 'package:fushi/src/sync/sync_settings_schema.dart'
+    show buildInterconnectDestination;
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -533,14 +535,8 @@ class _TorrentSettingsSectionState
   Future<void> _openInterconnectSettings() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (BuildContext context) => Scaffold(
-          body: SafeArea(
-            child: ModuleSettingsView.route(
-              destinationId: SettingsDestinationId.interconnect,
-              title: t.settings_destination_interconnect,
-            ),
-          ),
-        ),
+        builder: (BuildContext context) =>
+            SettingsDetailPage(destination: buildInterconnectDestination()),
       ),
     );
     // 从互联页回来可能刚配好一台：重新读配对清单。

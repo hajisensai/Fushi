@@ -49,8 +49,8 @@ const LAPIS_FIELDS: [&str; 22] = [
     "MiscInfo",
 ];
 
-/// Fushi 卡：Lapis 的 22 个 + `SentenceTranslation`（协议 4 第一版）+ `IsClozeCard`（挖空卡开关，追加）。
-const FUSHI_CARD_FIELDS: [&str; 24] = [
+/// Fushi 卡：Lapis 的 22 个 + `SentenceTranslation`（协议 4 第一版）+ `IsClozeCard`（挖空卡开关）+ `IPA`（音标，追加）。
+const FUSHI_CARD_FIELDS: [&str; 25] = [
     "Expression",
     "ExpressionFurigana",
     "ExpressionReading",
@@ -75,6 +75,7 @@ const FUSHI_CARD_FIELDS: [&str; 24] = [
     "MiscInfo",
     "SentenceTranslation",
     "IsClozeCard",
+    "IPA",
 ];
 
 /// 内核持有的那张表（顺序与 Dart `kSrsBuiltinNoteTypes` 相同）。只能追加，见文件头。

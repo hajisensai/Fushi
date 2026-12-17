@@ -64,13 +64,15 @@ void main() {
           'bool get _hasVisiblePopup => _ownsPopup && _popup.hasVisiblePopup;',
         ),
       );
+      // 判据里可以再并上别的条件（如窄屏翻阅的推入层），格式化会把它折行：按空白归一比较。
+      final String flat = src.replaceAll(RegExp(r'\s+'), ' ');
       expect(
-        src,
-        contains('(!_hasActiveQuery && !_hasVisiblePopup)'),
+        flat,
+        contains('(!_hasActiveQuery && !_hasVisiblePopup'),
         reason: 'back/exit must ignore the hidden warm slot',
       );
       expect(
-        src,
+        flat,
         contains('!sectionVisible || (!_hasActiveQuery'),
         reason:
             'a hidden keep-alive lookup tab must not intercept system back '

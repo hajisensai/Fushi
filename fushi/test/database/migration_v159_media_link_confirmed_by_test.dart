@@ -6,6 +6,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v159（AI 库管家设计稿 `docs/specs/2026-11-18-ai-library-curator-design.md`
 /// §5.3 / §7）：`media_links.confirmed_by`（谁让连接生效，`user` 压过 `ai`）与
 /// `media_collection_items.pinned_by_user`（用户亲手放进合集，AI 不再移出）。
@@ -21,7 +23,7 @@ void main() {
     final Directory dir = Directory.systemTemp.createTempSync('curator_v159');
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = '${dir.path}/test.db';
-    final FushiDatabase db = FushiDatabase.atFile(path, isMainProcess: false);
+    final FushiDatabase db = createV182Database(path);
     // 合集端点必须真实存在：v181 起迁移会清掉指向不存在合集 / 游戏的连接
     // （BUG-5457）。游戏端点换成键跨端稳定的单集视频。
     final MediaLinkEndpoint liveAnime = (
@@ -57,10 +59,7 @@ void main() {
     raw.execute('PRAGMA user_version = 158');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     final Map<String, String?> byRelation = <String, String?>{
       for (final MediaLinkRow r in await migrated.allMediaLinks())
         r.relation: r.confirmedBy,
@@ -79,7 +78,7 @@ void main() {
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     probe.execute('PRAGMA user_version = 158');
     probe.dispose();

@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart'
-    show computeFloatingLyricPopupRect;
+    show KeyboardAvoidingPositioned, computeFloatingLyricPopupRect;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/startup/startup_splash_mark.dart' show DelayedReveal;
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
@@ -79,7 +79,11 @@ class PopupDictionaryLoadingView extends StatelessWidget {
                 );
                 return Stack(
                   children: <Widget>[
-                    Positioned.fromRect(rect: rect, child: pill),
+                    KeyboardAvoidingPositioned(
+                      rect: rect,
+                      screen: Size(constraints.maxWidth, constraints.maxHeight),
+                      child: pill,
+                    ),
                   ],
                 );
               },

@@ -4,21 +4,12 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v138：`remote_audio_bindings` 加进度同步的两个基线时刻 `server_progress_at`
 /// （服务器时钟）/ `progress_synced_at`（本机时钟），让 ABS 续播判定不跨两台机器的
 /// 时钟比较。纯加列、存量行 NULL；列已存在（v137 步按当前定义建的表）时跳过。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   Set<String> columnsOf(sqlite.Database raw) => <String>{
     for (final sqlite.Row row in raw.select(
       "PRAGMA table_info('remote_audio_bindings')",
@@ -33,7 +24,7 @@ void main() {
         'remoteaudio138',
       );
       addTearDown(() => directory.deleteSync(recursive: true));
-      final String path = await createDbAt(directory);
+      final String path = createV182In(directory);
 
       // 退回 v137 形态：没有这两列，已有一行带本机写入时间。
       final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -101,7 +92,7 @@ void main() {
       'remoteaudio138idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
     raw.execute('PRAGMA user_version = 137');

@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "L’importazione con sovrascrittura ha sostituito la tua libreria. La libreria, i progressi di lettura e le statistiche di prima dell’importazione sono conservati in uno snapshot ($size) fino al $date, poi eliminati automaticamente. Se la sovrascrittura è stata un errore, ripristinali da $path; lì puoi anche eliminare subito lo snapshot per liberare spazio.",
   "backup_overwrite_snapshot_notice_open": "Apri Recupera libreria",
   "backup_overwrite_snapshot_notice_title": "Libreria precedente conservata come snapshot",
+  "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "Questo backup richiede una versione più recente dell'app (schema $version). Aggiorna prima l'app.",
   "backup_srs_merge_confirm": "I dati di ripasso di questo backup provengono da un'altra libreria di ripasso, oppure portano vecchi ID di profilo o dispositivi che questa libreria non conosce ancora. L'unione li integra in questa libreria e da quel momento ogni dispositivo sincronizza la libreria unita. Continua solo se il backup è tuo.",
   "backup_srs_merge_confirm_ok": "Unisci anche i dati di ripasso",

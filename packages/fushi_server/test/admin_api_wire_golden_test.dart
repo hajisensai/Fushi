@@ -697,7 +697,9 @@ void main() {
             'before=${scrubText('${undo.before}')} after=${scrubText('${undo.after}')}',
           );
           try {
-            final OpUndoOutcome outcome = await op.undo!.revert(undo.payload);
+            final OpUndoOutcome outcome = await op.undo!.revert(
+              undo.storagePayload,
+            );
             out.writeln('  revert ${outcome.status.name} ${outcome.message}');
           } on Object catch (e) {
             out.writeln('  revert threw ${describe(e)}');

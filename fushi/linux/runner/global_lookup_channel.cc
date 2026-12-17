@@ -104,11 +104,12 @@ struct MediaRequest {
   int64_t cid;
 };
 
-void OnMediaResponse(GObject* source, GAsyncResult* result, gpointer data) {
+void OnMediaResponse(GObject* source, GAsyncResult* async_result,
+                     gpointer data) {
   std::unique_ptr<MediaRequest> request(static_cast<MediaRequest*>(data));
   g_autoptr(GError) error = nullptr;
   g_autoptr(FlMethodResponse) response = fl_method_channel_invoke_method_finish(
-      FL_METHOD_CHANNEL(source), result, &error);
+      FL_METHOD_CHANNEL(source), async_result, &error);
   if (g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
     return;  // The lookup object is gone.
   }

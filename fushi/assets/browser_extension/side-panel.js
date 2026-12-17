@@ -836,8 +836,10 @@
 
   // popup.js 与 app 内 WebView 共用。Side Panel 自己承接嵌套查词、发音与查重；只有制卡
   // 需要把字段和精确字幕时间窗发给当前视频页，词典 UI 从不回到宿主网页。
+  if (window.__fushiPopupRoutes) window.__fushiBridgeCaps = window.__fushiPopupRoutes.side;
   window.flutter_inappwebview = {
     callHandler: function (name) {
+      if (window.__fushiPopupRoutes && window.__fushiPopupRoutes.side[name] !== true) return Promise.resolve(null);
       var args = Array.prototype.slice.call(arguments, 1);
       if (name === 'textSelected' || name === 'popupRendered') return Promise.resolve(null);
       if (name === 'onLinkClick') {
@@ -949,6 +951,15 @@
           type: 'lookupAudioList', request: args[0] || {},
         }).then(function (response) {
           return response && response.ok && Array.isArray(response.audioSources) ? response.audioSources : [];
+        });
+      }
+      if (name === 'popupLemmas') {
+        // 「内容内搜索」变形匹配：与 bridge-shim 同一条 background 消息（/api/lookup/lemmas）。
+        const payload = args[0] || {};
+        return sendRuntime({
+          type: 'lookupLemmas', texts: Array.isArray(payload.texts) ? payload.texts : [],
+        }).then(function (response) {
+          return { tokens: response && response.ok && Array.isArray(response.tokens) ? response.tokens : null };
         });
       }
       if (name === 'mineEntry') {

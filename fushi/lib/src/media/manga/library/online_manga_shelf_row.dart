@@ -103,7 +103,7 @@ Future<EpubBookRow> insertOnlineMangaShelfRow(
     ),
   );
   final EpubBookRow row = (await database.getEpubBook(bookKey))!;
-  await writeOnlineMangaShelfSidecar(row);
+  await writeOnlineMangaShelfSidecar(database, bookKey);
   await clearOnlineMangaPeerDeletionTombstone(database, entry);
   await adoptOnlineMangaRemoteCollection(database, entry, row);
   return row;

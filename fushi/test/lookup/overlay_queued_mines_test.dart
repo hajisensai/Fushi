@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/global_lookup_channel.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/lookup/overlay_queued_mines.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
@@ -271,7 +272,7 @@ void main() {
       final List<(int, Object?)> resolved = <(int, Object?)>[];
       final bool handled = maybeHandleOverlayDeferredBridge(
         model: null,
-        handler: 'queueOverwrite',
+        handler: PopupBridge.queueOverwrite,
         message: <String, Object?>{
           'handler': 'queueOverwrite',
           '__bridgeId': 5,
@@ -485,7 +486,7 @@ void main() {
         expect(
           maybeHandleOverlayDeferredBridge(
             model: null,
-            handler: 'retryQueuedMine',
+            handler: PopupBridge.retryQueuedMine,
             message: <String, Object?>{
               'handler': 'retryQueuedMine',
               '__bridgeId': id,

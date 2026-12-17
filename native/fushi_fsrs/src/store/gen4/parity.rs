@@ -232,6 +232,7 @@ fn protocol_3_caches(
     cfg: &str,
     t: &Truth<'_>,
     col: i64,
+    canon: &compare::CanonMap,
 ) -> Result<CacheRows, OldCachesError> {
     use OldCachesError::{Protocol3, Setup};
     let read = || -> Result<CacheRows, String> {
@@ -277,7 +278,16 @@ fn protocol_3_caches(
         // 旧代码重放改写过、或重复日志停留在败者副本的日志结果先改回（`stale.rs`，与干跑同一份判据）。
         let stale = super::stale::find(src, profile, t, col).map_err(Setup)?;
         super::stale::heal(src, &stale).map_err(Protocol3)?;
-        crate::store::caches::rebuild(src, profile, &cfg).map_err(Protocol3)?;
+        crate::store::caches::rebuild_probed(
+            src,
+            profile,
+            &cfg,
+            crate::store::caches::Projection {
+                probe: None,
+                canonical: Some(&|x| canon.text(x)),
+            },
+        )
+        .map_err(Protocol3)?;
         read().map_err(Setup)
     })();
     src.execute_batch("ROLLBACK TO g4par; RELEASE g4par")
@@ -300,8 +310,8 @@ pub(crate) fn against_protocol_3(src: &Connection, profile: &str, t: &Truth<'_>,
             profile,
             t,
             col,
-            &mut |src: &Connection, profile: &str, cfg: &str| {
-                protocol_3_caches(src, profile, cfg, t, col).inspect_err(|e| {
+            &mut |src: &Connection, profile: &str, cfg: &str, canon: &compare::CanonMap| {
+                protocol_3_caches(src, profile, cfg, t, col, canon).inspect_err(|e| {
                     if let OldCachesError::Protocol3(text) = e {
                         protocol_3_failed = Some(text.clone());
                     }

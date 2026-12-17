@@ -8,7 +8,7 @@ import 'package:fushi/src/updates/host_self_update_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/platform_updater.dart';
 import 'package:fushi/src/utils/misc/update_checker.dart'
-    show UpdateDownloadCancelledException;
+    show UpdateDownloadCancelledException, UpdateDownloadTarget;
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
 
 /// 反馈 Pp8XPyve0N：host 侧远程自更新状态机（平台门 / 节流 / 各平台结局）。
@@ -51,7 +51,7 @@ void main() {
   late ({String version, UpdateAsset? asset})? latest;
   late Future<void> Function({
     required void Function(double progress) onProgress,
-    required void Function() onInstalling,
+    required void Function(UpdateDownloadTarget target) onInstalling,
   })
   installBody;
   late bool allowed;
@@ -65,7 +65,7 @@ void main() {
     latest = (version: '2.11.0', asset: _asset);
     installBody = ({required onProgress, required onInstalling}) async {
       onProgress(0.5);
-      onInstalling();
+      onInstalling((version: '2.11.0', asset: _asset));
     };
     allowed = true;
     startedToasts = 0;
@@ -87,7 +87,7 @@ void main() {
           required UpdateAsset asset,
           required String version,
           required void Function(double progress) onProgress,
-          required void Function() onInstalling,
+          required void Function(UpdateDownloadTarget target) onInstalling,
         }) {
           installCalls++;
           return installBody(
@@ -233,9 +233,21 @@ void main() {
     expect(installCalls, 1);
   });
 
+  test('重选换包后主机状态跟随实际安装目标', () async {
+    installBody = ({required onProgress, required onInstalling}) async {
+      onInstalling((
+        version: '2.11.1',
+        asset: const UpdateAsset(name: 'new.exe', url: 'https://x/new.exe'),
+      ));
+    };
+    final AppHostSelfUpdater updater = build();
+    expect((await updater.startUpdate()).latestVersion, '2.11.0');
+    await settle();
+    expect((await updater.status()).latestVersion, '2.11.1');
+  });
   test('missing Android install permission waits for the host user', () async {
     installBody = ({required onProgress, required onInstalling}) async {
-      onInstalling();
+      onInstalling((version: '2.11.0', asset: _asset));
       throw PlatformException(code: 'INSTALL_PERMISSION_REQUIRED');
     };
     final AppHostSelfUpdater updater = build();

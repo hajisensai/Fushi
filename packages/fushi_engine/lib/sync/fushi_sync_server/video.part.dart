@@ -899,7 +899,10 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       final VideoDeletionHost? deletionHost = _features.videoDeletion.resolve();
       if (deletionHost == null) return _features.videoDeletion.notInstalled;
       try {
-        await deletionHost.deleteVideo(id);
+        await PeerDeleteOperation.receive(
+          request.headers[PeerDeleteOperation.header],
+          () => deletionHost.deleteVideo(id),
+        );
         return shelf.Response(204);
       } catch (e) {
         return shelf.Response(500, body: 'Video delete failed: $e');

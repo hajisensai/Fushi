@@ -1018,6 +1018,11 @@ class _MaterialNavCluster extends StatelessWidget {
       );
     }
     final Widget scoped = _RailLookScope(look: look, child: child);
+    if (look.standard) {
+      // M3E 标准侧栏：贴边直角、无阴影、不铺底——路由层页面背景（渐变 / 形状 /
+      // 用户背景图）从侧栏底下一直铺过来，侧栏与内容同处一张底上。
+      return scoped;
+    }
     if (look.notch) {
       return _RailNotchSurface(
         color: look.accent.container,
@@ -1030,6 +1035,8 @@ class _MaterialNavCluster extends StatelessWidget {
       borderRadius: BorderRadius.circular(_kRailSpineRadius),
       shape: shellShape(context, BorderRadius.circular(_kRailSpineRadius)),
       color: look.accent.container,
+      // 色脊底是半透明色差，投影会透出来发脏（2026-12-15 用户）。
+      elevated: false,
       child: scoped,
     );
   }
@@ -1246,6 +1253,8 @@ class _MaterialNavCluster extends StatelessWidget {
     // 重设计侧栏（镂空脊 / 色脊，见 nav_rail_look.part.dart）；null = 原悬浮面板。
     final _RailLook? look = glassDesign ? null : _RailLook.resolve(context);
     final bool notchRail = look?.notch ?? false;
+    // M3E 标准侧栏同样贴边铺满占位宽、不留悬浮留白。
+    final bool flushRail = notchRail || (look?.standard ?? false);
     final VoidCallback? toggle = glassDesign ? null : onToggleExtended;
     final Widget? menu = toggle == null
         ? null
@@ -1295,6 +1304,9 @@ class _MaterialNavCluster extends StatelessWidget {
     }
     return _NavSurfaceBackdrop(
       baseColor: colors.surface,
+      materialFill: look != null && look.standard
+          ? look.accent.container
+          : null,
       child: Material(
         key: fushiMaterialNavKey,
         // 悬浮面板之外透明；底色 / 阴影 / eink 描边画在 [_FloatingNavSurface]。
@@ -1307,7 +1319,7 @@ class _MaterialNavCluster extends StatelessWidget {
             right: false,
             child: Padding(
               // 镂空脊贴边铺满占位宽，不留悬浮留白。
-              padding: glassDesign || notchRail
+              padding: glassDesign || flushRail
                   ? EdgeInsets.zero
                   : const EdgeInsetsDirectional.fromSTEB(
                       _kMaterialRailFloatingStart,
@@ -2883,10 +2895,15 @@ class _FloatingNavSurface extends StatelessWidget {
     this.paint = true,
     this.color,
     this.shape,
+    this.elevated = true,
   });
 
   /// 面板外形；null = 按 [borderRadius] 的普通圆角矩形（色脊传平滑圆角）。
   final OutlinedBorder? shape;
+
+  /// 是否画投影。半透明底（侧栏三种样式共用的 60% surfaceContainer 色差）下投影
+  /// 会从底里透出来、看着发脏，那些调用点传 false。
+  final bool elevated;
 
   final BorderRadius borderRadius;
   final bool paint;
@@ -2906,7 +2923,7 @@ class _FloatingNavSurface extends StatelessWidget {
       color: paint && !frosted ? base : Colors.transparent,
       surfaceTintColor: Colors.transparent,
       shadowColor: colors.shadow,
-      elevation: paint && !eink ? 3 : 0,
+      elevation: paint && elevated && !eink ? 3 : 0,
       shape: paint && !eink && shape != null
           ? shape!
           : RoundedRectangleBorder(
@@ -3652,10 +3669,16 @@ class _NavSurfaceBackdrop extends StatelessWidget {
     required this.baseColor,
     required this.child,
     this.glassBackground,
+    this.materialFill,
   });
 
   final Color baseColor;
   final Widget child;
+
+  /// MD3 下铺满整个导航区（含窗口顶部安全区）的底色；null = 不铺底。M3E 标准
+  /// 侧栏用它画与内容区的那一层色差（铺在这一层而不是侧栏面板里：面板在侧栏
+  /// 自己的 SafeArea 之内，铺不到窗口上沿）。
+  final Color? materialFill;
 
   /// 玻璃设计系统下整个替换背景槽（底栏：胶囊在前景里画，背景槽只放
   /// scroll edge 带）；null = 侧栏的 [AppleEdgeSidebarSurface]。
@@ -3672,8 +3695,11 @@ class _NavSurfaceBackdrop extends StatelessWidget {
       background = const AppleEdgeSidebarSurface();
     } else {
       // MD3 导航是悬浮胶囊 / 面板，毛玻璃画在 [_FloatingNavSurface] 里，
-      // 胶囊之外不铺底。
-      background = const SizedBox.shrink();
+      // 胶囊之外不铺底；M3E 标准侧栏铺 [materialFill]。
+      final Color? fill = materialFill;
+      background = fill == null
+          ? const SizedBox.shrink()
+          : ColoredBox(color: fill);
     }
     // 不裁剪：底栏的 scroll edge 带要伸出导航区上沿画到内容上（Scaffold 先画
     // body 后画 bottomNavigationBar）。其余背景都在盒内，裁不裁没有区别。

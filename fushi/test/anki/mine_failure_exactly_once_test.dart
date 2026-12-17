@@ -10,6 +10,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
@@ -239,7 +240,7 @@ class _FailingAnkiRepo extends BaseAnkiRepository {
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) async => MineOutcome.failure(
@@ -248,9 +249,9 @@ class _FailingAnkiRepo extends BaseAnkiRepository {
   );
 
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async => null;
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async => null;
   @override
-  Future<bool> openNoteInAnki(int noteId) async => false;
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) async => false;
   @override
   Future<AnkiFetchResult> fetchConfiguration() async =>
       const AnkiFetchResult.error('stub');
@@ -273,7 +274,7 @@ Future<Map<String, Object?>> _overlayRoundTrip(
   final Completer<Object?> replied = Completer<Object?>();
   final bool handled = maybeHandleOverlayDeferredBridge(
     model: _desktopModel(),
-    handler: handler,
+    handler: PopupBridge.fromWire(handler),
     message: <String, Object?>{
       '__bridgeId': 3,
       'args': <Object?>[args],
@@ -335,7 +336,10 @@ void main() {
 
     test('被收下 / 没有原因 / 已报过的结果不 toast', () {
       for (final Map<String, Object?> reply in <Map<String, Object?>>[
-        const MinePopupResult(ankiConnect: true, noteId: 1).toJson(),
+        const MinePopupResult(
+          ankiConnect: true,
+          note: AnkiNoteHandle(collection: 'test', noteId: 1),
+        ).toJson(),
         const MinePopupResult.queued().toJson(),
         // 已制卡操作单里用户取消：没有要说的话。
         const MinePopupResult().toJson(),
@@ -508,7 +512,7 @@ void main() {
     test('mineFailureUnseen 回执经共享桥 toast 一次', () {
       final bool handled = maybeHandleOverlayDeferredBridge(
         model: null,
-        handler: 'mineFailureUnseen',
+        handler: PopupBridge.mineFailureUnseen,
         message: <String, Object?>{
           'args': <Object?>[
             <String, Object?>{'message': _reason, 'duplicate': true},

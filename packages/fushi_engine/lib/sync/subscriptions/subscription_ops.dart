@@ -30,6 +30,7 @@
 ///   要求显式 `confirm`（CLI `--yes`）。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart' show Value;
@@ -161,6 +162,48 @@ const Map<String, String> _editColumns = <String, String>{
   'titleExcludes': 'filterJson',
 };
 
+const Set<String> _filterKeys = <String>{
+  'releaseGroup',
+  'resolution',
+  kVideoSubscriptionTitleIncludeKey,
+  kVideoSubscriptionTitleExcludeKey,
+};
+
+Map<String, Object?>? _filter(Object? raw) {
+  if (raw is! String) return null;
+  try {
+    final Object? decoded = jsonDecode(raw);
+    return decoded is Map<String, Object?> ? decoded : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+bool _sameEntry(Map<String, Object?> a, Map<String, Object?> b, String key) =>
+    a.containsKey(key) == b.containsKey(key) && _sameJson(a[key], b[key]);
+
+/// 创建只拥有新增记录。调度进度会在提交后自行更新，用户可改的规则和身份必须仍吻合。
+const Set<String> _createdFields = <String>{
+  'subscriptionId',
+  'createdAt',
+  'title',
+  'searchQuery',
+  'mediaKind',
+  'mode',
+  'resourceProvider',
+  'metadataProvider',
+  'externalId',
+  'discoveryCategory',
+  'year',
+  'season',
+  'coverUrl',
+  'startAfterEpisode',
+  'subtitlePolicy',
+  'enabled',
+  'targetSourceId',
+  'filterJson',
+};
+
 Object? _column(VideoDownloadSubscriptionRow row, String column) =>
     switch (column) {
       'searchQuery' => row.searchQuery,
@@ -197,7 +240,56 @@ class _SubscriptionOps {
 
   final SubscriptionOpHost _opHost;
 
+  /// 固定本次事务的宿主，热切换索引器不能把同一次读写拆到两份管线上。
+  Future<Object?> _atomicRun(
+    Future<Object?> Function() run,
+    Map<String, Object?> before,
+  ) {
+    final HostSubscriptionHost? host = _opHost.host();
+    if (host == null) return run();
+    return host.atomicWrite(
+      (HostSubscriptionHost tx) =>
+          runZoned(run, zoneValues: <Object, Object>{this: tx}),
+    );
+  }
+
+  ConditionalRestore _restore(
+    Future<OpUndoOutcome> Function(
+      HostSubscriptionHost host,
+      String id,
+      VideoDownloadSubscriptionRow row,
+      Map<String, Object?> payload,
+      Set<String> fields,
+    )
+    restore,
+  ) => ConditionalRestore((
+    Map<String, Object?> payload,
+    Set<String> fields,
+  ) async {
+    final String? id = _payloadId(payload);
+    final HostSubscriptionHost? host = _opHost.host();
+    if (host == null || id == null) return const OpUndoOutcome.superseded();
+    try {
+      return await host.atomicWrite((HostSubscriptionHost tx) async {
+        final VideoDownloadSubscriptionRow? row = await _find(tx, id);
+        if (row == null ||
+            (payload.containsKey('createdAt') &&
+                payload['createdAt'] != row.createdAt)) {
+          return const OpUndoOutcome.superseded(
+            'subscription removed or replaced',
+          );
+        }
+        return restore(tx, id, row, payload, fields);
+      });
+    } on HostSubscriptionRejected catch (e) {
+      return e.status == 404
+          ? OpUndoOutcome.superseded(e.message)
+          : OpUndoOutcome.failed(e.message);
+    }
+  });
+
   HostSubscriptionHost _host() =>
+      Zone.current[this] as HostSubscriptionHost? ??
       _opHost.host() ??
       (throw const CtlFailure(
         400,
@@ -296,6 +388,7 @@ class _SubscriptionOps {
     };
     final VideoDownloadSubscriptionRow row = await host.create(
       HostSubscriptionCreateRequest.fromJson(request),
+      insertOnly: Zone.current[this] is HostSubscriptionHost,
     );
     return <String, Object?>{
       'ok': true,
@@ -304,24 +397,44 @@ class _SubscriptionOps {
   }
 
   late final OpUndo createUndo = OpUndo(
+    ownedFields: _createdFields,
+    aroundRun: _atomicRun,
     record: (OpArgs args, Map<String, Object?> before, Object? result) {
       final Object? sub = result is Map ? result['subscription'] : null;
       return OpUndoRecord(
         payload: <String, Object?>{
           'id': sub is Map ? sub['subscriptionId'] : null,
+          if (sub is Map)
+            'new': <String, Object?>{
+              for (final String key in _createdFields) key: sub[key],
+            },
         },
         after: args.requiredText(SubscriptionOps.title),
       );
     },
-    revert: (Map<String, Object?> payload) async {
-      final String? id = _payloadId(payload);
-      final HostSubscriptionHost? host = _opHost.host();
-      if (id == null || host == null || await _find(host, id) == null) {
-        return const OpUndoOutcome.superseded('subscription already deleted');
+    restore: _restore((
+      HostSubscriptionHost host,
+      String id,
+      VideoDownloadSubscriptionRow row,
+      Map<String, Object?> payload,
+      Set<String> fields,
+    ) async {
+      final Object? expected = payload['new'];
+      final Map<String, Object?> current = _rowToWire(
+        row,
+        host.providerCatalog(),
+      );
+      // 旧凭据只有可复用的 id，无法证明仍是原来那一条。
+      if (expected is! Map ||
+          fields.any(
+            (String key) =>
+                !expected.containsKey(key) || expected[key] != current[key],
+          )) {
+        return const OpUndoOutcome.superseded();
       }
       await host.delete(id);
       return const OpUndoOutcome.done();
-    },
+    }),
   );
 
   Future<Map<String, Object?>> check(String? id) async {
@@ -339,10 +452,16 @@ class _SubscriptionOps {
   }
 
   late final OpUndo setEnabledUndo = OpUndo(
+    ownedFields: const <String>{'enabled'},
+    aroundRun: _atomicRun,
     capture: (OpArgs args) async {
       final String id = _id(args);
       final VideoDownloadSubscriptionRow row = await _requireRow(_host(), id);
-      return <String, Object?>{'id': id, 'old': row.enabled};
+      return <String, Object?>{
+        'id': id,
+        'createdAt': row.createdAt,
+        'old': row.enabled,
+      };
     },
     record: (OpArgs args, Map<String, Object?> before, Object? result) {
       final bool enabled = args.boolean(SubscriptionOps.enabled)!;
@@ -352,21 +471,23 @@ class _SubscriptionOps {
         after: '$enabled',
       );
     },
-    revert: (Map<String, Object?> payload) async {
-      final String? id = _payloadId(payload);
-      final HostSubscriptionHost? host = _opHost.host();
-      final VideoDownloadSubscriptionRow? row = host == null || id == null
-          ? null
-          : await _find(host, id);
-      if (host == null || id == null || row == null) {
-        return const OpUndoOutcome.failed('subscription no longer exists');
-      }
-      if (row.enabled != (payload['new'] == true)) {
+    restore: _restore((
+      HostSubscriptionHost host,
+      String id,
+      VideoDownloadSubscriptionRow row,
+      Map<String, Object?> payload,
+      Set<String> fields,
+    ) async {
+      if (!fields.contains('enabled') ||
+          payload['old'] is! bool ||
+          row.enabled != payload['new']) {
         return const OpUndoOutcome.superseded();
       }
-      await host.setEnabled(id, payload['old'] == true);
+      if (row.enabled != payload['old']) {
+        await host.setEnabled(id, payload['old'] as bool);
+      }
       return const OpUndoOutcome.done();
-    },
+    }),
   );
 
   /// 参数 → 编辑白名单。没出现的字段不动；`startAfterEpisode: null` = 清掉起始集。
@@ -392,9 +513,8 @@ class _SubscriptionOps {
       target = Value<int?>(source);
     }
     bool given(OpParam p) => args.body.containsKey(p.name);
-    List<String> rule(OpParam param, String filterKey) => given(param)
-        ? args.strings(param)
-        : videoSubscriptionFilterValues(row.filterJson, filterKey);
+    List<String>? rule(OpParam param) =>
+        given(param) ? args.strings(param) : null;
     final bool rulesGiven = <OpParam>[
       SubscriptionOps.releaseGroups,
       SubscriptionOps.resolutions,
@@ -405,19 +525,10 @@ class _SubscriptionOps {
         ? Value<String>(
             editVideoSubscriptionFilterJson(
               row.filterJson,
-              releaseGroups: rule(
-                SubscriptionOps.releaseGroups,
-                'releaseGroup',
-              ),
-              resolutions: rule(SubscriptionOps.resolutions, 'resolution'),
-              titleIncludes: rule(
-                SubscriptionOps.titleIncludes,
-                kVideoSubscriptionTitleIncludeKey,
-              ),
-              titleExcludes: rule(
-                SubscriptionOps.titleExcludes,
-                kVideoSubscriptionTitleExcludeKey,
-              ),
+              releaseGroups: rule(SubscriptionOps.releaseGroups),
+              resolutions: rule(SubscriptionOps.resolutions),
+              titleIncludes: rule(SubscriptionOps.titleIncludes),
+              titleExcludes: rule(SubscriptionOps.titleExcludes),
             ),
           )
         : const Value<String>.absent();
@@ -454,19 +565,26 @@ class _SubscriptionOps {
     };
   }
 
-  /// 撤销编辑：按列取回旧值直接写回（版本规则整份写回）；执行之后这几列又被改过 =
-  /// superseded。
+  /// 列名单只用于读历史凭据。根据前后差值还原本次实际写过的字段，
+  /// 同一个 filterJson 里的字幕组、分辨率等规则分别比较、合并。
   late final OpUndo editUndo = OpUndo(
+    ownedFields: <String>{
+      ..._editColumns.values.where((String key) => key != 'filterJson'),
+      for (final String key in _filterKeys) 'filterJson.$key',
+    },
+    aroundRun: _atomicRun,
     capture: (OpArgs args) async {
       final String id = _id(args);
       final List<String> columns = <String>{
         for (final String key in args.body.keys)
           if (_editColumns[key] case final String column) column,
       }.toList();
+      final VideoDownloadSubscriptionRow row = await _requireRow(_host(), id);
       return <String, Object?>{
         'id': id,
+        'createdAt': row.createdAt,
         'columns': columns,
-        'old': _columns(await _requireRow(_host(), id), columns),
+        'old': _columns(row, columns),
       };
     },
     record: (OpArgs args, Map<String, Object?> before, Object? result) {
@@ -483,26 +601,61 @@ class _SubscriptionOps {
         after: jsonEncode(after),
       );
     },
-    revert: (Map<String, Object?> payload) async {
-      final String? id = _payloadId(payload);
-      final List<String> columns = <String>[
-        for (final Object? c
-            in payload['columns'] as List? ?? const <Object?>[])
-          '$c',
-      ];
-      final Map<Object?, Object?> old = payload['old'] is Map
-          ? payload['old']! as Map<Object?, Object?>
-          : const <Object?, Object?>{};
-      final HostSubscriptionHost? host = _opHost.host();
-      final VideoDownloadSubscriptionRow? row = host == null || id == null
-          ? null
-          : await _find(host, id);
-      if (host == null || id == null || row == null) {
-        return const OpUndoOutcome.superseded('subscription already deleted');
+    restore: _restore((
+      HostSubscriptionHost host,
+      String id,
+      VideoDownloadSubscriptionRow row,
+      Map<String, Object?> payload,
+      Set<String> fields,
+    ) async {
+      final Object? old = payload['old'];
+      final Object? next = payload['new'];
+      if (old is! Map ||
+          next is! Map ||
+          old.isEmpty ||
+          old.length != next.length ||
+          !old.keys.every(next.containsKey)) {
+        return const OpUndoOutcome.superseded('invalid subscription fields');
       }
-      if (!_sameJson(_columns(row, columns), payload['new'])) {
-        return const OpUndoOutcome.superseded();
+      final Set<String> columns = <String>{};
+      Value<String> filter = const Value<String>.absent();
+      for (final Object? key in old.keys) {
+        if (key is! String || !_editColumns.containsValue(key)) {
+          return const OpUndoOutcome.superseded('unknown subscription field');
+        }
+        if (old[key] == next[key]) continue;
+        if (key != 'filterJson') {
+          if (!fields.contains(key) || _column(row, key) != next[key]) {
+            return const OpUndoOutcome.superseded();
+          }
+          columns.add(key);
+          continue;
+        }
+        final Map<String, Object?>? previous = _filter(old[key]);
+        final Map<String, Object?>? expected = _filter(next[key]);
+        final Map<String, Object?>? current = _filter(row.filterJson);
+        if (previous == null || expected == null || current == null) {
+          return const OpUndoOutcome.superseded('invalid subscription filter');
+        }
+        for (final String rule in <String>{
+          ...previous.keys,
+          ...expected.keys,
+        }) {
+          if (_sameEntry(previous, expected, rule)) continue;
+          if (!fields.contains('filterJson.$rule') ||
+              !_sameEntry(current, expected, rule)) {
+            return const OpUndoOutcome.superseded();
+          }
+          if (previous.containsKey(rule)) {
+            current[rule] = previous[rule];
+          } else {
+            current.remove(rule);
+          }
+          columns.add(key);
+        }
+        if (columns.contains(key)) filter = Value<String>(jsonEncode(current));
       }
+      if (columns.isEmpty) return const OpUndoOutcome.done();
       // 目标库只能改到另一个受管来源，不能清空（清空会让在途任务没有落点）：原来没有
       // 目标库时这一列不回滚；只改了这一列就整个撤销不了。
       final int? restoreTarget = columns.contains('targetSourceId')
@@ -515,34 +668,30 @@ class _SubscriptionOps {
           'previous target library was unset and cannot be cleared',
         );
       }
-      try {
-        await host.update(
-          id,
-          VideoDownloadSubscriptionRuleEdit(
-            searchQuery: columns.contains('searchQuery')
-                ? Value<String>('${old['searchQuery']}')
-                : const Value<String>.absent(),
-            startAfterEpisode: columns.contains('startAfterEpisode')
-                ? Value<int?>(old['startAfterEpisode'] as int?)
-                : const Value<int?>.absent(),
-            subtitlePolicy: columns.contains('subtitlePolicy')
-                ? Value<String>('${old['subtitlePolicy']}')
-                : const Value<String>.absent(),
-            targetSourceId: restoreTarget == null
-                ? const Value<int?>.absent()
-                : Value<int?>(restoreTarget),
-            filterJson: columns.contains('filterJson')
-                ? Value<String>('${old['filterJson'] ?? '{}'}')
-                : const Value<String>.absent(),
-          ),
-        );
-      } on HostSubscriptionRejected catch (e) {
-        return e.status == 404
-            ? OpUndoOutcome.superseded(e.message)
-            : OpUndoOutcome.failed(e.message);
-      }
-      return const OpUndoOutcome.done();
-    },
+      await host.update(
+        id,
+        VideoDownloadSubscriptionRuleEdit(
+          searchQuery: columns.contains('searchQuery')
+              ? Value<String>('${old['searchQuery']}')
+              : const Value<String>.absent(),
+          startAfterEpisode: columns.contains('startAfterEpisode')
+              ? Value<int?>(old['startAfterEpisode'] as int?)
+              : const Value<int?>.absent(),
+          subtitlePolicy: columns.contains('subtitlePolicy')
+              ? Value<String>('${old['subtitlePolicy']}')
+              : const Value<String>.absent(),
+          targetSourceId: restoreTarget == null
+              ? const Value<int?>.absent()
+              : Value<int?>(restoreTarget),
+          filterJson: filter,
+        ),
+      );
+      return columns.contains('targetSourceId') && restoreTarget == null
+          ? const OpUndoOutcome.partial(
+              'previous target library was unset and cannot be cleared',
+            )
+          : const OpUndoOutcome.done();
+    }),
   );
 
   Future<Map<String, Object?>> delete(String id) async {

@@ -20,6 +20,7 @@ import 'package:test/test.dart';
 import '../../tool/test_flow/ci_step_independence.dart';
 import '../../tool/test_flow/ci_workflows.dart';
 import '../../tool/test_flow/git_bash.dart';
+import '../helpers/workflow_yaml.dart' show ciRepoRoot;
 import '../helpers/workspace_pubspec.dart';
 
 const String _script = 'tool/pub_get_standalone.sh';
@@ -311,9 +312,10 @@ void main() {
     );
     expect(analyze, contains('analyze --fatal-infos'));
 
+    final Map<String, CiWorkflow> workflows = readCiWorkflows(ciRepoRoot);
     for (final MapEntry<String, bool> e in _analyzeSteps.entries) {
       final List<CiStep> steps = _analyzeStepsOf(
-        parseCiWorkflow(e.key.split('/').last, read(e.key)),
+        workflows[e.key.split('/').last]!,
       );
       expect(
         steps,

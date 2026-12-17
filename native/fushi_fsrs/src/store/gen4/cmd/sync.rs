@@ -33,6 +33,8 @@
 //! 停用记录）的命令走 `G4Core::write_local`，不推进写入代数；会落真相的（[ingest]、[ingest_finish]、[retire]、
 //! [rotate]）走 `G4Core::write`，并推进本机修订号（`local.rs` `persist`，Dart 的刷新键随之变）。
 
+pub mod rename;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use rusqlite::{OptionalExtension, params};

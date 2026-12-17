@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart' show TableUpdateQuery, Value;
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, mapEquals;
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
@@ -117,6 +118,11 @@ class ProfileRepository {
 
   Future<ProfileRow?> getProfileById(int id) => _db.getProfileById(id);
 
+  /// 激活身份与整套实时设置是一个提交单元。事务内读取身份决定快照归属，
+  /// 其它进程不能在检查后换掉实时设置。界面刷新在事务成功后另做。
+  Future<T> inProfileTransaction<T>(Future<T> Function() action) =>
+      _db.transaction<T>(action);
+
   Future<int> getActiveProfileId() async {
     final raw = await _db.getPref('active_profile_id');
     return raw != null ? (int.tryParse(raw) ?? -1) : -1;
@@ -159,7 +165,10 @@ class ProfileRepository {
       (await loadComboSrsLibraries(_db)).hostsSharedLibrary(id);
 
   /// 删一份 Profile。承载共享复习库的那份不删，抛 [ProfileHostsSharedSrsLibraryException]。
-  Future<void> deleteProfile(int id) async {
+  Future<void> deleteProfile(int id) =>
+      inProfileTransaction(() => _deleteProfile(id));
+
+  Future<void> _deleteProfile(int id) async {
     final count = await _db.countProfiles();
     if (count <= 1) return;
     if (await hostsSharedSrsLibrary(id)) {
@@ -203,11 +212,16 @@ class ProfileRepository {
     }
   }
 
+  Future<void> _snapshotIfActive(int profileId) =>
+      inProfileTransaction(() async {
+        if (profileId == await getActiveProfileId()) {
+          await snapshotCurrentSettings(profileId);
+        }
+      });
+
+  /// 显式把实时设置存到目标（包括刚创建的副本）。按活跃身份保存时，必须在
+  /// 同一事务内决定归属，不能从可能已过时的界面状态取得 id。
   Future<void> snapshotCurrentSettings(int profileId) async {
-    // Profile ids are autoincrement (always >= 1); a non-positive id is the
-    // "no active profile" sentinel (e.g. ProfileViewModel.dispose fires before
-    // _load assigns a real id, so state.activeProfileId is still -1).
-    // Snapshotting it would write orphan profile_settings rows / trip the FK.
     if (profileId <= 0) return;
 
     await _parkPerProfileDeviceLocalPrefs(profileId);
@@ -433,14 +447,14 @@ class ProfileRepository {
       // 抬 prefs_version（F5 第一步），换进来的快照可能一个设置键都没写（空快照、只删不写、
       // 与当前值全同），所以这里显式发一次「快照已替换」，与逐键的抬法无关。
       await _db.signalPrefsSnapshotReplaced();
+      // 生产环境的 AnkiSettingsStore 使用同一 Drift 库。连同词典、偏好和
+      // prefs_version 一起提交，写入失败时整笔回滚。
+      if (ankiMap.isNotEmpty) {
+        final current = await _ankiRepo.loadSettings();
+        final updated = ProfileKeys.mapToAnkiSettings(ankiMap, current);
+        await _ankiRepo.saveSettings(updated);
+      }
     });
-
-    // Anki settings (Drift `anki_settings` row via the repository store)
-    if (ankiMap.isNotEmpty) {
-      final current = await _ankiRepo.loadSettings();
-      final updated = ProfileKeys.mapToAnkiSettings(ankiMap, current);
-      await _ankiRepo.saveSettings(updated);
-    }
   }
 
   /// 复制一份 Profile。组合格式的库里副本是普通组合：源是组合 → 同样的拆分；源是默认组合 →
@@ -828,11 +842,7 @@ class ProfileRepository {
       throw ProfileImportException('profile $profileId not found');
     }
 
-    final int activeId = await getActiveProfileId();
-    if (profileId == activeId) {
-      // 激活 Profile：导出前刷一次快照，确保拿到当前活偏好。
-      await snapshotCurrentSettings(profileId);
-    }
+    await _snapshotIfActive(profileId);
 
     // 组合格式的库：导出这份配置的**生效值全量**（组合 = 默认组合 + 它的拆分）+ 它单独设置了
     // 哪些叶子（分享 JSON v2）——别的设备导入时按自己的默认组合重新 diff，生效值全量保证不会把
@@ -1490,19 +1500,21 @@ class ProfileRepository {
   }
 
   Future<void> _ensureDefaultProfile() async {
-    final existing = await _db.getAllProfiles();
-    if (existing.isEmpty) {
-      final id = await createProfile('Default');
-      await setActiveProfileId(id);
-      await snapshotCurrentSettings(id);
-    } else {
-      final activeId = await getActiveProfileId();
-      final valid = existing.any((p) => p.id == activeId);
-      if (!valid) {
-        await setActiveProfileId(existing.first.id);
-        await applyProfile(existing.first.id);
+    await inProfileTransaction(() async {
+      final existing = await _db.getAllProfiles();
+      if (existing.isEmpty) {
+        final id = await createProfile('Default');
+        await setActiveProfileId(id);
+        await snapshotCurrentSettings(id);
+      } else {
+        final activeId = await getActiveProfileId();
+        final valid = existing.any((p) => p.id == activeId);
+        if (!valid) {
+          await setActiveProfileId(existing.first.id);
+          await applyProfile(existing.first.id);
+        }
       }
-    }
+    });
     // 组合归一失败（迁移备份写不了、落库出错……）时库原样（备份先于改写、改写在一个事务里），
     // 存量整份快照的读写路径照常可用：记进错误日志、下次启动再试，不让一次可选的格式升级把
     // 启动（`AppModel` 初始化等这一步）卡成每次都失败。
@@ -1684,9 +1696,7 @@ class ProfileRepository {
     if (defaultId == null || defaultId == profileId) {
       throw StateError('profile $profileId is not an editable combo');
     }
-    if (profileId == await getActiveProfileId()) {
-      await snapshotCurrentSettings(profileId);
-    }
+    await _snapshotIfActive(profileId);
     final DecodedComboRows decoded = decodeComboRows(
       combos.tree,
       await combos.rowsOf(profileId),
@@ -1854,6 +1864,92 @@ class ProfileRepository {
 
   // ── 组合编辑的撤销快照（操作目录的 AI 写操作必须可撤销，设计 §5）─────────
 
+  /// 只还原指定节点下这次实际增减的叶子。叶子的值也参与比对，后续编辑
+  /// 过的拆分不能因「恢复继承」而丢失。未涉及的节点始终取事务内的现值。
+  ComboDocument? _mergedSplits(
+    String node,
+    ComboDocument current,
+    ComboDocument before,
+    ComboDocument expected,
+  ) {
+    if (!combos.tree.contains(node)) return null;
+    final Map<String, Map<SettingKey, String>> merged =
+        <String, Map<SettingKey, String>>{...current.splits};
+    for (final SettingsNode leaf in combos.tree.leavesUnder(node)) {
+      if (!leaf.diffable || leaf.id == FushiComboNode.srsLibrary) continue;
+      final Map<SettingKey, String>? initial = before.splits[leaf.id];
+      final Map<SettingKey, String>? after = expected.splits[leaf.id];
+      if (mapEquals(initial, after)) continue;
+      if (!mapEquals(current.splits[leaf.id], after)) return null;
+      if (initial == null) {
+        merged.remove(leaf.id);
+      } else {
+        merged[leaf.id] = initial;
+      }
+    }
+    return ComboDocument(merged);
+  }
+
+  /// null 表示冲突；成功时返回是否需要重新应用激活配置。
+  Future<bool?> restoreComboFields(
+    int id,
+    String node,
+    ComboDocument before,
+    ComboDocument expected,
+  ) => inProfileTransaction(() async {
+    if (await getProfileById(id) == null ||
+        await combos.defaultComboId() == id) {
+      return null;
+    }
+    final ComboDocument? merged = _mergedSplits(
+      node,
+      await comboSplitsOf(id),
+      before,
+      expected,
+    );
+    if (merged == null) return null;
+    return replaceComboSplits(id, merged);
+  });
+
+  Future<bool> restoreWorkComboFields(
+    String book,
+    String node,
+    WorkComboSnapshot before,
+    WorkComboSnapshot expected,
+  ) => inProfileTransaction(() async {
+    final WorkComboSnapshot current = await workComboSnapshotOf(book);
+    if (current.sharedProfileId != null ||
+        before.sharedProfileId != null ||
+        expected.sharedProfileId != null ||
+        current.workLocalProfileId != expected.workLocalProfileId) {
+      return false;
+    }
+    final ComboDocument? merged = _mergedSplits(
+      node,
+      current.workLocalDocument ?? ComboDocument.empty,
+      before.workLocalDocument ?? ComboDocument.empty,
+      expected.workLocalDocument ?? ComboDocument.empty,
+    );
+    if (merged == null) return false;
+    if (merged.splits.isEmpty && before.workLocalProfileId == null) {
+      if (current.workLocalName != expected.workLocalName) return false;
+      return restoreWorkComboSnapshot(
+        book,
+        const WorkComboSnapshot.followDefault(),
+      );
+    }
+    final int? id = current.workLocalProfileId ?? before.workLocalProfileId;
+    if (id == null) return false;
+    return restoreWorkComboSnapshot(
+      book,
+      WorkComboSnapshot.workLocal(
+        profileId: id,
+        name: current.workLocalName ?? before.workLocalName ?? '',
+        document: merged,
+      ),
+    );
+  });
+
   /// 组合 [profileId] 此刻的拆分（激活配置按活偏好改基，与编辑页看到的一致）。撤销用：执行前抓、
   /// 撤销时经 [replaceComboSplits] 整份换回，恢复继承丢掉的单独设置值也回得来。
   Future<ComboDocument> comboSplitsOf(int profileId) async {
@@ -1993,7 +2089,7 @@ class ProfileRepository {
     final int activeId = await getActiveProfileId();
     // 默认组合（多半就是激活配置）要是最新的活偏好。
     if (settingsPending && profiles.any((ProfileRow p) => p.id == activeId)) {
-      await snapshotCurrentSettings(activeId);
+      await _snapshotIfActive(activeId);
     }
     final List<ComboMigrationProfile> inputs = <ComboMigrationProfile>[
       for (final ProfileRow p in profiles)
@@ -2399,4 +2495,53 @@ class WorkComboTable {
   /// 作品上能不能直接拆 / 恢复：作品层空着（第一次拆会新建匿名组合），或挂的就是匿名组合。
   bool get canEditOnWork =>
       comboFormat && (workProfileId == null || workRole == ComboRole.workLocal);
+}
+
+/// 撤销以主库中的持久化身份和内容为准。指纹只存摘要，不把配置值或本机路径交给模型。
+extension ProfileUndoSnapshot on ProfileRepository {
+  Future<String?> profileUndoSignature(int id) async {
+    final ProfileRow? row = await getProfileById(id);
+    if (row == null) return null;
+    final int active = await getActiveProfileId();
+    final String uid = await _db.profileUidOf(id);
+    final Map<String, String> prefs = await _db.getAllPrefs();
+    final List<String> values = <String>[
+      for (final ProfileSettingRow r in await _db.getProfileSettings(id))
+        jsonEncode(<String>['stored', r.category, r.key, r.value]),
+      if (active == id)
+        for (final MapEntry<SettingKey, String> e
+            in (await currentSettings()).entries)
+          jsonEncode(<String>['live', e.key.category, e.key.key, e.value]),
+      for (final MapEntry<String, String> e
+          in ProfileRepository.perProfileDeviceLocalPrefs.entries)
+        jsonEncode(<String?>[
+          'device',
+          e.key,
+          prefs[active == id ? e.key : '${e.value}$uid'],
+        ]),
+      for (final BookProfileRow r in await _db.getAllBookProfiles())
+        if (r.profileId == id) jsonEncode(<String>['book', r.bookKey]),
+      for (final MapEntry<String, int> e
+          in (await getAllMediaTypeBindings()).entries)
+        if (e.value == id) jsonEncode(<String>['media', e.key]),
+      for (final MapEntry<String, int> e
+          in (await getAllLanguageBindings()).entries)
+        if (e.value == id) jsonEncode(<String>['language', e.key]),
+    ]..sort();
+    return sha256
+        .convert(
+          utf8.encode(
+            jsonEncode(<Object?>[
+              uid,
+              row.name,
+              row.createdAt,
+              row.updatedAt,
+              active,
+              await getFallbackProfileId(),
+              values,
+            ]),
+          ),
+        )
+        .toString();
+  }
 }

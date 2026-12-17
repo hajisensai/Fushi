@@ -136,7 +136,13 @@ class AnkiSyncClientRepository extends BaseAnkiRepository {
           notetype: noteType.name,
           firstField: loaded.duplicateKeyFor(expression, reading, overrides),
         ))
-          MinedNoteRef(noteId: h.noteId, preview: h.preview),
+          MinedNoteRef(
+            note: AnkiNoteHandle(
+              collection: AnkiNoteHandle.ankiSyncClientCollection,
+              noteId: h.noteId,
+            ),
+            preview: h.preview,
+          ),
       ];
     } catch (_) {
       return const <MinedNoteRef>[];

@@ -13,6 +13,7 @@ import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/popup_mining_target_overrides.dart';
@@ -197,6 +198,7 @@ void main() {
         _wrap(
           appModel,
           PopupDictionaryPage(
+            lookupEventSource: SrsLookupSource.global,
             searchTerm: 'search',
             closeInApp: () {},
             autoSearchOnOpen: false,
@@ -232,6 +234,7 @@ void main() {
         _wrap(
           appModel,
           PopupDictionaryPage(
+            lookupEventSource: SrsLookupSource.global,
             searchTerm: 'search',
             closeInApp: () => closed = true,
             autoSearchOnOpen: false,
@@ -257,6 +260,7 @@ void main() {
         _wrap(
           appModel,
           PopupDictionaryPage(
+            lookupEventSource: SrsLookupSource.global,
             searchTerm: 'first',
             closeInApp: () {},
             autoSearchOnOpen: false,
@@ -305,6 +309,7 @@ void main() {
         _wrap(
           appModel,
           PopupDictionaryPage(
+            lookupEventSource: SrsLookupSource.global,
             searchTerm: 'search',
             closeInApp: () {},
             autoSearchOnOpen: false,
@@ -377,6 +382,7 @@ void main() {
         Widget build(int generation) => _wrap(
           appModel,
           PopupDictionaryPage(
+            lookupEventSource: SrsLookupSource.global,
             searchTerm: 'neko',
             searchGeneration: generation,
             closeInApp: () => closeCount++,

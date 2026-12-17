@@ -450,6 +450,24 @@ add_custom_target(fushi_windows_attached_text_layout_gate
 )
 add_dependencies(${BINARY_NAME} fushi_windows_attached_text_layout_gate)
 
+# The hook caption window's continuation indent (OX0GaMWn7M-ask1) is leading
+# spacing on each wrapped line's first character of one shared DirectWrite
+# layout; prove the line breaks, line starts and trimmed glyph boxes against
+# real DirectWrite, horizontal and vertical.
+add_executable(fushi_windows_lyric_continuation_indent_test
+  "tests/lyric_continuation_indent_test.cpp"
+)
+apply_standard_settings(fushi_windows_lyric_continuation_indent_test)
+target_compile_definitions(fushi_windows_lyric_continuation_indent_test PRIVATE
+  "NOMINMAX")
+target_link_libraries(fushi_windows_lyric_continuation_indent_test PRIVATE dwrite)
+add_custom_target(fushi_windows_lyric_continuation_indent_gate
+  COMMAND "$<TARGET_FILE:fushi_windows_lyric_continuation_indent_test>"
+  DEPENDS fushi_windows_lyric_continuation_indent_test
+  VERBATIM
+)
+add_dependencies(${BINARY_NAME} fushi_windows_lyric_continuation_indent_gate)
+
 # Magpie's source viewport may crop the source client before scaling. Keep the
 # normalized source-to-presentation body mapping pure and executable, including
 # fail-closed clipping and malformed viewport input.

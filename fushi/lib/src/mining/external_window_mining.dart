@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiMiningSource, CardSourceLink;
+    show AnkiMiningSource, AnkiNoteHandle, CardSourceLink;
 
 import 'package:fushi_engine/mining/immersion_mining_request.dart';
 
@@ -40,7 +40,7 @@ ImmersionMiningRequest buildExternalWindowRequest({
   // 来源由调用点显式声明：gal Hook 场景卡传 [AnkiMiningSource.game]。
   required AnkiMiningSource source,
   String? bookTitleTag,
-  int? updateNoteId,
+  AnkiNoteHandle? updateNote,
   // 静图编码格式（gal 侧透传 [AppModel.galMiningStillFormat]）。缺省 jpg = 旧调用点
   // 行为不变；引擎据它把 [providedCoverBytes] 归一化成用户选的格式，并让
   // [providedCoverName] 的扩展名跟随**实际**字节（动图字节原样放行）。
@@ -63,7 +63,7 @@ ImmersionMiningRequest buildExternalWindowRequest({
     documentTitle: documentTitle,
     source: source,
     bookTitleTag: bookTitleTag,
-    updateNoteId: updateNoteId,
+    updateNote: updateNote,
     providedCoverBytes: screenshotBytes,
     providedCoverName: screenshotBytes == null
         ? null

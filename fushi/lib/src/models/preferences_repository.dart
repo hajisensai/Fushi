@@ -8,7 +8,8 @@ import 'package:fushi_audio/fushi_audio.dart'
     show kDefaultReadingIdleTimeout, kStudyIdleTimeoutPrefKey;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
-    show DictionaryUpdateInterval, FushiDicts;
+    show DictionaryUpdateInterval, FushiDicts, HeadwordMatch;
+import 'package:fushi/src/models/dictionary_page_mode.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/untimed_sentence_audio.dart';
 import 'package:fushi/src/models/prefs_core_access.dart';
@@ -73,6 +74,7 @@ import 'package:fushi/src/models/preference_keys.dart'
         kAiWebSearchPageFetchDeny,
         kAiWebSearchPageFetchPref,
         kLibraryManualOrderPrefKeyPrefix,
+        kMihonExtensionAutoUpdatePref,
         kWhatsNewCardDismissedVersionPrefKey,
         kWhatsNewSeenSeqPrefKey,
         kWhatsNewSeenVersionPrefKey;
@@ -191,8 +193,6 @@ import 'package:fushi/src/srs/srs_review_gestures.dart'
 import 'package:fushi/src/srs/srs_review_layout.dart'
     show SrsReviewImageSize, SrsReviewReplayButton;
 import 'package:fushi/src/sync/fushi_api_access_policy.dart';
-import 'package:fushi/src/updates/update_probes.dart'
-    show kMihonExtensionAutoUpdatePref;
 import 'package:fushi_engine/mining/mining_destination.dart'
     show MiningDestinationChoiceState;
 import 'package:fushi_engine/srs/srs_mining_target.dart'
@@ -5643,6 +5643,15 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 卡片静态封面是否合成选中的主副字幕。与手动截图快捷键独立。
+  bool get videoMiningScreenshotSubtitles =>
+      prefOf<bool>('video_mining_screenshot_subtitles', false);
+
+  Future<void> setVideoMiningScreenshotSubtitles(bool value) async {
+    await setPref('video_mining_screenshot_subtitles', value);
+    notifyListeners();
+  }
+
   // 静图（截图）**编码格式**，与上面两轴正交：模式选「用不用动图 / 静态帧取哪一帧」，
   // 本项选「那帧用什么编码」。默认由 [MiningStillFormat.fromWireName] 对 null 给出（= jpg，
   // 现状零破坏），不写在这里：解析未知历史值与「从没设过」走同一条路径。
@@ -5711,6 +5720,14 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setMiningAnimatedPlayOnce(bool value) async {
     await setPref('mining_animated_play_once', value);
+    notifyListeners();
+  }
+
+  bool get galMiningAnimatedOriginal =>
+      prefOf<bool>('gal_mining_animated_original', false);
+
+  Future<void> setGalMiningAnimatedOriginal(bool value) async {
+    await setPref('gal_mining_animated_original', value);
     notifyListeners();
   }
 
@@ -6084,6 +6101,43 @@ class PreferencesRepository extends ChangeNotifier
     return <String, List<String>>{};
   }
 
+  /// 隐藏前缀偏好的原值（翻阅页据此判断「隐藏前缀变了没有」，与词典组无关）。
+  String get dictBrowseHiddenKeyPrefixesRaw =>
+      prefOf<String>('dict_browse_hidden_key_prefixes', '');
+
+  /// 删除词典时：清掉翻阅里按词典名存的设置（隐藏前缀、竖排名单、默认词典）。
+  Future<void> forgetDictBrowseDictionaries(Iterable<String> names) async {
+    final Set<String> gone = names.toSet();
+    if (gone.isEmpty) return;
+    bool changed = false;
+    final Map<String, List<String>> hidden = dictBrowseHiddenKeyPrefixes;
+    final int hiddenBefore = hidden.length;
+    hidden.removeWhere((String name, List<String> _) => gone.contains(name));
+    if (hidden.length != hiddenBefore) {
+      await setPref(
+        'dict_browse_hidden_key_prefixes',
+        hidden.isEmpty ? '' : jsonEncode(hidden),
+      );
+      changed = true;
+    }
+    final Set<String> vertical = dictBrowseVerticalDictionaries;
+    final int verticalBefore = vertical.length;
+    vertical.removeAll(gone);
+    if (vertical.length != verticalBefore) {
+      final List<String> sorted = vertical.toList()..sort();
+      await setPref(
+        'dict_browse_vertical_dictionaries',
+        sorted.isEmpty ? '' : jsonEncode(sorted),
+      );
+      changed = true;
+    }
+    if (gone.contains(dictBrowseDefaultDictionary)) {
+      await setPref('dict_browse_default_dictionary', '');
+      changed = true;
+    }
+    if (changed) notifyListeners();
+  }
+
   /// [dictionaryName] 的隐藏前缀；没配返回空表。
   List<String> dictBrowseHiddenKeyPrefixesOf(String dictionaryName) =>
       dictBrowseHiddenKeyPrefixes[dictionaryName] ?? const <String>[];
@@ -6109,6 +6163,116 @@ class PreferencesRepository extends ChangeNotifier
       'dict_browse_hidden_key_prefixes',
       map.isEmpty ? '' : jsonEncode(map),
     );
+    // 翻阅页按它重取索引分段 / 窗口（DictBrowseSession 监听）。
+    notifyListeners();
+  }
+
+  // ── 词典翻阅：页面与阅读偏好（spec 2026-12-10-mdx-browse-mode §7.4）────────
+
+  /// 手机「打开词典页时」：查词（默认）/ 翻阅。宽屏不读它（宽屏在词典页顶部直接切换，
+  /// 会话内记住上次的模式，D15）。按枚举名落盘（`lookup` / `browse`），认不出的值按查词。
+  DictionaryPageMode get dictBrowseOpenMode {
+    final String raw = prefOf<String>(
+      'dict_browse_open_mode',
+      DictionaryPageMode.lookup.name,
+    );
+    return raw == DictionaryPageMode.browse.name
+        ? DictionaryPageMode.browse
+        : DictionaryPageMode.lookup;
+  }
+
+  Future<void> setDictBrowseOpenMode(DictionaryPageMode mode) async {
+    await setPref('dict_browse_open_mode', mode.name);
+    notifyListeners();
+  }
+
+  /// 「默认词典」（真名）；空 = 词典顺序里第一本可翻阅的。
+  String get dictBrowseDefaultDictionary =>
+      prefOf<String>('dict_browse_default_dictionary', '');
+
+  Future<void> setDictBrowseDefaultDictionary(String name) async {
+    await setPref('dict_browse_default_dictionary', name);
+    notifyListeners();
+  }
+
+  /// 「竖排词典按竖排显示」总开关：关掉时阅读区一律横排（每本词典的「竖排」不生效）。
+  bool get dictBrowseVerticalEnabled =>
+      prefOf<bool>('dict_browse_vertical_enabled', true);
+
+  Future<void> setDictBrowseVerticalEnabled(bool value) async {
+    await setPref('dict_browse_vertical_enabled', value);
+    notifyListeners();
+  }
+
+  /// 记住上次的匹配方式：前方一致（默认）/ 完全一致。按枚举名落盘（`prefix` / `exact`）；
+  /// 后方 / 部分一致属第 3 批，现在不记，认不出的值按前方一致。
+  HeadwordMatch get dictBrowseMatchMode {
+    final String raw = prefOf<String>(
+      'dict_browse_match_mode',
+      HeadwordMatch.prefix.name,
+    );
+    return raw == HeadwordMatch.exact.name
+        ? HeadwordMatch.exact
+        : HeadwordMatch.prefix;
+  }
+
+  Future<void> setDictBrowseMatchMode(HeadwordMatch mode) async {
+    await setPref(
+      'dict_browse_match_mode',
+      mode == HeadwordMatch.exact
+          ? HeadwordMatch.exact.name
+          : HeadwordMatch.prefix.name,
+    );
+  }
+
+  /// 阅读区字号倍数（工具栏「Aa」，独立于查词弹窗字号），0.7–2.0。
+  double get dictBrowseFontScale =>
+      prefOf<double>('dict_browse_font_scale', 1.0).clamp(0.7, 2.0);
+
+  Future<void> setDictBrowseFontScale(double scale) async {
+    await setPref('dict_browse_font_scale', scale.clamp(0.7, 2.0));
+    notifyListeners();
+  }
+
+  /// 按竖排显示的词典（真名）。每本词典的「竖排」是用户设置（spec §6.3 不做自动探测）；
+  /// spec 待决 D12 建议的 `DictionaryMetadata` 新列要改数据库，随书签 / 历史那次 schema
+  /// 升级再搬，搬时从这里迁过去。
+  Set<String> get dictBrowseVerticalDictionaries {
+    final String raw = prefOf<String>('dict_browse_vertical_dictionaries', '');
+    if (raw.isEmpty) return <String>{};
+    try {
+      final Object? decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return <String>{
+          for (final Object? v in decoded)
+            if (v is String && v.isNotEmpty) v,
+        };
+      }
+    } catch (e, stack) {
+      ErrorLogService.instance.log(
+        'PreferencesRepository.dictBrowseVerticalDictionaries.decode',
+        e,
+        stack,
+      );
+    }
+    return <String>{};
+  }
+
+  bool dictBrowseVerticalOf(String dictionaryName) =>
+      dictBrowseVerticalDictionaries.contains(dictionaryName);
+
+  Future<void> setDictBrowseVertical(String dictionaryName, bool value) async {
+    final Set<String> names = dictBrowseVerticalDictionaries;
+    final bool changed = value
+        ? names.add(dictionaryName)
+        : names.remove(dictionaryName);
+    if (!changed) return;
+    final List<String> sorted = names.toList()..sort();
+    await setPref(
+      'dict_browse_vertical_dictionaries',
+      sorted.isEmpty ? '' : jsonEncode(sorted),
+    );
+    notifyListeners();
   }
 
   // ── audio sources ────────────────────────────────────────────────────
@@ -6292,6 +6456,12 @@ class PreferencesRepository extends ChangeNotifier
   static const double galHookTextLineHeightMin = 0.8;
   static const double galHookTextLineHeightMax = 2.0;
   static const double galHookTextLineHeightDefault = 1.0;
+  // 续行缩进（拍板台 OX0GaMWn7M-ask1）：同一段台词折出来的第二行起相对第一行平移
+  // 多少个字（全角字宽 + 字距），负值 = 第一行相对续行右移。只在靠左对齐时生效。
+  // 上下限与 native floating_lyric_window.cpp 的 kMaxContinuationIndentChars 同值。
+  static const double galHookTextContinuationIndentMin = -4.0;
+  static const double galHookTextContinuationIndentMax = 4.0;
+  static const double galHookTextContinuationIndentDefault = 0.0;
   static const double galHookTextOutlineWidthMin = 0.0;
   static const double galHookTextOutlineWidthMax = 6.0;
   static const double galHookTextOutlineWidthDefault = 1.6;
@@ -6372,6 +6542,26 @@ class PreferencesRepository extends ChangeNotifier
       'gal_hook_text_line_height',
       value
           .clamp(galHookTextLineHeightMin, galHookTextLineHeightMax)
+          .toDouble(),
+    );
+    notifyListeners();
+  }
+
+  double get galHookTextContinuationIndent => _galHookDouble(
+    'gal_hook_text_continuation_indent',
+    fallback: galHookTextContinuationIndentDefault,
+    min: galHookTextContinuationIndentMin,
+    max: galHookTextContinuationIndentMax,
+  );
+
+  Future<void> setGalHookTextContinuationIndent(double value) async {
+    await setPref(
+      'gal_hook_text_continuation_indent',
+      value
+          .clamp(
+            galHookTextContinuationIndentMin,
+            galHookTextContinuationIndentMax,
+          )
           .toDouble(),
     );
     notifyListeners();

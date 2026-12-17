@@ -1,0 +1,1088 @@
+{
+  "backup.auto.run": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "backup.create": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "backup.received.export": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "book.art.clear": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "book.art.remove": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "book.art.scrape": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "book.scrape.apply": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "dict.import": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "dict.install": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "dict.job.cancel": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "dict.set": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "downloads.job.add": {
+    "empty": "failed",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "downloads.job.cancel": {
+    "empty": "failed",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "downloads.job.priority": {
+    "empty": "failed",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "downloads.job.resume": {
+    "empty": "failed",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "downloads.job.retry": {
+    "empty": "failed",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "downloads.subscription.create": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "downloads.subscription.edit": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "downloads.subscription.set-enabled": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "game.audio-policy.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "game.config.set": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "game.edit": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "game.hook-codes.import": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "game.line.favorite": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "game.line.track.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "game.lookup-mode.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "game.ocr.pause": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "game.ocr.region.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "game.play-status.set": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "game.rename": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "game.scrape.apply": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "game.textproc.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "game.thread.select": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "game.track.exclude": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "game.track.select": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "game.window.bind": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.audiobook.job-cancel": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.audiobook.job-retry": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.audiobook.transcribe": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.bookmark.add": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.changes.apply": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.collection.add": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.collection.create": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.collection.order": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.collection.remove-members": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.collection.rename": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.collection.sort": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.collection.tag": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.collection.untag": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.curate.links.infer": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.curate.links.music": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.curate.run": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.curate.scrape.retry": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.item.complete": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.item.import": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.item.rename": {
+    "empty": "error:type",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "error:type"
+  },
+  "library.item.scrape-meta.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.item.tag": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.item.untag": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.organize.proposal.accept": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.organize.proposal.defer": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.organize.run": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.reader.goto": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.reader.turn": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.source.add": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "library.source.rename": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.tag.create": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "library.tag.edit": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "links.accept": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "links.add": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "links.infer": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "links.reject": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "links.remove": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "modules.order": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "modules.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "music.disc.add": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "music.player.jump": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "music.player.next": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "music.player.pause": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "music.player.play": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "music.player.previous": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "music.plugin.enable": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "music.source.add": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "online.episode-download.pause": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "online.episode-download.resume": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "online.extension.install": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "online.extension.remove": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "online.extension.set-enabled": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "online.manga-download.cancel": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "online.manga-download.pause": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "online.manga-download.resume": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "online.manga-download.retry": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "online.repo.add": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "online.repo.remove": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "online.source.add": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "online.source.download": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "online.source.set": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "online.source.set-pref": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "peer.host.start": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "peer.host.stop": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "people.same": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "playback.control": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "playback.rate": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "playback.seek": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "profile.combo.restore": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "profile.combo.split": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "profile.work-combo.restore": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "profile.work-combo.split": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "settings.ai.default.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.ai.feature.assign": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.ai.provider.add": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.ai.provider.update": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.item.add": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "backend"
+  },
+  "settings.item.update": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.model.cancel": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.model.download": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.model.link": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.model.start": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.model.stop": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.profile.activate": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.profile.binding.set": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "settings.profile.copy": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "settings.profile.create": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "settings.profile.export": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "settings.profile.import": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "settings.profile.rename": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "settings.reset": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.shortcut.reset": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.shortcut.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.shortcut.unbind": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.voice.activate": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.voice.add": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.voice.speed": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "settings.voice.update": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "srs.conflict.field.resolve": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "srs.conflict.held.delete": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "srs.conflict.pending.resolve": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "srs.duplicates.dismiss": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "srs.duplicates.merge": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "srs.model.styling.update": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "srs.model.templates.update": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "srs.notes.card-type": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "srs.notes.find-replace": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "srs.notes.set-field": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "stats.export": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "tts.manga.annotate": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "tts.manga.character.edit": {
+    "empty": "error:type",
+    "snapshot": "error:type",
+    "scoped": "error:type",
+    "byId": "error:type"
+  },
+  "tts.manga.character.regenerate": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "tts.manga.import": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "tts.manga.import-package": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "tts.manga.line.edit": {
+    "empty": "error:type",
+    "snapshot": "error:type",
+    "scoped": "error:type",
+    "byId": "error:type"
+  },
+  "tts.manga.line.regenerate": {
+    "empty": "error:type",
+    "snapshot": "error:type",
+    "scoped": "error:type",
+    "byId": "error:type"
+  },
+  "tts.manga.lines.replace": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "tts.manga.render-cancel": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "tts.studio.cancel": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "url.import": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "video.discovery.acquire": {
+    "empty": "failed",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "video.episode.pin": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "video.file.move": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "video.files.organize": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "video.player.audio.select": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "video.player.subtitle.import": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "video.player.subtitle.select": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "video.player.volume": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "video.scrape.confirm": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "video.section.set": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "video.subtitle.download": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "video.subtitle.fetch": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "video.subtitle.fill": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "backend"
+  },
+  "video.subtitle.glossary.set": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "video.work.identify": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "video.work.regroup": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
+  "web.adblock.allowlist.add": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "web.adblock.allowlist.remove": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "web.adblock.allowlist.set": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "web.adblock.enable": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "web.adblock.list.set": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
+  "web.bookmark.add": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "web.bookmark.delete": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  },
+  "web.bookmark.update": {
+    "empty": "failed",
+    "snapshot": "failed",
+    "scoped": "failed",
+    "byId": "failed"
+  }
+}

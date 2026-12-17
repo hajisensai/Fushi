@@ -1,3 +1,5 @@
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
+
 /// 「卡还在后台写入 Anki 时又要覆盖它」的排队簿（BUG-3492，所有者拍板的方案 B）。
 ///
 /// 在线视频默认后台制卡：弹窗当场只拿到「已加入」，卡要过几秒才真正进 Anki。这几秒
@@ -59,16 +61,16 @@ class PendingMineOverwrites<R> {
   /// * 没有绑在这次写入上的请求：只清掉这次写入的在途标记。
   /// * [landed] 为 false（写入失败）：不覆盖，[onCancelled] 报
   ///   [PendingOverwriteCancel.addFailed]。
-  /// * 写入成功：目标笔记取 [noteId]；后端不回 id（AnkiDroid）时用 [findNoteId] 反查
+  /// * 写入成功：目标笔记取 [note]；后端没回句柄时用 [findNote] 反查
   ///   （取最新的那张）；还是找不到就报 [PendingOverwriteCancel.noTargetNote]，否则
   ///   调 [overwrite]。
   Future<void> settle(
     String key,
     int addId, {
     required bool landed,
-    required int? noteId,
-    required Future<int?> Function(R request) findNoteId,
-    required Future<void> Function(int noteId, R request) overwrite,
+    required AnkiNoteHandle? note,
+    required Future<AnkiNoteHandle?> Function(R request) findNote,
+    required Future<void> Function(AnkiNoteHandle note, R request) overwrite,
     required void Function(R request, PendingOverwriteCancel reason)
     onCancelled,
   }) async {
@@ -86,7 +88,7 @@ class PendingMineOverwrites<R> {
       onCancelled(request, PendingOverwriteCancel.addFailed);
       return;
     }
-    final int? target = noteId ?? await findNoteId(request);
+    final AnkiNoteHandle? target = note ?? await findNote(request);
     if (target == null) {
       onCancelled(request, PendingOverwriteCancel.noTargetNote);
       return;

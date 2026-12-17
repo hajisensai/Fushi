@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:drift/drift.dart' show Value;
+import 'package:fushi/src/ops/ctl_online_support.dart';
 import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -361,6 +363,49 @@ void main() {
       loaders.add(loader);
       return loader;
     }
+
+    test('在线小说的撤销凭据只认真实插入，配对字幕后复用旧书不产生凭据', () async {
+      Future<OnlineShelfWrite<String>> ensure() =>
+          captureOnlineShelfWrite<String>(
+            db,
+            () => library().ensureBook(
+              plugin: plugin,
+              novel: novel,
+              pendingText: 'PENDING',
+            ),
+            (String key) => key,
+          );
+      final OnlineShelfWrite<String> first = await ensure();
+      final EpubBookRow row = (await db.getEpubBook(first.result))!;
+      expect(first.receipt, <String, Object?>{
+        'created': true,
+        'bookUid': row.uid,
+        'importedAt': row.importedAt,
+      });
+      Future<bool> canUndo(String uid, int importedAt) => db.transaction(
+        () =>
+            db.canUndoBookInsert(row.bookKey, uid: uid, importedAt: importedAt),
+      );
+      expect(await canUndo(row.uid, row.importedAt), isTrue);
+      expect(await canUndo('other', row.importedAt), isFalse);
+      expect(await canUndo(row.uid, row.importedAt + 1), isFalse);
+      await db.upsertSrtBook(
+        SrtBooksCompanion.insert(
+          uid: 'sub',
+          title: row.title,
+          bookKey: Value<String>(row.bookKey),
+          srtPath: null,
+          importedAt: 10,
+        ),
+      );
+      final OnlineShelfWrite<String> reused = await ensure();
+      expect(reused.result, first.result);
+      expect(reused.receipt, <String, Object?>{'created': false});
+      expect(await canUndo(row.uid, row.importedAt), isFalse);
+      expect(await db.getReaderPosition(row.uid), isNull);
+      expect(await db.getSrtBookByUid('sub'), isNotNull);
+      expect(imports, 1);
+    });
 
     test('首次在线打开：全章占位书入库并写描述符；再开同一部不重复入库', () async {
       final String key = await library().ensureBook(

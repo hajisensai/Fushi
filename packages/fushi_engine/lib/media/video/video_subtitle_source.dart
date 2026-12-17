@@ -1365,6 +1365,9 @@ Future<SubtitleCueLoadResult> _readAndParse(
   final String text;
   try {
     text = await (contentReader ?? readTextWithEncoding)(file);
+  } on NativeLibraryUnavailableError {
+    // 旧编码解码依赖 fushi_compute，缺库不代表字幕文件不可读。
+    rethrow;
   } catch (e) {
     // 不带栈：读文件失败的异常本身已含路径与 OS errno，栈没有额外信息，
     // 而这条路径（缺失的 sidecar 等）在正常使用中会反复命中。

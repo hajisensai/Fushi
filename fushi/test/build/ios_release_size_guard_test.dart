@@ -8,23 +8,16 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 import '../helpers/native_registry.dart';
 
 import '../../tool/test_flow/ci_workflows.dart';
 
 void main() {
-  final String desktop = File(
-    '../.github/workflows/release-desktop.yml',
-  ).readAsStringSync().replaceAll('\r\n', '\n');
-
-  String step(String name) {
-    final int at = desktop.indexOf('- name: $name\n');
-    expect(at, isNonNegative, reason: '缺少步骤「$name」');
-    final int next = desktop.indexOf('\n      - name: ', at + 1);
-    return desktop.substring(at, next < 0 ? desktop.length : next);
-  }
-
-  int at(String name) => desktop.indexOf('- name: $name\n');
+  final List<YamlMap> steps = workflowSteps('release-desktop.yml', 'ios');
+  String step(String name) => steps.stepRun(name);
+  int at(String name) => steps.stepIndex(name);
 
   group('BUG-4655 Dart 调试信息拆分', () {
     const Map<String, String> builds = <String, String>{
@@ -57,24 +50,21 @@ void main() {
         ],
       };
       uploads.forEach((String name, List<String> spec) {
-        final String s = step(name);
-        expect(s, contains('actions/upload-artifact@'), reason: name);
+        final YamlMap s = steps.namedStep(name);
+        expect(s['uses'], startsWith('actions/upload-artifact@'), reason: name);
         expect(
-          s,
-          contains(
-            'name: ${spec[0]}'
-            r'${{ steps.channel.outputs.release_sequence }}',
-          ),
+          s['with']['name'],
+          '${spec[0]}'
+          r'${{ steps.channel.outputs.release_sequence }}',
           reason: name,
         );
-        expect(s, contains('path: ${spec[1]}\n'), reason: name);
-        expect(s, contains('continue-on-error: true'), reason: name);
-        expect(s, isNot(contains('name: desktop-artifacts-')), reason: name);
-        final String dsym = step(spec[3]);
-        final String retention = RegExp(
-          r'retention-days: (\d+)',
-        ).firstMatch(dsym)!.group(1)!;
-        expect(s, contains('retention-days: $retention'), reason: name);
+        expect(s['with']['path'], spec[1], reason: name);
+        expect(s['continue-on-error'], isTrue, reason: name);
+        final Object? retention = steps.namedStep(
+          spec[3],
+        )['with']['retention-days'];
+        expect(retention, isA<int>());
+        expect(s['with']['retention-days'], retention, reason: name);
         expect(at(name), greaterThan(at(spec[2])), reason: name);
       });
     });
@@ -107,8 +97,8 @@ void main() {
         'Runner (iOS release)',
       );
       final Iterable<String> crates = RegExp(
-        r'native/(fushi_\w+)/verify_abi\.sh',
-      ).allMatches(verify).map((RegExpMatch m) => m.group(1)!);
+        r'native/fushi_\w+/verify_abi\.sh',
+      ).allMatches(verify).map((RegExpMatch m) => m[0]!.split('/')[1]);
       expect(crates.length, greaterThanOrEqualTo(7));
       for (final String crate in crates) {
         final RegExp after = RegExp(
@@ -125,9 +115,7 @@ void main() {
           'Strip local symbols from signed iOS archive and re-export IPA';
       final String s = step(name);
       expect(
-        ciConditionSelection(
-          RegExp(r'^\s+if: (.*)$', multiLine: true).firstMatch(s)?.group(1),
-        ),
+        ciConditionSelection(steps.namedStep(name)['if'] as String?),
         contains("steps.signing.outputs.signed == 'true'"),
       );
       final int strip = s.indexOf('tool/ios_strip_local_symbols.sh" "\$app"');

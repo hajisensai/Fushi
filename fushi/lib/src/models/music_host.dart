@@ -11,6 +11,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/sync/interconnect_role.dart'
     show kInterconnectClientApplicability, loadSyncApplicabilityInputs;
@@ -26,6 +27,8 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_p
     show isDefaultVideoSubtitlePipelineOutput;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/models/audio_controller.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart'
+    show MediaLockSession, watchMediaLockSnapshot;
 import 'package:fushi/src/media/music/lyrics/lrclib_client.dart';
 import 'package:fushi/src/media/music/lyrics/lyrics_provider_list.dart';
 import 'package:fushi/src/media/music/lyrics/music_desktop_lyrics_surface.dart';
@@ -155,6 +158,9 @@ class MusicHost extends ChangeNotifier
 
   final MusicContext _context;
 
+  FushiDatabase? get _activeMusicDb =>
+      _context.isDatabaseReady ? _context.database : null;
+
   PreferencesRepository get _prefsRepo => _context.prefsRepo;
 
   AudioController get _audioCtrl => _context.audioCtrl;
@@ -261,6 +267,8 @@ class MusicHost extends ChangeNotifier
       // NSFW 专辑的封面不进系统媒体控件 / 锁屏。
       // 从宿主的全局广播派生：它转发当前偏好仓库的每次变化（换档案换仓库也跟得上），
       // 开关值真的变了才通知会话重发媒体卡（HBK-AUDIT-217）。
+      watchLocks: watchMediaLockSnapshot,
+      isLockedPlugin: (String id) => musicPluginManager.isLocked(id),
       watchNsfw: watchMediaNsfwSnapshot,
       blurNsfwCovers: DerivedValueListenable<bool>(
         _context.preferenceChanges,
@@ -525,6 +533,7 @@ class MusicHost extends ChangeNotifier
           path: path,
         ),
     onlineEnabled: () => _prefsRepo.musicLyricsOnline,
+    isLockedPlugin: (String id) => musicPluginManager.isLocked(id),
     serverLyrics: (String trackUid, String path) async {
       final MusicServerResolvedTrack? ref = await musicServerTracks.resolve(
         trackUid: trackUid,
@@ -569,7 +578,8 @@ class MusicHost extends ChangeNotifier
               <String>[
                 for (final InstalledMusicPlugin p
                     in await musicPluginManager.list())
-                  if (p.isLyricsSource) p.id,
+                  if (p.isLyricsSource && !musicPluginManager.isLocked(p.id))
+                    p.id,
               ],
             ),
           )
@@ -599,6 +609,12 @@ class MusicHost extends ChangeNotifier
     );
     final MusicPluginManager manager = MusicPluginManager(
       rootDir: pluginRoot,
+      sessionUnlocked: () => MediaLockSession.instance.unlocked.value,
+      onLockChanged: () {
+        final FushiDatabase? db = _activeMusicDb;
+        if (db == null) return;
+        db.markTablesUpdated([db.mediaLockedFlags]);
+      },
       // 插件目录是数据目录里的受管文件：与库同一道存储只读门。
       ensureWritable: ManagedFileWrites.ensureWritable,
       // 非 Windows：保险库数据密钥在系统安全存储里（含旧版明文密钥文件的一次性迁移）。
@@ -618,8 +634,9 @@ class MusicHost extends ChangeNotifier
                 () => SyncRepository(_context.database),
               ),
               enabled: () async {
-                if (!_context.isDatabaseReady) return false;
-                final SyncRepository repo = SyncRepository(_context.database);
+                final FushiDatabase? db = _activeMusicDb;
+                if (db == null) return false;
+                final SyncRepository repo = SyncRepository(db);
                 // 「接收共享来源」开关随本机是不是互联 client 显隐，这里读同一个判据。
                 return kInterconnectClientApplicability.effective<bool>(
                   await loadSyncApplicabilityInputs(repo),
@@ -631,8 +648,10 @@ class MusicHost extends ChangeNotifier
           : null,
     );
     // 装卸 / 启停插件：收藏缓存跟着重拉（还没被问到过的不拉，首次读时自己会拉）。
+    MediaLockSession.instance.unlocked.addListener(manager.sessionChanged);
     manager.changes.listen((_) {
       final MusicPluginFavorites? f = _musicFavorites;
+      if (f != null) musicSession.refreshPluginPrivacy();
       if (f != null && f.loaded) unawaited(f.refresh());
     });
     return manager;
@@ -804,7 +823,11 @@ class MusicHost extends ChangeNotifier
   /// 关插件管理器与中继（Apple Music 账号登记在进程生命周期上，随它收尾）。
   @override
   void dispose() {
-    unawaited(_musicPluginManager?.dispose());
+    final MusicPluginManager? plugins = _musicPluginManager;
+    if (plugins != null) {
+      MediaLockSession.instance.unlocked.removeListener(plugins.sessionChanged);
+      unawaited(plugins.dispose());
+    }
     _musicPluginManager = null;
     _musicPluginRelay?.dispose();
     _musicPluginRelay = null;

@@ -218,6 +218,36 @@ void main() {
     expect(controller.offset, 360);
   });
 
+  testWidgets('快速甩滚轮：画面最多落后 kWheelMaxLagSteps 档，松手后一段滑行内停稳、距离不丢', (
+    WidgetTester tester,
+  ) async {
+    final ScrollController controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(buildList(controller));
+
+    // 自由滚轮甩一下：8ms 一档、连续 30 档（远快于一段滑行能消化的速度）。
+    for (int i = 0; i < 30; i++) {
+      await tester.sendEventToBinding(
+        const PointerScrollEvent(
+          position: Offset(20, 20),
+          scrollDelta: Offset(0, 100),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 8));
+      // 任何时刻画面都不落后输入超过两档（输入已累计到 (i+1)×100）。
+      expect(
+        controller.offset,
+        greaterThanOrEqualTo((i + 1) * 100 - kWheelMaxLagSteps * 100 - 1e-6),
+        reason: '第 ${i + 1} 档后画面落后过多：${controller.offset}',
+      );
+    }
+    // 松手后至多一段滑行（+1 帧余量）就停在终点，而不是攒着慢慢放。
+    await tester.pump(kDesktopWheelScrollDuration);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(controller.offset, 3000, reason: '距离 1:1（BUG-2009）');
+    expect(controller.position.isScrollingNotifier.value, isFalse);
+  });
+
   testWidgets('反拨从当前视觉位置起步', (WidgetTester tester) async {
     final ScrollController controller = ScrollController();
     addTearDown(controller.dispose);

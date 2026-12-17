@@ -18,19 +18,29 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi_engine/tts/providers/cloud_voice_providers.dart'
+    show
+        CloudVoiceDescriptor,
+        CloudVoiceCredentials,
+        cloudVoiceId,
+        backupApiKeySpec,
+        kTtsBackupApiKey;
 import 'package:fushi_engine/tts/providers/tts_http.dart';
 import 'package:fushi_engine/tts/tts_direction.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
-class FishAudioTtsDescriptor extends TtsProviderDescriptor {
+class FishAudioTtsDescriptor extends CloudVoiceDescriptor {
   const FishAudioTtsDescriptor();
 
   static const String providerId = 'fish_audio';
   static const String apiKeyKey = 'api_key';
   static const String modelKey = 'model';
   static const String voiceKey = 'voice';
+  static const String voicesKey = 'fish_voice_ids';
+  static const String speedKey = 'fish_speed';
+  static const String volumeKey = 'fish_volume';
 
   /// 付费主力模型（服务端默认值）。
   static const String defaultModel = 's2.1-pro';
@@ -39,10 +49,12 @@ class FishAudioTtsDescriptor extends TtsProviderDescriptor {
   static const String freeModel = 's2.1-pro-free';
 
   /// 请求头 `model` 的取值（2026-11 文档枚举；`s1` 2026-12-31 退役，服务端届时改用
-  /// s2.1-pro；没写进文档定价页的 `s3-pro` 不列）。
+  /// s2.1-pro；同时保留多声线预设的 S3 选项）。
   static const List<String> models = <String>[
     defaultModel,
     freeModel,
+    's3-pro',
+    's3-pro-free',
     's2-pro',
     'drama-3',
     's1',
@@ -69,6 +81,7 @@ class FishAudioTtsDescriptor extends TtsProviderDescriptor {
       required: true,
       affectsAudio: false,
     ),
+    backupApiKeySpec,
     TtsParamSpec(
       key: modelKey,
       kind: TtsParamKind.choice,
@@ -80,17 +93,81 @@ class FishAudioTtsDescriptor extends TtsProviderDescriptor {
     TtsParamSpec(
       key: voiceKey,
       kind: TtsParamKind.voice,
-      required: true,
       allowsCustomValue: true,
     ),
+    TtsParamSpec(key: voicesKey, kind: TtsParamKind.multiline),
+    TtsParamSpec(
+      key: speedKey,
+      kind: TtsParamKind.text,
+      required: true,
+      defaultValue: '1',
+    ),
+    TtsParamSpec(
+      key: volumeKey,
+      kind: TtsParamKind.text,
+      required: true,
+      defaultValue: '0',
+    ),
   ];
+
+  List<String> _voices(TtsVoicePreset preset) => <String>{
+    preset.param(voiceKey).trim(),
+    ...const LineSplitter()
+        .convert(preset.param(voicesKey))
+        .map((String id) => id.trim()),
+  }.where((String id) => id.isNotEmpty).toList();
+
+  // 早期多声线预设未指定模型时使用 S3，单声线预设沿用现有默认值。
+  String _model(TtsVoicePreset preset) => preset
+      .param(
+        modelKey,
+        fallback: preset.param(voicesKey).trim().isEmpty
+            ? defaultModel
+            : 's3-pro',
+      )
+      .trim();
+
+  @override
+  Map<String, Object?> audioIdentity(TtsVoicePreset preset) =>
+      <String, Object?>{
+        ...super.audioIdentity(preset),
+        modelKey: _model(preset),
+      };
+
+  @override
+  List<String> validate(TtsVoicePreset preset) {
+    final List<String> errors = super.validate(preset);
+    final List<String> voices = _voices(preset);
+    if (voices.isEmpty) errors.add(voiceKey);
+    if (voices.any((String id) => !cloudVoiceId.hasMatch(id))) {
+      errors.add(voicesKey);
+    }
+    if (!models.contains(_model(preset))) errors.add(modelKey);
+    void checkNumber(String key, String fallback, double min, double max) {
+      final double? value = double.tryParse(
+        preset.param(key, fallback: fallback),
+      );
+      if (value == null || !value.isFinite || value < min || value > max) {
+        errors.add(key);
+      }
+    }
+
+    checkNumber(speedKey, '1', kFishAudioMinSpeed, kFishAudioMaxSpeed);
+    checkNumber(volumeKey, '0', -20, 20);
+    return errors.toSet().toList();
+  }
 
   @override
   TtsProvider create(TtsVoicePreset preset, TtsHost host) =>
       FishAudioTtsProvider(
         apiKey: preset.param(apiKeyKey),
-        model: preset.param(modelKey, fallback: defaultModel),
+        backupApiKey: preset.param(kTtsBackupApiKey),
+        configured: validate(preset).isEmpty,
+        model: _model(preset),
         voice: preset.param(voiceKey),
+        voices: _voices(preset),
+        speed: double.tryParse(preset.param(speedKey)) ?? 1,
+        volume: double.tryParse(preset.param(volumeKey)) ?? 0,
         host: host,
       );
 }
@@ -98,19 +175,31 @@ class FishAudioTtsDescriptor extends TtsProviderDescriptor {
 class FishAudioTtsProvider extends TtsProvider implements TtsDirectedSynthesis {
   FishAudioTtsProvider({
     required String apiKey,
+    String backupApiKey = '',
+    bool configured = true,
     required String model,
     required String voice,
+    List<String>? voices,
+    double speed = 1,
+    double volume = 0,
     required TtsHost host,
     Uri? apiBase,
-  }) : _apiKey = apiKey.trim(),
+  }) : _credentials = CloudVoiceCredentials(apiKey, backupApiKey),
+       _configured = configured,
        _model = model.trim(),
-       _voice = voice.trim(),
+       _voices = voices ?? <String>[if (voice.trim().isNotEmpty) voice.trim()],
+       _speed = speed,
+       _volume = volume,
        _base = apiBase ?? kFishAudioApiBase,
        _client = host.httpClientFactory();
 
-  final String _apiKey;
+  final CloudVoiceCredentials _credentials;
+  final bool _configured;
+  String get _apiKey => _credentials.current;
   final String _model;
-  final String _voice;
+  final List<String> _voices;
+  final double _speed;
+  final double _volume;
   final Uri _base;
   final HttpClient _client;
 
@@ -146,29 +235,41 @@ class FishAudioTtsProvider extends TtsProvider implements TtsDirectedSynthesis {
     required TtsCancelToken cancel,
     required TtsDirection direction,
   }) async {
-    if (_apiKey.isEmpty || _voice.isEmpty) {
+    cancel.throwIfCancelled();
+    if (!_configured || _apiKey.isEmpty || _voices.isEmpty) {
       throw const TtsFailure(TtsFailureCode.notConfigured);
     }
-    await ttsSendToFile(
-      client: _client,
-      method: 'POST',
-      uri: _base.replace(path: '/v1/tts'),
-      outputPath: outputPath,
-      cancel: cancel,
-      body: utf8.encode(
-        jsonEncode(
-          fishAudioSpeechRequest(
-            text: text,
-            voice: _voice,
-            direction: direction,
-          ),
+    final List<int> body = utf8.encode(
+      jsonEncode(
+        fishAudioSpeechRequest(
+          text: text,
+          // 一句只选一次，切换凭据复用相同的音频请求。
+          voice: _voices.length == 1
+              ? _voices.single
+              : _voices[math.Random().nextInt(_voices.length)],
+          speed: _speed,
+          baseVolume: _volume,
+          direction: direction,
         ),
       ),
-      headers: <String, String>{
-        ..._auth,
-        HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8',
-        'model': _model.isEmpty ? FishAudioTtsDescriptor.defaultModel : _model,
-      },
+    );
+    await _credentials.send(
+      cancel,
+      () => ttsSendToFile(
+        client: _client,
+        method: 'POST',
+        uri: _base.replace(path: '/v1/tts'),
+        outputPath: outputPath,
+        cancel: cancel,
+        body: body,
+        headers: <String, String>{
+          ..._auth,
+          HttpHeaders.contentTypeHeader: 'application/json; charset=utf-8',
+          'model': _model.isEmpty
+              ? FishAudioTtsDescriptor.defaultModel
+              : _model,
+        },
+      ),
     );
     return const TtsResult(format: TtsAudioFormat.mp3);
   }
@@ -179,11 +280,14 @@ class FishAudioTtsProvider extends TtsProvider implements TtsDirectedSynthesis {
     if (_apiKey.isEmpty) throw const TtsFailure(TtsFailureCode.notConfigured);
     Future<List<TtsVoice>> page(Map<String, String> query) async =>
         parseFishAudioVoices(
-          await ttsGetJson(
-            client: _client,
-            uri: _base.replace(path: '/model', queryParameters: query),
-            headers: _auth,
-            cancel: cancel,
+          await _credentials.send(
+            cancel,
+            () => ttsGetJson(
+              client: _client,
+              uri: _base.replace(path: '/model', queryParameters: query),
+              headers: _auth,
+              cancel: cancel,
+            ),
           ),
         );
     final List<TtsVoice> own = await page(<String, String>{
@@ -222,6 +326,8 @@ Map<String, Object?> fishAudioSpeechRequest({
   required String text,
   required String voice,
   TtsDirection direction = TtsDirection.none,
+  double speed = 1,
+  double baseVolume = 0,
 }) {
   final double? rate = direction.rateOffset;
   final double? volume = direction.volumeOffset;
@@ -232,16 +338,19 @@ Map<String, Object?> fishAudioSpeechRequest({
     'format': 'mp3',
     'mp3_bitrate': 128,
     'latency': 'normal',
-    if (rate != null || volume != null)
+    if (rate != null || volume != null || speed != 1 || baseVolume != 0)
       'prosody': <String, Object?>{
-        if (rate != null)
+        if (rate != null || speed != 1)
           'speed': round2(
             math.min(
               kFishAudioMaxSpeed,
-              math.max(kFishAudioMinSpeed, 1 + rate),
+              math.max(kFishAudioMinSpeed, speed + (rate ?? 0)),
             ),
           ),
-        if (volume != null) 'volume': round2(volume),
+        if (volume != null || baseVolume != 0)
+          'volume': round2(
+            (baseVolume + (volume ?? 0)).clamp(-20.0, 20.0).toDouble(),
+          ),
       },
   };
 }

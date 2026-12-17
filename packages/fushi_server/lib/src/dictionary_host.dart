@@ -400,7 +400,8 @@ bool serverLookupUsesChineseScriptVariants({
 /// 简繁互查按 [serverLookupUsesChineseScriptVariants] 判；[scriptVariantsEnabled] 读服务端
 /// 配置 `lookup_chinese_script_variants`（`ServerConfig.lookupChineseScriptVariants`，默认关，
 /// WebUI「设置」页可改），不给 = 恒关。
-class ServerRemoteLookupService implements FushiRemoteLookupService {
+class ServerRemoteLookupService
+    implements FushiRemoteLookupService, FushiRemoteLemmaService {
   ServerRemoteLookupService(
     this.dictionaries, {
     bool Function()? scriptVariantsEnabled,
@@ -441,6 +442,11 @@ class ServerRemoteLookupService implements FushiRemoteLookupService {
   @override
   Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async =>
       null;
+
+  /// 浏览器扩展弹窗的变形匹配（`/api/lookup/lemmas`）：与 app 当 host 同一份本机引擎实现。
+  @override
+  Future<List<List<LemmaToken>>?> lemmaTokens(List<String> texts) =>
+      lemmaTokensFor(texts);
 }
 
 /// 查词历史（浏览器扩展 / 对端 `record: true`）落服务端 DB：与 app 同两张表——

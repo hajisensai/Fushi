@@ -1,7 +1,9 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/profile/book_profile_context.dart';
 import 'package:fushi/src/profile/combo/combo_repository.dart';
 import 'package:fushi/src/profile/combo/fushi_settings_tree.dart';
 import 'package:fushi/src/profile/profile_keys.dart';
@@ -94,6 +96,34 @@ void main() {
         reason: '不是激活配置，不用重新应用',
       );
       expect((await decoded(combo)).document.splits, isEmpty);
+    });
+
+    test('条件还原只触及本次拆出的节点，同节点被编辑过时拒绝回写', () async {
+      final ComboDocument before = await repo.comboSplitsOf(combo);
+      await repo.splitComboNode(combo, FushiComboNode.appearanceTheme);
+      final ComboDocument expected = await repo.comboSplitsOf(combo);
+      await repo.splitComboNode(combo, FushiComboNode.appearanceFonts);
+      expect(
+        await repo.restoreComboFields(
+          combo,
+          FushiComboNode.appearanceTheme,
+          before,
+          expected,
+        ),
+        isFalse,
+      );
+      expect((await repo.comboSplitsOf(combo)).splitLeafIds, <String>{
+        FushiComboNode.appearanceFonts,
+      });
+      expect(
+        await repo.restoreComboFields(
+          combo,
+          FushiComboNode.appearanceTheme,
+          before,
+          expected,
+        ),
+        isNull,
+      );
     });
 
     test('子组整体拆 = 其下能拆的叶子全拆（复习库归属不在内）；整体恢复同理', () async {
@@ -213,6 +243,54 @@ void main() {
       );
       expect(await repo.getBookProfileId(book), isNull);
       expect(await db.getProfileById(workId), isNull, reason: '匿名组合没用了就删掉');
+    });
+
+    test('视频 UID 的作品查询、拆分和恢复都与播放器的媒体和语言层一致', () async {
+      await db.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: book,
+          title: 'Video',
+          videoPath: rootRegistry.toStored('/tmp/video.mp4'),
+          language: const Value<String>('ja'),
+        ),
+      );
+      const String node = FushiComboNode.appearanceSubtitles;
+      final String videoStyle = PrefCodec.encode('{"g":2}');
+      await repo.splitComboNode(combo, node);
+      await repo.combos.writeSettings(combo, <SettingKey, String?>{
+        pref(subtitle): videoStyle,
+      }, scope: ComboScope.mediaType);
+      await repo.setMediaTypeBinding(ProfileMediaKind.video, combo);
+      final ({ProfileMediaKind mediaType, String? languageTag}) work =
+          await resolveWorkProfileContext(db, book);
+      expect(work, (mediaType: ProfileMediaKind.video, languageTag: 'ja'));
+      expect(work, videoProfileContext(await db.getVideoBookByBookUid(book)));
+      expect(videoProfileContext(null), (
+        mediaType: ProfileMediaKind.video,
+        languageTag: null,
+      ));
+
+      Future<void> checkLayer(ComboScope scope) async {
+        final WorkComboTable table = await repo.loadWorkComboTable(
+          bookUid: book,
+          mediaType: work.mediaType,
+          languageTag: work.languageTag,
+        );
+        expect(table.stack.settings.sourceOf(node).scope, scope);
+        expect(table.stack.settings.values[pref(subtitle)], videoStyle);
+      }
+
+      await checkLayer(ComboScope.mediaType);
+      await repo.splitWorkNode(
+        bookUid: book,
+        mediaType: work.mediaType,
+        languageTag: work.languageTag,
+        nodeId: node,
+        anonymousName: 'Work: Video',
+      );
+      await checkLayer(ComboScope.work);
+      await repo.restoreWorkNode(bookUid: book, nodeId: node);
+      await checkLayer(ComboScope.mediaType);
     });
 
     test('拆分复制作品此刻的生效值（含媒体类型层）', () async {

@@ -3,7 +3,7 @@
 ///
 /// .torrent 由 CLI 自己下载 + 解析（引擎的 [inspectTorrentMetainfo]，与 app「添加任务」
 /// 对话框同一个解析器），文件下标与下载后端同域；`--list-files` 只列清单不投递。
-/// 投递走 `POST /api/admin/downloads`（admin 模式）或互联 `POST /api/downloads`
+/// 投递走 [ServerDownloadOps.add]（admin 模式 `POST /api/admin/downloads`）或互联 `POST /api/downloads`
 /// （`--interconnect` 模式），两边是同一份请求解析（`HostDownloadAddRequest.fromJson`）。
 library;
 
@@ -15,8 +15,17 @@ import 'dart:typed_data';
 import 'package:args/args.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/utils/net/app_http.dart' show createAppHttpClient;
-import 'package:fushi_server/src/ctl/admin_client.dart';
+
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_cli/fushi_cli.dart'
+    show
+        CliOutcome,
+        CtlCommandContext,
+        CtlConnect,
+        CtlException,
+        CtlUsageError,
+        OpSpec,
+        ServerDownloadOps;
 
 /// 往 `ctl` 参数表里补 `downloads add` 用到的选项。
 void addCtlDownloadOptions(ArgParser parser) {
@@ -75,28 +84,15 @@ void addCtlDownloadOptions(ArgParser parser) {
 typedef CtlTorrentFetcher = Future<Uint8List> Function(Uri url);
 
 /// `ctl downloads add`。退出码：0 成功；64 用法错误；65 .torrent 解析失败；
-/// 66 本地文件不存在；69 下载 .torrent 失败；其余按 [exitCodeFor]。
+/// 66 本地文件不存在；69 下载 .torrent 失败；其余按 [CliOutcome.exitCodeFor]。
 Future<ExitCode> runCtlDownloadAdd(
-  AdminClient client,
-  ArgResults command, {
+  CtlConnect connect,
+  CtlCommandContext ctx, {
   required CommandIo io,
-  required ExitCode Function(AdminApiException ex) exitCodeFor,
   CtlTorrentFetcher? fetch,
 }) async {
-  final String usage = tr(
-    '用法: fushi_server ctl downloads add --title <标题> (<magnet> | --magnet <m> | --torrent <路径|URL>)\n'
-        '        [--select <正则>]... [--index <n>]... [--year <y>] [--provider anidb|mal|tmdb --external-id <id>]\n'
-        '        [--media-kind movie|tv] [--subtitle-policy none|bestEffort|required]\n'
-        '      fushi_server ctl downloads add --torrent <路径|URL> --list-files',
-    'Usage: fushi_server ctl downloads add --title <title> (<magnet> | --magnet <m> | --torrent <path|URL>)\n'
-        '        [--select <regex>]... [--index <n>]... [--year <y>] [--provider anidb|mal|tmdb --external-id <id>]\n'
-        '        [--media-kind movie|tv] [--subtitle-policy none|bestEffort|required]\n'
-        '      fushi_server ctl downloads add --torrent <path|URL> --list-files',
-  );
-  final List<String> rest = command.rest;
-  final List<String> args = rest.length > 2
-      ? rest.sublist(2)
-      : const <String>[];
+  final ArgResults command = ctx.args;
+  final List<String> args = ctx.rest;
   final String? magnet =
       _nonEmpty(command['magnet'] as String?) ??
       (args.isEmpty ? null : args.first);
@@ -105,7 +101,9 @@ Future<ExitCode> runCtlDownloadAdd(
   final List<String> indexTexts = command['index'] as List<String>;
   final bool listFiles = command['list-files'] as bool;
   if ((magnet == null) == (torrent == null)) {
-    return io.fail(kExitUsage, usage);
+    throw CtlUsageError(
+      tr('请指定磁链或 .torrent 文件', 'Specify either a magnet or a .torrent file'),
+    );
   }
   if (torrent == null &&
       (listFiles || patterns.isNotEmpty || indexTexts.isNotEmpty)) {
@@ -175,7 +173,7 @@ Future<ExitCode> runCtlDownloadAdd(
 
   final String? title = _nonEmpty(command['title'] as String?);
   if (title == null) {
-    return io.fail(kExitUsage, usage);
+    throw CtlUsageError(tr('缺少 --title', 'Missing --title'));
   }
   Set<int>? selection;
   if (patterns.isNotEmpty || indexTexts.isNotEmpty) {
@@ -222,12 +220,18 @@ Future<ExitCode> runCtlDownloadAdd(
         case final String policy)
       'subtitlePolicy': policy,
   };
+  // 只列文件、参数不对时都不连接；到这里参数已全部校验过。
+  const OpSpec add = ServerDownloadOps.add;
   final Object? response;
   try {
-    response = await client.post('/api/admin/downloads', body: body);
-  } on AdminApiException catch (ex) {
+    response = await (await connect()).call(
+      add.method,
+      add.fillPath(),
+      body: body,
+    );
+  } on CtlException catch (ex) {
     return io.fail(
-      exitCodeFor(ex),
+      CliOutcome.exitCodeFor(ex),
       tr('POST downloads 失败: $ex', 'POST downloads failed: $ex'),
       extra: <String, Object?>{if (ex.body != null) 'response': ex.body},
     );

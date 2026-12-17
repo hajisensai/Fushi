@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart' show MusicPluginLock;
 import 'package:fushi_music/fushi_music.dart';
 import 'package:test/test.dart';
 
@@ -142,6 +143,7 @@ void main() {
     late Directory root;
     late _FakeRelay relay;
     late MusicPluginManager manager;
+    late bool unlocked;
 
     setUp(() {
       root = Directory.systemTemp.createTempSync('plugin_relay_');
@@ -151,7 +153,9 @@ void main() {
           MusicPluginRelayedPlugin(info: _info('alpha'), via: 'Desk'),
           MusicPluginRelayedPlugin(info: _info('Bad Id'), via: 'Desk'),
         ];
+      unlocked = false;
       manager = MusicPluginManager(
+        sessionUnlocked: () => unlocked,
         ensureWritable: (String _) {},
         rootDir: Directory('${root.path}/music_plugins'),
         httpClientFactory: HttpClient.new,
@@ -163,6 +167,59 @@ void main() {
     tearDown(() async {
       await manager.dispose();
       root.deleteSync(recursive: true);
+    });
+
+    test('本机可导出的包上锁后即使解锁也禁止打包', () async {
+      final File file = File('${manager.rootDir.path}/local/main.js');
+      file.createSync(recursive: true);
+      file.writeAsStringSync('module.exports = {};');
+      expect(await manager.exportPackage('local'), isNotNull);
+      await manager.setLocked('local', true);
+      expect(await manager.listInstalled(), isEmpty);
+      await expectLater(
+        manager.instance('local'),
+        throwsA(isA<MusicPluginUnavailableException>()),
+      );
+      unlocked = true;
+      expect(await manager.exportPackage('local'), isNull);
+      await manager.setLocked('local', false);
+      expect(await manager.exportPackage('local'), isNotNull);
+    });
+
+    test('上锁随会话隐藏、拒绝直接执行、重启后保持；解锁后仍禁止导出', () async {
+      expect(MusicPluginLock.lockedIdsIn(manager.rootDir), isEmpty);
+      await manager.setLocked('alpha', true);
+      expect(MusicPluginLock.lockedIdsIn(manager.rootDir), <String>{'alpha'});
+      expect((await manager.list()).single.id, 'zeta');
+      unlocked = true;
+      expect(await manager.list(), hasLength(2));
+      expect(await manager.runtime('alpha'), isA<_FakeRuntime>());
+      expect(await manager.exportPackage('alpha'), isNull);
+      unlocked = false;
+      final Future<void> changed = manager.changes.first;
+      manager.sessionChanged();
+      await changed;
+      expect((await manager.list()).single.id, 'zeta');
+      await expectLater(
+        manager.runtime('alpha'),
+        throwsA(isA<MusicPluginUnavailableException>()),
+      );
+      await expectLater(manager.setLocked('alpha', false), throwsStateError);
+      final MusicPluginManager restarted = MusicPluginManager(
+        ensureWritable: (String _) {},
+        rootDir: manager.rootDir,
+        httpClientFactory: HttpClient.new,
+        log: (String _, String _, String _) {},
+        relay: relay,
+      );
+      expect(restarted.isLocked('alpha'), isTrue);
+      expect((await restarted.list()).single.id, 'zeta');
+      await restarted.dispose();
+      unlocked = true;
+      await manager.setLocked('alpha', false);
+      expect(MusicPluginLock.lockedIdsIn(manager.rootDir), isEmpty);
+      unlocked = false;
+      expect(await manager.list(), hasLength(2));
     });
 
     test('list 带上中继插件（按名排序、标出代跑设备、丢掉非法 id）；管理页只列本机装的', () async {

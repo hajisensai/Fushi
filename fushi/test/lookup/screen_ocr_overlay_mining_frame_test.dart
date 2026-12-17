@@ -118,7 +118,7 @@ void main() {
     await expectLater(
       built.handler(
         fields: <String, String>{'expression': '橋'},
-        updateNoteId: 42,
+        updateNote: const AnkiNoteHandle(collection: 'test', noteId: 42),
       ),
       throwsA(isA<_Downstream>()),
     );

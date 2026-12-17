@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi_anki/fushi_anki_core.dart' show AnkiNoteHandle;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionarySearchResult, FushiRubySpan, shiftRubySpans;
 import 'package:fushi/src/models/app_model.dart';
@@ -49,10 +50,13 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 class PopupDictionaryPage extends ConsumerStatefulWidget {
   const PopupDictionaryPage({
     required this.searchTerm,
+    required this.lookupEventSource,
     this.searchGeneration = 0,
     this.sourceCharIndex = -1,
     this.sourceBlock,
@@ -73,6 +77,10 @@ class PopupDictionaryPage extends ConsumerStatefulWidget {
   });
 
   final String searchTerm;
+
+  /// 这个查词窗的查词记成哪个来源（spec 2026-12-11「实现契约 B」）：系统取词 / 独立查词窗是
+  /// [SrsLookupSource.global]，第二块屏伴屏是 [SrsLookupSource.other]。
+  final SrsLookupSource lookupEventSource;
 
   /// BUG-2899：被点字在 [searchTerm] 里的 UTF-16 下标。>= 0 表示 [searchTerm] 是
   /// 被点字所在的**整行原文**（截屏识字 / 悬浮字幕点字）：源文本条保留整行，首查
@@ -162,9 +170,10 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   @override
   void dropLookupPauseMark() {}
 
-  final DictionaryPopupController _popup = DictionaryPopupController(
+  late final DictionaryPopupController _popup = DictionaryPopupController(
     lowMemory: false,
     onLookupStackDepthChanged: recordLookupStackDepth,
+    lookupSource: widget.lookupEventSource,
   );
   final GlobalKey _resultStackKey = GlobalKey();
   bool _isClosing = false;
@@ -688,11 +697,11 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
   }
 
   Future<MinePopupResult> _updateBaseEntry(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) => _editSentenceThen(
     _withSourceSentence(fields),
-    (Map<String, String> edited) => onUpdateEntry(noteId, edited),
+    (Map<String, String> edited) => onUpdateEntry(note, edited),
   );
 
   @override
@@ -875,11 +884,10 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
           );
           return Stack(
             children: <Widget>[
-              Positioned(
-                left: rect.left,
-                top: rect.top,
-                width: rect.width,
-                height: rect.height,
+              // 与 app 内弹窗同一落位原语（软键盘避让，见 [KeyboardAvoidingPositioned]）。
+              KeyboardAvoidingPositioned(
+                rect: rect,
+                screen: screen,
                 child: _buildCard(
                   tokens,
                   fullCardHeight: fullRect.height,
@@ -1228,6 +1236,10 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     final Widget layer = DictionaryPopupLayer(
       // 本页的弹窗栈由 [_popup] 登记为弹窗动作的执行体（栈顶可见层）。
       shortcutRouting: DictionaryPopupShortcutRouting.stack,
+      onLookupMined: (Map<String, String> fields, MinePopupResult result) {
+        final LookupMinedCard? card = result.lookupMinedCard(fields);
+        if (card != null) _popup.noteLookupMined(entry, card);
+      },
       // 弹窗持焦时它自己四个动作的键经回传桥交回 Dart（app 内 popup.js 的键盘判定是关的，
       // BUG-5968），与本 mixin 建的嵌套层同一个入口（含对话框期间不落地的门）。
       inputSpec: dictionaryPopupInputSpec,
@@ -1336,16 +1348,17 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
             ),
       onUpdateEntry: isBase
           ? _updateBaseEntry
-          : (int noteId, Map<String, String> fields) => _editSentenceThen(
-              withFallbackMiningSentence(fields, entry.contextSentence),
-              (Map<String, String> edited) => onUpdateEntry(noteId, edited),
-            ),
+          : (AnkiNoteHandle note, Map<String, String> fields) =>
+                _editSentenceThen(
+                  withFallbackMiningSentence(fields, entry.contextSentence),
+                  (Map<String, String> edited) => onUpdateEntry(note, edited),
+                ),
       // 反馈 uEnwXmBIR0：应用外查词窗给「编辑例句后制卡」（编辑框就在本窗口弹）。
       preMineSentenceEdit: true,
       // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。
       isSessionOnScreen: () => _popup.isEntryOnScreen(entry),
       onDuplicateCheck: checkDuplicate,
-      onOverwriteTargetNoteId: findOverwriteTargetNoteId,
+      onOverwriteTargetNoteId: findOverwriteTargetNote,
       // 反馈 z26A3IZcKZ：☆ 收藏此前没接线，webview 的 favoriteEntry 桥见回调为 null 直接回
       // false（点了没反应、不落库）。收藏写主库 FavoriteWords（:popup 已以可写方式开着 Drift
       // 主库，与本窗的查词 / 制卡统计同一个库），与 app 内弹窗同一个 [onFavoriteEntry]；

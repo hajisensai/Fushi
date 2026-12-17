@@ -775,9 +775,12 @@ class SrsMiner with AnkiNoteComposer {
       source: srsSourceRefFromMiningContext(context),
     );
     return MineOutcome.success(
-      // 整数句柄（与 AnkiConnect 兼容端点同一个派生）：弹窗据此进「可覆写」态，
-      // 覆写 / 打开时由 [SrsDbStore.noteIdForAnkiNumericId] 换回笔记 id。
-      noteId: SrsIds.ankiNumericId(noteId),
+      // 笔记句柄（收藏 = 复习，id 与 AnkiConnect 兼容端点同一个数字派生）：弹窗据此进
+      // 「可覆写」态，覆写 / 打开时由 [SrsDbStore.noteIdForAnkiNumericId] 换回笔记 id。
+      note: AnkiNoteHandle(
+        collection: AnkiNoteHandle.fushiReviewCollection,
+        noteId: SrsIds.ankiNumericId(noteId),
+      ),
       deckName: target.deckName,
       audioWarning: rendered.audioWarning,
       noteTypeFallback: target.requestedNoteTypeFallback,
@@ -893,7 +896,10 @@ class SrsMiner with AnkiNoteComposer {
         });
       }
       return MineOutcome.success(
-        noteId: SrsIds.ankiNumericId(noteId),
+        note: AnkiNoteHandle(
+          collection: AnkiNoteHandle.fushiReviewCollection,
+          noteId: SrsIds.ankiNumericId(noteId),
+        ),
         deckName: await _landedDeckName(noteId, note.deckId),
         audioWarning: rendered.audioWarning,
       );

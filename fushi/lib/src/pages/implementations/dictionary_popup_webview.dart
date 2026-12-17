@@ -10,7 +10,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiOpenWordOutcome, MineOutcome, MineResult, MiningRequestOverrides;
+    show
+        AnkiNoteHandle,
+        AnkiOpenWordOutcome,
+        MineOutcome,
+        MineResult,
+        MiningRequestOverrides;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/anki/anki_view_model.dart'
     show ankiRepositoryChainLabel, ankiRepositoryProvider;
@@ -22,6 +27,7 @@ import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/confirm_mine_round_trip.dart';
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart'
     show
         DictionaryPopupShortcutRouting,
@@ -47,6 +53,7 @@ import 'package:fushi/src/reader/reader_caret_scripts.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show ReaderSettings;
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart' show activeModifierKeys;
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
@@ -54,6 +61,8 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/reader_space_override.dart'
     show desktopShouldHandleCopyGesture;
 import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
+import 'package:fushi/src/lookup/popup_js_error_log.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi/src/utils/misc/webview_scroll_notification_bridge.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -66,6 +75,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/webview_asset_url.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
+import 'package:fushi/src/webview/webview_keyboard_focus.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/src/webview/webview_resource_response.dart';
@@ -162,52 +172,86 @@ String get kPopupEntriesUrlPrefix => kPopupDocumentServedViaCustomScheme
 ///
 /// [ankiConnect] 沿用旧的 `Future<bool>` 字段名，但现在作为「制卡成功，可立即
 /// 刷新 Anki 真实状态」信号；false 表示失败/重复/未配置/不确定，popup.js 不再安排
-/// 延时 duplicateCheck 把失败后验改成成功。新增 [noteId] 带回后端 note id（仅
-/// AnkiConnect 成功制卡时非空），供 popup.js 把刚制的这张标记为「最新可改」第三态，
-/// 再点 ✓ 时按 id 走 `updateEntry` 覆盖而非新建。AnkiDroid 恒 `null` → 永远进不了
-/// 第三态（优雅降级）。失败/重复/未配置时 [noteId] 为 `null`。
+/// 延时 duplicateCheck 把失败后验改成成功。[note] 带回后端的笔记句柄（note id + 收藏，
+/// 拍板台 pr5240a），供 popup.js 把刚制的这张标记为「最新可改」第三态，再点 ✓ 时把
+/// 整个句柄（`noteId` + `noteCollection`）原样送回 `updateEntry` 覆盖而非新建——宿主按
+/// 收藏比对，切换过 Anki 应用 / profile 的旧句柄被拒绝。失败/重复/未配置时为 `null`。
 class MinePopupResult {
   const MinePopupResult({
     this.ankiConnect = false,
-    this.noteId,
+    this.note,
     this.duplicate = false,
   }) : queued = false,
        cancelled = false,
-       message = null;
+       message = null,
+       landed = null;
 
   /// 制卡请求已接下、在后台进行（在线视频：抽媒体要时间，弹窗不陪着等）。
   ///
   /// 弹窗把按钮画成「已加入」✓（popup.js `result.queued` 分支，网页播放器队列早就在用），
   /// 不回查 Anki、也不把它当成功记「最新可改」——那张卡此刻还不存在。真实结局由宿主
   /// 在后台完成时用 OSD 报告。
+  ///
+  /// 宿主手里有这次后台写入的结局时用 [MinePopupResult.queuedLanding]。
   const MinePopupResult.queued()
     : ankiConnect = false,
-      noteId = null,
+      note = null,
       duplicate = false,
       queued = true,
       cancelled = false,
-      message = null;
+      message = null,
+      landed = null;
+
+  /// 同 [MinePopupResult.queued]，并交出这次后台写入的结局 [landing]（查词事件据此把落地的卡关联到发起它的那次
+  /// 查词，见 [lookupMinedCard]；不进 popup.js 回包）。
+  ///
+  /// [landed] 的契约在这里收成一处：**永不以错误完成**，失败也是一个结果（[accepted] 为 false 的
+  /// [MinePopupResult]）。[landing] 出错（后台任务抛错、落地收尾抛错）时映射成失败结果；错误本身由宿主自己那条
+  /// 链报告与重试（视频车道 `_trackBackgroundMine`，SRS 车道的后台写入本来就不抛），不靠 [landed] 的监听者。
+  /// 这样从 [landed] 派生出的 future（[lookupMinedCard] 的句柄）无论有没有人等，都不会成为未处理的异步错误。
+  MinePopupResult.queuedLanding(Future<MinePopupResult> landing)
+    : ankiConnect = false,
+      note = null,
+      duplicate = false,
+      queued = true,
+      cancelled = false,
+      message = null,
+      landed = landing.then<MinePopupResult>(
+        (MinePopupResult r) => r,
+        onError: (Object _, StackTrace _) => const MinePopupResult(),
+      );
 
   /// 用户自己放弃了这次制卡（截屏识字「制卡时框选」页点了「×」，拍板 EuOLprw_dV）。
   ///
   /// 不是失败：popup.js 把按钮放回可点的「+」，不说「制卡失败」、不回查 Anki。
   const MinePopupResult.cancelled()
     : ankiConnect = false,
-      noteId = null,
+      note = null,
       duplicate = false,
       queued = false,
       cancelled = true,
-      message = null;
+      message = null,
+      landed = null;
 
   /// 一次**被收下**的制卡结果（成功，或进了待发制卡队列）。
   ///
   /// 进了队列的卡此刻还不在 Anki 里：必须走 [MinePopupResult.queued]（画 ✓、不回查
   /// Anki）。若按成功返回 `ankiConnect:true`，popup.js 会去问 Anki 查重、查不到就把
   /// 按钮翻回「+」，诱导用户再制一张。判据只在这里。
-  factory MinePopupResult.mined(MineOutcome outcome) =>
-      outcome.result == MineResult.queued
-      ? const MinePopupResult.queued()
-      : MinePopupResult(ankiConnect: true, noteId: outcome.noteId);
+  factory MinePopupResult.mined(MineOutcome outcome) {
+    if (outcome.result != MineResult.queued) {
+      return MinePopupResult(ankiConnect: true, note: outcome.note);
+    }
+    final Future<MineOutcome>? landed = outcome.landed;
+    if (landed == null) return const MinePopupResult.queued();
+    return MinePopupResult.queuedLanding(
+      landed.then(
+        (MineOutcome o) => o.result == MineResult.success
+            ? MinePopupResult.mined(o)
+            : MinePopupResult.failed(o),
+      ),
+    );
+  }
 
   /// BUG-1915：一次**未成功**的制卡结果。
   ///
@@ -231,16 +275,17 @@ class MinePopupResult {
   /// 弹窗在制卡按钮旁就地显示它；不传则弹窗退回通用的「导出卡片失败」。
   MinePopupResult.failed(MineOutcome outcome, {this.message})
     : ankiConnect = false,
-      noteId = null,
+      note = null,
       duplicate = outcome.result == MineResult.duplicate,
       queued = false,
-      cancelled = false;
+      cancelled = false,
+      landed = null;
 
   /// 旧 `isAnkiConnect` 语义：true 表示制卡后可同步刷新 ✓ 状态。
   final bool ankiConnect;
 
-  /// 后端返回的 note id；仅 AnkiConnect 成功制卡时非空。
-  final int? noteId;
+  /// 后端返回的笔记句柄；仅成功制卡且后端回了句柄时非空。
+  final AnkiNoteHandle? note;
 
   /// BUG-1908 / BUG-1915：这次失败是不是**因为 Anki 里已经有这张卡**
   /// （[MineResult.duplicate]，见 [MinePopupResult.failed]）。
@@ -260,6 +305,9 @@ class MinePopupResult {
   /// 见 [MinePopupResult.cancelled]。
   final bool cancelled;
 
+  /// 见 [MinePopupResult.queuedLanding]：后台写入的结局（没有为 null）；永不以错误完成。
+  final Future<MinePopupResult>? landed;
+
   /// 失败原因（仅 [MinePopupResult.failed] 传入时非空），见那里。
   ///
   /// 弹窗发起的制卡，失败**只在弹窗里**说一次（宿主只在被收下时弹 toast）：此前
@@ -271,7 +319,10 @@ class MinePopupResult {
   /// 序列化成 JS 可读的 Map（经 inappwebview callHandler 回传）。
   Map<String, Object?> toJson() => <String, Object?>{
     'ankiConnect': ankiConnect,
-    'noteId': noteId,
+    // 句柄两半成对出去：popup.js 原样存、原样送回（`noteId` + `noteCollection`）。
+    'noteId': note?.noteId,
+    if (note?.collection != null)
+      AnkiNoteHandle.collectionKey: note!.collection,
     // 只在为真时带上：popup.js 的 `reply.duplicate === true` 对缺字段与 false
     // 同解，省一个恒 false 的字段；守卫 popup_mine_failure_hint_test 逐字钉这行。
     if (duplicate) 'duplicate': true,
@@ -283,6 +334,33 @@ class MinePopupResult {
   /// 这次制卡被收下了：成功落卡（[MinePopupResult.mined] 恒带 `ankiConnect: true`，
   /// AnkiDroid 也一样），或进了待发队列（[queued]）。失败 / 重复 / 未知结局都不算。
   bool get accepted => ankiConnect || queued;
+
+  /// 本地复习库只认自己发出的 UUID 数字映射。外部收藏与未知收藏的同号笔记
+  /// 不能作为本地卡片关联依据，查词本身仍照常记录。
+  int? get _reviewLookupHandle {
+    final AnkiNoteHandle? handle = note;
+    if (!ankiConnect ||
+        handle == null ||
+        handle.collection != AnkiNoteHandle.fushiReviewCollection) {
+      return null;
+    }
+    return handle.noteId;
+  }
+
+  /// 这次收下的卡交给查词事件（[LookupEventSessionSet.noteMined]）的形状：同步落卡带回包句柄，后台写入
+  /// 带落地后的句柄。没被收下时为 null。[fields] 是这次制卡的字段（`expression` / `reading`）。
+  LookupMinedCard? lookupMinedCard(Map<String, String> fields) {
+    if (!accepted) return null;
+    final Future<MinePopupResult>? pending = landed;
+    return LookupMinedCard(
+      headword: fields['expression'] ?? '',
+      reading: fields['reading'] ?? '',
+      noteHandle: _reviewLookupHandle,
+      landedNoteHandle: pending?.then(
+        (MinePopupResult r) => r._reviewLookupHandle,
+      ),
+    );
+  }
 }
 
 /// 「制卡后行为」（拍板台 8ldy3d8XFA，按模块存，见 [AfterMiningPopupAction]）。
@@ -437,57 +515,382 @@ typedef DictionaryTextSelected =
       String contextSentence,
     );
 
+/// App 内 WebView 的宿主。接线时必须逐组给出能力，没有的组传 null。
+/// 局部能力（例如只允许新增、没有覆写的副屏）还要按实际回调逐项申报。
+/// 固定由 WebView 实现的能力（如复习、词典资源、音频）不需要各页面重复接。
+final class AppPopupBridgeHost implements PopupBridgeHost {
+  const AppPopupBridgeHost({
+    required this.mining,
+    required this.favorites,
+    required this.sentences,
+    required this.selection,
+    required this.layout,
+    required this.input,
+    required this.crossAppAudio,
+    required this.shortcutRouting,
+    required this.reading,
+    required this.browse,
+  });
+
+  final PopupMiningBridge? mining;
+  final PopupFavoriteBridge? favorites;
+  final PopupSentenceBridge? sentences;
+  final PopupSelectionBridge? selection;
+  final PopupLayoutBridge? layout;
+  final PopupInputBridge? input;
+
+  /// 词典翻阅阅读区的整条阅读（正文链接按键路由、横排左右滑翻条）；只有翻阅页接。
+  final PopupArticleBridge? reading;
+
+  /// 查词结果里的「在 X 中翻阅」/「本词典还有」；只有能打开翻阅的宿主接。
+  final PopupBrowseBridge? browse;
+
+  /// 跨应用语音缓存（拍板 design-cross-app-audio-trim-ui）：应用外查词那一刻落下的最近一段
+  /// 其他 app 声音（Android `:popup` 查词窗）。非空 = 本表面可能有句子音频可调：注入
+  /// `window.__fushiCrossAppAudioHost = true`，popup.js 问 `crossAppAudioAvailable` 后在
+  /// 「+」旁渲染「调整句子音频」，面板经 `crossAppAudioPreview` 取波形与试听音频。
+  /// app 内表面为 null（不渲染、不发探测）。
+  final Future<CrossAppAudioSnapshot?>? crossAppAudio;
+
+  /// 谁把这层弹窗登记为查词弹窗动作（键盘 / 手柄的上 / 下一个词条、制卡、发音）的执行体。
+  /// 默认本 WebView 自己登记（见 [DictionaryPopupShortcutRouting]）。
+  final DictionaryPopupShortcutRouting shortcutRouting;
+
+  @override
+  bool supports(PopupBridge bridge) => switch (bridge) {
+    PopupBridge.mineEntry => mining?.onMineEntry != null,
+    PopupBridge.updateEntry => mining?.onUpdateEntry != null,
+    PopupBridge.duplicateCheck => mining?.onDuplicateCheck != null,
+    PopupBridge.overwriteTargetNoteId =>
+      mining?.onOverwriteTargetNoteId != null,
+    PopupBridge.minedCardAction => mining?.onMinedCardAction != null,
+    PopupBridge.queueOverwrite => mining?.onQueueOverwrite != null,
+    PopupBridge.openInAnki => mining?.onOpenInAnki != null,
+    PopupBridge.openAdvancedMining => mining?.onOpenAdvancedMining != null,
+    PopupBridge.favoriteEntry => favorites?.onFavoriteEntry != null,
+    PopupBridge.favoriteCheck => favorites?.onFavoriteCheck != null,
+    PopupBridge.copySentence ||
+    PopupBridge.lookupSentence => sentences?.onCopySentence != null,
+    PopupBridge.appendSentence => sentences?.onAppendSentence != null,
+    PopupBridge.setSentenceContext => sentences?.onSetSentenceContext != null,
+    PopupBridge.clearSentenceDraft => sentences?.onClearSentenceDraft != null,
+    PopupBridge.crossAppAudioAvailable ||
+    PopupBridge.crossAppAudioPreview => crossAppAudio != null,
+    PopupBridge.textSelected => selection?.onTextSelected != null,
+    PopupBridge.onLinkClick => selection?.onLinkClick != null,
+    PopupBridge.onEntryLink => reading?.onEntryLink != null,
+    PopupBridge.onArticleSwipe => reading?.onArticleSwipe != null,
+    PopupBridge.openInBrowse => browse != null,
+    PopupBridge.tapOutside => layout?.onTapOutside != null,
+    PopupBridge.scrolledToBottom => layout?.onScrolledToBottom != null,
+    PopupBridge.popupScrolledUnder => layout?.onScrolledUnderChanged != null,
+    PopupBridge.popupHostScroll => layout?.forwardScrollToHost ?? false,
+    PopupBridge.topPullReleased => layout?.onTopPullReleased != null,
+    PopupBridge.popupContentResized => layout?.onContentMetrics != null,
+    PopupBridge.hostInputToken =>
+      input != null ||
+          shortcutRouting == DictionaryPopupShortcutRouting.webView,
+    PopupBridge.dictStorage ||
+    PopupBridge.getDictAsset ||
+    PopupBridge.popupLemmas ||
+    PopupBridge.reportJsError ||
+    PopupBridge.mineFailureUnseen ||
+    PopupBridge.wordAudioPlayed ||
+    PopupBridge.popupZoomFont ||
+    PopupBridge.popupSelectionChanged ||
+    PopupBridge.popupEntriesFetchFailed ||
+    PopupBridge.popupRendered ||
+    PopupBridge.srsTermStatus ||
+    PopupBridge.srsTermStatusBatch ||
+    PopupBridge.srsOpenCard ||
+    PopupBridge.openLink ||
+    PopupBridge.queryLocalAudio ||
+    PopupBridge.resolveWordAudio ||
+    PopupBridge.listWordAudioSources ||
+    PopupBridge.playWordAudioNative => true,
+    PopupBridge.findMinedMatches ||
+    PopupBridge.openMinedNote ||
+    PopupBridge.retryQueuedMine ||
+    PopupBridge.sourceStripLookup ||
+    PopupBridge.popupZoomFontStep ||
+    PopupBridge.sideSwipeReleased ||
+    PopupBridge.sentenceContextPreview ||
+    PopupBridge.openSentenceContextModal => false,
+  };
+}
+
+/// 制卡、查重与已制卡操作。局部接入的宿主须明确未接的动作。
+final class PopupMiningBridge {
+  const PopupMiningBridge({
+    required this.onMineEntry,
+    required this.onUpdateEntry,
+    required this.isSessionOnScreen,
+    required this.onDuplicateCheck,
+    required this.onOverwriteTargetNoteId,
+    required this.onMinedCardAction,
+    required this.onQueueOverwrite,
+    required this.onOpenInAnki,
+    required this.onOpenAdvancedMining,
+  });
+
+  final Future<MinePopupResult> Function(Map<String, String> fields)?
+  onMineEntry;
+
+  /// TODO-270 D：覆盖「最新制的那张卡」。[note] 是要覆盖的卡片句柄（popup.js 原样送回的
+  /// `noteId` + `noteCollection`），[fields] 是新内容。返回 [MinePopupResult]（成功时带回
+  /// 同一句柄，保持 ✓ 第三态）。
+  final Future<MinePopupResult> Function(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  )?
+  onUpdateEntry;
+
+  /// BUG-3652 续：这一层弹窗此刻是否仍在屏上（宿主模型真值：仍在弹窗栈里且未停驻，
+  /// 见 [DictionaryPopupController.isEntryOnScreen]）。制卡 / 覆写 / 已制卡动作的
+  /// 失败回包回来时据此决定原因由弹窗就地说，还是弹窗已不在、改由宿主 toast（见
+  /// [MineFailureNotice]）。null = 本 WebView 挂载期间一直在屏上（整页嵌入的查词结果区）。
+  final bool Function()? isSessionOnScreen;
+
+  /// 查重。[overrides] 非 null = 制卡方案按钮（拍板台 b1JDe8McbS）问「这种卡」制过没有
+  /// （卡组 / 笔记类型 / 第一字段按方案算，`BaseAnkiRepository.isDuplicateFor`）。
+  final Future<bool> Function(
+    String expression,
+    String reading,
+    MiningRequestOverrides? overrides,
+  )?
+  onDuplicateCheck;
+
+  /// TODO-614：覆写范围=「全部」时，按与查重同一条件反查一张可覆写的已存在笔记的句柄
+  /// （多张取最近一张），供 popup.js 把更早的卡也标成「最新可改」✓↩ 态。范围为默认
+  /// latest 或后端拿不到时返回 `null` → 弹窗维持旧两态行为（Never break userspace）。
+  final Future<AnkiNoteHandle?> Function(String expression, String reading)?
+  onOverwriteTargetNoteId;
+
+  /// TODO-1007/1008：点 ✓（卡已存在）时弹宿主操作选择（覆写/新增重复卡/查看·在 Anki
+  /// 中打开），命中多张让用户选哪张。[fields] 是当前词条的制卡 payload（与 onMineEntry
+  /// 同一份），宿主据其 expression/reading 反查全部命中卡并据用户选择执行。返回执行后
+  /// 的 [MinePopupResult]（驱动 popup.js 刷新 ✓/+ 与第三态）。null 时 popup 回退到旧的
+  /// 「重验 + 静默」两态行为（Never break userspace）。
+  ///
+  /// `openChooser`：用户用的是「管理」手势（右键 / 长按 ✓），宿主必须弹选择单；单击时
+  /// 为 false，「允许重复」开着就直接新增（`ankiMinedTapMinesNewDirectly`）。
+  final Future<MinePopupResult> Function(
+    Map<String, String> fields, {
+    bool openChooser,
+  })?
+  onMinedCardAction;
+
+  /// BUG-3492：这个词刚交给后台写入（弹窗显示「已加入」），卡还没进 Anki 时用户又要
+  /// 覆盖它（再点 ✓ / 从「高级制卡」确认）。宿主把覆盖请求排到那次写入之后（见
+  /// [PendingMineOverwrites]），落地后自动覆盖。[fields] 与 onMineEntry 同一份 payload。
+  /// null（宿主没有后台写入这条路）时 popup.js 就地提示「还没写进 Anki」。
+  final Future<QueuedOverwriteReply> Function(Map<String, String> fields)?
+  onQueueOverwrite;
+
+  /// TODO-1360 / BUG-2051：已制卡的词旁 ↗「在 Anki 中打开卡片」按钮回调。宿主把 Anki
+  /// 浏览器过滤到「Anki 认为 [expression] 已有的卡」（判据与画 ✓ 的查重同源，见
+  /// [BaseAnkiRepository.openWordInAnki]），并回传三态结局——弹窗按钮据此就地提示
+  /// 「没有找到已制的卡片」/「无法在 Anki 中打开」，不再由宿主 toast：app 外表面
+  /// 根本没有 Flutter toast 可用，提示只能画在按钮旁边，两条车道共用同一份文案。
+  /// 与 [onMinedCardAction]（点 ✓ 弹覆写·新增·查看操作单）解耦：本回调不改卡片。
+  /// 未接时不向 popup 宣告该按钮可用。
+  final Future<AnkiOpenWordOutcome> Function(String expression, String reading)?
+  onOpenInAnki;
+
+  /// 「高级制卡」：popup 里点某词条的「高级制卡」按钮经 `openAdvancedMining` JS 处理器
+  /// 触发本回调，宿主弹 **app 原生顶层对话框**（`showAdvancedMiningDialog`，不画在弹窗
+  /// WebView 内——BUG-763/766 的教训）。确认后宿主经
+  /// [DictionaryPopupWebViewState.mineEntryByIndex] 带上覆盖项回点该词条的「+」。
+  /// 非空才在 popup 渲染这颗按钮（经 `window.advancedMiningEnabled`）；宿主只在制卡
+  /// 模块开着时接线。参数语义见 [OpenAdvancedMiningCallback]。
+  final OpenAdvancedMiningCallback? onOpenAdvancedMining;
+}
+
+/// 收藏与初始状态查询。
+final class PopupFavoriteBridge {
+  const PopupFavoriteBridge({
+    required this.onFavoriteEntry,
+    required this.onFavoriteCheck,
+  });
+
+  /// 切换收藏：返回切换后的新状态（true=已收藏）。供弹窗「☆/★」按钮回调。
+  final Future<bool> Function(Map<String, String> fields)? onFavoriteEntry;
+
+  /// 查询某词条当前是否已收藏，用于按钮初始 ☆/★ 状态。
+  final Future<bool> Function(String expression, String reading)?
+  onFavoriteCheck;
+}
+
+/// 当前查词会话的例句草稿。
+final class PopupSentenceBridge {
+  const PopupSentenceBridge({
+    required this.onCopySentence,
+    required this.onAppendSentence,
+    required this.onSetSentenceContext,
+    required this.onClearSentenceDraft,
+  });
+
+  /// TODO-270 F/G「查词窗口多句合一制卡」(乙方案)：把当前正查的这一句追加进会话级
+  /// 制卡草稿缓冲。popup 点「+句」按钮经 `appendSentence` JS 处理器触发本回调；宿主
+  /// 把当前句（+句子音频区间）推入草稿，并返回草稿现累积的句数（含本句）。返回值给
+  /// popup 更新「已攒 N 句」角标。非空才在 popup 渲染「+句」按钮（书籍/有声书启用；
+  /// 视频 E 后续复用同一入口）。
+  final Future<int> Function()? onAppendSentence;
+
+  /// 取本次查词所在的句子，未接线的宿主不显示复制按钮。
+  final Future<String> Function()? onCopySentence;
+
+  /// TODO-393「上 N 句 / 下 N 句」上下文选择：popup 点「上 N 句 / 下 N 句」经
+  /// `setSentenceContext` JS 处理器触发本回调，[prevCount]/[nextCount] 是当前句之前/
+  /// 之后想纳入制卡的句数。宿主解析出那些上下文句（+各自音频区间）**整体替换**草稿，
+  /// 返回上下文句总数（上 N + 下 N），供 popup 更新角标。非空才在 popup 渲染上下文
+  /// 选择器（与 [onAppendSentence] 同生命周期；reader/视频启用）。
+  final Future<int> Function(int prevCount, int nextCount)?
+  onSetSentenceContext;
+
+  /// TODO-382「+句」可撤销：popup 点「清空已加句子」经 `clearSentenceDraft` JS
+  /// 处理器触发本回调，宿主清空草稿并回传清空后句数（恒 0），popup 据此把所有「+句」
+  /// 角标归零。非空才在 popup 渲染清空入口（与 [onAppendSentence] 同生命周期）。
+  final Future<int> Function()? onClearSentenceDraft;
+}
+
+/// 释义点词和词条内链接。
+final class PopupSelectionBridge {
+  const PopupSelectionBridge({
+    required this.onTextSelected,
+    required this.onLinkClick,
+  });
+
+  /// [DictionaryTextSelected]：在释义正文里点词 / 右键「查词」。
+  final DictionaryTextSelected? onTextSelected;
+  final void Function(String query, Rect localRect)? onLinkClick;
+}
+
+/// 页面交互、滚动与渲染生命周期。
+final class PopupLayoutBridge {
+  const PopupLayoutBridge({
+    required this.onTapOutside,
+    required this.onScrolledToBottom,
+    required this.onScrolledUnderChanged,
+    required this.forwardScrollToHost,
+    required this.onTopPullReleased,
+    required this.onRendered,
+    required this.onContentMetrics,
+    required this.onRenderError,
+  });
+
+  final VoidCallback? onTapOutside;
+  final VoidCallback? onScrolledToBottom;
+
+  /// 正文是否已离开顶部（scrollTop > 0）。宿主据此给顶栏铺 M3「scrolled-under」底色，
+  /// 取代顶栏与正文之间那条常驻硬分隔线。只在跨过 0 时回调一次。
+  final ValueChanged<bool>? onScrolledUnderChanged;
+
+  /// BUG-3064：把正文（WebView 文档）的纵向滚动以 Flutter [ScrollNotification]
+  /// 冒泡给宿主树。WebView 原生滚动不产生 Flutter 滚动通知，首页外壳的底栏
+  /// 随下滑收起 / 大标题收起都靠通知驱动；首页查词结果卡打开它，与库页
+  /// ListView 走同一台状态机（[WebViewScrollNotificationBridge]）。
+  final bool forwardScrollToHost;
+  final VoidCallback? onTopPullReleased;
+
+  /// Fired after the popup content finishes rendering (the `popupRendered` JS
+  /// handler). Used by the reader to hand the char-level cursor to this popup.
+  final VoidCallback? onRendered;
+
+  /// `popupRendered` 同步带回的 DOM 内容高度与 WebView 当前视口高度。
+  ///
+  /// BUG-1651 单位铁律：两个值都是 **host CSS px**。popup.js 侧的
+  /// `__fushiReportedContentHeight()` 已把容器 `scrollHeight`（未乘 CSS `zoom` 的
+  /// layout px）乘回当前 zoom；`viewportHeight` 来自 `window.innerHeight`（不随元素
+  /// zoom 变）或 Flutter 平台视图的布局高度，本就是 host CSS px。消费方
+  /// （[resolveAutoFitPopupHeight]）直接作差，不得再乘任何缩放。
+  final void Function(double contentHeight, double viewportHeight)?
+  onContentMetrics;
+
+  /// TODO-058 fail-safe：主框架加载失败（`onReceivedError`）时触发。挂起到
+  /// `popupRendered` 才显示的冷层若加载失败，`popupRendered` 永不会发；宿主据此
+  /// 立即把该层翻可见（加载失败也显示空壳，至少不卡死「点查词什么都不出」）。
+  final VoidCallback? onRenderError;
+}
+
+/// 词典翻阅阅读区的整条阅读（spec docs/specs/2026-12-10-mdx-browse-mode.md §6）。
+/// 呈现本身（竖排 / 字号）是 [DictionaryPopupWebView.article]，这里只放页面发起的调用。
+final class PopupArticleBridge {
+  const PopupArticleBridge({
+    required this.onEntryLink,
+    required this.onArticleSwipe,
+  });
+
+  /// 整条阅读里点了正文链接：原始 href、可见文字（退路）与链接的局部矩形。
+  final void Function(String href, String text, Rect localRect)? onEntryLink;
+
+  /// 横排整条阅读里的左右滑（页面里认的，见 popup.js `__fushiArticleSwipe`）：1 = 往后读
+  /// （左滑），-1 = 往回。WebView 在手势竞技场里声明了水平拖（TODO-896 框选要用），外层的
+  /// 手势检测器拿不到，窄屏词条页的翻条只能经这里。
+  final ValueChanged<int>? onArticleSwipe;
+}
+
+/// 查词结果里的「在 X 中翻阅」/「本词典还有」（spec §7.2）。两样同生同灭：有桥数据才画
+/// 按钮，画了按钮就必须能打开。
+final class PopupBrowseBridge {
+  const PopupBrowseBridge({required this.links, required this.onOpenInBrowse});
+
+  /// 可翻阅的词典与候选（推给页面画按钮，也用来校验页面发回的打开请求）。
+  final DictionaryBrowseBridge links;
+
+  /// 桥上点了：（词典真名, 键）。
+  final void Function(String dictionary, String key) onOpenInBrowse;
+}
+
+/// 由页面接管的输入集合及其分派回调。
+final class PopupInputBridge {
+  const PopupInputBridge({
+    required this.inputSpec,
+    required this.onHostInputToken,
+  });
+
+  /// 弹窗内要交回宿主的输入集合（键盘 token + 鼠标按钮），由宿主从快捷键注册表
+  /// 实时导出（见 [dictionaryPopupInputSpecFor]）。
+  ///
+  /// 弹窗是纯原生 WebView：指针一落在它上面，键盘与鼠标事件就只存在于弹窗 DOM 里，
+  /// 宿主的 Flutter `Focus` / `Listener` 全部收不到。点词后弹窗恰好贴在光标旁，所以
+  /// 这是常态——「关闭词典」的鼠标键与快捷键失灵都源于此（BUG-1071 复诉）。
+  ///
+  /// 空 spec（默认）= 不拦任何输入，与本桥存在前的行为一致。
+  final DictionaryPopupInputSpec inputSpec;
+
+  /// [inputSpec] 命中时弹窗回传的 token（键盘 `Ctrl+KeyD` / 鼠标 `Mouse3`）。
+  /// 宿主用 [resolveDictionaryPopupInputToken] 解析成动作后执行，与键盘路径共用同一
+  /// 个 `resolve*`，保证改键对两条路径同时生效。
+  final ValueChanged<String> onHostInputToken;
+}
+
 class DictionaryPopupWebView extends ConsumerStatefulWidget {
   const DictionaryPopupWebView({
     required this.result,
+    required this.host,
     super.key,
     this.hasChildPopup = false,
     this.visibleViewportHeight,
     this.transparentDocumentBackground = false,
     this.mineShortcutAction,
-    this.onTextSelected,
-    this.onLinkClick,
-    this.onTapOutside,
-    this.onMineEntry,
-    this.onUpdateEntry,
-    this.isSessionOnScreen,
-    this.onDuplicateCheck,
-    this.onOverwriteTargetNoteId,
-    this.onMinedCardAction,
-    this.onQueueOverwrite,
-    this.onOpenInAnki,
-    this.onCopySentence,
-    this.onFavoriteEntry,
-    this.onFavoriteCheck,
-    this.onAppendSentence,
-    this.onSetSentenceContext,
-    this.onClearSentenceDraft,
-    this.onOpenAdvancedMining,
-    this.crossAppAudio,
     this.preMineSentenceEdit = false,
-    this.onScrolledToBottom,
-    this.onScrolledUnderChanged,
-    this.forwardScrollToHost = false,
-    this.onTopPullReleased,
-    this.onRendered,
-    this.onContentMetrics,
-    this.onRenderError,
-    this.inputSpec = const DictionaryPopupInputSpec(),
-    this.onHostInputToken,
     this.nudgeSurfaceOnRender = false,
     this.restoreScrollTop,
     this.lookupSession = 0,
     this.lookupPending = false,
     this.resourceSource,
-    this.shortcutRouting = DictionaryPopupShortcutRouting.webView,
     this.layerOnScreen = true,
+    this.article,
   });
 
   final DictionarySearchResult result;
 
-  /// 谁把这层弹窗登记为查词弹窗动作（键盘 / 手柄的上 / 下一个词条、制卡、发音）的执行体。
-  /// 默认本 WebView 自己登记（见 [DictionaryPopupShortcutRouting]）。
-  final DictionaryPopupShortcutRouting shortcutRouting;
+  final AppPopupBridgeHost host;
+
+  /// 非 null = 词典翻阅阅读区的整条阅读呈现（见 [DictionaryArticlePresentation]）。
+  /// 页面发起的整条阅读调用在 [AppPopupBridgeHost.reading]。
+  final DictionaryArticlePresentation? article;
 
   /// 所在弹窗层此刻是否真的在屏上（[DictionaryPopupLayer] 按停驻 / 对话框挪屏外传入）。
   /// 与 `TickerMode` 一起决定自己登记时算不算「可见弹窗」。
@@ -528,7 +931,7 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
   /// BUG-2734：宿主让本 WebView 按外壳最大高度布局、外壳只裁剪时，用户实际看得见的
   /// 视口高度（逻辑像素 = WebView 视觉 px）。注入 popup.js 的
   /// `__fushiSetVisibleViewportHeight`：tooltip / 按钮提示 / 图片灯箱据此定位，并开启
-  /// 内容尺寸复报（`popupContentResized` → [onContentMetrics]）。null = 不裁剪，JS 用
+  /// 内容尺寸复报（`popupContentResized` → [PopupLayoutBridge.onContentMetrics]）。null = 不裁剪，JS 用
   /// `innerHeight`。
   final double? visibleViewportHeight;
 
@@ -548,172 +951,11 @@ class DictionaryPopupWebView extends ConsumerStatefulWidget {
   /// 键盘制卡派发，不提示。见 [PopupSettingsOptions.mineShortcutAction]。
   final ShortcutAction? mineShortcutAction;
 
-  /// [DictionaryTextSelected]：在释义正文里点词 / 右键「查词」。
-  final DictionaryTextSelected? onTextSelected;
-  final void Function(String query, Rect localRect)? onLinkClick;
-  final VoidCallback? onTapOutside;
-  final Future<MinePopupResult> Function(Map<String, String> fields)?
-  onMineEntry;
-
-  /// TODO-270 D：覆盖「最新制的那张卡」。[noteId] 是要覆盖的卡片 id，[fields] 是新
-  /// 内容。返回 [MinePopupResult]（成功时带回同一 [noteId]，保持 ✓ 第三态）。
-  final Future<MinePopupResult> Function(
-    int noteId,
-    Map<String, String> fields,
-  )?
-  onUpdateEntry;
-
-  /// BUG-3652 续：这一层弹窗此刻是否仍在屏上（宿主模型真值：仍在弹窗栈里且未停驻，
-  /// 见 [DictionaryPopupController.isEntryOnScreen]）。制卡 / 覆写 / 已制卡动作的
-  /// 失败回包回来时据此决定原因由弹窗就地说，还是弹窗已不在、改由宿主 toast（见
-  /// [MineFailureNotice]）。null = 本 WebView 挂载期间一直在屏上（整页嵌入的查词结果区）。
-  final bool Function()? isSessionOnScreen;
-
-  /// 查重。[overrides] 非 null = 制卡方案按钮（拍板台 b1JDe8McbS）问「这种卡」制过没有
-  /// （卡组 / 笔记类型 / 第一字段按方案算，`BaseAnkiRepository.isDuplicateFor`）。
-  final Future<bool> Function(
-    String expression,
-    String reading,
-    MiningRequestOverrides? overrides,
-  )?
-  onDuplicateCheck;
-
-  /// TODO-614：覆写范围=「全部」时，按与查重同一条件反查一张可覆写的已存在 note id
-  /// （多张取最近一张），供 popup.js 把更早的卡也标成「最新可改」✓↩ 态。范围为默认
-  /// latest 或后端拿不到 id 时返回 `null` → 弹窗维持旧两态行为（Never break userspace）。
-  final Future<int?> Function(String expression, String reading)?
-  onOverwriteTargetNoteId;
-
-  /// TODO-1007/1008：点 ✓（卡已存在）时弹宿主操作选择（覆写/新增重复卡/查看·在 Anki
-  /// 中打开），命中多张让用户选哪张。[fields] 是当前词条的制卡 payload（与 onMineEntry
-  /// 同一份），宿主据其 expression/reading 反查全部命中卡并据用户选择执行。返回执行后
-  /// 的 [MinePopupResult]（驱动 popup.js 刷新 ✓/+ 与第三态）。null 时 popup 回退到旧的
-  /// 「重验 + 静默」两态行为（Never break userspace）。
-  ///
-  /// `openChooser`：用户用的是「管理」手势（右键 / 长按 ✓），宿主必须弹选择单；单击时
-  /// 为 false，「允许重复」开着就直接新增（`ankiMinedTapMinesNewDirectly`）。
-  final Future<MinePopupResult> Function(
-    Map<String, String> fields, {
-    bool openChooser,
-  })?
-  onMinedCardAction;
-
-  /// BUG-3492：这个词刚交给后台写入（弹窗显示「已加入」），卡还没进 Anki 时用户又要
-  /// 覆盖它（再点 ✓ / 从「高级制卡」确认）。宿主把覆盖请求排到那次写入之后（见
-  /// [PendingMineOverwrites]），落地后自动覆盖。[fields] 与 onMineEntry 同一份 payload。
-  /// null（宿主没有后台写入这条路）时 popup.js 就地提示「还没写进 Anki」。
-  final Future<QueuedOverwriteReply> Function(Map<String, String> fields)?
-  onQueueOverwrite;
-
-  /// TODO-1360 / BUG-2051：已制卡的词旁 ↗「在 Anki 中打开卡片」按钮回调。宿主把 Anki
-  /// 浏览器过滤到「Anki 认为 [expression] 已有的卡」（判据与画 ✓ 的查重同源，见
-  /// [BaseAnkiRepository.openWordInAnki]），并回传三态结局——弹窗按钮据此就地提示
-  /// 「没有找到已制的卡片」/「无法在 Anki 中打开」，不再由宿主 toast：app 外表面
-  /// 根本没有 Flutter toast 可用，提示只能画在按钮旁边，两条车道共用同一份文案。
-  /// 与 [onMinedCardAction]（点 ✓ 弹覆写·新增·查看操作单）解耦：本回调不改卡片。
-  /// null 时 popup 端点击是 no-op（按钮仅在已制卡时显示）。
-  final Future<AnkiOpenWordOutcome> Function(String expression, String reading)?
-  onOpenInAnki;
-
-  /// 「复制当前句」：popup 词条头的可选按钮（默认隐藏，见 `PopupHeaderButton.copySentence`）
-  /// 经 `copySentence` JS 处理器触发。popup 不知道当前句，由宿主按它自己的查词语境回传
-  /// （阅读器 / 有声书 / 视频的当前句）；空串 = 此刻没有可复制的句子。null = 这个表面
-  /// 接不出当前句，门控 `window.__fushiCopySentenceHost` 为假，按钮不渲染。
-  final Future<String> Function()? onCopySentence;
-
-  /// 切换收藏：返回切换后的新状态（true=已收藏）。供弹窗「☆/★」按钮回调。
-  final Future<bool> Function(Map<String, String> fields)? onFavoriteEntry;
-
-  /// 查询某词条当前是否已收藏，用于按钮初始 ☆/★ 状态。
-  final Future<bool> Function(String expression, String reading)?
-  onFavoriteCheck;
-
-  /// TODO-270 F/G「查词窗口多句合一制卡」(乙方案)：把当前正查的这一句追加进会话级
-  /// 制卡草稿缓冲。popup 点「+句」按钮经 `appendSentence` JS 处理器触发本回调；宿主
-  /// 把当前句（+句子音频区间）推入草稿，并返回草稿现累积的句数（含本句）。返回值给
-  /// popup 更新「已攒 N 句」角标。非空才在 popup 渲染「+句」按钮（书籍/有声书启用；
-  /// 视频 E 后续复用同一入口）。
-  final Future<int> Function()? onAppendSentence;
-
-  /// TODO-393「上 N 句 / 下 N 句」上下文选择：popup 点「上 N 句 / 下 N 句」经
-  /// `setSentenceContext` JS 处理器触发本回调，[prevCount]/[nextCount] 是当前句之前/
-  /// 之后想纳入制卡的句数。宿主解析出那些上下文句（+各自音频区间）**整体替换**草稿，
-  /// 返回上下文句总数（上 N + 下 N），供 popup 更新角标。非空才在 popup 渲染上下文
-  /// 选择器（与 [onAppendSentence] 同生命周期；reader/视频启用）。
-  final Future<int> Function(int prevCount, int nextCount)?
-  onSetSentenceContext;
-
-  /// TODO-382「+句」可撤销：popup 点「清空已加句子」经 `clearSentenceDraft` JS
-  /// 处理器触发本回调，宿主清空草稿并回传清空后句数（恒 0），popup 据此把所有「+句」
-  /// 角标归零。非空才在 popup 渲染清空入口（与 [onAppendSentence] 同生命周期）。
-  final Future<int> Function()? onClearSentenceDraft;
-
-  /// 「高级制卡」：popup 里点某词条的「高级制卡」按钮经 `openAdvancedMining` JS 处理器
-  /// 触发本回调，宿主弹 **app 原生顶层对话框**（`showAdvancedMiningDialog`，不画在弹窗
-  /// WebView 内——BUG-763/766 的教训）。确认后宿主经
-  /// [DictionaryPopupWebViewState.mineEntryByIndex] 带上覆盖项回点该词条的「+」。
-  /// 非空才在 popup 渲染这颗按钮（经 `window.advancedMiningEnabled`）；宿主只在制卡
-  /// 模块开着时接线。参数语义见 [OpenAdvancedMiningCallback]。
-  final OpenAdvancedMiningCallback? onOpenAdvancedMining;
-
-  /// 跨应用语音缓存（拍板 design-cross-app-audio-trim-ui）：应用外查词那一刻落下的最近一段
-  /// 其他 app 声音（Android `:popup` 查词窗）。非空 = 本表面可能有句子音频可调：注入
-  /// `window.__fushiCrossAppAudioHost = true`，popup.js 问 `crossAppAudioAvailable` 后在
-  /// 「+」旁渲染「调整句子音频」，面板经 `crossAppAudioPreview` 取波形与试听音频。
-  /// app 内表面为 null（不渲染、不发探测）。
-  final Future<CrossAppAudioSnapshot?>? crossAppAudio;
-
   /// 反馈 uEnwXmBIR0：应用外查词表面（Android `:popup` 查词窗）在「+」旁给「编辑例句后
   /// 制卡」（注入 `window.__fushiPreMineSentenceEdit = true`）。点了回点同一颗「+」、
-  /// payload 带「先编辑例句」标记，宿主的 [onMineEntry] 据此先弹编辑框
+  /// payload 带「先编辑例句」标记，宿主的 [PopupMiningBridge.onMineEntry] 据此先弹编辑框
   /// （`applyPreMineSentenceEdit`）。app 内表面为 false（不渲染）。
   final bool preMineSentenceEdit;
-  final VoidCallback? onScrolledToBottom;
-
-  /// 正文是否已离开顶部（scrollTop > 0）。宿主据此给顶栏铺 M3「scrolled-under」底色，
-  /// 取代顶栏与正文之间那条常驻硬分隔线。只在跨过 0 时回调一次。
-  final ValueChanged<bool>? onScrolledUnderChanged;
-
-  /// BUG-3064：把正文（WebView 文档）的纵向滚动以 Flutter [ScrollNotification]
-  /// 冒泡给宿主树。WebView 原生滚动不产生 Flutter 滚动通知，首页外壳的底栏
-  /// 随下滑收起 / 大标题收起都靠通知驱动；首页查词结果卡打开它，与库页
-  /// ListView 走同一台状态机（[WebViewScrollNotificationBridge]）。
-  final bool forwardScrollToHost;
-  final VoidCallback? onTopPullReleased;
-
-  /// Fired after the popup content finishes rendering (the `popupRendered` JS
-  /// handler). Used by the reader to hand the char-level cursor to this popup.
-  final VoidCallback? onRendered;
-
-  /// `popupRendered` 同步带回的 DOM 内容高度与 WebView 当前视口高度。
-  ///
-  /// BUG-1651 单位铁律：两个值都是 **host CSS px**。popup.js 侧的
-  /// `__fushiReportedContentHeight()` 已把容器 `scrollHeight`（未乘 CSS `zoom` 的
-  /// layout px）乘回当前 zoom；`viewportHeight` 来自 `window.innerHeight`（不随元素
-  /// zoom 变）或 Flutter 平台视图的布局高度，本就是 host CSS px。消费方
-  /// （[resolveAutoFitPopupHeight]）直接作差，不得再乘任何缩放。
-  final void Function(double contentHeight, double viewportHeight)?
-  onContentMetrics;
-
-  /// TODO-058 fail-safe：主框架加载失败（`onReceivedError`）时触发。挂起到
-  /// `popupRendered` 才显示的冷层若加载失败，`popupRendered` 永不会发；宿主据此
-  /// 立即把该层翻可见（加载失败也显示空壳，至少不卡死「点查词什么都不出」）。
-  final VoidCallback? onRenderError;
-
-  /// 弹窗内要交回宿主的输入集合（键盘 token + 鼠标按钮），由宿主从快捷键注册表
-  /// 实时导出（见 [dictionaryPopupInputSpecFor]）。
-  ///
-  /// 弹窗是纯原生 WebView：指针一落在它上面，键盘与鼠标事件就只存在于弹窗 DOM 里，
-  /// 宿主的 Flutter `Focus` / `Listener` 全部收不到。点词后弹窗恰好贴在光标旁，所以
-  /// 这是常态——「关闭词典」的鼠标键与快捷键失灵都源于此（BUG-1071 复诉）。
-  ///
-  /// 空 spec（默认）= 不拦任何输入，与本桥存在前的行为一致。
-  final DictionaryPopupInputSpec inputSpec;
-
-  /// [inputSpec] 命中时弹窗回传的 token（键盘 `Ctrl+KeyD` / 鼠标 `Mouse3`）。
-  /// 宿主用 [resolveDictionaryPopupInputToken] 解析成动作后执行，与键盘路径共用同一
-  /// 个 `resolve*`，保证改键对两条路径同时生效。
-  final ValueChanged<String>? onHostInputToken;
 
   /// TODO-1152：内容渲染完成（`popupRendered`）后是否补一次「表面重绘 nudge」。
   /// 仅用于把 WebView 撑满一块固定大区域（如 in-app 查词页的结果区，[Expanded] 全高）
@@ -733,7 +975,7 @@ class DictionaryPopupWebViewState
     with WidgetsBindingObserver, StateResourceScope<DictionaryPopupWebView> {
   InAppWebViewController? _controller;
 
-  /// BUG-3064：正文滚动 → Flutter 滚动通知（[DictionaryPopupWebView.forwardScrollToHost]）。
+  /// BUG-3064：正文滚动 → Flutter 滚动通知（[PopupLayoutBridge.forwardScrollToHost]）。
   final WebViewScrollNotificationBridge _hostScrollBridge =
       WebViewScrollNotificationBridge();
 
@@ -750,7 +992,7 @@ class DictionaryPopupWebViewState
   ValueListenable<bool>? _tickerMode;
 
   bool get _ownsShortcuts =>
-      widget.shortcutRouting == DictionaryPopupShortcutRouting.webView;
+      widget.host.shortcutRouting == DictionaryPopupShortcutRouting.webView;
 
   void _syncOnStage() =>
       _onStage.value = (_tickerMode?.value ?? true) && widget.layerOnScreen;
@@ -880,6 +1122,8 @@ class DictionaryPopupWebViewState
     _lastSentInAppExtrasKey = null;
     _lastThemeVarsJs = null;
     _entriesPayload = null;
+    _lastSentArticle = null;
+    _lastSentBridgeJson = null;
   }
 
   // The plugin creates separate Dart wrappers for onWebViewCreated and load
@@ -906,7 +1150,7 @@ class DictionaryPopupWebViewState
         mounted &&
         _documentGeneration == generation &&
         identical(_controller?.platform, platform) &&
-        (widget.isSessionOnScreen?.call() ?? true);
+        (widget.host.mining?.isSessionOnScreen?.call() ?? true);
   }
 
   /// 制卡 / 覆写 / 已制卡动作三根桥共用的收尾：发起前记下弹窗身份，交给宿主，回包时
@@ -1367,7 +1611,8 @@ class DictionaryPopupWebViewState
   /// TODO-1353 复诉：步进本体抽成 `window.__fushiPopupZoomStep(dir)`——Ctrl+滚轮与
   /// 弹窗顶栏 A−/A+ 手动按钮（[zoomFontStep]，触屏没有 Ctrl+滚轮的唯一入口）共用同一
   /// 份夹紧 + 就地 zoom + 持久化路径，杜绝两处步进语义漂移。
-  static const String _zoomWheelJs = '''
+  static final String _zoomWheelJs =
+      '''
 (function(){
   if (window.__fushiZoomWheelInstalled) return;
   window.__fushiZoomWheelInstalled = true;
@@ -1386,7 +1631,7 @@ class DictionaryPopupWebViewState
     if (z > 8) z = 8;
     document.documentElement.style.zoom = z.toFixed(4);
     window.__fushiApplyPopupViewport?.();
-    try { window.flutter_inappwebview.callHandler('popupZoomFont', fs); } catch (err) {}
+    try { window.flutter_inappwebview.callHandler('${PopupBridge.popupZoomFont.wireName}', fs); } catch (err) {}
   };
   window.addEventListener('wheel', function(e){
     if (!e.ctrlKey) return;
@@ -1421,7 +1666,9 @@ class DictionaryPopupWebViewState
   /// （[DictionaryPopupShortcutRouting.webView]）时只交回弹窗自己四个动作的键——app 内
   /// popup.js 的键盘判定是关的，弹窗持焦时这些键只能经桥回到 Dart（BUG-5968）。
   DictionaryPopupInputSpec get _effectiveInputSpec {
-    if (widget.onHostInputToken != null) return widget.inputSpec;
+    if (widget.host.input case final PopupInputBridge input) {
+      return input.inputSpec;
+    }
     if (!_ownsShortcuts) return const DictionaryPopupInputSpec();
     return dictionaryPopupInputSpecFor(
       registry: ref.read(appProvider).shortcutRegistry,
@@ -1431,7 +1678,7 @@ class DictionaryPopupWebViewState
 
   /// 弹窗桥回传的 token：交给宿主；宿主没接且本层自己登记时交给弹窗覆盖层。
   void _onHostInputToken(String token) {
-    final ValueChanged<String>? sink = widget.onHostInputToken;
+    final ValueChanged<String>? sink = widget.host.input?.onHostInputToken;
     if (sink != null) {
       sink(token);
       return;
@@ -1458,10 +1705,43 @@ class DictionaryPopupWebViewState
     );
   }
 
+  /// 开 / 关总目录（全部词条 × 词典）：弹窗顶栏「目录」按钮、快捷键 popupToggleToc
+  /// （默认 T / 手柄 Select，经分派计划的弹窗覆盖层）与弹窗里词条头的目录按钮同一个入口
+  /// `window.fushiPopupToggleToc`。WebView 未就绪时 no-op。
+  @override
+  void toggleTableOfContents() {
+    _controller?.evaluateJavascript(
+      source: 'window.fushiPopupToggleToc && window.fushiPopupToggleToc();',
+    );
+  }
+
+  /// 打开内容内搜索（快捷键 popupOpenFind，默认 Ctrl/⌘+F）。搜索框在网页里，快捷键却
+  /// 是在 Flutter 持焦时按下的：`fushiPopupOpenFind` 只把 DOM 焦点放进输入框，系统焦点
+  /// 还在 Flutter 视图上，打的字落不进去。所以真打开了就再把键盘焦点交进本 WebView
+  /// （[moveKeyboardFocusIntoWebView]，等于用户点了一下弹窗，WebView 恢复到刚聚焦的
+  /// 输入框）。之后按键归网页：搜索框里的 Esc / Enter 由 popup.js 处理（搜索条开着时
+  /// 宿主键桥按 `__fushiPopupModalDepth` 让位），关掉搜索后宿主动作的键照旧经键桥回传。
+  /// 没有词条（打不开）时不挪焦点。WebView 未就绪时 no-op。
+  @override
+  Future<void> openFind() async {
+    final InAppWebViewController? controller = _controller;
+    if (controller == null) return;
+    final Object? opened = await controller.evaluateJavascript(
+      source:
+          'window.fushiPopupOpenFind'
+          ' ? window.fushiPopupOpenFind() === true : false',
+    );
+    if (!mounted || opened != true || !identical(controller, _controller)) {
+      return;
+    }
+    await moveKeyboardFocusIntoWebView(controller);
+  }
+
   /// 顶栏 scrolled-under 判据：正文纵向滚动位置是否离开顶部。捕获阶段监听覆盖内层滚动
   /// 容器（#entries-container 等）；只认纵向主滚动面，横向滚的义项表格不算。状态只在
   /// 翻转时回报一次，换词重渲染把滚动归零时自然翻回 false。
-  static const String _scrolledUnderJs = '''
+  static final String _scrolledUnderJs =
+      '''
 (function(){
   if(window.__fushiScrolledUnderInstalled) { window.__fushiScrolledUnderCheck && window.__fushiScrolledUnderCheck(); return; }
   window.__fushiScrolledUnderInstalled=true;
@@ -1478,7 +1758,7 @@ class DictionaryPopupWebViewState
     var under=top(e&&e.target)>0;
     if(under===last) return;
     last=under;
-    try{ window.flutter_inappwebview.callHandler('popupScrolledUnder', under); }catch(_){}
+    try{ window.flutter_inappwebview.callHandler('${PopupBridge.popupScrolledUnder.wireName}', under); }catch(_){}
   }
   window.__fushiScrolledUnderCheck=function(){ check(null); };
   window.addEventListener('scroll',check,{capture:true,passive:true});
@@ -1486,7 +1766,8 @@ class DictionaryPopupWebViewState
 })();
 ''';
 
-  static const String _scrollCheckJs = '''
+  static final String _scrollCheckJs =
+      '''
 (function(){
   if(!window.__fushiScrollInstalled){
     window.__fushiScrollInstalled=true;
@@ -1499,7 +1780,7 @@ class DictionaryPopupWebViewState
       var ch=window.innerHeight;
       if(sh>0&&sh-st-ch<200){
         t=now;
-        window.flutter_inappwebview.callHandler('scrolledToBottom');
+        window.flutter_inappwebview.callHandler('${PopupBridge.scrolledToBottom.wireName}');
       }
     }
     window.__fushiScrollCheck=check;
@@ -1843,6 +2124,20 @@ JSON.stringify((function(){
   }
 
   /// 手柄右摇杆：连续滚动弹窗内容 [dy] CSS 像素（正=向下）。
+  /// 弹窗动作统一执行体 `fushiPopupRunAction(actionId)`（与 popup.js 的键盘 / 滚轮监听、
+  /// app 外宿主的手柄转发同一个）：目录菜单开着时上 / 下一个词条改为在菜单里移动、搜索条
+  /// 开着时改为跳上 / 下一处命中，都在这一处判定。返回动作是否真的执行了。
+  @override
+  Future<bool> runPopupAction(String actionId) async {
+    final Object? raw = await _controller?.evaluateJavascript(
+      source:
+          'window.fushiPopupRunAction'
+          ' ? window.fushiPopupRunAction(${jsonEncode(actionId)}) === true'
+          ' : false',
+    );
+    return raw == true;
+  }
+
   @override
   Future<void> scrollContentBy(double dy) async {
     await _controller?.evaluateJavascript(
@@ -2093,7 +2388,7 @@ JSON.stringify((function(){
   );
 
   /// 当前推给 WebView 的结果是否就是 [result] 且已经渲染完一遍（收到了它那一轮的
-  /// `popupRendered`）。宿主据此确认 [onRendered] 报的是哪份结果，不把旧结果的迟到
+  /// `popupRendered`）。宿主据此确认 [PopupLayoutBridge.onRendered] 报的是哪份结果，不把旧结果的迟到
   /// 复报当成新结果画好了。
   bool hasRenderedResult(DictionarySearchResult result) =>
       identical(_lastRenderedResult, result);
@@ -2265,7 +2560,7 @@ JSON.stringify((function(){
   };
   var report = function (ok, why) {
     try {
-      window.flutter_inappwebview.callHandler('wordAudioPlayed', $token, ok === true,
+      window.flutter_inappwebview.callHandler('${PopupBridge.wordAudioPlayed.wireName}', $token, ok === true,
           String(why == null ? reason() : why));
     } catch (_) { /* bridge gone: Dart side times out and falls back */ }
   };
@@ -2303,11 +2598,45 @@ JSON.stringify((function(){
   // disposed ("WindowsInAppWebViewController was used after being disposed").
   // Let the widget own the controller lifecycle on every platform.
 
+  /// 渲染后安装滚动钩子。结果不变而宿主新增能力时，只补装新需要的钩子。
+  String _scrollHooksJs({AppPopupBridgeHost? previous}) {
+    bool install(PopupBridge bridge) =>
+        widget.host.supports(bridge) && previous?.supports(bridge) != true;
+    return <String>[
+      if (install(PopupBridge.scrolledToBottom)) _scrollCheckJs,
+      if (install(PopupBridge.popupScrolledUnder)) _scrolledUnderJs,
+      if (install(PopupBridge.popupHostScroll)) kWebViewHostScrollReportJs,
+    ].join('\n');
+  }
+
+  /// 只有能力集合改变才重新下发，宿主在 build 中重建的闭包不影响能力。
+  /// 输入与布局独立同步；尤其不能因翻页后撤掉触底回调而丢失滚动位。
+  bool _syncBridgeCapabilities(AppPopupBridgeHost previous) {
+    final AppPopupBridgeHost host = widget.host;
+    if (!_ready || identical(previous, host)) return false;
+    bool changed = false;
+    bool rebuildButtons = false;
+    for (final PopupBridge bridge in PopupBridge.values) {
+      if (previous.supports(bridge) == host.supports(bridge)) continue;
+      changed = true;
+      if (bridge.group != PopupBridgeGroup.layout &&
+          bridge.group != PopupBridgeGroup.input) {
+        rebuildButtons = true;
+        break;
+      }
+    }
+    if (changed) {
+      _controller!.evaluateJavascript(source: popupBridgeCapsScript(host));
+    }
+    return rebuildButtons;
+  }
+
   @override
   void didUpdateWidget(DictionaryPopupWebView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.result != widget.result) {
-      _pushResults();
+    final bool rebuildButtons = _syncBridgeCapabilities(oldWidget.host);
+    if (rebuildButtons || oldWidget.result != widget.result) {
+      _pushResults(forceFull: rebuildButtons);
     } else if (widget.lookupSession != _lastPushedSession &&
         !identical(widget.result, kPopupSearchingPlaceholderResult)) {
       // 同一个结果对象、新的查词会话（本地缓存命中时同词再查拿回同一实例，宿主在同一帧
@@ -2320,25 +2649,58 @@ JSON.stringify((function(){
       // 停驻 / 结果前被关掉时翻 false。只比结果身份会漏掉这两次，页面要么收不到
       // 「真的在查」，要么停驻后加载动画一直转。占位渲染很轻（空盒子），全量推即可。
       _pushResults();
+    } else if (_ready &&
+        !identical(oldWidget.host.layout, widget.host.layout)) {
+      final String hooks = _scrollHooksJs(previous: oldWidget.host);
+      if (hooks.isNotEmpty) _controller!.evaluateJavascript(source: hooks);
     }
     // TODO-869：独立比较，不搭 result 便车——子弹窗增减时 result 可能没变（卡片内容
     // 不变），但 hasChildPopup 翻转必须重新注入，否则父窗点卡片关不掉刚 push 的子窗。
     if (oldWidget.hasChildPopup != widget.hasChildPopup) {
       _setHasChildPopupJs(widget.hasChildPopup);
     }
-    if (oldWidget.visibleViewportHeight != widget.visibleViewportHeight) {
+    if (oldWidget.visibleViewportHeight != widget.visibleViewportHeight ||
+        (!oldWidget.host.supports(PopupBridge.popupContentResized) &&
+            widget.host.supports(PopupBridge.popupContentResized))) {
       _setVisibleViewportHeightJs(widget.visibleViewportHeight);
     }
+    // 整条阅读：竖排变了，沙箱文档按它生成，整条重渲染；只改字号就只改 CSS 变量。
+    final DictionaryArticlePresentation? article = widget.article;
+    if (article != null &&
+        article != _lastSentArticle &&
+        _lastSentArticle != null) {
+      if (article.vertical != _lastSentArticle!.vertical ||
+          article.dictionary != _lastSentArticle!.dictionary) {
+        _pushResults();
+      } else if (_controller != null && _ready) {
+        _lastSentArticle = article;
+        _controller!.evaluateJavascript(
+          source:
+              'window.__fushiSetArticle && '
+              'window.__fushiSetArticle(${jsonEncode(article.toJson())});',
+        );
+      }
+    }
+    if (oldWidget.host.browse?.links != widget.host.browse?.links &&
+        jsonEncode(widget.host.browse?.links.toJson()) != _lastSentBridgeJson &&
+        _controller != null &&
+        _ready) {
+      final String bridgeJson = jsonEncode(widget.host.browse?.links.toJson());
+      _lastSentBridgeJson = bridgeJson;
+      _controller!.evaluateJavascript(
+        source:
+            'window.__fushiSetBrowseBridge && '
+            'window.__fushiSetBrowseBridge($bridgeJson);',
+      );
+    }
     if (oldWidget.layerOnScreen != widget.layerOnScreen) _syncOnStage();
-    if (oldWidget.shortcutRouting != widget.shortcutRouting) {
+    if (oldWidget.host.shortcutRouting != widget.host.shortcutRouting) {
       _syncOwnRegistration();
     }
     // 键表随用户改键而变，故比较 spec 本身而不是「回调有没有」——只比回调会让改键
     // 在弹窗持焦时不生效（BUG-1071 复诉的一半）。
-    if ((oldWidget.onHostInputToken == null) !=
-            (widget.onHostInputToken == null) ||
-        oldWidget.inputSpec != widget.inputSpec ||
-        oldWidget.shortcutRouting != widget.shortcutRouting) {
+    if (oldWidget.host.input?.inputSpec != widget.host.input?.inputSpec ||
+        oldWidget.host.shortcutRouting != widget.host.shortcutRouting) {
       _setHostInputBridge();
     }
   }
@@ -2419,7 +2781,7 @@ JSON.stringify((function(){
         mineShortcutAction: widget.mineShortcutAction,
         sentenceDraftEnabled:
             kSentenceContextPickerEnabled &&
-            widget.onSetSentenceContext != null,
+            widget.host.sentences?.onSetSentenceContext != null,
       ),
     );
   }
@@ -2434,12 +2796,52 @@ JSON.stringify((function(){
     );
   }
 
-  void _pushResults() {
+  /// 最近一次推送的整条阅读呈现（竖排变了要整条重渲染，字号变了只改 CSS 变量）。
+  DictionaryArticlePresentation? _lastSentArticle;
+
+  /// 最近一次下发的翻阅桥 JSON（变了才重发：重发会清掉已推的候选）。null = 本文档
+  /// 还没发过。
+  String? _lastSentBridgeJson;
+
+  /// 翻阅桥：查词结果渲染之后单独检索出的「本词典还有」候选（键 = 词头 + `\u0000` +
+  /// 词典真名，值 = `{rows: [键…], more: N}`）。
+  void setBrowseCandidates(Map<String, Object?> candidates) {
+    if (_controller == null || !_ready) return;
+    _controller!.evaluateJavascript(
+      source:
+          'window.__fushiSetBrowseCandidates && '
+          'window.__fushiSetBrowseCandidates(${jsonEncode(candidates)});',
+    );
+  }
+
+  /// 整条阅读：滚到正文里的锚点（`entry://X#id`）。
+  void scrollArticleToAnchor(String id) {
+    if (_controller == null || !_ready) return;
+    _controller!.evaluateJavascript(
+      source:
+          'window.__fushiArticleScrollTo && '
+          'window.__fushiArticleScrollTo(${jsonEncode(id)});',
+    );
+  }
+
+  /// 整条阅读：翻一页（[forward] 往后读；竖排是向左）。
+  void articlePage({required bool forward}) {
+    if (_controller == null || !_ready) return;
+    _controller!.evaluateJavascript(
+      source:
+          'window.__fushiArticlePage && '
+          'window.__fushiArticlePage(${forward ? 1 : -1});',
+    );
+  }
+
+  void _pushResults({bool forceFull = false}) {
     if (_controller == null || !_ready) {
       _refreshWhenReady = true;
       return;
     }
     _refreshWhenReady = false;
+    // 同一结果更换按钮时，旧的 popupRendered 不能代替本轮重绘的回执。
+    if (forceFull) _lastRenderedResult = null;
     // load-more 只可能发生在同一会话里；换会话（哪怕同词同结果）一律全量渲染、归零滚动。
     final bool sameSession = _lastPushedSession == widget.lookupSession;
     _lastPushedResult = widget.result;
@@ -2448,6 +2850,7 @@ JSON.stringify((function(){
 
     final int renderToken = ++_renderToken;
     final bool isLoadMore =
+        !forceFull &&
         sameSession &&
         _lastSearchTerm == widget.result.searchTerm &&
         widget.result.entries.length > _lastEntryCount;
@@ -2507,8 +2910,9 @@ JSON.stringify((function(){
     // （语言切换 → builder memo 键含 locale → 新 revision → 必然重发），另跟踪
     // 「高级制卡」回调有无（热槽 WebView 换宿主 / 制卡模块开关翻转时，旧的
     // window.advancedMiningEnabled 会跨渲染残留，必须随之重发）。原来每次查词都重发这 1-2KB。
-    final bool advancedMiningEnabled = widget.onOpenAdvancedMining != null;
-    final bool crossAppAudioHost = widget.crossAppAudio != null;
+    final bool advancedMiningEnabled =
+        widget.host.mining?.onOpenAdvancedMining != null;
+    final bool crossAppAudioHost = widget.host.crossAppAudio != null;
     final ({
       int revision,
       bool advancedMining,
@@ -2521,7 +2925,7 @@ JSON.stringify((function(){
       advancedMining: advancedMiningEnabled,
       crossAppAudio: crossAppAudioHost,
       preMineSentenceEdit: widget.preMineSentenceEdit,
-      copySentence: widget.onCopySentence != null,
+      copySentence: widget.host.sentences?.onCopySentence != null,
     );
     final bool extrasChanged = extrasKey != _lastSentInAppExtrasKey;
     if (extrasChanged) {
@@ -2532,7 +2936,7 @@ JSON.stringify((function(){
             advancedMiningEnabled: advancedMiningEnabled,
             crossAppAudioHost: crossAppAudioHost,
             preMineSentenceEdit: widget.preMineSentenceEdit,
-            copySentenceHost: widget.onCopySentence != null,
+            copySentenceHost: widget.host.sentences?.onCopySentence != null,
           )
         : '';
     final bool idle = identical(
@@ -2568,7 +2972,6 @@ JSON.stringify((function(){
     _lastThemeVarsJs = staticSettings.themeVarsJs;
     final bool popupInstantScroll = appModel.prefsRepo.popupInstantScroll;
 
-    final bool needsScrollCheck = widget.onScrolledToBottom != null;
     // 原地跳转回到历史页：渲染管线在内容够高 / 尾批完成时把滚动位恢复到该页离开时
     // 的位置（popup.js `__fushiApplyPendingScrollTop`）。其余全量渲染 0 = 不恢复。
     final double pendingScrollTop = widget.restoreScrollTop ?? 0;
@@ -2596,16 +2999,30 @@ JSON.stringify((function(){
         '''
       ${isLoadMore ? '' : kWebViewHostScrollDisarmJs}
       $beforeRenderJs
-      ${needsScrollCheck ? _scrollCheckJs : ""}
-      ${widget.onScrolledUnderChanged != null ? _scrolledUnderJs : ""}
-      ${widget.forwardScrollToHost ? kWebViewHostScrollReportJs : ""}
+      ${_scrollHooksJs()}
     ''';
+    // 词典翻阅的整条阅读：每次推送都重设（静态段重发会改回 expandedDictionaryNames，
+    // 这里随后补上；沙箱文档按它生成，必须在 renderPopup 之前）。
+    final DictionaryArticlePresentation? article = widget.article;
+    final String articleJs = article == null
+        ? ''
+        : 'window.__fushiSetArticle && '
+              'window.__fushiSetArticle(${jsonEncode(article.toJson())});';
+    _lastSentArticle = article;
+    final String bridgeJson = jsonEncode(widget.host.browse?.links.toJson());
+    final String bridgeJs = bridgeJson == _lastSentBridgeJson
+        ? ''
+        : 'window.__fushiSetBrowseBridge && '
+              'window.__fushiSetBrowseBridge($bridgeJson);';
+    _lastSentBridgeJson = bridgeJson;
     _controller!.evaluateJavascript(
       source:
           '''
       $staticSettingsJs
       $remoteStylesJs
       $inAppExtrasJs
+      $articleJs
+      $bridgeJs
       $entriesJs
       ${ReaderCaretScripts.instantScrollInvocation(popupInstantScroll)};
       window.__fushiRenderToken = $renderToken;
@@ -2659,13 +3076,15 @@ JSON.stringify((function(){
       window.i18nCtx = {
         advancedMining: ${jsonEncode(t.popup_advanced_mining_button)},
       };
-      // 跨应用语音缓存「调整句子音频」入口门控（见 [DictionaryPopupWebView.crossAppAudio]）。
+      // 跨应用语音缓存「调整句子音频」入口门控（见 [AppPopupBridgeHost.crossAppAudio]）。
       window.__fushiCrossAppAudioHost = $crossAppAudioHost;
       // 反馈 uEnwXmBIR0：「编辑例句后制卡」入口门控（见 [DictionaryPopupWebView.preMineSentenceEdit]）。
       window.__fushiPreMineSentenceEdit = $preMineSentenceEdit;
-      // 「复制当前句」入口门控（见 [DictionaryPopupWebView.onCopySentence]）：宿主接得出
+      // 「复制当前句」入口门控（见 [PopupSentenceBridge.onCopySentence]）：宿主接得出
       // 当前句才为真；是否露出还要看用户在「查词弹窗按钮」排布里有没有打开它。
       window.__fushiCopySentenceHost = $copySentenceHost;
+      // 目录黄点读原句（lookupSentence 处理器）的门控：同一个来源，接得出才问。
+      window.__fushiLookupSentenceHost = $copySentenceHost;
 ''';
   }
 
@@ -3025,7 +3444,7 @@ JSON.stringify((function(){
               // 改用穿透 iframe 的 [_selectedTextAcrossFrames]（否则「查词」项无效）。
               final String text = await _selectedTextAcrossFrames();
               if (text.isNotEmpty) {
-                widget.onTextSelected?.call(
+                widget.host.selection?.onTextSelected?.call(
                   text,
                   Rect.zero,
                   const <FushiRubySpan>[],
@@ -3180,1108 +3599,14 @@ JSON.stringify((function(){
         _menuDismiss.attach(controller);
         _invalidatePopupDocument();
 
-        // TODO-1392：查词弹窗 JS 渲染路径（renderPopup / __fushiContainer 等）抛异常，此前
-        // 只 console.error → onConsoleMessage → debugPrint（永不进错误日志），uncaught 更彻底
-        // 静默（popup.js 此前无 window.onerror）。BUG-706 那类 __fushiRoot 命名冲突致 renderPopup
-        // TypeError 中止渲染时，用户看到「弹窗空白 + 错误日志为空」无从排查。popup.js 顶层现装
-        // 全局 window.onerror / unhandledrejection + 渲染 catch，经此桥把 {source,message,stack}
-        // 回传，落 ErrorLogService（错误日志页可见）。四查词表面（书内 / 视频 / 首页 / app 外悬浮）
-        // 共用本 WebView，一处接通全覆盖。
-        // 词典自带资源的取回通道（dict-media.js 的 fetchDictAsset / 沙箱媒体内联）：
-        // 脚本源码与词典媒体字节都由 [dictAssetBridgeReply] 一个出口回答，应用外查词窗
-        // 的同名桥（overlay_bridge_handlers）走同一个函数。
-        controller.addJavaScriptHandler(
-          handlerName: 'getDictAsset',
-          callback: (args) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.getDictAsset',
-              null,
-              ErrorLogService.instance,
-              () => dictAssetBridgeReply(
-                args.isNotEmpty ? args.first : null,
-                resources: mounted ? widget.resourceSource : null,
-              ),
-            );
-          },
-        );
-
-        // 词典自带脚本的 localStorage（拍板台 c3n-b6Qmjg）：沙箱里的垫片经父页面把初值请求
-        // 与写入交到这里，[dictStorageBridgeReply] 按词典名分区落盘。应用外查词窗的同名桥
-        // （overlay_bridge_handlers）走同一个函数。
-        controller.addJavaScriptHandler(
-          handlerName: 'dictStorage',
-          callback: (args) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.dictStorage',
-              null,
-              ErrorLogService.instance,
-              () => dictStorageBridgeReply(args.isNotEmpty ? args.first : null),
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'reportJsError',
-          callback: (args) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.reportJsError',
-              null,
-              ErrorLogService.instance,
-              () {
-                logPopupJsError(ErrorLogService.instance, args);
-                return null;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: kDictionaryPopupInputHandler,
-          callback: (args) {
-            final Object? value = args.isEmpty ? null : args.first;
-            if (value is String) _onHostInputToken(value);
-            return null;
-          },
-        );
-
-        // BUG-1093：单词音频真实播放结果回传（见 playWordAudioUrl）。args =
-        // [token, ok]；未知/迟到的 token 直接丢弃（Dart 侧已超时走了兜底）。
-        controller.addJavaScriptHandler(
-          handlerName: 'wordAudioPlayed',
-          callback: (args) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.wordAudioPlayed',
-              null,
-              ErrorLogService.instance,
-              () {
-                final int? token = args.isNotEmpty
-                    ? (args[0] as num?)?.toInt()
-                    : null;
-                final bool ok = args.length > 1 && args[1] == true;
-                // BUG-1204：失败原因（args[2]）记进诊断日志——首播失败到底是 autoplay
-                // 拦截还是解码失败，决定了修法，不能再只留一个 false。成功不记。
-                if (!ok) {
-                  final String reason = (args.length > 2 ? '${args[2]}' : '')
-                      .trim();
-                  ErrorLogService.instance.logDiagnostic(
-                    'DictPopupWebview.wordAudioPlayed',
-                    'WebView 播放失败 token=$token '
-                        'reason=${reason.isEmpty ? 'unreported' : reason}',
-                  );
-                }
-                if (token != null) {
-                  final Completer<bool>? pending = _pendingWordAudioPlays
-                      .remove(token);
-                  if (pending != null && !pending.isCompleted) {
-                    pending.complete(ok);
-                  }
-                }
-                return null;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'tapOutside',
-          callback: (_) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.tapOutside',
-              null,
-              ErrorLogService.instance,
-              () {
-                widget.onTapOutside?.call();
-                return null;
-              },
-            );
-          },
-        );
-
-        // TODO-1353: Ctrl+滚轮缩放回传的新词典字号 → 夹紧后持久化到 dictionaryFontSize。
-        // JS 侧已就地改了 zoom（即时反馈），这里落 DB 让缩放跨弹窗 / 重开后记住。
-        // setDictionaryFontSize 走 preferences（notifyListeners），下次 buildPopupSettingsJs
-        // 注入的 zoom 与 __fushiPopupFontSize 即为新值，四端（书内 / 首页 / 视频 / 外部
-        // 悬浮）共用同一 WebView 均生效。
-        controller.addJavaScriptHandler(
-          handlerName: 'popupZoomFont',
-          callback: (args) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.popupZoomFont',
-              null,
-              ErrorLogService.instance,
-              () {
-                final Object? raw = args.isNotEmpty ? args[0] : null;
-                final double? fs = raw is num
-                    ? raw.toDouble()
-                    : double.tryParse(raw?.toString() ?? '');
-                if (fs == null) return null;
-                ref
-                    .read(preferencesRepositoryProvider)
-                    .setDictionaryFontSize(clampPopupZoomFontSize(fs));
-                return null;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'scrolledToBottom',
-          callback: (_) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.scrolledToBottom',
-              null,
-              ErrorLogService.instance,
-              () {
-                widget.onScrolledToBottom?.call();
-                return null;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'popupScrolledUnder',
-          callback: (args) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.popupScrolledUnder',
-              null,
-              ErrorLogService.instance,
-              () {
-                widget.onScrolledUnderChanged?.call(
-                  args.isNotEmpty && args.first == true,
-                );
-                return null;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'popupHostScroll',
-          callback: (args) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.popupHostScroll',
-              null,
-              ErrorLogService.instance,
-              () {
-                if (!widget.forwardScrollToHost || !mounted) return null;
-                final WebViewScrollSample? sample = WebViewScrollSample.fromJs(
-                  args.isEmpty ? null : args.first,
-                );
-                if (sample != null) _hostScrollBridge.dispatch(context, sample);
-                return null;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'popupSelectionChanged',
-          callback: (_) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.popupSelectionChanged',
-              null,
-              ErrorLogService.instance,
-              () {
-                if (mounted) {
-                  const PopupSelectionChangedNotification().dispatch(context);
-                }
-                return null;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'topPullReleased',
-          callback: (_) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.topPullReleased',
-              null,
-              ErrorLogService.instance,
-              () {
-                widget.onTopPullReleased?.call();
-                return null;
-              },
-            );
-          },
-        );
-
-        // BUG-2734：裁剪模式下内容在两次渲染之间变高的复报（见 popup.js
-        // __fushiObserveContentResize）。只更新外壳高度，不碰渲染 token / reveal。
-        controller.addJavaScriptHandler(
-          handlerName: 'popupContentResized',
-          callback: (args) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.popupContentResized',
-              null,
-              ErrorLogService.instance,
-              () {
-                if (!_ready || !_isCurrentPopupController(controller)) {
-                  return null;
-                }
-                final Object? rawContent = args.isNotEmpty ? args[0] : null;
-                final double? contentHeight = rawContent is num
-                    ? rawContent.toDouble()
-                    : double.tryParse(rawContent?.toString() ?? '');
-                final Object? rawViewport = args.length > 1 ? args[1] : null;
-                final RenderObject? renderObject = context.findRenderObject();
-                final double? viewportHeight = resolvePopupViewportHeight(
-                  reportedHeight: rawViewport is num
-                      ? rawViewport.toDouble()
-                      : double.tryParse(rawViewport?.toString() ?? ''),
-                  layoutHeight:
-                      renderObject is RenderBox &&
-                          renderObject.attached &&
-                          renderObject.hasSize
-                      ? renderObject.size.height
-                      : null,
-                );
-                if (contentHeight != null &&
-                    viewportHeight != null &&
-                    !_pushedPlaceholder) {
-                  widget.onContentMetrics?.call(contentHeight, viewportHeight);
-                }
-                return null;
-              },
-            );
-          },
-        );
-
-        // P1-B：拦截投递的词条 JSON 取不回来（平台 / 文档 origin 不放行）。本 WebView
-        // 停用拦截投递、记错误日志（不静默），并用字面量重推当前结果——用户看到的仍是
-        // 这次查词的结果，只是慢一档。旧令牌的失败不理（已被更新的推送取代）。
-        controller.addJavaScriptHandler(
-          handlerName: 'popupEntriesFetchFailed',
-          callback: (args) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.popupEntriesFetchFailed',
-              null,
-              ErrorLogService.instance,
-              () {
-                if (!_ready || !_isCurrentPopupController(controller)) {
-                  return null;
-                }
-                final Object? rawToken = args.isNotEmpty ? args[0] : null;
-                final int? token = rawToken is num
-                    ? rawToken.toInt()
-                    : int.tryParse(rawToken?.toString() ?? '');
-                if (token != _renderToken) return null;
-                final String reason = args.length > 1
-                    ? (args[1]?.toString() ?? '')
-                    : '';
-                _entriesFetchUnavailable = true;
-                _entriesPayload = null;
-                ErrorLogService.instance.log(
-                  'DictPopupWebview.popupEntriesFetch',
-                  'entries fetch failed, falling back to inline literal: '
-                      '$reason',
-                );
-                _pushResults();
-                return null;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'popupRendered',
-          callback: (args) {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.popupRendered',
-              null,
-              ErrorLogService.instance,
-              () {
-                if (!_ready || !_isCurrentPopupController(controller)) {
-                  return null;
-                }
-                final Object? rawToken = args.length > 1 ? args[1] : null;
-                final int? token = rawToken is num
-                    ? rawToken.toInt()
-                    : int.tryParse(rawToken?.toString() ?? '');
-                if (token != null && token != _renderToken) {
-                  // 作废的渲染信号（这一批结果已被更新的一次推送取代）。记一行：
-                  // 「渲染了两遍」本身就是一种可感知的慢，且会让第一遍的 reveal 空等。
-                  videoDiag(
-                    VideoDiagCategory.popup,
-                    VideoDiagLevel.v,
-                    'popupRendered stale token=$token current=$_renderToken',
-                  );
-                  return null;
-                }
-                // 诊断（2026-09-22）：JS 侧 renderPopup() 画完的时刻。push → rendered
-                // 这一段是 WebView 内部的真实渲染耗时，与 Dart 侧注入耗时分开计。
-                LookupPerfTrace.current?.mark('rendered');
-                final double? contentHeight =
-                    (args.isNotEmpty ? args[0] : null) is num
-                    ? (args[0] as num).toDouble()
-                    : double.tryParse(
-                        (args.isNotEmpty ? args[0] : null)?.toString() ?? '',
-                      );
-                final Object? rawViewport = args.length > 2 ? args[2] : null;
-                final double? reportedViewportHeight = rawViewport is num
-                    ? rawViewport.toDouble()
-                    : double.tryParse(rawViewport?.toString() ?? '');
-                final RenderObject? renderObject = context.findRenderObject();
-                final double? viewportHeight = resolvePopupViewportHeight(
-                  reportedHeight: reportedViewportHeight,
-                  layoutHeight:
-                      renderObject is RenderBox &&
-                          renderObject.attached &&
-                          renderObject.hasSize
-                      ? renderObject.size.height
-                      : null,
-                );
-                if (contentHeight != null &&
-                    viewportHeight != null &&
-                    !_pushedPlaceholder) {
-                  widget.onContentMetrics?.call(contentHeight, viewportHeight);
-                }
-                // 记录「当前已推结果渲染完成」，供 refreshCurrentResult 去重判定
-                // （识别渲染信号早于宿主盖板架起的竞态）。
-                _lastRenderedResult = _lastPushedResult;
-                _lastRenderedPending = _lastPushedPending;
-                _lastRenderedSession = _lastPushedSession;
-                widget.onRendered?.call();
-                // TODO-1152：全高填充宿主（in-app 查词结果区）渲染完成后补一次表面
-                // 重绘 nudge，逼 Windows WebView2/WGC 捕获完整视口，消除下半屏黑。
-                if (widget.nudgeSurfaceOnRender) _nudgeSurfaceRepaint();
-                return null;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'mineEntry',
-          callback: (args) async {
-            // BUG-293: the mine/update bridge handlers MUST always return a
-            // MinePopupResult JSON and never let an exception escape into the
-            // native inappwebview JS-handler bridge. An override
-            // (e.g. VideoFushiPage._mineVideoCard) or writeDictionaryMediaCache
-            // can throw during the re-mine media-capture path (ffmpeg / window
-            // screenshot / WebView2 frame); an unhandled exception crossing the
-            // Dart->native JS-handler boundary takes the whole process down
-            // (crash). Honour the same "return, never throw" contract BUG-077
-            // established for the repository layer and surface the cause
-            // (BUG-089) instead of crashing.
-            try {
-              if (args.isNotEmpty &&
-                  args[0] is Map &&
-                  widget.onMineEntry != null) {
-                // 「高级制卡」往返的覆盖项在这里同步并进 fields（解析后、交宿主前，
-                // 不隔 await），普通点「+」时原样不动。
-                final fields = _withConfirmMineOverrides(
-                  Map<String, String>.from(
-                    (args[0] as Map).map(
-                      (k, v) => MapEntry(k.toString(), v.toString()),
-                    ),
-                  ),
-                );
-                // 落盘词典媒体（gaiji）字节供 repo 嵌进卡片；必须在 onMineEntry
-                // （->repo.mineEntry 读缓存）之前完成。空/无媒体时内部直接返回。
-                // 结果来自别的设备时清单留空（本机没有那部词典，卡由那台设备落地）。
-                await writeDictionaryMediaCache(
-                  _dictionaryMediaForLocalMining(fields),
-                );
-                // BUG-2634：Dart 的 async 函数同步执行到首个 await，所以这一行返回
-                // 时宿主已经跑完它的同步前缀。**只有担保「草稿在首个 await 之前读完」
-                // 的宿主**（`releaseWhenPayloadConsumed`）才据此提前关窗；不担保的
-                // （阅读器经制卡串行队列入队）在内部降级成「只解除超时」。
-                // TODO-270 D：回传结构化结果（ankiConnect + noteId）给 popup.js，
-                // 让它把刚制的这张标记为「最新可改」第三态。失败原因经
-                // MineFailureNotice 恰好说一次（弹窗已不在就改由宿主 toast）。
-                return await _runMineBridge(
-                  () => widget.onMineEntry!(fields),
-                  afterHostEntered: _markConfirmMinePayloadConsumed,
-                );
-              }
-            } on NativeLibraryUnavailableError {
-              rethrow;
-            } catch (e, stack) {
-              ErrorLogService.instance.log(
-                'DictPopupWebview.mineEntry',
-                e,
-                stack,
-              );
-            }
-            return const MinePopupResult().toJson();
-          },
-        );
-
-        // BUG-3652 续：失败回包到达时发起制卡的按钮已被重渲染摘掉（同一层换了词 /
-        // 原地跳转 / 热槽复用），popup.js 不画提示，回这条桥让宿主 toast 一次。
-        controller.addJavaScriptHandler(
-          handlerName: 'mineFailureUnseen',
-          callback: (args) {
-            try {
-              MineFailureNotice.reportUnseen(args.isNotEmpty ? args[0] : null);
-            } catch (e, stack) {
-              ErrorLogService.instance.log(
-                'DictPopupWebview.mineFailureUnseen',
-                e,
-                stack,
-              );
-            }
-            return null;
-          },
-        );
-
-        // TODO-1007/1008：点 ✓（卡已存在）时 popup.js 调本处理器（带当前词条制卡
-        // payload）。宿主据 expression/reading 反查全部命中卡并弹操作选择（覆写指定
-        // 张 / 新增重复卡 / 查看·在 Anki 中打开），执行后回 MinePopupResult 刷新 ✓。
-        // 与 mineEntry 同样：先落盘词典媒体字节（覆写/新增都要嵌外字），自带 try/catch
-        // 永不让异常穿过原生桥（BUG-293），返回结构化结果。
-        controller.addJavaScriptHandler(
-          handlerName: 'minedCardAction',
-          callback: (args) async {
-            try {
-              if (args.isNotEmpty &&
-                  args[0] is Map &&
-                  widget.onMinedCardAction != null) {
-                // 覆盖项并进这份 fields：宿主的 mineNew / overwrite 两条分支都从它
-                // 出发，用户在操作单里选哪条都带着本次的调整。
-                final fields = _withConfirmMineOverrides(
-                  Map<String, String>.from(
-                    (args[0] as Map).map(
-                      (k, v) => MapEntry(k.toString(), v.toString()),
-                    ),
-                  ),
-                );
-                // 结果来自别的设备时清单留空（本机没有那部词典，卡由那台设备落地）。
-                await writeDictionaryMediaCache(
-                  _dictionaryMediaForLocalMining(fields),
-                );
-                // BUG-2634 第二轮：这条路（这个词以前制过卡）会弹「覆写 / 新增重复
-                // / 取消」的模态操作单，**无限等用户做选择**，选完还要等整张卡落地。
-                // 所以这里只解除超时、**不**提前关窗：
-                //   * 不解除 → 45 秒计时盖住「等人」，超时后报的正是用户原话那句
-                //     「查词弹窗已经关掉了」，还会把用户正在用的操作单 pop 掉；
-                //   * 提前关窗 → 草稿是用户选完之后、在 mineNew / overwrite 里才被
-                //     读走的，关早了就会被弹窗关栈清掉（= 另一头的静默丢草稿）。
-                // 对话框在整条链路落地时关，这正是这条路该有的样子：用户本来就在
-                // 上面那张模态单里忙着。
-                _markConfirmMineHostEntered();
-                // 第二个参数是 popup.js 的手势意图（右键 / 长按 = 管理，必须弹选择单）。
-                final bool openChooser =
-                    args.length > 1 &&
-                    args[1] is Map &&
-                    (args[1] as Map)['openChooser'] == true;
-                return await _runMineBridge(
-                  () => widget.onMinedCardAction!(
-                    fields,
-                    openChooser: openChooser,
-                  ),
-                );
-              }
-            } on NativeLibraryUnavailableError {
-              rethrow;
-            } catch (e, stack) {
-              ErrorLogService.instance.log(
-                'DictPopupWebview.minedCardAction',
-                e,
-                stack,
-              );
-            }
-            return const MinePopupResult().toJson();
-          },
-        );
-
-        // BUG-3492：卡还在后台写入时的覆盖请求 → 宿主排队，落地后自动覆盖。与
-        // minedCardAction 同样带上「高级制卡」的覆盖项、先落盘词典媒体；永不让异常穿过
-        // 原生桥（BUG-293），也**绝不回 null**（Windows 原生桥对 null 答复曾直接崩，
-        // BUG-1918）——没接线的宿主回 accepted:false。
-        controller.addJavaScriptHandler(
-          handlerName: 'queueOverwrite',
-          callback: (args) async {
-            try {
-              if (args.isNotEmpty &&
-                  args[0] is Map &&
-                  widget.onQueueOverwrite != null) {
-                final fields = _withConfirmMineOverrides(
-                  Map<String, String>.from(
-                    (args[0] as Map).map(
-                      (k, v) => MapEntry(k.toString(), v.toString()),
-                    ),
-                  ),
-                );
-                await writeDictionaryMediaCache(
-                  _dictionaryMediaForLocalMining(fields),
-                );
-                // 宿主在首个 await 之前同步冻结覆盖要用的全部输入（区间 / 覆盖项 /
-                // 锁帧）。只有**收下了**才算读走 payload、允许对话框提前关：没收下时
-                // popup.js 会在同一次点击里接着走 minedCardAction（已落地）等正常
-                // 路径，那条桥还要读本次往返的覆盖项，提前关窗会把它们清掉。
-                _markConfirmMineHostEntered();
-                final QueuedOverwriteReply reply =
-                    await widget.onQueueOverwrite!(fields);
-                if (reply.accepted) _markConfirmMinePayloadConsumed();
-                return reply.toJson();
-              }
-            } on NativeLibraryUnavailableError {
-              rethrow;
-            } catch (e, stack) {
-              ErrorLogService.instance.log(
-                'DictPopupWebview.queueOverwrite',
-                e,
-                stack,
-              );
-            }
-            return const QueuedOverwriteReply().toJson();
-          },
-        );
-
-        // TODO-1360 / BUG-2051：已制卡的词旁 ↗「在 Anki 中打开卡片」按钮 → popup.js 调
-        // 本处理器（带 expression/reading）。宿主把 Anki 浏览器过滤到这个词已有的卡，
-        // 并回传三态结局名（'opened' / 'noMatch' / 'failed'），popup.js 据此就地提示。
-        // 自带 try/catch 永不让异常穿过原生桥（BUG-293）；异常与未接线一律回
-        // 'failed'——**绝不回 null**：null 是「这个宿主根本没接这根桥」的专用信号，
-        // popup.js 靠它区分「打不开」与「没人管」，两者混一起就又变回点了没反应。
-        controller.addJavaScriptHandler(
-          handlerName: 'openInAnki',
-          callback: (args) async {
-            try {
-              if (args.isNotEmpty &&
-                  args[0] is Map &&
-                  widget.onOpenInAnki != null) {
-                final data = args[0] as Map;
-                final expression = (data['expression'] ?? '').toString();
-                final reading = (data['reading'] ?? '').toString();
-                final AnkiOpenWordOutcome outcome = await widget.onOpenInAnki!(
-                  expression,
-                  reading,
-                );
-                if (outcome == AnkiOpenWordOutcome.failed) {
-                  // 反馈 6lORfLyhXd：「找到了卡却打不开」此前只在弹窗里提示一句、日志里
-                  // 什么都没有，反馈带回来的日志无从判断是哪一步、哪个后端。
-                  final String backend = ankiRepositoryChainLabel(
-                    ref.read(ankiRepositoryProvider),
-                  );
-                  ErrorLogService.instance.log(
-                    'DictPopupWebview.openInAnki',
-                    'openWordInAnki failed '
-                        '(backend: $backend, expression: $expression)',
-                    null,
-                  );
-                }
-                return outcome.name;
-              }
-            } on Exception catch (e, stack) {
-              ErrorLogService.instance.log(
-                'DictPopupWebview.openInAnki',
-                e,
-                stack,
-              );
-            }
-            return AnkiOpenWordOutcome.failed.name;
-          },
-        );
-
-        // 「复制当前句」：宿主回传本次查词所在的句子，写系统剪贴板并给 toast。与
-        // [_copySelectionToClipboard]（Ctrl+C 复制选区）共用同一条剪贴板 + toast 路径。
-        // 返回是否复制了东西；异常进日志、不穿过原生桥（BUG-293）。
-        controller.addJavaScriptHandler(
-          handlerName: 'copySentence',
-          callback: (args) async {
-            try {
-              final Future<String> Function()? resolve = widget.onCopySentence;
-              if (resolve == null) return false;
-              final String sentence = (await resolve()).trim();
-              if (!mounted) return false;
-              if (sentence.isEmpty) {
-                FushiToast.show(
-                  msg: Translations.of(this.context).popup_copy_sentence_empty,
-                );
-                return false;
-              }
-              await _copySelectionToClipboard(sentence);
-              return true;
-            } on Exception catch (e, stack) {
-              ErrorLogService.instance.log(
-                'DictPopupWebview.copySentence',
-                e,
-                stack,
-              );
-              return false;
-            }
-          },
-        );
-
-        // TODO-270 D：覆盖「最新制的那张卡」——popup.js 点绿 ✓ 时带 noteId+新字段
-        // 调本处理器，走 repo.updateMinedNote 按 id 真实覆盖（不删旧建新、不查重）。
-        controller.addJavaScriptHandler(
-          handlerName: 'updateEntry',
-          callback: (args) async {
-            // BUG-293: same boundary contract as mineEntry above — an escaping
-            // exception from the update-in-place override (re-mining the just-
-            // mined word after deleting its Anki card hits this green check path)
-            // must become a logged failure, not an unhandled exception across
-            // the native bridge that crashes the app.
-            try {
-              if (args.isNotEmpty &&
-                  args[0] is Map &&
-                  widget.onUpdateEntry != null) {
-                final data = args[0] as Map;
-                final int? noteId = (data['noteId'] as num?)?.toInt();
-                final fieldsRaw = data['fields'];
-                if (noteId == null || fieldsRaw is! Map) {
-                  return const MinePopupResult().toJson();
-                }
-                // 覆写同样带上本次「高级制卡」的覆盖项（媒体类调整照样生效；
-                // 卡组覆盖对覆写无效——卡留在原卡组）。
-                final fields = _withConfirmMineOverrides(
-                  Map<String, String>.from(
-                    fieldsRaw.map(
-                      (k, v) => MapEntry(k.toString(), v.toString()),
-                    ),
-                  ),
-                );
-                // 与制卡同链路：先落盘词典媒体字节，再覆盖卡片（repo 从缓存读外字）。
-                // 结果来自别的设备时清单留空（本机没有那部词典，卡由那台设备落地）。
-                await writeDictionaryMediaCache(
-                  _dictionaryMediaForLocalMining(fields),
-                );
-                // BUG-2634：与 mineEntry 同一条纪律（覆写路径同样在首个 await 之前
-                // 读走草稿），同样按宿主的担保决定是提前关窗还是只解除超时。
-                return await _runMineBridge(
-                  () => widget.onUpdateEntry!(noteId, fields),
-                  afterHostEntered: _markConfirmMinePayloadConsumed,
-                );
-              }
-            } on NativeLibraryUnavailableError {
-              rethrow;
-            } catch (e, stack) {
-              ErrorLogService.instance.log(
-                'DictPopupWebview.updateEntry',
-                e,
-                stack,
-              );
-            }
-            return const MinePopupResult().toJson();
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'duplicateCheck',
-          callback: (args) async {
-            return _guardJsBridge<bool>(
-              'DictPopupWebview.duplicateCheck',
-              false,
-              ErrorLogService.instance,
-              () async {
-                if (args.isNotEmpty &&
-                    args[0] is Map &&
-                    widget.onDuplicateCheck != null) {
-                  final data = args[0] as Map;
-                  final expression = data['expression']?.toString() ?? '';
-                  final reading = data['reading']?.toString() ?? '';
-                  if (expression.isEmpty) return false;
-                  final Object? overrides = data['overrides'];
-                  return widget.onDuplicateCheck!(
-                    expression,
-                    reading,
-                    overrides is Map
-                        ? MiningRequestOverrides.fromJson(overrides)
-                        : null,
-                  );
-                }
-                return false;
-              },
-            );
-          },
-        );
-
-        // Fushi 复习词状态 / 打开卡片（popup.js createSrsStatusBadge）。不经各宿主的
-        // 回调：所有挂本 WebView 的表面（app 内弹窗、独立查词页、阅读器 / 视频 / 漫画 /
-        // 游戏串流……）都在这里一次接上，入口新增时不会漏。复习模块关着时
-        // SrsAppHost.current 为 null → 恒回 null / false；注入的 __fushiSrsEnabled=false
-        // 已让 JS 根本不发这两根桥。
-        controller.addJavaScriptHandler(
-          handlerName: 'srsTermStatus',
-          callback: (args) => _guardJsBridge<Map<String, Object?>?>(
-            'DictPopupWebview.srsTermStatus',
-            null,
-            ErrorLogService.instance,
-            () => srsHandleTermStatusBridge(args, SrsAppHost.current),
-          ),
-        );
-        // 批量版：popup.js 把一轮可见 / 预取范围内的词合成一次桥往返。
-        controller.addJavaScriptHandler(
-          handlerName: 'srsTermStatusBatch',
-          callback: (args) => _guardJsBridge<Map<String, Object?>?>(
-            'DictPopupWebview.srsTermStatusBatch',
-            null,
-            ErrorLogService.instance,
-            () => srsHandleTermStatusBatchBridge(args, SrsAppHost.current),
-          ),
-        );
-        controller.addJavaScriptHandler(
-          handlerName: 'srsOpenCard',
-          callback: (args) => _guardJsBridge<bool>(
-            'DictPopupWebview.srsOpenCard',
-            false,
-            ErrorLogService.instance,
-            () => srsHandleOpenCardBridge(args, SrsAppHost.current),
-          ),
-        );
-
-        // TODO-614：覆写范围=「全部」时，popup.js 在 lookup-time 探测到已制卡且不是
-        // 本会话最近一张时调本处理器，按与查重同一条件反查一张可覆写的已存在 note id
-        // （多张取最近一张）。回 null（默认 latest / 无匹配 / 后端拿不到 id）时 popup.js
-        // 不改态，维持旧两态行为。
-        controller.addJavaScriptHandler(
-          handlerName: 'overwriteTargetNoteId',
-          callback: (args) async {
-            return _guardJsBridge<int?>(
-              'DictPopupWebview.overwriteTargetNoteId',
-              null,
-              ErrorLogService.instance,
-              () async {
-                if (args.isNotEmpty &&
-                    args[0] is Map &&
-                    widget.onOverwriteTargetNoteId != null) {
-                  final data = args[0] as Map;
-                  final expression = data['expression']?.toString() ?? '';
-                  final reading = data['reading']?.toString() ?? '';
-                  if (expression.isEmpty) return null;
-                  return widget.onOverwriteTargetNoteId!(expression, reading);
-                }
-                return null;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'favoriteEntry',
-          callback: (args) async {
-            return _guardJsBridge<bool>(
-              'DictPopupWebview.favoriteEntry',
-              false,
-              ErrorLogService.instance,
-              () async {
-                if (args.isNotEmpty &&
-                    args[0] is Map &&
-                    widget.onFavoriteEntry != null) {
-                  final fields = Map<String, String>.from(
-                    (args[0] as Map).map(
-                      (k, v) => MapEntry(k.toString(), v.toString()),
-                    ),
-                  );
-                  if ((fields['expression'] ?? '').isEmpty) return false;
-                  return widget.onFavoriteEntry!(fields);
-                }
-                return false;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'favoriteCheck',
-          callback: (args) async {
-            return _guardJsBridge<bool>(
-              'DictPopupWebview.favoriteCheck',
-              false,
-              ErrorLogService.instance,
-              () async {
-                if (args.isNotEmpty &&
-                    args[0] is Map &&
-                    widget.onFavoriteCheck != null) {
-                  final data = args[0] as Map;
-                  final expression = data['expression']?.toString() ?? '';
-                  final reading = data['reading']?.toString() ?? '';
-                  if (expression.isEmpty) return false;
-                  return widget.onFavoriteCheck!(expression, reading);
-                }
-                return false;
-              },
-            );
-          },
-        );
-
-        // TODO-270 F/G：弹窗「+句」追加当前句到本卡草稿（乙方案）。不碰 mineEntry
-        // 字段契约——只发「append 当前句」信号给宿主，宿主把当前句推进草稿并回传
-        // 草稿现有句数（含本句），popup 据此更新「已攒 N 句」角标。三表面共用入口。
-        // 已废弃（TODO-393 用「上 N 句 / 下 N 句」方向选择器取代单按钮逐句追加）：popup.js
-        // 不再调用 appendSentence，onAppendSentence 链路成死码；保留待 TODO-393 稳定后清理。
-        controller.addJavaScriptHandler(
-          handlerName: 'appendSentence',
-          callback: (_) async {
-            return _guardJsBridge<int>(
-              'DictPopupWebview.appendSentence',
-              0,
-              ErrorLogService.instance,
-              () async {
-                if (widget.onAppendSentence != null) {
-                  return widget.onAppendSentence!();
-                }
-                return 0;
-              },
-            );
-          },
-        );
-
-        // TODO-393：popup 点「上 N 句 / 下 N 句」把当前句前/后 N 句作上下文整体设进
-        // 宿主草稿（不掺历史累积），回传上下文句总数（上 N + 下 N）供 popup 更新角标。
-        controller.addJavaScriptHandler(
-          handlerName: 'setSentenceContext',
-          callback: (args) async {
-            return _guardJsBridge<int>(
-              'DictPopupWebview.setSentenceContext',
-              0,
-              ErrorLogService.instance,
-              () async {
-                if (widget.onSetSentenceContext == null) return 0;
-                int prevCount = 0;
-                int nextCount = 0;
-                if (args.isNotEmpty && args[0] is Map) {
-                  final Map<dynamic, dynamic> data = args[0] as Map;
-                  prevCount = (data['prev'] as num?)?.toInt() ?? 0;
-                  nextCount = (data['next'] as num?)?.toInt() ?? 0;
-                }
-                return widget.onSetSentenceContext!(prevCount, nextCount);
-              },
-            );
-          },
-        );
-
-        // TODO-382「+句」可撤销：popup 点「清空已加句子」清空宿主草稿，回传清空后句数
-        // （恒 0）。与 appendSentence 对称——只发「清空草稿」信号，不碰 mineEntry 字段契约。
-        controller.addJavaScriptHandler(
-          handlerName: 'clearSentenceDraft',
-          callback: (_) async {
-            return _guardJsBridge<int>(
-              'DictPopupWebview.clearSentenceDraft',
-              0,
-              ErrorLogService.instance,
-              () async {
-                if (widget.onClearSentenceDraft != null) {
-                  return widget.onClearSentenceDraft!();
-                }
-                return 0;
-              },
-            );
-          },
-        );
-
-        // 「高级制卡」：popup 点某词条的「高级制卡」→ 宿主弹 app 原生顶层对话框
-        // （BUG-763/766：不画在弹窗 WebView 内，那受弹窗尺寸/半透明限制）。
-        // args[0] = {entryIndex, matched, expression, reading, wordAudio}。
-        controller.addJavaScriptHandler(
-          handlerName: 'openAdvancedMining',
-          callback: (args) async {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.openAdvancedMining',
-              null,
-              ErrorLogService.instance,
-              () async {
-                final OpenAdvancedMiningCallback? open =
-                    widget.onOpenAdvancedMining;
-                if (open == null) return null;
-                // BUG-1326：popup.js 传对象；也兼容 JSON 字符串（老的扩展 vendor 副本
-                // 曾经 stringify 过），否则 entryIndex 静默退化成 0 → 确认制卡永远点
-                // 第一个词条。
-                final Map<dynamic, dynamic>? data = decodeBridgeMap(
-                  args.isEmpty ? null : args[0],
-                );
-                await open(
-                  (data?['entryIndex'] as num?)?.toInt() ?? 0,
-                  data?['matched']?.toString() ?? '',
-                  data?['expression']?.toString() ?? '',
-                  // popup.js 的 wordAudioRequestOf(entry)（BUG-5946）。
-                  WordAudioRequest.fromJson(data?['wordAudio']),
-                );
-                return null;
-              },
-            );
-          },
-        );
-
-        // 跨应用语音缓存 · 制卡前试听 + 调起止（拍板 design-cross-app-audio-trim-ui）：
-        // 面板画在 popup.js 里，这两根桥只给数据（与电脑端覆盖窗同一份实现，见
-        // cross_app_audio_preview.dart）。用户拖出的起止随 mineEntry 字段的覆盖项回来。
-        controller.addJavaScriptHandler(
-          handlerName: 'crossAppAudioAvailable',
-          callback: (args) async => _guardJsBridge<bool>(
-            'DictPopupWebview.crossAppAudioAvailable',
-            false,
-            ErrorLogService.instance,
-            () => crossAppAudioAvailableReply(widget.crossAppAudio),
-          ),
-        );
-        controller.addJavaScriptHandler(
-          handlerName: 'crossAppAudioPreview',
-          callback: (args) async => _guardJsBridge<Map<String, Object?>?>(
-            'DictPopupWebview.crossAppAudioPreview',
-            null,
-            ErrorLogService.instance,
-            () => crossAppAudioPreviewReply(widget.crossAppAudio),
-          ),
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'textSelected',
-          callback: (args) async {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.textSelected',
-              null,
-              ErrorLogService.instance,
-              () {
-                if (args.isNotEmpty && args[0] is String) {
-                  final text = args[0] as String;
-                  if (text.isNotEmpty) {
-                    Rect localRect = Rect.zero;
-                    if (args.length > 1 && args[1] is Map) {
-                      final r = args[1] as Map;
-                      localRect = Rect.fromLTWH(
-                        (r['x'] as num?)?.toDouble() ?? 0,
-                        (r['y'] as num?)?.toDouble() ?? 0,
-                        (r['width'] as num?)?.toDouble() ?? 1,
-                        (r['height'] as num?)?.toDouble() ?? 1,
-                      );
-                    }
-                    widget.onTextSelected?.call(
-                      text,
-                      localRect,
-                      FushiRubySpan.listFromWire(
-                        args.length > 2 ? args[2] : null,
-                      ),
-                      // 反馈 TnKWBi4C-9：被点处所在的那一句（旧 selection.js 不带）。
-                      args.length > 3 && args[3] is String
-                          ? args[3] as String
-                          : '',
-                    );
-                  }
-                }
-                return null;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'openLink',
-          callback: (args) async {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.openLink',
-              null,
-              ErrorLogService.instance,
-              () async {
-                if (args.isNotEmpty) {
-                  await openDictionaryExternalLink(args[0].toString());
-                }
-                return null;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'onLinkClick',
-          callback: (args) async {
-            return _guardJsBridge<Object?>(
-              'DictPopupWebview.onLinkClick',
-              null,
-              ErrorLogService.instance,
-              () {
-                if (args.isNotEmpty) {
-                  final text = args[0].toString();
-                  if (text.isNotEmpty) {
-                    Rect localRect = Rect.zero;
-                    if (args.length > 1 && args[1] is Map) {
-                      final r = args[1] as Map;
-                      localRect = Rect.fromLTWH(
-                        (r['x'] as num?)?.toDouble() ?? 0,
-                        (r['y'] as num?)?.toDouble() ?? 0,
-                        (r['width'] as num?)?.toDouble() ?? 1,
-                        (r['height'] as num?)?.toDouble() ?? 1,
-                      );
-                    }
-                    widget.onLinkClick?.call(text, localRect);
-                  }
-                }
-                return null;
-              },
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'queryLocalAudio',
-          callback: (args) async {
-            return _guardJsBridge<String?>(
-              'DictPopupWebview.queryLocalAudio',
-              null,
-              ErrorLogService.instance,
-              () async => _resolveWordAudio(
-                // popup.js 的 wordAudioRequestOf(entry)（BUG-5946）。
-                WordAudioRequest.fromJson(args.isEmpty ? null : args[0]),
-              ),
-            );
-          },
-        );
-
-        controller.addJavaScriptHandler(
-          handlerName: 'resolveWordAudio',
-          callback: (args) async {
-            return _guardJsBridge<String?>(
-              'DictPopupWebview.resolveWordAudio',
-              null,
-              ErrorLogService.instance,
-              () async => _resolveWordAudio(
-                // popup.js 的 wordAudioRequestOf(entry)（BUG-5946）。
-                WordAudioRequest.fromJson(args.isEmpty ? null : args[0]),
-              ),
-            );
-          },
-        );
-
-        // 「选择音频源」菜单（♪ 长按 / 右键 / Shift+F10）：每个启用源各自解析出的
-        // 全部候选 `[{name, variant, url}]`，url 与 resolveWordAudio 同样可直接播放。
-        controller.addJavaScriptHandler(
-          handlerName: 'listWordAudioSources',
-          callback: (args) async {
-            return _guardJsBridge<List<Map<String, String>>>(
-              'DictPopupWebview.listWordAudioSources',
-              const <Map<String, String>>[],
-              ErrorLogService.instance,
-              () async {
-                final WordAudioRequest request = WordAudioRequest.fromJson(
-                  args.isEmpty ? null : args[0],
-                );
-                if (request.isEmpty) return const <Map<String, String>>[];
-                return listWordAudioChoices(request);
-              },
-            );
-          },
-        );
-
-        // Word audio normally plays in popup.js itself with an HTML5 <audio>
-        // element (unified with the browser extension and every desktop
-        // surface — see resolveWordAudioWebViewUrl). Exception (BUG-3311): on
-        // the Android main engine the host injects
-        // `window.__fushiWordAudioViaHost` and popup.js hands the URL back here,
-        // because WebView <audio> requests GAIN_TRANSIENT_MAY_DUCK audio focus
-        // and some ROMs duck the app's own video with it. The native
-        // MediaPlayer requests no focus. Returns whether playback started;
-        // popup.js falls back to <audio> on false.
-        controller.addJavaScriptHandler(
-          handlerName: 'playWordAudioNative',
-          callback: (args) async {
-            return _guardJsBridge<bool>(
-              'DictPopupWebview.playWordAudioNative',
-              false,
-              ErrorLogService.instance,
-              () async {
-                if (!lookupWordAudioPlaysNatively) return false;
-                final Object? url = args.isNotEmpty ? args[0] : null;
-                if (url is! String || url.isEmpty) return false;
-                return playWordAudioUrlNatively(url);
-              },
-            );
-          },
-        );
+        // 不支持的桥也要注册（BUG-1918）。按清单穷尽分派，闭包每次读取
+        // 当前 widget.host，热槽复用后不会继续调用上一页的回调。
+        for (final PopupBridge bridge in PopupBridge.values) {
+          controller.addJavaScriptHandler(
+            handlerName: bridge.wireName,
+            callback: _callbackFor(bridge, controller),
+          );
+        }
       },
       // 词典内容来自导入的词典（不可信）： 不可信内容不开新窗口（BUG-6140 同类；不开窗的应答只经 declineWebViewNewWindow，BUG-5963）。
       onCreateWindow:
@@ -4310,6 +3635,9 @@ JSON.stringify((function(){
         // Inject the same char caret as the reader (selection.js, a head script,
         // has already defined window.fushiSelection by load-stop). It stays
         // dormant until the reader hands it the cursor on lookup.
+        controller.evaluateJavascript(
+          source: popupBridgeCapsScript(widget.host),
+        );
         controller.evaluateJavascript(source: _topPullReleaseJs);
         controller.evaluateJavascript(source: _selectionChangeReportJs);
         // TODO-1353: 装一次 Ctrl+滚轮缩放监听（幂等 guard；warm 热槽也只装一次）。
@@ -4329,7 +3657,7 @@ JSON.stringify((function(){
             '[PopupWebView] onReceivedError: ${error.description} '
             'url=${request.url}',
           );
-          widget.onRenderError?.call();
+          widget.host.layout?.onRenderError?.call();
         }
       },
       onConsoleMessage: (controller, consoleMessage) {
@@ -4356,7 +3684,9 @@ JSON.stringify((function(){
                 );
                 // 空文档能「加载成功」，onReceivedError 不会触发，popupRendered 也
                 // 永不到来——必须在这里显式报渲染失败，否则冷层永久不可见（TODO-058）。
-                if (html == null && mounted) widget.onRenderError?.call();
+                if (html == null && mounted) {
+                  widget.host.layout?.onRenderError?.call();
+                }
                 return html;
               },
             );
@@ -4451,6 +3781,1093 @@ JSON.stringify((function(){
       },
     );
   }
+
+  JavaScriptHandlerCallback _callbackFor(
+    PopupBridge bridge,
+    InAppWebViewController controller,
+  ) => switch (bridge) {
+    // TODO-1392：查词弹窗 JS 渲染路径（renderPopup / __fushiContainer 等）抛异常，此前
+    // 只 console.error → onConsoleMessage → debugPrint（永不进错误日志），uncaught 更彻底
+    // 静默（popup.js 此前无 window.onerror）。BUG-706 那类 __fushiRoot 命名冲突致 renderPopup
+    // TypeError 中止渲染时，用户看到「弹窗空白 + 错误日志为空」无从排查。popup.js 顶层现装
+    // 全局 window.onerror / unhandledrejection + 渲染 catch，经此桥把 {source,message,stack}
+    // 回传，落 ErrorLogService（错误日志页可见）。四查词表面（书内 / 视频 / 首页 / app 外悬浮）
+    // 共用本 WebView，一处接通全覆盖。
+    // 词典自带资源的取回通道（dict-media.js 的 fetchDictAsset / 沙箱媒体内联）：
+    // 脚本源码与词典媒体字节都由 [dictAssetBridgeReply] 一个出口回答，应用外查词窗
+    // 的同名桥（overlay_bridge_handlers）走同一个函数。
+    PopupBridge.copySentence => (args) async {
+      try {
+        final Future<String> Function()? resolve =
+            widget.host.sentences?.onCopySentence;
+        if (resolve == null) return false;
+        final String sentence = (await resolve()).trim();
+        if (!mounted) return false;
+        if (sentence.isEmpty) {
+          FushiToast.show(
+            msg: Translations.of(context).popup_copy_sentence_empty,
+          );
+          return false;
+        }
+        await _copySelectionToClipboard(sentence);
+        return true;
+      } on Exception catch (e, stack) {
+        ErrorLogService.instance.log('DictPopupWebview.copySentence', e, stack);
+        return false;
+      }
+    },
+    // 目录「和原句有关」黄点：popup.js 要本次查词所在的句子，只读、不写剪贴板、不弹
+    // toast。与「复制当前句」同一个来源（[PopupSentenceBridge.onCopySentence]）；
+    // 门控 window.__fushiLookupSentenceHost。拿不到回空串，popup.js 只用词性判据。
+    PopupBridge.lookupSentence => (args) async {
+      try {
+        final Future<String> Function()? resolve =
+            widget.host.sentences?.onCopySentence;
+        if (resolve == null) return '';
+        return (await resolve()).trim();
+      } on Exception catch (e, stack) {
+        ErrorLogService.instance.log(
+          'DictPopupWebview.lookupSentence',
+          e,
+          stack,
+        );
+        return '';
+      }
+    },
+    // 「内容内搜索」变形匹配（搜 take 命中 took）：popup.js 把弹窗正文的去重词形 / 文字段
+    // 一批送来，回每段的词元 + 原形。结果来自哪台设备就问哪台的词典引擎
+    // （[DictionaryPopupResourceSource.lemmaTokens]），本机结果走本机引擎；应用外查词窗
+    // 的同名桥（overlay_bridge_handlers）走同一个 [popupLemmasBridgeReply]。
+    PopupBridge.popupLemmas => (args) {
+      final DictionaryPopupResourceSource? resources = mounted
+          ? widget.resourceSource
+          : null;
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.popupLemmas',
+        null,
+        ErrorLogService.instance,
+        () => popupLemmasBridgeReply(
+          args.isNotEmpty ? args.first : null,
+          resolve: resources?.lemmaTokens,
+        ),
+      );
+    },
+    PopupBridge.dictStorage => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.dictStorage',
+        null,
+        ErrorLogService.instance,
+        () => dictStorageBridgeReply(args.isNotEmpty ? args.first : null),
+      );
+    },
+    PopupBridge.getDictAsset => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.getDictAsset',
+        null,
+        ErrorLogService.instance,
+        () => dictAssetBridgeReply(
+          args.isNotEmpty ? args.first : null,
+          resources: mounted ? widget.resourceSource : null,
+        ),
+      );
+    },
+
+    PopupBridge.reportJsError => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.reportJsError',
+        null,
+        ErrorLogService.instance,
+        () {
+          logPopupJsError(ErrorLogService.instance, args);
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.hostInputToken => (args) {
+      final Object? value = args.isEmpty ? null : args.first;
+      if (value is String) _onHostInputToken(value);
+      return null;
+    },
+
+    // BUG-1093：单词音频真实播放结果回传（见 playWordAudioUrl）。args =
+    // [token, ok]；未知/迟到的 token 直接丢弃（Dart 侧已超时走了兜底）。
+    PopupBridge.wordAudioPlayed => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.wordAudioPlayed',
+        null,
+        ErrorLogService.instance,
+        () {
+          final int? token = args.isNotEmpty
+              ? (args[0] as num?)?.toInt()
+              : null;
+          final bool ok = args.length > 1 && args[1] == true;
+          // BUG-1204：失败原因（args[2]）记进诊断日志——首播失败到底是 autoplay
+          // 拦截还是解码失败，决定了修法，不能再只留一个 false。成功不记。
+          if (!ok) {
+            final String reason = (args.length > 2 ? '${args[2]}' : '').trim();
+            ErrorLogService.instance.logDiagnostic(
+              'DictPopupWebview.wordAudioPlayed',
+              'WebView 播放失败 token=$token '
+                  'reason=${reason.isEmpty ? 'unreported' : reason}',
+            );
+          }
+          if (token != null) {
+            final Completer<bool>? pending = _pendingWordAudioPlays.remove(
+              token,
+            );
+            if (pending != null && !pending.isCompleted) {
+              pending.complete(ok);
+            }
+          }
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.tapOutside => (_) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.tapOutside',
+        null,
+        ErrorLogService.instance,
+        () {
+          widget.host.layout?.onTapOutside?.call();
+          return null;
+        },
+      );
+    },
+
+    // TODO-1353: Ctrl+滚轮缩放回传的新词典字号 → 夹紧后持久化到 dictionaryFontSize。
+    // JS 侧已就地改了 zoom（即时反馈），这里落 DB 让缩放跨弹窗 / 重开后记住。
+    // setDictionaryFontSize 走 preferences（notifyListeners），下次 buildPopupSettingsJs
+    // 注入的 zoom 与 __fushiPopupFontSize 即为新值，四端（书内 / 首页 / 视频 / 外部
+    // 悬浮）共用同一 WebView 均生效。
+    PopupBridge.popupZoomFont => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.popupZoomFont',
+        null,
+        ErrorLogService.instance,
+        () {
+          final Object? raw = args.isNotEmpty ? args[0] : null;
+          final double? fs = raw is num
+              ? raw.toDouble()
+              : double.tryParse(raw?.toString() ?? '');
+          if (fs == null) return null;
+          ref
+              .read(preferencesRepositoryProvider)
+              .setDictionaryFontSize(clampPopupZoomFontSize(fs));
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.scrolledToBottom => (_) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.scrolledToBottom',
+        null,
+        ErrorLogService.instance,
+        () {
+          widget.host.layout?.onScrolledToBottom?.call();
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.popupScrolledUnder => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.popupScrolledUnder',
+        null,
+        ErrorLogService.instance,
+        () {
+          widget.host.layout?.onScrolledUnderChanged?.call(
+            args.isNotEmpty && args.first == true,
+          );
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.popupHostScroll => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.popupHostScroll',
+        null,
+        ErrorLogService.instance,
+        () {
+          if (!mounted || widget.host.layout?.forwardScrollToHost != true) {
+            return null;
+          }
+          final WebViewScrollSample? sample = WebViewScrollSample.fromJs(
+            args.isEmpty ? null : args.first,
+          );
+          if (sample != null) _hostScrollBridge.dispatch(context, sample);
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.popupSelectionChanged => (_) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.popupSelectionChanged',
+        null,
+        ErrorLogService.instance,
+        () {
+          if (mounted) {
+            const PopupSelectionChangedNotification().dispatch(context);
+          }
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.topPullReleased => (_) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.topPullReleased',
+        null,
+        ErrorLogService.instance,
+        () {
+          widget.host.layout?.onTopPullReleased?.call();
+          return null;
+        },
+      );
+    },
+
+    // BUG-2734：裁剪模式下内容在两次渲染之间变高的复报（见 popup.js
+    // __fushiObserveContentResize）。只更新外壳高度，不碰渲染 token / reveal。
+    PopupBridge.popupContentResized => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.popupContentResized',
+        null,
+        ErrorLogService.instance,
+        () {
+          if (!_ready || !_isCurrentPopupController(controller)) {
+            return null;
+          }
+          final Object? rawContent = args.isNotEmpty ? args[0] : null;
+          final double? contentHeight = rawContent is num
+              ? rawContent.toDouble()
+              : double.tryParse(rawContent?.toString() ?? '');
+          final Object? rawViewport = args.length > 1 ? args[1] : null;
+          final RenderObject? renderObject = context.findRenderObject();
+          final double? viewportHeight = resolvePopupViewportHeight(
+            reportedHeight: rawViewport is num
+                ? rawViewport.toDouble()
+                : double.tryParse(rawViewport?.toString() ?? ''),
+            layoutHeight:
+                renderObject is RenderBox &&
+                    renderObject.attached &&
+                    renderObject.hasSize
+                ? renderObject.size.height
+                : null,
+          );
+          if (contentHeight != null &&
+              viewportHeight != null &&
+              !_pushedPlaceholder) {
+            widget.host.layout?.onContentMetrics?.call(
+              contentHeight,
+              viewportHeight,
+            );
+          }
+          return null;
+        },
+      );
+    },
+
+    // P1-B：拦截投递的词条 JSON 取不回来（平台 / 文档 origin 不放行）。本 WebView
+    // 停用拦截投递、记错误日志（不静默），并用字面量重推当前结果——用户看到的仍是
+    // 这次查词的结果，只是慢一档。旧令牌的失败不理（已被更新的推送取代）。
+    PopupBridge.popupEntriesFetchFailed => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.popupEntriesFetchFailed',
+        null,
+        ErrorLogService.instance,
+        () {
+          if (!_ready || !_isCurrentPopupController(controller)) {
+            return null;
+          }
+          final Object? rawToken = args.isNotEmpty ? args[0] : null;
+          final int? token = rawToken is num
+              ? rawToken.toInt()
+              : int.tryParse(rawToken?.toString() ?? '');
+          if (token != _renderToken) return null;
+          final String reason = args.length > 1
+              ? (args[1]?.toString() ?? '')
+              : '';
+          _entriesFetchUnavailable = true;
+          _entriesPayload = null;
+          ErrorLogService.instance.log(
+            'DictPopupWebview.popupEntriesFetch',
+            'entries fetch failed, falling back to inline literal: '
+                '$reason',
+          );
+          _pushResults();
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.popupRendered => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.popupRendered',
+        null,
+        ErrorLogService.instance,
+        () {
+          if (!_ready || !_isCurrentPopupController(controller)) {
+            return null;
+          }
+          final Object? rawToken = args.length > 1 ? args[1] : null;
+          final int? token = rawToken is num
+              ? rawToken.toInt()
+              : int.tryParse(rawToken?.toString() ?? '');
+          if (token != null && token != _renderToken) {
+            // 作废的渲染信号（这一批结果已被更新的一次推送取代）。记一行：
+            // 「渲染了两遍」本身就是一种可感知的慢，且会让第一遍的 reveal 空等。
+            videoDiag(
+              VideoDiagCategory.popup,
+              VideoDiagLevel.v,
+              'popupRendered stale token=$token current=$_renderToken',
+            );
+            return null;
+          }
+          // 诊断（2026-09-22）：JS 侧 renderPopup() 画完的时刻。push → rendered
+          // 这一段是 WebView 内部的真实渲染耗时，与 Dart 侧注入耗时分开计。
+          LookupPerfTrace.current?.mark('rendered');
+          final double? contentHeight =
+              (args.isNotEmpty ? args[0] : null) is num
+              ? (args[0] as num).toDouble()
+              : double.tryParse(
+                  (args.isNotEmpty ? args[0] : null)?.toString() ?? '',
+                );
+          final Object? rawViewport = args.length > 2 ? args[2] : null;
+          final double? reportedViewportHeight = rawViewport is num
+              ? rawViewport.toDouble()
+              : double.tryParse(rawViewport?.toString() ?? '');
+          final RenderObject? renderObject = context.findRenderObject();
+          final double? viewportHeight = resolvePopupViewportHeight(
+            reportedHeight: reportedViewportHeight,
+            layoutHeight:
+                renderObject is RenderBox &&
+                    renderObject.attached &&
+                    renderObject.hasSize
+                ? renderObject.size.height
+                : null,
+          );
+          if (contentHeight != null &&
+              viewportHeight != null &&
+              !_pushedPlaceholder) {
+            widget.host.layout?.onContentMetrics?.call(
+              contentHeight,
+              viewportHeight,
+            );
+          }
+          // 记录「当前已推结果渲染完成」，供 refreshCurrentResult 去重判定
+          // （识别渲染信号早于宿主盖板架起的竞态）。
+          _lastRenderedResult = _lastPushedResult;
+          _lastRenderedPending = _lastPushedPending;
+          _lastRenderedSession = _lastPushedSession;
+          // 翻阅桥：渲染（含尾批）每落一次就幂等地补上可翻阅词典的按钮。
+          if (widget.host.browse != null) {
+            controller.evaluateJavascript(
+              source:
+                  'window.__fushiDecorateBrowseBridges && '
+                  'window.__fushiDecorateBrowseBridges();',
+            );
+          }
+          widget.host.layout?.onRendered?.call();
+          // TODO-1152：全高填充宿主（in-app 查词结果区）渲染完成后补一次表面
+          // 重绘 nudge，逼 Windows WebView2/WGC 捕获完整视口，消除下半屏黑。
+          if (widget.nudgeSurfaceOnRender) _nudgeSurfaceRepaint();
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.mineEntry => (args) async {
+      // BUG-293: the mine/update bridge handlers MUST always return a
+      // MinePopupResult JSON and never let an exception escape into the
+      // native inappwebview JS-handler bridge. An override
+      // (e.g. VideoFushiPage._mineVideoCard) or writeDictionaryMediaCache
+      // can throw during the re-mine media-capture path (ffmpeg / window
+      // screenshot / WebView2 frame); an unhandled exception crossing the
+      // Dart->native JS-handler boundary takes the whole process down
+      // (crash). Honour the same "return, never throw" contract BUG-077
+      // established for the repository layer and surface the cause
+      // (BUG-089) instead of crashing.
+      try {
+        if (args.isNotEmpty &&
+            args[0] is Map &&
+            widget.host.mining?.onMineEntry != null) {
+          // 「高级制卡」往返的覆盖项在这里同步并进 fields（解析后、交宿主前，
+          // 不隔 await），普通点「+」时原样不动。
+          final fields = _withConfirmMineOverrides(
+            Map<String, String>.from(
+              (args[0] as Map).map(
+                (k, v) => MapEntry(k.toString(), v.toString()),
+              ),
+            ),
+          );
+          // 落盘词典媒体（gaiji）字节供 repo 嵌进卡片；必须在 onMineEntry
+          // （->repo.mineEntry 读缓存）之前完成。空/无媒体时内部直接返回。
+          // 结果来自别的设备时清单留空（本机没有那部词典，卡由那台设备落地）。
+          await writeDictionaryMediaCache(
+            _dictionaryMediaForLocalMining(fields),
+          );
+          // BUG-2634：Dart 的 async 函数同步执行到首个 await，所以这一行返回
+          // 时宿主已经跑完它的同步前缀。**只有担保「草稿在首个 await 之前读完」
+          // 的宿主**（`releaseWhenPayloadConsumed`）才据此提前关窗；不担保的
+          // （阅读器经制卡串行队列入队）在内部降级成「只解除超时」。
+          // TODO-270 D：回传结构化结果（ankiConnect + noteId）给 popup.js，
+          // 让它把刚制的这张标记为「最新可改」第三态。失败原因经
+          // MineFailureNotice 恰好说一次（弹窗已不在就改由宿主 toast）。
+          return await _runMineBridge(
+            () => widget.host.mining!.onMineEntry!(fields),
+            afterHostEntered: _markConfirmMinePayloadConsumed,
+          );
+        }
+      } on NativeLibraryUnavailableError {
+        rethrow;
+      } catch (e, stack) {
+        ErrorLogService.instance.log('DictPopupWebview.mineEntry', e, stack);
+      }
+      return const MinePopupResult().toJson();
+    },
+
+    // BUG-3652 续：失败回包到达时发起制卡的按钮已被重渲染摘掉（同一层换了词 /
+    // 原地跳转 / 热槽复用），popup.js 不画提示，回这条桥让宿主 toast 一次。
+    PopupBridge.mineFailureUnseen => (args) {
+      try {
+        MineFailureNotice.reportUnseen(args.isNotEmpty ? args[0] : null);
+      } catch (e, stack) {
+        ErrorLogService.instance.log(
+          'DictPopupWebview.mineFailureUnseen',
+          e,
+          stack,
+        );
+      }
+      return null;
+    },
+
+    // TODO-1007/1008：点 ✓（卡已存在）时 popup.js 调本处理器（带当前词条制卡
+    // payload）。宿主据 expression/reading 反查全部命中卡并弹操作选择（覆写指定
+    // 张 / 新增重复卡 / 查看·在 Anki 中打开），执行后回 MinePopupResult 刷新 ✓。
+    // 与 mineEntry 同样：先落盘词典媒体字节（覆写/新增都要嵌外字），自带 try/catch
+    // 永不让异常穿过原生桥（BUG-293），返回结构化结果。
+    PopupBridge.minedCardAction => (args) async {
+      try {
+        if (args.isNotEmpty &&
+            args[0] is Map &&
+            widget.host.mining?.onMinedCardAction != null) {
+          // 覆盖项并进这份 fields：宿主的 mineNew / overwrite 两条分支都从它
+          // 出发，用户在操作单里选哪条都带着本次的调整。
+          final fields = _withConfirmMineOverrides(
+            Map<String, String>.from(
+              (args[0] as Map).map(
+                (k, v) => MapEntry(k.toString(), v.toString()),
+              ),
+            ),
+          );
+          // 结果来自别的设备时清单留空（本机没有那部词典，卡由那台设备落地）。
+          await writeDictionaryMediaCache(
+            _dictionaryMediaForLocalMining(fields),
+          );
+          // BUG-2634 第二轮：这条路（这个词以前制过卡）会弹「覆写 / 新增重复
+          // / 取消」的模态操作单，**无限等用户做选择**，选完还要等整张卡落地。
+          // 所以这里只解除超时、**不**提前关窗：
+          //   * 不解除 → 45 秒计时盖住「等人」，超时后报的正是用户原话那句
+          //     「查词弹窗已经关掉了」，还会把用户正在用的操作单 pop 掉；
+          //   * 提前关窗 → 草稿是用户选完之后、在 mineNew / overwrite 里才被
+          //     读走的，关早了就会被弹窗关栈清掉（= 另一头的静默丢草稿）。
+          // 对话框在整条链路落地时关，这正是这条路该有的样子：用户本来就在
+          // 上面那张模态单里忙着。
+          _markConfirmMineHostEntered();
+          // 第二个参数是 popup.js 的手势意图（右键 / 长按 = 管理，必须弹选择单）。
+          final bool openChooser =
+              args.length > 1 &&
+              args[1] is Map &&
+              (args[1] as Map)['openChooser'] == true;
+          return await _runMineBridge(
+            () => widget.host.mining!.onMinedCardAction!(
+              fields,
+              openChooser: openChooser,
+            ),
+          );
+        }
+      } on NativeLibraryUnavailableError {
+        rethrow;
+      } catch (e, stack) {
+        ErrorLogService.instance.log(
+          'DictPopupWebview.minedCardAction',
+          e,
+          stack,
+        );
+      }
+      return const MinePopupResult().toJson();
+    },
+
+    // BUG-3492：卡还在后台写入时的覆盖请求 → 宿主排队，落地后自动覆盖。与
+    // minedCardAction 同样带上「高级制卡」的覆盖项、先落盘词典媒体；永不让异常穿过
+    // 原生桥（BUG-293），也**绝不回 null**（Windows 原生桥对 null 答复曾直接崩，
+    // BUG-1918）——没接线的宿主回 accepted:false。
+    PopupBridge.queueOverwrite => (args) async {
+      try {
+        if (args.isNotEmpty &&
+            args[0] is Map &&
+            widget.host.mining?.onQueueOverwrite != null) {
+          final fields = _withConfirmMineOverrides(
+            Map<String, String>.from(
+              (args[0] as Map).map(
+                (k, v) => MapEntry(k.toString(), v.toString()),
+              ),
+            ),
+          );
+          await writeDictionaryMediaCache(
+            _dictionaryMediaForLocalMining(fields),
+          );
+          // 宿主在首个 await 之前同步冻结覆盖要用的全部输入（区间 / 覆盖项 /
+          // 锁帧）。只有**收下了**才算读走 payload、允许对话框提前关：没收下时
+          // popup.js 会在同一次点击里接着走 minedCardAction（已落地）等正常
+          // 路径，那条桥还要读本次往返的覆盖项，提前关窗会把它们清掉。
+          _markConfirmMineHostEntered();
+          final QueuedOverwriteReply reply =
+              await widget.host.mining!.onQueueOverwrite!(fields);
+          if (reply.accepted) _markConfirmMinePayloadConsumed();
+          return reply.toJson();
+        }
+      } on NativeLibraryUnavailableError {
+        rethrow;
+      } catch (e, stack) {
+        ErrorLogService.instance.log(
+          'DictPopupWebview.queueOverwrite',
+          e,
+          stack,
+        );
+      }
+      return const QueuedOverwriteReply().toJson();
+    },
+
+    // TODO-1360 / BUG-2051：已制卡的词旁 ↗「在 Anki 中打开卡片」按钮 → popup.js 调
+    // 本处理器（带 expression/reading）。宿主把 Anki 浏览器过滤到这个词已有的卡，
+    // 并回传三态结局名（'opened' / 'noMatch' / 'failed'），popup.js 据此就地提示。
+    // 自带 try/catch 永不让异常穿过原生桥（BUG-293）；异常与未接线一律回
+    // 'failed'——**绝不回 null**：null 是「这个宿主根本没接这根桥」的专用信号，
+    // popup.js 靠它区分「打不开」与「没人管」，两者混一起就又变回点了没反应。
+    PopupBridge.openInAnki => (args) async {
+      try {
+        if (args.isNotEmpty &&
+            args[0] is Map &&
+            widget.host.mining?.onOpenInAnki != null) {
+          final data = args[0] as Map;
+          final expression = (data['expression'] ?? '').toString();
+          final reading = (data['reading'] ?? '').toString();
+          final AnkiOpenWordOutcome outcome =
+              await widget.host.mining!.onOpenInAnki!(expression, reading);
+          if (outcome == AnkiOpenWordOutcome.failed) {
+            // 反馈 6lORfLyhXd：「找到了卡却打不开」此前只在弹窗里提示一句、日志里
+            // 什么都没有，反馈带回来的日志无从判断是哪一步、哪个后端。
+            final String backend = ankiRepositoryChainLabel(
+              ref.read(ankiRepositoryProvider),
+            );
+            ErrorLogService.instance.log(
+              'DictPopupWebview.openInAnki',
+              'openWordInAnki failed '
+                  '(backend: $backend, expression: $expression)',
+              null,
+            );
+          }
+          return outcome.name;
+        }
+      } on Exception catch (e, stack) {
+        ErrorLogService.instance.log('DictPopupWebview.openInAnki', e, stack);
+      }
+      return AnkiOpenWordOutcome.failed.name;
+    },
+
+    // TODO-270 D：覆盖「最新制的那张卡」——popup.js 点绿 ✓ 时带笔记句柄和新字段
+    // 调本处理器，走 repo.updateMinedNote 按句柄 真实覆盖（不删旧建新、不查重）。
+    PopupBridge.updateEntry => (args) async {
+      // BUG-293: same boundary contract as mineEntry above — an escaping
+      // exception from the update-in-place override (re-mining the just-
+      // mined word after deleting its Anki card hits this green check path)
+      // must become a logged failure, not an unhandled exception across
+      // the native bridge that crashes the app.
+      try {
+        if (args.isNotEmpty &&
+            args[0] is Map &&
+            widget.host.mining?.onUpdateEntry != null) {
+          final data = args[0] as Map;
+          final AnkiNoteHandle? note = AnkiNoteHandle.fromMap(data);
+          final fieldsRaw = data['fields'];
+          if (note == null || fieldsRaw is! Map) {
+            return const MinePopupResult().toJson();
+          }
+          // 覆写同样带上本次「高级制卡」的覆盖项（媒体类调整照样生效；
+          // 卡组覆盖对覆写无效——卡留在原卡组）。
+          final fields = _withConfirmMineOverrides(
+            Map<String, String>.from(
+              fieldsRaw.map((k, v) => MapEntry(k.toString(), v.toString())),
+            ),
+          );
+          // 与制卡同链路：先落盘词典媒体字节，再覆盖卡片（repo 从缓存读外字）。
+          // 结果来自别的设备时清单留空（本机没有那部词典，卡由那台设备落地）。
+          await writeDictionaryMediaCache(
+            _dictionaryMediaForLocalMining(fields),
+          );
+          // BUG-2634：与 mineEntry 同一条纪律（覆写路径同样在首个 await 之前
+          // 读走草稿），同样按宿主的担保决定是提前关窗还是只解除超时。
+          return await _runMineBridge(
+            () => widget.host.mining!.onUpdateEntry!(note, fields),
+            afterHostEntered: _markConfirmMinePayloadConsumed,
+          );
+        }
+      } on NativeLibraryUnavailableError {
+        rethrow;
+      } catch (e, stack) {
+        ErrorLogService.instance.log('DictPopupWebview.updateEntry', e, stack);
+      }
+      return const MinePopupResult().toJson();
+    },
+
+    PopupBridge.duplicateCheck => (args) async {
+      return _guardJsBridge<bool>(
+        'DictPopupWebview.duplicateCheck',
+        false,
+        ErrorLogService.instance,
+        () async {
+          if (args.isNotEmpty &&
+              args[0] is Map &&
+              widget.host.mining?.onDuplicateCheck != null) {
+            final data = args[0] as Map;
+            final expression = data['expression']?.toString() ?? '';
+            final reading = data['reading']?.toString() ?? '';
+            if (expression.isEmpty) return false;
+            final Object? overrides = data['overrides'];
+            return widget.host.mining!.onDuplicateCheck!(
+              expression,
+              reading,
+              overrides is Map
+                  ? MiningRequestOverrides.fromJson(overrides)
+                  : null,
+            );
+          }
+          return false;
+        },
+      );
+    },
+
+    // Fushi 复习词状态 / 打开卡片（popup.js createSrsStatusBadge）。不经各宿主的
+    // 回调：所有挂本 WebView 的表面（app 内弹窗、独立查词页、阅读器 / 视频 / 漫画 /
+    // 游戏串流……）都在这里一次接上，入口新增时不会漏。复习模块关着时
+    // SrsAppHost.current 为 null → 恒回 null / false；注入的 __fushiSrsEnabled=false
+    // 已让 JS 根本不发这两根桥。
+    PopupBridge.srsTermStatus =>
+      (args) => _guardJsBridge<Map<String, Object?>?>(
+        'DictPopupWebview.srsTermStatus',
+        null,
+        ErrorLogService.instance,
+        () => srsHandleTermStatusBridge(args, SrsAppHost.current),
+      ),
+    // 批量版：popup.js 把一轮可见 / 预取范围内的词合成一次桥往返。
+    PopupBridge.srsTermStatusBatch =>
+      (args) => _guardJsBridge<Map<String, Object?>?>(
+        'DictPopupWebview.srsTermStatusBatch',
+        null,
+        ErrorLogService.instance,
+        () => srsHandleTermStatusBatchBridge(args, SrsAppHost.current),
+      ),
+    PopupBridge.srsOpenCard => (args) => _guardJsBridge<bool>(
+      'DictPopupWebview.srsOpenCard',
+      false,
+      ErrorLogService.instance,
+      () => srsHandleOpenCardBridge(args, SrsAppHost.current),
+    ),
+
+    // TODO-614：覆写范围=「全部」时，popup.js 在 lookup-time 探测到已制卡且不是
+    // 本会话最近一张时调本处理器，按与查重同一条件反查一张可覆写的已存在 note id
+    // （多张取最近一张）。回 null（默认 latest / 无匹配 / 后端拿不到 id）时 popup.js
+    // 不改态，维持旧两态行为。
+    PopupBridge.overwriteTargetNoteId => (args) async {
+      return _guardJsBridge<Map<String, Object?>?>(
+        'DictPopupWebview.overwriteTargetNoteId',
+        null,
+        ErrorLogService.instance,
+        () async {
+          if (args.isNotEmpty &&
+              args[0] is Map &&
+              widget.host.mining?.onOverwriteTargetNoteId != null) {
+            final data = args[0] as Map;
+            final expression = data['expression']?.toString() ?? '';
+            final reading = data['reading']?.toString() ?? '';
+            if (expression.isEmpty) return null;
+            return (await widget.host.mining!.onOverwriteTargetNoteId!(
+              expression,
+              reading,
+            ))?.toJson();
+          }
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.favoriteEntry => (args) async {
+      return _guardJsBridge<bool>(
+        'DictPopupWebview.favoriteEntry',
+        false,
+        ErrorLogService.instance,
+        () async {
+          if (args.isNotEmpty &&
+              args[0] is Map &&
+              widget.host.favorites?.onFavoriteEntry != null) {
+            final fields = Map<String, String>.from(
+              (args[0] as Map).map(
+                (k, v) => MapEntry(k.toString(), v.toString()),
+              ),
+            );
+            if ((fields['expression'] ?? '').isEmpty) return false;
+            return widget.host.favorites!.onFavoriteEntry!(fields);
+          }
+          return false;
+        },
+      );
+    },
+
+    PopupBridge.favoriteCheck => (args) async {
+      return _guardJsBridge<bool>(
+        'DictPopupWebview.favoriteCheck',
+        false,
+        ErrorLogService.instance,
+        () async {
+          if (args.isNotEmpty &&
+              args[0] is Map &&
+              widget.host.favorites?.onFavoriteCheck != null) {
+            final data = args[0] as Map;
+            final expression = data['expression']?.toString() ?? '';
+            final reading = data['reading']?.toString() ?? '';
+            if (expression.isEmpty) return false;
+            return widget.host.favorites!.onFavoriteCheck!(expression, reading);
+          }
+          return false;
+        },
+      );
+    },
+
+    // TODO-270 F/G：弹窗「+句」追加当前句到本卡草稿（乙方案）。不碰 mineEntry
+    // 字段契约——只发「append 当前句」信号给宿主，宿主把当前句推进草稿并回传
+    // 草稿现有句数（含本句），popup 据此更新「已攒 N 句」角标。三表面共用入口。
+    // 已废弃（TODO-393 用「上 N 句 / 下 N 句」方向选择器取代单按钮逐句追加）：popup.js
+    // 不再调用 appendSentence，onAppendSentence 链路成死码；保留待 TODO-393 稳定后清理。
+    PopupBridge.appendSentence => (_) async {
+      return _guardJsBridge<int>(
+        'DictPopupWebview.appendSentence',
+        0,
+        ErrorLogService.instance,
+        () async {
+          if (widget.host.sentences?.onAppendSentence != null) {
+            return widget.host.sentences!.onAppendSentence!();
+          }
+          return 0;
+        },
+      );
+    },
+
+    // TODO-393：popup 点「上 N 句 / 下 N 句」把当前句前/后 N 句作上下文整体设进
+    // 宿主草稿（不掺历史累积），回传上下文句总数（上 N + 下 N）供 popup 更新角标。
+    PopupBridge.setSentenceContext => (args) async {
+      return _guardJsBridge<int>(
+        'DictPopupWebview.setSentenceContext',
+        0,
+        ErrorLogService.instance,
+        () async {
+          if (widget.host.sentences?.onSetSentenceContext == null) return 0;
+          int prevCount = 0;
+          int nextCount = 0;
+          if (args.isNotEmpty && args[0] is Map) {
+            final Map<dynamic, dynamic> data = args[0] as Map;
+            prevCount = (data['prev'] as num?)?.toInt() ?? 0;
+            nextCount = (data['next'] as num?)?.toInt() ?? 0;
+          }
+          return widget.host.sentences!.onSetSentenceContext!(
+            prevCount,
+            nextCount,
+          );
+        },
+      );
+    },
+
+    // TODO-382「+句」可撤销：popup 点「清空已加句子」清空宿主草稿，回传清空后句数
+    // （恒 0）。与 appendSentence 对称——只发「清空草稿」信号，不碰 mineEntry 字段契约。
+    PopupBridge.clearSentenceDraft => (_) async {
+      return _guardJsBridge<int>(
+        'DictPopupWebview.clearSentenceDraft',
+        0,
+        ErrorLogService.instance,
+        () async {
+          if (widget.host.sentences?.onClearSentenceDraft != null) {
+            return widget.host.sentences!.onClearSentenceDraft!();
+          }
+          return 0;
+        },
+      );
+    },
+
+    // 「高级制卡」：popup 点某词条的「高级制卡」→ 宿主弹 app 原生顶层对话框
+    // （BUG-763/766：不画在弹窗 WebView 内，那受弹窗尺寸/半透明限制）。
+    // args[0] = {entryIndex, matched, expression, reading, wordAudio}。
+    PopupBridge.openAdvancedMining => (args) async {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.openAdvancedMining',
+        null,
+        ErrorLogService.instance,
+        () async {
+          final OpenAdvancedMiningCallback? open =
+              widget.host.mining?.onOpenAdvancedMining;
+          if (open == null) return null;
+          // BUG-1326：popup.js 传对象；也兼容 JSON 字符串（老的扩展 vendor 副本
+          // 曾经 stringify 过），否则 entryIndex 静默退化成 0 → 确认制卡永远点
+          // 第一个词条。
+          final Map<dynamic, dynamic>? data = decodeBridgeMap(
+            args.isEmpty ? null : args[0],
+          );
+          await open(
+            (data?['entryIndex'] as num?)?.toInt() ?? 0,
+            data?['matched']?.toString() ?? '',
+            data?['expression']?.toString() ?? '',
+            // popup.js 的 wordAudioRequestOf(entry)（BUG-5946）。
+            WordAudioRequest.fromJson(data?['wordAudio']),
+          );
+          return null;
+        },
+      );
+    },
+
+    // 跨应用语音缓存 · 制卡前试听 + 调起止（拍板 design-cross-app-audio-trim-ui）：
+    // 面板画在 popup.js 里，这两根桥只给数据（与电脑端覆盖窗同一份实现，见
+    // cross_app_audio_preview.dart）。用户拖出的起止随 mineEntry 字段的覆盖项回来。
+    PopupBridge.crossAppAudioAvailable => (args) async => _guardJsBridge<bool>(
+      'DictPopupWebview.crossAppAudioAvailable',
+      false,
+      ErrorLogService.instance,
+      () => crossAppAudioAvailableReply(widget.host.crossAppAudio),
+    ),
+    PopupBridge.crossAppAudioPreview =>
+      (args) async => _guardJsBridge<Map<String, Object?>?>(
+        'DictPopupWebview.crossAppAudioPreview',
+        null,
+        ErrorLogService.instance,
+        () => crossAppAudioPreviewReply(widget.host.crossAppAudio),
+      ),
+
+    PopupBridge.textSelected => (args) async {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.textSelected',
+        null,
+        ErrorLogService.instance,
+        () {
+          if (args.isNotEmpty && args[0] is String) {
+            final text = args[0] as String;
+            if (text.isNotEmpty) {
+              Rect localRect = Rect.zero;
+              if (args.length > 1 && args[1] is Map) {
+                final r = args[1] as Map;
+                localRect = Rect.fromLTWH(
+                  (r['x'] as num?)?.toDouble() ?? 0,
+                  (r['y'] as num?)?.toDouble() ?? 0,
+                  (r['width'] as num?)?.toDouble() ?? 1,
+                  (r['height'] as num?)?.toDouble() ?? 1,
+                );
+              }
+              widget.host.selection?.onTextSelected?.call(
+                text,
+                localRect,
+                FushiRubySpan.listFromWire(args.length > 2 ? args[2] : null),
+                // 反馈 TnKWBi4C-9：被点处所在的那一句（旧 selection.js 不带）。
+                args.length > 3 && args[3] is String ? args[3] as String : '',
+              );
+            }
+          }
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.openLink => (args) async {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.openLink',
+        null,
+        ErrorLogService.instance,
+        () async {
+          if (args.isNotEmpty) {
+            await openDictionaryExternalLink(args[0].toString());
+          }
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.onLinkClick => (args) async {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.onLinkClick',
+        null,
+        ErrorLogService.instance,
+        () {
+          if (args.isNotEmpty) {
+            final text = args[0].toString();
+            if (text.isNotEmpty) {
+              Rect localRect = Rect.zero;
+              if (args.length > 1 && args[1] is Map) {
+                final r = args[1] as Map;
+                localRect = Rect.fromLTWH(
+                  (r['x'] as num?)?.toDouble() ?? 0,
+                  (r['y'] as num?)?.toDouble() ?? 0,
+                  (r['width'] as num?)?.toDouble() ?? 1,
+                  (r['height'] as num?)?.toDouble() ?? 1,
+                );
+              }
+              widget.host.selection?.onLinkClick?.call(text, localRect);
+            }
+          }
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.queryLocalAudio => (args) async {
+      return _guardJsBridge<String?>(
+        'DictPopupWebview.queryLocalAudio',
+        null,
+        ErrorLogService.instance,
+        () async => _resolveWordAudio(
+          // popup.js 的 wordAudioRequestOf(entry)（BUG-5946）。
+          WordAudioRequest.fromJson(args.isEmpty ? null : args[0]),
+        ),
+      );
+    },
+
+    PopupBridge.resolveWordAudio => (args) async {
+      return _guardJsBridge<String?>(
+        'DictPopupWebview.resolveWordAudio',
+        null,
+        ErrorLogService.instance,
+        () async => _resolveWordAudio(
+          // popup.js 的 wordAudioRequestOf(entry)（BUG-5946）。
+          WordAudioRequest.fromJson(args.isEmpty ? null : args[0]),
+        ),
+      );
+    },
+
+    // 「选择音频源」菜单（♪ 长按 / 右键 / Shift+F10）：每个启用源各自解析出的
+    // 全部候选 `[{name, variant, url}]`，url 与 resolveWordAudio 同样可直接播放。
+    PopupBridge.listWordAudioSources => (args) async {
+      return _guardJsBridge<List<Map<String, String>>>(
+        'DictPopupWebview.listWordAudioSources',
+        const <Map<String, String>>[],
+        ErrorLogService.instance,
+        () async {
+          final WordAudioRequest request = WordAudioRequest.fromJson(
+            args.isEmpty ? null : args[0],
+          );
+          if (request.isEmpty) return const <Map<String, String>>[];
+          return listWordAudioChoices(request);
+        },
+      );
+    },
+
+    // Word audio normally plays in popup.js itself with an HTML5 <audio>
+    // element (unified with the browser extension and every desktop
+    // surface — see resolveWordAudioWebViewUrl). Exception (BUG-3311): on
+    // the Android main engine the host injects
+    // `window.__fushiWordAudioViaHost` and popup.js hands the URL back here,
+    // because WebView <audio> requests GAIN_TRANSIENT_MAY_DUCK audio focus
+    // and some ROMs duck the app's own video with it. The native
+    // MediaPlayer requests no focus. Returns whether playback started;
+    // popup.js falls back to <audio> on false.
+    PopupBridge.playWordAudioNative => (args) async {
+      return _guardJsBridge<bool>(
+        'DictPopupWebview.playWordAudioNative',
+        false,
+        ErrorLogService.instance,
+        () async {
+          if (!lookupWordAudioPlaysNatively) return false;
+          final Object? url = args.isNotEmpty ? args[0] : null;
+          if (url is! String || url.isEmpty) return false;
+          return playWordAudioUrlNatively(url);
+        },
+      );
+    },
+    // 仅扩展或覆盖窗支持的桥，WebView 不对页面宣告。
+    // 词典翻阅整条阅读：正文链接的原始 href（spec §6.2，路由在宿主）。
+    PopupBridge.onEntryLink => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.onEntryLink',
+        null,
+        ErrorLogService.instance,
+        () {
+          if (args.isEmpty) return null;
+          final String href = '${args[0] ?? ''}';
+          final String text = args.length > 1 ? '${args[1] ?? ''}' : '';
+          Rect localRect = Rect.zero;
+          if (args.length > 2 && args[2] is Map) {
+            final Map<Object?, Object?> r = args[2] as Map;
+            localRect = Rect.fromLTWH(
+              (r['x'] as num?)?.toDouble() ?? 0,
+              (r['y'] as num?)?.toDouble() ?? 0,
+              (r['width'] as num?)?.toDouble() ?? 1,
+              (r['height'] as num?)?.toDouble() ?? 1,
+            );
+          }
+          if (href.isNotEmpty) {
+            widget.host.reading?.onEntryLink?.call(href, text, localRect);
+          }
+          return null;
+        },
+      );
+    },
+
+    // 词典翻阅整条阅读：横排时页面里认出的左右滑（窄屏词条页翻条）。
+    PopupBridge.onArticleSwipe => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.onArticleSwipe',
+        null,
+        ErrorLogService.instance,
+        () {
+          final DictionaryArticlePresentation? article = widget.article;
+          if (args.isEmpty || article == null || article.vertical) {
+            return null;
+          }
+          final num? dir = args[0] is num ? args[0] as num : null;
+          if (dir == null || dir == 0) return null;
+          widget.host.reading?.onArticleSwipe?.call(dir > 0 ? 1 : -1);
+          return null;
+        },
+      );
+    },
+
+    // 查词结果里「在 X 中翻阅」/「本词典还有」的候选（spec §7.2）。
+    PopupBridge.openInBrowse => (args) {
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.openInBrowse',
+        null,
+        ErrorLogService.instance,
+        () {
+          // 只认宿主推过去的可翻阅词典：页面脚本不能拿任意词典名驱动翻阅。
+          final PopupBrowseBridge? browse = widget.host.browse;
+          final ({String dictionary, String key})? request = browse?.links
+              .acceptOpenRequest(args);
+          if (browse != null && request != null) {
+            browse.onOpenInBrowse(request.dictionary, request.key);
+          }
+          return null;
+        },
+      );
+    },
+
+    PopupBridge.findMinedMatches ||
+    PopupBridge.openMinedNote ||
+    PopupBridge.retryQueuedMine ||
+    PopupBridge.sourceStripLookup ||
+    PopupBridge.popupZoomFontStep ||
+    PopupBridge.sideSwipeReleased ||
+    PopupBridge.sentenceContextPreview ||
+    PopupBridge.openSentenceContextModal => (args) => null,
+  };
 
   /// 桌面弹窗内的「复制选中文字」兼容层（BUG-1451 Windows Ctrl+C、BUG-4204 macOS ⌘C，
   /// 与 BUG-402 同根）。
@@ -4581,7 +4998,7 @@ JSON.stringify((function(){
     }
     switch (action) {
       case _PopupContextMenuAction.search:
-        widget.onTextSelected?.call(
+        widget.host.selection?.onTextSelected?.call(
           text,
           Rect.zero,
           const <FushiRubySpan>[],
@@ -4631,13 +5048,6 @@ JSON.stringify((function(){
   }
 }
 
-/// TODO-1392：查词弹窗 JS 报错桥（`reportJsError` handler）收到的原始 args → 一条错误日志。
-/// 抽成顶层纯函数，便于单测「JS 抛异常 → error_log 有记录」而无需真 WebView。
-///
-/// [rawArgs] 是 flutter_inappwebview 传给 handler callback 的 `List`（首元素为 JS 对象
-/// `{source, message, stack}`）。source 前缀成 `PopupJs.<source>` 写进 [ErrorLogService]，
-/// stack 非空时经 [StackTrace.fromString] 还原成栈（[ErrorLogService.log] 会序列化落盘，
-/// 复用 TODO-1383 的串行落盘链），空则不带栈。绝不吞——目的就是让 JS 报错在错误日志页可见。
 /// BUG-1326：把 JS 桥送来的单个参数解析成 Map。
 ///
 /// popup.js 的 `callHandler` 一律传**对象**，宿主收到 `Map`。但浏览器扩展的 vendor 副本
@@ -4658,21 +5068,6 @@ Map<dynamic, dynamic>? decodeBridgeMap(Object? raw) {
     }
   }
   return null;
-}
-
-void logPopupJsError(ErrorLogService errorLogService, List<dynamic> rawArgs) {
-  final Object? raw = rawArgs.isNotEmpty ? rawArgs.first : null;
-  final Map<Object?, Object?> payload = raw is Map
-      ? raw
-      : const <Object?, Object?>{};
-  final String source = (payload['source'] ?? 'unknown').toString();
-  final String message = (payload['message'] ?? '').toString();
-  final String stack = (payload['stack'] ?? '').toString();
-  errorLogService.log(
-    'PopupJs.$source',
-    message.isEmpty ? '(no message)' : message,
-    stack.isEmpty ? null : StackTrace.fromString(stack),
-  );
 }
 
 /// 把查词弹窗栈里的层键（[DictionaryPopupController] 只按窄接口

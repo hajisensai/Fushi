@@ -149,14 +149,18 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
     super.initState();
     // 插件装 / 卸 / 启停都会改变「来源」列表：本页的拖放落点装上的插件要立刻出现。
     ownSubscription(
-      _app.musicHost.musicPluginManager.changes.listen(
-        (_) => unawaited(_load()),
-      ),
+      _app.musicHost.musicPluginManager.changes.listen((_) {
+        if (mounted) setState(() => _rows = null);
+        unawaited(_load());
+      }),
     );
     unawaited(_load());
   }
 
+  int _loadRevision = 0;
+
   Future<void> _load() async {
+    final int revision = ++_loadRevision;
     if (!mounted) return;
     final List<MusicOnlineSource> sources = await loadMusicOnlineSources(_app);
     if (!sources.any((MusicOnlineSource s) => s.key == kAppleMusicSourceKey)) {
@@ -172,7 +176,7 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
       sources,
       parseLyricsProviders(_app.prefsRepo.musicOnlineSourcesRaw),
     );
-    if (!mounted) return;
+    if (!mounted || revision != _loadRevision) return;
     setState(() => _rows = rows);
   }
 

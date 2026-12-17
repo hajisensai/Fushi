@@ -80,6 +80,8 @@
   "onboarding_features_setup_title": "ตั้งค่าต่อไป",
   "onboarding_features_title": "คุณจะใช้อะไรบ้าง",
   "onboarding_finish_body": "คุณเปิดคู่มือนี้อีกครั้งได้ทุกเมื่อจาก การตั้งค่า → ระบบ",
+  "onboarding_finish_feedback_desc": "ใช้ ข้อเสนอแนะ บนแถบเครื่องมือของหน้าหลัก หรือ ตั้งค่า → ระบบ → เกี่ยวกับ → ข้อเสนอแนะ เพื่อแจ้งปัญหาหรือเสนอฟีเจอร์ คุณแนบภาพหน้าจอ การบันทึกหน้าจอ และบันทึกการทำงานได้ และจะได้รับการแจ้งเตือนเมื่อนักพัฒนาตอบกลับ",
+  "onboarding_finish_feedback_title": "พบปัญหาหรือมีไอเดีย? บอกเราได้เลย",
   "onboarding_finish_import_desc": "ในหน้า ทบทวน ให้แตะ นำเข้า ที่แถบด้านบน แล้วเลือกไฟล์ .apkg หรือ .colpkg ที่ส่งออกจาก Anki",
   "onboarding_finish_import_title": "นำสำรับ Anki ของคุณเข้ามา",
   "onboarding_finish_next_title": "ขั้นตอนถัดไป",

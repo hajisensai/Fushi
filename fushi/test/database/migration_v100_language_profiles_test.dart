@@ -4,6 +4,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v100：新表 `language_profiles`（语言级 Profile 绑定）。
 ///
 /// 纯新增表，无损：旧库升级后表为空 = 没有任何语言绑定 = Profile 解析链在语言这
@@ -13,10 +15,7 @@ void main() {
   /// 造一个 v99 形态的库：建好全表后把 v100 的产物删掉、版本号写回 99。
   Future<String> seedV99Database(Directory directory) async {
     final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase original = createV182Database(path);
     final int profileId = await original.insertProfile(
       ProfilesCompanion.insert(name: '日语', createdAt: 111, updatedAt: 222),
     );

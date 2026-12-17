@@ -31,6 +31,8 @@ import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
     show SentenceContextSlot;
 import 'package:fushi/src/lookup/lookup_match_measure.dart'
     show lookupHighlightCharCount;
+import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart'
+    show DictionaryBrowseBridge;
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
@@ -59,6 +61,7 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
 
 // 弹窗条目统一为共享的 [DictionaryPopupEntry]（见 dictionary_popup_controller.dart）；
 // 旧的 NestedPopupEntry / _PopupStackItem 两份重复类型已收口为它一个。
@@ -412,6 +415,14 @@ mixin DictionaryPageMixin {
       }
     }
   }
+
+  /// 词典翻阅的桥（spec §6.1 / §7.2）：非 null 时查词弹窗每张可翻阅词典的卡头画
+  /// 「在 X 中翻阅」，点了走 [onPopupOpenInBrowse]。默认 null = 不画（书 / 视频 / 悬浮等
+  /// 宿主没有翻阅）。
+  DictionaryBrowseBridge? get popupBrowseBridge => null;
+
+  /// 弹窗卡头「在 X 中翻阅」：（词典真名, 键）。只有给了 [popupBrowseBridge] 的宿主会收到。
+  void onPopupOpenInBrowse(String dictionary, String key) {}
 
   /// 「高级制卡」入口：接到 [webViewKey] 那个弹窗 WebView 的 `onOpenAdvancedMining` 上
   /// （浮层各层与查词页结果区同一个口径）。只跟制卡模块走——模块关着时为 null，
@@ -929,7 +940,7 @@ mixin DictionaryPageMixin {
     // standalone/home lookup (no book context), so locator anchors stay null
     // (shown as non-navigable in collections, same as existing lookup-only).
     if (described.record) {
-      unawaited(recordMinedSentence(fields, outcome.noteId));
+      unawaited(recordMinedSentence(fields, outcome.note));
     }
     // TODO-1325 #6：MD3 着色 + 图标 toast。着色状态由 describeMineOutcome 单一真相
     // 带出（added 绿 / duplicate 橙 / failed 红），此处不再本地 switch。
@@ -958,11 +969,11 @@ mixin DictionaryPageMixin {
     return MinePopupResult.failed(outcome, message: described.message);
   }
 
-  /// TODO-270 D：覆盖「最新制的那张卡」（[noteId]）的字段——走 repo.updateMinedNote
-  /// 按 id 真实覆盖（不删旧建新、不查重、不计入统计）。后端不支持覆盖（AnkiDroid）时
-  /// repo 返回明确失败 → 这里弹 toast 提示，不崩。
+  /// TODO-270 D：覆盖「最新制的那张卡」（[note] 句柄）的字段——走 repo.updateMinedNote
+  /// 按句柄真实覆盖（不删旧建新、不查重、不计入统计）。后端不支持覆盖、或 Anki 已换了
+  /// 收藏（拍板台 pr5240a）时 repo 返回明确失败 → 这里弹 toast 提示，不崩。
   Future<MinePopupResult> onUpdateEntry(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
   ) async {
     final repo = ref.read(ankiRepositoryProvider);
@@ -976,12 +987,12 @@ mixin DictionaryPageMixin {
         await _prepareMiningSentenceAudio(
           repo,
           overrides,
-          into: ExistingNoteTarget.note(noteId),
+          into: ExistingNoteTarget.note(note),
         );
     try {
       return await _updateEntryWithCover(
         repo,
-        noteId,
+        note,
         fields,
         cover?.path,
         audio?.path,
@@ -994,7 +1005,7 @@ mixin DictionaryPageMixin {
 
   Future<MinePopupResult> _updateEntryWithCover(
     BaseAnkiRepository repo,
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
     String? coverPath,
     String? sentenceAudioPath,
@@ -1015,7 +1026,7 @@ mixin DictionaryPageMixin {
       reading: fields['reading'],
     );
     final outcome = await repo.updateMinedNote(
-      noteId: noteId,
+      note: note,
       rawPayloadJson: jsonEncode(fields),
       context: miningContext,
     );
@@ -1066,15 +1077,15 @@ mixin DictionaryPageMixin {
   }
 
   /// TODO-614：当用户把覆写范围设为「全部」（[AnkiOverwriteScope.all]）时，按与查重
-  /// 同一条件反查一张可覆写的已存在 note id（多张取最近），让弹窗把更早的卡也标成
-  /// 「最新可改」✓↩ 第三态、点它走 [onUpdateEntry] 按 id 覆写。范围为默认 latest 或
-  /// 后端（AnkiDroid）拿不到 id 时回 null → 弹窗维持旧的两态行为（Never break userspace）。
-  Future<int?> findOverwriteTargetNoteId(
+  /// 同一条件反查一张可覆写的已存在笔记句柄（多张取最近），让弹窗把更早的卡也标成
+  /// 「最新可改」✓↩ 第三态、点它走 [onUpdateEntry] 按句柄覆写。范围为默认 latest 或
+  /// 后端拿不到时回 null → 弹窗维持旧的两态行为（Never break userspace）。
+  Future<AnkiNoteHandle?> findOverwriteTargetNote(
     String expression,
     String reading,
   ) async {
     final repo = ref.read(ankiRepositoryProvider);
-    return repo.findOverwriteTargetNoteId(expression, reading);
+    return repo.findOverwriteTargetNote(expression, reading);
   }
 
   /// TODO-1007/1008：点 ✓（卡已存在）的编排入口（视频/首页/独立查词车道）。据当前
@@ -1105,12 +1116,12 @@ mixin DictionaryPageMixin {
         );
         minedNew = res;
         if (!res.accepted) failed = res;
-        return (ankiConnect: res.ankiConnect, noteId: res.noteId);
+        return (ankiConnect: res.ankiConnect, note: res.note);
       },
-      overwrite: (noteId) async {
-        final res = await onUpdateEntry(noteId, fields);
+      overwrite: (AnkiNoteHandle note) async {
+        final res = await onUpdateEntry(note, fields);
         if (!res.accepted) failed = res;
-        return (ankiConnect: res.ankiConnect, noteId: res.noteId);
+        return (ankiConnect: res.ankiConnect, note: res.note);
       },
       // BUG-1040：对话框期间停靠查词弹窗，否则原生平台视图盖住它（用户报「看不见」）。
       runHidden: runWithLookupPopupHidden,
@@ -1119,7 +1130,7 @@ mixin DictionaryPageMixin {
     );
     if (minedNew?.queued ?? false) return minedNew!;
     if (!r.ankiConnect && failed != null) return failed!;
-    return MinePopupResult(ankiConnect: r.ankiConnect, noteId: r.noteId);
+    return MinePopupResult(ankiConnect: r.ankiConnect, note: r.note);
   }
 
   /// BUG-3492：卡还在后台写入 Anki 时的覆盖请求（弹窗显示「已加入」时再点 ✓ / 从
@@ -1246,7 +1257,7 @@ mixin DictionaryPageMixin {
   @protected
   Future<void> recordMinedSentence(
     Map<String, String> fields,
-    int? noteId,
+    AnkiNoteHandle? note,
   ) async {
     try {
       final ({String key, String? title})? origin = minedSentenceOrigin;
@@ -1260,7 +1271,7 @@ mixin DictionaryPageMixin {
         reading: fields['reading'] ?? '',
         glossary: fields['glossary'] ?? '',
         sentence: fields['sentence'] ?? '',
-        noteId: noteId,
+        note: note?.stored,
       );
     } catch (e, st) {
       debugPrint('[fushi-stats] addMinedSentence failed: $e\n$st');
@@ -1487,6 +1498,10 @@ mixin DictionaryPageMixin {
         DictionaryPopupLayer(
           // 调用方的弹窗栈 controller 登记为弹窗动作的执行体（栈顶可见层）。
           shortcutRouting: DictionaryPopupShortcutRouting.stack,
+          onLookupMined: (Map<String, String> fields, MinePopupResult result) {
+            final LookupMinedCard? card = result.lookupMinedCard(fields);
+            if (card != null) controller.noteLookupMined(entry, card);
+          },
           result: entry.result,
           restoreScrollTop: entry.restoreScrollTop,
           lookupSession: entry.lookupSession,
@@ -1676,9 +1691,9 @@ mixin DictionaryPageMixin {
               if (mounted) onPop(0);
             },
           ),
-          onUpdateEntry: (int noteId, Map<String, String> fields) =>
+          onUpdateEntry: (AnkiNoteHandle note, Map<String, String> fields) =>
               onUpdateEntry(
-                noteId,
+                note,
                 miningFieldsForLayer(index, controller, fields),
               ),
           // BUG-3652 续：制卡失败回包回来时这一层已关 / 停驻，原因就改由宿主 toast。
@@ -1690,7 +1705,7 @@ mixin DictionaryPageMixin {
               mixinAppModel.moduleVisibility.isEnabled(ModuleId.cardCreation) &&
               popupResourceSource == null,
           onDuplicateCheck: checkDuplicate,
-          onOverwriteTargetNoteId: findOverwriteTargetNoteId,
+          onOverwriteTargetNoteId: findOverwriteTargetNote,
           onMinedCardAction:
               (Map<String, String> fields, {bool openChooser = false}) =>
                   onMinedCardAction(
@@ -1712,6 +1727,11 @@ mixin DictionaryPageMixin {
           // 不画在弹窗 WebView 内）；确认制卡回该层 WebView 精确点中该词条的「+」并带上
           // 覆盖项。只跟制卡模块走——纯查词页也有（对话框只有卡组分区）。
           onOpenAdvancedMining: advancedMiningOpenerFor(entry.webViewKey),
+          // 词典翻阅：宿主给了桥时，弹窗卡头也画「在 X 中翻阅」= spec §6.1 的「翻到这条」。
+          browseBridge: popupBrowseBridge,
+          onOpenInBrowse: popupBrowseBridge == null
+              ? null
+              : onPopupOpenInBrowse,
           // 跨应用语音缓存：应用外查词窗（Android `:popup`）在「+」旁给「调整句子音频」
           // 面板（拍板 design-cross-app-audio-trim-ui）；app 内表面为 null。
           crossAppAudio: miningAudioSnapshot,
@@ -1751,15 +1771,14 @@ mixin DictionaryPageMixin {
     final ColorScheme cs =
         (mixinAppModel.overrideDictionaryTheme ?? mixinTheme).colorScheme;
     final Color fill = mixinAppModel.overrideDictionaryColor ?? cs.surface;
-    return Positioned(
+    // 与弹窗层同一落位原语：软键盘弹起时占位卡与弹窗卡一起避让（[KeyboardAvoidingPositioned]）。
+    return KeyboardAvoidingPositioned(
       // 占位层的稳定 key（与弹窗层的 `ObjectKey(entry)` 配套，对齐 reader 车道的
       // `base-source-popup-loading-placeholder`）：barrier 插拔时 Stack 里的子项按 key
       // 匹配，占位层与弹窗层不会被按位置错配成对方（BUG-941 同族）。
       key: kLookupSearchPlaceholderKey,
-      left: pos.left,
-      top: pos.top,
-      width: pos.width,
-      height: pos.height,
+      rect: pos,
+      screen: screen,
       child: Visibility(
         // BUG-1364：与 [parkedPopupLayer] 的 `visible` 同源，纳入同一个嵌套安全计数。
         visible: !lookupPopupHiddenByDialog,

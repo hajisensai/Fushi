@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' show Offset, Rect, Size;
+import 'dart:ui' show Rect, Size;
+
+import 'package:flutter/rendering.dart' show RenderBox;
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart'
     show InAppWebViewController;
@@ -103,8 +105,8 @@ abstract interface class MangaLookupMiningHost {
   /// 屏幕尺寸（弹窗栈与 WebView 同是全出血 sibling，坐标空间就是整屏）。
   Size get lookupHostScreenSize;
 
-  /// 顶栏固定态让位时 WebView 顶部下移的高度（JS 视口坐标 → 屏幕坐标）。
-  double get lookupHostChromeTopInset;
+  /// JS 客户区到屏幕的实际布局变换。
+  RenderBox? get mangaViewport;
 
   /// 正文 WebView（画 / 清被查词高亮）；页面卸载后为 null。
   InAppWebViewController? get lookupHostWebView;
@@ -269,11 +271,13 @@ final class MangaLookupMiningController {
     // 查后从句首重播要知道查的是哪句（弹窗或副屏随后打开时认领，BUG-5024）。
     _host.lookupHostNoteSentence(_miningSentenceBlocks);
     final Size screen = _host.lookupHostScreenSize;
-    final double topInset = _host.lookupHostChromeTopInset;
+    final RenderBox? viewport = _host.mangaViewport;
+    if (viewport == null) return 0;
+    final MangaViewportTransform transform = MangaViewportTransform(viewport);
     await dispatchMangaSelection(
       data,
-      fallbackScreen: Size(screen.width, screen.height - topInset),
-      viewportOrigin: Offset(0, topInset),
+      fallbackScreen: viewport.size,
+      transform: transform,
       maxQueryGraphemes: maxQueryGraphemes,
       selectPageForMining: _selectPageForMining,
       // 弹窗栈与 WebView 同是全出血 sibling（见 build 里的「屏幕尺寸 Stack」），
@@ -610,7 +614,7 @@ final class MangaLookupMiningController {
     }
   }
 
-  /// 查词弹窗里点「+」制卡（[overwriteNoteId] 为 null）与覆写（非空，点 ✓ 选「覆盖
+  /// 查词弹窗里点「+」制卡（[overwriteNote] 为 null）与覆写（非空，点 ✓ 选「覆盖
   /// 这张」）共用这一条。句子 = 最近一次查词的框内句（气泡即句子）；卡图 = **本次 OCR
   /// 命中页的文件路径**（旧 payload 才回退当前 spread 首页），直接传路径经
   /// [AnkiMiningContext.coverPath] 走 `{book-cover}`/`{card-image}` 通道。句子音频只在
@@ -622,7 +626,7 @@ final class MangaLookupMiningController {
   /// （撤销 = 删卡，会把被覆写的旧卡一并删掉）。出处复习会话里两者都改写复习卡。
   Future<MinePopupResult> mine(
     Map<String, String> fields, {
-    int? overwriteNoteId,
+    AnkiNoteHandle? overwriteNote,
   }) async {
     // 本次请求的「高级制卡」覆盖项、制卡页与句子矩形都在第一个 await 之前同步读齐：
     // 制卡排队期间用户可能已经点了别的字，页面状态会被新选区改写。
@@ -670,9 +674,9 @@ final class MangaLookupMiningController {
         ? reviewSession.wantsSentenceAudio(overrides: overrides)
         : repo.wantsSentenceAudio(
             overrides: overrides,
-            into: overwriteNoteId == null
+            into: overwriteNote == null
                 ? null
-                : ExistingNoteTarget.note(overwriteNoteId),
+                : ExistingNoteTarget.note(overwriteNote),
           );
     final String bookKey = _host.lookupHostBookKey;
     final String? bookUid = _host.lookupHostBookUid;
@@ -791,9 +795,9 @@ final class MangaLookupMiningController {
                 context: miningContext,
               ),
             )
-          : overwriteNoteId != null
+          : overwriteNote != null
           ? await repo.updateMinedNote(
-              noteId: overwriteNoteId,
+              note: overwriteNote,
               rawPayloadJson: rawPayloadJson,
               context: miningContext,
             )
@@ -803,7 +807,7 @@ final class MangaLookupMiningController {
             );
       final described = describeMineOutcome(
         outcome,
-        overwrite: reviewSession != null || overwriteNoteId != null,
+        overwrite: reviewSession != null || overwriteNote != null,
       );
       if (described.record && reviewSession == null) {
         unawaited(_recordMinedCount());
@@ -816,7 +820,7 @@ final class MangaLookupMiningController {
             pageIndex: sourceLink?.chapterId == null
                 ? sourceLink?.pageIndex
                 : null,
-            noteId: outcome.noteId,
+            note: outcome.note,
           ),
         );
       }
@@ -828,7 +832,7 @@ final class MangaLookupMiningController {
           term: fields['expression'],
           reading: fields['reading'],
           // 反馈 JNyykxvuY9：成功带「撤销」；进待发队列带「查看队列」；复习库要升级带「打开复习」。
-          action: reviewSession != null || overwriteNoteId != null
+          action: reviewSession != null || overwriteNote != null
               ? null
               : mineResultToastAction(repo, outcome),
         );
@@ -857,7 +861,7 @@ final class MangaLookupMiningController {
     required String sentence,
     required String? title,
     required int? pageIndex,
-    required int? noteId,
+    required AnkiNoteHandle? note,
   }) async {
     try {
       await _database.addMinedSentence(
@@ -873,7 +877,7 @@ final class MangaLookupMiningController {
         documentTitle: title,
         bookKey: _host.lookupHostBookKey,
         pageIndex: pageIndex,
-        noteId: noteId,
+        note: note?.stored,
       );
     } catch (e, stack) {
       ErrorLogService.instance.log(

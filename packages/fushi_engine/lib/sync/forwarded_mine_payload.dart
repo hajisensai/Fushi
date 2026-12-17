@@ -28,6 +28,8 @@ class ForwardedMinePayload {
     this.subtitleTracks,
     this.documentTitle,
     this.sentenceOffset,
+    this.sentenceFurigana = '',
+    this.sentenceReading = '',
     this.source,
     this.sourceLink,
     this.sourceUrl,
@@ -58,6 +60,8 @@ class ForwardedMinePayload {
   final SubtitleTrackTexts? subtitleTracks;
   final String? documentTitle;
   final int? sentenceOffset;
+  final String sentenceFurigana;
+  final String sentenceReading;
 
   /// `AnkiMiningSource.name`（`'book'` / `'video'` / `'game'` / `'music'` / `'manga'`）；
   /// null 或接收端不认识的名字 = 不追加分类标签。
@@ -112,6 +116,8 @@ class ForwardedMinePayload {
       'subtitleTracks': tracks.toJson(),
     if (documentTitle != null) 'documentTitle': documentTitle,
     if (sentenceOffset != null) 'sentenceOffset': sentenceOffset,
+    if (sentenceFurigana.isNotEmpty) 'sentenceFurigana': sentenceFurigana,
+    if (sentenceReading.isNotEmpty) 'sentenceReading': sentenceReading,
     if (source != null) 'source': source,
     if (sourceLink != null) 'sourceLink': sourceLink!.toUri().toString(),
     if (sourceUrl != null) 'sourceUrl': sourceUrl,
@@ -162,6 +168,8 @@ class ForwardedMinePayload {
       subtitleTracks: SubtitleTrackTexts.fromJson(json['subtitleTracks']),
       documentTitle: json['documentTitle'] as String?,
       sentenceOffset: (json['sentenceOffset'] as num?)?.toInt(),
+      sentenceFurigana: json['sentenceFurigana'] as String? ?? '',
+      sentenceReading: json['sentenceReading'] as String? ?? '',
       source: json['source'] as String?,
       sourceLink: json['sourceLink'] == null
           ? null

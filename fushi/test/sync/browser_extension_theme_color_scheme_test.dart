@@ -12,6 +12,9 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_anki/fushi_anki.dart' show AnkiSettings;
+import 'package:fushi_dictionary/fushi_dictionary.dart' show Dictionary;
+import 'package:fushi/src/profile/profile_settings_view.dart';
 
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
@@ -102,6 +105,55 @@ void main() {
     expect(
       light,
       appModel.browserExtensionHost.browserExtensionThemeColors(null),
+    );
+  });
+
+  test('扩展所选配置独立下发全部显示偏好，不污染当前配置', () {
+    final Map<String, String> snapshot = <String, String>{
+      'deduplicate_pitch_accents': PrefCodec.encode(false),
+      'harmonic_frequency': PrefCodec.encode(false),
+      'show_expression_tags': PrefCodec.encode(true),
+      'collapse_dictionaries': PrefCodec.encode(false),
+      'popup_compact_glossaries': PrefCodec.encode(true),
+      'popup_auto_expand_dictionaries': PrefCodec.encode(0),
+    };
+    final ProfileSettingsView view = ProfileSettingsView(
+      profileId: 2,
+      profileName: 'extension',
+      prefsMap: snapshot,
+      prefs: PreferencesRepository.readOnlySnapshot(db, snapshot),
+      ankiSettings: const AnkiSettings(),
+      dictionaries: <Dictionary>[
+        Dictionary(
+          name: 'JMdict',
+          formatKey: 'yomichan',
+          order: 0,
+          expandedLanguages: <String>['ja'],
+        ),
+      ],
+    );
+    final Map<String, String> live = appModel.browserExtensionHost
+        .browserExtensionThemeColors(null);
+    final Map<String, String> selected = appModel.browserExtensionHost
+        .browserExtensionThemeColorsForView(view, null);
+    for (final MapEntry<String, (String, String)> c
+        in <String, (String, String)>{
+          '--fushi-dedup-pitch': ('1', '0'),
+          '--fushi-harmonic-frequency': ('1', '0'),
+          '--fushi-expression-tags': ('0', '1'),
+          '--fushi-collapse-dicts': ('1', '0'),
+          '--fushi-compact-glossaries': ('0', '1'),
+          '--fushi-auto-expand-rows': ('1', '0'),
+          '--fushi-collapsed-dicts': ('[]', '[]'),
+          '--fushi-expanded-dicts': ('[]', '["JMdict"]'),
+          '--fushi-kanji-collapsed-dicts': ('[]', '[]'),
+          '--fushi-kanji-expanded-dicts': ('[]', '[]'),
+        }.entries) {
+      expect((live[c.key], selected[c.key]), c.value, reason: c.key);
+    }
+    expect(
+      appModel.browserExtensionHost.browserExtensionThemeColors(null),
+      live,
     );
   });
 }

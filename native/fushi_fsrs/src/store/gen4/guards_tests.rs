@@ -51,14 +51,52 @@ const FROZEN: &[(i64, &str)] = &[
         40_028,
         "d3d90f591bc2e90d34fdeb0944405aa7e8ced096e03c773615b20981b70acc18",
     ),
+    (
+        40_029,
+        "4aee1ba1f9559fea1f1786a244a07e3543b616de4bd322f62813c9cb938da2ce",
+    ),
+    (
+        40_030,
+        "f5a366e14636347d3f21f73c16ec99e812e0f956dba60d5c4d57931b785c44fe",
+    ),
 ];
 
 /// 从 [schema::ADDITIVE_FROM] 的旧号升到当前号新增的对象（`sqlite_schema` 的 (type, name)）：旧号形状 = 新建库去掉它们。
 /// 升号时在这里登记；只加不改的升级才能进 `ADDITIVE_FROM`。
-const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[(
-    40_027,
-    &[("table", "rwkv_last"), ("trigger", "cards_gone_rwkv_last")],
-)];
+const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
+    (
+        40_027,
+        &[
+            ("table", "rwkv_last"),
+            ("trigger", "cards_gone_rwkv_last"),
+            ("table", "lookup_ix"),
+            ("index", "lookup_id"),
+            ("index", "lookup_word"),
+            ("index", "lookup_card"),
+            ("trigger", "dg_lookup_i"),
+            ("trigger", "dg_lookup_d"),
+        ],
+    ),
+    (
+        40_028,
+        &[
+            ("table", "lookup_ix"),
+            ("index", "lookup_id"),
+            ("index", "lookup_word"),
+            ("index", "lookup_card"),
+            ("trigger", "dg_lookup_i"),
+            ("trigger", "dg_lookup_d"),
+        ],
+    ),
+    (
+        40_029,
+        &[
+            ("index", "lookup_card"),
+            ("trigger", "dg_lookup_i"),
+            ("trigger", "dg_lookup_d"),
+        ],
+    ),
+];
 
 fn src_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src")

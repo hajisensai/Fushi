@@ -99,6 +99,9 @@ const int kMangaBubbleTextStripSizeDefault = 22;
 const int kMangaBubbleTextStripSizeMin = 14;
 const int kMangaBubbleTextStripSizeMax = 40;
 
+/// 阅读画面旋转的取值（顺时针角度），顺序即「旋转」按钮轮换的顺序。
+const List<String> kMangaPageRotations = <String>['0', '90', '180', '270'];
+
 /// Immutable, validated reader defaults. Per-book overrides are sparse JSON:
 /// absent/null fields inherit the current global value, including future changes.
 class MangaReaderPreferences {
@@ -124,6 +127,7 @@ class MangaReaderPreferences {
     this.cropBorders = false,
     this.splitWidePages = false,
     this.rotateWidePages = false,
+    this.pageRotation = '0',
     this.showPageNumber = true,
     this.invertHorizontal = false,
     this.invertVertical = false,
@@ -204,6 +208,13 @@ class MangaReaderPreferences {
   final bool cropBorders;
   final bool splitWidePages;
   final bool rotateWidePages;
+
+  /// 读者在阅读器内选的阅读画面旋转（顺时针角度）：`0` / `90` / `180` / `270`。与 [rotation]
+  /// （屏幕方向锁）无关；宽页自动旋转只作用于画面内的单页。
+  final String pageRotation;
+
+  /// [pageRotation] 折成的顺时针四分之一圈数 0..3，供整个阅读视口使用。
+  int get pageQuarterTurns => (int.tryParse(pageRotation) ?? 0) ~/ 90 % 4;
   final bool showPageNumber;
   final bool invertHorizontal;
   final bool invertVertical;
@@ -320,6 +331,7 @@ class MangaReaderPreferences {
     'cropBorders': cropBorders,
     'splitWidePages': splitWidePages,
     'rotateWidePages': rotateWidePages,
+    'pageRotation': pageRotation,
     'showPageNumber': showPageNumber,
     'invertHorizontal': invertHorizontal,
     'invertVertical': invertVertical,
@@ -439,6 +451,7 @@ class MangaReaderPreferences {
       cropBorders: flag('cropBorders', false),
       splitWidePages: flag('splitWidePages', false),
       rotateWidePages: flag('rotateWidePages', false),
+      pageRotation: text('pageRotation', '0', kMangaPageRotations.toSet()),
       showPageNumber: flag('showPageNumber', true),
       invertHorizontal: flag('invertHorizontal', false),
       invertVertical: flag('invertVertical', false),

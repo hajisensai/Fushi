@@ -2,19 +2,23 @@ const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
+const { loadPopup } = require('../../fushi/test/pages/_popup_dom_host.js');
 
 // HBK-AUDIT-015：M3E 暗色下词典浅底 / 深字的调色曾是「一次性标记 + 不可恢复的内联 !important」，
 // 宿主主题热更新（只注入 CSS 变量 / 改 data-theme，不重建词条）后：暗→浅残留暗块、浅→暗不调色。
-// 现在调色前记下原内联值，主题变化时复原再按新明暗重做。这里把 popup.js 的调色段（真源
-// fushi/assets/popup/popup.js，vendor 是其字节镜像）切出来在假 DOM 上跑。
+// 现在调色前记下原内联值，主题变化时复原再按新明暗重做。这里把完整 popup.js（真源
+// fushi/assets/popup/popup.js，vendor 是其字节镜像）与扩展的 dict-media.js 一起在假 DOM 上跑。
 const SRC = fs.readFileSync(path.join(__dirname, 'vendor', 'popup.js'), 'utf8');
 
-function slice(startMarker, endMarker) {
-  const a = SRC.indexOf(startMarker);
-  const b = SRC.indexOf(endMarker, a);
-  assert.ok(a >= 0 && b > a, '切片锚失效：' + startMarker);
-  return SRC.slice(a, b);
+function loadToneHost(html, root, globals) {
+  const scope = loadPopup({
+    assetDir: path.join(__dirname, 'vendor'),
+    // 暗色调色层只在「保留词典原样式」模式下工作：显式关掉词典样式统一。
+    window: { __fushiDictUnifiedStyle: false },
+  });
+  scope.document.documentElement = html;
+  if (root) scope.document._byId['entries-container'] = root;
+  return Object.assign(scope, globals);
 }
 
 function makeStyle(init) {
@@ -37,14 +41,8 @@ function makeNode(computed, inline) {
 }
 
 function load(world) {
-  const sandbox = {
-    // 暗色调色层只在「保留词典原样式」模式下工作：显式关掉词典样式统一。
-    window: { __fushiDictUnifiedStyle: false },
-    console,
-    document: {
-      documentElement: { classList: { contains: (c) => c === 'fushi-m3e' }, getAttribute: () => world.theme },
-      body: null,
-    },
+  const html = { classList: { contains: (c) => c === 'fushi-m3e' }, getAttribute: () => world.theme };
+  return loadToneHost(html, world.root, {
     requestAnimationFrame: (fn) => { world.raf.push(fn); return world.raf.length; },
     getComputedStyle: (n) => {
       // 有内联值时计算色 = 内联值（模拟内联压过样式表）。
@@ -53,14 +51,7 @@ function load(world) {
       return { backgroundColor: bg, color };
     },
     MutationObserver: function (cb) { world.mo = cb; this.observe = () => {}; },
-    Set, WeakSet, Math, String, parseFloat, Object,
-  };
-  sandbox.__fushiContainer = () => world.root;
-  vm.createContext(sandbox);
-  const code = slice('function __fushiParseRgb(value)', '// BUG-1898')
-    + slice('var __fushiM3eToneRoots = null;', 'function __fushiParseRgb(value)');
-  vm.runInContext(code, sandbox, { filename: 'popup.js#m3e-tone' });
-  return sandbox;
+  });
 }
 
 function flush(world) {
@@ -107,7 +98,7 @@ test('宿主可显式调用 __fushiRetoneDictColors（主题热更新路径）',
 });
 
 // ── 由 tool/review_repros/popup_m3e_theme_transition.repro.mjs（HBK-AUDIT-015 复现）迁来 ──
-// 真源调色段 + 最小 DOM 边界；宿主主题热更新 = 改 data-theme 后调 __fushiRetoneDictColors
+// 完整脚本 + 最小 DOM 边界；宿主主题热更新 = 改 data-theme 后调 __fushiRetoneDictColors
 // （dictionary_popup_webview.dart didChangeDependencies 注入 themeVarsJs 之后紧跟这一调用）。
 function reproFixture(initialTheme) {
   const properties = new Map([
@@ -131,19 +122,13 @@ function reproFixture(initialTheme) {
     setAttribute: (name, value) => attributes.set(name, value),
   };
   let frames = [];
-  const scope = {
-    console, Set, WeakSet,
-    window: { __fushiDictUnifiedStyle: false },
-    document: { documentElement: html },
-    __fushiContainer: () => null,
+  const scope = loadToneHost(html, null, {
     requestAnimationFrame: (callback) => (frames.push(callback), frames.length),
     getComputedStyle: (node) => ({
       backgroundColor: node.style.getPropertyValue('background-color'),
       color: node.style.getPropertyValue('color'),
     }),
-  };
-  vm.createContext(scope);
-  vm.runInContext(slice('var __fushiM3eToneRoots = null;', '// BUG-1898:'), scope, { filename: 'popup.js#m3e-tone' });
+  });
   const flush = () => { const p = frames; frames = []; p.forEach((cb) => cb()); };
   return {
     card,

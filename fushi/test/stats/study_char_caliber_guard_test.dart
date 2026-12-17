@@ -133,6 +133,9 @@ void main() {
         // BUG-2767 切片 OCR 合并：重叠区重复行去重时按文本码点长度排序（长行先
         // 占位、短行若被包含就丢），比较器两侧各一处，是排序键不是学习计数。
         'packages/fushi_engine/lib/ocr/ocr_page_tiling.dart': 2,
+        // 加密音乐备份的口令长度门（LockedMusicBackup.acceptsPassphrase，对话框与
+        // 内核调用前共用这一处）：按码点数校验口令，不是学习计数。
+        'packages/fushi_engine/lib/sync/locked_music_backup.dart': 1,
         // AI 整理库：新合集名的长度上限（80 个码点），是校验判据不是学习计数。
         'packages/fushi_engine/lib/media/collections/library_organize/library_organize_plan.dart':
             1,
@@ -247,6 +250,9 @@ void main() {
         // 复习卡面点词查词：点击位置的码元偏移折成字素下标（查词高亮定位），以及
         // 查词串的长度上限（100 字素）保护；是定位 / 校验不是记账。
         'lib/src/pages/implementations/srs/srs_card_lookup.dart': 2,
+        // 捐赠内容文件的 `chars` 特征（srsDonationCharCount）：词头码点数，是与训练端
+        // tool/rwkv_train content.py（Python len = 码点数）的线上契约，不是学习计数。
+        'packages/fushi_engine/lib/srs/apkg/srs_donation_content.dart': 1,
       };
 
       final RegExp naked = RegExp(r'\.(runes|characters)\.length\b');

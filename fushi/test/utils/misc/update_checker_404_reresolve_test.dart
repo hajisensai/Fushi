@@ -17,7 +17,10 @@ import 'package:fushi/src/utils/misc/update_checker.dart';
 /// network — and assert: (1) 404 → re-resolve → success with the new URL, only
 /// one re-resolve + one retry; (2) re-resolve still 404 → the error bubbles up.
 void main() {
-  UpdateAsset assetFor(String url) => UpdateAsset(name: 'hibiki.apk', url: url);
+  UpdateDownloadTarget targetFor(
+    String url, {
+    String version = '0.1.0-debug.6421',
+  }) => (asset: UpdateAsset(name: 'hibiki.apk', url: url), version: version);
 
   group('isStaleAssetDownloadFailure', () {
     test('classifies HttpException(404) as a stale-asset failure', () {
@@ -62,23 +65,27 @@ void main() {
         final List<String> downloadedUrls = <String>[];
         var reResolveCalls = 0;
 
-        final File result = await UpdateChecker.downloadAssetWithStaleRetry(
-          asset: assetFor(oldUrl),
-          download: (UpdateAsset target) async {
-            downloadedUrls.add(target.url);
-            if (target.url == oldUrl) {
-              // Simulate the pruned asset: server returns 404.
-              throw const HttpException('download failed (404): $oldUrl');
-            }
-            return expected;
-          },
-          reResolveAsset: () async {
-            reResolveCalls++;
-            return assetFor(newUrl);
-          },
-        );
+        final DownloadedUpdate result =
+            await UpdateChecker.downloadAssetWithStaleRetry(
+              target: targetFor(oldUrl),
+              download: (UpdateDownloadTarget target) async {
+                downloadedUrls.add(target.asset.url);
+                if (target.asset.url == oldUrl) {
+                  // Simulate the pruned asset: server returns 404.
+                  throw const HttpException('download failed (404): $oldUrl');
+                }
+                expect(target.version, '0.1.0-debug.6425');
+                return expected;
+              },
+              reResolveAsset: () async {
+                reResolveCalls++;
+                return targetFor(newUrl, version: '0.1.0-debug.6425');
+              },
+            );
 
-        expect(result.path, expected.path);
+        expect(result.file.path, expected.path);
+        expect(result.target.version, '0.1.0-debug.6425');
+        expect(result.target.asset.url, newUrl);
         // Old url attempted, then exactly the new url — one retry, no loop.
         expect(downloadedUrls, <String>[oldUrl, newUrl]);
         expect(
@@ -100,14 +107,14 @@ void main() {
 
         await expectLater(
           UpdateChecker.downloadAssetWithStaleRetry(
-            asset: assetFor(oldUrl),
-            download: (UpdateAsset target) async {
-              downloadedUrls.add(target.url);
-              throw HttpException('download failed (404): ${target.url}');
+            target: targetFor(oldUrl),
+            download: (UpdateDownloadTarget target) async {
+              downloadedUrls.add(target.asset.url);
+              throw HttpException('download failed (404): ${target.asset.url}');
             },
             reResolveAsset: () async {
               reResolveCalls++;
-              return assetFor(newUrl);
+              return targetFor(newUrl, version: '0.1.0-debug.6425');
             },
           ),
           throwsA(isA<HttpException>()),
@@ -128,14 +135,14 @@ void main() {
 
         await expectLater(
           UpdateChecker.downloadAssetWithStaleRetry(
-            asset: assetFor(url),
-            download: (UpdateAsset target) async {
-              downloadedUrls.add(target.url);
-              throw HttpException('download failed (404): ${target.url}');
+            target: targetFor(url),
+            download: (UpdateDownloadTarget target) async {
+              downloadedUrls.add(target.asset.url);
+              throw HttpException('download failed (404): ${target.asset.url}');
             },
             reResolveAsset: () async {
               reResolveCalls++;
-              return assetFor(url); // Same url — nothing new to retry.
+              return targetFor(url); // Same url — nothing new to retry.
             },
           ),
           throwsA(isA<HttpException>()),
@@ -156,10 +163,10 @@ void main() {
 
         await expectLater(
           UpdateChecker.downloadAssetWithStaleRetry(
-            asset: assetFor(url),
-            download: (UpdateAsset target) async {
-              downloadedUrls.add(target.url);
-              throw HttpException('download failed (404): ${target.url}');
+            target: targetFor(url),
+            download: (UpdateDownloadTarget target) async {
+              downloadedUrls.add(target.asset.url);
+              throw HttpException('download failed (404): ${target.asset.url}');
             },
             reResolveAsset: () async => null,
           ),
@@ -176,13 +183,13 @@ void main() {
 
       await expectLater(
         UpdateChecker.downloadAssetWithStaleRetry(
-          asset: assetFor(url),
-          download: (UpdateAsset target) async {
+          target: targetFor(url),
+          download: (UpdateDownloadTarget target) async {
             throw const SocketException('connection refused');
           },
           reResolveAsset: () async {
             reResolveCalls++;
-            return assetFor('https://x/other.apk');
+            return targetFor('https://x/other.apk');
           },
         ),
         throwsA(isA<SocketException>()),
@@ -195,16 +202,18 @@ void main() {
       final File expected = File('${Directory.systemTemp.path}/direct.apk');
       var reResolveCalls = 0;
 
-      final File result = await UpdateChecker.downloadAssetWithStaleRetry(
-        asset: assetFor('https://x/first.apk'),
-        download: (UpdateAsset target) async => expected,
-        reResolveAsset: () async {
-          reResolveCalls++;
-          return null;
-        },
-      );
+      final DownloadedUpdate result =
+          await UpdateChecker.downloadAssetWithStaleRetry(
+            target: targetFor('https://x/first.apk'),
+            download: (UpdateDownloadTarget target) async => expected,
+            reResolveAsset: () async {
+              reResolveCalls++;
+              return null;
+            },
+          );
 
-      expect(result.path, expected.path);
+      expect(result.file.path, expected.path);
+      expect(result.target.version, '0.1.0-debug.6421');
       expect(reResolveCalls, 0);
     });
   });

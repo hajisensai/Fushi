@@ -253,7 +253,7 @@ class _MusicPluginTagChipsState extends State<MusicPluginTagChips> {
 }
 
 /// 带条件的作品列表：条件栏（当前条件可移除 / 追加、开关、单选、排序）+ 续载列表。
-class MusicPluginBrowseListPage extends ConsumerStatefulWidget {
+class MusicPluginBrowseListPage extends ConsumerWidget {
   const MusicPluginBrowseListPage({
     super.key,
     required this.manifest,
@@ -268,15 +268,27 @@ class MusicPluginBrowseListPage extends ConsumerStatefulWidget {
   final String? title;
 
   @override
-  ConsumerState<MusicPluginBrowseListPage> createState() =>
+  Widget build(BuildContext context, WidgetRef ref) => MusicPluginPageGuard(
+    manager: ref.read(musicHostProvider).musicPluginManager,
+    pluginId: manifest.id,
+    child: _MusicPluginBrowseListPageBody(this),
+  );
+}
+
+class _MusicPluginBrowseListPageBody extends ConsumerStatefulWidget {
+  const _MusicPluginBrowseListPageBody(this.page);
+  final MusicPluginBrowseListPage page;
+
+  @override
+  ConsumerState<_MusicPluginBrowseListPageBody> createState() =>
       _MusicPluginBrowseListPageState();
 }
 
 class _MusicPluginBrowseListPageState
-    extends ConsumerState<MusicPluginBrowseListPage> {
+    extends ConsumerState<_MusicPluginBrowseListPageBody> {
   static const int _pageSize = 30;
 
-  late MusicPluginBrowseQuery _query = widget.initialQuery;
+  late MusicPluginBrowseQuery _query = widget.page.initialQuery;
   MusicPluginBrowseSchema _schema = const MusicPluginBrowseSchema();
   final List<Object> _items = <Object>[];
   MusicPluginHomeKind _kind = MusicPluginHomeKind.albums;
@@ -290,8 +302,10 @@ class _MusicPluginBrowseListPageState
   /// 每次改条件换一个滚动身份：新条件的结果从顶部开始（返回详情时同一条件的位置不动）。
   int _queryRevision = 0;
 
-  MusicPluginSource get _source =>
-      ref.read(musicHostProvider).musicPluginManager.source(widget.manifest.id);
+  MusicPluginSource get _source => ref
+      .read(musicHostProvider)
+      .musicPluginManager
+      .source(widget.page.manifest.id);
 
   @override
   void initState() {
@@ -304,7 +318,7 @@ class _MusicPluginBrowseListPageState
     try {
       final MusicPluginBrowseSchema s = await _browseSchemaOf(
         ref.read(appProvider),
-        widget.manifest,
+        widget.page.manifest,
       );
       if (mounted) setState(() => _schema = s);
     } on Object {
@@ -370,7 +384,7 @@ class _MusicPluginBrowseListPageState
           adaptivePageRoute<MusicPluginTag>(
             context: context,
             builder: (_) => MusicPluginCatalogPage(
-              manifest: widget.manifest,
+              manifest: widget.page.manifest,
               facet: facet,
               pick: true,
             ),
@@ -380,7 +394,7 @@ class _MusicPluginBrowseListPageState
   }
 
   String get _title {
-    final String? given = widget.title;
+    final String? given = widget.page.title;
     if (given != null) return given;
     if (_query.filters.isEmpty) return t.music_plugin_browse_all_works;
     return _query.filters.map((MusicPluginTag f) => f.name).join(' · ');
@@ -599,23 +613,28 @@ class _MusicPluginBrowseListPageState
           // Cupertino：作品 / 专辑 / 歌单是平封面网格，曲目是 Apple 曲目行。
           apple: (BuildContext context) => AppleMusicCollectionView(
             scrollKey: ValueKey<String>(
-              'music-plugin-browse-${widget.manifest.id}-$_queryRevision',
+              'music-plugin-browse-${widget.page.manifest.id}-$_queryRevision',
             ),
             topInset: false,
             itemCount: _items.length,
             tileBuilder: covers
                 ? (BuildContext context, int i) => _PluginGridCard(
-                    manifest: widget.manifest,
+                    manifest: widget.page.manifest,
                     item: _items[i],
                   )
                 : null,
-            rowBuilder: (BuildContext context, int i) =>
-                musicPluginItemTile(context, ref, widget.manifest, _items, i),
+            rowBuilder: (BuildContext context, int i) => musicPluginItemTile(
+              context,
+              ref,
+              widget.page.manifest,
+              _items,
+              i,
+            ),
             footer: footer,
           ),
           material: (BuildContext context) => MusicStyledCollection(
             scrollKey: ValueKey<String>(
-              'music-plugin-browse-${widget.manifest.id}-$_queryRevision',
+              'music-plugin-browse-${widget.page.manifest.id}-$_queryRevision',
             ),
             style: style,
             itemCount: _items.length,
@@ -631,7 +650,7 @@ class _MusicPluginBrowseListPageState
             gridMaterial: covers ? ShelfCoverMaterial.glossyAlbum : null,
             wideCardBuilder: wideCapable
                 ? (BuildContext context, int i) => _PluginWideCard(
-                    manifest: widget.manifest,
+                    manifest: widget.page.manifest,
                     item: _items[i],
                   )
                 : null,
@@ -639,18 +658,23 @@ class _MusicPluginBrowseListPageState
             gridDelegate: covers ? musicAlbumGridDelegate : null,
             gridCardBuilder: covers
                 ? (BuildContext context, int i) => _PluginGridCard(
-                    manifest: widget.manifest,
+                    manifest: widget.page.manifest,
                     item: _items[i],
                   )
                 : null,
-            rowBuilder: (BuildContext context, int i) =>
-                musicPluginItemTile(context, ref, widget.manifest, _items, i),
+            rowBuilder: (BuildContext context, int i) => musicPluginItemTile(
+              context,
+              ref,
+              widget.page.manifest,
+              _items,
+              i,
+            ),
             blockBuilder:
                 (BuildContext context, int i, FushiCoverBlockSize size) =>
                     musicPluginItemBlock(
                       context,
                       ref,
-                      widget.manifest,
+                      widget.page.manifest,
                       _items,
                       i,
                       size,
@@ -717,7 +741,7 @@ class _MusicPluginBrowseListPageState
 
 /// 一个分类目录（标签 / 声优 / 社团……）：可按名字过滤、分页续载。[pick] 时点一项把它
 /// 作为条件交回上一页（列表页的「添加条件」），否则进带这个条件的作品列表。
-class MusicPluginCatalogPage extends ConsumerStatefulWidget {
+class MusicPluginCatalogPage extends ConsumerWidget {
   const MusicPluginCatalogPage({
     super.key,
     required this.manifest,
@@ -730,12 +754,24 @@ class MusicPluginCatalogPage extends ConsumerStatefulWidget {
   final bool pick;
 
   @override
-  ConsumerState<MusicPluginCatalogPage> createState() =>
+  Widget build(BuildContext context, WidgetRef ref) => MusicPluginPageGuard(
+    manager: ref.read(musicHostProvider).musicPluginManager,
+    pluginId: manifest.id,
+    child: _MusicPluginCatalogPageBody(this),
+  );
+}
+
+class _MusicPluginCatalogPageBody extends ConsumerStatefulWidget {
+  const _MusicPluginCatalogPageBody(this.page);
+  final MusicPluginCatalogPage page;
+
+  @override
+  ConsumerState<_MusicPluginCatalogPageBody> createState() =>
       _MusicPluginCatalogPageState();
 }
 
 class _MusicPluginCatalogPageState
-    extends ConsumerState<MusicPluginCatalogPage> {
+    extends ConsumerState<_MusicPluginCatalogPageBody> {
   static const int _pageSize = 60;
 
   final TextEditingController _controller = TextEditingController();
@@ -790,9 +826,9 @@ class _MusicPluginCatalogPageState
       final MusicPluginPage<MusicPluginCatalogEntry> p = await ref
           .read(musicHostProvider)
           .musicPluginManager
-          .source(widget.manifest.id)
+          .source(widget.page.manifest.id)
           .browseCatalog(
-            widget.facet.id,
+            widget.page.facet.id,
             query: _filter,
             page: _pager.nextPage,
             pageSize: _pageSize,
@@ -807,11 +843,11 @@ class _MusicPluginCatalogPageState
   }
 
   void _open(MusicPluginTag tag) {
-    if (widget.pick) {
+    if (widget.page.pick) {
       Navigator.of(context).pop(tag);
       return;
     }
-    unawaited(openMusicPluginTag(context, widget.manifest, tag));
+    unawaited(openMusicPluginTag(context, widget.page.manifest, tag));
   }
 
   @override
@@ -873,7 +909,7 @@ class _MusicPluginCatalogPageState
           // 时点块即交回，角上是「添加」。
           apple: (BuildContext context) => AppleMusicCategoryGrid(
             key: ValueKey<String>(
-              'music-plugin-catalog-${widget.facet.id}-$_filter',
+              'music-plugin-catalog-${widget.page.facet.id}-$_filter',
             ),
             topInset: false,
             itemCount: _items.length,
@@ -887,7 +923,7 @@ class _MusicPluginCatalogPageState
                 subtitle: e.count == null
                     ? null
                     : t.music_plugin_browse_catalog_count(count: e.count!),
-                icon: widget.pick ? FushiIcons.add : FushiIcons.tag,
+                icon: widget.page.pick ? FushiIcons.add : FushiIcons.tag,
                 onTap: () => _open(e.tag),
               );
             },
@@ -895,7 +931,7 @@ class _MusicPluginCatalogPageState
           material: (BuildContext context) => FushiEntranceScope(
             child: ListView.builder(
               key: ValueKey<String>(
-                'music-plugin-catalog-${widget.facet.id}-$_filter',
+                'music-plugin-catalog-${widget.page.facet.id}-$_filter',
               ),
               padding: withBottomSafeInset(
                 context,
@@ -936,7 +972,9 @@ class _MusicPluginCatalogPageState
                               ),
                             ),
                       trailing: FushiIcon(
-                        widget.pick ? FushiIcons.add : FushiIcons.chevronRight,
+                        widget.page.pick
+                            ? FushiIcons.add
+                            : FushiIcons.chevronRight,
                       ),
                     ),
                   ),
@@ -949,7 +987,7 @@ class _MusicPluginCatalogPageState
     }
     return musicBrowseScaffold(
       context,
-      title: widget.facet.label,
+      title: widget.page.facet.label,
       mastheadBottom: masthead ? search : null,
       body: (BuildContext context) => Padding(
         padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),

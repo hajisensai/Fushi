@@ -193,6 +193,29 @@ bool isGlassDesignTheme(ThemeData theme) {
   return theme.extension<FushiGlassTheme>()?.glassDesign ?? false;
 }
 
+/// 当前上下文的**内容层**——列表行、分组列表、设置分组、首页小组件 / 分区卡与迷你
+/// 列表行——是否用 Apple（iOS inset grouped）那一套实现。
+///
+/// 2026-12-15 用户拍板：Fushi 设计（M3E 皮，[isGlassDesign] 为 false）的列表与首页
+/// 也直接用 Apple 的实现（iOS 行度量、chevron、按下变淡、iOS 分组卡 / 小组件卡、iOS
+/// 字阶），只保留 Fushi 的主题色当强调色——[appleColorsOf] 在 Fushi 主题下按
+/// `colorScheme.primary` 重建强调色。导航、栏、按钮、开关、输入框这些**控件层**
+/// 仍按 [isGlassDesign] 分两套，与本判据正交。
+///
+/// 判据：挂了 Fushi 主题扩展（[FushiGlassTheme]，`buildFushiThemeData` 必挂）且不是
+/// 墨水屏。Apple 设计系统下恒为真（[isGlassDesign] 蕴含本判据）；墨水屏走 M3E（可读性
+/// 调校全建在 M3E 组件上）；读不到扩展（测试裸 ThemeData、查词弹窗主题）与
+/// [isGlassDesign] 同口径按 M3E。功能页不直接读它，经 `fushiStyleByContentSkin` /
+/// `FushiContentSkinSwitch` 分派。
+bool usesAppleContentLayer(BuildContext context) =>
+    usesAppleContentLayerTheme(Theme.of(context));
+
+/// [usesAppleContentLayer] 的 ThemeData 版，同一判据。
+bool usesAppleContentLayerTheme(ThemeData theme) {
+  if (theme.extension<FushiEinkTheme>()?.einkMode ?? false) return false;
+  return theme.extension<FushiGlassTheme>() != null;
+}
+
 /// eink 下把不定态进度（`value == null`）钉成 0：不定态是一条永不停歇的往复
 /// 动画，墨水屏上等于整条进度带持续局部刷新（残影 + 闪烁）；旁边的文案已经在
 /// 说「正在下载 / 同步中」，静止的空轨道足够表达。非 eink 原样返回。

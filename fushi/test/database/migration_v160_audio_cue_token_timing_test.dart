@@ -9,6 +9,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v160：`audio_cues.token_timing_json`——转录产物的逐 token 时间随 cue 落库。
 ///
 /// 此前 `AudioCue.tokenTiming` 是导入时的瞬态字段：重切用完即丢，库里读回的 cue 恒为
@@ -32,10 +34,7 @@ void main() {
     );
     addTearDown(() => dir.deleteSync(recursive: true));
     final String path = p.join(dir.path, 'test.db');
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase original = createV182Database(path);
     await original.replaceCuesForBook('book', <AudioCuesCompanion>[
       AudioCue.toCompanion(cue(0)),
     ]);
@@ -46,10 +45,7 @@ void main() {
     raw.execute('PRAGMA user_version = 159');
     raw.dispose();
 
-    final FushiDatabase migrated = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase migrated = openThroughV182(path);
     final List<AudioCueRow> rows = await migrated.getCuesForBook('book');
     expect(rows.single.tokenTimingJson, isNull);
     await migrated.close();
@@ -57,7 +53,7 @@ void main() {
     final sqlite.Database probe = sqlite.sqlite3.open(path);
     expect(
       probe.select('PRAGMA user_version').first.values.first,
-      kFushiDbSchemaVersion,
+      legacyLadderVersion,
     );
     probe.execute(
       'UPDATE audio_cues SET token_timing_json = \'{"t":["a"],"o":[5]}\'',

@@ -64,6 +64,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/media/video/video_exit_flush.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 /// PDF 阅读器页面（Phase 1 渲染 / Phase 2 点选查词 / Phase 3 页码进度 / Phase 4 制卡）。
 ///
@@ -99,6 +100,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
 
   @override
   ModuleId? get lookupHostModule => ModuleId.books;
+
+  @override
+  SrsLookupSource get lookupEventSource => SrsLookupSource.reader;
 
   /// 本页查词不按住有声书播放（没有接「查词时暂停」，缺口登记在 BUG-5756），没有
   /// 暂停标记可撤。
@@ -1280,15 +1284,15 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// 一步换成 `updateMinedNote`。BUG-4933：此前落到基类空实现，覆写静默无效。
   @override
   Future<MinePopupResult> onUpdateFromPopup(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => _mineFromPopup(fields, overwriteNoteId: noteId);
+  ) => _mineFromPopup(fields, overwriteNote: note);
 
-  /// [overwriteNoteId] 非空 = 覆写那张卡：不计入制卡统计，也不给「撤销」（撤销 = 删卡，
+  /// [overwriteNote] 非空 = 覆写那张卡：不计入制卡统计，也不给「撤销」（撤销 = 删卡，
   /// 会把被覆写的旧卡一并删掉）。
   Future<MinePopupResult> _mineFromPopup(
     Map<String, String> fields, {
-    int? overwriteNoteId,
+    AnkiNoteHandle? overwriteNote,
   }) async {
     final BaseAnkiRepository repo = ref.read(ankiRepositoryProvider);
     Directory? tempDir;
@@ -1333,9 +1337,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
         term: fields['expression'],
         reading: fields['reading'],
       );
-      final MineOutcome outcome = overwriteNoteId != null
+      final MineOutcome outcome = overwriteNote != null
           ? await repo.updateMinedNote(
-              noteId: overwriteNoteId,
+              note: overwriteNote,
               rawPayloadJson: jsonEncode(fields),
               context: miningContext,
             )
@@ -1345,7 +1349,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
             );
       final described = describeMineOutcome(
         outcome,
-        overwrite: overwriteNoteId != null,
+        overwrite: overwriteNote != null,
       );
       if (described.record) {
         unawaited(_recordMinedCount());
@@ -1358,7 +1362,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
           term: fields['expression'],
           reading: fields['reading'],
           // 反馈 JNyykxvuY9：成功带「撤销」；进待发队列带「查看队列」；复习库要升级带「打开复习」。
-          action: overwriteNoteId != null
+          action: overwriteNote != null
               ? null
               : mineResultToastAction(
                   repo,

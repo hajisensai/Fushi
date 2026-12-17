@@ -65,8 +65,14 @@ void main() {
         final _StubAnkiRepo repo = _StubAnkiRepo();
         // 合成两张命中卡（命中多张 → 每张列出 + 底部「新增重复卡」）。
         final List<MinedNoteRef> matches = <MinedNoteRef>[
-          const MinedNoteRef(noteId: 1700000000001, preview: '猫 — ねこ (card A)'),
-          const MinedNoteRef(noteId: 1700000000002, preview: '猫 — ねこ (card B)'),
+          const MinedNoteRef(
+            note: AnkiNoteHandle(collection: 'itest', noteId: 1700000000001),
+            preview: '猫 — ねこ (card A)',
+          ),
+          const MinedNoteRef(
+            note: AnkiNoteHandle(collection: 'itest', noteId: 1700000000002),
+            preview: '猫 — ねこ (card B)',
+          ),
         ];
 
         // showModalBottomSheet 需 Navigator 祖先：必须取 Navigator 下游 context（不是
@@ -83,7 +89,7 @@ void main() {
         // 与生产同一入口：直接调 showAnkiMinedCardActionSheet（runAnkiMinedCardAction
         // 命中后调的正是它）。mineNew / overwrite 用可观测的假 mutation。
         bool mineNewCalled = false;
-        int? overwrittenNoteId;
+        AnkiNoteHandle? overwrittenNote;
         final Future<AnkiMinedCardActionResult> future =
             showAnkiMinedCardActionSheet(
               context: ctx,
@@ -91,11 +97,11 @@ void main() {
               repo: repo,
               mineNew: () async {
                 mineNewCalled = true;
-                return (ankiConnect: false, noteId: null);
+                return (ankiConnect: false, note: null);
               },
-              overwrite: (int noteId) async {
-                overwrittenNoteId = noteId;
-                return (ankiConnect: true, noteId: noteId);
+              overwrite: (AnkiNoteHandle note) async {
+                overwrittenNote = note;
+                return (ankiConnect: true, note: note);
               },
             );
         // 让 bottom sheet 弹出并布局（有界 pump，不用 pumpAndSettle）。
@@ -237,7 +243,7 @@ void main() {
         debugPrint(
           '[verify][1007] note viewer opened; noteFieldsCalled='
           '${repo.noteFieldsCalled} mineNewCalled=$mineNewCalled '
-          'overwrittenNoteId=$overwrittenNoteId',
+          'overwrittenNote=$overwrittenNote',
         );
 
         // 收口：关掉 note viewer + 操作单（避免悬挂 future 卡 test）。
@@ -273,13 +279,16 @@ class _StubAnkiRepo extends BaseAnkiRepository {
   bool openCalled = false;
 
   @override
-  Future<Map<String, String>?> noteFields(int noteId) async {
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) async {
     noteFieldsCalled = true;
-    return <String, String>{'Front': 'stub-front-$noteId', 'Back': 'stub-back'};
+    return <String, String>{
+      'Front': 'stub-front-${note.noteId}',
+      'Back': 'stub-back',
+    };
   }
 
   @override
-  Future<bool> openNoteInAnki(int noteId) async {
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) async {
     openCalled = true;
     return true;
   }

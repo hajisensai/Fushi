@@ -1201,6 +1201,16 @@ List<SettingsItem> _videoItems() => <SettingsItem>[
     write: (SettingsContext c, MiningStillFormat v) =>
         c.prefs.setVideoMiningStillFormat(v),
   ),
+  SettingsSwitchItem(
+    id: 'card_creation.anki.video_mining_screenshot_subtitles',
+    title: t.video_mining_screenshot_subtitles,
+    subtitle: t.video_mining_screenshot_subtitles_hint,
+    icon: FushiIcons.image,
+    defaultValue: false,
+    value: (SettingsContext c) => c.prefs.videoMiningScreenshotSubtitles,
+    onChanged: (SettingsContext c, bool v) =>
+        c.prefs.setVideoMiningScreenshotSubtitles(v),
+  ),
   // 在线视频（媒体服务器 / 在线源扩展等网络流）点制卡后卡往哪去：后台写入（默认）/
   // 看完再制卡。副标题随选中项说明取舍。本地视频恒后台写入，不受影响。
   SettingsSegmentedItem<VideoOnlineMiningMode>(
@@ -1336,6 +1346,17 @@ List<SettingsItem> _galItems() => <SettingsItem>[
     read: (SettingsContext c) => c.prefs.galMiningAnimatedFormat,
     write: (SettingsContext c, MiningAnimatedFormat v) =>
         c.prefs.setGalMiningAnimatedFormat(v),
+  ),
+  SettingsSwitchItem(
+    id: 'card_creation.anki.gal_mining_animated_original',
+    title: t.gal_mining_animated_original,
+    subtitle: t.gal_mining_animated_original_hint,
+    icon: FushiIcons.image,
+    visible: _galSupported,
+    defaultValue: false,
+    value: (SettingsContext c) => c.prefs.galMiningAnimatedOriginal,
+    onChanged: (SettingsContext c, bool v) =>
+        c.prefs.setGalMiningAnimatedOriginal(v),
   ),
   _stillFormatChoice(
     id: 'card_creation.anki.gal_mining_still_format',

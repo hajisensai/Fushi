@@ -1,0 +1,43 @@
+name: Set up Fushi Flutter
+description: Install the SDK selected by fushi/.fvmrc in the checked-out source.
+inputs:
+  cache:
+    description: Cache the SDK (disabled on runners that cache only pub packages).
+    default: 'true'
+  pub-cache:
+    description: Cache pub packages.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Read fushi/.fvmrc
+      id: pin
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+      run: |
+        set -euo pipefail
+        node -e '
+          const fs = require("node:fs");
+          const { flutter } = JSON.parse(fs.readFileSync("fushi/.fvmrc", "utf8"));
+          if (typeof flutter !== "string" || !/^\d+\.\d+\.\d+$/.test(flutter)) {
+            throw new Error("Expected a pinned Flutter version in fushi/.fvmrc");
+          }
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, "version=" + flutter + "\n");
+        '
+    # flutter-action 的 setup.sh 用 unzip 解 SDK；20261207 起的 Windows 镜像 PATH 上没有它
+    # （BUG-6148，清理条件见 .github/actions/ensure-unzip）。放在这里，Windows 上所有经本
+    # action 装 Flutter 的 job 都自动带上，不在各入口逐处重复。只在 Windows 上跑：main.yml
+    # 给早于 ensure-unzip 的旧 PR 头只借本文件，Linux 上跳过这步就不去解析那个本地 action。
+    - uses: ./.github/actions/ensure-unzip
+      if: ${{ success() && runner.os == 'Windows' }}
+      env:
+        FUSHI_CI_EFFECT: none
+    - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        flutter-version: ${{ steps.pin.outputs.version }}
+        cache: ${{ inputs.cache }}
+        pub-cache: ${{ inputs.pub-cache }}

@@ -94,6 +94,26 @@ void main() {
             0,
             '',
           ],
+          <Object>[
+            'see',
+            '',
+            '',
+            'v',
+            0,
+            <String>['perceive'],
+            0,
+            '',
+          ],
+          <Object>[
+            'saw',
+            '',
+            '',
+            'n',
+            0,
+            <String>['cutting tool'],
+            0,
+            '',
+          ],
         ]),
       );
       final File zip = File('${root.path}/d.zip')
@@ -128,6 +148,42 @@ void main() {
       expect(tokens[0], <(int, int, String)>[(0, 1, '猫'), (2, 3, '食べる')]);
       expect(tokens[1], <(int, int, String)>[(3, 4, 'go')]);
       expect(tokens[2], isEmpty);
+    });
+
+    test('查词弹窗变形匹配（lemmaTokensFor）：同一条原生路径，took/went → 原形', () async {
+      final List<List<LemmaToken>>? tokens = await lemmaTokensFor(<String>[
+        'went',
+        '食べた',
+        '',
+      ]);
+      expect(tokens, isNotNull);
+      expect(tokens!, hasLength(3));
+      expect(tokens[0].single.start, 0);
+      expect(tokens[0].single.length, 4);
+      expect(tokens[0].single.lemmas, <String>['go']);
+      expect(tokens[1].single.start, 0);
+      expect(tokens[1].single.length, 3);
+      expect(tokens[1].single.lemmas.first, '食べる');
+      expect(tokens[2], isEmpty);
+    });
+
+    test('歧义词形给出全部候选原形：saw → {saw, see}（BUG-6226）', () async {
+      final List<List<LemmaToken>>? tokens = await lemmaTokensFor(<String>[
+        'I saw it',
+      ]);
+      expect(tokens, isNotNull);
+      final LemmaToken saw = tokens!.single.single;
+      expect((saw.start, saw.length), (2, 3));
+      expect(saw.lemmas, containsAll(<String>['saw', 'see']));
+      expect(saw.lemmas.toSet(), hasLength(saw.lemmas.length));
+      // 「我库里的例句」的倒排键（fushidicts_corpus_terms）契约不变：一个词元一个原形。
+      final Uint8List? bytes = await FushiDicts.runWithCorpusTerms<Uint8List>(
+        (FushiCorpusTermsFn terms) => terms(<String>['I saw it']),
+      );
+      final List<(int, int, String)> single = decode(bytes!, 1).single;
+      expect(single, hasLength(1));
+      expect(single.single.$1, 2);
+      expect(<String>['saw', 'see'], contains(single.single.$3));
     });
 
     test('引擎里没装任何集合：不跑作业，返回 null', () async {

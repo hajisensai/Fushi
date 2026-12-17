@@ -69,6 +69,11 @@
 
 改动注入脚本后跑 `test/js` 的 jsdom 测试（`reader_engine_modes.test.mjs` 等）：三种 view mode 的引擎按 Dart 装配出的同一份产物（`test/js/fixtures/reader_engine_dart.json`）在那里真执行一遍。装章那一次注入由 `ReaderInjectionBatch` 拼成：每段只隔离运行时异常；有语法错误时整批不执行，由成败表缺失归因。
 
+## 网页输入框与 Flutter 焦点（平台视图，BUG-6225 / BUG-6227）
+
+- **Flutter 焦点必须跟着原生焦点进平台视图**，输入法 client 才会交给 WebView；否则宿主里持焦的 Flutter 文本框一直握着输入连接，网页里显示着光标、字却打进 Flutter 文本框。Android 的 inappwebview fork 把 `onFocus` 传给 `initExpensiveAndroidView` / `initSurfaceAndroidView`（上游漏传，`third_party/flutter_inappwebview_android/PATCHES.md`「Platform view focus」），引擎的 `viewFocused` 才落到 `PlatformViewLink`。新写平台视图一律带上这条回调。
+- **反方向：Flutter 持焦时由快捷键在网页里聚焦了输入框**（弹窗 Ctrl+F），脚本 `focus()` 只挪 DOM 焦点，要再调 `moveKeyboardFocusIntoWebView`（`lib/src/webview/webview_keyboard_focus.dart`）把系统键盘焦点交进去。各平台在控制器 method channel 上答同名 `moveFocusIntoWebView`（Linux 是 Flutter 焦点请求）；iOS 受 WebKit 限制无解，返回 false。别为单个页面另写平台分支。
+
 ## 漫画页（已接入，注意两处与阅读器相反的规则）
 
 实现在 `lib/src/media/manga/reader/manga_fushi_page.dart`（`lib/src/pages/implementations/manga_fushi_page.dart` 只是 3 行兼容 export，别改那个）。三层都已接：`PageFocusOwnership` + `ShortcutScope.manga` + 共享键盘桥。

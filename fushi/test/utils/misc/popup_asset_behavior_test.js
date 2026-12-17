@@ -2163,12 +2163,17 @@ async function testLatestMinedCardCanBeOverwrittenInPlace() {
     if (name === 'mineEntry') {
       mined.push(payload);
       cardExists = true;
-      // AnkiConnect-style structured reply with a real note id.
-      return Promise.resolve({ ankiConnect: true, noteId: 555 });
+      // Structured reply with a real note handle (decision pr5240a: the id
+      // only means something inside the collection that issued it).
+      return Promise.resolve({ ankiConnect: true, noteId: 555, noteCollection: 'com.ichi2.anki' });
     }
     if (name === 'updateEntry') {
       updated.push(payload);
-      return Promise.resolve({ ankiConnect: true, noteId: payload.noteId });
+      return Promise.resolve({
+        ankiConnect: true,
+        noteId: payload.noteId,
+        noteCollection: payload.noteCollection,
+      });
     }
     return Promise.resolve(true);
   };
@@ -2191,6 +2196,11 @@ async function testLatestMinedCardCanBeOverwrittenInPlace() {
   assert.equal(mined.length, 1, 'overwriting must NOT create a second card');
   assert.equal(updated.length, 1, 'clicking the green ✓↩ calls updateEntry');
   assert.equal(updated[0].noteId, 555, 'updateEntry targets the latest note id');
+  assert.equal(
+    updated[0].noteCollection,
+    'com.ichi2.anki',
+    'updateEntry sends the whole handle back so the host can refuse a stale collection',
+  );
   assert.ok(updated[0].fields && updated[0].fields.expression === '猫',
     'updateEntry carries the freshly-built fields');
   assert.equal(mineButton.dataset.latest, '1', 'a successful update stays the editable latest');
@@ -2299,7 +2309,10 @@ async function testOverwriteScopeAllPromotesEarlierCardToEditable() {
   context.window.flutter_inappwebview.callHandler = (name, payload) => {
     if (name === 'duplicateCheck') return Promise.resolve(true); // card in Anki
     // scope=all: the host reaches into Anki and hands back the earlier card's id.
-    if (name === 'overwriteTargetNoteId') return Promise.resolve(777);
+    // 回包是整个句柄（拍板台 pr5240a）：note id 连同它所在的收藏。
+    if (name === 'overwriteTargetNoteId') {
+      return Promise.resolve({ noteId: 777, noteCollection: 'ankiconnect:localhost:8765/User 1' });
+    }
     if (name === 'updateEntry') {
       updated.push(payload);
       return Promise.resolve({ ankiConnect: true, noteId: payload.noteId });
@@ -2323,6 +2336,8 @@ async function testOverwriteScopeAllPromotesEarlierCardToEditable() {
   await flush();
   assert.equal(updated.length, 1, 'clicking ✓↩ overwrites the earlier card via updateEntry');
   assert.equal(updated[0].noteId, 777, 'updateEntry targets the earlier card note id');
+  assert.equal(updated[0].noteCollection, 'ankiconnect:localhost:8765/User 1',
+    'the collection the host issued travels back with the id');
 }
 
 // scope=latest (default) / AnkiDroid (no id): overwriteTargetNoteId returns null,
@@ -4653,6 +4668,22 @@ function findByClassName(node, name) {
   return null;
 }
 
+// 「高级制卡」钮：词条头上带 ctx-adjust-button 样式类的不止它（「目录」钮 toc-button 也带，
+// 且每个词条头都有），按「是 ctx-adjust-button 但不是目录钮」认。
+function findAdvancedMiningButton(node) {
+  const isIt = (n) => {
+    const classes = (n.className || '').split(/\s+/);
+    const has = (c) => classes.includes(c) || (n.classList && n.classList.contains(c));
+    return has('ctx-adjust-button') && !has('toc-button');
+  };
+  if (isIt(node)) return node;
+  for (const child of node.children ?? []) {
+    const found = findAdvancedMiningButton(child);
+    if (found) return found;
+  }
+  return null;
+}
+
 async function testNewLookupDropsPreviousSelectionSnapshot() {
   const context = loadPopup();
   const mined = [];
@@ -4691,7 +4722,7 @@ async function testAdjustContextButtonSnapshotsSelectionForConfirm() {
   context.window.advancedMiningEnabled = true;
   mountEntriesWith(context, ['自体']);
   await flush();
-  const adjust = findByClassName(context.window.__fushiRoot, 'ctx-adjust-button');
+  const adjust = findAdvancedMiningButton(context.window.__fushiRoot);
   assert.ok(adjust, 'advanced-mining button must render when the host wired it');
 
   const selected = 'それ自身。そのもの。';
@@ -4724,7 +4755,7 @@ async function testAdvancedMiningButtonOpensHostDialog() {
   mountEntriesWith(context, ['辞書', '事典']);
   await flush();
   const entries = context.window.__fushiRoot.children[0].children;
-  const second = findByClassName(entries[1], 'ctx-adjust-button');
+  const second = findAdvancedMiningButton(entries[1]);
   assert.ok(second, 'every entry header renders the advanced-mining button');
   second.onclick();
   const opened = calls.filter(([name]) => name === 'openAdvancedMining');
@@ -4747,7 +4778,7 @@ async function testAdvancedMiningButtonGating() {
   stubMineBridge(bare, []);
   mountEntriesWith(bare, ['自体']);
   await flush();
-  assert.equal(findByClassName(bare.window.__fushiRoot, 'ctx-adjust-button'), null,
+  assert.equal(findAdvancedMiningButton(bare.window.__fushiRoot), null,
     'no host capability → no button');
 
   // 制卡模块关掉：「+」不渲染，回点无从谈起 → 入口也不渲染。
@@ -4762,7 +4793,7 @@ async function testAdvancedMiningButtonGating() {
   }, 0);
   await flush();
   assert.equal(findByClassName(offHeader, 'mine-button'), null);
-  assert.equal(findByClassName(offHeader, 'ctx-adjust-button'), null,
+  assert.equal(findAdvancedMiningButton(offHeader), null,
     'card creation off → no advanced-mining entry');
 
   // 浏览器扩展：只有它自己的「调整上下文」能力 → 仍走 openSentenceContextModal。
@@ -4776,7 +4807,7 @@ async function testAdvancedMiningButtonGating() {
   ext.window.sentenceContextPreviewEnabled = true;
   mountEntriesWith(ext, ['自体']);
   await flush();
-  const button = findByClassName(ext.window.__fushiRoot, 'ctx-adjust-button');
+  const button = findAdvancedMiningButton(ext.window.__fushiRoot);
   assert.ok(button, 'extension keeps its adjust-context entry');
   button.onclick();
   assert.deepEqual(
@@ -5848,7 +5879,10 @@ function headerButtonsOf(header) {
 function slotClassesOf(header) {
   const known = ['favorite-button', 'srs-status-badge', 'mine-button', 'open-anki-button',
     'mine-scheme-button', 'ctx-adjust-button'];
-  return Array.from(headerButtonsOf(header)).map((node) =>
+  // 「目录」钮（toc-button，也带 ctx-adjust-button 样式类）每个词条头都有、排布里没写时
+  // 落在末尾，单独在 testHeaderButtonsDefaultOrderUnchangedWithoutConfig 里验，这里不计。
+  return Array.from(headerButtonsOf(header)).filter((node) =>
+    !(node.classList && node.classList.contains('toc-button'))).map((node) =>
     known.find((name) => (node.className || '').split(/\s+/).includes(name) ||
       (node.classList && node.classList.contains(name))) || '?');
 }
@@ -5862,6 +5896,9 @@ async function testHeaderButtonsDefaultOrderUnchangedWithoutConfig() {
   assert.deepStrictEqual(slotClassesOf(header),
     ['favorite-button', 'srs-status-badge', 'mine-button', 'open-anki-button'],
     'no injected config -> the pre-customisation order');
+  const buttons = Array.from(headerButtonsOf(header));
+  assert.ok(buttons[buttons.length - 1].classList.contains('toc-button'),
+    'the contents (toc) slot is rendered, after the pre-existing slots');
 }
 
 async function testHeaderButtonsFollowUserOrderAndHidden() {
@@ -6031,7 +6068,152 @@ async function testMiningSchemeButtonsAbsentWhenMiningModuleOff() {
     'mining module off -> no scheme buttons either');
 }
 
+// 同一个 WebView 可在回调变更后继续使用。清单要在派发时再读一次，
+// 避免渲染时已排队的探测、旧按钮和新的宿主能力串台。
+async function testBridgeCapsSwitchWithinOneRealm() {
+  const context = loadPopup();
+  const win = context.window;
+  const calls = [];
+  win.flutter_inappwebview.callHandler = async (name) => {
+    calls.push(name);
+    return name === 'favoriteEntry';
+  };
+  const build = () => context.createEntryHeader(srsEntry(), 0);
+
+  // 清单缺省时只保留原本的功能开关。
+  assert.deepStrictEqual(slotClassesOf(build()),
+    ['favorite-button', 'srs-status-badge', 'mine-button', 'open-anki-button']);
+  await flush();
+  assert.ok(calls.includes('duplicateCheck') && calls.includes('favoriteCheck'));
+  calls.length = 0;
+
+  win.audioSources = [{}];
+  win.sentenceDraftEnabled = true;
+  win.advancedMiningEnabled = true;
+  win.__fushiCrossAppAudioHost = true;
+  win.__fushiBridgeCaps = {favoriteEntry: true, favoriteCheck: true};
+  const favoriteOnly = build();
+  assert.deepStrictEqual(slotClassesOf(favoriteOnly), ['favorite-button']);
+  const favorite = findByClassDeep(favoriteOnly, 'favorite-button');
+  await flush();
+  assert.deepStrictEqual(calls, ['favoriteCheck']);
+  await favorite.onclick();
+  assert.equal(favorite.classList.contains('favorited'), true);
+
+  // false、未列出、非布尔值和原型链上的 true 都不能启用一个按钮。
+  calls.length = 0;
+  win.__fushiBridgeCaps = Object.assign(Object.create({mineEntry: true}),
+    {favoriteEntry: false, resolveWordAudio: 'true', srsTermStatus: 1});
+  await favorite.onclick();
+  const preview = build();
+  assert.deepStrictEqual(slotClassesOf(preview), []);
+  assert.ok(findByClassDeep(preview, 'expression'), 'preview keeps its headword');
+  win.__fushiReportJsError('test', 'message');
+  await flush();
+  assert.deepStrictEqual(calls, []);
+  // 握手由原生桥截获；业务表全空也必须握手，不能把空回包当作成功。
+  assert.equal(await context.fushiLockBridge(), false);
+  assert.deepStrictEqual(calls, ['_fushiLockBridge']);
+  calls.length = 0;
+
+  win.__fushiBridgeCaps = {mineEntry: true, duplicateCheck: true,
+    openSentenceContextModal: true, crossAppAudioAvailable: true};
+  win.sentenceContextPreviewEnabled = true;
+  const mineOnly = build();
+  assert.deepStrictEqual(slotClassesOf(mineOnly), ['mine-button', 'ctx-adjust-button']);
+  await flush();
+  // 「目录」钮也带 ctx-adjust-button 样式类，点的是句子上下文调整钮。
+  Array.from(headerButtonsOf(mineOnly)).find((node) =>
+    node.classList.contains('ctx-adjust-button') &&
+    !node.classList.contains('toc-button')).onclick();
+  assert.deepStrictEqual(calls, ['duplicateCheck', 'openSentenceContextModal']);
+  calls.length = 0;
+  win.__fushiBridgeCaps = {};
+  await findByClassDeep(mineOnly, 'mine-button').onclick();
+  await flush();
+  assert.deepStrictEqual(calls, []);
+}
+
+async function testBridgeCapsDeferredSrsChecks() {
+  const context = loadPopup();
+  const calls = [];
+  context.window.flutter_inappwebview.callHandler = async (name, request) => {
+    calls.push(name);
+    if (name === 'srsTermStatusBatch') {
+      return {statuses: request.terms.map(() => ({
+        queue: 'new', dueLabel: '新卡', cardId: 'c1', noteId: 'n1',
+      }))};
+    }
+    return null;
+  };
+  context.window.__fushiBridgeCaps = {srsTermStatusBatch: true, srsOpenCard: true};
+  const badge = context.createSrsStatusBadge('刀', '刀');
+  await flush();
+  assert.equal(srsLabelOf(badge), '新卡');
+  assert.deepStrictEqual(calls, ['srsTermStatusBatch']);
+
+  // 同一轮 JavaScript 中，调度完批量探测、但在它的微任务发出前撤销能力。
+  calls.length = 0;
+  context.createSrsStatusBadge('犬', '犬');
+  context.createSrsStatusBadge('猫', '猫');
+  context.window.__fushiBridgeCaps = {};
+  await badge.onclick({stopPropagation() {}});
+  await flush();
+  assert.deepStrictEqual(calls, []);
+}
+
+async function testBridgeCapsLocalPlayback() {
+  const context = loadPopup();
+  const calls = [];
+  const played = [];
+  context.Audio = class {
+    constructor(url) { this.url = url; }
+    async play() { played.push(this.url); }
+  };
+  context.window.__fushiWordAudioViaHost = true;
+  context.window.audioSources = [{}];
+  context.window.__fushiBridgeCaps = {resolveWordAudio: true};
+  context.window.flutter_inappwebview.callHandler = async (name) => {
+    calls.push(name);
+    return 'sample.mp3';
+  };
+  const header = context.createEntryHeader(srsEntry(), 0);
+  const audio = findByClassDeep(header, 'audio-button');
+  assert.ok(audio);
+  assert.ok(!audio.getAttribute('aria-haspopup'));
+  await audio.onclick();
+  assert.deepStrictEqual(calls, ['resolveWordAudio']);
+  assert.deepStrictEqual(played, ['sample.mp3']);
+}
+
+async function testBridgeCapsInPageFallback() {
+  const context = loadPopup();
+  const calls = newCalls();
+  stubAppExternalHost(context, {matches: [{noteId: 7, preview: '刀'}], calls});
+  context.window.__fushiMinedCardActionNative = true;
+  context.window.__fushiBridgeCaps = {
+    mineEntry: true, duplicateCheck: true, findMinedMatches: true, openMinedNote: true,
+  };
+  const mine = buildMineHeader(context);
+  await flush();
+  const pending = mine.onclick();
+  await flush();
+  assert.equal(calls.minedCardAction.length, 0);
+  assert.equal(calls.findMinedMatches.length, 1);
+  const panel = context.document.querySelector('.mined-action-panel');
+  assert.ok(panel);
+  assert.ok(!collectText(panel).includes('覆写这张卡'));
+  await findPanelButton(context, '查看 / 在 Anki 中打开').onclick();
+  await pending;
+  assert.equal(calls.openMinedNote[0].noteId, 7);
+  assert.equal(calls.mineEntry.length, 0);
+}
+
 testHeaderButtonsDefaultOrderUnchangedWithoutConfig()
+  .then(testBridgeCapsSwitchWithinOneRealm)
+  .then(testBridgeCapsDeferredSrsChecks)
+  .then(testBridgeCapsLocalPlayback)
+  .then(testBridgeCapsInPageFallback)
   .then(testHeaderButtonsFollowUserOrderAndHidden)
   .then(testMiningSchemeButtonIsItsOwnMineButton)
   .then(testMiningSchemeButtonNotBlockedByQueuedPlainCard)

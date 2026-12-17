@@ -38,6 +38,12 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
   // 字幕来源的目录 id（代码里的固定清单）。
   '../packages/fushi_server/lib/src/admin/subtitle_provider_settings.dart#_Fields.id':
       'static subtitle provider catalog id',
+  // 导入回执：新登记来源的 media_sources 主键；转录任务 id 是持久化队列
+  // （audiobook_transcribe_import_queue）里的任务 id，跨进程稳定。
+  'lib/src/ops/ctl_library_entries.dart#LibraryCtlImportResult.sourceId':
+      'media_sources row id (database primary key)',
+  'lib/src/ops/ctl_library_entries.dart#LibraryCtlImportResult.jobId':
+      'persisted transcribe import queue job id',
   // WebUI 内容页（#5051）：下载来源的 media_sources 行 id（库里的主键）。
   '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._downloadSourceId':
       'media_sources row id (database primary key)',
@@ -79,9 +85,12 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'settings list id from the settings catalog',
   'lib/src/ops/ctl_settings_credential_endpoints.dart#CtlCredentialEndpoints.actionParams':
       'settings action id from the settings catalog',
-  // 标注任务结束时的演出稿指纹：键是 `<bookKey>@<startedAt>`。
-  'lib/src/ops/ctl_tts_support.dart#TtsCtlDeps.annotateResults':
-      'bookKey + task start time',
+  // 导入撤销记账：一次导入写事务内 DAO 实际插入的行，键是条目键（book:/video:/srt:/
+  // game: + 库内主键）与 media_sources 主键；只活在这次调用里，不出进程。
+  'lib/src/ops/op_library_import_restore.dart#_Inserts.entries':
+      'library entry key of rows inserted in this import',
+  'lib/src/ops/op_library_import_restore.dart#_Inserts.sources':
+      'media_sources primary key of rows inserted in this import',
   'lib/src/ops/settings_index.dart#settingsIndexVirtuals':
       'static catalog of virtual settings ids',
   '../packages/fushi_server/lib/src/admin/admin_context.dart#AdminContext._environment':
@@ -94,6 +103,10 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
   // ── 操作层 import 得到的文件（app） ──
   // 在装的模型资产：键是资产 id（模型包 id / OCR 模型 key / GPU 环境种类拼的单飞键）。
   '../packages/fushi_engine/lib/model_assets/model_asset_manager.dart#ModelAssetManager._flights':
+      'model asset id derived from the pack / model catalogs',
+  // 每份资产的写版本：键同上（资产 id）。版本号本身只在本进程内比较，撤销凭据里的
+  // 旧版本在新进程里对不上（ModelWriteRevision 以启动时刻为种子）。
+  '../packages/fushi_engine/lib/model_assets/model_asset_manager.dart#ModelAssetManager._versions':
       'model asset id derived from the pack / model catalogs',
   'lib/src/feedback/feedback_service.dart#FeedbackService._transfers':
       'feedback id issued by the feedback server',
@@ -126,6 +139,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persistent track uid (database)',
   'lib/src/media/novel/online/lnreader_online_book.dart#LnReaderOnlineChapterLoader._unacknowledged':
       'chapter index of the open book',
+  // 视频库的 YouTube 订阅：键是用户订阅的频道 / 播放列表 URL（随订阅一起落盘在偏好里）。
+  'lib/src/media/video/youtube_subscriptions.dart#YoutubeSubscriptions._feeds':
+      'persisted subscription URL entered by the user',
   '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_MangaSourceIdentity._entryByPath':
       'file path',
   '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_BookSourceIdentity._rowByUid':
@@ -228,6 +244,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'queued mining entry key (term + reading)',
   'lib/src/lookup/overlay_queued_mines.dart#OverlayQueuedMines._retries':
       'in-process retry ticket token',
+  'lib/src/lookup/popup_bridge_manifest.dart#PopupBridge._byName':
+      'static wire names declared by the PopupBridge enum',
   'lib/src/media/audiobook/audiobook_bridge.dart#SentenceAudioCueIndex._bySection':
       'section index of the open book',
   'lib/src/media/audiobook/lyrics_cue_text.dart#LyricsCueTextResolver._chapters':
@@ -937,6 +955,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'API key fingerprint',
   '../packages/fushi_engine/lib/ai/mcp_client/mcp_client_toolbox.dart#McpClientToolbox._connections':
       'MCP server config id (persisted setting)',
+  '../packages/fushi_engine/lib/ai/wire/anthropic_wire_adapter.dart#_AnthropicStreamAccumulator._partialJson':
+      'content block index from the Anthropic SSE stream, scoped to one response',
   '../packages/fushi_engine/lib/epub/epub_book.dart#EpubBook._resources':
       'resource path inside the EPUB',
   '../packages/fushi_engine/lib/leaderboard/leaderboard_sync.dart#_ShelfSyncRun.byKey':
@@ -1099,6 +1119,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'manga json file path',
   '../packages/fushi_engine/lib/sync/local_library_host_service/manga.part.dart#_sourcePagesCache':
       'manga source file path',
+  '../packages/fushi_engine/lib/sync/music_library_host_module.dart#MusicLibraryHostModule._sessions':
+      'secure-random music read ticket',
   '../packages/fushi_engine/lib/sync/remote_lookup_routes.dart#RemoteAudioTokenStore._tokens':
       'secure-random audio token',
   '../packages/fushi_engine/lib/sync/torrent_engine/host_torrent_engine.dart#PeerTorrentLeaseStore._leases':

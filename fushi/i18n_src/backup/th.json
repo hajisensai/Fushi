@@ -76,6 +76,7 @@
   "backup_overwrite_snapshot_notice_body": "การนำเข้าแบบเขียนทับได้แทนที่คลังของคุณแล้ว คลัง ความคืบหน้าการอ่าน และสถิติจากก่อนนำเข้าถูกเก็บไว้เป็นสแนปช็อต ($size) จนถึง $date จากนั้นจะถูกลบโดยอัตโนมัติ หากการเขียนทับเป็นความผิดพลาด สามารถกู้คืนได้ที่ $path และยังลบสแนปช็อตที่นั่นได้ทันทีเพื่อคืนพื้นที่",
   "backup_overwrite_snapshot_notice_open": "เปิดกู้คืนคลัง",
   "backup_overwrite_snapshot_notice_title": "เก็บคลังก่อนนำเข้าไว้เป็นสแนปช็อตแล้ว",
+  "backup_restore_recovery_pending": "The previous import still has to be finished when the app starts. Restart Fushi, then import again. Nothing was changed.",
   "backup_schema_newer": "ข้อมูลสำรองนี้ต้องใช้แอปเวอร์ชันใหม่กว่า (schema $version) โปรดอัปเดตก่อน",
   "backup_srs_merge_confirm": "ข้อมูลการทบทวนในข้อมูลสำรองนี้มาจากคลังการทบทวนอื่น หรือมี ID โปรไฟล์เก่าหรืออุปกรณ์ที่คลังนี้ยังไม่รู้จัก การผสานจะรวมเข้ากับคลังนี้ และทุกอุปกรณ์จะซิงค์คลังที่ผสานแล้วนับจากนั้น ดำเนินการต่อเฉพาะเมื่อข้อมูลสำรองเป็นของคุณ",
   "backup_srs_merge_confirm_ok": "ผสานข้อมูลการทบทวนด้วย",

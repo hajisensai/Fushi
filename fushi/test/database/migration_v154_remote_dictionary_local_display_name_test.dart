@@ -6,21 +6,12 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v154：`remote_dictionary_metadata.local_display_name`——本机给服务器词典起的显示名
 /// （设备本地，不归配置）。升级加列、存量行原样且新列为 NULL；已有该列时幂等跳过；
 /// 目录刷新的 upsert 不碰它。
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   bool hasColumn(sqlite.Database raw) => raw
       .select("PRAGMA table_info('remote_dictionary_metadata')")
       .any((sqlite.Row r) => r['name'] == 'local_display_name');
@@ -45,7 +36,7 @@ void main() {
       'remotedictv154',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
     // 退回 v153 形状：重建不带 local_display_name 的表并放一条存量行。
     final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -95,12 +86,9 @@ void main() {
       'remotedictv154idem',
     );
     addTearDown(() => directory.deleteSync(recursive: true));
-    final String path = await createDbAt(directory);
+    final String path = createV182In(directory);
 
-    final FushiDatabase seeded = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
+    final FushiDatabase seeded = openThroughV182(path);
     await seeded.upsertRemoteDictionaryCatalog(catalogRow('h1', 'Daijirin'));
     await seeded.setRemoteDictionaryLocalDisplayName(
       hostId: 'h1',

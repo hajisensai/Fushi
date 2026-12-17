@@ -1864,6 +1864,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             url: s.url,
           })),
         });
+      } else if (msg.type === 'lookupLemmas') {
+        // 弹窗「内容内搜索」变形匹配（搜 take 命中 took）：POST /api/lookup/lemmas
+        // {texts:[…]} → {tokens:[[[start,length,lemma],…],…] | null}，由 app / 服务端的本机词典
+        // 引擎代算（扩展里没有词典引擎）。旧 app 无该端点 / 失败 → tokens:null，popup.js 退回子串匹配。
+        const r = await fushiRequest(({ base, token, profileId }) => fetch(base + '/api/lookup/lemmas', {
+          method: 'POST',
+          headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
+          body: JSON.stringify({ texts: Array.isArray(msg.texts) ? msg.texts : [] }),
+        }));
+        if (!r.ok) { sendResponse({ ok: false, status: r.status, tokens: null }); return; }
+        const data = await r.json();
+        sendResponse({ ok: true, tokens: data && Array.isArray(data.tokens) ? data.tokens : null });
       } else if (msg.type === 'youtubeCaptions') {
         // A（BUG-783 后续）：扩展抓 YouTube 网页视频**真整集字幕**——POST /api/youtube/captions
         // {videoId,preferLang} → server 复用 app 内已修的解析器（androidVr getPlayerResponse +

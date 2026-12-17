@@ -26,6 +26,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
 import 'package:fushi_engine/tts/manga_audio/manga_audiobook_match.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
@@ -257,11 +258,13 @@ class MangaAudiobookSourceService {
   Future<int> linkSourcesTo(List<String> volumes, List<String> sources) async {
     int written = 0;
     for (final String volume in volumes) {
-      final MangaAudioScript script = await _scripts.load(volume);
-      script.audiobookSources
-        ..clear()
-        ..addAll(sources);
-      await _scripts.save(volume, script);
+      await mangaAudioWriteGate.run(volume, () async {
+        final MangaAudioScript script = await _scripts.load(volume);
+        script.audiobookSources
+          ..clear()
+          ..addAll(sources);
+        await _scripts.save(volume, script);
+      });
       written++;
     }
     return written;

@@ -1,9 +1,5 @@
-// spec 2026-07-10 — the DEFERRED overlay bridge handlers, extracted VERBATIM
-// from GlobalLookupController (TODO-617/1188/1225 lineage) so the persistent
-// clipboard panel (the second bare-WebView2 window) resolves the same
-// natively-deferred popup.js bridges (audio ×2, favorite ×2, mine ×2,
-// overwrite ×2) through the same authority — never a copy (spec red line: the
-// two surfaces must not drift).
+// 桌面全局查词浮窗与嵌入式查词卡的 popup.js 宿主。即时通知由窗口控制器
+// 接收；原生层需要等待 Dart 结果的请求统一在这里处理。
 //
 // Every handler ALWAYS resolves (even on error / no model) so an awaiting
 // popup.js button never freezes; replies are pushed through the caller's
@@ -28,6 +24,7 @@ import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/lookup/overlay_queued_mines.dart';
+import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart';
@@ -42,6 +39,9 @@ import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/srs/lookup_event_recorder.dart';
+import 'package:fushi_dictionary/fushi_dictionary_core.dart'
+    show popupLemmasBridgeReply;
 
 /// Pushes a deferred-bridge reply back to the owning overlay window's JS realm
 /// (window.__fushiBridgeResolve via the channel's resolveBridge).
@@ -52,8 +52,88 @@ typedef OverlayBridgeResolver = Future<void> Function(int id, Object? value);
 typedef OverlayMiningHandler =
     Future<Map<String, Object?>> Function({
       required Map<String, String> fields,
-      int? updateNoteId,
+      AnkiNoteHandle? updateNote,
     });
+
+/// 每张浮窗卡片的能力。Windows、macOS、Linux 的原生路由负责区分即时回执
+/// 和等 Dart 回包的请求，后者由 [maybeHandleOverlayDeferredBridge] 实现。
+/// 与 JS 的按钮偏好（例如关闭制卡模块）分开：这里回答宿主有没有这条调用路径。
+final class OverlayPopupBridgeHost implements PopupBridgeHost {
+  const OverlayPopupBridgeHost({
+    required this.advancedMiningHandoff,
+    required this.sourceStrip,
+    required this.crossAppAudio,
+  });
+
+  final bool advancedMiningHandoff;
+  final bool sourceStrip;
+  final bool crossAppAudio;
+
+  @override
+  bool supports(PopupBridge bridge) => switch (bridge) {
+    // 同一个 iframe 会被不同来源的卡复用，不能缓存上张卡的能力。
+    PopupBridge.openAdvancedMining => advancedMiningHandoff,
+    PopupBridge.sourceStripLookup => sourceStrip,
+    PopupBridge.crossAppAudioAvailable ||
+    PopupBridge.crossAppAudioPreview => crossAppAudio,
+    // 消息在控制器或 iframe 宿主中消费，不等 Dart 回包。
+    PopupBridge.popupRendered ||
+    PopupBridge.popupEntriesFetchFailed ||
+    PopupBridge.wordAudioPlayed ||
+    PopupBridge.popupZoomFontStep ||
+    PopupBridge.tapOutside ||
+    PopupBridge.topPullReleased ||
+    PopupBridge.sideSwipeReleased ||
+    PopupBridge.mineFailureUnseen ||
+    PopupBridge.onLinkClick ||
+    PopupBridge.textSelected ||
+    PopupBridge.reportJsError ||
+    PopupBridge.openLink => true,
+    // 必须与各平台的原生 deferred 路由和 Dart 分发一致，见 overlay_popup_bridge_host_test。
+    PopupBridge.resolveWordAudio ||
+    PopupBridge.queryLocalAudio ||
+    PopupBridge.dictStorage ||
+    PopupBridge.getDictAsset ||
+    PopupBridge.popupLemmas ||
+    PopupBridge.listWordAudioSources ||
+    PopupBridge.favoriteEntry ||
+    PopupBridge.favoriteCheck ||
+    PopupBridge.mineEntry ||
+    PopupBridge.duplicateCheck ||
+    PopupBridge.srsTermStatus ||
+    PopupBridge.srsTermStatusBatch ||
+    PopupBridge.srsOpenCard ||
+    PopupBridge.findMinedMatches ||
+    PopupBridge.openMinedNote ||
+    PopupBridge.openInAnki ||
+    PopupBridge.overwriteTargetNoteId ||
+    PopupBridge.queueOverwrite ||
+    PopupBridge.retryQueuedMine ||
+    PopupBridge.updateEntry => true,
+    // 裸窗口的已制卡面板由 popup.js 自绘，不走主窗的 minedCardAction。
+    PopupBridge.minedCardAction ||
+    // 词典翻阅只在 app 内（翻阅页 / 查词结果页）。
+    PopupBridge.onEntryLink ||
+    PopupBridge.onArticleSwipe ||
+    PopupBridge.openInBrowse ||
+    PopupBridge.hostInputToken ||
+    PopupBridge.popupZoomFont ||
+    PopupBridge.scrolledToBottom ||
+    PopupBridge.popupScrolledUnder ||
+    PopupBridge.popupHostScroll ||
+    PopupBridge.popupSelectionChanged ||
+    PopupBridge.popupContentResized ||
+    PopupBridge.copySentence ||
+    // 目录黄点读原句只在 app 内（宿主注入 __fushiLookupSentenceHost）。
+    PopupBridge.lookupSentence ||
+    PopupBridge.appendSentence ||
+    PopupBridge.setSentenceContext ||
+    PopupBridge.clearSentenceDraft ||
+    PopupBridge.openSentenceContextModal ||
+    PopupBridge.sentenceContextPreview ||
+    PopupBridge.playWordAudioNative => false,
+  };
+}
 
 /// Dispatches [handler] if it is one of the natively-DEFERRED bridges.
 /// Returns true when handled (the caller's _onJsMessage returns immediately);
@@ -80,9 +160,12 @@ typedef OverlayMiningHandler =
 ///
 /// [preMineSentenceEditor]（反馈 uEnwXmBIR0）：卡上点了「编辑例句后制卡」时宿主用来弹
 /// 编辑框的出口（桌面借主窗弹）。null = 宿主给不出编辑框，照常制卡。
+/// 覆盖窗上收下的一张卡交给发起它的那次查词（spec 2026-12-11「实现契约 B」，见 [LookupEventSessionSet.noteMined]）。
+typedef OverlayLookupMined = void Function(LookupMinedCard card);
+
 bool maybeHandleOverlayDeferredBridge({
   required AppModel? model,
-  required Object? handler,
+  required PopupBridge? handler,
   required Map<String, Object?> message,
   required OverlayBridgeResolver resolveBridge,
   String sentenceContext = '',
@@ -91,24 +174,24 @@ bool maybeHandleOverlayDeferredBridge({
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
   VoidCallback? onMineAccepted,
+  OverlayLookupMined? onLookupMined,
 }) {
+  if (handler == null) return false;
   switch (handler) {
     // playWordAudio 桥已删：popup.js 三端统一自己用 HTML5 <audio> 播放解析好的
     // URL（bridge-shim.js 同步删除，native deferred 名单同步删除）。旧分支若被调
     // 只会失败——resolveWordAudio 返回的 data: URL 进 playAudioRef 会被分类成
     // 本地文件路径。
-    case 'resolveWordAudio':
-    case 'queryLocalAudio':
-      unawaited(
-        _handleAudioBridge(model, handler! as String, message, resolveBridge),
-      );
+    case PopupBridge.resolveWordAudio:
+    case PopupBridge.queryLocalAudio:
+      unawaited(_handleAudioBridge(model, handler, message, resolveBridge));
       return true;
-    case 'listWordAudioSources':
+    case PopupBridge.listWordAudioSources:
       unawaited(_handleAudioListBridge(model, message, resolveBridge));
       return true;
     // BUG-6132：词典脚本源码 / 词典媒体字节（沙箱 srcdoc 内联用）。与 app 内弹窗同一个
     // 出口 [dictAssetBridgeReply]；应用外查词结果只来自本机，不带远端资源源。
-    case 'getDictAsset':
+    case PopupBridge.getDictAsset:
       unawaited(
         _resolveBridgeValue(message, resolveBridge, () {
           final Object? args = message['args'];
@@ -118,9 +201,21 @@ bool maybeHandleOverlayDeferredBridge({
         }, fallback: null),
       );
       return true;
+    // 「内容内搜索」变形匹配：与 app 内弹窗同一个出口 [popupLemmasBridgeReply]；应用外
+    // 查词结果只来自本机，走本机词典引擎。
+    case PopupBridge.popupLemmas:
+      unawaited(
+        _resolveBridgeValue(message, resolveBridge, () {
+          final Object? args = message['args'];
+          return popupLemmasBridgeReply(
+            args is List && args.isNotEmpty ? args.first : null,
+          );
+        }, fallback: null),
+      );
+      return true;
     // 词典自带脚本的 localStorage（拍板台 c3n-b6Qmjg）：与 app 内弹窗同一个出口
     // [dictStorageBridgeReply]。
-    case 'dictStorage':
+    case PopupBridge.dictStorage:
       unawaited(
         _resolveBridgeValue(message, resolveBridge, () {
           final Object? args = message['args'];
@@ -130,19 +225,19 @@ bool maybeHandleOverlayDeferredBridge({
         }, fallback: null),
       );
       return true;
-    case 'favoriteEntry':
-    case 'favoriteCheck':
+    case PopupBridge.favoriteEntry:
+    case PopupBridge.favoriteCheck:
       unawaited(
         _handleFavoriteBridge(
           model,
-          handler! as String,
+          handler,
           message,
           resolveBridge,
           sentenceContext,
         ),
       );
       return true;
-    case 'mineEntry':
+    case PopupBridge.mineEntry:
       unawaited(
         _handleMineBridge(
           model,
@@ -154,57 +249,58 @@ bool maybeHandleOverlayDeferredBridge({
           sentenceAudio,
           preMineSentenceEditor,
           onMineAccepted,
+          onLookupMined,
         ),
       );
       return true;
     // BUG-3652 续：popup.js 收到失败回包时发起制卡的按钮已被换掉（同一窗口里换了词 /
     // 嵌套卡复用），原因无处可画，交回宿主 toast。不是 deferred 桥（native 已即时回
     // null），这里只消费。
-    case 'mineFailureUnseen':
+    case PopupBridge.mineFailureUnseen:
       final Object? args = message['args'];
       MineFailureNotice.reportUnseen(
         args is List && args.isNotEmpty ? args.first : null,
       );
       return true;
-    case 'duplicateCheck':
+    case PopupBridge.duplicateCheck:
       unawaited(_handleDuplicateBridge(model, message, resolveBridge));
       return true;
     // Fushi 复习词状态 / 打开卡片（popup.js createSrsStatusBadge）。复习模块关着时
     // SrsAppHost.current 为 null：注入的 __fushiSrsEnabled=false 已让 JS 不发这两根桥，
     // 这里照样秒回 null / false，绝不让按钮挂起。
-    case 'srsTermStatus':
+    case PopupBridge.srsTermStatus:
       unawaited(_handleSrsTermStatusBridge(message, resolveBridge));
       return true;
-    case 'srsTermStatusBatch':
+    case PopupBridge.srsTermStatusBatch:
       unawaited(_handleSrsTermStatusBatchBridge(message, resolveBridge));
       return true;
-    case 'srsOpenCard':
+    case PopupBridge.srsOpenCard:
       unawaited(_handleSrsOpenCardBridge(message, resolveBridge));
       return true;
     // BUG-1064 —— app 外「卡已存在」操作面板的两根数据桥。面板本身画在 popup.js
     // 自己的 WebView 里（app 外没有 Flutter 层可以呈现对话框，见文件尾注），Dart
     // 只提供数据与「在 Anki 中打开」这一个副作用；覆写/新增复用既有
     // updateEntry / mineEntry 两根桥，不另开写路径。
-    case 'findMinedMatches':
+    case PopupBridge.findMinedMatches:
       unawaited(_handleFindMinedMatchesBridge(model, message, resolveBridge));
       return true;
-    case 'openMinedNote':
+    case PopupBridge.openMinedNote:
       unawaited(_handleOpenMinedNoteBridge(model, message, resolveBridge));
       return true;
     // BUG-2051 —— ↗「在 Anki 中打开这个词的卡」。app 内外走同一个仓库方法，
     // 判据与画 ✓ 的查重同源；app 外此前只能走 popup.js 的页内面板（先 findMinedMatches
     // 反查再 openMinedNote），那条反查按字段名查，跨笔记类型的卡永远查不到。
-    case 'openInAnki':
+    case PopupBridge.openInAnki:
       unawaited(_handleOpenInAnkiBridge(model, message, resolveBridge));
       return true;
-    case 'overwriteTargetNoteId':
+    case PopupBridge.overwriteTargetNoteId:
       unawaited(_handleOverwriteTargetBridge(model, message, resolveBridge));
       return true;
     // 跨应用语音缓存 · 制卡前试听 + 调起止（拍板 design-cross-app-audio-trim-ui）：
     // popup.js 的「调整句子音频」面板画在这张查词卡自己的 WebView 里（不抢游戏前台
     // 焦点），这两根桥只给数据——有没有录到声音、波形 + 默认区间 + 试听 WAV。用户拖出的
     // 起止随 mineEntry / updateEntry 字段里的覆盖项回来，没有新的写路径。
-    case 'crossAppAudioAvailable':
+    case PopupBridge.crossAppAudioAvailable:
       unawaited(
         _resolveBridgeValue(
           message,
@@ -214,7 +310,7 @@ bool maybeHandleOverlayDeferredBridge({
         ),
       );
       return true;
-    case 'crossAppAudioPreview':
+    case PopupBridge.crossAppAudioPreview:
       unawaited(
         _resolveBridgeValue(
           message,
@@ -228,7 +324,7 @@ bool maybeHandleOverlayDeferredBridge({
     // 不 defer 它、即时回 null，popup.js 读成「还在写入」——写卡早已失败也这么说，永远
     // 撤不掉。现在照后台写卡台账如实回答（还在写 / 已落地 / 已失败 + 原因），恒回非 null
     // （与 app 内 queueOverwrite 同契约，BUG-1918）。
-    case 'queueOverwrite':
+    case PopupBridge.queueOverwrite:
       final int? queueOverwriteId = _bridgeIdOf(message);
       if (queueOverwriteId != null) {
         unawaited(
@@ -242,7 +338,7 @@ bool maybeHandleOverlayDeferredBridge({
     // review-gal-overlay-mine-fail：后台写卡失败、宿主说还能重写的那颗按钮再点 +。
     // 用台账里同一个一次性入口（与主窗 toast 的「重试」共用）拿原样画面与句音重写，
     // 回 {accepted}：false = 入口已失效（toast 上已点过 / 被挤出），popup.js 就地说明。
-    case 'retryQueuedMine':
+    case PopupBridge.retryQueuedMine:
       final int? retryBridgeId = _bridgeIdOf(message);
       final bool accepted = retryQueuedMineBridgeReply(message['args']);
       if (retryBridgeId != null) {
@@ -251,7 +347,7 @@ bool maybeHandleOverlayDeferredBridge({
         );
       }
       return true;
-    case 'updateEntry':
+    case PopupBridge.updateEntry:
       unawaited(
         _handleUpdateBridge(
           model,
@@ -284,11 +380,11 @@ bool maybeHandleOverlayDeferredBridge({
 /// / bbox / window region 沿现有链路自然更新，不需要任何 zoom 感知的几何补偿。
 bool maybeHandleOverlayZoomFontStep({
   required AppModel? model,
-  required Object? handler,
+  required PopupBridge? handler,
   required Map<String, Object?> message,
   required void Function() onFontSizeChanged,
 }) {
-  if (handler != 'popupZoomFontStep') {
+  if (handler != PopupBridge.popupZoomFontStep) {
     return false;
   }
   if (model == null) {
@@ -378,7 +474,7 @@ Map<Object?, Object?> _firstMapArg(Map<String, Object?> message) {
 /// the awaiting ♪ button never freezes.
 Future<void> _handleAudioBridge(
   AppModel? model,
-  String handler,
+  PopupBridge handler,
   Map<String, Object?> message,
   OverlayBridgeResolver resolveBridge,
 ) async {
@@ -408,7 +504,7 @@ Future<void> _handleAudioBridge(
     reply = null;
   }
   if (id != null) {
-    glog('audio: $handler -> reply=$reply (id=$id)');
+    glog('audio: ${handler.wireName} -> reply=$reply (id=$id)');
     unawaited(resolveBridge(id, reply));
   }
 }
@@ -445,7 +541,7 @@ Future<void> _handleAudioListBridge(
 /// [DictionaryPageMixin.onFavoriteEntry]/[onFavoriteCheck].
 Future<void> _handleFavoriteBridge(
   AppModel? model,
-  String handler,
+  PopupBridge handler,
   Map<String, Object?> message,
   OverlayBridgeResolver resolveBridge,
   String sentenceContext,
@@ -459,7 +555,7 @@ Future<void> _handleFavoriteBridge(
     if (model != null && expression.isNotEmpty) {
       reply = await _toggleOrCheckFavorite(
         model,
-        toggle: handler == 'favoriteEntry',
+        toggle: handler == PopupBridge.favoriteEntry,
         expression: expression,
         reading: reading,
         glossary: data['glossary']?.toString() ?? '',
@@ -471,7 +567,7 @@ Future<void> _handleFavoriteBridge(
     reply = false;
   }
   if (id != null) {
-    glog('favorite: $handler -> reply=$reply (id=$id)');
+    glog('favorite: ${handler.wireName} -> reply=$reply (id=$id)');
     unawaited(resolveBridge(id, reply));
   }
 }
@@ -533,8 +629,11 @@ Future<void> _handleMineBridge(
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
   VoidCallback? onMineAccepted,
+  OverlayLookupMined? onLookupMined,
 ) async {
   final int? id = _bridgeIdOf(message);
+  // 真正送去制卡的字段（编辑例句后的；取消 / 没走到制卡为 null）：收下时交给查词事件。
+  Map<String, String>? minedFields;
   Map<String, Object?> reply = const <String, Object?>{
     'ankiConnect': false,
     'noteId': null,
@@ -574,6 +673,7 @@ Future<void> _handleMineBridge(
     if (fields == null) {
       reply = const MinePopupResult.cancelled().toJson();
     } else if (model != null && expression.isNotEmpty) {
+      minedFields = fields;
       glog('mine: handler-start term=$expression');
       if (miningHandler == null) {
         reply = await _mineEntry(
@@ -595,7 +695,7 @@ Future<void> _handleMineBridge(
             recordOverlayMinedStats(
               model,
               fields,
-              (handled['noteId'] as num?)?.toInt(),
+              AnkiNoteHandle.fromMap(handled),
               resolveMineSentence(fields, sentenceContext),
             ),
           );
@@ -646,6 +746,18 @@ Future<void> _handleMineBridge(
     // 「制卡后行为」：卡被收下（落卡 / 进待发队列）后交宿主按设置处理弹窗。放在回包
     // 之后——按钮先翻成已制，再关窗。
     if (reply['ankiConnect'] == true || reply['queued'] == true) {
+      final Map<String, String>? accepted = minedFields;
+      if (accepted != null) {
+        // 回包是 JSON（popup.js 形状）：后台写入的落地结局不在里面，只有同步落卡带句柄。
+        // 与应用内制卡走同一收藏判据，不能把外部收藏的同号笔记关联到本地复习库。
+        final MinePopupResult result = reply['ankiConnect'] == true
+            ? MinePopupResult(
+                ankiConnect: true,
+                note: AnkiNoteHandle.fromMap(reply),
+              )
+            : const MinePopupResult.queued();
+        onLookupMined?.call(result.lookupMinedCard(accepted)!);
+      }
       try {
         onMineAccepted?.call();
       } catch (error, stack) {
@@ -717,7 +829,7 @@ Future<Map<String, Object?>> _mineEntry(
   // queued（popup.js 画 ✓ 不回查），重复回 duplicate（BUG-1908）。
   final described = describeMineOutcome(outcome);
   if (recordStats && described.record) {
-    unawaited(recordOverlayMinedStats(model, fields, outcome.noteId, sentence));
+    unawaited(recordOverlayMinedStats(model, fields, outcome.note, sentence));
   }
   if (toastOutcome) {
     // 发起制卡的浮窗已经收起（截屏识字框选页在主窗里，见
@@ -792,7 +904,7 @@ class ScreenOcrFramePick {
 /// 放回原处、前台还给原程序、查词卡放回原位，反馈 6RETmKY1TH）；返回 null = 用户
 /// 放弃，这张卡不制。结果照常回给放回来的查词卡就地说；卡放不回来时
 /// （[ScreenOcrFramePick.reportOutcomeOnHost]）才由宿主在主窗 toast。覆盖已制卡片
-/// （[updateNoteId]）不弹框选，照旧自动裁。
+/// （[updateNote]）不弹框选，照旧自动裁。
 OverlayMiningHandler screenOcrOverlayMiningHandler({
   required AppModel model,
   required ScreenOcrCardImage cardImage,
@@ -800,11 +912,14 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   Future<ScreenOcrFramePick?> Function(ScreenOcrCardImage source)? pickFrame,
 }) {
-  return ({required Map<String, String> fields, int? updateNoteId}) async {
+  return ({
+    required Map<String, String> fields,
+    AnkiNoteHandle? updateNote,
+  }) async {
     final PreferencesRepository prefs = model.prefsRepo;
     final bool cardImageEnabled = prefs.screenOcrCardImage;
     ScreenOcrFramePick? frame;
-    if (updateNoteId == null &&
+    if (updateNote == null &&
         pickFrame != null &&
         screenOcrCardFrameNeeded(
           cardImageEnabled: cardImageEnabled,
@@ -828,7 +943,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
           );
     final SentenceAudioFormat audioFormat = prefs.miningAudioFormat;
     try {
-      return updateNoteId == null
+      return updateNote == null
           ? await _mineEntry(
               model,
               fields,
@@ -841,7 +956,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
             )
           : await _updateEntry(
               model,
-              updateNoteId,
+              updateNote,
               fields,
               sentenceContext,
               coverPath: cover?.path,
@@ -863,7 +978,7 @@ OverlayMiningHandler screenOcrOverlayMiningHandler({
 Future<void> recordOverlayMinedStats(
   AppModel model,
   Map<String, String> fields,
-  int? noteId,
+  AnkiNoteHandle? note,
   String sentence,
 ) async {
   try {
@@ -886,7 +1001,7 @@ Future<void> recordOverlayMinedStats(
       glossary: fields['glossary'] ?? '',
       // 与制卡卡片同一句（剪贴板全文 / UIA 前台句），制卡历史行不再空句。
       sentence: sentence,
-      noteId: noteId,
+      note: note?.stored,
     );
   } catch (e, st) {
     glog('mine: record stats FAILED (non-fatal): $e\n$st');
@@ -1000,7 +1115,8 @@ Future<void> _handleSrsOpenCardBridge(
 /// surfaces' equivalent of the in-app [runAnkiMinedCardAction] pre-step. Returns
 /// EVERY Anki note matching [expression]/[reading]
 /// ([BaseAnkiRepository.findMatchingNotes] — the same call the in-app action
-/// dialog makes) as a popup.js-shaped list `[{noteId, preview}, ...]`, so the
+/// dialog makes) as a popup.js-shaped list `[{noteId, noteCollection, preview}, ...]`
+/// (each row a whole note handle, decision pr5240a), so the
 /// in-page action panel can list the existing cards. An empty list means「探测时
 /// 显示已制卡但现在查不到」(deleted elsewhere) — popup.js then falls through to a
 /// plain re-mine, mirroring the in-app `matches.isEmpty -> mineNew()` branch.
@@ -1039,8 +1155,7 @@ Future<void> _handleFindMinedMatchesBridge(
         _overridesArg(data),
       );
       reply = <Map<String, Object?>>[
-        for (final MinedNoteRef note in matches)
-          <String, Object?>{'noteId': note.noteId, 'preview': note.preview},
+        for (final MinedNoteRef note in matches) note.toJson(),
       ];
     }
   } catch (e, st) {
@@ -1056,7 +1171,8 @@ Future<void> _handleFindMinedMatchesBridge(
   }
 }
 
-/// BUG-1064 — resolves a DEFERRED `openMinedNote` call by opening note [noteId]
+/// BUG-1064 — resolves a DEFERRED `openMinedNote` call by opening the note handle
+/// popup.js sends back (`noteId` + `noteCollection`)
 /// in Anki ([BaseAnkiRepository.openNoteInAnki]: AnkiConnect guiBrowse /
 /// AnkiDroid ACTION_VIEW), the same jump the in-app action dialog's 「查看·打开」
 /// performs. Replies with the bool so the panel can show a failure hint instead
@@ -1070,13 +1186,10 @@ Future<void> _handleOpenMinedNoteBridge(
   bool reply = false;
   try {
     final Map<Object?, Object?> data = _firstMapArg(message);
-    final Object? rawNoteId = data['noteId'];
-    final int? noteId = (rawNoteId is num)
-        ? rawNoteId.toInt()
-        : int.tryParse('$rawNoteId');
-    if (model != null && noteId != null) {
+    final AnkiNoteHandle? note = AnkiNoteHandle.fromMap(data);
+    if (model != null && note != null) {
       final BaseAnkiRepository repo = model.miningAnkiRepository;
-      reply = await repo.openNoteInAnki(noteId);
+      reply = await repo.openNoteInAnki(note);
     }
   } catch (e, st) {
     glog('mined-open: EXCEPTION $e\n$st');
@@ -1121,24 +1234,28 @@ Future<void> _handleOpenInAnkiBridge(
 }
 
 /// TODO-1225 — resolves a DEFERRED `overwriteTargetNoteId` probe via
-/// [BaseAnkiRepository.findOverwriteTargetNoteId] (same path as the in-app
-/// [DictionaryPageMixin.findOverwriteTargetNoteId]). Non-null only when
-/// [AnkiSettings.overwriteScope] is `all` AND the backend (AnkiConnect) can
-/// resolve one; popup.js expects a BARE number (or null). Always resolves.
+/// [BaseAnkiRepository.findOverwriteTargetNote] (same path as the in-app
+/// [DictionaryPageMixin.findOverwriteTargetNote]). Non-null only when
+/// [AnkiSettings.overwriteScope] is `all` AND the backend can resolve one;
+/// popup.js expects a note handle `{noteId, noteCollection}` (or null). Always
+/// resolves.
 Future<void> _handleOverwriteTargetBridge(
   AppModel? model,
   Map<String, Object?> message,
   OverlayBridgeResolver resolveBridge,
 ) async {
   final int? id = _bridgeIdOf(message);
-  int? reply;
+  Map<String, Object?>? reply;
   try {
     final Map<Object?, Object?> data = _firstMapArg(message);
     final String expression = data['expression']?.toString() ?? '';
     final String reading = data['reading']?.toString() ?? '';
     if (model != null && expression.isNotEmpty) {
       final BaseAnkiRepository repo = model.miningAnkiRepository;
-      reply = await repo.findOverwriteTargetNoteId(expression, reading);
+      reply = (await repo.findOverwriteTargetNote(
+        expression,
+        reading,
+      ))?.toJson();
     }
   } catch (e, st) {
     glog('overwrite-target: EXCEPTION $e\n$st');
@@ -1151,9 +1268,9 @@ Future<void> _handleOverwriteTargetBridge(
 }
 
 /// TODO-1225 — resolves a DEFERRED `updateEntry` bridge call: OVERWRITES an
-/// EXISTING note ([noteId]) in place via [BaseAnkiRepository.updateMinedNote]
+/// EXISTING note (a whole handle) in place via [BaseAnkiRepository.updateMinedNote]
 /// (the SAME contract as the in-app [DictionaryPageMixin.onUpdateEntry]).
-/// popup.js sends `{ noteId, fields }` (fields one level down). Always
+/// popup.js sends `{ noteId, noteCollection, fields }` (fields one level down). Always
 /// resolves — even on error / no model / missing note id.
 Future<void> _handleUpdateBridge(
   AppModel? model,
@@ -1177,9 +1294,7 @@ Future<void> _handleUpdateBridge(
   );
   try {
     final Map<Object?, Object?> envelope = _firstMapArg(message);
-    final int? noteId = (envelope['noteId'] is num)
-        ? (envelope['noteId'] as num).toInt()
-        : null;
+    final AnkiNoteHandle? note = AnkiNoteHandle.fromMap(envelope);
     final Object? rawFields = envelope['fields'];
     final Map<Object?, Object?> raw = rawFields is Map
         ? rawFields
@@ -1191,7 +1306,7 @@ Future<void> _handleUpdateBridge(
     final String expression = requested['expression'] ?? '';
     // 反馈 uEnwXmBIR0：覆写已制卡片同样可以先改例句（同 [_handleMineBridge]）。
     final Map<String, String>? fields =
-        model == null || noteId == null || expression.isEmpty
+        model == null || note == null || expression.isEmpty
         ? requested
         : await applyPreMineSentenceEdit(
             requested,
@@ -1200,11 +1315,11 @@ Future<void> _handleUpdateBridge(
           );
     if (fields == null) {
       reply = const MinePopupResult.cancelled().toJson();
-    } else if (model != null && noteId != null && expression.isNotEmpty) {
+    } else if (model != null && note != null && expression.isNotEmpty) {
       if (miningHandler == null) {
         reply = await _updateEntry(
           model,
-          noteId,
+          note,
           fields,
           sentenceContext,
           sentenceAudio: sentenceAudio,
@@ -1212,7 +1327,7 @@ Future<void> _handleUpdateBridge(
         );
       } else {
         await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
-        reply = await miningHandler(fields: fields, updateNoteId: noteId);
+        reply = await miningHandler(fields: fields, updateNote: note);
       }
     }
   } on NativeLibraryUnavailableError {
@@ -1236,13 +1351,13 @@ Future<void> _handleUpdateBridge(
   }
 }
 
-/// TODO-1225 — overwrites note [noteId] with [fields] through
+/// TODO-1225 — overwrites note [note] with [fields] through
 /// [BaseAnkiRepository.updateMinedNote] WITHOUT recording stats (an overwrite
 /// fixes an existing card in place; it does not count). Returns the
-/// popup.js-shaped {ankiConnect, noteId} reply.
+/// popup.js-shaped {ankiConnect, noteId, noteCollection} reply.
 Future<Map<String, Object?>> _updateEntry(
   AppModel model,
-  int noteId,
+  AnkiNoteHandle note,
   Map<String, String> fields,
   String sentenceContext, {
   String? coverPath,
@@ -1257,12 +1372,12 @@ Future<Map<String, Object?>> _updateEntry(
         repo: repo,
         fields: fields,
         audioFormat: audioFormat,
-        into: ExistingNoteTarget.note(noteId),
+        into: ExistingNoteTarget.note(note),
       );
   final MineOutcome outcome;
   try {
     outcome = await repo.updateMinedNote(
-      noteId: noteId,
+      note: note,
       rawPayloadJson: jsonEncode(fields),
       context: AnkiMiningContext(
         sentence: resolveMineSentence(fields, sentenceContext),
@@ -1282,7 +1397,9 @@ Future<Map<String, Object?>> _updateEntry(
       : describeMineOutcome(outcome, overwrite: true).message;
   return <String, Object?>{
     'ankiConnect': success,
-    'noteId': success ? outcome.noteId : null,
+    'noteId': success ? outcome.note?.noteId : null,
+    if (success && outcome.note?.collection != null)
+      AnkiNoteHandle.collectionKey: outcome.note!.collection,
     if (message != null && message.isNotEmpty) 'message': message,
   };
 }

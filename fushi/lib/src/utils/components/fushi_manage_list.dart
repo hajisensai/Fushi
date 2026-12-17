@@ -17,8 +17,10 @@ class FushiManageRowMetrics {
     required this.minHeight,
   });
 
+  /// 行属于内容层（[usesAppleContentLayer]）：Fushi 设计也取 Apple 行度量，与
+  /// [FushiListItem] 的 iOS 行同一套；墨水屏取 M3E。
   static FushiManageRowMetrics of(BuildContext context) {
-    if (isGlassDesign(context)) {
+    if (usesAppleContentLayer(context)) {
       return FushiManageRowMetrics(
         leadingWidth: FushiAppleMetrics.of(context).leadingIconSize,
         minHeight: null,
@@ -44,7 +46,10 @@ class FushiManageRowGlyph extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
-    if (isGlassDesign(context)) return FushiIcon(icon, color: cs.primary);
+    // 内容层（[usesAppleContentLayer]）：Fushi 设计也是 Apple 素字形。
+    if (usesAppleContentLayer(context)) {
+      return FushiIcon(icon, color: cs.primary);
+    }
     return Container(
       width: 40,
       height: 40,

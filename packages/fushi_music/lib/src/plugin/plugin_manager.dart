@@ -3,9 +3,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show MusicPluginLock;
+
 import 'plugin_ffi.dart';
 import 'plugin_instance.dart';
 import 'plugin_models.dart';
+import 'plugin_result_cache.dart';
 import 'plugin_net_guard.dart';
 import 'plugin_runtime.dart';
 import 'plugin_package_pack.dart';
@@ -61,6 +64,8 @@ class MusicPluginManager {
     MusicPluginAddressBlocker? addressBlocker,
     MusicPluginMediaProbe? mediaProbe,
     this.relay,
+    this.sessionUnlocked,
+    this.onLockChanged,
   }) : _ensureWritable = ensureWritable,
        _vaultKey = vaultKey,
        _httpClientFactory = httpClientFactory,
@@ -84,6 +89,10 @@ class MusicPluginManager {
   final void Function(String what) _ensureWritable;
   final MusicPluginHttpClientFactory _httpClientFactory;
   final MusicPluginLogSink _log;
+
+  /// 宿主侧给插件日志记一行（[MusicPluginSource] 记缓存读写失败等）。
+  void hostLog(String pluginId, String level, String message) =>
+      _log(pluginId, level, message);
   final MusicPluginHttpPerformer? _httpPerformer;
 
   /// 凭据保险库数据密钥来源（见 [MusicPluginVaultKeyProvider]）。
@@ -110,9 +119,62 @@ class MusicPluginManager {
     r'^(?!.*\.\.)[a-z0-9][a-z0-9._-]{0,62}[a-z0-9]$',
   );
 
+  /// 缺少会话时一律按已上锁处理。单独的本机标记独立于启停、升级、卸载和包导出，
+  /// 避免并发修改启停状态覆盖隐私设置。标记只看是否存在，不依赖解析 JSON。
+  final bool Function()? sessionUnlocked;
+  final void Function()? onLockChanged;
+
+  File _marker(String id) => MusicPluginLock.marker(rootDir, id);
+
+  bool isLocked(String id) =>
+      _idPattern.hasMatch(id) && _marker(id).existsSync();
+
+  bool _hidden(String id) => isLocked(id) && sessionUnlocked?.call() != true;
+
+  void _requireVisible(String id) {
+    if (_hidden(id)) {
+      throw MusicPluginUnavailableException(
+        '插件未安装',
+        pluginId: id,
+        reason: MusicPluginUnavailableReason.notInstalled,
+      );
+    }
+  }
+
+  Future<void> setLocked(String id, bool locked) async {
+    if (!_idPattern.hasMatch(id)) throw ArgumentError.value(id);
+    if (!locked && sessionUnlocked?.call() != true) {
+      throw StateError('请先解锁');
+    }
+    _ensureWritable('music plugin privacy');
+    if (isLocked(id) == locked) return;
+    // 标记变更与会话检查间不得让出执行权。
+    if (locked) {
+      _marker(id).createSync(recursive: true);
+    } else {
+      _marker(id).deleteSync();
+    }
+    onLockChanged?.call();
+    _changes.add(null);
+    if (locked) await _dropInstance(id);
+  }
+
+  void sessionChanged() {
+    if (_changes.isClosed) return;
+    for (final String id in _instances.keys.toList()) {
+      if (_hidden(id)) unawaited(_dropInstance(id));
+    }
+    _changes.add(null);
+  }
+
   File get _stateFile => File('${rootDir.path}/.state.json');
 
   File storageFileFor(String id) => File('${rootDir.path}/.storage/$id.json');
+
+  /// 只读能力结果的磁盘缓存（[MusicPluginSource] 读写；见 [MusicPluginResultCache]）。
+  late final MusicPluginResultCache resultCache = MusicPluginResultCache(
+    Directory('${rootDir.path}/.cache'),
+  );
 
   /// 启停状态的内存副本（首次读盘后常驻；[setEnabled] / [uninstall] 先改它再写盘，
   /// [instance] 据此同步判可用，不会在读盘的空档里放过刚停用的插件）。
@@ -126,6 +188,17 @@ class MusicPluginManager {
   /// 正在卸载的插件：卸载期间（删目录前后）不再开实例。
   final Set<String> _uninstalling = <String>{};
   int _stateWrites = 0;
+
+  // 不同插件共用同一份 .state.json。安装、卸载、UI 启停与条件恢复都走这条
+  // 写队列，否则即使比较了内存状态，后一次磁盘 rename 仍可把较旧状态写回。
+  Future<void> _mutation = Future<void>.value();
+
+  Future<T> _mutate<T>(Future<T> Function() action) {
+    final Future<void> previous = _mutation;
+    final Completer<void> done = Completer<void>();
+    _mutation = done.future;
+    return previous.then((_) => action()).whenComplete(done.complete);
+  }
 
   Future<Map<String, bool>> _enabledState() =>
       _enabledLoad ??= _readEnabled().catchError((Object e, StackTrace st) {
@@ -164,7 +237,9 @@ class MusicPluginManager {
   Future<List<InstalledMusicPlugin>> list() async {
     final List<InstalledMusicPlugin> local = await listInstalled();
     final MusicPluginRelay? r = relay;
-    if (r == null) return local;
+    if (r == null) {
+      return local.where((InstalledMusicPlugin p) => !_hidden(p.id)).toList();
+    }
     final Set<String> mine = <String>{
       for (final InstalledMusicPlugin p in local) p.id,
     };
@@ -181,6 +256,7 @@ class MusicPluginManager {
             relayedVia: p.via,
           ),
     ];
+    out.removeWhere((InstalledMusicPlugin p) => _hidden(p.id));
     out.sort(_byName);
     return out;
   }
@@ -199,7 +275,7 @@ class MusicPluginManager {
       final String id = e.uri.pathSegments
           .where((String s) => s.isNotEmpty)
           .last;
-      if (!_idPattern.hasMatch(id)) continue;
+      if (!_idPattern.hasMatch(id) || _hidden(id)) continue;
       final Map<String, Object?> r = await MusicPluginNativeAsync.verify(
         e.path,
       );
@@ -218,6 +294,7 @@ class MusicPluginManager {
         ),
       );
     }
+    out.removeWhere((InstalledMusicPlugin p) => _hidden(p.id));
     out.sort(_byName);
     return out;
   }
@@ -256,11 +333,16 @@ class MusicPluginManager {
 
   /// 安装用户确认过的包（[digest] 来自 [inspect]）。同 id 覆盖升级，旧实例关闭；签名者变了
   /// （[signerChanged]）时清掉旧插件的凭据与存储，按新插件处理。
-  Future<MusicPluginPackageInfo> install(Uint8List zip, String digest) async {
+  Future<MusicPluginPackageInfo> install(Uint8List zip, String digest) =>
+      _mutate(() => _install(zip, digest));
+
+  Future<MusicPluginPackageInfo> _install(Uint8List zip, String digest) async {
     _ensureWritable('music plugin install');
     final MusicPluginPackageInfo pending = await inspect(zip);
     final String id = pending.manifest.id;
+    _requireVisible(id);
     final bool reset = await signerChanged(pending);
+    _requireVisible(id);
     if (reset) _uninstalling.add(id);
     try {
       if (reset) await _dropInstance(id);
@@ -272,6 +354,8 @@ class MusicPluginManager {
       if (r['error'] case final String e) throw MusicPluginException(e);
       final MusicPluginPackageInfo info = MusicPluginPackageInfo.fromJson(r);
       await _dropInstance(info.manifest.id);
+      // 新版本插件的返回内容可能不同：旧结果作废。
+      await resultCache.clear(info.manifest.id);
       if (reset) {
         _log(id, 'warn', '签名者与已安装版本不同：按新插件处理，已清除旧凭据与存储');
         await _clearData(id);
@@ -287,6 +371,7 @@ class MusicPluginManager {
   Future<void> _clearData(String id) async {
     final File storage = storageFileFor(id);
     if (storage.existsSync()) await storage.delete();
+    await resultCache.clear(id);
     final Map<String, Object?> r = await MusicPluginNativeAsync.vault(
       rootDir.path,
       <String, Object?>{'op': 'clear', 'plugin': id},
@@ -296,9 +381,33 @@ class MusicPluginManager {
     }
   }
 
-  Future<void> setEnabled(String id, bool enabled) async {
+  Future<void> setEnabled(String id, bool enabled) =>
+      _mutate(() => _setEnabled(id, enabled));
+
+  /// 按写入当时的实际状态返回前值。恢复时还要匹配包摘要，避免操作同名新版本。
+  Future<InstalledMusicPlugin?> changeInstalledEnabled(
+    String id,
+    bool enabled, {
+    bool? expected,
+    String? expectedDigest,
+  }) => _mutate(() async {
+    final InstalledMusicPlugin? plugin = (await listInstalled())
+        .where((InstalledMusicPlugin p) => p.id == id)
+        .firstOrNull;
+    if (plugin == null ||
+        (expected != null &&
+            (plugin.enabled != expected ||
+                plugin.info?.digest != expectedDigest))) {
+      return null;
+    }
+    if (plugin.enabled != enabled) await _setEnabled(id, enabled);
+    return plugin;
+  });
+
+  Future<void> _setEnabled(String id, bool enabled) async {
     _ensureWritable('music plugin enable $id');
     final Map<String, bool> state = await _enabledState();
+    _requireVisible(id);
     state[id] = enabled;
     await _writeEnabled(state);
     if (!enabled) await _dropInstance(id);
@@ -308,13 +417,19 @@ class MusicPluginManager {
   /// 已装插件 [id] 打回安装包（互联「来源共享」用）。只含包目录：插件存储与加密凭据在
   /// 包目录之外，不随包出去。没装返回 null。
   Future<Uint8List?> exportPackage(String id) async {
-    if (!_idPattern.hasMatch(id)) return null;
-    return packInstalledPluginDirectory(Directory('${rootDir.path}/$id'));
+    if (!_idPattern.hasMatch(id) || isLocked(id)) return null;
+    final Uint8List? zip = await packInstalledPluginDirectory(
+      Directory('${rootDir.path}/$id'),
+    );
+    return isLocked(id) ? null : zip;
   }
 
   /// 卸载：删包、插件存储与加密凭据。
-  Future<void> uninstall(String id) async {
+  Future<void> uninstall(String id) => _mutate(() => _uninstall(id));
+
+  Future<void> _uninstall(String id) async {
     if (!_idPattern.hasMatch(id)) return;
+    _requireVisible(id);
     _ensureWritable('music plugin uninstall $id');
     _uninstalling.add(id);
     try {
@@ -363,7 +478,9 @@ class MusicPluginManager {
     _requireUsable(id, enabled);
     final Future<MusicPluginInstance> opening = _openMusic(id);
     _instances[id] = opening;
-    return opening;
+    final MusicPluginInstance opened = await opening;
+    _requireVisible(id);
+    return opened;
   }
 
   /// 打开已装插件 [id]；目录里若是别的种类（追踪插件）的包，先校验出来、不建实例就拒。
@@ -377,7 +494,9 @@ class MusicPluginManager {
       dir: dir,
       storageFile: storageFileFor(id),
       httpClientFactory: _httpClientFactory,
-      log: _log,
+      log: (String plugin, String level, String message) {
+        if (!isLocked(id)) _log(plugin, level, message);
+      },
       vaultRoot: rootDir.path,
       vaultKey: _vaultKey,
       budgetMs: budgetMs,
@@ -395,6 +514,7 @@ class MusicPluginManager {
   }
 
   void _requireUsable(String id, Map<String, bool> enabled) {
+    _requireVisible(id);
     if (_uninstalling.contains(id) ||
         !Directory('${rootDir.path}/$id').existsSync()) {
       throw MusicPluginUnavailableException(
@@ -414,12 +534,15 @@ class MusicPluginManager {
 
   /// 某插件此刻的可调用实例：本机装了就开本机的（[instance]），否则经 [relay]。
   Future<MusicPluginRuntime> runtime(String id) async {
+    _requireVisible(id);
     final MusicPluginRelay? r = relay;
     if (r != null &&
         _idPattern.hasMatch(id) &&
         !_uninstalling.contains(id) &&
         !Directory('${rootDir.path}/$id').existsSync()) {
-      return r.open(id);
+      final MusicPluginRuntime opened = await r.open(id);
+      _requireVisible(id);
+      return opened;
     }
     return instance(id);
   }

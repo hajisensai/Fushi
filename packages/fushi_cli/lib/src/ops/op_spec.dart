@@ -145,6 +145,10 @@ class OpSpec {
 
   /// 用 [pathArgs] 代入 `:段` 得到请求路径（逐段 URI 编码）。缺段抛 [ArgumentError]
   /// （调用方的编程错误，不是用户输入错误）。
+  ///
+  /// [CtlPathStyle.spanRaw] 的端点把这一段原文交给处理器、不解码（处理器自己逐段解码，
+  /// 例如设备备份的 `<设备键>/<还原点 id>`）：值就是线上原文，原样代入，由调用方负责
+  /// 编码其中的各段；再编码一遍会把段间的 `/` 变成 `%2F`、把已编码的段编码两次。
   String fillPath([Map<String, String> pathArgs = const <String, String>{}]) =>
       pattern
           .split('/')
@@ -155,7 +159,9 @@ class OpSpec {
             if (value == null) {
               throw ArgumentError('$id：缺路径参数 $name（$pattern）');
             }
-            return Uri.encodeComponent(value);
+            return paths == CtlPathStyle.spanRaw
+                ? value
+                : Uri.encodeComponent(value);
           })
           .join('/');
 
@@ -431,6 +437,7 @@ class OpArgs extends CtlCall {
     super.body,
     super.fromModel,
     super.ignoredParams,
+    super.undoReceipt,
   }) : _spread = spread;
 
   /// 这次调用的操作声明。
@@ -493,6 +500,7 @@ class OpArgs extends CtlCall {
       body: call.body,
       fromModel: call.fromModel,
       ignoredParams: call.ignoredParams,
+      undoReceipt: call.undoReceipt,
     );
     for (final OpParam param in spec.params) {
       final Object? raw = args._raw(param);

@@ -56,6 +56,7 @@ const Map<String, bool> _frozen = <String, bool>{
   'answerAndStudy': true,
   'undo': true,
   'resetCard': true,
+  'resetCardWithReceipt': true,
   'resetCards': true,
   'setDueDays': true,
   'extendTodayLimits': true,
@@ -293,6 +294,10 @@ const String _changesJson = '{"changes":[["note","n1","f/x","v"]]}';
     SrsCollectionOp.resetCard.encodeRequest('c'),
     '{"card":"c"}',
   ),
+  SrsCollectionOp.resetCardWithReceipt => (
+    SrsCollectionOp.resetCardWithReceipt.encodeRequest('c'),
+    '{"card":"c"}',
+  ),
   SrsCollectionOp.resetCards => (
     SrsCollectionOp.resetCards.encodeRequest(<String>['c']),
     '{"cards":["c"]}',
@@ -475,6 +480,7 @@ List<String>? _resultGoldens(
   SrsCollectionOp.expandFields ||
   SrsCollectionOp.deviceNames => <String>['{"a":"b"}'],
   SrsCollectionOp.entityEdits => <String>['[["{}",5],["{\\"k\\":1}",null]]'],
+  SrsCollectionOp.resetCardWithReceipt => <String>['"l"', 'null'],
   SrsCollectionOp.undo => <String>['true', 'false'],
   SrsCollectionOp.migrateLegacyLapis ||
   SrsCollectionOp.rescheduleDeck ||
@@ -511,6 +517,26 @@ List<String>? _resultGoldens(
 };
 
 void main() {
+  test('撤销回包不明确时拒绝解码，不能视为已处理', () {
+    for (final Object? invalid in <Object?>[null, 'false', 0]) {
+      expect(
+        () => SrsCollectionOp.undo.decodeResult(invalid),
+        throwsA(isA<SrsRemoteWireError>()),
+      );
+      expect(
+        () => SrsCollectionOp.revertEdits.decodeResult(invalid),
+        throwsA(isA<SrsRemoteWireError>()),
+      );
+    }
+    expect(
+      () => SrsCollectionOp.revertEdits.decodeResult(<String, Object?>{
+        'reverted': 0,
+        'kept': <Object?>[null],
+      }),
+      throwsA(isA<SrsRemoteWireError>()),
+    );
+  });
+
   test('主机分派表：每个操作绑的处理函数就是它自己的', () {
     for (final SrsCollectionOp<Object?, Object?> op in SrsCollectionOp.values) {
       expect(

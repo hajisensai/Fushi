@@ -318,7 +318,7 @@ int _matchingParen(String source, int open) {
 ///
 /// 少数守卫的扫描面是**运行时算出来**的，源码里根本没有那些路径的字面量，
 /// 静态提取必然看不见。典型是 `powershell_51_compat_guard_test.dart`：它从
-/// `.github/workflows/*.yml` 里解析 `powershell -File <脚本>`，被守的 `.ps1`
+/// CI 的 YAML（workflows + composite actions）里解析 `powershell -File <脚本>`，被守的 `.ps1`
 /// 清单是 yml 的内容决定的。
 ///
 /// 这类守卫在自己文件里写一行声明。**规则住在拥有它的那个文件里**，改守卫的人

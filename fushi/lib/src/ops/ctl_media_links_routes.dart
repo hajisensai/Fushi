@@ -172,10 +172,12 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       if (view.state != MediaLinkState.suggested) {
         throw const CtlFailure.conflict('这条关联已经是确认的，不是建议');
       }
-      if (!await db().confirmMediaLink(view.id)) {
+      final int at = DateTime.now().millisecondsSinceEpoch;
+      if (!await db().confirmMediaLink(view.id, at: at)) {
         throw const CtlFailure.conflict('这条建议已被否决或删除');
       }
       return <String, Object?>{
+        'writtenAt': at,
         'link': mediaLinkViewJson((await pickLink(self, call))),
       };
     }, availabilityFor: writesSelf),
@@ -185,8 +187,10 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       if (view.state != MediaLinkState.suggested) {
         throw const CtlFailure.conflict('已确认的关联不能当建议否决（在详情页长按卡片「移除关联」）');
       }
-      await db().removeMediaLink(view.id);
+      final int at = DateTime.now().millisecondsSinceEpoch;
+      await db().removeMediaLink(view.id, at: at);
       return <String, Object?>{
+        'writtenAt': at,
         'link': <String, Object?>{
           ...mediaLinkViewJson(view),
           'state': MediaLinkState.removed.name,
@@ -306,12 +310,18 @@ List<CtlRoute> buildMediaLinksCtlRoutes(OpContext context) {
       for (final MediaLinkView v in await loadMediaLinkViews(db(), self)) {
         final MediaLinkRow? prior = before[_rowKey(v.row)];
         if (prior == null) {
-          fresh.add(mediaLinkViewJson(v));
+          fresh.add(<String, Object?>{
+            ...mediaLinkViewJson(v),
+            'createdAt': v.row.createdAt,
+            'updatedAt': v.row.updatedAt,
+          });
         } else if (prior.deletedAt == null &&
             mediaLinkConfirmerOf(prior) == null &&
             mediaLinkConfirmerOf(v.row) == MediaLinkConfirmer.ai) {
           upgraded.add(<String, Object?>{
             ...mediaLinkViewJson(v),
+            'createdAt': v.row.createdAt,
+            'updatedAt': v.row.updatedAt,
             'previous': prior.toJson(),
           });
         }

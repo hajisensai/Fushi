@@ -1,0 +1,9 @@
+{
+  "version": "v1.4.0",
+  "url": "https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-windows-amd64.zip",
+  "zipSha256": "127128b0b996b289f83515cf623665c720260cbfbb3546fbf5954e5f50b7b45f",
+  "files": {
+    "age.exe": "9524968f96e3295ff5366c722aa60270e6833f3e4f6886660558fba34fc377a7",
+    "age-keygen.exe": "79a2c0a7be8146525a883ce1e2614289f158bc33607e4d5d7f9b4cad6056ef43"
+  }
+}

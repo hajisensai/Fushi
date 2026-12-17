@@ -6,6 +6,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/workflow_yaml.dart';
+
 /// BUG-1772 源码扫描守卫：内置 torrent 引擎的 libtorrent 版本必须钉死。
 ///
 /// 病灶：CI 原来跑的是 classic 模式的裸 `vcpkg install libtorrent:x64-windows`
@@ -128,9 +130,7 @@ void main() {
       'release-desktop.yml',
       'release.yml',
     ]) {
-      final File wf = File('../.github/workflows/$name');
-      if (!wf.existsSync()) continue;
-      final String text = wf.readAsStringSync();
+      final String text = workflowRuns(name);
       for (final String line in const LineSplitter().convert(text)) {
         final String bare = line.trim();
         if (bare.startsWith('#')) continue;

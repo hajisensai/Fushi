@@ -28,6 +28,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
@@ -39,7 +40,125 @@ import 'package:fushi_engine/sync/remote_music_dto.dart';
 import 'package:shelf/shelf.dart' as shelf;
 
 class MusicLibraryHostModule extends InterconnectHostModule {
-  MusicLibraryHostModule(this.host);
+  MusicLibraryHostModule(
+    this.host, {
+    Future<bool> Function(String)? isOwner,
+    bool Function()? usesTls,
+    DateTime Function()? now,
+  }) : _isOwner = isOwner ?? _deny,
+       _usesTls = usesTls ?? _plain,
+       _now = now ?? DateTime.now;
+
+  static Future<bool> _deny(String _) async => false;
+  static bool _plain() => false;
+  final Future<bool> Function(String) _isOwner;
+  final bool Function() _usesTls;
+  final DateTime Function() _now;
+  static const String ticketHeader = 'x-fushi-music-ticket';
+  final Map<String, _ReadSession> _sessions = <String, _ReadSession>{};
+  bool _verifying = false;
+
+  late final InterconnectFeature<EngineMusicLibraryHost> unlockFeature =
+      InterconnectFeature<EngineMusicLibraryHost>('musicUnlock', () {
+        final EngineMusicLibraryHost? h = feature.resolve();
+        return h?.verifyPasscode == null ? null : h;
+      }, tlsRequired: true);
+
+  Future<shelf.Response> _unlock(
+    InterconnectRequest request,
+    InterconnectOwnerCaller caller,
+    EngineMusicLibraryHost h,
+  ) => _translating(() async {
+    if (!_usesTls()) return shelf.Response(403);
+    if (request.method == 'GET') return shelf.Response(204);
+    if (_verifying) return shelf.Response(429);
+    final String passcode = _string(await _body(request), 'passcode');
+    if (passcode.isEmpty || passcode.length > 1024) return shelf.Response(400);
+    if (_verifying) return shelf.Response(429);
+    _verifying = true;
+    try {
+      final MusicReadLease? lease = await h.unlockForPeer(passcode);
+      if (lease == null || !await _isOwner(caller.peerToken)) {
+        return shelf.Response(403);
+      }
+      final Random random = Random.secure();
+      final String ticket = base64Url.encode(
+        List<int>.generate(32, (int _) => random.nextInt(256)),
+      );
+      final DateTime expires = _now().add(const Duration(minutes: 30));
+      _sessions.removeWhere(
+        (String _, _ReadSession s) =>
+            s.peer == caller.peerIdentity || !s.expires.isAfter(_now()),
+      );
+      _sessions[ticket] = _ReadSession(
+        caller.peerIdentity,
+        caller.credentialFingerprint,
+        expires,
+        lease,
+      );
+      return _json(<String, Object>{
+        'ticket': ticket,
+        'expiresAt': expires.millisecondsSinceEpoch,
+      }).change(headers: const <String, String>{'cache-control': 'no-store'});
+    } finally {
+      _verifying = false;
+    }
+  });
+
+  Future<shelf.Response> _relock(
+    InterconnectRequest request,
+    InterconnectOwnerCaller caller,
+    EngineMusicLibraryHost h,
+  ) async {
+    final String? ticket = request.raw.headers[ticketHeader];
+    if (_sessions[ticket]?.issuer == caller.credentialFingerprint) {
+      _sessions.remove(ticket);
+    }
+    return shelf.Response(204);
+  }
+
+  Future<EngineMusicLibraryHost?> _view(
+    String ticket,
+    InterconnectCaller caller,
+  ) async {
+    final _ReadSession? s = _sessions[ticket];
+    if (!_usesTls() || s == null || s.issuer != caller.credentialFingerprint) {
+      return null;
+    }
+    final InterconnectPairedCaller? peer = await caller.asPairedPeer();
+    if (peer == null ||
+        peer.peerIdentity != s.peer ||
+        !await _isOwner(peer.peerToken)) {
+      _sessions.remove(ticket);
+      return null;
+    }
+    final EngineMusicLibraryHost? view = await s.lease.readView();
+    if (view == null ||
+        !s.expires.isAfter(_now()) ||
+        !identical(_sessions[ticket], s)) {
+      _sessions.remove(ticket);
+      return null;
+    }
+    return view;
+  }
+
+  /// 流票只保存服务器构造的解析器。每次 Range 重新核验，客户端 options 不能授予权限。
+  LibraryMediaResolver sessionResolver(
+    String ticket,
+    InterconnectCaller caller,
+    LibraryMediaStreamKind kind,
+  ) => (LibraryMediaRequest request) async {
+    final EngineMusicLibraryHost? view = await _view(ticket, caller);
+    if (view == null) {
+      throw const LibraryMediaUnavailable(403, 'Session expired');
+    }
+    if (kind == LibraryMediaStreamKind.musicTrack) {
+      return view.trackSource(request);
+    }
+    if (kind != LibraryMediaStreamKind.musicVideo) return null;
+    final File? file = await view.videoFile(request.id);
+    return file == null ? null : LibraryMediaFile(file);
+  };
 
   /// null = 这台 host 不提供音乐库（能力位无 `music`，路由 404）。
   final EngineMusicLibraryHost? host;
@@ -50,6 +169,11 @@ class MusicLibraryHostModule extends InterconnectHostModule {
   @override
   List<InterconnectCapability> get capabilities => <InterconnectCapability>[
     InterconnectCapability(kRemoteMusicCapability, capability),
+    InterconnectCapability.feature(
+      const <String>['musicUnlock'],
+      unlockFeature,
+      encode: (bool on) => on ? true : null,
+    ),
   ];
 
   /// 能力值；null = 本 host 此刻不提供（键不出现）。
@@ -72,6 +196,20 @@ class MusicLibraryHostModule extends InterconnectHostModule {
 
   @override
   List<InterconnectRoute<Object?>> get routes => <InterconnectRoute<Object?>>[
+    InterconnectRoute.on<InterconnectOwnerCaller, EngineMusicLibraryHost>(
+      const InterconnectPath.exact('$kRemoteMusicRoutePrefix/unlock'),
+      methods: const <String>{'GET', 'POST'},
+      feature: unlockFeature,
+      gate: InterconnectGate.ownerDevice(isOwner: _isOwner),
+      handler: _unlock,
+    ),
+    InterconnectRoute.on<InterconnectOwnerCaller, EngineMusicLibraryHost>(
+      const InterconnectPath.exact('$kRemoteMusicRoutePrefix/relock'),
+      methods: const <String>{'POST'},
+      feature: unlockFeature,
+      gate: InterconnectGate.ownerDevice(isOwner: _isOwner),
+      handler: _relock,
+    ),
     // 远程 MV 匹配 / 绑定（q9）：host 装了匹配器才有，没装由端点表回 404（能力位 `videoMatch` 读同一份
     // 声明）。重新匹配与候选各只有一个方法；手动绑定与「列出绑定」同路径，GET 落到下面的子树路由。
     InterconnectRoute.on<InterconnectCaller, MusicHostVideoMatching>(
@@ -147,7 +285,19 @@ class MusicLibraryHostModule extends InterconnectHostModule {
     final List<String> seg = _segments(request.path);
     final String method = request.method.toUpperCase();
     final Map<String, String> q = request.raw.url.queryParameters;
-    return _translating(() => _route(h, request, method, seg, q));
+    final String? ticket = request.raw.headers[ticketHeader];
+    if (ticket == null) {
+      return _translating(() => _route(h, request, method, seg, q));
+    }
+    if (method != 'GET' && method != 'HEAD') return shelf.Response(403);
+    final EngineMusicLibraryHost? view = await _view(ticket, caller);
+    if (view == null) return shelf.Response(403);
+    final shelf.Response response = await _translating(
+      () => _route(view, request, method, seg, q),
+    );
+    return response.change(
+      headers: const <String, String>{'cache-control': 'no-store'},
+    );
   }
 
   /// host 抛的写入错误 / 坏请求体翻成回包（各条路由共用）。
@@ -471,3 +621,11 @@ bool _isVideoCandidates(String path) => switch (_segments(path)) {
   <String>['tracks', _, 'videos', 'candidates'] => true,
   _ => false,
 };
+
+final class _ReadSession {
+  const _ReadSession(this.peer, this.issuer, this.expires, this.lease);
+  final String peer;
+  final String issuer;
+  final DateTime expires;
+  final MusicReadLease lease;
+}

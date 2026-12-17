@@ -1,4 +1,5 @@
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/manga/manga_spread_position.dart';
 
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 
@@ -152,20 +153,39 @@ int mangaReaderOpenChapterIndex(
   return continueMangaChapterIndex(entry, states, target: target);
 }
 
+/// 章内页号与页内偏移始终一起传递。翻页模式、越界换页都不套用旧页的偏移。
+typedef MangaChapterStart = ({int page, double fraction});
+
+MangaChapterStart mangaPageStart(int page) => (page: page, fraction: 0.0);
+
+MangaChapterStart clampMangaChapterStart(
+  MangaChapterStart start, {
+  required int pageCount,
+  required bool continuous,
+}) {
+  final int page = pageCount > 0 ? start.page.clamp(0, pageCount - 1) : 0;
+  return continuous && pageCount > 0 && page == start.page
+      ? start
+      : mangaPageStart(page);
+}
+
 /// 打开一章时从第几页开始（0-based；续播三层的「定起点」）。
 ///
 /// - furthestProgress：读完过的章从头看（「重读」视为明确意图），没读完且翻过页
 ///   的落回 `lastPage`。
 /// - lastPosition：落回 `lastPage`，除非停在了末尾（那就从头）。
-int resolveMangaChapterResumePoint(
+MangaChapterStart resolveMangaChapterResumePoint(
   MangaChapterStateRow? state, {
   MangaResumeTarget target = MangaResumeTarget.furthestProgress,
 }) {
-  if (state == null || state.lastPage <= 0) return 0;
-  return switch (target) {
-    MangaResumeTarget.furthestProgress =>
-      state.readAt == null ? state.lastPage : 0,
-    MangaResumeTarget.lastPosition =>
-      mangaChapterStoppedAtEnd(state) ? 0 : state.lastPage,
+  if (state == null || state.lastPage < 0) return mangaPageStart(0);
+  final bool restart = switch (target) {
+    MangaResumeTarget.furthestProgress => state.readAt != null,
+    MangaResumeTarget.lastPosition => mangaChapterStoppedAtEnd(state),
   };
+  if (restart) return mangaPageStart(0);
+  return (
+    page: state.lastPage,
+    fraction: mangaCharOffsetToWebtoonFraction(state.lastFraction),
+  );
 }

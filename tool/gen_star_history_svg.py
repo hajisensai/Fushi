@@ -1,77 +1,55 @@
 #!/usr/bin/env python3
 """Generate a self-contained star-history SVG for a GitHub repository.
 
-Zero third-party dependencies (Python stdlib only). Designed to run on a
-GitHub Actions runner using the built-in GITHUB_TOKEN.
-
-Security note: this script never writes any token into the repository or the
-generated SVG. The token is read from the GITHUB_TOKEN environment variable at
-runtime and used only for API Authorization headers.
-
-Usage:
-    GITHUB_TOKEN=... python tool/gen_star_history_svg.py \
-        --repo hajisensai/Fushi --out docs/assets/star-history.svg
+The initial daily totals were aggregated from starred_at dates on 2026-12-12.
+Subsequent runs sample the public repository total once a day (UTC), including
+decreases. No individual account data or privileged token is needed.
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import datetime as dt
 import json
 import os
+from pathlib import Path
 import sys
-import urllib.error
 import urllib.request
-from typing import Dict, List, Tuple
+from typing import List, Tuple
 
-API_ROOT = "https://api.github.com"
+Series = List[Tuple[dt.datetime, int]]
 
 
-def _request(url: str, token: str) -> Tuple[list, Dict[str, str]]:
-    """Perform a single GitHub API GET and return (json, response headers)."""
-    req = urllib.request.Request(url)
-    req.add_header("Accept", "application/vnd.github.star+json")
-    req.add_header("X-GitHub-Api-Version", "2022-11-28")
+def fetch_star_count(repo: str) -> int:
+    req = urllib.request.Request(f"https://api.github.com/repos/{repo}")
+    req.add_header("Accept", "application/vnd.github+json")
     req.add_header("User-Agent", "fushi-star-history")
+    token = os.environ.get("GITHUB_TOKEN")
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     with urllib.request.urlopen(req, timeout=30) as resp:
-        payload = json.loads(resp.read().decode("utf-8"))
-        headers = {k: v for k, v in resp.headers.items()}
-    return payload, headers
+        total = json.load(resp)["stargazers_count"]
+    if type(total) is not int or total < 0:
+        raise ValueError("Invalid repository star count")
+    return total
 
 
-def fetch_star_times(repo: str, token: str) -> List[dt.datetime]:
-    """Return the sorted list of starred_at timestamps for repo.
-
-    Paginates /repos/{repo}/stargazers with the star+json media type so each
-    entry carries starred_at. The stargazers endpoint is capped by GitHub at
-    ~400 pages (40k stars); we stop there defensively.
-    """
-    times: List[dt.datetime] = []
-    page = 1
-    while page <= 400:
-        url = f"{API_ROOT}/repos/{repo}/stargazers?per_page=100&page={page}"
-        try:
-            data, _ = _request(url, token)
-        except urllib.error.HTTPError as err:
-            body = err.read().decode("utf-8", "replace")
-            raise SystemExit(f"GitHub API error {err.code} for {url}: {body}")
-        if not data:
-            break
-        for entry in data:
-            starred_at = entry.get("starred_at")
-            if starred_at:
-                times.append(
-                    dt.datetime.strptime(
-                    starred_at, "%Y-%m-%dT%H:%M:%SZ"
-                ).replace(tzinfo=dt.timezone.utc)
-                )
-        if len(data) < 100:
-            break
-        page += 1
-    times.sort()
-    return times
+def record_total(path: Path, today: dt.date, total: int) -> Series:
+    with path.open(encoding="utf-8", newline="") as data:
+        counts = {
+            dt.date.fromisoformat(row["date"]): int(row["stars"])
+            for row in csv.DictReader(data)
+        }
+    counts[today] = total
+    with path.open("w", encoding="utf-8", newline="") as data:
+        writer = csv.writer(data, lineterminator="\n")
+        writer.writerow(["date", "stars"])
+        writer.writerows(sorted(counts.items()))
+    return [
+        (dt.datetime.combine(day, dt.time.min, dt.timezone.utc), counts[day])
+        for day in sorted(counts)
+    ]
 
 
 def _nice_ceiling(value: int) -> int:
@@ -86,33 +64,7 @@ def _nice_ceiling(value: int) -> int:
     return int(10 * magnitude)
 
 
-def _build_series(
-    times: List[dt.datetime],
-) -> List[Tuple[dt.datetime, int]]:
-    """Turn star timestamps into a cumulative (time, count) series.
-
-    Appends a trailing point at "now" so the line extends flat to the present.
-    Downsamples to at most ~120 vertices to keep the SVG small.
-    """
-    series: List[Tuple[dt.datetime, int]] = [
-        (t, idx + 1) for idx, t in enumerate(times)
-    ]
-    now = dt.datetime.now(dt.timezone.utc)
-    if series and series[-1][0] < now:
-        series.append((now, series[-1][1]))
-
-    max_points = 120
-    if len(series) <= max_points:
-        return series
-    step = len(series) / max_points
-    sampled: List[Tuple[dt.datetime, int]] = []
-    for i in range(max_points):
-        sampled.append(series[int(i * step)])
-    sampled[-1] = series[-1]
-    return sampled
-
-
-def render_svg(repo: str, times: List[dt.datetime]) -> str:
+def render_svg(repo: str, series: Series) -> str:
     """Render the cumulative star history as a standalone SVG document."""
     width, height = 800, 400
     margin_left, margin_right = 64, 28
@@ -120,7 +72,8 @@ def render_svg(repo: str, times: List[dt.datetime]) -> str:
     plot_w = width - margin_left - margin_right
     plot_h = height - margin_top - margin_bottom
 
-    total = len(times)
+    total = series[-1][1]
+    peak = max(count for _, count in series)
     generated = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
     title = f"Star History &#183; {repo}"
 
@@ -161,7 +114,7 @@ def render_svg(repo: str, times: List[dt.datetime]) -> str:
         f'font-size="12" text-anchor="end">{total} stars</text>'
     )
 
-    if total == 0:
+    if peak == 0:
         parts.append(
             f'<text x="{width / 2}" y="{height / 2}" fill="{axis_text}" '
             f'font-size="16" text-anchor="middle">No stars yet</text>'
@@ -173,11 +126,10 @@ def render_svg(repo: str, times: List[dt.datetime]) -> str:
         parts.append("</svg>")
         return "".join(parts)
 
-    series = _build_series(times)
     t_min = series[0][0]
     t_max = series[-1][0]
     span_seconds = max((t_max - t_min).total_seconds(), 1.0)
-    y_max = _nice_ceiling(total)
+    y_max = _nice_ceiling(peak)
 
     def x_of(t: dt.datetime) -> float:
         frac = (t - t_min).total_seconds() / span_seconds
@@ -265,25 +217,19 @@ def main(argv: List[str]) -> int:
         default="docs/assets/star-history.svg",
         help="output SVG path (default: docs/assets/star-history.svg)",
     )
+    parser.add_argument("--history", type=Path, default=Path("docs/assets/star-history.csv"))
     args = parser.parse_args(argv)
 
-    token = os.environ.get("GITHUB_TOKEN", "")
-    if not token:
-        print(
-            "warning: GITHUB_TOKEN not set; unauthenticated requests are "
-            "rate-limited to 60/hour.",
-            file=sys.stderr,
-        )
-
-    times = fetch_star_times(args.repo, token)
-    svg = render_svg(args.repo, times)
+    total = fetch_star_count(args.repo)
+    series = record_total(args.history, dt.datetime.now(dt.timezone.utc).date(), total)
+    svg = render_svg(args.repo, series)
 
     out_dir = os.path.dirname(args.out)
     if out_dir:
         os.makedirs(out_dir, exist_ok=True)
     with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
         fh.write(svg + "\n")
-    print(f"wrote {args.out} ({len(times)} stars)")
+    print(f"wrote {args.out} ({total} stars)")
     return 0
 
 

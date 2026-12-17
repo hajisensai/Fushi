@@ -192,7 +192,7 @@ void main() {
       'popup WebView registers the bridge handler and injects the script',
       () {
         expect(kWebViewHostScrollReportJs, contains("'popupHostScroll'"));
-        expect(webview, contains("handlerName: 'popupHostScroll'"));
+        expect(webview, contains('PopupBridge.popupHostScroll => ('));
         expect(webview, contains('kWebViewHostScrollReportJs'));
         // 整页重渲染前清用户标记，程序滚动不算用户滚动。
         expect(webview, contains('kWebViewHostScrollDisarmJs'));

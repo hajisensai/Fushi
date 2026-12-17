@@ -3,9 +3,10 @@
 /// 三种 wire 协议（OpenAI 兼容 / Anthropic Messages / Gemini generateContent）的
 /// 差异全在 `wire/` 下各家的 [AiWireAdapter] 里，这里只管传输、key 轮换、限频与
 /// 重试，不按协议分支。上层只面对 [AiChatClient.complete]（一次性问答）与 [AiChatClient.chat]
-/// （带原生 tool calling 的一轮对话，AI 助手的 agent loop 用）。**不做流式**：一次
-/// 请求只有「整份应答到了」这一个进度信号，所以时限只能按这次请求最多要生成多少
-/// 来定（[aiChatRequestDeadline]），不是一个对所有请求都一样的常数。
+/// （带原生 tool calling 的一轮对话，AI 助手的 agent loop 用）。chat 请求一律**流式**
+/// 发出（`wire/ai_wire_stream.dart` 把流拼回非流式的应答体，解析不分两套），判活
+/// 只看「多久没收到字节」：没有整体时限，也不再按「最低生成速度 × 输出上限」去猜
+/// 一次请求该写多久（拍板 pr4327-ask1）。
 ///
 /// 出站一律经 `createAppHttpIoClient()`——裸 `http.Client()` 既绕过应用代理与连接
 /// 超时（代理环境下会出现「浏览器能开、app 里连不上」这种自相矛盾的结果），也会被
@@ -24,32 +25,37 @@ import 'package:fushi_engine/ai/ai_rate_limiter.dart';
 import 'package:fushi_engine/ai/ai_relay.dart';
 import 'package:fushi_engine/ai/ai_upstream_model.dart';
 import 'package:fushi_engine/ai/wire/ai_wire_adapter.dart';
+import 'package:fushi_engine/ai/wire/ai_wire_stream.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:http/http.dart' as http;
 
 export 'package:fushi_engine/ai/ai_chat_wire_types.dart';
 
-/// 请求发出到模型开始生成之间的宽限：服务端排队、读入提示词、建立连接之后的往返。
+/// 流式 chat 请求在**第一口输出之前**最多沉默多久：服务端排队、读入提示词、建立
+/// 连接之后的往返。期间收到任何字节（应答头、SSE 注释心跳、OpenAI 的空角色块）都
+/// 重新计时。也是模型列表这类非流式小请求的整体时限。
 ///
-/// 与连接超时（`kAppHttpConnectionTimeout`）是两回事：那个管握手，这个与
-/// [kAiChatMinTokensPerSecond] 一起管「连上了，模型迟迟不交卷」。
+/// 与连接超时（`kAppHttpConnectionTimeout`）是两回事：那个管握手，这个管「连上了，
+/// 服务端迟迟不出声」。模型可能一声不吭地思考时（[AiWireAdapter.mayThinkSilently]）
+/// 改用 [aiChatSilentThinkingAllowance]。
 const Duration kAiChatStartAllowance = Duration(seconds: 90);
 
-/// 时限按它推算的最低生成速度（token / 秒）：消费级显卡上的本地 14B 模型约 15，
-/// 留出余量取 10。比这还慢的模型在时限内交不出一份写满输出上限的应答，报
-/// [kAiTimeoutCode]。
+/// 输出开始之后，两次收到字节之间最多停多久。模型在写就会持续吐字（本地 CPU 推理
+/// 一秒也有几个 token），停这么久只能是服务端或连接挂了。
+const Duration kAiChatStreamIdleTimeout = Duration(seconds: 60);
+
+/// 一声不吭的思考按它推算的最低生成速度（token / 秒）：消费级显卡上的本地 14B
+/// 模型约 15，留出余量取 10。
 const int kAiChatMinTokensPerSecond = 10;
 
-/// 一次 chat 请求的整体时限：[kAiChatStartAllowance] + 以
-/// [kAiChatMinTokensPerSecond] 生成满 [maxTokens] 个 token 要的时间（思考 token 也
-/// 算在输出上限里，三家协议都是）。
+/// 模型可能一声不吭地思考时（[AiWireAdapter.mayThinkSilently]：OpenAI 官方推理
+/// 模型、Gemini thinking、Claude 的 `omitted` 思考），第一口输出之前最多沉默多久：[kAiChatStartAllowance] +
+/// 以 [kAiChatMinTokensPerSecond] 想满 [maxTokens] 个 token 要的时间（思考 token 算在
+/// 输出上限里，三家都是）。
 ///
-/// 时限跟着「这次最多要生成多少」走，全仓只有这一条规则（BUG-5467 的同类）：
-/// 以前所有请求共用 90 秒，输出上限 8192 的调用在本地模型上必然超时；在某个调用点
-/// 单独放宽又漏掉了互联主机那一侧（主机用自己的客户端发，拿不到调用点的时限）。
-/// 现在调用点只声明 `maxTokens`，本机直连、互联主机执行侧（主机收到转发来的
-/// `maxTokens`）与互联通道（[aiRelayRequestDeadline]）都由它推出各自的时限。
-Duration aiChatRequestDeadline(int maxTokens) =>
+/// 只有这一段还得假设一个最低速度：流里一个字节都没有，「还在想」和「挂了」分不
+/// 出来，唯一的上界是输出上限。一旦开始输出就改按 [kAiChatStreamIdleTimeout] 判活。
+Duration aiChatSilentThinkingAllowance(int maxTokens) =>
     kAiChatStartAllowance +
     Duration(
       milliseconds:
@@ -58,11 +64,12 @@ Duration aiChatRequestDeadline(int maxTokens) =>
           kAiChatMinTokensPerSecond,
     );
 
-/// 模型没能在 [aiChatRequestDeadline] 内交出应答。
+/// 流式应答沉默超过判活窗口（[kAiChatStartAllowance] /
+/// [aiChatSilentThinkingAllowance] / [kAiChatStreamIdleTimeout]）。
 ///
-/// 不是网络抖动（那是 `network_error`），**不重试**：时限已经按「最慢也该写完」
-/// 给足，原样重发只会让模型把同一份回复从头再生成一遍、再等同样久（BUG-5467：
-/// 旧实现把它报成 `network_error`，本地模型的一块被整块重生成三次）。
+/// 不是网络抖动（那是 `network_error`），**不重试**：窗口已经按「活着就该出声」
+/// 给足，原样重发只会让模型把同一份回复从头再生成一遍（BUG-5467：旧实现把超时
+/// 报成 `network_error`，本地模型的一块被整块重生成三次）。
 const String kAiTimeoutCode = 'timeout';
 
 /// 调用方已经不要结果（[AiChatClient.close]）。
@@ -330,8 +337,8 @@ typedef AiCancellableClientFactory =
 /// **取消**：一件可取消的工作（用户能点「取消 / 停止」、任务能被撤）给它自己的
 /// 客户端时把取消信号交给 [cancelled]——信号一完成客户端就 [close]，在途的请求
 /// 立刻以 [kAiCancelledCode] 收场。这是全仓唯一的「取消即放弃在途请求」接法：
-/// 一次请求的时限随输出上限伸缩（[aiChatRequestDeadline]，长的十几分钟），只在
-/// 请求之间轮询取消标志，点了取消就要等这么久。新的构造点要么接 [cancelled]，要么在
+/// 流式请求没有整体时限，模型在写就一直等下去，只在请求之间轮询取消标志，点了
+/// 取消就要等它写完。新的构造点要么接 [cancelled]，要么在
 /// `fushi/test/ai/ai_chat_client_cancel_binding_guard_test.dart` 里登记为不可取消。
 class AiChatClient {
   AiChatClient({
@@ -434,8 +441,8 @@ class AiChatClient {
   /// 调用方不再要结果：还在限频器里排队的请求立即放弃（不占空位），已经发出去的
   /// 请求不再等应答，之后的 [complete] 也不再发出——都抛 [kAiCancelledCode]。
   ///
-  /// 取消不能靠「等这一次请求自己结束」：一次请求的时限随输出上限伸缩
-  /// （[aiChatRequestDeadline]），长的有十几分钟。
+  /// 取消不能靠「等这一次请求自己结束」：流式请求没有整体时限，模型在写就一直
+  /// 写下去。
   void close() {
     _cancellation.cancel();
     for (final void Function() abort in _inFlight.toList()) {
@@ -665,7 +672,9 @@ class AiChatClient {
     final AiWireAdapter wire = provider.protocol.adapter;
     final Uri uri = wire.modelsUri(provider.baseUrl, key);
     final http.Response response = await _send(
-      () => _client.get(uri, headers: wire.headers(key)),
+      (Future<void> abortTrigger) =>
+          http.AbortableRequest('GET', uri, abortTrigger: abortTrigger)
+            ..headers.addAll(wire.headers(key)),
       timeout: kAiChatStartAllowance,
     );
     final Object? body = _decodeBody(response);
@@ -757,7 +766,10 @@ class AiChatClient {
     final Map<String, String> headers = wire.headers(key)
       ..['content-type'] = 'multipart/form-data; boundary=$boundary';
     final http.Response response = await _send(
-      () => _client.post(endpoint, headers: headers, body: body),
+      (Future<void> abortTrigger) =>
+          http.AbortableRequest('POST', endpoint, abortTrigger: abortTrigger)
+            ..headers.addAll(headers)
+            ..bodyBytes = body,
       timeout: kAiTranscriptionRequestTimeout,
     );
     final Object? decoded = _decodeBody(response);
@@ -884,10 +896,14 @@ class AiChatClient {
     }
   }
 
-  /// 发一次 chat 请求（请求形状由这家协议的适配器给），返回解码后的应答对象
-  /// （不解释正文）。
+  /// 发一次 chat 请求（请求形状由这家协议的适配器给，一律流式），返回拼好的应答
+  /// 对象（与这家非流式应答同形，不解释正文）。
   ///
   /// [tools] 为空时三家的请求体都不带工具字段，与没有 tool calling 之前逐字相同。
+  ///
+  /// 判活见 [_readStreamed]：第一口输出之前按 [kAiChatStartAllowance]（模型可能
+  /// 一声不吭地思考时按 [aiChatSilentThinkingAllowance]），开始输出之后按
+  /// [kAiChatStreamIdleTimeout]，每收到一个字节重新计时。
   Future<Map<Object?, Object?>> _postChat(
     AiProviderConfig provider,
     String key,
@@ -896,24 +912,39 @@ class AiChatClient {
     List<AiChatToolSpec> tools = const <AiChatToolSpec>[],
   ]) async {
     final AiWireAdapter wire = provider.protocol.adapter;
+    final String endpoint = '${provider.protocol.name} ${provider.baseUrl}';
+    final bool streamUsage = !_streamUsageRejected.contains(endpoint);
     final AiWireRequest request = wire.chatRequest(
       provider: provider,
       key: key,
       messages: messages,
       maxTokens: maxTokens,
       tools: tools,
+      streamUsage: streamUsage,
     );
-    final http.Response response = await _send(
-      () => _client.post(
-        request.uri,
-        headers: wire.headers(key),
-        body: jsonEncode(request.payload),
-      ),
-      timeout: aiChatRequestDeadline(maxTokens),
-    );
-    final Object? body = _decodeBody(response);
-    if (body is! Map) {
-      throw const AiChatFailure('bad_response');
+    final Map<Object?, Object?> body;
+    try {
+      body = await _sendStreamed(
+        (Future<void> abortTrigger) =>
+            http.AbortableRequest(
+                'POST',
+                request.uri,
+                abortTrigger: abortTrigger,
+              )
+              ..headers.addAll(wire.headers(key))
+              ..body = jsonEncode(request.payload),
+        accumulator: wire.streamAccumulator(),
+        untilOutput: wire.mayThinkSilently(provider)
+            ? aiChatSilentThinkingAllowance(maxTokens)
+            : kAiChatStartAllowance,
+        sentStreamUsage: streamUsage,
+      );
+    } on _StreamUsageRejected {
+      // 这个端点不认 `stream_options`（严格校验的兼容层回 400）：记下来，本进程里
+      // 对它不再要用量块，这次请求按不要的形状重发一次（400 不计费、模型没开始
+      // 生成）。用量拿不到时记「未知」，不是 0。
+      _streamUsageRejected.add(endpoint);
+      return _postChat(provider, key, messages, maxTokens, tools);
     }
     // 2xx 却是一份错误体、没有应答本体：LM Studio 对它不认识的路径回
     // `200 {"error":"Unexpected endpoint or method. (POST /chat/completions)"}`
@@ -924,6 +955,185 @@ class AiChatClient {
       throw const AiChatFailure(kAiEndpointErrorCode);
     }
     return body;
+  }
+
+  /// 拒收 `stream_options` 的端点（`协议 baseUrl`）：进程内记住，之后对它的请求
+  /// 不再要流末用量块（[AiWireAdapter.chatRequest] 的 `streamUsage`）。
+  static final Set<String> _streamUsageRejected = <String>{};
+
+  /// 发一次流式请求并拼出应答体（[_readStreamed]）。沉默超过判活窗口抛
+  /// [kAiTimeoutCode]，客户端被 [close] 抛 [kAiCancelledCode]，≥400 与流内错误按
+  /// [classifyAiHttpFailure] 归类，数据不成形抛 `bad_response`，其余传输层失败抛
+  /// `network_error`。
+  Future<Map<Object?, Object?>> _sendStreamed(
+    _AbortableRequestBuilder request, {
+    required AiWireStreamAccumulator accumulator,
+    required Duration untilOutput,
+    required bool sentStreamUsage,
+  }) async {
+    if (_closed) throw const AiChatFailure(kAiCancelledCode);
+    try {
+      return await _orCancelled(
+        (Future<void> aborted) => _readStreamed(
+          request,
+          accumulator: accumulator,
+          untilOutput: untilOutput,
+          sentStreamUsage: sentStreamUsage,
+          aborted: aborted,
+        ),
+      );
+    } on AiChatFailure {
+      rethrow;
+    } on _StreamUsageRejected {
+      rethrow;
+    } on TimeoutException {
+      throw const AiChatFailure(kAiTimeoutCode);
+    } on AiWireStreamError catch (error) {
+      throw classifyAiHttpFailure(
+        statusCode: error.statusCode,
+        bodyBytes: utf8.encode(jsonEncode(error.body)),
+        retryAfterHeader: null,
+        now: _clock(),
+      );
+    } on FormatException {
+      throw const AiChatFailure('bad_response');
+    } catch (_) {
+      // [close] 关掉自有连接时在途请求以传输层异常收场：那是取消，不是网络故障。
+      if (_closed) throw const AiChatFailure(kAiCancelledCode);
+      // 原始异常可能带完整 URL（含 Gemini 的 ?key=），绝不透出。
+      throw const AiChatFailure('network_error');
+    }
+  }
+
+  /// 读一次流式应答，按「多久没收到字节」判活：
+  ///
+  /// - 计时从发出请求开始，**每收到一块字节重新计时**（应答头、SSE 注释心跳、空
+  ///   事件都算——那都是对端还活着的证据）；
+  /// - 窗口在拼装器报告第一口生成内容（[AiWireStreamAccumulator.add]）之前是
+  ///   [untilOutput]，之后是 [kAiChatStreamIdleTimeout]；
+  /// - 窗口内一个字节都没到：抛 [TimeoutException]，经中止触发器断开连接（应答头
+  ///   还没到时也断得开）。
+  ///
+  /// 应答不是 `text/event-stream`（个别兼容端点不理会 `stream: true`、照旧回整份
+  /// JSON）时按非流式读：JSON 对象原样作应答体，JSON 数组（Gemini 不认 `alt=sse`
+  /// 时的形状）逐项交给拼装器。≥400 读完错误体后抛归类好的 [AiChatFailure]。
+  /// [aborted] 完成时断开连接、不再交结果（[_orCancelled] 已经替调用方收场）。
+  Future<Map<Object?, Object?>> _readStreamed(
+    _AbortableRequestBuilder buildRequest, {
+    required AiWireStreamAccumulator accumulator,
+    required Duration untilOutput,
+    required bool sentStreamUsage,
+    required Future<void> aborted,
+  }) {
+    final Completer<Map<Object?, Object?>> done =
+        Completer<Map<Object?, Object?>>();
+    Timer? watchdog;
+    StreamSubscription<List<int>>? subscription;
+    Duration window = untilOutput;
+    // 放弃这次请求时真正断开连接：应答头还没到时只取消订阅断不了（订阅还不
+    // 存在），挂着不回的服务端会把连接一直占着。
+    final Completer<void> abort = Completer<void>();
+
+    void fail(Object error, [StackTrace? stack]) {
+      watchdog?.cancel();
+      subscription?.cancel().ignore();
+      if (!abort.isCompleted) abort.complete();
+      if (!done.isCompleted) done.completeError(error, stack);
+    }
+
+    void rearm() {
+      watchdog?.cancel();
+      watchdog = Timer(
+        window,
+        () => fail(TimeoutException('AI stream went silent', window)),
+      );
+    }
+
+    void feed(Iterable<AiSseEvent> events) {
+      for (final AiSseEvent event in events) {
+        if (accumulator.add(event)) window = kAiChatStreamIdleTimeout;
+      }
+    }
+
+    rearm();
+    unawaited(aborted.then<void>((void _) => fail(const _Aborted())));
+    _client.send(buildRequest(abort.future)).then<void>((
+      http.StreamedResponse response,
+    ) {
+      if (done.isCompleted) {
+        response.stream.listen(null).cancel().ignore();
+        return;
+      }
+      rearm();
+      final int status = response.statusCode;
+      final bool sse =
+          status < 400 &&
+          (response.headers['content-type'] ?? '').toLowerCase().contains(
+            'text/event-stream',
+          );
+      final AiSseDecoder? decoder = sse ? AiSseDecoder() : null;
+      final BytesBuilder raw = BytesBuilder(copy: false);
+      subscription = response.stream.listen(
+        (List<int> chunk) {
+          if (done.isCompleted) return;
+          try {
+            if (decoder != null) {
+              feed(decoder.add(chunk));
+            } else {
+              raw.add(chunk);
+            }
+          } catch (error, stack) {
+            fail(error, stack);
+            return;
+          }
+          rearm();
+        },
+        onError: fail,
+        onDone: () {
+          watchdog?.cancel();
+          if (done.isCompleted) return;
+          try {
+            if (status >= 400) {
+              final Uint8List bytes = raw.takeBytes();
+              if (sentStreamUsage &&
+                  (status == 400 || status == 422) &&
+                  utf8
+                      .decode(bytes, allowMalformed: true)
+                      .contains('stream_options')) {
+                throw const _StreamUsageRejected();
+              }
+              throw classifyAiHttpFailure(
+                statusCode: status,
+                bodyBytes: bytes,
+                retryAfterHeader: response.headers['retry-after'],
+                now: _clock(),
+              );
+            }
+            if (decoder != null) {
+              feed(decoder.close());
+              done.complete(accumulator.finish());
+              return;
+            }
+            final Object? decoded = jsonDecode(utf8.decode(raw.takeBytes()));
+            if (decoded is Map) {
+              done.complete(decoded);
+            } else if (decoded is List) {
+              feed(<AiSseEvent>[
+                for (final Object? item in decoded)
+                  if (item is Map) (event: null, data: jsonEncode(item)),
+              ]);
+              done.complete(accumulator.finish());
+            } else {
+              throw const FormatException('reply is not a JSON object');
+            }
+          } catch (error, stack) {
+            done.completeError(error, stack);
+          }
+        },
+        cancelOnError: true,
+      );
+    }, onError: fail);
+    return done.future;
   }
 
   // -------------------------------------------------------------------------
@@ -1031,13 +1241,31 @@ class AiChatClient {
   /// 被 [close] 抛 [kAiCancelledCode]（不论底层连接断没断），其余传输层失败抛
   /// `network_error`。
   Future<http.Response> _send(
-    Future<http.Response> Function() send, {
+    _AbortableRequestBuilder buildRequest, {
     required Duration timeout,
   }) async {
     if (_closed) throw const AiChatFailure(kAiCancelledCode);
     final http.Response response;
+    // 超时或被 [close] 时真正断开连接（同 [_readStreamed]），不只是不再等。
+    final Completer<void> abort = Completer<void>();
+    void abandon() {
+      if (!abort.isCompleted) abort.complete();
+    }
+
     try {
-      response = await _orCancelled((_) => send().timeout(timeout));
+      response = await _orCancelled((Future<void> aborted) {
+        unawaited(aborted.then<void>((void _) => abandon()));
+        return _client
+            .send(buildRequest(abort.future))
+            .then(http.Response.fromStream)
+            .timeout(
+              timeout,
+              onTimeout: () {
+                abandon();
+                throw TimeoutException('AI request timed out', timeout);
+              },
+            );
+      });
     } on AiChatFailure {
       rethrow;
     } on TimeoutException {
@@ -1066,6 +1294,22 @@ class AiChatClient {
       throw const AiChatFailure('bad_response');
     }
   }
+}
+
+/// 按给定的中止触发器建一次请求（[http.AbortableRequest]）：调用层放弃这次请求
+/// （判活超时、[AiChatClient.close]）时完成触发器，底层连接随之断开。
+typedef _AbortableRequestBuilder =
+    http.BaseRequest Function(Future<void> abortTrigger);
+
+/// 端点拒收 `stream_options`（[AiChatClient._postChat] 记下后不带它重发）。
+class _StreamUsageRejected implements Exception {
+  const _StreamUsageRejected();
+}
+
+/// [AiChatClient._orCancelled] 已经替调用方以 [kAiCancelledCode] 收场，读流的那一侧
+/// 只需断开连接，这个错误没人再看。
+class _Aborted implements Exception {
+  const _Aborted();
 }
 
 /// 一轮换 key 没有成功（[AiChatClient._rotateKeys]）：每把试过的 key 各自因什么

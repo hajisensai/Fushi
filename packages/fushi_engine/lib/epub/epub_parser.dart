@@ -280,6 +280,18 @@ class EpubParser {
   /// `epub_books.isbn` 用（`backfillEpubIsbns`）。缺 container / OPF 或包里没有
   /// 合法 ISBN 返回 null；XML 本身坏了照常抛，由调用方决定记日志还是跳过。
   static String? readIsbnFromExtracted(String extractDir) {
+    final XmlDocument? opf = _readExtractedOpf(extractDir);
+    return opf == null ? null : _parseIsbn(opf);
+  }
+
+  /// 只读已解压书的 OPF 标题，不解析正文。缺标题时与首次导入一样回退文件名。
+  static String? readExtractedTitle(String extractDir, String fileName) {
+    final XmlDocument? opf = _readExtractedOpf(extractDir);
+    if (opf == null) return null;
+    return _parseMetadata(opf, 'title') ?? p.basenameWithoutExtension(fileName);
+  }
+
+  static XmlDocument? _readExtractedOpf(String extractDir) {
     final File? containerFile = _findContainerXml(extractDir);
     if (containerFile == null) return null;
     final String? rootfilePath = _findRootfilePath(
@@ -288,22 +300,15 @@ class EpubParser {
     if (rootfilePath == null) return null;
     final File opfFile = File(p.join(extractDir, rootfilePath));
     if (!opfFile.existsSync()) return null;
-    return _parseIsbn(XmlDocument.parse(_readText(opfFile)));
+    return XmlDocument.parse(_readText(opfFile));
   }
 
   /// 只读**已解压**目录里的 container.xml + OPF，返回 OPF 声明的系列（见
   /// [parseEpubSeries]）；给存量书回填系列用（`backfillEpubSeries`）。缺 container /
   /// OPF 或没有声明返回 null；XML 坏了照常抛。
   static EpubSeries? readSeriesFromExtracted(String extractDir) {
-    final File? containerFile = _findContainerXml(extractDir);
-    if (containerFile == null) return null;
-    final String? rootfilePath = _findRootfilePath(
-      XmlDocument.parse(_readText(containerFile)),
-    );
-    if (rootfilePath == null) return null;
-    final File opfFile = File(p.join(extractDir, rootfilePath));
-    if (!opfFile.existsSync()) return null;
-    return parseEpubSeries(XmlDocument.parse(_readText(opfFile)));
+    final XmlDocument? opf = _readExtractedOpf(extractDir);
+    return opf == null ? null : parseEpubSeries(opf);
   }
 
   /// Parse an already-extracted EPUB directory.

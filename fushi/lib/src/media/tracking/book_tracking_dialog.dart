@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/tracking/media_tracking_labels.dart';
+import 'package:fushi/src/media/tracking/tracking_format_relink.dart';
 import 'package:fushi/src/media/tracking/tracking_series_card_opener.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptiveSegmentedButton;
@@ -215,6 +216,17 @@ class _BookTrackingDialogState extends State<BookTrackingDialog>
         volume: volume,
       ),
     );
+  }
+
+  /// "Link again" on a link made before the book's format changed: every
+  /// stale link of the book is replaced after the user confirms.
+  Future<void> _relinkAfterFormat() async {
+    await confirmTrackingRelinkAfterFormatChange(
+      context: context,
+      service: _service,
+      bookKey: widget.bookKey,
+    );
+    if (mounted) await _reload();
   }
 
   Future<void> _unlink(MediaTrackingMappingRow link) async {
@@ -474,7 +486,12 @@ class _BookTrackingDialogState extends State<BookTrackingDialog>
     final FushiTagTone badgeTone;
     final IconData badgeIcon;
     final String badgeText;
-    if (link != null || countedViaSeries) {
+    if (link != null && site.linkFormatStale) {
+      // Made before the book's format changed: it sends nothing.
+      badgeTone = FushiTagTone.warning;
+      badgeIcon = FushiIcons.syncProblem;
+      badgeText = t.media_tracking_format_changed_badge;
+    } else if (link != null || countedViaSeries) {
       badgeTone = paused ? FushiTagTone.warning : FushiTagTone.success;
       badgeIcon = paused ? FushiIcons.pause : FushiIcons.link;
       badgeText = paused
@@ -526,9 +543,35 @@ class _BookTrackingDialogState extends State<BookTrackingDialog>
           _LinkTile(
             link: link,
             busy: busy || !usable,
+            stale: site.linkFormatStale,
             onChangeVolume: () => unawaited(_changeVolume(link)),
             onUnlink: () => unawaited(_unlink(link)),
           ),
+        if (link != null && site.linkFormatStale) ...<Widget>[
+          const SizedBox(height: 8),
+          TrackingNote(
+            key: ValueKey<String>(
+              'book-tracking-format-changed-${site.providerId}',
+            ),
+            icon: FushiIcons.syncProblem,
+            text: t.media_tracking_format_changed_row(
+              kind: trackingKindLabel(link.kind),
+            ),
+          ),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: FushiPressScale(
+              child: FushiTextButton.icon(
+                key: ValueKey<String>(
+                  'book-tracking-format-relink-${site.providerId}',
+                ),
+                onPressed: busy ? null : () => unawaited(_relinkAfterFormat()),
+                icon: const FushiIcon(FushiIcons.link),
+                label: Text(t.media_tracking_format_changed_relink),
+              ),
+            ),
+          ),
+        ],
         // The more specific link wins: this volume's own link counts it.
         if (link != null &&
             seriesLink != null &&
@@ -770,12 +813,17 @@ class _LinkTile extends StatelessWidget {
   const _LinkTile({
     required this.link,
     required this.busy,
+    required this.stale,
     required this.onChangeVolume,
     required this.onUnlink,
   });
 
   final MediaTrackingMappingRow link;
   final bool busy;
+
+  /// The link was made before the book's format changed: rewriting it under
+  /// its old kind is refused, so only removing (or linking again) is offered.
+  final bool stale;
   final VoidCallback onChangeVolume;
   final VoidCallback onUnlink;
 
@@ -818,7 +866,7 @@ class _LinkTile extends StatelessWidget {
                 ],
               ),
             ),
-            if (byVolume)
+            if (byVolume && !stale)
               FushiIconButton(
                 icon: FushiIcons.edit,
                 tooltip: t.media_tracking_track_change_volume,

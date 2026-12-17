@@ -6,6 +6,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/ops/op_gates.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
@@ -83,6 +84,86 @@ void main() {
       expect(r.pattern, startsWith('$kMusicCtlRoot/'));
       expect(keys.add('${r.method} ${r.pattern}'), isTrue);
     }
+  });
+
+  test('前台解锁不授权外部通道访问来源、曲目、艺人和队列', () async {
+    await call(
+      'POST',
+      '$kMusicCtlRoot/player/play',
+      body: <String, Object?>{'album': 'al-1'},
+    );
+    final int id = await db.insertMediaSource(
+      MediaSourcesCompanion.insert(
+        label: 'folder',
+        mediaKind: 'music',
+        rootPath: '/folder',
+        createdAt: 1,
+      ),
+    );
+    await db.customStatement(
+      "UPDATE music_tracks SET source_id = $id WHERE album_uid = 'al-1'",
+    );
+    await db.lockMusicSource(id);
+    MediaLockSession.instance.unlock();
+    addTearDown(MediaLockSession.instance.resetForTest);
+    expect(
+      listOf(await call('GET', '$kMusicCtlRoot/sources'), 'sources'),
+      isEmpty,
+    );
+    expect(
+      listOf(await call('GET', '$kMusicCtlRoot/artists'), 'artists'),
+      hasLength(1),
+    );
+    expect(
+      listOf(
+        await call(
+          'GET',
+          '$kMusicCtlRoot/tracks',
+          body: <String, Object?>{'artist': 'ar-yoasobi'},
+        ),
+        'tracks',
+      ),
+      isEmpty,
+    );
+    expect(
+      listOf(await call('GET', '$kMusicCtlRoot/player'), 'queue'),
+      isEmpty,
+    );
+    await expectLater(call('POST', '$kMusicCtlRoot/player/next'), _status(409));
+    await expectLater(
+      call(
+        'GET',
+        '$kMusicCtlRoot/tracks/:uid',
+        params: <String, String>{'uid': 't-1'},
+      ),
+      _status(404),
+    );
+    await expectLater(
+      call(
+        'POST',
+        '$kMusicCtlRoot/tracks/:uid/scrape',
+        params: <String, String>{'uid': 't-1'},
+      ),
+      _status(404),
+    );
+    await expectLater(
+      call(
+        'POST',
+        '$kMusicCtlRoot/scan',
+        body: <String, Object?>{'source': id},
+      ),
+      _status(404),
+    );
+    await expectLater(
+      call(
+        'DELETE',
+        '$kMusicCtlRoot/sources/:id',
+        params: <String, String>{'id': '$id'},
+        body: <String, Object?>{'confirm': true},
+      ),
+      _status(404),
+    );
+    expect(removedSources, isEmpty);
   });
 
   group('曲库列表 / 搜索', () {

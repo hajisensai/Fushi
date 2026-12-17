@@ -372,7 +372,7 @@ class FavoriteBatchMiningRunner {
           await _recordLanded(
             item,
             fields,
-            outcome.noteId,
+            outcome.note,
             documentTitle: documentTitle,
             statTitle: statTitle,
           );
@@ -380,7 +380,7 @@ class FavoriteBatchMiningRunner {
         return FavoriteBatchMineOutcome(
           FavoriteBatchItemResult(
             status: FavoriteBatchItemStatus.added,
-            noteId: outcome.noteId,
+            note: outcome.note,
             textOnlyReason: textOnlyReason,
             message: favoriteBatchAddedMessage(outcome),
           ),
@@ -392,7 +392,7 @@ class FavoriteBatchMiningRunner {
           await _recordLanded(
             item,
             fields,
-            outcome.noteId,
+            outcome.note,
             documentTitle: documentTitle,
             statTitle: statTitle,
           );
@@ -440,7 +440,7 @@ class FavoriteBatchMiningRunner {
   Future<void> _recordLanded(
     FavoriteMiningItem item,
     Map<String, String> fields,
-    int? noteId, {
+    AnkiNoteHandle? note, {
     required String documentTitle,
     required String statTitle,
   }) async {
@@ -479,7 +479,7 @@ class FavoriteBatchMiningRunner {
         normCharLength: timeAxis ? null : item.normCharLength,
         positionMs: timeAxis ? item.normCharOffset : null,
         durationMs: timeAxis ? item.normCharLength : null,
-        noteId: noteId,
+        note: note?.stored,
       );
     } catch (e, stack) {
       ErrorLogService.instance.log('FavoriteBatchMining.history', e, stack);

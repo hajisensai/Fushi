@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_platform/fushi_channels.dart';
+import 'support/ankidroid_channel_fakes.dart';
 
 // TODO-779 F：制卡时「单词远程音频下载失败」过去只 debugPrint 后静默落空
 // （卡片建好但 `[sound:]` 落空，用户盲猜「没音频不知为何」）。本测试锁定新契约：
@@ -130,6 +131,9 @@ class _FakeHttpHeaders implements HttpHeaders {
 // ── AnkiConnect fake service (records storeMediaFile / addNote) ───────────────
 
 class _RecordingAnkiConnectService extends AnkiConnectService {
+  /// 拍板台 pr5240a：制卡 / 按句柄操作前问当前 profile；不覆写就打真 localhost:8765。
+  @override
+  Future<String> activeProfile() async => 'User 1';
   final List<String> storedFilenames = <String>[];
   Map<String, String>? lastAddedFields;
 
@@ -358,7 +362,9 @@ void main() {
       () async {
         await HttpOverrides.runZoned(
           () async {
-            mockDroidChannel(addNoteReturn: 1654000000123);
+            mockDroidChannel(
+              addNoteReturn: ankiDroidAddNoteReply(1654000000123),
+            );
             final repo = _ConfiguredAnkiRepository(_settings());
 
             final outcome = await repo.mineEntry(
@@ -385,7 +391,7 @@ void main() {
     );
 
     test('no audio in payload → audioWarning null', () async {
-      mockDroidChannel(addNoteReturn: 1654000000123);
+      mockDroidChannel(addNoteReturn: ankiDroidAddNoteReply(1654000000123));
       final repo = _ConfiguredAnkiRepository(_settings());
 
       final outcome = await repo.mineEntry(

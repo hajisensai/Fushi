@@ -5,22 +5,13 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
+import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+
 /// v150: `media_tracking_mappings` gains `link_source` + `confidence`, and the
 /// new `media_tracking_suggestions` table holds title matches waiting for the
 /// user. Links made before v150 must keep working and read as "source
 /// unknown" (both columns null), never as an automatic match.
 void main() {
-  Future<String> createDbAt(Directory directory) async {
-    final String path = '${directory.path}/test.db';
-    final FushiDatabase original = FushiDatabase.atFile(
-      path,
-      isMainProcess: false,
-    );
-    await original.customSelect('SELECT 1').get();
-    await original.close();
-    return path;
-  }
-
   Set<String> columnsOf(sqlite.Database raw, String table) => <String>{
     for (final sqlite.Row row in raw.select("PRAGMA table_info('$table')"))
       row['name'] as String,
@@ -38,7 +29,7 @@ void main() {
         'tracking150',
       );
       addTearDown(() => directory.deleteSync(recursive: true));
-      final String path = await createDbAt(directory);
+      final String path = createV182In(directory);
 
       // Back to the v149 shape: no columns, no suggestions table, one old link.
       final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -115,7 +106,7 @@ void main() {
         'tracking150idem',
       );
       addTearDown(() => directory.deleteSync(recursive: true));
-      final String path = await createDbAt(directory);
+      final String path = createV182In(directory);
 
       final sqlite.Database raw = sqlite.sqlite3.open(path);
       raw.execute('PRAGMA user_version = 149');

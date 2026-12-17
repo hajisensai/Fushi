@@ -727,6 +727,9 @@ mixin _FushiDbContentMisc
     // 监听只在提交时收到一次失效，而不是每条语句各触发一次书架重算。
     await transaction(() async {
       await into(epubBooks).insert(withUid);
+      final LibraryInsertCapture? capture = LibraryInsertCapture._of(this);
+      if (capture != null)
+        await capture._record(await getEpubBook(withUid.bookKey.value));
       final String wireKey = collectionBookWireKey(
         bookKey: withUid.bookKey.value,
         sourceMetadata: withUid.sourceMetadata.present
@@ -2434,4 +2437,75 @@ mixin _FushiDbContentMisc
     }
     return (delete(epubBooks)..where((t) => t.bookKey.equals(bookKey))).go();
   });
+}
+
+/// 删除前在同一事务中检查真实入库身份和会被连带清除的用户数据。
+/// 书架投影可能把已有 EPUB 折叠到字幕书卡下，不参与此处判断。
+extension BookInsertUndoChecks on FushiDatabase {
+  Future<bool> canUndoBookInsert(
+    String bookKey, {
+    required String uid,
+    required int importedAt,
+  }) async {
+    if (uid.isEmpty || bookKey.isEmpty) return false;
+    final EpubBookRow? current = await getEpubBook(bookKey);
+    if (current == null ||
+        current.uid != uid ||
+        current.importedAt != importedAt ||
+        current.completedAt != null ||
+        current.completedStampAt != 0) {
+      return false;
+    }
+    return await getReaderPosition(uid) == null &&
+        // 移除书会同时清除音频登记和字幕配对。两张表分别查键即可，
+        // 撤销前不需要把可能很大的音频对齐数据读进内存。
+        await (selectOnly(audiobooks)
+                  ..addColumns([audiobooks.bookKey])
+                  ..where(audiobooks.bookKey.equals(bookKey))
+                  ..limit(1))
+                .getSingleOrNull() ==
+            null &&
+        await (selectOnly(srtBooks)
+                  ..addColumns([srtBooks.bookKey])
+                  ..where(srtBooks.bookKey.equals(bookKey))
+                  ..limit(1))
+                .getSingleOrNull() ==
+            null &&
+        await (select(bookmarks)
+                  ..where((t) => t.bookUid.equals(uid))
+                  ..limit(1))
+                .getSingleOrNull() ==
+            null &&
+        await (select(mangaChapterStates)
+                  ..where((t) => t.bookUid.equals(uid))
+                  ..limit(1))
+                .getSingleOrNull() ==
+            null &&
+        await (select(mangaDownloadJobs)
+                  ..where((t) => t.bookKey.equals(bookKey))
+                  ..limit(1))
+                .getSingleOrNull() ==
+            null &&
+        await (select(readingStatistics)
+                  ..where((t) => t.title.equals(current.title))
+                  ..limit(1))
+                .getSingleOrNull() ==
+            null &&
+        await (select(bookCustomCss)
+                  ..where((t) => t.bookUid.equals(uid))
+                  ..limit(1))
+                .getSingleOrNull() ==
+            null &&
+        await (select(revealedImages)
+                  ..where((t) => t.bookUid.equals(uid))
+                  ..limit(1))
+                .getSingleOrNull() ==
+            null &&
+        await (select(mangaReaderOverrides)
+                  ..where((t) => t.bookUid.equals(uid))
+                  ..limit(1))
+                .getSingleOrNull() ==
+            null &&
+        (await getTagsForBook(bookKey)).isEmpty;
+  }
 }

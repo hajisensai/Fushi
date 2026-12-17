@@ -469,7 +469,7 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
             )
           : _confirmerColumns(mediaLinkConfirmerOf(previous)).copyWith(
               role: Value<String?>(previous.role),
-              episodeRange: Value<String?>(previous.episodeRange),
+              // applyAiMediaLink 不写 episodeRange，撤销也不触碰该字段。
               source: Value<String>(previous.source),
               confidence: Value<double?>(previous.confidence),
               reason: Value<String?>(previous.reason),
@@ -821,17 +821,25 @@ mixin _FushiDbMediaLinks on _$FushiDatabase {
   Future<bool> restoreMediaLinkSnapshot(
     MediaLinkId id, {
     required int writtenAt,
+    bool restoreDeletionOnly = false,
     MediaLinkRow? previous,
     int? at,
   }) => transaction(() async {
     final MediaLinkRow? row = await mediaLinkById(id);
     if (row == null || row.updatedAt != writtenAt) return false;
+    if (restoreDeletionOnly &&
+        (previous == null || row.deletedAt != writtenAt)) {
+      return false;
+    }
+    if (previous != null && mediaLinkIdOf(previous) != id) return false;
     final int now = at ?? DateTime.now().millisecondsSinceEpoch;
     final int stamp = now > writtenAt ? now : writtenAt + 1;
     await (update(mediaLinks)..where((t) => _mediaLinkIdIs(t, id))).write(
-      previous == null
+      previous == null || restoreDeletionOnly
           ? MediaLinksCompanion(
-              deletedAt: Value<int?>(stamp),
+              deletedAt: Value<int?>(
+                previous == null ? stamp : previous.deletedAt,
+              ),
               updatedAt: Value<int>(stamp),
             )
           : _confirmerColumns(mediaLinkConfirmerOf(previous)).copyWith(

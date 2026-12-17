@@ -92,6 +92,63 @@ void main() {
     expect(loads, 1);
   });
 
+  test('卸载排空已开始的存储写入，新一代不接受旧回调', () async {
+    final LnReaderPluginLedger ledger = LnReaderPluginLedger();
+    Future<LnReaderPluginInfo?> load() => ledger.ensure(
+      'p',
+      source: () async => (code: 'c', storage: <String, Object?>{}),
+      load: (LnReaderPluginSource _) async => info('p'),
+    );
+    await load();
+    final int old = ledger.generationOf('p')!;
+    final Completer<void> gate = Completer<void>();
+    final List<String> writes = <String>[];
+    final Future<void> first = ledger.persist('p', old, () async {
+      await gate.future;
+      writes.add('started');
+    });
+    final Future<void> second = ledger.persist('p', old, () async {
+      writes.add('queued');
+    });
+    ledger.forget('p');
+    final Future<void> drain = ledger
+        .drain('p')
+        .then<void>((_) => writes.add('cleared'));
+    await Future<void>.delayed(Duration.zero);
+    expect(writes, isEmpty);
+    gate.complete();
+    await Future.wait<void>(<Future<void>>[first, second, drain]);
+    await load();
+    await ledger.persist('p', ledger.generationOf('p')!, () async {
+      writes.add('current');
+    });
+    await ledger.persist('p', old, () async {
+      writes.add('stale');
+    });
+    expect(writes, <String>['started', 'cleared', 'current']);
+  });
+
+  test('忘掉源码时仍在读旧快照，迟到的装载不能覆盖重装', () async {
+    final LnReaderPluginLedger ledger = LnReaderPluginLedger();
+    final Completer<LnReaderPluginSource> reading =
+        Completer<LnReaderPluginSource>();
+    final Future<LnReaderPluginInfo?> stale = ledger.ensure(
+      'p',
+      source: () => reading.future,
+      load: (LnReaderPluginSource _) async => fail('stale load'),
+    );
+    await Future<void>.delayed(Duration.zero);
+    ledger.forget('p');
+    final LnReaderPluginInfo? current = await ledger.ensure(
+      'p',
+      source: () async => (code: 'new', storage: <String, Object?>{}),
+      load: (LnReaderPluginSource _) async => info('p'),
+    );
+    reading.complete((code: 'old', storage: <String, Object?>{}));
+    await expectLater(stale, throwsA(isA<LnReaderPluginException>()));
+    expect(ledger.infoOf('p'), same(current));
+  });
+
   group('源码守卫：WebView 运行时的接线', () {
     late String src;
     setUpAll(() {

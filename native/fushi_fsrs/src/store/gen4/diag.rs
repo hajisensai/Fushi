@@ -11,6 +11,8 @@
 //!
 //! 只有 ID、计数、时刻与规则字段，不含笔记内容。读失败只记进报告（`{"error": …}`），不让迁移因为诊断失败。
 
+pub(super) mod card_trace;
+
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -300,7 +302,14 @@ fn stats_trace_of(
             let legacy = legacy_config_for(profile, &cfg)?;
             let parsed =
                 CacheConfig::parse(&serde_json::from_str(&legacy).map_err(|e| e.to_string())?)?;
-            caches::explain_stat_groups(src, &parsed, &cards, &visible, &note_of)
+            caches::explain_stat_groups(
+                src,
+                &parsed,
+                &cards,
+                &visible,
+                &note_of,
+                Some(&|x| canon.text(x)),
+            )
         })();
         out.insert("frozenGroups".into(), or_error(groups));
     }

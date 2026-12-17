@@ -56,18 +56,20 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
 
   @override
   Future<MineOutcome> updateMinedNote({
-    required int noteId,
+    required AnkiNoteHandle note,
     required String rawPayloadJson,
     required AnkiMiningContext context,
   }) => inner.updateMinedNote(
-    noteId: noteId,
+    note: note,
     rawPayloadJson: rawPayloadJson,
     context: context,
   );
 
   @override
-  Future<int?> findOverwriteTargetNoteId(String expression, String reading) =>
-      inner.findOverwriteTargetNoteId(expression, reading);
+  Future<AnkiNoteHandle?> findOverwriteTargetNote(
+    String expression,
+    String reading,
+  ) => inner.findOverwriteTargetNote(expression, reading);
 
   @override
   Future<List<MinedNoteRef>> findMatchingNotes(
@@ -86,15 +88,16 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
       : inner.findMatchingNotesFor(expression, reading, overrides);
 
   @override
-  Future<Map<String, String>?> noteFields(int noteId) =>
-      inner.noteFields(noteId);
+  Future<Map<String, String>?> noteFields(AnkiNoteHandle note) =>
+      inner.noteFields(note);
 
   @override
-  Future<String?> overwriteNoteTypeName(int noteId) =>
-      inner.overwriteNoteTypeName(noteId);
+  Future<String?> overwriteNoteTypeName(AnkiNoteHandle note) =>
+      inner.overwriteNoteTypeName(note);
 
   @override
-  Future<bool> openNoteInAnki(int noteId) => inner.openNoteInAnki(noteId);
+  Future<bool> openNoteInAnki(AnkiNoteHandle note) =>
+      inner.openNoteInAnki(note);
 
   @override
   MinedNoteHome get minedNoteHome => inner.minedNoteHome;
@@ -114,16 +117,18 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   );
 
   @override
-  Future<List<int>> findSourceNoteCandidates(String sourceId) =>
+  Future<List<AnkiNoteHandle>> findSourceNoteCandidates(String sourceId) =>
       inner.findSourceNoteCandidates(sourceId);
 
   @override
-  Future<Map<String, String>?> sourceNoteFields(int noteId) =>
-      inner.sourceNoteFields(noteId);
+  Future<Map<String, String>?> sourceNoteFields(AnkiNoteHandle note) =>
+      inner.sourceNoteFields(note);
 
   @override
-  Future<void> writeSourceNoteFields(int noteId, Map<String, String> fields) =>
-      inner.writeSourceNoteFields(noteId, fields);
+  Future<void> writeSourceNoteFields(
+    AnkiNoteHandle note,
+    Map<String, String> fields,
+  ) => inner.writeSourceNoteFields(note, fields);
 
   @override
   Future<AnkiSourceNote?> readSourceNote(String sourceId) =>
@@ -142,8 +147,8 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   ) => inner.openWordInAnki(expression, reading);
 
   @override
-  Future<Set<int>> findDeletedNotes(Set<int> noteIds) =>
-      inner.findDeletedNotes(noteIds);
+  Future<Set<AnkiNoteHandle>> findDeletedNotes(Set<AnkiNoteHandle> notes) =>
+      inner.findDeletedNotes(notes);
 
   @override
   Future<bool> isDuplicate(String expression, String reading) =>
@@ -183,7 +188,8 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
   bool get canDeleteMinedNotes => inner.canDeleteMinedNotes;
 
   @override
-  Future<bool> deleteMinedNote(int noteId) => inner.deleteMinedNote(noteId);
+  Future<bool> deleteMinedNote(AnkiNoteHandle note) =>
+      inner.deleteMinedNote(note);
 
   @override
   Future<bool> forgetMinedCard(String expression) =>

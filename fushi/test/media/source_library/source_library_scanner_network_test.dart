@@ -396,9 +396,11 @@ void main() {
     });
 
     // novel-6：网络来源重扫时每本已入库的书此前都先整本下载、再解析，最后因重名丢弃。
-    // 来源扫描索引记下了「源相对路径 → 书」与列目录给的 ETag：ETag 不变就零下载，
-    // 变了（远端文件被换过）照常下载重判。
-    testWidgets('novel-6 远端书：ETag 不变的重扫零下载，ETag 变了才重新下载', (
+    // 来源扫描索引记下了「源相对路径 → 书」与列目录给的 ETag：ETag 不变就零下载。
+    // ETag 变了（远端文件被换过）按拍板台 1DaVBFXQEIb 只标「原件已变更」、等用户手动
+    // 「从原件刷新」——按来源路径认领原书，同样零下载（完整契约见
+    // source_reference_changed_unavailable_test.dart「网络来源」一例）。
+    testWidgets('novel-6 远端书：ETag 不变的重扫零下载，ETag 变了只标原件已变更、不下载', (
       WidgetTester tester,
     ) async {
       final FushiDatabase db = _memDb();
@@ -436,12 +438,19 @@ void main() {
       expect((await db.getMediaSourceById(sid))!.lastScanError, isNull);
 
       fs.etags['/remote/books/novel.epub'] = '"v2"';
-      await scan();
-      expect(fs.copyToLocalCalls, 2, reason: 'ETag 变了 = 远端文件被换过，必须重判');
-      expect(await db.getAllEpubBooks(), hasLength(1), reason: '内容同名仍按重复跳过');
+      SourceScanSummary? changed;
+      await tester.runAsync(() async {
+        changed = await SourceLibraryScanner(
+          db,
+          transcribeAudiobook: null,
+        ).scan(source, fs: fs);
+      });
+      expect(changed!.sourceChangedBookCount, 1);
+      expect(fs.copyToLocalCalls, 1, reason: 'ETag 变了：按来源路径认领原书，只标记不下载');
+      expect(await db.getAllEpubBooks(), hasLength(1));
 
       await scan();
-      expect(fs.copyToLocalCalls, 2, reason: '重判后记下新 ETag，再扫又是零下载');
+      expect(fs.copyToLocalCalls, 1, reason: '标着变更：后续重扫照旧零下载，等用户手动刷新');
     });
   });
 

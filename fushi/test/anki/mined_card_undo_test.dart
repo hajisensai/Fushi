@@ -22,10 +22,10 @@ class _Repo extends BaseAnkiRepository {
   bool get canDeleteMinedNotes => canDelete;
 
   @override
-  Future<bool> deleteMinedNote(int noteId) async {
+  Future<bool> deleteMinedNote(AnkiNoteHandle note) async {
     if (fail) throw StateError('unreachable');
     if (!exists) return false;
-    deleted.add(noteId);
+    deleted.add(note.noteId);
     return true;
   }
 
@@ -49,7 +49,12 @@ void main() {
   group('MinedCardUndo.of 门控', () {
     test('新制成功 + 有 note id + 后端删得了 → 可撤销', () {
       expect(
-        MinedCardUndo.of(_Repo(), const MineOutcome.success(noteId: 7)),
+        MinedCardUndo.of(
+          _Repo(),
+          const MineOutcome.success(
+            note: AnkiNoteHandle(collection: 'test', noteId: 7),
+          ),
+        ),
         isNotNull,
       );
     });
@@ -58,7 +63,9 @@ void main() {
       expect(
         MinedCardUndo.of(
           _Repo(canDelete: false),
-          const MineOutcome.success(noteId: 7),
+          const MineOutcome.success(
+            note: AnkiNoteHandle(collection: 'test', noteId: 7),
+          ),
         ),
         isNull,
       );
@@ -73,13 +80,20 @@ void main() {
       expect(
         minedCardUndoToastAction(
           _Repo(),
-          const MineOutcome.success(noteId: 7),
+          const MineOutcome.success(
+            note: AnkiNoteHandle(collection: 'test', noteId: 7),
+          ),
           overwrite: true,
         ),
         isNull,
       );
       expect(
-        minedCardUndoToastAction(_Repo(), const MineOutcome.success(noteId: 7)),
+        minedCardUndoToastAction(
+          _Repo(),
+          const MineOutcome.success(
+            note: AnkiNoteHandle(collection: 'test', noteId: 7),
+          ),
+        ),
         isNotNull,
       );
     });
@@ -95,7 +109,7 @@ void main() {
           .listen((MinedStateChange c) => changed.add(c.expression));
       final MinedCardDeleteResult result = await deleteMinedCard(
         repo: repo,
-        noteId: 42,
+        note: AnkiNoteHandle(collection: 'test', noteId: 42),
         expression: ' 雪 ',
       );
       await Future<void>.delayed(Duration.zero);
@@ -107,7 +121,10 @@ void main() {
 
     test('已不在 → alreadyGone；后端出错 → failed（不当成删了，不发通知）', () async {
       expect(
-        await deleteMinedCard(repo: _Repo(exists: false), noteId: 1),
+        await deleteMinedCard(
+          repo: _Repo(exists: false),
+          note: AnkiNoteHandle(collection: 'test', noteId: 1),
+        ),
         MinedCardDeleteResult.alreadyGone,
       );
       final List<MinedStateChange> changed = <MinedStateChange>[];
@@ -116,7 +133,10 @@ void main() {
           .changes
           .listen(changed.add);
       expect(
-        await deleteMinedCard(repo: _Repo(fail: true), noteId: 1),
+        await deleteMinedCard(
+          repo: _Repo(fail: true),
+          note: AnkiNoteHandle(collection: 'test', noteId: 1),
+        ),
         MinedCardDeleteResult.failed,
       );
       await Future<void>.delayed(Duration.zero);
@@ -142,7 +162,9 @@ void main() {
       status: MineToastStatus.added,
       action: minedCardUndoToastAction(
         repo,
-        const MineOutcome.success(noteId: 9),
+        const MineOutcome.success(
+          note: AnkiNoteHandle(collection: 'test', noteId: 9),
+        ),
         expression: '雪',
       ),
     );

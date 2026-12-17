@@ -26,6 +26,8 @@ import 'package:fushi/src/media/playback_route_marks.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/media/video/backend/video_playback_backend.dart';
 import 'package:fushi/src/media/video/backend/video_subtitle_source_provider.dart';
+import 'package:fushi/src/media/video/video_subtitle_attach.dart'
+    show ImportedVideoSubtitle, importVideoSubtitleCopy;
 import 'package:fushi/src/media/video/backend/video_subtitle_store.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_input.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_bar.dart';
@@ -124,7 +126,10 @@ import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi/src/media/video/dandanplay_client.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart'
-    show isInterruptedStreamEnd;
+    show
+        isInterruptedStreamEnd,
+        kInterruptedStreamReconnectMinProgressMs,
+        shouldReconnectInterruptedStream;
 import 'package:fushi_engine/media/video/media_server/media_server_route_failover.dart'
     show MediaServerStreamInterrupted;
 import 'package:fushi/src/media/video/media_server/media_server_library.dart';
@@ -573,6 +578,8 @@ import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart
     show showManualDownloadTaskDialog;
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/profile/book_profile_context.dart'
+    show videoProfileContext;
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/profile/combo/work_combo_panel.dart'
@@ -670,6 +677,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi_engine/srs/srs_lookup_events.dart';
 
 part 'video_fushi/danmaku.part.dart';
 part 'video_fushi/clip_export.part.dart';
@@ -1088,6 +1096,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     required this.repo,
     this.playlistCollectionId,
     this.youtubePlaylistId,
+    this.initialEpisodeIntent = EpisodeStartIntent.initialOpen,
     this.initialCueStartMs,
     this.initialRemoteFavorite,
     this.sourceReview,
@@ -1141,7 +1150,8 @@ class VideoFushiPage extends ConsumerStatefulWidget {
        remoteDisc = null,
        subtitleGenerateLaunch = null,
        playlistCollectionId = null,
-       youtubePlaylistId = null;
+       youtubePlaylistId = null,
+       initialEpisodeIntent = EpisodeStartIntent.initialOpen;
 
   final String bookUid;
   final VideoBookRepository repo;
@@ -1174,6 +1184,9 @@ class VideoFushiPage extends ConsumerStatefulWidget {
   /// zGXhhMAglH）：选集面板列出整份播放列表，每一集是一本独立的流媒体书，换集 = 换到那
   /// 一本的播放页（与 [playlistCollectionId] 同一套换页语义，见 `stream_book_episodes.dart`）。
   final String? youtubePlaylistId;
+
+  /// 换页也要保留「上一集 / 自动连播从头」的语义。收藏和制卡回看带的精确位置优先。
+  final EpisodeStartIntent initialEpisodeIntent;
   final int? initialCueStartMs;
 
   /// Remote favorite keeps its subtitle identity until both tracks are loaded.
@@ -1247,6 +1260,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
     required VideoBookRepository repo,
     int? playlistCollectionId,
     String? youtubePlaylistId,
+    EpisodeStartIntent initialEpisodeIntent = EpisodeStartIntent.initialOpen,
     int? initialCueStartMs,
     FavoriteSentence? initialRemoteFavorite,
     CardSourceLink? sourceReview,
@@ -1269,6 +1283,7 @@ class VideoFushiPage extends ConsumerStatefulWidget {
       repo: repo,
       playlistCollectionId: playlistCollectionId,
       youtubePlaylistId: youtubePlaylistId,
+      initialEpisodeIntent: initialEpisodeIntent,
       initialCueStartMs: initialCueStartMs,
       initialRemoteFavorite: initialRemoteFavorite,
       sourceReview: sourceReview,
@@ -1562,6 +1577,9 @@ abstract class VideoFushiTestHooks {
   /// 「这一程是否已被取代 / 换线路成没成」的判定与清这个标记在同一个同步段里，所以它
   /// 落下就说明这一问已经处理完——测试据此等，而不是转固定轮数猜。
   bool get debugStreamRouteFailoverInFlight;
+
+  /// 自动连播倒计时剩余秒数；null = 没在倒计时。
+  int? get debugAutoAdvanceCountdownSeconds;
   bool get debugVideoFocusAttached;
   bool get debugVideoSurfaceHoldsFocus;
   VideoDiscNavigationState? get debugDiscNavigationState;
@@ -2243,6 +2261,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
   @override
   bool get debugStreamRouteFailoverInFlight => _streamRouteFailoverInFlight;
+  @override
+  int? get debugAutoAdvanceCountdownSeconds =>
+      _autoAdvanceCountdownNotifier.value;
 
   @override
   VideoDiscNavigationState? get debugDiscNavigationState =>
@@ -3864,6 +3885,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// EOF 不重复问。
   bool _streamRouteFailoverInFlight = false;
 
+  /// 上一次断流续播（[_recoverInterruptedStream]）续的是哪一集、从哪续的：同一集
+  /// 从那之后没往前播出 [kInterruptedStreamReconnectMinProgressMs] 就又断，就不再续播。
+  ({EpisodeProgressKey key, int positionMs})? _interruptedStreamReconnect;
+
   /// 本地换集（pushReplacement / 接管全屏路由）在飞标志，见 [_switchEpisode]。
   bool _localEpisodeSwitchInFlight = false;
   String? _lastPrewarmedEpisodePath;
@@ -4468,6 +4493,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _popup = DictionaryPopupController(
       lowMemory: false,
       onLookupStackDepthChanged: recordLookupStackDepth,
+      lookupSource: SrsLookupSource.video,
     );
     // TODO-1204：接线查词计数（视频来源，带 bookUid + 剧集标题）。
     attachLookupCounter(_popup);
@@ -4832,19 +4858,21 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 行 → language 为 null → 语言级整级跳过，落到 'video' 媒体类型绑定。
     //
     // 查询失败必须与 enterWorkSession 一样非致命：这条链绝不能打断视频加载。
-    String? languageTag;
+    VideoBookRow? video;
     try {
-      languageTag = (await widget.repo.getByBookUid(_activeBookUid))?.language;
+      video = await widget.repo.getByBookUid(_activeBookUid);
     } catch (e, st) {
       debugPrint('[VideoFushi] 读内容语言失败（非致命，退回媒体类型绑定）: $e\n$st');
     }
+    final ({ProfileMediaKind mediaType, String? languageTag}) profile =
+        videoProfileContext(video);
     await ref
         .read(profileViewModelProvider.notifier)
         .enterWorkSession(
           owner: this,
           bookUid: _activeBookUid,
-          languageTag: languageTag,
-          mediaType: ProfileMediaKind.video,
+          languageTag: profile.languageTag,
+          mediaType: profile.mediaType,
         );
     // 反馈 kEFPY4cuKZ：字幕样式随作品级配置走。会话与视频加载并行解析，加载那边可能已经按
     // 全局样式解码过一次（_subtitleStyle），会话就绪后按生效值重取。
@@ -5615,7 +5643,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         remote,
         startIndex,
         startIntent: widget.sourceReview == null
-            ? EpisodeStartIntent.initialOpen
+            ? widget.initialEpisodeIntent
             : EpisodeStartIntent.explicitCue,
         // 首开 / 重试：上一程（起播入口那一程，或失败的那一程）没有要落的断点。
         exit: const VideoEpisodeExit.discard(),
@@ -5645,7 +5673,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       remote,
       startIndex,
       startIntent: widget.sourceReview == null
-          ? EpisodeStartIntent.initialOpen
+          ? widget.initialEpisodeIntent
           : EpisodeStartIntent.explicitCue,
       exit: const VideoEpisodeExit.discard(),
       // 起播集恢复其按集断点：由 [_loadRemoteStream] 定（同上，只有卡片回看带显式起点）。
@@ -7081,7 +7109,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       startIntent:
           widget.sourceReview?.startMs == null &&
               widget.initialCueStartMs == null
-          ? EpisodeStartIntent.initialOpen
+          ? widget.initialEpisodeIntent
           : EpisodeStartIntent.explicitCue,
       externalSubtitlePath: externalSub,
       renderGraphicStreamIndex: graphicStreamIndex,
@@ -10088,9 +10116,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       super.onMineEntry(fields);
 
   Future<MinePopupResult> _updateFieldsOnly(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => super.onUpdateEntry(noteId, fields);
+  ) => super.onUpdateEntry(note, fields);
 
   @override
   Future<QueuedOverwriteReply> onQueueOverwrite(Map<String, String> fields) =>
@@ -10112,16 +10140,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     () => session.mine(rawPayloadJson: rawPayloadJson, context: context),
   );
 
-  /// TODO-270 D：覆盖「最新制的那张卡」（[noteId]）。视频页覆写了 [onMineEntry] 绕过
+  /// TODO-270 D：覆盖「最新制的那张卡」（[note] 句柄）。视频页覆写了 [onMineEntry] 绕过
   /// mixin，故覆盖路径也在本页复用视频媒体链路（GIF 封面 + 区间音频），按 id 真实
-  /// 覆盖而非删旧建新（[_mineVideoCard] 的 `updateNoteId` 分支）。覆盖同样吃多句合一
+  /// 覆盖而非删旧建新（[_mineVideoCard] 的 `updateNote` 分支）。覆盖同样吃多句合一
   /// 草稿（合并卡=一张卡，天然吃覆盖，与 270-D 正交）；覆盖成功后清空草稿。
   /// 方法体搬到 [_VideoLookupMining] part（TODO-590 batch14），@override 留瘦转发器。
   @override
   Future<MinePopupResult> onUpdateEntry(
-    int noteId,
+    AnkiNoteHandle note,
     Map<String, String> fields,
-  ) => _onUpdateEntryImpl(noteId, fields);
+  ) => _onUpdateEntryImpl(note, fields);
 
   /// 退出/返回汇聚点：前台浮层还开着就先关一层（逐级退出），一层都没开才发起落库
   /// 并 pop 路由。[PopScope]、Escape 快捷键、手柄 B、以及**屏幕上的返回箭头
@@ -14209,11 +14237,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ///
   /// 拷贝到持久目录而非直接用原路径：原文件可能在临时/缓存区或后续被移动，落盘后
   /// 持久化的 `subtitleSource` 路径才稳定可恢复。格式不支持或拷贝失败时弹提示、
-  /// 不切换。源路径已在持久目录内时跳过自拷贝（File.copy 自拷会报错）。
-  ///
-  /// 落点是 `video_subtitles/<basename>`：同 basename 直接覆盖，是「当前集导入
-  /// 覆盖」语义，有意不做去重——避免堆积同名副本，且换集恢复按文件名匹配，去重
-  /// 后缀反而干扰匹配。
+  /// 不切换。发布规则统一在 [importVideoSubtitleCopy]（BUG-6069）：落点是
+  /// `video_subtitles/<视频键>/<basename>`，同一视频同名再导入原位替换、不同视频互不
+  /// 覆盖；源路径已在受管目录内（生成 / 重定时 / OCR 的产物）时只解析绑定、不另发布副本。
   /// 正在导入中的源路径（去重防护）。窗口模式下页级 + controls 内层两个拖放目标
   /// 可能对同一次拖放都触发 onDrop（BUG-133）；同一 srcPath 在途时忽略二次调用，
   /// 避免重复拷贝 / 重复弹加载遮罩 / 重复 SnackBar。

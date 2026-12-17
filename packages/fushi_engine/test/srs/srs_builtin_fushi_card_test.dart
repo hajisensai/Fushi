@@ -80,7 +80,10 @@ void main() {
         fushi.fields.map((SrsFieldDef f) => f.name),
         FushiCardNoteType.fields,
       );
-      expect(fushi.fields.last.name, 'IsClozeCard');
+      expect(fushi.fields[22].name, 'SentenceTranslation');
+      expect(fushi.fields.last.name, 'IPA');
+      expect(fushi.fields.last.id, srsFushiCardFieldId(kProfile, 'IPA'));
+      expect(fushi.fields[23].name, 'IsClozeCard');
       expect(fushi.fields.map((SrsFieldDef f) => f.ord), <int>[
         for (int i = 0; i < FushiCardNoteType.fields.length; i++) i,
       ], reason: '新字段追加在末尾，存量字段的 ord 不变');
@@ -173,7 +176,10 @@ void main() {
       (SrsFieldDef f) => f.id == cloze,
     );
     expect(def.name, 'IsClozeCard');
-    expect(view.fields.last.id, cloze);
+    expect(view.fields[23].id, cloze);
+    final String ipa = srsFushiCardFieldId(kProfile, 'IPA');
+    expect(view.fields.last.id, ipa);
+    expect((await a.note(note))!.field(ipa), '');
     expect(
       view.fields.map((SrsFieldDef f) => f.name),
       contains('Clue'),

@@ -392,6 +392,9 @@ class GalIngameLookupController {
         mineFirstEntry: () => _dispatchGamepadAction('mine'),
         playFirstAudio: () => _dispatchGamepadAction('audio'),
         scrollBy: (double dy) => _dispatchGamepadAction('scroll', dy: dy),
+        // 目录经卡片 popup.js 的 fushiPopupRunAction('toc')；内容内搜索不接——卡片是
+        // blit 进游戏画面的离屏窗，永远拿不到键盘，打开搜索框也打不了字。
+        toggleToc: () => _dispatchGamepadAction('toc'),
       ),
     );
   }

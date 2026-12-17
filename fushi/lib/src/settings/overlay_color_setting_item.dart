@@ -84,10 +84,9 @@ SettingsCustomItem overlayColorSettingItem({
         showIcon: true,
         // M3E 色样：28 圆点 + outlineVariant 描边（浅色 / 透明色在卡片底上也
         // 读得出边界）。
-        trailing: FushiColorSwatch(
+        trailing: FushiColorWell(
           color: current,
           size: 28,
-          shape: FushiColorSwatchShape.dot,
           borderColor: colors.outlineVariant,
         ),
         onTap: () => unawaited(() async {

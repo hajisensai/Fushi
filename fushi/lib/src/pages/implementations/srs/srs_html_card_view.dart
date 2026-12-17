@@ -28,7 +28,7 @@ import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_fushi_card_view.dart'
-    show srsCardImageWidget, srsRubyWidgetSpan;
+    show srsCardImageWidget, srsCardImageProvider, srsRubyWidgetSpan;
 import 'package:fushi/src/srs/srs_card_appearance.dart'
     show SrsCardAppearance, kSrsCardDefaultFontZh;
 import 'package:fushi/src/srs/srs_card_tokens.dart';
@@ -48,8 +48,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
 import 'package:fushi/src/utils/components/fushi_text_selection.dart';
-import 'package:fushi/src/reader/illustration_zoom_viewer.dart'
-    show showImageZoomViewer;
+import 'package:fushi/src/pages/implementations/srs/srs_media_actions.dart';
 
 /// 卡面上的链接：`fushi://` 来源链接跳回原处（[onSourceLink]），http(s) 外链系统浏览器打开，
 /// 其余不处理。
@@ -876,18 +875,13 @@ class _Painter {
         child: w,
       );
     }
-    if (r.href != null) {
-      return GestureDetector(onTap: () => onLink(r.href!), child: w);
-    }
-    return MouseRegion(
-      cursor: SystemMouseCursors.zoomIn,
-      child: GestureDetector(
-        onTap: () {
-          final Widget? full = srsCardImageWidget(r.src, store);
-          if (full != null) unawaited(showImageZoomViewer(context, full));
-        },
-        child: w,
-      ),
+    final ImageProvider<Object>? provider = srsCardImageProvider(r.src, store);
+    if (provider == null) return w;
+    return SrsImageActions(
+      provider: provider,
+      picture: () => picture,
+      onLink: r.href == null ? null : () => onLink(r.href!),
+      child: w,
     );
   }
 

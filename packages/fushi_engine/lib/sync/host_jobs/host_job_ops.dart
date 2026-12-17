@@ -137,28 +137,34 @@ class _HostJobOps {
     return <String, Object?>{'jobId': rec.id, ...rec.toWireJson()};
   });
 
-  /// 撤销新建：删掉这个任务（已经没了 = superseded）。
+  /// 仅撤销原始、未使用的任务。
   late final OpUndo createUndo = OpUndo(
+    ownedFields: const <String>{'jobId'},
     record: (OpArgs args, Map<String, Object?> before, Object? result) =>
         OpUndoRecord(
           payload: <String, Object?>{
             'id': result is Map ? result['jobId'] : null,
+            'createdAt': result is Map ? result['createdAt'] : null,
           },
           after: args.requiredText(HostJobOps.kind),
         ),
-    revert: (Map<String, Object?> payload) async {
+    restore: ConditionalRestore((
+      Map<String, Object?> payload,
+      Set<String> fields,
+    ) async {
       final Object? id = payload['id'];
       final HostJobManager? jobs = _opHost.jobs();
-      if (id is! String || jobs == null) {
-        return const OpUndoOutcome.superseded('job already deleted');
-      }
-      try {
-        await jobs.delete(id);
-      } on HostJobNotFound {
-        return const OpUndoOutcome.superseded('job already deleted');
+      if (!fields.contains('jobId') ||
+          id is! String ||
+          jobs == null ||
+          !await jobs.deleteIfUnused(
+            id,
+            createdAt: payload['createdAt'] as int?,
+          )) {
+        return const OpUndoOutcome.superseded('job already deleted or in use');
       }
       return const OpUndoOutcome.done();
-    },
+    }),
   );
 
   Future<Map<String, Object?>> get(String id) =>

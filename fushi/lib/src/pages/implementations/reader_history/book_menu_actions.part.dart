@@ -72,6 +72,9 @@ enum BookMenuAction {
   /// 有声书独有：断链的「不再提示 / 转纯字幕书 / 恢复」（反馈 IHgBrvHizT）。
   missingAudioHandling(_srtHosts),
 
+  /// 来源里的原件在入库之后变过：「从原件刷新」（拍板台 1DaVBFXQEIb，只在标着变更时出现）。
+  refreshFromSource(_bookBackedHosts, needsBookRow: true),
+
   illustrations(_bookBackedHosts, needsBookRow: true),
 
   /// 有声工作台入口组（拍板 Ew0AxAgycu：导入在上、制作紧随）。组内各项是下面的

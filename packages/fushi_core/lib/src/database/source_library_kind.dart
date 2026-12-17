@@ -1,3 +1,5 @@
+import 'media_source_util.dart';
+
 /// 来源库（扫描根，`MediaSources` 表）的种类登记（架构重构 E2 `SourceKindSpec`）。
 ///
 /// 每个种类的**领域属性**只在这里写一次：落库串、允许的网络传输、条目落在哪张表、
@@ -126,7 +128,8 @@ enum SourceLibraryKind {
 
   /// [transport] 是否是本种类允许的传输（`local` 恒允许）。
   bool allowsTransport(String transport) =>
-      transport == 'local' || networkTransports.contains(transport);
+      isLocalSourceTransport(transport) ||
+      networkTransports.contains(transport);
 
   /// 在 [host] 上已接的全部种类，按枚举顺序。
   static List<SourceLibraryKind> hostedOn(LibraryHost host) =>

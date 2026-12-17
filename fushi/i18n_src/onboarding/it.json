@@ -80,6 +80,8 @@
   "onboarding_features_setup_title": "Da configurare dopo",
   "onboarding_features_title": "Cosa userai?",
   "onboarding_finish_body": "Puoi riaprire questa guida in qualsiasi momento da Impostazioni → Sistema.",
+  "onboarding_finish_feedback_desc": "Usa Segnalazioni nella barra degli strumenti della Home, oppure Impostazioni → Sistema → Informazioni → Segnalazioni, per segnalare problemi o suggerire funzionalità. Puoi allegare screenshot, una registrazione dello schermo e i log; riceverai una notifica quando gli sviluppatori risponderanno.",
+  "onboarding_finish_feedback_title": "Hai un problema o un'idea? Faccelo sapere",
   "onboarding_finish_import_desc": "Nella pagina Ripasso, tocca Importa nella barra in alto e scegli un file .apkg o .colpkg esportato da Anki.",
   "onboarding_finish_import_title": "Porta i tuoi mazzi di Anki",
   "onboarding_finish_next_title": "Prossimi passi",

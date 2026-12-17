@@ -60,7 +60,8 @@ class AppMusicPluginRelayHost implements InterconnectPluginRelayHost {
     final Set<String> shared = await _sharedItems();
     return <Map<String, Object?>>[
       for (final InstalledMusicPlugin p in await _manager().listInstalled())
-        if (p.usable &&
+        if (!_manager().isLocked(p.id) &&
+            p.usable &&
             p.info!.manifest.isMusic &&
             shared.contains(_shareKey(p.id)))
           MusicPluginPackageInfo(
@@ -76,14 +77,22 @@ class AppMusicPluginRelayHost implements InterconnectPluginRelayHost {
 
   /// 本机已装、启用的插件实例；不可用折成 [kPluginRelayNotAvailable]。
   Future<MusicPluginInstance> _instance(String pluginId) async {
-    if (!(await _sharedItems()).contains(_shareKey(pluginId))) {
+    if (!(await _sharedItems()).contains(_shareKey(pluginId)) ||
+        _manager().isLocked(pluginId)) {
       throw const InterconnectPluginRelayError(
         kPluginRelayNotAvailable,
         '主人没有共享这个插件',
       );
     }
     try {
-      return await _manager().instance(pluginId);
+      final MusicPluginInstance instance = await _manager().instance(pluginId);
+      if (_manager().isLocked(pluginId)) {
+        throw const InterconnectPluginRelayError(
+          kPluginRelayNotAvailable,
+          '主人没有共享这个插件',
+        );
+      }
+      return instance;
     } on MusicPluginUnavailableException catch (e) {
       throw InterconnectPluginRelayError(kPluginRelayNotAvailable, e.message);
     } on MusicPluginException catch (e) {

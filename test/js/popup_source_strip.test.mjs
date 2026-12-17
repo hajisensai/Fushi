@@ -31,6 +31,18 @@ function sliceStripCode() {
 
 const STRIP_CODE = sliceStripCode();
 
+// 宿主桥调用都经 popup.js 的能力闸门 __fushiPopupBridge / fushiHasBridge。这里切出真源码
+// 一起注入：测试页不设 __fushiBridgeCaps，闸门按旧宿主放行，再转给桩出的 flutter_inappwebview。
+function sliceGateCode() {
+  const src = readFileSync(POPUP_URL, "utf8");
+  const start = src.indexOf("function fushiHasBridge(");
+  const end = src.indexOf("window.__fushiReportJsError = function(", start);
+  assert.ok(start >= 0 && end > start, "切片锚失效：找不到能力闸门");
+  return src.slice(start, end);
+}
+
+const GATE_CODE = sliceGateCode();
+
 function setup(desc) {
   const dom = new JSDOM(
     '<!DOCTYPE html><body><div id="entries-container"></div></body>',
@@ -53,6 +65,7 @@ function setup(desc) {
       }
       return element;
     }
+    ${GATE_CODE}
     function __fushiEventTarget(e) { return e.target; }
     function __fushiClickEndsTextSelection(e) { return false; }
     ${STRIP_CODE}

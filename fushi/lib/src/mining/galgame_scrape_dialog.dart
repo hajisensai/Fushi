@@ -13,6 +13,7 @@ import 'package:fushi/src/mining/galgame_scrape_controller.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_adapter.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
 import 'package:fushi_engine/media/metadata/dlsite/dlsite_client.dart';
+import 'package:fushi_engine/mining/metadata/galgame_scrape_snapshot.dart';
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -245,6 +246,7 @@ Future<bool> applyGalgameScrapeCandidate({
   HttpClient? coverHttpClient,
   Directory? coverDirectory,
   bool replaceExistingCover = true,
+  GalgameScrapeJournal? journal,
 }) async {
   final GalgameScrapeController used =
       controller ?? GalgameScrapeController.instance;
@@ -260,6 +262,7 @@ Future<bool> applyGalgameScrapeCandidate({
     candidate.source.key,
   };
   await repo.saveScrapeResult(
+    journal: journal,
     gameId: gameId,
     source: candidate.source,
     draft: draft,
@@ -268,6 +271,7 @@ Future<bool> applyGalgameScrapeCandidate({
         : candidate.source.key,
   );
   await _downloadScrapedCover(
+    journal: journal,
     repo: repo,
     gameId: gameId,
     draft: draft,
@@ -298,6 +302,7 @@ Future<bool> applyGalgameScrapeCandidate({
 /// 下载失败静默降级不打断（原因由 [downloadGalgameCoverToFile] 记 debug 日志，
 /// 既有封面此时原样保留）。
 Future<void> _downloadScrapedCover({
+  GalgameScrapeJournal? journal,
   required GalgameRepository repo,
   required String gameId,
   required GalgameMetadataDraft draft,
@@ -338,7 +343,7 @@ Future<void> _downloadScrapedCover({
       coverDirectory: coverDirectory,
     );
     return path == null ? null : (path: path, origin: origin);
-  });
+  }, journal: journal);
 }
 
 /// 弹窗主体（导出便于 widget 测试直接构造并注入 [controllerOverride]）。

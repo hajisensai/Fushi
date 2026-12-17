@@ -4,7 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../tool/test_flow/ci_workflows.dart' as ci;
+import '../helpers/workflow_yaml.dart';
 import '../helpers/source_guard.dart';
 
 /// TODO-2721 守卫：GitHub Actions 缓存必须留在 10 GB 配额里。
@@ -42,62 +42,99 @@ import '../helpers/source_guard.dart';
 void main() {
   final Directory workflowsDir = Directory('../.github/workflows');
 
-  test(
-    'platform PRs restore large Rust and vcpkg caches without publishing',
-    () {
-      final String yaml = File(
-        '../.github/workflows/build-multiplatform.yml',
-      ).readAsStringSync();
-      final jobs = ci.parseCiWorkflow('build-multiplatform.yml', yaml).jobs;
-      int rust = 0;
-      final Map<String, int> vcpkg = <String, int>{};
-      for (final job in jobs) {
-        for (final step in job.sequence) {
-          if (step.uses?.startsWith('Swatinem/rust-cache@') ?? false) {
-            rust++;
-            expect(
-              step.inputs['save-if'],
-              r"${{ github.event_name != 'pull_request' }}",
-              reason: step.name,
-            );
-          }
-          if (!(step.inputs['key']?.contains('-vcpkg-') ?? false)) continue;
-          expect(step.uses, startsWith('actions/cache/restore@'));
-          final String output = 'steps.${step.id}.outputs';
-          final save = job.sequence.singleWhere(
-            (s) => s.inputs['key'] == '\${{ $output.cache-primary-key }}',
-          );
-          expect(save.uses, startsWith('actions/cache/save@'));
-          expect(save.inputs['path'], step.inputs['path']);
+  test('platform PRs restore large Rust and vcpkg caches without publishing', () {
+    // build-multiplatform's platform jobs call the reusable builds, which
+    // build their native libraries and libtorrent in composite actions. A
+    // composite only restores; the job saves after the gates that prove the
+    // artifact (an action cannot see the caller's later steps).
+    const String file = 'build-multiplatform.yml';
+    final YamlMap jobs = workflowYaml(file)['jobs'] as YamlMap;
+    int rust = 0;
+    final Map<String, int> vcpkg = <String, int>{};
+    for (final String job in jobs.keys.cast<String>()) {
+      for (final YamlMap step in workflowSteps(file, job)) {
+        if ((step['uses'] as String? ?? '').startsWith(
+          'Swatinem/rust-cache@',
+        )) {
+          rust++;
           expect(
-            save.condition,
-            contains("github.event_name != 'pull_request'"),
+            (step['with'] as YamlMap)['save-if'],
+            r"${{ github.event_name != 'pull_request' }}",
+            reason: '$job: ${step['name']}',
           );
-          expect(save.condition, contains("$output.cache-primary-key != ''"));
-          expect(save.condition, contains("$output.cache-hit != 'true'"));
-          for (final id in <String>[
-            'torrent_build',
-            if (job.id == 'macos') 'macos_build',
-            'torrent_ffi',
-            if (job.id == 'linux-server') ...<String>[
-              'server_smoke',
-              'glibc_check',
-            ],
-          ]) {
-            expect(job.sequence.any((s) => s.id == id), isTrue);
-            expect(save.condition, contains("steps.$id.outcome == 'success'"));
-            expect(
-              job.sequence.indexOf(save),
-              greaterThan(job.sequence.indexWhere((s) => s.id == id)),
-            );
-          }
-          vcpkg[job.id] = (vcpkg[job.id] ?? 0) + 1;
         }
       }
-      expect(rust, greaterThanOrEqualTo(15));
-      expect(vcpkg, <String, int>{'linux-server': 2, 'macos': 2, 'windows': 2});
-    },
-  );
+      final List<YamlMap> direct = workflowDirectSteps(file, job);
+      // (restore step, the expression its primary key / hit reach this job as)
+      final List<(YamlMap, String, String)> restores =
+          <(YamlMap, String, String)>[];
+      for (final YamlMap step in direct) {
+        final String uses = step['uses'] as String? ?? '';
+        final String? key = (step['with'] as YamlMap?)?['key'] as String?;
+        if (key != null && key.contains('-vcpkg-')) {
+          restores.add((
+            step,
+            'steps.${step['id']}.outputs.cache-primary-key',
+            'steps.${step['id']}.outputs.cache-hit',
+          ));
+        }
+        if (!uses.startsWith('./.github/actions/')) continue;
+        final YamlMap outputs =
+            actionYaml(uses)['outputs'] as YamlMap? ?? YamlMap();
+        String exposed(String inner) =>
+            outputs.entries
+                    .singleWhere(
+                      (MapEntry<dynamic, dynamic> e) =>
+                          (e.value as YamlMap)['value'] == '\${{ $inner }}',
+                    )
+                    .key
+                as String;
+        for (final YamlMap inner in actionDirectSteps(uses, null)) {
+          final String? k = (inner['with'] as YamlMap?)?['key'] as String?;
+          if (k == null || !k.contains('-vcpkg-')) continue;
+          final String id = inner['id'] as String;
+          restores.add((
+            inner,
+            'steps.${step['id']}.outputs.${exposed('steps.$id.outputs.cache-primary-key')}',
+            'steps.${step['id']}.outputs.${exposed('steps.$id.outputs.cache-hit')}',
+          ));
+        }
+      }
+      for (final (YamlMap restore, String primary, String hit) in restores) {
+        expect(restore['uses'], startsWith('actions/cache/restore@'));
+        final YamlMap save = direct.singleWhere(
+          (YamlMap s) => (s['with'] as YamlMap?)?['key'] == '\${{ $primary }}',
+        );
+        final String condition = save['if'] as String;
+        expect(save['uses'], startsWith('actions/cache/save@'));
+        expect(
+          (save['with'] as YamlMap)['path'],
+          (restore['with'] as YamlMap)['path'],
+        );
+        expect(condition, contains("github.event_name != 'pull_request'"));
+        expect(condition, contains("$primary != ''"));
+        expect(condition, contains("$hit != 'true'"));
+        for (final String id in <String>[
+          'torrent_build',
+          if (job == 'macos') 'macos_debug_build',
+          'torrent_ffi',
+          if (job == 'linux-server') ...<String>['server_smoke', 'glibc_check'],
+        ]) {
+          final int at = direct.indexWhere((YamlMap s) => s['id'] == id);
+          expect(at, greaterThanOrEqualTo(0), reason: '$job: $id');
+          expect(condition, contains("steps.$id.outcome == 'success'"));
+          expect(direct.indexOf(save), greaterThan(at));
+        }
+        vcpkg[job] = (vcpkg[job] ?? 0) + 1;
+      }
+    }
+    // 展开 reusable build 与 composite 后的 rust-cache 合计：本文件直接写的 4 个、
+    // android 的 android-native-libs、macOS / Windows 各一个 setup-fushi-native、
+    // iOS 的 umbrella。低于这个数说明展开漏了一层，守卫在跑空（复用构建把各 crate 的
+    // 内联缓存收进 composite 之前是 15 个）。
+    expect(rust, greaterThanOrEqualTo(8));
+    expect(vcpkg, <String, int>{'linux-server': 2, 'macos': 2, 'windows': 2});
+  });
 
   test('workflows 目录存在', () {
     expect(
@@ -116,27 +153,49 @@ void main() {
       final String key = File(
         '../.github/actions/host-test-libs/cache-key.sh',
       ).readAsStringSync();
+      final List<YamlMap> steps = actionDirectSteps(
+        './.github/actions/host-test-libs',
+        null,
+      );
+      YamlMap step(String id) =>
+          steps.singleWhere((YamlMap s) => s['id'] == id);
+      final YamlMap outputs =
+          actionYaml('./.github/actions/host-test-libs')['outputs'] as YamlMap;
       expect(
-        action,
+        (outputs['restored-artifact'] as YamlMap)['value'],
         contains(
-          "steps.rust.outputs.ready == 'true' && steps.upload.outcome == 'success' && steps.verify.outcome == 'success'",
+          "steps.restored.outputs.ready == 'true' && steps.upload.outcome == 'success' && steps.verify.outcome == 'success'",
+        ),
+      );
+      // restore-only: a miss leaves compilation (toolchain, C++ compiler,
+      // Rust cache, build) to the shared producer; a complete hit still
+      // stages the restored libraries.
+      for (final String name in <String>[
+        'Install pinned Rust toolchain on a cache miss',
+        'Install the C++ toolchain (non-Rust host test libraries, Linux)',
+        'Cache Rust build (host test libraries)',
+      ]) {
+        final String condition =
+            steps.singleWhere((YamlMap s) => s['name'] == name)['if'] as String;
+        expect(condition, contains("inputs.restore-only != 'true'"));
+        expect(condition, contains("steps.restored.outputs.ready != 'true'"));
+      }
+      expect(
+        step('build')['if'],
+        contains(
+          "(steps.restored.outputs.ready == 'true' || (inputs.restore-only != 'true' && steps.rust.outcome == 'success'))",
         ),
       );
       expect(
-        action,
-        contains(
-          "inputs.restore-only != 'true' || steps.rust.outputs.ready == 'true'",
-        ),
-      );
-      expect(
-        action,
+        step('upload')['if'],
         contains(
           "inputs.upload-artifact != '' && steps.stage.outcome == 'success'",
         ),
       );
-      final int miss = action.indexOf(r'if [ "$RESTORE_ONLY" = true ]; then');
-      expect(miss, greaterThan(action.indexOf('echo "ready=true"')));
-      expect(miss, lessThan(action.indexOf('rustup toolchain install')));
+      expect(
+        steps.indexOf(step('restored')),
+        lessThan(steps.indexOf(step('rust'))),
+      );
       expect(action, contains('actions/cache/restore@'));
       expect(action, isNot(contains('restore-keys:')));
       expect(action, isNot(contains('actions/cache/save@')));
@@ -200,136 +259,67 @@ void main() {
     () {
       // GitHub job 153707868406: the first post action removed cargo/bin.
       // Three subsequent cargo metadata calls failed, saving 2.5 KB caches
-      // that were still reported as exact hits on future runs.
+      // that were still reported as exact hits on future runs. A job's
+      // caches include the ones its reusable build and composite actions
+      // run (workflowSteps expands both), since they share one runner.
       int checkedJobs = 0;
       for (final File workflow in workflows) {
-        final String source = workflow.readAsStringSync();
-        if (!source.contains('Swatinem/rust-cache@')) continue;
         final String name = workflow.uri.pathSegments.last;
-        for (final job in ci.parseCiWorkflow(name, source).jobs) {
-          final caches = job.sequence
-              .where((s) => s.uses?.startsWith('Swatinem/rust-cache@') ?? false)
+        if (isBuildWorkflow(name)) continue;
+        final YamlMap jobs = workflowYaml(name)['jobs'] as YamlMap;
+        for (final String job in jobs.keys.cast<String>()) {
+          final List<YamlMap> caches = workflowSteps(name, job)
+              .where(
+                (YamlMap s) => (s['uses'] as String? ?? '').startsWith(
+                  'Swatinem/rust-cache@',
+                ),
+              )
               .toList();
           if (caches.length < 2) continue;
           checkedJobs++;
-          for (final cache in caches) {
+          for (final YamlMap cache in caches) {
             expect(
-              cache.inputs['cache-bin'],
+              (cache['with'] as YamlMap)['cache-bin'],
               'false',
-              reason: '$name/${job.id}: ${cache.name}',
+              reason: '$name/$job: ${cache['name']}',
             );
           }
         }
       }
-      expect(checkedJobs, greaterThanOrEqualTo(8));
+      expect(checkedJobs, greaterThanOrEqualTo(3));
     },
   );
 
-  /// 一个 workflow 步骤块：`- name:` / `- uses:` 起头，延伸到下一个同缩进
-  /// （或更浅）的列表项。行号是 0 基，指向原文。
   final List<_CacheStep> allCacheSteps = <_CacheStep>[];
-
-  /// 每个 workflow 里「用 sed 改 build.gradle / settings.gradle」的最早行号。
   final Map<String, int> earliestGradleSed = <String, int>{};
-
-  final RegExp stepHeader = RegExp(r'^(\s*)-\s+(name|uses):');
-  final RegExp pathKey = RegExp(r'^(\s*)path:\s*(.*)$');
-  final RegExp keyLine = RegExp(r'^\s*key:\s*(.*)$');
-  final RegExp restoreKeysLine = RegExp(r'^\s*restore-keys:\s*(.*)$');
-  // `sed ... build.gradle` / `sed ... settings.gradle`（就地编辑与否都算：任何
-  // 对这两个文件的 sed 改写都会污染 hashFiles）。
   final RegExp gradleSed = RegExp(r'\bsed\b[^\n]*\b(build|settings)\.gradle\b');
 
   for (final File workflow in workflows) {
     final String name = workflow.uri.pathSegments.last;
-    final String source = workflow.readAsStringSync();
-    final List<String> raw = source.split('\n');
-    // 注释不是配置：整块扫描前先掩成等长空白，免得注释里写的
-    // `~/.gradle/caches` / `path: ~/.pub-cache` 把守卫骗绿或骗红。
-    final List<String> masked = maskHashComments(source).split('\n');
-
-    for (int i = 0; i < masked.length; i++) {
-      if (gradleSed.hasMatch(masked[i])) {
-        earliestGradleSed[name] = earliestGradleSed[name] == null
-            ? i
-            : (earliestGradleSed[name]! < i ? earliestGradleSed[name]! : i);
+    if (isBuildWorkflow(name)) continue;
+    final List<YamlMap> steps = allWorkflowSteps(name);
+    for (int i = 0; i < steps.length; i++) {
+      final YamlMap step = steps[i];
+      if (gradleSed.hasMatch(maskHashComments(step['run'] as String? ?? ''))) {
+        earliestGradleSed.putIfAbsent(name, () => i);
       }
-
-      final RegExpMatch? header = stepHeader.firstMatch(masked[i]);
-      if (header == null) continue;
-      final int indent = header.group(1)!.length;
-
-      // 步骤块 = 从本行到下一个缩进 <= indent 的列表项 / 更浅的 key 行。
-      int end = masked.length;
-      for (int j = i + 1; j < masked.length; j++) {
-        final String line = masked[j];
-        if (line.trim().isEmpty) continue;
-        final int lead = line.length - line.trimLeft().length;
-        if (lead <= indent) {
-          end = j;
-          break;
-        }
-      }
-      final List<String> block = masked.sublist(i, end);
-      // `actions/cache/restore@` 也算：它读同一份配额里的条目，只是不写。
-      final bool restoreOnly = block.any(
-        (String l) => l.contains('uses: actions/cache/restore@'),
-      );
-      if (!restoreOnly &&
-          !block.any((String l) => l.contains('uses: actions/cache@'))) {
-        continue;
-      }
-
-      // path: 可能是标量，也可能是 `|` 块。
-      final List<String> paths = <String>[];
-      for (int j = 0; j < block.length; j++) {
-        final RegExpMatch? pm = pathKey.firstMatch(block[j]);
-        if (pm == null) continue;
-        final String inline = pm.group(2)!.trim();
-        if (inline.isNotEmpty && inline != '|' && inline != '|-') {
-          paths.add(inline);
-          continue;
-        }
-        final int pathIndent = pm.group(1)!.length;
-        for (int k = j + 1; k < block.length; k++) {
-          final String line = block[k];
-          if (line.trim().isEmpty) continue;
-          final int lead = line.length - line.trimLeft().length;
-          if (lead <= pathIndent) break;
-          paths.add(line.trim());
-        }
-      }
-
-      String keyText = '';
-      for (final String line in block) {
-        final RegExpMatch? km = keyLine.firstMatch(line);
-        if (km != null) {
-          keyText = km.group(1)!.trim();
-          break;
-        }
-      }
-      final List<String> restoreKeys = <String>[];
-      for (int j = 0; j < block.length; j++) {
-        if (!restoreKeysLine.hasMatch(block[j])) continue;
-        final int rkIndent = block[j].length - block[j].trimLeft().length;
-        for (int k = j + 1; k < block.length; k++) {
-          final String line = block[k];
-          if (line.trim().isEmpty) continue;
-          final int lead = line.length - line.trimLeft().length;
-          if (lead <= rkIndent) break;
-          restoreKeys.add(line.trim());
-        }
-        break;
-      }
-
+      final String uses = step['uses'] as String? ?? '';
+      final bool restoreOnly = uses.startsWith('actions/cache/restore@');
+      if (!restoreOnly && !uses.startsWith('actions/cache@')) continue;
+      final YamlMap inputs = step['with'] as YamlMap;
+      List<String> lines(String key) => (inputs[key] as String? ?? '')
+          .split('\n')
+          .map((String line) => line.trim())
+          .where((String line) => line.isNotEmpty)
+          .toList();
       allCacheSteps.add(
         _CacheStep(
           workflow: name,
           line: i + 1,
-          header: raw[i].trim(),
-          paths: paths,
-          key: keyText,
-          restoreKeys: restoreKeys,
+          header: step['name'] as String? ?? uses,
+          paths: lines('path'),
+          key: inputs['key'] as String,
+          restoreKeys: lines('restore-keys'),
           restoreOnly: restoreOnly,
         ),
       );
@@ -478,8 +468,8 @@ void main() {
         if (sedLine == null) continue;
         if (sedLine + 1 < step.line) {
           offenders.add(
-            '${step.workflow}: sed 在第 ${sedLine + 1} 行，'
-            'Gradle 缓存步骤在第 ${step.line} 行',
+            '${step.workflow}: sed 在第 ${sedLine + 1} 步，'
+            'Gradle 缓存步骤在第 ${step.line} 步',
           );
         }
       }
@@ -554,7 +544,7 @@ class _CacheStep {
 
   final String workflow;
 
-  /// 1 基行号（指向 `- name:` / `- uses:` 那行）。
+  /// 从 1 起算的展开步骤序号。
   final int line;
   final String header;
   final List<String> paths;

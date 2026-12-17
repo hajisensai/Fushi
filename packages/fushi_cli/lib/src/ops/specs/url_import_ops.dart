@@ -11,7 +11,7 @@
 ///   主机，所以地址参数是 [OpParamRole.fixedHostUrl]，操作仍是 read。
 /// - `url.import` 对直链 / HLS 会让 ffmpeg 直接请求给的地址抽封面帧（带给的
 ///   Referer / User-Agent），这一下请求撤销收不回：地址参数是
-///   [OpParamRole.remoteUrl]，声明即要求先确认；导入本身照常可撤销。
+///   [OpParamRole.remoteUrl]，声明即要求先确认；新建条目只有在可核对且未观看、未改动时才能撤销。
 library;
 
 import 'package:fushi_cli/src/ops/fushi_op.dart';
@@ -82,8 +82,9 @@ abstract final class UrlImportOps {
         '(same URL, or any YouTube link to the same video) reuses its item '
         '(`created` is false) instead of adding a duplicate, and any '
         'subtitle / Referer / User-Agent given this time is merged into that '
-        'item (`specUpdated`). Undo removes the item if this call created '
-        'it, otherwise restores the merged-in settings. '
+        'item (`specUpdated`). Undo restores merged settings if unchanged. '
+        'For a new URL, undo removes only its verified, unwatched and '
+        'unchanged library entry. Files stay on disk. '
         'Importing a direct / HLS link fetches that address to grab a cover '
         'frame, so the user confirms the address first.',
     risk: OpRisk.write,
