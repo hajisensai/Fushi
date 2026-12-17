@@ -153,7 +153,10 @@ final srtBookMissingAudioUidsProvider = FutureProvider<Set<String>>((
 /// 只订书键会让「不可用」停在旧值；`tableUpdates` 也不经 drift 的查询流缓存，卸载时不
 /// 留零延时 timer（BUG-1495 那类挂死），订它的书架 widget 测试不必再逐个打桩。
 final _bookSourceFactsChangedProvider = StreamProvider<int>((ref) {
-  final FushiDatabase db = ref.watch(appProvider).database;
+  // 只订库句柄：偏好等 AppModel 其余状态变化不该重建表改动流。
+  final FushiDatabase db = ref.watch(
+    appProvider.select((AppModel m) => m.database),
+  );
   int tick = 0;
   return db
       .tableUpdates(

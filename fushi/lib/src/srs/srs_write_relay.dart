@@ -103,6 +103,7 @@ SrsMiningDestination decodeSrsMiningDestination(Object? json) {
 }
 
 /// [MineOutcome] ↔ JSON。诊断（[MineOutcome.error] / [MineOutcome.stackTrace]）只能带文本过去：辅助进程据它记错误日志。
+/// [MineOutcome.landed] 是本进程后台写入队列的 Future，过不了进程边界：收方拿到的 queued 结果没有它。
 Map<String, Object?> encodeMineOutcome(MineOutcome o) => <String, Object?>{
   'result': o.result.name,
   ...?o.note?.toJson(),
@@ -137,7 +138,10 @@ MineOutcome decodeMineOutcome(Object? json) {
     case 'notConfigured':
       return const MineOutcome.notConfigured();
     case 'queued':
-      return MineOutcome.queued(deckName: deckName);
+      return MineOutcome.queued(
+        deckName: deckName,
+        notice: json['notice'] as String?,
+      );
     default:
       final String? error = json['error'] as String?;
       final String? stack = json['stack'] as String?;

@@ -19,6 +19,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 
@@ -260,62 +261,64 @@ class _YoutubeSubscriptionsPageState
                 ],
               ),
               if (feeds.isNotEmpty)
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Row(
-                    spacing: 8,
-                    children: <Widget>[
-                      FushiChoiceChip(
-                        label: Text(t.online_sources_filter_all),
-                        selected: selected == null,
-                        onSelected: (_) => setState(() => _selected = null),
-                      ),
-                      for (final YoutubeSubscriptionFeed feed in feeds)
+                HorizontalDragScrollable(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      spacing: 8,
+                      children: <Widget>[
                         FushiChoiceChip(
-                          key: ValueKey<String>(feed.url),
-                          label: ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 180),
-                            child: Text(
-                              feed.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                          label: Text(t.online_sources_filter_all),
+                          selected: selected == null,
+                          onSelected: (_) => setState(() => _selected = null),
+                        ),
+                        for (final YoutubeSubscriptionFeed feed in feeds)
+                          FushiChoiceChip(
+                            key: ValueKey<String>(feed.url),
+                            label: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 180),
+                              child: Text(
+                                feed.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
-                          ),
-                          avatar: model.failedUrls.contains(feed.url)
-                              ? const FushiIcon(FushiIcons.refresh)
-                              : feed.url.contains('playlist_id=')
-                              ? const FushiIcon(FushiIcons.playlist)
-                              : DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.secondaryContainer,
-                                  ),
-                                  child: SizedBox.square(
-                                    dimension: 24,
-                                    child: Center(
-                                      child: Text(
-                                        feed.title.characters.firstOrNull ??
-                                            '•',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelSmall
-                                            ?.copyWith(
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .onSecondaryContainer,
-                                            ),
+                            avatar: model.failedUrls.contains(feed.url)
+                                ? const FushiIcon(FushiIcons.refresh)
+                                : feed.url.contains('playlist_id=')
+                                ? const FushiIcon(FushiIcons.playlist)
+                                : DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: Theme.of(
+                                        context,
+                                      ).colorScheme.secondaryContainer,
+                                    ),
+                                    child: SizedBox.square(
+                                      dimension: 24,
+                                      child: Center(
+                                        child: Text(
+                                          feed.title.characters.firstOrNull ??
+                                              '•',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .labelSmall
+                                              ?.copyWith(
+                                                color: Theme.of(context)
+                                                    .colorScheme
+                                                    .onSecondaryContainer,
+                                              ),
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                          selected: feed == selected,
-                          onSelected: (_) =>
-                              setState(() => _selected = feed.url),
-                        ),
-                    ],
+                            selected: feed == selected,
+                            onSelected: (_) =>
+                                setState(() => _selected = feed.url),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               if (model.failedUrls.isNotEmpty)

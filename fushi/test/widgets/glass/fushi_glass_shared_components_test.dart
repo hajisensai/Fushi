@@ -34,14 +34,19 @@ void main() {
     glassDesign: glass,
   );
 
-  /// liquid_glass_widgets 的组件 / 渲染类型（按类名前缀）。GlassTheme 是挂在
-  /// app 根部的主题作用域，不是组件，排除在外。
+  /// liquid_glass_widgets 的组件 / 渲染类型（按类名前缀）。[FushiGlassScope]
+  /// 在 app 根部无论设计系统都挂的作用域（主题 GlassTheme、减弱动效 / 降低透明度
+  /// GlassAccessibilityScope）不渲染任何东西、不是组件，排除在外——它们按结构恒定
+  /// 原则在 MD3 下也必须在（见 FushiGlassScope 类注释）。
   final RegExp liquidType = RegExp(
     r'^(Glass|Liquid|AdaptiveGlass|AdaptiveLiquid|LightweightLiquid|InheritedLiquid)',
   );
+  const Set<Type> rootScopes = <Type>{GlassAccessibilityScope};
   Finder liquidWidgets() => find.byWidgetPredicate((Widget w) {
     final String name = w.runtimeType.toString();
-    return liquidType.hasMatch(name) && !name.startsWith('GlassTheme');
+    return liquidType.hasMatch(name) &&
+        !name.startsWith('GlassTheme') &&
+        !rootScopes.contains(w.runtimeType);
   });
 
   Widget host(ThemeData data, Widget child, {bool focusRoot = false}) {

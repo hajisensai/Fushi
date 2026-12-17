@@ -354,7 +354,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'gal_hook_text_background_color',
   'gal_hook_text_bold',
   'gal_hook_text_color',
-  'gal_hook_text_continuation_indent',
   'gal_hook_text_corner_radius',
   'gal_hook_text_font_size',
   'gal_hook_text_letter_spacing',
@@ -367,7 +366,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'gal_hook_toolbar_auto_hide',
   'gal_hook_toolbar_labels',
   'gal_mining_animated_format',
-  'gal_mining_animated_original',
   // String（GalMiningAudioMode.wireName，默认 auto）：gal 制卡句子音频长度策略
   // （auto / max_length / fixed_length / off，反馈 II3jOBIhT5）。
   'gal_mining_audio_mode',
@@ -848,12 +846,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // srs_donation_last_at / srs_donation_last_reviews 已废弃（2026-11-27 起捐赠记录只认服务端 GET，本机镜像
   // 换设备必然缺失）；srs_donation_excluded / srs_donation_include_words 已废弃（2026-12 起捐赠文件是只有
   // 复习记录的 .revlog，不再带单词）。旧值无人读取，key 冻结保留。
-  // 词与查词数据（docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」）：int（SrsDonationContentChoice 下标，
-  // 0 = 还没选）；bool：已捐赠者的「新增词与查词数据」提示已处理；String（JSON 字符串数组，牌组 ID）：内容文件里
-  // 只留卡片 id 的排除牌组（含子牌组）。与上面同粒度（跟随 Profile、非凭据）。
-  'srs_donation_content_choice',
-  'srs_donation_content_excluded_decks',
-  'srs_donation_content_prompted',
   'srs_donation_excluded',
   'srs_donation_include_words',
   'srs_donation_last_at',
@@ -1078,7 +1070,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'video_mining_audio_source',
   'video_mining_clip_format',
   'video_mining_image_mode',
-  'video_mining_screenshot_subtitles',
   'video_mining_still_format',
   'video_mpv_config',
   'video_mpv_shader_dir',

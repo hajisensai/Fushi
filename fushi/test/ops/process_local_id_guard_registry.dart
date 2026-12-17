@@ -139,6 +139,9 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persistent track uid (database)',
   'lib/src/media/novel/online/lnreader_online_book.dart#LnReaderOnlineChapterLoader._unacknowledged':
       'chapter index of the open book',
+  // 视频库的 YouTube 订阅：键是用户订阅的频道 / 播放列表 URL（随订阅一起落盘在偏好里）。
+  'lib/src/media/video/youtube_subscriptions.dart#YoutubeSubscriptions._feeds':
+      'persisted subscription URL entered by the user',
   '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_MangaSourceIdentity._entryByPath':
       'file path',
   '../packages/fushi_engine/lib/media/library_scan/source_library_scanner.dart#_BookSourceIdentity._rowByUid':

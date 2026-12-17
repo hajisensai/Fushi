@@ -271,10 +271,15 @@ void main() {
           'if (!_host.pageActionsHostAlive || action == null) return;',
         ),
       );
+      // 旋转整个阅读视口后（rev-pr5222-rotate），JS 报的 clientX/clientY 是正文视口
+      // （含固定栏让位与旋转）里的本地坐标：沿真实渲染变换链 localToGlobal 成窗口坐标，
+      // 再原样交给统一入口；不手加顶栏偏移、不手算旋转。
       expect(
         fn,
-        contains('final Offset globalPosition = Offset(x, y);'),
-        reason: 'JS 报的 clientX/clientY 是窗口坐标，原样交给统一入口',
+        contains(
+          'final Offset globalPosition = viewport.localToGlobal(Offset(x, y));',
+        ),
+        reason: 'JS 视口坐标经正文视口的渲染变换链换成窗口坐标，再交给统一入口',
       );
       expect(
         fn,

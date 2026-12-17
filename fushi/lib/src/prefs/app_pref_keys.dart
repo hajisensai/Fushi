@@ -302,6 +302,48 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profile,
     kind: PrefKind.setting,
   ),
+  // Galgame 文本窗的续行缩进（字宽倍数，-4..4），与同族 gal_hook_text_* 一起进样式预设；
+  // gal_hook 前缀是不可移植设置（non_portable_setting_shape.dart），随 Profile、不跨设备同步。
+  PrefKey<double>(
+    'gal_hook_text_continuation_indent',
+    defaultValue: 0.0,
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+  ),
+  // 制卡：游戏动图保留原画分辨率 / 视频卡静态封面合成选中的主副字幕，随 Profile。
+  PrefKey<bool>(
+    'gal_mining_animated_original',
+    defaultValue: false,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'video_mining_screenshot_subtitles',
+    defaultValue: false,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  // SRS 捐赠的词与查词数据（docs/specs/2026-12-11-srs-rwkv-content-lookup.md「C」），与其余
+  // srs_donation_* 同粒度（跟随 Profile、非凭据）：选择（SrsDonationContentChoice 下标，
+  // 0 = 还没选）、已捐赠者的提示已处理、内容文件里只留卡片 id 的排除牌组（JSON 字符串数组）。
+  PrefKey<int>(
+    'srs_donation_content_choice',
+    defaultValue: 0,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'srs_donation_content_prompted',
+    defaultValue: false,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'srs_donation_content_excluded_decks',
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
   PrefKey<String>(
     updateCheckCachePrefKey,
     defaultValue: '',

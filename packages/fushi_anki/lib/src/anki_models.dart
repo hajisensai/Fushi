@@ -2641,8 +2641,8 @@ class MineOutcome {
   final String? noteTypeFallback;
 
   /// 同一个结果、只换掉牌组名（转发结果按本地设置补牌组名时用）：其余字段原样带上，新加的
-  /// 字段不会在这一步被丢掉。
-  MineOutcome withDeckName(String? deckName) => MineOutcome(
+  /// 字段不会在这一步被丢掉（含只在进程内的 [landed]）。
+  MineOutcome withDeckName(String? deckName) => MineOutcome._copy(
     result,
     note: note,
     deckName: deckName,
@@ -2653,7 +2653,24 @@ class MineOutcome {
     errorCode: errorCode,
     error: error,
     stackTrace: stackTrace,
+    landed: landed,
   );
+
+  /// 逐字段拷贝（[withDeckName] 用）：公开构造器不收 [landed]（只有 [MineOutcome.queued] 产生它），
+  /// 拷贝时要原样带上。
+  const MineOutcome._copy(
+    this.result, {
+    required this.note,
+    required this.deckName,
+    required this.audioWarning,
+    required this.notice,
+    required this.noteTypeFallback,
+    required this.errorDetail,
+    required this.errorCode,
+    required this.error,
+    required this.stackTrace,
+    required this.landed,
+  });
 
   /// 仅在 [result] == [MineResult.error] 时非空：简短的人类可读失败原因（回退文案）。
   final String? errorDetail;

@@ -46,6 +46,10 @@ const Map<String, String> kAllowedRawHtmlParseFiles = <String, String>{
       'Anki 卡面 HTML（渲染器给出的问题 / 答案面）不是 EPUB 章节 XHTML：WebView 卡面按 '
       '`text/html` 加载（srs_card_face.dart 的 loadData），原生卡面要与它逐元素同一棵 DOM，'
       '就必须走同一个 HTML5 解析；改走 parseChapterHtml 的 XHTML 归一化反而与 WebView 分叉。',
+  '../packages/fushi_engine/lib/media/video/youtube_subscription_feed.dart':
+      'YouTube 频道 / 账号页（www.youtube.com 返回的 text/html 真 HTML5 页面）里取 '
+      '`meta[itemprop=channelId]` / RSS `link` 来定位订阅源，不是 EPUB 章节 XHTML；'
+      '与 nyaa_client 同类，走 XHTML 归一化只会平添开销。',
 };
 
 const String _kSelfPath = 'test/tools/epub_chapter_parse_entry_guard_test.dart';
