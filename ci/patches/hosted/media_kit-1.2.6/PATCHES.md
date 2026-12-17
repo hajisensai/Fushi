@@ -274,6 +274,30 @@ Regression test: `fushi/test/media/video/video_mpv_property_batch_test.dart`
 (helper contract) and the guard above (`setProperty` delegates, the write
 stays async). Remove together with the BUG-3507 property patch.
 
+## BUG-6269: screenshots report libmpv's result
+
+`lib/src/player/native/player/real.dart` adds
+`NativePlayer.screenshotWithResult(...)` (same parameters, locking and dispose
+contract as `screenshot`), returning a `NativeScreenshotResult`: the bytes,
+libmpv's `screenshot-raw` result code and its `mpv_error_string` text.
+`screenshot` delegates to it and still returns only the bytes. Upstream drops
+the code, so a refused capture (no configured video output, a hardware-decoded
+frame libmpv could not download) and "no frame yet" were the same silent
+`null`; Fushi's single capture helper
+(`fushi/lib/src/media/video/native_frame_capture.dart`) logs the refusal with
+`hwdec-current`.
+
+`_screenshotRaw` also allocates the `mpv_command_ret` argument array as
+`args.length + 1` pointers ending in `nullptr`. Upstream allocated
+`args.join().length` bytes (19 for `screenshot-raw video`), so part of the
+NULL terminator libmpv reads lay outside the allocation.
+
+Regression tests: `fushi/test/third_party/media_kit_screenshot_lock_test.dart`
+(real libmpv: refused before any video, code `0` with a frame, both
+`video` / `subtitles` modes) and the structural guard in
+`fushi/test/media/video/video_mpv_ui_thread_native_calls_guard_test.dart`.
+Remove when upstream returns the command result.
+
 ## Raw BGRA screenshot transform (`image/x-fushi-bgra`)
 
 `lib/src/player/native/player/real.dart`: `screenshot` accepts
