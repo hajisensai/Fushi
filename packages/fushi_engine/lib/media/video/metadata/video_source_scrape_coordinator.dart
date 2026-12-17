@@ -25,7 +25,7 @@ import 'package:fushi_engine/media/video/bluray/bluray_source.dart'
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
 import 'package:fushi_engine/media/video/disc/disc_release_set.dart'
-    show isGenericDiscDirectoryName, stripDiscVolumeMarker;
+    show discPathTitleNames, isDiscVolumeLabel, stripDiscVolumeMarker;
 import 'package:fushi_engine/media/video/metadata/anidb_file_identity_store.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_hash_identity_service.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_udp_file_client.dart';
@@ -5998,34 +5998,18 @@ List<String> videoScrapeTitleCandidates({
   required String parsedSeries,
   required String videoPath,
 }) {
-  final List<String> fileDerived;
-  final List<String> directoryDerived;
-  final String? discDirectory = _discReleaseDirectoryName(videoPath);
-  if (discDirectory != null) {
-    // 原盘标题（BUG-4695）：成员是 `<盘根>/BDMV/PLAYLIST/00001.mpls` /
-    // `<盘根>/VIDEO_TS/TITLE_01.dvdtitle`。文件名是播放列表号，父 / 祖父目录是
-    // `PLAYLIST` / `BDMV`——照散装文件的取法，拿去搜的是这两个词，换回一屏无关候选。
-    // 能当标题的只有盘名（标题名去掉 ` - NN` 序号，再去掉「上巻 / Disc 1」这类
-    // 卷标）和盘根往上第一层不是 `Disc 1` / `BD` 的发布目录名。
-    final String discTitle = stripDiscTitleOrdinal(workTitle);
-    final String withoutVolume = stripDiscVolumeMarker(discTitle);
-    fileDerived = <String>[withoutVolume, discTitle];
-    directoryDerived = <String>[
-      stripDiscVolumeMarker(_unwrapTitleBrackets(discDirectory)),
-      discDirectory,
-    ];
+  final List<String> rawValues;
+  final String? discRoot = discRootForMemberPath(videoPath);
+  if (discRoot != null) {
+    rawValues = _discTitleCandidates(workTitle, discRoot);
   } else {
-    fileDerived = <String>[workTitle, parsedSeries];
-    directoryDerived = <String>[
+    rawValues = <String>[
+      for (final String value in <String>[workTitle, parsedSeries])
+        if (!isEpisodeLabelTitle(value)) value,
       _pathSegmentFromEnd(videoPath, 1),
       _pathSegmentFromEnd(videoPath, 2),
     ];
   }
-  final List<String> rawValues = <String>[
-    for (final String value in fileDerived)
-      if (!isEpisodeLabelTitle(value)) value,
-    ...directoryDerived,
-  ];
   // 清洗标题在前；剥过尾部裸年份的再跟一条不剥年份的完整标题（`Death Race 2000`
   // 这类片名本身以年份结尾，BUG-3266），原值最后。
   final List<String> values = <String>[
@@ -6097,37 +6081,47 @@ String _unwrapTitleBrackets(String name) {
   return trimmed.substring(1, trimmed.length - 1).trim();
 }
 
-/// [videoPath] 是原盘标题时，返回盘根往上第一层带作品名的目录名（最多再往上找两层，
-/// 跳过 `Disc 1` / `BD` 这类目录）；不是原盘标题返回 null，是原盘但找不到返回空串。
+/// 原盘标题（BUG-4695）的标题候选原值。成员是 `<盘根>/BDMV/PLAYLIST/00001.mpls` /
+/// `<盘根>/VIDEO_TS/TITLE_01.dvdtitle`：文件名是播放列表号，父 / 祖父目录是
+/// `PLAYLIST` / `BDMV`——照散装文件的取法，拿去搜的是这两个词。能当标题的只有：
+/// - 盘名（[workTitle] 去掉 ` - NN` 序号，再去掉「上巻 / Disc 1」这类卷标）；
+/// - 盘目录名（[discPathTitleNames] 的 `folder`，去卷标）；
+/// - 发布目录名（`release`，即多碟套装目录 `[BDMV][K-ON!!][Vol.1-Vol.9 Fin]`）：盘目录
+///   只是卷标（`Disc 1`）、或是盘卷标形状（[isDiscVolumeLabel]，`K_ON2_1`）时才取——
+///   盘目录是有人起的片名时，它的上一层可能就是整个片库的根，不拿来搜（BUG-6239）。
 ///
-/// 与 [_pathSegmentFromEnd] 同理只做文本切分，两种分隔符都认，不经 `package:path`。
-String? _discReleaseDirectoryName(String videoPath) {
-  final List<String> segments = videoPath
-      .split(RegExp(r'[\\/]+'))
-      .where((String segment) => segment.isNotEmpty && segment != '.')
-      .toList();
-  if (segments.length < 3) return null;
-  final String file = segments.last.toLowerCase();
-  final String container = segments[segments.length - 2];
-  final int discRootIndex;
-  if (file.endsWith('.mpls') &&
-      container == 'PLAYLIST' &&
-      segments[segments.length - 3] == 'BDMV') {
-    discRootIndex = segments.length - 4;
-  } else if (file.endsWith('.dvdtitle') && container == 'VIDEO_TS') {
-    discRootIndex = segments.length - 3;
-  } else {
-    return null;
+/// 盘名本身是盘卷标形状（没有盘内标题、合集名取自卷标目录的 `K_ON2`）时，发布目录名
+/// 排最前：卷标是压盘时的机器标识，资料库里搜不到；有人起的套装目录名才是片名。
+List<String> _discTitleCandidates(String workTitle, String discRoot) {
+  final String discTitle = stripDiscTitleOrdinal(workTitle);
+  final String withoutVolume = stripDiscVolumeMarker(discTitle);
+  final List<String> fileDerived = <String>[
+    for (final String value in <String>[withoutVolume, discTitle])
+      if (!isEpisodeLabelTitle(value)) value,
+  ];
+  final ({String? folder, String? release}) names = discPathTitleNames(
+    discRoot,
+  );
+  final String? folder = names.folder;
+  final List<String> folderDerived = <String>[
+    if (folder != null) ...<String>[
+      stripDiscVolumeMarker(_unwrapTitleBrackets(folder)),
+      folder,
+    ],
+  ];
+  final String? release = folder == null || isDiscVolumeLabel(folder)
+      ? names.release
+      : null;
+  final List<String> releaseDerived = <String>[
+    if (release != null) ...<String>[
+      stripDiscVolumeMarker(_unwrapTitleBrackets(release)),
+      release,
+    ],
+  ];
+  if (isDiscVolumeLabel(withoutVolume)) {
+    return <String>[...releaseDerived, ...fileDerived, ...folderDerived];
   }
-  for (
-    int index = discRootIndex;
-    index >= 0 && index >= discRootIndex - 2;
-    index--
-  ) {
-    final String name = segments[index].trim();
-    if (!isGenericDiscDirectoryName(name)) return name;
-  }
-  return '';
+  return <String>[...fileDerived, ...folderDerived, ...releaseDerived];
 }
 
 /// 取路径倒数第 [n] 层目录名（n = 1 是直接父目录）；取不到回空串。

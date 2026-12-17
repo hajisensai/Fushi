@@ -23,6 +23,8 @@
 // 再被扫描器重扫时会对出两份合集。盘面图（封面写入走 app 层服务）由调用方经
 // [DiscCollectionReadyHook] 接，引擎不碰。
 
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -169,7 +171,12 @@ class DiscLibraryImporter {
 
     int count = 0;
     final List<DiscLibraryImportedDisc> imported = <DiscLibraryImportedDisc>[];
-    for (final BlurayReleaseSet set in planBlurayReleaseSets(read)) {
+    final Map<String, List<String>> siblingFolders =
+        await discFolderNamesByRelease(read);
+    for (final BlurayReleaseSet set in planBlurayReleaseSets(
+      read,
+      discFolderNamesByRelease: siblingFolders,
+    )) {
       final List<_PendingRemoval> removals = <_PendingRemoval>[];
       // 剧集组先把存量的整卷行就地改成第 1 集，合集对齐时按路径认回这一行。
       final List<_WholeTitleCarry> carries = <_WholeTitleCarry>[
@@ -1504,6 +1511,70 @@ class DiscLibraryImporter {
     }
     return collection;
   }
+}
+
+/// [discs] 里作品名尾部带裸序号（[parseDiscOrdinalSuffix] 非显式，`K_ON2_1`）的剧集盘，
+/// 各自发布目录（[discReleaseDirectory]）下与它只差尾部序号的蓝光盘目录名（直接含
+/// `BDMV`，或隔一层 `BD` 这类介质包装再含 `BDMV`）。供 [planBlurayReleaseSets] 判裸序号
+/// 的兄弟旁证：本轮读不出的盘也在场，分组键不随「这一轮读到了几张」变。
+///
+/// 先按名字筛、再碰磁盘：发布目录可能是整个片库的根，不为没有裸序号的盘逐个探子目录。
+/// 列不出的目录（权限、网络盘掉线）当没有旁证。
+Future<Map<String, List<String>>> discFolderNamesByRelease(
+  Iterable<BlurayDisc> discs,
+) async {
+  final Map<String, Set<String>> headsByRelease = <String, Set<String>>{};
+  for (final BlurayDisc disc in discs) {
+    if (!disc.titles.any((BlurayTitle title) => title.isEpisode)) continue;
+    final DiscOrdinalSuffix? suffix = parseDiscOrdinalSuffix(
+      blurayReleaseStem(disc),
+    );
+    if (suffix == null || suffix.explicit) continue;
+    (headsByRelease[discReleaseDirectory(disc.rootPath)] ??= <String>{}).add(
+      suffix.stem.toLowerCase(),
+    );
+  }
+  final Map<String, List<String>> result = <String, List<String>>{};
+  for (final MapEntry<String, Set<String>> entry in headsByRelease.entries) {
+    final List<String> names = <String>[];
+    try {
+      await for (final FileSystemEntity child in Directory(entry.key).list()) {
+        if (child is! Directory) continue;
+        final String name = p.basename(child.path);
+        final DiscOrdinalSuffix? suffix = parseDiscOrdinalSuffix(
+          stripDiscVolumeMarker(name),
+        );
+        if (suffix == null ||
+            suffix.explicit ||
+            !entry.value.contains(suffix.stem.toLowerCase())) {
+          continue;
+        }
+        if (await _holdsBdmv(child)) names.add(name);
+      }
+    } on FileSystemException {
+      // 列不出：没有旁证，只凭本轮读到的盘并组。
+    }
+    result[entry.key] = names;
+  }
+  return result;
+}
+
+/// [folder] 是不是一张蓝光盘的盘目录：直接含 `BDMV`，或它下面的介质包装目录
+/// （[isDiscMediumWrapperName]）含 `BDMV`。
+Future<bool> _holdsBdmv(Directory folder) async {
+  if (await Directory(p.join(folder.path, 'BDMV')).exists()) return true;
+  try {
+    await for (final FileSystemEntity child in folder.list()) {
+      if (child is Directory &&
+          isDiscMediumWrapperName(p.basename(child.path)) &&
+          await Directory(p.join(child.path, 'BDMV')).exists()) {
+        return true;
+      }
+    }
+  } on FileSystemException {
+    return false;
+  }
+  return false;
 }
 
 /// 原盘合集记「移出成员」待确认建议时的整理运行 trigger。
