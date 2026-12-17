@@ -345,6 +345,8 @@ runs:
       for (final String mechanism in <String>[
         'fushi/tool/patched_pub.dart',
         'fushi/tool/flutter_sdk_store.dart',
+        'fushi/tool/test_flow/flutter_sdk_paths.dart',
+        'fushi/tool/test_flow/sha256_hex.dart',
       ]) {
         expect(
           keyCmd,

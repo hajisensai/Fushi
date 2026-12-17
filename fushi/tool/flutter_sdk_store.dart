@@ -62,13 +62,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'patched_pub.dart' show deleteTree;
+import 'test_flow/flutter_sdk_paths.dart';
 import 'test_flow/sha256_hex.dart';
 
-/// Repo-relative file naming this checkout's entry (gitignored via .dart_tool/).
-const String kRecordFile = '.dart_tool/fushi_flutter_root';
-
-/// Entry-relative manifest, written as the last step of a checked build.
-const String kEntryManifest = 'bin/cache/fushi-sdk-entry.json';
+export 'test_flow/flutter_sdk_paths.dart' show kEntryManifest, kRecordFile;
 
 /// Bumped when an entry's layout changes, so old entries are not reused.
 const String kStoreFormat = 'fushi-flutter-sdk v1';

@@ -93,7 +93,9 @@ import '../test_flow/dist_plan.dart'
         DistSpeed,
         DistSuiteQueue,
         DistUnit,
-        distChunkBudgetMs;
+        distChunkBudgetMs,
+        kDistMaxBatchWall,
+        kDistProbeWall;
 import '../test_flow/heavy_budget.dart' show kLightSlotBase;
 import 'sched_model.dart';
 
@@ -820,6 +822,7 @@ List<SchedUnit> _cut(
   List<SchedUnit> eligible,
   SchedNode node,
   double otherSpeedSum,
+  List<SchedNode> nodes,
 ) {
   if (!_splits(job.kind)) return <SchedUnit>[eligible.first];
   // A node on trial after a quarantine gets one unit, the units only some
@@ -837,11 +840,31 @@ List<SchedUnit> _cut(
   // (schedMemHeavyMost): the rest wait for the next batches.
   final int heavyMost = schedMemHeavyMost(_batchCeilingMb(job, node));
   final List<SchedUnit> pool = _heavyHeld(eligible, heavyMost);
-  final int budget = distChunkBudgetMs(
-    remainingEligibleMs: _weightOf(eligible),
-    speed: _speedOf(node.speed),
-    liveSpeedSum: otherSpeedSum + 1 / node.speed,
-  );
+  // Splitting a short tail pinned to a single remote slot cannot expose
+  // parallelism. Count even busy alternatives, so a temporary lack of slots
+  // cannot make a shared suite exclusive. Keep the normal wall-time cap.
+  final int remaining = _weightOf(eligible);
+  final bool exclusive =
+      job.kind == SchedJobKind.test &&
+      !node.local &&
+      node.slots == 1 &&
+      pool.length > 1 &&
+      remaining <= kDistProbeWall.inMilliseconds &&
+      remaining * node.speed <= kDistMaxBatchWall.inMilliseconds &&
+      pool.every((SchedUnit u) => u.pinned) &&
+      !nodes.any(
+        (SchedNode other) =>
+            other.name != node.name &&
+            _nodeBar(job, other, now: false) == null &&
+            pool.any((SchedUnit u) => _unitBar(job, u, other) == null),
+      );
+  final int budget = exclusive
+      ? remaining
+      : distChunkBudgetMs(
+          remainingEligibleMs: remaining,
+          speed: _speedOf(node.speed),
+          liveSpeedSum: otherSpeedSum + 1 / node.speed,
+        );
   final Map<DistUnit, SchedUnit> back = Map<DistUnit, SchedUnit>.identity();
   for (final SchedUnit u in pool) {
     back[DistUnit(
@@ -1041,7 +1064,13 @@ class _Round {
       if (eligible.isEmpty) continue;
       final _Slot? slot = _slotFor(s.job, n, runs, reservedOn(n, s), commit);
       if (slot == null) continue;
-      final List<SchedUnit> units = _cut(s.job, eligible, n, s.speedSum);
+      final List<SchedUnit> units = _cut(
+        s.job,
+        eligible,
+        n,
+        s.speedSum,
+        world.nodes,
+      );
       final int weight = _weightOf(units);
       final int est = _estMs(weight, n, slot.slot, commit);
       final _Choice c = _Choice(

@@ -1,3 +1,8 @@
+// The real Bash script runs node to parse the pending list. The Dart
+// executable scan sees only Bash, so declare the nested dependency here.
+@Tags(<String>['node'])
+library;
+
 import 'dart:convert';
 import 'dart:io';
 

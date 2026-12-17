@@ -1280,6 +1280,14 @@ void main() {
           r'checks="$("$PY" tool/native_crates.py host-test-checks "$PLATFORM" $SERVER_FLAG)"',
         ),
       );
+      final int handshake = action.indexOf(
+        r'"$PY" .github/actions/host-test-libs/verify_abi.py "$PLATFORM" $SERVER_FLAG',
+      );
+      expect(handshake, greaterThan(action.indexOf('id: verify')));
+      expect(
+        handshake,
+        lessThan(action.indexOf('tool/native_crates.py host-test-env')),
+      );
       expect(action, contains(r'bash "$verify" "$lib" "$want"'));
       expect(
         action,

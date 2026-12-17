@@ -324,6 +324,8 @@ runs:
       run: |
         set -euo pipefail
         # shellcheck disable=SC2086
+        "$PY" .github/actions/host-test-libs/verify_abi.py "$PLATFORM" $SERVER_FLAG
+        # shellcheck disable=SC2086
         checks="$("$PY" tool/native_crates.py host-test-checks "$PLATFORM" $SERVER_FLAG)"
         # <verify script>\t<library>\tabsent|present; empty when no listed crate has test build settings.
         while IFS=$'\t' read -r verify lib want <&3; do

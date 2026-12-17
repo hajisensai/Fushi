@@ -154,14 +154,13 @@ void main() {
         ),
   };
 
-  /// [copy]: the layout a checkout gets ([placeEntry]); the link layout by
-  /// default (the tests that read link targets), null = this host's default
-  /// (what the CLI does: Windows copies).
+  // Match the CLI unless the contract being exercised is specifically
+  // about copies or links. Windows consumers cannot rely on junctions.
   PatchedPubEnv env(
     String repo,
     List<String> log, {
     Duration stall = const Duration(seconds: 60),
-    bool? copy = false,
+    bool? copy,
   }) => PatchedPubEnv(
     repoRoot: repo,
     pubCache: cacheDir(),
@@ -174,6 +173,20 @@ void main() {
 
   String linkTarget(String repo) =>
       Link('$repo/$kLinkDir/foo').targetSync().replaceAll(r'\', '/');
+
+  // Verify the actual checkout view before comparing immutable store keys.
+  String checkoutEntry(String repo) {
+    final PatchedPubEnv host = env(repo, <String>[]);
+    final String view = '$repo/$kLinkDir/foo';
+    expect(FileSystemEntity.isLinkSync(view), !Platform.isWindows);
+    expect(checkLinks(host), isEmpty);
+    if (!host.copyEntries) return linkTarget(repo);
+    final String key = storeKey(readTargets(repo).single);
+    expect(entryComplete(Directory(view), key), isTrue);
+    final String entry = '${host.store}/$key'.replaceAll(r'\', '/');
+    expect(entryComplete(Directory(entry), key), isTrue);
+    return entry;
+  }
 
   String dartExe() {
     final String? sdk = Platform.environment['FLUTTER_ROOT'];
@@ -245,12 +258,12 @@ void main() {
       'int util() => 2;\n',
     );
     expect(checkLinks(env(a, logA)), isEmpty);
-    // 链接指向 store（pub cache 之外），条目名带包、版本、补丁哈希。
+    // checkout 对应的 store 条目在 pub cache 之外，键含包、版本和补丁哈希。
     expect(
-      linkTarget(a),
+      checkoutEntry(a),
       startsWith('${tmp.path}/store/'.replaceAll(r'\', '/')),
     );
-    expect(linkTarget(a), matches(RegExp(r'/foo-1\.0\.0-[0-9a-f]{16}$')));
+    expect(checkoutEntry(a), matches(RegExp(r'/foo-1\.0\.0-[0-9a-f]{16}$')));
     if (!Platform.isWindows) {
       expect(
         File('$fooA/tool/run.sh').statSync().mode & 0x49,
@@ -283,7 +296,7 @@ void main() {
     final List<String> log = <String>[];
     PatchedPubEnv copying() => env(a, log, copy: true);
     // 旧版本（链接布局）留下的：指向条目的链接（Windows 上是 junction）。
-    await linkAll(env(a, log));
+    await linkAll(env(a, log, copy: false));
     final String foo = '$a/$kLinkDir/foo';
     expect(FileSystemEntity.isLinkSync(foo), isTrue);
     expect(
@@ -330,7 +343,7 @@ void main() {
     );
     expect(checkLinks(copying()), isEmpty);
     // 本机默认布局就是 CLI 的布局：Windows 副本、其余链接。
-    expect(env(a, log, copy: null).copyEntries, Platform.isWindows);
+    expect(env(a, log).copyEntries, Platform.isWindows);
   });
 
   test('副本布局：副本完好时 store 里的条目被 gc 掉、又断网，link 照样成功（副本就是条目）', () async {
@@ -451,15 +464,15 @@ void main() {
     );
     await linkAll(env(a, <String>[]));
     await linkAll(env(a2, <String>[]));
-    final String first = linkTarget(a);
-    expect(linkTarget(a2), first, reason: '同一份补丁在两个 checkout 里是同一个条目');
+    final String first = checkoutEntry(a);
+    expect(checkoutEntry(a2), first, reason: '同一份补丁在两个 checkout 里是同一个条目');
 
     File(
       '$a/ci/patches/hosted/foo-1.0.0/lib/foo.dart',
     ).writeAsStringSync('int answer() => 43;\n');
     expect(checkLinks(env(a, <String>[])), isNotEmpty, reason: '补丁变了，链接就过期');
     await linkAll(env(a, <String>[]));
-    expect(linkTarget(a), isNot(first));
+    expect(checkoutEntry(a), isNot(first));
     expect(
       File('$a/$kLinkDir/foo/lib/foo.dart').readAsStringSync(),
       'int answer() => 43;\n',
@@ -595,7 +608,7 @@ void main() {
     held.closeSync();
     expect(await p.exitCode, 0, reason: '$out');
     await drained;
-    expect(checkLinks(env(a, <String>[], copy: null)), isEmpty);
+    expect(checkLinks(env(a, <String>[])), isEmpty);
     expect(
       File('$a/$kLinkDir/foo/lib/foo.dart').readAsStringSync(),
       'int answer() => 42;\n',
@@ -632,8 +645,9 @@ void main() {
       'b',
       patch: <String, String>{'lib/foo.dart': 'int answer() => 43;\n'},
     );
-    await linkAll(env(a, log));
-    await linkAll(env(b, log));
+    // GC follows registered link targets, not independent checkout copies.
+    await linkAll(env(a, log, copy: false));
+    await linkAll(env(b, log, copy: false));
     final String entryA = linkTarget(a);
     final String entryB = linkTarget(b);
     expect(entryA, isNot(entryB));
@@ -665,7 +679,9 @@ void main() {
     gcStore(env(a, log), now: now.add(const Duration(days: 15)));
     expect(Directory(entryB).existsSync(), isFalse, reason: '没人链、闲置过期');
     expect(Directory(entryA).existsSync(), isTrue, reason: 'a 还链着它');
-    expect(File('$a/$kLinkDir/foo/lib/foo.dart').existsSync(), isTrue);
+    expect(linkTarget(a), entryA);
+    expect(checkLinks(env(a, log, copy: false)), isEmpty);
+    expect(File('$entryA/lib/foo.dart').existsSync(), isTrue);
     expect(
       File('$store/archives/foo-1.0.0.tar.gz').existsSync(),
       isTrue,
@@ -682,7 +698,7 @@ void main() {
       patch: <String, String>{'lib/foo.dart': 'int answer() => 43;\n'},
     );
     await linkAll(env(c, log));
-    expect(linkTarget(c), entryB);
+    expect(checkoutEntry(c), entryB);
     expect(
       File('$c/$kLinkDir/foo/lib/foo.dart').readAsStringSync(),
       'int answer() => 43;\n',
@@ -723,7 +739,8 @@ void main() {
       'a',
       patch: <String, String>{'lib/foo.dart': 'int answer() => 42;\n'},
     );
-    await linkAll(env(a, log));
+    // A missing store manifest invalidates a link, not a complete copy.
+    await linkAll(env(a, log, copy: false));
     final String entry = linkTarget(a);
     final String key = entry.split('/').last;
     expect(entryComplete(Directory(entry), key), isTrue);
@@ -735,9 +752,12 @@ void main() {
     // 一个被打断的构建：少文件、没有清单。
     File('$entry/$kEntryManifest').deleteSync();
     File('$entry/lib/src/util.dart').deleteSync();
-    expect(checkLinks(env(a, log)), contains(contains('incomplete')));
+    expect(
+      checkLinks(env(a, log, copy: false)),
+      contains(contains('incomplete')),
+    );
     await linkAll(env(a, log));
-    expect(linkTarget(a), entry);
+    expect(checkoutEntry(a), entry);
     expect(entryComplete(Directory(entry), key), isTrue);
     expect(
       File('$a/$kLinkDir/foo/lib/src/util.dart').readAsStringSync(),
