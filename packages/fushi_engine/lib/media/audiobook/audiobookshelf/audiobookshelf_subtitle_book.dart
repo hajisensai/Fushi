@@ -63,6 +63,8 @@ List<RemoteAudioTrack> remoteTracksOf(List<AudiobookshelfTrack> tracks) =>
 ///   `importStandaloneSubtitleBook`），调用方不再自己删。
 /// - [subtitleOrigin]：`local`（用户选的本机文件）或
 ///   `RemoteAudioBinding.subtitleOriginServer(ino)`（取自服务器条目）。
+/// - [language]：语言证据，来源元数据给条目的 `media.metadata.language`
+///   （[AudiobookshelfItem.language]），见 `importStandaloneSubtitleBook`。
 /// - 绑定写失败时回滚刚落的字幕书与正文 EPUB 再抛，不留下「书架有卡却没有音频来源」
 ///   的半成品（那样的书会被当成普通只有字幕的书，点播放什么也不会发生）。
 Future<SrtBook> importAudiobookshelfSubtitleBook({
@@ -75,6 +77,7 @@ Future<SrtBook> importAudiobookshelfSubtitleBook({
   required List<RemoteAudioTrack> tracks,
   required String title,
   String? author,
+  required BookLanguageEvidence language,
   String? subtitlePath,
   bool adoptSubtitleFile = false,
   String subtitleOrigin = RemoteAudioBinding.subtitleOriginLocal,
@@ -96,6 +99,7 @@ Future<SrtBook> importAudiobookshelfSubtitleBook({
     repo: repo,
     title: title,
     author: author,
+    language: language,
     subtitlePath: subtitlePath,
     adoptSubtitleFile: adoptSubtitleFile,
     policy: policy,

@@ -1413,6 +1413,7 @@ class _BookImportDialogState extends State<BookImportDialog>
       repo: widget.repo,
       title: title,
       author: author,
+      language: BookLanguageEvidence.none,
       subtitlePath: _subtitlePath!,
       audioPaths: _audioPaths,
       copyAudio: !referenceAudio,
@@ -1486,6 +1487,7 @@ class _BookImportDialogState extends State<BookImportDialog>
       final Uint8List bytes = await TextToEpub.convert(
         file: file,
         title: title,
+        language: BookLanguageEvidence.none,
       );
       final String filename =
           '${title.replaceAll(RegExp(r'[^\w\s\-]'), '')}.epub';
@@ -1546,6 +1548,7 @@ class _BookImportDialogState extends State<BookImportDialog>
       final Uint8List importBytes = await TextToEpub.convert(
         file: epubFile,
         title: title,
+        language: BookLanguageEvidence.none,
       );
       final String importFilename =
           '${title.replaceAll(RegExp(r'[^\w\s\-]'), '')}.epub';

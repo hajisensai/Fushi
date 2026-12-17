@@ -1,4 +1,6 @@
 import 'package:flutter/foundation.dart';
+import 'package:fushi_engine/media/import/generated_book_language.dart'
+    show declaredLanguageTag;
 
 /// LNReader 插件仓库索引里的一条（`plugins.min.json` 顶层数组的元素）。
 ///
@@ -552,36 +554,7 @@ String? _optionalString(Object? value) {
   return text.isEmpty ? null : text;
 }
 
-/// 插件语言本地名 → BCP 47 主标签（EPUB `dc:language` / `xml:lang` 用）。
-/// 认不出的给 `und`，不瞎猜。
-String lnReaderLanguageTag(String lang) {
-  final String value = lang.toLowerCase();
-  const List<(String, String)> table = <(String, String)>[
-    ('日本語', 'ja'),
-    ('japanese', 'ja'),
-    ('english', 'en'),
-    ('中文', 'zh'),
-    ('汉语', 'zh'),
-    ('漢語', 'zh'),
-    ('chinese', 'zh'),
-    ('한국어', 'ko'),
-    ('korean', 'ko'),
-    ('español', 'es'),
-    ('português', 'pt'),
-    ('français', 'fr'),
-    ('deutsch', 'de'),
-    ('русский', 'ru'),
-    ('bahasa indonesia', 'id'),
-    ('tiếng việt', 'vi'),
-    ('ไทย', 'th'),
-    ('العربية', 'ar'),
-    ('türkçe', 'tr'),
-    ('italiano', 'it'),
-    ('polski', 'pl'),
-    ('українська', 'uk'),
-  ];
-  for (final (String needle, String tag) in table) {
-    if (value.contains(needle)) return tag;
-  }
-  return 'und';
-}
+/// 插件语言（本地名，如 `日本語` / `中文, 汉语`）→ BCP 47 主标签（EPUB `dc:language` /
+/// `lang` 用）。认不出返回 null = 语言未知，不瞎猜；判据是生成书的唯一一份
+/// [declaredLanguageTag]（来源元数据档）。
+String? lnReaderLanguageTag(String lang) => declaredLanguageTag(lang);

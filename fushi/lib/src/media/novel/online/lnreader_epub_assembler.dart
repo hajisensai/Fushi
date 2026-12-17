@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fushi_audio/fushi_audio_core.dart' show EpubBuilder, EpubZip;
+import 'package:fushi_core/fushi_core.dart'
+    show epubOpfLanguage, htmlLanguageTag;
 
 /// EPUB 里的一张图片（封面或章节插图）。
 typedef LnReaderEpubImage = ({
@@ -31,7 +33,7 @@ class LnReaderEpubAssembler {
 
   static Uint8List build({
     required String title,
-    required String languageTag,
+    required String? languageTag,
     required String identifier,
     required List<LnReaderEpubChapter> chapters,
     String? author,
@@ -39,7 +41,10 @@ class LnReaderEpubAssembler {
     LnReaderEpubImage? cover,
   }) {
     String esc(String value) => EpubBuilder.escXml(value);
-    final String lang = esc(languageTag);
+    // 语言未知（null / `und`）：dc:language 写 `und`，文档不标 lang（BUG-6229）。
+    final String? lang = htmlLanguageTag(languageTag);
+    final String packageLang = lang == null ? '' : ' xml:lang="$lang"';
+    final String docLang = EpubBuilder.languageAttributes(lang);
     final EpubZip zip = EpubZip();
     zip.addStored('mimetype', utf8.encode('application/epub+zip'));
     zip.addDeflated(
@@ -112,12 +117,12 @@ class LnReaderEpubAssembler {
       utf8.encode(
         '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"'
-        ' unique-identifier="uid" xml:lang="$lang">\n'
+        ' unique-identifier="uid"$packageLang>\n'
         '  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
         '    <dc:identifier id="uid">${esc(identifier)}</dc:identifier>\n'
         '    <dc:title>${esc(title)}</dc:title>\n'
         '$authorTag$descriptionTag'
-        '    <dc:language>$lang</dc:language>\n'
+        '    <dc:language>${epubOpfLanguage(lang)}</dc:language>\n'
         '    <meta property="dcterms:modified">$modified</meta>\n'
         '$coverMeta'
         '  </metadata>\n'
@@ -156,7 +161,7 @@ class LnReaderEpubAssembler {
         '<?xml version="1.0" encoding="utf-8"?>\n'
         '<!DOCTYPE html>\n'
         '<html xmlns="http://www.w3.org/1999/xhtml"'
-        ' xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="$lang">\n'
+        ' xmlns:epub="http://www.idpf.org/2007/ops"$docLang>\n'
         '<head><meta charset="utf-8"/><title>${esc(title)}</title></head>\n'
         '<body>\n'
         '  <nav epub:type="toc" id="toc">\n'
@@ -284,16 +289,15 @@ class LnReaderEpubAssembler {
   static String chapterXhtml({
     required String title,
     required String body,
-    required String languageTag,
+    required String? languageTag,
   }) {
     final String esc = EpubBuilder.escXml(title);
-    final String lang = EpubBuilder.escXml(languageTag);
     final String head = body.length > 400 ? body.substring(0, 400) : body;
     final bool hasHeading = RegExp(r'<h[1-3][\s>]').hasMatch(head);
     return '<?xml version="1.0" encoding="utf-8"?>\n'
         '<!DOCTYPE html>\n'
-        '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="$lang"'
-        ' lang="$lang">\n'
+        '<html xmlns="http://www.w3.org/1999/xhtml"'
+        '${EpubBuilder.languageAttributes(languageTag)}>\n'
         '<head><meta charset="utf-8"/><title>$esc</title></head>\n'
         '<body>\n'
         '<section>\n'

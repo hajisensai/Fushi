@@ -38,6 +38,28 @@ const String _srt = '''1
 四つ目の文です。
 ''';
 
+const String _srtZh = '''1
+00:00:00,100 --> 00:00:00,900
+我们今天去图书馆看书。
+
+2
+00:00:01,200 --> 00:00:01,800
+然后一起吃晚饭。
+
+3
+00:00:02,500 --> 00:00:02,900
+这本书很有意思。
+''';
+
+const String _srtEn = '''1
+00:00:00,100 --> 00:00:00,900
+Once upon a time there was a fox.
+
+2
+00:00:01,200 --> 00:00:01,800
+The fox wanted the grapes.
+''';
+
 Map<String, Object?> _file(String ino, String name, String type) =>
     <String, Object?>{
       'ino': ino,
@@ -58,11 +80,16 @@ Map<String, Object?> _track(int i, String ino, num start, num dur) =>
 AudiobookshelfItemDetail _bookDetail({
   List<Map<String, Object?>>? tracks,
   List<Map<String, Object?>>? files,
+  String? language,
 }) => AudiobookshelfItemDetail.parse(<String, Object?>{
   'id': 'item_1',
   'mediaType': 'book',
   'media': <String, Object?>{
-    'metadata': <String, Object?>{'title': 'Fables', 'authorName': 'Aesop'},
+    'metadata': <String, Object?>{
+      'title': 'Fables',
+      'authorName': 'Aesop',
+      if (language != null) 'language': language,
+    },
     'tracks':
         tracks ??
         <Map<String, Object?>>[
@@ -164,10 +191,25 @@ void main() {
     }
   });
 
-  String writeLocalSrt() {
+  String writeLocalSrt([String content = _srt]) {
     final String path = p.join(work.path, 'mine.srt');
-    File(path).writeAsStringSync(_srt);
+    File(path).writeAsStringSync(content);
     return path;
+  }
+
+  /// 落库的正文行的语言列与解包后第一章根元素上的 `lang`（BUG-6229）。
+  Future<(String?, String)> bodyLanguage(
+    WidgetTester tester,
+    SrtBook book,
+  ) async {
+    final EpubBookRow row = (await tester.runAsync<EpubBookRow?>(
+      () => db.getEpubBook(book.bookKey),
+    ))!;
+    final File chapter = books
+        .listSync(recursive: true)
+        .whereType<File>()
+        .singleWhere((File f) => p.basename(f.path) == 'chapter-1.xhtml');
+    return (row.language, chapter.readAsStringSync());
   }
 
   Future<SrtBook> createBook(
@@ -216,6 +258,51 @@ void main() {
     expect(binding.itemId, 'item_1');
     expect(binding.subtitleOrigin, RemoteAudioBinding.subtitleOriginLocal);
     expect(binding.tracks, hasLength(3));
+    final (String? language, String chapter) = await bodyLanguage(tester, book);
+    expect(language, 'ja', reason: '日文字幕判成日文');
+    expect(chapter, contains('xml:lang="ja" lang="ja"'));
+  });
+
+  // BUG-6229：生成的正文以前一律标 ja，中文 / 英文的流式字幕书按日文渲染、查日文词典。
+  testWidgets('中文字幕、条目没填语言：正文按字幕文字标 zh', (WidgetTester tester) async {
+    final SrtBook book = await createBook(
+      tester,
+      LocalSubtitleChoice(writeLocalSrt(_srtZh)),
+    );
+    final (String? language, String chapter) = await bodyLanguage(tester, book);
+    expect(language, 'zh');
+    expect(chapter, contains('xml:lang="zh" lang="zh"'));
+    expect(chapter, isNot(contains('"ja"')));
+    // 开着音频读字幕书时阅读器读的是 SrtBooks.language（卡菜单改的也是它）。
+    final SrtBookRow srtRow = (await tester.runAsync<SrtBookRow?>(
+      () => db.getSrtBookByUid(book.uid),
+    ))!;
+    expect(srtRow.language, 'zh');
+  });
+
+  testWidgets('条目元数据的语言（自由文本 English）优先于字幕文字', (WidgetTester tester) async {
+    final AudiobookshelfItemDetail detail = _bookDetail(language: 'English');
+    expect(detail.item.language, 'English');
+    final SrtBook book = await createBook(
+      tester,
+      LocalSubtitleChoice(writeLocalSrt(_srtEn)),
+      detail: detail,
+    );
+    final (String? language, String chapter) = await bodyLanguage(tester, book);
+    expect(language, 'en');
+    expect(chapter, contains('xml:lang="en" lang="en"'));
+  });
+
+  testWidgets('英文字幕、没有元数据也没有文件名标记：不猜，语言留空交给默认内容语言', (
+    WidgetTester tester,
+  ) async {
+    final SrtBook book = await createBook(
+      tester,
+      LocalSubtitleChoice(writeLocalSrt(_srtEn)),
+    );
+    final (String? language, String chapter) = await bodyLanguage(tester, book);
+    expect(language, isNull, reason: 'dc:language=und 不落库');
+    expect(chapter, isNot(contains('lang=')));
   });
 
   testWidgets('服务器上的字幕：下载后同样建书，来源记为 server:<ino>', (WidgetTester tester) async {
@@ -271,6 +358,7 @@ void main() {
           db: db,
           repo: SrtBookRepository(db),
           title: 'Fables',
+          language: BookLanguageEvidence.none,
           subtitlePath: staged.path,
           adoptSubtitleFile: true,
           policy: const DuplicatePolicy.suffix(),

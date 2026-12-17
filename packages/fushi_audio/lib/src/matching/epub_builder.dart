@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show epubLanguageAttributes, epubOpfLanguage, htmlLanguageTag;
 
 /// Shared EPUB 3 assembly infrastructure.
 ///
@@ -24,10 +26,19 @@ class EpubBuilder {
   ///
   /// [chapterTitles] (index-aligned with [chapterXhtmls]) label the table of
   /// contents; null = "Chapter N".
+  ///
+  /// [language] is the book's content language (BCP 47) and is required: it
+  /// becomes the OPF `dc:language` (which the importer stores as the book's
+  /// language, the reader's font chain / lookup language / `lang` all follow
+  /// it). null = genuinely unknown → `dc:language` is `und` and the documents
+  /// carry no `lang`, so the reader falls back to the default content language.
+  /// Callers resolve it with `resolveGeneratedBookLanguage`; the chapter
+  /// XHTMLs must carry the same value ([languageAttributes]).
   static Uint8List assemble({
     required String title,
     required List<String> chapterXhtmls,
     required String uidPrefix,
+    required String? language,
     String? author,
     List<String>? chapterTitles,
   }) {
@@ -46,6 +57,7 @@ class EpubBuilder {
           author: author,
           chapterCount: chapterCount,
           uidPrefix: uidPrefix,
+          language: language,
         ),
       ),
     );
@@ -66,6 +78,7 @@ class EpubBuilder {
           title: title,
           chapterCount: chapterCount,
           chapterTitles: chapterTitles,
+          language: language,
         ),
       ),
     );
@@ -92,10 +105,17 @@ class EpubBuilder {
       '  </rootfiles>\n'
       '</container>\n';
 
+  /// Root-element language attributes for a generated XHTML document
+  /// (` xml:lang="…" lang="…"`, leading space); empty when [language] is
+  /// unknown. One spelling for every generator.
+  static String languageAttributes(String? language) =>
+      epubLanguageAttributes(language);
+
   static String contentOpf({
     required String title,
     required int chapterCount,
     required String uidPrefix,
+    required String? language,
     String? author,
   }) {
     final String authorTag = (author != null && author.isNotEmpty)
@@ -117,13 +137,15 @@ class EpubBuilder {
     }
 
     final String uid = '$uidPrefix${DateTime.now().millisecondsSinceEpoch}';
+    final String? tag = htmlLanguageTag(language);
+    final String packageLang = tag == null ? '' : ' xml:lang="$tag"';
     return '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"\n'
-        '         unique-identifier="uid" xml:lang="ja">\n'
+        '         unique-identifier="uid"$packageLang>\n'
         '  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
         '    <dc:identifier id="uid">$uid</dc:identifier>\n'
         '    <dc:title>${escXml(title)}</dc:title>$authorTag\n'
-        '    <dc:language>ja</dc:language>\n'
+        '    <dc:language>${epubOpfLanguage(language)}</dc:language>\n'
         '    <meta property="dcterms:modified">$now</meta>\n'
         '  </metadata>\n'
         '  <manifest>\n'
@@ -172,6 +194,7 @@ class EpubBuilder {
   static String navXhtml({
     required String title,
     required int chapterCount,
+    required String? language,
     List<String>? chapterTitles,
   }) {
     final StringBuffer items = StringBuffer();
@@ -184,7 +207,7 @@ class EpubBuilder {
     return '<?xml version="1.0" encoding="utf-8"?>\n'
         '<!DOCTYPE html>\n'
         '<html xmlns="http://www.w3.org/1999/xhtml"'
-        ' xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ja">\n'
+        ' xmlns:epub="http://www.idpf.org/2007/ops"${languageAttributes(language)}>\n'
         '<head><meta charset="utf-8"/><title>${escXml(title)}</title></head>\n'
         '<body>\n'
         '  <nav epub:type="toc" id="toc">\n'

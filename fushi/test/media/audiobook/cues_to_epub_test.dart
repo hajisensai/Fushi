@@ -32,6 +32,7 @@ Future<EpubZipReader> _generateAndRead(
   required List<AudioCue> cues,
   String title = 'テスト',
   String? author,
+  String? language = 'ja',
   List<AudioFileChapterSource> audioFiles = const <AudioFileChapterSource>[],
 }) async {
   final String path = '${dir.path}/out.epub';
@@ -41,6 +42,7 @@ Future<EpubZipReader> _generateAndRead(
     cues: cues,
     audioFiles: audioFiles,
     outputPath: path,
+    language: language,
   );
   return EpubZipReader(File(path).readAsBytesSync());
 }
@@ -101,6 +103,7 @@ void main() {
         cues: [_cue(idx: 0, startMs: 0, endMs: 1000, text: 'テスト')],
         audioFiles: const <AudioFileChapterSource>[],
         outputPath: path,
+        language: 'ja',
       );
       expect(file.existsSync(), isTrue);
       expect(file.lengthSync(), greaterThan(0));
@@ -172,6 +175,48 @@ void main() {
       expect(xhtml, contains('吾輩は猫である。'));
       expect(xhtml, contains('data-cue-id="1"'));
       expect(xhtml, contains('名前はまだない。'));
+    });
+
+    // BUG-6229：言語は呼び出し側が渡した値そのもの（日本語の決め打ちはしない）。
+    for (final String language in <String>['ja', 'zh-Hans', 'en']) {
+      test('言語 $language が OPF dc:language・章・nav の xml:lang / lang に入る'
+          '（text/html 下発では xml:lang が効かない）', () async {
+        final zip = await _generateAndRead(
+          tmpDir,
+          cues: [_cue(idx: 0, startMs: 0, endMs: 1000, text: '猫')],
+          language: language,
+        );
+        final String attrs = 'xml:lang="$language" lang="$language"';
+        expect(zip['OEBPS/chapter-1.xhtml'], contains(attrs));
+        expect(zip['OEBPS/nav.xhtml'], contains(attrs));
+        expect(
+          zip['OEBPS/content.opf'],
+          contains('<dc:language>$language</dc:language>'),
+        );
+        expect(
+          zip['OEBPS/content.opf'],
+          contains('unique-identifier="uid" xml:lang="$language">'),
+        );
+      });
+    }
+
+    test('言語不明（null）は dc:language=und、文書には lang を付けない', () async {
+      final zip = await _generateAndRead(
+        tmpDir,
+        cues: [_cue(idx: 0, startMs: 0, endMs: 1000, text: '猫')],
+        language: null,
+      );
+      expect(
+        zip['OEBPS/content.opf'],
+        contains('<dc:language>und</dc:language>'),
+      );
+      expect(zip['OEBPS/content.opf'], isNot(contains('xml:lang')));
+      for (final String name in <String>[
+        'OEBPS/chapter-1.xhtml',
+        'OEBPS/nav.xhtml',
+      ]) {
+        expect(zip[name], isNot(contains('lang=')), reason: name);
+      }
     });
 
     test('cue なしでも chapter-1.xhtml が生成される', () async {
