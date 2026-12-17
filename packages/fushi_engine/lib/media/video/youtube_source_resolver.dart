@@ -111,7 +111,10 @@ class YoutubeProbingHttpClient extends yt.YoutubeHttpClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final int generation = _windowGeneration;
     try {
-      final http.StreamedResponse response = await super.send(request);
+      final http.StreamedResponse response =
+          isYoutubeBoundedRangeOnlyHead(request)
+          ? await _headAsBoundedRangeGet(request)
+          : await super.send(request);
       if (generation == _windowGeneration) _windowResponses++;
       return response;
     } on SocketException {
@@ -122,6 +125,86 @@ class YoutubeProbingHttpClient extends yt.YoutubeHttpClient {
       rethrow;
     }
   }
+
+  /// BUG-6231：youtube_explode 取流后对首条流发**无 Range 的 HEAD** 当可用性探测，403 即判整个
+  /// client 失败（`stream_client.dart` `getManifest`）；流体积缺失时也用 HEAD 读 content-length。
+  /// 但 googlevideo 对带 `rqh=1` 的直链只接受**有界 Range**：同一 URL HEAD 稳定 403、
+  /// `Range: bytes=0-1023` 的 GET 稳定 206（2026-12-16 Mac 实测，`wJQDU62HdlE` 约一半解析
+  /// 签出 rqh=1 → 5 个 client 全报「returned 403 (stream: 137)」，网页插件制卡失败）。播放侧早已
+  /// 按这条规则走 `YoutubeRangeRelay`，只有这道探测还在发无界请求。
+  ///
+  /// 这里把这种 HEAD 换成有界 GET，再还原成 HEAD 的语义：状态 206 → 200、content-length 取
+  /// Content-Range 里的总长、不带 body。其余状态（403 / 404 …）原样交回。
+  ///
+  /// 取的是**最后一个字节**（URL 的 `clen` 已知时），不是第 0 字节：同一出口实测部分签发的流
+  /// （VISIONOS 也有）只放开头约 60 秒的字节区间，头部 206、中段与尾部 403。探测只看开头会
+  /// 放行这种流，制卡裁到 60 秒后的句子照样失败；取尾字节让它在探测阶段就被判不可用、交给
+  /// 兜底链的下一个 client。`clen` 缺失时退回 `bytes=0-0`。
+  Future<http.StreamedResponse> _headAsBoundedRangeGet(
+    http.BaseRequest head,
+  ) async {
+    final http.Request get = http.Request('GET', head.url)
+      ..followRedirects = head.followRedirects
+      ..maxRedirects = head.maxRedirects
+      ..persistentConnection = head.persistentConnection
+      ..headers.addAll(head.headers)
+      ..headers['Range'] = youtubeProbeRange(head.url);
+    final http.StreamedResponse response = await super.send(get);
+    // 206 的 body 就是请求的那一个字节，读完让连接回池；其余状态（对端不理 Range 回 200 整条流、
+    // 403 等）不读 body、直接断开——探测要的只有状态与头，绝不能被放大成整条视频的下载。
+    if (response.statusCode == 206) {
+      await response.stream.drain<void>();
+    } else {
+      await response.stream.listen(null).cancel();
+    }
+    final Map<String, String> headers = Map<String, String>.of(
+      response.headers,
+    );
+    int statusCode = response.statusCode;
+    if (statusCode == 206) {
+      statusCode = 200;
+      final int? total = youtubeContentRangeTotal(headers['content-range']);
+      headers.remove('content-range');
+      if (total != null) {
+        headers['content-length'] = '$total';
+      } else {
+        headers.remove('content-length');
+      }
+    }
+    return http.StreamedResponse(
+      const Stream<List<int>>.empty(),
+      statusCode,
+      contentLength: 0,
+      request: head,
+      headers: headers,
+      isRedirect: response.isRedirect,
+      persistentConnection: response.persistentConnection,
+      reasonPhrase: response.reasonPhrase,
+    );
+  }
+}
+
+/// [request] 是否是要发往「只接受有界 Range」的 googlevideo 直链（query `rqh=1`）的 HEAD。
+/// 见 [YoutubeProbingHttpClient] 的 BUG-6231 说明。
+bool isYoutubeBoundedRangeOnlyHead(http.BaseRequest request) =>
+    request.method == 'HEAD' &&
+    request.url.host.endsWith('.googlevideo.com') &&
+    request.url.queryParameters['rqh'] == '1';
+
+/// [YoutubeProbingHttpClient] 把 HEAD 换成有界 GET 时取的区间：`clen` 已知取最后一个字节，
+/// 否则取第 0 字节。
+String youtubeProbeRange(Uri url) {
+  final int? clen = int.tryParse(url.queryParameters['clen'] ?? '');
+  if (clen == null || clen <= 0) return 'bytes=0-0';
+  return 'bytes=${clen - 1}-${clen - 1}';
+}
+
+/// `Content-Range: bytes 0-0/12345` → 12345；缺失、格式不对或总长未知（`*`）→ null。
+int? youtubeContentRangeTotal(String? contentRange) {
+  if (contentRange == null) return null;
+  final int slash = contentRange.lastIndexOf('/');
+  if (slash < 0) return null;
+  return int.tryParse(contentRange.substring(slash + 1).trim());
 }
 
 /// YouTube 解析结果：可播放流 URL + 字幕 cue + header + 标题。

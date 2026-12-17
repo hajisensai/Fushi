@@ -44,12 +44,14 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5428 条。点号进各自文件。
+> 共 5430 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
 | [BUG-6233](bugs/BUG-6233-audiobook-exact-cursor.md) | ✅ | ✅ | 有声书连续原文匹配把下一句的短词定位到上一句尾部 |
 | [BUG-6232](bugs/BUG-6232-desktop-wheel-dead-all-pages.md) | 🚧 | 🚧 | 桌面端滚轮在所有页面失效（拖滚动条正常） |
+| [BUG-6231](bugs/BUG-6231-yt-rqh-head-probe-403.md) | ✅ | ✅ | yt-rqh-head-probe-403 |
+| [BUG-6230](bugs/BUG-6230-ext-storage-write-fail-silent.md) | ✅ | ✅ | ext-storage-write-fail-silent |
 | [BUG-6229](bugs/BUG-6229-review-before-anki.md) | ✅ | ✅ | 已使用 Fushi 复习的配对设备仍被询问新卡去向 |
 | [BUG-6224](bugs/BUG-6224-continuous-window-axis.md) | ✅ | ✅ | 连续阅读跨视口长文本用错末边计数轴 |
 | [BUG-6223](bugs/BUG-6223-music-mpv-event-pump-self-deadlock.md) | ✅ | ✅ | 音乐自动切歌后 mpv 事件泵自锁、播放永久静默卡死 |

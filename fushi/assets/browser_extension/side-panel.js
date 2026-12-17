@@ -972,7 +972,7 @@
           }
           // 页面收到了但写盘失败：如实说「入队失败」，别冒充页面不可用。
           if (response && response.reason === 'persist-failed') {
-            toast('✗ ' + tr('mine_enqueue_failed'));
+            toast('✗ ' + tr('mine_enqueue_storage_failed', { error: response.error || '?' }));
             return false;
           }
           toast('✗ ' + tr('mine_failed_page_unavailable'));
