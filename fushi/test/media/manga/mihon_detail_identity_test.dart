@@ -113,17 +113,35 @@ void main() {
     late final String handler = File(
       'android/app/src/main/kotlin/app/fushi/reader/mihon/MihonChannelHandler.kt',
     ).readAsStringSync();
-    late final String modelBridge = File(
-      'android/app/src/main/kotlin/app/fushi/reader/mihon/MihonModelBridge.kt',
+    // BUG-6270 起两个宿主共用同一份合并规则：真身在 sidecar overlay，
+    // Android 构建（prepareAniyomiSourceApi）把它拷进自己的源码树。
+    late final String sharedMerge = File(
+      '../third_party/m_extension_server/overlay/server/src/main/kotlin/'
+      'mextensionserver/impl/HostMangaDetailsMerge.kt',
+    ).readAsStringSync();
+    late final String buildGradle = File(
+      'android/app/build.gradle',
     ).readAsStringSync();
 
-    test('MihonModelBridge 提供 mergedWithDetails', () {
+    test('共用的 HostMangaDetailsMerge 提供 mergedWithDetails，Android 构建拷进来', () {
       expect(
-        maskComments(modelBridge).contains('fun SManga.mergedWithDetails('),
+        maskComments(sharedMerge).contains('fun SManga.mergedWithDetails('),
         isTrue,
         reason:
-            'MihonModelBridge.kt 少了 mergedWithDetails；'
+            'HostMangaDetailsMerge.kt 少了 mergedWithDetails；'
             '详情增量就会重新被当成完整条目读 lateinit url。',
+      );
+      expect(
+        maskComments(buildGradle).contains('HostMangaDetailsMerge.kt'),
+        isTrue,
+        reason: 'Android 构建没再拷 HostMangaDetailsMerge.kt，原生桥会编不过或各写一份。',
+      );
+      expect(
+        maskComments(
+          handler,
+        ).contains('import mextensionserver.impl.mergedWithDetails'),
+        isTrue,
+        reason: 'MihonChannelHandler 必须用共用的合并，不在本地另写一份。',
       );
     });
 

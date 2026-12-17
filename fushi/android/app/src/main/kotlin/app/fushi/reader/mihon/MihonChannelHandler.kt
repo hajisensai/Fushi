@@ -18,6 +18,7 @@ import eu.kanade.tachiyomi.source.online.HttpSource
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.runBlocking
+import mextensionserver.impl.mergedWithDetails
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
 import uy.kohesive.injekt.Injekt
@@ -309,9 +310,9 @@ class MihonChannelHandler(private val app: Application) {
                     chapters = emptyList(),
                     fetchDetails = true,
                     fetchChapters = false,
-                ).manga
+                ).manga()
                 // 详情结果是增量：身份（url）只能来自入参，读 update.url 会踩
-                // 未初始化的 lateinit。见 SManga.mergedWithDetails。
+                // 未初始化的 lateinit。合并规则与桌面 sidecar 共用（HostMangaDetailsMerge.kt）。
                 val merged = manga.mergedWithDetails(update)
                 loaded.mangaCache[cacheKey(source, merged.url)] = merged
                 merged.toBridgeMap()
@@ -334,7 +335,7 @@ class MihonChannelHandler(private val app: Application) {
                     chapters = emptyList(),
                     fetchDetails = false,
                     fetchChapters = true,
-                ).chapters.onEach { chapter ->
+                ).chapters().onEach { chapter ->
                     loaded.chapterCache[cacheKey(source, chapter.url)] = chapter
                 }.map { chapter -> chapter.toBridgeMap() }
             }
@@ -342,7 +343,9 @@ class MihonChannelHandler(private val app: Application) {
                 val input = arguments.requiredMap("chapterData")
                 val chapter = loaded.chapterCache[cacheKey(source, input.requiredString("url"))]
                     ?: chapterFromBridge(input)
-                source.getPageList(chapter).map { page -> page.toBridgeMap() }
+                // 页按列表位置排序：tachiyomix 1.7 的页不带 index（Mihon 上读 `Page.index` 直接抛），
+                // 所以位置就是 index（BUG-6270）。
+                source.getPageList(chapter).mapIndexed { position, page -> page.toBridgeMap(position) }
             }
             "preferencesManga", "setPreferenceManga" -> {
                 val configurable = source as? ConfigurableSource
@@ -468,6 +471,7 @@ class MihonChannelHandler(private val app: Application) {
             index = (value["index"] as? Number)?.toInt() ?: 0,
             url = value["url"]?.toString().orEmpty(),
             imageUrl = value["imageUrl"]?.toString(),
+            musicKey = null,
         )
         val http = source as? HttpSource
             ?: throw MihonHostException("UNSUPPORTED_SOURCE", "Source cannot fetch HTTP images")

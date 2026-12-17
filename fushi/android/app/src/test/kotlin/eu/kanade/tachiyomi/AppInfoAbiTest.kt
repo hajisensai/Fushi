@@ -47,6 +47,15 @@ class AppInfoAbiTest {
         assertTrue("image/jpeg" in types && "image/png" in types && "image/webp" in types, "$types")
     }
 
+    /** BUG-6270：tachiyomix 1.7 的内容分级上限，返回值是嵌套枚举 `SManga$ContentRating`。 */
+    @Test
+    fun maxContentRatingMatchesTachiyomix17Descriptor() {
+        val method = appInfo.getMethod("getMaxContentRating")
+        val rating = Class.forName("eu.kanade.tachiyomi.source.model.SManga\$ContentRating")
+        assertEquals(rating, method.returnType)
+        assertEquals("Adults", (method.invoke(instance()) as Enum<*>).name)
+    }
+
     private object BuildConfigVersion {
         val code: Int get() = app.fushi.reader.BuildConfig.VERSION_CODE
         val name: String get() = app.fushi.reader.BuildConfig.VERSION_NAME

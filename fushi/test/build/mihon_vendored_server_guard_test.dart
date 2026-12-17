@@ -76,6 +76,11 @@ const List<String> _overlayNewFiles = <String>[
   'server/src/main/kotlin/mextensionserver/controller/BridgeRequests.kt',
   // manga-18b：页图 / 封面的流式转发。
   'server/src/main/kotlin/mextensionserver/controller/StreamingImageResponse.kt',
+  // BUG-6270：tachiyomix 1.7 漫画 ABI 的新接口，以及与 Android 宿主共用的
+  // 详情合并规则 / 阅读器页图格式。
+  'server/src/main/kotlin/eu/kanade/tachiyomi/source/ResolvableSource.kt',
+  'server/src/main/kotlin/mextensionserver/impl/HostMangaDetailsMerge.kt',
+  'server/src/main/kotlin/mextensionserver/impl/HostReaderImageFormats.kt',
 ];
 
 String _read(String path) => File(path).readAsStringSync();
