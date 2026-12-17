@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-16T19:17:33Z",
+ "generatedAt": "2026-12-17T01:33:42Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "0e4b21175afdcbf2a271cde33a896b57d467489a",
-  "seq": 37794
+  "sha": "a6504e9d19e69cfbd483d360fd9e565a428103ca",
+  "seq": 37851
  },
  "builds": [
   {
@@ -155,9 +155,11 @@
   }
  ],
  "pending": {
-  "headSha": "0e4b21175afdcbf2a271cde33a896b57d467489a",
-  "headSeq": 37794,
-  "prs": [],
+  "headSha": "a6504e9d19e69cfbd483d360fd9e565a428103ca",
+  "headSeq": 37851,
+  "prs": [
+   5350
+  ],
   "direct": [
    {
     "sha": "0e4b21175afdcbf2a271cde33a896b57d467489a",
@@ -167,16 +169,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49951239981"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49951239783"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49951239783"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49951239783"
    }
   }
  },
@@ -242,6 +248,15 @@
    "mergedAt": "2026-12-16T08:47:14Z",
    "additions": 51,
    "deletions": 14,
+   "labels": []
+  },
+  "5350": {
+   "number": 5350,
+   "title": "集成 15 项 CI 排队、缓存和测试优化",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T01:30:44Z",
+   "additions": 3458,
+   "deletions": 950,
    "labels": []
   }
  }
