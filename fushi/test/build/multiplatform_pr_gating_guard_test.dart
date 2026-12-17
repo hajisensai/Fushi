@@ -464,6 +464,7 @@ void main() {
       'ci/patches/hosted.sha256': all,
       '.github/workflows/build-multiplatform.yml': all,
       '.github/actions/native-store-names/names.sh': all,
+      '.github/actions/jammy-gcc14/action.yml': <String>{'server'},
       '.github/actions/native-artifact-store/action.yml': all,
       '.github/actions/provide-baked-secrets/action.yml': apps,
       '.github/scripts/verify_torrent_abi.sh': <String>{'macos', 'server'},

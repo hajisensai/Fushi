@@ -53,6 +53,7 @@ on:
       - '.github/actions/native-artifact-store/**'
       - '.github/actions/ensure-unzip/**'
       - '.github/actions/native-store-names/**'
+      - '.github/actions/jammy-gcc14/**'
       - '.github/actions/pdfium-hook-cache/**'
       - '.github/scripts/verify_torrent_abi.sh'
       - '.github/scripts/check_glibc_baseline.sh'
@@ -196,7 +197,7 @@ jobs:
           if [ "$all" != true ]; then
             server_deps="$(python3 .github/scripts/server_path_filter.py .)"
           fi
-          server_only='^(pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|\.github/scripts/server_path_filter\.py$|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
+          server_only='^(\.github/actions/jammy-gcc14/|pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|\.github/scripts/server_path_filter\.py$|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
 
           # 改到的测试文件里有 Windows 专属的（文件头 `@TestOn(...windows...)`）也开 Windows
           # job：它们只在那里的 run_windows_only_tests.sh 执行（BUG-5651 返修）。判据看文件
@@ -509,12 +510,7 @@ jobs:
       - name: Install Linux build deps
         if: ${{ success() }}
         id: build_deps
-        run: |
-          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
-          sudo apt-get update
-          sudo apt-get install -y \
-            ninja-build cmake pkg-config \
-            gcc-14 g++-14 libstdc++-14-dev
+        uses: ./.github/actions/jammy-gcc14
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         if: ${{ success() }}
         with:

@@ -170,9 +170,29 @@ try {
   check(staleReceipt === null, 'refused gated emit should resolve to null: ' + JSON.stringify(staleReceipt));
 
   // 9. A trusted wheel tick counts as input (wheel paging / boundary swipes).
+  // CDP can acknowledge dispatch before the page sees the wheel. Arm first,
+  // then emit at delivery so a busy runner cannot consume the input window.
+  await driver.evalHere(`(() => {
+    window.__testWheelResult = new Promise((resolve) => {
+      const timeout = setTimeout(() => {
+        window.removeEventListener('wheel', onWheel, true);
+        resolve(false);
+      }, 5000);
+      function onWheel(event) {
+        if (!event.isTrusted || event.deltaY <= 0) return;
+        window.removeEventListener('wheel', onWheel, true);
+        clearTimeout(timeout);
+        resolve(true);
+      }
+      window.addEventListener('wheel', onWheel, { capture: true, passive: true });
+    }).then(async (received) => {
+      if (!received) return false;
+      await window.fushiBridge.emit('onWheelPaginate', 'forward', 'vertical', 'mouse');
+      return true;
+    });
+  })()`);
   await driver.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 100, y: 300, deltaX: 0, deltaY: 120 });
-  await tick(50);
-  await driver.evalHere(`window.fushiBridge.emit('onWheelPaginate', 'forward', 'vertical', 'mouse')`);
+  check(await driver.evalHere('window.__testWheelResult'), 'Chrome did not deliver a trusted wheel event');
   calls = await secretCalls();
   check(calls.length === 4 && calls[3].name === secretName('onWheelPaginate'), 'wheel paging after a real wheel tick not forwarded: ' + JSON.stringify(calls));
 
