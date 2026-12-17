@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-17T11:24:22Z",
+ "generatedAt": "2026-12-17T11:28:41Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "ccfb98a262624468bb0af1c5c272a22c41c517e4",
@@ -12,8 +12,8 @@
    "version": "3.4.2",
    "sha": "0af755bbffc5feee1dbe4171a1966df07324a8fa",
    "unknown": false,
-   "publishedAt": "2026-12-17T11:24:09Z",
-   "testflight": false,
+   "publishedAt": "2026-12-17T11:28:25Z",
+   "testflight": true,
    "baseSeq": 37897,
    "prs": [
     5365,
@@ -31,16 +31,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50030421344"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50030421344"
+     "state": "ok"
     },
     "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50030421344"
+     "state": "ok"
     }
    }
   },
@@ -113,40 +110,6 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 37868,
-   "version": "3.4.2",
-   "sha": "e97de60f9dfdf99ef7a65fafc7de7af74ee8d3e6",
-   "unknown": false,
-   "publishedAt": "2026-12-17T06:09:17Z",
-   "testflight": true,
-   "baseSeq": 37851,
-   "prs": [
-    5312,
-    5313,
-    5315,
-    5317,
-    5335,
-    5333
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49955091248"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
   }
  ],
  "pending": {
@@ -176,60 +139,6 @@
   }
  },
  "prs": {
-  "5312": {
-   "number": 5312,
-   "title": "feat(srs): 多个每日复习上限同时生效，下限可独立选单位",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-17T01:57:14Z",
-   "additions": 731,
-   "deletions": 205,
-   "labels": []
-  },
-  "5313": {
-   "number": 5313,
-   "title": "integ: 播放器事件泵、连续阅读可见范围与 WebUI 开关",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-17T01:57:10Z",
-   "additions": 529,
-   "deletions": 68,
-   "labels": []
-  },
-  "5315": {
-   "number": 5315,
-   "title": "小说和漫画阅读器改进 Apple Books 风格卷页",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-17T01:57:05Z",
-   "additions": 165,
-   "deletions": 103,
-   "labels": []
-  },
-  "5317": {
-   "number": 5317,
-   "title": "修复已用 Fushi 复习的设备仍弹出新卡去向询问（BUG-6229）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-17T01:57:01Z",
-   "additions": 105,
-   "deletions": 49,
-   "labels": []
-  },
-  "5333": {
-   "number": 5333,
-   "title": "docs(bugs): BUG-6232 桌面端滚轮在所有页面失效",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-17T01:56:51Z",
-   "additions": 10,
-   "deletions": 0,
-   "labels": []
-  },
-  "5335": {
-   "number": 5335,
-   "title": "修复有声书连续字幕回看误截前句（BUG-6233）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-17T01:56:56Z",
-   "additions": 34,
-   "deletions": 6,
-   "labels": []
-  },
   "5354": {
    "number": 5354,
    "title": "integ: #5340 YouTube rqh=1 探测、#5338 扩展存储失败提示（含复审根因修复）",
