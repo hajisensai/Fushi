@@ -51,6 +51,7 @@ import 'package:fushi/src/sync/sync_backend.dart' show SyncPeerUnreachableError;
 import 'package:fushi/src/sync/sync_module_gate.dart'
     show SyncRunTicket, syncModuleGate;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
@@ -2257,12 +2258,10 @@ class SrsSyncScheduler {
           '(${conflict.localUid} -> ${store.profileUid})',
         );
       }
-      final Directory stageDir = await Directory.systemTemp.createTemp(
-        'fushi_srs_stage_',
-      );
+      final Directory stageDir = await createScratchTemp('fushi_srs_stage_');
       SrsCore? stageCore;
       try {
-        stageCore = SrsCore.open(stageDir.path);
+        stageCore = await SrsCore.openInBackground(stageDir.path);
         final SrsDbStore stageStore = await SrsDbStore.open(
           core: stageCore,
           profileUid: store.profileUid,
