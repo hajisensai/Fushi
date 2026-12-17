@@ -106,12 +106,19 @@ void main() {
     // `settings\n.buildCustomFontCss()`，换行不改变绑定关系。
     String flat(String s) => s.replaceAll(RegExp(r'\s+'), '');
     final String src = flat(read('lib/src/reader/reader_content_styles.dart'));
-    expect(src.contains('settings.buildCustomFontCss()'), isTrue);
+    // 正文按本书内容语言建链（字体的语言范围在 resolveChain 里取舍）。
+    expect(
+      src.contains(
+        'settings.buildCustomFontCss(contentLanguage:contentLanguage,)',
+      ),
+      isTrue,
+    );
     final String settings = flat(read('lib/src/reader/reader_settings.dart'));
     // buildCustomFontCss must stay bound to the BODY target (legacy key).
     expect(
       settings.contains(
-        'buildCustomFontCss()=>customFontCssForEntries(customFonts)',
+        'buildCustomFontCss({requiredString?contentLanguage})=>'
+        'customFontCssForEntries(customFonts,',
       ),
       isTrue,
     );

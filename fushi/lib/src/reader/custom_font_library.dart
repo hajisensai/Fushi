@@ -7,6 +7,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/font_download_service.dart';
 import 'package:fushi/src/reader/font_file_health.dart'
     show FontFileRejectedException;
@@ -322,6 +323,19 @@ class CustomFontLibrary {
         }
       }
     });
+  }
+
+  /// 把一行的内容语言范围整体换成 [languages]（[FontLanguageScope.all] = 所有语言）。
+  Future<CustomFontCatalogRow> setLanguages(
+    String id,
+    FontLanguageScope languages,
+  ) async {
+    final List<CustomFontCatalogRow> after = await _mutate((
+      List<CustomFontCatalogRow> rows,
+    ) {
+      _requireRow(rows, id).languages = languages;
+    });
+    return _requireRow(after, id);
   }
 
   /// 把一行挪到目录第 [index] 位（0 起，最终下标）。目录顺序就是各用途的

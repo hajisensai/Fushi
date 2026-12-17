@@ -292,13 +292,7 @@ void main() {
       // 注入侧：与 popup_settings_injection 完全同一条取值 + 同一个 URL 构造器。
       final ReaderSettings injected =
           ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
-      final ({
-        String fontFamily,
-        String fontFaces,
-        List<String> families,
-        List<DictionaryFontFaceSource> faceSources,
-      })
-      css = DictionaryFontCss.build(
+      final DictionaryFontBuild css = DictionaryFontCss.build(
         injected.dictionaryFonts,
         allowedDirectories: <String>[allowed.path],
         fontUrlBuilder: dictionaryFontUrl,

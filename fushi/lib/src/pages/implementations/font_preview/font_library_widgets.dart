@@ -2,12 +2,15 @@ import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/font_preview/font_file_metadata.dart';
 import 'package:fushi/src/reader/font_file_health.dart' show FontFileProblem;
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/pages/implementations/font_preview/font_specimen.dart';
 import 'package:fushi/src/pages/implementations/font_preview/font_target_preview.dart';
 import 'package:fushi/src/reader/font_variation_axes.dart';
 import 'package:fushi/src/reader/reader_settings.dart'
     show FontTarget, isFontTargetAvailableOnPlatform;
 import 'package:fushi/src/settings/settings_kit_core.dart';
+import 'package:fushi/src/utils/components/content_language_picker.dart'
+    show contentLanguageLabelOf, kContentLanguageOptions;
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -111,6 +114,7 @@ class FontLibraryEntryView {
     required this.family,
     required this.state,
     required this.targets,
+    this.languages = FontLanguageScope.all,
     this.path,
     this.metadata,
     this.missingOnSystem = false,
@@ -128,6 +132,9 @@ class FontLibraryEntryView {
   final String? family;
   final FontSpecimenState state;
   final Set<FontTarget> targets;
+
+  /// 内容语言范围（空 = 所有语言）。
+  final FontLanguageScope languages;
   final FontFileMetadata? metadata;
 
   /// 系统字体条目在本机系统字体清单里找不到。
@@ -306,9 +313,16 @@ class FontSpecimenText extends StatelessWidget {
 /// 用途徽标：每个已启用的用途一枚小胶囊（M3E secondaryContainer 色块 / Apple
 /// 强调色淡染）；一个都没有时显示一枚描边的「未使用」。
 class FontUsageBadges extends StatelessWidget {
-  const FontUsageBadges({required this.targets, super.key});
+  const FontUsageBadges({
+    required this.targets,
+    this.languages = FontLanguageScope.all,
+    super.key,
+  });
 
   final Set<FontTarget> targets;
+
+  /// 有语言范围时在用途徽标后多一枚描边的语言徽标（标签逗号分隔）；不限语言不显示。
+  final FontLanguageScope languages;
 
   @override
   Widget build(BuildContext context) {
@@ -371,6 +385,22 @@ class FontUsageBadges extends StatelessWidget {
             icon: fontTargetIcon(target),
             background: background,
             foreground: foreground,
+          ),
+        if (!languages.isAll)
+          FushiTooltip(
+            message: t.font_library_languages_badge_tooltip(
+              languages: languages.tags.map(contentLanguageLabelOf).join(', '),
+            ),
+            child: KeyedSubtree(
+              key: const ValueKey<String>('font-language-badge'),
+              child: pill(
+                text: languages.tags.join(', '),
+                icon: FushiIcons.language,
+                background: Colors.transparent,
+                foreground: foreground,
+                border: FushiRoleColors.of(context).separator,
+              ),
+            ),
           ),
       ],
     );
@@ -483,7 +513,7 @@ class _FontSpecimenCardState extends State<FontSpecimenCard> {
           style: metaStyle,
         ),
         const SizedBox(height: 8),
-        FontUsageBadges(targets: entry.targets),
+        FontUsageBadges(targets: entry.targets, languages: entry.languages),
       ],
     );
 
@@ -572,7 +602,10 @@ class _FontSpecimenCardState extends State<FontSpecimenCard> {
                     style: metaStyle,
                   ),
                   const SizedBox(height: 8),
-                  FontUsageBadges(targets: entry.targets),
+                  FontUsageBadges(
+                    targets: entry.targets,
+                    languages: entry.languages,
+                  ),
                 ],
               ),
             ),
@@ -788,6 +821,7 @@ class FontLibraryDetailPanel extends StatefulWidget {
     required this.onDelete,
     this.axisValues = const <String, double>{},
     this.onAxisValuesChanged,
+    this.onLanguagesChanged,
     this.onMoveUp,
     this.onMoveDown,
     this.chainPosition,
@@ -801,6 +835,10 @@ class FontLibraryDetailPanel extends StatefulWidget {
 
   /// 用户调完一根轴（滑块松手 / 重置 / 切换自动）后回传**整份**新值。
   final ValueChanged<Map<String, double>>? onAxisValuesChanged;
+
+  /// 用户切了一个语言后回传**整份**新范围（[FontLibraryEntryView.languages] 为当前值）；
+  /// null = 不显示「语言」一节。
+  final ValueChanged<FontLanguageScope>? onLanguagesChanged;
 
   final FontLibraryEntryView entry;
   final FontSampleScript script;
@@ -1244,6 +1282,60 @@ class _FontLibraryDetailPanelState extends State<FontLibraryDetailPanel> {
       ],
     );
 
+    // 「语言」：多选内容语言。都不选 = 所有语言（加这项设置前的行为）。选项与书 / 词典的
+    // 内容语言选择器同一份（[kContentLanguageOptions]），范围外另有的标签（同步来的 `fr`
+    // 等）照样列出，免得用户看不见、也取消不掉。
+    final ValueChanged<FontLanguageScope>? onLanguagesChanged =
+        widget.onLanguagesChanged;
+    final List<String> languageOptions = <String>[
+      for (final ({String? tag, String label}) option
+          in kContentLanguageOptions)
+        ?option.tag,
+      for (final String tag in entry.languages.tags)
+        if (!kContentLanguageOptions.any(
+          (({String? tag, String label}) o) => o.tag == tag,
+        ))
+          tag,
+    ];
+    final Widget languages = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: <Widget>[
+            for (final String tag in languageOptions)
+              FushiToggleButton(
+                key: ValueKey<String>('font-detail-language-$tag'),
+                selected: entry.languages.tags.contains(tag),
+                onChanged: onLanguagesChanged == null
+                    ? null
+                    : (bool selected) => onLanguagesChanged(
+                        FontLanguageScope.of(<String>[
+                          for (final String other in entry.languages.tags)
+                            if (other != tag) other,
+                          if (selected) tag,
+                        ]),
+                      ),
+                selectedIcon: const FushiIcon(FushiIcons.check),
+                label: Text(contentLanguageLabelOf(tag)),
+              ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            entry.languages.isAll
+                ? t.font_library_languages_hint_all
+                : t.font_library_languages_hint_scoped,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ],
+    );
+
     final Widget priority = Row(
       children: <Widget>[
         Expanded(
@@ -1287,6 +1379,10 @@ class _FontLibraryDetailPanelState extends State<FontLibraryDetailPanel> {
       specimen,
       _sectionTitle(context, t.font_library_usage_title),
       usage,
+      if (widget.onLanguagesChanged != null) ...<Widget>[
+        _sectionTitle(context, t.font_library_languages_title),
+        languages,
+      ],
       _sectionTitle(context, t.font_library_weights_title),
       weightList,
       // 只有字体真带可调轴时才出现：静态字体、只有字重轴的可变字体都没有这一节。

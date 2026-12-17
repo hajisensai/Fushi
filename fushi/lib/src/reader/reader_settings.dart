@@ -12,6 +12,7 @@ import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
 import 'package:fushi/src/reader/font_file_health.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/font_variation_axes.dart';
 import 'package:fushi/src/reader/highlight_stroke_style.dart';
 import 'package:fushi/src/reader/page_turn_animation.dart';
@@ -1361,7 +1362,14 @@ class ReaderSettings {
       };
 
   /// CSS font-family string and @font-face declarations for the BODY fonts.
-  ReaderFontCss buildCustomFontCss() => customFontCssForEntries(customFonts);
+  ///
+  /// 正文与歌词视图按本书的内容语言 [contentLanguage] 建链：语言范围不含它的字体
+  /// （[FontLanguageScope]）不进链；null = 语言未知，只有不限语言的字体进链。
+  ReaderFontCss buildCustomFontCss({required String? contentLanguage}) =>
+      customFontCssForEntries(
+        customFonts,
+        language: FontChainLanguage.content(contentLanguage),
+      );
 
   /// 四态 `off` / `toggle` / `hidden` / `dimmed`（见 [furiganaMode]）。历史值
   /// 映射：`show`→`off`、`partial`→`toggle`、`toggle`→`toggle`、`hide`→`hidden`；
@@ -1387,11 +1395,13 @@ class ReaderSettings {
     Iterable<Map<String, dynamic>> fonts, {
     Iterable<String> allowedDirectories = const <String>[],
     String Function(String path) fontUrlBuilder = ReaderCustomFontCss.fontUrl,
+    FontChainLanguage language = FontChainLanguage.anyContent,
   }) {
     return ReaderCustomFontCss.build(
       fonts,
       allowedDirectories: allowedDirectories,
       fontUrlBuilder: fontUrlBuilder,
+      language: language,
     );
   }
 
@@ -1534,6 +1544,9 @@ typedef FontChainFace = ({
   /// 文件字面声明的字重（读不出为 null）；系统字体为 null。
   FontFaceWeight? weight,
 
+  /// 这款字体的内容语言范围（[FontLanguageScope]，空 = 所有语言）。
+  FontLanguageScope languages,
+
   /// 原始条目（`{name, path, enabled, axes?}`）。
   Map<String, dynamic> entry,
 });
@@ -1555,10 +1568,16 @@ class ReaderCustomFontCss {
   /// - 只有「显示名相同 + 字体 `name` 表家族相同 + 字重不重叠」的文件才并进同一个家族
   ///   （Klee One Regular + SemiBold 导入后同名），每个文件各一条声明真实字重的
   ///   `@font-face`，浏览器按请求字重挑。
+  /// - [language]：按内容语言建链时，语言范围（[FontLanguageScope]）不含这种内容语言的
+  ///   字体不进链（同时读中日文的用户把中文字体限定给中文，日文书不被它接管）。
+  ///   [FontChainLanguage.anyContent] 不看范围。查词弹窗要一次产出多条分语言规则，用
+  ///   [FontChainLanguage.anyContent] 解析整链、再按 [FontChainFace.languages] 分（见
+  ///   `dictionaryLanguageFontCss`），判据仍是 [FontLanguageScope.admits] 这一份。
   static List<FontChainFace> resolveChain(
     Iterable<Map<String, dynamic>> fonts, {
     Iterable<String> allowedDirectories = const <String>[],
     bool Function(FontFileHealth file)? acceptFile,
+    FontChainLanguage language = FontChainLanguage.anyContent,
   }) {
     final List<String> allowedRoots = allowedDirectories
         .where((String path) => path.isNotEmpty)
@@ -1571,6 +1590,8 @@ class ReaderCustomFontCss {
     final List<_FontWeightGroup> groups = <_FontWeightGroup>[];
     for (final Map<String, dynamic> e in fonts) {
       if (!_isEnabled(e)) continue;
+      final FontLanguageScope languages = FontLanguageScope.ofEntry(e);
+      if (!language.admits(languages)) continue;
       final String? rawName = switch (e['name']) {
         final String v => v,
         _ => null,
@@ -1588,6 +1609,7 @@ class ReaderCustomFontCss {
           firstOfFamily: families.add(family),
           file: null,
           weight: null,
+          languages: languages,
           entry: e,
         ));
         continue;
@@ -1631,6 +1653,7 @@ class ReaderCustomFontCss {
         firstOfFamily: families.add(family),
         file: file,
         weight: weight,
+        languages: languages,
         entry: e,
       ));
     }
@@ -1648,10 +1671,12 @@ class ReaderCustomFontCss {
   static String versionedFontUrl(String url, FontFileHealth file) =>
       '$url${url.contains('?') ? '&' : '?'}v=${file.version}';
 
+  /// [language] 见 [resolveChain]。
   static ReaderFontCss build(
     Iterable<Map<String, dynamic>> fonts, {
     Iterable<String> allowedDirectories = const <String>[],
     String Function(String path) fontUrlBuilder = fontUrl,
+    FontChainLanguage language = FontChainLanguage.anyContent,
   }) {
     final List<String> families = <String>[];
     final List<String> faces = <String>[];
@@ -1661,6 +1686,7 @@ class ReaderCustomFontCss {
     for (final FontChainFace face in resolveChain(
       fonts,
       allowedDirectories: allowedDirectories,
+      language: language,
     )) {
       final String family = cssFontFamilyName(face.family);
       if (face.firstOfFamily) families.add(family);

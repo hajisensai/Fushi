@@ -18,6 +18,7 @@ import 'package:fushi/src/pages/implementations/font_preview/font_target_preview
 import 'package:fushi/src/pages/implementations/font_preview/system_font_browser_page.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/font_download_service.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
@@ -120,6 +121,7 @@ class CustomFontCatalogRow {
     required this.path,
     required Map<FontTarget, bool> targetEnabled,
     Map<String, double> axes = const <String, double>{},
+    this.languages = FontLanguageScope.all,
   }) : targetEnabled = Map<FontTarget, bool>.of(targetEnabled),
        axes = Map<String, double>.of(axes);
 
@@ -131,6 +133,10 @@ class CustomFontCatalogRow {
   /// 这款字体手动设定的可变轴值（[FontCatalogEntry.axes]）。行 ↔ 目录状态互转时
   /// 原样带着走，否则改一次用途开关就会把轴设置冲掉。
   final Map<String, double> axes;
+
+  /// 这款字体的内容语言范围（[FontCatalogEntry.languages]）；与 [axes] 一样行 ↔ 目录
+  /// 状态互转时原样带着走。
+  FontLanguageScope languages;
 
   bool get isFile => path != null;
 
@@ -157,6 +163,7 @@ List<CustomFontCatalogRow> customFontCatalogRowsFromState(
             path: font.path,
             targetEnabled: <FontTarget, bool>{},
             axes: font.axes,
+            languages: font.languages,
           ),
       };
 
@@ -213,6 +220,7 @@ FontCatalogState customFontCatalogStateFromRows(
         name: row.name,
         path: row.path,
         axes: Map<String, double>.unmodifiable(row.axes),
+        languages: row.languages,
       ),
     );
     for (final FontTarget target in FontTarget.values) {
@@ -1170,6 +1178,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         state: _specimenStateFor(row),
         // 与用途开关同一判据：键在即挂上（值是历史的 enabled 标记）。
         targets: row.targets,
+        languages: row.languages,
         metadata: _metadata[row.identity],
         missingOnSystem: _missingOnSystem(row),
         // native 分层窗只吃裸 sfnt；WOFF/WOFF2 勾了游戏用途下游会静默跳过，
@@ -1309,6 +1318,13 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
     _save();
   }
 
+  /// 详情面板改了内容语言范围：整份换掉并落盘（活着的阅读器 / 查词弹窗随
+  /// `persistCustomFontState` 的刷新按新范围重建字体链）。
+  void _setLanguages(int index, FontLanguageScope languages) {
+    setState(() => _fonts[index].languages = languages);
+    _save();
+  }
+
   void _toggleTarget(int index, FontTarget target) {
     setState(() {
       final CustomFontCatalogRow entry = _fonts[index];
@@ -1443,6 +1459,10 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
       onAxisValuesChanged: (Map<String, double> axes) {
         final int at = _indexOfIdentity(row.identity);
         if (at >= 0) _setAxes(at, axes);
+      },
+      onLanguagesChanged: (FontLanguageScope languages) {
+        final int at = _indexOfIdentity(row.identity);
+        if (at >= 0) _setLanguages(at, languages);
       },
       onToggleTarget: (FontTarget target) {
         final int at = _indexOfIdentity(row.identity);

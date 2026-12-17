@@ -363,13 +363,7 @@ ExtensionDictionaryFont _extensionDictionaryFontFrom(
   final String cacheKey = '${inputs.fingerprint}|${defaultTargetPlatform.name}';
   final _ExtensionDictionaryFont? cached = _extensionDictionaryFontMemo;
   if (cached != null && cached.key == cacheKey) return cached.value;
-  final ({
-    String fontFamily,
-    String fontFaces,
-    List<String> families,
-    List<DictionaryFontFaceSource> faceSources,
-  })
-  css = DictionaryFontCss.build(
+  final DictionaryFontBuild css = DictionaryFontCss.build(
     inputs.fonts,
     allowedDirectories: inputs.allowedDirectories,
     fontUrlBuilder: extensionDictionaryFontUrl,
@@ -386,6 +380,7 @@ ExtensionDictionaryFont _extensionDictionaryFontFrom(
     ],
     css: dictionaryLanguageFontCss(
       customFamilies: css.families,
+      familyLanguages: css.familyLanguages,
       dictionaries: inputs.dictionaryLanguages,
       platform: defaultTargetPlatform,
       defaultLanguage: inputs.defaultContentLanguage,
@@ -458,13 +453,7 @@ _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
     return (cacheKey: cacheKey, cacheToken: slot.token, js: slot.value);
   }
   final int inlineFailuresBefore = DictionaryFontCss.inlineFailureCount;
-  final ({
-    String fontFamily,
-    String fontFaces,
-    List<String> families,
-    List<DictionaryFontFaceSource> faceSources,
-  })
-  css = DictionaryFontCss.build(
+  final DictionaryFontBuild css = DictionaryFontCss.build(
     fonts,
     allowedDirectories: allowedDirectories,
     fontUrlBuilder: fontUrlBuilder,
@@ -476,6 +465,7 @@ _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
   // 词条渲染成中文字形）。这与「用户是否配了自定义字体」无关。
   final String languageCss = dictionaryLanguageFontCss(
     customFamilies: css.families,
+    familyLanguages: css.familyLanguages,
     dictionaries: dictionaryLanguages,
     platform: defaultTargetPlatform,
     defaultLanguage: defaultContentLanguage,
@@ -483,13 +473,7 @@ _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
   );
   // 界面文案节点的字体（软件界面字体链）：@font-face 并进同一个 <style>，规则排在语言
   // 分流之后（同特异性靠后写胜出）。
-  final ({
-    String fontFamily,
-    String fontFaces,
-    List<String> families,
-    List<DictionaryFontFaceSource> faceSources,
-  })
-  uiCss = DictionaryFontCss.build(
+  final DictionaryFontBuild uiCss = DictionaryFontCss.build(
     inputs.uiFonts,
     allowedDirectories: allowedDirectories,
     fontUrlBuilder: fontUrlBuilder,

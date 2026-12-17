@@ -22,6 +22,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/srs/srs_card_origin.dart';
 import 'package:fushi/src/reader/font_file_health.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
@@ -885,5 +886,43 @@ void main() {
         });
       }
     }
+  });
+
+  test('卡面分语言变量按字体的语言范围取舍（中文字体不进日文变量）', () {
+    final String css = _css(
+      const SrsCardAppearance(),
+      fonts: <Map<String, dynamic>>[
+        <String, dynamic>{
+          'name': 'Noto Serif SC',
+          kFontLanguagesKey: <String>['zh'],
+        },
+        <String, dynamic>{
+          'name': 'Klee One',
+          kFontLanguagesKey: <String>['ja'],
+        },
+        <String, dynamic>{'name': 'Inter'},
+      ],
+    );
+    expect(
+      css,
+      contains('--fushi-srs-font-ja:"Klee One", "Inter", "Hiragino Sans"'),
+    );
+    expect(
+      css,
+      contains('--fushi-srs-font-zh:"Noto Serif SC", "Inter", "PingFang SC"'),
+    );
+    expect(
+      css,
+      contains(
+        '--fushi-srs-font-zh-hant:"Noto Serif SC", "Inter", "PingFang SC"',
+      ),
+    );
+    // 界面文字跟显示语言，不看范围。
+    expect(
+      css,
+      contains(
+        '--fushi-srs-font-ui:"Noto Serif SC", "Klee One", "Inter", system-ui',
+      ),
+    );
   });
 }
