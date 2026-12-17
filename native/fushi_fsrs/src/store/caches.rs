@@ -2623,8 +2623,8 @@ mod tests {
     use std::collections::{BTreeSet, HashMap, HashSet};
 
     use super::{
-        CacheConfig, Dirty, Projection, StatsProbe, explain_stat_groups, ordered_stat_groups,
-        rebuild, rebuild_probed, refresh,
+        CacheConfig, Dirty, Projection, StatsProbe, add_descendants, explain_stat_groups,
+        ordered_stat_groups, rebuild, rebuild_probed, refresh,
     };
     use crate::store::sync2::in_savepoint;
     use crate::store::sync2::tests::{Device, P, deck_entity, edit, review};
@@ -2740,6 +2740,36 @@ mod tests {
             ordered_stat_groups(&ids, &HashSet::new(), &descendants, Some(&canon));
         assert_eq!(order, ["B"]);
         assert_eq!(groups["B"], ["B", "A", "C"]);
+    }
+
+    /// BUG-6222：血统截短（[crate::registers::LINEAGE_MAX]）的长链，前段的卡看不到链尾，后代表里也没有可见卡，但不是
+    /// 环：归自己（之前取后代里 ID 最小的那张，那张自己又归更下游的卡，归属卡同时进两个组、日志被投影两次）。看得到链尾
+    /// 的那段照常归链尾；每张卡恰好进一个组。
+    #[test]
+    fn truncated_lineage_owns_itself() {
+        use crate::registers::LINEAGE_MAX;
+        let cut = 44;
+        let n = LINEAGE_MAX + cut;
+        let ids: Vec<String> = (0..n).map(|i| format!("c{i:04}")).collect();
+        // c(k) 继承 c(k-1)：血统是自己在前、再往前数，最多 LINEAGE_MAX 张（registers.rs `cards_group`）。
+        let mut descendants: HashMap<String, BTreeSet<String>> = HashMap::new();
+        for k in 0..n {
+            let lineage: Vec<String> = (0..=k)
+                .rev()
+                .take(LINEAGE_MAX)
+                .map(|i| ids[i].clone())
+                .collect();
+            add_descendants(&ids[k], lineage, &mut descendants);
+        }
+        let (order, groups) = ordered_stat_groups(&ids, &HashSet::new(), &descendants, None);
+        let tail = &ids[n - 1];
+        for id in &ids[..cut] {
+            assert_eq!(groups[id], [id.clone()], "{id} 的后代表截短：归自己");
+        }
+        assert_eq!(groups[tail][0], *tail);
+        assert_eq!(groups[tail].len(), n - cut);
+        assert_eq!(order.len(), cut + 1);
+        assert_eq!(groups.values().map(Vec::len).sum::<usize>(), n);
     }
 
     #[test]

@@ -4,5 +4,8 @@
   - 根因在修前的 `native/fushi_fsrs/src/store/caches.rs:1843`。真后代表不含自身，没有可见后代也没有链尾时，环中两张卡会互选为归属卡。分组预插归属卡，随后又把它放入对方的组，导致同一日志进入两个组。跨组去重按日志 ID 删落选副本，赢家也被删掉。
   - 同文件 `:1823` 用原始 ID 排并列候选。协议 3 重建用带盐 ID，新代用规范 ID，先选归属再改写 ID 为时已晚。
 - **[x] ① 已修复** — 终端环含自身在内选共同代表，分组只在遍历源卡时加入一次。迁移重建、测试对拍及诊断都在并列时用同一份规范 ID 映射排序，原日志重放与逐行核对照旧。未改持久化格式，不跳过任何差异。
-- **[x] ② 已加自动化测试** — `hidden_history_cycle_keeps_each_anki_log_once` 重建五条日志并核查去重探针，`migration_orders_ambiguous_owners_by_canonical_id` 覆盖可见分叉和无可见卡的环，`cyclic_history_with_reversed_owner_order_migrates` 构造带盐和规范顺序相反的两张卡，检查真实迁移提交、统计行数和归属。
+  - 行为变化一（环）：没有可见后代也没有链尾时，只在「没有出边的环」上的卡里（含自身）选代表，环上每张卡归同一张。
+  - 行为变化二（截短）：血统遍历最多 `registers::LINEAGE_MAX`（256）张，长于它的链前段的卡看不到链尾，后代表里又没有可见卡和环。修前归后代里 ID 最小的 `min(d)`，那张自己又归更下游的卡，归属卡同时进两个组、日志重复投影并在去重时连赢家一起删掉；修后这类卡归自己。
+  - 新代缓存层 `CACHE_RULES` 10 → 11（`native/fushi_fsrs/src/store/gen4/cache.rs`）：按 10 物化的库里这两类分量的统计行是缺的，开库时走就地升级 `InPlaceStep::StatOwners`，只重算链接图里含有向环或卡数超过 `LINEAGE_MAX` 的连通分量（`stat_owner_suspects`，按键算链接、只多不漏），不整层重建。
+- **[x] ② 已加自动化测试** — `hidden_history_cycle_keeps_each_anki_log_once` 重建五条日志并核查去重探针，`migration_orders_ambiguous_owners_by_canonical_id` 覆盖可见分叉和无可见卡的环，`cyclic_history_with_reversed_owner_order_migrates` 构造带盐和规范顺序相反的两张卡，检查真实迁移提交、统计行数和归属。`truncated_lineage_owns_itself` 钉截短长链的归属；`stat_owner_suspects_are_cyclic_or_possibly_truncated_components` 钉就地升级挑哪些分量；`history_cycle_stats_are_recomputed_in_place_from_rules_10` 造按 10 物化、环上统计行缺失的新代库，开库就地升级补回，结果与整层重建逐行相同。
 - **备注**：未取得用户原库。Windows 报告 aC5NqPq09y / _ymj6Tnjbw / 5dAEmEIfcD 还包含卡片调度列和另两个 profile 的单侧卡行差异，不能据此认定全部解决。旧报告中的 closures 变化只作诊断，不参与判定。

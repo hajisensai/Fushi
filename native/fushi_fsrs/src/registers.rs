@@ -42,6 +42,10 @@ const KEY_DELETED: &str = "deleted";
 pub(crate) const SYNTHETIC_WRITER_PREFIX: &str = "sync2:";
 const HISTORY_FROM: &str = "historyFrom/";
 
+/// 卡片血统（自己在前、再按广度优先列出前身）最多列多少张（[cards_group]）。超出的前身不进血统，统计归属
+/// （`store/caches.rs` `stat_groups`）看到的后代表也随之截短；`store/gen4/cache.rs` 的就地升级按它判哪些分量可能截短。
+pub(crate) const LINEAGE_MAX: usize = 256;
+
 // ---------------------------------------------------------------- 因果上下文
 
 /// dotted version vector（causal_context.dart）：连续前缀 vv + 额外 dot 集合 cloud。只读：这里只判
@@ -1240,7 +1244,7 @@ fn cards_group(
         let mut queue: std::collections::VecDeque<(&str, usize)> =
             std::collections::VecDeque::from([(card.as_str(), 0)]);
         while let Some((id, depth)) = queue.pop_front() {
-            if lineage.len() >= 256 {
+            if lineage.len() >= LINEAGE_MAX {
                 break;
             }
             lineage.push(id);
