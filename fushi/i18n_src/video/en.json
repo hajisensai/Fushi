@@ -1241,6 +1241,8 @@
   "video_stats_time_to_finish": "Time to finish",
   "video_stats_title": "Video stats",
   "video_stats_video_total": "This video total",
+  "video_stream_interrupted_failed": "Playback stopped: the connection to the server keeps dropping at this point",
+  "video_stream_interrupted_resumed": "Connection dropped, resumed from where it stopped",
   "video_stream_protocol_unsupported_apple": "This stream protocol (rtsps / rtmps / rtmpe) isn't supported on iOS or macOS yet.",
   "video_strm_file_unreadable": "Couldn't read the .strm file.",
   "video_strm_target_local": "This .strm file points to a local file path, which isn't supported. Put the video file in a source library directly.",

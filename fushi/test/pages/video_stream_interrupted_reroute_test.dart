@@ -1,7 +1,8 @@
 // 播放途中断流（PR #4007，拍板台 design-media-server-failover-transport）的页面级
 // 接线：EOF 远在片尾之前时，播放页问一次线路故障转移器；换到新线路就收尾旧会话
-// （释放流 → 上报停止）并按 EOF 位置重新取流；换不了按「播完」处理；等待期间换了集
-// 就什么都不做。故障转移器本身的探测 / 写回见 test/sync/media_server_route_failover_test.dart。
+// （释放流 → 上报停止）并按 EOF 位置重新取流；换不了就在当前线路按断点续播（流断了
+// 不是播完，绝不弹自动连播，BUG-6229）；同一处续播后没往前播就又断才停在失败态；
+// 等待期间换了集就什么都不做。故障转移器本身的探测 / 写回见 test/sync/media_server_route_failover_test.dart。
 import 'dart:async';
 import 'dart:io';
 
@@ -226,7 +227,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('流断了但没有别的可达线路：按播完处理（上报停止），不释放、不重新取流', (
+  testWidgets('流断了但没有别的可达线路：在当前线路按断点续播，不当播完、不弹下一集（BUG-6229）', (
     WidgetTester tester,
   ) async {
     final (VideoFushiTestHooks hooks, _FailoverRemoteClient client) =
@@ -238,14 +239,79 @@ void main() {
     );
     await driveUntil(tester, () => client.failoverPending);
     client.completeFailover(false);
-    await driveUntil(
-      tester,
-      () => client.events.contains('stop:ep-a@$interruptedAtMs'),
-    );
+    await driveUntil(tester, () => client.streamRequests('ep-a') == 2);
     expect(client.events, <String>[
       'stream:ep-a',
+      'release:ep-a',
       'stop:ep-a@$interruptedAtMs',
+      'stream:ep-a',
     ]);
+    expect(hooks.debugAutoAdvanceCountdownSeconds, isNull);
+    expect(hooks.debugLoadFailed, isFalse);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('续播后没往前播就又在同一处断：停在失败态，不再续播、不弹下一集（BUG-6229）', (
+    WidgetTester tester,
+  ) async {
+    final (VideoFushiTestHooks hooks, _FailoverRemoteClient client) =
+        await openRemote(tester);
+
+    hooks.debugHandlePlaybackEnded(
+      positionMs: interruptedAtMs,
+      durationMs: durationMs,
+    );
+    await driveUntil(tester, () => client.failoverPending);
+    client.completeFailover(false);
+    await driveUntil(tester, () => client.streamRequests('ep-a') == 2);
+
+    // 续播起点之后只播了 2 秒又断：这个位置续不上。
+    const int againAtMs = interruptedAtMs + 2000;
+    hooks.debugHandlePlaybackEnded(
+      positionMs: againAtMs,
+      durationMs: durationMs,
+    );
+    await driveUntil(tester, () => client.failoverPending);
+    client.completeFailover(false);
+    // 停止上报不等（unawaited）、失败态同步落：终态是两者都到了。
+    await driveUntil(
+      tester,
+      () =>
+          hooks.debugLoadFailed &&
+          client.events.contains('stop:ep-a@$againAtMs'),
+    );
+    expect(client.events.last, 'stop:ep-a@$againAtMs');
+    expect(client.streamRequests('ep-a'), 2);
+    expect(hooks.debugLoadFailureReason, t.video_stream_interrupted_failed);
+    expect(hooks.debugAutoAdvanceCountdownSeconds, isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('续播后往前播了一段又断：再续播一次', (WidgetTester tester) async {
+    final (VideoFushiTestHooks hooks, _FailoverRemoteClient client) =
+        await openRemote(tester);
+
+    hooks.debugHandlePlaybackEnded(
+      positionMs: interruptedAtMs,
+      durationMs: durationMs,
+    );
+    await driveUntil(tester, () => client.failoverPending);
+    client.completeFailover(false);
+    await driveUntil(tester, () => client.streamRequests('ep-a') == 2);
+
+    const int laterMs = interruptedAtMs + 120000;
+    hooks.debugHandlePlaybackEnded(positionMs: laterMs, durationMs: durationMs);
+    await driveUntil(tester, () => client.failoverPending);
+    client.completeFailover(false);
+    await driveUntil(tester, () => client.streamRequests('ep-a') == 3);
+    expect(client.events.sublist(client.events.length - 3), <String>[
+      'release:ep-a',
+      'stop:ep-a@$laterMs',
+      'stream:ep-a',
+    ]);
+    expect(hooks.debugLoadFailed, isFalse);
 
     await tester.pumpWidget(const SizedBox.shrink());
   });

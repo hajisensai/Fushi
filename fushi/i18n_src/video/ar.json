@@ -1241,6 +1241,8 @@
   "video_stats_time_to_finish": "الوقت حتى الانتهاء",
   "video_stats_title": "إحصاءات الفيديو",
   "video_stats_video_total": "إجمالي هذا الفيديو",
+  "video_stream_interrupted_failed": "Playback stopped: the connection to the server keeps dropping at this point",
+  "video_stream_interrupted_resumed": "Connection dropped, resumed from where it stopped",
   "video_stream_protocol_unsupported_apple": "بروتوكول البث هذا (rtsps / rtmps / rtmpe) غير مدعوم على iOS أو macOS بعد.",
   "video_strm_file_unreadable": "تعذّرت قراءة ملف .strm.",
   "video_strm_target_local": "يشير ملف .strm هذا إلى مسار ملف محلي، وهذا غير مدعوم. ضع ملف الفيديو في مكتبة مصدر مباشرة.",

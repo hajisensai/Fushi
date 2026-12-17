@@ -1241,6 +1241,8 @@
   "video_stats_time_to_finish": "Tijd tot het einde",
   "video_stats_title": "Videostatistieken",
   "video_stats_video_total": "Totaal voor deze video",
+  "video_stream_interrupted_failed": "Playback stopped: the connection to the server keeps dropping at this point",
+  "video_stream_interrupted_resumed": "Connection dropped, resumed from where it stopped",
   "video_stream_protocol_unsupported_apple": "Dit streamprotocol (rtsps / rtmps / rtmpe) wordt op iOS of macOS nog niet ondersteund.",
   "video_strm_file_unreadable": "Kon het .strm-bestand niet lezen.",
   "video_strm_target_local": "Dit .strm-bestand verwijst naar een lokaal bestandspad, wat niet wordt ondersteund. Zet het videobestand rechtstreeks in een bronbibliotheek.",
