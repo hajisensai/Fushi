@@ -126,8 +126,8 @@ import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_route_failover.dart'
     show
         isInterruptedStreamEnd,
-        kInterruptedStreamResumeMinProgressMs,
-        shouldResumeInterruptedStream;
+        kInterruptedStreamReconnectMinProgressMs,
+        shouldReconnectInterruptedStream;
 import 'package:fushi_engine/media/video/media_server/media_server_route_failover.dart'
     show MediaServerStreamInterrupted;
 import 'package:fushi/src/media/video/media_server/media_server_library.dart';
@@ -3874,8 +3874,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   bool _streamRouteFailoverInFlight = false;
 
   /// 上一次断流续播（[_recoverInterruptedStream]）续的是哪一集、从哪续的：同一集
-  /// 从那之后没往前播出 [kInterruptedStreamResumeMinProgressMs] 就又断，就不再续播。
-  ({EpisodeProgressKey key, int positionMs})? _interruptedStreamResume;
+  /// 从那之后没往前播出 [kInterruptedStreamReconnectMinProgressMs] 就又断，就不再续播。
+  ({EpisodeProgressKey key, int positionMs})? _interruptedStreamReconnect;
 
   /// 本地换集（pushReplacement / 接管全屏路由）在飞标志，见 [_switchEpisode]。
   bool _localEpisodeSwitchInFlight = false;

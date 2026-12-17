@@ -274,9 +274,15 @@ void main() {
     );
     await driveUntil(tester, () => client.failoverPending);
     client.completeFailover(false);
-    await driveUntil(tester, () => hooks.debugLoadFailed);
-    expect(client.streamRequests('ep-a'), 2);
+    // 停止上报不等（unawaited）、失败态同步落：终态是两者都到了。
+    await driveUntil(
+      tester,
+      () =>
+          hooks.debugLoadFailed &&
+          client.events.contains('stop:ep-a@$againAtMs'),
+    );
     expect(client.events.last, 'stop:ep-a@$againAtMs');
+    expect(client.streamRequests('ep-a'), 2);
     expect(hooks.debugLoadFailureReason, t.video_stream_interrupted_failed);
     expect(hooks.debugAutoAdvanceCountdownSeconds, isNull);
 

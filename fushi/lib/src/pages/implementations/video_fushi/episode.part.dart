@@ -78,8 +78,8 @@ extension _VideoEpisode on _VideoFushiPageState {
   /// 新线路时，与换档同一条路收尾旧会话、按 [positionMs] 重新取流（取流地址带新
   /// host），弹「已换线路」OSD；换不了 / 没有 [failover] 时在当前线路上同样按
   /// [positionMs] 续播（HTTP 连接掉了，重新取流就能接着播）。同一集上一次续播之后没
-  /// 往前播出 [kInterruptedStreamResumeMinProgressMs] 就又断
-  /// （[shouldResumeInterruptedStream]），说明这里续不上：上报停止（断点落在
+  /// 往前播出 [kInterruptedStreamReconnectMinProgressMs] 就又断
+  /// （[shouldReconnectInterruptedStream]），说明这里续不上：上报停止（断点落在
   /// [positionMs]）并停在失败态，用户可重试或返回——不当作播完，不弹自动连播。整程
   /// 绑定发起时的那一程（[_reloadRemoteEpisode]）：问线路、停止上报、重新取流任一
   /// 等待期间用户换了集（那一程被取代）或退出页面，就什么都不做（HBK-AUDIT-005）。
@@ -102,10 +102,10 @@ extension _VideoEpisode on _VideoFushiPageState {
     }
     final EpisodeProgressKey key = session.identity.progressKey;
     final ({EpisodeProgressKey key, int positionMs})? last =
-        _interruptedStreamResume;
+        _interruptedStreamReconnect;
     if (!switched &&
-        !shouldResumeInterruptedStream(
-          lastResumeAtMs: last != null && last.key == key
+        !shouldReconnectInterruptedStream(
+          lastReconnectAtMs: last != null && last.key == key
               ? last.positionMs
               : null,
           positionMs: positionMs,
@@ -119,7 +119,7 @@ extension _VideoEpisode on _VideoFushiPageState {
       });
       return;
     }
-    _interruptedStreamResume = (key: key, positionMs: positionMs);
+    _interruptedStreamReconnect = (key: key, positionMs: positionMs);
     if (!await _reloadRemoteEpisode(session, positionMs: positionMs)) {
       return;
     }
