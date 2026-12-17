@@ -352,6 +352,7 @@
   "anki_reposition_source_field_hint": "直接讀映射為 {frequency-harmonic-rank} 的字段（Lapis 的 FreqSort），不查詞典。",
   "anki_reposition_srs_order_hint": "複習牌組的「新卡順序」設為「按位置」時重排才生效；設為「按詞頻」時直接按卡上存的詞頻名次出卡。",
   "anki_reposition_summary": "新卡 $total 張：$ranked 張有詞頻，$unranked 張無詞頻（保持在末尾）。將改變 $changed 張的位置。",
+  "anki_reposition_sync_warning": "重排前先在每台裝置上同步 Anki。重排會刷新這些卡的修改時間；如果別的裝置上有還沒同步過來的學習進度，下次同步時會被這裡的「新卡」狀態覆蓋。",
   "anki_reposition_title": "按詞頻重排新卡",
   "anki_reposition_unchanged": "卡片已經是這個順序。",
   "anki_reposition_undo": "撤銷上次重排",

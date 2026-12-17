@@ -352,6 +352,7 @@
   "anki_reposition_source_field_hint": "Liest das Feld, das {frequency-harmonic-rank} zugeordnet ist (FreqSort in Lapis); keine Wörterbuchsuche.",
   "anki_reposition_srs_order_hint": "Positionen wirken nur, wenn die Reihenfolge neuer Karten im Wiederholungsstapel auf „Nach Position“ steht; „Nach Häufigkeit“ verwendet stattdessen den gespeicherten Häufigkeitsrang jeder Karte.",
   "anki_reposition_summary": "$total neue Karten: $ranked mit Frequenz, $unranked ohne (bleiben am Ende). $changed Positionen ändern sich.",
+  "anki_reposition_sync_warning": "Sync Anki on every device before repositioning. Repositioning updates these cards' modification time; if another device has study progress that hasn't synced here yet, the next sync will overwrite it with this device's \"new card\" state.",
   "anki_reposition_title": "Neue Karten nach Frequenz ordnen",
   "anki_reposition_unchanged": "Die Karten haben bereits diese Reihenfolge.",
   "anki_reposition_undo": "Letzte Neuordnung rückgängig machen",

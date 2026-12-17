@@ -352,6 +352,7 @@
   "anki_reposition_source_field_hint": "{frequency-harmonic-rank} にマップされたフィールド（Lapis の FreqSort）を直接読み取ります。辞書は検索しません。",
   "anki_reposition_srs_order_hint": "位置が反映されるのは、復習デッキの新規カードの順序が「位置順」のときだけです。「頻度順」では各カードに保存された頻度順位が使われます。",
   "anki_reposition_summary": "新規カード $total 枚：頻度あり $ranked 枚、頻度なし $unranked 枚（末尾に維持）。$changed 枚の位置が変わります。",
+  "anki_reposition_sync_warning": "並べ替えの前に、すべての端末で Anki を同期してください。並べ替えるとこれらのカードの更新日時が変わるため、他の端末にまだ同期されていない学習状況があると、次の同期でこの端末の「新規カード」の状態に上書きされます。",
   "anki_reposition_title": "頻度順に新規カードを並べ替え",
   "anki_reposition_unchanged": "カードはすでにこの順序です。",
   "anki_reposition_undo": "前回の並べ替えを元に戻す",
