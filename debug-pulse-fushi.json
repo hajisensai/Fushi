@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-17T06:17:51Z",
+ "generatedAt": "2026-12-17T06:34:07Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "d87a9962a94afa17f06f1955cde2b0f1e2689bc0",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "e97de60f9dfdf99ef7a65fafc7de7af74ee8d3e6",
    "unknown": false,
-   "publishedAt": "2026-12-17T06:09:17Z",
+   "publishedAt": "2026-12-17T06:33:54Z",
    "testflight": true,
    "baseSeq": 37851,
    "prs": [
@@ -27,8 +27,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49955091248"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -139,47 +138,6 @@
      "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806288"
     }
    }
-  },
-  {
-   "seq": 37772,
-   "version": "3.4.2",
-   "sha": "0fd0e2631eaefff19ce7532653914ebcf2324b5e",
-   "unknown": false,
-   "publishedAt": "2026-12-16T13:28:18Z",
-   "testflight": false,
-   "baseSeq": 37766,
-   "prs": [
-    5304,
-    5286
-   ],
-   "direct": [
-    {
-     "sha": "d7b5f5295963eb279317113db570a385ea0a6fc8",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "50ce2447c56f0be145a13576589ee7cc41447cc5",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on cedb9fb6d [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756753888"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756753888"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756753888"
-    }
-   }
   }
  ],
  "pending": {
@@ -213,11 +171,11 @@
     "url": "https://github.com/hajisensai/Fushi/actions/runs/49980338924"
    },
    "macos": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/49980338924"
    },
    "ios": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/49980338924"
    }
   }
@@ -232,15 +190,6 @@
    "deletions": 91,
    "labels": []
   },
-  "5286": {
-   "number": 5286,
-   "title": "feat(theme): 其余 4 处封面取色并到 Rust 取色，禁用 ColorScheme.fromImageProvider",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-16T02:22:28Z",
-   "additions": 102,
-   "deletions": 50,
-   "labels": []
-  },
   "5287": {
    "number": 5287,
    "title": "ci: 让应用验证与包测试并行，减少无关原生构建和金图测试",
@@ -248,15 +197,6 @@
    "mergedAt": "2026-12-16T17:16:00Z",
    "additions": 2253,
    "deletions": 481,
-   "labels": []
-  },
-  "5304": {
-   "number": 5304,
-   "title": "chore(android): 整套删除已停用的无障碍查词服务",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-16T08:46:56Z",
-   "additions": 3,
-   "deletions": 110,
    "labels": []
   },
   "5308": {
