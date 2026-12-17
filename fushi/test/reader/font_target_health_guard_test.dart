@@ -199,4 +199,27 @@ void main() {
       });
     }
   }
+
+  // 判定在后台变了（WOFF / WOFF2 完整解码、引擎拒收）之后，已经下发进 WebView 的字体
+  // CSS 也要跟着换：唯一信号是 FontFileHealth.revision。阅读器正文样式表监听它重下发；
+  // 词典弹窗字体 CSS 的 memo 把它并进键。
+  test('WebView 字体 CSS 的产出方跟着 FontFileHealth.revision 重建', () {
+    final String reader = File(
+      'lib/src/pages/implementations/reader_fushi_page.dart',
+    ).readAsStringSync();
+    expect(
+      reader,
+      contains('listenTo(FontFileHealth.revision, _onFontFileHealthChanged)'),
+    );
+    expect(
+      reader,
+      contains(
+        'void _onFontFileHealthChanged() => unawaited(_applyStylesLive());',
+      ),
+    );
+    expect(
+      File('lib/src/reader/dictionary_font_css.dart').readAsStringSync(),
+      contains('FontFileHealth.revision.value'),
+    );
+  });
 }

@@ -35,6 +35,7 @@ import 'package:fushi_engine/utils/net/bounded_read.dart'
     show BodyTooLargeException;
 import 'package:fushi/src/sync/browser_extension_test_page.dart'
     show kBrowserExtensionTestPagePath;
+import 'package:fushi/src/reader/custom_font_file_serving.dart';
 import 'package:fushi/src/sync/extension_font_api.dart';
 import 'package:fushi/src/sync/extension_profile_api.dart';
 import 'package:fushi/src/sync/fushi_api_access_policy.dart';
@@ -834,18 +835,24 @@ class FushiApiServer {
         ? await api.findDictionaryFont(id)
         : await api.findFont(id);
     if (font == null) return shelf.Response.notFound('Not found');
-    final File file = File(font.path);
-    if (!await file.exists()) return shelf.Response.notFound('Not found');
-    final int length = await file.length();
-    return shelf.Response.ok(
-      headOnly ? null : file.openRead(),
-      headers: <String, String>{
-        'Content-Type': ExtensionFontEntry.contentTypeForExt(font.ext),
-        'Content-Length': '$length',
-        'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'private, max-age=86400',
-      },
-    );
+    // 白名单是上面的目录 id / 词典字体解析；判定、读取、MIME 与响应头和 app 内三个
+    // WebView 字体拦截器同一份（custom_font_file_serving）。
+    switch (await readCustomFontFile(font.path)) {
+      case CustomFontFileRefused():
+        return shelf.Response.notFound('Not found');
+      case final CustomFontFileServed served:
+        return shelf.Response.ok(
+          headOnly ? null : served.bytes,
+          headers: <String, String>{
+            ...customFontResponseHeaders(
+              served,
+              requestedVersion: request.url.queryParameters['v'],
+            ),
+            'Content-Type': served.mimeType,
+            'Content-Length': '${served.bytes.length}',
+          },
+        );
+    }
   }
 
   /// body `{name}`：下载推荐表里的字体进 app 字体目录（已装则直接回已有条目）。

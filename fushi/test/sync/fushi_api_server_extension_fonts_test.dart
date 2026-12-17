@@ -10,10 +10,13 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi/src/sync/extension_font_api.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart';
 import 'package:fushi/src/sync/yomitan_tokenize_adapter.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/test_sfnt.dart';
 
 class _FakeLookup implements FushiRemoteLookupService {
   @override
@@ -118,13 +121,8 @@ Future<List<int>> _collectBytes(HttpClientResponse resp) async {
 
 void main() {
   const Tokenizer tok = _noopTokenize;
-  final Uint8List ttfBytes = Uint8List.fromList(<int>[
-    0x00,
-    0x01,
-    0x00,
-    0x00,
-    ...List<int>.filled(32, 0x42),
-  ]);
+  // 结构合法的 TrueType：端点与 app 内字体拦截器同一份供给判定（FontFileHealth）。
+  final Uint8List ttfBytes = buildTestSfnt();
 
   late Directory tmp;
   late _FakeFontApi api;
@@ -253,8 +251,37 @@ void main() {
       expect(resp.headers.value('content-type'), 'font/ttf');
       expect(resp.headers.value('content-length'), '${ttfBytes.length}');
       expect(resp.headers.value('access-control-allow-origin'), '*');
-      expect(resp.headers.value('cache-control'), 'private, max-age=86400');
+      // 按目录 id 取的 URL 不带内容版本：不能长缓存。
+      expect(resp.headers.value('cache-control'), 'private, no-cache');
       expect(await _collectBytes(resp), ttfBytes);
+    });
+
+    test('坏字体（魔数对、表坏）→ 404，不交给浏览器', () async {
+      await startServer();
+      final File broken = File(p.join(tmp.path, 'broken.ttf'))
+        ..writeAsBytesSync(<int>[
+          0x00,
+          0x01,
+          0x00,
+          0x00,
+          ...List<int>.filled(64, 0),
+        ]);
+      api.fonts.add(
+        ExtensionFontEntry(
+          id: 'font_broken',
+          name: 'Broken',
+          family: 'Broken',
+          ext: 'ttf',
+          path: broken.path,
+        ),
+      );
+      expect(
+        (await _request(
+          'GET',
+          'http://127.0.0.1:${server.port}/api/extension/fonts/file?id=font_broken&token=k123',
+        )).statusCode,
+        404,
+      );
     });
 
     test('HEAD 只回头不回体，Content-Length 仍是文件长度', () async {
@@ -349,7 +376,21 @@ void main() {
       expect(ok.statusCode, 200);
       expect(ok.headers.value('content-type'), 'font/ttf');
       expect(ok.headers.value('access-control-allow-origin'), '*');
+      // 带的版本不是这份文件的：不长缓存。
+      expect(ok.headers.value('cache-control'), 'private, no-cache');
       expect(await _collectBytes(ok), ttfBytes);
+      // 带对内容版本（与 app 内字体 URL 同一个 `v=`）：长缓存。
+      final String version = FontFileHealth.of(api.fonts.first.path).version;
+      final HttpClientResponse versioned = await _request(
+        'GET',
+        '$base/api/extension/fonts/dictionary?path=$path&v=$version&token=k123',
+      );
+      expect(versioned.statusCode, 200);
+      expect(
+        versioned.headers.value('cache-control'),
+        'private, max-age=31536000, immutable',
+      );
+      await _collectBytes(versioned);
       // 不在白名单（没启用在词典字体里）的路径 / 缺 path → 404；目录 id 不串用。
       final String other = Uri.encodeQueryComponent(
         p.join(tmp.path, 'other.ttf'),

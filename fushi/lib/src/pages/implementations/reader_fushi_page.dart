@@ -176,6 +176,7 @@ import 'package:fushi/src/pages/implementations/profile_management_page.dart'
     show askWorkComboSaveAsName;
 import 'package:fushi/src/reader/audio_highlight_style.dart';
 import 'package:fushi/src/reader/reader_bookmark_logic.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi/src/reader/font_vertical_baseline_flag.dart';
 import 'package:fushi/src/reader/reader_vertical_punctuation_font.dart';
 import 'package:fushi/src/reader/reader_caret_scripts.dart';
@@ -1690,6 +1691,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// extension 方法每次取址都是新闭包，removeListener 对不上号。
   void _onPrefsRepoChanged() => _syncToolbarsHidden();
 
+  void _onFontFileHealthChanged() => unawaited(_applyStylesLive());
+
   /// 同 [_rebuild] 的理由：part 扩展不被视作 State 子类实例成员，直接读写
   /// `BaseSourcePageState` 的 @protected 弹窗栈成员会报 invalid_use_of_protected_member。
   /// 由本 State 子类持有的下面几个转发器统一承接（仅转发，零行为变化），供 caret
@@ -2642,6 +2645,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 应用内悬浮球开关变了（设置 → 悬浮球、备份恢复、同步）：栏关掉只在球开着时
     // 生效，球一关栏就要回来。
     listenTo(appModelNoUpdate.prefsRepo, _onPrefsRepoChanged);
+    // 字体文件判定变了（后台完整解码 / 引擎拒收把某个字体改判成坏的或好的）：正文
+    // 字体 CSS 的 @font-face 链按 FontFileHealth 排除坏文件，重下发样式表才跟上。与
+    // 词典弹窗字体 CSS 的 memo 键（含 revision）同一个信号。
+    listenTo(FontFileHealth.revision, _onFontFileHealthChanged);
     assert(() {
       ReaderFushiPage.debugOpenQuickSettings = () async {
         unawaited(_showAppearanceSheet());

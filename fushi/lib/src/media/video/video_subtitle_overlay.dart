@@ -1,3 +1,6 @@
+export 'package:fushi/src/media/video/subtitle_font_names.dart'
+    show assFontWeightFromSuffix;
+
 import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -23,6 +26,7 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:fushi/src/models/content_font_chain.dart';
 
 import 'package:fushi/src/media/video/ass_font_metrics.dart';
+import 'package:fushi/src/media/video/subtitle_font_names.dart';
 import 'package:fushi/src/media/video/subtitle_pos_mapping.dart';
 import 'package:fushi/src/media/video/subtitle_system_font_fallback.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
@@ -1265,6 +1269,13 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     AssFontCellIndex.instance.revision.addListener(_onFontMetricsRevision);
     onTeardown(
       () => AssFontCellIndex.instance.revision.removeListener(
+        _onFontMetricsRevision,
+      ),
+    );
+    // 字幕字体名映射（内嵌 / 导入字体注册进引擎）有新名字：重解析 ASS 字体名并重绘。
+    SubtitleFontNameIndex.instance.revision.addListener(_onFontMetricsRevision);
+    onTeardown(
+      () => SubtitleFontNameIndex.instance.revision.removeListener(
         _onFontMetricsRevision,
       ),
     );
@@ -3753,18 +3764,10 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   /// 字体也不生效（本修复的用户报告）。顺序尝试：①原名（有些字体全名即家族名注册）
   /// ②剥尾部字重后缀（B/DB/EB/H/L/UL/M/R/Bold/Light/…/W\d+）后的家族名+映射字重。
   /// 找不到返回 null（调用方沿用统一回退链与 cueStyle 字重语义，BUG-819 不回归）。
-  ({String family, FontWeight? weight})? _resolveAssFontFamily(String? name) {
-    if (name == null || name.isEmpty) return null;
-    String base = name.startsWith('@') ? name.substring(1) : name;
-    if (_fontFamilyExists(base)) return (family: base, weight: null);
-    final int sp = base.lastIndexOf(' ');
-    if (sp <= 0) return null;
-    final FontWeight? w = assFontWeightFromSuffix(base.substring(sp + 1));
-    if (w == null) return null;
-    final String fam = base.substring(0, sp).trimRight();
-    if (fam.isEmpty || !_fontFamilyExists(fam)) return null;
-    return (family: fam, weight: w);
-  }
+  /// 名字 → 引擎家族名的映射（MKV 内嵌 > 用户导入的派生家族名 > 系统字体）只在
+  /// [resolveAssFontName] 一处。
+  ({String family, FontWeight? weight})? _resolveAssFontFamily(String? name) =>
+      resolveAssFontName(name, systemFamilyExists: _fontFamilyExists);
 
   /// libass/VSFilter 的字号语义（`ass_face_set_size` + `FT_SIZE_REQUEST_TYPE_REAL_DIM`）：
   /// ASS `Fontsize` 等于字体 **OS/2 win cell 高**（`usWinAscent+usWinDescent`，净效果
@@ -4595,32 +4598,6 @@ class _RenderCueCollisionProbe extends RenderProxyBox {
     _stack = null;
     super.detach();
   }
-}
-
-/// GDI 全名尾部**字重后缀** → [FontWeight]；不是字重后缀返回 null。纯函数可单测。
-/// 覆盖日本字厂惯用后缀（B/DB/EB/H/L/UL/M/R）与 W1..W9 数字权（森泽/フォントワークス）。
-@visibleForTesting
-FontWeight? assFontWeightFromSuffix(String suffix) {
-  return switch (suffix.toUpperCase()) {
-    'B' || 'BOLD' => FontWeight.w700,
-    'DB' || 'SB' || 'SEMIBOLD' || 'DEMIBOLD' => FontWeight.w600,
-    'EB' || 'EXTRABOLD' || 'H' || 'HEAVY' || 'BLACK' => FontWeight.w800,
-    'U' || 'UB' || 'ULTRA' => FontWeight.w900,
-    'M' || 'MEDIUM' => FontWeight.w500,
-    'R' || 'REGULAR' || 'NORMAL' => FontWeight.w400,
-    'L' || 'LIGHT' => FontWeight.w300,
-    'EL' || 'UL' || 'THIN' => FontWeight.w200,
-    _ => switch (RegExp(r'^[Ww](\d)$').firstMatch(suffix)?.group(1)) {
-      '1' || '2' => FontWeight.w200,
-      '3' => FontWeight.w300,
-      '4' => FontWeight.w400,
-      '5' => FontWeight.w500,
-      '6' => FontWeight.w600,
-      '7' => FontWeight.w700,
-      '8' || '9' => FontWeight.w800,
-      _ => null,
-    },
-  };
 }
 
 /// ASS `\clip`/`\iclip` 的 [CustomClipper]：把 [SubtitleClip] 的归一化分数路径映射到

@@ -295,14 +295,9 @@ void main() {
         fontsDir: Directory(p.join(dir.path, 'custom_fonts')),
         dioFactory: () => Dio(),
       );
+      // 结构合法、name 表没有家族记录（坏文件在落地时就被拒，见 FontFileHealth）。
       final File src = File(p.join(dir.path, 'Mystery.ttf'))
-        ..writeAsBytesSync(<int>[
-          0x00,
-          0x01,
-          0x00,
-          0x00,
-          ...List<int>.filled(16, 0x41),
-        ]);
+        ..writeAsBytesSync(buildTestSfnt());
       final List<ImportedFontFile> files = await service.importFile(
         src,
         fileName: 'Mystery.ttf',
