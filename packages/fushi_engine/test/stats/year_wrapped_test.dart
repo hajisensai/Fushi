@@ -95,6 +95,7 @@ Map<String, Object?> _build(
   List<MinedSentenceRow> mined = const <MinedSentenceRow>[],
   List<FavoriteSentenceRow> favorites = const <FavoriteSentenceRow>[],
   YearWrappedReviews? reviews,
+  YearWrappedLeaderboard? leaderboard,
 }) => buildYearWrapped(
   facts: facts,
   sessions: facts.sessions,
@@ -105,6 +106,7 @@ Map<String, Object?> _build(
   favoriteSentences: favorites,
   profileName: '',
   reviews: reviews,
+  leaderboard: leaderboard,
 );
 
 void main() {
@@ -357,5 +359,33 @@ void main() {
       utf8.decode(ZLibDecoder(raw: true).convert(base64Url.decode(padded))),
     );
     expect(decoded, jsonDecode(jsonEncode(p)));
+  });
+
+  test('登录了排行榜才带 lb：[id, 昵称, 编号, 头像地址, 主页地址]', () {
+    final StatFacts facts = StatFacts(
+      daily: <StatFact>[_fact('2026-05-05', ms: _min)],
+      hourly: const <StatFact>[],
+      segments: const <StudySegmentRow>[],
+      legacyActivity: const <ActivityEventRow>[],
+      epubRows: const <EpubBookMeta>[],
+    );
+    expect(_build(facts).containsKey('lb'), isFalse);
+    final Map<String, Object?> p = _build(
+      facts,
+      leaderboard: (
+        id: 'acc1',
+        nickname: 'ふし',
+        discriminator: 42,
+        avatarUrl: 'https://rank.fushi.moe/img/a/acc1-1.jpg',
+        profileUrl: 'https://rank.fushi.moe/u/acc1',
+      ),
+    );
+    expect(p['lb'], <Object>[
+      'acc1',
+      'ふし',
+      42,
+      'https://rank.fushi.moe/img/a/acc1-1.jpg',
+      'https://rank.fushi.moe/u/acc1',
+    ]);
   });
 }

@@ -994,6 +994,16 @@ void main() {
       );
       expect(c.baseUrl.toString(), 'https://host.example/lb/');
     });
+
+    test('tryShareUserUrl：合法 id 同 shareUserUrl，非法 id 返回 null 不抛', () {
+      final Uri base = Uri.parse('https://host.example/lb/');
+      expect(
+        LeaderboardClient.tryShareUserUrl(base, 'abc_-1'),
+        LeaderboardClient.shareUserUrl(base, 'abc_-1'),
+      );
+      expect(LeaderboardClient.tryShareUserUrl(base, '../admin'), isNull);
+      expect(LeaderboardClient.tryShareUserUrl(base, ''), isNull);
+    });
   });
 
   group('设备', () {

@@ -26,6 +26,8 @@
 /// - `q` 一句收藏 [正文, 出处]；`fc` 当年第一张卡 [词, 读音, 'yyyy-MM-dd', 出处]；
 ///   `tm` 制卡最多的作品 [标题, 张数]——没有时字段缺席
 /// - `rv` 复习 [次数, ms, 答对, 计分次数]（复习模块关着 / 没复习时缺席）
+/// - `lb` 本 Profile 登录的排行榜账户 [账户 id, 昵称, 编号, 头像绝对地址或空串, 公开主页地址]
+///   ——没登录时缺席；官网据此预填署名、头像并链到主页（这些在排行榜上本就公开）
 library;
 
 import 'dart:convert';
@@ -51,6 +53,16 @@ typedef YearWrappedIsPrivate =
 
 /// 复习合计（SRS 统计窗口的一年）。
 typedef YearWrappedReviews = ({int count, int ms, int correct, int rated});
+
+/// 本 Profile 登录的排行榜账户（公开资料）：[avatarUrl] / [profileUrl] 是绝对地址，
+/// 没有头像时 [avatarUrl] 为空串。
+typedef YearWrappedLeaderboard = ({
+  String id,
+  String nickname,
+  int discriminator,
+  String avatarUrl,
+  String profileUrl,
+});
 
 String _pad2(int n) => n.toString().padLeft(2, '0');
 
@@ -129,6 +141,7 @@ Map<String, Object?> buildYearWrapped({
   required List<FavoriteSentenceRow> favoriteSentences,
   required String profileName,
   YearWrappedReviews? reviews,
+  YearWrappedLeaderboard? leaderboard,
 }) {
   final String prefix = '$year-';
   final String prevPrefix = '${year - 1}-';
@@ -328,6 +341,14 @@ Map<String, Object?> buildYearWrapped({
     if (topMined != null) 'tm': <Object>[topMined.key, topMined.value],
     if (reviews != null && reviews.count > 0)
       'rv': <int>[reviews.count, reviews.ms, reviews.correct, reviews.rated],
+    if (leaderboard != null)
+      'lb': <Object>[
+        leaderboard.id,
+        leaderboard.nickname,
+        leaderboard.discriminator,
+        leaderboard.avatarUrl,
+        leaderboard.profileUrl,
+      ],
   };
 }
 

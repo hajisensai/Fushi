@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/leaderboard/leaderboard_client.dart';
+import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
 import 'package:fushi_engine/privacy/media_lock.dart';
 import 'package:fushi_engine/privacy/media_privacy.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -13,6 +15,7 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsStoreOpenBlocked;
 import 'package:url_launcher/url_launcher.dart' show LaunchMode, launchUrl;
 
 import 'package:fushi/i18n/strings.g.dart' show t;
+import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/prefs/pref_providers.dart'
@@ -83,8 +86,43 @@ Future<String> _buildFragment(int year, WidgetRef ref) async {
     favoriteSentences: await db.getAllFavoriteSentenceRows(),
     profileName: await appModel.activeProfileName() ?? '',
     reviews: srsOn ? await _yearReviews(year, ref) : null,
+    leaderboard: await _leaderboardIdentity(ref),
   );
   return encodeYearWrapped(payload);
+}
+
+/// 当前 Profile 登录的排行榜账户的公开资料；没登录 / 读不到资料时为 null（官网退回手填署名）。
+///
+/// 只读本机缓存的自己（[LeaderboardService.self]，冷启动时由 `load` 从本机文件读回），
+/// 不为这一步发网络请求。
+Future<YearWrappedLeaderboard?> _leaderboardIdentity(WidgetRef ref) async {
+  final LeaderboardService service = ref.read(leaderboardServiceProvider);
+  try {
+    await service.load();
+  } on Exception catch (error, stack) {
+    ErrorLogService.instance.log('yearWrapped.leaderboard', error, stack);
+    return null;
+  }
+  final LeaderboardSelf? self = service.self;
+  final LeaderboardClient? client = service.client;
+  if (self == null || client == null) return null;
+  final LeaderboardAccount account = self.account;
+  // id 来自本机缓存的服务端资料：不是合法 id 字符集就当没登录（不带账户），不让整份总结失败。
+  final Uri? profile = LeaderboardClient.tryShareUserUrl(
+    client.baseUrl,
+    account.id,
+  );
+  if (profile == null) return null;
+  final String? avatar = account.avatar;
+  return (
+    id: account.id,
+    nickname: account.nickname,
+    discriminator: account.discriminator,
+    avatarUrl: avatar == null || avatar.isEmpty
+        ? ''
+        : client.resolveMedia(avatar).toString(),
+    profileUrl: profile.toString(),
+  );
 }
 
 /// [year] 这一自然年（按 SRS 日界）的复习合计；复习库打不开 / 这一年还没开始时为 null。
