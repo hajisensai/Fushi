@@ -216,9 +216,11 @@ jobs:
           bash .github/scripts/verify_torrent_abi.sh native/fushi_torrent/prebuilt/linux-x64/libfushi_torrent_ffi.so nm
       # Before any pub get in the workspace: the root pubspec overrides the patched
       # packages with links under .dart_tool/fushi_patched/ that this creates.
+      # apply-patches.sh 要 dart，而 dart 只在上面 flutter-action 真装了时才有（torrent / p2p
+      # 有 miss）；全部命中或装依赖失败时没有 dart，无条件跑会 exit 127 把整个 job 判红。
       - name: Patched pub packages + Flutter SDK patches (before pub get)
         id: patches
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.flutter.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
         run: bash ci/apply-patches.sh
