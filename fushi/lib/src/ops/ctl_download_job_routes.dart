@@ -215,7 +215,7 @@ class _LocalDownloadFacade implements DownloadOpFacade {
       _isDirect(id) ? _direct.reopen(id) : _pipeline.reopen(id);
 
   @override
-  Future<List<String>> discard(String id) =>
+  Future<DownloadDeleteOutcome> discard(String id) =>
       _isDirect(id) ? _direct.discard(id) : _pipeline.discard(id);
 
   @override
@@ -366,6 +366,7 @@ class _DirectDownloadFacade implements DownloadOpFacade {
     return (
       deletedFiles: false,
       undeletedFiles: const <String>[],
+      retainedTorrent: null,
       message: null,
     );
   }
@@ -376,9 +377,14 @@ class _DirectDownloadFacade implements DownloadOpFacade {
 
   /// 撤销「新建」：摘掉队列行（执行中的先掐断连接，[DiscoveryDownloadQueue.remove]）。
   @override
-  Future<List<String>> discard(String id) async {
+  Future<DownloadDeleteOutcome> discard(String id) async {
     _queue.remove(_task(id));
-    return const <String>[];
+    return (
+      deletedFiles: false,
+      undeletedFiles: const <String>[],
+      retainedTorrent: null,
+      message: null,
+    );
   }
 
   @override

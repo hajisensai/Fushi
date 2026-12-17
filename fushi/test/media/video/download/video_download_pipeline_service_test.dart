@@ -122,6 +122,7 @@ void main() {
       job: job,
       deleteFiles: false,
       pathMappings: const <VideoDownloadPathMapping>[],
+      backendTorrent: const VideoDownloadBackendTorrentFate.removed(),
     );
     expect(await environment.database.getVideoDownloadJob(jobId), isNull);
   });
@@ -3687,6 +3688,7 @@ void main() {
         job: job,
         deleteFiles: true,
         pathMappings: const <VideoDownloadPathMapping>[],
+        backendTorrent: const VideoDownloadBackendTorrentFate.removed(),
       );
 
       expect(await outside.exists(), isTrue);
@@ -3738,6 +3740,7 @@ void main() {
             localRoot: seeded.local.parent.path,
           ),
         ],
+        backendTorrent: const VideoDownloadBackendTorrentFate.removed(),
       );
       expect(await seeded.local.exists(), isFalse);
       expect(
@@ -3757,6 +3760,7 @@ void main() {
           job: job,
           deleteFiles: true,
           pathMappings: const <VideoDownloadPathMapping>[],
+          backendTorrent: const VideoDownloadBackendTorrentFate.removed(),
         );
         // 映射不到 → 这条兜底不走，本机文件不受牵连；任务行照样删除。
         expect(await seeded.local.exists(), isTrue);
@@ -3819,6 +3823,7 @@ void main() {
         job: job,
         deleteFiles: true,
         pathMappings: const <VideoDownloadPathMapping>[],
+        backendTorrent: const VideoDownloadBackendTorrentFate.removed(),
       );
 
       for (final String uid in episodeUids) {
@@ -3877,8 +3882,9 @@ void main() {
           job: job,
           deleteFiles: true,
           pathMappings: const <VideoDownloadPathMapping>[],
+          backendTorrent: const VideoDownloadBackendTorrentFate.removed(),
         ),
-        throwsA(isA<VideoDownloadJobFilesNotDeleted>()),
+        throwsA(isA<VideoDownloadJobDeleteIncomplete>()),
       );
 
       // The durable row must be gone even so, otherwise every retry repeats the
@@ -4489,12 +4495,188 @@ void main() {
         lifecycle: VideoDownloadJobLifecycle.needsAttention,
       );
 
-      await environment.service.deleteJob(jobId, deleteFiles: false);
+      // 这个后端不支持摘种子：任务行照删，但种子可能还在后端，如实报出来。
+      await expectLater(
+        environment.service.deleteJob(jobId, deleteFiles: false),
+        throwsA(
+          isA<VideoDownloadJobDeleteIncomplete>().having(
+            (VideoDownloadJobDeleteIncomplete e) =>
+                e.retainedTorrent?.torrentId,
+            'retainedTorrent',
+            _torrentHash,
+          ),
+        ),
+      );
 
       expect(await environment.database.getVideoDownloadJob(jobId), isNull);
       expect(backend.pauseCalls, 0);
     },
   );
+
+  // BUG-6242：fushi_host 旧 host 的租约按配对凭据指纹认主，重新配对后旧任务的种子
+  // 「不归本机」，DELETE 回 404，RemoteFushiTorrentBackend.removeTorrent 折成 false、
+  // torrentPresence 只能答 unconfirmed / heldElsewhere。以前 deleteJob 不看返回值、
+  // 整段吞异常：任务行删了、种子留在 host 引擎里永远做种，调用方拿到成功。
+  group('删除任务时种子没能从后端摘掉：任务行照删，但不报成功', () {
+    Future<_PipelineEnvironment> environmentWith(
+      _RemovingTorrentBackend backend,
+    ) async {
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(backend: backend);
+      addTearDown(environment.close);
+      await environment.insertJob(
+        jobId: 'refused-removal-job',
+        stage: VideoDownloadJobStage.scrape,
+        lifecycle: VideoDownloadJobLifecycle.completed,
+      );
+      return environment;
+    }
+
+    for (final TorrentPresence presence in <TorrentPresence>[
+      TorrentPresence.unconfirmed,
+      TorrentPresence.heldElsewhere,
+      TorrentPresence.present,
+    ]) {
+      test('摘除被拒、种子 ${presence.name} → 抛 retainedTorrent，任务行已删', () async {
+        final _RemovingTorrentBackend backend = _RemovingTorrentBackend(
+          failingIds: const <String>{_torrentHash},
+          presenceOverrides: <String, TorrentPresence>{_torrentHash: presence},
+        );
+        final _PipelineEnvironment environment = await environmentWith(backend);
+
+        await expectLater(
+          environment.service.deleteJob(
+            'refused-removal-job',
+            deleteFiles: true,
+          ),
+          throwsA(
+            isA<VideoDownloadJobDeleteIncomplete>()
+                .having(
+                  (VideoDownloadJobDeleteIncomplete e) =>
+                      e.retainedTorrent?.torrentId,
+                  'retainedTorrent',
+                  _torrentHash,
+                )
+                .having(
+                  (VideoDownloadJobDeleteIncomplete e) => e.paths,
+                  'paths',
+                  isEmpty,
+                ),
+          ),
+        );
+        expect(backend.removals, <(String, bool)>[(_torrentHash, true)]);
+        expect(
+          await environment.database.getVideoDownloadJob('refused-removal-job'),
+          isNull,
+        );
+      });
+    }
+
+    test('摘除被拒但确证种子已不在后端 → 算摘掉，正常完成', () async {
+      final _RemovingTorrentBackend backend = _RemovingTorrentBackend(
+        failingIds: const <String>{_torrentHash},
+        presenceOverrides: const <String, TorrentPresence>{
+          _torrentHash: TorrentPresence.absent,
+        },
+      );
+      final _PipelineEnvironment environment = await environmentWith(backend);
+
+      await environment.service.deleteJob(
+        'refused-removal-job',
+        deleteFiles: false,
+      );
+      expect(backend.removals, <(String, bool)>[(_torrentHash, false)]);
+      expect(
+        await environment.database.getVideoDownloadJob('refused-removal-job'),
+        isNull,
+      );
+    });
+
+    test('摘除成功 → 正常完成', () async {
+      final _RemovingTorrentBackend backend = _RemovingTorrentBackend();
+      final _PipelineEnvironment environment = await environmentWith(backend);
+
+      await environment.service.deleteJob(
+        'refused-removal-job',
+        deleteFiles: false,
+      );
+      expect(backend.removals, <(String, bool)>[(_torrentHash, false)]);
+    });
+
+    test('原后端不可用（没配置）→ 任务行照删，种子按可能还在报', () async {
+      final _RemovingTorrentBackend backend = _RemovingTorrentBackend();
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(
+            backend: backend,
+            backendResolver: (_) async => null,
+          );
+      addTearDown(environment.close);
+      await environment.insertJob(
+        jobId: 'offline-backend-job',
+        stage: VideoDownloadJobStage.scrape,
+        lifecycle: VideoDownloadJobLifecycle.completed,
+      );
+
+      await expectLater(
+        environment.service.deleteJob(
+          'offline-backend-job',
+          deleteFiles: false,
+        ),
+        throwsA(
+          isA<VideoDownloadJobDeleteIncomplete>().having(
+            (VideoDownloadJobDeleteIncomplete e) => e.retainedTorrent?.reason,
+            'reason',
+            contains('unavailable'),
+          ),
+        ),
+      );
+      expect(backend.removals, isEmpty);
+      expect(
+        await environment.database.getVideoDownloadJob('offline-backend-job'),
+        isNull,
+      );
+    });
+
+    test('没有管线的删除入口：任务行记着种子 → 按可能还在报；没记种子 → 正常完成', () async {
+      final _PipelineEnvironment environment =
+          await _PipelineEnvironment.create(backend: _RemovingTorrentBackend());
+      addTearDown(environment.close);
+      await environment.insertJob(
+        jobId: 'no-pipeline-job',
+        stage: VideoDownloadJobStage.scrape,
+        lifecycle: VideoDownloadJobLifecycle.completed,
+      );
+      final VideoDownloadJobRow job = (await environment.database
+          .getVideoDownloadJob('no-pipeline-job'))!;
+
+      await expectLater(
+        deletePersistedVideoDownloadJob(
+          database: environment.database,
+          job: job,
+          deleteFiles: false,
+          pathMappings: const <VideoDownloadPathMapping>[],
+          backendTorrent: kVideoDownloadNoPipelineTorrentFate,
+        ),
+        throwsA(isA<VideoDownloadJobDeleteIncomplete>()),
+      );
+      expect(
+        await environment.database.getVideoDownloadJob('no-pipeline-job'),
+        isNull,
+      );
+
+      // 没记种子身份的任务（还没投递）：后端里没有它的东西，不算遗留。
+      await deletePersistedVideoDownloadJob(
+        database: environment.database,
+        job: job.copyWith(
+          torrentHash: const Value<String?>(null),
+          backendTaskId: const Value<String?>(null),
+        ),
+        deleteFiles: false,
+        pathMappings: const <VideoDownloadPathMapping>[],
+        backendTorrent: kVideoDownloadNoPipelineTorrentFate,
+      );
+    });
+  });
 
   // BUG-5731 复审：删除任务摘种子只问**任务绑定的**那台后端（按 job.backendKind
   // 认领），能力位也按它判。两台后端能力位互相错开：读回别的后端时「能摘的没摘」
@@ -4541,8 +4723,18 @@ void main() {
     expect(qb.removals, <(String, bool)>[(onQb, false)]);
 
     expect(embedded.removals, isEmpty);
-    // 内置引擎不宣告摘种子：不发删除（也不借 qB 去摘），任务行照样删掉。
-    await environment.service.deleteJob('job-on-embedded', deleteFiles: false);
+    // 内置引擎不宣告摘种子：不发删除（也不借 qB 去摘），任务行照样删掉，但
+    // 种子没摘如实报出来。
+    await expectLater(
+      environment.service.deleteJob('job-on-embedded', deleteFiles: false),
+      throwsA(
+        isA<VideoDownloadJobDeleteIncomplete>().having(
+          (VideoDownloadJobDeleteIncomplete e) => e.retainedTorrent?.torrentId,
+          'retainedTorrent',
+          onEmbedded,
+        ),
+      ),
+    );
     expect(qb.removals, <(String, bool)>[(onQb, false)]);
     expect(embedded.removals, isEmpty);
     expect(await environment.database.getVideoDownloadJob('job-on-qb'), isNull);

@@ -17,11 +17,12 @@
 ///   （空、`..`、`/` 都 400）；
 /// - 回包取三家的并集，只增不减：列表 = 能力位 + 任务表；新建 = 任务行 + `jobId` /
 ///   `title` / `subtitlePolicy` / `priority`；暂停 / 重试 `{ok}`；恢复 / 优先级 = 任务行；
-///   删除 `{ok, jobId, deletedFiles, undeletedFiles}`；由互联 host 代办的另带 `device` /
-///   `remote`。删除是「部分成功」时（任务已删、部分已下载文件被占用没删掉，
-///   [VideoDownloadJobFilesNotDeleted]）三个面都回 200：`deletedFiles: false`、
-///   `undeletedFiles` 列出没删掉的文件、`message` 说明（BUG-5864）——任务已经不在了，
-///   回 500 会让调用方以为没删、重试又 404；
+///   删除 `{ok, jobId, deletedFiles, undeletedFiles, retainedTorrent?}`；由互联 host 代办的
+///   另带 `device` / `remote`。删除是「部分成功」时（任务已删、但部分已下载文件被占用
+///   没删掉，或种子没能从下载后端摘掉，[VideoDownloadJobDeleteIncomplete]）三个面都回
+///   200：`undeletedFiles` 列出没删掉的文件（非空时 `deletedFiles: false`，BUG-5864）、
+///   `retainedTorrent` 是可能仍在下载后端里的种子 info hash、`message` 说明——任务已经
+///   不在了，回 500 会让调用方以为没删、重试又 404；
 /// - 错误统一成 [CtlFailure]，各宿主按自己的错误体编码：任务不存在 404 `not_found`，
 ///   状态不对 409 `conflict`，这台机器没有下载能力 400 `unsupported`（列表回
 ///   `supported: false`）；门面与下载管线抛的下载域异常（已入队、下载后端要用户先处理 /
@@ -35,7 +36,7 @@ import 'dart:convert';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadJobFilesNotDeleted, VideoDownloadSubtitlePolicy;
+    show VideoDownloadJobDeleteIncomplete, VideoDownloadSubtitlePolicy;
 import 'package:fushi_engine/sync/downloads/download_failures.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 
@@ -84,35 +85,66 @@ abstract interface class DownloadOpFacade {
   Future<void> reopen(String id);
 
   /// 撤销一次「新建」：任务连同还没下完的数据一起移除（已完成的任务调用方先挡掉）。
-  /// 返回任务已删、但被占用没删掉的已下载文件（与 [delete] 的
-  /// [DownloadDeleteOutcome.undeletedFiles] 同义；撤销据此报部分完成）。
-  Future<List<String>> discard(String id);
+  /// 结果与 [delete] 同一形状：被占用没删掉的已下载文件、没能从下载后端摘掉的种子
+  /// 都在里面，撤销据此报部分完成。
+  Future<DownloadDeleteOutcome> discard(String id);
 
   /// 用完即调（互联 host 的门面要关连接）；其余门面什么也不做。
   void release();
 }
 
 /// [DownloadOpFacade.delete] 的结果：实际删没删文件（null = 由对端决定、这里分不出），
-/// 任务已删但没删掉的已下载文件（被占用，[VideoDownloadJobFilesNotDeleted]；非空时
-/// [deletedFiles] 为 false），外加给人看的说明。
+/// 任务已删但没删掉的已下载文件（被占用；非空时 [deletedFiles] 为 false），任务已删但
+/// 可能仍留在下载后端里的种子（info hash；null = 没有遗留），外加给人看的说明。
+/// 后两者都来自 [VideoDownloadJobDeleteIncomplete]。
 typedef DownloadDeleteOutcome = ({
   bool? deletedFiles,
   List<String> undeletedFiles,
+  String? retainedTorrent,
   String? message,
 });
 
-/// 部分成功的删除（任务行已删、[error] 里的文件被占用没删掉）在门面层的唯一结果形状：
-/// 不是错误（任务已经不在了），是 `deletedFiles: false` 加没删掉的文件清单（BUG-5864）。
-DownloadDeleteOutcome downloadDeleteOutcomeOfUndeleted(
-  VideoDownloadJobFilesNotDeleted error,
+/// 部分成功的删除（任务行已删、但有文件被占用没删掉 / 种子没能从下载后端摘掉）在门面层
+/// 的唯一结果形状：不是错误（任务已经不在了），是没删掉的文件清单（BUG-5864）+ 留在
+/// 后端的种子，各带说明。
+DownloadDeleteOutcome downloadDeleteOutcomeOfIncomplete(
+  VideoDownloadJobDeleteIncomplete error,
 ) => (
-  deletedFiles: false,
+  deletedFiles: error.deleteFiles && error.paths.isEmpty,
   undeletedFiles: error.paths,
-  message:
+  retainedTorrent: error.retainedTorrent?.torrentId,
+  message: <String>[
+    if (error.paths.isNotEmpty)
       'the download job was deleted, but ${error.paths.length} downloaded '
-      'file(s) are still in use and were not deleted: '
-      '${error.paths.join(', ')}',
+          'file(s) are still in use and were not deleted: '
+          '${error.paths.join(', ')}',
+    if (error.retainedTorrent case final retained?)
+      'the download job was deleted, but its torrent ${retained.torrentId} '
+          'may still be in the download backend (${retained.reason}); '
+          'remove it there',
+  ].join('; '),
 );
+
+/// 删除没有任何遗留（没有被占用的文件，也没有留在下载后端的种子）。
+bool downloadDeleteOutcomeComplete(DownloadDeleteOutcome outcome) =>
+    outcome.undeletedFiles.isEmpty && outcome.retainedTorrent == null;
+
+/// 部分成功的删除结果（[downloadDeleteOutcomeComplete] 为 false）交给界面当失败提示时
+/// 用的异常：任务卡按失败报，文案就是回包的说明。
+final class DownloadDeleteIncompleteReport implements Exception {
+  const DownloadDeleteIncompleteReport(this.outcome);
+
+  final DownloadDeleteOutcome outcome;
+
+  @override
+  String toString() =>
+      outcome.message ??
+      'the download job was deleted, but '
+          '${outcome.undeletedFiles.length} downloaded file(s) were not '
+          'deleted${outcome.retainedTorrent == null ? '' : ' and its torrent '
+                    '${outcome.retainedTorrent} may still be in the download '
+                    'backend'}';
+}
 
 /// 从删除回包（[DownloadOpKind.delete] 的线上形状）读回 [DownloadDeleteOutcome]：互联
 /// 客户端代办删除时用它，与三个面的回包同一份字段。老 host 不回 `undeletedFiles`，
@@ -120,12 +152,16 @@ DownloadDeleteOutcome downloadDeleteOutcomeOfUndeleted(
 DownloadDeleteOutcome downloadDeleteOutcomeFromWire(Map<String, Object?> json) {
   final Object? deleted = json['deletedFiles'];
   final Object? undeleted = json['undeletedFiles'];
+  final Object? retained = json['retainedTorrent'];
   final Object? message = json['message'];
   return (
     deletedFiles: deleted is bool ? deleted : null,
     undeletedFiles: undeleted is List
         ? List<String>.unmodifiable(undeleted.whereType<String>())
         : const <String>[],
+    retainedTorrent: retained is String && retained.isNotEmpty
+        ? retained
+        : null,
     message: message is String ? message : null,
   );
 }
@@ -389,6 +425,7 @@ class _DownloadOps {
         'jobId': id,
         'deletedFiles': outcome.deletedFiles,
         'undeletedFiles': outcome.undeletedFiles,
+        'retainedTorrent': ?outcome.retainedTorrent,
         'message': ?outcome.message,
       });
     } finally {
@@ -495,13 +532,16 @@ class _DownloadOps {
           'download already finished; files are kept',
         );
       }
-      final List<String> undeleted = await f.discard(id);
-      return undeleted.isEmpty
+      final DownloadDeleteOutcome outcome = await f.discard(id);
+      return downloadDeleteOutcomeComplete(outcome)
           ? const OpUndoOutcome.done()
-          // 任务已移除，部分已下载文件被占用没删掉（BUG-5864）：如实报部分完成。
+          // 任务已移除，但部分已下载文件被占用没删掉（BUG-5864）/ 种子没能从下载
+          // 后端摘掉：如实报部分完成。
           : OpUndoOutcome.partial(
-              'download job removed; ${undeleted.length} downloaded file(s) '
-              'are still in use and were not deleted: ${undeleted.join(', ')}',
+              outcome.message ??
+                  'download job removed; ${outcome.undeletedFiles.length} '
+                      'downloaded file(s) are still in use and were not '
+                      'deleted: ${outcome.undeletedFiles.join(', ')}',
             );
     }),
   );
@@ -756,10 +796,11 @@ class HostDownloadOpFacade implements DownloadOpFacade {
       return (
         deletedFiles: await host.deleteJob(id, deleteFiles: deleteFiles),
         undeletedFiles: const <String>[],
+        retainedTorrent: null,
         message: null,
       );
-    } on VideoDownloadJobFilesNotDeleted catch (error) {
-      return downloadDeleteOutcomeOfUndeleted(error);
+    } on VideoDownloadJobDeleteIncomplete catch (error) {
+      return downloadDeleteOutcomeOfIncomplete(error);
     }
   }
 
@@ -767,16 +808,20 @@ class HostDownloadOpFacade implements DownloadOpFacade {
   Future<void> reopen(String id) => host.resumeJob(id);
 
   @override
-  Future<List<String>> discard(String id) async {
+  Future<DownloadDeleteOutcome> discard(String id) async {
     final VideoDownloadJobRow job = await _job(id);
     if (job.lifecycle == VideoDownloadJobLifecycle.active) {
       await host.cancelJob(id);
     }
     try {
-      await host.deleteJob(id, deleteFiles: true);
-      return const <String>[];
-    } on VideoDownloadJobFilesNotDeleted catch (error) {
-      return downloadDeleteOutcomeOfUndeleted(error).undeletedFiles;
+      return (
+        deletedFiles: await host.deleteJob(id, deleteFiles: true),
+        undeletedFiles: const <String>[],
+        retainedTorrent: null,
+        message: null,
+      );
+    } on VideoDownloadJobDeleteIncomplete catch (error) {
+      return downloadDeleteOutcomeOfIncomplete(error);
     }
   }
 
