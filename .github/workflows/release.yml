@@ -797,6 +797,7 @@ jobs:
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: native/fushi_p2p -> target
+        cache-bin: 'false'
         key: fushi-p2p-android
     - name: Install cargo-ndk
       id: p2p_cargo_ndk
@@ -868,6 +869,7 @@ jobs:
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: native/fushi_fsrs -> target
+        cache-bin: 'false'
         key: fushi-fsrs-android
     - name: Install cargo-ndk (fushi_fsrs)
       id: fsrs_cargo_ndk
@@ -935,6 +937,7 @@ jobs:
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: native/fushi_web_core -> target
+        cache-bin: 'false'
         key: fushi-web-core-android
     - name: Install cargo-ndk (fushi_web_core)
       id: web_core_cargo_ndk
@@ -990,6 +993,7 @@ jobs:
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: native/fushi_compute -> target
+        cache-bin: 'false'
         key: fushi-compute-android
     - name: Build fushi_compute Android .so (cargo-ndk)
       id: compute_build
@@ -1035,6 +1039,7 @@ jobs:
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         workspaces: native/fushi_rwkv -> target
+        cache-bin: 'false'
         key: fushi-rwkv-android
     - name: Build fushi_rwkv Android .so (cargo-ndk)
       id: rwkv_build
