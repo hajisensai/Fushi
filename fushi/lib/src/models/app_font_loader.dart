@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show FontLoader;
 import 'package:fushi/src/media/video/ass_font_metrics.dart';
+import 'package:fushi/src/media/video/subtitle_font_names.dart';
 import 'package:fushi/src/models/font_face_weight.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show ReaderCustomFontCss;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -192,7 +193,7 @@ class AppFontLoader {
     if (_loadedFamilies.contains(family)) return family;
     final Future<String?>? pending = _inFlight[family];
     if (pending != null) return pending;
-    final Future<String?> loading = _loadFileFamily(health, family);
+    final Future<String?> loading = _loadFileFamily(health, family, rawName);
     _inFlight[family] = loading;
     try {
       return await loading;
@@ -204,6 +205,7 @@ class AppFontLoader {
   static Future<String?> _loadFileFamily(
     FontFileHealth health,
     String family,
+    String displayName,
   ) async {
     FontFileHealth checked = health;
     try {
@@ -226,6 +228,17 @@ class AppFontLoader {
       // 这个 family 只有这一个 face：登记它的字重，卡面等强调处据此避开引擎合成
       // 假粗体（单字重手写体被 w600/w700 描边糊字，反馈 KuZmUL3U-l）。
       FontFaceWeightRegistry.register(family, sfntWeightClass(bytes));
+      // 字幕样式按字体内部家族名或显示名点这个文件时，映射到本处的派生家族名
+      // （BUG-6231：引擎家族名带文件身份，ASS 按字面永远对不上）。先于下面的字号索引
+      // 登记：那边的 revision 触发字幕重绘时映射已就位。
+      final List<SfntFaceCellMetrics> faces = parseSfntCellMetrics(bytes);
+      SubtitleFontNameIndex.instance.registerImported(
+        family: family,
+        displayName: displayName,
+        faceFamilies: <String>[
+          for (final SfntFaceCellMetrics face in faces) ...face.families,
+        ],
+      );
       // BUG-897：自定义字体不在系统字体目录（扫描不到），把字节同步喂进 ASS 字号
       // 换算索引（OS/2 win cell 语义），别名=本处注册的家族名——视频字幕用自定义
       // 字体时字号也与 mpv/libass 同源。

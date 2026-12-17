@@ -8,6 +8,8 @@ import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
 import 'package:fushi/src/reader/font_download_service.dart';
+import 'package:fushi/src/reader/font_file_health.dart'
+    show FontFileRejectedException;
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:path/path.dart' as p;
@@ -143,11 +145,20 @@ class CustomFontLibrary {
     if (!await file.exists()) {
       throw ArgumentError('文件不存在：$path');
     }
-    final List<ImportedFontFile> files = await _service.importFile(
-      file,
-      fileName: p.basename(path),
-      overrideName: overrideName,
-    );
+    final List<ImportedFontFile> files;
+    try {
+      files = await _service.importFile(
+        file,
+        fileName: p.basename(path),
+        overrideName: overrideName,
+      );
+    } on FontFileRejectedException catch (e) {
+      // 坏字体不进字体库（BUG-6230）：与下载失败同一类「这份文件不行」错误。
+      throw CustomFontLibraryException(
+        '字体文件不能用（${e.problem.name}）：${e.fileName}'
+        '${e.reason == null ? '' : '，${e.reason}'}',
+      );
+    }
     return _append(files, targets);
   }
 

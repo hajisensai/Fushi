@@ -792,7 +792,10 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
       debugPrint('[fushi-fonts] import failed: $e');
       if (!quiet) {
         FushiToast.show(
-          msg: t.custom_fonts_archive_error,
+          // 坏字体在落地时就被拒（BUG-6230）：说清是哪个文件、为什么不能用。
+          msg: e is FontFileRejectedException
+              ? '${e.fileName}: ${fontFileProblemLabel(e.problem)}'
+              : t.custom_fonts_archive_error,
           severity: ToastSeverity.error,
         );
       }
@@ -861,10 +864,14 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
       if (mounted && !result.cancelled) Navigator.pop(context);
       if (result.cancelled) return;
       if (result.error != null) {
+        final FontFileRejectedException? rejected = result.rejected;
         FushiToast.show(
           msg: result.unreachable
               ? '${t.custom_fonts_download_failed}\n'
                     '${t.custom_fonts_download_unreachable_hint}'
+              : rejected != null
+              ? '${t.custom_fonts_download_failed}: '
+                    '${fontFileProblemLabel(rejected.problem)}'
               : '${t.custom_fonts_download_failed}: ${result.error}',
           toastLength: Toast.LENGTH_LONG,
           severity: ToastSeverity.error,

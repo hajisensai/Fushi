@@ -34,7 +34,9 @@ enum FontFileProblem {
 /// 之后字体链静默掉到下一位（用户的中文字体去画日文书），或一个魔数对、表坏了的文件
 /// 渲染出错字。
 ///
-/// 判据按 Chromium OTS（Blink 用它净化所有 Web 字体）的拒绝条件写：表目录在文件内、
+/// 判据按 Chromium OTS（Blink 用它净化所有 Web 字体）的拒绝条件写，且只取 OTS **也会**
+/// 拒的条件（OTS 宽松处一律跟 OTS，不能拒掉 Chromium 与 Skia 都收的字体——界面字体也
+/// 走这份判定）；逐条对照见 BUG-6230 记录：表目录在文件内、
 /// 表不越界 / 不重叠 / 4 字节对齐 / 非空，必需表 `cmap head hhea hmtx maxp name OS/2
 /// post` 齐全，且有字形数据（`glyf`+`loca`、`CFF `、`CFF2`，或位图 `CBDT`+`CBLC` /
 /// `EBDT`+`EBLC`），几张必需小表的长度与互相引用的计数自洽。TTC 每张子字体都查；
@@ -387,6 +389,27 @@ final class FontFileHealth {
   }
 }
 
+/// 导入 / 下载落地时 [FontFileHealth] 判定不能用的字体文件：不进字体库（BUG-6230）。
+///
+/// [fileName] 是用户看到的文件名（选的文件 / 包内条目 / 下载 URL 的末段）；界面按
+/// [problem] 显示本地化原因，[reason] 只进日志。
+final class FontFileRejectedException implements Exception {
+  const FontFileRejectedException({
+    required this.fileName,
+    required this.problem,
+    this.reason,
+  });
+
+  final String fileName;
+  final FontFileProblem problem;
+  final String? reason;
+
+  @override
+  String toString() =>
+      'FontFileRejectedException($fileName: ${problem.name}'
+      '${reason == null ? '' : ', $reason'})';
+}
+
 /// 字体库接受的文件扩展名（小写带点）。
 const Set<String> kFontFileExtensions = <String>{
   '.ttf',
@@ -582,6 +605,7 @@ String? _checkSfnt(_ByteSource s, int at) {
   if (dir == null) return 'truncated table directory';
 
   final Map<int, (int, int)> tables = <int, (int, int)>{};
+  final List<(int, int)> ranges = <(int, int)>[];
   for (int i = 0; i < numTables; i++) {
     final int rec = i * 16;
     final int tag = dir.getUint32(rec);
@@ -592,11 +616,12 @@ String? _checkSfnt(_ByteSource s, int at) {
     if (length == 0) return 'zero-length table $name';
     if (offset + length > s.length) return 'table $name overruns end of file';
     if (offset & 3 != 0) return 'misaligned table $name';
-    if (tables.containsKey(tag)) return 'duplicate table $name';
+    // 重复 tag：OTS 只对「目录没按 tag 排序」记警告（ots.cc ProcessGeneric），按 tag
+    // 建表时后一条覆盖前一条；真正拒的是下面的区间重叠（同一区间的重复条目算重叠）。
+    ranges.add((offset, length));
     tables[tag] = (offset, length);
   }
-  final List<(int, int)> ranges = tables.values.toList()
-    ..sort(((int, int) a, (int, int) b) => a.$1.compareTo(b.$1));
+  ranges.sort(((int, int) a, (int, int) b) => a.$1.compareTo(b.$1));
   for (int i = 1; i < ranges.length; i++) {
     if (ranges[i].$1 < ranges[i - 1].$1 + ranges[i - 1].$2) {
       return 'overlapping tables';
@@ -645,7 +670,10 @@ String? _checkCoreTables(_ByteSource s, Map<int, (int, int)> tables) {
 
   final bool cff = tables.containsKey(_tagCff) || tables.containsKey(_tagCff2);
   if (!cff && tables.containsKey(_tagGlyf) && tables.containsKey(_tagLoca)) {
-    if (maxp.getUint32(0) != 0x00010000 || tables[_tagMaxp]!.$2 < 32) {
+    // OTS maxp.cc：0.5 版只有 numGlyphs；其余任何版本号（含非 1.0 的怪版本，OTS 只记
+    // 警告）都按 1.0 读 13 个字段，读满 32 字节即 version_1。glyf 字体要求 version_1
+    // （ots.cc「wrong maxp version for glyph data」）。
+    if (maxp.getUint32(0) == 0x00005000 || tables[_tagMaxp]!.$2 < 32) {
       return 'maxp version does not match glyf outlines';
     }
     final int locaFormat = head.getInt16(50);
@@ -660,7 +688,10 @@ String? _checkCoreTables(_ByteSource s, Map<int, (int, int)> tables) {
     }
   }
 
+  // OTS os2.cc：任何版本都要读到 usWinDescent（78 字节）才算读完基本字段，Apple 旧规范
+  // 的 68 字节 0 版 OS/2 在 OTS 里同样被拒（「Error reading more basic table fields」）。
   if (tables[_tagOs2]!.$2 < 78) return 'OS/2 table too short';
+  // OTS post.cc：版本号 + 28 字节头（italicAngle … maxMemType1）。
   if (tables[_tagPost]!.$2 < 32) return 'post table too short';
 
   final (int, int) cmapLoc = tables[_tagCmap]!;
@@ -690,8 +721,9 @@ String? _checkWoff(_ByteSource s) {
   final ByteData? h = s.view(0, 44);
   if (h == null) return 'truncated WOFF header';
   if (h.getUint32(8) != s.length) return 'WOFF length mismatch';
+  // OTS ProcessWOFF 只拒 0 张表（sfnt 的 4096 上限不适用于 WOFF）。
   final int numTables = h.getUint16(12);
-  if (numTables < 1 || numTables >= 4096) return 'invalid table count';
+  if (numTables < 1) return 'invalid table count';
   if (h.getUint16(14) != 0) return 'invalid WOFF reserved field';
   final ByteData? dir = s.view(44, numTables * 20);
   if (dir == null) return 'truncated WOFF table directory';
@@ -709,7 +741,7 @@ String? _checkWoff(_ByteSource s) {
       return 'table $name overruns end of file';
     }
     if (offset & 3 != 0) return 'misaligned table $name';
-    if (!tags.add(tag)) return 'duplicate table $name';
+    tags.add(tag);
   }
   return _checkRequiredTags(tags);
 }
@@ -719,9 +751,10 @@ String? _checkWoff2(_ByteSource s) {
   if (h == null) return 'truncated WOFF2 header';
   if (h.getUint32(8) != s.length) return 'WOFF2 length mismatch';
   final int flavor = h.getUint32(4);
+  // woff2_dec.cc ReadWOFF2Header：只拒 0 张表，reserved 字段不读（跳过），与 WOFF 1
+  // 不同。
   final int numTables = h.getUint16(12);
-  if (numTables < 1 || numTables >= 4096) return 'invalid table count';
-  if (h.getUint16(14) != 0) return 'invalid WOFF2 reserved field';
+  if (numTables < 1) return 'invalid table count';
   final int totalCompressed = h.getUint32(20);
   if (totalCompressed == 0) return 'empty WOFF2 compressed stream';
 
@@ -770,7 +803,7 @@ String? _checkWoff2(_ByteSource s) {
     if (transformed && base128() == null) {
       return 'invalid WOFF2 transform length';
     }
-    if (!tags.add(tag)) return 'duplicate table ${_tagName4(tag)}';
+    tags.add(tag);
   }
   if (flavor == _tagTtcf) {
     // 集合目录（每张子字体的表索引）跟在表目录后面；交给完整解码判定。

@@ -135,6 +135,98 @@ void main() {
       expect(h.reason, startsWith('TTC face 0:'));
     });
 
+    // 判据只取 OTS 也会拒的条件（OTS 宽松处跟 OTS，界面字体同样走这份判定）。
+    group('与 Chromium OTS 对齐', () {
+      int dirIndex(Uint8List font, String tag) {
+        final ByteData view = ByteData.sublistView(font);
+        for (int i = 0; i < view.getUint16(4); i++) {
+          if (String.fromCharCodes(font.sublist(12 + i * 16, 16 + i * 16)) ==
+              tag) {
+            return i;
+          }
+        }
+        throw StateError('no $tag');
+      }
+
+      int tableOffset(Uint8List font, String tag) => ByteData.sublistView(
+        font,
+      ).getUint32(12 + dirIndex(font, tag) * 16 + 8);
+
+      test('maxp 版本号不是 1.0 但读得满 32 字节 → ok；0.5 版配 glyf → 拒', () {
+        final Uint8List odd = buildTestSfnt();
+        ByteData.sublistView(
+          odd,
+        ).setUint32(tableOffset(odd, 'maxp'), 0x00010001);
+        expect(FontFileHealth.of(write('odd_maxp.ttf', odd)).isOk, isTrue);
+
+        final Uint8List half = buildTestSfnt();
+        ByteData.sublistView(
+          half,
+        ).setUint32(tableOffset(half, 'maxp'), 0x00005000);
+        expect(
+          FontFileHealth.of(write('half_maxp.ttf', half)).reason,
+          'maxp version does not match glyf outlines',
+        );
+      });
+
+      test('OS/2 只有 68 字节（旧 0 版）→ 拒（OTS 要读到 usWinDescent）', () {
+        expect(
+          FontFileHealth.of(
+            write(
+              'os2_68.ttf',
+              patchTable(buildTestSfnt(), 'OS/2', length: 68),
+            ),
+          ).reason,
+          'OS/2 table too short',
+        );
+        expect(
+          FontFileHealth.of(
+            write(
+              'os2_78.ttf',
+              patchTable(buildTestSfnt(), 'OS/2', length: 78),
+            ),
+          ).isOk,
+          isTrue,
+        );
+      });
+
+      test('重复 tag 指向不同区间 → ok（OTS 只警告）；区间重叠 → 拒', () {
+        final Uint8List font = buildTestSfnt(wghtAxis: (100, 900));
+        final ByteData view = ByteData.sublistView(font);
+        final int fvar = 12 + dirIndex(font, 'fvar') * 16;
+        // fvar 目录项改名成第二个 'post'（另一段区间、36 字节）：OTS 按 tag 建表时后一条
+        // 覆盖前一条，照样接受。
+        final Uint8List dup = Uint8List.fromList(font);
+        ByteData.sublistView(dup).setUint32(fvar, 0x706F7374); // 'post'
+        final FontFileHealth dupHealth = FontFileHealth.of(
+          write('dup.ttf', dup),
+        );
+        expect(dupHealth.isOk, isTrue, reason: '$dupHealth');
+
+        final Uint8List overlap = Uint8List.fromList(font);
+        final int post = 12 + dirIndex(font, 'post') * 16;
+        ByteData.sublistView(overlap)
+          ..setUint32(fvar + 8, view.getUint32(post + 8))
+          ..setUint32(fvar + 12, view.getUint32(post + 12));
+        expect(
+          FontFileHealth.of(write('overlap.ttf', overlap)).reason,
+          'overlapping tables',
+        );
+      });
+
+      test('WOFF2 头的 reserved 非 0 → 同步检查不拒（woff2 解码器不读它）', () {
+        final Uint8List real = File(
+          'test/fixtures/fonts/Roboto-Regular.woff2',
+        ).readAsBytesSync();
+        final Uint8List patched = Uint8List.fromList(real);
+        ByteData.sublistView(patched).setUint16(14, 1);
+        expect(
+          FontFileHealth.of(write('reserved.woff2', patched)).isOk,
+          isTrue,
+        );
+      });
+    });
+
     test('不在 → missing；扩展名 / 文件头不是字体 → unsupportedFormat', () {
       expect(
         FontFileHealth.of(p.join(dir.path, 'nope.ttf')).problem,
