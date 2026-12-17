@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-17T11:28:41Z",
+ "generatedAt": "2026-12-17T14:36:13Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "ccfb98a262624468bb0af1c5c272a22c41c517e4",
-  "seq": 37904
+  "sha": "3328fd0e145429e9b3b8f9902226ac540c81ea6f",
+  "seq": 38218
  },
  "builds": [
   {
@@ -113,10 +113,17 @@
   }
  ],
  "pending": {
-  "headSha": "ccfb98a262624468bb0af1c5c272a22c41c517e4",
-  "headSeq": 37904,
-  "prs": [],
+  "headSha": "3328fd0e145429e9b3b8f9902226ac540c81ea6f",
+  "headSeq": 38218,
+  "prs": [
+   5360,
+   5366
+  ],
   "direct": [
+   {
+    "sha": "1d0f080cd01567291289ab136d437863782ada51",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 396de0c71 [skip ci]"
+   },
    {
     "sha": "ccfb98a262624468bb0af1c5c272a22c41c517e4",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 0af755bbf [skip ci]"
@@ -125,16 +132,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50077385843"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50077385814"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50077385814"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50077385814"
    }
   }
  },
@@ -157,6 +168,15 @@
    "deletions": 635,
    "labels": []
   },
+  "5360": {
+   "number": 5360,
+   "title": "integ: 接手 #5327（12-16 合流）并合入当前 develop",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T14:34:58Z",
+   "additions": 137466,
+   "deletions": 35449,
+   "labels": []
+  },
   "5363": {
    "number": 5363,
    "title": "fix(torrent): 内置引擎在握手前铺好所有者配置，整套配置一条命令 (BUG-6236)",
@@ -173,6 +193,15 @@
    "mergedAt": "2026-12-17T10:21:26Z",
    "additions": 121,
    "deletions": 2,
+   "labels": []
+  },
+  "5366": {
+   "number": 5366,
+   "title": "docs(bugs): 登记合并门流程缺口（PPA 503 / 单节点套件 / 撞号守卫 / Windows 冒烟）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T12:42:34Z",
+   "additions": 10,
+   "deletions": 0,
    "labels": []
   }
  }
