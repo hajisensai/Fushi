@@ -284,6 +284,15 @@ const isPunct = (t, v) => t !== undefined && t.type === "punct" && t.value === v
 const isStr = (t) => t !== undefined && t.type === "str";
 const isId = (t) => t !== undefined && t.type === "id";
 
+// Internal candidate lists are immutable. Adding one fixed prefix or suffix
+// is injective, so an already distinct list stays distinct without hashing
+// every growing string at every interpolation in a long template.
+const DISTINCT = new WeakSet();
+function distinct(values) {
+  DISTINCT.add(values);
+  return values;
+}
+
 /**
  * 候选值列表的拼接：左边每个候选后面接右边每个候选（去重）。在预算内（[withinBudget]）时是完整的
  * 笛卡尔积；超出预算、或有一边已经是覆盖集时，结果是 [seamCovering] 给出的覆盖集（[WINDOW] 的
@@ -293,18 +302,32 @@ const isId = (t) => t !== undefined && t.type === "id";
 function concatCandidates(left, right) {
   if (left.length === 0 || right.length === 0) return [];
   if (!COVERS.has(left) && !COVERS.has(right)) {
-    const exact = new Set();
-    let chars = 0;
-    exact: for (const a of left) {
-      for (const b of right) {
-        const s = a + b;
-        if (exact.has(s)) continue;
-        exact.add(s);
-        chars += s.length;
-        if (exact.size > MAX_VARIANTS || chars > MAX_CHARS) break exact;
+    if (right.length === 1 || left.length === 1) {
+      const suffix = right.length === 1;
+      const source = suffix ? left : right;
+      const fixed = suffix ? right[0] : left[0];
+      const unique = source.length === 1 || DISTINCT.has(source) ? source : [...new Set(source)];
+      if (unique.length <= MAX_VARIANTS) {
+        let chars = fixed.length * unique.length;
+        for (const value of unique) chars += value.length;
+        if (chars <= MAX_CHARS) {
+          return distinct(unique.map((value) => suffix ? value + fixed : fixed + value));
+        }
       }
+    } else {
+      const exact = new Set();
+      let chars = 0;
+      exact: for (const a of left) {
+        for (const b of right) {
+          const s = a + b;
+          if (exact.has(s)) continue;
+          exact.add(s);
+          chars += s.length;
+          if (exact.size > MAX_VARIANTS || chars > MAX_CHARS) break exact;
+        }
+      }
+      if (exact.size <= MAX_VARIANTS && chars <= MAX_CHARS) return distinct([...exact]);
     }
-    if (exact.size <= MAX_VARIANTS && chars <= MAX_CHARS) return [...exact];
   }
   const out = [...seamCovering(minimalCover(left), minimalCover(right))];
   COVERS.add(out);
@@ -376,7 +399,7 @@ function unionCandidates(lists) {
   const out = new Set();
   for (const list of lists) for (const v of list) out.add(v);
   if (!withinBudget(out)) return budgeted(minimalCover([...out]));
-  const values = [...out];
+  const values = distinct([...out]);
   // 覆盖集的并集仍是覆盖集（窗口集合取并）。
   if (lists.length > 0 && lists.every((list) => COVERS.has(list))) COVERS.add(values);
   return values;
@@ -426,6 +449,7 @@ function minimalCover(values) {
   const ends = new Set();
   const windows = new Set();
   const keep = [];
+  let previous = "";
   for (const s of values) {
     let fresh = false;
     for (const end of [`^${s.slice(0, WINDOW)}`, `$${s.slice(-WINDOW)}`]) {
@@ -434,12 +458,19 @@ function minimalCover(values) {
         fresh = true;
       }
     }
-    for (const w of windowHashes(s)) {
-      if (!windows.has(w)) {
-        windows.add(w);
-        fresh = true;
-      }
-    }
+    // The preceding candidate already contributed every window entirely
+    // inside a shared prefix or suffix. Keep all windows crossing a seam.
+    const limit = Math.min(previous.length, s.length);
+    let prefix = 0;
+    while (prefix < limit && previous.charCodeAt(prefix) === s.charCodeAt(prefix)) prefix++;
+    let suffix = 0;
+    while (suffix < limit && previous.charCodeAt(previous.length - 1 - suffix) === s.charCodeAt(s.length - 1 - suffix)) suffix++;
+    const from = Math.max(0, prefix - WINDOW + 1);
+    const to = Math.min(s.length, s.length - suffix + WINDOW - 1);
+    const before = windows.size;
+    addWindowHashes(windows, s, from, to);
+    previous = s;
+    if (windows.size > before) fresh = true;
     if (fresh) keep.push(s);
   }
   COVERS.add(keep);
@@ -461,22 +492,21 @@ const HASH_DROP_2 = powWindow(HASH_BASE_2);
  * `s` 里每个长 [WINDOW] 的子串的滚动哈希（两个 32 位多项式哈希拼成一个 53 位整数；[minimalCover]
  * 只拿它判「这个窗口见没见过」，逐个切子串进 Set 太慢——覆盖集的候选是整段注入脚本）。
  */
-function windowHashes(s) {
-  const out = [];
+function addWindowHashes(out, s, from, to) {
+  if (to - from < WINDOW) return;
   let h1 = 0;
   let h2 = 0;
-  for (let i = 0; i < s.length; i++) {
+  for (let i = from; i < to; i++) {
     const c = s.charCodeAt(i);
     h1 = (Math.imul(h1, HASH_BASE_1) + c) | 0;
     h2 = (Math.imul(h2, HASH_BASE_2) + c) | 0;
-    if (i >= WINDOW) {
+    if (i >= from + WINDOW) {
       const gone = s.charCodeAt(i - WINDOW);
       h1 = (h1 - Math.imul(gone, HASH_DROP_1)) | 0;
       h2 = (h2 - Math.imul(gone, HASH_DROP_2)) | 0;
     }
-    if (i >= WINDOW - 1) out.push((h1 >>> 0) * 0x200000 + ((h2 >>> 0) & 0x1fffff));
+    if (i >= from + WINDOW - 1) out.add((h1 >>> 0) * 0x200000 + ((h2 >>> 0) & 0x1fffff));
   }
-  return out;
 }
 
 /**
@@ -1689,8 +1719,12 @@ export class DartLibraryIndex {
     return cached((this.caches[kind] ??= new Map()), key, compute);
   }
 
+  source(path) {
+    return this.cache("source", path, () => this.read(path));
+  }
+
   tokens(path) {
-    return this.cache("tokens", path, () => tokenizeDart(this.read(path)));
+    return this.cache("tokens", path, () => tokenizeDart(this.source(path)));
   }
 
   directivesOf(path) {
@@ -1818,6 +1852,6 @@ export class DartLibraryIndex {
 
   /** `path` 里每段字符串表达式的值与折叠不了的拼接（名字按库上下文解析）。 */
   expressionsOf(path) {
-    return dartStringExpressions(this.read(path), this.resolverOfLibrary(this.libraryOf(path)), this.tokens(path));
+    return dartStringExpressions(this.source(path), this.resolverOfLibrary(this.libraryOf(path)), this.tokens(path));
   }
 }
