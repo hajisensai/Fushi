@@ -19,7 +19,6 @@ import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath;
 import 'package:fushi_engine/media/metadata/credential_redaction.dart';
-import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/download_relocate_service.dart';
 import 'package:fushi_engine/media/torrent/download_save_root.dart'
     show sourceIncomingCategoryPath;
@@ -110,8 +109,27 @@ class _VerifiedSubtitleBytes {
   final VideoSubtitleDownload download;
 }
 
+/// 后端确证没有这颗种子（[TorrentPresence.absent]）：任务回 enqueue，在同一个已校验
+/// 身份的后端上按 info hash 重新投递（耗重试预算）。
 const String videoDownloadMissingBackendTaskError =
     'torrent is not visible in the original backend';
+
+/// 下载后端此刻答不上来（[TorrentBackendUnreachable]：重启中、断连、对端报错）。任务
+/// 原地等后端回来再按 info hash 对账，不计重试次数、不进终态——「答不上来」不是任务
+/// 的失败（BUG-6241）。
+const String videoDownloadBackendUnreachableError =
+    'The download backend is unreachable; waiting for it to come back';
+
+/// 后端列表里没有这颗、又不能确证它不在（[TorrentPresence.unconfirmed]：旧 host 只露出
+/// 它认得的租约）：同样原地等，不重投、不计重试次数。
+const String videoDownloadTorrentUnconfirmedError =
+    'The download backend does not list this torrent but cannot confirm it is '
+    'gone; waiting for it to reappear';
+
+/// 引擎里有这颗，但它属于别的已配对设备的租约或 host 自己（[TorrentPresence.heldElsewhere]）：
+/// 本机不能经后端操作它，交给人处理。
+const String videoDownloadTorrentHeldElsewhereError =
+    'The torrent is held by another device or by the download host itself';
 
 /// 边下边播提前入库过的任务，后端种子没了：不自动 / 不随重试、继续重新投递。重投会
 /// 落回暂存目录、用种子原文件名，和已改名进来源、已入库的那份拆开，下完也认领不上。
@@ -3116,6 +3134,13 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       await stage.run(job);
     } on VideoDownloadPipelineActionRequired catch (error) {
       await _markNeedsAttention(job, _safeError(error.message));
+    } on TorrentBackendUnreachable catch (error) {
+      // 后端答不上来不是任务失败：任何阶段都原地等它回来（BUG-6241）。此前走下面的
+      // 通用重试，6 次指数退避约 5 分钟就进终态 failed，服务端重启一次就把任务判死。
+      await _waitForBackend(
+        job,
+        _safeError('$videoDownloadBackendUnreachableError (${error.reason})'),
+      );
     } on NativeLibraryUnavailableError {
       rethrow;
     } catch (error) {
@@ -3486,6 +3511,21 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       resetAttempts: resetAttempts,
     ),
   );
+
+  /// 让出租约、按轮询节奏再来看后端，[reason] 记进 `lastError`：不计重试次数、不进
+  /// 终态，阶段与后端绑定原样保留，后端回来后同一阶段按 info hash 接着对账。
+  Future<void> _waitForBackend(VideoDownloadJobRow job, String reason) {
+    final int now = _now().millisecondsSinceEpoch;
+    return _releaseLeaseWith(
+      () => database.releaseVideoDownloadJobClaim(
+        jobId: job.jobId,
+        workerId: workerId,
+        nowAt: now,
+        nextAttemptAt: now + pollInterval.inMilliseconds,
+        lastError: Value<String?>(reason),
+      ),
+    );
+  }
 
   Future<void> _markNeedsAttention(
     VideoDownloadJobRow job,
