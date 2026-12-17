@@ -218,6 +218,7 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
                 );
         },
         fetchWordAudio: _lookup.lookupAudioUrl,
+        fetchLemmaTokens: (List<String> texts) => _lookup.lemmaTokens(texts),
       );
 
   /// 弹框挂在根 Overlay（盖过 AppBar / 底栏，与视频页、首页词典同范式）。

@@ -475,11 +475,7 @@ final class LookupDocument {
         ..write(',"matched":')
         ..write(jsonEncode(h.head.matched))
         ..write(',"rules":[],"deinflectionTrace":')
-        ..write(
-          jsonEncode(
-            deinflectionTagsToJson(localizeDeinflectionTags(h.head.tags)),
-          ),
-        )
+        ..write(jsonEncode(deinflectionTagsToPopupJson(h.head.tags)))
         ..write(',"glossaries":[');
       for (int j = 0; j < h.glossaries.length; j++) {
         if (j > 0) sb.write(',');

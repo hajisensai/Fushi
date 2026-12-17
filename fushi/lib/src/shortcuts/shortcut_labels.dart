@@ -400,6 +400,10 @@ extension ShortcutActionLabel on ShortcutAction {
         return t.shortcut_action_popup_mine_entry;
       case ShortcutAction.popupPlayAudio:
         return t.shortcut_action_popup_play_audio;
+      case ShortcutAction.popupToggleToc:
+        return t.shortcut_action_popup_toggle_toc;
+      case ShortcutAction.popupOpenFind:
+        return t.shortcut_action_popup_open_find;
       case ShortcutAction.controllerLookupCursorLeft:
         return t.shortcut_action_controller_lookup_cursor_left;
       case ShortcutAction.controllerLookupCursorRight:

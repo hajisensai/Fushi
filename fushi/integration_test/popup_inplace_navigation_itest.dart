@@ -49,6 +49,14 @@ void main() {
         tester.state(find.byType(HomeDictionaryPage))
             as HomeDictionarySearchDebug;
 
+    // 浮卡只能从结果区点出：根 Overlay 浮层由结果区 build 的帧后回调
+    // _syncPopupOverlay 插入。先查一次把结果区挂上（BUG-6228）。
+    await page.debugSearch('足');
+    for (int i = 0; i < 20 && page.debugIsSearching; i++) {
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    await tester.pump(const Duration(milliseconds: 500));
+
     // ① 开「足」的弹窗（真 WebView），等链接渲染出来。
     final int matches = await page.debugOpenPopup('足');
     expect(matches, greaterThan(0));

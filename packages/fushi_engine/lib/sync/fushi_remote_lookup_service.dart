@@ -29,6 +29,14 @@ abstract class FushiRemoteAudioListService {
   Future<List<RemoteAudioChoice>> listAudio(WordAudioRequest request);
 }
 
+/// 查词弹窗「内容内搜索」变形匹配的可选能力（`POST /api/lookup/lemmas`）：一批文本 →
+/// 每段的词元（UTF-16 区间 + 词典形）。浏览器扩展的弹窗没有本机词典引擎，由它代算。
+/// 探测式接口——没实现它的 service 回 `tokens: null`，弹窗退回子串匹配。
+abstract class FushiRemoteLemmaService {
+  /// 引擎里没词典 / 给不出时返回 null。
+  Future<List<List<LemmaToken>>?> lemmaTokens(List<String> texts);
+}
+
 /// [FushiRemoteAudioListService.listAudio] 的一项：源显示名、源内变体名（可空）、
 /// 已取回的音频字节。
 class RemoteAudioChoice {

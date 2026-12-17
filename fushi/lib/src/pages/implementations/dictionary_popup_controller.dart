@@ -274,10 +274,16 @@ DictionaryPopupGamepadHooks dictionaryPopupRealmHooks({
   required Listenable visibilityChanges,
 }) => DictionaryPopupGamepadHooks(
   hasVisiblePopup: hasVisiblePopup,
-  entryMove: (bool forward) async => target()?.focusEntryMove(forward),
+  // 上 / 下一个词条走 popup.js 的统一执行体 `fushiPopupRunAction`，不直调
+  // `fushiFocusDictionaryEntryMove`：目录菜单开着时它改为在菜单里移动、搜索条开着时改为
+  // 跳上 / 下一处命中（手柄十字键 / 键盘绑定 / 弹窗外 Alt+滚轮都经这里）。
+  entryMove: (bool forward) async =>
+      target()?.runPopupAction(forward ? 'next' : 'prev'),
   mineFirstEntry: () async => target()?.mineFirstVisibleEntry(),
   playFirstAudio: () async => target()?.playFirstVisibleAudio(),
   scrollBy: (double dy) async => target()?.scrollContentBy(dy),
+  toggleToc: () async => target()?.toggleTableOfContents(),
+  openFind: () async => target()?.openFind(),
   visibilityChanges: visibilityChanges,
 );
 

@@ -474,6 +474,24 @@ public class WebViewChannelDelegate extends ChannelDelegateImpl {
         }
         result.success(true);
         break;
+      case moveFocusIntoWebView:
+        // Fushi patch (PATCHES.md "Programmatic keyboard focus"): the state a tap on the page
+        // leaves. Native focus routes key events to the WebView; showSoftInput raises the soft
+        // keyboard for the editable the page has just focused (a script focus() alone does not,
+        // Chromium only shows it for a user gesture). A connected hardware keyboard suppresses
+        // the soft one by system policy.
+        if (webView != null && webView.requestFocus()) {
+          android.view.inputmethod.InputMethodManager imm =
+              (android.view.inputmethod.InputMethodManager) webView.getContext()
+                  .getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+          if (imm != null) {
+            imm.showSoftInput(webView, 0);
+          }
+          result.success(true);
+        } else {
+          result.success(false);
+        }
+        break;
       case setContextMenu:
         if (webView != null) {
           Map<String, Object> contextMenu = (Map<String, Object>) call.argument("contextMenu");

@@ -75,6 +75,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/webview_asset_url.dart';
 import 'package:fushi/src/utils/popup_theme_css.dart';
+import 'package:fushi/src/webview/webview_keyboard_focus.dart';
 import 'package:fushi/src/webview/webview_menu_dismiss_bridge.dart';
 import 'package:fushi/src/webview/webview_new_window.dart';
 import 'package:fushi/src/webview/webview_resource_response.dart';
@@ -568,7 +569,8 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.openAdvancedMining => mining?.onOpenAdvancedMining != null,
     PopupBridge.favoriteEntry => favorites?.onFavoriteEntry != null,
     PopupBridge.favoriteCheck => favorites?.onFavoriteCheck != null,
-    PopupBridge.copySentence => sentences?.onCopySentence != null,
+    PopupBridge.copySentence ||
+    PopupBridge.lookupSentence => sentences?.onCopySentence != null,
     PopupBridge.appendSentence => sentences?.onAppendSentence != null,
     PopupBridge.setSentenceContext => sentences?.onSetSentenceContext != null,
     PopupBridge.clearSentenceDraft => sentences?.onClearSentenceDraft != null,
@@ -590,6 +592,7 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
           shortcutRouting == DictionaryPopupShortcutRouting.webView,
     PopupBridge.dictStorage ||
     PopupBridge.getDictAsset ||
+    PopupBridge.popupLemmas ||
     PopupBridge.reportJsError ||
     PopupBridge.mineFailureUnseen ||
     PopupBridge.wordAudioPlayed ||
@@ -1702,6 +1705,38 @@ class DictionaryPopupWebViewState
     );
   }
 
+  /// 开 / 关总目录（全部词条 × 词典）：弹窗顶栏「目录」按钮、快捷键 popupToggleToc
+  /// （默认 T / 手柄 Select，经分派计划的弹窗覆盖层）与弹窗里词条头的目录按钮同一个入口
+  /// `window.fushiPopupToggleToc`。WebView 未就绪时 no-op。
+  @override
+  void toggleTableOfContents() {
+    _controller?.evaluateJavascript(
+      source: 'window.fushiPopupToggleToc && window.fushiPopupToggleToc();',
+    );
+  }
+
+  /// 打开内容内搜索（快捷键 popupOpenFind，默认 Ctrl/⌘+F）。搜索框在网页里，快捷键却
+  /// 是在 Flutter 持焦时按下的：`fushiPopupOpenFind` 只把 DOM 焦点放进输入框，系统焦点
+  /// 还在 Flutter 视图上，打的字落不进去。所以真打开了就再把键盘焦点交进本 WebView
+  /// （[moveKeyboardFocusIntoWebView]，等于用户点了一下弹窗，WebView 恢复到刚聚焦的
+  /// 输入框）。之后按键归网页：搜索框里的 Esc / Enter 由 popup.js 处理（搜索条开着时
+  /// 宿主键桥按 `__fushiPopupModalDepth` 让位），关掉搜索后宿主动作的键照旧经键桥回传。
+  /// 没有词条（打不开）时不挪焦点。WebView 未就绪时 no-op。
+  @override
+  Future<void> openFind() async {
+    final InAppWebViewController? controller = _controller;
+    if (controller == null) return;
+    final Object? opened = await controller.evaluateJavascript(
+      source:
+          'window.fushiPopupOpenFind'
+          ' ? window.fushiPopupOpenFind() === true : false',
+    );
+    if (!mounted || opened != true || !identical(controller, _controller)) {
+      return;
+    }
+    await moveKeyboardFocusIntoWebView(controller);
+  }
+
   /// 顶栏 scrolled-under 判据：正文纵向滚动位置是否离开顶部。捕获阶段监听覆盖内层滚动
   /// 容器（#entries-container 等）；只认纵向主滚动面，横向滚的义项表格不算。状态只在
   /// 翻转时回报一次，换词重渲染把滚动归零时自然翻回 false。
@@ -2089,6 +2124,20 @@ JSON.stringify((function(){
   }
 
   /// 手柄右摇杆：连续滚动弹窗内容 [dy] CSS 像素（正=向下）。
+  /// 弹窗动作统一执行体 `fushiPopupRunAction(actionId)`（与 popup.js 的键盘 / 滚轮监听、
+  /// app 外宿主的手柄转发同一个）：目录菜单开着时上 / 下一个词条改为在菜单里移动、搜索条
+  /// 开着时改为跳上 / 下一处命中，都在这一处判定。返回动作是否真的执行了。
+  @override
+  Future<bool> runPopupAction(String actionId) async {
+    final Object? raw = await _controller?.evaluateJavascript(
+      source:
+          'window.fushiPopupRunAction'
+          ' ? window.fushiPopupRunAction(${jsonEncode(actionId)}) === true'
+          ' : false',
+    );
+    return raw == true;
+  }
+
   @override
   Future<void> scrollContentBy(double dy) async {
     await _controller?.evaluateJavascript(
@@ -3034,6 +3083,8 @@ JSON.stringify((function(){
       // 「复制当前句」入口门控（见 [PopupSentenceBridge.onCopySentence]）：宿主接得出
       // 当前句才为真；是否露出还要看用户在「查词弹窗按钮」排布里有没有打开它。
       window.__fushiCopySentenceHost = $copySentenceHost;
+      // 目录黄点读原句（lookupSentence 处理器）的门控：同一个来源，接得出才问。
+      window.__fushiLookupSentenceHost = $copySentenceHost;
 ''';
   }
 
@@ -3764,6 +3815,42 @@ JSON.stringify((function(){
         ErrorLogService.instance.log('DictPopupWebview.copySentence', e, stack);
         return false;
       }
+    },
+    // 目录「和原句有关」黄点：popup.js 要本次查词所在的句子，只读、不写剪贴板、不弹
+    // toast。与「复制当前句」同一个来源（[PopupSentenceBridge.onCopySentence]）；
+    // 门控 window.__fushiLookupSentenceHost。拿不到回空串，popup.js 只用词性判据。
+    PopupBridge.lookupSentence => (args) async {
+      try {
+        final Future<String> Function()? resolve =
+            widget.host.sentences?.onCopySentence;
+        if (resolve == null) return '';
+        return (await resolve()).trim();
+      } on Exception catch (e, stack) {
+        ErrorLogService.instance.log(
+          'DictPopupWebview.lookupSentence',
+          e,
+          stack,
+        );
+        return '';
+      }
+    },
+    // 「内容内搜索」变形匹配（搜 take 命中 took）：popup.js 把弹窗正文的去重词形 / 文字段
+    // 一批送来，回每段的词元 + 原形。结果来自哪台设备就问哪台的词典引擎
+    // （[DictionaryPopupResourceSource.lemmaTokens]），本机结果走本机引擎；应用外查词窗
+    // 的同名桥（overlay_bridge_handlers）走同一个 [popupLemmasBridgeReply]。
+    PopupBridge.popupLemmas => (args) {
+      final DictionaryPopupResourceSource? resources = mounted
+          ? widget.resourceSource
+          : null;
+      return _guardJsBridge<Object?>(
+        'DictPopupWebview.popupLemmas',
+        null,
+        ErrorLogService.instance,
+        () => popupLemmasBridgeReply(
+          args.isNotEmpty ? args.first : null,
+          resolve: resources?.lemmaTokens,
+        ),
+      );
     },
     PopupBridge.dictStorage => (args) {
       return _guardJsBridge<Object?>(

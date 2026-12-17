@@ -1658,6 +1658,68 @@ int32_t fushidicts_corpus_terms(void* handle, const uint8_t* input, int32_t inpu
       []() -> int32_t { return -3; });
 }
 
+// ── 一个词元的全部候选原形（查词弹窗「内容内搜索」的变形匹配，见 tokenize.hpp 的
+// tokenize_corpus_candidates；BUG-6226）──
+//
+// 不改 fushidicts_corpus_terms 的契约（native/fushi_corpus 的倒排一个词元一个键），另出一个
+// 入口。输入与 fushidicts_corpus_terms 相同；输出（全部小端，与 packages/fushi_dictionary 的
+// `decodeLemmaCandidateBytes` 同一份约定）：
+//
+//   N 个 { u32 词元数 M, M 个 { u32 起点(UTF-16), u32 长度(UTF-16), u32 原形数 K,
+//          K 个 { u32 字节数, 原形 UTF-8 } } }
+//
+// 缓冲区 malloc 分配，调用方用 fushidicts_free_bytes 释放。返回码同 fushidicts_corpus_terms。
+FUSHI_EXPORT
+int32_t fushidicts_lemma_candidates(void* handle, const uint8_t* input, int32_t input_len, int32_t scan_length,
+                                    uint8_t** out, int32_t* out_len) {
+  return ffi_guard_or(
+      "fushidicts_lemma_candidates",
+      [&]() -> int32_t {
+        if (!handle || !out || !out_len || input_len < 0 || (!input && input_len > 0)) return -1;
+        *out = nullptr;
+        *out_len = 0;
+        const size_t len = static_cast<size_t>(input_len);
+        size_t at = 0;
+        uint32_t count = 0;
+        if (!read_u32(input, len, at, count)) return -1;
+        auto* h = static_cast<FushidictsHandle*>(handle);
+        std::shared_lock lock(h->rw);
+        Lookup lookup(h->query, h->deinflector);
+        CorpusLemmaCandidatesMemo memo;
+        std::string buffer;
+        for (uint32_t s = 0; s < count; s++) {
+          uint32_t bytes = 0;
+          if (!read_u32(input, len, at, bytes) || len - at < bytes) return -1;
+          const std::string text(reinterpret_cast<const char*>(input + at), bytes);
+          at += bytes;
+          if (!utf8::is_valid(text.begin(), text.end())) {
+            put_u32(buffer, 0);
+            continue;
+          }
+          const std::vector<CorpusLemmaCandidates> tokens =
+              tokenize_corpus_candidates(lookup, text, static_cast<size_t>(scan_length), &memo);
+          put_u32(buffer, static_cast<uint32_t>(tokens.size()));
+          for (const CorpusLemmaCandidates& t : tokens) {
+            put_u32(buffer, static_cast<uint32_t>(t.start));
+            put_u32(buffer, static_cast<uint32_t>(t.length));
+            put_u32(buffer, static_cast<uint32_t>(t.lemmas.size()));
+            for (const std::string& lemma : t.lemmas) {
+              put_u32(buffer, static_cast<uint32_t>(lemma.size()));
+              buffer += lemma;
+            }
+          }
+        }
+        if (buffer.size() > static_cast<size_t>(INT32_MAX)) return -1;
+        auto* bytes_out = static_cast<uint8_t*>(malloc(buffer.empty() ? 1 : buffer.size()));
+        if (!bytes_out) return -2;
+        if (!buffer.empty()) std::memcpy(bytes_out, buffer.data(), buffer.size());
+        *out = bytes_out;
+        *out_len = static_cast<int32_t>(buffer.size());
+        return 0;
+      },
+      []() -> int32_t { return -3; });
+}
+
 FUSHI_EXPORT
 void fushidicts_free_bytes(uint8_t* p) {
   ffi_guard_void("fushidicts_free_bytes", [&]() { free(p); });

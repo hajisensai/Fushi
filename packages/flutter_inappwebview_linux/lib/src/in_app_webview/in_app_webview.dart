@@ -216,6 +216,15 @@ class LinuxInAppWebViewWidget extends PlatformInAppWebViewWidget {
 
   LinuxInAppWebViewController? _controller;
 
+  // Fushi: the platform view's "take keyboard focus" callback, handed to the
+  // controller as soon as both exist (either can come first).
+  VoidCallback? _keyboardFocusRequester;
+
+  void _onKeyboardFocusRequester(VoidCallback? requester) {
+    _keyboardFocusRequester = requester;
+    _controller?.fushiKeyboardFocusRequester = requester;
+  }
+
   static final LinuxInAppWebViewWidget _staticValue = LinuxInAppWebViewWidget(
     LinuxInAppWebViewWidgetCreationParams(),
   );
@@ -267,6 +276,7 @@ class LinuxInAppWebViewWidget extends PlatformInAppWebViewWidget {
 
     return CustomPlatformView(
       onPlatformViewCreated: _onPlatformViewCreated,
+      onKeyboardFocusRequester: _onKeyboardFocusRequester,
       creationParams: <String, dynamic>{
         'initialUrlRequest': params.initialUrlRequest?.toMap(),
         'initialFile': params.initialFile,
@@ -298,6 +308,7 @@ class LinuxInAppWebViewWidget extends PlatformInAppWebViewWidget {
         webviewParams: params,
       ),
     );
+    _controller!.fushiKeyboardFocusRequester = _keyboardFocusRequester;
 
     // Fushi：原生侧把 widget 的首次加载推迟到这里——控制器构造时已经装好
     // method-call handler，此时再开载，onLoadStart / onLoadStop 才不会在

@@ -71,6 +71,18 @@ class FakeNode {
     return child;
   }
 
+  get firstChild() {
+    return this.childNodes[0] || null;
+  }
+
+  insertBefore(child, ref) {
+    if (child.parentNode) child.remove();
+    child.parentNode = this;
+    const at = ref ? this.childNodes.indexOf(ref) : -1;
+    if (at < 0) this.childNodes.push(child); else this.childNodes.splice(at, 0, child);
+    return child;
+  }
+
   remove() {
     if (!this.parentNode) return;
     const siblings = this.parentNode.childNodes;
@@ -309,6 +321,21 @@ function buildScreen() {
   assert.ok(html.includes('<a class="dict-link">点</a>'),
     `links keep their element (dictionary CSS may target it) but lose href/target/handlers:\n${html}`);
   assert.ok(html.includes('&lt;危険&gt;&amp;'), 'text must stay escaped, never re-parsed as markup');
+}
+
+// ②b 内容内搜索的痕迹不进卡：user-select:none 文字上的 <mark> 高亮拆回纯文字，
+//     「只看命中」插进正文的折叠提示行整行去掉。
+{
+  const content = h('div', {},
+    h('span', { class: 'ex' }, 'a good ', h('mark', { class: 'fushi-find-mark' }, 'place'), ' to be'),
+    h('div', { class: 'fushi-find-fold' }, '3 senses folded'),
+    h('span', {}, 'tail'));
+  const dictWrapper = h('div', { 'data-dictionary': 'LDOCE' }, content);
+  h('div', { class: 'glossary-group' }, dictWrapper);
+  const html = api.snapshotSelectionHtml(fakeSelection([fakeRange(content, content.childNodes)], 'x'));
+  assert.ok(html.includes('<span class="ex">a good place to be</span>'), `search marks are unwrapped:\n${html}`);
+  assert.ok(!html.includes('fushi-find'), `no search artifacts in the card:\n${html}`);
+  assert.ok(html.includes('tail'));
 }
 
 // ③ 跨两本词典：公共祖先在词典容器之上，不外包作用域，片段自带的两本词典各得一份样式；

@@ -128,6 +128,19 @@ App 用每个 WebView 各自的秘密 handler 名调敏感 handler，调用方�
 - 守卫：`fushi/test/build/inappwebview_bridge_closure_safe_test.dart`（node 里跑真实脚本，假
   `webkit.messageHandlers` + with_reply promise）。
 
+### 程序化键盘焦点（BUG-6225，2026-12-16）
+
+WPE 的按键经 Flutter 转发：只有 `CustomPlatformView` 的 `_focusNode` 持有 Flutter 焦点时才进网页，
+它的 `onFocusChange` 同时设置 WPE 的 focused 状态。宿主在 Flutter 持焦时用脚本聚焦了网页里的输入框
+（查词弹窗按 Ctrl+F 打开内容内搜索），需要一条路把这个焦点交进去：
+
+- `custom_platform_view.dart`：新参数 `onKeyboardFocusRequester`，`initState` 交出
+  `_focusNode.requestFocus`，`dispose` 交 `null`。
+- `in_app_webview.dart`：`LinuxInAppWebViewWidget` 记下这个回调，控制器建好后转给控制器（两边谁先到都行）。
+- `in_app_webview_controller.dart`：`fushiKeyboardFocusRequester` 与 `moveFocusIntoWebView()`
+  （无视图返回 false）。Windows / Android / macOS 在 method channel 上答同名方法；app 只经
+  `fushi/lib/src/webview/webview_keyboard_focus.dart` 调用。
+
 ## 升级
 
 上游发正式版且本仓整体升到 `flutter_inappwebview` 6.2+ / 接口 1.4 时，删掉本目录，改回

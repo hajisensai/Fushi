@@ -1771,15 +1771,14 @@ mixin DictionaryPageMixin {
     final ColorScheme cs =
         (mixinAppModel.overrideDictionaryTheme ?? mixinTheme).colorScheme;
     final Color fill = mixinAppModel.overrideDictionaryColor ?? cs.surface;
-    return Positioned(
+    // 与弹窗层同一落位原语：软键盘弹起时占位卡与弹窗卡一起避让（[KeyboardAvoidingPositioned]）。
+    return KeyboardAvoidingPositioned(
       // 占位层的稳定 key（与弹窗层的 `ObjectKey(entry)` 配套，对齐 reader 车道的
       // `base-source-popup-loading-placeholder`）：barrier 插拔时 Stack 里的子项按 key
       // 匹配，占位层与弹窗层不会被按位置错配成对方（BUG-941 同族）。
       key: kLookupSearchPlaceholderKey,
-      left: pos.left,
-      top: pos.top,
-      width: pos.width,
-      height: pos.height,
+      rect: pos,
+      screen: screen,
       child: Visibility(
         // BUG-1364：与 [parkedPopupLayer] 的 `visible` 同源，纳入同一个嵌套安全计数。
         visible: !lookupPopupHiddenByDialog,

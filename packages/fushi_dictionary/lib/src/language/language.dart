@@ -59,6 +59,24 @@ List<Map<String, String>> deinflectionTagsToJson(List<DeinflectionTag> tags) {
   ];
 }
 
+/// 弹窗 JSON 的 `deinflectionTrace`：名称与说明翻成界面语言（显示用），另带
+/// `sourceDescription` = 未翻译的英文原文说明（如「Third person singular present tense
+/// of a verb」）。popup.js 的目录按它判断变形前的词性（「… of a verb」→ 动词，给和原句
+/// 有关的义项打黄点）；译文因语言而异，不能拿来判。[tags] 是未翻译的成品。
+List<Map<String, String>> deinflectionTagsToPopupJson(
+  List<DeinflectionTag> tags,
+) {
+  final List<DeinflectionTag> localized = localizeDeinflectionTags(tags);
+  return <Map<String, String>>[
+    for (int i = 0; i < tags.length; i++)
+      <String, String>{
+        'name': localized[i].name,
+        'description': localized[i].description,
+        'sourceDescription': tags[i].description,
+      },
+  ];
+}
+
 /// 变形标签的名称和语法说明 → 当前界面语言（[TransformDescriptionCatalog]）。
 ///
 /// **只在显示边界调用**，不要下沉进 [buildDeinflectionTags]：后者的成品同时进词条

@@ -179,10 +179,24 @@ void main() {
               )
               as List;
 
+      // sourceDescription = 未翻译的英文原文（popup.js 目录据它判原形词性，见
+      // deinflectionTagsToPopupJson）；测试环境界面语言是英文，两者相同。
       expect((decoded.single as Map<String, dynamic>)['deinflectionTrace'], [
-        {'name': '-て', 'description': 'て-form.'},
-        {'name': '-いる', 'description': 'Indicates continuation.'},
-        {'name': '-た', 'description': 'Indicates the past.'},
+        {
+          'name': '-て',
+          'description': 'て-form.',
+          'sourceDescription': 'て-form.',
+        },
+        {
+          'name': '-いる',
+          'description': 'Indicates continuation.',
+          'sourceDescription': 'Indicates continuation.',
+        },
+        {
+          'name': '-た',
+          'description': 'Indicates the past.',
+          'sourceDescription': 'Indicates the past.',
+        },
       ]);
     });
 

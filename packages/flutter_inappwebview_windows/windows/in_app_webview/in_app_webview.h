@@ -214,6 +214,10 @@ namespace flutter_inappwebview_plugin
     // (no window will be created for windowId). Completes the deferral now (Handled, no NewWindow;
     // the opener's window.open returns null) instead of when this WebView is destroyed.
     void declineNewWindow(const int64_t windowId);
+    // Fushi patch (PATCHES.md "Programmatic keyboard focus"): moves Win32 keyboard focus into
+    // this WebView (ICoreWebView2Controller::MoveFocus, PROGRAMMATIC), the same state a click on
+    // the page leaves. False when the controller is gone or MoveFocus fails.
+    bool moveFocusIntoWebView();
   private:
     // custom_platform_view
     winrt::com_ptr<ABI::Windows::UI::Composition::IVisual> surface_;

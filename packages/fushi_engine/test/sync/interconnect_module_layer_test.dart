@@ -2014,6 +2014,7 @@ void main() {
       'lookup: POST /api/lookup/dictionary/media → credential @dictionaryMedia',
       'lookup: POST /api/lookup/audio → credential @lookup',
       'lookup: POST /api/lookup/audio/list → credential @lookup',
+      'lookup: POST /api/lookup/lemmas → credential @lookup',
       'lookup: GET/HEAD /api/media/dictionary → queryTicketOrCredential @dictionaryMedia',
       'mining: POST /api/mine → credential @mining',
       'mining: POST /api/mine/targets → credential @miningTargets',

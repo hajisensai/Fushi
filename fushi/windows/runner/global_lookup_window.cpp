@@ -3509,6 +3509,11 @@ void GlobalLookupWindow::ConfigureWebView() {
                   // startup-time image:// / dictmedia:// requests never reach
                   // WebResourceRequested. The main Dart engine answers from the
                   // same exit that serves those schemes.
+                  // Popup in-content search inflection matching (take -> took):
+                  // the main Dart engine lemmatizes the popup's word forms in one
+                  // batch (popupLemmasBridgeReply). An immediate null would only
+                  // degrade to substring matching, never break the popup.
+                  body.find("\"popupLemmas\"") != std::string::npos ||
                   body.find("\"getDictAsset\"") != std::string::npos ||
                   // Dictionary scripts' localStorage (decision c3n-b6Qmjg):
                   // the sandboxed dictionary iframe's storage snapshot and

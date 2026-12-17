@@ -23,7 +23,8 @@
     "playWordAudioNative": "content",
     "findMinedMatches": "relay",
     "sentenceContextPreview": "relay",
-    "openSentenceContextModal": "modal"
+    "openSentenceContextModal": "modal",
+    "popupLemmas": "all"
   });
   const enabled = (...kinds) => Object.freeze(Object.fromEntries(Object.keys(routes)
     .filter(key => kinds.includes(routes[key])).map(key => [key, true])));

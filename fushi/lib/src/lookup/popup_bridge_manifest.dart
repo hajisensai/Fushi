@@ -15,6 +15,11 @@ enum PopupBridgeGroup {
 
   /// 词典翻阅：整条阅读的正文链接 / 翻条与查词结果上的「在 X 中翻阅」。
   browse,
+
+  /// 查词弹窗目录与内容内搜索：`popupLemmas`（正文词形一批送宿主，回词元 + 原形，
+  /// 搜 take 命中 took）与 `lookupSentence`（目录「和原句有关」黄点读本次查词所在句，
+  /// 只读，与「复制当前句」同源）。
+  toc,
 }
 
 /// 浏览器扩展中方法的路由。嵌套卡片的本地处理与转发是两个不同权限。
@@ -280,6 +285,12 @@ enum PopupBridge {
     'openSentenceContextModal',
     PopupBridgeGroup.sentence,
     PopupExtensionRoute.modal,
+  ),
+  popupLemmas('popupLemmas', PopupBridgeGroup.toc, PopupExtensionRoute.all),
+  lookupSentence(
+    'lookupSentence',
+    PopupBridgeGroup.toc,
+    PopupExtensionRoute.none,
   );
 
   const PopupBridge(this.wireName, this.group, this.extension);

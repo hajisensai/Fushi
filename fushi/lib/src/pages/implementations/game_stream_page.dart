@@ -769,6 +769,8 @@ class _GameStreamPageState extends State<GameStreamPage>
           ),
         GameStreamCompanionAudioRequest(:final WordAudioRequest request) =>
           await resources?.wordAudioRef(request),
+        GameStreamCompanionLemmaRequest(:final List<String> texts) =>
+          lemmaTokensToJson(await resources?.lemmaTokens(texts))['tokens'],
       };
     } catch (error, stack) {
       // The panel still gets an answer (missing media, no audio, a failed

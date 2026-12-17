@@ -310,15 +310,19 @@
 
 ### 2e. 查词弹窗
 
-弹窗自身（`assets/popup/popup.js`）无键盘快捷键；关闭走 Flutter 层（reader 的 Esc→
-readerDismissDict 关栈顶弹窗 / 全局 Navigator pop / 手柄 B）。
+目录 / 内容内搜索已进注册表（`dictionaryPopup` scope 的 `popupToggleToc` / `popupOpenFind`，见 1b），
+不再有绕开注入表的 JS 专用监听。目录菜单 / 搜索条开着时，弹窗的「上 / 下一个词条」动作（手柄十字键、
+键盘 / Alt+滚轮绑定）改为在菜单里移动 / 跳上 / 下一处命中：app 内钩子也经 popup.js 的统一执行体
+`fushiPopupRunAction`（`DictionaryPopupWebViewState.runPopupAction`），不再直调词条移动。
+菜单开着时 T 不经 JS 关菜单（按键归菜单）；Flutter 持焦时 T 照常开关。关闭走 Flutter 层（reader 的
+Esc→readerDismissDict 关栈顶弹窗 / 全局 Navigator pop / 手柄 B）。
 
 阅读器**选字光标**在弹窗上时另有一组硬编码键（`reader_caret_router.dart`，只在光标
 模式生效）：`]` / `[` 跳下/上一本词典段，`.` / `,` 跳下/上一个词条，RT / LT 是它们的
 手柄同义键。
 
-**可配置绑定（`dictionaryPopup` scope，见下）**：「上/下一个词条」「制卡」「播放发音」四个动作
-开四条通道（键盘 / 手柄 / 鼠标按钮 / 滚轮），弹窗打开时生效、**指针不必停在弹窗上**；滚轮默认
+**可配置绑定（`dictionaryPopup` scope，见下）**：「上/下一个词条」「制卡」「播放发音」「目录」「搜索」
+六个动作开四条通道（键盘 / 手柄 / 鼠标按钮 / 滚轮），弹窗打开时生效、**指针不必停在弹窗上**；滚轮默认
 Alt+滚轮下/上 = 下/上一个词条，鼠标按钮不配默认。
 
 ---
@@ -346,6 +350,22 @@ Alt+滚轮下/上 = 下/上一个词条，鼠标按钮不配默认。
 | `popup_prev_entry` | Alt+滚轮上 | 上一个词条 |
 | `popup_mine_entry` | Ctrl+Enter / 手柄 X | 点当前词条的制卡按钮（滚轮 / 鼠标键可绑，默认不绑） |
 | `popup_play_audio` | 手柄 Y | 点当前词条的发音按钮（键盘 / 滚轮 / 鼠标键可绑，默认不绑） |
+| `popup_toggle_toc` | T / 手柄 Select（Xbox View / PS Create / Switch −） | 开关总目录（全部词条 × 词典）。弹窗关着时 T 归阅读器 `readerOpenMenu` |
+| `popup_open_find` | Ctrl+F（macOS ⌘F） | 打开内容内搜索，并把键盘焦点交进弹窗 WebView（Windows / Android / macOS 的原生侧与 Linux 的 Flutter 焦点请求都答 `moveFocusIntoWebView`，入口 `webview_keyboard_focus.dart`；iOS 受 WebKit 限制没有，要点一下搜索框，BUG-6225）。弹窗关着时 Ctrl+F 归页面 |
+
+**目录 / 搜索键的落点（2026-12-16）**：
+- 单一消费者按宿主分：**app 内**是 Dart——弹窗可见时 T / Ctrl+F / Select 经分派计划的弹窗覆盖层解析成
+  这两个动作；弹窗 WebView 持焦时按键经弹窗回传 token 交回宿主（`dictionaryPopupInputSpecFor` 恒带本
+  scope 全部键），popup.js 的键盘判定被注入 `__fushiPopupKeyBindings = null` 关掉，一次按键只开关一次目录。
+  **app 外查词窗**（剪贴板面板等得焦的窗；瞬态覆盖窗 `WS_EX_NOACTIVATE` 收不到键）没有 Dart 宿主，按注入的
+  绑定由 popup.js 判定；**浏览器扩展**吃 popup.js 内置默认（T、Ctrl+F 与 ⌘F 都认），且只认来自弹窗内部的按键。
+  游戏内查词卡片只接手柄目录（`gamepadAction('toc')`），不接搜索（卡片永不得焦）。
+- 与页面同键时按覆盖层位置定输赢，都登记为有意遮蔽：阅读器 `T`（readerOpenMenu）/ `Ctrl+F`
+  （readerOpenNavigation）与视频页 `Ctrl+F`（字幕列表搜索）弹窗可见时让给弹窗；首页库搜索与浏览器页内
+  查找的 `Ctrl+F` 在 Flutter 持焦时仍归页面（这两个界面覆盖层排在页面层之后），弹窗自己持焦时归弹窗。
+- 手柄 Select 出厂表里别处没占。手柄查词模式选「Select 切换」时 Select 先被模式截走（模式键不进注册表、
+  排在一切页面分派之前），那时目录要改绑别的键。
+- 目录按钮 tooltip「目录（T）」与目录菜单里「在内容中搜索」行的键提示跟随注册表：宿主经 `popupTocKeyHintsJson` 注入 `window.__fushiPopupTocKeys = {toc, find}`（当前第一条键盘绑定，清空 = 空串、不显示键）；浏览器扩展未注入，用 popup.js 内置默认 T / Ctrl F（Mac ⌘F）。
 
 约束：裸滚轮永远留给内容滚动（设置页不收裸滚轮）；修饰键必须**全等**匹配，故 Ctrl+Alt+滚轮
 不会误触 Alt+滚轮。指针在弹窗上时，动作没执行成（词条已到首/末、没有可点的按钮）该帧照常

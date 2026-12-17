@@ -884,11 +884,10 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
           );
           return Stack(
             children: <Widget>[
-              Positioned(
-                left: rect.left,
-                top: rect.top,
-                width: rect.width,
-                height: rect.height,
+              // 与 app 内弹窗同一落位原语（软键盘避让，见 [KeyboardAvoidingPositioned]）。
+              KeyboardAvoidingPositioned(
+                rect: rect,
+                screen: screen,
                 child: _buildCard(
                   tokens,
                   fullCardHeight: fullRect.height,

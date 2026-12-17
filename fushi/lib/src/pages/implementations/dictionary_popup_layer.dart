@@ -644,43 +644,183 @@ Widget parkedPopupLayer({
   List<Rect> occluders = const <Rect>[],
   ValueChanged<bool>? onEntranceSettled,
 }) {
-  return Positioned(
+  return _ParkedPopupPositioned(
     key: key,
-    left: visible ? pos.left : screen.width + 8,
-    top: visible ? pos.top : 0,
-    width: pos.width,
-    height: pos.height,
-    child: Visibility(
-      visible: visible,
-      maintainState: true,
-      maintainAnimation: true,
-      maintainSize: true,
-      // TODO-890 姊妹项：入场淡入。四表面共用此收口，一处补齐全部。
-      // [entranceStartProgress]>0：本层接替已在屏上的搜索占位卡翻出，从占位卡当前的
-      // 淡入进度接着淡；从 0 重来会在交接处露出一段透底空框（见
-      // DictionaryPopupEntry.searchPlaceholderShownFor）。
-      child: _PopupLayerVisibility(
-        visible: visible,
-        child: _PopupEntranceFade(
+    pos: pos,
+    visible: visible,
+    screen: screen,
+    entranceStartProgress: entranceStartProgress,
+    occluders: occluders,
+    onEntranceSettled: onEntranceSettled,
+    child: child,
+  );
+}
+
+/// 查词卡与软键盘之间的留白（逻辑像素），与跟随模式贴边避让的默认 padding 同值。
+const double kPopupKeyboardGap = 6.0;
+
+/// 软键盘避让的单一几何：把宿主算好的「无键盘」卡片矩形 [rect] 收进键盘挤剩下的区域。
+///
+/// [keyboardInset] 是宿主 Stack 底边被软键盘盖住的高度（`MediaQuery.viewInsetsOf`
+/// 的 bottom，与 [screen] 同坐标系）。规则：
+///   * 卡片底边本就在键盘上沿（减 [gap]）之上 → 原样返回（无键盘 / 键盘不挡时零改动）；
+///   * 否则整卡上移到底边贴住键盘上沿；上移最多到 [minTop]（卡片原本就更高时以原位为
+///     顶，绝不往下挪）；上移到顶仍装不下，再把高度收成剩下的那一截（不小于 0）。
+/// 左右与宽度不动。键盘收起（inset 归 0）即回到原矩形——宿主那份几何从未被改写，
+/// 「回原位、回原尺寸」由纯函数天然保证。
+Rect avoidKeyboardInset({
+  required Rect rect,
+  required Size screen,
+  required double keyboardInset,
+  double minTop = 0.0,
+  double gap = kPopupKeyboardGap,
+}) {
+  if (keyboardInset <= 0) return rect;
+  final double limit = screen.height - keyboardInset - gap;
+  if (rect.bottom <= limit) return rect;
+  final double ceiling = math.min(rect.top, minTop);
+  final double top = math.max(ceiling, limit - rect.height);
+  final double height = math.max(0.0, limit - top);
+  return Rect.fromLTWH(rect.left, top, rect.width, height);
+}
+
+/// 从 [context] 读出本 Stack 坐标系下的软键盘避让参数，返回把「无键盘」矩形映射到
+/// 实际落点的函数（见 [avoidKeyboardInset]）。只读 viewInsets / padding 两个切面，
+/// 键盘动画逐帧变化时只重建依赖它的那一个落位 widget。
+Rect Function(Rect) _popupKeyboardAvoider(BuildContext context, Size screen) {
+  final double inset = MediaQuery.viewInsetsOf(context).bottom;
+  if (inset <= 0) return (Rect r) => r;
+  final double minTop = MediaQuery.paddingOf(context).top + kPopupKeyboardGap;
+  return (Rect r) => avoidKeyboardInset(
+    rect: r,
+    screen: screen,
+    keyboardInset: inset,
+    minTop: minTop,
+  );
+}
+
+/// 查词卡 / 搜索占位卡在宿主 [Stack] 里的落位原语：按 [rect] 摆放，同时让卡片始终待在
+/// 软键盘挤剩下的区域里（[avoidKeyboardInset]）——键盘弹起时整卡上移、必要时收矮，
+/// 收起即回原位原尺寸。弹窗层经 [parkedPopupLayer]，占位卡直接用本类，宿主只交「无
+/// 键盘」几何，不必各自记得避让键盘。
+///
+/// 键盘量取自 `MediaQuery.viewInsetsOf(context).bottom`：位于 `resizeToAvoidBottomInset`
+/// 为 true 的 Scaffold 里时那份 inset 已被 Scaffold 收走（宿主 Stack 本身已缩到键盘
+/// 之上），这里自然零改动；为 false 的宿主（阅读器 / 首页 / 根 Overlay 浮层）由这里接管。
+/// 本类消费过后把子树的 bottom viewInsets 清零（与 Scaffold 同约定），卡内若再嵌一层
+/// 落位（独立查词窗卡内的弹窗栈）不会重复避让。
+///
+/// 动效：位移跟随平台逐帧下发的键盘 inset（Android 11+ / iOS 键盘动画期每帧更新），
+/// 卡片与键盘同步滑动；不另叠补间——再叠一层缓动只会让卡片落后于键盘边缘。
+///
+/// 纯布局原语，与设计系统无关（M3E / Cupertino 共用）。
+class KeyboardAvoidingPositioned extends StatelessWidget {
+  const KeyboardAvoidingPositioned({
+    super.key,
+    required this.rect,
+    required this.screen,
+    required this.child,
+  });
+
+  /// 宿主算好的「无键盘」矩形（宿主 Stack 坐标系）。
+  final Rect rect;
+
+  /// 宿主 Stack 的尺寸（与 [rect] 同坐标系）。
+  final Size screen;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final Rect placed = _popupKeyboardAvoider(context, screen)(rect);
+    return Positioned(
+      left: placed.left,
+      top: placed.top,
+      width: placed.width,
+      height: placed.height,
+      child: MediaQuery.removeViewInsets(
+        context: context,
+        removeBottom: true,
+        child: child,
+      ),
+    );
+  }
+}
+
+/// [parkedPopupLayer] 的落位体：可见时按键盘避让后的矩形摆放（[occluders] 同步换算，
+/// 与上层卡片的实际落点同口径），隐藏时停到屏外。祖先结构恒定、只翻参数（平台视图
+/// 上方的祖先在层的生命周期内不能增删，见下方 [PopupOccluderClip] 的说明）。
+class _ParkedPopupPositioned extends StatelessWidget {
+  const _ParkedPopupPositioned({
+    super.key,
+    required this.pos,
+    required this.visible,
+    required this.screen,
+    required this.entranceStartProgress,
+    required this.occluders,
+    required this.onEntranceSettled,
+    required this.child,
+  });
+
+  final Rect pos;
+  final bool visible;
+  final Size screen;
+  final double entranceStartProgress;
+  final List<Rect> occluders;
+  final ValueChanged<bool>? onEntranceSettled;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    // 隐藏层停在屏外，不吃键盘避让（也就不订阅 viewInsets，键盘动画不重建它）。
+    final Rect Function(Rect) avoid = visible
+        ? _popupKeyboardAvoider(context, screen)
+        : (Rect r) => r;
+    // 本层的实际落点（无键盘时即宿主给的 [this.pos]）。
+    final Rect pos = avoid(this.pos);
+    return Positioned(
+      left: visible ? pos.left : screen.width + 8,
+      top: visible ? pos.top : 0,
+      width: pos.width,
+      height: pos.height,
+      child: MediaQuery.removeViewInsets(
+        context: context,
+        removeBottom: true,
+        child: Visibility(
           visible: visible,
-          startProgress: entranceStartProgress,
-          onSettledChanged: onEntranceSettled,
-          // 恒包一层、只改参数（反馈 5hnsRtTrQj）：子层入场就位 / 关闭会让本层的
-          // [occluders] 在空与非空之间翻转。若按条件增删这一层，[child] 里的查词
-          // WebView（带 GlobalKey）会被搬家，Android 平台视图的 RenderBox 在 detach
-          // 里 `_gestureRecognizer.reset()` 直接丢掉正在转发的指针、不补 cancel——
-          // controller 的指针表里留下一根「幽灵手指」，此后每次触摸都被当成第二根
-          // 手指（捏合）：弹窗滑不动、点词不触发、选区菜单关不掉，热槽复用到
-          // 退出视频页为止。平台视图上方的祖先结构在层的生命周期内必须恒定。
-          child: PopupOccluderClip(
-            layerRect: pos,
-            occluders: visible ? occluders : const <Rect>[],
-            child: child,
+          maintainState: true,
+          maintainAnimation: true,
+          maintainSize: true,
+          // TODO-890 姊妹项：入场淡入。四表面共用此收口，一处补齐全部。
+          // [entranceStartProgress]>0：本层接替已在屏上的搜索占位卡翻出，从占位卡当前的
+          // 淡入进度接着淡；从 0 重来会在交接处露出一段透底空框（见
+          // DictionaryPopupEntry.searchPlaceholderShownFor）。
+          child: _PopupLayerVisibility(
+            visible: visible,
+            child: _PopupEntranceFade(
+              visible: visible,
+              startProgress: entranceStartProgress,
+              onSettledChanged: onEntranceSettled,
+              // 恒包一层、只改参数（反馈 5hnsRtTrQj）：子层入场就位 / 关闭会让本层的
+              // [occluders] 在空与非空之间翻转。若按条件增删这一层，[child] 里的查词
+              // WebView（带 GlobalKey）会被搬家，Android 平台视图的 RenderBox 在 detach
+              // 里 `_gestureRecognizer.reset()` 直接丢掉正在转发的指针、不补 cancel——
+              // controller 的指针表里留下一根「幽灵手指」，此后每次触摸都被当成第二根
+              // 手指（捏合）：弹窗滑不动、点词不触发、选区菜单关不掉，热槽复用到
+              // 退出视频页为止。平台视图上方的祖先结构在层的生命周期内必须恒定。
+              child: PopupOccluderClip(
+                // 上层卡片的矩形与本层同经键盘避让换算，裁洞对准它们的实际落点。
+                layerRect: pos,
+                occluders: visible
+                    ? <Rect>[for (final Rect r in occluders) avoid(r)]
+                    : const <Rect>[],
+                child: child,
+              ),
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// 嵌套查词「玻璃叠玻璃」修正：把本层被**更上层查词卡**盖住的区域整块裁掉。
@@ -1398,7 +1538,7 @@ class _PopupTopBarLayout extends MultiChildLayoutDelegate {
 }
 
 /// 顶栏溢出菜单里的动作。
-enum _PopupTopBarOverflowAction { zoomOut, zoomIn }
+enum _PopupTopBarOverflowAction { zoomOut, zoomIn, toc }
 
 class DictionaryPopupLayer extends StatelessWidget {
   const DictionaryPopupLayer({
@@ -2149,6 +2289,7 @@ class DictionaryPopupLayer extends StatelessWidget {
       else ...<Widget>[
         _buildZoomFontButton(context, zoomIn: false),
         _buildZoomFontButton(context, zoomIn: true),
+        if (_hasRenderableResults) _buildTocButton(),
       ],
       // 用户建议 #fiwDIpFep7：制卡目标（配置 / 牌组）就地切换，紧凑档也保留——
       // 它是一颗菜单键，本身就是「收起」形态。
@@ -2237,6 +2378,8 @@ class DictionaryPopupLayer extends StatelessWidget {
             webViewKey.webViewState?.zoomFontStep(zoomIn: false);
           case _PopupTopBarOverflowAction.zoomIn:
             webViewKey.webViewState?.zoomFontStep(zoomIn: true);
+          case _PopupTopBarOverflowAction.toc:
+            webViewKey.webViewState?.toggleTableOfContents();
         }
       },
       itemBuilder: (BuildContext context) =>
@@ -2255,6 +2398,11 @@ class DictionaryPopupLayer extends StatelessWidget {
                 t.popup_font_size_increase,
               ),
             ),
+            if (_hasRenderableResults)
+              PopupMenuItem<_PopupTopBarOverflowAction>(
+                value: _PopupTopBarOverflowAction.toc,
+                child: _overflowMenuLabel(Icons.toc, t.popup_header_button_toc),
+              ),
           ],
       child: ConstrainedBox(
         constraints: _topActionConstraints,
@@ -2294,6 +2442,20 @@ class DictionaryPopupLayer extends StatelessWidget {
       constraints: _topActionConstraints,
       padding: EdgeInsets.zero,
       onTap: () => webViewKey.webViewState?.zoomFontStep(zoomIn: zoomIn),
+    );
+  }
+
+  /// 「目录」：开 / 关弹窗里的总目录（全部词条 × 词典，见 popup.js 文件末「查词弹窗目录 +
+  /// 内容内搜索」）。WebView 未挂载时安全 no-op。
+  Widget _buildTocButton() {
+    return FushiIconButton(
+      key: const ValueKey<String>('popup_topbar_toc'),
+      icon: Icons.toc,
+      size: kDictionaryPopupTopActionIconSize,
+      tooltip: t.popup_toc_button_tip,
+      constraints: _topActionConstraints,
+      padding: EdgeInsets.zero,
+      onTap: () => webViewKey.webViewState?.toggleTableOfContents(),
     );
   }
 

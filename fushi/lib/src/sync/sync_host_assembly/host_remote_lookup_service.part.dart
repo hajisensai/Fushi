@@ -4,6 +4,7 @@ class _HostRemoteLookupService
     implements
         FushiRemoteLookupService,
         FushiRemoteAudioListService,
+        FushiRemoteLemmaService,
         FushiRemoteMiningService,
         FushiRemoteMiningTargetService,
         FushiRemoteDuplicatePolicyService,
@@ -26,6 +27,11 @@ class _HostRemoteLookupService
         ? _host.hostMiningAnkiRepository
         : _assembly.hostMiningRepositoryForView(view);
   }
+
+  /// 浏览器扩展弹窗的变形匹配：本机词典引擎代算（与 app 内弹窗同一份 [lemmaTokensFor]）。
+  @override
+  Future<List<List<LemmaToken>>?> lemmaTokens(List<String> texts) =>
+      lemmaTokensFor(texts);
 
   @override
   Future<RemoteMineResult> mineEntry({

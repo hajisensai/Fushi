@@ -1022,6 +1022,9 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     // Dictionary scripts' localStorage (decision c3n-b6Qmjg): snapshot load and
     // writes, answered by the main Dart engine (dictStorageBridgeReply).
     "dictStorage",
+    // Popup in-content search inflection matching: one batch of word forms →
+    // lemmas from the main Dart engine (popupLemmasBridgeReply).
+    "popupLemmas",
   ]
 
   func userContentController(

@@ -4668,6 +4668,22 @@ function findByClassName(node, name) {
   return null;
 }
 
+// 「高级制卡」钮：词条头上带 ctx-adjust-button 样式类的不止它（「目录」钮 toc-button 也带，
+// 且每个词条头都有），按「是 ctx-adjust-button 但不是目录钮」认。
+function findAdvancedMiningButton(node) {
+  const isIt = (n) => {
+    const classes = (n.className || '').split(/\s+/);
+    const has = (c) => classes.includes(c) || (n.classList && n.classList.contains(c));
+    return has('ctx-adjust-button') && !has('toc-button');
+  };
+  if (isIt(node)) return node;
+  for (const child of node.children ?? []) {
+    const found = findAdvancedMiningButton(child);
+    if (found) return found;
+  }
+  return null;
+}
+
 async function testNewLookupDropsPreviousSelectionSnapshot() {
   const context = loadPopup();
   const mined = [];
@@ -4706,7 +4722,7 @@ async function testAdjustContextButtonSnapshotsSelectionForConfirm() {
   context.window.advancedMiningEnabled = true;
   mountEntriesWith(context, ['自体']);
   await flush();
-  const adjust = findByClassName(context.window.__fushiRoot, 'ctx-adjust-button');
+  const adjust = findAdvancedMiningButton(context.window.__fushiRoot);
   assert.ok(adjust, 'advanced-mining button must render when the host wired it');
 
   const selected = 'それ自身。そのもの。';
@@ -4739,7 +4755,7 @@ async function testAdvancedMiningButtonOpensHostDialog() {
   mountEntriesWith(context, ['辞書', '事典']);
   await flush();
   const entries = context.window.__fushiRoot.children[0].children;
-  const second = findByClassName(entries[1], 'ctx-adjust-button');
+  const second = findAdvancedMiningButton(entries[1]);
   assert.ok(second, 'every entry header renders the advanced-mining button');
   second.onclick();
   const opened = calls.filter(([name]) => name === 'openAdvancedMining');
@@ -4762,7 +4778,7 @@ async function testAdvancedMiningButtonGating() {
   stubMineBridge(bare, []);
   mountEntriesWith(bare, ['自体']);
   await flush();
-  assert.equal(findByClassName(bare.window.__fushiRoot, 'ctx-adjust-button'), null,
+  assert.equal(findAdvancedMiningButton(bare.window.__fushiRoot), null,
     'no host capability → no button');
 
   // 制卡模块关掉：「+」不渲染，回点无从谈起 → 入口也不渲染。
@@ -4777,7 +4793,7 @@ async function testAdvancedMiningButtonGating() {
   }, 0);
   await flush();
   assert.equal(findByClassName(offHeader, 'mine-button'), null);
-  assert.equal(findByClassName(offHeader, 'ctx-adjust-button'), null,
+  assert.equal(findAdvancedMiningButton(offHeader), null,
     'card creation off → no advanced-mining entry');
 
   // 浏览器扩展：只有它自己的「调整上下文」能力 → 仍走 openSentenceContextModal。
@@ -4791,7 +4807,7 @@ async function testAdvancedMiningButtonGating() {
   ext.window.sentenceContextPreviewEnabled = true;
   mountEntriesWith(ext, ['自体']);
   await flush();
-  const button = findByClassName(ext.window.__fushiRoot, 'ctx-adjust-button');
+  const button = findAdvancedMiningButton(ext.window.__fushiRoot);
   assert.ok(button, 'extension keeps its adjust-context entry');
   button.onclick();
   assert.deepEqual(
@@ -5863,7 +5879,10 @@ function headerButtonsOf(header) {
 function slotClassesOf(header) {
   const known = ['favorite-button', 'srs-status-badge', 'mine-button', 'open-anki-button',
     'mine-scheme-button', 'ctx-adjust-button'];
-  return Array.from(headerButtonsOf(header)).map((node) =>
+  // 「目录」钮（toc-button，也带 ctx-adjust-button 样式类）每个词条头都有、排布里没写时
+  // 落在末尾，单独在 testHeaderButtonsDefaultOrderUnchangedWithoutConfig 里验，这里不计。
+  return Array.from(headerButtonsOf(header)).filter((node) =>
+    !(node.classList && node.classList.contains('toc-button'))).map((node) =>
     known.find((name) => (node.className || '').split(/\s+/).includes(name) ||
       (node.classList && node.classList.contains(name))) || '?');
 }
@@ -5877,6 +5896,9 @@ async function testHeaderButtonsDefaultOrderUnchangedWithoutConfig() {
   assert.deepStrictEqual(slotClassesOf(header),
     ['favorite-button', 'srs-status-badge', 'mine-button', 'open-anki-button'],
     'no injected config -> the pre-customisation order');
+  const buttons = Array.from(headerButtonsOf(header));
+  assert.ok(buttons[buttons.length - 1].classList.contains('toc-button'),
+    'the contents (toc) slot is rendered, after the pre-existing slots');
 }
 
 async function testHeaderButtonsFollowUserOrderAndHidden() {

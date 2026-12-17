@@ -49,6 +49,8 @@ class ShortcutDefaults {
   static const _gR3 = GamepadBinding(GamepadButton.thumbRight);
   // TODO-1342：视频播放器手柄映射用到的额外按钮常量。
   static const _gStart = GamepadBinding(GamepadButton.start);
+  // Select（Xbox View / PS Create / Switch −）：查词弹窗开关目录。
+  static const _gSelect = GamepadBinding(GamepadButton.select);
   // 右摇杆横推虚拟键：只给手柄查词模式（controllerLookup）用，其它 scope 不绑。
   static const _gRsLeft = GamepadBinding(GamepadButton.rightStickLeft);
   static const _gRsRight = GamepadBinding(GamepadButton.rightStickRight);
@@ -856,6 +858,21 @@ class ShortcutDefaults {
     ShortcutAction.popupPlayAudio: const ShortcutBindingSet(
       gamepadBindings: <GamepadBinding>[_gY],
     ),
+    // 目录 / 内容内搜索（PR #5330）：T 开关总目录、Ctrl+F（macOS 表自动换成 ⌘F）打开
+    // 搜索，与浏览器 / 阅读器「查找」的肌肉记忆一致。只在弹窗可见时由覆盖层解析：阅读器
+    // 的 T（readerOpenMenu）/ Ctrl+F（readerOpenNavigation）与视频页的 Ctrl+F（字幕列表
+    // 搜索）在弹窗开着时让给弹窗（阅读器 / 视频页覆盖层排在页面层之前），首页库搜索与
+    // 浏览器页内查找的 Ctrl+F 仍归页面（覆盖层排在页面层之后），都登记为有意遮蔽。
+    // 手柄 Select（Xbox View / PS Create / Switch −）开关目录：所有界面的出厂表都没占它；
+    // 用户把手柄查词模式设成「Select 切换」时 Select 先被模式截走（模式键不进注册表，
+    // 排在一切页面分派之前），那时目录只能改绑别的键。搜索不配手柄键：要打字。
+    ShortcutAction.popupToggleToc: _kb(
+      [_key(LogicalKeyboardKey.keyT)],
+      [_gSelect],
+    ),
+    ShortcutAction.popupOpenFind: _kb([
+      _key(LogicalKeyboardKey.keyF, {ModifierKey.ctrl}),
+    ]),
 
     // 手柄查词模式（2026-11-22 统一设计）。制卡 X / 发音 Y 与弹窗兜底键、游戏内
     // 查词卡片同键：用户松开 L1 后对着同一个弹窗仍按同一个键。controllerLookup

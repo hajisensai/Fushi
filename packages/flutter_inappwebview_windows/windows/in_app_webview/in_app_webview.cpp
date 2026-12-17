@@ -2709,6 +2709,14 @@ namespace flutter_inappwebview_plugin
       pendingNewWindowIds_.end());
   }
 
+  bool InAppWebView::moveFocusIntoWebView()
+  {
+    if (!webViewController) {
+      return false;
+    }
+    return succeededOrLog(webViewController->MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC));
+  }
+
   void InAppWebView::completePendingNewWindow(const int64_t windowId)
   {
     if (!plugin || !plugin->inAppWebViewManager) {

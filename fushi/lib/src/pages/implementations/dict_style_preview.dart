@@ -305,6 +305,9 @@ final class DictStylePreviewBridgeHost implements PopupBridgeHost {
     PopupBridge.srsOpenCard ||
     PopupBridge.overwriteTargetNoteId ||
     PopupBridge.copySentence ||
+    // 目录黄点读原句、内容内搜索变形匹配：预览没有查词语境 / 引擎，只做子串匹配。
+    PopupBridge.lookupSentence ||
+    PopupBridge.popupLemmas ||
     PopupBridge.appendSentence ||
     PopupBridge.setSentenceContext ||
     PopupBridge.clearSentenceDraft ||

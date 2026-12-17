@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:fushi/src/models/game_stream_button_profile.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
+import 'package:fushi_dictionary/fushi_dictionary_core.dart'
+    show LemmaToken, lemmaTokensFromJson;
 import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi/src/second_screen/second_screen_pipe.dart';
 
@@ -341,6 +343,13 @@ sealed class GameStreamCompanionMessage {
         id: _requireInt(json, 'id'),
         request: WordAudioRequest.fromJson(json),
       ),
+      GameStreamCompanionLemmaRequest.type => GameStreamCompanionLemmaRequest(
+        id: _requireInt(json, 'id'),
+        texts: <String>[
+          for (final Object? t in (json['texts'] as List<Object?>?) ?? const [])
+            if (t is String) t,
+        ],
+      ),
       final Object? other => throw FormatException(
         'unknown companion message "$other"',
       ),
@@ -499,6 +508,26 @@ class GameStreamCompanionAudioRequest extends GameStreamCompanionRequest {
     ...request.toJson(),
     _typeKey: type,
     'id': id,
+  };
+}
+
+/// Lemma tokens for the popup's in-content search (inflection matching). Reply
+/// value: the `tokens` list of `lemmaTokensToJson`, or null.
+class GameStreamCompanionLemmaRequest extends GameStreamCompanionRequest {
+  const GameStreamCompanionLemmaRequest({
+    required super.id,
+    required this.texts,
+  });
+
+  static const String type = 'lemmaTokens';
+
+  final List<String> texts;
+
+  @override
+  Map<String, Object?> toJson() => <String, Object?>{
+    _typeKey: type,
+    'id': id,
+    'texts': texts,
   };
 }
 
@@ -667,4 +696,12 @@ class GameStreamCompanionResources implements DictionaryPopupResourceSource {
     );
     return value is String ? value : null;
   }
+
+  @override
+  Future<List<List<LemmaToken>>?> lemmaTokens(List<String> texts) async =>
+      lemmaTokensFromJson(
+        await _link.request(
+          (int id) => GameStreamCompanionLemmaRequest(id: id, texts: texts),
+        ),
+      );
 }

@@ -743,6 +743,27 @@ typedef FreeBytesDart = void Function(Pointer<Uint8> p);
   );
 }
 
+/// `fushidicts_lemma_candidates` / `fushidicts_free_bytes` 的绑定（查词弹窗「内容内搜索」的
+/// 变形匹配：每个词元的全部候选原形，BUG-6226），用到时才解析，理由同 [lookupCorpusTerms]。
+/// 与 `fushidicts_corpus_terms` 同一个签名、同一种输入，输出线格式见
+/// native/fushidicts/fushidicts_ffi.cpp。
+({CorpusTermsDart corpusTerms, FreeBytesDart freeBytes})?
+lookupLemmaCandidates() {
+  final DynamicLibrary lib = _openNativeLib();
+  if (!lib.providesSymbol('fushidicts_lemma_candidates') ||
+      !lib.providesSymbol('fushidicts_free_bytes')) {
+    return null;
+  }
+  return (
+    corpusTerms: lib.lookupFunction<_CorpusTermsNative, CorpusTermsDart>(
+      'fushidicts_lemma_candidates',
+    ),
+    freeBytes: lib.lookupFunction<_FreeBytesNative, FreeBytesDart>(
+      'fushidicts_free_bytes',
+    ),
+  );
+}
+
 // ── 词典翻阅（headwords，按需解析） ───────────────────────────────────
 //
 // 原生面见 native/fushidicts/fushidicts_include/fushidicts/headword_browser.hpp 与

@@ -978,6 +978,21 @@ enum ShortcutAction {
   // ——键盘上鼠标点按钮已经够近，而手柄用户没有任何非光标模式的发音入口。
   popupPlayAudio(ShortcutScope.dictionaryPopup, 'popup_play_audio'),
 
+  // 弹窗「目录」与「内容内搜索」（PR #5330）。默认键 T / Ctrl+F（macOS ⌘F）、手柄 Select
+  // （Xbox View / PS Create / Switch −）开关目录。与本 scope 其余动作同一条焦点归属：
+  //   · app 内：Dart 唯一消费者。弹窗是每个界面分派计划里的条件覆盖层，弹窗可见时 T /
+  //     Ctrl+F 才解析成这两个动作（阅读器 / 视频页覆盖层在页面层之前，压过阅读器的
+  //     readerOpenMenu / readerOpenNavigation 与视频页的字幕列表搜索，登记为有意遮蔽；
+  //     弹窗关着时键照旧归页面）。弹窗持焦时按键经弹窗回传 token 交回宿主（
+  //     dictionaryPopupInputSpecFor 恒带本 scope 全部键），popup.js 的键盘判定被注入
+  //     `null` 关掉——同一次按键不会让 JS 与 Flutter 各开关一次目录。
+  //   · app 外裸 WebView2 查词窗 / 浏览器扩展：没有 Dart 宿主，键盘绑定注入
+  //     `__fushiPopupKeyBindings`（扩展吃 popup.js 内置默认），由 popup.js 判定。
+  // 打开搜索后要往输入框里打字，执行体会把键盘焦点交进弹窗 WebView
+  // （DictionaryPopupWebViewState.openFind）。
+  popupToggleToc(ShortcutScope.dictionaryPopup, 'popup_toggle_toc'),
+  popupOpenFind(ShortcutScope.dictionaryPopup, 'popup_open_find'),
+
   // 手柄查词模式（ShortcutScope.controllerLookup）。执行体是
   // `ControllerLookupMode._runAction`：模式激活时按本 scope 解析手柄键。
   // 默认键位：十字键挪光标 / 换行、L3 切按词 / 按字、右摇杆 ←/→ 调选区右端、

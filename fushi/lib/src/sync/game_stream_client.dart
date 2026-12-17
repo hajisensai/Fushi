@@ -452,6 +452,7 @@ class InterconnectGameStreamDictionaryLookup
                 );
         },
         fetchWordAudio: _lookup.lookupAudioUrl,
+        fetchLemmaTokens: (List<String> texts) => _lookup.lemmaTokens(texts),
       );
 
   @override

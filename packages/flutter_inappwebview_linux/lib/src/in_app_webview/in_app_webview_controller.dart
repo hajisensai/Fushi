@@ -2278,6 +2278,24 @@ class LinuxInAppWebViewController extends PlatformInAppWebViewController
     return await channel?.invokeMethod<bool?>('requestFocus', args);
   }
 
+  /// Fushi: set by [LinuxInAppWebViewWidget]; gives the platform view Flutter
+  /// keyboard focus. `null` for a headless WebView or once the view is gone.
+  VoidCallback? fushiKeyboardFocusRequester;
+
+  /// Fushi: moves keyboard focus into the page, the state a click on it leaves,
+  /// so typing reaches the editable the page has just focused with script while
+  /// Flutter held focus. On Linux the keys travel through Flutter: they reach
+  /// WPE only while the platform view holds Flutter focus (its `onFocusChange`
+  /// also sets WPE's focused state), so this is a Flutter focus request, not a
+  /// native call. The Windows / Android / macOS forks answer the same name on
+  /// the method channel. Returns whether there was a view to focus.
+  Future<bool> moveFocusIntoWebView() async {
+    final VoidCallback? requester = fushiKeyboardFocusRequester;
+    if (requester == null) return false;
+    requester();
+    return true;
+  }
+
   @override
   void dispose({bool isKeepAlive = false}) {
     if (!isKeepAlive) {

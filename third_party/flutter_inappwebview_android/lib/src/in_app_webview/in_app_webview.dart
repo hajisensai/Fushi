@@ -342,6 +342,10 @@ class AndroidInAppWebViewWidget extends PlatformInAppWebViewWidget {
         return _createAndroidViewController(
           hybridComposition: useHybridComposition,
           id: params.id,
+          // Fushi patch (PATCHES.md "Platform view focus"): forward the engine's
+          // viewFocused to PlatformViewLink, so a tap into the page moves Flutter
+          // focus (and with it the text-input client) to the WebView.
+          onFocus: () => params.onFocusChanged(true),
           viewType: 'com.pichillilorenzo/flutter_inappwebview',
           layoutDirection: this.params.layoutDirection ??
               Directionality.maybeOf(context) ??
@@ -380,6 +384,7 @@ class AndroidInAppWebViewWidget extends PlatformInAppWebViewWidget {
     required String viewType,
     required TextDirection layoutDirection,
     required Map<String, dynamic> creationParams,
+    required VoidCallback onFocus,
   }) {
     if (hybridComposition) {
       return PlatformViewsService.initExpensiveAndroidView(
@@ -388,6 +393,7 @@ class AndroidInAppWebViewWidget extends PlatformInAppWebViewWidget {
         layoutDirection: layoutDirection,
         creationParams: creationParams,
         creationParamsCodec: const StandardMessageCodec(),
+        onFocus: onFocus,
       );
     }
     return PlatformViewsService.initSurfaceAndroidView(
@@ -396,6 +402,7 @@ class AndroidInAppWebViewWidget extends PlatformInAppWebViewWidget {
       layoutDirection: layoutDirection,
       creationParams: creationParams,
       creationParamsCodec: const StandardMessageCodec(),
+      onFocus: onFocus,
     );
   }
 
