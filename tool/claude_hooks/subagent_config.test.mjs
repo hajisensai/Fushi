@@ -23,12 +23,12 @@ return [r, rs, t]
 `;
 
 test('router pins model by type and redirects general-purpose to general', () => {
-  assert.deepEqual(routeAgentInput({ prompt: 'x' }), { prompt: 'x', subagent_type: 'general', model: 'sonnet' });
+  assert.deepEqual(routeAgentInput({ prompt: 'x' }), { prompt: 'x', subagent_type: 'general', model: 'opus' });
   assert.deepEqual(routeAgentInput({ subagent_type: 'general-purpose', prompt: 'x' }), {
-    subagent_type: 'general', prompt: 'x', model: 'sonnet',
+    subagent_type: 'general', prompt: 'x', model: 'opus',
   });
-  // Opus only by picking a type on task content; passing model: 'opus' does not escalate.
-  assert.deepEqual(routeAgentInput({ subagent_type: 'general', model: 'opus' }), { subagent_type: 'general', model: 'sonnet' });
+  // Only the type decides; a model passed in the call is overridden either way.
+  assert.deepEqual(routeAgentInput({ subagent_type: 'general', model: 'sonnet' }), { subagent_type: 'general', model: 'opus' });
   assert.deepEqual(routeAgentInput({ subagent_type: 'architect' }), { subagent_type: 'architect', model: 'opus' });
   assert.deepEqual(routeAgentInput({ subagent_type: 'worker', model: 'opus' }), { subagent_type: 'worker', model: 'sonnet' });
   assert.deepEqual(routeAgentInput({ subagent_type: 'scout' }), { subagent_type: 'scout', model: 'sonnet' });
@@ -37,7 +37,7 @@ test('router pins model by type and redirects general-purpose to general', () =>
   assert.equal(routeAgentInput({ subagent_type: 'Explore' }), null);
   // named teammates keep general-purpose
   assert.deepEqual(routeAgentInput({ subagent_type: 'general-purpose', name: 'a' }), {
-    subagent_type: 'general-purpose', name: 'a', model: 'sonnet',
+    subagent_type: 'general-purpose', name: 'a', model: 'opus',
   });
   assert.equal(routeHandle('{"tool_name":"Bash","tool_input":{}}'), '');
   assert.equal(routeHandle('not json'), '');
@@ -68,12 +68,12 @@ test('rewritten script defaults agentType and pins model by type at runtime', as
   const fn = new Function('agent', 'parallel', 'phase', 'xs', 'obj', 'S', 'ok', `return (async () => {${body}})()`);
   await fn(agent, parallel, () => {}, ['a', 'b'], { agent: () => 'm' }, {}, true);
   assert.deepEqual(calls, [
-    { agentType: 'general', schema: {}, model: 'sonnet' },
-    { agentType: 'general', label: 'a', model: 'sonnet' },
-    { agentType: 'general', label: 'b', model: 'sonnet' },
+    { agentType: 'general', schema: {}, model: 'opus' },
+    { agentType: 'general', label: 'a', model: 'opus' },
+    { agentType: 'general', label: 'b', model: 'opus' },
     { agentType: 'scout', model: 'sonnet' },
-    { agentType: 'general', model: 'sonnet' },
-    { agentType: 'general', model: 'sonnet' },
+    { agentType: 'general', model: 'opus' },
+    { agentType: 'general', model: 'opus' },
   ]);
 });
 
