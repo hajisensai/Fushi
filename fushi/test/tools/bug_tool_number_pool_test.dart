@@ -36,7 +36,7 @@ import 'package:test/test.dart';
 import '../../../tool/bug.dart' as bug;
 
 /// 在 [dir] 里跑 git，失败直接 fail（fixture 出问题要立刻炸，不要静默）。
-void git(Directory dir, List<String> args) {
+String git(Directory dir, List<String> args) {
   // 提交身份、关签名（本机全局 commit.gpgsign=true 会让提交失败）、关自动维护
   // （每次 commit / merge 后 git 都另起一个 `git maintenance run --auto` 进程，
   // 整套要多起一百多个进程）随每条命令以 `-c` 给出，fixture 不用逐个仓库
@@ -55,6 +55,7 @@ void git(Directory dir, List<String> args) {
   if (r.exitCode != 0) {
     fail('git ${args.join(' ')} 在 ${dir.path} 失败：${r.stdout}${r.stderr}');
   }
+  return r.stdout as String;
 }
 
 /// 写一个文件（自动建父目录）。
@@ -432,35 +433,56 @@ void main() {
     });
   });
 
-  /// 建「bare origin + 已 push 一条 BUG-003 的 worker clone」；
-  /// [pushPeerBeforeClone] 决定并发分支 BUG-020 是在 clone 之前还是之后 push——
-  /// 之后 push 意味着只有真的 fetch 才看得见它。返回 worker 工作区。
-  Directory makeRemoteFixture({required bool pushPeerBeforeClone}) {
-    final base = Directory.systemTemp.createTempSync('bug_remote_');
-    temps.add(base);
-    final origin = Directory('${base.path}/origin.git')..createSync();
-    git(origin, <String>['init', '-q', '--bare', '.']);
+  // main / peer 的初始提交只建一次。测试会向 origin/main 推送、修改
+  // remote URL、增删工作区，所以只共享只读的种子，每次克隆出独立的裸库。
+  Directory? remoteSeed;
+  tearDownAll(() {
+    final seed = remoteSeed;
+    if (seed != null && seed.existsSync()) seed.deleteSync(recursive: true);
+  });
 
-    final seed = Directory('${base.path}/seed')..createSync();
-    git(seed, <String>['clone', '-q', origin.path, '.']);
+  Directory createRemoteSeed() {
+    final seed = Directory.systemTemp.createTempSync('bug_remote_seed_');
+    remoteSeed = seed;
+    git(seed, <String>['init', '-q', '-b', 'main']);
     writeFile(seed, 'docs/BUGS.md', indexShell);
     writeFile(seed, 'docs/bugs/BUG-003-base.md', bugDoc(3, '基线'));
     git(seed, <String>['add', '-A']);
     git(seed, <String>['commit', '-qm', 'base']);
-    git(seed, <String>['push', '-q', 'origin', 'HEAD:refs/heads/main']);
+    git(seed, <String>['checkout', '-q', '-b', 'peer']);
+    writeFile(seed, 'docs/bugs/BUG-020-peer.md', bugDoc(20, '并发分支已占的号'));
+    git(seed, <String>['add', '-A']);
+    git(seed, <String>['commit', '-qm', 'peer']);
+    return seed;
+  }
 
-    void pushPeer() {
-      git(seed, <String>['checkout', '-q', '-b', 'peer']);
-      writeFile(seed, 'docs/bugs/BUG-020-peer.md', bugDoc(20, '并发分支已占的号'));
-      git(seed, <String>['add', '-A']);
-      git(seed, <String>['commit', '-qm', 'peer']);
-      git(seed, <String>['push', '-q', 'origin', 'peer']);
-    }
-
-    if (pushPeerBeforeClone) pushPeer();
+  /// 延迟推送时 origin 先只含 main；worker 克隆完成后才把 peer 推给它。
+  Directory makeRemoteFixture({required bool pushPeerBeforeClone}) {
+    final seed = remoteSeed ?? createRemoteSeed();
+    final base = Directory.systemTemp.createTempSync('bug_remote_');
+    temps.add(base);
+    final origin = Directory('${base.path}/origin.git');
+    git(base, <String>[
+      'clone',
+      '-q',
+      '--bare',
+      '--no-hardlinks',
+      '-b',
+      'main',
+      if (!pushPeerBeforeClone) '--single-branch',
+      seed.path,
+      origin.path,
+    ]);
     final worker = Directory('${base.path}/worker')..createSync();
     git(worker, <String>['clone', '-q', '-b', 'main', origin.path, '.']);
-    if (!pushPeerBeforeClone) pushPeer();
+    if (!pushPeerBeforeClone) {
+      expect(
+        git(worker, <String>['for-each-ref', 'refs/remotes/origin/peer']),
+        isEmpty,
+        reason: 'worker 在 fetch 之前不能已经看见 peer',
+      );
+      git(seed, <String>['push', '-q', origin.path, 'peer']);
+    }
     return worker;
   }
 
