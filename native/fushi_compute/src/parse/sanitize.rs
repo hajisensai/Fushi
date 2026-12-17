@@ -11,6 +11,8 @@
 //!    WHATWG「最大子段」规则各换一个 U+FFFD，开头的一个 BOM 去掉——Dart 解码器就是这样）；
 //! 2. [STEP_XHTML] 自闭合非 void 元素展开成成对标签（BUG-079 / BUG-737）；
 //! 3. [STEP_STRIP_IMAGE_LOADING] 去掉正文 `<img>` 的 `loading` 属性（插图一律 eager）；
+//!    [STEP_CONTENT_LANGUAGE] 给文档一个生效的 `lang`（`xml:lang` → `lang`，根元素缺语言时
+//!    标上内容语言，见 [apply_content_language]）；
 //! 4. [STEP_BODY_IMAGES] 合并前导插图插到 `<body …>` 之后（TODO-1174）；
 //! 5. [STEP_READER_HEAD] 阅读器 head 注入（`<head>` 后 / `</head>` 前）；
 //! 6. [CHAPTER_DOCUMENT] 输出最前面放 [STANDARDS_DOCTYPE]（整章文档恒为标准模式，BUG-6189）。
@@ -44,7 +46,14 @@ pub const STEP_STRIP_IMAGE_LOADING: u32 = 2;
 pub const STEP_BODY_IMAGES: u32 = 4;
 /// 阅读器 head 注入（旧 `injectReaderHead`）。
 pub const STEP_READER_HEAD: u32 = 8;
-const ALL_STEPS: u32 = STEP_XHTML | STEP_STRIP_IMAGE_LOADING | STEP_BODY_IMAGES | STEP_READER_HEAD;
+/// 内容语言（[apply_content_language]）：`xml:lang` 补成 `lang`，根元素没有语言时标上调用方给的
+/// 内容语言。
+pub const STEP_CONTENT_LANGUAGE: u32 = 16;
+const ALL_STEPS: u32 = STEP_XHTML
+    | STEP_STRIP_IMAGE_LOADING
+    | STEP_BODY_IMAGES
+    | STEP_READER_HEAD
+    | STEP_CONTENT_LANGUAGE;
 /// 输入是 Dart `String` 编出来的 UTF-8（已解码过的文本，不是磁盘字节）：开头的 U+FEFF 是正文
 /// 的一部分，不当 BOM 去掉。只给单步 String 入口用；生产路径的磁盘字节不置这一位。
 pub const INPUT_IS_TEXT: u32 = 0x100;
@@ -494,14 +503,224 @@ fn inject_reader_head(
     Ok(out)
 }
 
+// ---------------------------------------------------------------------------
+// STEP_CONTENT_LANGUAGE
+// ---------------------------------------------------------------------------
+
+/// HTML 分词器的属性间空白（tab / LF / FF / CR / 空格）。
+#[inline]
+fn is_html_space(b: u8) -> bool {
+    matches!(b, b'\t' | b'\n' | 0x0C | b'\r' | b' ')
+}
+
+/// 内容是原始文本 / RCDATA 的元素：里面的 `<` 不是标签，扫到它们的开标签后直接跳到对应结束标签。
+const TEXT_CONTENT_ELEMENTS: [&[u8]; 6] = [
+    b"script",
+    b"style",
+    b"textarea",
+    b"title",
+    b"xmp",
+    b"noscript",
+];
+
+/// 开标签里与语言有关的两个属性：值 token 的原文范围（含引号）；属性在、但没有值时是空范围。
+#[derive(Default)]
+struct LangAttrs {
+    lang: Option<(usize, usize)>,
+    xml_lang: Option<(usize, usize)>,
+}
+
+/// 从标签名末尾 [from] 起按 HTML 分词器的属性规则扫到开标签的 `>`，返回 (`>` 之后的位置,
+/// 语言属性)。属性值的引号串整段跳过，值里的 `>` 不会被当成标签结尾；没有 `>`（文件被截断）
+/// 返回 None。
+fn scan_start_tag_attrs(s: &[u8], from: usize) -> Option<(usize, LangAttrs)> {
+    let mut attrs = LangAttrs::default();
+    let mut i = from;
+    loop {
+        while i < s.len() && (is_html_space(s[i]) || s[i] == b'/') {
+            i += 1;
+        }
+        match s.get(i) {
+            None => return None,
+            Some(b'>') => return Some((i + 1, attrs)),
+            _ => {}
+        }
+        let name_start = i;
+        // 分词器把属性名开头的 `=` 当名字的一部分。
+        i += 1;
+        while i < s.len() && !is_html_space(s[i]) && !matches!(s[i], b'/' | b'>' | b'=') {
+            i += 1;
+        }
+        let name = &s[name_start..i];
+        let mut k = i;
+        while k < s.len() && is_html_space(s[k]) {
+            k += 1;
+        }
+        let mut value = (k, k);
+        if s.get(k) == Some(&b'=') {
+            k += 1;
+            while k < s.len() && is_html_space(s[k]) {
+                k += 1;
+            }
+            match s.get(k) {
+                Some(&q @ (b'"' | b'\'')) => {
+                    let close = find_byte(s, k + 1, q)?;
+                    value = (k, close + 1);
+                    k = close + 1;
+                }
+                _ => {
+                    let start = k;
+                    while k < s.len() && !is_html_space(s[k]) && s[k] != b'>' {
+                        k += 1;
+                    }
+                    value = (start, k);
+                }
+            }
+            i = k;
+        }
+        // 重复属性以第一个为准（与分词器一致）。
+        if name.eq_ignore_ascii_case(b"lang") {
+            attrs.lang.get_or_insert(value);
+        } else if name.eq_ignore_ascii_case(b"xml:lang") {
+            attrs.xml_lang.get_or_insert(value);
+        }
+    }
+}
+
+/// 属性值 token（可能带引号）去掉引号与首尾空白后是否为空。
+fn attr_value_is_blank(s: &[u8], (start, end): (usize, usize)) -> bool {
+    let mut v = &s[start..end];
+    if let [q @ (b'"' | b'\''), inner @ .., last] = v {
+        if last == q {
+            v = inner;
+        }
+    }
+    v.iter().all(|&b| is_html_space(b))
+}
+
+/// 调用方给的内容语言能否原样写进属性：非空、只含 BCP 47 用到的 ASCII 字母数字与 `-`。
+/// 不合格的值不写（宁可不标，也不把任意字节拼进标签）。
+fn is_language_tag(lang: &[u8]) -> bool {
+    !lang.is_empty()
+        && lang.len() <= 64
+        && lang.iter().all(|&b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+/// 给章节文档一个**生效的**内容语言。
+///
+/// 章节一律当 `text/html` 下发（见 `webview.part.dart`），HTML 解析器把 `xml:lang` 当成一个
+/// 名叫 `xml:lang` 的普通属性，不进语言继承——只写了 `xml:lang` 的 XHTML（大量真书与本仓生成的
+/// 字幕书 / 有声书 EPUB）在 WebView 里语言未知。语言未知时，字体链兜不住的字形由系统区域的
+/// CJK 回退字体画：中文系统上日文书出中文字形，反之亦然。
+///
+/// - 任一开标签带 `xml:lang`（非空）而没有 `lang`：在标签名之后补 `lang=`，值照抄 `xml:lang`
+///   的原文 token（引号与实体原样，编码不变）。
+/// - 第一个 `<html>` 开标签既没有 `lang` 也没有 `xml:lang` 时标上 [fallback]（本书的内容语言）；
+///   没有 `<html>` 开标签时在最前面补一个 `<html lang>`（解析器把它当根元素，后面的内容照常挂在
+///   它下面）。作者写了的语言一律不动，包括显式的空值（= 语言未知）。
+///
+/// [fallback] 为空或不像语言标签时只做第一条。
+pub fn apply_content_language<'a>(s: &'a [u8], fallback: &[u8]) -> Cow<'a, [u8]> {
+    let fallback = if is_language_tag(fallback) {
+        fallback
+    } else {
+        &[][..]
+    };
+    let mut out: Option<Vec<u8>> = None;
+    let mut copied = 0;
+    let mut saw_html = false;
+    let mut i = 0;
+    while let Some(p) = find_byte(s, i, b'<') {
+        if starts_with_ci(s, p + 1, b"!--") {
+            i = s[p + 4..]
+                .windows(3)
+                .position(|w| w == b"-->")
+                .map_or(s.len(), |e| p + 4 + e + 3);
+            continue;
+        }
+        if !s.get(p + 1).is_some_and(u8::is_ascii_alphabetic) {
+            i = p + 1;
+            continue;
+        }
+        let name_start = p + 1;
+        let mut name_end = name_start;
+        while name_end < s.len()
+            && !is_html_space(s[name_end])
+            && !matches!(s[name_end], b'/' | b'>')
+        {
+            name_end += 1;
+        }
+        let Some((tag_end, attrs)) = scan_start_tag_attrs(s, name_end) else {
+            break;
+        };
+        let name = &s[name_start..name_end];
+        let mut insert: Vec<u8> = Vec::new();
+        match (attrs.lang, attrs.xml_lang) {
+            (None, Some(v)) if !attr_value_is_blank(s, v) => {
+                insert.extend_from_slice(b" lang=");
+                insert.extend_from_slice(&s[v.0..v.1]);
+            }
+            (None, None)
+                if !saw_html && !fallback.is_empty() && name.eq_ignore_ascii_case(b"html") =>
+            {
+                insert.extend_from_slice(b" lang=\"");
+                insert.extend_from_slice(fallback);
+                insert.push(b'"');
+            }
+            _ => {}
+        }
+        if name.eq_ignore_ascii_case(b"html") {
+            saw_html = true;
+        }
+        if !insert.is_empty() {
+            let o = out.get_or_insert_with(|| Vec::with_capacity(s.len() + 32));
+            o.extend_from_slice(&s[copied..name_end]);
+            o.extend_from_slice(&insert);
+            copied = name_end;
+        }
+        i = tag_end;
+        if TEXT_CONTENT_ELEMENTS
+            .iter()
+            .any(|t| name.eq_ignore_ascii_case(t))
+        {
+            // 跳到 `</name`；没有就是到文末（分词器同样把余下全文当这个元素的文本）。
+            let mut k = tag_end;
+            i = s.len();
+            while let Some(q) = find_byte(s, k, b'<') {
+                if s.get(q + 1) == Some(&b'/') && starts_with_ci(s, q + 2, name) {
+                    i = q;
+                    break;
+                }
+                k = q + 1;
+            }
+        }
+    }
+    if !saw_html && !fallback.is_empty() {
+        let mut o = Vec::with_capacity(s.len() + fallback.len() + 16);
+        o.extend_from_slice(b"<html lang=\"");
+        o.extend_from_slice(fallback);
+        o.extend_from_slice(b"\">");
+        match out {
+            Some(v) => {
+                o.extend_from_slice(&v);
+                o.extend_from_slice(&s[copied..]);
+            }
+            None => o.extend_from_slice(s),
+        }
+        return Cow::Owned(o);
+    }
+    finish(s, out, copied)
+}
+
 /// 整条章节链（见模块注释）。[input] 是磁盘上的原始字节（置 [INPUT_IS_TEXT] 时是已解码文本）；
-/// 其余串已是 UTF-8。
+/// 其余串已是 UTF-8。[lang] 是 [STEP_CONTENT_LANGUAGE] 的兜底内容语言（可为空）。
 pub fn sanitize_chapter(
     input: &[u8],
     steps: u32,
     images: &[u8],
     head_start: &[u8],
     head_end: &[u8],
+    lang: &[u8],
 ) -> Result<Vec<u8>, HeadOrderError> {
     let decoded = decode_lossy(input, steps);
     let prefix: &[u8] = if steps & CHAPTER_DOCUMENT != 0 {
@@ -517,6 +736,11 @@ pub fn sanitize_chapter(
     }
     if steps & STEP_STRIP_IMAGE_LOADING != 0 {
         if let Some(v) = changed(strip_image_loading(&html)) {
+            html = Cow::Owned(v);
+        }
+    }
+    if steps & STEP_CONTENT_LANGUAGE != 0 {
+        if let Some(v) = changed(apply_content_language(&html, lang)) {
             html = Cow::Owned(v);
         }
     }
@@ -678,7 +902,7 @@ unsafe fn slice_or_empty<'a>(ptr: *const u8, len: usize) -> Option<&'a [u8]> {
 }
 
 /// 章节 HTML 整条链。`steps` 是 `STEP_*`（及 [INPUT_IS_TEXT] / [WANT_TEXT_MAP] /
-/// [CHAPTER_DOCUMENT]）位或；输出由
+/// [CHAPTER_DOCUMENT]）位或；`lang` 是 [STEP_CONTENT_LANGUAGE] 的兜底内容语言（可为空）；输出由
 /// 本库分配，调用方用 `ffc_free_bytes` 释放。置 [WANT_TEXT_MAP] 时另把输出 HTML 的坐标映射表
 /// （[super::text_map::TextMap::encode]）写进 `map_ptr` / `map_len`（同样用 `ffc_free_bytes`
 /// 释放；映射表建不出来时写空），不置时这两个指针不读不写、可为空。
@@ -699,6 +923,8 @@ pub unsafe extern "C" fn ffc_parse_sanitize_chapter(
     head_start_len: usize,
     head_end: *const u8,
     head_end_len: usize,
+    lang: *const u8,
+    lang_len: usize,
     out_ptr: *mut *mut u8,
     out_len: *mut usize,
     map_ptr: *mut *mut u8,
@@ -712,11 +938,12 @@ pub unsafe extern "C" fn ffc_parse_sanitize_chapter(
         {
             return status::NULL_ARGUMENT;
         }
-        let (Some(input), Some(images), Some(head_start), Some(head_end)) = (
+        let (Some(input), Some(images), Some(head_start), Some(head_end), Some(lang)) = (
             slice_or_empty(input, input_len),
             slice_or_empty(images, images_len),
             slice_or_empty(head_start, head_start_len),
             slice_or_empty(head_end, head_end_len),
+            slice_or_empty(lang, lang_len),
         ) else {
             return status::NULL_ARGUMENT;
         };
@@ -724,7 +951,7 @@ pub unsafe extern "C" fn ffc_parse_sanitize_chapter(
             return status::INVALID_ARGUMENT;
         }
 
-        match sanitize_chapter(input, steps, images, head_start, head_end) {
+        match sanitize_chapter(input, steps, images, head_start, head_end, lang) {
             Ok(bytes) => {
                 if want_map {
                     match chapter_text_map(&String::from_utf8_lossy(&bytes)) {
@@ -870,6 +1097,7 @@ mod tests {
             b"IMG",
             b"S",
             b"E",
+            b"",
         )
         .unwrap();
         assert_eq!(
@@ -877,21 +1105,122 @@ mod tests {
             "<html><head>\nS\nE\n</head><body>\nIMG\n<p></p></body></html>"
         );
         assert_eq!(
-            sanitize_chapter(b"<head </head>", ALL, b"", b"S", b"E"),
+            sanitize_chapter(b"<head </head>", ALL, b"", b"S", b"E", b""),
             Err(HeadOrderError)
         );
-        let out = sanitize_chapter(b"x", ALL, b"", b"S", b"E").unwrap();
+        let out = sanitize_chapter(b"x", ALL, b"", b"S", b"E", b"").unwrap();
         assert_eq!(out, b"S\nE\nx");
+    }
+
+    fn lang(s: &str, fallback: &str) -> String {
+        String::from_utf8(apply_content_language(s.as_bytes(), fallback.as_bytes()).into_owned())
+            .unwrap()
+    }
+
+    #[test]
+    fn content_language_from_xml_lang() {
+        // 只有 xml:lang：补 lang，值原样照抄（引号风格不变）。
+        assert_eq!(
+            lang(
+                r#"<html xmlns="x" xml:lang="ja"><body><p>a</p></body></html>"#,
+                "zh"
+            ),
+            r#"<html lang="ja" xmlns="x" xml:lang="ja"><body><p>a</p></body></html>"#
+        );
+        assert_eq!(
+            lang(
+                "<html><body><span XML:LANG='zh-Hant'>a</span></body></html>",
+                ""
+            ),
+            "<html><body><span lang='zh-Hant' XML:LANG='zh-Hant'>a</span></body></html>"
+        );
+        assert_eq!(
+            lang("<p xml:lang=en>a</p>", ""),
+            "<p lang=en xml:lang=en>a</p>"
+        );
+        // 作者写了 lang（含空值）就不动；空的 xml:lang 不补。
+        for kept in [
+            r#"<html lang="en" xml:lang="ja"><body/></html>"#,
+            r#"<html lang=""><body/></html>"#,
+            r#"<html xml:lang=""><body/></html>"#,
+        ] {
+            assert_eq!(lang(kept, "zh"), kept);
+        }
+        // 属性值里的 `xml:lang=` 字样不是属性。
+        let kept = r#"<p title="xml:lang='ja'">a</p>"#;
+        assert_eq!(lang(kept, ""), kept);
+    }
+
+    #[test]
+    fn content_language_fallback_on_root_only() {
+        assert_eq!(
+            lang("<html><body><p>a</p></body></html>", "ja"),
+            r#"<html lang="ja"><body><p>a</p></body></html>"#
+        );
+        // 根已有语言：不加兜底；后代的 xml:lang 照样补。
+        assert_eq!(
+            lang(
+                r#"<HTML xml:lang="ja"><body xml:lang="zh">a</body></HTML>"#,
+                "en"
+            ),
+            r#"<HTML lang="ja" xml:lang="ja"><body lang="zh" xml:lang="zh">a</body></HTML>"#
+        );
+        // 没有 <html> 开标签：前置一个，解析器把它当根元素。
+        assert_eq!(lang("<p>a</p>", "ja"), r#"<html lang="ja"><p>a</p>"#);
+        assert_eq!(
+            lang("<p xml:lang='zh'>a</p>", "ja"),
+            r#"<html lang="ja"><p lang='zh' xml:lang='zh'>a</p>"#
+        );
+        // 兜底值不像语言标签时不写，也不前置。
+        assert_eq!(lang("<p>a</p>", "ja\"><script>"), "<p>a</p>");
+        assert_eq!(lang("<p>a</p>", ""), "<p>a</p>");
+    }
+
+    #[test]
+    fn content_language_skips_comments_and_raw_text() {
+        let kept = "<!-- <html> --><script>var s = '<p xml:lang=\"ja\">';</script>";
+        assert_eq!(lang(kept, ""), kept);
+        // 注释与 script 里的 `<html` 不算根元素。
+        assert_eq!(
+            lang("<!-- <html> --><html><body/></html>", "ja"),
+            r#"<!-- <html> --><html lang="ja"><body/></html>"#
+        );
+        // 属性值里的 `>` 不截断标签；截断的标签不改。
+        assert_eq!(
+            lang(r#"<html data-x="a>b" xml:lang="ja">"#, ""),
+            r#"<html lang="ja" data-x="a>b" xml:lang="ja">"#
+        );
+        assert_eq!(lang(r#"<html xml:lang="ja""#, ""), r#"<html xml:lang="ja""#);
+    }
+
+    #[test]
+    fn content_language_in_the_served_chapter() {
+        let input = r#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ja"><head></head><body><p>猫</p></body></html>"#;
+        let out = sanitize_chapter(
+            input.as_bytes(),
+            ALL | CHAPTER_DOCUMENT,
+            b"",
+            b"S",
+            b"E",
+            b"zh",
+        )
+        .unwrap();
+        let out = String::from_utf8(out).unwrap();
+        assert!(out.starts_with("<!DOCTYPE html><?xml"), "{out}");
+        assert!(out.contains(r#"<html lang="ja" xmlns="#), "{out}");
+        // 不置这一步时不动。
+        let out = sanitize_chapter(input.as_bytes(), STEP_XHTML, b"", b"", b"", b"zh").unwrap();
+        assert_eq!(out, input.as_bytes());
     }
 
     #[test]
     fn lossy_decode_matches_whatwg() {
-        let out = sanitize_chapter(&[0xE3, 0x81, b'<', 0xFF], 0, b"", b"", b"").unwrap();
+        let out = sanitize_chapter(&[0xE3, 0x81, b'<', 0xFF], 0, b"", b"", b"", b"").unwrap();
         assert_eq!(String::from_utf8(out).unwrap(), "\u{FFFD}<\u{FFFD}");
-        let out = sanitize_chapter(&[0xEF, 0xBB, 0xBF, b'a'], 0, b"", b"", b"").unwrap();
+        let out = sanitize_chapter(&[0xEF, 0xBB, 0xBF, b'a'], 0, b"", b"", b"", b"").unwrap();
         assert_eq!(out, b"a");
         let out =
-            sanitize_chapter(&[0xEF, 0xBB, 0xBF, b'a'], INPUT_IS_TEXT, b"", b"", b"").unwrap();
+            sanitize_chapter(&[0xEF, 0xBB, 0xBF, b'a'], INPUT_IS_TEXT, b"", b"", b"", b"").unwrap();
         assert_eq!(out, [0xEF, 0xBB, 0xBF, b'a']);
     }
 
@@ -911,6 +1240,8 @@ mod tests {
                 0,
                 std::ptr::null(),
                 0,
+                std::ptr::null(),
+                0,
                 &mut ptr,
                 &mut len,
                 std::ptr::null_mut(),
@@ -924,7 +1255,9 @@ mod tests {
             ffc_parse_sanitize_chapter(
                 input.as_ptr(),
                 input.len(),
-                16,
+                0x800,
+                std::ptr::null(),
+                0,
                 std::ptr::null(),
                 0,
                 std::ptr::null(),
@@ -942,6 +1275,8 @@ mod tests {
             ffc_parse_sanitize_chapter(
                 std::ptr::null(),
                 3,
+                0,
+                std::ptr::null(),
                 0,
                 std::ptr::null(),
                 0,
@@ -982,6 +1317,8 @@ mod tests {
                 0,
                 head_end.as_ptr(),
                 head_end.len(),
+                std::ptr::null(),
+                0,
                 &mut ptr,
                 &mut len,
                 &mut map_ptr,
@@ -1081,11 +1418,11 @@ mod tests {
         );
         // 不置位的单步入口不受影响。
         assert_eq!(
-            sanitize_chapter(b"<p/>", STEP_XHTML, b"", b"", b"").unwrap(),
+            sanitize_chapter(b"<p/>", STEP_XHTML, b"", b"", b"", b"").unwrap(),
             b"<p></p>"
         );
         assert_eq!(
-            sanitize_chapter(b"<p/>", STEP_XHTML | CHAPTER_DOCUMENT, b"", b"", b"").unwrap(),
+            sanitize_chapter(b"<p/>", STEP_XHTML | CHAPTER_DOCUMENT, b"", b"", b"", b"").unwrap(),
             b"<!DOCTYPE html><p></p>"
         );
     }

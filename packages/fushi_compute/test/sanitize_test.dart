@@ -471,8 +471,56 @@ void main() {
   test('unknown step bits are rejected', () {
     // 绑定只经 NativeCalls 判成败：非 badInput 的失败原样抛 NativeCallException（带失败码）。
     expect(
-      () => _native.chapterHtml(Uint8List(0), steps: 0x10),
+      () => _native.chapterHtml(Uint8List(0), steps: 0x20),
       throwsA(isA<ContractError>()),
+    );
+  });
+
+  test('stepContentLanguage：xml:lang 补成 lang，根元素缺语言时标上兜底语言', () {
+    String run(String html, String lang) => utf8.decode(
+      _native
+          .chapterDocument(
+            utf8.encode(html),
+            steps: ReaderSanitizeNative.stepContentLanguage,
+            lang: utf8.encode(lang),
+          )
+          .html,
+    );
+    // 生成的字幕书 / 有声书章节只写 xml:lang：text/html 下发时它不生效，补成 lang。
+    expect(
+      run(
+        '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ja">'
+            '<body><p>猫</p></body></html>',
+        'zh',
+      ),
+      '<!DOCTYPE html><html lang="ja" xmlns="http://www.w3.org/1999/xhtml" '
+      'xml:lang="ja"><body><p>猫</p></body></html>',
+    );
+    // 书没声明语言：用本书的内容语言。
+    expect(
+      run('<html><body><p>猫</p></body></html>', 'ja'),
+      '<!DOCTYPE html><html lang="ja"><body><p>猫</p></body></html>',
+    );
+    // 作者写了 lang 就不动；不像语言标签的兜底值不写。
+    expect(
+      run('<html lang="en"><body/></html>', 'ja'),
+      '<!DOCTYPE html><html lang="en"><body/></html>',
+    );
+    expect(
+      run('<html><body/></html>', 'ja"><x'),
+      '<!DOCTYPE html><html><body/></html>',
+    );
+    // 映射表不受影响（只加属性，不产生文本）。
+    expect(
+      _native
+          .chapterDocument(
+            utf8.encode('<html><body><p>猫</p></body></html>'),
+            steps: ReaderSanitizeNative.stepContentLanguage,
+            lang: utf8.encode('ja'),
+          )
+          .textMap!
+          .matchableText,
+      '猫',
     );
   });
 

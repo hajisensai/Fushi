@@ -178,6 +178,20 @@ void main() {
     },
   );
 
+  test(
+    'chapter and nav documents declare lang as well as xml:lang '
+    '(the reader serves them as text/html, where xml:lang has no effect)',
+    () async {
+      final reader = await _convertText(tmpDir, '本文');
+      for (final String name in <String>[
+        'OEBPS/chapter-1.xhtml',
+        'OEBPS/nav.xhtml',
+      ]) {
+        expect(reader[name], contains('xml:lang="ja" lang="ja"'), reason: name);
+      }
+    },
+  );
+
   test('markdown headings map to <hN>', () async {
     final reader = await _convertText(
       tmpDir,
