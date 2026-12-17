@@ -95,15 +95,9 @@ class GitHttpsServer {
 
   Future<void> close() => _server.close(force: true);
 
-  /// 在 [dir] 下起服务：自签证书由 Git Bash / 系统的 openssl 现生成。
-  static Future<GitHttpsServer> start(
-    String dir, {
-    required String bash,
-  }) async {
-    final String root = '$dir/repos';
-    final String home = '$dir/home';
-    Directory(root).createSync(recursive: true);
-    Directory(home).createSync(recursive: true);
+  /// 临时自签证书只用于本机测试。可在一套测试中复用已装载的上下文，
+  /// 每次测试仍然启用独立的 HTTPS 服务和 Git 仓库。
+  static SecurityContext createContext(String dir, {required String bash}) {
     final ProcessResult cert = Process.runSync(
       bash,
       <String>[
@@ -118,13 +112,25 @@ class GitHttpsServer {
     if (cert.exitCode != 0) {
       throw StateError('openssl failed: ${cert.stdout}');
     }
-    final SecurityContext tls = SecurityContext()
+    return SecurityContext()
       ..useCertificateChain('$dir/cert.pem')
       ..usePrivateKey('$dir/key.pem');
+  }
+
+  /// 每次独立绑定回环端口与仓库目录。没有传入套件证书时现场生成。
+  static Future<GitHttpsServer> start(
+    String dir, {
+    required String bash,
+    SecurityContext? context,
+  }) async {
+    final String root = '$dir/repos';
+    final String home = '$dir/home';
+    Directory(root).createSync(recursive: true);
+    Directory(home).createSync(recursive: true);
     final HttpServer server = await HttpServer.bindSecure(
       InternetAddress.loopbackIPv4,
       0,
-      tls,
+      context ?? createContext(dir, bash: bash),
     );
     final String backend =
         '${'${Process.runSync('git', <String>['--exec-path']).stdout}'.trim()}'

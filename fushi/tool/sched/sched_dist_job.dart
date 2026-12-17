@@ -21,6 +21,7 @@ import 'dart:math';
 import '../test_flow/dist_coverage.dart';
 import '../test_flow/dist_plan.dart';
 import '../test_flow/dist_results.dart';
+import '../test_flow/dist_stall_recovery.dart';
 import '../test_flow/dist_snapshot.dart';
 import '../test_flow/heavy_budget.dart'
     show HeavyKind, heavyNeedFor, testMemScope;
@@ -849,7 +850,8 @@ class _RemoteTask {
 /// on another node: dropped when they all come back, recorded red when any
 /// of them cannot be placed.
 class _Held {
-  _Held(this.result, this.retries);
+  _Held(this.result, this.retries, this.recovery);
+  final StallRecovery? recovery;
   final DistBatchResult result;
   final Set<int> retries;
 }
@@ -900,6 +902,7 @@ class _TestJob {
   /// Every local task from its grant until it is done (sched_local_task.dart):
   /// what a stop reaches, whatever phase the task is in.
   final Map<String, SchedLocalTask> _localTasks = <String, SchedLocalTask>{};
+  final List<RecoveredSuites> _recovered = <RecoveredSuites>[];
   final Map<int, _Held> _heldByRetry = <int, _Held>{};
 
   /// Every local task's whole handling (run, localDone, journal, result).
@@ -1329,14 +1332,35 @@ class _TestJob {
     final bool firstTry = ids.every(
       (int id) => _units[id]!.purpose == _Purpose.first,
     );
-    if (r.infraError != null && firstTry) {
+    if (r.infraError != null &&
+        firstTry &&
+        !(node == kSchedLocalNode && StallRecovery.hasTestError(r))) {
       // No fair run here (timed out, could not start): once more on another
       // node, as dist_test requeued such a batch once.
-      final List<_Unit> retries = <_Unit>[
-        for (final int id in ids)
-          if (_pending.remove(id)) _add(_units[id]!.unit, _Purpose.retry),
-      ];
-      final _Held held = _Held(r, <int>{for (final _Unit u in retries) u.id});
+      // Local Flutter load stalls have per-test evidence. Keep the normal
+      // whole retry for coverage, speculative overlap and all other failures.
+      final StallRecovery? recovery =
+          node == kSchedLocalNode &&
+              !spec.itest &&
+              !spec.coverage &&
+              ids.every(_pending.contains)
+          ? StallRecovery.plan(r)
+          : null;
+      final List<_Unit> retries = <_Unit>[];
+      for (final int id in ids) {
+        if (!_pending.remove(id)) continue;
+        if (recovery != null && !recovery.needsRetry(_path(id))) continue;
+        retries.add(_add(_units[id]!.unit, _Purpose.retry));
+      }
+      final _Held held = _Held(r, <int>{
+        for (final _Unit u in retries) u.id,
+      }, recovery);
+      if (recovery != null) {
+        log.say(
+          '[$node] batch $batch: retrying ${retries.length} of ${ids.length} suites; '
+          'finished suites are provisional until all retries pass',
+        );
+      }
       for (final _Unit u in retries) {
         _heldByRetry[u.id] = held;
       }
@@ -1350,7 +1374,29 @@ class _TestJob {
     for (final int id in ids) {
       _pending.remove(id);
       final _Held? held = _heldByRetry.remove(id);
-      held?.retries.remove(id);
+      if (held == null || !held.retries.remove(id)) continue;
+      final RecoveredSuites? confirmed = held.recovery?.returned(_path(id), r);
+      if (confirmed != null && held.retries.isEmpty) {
+        _recovered.add(confirmed);
+        // Keep the original infra row and its raw log. Only now may the
+        // per-suite gate ledger count the completed files as a fair run.
+        final DateTime now = DateTime.now();
+        log.batch(
+          batch: held.result.batchId,
+          task: task,
+          node: confirmed.worker,
+          purpose: 'recovered',
+          paths: confirmed.files,
+          start: now,
+          end: now,
+          exitCode: null,
+          outcome: 'ok',
+        );
+        log.say(
+          '[${confirmed.worker}] batch ${held.result.batchId}: '
+          'confirmed ${confirmed.files.length} completed suites after retry',
+        );
+      }
     }
     _results.add(r);
     _coverage.addAll(coverage);
@@ -1536,6 +1582,7 @@ class _TestJob {
     final Directory out = log.dir;
     final DistRunVerdict verdict = DistRunVerdict(
       results: _results,
+      recovered: _recovered,
       filtered: filtered,
       requested: <String>[
         for (final _Unit u in _units.values)
@@ -1600,7 +1647,7 @@ class _TestJob {
           ? 'DIST TEST VERDICT: PASSED - ${verdict.suitesRan} of '
                 '${verdict.requested.length} suites, '
                 '${verdict.testsCompleted} tests ran on '
-                '${_results.map((DistBatchResult r) => r.worker).toSet().length} '
+                '${<String>{for (final DistBatchResult r in _results) r.worker, for (final RecoveredSuites p in _recovered) p.worker}.length} '
                 'worker(s) in ${_wall.elapsed.inSeconds}s'
                 '${verdict.leftToCi.isEmpty ? '' : '; ${verdict.leftToCi.length} suite(s) not run here, no worker can run them (left to CI): '
                           '${verdict.leftToCi.take(5).map((DistNoWorker n) => '${n.unit.path} needs ${n.unit.label}').join(', ')}'}'

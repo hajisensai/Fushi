@@ -24,6 +24,56 @@ void main() {
     return yaml.substring(start, next < 0 ? yaml.length : next);
   }
 
+  test('APK builds require the Gradle NDK before expensive native work', () {
+    for (final String workflow in <String>['main.yml', 'release.yml']) {
+      final String text = workflow == 'main.yml'
+          ? yaml
+          : File('../.github/workflows/release.yml').readAsStringSync();
+      final List<CiStep> steps = parseCiWorkflow(
+        workflow,
+        text,
+      ).jobs.singleWhere((CiJob job) => job.id == 'build').sequence;
+      final CiStep prepare = steps.singleWhere(
+        (CiStep step) => step.id == 'gradle_ndk',
+      );
+      expect(
+        prepare.script.join(' '),
+        contains('bash ci/ensure_android_ndk.sh'),
+      );
+      expect(prepare.continueOnError, isFalse);
+      if (workflow == 'main.yml') {
+        expect(
+          prepare.selection,
+          contains("steps.r8.outputs.needed == 'true'"),
+        );
+      }
+      for (final String target
+          in workflow == 'main.yml'
+              ? <String>[
+                  'Android JVM unit tests (:app:testDebugUnitTest)',
+                  'android_libs',
+                ]
+              : <String>['vcpkg_cache_id', 'native_store']) {
+        final CiStep consumer = steps.singleWhere(
+          (CiStep step) => step.id == target || step.name == target,
+        );
+        expect(steps.indexOf(prepare), lessThan(steps.indexOf(consumer)));
+        expect(
+          consumer.condition,
+          contains("steps.gradle_ndk.outcome == 'success'"),
+        );
+      }
+    }
+    final String script = File(
+      '../ci/ensure_android_ndk.sh',
+    ).readAsStringSync();
+    expect(script, contains('fushi/android/app/build.gradle'));
+    expect(script, contains(r'--install "ndk;$revision" && ready'));
+    expect(script, contains('source.properties'));
+    expect(script, contains('bin/clang" --version'));
+    expect(script.trim(), endsWith('exit 1'));
+  });
+
   test('main.yml 的 build job 跑 :app:testDebugUnitTest，失败即红', () {
     final String body = stepBody(
       'Android JVM unit tests (:app:testDebugUnitTest)',

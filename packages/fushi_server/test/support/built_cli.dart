@@ -4,8 +4,8 @@ import 'package:path/path.dart' as p;
 
 import 'dart_executable.dart';
 
-/// 用 `dart build cli` 把 `bin/fushi_server.dart` 编进 `<outDir>/bundle/`，再按发布包布局
-/// 把仓库 `native/*/prebuilt/<平台>/` 下编好的原生库拷进 `bundle/lib/`，返回可执行文件路径。
+/// 用 `dart build cli` 把 `bin/fushi_server.dart` 编进 `<outDir>/bundle/`，保留不含第一方库的模板。
+/// [installFushiServerCli] 按发布包布局把仓库 `native/*/prebuilt/<平台>/` 下编好的原生库拷进 `bundle/lib/`，返回可执行文件路径。
 ///
 /// 测试要起真 fushi_server 子进程（serve 或任何离线命令）时一律用它，不要 `dart <脚本>` /
 /// `dart run <脚本>`：
@@ -26,11 +26,14 @@ import 'dart_executable.dart';
 /// （release-server.yml）把它们从 `native/*/prebuilt/` 拷进 `bundle/lib/`，服务端按
 /// `<exe>/../lib/<裸名>` 定位；AOT 产物不是测试宿主，不会回退去仓库里找 prebuilt，所以这里照
 /// 发布流程拷一遍。缺某个硬依赖库时命令会明确报错退出，不在这里吞掉。
-/// [bundlePrebuiltNativeLibs] 为 false 时不拷：测「缺第一方原生库」的出口用。
-Future<String> buildFushiServerCli(
-  String outDir, {
-  bool bundlePrebuiltNativeLibs = true,
-}) async {
+Future<Directory> buildFushiServerCli(String outDir) async {
+  // server-gate builds and smoke-tests this exact checkout first. Never
+  // probe for a pre-existing bundle in ordinary local or package test runs.
+  if (Platform.environment['FUSHI_TEST_SERVER_CLI_BUILT'] == 'true') {
+    return Directory(
+      p.join(_repoRoot(), 'build', 'fushi_server_linux', 'bundle'),
+    );
+  }
   final ProcessResult r = await Process.run(dartExecutable(), <String>[
     'build',
     'cli',
@@ -44,14 +47,43 @@ Future<String> buildFushiServerCli(
       'dart build cli 失败 ${r.exitCode}:\n${r.stdout}\n${r.stderr}',
     );
   }
+  return Directory(p.join(outDir, 'bundle'));
+}
+
+/// Always install a private copy before adding any first-party libraries.
+/// The missing-library case must never see another test's native dependencies.
+Future<String> installFushiServerCli(
+  Directory template,
+  String outDir, {
+  bool bundlePrebuiltNativeLibs = true,
+}) async {
   final String bundle = p.join(outDir, 'bundle');
+  Directory(outDir).createSync(recursive: true);
+  if (Platform.isWindows) {
+    for (final FileSystemEntity entry in template.listSync(recursive: true)) {
+      if (entry is! File) continue;
+      final File dest = File(
+        p.join(bundle, p.relative(entry.path, from: template.path)),
+      );
+      dest.parent.createSync(recursive: true);
+      entry.copySync(dest.path);
+    }
+  } else {
+    // Preserve executable modes and relative symlinks in the SDK bundle.
+    final ProcessResult copy = await Process.run('cp', <String>[
+      '-R',
+      template.path,
+      bundle,
+    ]);
+    if (copy.exitCode != 0) throw StateError('copy CLI bundle: ${copy.stderr}');
+  }
   final String exe = p.join(
     bundle,
     'bin',
     Platform.isWindows ? 'fushi_server.exe' : 'fushi_server',
   );
   if (!File(exe).existsSync()) {
-    throw StateError('dart build cli 没产出 $exe:\n${r.stdout}');
+    throw StateError('dart build cli 没产出 $exe');
   }
   if (bundlePrebuiltNativeLibs) _copyPrebuiltNativeLibs(p.join(bundle, 'lib'));
   return exe;

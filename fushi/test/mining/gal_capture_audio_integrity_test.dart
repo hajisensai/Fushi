@@ -165,6 +165,10 @@ void main() {
     }) => GalHookSessionController(
       textService: service,
       isWindows: true,
+      // The fake engine has a PID but no OS window. Exercise the no-window
+      // branch once without polling the real desktop for a matching PID.
+      windowListLoader: () async => const <ExternalWindowInfo>[],
+      windowPollAttempts: 1,
       targetImagePathProbe: targetImagePathProbe,
       targetWow64Probe: (_) async => false,
       injectorResolver: ({required bool is32Bit}) async => 'injector.exe',
@@ -519,6 +523,10 @@ void main() {
       final GalHookSessionController controller = GalHookSessionController(
         textService: service,
         isWindows: true,
+        // The fake engine has a PID but no OS window. Exercise the no-window
+        // branch once without polling the real desktop for a matching PID.
+        windowListLoader: () async => const <ExternalWindowInfo>[],
+        windowPollAttempts: 1,
         targetWow64Probe: (_) async => false,
         injectorResolver: ({required bool is32Bit}) async => 'injector.exe',
         engineSourceFactory:

@@ -7,6 +7,7 @@ Run:  python3 .github/scripts/server_path_filter_test.py   (no network, no frame
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -99,6 +100,24 @@ class DependenciesSectionTest(unittest.TestCase):
 
 
 class RepoTest(unittest.TestCase):
+    def test_only_package_test_trees_are_excluded(self) -> None:
+        saved = server_path_filter.ROOT
+        server_path_filter.ROOT = REPO
+        try:
+            route = re.compile(f"^({server_path_filter.server_filter()})")
+            for package in server_path_filter.server_packages():
+                root = f"packages/{package}/"
+                for path in ("t", "te", "tes", "test", "tests/a", "testdata/a", "test.dart",
+                             "tool/a", "bin/tool.dart", "hook/build.dart", "lib/test/a.dart",
+                             "pubspec.yaml", "dart_test.yaml", "build.yaml"):
+                    self.assertIsNotNone(route.match(root + path), root + path)
+                for path in ("test/other_test.dart", "test/support/built_cli.dart",
+                             "test/dictionary_host_test.dart.bak"):
+                    self.assertIsNone(route.match(root + path), root + path)
+            self.assertIsNotNone(route.match("packages/fushi_server/test/dictionary_host_test.dart"))
+        finally:
+            server_path_filter.ROOT = saved
+
     def test_server_closure_on_this_repo(self) -> None:
         saved = server_path_filter.ROOT
         server_path_filter.ROOT = REPO

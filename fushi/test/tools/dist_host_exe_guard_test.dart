@@ -92,6 +92,11 @@ void main() {
       _caps('test/tools/feedback_link_script_test.dart'),
       contains('node'),
     );
+    // 脚本间接启动 node，不能把测试派到只有 Git Bash 的机器。
+    expect(
+      _caps('test/tools/feedback_mark_released_script_test.dart'),
+      contains('node'),
+    );
     // 先把程序名放进变量（候选列表）再启动。
     expect(
       _caps('test/stats/study_char_count_parity_test.dart'),

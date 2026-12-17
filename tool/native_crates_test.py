@@ -40,6 +40,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -51,6 +52,13 @@ assert _spec is not None and _spec.loader is not None
 native_crates = importlib.util.module_from_spec(_spec)
 sys.modules["native_crates"] = native_crates
 _spec.loader.exec_module(native_crates)
+
+_host_spec = importlib.util.spec_from_file_location(
+    "host_abi", ROOT / ".github/actions/host-test-libs/verify_abi.py"
+)
+assert _host_spec is not None and _host_spec.loader is not None
+host_abi = importlib.util.module_from_spec(_host_spec)
+_host_spec.loader.exec_module(host_abi)
 
 
 def clean_env(**extra: str) -> Dict[str, str]:
@@ -156,6 +164,47 @@ class RealRegistryTest(unittest.TestCase):
         self.assertNotIn("native/fushi_torrent", ios)
         self.assertNotIn("native/fushi_web_core", native_crates.route_paths(ROOT, crates, "server"))
 
+    def test_host_abi_handshake_covers_real_registry_and_audit_copies(self) -> None:
+        crates = native_crates.load(ROOT)
+        for server in (False, True):
+            expected = {}
+            for crate, plain, loaded in native_crates.host_test_libs(crates, "linux", server):
+                if not crate.abi_symbol:
+                    self.assertNotEqual(crate.language, "rust")
+                    continue
+                version = host_abi.host_binding_version(ROOT, crate)
+                for path in (plain, loaded):
+                    expected[(ROOT / path, crate.abi_symbol)] = version
+            self.assertTrue(expected)
+            with mock.patch.object(host_abi, "host_abi_version",
+                                   side_effect=lambda path, symbol: expected[(path, symbol)]) as probe:
+                host_abi.verify_host_test_abis(ROOT, crates, "linux", server)
+                self.assertEqual(probe.call_count, len(expected))
+                self.assertEqual({c.args for c in probe.call_args_list}, set(expected))
+
+    def test_host_abi_rejects_mismatch_before_the_suite(self) -> None:
+        crate = next(c for c in native_crates.load(ROOT) if c.host_test_lib and c.id_audit)
+        version = host_abi.host_binding_version(ROOT, crate)
+        with mock.patch.object(host_abi, "host_abi_version", side_effect=[version, version + 1]):
+            with self.assertRaisesRegex(native_crates.RegistryError, f"ABI version {version + 1}, bindings expect {version}"):
+                host_abi.verify_host_test_abis(ROOT, [crate], "linux", False)
+        with self.assertRaises(native_crates.RegistryError):
+            host_abi.host_abi_version(ROOT / "missing-test-library", crate.abi_symbol)
+
+    def test_host_abi_fails_closed_on_unresolved_or_ambiguous_specs(self) -> None:
+        crate = next(c for c in native_crates.load(ROOT) if c.host_test_lib and c.abi_symbol)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            spec = root / crate.dart_package / "lib" / "sample.dart"
+            spec.parent.mkdir(parents=True)
+            body = f"const int kVersion = 5;\nconst spec = Spec(abiSymbol: '{crate.abi_symbol}', abiVersion: kVersion,);"
+            spec.write_text("// const int kVersion = 6;\n" + body, encoding="utf-8")
+            self.assertEqual(host_abi.host_binding_version(root, crate), 5)
+            for bad in ("", "/* " + body + " */", body + body, body.replace("kVersion,", "unknown,")):
+                spec.write_text(bad, encoding="utf-8")
+                with self.assertRaises(native_crates.RegistryError):
+                    host_abi.host_binding_version(root, crate)
+
     def test_abi_inputs_are_what_abi_expected_reads(self) -> None:
         # abi_inputs is the list CI path gates are held to; it must name every file the expected set is read
         # from. Mutating the binding package / NativeCalls file / linked_symbols file moves the set, so each one
@@ -212,8 +261,27 @@ class RealRegistryTest(unittest.TestCase):
 class FixtureTest(unittest.TestCase):
     """A throwaway git repo with the real tool files and a two-crate registry."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Pay for git init/config/add/commit once per class. The seed is never
+        # used as a worktree by a test, even by the first test in the class.
+        tmp = tempfile.TemporaryDirectory(prefix="native-crates-seed-")
+        cls.addClassCleanup(tmp.cleanup)
+        cls.seed = Path(tmp.name)
+        fixture = FixtureTest()
+        fixture.tmp = cls.seed
+        fixture.init_repo()
+
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="native-crates-test-"))
+        # Copy .git too: tests mutate HEAD, attach worktrees and even remove
+        # .git. A linked checkout or a shared registry object would leak state.
+        tmp = tempfile.TemporaryDirectory(prefix="native-crates-test-")
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        shutil.copytree(self.seed, self.tmp, dirs_exist_ok=True)
+        self.registry = json.loads((self.tmp / "native" / "crates.json").read_text(encoding="utf-8"))
+
+    def init_repo(self) -> None:
         repo = self.tmp
         (repo / "tool").mkdir()
         for name in ("native_crates.py", "native_libs.ps1", "native_atomic.ps1", "python3.ps1"):
@@ -253,9 +321,6 @@ class FixtureTest(unittest.TestCase):
         self.git("config", "user.name", "t")
         self.git("config", "core.autocrlf", "false")
         self.commit("init")
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def write_registry(self) -> None:
         (self.tmp / "native" / "crates.json").write_text(json.dumps(self.registry), encoding="utf-8")

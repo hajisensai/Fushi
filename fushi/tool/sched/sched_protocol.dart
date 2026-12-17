@@ -444,7 +444,13 @@ const int kSchedProtocol = 1;
 /// a head's conclusion (test_flow/local_gate_conclusion.dart); a run's
 /// output goes to a capped log. Wire unchanged. (#5208's follow-up, after
 /// 46 reached develop.)
-const int kSchedGeneration = 47;
+///
+/// 48: remote test placement ignores startup-dominated samples and packs
+/// short tails exclusive to one remote slot. Wire unchanged.
+///
+/// 49: keep Restart Manager checks on the local Windows desktop or
+/// an explicitly capable remote. No change to the wire.
+const int kSchedGeneration = 49;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

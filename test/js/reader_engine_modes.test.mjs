@@ -319,8 +319,8 @@ const OTHER_DOCUMENT_DART = {
  * 取决于本机跑没跑过生成、生成器用哪种输出形态。扫它的话同一个提交的守卫结果随工作区变，生成器
  * 换个形态就能让守卫跑上几十分钟或对翻译文案判红。
  */
-function gitSourceFiles(dir, ext) {
-  const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", `*${ext}`], {
+function gitSourceFiles(dir, ext, pattern = "*") {
+  const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", `${pattern}${ext}`], {
     cwd: dir,
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
@@ -333,7 +333,7 @@ function gitSourceFiles(dir, ext) {
 const sourceDartFiles = (dir) => gitSourceFiles(dir, ".dart");
 
 /**
- * 仓库里别的 Dart 包（`packages/*`、`third_party/*` 里带 pubspec 与 lib/ 的）：`{ 包名: lib 目录 }`。
+ * 仓库里别的 Dart 包（`packages/*`、`third_party/*` 里带 pubspec 与 lib/ 的）：`{ 包名: { lib, files } }`。
  * fushi 的注入脚本可能插值引用它们的 const（`package:fushi_core/…`），名字索引要能追过去。
  */
 function repoPackageLibs() {
@@ -341,12 +341,23 @@ function repoPackageLibs() {
   for (const group of ["packages", "third_party"]) {
     const root = fileURLToPath(new URL(`../../${group}/`, import.meta.url));
     if (!existsSync(root)) continue;
+    // List the workspace once per package root, preserving Git's
+    // tracked + non-ignored view. A nested repository needs its own query.
+    const byDir = new Map();
+    for (const path of gitSourceFiles(root, ".dart", "*/lib/*")) {
+      const [dir, folder, ...rest] = path.split("/");
+      if (folder !== "lib") continue;
+      if (!byDir.has(dir)) byDir.set(dir, []);
+      byDir.get(dir).push(rest.join("/"));
+    }
     for (const dir of readdirSync(root)) {
       const pubspec = join(root, dir, "pubspec.yaml");
       const lib = join(root, dir, "lib");
       if (!existsSync(pubspec) || !existsSync(lib)) continue;
       const name = /^name:\s*(\S+)/m.exec(readFileSync(pubspec, "utf8"))?.[1];
-      if (name !== undefined && name !== "fushi") out[name] = lib;
+      if (name === undefined || name === "fushi") continue;
+      const nested = existsSync(join(root, dir, ".git")) || existsSync(join(lib, ".git"));
+      out[name] = { lib, files: nested ? sourceDartFiles(lib) : (byDir.get(dir) ?? []) };
     }
   }
   return out;
@@ -360,11 +371,11 @@ function repoPackageLibs() {
 function libDartLiterals(unfoldable = []) {
   const files = sourceDartFiles(FUSHI_LIB).sort();
   const others = repoPackageLibs();
-  const otherFiles = Object.entries(others).flatMap(([name, lib]) => sourceDartFiles(lib).map((p) => `@${name}/${p}`));
+  const otherFiles = Object.entries(others).flatMap(([name, { files }]) => files.map((p) => `@${name}/${p}`));
   const read = (path) => {
     if (!path.startsWith("@")) return readFileSync(join(FUSHI_LIB, path), "utf8");
     const slash = path.indexOf("/");
-    return readFileSync(join(others[path.slice(1, slash)], path.slice(slash + 1)), "utf8");
+    return readFileSync(join(others[path.slice(1, slash)].lib, path.slice(slash + 1)), "utf8");
   };
   const index = new DartLibraryIndex([...files, ...otherFiles], read, "fushi");
   return files.map((path) => {
@@ -591,7 +602,12 @@ test("names in Dart string expressions are traced through parts, imports and exp
     "b/host_part.dart":
       "part of 'host.dart';\nfinal String q = \"n.closest('$kRt, ${Sel.rp}, ${s.kRuby}')\" + kRt;",
   };
-  const index = new DartLibraryIndex(Object.keys(sources), (path) => sources[path], "fushi");
+  const reads = new Set();
+  const index = new DartLibraryIndex(Object.keys(sources), (path) => {
+    assert.ok(!reads.has(path), `duplicate source read: ${path}`);
+    reads.add(path);
+    return sources[path];
+  }, "fushi");
   const { literals, unfoldable } = index.expressionsOf("b/host_part.dart");
   assert.ok(literals.includes("n.closest('rt, rp, ruby')rt"), JSON.stringify(literals));
   assert.deepEqual(unfoldable, []);
@@ -970,6 +986,7 @@ function enclosingBlockEnd(text, from) {
 
 /** `text` 里的阅读器别名：`{name, start, end}`，取值函数的 name 带 `()`。 */
 export function readerAliases(text) {
+  if (!text.includes("fushiReader")) return [];
   const aliases = [];
   for (const [re, suffix] of [[ALIAS_VAR, ""], [ALIAS_FN, "()"]]) {
     for (const m of text.matchAll(re)) {
@@ -1097,6 +1114,9 @@ test("the probe scanner catches the mutations it exists for", async () => {
 // 扫描同一套（isReaderRef：字面量 + 块内赋值别名 + 取值函数）；可选调用 `x?.()` 在探测
 // 扫描里判红，这里照样按方法名核对契约。
 export function findNonContractCalls(text, contract) {
+  // Unlike probes, every host reference must originate in the global
+  // reader, even when an assignment or a getter supplies the alias.
+  if (!text.includes("fushiReader")) return [];
   const aliases = readerAliases(text);
   return [...text.matchAll(HOST_CALL)]
     .filter((m) => !contract.has(memberName(m)) && isReaderRef(m, aliases, false))

@@ -432,35 +432,59 @@ void main() {
     });
   });
 
-  /// 建「bare origin + 已 push 一条 BUG-003 的 worker clone」；
-  /// [pushPeerBeforeClone] 决定并发分支 BUG-020 是在 clone 之前还是之后 push——
-  /// 之后 push 意味着只有真的 fetch 才看得见它。返回 worker 工作区。
+  // 只共享不再写入的两分支种子。每个测试仍有独立的真实 bare origin、
+  // worker 和本机预留计数，向 origin 推送不会污染下一个用例。
+  Directory? seed;
+  tearDownAll(() {
+    final Directory? dir = seed;
+    if (dir != null && dir.existsSync()) dir.deleteSync(recursive: true);
+  });
+
+  Directory seedRepo() {
+    final Directory dir = Directory.systemTemp.createTempSync('bug_seed_');
+    seed = dir;
+    git(dir, <String>['init', '-q', '-b', 'main', '.']);
+    writeFile(dir, 'docs/BUGS.md', indexShell);
+    writeFile(dir, 'docs/bugs/BUG-003-base.md', bugDoc(3, '基线'));
+    git(dir, <String>['add', '-A']);
+    git(dir, <String>['commit', '-qm', 'base']);
+    git(dir, <String>['checkout', '-q', '-b', 'peer']);
+    writeFile(dir, 'docs/bugs/BUG-020-peer.md', bugDoc(20, '并发分支已占的号'));
+    git(dir, <String>['add', '-A']);
+    git(dir, <String>['commit', '-qm', 'peer']);
+    return dir;
+  }
+
   Directory makeRemoteFixture({required bool pushPeerBeforeClone}) {
+    final Directory source = seed ?? seedRepo();
     final base = Directory.systemTemp.createTempSync('bug_remote_');
     temps.add(base);
     final origin = Directory('${base.path}/origin.git')..createSync();
-    git(origin, <String>['init', '-q', '--bare', '.']);
-
-    final seed = Directory('${base.path}/seed')..createSync();
-    git(seed, <String>['clone', '-q', origin.path, '.']);
-    writeFile(seed, 'docs/BUGS.md', indexShell);
-    writeFile(seed, 'docs/bugs/BUG-003-base.md', bugDoc(3, '基线'));
-    git(seed, <String>['add', '-A']);
-    git(seed, <String>['commit', '-qm', 'base']);
-    git(seed, <String>['push', '-q', 'origin', 'HEAD:refs/heads/main']);
-
-    void pushPeer() {
-      git(seed, <String>['checkout', '-q', '-b', 'peer']);
-      writeFile(seed, 'docs/bugs/BUG-020-peer.md', bugDoc(20, '并发分支已占的号'));
-      git(seed, <String>['add', '-A']);
-      git(seed, <String>['commit', '-qm', 'peer']);
-      git(seed, <String>['push', '-q', 'origin', 'peer']);
-    }
-
-    if (pushPeerBeforeClone) pushPeer();
+    git(origin, <String>[
+      'clone',
+      '-q',
+      '--bare',
+      '--no-hardlinks',
+      '-b',
+      'main',
+      if (!pushPeerBeforeClone) ...<String>['--no-local', '--single-branch'],
+      source.path,
+      '.',
+    ]);
     final worker = Directory('${base.path}/worker')..createSync();
     git(worker, <String>['clone', '-q', '-b', 'main', origin.path, '.']);
-    if (!pushPeerBeforeClone) pushPeer();
+    if (!pushPeerBeforeClone) {
+      // worker 已经 clone，此后才推入的 peer 必须经真实 fetch 才能看到。
+      final ProcessResult refs = Process.runSync('git', <String>[
+        'branch',
+        '-r',
+        '--list',
+        'origin/peer',
+      ], workingDirectory: worker.path);
+      expect(refs.exitCode, 0);
+      expect(refs.stdout, isEmpty);
+      git(source, <String>['push', '-q', origin.path, 'peer']);
+    }
     return worker;
   }
 

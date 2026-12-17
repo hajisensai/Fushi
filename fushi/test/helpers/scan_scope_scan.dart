@@ -249,8 +249,7 @@ ListingSummaries listingSummaries(
       ...units.keys,
       ..._visibleLibs(units, read, cache),
     }..remove(lib);
-    final _Sites sites = _Sites();
-    own.accept(sites);
+    final _Sites sites = _Sites.of(own);
     for (final MethodInvocation call in sites.lists) {
       final Expression? recv = receiverOf(call);
       if (recv == null) continue;
@@ -297,10 +296,8 @@ ListingSummaries listingSummaries(
       final CompilationUnit own = e.value.units[e.key]!;
       final List<(AstNode, List<String>, String)>
       calls = invocations.putIfAbsent(e.key, () {
-        final _Invocations v = _Invocations();
-        own.accept(v);
         return <(AstNode, List<String>, String)>[
-          for (final AstNode call in v.found)
+          for (final AstNode call in _Sites.of(own).calls)
             (
               call,
               _callHeads(call),
@@ -497,8 +494,7 @@ class _Resolver {
   List<DirectoryScan> scans() {
     final List<DirectoryScan> out = <DirectoryScan>[];
     for (final MapEntry<String, CompilationUnit> e in units.entries) {
-      final _Sites sites = _Sites();
-      e.value.accept(sites);
+      final _Sites sites = _Sites.of(e.value);
       int lineOf(AstNode n) =>
           e.value.lineInfo.getLocation(n.offset).lineNumber;
       for (final MethodInvocation call in sites.lists) {
@@ -522,9 +518,7 @@ class _Resolver {
         out.addAll(_lsFiles(e.key, lineOf(list), list));
       }
       if (summaries.isNotEmpty) {
-        final _Invocations calls = _Invocations();
-        e.value.accept(calls);
-        for (final AstNode call in calls.found) {
+        for (final AstNode call in sites.calls) {
           out.addAll(_summaryScans(e.key, lineOf(call), call));
         }
       }
@@ -542,10 +536,6 @@ class _Resolver {
       args = call.argumentList;
       final String name = call.methodName.name;
       final Expression? t = call.realTarget;
-      final List<CompilationUnit>? pref = t is SimpleIdentifier
-          ? _nonEmpty(_prefixedUnits(t.name, call))
-          : null;
-      final bool bare = t == null || pref != null;
       // 先看有没有同名摘要：绝大多数调用点到这里就结束，不必去程序里找声明。
       if (!summaries.containsKey('f:$name') &&
           !summaries.containsKey('c:$name') &&
@@ -553,6 +543,10 @@ class _Resolver {
               summaries.containsKey('c:${t.name}.$name'))) {
         return;
       }
+      final List<CompilationUnit>? pref = t is SimpleIdentifier
+          ? _nonEmpty(_prefixedUnits(t.name, call))
+          : null;
+      final bool bare = t == null || pref != null;
       if (bare &&
           _index
               .callables(name, at: call, prefixUnits: pref)
@@ -2684,13 +2678,27 @@ bool _isDirectoryListing(MethodInvocation node) {
       );
 }
 
-/// 列目录的调用与 `ls-files` 列表字面量。
+/// 单次遍历收集列目录、`ls-files` 和可能命中跨文件摘要的调用点。
 class _Sites extends RecursiveAstVisitor<void> {
+  // 同一个解析单元会出现在许多入口的闭包里。只复用语法位置，
+  // 每个入口的可见声明、调用实参和路径仍按自己的上下文求值。
+  static final Expando<_Sites> _cache = Expando<_Sites>();
+  static _Sites of(CompilationUnit unit) =>
+      _cache[unit] ??= (_Sites()..visitCompilationUnit(unit));
+
   final List<MethodInvocation> lists = <MethodInvocation>[];
   final List<ListLiteral> lsFiles = <ListLiteral>[];
+  final List<AstNode> calls = <AstNode>[];
+
+  @override
+  void visitInstanceCreationExpression(InstanceCreationExpression node) {
+    calls.add(node);
+    super.visitInstanceCreationExpression(node);
+  }
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
+    calls.add(node);
     if (_isDirectoryListing(node)) lists.add(node);
     super.visitMethodInvocation(node);
   }
@@ -3047,23 +3055,6 @@ class _CallNames extends RecursiveAstVisitor<void> {
     final AstNode? p = node.parent;
     if (p is ArgumentList || p is NamedArgument) found.add((node.name, node));
     super.visitSimpleIdentifier(node);
-  }
-}
-
-/// 一个编译单元里的全部方法调用与构造调用（测试侧按摘要查 `package:` 产品代码）。
-class _Invocations extends RecursiveAstVisitor<void> {
-  final List<AstNode> found = <AstNode>[];
-
-  @override
-  void visitMethodInvocation(MethodInvocation node) {
-    found.add(node);
-    super.visitMethodInvocation(node);
-  }
-
-  @override
-  void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    found.add(node);
-    super.visitInstanceCreationExpression(node);
   }
 }
 
