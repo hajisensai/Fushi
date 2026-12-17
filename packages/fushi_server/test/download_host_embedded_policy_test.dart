@@ -216,6 +216,18 @@ EmbeddedTorrentHost? _fakeHostFactory(EmbeddedTorrentHostOpenArgs args) {
 
 // ── 主 isolate 侧 ───────────────────────────────────────────────────────
 
+/// 只留配置 / 策略下发的调用。
+List<String> _configCalls(List<String> calls) => calls
+    .where(
+      (String c) =>
+          c.startsWith('limits(') ||
+          c.startsWith('memory(') ||
+          c.startsWith('session(') ||
+          c.startsWith('unchoke(') ||
+          c.startsWith('pause('),
+    )
+    .toList();
+
 /// 钉住「内置引擎可用」的能力位（本机有没有 fushi_torrent_ffi 都走同一条路径）。
 const EmbeddedTorrentHostCapabilities _kEmbeddedCaps =
     EmbeddedTorrentHostCapabilities(
@@ -306,28 +318,43 @@ void main() {
     // 远程引擎路由第一次用到后端时懒建 session。
     expect(await host.withPeerBackend((TorrentBackend b) async => true), true);
 
-    await waitForCall((List<String> c) => c.contains('unchoke(0)'));
-    await waitForCall((List<String> c) => c.contains('pause($_seedId,1)'));
+    // 会话建好（握手）之前，工作 isolate 已按服务端配置整套铺完：这里不用等，
+    // 第一次用到后端时调用记录里就有完整的有序下发序列。
+    // 限速默认不限 → 内存预算的连接数 → 会话级设置（服务端默认不限同时下载数：
+    // max_active_downloads 默认 -1 → int32 最大值下发，未完成种子不会被队列挂起）
+    // → 会话级 unchoke 清零 → 已完成种子暂停。
+    expect(_configCalls(calls()).take(5).toList(), <Object>[
+      'limits(0,0,0)',
+      startsWith('memory('),
+      'session(${0x7fffffff},0,0)',
+      'unchoke(0)',
+      'pause($_seedId,1)',
+    ]);
     expect(
       calls(),
       isNot(contains('pause($_downloadingId,1)')),
       reason: '下载中的种子绝不 pause（那会掐死下载）',
     );
-    // 服务端默认不限同时下载数：未完成种子不会被队列挂起。
+  });
+
+  test('BUG-6236：维护时钟从不按默认配置跑一拍策略', () async {
+    // 开上传。旧实现里配置在会话打开之后才由主 isolate 投递，维护时钟（这里 50ms
+    // 一拍）抢在前面按 QbConnectionConfig() 默认值（关上传）扫一轮：先 unchoke(0)、
+    // 暂停已完成种子，再被配置改回 —— CI 上该用例集的调用序列因此每次不同。
+    session = const ServerTorrentSessionConfig(uploadEnabled: true);
+    host = await build();
+    expect(await host.withPeerBackend((TorrentBackend b) async => true), true);
     expect(
-      calls(),
-      contains('session(${0x7fffffff},0,0)'),
-      reason: 'max_active_downloads 默认 -1 → int32 最大值下发',
+      calls().where((String c) => c.startsWith('unchoke(')).toList(),
+      <String>['unchoke(-1)'],
     );
-    // 限速默认不限；内存预算的连接数照常下发。
-    expect(calls(), contains('limits(0,0,0)'));
-    expect(calls().any((String c) => c.startsWith('memory(')), isTrue);
+    expect(calls(), isNot(contains('pause($_seedId,1)')));
   });
 
   test('会话设置改了 → applyTorrentSessionSettings 立即重铺：限速 / 上传开关 / 名额', () async {
     host = await build();
     await host.withPeerBackend((TorrentBackend b) async => true);
-    await waitForCall((List<String> c) => c.contains('unchoke(0)'));
+    expect(calls(), contains('unchoke(0)'));
 
     session = const ServerTorrentSessionConfig(
       uploadEnabled: true,
@@ -338,13 +365,22 @@ void main() {
     );
     expect(host.applyTorrentSessionSettings(), isTrue);
 
-    await waitForCall(
-      (List<String> c) => c.contains('limits(${2000 * 1024},${100 * 1024},0)'),
-    );
+    // 整套重铺是工作 isolate 里的一条命令；等它的最后一步落地再看整段顺序。
     // 开上传：会话级 unchoke 还原成 libtorrent 默认（-1），已完成种子恢复做种。
-    await waitForCall((List<String> c) => c.contains('unchoke(-1)'));
     await waitForCall((List<String> c) => c.contains('pause($_seedId,0)'));
-    expect(calls(), contains('session(8,4,0)'));
+    final List<String> reapplied = _configCalls(calls());
+    expect(
+      reapplied.sublist(
+        reapplied.indexOf('limits(${2000 * 1024},${100 * 1024},0)'),
+      ),
+      <Object>[
+        'limits(${2000 * 1024},${100 * 1024},0)',
+        startsWith('memory('),
+        'session(8,4,0)',
+        'unchoke(-1)',
+        'pause($_seedId,0)',
+      ],
+    );
   });
 
   test('_qbConfig 映射：torrent 段的会话设置逐项进下发给引擎的配置', () async {

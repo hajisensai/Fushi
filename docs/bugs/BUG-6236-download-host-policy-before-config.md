@@ -1,0 +1,12 @@
+## BUG-6236 · download-host-policy-before-config
+- **报告**：2026-12-17（用户：CI 间歇红 `packages/fushi_server/test/download_host_embedded_policy_test.dart:317`「默认关上传…」，每次调用序列不同：`['unchoke(0)', 'pause(aa11,1)']` / `['limits(0,0,0)', 'memory(800)', 'unchoke(0)', 'pause(aa11,1)']` / `['unchoke(0)', 'pause(aa11,1)', 'session(0,0,0)', 'limits(0,0,0)']`；develop e956420215 run 49980338677 job 154059642753）
+- **真实性**：✅ 真 bug（生产代码的生命周期顺序，不是测试的伪红，也与 native 库无关）。内置 libtorrent 宿主在工作 isolate 里打开后：
+  1. `packages/fushi_engine/lib/media/torrent/embedded_torrent_worker.dart:283-291`（修前）先回握手、紧接着起维护时钟 `Timer.periodic`，而所有者的配置要等主 isolate 收到握手、建好客户端、`_embedded.ensure` 完成后才由 `packages/fushi_server/lib/src/download_host.dart:646`（app 侧 `fushi/lib/src/models/download_center_host.dart:511`）`postConfig` 投递。这段窗口里维护拍子按宿主字段初值 `_uploadConfig = const QbConnectionConfig()`（`embedded_torrent_host.dart:133`，关上传）跑 `sweepUploadPolicy`：下发 `unchoke(0)`、暂停已完成种子 —— 不是用户 / 服务端配置的策略。
+  2. `packages/fushi_engine/lib/media/torrent/embedded_torrent_host_client.dart:205-231`（修前）`postConfig` 把「限速 → 内存 → 会话 → 反吸血 → 上传策略」拆成 5 条命令投递，维护拍子与命令排在同一条队列上，可以插在中间（第二种序列：`limits`、`memory` 之后插进一拍），按半新半旧配置扫一轮（`applySessionSettings` 已清空上传开关缓存、`setUploadPolicy` 还没到）。
+  测试用 50ms 维护周期，CI 慢节点上窗口大于一拍，用例等到 `unchoke(0)` + `pause(aa11,1)`（来自默认配置那一拍）就去断言 `session(...)`，而配置命令还没到 → 序列随调度变化。日志里的 `bundled DLL lacks ht_set_torrent_upload_blocked` / `Failed to lookup symbol 'ht_load_resume_dir'` 是测试 fake 只伪造了部分 C ABI 的正常降级日志，fake 与真库的选择由注入的 `embeddedHostFactory` 固定，不是不确定因素。生产维护周期 20s，窗口 1 主要在慢机 / 打开后主 isolate 繁忙时命中，窗口 2 在每次改设置时都可能命中。
+- **[x] ① 已修复** — 宿主从不在没有所有者配置时跑策略，整套配置是一次原子调用：
+  - `EmbeddedTorrentHost.applyConfig(config, totalRamMb:)`（`packages/fushi_engine/lib/media/torrent/embedded_torrent_host.dart`）把整套下发序列收进宿主一次调用；
+  - `EmbeddedTorrentHostOpenArgs.config` 变成必填，工作 isolate 在打开宿主后、**回握手与起维护时钟之前**先 `applyConfig`（`embedded_torrent_worker.dart`）；服务端与 app 把配置放进打开参数，不再打开后补投；
+  - `EmbeddedTorrentHostClient.postConfig` 改为投一条 `_applyConfig` 命令，删掉 5 个分步命令（客户端不再能拆着投有先后依赖的配置）。
+- **[x] ② 已加自动化测试** — `packages/fushi_server/test/download_host_embedded_policy_test.dart`：会话就绪即断言完整有序序列（不再轮询等一半）；新用例「开上传时维护时钟从不按默认配置跑一拍」（只许出现 `unchoke(-1)`、已完成种子不被暂停）；改设置重铺断言整段顺序。`fushi/test/media/torrent/embedded_torrent_worker_test.dart`：1ms 维护周期下打开即按配置裁决、`postConfig` 整套不被维护拍子插队。`fushi/test/pages/torrent_settings_lan_limit_test.dart` 源码守卫跟到 `applyConfig`。
+- **备注**：同类排查 —— 宿主的其它状态（保留集合 `retention`、保存根、监听地址）本来就随打开参数在握手前就位；代理（`applyProxy`）不在维护拍子里用，仍打开后投递，不受影响。

@@ -18,8 +18,9 @@ import 'package:meta/meta.dart';
 /// （app / 无头服务端）只能经本类使用内置引擎，守卫
 /// `fushi/test/media/torrent/embedded_torrent_off_ui_isolate_guard_test.dart`。
 ///
-/// 命令在工作 isolate 里按发送顺序逐条执行，所以「先 applySessionSettings、
-/// 再 setUploadPolicy」这类先后依赖照旧成立，调用方不必互相 await。
+/// 命令在工作 isolate 里按发送顺序逐条执行，调用方不必互相 await；但宿主自己的
+/// 维护拍子也排在同一条队列上，有先后依赖的多步操作（如整套配置）必须收成一条命令
+/// （[postConfig]），不能拆成几条投递。
 class EmbeddedTorrentHostClient {
   EmbeddedTorrentHostClient._(this._worker)
     : _hasRestored = _worker.hasRestoredAtOpen;
@@ -68,8 +69,8 @@ class EmbeddedTorrentHostClient {
   /// 别裸 `unawaited(client.xxx())`——工作 isolate 抛错或已关时那会变成 zone
   /// 未处理异步错误。
   ///
-  /// [command] 是本客户端某个方法刚返回的 future（如 `post('applyLimits',
-  /// client.applyLimits(...))`）；命令照常按发送顺序执行。失败记进
+  /// [command] 是本客户端某个方法刚返回的 future（如 `post('applyProxy',
+  /// client.applyProxy(...))`）；命令照常按发送顺序执行。失败记进
   /// [engineLog]：命令自身的错误每次都记；「工作 isolate 已关」只在第一次记
   /// 一条诊断——关掉之后每 tick 的投递都会撞上它，那是同一件事，
   /// 真正的退出原因已由 [EmbeddedTorrentWorker] 记过。
@@ -139,26 +140,6 @@ class EmbeddedTorrentHostClient {
     }
   }
 
-  /// 见 [EmbeddedTorrentHost.applyLimits]。
-  Future<bool> applyLimits({
-    int downloadKbps = 0,
-    int uploadKbps = 0,
-    int maxConnections = 0,
-    bool limitLocalPeers = false,
-  }) => _worker.run(
-    _applyLimits(downloadKbps, uploadKbps, maxConnections, limitLocalPeers),
-  );
-
-  /// 见 [EmbeddedTorrentHost.applyMemorySettings]。
-  Future<bool> applyMemorySettings(
-    TorrentMemorySettings settings, {
-    int connectionsLimit = 0,
-  }) => _worker.run(_applyMemorySettings(settings, connectionsLimit));
-
-  /// 见 [EmbeddedTorrentHost.applySessionSettings]。
-  Future<bool> applySessionSettings(QbConnectionConfig config) =>
-      _worker.run(_applySessionSettings(config));
-
   /// 见 [EmbeddedTorrentHost.applyProxy]。
   Future<bool> applyProxy(String? hostPort, {bool mixed = false}) =>
       _worker.run(_applyProxy(hostPort, mixed));
@@ -178,56 +159,25 @@ class EmbeddedTorrentHostClient {
   Future<bool> reconcileNetworkDiscoveryState() =>
       _worker.run(_reconcileNetworkDiscoveryState);
 
-  /// 见 [EmbeddedTorrentHost.applyAntiLeechConfig]。
-  Future<void> applyAntiLeechConfig(QbConnectionConfig config) =>
-      _worker.run(_applyAntiLeechConfig(config));
-
-  /// 见 [EmbeddedTorrentHost.setUploadPolicy]。
-  Future<void> setUploadPolicy(QbConnectionConfig config) =>
-      _worker.run(_setUploadPolicy(config));
-
   /// 见 [EmbeddedTorrentHost.sweepAntiLeech]。
   Future<int> sweepAntiLeech() => _worker.run(_sweepAntiLeech);
 
   /// 见 [EmbeddedTorrentHost.sweepUploadPolicy]。
   Future<int> sweepUploadPolicy() => _worker.run(_sweepUploadPolicy);
 
-  /// 把一份完整的内置引擎配置按序铺到常驻会话：限速 / 连接数 → 内存预算 →
-  /// 会话级设置（端口 / 发现协议 / 加密 / 活跃数 / 上传槽）→ 反吸血 → 上传 /
-  /// 做种策略。app 与无头服务端共用这一处（BUG-5160：服务端此前只铺会话级
-  /// 设置、从不下发上传策略，「关上传」在服务端从未生效）。
-  ///
-  /// 顺序有依赖：[applySessionSettings] 会把已下发的上传开关缓存置空（native
-  /// 可能改写 unchoke 槽位），必须紧跟一次 [setUploadPolicy] 重新裁决。命令在
-  /// 工作 isolate 里按发送顺序执行，这里只投递、不等回执。
+  /// 所有者的配置变了（用户改设置 / 服务端 `torrent:` 段保存）：把整套配置作为**一条**
+  /// 命令投给工作 isolate，由 [EmbeddedTorrentHost.applyConfig] 一次按序铺完（限速 →
+  /// 内存预算 → 会话级设置 → 反吸血 → 上传 / 做种策略），维护时钟的拍子插不进中间。
+  /// 打开时的初始配置不走这里，随 [EmbeddedTorrentHostOpenArgs.config] 在握手前铺好。
   ///
   /// [totalRamMb] 测试缝；缺省现探本机物理内存（探不到按保守预算）。
   void postConfig(QbConnectionConfig config, {int? totalRamMb}) {
     post(
-      'applyLimits',
-      applyLimits(
-        downloadKbps: config.downloadLimitKbps,
-        uploadKbps: config.uploadLimitKbps,
-        maxConnections: config.maxConnections,
-        limitLocalPeers: config.limitLocalPeers,
+      'applyConfig',
+      _worker.run(
+        _applyConfig(config, totalRamMb ?? detectTotalMemoryMb() ?? 0),
       ),
     );
-    // 内存占用上限（按物理内存或用户设定推导；避免 libtorrent 吃满内存）。
-    // 用户显式设了 maxConnections 就不用内存预算的连接数覆盖它（传 0）。
-    final TorrentMemorySettings mem = computeTorrentMemorySettings(
-      memoryLimitMb: config.memoryLimitMb,
-      totalRamMb: totalRamMb ?? detectTotalMemoryMb() ?? 0,
-    );
-    post(
-      'applyMemorySettings',
-      applyMemorySettings(
-        mem,
-        connectionsLimit: config.maxConnections > 0 ? 0 : mem.connectionsLimit,
-      ),
-    );
-    post('applySessionSettings', applySessionSettings(config));
-    post('applyAntiLeechConfig', applyAntiLeechConfig(config));
-    post('setUploadPolicy', setUploadPolicy(config));
   }
 
   /// 见 [EmbeddedTorrentHost.setActiveSaveRoot]。
@@ -662,31 +612,6 @@ EmbeddedTorrentCommand<int?> _saveResumeSnapshot(bool force) =>
 EmbeddedTorrentCommand<int?> _flushResumeForExit() =>
     (EmbeddedTorrentWorkerState s) => s.host.flushResumeForExit();
 
-EmbeddedTorrentCommand<bool> _applyLimits(
-  int downloadKbps,
-  int uploadKbps,
-  int maxConnections,
-  bool limitLocalPeers,
-) =>
-    (EmbeddedTorrentWorkerState s) => s.host.applyLimits(
-      downloadKbps: downloadKbps,
-      uploadKbps: uploadKbps,
-      maxConnections: maxConnections,
-      limitLocalPeers: limitLocalPeers,
-    );
-
-EmbeddedTorrentCommand<bool> _applyMemorySettings(
-  TorrentMemorySettings settings,
-  int connectionsLimit,
-) =>
-    (EmbeddedTorrentWorkerState s) => s.host.applyMemorySettings(
-      settings,
-      connectionsLimit: connectionsLimit,
-    );
-
-EmbeddedTorrentCommand<bool> _applySessionSettings(QbConnectionConfig config) =>
-    (EmbeddedTorrentWorkerState s) => s.host.applySessionSettings(config);
-
 EmbeddedTorrentCommand<bool> _applyProxy(String? hostPort, bool mixed) =>
     (EmbeddedTorrentWorkerState s) => s.host.applyProxy(hostPort, mixed: mixed);
 
@@ -702,11 +627,12 @@ FtSessionStatus? _sessionStatus(EmbeddedTorrentWorkerState s) =>
 bool _reconcileNetworkDiscoveryState(EmbeddedTorrentWorkerState s) =>
     s.host.reconcileNetworkDiscoveryState();
 
-EmbeddedTorrentCommand<void> _applyAntiLeechConfig(QbConnectionConfig config) =>
-    (EmbeddedTorrentWorkerState s) => s.host.applyAntiLeechConfig(config);
-
-EmbeddedTorrentCommand<void> _setUploadPolicy(QbConnectionConfig config) =>
-    (EmbeddedTorrentWorkerState s) => s.host.setUploadPolicy(config);
+EmbeddedTorrentCommand<void> _applyConfig(
+  QbConnectionConfig config,
+  int totalRamMb,
+) =>
+    (EmbeddedTorrentWorkerState s) =>
+        s.host.applyConfig(config, totalRamMb: totalRamMb);
 
 int _sweepAntiLeech(EmbeddedTorrentWorkerState s) => s.host.sweepAntiLeech();
 

@@ -473,8 +473,9 @@ class DownloadCenterHost extends ChangeNotifier {
   /// 需要真会话时才建（幂等、并发去重）。不支持的平台 / 无保存路径 / DLL 不可用
   /// → null，调用方自然回退外接 qb。
   ///
-  /// 完成时用户配置已经**按序投递**进工作 isolate：等这个 future 的代理随后
-  /// 发出的 add 一定排在限速/会话设置/上传策略之后执行。
+  /// 完成时用户配置已经在工作 isolate 里铺好（握手之前，见
+  /// [EmbeddedTorrentHostOpenArgs.config]）：等这个 future 的代理随后发出的 add
+  /// 一定在限速/会话设置/上传策略生效之后执行。
   Future<EmbeddedTorrentHostClient?> _ensureEmbeddedTorrentHost() {
     return _embeddedTorrentHostSlot.ensure(
       () {
@@ -484,6 +485,9 @@ class DownloadCenterHost extends ChangeNotifier {
         return _openEmbeddedTorrentHost(
           EmbeddedTorrentHostOpenArgs(
             baseSavePath: roots.active,
+            // 已保存的资源限制 / 会话设置 / 上传策略在握手与维护时钟之前铺上：宿主
+            // 从不按默认配置跑一拍策略（BUG-6236）。
+            config: effectiveTorrentConfig(_prefs.qbConnectionConfig),
             legacySavePaths: roots.legacy.toList(growable: false),
             resumeDir: resumeDir,
             retention: _torrentRetention.current,
@@ -507,8 +511,9 @@ class DownloadCenterHost extends ChangeNotifier {
 
   /// 客户端挂进槽位（仍归本 AppModel 所有）后同步调用。
   void _onEmbeddedTorrentHostOpened(EmbeddedTorrentHostClient host) {
-    // 建好即把已保存的资源限制/会话设置铺上（不必等用户改设置）。
-    _applyEmbeddedTorrentLimits(_prefs.qbConnectionConfig);
+    // 资源限制 / 会话设置 / 上传策略已随打开参数在工作 isolate 里铺好；代理不在
+    // 引擎配置里（跟系统代理设置走），这里补上。
+    applyEmbeddedTorrentProxy();
     _startTorrentNetworkMonitor();
     _embeddedTorrentExitFlush ??= ExitFlushRegistry.instance.register(
       _flushEmbeddedTorrentForExit,
@@ -1936,7 +1941,7 @@ class DownloadCenterHost extends ChangeNotifier {
       hostPlatform.isDesktop || hostPlatform.isAndroid;
 
   /// 把「P2P 该不该走代理、走哪个、哪一档」下发给内置引擎（宿主不存在则
-  /// no-op；宿主建好时 [_applyEmbeddedTorrentLimits] 会再调一次）。
+  /// no-op；宿主建好时 [_onEmbeddedTorrentHostOpened] 会再调一次）。
   void applyEmbeddedTorrentProxy() {
     final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
     if (host == null) return;

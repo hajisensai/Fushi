@@ -996,6 +996,40 @@ class EmbeddedTorrentHost {
     }
   }
 
+  /// 把一份完整的内置引擎配置按序铺到会话：限速 / 连接数 → 内存预算 → 会话级设置
+  /// （端口 / 发现协议 / 加密 / 活跃数 / 上传槽）→ 反吸血 → 上传 / 做种策略。app 与
+  /// 无头服务端共用这一处（BUG-5160）。
+  ///
+  /// 整套在**一次调用里**跑完：工作 isolate 的维护时钟（[runMaintenance]）与命令排在
+  /// 同一条队列上，拆成多条命令投递时，一拍维护可能插在中间，按半新半旧的配置扫一轮
+  /// （[applySessionSettings] 已把上传开关缓存置空、[setUploadPolicy] 还没到）。打开时
+  /// 由工作 isolate 在开始打维护拍子**之前**调用一次（[EmbeddedTorrentHostOpenArgs.config]），
+  /// 宿主从不按默认配置跑策略（BUG-6236）。
+  ///
+  /// [totalRamMb] 用于推导内存预算（0 = 探不到，按保守预算）。
+  void applyConfig(QbConnectionConfig config, {required int totalRamMb}) {
+    applyLimits(
+      downloadKbps: config.downloadLimitKbps,
+      uploadKbps: config.uploadLimitKbps,
+      maxConnections: config.maxConnections,
+      limitLocalPeers: config.limitLocalPeers,
+    );
+    // 用户显式设了 maxConnections 就不用内存预算的连接数覆盖它（传 0）。
+    final TorrentMemorySettings mem = computeTorrentMemorySettings(
+      memoryLimitMb: config.memoryLimitMb,
+      totalRamMb: totalRamMb,
+    );
+    applyMemorySettings(
+      mem,
+      connectionsLimit: config.maxConnections > 0 ? 0 : mem.connectionsLimit,
+    );
+    // 顺序有依赖：applySessionSettings 会把已下发的上传开关缓存置空（native 可能
+    // 改写 unchoke 槽位），必须紧跟一次 setUploadPolicy 重新裁决。
+    applySessionSettings(config);
+    applyAntiLeechConfig(config);
+    setUploadPolicy(config);
+  }
+
   /// 更新上传/做种策略并立即重扫一次让新策略生效（用户在设置里改上传开关/
   /// 做种上限时由 AppModel 调用）。
   void setUploadPolicy(QbConnectionConfig config) {
