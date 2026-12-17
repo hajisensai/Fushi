@@ -7,7 +7,10 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/font_download_service.dart';
+import 'package:fushi/src/reader/font_file_health.dart'
+    show FontFileRejectedException;
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:path/path.dart' as p;
@@ -111,20 +114,15 @@ class CustomFontLibrary {
     return settings;
   }
 
-  Future<List<CustomFontCatalogRow>> _rows(ReaderSettings settings) async =>
-      customFontCatalogRowsFromState(
-        await readCustomFontCatalogState(
-          database: _database,
-          settings: settings,
-        ),
-      );
+  List<CustomFontCatalogRow> _rows(ReaderSettings settings) =>
+      customFontCatalogRowsFromState(settings.fontLibraryState());
 
   /// 读 → [change] 原地改行 → 写穿；返回写穿后的行（新行已分配 id）。
   Future<List<CustomFontCatalogRow>> _mutate(
     FutureOr<void> Function(List<CustomFontCatalogRow> rows) change,
   ) => _serial(() async {
     final ReaderSettings settings = await _settings();
-    final List<CustomFontCatalogRow> rows = await _rows(settings);
+    final List<CustomFontCatalogRow> rows = _rows(settings);
     await change(rows);
     final FontCatalogState state = customFontCatalogStateFromRows(rows);
     await _persist(settings, state, customFontLegacyListsFromRows(rows));
@@ -148,11 +146,20 @@ class CustomFontLibrary {
     if (!await file.exists()) {
       throw ArgumentError('文件不存在：$path');
     }
-    final List<ImportedFontFile> files = await _service.importFile(
-      file,
-      fileName: p.basename(path),
-      overrideName: overrideName,
-    );
+    final List<ImportedFontFile> files;
+    try {
+      files = await _service.importFile(
+        file,
+        fileName: p.basename(path),
+        overrideName: overrideName,
+      );
+    } on FontFileRejectedException catch (e) {
+      // 坏字体不进字体库（BUG-6230）：与下载失败同一类「这份文件不行」错误。
+      throw CustomFontLibraryException(
+        '字体文件不能用（${e.problem.name}）：${e.fileName}'
+        '${e.reason == null ? '' : '，${e.reason}'}',
+      );
+    }
     return _append(files, targets);
   }
 
@@ -318,6 +325,19 @@ class CustomFontLibrary {
     });
   }
 
+  /// 把一行的内容语言范围整体换成 [languages]（[FontLanguageScope.all] = 所有语言）。
+  Future<CustomFontCatalogRow> setLanguages(
+    String id,
+    FontLanguageScope languages,
+  ) async {
+    final List<CustomFontCatalogRow> after = await _mutate((
+      List<CustomFontCatalogRow> rows,
+    ) {
+      _requireRow(rows, id).languages = languages;
+    });
+    return _requireRow(after, id);
+  }
+
   /// 把一行挪到目录第 [index] 位（0 起，最终下标）。目录顺序就是各用途的
   /// 字体链 / 缺字回退顺序。
   Future<CustomFontCatalogRow> move(String id, int index) async {
@@ -335,7 +355,7 @@ class CustomFontLibrary {
     return _requireRow(after, id);
   }
 
-  /// 从字体库删除一行；文件字体在没有别的行引用同一文件时连文件一起删。
+  /// 从字体库删除一行；文件字体在没有别的行、别的配置引用同一文件时连文件一起删。
   Future<CustomFontRemoval> remove(String id) async {
     late CustomFontCatalogRow removed;
     final List<CustomFontCatalogRow> after = await _mutate((
@@ -350,8 +370,9 @@ class CustomFontLibrary {
     }
     try {
       final bool deleted = await deleteCustomFontFileIfUnreferenced(
-        after,
-        path,
+        database: _database,
+        rows: after,
+        filePath: path,
       );
       return CustomFontRemoval(row: removed, fileDeleted: deleted);
     } on FileSystemException catch (e) {

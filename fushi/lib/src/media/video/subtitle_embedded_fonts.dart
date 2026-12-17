@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show FontLoader;
 import 'package:fushi/src/media/video/ass_font_metrics.dart';
+import 'package:fushi/src/media/video/subtitle_font_names.dart';
 import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
 import 'package:fushi_engine/media/video/video_member_file.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
@@ -352,6 +353,8 @@ class SubtitleEmbeddedFontLoader {
           );
         await loader.load();
         _registeredFamilies.add(family);
+        // 字幕字体名映射：ASS 点这个家族名（不分大小写）时先命中这份内嵌字节。
+        SubtitleFontNameIndex.instance.registerEmbedded(family);
       } catch (e, stack) {
         ErrorLogService.instance.log(
           'SubtitleEmbeddedFontLoader.register($family)',

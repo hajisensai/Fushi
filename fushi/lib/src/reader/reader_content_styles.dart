@@ -638,7 +638,9 @@ body::after {
       resolvedFontFamily = _bodyFontFamily(fontFamily, contentLanguage);
       resolvedFontVariation = fontVariationSettings ?? '';
     } else {
-      final ReaderFontCss custom = settings.buildCustomFontCss();
+      final ReaderFontCss custom = settings.buildCustomFontCss(
+        contentLanguage: contentLanguage,
+      );
       resolvedFontFaces = custom.fontFaces;
       resolvedFontVariation = custom.fontVariationSettings;
       resolvedFontFamily = _bodyFontFamily(

@@ -548,6 +548,11 @@ final class PrefsCore {
     return _live(key, _globalRaw(key));
   }
 
+  /// 一条**库内形态**原始值（别的配置的 `profile_settings` 快照行、整表快照里的值）的读出
+  /// 换算，与 [rawOf] 同一个换算：路径类键换成本机路径，其余原样。手里拿着快照又要当生效值
+  /// 读的视图（阅读器设置按别的配置读）经它，不各自把逻辑路径当本机路径用。
+  String liveValueOf(String key, String stored) => _live(key, stored)!;
+
   /// [key] 有没有生效值。
   bool containsKey(String key) => rawOf(key) != null;
 
