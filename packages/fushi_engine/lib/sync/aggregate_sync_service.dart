@@ -17,6 +17,7 @@ import 'package:fushi_audio/fushi_audio_core.dart'
         FavoriteSentenceRepository,
         kFavoriteSentenceTombstoneType;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/privacy/music_sync_scope.dart';
 import 'package:meta/meta.dart';
 
 /// Reserved top-level folder (under the backend root) that holds per-device
@@ -1610,6 +1611,11 @@ class AggregateSyncService {
     );
     final List<StudySegmentTombstoneRow> segmentTombstones = await _db
         .getStudySegmentTombstones();
+    // 学习段包含曲名和逐段播放时间，身份墓碑也会暴露曲目键。
+    final MusicSyncScope music = await MusicSyncScope.load(_db);
+    bool mayPublish(String kind, String key) =>
+        AggregateMergeService.isStudyKindSyncable(kind) &&
+        (kind != kActivityMediaMusic || !music.hidesTrack(key));
     final Map<int, String> profileNameById = await _profileNameById();
     final Map<int, Set<String>> aliases = await _db
         .getStudyProfileNameAliases();
@@ -1628,13 +1634,13 @@ class AggregateSyncService {
       webBookmarkTombstones: web.bookmarkTombstones,
       studySegments: <StudySegmentRecord>[
         for (final StudySegmentRow s in segments)
-          if (AggregateMergeService.isStudyKindSyncable(s.mediaKind))
+          if (mayPublish(s.mediaKind, s.mediaKey))
             _segmentRecordOf(s, profileNameById),
       ],
       // BUG-3644：碑连同落进本 Profile 的对端名字各发一份。
       studySegmentTombstones: <StudyTombstoneRecord>[
         for (final StudySegmentTombstoneRow t in segmentTombstones)
-          if (AggregateMergeService.isStudyKindSyncable(t.mediaKind))
+          if (mayPublish(t.mediaKind, t.mediaKey))
             ..._tombstoneRecordsOf(t, profileNameById, aliases),
       ],
       readingStats: <ReadingStatRecord>[

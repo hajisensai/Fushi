@@ -325,6 +325,8 @@ class MusicPluginInstance implements MusicPluginRuntime {
         }
         final ({Map<String, Object?> out, Uint8List blob}) r = await _worker
             .step(_handle, ops, TransferableTypedData.fromList(chunks));
+        // 会话在后台 step 运行期间重新上锁时，丢弃它排出的新请求。
+        if (!isAlive) return;
         _consume(r.out, r.blob);
       }
     } on NativeLibraryUnavailableError catch (error, stack) {
@@ -527,6 +529,9 @@ class MusicPluginInstance implements MusicPluginRuntime {
     if (_death != null) return;
     _death = error;
     _deathStack = stack;
+    // 存活的 HTTP 连接立即中止，原生句柄仍须等正在执行的 step 返回。
+    _net?.close(force: true);
+    _net = null;
     for (final Completer<Object?> c in _invocations.values) {
       c.completeError(error, stack);
     }
@@ -541,8 +546,6 @@ class MusicPluginInstance implements MusicPluginRuntime {
     MusicPluginNative.close(_handle);
     _handle = 0;
     _worker.close();
-    _net?.close(force: true);
-    _net = null;
     final Completer<void>? idle = _idle;
     _idle = null;
     idle?.complete();

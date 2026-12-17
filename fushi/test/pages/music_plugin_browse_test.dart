@@ -15,6 +15,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
@@ -322,6 +323,27 @@ void main() {
 
   Finder work(String id) =>
       find.byKey(ValueKey<String>('music-plugin-album-$id'));
+
+  testWidgets('锁定的浏览页不发请求；重新上锁后移除结果，解锁后重新加载', (WidgetTester tester) async {
+    final MusicPluginManifest manifest = _manifest();
+    final MediaLockSession session = MediaLockSession.instance;
+    addTearDown(session.resetForTest);
+    await app.manager.setLocked(manifest.id, true);
+    await pump(tester, MusicPluginBrowseListPage(manifest: manifest));
+    expect(app.manager.log.lists, isEmpty);
+    session.unlock();
+    await tester.pumpAndSettle();
+    expect(work('p0-0'), findsOneWidget);
+    final int count = app.manager.log.lists.length;
+    session.relock();
+    await tester.pumpAndSettle();
+    expect(work('p0-0'), findsNothing);
+    expect(app.manager.log.lists, hasLength(count));
+    session.unlock();
+    await tester.pumpAndSettle();
+    expect(work('p0-0'), findsOneWidget);
+    expect(app.manager.log.lists.length, greaterThan(count));
+  });
 
   testWidgets('列表按 hasMore 续载；下一批失败保留已有结果，点重试接着加载', (
     WidgetTester tester,

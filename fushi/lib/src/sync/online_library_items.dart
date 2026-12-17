@@ -119,7 +119,10 @@ Future<OnlineLibraryManifest> buildLocalOnlineLibraryManifest(
                 t.updatedAt.equalsExp(t.createdAt).not(),
           ))
           .get();
+  // 新增和移除都会带上完整的曲目元数据，不能只过滤当前仍在库中的曲目。
+  final Set<String> lockedPlugins = db.lockedMusicPluginIds();
   for (final MusicRemoteTrackRow row in tracks) {
+    if (row.kind == 'plugin' && lockedPlugins.contains(row.sourceKey)) continue;
     items.add(
       OnlineLibraryItem(
         kind: OnlineLibraryItemKind.music,

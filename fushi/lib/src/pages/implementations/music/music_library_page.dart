@@ -27,6 +27,7 @@ import 'package:fushi/src/second_screen/companion/modules/library_companion_sche
 import 'package:fushi/src/mining/mined_origin_navigation.dart'
     show playMusicOriginClip;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/media/privacy/media_lock_dialogs.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
@@ -533,9 +534,16 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     // 「在线 › 插件」/ 来源页拖放装上、卸掉、启停的插件：推荐页签与搜索来源跟着变。
     if (widget.snapshotLoader == null && isMusicPluginSourcesUsable) {
       ownSubscription(
-        _app.musicHost.musicPluginManager.changes.listen(
-          (_) => unawaited(_reloadOnlineSources()),
-        ),
+        _app.musicHost.musicPluginManager.changes.listen((_) {
+          if (!mounted) return;
+          setState(() {
+            _onlineSources = const <MusicOrderedSource>[];
+            _pluginSources = const <MusicPluginManifest>[];
+          });
+          _publishSearchInputs();
+          _onLockSessionChanged();
+          unawaited(_reloadOnlineSources());
+        }),
       );
     }
     if (widget.snapshotLoader == null && _app.isDatabaseReady) {
@@ -569,7 +577,16 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     unawaited(_reloadOnlineSources());
   }
 
-  void _onLockSessionChanged() => unawaited(_reload());
+  void _onLockSessionChanged() {
+    if (!MediaLockSession.instance.isUnlocked) {
+      setState(() {
+        _snapshot = null;
+        _recentTracks = const <MusicTrackRow>[];
+      });
+      _publishSearchInputs();
+    }
+    unawaited(_reload());
+  }
 
   @override
   void dispose() {
@@ -581,24 +598,42 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     super.dispose();
   }
 
+  int _libraryRevision = 0;
   Future<void> _reload() async {
+    final int revision = ++_libraryRevision;
     final Future<MusicLibrarySnapshot> Function()? loader =
         widget.snapshotLoader;
-    // 上锁（未解锁）的专辑与它的曲目不进曲库页的任何分区（[MediaVisibility]）。
-    final MediaVisibility visibility = loader == null && _app.isDatabaseReady
-        ? await MediaVisibility.load(_app.database)
-        : MediaVisibility.all;
-    final MusicLibrarySnapshot snap =
-        (loader != null
-                ? await loader()
-                : (_app.isDatabaseReady
-                      ? await MusicLibrarySnapshot.load(_app.database)
-                      : MusicLibrarySnapshot.empty))
-            .withoutAlbums(visibility.hidesMusicAlbum);
-    final List<MusicTrackRow> recent = loader == null && _app.isDatabaseReady
-        ? await _app.database.listRecentlyPlayedMusicTracks(limit: 40)
+    final FushiDatabase? db = loader == null && _app.isDatabaseReady
+        ? _app.database
+        : null;
+    final MusicLibrarySnapshot raw = loader != null
+        ? await loader()
+        : db != null
+        ? await MusicLibrarySnapshot.load(db)
+        : MusicLibrarySnapshot.empty;
+    if (!mounted ||
+        revision != _libraryRevision ||
+        db != null &&
+            (!_app.isDatabaseReady || !identical(db, _app.database))) {
+      return;
+    }
+    final List<MusicTrackRow> recent = db != null
+        ? await db.listRecentlyPlayedMusicTracks(limit: 40)
         : const <MusicTrackRow>[];
-    if (!mounted) return;
+    // 先取曲库再取锁，避免扫描刚提交时用旧的可见性展示新条目。
+    if (!mounted ||
+        revision != _libraryRevision ||
+        db != null &&
+            (!_app.isDatabaseReady || !identical(db, _app.database))) {
+      return;
+    }
+    final MediaVisibility visibility = db != null
+        ? await MediaVisibility.load(db)
+        : MediaVisibility.all;
+    if (!mounted || revision != _libraryRevision) return;
+    final MusicLibrarySnapshot snap = raw.withoutAlbums(
+      visibility.hidesMusicAlbum,
+    );
     final Set<String> seen = <String>{};
     setState(() {
       _snapshot = snap;
@@ -801,6 +836,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       dialogTitle: t.music_folder_add,
     );
     if (path == null || !mounted) return;
+    final bool? locked = await chooseMusicFolderLock(context, _app.database);
+    if (locked == null || !mounted) return;
     setState(() => _scanning = true);
     try {
       final AddLocalFolderResult result = await addLocalFolderAsSource(
@@ -809,8 +846,15 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         transcribeAudiobook: null,
         kind: SourceLibraryKind.music,
         path: path,
+        locked: locked,
       );
-      if (result.outcome == AddLocalFolderOutcome.duplicate) {
+      if (locked) {
+        FushiToast.show(
+          msg: MediaLockSession.instance.isUnlocked
+              ? t.media_lock_marked_toast
+              : t.media_lock_marked_hidden_toast,
+        );
+      } else if (result.outcome == AddLocalFolderOutcome.duplicate) {
         FushiToast.show(msg: t.music_folder_duplicate);
       } else {
         await _reportScan();
@@ -1256,7 +1300,13 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   Future<void> _openArtist(MusicArtistRow artist) async {
     final List<MusicTrackRow> tracks = await _app.database
         .listMusicTracksByArtist(artist.artistUid);
-    if (!mounted) return;
+    final MediaVisibility visibility = await MediaVisibility.load(
+      _app.database,
+    );
+    tracks.removeWhere(
+      (MusicTrackRow t) => visibility.hidesMusicTrack(t.trackUid),
+    );
+    if (!mounted || tracks.isEmpty) return;
     await Navigator.of(context).push<void>(
       adaptivePageRoute<void>(
         context: context,
@@ -1550,11 +1600,14 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
           ),
   );
 
+  int _onlineRevision = 0;
+
   Future<void> _reloadOnlineSources() async {
+    final int revision = ++_onlineRevision;
     if (widget.snapshotLoader != null) return;
     final List<MusicOrderedSource> ordered =
         await loadOrderedMusicOnlineSources(_app);
-    if (!mounted) return;
+    if (!mounted || revision != _onlineRevision) return;
     setState(() {
       _onlineSources = ordered;
       // 账号歌单等不受「来源」页显示开关影响：列全部插件音源。

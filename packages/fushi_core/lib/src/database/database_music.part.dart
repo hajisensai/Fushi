@@ -28,7 +28,125 @@ typedef _MusicGroupingRow = ({
   String? artist,
 });
 
-mixin _FushiDbMusic on _$FushiDatabase {
+extension LockedMusicSourceRow on MediaSourceRow {
+  bool get isMusicLocked =>
+      mediaKind == SourceLibraryKind.music.dbValue &&
+      decodeSourceConfig(configJson).flag(kSourceConfigMusicLockedKey) == true;
+}
+
+mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
+  Future<bool> isMusicSourceLocked(int sourceId) async =>
+      (await getMediaSourceById(sourceId))?.isMusicLocked ?? false;
+
+  /// 在同一事务里保护来源及已入库的曲目。重复选择已有来源时也生效。
+  Future<void> lockMusicSource(int sourceId) => transaction(() async {
+    final MediaSourceRow? source = await getMediaSourceById(sourceId);
+    if (source == null || source.mediaKind != SourceLibraryKind.music.dbValue) {
+      throw ContractError.value(sourceId, 'sourceId');
+    }
+    await (update(
+      mediaSources,
+    )..where(($MediaSourcesTable t) => t.id.equals(sourceId))).write(
+      MediaSourcesCompanion(
+        isPrivate: const Value<bool>(true),
+        configJson: Value<String?>(
+          encodeSourceConfig(<String, Object?>{
+            ...decodeSourceConfig(source.configJson),
+            kSourceConfigMusicLockedKey: true,
+          }),
+        ),
+      ),
+    );
+    await _lockSourceAlbums(source);
+  });
+
+  /// 锁覆盖原始和归组后的专辑，归组拆回、同名合并、移除来源都不会公开曲目。
+  /// 散曲也需要作品级宿主，放入该来源专属的专辑，不使用路径作为标记键。
+  Future<void> _lockSourceAlbums(MediaSourceRow source) async {
+    final List<TypedResult> rows =
+        await (selectOnly(musicTracks, distinct: true)
+              ..addColumns(<Expression<Object>>[
+                musicTracks.albumUid,
+                musicTracks.scanAlbumUid,
+              ])
+              ..where(musicTracks.sourceId.equals(source.id)))
+            .get();
+    final Set<String> albums = <String>{
+      for (final TypedResult row in rows) ...<String>{
+        ?row.read(musicTracks.albumUid),
+        ?row.read(musicTracks.scanAlbumUid),
+      },
+    };
+    if (rows.any((TypedResult row) => row.read(musicTracks.albumUid) == null)) {
+      // 无标签音轨按一级目录组织，多碟子目录共用同一专辑。根目录散曲单独成组。
+      final Map<String, List<String>> groups = <String, List<String>>{};
+      final List<MusicTrackRow> loose =
+          await (select(musicTracks)..where(
+                ($MusicTracksTable t) =>
+                    t.sourceId.equals(source.id) & t.albumUid.isNull(),
+              ))
+              .get();
+      for (final MusicTrackRow track in loose) {
+        final String relative = switch (track.path) {
+          SourcePath(:final int sourceId, :final String rel)
+              when sourceId == source.id =>
+            rel,
+          _ => '',
+        };
+        final int slash = relative.indexOf('/');
+        final String folder = slash < 0 ? '' : relative.substring(0, slash);
+        (groups[folder] ??= <String>[]).add(track.trackUid);
+      }
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      for (final MapEntry<String, List<String>> group in groups.entries) {
+        final String base = 'source-${source.id}-${source.createdAt}';
+        final String uid = group.key.isEmpty
+            ? base
+            : '$base-${sha256.convert(utf8.encode(group.key))}';
+        await into(musicAlbums).insert(
+          MusicAlbumsCompanion.insert(
+            albumUid: uid,
+            title: group.key.isEmpty ? source.label : group.key,
+            addedAt: now,
+            updatedAt: now,
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+        await batch((Batch b) {
+          for (final String trackUid in group.value) {
+            b.update(
+              musicTracks,
+              MusicTracksCompanion(
+                albumUid: Value<String?>(uid),
+                scanAlbumUid: Value<String?>(uid),
+              ),
+              where: ($MusicTracksTable t) => t.trackUid.equals(trackUid),
+            );
+          }
+        });
+        albums.add(uid);
+      }
+    }
+    const TagHostKind kind = TagHostKind.musicAlbum;
+    if (albums.isEmpty) return;
+    final Set<String> private = await privateEntryKeys(kind);
+    final Set<String> locked = await lockedEntryKeys(kind);
+    for (final String uid in albums) {
+      if (!private.contains(uid)) {
+        await setMediaPrivate(kind, uid, true);
+        if (!await isMediaPrivate(kind, uid)) {
+          throw StateError('Music album privacy failed');
+        }
+      }
+      if (!locked.contains(uid)) {
+        await setMediaLocked(kind, uid, true);
+        if (!await isMediaLocked(kind, uid)) {
+          throw StateError('Music album lock failed');
+        }
+      }
+    }
+  }
+
   /// 一个扫描批次整批 upsert（一个事务）。曲目重新出现时清掉软删标记——用户「从音乐库
   /// 移除」的行（[MusicTracks.hiddenAt]）除外：那是墓碑，这一行整行不动、不复活；
   /// [MusicTracks.addedAt] 只在首次插入时写（冲突更新不覆盖入库时刻）。
@@ -122,6 +240,14 @@ mixin _FushiDbMusic on _$FushiDatabase {
       await _reapplyMusicScrapeOverlaySql(this, creditedTracks.toList());
     }
     await _regroupMusicAlbumDirs(touchedDirs);
+    for (final int id in <int>{
+      for (final MusicTracksCompanion track in batch.tracks)
+        if (track.sourceId.present) ?track.sourceId.value,
+    }) {
+      final MediaSourceRow? source = await getMediaSourceById(id);
+      if (source != null && source.isMusicLocked)
+        await _lockSourceAlbums(source);
+    }
     return remap.tracks;
   });
 

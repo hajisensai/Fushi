@@ -36,6 +36,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/alist/alist_api_client.dart';
 import 'package:fushi/src/media/audio_cd/audio_cd_import.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
+import 'package:fushi/src/media/privacy/media_lock_dialogs.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/import/import_inbox_text.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -318,6 +320,12 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     );
     _observedActiveScans = sourceScanActivity.activeSourceIds;
     listenTo(sourceScanActivity, _onSourceScanActivityChanged);
+    if (_kinds.contains(SourceLibraryKind.music)) {
+      listenTo(MediaLockSession.instance.unlocked, () {
+        setState(() => _rows = null);
+        unawaited(_load());
+      });
+    }
     listenTo(
       sourceScanActivity.progressListenable,
       _onSourceScanProgressChanged,
@@ -379,6 +387,10 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   Future<void> _reloadRow(int id) async {
     final SourceLibraryRow? updated = await _db.getMediaSourceById(id);
     if (!mounted || updated == null) return;
+    if (updated.isMusicLocked && !MediaLockSession.instance.isUnlocked) {
+      await _load();
+      return;
+    }
     setState(() {
       final List<SourceLibraryRow>? rows = _rows;
       if (rows == null) return;
@@ -426,13 +438,18 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
   /// 自动登记的音乐来源（v145）的 owner 视频来源 id → 显示名。
   final Map<int, String> _autoOwnerLabels = <int, String>{};
 
+  int _loadRevision = 0;
   Future<void> _load() async {
+    final int revision = ++_loadRevision;
     // 模块下全部种类的来源排成一个列表（重排写的 sortOrder 跨种类连续），顺序与 DAO
     // 的 orderBy(sortOrder, id) 一致。
     final List<SourceLibraryRow> rows = <SourceLibraryRow>[
       for (final SourceLibraryKind kind in _kinds)
         ...await _db.getMediaSourcesByKind(kind.dbValue),
     ]..sort(_compareSourceRowOrder);
+    if (!MediaLockSession.instance.isUnlocked) {
+      rows.removeWhere((SourceLibraryRow row) => row.isMusicLocked);
+    }
     final bool interconnectEnabled = await SyncRepository(
       _db,
     ).isInterconnectEnabled();
@@ -446,7 +463,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       final SourceLibraryRow? ownerRow = await _db.getMediaSourceById(owner);
       if (ownerRow != null) ownerLabels[owner] = ownerRow.label;
     }
-    if (!mounted) return;
+    if (!mounted || revision != _loadRevision) return;
     setState(() {
       _rows = rows;
       _autoOwnerLabels
@@ -1596,6 +1613,40 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     // 音频 CD 抓轨只挂在主种类上（能力表 audioCdImport；视频库）。
     if (addKind == widget.kind && await _importedAsAudioCd(picked) ||
         !mounted) {
+      return;
+    }
+
+    if (addKind == SourceLibraryKind.music) {
+      final bool? locked = await chooseMusicFolderLock(context, _db);
+      if (locked == null || !mounted) return;
+      final AddLocalFolderResult result = await addLocalFolderAsSource(
+        db: _db,
+        transcribeAudiobook: null,
+        kind: addKind,
+        path: picked,
+        bookmark: bookmark,
+        locked: locked,
+      );
+      if (!mounted) return;
+      await _load();
+      if (!mounted) return;
+      if (locked) {
+        FushiToast.show(
+          msg: MediaLockSession.instance.isUnlocked
+              ? t.media_lock_marked_toast
+              : t.media_lock_marked_hidden_toast,
+        );
+      } else if (result.outcome == AddLocalFolderOutcome.duplicate &&
+          result.sourceId != null) {
+        final SourceLibraryRow? row = await _db.getMediaSourceById(
+          result.sourceId!,
+        );
+        if (mounted &&
+            row != null &&
+            (!row.isMusicLocked || MediaLockSession.instance.isUnlocked)) {
+          await _rescan(await _adoptFreshBookmark(row, bookmark));
+        }
+      }
       return;
     }
 

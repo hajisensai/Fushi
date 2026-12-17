@@ -1144,13 +1144,15 @@ void main() {
       final String data = compactCode(
         read('lib/src/media/music/music_library_data.dart'),
       );
+      // 快照先过门取远程条目，再按隐私可见性筛掉隐藏的，remoteTracks 只从过了门的那份来。
       expect(
         data,
         contains(
-          'remoteTracks:awaitmusicRemoteEntriesOf(awaitdb.listMusicRemoteLibraryTracks(),'
+          'finalList<MusicRemoteEntry>remote=awaitmusicRemoteEntriesOf(awaitdb.listMusicRemoteLibraryTracks(),'
           'online:remoteAvailable??musicRemoteTracksAvailable,',
         ),
       );
+      expect(data, contains('remoteTracks:remote.where('));
       expect(
         data,
         contains(

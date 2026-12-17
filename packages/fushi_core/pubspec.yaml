@@ -19,6 +19,7 @@ dependencies:
   # 字幕选择编码的唯一实现（StoredSubtitleSource / SubtitleSourceShape 从它派生，BUG-5861）。
   fushi_subtitle_ref:
     path: ../fushi_subtitle_ref
+  crypto: ^3.0.0
   drift: ">=2.33.0 <2.34.0"
   sqlite3: ">=3.4.0 <4.0.0"
   path: ^1.8.2

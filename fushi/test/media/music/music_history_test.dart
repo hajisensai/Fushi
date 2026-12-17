@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/privacy/media_lock.dart';
+import 'package:fushi_engine/privacy/media_privacy.dart';
 import 'package:fushi_music/fushi_music.dart';
 
 import 'package:fushi/src/media/music/music_history.dart';
@@ -27,6 +29,36 @@ void main() {
   tearDown(() async {
     await db.close();
     directory.deleteSync(recursive: true);
+  });
+
+  test('未入库的播放事件仍按插件隐藏，隐私快照同时拦截曲目和专辑', () async {
+    final MusicPlayItem item = musicPluginPlayItem(
+      'sample',
+      const MusicPluginTrack(id: 'song', title: 'Title', albumId: 'album'),
+    );
+    await db.startMusicPlayEvent(
+      trackUid: item.trackUid,
+      startedAt: 100,
+      snapshot: musicPlayEventSnapshotOf(
+        item,
+        source: MusicPlaySource.pluginPlaylist('sample', 'list'),
+      ),
+    );
+    final Directory root = Directory(
+      '${directory.path}/${MusicPluginLock.directory}',
+    );
+    MusicPluginLock.marker(root, 'sample').createSync(recursive: true);
+    final MediaLockSnapshot locks = await MediaLockSnapshot.load(db);
+    expect(locks.isEmpty, isFalse);
+    expect(locks.isMusicPluginLocked('sample'), isTrue);
+    expect(locks.isMusicTrackLocked(item.trackUid), isTrue);
+    expect(locks.isMusicAlbumLocked(item.albumUid!), isTrue);
+    expect(locks.isTitleLocked(item.title), isTrue);
+    final MediaPrivacySnapshot privacy = await MediaPrivacySnapshot.load(db);
+    expect(privacy.isMusicTrackPrivate(item.trackUid), isTrue);
+    expect(privacy.isMusicAlbumPrivate(item.albumUid!), isTrue);
+    expect(await loadRecentMusicTracks(db), isEmpty);
+    expect(await loadRecentMusicSources(db), isEmpty);
   });
 
   test('在线插件曲目：快照落库后重建出同一路径 / 身份的播放项，带上来源', () async {

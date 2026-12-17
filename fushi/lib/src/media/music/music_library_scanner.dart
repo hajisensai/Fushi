@@ -575,10 +575,11 @@ class MusicLibraryScanner {
     if (reparseAll && !hasUnreadTracks) {
       await _db.setPref(revisionKey, revision);
     }
-    final ({int created, int updated}) imported = await _importPlaylists(
-      playlists,
-      errors,
-    );
+    // 歌单没有上锁宿主，不能把上锁来源里的歌单名、路径导入公开列表。
+    final ({int created, int updated}) imported =
+        await _db.isMusicSourceLocked(sourceId)
+        ? (created: 0, updated: 0)
+        : await _importPlaylists(playlists, errors);
     return MusicScanSummary(
       trackCount: seen.length,
       parsedTrackCount: parsed,

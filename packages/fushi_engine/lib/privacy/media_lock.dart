@@ -16,6 +16,7 @@
 import 'package:collection/collection.dart';
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/privacy/music_plugin_privacy.dart';
 
 //// 一次性读出的上锁标记快照（几次批查）。只读，读完不随库变化——app 端按表变更
 /// 重新加载。
@@ -34,6 +35,7 @@ class MediaLockSnapshot {
     required Map<String, Set<int>> collectionsOfEntry,
     required Set<String> musicAlbums,
     required Set<String> musicTracks,
+    required Set<String> musicPlugins,
     required Set<String> memberKeys,
     required Set<String> titles,
   }) : _books = books,
@@ -44,6 +46,7 @@ class MediaLockSnapshot {
        _collectionsOfEntry = collectionsOfEntry,
        _musicAlbums = musicAlbums,
        _musicTracks = musicTracks,
+       _musicPlugins = musicPlugins,
        _memberKeys = memberKeys,
        _titles = titles;
 
@@ -57,6 +60,7 @@ class MediaLockSnapshot {
     collectionsOfEntry: const <String, Set<int>>{},
     musicAlbums: const <String>{},
     musicTracks: const <String>{},
+    musicPlugins: const <String>{},
     memberKeys: const <String>{},
     titles: const <String>{},
   );
@@ -193,7 +197,14 @@ class MediaLockSnapshot {
                 .get())
           ?r.read(db.musicTracks.trackUid),
     };
+    final Set<String> plugins = await collectLockedPluginMusic(
+      db,
+      tracks: musicTracks,
+      albums: musicAlbums,
+      titles: titles,
+    );
     return MediaLockSnapshot._(
+      musicPlugins: plugins,
       books: <String>{...books, ...bookUids},
       srtBooks: srtBooks,
       videos: videos,
@@ -227,6 +238,8 @@ class MediaLockSnapshot {
   final Set<int> _collections;
   final Set<String> _musicAlbums;
   final Set<String> _musicTracks;
+  final Set<String> _musicPlugins;
+  bool isMusicPluginLocked(String id) => _musicPlugins.contains(id);
   final Set<String> _memberKeys;
   final Set<String> _titles;
 
@@ -242,6 +255,8 @@ class MediaLockSnapshot {
       _videos.isEmpty &&
       _games.isEmpty &&
       _musicAlbums.isEmpty &&
+      _musicTracks.isEmpty &&
+      _musicPlugins.isEmpty &&
       _collections.isEmpty;
 
   bool _inLockedCollection(String mediaType, String entryKey) =>
@@ -316,6 +331,7 @@ class MediaLockSnapshot {
           _deep.equals(_games, other._games) &&
           _deep.equals(_musicAlbums, other._musicAlbums) &&
           _deep.equals(_musicTracks, other._musicTracks) &&
+          _deep.equals(_musicPlugins, other._musicPlugins) &&
           _deep.equals(_collections, other._collections) &&
           _deep.equals(_memberKeys, other._memberKeys) &&
           _deep.equals(_titles, other._titles) &&

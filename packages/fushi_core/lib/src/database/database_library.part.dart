@@ -378,9 +378,19 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   /// 整列改写来源的 configJson（目前只用于 iOS 书签过期后回写新书签，见
   /// `SourceFolderAccess`）。调用方负责经 `encodeSourceConfig` 白名单编码。
   Future<void> updateMediaSourceConfigJson(int id, String? configJson) =>
-      (update(mediaSources)..where((t) => t.id.equals(id))).write(
-        MediaSourcesCompanion(configJson: Value(configJson)),
-      );
+      transaction(() async {
+        // 使用旧快照刷新的书签不能清掉刚生效的来源锁。
+        final MediaSourceRow? source = await getMediaSourceById(id);
+        final String? config = source?.isMusicLocked == true
+            ? encodeSourceConfig(<String, Object?>{
+                ...decodeSourceConfig(configJson),
+                kSourceConfigMusicLockedKey: true,
+              })
+            : configJson;
+        await (update(mediaSources)
+              ..where(($MediaSourcesTable t) => t.id.equals(id)))
+            .write(MediaSourcesCompanion(configJson: Value<String?>(config)));
+      });
 
   /// 更新来源显示名。
   Future<void> updateMediaSourceLabel(int id, String label) =>
@@ -389,10 +399,16 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       );
 
   /// 设置来源的隐私开关（v140，`media_sources.is_private`）。只写这一列。
-  Future<void> updateMediaSourcePrivate(int id, bool isPrivate) =>
-      (update(mediaSources)..where((t) => t.id.equals(id))).write(
-        MediaSourcesCompanion(isPrivate: Value(isPrivate)),
-      );
+  Future<void> updateMediaSourcePrivate(int id, bool isPrivate) => transaction(
+    () async {
+      if (!isPrivate && (await getMediaSourceById(id))?.isMusicLocked == true) {
+        throw StateError('Locked music source must stay private');
+      }
+      await (update(mediaSources)
+            ..where(($MediaSourcesTable t) => t.id.equals(id)))
+          .write(MediaSourcesCompanion(isPrivate: Value<bool>(isPrivate)));
+    },
+  );
 
   /// 设置来源的自动扫描开关（v157，`media_sources.auto_scan`）。只写这一列。
   Future<void> updateMediaSourceAutoScan(int id, bool autoScan) =>

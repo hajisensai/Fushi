@@ -121,6 +121,7 @@ const Set<String> kSourceConfigAllowedKeys = <String>{
   kSourceConfigIosBookmarkKey,
   kSourceConfigOneShotKey,
   kSourceConfigReferenceInPlaceKey,
+  kSourceConfigMusicLockedKey,
 };
 
 /// 书籍来源「引用原地」模式在 configJson 里的键（值为 true；关着时不写这个键）。
@@ -152,6 +153,9 @@ bool sourceReferencesAudioInPlace({
     transport == 'local' &&
     sourceReferenceInPlaceFromConfig(configJson) &&
     sourceBookmarkFromConfig(configJson) == null;
+
+/// 音乐来源的本机锁定策略。书签更新时必须一并保留。
+const String kSourceConfigMusicLockedKey = 'musicLocked';
 
 /// 「导入文件夹（仅此一次）」的临时来源行在 configJson 里的标记键（值恒为 true）。
 ///

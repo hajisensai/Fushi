@@ -144,7 +144,10 @@ class MusicDlsiteScraper {
     final FushiDatabase? db = _database();
     if (db == null) return null;
     final MusicAlbumRow? album = await db.getMusicAlbum(albumUid);
-    if (album == null) return null;
+    if (album == null ||
+        await db.isMediaLocked(TagHostKind.musicAlbum, albumUid)) {
+      return null;
+    }
     final List<MusicTrackRow> tracks = await db.listMusicTracks(
       albumUid: albumUid,
     );
@@ -297,8 +300,10 @@ class MusicDlsiteScraper {
         <DlsiteWorkId, List<_AlbumTracks>>{};
     final Map<DlsiteWorkId, DlsiteWork?> cachedWorks =
         <DlsiteWorkId, DlsiteWork?>{};
+    final Set<String> locked = await db.lockedEntryKeys(TagHostKind.musicAlbum);
     for (final MusicAlbumRow album in await db.listMusicAlbums()) {
       if (isCancelled()) return report;
+      if (locked.contains(album.albumUid)) continue;
       final List<MusicTrackRow> tracks = await db.listMusicTracks(
         albumUid: album.albumUid,
       );

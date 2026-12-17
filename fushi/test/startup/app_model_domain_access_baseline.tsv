@@ -115,7 +115,7 @@ lib/src/ops/ctl_library_organize_routes.dart	1
 lib/src/ops/ctl_library_routes.dart	3
 lib/src/ops/ctl_media_links_routes.dart	1
 lib/src/ops/ctl_music_import_routes.dart	3
-lib/src/ops/ctl_music_routes.dart	3
+lib/src/ops/ctl_music_routes.dart	2
 lib/src/ops/ctl_online_routes.dart	18
 lib/src/ops/ctl_page_backdrop_routes.dart	1
 lib/src/ops/ctl_settings_ai_routes.dart	3

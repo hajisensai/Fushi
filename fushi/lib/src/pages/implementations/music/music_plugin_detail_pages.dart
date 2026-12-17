@@ -280,7 +280,7 @@ Widget _artistLinks(
 
 /// 专辑 / 歌单详情：封面、标题、艺人（可点）/ 创建者、发行信息 / 播放数、简介（可展开）、
 /// 整组播放 / 随机、曲目表（多碟时按碟分组；有 MV 的曲目可直接看 MV）。
-class MusicPluginCollectionPage extends ConsumerStatefulWidget {
+class MusicPluginCollectionPage extends ConsumerWidget {
   const MusicPluginCollectionPage.album({
     super.key,
     required this.manifest,
@@ -298,7 +298,19 @@ class MusicPluginCollectionPage extends ConsumerStatefulWidget {
   final MusicPluginPlaylist? playlist;
 
   @override
-  ConsumerState<MusicPluginCollectionPage> createState() =>
+  Widget build(BuildContext context, WidgetRef ref) => MusicPluginPageGuard(
+    manager: ref.read(musicHostProvider).musicPluginManager,
+    pluginId: manifest.id,
+    child: _MusicPluginCollectionPageBody(this),
+  );
+}
+
+class _MusicPluginCollectionPageBody extends ConsumerStatefulWidget {
+  const _MusicPluginCollectionPageBody(this.page);
+  final MusicPluginCollectionPage page;
+
+  @override
+  ConsumerState<_MusicPluginCollectionPageBody> createState() =>
       _MusicPluginCollectionPageState();
 }
 
@@ -319,8 +331,8 @@ String? _collectionCover(_Collection c) =>
         .firstOrNull;
 
 class _MusicPluginCollectionPageState
-    extends ConsumerState<MusicPluginCollectionPage>
-    with StateResourceScope<MusicPluginCollectionPage> {
+    extends ConsumerState<_MusicPluginCollectionPageBody>
+    with StateResourceScope<_MusicPluginCollectionPageBody> {
   late Future<_Collection> _data = _load(useCache: true);
 
   /// 第几次加载：旧一轮的新结果晚到时不覆盖新一轮的。
@@ -336,7 +348,7 @@ class _MusicPluginCollectionPageState
   @override
   void initState() {
     super.initState();
-    if (widget.playlist == null) return;
+    if (widget.page.playlist == null) return;
     final MusicPluginFavorites? favorites = ref
         .read(musicHostProvider)
         .musicSession
@@ -350,12 +362,12 @@ class _MusicPluginCollectionPageState
   /// 这张歌单是喜欢歌单时返回喜欢集合修订号，否则 null。
   int? _likedRevision() {
     final MusicPluginFavorites? favorites = _favorites;
-    final MusicPluginPlaylist? playlist = widget.playlist;
+    final MusicPluginPlaylist? playlist = widget.page.playlist;
     if (favorites == null || playlist == null) return null;
-    if (!favorites.isLikedPlaylist(widget.manifest.id, playlist.id)) {
+    if (!favorites.isLikedPlaylist(widget.page.manifest.id, playlist.id)) {
       return null;
     }
-    return favorites.likedRevisionOf(widget.manifest.id);
+    return favorites.likedRevisionOf(widget.page.manifest.id);
   }
 
   void _onFavoritesChanged() {
@@ -378,7 +390,7 @@ class _MusicPluginCollectionPageState
     final MusicPluginSource src = ref
         .read(musicHostProvider)
         .musicPluginManager
-        .source(widget.manifest.id);
+        .source(widget.page.manifest.id);
     final Future<_Collection> fresh = _fetch(
       src,
       cached: false,
@@ -409,7 +421,7 @@ class _MusicPluginCollectionPageState
     MusicPluginSource src, {
     required bool cached,
   }) async {
-    final MusicPluginAlbum? album = widget.album;
+    final MusicPluginAlbum? album = widget.page.album;
     if (album != null) {
       final ({MusicPluginAlbum album, List<MusicPluginTrack> tracks})? r =
           cached ? await src.cachedAlbum(album.id) : await src.album(album.id);
@@ -420,14 +432,14 @@ class _MusicPluginCollectionPageState
         tracks: r.tracks,
       );
     }
-    final String id = widget.playlist!.id;
+    final String id = widget.page.playlist!.id;
     final ({MusicPluginPlaylist playlist, List<MusicPluginTrack> tracks})? r =
         cached ? await src.cachedPlaylist(id) : await src.playlist(id);
     if (r == null) return null;
     return (
       album: null,
       playlist: r.playlist.withCover(
-        r.playlist.coverUrl ?? widget.playlist!.coverUrl,
+        r.playlist.coverUrl ?? widget.page.playlist!.coverUrl,
       ),
       tracks: r.tracks,
     );
@@ -464,17 +476,17 @@ class _MusicPluginCollectionPageState
             index: j,
             count: group.indices.length,
             leadingNumber: isAlbum,
-            pluginId: widget.manifest.id,
+            pluginId: widget.page.manifest.id,
             onPlayMv: _mvAction(
               context,
               ref,
-              widget.manifest,
+              widget.page.manifest,
               tracks[group.indices[j]],
             ),
             menu: musicPluginTrackMenu(
               context,
               ref,
-              widget.manifest,
+              widget.page.manifest,
               tracks[group.indices[j]],
               inPlaylist: c.playlist,
               inAlbum: c.album,
@@ -511,7 +523,7 @@ class _MusicPluginCollectionPageState
             _push(
               context,
               MusicPluginCollectionPage.album(
-                manifest: widget.manifest,
+                manifest: widget.page.manifest,
                 album: related[i].album,
               ),
             ),
@@ -553,7 +565,7 @@ class _MusicPluginCollectionPageState
           count: formatMusicCompactCount(context, plays),
         ),
       t.music_tracks_count(count: c.tracks.length),
-      widget.manifest.name,
+      widget.page.manifest.name,
     ].join(' · ');
     final List<Widget> actions = <Widget>[
       FushiPressScale(
@@ -574,7 +586,7 @@ class _MusicPluginCollectionPageState
       ..._pluginCollectionActions(
         context,
         ref,
-        widget.manifest,
+        widget.page.manifest,
         album: album,
         playlist: playlist,
         collected: album?.collected ?? playlist?.collected,
@@ -601,7 +613,7 @@ class _MusicPluginCollectionPageState
     final Widget? albumTags = album != null && album.tags.isNotEmpty
         ? MusicPluginTagChips(
             key: const ValueKey<String>('music-plugin-collection-tags'),
-            manifest: widget.manifest,
+            manifest: widget.page.manifest,
             tags: album.tags,
             maxCollapsed: 12,
           )
@@ -621,7 +633,7 @@ class _MusicPluginCollectionPageState
               ? (BuildContext context, TextStyle style, Color accent) =>
                     _artistLinks(
                       context,
-                      widget.manifest,
+                      widget.page.manifest,
                       album.artists,
                       style,
                       linkColor: accent,
@@ -656,7 +668,7 @@ class _MusicPluginCollectionPageState
                     if (album != null && album.artists.isNotEmpty)
                       _artistLinks(
                         context,
-                        widget.manifest,
+                        widget.page.manifest,
                         album.artists,
                         context.fushiType.titleMedium,
                       ),
@@ -693,7 +705,7 @@ class _MusicPluginCollectionPageState
   Widget build(BuildContext context) => MusicViewStyleBuilder(
     kind: MusicViewKind.tracks,
     // 原有画法：歌单是多列色块，专辑（各曲同一张封面、曲序有意义）是单列曲目行。
-    fallback: widget.album != null
+    fallback: widget.page.album != null
         ? MusicViewStyle.list
         : MusicViewStyle.blocks,
     builder: _buildPage,
@@ -701,12 +713,12 @@ class _MusicPluginCollectionPageState
 
   Widget _buildPage(BuildContext context, MusicViewStyle layout) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool isAlbum = widget.album != null;
+    final bool isAlbum = widget.page.album != null;
     // 曲目区可在色块 / 列表之间切换（墨水屏恒为列表）。
     final bool switchable = musicTrackRowSurfaceActive(context);
     return musicBrowseScaffold(
       context,
-      title: widget.album?.title ?? widget.playlist!.title,
+      title: widget.page.album?.title ?? widget.page.playlist!.title,
       titleInBody: true,
       actions: <FushiToolbarItem>[
         if (switchable) musicViewStyleToggle(MusicViewKind.tracks, layout),
@@ -729,7 +741,7 @@ class _MusicPluginCollectionPageState
           final String? cover = _collectionCover(c);
           void play({int? start, bool shuffle = false}) => _playTracks(
             ref,
-            widget.manifest.id,
+            widget.page.manifest.id,
             c.tracks,
             start: start,
             shuffle: shuffle,
@@ -740,14 +752,14 @@ class _MusicPluginCollectionPageState
             coverUrl: isAlbum ? cover : null,
             source: isAlbum
                 ? MusicPlaySource.pluginAlbum(
-                    widget.manifest.id,
-                    widget.album!.id,
+                    widget.page.manifest.id,
+                    widget.page.album!.id,
                     title: title,
                     cover: cover,
                   )
                 : MusicPlaySource.pluginPlaylist(
-                    widget.manifest.id,
-                    widget.playlist!.id,
+                    widget.page.manifest.id,
+                    widget.page.playlist!.id,
                     title: title,
                     cover: cover,
                   ),
@@ -783,12 +795,12 @@ class _MusicPluginCollectionPageState
                                 track: c.tracks[i],
                                 index: i,
                                 count: c.tracks.length,
-                                pluginId: widget.manifest.id,
+                                pluginId: widget.page.manifest.id,
                                 block: size,
                                 menu: musicPluginTrackMenu(
                                   context,
                                   ref,
-                                  widget.manifest,
+                                  widget.page.manifest,
                                   c.tracks[i],
                                   inPlaylist: c.playlist,
                                   onChanged: _reloadTracks,
@@ -849,7 +861,7 @@ typedef _ArtistData = ({
 
 /// 一位艺人：头部（头像 / 名字 / 别名 / 统计 / 播放热门）+ 分段页签：热门歌曲 / 专辑
 /// （分页网格）/ MV（分页网格）/ 详情（简介与分段介绍）。
-class MusicPluginArtistPage extends ConsumerStatefulWidget {
+class MusicPluginArtistPage extends ConsumerWidget {
   const MusicPluginArtistPage({
     super.key,
     required this.manifest,
@@ -860,11 +872,24 @@ class MusicPluginArtistPage extends ConsumerStatefulWidget {
   final MusicPluginArtist artist;
 
   @override
-  ConsumerState<MusicPluginArtistPage> createState() =>
+  Widget build(BuildContext context, WidgetRef ref) => MusicPluginPageGuard(
+    manager: ref.read(musicHostProvider).musicPluginManager,
+    pluginId: manifest.id,
+    child: _MusicPluginArtistPageBody(this),
+  );
+}
+
+class _MusicPluginArtistPageBody extends ConsumerStatefulWidget {
+  const _MusicPluginArtistPageBody(this.page);
+  final MusicPluginArtistPage page;
+
+  @override
+  ConsumerState<_MusicPluginArtistPageBody> createState() =>
       _MusicPluginArtistPageState();
 }
 
-class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
+class _MusicPluginArtistPageState
+    extends ConsumerState<_MusicPluginArtistPageBody> {
   static const int _pageSize = 30;
 
   /// 离底部不到这么多就取下一页。
@@ -880,10 +905,12 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
   final _PagedFeed<MusicPluginAlbum> _albums = _PagedFeed<MusicPluginAlbum>();
   final _PagedFeed<MusicPluginMv> _mvs = _PagedFeed<MusicPluginMv>();
 
-  MusicPluginSource get _src =>
-      ref.read(musicHostProvider).musicPluginManager.source(widget.manifest.id);
+  MusicPluginSource get _src => ref
+      .read(musicHostProvider)
+      .musicPluginManager
+      .source(widget.page.manifest.id);
 
-  bool _can(MusicPluginCapability c) => widget.manifest.can(c);
+  bool _can(MusicPluginCapability c) => widget.page.manifest.can(c);
 
   @override
   void initState() {
@@ -902,7 +929,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
   Future<_ArtistData> _load({bool useCache = false}) {
     final int gen = ++_loadGen;
     final MusicPluginSource src = _src;
-    final String id = widget.artist.id;
+    final String id = widget.page.artist.id;
     final Future<_ArtistData> fresh = src
         .artist(id)
         .then((_ArtistData d) => _adopt(d, fresh: true));
@@ -959,7 +986,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
     if (!_can(MusicPluginCapability.artistSimilar)) return;
     try {
       final List<MusicPluginArtist> s = await _src.similarArtists(
-        widget.artist.id,
+        widget.page.artist.id,
       );
       if (!mounted || s.isEmpty) return;
       setState(() {
@@ -1004,12 +1031,12 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
     try {
       final MusicPluginPage<Object> page = tab == _ArtistTab.albums
           ? await _src.artistAlbums(
-              widget.artist.id,
+              widget.page.artist.id,
               page: feed.page,
               pageSize: _pageSize,
             )
           : await _src.artistMvs(
-              widget.artist.id,
+              widget.page.artist.id,
               page: feed.page,
               pageSize: _pageSize,
             );
@@ -1056,10 +1083,10 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
       null => null,
     };
     void play({bool shuffle = false}) =>
-        _playTracks(ref, widget.manifest.id, d.tracks, shuffle: shuffle);
+        _playTracks(ref, widget.page.manifest.id, d.tracks, shuffle: shuffle);
     final String meta = <String>[
       if (stats.isNotEmpty) stats,
-      widget.manifest.name,
+      widget.page.manifest.name,
     ].join(' · ');
     final List<Widget> actions = <Widget>[
       if (d.tracks.isNotEmpty) ...<Widget>[
@@ -1081,7 +1108,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
       ],
       ..._followAction(a),
     ];
-    final String? avatarPath = a.coverUrl ?? widget.artist.coverUrl;
+    final String? avatarPath = a.coverUrl ?? widget.page.artist.coverUrl;
     // 重设计外壳：头像（正圆）压在取色色块上，艺人名做水印大字；别名 / 简介摘要
     // 进色块文字区（简介摘要照旧可点、跳「详情」页签）。
     return MusicDetailHero(
@@ -1146,7 +1173,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
         SizedBox.square(
           dimension: avatar,
           child: MusicCover(
-            coverPath: a.coverUrl ?? widget.artist.coverUrl,
+            coverPath: a.coverUrl ?? widget.page.artist.coverUrl,
             size: avatar,
             // 艺人头像是正圆：半径随头像尺寸走，是几何而非圆角档位。
             borderRadius: BorderRadius.all(Radius.circular(avatar / 2)),
@@ -1175,7 +1202,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
               Text(
                 <String>[
                   if (stats.isNotEmpty) stats,
-                  widget.manifest.name,
+                  widget.page.manifest.name,
                 ].join(' · '),
                 style: context.fushiType.bodyMedium,
               ),
@@ -1232,8 +1259,8 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
 
   /// 「关注」切换按钮；插件不支持时为空。
   List<Widget> _followAction(MusicPluginArtist a) => _pluginFollowActions(
-    widget.manifest,
-    widget.artist.id,
+    widget.page.manifest,
+    widget.page.artist.id,
     followed: a.collected,
   );
 
@@ -1343,7 +1370,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
                     musicPluginItemBlock(
                       context,
                       ref,
-                      widget.manifest,
+                      widget.page.manifest,
                       d.tracks,
                       i,
                       size,
@@ -1359,21 +1386,25 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
                   track: d.tracks[i],
                   index: i,
                   count: d.tracks.length,
-                  pluginId: widget.manifest.id,
+                  pluginId: widget.page.manifest.id,
                   onPlayMv: _mvAction(
                     context,
                     ref,
-                    widget.manifest,
+                    widget.page.manifest,
                     d.tracks[i],
                   ),
                   menu: musicPluginTrackMenu(
                     context,
                     ref,
-                    widget.manifest,
+                    widget.page.manifest,
                     d.tracks[i],
                   ),
-                  onTap: () =>
-                      _playTracks(ref, widget.manifest.id, d.tracks, start: i),
+                  onTap: () => _playTracks(
+                    ref,
+                    widget.page.manifest.id,
+                    d.tracks,
+                    start: i,
+                  ),
                 ),
               ),
               childCount: d.tracks.length,
@@ -1394,7 +1425,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
                   (BuildContext context, int i) => musicPluginItemTile(
                     context,
                     ref,
-                    widget.manifest,
+                    widget.page.manifest,
                     albums,
                     i,
                   ),
@@ -1415,7 +1446,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
                       musicPluginItemBlock(
                         context,
                         ref,
-                        widget.manifest,
+                        widget.page.manifest,
                         albums,
                         i,
                         size,
@@ -1433,7 +1464,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
                   key: ValueKey<String>(
                     'music-plugin-artist-album-${albums[i].id}',
                   ),
-                  manifest: widget.manifest,
+                  manifest: widget.page.manifest,
                   album: albums[i],
                 ),
               ),
@@ -1455,7 +1486,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
                     _openPluginMv(
                       context,
                       ref,
-                      widget.manifest,
+                      widget.page.manifest,
                       mvId: _mvs.items[i].id,
                       title: _mvs.items[i].title,
                       artist: _mvs.items[i].artists.isEmpty
@@ -1484,7 +1515,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
                       musicPluginItemBlock(
                         context,
                         ref,
-                        widget.manifest,
+                        widget.page.manifest,
                         similar,
                         i,
                         size,
@@ -1499,7 +1530,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
                 (BuildContext context, int i) => musicPluginItemTile(
                   context,
                   ref,
-                  widget.manifest,
+                  widget.page.manifest,
                   similar,
                   i,
                 ),
@@ -1537,7 +1568,7 @@ class _MusicPluginArtistPageState extends ConsumerState<MusicPluginArtistPage> {
         musicViewStyleSwitchable(context) ? _tabViewKind(shownTab) : null;
     return musicBrowseScaffold(
       context,
-      title: widget.artist.name,
+      title: widget.page.artist.name,
       titleInBody: true,
       // 当前页签（热门歌曲 / 专辑 / 相似艺人）的「色块 / 列表」切换键。
       actions: <FushiToolbarItem>[

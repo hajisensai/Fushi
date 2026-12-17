@@ -16,9 +16,16 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'package:http/http.dart' as http;
 
-import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
-import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
+import 'package:fushi_engine/sync/host_identity.dart'
+    show HostIdIdentity, HostIdentity, HostIdentityBook;
+import 'package:flutter/foundation.dart'
+    show debugPrint, visibleForTesting, ValueListenable, ValueNotifier;
+import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart'
+    show canonicalSha256Fingerprint;
+import 'package:fushi/src/media/privacy/media_visibility.dart'
+    show MediaLockSession;
 import 'package:flutter/painting.dart' show ImageProvider;
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/remote_cover_image.dart';
@@ -80,7 +87,9 @@ abstract interface class InterconnectMusicTransport {
 
 /// 经 [InterconnectHostChannel]（选路、per-peer 凭据、证书钉扎、整段超时）发请求。
 class ChannelInterconnectMusicTransport implements InterconnectMusicTransport {
-  ChannelInterconnectMusicTransport(this._channel);
+  ChannelInterconnectMusicTransport(this._channel) : _secure = false;
+  ChannelInterconnectMusicTransport._pinned(this._channel) : _secure = true;
+  final bool _secure;
 
   final InterconnectHostChannel _channel;
 
@@ -92,12 +101,26 @@ class ChannelInterconnectMusicTransport implements InterconnectMusicTransport {
     Object? json,
     required Duration timeout,
   }) async {
+    return request(method, path, query: query, json: json, timeout: timeout);
+  }
+
+  Future<InterconnectMusicResponse> request(
+    String method,
+    String path, {
+    Map<String, String> query = const <String, String>{},
+    Object? json,
+    required Duration timeout,
+    String? ticket,
+  }) async {
     final InterconnectChannelResponse res;
     try {
       res = await _channel.send(
         method,
         path,
         query: query,
+        headers: <String, String>{
+          if (ticket != null) 'X-Fushi-Music-Ticket': ticket,
+        },
         body: json == null ? null : InterconnectRequestBody.json(json),
         timeout: timeout,
       );
@@ -137,6 +160,71 @@ class ChannelInterconnectMusicTransport implements InterconnectMusicTransport {
   void close() => _channel.close();
 }
 
+/// 私密会话能走的地址行：这台 host 的身份是自报的 hostId（[HostIdIdentity]），行自己的
+/// 身份就是它（被认领的老地址身份是凭据作用域，不算），别名合并未决的不算，只走 https。
+bool _musicUnlockRow(
+  FushiClientUrl row,
+  InterconnectHostRef host,
+  HostIdentityBook<FushiClientUrl> book,
+) {
+  final HostIdentity? identity = host.resolve(book);
+  return identity is HostIdIdentity &&
+      book.identityOf(row) == identity &&
+      !row.aliasMergePending &&
+      Uri.tryParse(row.url)?.scheme == 'https';
+}
+
+/// 私密会话另开绑定通道，不让选路回退到明文、别的证书或新配对凭据。
+InterconnectHostBinding? musicUnlockBinding(
+  InterconnectHostRef host,
+  HostIdentityBook<FushiClientUrl> book,
+) {
+  for (final FushiClientUrl row in book.rows) {
+    if (!row.enabled || !_musicUnlockRow(row, host, book)) continue;
+    final String? pin = canonicalSha256Fingerprint(row.fingerprintSha256 ?? '');
+    final String? token = interconnectTokenFor(row);
+    if (pin != null && token != null && token.isNotEmpty) {
+      return (token: token, fingerprint: pin);
+    }
+  }
+  return null;
+}
+
+ChannelInterconnectMusicTransport _secureTransport(
+  SyncRepository repo,
+  InterconnectHostRef host,
+  InterconnectHostBinding binding, {
+  http.Client Function(String pin)? testClient,
+}) => ChannelInterconnectMusicTransport._pinned(
+  InterconnectHostChannel(
+    repo: repo,
+    host: host,
+    binding: binding,
+    pinnedClientFactory: testClient,
+    probe: testClient == null
+        ? null
+        : (FushiClientUrl _, String? _) async => true,
+    rowFilter: (FushiClientUrl row, HostIdentityBook<FushiClientUrl> book) =>
+        _musicUnlockRow(row, host, book) &&
+        canonicalSha256Fingerprint(row.fingerprintSha256 ?? '') ==
+            binding.fingerprint &&
+        interconnectTokenFor(row) == binding.token,
+  ),
+);
+
+@visibleForTesting
+ChannelInterconnectMusicTransport? musicUnlockTransportForTest(
+  SyncRepository repo,
+  InterconnectHostRef host,
+  HostIdentityBook<FushiClientUrl> book,
+  http.Client Function(String pin) client,
+) {
+  final InterconnectHostBinding? binding = musicUnlockBinding(host, book);
+  return binding == null
+      ? null
+      : _secureTransport(repo, host, binding, testClient: client);
+}
+
 /// 一首 host 曲目起播时签到的流：[url] 交给播放器；CUE 虚拟曲目带起止（毫秒）。
 typedef InterconnectMusicOpenedTrack = ({String url, int? startMs, int? endMs});
 
@@ -160,8 +248,12 @@ class InterconnectMusicBrowser
     this.timeout = const Duration(seconds: 15),
     int? Function()? maxBitrateKbps,
     this.canMatchVideos = false,
+    ChannelInterconnectMusicTransport? privateTransport,
+    Set<String>? transientTracks,
     @visibleForTesting DateTime Function()? now,
-  }) : _transport = transport,
+  }) : _private = privateTransport?._secure == true ? privateTransport : null,
+       _transientTracks = transientTracks ?? <String>{},
+       _transport = transport,
        _maxBitrateKbps = maxBitrateKbps ?? _noLimit,
        _now = now ?? DateTime.now;
 
@@ -189,8 +281,174 @@ class InterconnectMusicBrowser
   final InterconnectMusicTransport _transport;
   final DateTime Function() _now;
 
+  /// 混排和聚合搜索的缓存不随本页会话变化，只读公开视图，避免跨页面留存。
+  Future<MusicServerSearchResult> publicSearch(
+    String query, {
+    required int limit,
+  }) => _publicView.search(query, limit: limit);
+  Future<MusicServerPage<MusicServerAlbum>> publicAlbums({
+    required int offset,
+  }) => _publicView.listAlbums(offset: offset);
+  late final InterconnectMusicBrowser _publicView = InterconnectMusicBrowser(
+    serverId: serverId,
+    displayName: displayName,
+    transport: _transport,
+    timeout: timeout,
+  );
+
+  final Set<String> _transientTracks;
+  final ChannelInterconnectMusicTransport? _private;
+  final ValueNotifier<bool> _unlocked = ValueNotifier<bool>(false);
+  ValueListenable<bool> get unlocked => _unlocked;
+  bool get canUnlock => _private != null && !_disposed;
+  bool _disposed = false;
+  int _revision = 0;
+  Timer? _timer;
+  String? _ticket;
+  DateTime? _expiry;
+  final Set<RemoteCoverImage> _covers = <RemoteCoverImage>{};
+
+  void _localChanged() {
+    if (!MediaLockSession.instance.isUnlocked) unawaited(relock());
+  }
+
+  Future<bool> unlock(String passcode) async {
+    final ChannelInterconnectMusicTransport? secure = _private;
+    if (secure == null || _disposed || passcode.isEmpty) return false;
+    if (_ticket != null) return true;
+    final int revision = ++_revision;
+    const String path = '$kRemoteMusicRoutePrefix/unlock';
+    try {
+      // 先让主机认证设备身份。共享 token 即使能看公开库也不允许提交口令。
+      final InterconnectMusicResponse probe = await secure.request(
+        'GET',
+        path,
+        timeout: timeout,
+      );
+      if (probe.status != 204 || revision != _revision) return false;
+      final InterconnectMusicResponse reply = await secure.request(
+        'POST',
+        path,
+        timeout: timeout,
+        json: <String, String>{'passcode': passcode},
+      );
+      final Object? ticket = reply.json?['ticket'];
+      final Object? expiry = reply.json?['expiresAt'];
+      if (reply.status != 200 ||
+          ticket is! String ||
+          ticket.isEmpty ||
+          expiry is! int) {
+        return false;
+      }
+      final DateTime expires = DateTime.fromMillisecondsSinceEpoch(expiry);
+      final Duration remaining = expires.difference(_now());
+      if (revision != _revision || remaining <= Duration.zero) {
+        await _revoke(ticket);
+        return false;
+      }
+      _ticket = ticket;
+      _expiry = expires;
+      MediaLockSession.instance.unlocked.addListener(_localChanged);
+      _timer = Timer(
+        remaining > const Duration(minutes: 30)
+            ? const Duration(minutes: 30)
+            : remaining,
+        () => unawaited(relock()),
+      );
+      _unlocked.value = true;
+      InterconnectMusicHosts.accessRevision.value++;
+      return true;
+    } on InterconnectMusicUnreachable {
+      return false;
+    } on ArgumentError {
+      return false;
+    }
+  }
+
+  Future<void> _revoke(String ticket) async {
+    try {
+      await _private!.request(
+        'POST',
+        '$kRemoteMusicRoutePrefix/relock',
+        timeout: timeout,
+        ticket: ticket,
+      );
+    } on InterconnectMusicUnreachable {
+      // 断线先销毁本地授权；未送达的撤销由服务端到期回收。
+    }
+  }
+
+  Future<void> relock() async {
+    ++_revision;
+    final String? old = _ticket;
+    _ticket = null;
+    _expiry = null;
+    _timer?.cancel();
+    MediaLockSession.instance.unlocked.removeListener(_localChanged);
+    if (old == null) return;
+    _unlocked.value = false;
+    InterconnectMusicHosts.accessRevision.value++;
+    for (final RemoteCoverImage cover in _covers) {
+      unawaited(cover.evict());
+    }
+    _covers.clear();
+    final List<String> streams = _protectedStreams.toList();
+    _trackTickets.removeWhere(_protectedStreams.contains);
+    await Future.wait(<Future<void>>[
+      _revoke(old),
+      for (final String t in streams) _release(t),
+    ]);
+  }
+
+  Future<InterconnectMusicResponse> _read(
+    String method,
+    String path, {
+    Object? json,
+    Map<String, String> query = const <String, String>{},
+    required Duration timeout,
+  }) async {
+    final String? ticket = _ticket;
+    if (ticket == null) {
+      return _transport.send(
+        method,
+        path,
+        query: query,
+        json: json,
+        timeout: timeout,
+      );
+    }
+    final int revision = _revision;
+    if (!_now().isBefore(_expiry!)) {
+      unawaited(relock());
+      throw const InterconnectMusicUnreachable('session_expired');
+    }
+    try {
+      final InterconnectMusicResponse result = await _private!.request(
+        method,
+        path,
+        query: query,
+        json: json,
+        timeout: timeout,
+        ticket: ticket,
+      );
+      if (revision != _revision) {
+        throw const InterconnectMusicUnreachable('session_closed');
+      }
+      if (result.status == 403 ||
+          result.status == 401 ||
+          !_now().isBefore(_expiry!)) {
+        throw const InterconnectMusicUnreachable('session_expired');
+      }
+      return result;
+    } on InterconnectMusicUnreachable {
+      if (revision == _revision) unawaited(relock());
+      rethrow;
+    }
+  }
+
   /// 起播签到、还没释放的曲目票（旧 → 新）。
   final List<String> _trackTickets = <String>[];
+  final Set<String> _protectedStreams = <String>{};
 
   /// 同时留着的曲目票数：当前曲 + 预载的下一首 + 一张余量（快速切歌时上一首可能还在收尾）。
   static const int kHeldTrackTickets = 3;
@@ -326,6 +584,9 @@ class InterconnectMusicBrowser
 
   /// 释放手里的票、关传输（host 从配对表消失 / 不再提供音乐库时由 [InterconnectMusicHosts] 调）。
   Future<void> dispose() async {
+    _disposed = true;
+    await relock();
+    _private?.close();
     final List<String> tickets = List<String>.of(_trackTickets);
     _trackTickets.clear();
     await Future.wait(<Future<void>>[
@@ -368,9 +629,17 @@ class InterconnectMusicBrowser
     String trackUid, {
     required bool forDownload,
   }) async {
-    final Future<Map<String, Object?>> meta = _getJson(
+    if (forDownload && _ticket != null) {
+      throw const InterconnectMusicHostError(403, 'download');
+    }
+    if (_ticket != null) _transientTracks.add(trackUid);
+    final int revision = _revision;
+    final Map<String, Object?> meta = await _getJson(
       'tracks/${_seg(trackUid)}',
     );
+    if (revision != _revision) {
+      throw const InterconnectMusicUnreachable('session_closed');
+    }
     final int? cap = forDownload ? null : _maxBitrateKbps();
     final ({Uri url, String ticket, Map<String, Object?> info, String? pin})
     stream = await _issue(
@@ -383,7 +652,10 @@ class InterconnectMusicBrowser
     );
     final RemoteMusicTrack? track;
     try {
-      track = RemoteMusicTrack.fromJson(await meta);
+      if (revision != _revision) {
+        throw const InterconnectMusicUnreachable('session_closed');
+      }
+      track = RemoteMusicTrack.fromJson(meta);
     } on Object {
       unawaited(_release(stream.ticket));
       rethrow;
@@ -412,7 +684,9 @@ class InterconnectMusicBrowser
     String id, {
     Map<String, Object?>? options,
   }) async {
-    final InterconnectMusicResponse res = await _transport.send(
+    final int revision = _revision;
+    final bool protected = _ticket != null;
+    final InterconnectMusicResponse res = await _read(
       'POST',
       kLibraryMediaStreamUrlPath,
       json: <String, Object?>{
@@ -433,12 +707,20 @@ class InterconnectMusicBrowser
     final Uri issued = Uri.parse(url);
     final Uri? resolved = res.resolve(issued.path, issued.queryParameters);
     if (resolved == null) throw const FormatException('streamurl: bad url');
+    if (protected) {
+      if (revision != _revision || resolved.scheme != 'https') {
+        throw const InterconnectMusicUnreachable('session_closed');
+      }
+      _protectedStreams.add(ticket);
+    }
     return (url: resolved, ticket: ticket, info: body!, pin: res.pin);
   }
 
   Future<void> _release(String ticket) async {
     try {
-      await _transport.send(
+      _protectedStreams.remove(ticket);
+      final InterconnectMusicTransport transport = _private ?? _transport;
+      await transport.send(
         'POST',
         kLibraryMediaStreamReleasePath,
         query: <String, String>{'ticket': ticket},
@@ -456,7 +738,7 @@ class InterconnectMusicBrowser
   @override
   Future<Uint8List> coverBytes(String coverRef) async {
     final String path = '$kRemoteMusicRoutePrefix/covers/${_seg(coverRef)}';
-    final InterconnectMusicResponse res = await _transport.send(
+    final InterconnectMusicResponse res = await _read(
       'GET',
       path,
       timeout: timeout,
@@ -526,7 +808,7 @@ class InterconnectMusicBrowser
   Future<MusicHostLyrics?> lyricsFor(String trackId) async {
     final String path =
         '$kRemoteMusicRoutePrefix/tracks/${_seg(trackId)}/lyrics';
-    final InterconnectMusicResponse res = await _transport.send(
+    final InterconnectMusicResponse res = await _read(
       'GET',
       path,
       timeout: timeout,
@@ -694,7 +976,7 @@ class InterconnectMusicBrowser
     Map<String, String> query = const <String, String>{},
   }) async {
     final String path = '$kRemoteMusicRoutePrefix/$route';
-    final InterconnectMusicResponse res = await _transport.send(
+    final InterconnectMusicResponse res = await _read(
       'GET',
       path,
       query: query,
@@ -712,6 +994,7 @@ class InterconnectMusicBrowser
     Object? json,
   ) async {
     final String path = '$kRemoteMusicRoutePrefix/$route';
+    if (_ticket != null) throw const InterconnectMusicHostError(403, 'write');
     final InterconnectMusicResponse res = await _transport.send(
       method,
       path,
@@ -745,25 +1028,28 @@ class InterconnectMusicBrowser
     ];
   }
 
-  static MusicServerTrack _track(RemoteMusicTrack t) => MusicServerTrack(
-    id: t.id,
-    title: t.title,
-    artist: t.artist,
-    album: t.album,
-    albumId: t.albumId,
-    discNo: t.discNo,
-    trackNo: t.trackNo,
-    durationMs: t.durationMs,
-    container: t.container,
-    codec: t.codec,
-    bitrateKbps: t.bitrateKbps,
-    sampleRate: t.sampleRate,
-    bitDepth: t.bitDepth,
-    channels: t.channels,
-    sizeBytes: t.sizeBytes,
-    coverRef: t.coverRef,
-    playlistEntryId: t.playlistEntryId,
-  );
+  MusicServerTrack _track(RemoteMusicTrack t) {
+    if (_ticket != null) _transientTracks.add(t.id);
+    return MusicServerTrack(
+      id: t.id,
+      title: t.title,
+      artist: t.artist,
+      album: t.album,
+      albumId: t.albumId,
+      discNo: t.discNo,
+      trackNo: t.trackNo,
+      durationMs: t.durationMs,
+      container: t.container,
+      codec: t.codec,
+      bitrateKbps: t.bitrateKbps,
+      sampleRate: t.sampleRate,
+      bitDepth: t.bitDepth,
+      channels: t.channels,
+      sizeBytes: t.sizeBytes,
+      coverRef: t.coverRef,
+      playlistEntryId: t.playlistEntryId,
+    );
+  }
 
   static MusicServerAlbum _album(RemoteMusicAlbum a) => MusicServerAlbum(
     id: a.id,
@@ -817,6 +1103,7 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
 
   /// 进程级装配点（`AppModel` 装）；未装配（测试 / 无头入口）时没有互联音乐库。
   static InterconnectMusicHosts? instance;
+  static final ValueNotifier<int> accessRevision = ValueNotifier<int>(0);
 
   final SyncRepository Function() _repository;
   final InterconnectMusicTransport Function(InterconnectHostRef host)?
@@ -831,6 +1118,14 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
   List<InterconnectMusicBrowser>? _available;
   DateTime? _probedAt;
   Future<List<InterconnectMusicBrowser>>? _probing;
+
+  final Map<String, Set<String>> _transient = <String, Set<String>>{};
+  bool isTransientUid(String uid) =>
+      _transient.values.any((Set<String> ids) => ids.contains(uid));
+  bool isTransient(String hostId, String trackUid) =>
+      isUnlocked(hostId) || (_transient[hostId]?.contains(trackUid) ?? false);
+
+  bool isUnlocked(String hostId) => _browsers[hostId]?.unlocked.value == true;
 
   /// 提供音乐库的 host（能力位 `music.v >= 1`）。离线 / 关了互联 / 老版本的 host 不出现。
   Future<List<InterconnectMusicBrowser>> browsers({bool force = false}) {
@@ -876,7 +1171,7 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
     if (id == null) throw ArgumentError.value(coverUrl, 'coverUrl');
     final InterconnectMusicBrowser? b = await browserFor(id.hostId);
     if (b == null) throw const InterconnectMusicUnreachable('no_host');
-    return b.coverBytes(id.trackUid);
+    return b._publicView.coverBytes(id.trackUid);
   }
 
   /// 封面占位里已经带着 serverId（配对身份），命名空间只需区分来源种类。
@@ -901,7 +1196,11 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
       for (final InterconnectHostRef h in hosts) h.key,
     };
     for (final String key in _browsers.keys.toList()) {
-      if (!paired.contains(key)) unawaited(_browsers.remove(key)!.dispose());
+      if (!paired.contains(key)) {
+        unawaited(_browsers.remove(key)!.dispose());
+      } else if (!available.contains(_browsers[key])) {
+        unawaited(_browsers[key]!.relock());
+      }
     }
     _available = available;
     _probedAt = _now();
@@ -922,8 +1221,15 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
             InterconnectHostChannel(repo: repo, host: host),
           );
     final Map<String, Object?>? music;
+    InterconnectHostBinding? binding;
     try {
-      music = _musicCaps(await transport.capabilities(timeout: probeTimeout));
+      final Map<String, Object?>? caps = await transport.capabilities(
+        timeout: probeTimeout,
+      );
+      music = _musicCaps(caps);
+      if (caps?['musicUnlock'] == true && factory == null) {
+        binding = musicUnlockBinding(host, book);
+      }
     } on Object {
       transport.close();
       return null;
@@ -934,15 +1240,22 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
     }
     final InterconnectMusicBrowser? existing = _browsers[host.key];
     if (existing != null) {
-      transport.close();
-      return existing;
+      if (existing._private?._channel.binding == binding) {
+        transport.close();
+        return existing;
+      }
+      unawaited(existing.dispose());
     }
     return _browsers[host.key] = InterconnectMusicBrowser(
       serverId: host.key,
+      transientTracks: _transient.putIfAbsent(host.key, () => <String>{}),
       displayName: label,
       transport: transport,
       maxBitrateKbps: _maxBitrateKbps,
       canMatchVideos: music['videoMatch'] == true,
+      privateTransport: binding == null
+          ? null
+          : _secureTransport(repo, host, binding),
     );
   }
 
@@ -965,11 +1278,42 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
   }
 }
 
+/// 解锁前创建的封面任务始终走公开视图，解锁后创建的任务只在本代授权中有效。
+final class _SessionCovers implements RemoteCoverFetcher {
+  _SessionCovers(this.browser) : revision = browser._revision;
+  final InterconnectMusicBrowser browser;
+  final int revision;
+
+  @override
+  String get coverCacheNamespace =>
+      'fushi-host-session-${identityHashCode(browser)}-$revision';
+
+  @override
+  Future<Uint8List> fetchRemoteCover(String coverUrl) async {
+    final String? ref = parseFushiHostMusicCoverPath(coverUrl)?.trackUid;
+    if (ref == null ||
+        revision != browser._revision ||
+        !browser.unlocked.value) {
+      throw const InterconnectMusicUnreachable('session_closed');
+    }
+    return browser.coverBytes(ref);
+  }
+}
+
 /// 互联 host 封面占位 → 经钉扎通道取图的 provider；不是这种占位 / 没装配时回 null。
 ImageProvider? fushiHostMusicCoverProvider(String? coverPath) {
   final InterconnectMusicHosts? hosts = InterconnectMusicHosts.instance;
   if (hosts == null || coverPath == null) return null;
-  if (parseFushiHostMusicCoverPath(coverPath) == null) return null;
+  final String? id = parseFushiHostMusicCoverPath(coverPath)?.hostId;
+  if (id == null) return null;
+  if (hosts.isUnlocked(id)) {
+    final RemoteCoverImage provider = RemoteCoverImage(
+      coverPath,
+      _SessionCovers(hosts._browsers[id]!),
+    );
+    hosts._browsers[id]!._covers.add(provider);
+    return provider;
+  }
   return RemoteCoverImage(coverPath, hosts, cacheKey: coverPath);
 }
 

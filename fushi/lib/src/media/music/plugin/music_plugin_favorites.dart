@@ -34,7 +34,9 @@ class MusicPluginManagerLikeHost implements MusicPluginLikeHost {
   Future<List<MusicPluginManifest>> likeCapablePlugins() async =>
       <MusicPluginManifest>[
         for (final InstalledMusicPlugin p in await _manager().list())
-          if (p.usable && p.info!.manifest.can(MusicPluginCapability.like))
+          if (p.usable &&
+              !_manager().isLocked(p.id) &&
+              p.info!.manifest.can(MusicPluginCapability.like))
             p.info!.manifest,
       ];
 

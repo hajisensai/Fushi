@@ -20,6 +20,8 @@ import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart'
     show MusicLyricsSource;
 import 'package:fushi/src/media/music/music_online_sources.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/media/privacy/media_lock_dialogs.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/import/apple/apple_import_rows.dart'
     show AppleImportSectionAction;
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_layout.dart';
@@ -273,6 +275,7 @@ class _MusicPluginSettingsBodyState extends State<MusicPluginSettingsBody>
                 key: ValueKey<String>('music-plugin-setting-${plugins[i].id}'),
                 plugin: plugins[i],
                 appModel: widget.appModel,
+                manager: _manager,
                 last: i == plugins.length - 1,
                 onToggle: (bool v) => unawaited(_toggle(plugins[i], v)),
                 onUninstall: () => unawaited(_uninstall(plugins[i])),
@@ -292,6 +295,7 @@ class _MusicPluginSettingsBodyState extends State<MusicPluginSettingsBody>
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return FutureBuilder<List<InstalledMusicPlugin>>(
+      key: ObjectKey(_plugins),
       future: _plugins,
       builder:
           (
@@ -330,6 +334,7 @@ class _MusicPluginSettingsBodyState extends State<MusicPluginSettingsBody>
                             ),
                             plugin: plugins[i],
                             appModel: widget.appModel,
+                            manager: _manager,
                             onToggle: (bool v) =>
                                 unawaited(_toggle(plugins[i], v)),
                             onUninstall: () =>
@@ -391,6 +396,48 @@ Future<void> _showPluginDetails(
   );
 }
 
+String _lockAction(MusicPluginManager manager, InstalledMusicPlugin plugin) =>
+    manager.isLocked(plugin.id)
+    ? t.media_privacy_level_public
+    : t.media_privacy_level_locked;
+
+Future<void> _changePluginLock(
+  BuildContext context,
+  AppModel app,
+  MusicPluginManager manager,
+  InstalledMusicPlugin plugin,
+) async {
+  final bool lock = !manager.isLocked(plugin.id);
+  final bool confirmed = await showFushiConfirmDialog(
+    context: context,
+    title: plugin.info?.manifest.name ?? plugin.id,
+    message: lock
+        ? t.media_privacy_level_locked_hint
+        : t.media_privacy_level_public_hint,
+    confirmLabel: _lockAction(manager, plugin),
+    destructive: !lock,
+  );
+  if (!confirmed || !context.mounted) return;
+  if (!await ensureMusicPasscode(context, app.database) || !context.mounted) {
+    return;
+  }
+  if (!MediaLockSession.instance.isUnlocked &&
+      !await verifyMediaLockOwner(
+        context,
+        app.database,
+        title: t.media_privacy_action,
+      )) {
+    return;
+  }
+  try {
+    if (context.mounted) await manager.setLocked(plugin.id, lock);
+  } on Object catch (error) {
+    FushiToast.show(
+      msg: t.media_privacy_save_failed(reason: musicPluginErrorText(error)),
+    );
+  }
+}
+
 /// Apple 版的一个已装插件：[AppleMusicListRow]（行尾 Apple 开关）+ 需要登录时的账号
 /// 子行。点行 / Enter / 右键都弹同一份菜单（权限 · 卸载），菜单锚在行上。
 class _ApplePluginRow extends StatelessWidget {
@@ -398,6 +445,7 @@ class _ApplePluginRow extends StatelessWidget {
     super.key,
     required this.plugin,
     required this.appModel,
+    required this.manager,
     required this.last,
     required this.onToggle,
     required this.onUninstall,
@@ -405,6 +453,7 @@ class _ApplePluginRow extends StatelessWidget {
 
   final InstalledMusicPlugin plugin;
   final AppModel appModel;
+  final MusicPluginManager manager;
   final bool last;
   final ValueChanged<bool> onToggle;
   final VoidCallback onUninstall;
@@ -424,6 +473,13 @@ class _ApplePluginRow extends StatelessWidget {
               icon: FushiIcons.info,
               run: (BuildContext c) => _showPluginDetails(c, plugin),
             ),
+          MusicMenuAction(
+            id: 'privacy',
+            label: _lockAction(manager, plugin),
+            icon: FushiIcons.lock,
+            run: (BuildContext c) =>
+                _changePluginLock(c, appModel, manager, plugin),
+          ),
           MusicMenuAction(
             id: 'uninstall',
             label: t.music_plugins_uninstall,
@@ -483,12 +539,14 @@ class _PluginTile extends StatelessWidget {
     super.key,
     required this.plugin,
     required this.appModel,
+    required this.manager,
     required this.onToggle,
     required this.onUninstall,
   });
 
   final InstalledMusicPlugin plugin;
   final AppModel appModel;
+  final MusicPluginManager manager;
   final ValueChanged<bool> onToggle;
   final VoidCallback onUninstall;
 
@@ -529,6 +587,16 @@ class _PluginTile extends StatelessWidget {
                     label: Text(t.music_plugins_permissions),
                   ),
                 ),
+              FushiPressScale(
+                child: FushiTextButton.icon(
+                  key: ValueKey<String>('music-plugin-lock-${plugin.id}'),
+                  onPressed: () => unawaited(
+                    _changePluginLock(context, appModel, manager, plugin),
+                  ),
+                  icon: const FushiIcon(FushiIcons.lock),
+                  label: Text(_lockAction(manager, plugin)),
+                ),
+              ),
               FushiPressScale(
                 child: FushiTextButton.icon(
                   key: ValueKey<String>('music-plugin-uninstall-${plugin.id}'),

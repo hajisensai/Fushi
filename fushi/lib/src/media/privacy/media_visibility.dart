@@ -85,6 +85,8 @@ Stream<void> _lockReloadTriggers(FushiDatabase db) async* {
       db.mediaCollectionItems,
       // 上锁专辑新扫进来的曲目（[MediaVisibility.hidesMusicTrack]）。
       db.musicTracks,
+      db.musicRemoteTracks,
+      db.musicPlayEvents,
     ]),
   );
 }
@@ -160,6 +162,9 @@ final class MediaVisibility {
   /// 音乐专辑（`music_albums.album_uid`）；专辑下的曲目跟着专辑藏。
   bool hidesMusicAlbum(String albumUid) =>
       hides(TagHostKind.musicAlbum, albumUid);
+
+  bool hidesMusicPlugin(String id) =>
+      _pending || (_snapshot?.isMusicPluginLocked(id) ?? false);
 
   /// 曲目（`music_tracks.track_uid`）：所在专辑上锁就藏。歌单 / 最近播放 / 队列
   /// 这些只拿着 trackUid 的地方用它。

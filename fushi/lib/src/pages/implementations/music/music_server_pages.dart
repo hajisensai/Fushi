@@ -6,6 +6,11 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
+    show FushiAlertDialog;
+import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:material_ui/material_ui.dart';
@@ -383,7 +388,7 @@ String _sectionLabel(_BrowseSection s) => switch (s) {
 ///
 /// [embedded] 时不带页面外壳（曲库页「推荐」里选中单个服务器来源时就地显示），搜索钮与
 /// [trailing]（如 Apple Music 的地区选择）跟在分区切换后面。
-class MusicServerBrowsePage extends ConsumerStatefulWidget {
+class MusicServerBrowsePage extends StatelessWidget {
   const MusicServerBrowsePage({
     super.key,
     required this.browser,
@@ -396,11 +401,153 @@ class MusicServerBrowsePage extends ConsumerStatefulWidget {
   final Widget? trailing;
 
   @override
-  ConsumerState<MusicServerBrowsePage> createState() =>
+  Widget build(BuildContext context) {
+    Widget content(bool unlocked) => _MusicServerBrowseContent(
+      key: ValueKey<(MusicServerBrowser, bool)>((browser, unlocked)),
+      browser: browser,
+      embedded: embedded,
+      trailing: trailing,
+    );
+    if (browser case final InterconnectMusicBrowser host when host.canUnlock) {
+      // 授权变化直接销毁旧树，分页、艺人、歌单和迟到的异步结果不能跨会话。
+      return ValueListenableBuilder<bool>(
+        valueListenable: host.unlocked,
+        builder: (BuildContext context, bool value, Widget? child) =>
+            content(value),
+      );
+    }
+    return content(false);
+  }
+}
+
+class _MusicServerBrowseContent extends ConsumerStatefulWidget {
+  const _MusicServerBrowseContent({
+    required super.key,
+    required this.browser,
+    required this.embedded,
+    this.trailing,
+  });
+  final MusicServerBrowser browser;
+  final bool embedded;
+  final Widget? trailing;
+  @override
+  ConsumerState<_MusicServerBrowseContent> createState() =>
       _MusicServerBrowsePageState();
 }
 
-class _MusicServerBrowsePageState extends ConsumerState<MusicServerBrowsePage> {
+class _HostPasscodeDialog extends StatefulWidget {
+  const _HostPasscodeDialog(this.name);
+  final String name;
+  @override
+  State<_HostPasscodeDialog> createState() => _HostPasscodeDialogState();
+}
+
+class _HostPasscodeDialogState extends State<_HostPasscodeDialog> {
+  final TextEditingController _input = TextEditingController();
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  void _accept() {
+    if (_input.text.isNotEmpty && ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.of(context).pop(_input.text);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => FushiAlertDialog(
+    title: Text(t.media_lock_unlock_title),
+    content: SizedBox(
+      width: 420,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Text(widget.name),
+          FushiTextField(
+            key: const ValueKey<String>('music-host-passcode'),
+            controller: _input,
+            autofocus: true,
+            obscureText: true,
+            autocorrect: false,
+            labelText: t.media_lock_passcode_label,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _accept(),
+          ),
+        ],
+      ),
+    ),
+    actions: <Widget>[
+      adaptiveDialogAction(
+        context: context,
+        onPressed: () => Navigator.of(context).pop(),
+        child: Text(t.dialog_cancel),
+      ),
+      adaptiveDialogAction(
+        context: context,
+        onPressed: _accept,
+        isDefaultAction: true,
+        child: Text(t.media_lock_unlock_action),
+      ),
+    ],
+  );
+}
+
+class _MusicServerBrowsePageState
+    extends ConsumerState<_MusicServerBrowseContent> {
+  bool _authBusy = false;
+  Future<void> _toggleLock(InterconnectMusicBrowser host) async {
+    if (_authBusy) return;
+    _authBusy = true;
+    try {
+      if (host.unlocked.value) {
+        await host.relock();
+        return;
+      }
+      final String? passcode = await showAppDialog<String>(
+        context: context,
+        builder: (_) => _HostPasscodeDialog(host.displayName),
+      );
+      if (!mounted || passcode == null || host.unlocked.value) return;
+      if (!await host.unlock(passcode) && mounted) {
+        FushiToast.show(msg: t.media_lock_verify_blocked_title);
+      }
+    } on Object {
+      if (mounted) FushiToast.show(msg: t.media_lock_verify_blocked_title);
+    } finally {
+      _authBusy = false;
+    }
+  }
+
+  FushiToolbarItem? get _hostLock {
+    if (widget.browser case final InterconnectMusicBrowser host
+        when host.canUnlock) {
+      return FushiToolbarItem(
+        key: const ValueKey<String>('music-host-lock'),
+        icon: host.unlocked.value ? FushiIcons.visibilityOff : FushiIcons.lock,
+        label: host.unlocked.value
+            ? t.media_privacy_level_locked
+            : t.media_lock_unlock_action,
+        onPressed: () => unawaited(_toggleLock(host)),
+      );
+    }
+    return null;
+  }
+
+  Widget? get _hostLockButton {
+    final FushiToolbarItem? action = _hostLock;
+    return action == null
+        ? null
+        : FushiIconButton(
+            key: action.key,
+            icon: action.icon,
+            tooltip: action.label,
+            padTouchTarget: true,
+            onTap: action.onPressed,
+          );
+  }
+
   late _BrowseSection _section = _sectionsOf(widget.browser).first;
   final List<MusicServerAlbum> _albums = <MusicServerAlbum>[];
   int? _next = 0;
@@ -603,6 +750,7 @@ class _MusicServerBrowsePageState extends ConsumerState<MusicServerBrowsePage> {
                             ),
                     ),
                     ?widget.trailing,
+                    ?_hostLockButton,
                     if (view != null)
                       musicViewStyleToggleButton(
                         view.$1,
@@ -624,6 +772,7 @@ class _MusicServerBrowsePageState extends ConsumerState<MusicServerBrowsePage> {
           );
         }
         final List<FushiToolbarItem> actions = <FushiToolbarItem>[
+          ?_hostLock,
           FushiToolbarItem(
             key: const ValueKey<String>('music_server_search'),
             icon: FushiIcons.search,
@@ -734,6 +883,7 @@ class _MusicServerBrowsePageState extends ConsumerState<MusicServerBrowsePage> {
                   ),
                 ),
                 ?widget.trailing,
+                ?_hostLockButton,
                 FushiIconButton(
                   key: const ValueKey<String>('music_server_search'),
                   icon: FushiIcons.search,
@@ -758,6 +908,7 @@ class _MusicServerBrowsePageState extends ConsumerState<MusicServerBrowsePage> {
       context,
       title: widget.browser.displayName,
       actions: <FushiToolbarItem>[
+        ?_hostLock,
         FushiToolbarItem(
           key: const ValueKey<String>('music_server_search'),
           icon: FushiIcons.search,
@@ -1209,6 +1360,40 @@ class _ArtistList extends StatelessWidget {
   }
 }
 
+/// 授权失效时立即撤下相关详情，不在返回动画里继续显示旧封面与标题。
+mixin _HostDetailAccess<T extends StatefulWidget>
+    on State<T>, StateResourceScope<T> {
+  MusicServerBrowser get browserForAccess;
+  InterconnectMusicBrowser? _host;
+  bool _revoked = false;
+  @override
+  void initState() {
+    super.initState();
+    if (browserForAccess case final InterconnectMusicBrowser host
+        when host.canUnlock) {
+      _host = host;
+      listenTo(host.unlocked, _checkAccess);
+    }
+  }
+
+  void _checkAccess() {
+    if (!mounted || _revoked || _host!.unlocked.value) return;
+    setState(() => _revoked = true);
+    schedulePostFrame((_) {
+      if (!mounted) return;
+      final ModalRoute<dynamic>? route = ModalRoute.of(context);
+      if (route != null && route.isActive && !route.isFirst) {
+        route.navigator?.removeRoute(route);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _revoked ? const SizedBox.shrink() : buildDetail(context);
+  Widget buildDetail(BuildContext context);
+}
+
 /// 一位艺人的专辑。
 class MusicServerArtistPage extends StatefulWidget {
   const MusicServerArtistPage({
@@ -1224,7 +1409,12 @@ class MusicServerArtistPage extends StatefulWidget {
   State<MusicServerArtistPage> createState() => _MusicServerArtistPageState();
 }
 
-class _MusicServerArtistPageState extends State<MusicServerArtistPage> {
+class _MusicServerArtistPageState extends State<MusicServerArtistPage>
+    with
+        StateResourceScope<MusicServerArtistPage>,
+        _HostDetailAccess<MusicServerArtistPage> {
+  @override
+  MusicServerBrowser get browserForAccess => widget.browser;
   late Future<List<MusicServerAlbum>> _albums = widget.browser.artistAlbums(
     widget.artist.id,
   );
@@ -1277,7 +1467,7 @@ class _MusicServerArtistPageState extends State<MusicServerArtistPage> {
   }
 
   @override
-  Widget build(BuildContext context) => switch (widget.browser) {
+  Widget buildDetail(BuildContext context) => switch (widget.browser) {
     final AppleMusicCatalogClient c => AppleMusicArtistPage(
       catalog: c,
       artist: widget.artist,
@@ -1396,7 +1586,12 @@ class MusicServerAlbumPage extends ConsumerStatefulWidget {
       _MusicServerAlbumPageState();
 }
 
-class _MusicServerAlbumPageState extends ConsumerState<MusicServerAlbumPage> {
+class _MusicServerAlbumPageState extends ConsumerState<MusicServerAlbumPage>
+    with
+        StateResourceScope<MusicServerAlbumPage>,
+        _HostDetailAccess<MusicServerAlbumPage> {
+  @override
+  MusicServerBrowser get browserForAccess => widget.browser;
   late Future<List<MusicServerTrack>> _tracks = widget.browser.albumTracks(
     widget.album.id,
   );
@@ -1427,7 +1622,7 @@ class _MusicServerAlbumPageState extends ConsumerState<MusicServerAlbumPage> {
   }
 
   @override
-  Widget build(BuildContext context) => MusicViewStyleBuilder(
+  Widget buildDetail(BuildContext context) => MusicViewStyleBuilder(
     kind: MusicViewKind.tracks,
     fallback: MusicViewStyle.list,
     builder: _buildPage,
@@ -1665,7 +1860,12 @@ class MusicServerSearchPage extends ConsumerStatefulWidget {
       _MusicServerSearchPageState();
 }
 
-class _MusicServerSearchPageState extends ConsumerState<MusicServerSearchPage> {
+class _MusicServerSearchPageState extends ConsumerState<MusicServerSearchPage>
+    with
+        StateResourceScope<MusicServerSearchPage>,
+        _HostDetailAccess<MusicServerSearchPage> {
+  @override
+  MusicServerBrowser get browserForAccess => widget.browser;
   final TextEditingController _controller = TextEditingController();
   final FocusNode _focus = FocusNode();
   Future<MusicServerSearchResult>? _result;
@@ -1696,7 +1896,7 @@ class _MusicServerSearchPageState extends ConsumerState<MusicServerSearchPage> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget buildDetail(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     return musicBrowseScaffold(
       context,
@@ -2544,7 +2744,12 @@ class MusicServerPlaylistPage extends ConsumerStatefulWidget {
 }
 
 class _MusicServerPlaylistPageState
-    extends ConsumerState<MusicServerPlaylistPage> {
+    extends ConsumerState<MusicServerPlaylistPage>
+    with
+        StateResourceScope<MusicServerPlaylistPage>,
+        _HostDetailAccess<MusicServerPlaylistPage> {
+  @override
+  MusicServerBrowser get browserForAccess => widget.browser;
   List<MusicServerTrack>? _tracks;
   Object? _error;
   late String _title = widget.playlist.title;
@@ -2748,7 +2953,7 @@ class _MusicServerPlaylistPageState
   }
 
   @override
-  Widget build(BuildContext context) => MusicViewStyleBuilder(
+  Widget buildDetail(BuildContext context) => MusicViewStyleBuilder(
     kind: MusicViewKind.tracks,
     fallback: MusicViewStyle.blocks,
     builder: _buildPage,

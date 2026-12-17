@@ -81,6 +81,7 @@ export 'src/database/media_kind_mappings.dart';
 export 'src/database/media_link_kind.dart';
 export 'src/database/media_ref.dart';
 export 'src/database/media_source_util.dart';
+export 'src/database/music_plugin_lock.dart';
 export 'src/database/music_scrape_tables.dart';
 export 'src/database/music_server_ref.dart';
 export 'src/database/music_tables.dart';

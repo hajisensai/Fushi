@@ -3,6 +3,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
+    show InterconnectMusicHosts;
+import 'package:fushi_engine/media/music/server/music_server.dart'
+    show fushiHostMusicTrackPath;
+
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -16,11 +21,21 @@ import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/privacy/media_nsfw.dart';
+import 'package:fushi_engine/privacy/media_lock.dart';
 
 const StatCalendar _kCal = StatCalendar(
   dayResetHour: 0,
   weekStartDay: DateTime.monday,
 );
+
+class _Hosts extends InterconnectMusicHosts {
+  _Hosts() : super(() => throw StateError('unexpected network request'));
+  bool authorized = true;
+  @override
+  bool isUnlocked(String hostId) => authorized;
+  @override
+  bool isTransient(String hostId, String trackUid) => true;
+}
 
 class _Backend implements MusicOutputBackend {
   final StreamController<MusicBackendEvent> controller =
@@ -100,6 +115,7 @@ void main() {
   late ValueNotifier<bool> blur;
   late StreamController<MediaNsfwSnapshot> nsfw;
   late MusicSession session;
+  late StreamController<MediaLockSnapshot> locks;
 
   setUp(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -110,6 +126,7 @@ void main() {
     cover = await File('${tmp.path}/r18.jpg').writeAsBytes(<int>[1, 2, 3]);
     blur = ValueNotifier<bool>(false);
     nsfw = StreamController<MediaNsfwSnapshot>.broadcast();
+    locks = StreamController<MediaLockSnapshot>.broadcast();
     session = MusicSession(
       engine: MusicPlayerEngine(backendFactory: _Backend.new),
       audio: audio,
@@ -143,6 +160,7 @@ void main() {
       ),
       database: () => db,
       showMediaNotification: () => true,
+      watchLocks: (FushiDatabase _) => locks.stream,
       watchNsfw: (FushiDatabase _) => nsfw.stream,
       blurNsfwCovers: blur,
     );
@@ -151,11 +169,60 @@ void main() {
   tearDown(() async {
     session.dispose();
     await nsfw.close();
+    await locks.close();
     blur.dispose();
     await db.close();
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(audioSessionChannel, null);
+  });
+
+  test('互联临时授权不受本机首次加载锁状态影响，授权收回即停播清队列', () async {
+    final InterconnectMusicHosts? saved = InterconnectMusicHosts.instance;
+    addTearDown(() {
+      InterconnectMusicHosts.instance = saved;
+    });
+    final _Hosts hosts = _Hosts();
+    InterconnectMusicHosts.instance = hosts;
+    await session.engine.playQueue(<MusicPlayItem>[
+      MusicPlayItem(
+        trackUid: 't',
+        path: fushiHostMusicTrackPath('host', 't'),
+        title: 't',
+        durationMs: 60000,
+      ),
+    ]);
+    locks.add(MediaLockSnapshot.none);
+    await pumpEventQueue();
+    expect(session.engine.current?.trackUid, 't');
+    expect(audio.handler.mediaItem.value, isNull);
+    await session.playEventWorkIdle;
+    expect(await session.recentTracks(), isEmpty);
+    hosts.authorized = false;
+    InterconnectMusicHosts.accessRevision.value++;
+    await pumpEventQueue();
+    expect(session.engine.current, isNull);
+    expect(session.engine.queue, isEmpty);
+  });
+
+  test('上锁状态未读完或专辑上锁时不发布系统媒体卡', () async {
+    await session.engine.playQueue(<MusicPlayItem>[
+      MusicPlayItem(
+        trackUid: 't',
+        path: '/m/t.flac',
+        title: 't',
+        albumUid: 'a1',
+        durationMs: 60000,
+      ),
+    ]);
+    expect(audio.handler.mediaItem.value, isNull);
+    locks.add(MediaLockSnapshot.none);
+    await pumpEventQueue();
+    expect(audio.handler.mediaItem.value?.title, 't');
+    await db.setMediaLocked(TagHostKind.musicAlbum, 'a1', true);
+    locks.add(await MediaLockSnapshot.load(db));
+    await pumpEventQueue();
+    expect(audio.handler.mediaItem.value, isNull);
   });
 
   test('暂停中打开 / 关闭「模糊 NSFW 封面」：媒体卡立刻去掉 / 补回 NSFW 专辑的封面', () async {
@@ -172,6 +239,8 @@ void main() {
       ),
     ]);
     // 第一次推卡时才开始订阅快照；送一份快照进去（它也会触发一次重发）。
+    locks.add(MediaLockSnapshot.none);
+    await pumpEventQueue();
     nsfw.add(snap);
     await pumpEventQueue();
     await session.engine.pause();

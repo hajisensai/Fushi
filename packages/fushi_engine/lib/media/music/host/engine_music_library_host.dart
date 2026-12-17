@@ -98,6 +98,7 @@ class EngineMusicLibraryHost {
     bool? cddaSupported,
     MusicLocalLyrics? localLyrics,
     this.videoMatcher,
+    this.verifyPasscode,
     DateTime Function()? now,
   }) : _database = database,
        _localLyrics = localLyrics ?? MusicLocalLyrics(),
@@ -107,6 +108,21 @@ class EngineMusicLibraryHost {
        _materializer = materializer ?? MusicStreamMaterializer(),
        _cddaSupported = cddaSupported ?? Platform.isWindows,
        _now = now ?? DateTime.now;
+
+  final Future<bool> Function(String passcode)? verifyPasscode;
+  bool _authorizedRead = false;
+
+  /// 验证动作不改变任何本机 UI 状态。返回只对当前连接和口令代次有效的访问租约。
+  Future<MusicReadLease?> unlockForPeer(String passcode) async {
+    final FushiDatabase db = _db;
+    final MediaLockCredential? before = await db.mediaLockCredential();
+    if (before?.verifier == null ||
+        !(await verifyPasscode?.call(passcode) ?? false)) {
+      return null;
+    }
+    final MusicReadLease lease = MusicReadLease._(this, db, before!);
+    return await lease.valid() ? lease : null;
+  }
 
   final MusicHostNetworkSource? _networkSource;
   final MusicStreamMaterializer _materializer;
@@ -154,6 +170,65 @@ class EngineMusicLibraryHost {
   /// 数据库就绪（能力位据此报 `music`）。
   bool get available => _database() != null;
 
+  // 共享端始终按持久化隐私判断。来源内曲目的专辑、包含受保护曲目的
+  // 歌单也不公开，避免封面、聚合计数或歌单位置泄露。每次取流重新检查。
+  String get _hiddenAlbums =>
+      _authorizedRead ? 'SELECT NULL WHERE 0' : _protectedAlbums;
+  String get _hiddenTracks =>
+      _authorizedRead ? 'SELECT NULL WHERE 0' : _protectedTracks;
+  String get _hiddenPlaylists =>
+      _authorizedRead ? 'SELECT NULL WHERE 0' : _protectedPlaylists;
+  static final String _protectedAlbums =
+      '''
+    SELECT entry_key FROM media_privacy_flags
+      WHERE media_kind = '${TagHostKind.musicAlbum.dbValue}'
+      AND private_at IS NOT NULL AND (cleared_at IS NULL OR private_at > cleared_at)
+    UNION SELECT entry_key FROM media_locked_flags
+      WHERE media_kind = '${TagHostKind.musicAlbum.dbValue}'
+      AND locked_at IS NOT NULL AND (cleared_at IS NULL OR locked_at > cleared_at)
+    UNION SELECT album_uid FROM music_tracks WHERE album_uid IS NOT NULL
+      AND source_id IN (SELECT id FROM media_sources WHERE is_private = 1)
+    UNION SELECT scan_album_uid FROM music_tracks WHERE scan_album_uid IS NOT NULL
+      AND source_id IN (SELECT id FROM media_sources WHERE is_private = 1)
+    ''';
+  static final String _protectedTracks =
+      '''
+    SELECT track_uid FROM music_tracks WHERE
+      source_id IN (SELECT id FROM media_sources WHERE is_private = 1)
+      OR album_uid IN ($_protectedAlbums) OR scan_album_uid IN ($_protectedAlbums)
+    ''';
+  static final String _protectedPlaylists =
+      '''
+    SELECT playlist_uid FROM music_playlist_entries WHERE track_uid IN ($_protectedTracks)
+    ''';
+
+  Future<bool> _hidden(FushiDatabase db, String query, String uid) async =>
+      (await db
+              .customSelect(
+                'SELECT ? IN ($query) AS blocked',
+                variables: <Variable<String>>[Variable<String>(uid)],
+              )
+              .getSingle())
+          .read<int>('blocked') !=
+      0;
+
+  Future<Set<String>> _ids(FushiDatabase db, String query) async =>
+      (await db
+              .customSelect(query)
+              .map((QueryRow row) => row.data.values.first as String)
+              .get())
+          .toSet();
+
+  Future<MusicTrackRow?> _publicTrack(FushiDatabase db, String uid) async {
+    final MusicTrackRow? row = await db.getMusicTrack(uid);
+    if (row == null ||
+        row.deletedAt != null ||
+        await _hidden(db, _hiddenTracks, uid)) {
+      return null;
+    }
+    return row;
+  }
+
   // ── 专辑 ────────────────────────────────────────────────────────────────
 
   Future<RemoteMusicPage<RemoteMusicAlbum>> listAlbums({
@@ -193,9 +268,11 @@ class EngineMusicLibraryHost {
     final FushiDatabase db = _db;
     final Map<String, _AlbumAgg> agg = await _albumAggregates(db);
     final List<MusicAlbumRow> rows = await db.listMusicAlbums();
+    final Set<String> hidden = await _ids(db, _hiddenAlbums);
     return <RemoteMusicAlbum>[
       for (final MusicAlbumRow a in rows)
-        if (onlyUids == null || onlyUids.contains(a.albumUid))
+        if (!hidden.contains(a.albumUid) &&
+            (onlyUids == null || onlyUids.contains(a.albumUid)))
           _albumDto(a, agg[a.albumUid]),
     ];
   }
@@ -220,6 +297,9 @@ class EngineMusicLibraryHost {
     final List<MusicTrackRow> rows = await db.listMusicTracks(
       albumUid: albumUid,
     );
+    if (await _hidden(db, _hiddenAlbums, albumUid)) {
+      return const <RemoteMusicTrack>[];
+    }
     rows.sort(_trackOrder);
     return _tracksDto(
       db,
@@ -240,11 +320,12 @@ class EngineMusicLibraryHost {
     return _page(
       <RemoteMusicArtist>[
         for (final MusicArtistRow a in rows)
-          RemoteMusicArtist(
-            id: a.artistUid,
-            name: a.name,
-            albumCount: albumCounts[a.artistUid],
-          ),
+          if (albumCounts.containsKey(a.artistUid))
+            RemoteMusicArtist(
+              id: a.artistUid,
+              name: a.name,
+              albumCount: albumCounts[a.artistUid],
+            ),
       ],
       offset,
       limit,
@@ -270,10 +351,12 @@ class EngineMusicLibraryHost {
   }) async {
     final FushiDatabase db = _db;
     final Map<String, int> counts = await db.countMusicPlaylistEntries();
+    final Set<String> hidden = await _ids(db, _hiddenPlaylists);
     return _page(
       <RemoteMusicPlaylist>[
         for (final MusicPlaylistRow pl in await db.listMusicPlaylists())
-          _playlistDto(pl, counts[pl.playlistUid]),
+          if (!hidden.contains(pl.playlistUid))
+            _playlistDto(pl, counts[pl.playlistUid]),
       ],
       offset,
       limit,
@@ -293,6 +376,9 @@ class EngineMusicLibraryHost {
   /// 那些在客户端各有自己的来源与合规门，不借互联绕开（设计 §4.2）。
   Future<List<RemoteMusicTrack>> playlistTracks(String playlistUid) async {
     final FushiDatabase db = _db;
+    if (await _hidden(db, _hiddenPlaylists, playlistUid)) {
+      return const <RemoteMusicTrack>[];
+    }
     final List<MusicPlaylistEntryRow> entries = await db
         .listMusicPlaylistEntries(playlistUid);
     final Map<String, MusicTrackRow> byUid = await db.listMusicTracksByUid(
@@ -321,6 +407,8 @@ class EngineMusicLibraryHost {
     if (q.isEmpty) return const RemoteMusicSearchResult();
     final int cap = limit.clamp(1, kRemoteMusicPageLimit);
     final FushiDatabase db = _db;
+    final Map<String, int> albumCounts = await _artistAlbumCounts(db);
+    final Set<String> hidden = await _ids(db, _hiddenPlaylists);
     bool hit(String? s) => s != null && s.toLowerCase().contains(q);
     final List<RemoteMusicAlbum> albums = <RemoteMusicAlbum>[
       for (final RemoteMusicAlbum a in await _albumsWhere(null))
@@ -328,7 +416,8 @@ class EngineMusicLibraryHost {
     ].take(cap).toList();
     final List<RemoteMusicArtist> artists = <RemoteMusicArtist>[
       for (final MusicArtistRow a in await db.listMusicArtists())
-        if (hit(a.name)) RemoteMusicArtist(id: a.artistUid, name: a.name),
+        if (albumCounts.containsKey(a.artistUid) && hit(a.name))
+          RemoteMusicArtist(id: a.artistUid, name: a.name),
     ].take(cap).toList();
     final String like = '%${q.replaceAll('%', r'\%').replaceAll('_', r'\_')}%';
     final List<MusicTrackRow> trackRows =
@@ -336,6 +425,9 @@ class EngineMusicLibraryHost {
               ..where(
                 ($MusicTracksTable t) =>
                     t.deletedAt.isNull() &
+                    CustomExpression<bool>(
+                      'track_uid NOT IN ($_hiddenTracks)',
+                    ) &
                     (t.title.lower().like(like) |
                         t.artistCredit.lower().like(like)),
               )
@@ -346,7 +438,8 @@ class EngineMusicLibraryHost {
             .get();
     final List<RemoteMusicPlaylist> playlists = <RemoteMusicPlaylist>[
       for (final MusicPlaylistRow pl in await db.listMusicPlaylists())
-        if (hit(pl.name)) _playlistDto(pl, null),
+        if (!hidden.contains(pl.playlistUid) && hit(pl.name))
+          _playlistDto(pl, null),
     ].take(cap).toList();
     return RemoteMusicSearchResult(
       albums: albums,
@@ -359,7 +452,7 @@ class EngineMusicLibraryHost {
   /// 单曲详情（客户端解析歌单 / 历史里的 uid 时用）；不在库 / 已删为 null。
   Future<RemoteMusicTrack?> track(String trackUid) async {
     final FushiDatabase db = _db;
-    final MusicTrackRow? row = await db.getMusicTrack(trackUid);
+    final MusicTrackRow? row = await _publicTrack(db, trackUid);
     if (row == null || row.deletedAt != null) return null;
     return (await _tracksDto(db, <MusicTrackRow>[row])).single;
   }
@@ -371,7 +464,7 @@ class EngineMusicLibraryHost {
   /// 回的说明（随签票响应给 client）：`transcoded` / `codec` / `bitrateKbps`（转了码）、
   /// `segmentApplied`（文件就是这一首，CUE / 章节起止已截好，client 不再拼 EDL 段）。
   Future<LibraryMediaSource?> trackSource(LibraryMediaRequest request) async {
-    final MusicTrackRow? row = await _db.getMusicTrack(request.id);
+    final MusicTrackRow? row = await _publicTrack(_db, request.id);
     if (row == null || row.deletedAt != null) return null;
     if (unplayableReason(row) != null) return null;
     final int? cap = _bitrateCap(request.options);
@@ -490,7 +583,9 @@ class EngineMusicLibraryHost {
     final MusicVideoRow? row = await (db.select(
       db.musicVideos,
     )..where(($MusicVideosTable t) => t.id.equals(id))).getSingleOrNull();
-    if (row == null) return null;
+    if (row == null || await _publicTrack(db, row.trackUid) == null) {
+      return null;
+    }
     return _videoRowFile(row);
   }
 
@@ -523,8 +618,13 @@ class EngineMusicLibraryHost {
       albumUid = ref.substring(_kAlbumCoverPrefix.length);
     } else if (ref.startsWith(_kTrackCoverPrefix)) {
       trackUid = ref.substring(_kTrackCoverPrefix.length);
-      albumUid = (await db.getMusicTrack(trackUid))?.albumUid;
+      final MusicTrackRow? target = await _publicTrack(db, trackUid);
+      if (target == null) return null;
+      albumUid = target.albumUid;
     } else {
+      return null;
+    }
+    if (albumUid != null && await _hidden(db, _hiddenAlbums, albumUid)) {
       return null;
     }
     final MusicAlbumRow? album = albumUid == null
@@ -533,7 +633,10 @@ class EngineMusicLibraryHost {
     // 与 app 同一条规则（[loadMusicCoverSource]）：目录封面 → 专辑选定的内嵌封面曲目 → 这首自己。
     final MusicTrackRow? track = trackUid == null
         ? null
-        : await db.getMusicTrack(trackUid);
+        : await _publicTrack(db, trackUid);
+    if (album?.coverTrackUid case final String uid) {
+      if (await _hidden(db, _hiddenTracks, uid)) return null;
+    }
     final MusicCoverSource pick = await loadMusicCoverSource(
       db,
       track: track,
@@ -581,7 +684,7 @@ class EngineMusicLibraryHost {
   /// 都没有为 null（路由回 204）。
   Future<RemoteMusicLyrics?> lyrics(String trackUid) async {
     final FushiDatabase db = _db;
-    final MusicTrackRow? track = await db.getMusicTrack(trackUid);
+    final MusicTrackRow? track = await _publicTrack(db, trackUid);
     if (track == null || track.deletedAt != null) return null;
     final List<MusicLyricRow> rows = await (db.select(
       db.musicLyrics,
@@ -654,7 +757,9 @@ class EngineMusicLibraryHost {
                     l.trackUid.equals(trackUid) & l.source.equals(source),
               ))
               .getSingleOrNull();
-      if (row == null) return null;
+      if (row == null || await _publicTrack(db, row.trackUid) == null) {
+        return null;
+      }
       if (updatedAt < row.updatedAt) return row.offsetMs;
       await (db.update(db.musicLyrics)..where(
             ($MusicLyricsTable l) =>
@@ -680,7 +785,7 @@ class EngineMusicLibraryHost {
     required int offsetMs,
   }) async {
     final FushiDatabase db = _db;
-    final MusicTrackRow? track = await db.getMusicTrack(trackUid);
+    final MusicTrackRow? track = await _publicTrack(db, trackUid);
     if (track == null || track.deletedAt != null) return false;
     await db
         .into(db.musicLyrics)
@@ -706,6 +811,9 @@ class EngineMusicLibraryHost {
   /// 的不出）；`youtube` 带地址下发（design-imusic-q7），由客户端按自己的 YouTube 合规门取流。
   Future<List<RemoteMusicVideo>> videos(String trackUid) async {
     final FushiDatabase db = _db;
+    if (await _publicTrack(db, trackUid) == null) {
+      return const <RemoteMusicVideo>[];
+    }
     final List<RemoteMusicVideo> out = <RemoteMusicVideo>[];
     for (final MusicVideoRow row in await db.listMusicVideos(trackUid)) {
       if (row.kind == MusicVideoKind.youtube) {
@@ -730,7 +838,7 @@ class EngineMusicLibraryHost {
       );
 
   Future<MusicTrackRow> _liveTrack(String trackUid) async {
-    final MusicTrackRow? t = await _db.getMusicTrack(trackUid);
+    final MusicTrackRow? t = await _publicTrack(_db, trackUid);
     if (t == null || t.deletedAt != null) {
       throw const MusicHostWriteError(404, 'Track not found');
     }
@@ -746,7 +854,7 @@ class EngineMusicLibraryHost {
                   t.id.equals(videoId) & t.trackUid.equals(trackUid),
             ))
             .getSingleOrNull();
-    if (row == null) return false;
+    if (row == null || await _publicTrack(db, trackUid) == null) return false;
     await db.deleteMusicVideo(videoId);
     return true;
   }
@@ -763,7 +871,9 @@ class EngineMusicLibraryHost {
           await (db.select(db.musicVideos)
                 ..where(($MusicVideosTable t) => t.id.equals(videoId)))
               .getSingleOrNull();
-      if (row == null) return null;
+      if (row == null || await _publicTrack(db, row.trackUid) == null) {
+        return null;
+      }
       if (updatedAt < row.updatedAt) return row.offsetMs;
       await (db.update(
         db.musicVideos,
@@ -855,7 +965,9 @@ class EngineMusicLibraryHost {
     bool allowSmart = false,
   }) async {
     final MusicPlaylistRow? row = await db.getMusicPlaylist(playlistUid);
-    if (row == null) throw const MusicHostWriteError(404, 'playlist not found');
+    if (row == null || await _hidden(db, _hiddenPlaylists, playlistUid)) {
+      throw const MusicHostWriteError(404, 'playlist not found');
+    }
     if (!allowSmart && row.rulesJson != null) {
       throw const MusicHostWriteError(409, 'smart playlist');
     }
@@ -870,9 +982,12 @@ class EngineMusicLibraryHost {
     final Map<String, MusicTrackRow> rows = await db.listMusicTracksByUid(
       trackUids,
     );
+    final Set<String> hidden = await _ids(db, _hiddenTracks);
     return <String>[
       for (final String uid in trackUids)
-        if (rows[uid] case final MusicTrackRow t when t.deletedAt == null) uid,
+        if (!hidden.contains(uid))
+          if (rows[uid] case final MusicTrackRow t when t.deletedAt == null)
+            uid,
     ];
   }
 
@@ -1011,7 +1126,7 @@ class EngineMusicLibraryHost {
           'SELECT c.artist_uid AS artist_uid, '
           'COUNT(DISTINCT t.album_uid) AS n FROM music_track_credits c '
           'JOIN music_tracks t ON t.track_uid = c.track_uid '
-          'WHERE t.deleted_at IS NULL AND t.album_uid IS NOT NULL '
+          'WHERE t.deleted_at IS NULL AND t.track_uid NOT IN ($_hiddenTracks) '
           "AND c.role IN ('artist', 'album_artist') GROUP BY c.artist_uid",
           readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
             db.musicTracks,
@@ -1179,5 +1294,33 @@ final class MusicHostVideoMatching {
     await _host._liveTrack(trackUid);
     await _matcher.bind(trackUid, candidate);
     return _host.videos(trackUid);
+  }
+}
+
+final class MusicReadLease {
+  MusicReadLease._(this._host, this._connection, this._credential);
+  final EngineMusicLibraryHost _host;
+  final FushiDatabase _connection;
+  final MediaLockCredential _credential;
+
+  Future<bool> valid() async =>
+      identical(_host._database(), _connection) &&
+      await _connection.mediaLockCredential() == _credential &&
+      identical(_host._database(), _connection);
+
+  /// 仅路由层在只读 GET / HEAD、流票解析时取得独立视图，不切换共享 host。
+  Future<EngineMusicLibraryHost?> readView() async {
+    if (!await valid()) return null;
+    return EngineMusicLibraryHost(
+      database: () =>
+          identical(_host._database(), _connection) ? _connection : null,
+      animeEpisodeFile: _host._animeEpisodeFile,
+      embeddedCover: _host._embeddedCover,
+      networkSource: _host._networkSource,
+      materializer: _host._materializer,
+      cddaSupported: _host._cddaSupported,
+      localLyrics: _host._localLyrics,
+      now: _host._now,
+    ).._authorizedRead = true;
   }
 }

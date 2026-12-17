@@ -33,6 +33,7 @@ import 'dart:math' as math;
 
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/privacy/music_plugin_privacy.dart';
 
 /// 一次性读出的私密标记快照（几次批查，库规模几千行量级）。只读，读完不随库变化。
 class MediaPrivacySnapshot {
@@ -235,6 +236,11 @@ class MediaPrivacySnapshot {
             .get(),
       );
     }
+    await collectLockedPluginMusic(
+      db,
+      tracks: musicTracks,
+      albums: musicAlbums,
+    );
     return MediaPrivacySnapshot._(
       books: books,
       videos: videos,

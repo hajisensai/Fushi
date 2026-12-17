@@ -100,7 +100,7 @@ final class DbMediaLockCredentialStore implements MediaLockCredentialStore {
 
   @override
   Future<void> writeVerifier(String? verifier) =>
-      db.setMediaLockCredential(verifier);
+      db.setDeviceLockVerifier(verifier);
 }
 
 /// 内存实现（测试用）。
@@ -429,6 +429,8 @@ enum MediaLockPasscodeRemovalPlan {
   blockedByLockedWorks,
 }
 
+enum RemoteMediaVerification { accepted, denied, throttled }
+
 /// 解锁凭据的装配点。生产按当前库现建（[forDatabase]）；测试替换 [debugOverride]。
 final class MediaLockAuth {
   MediaLockAuth({
@@ -448,13 +450,39 @@ final class MediaLockAuth {
         passcode: MediaLockPasscode(store: DbMediaLockCredentialStore(db)),
         device: const ChannelDeviceOwnerAuth(),
         throttle: MediaLockThrottle(store: const FlutterMediaLockSecretStore()),
-        hasLockedWorks: () async => !(await MediaLockSnapshot.load(db)).isEmpty,
+        hasLockedWorks: () async =>
+            await db.hasLocalMusicLocks() ||
+            !(await MediaLockSnapshot.load(db)).isEmpty,
       );
 
   final MediaLockPasscode passcode;
   final DeviceOwnerAuth device;
   final MediaLockThrottle throttle;
   final Future<bool> Function() _hasLockedWorks;
+
+  // forDatabase 每次会新建实例，所有已配对设备共享同一冷却计数。
+  static bool _checkingRemote = false;
+
+  /// 只验口令，不调用设备认证，也不改变本机显示状态。
+  Future<RemoteMediaVerification> verifyRemote(String input) async {
+    if (_checkingRemote) return RemoteMediaVerification.throttled;
+    _checkingRemote = true;
+    try {
+      if (await throttle.coolingUntil() != null) {
+        return RemoteMediaVerification.throttled;
+      }
+      if (!await passcode.isSet()) return RemoteMediaVerification.denied;
+      if (await passcode.verify(input)) {
+        await throttle.recordSuccess();
+        return RemoteMediaVerification.accepted;
+      }
+      return await throttle.recordFailure() == null
+          ? RemoteMediaVerification.denied
+          : RemoteMediaVerification.throttled;
+    } finally {
+      _checkingRemote = false;
+    }
+  }
 
   /// 本机此刻是否还有上锁的作品（含上锁合集 / 专辑）。
   Future<bool> hasLockedWorks() => _hasLockedWorks();

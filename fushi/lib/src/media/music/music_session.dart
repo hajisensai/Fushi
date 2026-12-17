@@ -6,12 +6,24 @@ library;
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
+    show InterconnectMusicHosts;
+import 'package:fushi_engine/media/music/server/music_server.dart'
+    show parseFushiHostMusicTrackPath;
+
+import 'package:fushi/src/media/music/music_remote_tracks.dart'
+    show isTransientMusicPath;
+
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
     show youtubeThumbnailFallbackUrl;
 import 'package:fushi_engine/privacy/media_nsfw.dart';
+import 'package:fushi_engine/privacy/media_lock.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/media/music/plugin/music_plugins.dart'
+    show parseMusicPluginTrackPath;
 
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/music/music_history.dart';
@@ -107,6 +119,8 @@ class MusicSession extends ChangeNotifier {
     required AudiobookSession audiobook,
     required FushiDatabase? Function() database,
     required bool Function() showMediaNotification,
+    this.isLockedPlugin,
+    this.watchLocks,
     this.favorites,
     this.appleMusicFavorites,
     MusicResumeMode Function()? resumeMode,
@@ -144,6 +158,8 @@ class MusicSession extends ChangeNotifier {
       ..onTrackLeft = _onTrackLeft
       ..resolveStartPosition = _resolveStartPosition
       ..addListener(_onEngineChanged);
+    MediaLockSession.instance.unlocked.addListener(_filterLockedQueue);
+    InterconnectMusicHosts.accessRevision.addListener(_onRemoteAccessChanged);
     _audiobook.addListener(_onAudiobookChanged);
     // 会话被别人抢走（视频进后台继续放声音、有声书开播）：音乐暂停，不停会话。
     _audio.seat(MediaSessionOwner.music).onPreempted = _onMediaSessionPreempted;
@@ -183,6 +199,12 @@ class MusicSession extends ChangeNotifier {
 
   /// Discord 动态的音乐来源（`presence_hub.dart`）：当前开播的曲目 + 播放锚点。
   final PresencePlaybackReporter _presence;
+
+  /// 在播放期间将来源设为私密时，立即撤回正在展示的动态。
+  void refreshPluginPrivacy() {
+    _syncPresence();
+    refreshMediaSession();
+  }
 
   /// [_presence] 此刻报的曲目（换曲才重建作品事实）。
   String? _presenceTrackUid;
@@ -436,7 +458,7 @@ class MusicSession extends ChangeNotifier {
     final FushiDatabase? db = _database();
     if (db == null) return;
     await _finishPlayEvent(db, listened: listened);
-    if (next == null) return;
+    if (next == null || isTransientMusicPath(next.path)) return;
     _playEventItem = next;
     _playEventId = await db.startMusicPlayEvent(
       trackUid: next.trackUid,
@@ -495,6 +517,7 @@ class MusicSession extends ChangeNotifier {
       return;
     }
     _engineRevisionSeen = engineRevision;
+    _watchQueueLocks();
     notifyListeners();
   }
 
@@ -515,7 +538,9 @@ class MusicSession extends ChangeNotifier {
   /// 上报器盯引擎自己判（只在锚点变化时 update）。没有开播的曲目就清空。
   void _syncPresence() {
     final MusicPlayItem? item = engine.startedItem;
-    if (item == null) {
+    if (item == null ||
+        _isLockedPluginItem(item) ||
+        isTransientMusicPath(item.path)) {
       if (_presenceTrackUid != null) {
         _presenceTrackUid = null;
         _presence.clear();
@@ -589,6 +614,7 @@ class MusicSession extends ChangeNotifier {
   /// [item] 的断点记不记：后端能从曲内起播（Apple Music 不能）、不是自管队列（电台）、
   /// 续播模式对这首曲长开着。
   bool _resumeTracked(MusicPlayItem item, int? durationMs) {
+    if (isTransientMusicPath(item.path)) return false;
     final MusicBackendCapabilities caps = engine.capabilitiesFor(item);
     if (!caps.startAt || caps.externalQueue) return false;
     return musicResumeApplies(mode: _resumeMode(), durationMs: durationMs);
@@ -710,6 +736,7 @@ class MusicSession extends ChangeNotifier {
     MusicPlayItem item,
     EpisodeStartIntent intent,
   ) async {
+    if (isTransientMusicPath(item.path)) return Duration.zero;
     final MusicResumeMode mode = _resumeMode();
     if (!musicResumeApplies(mode: mode, durationMs: item.durationMs)) {
       return Duration.zero;
@@ -745,14 +772,98 @@ class MusicSession extends ChangeNotifier {
     if (!_resumeChanges.isClosed) _resumeChanges.add(change);
   }
 
+  final bool Function(String pluginId)? isLockedPlugin;
+  final Stream<MediaLockSnapshot> Function(FushiDatabase db)? watchLocks;
+  StreamSubscription<MediaLockSnapshot>? _locksSub;
+  MediaLockSnapshot? _locks;
+
+  bool _isLockedPluginItem(MusicPlayItem item) {
+    final String? plugin = parseMusicPluginTrackPath(item.path)?.pluginId;
+    return plugin != null && isLockedPlugin?.call(plugin) == true;
+  }
+
+  void _onRemoteAccessChanged() {
+    if (engine.current == null) return;
+    _syncPresence();
+    _publishMediaSession();
+    unawaited(
+      engine.hideQueueItems(
+        (MusicPlayItem item) =>
+            isTransientMusicPath(item.path) && !_hostAuthorized(item),
+      ),
+    );
+  }
+
+  bool _hostAuthorized(MusicPlayItem item) {
+    final String? host = parseFushiHostMusicTrackPath(item.path)?.hostId;
+    return host != null &&
+        InterconnectMusicHosts.instance?.isUnlocked(host) == true;
+  }
+
+  void _filterLockedQueue() {
+    if (engine.current == null) return;
+    final MediaLockSnapshot? snapshot = _locks;
+    final MediaVisibility visibility = snapshot == null
+        ? MediaVisibility.pending
+        : MediaVisibility.fromSnapshot(snapshot);
+    unawaited(
+      engine.hideQueueItems((MusicPlayItem item) {
+        // 本机上锁与远端的临时访问凭证分别判定。首次加载本机快照
+        // 不能撤销仍有效的远端授权；远端收回授权也不取决于本机锁。
+        if (isTransientMusicPath(item.path)) return !_hostAuthorized(item);
+        if (MediaLockSession.instance.isUnlocked) return false;
+        return _isLockedPluginItem(item) ||
+            (watchLocks != null &&
+                (visibility.hidesMusicTrack(item.trackUid) ||
+                    (item.albumUid != null &&
+                        visibility.hidesMusicAlbum(item.albumUid!))));
+      }),
+    );
+  }
+
+  void _watchQueueLocks() {
+    if (_locksSub != null || engine.current == null) return;
+    final Stream<MediaLockSnapshot> Function(FushiDatabase db)? watch =
+        watchLocks;
+    if (watch == null) return;
+    final FushiDatabase? db = _database();
+    if (db == null) return;
+    _locksSub ??= watch(db).listen(
+      (MediaLockSnapshot next) {
+        _locks = next;
+        _filterLockedQueue();
+        _publishMediaSession();
+      },
+      onError: (Object error, StackTrace stack) {
+        _locks = null;
+        _filterLockedQueue();
+        _publishMediaSession();
+        ErrorLogService.instance.log('MusicSession.lockWatch', error, stack);
+      },
+    );
+  }
+
+  bool _suppressNotification(MusicPlayItem item) {
+    if (_isLockedPluginItem(item) || isTransientMusicPath(item.path)) {
+      return true;
+    }
+    if (watchLocks == null) return false;
+    _watchQueueLocks();
+    final MediaLockSnapshot? snapshot = _locks;
+    final String? album = item.albumUid;
+    return snapshot == null ||
+        snapshot.isMusicTrackLocked(item.trackUid) ||
+        (album != null && snapshot.isMusicAlbumLocked(album));
+  }
+
   void _publishMediaSession() {
     if (_audio.sessionOwner.value != MediaSessionOwner.music) return;
     if (!_showMediaNotification()) return;
     final FushiAudioHandler? handler = _audio.audioHandler;
     final MusicPlayItem? item = engine.current;
     if (handler == null) return;
-    if (item == null) {
-      handler.clearNotification();
+    if (item == null || _suppressNotification(item)) {
+      if (handler.mediaItem.value != null) handler.clearNotification();
       return;
     }
     _ensureNsfwWatch();
@@ -805,8 +916,13 @@ class MusicSession extends ChangeNotifier {
     for (final StreamSubscription<Object?> s in _subs) {
       unawaited(s.cancel());
     }
+    unawaited(_locksSub?.cancel());
     unawaited(_nsfwSub?.cancel());
     _blurNsfwCovers?.removeListener(_publishMediaSession);
+    MediaLockSession.instance.unlocked.removeListener(_filterLockedQueue);
+    InterconnectMusicHosts.accessRevision.removeListener(
+      _onRemoteAccessChanged,
+    );
     _audiobook.removeListener(_onAudiobookChanged);
     _audio.seat(MediaSessionOwner.music).onPreempted = null;
     favorites?.removeListener(notifyListeners);

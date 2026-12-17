@@ -101,6 +101,10 @@ class _FakePlugins implements MusicPluginManager {
   final Map<String, bool> enabled = <String, bool>{};
   final List<String> installedDigests = <String>[];
   String inspectDigest = 'd-1';
+  final Set<String> locked = <String>{};
+
+  @override
+  bool isLocked(String id) => locked.contains(id);
 
   @override
   Future<List<InstalledMusicPlugin>> listInstalled() async =>
@@ -499,6 +503,36 @@ void main() {
     setUp(() {
       package = p.join(tmp.path, 'lyr.fushiplug');
       File(package).writeAsStringSync('zip');
+    });
+
+    test('插件上锁后控制通道不能列出、检查、替换或卸载', () async {
+      plugins.enabled['lyr'] = true;
+      plugins.locked.add('lyr');
+      expect(
+        asMap(await call('GET', '$kMusicCtlRoot/plugins'))['plugins'],
+        isEmpty,
+      );
+      for (final String action in <String>['inspect', 'install']) {
+        await expectLater(
+          call(
+            'POST',
+            '$kMusicCtlRoot/plugins/$action',
+            body: <String, Object?>{'path': package, 'confirm': true},
+          ),
+          _status(404),
+        );
+      }
+      await expectLater(
+        call(
+          'DELETE',
+          '$kMusicCtlRoot/plugins/:id',
+          params: <String, String>{'id': 'lyr'},
+          body: <String, Object?>{'confirm': true},
+        ),
+        _status(404),
+      );
+      expect(plugins.installedDigests, isEmpty);
+      expect(plugins.enabled['lyr'], isTrue);
     });
 
     test('inspect 给清单；install 没 confirm 409，带 confirm 装上；摘要不符 409', () async {

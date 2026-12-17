@@ -145,6 +145,8 @@ const Map<String, String> kCustomFileTypeAllowlist = <String, String>{
   'lib/src/pages/implementations/video_fushi/clip_export.part.dart':
       'saveFile：导出视频片段',
   'lib/src/sync/sync_settings_schema/backup.part.dart': 'saveFile：导出备份 zip',
+  'lib/src/media/privacy/media_backup_dialog.dart':
+      'saveFile：导出加密音乐备份 fmbak（恢复时选文件走 pickRealFilePath）',
   'lib/src/utils/misc/log_exporter.dart': 'saveFile：导出日志',
   'lib/src/media/audiobook/asr_transcribe_sheet.dart': 'saveFile：导出转录字幕 srt',
   'lib/src/utils/misc/image_file_saver.dart': 'saveFile：桌面另存图片',
