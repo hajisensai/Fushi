@@ -1,5 +1,8 @@
 package mextensionserver.impl
 
+import eu.kanade.tachiyomi.animesource.AnimeSource
+import eu.kanade.tachiyomi.animesource.model.SAnime
+import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.source.Source
 import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
@@ -21,6 +24,12 @@ import eu.kanade.tachiyomi.source.model.SManga
  * carries only as the float `chapter_number` come back from the snapshot when the wire
  * value still matches it, so a genre containing ", " or a chapter "12a" survives the trip;
  * when the host sends a different value, the host's value wins.
+ *
+ * Anime entries get the same treatment: the anime wire (`AnimeData` / `EpisodeData`) has
+ * no slot for the Aniyomi lib 16 `background_url`, `fetch_type`, `season_number`,
+ * `fillermark`, `summary`, `preview_url` or the lib 17 `memo`, so without the snapshot a
+ * source got them back blank on its next call (the Android host keeps whole objects and
+ * never had this gap).
  */
 internal object MihonMetadataCache {
     private const val MAX_ENTRIES = 8192
@@ -28,10 +37,13 @@ internal object MihonMetadataCache {
     private enum class Kind {
         MANGA,
         CHAPTER,
+        ANIME,
+        EPISODE,
     }
 
+    /** [source] is a manga [Source] or an [AnimeSource]; matched by identity. */
     private class Key(
-        val source: Source,
+        val source: Any,
         val kind: Kind,
         val url: String,
     ) {
@@ -68,6 +80,39 @@ internal object MihonMetadataCache {
         val url = runCatching { chapter.url }.getOrNull()?.takeIf(String::isNotBlank) ?: return
         val snapshot = runCatching { SChapter.create().also { it.copyFrom(chapter) } }.getOrNull() ?: return
         remember(Key(source, Kind.CHAPTER, url), snapshot)
+    }
+
+    fun remember(
+        source: AnimeSource,
+        anime: SAnime,
+    ) {
+        val url = runCatching { anime.url }.getOrNull()?.takeIf(String::isNotBlank) ?: return
+        val snapshot =
+            SAnime.create().also { copy ->
+                copy.url = url
+                copy.background_url = anime.background_url
+                copy.update_strategy = anime.update_strategy
+                copy.fetch_type = anime.fetch_type
+                copy.season_number = anime.season_number
+                copy.memo = anime.memo
+            }
+        remember(Key(source, Kind.ANIME, url), snapshot)
+    }
+
+    fun remember(
+        source: AnimeSource,
+        episode: SEpisode,
+    ) {
+        val url = runCatching { episode.url }.getOrNull()?.takeIf(String::isNotBlank) ?: return
+        val snapshot =
+            SEpisode.create().also { copy ->
+                copy.url = url
+                copy.fillermark = episode.fillermark
+                copy.summary = episode.summary
+                copy.preview_url = episode.preview_url
+                copy.memo = episode.memo
+            }
+        remember(Key(source, Kind.EPISODE, url), snapshot)
     }
 
     @Suppress("DEPRECATION")
@@ -116,7 +161,33 @@ internal object MihonMetadataCache {
         }
     }
 
-    fun remove(source: Source) {
+    fun restore(
+        source: AnimeSource,
+        anime: SAnime,
+    ) {
+        val url = runCatching { anime.url }.getOrNull()?.takeIf(String::isNotBlank) ?: return
+        val snapshot = restore(Key(source, Kind.ANIME, url)) as? SAnime ?: return
+        anime.background_url = snapshot.background_url
+        anime.update_strategy = snapshot.update_strategy
+        anime.fetch_type = snapshot.fetch_type
+        anime.season_number = snapshot.season_number
+        anime.memo = snapshot.memo
+    }
+
+    fun restore(
+        source: AnimeSource,
+        episode: SEpisode,
+    ) {
+        val url = runCatching { episode.url }.getOrNull()?.takeIf(String::isNotBlank) ?: return
+        val snapshot = restore(Key(source, Kind.EPISODE, url)) as? SEpisode ?: return
+        episode.fillermark = snapshot.fillermark
+        episode.summary = snapshot.summary
+        episode.preview_url = snapshot.preview_url
+        episode.memo = snapshot.memo
+    }
+
+    /** Drops every entry of [source] (a manga [Source] or an [AnimeSource]). */
+    fun remove(source: Any) {
         synchronized(lock) {
             entries.keys.removeAll { it.source === source }
         }

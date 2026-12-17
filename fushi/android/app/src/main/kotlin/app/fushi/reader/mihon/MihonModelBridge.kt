@@ -23,21 +23,6 @@ internal fun SManga.toBridgeMap(): Map<String, Any?> = mapOf(
     "initialized" to initialized,
 )
 
-/**
- * 读一个可能未初始化的 `lateinit` 属性。
- *
- * 类外部拿不到 `::title.isInitialized`，而第三方扩展能否赋值不在宿主
- * 控制范围内，因此只能捕获。只接 [UninitializedPropertyAccessException]，
- * 其他异常照旧往上抛——这里存在为了识别“没赋值”这一个信号，
- * 不是为了吞错。漫画条目的合并规则在桌面与 Android 共用的
- * `mextensionserver.impl.mergedWithDetails`（HostMangaDetailsMerge.kt）。
- */
-private inline fun <T> lateinitOrNull(read: () -> T): T? = try {
-    read()
-} catch (_: UninitializedPropertyAccessException) {
-    null
-}
-
 internal fun mangaFromBridge(value: Map<String, Any?>): SManga = SManga.create().apply {
     url = value["url"]?.toString().orEmpty()
     title = value["title"]?.toString().orEmpty()
@@ -192,21 +177,6 @@ internal fun SAnime.toBridgeMap(): Map<String, Any?> = mapOf(
     "status" to status,
     "initialized" to initialized,
 )
-
-/** 同漫画的 `mergedWithDetails`（HostMangaDetailsMerge.kt）：详情是增量，身份 `url` 永远取自入参。 */
-internal fun SAnime.mergedWithDetails(update: SAnime): SAnime = SAnime.create().apply {
-    val base = this@mergedWithDetails
-    url = base.url
-    title = lateinitOrNull { update.title }?.takeIf { value -> value.isNotEmpty() }
-        ?: base.title
-    thumbnail_url = update.thumbnail_url ?: base.thumbnail_url
-    artist = update.artist ?: base.artist
-    author = update.author ?: base.author
-    description = update.description ?: base.description
-    genre = update.genre ?: base.genre
-    status = if (update.status != SAnime.UNKNOWN) update.status else base.status
-    initialized = update.initialized || base.initialized
-}
 
 internal fun animeFromBridge(value: Map<String, Any?>): SAnime = SAnime.create().apply {
     url = value["url"]?.toString().orEmpty()

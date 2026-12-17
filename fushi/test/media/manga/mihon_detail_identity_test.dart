@@ -117,24 +117,28 @@ void main() {
     // Android 构建（prepareAniyomiSourceApi）把它拷进自己的源码树。
     late final String sharedMerge = File(
       '../third_party/m_extension_server/overlay/server/src/main/kotlin/'
-      'mextensionserver/impl/HostMangaDetailsMerge.kt',
+      'mextensionserver/impl/HostDetailsMerge.kt',
     ).readAsStringSync();
     late final String buildGradle = File(
       'android/app/build.gradle',
     ).readAsStringSync();
 
-    test('共用的 HostMangaDetailsMerge 提供 mergedWithDetails，Android 构建拷进来', () {
+    test('共用的 HostDetailsMerge 提供 mergedWithDetails，Android 构建拷进来', () {
+      for (final String receiver in <String>['SManga', 'SAnime']) {
+        expect(
+          maskComments(
+            sharedMerge,
+          ).contains('fun $receiver.mergedWithDetails('),
+          isTrue,
+          reason:
+              'HostDetailsMerge.kt 少了 $receiver.mergedWithDetails；'
+              '详情增量就会重新被当成完整条目读 lateinit url。',
+        );
+      }
       expect(
-        maskComments(sharedMerge).contains('fun SManga.mergedWithDetails('),
+        maskComments(buildGradle).contains('HostDetailsMerge.kt'),
         isTrue,
-        reason:
-            'HostMangaDetailsMerge.kt 少了 mergedWithDetails；'
-            '详情增量就会重新被当成完整条目读 lateinit url。',
-      );
-      expect(
-        maskComments(buildGradle).contains('HostMangaDetailsMerge.kt'),
-        isTrue,
-        reason: 'Android 构建没再拷 HostMangaDetailsMerge.kt，原生桥会编不过或各写一份。',
+        reason: 'Android 构建没再拷 HostDetailsMerge.kt，原生桥会编不过或各写一份。',
       );
       expect(
         maskComments(
@@ -143,6 +147,44 @@ void main() {
         isTrue,
         reason: 'MihonChannelHandler 必须用共用的合并，不在本地另写一份。',
       );
+    });
+
+    // 同一类 bug 的机制是「每个宿主各写一份只抄 wire 字段的合并」（BUG-6270：
+    // Android 的视频合并丢了 memo / background_url / fetch_type）。所以两端都不许
+    // 再在共用文件之外定义合并，桌面两个详情分支也必须走它。
+    test('两端都不在共用文件之外另写详情合并', () {
+      final List<String> strays = <String>[
+        for (final FileSystemEntity entity in Directory(
+          'android/app/src/main/kotlin',
+        ).listSync(recursive: true))
+          if (entity is File &&
+              entity.path.endsWith('.kt') &&
+              RegExp(
+                r'fun\s+S(Manga|Anime)\.mergedWithDetails\(',
+              ).hasMatch(maskComments(entity.readAsStringSync())))
+            entity.path,
+      ];
+      expect(strays, isEmpty, reason: '这些文件另写了详情合并：$strays');
+
+      final String invoker = maskComments(
+        File(
+          '../third_party/m_extension_server/overlay/server/src/main/kotlin/'
+          'mextensionserver/impl/MihonInvoker.kt',
+        ).readAsStringSync(),
+      );
+      for (final String function in <String>[
+        'invokeGetDetailsManga',
+        'invokeGetDetailsAnime',
+      ]) {
+        final int start = invoker.indexOf('private fun $function(');
+        expect(start, isNot(-1), reason: 'MihonInvoker.kt 找不到 $function');
+        final int end = invoker.indexOf('private fun ', start + 1);
+        expect(
+          invoker.substring(start, end).contains('.mergedWithDetails('),
+          isTrue,
+          reason: '桌面 $function 没走共用的 mergedWithDetails',
+        );
+      }
     });
 
     test('getDetailsManga 不读详情结果的 url，改走 mergedWithDetails', () {

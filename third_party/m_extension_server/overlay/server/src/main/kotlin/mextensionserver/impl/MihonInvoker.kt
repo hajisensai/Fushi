@@ -373,7 +373,7 @@ object MihonInvoker {
         runBlocking {
             val animesPage = source.getPopularAnime(page)
             AnimeResponse(
-                animes = animesPage.animes.map { it.toJAnime() },
+                animes = animesPage.animes.map { anime -> anime.rememberedJAnime(source) },
                 hasNextPage = animesPage.hasNextPage,
             )
         }
@@ -385,7 +385,7 @@ object MihonInvoker {
         runBlocking {
             val animesPage = source.getLatestUpdates(page)
             AnimeResponse(
-                animes = animesPage.animes.map { it.toJAnime() },
+                animes = animesPage.animes.map { anime -> anime.rememberedJAnime(source) },
                 hasNextPage = animesPage.hasNextPage,
             )
         }
@@ -400,7 +400,7 @@ object MihonInvoker {
             val convertedFilters = filterList?.let { convertAnimeFilterList(source.getFilterList(), it) } ?: source.getFilterList()
             val animesPage = source.getSearchAnime(page, search, convertedFilters)
             AnimeResponse(
-                animes = animesPage.animes.map { it.toJAnime() },
+                animes = animesPage.animes.map { anime -> anime.rememberedJAnime(source) },
                 hasNextPage = animesPage.hasNextPage,
             )
         }
@@ -418,8 +418,11 @@ object MihonInvoker {
         }
 
         return runBlocking {
-            val detailedAnime = source.getAnimeDetails(animeData.toSAnime())
-            detailedAnime.toJAnime()
+            // A details result is an update, not an entry: identity and every field the
+            // update leaves unset come from the known entry (HostDetailsMerge.kt).
+            val originalAnime = animeData.toSAnime(source)
+            val detailedAnime = originalAnime.mergedWithDetails(source.getAnimeDetails(originalAnime))
+            detailedAnime.rememberedJAnime(source)
         }
     }
 
@@ -433,7 +436,7 @@ object MihonInvoker {
         if (source !is AnimeHttpSource) {
             throw IllegalArgumentException("Source must be AnimeHttpSource for getAnimeUrl")
         }
-        return source.getAnimeUrl(animeData.toSAnime())
+        return source.getAnimeUrl(animeData.toSAnime(source))
     }
 
     private fun invokeGetEpisodeList(
@@ -449,8 +452,8 @@ object MihonInvoker {
         }
 
         return runBlocking {
-            val episodes = source.getEpisodeList(animeData.toSAnime())
-            episodes
+            val episodes = source.getEpisodeList(animeData.toSAnime(source))
+            episodes.onEach { episode -> MihonMetadataCache.remember(source, episode) }
         }
     }
 
@@ -464,7 +467,7 @@ object MihonInvoker {
         if (source !is AnimeHttpSource) {
             throw IllegalArgumentException("Source must be AnimeHttpSource for getEpisodeUrl")
         }
-        return source.getEpisodeUrl(episodeData.toSEpisode())
+        return source.getEpisodeUrl(episodeData.toSEpisode(source))
     }
 
     private fun invokeGetVideoList(
@@ -480,56 +483,16 @@ object MihonInvoker {
         }
 
         return runBlocking {
-            val videos = source.getVideoList(episodeData.toSEpisode())
+            val videos = source.getVideoList(episodeData.toSEpisode(source))
             videos
         }
     }
 
-    private fun MangaData.toSManga(source: Source): SManga =
-        SManga.create().also { manga ->
-            manga.url = url ?: ""
-            manga.title = title ?: ""
-            manga.artist = artist
-            manga.author = author
-            manga.description = description
-            manga.genre = genre
-            manga.status = status ?: 0
-            manga.thumbnail_url = thumbnail_url
-            manga.initialized = initialized ?: false
-            MihonMetadataCache.restore(source, manga)
-        }
-
-    private fun ChapterData.toSChapter(source: Source): SChapter =
-        SChapter.create().also { chapter ->
-            chapter.url = url ?: ""
-            chapter.name = name ?: ""
-            chapter.date_upload = date_upload ?: 0L
-            chapter.chapter_number = chapter_number ?: 0f
-            chapter.scanlator = scanlator
-            MihonMetadataCache.restore(source, chapter)
-        }
-
-    private fun AnimeData.toSAnime(): SAnime =
-        SAnime.create().also { anime ->
-            anime.url = url ?: ""
-            anime.title = title ?: ""
-            anime.artist = artist
-            anime.author = author
-            anime.description = description
-            anime.genre = genre
-            anime.status = status ?: 0
-            anime.thumbnail_url = thumbnail_url
-            anime.initialized = initialized ?: false
-        }
-
-    private fun EpisodeData.toSEpisode(): SEpisode =
-        SEpisode.create().also { episode ->
-            episode.url = url ?: ""
-            episode.name = name ?: ""
-            episode.date_upload = date_upload ?: 0L
-            episode.episode_number = episode_number ?: 0f
-            episode.scanlator = scanlator
-        }
+    /** Wire form of [this], after keeping its non-wire fields for the source's next call. */
+    private fun SAnime.rememberedJAnime(source: AnimeCatalogueSource): JAnime {
+        MihonMetadataCache.remember(source, this)
+        return toJAnime()
+    }
 
     private fun invokePreferencesAnime(source: AnimeCatalogueSource): MutableList<Map<String, Any>> {
         val preferences = mutableListOf<Map<String, Any>>()

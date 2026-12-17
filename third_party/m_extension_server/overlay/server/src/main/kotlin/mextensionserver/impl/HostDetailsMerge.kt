@@ -1,21 +1,26 @@
 package mextensionserver.impl
 
+import eu.kanade.tachiyomi.animesource.model.SAnime
 import eu.kanade.tachiyomi.source.model.SManga
 
-/**
- * Lays a details result over the entry the host already knows, as Mihon's app does.
+/*
+ * Lays a details result over the entry the host already knows, as Mihon's and Aniyomi's
+ * apps do.
  *
  * A source's details call returns an update, not a whole entry: legacy parsers
- * `SManga.create()` a fresh object and fill only the metadata they found, never the `url`
- * (the entry's identity; `url` is `lateinit`, so reading it off such an update throws,
- * BUG-1767). So identity always comes from [this]; every metadata field takes the update's
- * value when the update set one and keeps the known value otherwise. That covers the
- * tachiyomix 1.6 `memo` and every tachiyomix 1.7 field too: a merge that copies only the
- * wire fields silently drops what the source stored for its next call (BUG-6270).
+ * `SManga.create()` / `SAnime.create()` a fresh object and fill only the metadata they
+ * found, never the `url` (the entry's identity; `url` is `lateinit`, so reading it off such
+ * an update throws, BUG-1767). So identity always comes from the receiver; every metadata
+ * field takes the update's value when the update set one and keeps the known value
+ * otherwise. That covers the source-private `memo` (tachiyomix 1.6, Aniyomi lib 17) and
+ * every non-wire field too: a merge that copies only the wire fields silently drops what
+ * the source stored for its next call (BUG-6270).
  *
  * One rule for both hosts: the desktop sidecar (`MihonInvoker`) and the Android host
  * (`MihonChannelHandler`; `prepareAniyomiSourceApi` copies this one file into the app).
  */
+
+/** Manga details merge; see the file comment. */
 fun SManga.mergedWithDetails(update: SManga): SManga =
     copy().also { merged ->
         lateinitOrNull { update.title }?.takeIf(String::isNotEmpty)?.let { merged.title = it }
@@ -40,6 +45,32 @@ fun SManga.mergedWithDetails(update: SManga): SManga =
         if (update.memo.isNotEmpty()) merged.memo = update.memo
         merged.initialized = update.initialized || merged.initialized
     }
+
+/**
+ * Anime details merge; see the file comment. `update_strategy` and `fetch_type` always
+ * come from the update, as in Aniyomi's `SAnime.copyFrom` (a details parse decides
+ * whether the entry expands into episodes or seasons); `season_number` only when the
+ * update set one (the lib-16 default is -1).
+ */
+fun SAnime.mergedWithDetails(update: SAnime): SAnime {
+    val base = this
+    return SAnime.create().also { merged ->
+        merged.url = base.url
+        merged.title = lateinitOrNull { update.title }?.takeIf(String::isNotEmpty) ?: base.title
+        merged.thumbnail_url = update.thumbnail_url ?: base.thumbnail_url
+        merged.background_url = update.background_url ?: base.background_url
+        merged.artist = update.artist ?: base.artist
+        merged.author = update.author ?: base.author
+        merged.description = update.description ?: base.description
+        merged.genre = update.genre ?: base.genre
+        merged.status = if (update.status != SAnime.UNKNOWN) update.status else base.status
+        merged.update_strategy = update.update_strategy
+        merged.fetch_type = update.fetch_type
+        merged.season_number = if (update.season_number >= 0) update.season_number else base.season_number
+        merged.memo = if (update.memo.isNotEmpty()) update.memo else base.memo
+        merged.initialized = update.initialized || base.initialized
+    }
+}
 
 /**
  * Reads a `lateinit` property a third-party source may have left unset. Only the

@@ -312,7 +312,7 @@ class MihonChannelHandler(private val app: Application) {
                     fetchChapters = false,
                 ).manga()
                 // 详情结果是增量：身份（url）只能来自入参，读 update.url 会踩
-                // 未初始化的 lateinit。合并规则与桌面 sidecar 共用（HostMangaDetailsMerge.kt）。
+                // 未初始化的 lateinit。合并规则与桌面 sidecar 共用（HostDetailsMerge.kt）。
                 val merged = manga.mergedWithDetails(update)
                 loaded.mangaCache[cacheKey(source, merged.url)] = merged
                 merged.toBridgeMap()
@@ -397,7 +397,8 @@ class MihonChannelHandler(private val app: Application) {
                 val input = arguments.requiredMap("animeData")
                 val anime = loaded.animeCache[cacheKey(source, input.requiredString("url"))]
                     ?: animeFromBridge(input)
-                // 同漫画：详情是增量，身份只能来自入参（见 SAnime.mergedWithDetails）。
+                // 同漫画：详情是增量，身份只能来自入参；memo 等非 wire 字段同样保住
+                // （与桌面 sidecar 共用 HostDetailsMerge.kt，BUG-6270）。
                 val merged = anime.mergedWithDetails(catalogue.getAnimeDetails(anime))
                 loaded.animeCache[cacheKey(source, merged.url)] = merged
                 merged.toBridgeMap()

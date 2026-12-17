@@ -117,9 +117,9 @@ def prepareAniyomiSourceApi = tasks.register("prepareAniyomiSourceApi", Sync) {
     from(new File(aniyomiOverlayRoot, "mextensionserver/impl/HostPreferenceSnapshot.kt")) {
         into "mextensionserver/impl"
     }
-    // 同理逐个文件给：漫画详情合并规则（BUG-6270，桌面 MihonInvoker 与 Android
+    // 同理逐个文件给：漫画 / 视频详情合并规则（BUG-6270，桌面 MihonInvoker 与 Android
     // MihonChannelHandler 共用）与阅读器能显示的页图格式（AppInfo.getSupportedImageMimeTypes）。
-    from(new File(aniyomiOverlayRoot, "mextensionserver/impl/HostMangaDetailsMerge.kt")) {
+    from(new File(aniyomiOverlayRoot, "mextensionserver/impl/HostDetailsMerge.kt")) {
         into "mextensionserver/impl"
     }
     from(new File(aniyomiOverlayRoot, "mextensionserver/impl/HostReaderImageFormats.kt")) {

@@ -184,9 +184,11 @@ The Android host compiles Mihon's source-api at the same commit
 (fushi/android/app/build.gradle `mihonSourceApiCommit`);
 fushi/test/media/manga/mihon_desktop_host_abi_parity_test.dart keeps the two
 equal. Fields the bridge wire format does not carry (memo and every 1.7
-field) are kept across the stateless RPCs by impl/MihonMetadataCache.kt; a
-details result is laid over the known entry by impl/HostMangaDetailsMerge.kt,
-which the Android host compiles too.
+field; for anime the lib 16 / 17 background_url, fetch_type, season_number,
+episode fillermark / summary / preview_url and memo) are kept across the
+stateless RPCs by impl/MihonMetadataCache.kt; a manga or anime details result
+is laid over the known entry by impl/HostDetailsMerge.kt, which the Android
+host compiles too.
 
 upstream_src/ excludes exactly two things from the upstream commit:
   .git/       clone metadata, not source
@@ -399,7 +401,8 @@ overlay/ (full-file replacements):
   .../impl/MihonInvoker.kt                      moved from the patch
                                                 (BUG-6270): details laid over
                                                 the catalogue item by
-                                                HostMangaDetailsMerge; reads the
+                                                HostDetailsMerge (manga and
+                                                anime); reads the
                                                 tachiyomix 1.7 update callbacks;
                                                 pages keyed by list position;
                                                 chapters cross the bridge as
@@ -408,9 +411,15 @@ overlay/ (full-file replacements):
                                                 HostPreferenceSnapshot (see below)
   (+ test/.../TachiyomiXCompatibilityTest.kt)
   .../impl/MihonMetadataCache.kt                every field the wire format does
-                                                not carry, not only memo
-                                                (BUG-6270)
-  .../impl/HostMangaDetailsMerge.kt             new: the details merge rule,
+                                                not carry, not only memo, for
+                                                manga and anime (BUG-6270)
+  .../impl/WireEntries.kt                       new: the one wire -> model
+                                                converter (manga, chapter,
+                                                anime, episode); restores the
+                                                cached non-wire fields. Used by
+                                                MihonInvoker and DalvikHandler's
+                                                video path (BUG-6270)
+  .../impl/HostDetailsMerge.kt                  new: the details merge rule,
                                                 shared with the Android host
   .../impl/HostReaderImageFormats.kt            new: page formats the reader
                                                 shows, shared with Android
