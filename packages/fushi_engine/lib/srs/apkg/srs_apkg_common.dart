@@ -17,6 +17,8 @@ const List<String> srsFushiExtDeckKeys = <String>[
   SrsFieldKeys.deckSteps,
   SrsFieldKeys.deckLimits,
   SrsFieldKeys.deckLimitUnit,
+  SrsFieldKeys.deckAdditionalReviewLimits,
+  SrsFieldKeys.deckMinimumReviewUnit,
   SrsFieldKeys.deckMaxInterval,
   SrsFieldKeys.deckAutoplay,
   SrsFieldKeys.deckReplayQuestion,
@@ -40,13 +42,16 @@ const int srsAnkiMaxReviewsPerDay = 9999;
 /// 导出：Fushi 每日复习上限 → Anki 预设 `rev.perDay`。Anki 的复习上限按复习队列的作答逐次计（rslib
 /// `scheduler/answering/mod.rs` `update_deck_stats_from_answer`：原队列是 Review / DayLearn 的每次作答 +1，不按卡去重），
 /// 与 Fushi 的 [SrsLimitUnit.reviews] 同义、与 [SrsLimitUnit.cards] 实际几乎相同（复习卡一天通常只按复习作答一次），
-/// 数值照写；[SrsLimitUnit.minutes] 在 Anki 里没有对应，写成不限（[srsAnkiMaxReviewsPerDay]）而不是把分钟数当张数。
-/// 导入时 Anki 的上限落成缺省单位 [SrsLimitUnit.reviews]（不写单位键）；Fushi 自己的单位随 fushi-ext 往返。
-int srsAnkiReviewsPerDayOf(SrsDeckView? deck) => switch (deck) {
-  null => 200,
-  SrsDeckView(limitUnit: SrsLimitUnit.minutes) => srsAnkiMaxReviewsPerDay,
-  _ => deck.reviewsPerDay,
-};
+/// 次数和张数并存时取较紧的一条。分钟不能折算为次数，仅设分钟时才写成不限。
+/// 纯 Anki 回导按次数计；主上限、附加上限和最低复习量单位均由 fushi-ext 无损往返。
+int srsAnkiReviewsPerDayOf(SrsDeckView? deck) {
+  if (deck == null) return 200;
+  final Map<SrsLimitUnit, int> limits = deck.reviewLimits;
+  final int? reviews = limits[SrsLimitUnit.reviews];
+  final int? cards = limits[SrsLimitUnit.cards];
+  if (reviews == null) return cards ?? srsAnkiMaxReviewsPerDay;
+  return cards != null && cards < reviews ? cards : reviews;
+}
 
 /// 导出：Fushi 新卡与复习 → Anki `newMix`。
 int srsAnkiNewMixOf(SrsNewCardMix mix) => switch (mix) {

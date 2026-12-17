@@ -23,9 +23,34 @@ import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart';
 
 void main() {
-  final String heavy = File('tool/heavy.dart').absolute.path;
+  final String source = File('tool/heavy.dart').absolute.path;
   // The test runs in flutter_tester: heavy.dart needs the SDK's dart.
   final String dart = _dartExecutable();
+  // Every invocation still gets a separate VM and a real scheduler. Compile
+  // the same client once per suite, never reuse it across source revisions.
+  late final String heavy;
+  setUpAll(() async {
+    // schedToolDir walks up from Platform.script during reconnection.
+    // Keep the kernel below fushi/, even for commands started outside it.
+    final Directory build = Directory('build').absolute
+      ..createSync(recursive: true);
+    final Directory kernel = build.createTempSync('heavy_kernel_');
+    addTearDown(() => kernel.deleteSync(recursive: true));
+    heavy = '${kernel.path}/heavy.dill';
+    final ProcessResult compiled = await Process.run(dart, <String>[
+      'compile',
+      'kernel',
+      source,
+      '-o',
+      heavy,
+    ]);
+    expect(
+      compiled.exitCode,
+      0,
+      reason: '${compiled.stdout}${compiled.stderr}',
+    );
+  });
+
   final String repoRoot = Directory('..').absolute.path;
   late Directory tmp;
   late Map<String, String> env;
@@ -109,7 +134,11 @@ void main() {
 
   Future<ProcessResult> run(List<String> args, String cwd) => Process.run(
     dart,
-    <String>[heavy, ...args],
+    // Exercise the source entry point as well, including package discovery.
+    <String>[
+      args.isNotEmpty && args.first == '--status' ? source : heavy,
+      ...args,
+    ],
     workingDirectory: cwd,
     environment: env,
     includeParentEnvironment: false,
@@ -472,9 +501,12 @@ void main() {
         timeout: const Duration(minutes: 1),
       );
       Process.killPid(host.pid);
+      // heavy writes history before it prints the exit line. Seeing the
+      // record alone does not mean redirected stderr has reached run.log.
       final File history = File('${tmp.path}/heavy/history.jsonl');
       await _until(
         () =>
+            logText().contains('-> exit 78') &&
             history.existsSync() &&
             history.readAsLinesSync().any(
               (String l) =>
@@ -482,7 +514,6 @@ void main() {
             ),
         timeout: const Duration(minutes: 1),
       );
-      expect(logText(), contains('-> exit 78'));
       // The lease went with it.
       await _until(() => d.debugWorld().running.isEmpty);
     },

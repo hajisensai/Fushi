@@ -4,13 +4,9 @@
 // gated commit's own checkout) call it. Only dart:* imports: the CI runs it
 // with a bare Dart SDK and no pub get.
 //
-//   dart tool/unit_status_ci.dart pin --picked=<artifact id or empty> [--read-only]
-//       main.yml unit-plan: the table the units of HEAD_SHA are partitioned
-//       by. Adopts the oldest `unit-tests/table` pin; without one, pins
-//       --picked (suite_timings_ci.sh pick) and adopts the oldest after
-//       re-reading. Writes `suite_timings=<id or empty>` and `table=<label>`
-//       to $GITHUB_OUTPUT. --read-only (fork PR): neither reads nor writes,
-//       the pick as before.
+//   dart tool/unit_status_ci.dart resolve --picked=<artifact id or empty> [--read-only]
+//       Adopt the oldest pin or the candidate once for all shards. Forks
+//       use the candidate without reading statuses.
 //   dart tool/unit_status_ci.dart check --file-shard=<i>/<n> --suite-timings=<table.json>
 //       --table=<label> [--read-only]
 //       [--setup-anyway=true|false]
@@ -24,7 +20,7 @@
 //       --digest: the tree did not change under the job) and posts the unit
 //       success.
 //   dart tool/unit_status_ci.dart gate --workflow=<main.yml>
-//       main.yml units-green: exit 0 when every unit of HEAD_SHA is success
+//       Local equivalent of the hosted units-green step: exit 0 when every unit of HEAD_SHA is success
 //       for one digest, else 1. The unit count is the workflow's unit-tests
 //       matrix (parseUnitShardCount), never written a second time.
 //   dart tool/unit_status_ci.dart partition --total=<n> [--suite-timings=<table.json>]
@@ -43,7 +39,7 @@ import 'test_flow/unit_status.dart';
 
 const String _usage =
     'usage: dart tool/unit_status_ci.dart '
-    '(pin --picked=<id> | check --file-shard=i/n --suite-timings=F --table=L | '
+    '(resolve --picked=<id> | check --file-shard=i/n --suite-timings=F --table=L | '
     'post --file-shard=i/n --suite-timings=F --table=L --digest=D | '
     'gate --workflow=main.yml | partition --total=n [--suite-timings=F]) [--read-only]';
 
@@ -64,8 +60,8 @@ Future<void> main(List<String> args) async {
   }
   final bool readOnly = flags.contains('read-only');
   switch (command) {
-    case 'pin':
-      await _pin(o['picked'] ?? '', readOnly: readOnly);
+    case 'resolve':
+      await _resolve(o['picked'] ?? '', readOnly: readOnly);
     case 'check':
       await _check(o, readOnly: readOnly);
     case 'post':
@@ -108,7 +104,7 @@ Future<void> main(List<String> args) async {
   return (digest: partitionDigest(p.shards), shards: p.shards);
 }
 
-Future<void> _pin(String picked, {required bool readOnly}) async {
+Future<void> _resolve(String picked, {required bool readOnly}) async {
   final String pickedLabel = tableLabel(picked);
   if (readOnly) {
     stdout.writeln(
@@ -122,14 +118,7 @@ Future<void> _pin(String picked, {required bool readOnly}) async {
   }
   final String repo = _env('GITHUB_REPOSITORY');
   final String sha = _env('HEAD_SHA');
-  String? label = pinnedTable(await _statuses(repo, sha));
-  if (label == null) {
-    await _gh(
-      tablePinCommand(repo: repo, sha: sha, table: pickedLabel, by: 'hosted'),
-    );
-    // Re-read: a side that pinned first (the local gate) wins.
-    label = pinnedTable(await _statuses(repo, sha)) ?? pickedLabel;
-  }
+  final String label = pinnedTable(await _statuses(repo, sha)) ?? pickedLabel;
   stdout.writeln(
     'Units of $sha: table $label'
     '${label == pickedLabel ? '' : ' (pinned earlier; the newest pick was $pickedLabel)'}',
@@ -193,6 +182,12 @@ Future<void> _post(Map<String, String> o) async {
   }
   final String repo = _env('GITHUB_REPOSITORY');
   final String sha = _env('HEAD_SHA');
+  // Only successful shard zero remembers the table for later runs.
+  if (shard.index == 0 && pinnedTable(await _statuses(repo, sha)) == null) {
+    await _gh(
+      tablePinCommand(repo: repo, sha: sha, table: table, by: 'hosted'),
+    );
+  }
   await _gh(
     unitStatusCommand(
       repo: repo,

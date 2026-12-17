@@ -714,8 +714,8 @@ for cmd in (
       }
 
       // 跑守卫的那个 job：无条件、失败即红、跑的就是那份实现。
-      final int start = yml.indexOf('\n  no-shallow-fetch:\n', jobs);
-      expect(start, greaterThan(0), reason: '缺 no-shallow-fetch job');
+      final int start = yml.indexOf('\n  no-old-history:\n', jobs);
+      expect(start, greaterThan(0), reason: '缺 no-old-history job');
       final Match? next = RegExp(
         r'\n  [\w-]+:\n',
       ).firstMatch(yml.substring(start + 1));
@@ -730,19 +730,35 @@ for cmd in (
       ]) {
         expect(job, isNot(contains(escape)), reason: 'job 里不许有 $escape');
       }
-      // 条件按解析结果看：每步都要显式写状态函数（ci_step_independence 规则 1），
-      // `success()` 只管 job 内先后、不挑场景；job 级 if 与步骤的选择条件都不许有。
+      // 共用检出。历史、密钥和浅克隆检查互不依赖，后面的账本步骤可按变更选跑。
       final CiJob parsed = parseCiWorkflow(
         'history-guard.yml',
         yml,
-      ).jobs.singleWhere((CiJob j) => j.id == 'no-shallow-fetch');
-      expect(parsed.condition, isNull, reason: 'job 级不许有 if');
-      for (final CiStep step in parsed.sequence) {
-        expect(
-          step.selection,
-          isNull,
-          reason: '「${step.name}」的 if 带了选择条件（${step.condition}）',
-        );
+      ).jobs.single;
+      expect(parsed.id, 'no-old-history');
+      expect(parsed.condition, isNull);
+      expect(RegExp('uses: actions/checkout@').allMatches(job), hasLength(1));
+      expect(job, contains('fetch-depth: 0'));
+      expect(job, contains('persist-credentials: false'));
+      expect(parsed.sequence.first.id, 'history_checkout');
+      expect(parsed.sequence.first.condition, isNull);
+      final CiStep sdk = parsed.sequence.singleWhere(
+        (CiStep step) => step.id == 'shallow_sdk',
+      );
+      expect(sdk.uses, startsWith('dart-lang/setup-dart@'));
+      expect(
+        sdk.condition,
+        contains("!cancelled() && steps.history_checkout.outcome == 'success'"),
+      );
+      final CiStep guard = parsed.sequence.singleWhere(
+        (CiStep step) => step.script.join('').trim() == 'dart $guardSource',
+      );
+      expect(
+        guard.condition,
+        contains("!cancelled() && steps.shallow_sdk.outcome == 'success'"),
+      );
+      for (final CiStep step in <CiStep>[sdk, guard]) {
+        expect(step.selection, isNull, reason: step.name);
       }
     });
 

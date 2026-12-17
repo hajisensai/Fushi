@@ -1585,6 +1585,11 @@ class NativePlayer extends PlatformPlayer {
   ///
   /// Shares the listener table with [observeProperty]; [unobserveProperty] removes
   /// either kind.
+  ///
+  /// Fushi patch (BUG-6223): listeners of both kinds run one at a time in event
+  /// order, off the event loop, so a listener may await [getPropertyAsync],
+  /// [setProperty] or [command]; a slow listener only delays later listener
+  /// calls of this player.
   Future<void> observePropertyChanges(
     String property,
     Future<void> Function(String) listener, {
@@ -1680,6 +1685,12 @@ class NativePlayer extends PlatformPlayer {
       final prop = event.ref.data.cast<generated.mpv_event_property>();
       if (prop.ref.name.cast<Utf8>().toDartString() == 'idle-active' &&
           prop.ref.format == generated.mpv_format.MPV_FORMAT_FLAG) {
+        // Fushi patch (BUG-6223): the only await on the event loop. [future]
+        // is [_create]: by the time `idle-active` can be observed it has
+        // received every reply it waits for, and what remains (registering the
+        // hooks on a helper isolate, [NativeReferenceHolder]) never waits for
+        // this loop or for user code. Holding the loop here keeps the events
+        // that follow from being dropped as "before initialization".
         await future;
         // The [Player] has entered the idle state; initialization is complete.
         if (!completer.isCompleted) {
@@ -1943,20 +1954,8 @@ class NativePlayer extends PlatformPlayer {
             state.playlist.index < state.playlist.medias.length) {
           final uri = state.playlist.medias[state.playlist.index].uri;
           if (FallbackBitrateHandler.supported(uri)) {
-            if (!audioBitrateCache.containsKey(Media.normalizeURI(uri))) {
-              audioBitrateCache[uri] =
-                  await FallbackBitrateHandler.calculateBitrate(
-                uri,
-                duration,
-              );
-            }
-            final bitrate = audioBitrateCache[uri];
-            if (bitrate != null) {
-              state = state.copyWith(audioBitrate: bitrate);
-              if (!audioBitrateController.isClosed) {
-                audioBitrateController.add(bitrate);
-              }
-            }
+            // Fushi patch (BUG-6223): file I/O, never awaited on the loop.
+            _resolveFallbackBitrate(uri, duration);
           }
         }
       }
@@ -2421,33 +2420,23 @@ class NativePlayer extends PlatformPlayer {
           final name = prop.ref.name.cast<Utf8>().toDartString();
           final fn = observed[name];
           if (fn != null && !_valueObserved.contains(name) && !disposed) {
-            final read = _queuePropertyRead(name);
-            _observerChain = _observerChain.then((_) async {
-              final value = await read;
-              if (value == null || disposed || !identical(observed[name], fn)) {
-                return;
-              }
-              try {
-                await fn.call(value);
-              } catch (exception, stacktrace) {
-                print(exception);
-                print(stacktrace);
-              }
-            });
+            _enqueueObserverCall(name, fn, _queuePropertyRead(name));
           }
         } else if (prop.ref.format == generated.mpv_format.MPV_FORMAT_STRING) {
           // Fushi patch (BUG-3315): value-compared observation from
           // [observePropertyChanges]; the string arrives with the event, no
-          // synchronous property read.
-          final fn = observed[prop.ref.name.cast<Utf8>().toDartString()];
+          // synchronous property read. It is copied now (the event is only
+          // valid until the loop fetches the next one) and the listener runs
+          // on the observer chain, never on the event loop (BUG-6223).
+          final name = prop.ref.name.cast<Utf8>().toDartString();
+          final fn = observed[name];
           final data = prop.ref.data.cast<Pointer<Utf8>>();
           if (fn != null && data != nullptr && data.value != nullptr) {
-            try {
-              await fn.call(data.value.toDartString());
-            } catch (exception, stacktrace) {
-              print(exception);
-              print(stacktrace);
-            }
+            _enqueueObserverCall(
+              name,
+              fn,
+              Future<String?>.value(data.value.toDartString()),
+            );
           }
         }
       }
@@ -2969,9 +2958,80 @@ class NativePlayer extends PlatformPlayer {
   /// For these a `MPV_FORMAT_NONE` event only means "became unavailable".
   final Set<String> _valueObserved = <String>{};
 
-  /// Serializes [observeProperty] listener calls in event order now that their
-  /// value is read asynchronously, off the event loop (BUG-3507).
+  /// Serializes [observeProperty] / [observePropertyChanges] listener calls in
+  /// event order, off the event loop (BUG-3507, BUG-6223).
   Future<void> _observerChain = Future<void>.value();
+
+  /// Fushi patch (BUG-6223): queues one call of the observer [fn] for [name]
+  /// on [_observerChain]. The event loop never awaits a listener: it awaits
+  /// [_handler] before fetching the next event, so a listener that awaits an
+  /// async read, write or command (whose reply is a later event) would wait
+  /// for itself and every later event, hook and reply of this player would
+  /// stall forever. The chain keeps listener calls in event order; a listener
+  /// may await replies (they arrive on the free event loop), it only delays
+  /// later listener calls. A listener removed or replaced before its turn is
+  /// skipped, and nothing runs once the player is disposed. A failing read or
+  /// listener is reported and does not break the chain.
+  void _enqueueObserverCall(
+    String name,
+    Future<void> Function(String) fn,
+    Future<String?> value,
+  ) {
+    _observerChain = _observerChain.then((_) async {
+      try {
+        final text = await value;
+        if (text == null || disposed || !identical(observed[name], fn)) {
+          return;
+        }
+        await fn.call(text);
+      } catch (exception, stacktrace) {
+        print(exception);
+        print(stacktrace);
+      }
+    });
+  }
+
+  /// Fushi patch (BUG-6223): fallback bitrate computations in flight, by
+  /// [Media.normalizeURI] key.
+  final HashMap<String, Future<double>> _fallbackBitrateRequests =
+      HashMap<String, Future<double>>();
+
+  /// Fushi patch (BUG-6223): publishes the file-size based bitrate of the
+  /// current local [uri] once known. Upstream awaited
+  /// [FallbackBitrateHandler.calculateBitrate] (file I/O) inside [_handler], so
+  /// the event loop stopped for every `duration` event; and it looked the
+  /// cache up by [Media.normalizeURI] but stored by the raw uri, so the cache
+  /// never hit and the I/O ran again for every file. Now the computation runs
+  /// beside the loop, keyed by the normalized uri, and the result is
+  /// published only if that media is still the current one.
+  void _resolveFallbackBitrate(String uri, Duration duration) {
+    final key = Media.normalizeURI(uri);
+    final cached = audioBitrateCache[key];
+    if (cached != null) {
+      _publishFallbackBitrate(key, cached);
+      return;
+    }
+    if (_fallbackBitrateRequests.containsKey(key)) return;
+    final request = FallbackBitrateHandler.calculateBitrate(uri, duration);
+    _fallbackBitrateRequests[key] = request;
+    request.then((bitrate) {
+      _fallbackBitrateRequests.remove(key);
+      audioBitrateCache[key] = bitrate;
+      _publishFallbackBitrate(key, bitrate);
+    });
+  }
+
+  void _publishFallbackBitrate(String key, double bitrate) {
+    if (disposed) return;
+    final index = state.playlist.index;
+    final medias = state.playlist.medias;
+    if (index < 0 || index >= medias.length) return;
+    if (Media.normalizeURI(medias[index].uri) != key) return;
+    state = state.copyWith(audioBitrate: bitrate);
+    if (!audioBitrateController.isClosed) {
+      audioBitrateController.add(bitrate);
+    }
+  }
 
   /// Serializes `on_load` / `on_unload` hook processing, which runs off the
   /// event loop so it can await async replies (BUG-3507).

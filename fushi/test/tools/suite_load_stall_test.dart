@@ -247,9 +247,13 @@ void main() {
   group('停滞 = 没有事件、并且进程树不用 CPU', () {
     late Duration cpu;
     late List<List<String>> cuts;
-    SuiteLoadGuard guard({Duration? Function()? cpuTime}) {
+    SuiteLoadGuard guard({
+      Duration? Function()? cpuTime,
+      bool recover = false,
+    }) {
       final SuiteLoadGuard g = SuiteLoadGuard(
         watch: watch(),
+        recoverFailedLoads: recover,
         // 不靠定时器：每一眼由测试自己看。
         every: const Duration(days: 1),
         onStall: cuts.add,
@@ -263,6 +267,74 @@ void main() {
     setUp(() {
       cpu = Duration.zero;
       cuts = <List<String>>[];
+    });
+
+    String loaderError(int id) => jsonEncode(<String, Object?>{
+      'type': 'error',
+      'testID': id,
+      'isFailure': false,
+      'error': 'broken channel',
+    });
+
+    test('加载已报错，其他用例都完成后才从完整的空闲窗口回收', () {
+      final SuiteLoadGuard g = guard(cpuTime: () => cpu, recover: true);
+      g.watch.addLine(loaderError(2));
+      g.watch.addLine(_start(7, 0, '(tearDownAll)'));
+      clock = clock.add(kSuiteLoadWorkWindow);
+      g.check();
+      expect(cuts, isEmpty);
+      clock = clock.add(const Duration(seconds: 1));
+      g.watch.addLine(_done(7, hidden: true));
+      clock = clock.add(kSuiteLoadWorkWindow - const Duration(seconds: 1));
+      g.check();
+      expect(cuts, isEmpty);
+      clock = clock.add(kSuiteLoadWorkWindow);
+      g.check();
+      g.check();
+      expect(g.stalledAfter, kSuiteLoadWorkWindow);
+      expect(cuts, <List<String>>[
+        <String>['test/b_test.dart'],
+      ]);
+    });
+
+    test('正常加载、另有加载、断言失败、收到 done 或未启用恢复时不提前结束', () {
+      for (final String? line in <String?>[
+        null,
+        _start(8, 3, 'loading test/c.dart'),
+        _error(2),
+        '{"type":"done","success":false}',
+        _done(2, hidden: true),
+      ]) {
+        final SuiteLoadGuard g = guard(cpuTime: () => cpu, recover: true);
+        if (line != null && line != _error(2)) g.watch.addLine(loaderError(2));
+        if (line != null) g.watch.addLine(line);
+        clock = clock.add(kSuiteLoadWorkWindow);
+        g.check();
+        expect(cuts, isEmpty, reason: line);
+      }
+      final SuiteLoadGuard ordinary = guard(cpuTime: () => cpu);
+      ordinary.watch.addLine(loaderError(2));
+      clock = clock.add(kSuiteLoadWorkWindow);
+      ordinary.check();
+      expect(cuts, isEmpty);
+    });
+
+    test('报错后 CPU 活跃或读数中断不算完整空闲窗口', () {
+      Duration? sample = Duration.zero;
+      final SuiteLoadGuard g = guard(cpuTime: () => sample, recover: true);
+      g.watch.addLine(loaderError(2));
+      clock = clock.add(kSuiteLoadWorkWindow);
+      sample = kSuiteLoadWorkCpu;
+      g.check();
+      sample = null;
+      clock = clock.add(kSuiteLoadWorkWindow);
+      g.check();
+      sample = kSuiteLoadWorkCpu;
+      g.check();
+      expect(cuts, isEmpty);
+      clock = clock.add(kSuiteLoadWorkWindow);
+      g.check();
+      expect(cuts, hasLength(1));
     });
 
     test('一直在用 CPU：再久没事件也不掐', () {

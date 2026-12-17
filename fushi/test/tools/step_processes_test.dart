@@ -19,6 +19,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fake_async/fake_async.dart';
+import 'package:fushi_engine/platform/desktop/windows_process_query.dart';
 import 'package:test/test.dart';
 
 import '../../tool/sched/sched_local_runner.dart';
@@ -31,17 +32,20 @@ import '../../tool/test_flow/step_processes_windows.dart'
         debugStepResourcesHeld;
 import '../helpers/real_until.dart';
 
+// tasklist and Get-CimInstance can both return Access denied on Windows
+// workers. A failed observation must never count as a successful cleanup.
+List<WindowsProcessEntry> _snapshot() {
+  final List<WindowsProcessEntry> entries = enumerateWindowsProcesses();
+  if (!entries.any((WindowsProcessEntry entry) => entry.pid == pid)) {
+    throw StateError('Process snapshot did not include the test process');
+  }
+  return entries;
+}
+
 /// Whether [pid] is a live process (a zombie is not).
 bool _alive(int pid) {
   if (Platform.isWindows) {
-    final ProcessResult r = Process.runSync('tasklist', <String>[
-      '/FI',
-      'PID eq $pid',
-      '/NH',
-      '/FO',
-      'CSV',
-    ]);
-    return '${r.stdout}'.contains('"$pid"');
+    return _snapshot().any((WindowsProcessEntry entry) => entry.pid == pid);
   }
   final ProcessResult r = Process.runSync('ps', <String>[
     '-o',
@@ -75,19 +79,10 @@ List<int> _groupMembers(int pgid) {
 /// The processes whose parent is [parent] (Windows; recorded at their
 /// creation, so also after [parent] exited): what a step's process started,
 /// found by its pid alone.
-List<int> _childrenOf(int parent) {
-  final ProcessResult r = Process.runSync('powershell', <String>[
-    '-NoProfile',
-    '-NonInteractive',
-    '-Command',
-    "(Get-CimInstance Win32_Process -Filter 'ParentProcessId=$parent')"
-        '.ProcessId',
-  ]);
-  return <int>[
-    for (final String l in const LineSplitter().convert('${r.stdout}'))
-      if (int.tryParse(l.trim()) case final int child) child,
-  ];
-}
+List<int> _childrenOf(int parent) => <int>[
+  for (final WindowsProcessEntry entry in _snapshot())
+    if (entry.parentPid == parent) entry.pid,
+];
 
 /// The pid [p] prints on a line of its own first.
 Future<int> _firstPid(Process p) async => int.parse(

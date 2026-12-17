@@ -45,10 +45,10 @@ void main() {
   });
 
   // `ColorScheme.fromImageProvider` 是 Flutter 框架自带的同一套量化 + Score，在 UI isolate
-  // 上同步跑，透明 / 灰阶图落到谷歌蓝。存量四处的口径（要不要并到 Rust 取色、灰阶封面
-  // 从蓝变灰）待拍板，这里只许减不许增：新代码取封面色用 `extractImageProviderSeedArgb`
-  // / `coverColorSchemeCache`。
-  test('ColorScheme.fromImageProvider call sites only shrink', () {
+  // 上同步跑，透明 / 灰阶图落到谷歌蓝。存量四处已并到 Rust 取色（拍板台
+  // pr5177b-ask1-ask1），这里守住不再出现：取封面配色用 `coverColorSchemeCache`，
+  // 只要种子色用 `extractImageProviderSeedArgb`。
+  test('no ColorScheme.fromImageProvider in app or package code', () {
     final RegExp fromImageProvider = RegExp(
       r'(?<![A-Za-z0-9_])ColorScheme\s*\.\s*fromImageProvider\(',
     );
@@ -58,15 +58,16 @@ void main() {
       ),
       isTrue,
     );
-    final Set<String> users = <String>{
+    final List<String> users = <String>[
       for (final SourceFile file in files)
         if (fromImageProvider.hasMatch(file.masked)) file.path,
-    };
-    expect(users, <String>{
-      'lib/src/media/audiobook/lyrics_player/lyrics_player_overlay.dart',
-      'lib/src/pages/implementations/discovery/discovery_source_block.dart',
-      'lib/src/pages/implementations/music/music_lyrics_page.dart',
-      'lib/src/pages/implementations/video_remote/video_remote_scaffold.dart',
-    }, reason: '新增的改用 extractImageProviderSeedArgb；删掉一处就同步删这里的一行');
+    ];
+    expect(
+      users,
+      isEmpty,
+      reason:
+          '封面配色走 coverColorSchemeCache（后台 isolate 跑 Rust 取色，透明像素不参与、'
+          '灰阶封面得灰配色），种子色走 extractImageProviderSeedArgb',
+    );
   });
 }

@@ -489,6 +489,31 @@ _untraceable = <String, Map<String, String>>{
 
 void main() {
   group('判据自校验（合成语料，与磁盘互不依赖）', () {
+    test('共享 helper 的语法位置按单元复用，路径仍按各入口的实参求值', () {
+      const String other = 'fushi/test/b_test.dart';
+      final Map<String, String> files = <String, String>{
+        _t: "import 'helpers/h.dart'; void main(){ scan('lib'); }",
+        other: "import 'helpers/h.dart'; void main(){ scan('../native/x'); }",
+        _h: "import 'dart:io'; void scan(String root){ Directory(root).listSync(); }",
+      };
+      final Map<String, CompilationUnit?> parsed = <String, CompilationUnit?>{};
+      List<String?> roots(String entry) => <String?>[
+        for (final DirectoryScan scan in repoDirectoryScans(
+          entry,
+          read: (String p) => files[p],
+          isDir: _dirs.contains,
+          parsed: parsed,
+        ))
+          scan.root,
+      ];
+      expect(roots(_t), <String>['fushi/lib']);
+      expect(roots(other), <String>['native/x']);
+      expect(roots(_t), <String>['fushi/lib']);
+      files[_h] = 'void scan(String root) {}';
+      parsed.remove(_h);
+      expect(roots(_t), isEmpty);
+    });
+
     // 2026-12-05：非递归列 `native`（子目录 native/x 下没有直接文件），本守卫要求
     // `native/*/*`，tests_for_changes 守卫却因它匹配不到现存文件判成死声明，两边互相矛盾。
     // 现在死声明也按本守卫的探针判（scan_scope_check.dart 的 deadDeclarations）。

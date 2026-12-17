@@ -95,10 +95,11 @@ pending async request (reads with `''`, writes and `_command` with success,
 `commandWithResult` with `MPV_ERROR_UNINITIALIZED`) so no caller waits for a
 reply that will never come.
 
-The event loop is serial: it awaits `_handler` (and therefore observer and hook
-callbacks) before fetching the next event. Code running inside those callbacks
-must not await an async read, write or command, or it waits for a reply queued
-behind itself. Fushi's observers schedule their work with `unawaited`.
+The event loop is serial: it awaits `_handler` before fetching the next event
+(the event memory is valid only until then). `_handler` therefore never awaits
+an observer listener, a hook body or anything else that can wait for a later
+event; listeners run on `_observerChain` and hooks on `_hookChain`, so they may
+await async reads, writes and commands (BUG-6223 below).
 
 The event loop itself no longer takes the core lock either:
 
@@ -130,6 +131,47 @@ header and `Media.start` still reach mpv) and the source guard
 `fushi/test/media/video/video_mpv_ui_thread_native_calls_guard_test.dart`.
 Remove when upstream stops reading and writing properties synchronously on the
 caller's thread.
+
+## BUG-6223: the event loop never awaits listeners or file I/O
+
+`lib/src/player/native/player/real.dart`. `_handler` runs every
+`observePropertyChanges` (`MPV_FORMAT_STRING`) listener through the same
+ordered `_observerChain` (`_enqueueObserverCall`) that BUG-3507 introduced for
+`observeProperty`: the string is copied while the event is valid, the call is
+queued in event order, a listener unobserved or replaced before its turn is
+skipped, nothing runs after `dispose`, and a throwing read or listener is
+printed without breaking the chain. Upstream (and the BUG-3315 patch) awaited
+the listener on the event loop, so a listener awaiting `getPropertyAsync` /
+`setProperty` / `command` waited for a reply that only the blocked loop could
+fetch. That player then never processed another event: `on_load` hooks were
+never released, every `open` / write / read awaited forever, and with the
+static `NativePlayer.lock` held by the stuck `open` every other player's
+locked operations queued behind it. Fushi's music backend hit this after an
+automatic track change with exclusive output on (`current-ao` listener reading
+`aid`): playback stopped at 0:00 for good with nothing logged.
+
+The `duration` branch no longer awaits `FallbackBitrateHandler.calculateBitrate`
+(file I/O for local AAC / M4A / OGG / OPUS / FLAC files) either:
+`_resolveFallbackBitrate` runs it beside the loop and publishes the bitrate only
+while that media is still current. Upstream also looked the cache up by
+`Media.normalizeURI(uri)` but stored the raw uri, so the cache never hit; both
+sides use the normalized key now and one computation per key is in flight.
+
+The one remaining await in `_handler` is `await future` on `idle-active`:
+`_create` has received all its replies before it subscribes to `idle-active`
+and what remains (hook registration on a helper isolate,
+`NativeReferenceHolder`) never waits for the event loop or user code; holding
+the loop there keeps the following events from being dropped as
+pre-initialization (upstream behaviour).
+
+Regression tests: `fushi/test/third_party/media_kit_observer_listener_await_test.dart`
+(real libmpv; `FUSHI_TEST_LIBMPV` with its DLL directory on `PATH`: a listener
+awaiting `getPropertyAsync` completes and later events keep coming) and the
+source guard `fushi/test/third_party/media_kit_event_loop_never_waits_guard_test.dart`
+(`_handler` has no other await, `_callback` awaits only the handler, observer
+listeners are only called inside `_enqueueObserverCall`). Remove together with
+the BUG-3315 / BUG-3507 patches, or when upstream stops awaiting callbacks on
+its event loop.
 
 ## BUG-4730: libmpv callbacks are detached when the process starts exiting
 

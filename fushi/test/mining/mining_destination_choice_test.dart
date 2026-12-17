@@ -2,7 +2,7 @@
 //
 // 钉住四件事：
 // 1. 「选过没有」是显式三态，老设备存过的值读出来等价于「选过」、永远不问；
-// 2. 去向解析（[resolveMiningDestination] 经 [localMiningInputs]）只在「互联 client + 没选过」
+// 2. 去向解析（[resolveMiningDestination] 经 [localMiningInputs]）只在「本机 Anki + 互联 client + 没选过」
 //    时给出待选；
 // 3. 制卡链最外层的去向选择层：本机有 Anki 不问，没有才问，选了按新链落卡；没选成（问不了 /
 //    关掉了）不替用户选、也不丢卡——冻结成待发队列的「待定去向」（拍板台 pr5205b）；
@@ -309,14 +309,15 @@ void main() {
 
     test('链形状：只有本机制卡链在最外层套去向选择层', () {
       const ChoicePendingDestination pending = ChoicePendingDestination(
-        fallback: ReviewDestination(),
+        fallback: AnkiDestination(),
       );
-      expect(miningChainLayers(pending, MiningChainRole.local), <
-        MiningChainLayer
-      >[
-        ...miningChainLayers(const ReviewDestination(), MiningChainRole.local),
-        MiningChainLayer.destinationChoice,
-      ]);
+      expect(
+        miningChainLayers(pending, MiningChainRole.local),
+        <MiningChainLayer>[
+          ...miningChainLayers(const AnkiDestination(), MiningChainRole.local),
+          MiningChainLayer.destinationChoice,
+        ],
+      );
       for (final MiningChainRole role in <MiningChainRole>[
         MiningChainRole.host,
         MiningChainRole.remoteControl,
@@ -324,7 +325,7 @@ void main() {
       ]) {
         expect(
           miningChainLayers(pending, role),
-          miningChainLayers(const ReviewDestination(), role),
+          miningChainLayers(const AnkiDestination(), role),
           reason: '$role',
         );
       }
@@ -677,8 +678,36 @@ void main() {
     for (final bool inWork in <bool>[false, true]) {
       final String scene = inWork ? '作品会话打开着' : '没有作品会话';
 
+      test('$scene，复习目标直接落复习层，不探测 Anki 或写设备选择', () async {
+        await app.setModuleEnabled(ModuleId.srs, true);
+        if (inWork) {
+          openBoundWork(SrsMiningTarget.srs);
+        } else {
+          await host.prefs.setSrsMiningTarget(SrsMiningTarget.srs);
+        }
+        chooser.asker = () async => fail('不应询问去向');
+        expect(app.miningDestination, const ReviewDestination());
+        final BaseAnkiRepository repo = container().read(
+          ankiRepositoryProvider,
+        );
+        expect(outermost(repo), SrsMiningAnkiRepository);
+        final MineOutcome outcome = await repo.mineEntry(
+          rawPayloadJson: jsonEncode(<String, Object?>{'expression': '猫'}),
+          context: _context,
+        );
+        expect(outcome.errorCode, AnkiErrorCode.srsNeedsMigration);
+        expect(backend.probes, 0);
+        expect(backend.mined, 0);
+        expect(forwarded, isEmpty);
+        expect(
+          host.prefs.miningDestinationChoice,
+          MiningDestinationChoiceState.unchosen,
+        );
+        expect(host.prefs.deviceMiningTarget, isNull);
+      });
+
       test('$scene，选「交给已配对设备」：这张卡转发给主机', () async {
-        if (inWork) openBoundWork(SrsMiningTarget.srs);
+        if (inWork) openBoundWork(SrsMiningTarget.anki);
         final (BaseAnkiRepository after, MineOutcome outcome) =
             await mineChoosing(container(), MiningDestinationOption.pairedHost);
         expect(outermost(after), PendingMiningAnkiRepository);
@@ -694,7 +723,7 @@ void main() {
       });
 
       test('$scene，选「本机 Anki」：这张卡进本机 Anki 链（待发队列在最外）', () async {
-        if (inWork) openBoundWork(SrsMiningTarget.srs);
+        if (inWork) openBoundWork(SrsMiningTarget.anki);
         final (BaseAnkiRepository after, MineOutcome outcome) =
             await mineChoosing(container(), MiningDestinationOption.localAnki);
         expect(outermost(after), PendingMiningAnkiRepository);
@@ -771,6 +800,33 @@ void main() {
         '/api/mine/forward',
       ]);
       expect(await store.count(), 0);
+    });
+
+    test('后台卡待补问时复习目标生效，启动不再问，队列经复习层重放', () async {
+      await usePendingQueueSandbox();
+      final ProviderContainer c = container();
+      final BaseAnkiRepository before = c.read(ankiRepositoryProvider);
+      await before.mineEntry(
+        rawPayloadJson: jsonEncode(<String, Object?>{'expression': '猫'}),
+        context: _context,
+      );
+      final PendingMineStore store = pendingQueueLayerOf(before)!.store;
+      expect(
+        host.prefs.miningDestinationChoice,
+        MiningDestinationChoiceState.promptDue,
+      );
+      final int probes = backend.probes;
+      await app.setModuleEnabled(ModuleId.srs, true);
+      await host.prefs.setSrsMiningTarget(SrsMiningTarget.srs);
+      chooser.asker = () async => fail('复习已生效，不应补问');
+      await chooser.promptIfDue(app, host.prefs);
+      final BaseAnkiRepository after = c.read(ankiRepositoryProvider);
+      expect(outermost(after), SrsMiningAnkiRepository);
+      await pendingQueueLayerOf(after)!.flush(chain: after);
+      expect(backend.probes, probes);
+      expect(backend.mined, 0);
+      expect(forwarded, isEmpty);
+      expect((await store.all()).single.lastError, isNotNull);
     });
 
     test('问不了后选「Fushi 复习」：冻结的卡经复习层重放，不发给本机 Anki；没落下的留着不丢', () async {

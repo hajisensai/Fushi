@@ -68,17 +68,28 @@ void main() {
   });
 
   group('去向选择（拍板台 pr5045a）', () {
-    test('没选过的互联 client：待选，fallback 是存着的挖词目标给出的本机去向', () {
-      expect(
-        resolve(
-          module: true,
-          target: SrsMiningTarget.srs,
-          forward: false,
-          choice: MiningDestinationChoiceState.unchosen,
-          pairedClient: true,
-        ),
-        const ChoicePendingDestination(fallback: ReviewDestination()),
-      );
+    test('配对设备优先转发或落本机复习，未选和待补问也不例外', () {
+      for (final MiningDestinationChoiceState choice
+          in MiningDestinationChoiceState.values) {
+        for (final bool forward in <bool>[false, true]) {
+          expect(
+            resolve(
+              module: true,
+              target: SrsMiningTarget.srs,
+              forward: forward,
+              choice: choice,
+              pairedClient: true,
+            ),
+            forward
+                ? const PairedHostDestination(reviewsInFushi: true)
+                : const ReviewDestination(),
+            reason: 'choice=$choice forward=$forward',
+          );
+        }
+      }
+    });
+
+    test('复习模块关闭时仍走本机 Anki 的待选路径', () {
       expect(
         resolve(
           module: false,
@@ -142,12 +153,7 @@ void main() {
       );
     });
 
-    test('待选的 getter 跟 fallback 走', () {
-      const ChoicePendingDestination review = ChoicePendingDestination(
-        fallback: ReviewDestination(),
-      );
-      expect(review.landsInLocalReview, isTrue);
-      expect(review.reviewsInFushi, isTrue);
+    test('待选只可能落本机 Anki', () {
       const ChoicePendingDestination anki = ChoicePendingDestination(
         fallback: AnkiDestination(),
       );

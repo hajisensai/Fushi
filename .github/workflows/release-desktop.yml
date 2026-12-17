@@ -642,6 +642,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_p2p -> target
+          cache-bin: 'false'
           key: fushi-p2p-windows-x64
       - name: Build fushi_p2p DLL
         if: ${{ !cancelled() && steps.p2p_rust.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}
@@ -685,6 +686,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_fsrs -> target
+          cache-bin: 'false'
           key: fushi-fsrs-windows-x64
       - name: Build fushi_fsrs DLL
         if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' }}
@@ -716,6 +718,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_web_core -> target
+          cache-bin: 'false'
           key: fushi-web-core-windows-x64
       - name: Build fushi_web_core DLL
         if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' }}
@@ -736,6 +739,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_compute -> target
+          cache-bin: 'false'
           key: fushi-compute-windows-x64
       - name: Build fushi_compute DLL
         if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' }}
@@ -755,6 +759,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_rwkv -> target
+          cache-bin: 'false'
           key: fushi-rwkv-windows-x64
       - name: Build fushi_rwkv DLL
         if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' }}
@@ -2039,6 +2044,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_p2p -> target
+          cache-bin: 'false'
           key: fushi-p2p-macos
       - name: Build fushi_p2p (macOS arm64 dylib)
         if: ${{ !cancelled() && steps.p2p_store.outcome == 'success' && (steps.p2p_rust.outcome == 'success' || steps.p2p_store.outputs.hit == 'true') }}
@@ -2084,6 +2090,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_fsrs -> target
+          cache-bin: 'false'
           key: fushi-fsrs-macos
       - name: Build fushi_fsrs (macOS arm64 dylib)
         if: ${{ !cancelled() && steps.fsrs_rust.outcome == 'success' }}
@@ -2116,6 +2123,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_web_core -> target
+          cache-bin: 'false'
           key: fushi-web-core-macos
       - name: Build fushi_web_core (macOS arm64 dylib)
         if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' }}
@@ -2138,6 +2146,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_compute -> target
+          cache-bin: 'false'
           key: fushi-compute-macos
       - name: Build fushi_compute (macOS arm64 dylib)
         if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' }}
@@ -2159,6 +2168,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_rwkv -> target
+          cache-bin: 'false'
           key: fushi-rwkv-macos
       - name: Build fushi_rwkv (macOS arm64 dylib)
         if: ${{ !cancelled() && steps.web_core_rust.outcome == 'success' }}

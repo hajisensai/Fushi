@@ -102,7 +102,7 @@ void main() {
     expect(voiceId(_threeBody), 'unsloth-tw');
     expect(
       voiceId(const TtsMediaVoiceScope(bookKey: 'other-zh', language: 'zh')),
-      'unsloth-jp',
+      'builtin_edge:zh',
     );
   });
 
@@ -117,7 +117,7 @@ void main() {
       const TtsVoiceQuickSwitchChoice.useDefault(),
       scope: _zh4,
     );
-    expect(voiceId(_zh1), 'unsloth-jp');
+    expect(voiceId(_zh1), 'builtin_edge:zh-Hant');
     expect(services.store.loadMediaVoices().isEmpty, isTrue);
   });
 
@@ -144,8 +144,8 @@ void main() {
           },
         ),
       );
-      expect(voiceId(_threeBody), 'unsloth-jp');
-      expect(voiceId(_zh1), 'unsloth-jp');
+      expect(voiceId(_threeBody), 'builtin_edge:zh');
+      expect(voiceId(_zh1), 'builtin_edge:zh-Hant');
       expect(services.voiceForMedia(_zh1)!.source, TtsVoiceSource.defaultVoice);
     },
   );

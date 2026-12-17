@@ -11,7 +11,7 @@ Native inputs are not here: the workflow's `native_route server linux` derives t
 native/crates.json and names.sh (`tool/native_crates.py route-regex`), the single source for every
 platform's native gate.
 
-Output: `packages/(a|b|...)/` (an ERE alternation fragment, no anchors).
+Output: an ERE fragment for the anchored server package route.
 Usage: server_path_filter.py [repo-root]
 """
 import re
@@ -63,8 +63,20 @@ def server_packages() -> list[str]:
     return sorted(seen)
 
 
+def server_filter() -> str:
+    # grep -E has no negative lookahead. Accept every package path except
+    # the literal prefix "test/", including short names and testdata/.
+    # Native binding packages keep their full routes from native_route.
+    outside_tests = r"([^t]|t($|[^e])|te($|[^s])|tes($|[^t])|test($|[^/]))"
+    packages = "|".join(re.escape(name) for name in server_packages())
+    # The bundled dictionary smoke runs this suite. The routing guard checks
+    # the actual Linux test commands and the suite's relative imports.
+    smoke = r"packages/fushi_server/test/dictionary_host_test\.dart$"
+    return f"packages/({packages})/{outside_tests}|{smoke}"
+
+
 def main() -> None:
-    print(f"packages/({'|'.join(server_packages())})/")
+    print(server_filter())
 
 
 if __name__ == '__main__':

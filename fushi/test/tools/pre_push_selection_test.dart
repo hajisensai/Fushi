@@ -54,6 +54,75 @@ void main() {
     },
   );
 
+  group('Linux affected tests with whole-tree guards', () {
+    final List<String> files = List<String>.generate(
+      141,
+      (i) => 'test/t${i}_test.dart',
+    );
+    List<AppTestRun> plan({
+      bool linux = true,
+      bool ci = true,
+      int jobs = 4,
+      int maxFiles = 400,
+      Set<int> heavy = const <int>{22, 28, 29, 69, 74},
+      Set<int> missing = const <int>{},
+    }) => planAppTestRuns(
+      files,
+      linux: linux,
+      appTestsOnly: ci,
+      maxFiles: maxFiles,
+      concurrency: jobs,
+      testSources: <String, String>{
+        for (int i = 0; i < files.length; i++)
+          if (!missing.contains(i))
+            'fushi/${files[i]}': heavy.contains(i)
+                ? "@Tags(<String>['mem-heavy'])\nlibrary;\nvoid main() {}"
+                : '// mem-heavy in a comment\nvoid main() {}',
+      },
+    );
+
+    test('cover every target once and free each heavy tester', () {
+      final List<AppTestRun> runs = plan();
+      expect(runs.map((r) => r.files.length), <int>[136, 5]);
+      expect(runs.map((r) => r.concurrency), <int>[2, 1]);
+      expect(runs.last.files, <String>[
+        for (final i in <int>[22, 28, 29, 69, 74]) files[i],
+      ]);
+      expect(runs.expand((r) => r.files), unorderedEquals(files));
+      for (final run in runs) {
+        expect(run.args, <String>['--exclude-tags', 'golden']);
+      }
+      expect(plan(jobs: 1).every((r) => r.concurrency == 1), isTrue);
+    });
+
+    test('unchanged outside Linux CI and without clusters', () {
+      for (final run in plan(linux: false)) {
+        expect(run.concurrency, 4);
+      }
+      expect(plan(ci: false).single.concurrency, 4);
+      expect(
+        plan(heavy: const <int>{0}).single.args,
+        contains('--experimental-faster-testing'),
+      );
+      expect(plan(heavy: const <int>{}).single.files, files);
+    });
+
+    test('missing sources are isolated, chunks stay bounded and nonempty', () {
+      final runs = plan(
+        heavy: const <int>{},
+        missing: const <int>{0, 1},
+        maxFiles: 2,
+      );
+      expect(runs.first.files, files.take(2));
+      expect(runs.first.concurrency, 1);
+      expect(
+        runs.every((r) => r.files.isNotEmpty && r.files.length <= 2),
+        isTrue,
+      );
+      expect(runs.expand((r) => r.files), unorderedEquals(files));
+    });
+  });
+
   group('importKeysForChange', () {
     const Map<String, String> names = <String, String>{
       'fushi_core': 'fushi_core',

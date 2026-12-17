@@ -147,7 +147,7 @@
   "gal_line_tts_voice_by_game": "ตามเกม",
   "gal_line_tts_voice_by_language": "ตามภาษา",
   "gal_line_tts_voice_follow": "เหมือนเสียงอ่านออกเสียง",
-  "gal_line_tts_voice_follow_hint": "ใช้เสียงที่เลือกอยู่ใน เสียงอ่านออกเสียง",
+  "gal_line_tts_voice_follow_language_hint": "Use the voice selected in Read-aloud voices; if it can't read the game's language, switch to a voice for that language",
   "gal_line_tts_voice_game_missing": "เกมถูกลบออกจากคลังแล้ว",
   "gal_line_tts_voice_no_games": "ไม่มีเกมในคลังให้เพิ่มอีกแล้ว",
   "gal_line_tts_voice_overrides": "เสียงตามภาษาหรือเกม",

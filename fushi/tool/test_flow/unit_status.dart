@@ -20,11 +20,10 @@
 /// * The digest is over the partition itself (every shard's file list), so a
 ///   unit greened under another timing table, shard count or test tree can
 ///   never count for this one.
-/// * Both sides must partition by the same timing table. The first side to
-///   need it pins the table in [kUnitTableContext] ([tablePinCommand]); a
-///   later side adopts the oldest pin ([pinnedTable]). Two sides racing to pin
-///   both re-read after writing and converge on the oldest; if they still
-///   diverge, their digests differ and they just do not share (never mix).
+/// * Both sides must partition by the same timing table. Hosted plan reads
+///   the oldest pin ([pinnedTable]) once for all shards. The local gate
+///   pins before running; hosted shard zero only pins after success. If
+///   they race and choose differently, only matching digests can share.
 ///
 /// Trust: only the existing trusted writers post statuses (main.yml's
 /// GITHUB_TOKEN on same-repository runs; `gh` of a user with push rights

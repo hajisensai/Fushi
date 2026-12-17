@@ -125,9 +125,13 @@
 
 /* ── 开关（设置页 .switch input + 工具栏菜单 .hp-toggle 里的假开关）：两套风格同一结构，形状全取
    token。玻璃：胶囊槽 + 带投影的白色水滴拇指；M3E：描边槽 + 小拇指，选中时拇指长大成满高圆、
-   按下时再大一圈（MD3 开关），弹簧过渡。 ── */
+   按下时再大一圈（MD3 开关），弹簧过渡。
+   开关自给自足：span.switch 自己是 inline-block 定尺寸盒，透明 input 铺满整个开关当命中区，
+   所以放在 table 单元格 / 普通行内、外面没有 label.switch-row 包着也能显示、能点。 ── */
 :root .switch {
   position: relative;
+  display: inline-block;
+  vertical-align: middle;
   flex: 0 0 auto;
   width: 46px;
   height: 28px;
@@ -135,11 +139,16 @@
 
 :root .switch input {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
   margin: 0;
   opacity: 0;
+  cursor: pointer;
 }
+
+:root .switch input:disabled { cursor: default; }
 
 :root .switch > span {
   position: absolute;

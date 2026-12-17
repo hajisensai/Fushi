@@ -147,7 +147,7 @@
   "gal_line_tts_voice_by_game": "Theo trò chơi",
   "gal_line_tts_voice_by_language": "Theo ngôn ngữ",
   "gal_line_tts_voice_follow": "Giống giọng đọc to",
-  "gal_line_tts_voice_follow_hint": "Dùng giọng đang chọn trong Giọng đọc",
+  "gal_line_tts_voice_follow_language_hint": "Use the voice selected in Read-aloud voices; if it can't read the game's language, switch to a voice for that language",
   "gal_line_tts_voice_game_missing": "Trò chơi đã bị xóa khỏi thư viện",
   "gal_line_tts_voice_no_games": "Không còn trò chơi nào trong thư viện để thêm",
   "gal_line_tts_voice_overrides": "Giọng theo ngôn ngữ hoặc trò chơi",

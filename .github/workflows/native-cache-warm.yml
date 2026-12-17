@@ -46,6 +46,7 @@ on:
       - '.github/actions/native-artifact-store/**'
       - '.github/actions/ensure-unzip/**'
       - '.github/actions/native-store-names/**'
+      - '.github/actions/jammy-gcc14/**'
       - '.github/scripts/verify_torrent_abi.sh'
       - '.github/workflows/native-cache-warm.yml'
       # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
@@ -99,7 +100,7 @@ jobs:
           echo "changed files:"; cat "$files"
           infra='^\.github/(actions/native-artifact-store/|actions/native-store-names/|workflows/native-cache-warm\.yml$)'
           anki='^(native/fushi_anki_sync/|\.github/actions/setup-fushi-anki-sync/)'
-          linux_only='^(native/fushi_torrent/|native/fushi_p2p/|\.github/scripts/verify_torrent_abi\.sh$)'
+          linux_only='^(\.github/actions/jammy-gcc14/|native/fushi_torrent/|native/fushi_p2p/|\.github/scripts/verify_torrent_abi\.sh$)'
           touched() { [ "$all" = true ] || grep -Eq "$1" "$files"; }
           if touched "$infra|$anki|$linux_only"; then linux=true; else linux=false; fi
           if touched "$infra|$anki"; then macos=true; else macos=false; fi
@@ -160,13 +161,10 @@ jobs:
           path: ${{ runner.temp }}/fushi-anki-sync-prebuilt
       - name: Install Linux build deps
         id: deps
-        if: ${{ success() && (steps.torrent_store.outputs.hit != 'true' || steps.p2p_store.outputs.hit != 'true' || steps.anki_sync_store.outputs.hit != 'true') }}
-        run: |
-          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
-          sudo apt-get update
-          sudo apt-get install -y \
-            ninja-build cmake pkg-config \
-            gcc-14 g++-14 libstdc++-14-dev
+        if: ${{ success() }}
+        uses: ./.github/actions/jammy-gcc14
+        with:
+          warm-only: ${{ steps.torrent_store.outputs.hit == 'true' && steps.p2p_store.outputs.hit == 'true' && steps.anki_sync_store.outputs.hit == 'true' }}
       # FFI 真调用测试（与 PR 门同一套）要 Dart；只在真要构建 torrent / p2p 时装。
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         id: flutter

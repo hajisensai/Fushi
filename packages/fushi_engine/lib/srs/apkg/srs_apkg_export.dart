@@ -359,9 +359,19 @@ class _Exporter {
       tree[c.deckId] == null ? store.defaultDeckId : c.deckId;
 
   /// 牌组的 Anki 预设 id（dconf / `DeckEntry.preset_id`）：不带预设时所有牌组共用 Anki 默认预设 1。
-  int _confIdOf(SrsDeckTree tree, String id) => options.withDeckConfigs
-      ? _ankiDeckId(tree[id] == null ? id : tree.paramsOwner(id).id)
-      : 1;
+  int _confIdOf(SrsDeckTree tree, String id) {
+    if (!options.withDeckConfigs) return 1;
+    final SrsDeckView? self = tree[id];
+    if (self == null) return _ankiDeckId(id);
+    final SrsDeckView owner = tree.paramsOwner(id);
+    // 记忆参数随父牌组，日上限与最大间隔各自独立。只有 Anki 能表示的三项
+    // 也相同时才能共享同一个预设，否则子牌组的限制会被父牌组替换。
+    final bool same =
+        self.newPerDay == owner.newPerDay &&
+        self.maxIntervalDays == owner.maxIntervalDays &&
+        srsAnkiReviewsPerDayOf(self) == srsAnkiReviewsPerDayOf(owner);
+    return _ankiDeckId(same ? owner.id : id);
+  }
 
   /// cards.ord / `CardEntry.template_idx`；模板已删的卡是 null（不进包）。
   static int? _ankiOrd(SrsNoteTypeView t, SrsCardCacheRow c) {
@@ -834,6 +844,13 @@ class _Exporter {
               <String, Object?>{
                 'name': tree.fullName(d),
                 'values': <String, Object?>{
+                  // 主上限仍为缺省时也要保留原值，否则回导会把 Anki 的合并上限
+                  // （或仅限分钟时的 9999）误当成主上限。
+                  if (tree[d]!.edits[SrsFieldKeys.deckLimits] == null)
+                    SrsFieldKeys.deckLimits: <String, int>{
+                      'new': tree[d]!.newPerDay,
+                      'review': tree[d]!.reviewsPerDay,
+                    },
                   for (final String k in srsFushiExtDeckKeys)
                     if (tree[d]!.edits[k] != null) k: tree[d]!.edits.value(k),
                 },
@@ -1201,7 +1218,9 @@ class _Exporter {
                 confId,
                 tree[ownerId],
                 d,
-                tree[ownerId]?.name ?? 'Default',
+                confId == _ankiDeckId(ownerId)
+                    ? tree[ownerId]?.name ?? 'Default'
+                    : name,
                 nowSecs,
               )
             : _dconfJson(confId, null, null, 'Default', nowSecs);
@@ -1235,14 +1254,14 @@ class _Exporter {
         'initialFactor': 2500,
         'ints': <int>[1, 4, 0],
         'order': 1,
-        'perDay': o?.newPerDay ?? 20,
+        'perDay': self?.newPerDay ?? 20,
       },
       'rev': <String, Object?>{
         'bury': false,
         'ease4': 1.3,
         'ivlFct': 1.0,
-        'maxIvl': o?.maxIntervalDays ?? 36500,
-        'perDay': srsAnkiReviewsPerDayOf(o),
+        'maxIvl': self?.maxIntervalDays ?? 36500,
+        'perDay': srsAnkiReviewsPerDayOf(self),
         'hardFactor': 1.2,
       },
       'lapse': <String, Object?>{

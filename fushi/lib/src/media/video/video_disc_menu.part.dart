@@ -395,10 +395,10 @@ extension VideoDiscMenuController on VideoPlayerController {
       await native.observePropertyChanges('disc-navigation-state-json', (
         String _,
       ) async {
-        // Never await here (BUG-3507): media_kit awaits this listener before it
-        // fetches the next mpv event, and the sample's async reads complete via
-        // later events — awaiting would deadlock the event loop. The sampler
-        // coalesces overlapping requests itself.
+        // Not awaited: listeners run one after another on the player's
+        // observer chain (media_kit patch, BUG-6223), so awaiting a whole
+        // sample here would hold back every later listener call of this
+        // player. The sampler coalesces overlapping requests itself.
         if (identical(_player, player) && isBlurayNavigationSession) {
           unawaited(_sampleDiscMenu(player, _loadToken));
         }

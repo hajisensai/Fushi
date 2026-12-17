@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' show pi;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
@@ -104,6 +105,67 @@ void main() {
       await tester.pump();
     }
   }
+
+  for (final bool forward in <bool>[true, false]) {
+    testWidgets('single sheet rolls wide and levels out (forward=$forward)', (
+      WidgetTester tester,
+    ) async {
+      final PageCurlController curl = controllerFor(_FakeHost(image));
+      addTearDown(curl.dispose);
+      unawaited(curl.turn(size: _size, forward: forward, mirror: !forward));
+      await settlePrepare(tester);
+      final Duration quarter = PageTurnAnimationSpeed.normal.curlDuration ~/ 4;
+      await tester.pump(quarter);
+      final PageCurlGeometry first = curl.geometry;
+      await tester.pump(quarter);
+      final PageCurlGeometry middle = curl.geometry;
+      await tester.pump(quarter);
+      final PageCurlGeometry last = curl.geometry;
+      final PageCurlGeometry open = forward ? first : last;
+      final PageCurlGeometry rolled = forward ? last : first;
+      expect(open.radius, lessThan(middle.radius));
+      expect(middle.radius, greaterThan(pageCurlRadiusFor(_size)));
+      expect(rolled.radius, greaterThan(middle.radius));
+      expect(rolled.point.dx, lessThan(open.point.dx));
+      double slope(PageCurlGeometry g) => (g.corner - g.point).direction.abs();
+      expect(slope(rolled), lessThan(slope(open)));
+      await settleAnimation(tester);
+      expect(curl.visible, isFalse);
+    });
+  }
+
+  test('shader renders paper, translucent ink and uncovered page', () async {
+    final ui.FragmentProgram? program = await loadPageCurlProgram();
+    final ui.FragmentShader shader = program!.fragmentShader();
+    addTearDown(shader.dispose);
+    final ui.PictureRecorder recorder = ui.PictureRecorder();
+    PageCurlPainter(
+      shader: shader,
+      sheet: image,
+      base: null,
+      back: null,
+      paperColor: const Color(0xFF000000),
+      geometry: PageCurlGeometry(
+        paper: Offset.zero & _size,
+        corner: const Offset(400, 800),
+        point: const Offset(120, 800),
+        mirror: false,
+        radius: pageCurlRadiusFor(_size),
+      ),
+    ).paint(Canvas(recorder), _size);
+    final ui.Picture frame = recorder.endRecording();
+    addTearDown(frame.dispose);
+    final ui.Image rendered = await frame.toImage(400, 800);
+    addTearDown(rendered.dispose);
+    final ByteData? bytes = await rendered.toByteData();
+    // 白字黑纸，水平卷页。沿同一扫描线依次经过正面、反透的纸背、下一页。
+    int channel(int x, int component) =>
+        bytes!.getUint8((400 * 400 + x) * 4 + component);
+    expect(channel(40, 0), 255);
+    expect(channel(145, 0), closeTo(255 * (1 - kPageCurlBackVeil), 2));
+    expect(channel(145, 3), 255);
+    expect(channel(395, 3), 0);
+  });
 
   group('pageCurlShouldCommit', () {
     test('commits past the fraction or on a fling, never backwards', () {

@@ -143,7 +143,8 @@ wp_use_sdk_entry "$DIST_CHECKOUT" || exit 2
 # warmed hooks are kept per dependency set.
 pub_key=$(git ls-files -s -- ':(glob)**/pubspec.yaml' ':(glob)**/pubspec.lock' \
   ci/patches ci/apply-patches.sh fushi/tool/patched_pub.dart \
-  fushi/tool/flutter_sdk_store.dart | git hash-object --stdin)
+  fushi/tool/flutter_sdk_store.dart fushi/tool/test_flow/flutter_sdk_paths.dart \
+  fushi/tool/test_flow/sha256_hex.dart | git hash-object --stdin)
 deps_changed=
 if [ "$(cat "$state/pub.key" 2>/dev/null || true)" != "$pub_key" ]; then
   phase "pub get" 300 1800

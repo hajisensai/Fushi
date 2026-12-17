@@ -1,6 +1,7 @@
 // Batch planning belongs to the pre-push command. The scheduler only needs
 // the process-tree utilities from pre_push_selection.dart. Keep this module
 // out of the daemon's source closure.
+import 'dist_plan.dart' show scanSuiteRequirement;
 import 'pre_push_selection.dart';
 
 /// Index quoted package references once per suite for both hub counting and
@@ -103,4 +104,57 @@ List<List<String>> appTestBatches(
       if (shared) '--experimental-faster-testing',
     ],
   );
+}
+
+typedef AppTestRun = ({List<String> files, int concurrency, List<String> args});
+
+/// Several whole-tree guards in one flutter_tester retain memory across
+/// suites even with concurrency 1. Keep ordinary batches on the existing
+/// fast path. For a cluster, use separate tester processes so the OS can
+/// reclaim each guard's heap before the next one starts.
+List<AppTestRun> planAppTestRuns(
+  List<String> files, {
+  required bool linux,
+  required bool appTestsOnly,
+  required int maxFiles,
+  required int concurrency,
+  required Map<String, String> testSources,
+}) {
+  final List<AppTestRun> runs = <AppTestRun>[];
+  void add(List<String> targets, int jobs, {required bool share}) {
+    if (targets.isEmpty) return;
+    final execution = appTestExecution(
+      linux: linux,
+      sharedKernel: share,
+      concurrency: jobs,
+      files: targets.length,
+    );
+    runs.add((
+      files: targets,
+      concurrency: execution.concurrency,
+      args: execution.args,
+    ));
+  }
+
+  for (final batch in appTestBatches(files, linux: linux, maxFiles: maxFiles)) {
+    if (linux && appTestsOnly) {
+      final List<String> light = <String>[];
+      final List<String> heavy = <String>[];
+      for (final path in batch) {
+        final String? source = testSources['fushi/$path'];
+        final bool isolate =
+            source == null || scanSuiteRequirement(source).memHeavy;
+        (isolate ? heavy : light).add(path);
+      }
+      if (heavy.length >= 2) {
+        // Leave room for the frontend and untagged analyzer tests. Never
+        // raise an explicitly lower concurrency or share the heavy VM.
+        add(light, concurrency > 2 ? 2 : concurrency, share: false);
+        add(heavy, 1, share: false);
+        continue;
+      }
+    }
+    add(batch, concurrency, share: appTestsOnly);
+  }
+  return runs;
 }
