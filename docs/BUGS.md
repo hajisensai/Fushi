@@ -44,20 +44,34 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5433 条。点号进各自文件。
+> 共 5510 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6243](bugs/BUG-6243-manga-shelf-sidecar-race.md) | ✅ | ✅ | 漫画自动刷新与保留下载移出书架并发写坏侧车 |
+| [BUG-6242](bugs/BUG-6242-irodori-v5-server-rejects-caption.md) | ✅ | ✅ | irodori-v5-server-rejects-caption |
+| [BUG-6241](bugs/BUG-6241-gen4-anonymous-card-trace.md) | ✅ | ✅ | 复习库迁移失败报告缺卡片调度和身份收敛证据 |
+| [BUG-6240](bugs/BUG-6240-remote-stream-interrupt-next-episode.md) | ✅ | ✅ | remote-stream-interrupt-next-episode |
+| [BUG-6239](bugs/BUG-6239-sched-release-export-empty-from-subdir.md) | ✅ | ✅ | sched-release-export-empty-from-subdir |
 | [BUG-6238](bugs/BUG-6238-ci-gate-process-gaps-20261217.md) | 🚧 | 🚧 | 合并门流程缺口（2026-12-17 合并批次登记） |
+| [BUG-6237](bugs/BUG-6237-main-old-pr-head-flutter-installer.md) | 🚧 | 🚧 | main.yml 给早于 setup-fushi-flutter 的 PR head 补装安装动作（过渡期兼容层，待清理） |
 | [BUG-6236](bugs/BUG-6236-download-host-policy-before-config.md) | ✅ | ✅ | download-host-policy-before-config |
 | [BUG-6235](bugs/BUG-6235-ios-hdr-video-dark.md) | ✅ | ✅ | iOS 播 HDR 视频比系统播放器暗一截 |
+| [BUG-6234](bugs/BUG-6234-srs-multi-cap-minutes-display.md) | ✅ | ✅ | 多条每日复习上限并存时到期一格误显示剩余分钟 |
 | [BUG-6233](bugs/BUG-6233-audiobook-exact-cursor.md) | ✅ | ✅ | 有声书连续原文匹配把下一句的短词定位到上一句尾部 |
 | [BUG-6232](bugs/BUG-6232-desktop-wheel-dead-all-pages.md) | 🚧 | 🚧 | 桌面端滚轮在所有页面失效（拖滚动条正常） |
 | [BUG-6231](bugs/BUG-6231-yt-rqh-head-probe-403.md) | ✅ | ✅ | yt-rqh-head-probe-403 |
 | [BUG-6230](bugs/BUG-6230-ext-storage-write-fail-silent.md) | ✅ | ✅ | ext-storage-write-fail-silent |
 | [BUG-6229](bugs/BUG-6229-review-before-anki.md) | ✅ | ✅ | 已使用 Fushi 复习的配对设备仍被询问新卡去向 |
+| [BUG-6228](bugs/BUG-6228-itest-debug-open-popup-never-mounts-android.md) | ✅ | ✅ | itest-debug-open-popup-never-mounts-android |
+| [BUG-6227](bugs/BUG-6227-android-popup-webview-input-ime-stolen-by-flutter-field.md) | ✅ | ✅ | android-popup-webview-input-ime-stolen-by-flutter-field |
+| [BUG-6226](bugs/BUG-6226-popup-find-lemma-front-result-only.md) | ✅ | ✅ | popup-find-lemma-front-result-only |
+| [BUG-6225](bugs/BUG-6225-popup-find-webview-focus-non-windows.md) | ✅ | ✅ | popup-find-webview-focus-non-windows |
 | [BUG-6224](bugs/BUG-6224-continuous-window-axis.md) | ✅ | ✅ | 连续阅读跨视口长文本用错末边计数轴 |
 | [BUG-6223](bugs/BUG-6223-music-mpv-event-pump-self-deadlock.md) | ✅ | ✅ | 音乐自动切歌后 mpv 事件泵自锁、播放永久静默卡死 |
+| [BUG-6222](bugs/BUG-6222-gen4-cycle-owner.md) | ✅ | ✅ | 复习历史环导致同一条日志被重复投影后误删 |
+| [BUG-6221](bugs/BUG-6221-srs-external-front.md) | ✅ | ✅ | 外部查词打开复习笔记时主窗口留在后台 |
+| [BUG-6220](bugs/BUG-6220-gal-animation-tier.md) | ✅ | ✅ | 游戏制卡动图忽略清晰度档 |
 | [BUG-6219](bugs/BUG-6219-webui-bare-switch-unclickable.md) | ✅ | ✅ | webui-bare-switch-unclickable |
 | [BUG-6218](bugs/BUG-6218-server-lock-test-jit-compile-in-test-budget.md) | ✅ | ✅ | server-lock-test-jit-compile-in-test-budget |
 | [BUG-6217](bugs/BUG-6217-headword-supersede-test-assumes-engine-idle.md) | ✅ | ✅ | headword-supersede-test-assumes-engine-idle |
@@ -147,6 +161,69 @@
 | [BUG-6133](bugs/BUG-6133-dict-empty-record-flip.md) | ✅ | ✅ | MDX 空记录收起后来回翻转 / 脚本晚填内容无法恢复显示 |
 | [BUG-6132](bugs/BUG-6132-sandbox-iframe-dict-media.md) | ✅ | ✅ | Windows 查词：带脚本词条的沙箱 iframe 里词典图片 / 样式表全部加载失败 |
 | [BUG-6131](bugs/BUG-6131-rar5-empty-symlink-unsafe-entry.md) | ✅ | ✅ | RAR5 归档解压校验把 7-Zip 输出的空 Symbolic Link 字段误判为 unsafeEntry |
+| [BUG-6130](bugs/BUG-6130-ci-pr5155-regressions.md) | ✅ | ✅ | PR 5155 的 CI 在工具准备、守卫和并发读写处失败 |
+| [BUG-6129](bugs/BUG-6129-v97-tombstone-rename-later-columns.md) | ✅ | ✅ | v97 修复漂移墓碑时按最新结构拷贝，读取旧库没有的 auto_pruned 导致升级失败 |
+| [BUG-6128](bugs/BUG-6128-remote-mining-redials-offline-routes.md) | ✅ | ✅ | 远端制卡选路已探明离线后又串行重拨，阻塞本机暂存 |
+| [BUG-6127](bugs/BUG-6127-android-webview-teardown-renderer-gone.md) | ✅ | ✅ | Android WebView 销毁期间遗漏 renderer 死亡接管 |
+| [BUG-6126](bugs/BUG-6126-video-studio-highlight-preroll.md) | ✅ | ✅ | 字幕工作台点击跳句时高亮上一行 |
+| [BUG-6125](bugs/BUG-6125-feedback-account-refresh-isolation.md) | ✅ | ✅ | 账户切换与本地请求失败导致跨设备反馈列表刷新丢失 |
+| [BUG-6124](bugs/BUG-6124-feedback-split-header.md) | ✅ | ✅ | 反馈双栏详情置顶把列表页头展开，遮盖已滚动的工单文字 |
+| [BUG-6123](bugs/BUG-6123-android-screen-ocr-frame-flow.md) | ✅ | ✅ | Android 截屏识字空回调丢帧及识别期间重入 |
+| [BUG-6122](bugs/BUG-6122-android-system-ball-visible-inactive.md) | ✅ | ✅ | Android 可见但未获焦时应用外球进入应用内 |
+| [BUG-6121](bugs/BUG-6121-remote-shelf-delete-reentry.md) | ✅ | ✅ | 书架远端书删除确认后可重复进入删除流程 |
+| [BUG-6120](bugs/BUG-6120-reader-xhtml-standards-mode.md) | ✅ | ✅ | 未声明 doctype 的 XHTML 章节进入混杂模式 |
+| [BUG-6119](bugs/BUG-6119-subdl-pack-first-episode.md) | ✅ | ✅ | SubDL 整季包同时标有首集时漏掉后续集字幕 |
+| [BUG-6118](bugs/BUG-6118-playlist-scan-per-file-failure.md) | ✅ | ✅ | 视频清单不可读会中断后续清单和光盘导入 |
+| [BUG-6117](bugs/BUG-6117-reader-illustration-phrasing-wrapper.md) | ✅ | ✅ | 段落内的大图被包进非法 div |
+| [BUG-6116](bugs/BUG-6116-lnreader-stale-storage-after-clear.md) | ✅ | ✅ | 小说源清除数据后旧请求重新写入插件存储 |
+| [BUG-6115](bugs/BUG-6115-playlist-scan-colliding-episode-basenames.md) | ✅ | ✅ | 视频清单重扫漏掉跨目录的同名集或解绑错误 |
+| [BUG-6113](bugs/BUG-6113-online-source-query-page-state.md) | ✅ | ✅ | 在线源翻页混入未提交查询且首页失败后重试跳页 |
+| [BUG-6111](bugs/BUG-6111-popup-menu-ink-overflow.md) | ✅ | ✅ | 圆角菜单首末行悬停高亮溢出轮廓 |
+| [BUG-6110](bugs/BUG-6110-update-reresolve-version-drift.md) | ✅ | ✅ | 更新包 404 重选后回执与安装交接仍使用旧版本号 |
+| [BUG-6109](bugs/BUG-6109-profile-popup-stale-snapshot.md) | ✅ | ✅ | 跨进程切换配置后查词弹窗销毁时串写快照 |
+| [BUG-6108](bugs/BUG-6108-video-episode-route-ownership.md) | ✅ | ✅ | 本地连播错误替换弹窗路由 |
+| [BUG-6107](bugs/BUG-6107-srs-held-decision-idempotence.md) | ✅ | ✅ | 冲突中心已处理的删除再次裁决报错并中断余项 |
+| [BUG-6106](bugs/BUG-6106-reader-lyrics-bookmark-study-offset.md) | ✅ | ✅ | 歌词模式书签及收藏回跳会播放前一句 |
+| [BUG-6105](bugs/BUG-6105-manga-chapter-webtoon-resume.md) | ✅ | ✅ | 章节式条漫续读丢失页内滚动偏移 |
+| [BUG-6104](bugs/BUG-6104-audiobook-rapid-cue-navigation.md) | ✅ | ✅ | 歌词模式快速跳句复用旧句号，反向滚动先前冲再折返 |
+| [BUG-6103](bugs/BUG-6103-reader-char-jump-precision.md) | ✅ | ✅ | EPUB 按字数跳转丢失段内落点，末尾 1% 跳到章末 |
+| [BUG-6101](bugs/BUG-6101-stat-session-sheet-stale-ids.md) | ✅ | ✅ | 全部会话弹层连续编辑会重复新增游戏字数段 |
+| [BUG-6100](bugs/BUG-6100-update-cancel-before-install.md) | ✅ | ✅ | 校验已缓存的更新包或清理下载目录时取消，仍可能启动安装 |
+| [BUG-6099](bugs/BUG-6099-startup-preflight-retry.md) | ✅ | ✅ | 启动重试跳过前置装配并可能重复开库 |
+| [BUG-6098](bugs/BUG-6098-combo-display-values.md) | ✅ | ✅ | CLI 组合与作品结果缺少生效值 |
+| [BUG-6096](bugs/BUG-6096-stat-session-chars-rebucket.md) | ✅ | ✅ | 会话只改字数会按当前日界重算历史统计日 |
+| [BUG-6095](bugs/BUG-6095-startup-present-watchdog-disarm.md) | ✅ | ✅ | Windows 首帧尚未光栅化时过早撤销看门狗 |
+| [BUG-6094](bugs/BUG-6094-torrent-pause-during-enqueue.md) | ✅ | ✅ | 投递在途时暂停未停后端 |
+| [BUG-6093](bugs/BUG-6093-video-episode-route-intent.md) | ✅ | ✅ | 本地合集换页丢失起播意图 |
+| [BUG-6092](bugs/BUG-6092-combo-video-context.md) | ✅ | ✅ | CLI 视频作品查询和拆分误用 EPUB 配置 |
+| [BUG-6091](bugs/BUG-6091-backup-import-resource-catalog.md) | ✅ | ✅ | 覆盖导入取消字体或发音库仍覆盖本机登记 |
+| [BUG-6090](bugs/BUG-6090-anki-sync-replay-field-identity.md) | ✅ | ✅ | Anki 整库下载后重放本机卡片，字段重排会导致内容错位 |
+| [BUG-6089](bugs/BUG-6089-browser-stale-close-others.md) | ✅ | ✅ | 网页关掉菜单目标时「关闭其他」误关所有标签 |
+| [BUG-6088](bugs/BUG-6088-srs-review-undo-commit.md) | ✅ | ✅ | 远程复习撤销断网后重试误撤更早的操作 |
+| [BUG-6087](bugs/BUG-6087-srs-review-media-menu.md) | ✅ | ✅ | 复习卡面原生右键菜单缩放失效，封面和视频无法直接查看及复制 |
+| [BUG-6086](bugs/BUG-6086-dict-import-title-path.md) | ✅ | ✅ | 词典标题前导空白导致多套目录无法查词 |
+| [BUG-6085](bugs/BUG-6085-leaderboard-partial-split.md) | ✅ | ✅ | 排行榜同一作品补发失败后长期漏算读完和时长 |
+| [BUG-6084](bugs/BUG-6084-browser-popup-reclaim.md) | ✅ | ✅ | 浏览器弹出页被回收后切回空白 |
+| [BUG-6083](bugs/BUG-6083-dict-import-atomic-replace.md) | ✅ | ✅ | 词典覆盖更新失败时旧本和设置丢失 |
+| [BUG-6082](bugs/BUG-6082-leaderboard-reset-over-budget.md) | ✅ | ✅ | 排行榜大书架重置超过每日限额，换机接管无法推进 |
+| [BUG-6081](bugs/BUG-6081-video-organize-cleanup-rollback.md) | ✅ | ✅ | 视频整理提交后旧目录清理失败误触磁盘回滚 |
+| [BUG-6080](bugs/BUG-6080-manga-stale-chapter-completion.md) | ✅ | ✅ | 漫画末页防抖跨章后可能误写整本读完 |
+| [BUG-6079](bugs/BUG-6079-profile-switch-atomic.md) | ✅ | ✅ | 切换配置中断后激活 ID 与实时设置错配 |
+| [BUG-6078](bugs/BUG-6078-torrent-unowned-job-delete.md) | ✅ | ✅ | 删除未接管的选择性任务会移除后端原种子 |
+| [BUG-6077](bugs/BUG-6077-ai-web-bookmark-undo-identity.md) | ✅ | ✅ | AI 撤销书签删除误判原有同址书签，父目录重建后旧引用失效 |
+| [BUG-6076](bugs/BUG-6076-video-playlist-delete-cue-clear.md) | ✅ | ✅ | 合集删除当前字幕后重开仍显示已删台词 |
+| [BUG-6075](bugs/BUG-6075-video-shared-subtitle-ownership.md) | ✅ | ✅ | 删除或整理视频版本会带走其他版本共用的外挂字幕 |
+| [BUG-6073](bugs/BUG-6073-music-m3u8-comment-path.md) | ✅ | ✅ | 歌单导出漏掉以井号开头的相对路径 |
+| [BUG-6071](bugs/BUG-6071-audiobook-cue-preview-boundary.md) | ✅ | ✅ | 有声书单句试听跨轨或播完后没有回到原位 |
+| [BUG-6069](bugs/BUG-6069-video-subtitle-import-filename-collision.md) | ✅ | ✅ | 不同视频同名字幕导入覆盖受管副本 |
+| [BUG-6068](bugs/BUG-6068-late-cloud-deletion.md) | ✅ | ✅ | 离线设备晚发布的删除被其它资产的复核时间永久压制 |
+| [BUG-6067](bugs/BUG-6067-backup-main-srs-swap-recovery.md) | ✅ | ✅ | 覆盖导入主库尚未替换时重启会误换复习库 |
+| [BUG-6066](bugs/BUG-6066-ai-profile-undo-loses-manual-edits.md) | ✅ | ✅ | AI 撤销配置写入时删除或覆盖用户随后保存的内容 |
+| [BUG-6065](bugs/BUG-6065-audiobook-cue-target-duration.md) | ✅ | ✅ | 有声书跨轨跳句和试听被旧轨时长截断 |
+| [BUG-6064](bugs/BUG-6064-music-scan-incomplete-tree.md) | ✅ | ✅ | 音乐库重扫误删读取失败目录的曲目 |
+| [BUG-6063](bugs/BUG-6063-interconnect-delete-replay.md) | ✅ | ✅ | 互联删除部分失败后重放会误删重新导入的同键资产 |
+| [BUG-6062](bugs/BUG-6062-srs-reset-undo-receipt.md) | ✅ | ✅ | 复习页重置后撤销可能撤掉另一设备的评分 |
+| [BUG-6061](bugs/BUG-6061-anki-sync-media-after-logout.md) | ✅ | ✅ | Anki 媒体未传完仍显示同步成功，退出可能丢掉待传附件 |
 | [BUG-6060](bugs/BUG-6060-db-swap-handover-recover-pending-restore-unlocked.md) | 🚧 | 🚧 | 换库交接遗留：recoverPendingRestore 在启动期不在换库锁内，崩溃窗口只被回滚日志挡住 |
 | [BUG-6059](bugs/BUG-6059-file-db-fixtures-default-fsync.md) | 🚧 | 🚧 | 仍有大批测试用默认 fsync 的文件库夹具，慢节点上超时 |
 | [BUG-6058](bugs/BUG-6058-agent-compact-history-drops-last-turn-thinking.md) | 🚧 | 🚧 | 疑似：compactAgentHistory 剥掉工具循环最后一条 assistant 消息的思考块 |
@@ -184,7 +261,7 @@
 | [BUG-6026](bugs/BUG-6026-screen-ocr-frame-recycle-race.md) | — | — | 截屏识字定格帧跨线程回收，选取层 onDraw 画到已回收位图 SIGABRT |
 | [BUG-6025](bugs/BUG-6025-desktop-fullscreen-exit-not-owned.md) | ✅ | ✅ | 视频页退出时把用户自己开的窗口全屏也退掉（Windows / Linux / 网页视频同类） |
 | [BUG-6024](bugs/BUG-6024-android-mihon-injekt-protobuf.md) | ✅ | ✅ | android-mihon-injekt-protobuf |
-| [BUG-6023](bugs/BUG-6023-dict-css-color-scheme-follows-system.md) | 🚧 | 🚧 | dict-css-color-scheme-follows-system |
+| [BUG-6023](bugs/BUG-6023-dict-css-color-scheme-follows-system.md) | ✅ | ✅ | dict-css-color-scheme-follows-system |
 | [BUG-6022](bugs/BUG-6022-device-role-prefs-synced.md) | ✅ | ✅ | device-role-prefs-synced |
 | [BUG-6021](bugs/BUG-6021-mine-to-server-synced-to-host.md) | ✅ | ✅ | mine-to-server-synced-to-host |
 | [BUG-6020](bugs/BUG-6020-audiobook-relocate-reorders-by-name.md) | ✅ | ✅ | 重新定位音频按文件名重排，顺序不是名字序的书整本错位 |
@@ -207,7 +284,7 @@
 | [BUG-6003](bugs/BUG-6003-popup-sandbox-host-theme.md) | ✅ | ✅ | popup-sandbox-host-theme |
 | [BUG-6002](bugs/BUG-6002-floating-ball-sentence-edit-audio-exclusive.md) | 🚧 | 🚧 | 应用外查词「改句子」与「改句子音频」互斥；PC 改句子弹出后台 Fushi 窗口 |
 | [BUG-6001](bugs/BUG-6001-floating-ball-clipboard-lookup-first-word-only.md) | ✅ | ✅ | 悬浮球剪贴板查词只查到首词（整段文字走了下标 0 的分词路径） |
-| [BUG-6000](bugs/BUG-6000-stacked-pr-no-ci-shutter.md) | 🚧 | 🚧 | 叠在别的 PR 分支上的 PR 不跑 CI 快门，schema 快照这类守卫漏到合并时才红 |
+| [BUG-6000](bugs/BUG-6000-stacked-pr-no-ci-shutter.md) | ✅ | ✅ | 叠在别的 PR 分支上的 PR 不跑 CI 快门，schema 快照这类守卫漏到合并时才红 |
 | [BUG-5999](bugs/BUG-5999-srs-browse-rwkv-recall-per-query.md) | ✅ | ✅ | srs-browse-rwkv-recall-per-query |
 | [BUG-5998](bugs/BUG-5998-context-menu-cross-file-callback-audit.md) | ✅ | ✅ | 右键回调跨文件传入的条目菜单仍可能弹居中面板 |
 | [BUG-5997](bugs/BUG-5997-fushicard-apple-tone-tint-dropped.md) | ✅ | ✅ | Apple 设计下 FushiCard 的配色变体（tone）不画淡染底，所有带色调的卡都是灰底 |
@@ -324,7 +401,7 @@
 | [BUG-5885](bugs/BUG-5885-gamepad-bt-reconnect-gameinput-wedged.md) | ✅ | ✅ | Windows 蓝牙手柄自动关机再开后快捷键全失效，重启 Fushi 也不恢复 |
 | [BUG-5884](bugs/BUG-5884-play-while-dl-admit-state.md) | ✅ | ✅ | play-while-dl-admit-state |
 | [BUG-5883](bugs/BUG-5883-early-import-lost-torrent-readd.md) | 🚧 | 🚧 | early-import-lost-torrent-readd |
-| [BUG-5882](bugs/BUG-5882-inbox-batch-sidecar-orphans.md) | 🚧 | 🚧 | inbox-batch-sidecar-orphans |
+| [BUG-5882](bugs/BUG-5882-inbox-batch-sidecar-orphans.md) | ✅ | ✅ | inbox-batch-sidecar-orphans |
 | [BUG-5881](bugs/BUG-5881-srs-deleted-note-field-conflict-stuck.md) | ✅ | ✅ | 带字段冲突的已删笔记点「确认删除」消不掉 |
 | [BUG-5880](bugs/BUG-5880-srs-conflict-pending-title-dash.md) | ✅ | ✅ | 冲突中心待裁决笔记标题显示「—」 |
 | [BUG-5879](bugs/BUG-5879-server-srs-proto1-main-tables-hidden.md) | 🚧 | 🚧 | server-srs-proto1-main-tables-hidden |
@@ -403,7 +480,7 @@
 | [BUG-5804](bugs/BUG-5804-reader-audiobook-anchor-seek-test-missing-study-offset.md) | 🚧 | 🚧 | reader-audiobook-anchor-seek-test-missing-study-offset |
 | [BUG-5803](bugs/BUG-5803-dist-macos-only-batch-admission-livelock.md) | 🚧 | 🚧 | dist-macos-only-batch-admission-livelock |
 | [BUG-5802](bugs/BUG-5802-git-wrapper-scan-lexer-limits.md) | 🚧 | 🚧 | git 登记面守卫的包装扫描是语言无关的近似词法，几处边界会放过包装名的出现 |
-| [BUG-5801](bugs/BUG-5801-v183-s01-partial-schema-migration-tests.md) | 🚧 | 🚧 | v85 迁移测试按局部 v84 形状建库，走到 v183 S01 时 ALTER media_sources 报 no such table |
+| [BUG-5801](bugs/BUG-5801-v183-s01-partial-schema-migration-tests.md) | ✅ | ✅ | v85 迁移测试按局部 v84 形状建库，走到 v183 S01 时 ALTER media_sources 报 no such table |
 | [BUG-5800](bugs/BUG-5800-app-icon-custom-support-notify-during-build.md) | 🚧 | 🚧 | app-icon-custom-support-notify-during-build |
 | [BUG-5799](bugs/BUG-5799-nativefn-lookup-closure-unsendable.md) | 🚧 | 🚧 | nativefn-lookup-closure-unsendable |
 | [BUG-5798](bugs/BUG-5798-wait-constant-predicate.md) | ✅ | ✅ | 测试等待交给恒值判据：() => false 必然超时、() => true 退回按轮数猜 |
@@ -411,7 +488,7 @@
 | [BUG-5796](bugs/BUG-5796-heavy-cache-green-on-changed-tree.md) | ✅ | ✅ | heavy 的绿结果缓存会把运行中被改 / 被删的树记成绿 |
 | [BUG-5795](bugs/BUG-5795-migration-v182-counts-test-premigrates.md) | 🚧 | 🚧 | v182 计数校验用例预迁包内库，onSourceMigrated 的真实 v182→v183 路径未端到端验 |
 | [BUG-5794](bugs/BUG-5794-seek-lint-const-duration-reading.md) | ✅ | ✅ | fushi_seek_landing_guess 不把常量 Duration 的读数认作常量 |
-| [BUG-5793](bugs/BUG-5793-v183-s01-ddl-breaks-minimal-ladder-fixtures.md) | 🚧 | 🚧 | v183-s01-ddl-breaks-minimal-ladder-fixtures |
+| [BUG-5793](bugs/BUG-5793-v183-s01-ddl-breaks-minimal-ladder-fixtures.md) | ✅ | ✅ | v183-s01-ddl-breaks-minimal-ladder-fixtures |
 | [BUG-5792](bugs/BUG-5792-unbounded-sql-in-lists.md) | 🚧 | 🚧 | unbounded-sql-in-lists |
 | [BUG-5791](bugs/BUG-5791-remote-analyze-red-verdict-lost.md) | ✅ | ✅ | 远端跑的 analyze 有 issue 时，结论行「N issues found.」传不回来 |
 | [BUG-5790](bugs/BUG-5790-old-ladder-migration-tests-cannot-cross-v183.md) | ✅ | ✅ | old-ladder-migration-tests-cannot-cross-v183 |
@@ -484,7 +561,7 @@
 | [BUG-5723](bugs/BUG-5723-manga-chapter-probe-marks-mihon-in-use.md) | ✅ | ✅ | manga-chapter-probe-marks-mihon-in-use |
 | [BUG-5722](bugs/BUG-5722-sync-raw-stamp-compare-remaining.md) | 🚧 | 🚧 | 同步 / DAO 的 LWW 落地处仍有裸比较时间戳的实例，且没有机制阻止再写出来 |
 | [BUG-5721](bugs/BUG-5721-backup-merge-progress-not-via-kernel.md) | 🚧 | ✅ | 备份合并的进度类与学习事实段仍是与同步内核并行的一份 SQL |
-| [BUG-5720](bugs/BUG-5720-srs-interconnect-binding-not-adopted-on-hostid.md) | 🚧 | 🚧 | 老 host 学到 hostId 后复习库互联绑定 / 位置键成孤儿 |
+| [BUG-5720](bugs/BUG-5720-srs-interconnect-binding-not-adopted-on-hostid.md) | ✅ | ✅ | 老 host 学到 hostId 后复习库互联绑定 / 位置键成孤儿 |
 | [BUG-5719](bugs/BUG-5719-audiobook-revisions-not-adopted-on-hostid.md) | ✅ | ✅ | 老 host 学到 hostId 后有声书版本记录成孤儿 |
 | [BUG-5718](bugs/BUG-5718-hidden-remote-books-not-adopted-on-hostid.md) | ✅ | ✅ | 老 host 学到 hostId 后「仅从本机移除」的远端书重新出现 |
 | [BUG-5717](bugs/BUG-5717-legacy-srs-tables-created-for-pre-v117-libraries.md) | 🚧 | 🚧 | v117 之前的库升级时被凭空建出协议 1 的 SRS 表，SRS 存储随即被「先用旧版本搬迁」挡住 |
@@ -962,7 +1039,7 @@
 | [BUG-5194](bugs/BUG-5194-encrypted-archive-mokuro-layer.md) | 🚧 | 🚧 | 加密 CBZ / CB7 / CBR 导入丢掉 `.mokuro` 文字层 |
 | [BUG-5193](bugs/BUG-5193-home-today-main-goal-filtered-by-swipe-scope.md) | ✅ | ✅ | 首页「今日」格选了周 / 月主目标却显示第一条每日目标 |
 | [BUG-5192](bugs/BUG-5192-video-highlight-utf16-as-runes.md) | 🚧 | 🚧 | 视频字幕查词高亮把 UTF-16 匹配长度当码点折算 |
-| [BUG-5191](bugs/BUG-5191-manga-audio-ctl-write-races-render-job.md) | 🚧 | 🚧 | 漫画有声控制通道写操作与整卷生成任务之间没有互斥，期间排上的任务会盖掉改动 |
+| [BUG-5191](bugs/BUG-5191-manga-audio-ctl-write-races-render-job.md) | ✅ | ✅ | 漫画有声控制通道写操作与整卷生成任务之间没有互斥，期间排上的任务会盖掉改动 |
 | [BUG-5190](bugs/BUG-5190-srs-gen4-migration-card-row-parity.md) | ✅ | ✅ | gen4 迁移对拍：同一张卡的行只差继承来的卡片标志，整体回滚（多前身按卡 ID 排先后） |
 | [BUG-5189](bugs/BUG-5189-shortcut-inline-record-esc-pops-page.md) | ✅ | ✅ | shortcut-inline-record-esc-pops-page |
 | [BUG-5188](bugs/BUG-5188-manga-audio-line-swap-resets-position.md) | ✅ | ✅ | manga-audio-line-swap-resets-position |
@@ -4212,7 +4289,7 @@
 | [BUG-1321](bugs/BUG-1321-clip-export-mismatch-window-collapse.md) | ✅ | ✅ | 选区与字幕文本不一致时长选区导出退化为单句音频 |
 | [BUG-1320](bugs/BUG-1320-clip-export-toolong-crosschapter-toast.md) | ✅ | ✅ | 片段导出超时长上限被误报为跨章且上限过紧 |
 | [BUG-1319](bugs/BUG-1319-collection-delete-cover-leak.md) | ✅ | ✅ | 删合集只有 1/6 入口回收自有封面：其余五条只删 DB 行，路径随行永久丢失、GC 又扫不到该子目录 = 确定性空间泄漏 |
-| [BUG-1318](bugs/BUG-1318-tracking-mapping-stale-after-format-change.md) | 🚧 | 🚧 | 转化后 Bangumi 映射不复核：epub→manga 后进度静默永久停报 |
+| [BUG-1318](bugs/BUG-1318-tracking-mapping-stale-after-format-change.md) | ✅ | ✅ | 转化后 Bangumi 映射不复核：epub→manga 后进度静默永久停报 |
 | [BUG-1317](bugs/BUG-1317-override-title-key-source-asymmetry.md) | ✅ | ✅ | 漫画/PDF 书改名后首页与统计仍显示旧名：override 键读写不同源 |
 | [BUG-1316](bugs/BUG-1316-reader-route-ignores-live-format.md) | ✅ | ✅ | 跳回原文按写死的 EPUB 源打开：漫画/PDF 书用错阅读器 |
 | [BUG-1315](bugs/BUG-1315-texthooker-threadless-lines-never-published.md) | ✅ | ✅ | 未选线程门控把无线程身份的行（WebSocket/Textractor 端点）永久丢弃 |
