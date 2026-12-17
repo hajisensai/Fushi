@@ -70,7 +70,7 @@ void main() {
       }
     });
 
-    test('负向：翻译只许出现在那 4 个渲染点，别处一律真名', () {
+    test('负向：翻译只许出现在白名单里的渲染点，别处一律真名', () {
       // 白名单而不是黑名单。黑名单要枚举所有「当键用」的写法——`data-dictionary`
       // 有单引号属性名和模板串两种形态、还有 `dataset.dictionary`，样式查表是可选
       // 链 `window.dictionaryStyles?.[`，另有隐藏/折叠过滤、释义语言查表、媒体
@@ -78,7 +78,7 @@ void main() {
       // `window.dictionaryStyles[`（无可选链），在文件里命中 0 行，那半组断言一次
       // 都没执行过。
       //
-      // 反过来钉「允许出现的位置」就没有这个问题：调用点是有限且明确的 4 个，
+      // 反过来钉「允许出现的位置」就没有这个问题：调用点是有限且明确的（4 个词典名文本 + 目录 / 搜索的 2 个标签），
       // 任何新增的翻译——包括顺手加到 data-dictionary 上的——都会落在白名单外
       // 而被当场抓住。
       final String js = _readPopupJs();
@@ -87,6 +87,11 @@ void main() {
         "className: 'frequency-dict-label'",
         "className: 'pitch-dict-label'",
         "className: 'kanji-card-dict'",
+        // 目录 / 内容内搜索的菜单与搜索范围标签：只进 title / aria-label / 菜单项文字
+        // （`block.displayName`、`__fushiFindScopeLabel`），键仍取 `block.dictName` /
+        // `scope.dictName` 真名。
+        'displayName: __fushiDictDisplayName(dictName),',
+        "return term + ' › ' + __fushiDictDisplayName(scope.dictName);",
       ];
 
       final List<String> offenders = <String>[];

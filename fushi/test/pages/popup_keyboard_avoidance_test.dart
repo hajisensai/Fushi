@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 查词卡的软键盘避让（PR #5330 跟进）：卡内搜索框聚焦弹出软键盘时，手机上的浮卡曾被
@@ -248,11 +249,10 @@ void main() {
         methodBody(src, 'Widget parkedPopupLayer('),
         contains('_ParkedPopupPositioned('),
       );
-      final int start = src.indexOf('class _ParkedPopupPositioned ');
-      expect(start, greaterThanOrEqualTo(0));
-      final int end = src.indexOf('\nclass ', start + 1);
       expect(
-        src.substring(start, end),
+        DartSource.file(
+          'lib/src/pages/implementations/dictionary_popup_layer.dart',
+        ).typeCode('_ParkedPopupPositioned'),
         contains('_popupKeyboardAvoider(context, screen)'),
       );
     });

@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:fushi_dictionary/src/engine/fushidicts.dart';
+import '../engine/fushidicts.dart' show FushiDicts;
 
 /// 一段文本里的一个词元：UTF-16 起点 / 长度与它的**全部**候选原形（词典形；至少一个、
 /// 去重，首个是排序最靠前的那个）。歧义词形不丢原形：英语 saw → {saw, see}（BUG-6226）。

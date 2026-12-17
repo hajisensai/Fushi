@@ -23,8 +23,22 @@ void main() {
     LocaleSettings.setLocale(AppLocale.en);
   });
 
-  FushiShortcutRegistry buildRegistry() =>
-      FushiShortcutRegistry()..loadDefaults(TargetPlatform.windows);
+  /// 默认表，但 Select 先从所有占用它的动作上摘掉：本文件的「无冲突直加」用例拿 Select 当
+  /// 一颗空闲手柄键（出厂表给它的动作随功能增减，如查词弹窗目录，PR #5330），冲突重分配
+  /// 分支另有用例，不靠出厂表恰好留空。
+  FushiShortcutRegistry buildRegistry() {
+    final FushiShortcutRegistry registry = FushiShortcutRegistry()
+      ..loadDefaults(TargetPlatform.windows);
+    for (;;) {
+      final ShortcutAction? owner = registry.findConflict(
+        ShortcutAction.readerToggleFurigana,
+        const GamepadBinding(GamepadButton.select),
+      );
+      if (owner == null) break;
+      registry.updateBinding(owner, const ShortcutBindingSet());
+    }
+    return registry;
+  }
 
   Future<void> pumpDialog(
     WidgetTester tester,
@@ -62,7 +76,7 @@ void main() {
     await startGamepadCapture(tester);
 
     // 模拟 GamepadService._dispatchButton：向主焦点上下文分发 intent。
-    // Select 在默认表未绑定，走无冲突直加路径。
+    // buildRegistry 已让 Select 空闲，走无冲突直加路径。
     final BuildContext ctx = FocusManager.instance.primaryFocus!.context!;
     final Object? handled = Actions.maybeInvoke<GamepadButtonIntent>(
       ctx,
