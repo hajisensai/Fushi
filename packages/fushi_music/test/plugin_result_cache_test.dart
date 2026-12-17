@@ -12,6 +12,7 @@ import 'plugin_host_test.dart'
         fakePublicResolve,
         noRedirectProbe,
         testVaultKey;
+import 'support/poll_until.dart';
 
 /// 只读能力结果缓存（[MusicPluginResultCache]）：取到新结果后落盘，`cachedXxx` 读回并照常
 /// 解析与核对封面；登录状态变化、重装、卸载清空；条数封顶；坏文件当没有。
@@ -89,10 +90,7 @@ void main() {
   /// 新结果的缓存在后台写：等到文件出现。
   Future<void> settled(MusicPluginManager m, String key) async {
     final File f = File('${m.resultCache.root.path}/$id/$key.json');
-    for (int i = 0; i < 200 && !f.existsSync(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    expect(f.existsSync(), isTrue, reason: '缓存文件 $key 没写出来');
+    await pollUntil(f.existsSync, reason: '缓存文件 $key 没写出来');
   }
 
   test('歌单：没取过时没有缓存；取过后读回上次的结果，封面照常核对', () async {
@@ -118,11 +116,10 @@ void main() {
 
     // 再取一次新的：缓存跟着更新。
     expect((await src.playlist('9')).playlist.title, 'P2');
-    for (int i = 0; i < 200; i++) {
-      if ((await src.cachedPlaylist('9'))!.playlist.title == 'P2') break;
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    expect((await src.cachedPlaylist('9'))!.playlist.title, 'P2');
+    await pollUntil(
+      () async => (await src.cachedPlaylist('9'))!.playlist.title == 'P2',
+      reason: '歌单缓存没更新到 P2',
+    );
     await m.dispose();
   });
 
@@ -187,9 +184,8 @@ void main() {
       await cache.write('p', 'e$i', <String, Object?>{'i': i}, generation: 0);
     }
     // 让第 0 条最旧（文件时间精度不一定到毫秒）。
-    File(
-      '${cacheRoot.path}/p/e0.json',
-    ).setLastModifiedSync(DateTime.now().subtract(const Duration(days: 1)));
+    File('${cacheRoot.path}/p/e0.json')
+        .setLastModifiedSync(DateTime.now().subtract(const Duration(days: 1)));
     await cache.write('p', 'new', const <String, Object?>{
       'i': -1,
     }, generation: 0);
