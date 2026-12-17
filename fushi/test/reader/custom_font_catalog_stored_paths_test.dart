@@ -20,6 +20,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart';
 import 'package:path/path.dart' as p;
 
+import '../helpers/app_prefs_host_context.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/test_storage_roots.dart';
 
@@ -69,7 +70,11 @@ void main() {
       documents: documents.path,
       support: Directory(p.join(tempDir.path, 'support')).path,
     );
-    db = FushiDatabase.forTesting(NativeDatabase.memory());
+    // 带 app 偏好登记表开库：路径类键才会在写入时换成逻辑路径（与生产宿主一致）。
+    db = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+      hostContext: appPrefsTestHostContext(),
+    );
     await PreferencesRepository(db).loadFromDb();
     fontsDir = customFontsDirectory(documents);
     ReaderFushiSource.readerSettings = null;
