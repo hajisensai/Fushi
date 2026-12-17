@@ -599,21 +599,24 @@ final class OpUndo {
       final Map<String, Object?> data = Map<String, Object?>.of(payload);
       final bool scoped = data.containsKey(OpUndoRecord._fieldKey);
       final Object? raw = data.remove(OpUndoRecord._fieldKey);
+      // 范围只能收窄。先只凭记账时冻结的范围键拒绝越权记录：[affectedFields] 要解析
+      // 域载荷（旧载荷换算、实体种类等），越权记录不得走到那一步。
+      // 旧记录无此键，仍由各存储的既有凭据和 CAS 作最终核验。
+      if (scoped &&
+          (raw is! List ||
+              raw.any(
+                (Object? value) =>
+                    value is! String || !ownedFields.contains(value),
+              ))) {
+        return const OpUndoOutcome.superseded('历史凭据超出本操作声明的字段范围');
+      }
       final Set<String> requiredFields =
           affectedFields?.call(data) ?? ownedFields;
       if (!ownedFields.containsAll(requiredFields)) {
         return const OpUndoOutcome.superseded();
       }
-      // 范围只能收窄。旧记录无此键，仍由各存储的既有凭据和 CAS 作最终核验。
-      if (scoped) {
-        if (raw is! List ||
-            raw.any(
-              (Object? value) =>
-                  value is! String || !ownedFields.contains(value),
-            ) ||
-            !raw.toSet().containsAll(requiredFields)) {
-          return const OpUndoOutcome.superseded('历史凭据未覆盖本次还原所需字段');
-        }
+      if (scoped && !(raw! as List).toSet().containsAll(requiredFields)) {
+        return const OpUndoOutcome.superseded('历史凭据未覆盖本次还原所需字段');
       }
       if (requiredFields.isEmpty) {
         // 「这次什么都没改」只有记账时冻结的字段范围能证明。升级前的记录没有范围键，

@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:drift/drift.dart' show TableUpdateQuery;
+import 'package:drift/drift.dart'
+    show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -143,26 +144,39 @@ final srtBookMissingAudioUidsProvider = FutureProvider<Set<String>>((
   return SrtBookRepository(db).probeMissingAudioUids();
 });
 
-/// 来源成员表有改动的响应式信号：扫描收尾（原件已变更 / 缺失的标记都写在那张表上）与
-/// 「从原件刷新」都会让 [bookSourceConditionsProvider] 重算。
-final _sourceEntriesChangedProvider = StreamProvider<int>((ref) {
+/// 状况表所依据的事实（书行 `epub_books`、来源成员表 `source_entries`）有改动的响应式
+/// 信号：导入 / 删除 / 就地恢复正文 / 回填来源（书行），扫描收尾（原件已变更 / 缺失的
+/// 标记）与「从原件刷新」（成员行）都会让 [bookSourceConditionsProvider] 重算。
+///
+/// 用 `tableUpdates` 而不是书键 `.watch()` 流：状况取决于书行的内容（`extractDir` /
+/// `epubPath` / `sourceId`），不只是书键集合——同键就地恢复正文（BUG-5569）后书键不变，
+/// 只订书键会让「不可用」停在旧值；`tableUpdates` 也不经 drift 的查询流缓存，卸载时不
+/// 留零延时 timer（BUG-1495 那类挂死），订它的书架 widget 测试不必再逐个打桩。
+final _bookSourceFactsChangedProvider = StreamProvider<int>((ref) {
   final FushiDatabase db = ref.watch(appProvider).database;
   int tick = 0;
   return db
-      .tableUpdates(TableUpdateQuery.onTable(db.sourceEntries))
+      .tableUpdates(
+        TableUpdateQuery.onAllTables(
+          <ResultSetImplementation<dynamic, dynamic>>[
+            db.epubBooks,
+            db.sourceEntries,
+          ],
+        ),
+      )
       .map((_) => ++tick);
 });
 
 /// 书架书卡的「不可用 / 原件已变更」状况表（`book_key` → 状况，拍板台 1DaVBFXQEIb /
-/// 1DaVBFXQEIc）：书单变了、来源成员表变了、用户刷新书架时由引擎
+/// 1DaVBFXQEIc）：书行或来源成员表变了、用户刷新书架时由引擎
 /// [loadBookSourceConditions] 整表算一次（每本书两三次 stat），卡片 build 只查表，不
 /// 逐卡探盘。没有状况的书不在表里。
 final bookSourceConditionsProvider =
     FutureProvider<Map<String, BookSourceCondition>>((ref) async {
-      // 只要库句柄：重算由下面三个信号触发，不订阅整个 AppModel。
+      // 只要库句柄：重算由 [_bookSourceFactsChangedProvider] 与显式失效触发，不订阅整个
+      // AppModel。
       final FushiDatabase db = ref.read(appProvider).database;
-      ref.watch(_epubBookKeysProvider);
-      ref.watch(_sourceEntriesChangedProvider);
+      ref.watch(_bookSourceFactsChangedProvider);
       return loadBookSourceConditions(db);
     });
 

@@ -184,8 +184,9 @@ void main() {
       await cache.write('p', 'e$i', <String, Object?>{'i': i}, generation: 0);
     }
     // 让第 0 条最旧（文件时间精度不一定到毫秒）。
-    File('${cacheRoot.path}/p/e0.json')
-        .setLastModifiedSync(DateTime.now().subtract(const Duration(days: 1)));
+    File(
+      '${cacheRoot.path}/p/e0.json',
+    ).setLastModifiedSync(DateTime.now().subtract(const Duration(days: 1)));
     await cache.write('p', 'new', const <String, Object?>{
       'i': -1,
     }, generation: 0);

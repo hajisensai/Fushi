@@ -14,6 +14,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi_engine/srs/apkg/srs_donation_content.dart'
     show srsDonationContentFileSuffix;
 import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
@@ -357,7 +358,7 @@ String _pendingName(
   if (!pending.existsSync()) return null;
   final RegExp re = RegExp(
     '^${RegExp.escape(donorId)}-(\\d{1,15})-(\\d{1,15})\\.'
-    '(?:([a-f0-9]{64})\\.)?${RegExp.escape(kind.suffix)}\$',
+    '(?:($kSha256HexPattern)\\.)?${RegExp.escape(kind.suffix)}\$',
   );
   for (final FileSystemEntity e in pending.listSync()) {
     if (e is! File) continue;
