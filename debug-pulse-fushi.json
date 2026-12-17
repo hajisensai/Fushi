@@ -1,12 +1,46 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-17T01:34:29Z",
+ "generatedAt": "2026-12-17T03:06:09Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "a6504e9d19e69cfbd483d360fd9e565a428103ca",
-  "seq": 37851
+  "sha": "1c26c2de8c6dc6128c2050d06ef778fea6177a35",
+  "seq": 37869
  },
  "builds": [
+  {
+   "seq": 37851,
+   "version": "3.4.2",
+   "sha": "a6504e9d19e69cfbd483d360fd9e565a428103ca",
+   "unknown": false,
+   "publishedAt": "2026-12-17T03:05:49Z",
+   "testflight": true,
+   "baseSeq": 37793,
+   "prs": [
+    5350
+   ],
+   "direct": [
+    {
+     "sha": "0e4b21175afdcbf2a271cde33a896b57d467489a",
+     "subject": "chore(bugs): settle BUG numbers and rebuild index on 8965fc01f [skip ci]"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/49951239981"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 37793,
    "version": "3.4.2",
@@ -76,7 +110,7 @@
    "sha": "0fd0e2631eaefff19ce7532653914ebcf2324b5e",
    "unknown": false,
    "publishedAt": "2026-12-16T13:28:18Z",
-   "testflight": true,
+   "testflight": false,
    "baseSeq": 37766,
    "prs": [
     5304,
@@ -98,13 +132,16 @@
      "state": "ok"
     },
     "windows": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756753888"
     },
     "macos": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756753888"
     },
     "ios": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756753888"
     }
    }
   },
@@ -155,34 +192,39 @@
   }
  ],
  "pending": {
-  "headSha": "a6504e9d19e69cfbd483d360fd9e565a428103ca",
-  "headSeq": 37851,
+  "headSha": "1c26c2de8c6dc6128c2050d06ef778fea6177a35",
+  "headSeq": 37869,
   "prs": [
-   5350
+   5312,
+   5313,
+   5315,
+   5317,
+   5335,
+   5333
   ],
   "direct": [
    {
-    "sha": "0e4b21175afdcbf2a271cde33a896b57d467489a",
-    "subject": "chore(bugs): settle BUG numbers and rebuild index on 8965fc01f [skip ci]"
+    "sha": "1c26c2de8c6dc6128c2050d06ef778fea6177a35",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on e97de60f9 [skip ci]"
    }
   ],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/49951239981"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49955091248"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/49951239783"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49955091095"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/49951239783"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49955091095"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/49951239783"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49955091095"
    }
   }
  },
@@ -248,6 +290,60 @@
    "mergedAt": "2026-12-16T08:47:14Z",
    "additions": 51,
    "deletions": 14,
+   "labels": []
+  },
+  "5312": {
+   "number": 5312,
+   "title": "feat(srs): 多个每日复习上限同时生效，下限可独立选单位",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T01:57:14Z",
+   "additions": 731,
+   "deletions": 205,
+   "labels": []
+  },
+  "5313": {
+   "number": 5313,
+   "title": "integ: 播放器事件泵、连续阅读可见范围与 WebUI 开关",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T01:57:10Z",
+   "additions": 529,
+   "deletions": 68,
+   "labels": []
+  },
+  "5315": {
+   "number": 5315,
+   "title": "小说和漫画阅读器改进 Apple Books 风格卷页",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T01:57:05Z",
+   "additions": 165,
+   "deletions": 103,
+   "labels": []
+  },
+  "5317": {
+   "number": 5317,
+   "title": "修复已用 Fushi 复习的设备仍弹出新卡去向询问（BUG-6229）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T01:57:01Z",
+   "additions": 105,
+   "deletions": 49,
+   "labels": []
+  },
+  "5333": {
+   "number": 5333,
+   "title": "docs(bugs): BUG-6232 桌面端滚轮在所有页面失效",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T01:56:51Z",
+   "additions": 10,
+   "deletions": 0,
+   "labels": []
+  },
+  "5335": {
+   "number": 5335,
+   "title": "修复有声书连续字幕回看误截前句（BUG-6233）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T01:56:56Z",
+   "additions": 34,
+   "deletions": 6,
    "labels": []
   },
   "5350": {
