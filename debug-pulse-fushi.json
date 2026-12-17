@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-17T07:31:32Z",
+ "generatedAt": "2026-12-17T07:42:13Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "d87a9962a94afa17f06f1955cde2b0f1e2689bc0",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "e956420215e7676a096e2d5973add4199414b08d",
    "unknown": false,
-   "publishedAt": "2026-12-17T07:31:14Z",
+   "publishedAt": "2026-12-17T07:42:00Z",
    "testflight": true,
    "baseSeq": 37868,
    "prs": [
@@ -31,8 +31,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49980338944"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -115,38 +114,6 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 37777,
-   "version": "3.4.2",
-   "sha": "d4fc5e3790b0ece3b2e2e02622c03b7b44a8a738",
-   "unknown": false,
-   "publishedAt": "2026-12-16T16:28:34Z",
-   "testflight": false,
-   "baseSeq": 37772,
-   "prs": [
-    5308,
-    5231
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806288"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806288"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806288"
-    }
-   }
   }
  ],
  "pending": {
@@ -176,15 +143,6 @@
   }
  },
  "prs": {
-  "5231": {
-   "number": 5231,
-   "title": "feat(gal-tts): 台词朗读的默认声音按游戏内容语言取（拍板项 hBtBBvOZrs）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-16T08:47:04Z",
-   "additions": 622,
-   "deletions": 91,
-   "labels": []
-  },
   "5287": {
    "number": 5287,
    "title": "ci: 让应用验证与包测试并行，减少无关原生构建和金图测试",
@@ -192,15 +150,6 @@
    "mergedAt": "2026-12-16T17:16:00Z",
    "additions": 2253,
    "deletions": 481,
-   "labels": []
-  },
-  "5308": {
-   "number": 5308,
-   "title": "fix(reader): 修复连续阅读跨屏长段的可见区间终点（BUG-6224）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-16T08:47:14Z",
-   "additions": 51,
-   "deletions": 14,
    "labels": []
   },
   "5312": {
