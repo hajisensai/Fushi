@@ -131,7 +131,7 @@ const Map<String, int> _ledger = <String, int>{
   'test/media/manga/ocr/manga_ocr_job_registry_stop_test.dart': 5,
   'test/media/manga/ocr/manga_ocr_job_registry_test.dart': 2,
   'test/media/manga/online_manga_thumbnail_prefetch_test.dart': 4,
-  'test/media/music/analysis/music_audio_analysis_service_test.dart': 2,
+  'test/media/music/analysis/music_audio_analysis_service_test.dart': 1,
   'test/media/music/apple_music/apple_music_output_backend_test.dart': 2,
   'test/media/music/apple_music/apple_music_station_test.dart': 16,
   'test/media/music/lyrics/music_lyrics_live_test.dart': 5,
