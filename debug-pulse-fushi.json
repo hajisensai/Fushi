@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-17T03:26:34Z",
+ "generatedAt": "2026-12-17T03:50:42Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "1c26c2de8c6dc6128c2050d06ef778fea6177a35",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "a6504e9d19e69cfbd483d360fd9e565a428103ca",
    "unknown": false,
-   "publishedAt": "2026-12-17T03:05:49Z",
+   "publishedAt": "2026-12-17T03:50:29Z",
    "testflight": true,
    "baseSeq": 37793,
    "prs": [
@@ -27,8 +27,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49951239981"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -144,51 +143,6 @@
      "url": "https://github.com/hajisensai/Fushi/actions/runs/49756753888"
     }
    }
-  },
-  {
-   "seq": 37766,
-   "version": "3.4.2",
-   "sha": "cedb9fb6def2866b500cc0c0de4a7d951958d740",
-   "unknown": false,
-   "publishedAt": "2026-12-16T01:36:26Z",
-   "testflight": false,
-   "baseSeq": 37345,
-   "prs": [
-    5298,
-    5278
-   ],
-   "direct": [
-    {
-     "sha": "9cf9cf280b69aa76a0578b0239db6e789557f00f",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 612726b81 [skip ci]"
-    },
-    {
-     "sha": "6dfdd90d3f543d326393809363e3c1c71adb28e4",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "22dea97e5899a5b2d0b909d506b94116fce93207",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 94bcf6840 [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49683787159"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49683787159"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49683787159"
-    }
-   }
   }
  ],
  "pending": {
@@ -238,15 +192,6 @@
    "deletions": 91,
    "labels": []
   },
-  "5278": {
-   "number": 5278,
-   "title": "integ: 2026-12-15 审查批（拍板执行 + 新 PR 审查）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-15T12:30:53Z",
-   "additions": 71824,
-   "deletions": 8810,
-   "labels": []
-  },
   "5286": {
    "number": 5286,
    "title": "feat(theme): 其余 4 处封面取色并到 Rust 取色，禁用 ColorScheme.fromImageProvider",
@@ -263,15 +208,6 @@
    "mergedAt": "2026-12-16T17:16:00Z",
    "additions": 2253,
    "deletions": 481,
-   "labels": []
-  },
-  "5298": {
-   "number": 5298,
-   "title": "fix(test): 包测试两条时序红按根因修（BUG-6217、BUG-6218）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-16T00:29:00Z",
-   "additions": 9718,
-   "deletions": 1082,
    "labels": []
   },
   "5304": {
