@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:fushi_core/fushi_core.dart';
@@ -12,6 +11,13 @@ import 'package:path/path.dart' as p;
 /// v1: 魔数、16 字节盐的 hex、若干长度前缀密文帧。帧号绑定 AAD，
 /// 加密的 [相对路径, 长度] 后接固定分块，空数组是必需的终止帧。
 abstract final class LockedMusicBackup {
+  /// 备份口令的最短长度（去掉首尾空白后的码点数）。
+  static const int minPassphraseLength = 12;
+
+  /// 口令够不够长：去掉首尾空白后按码点（Unicode 标量）计，与对话框共用这一处判据。
+  static bool acceptsPassphrase(String passphrase) =>
+      passphrase.trim().runes.length >= minPassphraseLength;
+
   static Future<int> create({
     required FushiDatabase db,
     required String archivePath,
@@ -21,7 +27,11 @@ abstract final class LockedMusicBackup {
       for (final MediaSourceRow row in await db.select(db.mediaSources).get())
         if (row.isMusicLocked && row.transport == 'local') row.rootPath,
     ];
-    if (roots.isEmpty) throw StateError('No locked folders');
+    if (roots.isEmpty) {
+      throw const LockedMusicBackupException(
+        LockedMusicBackupFailure.noLockedFolders,
+      );
+    }
     return _run<int>(
       passphrase,
       (SrsCore core) => _write(core, roots, archivePath, passphrase),
@@ -37,22 +47,27 @@ abstract final class LockedMusicBackup {
     (SrsCore core) => _read(core, archivePath, parentDirectory, passphrase),
   );
 
-  // 内核纯计算命令需要句柄；空白临时库与用户复习库完全分开。
-  static Future<T> _run<T>(String password, T Function(SrsCore) op) {
-    if (password.runes.length < 12) throw const FormatException();
-    return Isolate.run<T>(() async {
-      final Directory scratch = Directory.systemTemp.createTempSync('fmb-key-');
-      try {
-        final SrsCore core = await SrsCore.openInBackground(scratch.path);
+  // 内核纯计算命令需要句柄；空白临时库建在本进程的临时会话目录里，与用户复习库完全分开。
+  static Future<T> _run<T>(String password, T Function(SrsCore) op) async {
+    if (!acceptsPassphrase(password)) {
+      throw const LockedMusicBackupException(
+        LockedMusicBackupFailure.weakPassphrase,
+      );
+    }
+    final Directory scratch = await createScratchTemp('fmb-key-');
+    final String keyStore = scratch.path;
+    try {
+      return await runIsolateWithRoots<T>(() async {
+        final SrsCore core = await SrsCore.openInBackground(keyStore);
         try {
           return op(core);
         } finally {
           await core.close();
         }
-      } finally {
-        scratch.deleteSync(recursive: true);
-      }
-    });
+      }, debugName: 'locked-music-backup');
+    } finally {
+      await scratch.delete(recursive: true);
+    }
   }
 
   static const String _magic = 'FMBACK01';
@@ -72,8 +87,9 @@ abstract final class LockedMusicBackup {
     final List<String> dirs = <String>[];
     for (final String root in roots) {
       if (FileSystemEntity.typeSync(root, followLinks: false) !=
-          FileSystemEntityType.directory)
+          FileSystemEntityType.directory) {
         throw const FormatException();
+      }
       final String real = Directory(root).resolveSymbolicLinksSync();
       if (p.isWithin(real, resolved)) throw const FormatException();
       dirs.add(real);
@@ -117,7 +133,11 @@ abstract final class LockedMusicBackup {
             }
           }
         }
-        if (count == 0) throw StateError('No files');
+        if (count == 0) {
+          throw const LockedMusicBackupException(
+            LockedMusicBackupFailure.noFiles,
+          );
+        }
         frames.write(utf8.encode('[]'));
         out.flushSync();
         return count;
@@ -135,8 +155,9 @@ abstract final class LockedMusicBackup {
     if (parts.length < 2 ||
         parts.length > 128 ||
         utf8.encode(name).length > 32000 ||
-        !RegExp(r'^[1-9][0-9]*$').hasMatch(parts.first))
+        !RegExp(r'^[1-9][0-9]*$').hasMatch(parts.first)) {
       throw const FormatException();
+    }
     for (final String part in parts) {
       if (part.isEmpty ||
           part.endsWith('.') ||
@@ -145,8 +166,9 @@ abstract final class LockedMusicBackup {
           RegExp(
             r'^(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(\.|$)',
             caseSensitive: false,
-          ).hasMatch(part))
+          ).hasMatch(part)) {
         throw const FormatException();
+      }
     }
     return parts;
   }
@@ -160,34 +182,40 @@ abstract final class LockedMusicBackup {
     final RandomAccessFile input = File(path).openSync();
     Directory? dest;
     try {
-      if (ascii.decode(_exact(input, _magic.length)) != _magic)
+      if (ascii.decode(_exact(input, _magic.length)) != _magic) {
         throw const FormatException();
+      }
       final String salt = ascii.decode(_exact(input, 32));
-      if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(salt))
+      if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(salt)) {
         throw const FormatException();
+      }
       final _Frames frames = _Frames(core, input, password, salt);
       while (true) {
         final Object? header = jsonDecode(utf8.decode(frames.read(65536)));
         if (header is! List<Object?>) throw const FormatException();
         if (header.isEmpty) {
-          if (dest == null || input.positionSync() != input.lengthSync())
+          if (dest == null || input.positionSync() != input.lengthSync()) {
             throw const FormatException();
+          }
           return dest.path;
         }
-        if (header.length != 2 || header[0] is! String || header[1] is! int)
+        if (header.length != 2 || header[0] is! String || header[1] is! int) {
           throw const FormatException();
+        }
         final List<String> parts = validatedParts(header.first! as String);
         final int size = header.last! as int;
-        if (size < 0 || size > input.lengthSync() - input.positionSync())
+        if (size < 0 || size > input.lengthSync() - input.positionSync()) {
           throw const FormatException();
+        }
         dest ??= Directory(
           Directory(parent).resolveSymbolicLinksSync(),
         ).createTempSync('media-');
         final File file = File(p.joinAll(<String>[dest.path, ...parts]));
         if (!p.isWithin(dest.path, file.path)) throw const FormatException();
         file.parent.createSync(recursive: true);
-        if (!p.isWithin(dest.path, file.parent.resolveSymbolicLinksSync()))
+        if (!p.isWithin(dest.path, file.parent.resolveSymbolicLinksSync())) {
           throw const FormatException();
+        }
         file.createSync(exclusive: true);
         final RandomAccessFile out = file.openSync(mode: FileMode.writeOnly);
         try {
@@ -208,6 +236,29 @@ abstract final class LockedMusicBackup {
       input.closeSync();
     }
   }
+}
+
+/// 加密音乐备份里可预期的业务失败。包内容不合法抛 [FormatException]、读写失败抛
+/// [FileSystemException]、口令不对由内核报 `SrsCoreException`——都是 [Exception]；
+/// 原生库加载失败是 `Error`，不归这里，照样往外抛。
+final class LockedMusicBackupException implements Exception {
+  const LockedMusicBackupException(this.failure);
+
+  final LockedMusicBackupFailure failure;
+
+  @override
+  String toString() => 'LockedMusicBackupException(${failure.name})';
+}
+
+enum LockedMusicBackupFailure {
+  /// 口令短于 [LockedMusicBackup.minPassphraseLength]。
+  weakPassphrase,
+
+  /// 没有上锁的本地音乐来源。
+  noLockedFolders,
+
+  /// 上锁的来源里一个文件都没有。
+  noFiles,
 }
 
 Uint8List _exact(RandomAccessFile file, int length) {

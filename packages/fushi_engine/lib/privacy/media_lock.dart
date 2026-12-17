@@ -16,7 +16,7 @@
 import 'package:collection/collection.dart';
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'music_plugin_privacy.dart';
+import 'package:fushi_engine/privacy/music_plugin_privacy.dart';
 
 //// 一次性读出的上锁标记快照（几次批查）。只读，读完不随库变化——app 端按表变更
 /// 重新加载。

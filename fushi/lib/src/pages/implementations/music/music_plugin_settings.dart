@@ -275,6 +275,7 @@ class _MusicPluginSettingsBodyState extends State<MusicPluginSettingsBody>
                 key: ValueKey<String>('music-plugin-setting-${plugins[i].id}'),
                 plugin: plugins[i],
                 appModel: widget.appModel,
+                manager: _manager,
                 last: i == plugins.length - 1,
                 onToggle: (bool v) => unawaited(_toggle(plugins[i], v)),
                 onUninstall: () => unawaited(_uninstall(plugins[i])),
@@ -333,6 +334,7 @@ class _MusicPluginSettingsBodyState extends State<MusicPluginSettingsBody>
                             ),
                             plugin: plugins[i],
                             appModel: widget.appModel,
+                            manager: _manager,
                             onToggle: (bool v) =>
                                 unawaited(_toggle(plugins[i], v)),
                             onUninstall: () =>
@@ -394,17 +396,17 @@ Future<void> _showPluginDetails(
   );
 }
 
-String _lockAction(AppModel app, InstalledMusicPlugin plugin) =>
-    app.musicHost.musicPluginManager.isLocked(plugin.id)
+String _lockAction(MusicPluginManager manager, InstalledMusicPlugin plugin) =>
+    manager.isLocked(plugin.id)
     ? t.media_privacy_level_public
     : t.media_privacy_level_locked;
 
 Future<void> _changePluginLock(
   BuildContext context,
   AppModel app,
+  MusicPluginManager manager,
   InstalledMusicPlugin plugin,
 ) async {
-  final MusicPluginManager manager = app.musicHost.musicPluginManager;
   final bool lock = !manager.isLocked(plugin.id);
   final bool confirmed = await showFushiConfirmDialog(
     context: context,
@@ -412,7 +414,7 @@ Future<void> _changePluginLock(
     message: lock
         ? t.media_privacy_level_locked_hint
         : t.media_privacy_level_public_hint,
-    confirmLabel: _lockAction(app, plugin),
+    confirmLabel: _lockAction(manager, plugin),
     destructive: !lock,
   );
   if (!confirmed || !context.mounted) return;
@@ -443,6 +445,7 @@ class _ApplePluginRow extends StatelessWidget {
     super.key,
     required this.plugin,
     required this.appModel,
+    required this.manager,
     required this.last,
     required this.onToggle,
     required this.onUninstall,
@@ -450,6 +453,7 @@ class _ApplePluginRow extends StatelessWidget {
 
   final InstalledMusicPlugin plugin;
   final AppModel appModel;
+  final MusicPluginManager manager;
   final bool last;
   final ValueChanged<bool> onToggle;
   final VoidCallback onUninstall;
@@ -471,9 +475,10 @@ class _ApplePluginRow extends StatelessWidget {
             ),
           MusicMenuAction(
             id: 'privacy',
-            label: _lockAction(appModel, plugin),
+            label: _lockAction(manager, plugin),
             icon: FushiIcons.lock,
-            run: (BuildContext c) => _changePluginLock(c, appModel, plugin),
+            run: (BuildContext c) =>
+                _changePluginLock(c, appModel, manager, plugin),
           ),
           MusicMenuAction(
             id: 'uninstall',
@@ -534,12 +539,14 @@ class _PluginTile extends StatelessWidget {
     super.key,
     required this.plugin,
     required this.appModel,
+    required this.manager,
     required this.onToggle,
     required this.onUninstall,
   });
 
   final InstalledMusicPlugin plugin;
   final AppModel appModel;
+  final MusicPluginManager manager;
   final ValueChanged<bool> onToggle;
   final VoidCallback onUninstall;
 
@@ -583,10 +590,11 @@ class _PluginTile extends StatelessWidget {
               FushiPressScale(
                 child: FushiTextButton.icon(
                   key: ValueKey<String>('music-plugin-lock-${plugin.id}'),
-                  onPressed: () =>
-                      unawaited(_changePluginLock(context, appModel, plugin)),
+                  onPressed: () => unawaited(
+                    _changePluginLock(context, appModel, manager, plugin),
+                  ),
                   icon: const FushiIcon(FushiIcons.lock),
-                  label: Text(_lockAction(appModel, plugin)),
+                  label: Text(_lockAction(manager, plugin)),
                 ),
               ),
               FushiPressScale(

@@ -79,9 +79,12 @@ class MusicPluginLoginPage extends StatelessWidget {
   final AppModel appModel;
   final MusicPluginManifest manifest;
 
+  /// 本页（含网页登录子页）用到的插件管理器，只经这一处取。
+  MusicPluginManager get manager => appModel.musicHost.musicPluginManager;
+
   @override
   Widget build(BuildContext context) => MusicPluginPageGuard(
-    manager: appModel.musicHost.musicPluginManager,
+    manager: manager,
     pluginId: manifest.id,
     child: _MusicPluginLoginPageBody(this),
   );
@@ -97,12 +100,9 @@ class _MusicPluginLoginPageBody extends StatefulWidget {
 }
 
 class _MusicPluginLoginPageState extends State<_MusicPluginLoginPageBody> {
-  late final MusicPluginSource _source = widget
-      .page
-      .appModel
-      .musicHost
-      .musicPluginManager
-      .source(widget.page.manifest.id);
+  late final MusicPluginSource _source = widget.page.manager.source(
+    widget.page.manifest.id,
+  );
   final String _platform = musicPluginHostPlatform();
   late Future<List<MusicPluginLoginMethod>> _methods = _loadMethods();
   MusicPluginLoginMethod? _method;
@@ -226,7 +226,7 @@ class _MusicPluginLoginPageState extends State<_MusicPluginLoginPageBody> {
       MaterialPageRoute<String>(
         fullscreenDialog: true,
         builder: (_) => MusicPluginPageGuard(
-          manager: page.appModel.musicHost.musicPluginManager,
+          manager: page.manager,
           pluginId: page.manifest.id,
           child: FushiAppUiScaleNeutralizer(
             child: MusicPluginWebLoginPage(

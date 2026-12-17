@@ -27,6 +27,8 @@ const Map<String, Map<String, String>> _inventory =
     <String, Map<String, String>>{
       'FushiSyncServer': <String, String>{
         '_injectedModules': '与库无关：装配带进来的模块（构造参数的 host 槽位），构造时定型、拼进端点表',
+        '_musicModule':
+            '与库无关：音乐库模块实例（构造参数的 host 槽位），构造时定型、拼进端点表；流媒体出票按它的临时读票选解析器',
         '_modules': '与库无关：端点表，构造时定型',
         '_features': '与库无关：各功能的装没装声明，读装配',
         '_peerPopupDictionaryCss': '与库无关：按宿主交来的词典样式 map 的身份复用（词典集合一换 map 就换）',

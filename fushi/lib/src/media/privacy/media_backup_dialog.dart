@@ -3,12 +3,11 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/import/external_storage_access.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/privacy/media_lock_auth.dart';
 import 'package:fushi/src/media/privacy/media_lock_dialogs.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
-import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
-import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi_engine/sync/locked_music_backup.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -36,12 +35,26 @@ Future<bool> isSeparateBackupDestination(FushiDatabase db, String path) async {
   return true;
 }
 
-Future<void> runMediaBackup(
-  SettingsContext settings, {
+/// 备份 / 恢复的业务中止（本次验证后会话被锁上、口令与上锁口令相同）：都是 [Exception]，
+/// 与包内容 / 读写 / 口令错误一起由对话框显示成失败。
+final class _MediaBackupRefused implements Exception {
+  const _MediaBackupRefused(this.reason);
+
+  final String reason;
+
+  @override
+  String toString() => 'MediaBackupRefused($reason)';
+}
+
+/// 加密音乐备份的入口。[addLockedMusicFolder] 把恢复出来的目录登记成上锁的本地音乐来源，
+/// 回新来源的 id（没登记成回 null）；由设置页注入，本文件不依赖来源库与设置装配。
+Future<void> runMediaBackup({
+  required BuildContext context,
+  required FushiDatabase db,
+  required ExternalStorageAccess storage,
+  required Future<int?> Function(String root) addLockedMusicFolder,
   required bool restore,
 }) async {
-  final BuildContext context = settings.context;
-  final FushiDatabase db = settings.appModel.database;
   try {
     // 只验证这一次操作，不改变曲库、历史、播放队列或其它窗口的可见性。
     if (!context.mounted ||
@@ -61,7 +74,7 @@ Future<void> runMediaBackup(
     final String? path = restore
         ? await pickRealFilePath(
             context: context,
-            appModel: settings.appModel,
+            appModel: storage,
             allowedExtensions: const <String>{'fmbak'},
           )
         : await FilePicker.platform.saveFile(
@@ -77,7 +90,7 @@ Future<void> runMediaBackup(
     final String? parent = restore
         ? await pickRealDirectoryPath(
             context: context,
-            appModel: settings.appModel,
+            appModel: storage,
             dialogTitle: t.media_backup_destination,
           )
         : p.dirname(archive);
@@ -100,14 +113,14 @@ Future<void> runMediaBackup(
         restore: restore,
         run: (String password) async {
           if (initiallyUnlocked && !MediaLockSession.instance.isUnlocked) {
-            throw StateError('locked');
+            throw const _MediaBackupRefused('locked');
           }
           if (!restore) {
             if (await MediaLockAuth.forDatabase(db).passcode.verify(password)) {
-              throw StateError('password reuse');
+              throw const _MediaBackupRefused('password reuse');
             }
             if (initiallyUnlocked && !MediaLockSession.instance.isUnlocked) {
-              throw StateError('locked');
+              throw const _MediaBackupRefused('locked');
             }
             await LockedMusicBackup.create(
               db: db,
@@ -121,23 +134,18 @@ Future<void> runMediaBackup(
             parentDirectory: parent,
             passphrase: password,
           );
+          // 文件已解出来；登记 / 扫描失败只算部分完成（明文在用户选的目录里，不回滚）。
           try {
-            final AddLocalFolderResult added = await addLocalFolderAsSource(
-              db: db,
-              transcribeAudiobook: null,
-              kind: SourceLibraryKind.music,
-              path: root,
-              locked: true,
-            );
-            final MediaSourceRow? row = added.sourceId == null
+            final int? sourceId = await addLockedMusicFolder(root);
+            final MediaSourceRow? row = sourceId == null
                 ? null
-                : await db.getMediaSourceById(added.sourceId!);
+                : await db.getMediaSourceById(sourceId);
             if (row == null ||
                 !row.isMusicLocked ||
                 row.lastScanError != null) {
               return t.media_backup_partial;
             }
-          } on Object {
+          } on Exception {
             return t.media_backup_partial;
           }
           return t.media_backup_restored;
@@ -152,7 +160,7 @@ Future<void> runMediaBackup(
             : ToastSeverity.success,
       );
     }
-  } on Object {
+  } on Exception {
     FushiToast.show(msg: t.media_backup_failed, severity: ToastSeverity.error);
   }
 }
@@ -184,7 +192,7 @@ class _MediaBackupDialogState extends State<MediaBackupDialog> {
   Future<void> _submit() async {
     if (_busy) return;
     final String password = _password.text;
-    if (!widget.restore && password.trim().runes.length < 12) {
+    if (!widget.restore && !LockedMusicBackup.acceptsPassphrase(password)) {
       setState(() => _error = t.media_backup_password_hint);
       return;
     }
@@ -202,7 +210,7 @@ class _MediaBackupDialogState extends State<MediaBackupDialog> {
     try {
       final String result = await widget.run(password);
       if (mounted) Navigator.of(context).pop(result);
-    } on Object {
+    } on Exception {
       if (mounted) {
         setState(() {
           _busy = false;
@@ -223,55 +231,53 @@ class _MediaBackupDialogState extends State<MediaBackupDialog> {
         title: Text(title),
         content: SizedBox(
           width: 420,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (_busy) ...<Widget>[
-                  const FushiLinearProgressIndicator(),
-                  Text(t.media_backup_busy),
-                ] else ...<Widget>[
-                  Text(
-                    widget.restore
-                        ? t.media_backup_restore_hint
-                        : t.media_backup_password_hint,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (_busy) ...<Widget>[
+                const FushiLinearProgressIndicator(),
+                Text(t.media_backup_busy),
+              ] else ...<Widget>[
+                Text(
+                  widget.restore
+                      ? t.media_backup_restore_hint
+                      : t.media_backup_password_hint,
+                ),
+                for (final bool repeat in <bool>[
+                  false,
+                  if (!widget.restore) true,
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: FushiTextField(
+                      key: ValueKey<String>(
+                        repeat ? 'backup-confirm' : 'backup-password',
+                      ),
+                      controller: repeat ? _confirm : _password,
+                      labelText: repeat
+                          ? t.media_lock_passcode_confirm_label
+                          : t.media_backup_password,
+                      obscureText: true,
+                      autocorrect: false,
+                      showInputAssist: false,
+                      autofocus: !repeat,
+                      textInputAction: repeat || widget.restore
+                          ? TextInputAction.done
+                          : TextInputAction.next,
+                      onSubmitted: repeat || widget.restore
+                          ? (_) => unawaited(_submit())
+                          : null,
+                    ),
                   ),
-                  for (final bool repeat in <bool>[
-                    false,
-                    if (!widget.restore) true,
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(top: 12),
-                      child: FushiTextField(
-                        key: ValueKey<String>(
-                          repeat ? 'backup-confirm' : 'backup-password',
-                        ),
-                        controller: repeat ? _confirm : _password,
-                        labelText: repeat
-                            ? t.media_lock_passcode_confirm_label
-                            : t.media_backup_password,
-                        obscureText: true,
-                        autocorrect: false,
-                        showInputAssist: false,
-                        autofocus: !repeat,
-                        textInputAction: repeat || widget.restore
-                            ? TextInputAction.done
-                            : TextInputAction.next,
-                        onSubmitted: repeat || widget.restore
-                            ? (_) => unawaited(_submit())
-                            : null,
-                      ),
+                if (_error != null)
+                  Text(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
                     ),
-                  if (_error != null)
-                    Text(
-                      _error!,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                ],
+                  ),
               ],
-            ),
+            ],
           ),
         ),
         actions: <Widget>[

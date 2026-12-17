@@ -1361,7 +1361,8 @@ class _ArtistList extends StatelessWidget {
 }
 
 /// 授权失效时立即撤下相关详情，不在返回动画里继续显示旧封面与标题。
-mixin _HostDetailAccess<T extends StatefulWidget> on State<T> {
+mixin _HostDetailAccess<T extends StatefulWidget>
+    on State<T>, StateResourceScope<T> {
   MusicServerBrowser get browserForAccess;
   InterconnectMusicBrowser? _host;
   bool _revoked = false;
@@ -1371,26 +1372,20 @@ mixin _HostDetailAccess<T extends StatefulWidget> on State<T> {
     if (browserForAccess case final InterconnectMusicBrowser host
         when host.canUnlock) {
       _host = host;
-      host.unlocked.addListener(_checkAccess);
+      listenTo(host.unlocked, _checkAccess);
     }
   }
 
   void _checkAccess() {
     if (!mounted || _revoked || _host!.unlocked.value) return;
     setState(() => _revoked = true);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    schedulePostFrame((_) {
       if (!mounted) return;
       final ModalRoute<dynamic>? route = ModalRoute.of(context);
       if (route != null && route.isActive && !route.isFirst) {
         route.navigator?.removeRoute(route);
       }
     });
-  }
-
-  @override
-  void dispose() {
-    _host?.unlocked.removeListener(_checkAccess);
-    super.dispose();
   }
 
   @override
@@ -1415,7 +1410,9 @@ class MusicServerArtistPage extends StatefulWidget {
 }
 
 class _MusicServerArtistPageState extends State<MusicServerArtistPage>
-    with _HostDetailAccess<MusicServerArtistPage> {
+    with
+        StateResourceScope<MusicServerArtistPage>,
+        _HostDetailAccess<MusicServerArtistPage> {
   @override
   MusicServerBrowser get browserForAccess => widget.browser;
   late Future<List<MusicServerAlbum>> _albums = widget.browser.artistAlbums(
@@ -1590,7 +1587,9 @@ class MusicServerAlbumPage extends ConsumerStatefulWidget {
 }
 
 class _MusicServerAlbumPageState extends ConsumerState<MusicServerAlbumPage>
-    with _HostDetailAccess<MusicServerAlbumPage> {
+    with
+        StateResourceScope<MusicServerAlbumPage>,
+        _HostDetailAccess<MusicServerAlbumPage> {
   @override
   MusicServerBrowser get browserForAccess => widget.browser;
   late Future<List<MusicServerTrack>> _tracks = widget.browser.albumTracks(
@@ -1862,7 +1861,9 @@ class MusicServerSearchPage extends ConsumerStatefulWidget {
 }
 
 class _MusicServerSearchPageState extends ConsumerState<MusicServerSearchPage>
-    with _HostDetailAccess<MusicServerSearchPage> {
+    with
+        StateResourceScope<MusicServerSearchPage>,
+        _HostDetailAccess<MusicServerSearchPage> {
   @override
   MusicServerBrowser get browserForAccess => widget.browser;
   final TextEditingController _controller = TextEditingController();
@@ -2744,7 +2745,9 @@ class MusicServerPlaylistPage extends ConsumerStatefulWidget {
 
 class _MusicServerPlaylistPageState
     extends ConsumerState<MusicServerPlaylistPage>
-    with _HostDetailAccess<MusicServerPlaylistPage> {
+    with
+        StateResourceScope<MusicServerPlaylistPage>,
+        _HostDetailAccess<MusicServerPlaylistPage> {
   @override
   MusicServerBrowser get browserForAccess => widget.browser;
   List<MusicServerTrack>? _tracks;

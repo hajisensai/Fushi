@@ -34,9 +34,12 @@ Future<Set<String>> collectLockedPluginMusic(
             ])
             ..where(events.path.like('$kMusicPluginScheme://%')))
           .get()) {
-    final String? id = parseMusicPluginTrackPath(
-      row.read(events.path) ?? '',
-    )?.pluginId;
+    final String? id = switch (row.readWithConverter<StoredPath, String>(
+      events.path,
+    )) {
+      UriPath(:final String uri) => parseMusicPluginTrackPath(uri)?.pluginId,
+      _ => null,
+    };
     if (id == null || !plugins.contains(id)) continue;
     tracks.add(row.read(events.trackUid)!);
     if (row.read(events.albumUid) case final String album) albums.add(album);

@@ -18,7 +18,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 
-import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
+import 'package:fushi_engine/sync/host_identity.dart'
+    show HostIdIdentity, HostIdentity, HostIdentityBook;
 import 'package:flutter/foundation.dart'
     show debugPrint, visibleForTesting, ValueListenable, ValueNotifier;
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart'
@@ -159,19 +160,27 @@ class ChannelInterconnectMusicTransport implements InterconnectMusicTransport {
   void close() => _channel.close();
 }
 
+/// 私密会话能走的地址行：这台 host 的身份是自报的 hostId（[HostIdIdentity]），行自己的
+/// 身份就是它（被认领的老地址身份是凭据作用域，不算），别名合并未决的不算，只走 https。
+bool _musicUnlockRow(
+  FushiClientUrl row,
+  InterconnectHostRef host,
+  HostIdentityBook<FushiClientUrl> book,
+) {
+  final HostIdentity? identity = host.resolve(book);
+  return identity is HostIdIdentity &&
+      book.identityOf(row) == identity &&
+      !row.aliasMergePending &&
+      Uri.tryParse(row.url)?.scheme == 'https';
+}
+
 /// 私密会话另开绑定通道，不让选路回退到明文、别的证书或新配对凭据。
 InterconnectHostBinding? musicUnlockBinding(
   InterconnectHostRef host,
   HostIdentityBook<FushiClientUrl> book,
 ) {
-  if (host.hostId == null) return null;
   for (final FushiClientUrl row in book.rows) {
-    if (!row.enabled ||
-        row.hostId != host.hostId ||
-        row.aliasMergePending ||
-        Uri.tryParse(row.url)?.scheme != 'https') {
-      continue;
-    }
+    if (!row.enabled || !_musicUnlockRow(row, host, book)) continue;
     final String? pin = canonicalSha256Fingerprint(row.fingerprintSha256 ?? '');
     final String? token = interconnectTokenFor(row);
     if (pin != null && token != null && token.isNotEmpty) {
@@ -196,9 +205,7 @@ ChannelInterconnectMusicTransport _secureTransport(
         ? null
         : (FushiClientUrl _, String? _) async => true,
     rowFilter: (FushiClientUrl row, HostIdentityBook<FushiClientUrl> book) =>
-        row.hostId == host.hostId &&
-        !row.aliasMergePending &&
-        Uri.tryParse(row.url)?.scheme == 'https' &&
+        _musicUnlockRow(row, host, book) &&
         canonicalSha256Fingerprint(row.fingerprintSha256 ?? '') ==
             binding.fingerprint &&
         interconnectTokenFor(row) == binding.token,

@@ -47,7 +47,7 @@ void main() {
                 restore: false,
                 run: (String password) async {
                   calls++;
-                  throw StateError('private details');
+                  throw const FileSystemException('private details');
                 },
               ),
             ),

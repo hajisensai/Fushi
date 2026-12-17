@@ -7,6 +7,7 @@ import 'package:fushi_engine/media/music/music_plugin_identity.dart';
 import 'package:fushi_engine/media/metadata/dlsite/dlsite_client.dart'
     show DlsiteException;
 
+import 'package:fushi/src/models/music_host.dart' show MusicHost;
 import 'package:fushi/src/ops/music_ctl_privacy.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/music/metadata/music_dlsite_scraper.dart';
@@ -42,27 +43,29 @@ import 'package:fushi/src/pages/implementations/music/music_track_scrape_section
 /// 只给列表——不另写一套 UI 没有的歌单逻辑。
 ///
 /// CLI 侧是 `fushi_cli music …`（`packages/fushi_cli/lib/src/commands/music_commands.dart`）。
-List<CtlRoute> buildMusicCtlRoutes(OpContext context) => buildMusicCtlRoutesFor(
-  database: () => context.appModel.database,
-  gates: context.gates,
-  isLockedPlugin: (String id) =>
-      context.appModel.musicHost.musicPluginManager.isLocked(id),
-  player: () =>
-      EngineMusicCtlPlayer(context.appModel.musicHost.musicSession.engine),
-  scraper: () {
-    final MusicScrapeService service = context.appModel.musicHost.musicScrape;
-    return MusicCtlScraper(
-      scrapeTrack: service.scrapeTrack,
-      scrapeLibrary: service.scrapeLibrary,
-      scrapeAlbumDlsite: service.dlsite.scrapeAlbum,
-    );
-  },
-  removeSource: (FushiDatabase db, int id) => removeSourceLibrary(
-    database: db,
-    prefs: context.appModel.prefsRepo,
-    sourceId: id,
-  ),
-);
+List<CtlRoute> buildMusicCtlRoutes(OpContext context) {
+  // 音乐域只经这一处取；每次调用时现取（路由表比请求活得久）。
+  MusicHost music() => context.appModel.musicHost;
+  return buildMusicCtlRoutesFor(
+    database: () => context.appModel.database,
+    gates: context.gates,
+    isLockedPlugin: (String id) => music().musicPluginManager.isLocked(id),
+    player: () => EngineMusicCtlPlayer(music().musicSession.engine),
+    scraper: () {
+      final MusicScrapeService service = music().musicScrape;
+      return MusicCtlScraper(
+        scrapeTrack: service.scrapeTrack,
+        scrapeLibrary: service.scrapeLibrary,
+        scrapeAlbumDlsite: service.dlsite.scrapeAlbum,
+      );
+    },
+    removeSource: (FushiDatabase db, int id) => removeSourceLibrary(
+      database: db,
+      prefs: context.appModel.prefsRepo,
+      sourceId: id,
+    ),
+  );
+}
 
 /// 路由根。
 const String kMusicCtlRoot = '/api/admin/music';
