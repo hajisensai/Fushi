@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/drag_drop/drop_surface_scope.dart';
@@ -9,6 +10,8 @@ import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dar
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/media/video/video_library_section.dart';
+import 'package:fushi/src/models/app_model.dart'
+    show preferencesRepositoryProvider;
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/youtube_subscriptions_page.dart';
 import 'package:fushi/src/pages/implementations/video_library_drop_port.dart';
@@ -637,9 +640,14 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
 
   Widget _buildOnlineSection(VideoLibrarySection section, Widget navigation) =>
       switch (section) {
-        VideoLibrarySection.subscriptions => YoutubeSubscriptionsPage(
-          repository: widget.repository,
-          navigation: navigation,
+        VideoLibrarySection.subscriptions => Consumer(
+          builder: (BuildContext context, WidgetRef ref, Widget? _) =>
+              YoutubeSubscriptionsPage(
+                repository: widget.repository,
+                prefs: ref.watch(preferencesRepositoryProvider),
+                openVideoBook: openLocalVideoBook,
+                navigation: navigation,
+              ),
         ),
         VideoLibrarySection.discover => VideoDiscoveryPage(
           key: const ValueKey<String>('video-library-discovery'),

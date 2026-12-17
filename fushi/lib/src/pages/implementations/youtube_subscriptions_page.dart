@@ -4,8 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/youtube_subscription_playback.dart';
 import 'package:fushi/src/media/video/youtube_subscriptions.dart';
-import 'package:fushi/src/models/app_model.dart'
-    show preferencesRepositoryProvider;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
@@ -24,24 +22,29 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 
-final _subscriptions = ChangeNotifierProvider.autoDispose<YoutubeSubscriptions>(
-  (ref) {
-    // 普通偏好通知不会重建计时器，切换数据根时则随仓库一起释放。
-    final PreferencesRepository prefs = ref.watch(
-      preferencesRepositoryProvider.select((PreferencesRepository p) => p),
+// 按偏好仓库实例分：切换数据根时壳传进新仓库，旧实例随 autoDispose 释放；普通偏好通知
+// 不会重建计时器。
+final _subscriptions = ChangeNotifierProvider.autoDispose
+    .family<YoutubeSubscriptions, PreferencesRepository>(
+      (ref, PreferencesRepository prefs) => YoutubeSubscriptions(prefs),
     );
-    return YoutubeSubscriptions(prefs);
-  },
-);
 
 /// 视频库在线组中的 RSS 时间线。壳在首次进入后保活，刷新不依赖当前选中的频道。
 class YoutubeSubscriptionsPage extends ConsumerStatefulWidget {
   const YoutubeSubscriptionsPage({
     required this.repository,
+    required this.prefs,
+    required this.openVideoBook,
     required this.navigation,
     super.key,
   });
   final VideoBookRepository repository;
+
+  /// 订阅表存在偏好里；由壳传入（本页不经 AppModel 取服务）。
+  final PreferencesRepository prefs;
+
+  /// 点播时打开播放页，见 [LocalVideoBookOpener]。
+  final LocalVideoBookOpener openVideoBook;
   final Widget navigation;
 
   @override
@@ -132,7 +135,12 @@ class _YoutubeSubscriptionsPageState
     _opening = true;
     try {
       await _run(() async {
-        if (await playYoutubeSubscription(context, widget.repository, video) &&
+        if (await playYoutubeSubscription(
+              context,
+              widget.repository,
+              video,
+              openVideoBook: widget.openVideoBook,
+            ) &&
             mounted) {
           await model.markWatched(video.id);
         }
@@ -205,7 +213,7 @@ class _YoutubeSubscriptionsPageState
     if (!StoreRestrictedCapability.onlineVideoSource.isAvailable) {
       return const SizedBox.shrink();
     }
-    final YoutubeSubscriptions model = ref.watch(_subscriptions);
+    final YoutubeSubscriptions model = ref.watch(_subscriptions(widget.prefs));
     final List<YoutubeSubscriptionFeed> feeds = model.feeds;
     final YoutubeSubscriptionFeed? selected = feeds
         .where((YoutubeSubscriptionFeed f) => f.url == _selected)
