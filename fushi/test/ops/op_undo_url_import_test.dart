@@ -80,7 +80,7 @@ void main() {
 
   Future<OpUndoStatus> undo(OpInvocation invocation) async {
     final Map<String, Object?> payload =
-        jsonDecode(jsonEncode(invocation.undo!.payload))
+        jsonDecode(jsonEncode(invocation.undo!.storagePayload))
             as Map<String, Object?>;
     return (await catalog[invocation.op.id]!.undo!.revert(payload)).status;
   }

@@ -889,7 +889,7 @@ void main() {
       );
       expect(await db.listMusicDiscSources(), hasLength(2));
       expect(
-        (await added.op.undo!.revert(added.undo!.payload)).status,
+        (await added.op.undo!.revert(added.undo!.storagePayload)).status,
         OpUndoStatus.done,
       );
       expect(
@@ -912,7 +912,7 @@ void main() {
         params: <String, String>{'uid': uid},
       );
       final OpUndoOutcome outcome = await added.op.undo!.revert(
-        added.undo!.payload,
+        added.undo!.storagePayload,
       );
       expect(outcome.status, OpUndoStatus.superseded);
       expect(await db.listMusicDiscSources(), hasLength(1));
@@ -929,7 +929,7 @@ void main() {
       );
       await plugins.setEnabled('lyr', true);
       expect(
-        (await disabled.op.undo!.revert(disabled.undo!.payload)).status,
+        (await disabled.op.undo!.revert(disabled.undo!.storagePayload)).status,
         OpUndoStatus.superseded,
       );
       expect(plugins.enabled['lyr'], isTrue);
@@ -944,7 +944,8 @@ void main() {
       );
       expect(await db.listMusicDiscSources(), hasLength(1));
       final Map<String, Object?> payload =
-          jsonDecode(jsonEncode(added.undo!.payload)) as Map<String, Object?>;
+          jsonDecode(jsonEncode(added.undo!.storagePayload))
+              as Map<String, Object?>;
       final OpUndoOutcome outcome = await catalog['music.disc.add']!.undo!
           .revert(payload);
       expect(outcome.status, OpUndoStatus.done);

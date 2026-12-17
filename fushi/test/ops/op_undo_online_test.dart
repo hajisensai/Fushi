@@ -408,14 +408,15 @@ void main() {
     );
     expect(invocation.undo, isNotNull, reason: '$id 应返回撤销载荷');
     // 载荷要能持久化进 ai_agent_actions：JSON 往返不变。
-    final Map<String, Object?> payload = invocation.undo!.payload;
+    final Map<String, Object?> payload = invocation.undo!.storagePayload;
     expect(jsonDecode(jsonEncode(payload)), payload);
     return invocation.undo!;
   }
 
   Future<OpUndoOutcome> revert(String id, OpUndoRecord record) =>
       catalog[id]!.undo!.revert(
-        (jsonDecode(jsonEncode(record.payload)) as Map).cast<String, Object?>(),
+        (jsonDecode(jsonEncode(record.storagePayload)) as Map)
+            .cast<String, Object?>(),
       );
 
   group('扩展仓库', () {

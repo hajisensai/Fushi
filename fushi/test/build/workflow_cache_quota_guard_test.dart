@@ -128,9 +128,11 @@ void main() {
         vcpkg[job] = (vcpkg[job] ?? 0) + 1;
       }
     }
-    // 五个平台 job（含 reusable build 与 composite 展开）里的 rust-cache 合计；
-    // 低于这个数说明展开漏了一层，守卫在跑空。
-    expect(rust, greaterThanOrEqualTo(15));
+    // 展开 reusable build 与 composite 后的 rust-cache 合计：本文件直接写的 4 个、
+    // android 的 android-native-libs、macOS / Windows 各一个 setup-fushi-native、
+    // iOS 的 umbrella。低于这个数说明展开漏了一层，守卫在跑空（复用构建把各 crate 的
+    // 内联缓存收进 composite 之前是 15 个）。
+    expect(rust, greaterThanOrEqualTo(8));
     expect(vcpkg, <String, int>{'linux-server': 2, 'macos': 2, 'windows': 2});
   });
 

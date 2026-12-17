@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as path;
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/ci_workflows.dart' as ci;
 import '../../tool/tests_for_changes.dart' show relativeImportClosure;
 import '../helpers/native_registry.dart';
 import '../helpers/workflow_yaml.dart';
@@ -308,6 +309,9 @@ void main() {
   });
 
   test('Linux server routes the bundled tests and their relative imports', () {
+    final String workflow = File(
+      '../.github/workflows/build-multiplatform.yml',
+    ).readAsStringSync();
     final ci.CiJob job = ci
         .parseCiWorkflow('build-multiplatform.yml', workflow)
         .jobs

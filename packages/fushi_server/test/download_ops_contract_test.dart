@@ -771,7 +771,7 @@ void main() {
         'magnet': _magnet,
       });
       expect(
-        await revert(server, 'server.download.add', r.payload),
+        await revert(server, 'server.download.add', r.storagePayload),
         OpUndoStatus.done,
       );
       expect(host.jobs, isEmpty);
@@ -786,7 +786,7 @@ void main() {
       });
       host.setLifecycle('j2', VideoDownloadJobLifecycle.completed);
       expect(
-        await revert(server, 'server.download.add', r.payload),
+        await revert(server, 'server.download.add', r.storagePayload),
         OpUndoStatus.superseded,
       );
       expect(host.jobs, contains('j2'));
@@ -798,7 +798,7 @@ void main() {
       });
       host.lockedFiles['j1'] = <String>['/downloads/Frieren/E01.mkv.part'];
       expect(
-        await revert(server, 'server.download.add', r.payload),
+        await revert(server, 'server.download.add', r.storagePayload),
         OpUndoStatus.partial,
       );
       expect(host.jobs, isEmpty);
@@ -810,14 +810,14 @@ void main() {
         'id': 'j1',
       });
       expect(
-        await revert(server, 'server.download.cancel', r.payload),
+        await revert(server, 'server.download.cancel', r.storagePayload),
         OpUndoStatus.done,
       );
       expect(host.jobs['j1']!.lifecycle, 'active');
       r = await run('server.download.cancel', <String, Object?>{'id': 'j1'});
       await host.resumeJob('j1');
       expect(
-        await revert(server, 'server.download.cancel', r.payload),
+        await revert(server, 'server.download.cancel', r.storagePayload),
         OpUndoStatus.superseded,
       );
     });
@@ -830,7 +830,11 @@ void main() {
       );
       late Future<OpUndoStatus> outcome;
       final Future<void> changing = downloadJobWrites.run('j1', () async {
-        outcome = revert(server, 'server.download.priority', record.payload);
+        outcome = revert(
+          server,
+          'server.download.priority',
+          record.storagePayload,
+        );
         await host.setJobPriority('j1', -1);
       });
       await changing;
@@ -846,7 +850,7 @@ void main() {
       });
       expect(host.jobs['j1']!.priority, 1);
       expect(
-        await revert(server, 'server.download.priority', r.payload),
+        await revert(server, 'server.download.priority', r.storagePayload),
         OpUndoStatus.done,
       );
       expect(host.jobs['j1']!.priority, 0);
@@ -856,7 +860,7 @@ void main() {
       });
       await host.setJobPriority('j1', -1);
       expect(
-        await revert(server, 'server.download.priority', r.payload),
+        await revert(server, 'server.download.priority', r.storagePayload),
         OpUndoStatus.superseded,
       );
     });

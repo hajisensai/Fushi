@@ -305,7 +305,8 @@ jobs:
       'build-multiplatform.yml: android',
       'ci-config-gate.yml: guards',
       'golden-tests.yml: goldens',
-      'history-guard.yml: regex-ledger-monotonic',
+      // 正则账本与历史检查共用一份完整检出（develop d55b12bfee 并进了这个 job）。
+      'history-guard.yml: no-old-history',
       'main.yml: unit-tests',
       'main.yml: affected-tests',
       'release.yml: tests',

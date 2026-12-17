@@ -27,6 +27,25 @@ void main() {
   String buildR8() =>
       buildSteps().singleWhere((YamlMap s) => s['id'] == 'r8')['run'] as String;
 
+  /// 复用构建的原文：R8 门的 `pattern='…'` 在整份文件里只有这一行（下面断言），按原文取
+  /// pattern 与按 main.yml 原文取 plan 的 pattern 同一口径。
+  String androidBuildText() {
+    final String text = File(
+      '../.github/workflows/_build-android.yml',
+    ).readAsStringSync();
+    expect("pattern='".allMatches(text), hasLength(1));
+    return text;
+  }
+
+  /// R8 门的 pattern 正文（不含引号）；同时确认它就是 r8 步骤里那一行。
+  String buildR8Pattern() {
+    final String pattern = RegExp(
+      r"pattern='([^']+)'",
+    ).firstMatch(androidBuildText())![1]!;
+    expect(buildR8(), contains("pattern='$pattern'"));
+    return pattern;
+  }
+
   /// [step] 在 PR 构建里的选择条件（去掉复用构建自己的 mode 比较）。
   List<String> buildSelection(YamlMap step) =>
       ciConditionConjuncts(ciConditionSelection(step['if'] as String?) ?? '')
@@ -148,9 +167,7 @@ void main() {
     RegExp trigger(String name) =>
         RegExp(RegExp(r"pattern='([^']+)'").firstMatch(job(name))![1]!);
     final RegExp plan = trigger('plan');
-    final RegExp r8 = RegExp(
-      RegExp(r"pattern='([^']+)'").firstMatch(buildR8())![1]!,
-    );
+    final RegExp r8 = RegExp(buildR8Pattern());
     for (final String dir in <String>['host-test-libs', 'jammy-gcc14']) {
       final String path = '.github/actions/$dir/action.yml';
       expect(plan.hasMatch(path), isTrue, reason: path);
@@ -187,7 +204,8 @@ void main() {
     // 插件 / pubspec）选测看不全，必须判全量。（Android 的 .so 由同一个门下的 android-native-libs 备，
     // 不再依赖 packages 输出。）
     final List<String> plan = alternatives(job('plan'));
-    final List<String> r8 = alternatives(buildR8());
+    buildR8Pattern(); // 原文里唯一的 pattern 行就是 r8 步骤那一行
+    final List<String> r8 = alternatives(androidBuildText());
     expect(r8.length, greaterThanOrEqualTo(8), reason: 'R8 pattern 解析塌了');
     for (final String alt in r8) {
       expect(plan, contains(alt), reason: 'plan pattern 缺 R8 门的分支 $alt');
@@ -346,12 +364,10 @@ void main() {
 
   test('合并后的全量兜底还在：release.yml 在 develop 的 push 上跑 4 片单测', () {
     // 快门选不到只经传递依赖受影响的测试；这条兜底没了，分层就是在裸奔。
-    final String on = releaseWorkflow.substring(
-      releaseWorkflow.indexOf('\non:\n'),
-      releaseWorkflow.indexOf('\nconcurrency:\n'),
-    );
-    expect(on, contains('  push:\n'));
-    expect(on, contains("branches: ['main', 'develop']"));
+    expect(workflowYaml('release.yml')['on']['push']['branches'], <String>[
+      'main',
+      'develop',
+    ]);
     expect(
       releaseWorkflow,
       contains(
@@ -400,27 +416,19 @@ void main() {
     });
 
     test('main.yml 不挂 workflow 级 paths：每个 PR 都建 run，必过检查不会永远等上报', () {
-      final String on = mainWorkflow.substring(
-        mainWorkflow.indexOf('\non:\n'),
-        mainWorkflow.indexOf('\npermissions:\n'),
-      );
-      final Iterable<String> keys = on
-          .split('\n')
-          .where((String l) => !l.trimLeft().startsWith('#'))
-          .where(
-            (String l) => RegExp(r'^\s*(paths|paths-ignore):').hasMatch(l),
+      final YamlMap triggers = workflowYaml('main.yml')['on'] as YamlMap;
+      for (final YamlMap event in triggers.values.whereType<YamlMap>()) {
+        for (final String key in <String>['paths', 'paths-ignore']) {
+          expect(
+            event.containsKey(key),
+            isFalse,
+            reason:
+                '被 paths 过滤掉的 PR 根本不建 run，ci-required 永远停在等待上报、PR 合不进去；'
+                '输入清单放进 plan 的 FUSHI_PATH_FILTER',
           );
-      expect(
-        keys,
-        isEmpty,
-        reason:
-            '被 paths 过滤掉的 PR 根本不建 run，ci-required 永远停在等待上报、PR 合不进去；'
-            '输入清单放进 plan 的 FUSHI_PATH_FILTER',
-      );
-      expect(
-        on,
-        contains("  pull_request:\n    branches: ['main', 'develop']\n"),
-      );
+        }
+      }
+      expect(triggers['pull_request']['branches'], <String>['main', 'develop']);
     });
 
     test('plan 的 relevant 判定 fail safe，且是 plan 的第一步', () {
@@ -596,8 +604,12 @@ void main() {
         'package-tests',
       ]) {
         final CiJob target = wf.jobs.singleWhere((CiJob j) => j.id == id);
+        // 工作区那一份（不带 path）；带 path 的是旁路检出（如旧 PR 头缺 Flutter
+        // 安装器时从 workflow_sha 取 .ci-toolchain），不进工作区、不碰绑定。
         final CiStep checkout = target.sequence.singleWhere(
-          (CiStep step) => step.uses?.startsWith('actions/checkout@') ?? false,
+          (CiStep step) =>
+              (step.uses?.startsWith('actions/checkout@') ?? false) &&
+              step.inputs['path'] == null,
         );
         expect(
           checkout.inputs['ref'],

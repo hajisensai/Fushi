@@ -716,7 +716,7 @@ void main() {
       admin.libraries.last['path'] = '/new';
       final OpUndo undo = ops.catalog['server.library.add']!.undo!;
       expect(
-        (await undo.revert(added.undo!.payload)).status,
+        (await undo.revert(added.undo!.storagePayload)).status,
         OpUndoStatus.superseded,
       );
       expect(admin.libraries.last['path'], '/new');

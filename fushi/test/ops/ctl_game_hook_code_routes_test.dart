@@ -201,7 +201,7 @@ void main() {
     );
     Future<OpUndoStatus> undo(OpInvocation invocation) async =>
         (await catalog['game.hook-codes.import']!.undo!.revert(
-          jsonDecode(jsonEncode(invocation.undo!.payload))
+          jsonDecode(jsonEncode(invocation.undo!.storagePayload))
               as Map<String, Object?>,
         )).status;
 

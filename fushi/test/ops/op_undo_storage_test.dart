@@ -148,7 +148,7 @@ void main() {
         <String, Object?>{'key': 'book:书', 'completed': false},
         captureUndo: true,
       );
-      return invocation.undo!.payload;
+      return invocation.undo!.storagePayload;
     }
 
     final OpUndo undo = catalog['library.item.complete']!.undo!;

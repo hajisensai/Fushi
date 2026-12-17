@@ -1377,7 +1377,8 @@ void main() {
       expect(
         step('build')['if'],
         contains(
-          "(steps.restored.outputs.ready == 'true' || steps.rust.outcome == 'success')",
+          // 精确命中直接装载；没命中时只有允许构建（非 restore-only）且 Rust 装好才编。
+          "(steps.restored.outputs.ready == 'true' || (inputs.restore-only != 'true' && steps.rust.outcome == 'success'))",
         ),
       );
       expect(

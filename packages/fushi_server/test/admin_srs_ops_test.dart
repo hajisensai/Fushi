@@ -158,7 +158,7 @@ void main() {
 
   Future<OpUndoStatus> revert(String id, OpUndoRecord record) async =>
       (await invoker.catalog[id]!.undo!.revert(
-        jsonDecode(jsonEncode(record.payload)) as Map<String, Object?>,
+        jsonDecode(jsonEncode(record.storagePayload)) as Map<String, Object?>,
       )).status;
 
   test('目录：十一条复习操作、风险分级；选 profile / 默认 / AnkiConnect / 信任设备不进目录、不常驻', () {

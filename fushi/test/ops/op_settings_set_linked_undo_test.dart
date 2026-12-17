@@ -100,7 +100,7 @@ void main() {
 
   Future<OpUndoOutcome> undo(OpInvocation invocation) {
     final Map<String, Object?> payload =
-        jsonDecode(jsonEncode(invocation.undo!.payload))
+        jsonDecode(jsonEncode(invocation.undo!.storagePayload))
             as Map<String, Object?>;
     return catalog['settings.set']!.undo!.revert(payload);
   }

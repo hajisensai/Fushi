@@ -720,7 +720,8 @@ void main() {
 
     Future<OpUndoStatus> revert(String id, OpUndoRecord r) async =>
         (await catalog[id]!.undo!.revert(
-          (jsonDecode(jsonEncode(r.payload)) as Map).cast<String, Object?>(),
+          (jsonDecode(jsonEncode(r.storagePayload)) as Map)
+              .cast<String, Object?>(),
         )).status;
 
     test('启停 → 撤销恢复；被手动改过 → superseded', () async {
