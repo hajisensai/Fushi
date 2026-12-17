@@ -44,10 +44,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5431 条。点号进各自文件。
+> 共 5432 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6236](bugs/BUG-6236-download-host-policy-before-config.md) | ✅ | ✅ | download-host-policy-before-config |
 | [BUG-6235](bugs/BUG-6235-ios-hdr-video-dark.md) | ✅ | ✅ | iOS 播 HDR 视频比系统播放器暗一截 |
 | [BUG-6233](bugs/BUG-6233-audiobook-exact-cursor.md) | ✅ | ✅ | 有声书连续原文匹配把下一句的短词定位到上一句尾部 |
 | [BUG-6232](bugs/BUG-6232-desktop-wheel-dead-all-pages.md) | 🚧 | 🚧 | 桌面端滚轮在所有页面失效（拖滚动条正常） |
