@@ -223,8 +223,8 @@ class PageCurlGeometry {
 }
 
 /// 纸背蒙在镜像正文上的纸色比例：纸背像苹果图书那样透出镜像的正文（用户
-/// 2026-11-04），0.6 = 正文以约四成浓度透出。
-const double kPageCurlBackVeil = 0.6;
+/// 2026-11-04），保留约两成墨色，避免两页文字叠读。
+const double kPageCurlBackVeil = 0.78;
 
 /// 卷页圆柱半径：纸面短边的 12%。
 double pageCurlRadiusFor(Size size) => size.shortestSide * 0.12;
@@ -1019,6 +1019,49 @@ class PageCurlController extends ChangeNotifier {
   bool _settleFromRest = false;
   Offset _settleFrom = Offset.zero;
   Offset _settleTo = Offset.zero;
+  double _releaseRadius = 0;
+
+  // 单页在屏幕外落下。参考 Hoshi Reader 的卷轴运动，按投影跨度推进，
+  // 让倾角先回正，卷径随翻出距离增长。双页仍须在中缝落平。
+  void _rollSinglePage(double t) {
+    final double w = _size.width;
+    final Offset corner = Offset(w, _y0);
+    final Offset pull = corner - _settleFrom;
+    final bool turningOut = _settleTo.dx < 0;
+    final double roll = const Cubic(.44, 0, .56, 1).transform(t);
+    final double tilt = const Cubic(.25, .1, .25, 1).transform(t);
+    final double initial = (_y0 == 0 ? -1 : 1) * math.pi / 18;
+    final double startAngle = pull.distance < .5
+        ? initial
+        : math.atan2(pull.dy, pull.dx);
+    final double angle = ui.lerpDouble(
+      startAngle,
+      turningOut ? 0 : initial,
+      tilt,
+    )!;
+    final Offset normal = Offset(math.cos(angle), math.sin(angle));
+    // 拖动释放时从真实卷轴接续。起手平铺和完全翻出各对应投影的两端。
+    final double startRadius = _settleFromRest
+        ? w * (pull.dx == 0 ? .041 : .305)
+        : _releaseRadius;
+    double span(double a, double r) =>
+        w * math.cos(a) + _size.height * math.sin(a).abs() + 1.45 * r;
+    final double start = _settleFromRest
+        ? (pull.dx == 0 ? 0 : 1)
+        : (pull.distance + math.pi * startRadius) /
+              (2 * span(startAngle, startRadius));
+    final double progress = ui.lerpDouble(start, turningOut ? 1 : 0, roll)!;
+    final double radius = ui.lerpDouble(
+      startRadius,
+      w * (turningOut ? .305 : .041),
+      roll,
+    )!;
+    final double inset = progress * span(angle, radius);
+    // 保持与跟手阶段相同的中垂线表示，起手不足半圈时限制半径。
+    _radius = math.min(radius, inset / math.pi);
+    _point = corner - normal * (2 * inset - math.pi * _radius);
+  }
+
   Duration _settleDuration = Duration.zero;
   bool _jumpToEnd = false;
 
@@ -1028,6 +1071,7 @@ class PageCurlController extends ChangeNotifier {
     _settleCommit = commit;
     final bool landsTurned = commit == _forward;
     _settleFrom = _point;
+    _releaseRadius = _radius;
     _settleFromRest =
         _settleFrom == Offset(_size.width, _y0) ||
         _settleFrom == pageCurlTurnedPoint(_size, _y0);
@@ -1080,18 +1124,22 @@ class PageCurlController extends ChangeNotifier {
     // 变负）。点按 / 按键从静止起步：standard 两头缓。松手接力时手指已带着速度：
     // standardDecelerate 起点速度最大、直接减速收尾。不用弹簧 token：静止起步的
     // 临界阻尼弹簧起点速度为 0，接力时页面会先顿住再加速。
-    final double eased =
-        (_settleFromRest ? Easing.standard : Easing.standardDecelerate)
-            .transform(t);
-    final Offset p = Offset.lerp(_settleFrom, _settleTo, eased)!;
-    // 翻过去的途中把角往页心抬，卷出弧线而不是平推。点按 / 按键从静止起翻：角从
-    // 下角掀起、中途明显上弧再落平（苹果图书点按翻页）；松手接力时手指已带出了
-    // 折痕的斜度，只补一点弧线。
-    final double towardCenter = _y0 > _size.height / 2 ? -1.0 : 1.0;
-    final double liftAmount = _settleFromRest ? 0.14 : 0.04;
-    final double lift =
-        math.sin(eased * math.pi) * _size.height * liftAmount * towardCenter;
-    _placePoint(Offset(p.dx, p.dy + lift), settling: true);
+    if (_facing == null) {
+      _rollSinglePage(t);
+    } else {
+      final double eased =
+          (_settleFromRest ? Easing.standard : Easing.standardDecelerate)
+              .transform(t);
+      final Offset p = Offset.lerp(_settleFrom, _settleTo, eased)!;
+      // 翻过去的途中把角往页心抬，卷出弧线而不是平推。点按 / 按键从静止起翻：角从
+      // 下角掀起、中途明显上弧再落平（苹果图书点按翻页）；松手接力时手指已带出了
+      // 折痕的斜度，只补一点弧线。
+      final double towardCenter = _y0 > _size.height / 2 ? -1.0 : 1.0;
+      final double liftAmount = _settleFromRest ? 0.14 : 0.04;
+      final double lift =
+          math.sin(eased * math.pi) * _size.height * liftAmount * towardCenter;
+      _placePoint(Offset(p.dx, p.dy + lift), settling: true);
+    }
     notifyListeners();
     if (t >= 1.0) {
       _ticker?.stop();
@@ -1230,7 +1278,7 @@ class _PageCurlOverlayState extends State<PageCurlOverlay> {
           return CustomPaint(
             key: const ValueKey<String>('fushi_page_curl_overlay'),
             size: Size.infinite,
-            painter: _PageCurlPainter(
+            painter: PageCurlPainter(
               shader: shader,
               sheet: sheet,
               base: widget.controller.base,
@@ -1245,8 +1293,10 @@ class _PageCurlOverlayState extends State<PageCurlOverlay> {
   }
 }
 
-class _PageCurlPainter extends CustomPainter {
-  _PageCurlPainter({
+/// 纯内容层绘制，与设计系统无关。公开供像素回归直接渲染。
+@visibleForTesting
+class PageCurlPainter extends CustomPainter {
+  PageCurlPainter({
     required this.shader,
     required this.sheet,
     required this.base,
@@ -1300,5 +1350,5 @@ class _PageCurlPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_PageCurlPainter old) => true;
+  bool shouldRepaint(PageCurlPainter old) => true;
 }
