@@ -4,6 +4,17 @@ import 'dart:math';
 
 import 'package:path/path.dart' as p;
 
+/// 一条旧日志（没有字段名）认领不了同名笔记类型此刻的字段：制卡后笔记类型改过，
+/// 位置语义不再成立。[message] 告诉用户怎么修，原样进日志的失败原因。
+class AnkiSyncFieldNamesUnadoptable implements Exception {
+  const AnkiSyncFieldNamesUnadoptable(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 /// 一张已经渲染好、可以直接交给 `add_note` 的卡。
 class AnkiSyncNote {
   const AnkiSyncNote({
@@ -46,13 +57,14 @@ class AnkiSyncNote {
   /// 当时的写法；认领结果落进日志（[AnkiSyncJournal.rewriteNote]），之后与新条目
   /// 一样按字段名身份重放（[orderedFor]），不再有第二种语义。
   ///
-  /// 个数对不上 = 笔记类型在制卡之后改过，位置语义已经不成立：抛错说明差在哪，
-  /// 条目留在日志里带着这句原因，不盲写。已有字段名的原样返回。
+  /// 个数对不上 = 笔记类型在制卡之后改过，位置语义已经不成立：抛
+  /// [AnkiSyncFieldNamesUnadoptable] 说明差在哪，条目留在日志里带着这句原因，不盲写。
+  /// 已有字段名的原样返回。
   AnkiSyncNote adoptingFieldNames(List<String> current) {
     if (fieldNames != null) return this;
     if (current.length != fields.length ||
         current.toSet().length != current.length) {
-      throw StateError(
+      throw AnkiSyncFieldNamesUnadoptable(
         'This card was made before Fushi recorded field names, with '
         '${fields.length} field values, but the note type "$notetype" now has '
         '${current.length} fields. Restore the note type to ${fields.length} '

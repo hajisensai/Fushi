@@ -11,6 +11,7 @@ import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -159,7 +160,7 @@ class _YoutubeSubscriptionsPageState
           child: FushiListTileControl(
             onTap: () => _play(model, video),
             leading: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: FushiM3eShape.smallRadius,
               child: Image(
                 image: AppHttpImage(
                   'https://i.ytimg.com/vi/${video.id}/mqdefault.jpg',

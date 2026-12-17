@@ -299,18 +299,11 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
       return;
     }
 
-    final InterconnectHostPin target;
-    final DeletionPushLedger ledger;
-    try {
-      target = (await backend.liveHostScope()).pin;
-      ledger = await DeletionPushLedger.load(_db, target.tag);
-    } catch (e) {
-      _noteDimensionError(report, 'deletion push', e);
-      return;
-    }
-
     bool retryable = false;
-    // 本轮至多各问一次；只在真有要发 / 要核对的操作时才问。
+    // 本轮至多各问一次；只在真有要发 / 要核对的操作时才问。host 钉点与推送账本
+    // 也只取一次，但在逐条的 try 里取：取不到时每条照常记错、本轮不推进基线，
+    // 消费一侧照做（失败不变成「这一段正常结束」）。
+    Future<({InterconnectHostPin target, DeletionPushLedger ledger})>? session;
     Future<int?>? receiptClock;
     Future<Set<(String, String)>?>? hostTombstones;
     for (final (:SyncDeletionTombstoneRow row, :SyncTombstoneKind kind)
@@ -319,8 +312,10 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
         deviceId,
         row,
       );
-      if (row.deletedAt <= baseline && !ledger.isOpen(operationId)) continue;
       try {
+        final (:InterconnectHostPin target, :DeletionPushLedger ledger) =
+            await (session ??= _openDeletionPush(backend));
+        if (row.deletedAt <= baseline && !ledger.isOpen(operationId)) continue;
         DeletionPushState state = ledger.stateOf(operationId);
         if (state is DeletionPushConfirmed) continue;
         final int? clock = await (receiptClock ??= backend.deletionReceiptClock(
@@ -404,6 +399,16 @@ extension _SyncOrchestratorTombstones on SyncOrchestrator {
     if (!retryable) {
       await repo.setDeletionTombstonesPushBaselineMs(nextBaseline);
     }
+  }
+
+  /// 这一轮删除推送的对象（host 钉点）与它的推送账本。
+  Future<({InterconnectHostPin target, DeletionPushLedger ledger})>
+  _openDeletionPush(InterconnectSyncBackend backend) async {
+    final InterconnectHostPin target = (await backend.liveHostScope()).pin;
+    return (
+      target: target,
+      ledger: await DeletionPushLedger.load(_db, target.tag),
+    );
   }
 
   /// host 此刻的删除墓碑键 `(mediaType, itemKey)`；host 没有墓碑端点 → null。

@@ -1301,9 +1301,14 @@ void main() {
           // Two mutually exclusive producers share this name. Both are
           // dependencies, and only a verified upload suppresses the build.
           final Map<String, NativeWorkflowJob> main = entries[job.file]!;
-          expect(producers, unorderedEquals(<String>['plan', 'host-test-libs']));
           expect(
-            main['plan']!.uses('host-test-libs').single['with']?['restore-only'],
+            producers,
+            unorderedEquals(<String>['plan', 'host-test-libs']),
+          );
+          expect(
+            main['plan']!
+                .uses('host-test-libs')
+                .single['with']?['restore-only'],
             'true',
           );
           expect(

@@ -450,7 +450,16 @@ const int kSchedProtocol = 1;
 ///
 /// 49: keep Restart Manager checks on the local Windows desktop or
 /// an explicitly capable remote. No change to the wire.
-const int kSchedGeneration = 49;
+///
+/// 50: a remote prepare failure (and a prepare success) is attributed to
+/// the snapshot's whole tree (SchedJobSource.prepareKey `tree:<tree>`, so
+/// native sources and generated inputs count), not to the pub-input hash,
+/// which now only keys the worker's dependency warm-up. A failed tree stays
+/// off the node without its fix or another tree being penalized or
+/// credited. Older daemons share the node records; the `tree:` prefix keeps
+/// their pub hashes apart. Wire unchanged. (The 12-16 integration recorded
+/// this as a hash-only change while develop took 48 and 49.)
+const int kSchedGeneration = 50;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

@@ -698,14 +698,14 @@ class AnkiSyncSession {
         // 升级前写的条目没有字段名：按当时的位置语义认领一次并落盘，之后与新条目
         // 走同一条按字段名重放的路（拍板 pr5155b）。认领不了的先照常查重（卡可能
         // 早就在库里），查不到再带着原因留在日志里。
-        StateError? unadoptable;
+        AnkiSyncFieldNamesUnadoptable? unadoptable;
         if (e.note.fieldNames == null) {
           try {
             e = await journal.rewriteNote(
               e,
               e.note.adoptingFieldNames(_notetype(e.note, current).fields),
             );
-          } on StateError catch (err) {
+          } on AnkiSyncFieldNamesUnadoptable catch (err) {
             unadoptable = err;
           }
         }

@@ -25,8 +25,7 @@ void main() {
   /// mode 展开（workflow_yaml.dart），不在 main.yml 正文里。
   List<YamlMap> buildSteps() => workflowDirectSteps('main.yml', 'build');
   String buildR8() =>
-      buildSteps().singleWhere((YamlMap s) => s['id'] == 'r8')['run']
-          as String;
+      buildSteps().singleWhere((YamlMap s) => s['id'] == 'r8')['run'] as String;
 
   /// [step] 在 PR 构建里的选择条件（去掉复用构建自己的 mode 比较）。
   List<String> buildSelection(YamlMap step) =>
@@ -233,7 +232,9 @@ void main() {
       r"${{ needs.plan.outputs.packages == 'true' }}",
     );
     expect(
-      buildSelection(buildSteps().namedStep('Analyze packages that mount fushi_lints')),
+      buildSelection(
+        buildSteps().namedStep('Analyze packages that mount fushi_lints'),
+      ),
       <String>['inputs.packages'],
     );
     expect(buildSelection(buildSteps().namedStep('Run dart analyze')), isEmpty);

@@ -42,96 +42,97 @@ import '../helpers/source_guard.dart';
 void main() {
   final Directory workflowsDir = Directory('../.github/workflows');
 
-  test(
-    'platform PRs restore large Rust and vcpkg caches without publishing',
-    () {
-      // build-multiplatform's platform jobs call the reusable builds, which
-      // build their native libraries and libtorrent in composite actions. A
-      // composite only restores; the job saves after the gates that prove the
-      // artifact (an action cannot see the caller's later steps).
-      const String file = 'build-multiplatform.yml';
-      final YamlMap jobs = workflowYaml(file)['jobs'] as YamlMap;
-      int rust = 0;
-      final Map<String, int> vcpkg = <String, int>{};
-      for (final String job in jobs.keys.cast<String>()) {
-        for (final YamlMap step in workflowSteps(file, job)) {
-          if ((step['uses'] as String? ?? '').startsWith(
-            'Swatinem/rust-cache@',
-          )) {
-            rust++;
-            expect(
-              (step['with'] as YamlMap)['save-if'],
-              r"${{ github.event_name != 'pull_request' }}",
-              reason: '$job: ${step['name']}',
-            );
-          }
-        }
-        final List<YamlMap> direct = workflowDirectSteps(file, job);
-        // (restore step, the expression its primary key / hit reach this job as)
-        final List<(YamlMap, String, String)> restores =
-            <(YamlMap, String, String)>[];
-        for (final YamlMap step in direct) {
-          final String uses = step['uses'] as String? ?? '';
-          final String? key = (step['with'] as YamlMap?)?['key'] as String?;
-          if (key != null && key.contains('-vcpkg-')) {
-            restores.add((
-              step,
-              'steps.${step['id']}.outputs.cache-primary-key',
-              'steps.${step['id']}.outputs.cache-hit',
-            ));
-          }
-          if (!uses.startsWith('./.github/actions/')) continue;
-          final YamlMap outputs =
-              actionYaml(uses)['outputs'] as YamlMap? ?? YamlMap();
-          String exposed(String inner) => outputs.entries
-              .singleWhere(
-                (MapEntry<dynamic, dynamic> e) =>
-                    (e.value as YamlMap)['value'] == '\${{ $inner }}',
-              )
-              .key as String;
-          for (final YamlMap inner in actionDirectSteps(uses, null)) {
-            final String? k = (inner['with'] as YamlMap?)?['key'] as String?;
-            if (k == null || !k.contains('-vcpkg-')) continue;
-            final String id = inner['id'] as String;
-            restores.add((
-              inner,
-              'steps.${step['id']}.outputs.${exposed('steps.$id.outputs.cache-primary-key')}',
-              'steps.${step['id']}.outputs.${exposed('steps.$id.outputs.cache-hit')}',
-            ));
-          }
-        }
-        for (final (YamlMap restore, String primary, String hit) in restores) {
-          expect(restore['uses'], startsWith('actions/cache/restore@'));
-          final YamlMap save = direct.singleWhere(
-            (YamlMap s) => (s['with'] as YamlMap?)?['key'] == '\${{ $primary }}',
-          );
-          final String condition = save['if'] as String;
-          expect(save['uses'], startsWith('actions/cache/save@'));
+  test('platform PRs restore large Rust and vcpkg caches without publishing', () {
+    // build-multiplatform's platform jobs call the reusable builds, which
+    // build their native libraries and libtorrent in composite actions. A
+    // composite only restores; the job saves after the gates that prove the
+    // artifact (an action cannot see the caller's later steps).
+    const String file = 'build-multiplatform.yml';
+    final YamlMap jobs = workflowYaml(file)['jobs'] as YamlMap;
+    int rust = 0;
+    final Map<String, int> vcpkg = <String, int>{};
+    for (final String job in jobs.keys.cast<String>()) {
+      for (final YamlMap step in workflowSteps(file, job)) {
+        if ((step['uses'] as String? ?? '').startsWith(
+          'Swatinem/rust-cache@',
+        )) {
+          rust++;
           expect(
-            (save['with'] as YamlMap)['path'],
-            (restore['with'] as YamlMap)['path'],
+            (step['with'] as YamlMap)['save-if'],
+            r"${{ github.event_name != 'pull_request' }}",
+            reason: '$job: ${step['name']}',
           );
-          expect(condition, contains("github.event_name != 'pull_request'"));
-          expect(condition, contains("$primary != ''"));
-          expect(condition, contains("$hit != 'true'"));
-          for (final String id in <String>[
-            'torrent_build',
-            if (job == 'macos') 'macos_debug_build',
-            'torrent_ffi',
-            if (job == 'linux-server') ...<String>['server_smoke', 'glibc_check'],
-          ]) {
-            final int at = direct.indexWhere((YamlMap s) => s['id'] == id);
-            expect(at, greaterThanOrEqualTo(0), reason: '$job: $id');
-            expect(condition, contains("steps.$id.outcome == 'success'"));
-            expect(direct.indexOf(save), greaterThan(at));
-          }
-          vcpkg[job] = (vcpkg[job] ?? 0) + 1;
         }
       }
-      expect(rust, greaterThanOrEqualTo(kPlatformRustCaches));
-      expect(vcpkg, <String, int>{'linux-server': 2, 'macos': 2, 'windows': 2});
-    },
-  );
+      final List<YamlMap> direct = workflowDirectSteps(file, job);
+      // (restore step, the expression its primary key / hit reach this job as)
+      final List<(YamlMap, String, String)> restores =
+          <(YamlMap, String, String)>[];
+      for (final YamlMap step in direct) {
+        final String uses = step['uses'] as String? ?? '';
+        final String? key = (step['with'] as YamlMap?)?['key'] as String?;
+        if (key != null && key.contains('-vcpkg-')) {
+          restores.add((
+            step,
+            'steps.${step['id']}.outputs.cache-primary-key',
+            'steps.${step['id']}.outputs.cache-hit',
+          ));
+        }
+        if (!uses.startsWith('./.github/actions/')) continue;
+        final YamlMap outputs =
+            actionYaml(uses)['outputs'] as YamlMap? ?? YamlMap();
+        String exposed(String inner) =>
+            outputs.entries
+                    .singleWhere(
+                      (MapEntry<dynamic, dynamic> e) =>
+                          (e.value as YamlMap)['value'] == '\${{ $inner }}',
+                    )
+                    .key
+                as String;
+        for (final YamlMap inner in actionDirectSteps(uses, null)) {
+          final String? k = (inner['with'] as YamlMap?)?['key'] as String?;
+          if (k == null || !k.contains('-vcpkg-')) continue;
+          final String id = inner['id'] as String;
+          restores.add((
+            inner,
+            'steps.${step['id']}.outputs.${exposed('steps.$id.outputs.cache-primary-key')}',
+            'steps.${step['id']}.outputs.${exposed('steps.$id.outputs.cache-hit')}',
+          ));
+        }
+      }
+      for (final (YamlMap restore, String primary, String hit) in restores) {
+        expect(restore['uses'], startsWith('actions/cache/restore@'));
+        final YamlMap save = direct.singleWhere(
+          (YamlMap s) => (s['with'] as YamlMap?)?['key'] == '\${{ $primary }}',
+        );
+        final String condition = save['if'] as String;
+        expect(save['uses'], startsWith('actions/cache/save@'));
+        expect(
+          (save['with'] as YamlMap)['path'],
+          (restore['with'] as YamlMap)['path'],
+        );
+        expect(condition, contains("github.event_name != 'pull_request'"));
+        expect(condition, contains("$primary != ''"));
+        expect(condition, contains("$hit != 'true'"));
+        for (final String id in <String>[
+          'torrent_build',
+          if (job == 'macos') 'macos_debug_build',
+          'torrent_ffi',
+          if (job == 'linux-server') ...<String>['server_smoke', 'glibc_check'],
+        ]) {
+          final int at = direct.indexWhere((YamlMap s) => s['id'] == id);
+          expect(at, greaterThanOrEqualTo(0), reason: '$job: $id');
+          expect(condition, contains("steps.$id.outcome == 'success'"));
+          expect(direct.indexOf(save), greaterThan(at));
+        }
+        vcpkg[job] = (vcpkg[job] ?? 0) + 1;
+      }
+    }
+    // 五个平台 job（含 reusable build 与 composite 展开）里的 rust-cache 合计；
+    // 低于这个数说明展开漏了一层，守卫在跑空。
+    expect(rust, greaterThanOrEqualTo(15));
+    expect(vcpkg, <String, int>{'linux-server': 2, 'macos': 2, 'windows': 2});
+  });
 
   test('workflows 目录存在', () {
     expect(
@@ -173,8 +174,7 @@ void main() {
         'Cache Rust build (host test libraries)',
       ]) {
         final String condition =
-            steps.singleWhere((YamlMap s) => s['name'] == name)['if']
-                as String;
+            steps.singleWhere((YamlMap s) => s['name'] == name)['if'] as String;
         expect(condition, contains("inputs.restore-only != 'true'"));
         expect(condition, contains("steps.restored.outputs.ready != 'true'"));
       }
@@ -268,10 +268,9 @@ void main() {
         for (final String job in jobs.keys.cast<String>()) {
           final List<YamlMap> caches = workflowSteps(name, job)
               .where(
-                (YamlMap s) =>
-                    (s['uses'] as String? ?? '').startsWith(
-                      'Swatinem/rust-cache@',
-                    ),
+                (YamlMap s) => (s['uses'] as String? ?? '').startsWith(
+                  'Swatinem/rust-cache@',
+                ),
               )
               .toList();
           if (caches.length < 2) continue;

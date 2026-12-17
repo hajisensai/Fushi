@@ -284,19 +284,13 @@ void main() {
       ).registrationForBook(book.bookKey))!;
       expect(ab.audioPaths, hasLength(1));
       expect(p.equals(ab.audioPaths!.single, original), true);
-      final Directory persist =
-          await tester.runAsync(
-                () => AudiobookStorage.persistDirOf(book.bookKey),
-              )
-              as Directory;
+      // 数据目录整个就是 pp（path_provider 全指向它）：整棵查，比只查有声书持久目录更严。
       expect(
-        persist.existsSync()
-            ? persist
-                  .listSync(recursive: true)
-                  .whereType<File>()
-                  .where((File f) => f.path.endsWith('.mp3'))
-                  .toList()
-            : const <File>[],
+        pp
+            .listSync(recursive: true)
+            .whereType<File>()
+            .where((File f) => f.path.endsWith('.mp3'))
+            .toList(),
         isEmpty,
         reason: '引用原地：音频不复制进数据目录',
       );

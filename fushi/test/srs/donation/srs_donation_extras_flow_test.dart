@@ -230,8 +230,9 @@ void main() {
 
   test('新一次捐赠作废旧的待补传', () async {
     pending.createSync(recursive: true);
-    File('${pending.path}/$_donorId-1.extras.json.gz')
-        .writeAsBytesSync(<int>[1]);
+    File(
+      '${pending.path}/$_donorId-1.extras.json.gz',
+    ).writeAsBytesSync(<int>[1]);
     final (SrsDonationClient client, _) = clientWith();
     await upload(client);
     expect(pendingNames(), isEmpty);
@@ -240,8 +241,9 @@ void main() {
   group('补传', () {
     void keep(int at, {int gen = _gen}) {
       pending.createSync(recursive: true);
-      File('${pending.path}/$_donorId-$at-$gen.extras.json.gz')
-          .writeAsBytesSync(extrasBytes);
+      File(
+        '${pending.path}/$_donorId-$at-$gen.extras.json.gz',
+      ).writeAsBytesSync(extrasBytes);
     }
 
     Future<SrsDonationStatus> retry(
@@ -311,8 +313,9 @@ void main() {
 
     void keepContent(int at, {int gen = _gen}) {
       pending.createSync(recursive: true);
-      File('${pending.path}/$_donorId-$at-$gen.content.age')
-          .writeAsBytesSync(contentBytes);
+      File(
+        '${pending.path}/$_donorId-$at-$gen.content.age',
+      ).writeAsBytesSync(contentBytes);
     }
 
     test('服务端缺内容文件、用户仍选包含：补传后删掉', () async {
@@ -368,8 +371,9 @@ void main() {
 
     test('不带撤回代号的旧名待补传：说不清取自哪一版，不传', () async {
       pending.createSync(recursive: true);
-      File('${pending.path}/$_donorId-$_revlogAt.content.age')
-          .writeAsBytesSync(contentBytes);
+      File(
+        '${pending.path}/$_donorId-$_revlogAt.content.age',
+      ).writeAsBytesSync(contentBytes);
       final (SrsDonationClient client, List<http.BaseRequest> seen) =
           clientWith();
       await retry(client, SrsDonationStatus.fromJson(_status(extras: true)));

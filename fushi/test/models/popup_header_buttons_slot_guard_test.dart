@@ -29,7 +29,7 @@ void main() {
     final String webview = File(
       'lib/src/pages/implementations/dictionary_popup_webview.dart',
     ).readAsStringSync();
-    expect(webview, contains("PopupBridge.copySentence => ("));
+    expect(webview, contains('PopupBridge.copySentence => ('));
     expect(
       webview,
       contains('window.__fushiCopySentenceHost = \$copySentenceHost;'),

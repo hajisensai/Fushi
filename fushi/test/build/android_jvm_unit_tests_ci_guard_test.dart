@@ -37,10 +37,7 @@ void main() {
         final YamlMap consumer = sequence.singleWhere(
           (YamlMap step) => step['id'] == target || step['name'] == target,
         );
-        expect(
-          sequence.indexOf(prepare),
-          lessThan(sequence.indexOf(consumer)),
-        );
+        expect(sequence.indexOf(prepare), lessThan(sequence.indexOf(consumer)));
         expect(
           consumer['if'],
           contains("steps.gradle_ndk.outcome == 'success'"),

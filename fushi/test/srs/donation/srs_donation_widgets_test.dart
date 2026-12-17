@@ -27,6 +27,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../helpers/pump_real_until.dart';
 import '../../helpers/test_platform_services.dart';
 
 /// 服务端状态固定成给定值（不走网络）。
@@ -409,14 +410,17 @@ void main() {
       return (prefs: prefs, seen: seen);
     }
 
-    Future<void> tapSwitch(WidgetTester tester) async {
+    /// 点开关后等删除请求真的走完：页面落到 [settled] 描述的终态为止（只看状态，
+    /// 不按轮数封顶）。
+    Future<void> tapSwitch(
+      WidgetTester tester, {
+      required String what,
+      required bool Function() settled,
+    }) async {
       await tester.tap(
         find.byKey(const ValueKey<String>('srs-donation-content-switch')),
       );
-      for (int i = 0; i < 5; i++) {
-        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await pumpRealUntil(tester, settled, what: what);
     }
 
     testWidgets('[$ds] 捐赠页：关掉词与查词数据立即删服务端上的内容文件，删成了才记成不包含', (
@@ -433,7 +437,15 @@ void main() {
           200,
         ),
       );
-      await tapSwitch(tester);
+      await tapSwitch(
+        tester,
+        what: '删除请求成功后开关关上',
+        settled: () =>
+            seen.isNotEmpty &&
+            !switchOn(tester) &&
+            SrsDonationPrefs(prefs).read().contentChoice ==
+                SrsDonationContentChoice.exclude,
+      );
       expect(seen, hasLength(1));
       expect(seen.single.method, 'DELETE');
       expect(seen.single.url.path, '/v1/srs-donations/${'a' * 32}/content');
@@ -466,7 +478,14 @@ void main() {
                 200,
               ),
       );
-      await tapSwitch(tester);
+      final Finder failed = find.text(
+        t.srs_donation_content_delete_failed(error: 'HTTP 503'),
+      );
+      await tapSwitch(
+        tester,
+        what: '删除请求失败后出失败说明',
+        settled: () => failed.evaluate().isNotEmpty,
+      );
       expect(seen, hasLength(1));
       expect(
         SrsDonationPrefs(prefs).read().contentChoice,
@@ -481,10 +500,15 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('srs-donation-content-delete')),
       );
-      for (int i = 0; i < 5; i++) {
-        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-        await tester.pump(const Duration(milliseconds: 50));
-      }
+      await pumpRealUntil(
+        tester,
+        () =>
+            seen.length == 2 &&
+            !switchOn(tester) &&
+            SrsDonationPrefs(prefs).read().contentChoice ==
+                SrsDonationContentChoice.exclude,
+        what: '重试删除成功后开关关上',
+      );
       expect(seen, hasLength(2));
       expect(
         SrsDonationPrefs(prefs).read().contentChoice,
