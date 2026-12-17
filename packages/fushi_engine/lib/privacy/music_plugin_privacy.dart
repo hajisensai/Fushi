@@ -34,7 +34,7 @@ Future<Set<String>> collectLockedPluginMusic(
             ])
             ..where(events.path.like('$kMusicPluginScheme://%')))
           .get()) {
-    final String? id = switch (row.readWithConverter<StoredPath, String>(
+    final String? id = switch (row.readWithConverter<StoredPath?, String>(
       events.path,
     )) {
       UriPath(:final String uri) => parseMusicPluginTrackPath(uri)?.pluginId,
