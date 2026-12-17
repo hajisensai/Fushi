@@ -258,13 +258,16 @@ window.flutter_inappwebview = {
           // fire-and-forget，写不进去也弹「已加入 N」）。这里必须等它的结果再弹提示。
           var pending = (typeof window.fushiEnqueue === 'function')
             ? window.fushiEnqueue(args[0], sentence) : { ok: false, reason: 'no-queue' };
-          Promise.resolve(pending).catch(function () {
-            return { ok: false, reason: 'persist-failed' };
+          Promise.resolve(pending).catch(function (e) {
+            return { ok: false, reason: 'persist-failed', error: String((e && e.message) || e) };
           }).then(function (res) {
             if (res && res.ok && res.duplicate) toast('✓ ' + fushiShimT('mine_already_queued_n', { n: res.count }));
             else if (res && res.ok) toast('✓ ' + fushiShimT('mine_queued_n', { n: res.count }) + '\n' + fushiShimT('mine_queued_generate_later'));
             else if (res && res.reason === 'no-cue') toast('✗ ' + fushiShimT('mine_no_cue'));
             else if (res && res.reason === 'context-invalidated') toast('✗ ' + fushiShimT('mine_enqueue_context_invalidated'));
+            // 扩展上下文还活着却写不进 chrome.storage：浏览器的扩展存储坏了（盘满后 LevelDB 停在
+            // IO 错误态，腾出空间也要重启浏览器才恢复）。把底层错误原文带上，别只说「入队失败」。
+            else if (res && res.reason === 'persist-failed') toast('✗ ' + fushiShimT('mine_enqueue_storage_failed', { error: res.error || '?' }));
             else toast('✗ ' + fushiShimT('mine_enqueue_failed'));
             // Queue membership is not an Anki note: preserve that distinction for the button.
             resolve({ queued: !!(res && res.ok), ankiConnect: false });

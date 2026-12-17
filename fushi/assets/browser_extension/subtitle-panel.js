@@ -2095,8 +2095,8 @@
         // 入队是异步落盘（只在真写进 storage 后才 ok）：等结果再回，异步 sendResponse 要 return true。
         Promise.resolve(result).then(function (r) {
           sendResponse(r || { ok: false });
-        }, function () {
-          sendResponse({ ok: false, reason: 'persist-failed' });
+        }, function (e) {
+          sendResponse({ ok: false, reason: 'persist-failed', error: String((e && e.message) || e) });
         });
         return true;
       }
