@@ -96,7 +96,7 @@ class _Source extends MusicPluginSource {
   Future<_Playlist> playlist(String id) async {
     calls.add(id);
     if (owner.freshGate case final Completer<void> gate) await gate.future;
-    if (owner.freshError case final Object e) throw e;
+    if (owner.freshError case final Exception e) throw e;
     final List<String> ids = id == _likedPlaylistId
         ? (platform.liked.toList()..sort())
         : <String>['9'];
@@ -120,7 +120,7 @@ class _Manager extends MusicPluginManager {
   final List<String> playlistCalls = <String>[];
   final Map<String, _Playlist> cached = <String, _Playlist>{};
   Completer<void>? freshGate;
-  Object? freshError;
+  Exception? freshError;
 
   @override
   MusicPluginSource source(String id) =>
