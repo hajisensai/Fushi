@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "version": "3.4.2-debug.37876",
-  "tag": "v3.4.2-debug.37876+e956420",
+  "version": "3.4.2-debug.37897",
+  "tag": "v3.4.2-debug.37897+b6f72cb",
   "channel": "debug",
   "prerelease": true,
-  "releaseSequence": 37876,
-  "notes": "Automated release-signed debug-channel build from develop @ e956420. Push releases are always prerelease and never Latest.",
+  "releaseSequence": 37897,
+  "notes": "Automated desktop debug-channel build from develop @ b6f72cb. Push releases are always prerelease and never Latest.",
   "assets": [
     {
       "name": "fushi-3.4.2-debug.37876-e956420-debug.apk",
@@ -48,13 +48,13 @@
       "dbSchemaVersion": 187
     },
     {
-      "name": "fushi-3.4.2-debug.37876-windows-setup.exe",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.37876-windows-setup.exe",
-      "releaseSequence": 37876,
-      "tag": "v3.4.2-debug.37876+e956420",
-      "version": "3.4.2-debug.37876",
-      "size": 312729328,
-      "sha256": "e7fd8288b2a52877b08bb7450817afd03c470e30850a879a56ebc0eb6eae6dfa",
+      "name": "fushi-3.4.2-debug.37897-windows-setup.exe",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.37897-windows-setup.exe",
+      "releaseSequence": 37897,
+      "tag": "v3.4.2-debug.37897+b6f72cb",
+      "version": "3.4.2-debug.37897",
+      "size": 312720216,
+      "sha256": "d162092ce90daffb0c779751541e467e9754fac429c4c781c6c9558c807158e8",
       "dbSchemaVersion": 187
     }
   ]
