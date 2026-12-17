@@ -142,7 +142,9 @@ if ($Steps -contains 'sync') {
     # incremental gclient sync below reuses the downloaded dependencies. The
     # tree must be clean (reverse the old patches first).
     Invoke-Native 'fetch tag' { git -C $flutter fetch --depth 1 origin tag $FlutterVersion }
-    $want = (& git -C $flutter rev-parse "$FlutterVersion^{commit}").Trim()
+    # `~0` peels the tag to its commit like `^{commit}`, but survives cmd.exe:
+    # depot_tools (first on PATH) runs git through git.bat, which eats `^`.
+    $want = (& git -C $flutter rev-parse "$FlutterVersion~0").Trim()
     $head = (& git -C $flutter rev-parse HEAD).Trim()
     if ($want -ne $head) {
       # Set-WindowsSdk's own edit; the build step re-applies it.

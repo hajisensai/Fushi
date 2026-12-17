@@ -66,7 +66,7 @@ jobs:
           ref: develop
           # 首父链判据要完整历史。
           fetch-depth: 0
-      # bug.dart 只用 dart:*，不需要 pub get。版本与 Flutter 3.50.0 自带的 Dart 一致。
+      # bug.dart 只用 dart:*，不需要 pub get；独立 Dart SDK，与 Flutter 钉版（fushi/.fvmrc）无关。
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b # v1.8.2
         if: ${{ success() }}
         env:

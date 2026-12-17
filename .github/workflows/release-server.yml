@@ -322,7 +322,7 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.3'
           cache: true
       - name: Install build tools
         if: ${{ success() }}
@@ -675,7 +675,7 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.3'
           cache: true
       # 怎么备 workspace（补丁包链接必须先于 pub get、Flutter SDK 补丁）写在源码树里，随
       # source_sha 一起走：这个 workflow 构建的是任意 app 提交，配方写在这里就会拿新配方

@@ -170,7 +170,7 @@ jobs:
         id: flutter
         if: ${{ success() && (steps.torrent_store.outputs.hit != 'true' || steps.p2p_store.outputs.hit != 'true') }}
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.3'
           cache: true
 
       # ---- 静态 torrent bridge（vcpkg）。两层 vcpkg 缓存的 key 与 build-multiplatform.yml

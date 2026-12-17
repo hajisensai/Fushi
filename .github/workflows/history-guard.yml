@@ -116,7 +116,7 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         with:
-          flutter-version: '3.50.0'
+          flutter-version: '3.50.3'
           cache: true
       - name: Patched pub packages + Flutter SDK patches (before pub get)
         id: patches

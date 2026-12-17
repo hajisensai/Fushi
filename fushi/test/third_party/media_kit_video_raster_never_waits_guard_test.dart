@@ -138,8 +138,32 @@ void main() {
 
     test('ANGLE device is multithread protected before the copy is used', () {
       final String patch = enginePatch();
-      expect(patch, contains('SetMultithreadProtected(TRUE)'));
       expect(patch, contains('protected_device()'));
+      // Since Flutter 3.50.3 the stock engine turns the protection on itself
+      // (egl::Manager::EnableMultithreadProtection, flutter/flutter#196618);
+      // the patch only records that it succeeded, so |protected_device| hands
+      // the device out only then. The flag must be set right after the
+      // stock SetMultithreadProtected(TRUE) call (a context line), never
+      // without it.
+      final String whole = File(
+        Directory('../ci/patches/flutter-engine')
+            .listSync(recursive: true)
+            .whereType<File>()
+            .singleWhere(
+              (File f) => f.path.endsWith('engine-d3d-keyed-mutex.patch'),
+            )
+            .path,
+      ).readAsStringSync().replaceAll('\r\n', '\n');
+      expect(
+        whole,
+        matches(
+          RegExp(
+            r'SetMultithreadProtected\(TRUE\);\n'
+            r'(\+ *//[^\n]*\n)*'
+            r'\+ *multithread_protected_ = true;',
+          ),
+        ),
+      );
     });
 
     test('plugin turns the keyed mutex on only behind the engine export', () {
