@@ -1367,6 +1367,7 @@
   "srs_settings_retention_hint": "La probabilidad de que aún recuerdes una tarjeta cuando vence. Más alta significa más repasos.",
   "srs_settings_retention_value": "Retención objetivo: $p%",
   "srs_settings_review_limit_low": "Si añades $n tarjetas nuevas cada día, tu límite de repasos debería ser al menos $rec.",
+  "srs_settings_review_limit_low_scoped": "$unit · $message",
   "srs_settings_review_order": "Orden de repaso",
   "srs_settings_review_order_difficulty": "Las más difíciles primero",
   "srs_settings_review_order_due_date": "Fecha de vencimiento",

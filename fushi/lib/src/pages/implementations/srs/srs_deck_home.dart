@@ -42,11 +42,11 @@ bool _srsDeckHasWork(SrsDeckSummary d) => _srsDeckToday(d) > 0 || d.rwkvPending;
 /// 「18 待复习 · 2 学习中 · 4 新词」；RWKV 未就绪时到期一项写「准备中」；全零写「今天已完成」。
 String _srsDeckMeta(SrsDeckSummary d) {
   final List<String> parts = <String>[
-    // 分钟单位：到期数是没用满就不截的全部到期卡，改写今天还剩的复习分钟（[SrsReviewCell.byMinutes] 同一口径）。
+    // 分钟上限决定到期数时（[SrsReviewCell.byMinutes]）：到期数是没用满就不截的全部到期卡，改写今天还剩的复习分钟。
     if (d.reviewCount > 0)
-      d.reviewMinutesLeft == null
-          ? t.srs_home_meta_due(n: d.reviewCount)
-          : t.srs_home_meta_due_minutes(n: d.reviewMinutesLeft!),
+      SrsReviewCell.ofDeck(d).byMinutes
+          ? t.srs_home_meta_due_minutes(n: d.reviewMinutesLeft!)
+          : t.srs_home_meta_due(n: d.reviewCount),
     if (d.rwkvPending) t.srs_home_meta_pending,
     if (d.learnCount > 0) t.srs_home_meta_learning(n: d.learnCount),
     if (d.newCount > 0) t.srs_home_meta_new(n: d.newCount),

@@ -1367,6 +1367,7 @@
   "srs_settings_retention_hint": "De kans dat je een kaart nog weet wanneer die aan de beurt is. Hoger betekent meer herhalingen.",
   "srs_settings_retention_value": "Beoogde retentie: $p%",
   "srs_settings_review_limit_low": "Als je elke dag $n nieuwe kaarten toevoegt, moet je herhalingslimiet minstens $rec zijn.",
+  "srs_settings_review_limit_low_scoped": "$unit · $message",
   "srs_settings_review_order": "Herhalingsvolgorde",
   "srs_settings_review_order_difficulty": "Moeilijkste eerst",
   "srs_settings_review_order_due_date": "Vervaldatum",

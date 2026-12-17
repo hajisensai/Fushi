@@ -1367,6 +1367,7 @@
   "srs_settings_retention_hint": "Peluang Anda masih mengingat kartu saat jatuh tempo. Lebih tinggi berarti lebih banyak ulasan.",
   "srs_settings_retention_value": "Retensi target: $p%",
   "srs_settings_review_limit_low": "Jika menambah $n kartu baru setiap hari, batas ulasan Anda sebaiknya minimal $rec.",
+  "srs_settings_review_limit_low_scoped": "$unit · $message",
   "srs_settings_review_order": "Urutan ulasan",
   "srs_settings_review_order_difficulty": "Tersulit dulu",
   "srs_settings_review_order_due_date": "Tanggal jatuh tempo",

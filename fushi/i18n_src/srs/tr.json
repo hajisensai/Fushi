@@ -1367,6 +1367,7 @@
   "srs_settings_retention_hint": "Bir kartın zamanı geldiğinde onu hâlâ hatırlama olasılığınız. Daha yüksek değer daha fazla tekrar demektir.",
   "srs_settings_retention_value": "Hedef hatırlama oranı: %$p",
   "srs_settings_review_limit_low": "Her gün $n yeni kart ekliyorsanız tekrar sınırınız en az $rec olmalı.",
+  "srs_settings_review_limit_low_scoped": "$unit · $message",
   "srs_settings_review_order": "Tekrar sırası",
   "srs_settings_review_order_difficulty": "Önce en zorlar",
   "srs_settings_review_order_due_date": "Vade tarihi",

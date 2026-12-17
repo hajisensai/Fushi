@@ -1367,6 +1367,7 @@
   "srs_settings_retention_hint": "卡片到期時你仍記得它的機率。越高複習越多。",
   "srs_settings_retention_value": "目標記憶率：$p%",
   "srs_settings_review_limit_low": "每天加 $n 張新卡時，每日複習上限建議至少 $rec。",
+  "srs_settings_review_limit_low_scoped": "$unit · $message",
   "srs_settings_review_order": "複習次序",
   "srs_settings_review_order_difficulty": "難度由高到低",
   "srs_settings_review_order_due_date": "到期日由早到晚",
