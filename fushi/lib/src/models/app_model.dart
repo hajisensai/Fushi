@@ -202,6 +202,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/anki_settings_drift_store.dart';
 import 'package:fushi/src/media/floating_dict_channel.dart';
 import 'package:fushi/src/models/app_font_loader.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/sync/browser_extension_font_catalog.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
@@ -3322,6 +3323,7 @@ class AppModel
   Future<void> refreshAppFont() async {
     final ReaderSettings settings = ReaderSettings(_database);
     await settings.initialise();
+    _warmFontFileHealth(settings);
     // TODO-049: 软件系统字体走独立的 appUiFonts 目标，与小说正文(customFonts)、
     // 词典字体相互独立。整张列表都进链（不再只取第一条），用户排第 2、3 位的字体
     // 才真正参与缺字回退。
@@ -3365,6 +3367,24 @@ class AppModel
     _srsCardFonts = srsCardFonts;
     _srsCardFontFamilies = srsCardFamilies;
     notifyListeners();
+  }
+
+  /// 后台把各用途引用的字体文件完整判定一遍（WOFF / WOFF2 在后台 isolate 解码校验）：
+  /// 只进 WebView 的用途（正文、词典、悬浮字幕）不经 [AppFontLoader] 解码，这里补上，
+  /// 让 CSS 生成器同步读到的 `FontFileHealth` 是完整结论。不阻塞首帧：判定变了会 bump
+  /// `FontFileHealth.revision`，字体 CSS 的 memo 随之重建。
+  void _warmFontFileHealth(ReaderSettings settings) {
+    unawaited(
+      FontFileHealth.warm(<String>[
+        for (final FontTarget target in FontTarget.values)
+          for (final Map<String, dynamic> font in settings.fontsForTarget(
+            target,
+          ))
+            if (font['path'] case final String path) path,
+      ]).catchError((Object e, StackTrace stack) {
+        ErrorLogService.instance.log('AppModel.warmFontFileHealth', e, stack);
+      }),
+    );
   }
 
   /// Get the app-wide text style.
@@ -4639,6 +4659,7 @@ class AppModel
     // 三个字体目标互不依赖，并发解析（同名家族由 AppFontLoader 的在途表去重，
     // 只装一次）；串行三条链 = 首帧前三段可见等待。
     StartupTimeline.mark('reader-settings');
+    _warmFontFileHealth(readerSettings);
     final Future<List<String>> appFontsF = AppFontLoader.resolveAndLoadAll(
       readerSettings.appUiFonts,
     );

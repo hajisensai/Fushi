@@ -22,6 +22,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/app_prefs_host_context.dart';
 import '../helpers/test_platform_services.dart';
+import '../helpers/test_sfnt.dart';
 import '../helpers/test_storage_roots.dart';
 
 /// 字体目录是路径类偏好（`PrefKey.pathShape`）：库里存 `fushi-root://…` 逻辑路径，只有经
@@ -43,13 +44,7 @@ void main() {
   File fakeFont(String name) {
     final File f = File(p.join(tempDir.path, 'src', name))
       ..createSync(recursive: true);
-    f.writeAsBytesSync(<int>[
-      0x00,
-      0x01,
-      0x00,
-      0x00,
-      ...List<int>.filled(64, 0),
-    ]);
+    f.writeAsBytesSync(buildTestSfnt());
     return f;
   }
 

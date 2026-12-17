@@ -2,59 +2,74 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/models/app_font_loader.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
+import 'package:path/path.dart' as p;
 
-/// 在飞去重（`_inFlight`）只能复用**成功**的结果。
+/// 并发解析 + 在途去重与「不能用」「同名不同文件」的交互。
 ///
-/// 背景：`resolveAndLoadAll` 从串行 for 改成 `Future.wait` 之后，同一 family 的
-/// 并发条目靠 `_inFlight[family]` 共享一个 future。但那张表里存的是 future 本身，
-/// 成功和失败一视同仁——而 `_loadedFamilies.add(family)` 只在装载成功后才执行，
-/// 所以在串行年代「第一个同名条目失败」**不会**污染后续条目：A 装 P1 失败返回
-/// null，B 照常去装自己的 P2。改成共享 future 后，B 拿到 A 的 null 就直接返回，
-/// **P2 永不被尝试**，family 整条不可用，UI/字幕/游戏文本一起回落到主题字体。
-///
-/// 触发条件不窄：`resolveAndLoadAll` 内部就是 `Future.wait`（同一条链的条目全部
-/// 同时在飞），AppModel 又把 appUiFonts / videoSubtitleFonts / gameLookupFonts
-/// 三条链并发跑，而「跨链同名家族」正是 `_inFlight` 存在的理由。
+/// 引擎家族名按文件身份派生（BUG-6231，`fontEntryFamilyName`），在途表的键随之是
+/// 「哪一份字节」而不是显示名：坏文件的失败不会被同显示名的好文件复用，同显示名的两个
+/// 好文件也各注册各的。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('同一 family：第一个文件坏掉不得让第二个文件不被尝试', () async {
-    final Directory dir = await Directory.systemTemp.createTemp(
-      'font_inflight_',
-    );
-    addTearDown(() => dir.delete(recursive: true));
+  const String bundled = 'assets/fonts/MaterialSymbolsRounded.ttf';
 
-    // `.woff` 走 FontDecoder.woffToSfnt，垃圾字节必定解不出 sfnt → 确定性失败，
-    // 不依赖 FontLoader 对畸形字节的行为。
-    final File broken = File('${dir.path}/broken.woff');
-    await broken.writeAsBytes(List<int>.filled(64, 0x41));
-
-    // 真字体：仓库自带的 Material Symbols（flutter test 的 cwd 是 fushi/ 包根）。
-    const String good = 'assets/fonts/MaterialSymbolsRounded.ttf';
+  late Directory dir;
+  setUp(() async {
+    FontFileHealth.resetForTesting();
+    dir = await Directory.systemTemp.createTemp('font_inflight_');
     expect(
-      File(good).existsSync(),
+      File(bundled).existsSync(),
       isTrue,
       reason: '测试依赖这份随包字体存在；它被挪走时本用例必须显式失败',
     );
+  });
+  tearDown(() => dir.delete(recursive: true));
 
-    // family 名带时间戳：`_loadedFamilies` 是进程级静态表，复用名字会让第二次
-    // 运行在入口就短路，用例退化成恒真。
-    final String family =
-        'InflightProbe${DateTime.now().microsecondsSinceEpoch}';
+  test('同一显示名：第一个文件坏掉不得让第二个文件不被尝试', () async {
+    final File broken = File('${dir.path}/broken.woff');
+    await broken.writeAsBytes(List<int>.filled(64, 0x41));
+
+    final String name = 'InflightProbe${DateTime.now().microsecondsSinceEpoch}';
 
     final List<String> families = await AppFontLoader.resolveAndLoadAll(
       <Map<String, dynamic>>[
-        <String, dynamic>{'name': family, 'path': broken.path},
-        <String, dynamic>{'name': family, 'path': good},
+        <String, dynamic>{'name': name, 'path': broken.path},
+        <String, dynamic>{'name': name, 'path': bundled},
       ],
     );
 
-    expect(
-      families,
-      <String>[family],
-      reason:
-          '第一个条目失败只说明那个文件不行；第二个同名条目必须照常被尝试，'
-          '否则整个 family 因为一个坏文件而不可用',
+    expect(families, <String>[
+      FontFileHealth.of(bundled).familyNameFor(name),
+    ], reason: '第一个条目坏了只说明那个文件不行；第二个同名条目照常注册');
+  });
+
+  test('BUG-6231：同显示名的两个不同文件各注册各的引擎家族', () async {
+    final String copy = p.join(dir.path, 'copy.ttf');
+    File(bundled).copySync(copy);
+    final String name = 'SameName${DateTime.now().microsecondsSinceEpoch}';
+
+    final List<String> first = await AppFontLoader.resolveAndLoadAll(
+      <Map<String, dynamic>>[
+        <String, dynamic>{'name': name, 'path': bundled},
+      ],
     );
+    // 模拟「删掉再导入同名的另一个文件」：以前第二次按显示名命中「已注册」直接返回，
+    // 引擎一直画第一个文件的字形直到重启。
+    final List<String> second = await AppFontLoader.resolveAndLoadAll(
+      <Map<String, dynamic>>[
+        <String, dynamic>{'name': name, 'path': copy},
+      ],
+    );
+
+    expect(first.single, startsWith('$name #'));
+    expect(second.single, startsWith('$name #'));
+    expect(second.single, isNot(first.single));
+  });
+
+  test('随包的真实字体过得了判定（判据不误伤正常字体）', () {
+    final FontFileHealth health = FontFileHealth.of(bundled);
+    expect(health.isOk, isTrue, reason: '$health');
   });
 }
