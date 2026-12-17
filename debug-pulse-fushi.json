@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-17T09:37:22Z",
+ "generatedAt": "2026-12-17T09:54:13Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "b667931a612d6dc541ae9d5e5dcef67060c537d1",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "b6f72cbba1dd33a81e93973638b4c0dbc4854872",
    "unknown": false,
-   "publishedAt": "2026-12-17T09:37:03Z",
+   "publishedAt": "2026-12-17T09:53:59Z",
    "testflight": true,
    "baseSeq": 37876,
    "prs": [
@@ -27,8 +27,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50008694280"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -110,47 +109,6 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 37851,
-   "version": "3.4.2",
-   "sha": "a6504e9d19e69cfbd483d360fd9e565a428103ca",
-   "unknown": false,
-   "publishedAt": "2026-12-17T03:50:29Z",
-   "testflight": false,
-   "baseSeq": 37777,
-   "prs": [
-    5350,
-    5287
-   ],
-   "direct": [
-    {
-     "sha": "0e4b21175afdcbf2a271cde33a896b57d467489a",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 8965fc01f [skip ci]"
-    },
-    {
-     "sha": "996a89f00fa253ce66b11782d1eedd2bc67958f4",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on d4fc5e379 [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49951239783"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49951239783"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49951239783"
-    }
-   }
   }
  ],
  "pending": {
@@ -180,15 +138,6 @@
   }
  },
  "prs": {
-  "5287": {
-   "number": 5287,
-   "title": "ci: 让应用验证与包测试并行，减少无关原生构建和金图测试",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-16T17:16:00Z",
-   "additions": 2253,
-   "deletions": 481,
-   "labels": []
-  },
   "5312": {
    "number": 5312,
    "title": "feat(srs): 多个每日复习上限同时生效，下限可独立选单位",
@@ -241,15 +190,6 @@
    "mergedAt": "2026-12-17T01:56:56Z",
    "additions": 34,
    "deletions": 6,
-   "labels": []
-  },
-  "5350": {
-   "number": 5350,
-   "title": "集成 15 项 CI 排队、缓存和测试优化",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-17T01:30:44Z",
-   "additions": 3458,
-   "deletions": 950,
    "labels": []
   },
   "5354": {
