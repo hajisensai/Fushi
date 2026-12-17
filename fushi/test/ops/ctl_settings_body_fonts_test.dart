@@ -175,6 +175,22 @@ void main() {
       ).cliValue!;
       expect(appUi.read(sc), 'My Font');
 
+      // 内容语言范围（整体替换；空串 = 所有语言）；非法标签报错。
+      final Map<String, Object?> scoped =
+          (await cli.update!(sc, sysId, <String, String>{
+                'languages': 'zh-Hant, zh-Hans',
+              }))!
+              as Map<String, Object?>;
+      expect(scoped['languages'], <String>['zh-Hans', 'zh-Hant']);
+      await expectLater(
+        cli.update!(sc, sysId, <String, String>{'languages': '12'}),
+        throwsFormatException,
+      );
+      final Map<String, Object?> cleared =
+          (await cli.update!(sc, sysId, <String, String>{'languages': ''}))!
+              as Map<String, Object?>;
+      expect(cleared['languages'], isEmpty);
+
       // 删除文件字体：文件跟着删。
       await cli.remove!(sc, fileId);
       expect(File(copied).existsSync(), isFalse);

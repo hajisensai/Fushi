@@ -105,13 +105,7 @@ Future<List<String>> _dictionaryUrl(
   List<Map<String, dynamic>> fonts,
   String root,
 ) async {
-  final ({
-    String fontFamily,
-    String fontFaces,
-    List<String> families,
-    List<DictionaryFontFaceSource> faceSources,
-  })
-  css = DictionaryFontCss.build(
+  final DictionaryFontBuild css = DictionaryFontCss.build(
     fonts,
     allowedDirectories: <String>[root],
     fontUrlBuilder: (String path) => 'https://fushi.local/dictfonts/$path',
@@ -123,13 +117,10 @@ Future<List<String>> _dictionaryInline(
   List<Map<String, dynamic>> fonts,
   String root,
 ) async {
-  final ({
-    String fontFamily,
-    String fontFaces,
-    List<String> families,
-    List<DictionaryFontFaceSource> faceSources,
-  })
-  css = DictionaryFontCss.build(fonts, allowedDirectories: <String>[root]);
+  final DictionaryFontBuild css = DictionaryFontCss.build(
+    fonts,
+    allowedDirectories: <String>[root],
+  );
   return <String>[css.fontFamily, ...css.families];
 }
 

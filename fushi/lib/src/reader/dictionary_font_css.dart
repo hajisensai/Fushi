@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:fushi/src/reader/custom_font_file_serving.dart'
     show customFontMimeType, isFontEntryEnabled;
 import 'package:fushi/src/reader/font_file_health.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
@@ -15,6 +16,23 @@ typedef DictionaryFontFaceSource = ({
   String src,
   String format,
   String? weight,
+});
+
+/// [DictionaryFontCss.build] 的产物。
+///
+/// - [fontFamily]：CSS 化（带引号）的家族链；
+/// - [fontFaces]：`@font-face` 声明（整链所有家族，不分语言）；
+/// - [families]：裸家族名（与 [fontFamily] 同序）；
+/// - [familyLanguages]：[families] 里每个家族的内容语言范围（[FontLanguageScope]，
+///   同一家族多档字重文件取并集）。查词弹窗的分语言规则据此给每种语言挑家族
+///   （`dictionaryLanguageFontCss`）；界面字体链不看它（界面跟显示语言）；
+/// - [faceSources]：[fontFaces] 的结构化同源版本（浏览器扩展用）。
+typedef DictionaryFontBuild = ({
+  String fontFamily,
+  String fontFaces,
+  List<String> families,
+  Map<String, FontLanguageScope> familyLanguages,
+  List<DictionaryFontFaceSource> faceSources,
 });
 
 /// TODO-049: 词典弹窗字体的 CSS 构造。
@@ -77,13 +95,7 @@ class DictionaryFontCss {
   /// [faceSources] 是 [fontFaces] 的结构化同源版本（裸家族名 + src + format）：
   /// 浏览器扩展不把 `@font-face` 文本写进网页 DOM，而是逐条 `new FontFace()` 注册，
   /// 这样带鉴权 token 的字体 URL 不会出现在页面可读的样式表里。
-  static ({
-    String fontFamily,
-    String fontFaces,
-    List<String> families,
-    List<DictionaryFontFaceSource> faceSources,
-  })
-  build(
+  static DictionaryFontBuild build(
     Iterable<Map<String, dynamic>> fonts, {
     Iterable<String> allowedDirectories = const <String>[],
     int maxFileBytes = defaultMaxFileBytes,
@@ -94,6 +106,8 @@ class DictionaryFontCss {
     // 引号，所以这里同时留一份**裸**家族名（families 里是 CSS 化后带引号的形态）。
     // 两份都由同一轮过滤产出，避免「哪些字体文件可内联」出现第二份判据。
     final List<String> rawFamilies = <String>[];
+    final Map<String, FontLanguageScope> familyLanguages =
+        <String, FontLanguageScope>{};
     final List<String> faces = <String>[];
     final List<DictionaryFontFaceSource> faceSources =
         <DictionaryFontFaceSource>[];
@@ -131,6 +145,10 @@ class DictionaryFontCss {
         families.add(cssName);
         rawFamilies.add(face.family);
       }
+      final FontLanguageScope? seen = familyLanguages[face.family];
+      familyLanguages[face.family] = seen == null
+          ? face.languages
+          : seen.union(face.languages);
       final FontFileHealth? file = face.file;
       if (file == null) continue;
       final String src = sources[file.path]!;
@@ -154,6 +172,9 @@ class DictionaryFontCss {
       fontFamily: families.join(', '),
       fontFaces: faces.join('\n'),
       families: List<String>.unmodifiable(rawFamilies),
+      familyLanguages: Map<String, FontLanguageScope>.unmodifiable(
+        familyLanguages,
+      ),
       faceSources: List<DictionaryFontFaceSource>.unmodifiable(faceSources),
     );
   }
@@ -188,6 +209,9 @@ class DictionaryFontCss {
       if (name == null || name.trim().isEmpty) continue;
       buffer
         ..write(name)
+        ..write('\u0001')
+        // 语言范围改了，分语言规则就变：进键。
+        ..writeAll(FontLanguageScope.ofEntry(e).tags, ',')
         ..write('\u0001');
       final String? fontPath = switch (e['path']) {
         final String v => v,
