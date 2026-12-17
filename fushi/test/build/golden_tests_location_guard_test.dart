@@ -59,6 +59,10 @@ void main() {
       'fushi/test/goldens/golden_files/example.png',
       'fushi/test/goldens/example_test.dart',
       'fushi/test/flutter_test_config.dart',
+      'fushi/test/helpers/fake_video_specs_probe.dart',
+      'fushi/test/helpers/theme_fixture.dart',
+      '.github/actions/host-test-libs/action.yml',
+      '.github/actions/native-store-names/names.sh',
       'fushi/test/sync/helpers/sync_compare_fixture.dart',
       'fushi/lib/src/utils/components/fushi_tag.dart',
       'fushi/lib/src/sync/sync_compare_dialog.dart',
@@ -73,6 +77,19 @@ void main() {
       '.github/workflows/golden-tests.yml',
     ]) {
       expect(inputs.hasMatch(path), isTrue, reason: path);
+    }
+    for (final String path in <String>[
+      'fushi/test/helpers/scan_scope_scan.dart',
+      'fushi/test/helpers/git_https_server.dart',
+      '.github/actions/android-native-libs/action.yml',
+      '.github/actions/jammy-gcc14/action.yml',
+    ]) {
+      expect(inputs.hasMatch(path), isFalse, reason: path);
+    }
+    for (final RegExpMatch use in RegExp(
+      r'uses: \./(\.github/actions/[a-z0-9-]+)',
+    ).allMatches(workflow)) {
+      expect(inputs.hasMatch('${use[1]}/action.yml'), isTrue, reason: use[1]);
     }
     expect(inputs.hasMatch('native/fushidicts/src/lib.rs'), isFalse);
     expect(inputs.hasMatch('fushi/assets/transforms/en.json'), isFalse);
@@ -99,7 +116,14 @@ void main() {
         return file.existsSync() ? file.readAsStringSync() : null;
       }
 
-      final Set<String> files = <String>{};
+      final Set<String> files = relativeImportClosure(
+        'fushi/test/flutter_test_config.dart',
+        read,
+      ).toSet();
+      expect(
+        files,
+        contains('fushi/test/helpers/fake_audiobook_duration_probe.dart'),
+      );
       for (final File file
           in goldens.listSync(recursive: true).whereType<File>()) {
         if (!file.path.endsWith('_test.dart')) continue;

@@ -66,7 +66,28 @@ void main() {
       secrets.condition,
       contains("!cancelled() && steps.history_checkout.outcome == 'success'"),
     );
-    const String key = 'history-guard.yml/regex-ledger-monotonic';
+    const String key = 'history-guard.yml/no-old-history';
+    expect(
+      ci.keys.where((String k) => k.startsWith('history-guard.yml/')),
+      <String>[key],
+    );
+    expect(
+      stepOf(key, 'Compare regex guard inputs').condition,
+      contains("!cancelled() && steps.history_checkout.outcome == 'success'"),
+    );
+    for (final MapEntry<String, String> check in const <String, String>{
+      'Reject pre-rewrite history': 'history_checkout',
+      'Reject scripts that would truncate a full clone': 'shallow_sdk',
+      'Patched pub packages + Flutter SDK patches (before pub get)': 'flutter',
+      'Flutter pub get': 'patches',
+      'Regex ledger only grows with the criterion': 'i18n',
+    }.entries) {
+      expect(
+        stepOf(key, check.key).condition,
+        contains("!cancelled() && steps.${check.value}.outcome == 'success'"),
+        reason: check.key,
+      );
+    }
     final String diff = stepOf(
       key,
       'Compare regex guard inputs',

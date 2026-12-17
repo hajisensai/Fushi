@@ -212,8 +212,27 @@ class RealRegistryTest(unittest.TestCase):
 class FixtureTest(unittest.TestCase):
     """A throwaway git repo with the real tool files and a two-crate registry."""
 
+    @classmethod
+    def setUpClass(cls) -> None:
+        # Pay for git init/config/add/commit once per class. The seed is never
+        # used as a worktree by a test, even by the first test in the class.
+        tmp = tempfile.TemporaryDirectory(prefix="native-crates-seed-")
+        cls.addClassCleanup(tmp.cleanup)
+        cls.seed = Path(tmp.name)
+        fixture = FixtureTest()
+        fixture.tmp = cls.seed
+        fixture.init_repo()
+
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp(prefix="native-crates-test-"))
+        # Copy .git too: tests mutate HEAD, attach worktrees and even remove
+        # .git. A linked checkout or a shared registry object would leak state.
+        tmp = tempfile.TemporaryDirectory(prefix="native-crates-test-")
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        shutil.copytree(self.seed, self.tmp, dirs_exist_ok=True)
+        self.registry = json.loads((self.tmp / "native" / "crates.json").read_text(encoding="utf-8"))
+
+    def init_repo(self) -> None:
         repo = self.tmp
         (repo / "tool").mkdir()
         for name in ("native_crates.py", "native_libs.ps1", "native_atomic.ps1", "python3.ps1"):
@@ -253,9 +272,6 @@ class FixtureTest(unittest.TestCase):
         self.git("config", "user.name", "t")
         self.git("config", "core.autocrlf", "false")
         self.commit("init")
-
-    def tearDown(self) -> None:
-        shutil.rmtree(self.tmp, ignore_errors=True)
 
     def write_registry(self) -> None:
         (self.tmp / "native" / "crates.json").write_text(json.dumps(self.registry), encoding="utf-8")

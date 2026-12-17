@@ -58,6 +58,27 @@ void main() {
       final String key = File(
         '../.github/actions/host-test-libs/cache-key.sh',
       ).readAsStringSync();
+      expect(
+        action,
+        contains(
+          "steps.rust.outputs.ready == 'true' && steps.upload.outcome == 'success' && steps.verify.outcome == 'success'",
+        ),
+      );
+      expect(
+        action,
+        contains(
+          "inputs.restore-only != 'true' || steps.rust.outputs.ready == 'true'",
+        ),
+      );
+      expect(
+        action,
+        contains(
+          "inputs.upload-artifact != '' && steps.stage.outcome == 'success'",
+        ),
+      );
+      final int miss = action.indexOf(r'if [ "$RESTORE_ONLY" = true ]; then');
+      expect(miss, greaterThan(action.indexOf('echo "ready=true"')));
+      expect(miss, lessThan(action.indexOf('rustup toolchain install')));
       expect(action, contains('actions/cache/restore@'));
       expect(action, isNot(contains('restore-keys:')));
       expect(action, isNot(contains('actions/cache/save@')));
