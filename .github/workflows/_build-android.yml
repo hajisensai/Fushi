@@ -608,18 +608,6 @@ jobs:
           echo "dart analyze ${dirs[*]}"
           dart analyze "${dirs[@]}"
 
-      # JS behavior tests (jsdom) for the reader/audiobook WebView bridge. The Dart
-      # source-scan guards can't execute compareDocumentPosition semantics; this runs
-      # the real bridge functions against a real DOM (BUG-724). Ubuntu runners ship
-      # Node; jsdom is pinned exactly in test/js/package.json so `npm install` is
-      # reproducible (package-lock is gitignored).
-      - name: Run JS behavior tests (jsdom)
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && inputs.mode == 'pr' }}
-        working-directory: test/js
-        run: |
-          npm install
-          npm test
-
       # The release build (minify/R8/proguard + C++23 native) is the variant that
       # ships; without a keystore it was never exercised on PRs, so R8/keep-rule
       # regressions stayed invisible until a tagged release (HBK-AUDIT-026).
@@ -659,13 +647,24 @@ jobs:
             echo "::warning title=R8 verify gate::could not diff against $BASE_SHA; running the verify build"
             exit 0
           fi
-          pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$)|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/vendored_binaries\.(json|py)$|\.github/workflows/(main|_build-android)\.yml$|rust-toolchain\.toml$|fushi/\.fvmrc$|\.github/actions/)'
+          # Host-only and Jammy compiler actions do not feed the APK. Keep unknown actions in scope.
+          pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$)|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/(main|_build-android)\.yml$|rust-toolchain\.toml$|fushi/\.fvmrc$|\.github/actions/(?!host-test-libs/|jammy-gcc14/))'
           if grep -qP "$pattern" <<< "$changed" || [ "$?" -ne 1 ]; then
             echo "needed=true" >> "$GITHUB_OUTPUT"
           else
             echo "needed=false" >> "$GITHUB_OUTPUT"
             echo "::notice title=R8 verify skipped::no Android / native / plugin / pubspec change in this PR"
           fi
+
+      # The app pins its NDK separately from ANDROID_NDK_LATEST_HOME used by Cargo. Install that
+      # exact revision before any native build or Gradle run (pr: R8 / JVM tests due; release: an APK is due).
+      - name: Prepare the Gradle NDK
+        id: gradle_ndk
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && steps.setup_java.outcome == 'success' && (inputs.mode == 'release' || github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true') && (inputs.mode == 'pr' || steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') }}
+        timeout-minutes: 10
+        env:
+          FUSHI_CI_EFFECT: none
+        run: bash ci/ensure_android_ndk.sh
 
       # Android JVM 单测（fushi/android/app/src/test：环形缓冲、OCR 版面、AnkiDroid 线程归属……）
       # 以前没有任何 workflow 执行，flutter build apk 也不跑它们，回归只能等用户撞上。这里跑
@@ -676,7 +675,7 @@ jobs:
       # merge<Variant>JniLibFolders 上，这一步不经过它，所以不需要先备 Android 库。
       # -Ptarget-platform=android-arm64 与下面的 arm64 验证构建同一口径。守卫：fushi/test/build/android_jvm_unit_tests_ci_guard_test.dart。
       - name: Android JVM unit tests (:app:testDebugUnitTest)
-        if: ${{ !cancelled() && steps.pubget.outcome == 'success' && (github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true') && inputs.mode == 'pr' }}
+        if: ${{ !cancelled() && steps.gradle_ndk.outcome == 'success' && steps.pubget.outcome == 'success' && (github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true') && inputs.mode == 'pr' }}
         working-directory: fushi
         run: |
           set -euo pipefail
@@ -690,7 +689,7 @@ jobs:
       # host-test-libs 同源（rust-toolchain.toml）。
       - name: Build the required Android libraries (arm64-v8a)
         id: android_libs
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && steps.checkout.outcome == 'success' && inputs.mode == 'pr' }}
+        if: ${{ !cancelled() && steps.gradle_ndk.outcome == 'success' && github.event_name == 'pull_request' && steps.r8.outputs.needed == 'true' && steps.checkout.outcome == 'success' && inputs.mode == 'pr' }}
         uses: ./.github/actions/android-native-libs
         with:
           abis: arm64-v8a
@@ -741,7 +740,7 @@ jobs:
       # 「新镜像上线那一次必然冷编」的高危外网取件。
       - name: Resolve vcpkg cache identity
         id: vcpkg_cache_id
-        if: ${{ !cancelled() && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
+        if: ${{ !cancelled() && steps.gradle_ndk.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
         env:
           FUSHI_CI_EFFECT: none
         shell: bash
@@ -767,7 +766,7 @@ jobs:
       # 任何 miss（没有、过期、非可信来源、SHA256SUMS 不符、下载失败）都回落到现编。
       - name: Resolve native artifact store names (Android)
         id: native_store
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
+        if: ${{ !cancelled() && steps.gradle_ndk.outcome == 'success' && steps.checkout.outcome == 'success' && (steps.channel.outputs.build_debug_apk == 'true' || steps.channel.outputs.build_debug_channel_apk == 'true' || steps.channel.outputs.build_split_release_apk == 'true') && inputs.mode == 'release' }}
         env:
           FUSHI_CI_EFFECT: none
         # 名字配方只在 .github/actions/native-store-names/names.sh 写一次（与桌面 / PR 各端

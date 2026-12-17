@@ -21,6 +21,7 @@ import '../../tool/test_flow/git_bash.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart' show kHeavyRedExit;
 import '../../tool/test_flow/heavy_job.dart';
+import '../../tool/test_flow/local_gate_baseline.dart' show readGateDistRun;
 import '../helpers/real_until.dart';
 
 // ------------------------------------------------------------ fake client
@@ -189,6 +190,7 @@ class FakeLocal implements SchedLocalExecutor {
     this.coverage,
     this.prepareError,
     this.abortAfter,
+    this.stalled = false,
   });
 
   final Set<String> red;
@@ -196,6 +198,7 @@ class FakeLocal implements SchedLocalExecutor {
   /// Every batch's runner dies (exit 255) after reporting this many suites:
   /// no done event, the rest never started (BUG-6030).
   final int? abortAfter;
+  final bool stalled;
 
   /// Batches run until cancelled.
   final bool hang;
@@ -234,7 +237,9 @@ class FakeLocal implements SchedLocalExecutor {
                 : infra != null || request.files.any(red.contains)
                 ? 1
                 : 0,
-            lines: infra != null
+            lines: stalled
+                ? stalledEvents(request.files, red)
+                : infra != null
                 ? const <String>[]
                 : abortAfter != null
                 ? (suiteEvents(
@@ -308,6 +313,43 @@ List<String> suiteEvents(
     }),
   );
   return out;
+}
+
+/// Two complete suites, a hung loader, and one file never launched.
+List<String> stalledEvents(List<String> files, Set<String> red) {
+  final List<String> events = suiteEvents(files.take(2).toList(), red: red)
+    ..removeLast();
+  for (int i = 1; i >= 0; i--) {
+    events.insert(
+      2 + i * 3,
+      jsonEncode({
+        'type': 'group',
+        'group': {'suiteID': i, 'parentID': null, 'testCount': 1},
+      }),
+    );
+  }
+  return events
+    ..add(
+      jsonEncode({
+        'type': 'suite',
+        'suite': {'id': 2, 'platform': 'vm', 'path': files[2]},
+      }),
+    )
+    ..add(
+      jsonEncode({
+        'type': 'testStart',
+        'test': {'id': 102, 'name': 'loading ${files[2]}', 'suiteID': 2},
+      }),
+    )
+    ..add(
+      jsonEncode({
+        'type': 'error',
+        'testID': 102,
+        'isFailure': false,
+        'error': 'loader stalled',
+        'stackTrace': '',
+      }),
+    );
 }
 
 String coverageLine(String lcov) => jsonEncode(<String, Object?>{
@@ -944,6 +986,131 @@ void main() {
         'ok',
       ]);
     });
+
+    for (final bool coverage in <bool>[false, true]) {
+      test(
+        'loader stall retries only unfinished suites unless collecting coverage ($coverage)',
+        () async {
+          makeRepo();
+          final FakeLocal local = FakeLocal(
+            stalled: true,
+            infra: 'suite load stalled (test/c_test.dart) and was killed',
+          );
+          final FakeClient client = FakeClient((FakeHandle h) {
+            h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+              expect(
+                units.map((SchedUnit u) => u.path),
+                unorderedEquals(
+                  local.started.single.files.skip(coverage ? 0 : 2),
+                ),
+              );
+              for (final SchedUnit u in units) {
+                h.remoteBatch('r${u.id}', 'self-mac', <int>[u.id]);
+              }
+              h.emit(const SchedJobDone());
+            };
+            h.emit(
+              SchedRunLocal(
+                task: 't1',
+                units: h.unitIds,
+                slot: 0,
+                childEnvironment: const <String, String>{},
+              ),
+            );
+          });
+          expect(
+            await runTest(client, spec(coverage: coverage), local: local),
+            0,
+          );
+          expect(printed.last, contains('PASSED - 4 of 4 suites, 4 tests'));
+          expect(batches().first['outcome'], 'infra');
+          expect(
+            batches().where(
+              (Map<String, Object?> b) => b['purpose'] == 'recovered',
+            ),
+            hasLength(coverage ? 0 : 1),
+          );
+          final gate = readGateDistRun(Directory('$repo/run'), filtered: false);
+          expect(gate.noFairRun, isEmpty);
+          expect(gate.suites.keys, unorderedEquals(local.started.single.files));
+        },
+      );
+    }
+
+    for (final String failure in <String>[
+      'real error',
+      'retry unavailable',
+      'retry red',
+    ]) {
+      test('no recovered credit for a load stall with $failure', () async {
+        makeRepo();
+        final FakeLocal local = FakeLocal(
+          stalled: true,
+          red: failure == 'real error'
+              ? const <String>{
+                  'test/a_test.dart',
+                  'test/b_test.dart',
+                  'test/c_test.dart',
+                  'test/d_test.dart',
+                }
+              : const <String>{},
+          infra: 'suite load stalled (test/c_test.dart) and was killed',
+        );
+        final FakeClient client = FakeClient((FakeHandle h) {
+          h.onMore = (List<SchedUnit> units, Map<int, String> avoid) {
+            if (h.mores.length > 1) {
+              for (final SchedUnit u in units) {
+                h.emit(
+                  SchedUnplaceable(
+                    units: <int>[u.id],
+                    why: 'no classification worker',
+                  ),
+                );
+              }
+              return;
+            }
+            if (failure == 'real error') {
+              fail('a real error must not be retried to green');
+            }
+            expect(units, hasLength(2));
+            h.remoteBatch('r1', 'self-mac', <int>[units.first.id]);
+            if (failure == 'retry unavailable') {
+              h.emit(
+                SchedUnplaceable(
+                  units: <int>[units.last.id],
+                  why: 'no retry worker',
+                ),
+              );
+            } else {
+              h.remoteBatch(
+                'r2',
+                'self-mac',
+                <int>[units.last.id],
+                red: <String>{units.last.path},
+              );
+            }
+            h.emit(const SchedJobDone());
+          };
+          h.emit(
+            SchedRunLocal(
+              task: 't1',
+              units: h.unitIds,
+              slot: 0,
+              childEnvironment: const <String, String>{},
+            ),
+          );
+        });
+        expect(await runTest(client, spec(), local: local), isNot(0));
+        expect(
+          batches().where(
+            (Map<String, Object?> b) => b['purpose'] == 'recovered',
+          ),
+          isEmpty,
+        );
+        final gate = readGateDistRun(Directory('$repo/run'), filtered: false);
+        expect(gate.noFairRun, containsAll(local.started.single.files.take(2)));
+      });
+    }
 
     test('a local batch whose runner died before its done is retried '
         'elsewhere, its unstarted suites no red (BUG-6030)', () async {
@@ -1949,7 +2116,14 @@ void main() {
           .done;
       await err.close();
       expect(run.infraError, isNull);
-      expect(run.exitCode, 0, reason: run.lines.join('\n'));
+      expect(
+        run.exitCode,
+        0,
+        reason: <String>[
+          ...run.lines,
+          File('${tmp.path}/err.log').readAsStringSync(),
+        ].join('\n'),
+      );
       expect(
         run.lines.where((String l) => l.contains('"type":"done"')).single,
         contains('"success":true'),
@@ -1985,7 +2159,22 @@ void main() {
           },
         ),
       );
-      await started.future.timeout(const Duration(minutes: 2));
+      // If compilation failed there will never be a testStart. Surface
+      // the child error immediately instead of waiting out the start limit.
+      final SchedLocalRun? early = await Future.any<SchedLocalRun?>(
+        <Future<SchedLocalRun?>>[
+          started.future.then<SchedLocalRun?>((_) => null),
+          batch.done,
+        ],
+      ).timeout(const Duration(minutes: 2));
+      if (early != null) {
+        await err.close();
+        fail(
+          'child exited before testStart (${early.exitCode}): '
+          '${early.infraError ?? early.lines.join("\n")}\n'
+          '${File('${tmp.path}/err.log').readAsStringSync()}',
+        );
+      }
       final Stopwatch sw = Stopwatch()..start();
       await batch.cancel();
       final SchedLocalRun run = await batch.done.timeout(

@@ -63,7 +63,13 @@ inputs:
       (cache quota: fushi/test/build/workflow_cache_quota_guard_test.dart).
     required: false
     default: 'false'
+  restore-only:
+    description: On a cache miss leave compilation to the shared producer job.
+    default: 'false'
 outputs:
+  restored-artifact:
+    description: A complete exact hit was verified and uploaded for downstream tests.
+    value: ${{ steps.restored.outputs.ready == 'true' && steps.upload.outcome == 'success' && steps.verify.outcome == 'success' && 'true' || 'false' }}
   cache-key:
     description: Exact key to save after a verified full build on develop, empty otherwise.
     value: ${{ steps.stage.outputs.cache_key }}
@@ -165,14 +171,14 @@ runs:
         fi
     - name: Install pinned Rust toolchain on a cache miss
       id: rust
-      if: ${{ success() && inputs.from-artifact == '' && steps.restored.outputs.ready != 'true' }}
+      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.restored.outputs.ready != 'true' }}
       uses: ./.github/actions/setup-fushi-rust
       env:
         FUSHI_CI_EFFECT: none
       with:
         targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
     - name: Install the C++ toolchain (non-Rust host test libraries, Linux)
-      if: ${{ success() && inputs.from-artifact == '' && steps.restored.outputs.ready != 'true' && steps.plan.outputs.cpp != '' && runner.os == 'Linux' }}
+      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.restored.outputs.ready != 'true' && steps.plan.outputs.cpp != '' && runner.os == 'Linux' }}
       env:
         FUSHI_CI_EFFECT: none
       shell: bash
@@ -181,7 +187,7 @@ runs:
         sudo apt-get update
         sudo apt-get install -y ninja-build cmake gcc-14 g++-14 libstdc++-14-dev
     - name: Cache Rust build (host test libraries)
-      if: ${{ success() && inputs.from-artifact == '' && steps.restored.outputs.ready != 'true' && inputs.rust-cache == 'true' }}
+      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.restored.outputs.ready != 'true' && inputs.rust-cache == 'true' }}
       env:
         FUSHI_CI_EFFECT: none
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -191,7 +197,7 @@ runs:
         key: host-test-libs-no-lto-16-${{ steps.plan.outputs.platform }}${{ steps.plan.outputs.server_flag }}-rust${{ steps.rust.outputs.toolchain }}
     - name: Build the host test libraries
       id: build
-      if: ${{ !cancelled() && inputs.from-artifact == '' && steps.plan.outcome == 'success' && (steps.restored.outputs.ready == 'true' || steps.rust.outcome == 'success') }}
+      if: ${{ !cancelled() && inputs.from-artifact == '' && steps.plan.outcome == 'success' && (steps.restored.outputs.ready == 'true' || (inputs.restore-only != 'true' && steps.rust.outcome == 'success')) }}
       shell: bash
       env:
         PY: ${{ steps.plan.outputs.py }}
@@ -253,7 +259,7 @@ runs:
         done 3<<< "$libs"
     - name: Stage the libraries for upload
       id: stage
-      if: ${{ success() && inputs.from-artifact == '' && (inputs.upload-artifact != '' || (runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.server != 'true')) }}
+      if: ${{ success() && inputs.from-artifact == '' && steps.build.outcome == 'success' && (inputs.upload-artifact != '' || (runner.os == 'Windows' && github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.server != 'true')) }}
       shell: bash
       env:
         FUSHI_CI_EFFECT: none
@@ -278,7 +284,8 @@ runs:
           echo "cache_key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
         fi
     - name: Upload the host test libraries
-      if: ${{ success() && inputs.from-artifact == '' && inputs.upload-artifact != '' }}
+      id: upload
+      if: ${{ success() && inputs.from-artifact == '' && inputs.upload-artifact != '' && steps.stage.outcome == 'success' }}
       env:
         FUSHI_CI_EFFECT: none
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -308,6 +315,8 @@ runs:
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
       run: |
         set -euo pipefail
+        # shellcheck disable=SC2086
+        "$PY" .github/actions/host-test-libs/verify_abi.py "$PLATFORM" $SERVER_FLAG
         # shellcheck disable=SC2086
         checks="$("$PY" tool/native_crates.py host-test-checks "$PLATFORM" $SERVER_FLAG)"
         # <verify script>\t<library>\tabsent|present; empty when no listed crate has test build settings.

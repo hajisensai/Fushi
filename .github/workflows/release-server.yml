@@ -433,6 +433,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_p2p -> target
+          cache-bin: 'false'
           key: fushi-p2p-linux-x64-ubuntu22
       - name: Build fushi_p2p (Linux x64)
         if: ${{ success() }}
@@ -449,6 +450,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_fsrs -> target
+          cache-bin: 'false'
           key: fushi-fsrs-linux-x64-ubuntu22
       - name: Build fushi_fsrs (Linux x64)
         if: ${{ success() }}
@@ -465,6 +467,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_compute -> target
+          cache-bin: 'false'
           key: fushi-compute-linux-x64-ubuntu22
       - name: Build fushi_compute (Linux x64)
         if: ${{ success() }}
@@ -481,6 +484,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_rwkv -> target
+          cache-bin: 'false'
           key: fushi-rwkv-linux-x64-ubuntu22
       - name: Build fushi_rwkv (Linux x64)
         if: ${{ success() }}
@@ -803,6 +807,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_p2p -> target
+          cache-bin: 'false'
           key: fushi-p2p-windows-x64
       - name: Build fushi_p2p DLL
         if: ${{ success() }}
@@ -820,6 +825,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_fsrs -> target
+          cache-bin: 'false'
           key: fushi-fsrs-windows-x64
       - name: Build fushi_fsrs DLL
         if: ${{ success() }}
@@ -838,6 +844,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_compute -> target
+          cache-bin: 'false'
           key: fushi-compute-windows-x64
       - name: Build fushi_compute DLL
         if: ${{ success() }}
@@ -855,6 +862,7 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: native/fushi_rwkv -> target
+          cache-bin: 'false'
           key: fushi-rwkv-windows-x64
       - name: Build fushi_rwkv DLL
         if: ${{ success() }}

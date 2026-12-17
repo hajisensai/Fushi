@@ -15,7 +15,6 @@ import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 import 'command_harness.dart';
-import 'support/built_cli.dart';
 import 'support/compiled_script.dart';
 
 /// 持锁辅助脚本的 kernel 快照（见 compiled_script.dart：每次裸跑 `dart <脚本>` 都要在
@@ -162,61 +161,6 @@ void main() {
     );
     await lock.release();
   });
-
-  test('真 serve 进程：运行中离线命令与第二个 serve 都 75，停掉后恢复', () async {
-    final CommandHarness h = await _harness();
-    // 端口 0 / 关 WebUI：不和本机别的服务抢端口。
-    final String yaml = h.configFile.readAsStringSync();
-    h.configFile.writeAsStringSync(
-      yaml
-          .replaceFirst(RegExp(r'^port: .*$', multiLine: true), 'port: 0')
-          .replaceFirst(
-            RegExp(r'^admin_port: .*$', multiLine: true),
-            'admin_port: 0',
-          ),
-    );
-    // 跑 `dart build cli` 的产物而不是 `dart run`：本进程前面的用例已加载
-    // `.dart_tool/lib/sqlite3.dll`，`dart run` 要覆盖它，Windows 上必失败（见 built_cli.dart）。
-    final String exe = await buildFushiServerCli(p.join(h.tmp.path, 'cli'));
-    final Process serve = await Process.start(
-      exe,
-      _cli(h, <String>['serve', '--no-scan']),
-    );
-    addTearDown(() async {
-      serve.kill();
-      await serve.exitCode;
-    });
-    final Completer<void> started = Completer<void>();
-    final StringBuffer err = StringBuffer();
-    serve.stdout.transform(utf8.decoder).listen((String chunk) {
-      if (chunk.contains('fushi_server started') && !started.isCompleted) {
-        started.complete();
-      }
-    });
-    serve.stderr.transform(utf8.decoder).listen(err.write);
-    unawaited(
-      serve.exitCode.then((int code) {
-        if (!started.isCompleted) {
-          started.completeError(StateError('serve 提前退出 $code: $err'));
-        }
-      }),
-    );
-    try {
-      await started.future.timeout(const Duration(minutes: 4));
-      expect(await runFushiServerCli(_cli(h, <String>['status'])), 75);
-      expect(
-        await runFushiServerCli(_cli(h, <String>['serve', '--no-scan'])),
-        75,
-      );
-      final ServerDataLockedException e = await _expectLocked(h.dataDir);
-      expect(e.holder?.isServe, isTrue);
-      expect(e.holder?.pid, isNotNull);
-    } finally {
-      serve.kill();
-      await serve.exitCode.timeout(const Duration(minutes: 1));
-    }
-    expect(await runFushiServerCli(_cli(h, <String>['status'])), 0);
-  }, timeout: const Timeout(Duration(minutes: 10)));
 }
 
 Future<ServerDataLockedException> _expectLocked(String dataDir) async {

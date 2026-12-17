@@ -64,11 +64,12 @@ on:
       - '.github/actions/native-artifact-store/**'
       - '.github/actions/ensure-unzip/**'
       - '.github/actions/native-store-names/**'
+      - '.github/actions/jammy-gcc14/**'
       - '.github/actions/pdfium-hook-cache/**'
       - '.github/scripts/verify_torrent_abi.sh'
       - '.github/scripts/run_windows_only_tests.sh'
-      - '.github/scripts/server_path_filter.py'
       - '.github/scripts/check_glibc_baseline.sh'
+      - '.github/scripts/server_path_filter.py'
       - '.github/scripts/fetch_onnxruntime_nuget.py'
       - 'pubspec.yaml'
       - 'pubspec.lock'
@@ -195,10 +196,13 @@ jobs:
           cat "$files"
 
           app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|native/crates\.json$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|fushi/tool/i18n_source\.dart$|fushi/tool/patched_pub\.dart$|rust-toolchain\.toml$|fushi/\.fvmrc$|\.github/actions/(setup-fushi-flutter|setup-fushi-rust)/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/)'
+          # All four jobs call ci/apply-patches.sh, even when the smoke runner
+          # no longer imports the SDK builder directly.
+          sdk_inputs='^fushi/tool/(flutter_sdk_store|test_flow/(flutter_sdk_paths|sha256_hex))\.dart$'
           # Keep this in sync with the relative imports of the four appSmoke
           # entry points (multiplatform_pr_gating_guard_test). A change to a
           # PR selection tool alone must not rebuild both desktop applications.
-          smoke='^fushi/(integration_test/(app_smoke_test|test_helpers|support/(existing_install_prefs|test_app_launcher)|helpers/(focus_driver|generate_test_epub|generate_test_image))|test_driver/integration_test|test/helpers/glass_unwrap|tool/(comprehensive_test_runner|generate_test_fixtures|flutter_sdk_store|test_flow/(bounded_log|comprehensive_test_(executor|matrix|reporter)|dist_plan|flutter_sdk_executables|heavy_(budget|exit_codes|history|job|worktree_key)|host_native_libs|sha256_hex|step_processes(_windows)?|test_entry|test_fixture_generator)))\.dart$'
+          smoke='^fushi/(integration_test/(app_smoke_test|test_helpers|support/(existing_install_prefs|test_app_launcher)|helpers/(focus_driver|generate_test_epub|generate_test_image))|test_driver/integration_test|test/helpers/glass_unwrap|tool/(comprehensive_test_runner|generate_test_fixtures|test_flow/(bounded_log|comprehensive_test_(executor|matrix|reporter)|dist_plan|flutter_sdk_executables|heavy_(budget|exit_codes|history|job|worktree_key)|host_native_libs|step_processes(_windows)?|test_entry|test_fixture_generator)))\.dart$'
           windows_only='^(\.github/workflows/_build-windows\.yml$|\.github/actions/((build-libtorrent|build-mihon)-windows|build-galgame-helper|setup-fushi-native)/|fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/)|native/fushi_native_libs\.cmake$|tools/(build_magpie_slim|bundle_7za)\.ps1$)'
           macos_only='^(\.github/workflows/_build-macos\.yml$|\.github/actions/((build-libtorrent|build-mihon)-macos|setup-fushi-native)/|fushi/(macos|apple)/|packages/[^/]+/(macos|darwin)/|\.github/scripts/verify_torrent_abi\.sh$|third_party/([^/]+/(macos|darwin)/|[^/]*macos[^/]*/))'
           ios_only='^(\.github/workflows/_build-ios\.yml$|fushi/(ios|apple)/|packages/[^/]+/(ios|darwin)/|third_party/([^/]+/(ios|darwin)/|[^/]*ios[^/]*/|universal_detector2_pod/))'
@@ -208,7 +212,7 @@ jobs:
           if [ "$all" != true ]; then
             server_deps="$(python3 .github/scripts/server_path_filter.py .)"
           fi
-          server_only='^(pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|\.github/scripts/server_path_filter\.py$|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|rust-toolchain\.toml$|fushi/\.fvmrc$|\.github/actions/(setup-fushi-flutter|setup-fushi-rust)/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
+          server_only='^(\.github/actions/jammy-gcc14/|pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|\.github/scripts/server_path_filter\.py$|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|rust-toolchain\.toml$|fushi/\.fvmrc$|\.github/actions/(setup-fushi-flutter|setup-fushi-rust)/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
 
           # 改到的测试文件里有 Windows 专属的（文件头 `@TestOn(...windows...)`）也开 Windows
           # job：它们只在那里的 run_windows_only_tests.sh 执行（BUG-5651 返修）。判据看文件
@@ -248,10 +252,10 @@ jobs:
             echo "$key=$on"
             echo "$key=$on" >> "$GITHUB_OUTPUT"
           }
-          route windows app_common smoke windows_only windows_tests native_windows
-          route macos app_common smoke macos_only native_macos
-          route ios app_common ios_only native_ios
-          route server server_only native_server
+          route windows sdk_inputs app_common smoke windows_only windows_tests native_windows
+          route macos sdk_inputs app_common smoke macos_only native_macos
+          route ios sdk_inputs app_common ios_only native_ios
+          route server sdk_inputs server_only native_server
 
   android:
     runs-on: ubuntu-latest
@@ -518,12 +522,7 @@ jobs:
       - name: Install Linux build deps
         if: ${{ success() }}
         id: build_deps
-        run: |
-          sudo add-apt-repository -y ppa:ubuntu-toolchain-r/test
-          sudo apt-get update
-          sudo apt-get install -y \
-            ninja-build cmake pkg-config \
-            gcc-14 g++-14 libstdc++-14-dev
+        uses: ./.github/actions/jammy-gcc14
       - uses: ./.github/actions/setup-fushi-flutter
         if: ${{ success() }}
       # 下面「Run fushidicts Dart tests」一步在 packages/fushi_dictionary 跑 flutter test（该包
@@ -572,7 +571,9 @@ jobs:
         if: ${{ success() && steps.p2p_store.outputs.hit != 'true' }}
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_p2p -> target
+          cache-bin: 'false'
           key: fushi-p2p-linux-x64
       - name: Build fushi_p2p (Linux x64)
         id: p2p_build
@@ -603,7 +604,9 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_fsrs -> target
+          cache-bin: 'false'
           key: fushi-fsrs-linux-x64
       - name: Build fushi_fsrs (Linux x64)
         id: fsrs_build
@@ -630,7 +633,9 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_compute -> target
+          cache-bin: 'false'
           key: fushi-compute-linux-x64
       - name: Build fushi_compute (Linux x64)
         id: compute_build
@@ -651,7 +656,9 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
+          save-if: ${{ github.event_name != 'pull_request' }}
           workspaces: native/fushi_rwkv -> target
+          cache-bin: 'false'
           key: fushi-rwkv-linux-x64
       - name: Build fushi_rwkv (Linux x64)
         id: rwkv_build
@@ -752,7 +759,7 @@ jobs:
         if: ${{ !cancelled() && steps.vcpkg_cache_id_server.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
         env:
           FUSHI_CI_EFFECT: none
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
             ${{ runner.temp }}/vcpkg-downloads
@@ -765,7 +772,7 @@ jobs:
         if: ${{ !cancelled() && steps.vcpkg_cache_id_server.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
         env:
           FUSHI_CI_EFFECT: none
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: ~/.cache/vcpkg/archives
           # 末段 = vcpkg.json / overlay ports / triplets 的哈希：改钉版自动换 key，不再靠手动
@@ -1046,6 +1053,26 @@ jobs:
           mode: save
           name: ${{ steps.native_store.outputs.anki_sync_debug }}
           path: native/fushi_anki_sync/target/debug/fushi-anki-sync
+      - name: Save shared vcpkg source distfiles
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.torrent_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.server_smoke.outcome == 'success' && steps.glibc_check.outcome == 'success' && steps.torrent_vcpkg_downloads.outputs.cache-primary-key != '' && steps.torrent_vcpkg_downloads.outputs.cache-hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}/vcpkg-downloads
+            !${{ runner.temp }}/vcpkg-downloads/tools
+          key: ${{ steps.torrent_vcpkg_downloads.outputs.cache-primary-key }}
+      - name: Save shared vcpkg binary archives
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.torrent_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.server_smoke.outcome == 'success' && steps.glibc_check.outcome == 'success' && steps.torrent_vcpkg_archives.outputs.cache-primary-key != '' && steps.torrent_vcpkg_archives.outputs.cache-hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: ${{ steps.torrent_vcpkg_archives.outputs.cache-primary-key }}
       - name: Save torrent bridge .so to native artifact store
         if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && steps.torrent_ffi.outcome == 'success' && steps.server_smoke.outcome == 'success' && steps.glibc_check.outcome == 'success' && steps.torrent_store.outputs.hit != 'true' }}
         env:

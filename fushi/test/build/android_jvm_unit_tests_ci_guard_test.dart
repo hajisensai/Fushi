@@ -15,6 +15,48 @@ void main() {
   final List<YamlMap> steps = workflowDirectSteps('main.yml', 'build');
   const String name = 'Android JVM unit tests (:app:testDebugUnitTest)';
   final YamlMap jvm = steps.namedStep(name);
+
+  test('APK builds require the Gradle NDK before expensive native work', () {
+    for (final String workflow in <String>['main.yml', 'release.yml']) {
+      final List<YamlMap> sequence = workflowDirectSteps(workflow, 'build');
+      final YamlMap prepare = sequence.singleWhere(
+        (YamlMap step) => step['id'] == 'gradle_ndk',
+      );
+      expect(prepare['run'], contains('bash ci/ensure_android_ndk.sh'));
+      expect(prepare.containsKey('continue-on-error'), isFalse);
+      if (workflow == 'main.yml') {
+        expect(
+          ciConditionSelection(prepare['if'] as String),
+          contains("steps.r8.outputs.needed == 'true'"),
+        );
+      }
+      for (final String target
+          in workflow == 'main.yml'
+              ? <String>[name, 'android_libs']
+              : <String>['vcpkg_cache_id', 'native_store']) {
+        final YamlMap consumer = sequence.singleWhere(
+          (YamlMap step) => step['id'] == target || step['name'] == target,
+        );
+        expect(
+          sequence.indexOf(prepare),
+          lessThan(sequence.indexOf(consumer)),
+        );
+        expect(
+          consumer['if'],
+          contains("steps.gradle_ndk.outcome == 'success'"),
+        );
+      }
+    }
+    final String script = File(
+      '../ci/ensure_android_ndk.sh',
+    ).readAsStringSync();
+    expect(script, contains('fushi/android/app/build.gradle'));
+    expect(script, contains(r'--install "ndk;$revision" && ready'));
+    expect(script, contains('source.properties'));
+    expect(script, contains('bin/clang" --version'));
+    expect(script.trim(), endsWith('exit 1'));
+  });
+
   test('main.yml 的 build job 跑 :app:testDebugUnitTest，失败即红', () {
     final String body = jvm['run'] as String;
     expect(body, contains('./gradlew :app:testDebugUnitTest'));

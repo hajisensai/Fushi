@@ -212,13 +212,9 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'Reject tracked baked-in secrets': GateCoverage.local(
       LocalGate.trackedSecretsGuard,
     ),
-  },
-  'history-guard.yml/no-shallow-fetch': <String, GateCoverage>{
     'Reject scripts that would truncate a full clone': GateCoverage.local(
       LocalGate.shallowFetchGuard,
     ),
-  },
-  'history-guard.yml/regex-ledger-monotonic': <String, GateCoverage>{
     'Compare regex guard inputs': _setup,
     'Patched pub packages + Flutter SDK patches (before pub get)': _setup,
     'Flutter pub get': _setup,
@@ -278,10 +274,8 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
     'Analyze the standalone packages (not workspace members)':
         GateCoverage.local(LocalGate.standaloneAnalyze),
-    'Run JS behavior tests (jsdom)': GateCoverage.local(
-      LocalGate.jsBehaviorTests,
-    ),
     'Decide whether the Android release verify build is needed': _setup,
+    'Prepare the Gradle NDK': _setup,
     'Android JVM unit tests (:app:testDebugUnitTest)': GateCoverage.ciOnly(
       _androidToolchain,
     ),
@@ -294,6 +288,9 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     ),
   },
   'main.yml/browser-extension': <String, GateCoverage>{
+    'Run JS behavior tests (jsdom)': GateCoverage.local(
+      LocalGate.jsBehaviorTests,
+    ),
     'Check browser-extension asset mirror is in sync': GateCoverage.local(
       LocalGate.extensionMirror,
     ),
@@ -347,21 +344,13 @@ const Map<String, String> kCiOnlyJobs = <String, String>{
       'changed files); it checks nothing',
   'main.yml/ci-failure': 'reports upstream failure without write permission',
   'main.yml/ci-required':
-      'aggregates hosted check results and publishes gate only on success; '
+      'checks hosted results and unit digests and publishes gate only on success; '
       'locally tool/local_gate.dart sets the same status',
   'main.yml/merge-permission':
       'checks the pull request author against the merge allowlist (or the '
       'merge-approved label) from the live pull request; locally '
       'tool/local_gate.dart --pr applies the same rule before it runs '
       'anything',
-  'main.yml/unit-plan':
-      'pins the timing table the work units of the full suite are partitioned by '
-      '(commit status unit-tests/table); it checks nothing, and '
-      'tool/local_gate.dart pins / adopts the same status',
-  'main.yml/units-green':
-      'reads the unit-tests/<i>-of-<n> statuses: every work '
-      'unit of the full suite green for one partition digest; locally '
-      'tool/local_gate.dart judges the same before it sets gate',
   'main.yml/host-test-libs':
       'builds the Linux host test libraries for the other jobs; a local '
       'checkout gets its own from tool/bootstrap',

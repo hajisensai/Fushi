@@ -2,9 +2,39 @@ import 'dart:convert';
 
 import 'package:test/test.dart';
 
+import '../../tool/flutter_test_failures.dart' show packageCiDefaults;
 import '../../tool/test_flow/flutter_test_failure_filter.dart';
 
 void main() {
+  test('engine defaults apply only to full four-core Linux Actions runs', () {
+    List<String> defaults({
+      bool hosted = true,
+      int cores = 4,
+      String dir = '/checkout/packages/fushi_engine',
+      List<String> args = const <String>[],
+    }) => packageCiDefaults(
+      linuxActions: hosted,
+      processors: cores,
+      directory: dir,
+      arguments: args,
+    );
+
+    expect(defaults(), <String>['--concurrency=4']);
+    expect(defaults(hosted: false), isEmpty);
+    for (final int n in <int>[1, 2, 8, 16]) {
+      expect(defaults(cores: n), isEmpty);
+    }
+    expect(defaults(dir: '/checkout/packages/fushi_server'), isEmpty);
+    expect(defaults(dir: '/checkout/fushi'), isEmpty);
+    for (final String arg in <String>[
+      '--concurrency=1',
+      '-j2',
+      'test/foo_test.dart',
+    ]) {
+      expect(defaults(args: <String>[arg]), <String>[arg]);
+    }
+  });
+
   group('flutter test failure filter', () {
     test('renders only error events and omits passing tests', () {
       final FlutterTestRunSummary summary = parseFlutterTestJsonEvents(<String>[

@@ -1,42 +1,70 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../helpers/workflow_yaml.dart';
-
 import '../../tool/test_flow/ci_workflows.dart';
+import '../../tool/test_flow/unit_status.dart';
+import '../helpers/native_registry.dart' show resolvePython3;
+import '../helpers/workflow_yaml.dart';
 
 /// PR 主门分层（.github/workflows/main.yml 的 plan job）：PR 上默认只跑快门
 /// （analyze + 受影响测试），全量按需 / 合并后跑。这里钉住让这个取舍成立的几条不变量。
 void main() {
-  const String mainFile = 'main.yml';
-  final YamlMap workflow = workflowYaml(mainFile);
-  final YamlMap jobs = workflow['jobs'] as YamlMap;
-  final String mainWorkflow = workflowRuns(mainFile);
-  YamlMap stepOf(String jobName, String stepName) =>
-      workflowDirectSteps(mainFile, jobName).namedStep(stepName);
-  String job(String name) => workflowRuns(mainFile, name);
-  YamlMap planStep(String id) => workflowDirectSteps(
-    mainFile,
-    'plan',
-  ).singleWhere((YamlMap s) => s['id'] == id);
-  const String headSha =
-      r'${{ github.event.pull_request.head.sha || github.sha }}';
+  late String mainWorkflow;
+  late String releaseWorkflow;
+
+  setUpAll(() {
+    mainWorkflow = File('../.github/workflows/main.yml').readAsStringSync();
+    releaseWorkflow = File(
+      '../.github/workflows/release.yml',
+    ).readAsStringSync();
+  });
+
+  /// main.yml 的 build job 调复用构建 `_build-android.yml`（mode: pr）：它的步骤按调用处的
+  /// mode 展开（workflow_yaml.dart），不在 main.yml 正文里。
+  List<YamlMap> buildSteps() => workflowDirectSteps('main.yml', 'build');
+  String buildR8() =>
+      buildSteps().singleWhere((YamlMap s) => s['id'] == 'r8')['run']
+          as String;
+
+  /// [step] 在 PR 构建里的选择条件（去掉复用构建自己的 mode 比较）。
+  List<String> buildSelection(YamlMap step) =>
+      ciConditionConjuncts(ciConditionSelection(step['if'] as String?) ?? '')
+        ..remove("inputs.mode == 'pr'");
+
+  /// main.yml 里 [jobName] 的步骤 [stepName]（`uses:` 步骤也在内）。
+  CiStep stepOf(String jobName, String stepName) {
+    final CiWorkflow w = parseCiWorkflow('main.yml', mainWorkflow);
+    final CiJob j = w.jobs.singleWhere((CiJob j) => j.id == jobName);
+    final Iterable<CiStep> hits = j.sequence.where(
+      (CiStep s) => s.name == stepName,
+    );
+    expect(hits, hasLength(1), reason: '$jobName 缺步骤 $stepName');
+    return hits.single;
+  }
+
+  /// `  <name>:` 开头到下一个顶层 job 之间的文本。
+  String job(String name) {
+    final int start = mainWorkflow.indexOf('\n  $name:\n');
+    expect(start, greaterThanOrEqualTo(0), reason: 'main.yml 缺少 job $name');
+    final Match? next = RegExp(
+      r'\n  [a-z][a-z0-9-]*:\n',
+    ).firstMatch(mainWorkflow.substring(start + 1));
+    return next == null
+        ? mainWorkflow.substring(start)
+        : mainWorkflow.substring(start, start + 1 + next.start);
+  }
 
   /// [text] 里 `pattern='^(...)'` 的各个备选分支。
   List<String> alternatives(String text) {
-    const String prefix = "pattern='^(";
-    final String line = text
-        .split('\n')
-        .map((String l) => l.trim())
-        .singleWhere((String l) => l.startsWith(prefix));
-    expect(line, endsWith(")'"));
-    final String branches = line.substring(prefix.length, line.length - 2);
+    final Match? m = RegExp(r"pattern='\^\((.+)\)'").firstMatch(text);
+    expect(m, isNotNull, reason: '找不到 pattern= 行');
     // 只在顶层的 | 处切：`(json|py)` 这种分组里的不算。
     final List<String> out = <String>[];
     final StringBuffer cur = StringBuffer();
     int depth = 0;
-    for (final String ch in branches.split('')) {
+    for (final String ch in m!.group(1)!.split('')) {
       if (ch == '(') depth++;
       if (ch == ')') depth--;
       if (ch == '|' && depth == 0) {
@@ -52,41 +80,46 @@ void main() {
 
   test('全量与快门互斥：unit-tests 只在 full 时跑，affected-tests 只在非 full 时跑', () {
     expect(
-      jobs['unit-tests']['if'],
-      startsWith("needs.plan.outputs.full == 'true'"),
+      job('unit-tests'),
+      contains(
+        "needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true'",
+      ),
     );
     expect(
-      jobs['affected-tests']['if'],
+      job('affected-tests'),
       contains("needs.plan.outputs.full == 'false'"),
     );
     for (final String name in <String>['unit-tests', 'affected-tests']) {
-      expect((jobs[name]['needs'] as YamlList).first, 'plan', reason: name);
+      expect(job(name), contains('needs: [plan, '), reason: name);
     }
   });
 
   test('单消费者就地备库，多消费者共享，失败或取消不放行', () {
     expect(
-      jobs['host-test-libs']['if'],
-      "needs.plan.outputs.relevant == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true')",
-    );
-    expect(
-      (jobs['affected-tests']['if'] as String).split(RegExp(r'\s+')).join(' '),
-      r"${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.full == 'false' && needs.plan.outputs.relevant == 'true' && ((needs.plan.outputs.packages == 'false' && needs.host-test-libs.result == 'skipped') || (needs.plan.outputs.packages == 'true' && needs.host-test-libs.result == 'success')) }}",
-    );
-    final List<YamlMap> steps = workflowDirectSteps(mainFile, 'affected-tests');
-    expect(
-      steps.singleWhere(
-        (YamlMap s) => s['id'] == 'hostlibs',
-      )['with']['from-artifact'],
-      r"${{ needs.host-test-libs.result == 'success' && 'host-test-libs-linux-x64' || '' }}",
-    );
-    expect(
-      steps.any(
-        (YamlMap s) =>
-            s['if'].toString().contains("steps.hostlibs.outcome == 'success'"),
+      job('host-test-libs'),
+      contains(
+        "if: needs.plan.outputs.relevant == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true')",
       ),
-      isTrue,
     );
+    final String affected = job('affected-tests');
+    expect(
+      affected,
+      contains(
+        r"""!cancelled() && needs.plan.result == 'success' &&
+          needs.plan.outputs.full == 'false' && needs.plan.outputs.relevant == 'true' &&
+          ((needs.plan.outputs.packages == 'false' && needs.host-test-libs.result == 'skipped') ||
+           (needs.plan.outputs.packages == 'true' &&
+            (needs.host-test-libs.result == 'success' ||
+             (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true'))))""",
+      ),
+    );
+    expect(
+      affected,
+      contains(
+        r"from-artifact: ${{ needs.plan.outputs.packages == 'true' && 'host-test-libs-linux-x64' || '' }}",
+      ),
+    );
+    expect(affected, contains("steps.hostlibs.outcome == 'success'"));
   });
 
   test('plan 判不出来时一律跑全量（fail safe）', () {
@@ -112,25 +145,57 @@ void main() {
     expect(fullFn[0], contains('echo "packages=true"'));
   });
 
+  test('仅主机测试和 Jammy 工具链变更不编 APK，Android 输入仍全量', () {
+    RegExp trigger(String name) =>
+        RegExp(RegExp(r"pattern='([^']+)'").firstMatch(job(name))![1]!);
+    final RegExp plan = trigger('plan');
+    final RegExp r8 = RegExp(
+      RegExp(r"pattern='([^']+)'").firstMatch(buildR8())![1]!,
+    );
+    for (final String dir in <String>['host-test-libs', 'jammy-gcc14']) {
+      final String path = '.github/actions/$dir/action.yml';
+      expect(plan.hasMatch(path), isTrue, reason: path);
+      expect(r8.hasMatch(path), isFalse, reason: path);
+      expect(
+        workflowSteps(
+          'main.yml',
+          'build',
+        ).any((YamlMap s) => s['uses'] == './.github/actions/$dir'),
+        isFalse,
+        reason: dir,
+      );
+    }
+    for (final String path in <String>[
+      '.github/actions/host-test-libs-android/action.yml',
+      '.github/actions/android-native-libs/action.yml',
+      '.github/actions/native-store-names/names.sh',
+      '.github/actions/new-action/action.yml',
+      '.github/workflows/main.yml',
+      '.github/workflows/_build-android.yml',
+      'tool/native_crates.py',
+      'native/crates.json',
+      'fushi/android/app/build.gradle',
+      'packages/example/android/src/Main.kt',
+      'pubspec.lock',
+    ]) {
+      expect(plan.hasMatch(path), isTrue, reason: path);
+      expect(r8.hasMatch(path), isTrue, reason: path);
+    }
+  });
+
   test('plan 的全量 pattern 是 R8 门 pattern 的超集', () {
     // build job 的 R8 / JVM 步骤按 steps.r8 的 pattern 决定跑不跑；R8 门命中的改动面（Android / 原生 /
     // 插件 / pubspec）选测看不全，必须判全量。（Android 的 .so 由同一个门下的 android-native-libs 备，
     // 不再依赖 packages 输出。）
     final List<String> plan = alternatives(job('plan'));
-    final List<String> r8 = alternatives(
-      workflowDirectSteps(
-            'main.yml',
-            'build',
-          ).singleWhere((YamlMap s) => s['id'] == 'r8')['run']
-          as String,
-    );
+    final List<String> r8 = alternatives(buildR8());
     expect(r8.length, greaterThanOrEqualTo(8), reason: 'R8 pattern 解析塌了');
     for (final String alt in r8) {
       expect(plan, contains(alt), reason: 'plan pattern 缺 R8 门的分支 $alt');
     }
     expect(r8, contains(r'native/(?![^/]+/tests/.*[.](rs|cpp)$)'));
     expect(job('plan'), contains(r'grep -m1 -P "$pattern"'));
-    expect(job('build'), contains(r'grep -qP "$pattern"'));
+    expect(buildR8(), contains(r'grep -qP "$pattern"'));
     expect(job('plan'), contains('previous_filename'));
     // 选测看不见影响面的测试基础设施：改了就全量。
     for (final String alt in <String>[
@@ -147,19 +212,7 @@ void main() {
     // 看步骤 if 的「选择」部分（CiStep.selection）：`!cancelled()` /
     // `steps.<id>.outcome == 'success'` 只是 job 内的先后依赖
     // （tool/test_flow/ci_step_independence.dart），不改变这一步在哪些 PR 上跑。
-    final YamlMap call = workflowYaml('main.yml')['jobs']['build'] as YamlMap;
-    expect(
-      call['with']['packages'],
-      r"${{ needs.plan.outputs.packages == 'true' }}",
-    );
-    final List<YamlMap> build = workflowDirectSteps('main.yml', 'build');
-    List<String> selection(String name) {
-      final String? gate = ciConditionSelection(
-        build.namedStep(name)['if'] as String?,
-      );
-      return ciConditionConjuncts(gate ?? '')..remove("inputs.mode == 'pr'");
-    }
-
+    const String gate = "needs.plan.outputs.packages == 'true'";
     for (final String step in <String>[
       // 包测试要的 Rust 库是 host-test-libs job 编好的 artifact（只下载，不挂门）；挂门的是只为包测试
       // 服务的准备步骤与包测试本身。
@@ -168,27 +221,45 @@ void main() {
       'Run package tests',
     ]) {
       expect(
-        ciConditionConjuncts(
-          ciConditionSelection(
-                stepOf('package-tests', step)['if'] as String?,
-              ) ??
-              '',
-        ),
-        ["needs.plan.outputs.packages == 'true'"],
+        stepOf('package-tests', step).selection,
+        gate,
         reason: '$step 没挂 packages 门（或多挂了别的选择条件）',
       );
     }
-    expect(selection('Analyze packages that mount fushi_lints'), [
-      'inputs.packages',
-    ]);
     expect(job('plan'), contains("grep -qE '^packages/'"));
-    // analyze 与 JS 测试不挂门：每个 PR 都跑。
-    for (final String step in <String>[
-      'Run dart analyze',
-      'Run JS behavior tests (jsdom)',
-    ]) {
-      expect(selection(step), isEmpty, reason: step);
-    }
+    final YamlMap call = workflowYaml('main.yml')['jobs']['build'] as YamlMap;
+    expect(
+      call['with']['packages'],
+      r"${{ needs.plan.outputs.packages == 'true' }}",
+    );
+    expect(
+      buildSelection(buildSteps().namedStep('Analyze packages that mount fushi_lints')),
+      <String>['inputs.packages'],
+    );
+    expect(buildSelection(buildSteps().namedStep('Run dart analyze')), isEmpty);
+    // test/js alone does not trigger the Flutter build. Run it on the
+    // existing Node runner, independent of the Dart plan and native jobs.
+    const String js = 'Run JS behavior tests (jsdom)';
+    final CiJob node = parseCiWorkflow(
+      'main.yml',
+      mainWorkflow,
+    ).jobs.singleWhere((CiJob j) => j.id == 'browser-extension');
+    // Only the PR-title / body edits that BUG-6000 skips everywhere.
+    expect(
+      node.condition,
+      r"${{ github.event.action != 'edited' || github.event.changes.base != null }}",
+    );
+    expect(node.needs, isEmpty);
+    expect(node.sequence.first.inputs['persist-credentials'], 'false');
+    final CiStep tests = stepOf(node.id, js);
+    expect(tests.selection, isNull);
+    expect(tests.script.join('\n'), contains('npm test'));
+    expect(job(node.id), contains('working-directory: test/js'));
+    expect(
+      buildSteps().any((YamlMap s) => s['name'] == js),
+      isFalse,
+      reason: 'jsdom 跑在 browser-extension，不进 Flutter 构建',
+    );
   });
 
   test('PR 和发布的包测试由本地选测同一份排除表驱动', () {
@@ -231,8 +302,9 @@ void main() {
   test('Flutter GPU 测试只在相关改动时跑（拍板 pr4211-ci-mesa=b），全量 / 快门各挂一处', () {
     // 每次都 apt 装 mesa 跑 lavapipe 只增加开销与外部软件源依赖；但相关改动时必须真跑，
     // 全量模式（改 pubspec / 本 workflow 等）下 affected-tests 不跑，所以第 0 片那一步也要挂同一个门。
-    final String plan = planStep('gpu')['run'] as String;
-    expect(jobs['plan']['outputs']['gpu'], r'${{ steps.gpu.outputs.run }}');
+    final String plan = job('plan');
+    expect(plan, contains(r'gpu: ${{ steps.gpu.outputs.run }}'));
+    expect(plan, contains('id: gpu\n'));
     for (final String guard in <String>[
       r'[ "$EVENT_NAME" = "pull_request" ] || run true ',
       'run true "could not list the changed files of this PR"',
@@ -258,7 +330,7 @@ void main() {
     };
     steps.forEach((String jobName, String step) {
       expect(
-        ciConditionSelection(stepOf(jobName, step)['if'] as String?),
+        stepOf(jobName, step).selection,
         contains(gate),
         reason: '$jobName 的 $step 没挂 gpu 门',
       );
@@ -273,12 +345,14 @@ void main() {
 
   test('合并后的全量兜底还在：release.yml 在 develop 的 push 上跑 4 片单测', () {
     // 快门选不到只经传递依赖受影响的测试；这条兜底没了，分层就是在裸奔。
-    expect(workflowYaml('release.yml')['on']['push']['branches'], [
-      'main',
-      'develop',
-    ]);
+    final String on = releaseWorkflow.substring(
+      releaseWorkflow.indexOf('\non:\n'),
+      releaseWorkflow.indexOf('\nconcurrency:\n'),
+    );
+    expect(on, contains('  push:\n'));
+    expect(on, contains("branches: ['main', 'develop']"));
     expect(
-      workflowRuns('release.yml', 'tests'),
+      releaseWorkflow,
       contains(
         'dart run tool/flutter_test_failures.dart '
         r'--file-shard=${{ matrix.part }}/4',
@@ -294,6 +368,8 @@ void main() {
         "github.event.action != 'edited' || github.event.changes.base != null";
 
     test('BUG-6000 最上层改投 develop 补跑整串，改标题或正文不抢槽、不签发 gate', () {
+      final YamlMap workflow = workflowYaml('main.yml');
+      final YamlMap jobs = workflow['jobs'] as YamlMap;
       final YamlMap triggers = workflow['on'] as YamlMap;
       expect(triggers['pull_request']['branches'], ['main', 'develop']);
       expect(triggers['pull_request']['types'], <String>[
@@ -323,25 +399,40 @@ void main() {
     });
 
     test('main.yml 不挂 workflow 级 paths：每个 PR 都建 run，必过检查不会永远等上报', () {
-      final YamlMap triggers = workflow['on'] as YamlMap;
-      for (final YamlMap event in triggers.values.whereType<YamlMap>()) {
-        expect(event.containsKey('paths'), isFalse);
-        expect(event.containsKey('paths-ignore'), isFalse);
-      }
-      expect(triggers['pull_request']['branches'], ['main', 'develop']);
+      final String on = mainWorkflow.substring(
+        mainWorkflow.indexOf('\non:\n'),
+        mainWorkflow.indexOf('\npermissions:\n'),
+      );
+      final Iterable<String> keys = on
+          .split('\n')
+          .where((String l) => !l.trimLeft().startsWith('#'))
+          .where(
+            (String l) => RegExp(r'^\s*(paths|paths-ignore):').hasMatch(l),
+          );
+      expect(
+        keys,
+        isEmpty,
+        reason:
+            '被 paths 过滤掉的 PR 根本不建 run，ci-required 永远停在等待上报、PR 合不进去；'
+            '输入清单放进 plan 的 FUSHI_PATH_FILTER',
+      );
+      expect(
+        on,
+        contains("  pull_request:\n    branches: ['main', 'develop']\n"),
+      );
     });
 
     test('plan 的 relevant 判定 fail safe，且是 plan 的第一步', () {
-      final YamlMap relevant = planStep('relevant');
-      final String plan = relevant['run'] as String;
+      final String plan = job('plan');
       expect(
-        jobs['plan']['outputs']['relevant'],
-        r'${{ steps.relevant.outputs.relevant }}',
+        plan,
+        contains('relevant: \${{ steps.relevant.outputs.relevant }}'),
       );
-      final List<YamlMap> steps = workflowDirectSteps(mainFile, 'plan');
-      expect(steps.first, relevant);
-      expect(steps.indexOf(planStep('decide')), greaterThan(0));
-      expect(relevant['env']['FUSHI_PATH_FILTER'], isNotEmpty);
+      expect(
+        plan.indexOf('id: relevant'),
+        lessThan(plan.indexOf('id: decide')),
+      );
+      expect(plan, contains('FUSHI_PATH_FILTER: |'));
       for (final String guard in <String>[
         r'[ "$EVENT_NAME" = "pull_request" ] || relevant true ',
         'relevant true "could not list the changed files of this PR"',
@@ -362,7 +453,7 @@ void main() {
         'affected-tests',
       ]) {
         expect(
-          jobs[name]['if'],
+          job(name),
           contains("needs.plan.outputs.relevant == 'true'"),
           reason: name,
         );
@@ -370,143 +461,280 @@ void main() {
     });
 
     test('只在 PR 取消时停止汇总，正常失败时仍汇总并只认 success / skipped', () {
-      final YamlMap summary = jobs['ci-required'] as YamlMap;
-      final YamlMap failed = jobs['ci-failure'] as YamlMap;
-      final Set<String> upstream = jobs.keys.cast<String>().toSet()
-        ..remove('ci-required');
-      expect(summary['needs'], unorderedEquals(upstream));
+      final int jobsAt = mainWorkflow.indexOf('\njobs:\n');
+      final List<String> ids = <String>[
+        for (final RegExpMatch m in RegExp(
+          r'^  ([a-z][a-z0-9-]*):$',
+          multiLine: true,
+        ).allMatches(mainWorkflow.substring(jobsAt)))
+          m.group(1)!,
+      ];
+      expect(ids, contains('ci-required'));
+      final String gate = job('ci-required');
+      final RegExpMatch? needs = RegExp(
+        r'^    needs: \[([^\]]*)\]$',
+        multiLine: true,
+      ).firstMatch(gate);
+      expect(needs, isNotNull, reason: 'ci-required 缺 needs: [...]');
+      final Set<String> needed = needs!
+          .group(1)!
+          .split(',')
+          .map((String s) => s.trim())
+          .toSet();
       expect(
-        failed['needs'],
-        unorderedEquals(upstream.difference({'ci-failure'})),
+        needed,
+        <String>{...ids}..remove('ci-required'),
+        reason: '新加的 job 不进 needs，它红了 ci-required 照样绿',
       );
-      expect(failed['permissions'], isEmpty);
       expect(
-        failed['if'],
-        contains("!cancelled() || github.event_name != 'pull_request'"),
+        job('ci-failure'),
+        contains("(!cancelled() || github.event_name != 'pull_request')"),
       );
-      for (final String status in ['failure', 'cancelled']) {
-        final String condition = "contains(needs.*.result, '$status')";
-        expect(failed['if'], contains(condition));
-        expect(summary['if'], contains(condition));
-      }
+      expect(job('ci-failure'), contains('permissions: {}'));
       expect(job('ci-failure'), contains('exit 1'));
-      expect(summary['if'], contains("needs.ci-failure.result == 'skipped'"));
-      expect(summary['if'], contains('!cancelled()'));
-      final YamlMap aggregate = workflowDirectSteps(
-        mainFile,
+      expect(gate, contains("needs.ci-failure.result == 'skipped'"));
+      expect(ids, isNot(contains('gate-status')));
+      final CiStep aggregate = stepOf(
         'ci-required',
-      ).first;
-      expect(aggregate['id'], 'aggregate');
-      expect(aggregate['if'], isNull);
-      expect(aggregate['continue-on-error'], isNot(true));
-      for (final String id in upstream) {
+        'Every job of this workflow passed or was skipped by plan',
+      );
+      expect(aggregate.id, 'aggregate');
+      expect(aggregate.condition, isNull);
+      expect(aggregate.continueOnError, isFalse);
+      for (final String id in needed) {
         expect(
-          aggregate['env']['RESULT_${id.replaceAll('-', '_')}'],
+          aggregate.env['RESULT_${id.replaceAll('-', '_')}'],
           '\${{ needs.$id.result }}',
         );
       }
-      expect(aggregate['env']['GH_TOKEN'], isNull);
-      final String run = aggregate['run'] as String;
-      expect(run, contains('result not in ("success", "skipped")'));
-      expect(run, contains('results.get("merge-permission") != "success"'));
-      expect(run, contains('sys.exit(1)'));
+      expect(aggregate.env.containsKey('GH_TOKEN'), isFalse);
+      expect(gate, isNot(contains('toJSON(needs)')));
+      expect(
+        gate
+            .substring(gate.indexOf('    steps:'))
+            .replaceFirst(
+              r'UNIT_COUNT: ${{ needs.unit-tests.outputs.shard_count }}',
+              '',
+            ),
+        isNot(contains('.outputs.')),
+      );
+      expect(gate, contains('results.get("plan") != "success"'));
+      expect(gate, contains('results.get("merge-permission") != "success"'));
+      expect(gate, contains('result not in ("success", "skipped")'));
+      expect(gate, contains('sys.exit(1)'));
+    });
+    test('全量或包快门仅在命中且上传成功后替代独立备库', () {
+      final CiStep warm = stepOf(
+        'plan',
+        'Share a verified host cache hit across test jobs',
+      );
+      expect(warm.id, 'warm');
+      expect(
+        warm.condition,
+        contains(
+          "(steps.decide.outputs.full == 'true' || steps.decide.outputs.packages == 'true')",
+        ),
+      );
+      final CiStep checkout = stepOf(
+        'plan',
+        'Check out timing and host cache inputs',
+      );
+      expect(
+        checkout.condition,
+        contains(
+          "steps.decide.outputs.full == 'true' || (steps.decide.outputs.packages == 'true' && steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true)",
+        ),
+      );
+      expect(
+        warm.condition,
+        contains("steps.relevant.outputs.relevant == 'true'"),
+      );
+      expect(
+        warm.condition,
+        contains('github.event.pull_request.head.repo.fork != true'),
+      );
+      expect(warm.inputs['restore-only'], 'true');
+      expect(warm.inputs['upload-artifact'], 'host-test-libs-linux-x64');
+      expect(
+        job('plan'),
+        contains(r'host_ready: ${{ steps.warm.outputs.restored-artifact }}'),
+      );
+      expect(
+        job('host-test-libs'),
+        contains("needs.plan.outputs.host_ready != 'true'"),
+      );
+      for (final String id in <String>['unit-tests', 'package-tests']) {
+        final String consumer = job(id);
+        expect(
+          consumer,
+          contains("!cancelled() && needs.plan.result == 'success'"),
+        );
+        expect(
+          consumer,
+          contains(
+            "needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true'",
+          ),
+        );
+        expect(consumer, contains('from-artifact: host-test-libs-linux-x64'));
+      }
+      expect(
+        job('ci-required'),
+        contains(
+          "needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true')",
+        ),
+      );
     });
 
-    test('应用分析与 Android 验证独立于包测试', () {
-      expect(jobs['build']['needs'], ['plan']);
-      expect(jobs['package-tests']['needs'], ['plan', 'host-test-libs']);
-      expect(
-        jobs['package-tests']['if'],
-        contains("needs.plan.outputs.packages == 'true'"),
-      );
-      expect(jobs['host-test-libs']['needs'], ['plan']);
-      expect(job('package-tests'), contains('tool/ci_package_selection.py'));
-      expect(
-        workflowDirectSteps(
-          mainFile,
-          'build',
-        ).any((YamlMap s) => s['uses'] == './.github/actions/host-test-libs'),
-        isFalse,
-      );
+    test('主机测试库和所有消费者使用同一提交，不能把基线的 ABI 交给旧绑定', () {
+      final CiWorkflow wf = parseCiWorkflow('main.yml', mainWorkflow);
+      for (final String id in <String>[
+        'plan',
+        'host-test-libs',
+        'unit-tests',
+        'affected-tests',
+        'package-tests',
+      ]) {
+        final CiJob target = wf.jobs.singleWhere((CiJob j) => j.id == id);
+        final CiStep checkout = target.sequence.singleWhere(
+          (CiStep step) => step.uses?.startsWith('actions/checkout@') ?? false,
+        );
+        expect(
+          checkout.inputs['ref'],
+          r"${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}",
+          reason: id,
+        );
+        expect(checkout.inputs['persist-credentials'], 'false', reason: id);
+        expect(
+          target.sequence.any(
+            (CiStep step) => step.uses == './.github/actions/host-test-libs',
+          ),
+          isTrue,
+          reason: id,
+        );
+      }
     });
+
+    test(
+      'analysis and Android verification never wait for host test libraries',
+      () {
+        expect(job('build'), contains('    needs: [plan]'));
+        expect(
+          workflowSteps(
+            'main.yml',
+            'build',
+          ).any((YamlMap s) => s['uses'] == './.github/actions/host-test-libs'),
+          isFalse,
+        );
+        final String pkg = job('package-tests');
+        expect(pkg, contains('    needs: [plan, host-test-libs]'));
+        expect(
+          pkg,
+          contains(
+            "needs.plan.outputs.relevant == 'true' && needs.plan.outputs.packages == 'true'",
+          ),
+        );
+        expect(job('host-test-libs'), contains('    needs: [plan]'));
+      },
+    );
 
     test('ci-required 同机写 gate，不检出代码，只允许汇总成功后写入', () {
-      final List<YamlMap> steps = workflowDirectSteps(mainFile, 'ci-required');
-      expect(steps.map((YamlMap s) => s['id']), ['aggregate', 'gate-status']);
-      expect(steps.every((YamlMap s) => s['uses'] == null), isTrue);
-      expect(jobs['ci-required']['permissions'], {'statuses': 'write'});
+      final String g = job('ci-required');
+      final CiJob summary = parseCiWorkflow(
+        'main.yml',
+        mainWorkflow,
+      ).jobs.singleWhere((CiJob j) => j.id == 'ci-required');
+      expect(summary.sequence.map((CiStep s) => s.id), <String>[
+        'aggregate',
+        'units-green',
+        'gate-status',
+      ]);
+      expect(summary.sequence.every((CiStep s) => s.uses == null), isTrue);
+      expect(g, contains('permissions:\n      statuses: write\n    steps:'));
       expect(
-        steps.last['if'],
-        r"${{ success() && steps.aggregate.outcome == 'success' && github.event.pull_request.head.repo.fork != true }}",
+        g,
+        contains(
+          r"if: ${{ success() && steps.aggregate.outcome == 'success' && steps.units-green.outcome == 'success' && github.event.pull_request.head.repo.fork != true }}",
+        ),
       );
-      expect(steps.last['env']['GH_TOKEN'], r'${{ github.token }}');
-      expect(steps.last['env']['HEAD_SHA'], headSha);
-      final String script = steps.last['run'] as String;
-      expect(script, contains('-f state=success -f context=gate'));
-      expect(RegExp(r'state=(?!success)').hasMatch(script), isFalse);
+      expect(summary.sequence.last.env['GH_TOKEN'], r'${{ github.token }}');
+      expect(g, contains('statuses: write'));
+      expect(
+        g,
+        contains(
+          r'HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}',
+        ),
+      );
+      expect(g, contains('-f state=success -f context=gate'));
+      // gate 只写 success：写 pending / failure 会盖掉本机门先到的绿。
+      expect(
+        RegExp(r'state=(?!success)').hasMatch(g),
+        isFalse,
+        reason: 'gate-status 只许写 state=success',
+      );
     });
   });
 
+  // 全量单测的工作单元与本机门分摊（2026-12-09，fushi/tool/test_flow/unit_status.dart）：
+  // 单元状态只写 success、两边按同一张钉住的表分片、gate 只在每个单元同一 digest 全绿时写。
   group('全量单测的工作单元', () {
-    test('unit-plan 钉表，各分片按它取表；只在全量时跑，进 ci-required', () {
-      final YamlMap plan = jobs['unit-plan'] as YamlMap;
-      expect(plan['needs'], ['plan']);
+    const String headSha =
+        r'HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}';
+
+    test('plan 只读选一次表，下载、查绿和报绿共用同一快照', () {
+      final String plan = job('plan');
+      expect(plan, contains('statuses: read'));
+      expect(plan, isNot(contains('statuses: write')));
+      expect(plan, contains(headSha));
       expect(
-        plan['if'],
-        "needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true'",
+        plan,
+        contains(r'PICKED: ${{ steps.suite_timings.outputs.artifact }}'),
       );
-      expect(plan['permissions']['statuses'], 'write');
-      final YamlMap pin = stepOf(
-        'unit-plan',
-        "Pin the timing table of this commit's units",
-      );
-      expect(pin['run'], contains('dart fushi/tool/unit_status_ci.dart pin '));
-      expect(pin['env']['PICKED'], r'${{ needs.plan.outputs.suite_timings }}');
-      expect(pin['env']['HEAD_SHA'], headSha);
-      expect(jobs['unit-tests']['needs'], [
-        'plan',
-        'host-test-libs',
-        'unit-plan',
-      ]);
+      expect(plan, contains("head.repo.fork == true && '--read-only'"));
       expect(
-        stepOf(
-          'unit-tests',
-          'Fetch the suite timing table',
-        )['env']['SUITE_TIMINGS'],
-        r'${{ needs.unit-plan.outputs.suite_timings }}',
+        plan,
+        contains(r'unit_status_ci.dart resolve "--picked=$PICKED" $READ_ONLY'),
+      );
+      expect(plan, contains(r'table: ${{ steps.resolve.outputs.table }}'));
+      final String unit = job('unit-tests');
+      expect(unit, contains('    needs: [plan, host-test-libs]'));
+      expect(unit, contains('statuses: write'));
+      expect(
+        unit,
+        contains(r'SUITE_TIMINGS: ${{ needs.plan.outputs.suite_timings }}'),
       );
       expect(
-        jobs['unit-tests'].toString(),
-        isNot(contains('needs.plan.outputs.suite_timings')),
+        r'TABLE: ${{ needs.plan.outputs.table }}'.allMatches(unit),
+        hasLength(2),
       );
+      expect(job('ci-required'), contains('needs.unit-tests.result'));
     });
 
     test('分片：先查单元、绿了跳过；测头提交；跑绿才写 success', () {
-      final YamlMap checkout = workflowDirectSteps(
-        mainFile,
-        'unit-tests',
-      ).first;
-      expect(checkout['uses'], startsWith('actions/checkout@'));
+      final String unit = job('unit-tests');
+      // 检出 PR 头提交（status 挂在头提交上，本机门测的也是它），fork 照旧；不留凭据。
       expect(
-        checkout['with']['ref'],
-        r"${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}",
+        unit,
+        contains(
+          r'ref: ${{ github.event.pull_request.head.repo.fork != true && '
+          "github.event.pull_request.head.sha || '' }}",
+        ),
       );
-      expect(checkout['with']['persist-credentials'], isFalse);
-      final YamlMap check = stepOf(
+      expect(unit, contains('persist-credentials: false'));
+      final CiStep check = stepOf(
         'unit-tests',
         'Is this unit already green on the commit',
       );
       expect(
-        check['run'],
+        check.script.join('\n'),
         contains(
           'tool/unit_status_ci.dart check --file-shard=\${{ matrix.shard }}/\${{ strategy.job-total }}',
         ),
       );
-      final YamlMap run = stepOf(
+      final CiStep run = stepOf(
         'unit-tests',
         r'Run unit tests (main app, file shard ${{ matrix.shard }}/${{ strategy.job-total }})',
       );
-      expect(run['if'], contains("steps.unit.outputs.run == 'true'"));
+      expect(run.condition, contains("steps.unit.outputs.run == 'true'"));
       // 准备步骤在单元已绿时省掉（除非第 0 片还要跑 GPU 测试，由 --setup-anyway 并进 setup）。
       for (final String step in <String>[
         'Provide baked-in secret stubs',
@@ -514,82 +742,162 @@ void main() {
         'Generate i18n',
       ]) {
         expect(
-          stepOf('unit-tests', step)['if'],
+          stepOf('unit-tests', step).condition,
           contains("steps.unit.outputs.setup == 'true'"),
           reason: step,
         );
       }
-      final YamlMap post = stepOf(
+      final CiStep post = stepOf(
         'unit-tests',
         'Mark this unit green on the commit',
       );
-      expect(post['if'], contains("steps.tests.outcome == 'success'"));
-      expect(post['if'], contains('success()'));
+      expect(post.condition, contains("steps.tests.outcome == 'success'"));
+      expect(post.condition, contains('success()'));
       expect(
-        post['if'],
+        post.condition,
         contains('github.event.pull_request.head.repo.fork != true'),
       );
       expect(
-        post['run'],
+        post.script.join('\n'),
         contains(
           'tool/unit_status_ci.dart post --file-shard=\${{ matrix.shard }}/\${{ strategy.job-total }}',
         ),
       );
-      expect(post['run'], contains(r'"--digest=$DIGEST"'));
+      expect(post.script.join('\n'), contains(r'"--digest=$DIGEST"'));
       // 单元只经 unit_status_ci.dart 写（它只写 success）；workflow 里不手写 unit-tests/ 的 status。
       expect(
         RegExp(r'context=unit-tests').hasMatch(mainWorkflow),
         isFalse,
         reason: '单元 status 只许经 unit_status_ci.dart 写 success',
       );
-      // 分片数只在矩阵写一次：--file-shard 分母取 strategy.job-total，units-green 从 workflow
-      // 读矩阵（parseUnitShardCount），不再另写一个总数。
       expect(
-        job('units-green'),
-        contains(
-          'unit_status_ci.dart gate --workflow=.github/workflows/main.yml',
-        ),
+        job('unit-tests'),
+        contains(r'shard_count: ${{ strategy.job-total }}'),
       );
-      expect(job('units-green'), isNot(contains('--total=')));
-      expect(jobs['unit-tests']['strategy']['matrix']['shard'], [
-        0,
-        1,
-        2,
-        3,
-        4,
-        5,
-      ]);
+      expect(mainWorkflow, contains('shard: [0, 1, 2, 3, 4, 5]'));
     });
 
-    test('units-green：按 status 核每个单元同一 digest 全绿，进 ci-required，gate 才能写', () {
-      final YamlMap unit = jobs['units-green'] as YamlMap;
-      expect(unit['needs'], ['plan', 'unit-tests']);
+    test('ci-required 无检出，汇总后按当前提交核对分片，再写 gate', () {
+      final String summary = job('ci-required');
+      expect(mainWorkflow, isNot(contains('\n  units-green:\n')));
+      expect(summary, isNot(contains('actions/checkout')));
       expect(
-        unit['if'],
-        contains(
-          r"${{ success() && github.event.pull_request.head.repo.fork != true && needs.plan.outputs.full == 'true' && needs.plan.outputs.relevant == 'true' }}",
-        ),
+        summary,
+        contains('permissions:\n      statuses: write\n    steps:'),
       );
-      expect(unit['permissions']['statuses'], 'read');
-      expect((unit['permissions'] as YamlMap).values, isNot(contains('write')));
-      final YamlMap step = stepOf(
+      final CiJob gate = parseCiWorkflow(
+        'main.yml',
+        mainWorkflow,
+      ).jobs.singleWhere((CiJob j) => j.id == 'ci-required');
+      expect(gate.sequence.map((CiStep step) => step.id), <String>[
+        'aggregate',
         'units-green',
-        'Every unit of the full suite is green on this commit',
-      );
-      expect(step['env']['HEAD_SHA'], headSha);
+        'gate-status',
+      ]);
+      final CiStep verify = gate.sequence[1];
+      expect(verify.continueOnError, isFalse);
+      expect(verify.env['FUSHI_CI_EFFECT'], 'read');
+      expect(verify.env['GH_TOKEN'], r'${{ github.token }}');
       expect(
-        step['run'],
-        contains(
-          'dart fushi/tool/unit_status_ci.dart gate '
-          '--workflow=.github/workflows/main.yml',
-        ),
-      );
-      // 它红 -> ci-required 红 -> gate-status 不写 gate。
-      expect(jobs['ci-required']['needs'], contains('units-green'));
-      expect(
-        workflowDirectSteps(mainFile, 'ci-required').last['if'],
+        verify.condition,
         contains("steps.aggregate.outcome == 'success'"),
       );
+      expect(
+        verify.condition,
+        contains('github.event.pull_request.head.repo.fork != true'),
+      );
+      expect(
+        verify.env['HEAD_SHA'],
+        r'${{ github.event.pull_request.head.sha || github.sha }}',
+      );
+      expect(verify.env['UNIT_RESULT'], r'${{ needs.unit-tests.result }}');
+      expect(
+        verify.env['UNIT_COUNT'],
+        r'${{ needs.unit-tests.outputs.shard_count }}',
+      );
+      final String body = verify.script.join('\n');
+      expect(body, contains('set -euo pipefail'));
+      expect(
+        body,
+        contains(
+          r'gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100"',
+        ),
+      );
+      expect(
+        body,
+        contains(r'if [[ "$UNIT_RESULT" == skipped ]]; then exit 0; fi'),
+      );
+      expect(body, contains(r'[[ "$UNIT_RESULT" == success ]]'));
+      expect(
+        gate.sequence.last.condition,
+        contains("steps.units-green.outcome == 'success'"),
+      );
+      expect(
+        gate.sequence.last.condition,
+        contains("steps.aggregate.outcome == 'success'"),
+      );
+    });
+
+    test('托管内联核验与 fullyGreenDigest 对缺片、混表、重复、失败的判断一致', () {
+      final String script = job('ci-required').split('id: units-green').last;
+      final String code = script
+          .split("python3 -c '\n")
+          .last
+          .split("\n        '")
+          .first
+          .split('\n')
+          .map((String line) => line.substring(8))
+          .join('\n');
+      final List<String> python = resolvePython3();
+      bool accepts(String input, String count) {
+        final ProcessResult result = Process.runSync(
+          python.first,
+          <String>[
+            ...python.skip(1),
+            '-c',
+            'import io,sys\nsys.stdin=io.StringIO(${jsonEncode(input)})\n$code',
+          ],
+          environment: <String, String>{'UNIT_COUNT': count},
+        );
+        return result.exitCode == 0;
+      }
+
+      String status(
+        int i, {
+        String digest = '0123456789abcdef',
+        String state = 'success',
+      }) => jsonEncode(<String, Object>{
+        'id': i + 1,
+        'context': 'unit-tests/$i-of-2',
+        'state': state,
+        'description': 'digest=$digest table=checked-in hosted',
+      });
+      final String a = status(0);
+      final String b = status(1);
+      final String other = status(1, digest: 'fedcba9876543210');
+      for (final List<String> rows in <List<String>>[
+        <String>[],
+        [a],
+        [a, a],
+        [a, other],
+        [a, status(1, state: 'failure')],
+        [a, status(1, digest: '0123456789abcdef0')],
+        [a, b],
+        [a, other, b],
+        [a, b, status(1, state: 'failure')],
+        [jsonEncode(a), jsonEncode(b)],
+      ]) {
+        final String lines = rows.join('\n');
+        expect(
+          accepts(lines, '2'),
+          fullyGreenDigest(parseStatusLines(lines), total: 2) != null,
+          reason: lines,
+        );
+      }
+      for (final String count in <String>['', '0', '-1', '3', '2x']) {
+        expect(accepts('$a\n$b', count), isFalse);
+      }
+      expect(accepts('$a\n$b\n{}', '2'), isFalse);
     });
   });
 }

@@ -694,6 +694,7 @@ jobs:
       # 与 windows / linux-server job 同一理由：main.yml / release.yml 的包测试没有原生产物，
       # 这个包在那里整组 skip。这里拿 **app 包里那一份** 跑真实下载管线（本地 rig，零外网）。
       - name: Run fushi_torrent FFI tests against the bundled dylib
+        id: torrent_ffi
         if: ${{ !cancelled() && steps.macos_debug_build.outcome == 'success' && inputs.mode == 'pr' }}
         shell: bash
         working-directory: packages/fushi_torrent
@@ -704,6 +705,28 @@ jobs:
           test -f "$FUSHI_TORRENT_LIB" || { echo "::error::dylib not found at $FUSHI_TORRENT_LIB"; exit 1; }
           dart pub get
           dart test
+      # vcpkg caches are restore-only inside build-libtorrent-macos: save them only once the app
+      # that links the bridge was built and (pr) the FFI tests passed on it.
+      - name: Save shared vcpkg source distfiles
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.torrent_build.outcome == 'success' && (steps.macos_build.outcome == 'success' || steps.macos_debug_build.outcome == 'success') && (inputs.mode == 'release' || steps.torrent_ffi.outcome == 'success') && steps.torrent_build.outputs.vcpkg-downloads-key != '' && steps.torrent_build.outputs.vcpkg-downloads-hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}/vcpkg-downloads
+            !${{ runner.temp }}/vcpkg-downloads/tools
+          key: ${{ steps.torrent_build.outputs.vcpkg-downloads-key }}
+      - name: Save shared vcpkg binary archives
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.torrent_build.outcome == 'success' && (steps.macos_build.outcome == 'success' || steps.macos_debug_build.outcome == 'success') && (inputs.mode == 'release' || steps.torrent_ffi.outcome == 'success') && steps.torrent_build.outputs.vcpkg-archives-key != '' && steps.torrent_build.outputs.vcpkg-archives-hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/vcpkg/archives
+          key: ${{ steps.torrent_build.outputs.vcpkg-archives-key }}
 
       - name: Run macOS comprehensive automation contract
         if: ${{ !cancelled() && steps.macos_debug_build.outcome == 'success' && inputs.mode == 'pr' }}

@@ -84,8 +84,15 @@ if [ "${#unresolved[@]}" -ne 0 ]; then
 fi
 
 set +e
-# -s 7000: on Windows `dart` is dart.bat, run through cmd.exe and its 8191-char command line.
-xargs -0 -s 7000 dart format "${extra[@]}" <"$list"
+if [[ "$mode" == check && "${RUNNER_OS:-}" == Linux ]]; then
+  # Each read-only batch owns disjoint paths. GNU xargs waits for all
+  # workers and returns nonzero if any invocation failed. Cap parallelism
+  # so format checks do not consume all cores on larger runners.
+  xargs -0 -s 24000 -P 4 dart format "${extra[@]}" <"$list"
+else
+  # Windows dart.bat runs through cmd.exe (8191 chars). Keep fixes serial.
+  xargs -0 -s 7000 dart format "${extra[@]}" <"$list"
+fi
 status=$?
 set -e
 if [ "$mode" = check ] && [ "$status" -ne 0 ]; then

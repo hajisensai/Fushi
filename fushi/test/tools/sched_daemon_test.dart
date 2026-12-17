@@ -18,7 +18,7 @@ import '../../tool/sched/sched_work.dart';
 import '../../tool/sched/sched_worker_scripts.dart';
 import '../../tool/sched/sched_worker_config.dart' show DistMemShort;
 import '../../tool/test_flow/dist_plan.dart'
-    show DistPlatform, kDistHostExecutables;
+    show DistPlatform, kDistHostExecutables, kDistRestartManager;
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_history.dart' show heavyPadMb;
 
@@ -2523,7 +2523,11 @@ void main() {
           .nodes
           .firstWhere((SchedNode n) => n.name == node)
           .capabilities;
-      expect(caps(kSchedLocalNode), <String>{'golden', exeB});
+      expect(caps(kSchedLocalNode), <String>{
+        'golden',
+        exeB,
+        if (d.platform == DistPlatform.windows) kDistRestartManager,
+      });
       expect(caps('r1'), <String>{exeA});
       expect(caps('r2'), isEmpty);
       // Only the first probe asks (the Chrome probe is not every minute).

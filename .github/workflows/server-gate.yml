@@ -158,11 +158,8 @@ jobs:
         uses: ./.github/actions/host-test-libs
         with:
           server: 'true'
-      - name: Test fushi_server
-        if: ${{ !cancelled() && steps.pubget.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
-        working-directory: packages/fushi_server
-        run: dart ../../fushi/tool/flutter_test_failures.dart --output-dir=../../.codex-test/flutter-test/fushi_server
       - name: Build headless fushi_server (Linux) and smoke --help
+        id: cli
         if: ${{ !cancelled() && steps.pubget.outcome == 'success' }}
         shell: bash
         run: |
@@ -171,3 +168,16 @@ jobs:
             --output build/fushi_server_linux
           ls -la build/fushi_server_linux/bundle
           build/fushi_server_linux/bundle/bin/fushi_server --help
+      - name: Test fushi_server
+        if: ${{ !cancelled() && steps.pubget.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
+        working-directory: packages/fushi_server
+        # Only this job's successful smoke can supply a template. A failed
+        # smoke stays red and tests still get their normal independent build.
+        env:
+          FUSHI_TEST_SERVER_CLI_BUILT: ${{ steps.cli.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$(nproc)" == 4 ]]; then args+=(--concurrency=4); fi
+          dart ../../fushi/tool/flutter_test_failures.dart --output-dir=../../.codex-test/flutter-test/fushi_server "${args[@]}"

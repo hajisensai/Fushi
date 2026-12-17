@@ -8,6 +8,18 @@ outputs:
   hit:
     description: hit
     value: ${{ steps.torrent_store.outputs.hit }}
+  vcpkg-downloads-key:
+    description: Primary key of the vcpkg source distfile cache (empty when the store hit)
+    value: ${{ steps.torrent_vcpkg_downloads.outputs.cache-primary-key }}
+  vcpkg-downloads-hit:
+    description: Whether the distfile cache was an exact hit
+    value: ${{ steps.torrent_vcpkg_downloads.outputs.cache-hit }}
+  vcpkg-archives-key:
+    description: Primary key of the vcpkg binary archive cache (empty when the store hit)
+    value: ${{ steps.torrent_vcpkg_archives.outputs.cache-primary-key }}
+  vcpkg-archives-hit:
+    description: Whether the binary archive cache was an exact hit
+    value: ${{ steps.torrent_vcpkg_archives.outputs.cache-hit }}
 runs:
   using: composite
   steps:
@@ -74,11 +86,14 @@ runs:
     # 不变，前缀命中就能把高危取件面清零。排除 downloads\tools（解压后的树）以免把
     # 条目撑到 GB 级；重新解压是纯本地操作，不碰网络。该目录长期只增不减，体积不
     # 合适了就把 key 里的 -v1 递增一次。
+    # Restore only. The caller saves after its FFI tests (and app build) passed, and never
+    # from a pull request: PR-scoped copies would duplicate these large entries per branch.
     - name: Cache vcpkg source distfiles (libtorrent)
+      id: torrent_vcpkg_downloads
       if: ${{ success() && steps.torrent_store.outputs.hit != 'true' }}
       env:
         FUSHI_CI_EFFECT: none
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: |
           ${{ runner.temp }}\vcpkg-downloads
@@ -88,10 +103,11 @@ runs:
           ${{ runner.os }}-vcpkg-downloads-libtorrent-v1-
 
     - name: Cache vcpkg binary archives (libtorrent)
+      id: torrent_vcpkg_archives
       if: ${{ success() && steps.torrent_store.outputs.hit != 'true' }}
       env:
         FUSHI_CI_EFFECT: none
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       with:
         path: ~\AppData\Local\vcpkg\archives
         # v2 -> v3：manifest 钉版换掉了 libtorrent/boost/openssl 的 ABI hash，旧条目

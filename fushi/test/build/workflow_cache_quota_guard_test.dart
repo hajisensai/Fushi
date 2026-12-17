@@ -5,7 +5,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/workflow_yaml.dart';
-
 import '../helpers/source_guard.dart';
 
 /// TODO-2721 守卫：GitHub Actions 缓存必须留在 10 GB 配额里。
@@ -43,6 +42,97 @@ import '../helpers/source_guard.dart';
 void main() {
   final Directory workflowsDir = Directory('../.github/workflows');
 
+  test(
+    'platform PRs restore large Rust and vcpkg caches without publishing',
+    () {
+      // build-multiplatform's platform jobs call the reusable builds, which
+      // build their native libraries and libtorrent in composite actions. A
+      // composite only restores; the job saves after the gates that prove the
+      // artifact (an action cannot see the caller's later steps).
+      const String file = 'build-multiplatform.yml';
+      final YamlMap jobs = workflowYaml(file)['jobs'] as YamlMap;
+      int rust = 0;
+      final Map<String, int> vcpkg = <String, int>{};
+      for (final String job in jobs.keys.cast<String>()) {
+        for (final YamlMap step in workflowSteps(file, job)) {
+          if ((step['uses'] as String? ?? '').startsWith(
+            'Swatinem/rust-cache@',
+          )) {
+            rust++;
+            expect(
+              (step['with'] as YamlMap)['save-if'],
+              r"${{ github.event_name != 'pull_request' }}",
+              reason: '$job: ${step['name']}',
+            );
+          }
+        }
+        final List<YamlMap> direct = workflowDirectSteps(file, job);
+        // (restore step, the expression its primary key / hit reach this job as)
+        final List<(YamlMap, String, String)> restores =
+            <(YamlMap, String, String)>[];
+        for (final YamlMap step in direct) {
+          final String uses = step['uses'] as String? ?? '';
+          final String? key = (step['with'] as YamlMap?)?['key'] as String?;
+          if (key != null && key.contains('-vcpkg-')) {
+            restores.add((
+              step,
+              'steps.${step['id']}.outputs.cache-primary-key',
+              'steps.${step['id']}.outputs.cache-hit',
+            ));
+          }
+          if (!uses.startsWith('./.github/actions/')) continue;
+          final YamlMap outputs =
+              actionYaml(uses)['outputs'] as YamlMap? ?? YamlMap();
+          String exposed(String inner) => outputs.entries
+              .singleWhere(
+                (MapEntry<dynamic, dynamic> e) =>
+                    (e.value as YamlMap)['value'] == '\${{ $inner }}',
+              )
+              .key as String;
+          for (final YamlMap inner in actionDirectSteps(uses, null)) {
+            final String? k = (inner['with'] as YamlMap?)?['key'] as String?;
+            if (k == null || !k.contains('-vcpkg-')) continue;
+            final String id = inner['id'] as String;
+            restores.add((
+              inner,
+              'steps.${step['id']}.outputs.${exposed('steps.$id.outputs.cache-primary-key')}',
+              'steps.${step['id']}.outputs.${exposed('steps.$id.outputs.cache-hit')}',
+            ));
+          }
+        }
+        for (final (YamlMap restore, String primary, String hit) in restores) {
+          expect(restore['uses'], startsWith('actions/cache/restore@'));
+          final YamlMap save = direct.singleWhere(
+            (YamlMap s) => (s['with'] as YamlMap?)?['key'] == '\${{ $primary }}',
+          );
+          final String condition = save['if'] as String;
+          expect(save['uses'], startsWith('actions/cache/save@'));
+          expect(
+            (save['with'] as YamlMap)['path'],
+            (restore['with'] as YamlMap)['path'],
+          );
+          expect(condition, contains("github.event_name != 'pull_request'"));
+          expect(condition, contains("$primary != ''"));
+          expect(condition, contains("$hit != 'true'"));
+          for (final String id in <String>[
+            'torrent_build',
+            if (job == 'macos') 'macos_debug_build',
+            'torrent_ffi',
+            if (job == 'linux-server') ...<String>['server_smoke', 'glibc_check'],
+          ]) {
+            final int at = direct.indexWhere((YamlMap s) => s['id'] == id);
+            expect(at, greaterThanOrEqualTo(0), reason: '$job: $id');
+            expect(condition, contains("steps.$id.outcome == 'success'"));
+            expect(direct.indexOf(save), greaterThan(at));
+          }
+          vcpkg[job] = (vcpkg[job] ?? 0) + 1;
+        }
+      }
+      expect(rust, greaterThanOrEqualTo(kPlatformRustCaches));
+      expect(vcpkg, <String, int>{'linux-server': 2, 'macos': 2, 'windows': 2});
+    },
+  );
+
   test('workflows 目录存在', () {
     expect(
       workflowsDir.existsSync(),
@@ -60,6 +150,50 @@ void main() {
       final String key = File(
         '../.github/actions/host-test-libs/cache-key.sh',
       ).readAsStringSync();
+      final List<YamlMap> steps = actionDirectSteps(
+        './.github/actions/host-test-libs',
+        null,
+      );
+      YamlMap step(String id) =>
+          steps.singleWhere((YamlMap s) => s['id'] == id);
+      final YamlMap outputs =
+          actionYaml('./.github/actions/host-test-libs')['outputs'] as YamlMap;
+      expect(
+        (outputs['restored-artifact'] as YamlMap)['value'],
+        contains(
+          "steps.restored.outputs.ready == 'true' && steps.upload.outcome == 'success' && steps.verify.outcome == 'success'",
+        ),
+      );
+      // restore-only: a miss leaves compilation (toolchain, C++ compiler,
+      // Rust cache, build) to the shared producer; a complete hit still
+      // stages the restored libraries.
+      for (final String name in <String>[
+        'Install pinned Rust toolchain on a cache miss',
+        'Install the C++ toolchain (non-Rust host test libraries, Linux)',
+        'Cache Rust build (host test libraries)',
+      ]) {
+        final String condition =
+            steps.singleWhere((YamlMap s) => s['name'] == name)['if']
+                as String;
+        expect(condition, contains("inputs.restore-only != 'true'"));
+        expect(condition, contains("steps.restored.outputs.ready != 'true'"));
+      }
+      expect(
+        step('build')['if'],
+        contains(
+          "(steps.restored.outputs.ready == 'true' || (inputs.restore-only != 'true' && steps.rust.outcome == 'success'))",
+        ),
+      );
+      expect(
+        step('upload')['if'],
+        contains(
+          "inputs.upload-artifact != '' && steps.stage.outcome == 'success'",
+        ),
+      );
+      expect(
+        steps.indexOf(step('restored')),
+        lessThan(steps.indexOf(step('rust'))),
+      );
       expect(action, contains('actions/cache/restore@'));
       expect(action, isNot(contains('restore-keys:')));
       expect(action, isNot(contains('actions/cache/save@')));
@@ -117,6 +251,43 @@ void main() {
             .toList()
           ..sort((File a, File b) => a.path.compareTo(b.path)))
       : <File>[];
+
+  test(
+    'multiple Rust caches in one job must not clean each other’s Cargo tools',
+    () {
+      // GitHub job 153707868406: the first post action removed cargo/bin.
+      // Three subsequent cargo metadata calls failed, saving 2.5 KB caches
+      // that were still reported as exact hits on future runs. A job's
+      // caches include the ones its reusable build and composite actions
+      // run (workflowSteps expands both), since they share one runner.
+      int checkedJobs = 0;
+      for (final File workflow in workflows) {
+        final String name = workflow.uri.pathSegments.last;
+        if (isBuildWorkflow(name)) continue;
+        final YamlMap jobs = workflowYaml(name)['jobs'] as YamlMap;
+        for (final String job in jobs.keys.cast<String>()) {
+          final List<YamlMap> caches = workflowSteps(name, job)
+              .where(
+                (YamlMap s) =>
+                    (s['uses'] as String? ?? '').startsWith(
+                      'Swatinem/rust-cache@',
+                    ),
+              )
+              .toList();
+          if (caches.length < 2) continue;
+          checkedJobs++;
+          for (final YamlMap cache in caches) {
+            expect(
+              (cache['with'] as YamlMap)['cache-bin'],
+              'false',
+              reason: '$name/$job: ${cache['name']}',
+            );
+          }
+        }
+      }
+      expect(checkedJobs, greaterThanOrEqualTo(3));
+    },
+  );
 
   final List<_CacheStep> allCacheSteps = <_CacheStep>[];
   final Map<String, int> earliestGradleSed = <String, int>{};

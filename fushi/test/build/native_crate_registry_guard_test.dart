@@ -1280,9 +1280,10 @@ void main() {
           reason: '$id 手写了 <CRATE>_LIB：环境变量由 host-test-libs 读登记表导出，job 里不再写',
         );
         final String? source = inputs['from-artifact'] as String?;
+        // Resolve the optional producer before checking its identity and needs.
         final String? artifact =
             source ==
-                r"${{ needs.host-test-libs.result == 'success' && 'host-test-libs-linux-x64' || '' }}"
+                r"${{ needs.plan.outputs.packages == 'true' && 'host-test-libs-linux-x64' || '' }}"
             ? 'host-test-libs-linux-x64'
             : source;
         if (artifact == null) return;
@@ -1296,11 +1297,26 @@ void main() {
                       (inputs['server'] == 'true'))
                 other.id,
         ];
-        expect(producers, hasLength(1), reason: '$id 下载 $artifact');
+        if (job.file == 'main.yml' && artifact == 'host-test-libs-linux-x64') {
+          // Two mutually exclusive producers share this name. Both are
+          // dependencies, and only a verified upload suppresses the build.
+          final Map<String, NativeWorkflowJob> main = entries[job.file]!;
+          expect(producers, unorderedEquals(<String>['plan', 'host-test-libs']));
+          expect(
+            main['plan']!.uses('host-test-libs').single['with']?['restore-only'],
+            'true',
+          );
+          expect(
+            '${main['host-test-libs']!.caller['if']}',
+            contains("needs.plan.outputs.host_ready != 'true'"),
+          );
+        } else {
+          expect(producers, hasLength(1), reason: '$id 下载 $artifact');
+        }
         expect(
           job.caller['needs'] as YamlList,
-          contains(producers.single),
-          reason: '$id 下载 $artifact，needs 里却没有上传它的 ${producers.single}',
+          containsAll(producers),
+          reason: '$id 下载 $artifact，needs 里却没有上传它的 $producers',
         );
       });
     }
@@ -1393,6 +1409,14 @@ void main() {
         contains(
           r'checks="$("$PY" tool/native_crates.py host-test-checks "$PLATFORM" $SERVER_FLAG)"',
         ),
+      );
+      final int handshake = action.indexOf(
+        r'"$PY" .github/actions/host-test-libs/verify_abi.py "$PLATFORM" $SERVER_FLAG',
+      );
+      expect(handshake, greaterThan(action.indexOf('id: verify')));
+      expect(
+        handshake,
+        lessThan(action.indexOf('tool/native_crates.py host-test-env')),
       );
       expect(action, contains(r'bash "$verify" "$lib" "$want"'));
       expect(

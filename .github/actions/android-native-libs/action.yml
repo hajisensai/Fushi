@@ -88,6 +88,8 @@ runs:
       env:
         FUSHI_CI_EFFECT: none
       with:
+        # Pull requests restore only: a PR-scoped copy would duplicate this large entry per branch.
+        save-if: ${{ github.event_name != 'pull_request' }}
         workspaces: ${{ steps.cache_plan.outputs.workspaces }}
         key: app-android-${{ steps.rust.outputs.toolchain }}-${{ steps.rust.outputs.cargo_ndk }}
     - name: Build the required Android .so files (native/crates.json)

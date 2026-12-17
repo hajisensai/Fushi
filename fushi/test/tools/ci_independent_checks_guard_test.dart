@@ -55,6 +55,8 @@ const Set<String> kDeclaredRoleSnapshot = <String>{
   'leaderboard-worker-deploy.yml/deploy: Show deploy target [read]',
   // 全量单测的工作单元（2026-12-09）：分片 job 要写 unit-tests/<i>-of-4，token 因此能写；取钉住的
   // 耗时表、查本单元是否已绿只读（gh api GET）。
+  // 汇总中只 GET 本提交的 status，所有分片同一摘要全绿才允许后续写 gate。
+  'main.yml/ci-required: Every unit of the full suite is green on this commit [read]',
   'main.yml/unit-tests: Fetch the suite timing table [read]',
   'main.yml/unit-tests: Is this unit already green on the commit [read]',
   'mirror-releases.yml/mirror: Read current R2 ledger [read]',

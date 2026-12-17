@@ -52,7 +52,7 @@
 // 写了理由的「不会被执行的散文」，二进制文件按内容（前 8 KiB 里有 NUL）跳过。
 //
 // 触发面与扫描面对齐（扫的是全仓，所以任何文件被改都得跑）：
-//   - CI：.github/workflows/history-guard.yml 的 no-shallow-fetch job 直接跑本
+//   - CI：.github/workflows/history-guard.yml 的 no-old-history job 直接跑本
 //     文件（`dart fushi/test/tools/shallow_fetch_guard.dart`，只用 dart:*，不要 pub get），
 //     那条 workflow 对每条 PR、每次推 develop / main 都跑，不带路径过滤；
 //   - 本地预检与 main.yml 快门（tool/pre_push_check.dart）：测试文件

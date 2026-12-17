@@ -203,6 +203,29 @@ jobs:
           dart test
           if ($LASTEXITCODE -ne 0) { throw "fushi_torrent FFI tests failed" }
 
+      # vcpkg caches are restore-only inside build-libtorrent-windows: save them only once the
+      # bridge passed its FFI tests (release: once it built).
+      - name: Save shared vcpkg source distfiles
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.torrent_build.outcome == 'success' && (inputs.mode == 'release' || steps.torrent_ffi.outcome == 'success') && steps.torrent_build.outputs.vcpkg-downloads-key != '' && steps.torrent_build.outputs.vcpkg-downloads-hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ${{ runner.temp }}\vcpkg-downloads
+            !${{ runner.temp }}\vcpkg-downloads\tools
+          key: ${{ steps.torrent_build.outputs.vcpkg-downloads-key }}
+      - name: Save shared vcpkg binary archives
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && steps.torrent_build.outcome == 'success' && (inputs.mode == 'release' || steps.torrent_ffi.outcome == 'success') && steps.torrent_build.outputs.vcpkg-archives-key != '' && steps.torrent_build.outputs.vcpkg-archives-hit != 'true' }}
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: torrent_build
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~\AppData\Local\vcpkg\archives
+          key: ${{ steps.torrent_build.outputs.vcpkg-archives-key }}
+
       - name: Save libtorrent DLLs to native artifact store
         if: ${{ !cancelled() && steps.torrent_build.outcome == 'success' && (inputs.mode == 'release' || steps.torrent_ffi.outcome == 'success') && steps.torrent_build.outputs.hit != 'true' }}
         env:

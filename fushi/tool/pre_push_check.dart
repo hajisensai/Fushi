@@ -629,7 +629,7 @@ Future<void> main(List<String> args) async {
     // (69 files 218 s, 110 files 334 s); analyze ~2-3 min on an idle machine.
     ..writeln(
       '  estimated: ~${(appTests.length * 3 / 60).ceil()} min app tests '
-      '(--concurrency=$concurrency, batches of <=$batchSize)'
+      '(at most $concurrency concurrent, batches of <=$batchSize)'
       '${skipAnalyze
           ? ''
           : parallel
@@ -880,28 +880,26 @@ Future<void> main(List<String> args) async {
 
   Future<List<_Step>> appTestSteps() async {
     final List<_Step> out = <_Step>[];
-    final List<List<String>> batches = appTestBatches(
+    final List<AppTestRun> batches = planAppTestRuns(
       appTests.map((String t) => t.substring('fushi/'.length)).toList(),
       maxFiles: batchSize,
       linux: Platform.isLinux,
+      appTestsOnly: appTestsOnly,
+      concurrency: concurrency,
+      testSources: testSources,
     );
     for (int i = 0; i < batches.length; i++) {
-      final ({int concurrency, List<String> args}) execution = appTestExecution(
-        linux: Platform.isLinux,
-        sharedKernel: appTestsOnly,
-        concurrency: concurrency,
-        files: batches[i].length,
-      );
+      final AppTestRun execution = batches[i];
       out.add(
         await _timed(
-          'app tests ${i + 1}/${batches.length} (${batches[i].length} files)',
+          'app tests ${i + 1}/${batches.length} (${execution.files.length} files, jobs=${execution.concurrency})',
           () => gate.run(
             HeavyKind.test,
             'app test batch ${i + 1}/${batches.length}',
             (StepProcesses steps) => _flutterTests(
               flutter,
               '$root/fushi',
-              batches[i],
+              execution.files,
               '$root/.codex-test/pre-push/app-$i',
               execution.concurrency,
               ciArgs: execution.args,

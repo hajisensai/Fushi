@@ -134,9 +134,11 @@ void main() {
           bootClockMs: () => t,
         ),
       );
+      const int cardCount = 150;
+      const int days = 60;
       final Random r = Random(7);
       final List<String> cards = <String>[];
-      for (int i = 0; i < 150; i++) {
+      for (int i = 0; i < cardCount; i++) {
         final String noteId = await store.createNote(
           noteTypeId: store.lapisNoteTypeId,
           fieldsById: <String, String>{
@@ -145,20 +147,54 @@ void main() {
         );
         cards.add((await store.cardsOfNote(noteId)).single.id);
       }
-      // 每张卡每隔几天复习一次，按难度随机给分。
-      for (int day = 0; day < 60; day++) {
+      final Hlc Function(int) tick = legacyTicker('history');
+      // 保留首尾两天的逐卡评分。中间的合成历史用实际预览生成，按日批量导入。
+      // 一个批次内每张卡至多一次评分，下一天预览前必须提交当天的所有日志。
+      for (int day = 0; day < days; day++) {
         t += 86400000;
+        // 每条笔记只有一张卡，同一天的评分不会改变其他卡的到期状态。
+        // 按原建卡顺序评分，不能让查询返回顺序改变随机数与卡片的对应。
+        final SrsDayContext context = await store.dayContext();
+        final int today = context.dayIndexOf(t);
+        final List<SrsEventDraft> history = <SrsEventDraft>[];
+        final Map<String, SrsCardCacheRow> rows = <String, SrsCardCacheRow>{
+          for (final SrsCardCacheRow row in await store.cardRows(cards))
+            row.id: row,
+        };
         for (final String c in cards) {
-          final SrsCardCacheRow row = (await store.cardRow(c))!;
-          final int today = (await store.dayContext()).dayIndexOf(t);
+          final SrsCardCacheRow row = rows[c]!;
           final bool due =
               row.queue == SrsQueue.newCard.wire ||
               (row.queue == SrsQueue.review.wire &&
                   (row.dueDay ?? 0) <= today) ||
               (row.dueAt ?? 0) <= t;
           if (!due) continue;
-          await store.answer(c, r.nextInt(10) == 0 ? 1 : 3);
+          final rating = r.nextInt(10) == 0 ? 1 : 3;
+          if (day == 0 || day == days - 1) {
+            await store.answer(c, rating);
+          } else {
+            final SrsAnswerPreview preview = await store.preview(c);
+            final SrsReviewLog log = SrsReviewLog(
+              id: uuidV7(nowMs: preview.nowMs),
+              profileUid: kProfile,
+              cardId: c,
+              kind: SrsLogKind.review,
+              rating: rating,
+              hlc: tick(preview.nowMs),
+              occurredAt: preview.nowMs,
+              timeSource: preview.timeSource,
+              origin: SrsLogOrigin.fushi,
+              reviewType: SrsReviewType.ofQueue(SrsQueue.parse(row.queue)),
+              algorithm: preview.algorithm.wire,
+              paramsHash: srsParamsHash(preview.algorithm, preview.params),
+              utcOffsetMin: context.utcOffsetMin,
+              dayRolloverHour: context.rolloverHour,
+              result: preview.plan[rating],
+            );
+            history.add(SrsReadyDraft(SrsLogEvent(log)));
+          }
         }
+        if (history.isNotEmpty) await store.importDrafts(history);
       }
       final SrsOptimizationInput? input = await srsPrepareOptimization(
         store,
@@ -166,6 +202,10 @@ void main() {
       );
       expect(input, isNotNull);
       expect(input!.reviewCount, greaterThan(kSrsOptimizeMinItems));
+      // 保住原始训练规模，漏一天评分或部分导入也要失败。
+      expect(input.items.cardCount, cardCount);
+      expect(input.items.ratings, hasLength(cardCount * days));
+      expect(input.reviewCount, cardCount * (days - 1));
       final SrsOptimizationResult res = srsRunOptimization(engine, input);
       expect(res.params, hasLength(SrsAlgorithm.fsrs7.paramCount));
       await srsApplyOptimization(store, res, fsrsRev: engine.fsrsRev);
