@@ -1,12 +1,46 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-17T04:09:22Z",
+ "generatedAt": "2026-12-17T06:09:41Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "1c26c2de8c6dc6128c2050d06ef778fea6177a35",
-  "seq": 37869
+  "sha": "d87a9962a94afa17f06f1955cde2b0f1e2689bc0",
+  "seq": 37877
  },
  "builds": [
+  {
+   "seq": 37868,
+   "version": "3.4.2",
+   "sha": "e97de60f9dfdf99ef7a65fafc7de7af74ee8d3e6",
+   "unknown": false,
+   "publishedAt": "2026-12-17T06:09:17Z",
+   "testflight": true,
+   "baseSeq": 37851,
+   "prs": [
+    5312,
+    5313,
+    5315,
+    5317,
+    5335,
+    5333
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/49955091248"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 37851,
    "version": "3.4.2",
@@ -80,7 +114,7 @@
    "sha": "d4fc5e3790b0ece3b2e2e02622c03b7b44a8a738",
    "unknown": false,
    "publishedAt": "2026-12-16T16:28:34Z",
-   "testflight": true,
+   "testflight": false,
    "baseSeq": 37772,
    "prs": [
     5308,
@@ -93,13 +127,16 @@
      "state": "ok"
     },
     "windows": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806288"
     },
     "macos": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806288"
     },
     "ios": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/49756806288"
     }
    }
   },
@@ -146,17 +183,20 @@
   }
  ],
  "pending": {
-  "headSha": "1c26c2de8c6dc6128c2050d06ef778fea6177a35",
-  "headSeq": 37869,
+  "headSha": "d87a9962a94afa17f06f1955cde2b0f1e2689bc0",
+  "headSeq": 37877,
   "prs": [
-   5312,
-   5313,
-   5315,
-   5317,
-   5335,
-   5333
+   5354
   ],
   "direct": [
+   {
+    "sha": "d87a9962a94afa17f06f1955cde2b0f1e2689bc0",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on e95642021 [skip ci]"
+   },
+   {
+    "sha": "3cbd64cc8435aa4d0b5380ba5295aa4e305a3657",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
    {
     "sha": "1c26c2de8c6dc6128c2050d06ef778fea6177a35",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on e97de60f9 [skip ci]"
@@ -165,20 +205,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/49955091248"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49980338944"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/49955091095"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49980338924"
    },
    "macos": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/49955091095"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49980338924"
    },
    "ios": {
     "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/49955091095"
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/49980338924"
    }
   }
  },
@@ -289,6 +329,15 @@
    "mergedAt": "2026-12-17T01:30:44Z",
    "additions": 3458,
    "deletions": 950,
+   "labels": []
+  },
+  "5354": {
+   "number": 5354,
+   "title": "integ: #5340 YouTube rqh=1 探测、#5338 扩展存储失败提示（含复审根因修复）",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T05:02:01Z",
+   "additions": 450,
+   "deletions": 21,
    "labels": []
   }
  }
