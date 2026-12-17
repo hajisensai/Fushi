@@ -21,6 +21,25 @@ EpubSection _section(int i, String text) =>
 /// 后面 12 条题词 cue 连锁 miss。超短 cue 的精确命中只能在游标紧邻处作数。
 void main() {
   group('EpubSrtMatcher 超短 cue', () {
+    test('BUG-6233 连续原文优先于前一句尾部的同字或同词', () {
+      for (final (String, String) pair in [
+        ('本気とは思えない宮城の言葉に真面目に答える', 'え'),
+        ('何度も何度も', '何度も'),
+      ]) {
+        final (String first, String reply) = pair;
+        const String next = '次の言葉を待つ';
+        final MatchResult result = EpubCueMatcher.match(
+          sections: [_section(0, '$first。「$reply？」$next。')],
+          cues: [_cue(0, '$first。'), _cue(1, '「$reply？」'), _cue(2, '$next。')],
+        );
+        final int end = first.length + reply.length;
+        expect(
+          result.matches.map((CueMatch m) => (m.normCharStart, m.normCharEnd)),
+          [(0, first.length), (first.length, end), (end, end + next.length)],
+        );
+      }
+    });
+
     final List<EpubSection> sections = <EpubSection>[
       _section(0, '無職転生 異世界行ったら本気だす 理不尽な孫の手'),
       _section(1, '目の前に崖がある。踏み出して地面に叩きつけられるか、その場に留まって罵声を浴びせ続けるかは君の自由だ。'),
