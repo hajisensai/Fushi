@@ -1218,6 +1218,11 @@ class LeaderboardClient {
   static Uri shareUserUrl(Uri base, String id) =>
       _join(base, '/u/${_segment(id)}', null);
 
+  /// 同 [shareUserUrl]，但 [id] 不是服务端 id 字符集时返回 null 而不抛——给拿缓存 /
+  /// 服务端数据拼链接、失败只想退回「没有链接」的调用方（如年度总结）。
+  static Uri? tryShareUserUrl(Uri base, String id) =>
+      _isSegment(id) ? _join(base, '/u/$id', null) : null;
+
   /// 可分享的作品页（`/w/<id>`）。
   static Uri shareWorkUrl(Uri base, String id) =>
       _join(base, '/w/${_segment(id)}', null);
@@ -1254,8 +1259,11 @@ class LeaderboardClient {
   }
 
   /// 路径段只允许服务端 id 字符集（`[A-Za-z0-9_-]`），杜绝拼出别的路由。
+  static bool _isSegment(String id) =>
+      RegExp(r'^[A-Za-z0-9_-]{1,32}$').hasMatch(id);
+
   static String _segment(String id) {
-    if (!RegExp(r'^[A-Za-z0-9_-]{1,32}$').hasMatch(id)) {
+    if (!_isSegment(id)) {
       throw ArgumentError.value(id, 'id', 'not a leaderboard id');
     }
     return id;
