@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-17T07:42:13Z",
+ "generatedAt": "2026-12-17T08:22:17Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "d87a9962a94afa17f06f1955cde2b0f1e2689bc0",
-  "seq": 37877
+  "sha": "b6f72cbba1dd33a81e93973638b4c0dbc4854872",
+  "seq": 37897
  },
  "builds": [
   {
@@ -117,9 +117,11 @@
   }
  ],
  "pending": {
-  "headSha": "d87a9962a94afa17f06f1955cde2b0f1e2689bc0",
-  "headSeq": 37877,
-  "prs": [],
+  "headSha": "b6f72cbba1dd33a81e93973638b4c0dbc4854872",
+  "headSeq": 37897,
+  "prs": [
+   5358
+  ],
   "direct": [
    {
     "sha": "d87a9962a94afa17f06f1955cde2b0f1e2689bc0",
@@ -129,16 +131,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50008694280"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50008694406"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50008694406"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50008694406"
    }
   }
  },
@@ -222,6 +228,15 @@
    "mergedAt": "2026-12-17T05:02:01Z",
    "additions": 450,
    "deletions": 21,
+   "labels": []
+  },
+  "5358": {
+   "number": 5358,
+   "title": "integ: 接手 #5302（CI 选测、Windows 冒烟、Flutter 3.50.3、UI 库巡检、Apple HDR）合入当前 develop",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T08:18:09Z",
+   "additions": 999,
+   "deletions": 635,
    "labels": []
   }
  }
