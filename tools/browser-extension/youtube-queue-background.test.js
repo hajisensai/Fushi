@@ -40,6 +40,7 @@ function loadBackground(queue, respond) {
   const listeners = [];
   let releaseFetch; // 置为函数时 fetch 挂起，直到测试放行
   let holdAt = 0; // 第 n 次 /api/mine 挂起（模拟那一条慢到 SW 被杀）
+  let writeError = null; // 非 null：storage.local.set 一律以它 reject（盘满后 LevelDB 的 IO 错误态）
   const local = {
     get(keys, cb) {
       const out = {};
@@ -47,7 +48,9 @@ function loadBackground(queue, respond) {
       if (cb) { cb(out); return undefined; }
       return Promise.resolve(out);
     },
-    set(obj, cb) { Object.assign(store, JSON.parse(JSON.stringify(obj))); if (cb) cb(); return Promise.resolve(); },
+    set(obj, cb) {
+      if (writeError) return Promise.reject(new Error(writeError));
+      Object.assign(store, JSON.parse(JSON.stringify(obj))); if (cb) cb(); return Promise.resolve(); },
     remove(keys) { for (const k of [].concat(keys)) delete store[k]; return Promise.resolve(); },
   };
   const chromeMock = new Proxy({}, {
@@ -102,9 +105,10 @@ function loadBackground(queue, respond) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'mine-outcome.js'), 'utf8'), sandbox, { filename: 'mine-outcome.js' });
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'background.js'), 'utf8'), sandbox, { filename: 'background.js' });
   return {
-    store, posts, toasts, broadcasts, tabUpdates,
+    store, posts, toasts, broadcasts, tabUpdates, sandbox,
     holdFetch() { releaseFetch = () => {}; },
     holdNth(n) { holdAt = n; },
+    failWrites(message) { writeError = message; },
     release() { const r = releaseFetch; releaseFetch = undefined; if (typeof r === 'function') r(); },
     send(msg) {
       let resp;
@@ -296,4 +300,44 @@ test('Netflix batch skips episodes whose queue items are all in the Failed group
   assert.deepStrictEqual(bg.store.fushiNfBatch.episodes, ['222'], '只剩失败项的剧集不进批');
   assert.deepStrictEqual(bg.tabUpdates.map((u) => u.props.url), ['https://www.netflix.com/watch/222']);
   assert.strictEqual(bg.posts.length, 0, 'Netflix 分支不走 YouTube 队列');
+});
+
+test('browser storage that cannot be written stops the batch with the real cause instead of dying silently', async () => {
+  const io = 'IO error: 000015.ldb: Unable to create writable file';
+  const bg = loadBackground([yt('a', 'vidA'), yt('b', 'vidB')], () => ({ result: 'success' }));
+  bg.failWrites(io);
+  bg.send({ type: 'fushiIconAction', tab: { id: 5, url: 'https://example.com/' } });
+  await flush();
+  // 第一张制成了但出不了队：接着制只会让下次重制，就地停下。
+  assert.strictEqual(bg.posts.length, 1);
+  assert.deepStrictEqual(bg.store.fushiQueue.map((q) => q.id), ['a', 'b']);
+  const last = bg.toasts[bg.toasts.length - 1];
+  assert.strictEqual(last.tabId, 5);
+  assert.ok(last.msg.text.includes('gen_stopped_storage_failed'), last.msg.text);
+  assert.strictEqual(last.msg.sticky, true);
+  // 进度归零：下次点击能重新开跑。
+  const status = bg.send({ type: 'fushiYtBatchStatus' });
+  assert.ok(!status || !status.batch, JSON.stringify(status));
+});
+
+// BUG-6230 复审：只有队列存储本身失败才报「浏览器存储写不进去」。分类器 / 逻辑 bug 不是存储故障，
+// 不能把用户引去腾磁盘、重启浏览器；批次占位照样清掉，下次点击能重新开跑。
+test('a non-storage error in the batch loop is not reported as a storage failure', async () => {
+  const bg = loadBackground([yt('a', 'vidA'), yt('b', 'vidB')],
+    () => ({ result: 'error', message: 'YouTube 视频流解析失败，未制卡' }));
+  bg.sandbox.fushiQueueAfterMineFailure = () => { throw new TypeError('classifier bug'); };
+  const unhandled = [];
+  const onUnhandled = (e) => { unhandled.push(e); };
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    bg.send({ type: 'fushiIconAction', tab: { id: 6, url: 'https://example.com/' } });
+    await flush();
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+  assert.ok(!bg.toasts.some((t) => String(t.msg && t.msg.text).includes('gen_stopped_storage_failed')),
+    JSON.stringify(bg.toasts));
+  assert.deepStrictEqual(bg.store.fushiQueue.map((q) => q.id), ['a', 'b'], '队列不动');
+  const status = bg.send({ type: 'fushiYtBatchStatus' });
+  assert.ok(!status || !status.batch, JSON.stringify(status));
 });

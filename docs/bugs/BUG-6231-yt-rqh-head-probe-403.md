@@ -1,0 +1,6 @@
+## BUG-6231 · yt-rqh-head-probe-403
+- **报告**：2026-12-16（用户：Mac 浏览器插件 YouTube 制卡失败，报错为 403）
+- **真实性**：✅ 真 bug。Fushi 错误日志 23:30 `Anki.mineImmersion.youtube`：`wJQDU62HdlE` 五个 client 全挂，VISIONOS / ANDROID / IOS 均为 `returned 403 (stream: 137)`。根因：youtube_explode 2.5.3 `stream_client.dart` `getManifest` 取流后对首条流发**无 Range 的 HEAD** 做可用性探测，403 即判该 client 失败；而 googlevideo 对带 `rqh=1` 的直链只接受有界 Range——同一 URL HEAD 稳定 403、`Range: bytes=0-1023` 的 GET 稳定 206（Mac 与 Windows 同出口实测；ANDROID 每次签 rqh=1，VISIONOS 约一半）。能用的流被误判，解析整体失败。另实测部分 rqh=1 流（VISIONOS 也有）只放开头约 60 秒字节区间（头 206、中段 / 尾部 403）。
+- **[x] ① 已修复** — `packages/fushi_engine/lib/media/video/youtube_source_resolver.dart` `YoutubeProbingHttpClient.send`：发往 googlevideo、带 `rqh=1` 的 HEAD 换成**取尾字节**的有界 GET（`clen` 未知退 `bytes=0-0`），再还原成 HEAD 语义（206→200、content-length 取 Content-Range 总长）。取尾字节使只放开头窗口的流在探测阶段即被拒、交给下一个 client，不会制出 60 秒后裁不到的卡。修后同出口 `wJQDU62HdlE` 仅 ANDROID 4/4、默认链 6/6 解析成功，返回的流头 / 中 / 尾 Range 均 206。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/media/video/youtube_bounded_range_probe_test.dart`（rqh=1 HEAD 换尾字节 GET 并还原 200 + content-length；窗口受限流仍 403；非 rqh / 非 googlevideo 的 HEAD 不变；区间与 Content-Range 解析）。
+- **备注**：VISIONOS 签出「只放开头」的流时，ANDROID（无 PO token）同样受限，整条链如实失败，属 YouTube 侧限制（PO token），不在本修复范围。

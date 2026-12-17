@@ -382,10 +382,21 @@ test('入队落盘成功（异步兑现）→ 弹「已加入 N」，按钮算�
     '提示必须用落盘后的真实条数：' + JSON.stringify(toasts));
 });
 
-test('入队写盘失败 → 不弹成功，报「入队失败」', async () => {
+test('入队写盘失败 → 不弹成功，报浏览器存储写不进去并带上底层错误', async () => {
+  const io = 'IO error: Unable to create writable file';
   const { call, toasts } = load({
     mineContext: QUEUE_CTX,
-    enqueueResult: Promise.resolve({ ok: false, reason: 'persist-failed' }),
+    enqueueResult: Promise.resolve({ ok: false, reason: 'persist-failed', error: io }),
+  });
+  const result = await call('mineEntry', FIELDS);
+  assert.strictEqual(result.queued, false);
+  assert.deepStrictEqual(toasts, ['✗ ' + FUSHI_T('mine_enqueue_storage_failed', { error: io })]);
+});
+
+test('入队没有队列实现等其它原因 → 仍报笼统的「入队失败」', async () => {
+  const { call, toasts } = load({
+    mineContext: QUEUE_CTX,
+    enqueueResult: Promise.resolve({ ok: false, reason: 'no-queue' }),
   });
   const result = await call('mineEntry', FIELDS);
   assert.strictEqual(result.queued, false);
