@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-18T12:23:04Z",
+ "generatedAt": "2026-12-18T18:34:36Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "2f2f5daa6561233357280b45437945ce1229fb43",
-  "seq": 38231
+  "sha": "7c178591fd72f417ea35c449c4e4a951d29632e7",
+  "seq": 38234
  },
  "builds": [
   {
@@ -199,7 +199,33 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "7c178591fd72f417ea35c449c4e4a951d29632e7",
+  "headSeq": 38234,
+  "prs": [
+   5384
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50361688366"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50361688390"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50361688390"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50361688390"
+   }
+  }
+ },
  "prs": {
   "5358": {
    "number": 5358,
@@ -271,6 +297,15 @@
    "mergedAt": "2026-12-18T11:22:11Z",
    "additions": 97,
    "deletions": 7,
+   "labels": []
+  },
+  "5384": {
+   "number": 5384,
+   "title": "perf(dict): 清除查词目录关闭后的内存与静态注入/CSS残留，词典管理启用开关补乐观态",
+   "author": "W1ght",
+   "mergedAt": "2026-12-18T18:33:11Z",
+   "additions": 186,
+   "deletions": 86,
    "labels": []
   }
  }
