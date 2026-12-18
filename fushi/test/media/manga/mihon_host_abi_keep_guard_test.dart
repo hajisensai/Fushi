@@ -84,6 +84,12 @@ const List<String> _hostAbiReferences = <String>[
   'eu.kanade.tachiyomi.source.model.SMangaUpdate',
   'eu.kanade.tachiyomi.source.model.UpdateStrategy',
   'eu.kanade.tachiyomi.source.online.HttpSource',
+  // tachiyomix 1.7 的嵌套类型（样本：keiyoushi.source 内核重建后的
+  // `tachiyomi-ja.rawkuma-v1.6.44.apk`；宿主缺它们就 NoClassDefFoundError，BUG-6270）。
+  r'eu.kanade.tachiyomi.source.model.SManga$ContentRating',
+  r'eu.kanade.tachiyomi.source.model.SManga$ReadingMode',
+  r'eu.kanade.tachiyomi.source.model.SManga$Tracker',
+  r'eu.kanade.tachiyomi.source.model.SChapter$Thumbnail',
   // Aniyomi（视频）扩展的宿主 ABI（样本：yuzono anime-repo
   // `aniyomi-all.animeonsen-v14.10.apk`，lib 14）。与漫画同一条理由，只是包名不同。
   'eu.kanade.tachiyomi.animesource.AnimeSource',

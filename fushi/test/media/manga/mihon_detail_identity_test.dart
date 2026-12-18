@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/android/app/src/main/kotlin/**
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -113,24 +114,83 @@ void main() {
     late final String handler = File(
       'android/app/src/main/kotlin/app/fushi/reader/mihon/MihonChannelHandler.kt',
     ).readAsStringSync();
-    late final String modelBridge = File(
-      'android/app/src/main/kotlin/app/fushi/reader/mihon/MihonModelBridge.kt',
+    // BUG-6270 起两个宿主共用同一份合并规则：真身在 sidecar overlay，
+    // Android 构建（prepareAniyomiSourceApi）把它拷进自己的源码树。
+    late final String sharedMerge = File(
+      '../third_party/m_extension_server/overlay/server/src/main/kotlin/'
+      'mextensionserver/impl/HostDetailsMerge.kt',
+    ).readAsStringSync();
+    late final String buildGradle = File(
+      'android/app/build.gradle',
     ).readAsStringSync();
 
-    test('MihonModelBridge 提供 mergedWithDetails', () {
+    test('共用的 HostDetailsMerge 提供 mergedWithDetails，Android 构建拷进来', () {
+      for (final String receiver in <String>['SManga', 'SAnime']) {
+        expect(
+          maskComments(
+            sharedMerge,
+          ).contains('fun $receiver.mergedWithDetails('),
+          isTrue,
+          reason:
+              'HostDetailsMerge.kt 少了 $receiver.mergedWithDetails；'
+              '详情增量就会重新被当成完整条目读 lateinit url。',
+        );
+      }
       expect(
-        maskComments(modelBridge).contains('fun SManga.mergedWithDetails('),
+        maskComments(buildGradle).contains('HostDetailsMerge.kt'),
         isTrue,
-        reason:
-            'MihonModelBridge.kt 少了 mergedWithDetails；'
-            '详情增量就会重新被当成完整条目读 lateinit url。',
+        reason: 'Android 构建没再拷 HostDetailsMerge.kt，原生桥会编不过或各写一份。',
       );
+      expect(
+        maskComments(
+          handler,
+        ).contains('import mextensionserver.impl.mergedWithDetails'),
+        isTrue,
+        reason: 'MihonChannelHandler 必须用共用的合并，不在本地另写一份。',
+      );
+    });
+
+    // 同一类 bug 的机制是「每个宿主各写一份只抄 wire 字段的合并」（BUG-6270：
+    // Android 的视频合并丢了 memo / background_url / fetch_type）。所以两端都不许
+    // 再在共用文件之外定义合并，桌面两个详情分支也必须走它。
+    test('两端都不在共用文件之外另写详情合并', () {
+      final List<String> strays = <String>[
+        for (final FileSystemEntity entity in Directory(
+          'android/app/src/main/kotlin',
+        ).listSync(recursive: true))
+          if (entity is File &&
+              entity.path.endsWith('.kt') &&
+              RegExp(
+                r'fun\s+S(Manga|Anime)\.mergedWithDetails\(',
+              ).hasMatch(maskComments(entity.readAsStringSync())))
+            entity.path,
+      ];
+      expect(strays, isEmpty, reason: '这些文件另写了详情合并：$strays');
+
+      final String invoker = File(
+        '../third_party/m_extension_server/overlay/server/src/main/kotlin/'
+        'mextensionserver/impl/MihonInvoker.kt',
+      ).readAsStringSync();
+      for (final String function in <String>[
+        'invokeGetDetailsManga',
+        'invokeGetDetailsAnime',
+      ]) {
+        // methodBody 按花括号配对取函数体（注释已掩掉），不靠「下一个 private fun」收口。
+        expect(
+          methodBody(
+            invoker,
+            'private fun $function(',
+          ).contains('.mergedWithDetails('),
+          isTrue,
+          reason: '桌面 $function 没走共用的 mergedWithDetails',
+        );
+      }
     });
 
     test('getDetailsManga 不读详情结果的 url，改走 mergedWithDetails', () {
       // 必须先去注释：本文件自己就在注释里写过 `update.url`，
       // 直扫原文会被自己的注释骗成假红/假绿。
-      final String branch = maskComments(_getDetailsMangaBranch(handler));
+      final String branch = methodBody(handler, '"getDetailsManga" ->');
       expect(
         branch.contains('mergedWithDetails'),
         isTrue,
@@ -168,18 +228,4 @@ void main() {
       reason: '兜底分支必须把堆栈放进 MethodChannel 的 details 字段。',
     );
   });
-}
-
-/// 截出 `"getDetailsManga" ->` 到下一个 `"..." ->` 之间的分支体。
-String _getDetailsMangaBranch(String source) {
-  const String marker = '"getDetailsManga" ->';
-  final int start = source.indexOf(marker);
-  if (start < 0) {
-    fail('MihonChannelHandler.kt 里找不到 "getDetailsManga" 分支');
-  }
-  final int next = source.indexOf(
-    RegExp('"[A-Za-z]+" ->'),
-    start + marker.length,
-  );
-  return source.substring(start, next < 0 ? source.length : next);
 }
