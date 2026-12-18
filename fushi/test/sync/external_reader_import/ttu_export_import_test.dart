@@ -282,6 +282,8 @@ void main() {
       expect(again.positionsWritten, 0);
       expect(again.booksMarkedCompleted, 0);
       expect(again.audioPositionsWritten, 0);
+      expect(again.daysImported, 0);
+      expect(again.segmentsWritten, 0);
       final List<StudySegmentRow> after = await db.getStudySegments(
         allProfiles: true,
       );
