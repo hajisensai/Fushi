@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-18T12:18:15Z",
+ "generatedAt": "2026-12-18T12:23:04Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "2f2f5daa6561233357280b45437945ce1229fb43",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "2f2f5daa6561233357280b45437945ce1229fb43",
    "unknown": false,
-   "publishedAt": "2026-12-18T12:17:50Z",
+   "publishedAt": "2026-12-18T12:22:43Z",
    "testflight": true,
    "baseSeq": 38227,
    "prs": [
@@ -27,8 +27,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50284882854"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -198,59 +197,10 @@
      "url": "https://github.com/hajisensai/Fushi/actions/runs/50008694406"
     }
    }
-  },
-  {
-   "seq": 37876,
-   "version": "3.4.2",
-   "sha": "e956420215e7676a096e2d5973add4199414b08d",
-   "unknown": false,
-   "publishedAt": "2026-12-17T07:42:00Z",
-   "testflight": false,
-   "baseSeq": 37868,
-   "prs": [
-    5354
-   ],
-   "direct": [
-    {
-     "sha": "3cbd64cc8435aa4d0b5380ba5295aa4e305a3657",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "1c26c2de8c6dc6128c2050d06ef778fea6177a35",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on e97de60f9 [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49980338924"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49980338924"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/49980338924"
-    }
-   }
   }
  ],
  "pending": null,
  "prs": {
-  "5354": {
-   "number": 5354,
-   "title": "integ: #5340 YouTube rqh=1 探测、#5338 扩展存储失败提示（含复审根因修复）",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-17T05:02:01Z",
-   "additions": 450,
-   "deletions": 21,
-   "labels": []
-  },
   "5358": {
    "number": 5358,
    "title": "integ: 接手 #5302（CI 选测、Windows 冒烟、Flutter 3.50.3、UI 库巡检、Apple HDR）合入当前 develop",
