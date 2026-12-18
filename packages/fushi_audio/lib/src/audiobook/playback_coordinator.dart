@@ -1739,12 +1739,19 @@ class AudiobookPlaybackCoordinator {
   }
 
   /// 文字领读下「音频已不在显示的这一屏」：还没收到屏范围 → 真（照音频领读跟随）；
-  /// seek 在途 → 假（翻屏驱动的跳句已先登记新屏，当前句还是旧屏那句）。
+  /// seek 在途 → 假（翻屏驱动的跳句已先登记新屏，当前句还是旧屏那句）；其余按
+  /// [textLeadsAudioLeftPage]（当前句与播放位置都不在本屏，与翻屏决策同一把位置尺子）。
   bool _textLeadsAudioLeftPage(AudioCue? cue) {
     final TextLeadsPageBounds? bounds = _textLeads.bounds;
     if (bounds == null) return true;
     if (seekInFlight || cue == null) return false;
-    return !textLeadsCueOnPage(cue: cue, bounds: bounds);
+    final BestKnownPositionMs at = effectivePosition;
+    return textLeadsAudioLeftPage(
+      cue: cue,
+      fileIndex: at.fileIndex,
+      effectiveMs: _effectiveMs(at.sinkMs), // 汇点：按位置判音频在不在本屏。
+      bounds: bounds,
+    );
   }
 
   /// reader 上报当前屏的句子范围（null = 插图屏，保留上一屏有字处的范围）。返回控制器
