@@ -26,6 +26,8 @@ import 'package:fushi/src/dictionary/dict_script_storage.dart';
 import 'package:fushi/src/diagnostics/lookup_perf_trace.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupTocSearchFeatureEnabled;
 import 'package:fushi/src/pages/implementations/confirm_mine_round_trip.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart'
@@ -1710,6 +1712,7 @@ class DictionaryPopupWebViewState
   /// `window.fushiPopupToggleToc`。WebView 未就绪时 no-op。
   @override
   void toggleTableOfContents() {
+    if (!kPopupTocSearchFeatureEnabled) return;
     _controller?.evaluateJavascript(
       source: 'window.fushiPopupToggleToc && window.fushiPopupToggleToc();',
     );
@@ -1724,6 +1727,7 @@ class DictionaryPopupWebViewState
   /// 没有词条（打不开）时不挪焦点。WebView 未就绪时 no-op。
   @override
   Future<void> openFind() async {
+    if (!kPopupTocSearchFeatureEnabled) return;
     final InAppWebViewController? controller = _controller;
     if (controller == null) return;
     final Object? opened = await controller.evaluateJavascript(

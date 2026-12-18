@@ -59,7 +59,7 @@ function fakeComputedStyle(node) {
   };
 }
 
-function load(extraGlobals) {
+function load(extraGlobals, opts) {
   sb = loadPopup({
     globals: Object.assign({ getComputedStyle: fakeComputedStyle }, extraGlobals || {}),
     exports: [
@@ -83,6 +83,9 @@ function load(extraGlobals) {
       'keyHint: __fushiTocKeyHint,',
     ].join('\n'),
   });
+  if (!(opts && opts.keepDefaultDisabled)) {
+    sb.window.__fushiTocFeatureEnabled = true;
+  }
   return sb.window.__test;
 }
 
@@ -643,6 +646,32 @@ function testKeyHints() {
   assert.strictEqual(api.tipWithKey('目录（{key}）', ''), '目录');
 }
 
+// 默认关闭（BUG-6244）：未显式开启 __fushiTocFeatureEnabled 时，不扫描构建目录、不挂
+// 位置条 / fushi-toc-enabled 类，目录与内容内搜索入口均直接返回 false。
+function testDisabledByDefault() {
+  const api = load(null, { keepDefaultDisabled: true });
+  const container = h('div', { id: 'entries-container' });
+  sb.document.body.appendChild(container);
+  const body = h('div', { class: 'glossary-body' },
+    h('div', { class: 'gloss-block' }, h('span', { bold: true }, '1'), ' sense one'));
+  const summary = h('summary', { class: 'dict-label' }, h('span', { class: 'dict-name' }, 'Dict'));
+  const group = h('details', { class: 'glossary-group', attrs: { open: '' } }, summary, body);
+  group.open = true;
+  const entry = h('div', { class: 'entry', attrs: { 'data-fushi-entry-idx': '0' } },
+    h('div', { class: 'glossary-section' }, h('div', { class: 'category-body' }, group)));
+  container.appendChild(entry);
+
+  api.tocSchedule();
+  assert.strictEqual(group.__fushiToc, undefined, 'tocSchedule must not build TOC when disabled');
+  assert.strictEqual(summary.querySelector('.fushi-toc-crumb'), null, 'no crumb injected when disabled');
+  assert.strictEqual(sb.document.documentElement.classList.contains('fushi-toc-enabled'), false, 'no fushi-toc-enabled class when disabled');
+  assert.strictEqual(sb.window.fushiPopupToggleToc(), false, 'fushiPopupToggleToc returns false when disabled');
+  assert.strictEqual(sb.window.fushiPopupOpenFind(), false, 'fushiPopupOpenFind returns false when disabled');
+  assert.strictEqual(sb.window.fushiPopupRunAction('toc'), false, 'toc action returns false when disabled');
+  assert.strictEqual(sb.window.fushiPopupRunAction('find'), false, 'find action returns false when disabled');
+}
+
+testDisabledByDefault();
 testTagsSource();
 testAnchorsSource();
 testLayoutSource();

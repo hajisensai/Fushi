@@ -27,6 +27,8 @@ library;
 
 import 'dart:async' show unawaited;
 
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupTocSearchFeatureEnabled;
 import 'package:fushi/src/shortcuts/dictionary_popup_gamepad.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
@@ -161,11 +163,13 @@ bool runDictionaryPopupAction(
       unawaited(hooks.playFirstAudio());
       return true;
     case ShortcutAction.popupToggleToc:
+      if (!kPopupTocSearchFeatureEnabled) return false;
       final Future<void> Function()? toggleToc = hooks.toggleToc;
       if (toggleToc == null) return false;
       unawaited(toggleToc());
       return true;
     case ShortcutAction.popupOpenFind:
+      if (!kPopupTocSearchFeatureEnabled) return false;
       final Future<void> Function()? openFind = hooks.openFind;
       if (openFind == null) return false;
       unawaited(openFind());

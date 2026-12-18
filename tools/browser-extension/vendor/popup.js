@@ -8658,8 +8658,10 @@ function createEntryHeader(entry, idx) {
         addHeaderSlot('copySentence', buildCopySentenceButton());
     }
 
-    // 「目录」：打开总目录（全部词条 × 词典）。每个词条头都建，popup.css 只露第一个词条的那颗。
-    addHeaderSlot('toc', buildTocButton());
+    // 「目录」：打开总目录（全部词条 × 词典）。功能开启时才渲染按钮（BUG-6244）。
+    if (typeof __fushiTocFeatureEnabled === 'function' && __fushiTocFeatureEnabled()) {
+        addHeaderSlot('toc', buildTocButton());
+    }
 
     // 「高级制卡」入口（原「调整上下文」按钮）：点开宿主的**原生**对话框，为这一张卡选
     // 卡组 / 句子上下文 / 句子音频起止 / 图片方式 / 漫画裁切，确认后宿主经
@@ -14359,7 +14361,17 @@ function __fushiTocOf(block) {
     return toc;
 }
 
+// 查词弹窗目录 + 内容内搜索总开关（BUG-6244：暂时隐藏，避免首次打开遍历 DOM 建目录卡顿与滚动粘顶错位）。
+// 默认关闭；单测如需验证内部逻辑可显式置 window.__fushiTocFeatureEnabled = true。
+function __fushiTocFeatureEnabled() {
+    return window.__fushiTocFeatureEnabled === true;
+}
+
 function __fushiTocBuildAll() {
+    if (!__fushiTocFeatureEnabled()) return [];
+    if (document && document.documentElement && document.documentElement.classList) {
+        document.documentElement.classList.add('fushi-toc-enabled');
+    }
     const blocks = __fushiTocBlocks();
     for (const b of blocks) __fushiTocOf(b);
     return blocks;
@@ -14406,6 +14418,10 @@ function __fushiTocLoadSentence(generation) {
 const FUSHI_TOC_IDLE_BUDGET_MS = 8;
 
 function __fushiTocSchedule() {
+    if (!__fushiTocFeatureEnabled()) return;
+    if (document && document.documentElement && document.documentElement.classList) {
+        document.documentElement.classList.add('fushi-toc-enabled');
+    }
     const generation = window._renderGeneration;
     if (!__fushiTocState || __fushiTocState.generation !== generation) {
         __fushiTocState = { generation, sentence: '', sentenceRequested: false };
@@ -15025,6 +15041,7 @@ function __fushiTocOpenAllMenu(anchor) {
 
 // 宿主顶栏按钮 / 词条头 ☰ / 弹窗动作 toc（默认 T、手柄 Select）：开关总目录。
 window.fushiPopupToggleToc = function (anchor) {
+    if (!__fushiTocFeatureEnabled()) return false;
     if (__fushiTocMenu && __fushiTocMenu.kind === 'all') { __fushiTocCloseMenu(); return true; }
     let a = anchor || null;
     if (!a) {
@@ -15973,7 +15990,10 @@ function __fushiFindClose(opts) {
     if (!(opts && opts.silent)) __fushiTocRefreshMinimap();
 }
 
-window.fushiPopupOpenFind = function () { return __fushiFindOpen({ kind: 'all' }); };
+window.fushiPopupOpenFind = function () {
+    if (!__fushiTocFeatureEnabled()) return false;
+    return __fushiFindOpen({ kind: 'all' });
+};
 
 // 弹窗动作执行体（fushiPopupRunAction）的前置挂钩：目录菜单开着时上 / 下一个词条的键
 // （手柄十字键）改为在菜单里移动；搜索条开着且有命中时跳上 / 下一处命中。没接返回 undefined。
