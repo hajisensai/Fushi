@@ -47,10 +47,14 @@ import 'package:fushi_engine/sync/downloads/download_ops.dart';
 import 'package:fushi_engine/sync/downloads/host_download_host.dart'
     show HostDownloadHost;
 import 'package:fushi_server/src/admin/admin_config_write.dart';
+import 'package:fushi_server/src/admin/admin_dictionaries.dart'
+    show buildServerDictionaryBrowseOps;
 import 'package:fushi_server/src/admin/admin_endpoints.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/admin/admin_tasks.dart';
 import 'package:fushi_server/src/admin/admin_wire.dart';
+import 'package:fushi_server/src/dictionary_host.dart'
+    show ServerDictionaryHost;
 import 'package:fushi_server/src/server_srs.dart';
 
 export 'package:fushi_server/src/admin/admin_endpoints.dart'
@@ -623,15 +627,20 @@ List<FushiOp> buildServerAdminOps(AdminInvoke Function() invoke) {
 /// 端点、互联 `/api/downloads`、`/api/jobs` 同一份 engine 实现，见 `download_ops.dart`、
 /// `host_job_ops.dart`），没有这项能力的宿主显式传 `() => null`（下载列表回
 /// `supported: false`，任务列表为空）——必填，漏传编不过，不会静默退成空能力。
+/// [dictionaries]：现取词典宿主，翻阅的两个只读操作（admin_dictionaries.dart 的
+/// [buildServerDictionaryBrowseOps]）一直在目录里；没有词典引擎传 `() => null`（调用回 409）。
 OpCatalog buildServerAdminOpCatalog(
   AdminInvoke Function() invoke, {
   required HostDownloadHost? Function() downloads,
   required HostJobManager? Function() jobs,
+  required ServerDictionaryHost? Function() dictionaries,
   ServerSrs? Function()? srs,
   HostSubscriptionHost? Function()? subscriptions,
 }) {
   final List<FushiOp> ops = <FushiOp>[
     ...buildServerAdminOps(invoke),
+    // 词典翻阅：与 admin 端点、app 同一份 engine 实现，进程内直接调。
+    ...buildServerDictionaryBrowseOps(dictionaries),
     // 下载与订阅：与 admin 端点、app、互联同一份 engine 实现，进程内直接调门面，不经
     // admin API 转一道。
     ...buildDownloadOps(
