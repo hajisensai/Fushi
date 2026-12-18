@@ -100,6 +100,18 @@ class FakeElement {
     this.disabled = false;
   }
 
+  // 照真 DOM：读 = 自身文字 + 子元素文字；写 = 换掉全部子节点（制卡方案按钮每次重画
+  // 「+名字」都先写 textContent 再挂名字块，BUG-6279）。
+  get textContent() {
+    return this._ownText + this.children.map((child) => child.textContent ?? '').join('');
+  }
+
+  set textContent(value) {
+    this.children = [];
+    this._extraNodes = [];
+    this._ownText = String(value);
+  }
+
   get innerHTML() {
     if (this.children.length === 0) {
       return this.textContent;

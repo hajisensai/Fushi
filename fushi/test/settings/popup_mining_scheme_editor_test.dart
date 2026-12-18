@@ -326,5 +326,70 @@ void main() {
       expect(saved!.cardType, isNull);
       expect(saved.toJson().containsKey('cardType'), isFalse);
     });
+    testWidgets('卡型开关字段归卡型下拉，不另列字段行；方案已给开关记了模板的照样列出并保留', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      Finder row(String name) =>
+          find.byKey(ValueKey<String>('popup-mining-scheme-field-row-$name'));
+
+      final PopupMiningScheme? Function() result = await _openEditor(
+        tester,
+        PopupMiningSchemeTarget.fromAnki(_cardTypeSettings),
+        const PopupMiningScheme(
+          id: 'old',
+          label: 'Old',
+          fieldTemplates: <String, String>{'IsClickCard': 'x'},
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      expect(row('Expression'), findsOneWidget);
+      expect(row('Sentence'), findsOneWidget);
+      expect(row('IsClickCard'), findsOneWidget);
+      for (final String hidden in <String>[
+        'IsSentenceCard',
+        'IsWordAndSentenceCard',
+        'IsAudioCard',
+      ]) {
+        expect(row(hidden), findsNothing, reason: hidden);
+      }
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('popup-mining-scheme-save')),
+      );
+      await tester.pumpAndSettle();
+      expect(result()!.fieldTemplates, <String, String>{'IsClickCard': 'x'});
+    });
+
+    testWidgets('Senren 式 camelCase 开关同样不列字段行', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      Finder row(String name) =>
+          find.byKey(ValueKey<String>('popup-mining-scheme-field-row-$name'));
+
+      await _openEditor(
+        tester,
+        PopupMiningSchemeTarget.fromAnki(_cardTypeSettings),
+        const PopupMiningScheme(
+          id: 'senren',
+          label: 'Senren',
+          noteTypeName: 'Senren',
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      expect(row('word'), findsOneWidget);
+      expect(row('sentence'), findsOneWidget);
+      expect(row('sentenceCard'), findsNothing);
+      expect(row('audioCard'), findsNothing);
+    });
   });
 }
