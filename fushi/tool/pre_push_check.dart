@@ -113,7 +113,9 @@ import 'test_flow/pre_push_batches.dart';
 import 'test_flow/pre_push_selection.dart';
 import 'test_flow/step_processes.dart';
 import 'test_flow/suite_load_stall.dart';
+import 'test_flow/suite_timings.dart' show kSuiteTimingsPath, readSuiteTimings;
 import 'test_flow/test_entry.dart';
+import 'test_flow/test_file_shards.dart' show TestFileShard;
 import 'tests_for_changes.dart'
     show
         RepoFs,
@@ -373,9 +375,17 @@ Future<void> main(List<String> args) async {
   _budget = _Budget(Duration(minutes: _intArg(args, '--max-minutes=', 90)));
   String? base;
   List<String>? explicitFiles;
+  TestFileShard? fileShard;
   for (int i = 0; i < args.length; i++) {
     final String a = args[i];
     if (a.startsWith('--base=')) base = a.substring('--base='.length);
+    if (a.startsWith('--file-shard=')) {
+      final String raw = a.substring('--file-shard='.length);
+      fileShard = TestFileShard.tryParse(raw);
+      if (fileShard == null) {
+        _fail('invalid --file-shard=$raw (expected <index>/<total>, 0-based)');
+      }
+    }
     if (a.startsWith('--files-from=')) {
       // One path per line; for change sets too long for a command line.
       explicitFiles = File(a.substring('--files-from='.length))
@@ -556,13 +566,20 @@ Future<void> main(List<String> args) async {
       );
     }
   }
-  final List<String> appTests = <String>{
+  final List<String> allAppTests = <String>{
     ...byScope.keys.where(testSources.containsKey),
     ...byPath.keys.where(testSources.containsKey),
     ...byHelper,
     ...byImport,
     ...byCiConfig,
   }.toList()..sort();
+  final List<String> appTests = fileShard == null
+      ? allAppTests
+      : shardAppTests(
+          allAppTests,
+          fileShard,
+          timings: readSuiteTimings(File('$root/fushi/$kSuiteTimingsPath')),
+        );
   final List<String> packages = appTestsOnly
       ? <String>[]
       : (changedTestablePackages(changed)
@@ -600,8 +617,9 @@ Future<void> main(List<String> args) async {
           : 'budget selection (--wide for everything)'}',
     )
     ..writeln(
-      '  app tests: ${appTests.length} = '
-      '${byScope.length} scan-scope + ${byPath.length} path-literal'
+      '  app tests: ${appTests.length}'
+      '${fileShard == null ? '' : ' (shard ${fileShard.index}/${fileShard.total} of ${allAppTests.length})'}'
+      ' = ${byScope.length} scan-scope + ${byPath.length} path-literal'
       ' + ${byHelper.length} via-helper'
       ' + ${byImport.length} import-impact'
       ' + ${byCiConfig.length} ci-config guards '

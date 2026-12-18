@@ -903,7 +903,14 @@ jobs:
             (needs.host-test-libs.result == 'success' ||
              (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true')))) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    # 高引用核心文件改动时受影响测试可达 600+ 文件，单机跑 35~45 分钟且易触发托管 runner 回收/OOM；
+    # 拆成 3 片按 suite_timings.json 均衡并行，把大 PR 墙钟时间压回 ~12 分钟。
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
+    name: affected-tests (${{ matrix.shard }}/${{ strategy.job-total }})
+    timeout-minutes: 60
     permissions:
       contents: read
       pull-requests: read
@@ -982,12 +989,12 @@ jobs:
       run: |
         set -euo pipefail
         gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed.txt"
-        dart run tool/pre_push_check.dart --gate=0 --skip-analyze --app-tests-only --hub-limit=1000000 --batch-size=400 --max-minutes=45 "--files-from=$RUNNER_TEMP/changed.txt"
+        dart run tool/pre_push_check.dart --gate=0 --skip-analyze --app-tests-only --hub-limit=1000000 --batch-size=400 --max-minutes=45 --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} "--files-from=$RUNNER_TEMP/changed.txt"
 
     # 快门时的 Flutter GPU 测试：开关、软件 Vulkan 与「只在相关改动时跑」的理由见 unit-tests 的
-    # 「Flutter GPU tests」一步与 plan 的 gpu 判定。
+    # 「Flutter GPU tests」一步与 plan 的 gpu 判定。只在第 0 片跑一次，避免各分片重复。
     - name: Flutter GPU tests (when GPU rendering changed)
-      if: ${{ !cancelled() && needs.plan.outputs.gpu == 'true' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
+      if: ${{ !cancelled() && matrix.shard == 0 && needs.plan.outputs.gpu == 'true' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' }}
       working-directory: fushi
       env:
         FUSHI_REQUIRE_FLUTTER_GPU: '1'
@@ -1004,7 +1011,7 @@ jobs:
         FUSHI_CI_EFFECT: none
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: affected-test-events
+        name: affected-test-events-${{ matrix.shard }}
         path: .codex-test/pre-push
         if-no-files-found: warn
         retention-days: 14
