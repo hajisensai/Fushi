@@ -17,6 +17,9 @@ import '../helpers/source_guard.dart';
 /// 省略号收尾（名字再长也不会把整排按钮挤出弹窗、也不会无提示地被裁）。新加一套设计层
 /// 忘了放开，这里就红。
 ///
+/// BUG-6278：整排头部按钮单行不折，弹窗比按钮组窄时最右的按钮被弹窗右缘裁掉；按钮组
+/// 必须能折行，任何设计层都不得改回 nowrap。
+///
 /// flutter test cwd 是 fushi 包根。
 void main() {
   const String headerSuffix = ' .header-buttons > .inline-action-button';
@@ -71,16 +74,59 @@ void main() {
     }
   });
 
-  test('基础层：方案按钮封顶宽度，超长名字用省略号收尾', () {
+  test('基础层：方案按钮封顶宽度，超长名字在名字块里用省略号收尾', () {
     final String body = ruleBody('.inline-action-button.mine-scheme-button');
     expect(declaration(body, 'max-width'), isNotNull);
-    expect(declaration(body, 'overflow'), 'hidden');
-    expect(declaration(body, 'text-overflow'), 'ellipsis');
+    // 名字块：弹性盒的匿名文字项不吃 text-overflow，省略号只能在名字自己的块里收。
+    final String label = ruleBody('.mine-scheme-button > .mine-scheme-label');
+    expect(declaration(label, 'min-width'), '0', reason: '弹性子项不设 0 就不肯缩');
+    expect(declaration(label, 'overflow'), 'hidden');
+    expect(declaration(label, 'text-overflow'), 'ellipsis');
+    expect(declaration(label, 'white-space'), 'nowrap');
     expect(
-      declaration(body, 'display'),
-      'inline-block',
-      reason: 'text-overflow 不作用于弹性盒的匿名文字项，必须是块级盒',
+      declaration(label, 'line-height'),
+      'normal',
+      reason: '裁剪盒沿用按钮的 line-height:1 会切掉 g / p / y 的下伸部',
     );
+  });
+
+  test('方案按钮不另换盒型、不靠固定行高居中（墨水屏描边会压矮内容区裁字）', () {
+    // 所有以方案按钮为目标的规则（含各设计层）。按钮仍是 .inline-action-button 的
+    // inline-flex 居中盒；固定 px 行高 + 定高 + 描边 = 字的上下沿被裁（BUG-6278 审计）。
+    final RegExp rule = RegExp(
+      r'(?:^|\})\s*([^{}]*\.mine-scheme-button(?![-\w])[^{}]*)\{([^}]*)\}',
+    );
+    final List<String> offenders = <String>[
+      for (final RegExpMatch m in rule.allMatches(css))
+        if (!m.group(1)!.contains('.mine-scheme-label') &&
+            (declaration(m.group(2)!, 'display') != null ||
+                (declaration(m.group(2)!, 'line-height') ?? '1') != '1'))
+          m.group(1)!.trim(),
+    ];
+    expect(offenders, isEmpty);
+  });
+
+  test('头部按钮组能折行，任何设计层都不改回单行（BUG-6278）', () {
+    final String base = ruleBody('.header-buttons');
+    expect(declaration(base, 'flex-wrap'), 'wrap');
+    expect(declaration(base, 'max-width'), '100%', reason: '组宽封顶为词头行宽才会折');
+    expect(declaration(base, 'justify-content'), 'flex-end', reason: '折行后仍右对齐');
+    final RegExp layer = RegExp(
+      r'(?:^|\})\s*([^{}]*\.header-buttons\s*)\{([^}]*)\}',
+    );
+    for (final RegExpMatch m in layer.allMatches(css)) {
+      final String body = m.group(2)!;
+      expect(
+        declaration(body, 'flex-wrap') ?? 'wrap',
+        'wrap',
+        reason: '`${m.group(1)!.trim()}` 把按钮组改回了单行',
+      );
+      expect(
+        declaration(body, 'max-width') ?? '100%',
+        '100%',
+        reason: '`${m.group(1)!.trim()}` 改了按钮组的宽度上限',
+      );
+    }
   });
 
   test('M3E：药丸静息圆角是真实像素，排在按压规则之前，按下时半径不钳成 0（同 BUG-3308）', () {

@@ -597,6 +597,13 @@
     align-items: center;
     flex-shrink: 0;
     margin-left: auto;
+    /* BUG-6278：按钮组整组换到词头下一行后仍可能比弹窗宽（窄弹窗、多颗「+名字」方案按钮、
+       「⋯」就地展开），单行不折 = 最右的按钮被弹窗右缘裁掉。组宽封顶为词头行宽，放不下的
+       按钮折到下一行、仍右对齐；三套设计系统都不得再写 nowrap（守卫
+       popup_mine_scheme_button_width_guard_test）。 */
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 100%;
     /* TODO-846: 顶部按钮间距加大（宽不够时自动缩小）。间距单一来源走 flex gap，
        不再让 .mine-button / .sentence-context-picker 各自 margin-left 叠加导致不均匀。 */
     gap: clamp(6px, 2.2vw, 12px);
@@ -698,15 +705,22 @@
 /* BUG-6275：「+名字」是文字按钮，宽度跟着名字走，封顶 10em，再长就省略号收尾（完整名字在
    提示与 aria-label 里）。三套设计系统的头部规则都把 .inline-action-button 画成定宽图标
    按钮，所以每一层都要给方案按钮单独放开宽度（M3E 见 `html.fushi-m3e … .mine-scheme-button`，
-   Apple 见 `html.fushi-apple … .mine-scheme-button`）。省略号只在块级盒里生效（弹性盒的
-   匿名文字项不吃 text-overflow），所以换成 inline-block，行高等于内容高来垂直居中。 */
+   Apple 见 `html.fushi-apple … .mine-scheme-button`）。按钮本身仍是与其余头部按钮同款的
+   inline-flex 居中盒（不靠固定行高居中——墨水屏的 1px 描边会把内容区压矮、裁掉字的上下沿）；
+   省略号在名字自己的块里收（弹性盒的匿名文字项不吃 text-overflow），名字块由
+   __fushiPaintMineGlyph 画成 `.mine-scheme-label`。 */
 .inline-action-button.mine-scheme-button {
-    display: inline-block;
     max-width: 10em;
+}
+
+.mine-scheme-button > .mine-scheme-label {
+    min-width: 0;
+    /* 裁剪盒不能沿用按钮的 line-height:1：1em 行盒装不下 g / p / y 的下伸部，
+       overflow:hidden 会把它们切掉（同 BUG-5611）。 */
+    line-height: normal;
     overflow: hidden;
     text-overflow: ellipsis;
-    line-height: 32px;
-    text-align: center;
+    white-space: nowrap;
 }
 
 /* 方案按钮各自的制卡态（与「+」同一套 setMineState）：已制卡 ✓ / 已加入队列褪成无底色的
@@ -2745,7 +2759,9 @@
    焦点环 = 强调色半透明 3px 环（macOS 键盘焦点环），落在圆外缘。
    根选择器见下方「Apple 设计系统视觉层」段头。 */
 :where(#entries-container).fushi-apple:not(.eink) .header-buttons {
-    gap: 0;
+    /* 列间 0：44pt 命中区已自带间距。折行（BUG-6278）时行间补回 12px——按钮用
+       margin-block:-6px 把 44pt 命中区压成 32pt 行高，行间不留空两行命中区就会叠在一起。 */
+    gap: 12px 0;
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .ctx-adjust-button,
@@ -3422,7 +3438,6 @@
     border-radius: calc(var(--fushi-m3e-action-size) / 2);
     font-size: var(--md-sys-typescale-label-large-size);
     font-weight: 500;
-    line-height: var(--fushi-m3e-action-size);
 }
 
 :where(#entries-container).fushi-m3e .header-buttons > .audio-button,
