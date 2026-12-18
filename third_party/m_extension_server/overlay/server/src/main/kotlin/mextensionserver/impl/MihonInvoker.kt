@@ -32,6 +32,7 @@ import mextensionserver.model.EpisodeData
 import mextensionserver.model.JAnime
 import mextensionserver.model.JChapter
 import mextensionserver.model.JFilterList
+import mextensionserver.model.JGroupFilter
 import mextensionserver.model.JManga
 import mextensionserver.model.JPage
 import mextensionserver.model.MangaData
@@ -95,9 +96,7 @@ object MihonInvoker {
         loadedSources: List<Any>,
         data: DataBody,
     ): Any {
-        if (loadedSources.isEmpty()) {
-            throw IllegalArgumentException("No sources found in extension")
-        }
+        require(loadedSources.isNotEmpty()) { "No sources found in extension" }
         val requestedSourceId =
             bridgeContext(data)["sourceId"]?.toString()
                 ?: return loadedSources.first()
@@ -236,9 +235,7 @@ object MihonInvoker {
         source: Source,
         mangaData: MangaData?,
     ): JManga {
-        if (mangaData == null) {
-            throw IllegalArgumentException("mangaData is required for getDetailsManga")
-        }
+        requireNotNull(mangaData) { "mangaData is required for getDetailsManga" }
 
         return runBlocking {
             val originalManga = mangaData.toSManga(source)
@@ -263,12 +260,8 @@ object MihonInvoker {
         source: Source,
         mangaData: MangaData?,
     ): String {
-        if (mangaData == null) {
-            throw IllegalArgumentException("mangaData is required for getMangaUrl")
-        }
-        if (source !is HttpSource) {
-            throw IllegalArgumentException("Source must be HttpSource for getMangaUrl")
-        }
+        requireNotNull(mangaData) { "mangaData is required for getMangaUrl" }
+        require(source is HttpSource) { "Source must be HttpSource for getMangaUrl" }
         return source.getMangaUrl(mangaData.toSManga(source))
     }
 
@@ -276,9 +269,7 @@ object MihonInvoker {
         source: Source,
         mangaData: MangaData?,
     ): List<JChapter> {
-        if (mangaData == null) {
-            throw IllegalArgumentException("mangaData is required for getChapterList")
-        }
+        requireNotNull(mangaData) { "mangaData is required for getChapterList" }
 
         return runBlocking {
             val chapters =
@@ -298,12 +289,8 @@ object MihonInvoker {
         source: Source,
         chapterData: ChapterData?,
     ): String {
-        if (chapterData == null) {
-            throw IllegalArgumentException("chapterData is required for getChapterUrl")
-        }
-        if (source !is HttpSource) {
-            throw IllegalArgumentException("Source must be HttpSource for getChapterUrl")
-        }
+        requireNotNull(chapterData) { "chapterData is required for getChapterUrl" }
+        require(source is HttpSource) { "Source must be HttpSource for getChapterUrl" }
         return source.getChapterUrl(chapterData.toSChapter(source))
     }
 
@@ -311,9 +298,7 @@ object MihonInvoker {
         source: Source,
         chapterData: ChapterData?,
     ): List<JPage> {
-        if (chapterData == null) {
-            throw IllegalArgumentException("chapterData is required for getPageList")
-        }
+        requireNotNull(chapterData) { "chapterData is required for getPageList" }
 
         return runBlocking {
             val pages = source.getPageList(chapterData.toSChapter(source))
@@ -409,13 +394,9 @@ object MihonInvoker {
         source: AnimeCatalogueSource,
         animeData: AnimeData?,
     ): JAnime {
-        if (animeData == null) {
-            throw IllegalArgumentException("animeData is required for getDetailsAnime")
-        }
+        requireNotNull(animeData) { "animeData is required for getDetailsAnime" }
 
-        if (source !is AnimeHttpSource) {
-            throw IllegalArgumentException("Source must be AnimeHttpSource for getDetailsAnime")
-        }
+        require(source is AnimeHttpSource) { "Source must be AnimeHttpSource for getDetailsAnime" }
 
         return runBlocking {
             // A details result is an update, not an entry: identity and every field the
@@ -430,12 +411,8 @@ object MihonInvoker {
         source: AnimeCatalogueSource,
         animeData: AnimeData?,
     ): String {
-        if (animeData == null) {
-            throw IllegalArgumentException("animeData is required for getAnimeUrl")
-        }
-        if (source !is AnimeHttpSource) {
-            throw IllegalArgumentException("Source must be AnimeHttpSource for getAnimeUrl")
-        }
+        requireNotNull(animeData) { "animeData is required for getAnimeUrl" }
+        require(source is AnimeHttpSource) { "Source must be AnimeHttpSource for getAnimeUrl" }
         return source.getAnimeUrl(animeData.toSAnime(source))
     }
 
@@ -443,13 +420,9 @@ object MihonInvoker {
         source: AnimeCatalogueSource,
         animeData: AnimeData?,
     ): List<SEpisode> {
-        if (animeData == null) {
-            throw IllegalArgumentException("animeData is required for getEpisodeList")
-        }
+        requireNotNull(animeData) { "animeData is required for getEpisodeList" }
 
-        if (source !is AnimeHttpSource) {
-            throw IllegalArgumentException("Source must be AnimeHttpSource for getEpisodeList")
-        }
+        require(source is AnimeHttpSource) { "Source must be AnimeHttpSource for getEpisodeList" }
 
         return runBlocking {
             val episodes = source.getEpisodeList(animeData.toSAnime(source))
@@ -461,12 +434,8 @@ object MihonInvoker {
         source: AnimeCatalogueSource,
         episodeData: EpisodeData?,
     ): String {
-        if (episodeData == null) {
-            throw IllegalArgumentException("episodeData is required for getEpisodeUrl")
-        }
-        if (source !is AnimeHttpSource) {
-            throw IllegalArgumentException("Source must be AnimeHttpSource for getEpisodeUrl")
-        }
+        requireNotNull(episodeData) { "episodeData is required for getEpisodeUrl" }
+        require(source is AnimeHttpSource) { "Source must be AnimeHttpSource for getEpisodeUrl" }
         return source.getEpisodeUrl(episodeData.toSEpisode(source))
     }
 
@@ -474,13 +443,9 @@ object MihonInvoker {
         source: AnimeCatalogueSource,
         episodeData: EpisodeData?,
     ): List<Video> {
-        if (episodeData == null) {
-            throw IllegalArgumentException("episodeData is required for getVideoList")
-        }
+        requireNotNull(episodeData) { "episodeData is required for getVideoList" }
 
-        if (source !is AnimeHttpSource) {
-            throw IllegalArgumentException("Source must be AnimeHttpSource for getVideoList")
-        }
+        require(source is AnimeHttpSource) { "Source must be AnimeHttpSource for getVideoList" }
 
         return runBlocking {
             val videos = source.getVideoList(episodeData.toSEpisode(source))
@@ -727,185 +692,109 @@ object MihonInvoker {
         snapshot.commit()
     }
 
+    // The host sends filter values back as JFilterList entries matched by name. Manga and
+    // anime filters are two parallel type hierarchies, so each has its own dispatcher, but
+    // every value is read through the same JFilterList / JGroupFilter accessors below: the two
+    // dispatchers once drifted apart (a grouped anime text filter was set to its own name).
+
     private fun convertFilterList(
         originalFilters: FilterList,
         jFilters: List<JFilterList>,
-    ): FilterList {
-        // Apply the filter values from jFilters to the original filters
-        val convertedFilters =
-            originalFilters.map { filter ->
-                when (filter) {
-                    is Filter.Select<*> -> {
-                        val jFilter = jFilters.find { it.name == filter.name }
-                        if (jFilter != null) {
-                            val state = jFilter.stateInt
-                            if (state != null) {
-                                filter.state = state
-                            }
-                        }
-                        filter
-                    }
-                    is Filter.CheckBox -> {
-                        val jFilter = jFilters.find { it.name == filter.name }
-                        if (jFilter != null &&
-                            jFilter.stateList != null &&
-                            jFilter.stateList.isNotEmpty() &&
-                            jFilter.stateList[0].stateBoolean is Boolean
-                        ) {
-                            filter.state = jFilter.stateList[0].stateBoolean as Boolean
-                        }
-                        filter
-                    }
-                    is Filter.TriState -> {
-                        val jFilter = jFilters.find { it.name == filter.name }
-                        if (jFilter != null && jFilter.stateInt is Int) {
-                            filter.state = jFilter.stateInt
-                        }
-                        filter
-                    }
-                    is Filter.Text -> {
-                        val jFilter = jFilters.find { it.name == filter.name }
-                        if (jFilter != null && jFilter.stateString is String) {
-                            filter.state = jFilter.stateString
-                        }
-                        filter
-                    }
-                    is Filter.Group<*> -> {
-                        val groupFilter = filter as Filter.Group<Filter<*>>
-                        val jGroup = jFilters.find { it.name == groupFilter.name }
-                        if (jGroup != null) {
-                            val subJFilters = jGroup.stateList
-                            for (state in groupFilter.state) {
-                                val jSubFilter = subJFilters?.find { it.name == state.name }
-                                val dataGroup = jSubFilter
-                                if (dataGroup == null) {
-                                    continue
-                                }
-                                if (state is Filter.CheckBox) {
-                                    val checkBox = state
-                                    checkBox.state = dataGroup.stateBoolean ?: false
-                                }
-                                if (state is Filter.TriState) {
-                                    val checkBox = state
-                                    checkBox.state = dataGroup.stateInt ?: 0
-                                }
-                                if (state is Filter.Select<*>) {
-                                    val select = state
-                                    select.state = dataGroup.stateInt ?: 0
-                                }
-                                if (state is Filter.Text) {
-                                    val text = state
-                                    text.state = dataGroup.stateString ?: ""
-                                }
-                            }
-                        }
-                        filter
-                    }
-                    is Filter.Sort -> {
-                        val jSort = jFilters.find { it.name == filter.name }
-                        if (jSort != null) {
-                            val dataSort = jSort.stateSort
-                            if (dataSort != null && dataSort.index != null && dataSort.ascending != null) {
-                                filter.state = Filter.Sort.Selection(dataSort.index, dataSort.ascending)
-                            }
-                        }
-                        filter
-                    }
-                    else -> filter
+    ): FilterList =
+        originalFilters.onEach { filter ->
+            jFilters.named(filter.name)?.let { value -> applyMangaFilter(filter, value) }
+        }
+
+    private fun applyMangaFilter(
+        filter: Filter<*>,
+        value: JFilterList,
+    ) {
+        when (filter) {
+            is Filter.Select<*> -> value.stateInt?.let { filter.state = it }
+            is Filter.CheckBox -> value.checkBoxState()?.let { filter.state = it }
+            is Filter.TriState -> value.stateInt?.let { filter.state = it }
+            is Filter.Text -> value.stateString?.let { filter.state = it }
+            is Filter.Sort ->
+                value.sortState()?.let { (index, ascending) -> filter.state = Filter.Sort.Selection(index, ascending) }
+            is Filter.Group<*> ->
+                filter.state.filterIsInstance<Filter<*>>().forEach { child ->
+                    value.child(child.name)?.let { childValue -> applyMangaGroupChild(child, childValue) }
                 }
-            }
-        return FilterList(convertedFilters)
+            else -> Unit
+        }
+    }
+
+    private fun applyMangaGroupChild(
+        child: Filter<*>,
+        value: JGroupFilter,
+    ) {
+        when (child) {
+            is Filter.CheckBox -> child.state = value.booleanState()
+            is Filter.TriState -> child.state = value.intState()
+            is Filter.Select<*> -> child.state = value.intState()
+            is Filter.Text -> child.state = value.textState()
+            else -> Unit
+        }
     }
 
     private fun convertAnimeFilterList(
         originalFilters: AnimeFilterList,
         jFilters: List<JFilterList>,
-    ): AnimeFilterList {
-        // Apply the filter values from jFilters to the original filters
-        val convertedFilters =
-            originalFilters.map { filter ->
-                when (filter) {
-                    is AnimeFilter.Select<*> -> {
-                        val jFilter = jFilters.find { it.name == filter.name }
-                        if (jFilter != null) {
-                            val state = jFilter.stateInt as? Int
-                            if (state != null) {
-                                filter.state = state
-                            }
-                        }
-                        filter
-                    }
-                    is AnimeFilter.CheckBox -> {
-                        val jFilter = jFilters.find { it.name == filter.name }
-                        if (jFilter != null &&
-                            jFilter.stateList != null &&
-                            jFilter.stateList.isNotEmpty() &&
-                            jFilter.stateList[0].stateBoolean is Boolean
-                        ) {
-                            filter.state = jFilter.stateList[0].stateBoolean as Boolean
-                        }
-                        filter
-                    }
-                    is AnimeFilter.TriState -> {
-                        val jFilter = jFilters.find { it.name == filter.name }
-                        if (jFilter != null && jFilter.stateInt is Int) {
-                            filter.state = jFilter.stateInt as Int
-                        }
-                        filter
-                    }
-                    is AnimeFilter.Text -> {
-                        val jFilter = jFilters.find { it.name == filter.name }
-                        if (jFilter != null && jFilter.stateString is String) {
-                            filter.state = jFilter.stateString
-                        }
-                        filter
-                    }
-                    is AnimeFilter.Group<*> -> {
-                        val groupFilter = filter as AnimeFilter.Group<AnimeFilter<*>>
-                        val jGroup = jFilters.find { it.name == groupFilter.name }
-                        if (jGroup != null) {
-                            val subJFilters = jGroup.stateList
-                            for (state in groupFilter.state) {
-                                val jSubFilter = subJFilters?.find { it.name == state.name }
-                                val dataGroup = jSubFilter
-                                if (dataGroup == null) {
-                                    continue
-                                }
-                                if (state is AnimeFilter.CheckBox) {
-                                    val checkBox = state
-                                    checkBox.state = dataGroup.stateBoolean ?: false
-                                }
-                                if (state is AnimeFilter.TriState) {
-                                    val checkBox = state
-                                    checkBox.state = dataGroup.stateInt ?: 0
-                                }
-                                if (state is AnimeFilter.Select<*>) {
-                                    val select = state
-                                    select.state = dataGroup.stateInt ?: 0
-                                }
-                                if (state is AnimeFilter.Text) {
-                                    val text = state
-                                    text.state = dataGroup.name ?: ""
-                                }
-                            }
-                        }
-                        filter
-                    }
-                    is AnimeFilter.Sort -> {
-                        val jSort = jFilters.find { it.name == filter.name }
-                        if (jSort != null) {
-                            val dataSort = jSort.stateSort
-                            if (dataSort != null && dataSort.index != null && dataSort.ascending != null) {
-                                filter.state =
-                                    AnimeFilter.Sort
-                                        .Selection(dataSort.index, dataSort.ascending)
-                            }
-                        }
-                        filter
-                    }
-                    else -> filter
+    ): AnimeFilterList =
+        originalFilters.onEach { filter ->
+            jFilters.named(filter.name)?.let { value -> applyAnimeFilter(filter, value) }
+        }
+
+    private fun applyAnimeFilter(
+        filter: AnimeFilter<*>,
+        value: JFilterList,
+    ) {
+        when (filter) {
+            is AnimeFilter.Select<*> -> value.stateInt?.let { filter.state = it }
+            is AnimeFilter.CheckBox -> value.checkBoxState()?.let { filter.state = it }
+            is AnimeFilter.TriState -> value.stateInt?.let { filter.state = it }
+            is AnimeFilter.Text -> value.stateString?.let { filter.state = it }
+            is AnimeFilter.Sort ->
+                value.sortState()?.let { (index, ascending) -> filter.state = AnimeFilter.Sort.Selection(index, ascending) }
+            is AnimeFilter.Group<*> ->
+                filter.state.filterIsInstance<AnimeFilter<*>>().forEach { child ->
+                    value.child(child.name)?.let { childValue -> applyAnimeGroupChild(child, childValue) }
                 }
-            }
-        return AnimeFilterList(convertedFilters)
+            else -> Unit
+        }
     }
+
+    private fun applyAnimeGroupChild(
+        child: AnimeFilter<*>,
+        value: JGroupFilter,
+    ) {
+        when (child) {
+            is AnimeFilter.CheckBox -> child.state = value.booleanState()
+            is AnimeFilter.TriState -> child.state = value.intState()
+            is AnimeFilter.Select<*> -> child.state = value.intState()
+            is AnimeFilter.Text -> child.state = value.textState()
+            else -> Unit
+        }
+    }
+
+    private fun List<JFilterList>.named(name: String): JFilterList? = find { it.name == name }
+
+    private fun JFilterList.child(name: String): JGroupFilter? = stateList?.find { it.name == name }
+
+    /** A top-level check box carries its value as the first list entry. */
+    private fun JFilterList.checkBoxState(): Boolean? = stateList?.firstOrNull()?.stateBoolean
+
+    private fun JFilterList.sortState(): Pair<Int, Boolean>? {
+        val sort = stateSort ?: return null
+        val index = sort.index ?: return null
+        val ascending = sort.ascending ?: return null
+        return index to ascending
+    }
+
+    // A group child the host sent without a value is reset, as before.
+    private fun JGroupFilter.booleanState(): Boolean = stateBoolean ?: false
+
+    private fun JGroupFilter.intState(): Int = stateInt ?: 0
+
+    private fun JGroupFilter.textState(): String = stateString ?: ""
 }

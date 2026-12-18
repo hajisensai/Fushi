@@ -14,17 +14,17 @@ keiyoushi 在 2026-12-15 把全部扩展迁到新的 `keiyoushi.source` 内核�
 
 ### 修法
 
-- 桌面 sidecar overlay 换上 Mihon `2e4a8e036c` 的 `SManga` / `SMangaImpl` / `SChapter` / `SChapterImpl` / `Page` / `SMangaUpdate` / `Source` / `ResolvableSource` / `HttpSource.musicRequest`，并保留宿主自己的旧成员（`Page.number`、状态回调等），做成并集。
+- 桌面 sidecar overlay 换上 Mihon `2e4a8e036c` 的 `SManga` / `SMangaImpl` / `SChapter` / `SChapterImpl` / `Page` / `SMangaUpdate` / `ResolvableSource`，并保留宿主自己的旧成员（`Page.number`、状态回调等），做成并集。1.7 的 `Source.language` 与 `HttpSource.musicRequest` 不抄：扩展只覆写、从不经宿主调用（1731 个 APK 逐个核过），Fushi 自己也不读。
 - `MihonInvoker` 从构建补丁移进 overlay：`manga()` / `chapters()` 回调式更新；页号按列表位置而不是 `Page.index`（1.7 的页不再带 index，读它会抛）；`MihonImageProxy.register` 收 `position`。
 - `MihonMetadataCache` 改成存整份快照：1.7 不过线的字段（genres 列表、contentRating、trackers、章节 number / scanlators 等）在无状态桥上来回不丢；旧 wire 字段被改过时不回填过期的派生值。
 - 详情增量合并抽成两端共用的 `HostDetailsMerge.kt`（Android 构建拷入），漫画与视频各一个，非 wire 字段按「增量有值才覆盖」合并。
 - 同类问题（按类修）：视频一侧同样丢字段。Android 的视频详情合并只抄 9 个 wire 字段，把 lib 17 的 `memo`、lib 16 的 `background_url` / `fetch_type` / `season_number` 丢了，接着拉集数的源拿到的是空 memo；桌面视频一侧完全无状态，这些字段与集数的 `fillermark` / `summary` / `preview_url` / `memo` 每次调用都是空的。现在两端共用视频合并，`MihonMetadataCache` 也存视频与集数快照；桌面的 wire → 模型转换收进唯一的 `WireEntries.kt`（取流路径 `DalvikHandler.loadEpisodeVideos` 以前自己另抄一份，补不回缓存）。
 - `AppInfo`：两端 `getSupportedImageMimeTypes` 共用 `HostReaderImageFormats`（与 Dart 阅读器能解的格式对齐守卫），新增 `getMaxContentRating() = Adults`（Fushi 无分级过滤）。
 - Android：Mihon pin 升到 `2e4a8e036cf08228d837c6276b45acd22b894ea3`，`MihonChannelHandler` 用回调式更新与按位置的页号。
-- 新工具 `tool/mihon/extract_extension_abi_refs.py`：只读 dex / class 表，从 APK 或宿主 jar 抽出 `eu/kanade/tachiyomi/*` 引用，生成 `manga-extension-abi-refs.txt`（1731 个 keiyoushi APK ∪ develop 宿主 jar 的公开成员，旧扩展的链接面不丢）。
+- 新工具 `tool/mihon/extract_extension_abi_refs.py`：只读 dex / class 表，从 APK 或宿主 jar 抽出 `eu/kanade/tachiyomi/*` 的类与成员引用，生成 `manga-extension-abi-refs.txt`（1731 个 keiyoushi APK ∪ develop 宿主 jar 的公开类与成员，旧扩展的链接面不丢）。类引用（父类、实现的接口、强转目标）与「经扩展自己的类调到的继承成员」也算：缺了同样让扩展加载失败。单测 `extract_extension_abi_refs_test.py` 由 `ci-config-gate.yml` 跑。
 
 ### 验证
 
-- sidecar `:server:test`：30 个测试类 / 139 例全绿；修复前的 develop jar 上 `MangaExtensionAbiTest` 报缺 35 项。
+- sidecar `:server:test`：31 个测试类 / 142 例全绿；修复前的 develop jar 上 `MangaExtensionAbiTest` 报缺 35 项。
 - 新运行时 e2e：Rawkuma（热门 24 / 搜索 1 / 111 章 / 16 页 / JPEG）、MangaDex（JPEG）、WeebCentral（PNG）、AsuraScans（WebP）全通；SoraRaw 越过崩溃，停在 Cloudflare 验证。
 - Android 构建本机未跑（内存余量不够），交 PR CI。

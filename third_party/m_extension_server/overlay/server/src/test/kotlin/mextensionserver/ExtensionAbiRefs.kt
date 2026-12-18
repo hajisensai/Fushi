@@ -12,7 +12,11 @@ import java.lang.reflect.Method
  * `NoClassDefFoundError` the first time an extension calls it. Source-level compatibility
  * proves nothing, so every line is looked up with its exact JVM descriptor.
  *
- * Line format: `M L<owner>;-><name><descriptor>` or `F L<owner>;-><name>:<type>`.
+ * Line format: `C L<class>;` (the class must exist: a missing superclass, interface or cast
+ * target fails the whole extension class), `M L<owner>;-><name><descriptor>` or
+ * `F L<owner>;-><name>:<type>`. A member reference
+ * an extension makes through its own class names that class's nearest host ancestors,
+ * `L<a>;|L<b>;->...`; it resolves when any of them provides the member.
  */
 object ExtensionAbiRefs {
     private val loader: ClassLoader = ExtensionAbiRefs::class.java.classLoader
@@ -31,8 +35,17 @@ object ExtensionAbiRefs {
     private fun resolves(line: String): Boolean {
         val kind = line.substringBefore(' ')
         val ref = line.substringAfter(' ')
-        val owner = classFor(ref.substringBefore("->")) ?: return false
+        if (kind == "C") return classFor(ref) != null
         val member = ref.substringAfter("->")
+        return ref.substringBefore("->").split('|').any { owner -> resolves(kind, owner, member) }
+    }
+
+    private fun resolves(
+        kind: String,
+        ownerDescriptor: String,
+        member: String,
+    ): Boolean {
+        val owner = classFor(ownerDescriptor) ?: return false
         return when (kind) {
             "F" -> {
                 val name = member.substringBefore(':')

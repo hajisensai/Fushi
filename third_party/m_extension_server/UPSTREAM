@@ -167,19 +167,24 @@ from Mihon's `source-api` at the commit above (Apache-2.0):
   model/SMangaUpdate.kt the 1.7 callback form (`manga()` / `chapters()` /
                         `related`) plus the 1.6 value constructor and the
                         hidden `getManga()SManga` / `getChapters()List` getters.
-  Source.kt             + `language`.
   ResolvableSource.kt   new interface (an extension implementing an interface
                         the host lacks does not load at all).
-  online/HttpSource.kt  + `musicRequest(page)`.
   AppInfo.kt            + getSupportedImageMimeTypes (lib 1.5, from
                         impl/HostReaderImageFormats.kt, shared with the Android
                         host) and getMaxContentRating (Adults: Fushi has no
                         content-rating preference).
+Mihon's 1.7 `Source.language` and `HttpSource.musicRequest(page)` are not
+copied: extensions override them but never call them on the host (checked
+against all 1731 APKs below, overrides and their coroutine call-backs
+included), and Fushi itself reads neither, so the upstream Source.kt /
+HttpSource.kt stay as vendored.
 Nothing of the 1.4 / 1.6 surface is removed. MangaExtensionAbiTest resolves
-every member that all 1731 keiyoushi APKs of 2026-12-15..17 reference plus every
-public / protected member of the 1.6 host built from develop
-(src/test/resources/manga-extension-abi-refs.txt, written by
-tool/mihon/extract_extension_abi_refs.py from dex / class-file tables only).
+every class and member that all 1731 keiyoushi APKs of 2026-12-15..17
+reference, members reached through an extension's own classes included, plus
+every public class and public / protected member of the 1.6 host built from
+develop (src/test/resources/manga-extension-abi-refs.txt, written by
+tool/mihon/extract_extension_abi_refs.py from dex / class-file tables only;
+tool/mihon/extract_extension_abi_refs_test.py, run by ci-config-gate.yml).
 The Android host compiles Mihon's source-api at the same commit
 (fushi/android/app/build.gradle `mihonSourceApiCommit`);
 fushi/test/media/manga/mihon_desktop_host_abi_parity_test.dart keeps the two
