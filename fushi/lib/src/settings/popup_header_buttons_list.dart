@@ -57,8 +57,9 @@ class PopupHeaderButtonsList extends StatefulWidget {
   /// 排布落库后通知宿主重建（设置页的 `SettingsContext.refresh`）。
   final VoidCallback onChanged;
 
-  /// 按当前「卡落进哪」读制卡方案编辑器的落点（Anki / 本机复习）。
-  final Future<PopupMiningSchemeTarget> Function() loadSchemeTarget;
+  /// 按当前「卡落进哪」读制卡方案编辑器的落点（Anki / 本机复习）。null = 落点读不出来、调用方已经提示过
+  /// 原因（复习库在换代途中，BUG-6276），不开编辑器。
+  final Future<PopupMiningSchemeTarget?> Function() loadSchemeTarget;
 
   @override
   State<PopupHeaderButtonsList> createState() => _PopupHeaderButtonsListState();
@@ -169,8 +170,8 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
   }
 
   Future<void> _editScheme(PopupMiningScheme? existing) async {
-    final PopupMiningSchemeTarget target = await widget.loadSchemeTarget();
-    if (!mounted) return;
+    final PopupMiningSchemeTarget? target = await widget.loadSchemeTarget();
+    if (target == null || !mounted) return;
     final PopupMiningScheme? edited = await showPopupMiningSchemeEditor(
       context: context,
       existing: existing,
