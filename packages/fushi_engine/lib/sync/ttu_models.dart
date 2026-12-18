@@ -58,6 +58,8 @@ class TtuStatistics {
     required this.lastReadingSpeed,
     required this.maxReadingSpeed,
     required this.lastStatisticModified,
+    this.completedBook,
+    this.completedData,
   });
 
   final String title;
@@ -69,6 +71,15 @@ class TtuStatistics {
   final int lastReadingSpeed;
   final int maxReadingSpeed;
   final int lastStatisticModified;
+
+  /// ッツ 在「读完」那天的记录上打 `completedBook: 1`，并在 [completedData] 里存
+  /// 全书汇总（`charactersRead` / `readingTime` / 各种速度 / `finishDate`…）。两项
+  /// 原样读进、原样写回：本类是三方 wire 契约，丢掉它们等于替 ッツ 抹掉「读完」。
+  final int? completedBook;
+  final Map<String, dynamic>? completedData;
+
+  /// 这条记录标记了全书读完。
+  bool get marksBookCompleted => (completedBook ?? 0) > 0;
 
   // HBK-AUDIT-142: required string fields use `as String?` with an empty
   // fallback. This format is shared three-way with ッツ/Hoshi cloud APIs; a
@@ -87,6 +98,10 @@ class TtuStatistics {
     maxReadingSpeed: (json['maxReadingSpeed'] as num?)?.toInt() ?? 0,
     lastStatisticModified:
         (json['lastStatisticModified'] as num?)?.toInt() ?? 0,
+    completedBook: (json['completedBook'] as num?)?.toInt(),
+    completedData: json['completedData'] is Map
+        ? Map<String, dynamic>.from(json['completedData'] as Map)
+        : null,
   );
 
   Map<String, dynamic> toJson() => {
@@ -99,6 +114,8 @@ class TtuStatistics {
     'lastReadingSpeed': lastReadingSpeed,
     'maxReadingSpeed': maxReadingSpeed,
     'lastStatisticModified': lastStatisticModified,
+    if (completedBook != null) 'completedBook': completedBook,
+    if (completedData != null) 'completedData': completedData,
   };
 
   static List<TtuStatistics> decodeList(String source) =>
