@@ -548,8 +548,11 @@ class ExternalReaderImportService {
     }
 
     final List<StudySegmentsCompanion> rows = <StudySegmentsCompanion>[];
-    int sessions = 0;
-    int days = 0;
+    // 每个会话 / 每天的段；报告只数真正写进库的（重复导入同一份数据时为 0）。
+    final List<List<StudySegmentsCompanion>> sessionPieces =
+        <List<StudySegmentsCompanion>>[];
+    final List<List<StudySegmentsCompanion>> dayPieces =
+        <List<StudySegmentsCompanion>>[];
     for (final ExternalReaderSession session in book.sessions) {
       final String dateKey = target.calendar.dateKeyOf(
         DateTime.fromMillisecondsSinceEpoch(session.startedAt),
@@ -563,7 +566,7 @@ class ExternalReaderImportService {
         target,
       );
       if (pieces.isEmpty) continue;
-      sessions++;
+      sessionPieces.add(pieces);
       rows.addAll(pieces);
     }
     for (final TtuStatistics record in book.dailyRecords) {
@@ -579,7 +582,7 @@ class ExternalReaderImportService {
         nowMs: nowMs,
       );
       if (pieces.isEmpty) continue;
-      days++;
+      dayPieces.add(pieces);
       rows.addAll(pieces);
     }
 
@@ -594,12 +597,16 @@ class ExternalReaderImportService {
         writable.add(row);
       }
     }
-    if (writable.isNotEmpty) {
-      await db.upsertStudySegmentsIfNewer(writable);
-    }
+    final Set<String> landed = writable.isEmpty
+        ? const <String>{}
+        : await db.upsertStudySegmentsIfNewer(writable);
+    bool wrote(List<StudySegmentsCompanion> pieces) =>
+        pieces.any((StudySegmentsCompanion r) => landed.contains(r.uid.value));
+    final int sessions = sessionPieces.where(wrote).length;
+    final int days = dayPieces.where(wrote).length;
     report.sessionsImported += sessions;
     report.daysImported += days;
-    report.segmentsWritten += writable.length;
+    report.segmentsWritten += landed.length;
     report.segmentsSuppressedByDeletion += suppressed;
     studyDiag(
       'import',
