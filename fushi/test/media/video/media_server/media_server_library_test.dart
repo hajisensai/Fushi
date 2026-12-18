@@ -3,7 +3,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/library_finish_marks.dart';
@@ -25,6 +27,7 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.da
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/strm_file.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/updates/update_feed_port.dart';
@@ -37,6 +40,92 @@ import '../../../pages/media_server/fake_media_server_browser.dart';
 /// 剧集带上剧名合集归属（与 Jellyfin / Plex 实现同口径），否则收养无从验证。
 class _CollectionBrowser extends FakeMediaServerBrowser {
   _CollectionBrowser() : super(serverId: 'jellyfin:http://srv|u1');
+
+  int coverFetchCalls = 0;
+
+  @override
+  String? coverUrl(
+    MediaServerItem item, {
+    int maxWidth = kMediaServerCoverMaxWidth,
+    MediaServerImageKind kind = MediaServerImageKind.primary,
+  }) => item.hasCover && kind == MediaServerImageKind.primary
+      ? 'http://srv/Items/${item.id}/Images/Primary?maxWidth=$maxWidth&api_key=SECRET'
+      : null;
+
+  @override
+  Future<Uint8List> fetchRemoteCover(String coverUrl) async {
+    coverFetchCalls++;
+    // 合法的最小 1x1 PNG（通过 writeCoverBytesAtomically 的可解码图片门禁）。
+    return Uint8List.fromList(const <int>[
+      0x89,
+      0x50,
+      0x4E,
+      0x47,
+      0x0D,
+      0x0A,
+      0x1A,
+      0x0A,
+      0x00,
+      0x00,
+      0x00,
+      0x0D,
+      0x49,
+      0x48,
+      0x44,
+      0x52,
+      0x00,
+      0x00,
+      0x00,
+      0x01,
+      0x00,
+      0x00,
+      0x00,
+      0x01,
+      0x08,
+      0x06,
+      0x00,
+      0x00,
+      0x00,
+      0x1F,
+      0x15,
+      0xC4,
+      0x89,
+      0x00,
+      0x00,
+      0x00,
+      0x0A,
+      0x49,
+      0x44,
+      0x41,
+      0x54,
+      0x78,
+      0x9C,
+      0x63,
+      0x00,
+      0x01,
+      0x00,
+      0x00,
+      0x05,
+      0x00,
+      0x01,
+      0x0D,
+      0x0A,
+      0x2D,
+      0xB4,
+      0x00,
+      0x00,
+      0x00,
+      0x00,
+      0x49,
+      0x45,
+      0x4E,
+      0x44,
+      0xAE,
+      0x42,
+      0x60,
+      0x82,
+    ]);
+  }
 
   @override
   RemoteVideoInfo toRemoteVideoInfo(MediaServerItem item) => RemoteVideoInfo(
@@ -104,6 +193,8 @@ MediaServerItem _unnumbered(String id, int? season) => MediaServerItem(
 );
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('VF5D4O_Tyx：缺号的集不占 0 号槽', () {
     test('缺集号排在本季有号的集之后、下一季之前；缺季号排在所有季之后', () {
       int slot(MediaServerItem item) =>
@@ -580,6 +671,183 @@ void main() {
       0,
     );
     expect(await repository.getByBookUid('e1'), isNotNull);
+  });
+
+  group('BUG-6245：服务器重建索引换 id 对账与封面自愈', () {
+    test('剧集分集被服务器换 id 后对账不留重复行，迁移进度/标签/播放设置/自定义合集，'
+        '且不把换 id 的老集当新集刷通知', () async {
+      await library.addToLibrary(browser, series);
+      final VideoProgressStore progress = VideoProgressStore.of(database);
+      await progress.setWatched(
+        <String>['e1'],
+        watched: true,
+        at: 1700000100000,
+      );
+      await progress.putPosition(
+        const VideoProgressKey('e2'),
+        positionMs: 397938,
+        at: 1700000200000,
+      );
+      await progress.preserveDuration(const VideoProgressKey('e2'), 3200000);
+      await VideoPlaybackSettingsStore(
+        database,
+      ).stampAudioTrack('e2', 'jpn-2', atMs: 1700000200000);
+      final int tagId = await database.getOrCreateTagByName('scifi');
+      await database.addTagToVideoBook('e2', tagId);
+      final int customColId = await database.createMediaCollection('Favorites');
+      await database.addToCollection(
+        customColId,
+        MediaKind.video,
+        'e2',
+        userIntent: true,
+      );
+
+      // 服务器重建索引：S01E01 / S01E02 换成新 id，S02E01 保留，同时新出 S02E02。
+      browser.episodes['show|'] = <MediaServerItem>[
+        _episode('e1_new', 1, 1),
+        _episode('e2_new', 1, 2),
+        _episode('e3', 2, 1),
+        _episode('e4', 2, 2),
+      ];
+      final _RecordingPublisher feed = _RecordingPublisher();
+      expect(
+        await runVideoLibraryUpdateProbe(
+          database: database,
+          feed: feed,
+          loadMediaServers: () async => <MediaServerConfig>[
+            _FakeConfig(browser),
+          ],
+        ),
+        1,
+        reason: '换 id 的 2 集不是新剧集，只有真正新出的 e4 计入新增',
+      );
+      expect(await repository.getByBookUid('e1'), isNull);
+      expect(await repository.getByBookUid('e2'), isNull);
+      expect((await library.statusOf(browser, series)).online, <String>{
+        'e1_new',
+        'e2_new',
+        'e3',
+        'e4',
+      });
+      final MediaCollectionRow collection = (await database
+          .getMediaCollectionByNaturalKey('The Show', 'playlist'))!;
+      expect(
+        (await database.getCollectionItems(
+          collection.id,
+        )).map((MediaCollectionItemRow i) => i.entryKey).toList(),
+        <String>['e1_new', 'e2_new', 'e3', 'e4'],
+      );
+
+      // 进度、看完标记、片长、播放设置、标签、自定义合集全跟着迁到新行。
+      final VideoBookRow e1New = (await repository.getByBookUid('e1_new'))!;
+      expect(
+        e1New.completedAt,
+        DateTime.fromMillisecondsSinceEpoch(1700000100000),
+      );
+      final VideoProgress e2NewProgress = await progress.read(
+        const VideoProgressKey('e2_new'),
+      );
+      expect(e2NewProgress.positionMs, 397938);
+      expect(e2NewProgress.durationMs, 3200000);
+      expect(
+        (await VideoPlaybackSettingsStore(
+          database,
+        ).row('e2_new'))?.audioTrackId,
+        'jpn-2',
+      );
+      expect(
+        (await database.getTagsForVideoBook('e2_new')).map((t) => t.name),
+        <String>['scifi'],
+      );
+      expect(
+        (await database.getCollectionItems(
+          customColId,
+        )).map((MediaCollectionItemRow i) => i.entryKey),
+        <String>['e2_new'],
+      );
+
+      // 更新中心只发真正新出的 e4。
+      expect(feed.drafts, hasLength(1));
+      final Map<String, Object?> detail =
+          jsonDecode(feed.drafts.single.detailJson!) as Map<String, Object?>;
+      expect(detail['bookUid'], 'e4');
+    });
+
+    test('整部剧全部集同时换 id 且合集已改名时合集不被删空；零新集刷新也能自愈缺失的'
+        '各集与改名合集封面', () async {
+      const MediaServerItem seriesWithCover = MediaServerItem(
+        id: 'show',
+        name: 'The Show',
+        type: MediaServerItemType.series,
+        hasCover: true,
+      );
+      browser.details['show'] = seriesWithCover;
+      await library.addToLibrary(browser, seriesWithCover);
+
+      final MediaCollectionRow origCol = (await database
+          .getMediaCollectionByNaturalKey('The Show', 'playlist'))!;
+      // 模拟用户把剧名合集改名，并清空各集与合集封面（同跨设备同步落下的状态）。
+      await (database.update(
+        database.mediaCollections,
+      )..where((t) => t.id.equals(origCol.id))).write(
+        const MediaCollectionsCompanion(
+          name: Value<String>('My Renamed Show'),
+          coverPath: Value<StoredPath?>(null),
+        ),
+      );
+      for (final String uid in <String>['e1', 'e2', 'e3']) {
+        await repository.clearCover(uid);
+      }
+
+      // 零新集刷新：按别名找到改名后的合集，把各集与合集封面一并补齐，且不重建旧名合集。
+      expect(await library.addMissing(browser, seriesWithCover), isEmpty);
+      expect(
+        await database.getMediaCollectionByNaturalKey('The Show', 'playlist'),
+        isNull,
+        reason: '后台刷新不得给已改名的剧合集再另建一个同名旧合集',
+      );
+      final MediaCollectionRow healedCol = (await database
+          .getMediaCollectionById(origCol.id))!;
+      expect(healedCol.name, 'My Renamed Show');
+      expect(
+        File(rootRegistry.resolve(healedCol.coverPath!)).existsSync(),
+        isTrue,
+      );
+      for (final String uid in <String>['e1', 'e2', 'e3']) {
+        final VideoBookRow row = (await repository.getByBookUid(uid))!;
+        expect(File(rootRegistry.resolve(row.coverPath!)).existsSync(), isTrue);
+      }
+
+      // 整部剧全部 3 集同时换 id：改名后的合集保持原 id 与原名，成员换成新 3 集。
+      browser.episodes['show|'] = <MediaServerItem>[
+        _episode('n1', 1, 1),
+        _episode('n2', 1, 2),
+        _episode('n3', 2, 1),
+      ];
+      expect(await library.addMissing(browser, seriesWithCover), isEmpty);
+      final MediaCollectionRow survived = (await database
+          .getMediaCollectionById(origCol.id))!;
+      expect(survived.name, 'My Renamed Show');
+      expect(
+        (await database.getCollectionItems(
+          origCol.id,
+        )).map((MediaCollectionItemRow i) => i.entryKey).toList(),
+        <String>['n1', 'n2', 'n3'],
+      );
+    });
+
+    test('服务器分页重复返回同一条目 id 时去重不出错', () async {
+      browser.episodes['show|'] = <MediaServerItem>[
+        _episode('e1', 1, 1),
+        _episode('e1', 1, 1),
+        _episode('e2', 1, 2),
+      ];
+      expect(await library.addToLibrary(browser, series), 2);
+      expect((await library.statusOf(browser, series)).online, <String>{
+        'e1',
+        'e2',
+      });
+    });
   });
 }
 

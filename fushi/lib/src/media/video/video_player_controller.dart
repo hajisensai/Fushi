@@ -787,6 +787,14 @@ class VideoPlayerController extends ChangeNotifier
   /// 章节读取和进度条章节刻度都依赖这个信号，而不是 open() 返回后的时间猜测。
   StreamSubscription<Duration>? _durationReadySub;
 
+  /// 慢网络流起播延迟恢复订阅（BUG-6246）：[_waitUntilSeekable] 超时后仍为 duration == 0
+  /// 时保留 `start` 与在途恢复守护，待首个非零 duration 到来再复位 `start` 并复核对齐。
+  StreamSubscription<Duration>? _deferredRestoreSub;
+
+  /// 当前复用的 libmpv 实例上是否仍有未复位的全局 `start` 选项（BUG-6246）。
+  /// 慢流在 duration 到位前被换集（新集从头起播）时，靠它确保新 open 前一定清掉旧 `start`。
+  bool _mpvStartOptionArmed = false;
+
   /// 最近一次显式 seek 的目标（毫秒，只进 EOF 诊断日志，见 [_logEndOfFile]）。
   SeekTargetMs? _lastSeekTargetForDiag;
 
@@ -3832,6 +3840,8 @@ class VideoPlayerController extends ChangeNotifier
     bufferingIndicatorVisible.value = false;
     await _durationReadySub?.cancel();
     _durationReadySub = null;
+    await _deferredRestoreSub?.cancel();
+    _deferredRestoreSub = null;
     _playableEndCorrection?.dispose();
     _playableEndCorrection = null;
     _lastSeekTargetForDiag = null;
@@ -4024,8 +4034,14 @@ class VideoPlayerController extends ChangeNotifier
     _setDiscLoadStage('disc-prepare');
     await _prepareDiscMenu(player, loadToken);
     if (!_isCurrentLoad(player, loadToken)) return;
+    if (_mpvStartOptionArmed && (openBlurayMenu || preloadStartMs <= 0)) {
+      await clearMpvStartPosition(player);
+      _mpvStartOptionArmed = false;
+      if (!_isCurrentLoad(player, loadToken)) return;
+    }
     final bool startArmed =
         !openBlurayMenu && await applyMpvStartPosition(player, preloadStartMs);
+    if (startArmed) _mpvStartOptionArmed = true;
     if (!_isCurrentLoad(player, loadToken)) return; // start 下发后换片/销毁。
 
     // 装载 mpv Lua 脚本（开关开启时页面传入目录全集）。幂等：同一 Player 内已装载
@@ -4281,43 +4297,111 @@ class VideoPlayerController extends ChangeNotifier
     // 恢复期间的写入守护保留：它挡的是「seek 未落地期间用过渡期小值覆盖真实进度」，
     // 与本次修复正交。守护就是 [_seekTracker] 里那条 [SeekKind.restore] 在途记录：
     // 下面的对齐 seek 落地（或被拒）即解除（BUG-179）。
-    int resolvedStartMs = preloadStartMs;
-    if (resolvedStartMs > 0) {
-      await _waitUntilSeekable(player);
-      if (!_isCurrentLoad(player, loadToken)) return; // 等待期间换片：放弃这次恢复
-      resolvedStartMs = resolveVideoStart(
+    //
+    // BUG-6246：慢网络流（如 Emby / 反代 302）打开超过 [_waitUntilSeekable] 的 5 秒
+    // 上限时，`player.state.duration` 仍为 0，说明 libmpv 尚未完成 loadfile 消费 `start`。
+    // 此时绝不能提前 [clearMpvStartPosition]（会把 `start` 清回 none 让流打开后从 00:00
+    // 起播），也不能在无文件态下发 `player.seek`（被 libmpv 拒绝后 [SeekTracker] 按
+    // failed 解除 `_restoreInFlight`，几秒后 00:05 就会把真实断点覆盖）。保持 `start`
+    // 与预登记的 [restoreSeek] 生效，待 `player.stream.duration` 首次报出 > 0 再收尾。
+    bool restoreSettled = false;
+    Future<void> settleRestore(int durationMs) async {
+      if (restoreSettled || !_isCurrentLoad(player, loadToken)) return;
+      restoreSettled = true;
+      final int resolvedStartMs = resolveVideoStart(
         intent: startIntent,
         savedPositionMs: requestedStartMs,
-        durationMs: player.state.duration.inMilliseconds,
+        durationMs: durationMs,
         mode: resumeMode,
       );
+      // `start` 是全局选项，会影响该 Player 后续每一次 loadfile（换集 / 画质切档复用同一
+      // 实例）。此刻 duration > 0 说明本次定位已由 open 消费掉，立即复位，绝不让下一集
+      // 继承上一集的起播秒数。
+      if (startArmed) {
+        await clearMpvStartPosition(player);
+        _mpvStartOptionArmed = false;
+        if (!_isCurrentLoad(player, loadToken)) return; // 复位后换片/销毁。
+      }
+      // 等待慢流打开期间用户若已手动 seek，新 seek 已顶替预登记的 [restoreSeek]，
+      // 不再补发恢复 seek 把用户拉回旧断点。
+      if (restoreSeek != null &&
+          !identical(_seekTracker.inFlight, restoreSeek)) {
+        return;
+      }
+      // 恢复 seek 同样是一次在途 seek（BUG-2731 后续）：目标换成按真实 duration 复核后的
+      // 起点（near-end 翻转时就是 0），顶替 open 之前预登记的那条（那条没有对应命令，
+      // 任何后端事件都收不了它），由后端的落地事件收场。不发新的 [latestSeekIssue]
+      // ——那是「用户 / 页面发出的 seek」，重开本身已让自适应画质 reset。
+      if (resolvedStartMs > 0 || startArmed) {
+        // - resolvedStartMs > 0：startArmed 时 mpv 已停在断点，这次 seek 是幂等对齐；非
+        //   libmpv 回退路径则靠它完成恢复。
+        // - 0 且 startArmed：near-end 复核翻转（open 前按断点设了 start，真实 duration 显示
+        //   已快看完），mpv 此刻停在断点，必须显式拉回 0，否则用户看到的是「从结尾几秒开始」。
+        restoreSeek = _beginTrackedSeek(SeekKind.restore, resolvedStartMs);
+        await _awaitSeekDispatch(
+          restoreSeek,
+          player.seek(Duration(milliseconds: resolvedStartMs)),
+        );
+        if (!_isCurrentLoad(player, loadToken)) return; // seek 后换片/销毁。
+      } else {
+        // 从头起播、也没设过 start：没有要等的 seek。
+        if (restoreSeek case final SeekRequest active) {
+          _seekTracker.abandon(active);
+        }
+      }
+      _syncCueForPosition(resolvedStartMs, persistPosition: false);
     }
-    // `start` 是全局选项，会影响该 Player 后续每一次 loadfile（换集 / 画质切档复用同一
-    // 实例）。本次定位已由 open 消费掉，立即复位，绝不让下一集继承上一集的起播秒数。
-    if (startArmed) {
-      await clearMpvStartPosition(player);
-      if (!_isCurrentLoad(player, loadToken)) return; // 复位后换片/销毁。
-    }
-    // 恢复 seek 同样是一次在途 seek（BUG-2731 后续）：目标换成按真实 duration 复核后的
-    // 起点（near-end 翻转时就是 0），顶替 open 之前预登记的那条（那条没有对应命令，
-    // 任何后端事件都收不了它），由后端的落地事件收场。不发新的 [latestSeekIssue]
-    // ——那是「用户 / 页面发出的 seek」，重开本身已让自适应画质 reset。
-    if (resolvedStartMs > 0 || startArmed) {
-      // - resolvedStartMs > 0：startArmed 时 mpv 已停在断点，这次 seek 是幂等对齐；非
-      //   libmpv 回退路径则靠它完成恢复。
-      // - 0 且 startArmed：near-end 复核翻转（open 前按断点设了 start，真实 duration 显示
-      //   已快看完），mpv 此刻停在断点，必须显式拉回 0，否则用户看到的是「从结尾几秒开始」。
-      restoreSeek = _beginTrackedSeek(SeekKind.restore, resolvedStartMs);
-      await _awaitSeekDispatch(
-        restoreSeek,
-        player.seek(Duration(milliseconds: resolvedStartMs)),
-      );
-      if (!_isCurrentLoad(player, loadToken)) return; // seek 后换片/销毁。
+
+    if (preloadStartMs > 0) {
+      await _waitUntilSeekable(player);
+      if (!_isCurrentLoad(player, loadToken)) return; // 等待期间换片：放弃这次恢复
+      final int readyDurationMs = player.state.duration.inMilliseconds;
+      if (readyDurationMs > 0) {
+        await settleRestore(readyDurationMs);
+        if (!_isCurrentLoad(player, loadToken)) return;
+      } else {
+        // 慢流仍在打开：保留 `start` 与在途的 `restoreSeek` 守护，待 duration 就绪再收尾。
+        _syncCueForPosition(preloadStartMs, persistPosition: false);
+        _deferredRestoreSub = player.stream.duration.listen((
+          Duration duration,
+        ) {
+          if (!_isCurrentLoad(player, loadToken)) return;
+          if (duration <= Duration.zero) return;
+          final StreamSubscription<Duration>? sub = _deferredRestoreSub;
+          _deferredRestoreSub = null;
+          unawaited(sub?.cancel());
+          unawaited(
+            settleRestore(duration.inMilliseconds).catchError((
+              Object error,
+              StackTrace stack,
+            ) {
+              if (_isCurrentLoad(player, loadToken)) {
+                ErrorLogService.instance.log(
+                  'VideoPlayerController.deferredRestore',
+                  error,
+                  stack,
+                );
+              }
+            }),
+          );
+        });
+        // 广播流不重放订阅前刚到的值：订阅后再复核一次快照，杜绝微窗口丢信号。
+        final int lateDurationMs = player.state.duration.inMilliseconds;
+        if (lateDurationMs > 0) {
+          final StreamSubscription<Duration>? sub = _deferredRestoreSub;
+          _deferredRestoreSub = null;
+          await sub?.cancel();
+          await settleRestore(lateDurationMs);
+          if (!_isCurrentLoad(player, loadToken)) return;
+        }
+      }
     } else {
       // 从头起播、也没设过 start：没有要等的 seek。
-      if (restoreSeek != null) _seekTracker.abandon(restoreSeek);
+      if (restoreSeek case final SeekRequest active) {
+        _seekTracker.abandon(active);
+      }
+      _syncCueForPosition(0, persistPosition: false);
     }
-    _syncCueForPosition(resolvedStartMs, persistPosition: false);
 
     _attachPlaybackStreams(player, loadToken);
 
@@ -5765,6 +5849,18 @@ class VideoPlayerController extends ChangeNotifier
     final String? bookUid = _bookUid;
     if (bookUid == null || !mediaOpened || _restoreInFlight) return null;
     return bookUid;
+  }
+
+  /// 此刻能可靠落库 / 上报远端的播放位置（毫秒）：媒体尚未打开或恢复 seek 仍在途时为
+  /// null，与 [_positionWriteTarget] 同一判据，避免退出 / 换集 / 暂停上报把加载前的 0
+  /// 写进本机进度或报给媒体服务器抹掉断点（BUG-6246）。
+  int? get persistablePositionMs {
+    if (isBlurayNavigationSession) {
+      if (!discTitleReady || _discState == null) return null;
+      return (_discState!.positionSeconds * 1000).round();
+    }
+    if (_positionWriteTarget == null) return null;
+    return positionMs;
   }
 
   /// 经 [onPositionWrite] 写一次 [posMs]，并把整秒节流的基准挪到它。
@@ -7410,6 +7506,9 @@ class VideoPlayerController extends ChangeNotifier
     _positionSub = null;
     unawaited(_durationReadySub?.cancel());
     _durationReadySub = null;
+    unawaited(_deferredRestoreSub?.cancel());
+    _deferredRestoreSub = null;
+    _mpvStartOptionArmed = false;
     _playableEndCorrection?.dispose();
     _playableEndCorrection = null;
     unawaited(_audioDeviceSub?.cancel());

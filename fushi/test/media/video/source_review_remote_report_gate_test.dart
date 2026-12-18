@@ -147,6 +147,15 @@ void main() {
     expect(client.calls, <String>['stop ep5 64000']);
   });
 
+  test('BUG-6246：媒体未就绪（positionMs == null）停止时只摘会话停转码、绝不发 Stopped(0)', () async {
+    final _DetachingClient client = _DetachingClient();
+    final SourceReviewRemoteReportGate gate = SourceReviewRemoteReportGate(
+      isReview: () => false,
+    );
+    expect(await gate.stop(client, 'ep5', null), isFalse);
+    expect(client.calls, <String>['detach ep5']);
+  });
+
   test('非回看时负位置钳到 0', () async {
     final _RecordingClient client = _RecordingClient();
     final SourceReviewRemoteReportGate gate = SourceReviewRemoteReportGate(

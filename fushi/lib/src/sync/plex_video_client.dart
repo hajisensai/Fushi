@@ -773,8 +773,15 @@ class PlexVideoClient
       MediaServerImageKind.backdrop,
     ),
     workLogoItemId: mediaServerWorkImageItemId(item, MediaServerImageKind.logo),
+    completedAt: item.played && item.lastPlayedAtMs > 0
+        ? item.lastPlayedAtMs
+        : null,
     positionMs: item.positionMs,
-    positionUpdatedAtMs: item.lastPlayedAtMs,
+    positionUpdatedAtMs: mediaServerResumePositionUpdatedAtMs(
+      positionMs: item.positionMs,
+      played: item.played,
+      lastPlayedAtMs: item.lastPlayedAtMs,
+    ),
     collection: mediaServerCollectionOf(item),
   );
 
@@ -1008,7 +1015,14 @@ class PlexVideoClient
     HostEpisodeIndex episodeIndex = HostEpisodeIndex.single,
   }) async {
     final PlexMetadata m = await api.metadata(id);
-    return (positionMs: m.viewOffsetMs, updatedAtMs: m.lastViewedAtMs);
+    return (
+      positionMs: m.viewOffsetMs,
+      updatedAtMs: mediaServerResumePositionUpdatedAtMs(
+        positionMs: m.viewOffsetMs,
+        played: m.viewCount > 0,
+        lastPlayedAtMs: m.lastViewedAtMs,
+      ),
+    );
   }
 
   int _lastReportAtMs = 0;

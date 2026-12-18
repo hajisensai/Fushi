@@ -163,13 +163,17 @@ class VideoEpisodeState {
   bool youtubeVariantsResolved = false;
 }
 
-/// 远端一条流的收尾动作（页面提供：怎么上报停止、怎么释放服务端资源）。
+/// 远端一条流的收尾动作（页面提供：怎么上报停止、只摘会话停转码、释放服务端资源）。
 abstract interface class RemotePlaybackTeardown {
   /// 同步释放 [playback] 在服务端占的资源（不等结果，BUG-4461）。
   void release(RemotePlaybackInstance playback);
 
   /// 上报 [playback] 已停在 [positionMs]。
   Future<void> reportStopped(RemotePlaybackInstance playback, int positionMs);
+
+  /// 只摘下 [playback] 的服务端会话 / 转码，不上报停止位置（媒体尚未打开或恢复尚未
+  /// 落地时调用，避免把 0 报给服务器抹掉断点，BUG-6246）。
+  Future<void> detach(RemotePlaybackInstance playback);
 }
 
 /// 远端的一条流（一次向来源协商出来的播放）。属于开出它的那一程
@@ -278,11 +282,20 @@ final class VideoEpisodeSession {
     await _slot._teardown.reportStopped(remote, positionMs);
   }
 
-  /// 这一程收尾，顺序固定：同步释放流 → 用**这一程的身份**落断点（[flush]）→ 上报停止。
+  /// 只摘下这一程的服务端会话 / 转码、不上报停止位置（每条流与 [reportRemoteStopped]
+  /// 共享认领闸，绝不既摘又报或重复发，BUG-6246）。
+  Future<void> detachRemote() async {
+    final RemotePlaybackInstance? remote = _remote;
+    if (remote == null || !remote.claimStopReport()) return;
+    await _slot._teardown.detach(remote);
+  }
+
+  /// 这一程收尾，顺序固定：同步释放流 → 用**这一程的身份**落断点（[flush]）→ 上报停止
+  /// （没有可信位置时改为只摘会话停转码，不报 0）。
   ///
   /// 身份与位置在调用的这一刻同步定下，返回的 future 不必等（退出 / 换集不等落库，
-  /// BUG-2119），晚跑完也写不到别的集上。[positionMs] 为 null（没有播放器位置）时
-  /// 只释放流、照样跑 [flush]。
+  /// BUG-2119），晚跑完也写不到别的集上。[positionMs] 为 null（没有可信播放器位置）时
+  /// 释放流、照样跑 [flush]、只摘会话不上报停止位置。
   Future<void> close({
     required int? positionMs,
     Future<void> Function(EpisodeIdentity identity, int? positionMs)? flush,
@@ -293,7 +306,11 @@ final class VideoEpisodeSession {
       try {
         await flush?.call(closing, positionMs);
       } finally {
-        if (positionMs != null) await reportRemoteStopped(positionMs);
+        if (positionMs != null) {
+          await reportRemoteStopped(positionMs);
+        } else {
+          await detachRemote();
+        }
       }
     }();
   }

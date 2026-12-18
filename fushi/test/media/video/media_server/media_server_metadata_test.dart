@@ -350,4 +350,101 @@ void main() {
     });
     expect(imagesDir.listSync(), isEmpty);
   });
+
+  group('BUG-6245 / BUG-6246：分集绑定优先级、改名合集资料与重看进度保护', () {
+    test('显式 episodeOverrides 优先于按文件名解析的同季集行，不被字母序更小的行抢走绑定与剧照', () async {
+      await library.addToLibrary(browser, _series);
+      final MediaCollectionRow collection = await showCollection();
+
+      // 往合集里塞入一条字母序早于 e1 的同 S01E01 杂项行（不在服务器当前清单里）。
+      await database.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: '000_stale_ep1',
+          title: 'Fangs of Fortune S01E01 Episode 1',
+          videoPath: rootRegistry.toStored('/local/Fangs.S01E01.mkv'),
+          importedAt: const Value<int?>(1),
+        ),
+      );
+      await database.addToCollection(
+        collection.id,
+        MediaKind.video,
+        '000_stale_ep1',
+        userIntent: false,
+      );
+
+      await library.addMissing(browser, _series);
+      final VideoMetadataWorkRow work = (await database
+          .resolveVideoMetadataWorkForCollection(collection.id))!;
+      final VideoMetadataSeasonRow season =
+          (await database.getVideoMetadataSeasons(work.id)).single;
+      final List<VideoMetadataEpisodeRow> episodes = await database
+          .getVideoMetadataEpisodes(season.id);
+      final VideoMetadataEpisodeRow ep1 = episodes.firstWhere(
+        (VideoMetadataEpisodeRow e) => e.episodeNumber == 1,
+      );
+      expect(
+        ep1.bookUid,
+        'e1',
+        reason: '服务器显式 episodeOverrides 必须优先于仅靠文件名解析的 000_stale_ep1',
+      );
+    });
+
+    test('改名后的剧名合集仍能按别名同步服务器资料', () async {
+      await library.addToLibrary(browser, _series);
+      final MediaCollectionRow collection = await showCollection();
+      await (database.update(database.mediaCollections)
+            ..where((t) => t.id.equals(collection.id)))
+          .write(const MediaCollectionsCompanion(name: Value<String>('自定义剧名')));
+
+      await library.addMissing(
+        browser,
+        const MediaServerItem(
+          id: 'show',
+          name: 'Fangs of Fortune',
+          type: MediaServerItemType.series,
+          overview: 'Renamed collection still syncs',
+        ),
+      );
+      final VideoMetadataWorkRow work = (await database
+          .resolveVideoMetadataWorkForCollection(collection.id))!;
+      expect(work.overview, 'Renamed collection still syncs');
+    });
+
+    test('importMediaServerProgress：已看剧集重看时不被服务器的 0 归零，且采纳服务器重看断点', () async {
+      await library.addToLibrary(browser, _series);
+      final VideoProgressStore store = VideoProgressStore.of(database);
+      // e1 早已标过已看（1700000000000），用户在本机重看到 834876ms。
+      await store.putPosition(
+        const VideoProgressKey('e1'),
+        positionMs: 834876,
+        at: 1700001000000,
+      );
+
+      // 服务器因停播低于 MinResumePct 把断点清成 0、但刷新了 LastPlayedDate（更晚）：
+      // 本机已看条目的重看断点不得被归零。
+      browser.episodes['show|'] = <MediaServerItem>[
+        _episode('e1', 1, 1, played: true, lastPlayedAtMs: 1700002000000),
+        _episode('e2', 1, 2, positionMs: 600000, lastPlayedAtMs: 1700000500000),
+        _episode('e3', 1, 3),
+      ];
+      await library.addMissing(browser, _series);
+      expect((await repository.getByBookUid('e1'))!.lastPositionMs, 834876);
+
+      // 服务器自身带有更新的重看非零断点：正常采纳。
+      browser.episodes['show|'] = <MediaServerItem>[
+        _episode(
+          'e1',
+          1,
+          1,
+          played: true,
+          positionMs: 1200000,
+          lastPlayedAtMs: 1700003000000,
+        ),
+        _episode('e2', 1, 2, positionMs: 600000, lastPlayedAtMs: 1700000500000),
+        _episode('e3', 1, 3),
+      ];
+      await library.addMissing(browser, _series);
+      expect((await repository.getByBookUid('e1'))!.lastPositionMs, 1200000);
+    });
+  });
 }

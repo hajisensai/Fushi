@@ -459,6 +459,19 @@ class VideoProgressStore {
     return true;
   });
 
+  /// 记录 [key] 的已知片长（毫秒，只补不覆盖已有片长）：同集换身份迁移用。
+  Future<void> preserveDuration(VideoProgressKey key, int durationMs) {
+    if (durationMs <= 0) return Future<void>.value();
+    return _db.transaction(() async {
+      final VideoProgressRow? held = await _row(key);
+      if (held?.durationMs != null && held!.durationMs! > 0) return;
+      await _upsert(
+        key,
+        VideoProgressRecordsCompanion(durationMs: Value<int?>(durationMs)),
+      );
+    });
+  }
+
   /// 本机另一条进度（同一视频换了行：重复行合并）按断点 LWW 并进 [key]：[source] 的
   /// 断点胜出（严格较新；平局取较大位置）就连同它的播放时刻一起落——那是本机自己的
   /// 观看历史，播放时刻原样带过来，不拿戳冒充。

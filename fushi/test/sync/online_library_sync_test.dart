@@ -18,7 +18,13 @@ import 'package:fushi/src/media/manga/library/online_manga_shelf_row.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
+import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
+import 'package:fushi/src/media/video/media_server/media_server_library.dart'
+    show MediaServerBookSpec;
 import 'package:fushi/src/media/video/online/anime_source_library.dart';
+import 'package:fushi_engine/media/video/media_server_video_path.dart';
+import 'package:fushi_engine/sync/fushi_library_host_service.dart'
+    show RemoteVideoInfo;
 import 'package:fushi/src/models/preference_keys.dart'
     show kOnlineLibraryLedgerPrefKey;
 import 'package:fushi/src/profile/profile_keys.dart';
@@ -693,6 +699,79 @@ void main() {
         await hostDb.getEpubBook(manga.bookKey),
         isNull,
         reason: '无头服务端没有在线源，只存清单不建行',
+      );
+    });
+  });
+
+  group('BUG-6245：媒体服务器分集换 id 后的跨设备去重', () {
+    OnlineLibraryItem mediaServerEpisodeItem({
+      required String itemId,
+      required int addedAt,
+    }) {
+      const MediaServerItem ep = MediaServerItem(
+        id: 'placeholder',
+        name: 'Ep 1',
+        type: MediaServerItemType.episode,
+        seriesId: 'show-1',
+        seriesName: 'Stranger Things',
+        seasonNumber: 1,
+        episodeNumber: 1,
+      );
+      final RemoteVideoInfo info = RemoteVideoInfo(
+        id: itemId,
+        title: 'Stranger Things S01E01 Ep 1',
+        collection: mediaServerCollectionOf(ep),
+      );
+      final String path = mediaServerVideoPath(
+        itemId: itemId,
+        label: info.title,
+      );
+      final String spec = MediaServerBookSpec(
+        serverId: 'jellyfin:https://srv|u1',
+        info: info,
+        workId: 'show-1',
+      ).encode();
+      return OnlineLibraryItem(
+        kind: OnlineLibraryItemKind.video,
+        key: itemId,
+        title: info.title,
+        addedAt: addedAt,
+        updatedAt: addedAt,
+        payloadJson: jsonEncode(<String, Object?>{
+          'videoPath': path,
+          'spec': spec,
+        }),
+      );
+    }
+
+    test('两台对端分别带着旧 id 与新 id 的同槽分集时，新设备只落较新的那一条', () async {
+      final FushiDatabase target = _memDb();
+      addTearDown(target.close);
+      final int now = DateTime.now().millisecondsSinceEpoch;
+      final OnlineLibraryApplyResult result = await applier(target).apply(
+        <OnlineLibraryManifest>[
+          OnlineLibraryManifest(
+            deviceId: 'peer-old',
+            items: <OnlineLibraryItem>[
+              mediaServerEpisodeItem(itemId: 'ep_old', addedAt: now - 50000),
+            ],
+          ),
+          OnlineLibraryManifest(
+            deviceId: 'peer-new',
+            items: <OnlineLibraryItem>[
+              mediaServerEpisodeItem(itemId: 'ep_new', addedAt: now - 10000),
+            ],
+          ),
+        ],
+        ownDeviceId: 'self',
+      );
+      expect(result.errors, isEmpty);
+      expect(result.changed, 1);
+      expect(await target.getVideoBookByBookUid('ep_new'), isNotNull);
+      expect(
+        await target.getVideoBookByBookUid('ep_old'),
+        isNull,
+        reason: '已被新 itemId 取代的旧分集不得跨端复活造成重复',
       );
     });
   });

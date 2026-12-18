@@ -3935,6 +3935,181 @@ mixin _FushiDbVideoDomain
     });
   }
 
+  /// 把同一集视频换身份（如媒体服务器重建索引导致条目 id 变更）前的用户状态迁到新行
+  /// [toBookUid]（不覆盖目标行已有的记录）。观看进度归唯一写口 `VideoProgressStore`，
+  /// 由调用方在同流程经 `VideoProgressStore` 合并，这里不直写 `video_progress`。
+  Future<void> migrateVideoBookUserState({
+    required String fromBookUid,
+    required String toBookUid,
+  }) {
+    if (fromBookUid == toBookUid) return Future<void>.value();
+    return transaction(() async {
+      final VideoBookRow? fromBook = await (select(
+        videoBookEntries,
+      )..where((t) => t.bookUid.equals(fromBookUid))).getSingleOrNull();
+      final VideoBookRow? toBook = await (select(
+        videoBookEntries,
+      )..where((t) => t.bookUid.equals(toBookUid))).getSingleOrNull();
+      if (fromBook == null || toBook == null) return;
+
+      final String videoKind = MediaKind.video.dbValue;
+      final String videoTagKind = TagHostKind.video.dbValue;
+
+      // 1. 逐条播放设置（调轴 / 音轨 / 副字幕 / 音量 / 倍速 / 方向 / 弹幕）。
+      final VideoPlaybackSettingsRow? fromSettings = await (select(
+        videoPlaybackSettings,
+      )..where((t) => t.videoUid.equals(fromBookUid))).getSingleOrNull();
+      final VideoPlaybackSettingsRow? toSettings = await (select(
+        videoPlaybackSettings,
+      )..where((t) => t.videoUid.equals(toBookUid))).getSingleOrNull();
+      if (fromSettings != null && toSettings == null) {
+        await into(videoPlaybackSettings).insert(
+          fromSettings.copyWith(videoUid: toBookUid),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+
+      // 2. 标签归属。
+      for (final BookTagRow tag in await getTagsForVideoBook(fromBookUid)) {
+        await addTagToVideoBook(toBookUid, tag.id);
+      }
+
+      // 3. 合集成员（含改名后的剧合集与用户自定义合集），保留 sortIndex 与 pinned。
+      final List<MediaCollectionItemRow> fromMemberships =
+          await (select(mediaCollectionItems)..where(
+                (t) =>
+                    t.mediaType.equals(videoKind) &
+                    t.entryKey.equals(fromBookUid),
+              ))
+              .get();
+      for (final MediaCollectionItemRow item in fromMemberships) {
+        await into(mediaCollectionItems).insert(
+          MediaCollectionItemsCompanion.insert(
+            collectionId: item.collectionId,
+            mediaType: item.mediaType,
+            entryKey: toBookUid,
+            sortIndex: Value<int>(item.sortIndex),
+            pinnedByUser: Value<bool>(item.pinnedByUser),
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+
+      // 4. 播放学习时长覆盖窗。
+      final MediaPlayCoverageRow? fromCoverage =
+          await (select(mediaPlayCoverage)..where(
+                (t) =>
+                    t.mediaType.equals(videoKind) &
+                    t.mediaUid.equals(fromBookUid),
+              ))
+              .getSingleOrNull();
+      if (fromCoverage != null) {
+        await into(mediaPlayCoverage).insert(
+          fromCoverage.copyWith(mediaUid: toBookUid),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+
+      // 5. 手动分栏 / 手动分集绑定覆盖。
+      final VideoCollectionSectionOverrideRow? fromSection = await (select(
+        videoCollectionSectionOverrides,
+      )..where((t) => t.bookUid.equals(fromBookUid))).getSingleOrNull();
+      if (fromSection != null) {
+        await into(videoCollectionSectionOverrides).insert(
+          fromSection.copyWith(bookUid: toBookUid),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+      final VideoEpisodeBindingOverrideRow? fromBinding = await (select(
+        videoEpisodeBindingOverrides,
+      )..where((t) => t.bookUid.equals(fromBookUid))).getSingleOrNull();
+      if (fromBinding != null) {
+        await into(videoEpisodeBindingOverrides).insert(
+          fromBinding.copyWith(bookUid: toBookUid),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+
+      // 6. 字幕文本手改覆盖。
+      final List<VideoSubtitleTextOverrideRow> fromTextOverrides =
+          await (select(
+            videoSubtitleTextOverrides,
+          )..where((t) => t.videoKey.equals(fromBookUid))).get();
+      for (final VideoSubtitleTextOverrideRow row in fromTextOverrides) {
+        await into(videoSubtitleTextOverrides).insert(
+          row.copyWith(videoKey: toBookUid),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+
+      // 7. 私密 / NSFW / 上锁标记。
+      final MediaPrivacyFlagRow? fromPrivacy =
+          await (select(mediaPrivacyFlags)..where(
+                (t) =>
+                    t.mediaKind.equals(videoTagKind) &
+                    t.entryKey.equals(fromBookUid),
+              ))
+              .getSingleOrNull();
+      if (fromPrivacy != null) {
+        await into(mediaPrivacyFlags).insert(
+          fromPrivacy.copyWith(entryKey: toBookUid),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+      final MediaNsfwFlagRow? fromNsfw =
+          await (select(mediaNsfwFlags)..where(
+                (t) =>
+                    t.mediaKind.equals(videoTagKind) &
+                    t.entryKey.equals(fromBookUid),
+              ))
+              .getSingleOrNull();
+      if (fromNsfw != null) {
+        await into(mediaNsfwFlags).insert(
+          fromNsfw.copyWith(entryKey: toBookUid),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+      final MediaLockedFlagRow? fromLocked =
+          await (select(mediaLockedFlags)..where(
+                (t) =>
+                    t.mediaKind.equals(videoTagKind) &
+                    t.entryKey.equals(fromBookUid),
+              ))
+              .getSingleOrNull();
+      if (fromLocked != null) {
+        await into(mediaLockedFlags).insert(
+          fromLocked.copyWith(entryKey: toBookUid),
+          mode: InsertMode.insertOrIgnore,
+        );
+      }
+
+      // 8. 字幕选择与缓存 cue（目标行尚未选过字幕时沿用）。
+      if (fromBook.subtitleSource != null && toBook.subtitleSource == null) {
+        await updateVideoBookSubtitleSource(toBookUid, fromBook.subtitleSource);
+        final List<AudioCueRow> toCues = await getCuesForBook(toBookUid);
+        if (toCues.isEmpty) {
+          final List<AudioCueRow> fromCues = await getCuesForBook(fromBookUid);
+          if (fromCues.isNotEmpty) {
+            await replaceCuesForBook(toBookUid, <AudioCuesCompanion>[
+              for (final AudioCueRow cue in fromCues)
+                AudioCuesCompanion.insert(
+                  bookKey: toBookUid,
+                  chapterHref: cue.chapterHref,
+                  sentenceIndex: cue.sentenceIndex,
+                  textFragmentId: cue.textFragmentId,
+                  cueText: cue.cueText,
+                  startMs: cue.startMs,
+                  endMs: cue.endMs,
+                  audioFileIndex: cue.audioFileIndex,
+                  tokenTimingJson: Value<String?>(cue.tokenTimingJson),
+                ),
+            ]);
+          }
+        }
+      }
+    });
+  }
+
   /// 清掉 `book_uid` 指向已不存在的 `video_books` 的行（BUG-5545）：正常删除走
   /// [deleteVideoBooks]，这些行由外键级联 / 显式清理带走；但库文件在 checkpoint
   /// 中途被杀、之后又丢了 WAL 这类页级撕裂，会留下父行没了、子树还在的「孤儿」——

@@ -46,6 +46,7 @@ Future<int> resolveRemoteVideoResumeMs({
   required String uid,
   required HostEpisodeIndex episodeIndex,
   required PlaybackPosition listed,
+  bool listedCompleted = false,
   bool askHost = true,
 }) async {
   PlaybackPosition host = listed;
@@ -67,9 +68,26 @@ Future<int> resolveRemoteVideoResumeMs({
       debugPrint('[remoteVideoResume] host position read failed: $e');
     }
   }
-  final PlaybackPosition winner = await VideoProgressStore.of(db).resumePoint(
-    VideoProgressKey(uid, episodeIndex: episodeIndex.value),
-    remoteSnapshot: host,
+  final VideoProgressStore store = VideoProgressStore.of(db);
+  final VideoProgressKey key = VideoProgressKey(
+    uid,
+    episodeIndex: episodeIndex.value,
+  );
+  // BUG-6246：已看过的集在本机重看时，媒体服务器停播低于最小续播门槛（如 Emby 默认
+  // MinResumePct = 5%）会保持 Played=true、把断点归零并刷新 LastPlayedDate；若本机
+  // 早已标过已看且留着非零重看断点，不再用服务器的 0 覆盖它。尚未看过的集在另一端
+  // 看完（local.isCompleted == false）仍照常归零。
+  final VideoProgress local = await store.read(key);
+  final PlaybackPosition effectiveRemote =
+      listedCompleted &&
+          host.positionMs <= 0 &&
+          local.isCompleted &&
+          local.positionMs > 0
+      ? (positionMs: 0, updatedAtMs: 0)
+      : host;
+  final PlaybackPosition winner = await store.resumePoint(
+    key,
+    remoteSnapshot: effectiveRemote,
   );
   return winner.positionMs < 0 ? 0 : winner.positionMs;
 }
@@ -134,24 +152,31 @@ RemoteVideoInfo _withLocalPosition(
   RegisterBaselineSnapshot? threeWay,
 ) {
   final HostEpisodeIndex episode = remoteVideoListedEpisode(info);
+  final VideoProgress? localRow =
+      progress[VideoProgressKey(info.id, episodeIndex: episode.value)];
   final PlaybackPosition local =
-      progress[VideoProgressKey(info.id, episodeIndex: episode.value)]
-          ?.position ??
-      (positionMs: 0, updatedAtMs: 0);
+      localRow?.position ?? (positionMs: 0, updatedAtMs: 0);
   final PlaybackPosition listed = (
     positionMs: info.positionMs,
     updatedAtMs: info.positionUpdatedAtMs,
   );
+  final PlaybackPosition effectiveListed =
+      info.completedAt != null &&
+          listed.positionMs <= 0 &&
+          (localRow?.isCompleted ?? false) &&
+          local.positionMs > 0
+      ? (positionMs: 0, updatedAtMs: 0)
+      : listed;
   final int nowMs = DateTime.now().millisecondsSinceEpoch;
   final PlaybackPosition winner = threeWay != null && !episode.isPlaylistEpisode
       ? InterconnectPlaybackPositionSync.displayPosition(
           key: info.id,
           local: local,
-          remote: listed,
+          remote: effectiveListed,
           snapshot: threeWay,
           nowMs: nowMs,
         )
-      : newestVideoPosition(local, listed, nowMs: nowMs);
+      : newestVideoPosition(local, effectiveListed, nowMs: nowMs);
   if (winner == listed) return info;
   return info.withPosition(
     positionMs: winner.positionMs,

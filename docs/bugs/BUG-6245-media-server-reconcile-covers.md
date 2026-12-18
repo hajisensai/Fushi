@@ -1,0 +1,18 @@
+## BUG-6245 · 媒体服务器（Emby/Jellyfin/Plex）剧集重索引后重复入库、分集资料与剧照错绑、已同步/改名合集封面缺失
+- **报告**：2026-12-19（用户：Emby 添加的《怪奇物语》等视频在库里重复出现，合集内集数翻倍、分集名称与剧照错乱/退回竖版海报，跨设备同步的《学生会也有洞！》合集与各集封面缺失）
+- **真实性**：✅ 真 bug。根因：
+  - `fushi/lib/src/media/video/media_server/media_server_library.dart:244-328`（`MediaServerVideoLibrary._addMissingInWork`）只按服务器当前返回的叶子 id 追加缺行，从不对同一 `(serverId, workId)` 下已不在服务器直播清单里的旧失效行做对账与退休；Emby/Jellyfin/Plex 重建索引换掉分集 itemId（如《怪奇物语》S1–S4 34 集从 `e01KN71...` 变为 `e01MA1QW...`）后，旧行与新行在同一 `sort_index` 并存（76 行而非 42 行），旧进度与看完状态滞留死行，同时 34 集全作为 `addedInfos` 刷进更新中心；`_playableLeavesOf` 也未按 `leaf.id` 去重；
+  - `packages/fushi_engine/lib/media/video/metadata/video_metadata_database_store.dart:1528-1555`（`_localEpisodeBooks`）只把 `userVerifiedBooks` 排在前面，未把显式传入的 `episodeOverrides` 排在文件名解析行之前，导致失效旧行仅凭字母序靠前就抢走全部 `video_metadata_episodes` 绑定与分集剧照，新行退回原始标题和竖版剧海报；
+  - `fushi/lib/src/media/video/media_server/media_server_library.dart:301-314,507`、`fushi/lib/src/media/video/media_server/media_server_metadata.dart:306`、`fushi/lib/src/updates/video_library_update_probe.dart:176`、`packages/fushi_core/lib/src/database/database_library.part.dart:2526`：`_applyCovers` 仅在 `added.isNotEmpty` 时执行且只更新 `added` 行，导致经 `OnlineLibraryApplier` 同步过来的媒体服务器作品（`coverPath == null`，如《学生会也有洞！》）或封面文件缺失的存量行永不补封面；合集查找与后台收养也未先按 `derivedSeriesOrganizeAlias` 认领改名后的合集；
+  - `fushi/lib/src/sync/online_library_items.dart:195-268`（`OnlineLibraryApplier.apply`）：对端清单携带已被新 itemId 取代的旧媒体服务器分集时，未按同 `(serverId, workId, 编号槽位)` 过滤较旧版本，会在跨端同步中把旧死行重新带入新设备；
+  - `fushi/lib/src/media/video/media_server/media_server_metadata.dart:481-495`（`importMediaServerProgress`）：对已看条目无条件把断点归零，会抹掉重看进度（含服务器自带的重看断点与本机重看断点）。
+- **[x] ① 已修复** —
+  - `packages/fushi_core/lib/src/database/database_library.part.dart`：新增 `findDerivedSeriesCollection`（先认 `derivedSeriesOrganizeAlias` 再回落自然键），并让 `_adoptRemoteCollectionMemberInTransaction` 同样认领改名后的剧合集，避免后台刷新另建旧名重复合集；
+  - `packages/fushi_core/lib/src/database/database_video_domain.part.dart` 与 `packages/fushi_engine/lib/media/video/progress/video_progress_store.dart`：新增 `migrateVideoBookUserState`（同事务迁播放设置、标签、合集成员、学习覆盖窗、分栏/分集绑定覆盖、字幕手改、私密/NSFW/上锁标记、字幕选轨与 cue）与 `VideoProgressStore.preserveDuration`；
+  - `fushi/lib/src/media/video/media_server/media_server_library.dart`：`_playableLeavesOf` 按 `item.id` 去重；`_addMissingInWork` 在剧集刷新拿到非空全集清单时对同 `(serverId, workId)` 的失效旧行按唯一编号槽位 `(seasonNumber, episodeNumber)` 迁移进度与用户状态、先收养新行再退休旧行及旧资料图、将换 id 的老集排除出 `addedInfos`（不再刷假更新提醒），并改为对所有缺失/断链封面的在库活行与剧合集（含改名合集）执行 `_healMissingCovers` 自愈；
+  - `packages/fushi_engine/lib/media/video/metadata/video_metadata_database_store.dart`：`_localEpisodeBooks` 改为三级优先级（`userVerifiedBooks` > `episodeOverrides` > 文件名解析）；
+  - `fushi/lib/src/media/video/media_server/media_server_metadata.dart` 与 `fushi/lib/src/updates/video_library_update_probe.dart`：统一改走 `findDerivedSeriesCollection`；`importMediaServerProgress` 保留已看条目的服务器重看断点，不再拿服务器的 0 归零本机已看条目的重看进度；
+  - `fushi/lib/src/sync/online_library_items.dart`：`OnlineLibraryApplier.apply` 对媒体服务器剧集按 `(serverId, workId, 编号槽位)` 去重，忽略已被更新条目取代的旧对端 itemId。
+- **[x] ② 已加自动化测试** — `fushi/test/media/video/media_server/media_server_library_test.dart`（重索引换 id 对账与用户状态迁移 / 过滤假更新通知 / 整部剧全换 id 保改名合集不删空且不另建旧名合集 / 零新集刷新自愈缺失封面 / 分页重复去重）、`fushi/test/media/video/media_server/media_server_metadata_test.dart`（`episodeOverrides` 优先级 / 改名合集资料同步 / `importMediaServerProgress` 重看断点保护）、`fushi/test/sync/online_library_sync_test.dart`（跨设备同步旧 itemId 去重）。
+- **备注**：
+  - 存量重复行（如《怪奇物语》的 34 条死行）与缺失封面（如《学生会也有洞！》）在下一次后台库更新探针或手动刷新该剧时自动对账自愈，无需手工修库。

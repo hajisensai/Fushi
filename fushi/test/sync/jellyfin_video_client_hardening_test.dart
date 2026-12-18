@@ -725,6 +725,58 @@ void main() {
       expect(info.positionMs, 60000);
       expect(info.positionUpdatedAtMs, kLastPlayedMs);
     });
+
+    test('BUG-6246：未看完且位置为 0 时（如停播低于 MinResumePct）不把 LastPlayedDate '
+        '带进断点 LWW，避免抹掉本机进度', () async {
+      final JellyfinVideoClient c = _client(
+        MockClient((http.Request req) async {
+          if (req.url.path.endsWith('/Items')) {
+            return http.Response(
+              jsonEncode(<String, Object?>{
+                'Items': <Object?>[
+                  _episodeJson(positionTicks: 0, lastPlayedDate: kLastPlayed),
+                ],
+                'TotalRecordCount': 1,
+              }),
+              200,
+            );
+          }
+          return http.Response(
+            jsonEncode(
+              _episodeJson(positionTicks: 0, lastPlayedDate: kLastPlayed),
+            ),
+            200,
+          );
+        }),
+      );
+
+      final ({int positionMs, int updatedAtMs}) pos = await c
+          .remoteVideoPosition('ep1');
+      expect(pos.positionMs, 0);
+      expect(
+        pos.updatedAtMs,
+        0,
+        reason: '未看完却 positionMs == 0 时 LastPlayedDate 不能作为位置 LWW 戳覆盖本机断点',
+      );
+      final RemoteVideoInfo listed = (await c.listRemoteVideos()).single;
+      expect(listed.positionMs, 0);
+      expect(listed.positionUpdatedAtMs, 0);
+    });
+
+    test('BUG-6246：已看完（Played=true）且位置归零时保留 LastPlayedDate，另一端看完可归零', () async {
+      final Map<String, Object?> watchedJson = _episodeJson(
+        positionTicks: 0,
+        lastPlayedDate: kLastPlayed,
+      );
+      (watchedJson['UserData']! as Map<String, Object?>)['Played'] = true;
+      final JellyfinVideoClient c = _client(
+        MockClient((_) async => http.Response(jsonEncode(watchedJson), 200)),
+      );
+      final ({int positionMs, int updatedAtMs}) pos = await c
+          .remoteVideoPosition('ep1');
+      expect(pos.positionMs, 0);
+      expect(pos.updatedAtMs, kLastPlayedMs);
+    });
   });
 
   group('[7] 异常文本里的 api_key 脱敏', () {

@@ -3449,7 +3449,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final RemotePlaybackInstance? playback =
         _episodeSlot.current.remotePlayback;
     if (playback != null) {
-      _startRemotePlaybackSession(playback, controller.positionMs ?? 0);
+      _startRemotePlaybackSession(
+        playback,
+        controller.persistablePositionMs ?? controller.positionMs ?? 0,
+      );
     }
     unawaited(controller.play());
     unawaited(controller.flushPosition());
@@ -6681,6 +6684,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       uid: identity.progressKey.uid,
       episodeIndex: identity.hostEpisodeIndex ?? HostEpisodeIndex.single,
       askHost: askHost,
+      listedCompleted: hostProgressApplies && info.completedAt != null,
       listed: hostProgressApplies
           ? (positionMs: info.positionMs, updatedAtMs: info.positionUpdatedAtMs)
           : (positionMs: 0, updatedAtMs: 0),
@@ -6797,8 +6801,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     if (session is! RemoteVideoPlaybackSession) return;
     final bool playing = controller.isPlaying;
     if (playing == last) return;
+    // 媒体尚未打开或恢复 seek 仍在途时不发暂停/继续上报：避免把 0 报给媒体服务器抹掉断点
+    // （BUG-6246）；待位置可信后下一次监听再同步状态。
+    final int? positionMs = controller.persistablePositionMs;
+    if (positionMs == null) return;
     playback.lastReportedPlaying = playing;
-    final int positionMs = controller.positionMs ?? 0;
     unawaited(
       _remoteReportGate
           .paused(session, playback.info.id, positionMs, paused: !playing)
@@ -6816,12 +6823,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 播放统计；因此只在完成、退出或换集时调用，绝不放进每秒位置心跳。失败只记日志，
   /// 不阻塞离开视频页。
   ///
-  /// 卡片片段回看中不在这里拦：Stopped 由回看闸门（[_remoteReportGate]）压住，闸门的
-  /// 回看分支改为只摘会话、停转码（BUG-5020）——此前这里先 return，Jellyfin / Emby
-  /// 回看那一程的转码 ffmpeg 就在服务器上空转到超时。
+  /// 卡片片段回看中或 [positionMs] 为 null（媒体尚未打开 / 恢复未落地，BUG-6246）不
+  /// 在这里拦：统一交给闸门（[_remoteReportGate]）压住 Stopped、改为只摘会话、停转码
+  /// （BUG-5020）——此前直接 return 会让 Jellyfin / Emby 服务端转码 ffmpeg 空转到超时。
   Future<void> _reportRemotePlaybackStopped(
     RemotePlaybackInstance playback,
-    int positionMs,
+    int? positionMs,
   ) async {
     final Object stopClient = playback.client;
     if (stopClient is! RemoteVideoPlaybackStop &&
@@ -6873,9 +6880,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// 远端换集时旧一程的收尾（[VideoEpisodeSlot.open]）：按旧一程的身份落断点再上报
-  /// 停止。播放器此刻没有位置（还没起播）时只释放旧流。
+  /// 停止。播放器此刻没有可信位置（还没打开 / 恢复未落地）时只释放与摘除旧流，绝不把 0
+  /// 报给服务器（BUG-6246）。
   VideoEpisodeExit _remoteEpisodeExit(RemoteVideoPlaybackBackend remote) {
-    final int? positionMs = _controller?.positionMs;
+    final int? positionMs = _controller?.persistablePositionMs;
     if (positionMs == null) return const VideoEpisodeExit.discard();
     return VideoEpisodeExit.flush(
       positionMs: positionMs,
@@ -10196,7 +10204,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 这一程收尾（[VideoEpisodeSession.close]）：同步释放流 → 补记断点 → 上报停止，
     // 身份与位置此刻定下。
     final Future<void> closing = _episodeSlot.current.close(
-      positionMs: controller?.positionMs,
+      positionMs: controller?.persistablePositionMs,
       flush: (EpisodeIdentity _, int? _) =>
           controller?.flushPosition() ?? Future<void>.value(),
     );
@@ -10264,8 +10272,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       try {
         await controller?.flushPosition();
       } finally {
-        final int? positionMs = controller?.positionMs;
-        if (positionMs != null) await session.reportRemoteStopped(positionMs);
+        final int? positionMs = controller?.persistablePositionMs;
+        if (positionMs != null) {
+          await session.reportRemoteStopped(positionMs);
+        } else {
+          await session.detachRemote();
+        }
       }
       if (controlsContext != null && fullscreen && controlsContext.mounted) {
         await _exitVideoFullscreen(controlsContext);
@@ -15321,6 +15333,10 @@ class _PageRemotePlaybackTeardown implements RemotePlaybackTeardown {
   @override
   Future<void> reportStopped(RemotePlaybackInstance playback, int positionMs) =>
       _page._reportRemotePlaybackStopped(playback, positionMs);
+
+  @override
+  Future<void> detach(RemotePlaybackInstance playback) =>
+      _page._reportRemotePlaybackStopped(playback, null);
 }
 
 class _VideoPlaybackHoldTarget implements PlaybackHoldTarget {
