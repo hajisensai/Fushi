@@ -443,6 +443,7 @@
   "external_import_result_deleted_skipped": "$count đoạn thống kê không được khôi phục vì bạn đã xóa thống kê của các sách đó trong Fushi",
   "external_import_result_done": "Nhập xong",
   "external_import_result_failed": "Không thể nhập $count sách (thống kê của chúng vẫn được nhập):",
+  "external_import_result_finished": "Marked as finished: $count",
   "external_import_result_legacy_skipped": "Đã bỏ qua $count bản ghi vì cùng sách và cùng ngày đã được đồng bộ trước đó",
   "external_import_result_rebuilt": "Rebuilt from ッツ data: $count",
   "external_import_result_stats": "Thống kê: $sessions phiên, $days ngày · vị trí đọc: $positions",

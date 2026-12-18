@@ -443,6 +443,7 @@
   "external_import_result_deleted_skipped": "有 $count 段统计未恢复：你曾在 Fushi 里删除过这些书的统计",
   "external_import_result_done": "导入完成",
   "external_import_result_failed": "有 $count 本书没能导入（它们的统计仍已导入）：",
+  "external_import_result_finished": "标记为读完：$count 本",
   "external_import_result_legacy_skipped": "跳过 $count 条记录：同一本书同一天的数据早先已经同步进来过",
   "external_import_result_rebuilt": "由 ッツ 数据重建：$count 本",
   "external_import_result_stats": "统计：会话 $sessions 次、按天 $days 天 · 阅读位置 $positions 个",

@@ -443,6 +443,7 @@
   "external_import_result_deleted_skipped": "ไม่ได้กู้คืนช่วงสถิติ $count ช่วง เพราะคุณลบสถิติของหนังสือเหล่านั้นใน Fushi แล้ว",
   "external_import_result_done": "นำเข้าเสร็จแล้ว",
   "external_import_result_failed": "นำเข้าหนังสือ $count เล่มไม่ได้ (แต่สถิติของหนังสือเหล่านั้นถูกนำเข้าแล้ว):",
+  "external_import_result_finished": "Marked as finished: $count",
   "external_import_result_legacy_skipped": "ข้าม $count รายการเพราะหนังสือและวันเดียวกันถูกซิงค์ไปแล้วก่อนหน้า",
   "external_import_result_rebuilt": "Rebuilt from ッツ data: $count",
   "external_import_result_stats": "สถิติ: $sessions เซสชัน, $days วัน · ตำแหน่งการอ่าน: $positions",

@@ -57,7 +57,8 @@ void main() {
   late int profileId;
   final int now = _ms(2026, 12, 18, 12);
   final int bookmarkAt = _ms(2026, 3, 1, 21);
-  final int finishedAt = _ms(2026, 3, 2, 22);
+  // ッツ stamps milliseconds; the completedAt column keeps whole seconds.
+  final int finishedAt = _ms(2026, 3, 2, 22) + 1234;
 
   setUp(() async {
     tempRoot = Directory.systemTemp.createTempSync('ttu_export_import_');
@@ -256,7 +257,7 @@ void main() {
         expect(pos.sectionIndex, 3);
         expect(pos.normCharOffset, 5000);
         // ッツ's explicit finish moment, not the bookmark's.
-        expect(row.completedAt?.millisecondsSinceEpoch, finishedAt);
+        expect(row.completedAt?.millisecondsSinceEpoch, finishedAt - 234);
         expect(
           (await AudiobookStateStore(db).position(row.bookKey)).positionMs,
           95500,

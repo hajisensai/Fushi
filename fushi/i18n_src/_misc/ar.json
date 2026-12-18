@@ -443,6 +443,7 @@
   "external_import_result_deleted_skipped": "لم تُستعد $count مقطع إحصاءات لأنك حذفت إحصاءات تلك الكتب في Fushi",
   "external_import_result_done": "اكتمل الاستيراد",
   "external_import_result_failed": "تعذّر استيراد $count كتاب (استُوردت إحصاءاتها مع ذلك):",
+  "external_import_result_finished": "Marked as finished: $count",
   "external_import_result_legacy_skipped": "تم تخطي $count سجل لأن الكتاب نفسه واليوم نفسه سبقت مزامنتهما",
   "external_import_result_rebuilt": "Rebuilt from ッツ data: $count",
   "external_import_result_stats": "الإحصاءات: $sessions جلسة، $days يوم · مواضع القراءة: $positions",

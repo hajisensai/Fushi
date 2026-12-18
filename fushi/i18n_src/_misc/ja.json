@@ -443,6 +443,7 @@
   "external_import_result_deleted_skipped": "Fushi でこれらの本の統計を削除済みのため、$count 件の統計セグメントは復元されませんでした",
   "external_import_result_done": "インポートが完了しました",
   "external_import_result_failed": "$count 冊の本をインポートできませんでした（統計はインポート済みです）:",
+  "external_import_result_finished": "読了にした本：$count",
   "external_import_result_legacy_skipped": "同じ本と日付がすでに同期済みだったため、$count 件のレコードをスキップしました",
   "external_import_result_rebuilt": "ッツ のデータから再構成：$count 冊",
   "external_import_result_stats": "統計: $sessions セッション、$days 日分 · 読書位置: $positions",

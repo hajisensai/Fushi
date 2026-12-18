@@ -443,6 +443,7 @@
   "external_import_result_deleted_skipped": "Fushi에서 해당 책의 통계를 삭제했기 때문에 통계 구간 $count개를 복원하지 않았습니다",
   "external_import_result_done": "가져오기 완료",
   "external_import_result_failed": "책 $count권을 가져올 수 없었습니다(통계는 그대로 가져왔습니다):",
+  "external_import_result_finished": "Marked as finished: $count",
   "external_import_result_legacy_skipped": "같은 책과 날짜가 이미 이전에 동기화되어 있어 기록 $count개를 건너뛰었습니다",
   "external_import_result_rebuilt": "Rebuilt from ッツ data: $count",
   "external_import_result_stats": "통계: 세션 $sessions개, $days일 · 읽기 위치: $positions",

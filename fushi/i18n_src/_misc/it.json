@@ -443,6 +443,7 @@
   "external_import_result_deleted_skipped": "$count segmenti di statistiche non sono stati ripristinati perché hai eliminato in Fushi le statistiche di quei libri",
   "external_import_result_done": "Importazione terminata",
   "external_import_result_failed": "Impossibile importare $count libri (le loro statistiche sono state comunque importate):",
+  "external_import_result_finished": "Marked as finished: $count",
   "external_import_result_legacy_skipped": "$count record saltati perché lo stesso libro e giorno erano già stati sincronizzati in precedenza",
   "external_import_result_rebuilt": "Rebuilt from ッツ data: $count",
   "external_import_result_stats": "Statistiche: $sessions sessioni, $days giorni · posizioni di lettura: $positions",

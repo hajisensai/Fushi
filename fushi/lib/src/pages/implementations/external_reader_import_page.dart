@@ -573,6 +573,15 @@ class _ExternalReaderImportPageState
                 ),
                 style: type.bodyMedium.copyWith(color: onTone),
               ),
+              if (report.booksMarkedCompleted > 0) ...<Widget>[
+                SizedBox(height: tokens.spacing.gap / 2),
+                Text(
+                  t.external_import_result_finished(
+                    count: report.booksMarkedCompleted,
+                  ),
+                  style: type.bodyMedium.copyWith(color: onTone),
+                ),
+              ],
               if (report.booksRebuilt > 0) ...<Widget>[
                 SizedBox(height: tokens.spacing.gap / 2),
                 Text(
