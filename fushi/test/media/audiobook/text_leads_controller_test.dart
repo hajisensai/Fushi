@@ -89,6 +89,46 @@ void main() {
     expect(player.seeks.length, seeksBefore, reason: '续播不 seek');
   });
 
+  test('BUG-6281：原地续播时当前句还是上一屏末句，正文不被拽回上一屏', () async {
+    final (AudiobookPlayerController c, _HangingAudioPlayer player) =
+        await setUpPlaying();
+    await c.onReaderPageBounds(page1);
+    c.debugUpdateCueForPosition(1100);
+    expect(c.currentCue, same(cues[1]));
+    expect(c.coordinator.textLeadsPageStopTick(1520), isTrue);
+    // 平台位置停在上一屏句末之后、新屏首句之前的静音里（屏首容差内）。
+    player.emitPosition(0, const Duration(milliseconds: 1900));
+    await pumpEventQueue();
+    c.debugUpdateCueForPosition(1900);
+    expect(c.currentCue, same(cues[1]), reason: '静音里不换句');
+
+    // reader 每次收到通知都按 revealDecision 决定要不要把当前句滚进视口。
+    final List<RevealDecision> decisions = <RevealDecision>[];
+    void record() => decisions.add(c.revealDecision);
+    c.addListener(record);
+    addTearDown(() => c.removeListener(record));
+
+    await c.onReaderPageBounds(page2);
+    expect(c.isPlaying, isTrue, reason: '翻到下一屏：原地续播');
+    expect(
+      c.shouldRevealCurrentCue,
+      isFalse,
+      reason: '音频位置已在新屏开头：当前句仍是上一屏末句也不算离开本屏',
+    );
+    expect(
+      decisions.whereType<PassiveReveal>(),
+      isEmpty,
+      reason: '续播那次通知若带 reveal，正文会被拽回上一屏、翻屏被撤销',
+    );
+
+    // 播进新屏首句：当前句落在本屏，照样不被动翻屏。
+    player.emitPosition(0, const Duration(milliseconds: 2100));
+    await pumpEventQueue();
+    c.debugUpdateCueForPosition(2100);
+    expect(c.currentCue, same(cues[2]));
+    expect(c.shouldRevealCurrentCue, isFalse);
+  });
+
   test('停在屏末后往回翻（音频不在那一屏）→ 跳到那一屏首句并播放', () async {
     final (AudiobookPlayerController c, _HangingAudioPlayer player) =
         await setUpPlaying();

@@ -1,7 +1,12 @@
-import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:fushi_audio/fushi_audio_core.dart' show EpubBuilder, EpubZip;
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show
+        EpubBuilder,
+        EpubManifestItem,
+        EpubPackage,
+        EpubTocEntry,
+        kEpubXhtmlMediaType;
 
 /// EPUB 里的一张图片（封面或章节插图）。
 typedef LnReaderEpubImage = ({
@@ -23,9 +28,13 @@ typedef LnReaderEpubChapter = ({
 
 /// 把 LNReader 抓下来的章节打成 EPUB 3。
 ///
-/// 与 `EpubBuilder.assemble` 共用 ZIP 打包器与 XML 转义，但自己出 OPF / NCX /
-/// nav：网文要**章节标题进目录**、要封面、要章内插图，而那个通用装配器只按
-/// 章数生成「Chapter N」。
+/// 写包走共享的 [EpubBuilder.assemblePackage]（与 `TextToEpub` / 有声书 / ッツ
+/// 重建同一个 OPF / NCX / nav 生成器）；这里只决定网文的形态：章节标题进目录、
+/// 封面、章内插图跟在引入它的那一章后面进 manifest。
+///
+/// 下载好的书解压后会被 [retitleChapter] / [appendChapter] 就地补丁，它们按
+/// [EpubBuilder] 的行模板定位，所以章节一律是 `chapter-<n>.xhtml`、目录点
+/// `nav-<n>`，与历史产物逐行一致。
 class LnReaderEpubAssembler {
   const LnReaderEpubAssembler._();
 
@@ -37,29 +46,23 @@ class LnReaderEpubAssembler {
     String? author,
     String? description,
     LnReaderEpubImage? cover,
+    DateTime? modified,
   }) {
-    String esc(String value) => EpubBuilder.escXml(value);
-    final String lang = esc(languageTag);
-    final EpubZip zip = EpubZip();
-    zip.addStored('mimetype', utf8.encode('application/epub+zip'));
-    zip.addDeflated(
-      'META-INF/container.xml',
-      utf8.encode(EpubBuilder.containerXml()),
-    );
-
-    final StringBuffer manifest = StringBuffer();
-    final StringBuffer spine = StringBuffer();
-    final StringBuffer navItems = StringBuffer();
-    final StringBuffer ncxPoints = StringBuffer();
+    final List<EpubManifestItem> manifest = <EpubManifestItem>[];
+    final List<EpubTocEntry> toc = <EpubTocEntry>[];
     final Set<String> imageNames = <String>{};
 
     if (cover != null) {
       final String coverName = 'images/${cover.fileName}';
       imageNames.add(coverName);
-      zip.addStored('OEBPS/$coverName', cover.bytes);
-      manifest.write(
-        '    <item id="cover-image" href="${esc(coverName)}"'
-        ' media-type="${esc(cover.mediaType)}" properties="cover-image"/>\n',
+      manifest.add(
+        EpubManifestItem(
+          id: 'cover-image',
+          href: coverName,
+          mediaType: cover.mediaType,
+          bytes: cover.bytes,
+          properties: 'cover-image',
+        ),
       );
     }
 
@@ -67,132 +70,71 @@ class LnReaderEpubAssembler {
       final LnReaderEpubChapter chapter = chapters[i];
       final int n = i + 1;
       final String chapterTitle = _chapterTitle(n, chapter.title);
-      zip.addDeflated(
-        'OEBPS/chapter-$n.xhtml',
-        utf8.encode(
-          chapterXhtml(
+      manifest.add(
+        EpubManifestItem.xhtml(
+          id: _chapterId(n),
+          href: _chapterHref(n),
+          xhtml: chapterXhtml(
             title: chapterTitle,
             body: chapter.xhtmlBody,
             languageTag: languageTag,
           ),
         ),
       );
-      manifest.write(_manifestItem(n));
-      spine.write(_spineItem(n));
-      navItems.write(_navItem(n, chapterTitle));
-      ncxPoints.write(_ncxPoint(n, chapterTitle));
+      toc.add(EpubTocEntry(title: chapterTitle, href: _chapterHref(n)));
       for (final LnReaderEpubImage image in chapter.images) {
         if (!imageNames.add(image.fileName)) continue;
-        // 图片本就是压缩格式，再 deflate 只费 CPU。
-        zip.addStored('OEBPS/${image.fileName}', image.bytes);
-        manifest.write(
-          '    <item id="img-${imageNames.length}"'
-          ' href="${esc(image.fileName)}"'
-          ' media-type="${esc(image.mediaType)}"/>\n',
+        manifest.add(
+          EpubManifestItem(
+            id: 'img-${imageNames.length}',
+            href: image.fileName,
+            mediaType: image.mediaType,
+            bytes: image.bytes,
+          ),
         );
       }
     }
 
-    final String modified = DateTime.now()
-        .toUtc()
-        .toIso8601String()
-        .replaceFirst(RegExp(r'\.\d+Z$'), 'Z');
-    final String authorTag = author != null && author.trim().isNotEmpty
-        ? '    <dc:creator>${esc(author.trim())}</dc:creator>\n'
-        : '';
-    final String descriptionTag =
-        description != null && description.trim().isNotEmpty
-        ? '    <dc:description>${esc(description.trim())}</dc:description>\n'
-        : '';
-    final String coverMeta = cover != null
-        ? '    <meta name="cover" content="cover-image"/>\n'
-        : '';
-    zip.addDeflated(
-      'OEBPS/content.opf',
-      utf8.encode(
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"'
-        ' unique-identifier="uid" xml:lang="$lang">\n'
-        '  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
-        '    <dc:identifier id="uid">${esc(identifier)}</dc:identifier>\n'
-        '    <dc:title>${esc(title)}</dc:title>\n'
-        '$authorTag$descriptionTag'
-        '    <dc:language>$lang</dc:language>\n'
-        '    <meta property="dcterms:modified">$modified</meta>\n'
-        '$coverMeta'
-        '  </metadata>\n'
-        '  <manifest>\n'
-        '$manifest'
-        '$_navManifestItem'
-        ' media-type="application/xhtml+xml" properties="nav"/>\n'
-        '    <item id="ncx" href="toc.ncx"'
-        ' media-type="application/x-dtbncx+xml"/>\n'
-        '  </manifest>\n'
-        '  <spine toc="ncx">\n'
-        '$spine'
-        '$_spineEnd'
-        '</package>\n',
+    return EpubBuilder.assemblePackage(
+      EpubPackage(
+        identifier: identifier,
+        title: title,
+        languageTag: languageTag,
+        author: author,
+        description: description,
+        manifest: manifest,
+        spine: <String>[
+          for (int n = 1; n <= chapters.length; n++) _chapterId(n),
+        ],
+        toc: toc,
+        modified: modified,
       ),
     );
-    zip.addDeflated(
-      'OEBPS/toc.ncx',
-      utf8.encode(
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n'
-        '  <head>\n'
-        '    <meta name="dtb:uid" content="${esc(identifier)}"/>\n'
-        '    <meta name="dtb:depth" content="1"/>\n'
-        '  </head>\n'
-        '  <docTitle><text>${esc(title)}</text></docTitle>\n'
-        '  <navMap>\n'
-        '$ncxPoints'
-        '$_navMapEnd'
-        '</ncx>\n',
-      ),
-    );
-    zip.addDeflated(
-      'OEBPS/nav.xhtml',
-      utf8.encode(
-        '<?xml version="1.0" encoding="utf-8"?>\n'
-        '<!DOCTYPE html>\n'
-        '<html xmlns="http://www.w3.org/1999/xhtml"'
-        ' xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="$lang">\n'
-        '<head><meta charset="utf-8"/><title>${esc(title)}</title></head>\n'
-        '<body>\n'
-        '  <nav epub:type="toc" id="toc">\n'
-        '    <ol>\n'
-        '$navItems'
-        '$_navListEnd'
-        '  </nav>\n'
-        '</body>\n'
-        '</html>\n',
-      ),
-    );
-    return zip.build();
   }
 
   // 目录三件套里与章节有关的行。[build] 与就地补丁（[retitleChapter] /
-  // [appendChapter]）共用同一份模板，补丁才能按行定位、不会与装配格式漂移。
+  // [appendChapter]）共用 [EpubBuilder] 的同一份行模板，补丁才能按行定位、不会与
+  // 装配格式漂移。
   static String _chapterTitle(int n, String title) =>
       title.trim().isEmpty ? '$n' : title.trim();
-  static String _manifestItem(int n) =>
-      '    <item id="chapter-$n" href="chapter-$n.xhtml"'
-      ' media-type="application/xhtml+xml"/>\n';
-  static String _spineItem(int n) => '    <itemref idref="chapter-$n"/>\n';
+  static String _chapterId(int n) => 'chapter-$n';
+  static String _chapterHref(int n) => 'chapter-$n.xhtml';
+  static String _manifestItem(int n) => EpubBuilder.manifestItemLine(
+    id: _chapterId(n),
+    href: _chapterHref(n),
+    mediaType: kEpubXhtmlMediaType,
+  );
+  static String _spineItem(int n) => EpubBuilder.spineItemLine(_chapterId(n));
   static String _navItem(int n, String title) =>
-      '      <li><a href="chapter-$n.xhtml">${EpubBuilder.escXml(title)}'
-      '</a></li>\n';
+      EpubBuilder.navItemLine(_chapterHref(n), title);
   static String _ncxLabel(int n, String title) =>
-      '    <navPoint id="nav-$n" playOrder="$n">\n'
-      '      <navLabel><text>${EpubBuilder.escXml(title)}</text></navLabel>\n';
+      EpubBuilder.ncxLabelLines(n, title);
   static String _ncxPoint(int n, String title) =>
-      '${_ncxLabel(n, title)}'
-      '      <content src="chapter-$n.xhtml"/>\n'
-      '    </navPoint>\n';
-  static const String _navManifestItem = '    <item id="nav" href="nav.xhtml"';
-  static const String _spineEnd = '  </spine>\n';
-  static const String _navMapEnd = '  </navMap>\n';
-  static const String _navListEnd = '    </ol>\n';
+      EpubBuilder.ncxPointLines(n, _chapterHref(n), title);
+  static const String _navManifestItem = EpubBuilder.navManifestItemPrefix;
+  static const String _spineEnd = EpubBuilder.spineEnd;
+  static const String _navMapEnd = EpubBuilder.navMapEnd;
+  static const String _navListEnd = EpubBuilder.navListEnd;
 
   /// 本装配器产出、已解压的书：把第 [number] 章（1 基）在目录（nav + NCX）里的
   /// 标题换成 [title]。网页小说书末尾的「下一章」占位取回正文后用它把占位标题
