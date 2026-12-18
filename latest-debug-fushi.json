@@ -5,16 +5,16 @@
   "channel": "debug",
   "prerelease": true,
   "releaseSequence": 38231,
-  "notes": "Automated desktop debug-channel build from develop @ 2f2f5da. Push releases are always prerelease and never Latest.",
+  "notes": "Automated release-signed debug-channel build from develop @ 2f2f5da. Push releases are always prerelease and never Latest.",
   "assets": [
     {
-      "name": "fushi-3.4.2-debug.37903-0af755b-debug.apk",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.37903-0af755b-debug.apk",
-      "releaseSequence": 37903,
-      "tag": "v3.4.2-debug.37903+0af755b",
-      "version": "3.4.2-debug.37903",
-      "size": 298116635,
-      "sha256": "644680b5eb7963dbb6138cb0f4dfb3f2d4cce1fe965d75d902c9d0f779e6b3aa",
+      "name": "fushi-3.4.2-debug.38231-2f2f5da-debug.apk",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.38231-2f2f5da-debug.apk",
+      "releaseSequence": 38231,
+      "tag": "v3.4.2-debug.38231+2f2f5da",
+      "version": "3.4.2-debug.38231",
+      "size": 300289759,
+      "sha256": "1c58a70de734fb93bfd762d929502c579f3d01879c58777ccfcff28cfcd6ab99",
       "dbSchemaVersion": 187
     },
     {
