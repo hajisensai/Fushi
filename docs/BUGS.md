@@ -44,10 +44,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5510 条。点号进各自文件。
+> 共 5511 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6244](bugs/BUG-6244-dict-sticky-header-overlap-and-toc-jank.md) | ✅ | ✅ | 词典滚动时粘顶标题栏错位遮挡正文，隐藏目录搜索与词典翻阅及后台建索引 |
 | [BUG-6243](bugs/BUG-6243-manga-shelf-sidecar-race.md) | ✅ | ✅ | 漫画自动刷新与保留下载移出书架并发写坏侧车 |
 | [BUG-6242](bugs/BUG-6242-irodori-v5-server-rejects-caption.md) | ✅ | ✅ | irodori-v5-server-rejects-caption |
 | [BUG-6241](bugs/BUG-6241-gen4-anonymous-card-trace.md) | ✅ | ✅ | 复习库迁移失败报告缺卡片调度和身份收敛证据 |
