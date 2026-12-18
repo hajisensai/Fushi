@@ -3,7 +3,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
@@ -43,44 +42,22 @@ const String _chapterBody =
     '<p><ruby>停船<rt>ていせん</rt></ruby>せよ。</p>';
 
 Uint8List _buildRubyEpub() {
-  const String opf =
-      '<?xml version="1.0" encoding="UTF-8"?>'
-      '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">'
-      '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
-      '<dc:identifier id="id">urn:uuid:lyrics-ruby-itest</dc:identifier>'
-      '<dc:title>Lyrics Ruby Itest</dc:title><dc:language>ja</dc:language>'
-      '</metadata>'
-      '<manifest><item id="ch01" href="$_chapterHref" media-type="application/xhtml+xml"/>'
-      '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>'
-      '<spine><itemref idref="ch01"/></spine></package>';
-  const String nav =
-      '<?xml version="1.0" encoding="UTF-8"?>'
-      '<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
-      '<head><title>nav</title></head><body><nav epub:type="toc"><ol>'
-      '<li><a href="$_chapterHref">第一章</a></li></ol></nav></body></html>';
   const String chapter =
       '<?xml version="1.0" encoding="UTF-8"?>'
       '<html xmlns="http://www.w3.org/1999/xhtml"><head><title>第一章</title></head>'
       '<body>$_chapterBody</body></html>';
-  const String container =
-      '<?xml version="1.0" encoding="UTF-8"?>'
-      '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-      '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
-      '</rootfiles></container>';
-  final Archive archive = Archive();
-  void add(String name, String text, {bool store = false}) {
-    final List<int> bytes = utf8.encode(text);
-    final ArchiveFile f = ArchiveFile(name, bytes.length, bytes);
-    if (store) f.compress = false;
-    archive.addFile(f);
-  }
-
-  add('mimetype', 'application/epub+zip', store: true);
-  add('META-INF/container.xml', container);
-  add('OEBPS/content.opf', opf);
-  add('OEBPS/nav.xhtml', nav);
-  add('OEBPS/$_chapterHref', chapter);
-  return Uint8List.fromList(ZipEncoder().encode(archive)!);
+  return EpubBuilder.assemblePackage(
+    EpubPackage(
+      identifier: 'urn:uuid:lyrics-ruby-itest',
+      title: 'Lyrics Ruby Itest',
+      languageTag: 'ja',
+      manifest: <EpubManifestItem>[
+        EpubManifestItem.xhtml(id: 'ch01', href: _chapterHref, xhtml: chapter),
+      ],
+      spine: const <String>['ch01'],
+      toc: const <EpubTocEntry>[EpubTocEntry(title: '第一章', href: _chapterHref)],
+    ),
+  );
 }
 
 List<AudioCue> _cues(String bookKey) {

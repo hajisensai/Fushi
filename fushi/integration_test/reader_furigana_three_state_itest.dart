@@ -1,11 +1,12 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show EpubBuilder, EpubManifestItem, EpubPackage, EpubTocEntry;
 
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
@@ -108,8 +109,6 @@ const List<String> _rubyParagraphs = <String>[
       '<ruby>月<rt>つき</rt></ruby>が浮かんでいた。',
 ];
 
-Uint8List _utf8(String s) => Uint8List.fromList(utf8.encode(s));
-
 Uint8List _buildFuriganaEpub() {
   final StringBuffer body = StringBuffer();
   for (int i = 0; i < _rubyParagraphs.length; i++) {
@@ -128,58 +127,26 @@ Uint8List _buildFuriganaEpub() {
   <h1>$title</h1>
 $body</body>
 </html>''';
-  const String opf = '''<?xml version="1.0" encoding="UTF-8"?>
-<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
-  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
-    <dc:identifier id="uid">urn:uuid:furigana-three-state-itest-001</dc:identifier>
-    <dc:title>Furigana Three State Book</dc:title>
-    <dc:language>ja</dc:language>
-    <dc:creator>Fushi Test Suite</dc:creator>
-    <meta property="dcterms:modified">2026-01-01T00:00:00Z</meta>
-  </metadata>
-  <manifest>
-    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
-    <item id="ch1" href="chapter_01.xhtml" media-type="application/xhtml+xml"/>
-  </manifest>
-  <spine toc="ncx">
-    <itemref idref="ch1"/>
-  </spine>
-</package>''';
-  const String ncx =
-      '''<?xml version="1.0" encoding="UTF-8"?>
-<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
-  <head>
-    <meta name="dtb:uid" content="urn:uuid:furigana-three-state-itest-001"/>
-  </head>
-  <docTitle><text>Furigana Three State Book</text></docTitle>
-  <navMap>
-    <navPoint id="nav1" playOrder="1">
-      <navLabel><text>$title</text></navLabel>
-      <content src="chapter_01.xhtml"/>
-    </navPoint>
-  </navMap>
-</ncx>''';
-  const String container = '''<?xml version="1.0" encoding="UTF-8"?>
-<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
-  <rootfiles>
-    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-  </rootfiles>
-</container>''';
-
-  final Archive archive = Archive();
-  void add(String name, String content, {bool compress = true}) {
-    final Uint8List bytes = _utf8(content);
-    archive.addFile(
-      ArchiveFile(name, bytes.length, bytes)..compress = compress,
-    );
-  }
-
-  add('mimetype', 'application/epub+zip', compress: false);
-  add('META-INF/container.xml', container);
-  add('OEBPS/content.opf', opf);
-  add('OEBPS/toc.ncx', ncx);
-  add('OEBPS/chapter_01.xhtml', chapter);
-  return Uint8List.fromList(ZipEncoder().encode(archive)!);
+  return EpubBuilder.assemblePackage(
+    EpubPackage(
+      identifier: 'urn:uuid:furigana-three-state-itest-001',
+      title: 'Furigana Three State Book',
+      languageTag: 'ja',
+      author: 'Fushi Test Suite',
+      modified: DateTime.utc(2026),
+      manifest: <EpubManifestItem>[
+        EpubManifestItem.xhtml(
+          id: 'ch1',
+          href: 'chapter_01.xhtml',
+          xhtml: chapter,
+        ),
+      ],
+      spine: const <String>['ch1'],
+      toc: const <EpubTocEntry>[
+        EpubTocEntry(title: title, href: 'chapter_01.xhtml'),
+      ],
+    ),
+  );
 }
 
 Future<String> _seedFuriganaBook(WidgetTester tester) async {
