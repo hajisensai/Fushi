@@ -525,6 +525,18 @@ class DesktopContentLayout extends StatelessWidget {
   }
 }
 
+/// 主窗格（[primary]，弹性宽）+ 定宽辅助窗格（[supporting]）的两栏版面；窄于
+/// [minSplitWidth] 时只显示主窗格。与设计系统无关的纯布局层（两套设计系统的宽屏
+/// 主从都用它，各自的外观在窗格内容里）。
+///
+/// 页面主滚动只归主窗格：辅助窗格整体包 [PrimaryScrollController.none]。首页
+/// 每个 tab、[FushiPageScaffold] 等都把页面的主滚动控制器以**全平台继承**下发
+/// （桌面也继承），两栏都摆着没写 controller 的竖向滚动视图时（设置主页左栏分类
+/// 列表 + 右栏搜索结果），两边会同时认领它 → 一个 controller 挂两个
+/// ScrollPosition：桌面常驻拇指的 Scrollbar 在帧回调 / 淡入校验里反复报错，
+/// release 里滚动条按错的 position 算、`jumpTo` / `animateTo` 直接抛。辅助窗格
+/// （分类导航 / 侧栏）从来不是页面主体，在版面这一层断开，而不是让每个窗格里的
+/// 每个滚动视图各自写 `primary: false`。
 class MaterialSupportingPaneLayout extends StatelessWidget {
   const MaterialSupportingPaneLayout({
     required this.primary,
@@ -568,7 +580,8 @@ class MaterialSupportingPaneLayout extends StatelessWidget {
             : null;
         final Widget fixedSupporting = SizedBox(
           width: resolvedSupportingWidth,
-          child: supporting,
+          // 页面主滚动控制器只归主窗格（见类注释）。
+          child: PrimaryScrollController.none(child: supporting),
         );
         final Widget flexiblePrimary = Expanded(child: primary);
 
