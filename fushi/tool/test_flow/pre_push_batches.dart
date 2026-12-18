@@ -3,6 +3,30 @@
 // out of the daemon's source closure.
 import 'dist_plan.dart' show scanSuiteRequirement;
 import 'pre_push_selection.dart';
+import 'test_file_shards.dart';
+
+/// Default weight (ms) for a suite missing from `suite_timings.json`.
+const int kDefaultAffectedSuiteWeightMs = 3000;
+
+/// Deterministically selects shard [shard] of [files] (paths prefixed with
+/// `fushi/`, or relative to `fushi/`) balanced by measured [timings] (keys
+/// relative to `fushi/`, as in `suite_timings.json`).
+List<String> shardAppTests(
+  List<String> files,
+  TestFileShard shard, {
+  Map<String, int> timings = const <String, int>{},
+}) {
+  if (files.isEmpty) return <String>[];
+  final Map<String, int> weights = <String, int>{
+    for (final String path in files)
+      path:
+          timings[path.startsWith('fushi/')
+              ? path.substring('fushi/'.length)
+              : path] ??
+          kDefaultAffectedSuiteWeightMs,
+  };
+  return selectTestFileShard(weights, shard);
+}
 
 /// Index quoted package references once per suite for both hub counting and
 /// selection. Other keys keep the exact substring semantics of the selector.

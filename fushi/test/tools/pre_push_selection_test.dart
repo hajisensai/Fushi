@@ -2,6 +2,7 @@ import 'package:test/test.dart';
 
 import '../../tool/test_flow/pre_push_batches.dart';
 import '../../tool/test_flow/pre_push_selection.dart';
+import '../../tool/test_flow/test_file_shards.dart';
 
 void main() {
   test('balance the Linux tail without losing targets or exceeding caps', () {
@@ -120,6 +121,46 @@ void main() {
         isTrue,
       );
       expect(runs.expand((r) => r.files), unorderedEquals(files));
+    });
+  });
+
+  group('shardAppTests', () {
+    test('partitions every affected file once balanced by suite timings', () {
+      final List<String> files = <String>[
+        'fushi/test/a_test.dart',
+        'fushi/test/b_test.dart',
+        'fushi/test/c_test.dart',
+        'fushi/test/d_test.dart',
+        'fushi/test/e_test.dart',
+      ];
+      final Map<String, int> timings = <String, int>{
+        'test/a_test.dart': 60000,
+        'test/b_test.dart': 50000,
+        'test/c_test.dart': 40000,
+        'test/d_test.dart': 20000,
+        // test/e_test.dart missing -> default weight
+      };
+      final List<List<String>> shards = <List<String>>[
+        for (int i = 0; i < 3; i++)
+          shardAppTests(files, TestFileShard(i, 3), timings: timings),
+      ];
+      // Heaviest three land on separate shards.
+      expect(shards[0], contains('fushi/test/a_test.dart'));
+      expect(shards[1], contains('fushi/test/b_test.dart'));
+      expect(shards[2], contains('fushi/test/c_test.dart'));
+      expect(shards.expand((List<String> s) => s), unorderedEquals(files));
+      expect(shards.expand((List<String> s) => s).toSet().length, files.length);
+    });
+
+    test('handles empty input and fewer files than shards', () {
+      expect(
+        shardAppTests(const <String>[], const TestFileShard(0, 3)),
+        isEmpty,
+      );
+      final List<String> one = <String>['fushi/test/only_test.dart'];
+      expect(shardAppTests(one, const TestFileShard(0, 3)), one);
+      expect(shardAppTests(one, const TestFileShard(1, 3)), isEmpty);
+      expect(shardAppTests(one, const TestFileShard(2, 3)), isEmpty);
     });
   });
 
