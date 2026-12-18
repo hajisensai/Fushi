@@ -180,4 +180,14 @@ void main() {
       expect(m, isNotNull, reason: 'M3E 方案按钮缺 `.$state` 态（与「+」共用一条规则）');
     }
   });
+
+  test('按钮提示保留换行、超宽折行（方案按钮提示两行：名字 + 它做什么）', () {
+    final String tip = ruleBody('.fushi-btn-tip');
+    expect(
+      declaration(tip, 'white-space'),
+      'pre-line',
+      reason: 'nowrap + max-width：长提示伸出提示框，\\n 也不换行',
+    );
+    expect(declaration(tip, 'max-width'), contains('100vw'));
+  });
 }

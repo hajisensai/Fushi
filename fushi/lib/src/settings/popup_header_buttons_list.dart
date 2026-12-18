@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
 import 'package:fushi/src/mining/card_type_label.dart';
+import 'package:fushi/src/mining/popup_mining_scheme_summary.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
@@ -350,13 +351,7 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
 
   String _schemeSummary(PopupMiningScheme s) => <String>[
     t.popup_mining_scheme_subtitle,
-    if (s.deckName != null) s.deckName!,
-    if (s.noteTypeName != null) s.noteTypeName!,
-    if (s.cardType != null) cardTypeLabel(s.cardType!),
-    if (s.fieldTemplates.isNotEmpty)
-      t.popup_mining_scheme_summary_fields(count: s.fieldTemplates.length),
-    if (s.omitAudio) t.popup_mining_scheme_omit_audio,
-    if (s.omitImage) t.popup_mining_scheme_omit_image,
+    ...popupMiningSchemeDetails(s),
   ].join(' · ');
 }
 
@@ -503,7 +498,31 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
   late bool _omitAudio = widget.existing?.omitAudio ?? false;
   late bool _omitImage = widget.existing?.omitImage ?? false;
 
+  /// 名字是选卡型时代填的那个（卡型的文字）：名字为空或仍是代填的，换卡型时名字跟着换；
+  /// 用户自己改过名字就不再动它。编辑已有按钮时，名字恰好就是它卡型的文字也算代填。
+  late String? _autoLabel = switch (widget.existing) {
+    PopupMiningScheme(:final CardType cardType, :final String label)
+        when label == cardTypeLabel(cardType) =>
+      label,
+    _ => null,
+  };
+
   void _onChanged() => setState(() {});
+
+  void _onCardTypeChanged(String? wire) {
+    setState(() {
+      _cardType = wire ?? '';
+      final String current = _label.text.trim();
+      if (current.isNotEmpty && current != _autoLabel) return;
+      final CardType? type = CardType.tryParse(_cardType);
+      final String next = type == null ? '' : cardTypeLabel(type);
+      _autoLabel = type == null ? null : next;
+      _label.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
+    });
+  }
 
   TextEditingController _controllerFor(String name) =>
       _fields.putIfAbsent(name, () {
@@ -714,7 +733,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
           final CardType type => cardTypeLabel(type),
           null => t.popup_mining_scheme_inherit,
         },
-        onChanged: (String? wire) => setState(() => _cardType = wire ?? ''),
+        onChanged: _onCardTypeChanged,
       ),
       if (unsupported)
         Padding(
