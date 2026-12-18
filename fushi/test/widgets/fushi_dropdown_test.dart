@@ -259,5 +259,47 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(MenuItemButton), findsNWidgets(2));
     });
+    // BUG-6274：MenuAnchor 路径以前用 LayoutBuilder 量父级宽；LayoutBuilder 不支持固有尺寸，
+    // 放进 AlertDialog（内容套 IntrinsicWidth）在桌面端 debug 下断言、对话框整块布局失败。
+    testWidgets('MenuAnchor dropdown lays out inside an AlertDialog on desktop '
+        'and opens a menu as wide as its trigger', (tester) async {
+      await tester.pumpWidget(
+        buildTestApp(
+          Builder(
+            builder: (BuildContext context) => AlertDialog(
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  const Text('Deck'),
+                  FushiDropdown<String>(
+                    options: const <String>['Same as settings', 'Mining'],
+                    initialOption: 'Same as settings',
+                    generateLabel: (String v) => v,
+                    onChanged: (_) {},
+                  ),
+                ],
+              ),
+            ),
+          ),
+          theme: ThemeData.light(
+            useMaterial3: true,
+          ).copyWith(platform: TargetPlatform.windows),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+
+      final Finder trigger = find.byType(OutlinedButton);
+      expect(trigger, findsOneWidget);
+      final double triggerWidth = tester.getSize(trigger).width;
+      expect(triggerWidth, greaterThan(0));
+
+      await tester.tap(trigger);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final Finder item = find.widgetWithText(MenuItemButton, 'Mining');
+      expect(item, findsOneWidget);
+      expect(tester.getSize(item).width, moreOrLessEquals(triggerWidth));
+    });
   });
 }

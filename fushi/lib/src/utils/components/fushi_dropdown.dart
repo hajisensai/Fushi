@@ -108,6 +108,17 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
   );
   bool _appleMenuOpen = false;
 
+  /// MenuAnchor 路径的触发器：打开菜单时按它**实际渲染的宽**钉菜单宽（MD3 Exposed Dropdown：
+  /// 菜单与触发器同宽）。不用 `LayoutBuilder` 量父级约束——`LayoutBuilder` 不支持固有尺寸，
+  /// 放进会量固有尺寸的父级（`AlertDialog` 的 `IntrinsicWidth`、`IntrinsicHeight` 行）里
+  /// debug 下断言、布局整块失败（BUG-6274：桌面端制卡按钮编辑器打不开）。
+  final GlobalKey _materialAnchorKey = GlobalKey(
+    debugLabel: 'gamepadDropdownMaterialAnchor',
+  );
+
+  /// 最近一次打开菜单时量到的触发器宽；还没打开过为 null（菜单按内容定宽，打开时才量）。
+  double? _measuredMenuWidth;
+
   @override
   void dispose() {
     _triggerFocus.dispose();
@@ -214,30 +225,47 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
   }
 
   Widget _buildMenuAnchor(BuildContext context) {
-    // MD3 Exposed Dropdown: the menu width equals the trigger width. Measure
-    // the width the parent allotted us (the trigger fills it) so the menu can
-    // be pinned to the same value. An explicit finite width wins; otherwise we
-    // fill — and pin the menu to — the parent's width.
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final double? fixedWidth =
-            (widget.width != null && widget.width!.isFinite)
-            ? widget.width
-            : null;
-        final double? menuWidth =
-            fixedWidth ??
-            (constraints.maxWidth.isFinite ? constraints.maxWidth : null);
-        final Widget anchor = _focusableAnchor(
-          context,
-          isGlassDesign(context)
-              ? _appleMenuTrigger(context)
-              : _menuAnchor(context, menuWidth),
-        );
-        return fixedWidth == null
-            ? anchor
-            : SizedBox(width: fixedWidth, child: anchor);
-      },
+    // MD3 Exposed Dropdown: the menu width equals the trigger width. An
+    // explicit finite width wins; otherwise the trigger fills its parent and
+    // the menu is pinned to the trigger's rendered width, measured when the
+    // menu opens ([_toggleMaterialMenu]). No LayoutBuilder here: it cannot
+    // report intrinsic sizes, and dialogs measure their content that way.
+    final double? fixedWidth = _fixedWidth;
+    final Widget anchor = _focusableAnchor(
+      context,
+      isGlassDesign(context)
+          ? _appleMenuTrigger(context)
+          : KeyedSubtree(
+              key: _materialAnchorKey,
+              child: _menuAnchor(context, fixedWidth ?? _measuredMenuWidth),
+            ),
     );
+    return fixedWidth == null
+        ? anchor
+        : SizedBox(width: fixedWidth, child: anchor);
+  }
+
+  double? get _fixedWidth =>
+      (widget.width != null && widget.width!.isFinite) ? widget.width : null;
+
+  /// 开 / 关 MenuAnchor 菜单。打开前量触发器此刻的渲染宽，菜单与它同宽（固定 [GamepadMenuDropdown.width]
+  /// 时用固定宽）；宽变了先 setState，同一帧里菜单按新宽建出来。
+  void _toggleMaterialMenu() {
+    if (_menu.isOpen) {
+      _menu.close();
+      return;
+    }
+    if (_fixedWidth == null) {
+      final RenderObject? box = _materialAnchorKey.currentContext
+          ?.findRenderObject();
+      final double? width = box is RenderBox && box.hasSize
+          ? box.size.width
+          : null;
+      if (width != null && width != _measuredMenuWidth) {
+        setState(() => _measuredMenuWidth = width);
+      }
+    }
+    _menu.open();
   }
 
   Widget _focusableAnchor(BuildContext context, Widget anchor) {
@@ -250,7 +278,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
               if (isGlassDesign(context)) {
                 _openAppleMenu();
               } else {
-                _menu.isOpen ? _menu.close() : _menu.open();
+                _toggleMaterialMenu();
               }
             }
             return null;
@@ -389,11 +417,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
             return _trigger(
               context,
               tokens,
-              widget.enabled
-                  ? () => controller.isOpen
-                        ? controller.close()
-                        : controller.open()
-                  : null,
+              widget.enabled ? _toggleMaterialMenu : null,
               open: controller.isOpen,
             );
           },
