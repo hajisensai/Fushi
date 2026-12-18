@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1010 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1007 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -646,9 +646,6 @@ How to read this:
 | `lookup.custom_css.cli.visual_rules` | Dictionary styling | 词典样式 | Dictionaries › Dictionary styling | list |  |  |  |
 | `lookup.dictionary_unified_style` | Unify dictionary styles | 统一词典样式 | Dictionaries | bool |  | `false` | Recolor imported dictionaries' tags, highlights and borders with the current accent color (Fushi). Turn off to keep each dictionary's original colors. |
 | `lookup.chinese_script_variants` | Match simplified and traditional Chinese | 简繁互查 | Dictionaries | bool |  | `false` | When looking up Chinese, also find entries written in the other script (这个 ↔ 這個) |
-| `lookup.dict_browse_open_mode` | When opening the dictionary page | 打开词典页时 | Browse | choice | `lookup`, `browse` | `lookup` | Phones only. On wider screens, switch at the top of the dictionary page. |
-| `lookup.dict_browse_default_dictionary` | Default dictionary | 默认词典 | Browse | choice |  |  |  |
-| `lookup.dict_browse_vertical_enabled` | Show vertical dictionaries vertically | 竖排词典按竖排显示 | Browse | bool |  | `true` | Dictionaries set to vertical text read top to bottom, right to left, a full screen high. |
 | `lookup.auto_search` | Auto search | 自动搜索 | Lookup page | bool |  | `true` | Search as you type, no need to press Enter |
 | `lookup.auto_search_debounce_delay` | Auto search debounce delay | 自动搜索防抖延迟 | Lookup page | number | 0 –  | `100` | How many milliseconds after you stop typing before searching |
 | `lookup.page_auto_show_keyboard` | Focus search when opening Lookup | 进入查词页时自动聚焦搜索框 | Lookup page | bool |  | `true` | Focus the search box when opening the lookup page or clearing the query (shows the keyboard on phones) |

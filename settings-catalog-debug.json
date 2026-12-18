@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1010,
+ "count": 1007,
  "settings": [
   {
    "key": "appearance.language",
@@ -14962,71 +14962,6 @@
     "zh-CN": "查中文时也查另一种字形的词条（这个 ↔ 這個）"
    },
    "default": false
-  },
-  {
-   "key": "lookup.dict_browse_open_mode",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "When opening the dictionary page",
-    "zh-CN": "打开词典页时"
-   },
-   "path": {
-    "en": "Lookup › Browse",
-    "zh-CN": "查词 › 翻阅"
-   },
-   "description": {
-    "en": "Phones only. On wider screens, switch at the top of the dictionary page.",
-    "zh-CN": "只对手机生效；电脑端在词典页顶部直接切换。"
-   },
-   "options": [
-    {
-     "value": "lookup",
-     "label": {
-      "en": "Look up",
-      "zh-CN": "查词"
-     }
-    },
-    {
-     "value": "browse",
-     "label": {
-      "en": "Browse",
-      "zh-CN": "翻阅"
-     }
-    }
-   ],
-   "default": "lookup"
-  },
-  {
-   "key": "lookup.dict_browse_default_dictionary",
-   "kind": "value",
-   "type": "choice",
-   "title": {
-    "en": "Default dictionary",
-    "zh-CN": "默认词典"
-   },
-   "path": {
-    "en": "Lookup › Browse",
-    "zh-CN": "查词 › 翻阅"
-   }
-  },
-  {
-   "key": "lookup.dict_browse_vertical_enabled",
-   "kind": "value",
-   "type": "bool",
-   "title": {
-    "en": "Show vertical dictionaries vertically",
-    "zh-CN": "竖排词典按竖排显示"
-   },
-   "path": {
-    "en": "Lookup › Browse",
-    "zh-CN": "查词 › 翻阅"
-   },
-   "description": {
-    "en": "Dictionaries set to vertical text read top to bottom, right to left, a full screen high.",
-    "zh-CN": "设为竖排的词典在阅读区整屏高、从右到左阅读。"
-   },
-   "default": true
   },
   {
    "key": "lookup.auto_search",
