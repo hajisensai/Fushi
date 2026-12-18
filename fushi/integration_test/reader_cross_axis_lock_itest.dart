@@ -2,11 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:fushi_audio/fushi_audio_core.dart'
+    show EpubBuilder, EpubManifestItem, EpubPackage, EpubTocEntry;
 
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show ReaderFushiSource;
@@ -82,33 +83,22 @@ String _chapter(String title) {
 }
 
 Uint8List _buildEpub() {
-  const String opf =
-      '<?xml version="1.0" encoding="utf-8"?>\n<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">'
-      '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">cross-axis-lock</dc:identifier>'
-      '<dc:title>Cross axis lock</dc:title><dc:language>ja</dc:language></metadata>'
-      '<manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/>'
-      '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/></manifest>'
-      '<spine><itemref idref="c1"/></spine></package>';
-  const String nav =
-      '<?xml version="1.0" encoding="utf-8"?>\n<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">'
-      '<head><title>nav</title></head><body><nav epub:type="toc"><ol><li><a href="ch1.xhtml">一</a></li></ol></nav></body></html>';
-  const String container =
-      '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
-      '<rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>';
-  final Archive a = Archive();
-  void add(String name, String content, {bool store = false}) {
-    final List<int> bytes = utf8.encode(content);
-    final ArchiveFile f = ArchiveFile(name, bytes.length, bytes);
-    if (store) f.compress = false;
-    a.addFile(f);
-  }
-
-  add('mimetype', 'application/epub+zip', store: true);
-  add('META-INF/container.xml', container);
-  add('OEBPS/content.opf', opf);
-  add('OEBPS/nav.xhtml', nav);
-  add('OEBPS/ch1.xhtml', _chapter('第一章'));
-  return Uint8List.fromList(ZipEncoder().encode(a)!);
+  return EpubBuilder.assemblePackage(
+    EpubPackage(
+      identifier: 'cross-axis-lock',
+      title: 'Cross axis lock',
+      languageTag: 'ja',
+      manifest: <EpubManifestItem>[
+        EpubManifestItem.xhtml(
+          id: 'c1',
+          href: 'ch1.xhtml',
+          xhtml: _chapter('第一章'),
+        ),
+      ],
+      spine: const <String>['c1'],
+      toc: const <EpubTocEntry>[EpubTocEntry(title: '一', href: 'ch1.xhtml')],
+    ),
+  );
 }
 
 /// 往 body 里塞一个沿交叉轴越出视口 16px 的块，量交叉轴可滚范围，再沿交叉轴程序化
