@@ -112,11 +112,11 @@ void main() {
     }
   });
 
-  test('单消费者就地备库，多消费者共享，失败或取消不放行', () {
+  test('多片受影响测试与全量 / 包测试一律共享主机测试库，失败或取消不放行', () {
     expect(
       job('host-test-libs'),
       contains(
-        "if: needs.plan.outputs.relevant == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true')",
+        "if: needs.plan.outputs.relevant == 'true' && needs.plan.outputs.host_ready != 'true'",
       ),
     );
     final String affected = job('affected-tests');
@@ -125,18 +125,12 @@ void main() {
       contains(
         r"""!cancelled() && needs.plan.result == 'success' &&
           needs.plan.outputs.full == 'false' && needs.plan.outputs.relevant == 'true' &&
-          ((needs.plan.outputs.packages == 'false' && needs.host-test-libs.result == 'skipped') ||
-           (needs.plan.outputs.packages == 'true' &&
-            (needs.host-test-libs.result == 'success' ||
-             (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true'))))""",
+          (needs.host-test-libs.result == 'success' ||
+           (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true'))""",
       ),
     );
-    expect(
-      affected,
-      contains(
-        r"from-artifact: ${{ needs.plan.outputs.packages == 'true' && 'host-test-libs-linux-x64' || '' }}",
-      ),
-    );
+    expect(affected, contains('from-artifact: host-test-libs-linux-x64'));
+    expect(affected, isNot(contains("rust-cache: 'true'")));
     expect(affected, contains("steps.hostlibs.outcome == 'success'"));
   });
 
@@ -519,7 +513,7 @@ void main() {
       expect(gate, contains('result not in ("success", "skipped")'));
       expect(gate, contains('sys.exit(1)'));
     });
-    test('全量或包快门仅在命中且上传成功后替代独立备库', () {
+    test('所有相关 PR 均在 plan 命中且上传成功后替代独立备库', () {
       final CiStep warm = stepOf(
         'plan',
         'Share a verified host cache hit across test jobs',
@@ -527,9 +521,7 @@ void main() {
       expect(warm.id, 'warm');
       expect(
         warm.condition,
-        contains(
-          "(steps.decide.outputs.full == 'true' || steps.decide.outputs.packages == 'true')",
-        ),
+        isNot(contains("steps.decide.outputs.packages == 'true'")),
       );
       final CiStep checkout = stepOf(
         'plan',
@@ -538,7 +530,7 @@ void main() {
       expect(
         checkout.condition,
         contains(
-          "steps.decide.outputs.full == 'true' || (steps.decide.outputs.packages == 'true' && steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true)",
+          "steps.decide.outputs.full == 'true' || (steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true)",
         ),
       );
       expect(
@@ -559,24 +551,40 @@ void main() {
         job('host-test-libs'),
         contains("needs.plan.outputs.host_ready != 'true'"),
       );
-      for (final String id in <String>['unit-tests', 'package-tests']) {
+      for (final String id in <String>[
+        'unit-tests',
+        'package-tests',
+        'affected-tests',
+      ]) {
         final String consumer = job(id);
         expect(
           consumer,
           contains("!cancelled() && needs.plan.result == 'success'"),
+          reason: id,
         );
         expect(
           consumer,
           contains(
             "needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true'",
           ),
+          reason: id,
         );
-        expect(consumer, contains('from-artifact: host-test-libs-linux-x64'));
+        expect(
+          consumer,
+          contains('from-artifact: host-test-libs-linux-x64'),
+          reason: id,
+        );
       }
       expect(
         job('ci-required'),
         contains(
-          "needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true')",
+          "needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true'",
+        ),
+      );
+      expect(
+        job('ci-required'),
+        contains(
+          "needs.host-test-libs.result == 'skipped' && needs.plan.outputs.relevant != 'true'",
         ),
       );
     });

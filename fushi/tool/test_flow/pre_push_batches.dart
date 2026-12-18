@@ -132,10 +132,13 @@ List<List<String>> appTestBatches(
 
 typedef AppTestRun = ({List<String> files, int concurrency, List<String> args});
 
-/// Several whole-tree guards in one flutter_tester retain memory across
-/// suites even with concurrency 1. Keep ordinary batches on the existing
-/// fast path. For a cluster, use separate tester processes so the OS can
-/// reclaim each guard's heap before the next one starts.
+/// Affected-test batches are dominated by whole-tree static/analyzer guards,
+/// which retain heap across suites inside one `--experimental-faster-testing`
+/// `flutter_tester` VM and OOM-kill Linux CI runners even with 0 or 1 tagged
+/// `@Tags(['mem-heavy'])` suite (runs 50120517218, 50228467752, 50317333699).
+/// On Linux CI (`appTestsOnly`), always use separate tester processes so the OS
+/// reclaims each suite's heap on exit: run light suites at `concurrency <= 2`
+/// and run `@Tags(['mem-heavy'])` (or missing-source) suites serially.
 List<AppTestRun> planAppTestRuns(
   List<String> files, {
   required bool linux,
@@ -170,13 +173,11 @@ List<AppTestRun> planAppTestRuns(
             source == null || scanSuiteRequirement(source).memHeavy;
         (isolate ? heavy : light).add(path);
       }
-      if (heavy.length >= 2) {
-        // Leave room for the frontend and untagged analyzer tests. Never
-        // raise an explicitly lower concurrency or share the heavy VM.
-        add(light, concurrency > 2 ? 2 : concurrency, share: false);
-        add(heavy, 1, share: false);
-        continue;
-      }
+      // Leave room for the frontend and untagged analyzer tests. Never raise
+      // an explicitly lower concurrency or share a flutter_tester VM.
+      add(light, concurrency > 2 ? 2 : concurrency, share: false);
+      add(heavy, 1, share: false);
+      continue;
     }
     add(batch, concurrency, share: appTestsOnly);
   }
