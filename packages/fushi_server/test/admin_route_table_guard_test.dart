@@ -255,8 +255,8 @@ void main() {
         for (final OpSpec spec in api.endpoints) api.table.routeOf(spec)!,
       ]);
     final Set<CtlRoute> engine = api.table.engineRoutes;
-    // engine 的四批：复习库（srsCtlRoutes）、订阅 / 下载任务 / 宿主任务（跨宿主共用的同一份
-    // 声明，C3；下载任务的收窄视图 add-with-trackers 只进操作目录、不挂路由）。
+    // engine 的五批：复习库（srsCtlRoutes）、订阅 / 下载任务 / 宿主任务 / 词典翻阅（跨宿主共用的
+    // 同一份声明，C3；下载任务的收窄视图 add-with-trackers 只进操作目录、不挂路由）。
     final List<String> sharedPatterns = <String>[
       for (final SubscriptionOpKind kind in SubscriptionOpMount.server.kinds)
         '${SubscriptionOpMount.server[kind]!.method} '
@@ -267,6 +267,11 @@ void main() {
       for (final HostJobOpKind kind in HostJobOpMount.server.kinds)
         '${HostJobOpMount.server[kind]!.method} '
             '${HostJobOpMount.server[kind]!.pattern}',
+      for (final OpSpec spec in <OpSpec>[
+        DictionaryBrowseOpMount.server.headwordsSearch,
+        DictionaryBrowseOpMount.server.articleGet,
+      ])
+        '${spec.method} ${spec.pattern}',
     ];
     final Set<String> enginePatterns = <String>{
       for (final CtlRoute r in api.srsCtl.routes) '${r.method} ${r.pattern}',
@@ -284,13 +289,13 @@ void main() {
         expect(
           enginePatterns,
           contains('${route.method} ${route.pattern}'),
-          reason: 'engine 入口只收 srsCtlRoutes、订阅 / 下载任务 / 宿主任务那四批',
+          reason: 'engine 入口只收 srsCtlRoutes、订阅 / 下载任务 / 宿主任务 / 词典翻阅那五批',
         );
       }
     }
     expect(engine, hasLength(api.srsCtl.routes.length + sharedPatterns.length));
     // engine 入口只有复习库与「共用操作」（engineOps）两处调用；共用操作只登记订阅、
-    // 下载任务与宿主任务三批。
+    // 下载任务、宿主任务与词典翻阅四批。
     Set<String> callersOf(String pattern) => <String>{
       for (final FileSystemEntity f in Directory(
         'lib/src',
@@ -321,6 +326,8 @@ void main() {
         DownloadOpMount.server[kind]!,
       for (final HostJobOpKind kind in HostJobOpMount.server.kinds)
         HostJobOpMount.server[kind]!,
+      DictionaryBrowseOpMount.server.headwordsSearch,
+      DictionaryBrowseOpMount.server.articleGet,
     ];
     // 透传命令：路径由用户在命令行上给出。
     const Set<String> passthrough = <String>{'raw', 'host'};
