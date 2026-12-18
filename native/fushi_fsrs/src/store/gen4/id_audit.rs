@@ -14,19 +14,22 @@
 //!   `srs_id(` 这一层，所以不用协议 3「整条语句没有 `srs_id(` 就任何字面量都算」那条：按文本存 profile uid / 目录名的列
 //!   本来就该绑文本。
 //! - **存储**：Dart 经原始通道（`raw_sql`，测试用）写过之后，扫一遍 ID 列里有没有 UUID 形状的文本值。
-//! - **报错**：[take] 把这期间记下的问题转成 `id audit: …` 错误，由分发器（每条命令之后，`dispatch.rs`）与原始通道
-//!   （`kernel.rs` `exec_raw` / `exec_batch_raw`）交回 Dart。并发的两条命令可能互相取走对方记下的问题——这是调试构建，
-//!   只保证「有就报」，不保证报在哪条命令上（协议 3 同口径）。
+//! - **报错**：[take] 把当前线程这期间记下的问题转成 `id audit: …` 错误，由分发器（每条命令之后，`dispatch.rs`）
+//!   与原始通道（`kernel.rs` `exec_raw` / `exec_batch_raw`）交回 Dart。按 OS 线程隔离（`thread_local!`）：SQLite
+//!   trace 回调与随后的 [take] 必然发生在同一线程上，并发测试线程之间不会互相窃取命中记录。
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 
 use rusqlite::Connection;
 
 use super::schema;
 use crate::store::ids::audit::{allowed, quoted_uuid_with};
 
-static HITS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+thread_local! {
+    static HITS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
 
 /// 新代 schema 的 ID 列：`(表, 列)` 清单（存储扫描用）与列名集合（语句判定用）。见模块说明「哪些列算 ID 列」。
 struct Columns {
@@ -88,9 +91,7 @@ pub(crate) fn install(conn: &mut Connection) {
     let _ = columns();
     conn.trace(Some(|sql: &str| {
         if quoted(sql) {
-            HITS.lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(sql.to_owned());
+            HITS.with(|h| h.borrow_mut().push(sql.to_owned()));
         }
     }));
 }
@@ -122,7 +123,7 @@ pub(crate) fn stored_text(c: &Connection) -> Vec<String> {
 
 /// 取走这期间记下的问题，有就报 `id audit: …`。[stored] 给了连接 = 再扫一遍它的 ID 列（原始通道写过之后）。
 pub(crate) fn take(stored: Option<&Connection>) -> Result<(), String> {
-    let mut hits = std::mem::take(&mut *HITS.lock().unwrap_or_else(|e| e.into_inner()));
+    let mut hits = HITS.with(|h| std::mem::take(&mut *h.borrow_mut()));
     if let Some(c) = stored {
         hits.extend(stored_text(c));
     }
@@ -137,9 +138,6 @@ mod tests {
     use super::*;
     use crate::store::gen4::derive::Ref;
     use crate::sync2::id::Key;
-
-    /// [HITS] 是进程级的：本模块的用例串行跑，互不取走对方的记录。
-    static SERIAL: Mutex<()> = Mutex::new(());
 
     const U: &str = "019a5e4c-0000-7000-8000-00000000abcd";
 
@@ -188,7 +186,6 @@ mod tests {
 
     #[test]
     fn a_text_uuid_compared_to_an_id_column_is_reported() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let c = conn();
         c.query_row(
             "SELECT count(*) FROM notes WHERE col = 1 AND id = ?1",
@@ -217,7 +214,6 @@ mod tests {
 
     #[test]
     fn a_text_uuid_stored_in_an_id_column_is_reported_after_a_raw_write() {
-        let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
         let c = conn();
         c.execute(
             "INSERT INTO cache_log (col, gen, note) VALUES (1, 1, ?1)",
@@ -235,5 +231,49 @@ mod tests {
         )
         .unwrap();
         assert_eq!(take(Some(&c)), Ok(()));
+    }
+
+    #[test]
+    fn concurrent_threads_do_not_steal_each_others_id_audit_hits() {
+        use std::sync::{Arc, Barrier};
+
+        let ready = Arc::new(Barrier::new(2));
+        let done = Arc::new(Barrier::new(2));
+        let ready_b = Arc::clone(&ready);
+        let done_b = Arc::clone(&done);
+
+        let other = std::thread::spawn(move || {
+            let c = conn();
+            ready_b.wait();
+            c.query_row(
+                "SELECT count(*) FROM notes WHERE col = 1 AND id = ?1",
+                [Ref::of(&Key::of(U))],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap();
+            let res = take(None);
+            done_b.wait();
+            res
+        });
+
+        let c = conn();
+        c.query_row(
+            "SELECT count(*) FROM notes WHERE col = 1 AND id = ?1",
+            [U],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap();
+        // 线程 A 已命中但尚未 take；让线程 B 先跑干净查询并 take。
+        ready.wait();
+        done.wait();
+
+        assert_eq!(
+            other.join().unwrap(),
+            Ok(()),
+            "clean thread must not receive another thread's id audit hit"
+        );
+        let err = take(None).unwrap_err();
+        assert!(err.starts_with("id audit: "), "{err}");
+        assert!(err.contains(U), "{err}");
     }
 }
