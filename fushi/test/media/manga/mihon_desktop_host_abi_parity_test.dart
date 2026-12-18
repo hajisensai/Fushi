@@ -1,3 +1,4 @@
+// tests-for-changes: third_party/m_extension_server/overlay/server/src/main/kotlin/**
 import 'dart:convert';
 import 'dart:io';
 
@@ -103,16 +104,20 @@ void main() {
       final File upstreamNotes = File(
         '../third_party/m_extension_server/UPSTREAM',
       );
-      final RegExpMatch? desktop = RegExp(
-        r'^Mihon source-api commit: ([0-9a-f]{40})$',
-        multiLine: true,
-      ).firstMatch(upstreamNotes.readAsStringSync());
+      // UPSTREAM 是「键: 值」一行一条的出处记录，按行前缀取值。
+      const String commitKey = 'Mihon source-api commit: ';
+      final String? desktopCommit = upstreamNotes
+          .readAsLinesSync()
+          .where((String line) => line.startsWith(commitKey))
+          .map((String line) => line.substring(commitKey.length).trim())
+          .firstOrNull;
       final RegExpMatch? android = RegExp(
         r'''def mihonSourceApiCommit = "([0-9a-f]{40})"''',
       ).firstMatch(androidGradle.readAsStringSync());
       expect(
-        desktop,
-        isNotNull,
+        desktopCommit != null &&
+            RegExp(r'^[0-9a-f]{40}$').hasMatch(desktopCommit),
+        isTrue,
         reason:
             'third_party/m_extension_server/UPSTREAM 必须有一行 '
             '`Mihon source-api commit: <40 位 sha>`，记桌面 overlay 漫画 ABI 照的 Mihon 版本',
@@ -123,10 +128,10 @@ void main() {
         reason: 'android/app/build.gradle 里找不到 mihonSourceApiCommit',
       );
       expect(
-        desktop!.group(1),
+        desktopCommit,
         android!.group(1),
         reason:
-            '桌面 sidecar 的漫画 ABI 照的是 Mihon ${desktop.group(1)}，Android 编的是 '
+            '桌面 sidecar 的漫画 ABI 照的是 Mihon $desktopCommit，Android 编的是 '
             '${android.group(1)}。一边升了另一边没跟，扩展只会在落后那端链接失败。'
             '改法：两边一起升（overlay/.../source/** 照新 commit 补成并集、'
             'UPSTREAM 记新 commit、build.gradle 换 commit 与归档 sha256），'
@@ -137,14 +142,15 @@ void main() {
       final Directory overlay = Directory(
         '../third_party/m_extension_server/overlay/server/src/main/kotlin',
       );
-      final String shortSha = desktop.group(1)!.substring(0, 10);
+      final String commit = desktopCommit!;
+      final String shortSha = commit.substring(0, 10);
       final List<String> stale = <String>[];
       for (final FileSystemEntity entity in overlay.listSync(recursive: true)) {
         if (entity is! File || !entity.path.endsWith('.kt')) continue;
         for (final RegExpMatch cite in RegExp(
           r'mihonapp/mihon@([0-9a-f]+)',
         ).allMatches(entity.readAsStringSync())) {
-          if (!desktop.group(1)!.startsWith(cite.group(1)!) ||
+          if (!commit.startsWith(cite.group(1)!) ||
               cite.group(1)!.length < shortSha.length) {
             stale.add('${entity.path}: mihonapp/mihon@${cite.group(1)}');
           }

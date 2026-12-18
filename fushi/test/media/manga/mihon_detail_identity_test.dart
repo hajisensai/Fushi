@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/android/app/src/main/kotlin/**
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -166,21 +167,20 @@ void main() {
       ];
       expect(strays, isEmpty, reason: '这些文件另写了详情合并：$strays');
 
-      final String invoker = maskComments(
-        File(
-          '../third_party/m_extension_server/overlay/server/src/main/kotlin/'
-          'mextensionserver/impl/MihonInvoker.kt',
-        ).readAsStringSync(),
-      );
+      final String invoker = File(
+        '../third_party/m_extension_server/overlay/server/src/main/kotlin/'
+        'mextensionserver/impl/MihonInvoker.kt',
+      ).readAsStringSync();
       for (final String function in <String>[
         'invokeGetDetailsManga',
         'invokeGetDetailsAnime',
       ]) {
-        final int start = invoker.indexOf('private fun $function(');
-        expect(start, isNot(-1), reason: 'MihonInvoker.kt 找不到 $function');
-        final int end = invoker.indexOf('private fun ', start + 1);
+        // methodBody 按花括号配对取函数体（注释已掩掉），不靠「下一个 private fun」收口。
         expect(
-          invoker.substring(start, end).contains('.mergedWithDetails('),
+          methodBody(
+            invoker,
+            'private fun $function(',
+          ).contains('.mergedWithDetails('),
           isTrue,
           reason: '桌面 $function 没走共用的 mergedWithDetails',
         );
@@ -190,7 +190,7 @@ void main() {
     test('getDetailsManga 不读详情结果的 url，改走 mergedWithDetails', () {
       // 必须先去注释：本文件自己就在注释里写过 `update.url`，
       // 直扫原文会被自己的注释骗成假红/假绿。
-      final String branch = maskComments(_getDetailsMangaBranch(handler));
+      final String branch = methodBody(handler, '"getDetailsManga" ->');
       expect(
         branch.contains('mergedWithDetails'),
         isTrue,
@@ -228,18 +228,4 @@ void main() {
       reason: '兜底分支必须把堆栈放进 MethodChannel 的 details 字段。',
     );
   });
-}
-
-/// 截出 `"getDetailsManga" ->` 到下一个 `"..." ->` 之间的分支体。
-String _getDetailsMangaBranch(String source) {
-  const String marker = '"getDetailsManga" ->';
-  final int start = source.indexOf(marker);
-  if (start < 0) {
-    fail('MihonChannelHandler.kt 里找不到 "getDetailsManga" 分支');
-  }
-  final int next = source.indexOf(
-    RegExp('"[A-Za-z]+" ->'),
-    start + marker.length,
-  );
-  return source.substring(start, next < 0 ? source.length : next);
 }
