@@ -4179,9 +4179,24 @@ class _DictionaryDialogPageState extends BasePageState {
       ? '${_typeLabel(DictionaryType.kanji)} · ${t.dict_mixed_kanji_part}'
       : _typeLabel(dictionary.type);
 
-  bool _enabledInSection(Dictionary dictionary) => _isKanjiPart(dictionary)
-      ? !dictionary.isKanjiPartHidden
-      : !dictionary.isTermHidden;
+  /// 启用开关落库前的乐观态（key = `term:<name>` / `kanji:<name>`）：
+  /// 触屏拖动开关松手时若同步帧里 `value` 仍未变，Switch 会先弹回原位。
+  /// 带代次防止快速连点时先完成的旧写入清掉较新的乐观态；落库失败自动回落到真实提交态。
+  final Map<String, ({bool enabled, int generation})> _pendingEnabled =
+      <String, ({bool enabled, int generation})>{};
+  int _pendingEnabledSeq = 0;
+
+  String _pendingEnabledKey(Dictionary dictionary) =>
+      '${_isKanjiPart(dictionary) ? 'kanji' : 'term'}:${dictionary.name}';
+
+  bool _enabledInSection(Dictionary dictionary) {
+    final ({bool enabled, int generation})? pending =
+        _pendingEnabled[_pendingEnabledKey(dictionary)];
+    if (pending != null) return pending.enabled;
+    return _isKanjiPart(dictionary)
+        ? !dictionary.isKanjiPartHidden
+        : !dictionary.isTermHidden;
+  }
 
   Future<void> _writeEnabledInSection(
     Dictionary dictionary,
@@ -4218,8 +4233,26 @@ class _DictionaryDialogPageState extends BasePageState {
     };
   }
 
-  Future<bool> _setDictionaryEnabled(Dictionary dictionary, bool enabled) =>
-      _saveDictionaryChange(() => _writeEnabledInSection(dictionary, enabled));
+  Future<bool> _setDictionaryEnabled(
+    Dictionary dictionary,
+    bool enabled,
+  ) async {
+    final String key = _pendingEnabledKey(dictionary);
+    final int gen = ++_pendingEnabledSeq;
+    setState(() {
+      _pendingEnabled[key] = (enabled: enabled, generation: gen);
+    });
+    try {
+      return await _saveDictionaryChange(
+        () => _writeEnabledInSection(dictionary, enabled),
+      );
+    } finally {
+      if (_pendingEnabled[key]?.generation == gen) {
+        _pendingEnabled.remove(key);
+        if (mounted) setState(() {});
+      }
+    }
+  }
 
   FushiPopupMenuItem<VoidCallback> buildPopupItem({
     required String label,

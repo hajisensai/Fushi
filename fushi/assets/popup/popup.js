@@ -9566,7 +9566,10 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
     
     details.appendChild(dictWrapper);
     // 目录来源 ①（结构化词条的词性）要原始的 definitionTags 与 glossaryIndex，不从 DOM 反推。
-    dictWrapper.__fushiTocItems = contents;
+    // 目录关闭时不挂原始内容引用，避免查词结果在屏期间额外驻留一份 JS 对象树。
+    if (typeof __fushiTocFeatureEnabled === 'function' && __fushiTocFeatureEnabled()) {
+        dictWrapper.__fushiTocItems = contents;
+    }
     __fushiChunkLongGlossary(dictWrapper, dictName);
 
     // MDX 词典的条目 HTML 自带 <script>（NLT 的頻度条形图、OALDPEX 的配置界面和
