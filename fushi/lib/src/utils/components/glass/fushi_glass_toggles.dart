@@ -4,9 +4,9 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_intrinsic_size.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_segment_widths.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
@@ -1087,6 +1087,9 @@ class _AppleSliderTrackPainter extends CustomPainter {
   }
 }
 
+/// Apple 滑条（单值 / 区间）在无界宽下的宽度，也是它回答的最大固有宽。
+const double _kAppleSliderUnboundedWidth = 144;
+
 /// 滑块圆钮：静止是横向白色胶囊（[width]×[height]，默认白）+ 柔和投影；拖动时
 /// （[active]）着色器档下以中心为锚放大到 1.55×（iOS 26 / 27
 /// `_UISliderGlassVisualElement` 的 expansion，与库 [GlassSlider] 同）成玻璃
@@ -1336,96 +1339,107 @@ class _FushiAppleSliderState extends State<FushiAppleSlider> {
 
     final Widget body = SizedBox(
       height: m.height,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          _width = constraints.maxWidth.isFinite ? constraints.maxWidth : 144;
-          // 圆钮按**实际**高度居中：外层 SizedBox(height: m.height) 在紧约束父级里
-          // 会被撑成父级高度（视频音量浮层把滑条放进 40 高的行），轨道 CustomPaint
-          // 按实际高度画在正中，圆钮若还按 m.height 算 top 就会偏上（音量浮层把手
-          // 比轨道高出半个差值）。
-          final double height = constraints.maxHeight.isFinite
-              ? constraints.maxHeight
-              : m.height;
-          final double usable = math.max(0, _width - m.thumbWidth);
-          final double f = _fraction(_latest);
-          final double visual = _rtl ? 1 - f : f;
-          double? s0;
-          double? s1;
-          if (secondaryValue != null) {
-            final double sf = _fraction(secondaryValue);
-            if (sf > f) {
-              s0 = _rtl ? 1 - sf : f;
-              s1 = _rtl ? 1 - f : sf;
+      child: FushiIntrinsicSize(
+        // 固有尺寸与下面 LayoutBuilder 的取值同源（有界宽撑满、无界宽
+        // [_kAppleSliderUnboundedWidth]），对话框的 IntrinsicWidth 不再往下问到
+        // LayoutBuilder（BUG-6274）。
+        width: _kAppleSliderUnboundedWidth,
+        minWidth: m.thumbWidth,
+        height: m.height,
+        fillsBoundedWidth: true,
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            _width = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : _kAppleSliderUnboundedWidth;
+            // 圆钮按**实际**高度居中：外层 SizedBox(height: m.height) 在紧约束父级里
+            // 会被撑成父级高度（视频音量浮层把滑条放进 40 高的行），轨道 CustomPaint
+            // 按实际高度画在正中，圆钮若还按 m.height 算 top 就会偏上（音量浮层把手
+            // 比轨道高出半个差值）。
+            final double height = constraints.maxHeight.isFinite
+                ? constraints.maxHeight
+                : m.height;
+            final double usable = math.max(0, _width - m.thumbWidth);
+            final double f = _fraction(_latest);
+            final double visual = _rtl ? 1 - f : f;
+            double? s0;
+            double? s1;
+            if (secondaryValue != null) {
+              final double sf = _fraction(secondaryValue);
+              if (sf > f) {
+                s0 = _rtl ? 1 - sf : f;
+                s1 = _rtl ? 1 - f : sf;
+              }
             }
-          }
-          final double left = visual * usable;
-          return SizedBox(
-            width: _width,
-            child: MouseRegion(
-              cursor: _enabled ? SystemMouseCursors.click : MouseCursor.defer,
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                excludeFromSemantics: true,
-                onTapUp: _enabled ? _onTapUp : null,
-                onHorizontalDragStart: _enabled ? _onDragStart : null,
-                onHorizontalDragUpdate: _enabled ? _onDragUpdate : null,
-                onHorizontalDragEnd: _enabled
-                    ? (DragEndDetails _) => _onDragEnd()
-                    : null,
-                onHorizontalDragCancel: _enabled ? _onDragEnd : null,
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: <Widget>[
-                    Positioned.fill(
-                      child: CustomPaint(
-                        painter: _AppleSliderTrackPainter(
-                          inset: m.thumbWidth / 2,
-                          trackHeight: m.track,
-                          activeStart: _rtl ? visual : 0,
-                          activeEnd: _rtl ? 1 : visual,
-                          secondaryStart: s0,
-                          secondaryEnd: s1,
-                          divisions: widget.divisions,
-                          inactiveColor: widget.inactiveColor ?? apple.fill,
-                          activeColor: active,
-                          secondaryColor:
-                              widget.secondaryActiveColor ??
-                              apple.tertiaryLabel,
-                          activeTickColor: appleOnAccent(
-                            active,
-                          ).withValues(alpha: 0.4),
-                          inactiveTickColor: apple.label.withValues(
-                            alpha: 0.16,
+            final double left = visual * usable;
+            return SizedBox(
+              width: _width,
+              child: MouseRegion(
+                cursor: _enabled ? SystemMouseCursors.click : MouseCursor.defer,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  excludeFromSemantics: true,
+                  onTapUp: _enabled ? _onTapUp : null,
+                  onHorizontalDragStart: _enabled ? _onDragStart : null,
+                  onHorizontalDragUpdate: _enabled ? _onDragUpdate : null,
+                  onHorizontalDragEnd: _enabled
+                      ? (DragEndDetails _) => _onDragEnd()
+                      : null,
+                  onHorizontalDragCancel: _enabled ? _onDragEnd : null,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: <Widget>[
+                      Positioned.fill(
+                        child: CustomPaint(
+                          painter: _AppleSliderTrackPainter(
+                            inset: m.thumbWidth / 2,
+                            trackHeight: m.track,
+                            activeStart: _rtl ? visual : 0,
+                            activeEnd: _rtl ? 1 : visual,
+                            secondaryStart: s0,
+                            secondaryEnd: s1,
+                            divisions: widget.divisions,
+                            inactiveColor: widget.inactiveColor ?? apple.fill,
+                            activeColor: active,
+                            secondaryColor:
+                                widget.secondaryActiveColor ??
+                                apple.tertiaryLabel,
+                            activeTickColor: appleOnAccent(
+                              active,
+                            ).withValues(alpha: 0.4),
+                            inactiveTickColor: apple.label.withValues(
+                              alpha: 0.16,
+                            ),
+                            marks: <double>[
+                              for (final double f in widget.ticks)
+                                _rtl ? 1 - f : f,
+                            ],
+                            markColor: apple.secondaryLabel,
                           ),
-                          marks: <double>[
-                            for (final double f in widget.ticks)
-                              _rtl ? 1 - f : f,
-                          ],
-                          markColor: apple.secondaryLabel,
                         ),
                       ),
-                    ),
-                    Positioned(
-                      left: left,
-                      top: (height - m.thumbHeight) / 2,
-                      width: m.thumbWidth,
-                      height: m.thumbHeight,
-                      child: _appleSliderKnob(
+                      Positioned(
+                        left: left,
+                        top: (height - m.thumbHeight) / 2,
                         width: m.thumbWidth,
                         height: m.thumbHeight,
-                        color: widget.thumbColor ?? Colors.white,
-                        desktop: desktop,
-                        focused: _focused,
-                        active: _dragging,
-                        ringColor: apple.accent,
+                        child: _appleSliderKnob(
+                          width: m.thumbWidth,
+                          height: m.thumbHeight,
+                          color: widget.thumbColor ?? Colors.white,
+                          desktop: desktop,
+                          focused: _focused,
+                          active: _dragging,
+                          ringColor: apple.accent,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
 
@@ -1755,73 +1769,86 @@ class _GlassRangeSliderState extends State<_GlassRangeSlider> {
     final Color active = widget.activeColor ?? apple.accent;
     return SizedBox(
       height: _height,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints constraints) {
-          _width = constraints.maxWidth.isFinite ? constraints.maxWidth : 144;
-          // 同 [FushiAppleSlider]：紧约束父级会把外层 SizedBox 撑高，圆钮按实际高度居中。
-          if (constraints.maxHeight.isFinite) _height = constraints.maxHeight;
-          final double usable = math.max(0, _width - _thumbSize);
-          final double fa = _fraction(_latest.start);
-          final double fb = _fraction(_latest.end);
-          final double a = fa * usable;
-          final double b = fb * usable;
-          return SizedBox(
-            width: _width,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapDown: (TapDownDetails d) {
-                final int thumb = _nearestThumb(d.localPosition.dx);
-                _beginInteraction(thumb);
-                _emit(thumb, _valueAt(d.localPosition.dx));
-              },
-              onTapUp: (TapUpDetails d) => _endInteraction(),
-              onTapCancel: () {
-                if (_dragThumb != null) _endInteraction();
-              },
-              onHorizontalDragStart: (DragStartDetails d) {
-                if (_dragThumb == null) {
-                  _beginInteraction(_nearestThumb(d.localPosition.dx));
-                }
-                setState(() {});
-              },
-              onHorizontalDragUpdate: (DragUpdateDetails d) {
-                final int? thumb = _dragThumb;
-                if (thumb != null) _emit(thumb, _valueAt(d.localPosition.dx));
-              },
-              onHorizontalDragEnd: (DragEndDetails d) {
-                _endInteraction();
-                setState(() {});
-              },
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: <Widget>[
-                  Positioned.fill(
-                    child: CustomPaint(
-                      painter: _AppleSliderTrackPainter(
-                        inset: _thumbSize / 2,
-                        trackHeight: _trackHeight,
-                        activeStart: math.min(fa, fb),
-                        activeEnd: math.max(fa, fb),
-                        secondaryStart: null,
-                        secondaryEnd: null,
-                        divisions: widget.divisions,
-                        inactiveColor: widget.inactiveColor ?? apple.fill,
-                        activeColor: active,
-                        secondaryColor: apple.tertiaryLabel,
-                        activeTickColor: appleOnAccent(
-                          active,
-                        ).withValues(alpha: 0.4),
-                        inactiveTickColor: apple.label.withValues(alpha: 0.16),
+      child: FushiIntrinsicSize(
+        // 固有尺寸与下面 LayoutBuilder 的取值同源（有界宽撑满、无界宽
+        // [_kAppleSliderUnboundedWidth]），对话框的 IntrinsicWidth 不再往下问到
+        // LayoutBuilder（BUG-6274）。
+        width: _kAppleSliderUnboundedWidth,
+        minWidth: _thumbSize * 2,
+        height: m.height,
+        fillsBoundedWidth: true,
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            _width = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : _kAppleSliderUnboundedWidth;
+            // 同 [FushiAppleSlider]：紧约束父级会把外层 SizedBox 撑高，圆钮按实际高度居中。
+            if (constraints.maxHeight.isFinite) _height = constraints.maxHeight;
+            final double usable = math.max(0, _width - _thumbSize);
+            final double fa = _fraction(_latest.start);
+            final double fb = _fraction(_latest.end);
+            final double a = fa * usable;
+            final double b = fb * usable;
+            return SizedBox(
+              width: _width,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (TapDownDetails d) {
+                  final int thumb = _nearestThumb(d.localPosition.dx);
+                  _beginInteraction(thumb);
+                  _emit(thumb, _valueAt(d.localPosition.dx));
+                },
+                onTapUp: (TapUpDetails d) => _endInteraction(),
+                onTapCancel: () {
+                  if (_dragThumb != null) _endInteraction();
+                },
+                onHorizontalDragStart: (DragStartDetails d) {
+                  if (_dragThumb == null) {
+                    _beginInteraction(_nearestThumb(d.localPosition.dx));
+                  }
+                  setState(() {});
+                },
+                onHorizontalDragUpdate: (DragUpdateDetails d) {
+                  final int? thumb = _dragThumb;
+                  if (thumb != null) _emit(thumb, _valueAt(d.localPosition.dx));
+                },
+                onHorizontalDragEnd: (DragEndDetails d) {
+                  _endInteraction();
+                  setState(() {});
+                },
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: <Widget>[
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: _AppleSliderTrackPainter(
+                          inset: _thumbSize / 2,
+                          trackHeight: _trackHeight,
+                          activeStart: math.min(fa, fb),
+                          activeEnd: math.max(fa, fb),
+                          secondaryStart: null,
+                          secondaryEnd: null,
+                          divisions: widget.divisions,
+                          inactiveColor: widget.inactiveColor ?? apple.fill,
+                          activeColor: active,
+                          secondaryColor: apple.tertiaryLabel,
+                          activeTickColor: appleOnAccent(
+                            active,
+                          ).withValues(alpha: 0.4),
+                          inactiveTickColor: apple.label.withValues(
+                            alpha: 0.16,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                  _thumb(0, a),
-                  _thumb(1, b),
-                ],
+                    _thumb(0, a),
+                    _thumb(1, b),
+                  ],
+                ),
               ),
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
     );
   }
@@ -3302,7 +3329,7 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
     // expanded, else the content width), but the control also answers
     // intrinsic size queries itself: inside a dialog that sizes its content
     // with IntrinsicWidth a bare LayoutBuilder throws (BUG-4642).
-    return _AppleSegmentedIntrinsics(
+    return FushiIntrinsicSize(
       width: intrinsic + (insets?.horizontal ?? 0),
       height: height + (insets?.vertical ?? 0),
       fillsBoundedWidth: insets != null,
@@ -4214,92 +4241,6 @@ class _AppleSegmentState extends State<_AppleSegment> {
         ),
       ),
     );
-  }
-}
-
-/// Reports the Apple segmented control's known content size as its intrinsic
-/// size (and dry layout), so hosts that measure their content (a form dialog's
-/// IntrinsicWidth, BUG-4642) never reach the LayoutBuilder below.
-class _AppleSegmentedIntrinsics extends SingleChildRenderObjectWidget {
-  const _AppleSegmentedIntrinsics({
-    required this.width,
-    required this.height,
-    required this.fillsBoundedWidth,
-    required super.child,
-  });
-
-  final double width;
-  final double height;
-  final bool fillsBoundedWidth;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderAppleSegmentedIntrinsics(
-        width: width,
-        height: height,
-        fillsBoundedWidth: fillsBoundedWidth,
-      );
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderAppleSegmentedIntrinsics renderObject,
-  ) {
-    renderObject
-      ..intrinsicWidth = width
-      ..intrinsicHeight = height
-      ..fillsBoundedWidth = fillsBoundedWidth;
-  }
-}
-
-class _RenderAppleSegmentedIntrinsics extends RenderProxyBox {
-  _RenderAppleSegmentedIntrinsics({
-    required double width,
-    required double height,
-    required bool fillsBoundedWidth,
-  }) : _width = width,
-       _height = height,
-       _fillsBoundedWidth = fillsBoundedWidth;
-
-  double _width;
-  set intrinsicWidth(double value) {
-    if (value == _width) return;
-    _width = value;
-    markNeedsLayout();
-  }
-
-  double _height;
-  set intrinsicHeight(double value) {
-    if (value == _height) return;
-    _height = value;
-    markNeedsLayout();
-  }
-
-  bool _fillsBoundedWidth;
-  set fillsBoundedWidth(bool value) {
-    if (value == _fillsBoundedWidth) return;
-    _fillsBoundedWidth = value;
-    markNeedsLayout();
-  }
-
-  @override
-  double computeMinIntrinsicWidth(double height) => _width;
-
-  @override
-  double computeMaxIntrinsicWidth(double height) => _width;
-
-  @override
-  double computeMinIntrinsicHeight(double width) => _height;
-
-  @override
-  double computeMaxIntrinsicHeight(double width) => _height;
-
-  @override
-  Size computeDryLayout(BoxConstraints constraints) {
-    final double width = _fillsBoundedWidth && constraints.hasBoundedWidth
-        ? constraints.maxWidth
-        : _width;
-    return constraints.constrain(Size(width, _height));
   }
 }
 
