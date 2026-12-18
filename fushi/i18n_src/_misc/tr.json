@@ -443,6 +443,7 @@
   "external_import_result_deleted_skipped": "Fushi'de bu kitapların istatistiklerini sildiğiniz için $count istatistik bölümü geri yüklenmedi",
   "external_import_result_done": "İçe aktarma tamamlandı",
   "external_import_result_failed": "$count kitap içe aktarılamadı (istatistikleri yine de içe aktarıldı):",
+  "external_import_result_finished": "Marked as finished: $count",
   "external_import_result_legacy_skipped": "Aynı kitap ve gün daha önce eşitlenmiş olduğu için $count kayıt atlandı",
   "external_import_result_rebuilt": "Rebuilt from ッツ data: $count",
   "external_import_result_stats": "İstatistikler: $sessions oturum, $days gün · okuma konumları: $positions",
