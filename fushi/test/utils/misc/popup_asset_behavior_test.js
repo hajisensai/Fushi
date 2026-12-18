@@ -5897,8 +5897,8 @@ async function testHeaderButtonsDefaultOrderUnchangedWithoutConfig() {
     ['favorite-button', 'srs-status-badge', 'mine-button', 'open-anki-button'],
     'no injected config -> the pre-customisation order');
   const buttons = Array.from(headerButtonsOf(header));
-  assert.ok(buttons[buttons.length - 1].classList.contains('toc-button'),
-    'the contents (toc) slot is rendered, after the pre-existing slots');
+  assert.ok(!buttons.some((b) => b.classList && b.classList.contains('toc-button')),
+    'the contents (toc) slot is hidden by default (BUG-6244)');
 }
 
 async function testHeaderButtonsFollowUserOrderAndHidden() {

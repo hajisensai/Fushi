@@ -140,10 +140,26 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
     );
   }
 
-  void _move(int index, int delta) {
-    final int target = index + delta;
-    if (target < 0 || target >= _config.order.length) return;
-    _commit(_config.moved(index, target));
+  /// 当前在设置列表里展示的槽位下标（映射回 `_config.order`）。
+  /// 目录功能隐藏时过滤掉 [PopupHeaderButton.toc]，保留存量偏好顺序不删。
+  List<int> _visibleOrderIndices(PopupHeaderButtonsConfig config) => <int>[
+    for (int i = 0; i < config.order.length; i++)
+      if (kPopupTocSearchFeatureEnabled ||
+          config.order[i] != PopupHeaderButton.toc.wire)
+        i,
+  ];
+
+  void _moveVisible(
+    PopupHeaderButtonsConfig config,
+    List<int> visibleIndices,
+    int visibleIndex,
+    int delta,
+  ) {
+    final int targetVisible = visibleIndex + delta;
+    if (targetVisible < 0 || targetVisible >= visibleIndices.length) return;
+    _commit(
+      config.moved(visibleIndices[visibleIndex], visibleIndices[targetVisible]),
+    );
   }
 
   Future<void> _editScheme(PopupMiningScheme? existing) async {
@@ -174,7 +190,7 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
   @override
   Widget build(BuildContext context) {
     final PopupHeaderButtonsConfig config = _config;
-    final List<String> slots = config.order;
+    final List<int> visibleIndices = _visibleOrderIndices(config);
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -182,18 +198,20 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
         // 自实现的 FushiReorderableColumn（不是 SDK ReorderableListView）：整棵树活在
         // FushiAppUiScale 的 Transform.scale 之下，SDK 拖拽浮层不认祖先缩放会漂移。
         FushiReorderableColumn(
-          itemCount: slots.length,
-          keyForIndex: (int index) =>
-              ValueKey<String>('popup-header-button-${slots[index]}'),
-          onReorder: (int from, int to) => _commit(config.moved(from, to)),
+          itemCount: visibleIndices.length,
+          keyForIndex: (int index) => ValueKey<String>(
+            'popup-header-button-${config.order[visibleIndices[index]]}',
+          ),
+          onReorder: (int from, int to) =>
+              _commit(config.moved(visibleIndices[from], visibleIndices[to])),
           itemBuilder: (BuildContext context, int index) =>
               FushiStaggeredEntrance(
                 index: index,
-                child: _buildRow(context, config, index),
+                child: _buildRow(context, config, visibleIndices, index),
               ),
         ),
         FushiStaggeredEntrance(
-          index: slots.length,
+          index: visibleIndices.length,
           child: FushiListItem(
             key: const ValueKey<String>('popup-header-button-add-scheme'),
             leading: const FushiListLeadingIcon(
@@ -211,14 +229,15 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
   Widget _buildRow(
     BuildContext context,
     PopupHeaderButtonsConfig config,
-    int index,
+    List<int> visibleIndices,
+    int visibleIndex,
   ) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme scheme = theme.colorScheme;
-    final String slot = config.order[index];
+    final String slot = config.order[visibleIndices[visibleIndex]];
     final bool shown = !config.isHidden(slot);
-    final bool canMoveUp = index > 0;
-    final bool canMoveDown = index < config.order.length - 1;
+    final bool canMoveUp = visibleIndex > 0;
+    final bool canMoveDown = visibleIndex < visibleIndices.length - 1;
 
     final PopupMiningScheme? miningScheme =
         slot.startsWith(kPopupMiningSchemeSlotPrefix)
@@ -247,9 +266,11 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
       key: ValueKey<String>('popup-header-button-semantics-$slot'),
       customSemanticsActions: <CustomSemanticsAction, VoidCallback>{
         if (canMoveUp)
-          CustomSemanticsAction(label: t.move_up): () => _move(index, -1),
+          CustomSemanticsAction(label: t.move_up): () =>
+              _moveVisible(config, visibleIndices, visibleIndex, -1),
         if (canMoveDown)
-          CustomSemanticsAction(label: t.move_down): () => _move(index, 1),
+          CustomSemanticsAction(label: t.move_down): () =>
+              _moveVisible(config, visibleIndices, visibleIndex, 1),
       },
       child: FushiListItem(
         key: ValueKey<String>('popup-header-button-row-$slot'),
@@ -295,7 +316,8 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
               tooltip: t.move_up,
               enabled: canMoveUp,
               isWideTapArea: true,
-              onTap: () => _move(index, -1),
+              onTap: () =>
+                  _moveVisible(config, visibleIndices, visibleIndex, -1),
             ),
             FushiIconButton(
               key: ValueKey<String>('popup-header-button-down-$slot'),
@@ -304,7 +326,8 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
               tooltip: t.move_down,
               enabled: canMoveDown,
               isWideTapArea: true,
-              onTap: () => _move(index, 1),
+              onTap: () =>
+                  _moveVisible(config, visibleIndices, visibleIndex, 1),
             ),
             ExcludeSemantics(
               child: FushiIcon(

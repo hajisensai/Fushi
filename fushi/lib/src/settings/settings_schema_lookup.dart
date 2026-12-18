@@ -673,82 +673,85 @@ SettingsDestination buildLookupDestination() {
         ],
       ),
       // 词典翻阅（spec 2026-12-10-mdx-browse-mode §7.4，设计稿 ④-②）。
-      SettingsSection(
-        id: 'lookup.section.dict_browse',
-        presentation: SettingsSectionPresentation.alwaysExpanded,
-        title: t.dict_browse_settings_section,
-        items: <SettingsItem>[
-          SettingsSegmentedItem<DictionaryPageMode>(
-            id: 'lookup.dict_browse_open_mode',
-            title: t.dict_browse_open_mode_title,
-            subtitle: t.dict_browse_open_mode_hint,
-            icon: FushiIcons.books,
-            options: <SettingsSegmentOption<DictionaryPageMode>>[
-              SettingsSegmentOption<DictionaryPageMode>(
-                value: DictionaryPageMode.lookup,
-                label: t.dict_browse_mode_lookup,
-              ),
-              SettingsSegmentOption<DictionaryPageMode>(
-                value: DictionaryPageMode.browse,
-                label: t.dict_browse_mode_browse,
-              ),
-            ],
-            selected: (SettingsContext c) => c.prefs.dictBrowseOpenMode,
-            onChanged: (SettingsContext c, DictionaryPageMode value) async {
-              await c.prefs.setDictBrowseOpenMode(value);
-              c.refresh();
-            },
-            defaultValue: DictionaryPageMode.lookup,
-          ),
-          SettingsSegmentedItem<String>(
-            id: 'lookup.dict_browse_default_dictionary',
-            dropdown: true,
-            title: t.dict_browse_default_dictionary,
-            icon: FushiIcons.dictionary,
-            options: <SettingsSegmentOption<String>>[
-              SettingsSegmentOption<String>(
-                value: '',
-                label: t.dict_browse_default_dictionary_auto,
-              ),
-            ],
-            optionsBuilder: (SettingsContext c) =>
-                <SettingsSegmentOption<String>>[
-                  SettingsSegmentOption<String>(
-                    value: '',
-                    label: t.dict_browse_default_dictionary_auto,
-                  ),
-                  for (final Dictionary d
-                      in c.ref.read(dictionaryRepositoryProvider).dictionaries)
-                    // 本机导入都以 formatKey 'yomichan' 落库，认不出 MDX；列出全部
-                    // 词条词典，选了不能翻阅的就退回「按词典顺序的第一本」。
-                    if (d.type == DictionaryType.term)
-                      SettingsSegmentOption<String>(
-                        value: d.name,
-                        label: d.effectiveDisplayName,
-                      ),
-                ],
-            selected: (SettingsContext c) =>
-                c.prefs.dictBrowseDefaultDictionary,
-            onChanged: (SettingsContext c, String value) async {
-              await c.prefs.setDictBrowseDefaultDictionary(value);
-              c.refresh();
-            },
-            defaultValue: '',
-          ),
-          SettingsSwitchItem(
-            id: 'lookup.dict_browse_vertical_enabled',
-            title: t.dict_browse_vertical_enabled,
-            subtitle: t.dict_browse_vertical_enabled_hint,
-            icon: FushiIcons.textVertical,
-            value: (SettingsContext c) => c.prefs.dictBrowseVerticalEnabled,
-            onChanged: (SettingsContext c, bool value) async {
-              await c.prefs.setDictBrowseVerticalEnabled(value);
-              c.refresh();
-            },
-            defaultValue: true,
-          ),
-        ],
-      ),
+      if (kDictBrowseFeatureEnabled)
+        SettingsSection(
+          id: 'lookup.section.dict_browse',
+          presentation: SettingsSectionPresentation.alwaysExpanded,
+          title: t.dict_browse_settings_section,
+          items: <SettingsItem>[
+            SettingsSegmentedItem<DictionaryPageMode>(
+              id: 'lookup.dict_browse_open_mode',
+              title: t.dict_browse_open_mode_title,
+              subtitle: t.dict_browse_open_mode_hint,
+              icon: FushiIcons.books,
+              options: <SettingsSegmentOption<DictionaryPageMode>>[
+                SettingsSegmentOption<DictionaryPageMode>(
+                  value: DictionaryPageMode.lookup,
+                  label: t.dict_browse_mode_lookup,
+                ),
+                SettingsSegmentOption<DictionaryPageMode>(
+                  value: DictionaryPageMode.browse,
+                  label: t.dict_browse_mode_browse,
+                ),
+              ],
+              selected: (SettingsContext c) => c.prefs.dictBrowseOpenMode,
+              onChanged: (SettingsContext c, DictionaryPageMode value) async {
+                await c.prefs.setDictBrowseOpenMode(value);
+                c.refresh();
+              },
+              defaultValue: DictionaryPageMode.lookup,
+            ),
+            SettingsSegmentedItem<String>(
+              id: 'lookup.dict_browse_default_dictionary',
+              dropdown: true,
+              title: t.dict_browse_default_dictionary,
+              icon: FushiIcons.dictionary,
+              options: <SettingsSegmentOption<String>>[
+                SettingsSegmentOption<String>(
+                  value: '',
+                  label: t.dict_browse_default_dictionary_auto,
+                ),
+              ],
+              optionsBuilder: (SettingsContext c) =>
+                  <SettingsSegmentOption<String>>[
+                    SettingsSegmentOption<String>(
+                      value: '',
+                      label: t.dict_browse_default_dictionary_auto,
+                    ),
+                    for (final Dictionary d
+                        in c.ref
+                            .read(dictionaryRepositoryProvider)
+                            .dictionaries)
+                      // 本机导入都以 formatKey 'yomichan' 落库，认不出 MDX；列出全部
+                      // 词条词典，选了不能翻阅的就退回「按词典顺序的第一本」。
+                      if (d.type == DictionaryType.term)
+                        SettingsSegmentOption<String>(
+                          value: d.name,
+                          label: d.effectiveDisplayName,
+                        ),
+                  ],
+              selected: (SettingsContext c) =>
+                  c.prefs.dictBrowseDefaultDictionary,
+              onChanged: (SettingsContext c, String value) async {
+                await c.prefs.setDictBrowseDefaultDictionary(value);
+                c.refresh();
+              },
+              defaultValue: '',
+            ),
+            SettingsSwitchItem(
+              id: 'lookup.dict_browse_vertical_enabled',
+              title: t.dict_browse_vertical_enabled,
+              subtitle: t.dict_browse_vertical_enabled_hint,
+              icon: FushiIcons.textVertical,
+              value: (SettingsContext c) => c.prefs.dictBrowseVerticalEnabled,
+              onChanged: (SettingsContext c, bool value) async {
+                await c.prefs.setDictBrowseVerticalEnabled(value);
+                c.refresh();
+              },
+              defaultValue: true,
+            ),
+          ],
+        ),
       // 查词页自己的输入与结果行为，与「在正文里怎么触发查词」分开。
       SettingsSection(
         id: 'lookup.section.lookup_page',

@@ -19,6 +19,8 @@ import 'package:fushi_engine/dictionary/effective_lookup_size.dart'
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
     show CrossAppAudioSnapshot;
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupTocSearchFeatureEnabled;
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_realm.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
@@ -2289,7 +2291,8 @@ class DictionaryPopupLayer extends StatelessWidget {
       else ...<Widget>[
         _buildZoomFontButton(context, zoomIn: false),
         _buildZoomFontButton(context, zoomIn: true),
-        if (_hasRenderableResults) _buildTocButton(),
+        if (kPopupTocSearchFeatureEnabled && _hasRenderableResults)
+          _buildTocButton(),
       ],
       // 用户建议 #fiwDIpFep7：制卡目标（配置 / 牌组）就地切换，紧凑档也保留——
       // 它是一颗菜单键，本身就是「收起」形态。
@@ -2398,7 +2401,7 @@ class DictionaryPopupLayer extends StatelessWidget {
                 t.popup_font_size_increase,
               ),
             ),
-            if (_hasRenderableResults)
+            if (kPopupTocSearchFeatureEnabled && _hasRenderableResults)
               PopupMenuItem<_PopupTopBarOverflowAction>(
                 value: _PopupTopBarOverflowAction.toc,
                 child: _overflowMenuLabel(Icons.toc, t.popup_header_button_toc),

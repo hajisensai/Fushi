@@ -130,6 +130,34 @@ void main() {
       expect(js, contains('entryDiv.dataset.fushiEntryIdx = String(idx);'));
       expect(js, contains('dictWrapper.__fushiTocItems = contents;'));
     });
+
+    test('BUG-6244：多列 masonry 下不对 .dict-label 无条件设 position: sticky', () {
+      final String css = File('assets/popup/popup.css').readAsStringSync();
+      expect(
+        css,
+        isNot(
+          contains(
+            '\n.glossary-section > .category-body > .glossary-group > .dict-label {\n'
+            '    position: sticky;',
+          ),
+        ),
+        reason:
+            '多列 masonry 下 <details> 为 position:absolute，对 <summary.dict-label> 设 '
+            'position:sticky 会触发 Chromium 滚动错位遮挡正文',
+      );
+      expect(
+        css,
+        contains(
+          'html.fushi-toc-enabled .glossary-section > .category-body:not([data-masonry-cols]) > .glossary-group > .dict-label',
+        ),
+      );
+      expect(
+        css,
+        contains(
+          'html.fushi-toc-enabled .glossary-section > .category-body[data-masonry-cols="1"] > .glossary-group > .dict-label',
+        ),
+      );
+    });
   });
 }
 

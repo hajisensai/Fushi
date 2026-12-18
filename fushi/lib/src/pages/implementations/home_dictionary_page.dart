@@ -298,16 +298,19 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   }
 
   @override
-  DictionaryBrowseBridge? get popupBrowseBridge => _browseBridge;
+  DictionaryBrowseBridge? get popupBrowseBridge =>
+      kDictBrowseFeatureEnabled ? _browseBridge : null;
 
   @override
   void onPopupOpenInBrowse(String dictionary, String key) {
+    if (!kDictBrowseFeatureEnabled) return;
     if (_hasVisiblePopup) _popNestedPopupAt(0);
     _openInBrowseFromLookup(dictionary, key);
   }
 
   /// 桥：「在 X 中翻阅」/「本词典还有」→ 带（词典, 键）进翻阅并定位（spec §7.2）。
   void _openInBrowseFromLookup(String dictionary, String key) {
+    if (!kDictBrowseFeatureEnabled) return;
     unawaited(_browse.openFromLookup(dictionary, key, compact: !_layoutWide));
   }
 
@@ -315,6 +318,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   /// 词典，再单独检索「本词典还有」的候选推给结果区。状态只由会话读（每次读完
   /// [DictBrowseSession.groupRevision] +1，[_onBrowseChanged] 再调回这里），这里不另问引擎。
   Future<void> _refreshBrowseBridge() async {
+    if (!kDictBrowseFeatureEnabled) return;
     final DictionarySearchResult? result = _result;
     final int generation = ++_browseBridgeGeneration;
     final DictBrowseSession session = _browse;
@@ -460,7 +464,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
     // 翻阅层与查词层在同一路由，页面级 TickerMode 看不见两层的交替。
     // 只记录查词层真正可见的时段，不把翻阅正文的时间算在上一条查词里。
     final DictBrowseSession? browse = _browseSessionOrNull;
-    final bool lookupVisible = _layoutWide
+    final bool lookupVisible = !kDictBrowseFeatureEnabled
+        ? true
+        : _layoutWide
         ? DictBrowseSession.lastWideMode == DictionaryPageMode.lookup
         : browse == null ||
               (!browse.browseRoot &&
@@ -1275,6 +1281,20 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   Widget _buildContentLayout({required bool wide}) {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints box) {
+        if (!kDictBrowseFeatureEnabled) {
+          if (wide) {
+            return KeyedSubtree(
+              key: const ValueKey<String>('dict_lookup_wide_view'),
+              child: _buildWideLayout(box.maxWidth),
+            );
+          }
+          return Column(
+            children: <Widget>[
+              _buildSearchRegion(wide: false),
+              Expanded(child: _buildBody()),
+            ],
+          );
+        }
         if (wide) {
           // 宽屏翻阅（spec §7.1，模式开关在页头）：查词与翻阅两层都挂着、只交叉淡化可见
           // 的那层。不用 AnimatedSwitcher——它让旧子树多活一个过渡周期，淡出途中切回
@@ -1452,7 +1472,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             )
           : null,
       actions: <Widget>[
-        if (wide) _buildModeSwitch(),
+        if (kDictBrowseFeatureEnabled && wide) _buildModeSwitch(),
         // Apple：词典管理（导入 / 排序 / 启用）放在大标题的页头动作里——iOS 搜索栏
         // 右侧只留「取消」。MD3 把它放在搜索栏尾部的 tonal 圆钮（见搜索区）。
         ..._LookupPageSkin.of(
@@ -1484,7 +1504,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             )
           : null,
       actions: <Widget>[
-        if (wide) _buildModeSwitch(),
+        if (kDictBrowseFeatureEnabled && wide) _buildModeSwitch(),
         ..._LookupPageSkin.of(
           context,
         ).headerManageActions(onTap: appModel.showDictionaryMenu),
@@ -1608,7 +1628,7 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
             ),
           ),
           // 窄屏：查词页的「翻阅 ↗」带当前词推入翻阅候选页（spec §7.1）。
-          if (!wide)
+          if (kDictBrowseFeatureEnabled && !wide)
             Padding(
               padding: EdgeInsetsDirectional.only(
                 start: tokens.spacing.gap / 2,

@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupTocSearchFeatureEnabled;
 import 'package:fushi/src/pages/implementations/dictionary_popup_input_bridge.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart'
     show popupKeyBindingsJson, popupScopeJsActionIds;
@@ -285,13 +287,16 @@ void main() {
       );
       expect(
         runDictionaryPopupAction(hooks, ShortcutAction.popupToggleToc),
-        isTrue,
+        kPopupTocSearchFeatureEnabled ? isTrue : isFalse,
       );
       expect(
         runDictionaryPopupAction(hooks, ShortcutAction.popupOpenFind),
-        isTrue,
+        kPopupTocSearchFeatureEnabled ? isTrue : isFalse,
       );
-      expect(calls, <String>['toc', 'find']);
+      expect(
+        calls,
+        kPopupTocSearchFeatureEnabled ? <String>['toc', 'find'] : isEmpty,
+      );
 
       // 游戏内查词卡片：只有目录钩子（卡片拿不到键盘，不接搜索）。
       final DictionaryPopupGamepadHooks bare = DictionaryPopupGamepadHooks(
@@ -330,7 +335,10 @@ void main() {
         ShortcutSurface.reader,
         KeyboardShortcutInput.binding(keyT),
       );
-      expect(hit, (action: ShortcutAction.popupToggleToc, ranOnPopup: true));
+      expect(hit, (
+        action: ShortcutAction.popupToggleToc,
+        ranOnPopup: kPopupTocSearchFeatureEnabled,
+      ));
       // 弹窗持焦时按键回传的 token 走同一张计划。
       final SurfaceShortcutHit? viaToken = resolveDictionaryPopupInputToken(
         registry: r,
@@ -339,9 +347,12 @@ void main() {
       );
       expect(viaToken, (
         action: ShortcutAction.popupOpenFind,
-        ranOnPopup: true,
+        ranOnPopup: kPopupTocSearchFeatureEnabled,
       ));
-      expect(calls, <String>['toc', 'find']);
+      expect(
+        calls,
+        kPopupTocSearchFeatureEnabled ? <String>['toc', 'find'] : isEmpty,
+      );
     });
 
     test('弹窗动作的 in-app 落点是弹窗统一执行体：上 / 下一个词条经 fushiPopupRunAction', () {

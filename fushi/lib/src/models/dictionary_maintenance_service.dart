@@ -13,6 +13,8 @@ import 'package:fushi/src/models/dictionary_download_resume.dart';
 import 'package:fushi/src/models/dictionary_format_upgrade.dart';
 import 'package:fushi/src/models/dictionary_import_manager.dart';
 import 'package:fushi/src/models/dictionary_lookup_service.dart';
+import 'package:fushi/src/models/dictionary_page_mode.dart'
+    show kDictBrowseFeatureEnabled;
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
@@ -112,7 +114,9 @@ class DictionaryMaintenanceService {
     }
     await _migrateDictionaryRedirectFlags();
     await _ensureInlinedStylesheetMarkers();
-    await _ensureHeadwordIndexes();
+    if (kDictBrowseFeatureEnabled) {
+      await _ensureHeadwordIndexes();
+    }
   }
 
   /// 词典页「升级」按钮：用户点按钮本身就是同意，不再弹确认框。
