@@ -617,13 +617,13 @@ Future<void> main(List<String> args) async {
           : 'budget selection (--wide for everything)'}',
     )
     ..writeln(
-      '  app tests: ${appTests.length}'
-      '${fileShard == null ? '' : ' (shard ${fileShard.index}/${fileShard.total} of ${allAppTests.length})'}'
-      ' = ${byScope.length} scan-scope + ${byPath.length} path-literal'
+      '  app tests: ${appTests.length} = '
+      '${byScope.length} scan-scope + ${byPath.length} path-literal'
       ' + ${byHelper.length} via-helper'
       ' + ${byImport.length} import-impact'
       ' + ${byCiConfig.length} ci-config guards '
-      '(deduplicated)',
+      '(deduplicated)'
+      '${fileShard == null ? '' : ' [shard ${fileShard.index}/${fileShard.total} of ${allAppTests.length}]'}',
     )
     ..writeln(
       '  gates this run executes (test_flow/pre_push_gate_plan.dart): '
