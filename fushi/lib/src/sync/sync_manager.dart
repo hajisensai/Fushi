@@ -1869,6 +1869,9 @@ List<TtuStatistics> mergeStatistics(
           existing.lastStatisticModified,
           stat.lastStatisticModified,
         ),
+        // 「读完」标记两侧谁有就留谁的（合并不得替 ッツ 抹掉读完）。
+        completedBook: stat.completedBook ?? existing.completedBook,
+        completedData: stat.completedData ?? existing.completedData,
       );
     }
   }
