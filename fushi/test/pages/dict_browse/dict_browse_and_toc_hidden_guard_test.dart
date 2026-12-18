@@ -42,4 +42,27 @@ void main() {
     expect(listSrc, contains('PopupHeaderButton.toc.wire'));
     expect(PopupHeaderButton.toc.wire, 'toc');
   });
+
+  test('目录关闭时不挂 __fushiTocItems、不注入目录 i18n 与快捷键提示', () {
+    final String js = File('assets/popup/popup.js').readAsStringSync();
+    expect(
+      js,
+      contains(
+        "if (typeof __fushiTocFeatureEnabled === 'function' && __fushiTocFeatureEnabled()) {\n"
+        '        dictWrapper.__fushiTocItems = contents;\n'
+        '    }',
+      ),
+    );
+    final String injection = File(
+      'lib/src/pages/implementations/popup_settings_injection.dart',
+    ).readAsStringSync();
+    expect(
+      injection,
+      matches(
+        RegExp(
+          r"tocI18nJs\s*=\s*kPopupTocSearchFeatureEnabled\s*\?\s*popupTocI18nJs\(\)\s*:\s*''",
+        ),
+      ),
+    );
+  });
 }

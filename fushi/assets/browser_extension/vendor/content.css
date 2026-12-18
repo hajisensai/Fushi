@@ -4773,8 +4773,8 @@
     opacity: 0.6;
 }
 
-/* 范围外的词典：正文变暗，标题行（含自己的命中数）照常可读。 */
-.glossary-group > :not(summary) {
+/* 范围外的词典：正文变暗，标题行（含自己的命中数）照常可读（目录/搜索启用时才挂过渡）。 */
+:where(#entries-container).fushi-toc-enabled .glossary-group > :not(summary) {
     transition: opacity 0.2s ease;
 }
 

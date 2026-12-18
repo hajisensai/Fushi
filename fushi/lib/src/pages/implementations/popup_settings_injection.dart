@@ -21,6 +21,8 @@ import 'package:fushi/src/lookup/popup_display_settings.dart';
 import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show kPopupTocSearchFeatureEnabled;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart'
@@ -1081,10 +1083,15 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     theme.platform,
     options.mineShortcutAction,
   );
-  final String tocKeyHintsJson = popupTocKeyHintsJson(
-    appModel.shortcutRegistry,
-    theme.platform,
-  );
+  final String tocKeyHintsJson = kPopupTocSearchFeatureEnabled
+      ? popupTocKeyHintsJson(appModel.shortcutRegistry, theme.platform)
+      : '';
+  final String tocKeyHintsJs = kPopupTocSearchFeatureEnabled
+      ? '    window.__fushiPopupTocKeys = $tocKeyHintsJson;'
+      : '';
+  final String tocI18nJs = kPopupTocSearchFeatureEnabled
+      ? popupTocI18nJs()
+      : '';
   final PreferencesRepository prefs = appModel.prefsRepo;
   // ♪ / 自动朗读的渲染判据：已启用音频源 + 选过的 TTS 兜底声音（BUG-5944）。
   final String audioSourcesJson = jsonEncode(
@@ -1281,7 +1288,7 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window.i18nMineRetryUnavailable = ${jsonEncode(t.popup_mine_retry_unavailable)};
     // 「＋」按钮的制卡快捷键提示；空串 = 本表面没有键盘制卡派发，不提示。
     window.i18nMineShortcutHint = ${jsonEncode(mineShortcutHint)};
-    window.__fushiPopupTocKeys = $tocKeyHintsJson;
+$tocKeyHintsJs
     // BUG-1064：点已制卡 ✓ 的「卡片已在 Anki 中」操作面板归属。
     // true  = 宿主自己接了 `minedCardAction` JS handler，会弹 Flutter 居中对话框
     //         （dictionary_popup_webview 的三个 in-app 表面：app 内弹窗 / Android
@@ -1322,8 +1329,8 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     window.i18nSentenceEdit = ${jsonEncode(t.popup_sentence_edit_button)};
     window.i18nCopySentence = ${jsonEncode(t.popup_header_button_copy_sentence)};
     // 目录 + 内容内搜索（popup.js 文件末那一段）的文案：window.i18nToc<名字>，带占位的
-    // 保留 {name} / {count} / {term} 原样，由 JS 填。
-${popupTocI18nJs()}
+    // 保留 {name} / {count} / {term} 原样，由 JS 填（目录功能关闭时不注入）。
+$tocI18nJs
     // 制卡模块开关（见上方 miningEnabled 的注释）。false ⇒ popup.js 的
     // createEntryHeader 不 append「+」制卡按钮 / ↗ 在 Anki 中打开按钮，也不发查重探测。
     // 浏览器扩展没有本注入通道 → undefined ⇒ popup.js 按 `!== false` 照旧渲染。

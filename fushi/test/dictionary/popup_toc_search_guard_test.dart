@@ -157,6 +157,15 @@ void main() {
           'html.fushi-toc-enabled .glossary-section > .category-body[data-masonry-cols="1"] > .glossary-group > .dict-label',
         ),
       );
+      expect(
+        css,
+        isNot(contains('\n.glossary-group > :not(summary) {')),
+        reason: '目录/搜索关闭时不对词典正文挂 opacity transition',
+      );
+      expect(
+        css,
+        contains('html.fushi-toc-enabled .glossary-group > :not(summary)'),
+      );
     });
   });
 }

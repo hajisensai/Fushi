@@ -278,7 +278,7 @@ jobs:
     # + 本轮事件日志」合成新表传成 suite-timings 产物；这里只在全量时**选一次**最新那份的 id，
     # 交给每个分片按 id 下载同一份（产物不可变，各片分区一致）；一份都没有就全体用入库表兜底。
     - name: Check out timing and host cache inputs
-      if: ${{ success() && (steps.decide.outputs.full == 'true' || (steps.decide.outputs.packages == 'true' && steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true)) }}
+      if: ${{ success() && (steps.decide.outputs.full == 'true' || (steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true)) }}
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
         ref: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.head.sha || '' }}
@@ -312,11 +312,14 @@ jobs:
         READ_ONLY: ${{ github.event.pull_request.head.repo.fork == true && '--read-only' || '' }}
       run: dart fushi/tool/unit_status_ci.dart resolve "--picked=$PICKED" $READ_ONLY
 
-    # Reuse the plan runner when multiple jobs need the same libraries. A miss never compiles here.
-    # Stage the verified files once so later cache eviction cannot fan out builds.
+    # Every relevant test mode fans out across multiple jobs (6 unit-tests shards or
+    # 3 affected-tests shards, plus package-tests when packages/ changed). Reuse the
+    # plan runner on a cache hit (never compiles here) and stage the verified files
+    # once as a workflow artifact so a cache miss or eviction cannot fan out parallel
+    # native builds across shards.
     - name: Share a verified host cache hit across test jobs
       id: warm
-      if: ${{ success() && (steps.decide.outputs.full == 'true' || steps.decide.outputs.packages == 'true') && steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true }}
+      if: ${{ success() && steps.relevant.outputs.relevant == 'true' && github.event.pull_request.head.repo.fork != true }}
       uses: ./.github/actions/host-test-libs
       with:
         restore-only: 'true'
@@ -331,8 +334,8 @@ jobs:
   # produce a shared library with an ABI the PR bindings cannot load.
   host-test-libs:
     needs: [plan]
-    # Only shared libraries need a separate producer and artifact.
-    if: needs.plan.outputs.relevant == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true') && needs.plan.outputs.host_ready != 'true'
+    # Every relevant run fans out across multiple test shards; build once on a cache miss.
+    if: needs.plan.outputs.relevant == 'true' && needs.plan.outputs.host_ready != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -886,7 +889,8 @@ jobs:
   # + 路径字面量点名的守卫 + 直接 import 改动库的测试 + 改动的测试文件。选测与本地预检
   # tool/pre_push_check.dart 是同一份实现，CI 上的差别只有：
   #   * --gate=0：runner 独占，不排本机租约；
-  #   * --skip-analyze / --app-tests-only：只跑应用测试，Linux 大批次与全量分片一样共享编译并串行执行；
+  #   * --skip-analyze / --app-tests-only：只跑应用测试；受影响集以全树静态守卫为主，Linux 上不共享
+  #     flutter_tester VM（避免多守卫留存堆内存 OOM 杀 runner），普通批次 jobs<=2、mem-heavy 串行；
   #   * --hub-limit 放开：本地为了几分钟跑完会跳过「被 40 个以上测试 import 的库」，注明
   #     「交给 CI 分片」；现在 PR 上没有分片了，这些 importer 必须在这里跑；
   #   * --batch-size=400：每次 flutter test 调用有 ~80 秒固定开销，CI 上不需要为让出本机
@@ -894,14 +898,12 @@ jobs:
   # 环境与 unit-tests 同一口径（同一批原生库、同一份密钥桩），改那边时这里一起改。
   affected-tests:
     needs: [plan, host-test-libs]
-    # Accept only a planned producer skip. Include its cold build budget.
+    # Accept only a planned producer skip (plan warm cache hit).
     if: >-
       ${{ !cancelled() && needs.plan.result == 'success' &&
           needs.plan.outputs.full == 'false' && needs.plan.outputs.relevant == 'true' &&
-          ((needs.plan.outputs.packages == 'false' && needs.host-test-libs.result == 'skipped') ||
-           (needs.plan.outputs.packages == 'true' &&
-            (needs.host-test-libs.result == 'success' ||
-             (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true')))) }}
+          (needs.host-test-libs.result == 'success' ||
+           (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true')) }}
     runs-on: ubuntu-latest
     # 高引用核心文件改动时受影响测试可达 600+ 文件，单机跑 35~45 分钟且易触发托管 runner 回收/OOM；
     # 拆成 3 片按 suite_timings.json 均衡并行，把大 PR 墙钟时间压回 ~12 分钟。
@@ -959,14 +961,14 @@ jobs:
       id: i18n
       uses: ./.github/actions/gen-i18n
 
-    # 有包测试时下载共享库，否则在本机恢复精确缓存或编译。两条路径都校验并导出库。
-    - name: Prepare the host test libraries (native/crates.json)
+    # 主机测试库（登记表 host_test_lib）由 plan（缓存命中）或 host-test-libs job 备好，这里只下载；
+    # action 读登记表把 <CRATE>_LIB 导出给后面的步骤，缺任何一个库就在这里失败。
+    - name: Fetch the host test libraries (native/crates.json)
       if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
       id: hostlibs
       uses: ./.github/actions/host-test-libs
       with:
-        from-artifact: ${{ needs.plan.outputs.packages == 'true' && 'host-test-libs-linux-x64' || '' }}
-        rust-cache: 'true'
+        from-artifact: host-test-libs-linux-x64
 
     # pre_push_check 从仓库根跑 `dart run packages/fushi_lints/tool/gate.dart --list-mounts`
     # 列单独分析的包：fushi_lints 不在根 workspace 里（原因见 tool/pub_get_standalone.sh），
@@ -1088,7 +1090,7 @@ jobs:
           needs.browser-extension.result == 'success' &&
           (needs.merge-permission.result == 'success' || (needs.merge-permission.result == 'skipped' && github.event_name != 'pull_request')) &&
           (needs.build.result == 'success' || (needs.build.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
-          (needs.host-test-libs.result == 'success' || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true' && (needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true')) || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.host-test-libs.result == 'skipped' && !(needs.plan.outputs.full == 'true' || needs.plan.outputs.packages == 'true'))) &&
+          (needs.host-test-libs.result == 'success' || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true') || (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
           (needs.package-tests.result == 'success' || (needs.package-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true') || (needs.package-tests.result == 'skipped' && needs.plan.outputs.packages != 'true')) &&
           (needs.unit-tests.result == 'success' || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.full != 'true') || (needs.unit-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) &&
           (needs.affected-tests.result == 'success' || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.full != 'false') || (needs.affected-tests.result == 'skipped' && needs.plan.outputs.relevant != 'true')) }}
