@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-17T15:35:47Z",
+ "generatedAt": "2026-12-18T09:14:43Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "9dae8e8bbfbcb546d13948e55d2e19a50cc3dd1f",
-  "seq": 38219
+  "sha": "d7dce6fe0c0c07c466de28eda3a90f92f1bfc817",
+  "seq": 38227
  },
  "builds": [
   {
@@ -32,7 +32,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "queued",
+     "state": "failed",
      "url": "https://github.com/hajisensai/Fushi/actions/runs/50077385843"
     },
     "windows": {
@@ -156,10 +156,21 @@
   }
  ],
  "pending": {
-  "headSha": "9dae8e8bbfbcb546d13948e55d2e19a50cc3dd1f",
-  "headSeq": 38219,
-  "prs": [],
+  "headSha": "d7dce6fe0c0c07c466de28eda3a90f92f1bfc817",
+  "headSeq": 38227,
+  "prs": [
+   5381,
+   5373
+  ],
   "direct": [
+   {
+    "sha": "95ad59596ac8d38d976a336c877f2dde09165c6b",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "7f4d201f9712f42984c5de95fe758e69da07a98e",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   },
    {
     "sha": "9dae8e8bbfbcb546d13948e55d2e19a50cc3dd1f",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 3328fd0e1 [skip ci]"
@@ -168,16 +179,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50264094124"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50264094288"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50264094288"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50264094288"
    }
   }
  },
@@ -234,6 +249,24 @@
    "mergedAt": "2026-12-17T12:42:34Z",
    "additions": 10,
    "deletions": 0,
+   "labels": []
+  },
+  "5373": {
+   "number": 5373,
+   "title": "chore(agents): 除 worker 外子代理全部改用 Opus",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-17T16:23:58Z",
+   "additions": 50,
+   "deletions": 50,
+   "labels": []
+  },
+  "5381": {
+   "number": 5381,
+   "title": "fix(dict): 修复多列滚动标题栏粘顶错位，隐藏查词目录搜索与词典翻阅及后台建索引（BUG-6244）",
+   "author": "W1ght",
+   "mergedAt": "2026-12-18T09:13:33Z",
+   "additions": 675,
+   "deletions": 343,
    "labels": []
   }
  }
