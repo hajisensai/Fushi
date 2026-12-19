@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-18T19:32:39Z",
+ "generatedAt": "2026-12-19T07:50:39Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "7c178591fd72f417ea35c449c4e4a951d29632e7",
-  "seq": 38234
+  "sha": "ceb36e03b2bb21c6738592d93edd85f6ae7dd637",
+  "seq": 38238
  },
  "builds": [
   {
@@ -199,7 +199,42 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "ceb36e03b2bb21c6738592d93edd85f6ae7dd637",
+  "headSeq": 38238,
+  "prs": [
+   5396
+  ],
+  "direct": [
+   {
+    "sha": "11a4d927cd5e20b8a4daae5599d5999fa4c34120",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "d13c5c9e749c1d0546fcaf60923dbba693e63a26",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   }
+  ],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50461803348"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50461803528"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50461803528"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50461803528"
+   }
+  }
+ },
  "prs": {
   "5358": {
    "number": 5358,
@@ -280,6 +315,15 @@
    "mergedAt": "2026-12-18T18:33:11Z",
    "additions": 186,
    "deletions": 86,
+   "labels": []
+  },
+  "5396": {
+   "number": 5396,
+   "title": "fix(ci): 修复多平台发包 CI 失败并加固 Linux OOM / Bash 3.2 / 并发审计 / Apple 重试防线",
+   "author": "W1ght",
+   "mergedAt": "2026-12-19T07:49:24Z",
+   "additions": 459,
+   "deletions": 108,
    "labels": []
   }
  }
