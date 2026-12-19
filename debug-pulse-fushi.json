@@ -1,12 +1,43 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-19T10:04:37Z",
+ "generatedAt": "2026-12-19T10:55:33Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "bf2808a8bdf6dd748ecbf37a62adde3d40a38a5b",
   "seq": 38243
  },
  "builds": [
+  {
+   "seq": 38242,
+   "version": "3.4.2",
+   "sha": "2a290b77ba631fff01a20a640f5f4d2eb00e25b7",
+   "unknown": false,
+   "publishedAt": "2026-12-19T10:55:17Z",
+   "testflight": false,
+   "baseSeq": 38238,
+   "prs": [
+    5390
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50473820659"
+    },
+    "macos": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50473820659"
+    },
+    "ios": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50473820659"
+    }
+   }
+  },
   {
    "seq": 38238,
    "version": "3.4.2",
@@ -131,51 +162,12 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 37903,
-   "version": "3.4.2",
-   "sha": "0af755bbffc5feee1dbe4171a1966df07324a8fa",
-   "unknown": false,
-   "publishedAt": "2026-12-17T11:24:09Z",
-   "testflight": false,
-   "baseSeq": 37897,
-   "prs": [
-    5365,
-    5363
-   ],
-   "direct": [
-    {
-     "sha": "b667931a612d6dc541ae9d5e5dcef67060c537d1",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on b6f72cbba [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50030421344"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50030421344"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50030421344"
-    }
-   }
   }
  ],
  "pending": {
   "headSha": "bf2808a8bdf6dd748ecbf37a62adde3d40a38a5b",
   "headSeq": 38243,
-  "prs": [
-   5390
-  ],
+  "prs": [],
   "direct": [
    {
     "sha": "bf2808a8bdf6dd748ecbf37a62adde3d40a38a5b",
@@ -185,20 +177,16 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50473820646"
+    "state": "none"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50473820659"
+    "state": "none"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50473820659"
+    "state": "none"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50473820659"
+    "state": "none"
    }
   }
  },
@@ -210,24 +198,6 @@
    "mergedAt": "2026-12-17T14:34:58Z",
    "additions": 137466,
    "deletions": 35449,
-   "labels": []
-  },
-  "5363": {
-   "number": 5363,
-   "title": "fix(torrent): 内置引擎在握手前铺好所有者配置，整套配置一条命令 (BUG-6236)",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-17T10:19:39Z",
-   "additions": 313,
-   "deletions": 148,
-   "labels": []
-  },
-  "5365": {
-   "number": 5365,
-   "title": "feat(stats): 年度总结载荷带上排行榜账户，官网自动署名并链到主页",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-17T10:21:26Z",
-   "additions": 121,
-   "deletions": 2,
    "labels": []
   },
   "5366": {
