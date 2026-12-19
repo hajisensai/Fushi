@@ -21,6 +21,8 @@ class VideoNameInfo {
     this.season,
     this.episode,
     this.isMovieHint = false,
+    this.movieOrdinal,
+    this.year,
   });
 
   /// 系列/番剧名（去字幕组 tag / 画质 / 集号后的可读主干）。
@@ -29,18 +31,44 @@ class VideoNameInfo {
   /// 季号（1-based）；未识别为 null。
   final int? season;
 
-  /// 集号；未识别为 null（此时分组按单片处理）。
+  /// 集号；未识别为 null（此时分组按单片处理）。带电影提示的文件恒为 null（见
+  /// [isMovieHint]），除非文件名用 `{[e=N]}` 显式指定了集号。
   final int? episode;
 
   /// 文件名带电影关键词（`Movie` / `劇場版` / `剧场版`…，引擎 [ParsedMediaName.isMovieHint]）。
-  /// `Doraemon Movie 01 (1980)` 里的 `01` 是剧场版序号而不是集号：单文件作品据此
-  /// 判电影，不能只看 [episode]。
+  ///
+  /// 「电影提示下的序号不是集号」只在这里判一次（BUG-6240）：`Doraemon Movie 01 (1980)`
+  /// 里的 `01` 是第几部剧场版，引擎解成集号后放进 [movieOrdinal]，[episode] 留空。
+  /// 分组（[groupVideosIntoPlaylists]）、刮削计划、刮削形态判据、下载整理都只看
+  /// [episode]，不再各自补「除非带电影提示」的特例。
   final bool isMovieHint;
+
+  /// 带电影提示时引擎解出的序号（第几部剧场版）；不是集号，只用来区分同一系列的
+  /// 各部电影（[videoGroupingSeries]）。
+  final int? movieOrdinal;
+
+  /// 文件名里的年份（`(1980)`）。
+  final int? year;
 
   @override
   String toString() =>
       'VideoNameInfo(series: $series, season: $season, '
-      'episode: $episode, isMovieHint: $isMovieHint)';
+      'episode: $episode, isMovieHint: $isMovieHint, '
+      'movieOrdinal: $movieOrdinal, year: $year)';
+}
+
+/// 归组用的系列名：剧集文件就是 [VideoNameInfo.series]；带电影提示的文件是独立的
+/// 一部电影，系列名后接年份（没有年份时接剧场版序号）——同一目录里 `Doraemon Movie
+/// 01 (1980)` … `Movie 30 (2010)` 是 16 部电影，不是一部剧的 16 集（BUG-6240）。
+/// 年份和序号都没有的（`劇場版 Show 前編` / `後編` 这类分上下部的同一部电影）照旧
+/// 按系列名归在一起。
+String videoGroupingSeries(VideoNameInfo info) {
+  if (!info.isMovieHint) return info.series;
+  if (info.year case final int year) return '${info.series} ($year)';
+  if (info.movieOrdinal case final int ordinal) {
+    return '${info.series} #$ordinal';
+  }
+  return info.series;
 }
 
 /// 解析视频文件名（可带或不带扩展名）→ [VideoNameInfo]。纯函数，无 IO。
@@ -76,8 +104,12 @@ VideoNameInfo parseVideoFilename(String filename) {
         ? parsed.title
         : _fallbackSeries(parsedFilename),
     season: explicitNumber('s', 'season') ?? parsed.season,
-    episode: explicitNumber('e', 'episode') ?? parsed.episode,
+    episode:
+        explicitNumber('e', 'episode') ??
+        (parsed.isMovieHint ? null : parsed.episode),
     isMovieHint: parsed.isMovieHint,
+    movieOrdinal: parsed.isMovieHint ? parsed.episode : null,
+    year: parsed.year,
   );
 }
 
@@ -116,6 +148,8 @@ VideoNameInfo parseVideoPath(String path) {
     season: dirSeason,
     episode: info.episode,
     isMovieHint: info.isMovieHint,
+    movieOrdinal: info.movieOrdinal,
+    year: info.year,
   );
 }
 
@@ -284,6 +318,7 @@ _SiblingResolution _resolveWithSiblings(List<String> paths) {
     );
     if (sib == null) continue;
     for (final int i in indices) {
+      if (!sib.numbers.containsKey(paths[i])) continue;
       episodes[i] ??= sib.numbers[paths[i]];
       if (sib.series.isNotEmpty) series[i] = sib.series;
     }
@@ -300,11 +335,19 @@ _SiblingResolution _resolveWithSiblings(List<String> paths) {
 /// `00001.p01` / `00001.p02` 都定成第 1、2 集，六卷剧集盘的集卡读成 1 2 1 2 …。
 /// 盘作品的集号是成员在盘合集里的顺序（`discOrdinalEpisodeOverrides`），解析不出
 /// 交给调用方回落顺位号，与刮削同一口径。
+///
+/// 带电影提示的文件（[VideoNameInfo.isMovieHint]）不参与差分：它们是各自独立的
+/// 电影，彼此之间变化的那段数字是剧场版序号，差分会把它重新读成集号（BUG-6240）。
+/// 返回的 `numbers` 只覆盖参与差分的文件，调用方据此只给它们补号、改系列名。
 SiblingEpisodeNumbering? _acceptedSiblingNumbering(
   List<String> paths,
   List<int?> perFile,
-  List<int> indices,
+  List<int> allIndices,
 ) {
+  final List<int> indices = <int>[
+    for (final int i in allIndices)
+      if (!parseVideoFilename(decodedSourceBasename(paths[i])).isMovieHint) i,
+  ];
   if (indices.length < 2) return null;
   if (indices.any((int i) => isDiscMemberPath(paths[i]))) return null;
   if (indices.every((int i) => perFile[i] != null)) return null;
@@ -437,7 +480,7 @@ class VideoGroup {
 /// （`Season 1`、`01`）用父目录原名——它至少能把同一目录的文件归到一起，且
 /// 不会把两个季目录并成一组（并了会让 S1E01 与 S2E01 撞键丢文件）。
 String _groupingSeries(String path, String name, VideoNameInfo info) {
-  if (info.episode == null) return info.series;
+  if (info.episode == null) return videoGroupingSeries(info);
   if (FilenameParser.parse(name).title.trim().isNotEmpty) return info.series;
   final List<String> segments = _pathSegments(path);
   if (segments.length < 2) return info.series;
