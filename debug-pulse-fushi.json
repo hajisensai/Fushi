@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-19T10:02:20Z",
+ "generatedAt": "2026-12-19T10:04:37Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "2a290b77ba631fff01a20a640f5f4d2eb00e25b7",
-  "seq": 38242
+  "sha": "bf2808a8bdf6dd748ecbf37a62adde3d40a38a5b",
+  "seq": 38243
  },
  "builds": [
   {
@@ -171,12 +171,17 @@
   }
  ],
  "pending": {
-  "headSha": "2a290b77ba631fff01a20a640f5f4d2eb00e25b7",
-  "headSeq": 38242,
+  "headSha": "bf2808a8bdf6dd748ecbf37a62adde3d40a38a5b",
+  "headSeq": 38243,
   "prs": [
    5390
   ],
-  "direct": [],
+  "direct": [
+   {
+    "sha": "bf2808a8bdf6dd748ecbf37a62adde3d40a38a5b",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 2a290b77b [skip ci]"
+   }
+  ],
   "truncated": false,
   "platforms": {
    "android": {
