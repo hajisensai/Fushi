@@ -749,6 +749,7 @@ jobs:
           logs=(.codex-test/comprehensive/*/macos_appSmoke*_{stdout,stderr}.log)
           if [ "${#logs[@]}" -eq 0 ]; then
             echo "No macOS appSmoke child logs were produced."
+            exit 0
           fi
           for log in "${logs[@]}"; do
             echo "::group::$log (last 200 lines)"

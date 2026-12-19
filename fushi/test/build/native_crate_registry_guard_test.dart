@@ -973,7 +973,7 @@ void main() {
             r'host-local-libs "$PLATFORM" "$crate"',
             r'windows) cmd=(powershell -NoProfile -ExecutionPolicy Bypass -File "native/$crate/$script")',
             r'macos) cmd=(bash "native/$crate/$script")',
-            r'env $settings "${overrides[@]}" "${cmd[@]}"',
+            r'env $settings ${overrides[@]+"${overrides[@]}"} "${cmd[@]}"',
             r'if [ ! -s "$plain" ]',
             r'bash "native/$crate/verify_abi.sh" "$plain" nm',
             r'echo "${prefix}_LIB=$path" >> "$GITHUB_ENV"',
@@ -1279,13 +1279,7 @@ void main() {
           isEmpty,
           reason: '$id 手写了 <CRATE>_LIB：环境变量由 host-test-libs 读登记表导出，job 里不再写',
         );
-        final String? source = inputs['from-artifact'] as String?;
-        // Resolve the optional producer before checking its identity and needs.
-        final String? artifact =
-            source ==
-                r"${{ needs.plan.outputs.packages == 'true' && 'host-test-libs-linux-x64' || '' }}"
-            ? 'host-test-libs-linux-x64'
-            : source;
+        final String? artifact = inputs['from-artifact'] as String?;
         if (artifact == null) return;
         // 只下载的 job：同一条 workflow 里得有一个用同一个 action、同样的 server 取值上传这份
         // artifact 的 job，并且排在本 job 的 needs 里（否则下载到的是空的 / 别的库集合）。

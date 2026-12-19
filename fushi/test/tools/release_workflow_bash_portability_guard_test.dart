@@ -130,4 +130,100 @@ void main() {
       }
     });
   }
+
+  test('所有跑在 macOS runner 上的 job 与其 composite action 不得在 set -u 下裸展开空数组', () {
+    // 2026-12-17：setup-fushi-native 在 set -euo pipefail 下 `overrides=()` 后直接
+    // `"${overrides[@]}"`，在 Linux / Windows Git Bash（bash 5+）全绿，但在 macOS
+    // runner（/bin/bash 3.2）上稳定报 `overrides[@]: unbound variable` 导致连续 4 轮
+    // macOS 发布全红。本守卫扫 macOS / iOS / TestFlight 全部展开步骤。
+    const List<(String, String)> macosJobs = <(String, String)>[
+      ('release-desktop.yml', 'macos'),
+      ('release-desktop.yml', 'ios'),
+      ('release-desktop.yml', 'testflight'),
+      ('build-multiplatform.yml', 'macos'),
+      ('build-multiplatform.yml', 'ios'),
+    ];
+    final RegExp setU = RegExp(r'^\s*set\s+-[a-zA-Z]*u', multiLine: true);
+    final RegExp emptyArrayInit = RegExp(r'\b([A-Za-z_][A-Za-z0-9_]*)=\(\)');
+    final List<String> violations = <String>[];
+    int scannedSteps = 0;
+
+    for (final (String file, String job) in macosJobs) {
+      for (final YamlMap step in workflowSteps(file, job)) {
+        final String? run = step['run'] as String?;
+        if (run == null || run.isEmpty) continue;
+        scannedSteps++;
+        // 剥掉整行注释，只看可执行脚本。
+        final String code = run
+            .split('\n')
+            .map((String l) => l.trimLeft().startsWith('#') ? '' : l)
+            .join('\n');
+        if (_bashOnlyBuiltinRe.hasMatch(code)) {
+          violations.add(
+            '$file/$job/${step['name']}: 使用了 bash 4+ 专有 builtin (mapfile/readarray)',
+          );
+        }
+        if (!setU.hasMatch(code)) continue;
+        for (final RegExpMatch init in emptyArrayInit.allMatches(code)) {
+          final String name = init.group(1)!;
+          // 裸 `"${name[@]}"`（排除 `${#name[@]}` 测长与 `${name[@]+"${name[@]}"}` 防护写法）。
+          final RegExp bareExpand = RegExp(
+            '(?<!\\+)\\"\\\$\\{$name\\[@\\]\\}\\"',
+          );
+          final RegExp emptyGuard = RegExp(
+            '\\\$\\{#$name\\[@\\]\\}"?\\s*(?:-eq\\s*0|-gt\\s*0|-ne\\s*0)',
+          );
+          for (final RegExpMatch use in bareExpand.allMatches(code)) {
+            if (use.start < init.end) continue;
+            final String between = code.substring(init.end, use.start);
+            if (!emptyGuard.hasMatch(between)) {
+              violations.add(
+                '$file/$job/${step['name']}: 数组 `$name=()` 在 set -u 下未经判空就裸展开 '
+                '`"\${$name[@]}"`（macOS bash 3.2 会报 unbound variable）；请改用 '
+                '`\${$name[@]+"\${$name[@]}"}` 或先判 `[ "\${#$name[@]}" -gt 0 ]`',
+              );
+            }
+          }
+        }
+      }
+    }
+    expect(scannedSteps, greaterThan(20), reason: '扫描规模哨兵：macOS/iOS 步骤枚举塌陷');
+    expect(violations, isEmpty, reason: violations.join('\n'));
+  });
+
+  test(
+    'release-desktop.yml 的 rolling debug 清理必须按平台独立保留 KEEP_SEQS（防掉队平台资产被删空）',
+    () {
+      final YamlMap pruneStep = workflowSteps(
+        'release-desktop.yml',
+        'publish',
+      ).namedStep('Prune stale assets from rolling debug release');
+      final String script = pruneStep['run'] as String;
+      final YamlMap env = pruneStep['env'] as YamlMap;
+      for (final String key in <String>[
+        'WIN_OK',
+        'MAC_OK',
+        'IOS_OK',
+        'LINUX_OK',
+      ]) {
+        expect(
+          env.containsKey(key),
+          isTrue,
+          reason: 'publish prune 必须传入 $key，避免失败平台把 CURRENT_SEQ 算进保留集合并清掉自身旧包',
+        );
+      }
+      for (final String platform in <String>[
+        'windows',
+        'macos',
+        'ios',
+        'linux',
+      ]) {
+        expect(
+          script,
+          contains('collect_stale_for_platform $platform '),
+          reason: 'publish prune 必须对 $platform 独立计算 KEEP_SEQS',
+        );
+      }
+    },
+  );
 }

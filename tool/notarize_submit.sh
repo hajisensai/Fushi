@@ -24,6 +24,8 @@ ISSUER="$4"
 
 TIMEOUT_SECONDS="${NOTARIZE_TIMEOUT_SECONDS:-2700}"
 POLL_SECONDS="${NOTARIZE_POLL_SECONDS:-30}"
+SUBMIT_ATTEMPTS="${NOTARIZE_SUBMIT_ATTEMPTS:-3}"
+SUBMIT_RETRY_SECONDS="${NOTARIZE_SUBMIT_RETRY_SECONDS:-15}"
 
 auth=(--key "$KEY_PATH" --key-id "$KEY_ID" --issuer "$ISSUER")
 
@@ -32,18 +34,30 @@ json_field() {
   printf '%s' "$2" | plutil -extract "$1" raw -o - - 2>/dev/null || true
 }
 
-submit_out="$(xcrun notarytool submit "$ARTIFACT" "${auth[@]}" --output-format json)" || {
-  rc=$?
-  echo "::error title=Notarization submit failed::notarytool submit (upload) exited $rc for $ARTIFACT"
-  echo "$submit_out"
-  exit 1
-}
-echo "$submit_out"
-submission_id="$(json_field id "$submit_out")"
-if [ -z "$submission_id" ]; then
-  echo "::error title=Notarization submit failed::no submission id in notarytool output for $ARTIFACT"
-  exit 1
-fi
+submit_out=""
+submission_id=""
+attempt=1
+while :; do
+  rc=0
+  submit_out="$(xcrun notarytool submit "$ARTIFACT" "${auth[@]}" --output-format json 2>&1)" || rc=$?
+  if [ "$rc" -eq 0 ]; then
+    echo "$submit_out"
+    submission_id="$(json_field id "$submit_out")"
+    if [ -n "$submission_id" ]; then
+      break
+    fi
+    echo "::error title=Notarization submit failed::no submission id in notarytool output for $ARTIFACT"
+    exit 1
+  fi
+  if [ "$attempt" -ge "$SUBMIT_ATTEMPTS" ]; then
+    echo "::error title=Notarization submit failed::notarytool submit (upload) exited $rc after $attempt attempt(s) for $ARTIFACT"
+    echo "$submit_out"
+    exit 1
+  fi
+  echo "::warning title=Notarization submit retry::attempt $attempt/$SUBMIT_ATTEMPTS exited $rc for $ARTIFACT; retrying in ${SUBMIT_RETRY_SECONDS}s: ${submit_out:0:400}"
+  sleep "$SUBMIT_RETRY_SECONDS"
+  attempt=$(( attempt + 1 ))
+done
 echo "Submitted $ARTIFACT for notarization: $submission_id"
 
 deadline=$(( SECONDS + TIMEOUT_SECONDS ))

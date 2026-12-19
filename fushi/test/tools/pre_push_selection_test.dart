@@ -96,16 +96,30 @@ void main() {
       expect(plan(jobs: 1).every((r) => r.concurrency == 1), isTrue);
     });
 
-    test('unchanged outside Linux CI and without clusters', () {
+    test(
+      'single or zero tagged mem-heavy suites still avoid shared tester on Linux CI',
+      () {
+        final List<AppTestRun> singleHeavy = plan(heavy: const <int>{0});
+        expect(singleHeavy.map((r) => r.files.length), <int>[140, 1]);
+        expect(singleHeavy.map((r) => r.concurrency), <int>[2, 1]);
+        expect(singleHeavy.last.files, <String>[files[0]]);
+        expect(singleHeavy.expand((r) => r.files), unorderedEquals(files));
+        for (final run in singleHeavy) {
+          expect(run.args, <String>['--exclude-tags', 'golden']);
+        }
+
+        final List<AppTestRun> noHeavy = plan(heavy: const <int>{});
+        expect(noHeavy.single.files, files);
+        expect(noHeavy.single.concurrency, 2);
+        expect(noHeavy.single.args, <String>['--exclude-tags', 'golden']);
+      },
+    );
+
+    test('unchanged outside Linux CI', () {
       for (final run in plan(linux: false)) {
         expect(run.concurrency, 4);
       }
       expect(plan(ci: false).single.concurrency, 4);
-      expect(
-        plan(heavy: const <int>{0}).single.args,
-        contains('--experimental-faster-testing'),
-      );
-      expect(plan(heavy: const <int>{}).single.files, files);
     });
 
     test('missing sources are isolated, chunks stay bounded and nonempty', () {

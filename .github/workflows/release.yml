@@ -60,6 +60,7 @@ on:
       # shaderbundle 不入库：flutter analyze 前由它编出（pubspec 资源，analyze 不跑构建钩子）。
       - '.github/actions/gen-shader-bundles/**'
       - '.github/actions/native-artifact-store/**'
+      - '.github/actions/ensure-linux-swap/**'
       - '.github/actions/ensure-unzip/**'
       - '.github/actions/native-store-names/**'
       - '.github/actions/setup-fushi-rust/**'
@@ -718,6 +719,11 @@ jobs:
       uses: ./.github/actions/fetch-vendored-binaries
       with:
         groups: all
+    - name: Ensure Linux disk swap
+      if: ${{ success() }}
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: ./.github/actions/ensure-linux-swap
     # suite-timings-pick 选定的那一份耗时表（没有就是入库表）；下载失败就红，不各自兜底。
     - name: Fetch the suite timing table
       if: ${{ success() && matrix.part != 'checks' }}

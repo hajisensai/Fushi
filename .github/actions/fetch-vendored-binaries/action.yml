@@ -74,6 +74,10 @@ runs:
         if ! python3 -c '' >/dev/null 2>&1; then py=python; fi
         args=()
         for group in $VENDORED_GROUPS; do args+=(--group "$group"); done
+        if [ "${#args[@]}" -eq 0 ]; then
+          echo "::error title=fetch-vendored-binaries::input 'groups' is empty"
+          exit 1
+        fi
         digest="$("$py" tool/vendored_binaries.py digest "${args[@]}")"
         label="$(printf '%s' "$VENDORED_GROUPS" | tr -cs 'A-Za-z0-9' '-' | sed 's/^-//; s/-$//')"
         echo "name=vendored-$label-$digest" >> "$GITHUB_OUTPUT"

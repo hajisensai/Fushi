@@ -102,8 +102,10 @@ runs:
             if [ "$BUILD_MODE" = pr ] && [ "$crate" != fushi_p2p ]; then
               overrides=(CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=32)
             fi
+            # macOS runners ship bash 3.2, where expanding an empty array
+            # ("${overrides[@]}") under `set -u` aborts with unbound variable.
             # shellcheck disable=SC2086 # zero or more NAME=VALUE release settings
-            if ! env $settings "${overrides[@]}" "${cmd[@]}"; then
+            if ! env $settings ${overrides[@]+"${overrides[@]}"} "${cmd[@]}"; then
               echo "::endgroup::"
               echo "::error::Failed to build native/$crate"
               failed=1

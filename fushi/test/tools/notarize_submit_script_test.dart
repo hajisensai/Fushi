@@ -34,6 +34,11 @@ void main() {
 echo "$2" >> "$FAKE_XCRUN_LOG"
 case "$2" in
   submit)
+    n=$(grep -c '^submit$' "$FAKE_XCRUN_LOG")
+    if [ -n "${FAKE_SUBMIT_FAIL_COUNT:-}" ] && [ "$n" -le "$FAKE_SUBMIT_FAIL_COUNT" ]; then
+      echo 'Error: HTTPError(statusCode: nil, error: NSURLErrorDomain Code=-1009)' >&2
+      exit 1
+    fi
     if [ -n "${FAKE_SUBMIT_FAIL:-}" ]; then
       echo 'Error: HTTPError(statusCode: nil, error: NSURLErrorDomain Code=-1009)' >&2
       exit 1
@@ -76,6 +81,8 @@ printf '%s' "$v"
   Future<ProcessResult> run({
     required String infoSeq,
     bool submitFails = false,
+    int? submitFailCount,
+    int submitAttempts = 3,
     int timeoutSeconds = 60,
   }) {
     final String sep = Platform.isWindows ? ';' : ':';
@@ -87,6 +94,10 @@ printf '%s' "$v"
         'FAKE_XCRUN_LOG': log.path,
         'FAKE_INFO_SEQ': infoSeq,
         if (submitFails) 'FAKE_SUBMIT_FAIL': '1',
+        if (submitFailCount != null)
+          'FAKE_SUBMIT_FAIL_COUNT': '$submitFailCount',
+        'NOTARIZE_SUBMIT_ATTEMPTS': '$submitAttempts',
+        'NOTARIZE_SUBMIT_RETRY_SECONDS': '0',
         'NOTARIZE_POLL_SECONDS': '0',
         'NOTARIZE_TIMEOUT_SECONDS': '$timeoutSeconds',
       },
@@ -119,11 +130,27 @@ printf '%s' "$v"
     expect(calls(), <String>['submit', 'info', 'info', 'log']);
   });
 
-  test('上传失败立即判失败，不进入轮询', () async {
-    final ProcessResult r = await run(infoSeq: 'Accepted', submitFails: true);
+  test('上传瞬时失败可重试成功后继续轮询并 Accepted', () async {
+    final ProcessResult r = await run(
+      infoSeq: 'Accepted',
+      submitFailCount: 2,
+      submitAttempts: 3,
+    );
+    expect(r.exitCode, 0, reason: _io(r));
+    expect(r.stdout, contains('::warning title=Notarization submit retry'));
+    expect(r.stdout, contains('Notarization accepted: sub-1'));
+    expect(calls(), <String>['submit', 'submit', 'submit', 'info']);
+  });
+
+  test('上传重试耗尽仍判失败，不进入轮询', () async {
+    final ProcessResult r = await run(
+      infoSeq: 'Accepted',
+      submitFails: true,
+      submitAttempts: 2,
+    );
     expect(r.exitCode, 1, reason: _io(r));
     expect(r.stdout, contains('::error title=Notarization submit failed'));
-    expect(calls(), <String>['submit']);
+    expect(calls(), <String>['submit', 'submit']);
   });
 
   test('一直拿不到终态：到总时限判失败', () async {
