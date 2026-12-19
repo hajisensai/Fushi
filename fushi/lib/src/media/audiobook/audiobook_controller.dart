@@ -1345,15 +1345,20 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 平台（`idle`）、且挂着非零起播位置或非首个文件时登记；已载入的平台上 play 不经过
   /// 载入，没有这段窗口。显式 seek / 拖进度是新的用户意图，由 [SeekTracker.begin] 顶替它。
   SeekRequest? _beginActivationRestore() {
-    if (_player.processingState != ProcessingState.idle ||
-        _player.audioSource == null) {
-      return null;
-    }
+    if (!_platformAwaitingActivation) return null;
     final int positionMs = _player.position.inMilliseconds;
     final int fileIndex = _player.currentIndex ?? 0;
     if (positionMs <= 0 && fileIndex <= 0) return null;
     return _beginSeek(SeekKind.restore, fileIndex, positionMs);
   }
+
+  /// 源已设好、平台还没载入（[load] / 换源都用 `preload: false`，平台的真正载入在第一次
+  /// play；stop 之后同样回到这一态）。此时 just_audio 的 seek 只记在空闲播放器上，下次
+  /// 激活时作为 `initialPosition` / `initialIndex` 交给平台，平台按真实文件时长收边——
+  /// 这正是 [_beginActivationRestore] 登记的那条恢复点。「平台没载入」只在这里判一次。
+  bool get _platformAwaitingActivation =>
+      _player.processingState == ProcessingState.idle &&
+      _player.audioSource != null;
 
   /// 登记一条在途 seek（顶替上一条），附上目标文件 / 句。必须在把命令交给平台**之前**调。
   SeekRequest _beginSeek(
@@ -1412,8 +1417,9 @@ class AudiobookPlayerController extends ChangeNotifier {
 
   /// 跳转到全局毫秒位置。
   ///
-  /// 如果音频 duration 尚未就绪（null / 0）或目标超出范围，直接忽略，
-  /// 避免 just_audio 将位置重置到 0。
+  /// 目标夹到当前文件的解码时长内。平台还没载入（开书后没按过播放）时先记成激活落点，
+  /// 由平台载入时按真实时长收边；平台已载入但时长未就绪时忽略，避免 just_audio 将位置
+  /// 重置到 0（见 [_seekWithinFile]）。
   Future<void> seekMs(
     int positionMs, {
     JumpSource jumpSource = JumpSource.progressBar,
@@ -1433,11 +1439,19 @@ class AudiobookPlayerController extends ChangeNotifier {
     // 手动 seek（拖进度条 / 快进快退）：屏末停播作废、按意图登记跳转——放在 duration
     // 守卫之前，物理 seek 下不下发不影响「离开旧目标」（BUG-903）。
     _coord.onManualSeek();
-    // duration 未就绪时不下发（just_audio 会把位置重置到 0）。在途的 seek（含首次
-    // 激活的恢复点）照旧等平台落地：它只活到平台回报为止，不会卡住后续 tick（BUG-903）。
-    final Duration? dur = _player.duration;
-    if (dur == null || dur.inMilliseconds <= 0) return;
-    final int clampedMs = positionMs.clamp(0, dur.inMilliseconds);
+    // 上界只信平台解码出的当前文件时长。
+    // - 已知：夹到它。
+    // - 未知且平台还没载入（刚开书、没按过播放，BUG-4966）：照样下发，空闲播放器记下
+    //   落点，激活时交给平台、由平台按真实时长收边（同首次激活的恢复点）。丢掉的话
+    //   拖进度 / 快进快退在第一次播放前全部无效。
+    // - 未知但平台已载入：不下发（just_audio 会把位置重置到 0）。在途的 seek（含首次
+    //   激活的恢复点）照旧等平台落地：它只活到平台回报为止，不会卡住后续 tick（BUG-903）。
+    final int? durMs = _player.duration?.inMilliseconds;
+    final bool durKnown = durMs != null && durMs > 0;
+    if (!durKnown && !_platformAwaitingActivation) return;
+    final int clampedMs = durKnown
+        ? positionMs.clamp(0, durMs)
+        : (positionMs < 0 ? 0 : positionMs);
     // 下发的 seek 是取代在途 seek（跳句 / 首次激活恢复点）的新意图：登记新记录即顶替
     // 旧记录（BUG-903 / 3496）。
     await _seekTo(
@@ -1548,12 +1562,10 @@ class AudiobookPlayerController extends ChangeNotifier {
 
   /// 快进 / 快退（秒）。
   Future<void> seekRelative(int deltaSeconds) async {
-    // 汇点：快进 / 快退的基准（发给播放器的 seek 命令）。
-    final int newMs = (currentFilePosition.sinkMs + deltaSeconds * 1000).clamp(
-      0,
-      duration.inMilliseconds,
-    );
-    await _seekWithinFile(newMs);
+    // 汇点：快进 / 快退的基准（发给播放器的 seek 命令）。收边只在 [_seekWithinFile]
+    // 做一次：这里先按 [duration] 夹，平台没载入时（时长为 0）就把一切步进夹成 0
+    // （BUG-4966）。
+    await _seekWithinFile(currentFilePosition.sinkMs + deltaSeconds * 1000);
   }
 
   /// 有声书的 seek 一律经这里：登记在途记录（顶替上一条），把命令交给平台，平台的
