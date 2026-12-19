@@ -48,6 +48,32 @@ List<String> selectTestFileShard(
   TestFileShard shard,
 ) => partitionTestFiles(fileWeights, shard.total)[shard.index];
 
+/// Keep process launches out of a large shared flutter_tester on Linux.
+/// Forking a large VM repeatedly is expensive even for a short-lived git
+/// child. Partition *within* a shard so unit-status digests and local
+/// ownership stay identical. Each group retains the normal size cap and
+/// time balancing. Never add a second startup to a single-batch run.
+List<List<String>> planShardBatches(
+  List<String> files,
+  Map<String, int> weights,
+  int maxPerBatch, {
+  required bool sharedLinuxVm,
+  required bool Function(String path) startsProcess,
+}) {
+  if (!sharedLinuxVm || files.length <= maxPerBatch) {
+    return splitIntoBatches(files, weights, maxPerBatch);
+  }
+  final List<String> processes = <String>[];
+  final List<String> other = <String>[];
+  for (final String path in files) {
+    (startsProcess(path) ? processes : other).add(path);
+  }
+  return <List<String>>[
+    ...splitIntoBatches(processes, weights, maxPerBatch),
+    ...splitIntoBatches(other, weights, maxPerBatch),
+  ];
+}
+
 /// Splits one shard's [files] into the fewest batches of at most
 /// [maxPerBatch] files (sizes differing by at most one), balanced by
 /// [weights] (every file of [files] must have one) with the same greedy as

@@ -6,6 +6,30 @@ import '../../tool/flutter_test_failures.dart' show packageCiDefaults;
 import '../../tool/test_flow/flutter_test_failure_filter.dart';
 
 void main() {
+  test('only prepared Linux CI shards default to no-pub', () {
+    List<String> args(
+      List<String> flags, {
+      bool hosted = true,
+      bool shard = true,
+    }) => packageCiDefaults(
+      linuxActions: hosted,
+      processors: 4,
+      directory: '/repo/fushi',
+      arguments: flags,
+      appShard: shard,
+    );
+    const List<String> flags = <String>[
+      '--experimental-faster-testing',
+      '--concurrency=1',
+    ];
+    expect(args(flags), <String>['--no-pub', ...flags]);
+    expect(args(flags, hosted: false), same(flags));
+    expect(args(flags, shard: false), same(flags));
+    for (final String pub in <String>['--pub', '--no-pub']) {
+      expect(args(<String>[pub, ...flags]), <String>[pub, ...flags]);
+    }
+  });
+
   test('engine defaults apply only to full four-core Linux Actions runs', () {
     List<String> defaults({
       bool hosted = true,

@@ -4,7 +4,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../../tool/test_flow/dist_plan.dart' show distSuiteExcludedWhole;
+import '../../tool/test_flow/dist_plan.dart'
+    show distSuiteExcludedWhole, distSuiteStartsProcess;
 import '../../tool/test_flow/suite_timings.dart';
 import '../../tool/test_flow/test_file_shards.dart';
 import '../../tool/test_flow/unit_status.dart' show kUnitExcludeTags;
@@ -144,6 +145,83 @@ void main() {
         splitIntoBatches(files, w, 200),
       );
     });
+  });
+
+  group('shared Linux test process placement', () {
+    test('detects commands but ignores comments and quoted fixture code', () {
+      for (final String call in <String>['start', 'run', 'runSync']) {
+        expect(
+          distSuiteStartsProcess('Process /* launch */ .$call(cmd, args);'),
+          isTrue,
+        );
+        expect(
+          distSuiteStartsProcess("// Process.$call('git', args);"),
+          isFalse,
+        );
+        expect(
+          distSuiteStartsProcess('final code = "Process.$call(cmd, args)";'),
+          isFalse,
+        );
+      }
+      expect(distSuiteStartsProcess('otherProcess.run(cmd, args);'), isFalse);
+    });
+
+    test('separates groups with no lost, repeated or empty batches', () {
+      for (int n = 0; n <= 12; n++) {
+        final List<String> files = List<String>.generate(n, (int i) => 'f$i');
+        final Map<String, int> weights = <String, int>{
+          for (int i = 0; i < n; i++) files[i]: (i + 1) * 13,
+        };
+        for (int boundary = 0; boundary <= n; boundary++) {
+          final Set<String> launches = files.take(boundary).toSet();
+          final List<List<String>> batches = planShardBatches(
+            files,
+            weights,
+            4,
+            sharedLinuxVm: true,
+            startsProcess: launches.contains,
+          );
+          expect(batches.expand((List<String> b) => b), unorderedEquals(files));
+          for (final List<String> b in batches) {
+            expect(b.length, inInclusiveRange(1, 4));
+            if (n > 4) {
+              expect(b.map(launches.contains).toSet(), hasLength(1));
+            }
+          }
+          expect(
+            planShardBatches(
+              files.reversed.toList(),
+              weights,
+              4,
+              sharedLinuxVm: true,
+              startsProcess: launches.contains,
+            ),
+            batches,
+          );
+        }
+      }
+    });
+
+    test(
+      'independent VMs and small runs keep the old plan without extra reads',
+      () {
+        const Map<String, int> weights = <String, int>{'a': 1, 'b': 2, 'c': 3};
+        for (final bool shared in <bool>[true, false]) {
+          final int cap = shared ? 3 : 2;
+          final List<String> files = weights.keys.toList();
+          expect(
+            planShardBatches(
+              files,
+              weights,
+              cap,
+              sharedLinuxVm: shared,
+              startsProcess: (String path) => fail('unexpected read of $path'),
+            ),
+            splitIntoBatches(files, weights, cap),
+          );
+        }
+      },
+    );
   });
 
   group('the real test/ tree', () {
