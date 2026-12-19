@@ -1,0 +1,16 @@
+## BUG-6241 · 下载后端暂时看不到种子（重启 / 断连）时任务约 5 分钟就判成终态 failed，后端回来、下完也不再整理入库
+- **报告**：2026-12-17（用户：VM102 的 cifs 卡死、fushi_server 被强制重启后，app 把 `fushi_host` 上的下载任务标成失败（「在原下载后端里看不到这个种子」），服务端其实一直在下、也下完了，整理进库再也没有触发；手动 `dl retry` 后才找回、整理）
+- **真实性**：✅ 真 bug（app 侧）。用户库只读核对：`5796d8e1`、`f3fa08b8` 两条 `lifecycle=failed stage=download attempt_count=6/6 last_error='Bad state: torrent is not visible in the original backend'`。
+  - 根因一 `packages/fushi_engine/lib/media/video/download/video_download_pipeline/stage_download.part.dart:60-88`（修前）：下载阶段本轮列表里没有这颗种子时，只有内置引擎回 enqueue 重投；`fushi_host` / 外接 qB 一律抛 `VideoDownloadBackendRejected`，不问后端「在不在」（`TorrentBackend.torrentPresence` 的 absent / unconfirmed / heldElsewhere 一概不分）。
+  - 根因二 `packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart:3121-3163`（修前 `_processWithLease` 的通用 catch）：上面那个异常与后端答不上来（`TorrentBackendUnreachable`，连不上 / 重启中）都进通用重试，`retryVideoDownloadJob`（`packages/fushi_core/lib/src/database/database_video_domain.part.dart:2364`）按 5·2ⁿ 秒退避 6 次（约 5 分钟）后写终态 `failed`；`failed` 不会再被 `claimNextVideoDownloadJob` 领取，后端回来后没人再按 info hash 对账。
+  - 附带：下载阶段的重试计数只在 download→organize 时清零，长下载里后端丢失几次会被累计判死。
+- **[x] ① 已修复** —
+  - 后端答不上来（`TorrentBackendUnreachable`）在任何阶段都不是任务失败：`_processWithLease` 单独接住，`_waitForBackend` 让出租约、按轮询节奏再来，`lastError` 记「在等后端」，不计重试次数、不进终态（`releaseVideoDownloadJobClaim` 加可选 `lastError`）。
+  - 列表里没有这颗时统一按 `torrentPresence` 分流（`_DownloadStage._onMissing`），所有后端同一规则、删掉内置引擎特例：absent → 回 enqueue 在同一个已校验身份的后端上按 info hash 重投（耗预算，数据在原保存位置，引擎校验后续传 / 直接完成，再照常整理入库）；unconfirmed → 原地等；present（刚加回来）→ 下一轮照常观察；heldElsewhere → 需处理。
+  - 下载阶段一旦重新看到这颗种子，此前为找它记的重试计数与 `lastError` 清零：预算只挡「连续丢失」。
+  - 行为变化：`fushi_host` / 外接 qB 上确证没有这颗种子的下载中任务，现在会像内置引擎一样自动在同一后端重投（此前直接判失败、要用户点「重试」，「重试」做的就是同一件事）。
+- **[x] ② 已加自动化测试** — `fushi/test/media/video/download/video_download_pipeline_service_test.dart` 组 `fushi_host task missing from the host`：后端连不上时远多于 maxAttempts 轮仍 active / 计数 0、回来后种子已下完直接进整理且不重投；unconfirmed 原地等不重投；absent 在同一 host 回 enqueue；heldElsewhere 需处理；重新看到种子时退还预算。
+- **备注**：
+  - 用户库里这两条修前已落 `failed` 的任务不会自动复活（不改真实数据），点「重试」即按原后端对账。
+  - 「整理进库复制了一份（37G 变 74G）」未复现：库内整理走后端 `renameFile` + `moveStorage`（由引擎改名 / 挪位置、继续在新位置做种），不经 app 复制。只读核对 Roselia 任务 `ae6c5629`：库内 `00001.m2ts` 链接数 1、全盘只有这一份，`.fushi-incoming/hibiki/[BDMV] BanG Dream! Movie Episode of Roselia` 只剩空目录（8K），文件 mtime 保留、库目录与任务完成同一分钟建立——是同卷改名，没有第二份。暂存目录里现在仍占空间的是还没整理的 `f3fa08b8`（124G）和 `5796d8e1`（31G）。
+  - 「VM102 `.resume` 里 83 个 `/mnt/wrds-media` 种子在 `save_path/name` 下找不到文件」不是丢失：整理时由引擎 `renameFile` 改名，新路径记在 resume 的 `mapped_files`（libtorrent `renamed_files`），种子内的 `name` 保持原名。只读核对三例（Nia Liston 01、FX戦士くるみちゃん S01E01、ゆめ∞みた 01）：任务 `observed_save_path=/mnt/wrds-media`，`current_relative_path` 指向的库内文件存在，原名路径不存在，与「save_path + mapped_files」一致。核对 `.resume` 要按 `mapped_files` 找文件（与 native `resume_data_reachable` 同口径）。
