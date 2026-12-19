@@ -221,10 +221,20 @@ class AnkiRepositionPlan {
     required this.ordered,
     required this.updates,
     required this.previous,
+    this.writableCardIds,
   });
 
   final String deckName;
   final List<AnkiRepositionCard> ordered;
+
+  /// 允许写的卡；null = 牌组里任何新卡都可以写（手动重排：用户看过预览、点了确认）。
+  ///
+  /// 非 null 时不在集合里的卡**永远不写**，哪怕算出来的位置变了。自动重排只给
+  /// 「本机这一批刚制的卡」开写权限（反馈 aA3fKlAm45）：改写一张卡的位置会刷新它的
+  /// 修改时间，而 Anki 同步按修改时间裁决卡片冲突——已有新卡可能已在另一台设备上
+  /// 学过、只是还没同步过来，本机把它当新卡改位置，同步后另一台设备上的学习进度就被
+  /// 本机这份旧状态覆盖。刚制的卡只存在于本机，改它不会和任何设备冲突。
+  final Set<int>? writableCardIds;
 
   /// 新位置（与 [ordered] 同序）。
   final List<AnkiCardDueUpdate> updates;
@@ -239,8 +249,15 @@ class AnkiRepositionPlan {
 
   /// 第 [i] 张卡要不要写：位置变了，或者它的旧位置根本没落过库
   /// （[AnkiCardInfo.hasStoredPosition] 为 false，旧值只是临时编号）。
-  bool needsWrite(int i) =>
-      updates[i].due != previous[i].due || !ordered[i].card.hasStoredPosition;
+  /// 不在 [writableCardIds] 里的卡一律不写。
+  bool needsWrite(int i) {
+    final Set<int>? writable = writableCardIds;
+    if (writable != null && !writable.contains(updates[i].cardId)) {
+      return false;
+    }
+    return updates[i].due != previous[i].due ||
+        !ordered[i].card.hasStoredPosition;
+  }
 
   /// 要写的卡数（0 = 没必要写）。写回只发这些卡，不重发没动的。
   int get changed {
@@ -272,22 +289,7 @@ AnkiRepositionPlan planCardPositions(
   int startPosition = 1,
   AnkiPositionAssigner? assignPositions,
 }) {
-  final Map<int, int> noteOrder = <int, int>{};
-  for (final AnkiRepositionCard c in cards) {
-    noteOrder.putIfAbsent(c.card.noteId, () => noteOrder.length);
-  }
-  final List<AnkiRepositionCard> ordered = List<AnkiRepositionCard>.of(cards);
-  // Dart 的 List.sort 不保证稳定；(rank, note 首现序, ord) 是完整键，没有
-  // 两张卡比出 0，于是结果与稳定排序等价。
-  ordered.sort((AnkiRepositionCard a, AnkiRepositionCard b) {
-    final int primary = _compareRank(a.rank, b.rank, rareFirst);
-    if (primary != 0) return primary;
-    final int byNote = noteOrder[a.card.noteId]!.compareTo(
-      noteOrder[b.card.noteId]!,
-    );
-    if (byNote != 0) return byNote;
-    return a.card.ord.compareTo(b.card.ord);
-  });
+  final List<AnkiRepositionCard> ordered = _orderByRank(cards, rareFirst);
   final List<int>? assigned = assignPositions?.call(<AnkiCardInfo>[
     for (final AnkiRepositionCard c in ordered) c.card,
   ]);
@@ -315,6 +317,160 @@ AnkiRepositionPlan planCardPositions(
     updates: updates,
     previous: previous,
   );
+}
+
+/// 只给 [freshNoteIds] 的卡（本机这一批刚制的卡）在现有新卡队列里找位置，其余卡
+/// 一张都不动（纯函数；自动重排用，见 [AnkiRepositionPlan.writableCardIds]）。
+///
+/// 排序与 [planCardPositions] 完全一样（整组按词频排出目标顺序），区别只在位置：
+/// 不在 [freshNoteIds] 里的卡是**锚点**，位置原样保留；每一段夹在两个锚点之间的新制卡
+/// 落在这两个锚点的现有位置之间：
+/// * 现有位置已经在区间里、且段内严格递增 → 不动（例如词频最低、本来就排在末尾的卡）；
+/// * 区间里放得下 → 均匀落在开区间里；
+/// * 放不下（锚点位置连续，如 Anki「重新定位」后的 1..N）→ 与相邻锚点**同位**。Anki
+///   对同位新卡的先后不作保证，所以这时新卡排在应在位置的前后一位以内——为了不改写
+///   任何已有卡（那会刷新它的修改时间、在同步里覆盖别的设备的学习进度），这一位误差
+///   是有意接受的代价；
+/// * 前后锚点的现有位置互相矛盾（已有卡本身不是按词频排的）→ 与前一个锚点同位。
+///
+/// 第一个锚点之前的段以 0 为下界，位置始终 ≥ 1。没有任何锚点（牌组里只有新制卡）时
+/// 新制卡在它们自己现有的那批位置里按目标顺序重新分配。
+AnkiRepositionPlan planFreshCardInsertions(
+  String deckName,
+  List<AnkiRepositionCard> cards, {
+  required Set<int> freshNoteIds,
+  bool rareFirst = false,
+}) {
+  final List<AnkiRepositionCard> ordered = _orderByRank(cards, rareFirst);
+  final int n = ordered.length;
+  final List<int> positions = <int>[
+    for (final AnkiRepositionCard c in ordered) c.card.due,
+  ];
+  bool isFresh(int i) => freshNoteIds.contains(ordered[i].card.noteId);
+
+  final bool hasAnchor = ordered.any(
+    (AnkiRepositionCard c) => !freshNoteIds.contains(c.card.noteId),
+  );
+  if (!hasAnchor) {
+    final List<int> own = List<int>.of(positions)..sort();
+    for (int i = 0; i < n; i++) {
+      positions[i] = own[i];
+    }
+  } else {
+    int i = 0;
+    int? prevDue;
+    while (i < n) {
+      if (!isFresh(i)) {
+        prevDue = ordered[i].card.due;
+        i++;
+        continue;
+      }
+      final int start = i;
+      while (i < n && isFresh(i)) {
+        i++;
+      }
+      final int? nextDue = i < n ? ordered[i].card.due : null;
+      final List<int> run = _placeFreshRun(
+        current: <int>[for (int j = start; j < i; j++) ordered[j].card.due],
+        prevDue: prevDue,
+        nextDue: nextDue,
+      );
+      for (int j = 0; j < run.length; j++) {
+        positions[start + j] = run[j];
+      }
+    }
+  }
+
+  final Set<int> writable = <int>{
+    for (int i = 0; i < n; i++)
+      if (isFresh(i)) ordered[i].card.cardId,
+  };
+  return AnkiRepositionPlan(
+    deckName: deckName,
+    ordered: ordered,
+    updates: <AnkiCardDueUpdate>[
+      for (int i = 0; i < n; i++)
+        AnkiCardDueUpdate(cardId: ordered[i].card.cardId, due: positions[i]),
+    ],
+    previous: <AnkiCardDueUpdate>[
+      for (final AnkiRepositionCard c in ordered)
+        AnkiCardDueUpdate(cardId: c.card.cardId, due: c.card.due),
+    ],
+    writableCardIds: writable,
+  );
+}
+
+/// 一段连续的新制卡（目标顺序）落在前锚点 [prevDue] 与后锚点 [nextDue] 之间的位置
+/// （null = 那一侧没有锚点）。规则见 [planFreshCardInsertions]。
+List<int> _placeFreshRun({
+  required List<int> current,
+  required int? prevDue,
+  required int? nextDue,
+}) {
+  final int m = current.length;
+  // 现有位置已经在区间里且严格递增：不动。
+  bool alreadyFits = true;
+  for (int j = 0; j < m; j++) {
+    final int due = current[j];
+    if ((prevDue != null && due <= prevDue) ||
+        (nextDue != null && due >= nextDue) ||
+        (due < 1) ||
+        (j > 0 && due <= current[j - 1])) {
+      alreadyFits = false;
+      break;
+    }
+  }
+  if (alreadyFits) return List<int>.of(current);
+
+  if (nextDue == null) {
+    // 最后一个锚点之后：依次追加。
+    final int base = prevDue!;
+    return <int>[for (int j = 0; j < m; j++) base + 1 + j];
+  }
+  final int lower = prevDue ?? 0;
+  if (lower >= nextDue) {
+    // 锚点本身次序矛盾：跟在前一个锚点后面（同位）。
+    final int at = prevDue ?? nextDue;
+    return List<int>.filled(m, at < 1 ? 1 : at);
+  }
+  final int room = nextDue - lower;
+  if (room > m) {
+    // 开区间 (lower, nextDue) 里放得下 m 张：均匀、严格递增。
+    return <int>[
+      for (int j = 0; j < m; j++) lower + ((j + 1) * room) ~/ (m + 1),
+    ];
+  }
+  // 放不下：能往前错开的错开，其余与后锚点同位（不改写任何已有卡）。
+  return <int>[
+    for (int j = 0; j < m; j++)
+      (lower + 1 + j) < nextDue ? lower + 1 + j : nextDue,
+  ];
+}
+
+/// 目标出卡顺序：有 rank 的在前（rank 升序；[rareFirst] 时降序）→ 同 note 的多张卡
+/// 相邻（按 note 首次出现顺序）→ 同 note 内按模板序号。无 rank 的整体排末尾，保持
+/// 传入的相对顺序。
+List<AnkiRepositionCard> _orderByRank(
+  List<AnkiRepositionCard> cards,
+  bool rareFirst,
+) {
+  final Map<int, int> noteOrder = <int, int>{};
+  for (final AnkiRepositionCard c in cards) {
+    noteOrder.putIfAbsent(c.card.noteId, () => noteOrder.length);
+  }
+  final List<AnkiRepositionCard> ordered = List<AnkiRepositionCard>.of(cards);
+  // Dart 的 List.sort 不保证稳定；(rank, note 首现序, ord) 是完整键，没有
+  // 两张卡比出 0，于是结果与稳定排序等价。
+  ordered.sort((AnkiRepositionCard a, AnkiRepositionCard b) {
+    final int primary = _compareRank(a.rank, b.rank, rareFirst);
+    if (primary != 0) return primary;
+    final int byNote = noteOrder[a.card.noteId]!.compareTo(
+      noteOrder[b.card.noteId]!,
+    );
+    if (byNote != 0) return byNote;
+    return a.card.ord.compareTo(b.card.ord);
+  });
+  return ordered;
 }
 
 int _compareRank(int? a, int? b, bool rareFirst) {

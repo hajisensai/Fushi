@@ -191,12 +191,17 @@ class AnkiDeckRepositionRunner {
   /// 连着的那一端此刻没有重排能力（[BaseAnkiRepository.probeDeckReposition] 为
   /// false，如新版 AnkiConnect 缺原生接口）抛 [AnkiRepositionUnsupportedException]
   /// ——在读卡、算 rank 之前就挡掉，不白跑一整组词典查询。
+  ///
+  /// [onlyNoteIds] 非 null = 只给这些 note 的卡找位置、其余卡一张都不写
+  /// （[planFreshCardInsertions]；自动重排必须这样调，见 [apply]）。null = 整组重排
+  /// （手动路径，用户看过预览）。
   Future<AnkiRepositionPlan?> plan({
     required String deckName,
     required AnkiSettings settings,
     required AnkiRepositionRankOptions options,
     AnkiRepositionOnProgress? onProgress,
     bool Function()? shouldCancel,
+    Set<int>? onlyNoteIds,
   }) async {
     if (!isSupported) return null;
     onProgress?.call(
@@ -290,6 +295,14 @@ class AnkiDeckRepositionRunner {
         total: cards.length,
       ),
     );
+    if (onlyNoteIds != null) {
+      return planFreshCardInsertions(
+        deckName,
+        ranked,
+        freshNoteIds: onlyNoteIds,
+        rareFirst: options.rareFirst,
+      );
+    }
     return planCardPositions(
       deckName,
       ranked,
@@ -379,6 +392,15 @@ class AnkiDeckRepositionRunner {
     AnkiRepositionOnProgress? onProgress,
     bool auto = false,
   }) async {
+    // 自动路径（无人值守、没有预览）只许写本机刚制的卡：已有新卡可能已在别的设备上
+    // 学过、只是还没同步过来，改它的位置会刷新修改时间，同步时把那边的学习进度覆盖掉
+    // （反馈 aA3fKlAm45）。不带可写集合的计划在这里直接拒绝，而不是指望调用方记得。
+    if (auto && plan.writableCardIds == null) {
+      throw StateError(
+        'Automatic reposition must be limited to freshly mined cards '
+        '(plan(onlyNoteIds: ...)); refusing to rewrite existing cards.',
+      );
+    }
     final List<int> moving = <int>[
       for (int i = 0; i < plan.updates.length; i++)
         if (plan.needsWrite(i)) i,
