@@ -10,6 +10,7 @@ import 'package:fushi_engine/media/torrent/anime_download_config.dart'
     show QbConnectionConfig;
 import 'package:fushi_engine/media/torrent/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
+import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_database_host_context.dart';
 import 'package:fushi_server/src/server_layout_step.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -73,13 +74,19 @@ void main() {
   String? savePathOf(String rel) =>
       readFastResumeSavePath(File(data(rel)).readAsBytesSync());
 
-  HostStepRunner runner(FushiDatabase db, {MigrationFaultInjector? faults}) =>
-      HostStepRunner(
-        db: db,
-        side: HostStepSide.server,
-        steps: <HostStep>[ServerLayoutStep(paths, db)],
-        faults: faults,
-      );
+  /// [qbittorrent]：服务端配置可能用过外接 qBittorrent（`mayUseExternalQbittorrent`）。
+  HostStepRunner runner(
+    FushiDatabase db, {
+    MigrationFaultInjector? faults,
+    bool qbittorrent = true,
+  }) => HostStepRunner(
+    db: db,
+    side: HostStepSide.server,
+    steps: <HostStep>[
+      ServerLayoutStep(paths, db, externalQbittorrentConfigured: qbittorrent),
+    ],
+    faults: faults,
+  );
 
   /// v182 服务端留下的布局（各子系统一份代表性文件）。
   Future<int> seedV182Layout() async {
@@ -236,7 +243,11 @@ void main() {
       "VALUES (77, 'pref', 'local_audio_dbs', 'j:[not json')",
     );
 
-    final ServerLayoutStep s = ServerLayoutStep(paths, db);
+    final ServerLayoutStep s = ServerLayoutStep(
+      paths,
+      db,
+      externalQbittorrentConfigured: true,
+    );
     await s.prepare();
     final Map<String, Object?> detail = await db.transaction(() => s.apply(db));
     await s.finish();
@@ -342,8 +353,12 @@ void main() {
     }
   }
 
-  Future<void> expectRefused() => expectLater(
-    runner(db).run(),
+  Future<void> expectRefused({
+    bool qbittorrent = true,
+    List<String> jobTorrents = const <String>[],
+    List<String> leaseTorrents = const <String>[],
+  }) => expectLater(
+    runner(db, qbittorrent: qbittorrent).run(),
     throwsA(
       isA<ServerLayoutExternalTorrentClientException>()
           .having(
@@ -355,8 +370,29 @@ void main() {
             (ServerLayoutExternalTorrentClientException e) => e.target,
             'target',
             paths.downloads.path,
+          )
+          .having(
+            (ServerLayoutExternalTorrentClientException e) => e.jobTorrents,
+            'jobTorrents',
+            jobTorrents,
+          )
+          .having(
+            (ServerLayoutExternalTorrentClientException e) => e.leaseTorrents,
+            'leaseTorrents',
+            leaseTorrents,
           ),
     ),
+  );
+
+  /// v182 的远程租约文件（v2 形态）。
+  void writeLeases(List<String> hashes) => write(
+    'support/torrent/peer_leases.json',
+    jsonEncode(<String, Object?>{
+      'leases': <Map<String, Object?>>[
+        for (final String hash in hashes)
+          <String, Object?>{'hash': hash, 'owner': 'peer', 'createdAt': 1},
+      ],
+    }),
   );
 
   test(
@@ -369,7 +405,8 @@ void main() {
         files: <String>['Show/e1.mkv'],
       );
 
-      await expectRefused();
+      // 任务行的 backend_kind 本身就是归属证据：配置里现在没有 qB 也照样拦。
+      await expectRefused(qbittorrent: false, jobTorrents: <String>['hash-qb']);
       expect(read('documents/downloads/Show/e1.mkv'), 'video');
       expect(read('support/dictionaries/JMdict/blobs.bin'), 'dict');
       expect(
@@ -397,7 +434,7 @@ void main() {
     await seedV182Layout();
     await seedJob('qb', backendKind: QbConnectionConfig.backendQbittorrent);
 
-    await expectRefused();
+    await expectRefused(jobTorrents: <String>['hash-qb']);
 
     File(data('documents/downloads/Show/e1.mkv')).deleteSync();
     final HostStepReport report = await runner(db).run();
@@ -425,20 +462,100 @@ void main() {
     expect(read('documents/anime_downloads/content/Show/e1.mkv'), 'video');
   });
 
-  test('远程租约没有对应的内置引擎 resume（v182 经 qBittorrent 加的）、旧根里还有文件：拒绝', () async {
-    await seedV182Layout();
-    write(
-      'support/torrent/peer_leases.json',
-      jsonEncode(<String, Object?>{
-        'leases': <Map<String, Object?>>[
-          <String, Object?>{'hash': 'abc', 'owner': 'peer', 'createdAt': 1},
-          <String, Object?>{'hash': 'viaqb', 'owner': 'peer', 'createdAt': 1},
-        ],
-      }),
-    );
+  test(
+    '配了外接 qBittorrent、远程租约没有对应的内置引擎 resume（可能经 qBittorrent 加的）、旧根里还有文件：拒绝，点名租约与租约文件',
+    () async {
+      await seedV182Layout();
+      writeLeases(<String>['abc', 'viaqb']);
 
-    await expectRefused();
-    expect(read('documents/downloads/Show/e1.mkv'), 'video');
+      await expectRefused(leaseTorrents: <String>['viaqb']);
+      expect(read('documents/downloads/Show/e1.mkv'), 'video');
+      try {
+        await runner(db).run();
+        fail('should refuse');
+      } on ServerLayoutExternalTorrentClientException catch (e) {
+        expect(e.leaseFile, data('support/torrent/peer_leases.json'));
+        // 处置说明点名种子、租约文件，并给出「qB 里没有的是悬空租约、删掉」这条出路。
+        expect(e.toString(), contains('viaqb'));
+        expect(
+          e.toString(),
+          contains(data('support/torrent/peer_leases.json')),
+        );
+        expect(e.toString(), contains('stale leases'));
+      }
+
+      // 管理员确认 qBittorrent 里没有 viaqb、从租约文件里删掉后重启：照搬。
+      writeLeases(<String>['abc']);
+      final HostStepReport report = await runner(db).run();
+      expect(report.applied, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
+    },
+  );
+
+  test(
+    'BUG-6244：只用内置引擎的服务端，悬空租约（resume 被挪走 / 摘种失败遗留）+ 旧根里内置引擎的数据：照常迁移',
+    () async {
+      await seedV182Layout();
+      // 一颗有 resume 的远程种子 + 多颗 resume 已不在的悬空租约；没有任何下载任务行。
+      writeLeases(<String>['abc', 'gone1', 'gone2', 'gone3']);
+      write('documents/downloads/Audiobook Collection/a.m4b', 'audio');
+      write('documents/downloads/.abc.parts', 'parts');
+
+      final HostStepReport report = await runner(db, qbittorrent: false).run();
+
+      expect(report.applied, <V183HostStepId>[V183HostStepId.d2LayoutServer]);
+      expect(read('documents/anime_downloads/content/Show/e1.mkv'), 'video');
+      expect(
+        read('documents/anime_downloads/content/Audiobook Collection/a.m4b'),
+        'audio',
+      );
+      expect(read('documents/anime_downloads/content/.abc.parts'), 'parts');
+      expect(exists('documents/downloads'), isFalse);
+      // 租约文件原样搬走（清理归运行期的租约存储），内置引擎 resume 改到新落点。
+      expect(
+        (jsonDecode(read('documents/anime_downloads/peer_leases.json'))
+            as Map<String, Object?>)['leases'],
+        hasLength(4),
+      );
+      expect(
+        savePathOf('documents/anime_downloads/resume/abc.resume'),
+        data('documents/anime_downloads/content/anime'),
+      );
+    },
+  );
+
+  test('mayUseExternalQbittorrent：显式内置引擎或没配 qB 地址时为 false', () {
+    final ServerConfig base = ServerConfig.defaults(dataDir: tmp.path);
+    ServerConfig with_(String engine, String? url) =>
+        base.copyWith(torrentEngine: engine, qbittorrentUrl: url);
+    expect(
+      with_(
+        ServerConfig.torrentEngineEmbedded,
+        'http://qb:8080',
+      ).mayUseExternalQbittorrent,
+      isFalse,
+    );
+    expect(
+      with_(ServerConfig.torrentEngineAuto, null).mayUseExternalQbittorrent,
+      isFalse,
+    );
+    expect(
+      with_(ServerConfig.torrentEngineAuto, '  ').mayUseExternalQbittorrent,
+      isFalse,
+    );
+    expect(
+      with_(
+        ServerConfig.torrentEngineAuto,
+        'http://qb:8080',
+      ).mayUseExternalQbittorrent,
+      isTrue,
+    );
+    expect(
+      with_(
+        ServerConfig.torrentEngineQbittorrent,
+        'http://qb:8080',
+      ).mayUseExternalQbittorrent,
+      isTrue,
+    );
   });
 
   test('qBittorrent 任务的载荷已不在旧根（只剩内置引擎时期的文件）：照搬，不拦', () async {

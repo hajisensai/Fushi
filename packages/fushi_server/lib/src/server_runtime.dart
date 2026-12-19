@@ -259,7 +259,7 @@ Future<ExitCode> _withInstalledRuntime(
     hostContext: serverDatabaseHostContext(paths),
   );
   // v183 宿主文件步骤：开库（升级）之后、任何服务读写文件之前（设计 §2.5）。
-  await runServerHostSteps(db, paths);
+  await runServerHostSteps(db, paths, config);
   // 上一个进程硬退出留下的 `running` 刮削 run 收成中断，先于本进程任何刮削批次
   // （与 app 主进程 initialise 对偶；F8：不再挂在开库的 beforeOpen 里）。
   await db.interruptStaleVideoSourceScrapeRuns();
