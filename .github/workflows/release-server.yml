@@ -203,6 +203,7 @@ jobs:
           repository: hajisensai/Fushi
           ref: ${{ needs.plan.outputs.source_ref }}
           fetch-depth: 0
+          filter: blob:none
       - name: Validate unified release policy
         if: ${{ success() }}
         shell: pwsh

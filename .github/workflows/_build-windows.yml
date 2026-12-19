@@ -42,6 +42,7 @@ jobs:
           # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
           persist-credentials: false
           fetch-depth: 0
+          filter: blob:none
 
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       - name: Fetch vendored binaries
