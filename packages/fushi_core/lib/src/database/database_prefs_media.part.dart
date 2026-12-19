@@ -1336,6 +1336,13 @@ mixin _FushiDbPrefsMedia
   /// 全部视频行（含进度投影，见 [getVideoBookByBookUid]）。
   Future<List<VideoBookRow>> allVideoBooks() => select(videoBookEntries).get();
 
+  /// 媒体服务器入库视频行（`video_path` 为 `media-server://...`；SQLite `LIKE` 对
+  /// ASCII 大小写不敏感，与 `isMediaServerVideoPath` 同口径），用于重建索引时的同作品
+  /// 对账，避免整表读出本机视频行。
+  Future<List<VideoBookRow>> mediaServerVideoBooks() => (select(
+    videoBookEntries,
+  )..where((VideoBookEntries t) => t.videoPath.like('media-server://%'))).get();
+
   /// 全部视频行的瘦投影：只取 `book_uid` / `title` / `video_path`，顺序同
   /// [allVideoBooks]（rowid）。
   ///

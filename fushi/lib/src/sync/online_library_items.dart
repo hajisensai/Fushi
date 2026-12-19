@@ -55,7 +55,7 @@ import 'package:fushi/src/media/novel/online/lnreader_models.dart'
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
 import 'package:fushi/src/models/preference_keys.dart'
     show kOnlineLibraryLedgerPrefKey;
-import 'package:fushi/src/media/video/media_server/media_server_library.dart'
+import 'package:fushi/src/media/video/media_server/media_server_book_spec.dart'
     show
         MediaServerBookSpec,
         MediaServerEpisodeSlot,
