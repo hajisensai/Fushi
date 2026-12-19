@@ -84,12 +84,33 @@ void main() {
             (YamlMap s) => s['uses'] == './.github/actions/android-native-libs',
           );
           expect(
-            (native['with']['abis'] as String).split(' '),
-            unorderedEquals([
-              'arm64-v8a',
-              if (mode == 'release') ...['armeabi-v7a', 'x86_64'],
-            ]),
+            native['with']['abis'],
+            mode == 'release'
+                ? r"${{ steps.channel.outputs.build_debug_channel_apk == 'true' && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}"
+                : 'arm64-v8a',
           );
+          if (mode == 'release') {
+            final YamlMap debug = steps.singleWhere(
+              (YamlMap s) => s['id'] == 'debug_channel_apk',
+            );
+            expect(debug['run'], contains('--target-platform android-arm64'));
+            final YamlMap split = steps.singleWhere(
+              (YamlMap s) => s['id'] == 'split_release_apk',
+            );
+            expect(split['run'], contains('--split-per-abi'));
+            for (final YamlMap step in steps.where(
+              (YamlMap s) =>
+                  s['with']?['name'] ==
+                  r'${{ steps.native_store.outputs.p2p }}',
+            )) {
+              expect(
+                step['if'],
+                contains(
+                  "steps.channel.outputs.build_debug_channel_apk != 'true'",
+                ),
+              );
+            }
+          }
         }
         if (platform == 'windows' || platform == 'macos') {
           final Iterable<Object?> actions = steps.map((YamlMap s) => s['uses']);
