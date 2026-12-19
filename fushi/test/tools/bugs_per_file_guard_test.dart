@@ -54,7 +54,11 @@ void main() {
       );
     });
 
-    test('docs/bugs/ 每个文件可解析 BUG-NNN 且号唯一', () {
+    // 不查号唯一（2026-12-17）：本测试也跑在 PR 与 develop 的合并树上，那里的撞号是设计内的
+    // 常态，合进 develop 后由 bug-number-settle.yml 自动改号，号唯一由那边的 `check --index`
+    // 在 develop 尖端要求。在这里判红只会逼 agent 在分支上手工改号（#5358 改出过文件名
+    // BUG-6235、正文 H2 仍是 BUG-6211 的半截改号）。这里查的是真坏态：文件名号与 H2 号不一致。
+    test('docs/bugs/ 每个文件可解析 BUG-NNN，且文件名号与正文 H2 号一致', () {
       expect(bugsDir.existsSync(), isTrue, reason: '缺 docs/bugs/ 目录');
       final files = bugsDir.listSync().whereType<File>().where((f) {
         final n = f.uri.pathSegments.last;
@@ -65,20 +69,21 @@ void main() {
         greaterThanOrEqualTo(100),
         reason: '已迁移过 117 条，文件数异常少说明迁移丢失',
       );
-      final byNum = <int, String>{};
+      final RegExp nameRe = RegExp(r'^BUG-0*(\d+)');
       for (final f in files) {
-        final name = f.uri.pathSegments.last;
-        final m = _headingRe.firstMatch(f.readAsStringSync());
+        final String name = f.uri.pathSegments.last;
+        final RegExpMatch? m = _headingRe.firstMatch(f.readAsStringSync());
         expect(m, isNotNull, reason: '$name 首个 `## BUG-NNN · 标题` 标题缺失/格式错');
-        final num = int.parse(m!.group(1)!);
-        final prev = byNum[num];
+        final int num = int.parse(m!.group(1)!);
+        final RegExpMatch? n = nameRe.firstMatch(name);
+        expect(n, isNotNull, reason: '$name 文件名不是 BUG-NNN 开头');
         expect(
-          prev,
-          isNull,
+          int.parse(n!.group(1)!),
+          num,
           reason:
-              '号撞了：BUG-$num 同时在 $prev 与 $name —— 跑 dart run tool/bug.dart settle 自动改号',
+              '$name 文件名号与正文 H2（BUG-$num）不一致——改号只用 '
+              '`dart run tool/bug.dart renumber`，撞号不用在分支上改（develop 上自动改）',
         );
-        byNum[num] = name;
       }
     });
   });

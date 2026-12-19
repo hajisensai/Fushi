@@ -261,7 +261,7 @@ const String headerTemplate = '''# Bug 跟踪
 > **数据结构：一 bug 一文件。** 每条 bug 是 `docs/bugs/BUG-NNN[-slug].md` 一个独立文件；
 > 本文件（`docs/BUGS.md`）只是「头部约定 + 自动生成的索引表」，索引区**勿手改**。
 > 这样并发 agent 各写各的文件，永不在同一处产生 git 冲突；撞号也只是两个不同文件名，
-> 改个名即可，不再有冲突标记手术。
+> 由 develop 上的 settle 自动改号，不再有冲突标记手术。
 >
 > 新建一条：`dart run tool/bug.dart new <slug> [标题...]`（取「本地 + origin/develop + 本机已预留」最大号 + 1、生成骨架；
 > 不 fetch、不遍历其它分支；本机并行工作区共用 `.git/` 里的预留计数，取到的号互不相同）。
@@ -273,11 +273,13 @@ const String headerTemplate = '''# Bug 跟踪
 > PR 就变成 CONFLICTING，合一次 develop 又要重跑整轮 gate。分支上的索引区被改过（旧流程留下的）时，丢掉它、只留单文件：
 > `git checkout "\$(git merge-base HEAD origin/develop)" -- docs/BUGS.md`（先 `git fetch origin develop`）。
 >
-> 与别的机器撞号不用提前防、不用汇报：把 develop 合进来 / rebase 之后跑 `dart run tool/bug.dart settle`，每组同号文件里
-> **最早进入 develop 首父链**的那份保留原号，develop 上没有的那一份改到下一个空号；develop 收到 push 时 CI 在最新的
-> develop 尖端上跑同一判据并提交（推送被拒就整轮重算），被取消 / 乱序的 run 留下的撞号由下一次一并收口。
-> 手动改号用 `dart run tool/bug.dart renumber <old> <new>`
-> （文件名 + 正文 H2 + 代码/测试引用一把改 + 自校验；别手改——只改文件名不改正文 H2 会让 `bugs_per_file_guard_test` 变红）。
+> **撞号全自动改号，分支上什么都不用做**：与别的机器撞号不用提前防、不用汇报，分支 / PR（含把 develop 合进来之后）
+> 也**不要**跑 `settle` 或 `renumber` 改号——分支树上同号是设计内的常态，`bug.dart check` 与 `bugs_per_file_guard_test`
+> 都不判红。合进 develop 后 `bug-number-settle.yml` 在最新尖端上跑 `settle`：每组同号文件里**最早进入 develop 首父链**的
+> 那份保留原号，其余改到下一个空号（文件名 + 正文 H2 + 它那次合并带进来的代码/测试引用一起改），推送被拒就整轮重算，
+> 被取消 / 乱序的 run 留下的撞号由下一次一并收口；号唯一只在 develop 尖端由 `check --index` 要求。
+> 只有想换号的其它理由（不是撞号）才手动 `dart run tool/bug.dart renumber <old> <new>`
+> （文件名 + 正文 H2 + 代码/测试引用一把改 + 自校验；别手改——文件名号与正文 H2 号不一致会让 `bugs_per_file_guard_test` 变红）。
 > **自动进反馈**：develop 收到 push 时 `bug-feedback-sync.yml`（`tool/bug_feedback_sync.mjs`）把「① 未修复」的条目按 BUG 号
 > 幂等同步成应用内反馈里的一条（开发者处理台可见）；勾上 `[x] ①` 自动标已修复，文件删掉 / 改号 / 标 ❌ 未复现自动结案。
 > 不用再为仓库 BUG 手动 `fushi_cli feedback submit`（细节见 `docs/agent/build.md`「仓库 BUG 同步进反馈」）。
@@ -2756,18 +2758,27 @@ int cmdCheck({bool index = false}) {
     logWarn('✗ $indexFile 仍含 `## BUG-NNN` 标题——应只放索引表，正文须在 $bugsDir/');
     ok = false;
   }
-  // 2) 每个文件可解析、号唯一，且文件名的号与正文 H2 的号一致
+  // 2) 每个文件可解析，且文件名的号与正文 H2 的号一致
   //    （只改文件名不改 H2 出过 CI 红；`renumber` 会一起改，别手改）。
+  //    号唯一只在 develop 尖端（[index]，settle 收口之后）要求。分支 / PR 合并树上的撞号是
+  //    设计内的常态：并发分支各自取号，合进 develop 后由 settle CI 自动改号。在这里判红只会
+  //    逼 agent 在分支上手工改号——改出来的新号照样可能再撞，还出过只暂存了文件名、漏了 H2
+  //    的半截改号（2026-12-17 #5358 BUG-6211→6235）。
   final entries = scanBugs();
   final byNum = <int, String>{};
+  final pending = <String>[];
   for (final e in entries) {
     final prev = byNum[e.number];
     if (prev != null) {
-      logWarn(
-        '✗ 号撞了：BUG-${e.paddedNum} 出现在 $prev 与 ${e.fileName}'
-        '（跑 `dart run tool/bug.dart settle` 自动改号，或 `renumber <old> <new>` 手动改）',
-      );
-      ok = false;
+      if (index) {
+        logWarn(
+          '✗ 号撞了：BUG-${e.paddedNum} 出现在 $prev 与 ${e.fileName}'
+          '（develop 尖端上 settle 收口后不应还有撞号）',
+        );
+        ok = false;
+      } else {
+        pending.add('BUG-${e.paddedNum}（$prev / ${e.fileName}）');
+      }
     }
     byNum[e.number] = e.fileName;
     final nameMatch = RegExp(r'^BUG-0*(\d+)').firstMatch(e.fileName);
@@ -2800,10 +2811,16 @@ int cmdCheck({bool index = false}) {
       ok = false;
     }
   }
+  if (pending.isNotEmpty) {
+    logOut(
+      '同号 ${pending.length} 组：${pending.join('、')}——不用处理，'
+      '合进 develop 后 settle CI 自动给后进来的那份改号（分支上别手工改号）',
+    );
+  }
   if (ok) {
     logOut(
-      'check 通过：${entries.length} 条，号唯一'
-      '${index ? '，索引同步' : '（索引由 develop 上的 settle 重建，这里不比）'}',
+      'check 通过：${entries.length} 条'
+      '${index ? '，号唯一，索引同步' : '（号唯一与索引同步由 develop 上的 settle 收口，这里不比）'}',
     );
     return 0;
   }
