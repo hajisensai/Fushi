@@ -929,8 +929,39 @@ wp_sweep_dead() {
     fi
     [ -z "${3:-}" ] ||
       wp_report "$WP_SWEPT $e (by pid $$; ${stamp:-no stamp}; its process is gone)"
+    [ -L "$e" ] || [ ! -d "$e" ] || wp_end_users_of "$e"
     rm -rf "$e"
   done
+}
+
+# wp_end_users_of <dir>: ends every process whose command line names a path
+# inside <dir> -- a gone work's temp directory, before wp_sweep_dead removes
+# it -- and says so on stderr. A batch's flutter_tester is started with its
+# listener under the batch's TMPDIR, so its command line names the
+# directory whatever became of its parent and its process group.
+# 2026-12-17, wight-mac: 24 flutter_tester 3 to 12 days old sat as children
+# of init, each holding files of a temp directory the sweep had already
+# removed -- 19 GB that df counted and du could not see, and the worker
+# turned every batch away below its 20 GB floor. One way they got out:
+# worker_slot.sh's end_tree KILLs an orphaned script 2 s after its TERM,
+# while the script's own trap still waits (wp_kill, up to 10 s) to KILL its
+# child's process group, and a tester whose tool had already exited is in
+# no tree end_tree gathers. Whatever the way, the directory names its users.
+# Windows: its programs are not in this ps, and the job of wp_spawn ends
+# them with the work.
+wp_end_users_of() {
+  local users
+  wp_windows && return 0
+  # The directory goes to awk in its environment, not its arguments: awk's
+  # own command line is in the list too. -ww: macOS cuts args at 80 columns.
+  users=$(ps -ww -A -o pid= -o args= 2> /dev/null |
+    WP_USERS_OF="$1/" awk '{ p = $1; $1 = "" }
+      index($0, ENVIRON["WP_USERS_OF"]) { print p }')
+  [ -n "$users" ] || return 0
+  # shellcheck disable=SC2086 # one line of pids
+  wp_report "dist worker: ending what a gone work left running in $1: pid $(echo $users)"
+  # shellcheck disable=SC2086 # one pid per word
+  wp_kill $users
 }
 
 # The end of wp_work_begin, whichever way the work ended; $2: the work's

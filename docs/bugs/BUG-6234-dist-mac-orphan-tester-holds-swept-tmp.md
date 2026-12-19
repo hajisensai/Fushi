@@ -1,0 +1,6 @@
+## BUG-6234 · dist-mac-orphan-tester-holds-swept-tmp
+- **报告**：2026-12-17（用户：step_processes_test / ocr_kernels_regression_test 只能派给 wight-mac，而它只剩 18 GB，低于 worker 的 20 GB 磁盘门槛，全被拒）
+- **真实性**：✅ 真 bug。wight-mac 上 fushitest 名下有 24 个 ppid=1 的 `flutter_tester`（3～12 天前），命令行都指向已被清扫的批次临时目录（`.git/fushi-dist/tmp-<pid>/flutter_tools.*/listener.dart.dill`）；它们攥着被删的文件，`df` 计入、`du` 看不见，结束后可用空间 21 → 40 GB。根因：`fushi/tool/dist_test/worker_proc.sh` 的 `wp_sweep_dead` 只按戳记判定目录主人已死就 `rm -rf`，不管还有谁在用这个目录；而 tester 漏出进程收尾的路径不止一条（例如 `worker_slot.sh` 的 `end_tree` 在 TERM 后 2 秒就 KILL 孤儿脚本，此时脚本 trap 里的 `wp_kill` 还在等 10 秒的宽限、没来得及对进程组补 KILL，组长 flutter tool 已退的 tester 又不在任何进程树里）。Windows 由 #5086 的 job 对象兜住，macOS / Linux 没有对应机制。
+- **[x] ① 已修复** — `wp_sweep_dead` 删除死批次的目录前调用新的 `wp_end_users_of`：用 `ps -ww -A -o pid= -o args=` 找出命令行里含有该目录路径（带结尾 `/`，不误中同前缀目录）的进程，报一行到 stderr 后 `wp_kill`。按目录所有权判定，不管 tester 是从哪条路径漏出来的；Windows 上直接返回（那边的程序不在 msys 的 ps 里，由 job 结束）。
+- **[x] ② 已加自动化测试** — `fushi/test/tools/dist_worker_watch_test.dart`「the sweep ends what still runs in a gone batch's temp directory …」：死批次目录里的进程被结束并报出 pid，活批次目录里的进程与同前缀目录（`tmp-<pid>0x`）里的进程不动。macOS 上已跑绿（Windows 跳过）。
+- **备注**：同文件「the session gone: the script gets HUP and its trap ends the work」在 Mac 上（经 mac-offload 的 ssh 会话）在本改动前后都超时红，是已有问题，不是本改动引入的。
