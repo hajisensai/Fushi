@@ -811,15 +811,6 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
           r"startsWith('/img/')",
         ], _httpRoute),
       },
-  'lib/src/media/novel/online/lnreader_epub_assembler.dart': <String, _Use>{
-    'LnReaderEpubAssembler.appendChapter': _Use(<String>[
-      r'lastIndexOf(anchor)',
-    ], _textSearch),
-    'LnReaderEpubAssembler.retitleChapter': _Use(<String>[
-      r'''RegExp(' <li><a href="chapter-$number\\.xhtml">[^<]*</a></li>\n')''',
-      r'''RegExp(' <navPoint id="nav-$number" playOrder="$number">\n' ' <navLabel><text>[^<]*</text></navLabel>\n')''',
-    ], _textRegex),
-  },
   'lib/src/media/novel/online/lnreader_missing_images.dart': <String, _Use>{
     '_markerPattern': _Use(<String>[
       r'''RegExp('<span $kLnReaderMissingImageAttribute="([^"]*)" ' 'data-fushi-lnreader-missing-url="([^"]*)" ' 'data-fushi-lnreader-missing-alt="([^"]*)" ' 'data-fushi-lnreader-missing-tries="(\\d+)"' '(?: data-fushi-lnreader-missing-referer="([^"]*)")?' '(?: data-fushi-lnreader-missing-plugin="([^"]*)")? hidden="hidden"></span>')''',

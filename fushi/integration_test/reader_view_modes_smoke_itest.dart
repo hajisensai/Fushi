@@ -188,7 +188,7 @@ const String _imagesJs = r'''
   var visible = 0;
   imgs.forEach(function (img) {
     var vr = img.getBoundingClientRect();
-    // 视口外的图按设计懒加载（loading=lazy，BUG-1140），只判视口内的。
+    // 只判视口内的图（插图自 BUG-3519 起 eager 加载，视口外的图不在本屏的判据里）。
     if (vr.right <= 0 || vr.bottom <= 0 || vr.left >= vw || vr.top >= vh) return;
     if (vr.width === 0 && vr.height === 0 && img.complete) return;
     visible++;
