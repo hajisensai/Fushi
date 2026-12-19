@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-19T08:49:04Z",
+ "generatedAt": "2026-12-19T08:55:27Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "ceb36e03b2bb21c6738592d93edd85f6ae7dd637",
@@ -12,8 +12,8 @@
    "version": "3.4.2",
    "sha": "ceb36e03b2bb21c6738592d93edd85f6ae7dd637",
    "unknown": false,
-   "publishedAt": "2026-12-19T08:48:42Z",
-   "testflight": false,
+   "publishedAt": "2026-12-19T08:55:10Z",
+   "testflight": true,
    "baseSeq": 38234,
    "prs": [
     5396
@@ -31,8 +31,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50461803348"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -169,55 +168,10 @@
      "url": "https://github.com/hajisensai/Fushi/actions/runs/50030421344"
     }
    }
-  },
-  {
-   "seq": 37897,
-   "version": "3.4.2",
-   "sha": "b6f72cbba1dd33a81e93973638b4c0dbc4854872",
-   "unknown": false,
-   "publishedAt": "2026-12-17T09:53:59Z",
-   "testflight": false,
-   "baseSeq": 37876,
-   "prs": [
-    5358
-   ],
-   "direct": [
-    {
-     "sha": "d87a9962a94afa17f06f1955cde2b0f1e2689bc0",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on e95642021 [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50008694406"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50008694406"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50008694406"
-    }
-   }
   }
  ],
  "pending": null,
  "prs": {
-  "5358": {
-   "number": 5358,
-   "title": "integ: 接手 #5302（CI 选测、Windows 冒烟、Flutter 3.50.3、UI 库巡检、Apple HDR）合入当前 develop",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-17T08:18:09Z",
-   "additions": 999,
-   "deletions": 635,
-   "labels": []
-  },
   "5360": {
    "number": 5360,
    "title": "integ: 接手 #5327（12-16 合流）并合入当前 develop",
