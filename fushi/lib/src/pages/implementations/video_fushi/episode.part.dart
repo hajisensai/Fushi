@@ -317,7 +317,7 @@ extension _VideoEpisode on _VideoFushiPageState {
       // removeRoute 静默摘掉旧全屏路由与本页——removeRoute 不经 pop，不触发 PopScope 的
       // 原生退全屏，栈仍恒平（[home, 新集页] → 新集页就绪后 [home, 新集页, 新全屏路由]）。
       // 新页若就绪失败 / 中途退出，由它自己释放原生全屏（[_releaseHandedOverNativeFullscreen]）。
-      final int? curPos = _controller?.positionMs;
+      final int? curPos = _controller?.persistablePositionMs;
       if (curPos != null) {
         // BUG-2119：换集不等落库（同退出汇聚点 [_handleBackOrExit]）。此前 `await`
         // 在这里——连接被毒化时 `setPref` 事务 COMMIT 抛错 / 挂死，换集按钮、剧集列表、

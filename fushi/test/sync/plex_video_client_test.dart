@@ -840,6 +840,40 @@ void main() {
       expect(pos.updatedAtMs, 1700000000000);
     });
 
+    test('BUG-6246：未看完且 viewOffset == 0 时不把 lastViewedAt 带进断点 LWW', () async {
+      final PlexVideoClient c = PlexVideoClient(
+        api: PlexApi(
+          serverUrl: kServer,
+          token: kToken,
+          clientInfo: const PlexClientInfo(clientIdentifier: 'x'),
+          client: MockClient(
+            (_) async => http.Response(
+              jsonEncode(<String, Object?>{
+                'MediaContainer': <String, Object?>{
+                  'Metadata': <Object?>[
+                    <String, Object?>{
+                      'ratingKey': 'ep-0',
+                      'type': 'episode',
+                      'title': 'Ep',
+                      'viewOffset': 0,
+                      'viewCount': 0,
+                      'lastViewedAt': 1700000000,
+                    },
+                  ],
+                },
+              }),
+              200,
+            ),
+          ),
+        ),
+        machineIdentifier: 'mid-1',
+      );
+      final ({int positionMs, int updatedAtMs}) pos = await c
+          .remoteVideoPosition('ep-0');
+      expect(pos.positionMs, 0);
+      expect(pos.updatedAtMs, 0);
+    });
+
     test('unscrobble 端点形状', () async {
       final _FakePms pms = _FakePms();
       await _client(pms).api.unscrobble('ep-1');

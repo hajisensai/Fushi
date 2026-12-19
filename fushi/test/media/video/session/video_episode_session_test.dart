@@ -24,6 +24,12 @@ class _Teardown implements RemotePlaybackTeardown {
     events.add('stop:${playback.info.id}@$positionMs');
     await stopGate?.future;
   }
+
+  @override
+  Future<void> detach(RemotePlaybackInstance playback) async {
+    events.add('detach:${playback.info.id}');
+    await stopGate?.future;
+  }
 }
 
 class _Client implements RemoteVideoClient {
@@ -306,7 +312,7 @@ void main() {
       expect(slot.current.isCurrent, isFalse);
     });
 
-    test('close：没有位置时只释放流、照样跑 flush、不上报停止', () async {
+    test('close：没有可信位置时释放流、照样跑 flush、只摘会话停转码不上报停止（BUG-6246）', () async {
       final _Teardown teardown = _Teardown();
       final VideoEpisodeSlot slot = _slot(teardown);
       final VideoEpisodeSession a = slot.open(_ep(1), exit: _discard);
@@ -317,7 +323,11 @@ void main() {
         flush: (EpisodeIdentity _, int? _) async => flushes++,
       );
       expect(flushes, 1);
-      expect(teardown.events, <String>['release:A']);
+      expect(teardown.events, <String>['release:A', 'detach:A']);
+      // 摘过会话后与停止共享认领闸，后续不会再误发 stop 或二次 detach。
+      await a.reportRemoteStopped(0);
+      await a.detachRemote();
+      expect(teardown.events, <String>['release:A', 'detach:A']);
     });
   });
 

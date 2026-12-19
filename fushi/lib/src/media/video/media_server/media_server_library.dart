@@ -26,6 +26,7 @@ import 'package:fushi_engine/media/tracking/remote_anime_link.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.dart';
+import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
@@ -37,6 +38,7 @@ import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/media_cover_service.dart';
+import 'package:fushi/src/media/video/media_server/media_server_book_spec.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/media/video/media_server/media_server_metadata.dart';
@@ -45,88 +47,8 @@ import 'package:fushi/src/utils/misc/dashboard_server_continue.dart'
     show mediaServerItemKey;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
+export 'package:fushi/src/media/video/media_server/media_server_book_spec.dart';
 export 'package:fushi/src/media/video/media_server/media_server_item_launch.dart';
-
-/// 媒体服务器入库条目的重开规格（落 `VideoBooks.streamSpecJson`）。
-@immutable
-class MediaServerBookSpec {
-  const MediaServerBookSpec({
-    required this.serverId,
-    required this.info,
-    this.workId,
-  });
-
-  /// spec 的类型标记：与直链 spec / 在线视频源 spec 同列共存，互不误读。
-  static const String kind = 'media-server';
-
-  /// [MediaServerBrowser.serverId] / [MediaServerConfig.sourceId]（服务器 + 账号）。
-  final String serverId;
-
-  /// 条目快照（不含令牌：封面 URL 与断点在编码时剥掉，见 [encode]）。
-  final RemoteVideoInfo info;
-
-  /// 所属作品：集 = 剧 id，电影 = 自身 id。详情页按它判「这部作品在不在库」，
-  /// 重开时按它挑同一部剧的连播成员。
-  final String? workId;
-
-  String get itemId => info.id;
-
-  String encode() {
-    // 封面 URL 可能带访问令牌（Jellyfin `api_key`），断点是入库那一刻的旧值：都不
-    // 落库。重开时按服务器现取（见 [buildMediaServerLaunch]）。
-    final Map<String, Object?> json = info.toJson()
-      ..remove('coverUrl')
-      ..remove('positionMs')
-      ..remove('positionUpdatedAtMs');
-    return jsonEncode(<String, Object?>{
-      'kind': kind,
-      'serverId': serverId,
-      'workId': ?workId,
-      'info': json,
-    });
-  }
-
-  /// 解析失败（不是本种 spec / 旧数据 / 坏 JSON）返回 null，**绝不抛**。
-  static MediaServerBookSpec? tryParse(String? raw) {
-    if (raw == null || raw.isEmpty) return null;
-    try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is! Map<String, Object?> || decoded['kind'] != kind) {
-        return null;
-      }
-      final String serverId = decoded['serverId']?.toString() ?? '';
-      final Object? info = decoded['info'];
-      if (serverId.isEmpty || info is! Map) return null;
-      final RemoteVideoInfo parsed = RemoteVideoInfo.fromJson(
-        info.cast<String, Object?>(),
-      );
-      if (parsed.id.isEmpty) return null;
-      final String? workId = decoded['workId']?.toString();
-      return MediaServerBookSpec(
-        serverId: serverId,
-        info: parsed,
-        workId: workId == null || workId.isEmpty ? null : workId,
-      );
-    } on Object {
-      return null;
-    }
-  }
-}
-
-/// 一部入库的媒体服务器作品：服务器 + 作品 id（剧 id / 电影自身 id）。
-typedef MediaServerLibraryWork = ({String serverId, String workId});
-
-/// [row] 若是媒体服务器入库行，返回它所属的作品；否则 null。纯函数，不读库。
-MediaServerLibraryWork? mediaServerWorkOfRow(VideoBookRow row) {
-  if (!isMediaServerVideoPath(rootRegistry.tryResolveNullable(row.videoPath))) {
-    return null;
-  }
-  final MediaServerBookSpec? spec = MediaServerBookSpec.tryParse(
-    row.streamSpecJson,
-  );
-  if (spec == null) return null;
-  return (serverId: spec.serverId, workId: spec.workId ?? spec.itemId);
-}
 
 /// [row] 若是媒体服务器入库行，返回它那一集的条目键（[mediaServerItemKey]）；否则
 /// null。首页「继续」区与侧栏首页速览据此让已入库的服务器条目让位给本地卡。
@@ -258,6 +180,26 @@ class MediaServerVideoLibrary {
       infos.add(info);
       rows.add((item: leaf, bookUid: info.id));
     }
+    // BUG-6245：服务器重建索引换掉分集 itemId 时（同 serverId + workId，旧 id 不在
+    // 本次全量分集清单里），先拍下旧失效行，等新行入库并承接用户状态后再退休旧行。
+    // leaves 为空（瞬时异常 / 权限抖动）绝不删行。
+    final MediaServerLibraryWork targetWork = (
+      serverId: browser.serverId,
+      workId: work.id,
+    );
+    final Set<String> liveIds = <String>{
+      for (final MediaServerItem leaf in leaves) leaf.id,
+    };
+    final List<VideoBookRow> staleRows =
+        work.type == MediaServerItemType.series && leaves.isNotEmpty
+        ? <VideoBookRow>[
+            for (final VideoBookRow existing
+                in await database.mediaServerVideoBooks())
+              if (mediaServerWorkOfRow(existing) == targetWork &&
+                  !liveIds.contains(existing.bookUid))
+                existing,
+          ]
+        : const <VideoBookRow>[];
     // 身份是服务器条目 id：已在库原样复用，缺的建（入库单一入口）。
     final List<VideoAdmissionOutcome> outcomes =
         await VideoLibraryIntake(
@@ -288,8 +230,15 @@ class MediaServerVideoLibrary {
       added.add(infos[i].id);
       addedInfos.add(infos[i]);
     }
+    final Set<String> replacedLiveIds = <String>{};
+    if (staleRows.isNotEmpty) {
+      replacedLiveIds.addAll(
+        await _migrateStaleSeriesRows(leaves: leaves, staleRows: staleRows),
+      );
+    }
     // 已在库的集也重新收养一次：合集被用户删掉后重新加入能回到合集里；整部作品
-    // 一起收养，整理记录只读一次（BUG-5518）。
+    // 一起收养，整理记录只读一次（BUG-5518）。必须排在退休 staleRows 之前——即使
+    // 整部剧所有集的 id 都被服务器换掉，合集也不会因瞬间变空而被自动删除。
     if (userIntent) {
       // 用户亲手「加入媒体库」：按剧物化并钉住成员（BUG-5601）——媒体服务器的剧名
       // 分组平时只是视频库里的临时叠加，这一下才成为用户的合集；钉住的成员随同步
@@ -298,20 +247,45 @@ class MediaServerVideoLibrary {
     } else {
       await adoption.adoptVideos(infos, userIntent: false);
     }
-    if (added.isNotEmpty) {
+    if (staleRows.isNotEmpty) {
+      final List<String> staleUids = <String>[
+        for (final VideoBookRow stale in staleRows) stale.bookUid,
+      ];
+      await repository.deleteVideoBooksAndReclaimAssets(
+        staleUids,
+        compactDatabase: false,
+      );
+      await deleteMediaServerImageFiles(browser.serverId, staleUids);
+    }
+    final List<String> genuinelyAdded = <String>[
+      for (final String uid in added)
+        if (!replacedLiveIds.contains(uid)) uid,
+    ];
+    final List<RemoteVideoInfo> genuinelyAddedInfos = <RemoteVideoInfo>[
+      for (final RemoteVideoInfo info in addedInfos)
+        if (!replacedLiveIds.contains(info.id)) info,
+    ];
+    if (genuinelyAdded.isNotEmpty) {
       await repository.recordVideoImportActivity(
-        bookUid: added.first,
+        bookUid: genuinelyAdded.first,
         title: work.name,
       );
-      await _applyCovers(
-        browser,
-        work,
-        added,
-        collectionName: work.type == MediaServerItemType.series
-            ? work.name
-            : null,
-      );
     }
+    // 封面自愈（BUG-6245）：跨设备同步过来的媒体服务器作品（OnlineLibraryApplier 不落
+    // 封面）或磁盘封面丢失的存量行 / 合集，即使本轮没有新加集也在此补齐。已有且文件
+    // 存在的封面不覆盖（尊重用户手选）。
+    final RemoteCollectionMembership? membership = mediaServerMembershipOf(
+      infos,
+    );
+    await _healMissingCovers(
+      browser,
+      work,
+      <String>[for (final RemoteVideoInfo info in infos) info.id],
+      collectionName: work.type == MediaServerItemType.series
+          ? (membership?.collectionName ?? work.name)
+          : null,
+      collectionType: membership?.collectionType ?? 'playlist',
+    );
     try {
       await importMediaServerProgress(database, rows);
     } on Object catch (error, stack) {
@@ -323,8 +297,102 @@ class MediaServerVideoLibrary {
     }
     await MediaServerMetadataSync(
       database,
-    ).sync(browser, work, rows, membership: mediaServerMembershipOf(infos));
-    return addedInfos;
+    ).sync(browser, work, rows, membership: membership);
+    return genuinelyAddedInfos;
+  }
+
+  /// 按唯一编号槽位 `(seasonNumber, episodeNumber)` 把失效旧行的观看进度与用户状态
+  /// 迁到对应的新行，返回承接了旧槽位的新行 uid 集合（供调用方过滤假「新集」提醒）。
+  Future<Set<String>> _migrateStaleSeriesRows({
+    required List<MediaServerItem> leaves,
+    required List<VideoBookRow> staleRows,
+  }) async {
+    final Map<MediaServerEpisodeSlot, String?> uniqueLiveBySlot =
+        <MediaServerEpisodeSlot, String?>{};
+    for (final MediaServerItem leaf in leaves) {
+      final MediaServerEpisodeSlot? slot = mediaServerEpisodeSlotOfItem(leaf);
+      if (slot == null) continue;
+      if (uniqueLiveBySlot.containsKey(slot)) {
+        uniqueLiveBySlot[slot] = null; // 同槽多条有效条目时不猜测归属。
+      } else {
+        uniqueLiveBySlot[slot] = leaf.id;
+      }
+    }
+    final VideoProgressStore progressStore = VideoProgressStore.of(database);
+    final Set<String> replacedLiveIds = <String>{};
+    for (final VideoBookRow stale in staleRows) {
+      final MediaServerEpisodeSlot? slot = mediaServerEpisodeSlotOfRow(stale);
+      final String? targetUid = slot == null ? null : uniqueLiveBySlot[slot];
+      if (targetUid == null || targetUid == stale.bookUid) continue;
+      replacedLiveIds.add(targetUid);
+      final VideoProgress staleProgress = await progressStore.read(
+        VideoProgressKey(stale.bookUid),
+      );
+      await progressStore.mergeFrom(VideoProgressKey(targetUid), staleProgress);
+      final int completedStamp = staleProgress.completedStampAt > 0
+          ? staleProgress.completedStampAt
+          : (staleProgress.completedAt ?? 0);
+      if (completedStamp > 0) {
+        await progressStore.mergeCompleted(
+          targetUid,
+          completedAt: staleProgress.completedAt,
+          stampAt: completedStamp,
+        );
+      }
+      if (staleProgress.durationMs case final int durationMs
+          when durationMs > 0) {
+        await progressStore.preserveDuration(
+          VideoProgressKey(targetUid),
+          durationMs,
+        );
+      }
+      await database.migrateVideoBookUserState(
+        fromBookUid: stale.bookUid,
+        toBookUid: targetUid,
+      );
+    }
+    return replacedLiveIds;
+  }
+
+  Future<void> _healMissingCovers(
+    MediaServerBrowser browser,
+    MediaServerItem work,
+    List<String> liveUids, {
+    required String? collectionName,
+    required String collectionType,
+  }) async {
+    if (liveUids.isEmpty && collectionName == null) return;
+    final List<VideoBookRow> liveRows = await repository.getByBookUids(
+      liveUids,
+    );
+    final List<String> uidsNeedingCover = <String>[];
+    for (final VideoBookRow row in liveRows) {
+      if (!await _coverExists(row.coverPath)) {
+        uidsNeedingCover.add(row.bookUid);
+      }
+    }
+    bool collectionNeedsCover = false;
+    if (collectionName != null) {
+      final MediaCollectionRow? collection = await database
+          .findDerivedSeriesCollection(collectionName, collectionType);
+      if (collection != null && !await _coverExists(collection.coverPath)) {
+        collectionNeedsCover = true;
+      }
+    }
+    if (uidsNeedingCover.isEmpty && !collectionNeedsCover) return;
+    await _applyCovers(
+      browser,
+      work,
+      uidsNeedingCover,
+      collectionName: collectionNeedsCover ? collectionName : null,
+      collectionType: collectionType,
+    );
+  }
+
+  Future<bool> _coverExists(StoredPath? stored) async {
+    final String? path = rootRegistry.tryResolveNullable(stored);
+    if (path == null || path.isEmpty) return false;
+    return File(path).exists();
   }
 
   /// 库里全部「剧」类入库作品（服务器 + 剧 id），按入库行分组；电影没有新集可补，
@@ -424,20 +492,24 @@ class MediaServerVideoLibrary {
     return deleted;
   }
 
-  /// 电影 = 自身；剧 = 整部剧的集（不带 SeasonId，按季集号升序，逐页取完）。
+  /// 电影 = 自身；剧 = 整部剧的集（不带 SeasonId，按季集号升序，逐页取完并按条目 id 去重）。
   Future<List<MediaServerItem>> _playableLeavesOf(
     MediaServerBrowser browser,
     MediaServerItem work,
   ) async {
     if (work.isPlayable) return <MediaServerItem>[work];
     final List<MediaServerItem> leaves = <MediaServerItem>[];
+    final Set<String> seenIds = <String>{};
     int startIndex = 0;
     while (true) {
       final MediaServerPage page = await browser.listEpisodes(
         seriesId: work.id,
         startIndex: startIndex,
       );
-      leaves.addAll(page.items.where((MediaServerItem e) => e.isPlayable));
+      for (final MediaServerItem item in page.items) {
+        if (!item.isPlayable) continue;
+        if (seenIds.add(item.id)) leaves.add(item);
+      }
       if (!page.hasMore || page.nextStartIndex <= startIndex) break;
       startIndex = page.nextStartIndex;
     }
@@ -453,22 +525,35 @@ class MediaServerVideoLibrary {
     MediaServerItem work,
     List<String> bookUids, {
     String? collectionName,
+    String collectionType = 'playlist',
   }) async {
     final String? coverUrl = browser.coverUrl(work);
-    if (coverUrl == null || coverUrl.isEmpty || bookUids.isEmpty) return;
+    if (coverUrl == null ||
+        coverUrl.isEmpty ||
+        (bookUids.isEmpty && collectionName == null)) {
+      return;
+    }
     try {
       final Directory covers = await VideoStorage.coversDir();
       final String workCover = p.join(
         covers.path,
         mediaServerWorkCoverFileName(browser.serverId, work.id),
       );
-      if (await _pointAtWorkCover(bookUids, workCover, collectionName)) return;
+      if (await _pointAtWorkCover(
+        bookUids,
+        workCover,
+        collectionName,
+        collectionType: collectionType,
+      )) {
+        return;
+      }
       final Uint8List bytes = await browser.fetchRemoteCover(coverUrl);
       if (bytes.isEmpty) return;
       await _pointAtWorkCover(
         bookUids,
         workCover,
         collectionName,
+        collectionType: collectionType,
         bytes: bytes,
       );
     } on Object catch (error, stack) {
@@ -484,6 +569,7 @@ class MediaServerVideoLibrary {
     List<String> bookUids,
     String workCover,
     String? collectionName, {
+    String collectionType = 'playlist',
     Uint8List? bytes,
   }) async {
     final VideoScrapeOperationLease? lease =
@@ -505,8 +591,8 @@ class MediaServerVideoLibrary {
         }
         if (collectionName == null) return true;
         final MediaCollectionRow? collection = await database
-            .getMediaCollectionByNaturalKey(collectionName, 'playlist');
-        if (collection != null && collection.coverPath == null) {
+            .findDerivedSeriesCollection(collectionName, collectionType);
+        if (collection != null && !await _coverExists(collection.coverPath)) {
           final Directory collectionCovers =
               await VideoStorage.collectionCoversDir();
           await collectionCovers.create(recursive: true);

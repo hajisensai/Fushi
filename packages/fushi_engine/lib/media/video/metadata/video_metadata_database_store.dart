@@ -1522,9 +1522,10 @@ class VideoMetadataDatabaseStore {
     }
   }
 
-  /// 卡片 (季, 集) → 成员文件。用户钉死（UserVerified，[userVerifiedBooks]）
-  /// 的成员最先占位，其余主键按成员顺序先到先得（一集只能有一本书），再把
-  /// 一文件多集的额外键补进去（同样先到先得，不抢别的文件的主集）。
+  /// 卡片 (季, 集) → 成员文件。优先级：用户钉死（UserVerified，[userVerifiedBooks]）
+  /// > 显式指定的季集号（[episodeOverrides]，如媒体服务器当前有效分集 / 外部绑定）
+  /// > 其余按文件名解析的行（先到先得，一集只能有一本书），再把一文件多集的额外键补进去
+  /// （同样先到先得，不抢别的文件的主集）。
   static Map<(int, int), VideoBookRow> _localEpisodeBooks(
     Iterable<VideoBookRow> books,
     Map<String, (int, int)> episodeOverrides,
@@ -1536,7 +1537,13 @@ class VideoMetadataDatabaseStore {
       for (final VideoBookRow book in books)
         if (userVerifiedBooks.contains(book.bookUid)) book,
       for (final VideoBookRow book in books)
-        if (!userVerifiedBooks.contains(book.bookUid)) book,
+        if (!userVerifiedBooks.contains(book.bookUid) &&
+            episodeOverrides.containsKey(book.bookUid))
+          book,
+      for (final VideoBookRow book in books)
+        if (!userVerifiedBooks.contains(book.bookUid) &&
+            !episodeOverrides.containsKey(book.bookUid))
+          book,
     ];
     for (final VideoBookRow book in ordered) {
       final (int, int)? key = localEpisodeKeyFor(book, episodeOverrides);

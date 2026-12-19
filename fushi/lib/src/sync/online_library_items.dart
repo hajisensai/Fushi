@@ -55,6 +55,11 @@ import 'package:fushi/src/media/novel/online/lnreader_models.dart'
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
 import 'package:fushi/src/models/preference_keys.dart'
     show kOnlineLibraryLedgerPrefKey;
+import 'package:fushi/src/media/video/media_server/media_server_book_spec.dart'
+    show
+        MediaServerBookSpec,
+        MediaServerEpisodeSlot,
+        mediaServerEpisodeSlotOfSpec;
 import 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
@@ -221,6 +226,33 @@ class OnlineLibraryApplier {
     final Map<String, int> videoTombstones = await _db
         .getSyncDeletionDeletedAtByKey(SyncTombstoneKind.video.dbValue);
 
+    // BUG-6245：同一部媒体服务器剧的同一编号槽位在服务器重建索引后可能换掉 itemId；
+    // 本机或较新的对端清单已持有该槽位更新的条目时，旧对端清单里的旧 id 不再带入本机，
+    // 防止跨设备同步把已淘汰的重复集复活。
+    final Map<_MediaServerSyncSlotKey, ({String itemKey, int addedAt})>
+    newestMediaServerBySlot =
+        <_MediaServerSyncSlotKey, ({String itemKey, int addedAt})>{};
+    void recordMediaServerSlot(OnlineLibraryItem item) {
+      final _MediaServerSyncSlotKey? slot = _mediaServerSyncSlotOf(item);
+      if (slot == null) return;
+      final ({String itemKey, int addedAt})? prev =
+          newestMediaServerBySlot[slot];
+      if (prev == null ||
+          compareSyncStamps(item.addedAt, prev.addedAt, nowMs: nowMs) > 0) {
+        newestMediaServerBySlot[slot] = (
+          itemKey: item.key,
+          addedAt: item.addedAt,
+        );
+      }
+    }
+
+    for (final OnlineLibraryItem item in own.items) {
+      recordMediaServerSlot(item);
+    }
+    for (final OnlineLibraryItem item in incoming.values) {
+      recordMediaServerSlot(item);
+    }
+
     int changed = 0;
     bool musicChanged = false;
     final List<String> errors = <String>[];
@@ -242,6 +274,20 @@ class OnlineLibraryApplier {
         if (local.contains(item)) {
           _remember(ledger, item.ledgerKey, item.addedAt);
           continue;
+        }
+        final _MediaServerSyncSlotKey? mediaServerSlot = _mediaServerSyncSlotOf(
+          item,
+        );
+        if (mediaServerSlot != null) {
+          final ({String itemKey, int addedAt})? newest =
+              newestMediaServerBySlot[mediaServerSlot];
+          if (newest != null &&
+              newest.itemKey != item.key &&
+              compareSyncStamps(newest.addedAt, item.addedAt, nowMs: nowMs) >
+                  0) {
+            _remember(ledger, item.ledgerKey, item.addedAt);
+            continue;
+          }
         }
         final int? known = ledger[item.ledgerKey];
         if (known != null && item.addedAt <= known) continue;
@@ -324,6 +370,32 @@ class OnlineLibraryApplier {
       throw const FormatException('bad online library payload');
     }
     return decoded;
+  }
+
+  /// 若 [item] 是媒体服务器剧集编号分集，返回它的 `(serverId, workId, slot)`；
+  /// 非媒体服务器 / 电影 / 缺编号 / 坏载荷返回 null。
+  static _MediaServerSyncSlotKey? _mediaServerSyncSlotOf(
+    OnlineLibraryItem item,
+  ) {
+    if (item.kind != OnlineLibraryItemKind.video) return null;
+    try {
+      final Map<String, Object?> payload = _payloadOf(item);
+      final Object? path = payload['videoPath'];
+      final Object? rawSpec = payload['spec'];
+      if (path is! String ||
+          !isMediaServerVideoPath(path) ||
+          rawSpec is! String) {
+        return null;
+      }
+      final MediaServerBookSpec? spec = MediaServerBookSpec.tryParse(rawSpec);
+      final String? workId = spec?.workId;
+      if (spec == null || workId == null || workId == spec.itemId) return null;
+      final MediaServerEpisodeSlot? slot = mediaServerEpisodeSlotOfSpec(spec);
+      if (slot == null) return null;
+      return (serverId: spec.serverId, workId: workId, slot: slot);
+    } on FormatException {
+      return null;
+    }
   }
 
   Future<bool> _createManga(OnlineLibraryItem item) async {
@@ -543,6 +615,13 @@ class OnlineLibraryApplier {
     return true;
   }
 }
+
+/// 媒体服务器剧集分集跨端去重槽位键（见 `OnlineLibraryApplier.apply`）。
+typedef _MediaServerSyncSlotKey = ({
+  String serverId,
+  String workId,
+  MediaServerEpisodeSlot slot,
+});
 
 /// app 当互联 host 时的本机参与方（装进 `LocalLibraryHostService`）。
 class AppOnlineLibraryParticipant implements OnlineLibraryParticipant {

@@ -304,7 +304,7 @@ class MediaServerMetadataSync {
       );
     }
     final MediaCollectionRow? collection = await database
-        .getMediaCollectionByNaturalKey(
+        .findDerivedSeriesCollection(
           membership.collectionName,
           membership.collectionType,
         );
@@ -479,16 +479,26 @@ Future<void> importMediaServerProgress(
     final int serverAt = item.lastPlayedAtMs;
     final VideoProgressKey key = VideoProgressKey(row.bookUid);
     if (item.played) {
-      // 服务器的最近播放较新：断点归零并记下那次播放的时刻（播放时刻随断点落地，合集
-      // 续播锚点认它）；再补看完标记（标记不动播放时刻）。
-      if (serverAt > 0) {
+      // 已看条目自带重看断点：保留并按服务器时刻合并，不归零抹掉（BUG-6245 / BUG-6246）。
+      if (item.positionMs > 0 && serverAt > 0) {
+        await store.mergePosition(key, (
+          positionMs: item.positionMs,
+          updatedAtMs: serverAt,
+        ));
+      } else if (row.completedAt == null && serverAt > 0) {
+        // 首次从服务器获知已看完：断点归零并记下那次播放的时刻（播放时刻随断点
+        // 落地，合集续播锚点认它）。本机早已标过已看时不再拿服务器的 0 抹掉本机重看
+        // 断点（Emby 停播低于 MinResumePct 或起播都会刷新 LastPlayedDate）。
         await store.mergePosition(key, (positionMs: 0, updatedAtMs: serverAt));
       }
       if (row.completedAt == null) {
-        await store.setWatched(
-          <String>[row.bookUid],
-          watched: true,
-          at: serverAt > 0 ? serverAt : null,
+        final int completedStamp = serverAt > 0
+            ? serverAt
+            : DateTime.now().millisecondsSinceEpoch;
+        await store.mergeCompleted(
+          row.bookUid,
+          completedAt: completedStamp,
+          stampAt: completedStamp,
         );
       }
       continue;

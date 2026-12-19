@@ -2942,7 +2942,11 @@ class JellyfinVideoClient
     workLogoItemId: mediaServerWorkImageItemId(item, MediaServerImageKind.logo),
     completedAt: completedAtOf(item),
     positionMs: item.positionMs,
-    positionUpdatedAtMs: item.lastPlayedAtMs,
+    positionUpdatedAtMs: mediaServerResumePositionUpdatedAtMs(
+      positionMs: item.positionMs,
+      played: item.played,
+      lastPlayedAtMs: item.lastPlayedAtMs,
+    ),
     collection: _collectionOf(item),
   );
 
@@ -4302,7 +4306,14 @@ class JellyfinVideoClient
     // fushi_library_host_service 的 LWW（localUpdatedAtMs > remoteUpdatedAtMs）
     // 本地恒胜——「手机看一半回电脑接力」永远拿不到服务器断点。
     // 服务器没给（从未播过）时 lastPlayedAtMs 自然是 0，退回旧行为。
-    return (positionMs: item.positionMs, updatedAtMs: item.lastPlayedAtMs);
+    return (
+      positionMs: item.positionMs,
+      updatedAtMs: mediaServerResumePositionUpdatedAtMs(
+        positionMs: item.positionMs,
+        played: item.played,
+        lastPlayedAtMs: item.lastPlayedAtMs,
+      ),
+    );
   }
 
   /// 进度心跳的最小间隔。Jellyfin web 客户端就是 10s 一档。

@@ -199,6 +199,27 @@ RemoteCollectionMembership? mediaServerCollectionOf(MediaServerItem item) {
   );
 }
 
+/// 媒体服务器条目参与断点 LWW 时应携带的「位置更新时刻」（BUG-6246）。
+///
+/// Jellyfin / Emby 的 `UserData.LastPlayedDate` 与 Plex 的 `lastViewedAt` 会在起播、
+/// 停播进度低于服务器最小续播门槛（Emby 默认 `MinResumePct = 5%`，长剧可达数分钟）
+/// 丢弃 `PlaybackPositionTicks` / `viewOffset` 为 0、或取消已看时仍刷新为当前时间。
+/// 若把「未看完且位置为 0」的 `0 @ LastPlayedDate` 送进位置 LWW，本机刚落下的真实断点
+/// 会在下次打开时被时间戳更新的 0 覆盖，表现为「回不到上次进度」。
+///
+/// - 服务器有真实非零断点（[positionMs] > 0）：原样带 [lastPlayedAtMs]，跨端接力正常胜出；
+/// - 服务器已判看完（[played] == true）：带 [lastPlayedAtMs]，另一端看完可归零；
+/// - 未看完且断点为 0（[positionMs] <= 0 && ![played]）：时间戳记 0，不覆盖本机断点。
+int mediaServerResumePositionUpdatedAtMs({
+  required int positionMs,
+  required bool played,
+  required int lastPlayedAtMs,
+}) {
+  if (lastPlayedAtMs <= 0) return 0;
+  if (positionMs > 0 || played) return lastPlayedAtMs;
+  return 0;
+}
+
 /// 条目「作品级」背景图 / logo（[kind] 只认 [MediaServerImageKind.backdrop] /
 /// [MediaServerImageKind.logo]）所在的条目 id：集先认所属剧的那张（上级 id，服务器
 /// 报了才有）——集代表的是那部剧，系列色块 / hero 要的是剧的背景与艺术字，不是这

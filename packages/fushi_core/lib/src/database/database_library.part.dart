@@ -2453,8 +2453,14 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   _adoptRemoteCollectionMemberInTransaction(
     RemoteCollectionMemberAdoption request,
   ) async {
-    final String name = request.name;
-    final String collectionType = request.collectionType;
+    // 剧曾物化并被用户改名 / 合并进别的合集（持有 derivedSeriesOrganizeAlias）：
+    // 后台刷新收养同样归入认领它的真合集，不按旧剧名另建重复合集（BUG-6245）。
+    final MediaCollectionRow? claimant = await collectionClaimingDerivedSeries(
+      derivedSeriesOrganizeAlias(request.name, request.collectionType),
+    );
+    final String name = claimant?.name ?? request.name;
+    final String collectionType =
+        claimant?.collectionType ?? request.collectionType;
     final MediaKind mediaType = request.mediaType;
     final String remoteEntryKey = request.remoteEntryKey;
     final int sortIndex = request.sortIndex;
@@ -2523,10 +2529,8 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
             .getSingleOrNull();
     if (removed != null) return (collectionId: null, wrote: wrote);
 
-    final MediaCollectionRow? existing = await getMediaCollectionByNaturalKey(
-      name,
-      collectionType,
-    );
+    final MediaCollectionRow? existing =
+        claimant ?? await getMediaCollectionByNaturalKey(name, collectionType);
     final int collectionId;
     if (existing != null) {
       collectionId = existing.id;
@@ -2602,6 +2606,17 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       if (decodeOrganizeAliases(r.organizeAliases).contains(alias)) return r;
     }
     return null;
+  }
+
+  /// 解析媒体服务器剧名对应的真合集：先认持有别名 [derivedSeriesOrganizeAlias]
+  /// 的合集（用户改名或合并合集后仍能找到原合集），再回落自然键精确查找。
+  Future<MediaCollectionRow?> findDerivedSeriesCollection(
+    String name,
+    String collectionType,
+  ) async {
+    final String alias = derivedSeriesOrganizeAlias(name, collectionType);
+    return await collectionClaimingDerivedSeries(alias) ??
+        await getMediaCollectionByNaturalKey(name, collectionType);
   }
 
   /// 物化一部「懒收养」的远端剧（BUG-5601）：把 [members] 按收养规则

@@ -173,9 +173,9 @@ Future<void> _publish(
     final String? collectionName = info.collection?.collectionName;
     final MediaCollectionRow? collection = collectionName == null
         ? null
-        : await database.getMediaCollectionByNaturalKey(
+        : await database.findDerivedSeriesCollection(
             collectionName,
-            'playlist',
+            info.collection?.collectionType ?? 'playlist',
           );
     final int collectionId = collection?.id ?? 0;
     final VideoBookRow? row = await database.getVideoBookByBookUid(info.id);

@@ -75,11 +75,12 @@ class SourceReviewRemoteReportGate {
 
   /// 停止上报（Jellyfin / Emby 过阈值即标已看、Plex 过 90% 另发 scrobble）。
   ///
-  /// 回看中照样不上报，但来源若能「只摘会话、停转码」（[RemoteVideoPlaybackDetach]）
-  /// 就让它释放回看那一程在服务器上占着的转码（BUG-5020）——这一步不改任何进度。
-  /// 返回值只表示「停止上报是否发出」，回看分支恒 false。
-  Future<bool> stop(Object? client, String id, int positionMs) async {
-    if (_isReview()) {
+  /// 回看中或 [positionMs] 为 null（媒体尚未打开 / 恢复 seek 未落地，没有可信位置，
+  /// BUG-6246）都不上报停止位置，避免把 0 报给服务器抹掉断点并刷新 LastPlayedDate；
+  /// 但来源若能「只摘会话、停转码」（[RemoteVideoPlaybackDetach]）仍照常释放服务端
+  /// 转码（BUG-5020）——这一步不改任何进度。返回值只表示「停止上报是否发出」。
+  Future<bool> stop(Object? client, String id, int? positionMs) async {
+    if (_isReview() || positionMs == null) {
       if (client is RemoteVideoPlaybackDetach) {
         await client.detachRemoteVideoPlayback(id);
       }
