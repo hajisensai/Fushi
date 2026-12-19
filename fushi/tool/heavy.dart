@@ -1376,7 +1376,7 @@ class _LocalRun {
                   );
                   unawaited(_steps.end(p));
                 },
-                cpuTime: job?.cpuTime,
+                cpuTime: _steps.cpuTime ?? job?.cpuTime,
               );
         final JsonReportTail? follow = report == null
             ? null
