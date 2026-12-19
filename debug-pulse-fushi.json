@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-19T08:55:27Z",
+ "generatedAt": "2026-12-19T10:02:20Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "ceb36e03b2bb21c6738592d93edd85f6ae7dd637",
-  "seq": 38238
+  "sha": "2a290b77ba631fff01a20a640f5f4d2eb00e25b7",
+  "seq": 38242
  },
  "builds": [
   {
@@ -170,7 +170,33 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "2a290b77ba631fff01a20a640f5f4d2eb00e25b7",
+  "headSeq": 38242,
+  "prs": [
+   5390
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50473820646"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50473820659"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50473820659"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50473820659"
+   }
+  }
+ },
  "prs": {
   "5360": {
    "number": 5360,
@@ -242,6 +268,15 @@
    "mergedAt": "2026-12-18T18:33:11Z",
    "additions": 186,
    "deletions": 86,
+   "labels": []
+  },
+  "5390": {
+   "number": 5390,
+   "title": "fix(video, media_server): 媒体服务器剧集换 id 对账与封面自愈，修复慢流与远端断点丢失 (BUG-6245, BUG-6246)",
+   "author": "W1ght",
+   "mergedAt": "2026-12-19T10:01:26Z",
+   "additions": 1649,
+   "deletions": 185,
    "labels": []
   },
   "5396": {
