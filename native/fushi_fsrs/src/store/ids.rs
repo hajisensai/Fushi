@@ -106,10 +106,7 @@ pub(crate) fn outward(id_cols: &[bool], i: usize, v: ValueRef<'_>) -> Option<Str
         }
         #[cfg(feature = "id_audit")]
         ValueRef::Blob(b) if b.len() == 16 => {
-            audit::HITS
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .push(format!("ID blob returned to Dart in column {i}"));
+            audit::push_hit(format!("ID blob returned to Dart in column {i}"));
             None
         }
         _ => None,
@@ -150,9 +147,19 @@ pub(crate) fn register(conn: &Connection) -> rusqlite::Result<()> {
 /// 显式标了 `-- ids:text` 的）。
 #[cfg(any(test, feature = "id_audit"))]
 pub(crate) mod audit {
-    use std::sync::Mutex;
+    use std::cell::RefCell;
 
-    pub(crate) static HITS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    thread_local! {
+        static HITS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(crate) fn push_hit(hit: String) {
+        HITS.with(|hits| hits.borrow_mut().push(hit));
+    }
+
+    fn take_hits() -> Vec<String> {
+        HITS.with(|hits| std::mem::take(&mut *hits.borrow_mut()))
+    }
 
     /// 参数本来就是 ID 文本的 SQL 函数：拿列值的文本形式去和 JSON 比对、把 JSON 压成 jslim / 还原（store/slim.rs
     /// `register`）。字面量在它们的参数里（任意深度）不算漏写。
@@ -270,9 +277,9 @@ pub(crate) mod audit {
         sql.contains("json_extract") || sql.contains("srs_meta") || sql.contains("-- ids:text")
     }
 
-    /// 有漏编码的绑定就失败（测试里关库时调；只取走本进程到此为止记下的那些）。
+    /// 有漏编码的绑定就失败（测试里关库时调；只取走当前线程到此为止记下的那些）。
     pub(crate) fn check() {
-        let hits = std::mem::take(&mut *HITS.lock().unwrap_or_else(|e| e.into_inner()));
+        let hits = take_hits();
         if !hits.is_empty() && !std::thread::panicking() {
             panic!(
                 "ID bound as text ({}):
@@ -290,7 +297,7 @@ pub(crate) mod audit {
     /// ID 列里不许有文本形式的 UUID（经 SQL 从别处搬来、没过 `srs_id` 的值）：有就记下来。
     pub(crate) fn check_stored(c: &rusqlite::Connection) {
         let found = stored_text(c);
-        HITS.lock().unwrap_or_else(|e| e.into_inner()).extend(found);
+        HITS.with(|hits| hits.borrow_mut().extend(found));
     }
 
     pub(crate) fn stored_text(c: &rusqlite::Connection) -> Vec<String> {
@@ -316,7 +323,7 @@ pub(crate) mod audit {
     pub(crate) fn install(conn: &mut rusqlite::Connection) {
         conn.trace(Some(|sql: &str| {
             if quoted_uuid(sql) && !allowed(sql) {
-                HITS.lock().unwrap().push(sql.to_owned());
+                push_hit(sql.to_owned());
             }
         }));
     }
@@ -327,7 +334,7 @@ pub(crate) mod audit {
         if c.is_autocommit() && !sql.trim_start().to_ascii_uppercase().starts_with("SELECT") {
             check_stored(c);
         }
-        let hits = std::mem::take(&mut *HITS.lock().unwrap_or_else(|e| e.into_inner()));
+        let hits = take_hits();
         if hits.is_empty() {
             return Ok(());
         }

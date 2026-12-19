@@ -616,7 +616,10 @@ void main() {
             .replaceAll('            ', '    '),
       ),
     );
-    expect(script, contains(r'env $settings "${overrides[@]}" "${cmd[@]}"'));
+    expect(
+      script,
+      contains(r'env $settings ${overrides[@]+"${overrides[@]}"} "${cmd[@]}"'),
+    );
     for (final String platform in ['windows', 'macos']) {
       final YamlMap use = workflowDirectSteps(
         file,
