@@ -161,6 +161,105 @@ SyncOrchestrator _audioOrchestrator({
   onLocalAudioImported: onLocalAudioImported,
 );
 
+/// 只跑有声书文件这一种（BUG-6282 的多轮用例共用）。
+Future<SyncRunReport> _runAudiobookFiles(SyncOrchestrator orch) async {
+  final SyncRunReport report = SyncRunReport();
+  await orch.runKinds(report, const <SyncKindId>{SyncKindId.audiobookFiles});
+  return report;
+}
+
+/// host 清单此刻报的 [bookKey] 的内容版本。
+Future<String?> _hostRevision(
+  InterconnectSyncBackend backend,
+  String bookKey,
+) async {
+  for (final RemoteAudiobookInfo r in await backend.listRemoteAudiobooks()) {
+    if (r.bookKey == bookKey) return r.contentRevision;
+  }
+  return null;
+}
+
+/// 本机一行 EPUB 书（没有有声书）。
+Future<void> _insertLocalEpub(
+  FushiDatabase db,
+  Directory work,
+  String bookKey,
+) => db.insertEpubBook(
+  EpubBooksCompanion.insert(
+    bookKey: bookKey,
+    title: bookKey,
+    epubPath: p.join(work.path, '$bookKey.epub'),
+    extractDir: null,
+    chapterCount: 1,
+    chaptersJson: '["ch1"]',
+    importedAt: DateTime.now().millisecondsSinceEpoch,
+  ),
+);
+
+/// 本机一本 EPUB 有声书：音频 [tracks] 放在 [root] 下（真文件），返回它的字幕文件。
+Future<File> _seedLocalAudiobook(
+  FushiDatabase db,
+  Directory work, {
+  required String bookKey,
+  required Directory root,
+  required List<String> tracks,
+}) async {
+  await _insertLocalEpub(db, work, bookKey);
+  final File srt = File(p.join(work.path, '$bookKey.srt'))
+    ..writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\nch1\n');
+  await db.upsertSrtBook(
+    SrtBooksCompanion.insert(
+      uid: 'srtbook_epub_$bookKey',
+      title: bookKey,
+      srtPath: rootRegistry.toStored(srt.path),
+      importedAt: DateTime.now().millisecondsSinceEpoch,
+      bookKey: Value(bookKey),
+      audioRoot: Value(rootRegistry.toStored(root.path)),
+    ),
+  );
+  await db.upsertAudiobook(
+    AudiobooksCompanion.insert(
+      bookKey: bookKey,
+      alignmentFormat: 'srt',
+      alignmentPath: rootRegistry.toStored(srt.path),
+    ),
+  );
+  await _setLocalAudiobookTracks(
+    db,
+    bookKey: bookKey,
+    root: root,
+    tracks: tracks,
+  );
+  return srt;
+}
+
+/// 把本机有声书 [bookKey] 的音频换成 [root] 下的 [tracks]（不存在的文件当场写出）。
+Future<void> _setLocalAudiobookTracks(
+  FushiDatabase db, {
+  required String bookKey,
+  required Directory root,
+  required List<String> tracks,
+}) async {
+  final List<StoredPathElement> stored = <StoredPathElement>[
+    for (final String name in tracks)
+      rootRegistry.toStored(p.join(root.path, name)),
+  ];
+  for (final String name in tracks) {
+    final File f = File(p.join(root.path, name));
+    if (!f.existsSync()) f.writeAsStringSync('audio $name');
+  }
+  await db.patchAudiobook(
+    bookKey,
+    AudiobooksCompanion(
+      audioRoot: Value(rootRegistry.toStored(root.path)),
+      audioPathsJson: Value<List<StoredPathElement>?>(stored),
+    ),
+  );
+  await (db.update(db.srtBooks)..where((t) => t.bookKey.equals(bookKey))).write(
+    SrtBooksCompanion(audioPathsJson: Value<List<StoredPathElement>?>(stored)),
+  );
+}
+
 // ── Fake staged backend（云路径用）────────────────────────────────────────────
 
 class _FakeSyncBackend implements SyncBackend {
@@ -1019,13 +1118,228 @@ void main() {
         1,
         reason: 'LocalAudioBook 有声书应被推送到 host',
       );
+      // 推完 host 那份就是本机这份：记录换成推送后 host 报的版本（BUG-6282 起记一对
+      // 版本，不再只是作废），书架不能把本机自己的推送报成「对端有更新」。
+      final String? hostRevision = await _hostRevision(
+        backend,
+        'LocalAudioBook',
+      );
+      final RemoteAudiobookRevisionRecord? record =
+          (await RemoteAudiobookRevisionStore(
+            localDb,
+          ).load())[remoteAudiobookRevisionKeyForBook('LocalAudioBook')];
+      expect(hostRevision, isNotNull);
+      expect(
+        remoteAudiobookUpdateAvailable(
+          stored: record,
+          sourceId: await remoteAudiobookRevisionSource(localDb, backend),
+          remoteRevision: hostRevision,
+        ),
+        isFalse,
+        reason: '推送后 host 就是本机这份，不该提示「对端有更新」',
+      );
+    });
+
+    // ── BUG-6282：两端都有的有声书按内容版本跟进 ──────────────────────────────
+
+    test('BUG-6282 push：本机补了章节（多一个音频文件）→ 下一轮把新的一版推给 host，'
+        '再下一轮不动', () async {
+      final FushiDatabase localDb = _memDb();
+      addTearDown(localDb.close);
+      final Directory root = Directory(p.join(work.path, 'grow_root'))
+        ..createSync(recursive: true);
+      final File srt = await _seedLocalAudiobook(
+        localDb,
+        work,
+        bookKey: 'GrowBook',
+        root: root,
+        tracks: const <String>['tts_s0001.mp3'],
+      );
+      // 配对账本与对齐记录同一个库（与 app 一样）：对齐记录按配对的 host 记账。
+      final InterconnectSyncBackend backend = await _buildClientBackend(
+        base: serverBase,
+        token: token,
+        db: localDb,
+      );
+      final SyncOrchestrator orch = _audioOrchestrator(
+        db: localDb,
+        backend: backend,
+        tmp: Directory(p.join(work.path, 'tmp_grow'))..createSync(),
+        syncAudioBookFiles: true,
+      );
+
+      final SyncRunReport first = await _runAudiobookFiles(orch);
+      expect(first.errors, isEmpty, reason: '${first.errors}');
+      expect(first.audiobooksExported, 1, reason: '第一次：host 没有 → 推');
+
+      // 制作台补做了第 2 章：多一个音频文件，字幕也跟着变。
+      await _setLocalAudiobookTracks(
+        localDb,
+        bookKey: 'GrowBook',
+        root: root,
+        tracks: const <String>['tts_s0001.mp3', 'tts_s0002.mp3'],
+      );
+      srt.writeAsStringSync(
+        '1\n00:00:00,000 --> 00:00:01,000\nch1\n\n'
+        '2\n00:00:01,000 --> 00:00:02,000\nch2\n',
+      );
+
+      final SyncRunReport second = await _runAudiobookFiles(orch);
+      expect(second.errors, isEmpty, reason: '${second.errors}');
+      expect(
+        second.audiobooksExported,
+        1,
+        reason: '只有本机改过 → 把新的一版推给 host（以前两端都有就当已同步）',
+      );
+      expect(second.audiobooksImported, 0);
+      final AudiobookRow? onHost = await hostDb.getAudiobookByBookKey(
+        'GrowBook',
+      );
+      expect(onHost!.audioPathsJson, hasLength(2), reason: 'host 上要有两章');
+
+      final SyncRunReport third = await _runAudiobookFiles(orch);
+      expect(third.errors, isEmpty, reason: '${third.errors}');
+      expect(third.audiobooksExported, 0, reason: '推完两端对齐，不再重推');
+      expect(third.audiobooksImported, 0, reason: '不能把刚推上去的再拉回来');
+    });
+
+    test('BUG-6282 pull：host 换了字幕、本机没改 → 下一轮拉回新的一版，再下一轮不动', () async {
+      final FushiDatabase localDb = _memDb();
+      addTearDown(localDb.close);
+      await _insertLocalEpub(localDb, work, 'HostAudioBook');
+      // 配对账本与对齐记录同一个库（与 app 一样）：对齐记录按配对的 host 记账。
+      final InterconnectSyncBackend backend = await _buildClientBackend(
+        base: serverBase,
+        token: token,
+        db: localDb,
+      );
+      final SyncOrchestrator orch = _audioOrchestrator(
+        db: localDb,
+        backend: backend,
+        tmp: Directory(p.join(work.path, 'tmp_follow_pull'))..createSync(),
+        syncAudioBookFiles: true,
+      );
+
+      final SyncRunReport first = await _runAudiobookFiles(orch);
+      expect(first.errors, isEmpty, reason: '${first.errors}');
+      expect(first.audiobooksImported, 1, reason: '第一次：本机缺音频 → 拉');
+
+      File(p.join(work.path, 'host_audio.srt')).writeAsStringSync(
+        '\n2\n00:00:01,000 --> 00:00:02,000\nnew on host\n',
+        mode: FileMode.append,
+      );
+
+      final SyncRunReport second = await _runAudiobookFiles(orch);
+      expect(second.errors, isEmpty, reason: '${second.errors}');
+      expect(second.audiobooksImported, 1, reason: '只有 host 改过 → 拉回新的一版');
+      expect(second.audiobooksExported, 0);
+      final AudiobookRow? local = await localDb.getAudiobookByBookKey(
+        'HostAudioBook',
+      );
+      expect(
+        File(
+          rootRegistry.localPathOrEmpty(local!.alignmentPath),
+        ).readAsStringSync(),
+        contains('new on host'),
+      );
+
+      final SyncRunReport third = await _runAudiobookFiles(orch);
+      expect(third.errors, isEmpty, reason: '${third.errors}');
+      expect(third.audiobooksImported, 0, reason: '拉完两端对齐，不再重拉');
+      expect(third.audiobooksExported, 0, reason: '不能把刚拉下来的再推回去');
+    });
+
+    test('BUG-6282 conflict：两端都改过 → 都不动，报告里说明', () async {
+      final FushiDatabase localDb = _memDb();
+      addTearDown(localDb.close);
+      await _insertLocalEpub(localDb, work, 'HostAudioBook');
+      // 配对账本与对齐记录同一个库（与 app 一样）：对齐记录按配对的 host 记账。
+      final InterconnectSyncBackend backend = await _buildClientBackend(
+        base: serverBase,
+        token: token,
+        db: localDb,
+      );
+      final SyncOrchestrator orch = _audioOrchestrator(
+        db: localDb,
+        backend: backend,
+        tmp: Directory(p.join(work.path, 'tmp_conflict'))..createSync(),
+        syncAudioBookFiles: true,
+      );
+      final SyncRunReport first = await _runAudiobookFiles(orch);
+      expect(first.audiobooksImported, 1, reason: '${first.errors}');
+
+      File(
+        p.join(work.path, 'host_audio.srt'),
+      ).writeAsStringSync('\nhost edit\n', mode: FileMode.append);
+      final AudiobookRow? local = await localDb.getAudiobookByBookKey(
+        'HostAudioBook',
+      );
+      final File localSrt = File(
+        rootRegistry.localPathOrEmpty(local!.alignmentPath),
+      );
+      localSrt.writeAsStringSync('\nlocal edit\n', mode: FileMode.append);
+
+      final SyncRunReport second = await _runAudiobookFiles(orch);
+      expect(second.audiobooksImported, 0, reason: '冲突不覆盖本机');
+      expect(second.audiobooksExported, 0, reason: '冲突不覆盖 host');
+      expect(
+        second.errors.where(
+          (String e) => e.contains('changed on this device and on the peer'),
+        ),
+        hasLength(1),
+        reason: '${second.errors}',
+      );
+      expect(localSrt.readAsStringSync(), contains('local edit'));
+      expect(
+        File(p.join(work.path, 'host_audio.srt')).readAsStringSync(),
+        isNot(contains('local edit')),
+      );
+    });
+
+    test('BUG-6282 adopt：两端都有、从没记过对齐点 → 第一轮只记下不传输；'
+        '之后本机改了 → 推', () async {
+      final FushiDatabase localDb = _memDb();
+      addTearDown(localDb.close);
+      final Directory root = Directory(p.join(work.path, 'adopt_root'))
+        ..createSync(recursive: true);
+      // 本机自己也有 HostAudioBook（例如以前推上去的，那时还不记对齐点）。
+      final File srt = await _seedLocalAudiobook(
+        localDb,
+        work,
+        bookKey: 'HostAudioBook',
+        root: root,
+        tracks: const <String>['mine01.mp3'],
+      );
+      // 配对账本与对齐记录同一个库（与 app 一样）：对齐记录按配对的 host 记账。
+      final InterconnectSyncBackend backend = await _buildClientBackend(
+        base: serverBase,
+        token: token,
+        db: localDb,
+      );
+      final SyncOrchestrator orch = _audioOrchestrator(
+        db: localDb,
+        backend: backend,
+        tmp: Directory(p.join(work.path, 'tmp_adopt'))..createSync(),
+        syncAudioBookFiles: true,
+      );
+
+      final SyncRunReport first = await _runAudiobookFiles(orch);
+      expect(first.errors, isEmpty, reason: '${first.errors}');
+      expect(first.audiobooksExported, 0, reason: '不知道谁新：不传输');
+      expect(first.audiobooksImported, 0, reason: '不知道谁新：不传输');
       expect(
         (await RemoteAudiobookRevisionStore(
-          localDb,
-        ).load())[remoteAudiobookRevisionKeyForBook('LocalAudioBook')],
-        isNull,
-        reason: '推送后 host 就是本机这份，下载时记的旧内容版本必须作废',
+              localDb,
+            ).load())[remoteAudiobookRevisionKeyForBook('HostAudioBook')]
+            ?.localRevision,
+        isNotNull,
+        reason: '记下这一刻两端的版本作为对齐点',
       );
+
+      srt.writeAsStringSync('\nlocal change\n', mode: FileMode.append);
+      final SyncRunReport second = await _runAudiobookFiles(orch);
+      expect(second.errors, isEmpty, reason: '${second.errors}');
+      expect(second.audiobooksExported, 1, reason: '对齐之后只有本机改过 → 推');
     });
 
     // ── BUG-2551 自愈：union 的两侧都按「音频文件在不在」判，坏书不再是吸收态 ──

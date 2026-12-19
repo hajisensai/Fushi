@@ -237,6 +237,17 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   differs, the shelf card shows "Update on peer" and the dialog offers "Download update
   from peer". A subtitles-only refetch does not touch the record, so the flag stays until
   the user downloads the full package.
+- The record is a pair (BUG-6282): the host's revision and this device's own revision
+  (`audiobookContentState` on local paths) at the moment the two copies matched. It is
+  written after a full package download and after the sync sweep pushes a package (the
+  sweep re-reads the host list once after its pushes, because the host recomputes the
+  revision on its own paths). For an EPUB audiobook both sides have, the interconnect
+  sweep ("Upload audiobook files" on) asks `decideRemoteAudiobookUpdate`
+  (`fushi/lib/src/sync/remote_audiobook_revision.dart`): only this device changed → push,
+  only the host changed → pull, both changed → leave both and report it, no usable record
+  → record the current pair without a transfer. Old hosts that send no revision are not
+  judged. Standalone subtitle books stay manual (shelf flag), as before. The cloud channel
+  still uploads an audiobook package only when the book folder has none.
 
 ## Other known gaps
 
