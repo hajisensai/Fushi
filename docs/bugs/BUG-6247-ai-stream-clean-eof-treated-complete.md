@@ -1,0 +1,14 @@
+## BUG-6247 · 流式 AI 应答没收到结束标记就正常结束时，半截回复被当成完整结果；Anthropic 工具调用带空参数执行
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 512bb96ec6（2026-12-15，chat 调用层改成流式））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未在设备上复现）。**部分推测**：没有证实的是触发条件，即上游 / 中转站在写出结束事件之前就以正常的 chunked 终止块收尾。连接中途断开（没有终止块）时 dart:io 抛 `HttpException`、走 `network_error` 重试，不受影响；受影响的是 OpenAI 兼容中转在上游中断后直接结束自己的应答、反向代理按时长掐流但正常收尾这类「干净结束」。
+  - 触发：任何走 `AiChatClient._postChat` 的请求（AI 助手 / 代理、`complete()` 系列调用方：查词解释、模板助手、ASR 校对等），上游 SSE 在 `[DONE]`（OpenAI）/ `message_stop`（Anthropic）/ 带 `finishReason` 的末块（Gemini）之前被干净结束。
+  - 根因：「流是否完整结束」没有进入拼装器契约。
+    - `packages/fushi_engine/lib/ai/ai_chat_client.dart:1112-1115` 流结束时不论有没有见过结束标记，一律 `feed(decoder.close()); done.complete(accumulator.finish());`；
+    - 三个拼装器都不记是否见过终止事件：`packages/fushi_engine/lib/ai/wire/ai_wire_stream.dart:149` 对 `[DONE]` 只返回 null；`openai_wire_adapter.dart:378-410` `finish()` 直接输出 `finish_reason: _finishReason`（可能为 null）；`anthropic_wire_adapter.dart:430` `message_stop` 走 default 分支，`:489` `finish()` 只要见过 `message_start` 就交出拼好的消息；
+    - Anthropic 工具块：`anthropic_wire_adapter.dart:383-391` `content_block_start` 把 tool_use 块（自带 `"input": {}`）原样存入，参数分片在 `_partialJson` 里，只有 `content_block_stop`（`:401-411`）才解成 `input`。流在 stop 之前结束时 `input` 仍是 `{}`，`finish()` 照样交出这个块；
+    - `ai_chat_client.dart:185-189`（`isAiChatStopTruncated`）与 `:222-234`（`aiChatReplyFailure`）只判截断 / 拒答 / 空正文，`stopReason == null` 且正文非空时直接放行。
+  - 用户看到的结果：拿到半截的解释 / 翻译 / 模板，与正常回复无法区分，也不重试。代理会话里，Anthropic 协议下半截的 tool_use 以 `{}` 参数被执行（参数全可选的写操作按默认值真跑；有必填参数的报 badRequest、白耗一轮），OpenAI 协议下半截 `arguments` 字符串被当成完整参数。
+  - 已排除的保护：流内 `error` 事件另由 `AiWireStreamError` 处理，与此无关；`packages/fushi_engine/test/ai/ai_chat_streaming_wire_test.dart`、`ai_chat_stream_liveness_test.dart` 的用例全都带结束标记。同仓已意识到这一类：`packages/fushi_engine/lib/media/video/subtitle/asr_proofread/ai_text_completer.dart:284-302` 自己用 `sawEnd` 判不完整，但只有这一个调用方补了。
+- **[ ] ① 未修复** — 把「流是否完整结束」收进 `AiWireStreamAccumulator` 契约：OpenAI 记 `[DONE]` 或任一 choice 带 `finish_reason`；Anthropic 记 `message_stop`（至少 `message_delta.stop_reason`），且所有已开的 content block 都收到过 `content_block_stop`；Gemini 记末块 `finishReason`。`finish()` 在没见终止信号时抛专门的可重试失败（与连接中断同口径归入 `network_error`），不交出半截体。非 SSE 的 JSON 数组分支（`ai_chat_client.dart:1119-1125`）过同一判据。之后删掉 `ai_text_completer` 里的特例判据。
+- **[ ] ② 未加自动化测试** — `ai_chat_streaming_wire_test.dart` 三协议各一例：假服务端写若干正文 / 一个 tool_use 的部分 `input_json_delta` 后正常关闭应答（无结束事件），断言 `chat()` / `complete()` 抛 `network_error`（或新短码），不返回文本和工具调用；再加一例「最后一个 content_block 缺 stop」。
+- **备注**：P2。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-252。

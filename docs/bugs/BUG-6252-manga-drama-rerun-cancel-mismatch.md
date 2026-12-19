@@ -1,0 +1,15 @@
+## BUG-6252 · 重跑广播剧匹配中途取消或失败后，已登记的广播剧播新音频、配旧台词（另：登记分三个事务写）
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 81d7cab143（2026-11-18，广播剧引擎层原地剪段）、1a3bfa2602（2026-11-18，应用层把取消检查放在不可逆落盘之后））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未跑测试、未在设备上复现）。同类位置里「登记分几个事务、中途被杀」那一支为**部分推测**：代码确认不在同一事务，崩溃窗口未实测。
+  - 触发：某卷已做过一次广播剧匹配并登记 → 换了素材再跑一次（多加一条音轨，或先做了 AI 标注，单元从 OCR 块换成演出稿行），分段与上一次不同 → 在「剪段」阶段点取消，或某一段 ffmpeg 失败 / Windows 上旧段被占用删不掉。
+  - 根因：广播剧产物直写成品，没有暂存与整批发布。
+    - `packages/fushi_engine/lib/tts/manga_audio/manga_drama_track.dart:668-701`：逐段剪完就 `if (await target.exists()) await target.delete(); await part.rename(target.path);`，原地覆盖旧清单正在引用的 `drama_%05d.m4a`；
+    - `:669` 下一段开头 `cancel.throwIfCancelled()` 抛出时，旧清单与库里的登记原样，但前 i 个文件已是新分段的音频；
+    - `:714` 起全部剪完才 `manifest.save` 并删掉不在新清单里的旧段；
+    - `fushi/lib/src/media/manga/audio/manga_drama_track_service.dart:278` `cancel.throwIfCancelled()` 在 `runMangaDramaTrack` 返回（清单已写、旧段已删）之后、`registerMangaAudio`（`:282`）之前，这时取消，库里仍是旧登记，而旧登记引用的后段文件已删、前段内容已换。
+  - 用户看到的结果：取消后接着播这卷（或阅读页跟读），前 i 句播新分段的声音，高亮 / 字幕 / 翻页用旧分段的文字、页码与时长（时长不符时句尾被截断或拖静音）；后一种时机下，旧登记的后段文件不存在，播放到那里出错。不重跑一次完整匹配就恢复不了，旧成品已毁。
+  - 已排除的保护：写锁 `mangaAudioWriteGate.run`（service `:255`）只防并发写，不让写入可回滚；`stopIfPlayingAny`（`:264`）只在开跑时停播放；逐句合成那一路早已为同一问题建了暂存 / 整批发布（`manga_audio_renderer.dart` 的 `_AudioBatch`），广播剧这一路没用。BUG-5340 是另一件事。
+  - 同类位置（登记本身）：`fushi/lib/src/media/manga/audio/manga_audio_library.dart:83-100` `registerMangaAudio` 依次 `ensureAudiobook` → `replaceAlignment` → `replaceAudio` → `saveCues`，外面没有 `db.transaction`（`saveCues` 自己一个事务，`packages/fushi_audio/lib/src/audiobook/audiobook_repository.dart:209`）。整卷生成 / 广播剧 / 去掉不读句完成后登记时 app 被杀，库里 `audioPaths` 已是新清单、cue 还是旧的，播放 / 高亮错位直到下次重新登记。小说入库 `fushi/lib/src/media/audiobook/tts/studio/tts_chapter_set.dart` 是在同一事务里换 alignment / audio / cue。
+- **[ ] ① 未修复** — 广播剧产物与逐句合成走同一种「暂存 → 整批发布 → 存清单 → 登记」提交：剪段全写到暂存名（或本次运行独有的子目录），全部成功后一次发布并写清单，取消检查只放在发布之前；发布 + 清单 + 登记作为一个提交单元（登记失败回滚文件）。把 `_AudioBatch` 提到引擎公共层，两路共用。`registerMangaAudio` 整体包进 `db.transaction`（与小说入库同口径）。
+- **[ ] ② 未加自动化测试** — 引擎层 `manga_drama_track_test.dart`：先跑一次得清单 A，再用不同 units 跑、让第 2 段的 `cutter` 抛 `TtsRenderCancelled`，断言 `drama_00000.m4a` 的内容 / 时长仍等于 A；应用层加「`runMangaDramaTrack` 返回后取消」用例，断言要么登记换成新清单、要么文件与旧登记一致；用会在 `saveCues` 抛错的假库调 `registerMangaAudio`，断言 alignment / audio 都没变。
+- **备注**：P2（登记分事务那一支单独看是 P3）。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-257。

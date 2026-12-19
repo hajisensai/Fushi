@@ -1,0 +1,15 @@
+## BUG-6259 · AI 歌词主题：切歌时自动生成在歌词载入前发出，按无歌词生成且不再重生成
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 480e0bd337（2026-11-23））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未在设备上复现）。**部分推测**：「主题缓存读完先于歌词载入完」是时序判断，未实测；歌词要联网或列目录找 .cdg 时必然成立，歌词全在本地库时大概率成立。
+  - 触发：设置里开「自动生成 AI 主题」，进全屏歌词动画，让它自动播下一首（或手动下一首），且新歌从没生成过主题。
+  - 根因：自动生成的前提是「控制器拿到了 uid」，而不是「这首的歌词已有结论」。
+    - `fushi/lib/src/pages/implementations/music/music_lyrics_page.dart:923` 换曲 `_load(item)`：`:928` 先同步 `_lyrics = null`，随后 `await _service.resolve(...)`（`:942`）、`musicCdgCompanionInBackground`（`:955`，后台 isolate 列目录）后才写回 `_lyrics`；
+    - 重建时 `:889` 交给可视化视图的是新 `trackUid` + `timeline: _lyrics?.timeline`（= null）；
+    - `music_lyric_visualizer_view.dart:257` `didUpdateWidget` 见 uid 变 → `_attachAiTheme()` 以 `timeline: null` 调 `attach`；
+    - `fushi/lib/src/media/music/lyrics/visualizer/ai_theme/lyric_visualizer_ai_theme_controller.dart:168-193`：`attach` 只 `await _store.load(uid)`（新歌没有文件，立即返回）就 `generate(auto: true)`，读到的 `_track.timeline` 仍为 null → `aiVisualizerLyricsSnippet(null)` 返回空串（`ai_music_visualizer_theme_assistant.dart:454`）→ 提示词 `Pure instrumental: yes`（`:551`），source 换成歌名；
+    - 歌词稍后到达，`attach` 因 `:171` `if (same) return;` 只换 `_track` 不重新生成；结果已落盘，`:187` 的自动生成条件 `loaded.isEmpty` 以后永远不成立。
+  - 用户看到的结果：开着自动生成在全屏动画里连播时，大部分歌拿到的是「按歌名猜的纯音乐主题」：关键词着色全无、情绪按歌名判；而且被当成已生成，之后不会自动纠正，只能手动重生成，还白花一次 AI 调用。
+  - 已排除的保护：控制器测试（`lyric_visualizer_ai_theme_test.dart` 「自动生成只给从没有记录的歌」）只测了带歌词一次性 attach，没有「先无歌词、后补歌词」的序列；宿主没有把「歌词载入中」的信号传给控制器。
+- **[ ] ① 未修复** — 把歌词解析状态作为 `LyricVisualizerAiThemeTrack` 的一部分（如 `lyricsResolved`，宿主在载入结束后才置真）；未结论时不自动发请求，`attach` 对同 uid 的「未结论 → 已结论」转换触发一次自动生成检查。
+- **[ ] ② 未加自动化测试** — 控制器单测：先 `attach(uid, timeline: null, lyricsResolved: false)`，断言 generator 未被调；再 `attach(uid, timeline: t, lyricsResolved: true)`，断言 generator 收到的 `lyricsSnippet` 非空且只调一次。
+- **备注**：P2。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-264。

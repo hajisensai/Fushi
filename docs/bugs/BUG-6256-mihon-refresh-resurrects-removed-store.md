@@ -1,0 +1,15 @@
+## BUG-6256 · Mihon 仓库刷新期间删除 / 改地址的仓库被这一轮刷新写回
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；按快照逐行 upsert 的写法来自 702bfb8f93（2026-07-29）与 3dd1845773（2026-09-23），本月 2d937a45b5（2026-12-12）给 add / edit / remove / 装卸都包上了 `onlineWriteGate`，唯独刷新没包。LNReader 一侧在 a637b7eebb（2026-12-01）已修掉同一类问题）
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未在设备上复现；竞争窗口取决于仓库联网耗时，单请求预算 20～30 s，见 BUG-1826）。
+  - 触发：打开漫画 / 视频扩展页（首次进入 `_initialise` 会跑刷新），或点「刷新」，或后台更新探针 `runExtensionUpdateProbe`，或 ctl `online repo sync`；刷新还在联网时，在仓库行菜单点「删除」并确认（或 ctl `online.repo.remove`）。行菜单的编辑 / 删除不受 `loading` 管控（`fushi/lib/src/media/online/host/online_extensions_section.dart:698-709`）。
+  - 根因：`fushi/lib/src/media/manga/mihon/mihon_manager.dart`
+    - `:427-428` `refreshStores()` 只经 `_guarded`（只设 `loading` 位，不互斥），不进写闸；
+    - `:431-436` 遍历的是开始那一刻的 `stores` 快照；
+    - `:624-625` `removeStore` 进写闸删行后 `reload()`，刷新不持这把闸，删除不会被挡；
+    - 刷新循环随后走到快照里的这一行，成功分支 `:495`、失败分支 `:519` 都按快照行 `upsertMangaExtensionStore`，把刚删掉的行插回去；
+    - `:539` `available = await _withDownloadCounts(next)` 用快照结果整份覆盖可装目录，再 `reload()`。
+  - 用户看到的结果：删掉（例如不再信任）的仓库几秒后又出现在列表里，它的扩展继续出现在可装目录；刷新期间改地址，新旧两行并存，扩展列表翻倍（症状同已修的 BUG-2641）；刷新期间新加仓库，新仓库的扩展在下一次刷新前不出现。
+  - 已排除的保护：`onlineWriteGate` 是按 key 排队的闸，两边都进闸才互斥；`editStore` 在事务里删旧插新，挡不住之后刷新对旧主键的 upsert；BUG-2641 的别名处理只看快照；`mihon_manager_install_test.dart`、`mihon_default_store_seed_test.dart` 没覆盖刷新与删 / 改并发。
+- **[ ] ① 未修复** — 把 LNReader 已有的机制（`fushi/lib/src/media/novel/online/lnreader_manager.dart` 的 `_storesGeneration` + 按当前表合并）收进 `OnlineSourceHost` 层，两个宿主共用：仓库集合加代际（add / edit / remove 各前进一格），刷新用「直到稳定」循环并合并在途调用；刷新结果按 indexUrl 合并回当前表，只 upsert 此刻仍在的行，`available` 也按当前表合并；落库那一步与 remove / edit 走同一把 `onlineWriteGate`。不要把整个联网刷新包进闸，那会把删除卡上 30 s（等于把 BUG-1826 搬到删除按钮上）。
+- **[ ] ② 未加自动化测试** — `fushi/test/media/manga/` 下用可控 `Completer` 的假 store client 让 `fetchStore(X)` 挂起，期间 `removeStore(X)`，再放行；断言数据库里没有 X、`available` 里没有来自 X 的项。再加 `editStore(X→Y)` 的变体，断言只剩 Y 一行。
+- **备注**：P2。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-261。

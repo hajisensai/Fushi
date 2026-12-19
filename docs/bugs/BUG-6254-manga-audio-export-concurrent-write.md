@@ -1,0 +1,14 @@
+## BUG-6254 · 导出有声漫画包期间同卷还能生成 / 补回 / 保留候选，包内容与摘要不一致仍报成功
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 ac13c84629（2026-11-23，先算摘要、再写包的两遍读）、eaa28d7ebd（2026-11-23，「忙」判据不含导出））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通到「包内容与 package.json 摘要不一致」，未在设备上复现）。**部分推测**：导入端因此整卷拒收是按校验代码推断（`fushi/lib/src/media/manga/audio/manga_audio_package_import.dart:493` 比对 `files.sha256`），未实测。
+  - 触发：选一卷 / 一个系列导出包（大的要几分钟），导出进行中在工作台对其中一卷「换种子重生成 → 保留」，或排一次补回 / 整卷生成。
+  - 根因：导出两遍读同一批路径，两遍之间不持任何锁，也不算进卷忙判据。
+    - `fushi/lib/src/media/manga/audio/manga_audio_package_export.dart:441` 导出计划把清单与每句音频按路径放进条目；
+    - `runMangaAudioPackageExport`（`:484` 起）第一遍 `ffcSha256File`（`:504`）算摘要写进 `package.json`，第二遍 `writeMangaAudioPackageZip`（`:560`）再从同一路径读一次写进 zip；
+    - `fushi/lib/src/media/manga/audio/manga_audio_volume_busy.dart:54-61` 只把标注 / 生成 / 导入算忙，导出不算；`keepMangaCandidate`（`manga_audio_render_service.dart:357`）只拿 `mangaAudioWriteGate`，导出不持这把锁；生成队列 admission 只拦导入；
+    - 保留候选会 `manifest.save` 改写清单、`sweepUnreferenced` 删旧句文件；补回会把同名句文件替换。
+  - 用户看到的结果：zip 里的内容与 `package.json` 摘要不一致，导出照样报「成功」；拿这个包去别的设备导入时这卷被判损坏，备份实际上是坏的。旧句文件被清扫掉时导出直接报 I/O 失败（这种至少看得到）。
+  - 已排除的保护：导出开始时的 busy 检查（`manga_audio_package_page.dart`）只拦「开始前就在忙」；导出任务表 `activeExportTo` 只防同一输出路径重复导出。
+- **[ ] ① 未修复** — 导出在同一把卷锁下读：对所涉各卷 `mangaAudioWriteGate.runAll` 持锁到写包结束（导入已是这样，`manga_audio_package_import.dart:866`），或把导出算进 `mangaVolumeBusy` 并在生成队列 admission / 单句写入口同样拦下；另把摘要改成写包时边读边算（一遍读），让摘要与写进去的字节天然一致。
+- **[ ] ② 未加自动化测试** — `runMangaAudioPackageExport` 用例：在 `onProgress('writing', …)` 第一次触发时改写某个条目文件，断言要么导出失败、要么导出的包能通过导入端摘要校验；应用层断言导出进行中 `mangaVolumeBusy` 非空、生成入队被拒。
+- **备注**：P2。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-259。

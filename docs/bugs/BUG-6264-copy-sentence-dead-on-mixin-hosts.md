@@ -1,0 +1,15 @@
+## BUG-6264 · 「复制当前句」在首页查词浮层 / 网页视频 / 桌面歌词查词宿主永远提示没有句子
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 8244cf5860（2026-12-15，词条头新增可选按钮「复制当前句」））
+- **真实性**：✅ 真 bug（静态审查沿调用链走通，未在设备上点过）。
+  - 触发：设置 → 查词弹窗按钮里打开「复制当前句」，然后 (a) 首页查词页在结果区释义里点一个词弹出浮层，点浮层词条头的复制按钮；(b) 网页视频页点字幕查词后点复制；(c) 有声书桌面歌词的查词宿主里点复制。
+  - 根因：复制按钮取宿主级句子，而这些宿主的句子按层给出，宿主级 getter 有意为 null。
+    - `fushi/lib/src/pages/implementations/dictionary_page_mixin.dart:1718` 每一层浮层都传 `onCopySentence: onCopySentenceFromPopup`，不带层号 / 控制器；
+    - `:1172-1173` `onCopySentenceFromPopup() async => favoriteLookupContext?.sentence ?? ''`；
+    - `:1208` mixin 默认 `favoriteLookupContext => null`，只有 BaseSourcePage 系（`base_source_page.dart:2020`、`reader_fushi_page.dart:1642`、`video_fushi_page.dart:3780`、`music_lyrics_page.dart:1127`）覆写，首页查词、网页视频、桌面歌词查词宿主、弹窗查词页、复习卡查词都不覆写；
+    - `fushi/lib/src/pages/implementations/dictionary_popup_webview.dart:2939` 的门控 `copySentenceHost: widget.host.sentences?.onCopySentence != null` 在 mixin 车道恒为真，按钮照样渲染，点下去拿到空串 → `popup_copy_sentence_empty`「没有可复制的句子」；
+    - 同一层的制卡有句子：`home_dictionary_page.dart:2969` `miningFieldsForLayer` 用 `controller.entries[index].contextSentence`，`floating_lyric_lookup_host.dart` 用 `_sourceSentence`，`web_video_fushi_page.dart` 用当前字幕 `cue.text`。
+  - 用户看到的结果：在这些表面打开按钮后，点它只得到「没有可复制的句子」，而同一张卡「+」制出来的卡片里有句子。`dictionary_popup_webview.dart:740-741` 的文档注释写「未接线的宿主不显示复制按钮」，实际 mixin 车道永远接线、回调永远非 null。
+  - 已排除的保护：`home_dictionary_page.dart:2889-2893` 的注释说明宿主级 getter 是**有意**为 null（浮层语境按层走 `miningFieldsForLayer`），与复制按钮的接法矛盾；BaseSourcePage 车道（阅读器 / 视频 / 音乐）不受影响。
+- **[ ] ① 未修复** — 「这一层的句子」只有一个来源：把各宿主 `miningFieldsForLayer` 里按层取句子的逻辑抽成 `String? layerSentence(int index, DictionaryPopupController controller)`（mixin 默认回 `favoriteLookupContext?.sentence`），制卡补句与复制当前句都从它取；`onCopySentence` 按层构造，宿主一句都给不出（如复习卡查词）时传 null，让门控真正关掉按钮。
+- **[ ] ② 未加自动化测试** — widget 测试挂首页查词的浮层（或直接测 mixin 的按层构造）：第 1 层 entry 带 `contextSentence: 'X'`，调用该层 `onCopySentence` 断言返回 `'X'`；复习卡查词宿主断言 `onCopySentence == null`（按钮不渲染）。
+- **备注**：P3（可选按钮，出厂隐藏；打开后在这些表面是死按钮）。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-269。

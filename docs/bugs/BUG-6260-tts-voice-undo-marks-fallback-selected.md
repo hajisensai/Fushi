@@ -1,0 +1,14 @@
+## BUG-6260 · 撤销「设为默认声音」/ 带 use 的「添加声音」，把自动兜底声音记成手选
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 65b35b457b（2026-12-16）新增 `tts_selected_preset_id`，而 2d937a45b5（2026-12-12）起的两条撤销仍只按 `activePresetId` 建模）
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未跑测试、未在设备上复现）。
+  - 触发：新用户从没手选过声音（初始化写的是 `setFallbackPresetId(builtin_edge)`，`tts_selected_preset_id = ''`）→ 经 ctl / AI 执行 `settings.voice.activate`（或带 `use=true` 的 `settings.voice.add`），再撤销这一步 → 打开一个未声明语言的英文游戏做台词朗读（全局默认内容语言 = en）。
+  - 根因：「手选」与「使用中」是同一状态的两半，撤销只恢复了一半，且写入口默认把恢复当成手选。
+    - `fushi/lib/src/ops/op_descriptions_settings_more.dart:1443` activate 撤销 `store.setActivePresetId(old)`；`:1591` add 撤销 `if (selected) await store.setActivePresetId(previous)`；
+    - `packages/fushi_engine/lib/tts/tts_voice_preset.dart:164-167` `setActivePresetId(String? id, {bool selected = true})` 把 `_selectedKey` 写成 `old`；
+    - `:149-157` `hasSelectedVoice` 因 `selected == id` 返回 true；
+    - `fushi/lib/src/media/audiobook/tts/tts_services.dart:176` `globalDefault: store.hasSelectedVoice ? null : fallback`，推测语言被丢掉，游戏台词 / 小说 / 漫画朗读拿到 null 语言，`ttsDefaultPresetForLanguage` 直接返回「使用中」的日语 Edge 声音。
+  - 用户看到的结果：用户什么都没手选，只是「做了再撤销」，之后英文游戏台词、未声明语言的英文小说 / 漫画朗读又回到日语声音读英文（正是 65b35b457b 要修的现象），且没有任何 UI 能看出「手选」标记被改了，只能在设置里再手动选一次别的声音。
+  - 已排除的保护：`restorePreferenceVersions`（`packages/fushi_core/lib/src/database/database_prefs_media.part.dart:204`）只核对写入版本，不把 `tts_selected_preset_id` 回滚到原值；`hasSelectedVoice` 只在 `selected == null` 时才按 `id != 'builtin_edge'` 推断，撤销后 `selected` 非 null；两个键都是本机偏好，不会被同步纠正。
+- **[ ] ① 未修复** — 把 `TtsPresetStore` 的公开写入口收成一个值对象（`({String? id, bool selected})` 的读 / 写对）；撤销 capture 时记下旧的 `selected`，restore 用 `setActivePresetId(old, selected: oldSelected)`；去掉 `setActivePresetId` 的 `selected` 默认值，让调用方必须表态。同类位置：`op_descriptions_settings_more.dart:1443`（activate 撤销）、`:1591`（add 撤销），以及删除声音的撤销若日后恢复 active 也要带上。
+- **[ ] ② 未加自动化测试** — `fushi/test/ops/` 下对 `settings.voice.activate`、`settings.voice.add(use=true)` 做「初始化（fallback）→ 执行 → 撤销」，断言 `store.hasSelectedVoice == false`，且 `voiceLanguage(declared: null, fallback: 'en') == 'en'`。
+- **备注**：P3。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-265。

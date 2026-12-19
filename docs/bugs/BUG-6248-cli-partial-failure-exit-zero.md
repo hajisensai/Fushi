@@ -1,0 +1,20 @@
+## BUG-6248 · 写操作部分或全部失败时 CLI 仍以退出码 0 结束
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 56f5d78b8d（2026-11-20，视频整理路由没接 `ok` 约定）。同类的 Anki 重排、视频暂存卡写入是更早的代码）
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未实跑）。
+  - 触发：`fushi_cli video move <uid> --name x.mkv`（或 `video organize --apply`），目标盘上改名失败（文件被播放器占用、目标盘只读、权限不足）；脚本或 AI 代理按退出码判断成败。
+  - 根因：退出码只看一个字段，而「有没有失败」要每条路由自己记得写。
+    - `packages/fushi_cli/lib/src/ctl_dispatch.dart:104` `return response is Map && response['ok'] == false ? kExitFailure : kExitOk;`
+    - `fushi/lib/src/ops/ctl_video_organize_routes.dart:1193` `moveFile` → `:1233` `_apply`；`:1244` `service.apply(...)` 逐条失败不抛异常，`:1257-1258` 回包只有 `renamed` / `failed` 计数和逐项 `ok/error`，没有顶层 `ok`；
+    - `packages/fushi_cli/lib/src/commands/video_organize_commands.dart` 的 `_renderOrganize` 只把「失败 N 条」印在文本里。
+    - 同仓已有正确写法：`fushi/lib/src/ops/ctl_music_import_routes.dart:379` `if (result.errors.isNotEmpty) 'ok': false`；`ctl_dictionary_routes.dart:676` 按逐项结果算 `ok`。
+  - 用户看到的结果：搬移 / 整理一条都没成，命令行显示 `[failed] …` 但退出码 0，`--json` 模式也是 0；AI 代理与外部脚本把失败当成功继续往下走。
+  - 已排除的保护：除 `CliOutcome.result` 外没有别的按 `failed` 字段判退出码的地方；`_apply` 只对做种核对失败抛 409，文件系统失败不抛。
+- **[ ] ① 未修复** — 不再靠每条路由记得写 `ok`：给 `FushiOp` 结果加一个结局类型，由它同时产出失败计数与 `ok`（或让 `CliOutcome.result` 认一个标准字段，例如顶层 `failed` 非零即退出 1，部分失败另给退出码），再加守卫扫 `fushi/lib/src/ops/ctl_*.dart` 里回包带 `failed` / `errors` 却没经这个类型产出的写路由。同类位置（写操作、逐项失败只进计数、无 `ok`）：
+  - `fushi/lib/src/ops/ctl_video_organize_routes.dart:1257-1258`（`video organize --apply` / `video move`）
+  - `fushi/lib/src/ops/ctl_settings_body_anki.dart:1194`（Anki 牌组重排执行）、`:1218`（重排撤销）
+  - `fushi/lib/src/ops/ctl_video_player_routes.dart:460`（`video mine-send` 的 `failed` / `undelivered`）
+  - `fushi/lib/src/ops/ctl_online_routes.dart:643`（`online ext update`）、`:494`（仓库同步 `errors`）
+  - `fushi/lib/src/ops/ctl_dictionary_json.dart:411`（待发卡补发）
+  - 判据不一致：`fushi/lib/src/ops/ctl_music_import_routes.dart:426`（全部失败才 `ok:false`，部分失败退出 0）
+- **[ ] ② 未加自动化测试** — `packages/fushi_cli/test` 给 `runCtlCommand` 注入假传输，回 `{'renamed': 0, 'failed': 1, 'items': [...]}`，断言 `video move` 退出码非 0；再加守卫测试：带失败计数的写路由回包必须经统一结局类型产出。
+- **备注**：P2。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-253。

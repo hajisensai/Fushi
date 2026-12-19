@@ -1,0 +1,11 @@
+## BUG-6245 · 取消「词与查词数据」捐赠时离开页面，服务端已删但偏好仍是「包含」，下次捐赠重新上传
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 1aeb680eb7（2026-12-11））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，含 Flutter 3.50 / flutter_riverpod 2.3.6 源码核对，未在设备上复现）。
+  - 触发：已经捐过的用户在捐赠页关掉「包含词与查词数据」开关，`DELETE …/content` 回来之前按返回键离开（页面没有 PopScope，忙的时候也能退）。
+  - 根因：`fushi/lib/src/srs/donation/srs_donation_page.dart:201-244` `_turnContentOff` 在网络请求（`:223` `deleteSrsDonationContent`）之后直接用 `ref`：`:243` `ref.read(srsDonationStatusProvider.notifier).set(after)`、`:244` `_setContentChoice(SrsDonationContentChoice.exclude)`，都没有 mounted 检查。页面 deactivate 后 `ref.read` 找不到 ProviderScope，抛 `StateError('No ProviderScope found')`，被 `srsRunLogged` 记进日志，偏好写入就此跳过。
+  - 用户看到的结果：服务端的内容文件已删、待补传的也丢了，但 `srs_donation_content_choice` 仍是「包含」。下次点「更新捐赠」时 `_contentPlan`（`:165`）照「包含」重新导出、加密、上传词与查词数据。界面承诺的是「关掉立即删、只传复习记录」，用户的退出被悄悄撤销，且不会自愈。
+  - 已排除的保护：函数注释写「删成了才记『不包含』」，没考虑页面已 dispose；状态 provider 不是 autoDispose，不会因此重取；`retrySrsDonationPendingUploads` 的 `contentAllowed` 读的也是这个偏好。
+  - 与 BUG-5599（未修）同类（await 之后用 `ref`），但位置不同：BUG-5599 记的是 `_donate` 与 `_withdraw`（现在的 `:376` 与 `:415-421`），后果是状态没刷新、下次 GET 会自己纠正；这一处是 12-11 新增的实例，后果是用户的退出选择丢失。
+- **[ ] ① 未修复** — 把「删内容 → 写服务端状态 → 记偏好」移进不依赖页面生命周期的控制器（例如 `SrsDonationStatusNotifier` 上的方法），页面只负责发起和展示；或在第一个 await 之前取好 notifier 与 `PreferencesRepository`。同类位置：同文件 `_donate`、`_withdraw`（BUG-5599），按类排查 `fushi/lib/src/srs/` 下其他 ConsumerState 里 await 之后直接用 `ref` 的写法，修的时候与 BUG-5599 一并处理。
+- **[ ] ② 未加自动化测试** — widget 测试让 `MockClient` 的 `DELETE …/content` 挂起，pop 掉页面后再放行；断言 `SrsDonationPrefs.read().contentChoice == exclude`，且之后 `_contentPlan`（或 `srsDonationIncludesContent`）判为不带内容。
+- **备注**：P2（隐私承诺未生效）。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-250。

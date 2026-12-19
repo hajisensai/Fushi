@@ -1,0 +1,14 @@
+## BUG-6255 · 上锁音乐加密备份遇到合法 POSIX 文件名或符号链接整份失败，只提示「备份失败」
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 f3cd9104b8（2026-12-16，来源上锁与独立加密备份））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未实跑）。
+  - 触发：在 macOS / Linux / Android 上把一个音乐文件夹上锁，文件夹里有 `Who Are You?.flac`、`Live: 2019.mp3`、`Vol. 1.`（目录名末尾带点）、`AUX.mp3` 这类名字，或某个文件 / 目录是符号链接 → 在上锁音乐里做「加密备份」。
+  - 根因：给**还原**一侧防路径穿越 / Windows 特殊名用的校验，原样用在了**创建**一侧。
+    - `fushi/lib/src/media/privacy/media_backup_dialog.dart:125` → `packages/fushi_engine/lib/sync/locked_music_backup.dart:21` `create` → `_write`（`:76` 起）逐个文件拼 `name` 后在 `:121` 调 `validatedParts(name)`；
+    - `:153-174` `validatedParts` 对段尾 `.` / 空格、`\:<>|"?*` 与控制字符、`con|prn|aux|nul|com*|lpt*` 一律 `throw const FormatException()`；
+    - 符号链接在 `:111-115` 因 `entity is! File` 直接抛 `FormatException`；
+    - `:147` `catch (_)` 删掉半截包后重新抛出 → 对话框 `on Exception` → `t.media_backup_failed`。
+  - 用户看到的结果：上锁文件夹里只要有一个这样的名字，就一份备份都做不出来，界面只显示通用的「备份失败」，不说是哪个文件、为什么，用户也没办法把它排除。这是上锁来源唯一的备份手段。
+  - 已排除的保护：没有上层预先过滤或跳过不合规文件的逻辑；`locked_music_backup_test.dart` 只测了 `validatedParts` 拒绝恶意名，以及普通文件名的往返。
+- **[ ] ① 未修复** — 分开「包内名字的编码」和「落盘名字的合法性」：写入时把相对路径段按可逆规则编码（对 Windows 不安全的字符和段尾点 / 空格做百分号转义），读取时解码后再按**目标平台**校验或映射；`validatedParts` 只留在读取一侧防越界。符号链接定一条明确策略（跳过并在结果里报告，或按目标文件读入），不让整份失败。失败结果带上是哪个文件（`LockedMusicBackupFailure` 加「不支持的文件」分支）。
+- **[ ] ② 未加自动化测试** — `locked_music_backup_test.dart` 加往返用例：上锁目录里放 `a?b.flac`、`x:y.mp3`、`Vol. 1./t.mp3`（只在 POSIX 上建）和一个符号链接，断言 `create` 成功、`restore` 后内容一致（Windows 上按映射名落盘）；符号链接按定下的策略断言。
+- **备注**：P2（核心流程阻断）。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-260。
