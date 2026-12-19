@@ -1,0 +1,87 @@
+# Adds a disk-backed swapfile on GitHub-hosted Linux runners (16 GB RAM, 3 GB
+# in-RAM zram0, 0 disk swap) so memory spikes during `flutter analyze`, large
+# test batches, Gradle/Kotlin/AOT Android builds, or Docker Linux builds spill
+# safely to disk instead of triggering the kernel OOM killer (`code -9` /
+# "The runner has received a shutdown signal").
+#
+# Uses lower swap priority (`-10`) than zram0 so fast compressed RAM stays the
+# primary tier and disk swap only absorbs spikes above physical RAM.
+# Best-effort: skips when sufficient disk swap already exists or disk space is
+# tight, and warns instead of failing if the environment forbids `swapon`.
+name: Ensure Linux disk swap
+description: Provision a low-priority disk swapfile on Linux runners to prevent OOM kills during analyze, tests, and release builds.
+inputs:
+  size-gb:
+    description: Target disk swap size in GiB.
+    required: false
+    default: '8'
+runs:
+  using: composite
+  steps:
+    - name: Provision Linux disk swap (${{ inputs.size-gb }} GiB)
+      if: ${{ runner.os == 'Linux' }}
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+        SWAP_SIZE_GB: ${{ inputs.size-gb }}
+      run: |
+        set -euo pipefail
+        if ! [[ "$SWAP_SIZE_GB" =~ ^[1-9][0-9]*$ ]]; then
+          echo "::warning title=ensure-linux-swap::invalid size-gb '$SWAP_SIZE_GB'; skipping swap setup"
+          exit 0
+        fi
+        target_bytes=$(( SWAP_SIZE_GB * 1024 * 1024 * 1024 ))
+        # Count existing non-zram (disk-backed) swap; zram0 lives inside RAM.
+        disk_swap_bytes="$(swapon --noheadings --bytes --show=NAME,SIZE 2>/dev/null \
+          | awk '$1 !~ /zram/ { sum += $2 } END { print sum + 0 }')"
+        if [ "$disk_swap_bytes" -ge "$target_bytes" ]; then
+          echo "Disk swap already >= ${SWAP_SIZE_GB} GiB ($disk_swap_bytes bytes); skipping."
+          exit 0
+        fi
+        # Leave at least 8 GiB free disk headroom after allocating the swapfile.
+        need_kb=$(( (SWAP_SIZE_GB + 8) * 1024 * 1024 ))
+        swap_path=""
+        for candidate_dir in /mnt /; do
+          [ -d "$candidate_dir" ] || continue
+          fs_type="$(df -PT "$candidate_dir" 2>/dev/null | awk 'NR == 2 { print $2 }')"
+          case "$fs_type" in
+            tmpfs|ramfs|overlay|squashfs|'') continue ;;
+          esac
+          avail_kb="$(df -Pk "$candidate_dir" 2>/dev/null | awk 'NR == 2 { print $4 }')"
+          if [ -n "$avail_kb" ] && [ "$avail_kb" -ge "$need_kb" ]; then
+            if [ "$candidate_dir" = "/" ]; then
+              swap_path="/fushi-ci-swapfile"
+            else
+              swap_path="$candidate_dir/fushi-ci-swapfile"
+            fi
+            break
+          fi
+        done
+        if [ -z "$swap_path" ]; then
+          echo "::warning title=ensure-linux-swap::insufficient disk headroom for ${SWAP_SIZE_GB} GiB swapfile; skipping"
+          df -h / /mnt 2>/dev/null || true
+          exit 0
+        fi
+        enable_swap() {
+          local path="$1"
+          sudo chmod 600 "$path"
+          sudo mkswap "$path" >/dev/null
+          sudo swapon -p -10 "$path"
+        }
+        sudo rm -f "$swap_path"
+        # Try fast fallocate first; some filesystems reject fallocated swapfiles
+        # in swapon, so fall back to contiguous zero-filled dd if needed.
+        if sudo fallocate -l "${SWAP_SIZE_GB}G" "$swap_path" 2>/dev/null && enable_swap "$swap_path" 2>/dev/null; then
+          echo "Enabled ${SWAP_SIZE_GB} GiB swapfile at $swap_path (fallocate)."
+        else
+          sudo rm -f "$swap_path"
+          if sudo dd if=/dev/zero of="$swap_path" bs=1M count="$(( SWAP_SIZE_GB * 1024 ))" status=none 2>/dev/null && enable_swap "$swap_path" 2>/dev/null; then
+            echo "Enabled ${SWAP_SIZE_GB} GiB swapfile at $swap_path (dd)."
+          else
+            sudo rm -f "$swap_path" || true
+            echo "::warning title=ensure-linux-swap::could not activate swapfile at $swap_path; continuing without disk swap"
+            exit 0
+          fi
+        fi
+        free -m || true
+        swapon --show || true

@@ -75,6 +75,12 @@ jobs:
           groups: android
           durable: ${{ inputs.mode == 'release' }}
 
+      - name: Ensure Linux disk swap
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/ensure-linux-swap
+
       - name: Resolve shared release sequence
         if: ${{ success() && inputs.mode == 'pr' }}
         shell: bash

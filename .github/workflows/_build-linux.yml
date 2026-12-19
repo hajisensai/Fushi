@@ -57,6 +57,12 @@ jobs:
           name: ${{ steps.vendored.outputs.store-name }}
           path: ${{ steps.vendored.outputs.store-path }}
 
+      - name: Ensure Linux disk swap
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/ensure-linux-swap
+
       - name: Resolve desktop release channel
         if: ${{ success() }}
         id: channel
@@ -235,7 +241,7 @@ jobs:
                   -e FLATPAK_REPO_URL="$REPO_URL/repo/")
           fi
           tarball="$(ls build/linux-dist/fushi-*-linux-x64.tar.gz)"
-          docker run --rm --privileged -v "$PWD:/src" -w /src "${sign[@]}" \
+          docker run --rm --privileged -v "$PWD:/src" -w /src ${sign[@]+"${sign[@]}"} \
             -e FLATPAK_BUILDER_JOBS="$(nproc)" -e FLATPAK_STATE_DIR=/src/build/flatpak-state \
             -e BRANCH -e VERSION -e TARBALL="/src/$tarball" \
             fushi-flatpak-build bash -euo pipefail -c '

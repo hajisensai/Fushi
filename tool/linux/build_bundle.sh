@@ -59,7 +59,7 @@ build_args=(--build-name "$version" --dart-define="FUSHI_BUILD_VERSION=$version"
 [[ -n "${FUSHI_BUILD_NUMBER:-}" ]] && build_args+=(--build-number "$FUSHI_BUILD_NUMBER")
 # Discord activity application id (public value; unset = feature not offered in this build).
 [[ -n "${FUSHI_DISCORD_APP_ID:-}" ]] && build_args+=(--dart-define="FUSHI_DISCORD_APP_ID=$FUSHI_DISCORD_APP_ID")
-(cd fushi && rm -rf build/linux && flutter build linux --release --no-pub "${build_args[@]}")
+(cd fushi && rm -rf build/linux && flutter build linux --release --no-pub ${build_args[@]+"${build_args[@]}"})
 
 BUNDLE=/src/fushi/build/linux/x64/release/bundle
 
