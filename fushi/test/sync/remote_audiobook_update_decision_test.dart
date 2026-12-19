@@ -7,23 +7,31 @@ const String _source = 'interconnect|host-a';
 
 RemoteAudiobookRevisionRecord _record({
   String source = _source,
-  String revision = 'r1-host-0',
+  String? revision = 'r1-host-0',
   String? local = 'r1-local-0',
+  String? conflict,
+  bool keepLocal = false,
 }) => RemoteAudiobookRevisionRecord(
   sourceId: source,
   revision: revision,
   localRevision: local,
+  conflictRevision: conflict,
+  keepLocal: keepLocal,
 );
 
 RemoteAudiobookUpdate _decide(
   RemoteAudiobookRevisionRecord? stored, {
   String local = 'r1-local-0',
   String? remote = 'r1-host-0',
+  String? localPrint,
+  String? remotePrint,
 }) => decideRemoteAudiobookUpdate(
   stored: stored,
   sourceId: _source,
   localRevision: local,
   remoteRevision: remote,
+  localFingerprint: localPrint,
+  remoteFingerprint: remotePrint,
 );
 
 void main() {
@@ -81,7 +89,189 @@ void main() {
     });
   });
 
+  group('decideRemoteAudiobookUpdate：内容指纹（跨设备可比）', () {
+    test('没有对齐点：指纹相同 → adopt；不同 → conflict（早已分叉，不静默记成对齐）', () {
+      expect(
+        _decide(null, localPrint: 'f1-a', remotePrint: 'f1-a'),
+        RemoteAudiobookUpdate.adopt,
+      );
+      expect(
+        _decide(null, localPrint: 'f1-a', remotePrint: 'f1-b'),
+        RemoteAudiobookUpdate.conflict,
+      );
+      expect(
+        _decide(null, localPrint: 'f1-a', remotePrint: null),
+        RemoteAudiobookUpdate.adopt,
+        reason: '旧 host 不报指纹：无从比较，照旧 adopt',
+      );
+    });
+
+    test('只记着冲突、从没对齐过的记录：同没有对齐点', () {
+      final RemoteAudiobookRevisionRecord only = _record(
+        revision: null,
+        local: null,
+        conflict: 'r1-host-0',
+      );
+      expect(
+        _decide(only, localPrint: 'f1-a', remotePrint: 'f1-b'),
+        RemoteAudiobookUpdate.conflict,
+      );
+      expect(
+        _decide(only, localPrint: 'f1-a', remotePrint: 'f1-a'),
+        RemoteAudiobookUpdate.adopt,
+        reason: '两端改成了同一份：清掉冲突',
+      );
+    });
+
+    test('旧记录 + 指纹：同 → adopt；不同且 host 没变 → push；不同且 host 变了 → conflict', () {
+      final RemoteAudiobookRevisionRecord legacy = _record(local: null);
+      expect(
+        _decide(legacy, localPrint: 'f1-a', remotePrint: 'f1-a'),
+        RemoteAudiobookUpdate.adopt,
+      );
+      expect(
+        _decide(legacy, localPrint: 'f1-a', remotePrint: 'f1-b'),
+        RemoteAudiobookUpdate.push,
+        reason: 'host 还是下载时那一版，内容却不同：是本机改的',
+      );
+      expect(
+        _decide(
+          legacy,
+          remote: 'r1-host-1',
+          localPrint: 'f1-a',
+          remotePrint: 'f1-b',
+        ),
+        RemoteAudiobookUpdate.conflict,
+      );
+    });
+
+    test('两端都变了但内容相同 → adopt；只有一端变时不看指纹（同大小的改动也要传）', () {
+      expect(
+        _decide(
+          _record(),
+          local: 'r1-local-1',
+          remote: 'r1-host-1',
+          localPrint: 'f1-a',
+          remotePrint: 'f1-a',
+        ),
+        RemoteAudiobookUpdate.adopt,
+      );
+      expect(
+        _decide(
+          _record(),
+          local: 'r1-local-1',
+          localPrint: 'f1-a',
+          remotePrint: 'f1-a',
+        ),
+        RemoteAudiobookUpdate.push,
+      );
+      expect(
+        _decide(
+          _record(),
+          remote: 'r1-host-1',
+          localPrint: 'f1-a',
+          remotePrint: 'f1-a',
+        ),
+        RemoteAudiobookUpdate.pull,
+      );
+    });
+
+    test('冲突记录 + 用户选了「保留本机这份」：host 还是那一版 → push；host 又变了 → 重新判', () {
+      final RemoteAudiobookRevisionRecord chosen = _record(
+        conflict: 'r1-host-1',
+        keepLocal: true,
+      );
+      expect(
+        _decide(chosen, local: 'r1-local-1', remote: 'r1-host-1'),
+        RemoteAudiobookUpdate.push,
+      );
+      expect(
+        _decide(chosen, local: 'r1-local-1', remote: 'r1-host-2'),
+        RemoteAudiobookUpdate.conflict,
+      );
+    });
+
+    test('冲突记录、两端都回到对齐点 → adopt（清掉冲突）', () {
+      expect(
+        _decide(_record(conflict: 'r1-host-1')),
+        RemoteAudiobookUpdate.adopt,
+      );
+    });
+  });
+
+  group('书架冲突判据', () {
+    test('只有来源相同、host 仍是判出冲突那一版才算', () {
+      final RemoteAudiobookRevisionRecord rec = _record(conflict: 'r1-host-1');
+      expect(
+        remoteAudiobookInConflict(
+          stored: rec,
+          sourceId: _source,
+          remoteRevision: 'r1-host-1',
+        ),
+        isTrue,
+      );
+      expect(
+        remoteAudiobookInConflict(
+          stored: rec,
+          sourceId: _source,
+          remoteRevision: 'r1-host-2',
+        ),
+        isFalse,
+      );
+      expect(
+        remoteAudiobookInConflict(
+          stored: rec,
+          sourceId: 'interconnect|host-b',
+          remoteRevision: 'r1-host-1',
+        ),
+        isFalse,
+      );
+      expect(
+        remoteAudiobookConflictKeys(
+          bookRefetch: const <String, String>{'MyBook': 'MyBook'},
+          remoteRevisions: const <String, String>{'MyBook': 'r1-host-1'},
+          stored: <String, RemoteAudiobookRevisionRecord>{
+            remoteAudiobookRevisionKeyForBook('MyBook'): rec,
+          },
+          sourceId: _source,
+        ),
+        <String>{remoteAudiobookRevisionKeyForBook('MyBook')},
+      );
+    });
+  });
+
   group('对齐记录编解码', () {
+    test('冲突与「保留本机这份」随记录往返；换来源保留全部字段', () {
+      final RemoteAudiobookRevisionRecord rec = _record(
+        conflict: 'r1-host-1',
+        keepLocal: true,
+      );
+      final RemoteAudiobookRevisionRecord back = decodeRemoteAudiobookRevisions(
+        encodeRemoteAudiobookRevisions(<String, RemoteAudiobookRevisionRecord>{
+          'book:A': rec,
+        }),
+      )['book:A']!;
+      expect(back.conflictRevision, 'r1-host-1');
+      expect(back.keepLocal, isTrue);
+      final RemoteAudiobookRevisionRecord moved = back.withSource('x|y');
+      expect(moved.sourceId, 'x|y');
+      expect(moved.revision, 'r1-host-0');
+      expect(moved.localRevision, 'r1-local-0');
+      expect(moved.conflictRevision, 'r1-host-1');
+      expect(moved.keepLocal, isTrue);
+    });
+
+    test('只记着冲突的记录（没有 rev）能读；两者都没有的条目丢弃', () {
+      final Map<String, RemoteAudiobookRevisionRecord> decoded =
+          decodeRemoteAudiobookRevisions(
+            '{"book:A":{"source":"$_source","conflict":"r1-host-1"},'
+            '"book:B":{"source":"$_source"}}',
+          );
+      expect(decoded['book:A']!.revision, isNull);
+      expect(decoded['book:A']!.conflictRevision, 'r1-host-1');
+      expect(decoded.containsKey('book:B'), isFalse);
+    });
+
     test('本机版本随记录往返', () {
       final Map<String, RemoteAudiobookRevisionRecord> decoded =
           decodeRemoteAudiobookRevisions(

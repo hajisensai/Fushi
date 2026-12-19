@@ -12,18 +12,32 @@
   扩成一对版本（host 的 + 本机的，`localRevision`，旧记录照读），下载与推送后都记；
   唯一判定 `decideRemoteAudiobookUpdate`（`remote_audiobook_revision.dart`）：只有本机改过
   → 推，只有 host 改过 → 拉，都改过 → 都不动并报告，没有可用记录 → 只记对齐点。
-  sweep 的推 / 拉列表并入这两类（`_planAudiobookUpdates` / `_recordAudiobookPushes`）。
+  sweep 的推 / 拉列表并入这两类（`_planAudiobookUpdates`）。同类的几处一并修掉：
+  - 早已分叉（升级前两端就不同、从没记过对齐点）：host 清单加 `contentFingerprint`（只由
+    文件大小组成、跨设备可比，`audiobookContentState` 同一次遍历得出），没有对齐点时指纹
+    相同才记对齐点，不同就是冲突，不再静默当成一样。
+  - 冲突记进同一条记录（`conflictRevision`），只报一次；书架菜单在「下载更新」旁加
+    「保留本机这份」（`keepLocalForConflict` + 当场跑一次互联同步，sweep 照常推）。
+  - 推送记录当场写：host 在 PUT 应答头 `X-Fushi-Content-Revision` 回导入后的版本
+    （旧 host 退回读一次清单），中途取消不再丢掉已推几本的记录。
+  - 换 host 键的归并（`host_keyed_state.dart`）以前重建记录只带 source + rev，把本机版本
+    丢了：改用 `withSource`，全部字段保留。
+  - 正在播的书 sweep 这一轮不拉（`SyncAudiobookPlayback` 端口）；书架「下载更新 / 重新
+    下载」与同步对比页下载先停播放再覆盖。
+  - 重新导入（host 收推送、client 更新 / 重下）把旧版本不再用的、本书受管目录里的文件
+    交回收器（`_discardSupersededFiles`，账本不管的旧 token sidecar 也算）。
+  - 「上传有声书文件」开关说明改成双向，并说明每台设备都要打开（17 种语言）。
 - **[x] ② 自动化测试** — `fushi/test/sync/remote_audiobook_update_decision_test.dart`
   （判定真值表、记录编解码）；`fushi/test/sync/sync_orchestrator_live_audio_test.dart`
-  「BUG-6282」四条（真 host：补章节后推、host 换字幕后拉、冲突、首次对齐），每条都多跑
-  一轮确认不来回重传。
+  「BUG-6282」七条（真 host：补章节后推、host 换字幕后拉、冲突 → 保留本机这份 → 推、
+  同内容首次对齐、早已分叉 → 冲突 → 推、正在播的书推迟拉取、PUT 应答带版本），每条都多跑
+  一轮确认不来回重传；拉取后两端指纹相等。`fushi/test/sync/audio_package_reimport_stale_files_test.dart`
+  （重新导入清旧文件：受管目录内的清、目录外的留、同包重导什么都不删、受管区域交回收器）。
+  `host_keyed_state_test.dart` 断言换键归并保留整条记录。
 - **备注**：
-  - 首次对齐：两端都已有、从没记过对齐点的书，第一轮只记下当时两端的版本、不传输——
-    这一刻之前谁新无从得知。升级前就已经分叉的书要手动处理一次（书架「从对端下载更新」，
-    或在对端删掉后重新同步）。
-  - 冲突只能经书架「从对端下载更新」选对端那份；「用本机这份覆盖对端」没有入口，交维护者
-    决定要不要加。
+  - 冲突不自动选边：谁新无从得知（版本只能跟本机自己比），交用户在书架上二选一。
+  - 指纹只由文件大小组成：收端把 AIFF 转成 FLAC 的书会被判成「不同」，最坏多一次冲突提示。
   - 云通道（Dropbox / OneDrive / WebDAV / SFTP）的有声书包同一类问题，本轮没改：云通道的
     有声书是只上传、整书导入时才拉，改它要动书级变更清单，单独提。
-  - host 导入新的一版时不清旧文件（改名过的章节文件会留在 host 的有声书目录里），与
-    书架「重新下载」同一行为，另行登记。
+  - 同类未改：本机换字幕 / 重新转录时字幕改了名，旧 `.tokens.jsonl` sidecar 不归账本管、
+    会留下（账本只跟踪路径列，派生的 sidecar 不在内）。要在 fushi_core 账本层解决，单独提。

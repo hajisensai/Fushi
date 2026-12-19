@@ -2,6 +2,7 @@
   "remote_audio_source": "Uzak ses",
   "remote_book_audiobook_download": "Sesli kitabı eşten indir",
   "remote_book_audiobook_download_failed": "Bu kitabın sesli kitabı indirilemedi",
+  "remote_book_audiobook_keep_local": "Bu cihazın sürümünü koru",
   "remote_book_audiobook_redownload": "Sesli kitabı eşten yeniden indir",
   "remote_book_audiobook_redownloaded": "Sesli kitap eşten yeniden indirildi",
   "remote_book_audiobook_update_available": "Eşte güncelleme var",

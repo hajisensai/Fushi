@@ -1,9 +1,10 @@
-/// 「本机与互联对端上一次对齐时各是哪一版」的读写，以及两个记录入口：
+/// 「本机与互联对端上一次对齐时各是哪一版」的读写，以及记录入口：
 /// [recordRemoteAudiobookPackageDownload]（书架手动下载 / 重新下载、同步 sweep 自动
 /// 补拉、同步对比页补拉，整包下载导入成功后都经它记一次）与
 /// [recordRemoteAudiobookPush]（同步 sweep 把本机那份推给 host 之后）。两者都记一对
-/// 版本：host 的与本机的（[localAudiobookContentRevision]），判定见
-/// `decideRemoteAudiobookUpdate`。
+/// 版本：host 的与本机的（[localAudiobookContent]），判定见
+/// `decideRemoteAudiobookUpdate`。sweep 判出冲突经 [recordRemoteAudiobookConflict] 记下，
+/// 书架上「保留本机这份」经 [RemoteAudiobookRevisionStore.keepLocalForConflict]。
 ///
 /// 只读写数据库里的偏好行（同 `DeletePromptPreferenceStore`），不经
 /// `PreferencesRepository` 的内存缓存：同步编排没有那个实例，绕开它写 DB 会让缓存
@@ -23,7 +24,7 @@ import 'package:fushi_audio/fushi_audio.dart'
     show AudiobookIdentityRows, loadAudiobookIdentityRowsByWireIdentity;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase, SrtBookRow;
 import 'package:fushi_engine/sync/audiobook_content_revision.dart'
-    show audiobookContentState;
+    show AudiobookContentState, audiobookContentState;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart'
     show SyncAssetPackageService;
 
@@ -78,6 +79,58 @@ class RemoteAudiobookRevisionStore {
         ),
   );
 
+  /// 记下本机身份键 [key] 与 host（[scope]，null = 不分 host 的来源）在 host 内容版本
+  /// [conflictRevision] 上冲突。同一来源已有的对齐点原样保留（下一轮仍以它为准判定）；
+  /// 用户之前对**同一版** host 内容选的「保留本机这份」也保留，host 换了版本就作废。
+  Future<void> recordConflict(
+    HostKeyedScope? scope, {
+    required String key,
+    required String librarySourceId,
+    required String conflictRevision,
+  }) {
+    final String sourceId = remoteAudiobookRevisionSourceId(
+      librarySourceId,
+      scope?.key,
+    );
+    return _rewrite(scope?.db ?? _db, (
+      Map<String, RemoteAudiobookRevisionRecord> next,
+    ) {
+      final RemoteAudiobookRevisionRecord? old = next[key];
+      final RemoteAudiobookRevisionRecord? base = old?.sourceId == sourceId
+          ? old
+          : null;
+      next[key] = RemoteAudiobookRevisionRecord(
+        sourceId: sourceId,
+        revision: base?.revision,
+        localRevision: base?.localRevision,
+        conflictRevision: conflictRevision,
+        keepLocal:
+            base != null &&
+            base.keepLocal &&
+            base.conflictRevision == conflictRevision,
+      );
+    });
+  }
+
+  /// 书架「保留本机这份」：本机身份键 [key] 记着冲突时，标记下一轮 sweep 推本机这份。
+  /// 没有冲突（sweep 之后已经解开）时什么都不做，返回 false。
+  Future<bool> keepLocalForConflict(String key) async {
+    bool marked = false;
+    await _rewrite(_db, (Map<String, RemoteAudiobookRevisionRecord> next) {
+      final RemoteAudiobookRevisionRecord? old = next[key];
+      if (old == null || old.conflictRevision == null) return;
+      next[key] = RemoteAudiobookRevisionRecord(
+        sourceId: old.sourceId,
+        revision: old.revision,
+        localRevision: old.localRevision,
+        conflictRevision: old.conflictRevision,
+        keepLocal: true,
+      );
+      marked = true;
+    });
+    return marked;
+  }
+
   /// 删掉本机身份键 [key] 的下载版本记录。
   Future<void> forgetRevision(String key) => _rewrite(
     _db,
@@ -120,31 +173,27 @@ Future<String> remoteAudiobookRevisionSource(
 String remoteAudiobookRevisionSourceId(String librarySourceId, String? host) =>
     '$librarySourceId|${host ?? ''}';
 
-/// 本机这本有声书此刻的内容版本（`audiobookContentState` 的 revision）。[rows] 是它的
-/// 身份行；查无此书（或身份没有配对字幕行）返回 null。
-Future<String?> localAudiobookContentRevisionOfRows(
-  AudiobookIdentityRows? rows,
-) async {
-  final SrtBookRow? srt = rows?.srtBook;
-  if (rows == null || srt == null) return null;
-  return (await audiobookContentState(
-    audiobook: rows.audiobooksRow,
-    srtBook: srt,
-  )).revision;
-}
-
-/// 同 [localAudiobookContentRevisionOfRows]，按记录键（[remoteAudiobookRevisionKeyForBook]
-/// / [remoteAudiobookRevisionKeyForSrt]）找本机的行。
-Future<String?> localAudiobookContentRevision(
+/// 本机这本有声书此刻的内容状态（`audiobookContentState`：版本 + 指纹），按记录键
+/// （[remoteAudiobookRevisionKeyForBook] / [remoteAudiobookRevisionKeyForSrt]）找本机的
+/// 行；查无此书（或身份没有配对字幕行）返回 null。
+Future<AudiobookContentState?> localAudiobookContent(
   FushiDatabase db,
   String key,
 ) async {
   final String? identity = remoteAudiobookWireIdentityOfKey(key);
   if (identity == null) return null;
-  return localAudiobookContentRevisionOfRows(
-    await loadAudiobookIdentityRowsByWireIdentity(db, identity),
-  );
+  final AudiobookIdentityRows? rows =
+      await loadAudiobookIdentityRowsByWireIdentity(db, identity);
+  final SrtBookRow? srt = rows?.srtBook;
+  if (rows == null || srt == null) return null;
+  return audiobookContentState(audiobook: rows.audiobooksRow, srtBook: srt);
 }
+
+/// [localAudiobookContent] 的版本那一半。
+Future<String?> localAudiobookContentRevision(
+  FushiDatabase db,
+  String key,
+) async => (await localAudiobookContent(db, key))?.revision;
 
 /// 一次**整包**有声书下载导入成功后，记下这一刻的对齐点：本机拿到的是 host 哪一版
 /// 内容，以及导入后本机这份的内容版本。
@@ -214,7 +263,38 @@ Future<void> recordRemoteAudiobookPush({
   }
 }
 
-/// sweep 判定「没有可用的对齐记录」时，把两端此刻的版本记成对齐点（不传输）。
+/// sweep 判出冲突（`RemoteAudiobookUpdate.conflict`）时记下：host 此刻是
+/// [hostRevision] 这一版。记账方式同 [_recordAlignment]（按 host 规范键）。
+Future<void> recordRemoteAudiobookConflict({
+  required FushiDatabase db,
+  required RemoteBookClient client,
+  required String key,
+  required String hostRevision,
+}) async {
+  final RemoteAudiobookRevisionStore store = RemoteAudiobookRevisionStore(db);
+  final String librarySourceId = client.remoteLibrarySourceId;
+  final String? host = await remoteBookSourceHost(db, client);
+  if (host == null) {
+    await store.recordConflict(
+      null,
+      key: key,
+      librarySourceId: librarySourceId,
+      conflictRevision: hostRevision,
+    );
+    return;
+  }
+  await SyncRepository(db).updateHostKeyedState<void>(
+    host,
+    (HostKeyedScope scope) => store.recordConflict(
+      scope,
+      key: key,
+      librarySourceId: librarySourceId,
+      conflictRevision: hostRevision,
+    ),
+  );
+}
+
+/// sweep 判定两端是同一份（或无从比较）时，把两端此刻的版本记成对齐点（不传输）。
 Future<void> recordRemoteAudiobookAdopted({
   required FushiDatabase db,
   required RemoteBookClient client,

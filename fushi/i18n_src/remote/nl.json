@@ -2,6 +2,7 @@
   "remote_audio_source": "Externe audio",
   "remote_book_audiobook_download": "Luisterboek downloaden van peer",
   "remote_book_audiobook_download_failed": "Kon het luisterboek voor dit boek niet downloaden",
+  "remote_book_audiobook_keep_local": "Versie van dit apparaat behouden",
   "remote_book_audiobook_redownload": "Luisterboek opnieuw downloaden van peer",
   "remote_book_audiobook_redownloaded": "Luisterboek opnieuw gedownload van peer",
   "remote_book_audiobook_update_available": "Update op peer",

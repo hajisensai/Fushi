@@ -239,7 +239,7 @@
   "interconnect_unpair_forget_dictionaries": "Dimentica anche le sue impostazioni dei dizionari",
   "interconnect_unpair_forget_dictionaries_desc": "Rimuove da questo dispositivo l'ordine e lo stato attivo/disattivo dei dizionari di $name. Conservali per ripristinare tutto se lo accoppi di nuovo.",
   "interconnect_upload_audiobook_files": "Carica file audiolibri",
-  "interconnect_upload_audiobook_files_hint": "Sincronizza l'audio e i pacchetti di sottotitoli degli audiolibri di questo dispositivo sul peer interconnect (grandi).",
+  "interconnect_upload_audiobook_files_hint": "Sincronizza in entrambe le direzioni l'audio e i sottotitoli degli audiolibri con il peer interconnect: invia gli audiolibri nuovi o modificati di questo dispositivo e scarica le modifiche per i libri già presenti (grandi). Attivalo su ogni dispositivo.",
   "interconnect_upload_content": "Carica file dei libri",
   "interconnect_upload_content_hint": "Sincronizza i libri e i contenuti di lettura di questo dispositivo sul peer interconnect.",
   "interconnect_upload_manga_content": "Carica file manga",

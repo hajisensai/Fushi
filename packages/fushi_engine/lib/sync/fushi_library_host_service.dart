@@ -73,6 +73,12 @@ const String kBookDisplayTitleAtHeader = 'X-Fushi-Book-Display-Title-At';
 /// 着」处理（与删除确认候选的 null 语义一致）。
 const String kPeerPushPresentSinceHeader = 'X-Fushi-Present-Since';
 
+/// 资产包 `PUT`（目前是 `/api/library/audiobooks/<identity>`）成功后的**响应头**：host
+/// 导入后这一项的内容版本（与清单的 [RemoteAudiobookInfo.contentRevision] 同值，ASCII）。
+/// 推送方据此当场记下「两端对齐」，不必推完再拉一次清单（BUG-6282）。新 header，无改名前
+/// 旧名；旧 host 不回 = null，推送方退回读清单。
+const String kAssetContentRevisionHeader = 'X-Fushi-Content-Revision';
+
 // ── 视频 / 字幕 push 的元数据 header ─────────────────────────────────────────
 
 /// `PUT /api/library/videos/<id>` 的视频标题（`Uri.encodeComponent` 编码）。
@@ -303,6 +309,7 @@ class RemoteAudiobookInfo {
     this.importedAt,
     this.hasAudio,
     this.contentRevision,
+    this.contentFingerprint,
     this.locked = false,
   });
 
@@ -353,6 +360,13 @@ class RemoteAudiobookInfo {
   /// null = 旧 host 不下发（未知，消费方不得据此提示更新）。
   final String? contentRevision;
 
+  /// host 上这本有声书的**内容指纹**（`audiobookContentState` 的 `fingerprint`）：只由
+  /// 文件大小组成，两台设备上同一份内容算出同一个值；[contentRevision] 含 host 自己的
+  /// 路径与修改时刻，只能跟 host 自己上一次的值比。client 在两端没有对齐记录时拿它与
+  /// 本机的指纹比，分辨「本来就一样」与「早已分叉」（BUG-6282）。
+  /// null = 旧 host 不下发（未知）。
+  final String? contentFingerprint;
+
   /// 传输/URL 身份键：srt-backed=bookKey；纯 SRT（bookKey 空）=uid。
   String get identity => bookKey.isNotEmpty ? bookKey : (uid ?? '');
 
@@ -370,6 +384,7 @@ class RemoteAudiobookInfo {
     if (importedAt != null) 'importedAt': importedAt,
     if (hasAudio != null) 'hasAudio': hasAudio,
     if (contentRevision != null) 'contentRevision': contentRevision,
+    if (contentFingerprint != null) 'contentFingerprint': contentFingerprint,
     if (locked) 'locked': true,
   };
 
@@ -393,6 +408,11 @@ class RemoteAudiobookInfo {
             (json['contentRevision'] is String &&
                 (json['contentRevision']! as String).isNotEmpty)
             ? json['contentRevision']! as String
+            : null,
+        contentFingerprint:
+            (json['contentFingerprint'] is String &&
+                (json['contentFingerprint']! as String).isNotEmpty)
+            ? json['contentFingerprint']! as String
             : null,
         locked: json['locked'] == true,
       );

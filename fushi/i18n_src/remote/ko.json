@@ -2,6 +2,7 @@
   "remote_audio_source": "원격 오디오",
   "remote_book_audiobook_download": "피어에서 오디오북 다운로드",
   "remote_book_audiobook_download_failed": "이 책의 오디오북을 다운로드할 수 없습니다",
+  "remote_book_audiobook_keep_local": "이 기기의 버전 유지",
   "remote_book_audiobook_redownload": "상대 기기에서 오디오북 다시 다운로드",
   "remote_book_audiobook_redownloaded": "상대 기기에서 오디오북을 다시 다운로드했습니다",
   "remote_book_audiobook_update_available": "상대 기기에 업데이트 있음",

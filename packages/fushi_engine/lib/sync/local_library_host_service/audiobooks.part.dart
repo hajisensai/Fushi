@@ -65,6 +65,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
           title: srt.title,
           hasAudio: content.hasAudio,
           contentRevision: content.revision,
+          contentFingerprint: content.fingerprint,
           positionMs: positions[identity]?.positionMs ?? 0,
           positionUpdatedAtMs: positions[identity]?.updatedAtMs ?? 0,
           delayMs: delays[identity]?.delayMs ?? 0,

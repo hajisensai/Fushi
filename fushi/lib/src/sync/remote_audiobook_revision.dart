@@ -7,6 +7,10 @@
 ///   没改过时自动推（BUG-6282）；
 /// - 两边都改过 = 冲突，两边都不动，交用户。判定只在 [decideRemoteAudiobookUpdate]。
 ///
+/// 冲突本身也记在同一条记录里（[RemoteAudiobookRevisionRecord.conflictRevision]）：书架
+/// 据此给出「保留本机这份」，用户选了（[RemoteAudiobookRevisionRecord.keepLocal]）下一轮
+/// sweep 就推本机这份；「用对端那份」就是书架原有的「下载更新」。
+///
 /// 存在一个设备本地偏好（[kInterconnectAudiobookRevisionsPrefKey]，JSON）里：互联
 /// 下载没有落库的下载记录（`InterconnectDownloadManager` 的任务只在内存里），而加列
 /// 是跨端 schema 迁移。键是本机身份：EPUB 有声书按本机 bookKey，纯字幕书按 uid
@@ -26,36 +30,69 @@ const String kInterconnectAudiobookRevisionsPrefKey =
 /// 不可互比，只与本机下一次算的值比）。
 ///
 /// [localRevision] 为 null 是这项功能之前写下的旧记录（只记了下载时 host 的版本）。
+/// [revision] 为 null 是「从没对齐过、只记着冲突」的记录（两端各有一份、指纹不同，
+/// 见 [decideRemoteAudiobookUpdate]）。两者至少有一个。
 class RemoteAudiobookRevisionRecord {
   const RemoteAudiobookRevisionRecord({
     required this.sourceId,
     required this.revision,
     this.localRevision,
-  });
+    this.conflictRevision,
+    this.keepLocal = false,
+  }) : assert(revision != null || conflictRevision != null);
 
   final String sourceId;
-  final String revision;
+
+  /// 上一次对齐时 host 的内容版本；从没对齐过为 null。
+  final String? revision;
+
+  /// 上一次对齐时本机的内容版本（与 [revision] 同一刻）。
   final String? localRevision;
+
+  /// sweep 判出冲突时 host 的内容版本；没有冲突为 null。只在 host 仍是这一版时有效：
+  /// host 之后又变了，冲突要重新判。
+  final String? conflictRevision;
+
+  /// 用户在书架上对这次冲突选了「保留本机这份」：下一轮 sweep 推本机这份。只对
+  /// [conflictRevision] 那一版 host 内容有效。
+  final bool keepLocal;
+
+  /// 换来源（配对账本把 host 旧键并进规范键时），其余字段原样保留。
+  RemoteAudiobookRevisionRecord withSource(String source) =>
+      RemoteAudiobookRevisionRecord(
+        sourceId: source,
+        revision: revision,
+        localRevision: localRevision,
+        conflictRevision: conflictRevision,
+        keepLocal: keepLocal,
+      );
 
   Map<String, Object?> toJson() => <String, Object?>{
     'source': sourceId,
-    'rev': revision,
+    if (revision != null) 'rev': revision,
     if (localRevision != null) 'local': localRevision,
+    if (conflictRevision != null) 'conflict': conflictRevision,
+    if (keepLocal) 'keepLocal': true,
   };
 
   static RemoteAudiobookRevisionRecord? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final Object? source = raw['source'];
-    final Object? rev = raw['rev'];
-    if (source is! String || rev is! String) return null;
-    if (source.isEmpty || rev.isEmpty) return null;
-    final Object? local = raw['local'];
+    if (source is! String || source.isEmpty) return null;
+    final String? rev = _nonEmptyString(raw['rev']);
+    final String? conflict = _nonEmptyString(raw['conflict']);
+    if (rev == null && conflict == null) return null;
     return RemoteAudiobookRevisionRecord(
       sourceId: source,
       revision: rev,
-      localRevision: local is String && local.isNotEmpty ? local : null,
+      localRevision: _nonEmptyString(raw['local']),
+      conflictRevision: conflict,
+      keepLocal: conflict != null && raw['keepLocal'] == true,
     );
   }
+
+  static String? _nonEmptyString(Object? value) =>
+      value is String && value.isNotEmpty ? value : null;
 }
 
 /// EPUB 有声书（本机 bookKey）的记录键。
@@ -110,7 +147,8 @@ String encodeRemoteAudiobookRevisions(
 
 /// host 上的内容是否比上一次对齐时新：只有「本机记过、来源相同、host 报了版本、
 /// 两者不同」才算。没记过（这项功能之前下的书、本机自己导入的书）、换了来源、
-/// 旧 host 不报版本，一律不提示——不知道就不说。
+/// 旧 host 不报版本，一律不提示——不知道就不说。只记着冲突、从没对齐过的记录
+/// （[RemoteAudiobookRevisionRecord.revision] 为 null）算有更新：对端那份确实与本机不同。
 bool remoteAudiobookUpdateAvailable({
   required RemoteAudiobookRevisionRecord? stored,
   required String sourceId,
@@ -121,6 +159,35 @@ bool remoteAudiobookUpdateAvailable({
     remoteRevision.isNotEmpty &&
     stored.sourceId == sourceId &&
     stored.revision != remoteRevision;
+
+/// 书架上的这本有声书此刻是否处在 sweep 判出的冲突里（两端都改过、或早已分叉）：
+/// 记录来自当前对端、记着冲突，且 host 仍是判出冲突时那一版。
+bool remoteAudiobookInConflict({
+  required RemoteAudiobookRevisionRecord? stored,
+  required String sourceId,
+  required String? remoteRevision,
+}) =>
+    stored != null &&
+    stored.sourceId == sourceId &&
+    stored.conflictRevision != null &&
+    stored.conflictRevision == remoteRevision;
+
+/// 书架上哪些本机 EPUB 有声书处在冲突里（[remoteAudiobookInConflict]），返回记录键集合。
+/// 参数同 [remoteAudiobookUpdateKeys]；纯字幕书不进自动 sweep，也就不会有冲突。
+Set<String> remoteAudiobookConflictKeys({
+  required Map<String, String> bookRefetch,
+  required Map<String, String> remoteRevisions,
+  required Map<String, RemoteAudiobookRevisionRecord> stored,
+  required String sourceId,
+}) => <String>{
+  for (final MapEntry<String, String> e in bookRefetch.entries)
+    if (remoteAudiobookInConflict(
+      stored: stored[remoteAudiobookRevisionKeyForBook(e.key)],
+      sourceId: sourceId,
+      remoteRevision: remoteRevisions[e.value],
+    ))
+      remoteAudiobookRevisionKeyForBook(e.key),
+};
 
 /// 书架上哪些本机有声书该提示「对端有更新」，返回记录键集合。
 ///
@@ -159,8 +226,8 @@ enum RemoteAudiobookUpdate {
   /// 两端都没变，或无从判断（旧 host 不报版本）：不动。
   none,
 
-  /// 没有可用的对齐记录：把两端此刻的版本记成对齐点，不传输。这一刻之前两端是否
-  /// 一致无从得知，之后哪一端再改，另一端就跟上。
+  /// 把两端此刻的版本记成对齐点，不传输：两端本来就是同一份内容（指纹相同），或没有
+  /// 对齐记录又无从比较（旧 host 不报指纹）。之后哪一端再改，另一端就跟上。
   adopt,
 
   /// 只有本机改过：把本机这份推给 host。
@@ -169,43 +236,83 @@ enum RemoteAudiobookUpdate {
   /// 只有 host 改过：拉 host 那份覆盖本机。
   pull,
 
-  /// 两端都改过：都不动，报给用户。
+  /// 两端都改过，或从没对齐过而内容不同：都不动，记下冲突，交用户在书架上选。
   conflict,
 }
 
 /// 一本两端都有音频的有声书在这一轮同步里该推、该拉还是不动——**唯一判定处**。
 ///
-/// [stored]：这本书的对齐记录；[sourceId]：当前对端（来源种类 + host 键）；
-/// [localRevision]：本机此刻的内容版本；[remoteRevision]：host 清单此刻报的版本
-/// （旧 host 不报 = null）。
+/// [stored]：这本书的记录；[sourceId]：当前对端（来源种类 + host 键）；
+/// [localRevision] / [remoteRevision]：本机 / host 此刻的内容版本（旧 host 不报 =
+/// null）；[localFingerprint] / [remoteFingerprint]：两端此刻的内容指纹（跨设备可比，
+/// 旧 host 不报 = null = 无从比较）。
 ///
-/// 记录来自别的对端、或根本没有：[RemoteAudiobookUpdate.adopt]。旧记录（只有下载时
-/// host 的版本）：host 没变就补记本机版本（adopt），host 变了保持原样让书架继续提示
-/// 「有更新」（本机那一侧改没改过无从得知，不自动覆盖任何一边）。
+/// - 用户对 host 当前这一版选过「保留本机这份」：推。
+/// - 没有来自当前对端的对齐点（没记录、别的对端的、只记着冲突）：指纹相同或无从比较
+///   → adopt；指纹不同 → 两端早已分叉，冲突。
+/// - 旧记录（只有下载时 host 的版本）：指纹相同 → adopt；指纹不同 → host 没变说明是
+///   本机改的，推，host 变了就是冲突；无从比较 → host 没变就补记（adopt），变了保持
+///   原样让书架继续提示「有更新」。
+/// - 完整记录：只有本机变 → 推；只有 host 变 → 拉；都变 → 指纹相同就 adopt（两端改成
+///   了同一份），否则冲突；都没变 → 不动（还挂着冲突的话 adopt，清掉它）。
+///
+/// 指纹只在「版本说不清」时用：只有一端变了时版本已经说清，指纹只由大小组成，同大小的
+/// 改动会被它看漏。
 RemoteAudiobookUpdate decideRemoteAudiobookUpdate({
   required RemoteAudiobookRevisionRecord? stored,
   required String sourceId,
   required String localRevision,
   required String? remoteRevision,
+  String? localFingerprint,
+  String? remoteFingerprint,
 }) {
   if (remoteRevision == null || remoteRevision.isEmpty) {
     return RemoteAudiobookUpdate.none;
   }
-  if (stored == null || stored.sourceId != sourceId) {
-    return RemoteAudiobookUpdate.adopt;
+  final RemoteAudiobookRevisionRecord? own =
+      stored != null && stored.sourceId == sourceId ? stored : null;
+  if (own != null && own.keepLocal && own.conflictRevision == remoteRevision) {
+    return RemoteAudiobookUpdate.push;
   }
-  final bool remoteChanged = stored.revision != remoteRevision;
-  final String? storedLocal = stored.localRevision;
-  if (storedLocal == null) {
-    return remoteChanged
-        ? RemoteAudiobookUpdate.none
+  final bool? sameContent =
+      localFingerprint == null ||
+          localFingerprint.isEmpty ||
+          remoteFingerprint == null ||
+          remoteFingerprint.isEmpty
+      ? null
+      : localFingerprint == remoteFingerprint;
+  final String? alignedRemote = own?.revision;
+  if (own == null || alignedRemote == null) {
+    return sameContent == false
+        ? RemoteAudiobookUpdate.conflict
         : RemoteAudiobookUpdate.adopt;
   }
-  final bool localChanged = storedLocal != localRevision;
+  final bool remoteChanged = alignedRemote != remoteRevision;
+  final String? alignedLocal = own.localRevision;
+  if (alignedLocal == null) {
+    return switch (sameContent) {
+      true => RemoteAudiobookUpdate.adopt,
+      false =>
+        remoteChanged
+            ? RemoteAudiobookUpdate.conflict
+            : RemoteAudiobookUpdate.push,
+      null =>
+        remoteChanged
+            ? RemoteAudiobookUpdate.none
+            : RemoteAudiobookUpdate.adopt,
+    };
+  }
+  final bool localChanged = alignedLocal != localRevision;
   return switch ((localChanged, remoteChanged)) {
-    (false, false) => RemoteAudiobookUpdate.none,
+    (false, false) =>
+      own.conflictRevision == null
+          ? RemoteAudiobookUpdate.none
+          : RemoteAudiobookUpdate.adopt,
     (true, false) => RemoteAudiobookUpdate.push,
     (false, true) => RemoteAudiobookUpdate.pull,
-    (true, true) => RemoteAudiobookUpdate.conflict,
+    (true, true) =>
+      sameContent == true
+          ? RemoteAudiobookUpdate.adopt
+          : RemoteAudiobookUpdate.conflict,
   };
 }

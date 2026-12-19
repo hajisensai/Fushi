@@ -294,8 +294,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     int index = 0;
 
     // ── Push：本端独有或只有本端改过 → 打包并上传 ───────────────────────────
-    // 推成功的书：键 → 打包前本机的内容版本。推完统一再问一次 host 清单记对齐点。
-    final Map<String, String?> pushedLocalRevisions = <String, String?>{};
+    // 每推成功一本当场记对齐点：本轮之后被取消 / 中断，已推的那几本不会下一轮再推一次。
     for (final ({String key, SrtBookRow? srt}) item in toPush) {
       final String key = item.key;
       // 安全检查点：上一项已完整落地，这一项还没开始。
@@ -327,7 +326,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           srtBookUid: srt.uid,
           outputFile: tmp,
         );
-        await backend.putRemoteAudiobook(
+        final String? hostRevision = await backend.putRemoteAudiobook(
           key,
           tmp,
           presentSinceAt: srt.localAddedAt,
@@ -340,8 +339,16 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
             fileBytes: b,
           ),
         );
-        pushedLocalRevisions[key] = localRevision;
         report.audiobooksExported++;
+        await recordRemoteAudiobookPush(
+          db: _db,
+          client: backend,
+          key: remoteAudiobookRevisionKeyForBook(key),
+          hostRevision:
+              hostRevision ??
+              await _hostAudiobookRevisionAfterPush(report, backend, key),
+          localRevision: localRevision,
+        );
       } catch (e) {
         _noteDimensionError(report, 'live push audiobook "$key"', e);
       } finally {
@@ -349,7 +356,6 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
       }
       index++;
     }
-    await _recordAudiobookPushes(report, backend, pushedLocalRevisions);
 
     // ── Pull A（场景B）：远端有、本端有书但缺音频，或只有远端改过 → 下载并解包落盘 ──
     //
@@ -368,6 +374,15 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
         // 安全检查点：上一项已完整落地，这一项还没开始。
         _checkpoint();
         if (tasks != null && tasks.isBookDownloadRunning(key)) {
+          index++;
+          continue;
+        }
+        // 正装在播放器里的书这一轮不拉（[SyncAudiobookPlayback]）：解包要覆盖 / 删掉它
+        // 正开着的文件。对齐记录不动，下一轮判定照旧是「拉」，那时再拉。
+        if (audiobookPlayback?.holdsAudiobook(key) ?? false) {
+          debugPrint(
+            '[SyncOrchestrator] audiobook "$key" is in the player; pull deferred',
+          );
           index++;
           continue;
         }
@@ -455,9 +470,10 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
   }
 
   /// 两端都有音频的书（[bothHaveAudio]，wire 身份 = bookKey）这一轮各该推、该拉还是
-  /// 不动：按对齐记录（`interconnect_audiobook_revisions`）与两端此刻的内容版本，交
-  /// [decideRemoteAudiobookUpdate] 判。没有对齐记录的当场记下（不传输）；冲突记进
-  /// 报告。旧 host 不报内容版本 → 什么都不判（与这项功能之前一样）。
+  /// 不动：按对齐记录（`interconnect_audiobook_revisions`）、两端此刻的内容版本与指纹，
+  /// 交 [decideRemoteAudiobookUpdate] 判。该对齐的当场记下（不传输）；冲突记进记录（书架
+  /// 据此给出「保留本机这份」），**新**冲突另报一句，已报过的同一冲突不每轮再报。旧 host
+  /// 不报内容版本 → 什么都不判（与这项功能之前一样）。
   Future<_AudiobookUpdatePlan> _planAudiobookUpdates(
     SyncRunReport report,
     InterconnectSyncBackend backend, {
@@ -466,13 +482,14 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
   }) async {
     final List<String> push = <String>[];
     final List<String> pull = <String>[];
-    final Map<String, String> remoteRevisions = <String, String>{
-      for (final RemoteAudiobookInfo r in remoteAudiobooks)
-        if (r.bookKey.isNotEmpty && (r.contentRevision ?? '').isNotEmpty)
-          r.bookKey: r.contentRevision!,
-    };
+    final Map<String, RemoteAudiobookInfo> remoteByKey =
+        <String, RemoteAudiobookInfo>{
+          for (final RemoteAudiobookInfo r in remoteAudiobooks)
+            if (r.bookKey.isNotEmpty && (r.contentRevision ?? '').isNotEmpty)
+              r.bookKey: r,
+        };
     final Set<String> candidates = bothHaveAudio.intersection(
-      remoteRevisions.keys.toSet(),
+      remoteByKey.keys.toSet(),
     );
     if (candidates.isEmpty) {
       return const _AudiobookUpdatePlan(push: <String>[], pull: <String>[]);
@@ -483,17 +500,21 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     for (final String bookKey in candidates) {
       final String key = remoteAudiobookRevisionKeyForBook(bookKey);
       try {
-        final String? localRevision = await localAudiobookContentRevision(
+        final AudiobookContentState? local = await localAudiobookContent(
           _db,
           key,
         );
-        if (localRevision == null) continue;
-        final String remoteRevision = remoteRevisions[bookKey]!;
+        if (local == null) continue;
+        final RemoteAudiobookInfo remote = remoteByKey[bookKey]!;
+        final String remoteRevision = remote.contentRevision!;
+        final RemoteAudiobookRevisionRecord? record = stored[key];
         switch (decideRemoteAudiobookUpdate(
-          stored: stored[key],
+          stored: record,
           sourceId: sourceId,
-          localRevision: localRevision,
+          localRevision: local.revision,
           remoteRevision: remoteRevision,
+          localFingerprint: local.fingerprint,
+          remoteFingerprint: remote.contentFingerprint,
         )) {
           case RemoteAudiobookUpdate.none:
             break;
@@ -503,17 +524,29 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               client: backend,
               key: key,
               hostRevision: remoteRevision,
-              localRevision: localRevision,
+              localRevision: local.revision,
             );
           case RemoteAudiobookUpdate.push:
             push.add(bookKey);
           case RemoteAudiobookUpdate.pull:
             pull.add(bookKey);
           case RemoteAudiobookUpdate.conflict:
+            final bool known =
+                record?.sourceId == sourceId &&
+                record?.conflictRevision == remoteRevision;
+            if (known) break;
+            await recordRemoteAudiobookConflict(
+              db: _db,
+              client: backend,
+              key: key,
+              hostRevision: remoteRevision,
+            );
             report.errors.add(
-              'live audiobook "$bookKey": changed on this device and on the '
-              'peer since they last matched; kept both. Download the peer\'s '
-              'version from the shelf to use it here.',
+              'live audiobook "$bookKey": this device and the peer have '
+              'different versions and both changed since they last matched; '
+              'kept both. In the book\'s menu, choose "Download update" to use '
+              'the peer\'s version or "Keep this device\'s version" to send '
+              'yours.',
             );
         }
       } catch (e) {
@@ -523,35 +556,25 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     return _AudiobookUpdatePlan(push: push, pull: pull);
   }
 
-  /// 推送成功的书（键 → 打包前本机的内容版本）统一再问一次 host 清单，记下对齐点
-  /// （[recordRemoteAudiobookPush]）：host 落盘后按它自己的路径 / 修改时刻重算版本，
-  /// 本机算不出来。清单读失败 → 这几本的记录删掉（下一轮当成没有记录重新对齐，
-  /// 不会误判成「host 改过」把刚推上去的再拉回来）。
-  Future<void> _recordAudiobookPushes(
+  /// 旧 host 的 PUT 应答不带内容版本（[kAssetContentRevisionHeader]）：推完再读一次清单
+  /// 取 [bookKey] 此刻的版本，给 [recordRemoteAudiobookPush] 记对齐点（host 落盘后按它
+  /// 自己的路径 / 修改时刻重算，本机算不出来）。清单读失败 → null（记录删掉，下一轮当成
+  /// 没有记录重新对齐，不会误判成「host 改过」把刚推上去的再拉回来）。
+  Future<String?> _hostAudiobookRevisionAfterPush(
     SyncRunReport report,
     InterconnectSyncBackend backend,
-    Map<String, String?> pushedLocalRevisions,
+    String bookKey,
   ) async {
-    if (pushedLocalRevisions.isEmpty) return;
-    Map<String, String?> hostRevisions = const <String, String?>{};
     try {
-      hostRevisions = <String, String?>{
-        for (final RemoteAudiobookInfo r
-            in await backend.listRemoteAudiobooks())
-          if (r.bookKey.isNotEmpty) r.bookKey: r.contentRevision,
-      };
+      for (final RemoteAudiobookInfo r
+          in await backend.listRemoteAudiobooks()) {
+        if (r.bookKey == bookKey) return r.contentRevision;
+      }
+      return null;
     } catch (e) {
       _rethrowIfAbortsRound(e);
-      _noteDimensionError(report, 'live audiobook revisions after push', e);
-    }
-    for (final MapEntry<String, String?> e in pushedLocalRevisions.entries) {
-      await recordRemoteAudiobookPush(
-        db: _db,
-        client: backend,
-        key: remoteAudiobookRevisionKeyForBook(e.key),
-        hostRevision: hostRevisions[e.key],
-        localRevision: e.value,
-      );
+      _noteDimensionError(report, 'live audiobook revision after push', e);
+      return null;
     }
   }
 }
