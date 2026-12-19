@@ -173,6 +173,22 @@ abstract class SyncAssetStore {
   Future<void> deleteAsset(String id, {bool isFolder = false});
 }
 
+/// 可选能力：调用方已确认 [namespaceId] 下不存在名为 [name] 的文件时直接创建，跳过
+/// 后端内置的「先按名查再决定更新或新建」（例如 Google Drive 的 `_findFileId`）。
+///
+/// [SrsAssetLocationStore] 写不可变内容寻址媒体（`putNewFile`）与已删旧份的覆盖写
+/// （`putFile`）时命中此能力，每个文件少一次远端查询；未实现的后端回退
+/// [SyncAssetStore.putAsset]。
+abstract interface class SyncAssetCreateStore {
+  /// 在 [namespaceId] 下新建名为 [name] 的资产（调用方保证不重名）。
+  Future<void> createAsset(
+    String namespaceId,
+    String name,
+    File file, {
+    SyncTransferProgress? onProgress,
+  });
+}
+
 /// [SyncAssetStore] 的 JSON 资产取值入口：读原语 [SyncAssetStore.getJsonAsset]，把文档
 /// 交给 [parse]（经 [parseRemoteJson]：形状不符 → [FormatException]）。
 extension SyncAssetJson on SyncAssetStore {

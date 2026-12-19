@@ -41,7 +41,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 /// 向后兼容：[SyncObfuscator] 用 magic header 做混读判定，现有 Drive 明文（无魔数）
 /// 下载时原样落地仍可导入；新上传带魔数混淆，逐步重传即全部变混淆，无需一键全重传。
 class ObfuscatingSyncBackend extends SyncBackend
-    implements RemoteListingCapable {
+    implements RemoteListingCapable, SyncAssetCreateStore {
   /// [slotArea] 仅供测试注入：替代 [defaultTempRoot] 作为槽位所在目录（槽位认领 / 死槽位
   /// 清理照常在它下面进行），测试不碰真实的 app 缓存目录。
   ObfuscatingSyncBackend(this._inner, {Directory? slotArea})
@@ -512,6 +512,27 @@ class ObfuscatingSyncBackend extends SyncBackend
       (File tmp) =>
           _inner.putAsset(namespaceId, name, tmp, onProgress: onProgress),
     );
+  }
+
+  @override
+  Future<void> createAsset(
+    String namespaceId,
+    String name,
+    File file, {
+    SyncTransferProgress? onProgress,
+  }) async {
+    final SyncBackend inner = _inner;
+    await _withObfuscatedTemp(file, (File tmp) {
+      if (inner case final SyncAssetCreateStore creator) {
+        return creator.createAsset(
+          namespaceId,
+          name,
+          tmp,
+          onProgress: onProgress,
+        );
+      }
+      return inner.putAsset(namespaceId, name, tmp, onProgress: onProgress);
+    });
   }
 
   @override
