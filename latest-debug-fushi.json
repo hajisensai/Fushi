@@ -8,16 +8,6 @@
   "notes": "Automated desktop debug-channel build from develop @ 2a290b7. Push releases are always prerelease and never Latest.",
   "assets": [
     {
-      "name": "fushi-3.4.2-debug.38238-linux-x86_64.flatpak",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.38238-linux-x86_64.flatpak",
-      "releaseSequence": 38238,
-      "tag": "v3.4.2-debug.38238+ceb36e0",
-      "version": "3.4.2-debug.38238",
-      "size": 267265184,
-      "sha256": "32c7a3479567307f351815a19858e00ff7ca394c0bfaea94fb47c3534a1915d9",
-      "dbSchemaVersion": 187
-    },
-    {
       "name": "fushi-3.4.2-debug.38242-2a290b7-debug.apk",
       "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.38242-2a290b7-debug.apk",
       "releaseSequence": 38242,
@@ -35,6 +25,16 @@
       "version": "3.4.2-debug.38242",
       "size": 108889235,
       "sha256": "26ce91573282e6a9030f8b20acc4e5f310027f7a0d181ae84b90091060f22c8d",
+      "dbSchemaVersion": 187
+    },
+    {
+      "name": "fushi-3.4.2-debug.38242-linux-x86_64.flatpak",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.38242-linux-x86_64.flatpak",
+      "releaseSequence": 38242,
+      "tag": "v3.4.2-debug.38242+2a290b7",
+      "version": "3.4.2-debug.38242",
+      "size": 267294240,
+      "sha256": "f34e685520b88bba639e7f488932d22010956a48865becb0c5e5abf5845ebf5b",
       "dbSchemaVersion": 187
     },
     {
