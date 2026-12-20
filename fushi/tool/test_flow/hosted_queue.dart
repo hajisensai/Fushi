@@ -6,6 +6,9 @@ const kHostedStartedFile = '.hosted-tests-started';
 // A full merge gate needs proof of success, not just a started runner.
 const kGreenUnitOutputEnv = 'FUSHI_GATE_GREEN_UNIT_OUTPUT';
 const kGreenUnitFile = '.unit-already-green';
+// This separate stop signal never counts as a completed shard.
+const kMovedUnitFile = '.unit-pr-moved';
+const kMovedUnitReason = 'pull request moved to a different commit';
 const kGreenUnitReason = 'matching unit already passed on this commit';
 
 bool isGreenWatchUnit(String? outputDir, Map<String, String> env) =>

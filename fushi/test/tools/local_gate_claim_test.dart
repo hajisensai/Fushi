@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 import '../../tool/local_gate.dart';
 import '../../tool/test_flow/hosted_queue.dart';
 import '../../tool/test_flow/unit_status.dart';
+import '../helpers/real_until.dart';
 
 void main() {
   const String digest = '0123456789abcdef';
@@ -83,6 +84,53 @@ void main() {
       expect(q.greenElsewhere, isEmpty);
     },
   );
+
+  test('a confirmed head change stops both workers without credit', () async {
+    final dir = await Directory.systemTemp.createTemp('unit-moved-');
+    addTearDown(() => dir.delete(recursive: true));
+    final sha = 'a' * 40;
+    int checks = 0;
+    final changed = Completer<void>();
+    final head = UnitHeadCheck(sha, () async {
+      switch (++checks) {
+        case 1:
+          throw ProcessException('gh', const []);
+        case 2:
+          return null;
+        case 3:
+          return 'bad';
+        case 4:
+          return sha;
+        default:
+          changed.complete();
+          return 'b' * 40;
+      }
+    });
+    Future<void> worker(int index) async {
+      final unit = Directory('${dir.path}/$index')..createSync();
+      final greenSignal = File('${unit.path}/$kGreenUnitFile');
+      final movedSignal = File('${unit.path}/$kMovedUnitFile');
+      await whileAssisting(
+        interval: Duration.zero,
+        signal: greenSignal,
+        head: head,
+        started: () async {
+          expect(movedSignal.existsSync(), isFalse);
+          return false;
+        },
+        run: () async {
+          await changed.future;
+          await untilReal(movedSignal.existsSync, what: 'stale shard release');
+        },
+      );
+      expect(greenSignal.existsSync(), isFalse);
+      expect(movedSignal.existsSync(), isTrue);
+    }
+
+    await Future.wait([worker(0), worker(1)]);
+    expect(checks, 5);
+    expect(head.superseded, isTrue);
+  });
 
   group('hosted timing handoff before the first successful shard', () {
     const String repo = 'owner/name';
