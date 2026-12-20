@@ -322,38 +322,12 @@ class ResolvedDartTree {
     }
   }
 
-  /// Only read a prefix if the analyzer proves it ends with a complete
-  /// directive and no later directive keyword can exist. The substring
-  /// search is only a bound, never the source of import edges. Comments,
-  /// embedded semicolons and incomplete input may force the full parse.
+  // Reuse a retained AST. Otherwise parse the complete file and keep only
+  // its edges, so building the reverse graph does not retain every AST.
   Iterable<Directive> _readDirectives(String rel) {
     final CompilationUnit? known = _parsed[rel];
     if (known != null) return known.directives;
     final String source = text(rel);
-    int last = -1;
-    for (final String word in const <String>[
-      'import',
-      'export',
-      'part',
-      'library',
-    ]) {
-      final int at = source.lastIndexOf(word);
-      if (at > last) last = at;
-    }
-    if (last < 0) return const <Directive>[];
-    final int end = source.indexOf(';', last) + 1;
-    if (end > 0 && end < source.length) {
-      final ParseStringResult header = parseString(
-        content: source.substring(0, end),
-        throwIfDiagnostics: false,
-      );
-      if (header.errors.isEmpty &&
-          header.unit.declarations.isEmpty &&
-          header.unit.directives.isNotEmpty &&
-          header.unit.directives.last.end == end) {
-        return header.unit.directives;
-      }
-    }
     return parseString(
       content: source,
       throwIfDiagnostics: false,
