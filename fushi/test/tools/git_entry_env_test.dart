@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/git_bash.dart' show shExecutable;
+
 /// 本仓交给 git 去跑的脚本（post-checkout / post-merge 钩子、合并驱动）
 /// 起任何 Dart / Flutter 之前必须先清掉 git 导出的仓库局部变量（BUG-5537、
 /// BUG-5749）。
@@ -2253,7 +2255,7 @@ exit 0
       // chmod：各平台同一条路径（Windows 的 MSYS sh 凭 shebang 认可执行，chmod
       // 无害），也不用写平台判断——dist 调度按源码里的平台判断把整个文件钉到那个
       // 平台，POSIX 节点就再也跑不到它。
-      final ProcessResult chmod = Process.runSync('sh', <String>[
+      final ProcessResult chmod = Process.runSync(shExecutable, <String>[
         '-c',
         r'chmod +x "$@"',
         'sh',
@@ -2353,7 +2355,7 @@ exit 0
           );
       }
       Map<String, String> installHooks() {
-        final ProcessResult r = Process.runSync('sh', <String>[
+        final ProcessResult r = Process.runSync(shExecutable, <String>[
           'tool/git_hooks/install.sh',
         ], workingDirectory: main);
         expect(r.exitCode, 0, reason: '${r.stdout}${r.stderr}');
