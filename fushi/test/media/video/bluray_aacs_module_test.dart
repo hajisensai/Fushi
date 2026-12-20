@@ -8,6 +8,8 @@ import 'package:fushi/src/media/video/video_disc_menu.dart';
 import 'package:fushi_engine/media/video/bluray/aacs_configuration.dart';
 import 'package:path/path.dart' as p;
 
+import '../../sync/temp_dir_cleanup.dart';
+
 final class _RecordingModule implements BlurayAacsModule {
   final List<(Uint8List, Uint8List?)> calls = <(Uint8List, Uint8List?)>[];
 
@@ -37,7 +39,7 @@ void main() {
     }
   });
 
-  tearDown(() => disc.deleteSync(recursive: true));
+  tearDown(() => cleanupTempDir(disc));
 
   void protect() {
     Directory(p.join(disc.path, 'AACS')).createSync();

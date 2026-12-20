@@ -9,6 +9,7 @@ import 'package:fushi_engine/media/audiobook/audiobook_text_coverage.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:path/path.dart' as p;
 import '../../helpers/real_until.dart';
+import '../../sync/temp_dir_cleanup.dart';
 
 /// 可控的假转录端口：每个任务一个 Completer，测试决定何时完成/失败；取消时
 /// 按真实端口的契约抛 [AudiobookTranscribeCancelled]。
@@ -67,9 +68,7 @@ void main() {
     importResult = 'book-key';
   });
 
-  tearDown(() {
-    if (root.existsSync()) root.deleteSync(recursive: true);
-  });
+  tearDown(() => cleanupTempDir(root));
 
   List<Map<String, Object?>> stored() => <Map<String, Object?>>[
     for (final Object? raw

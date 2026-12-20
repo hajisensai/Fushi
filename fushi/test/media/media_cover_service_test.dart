@@ -32,6 +32,7 @@ import 'package:path/path.dart' as p;
 import 'package:transparent_image/transparent_image.dart';
 
 import '../helpers/test_platform_services.dart';
+import '../sync/temp_dir_cleanup.dart';
 
 /// 把 [provider] 真实解码进 ImageCache（等待首帧完成），模拟卡片渲染过一次。
 Future<void> resolveIntoCache(ImageProvider provider) async {
@@ -138,11 +139,9 @@ void main() {
     PaintingBinding.instance.imageCache.clear();
   });
 
-  tearDown(() {
+  tearDown(() async {
     PaintingBinding.instance.imageCache.clear();
-    if (tempDir.existsSync()) {
-      tempDir.deleteSync(recursive: true);
-    }
+    await cleanupTempDir(tempDir);
   });
 
   group('applyCoverFile / applyCoverBytes 统一落盘收口（审计 §1-A）', () {

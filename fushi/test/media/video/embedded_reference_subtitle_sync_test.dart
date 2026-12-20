@@ -8,6 +8,8 @@ import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_alignment_backup.dart';
 
+import '../../sync/temp_dir_cleanup.dart';
+
 /// 一集里的开口时刻（间隔 1.5–6 秒）。
 List<double> _speech(int seed) {
   final math.Random r = math.Random(seed);
@@ -58,9 +60,9 @@ void main() {
     enginePaths = FixedEnginePaths(documents: tmp, support: tmp, temp: tmp);
   });
 
-  tearDown(() {
+  tearDown(() async {
     enginePaths = saved;
-    tmp.deleteSync(recursive: true);
+    await cleanupTempDir(tmp);
   });
 
   test('自动路径：证据足够就写对齐结果，并能用结果反查到原稿', () async {

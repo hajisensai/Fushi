@@ -12,6 +12,8 @@ import 'package:fushi_engine/ocr/ocr_types.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
+import '../sync/temp_dir_cleanup.dart';
+
 /// 每页一个居中文字块的 fake 检测器，记录检测过的页尺寸。
 class _FakeDetector implements OcrDetector {
   final List<String> detectedSizes = <String>[];
@@ -155,7 +157,7 @@ void main() {
   group('enumerateMangaPages', () {
     test('递归下钻、白名单扩展名、排除产物目录、自然序', () {
       final Directory root = Directory.systemTemp.createTempSync('manga_enum_');
-      addTearDown(() => root.deleteSync(recursive: true));
+      addTearDown(() => cleanupTempDir(root));
       _writePng(p.join(root.path, 'p10.png'), 10, 10);
       _writePng(p.join(root.path, 'p2.png'), 10, 10);
       _writePng(p.join(root.path, 'extra', 'p1.png'), 10, 10);
@@ -194,7 +196,7 @@ void main() {
       final Directory root = Directory.systemTemp.createTempSync(
         'manga_enum_deep_',
       );
-      addTearDown(() => root.deleteSync(recursive: true));
+      addTearDown(() => cleanupTempDir(root));
       // 恰好在上限层：收。
       final List<String> atLimit = <String>[
         root.path,
@@ -223,7 +225,7 @@ void main() {
       final Directory root = Directory.systemTemp.createTempSync(
         'manga_enum_junk_',
       );
-      addTearDown(() => root.deleteSync(recursive: true));
+      addTearDown(() => cleanupTempDir(root));
       _writePng(p.join(root.path, '001.png'), 10, 10);
       _writePng(p.join(root.path, 'ch2', '002.png'), 10, 10);
       _writePng(
@@ -260,11 +262,7 @@ void main() {
       _writePng(p.join(root.path, 'p3.png'), 60, 80);
     });
 
-    tearDown(() {
-      if (root.existsSync()) {
-        root.deleteSync(recursive: true);
-      }
-    });
+    tearDown(() => cleanupTempDir(root));
 
     test('解码时烘焙 EXIF 方向，OCR 坐标与浏览器显示坐标一致', () async {
       final img.Image encoded = img.Image(width: 40, height: 80)
@@ -398,7 +396,7 @@ void main() {
       final Directory book = Directory.systemTemp.createTempSync(
         'manga_job_identity_',
       );
-      addTearDown(() => book.deleteSync(recursive: true));
+      addTearDown(() => cleanupTempDir(book));
       _writePng(p.join(book.path, 'images', '000_extra.png'), 30, 80);
       _writePng(p.join(book.path, 'images', 'p1.png'), 40, 80);
       _writePng(p.join(book.path, 'images', 'p2.png'), 50, 80);
@@ -441,7 +439,7 @@ void main() {
       final Directory fromStart = Directory.systemTemp.createTempSync(
         'manga_job_start0_',
       );
-      addTearDown(() => fromStart.deleteSync(recursive: true));
+      addTearDown(() => cleanupTempDir(fromStart));
       _writePng(p.join(fromStart.path, 'p1.png'), 40, 80);
       _writePng(p.join(fromStart.path, 'p2.png'), 50, 80);
       _writePng(p.join(fromStart.path, 'p3.png'), 60, 80);
@@ -584,7 +582,7 @@ void main() {
 
     test('含 .bmp 页：整卷 OCR 真实解码、不再静默跳过（BUG-1121）', () async {
       final Directory mixed = Directory.systemTemp.createTempSync('manga_bmp_');
-      addTearDown(() => mixed.deleteSync(recursive: true));
+      addTearDown(() => cleanupTempDir(mixed));
       _writePng(p.join(mixed.path, 'p1.png'), 40, 80);
       _writeBmp(p.join(mixed.path, 'p2.bmp'), 50, 80);
 
@@ -614,7 +612,7 @@ void main() {
       final Directory empty = Directory.systemTemp.createTempSync(
         'manga_empty_',
       );
-      addTearDown(() => empty.deleteSync(recursive: true));
+      addTearDown(() => cleanupTempDir(empty));
       await expectLater(
         runMangaOcrFolderJob(
           imageDirPath: empty.path,
@@ -821,7 +819,7 @@ void main() {
       final Directory root = Directory.systemTemp.createTempSync(
         'manga_relayout_',
       );
-      addTearDown(() => root.deleteSync(recursive: true));
+      addTearDown(() => cleanupTempDir(root));
       _writePng(p.join(root.path, 'p1.png'), 40, 80);
       _writePng(p.join(root.path, 'p2.png'), 50, 80);
       const String suffix = '-36f475259340';

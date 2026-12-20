@@ -7,6 +7,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
 import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+import '../sync/temp_dir_cleanup.dart';
 
 /// v167：`favorite_sentences.color_updated_at_us`——收藏句颜色的 LWW 时钟
 /// （BUG-5081）。纯加列：存量行原样、新列 NULL（= 没改过色）；重跑幂等。
@@ -20,9 +21,7 @@ void main() {
     createV182File(path);
   });
 
-  tearDown(() {
-    tmp.deleteSync(recursive: true);
-  });
+  tearDown(() => cleanupTempDir(tmp));
 
   List<String> columns(sqlite.Database raw) => <String>[
     for (final sqlite.Row r in raw.select(
