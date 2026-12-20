@@ -1,12 +1,43 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T16:39:48Z",
+ "generatedAt": "2026-12-20T17:07:23Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "f19e9ea4e70a00b9b0ae21b7fe78f83b676079bb",
   "seq": 38337
  },
  "builds": [
+  {
+   "seq": 38337,
+   "version": "3.4.2",
+   "sha": "f19e9ea4e70a00b9b0ae21b7fe78f83b676079bb",
+   "unknown": false,
+   "publishedAt": "2026-12-20T17:07:06Z",
+   "testflight": false,
+   "baseSeq": 38332,
+   "prs": [
+    5448
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471729"
+    },
+    "macos": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471729"
+    },
+    "ios": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471729"
+    }
+   }
+  },
   {
    "seq": 38332,
    "version": "3.4.2",
@@ -91,7 +122,8 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50607719737"
     },
     "windows": {
      "state": "ok"
@@ -105,33 +137,7 @@
    }
   }
  ],
- "pending": {
-  "headSha": "f19e9ea4e70a00b9b0ae21b7fe78f83b676079bb",
-  "headSeq": 38337,
-  "prs": [
-   5448
-  ],
-  "direct": [],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471593"
-   },
-   "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471729"
-   },
-   "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471729"
-   },
-   "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471729"
-   }
-  }
- },
+ "pending": null,
  "prs": {
   "5430": {
    "number": 5430,
