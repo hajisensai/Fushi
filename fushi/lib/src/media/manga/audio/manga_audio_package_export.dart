@@ -14,7 +14,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart'
     show MangaImporter;
@@ -35,9 +34,12 @@ import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart'
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
     show audiobookRowHasRegistration, mangaManifestVolumeMismatch;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart'
+    show mangaPackageBookClaim;
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart'
     show isLocalMangaVolume;
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 
 /// 要导出的一卷。[scriptOnly] = 只带演出稿（不带成品），给另一台接着生成用。
 class MangaPackageExportItem {
@@ -478,9 +480,16 @@ Future<MangaAudioPackagePart?> _planPart({
   );
 }
 
-/// 按 [plan] 写包到 [outputPath]：逐文件算摘要（`hashing`）→ 写 `package.json` 与各
-/// 条目（`writing`，工作 isolate，先写 `.part` 再改名）。[onProgress] 报阶段与 0..1；
-/// 取消抛 [MangaAudioPackageCancelled]（半成品已删）。返回导出结果（给界面 / 路由）。
+/// 这次导出要占住的卷声明（传给 [MangaAudioPackageTasks.start]）。
+Set<String> mangaPackageExportClaims(MangaPackageExportPlan plan) => <String>{
+  for (final MangaPackageExportVolume v in plan.volumes)
+    mangaPackageBookClaim(v.bookKey),
+};
+
+/// 按 [plan] 写包到 [outputPath]：在 [mangaAudioWriteGate] 卷锁内单遍读盘——工作
+/// isolate 边写包边算精确 SHA-256 与字节数，最后把带精确摘要的 `package.json` 写进
+/// zip（先写 `.part` 再改名，BUG-6254）。[onProgress] 报阶段与 0..1；取消抛
+/// [MangaAudioPackageCancelled]（半成品已删）。返回导出结果（给界面 / 路由）。
 Future<Map<String, Object?>> runMangaAudioPackageExport(
   MangaPackageExportPlan plan, {
   required String outputPath,
@@ -488,103 +497,92 @@ Future<Map<String, Object?>> runMangaAudioPackageExport(
   DateTime? now,
   void Function(String phase, double? progress)? onProgress,
   MangaPackageCancelToken? cancel,
-}) async {
-  final int total = plan.totalBytes;
-  // 摘要与写包各读一遍源文件：进度各占一半。
-  final double denominator = total <= 0 ? 1 : total * 2;
-  int done = 0;
-  onProgress?.call('hashing', 0);
-  final List<MangaAudioPackageVolume> volumes = <MangaAudioPackageVolume>[];
-  for (final MangaPackageExportVolume v in plan.volumes) {
-    final Map<String, String> digests = <String, String>{};
-    int bytes = 0;
-    for (final MapEntry<String, String> f in v.files.entries) {
-      cancel?.throwIfCancelled();
-      final int size = await File(f.value).length();
-      digests[f.key] = await ffcSha256File(f.value);
-      bytes += size;
-      done += size;
-      onProgress?.call('hashing', done / denominator);
-    }
-    volumes.add(
-      MangaAudioPackageVolume(
-        id: v.id,
-        title: v.title,
-        series: v.seriesId,
-        pageCount: v.pageCount,
-        blocks: v.blocks,
-        ocr: v.ocr,
-        content: v.content,
-        script: v.hasScript
-            ? '${mangaAudioPackageVolumeDir(v.id)}/script.json'
-            : null,
-        scriptStale: v.scriptStale,
-        audio: v.audio,
-        drama: v.drama,
-        voices: v.voices,
-        files: MangaAudioPackageFiles(
-          count: digests.length,
-          bytes: bytes,
-          sha256: mangaAudioPackageFilesDigest(digests),
-        ),
-      ),
-    );
-  }
-  cancel?.throwIfCancelled();
-  final MangaAudioPackageManifest manifest = MangaAudioPackageManifest(
-    createdAt: (now ?? DateTime.now()).millisecondsSinceEpoch,
-    app: appLabel,
-    series: <MangaAudioPackageSeries>[
+}) => mangaAudioWriteGate.runAllReentrant(
+  <String>[for (final MangaPackageExportVolume v in plan.volumes) v.bookKey],
+  () async {
+    cancel?.throwIfCancelled();
+    final int total = plan.totalBytes;
+    final double denominator = total <= 0 ? 1 : total.toDouble();
+    int done = 0;
+    final MangaAudioPackageManifest manifestTemplate =
+        MangaAudioPackageManifest(
+          createdAt: (now ?? DateTime.now()).millisecondsSinceEpoch,
+          app: appLabel,
+          series: <MangaAudioPackageSeries>[
+            for (final MangaPackageExportSeries s in plan.series)
+              MangaAudioPackageSeries(
+                id: s.id,
+                title: s.profile.title,
+                members: s.members,
+              ),
+          ],
+          volumes: <MangaAudioPackageVolume>[
+            for (final MangaPackageExportVolume v in plan.volumes)
+              MangaAudioPackageVolume(
+                id: v.id,
+                title: v.title,
+                series: v.seriesId,
+                pageCount: v.pageCount,
+                blocks: v.blocks,
+                ocr: v.ocr,
+                content: v.content,
+                script: v.hasScript
+                    ? '${mangaAudioPackageVolumeDir(v.id)}/script.json'
+                    : null,
+                scriptStale: v.scriptStale,
+                audio: v.audio,
+                drama: v.drama,
+                voices: v.voices,
+                files: const MangaAudioPackageFiles(
+                  count: 0,
+                  bytes: 0,
+                  sha256: '',
+                ),
+              ),
+          ],
+        );
+    final List<MangaPackageZipEntry> entries = <MangaPackageZipEntry>[
       for (final MangaPackageExportSeries s in plan.series)
-        MangaAudioPackageSeries(
-          id: s.id,
-          title: s.profile.title,
-          members: s.members,
+        MangaPackageZipEntry.bytes(
+          mangaAudioPackageSeriesFile(s.id),
+          s.encode(),
         ),
-    ],
-    volumes: volumes,
-  );
-  final List<MangaPackageZipEntry> entries = <MangaPackageZipEntry>[
-    MangaPackageZipEntry.bytes(
-      kMangaAudioPackageManifestName,
-      Uint8List.fromList(utf8.encode(manifest.encode())),
-    ),
-    for (final MangaPackageExportSeries s in plan.series)
-      MangaPackageZipEntry.bytes(mangaAudioPackageSeriesFile(s.id), s.encode()),
-    for (final MangaPackageExportVolume v in plan.volumes)
-      for (final MapEntry<String, String> f in v.files.entries)
-        MangaPackageZipEntry.file(f.key, f.value),
-  ];
-  onProgress?.call('writing', done / denominator);
-  await File(outputPath).parent.create(recursive: true);
-  await writeMangaAudioPackageZip(
-    outputPath: outputPath,
-    entries: entries,
-    cancel: cancel,
-    onBytes: (int delta) {
-      done += delta;
-      onProgress?.call('writing', done / denominator);
-    },
-  );
-  return <String, Object?>{
-    'path': outputPath,
-    'bytes': await File(outputPath).length(),
-    'series': plan.series.length,
-    'volumes': <Map<String, Object?>>[
       for (final MangaPackageExportVolume v in plan.volumes)
-        <String, Object?>{
-          'id': v.id,
-          'bookKey': v.bookKey,
-          'title': v.title,
-          'pages': v.pageCount,
-          'scriptOnly': v.scriptOnly,
-          if (v.scriptStale) 'scriptStale': true,
-          'lines': v.activePart?.lines ?? 0,
-          'durationMs': v.activePart?.durationMs ?? 0,
-        },
-    ],
-  };
-}
+        for (final MapEntry<String, String> f in v.files.entries)
+          MangaPackageZipEntry.file(f.key, f.value, volumeId: v.id),
+    ];
+    onProgress?.call('writing', 0);
+    await File(outputPath).parent.create(recursive: true);
+    await writeMangaAudioPackageZip(
+      outputPath: outputPath,
+      entries: entries,
+      manifestTemplate: manifestTemplate,
+      cancel: cancel,
+      onBytes: (int delta) {
+        done += delta;
+        onProgress?.call('writing', (done / denominator).clamp(0.0, 1.0));
+      },
+    );
+    return <String, Object?>{
+      'path': outputPath,
+      'bytes': await File(outputPath).length(),
+      'series': plan.series.length,
+      'volumes': <Map<String, Object?>>[
+        for (final MangaPackageExportVolume v in plan.volumes)
+          <String, Object?>{
+            'id': v.id,
+            'bookKey': v.bookKey,
+            'title': v.title,
+            'pages': v.pageCount,
+            'scriptOnly': v.scriptOnly,
+            if (v.scriptStale) 'scriptStale': true,
+            'lines': v.activePart?.lines ?? 0,
+            'durationMs': v.activePart?.durationMs ?? 0,
+          },
+      ],
+    };
+  },
+);
 
 /// 导出包的默认文件名：单卷取卷名，多卷取系列名 / 第一卷名，非法字符换成 `_`。
 String mangaAudioPackageFileName(String title) {

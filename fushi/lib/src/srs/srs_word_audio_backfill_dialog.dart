@@ -149,10 +149,17 @@ Future<void> openSrsWordAudioBackfill(
   WidgetRef ref, {
   required String deckId,
 }) async {
-  final AppModel app = ref.read(appProvider);
-  final SrsDbStore? store = await readSrsStore(ref);
-  final SrsMediaStore? media = await ref.read(srsMediaStoreProvider.future);
-  if (store == null || media == null || !context.mounted) return;
+  final ProviderContainer container = ProviderScope.containerOf(
+    ref.context,
+    listen: false,
+  );
+  final AppModel app = container.read(appProvider);
+  final SrsDbStore? store = await container.read(srsStoreProvider.future);
+  if (store == null || !context.mounted) return;
+  final SrsMediaStore? media = await container.read(
+    srsMediaStoreProvider.future,
+  );
+  if (media == null || !context.mounted) return;
   final SrsMiner miner = SrsMiner(store: store, media: media);
   final SrsWordAudioBackfillFields fields =
       await SrsWordAudioBackfillFields.ofStore(store);

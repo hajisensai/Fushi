@@ -1216,6 +1216,19 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
     );
   }
 
+  @override
+  String? sentenceForPopupLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) {
+    if (index > 0 && index < controller.entries.length) {
+      final String nested = controller.entries[index].contextSentence.trim();
+      if (nested.isNotEmpty) return nested;
+    }
+    final String base = _sourceSentence.trim();
+    return base.isEmpty ? null : base;
+  }
+
   /// app 外查词窗口本身已是一张约束卡片，下钻层不再用「贴选区的小浮卡」
   /// （那是全屏阅读器内 `buildNestedPopupLayer` 的语义，套进小卡里会被压成小窗），
   /// 而是与基础层一样满卡渲染、不透明覆盖下层（BUG-051 的第一症状）。
@@ -1359,6 +1372,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       isSessionOnScreen: () => _popup.isEntryOnScreen(entry),
       onDuplicateCheck: checkDuplicate,
       onOverwriteTargetNoteId: findOverwriteTargetNote,
+      onCopySentence: copySentenceHandlerForLayer(index, _popup),
       // 反馈 z26A3IZcKZ：☆ 收藏此前没接线，webview 的 favoriteEntry 桥见回调为 null 直接回
       // false（点了没反应、不落库）。收藏写主库 FavoriteWords（:popup 已以可写方式开着 Drift
       // 主库，与本窗的查词 / 制卡统计同一个库），与 app 内弹窗同一个 [onFavoriteEntry]；

@@ -194,6 +194,7 @@ class GalgameRepository extends ChangeNotifier {
     String gameId,
     String url, {
     required bool replaceExisting,
+    GalgameScrapeJournal? journal,
   }) async {
     if (byId(gameId) == null) return;
     if (!replaceExisting) {
@@ -207,13 +208,28 @@ class GalgameRepository extends ChangeNotifier {
         }
       }
     }
+    final ({bool hadBackdrop, ItemImageBackup? backup})? previous =
+        await journal?.beforeBackdrop(_itemStore, gameId);
     try {
-      await _itemStore.writeScrapedImageFromUrl(
+      final String? written = await _itemStore.writeScrapedImageFromUrl(
         ItemScrapeKey(MediaKind.game, gameId),
         MediaImageKind.backdrop,
         url,
       );
+      if (written != null && previous != null) {
+        journal!.backdropWritten(
+          hadBackdrop: previous.hadBackdrop,
+          backup: previous.backup,
+          writtenPath: written,
+          sourceUrl: url,
+        );
+      } else if (previous?.backup != null) {
+        await discardGalgameScrapeBackdropBackup(previous!.backup);
+      }
     } catch (e) {
+      if (previous?.backup != null) {
+        await discardGalgameScrapeBackdropBackup(previous!.backup);
+      }
       debugPrint('GalgameRepository.applyScrapedBackdrop($gameId): $e');
     }
   }

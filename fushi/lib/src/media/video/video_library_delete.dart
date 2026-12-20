@@ -24,8 +24,12 @@ import 'package:fushi_core/fushi_core.dart'
     show
         FushiDatabase,
         LocalFileDeleteReport,
+        StorageRootId,
         VideoBookRow,
-        VideoStatisticsIdentity;
+        VideoStatisticsIdentity,
+        rootRegistry;
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show EngineStorageArea, StorageAreaPath;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
     show
         VideoDownloadPipelineService,
@@ -38,10 +42,11 @@ import 'package:fushi_engine/media/video/bluray/bluray_library_title.dart'
         writeBlurayExtraDeletionTombstones;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
-    show LocalVideoFileDeleteHooks;
+    show LocalVideoFileDeleteHooks, isVideoBookManagedRemoteCopy;
 import 'package:fushi_engine/media/video/video_work_companions.dart'
     show videoWorkCompanionBookUids;
 import 'package:fushi/src/startup/media_handle_registry.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/sync/local_file_delete_feedback.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -216,6 +221,70 @@ Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
     }
   }
   return (deleted: deleted, failed: failed, localFiles: report);
+}
+
+/// 解析受管远端视频下载根 `<documents>/remote_videos`。
+///
+/// 优先从已登记的 [rootRegistry] 取 `documents` 根（与生产启动期 `AppPaths.resolve()`
+/// 登记的是同一路径，且在测试里不依赖 `path_provider`）；未登记时回退
+/// [AppPaths.remoteVideosDirectory]。
+Future<String> resolveManagedRemoteVideosRoot({
+  String? remoteVideosRootOverride,
+}) async {
+  if (remoteVideosRootOverride != null) return remoteVideosRootOverride;
+  if (rootRegistry.isRegistered) {
+    final String? docs = rootRegistry.hostRoots.pathOf(StorageRootId.documents);
+    if (docs != null && docs.isNotEmpty) {
+      return EngineStorageArea.remoteVideos.pathUnder(docs);
+    }
+  }
+  return (await AppPaths.remoteVideosDirectory()).path;
+}
+
+/// 删除一集**从配对设备下载到本机的副本**（BUG-6244 第二道护栏）。
+///
+/// 无论调用方怎么进来，落盘删除前都必须核验 [row] 以及库里当前行指向的媒体路径严格
+/// 落在 `<documents>/remote_videos` 下；不满足或根不可解析时立即拒绝（返回 null，
+/// 库行与磁盘文件一个字节都不动），绝不误删用户自己导入的本机 / NAS 原件。
+Future<VideoLibraryDeleteResult?> deleteDownloadedPeerVideoCopy({
+  required VideoBookRepository repo,
+  required FushiDatabase database,
+  required VideoDownloadPipelineService? pipeline,
+  required VideoBookRow row,
+  String? remoteVideosRootOverride,
+}) async {
+  final String root;
+  try {
+    root = await resolveManagedRemoteVideosRoot(
+      remoteVideosRootOverride: remoteVideosRootOverride,
+    );
+  } catch (e, stack) {
+    ErrorLogService.instance.log(
+      'VideoLibraryDelete.resolveManagedRemoteVideosRoot',
+      e,
+      stack,
+    );
+    return null;
+  }
+  if (!isVideoBookManagedRemoteCopy(row, remoteVideosRoot: root)) {
+    return null;
+  }
+  final VideoBookRow? current = await repo.getByBookUid(row.bookUid);
+  if (current == null ||
+      !isVideoBookManagedRemoteCopy(current, remoteVideosRoot: root)) {
+    return null;
+  }
+  return deleteVideoBooksWithDecision(
+    repo: repo,
+    database: database,
+    pipeline: pipeline,
+    bookUids: <String>[current.bookUid],
+    decision: const DeleteDecision(
+      scope: DeleteScope.keepLocalOnly,
+      deleteLocalFiles: true,
+    ),
+    removeFromCollections: false,
+  );
 }
 
 /// 把一次视频库删除的失败告诉用户（BUG-2754）：有行没删掉就弹 warning toast

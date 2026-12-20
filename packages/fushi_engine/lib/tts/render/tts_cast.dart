@@ -13,6 +13,7 @@
 /// - 每本书一个 JSON 文件，原子写。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -663,6 +664,29 @@ class TtsCastStore {
   File _file(String bookKey) =>
       File(p.join(root.path, '${sha1.convert(utf8.encode(bookKey))}.json'));
 
+  /// 同一进程里每份选角表（按文件路径，跨 [TtsCastStore] 实例）的读-改-写队尾。
+  static final Map<String, Future<void>> _tails = <String, Future<void>>{};
+
+  Future<T> _serialized<T>(String bookKey, Future<T> Function() body) {
+    final String path = p.normalize(_file(bookKey).absolute.path);
+    final Future<void> previous = _tails[path] ?? Future<void>.value();
+    final Completer<T> done = Completer<T>();
+    final Future<void> tail = previous.then((_) async {
+      try {
+        done.complete(await body());
+      } catch (e, stack) {
+        done.completeError(e, stack);
+      }
+    });
+    _tails[path] = tail;
+    unawaited(
+      tail.whenComplete(() {
+        if (identical(_tails[path], tail)) _tails.remove(path);
+      }),
+    );
+    return done.future;
+  }
+
   Future<TtsCast> load(String bookKey) async {
     final File f = _file(bookKey);
     if (!await f.exists()) return TtsCast();
@@ -674,7 +698,24 @@ class TtsCastStore {
     }
   }
 
-  Future<void> save(String bookKey, TtsCast cast) async {
+  /// 串行读-改-写：读最新的选角表 → [mutate] 原地改 → 原子落盘，返回落盘后的选角表。
+  /// 后台补回、AI 标注与制作台同时写入同一本书时不会拿旧快照互相覆盖（BUG-6253）。
+  /// [mutate] 抛异常时不存盘、异常原样传给调用方。
+  Future<TtsCast> update(
+    String bookKey,
+    FutureOr<void> Function(TtsCast cast) mutate,
+  ) => _serialized(bookKey, () async {
+    final TtsCast cast = await load(bookKey);
+    await mutate(cast);
+    await _write(bookKey, cast);
+    return cast;
+  });
+
+  /// 整份落盘（走同一条每路径串行队列，避免与 [update] 撞 `.tmp` 或交错写盘）。
+  Future<void> save(String bookKey, TtsCast cast) =>
+      _serialized(bookKey, () => _write(bookKey, cast));
+
+  Future<void> _write(String bookKey, TtsCast cast) async {
     final File f = _file(bookKey);
     await f.parent.create(recursive: true);
     final File tmp = File('${f.path}.tmp');

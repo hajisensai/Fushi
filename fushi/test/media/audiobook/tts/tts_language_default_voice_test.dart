@@ -172,7 +172,7 @@ void main() {
       _voiceOf(services.voiceForMedia(guessed)?.preset),
       'en-US-AriaNeural',
     );
-    await services.store.setActivePresetId('builtin_edge');
+    await services.store.setActivePresetId('builtin_edge', selected: true);
     expect(services.voiceForMedia(guessed)?.preset.id, 'builtin_edge');
     expect(
       _voiceOf(services.voiceForMedia(declared)?.preset),
@@ -181,7 +181,7 @@ void main() {
     await services.store.savePresets(<TtsVoicePreset>[nanami, jenny]);
     await services.store.setFallbackPresetId(jenny.id);
     expect(services.voiceLanguage(declared: null, fallback: 'ja'), 'ja');
-    await services.store.setActivePresetId(jenny.id);
+    await services.store.setActivePresetId(jenny.id, selected: true);
     await services.store.setFallbackPresetId(jenny.id);
     expect(services.voiceLanguage(declared: ' ', fallback: 'ja'), isNull);
     expect(services.voiceLanguage(declared: 'ja', fallback: 'ja'), 'ja');

@@ -11,7 +11,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_cli/src/cli_output.dart'
     show CommandIo, ExitCode, formatJson, tr;
 import 'package:fushi_cli/src/ctl_transport.dart';
-import 'package:fushi_cli/src/ops/fushi_op.dart' show OpParam;
+import 'package:fushi_cli/src/ops/fushi_op.dart' show OpParam, OpRisk;
 import 'package:fushi_cli/src/ops/op_routes.dart' show kCtlOpsCallPath;
 import 'package:fushi_cli/src/ops/op_spec.dart';
 
@@ -93,11 +93,16 @@ class CtlOpCall {
     this.nulls = const <String>{},
     this.op,
     this.recordUndo = false,
+    this.irreversible = false,
   });
 
   /// 可撤销的写操作通过操作目录执行，记录撤销凭据，和 AI/MCP 用同一声明。端上没有操作目录
   /// 入口（[CtlSurface.opsCallPath] 为 null）时直接打路由，不留记录。
   final bool recordUndo;
+
+  /// 本次调用带上了让原本可逆的操作变成不可逆的参数（如 `libraries rm --purge`），
+  /// 由统一确认门要求 `--yes`。
+  final bool irreversible;
 
   /// 这次改调的声明（缺省是命令自己的 [CtlCommandSpec.op]）。一条命令按位置参数在
   /// 两个声明之间选时用（`sub check` 不给 id = `sub check-all`）；改调的声明也必须
@@ -121,6 +126,7 @@ class CtlSurface {
     required this.srsQueryOption,
     this.srsProfileOption,
     this.opsCallPath,
+    this.confirmIrreversibleDeletes = false,
   });
 
   /// 桌面端 `fushi_cli`。
@@ -135,6 +141,7 @@ class CtlSurface {
     localized: true,
     srsQueryOption: 'query',
     srsProfileOption: 'srs-profile',
+    confirmIrreversibleDeletes: true,
   );
 
   /// 帮助、用法错误与渲染跟随输出语言，失败信息带请求行（服务端）；否则一律中文。
@@ -149,6 +156,10 @@ class CtlSurface {
 
   /// 操作目录的调用入口。有它时写操作经它执行、留撤销记录；没有时直接打路由（不留）。
   final String? opsCallPath;
+
+  /// 不可逆删除在发请求前统一要求 `--yes`（BUG-6249：服务端平铺参数表自带 `--yes`，
+  /// 由 [CtlCommandSpec.request] 集中拦截，不靠各命令手写判断）。
+  final bool confirmIrreversibleDeletes;
 }
 
 /// 解析后的命令参数，带取值助手。
@@ -305,6 +316,7 @@ class CtlCommandSpec {
     this.call,
     this.run,
     this.runWhen,
+    this.irreversible = false,
     this.usage = '',
     this.configure,
     CtlRenderer? render,
@@ -360,6 +372,9 @@ class CtlCommandSpec {
   /// argv → [op] 的路径参数与参数值（只做形状转换；语义校验在服务端）。
   final CtlOpCall Function(CtlCommandContext context)? call;
 
+  /// 声明该命令是不可逆删除（供非 `op` 写法如互联代理 DELETE 走统一 `--yes` 拦截）。
+  final bool irreversible;
+
   /// 按命令行拼出请求（[request] 的别名，测试沿用）。
   CtlRequestSpec Function(CtlCommandContext context) get build => request;
 
@@ -367,8 +382,42 @@ class CtlCommandSpec {
   CtlRequestSpec request(CtlCommandContext context) {
     if (fixed case final CtlRequestSpec request) return request;
     final OpSpec? spec = op;
-    if (spec == null) return _build!(context);
+    if (spec == null) {
+      final CtlRequestSpec built = _build!(context);
+      if (context.surface.confirmIrreversibleDeletes &&
+          irreversible &&
+          !context.flag('yes')) {
+        throw CtlUsageError(
+          context.text(
+            '此删除操作不可撤销，确认请加 --yes',
+            'This deletion cannot be undone; add --yes to confirm',
+          ),
+        );
+      }
+      return built;
+    }
     final CtlOpCall opCall = call!(context);
+    final OpSpec target = opCall.op ?? spec;
+    final bool needsConfirm =
+        context.surface.confirmIrreversibleDeletes &&
+        ((target.method == 'DELETE' && target.risk == OpRisk.irreversible) ||
+            opCall.irreversible ||
+            irreversible);
+    Map<String, Object?> args = opCall.args;
+    if (needsConfirm) {
+      if (!context.flag('yes')) {
+        throw CtlUsageError(
+          context.text(
+            '此删除操作不可撤销，确认请加 --yes',
+            'This deletion cannot be undone; add --yes to confirm',
+          ),
+        );
+      }
+      if (target.params.any((OpParam p) => p.userGate && p.name == 'confirm') &&
+          !args.containsKey('confirm')) {
+        args = <String, Object?>{...args, 'confirm': true};
+      }
+    }
     // 留撤销记录要经本端的操作目录入口；没有入口的端（服务端 ctl）直接打路由、不留记录，
     // 见 [CtlSurface.opsCallPath]。
     final String? opsCallPath = context.surface.opsCallPath;
@@ -376,19 +425,19 @@ class CtlCommandSpec {
       return CtlRequestSpec.post(
         opsCallPath,
         body: <String, Object?>{
-          'id': (opCall.op ?? spec).id,
+          'id': target.id,
           'args': <String, Object?>{
             ...opCall.pathArgs,
-            ...opCall.args,
+            ...args,
             for (final String key in opCall.nulls) key: null,
           },
         },
       );
     }
     return CtlRequestSpec.op(
-      opCall.op ?? spec,
+      target,
       pathArgs: opCall.pathArgs,
-      args: opCall.args,
+      args: args,
       nulls: opCall.nulls,
     );
   }

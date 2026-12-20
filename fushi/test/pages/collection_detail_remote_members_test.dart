@@ -9,15 +9,20 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_download_progress.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/collections/collection_episode_slot.dart';
+import 'package:fushi/src/media/video/video_library_delete.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_local_files.dart'
+    show isManagedRemoteVideoDownloadPath;
 import 'package:fushi/src/pages/implementations/media_collection_detail_page.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteCollectionMembership, RemoteVideoInfo;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:path/path.dart' as p;
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/pump_real_until.dart';
+import '../helpers/test_storage_roots.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -464,24 +469,43 @@ void main() {
   // 反馈 _sZllpFQWm / BUG-3698：iPad 上「下载远端集」后没有地方能停、也找不到删
   // 下载副本的地方（任务列表只在 iOS 缺席的「浏览 → 下载」里）。合集详情页的集卡
   // 菜单就地给出互联下载的暂停 / 继续 / 取消，以及「删除本机副本」——后者只给
-  // id 仍在对端清单里的本机成员，用户自己导入的本机原件不给。
+  // 落在受管远端下载目录且 id 仍在对端清单里的本机成员，用户自己导入的本机原件不给。
   testWidgets('集卡菜单：远端集给继续 / 取消下载；下载副本给「删除本机副本」，本机原件不给', (
     WidgetTester tester,
   ) async {
-    // e1：从对端下载来的副本（本机有行，id 也在对端清单里）；e2：用户自己的本机
-    // 文件（对端没有）；e3：只在对端、上次下到一半被暂停。
+    final Directory dir = Directory.systemTemp.createTempSync('fushi_coll_ic');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final Directory docsRoot = Directory(p.join(dir.path, 'docs'))
+      ..createSync(recursive: true);
+    final Directory supportRoot = Directory(p.join(dir.path, 'support'))
+      ..createSync(recursive: true);
+    registerTestStorageRoots(
+      documents: docsRoot.path,
+      support: supportRoot.path,
+    );
+    addTearDown(restoreEmptyTestStorageRoots);
+    final Directory remoteVideosDir = Directory(
+      p.join(docsRoot.path, 'remote_videos'),
+    )..createSync(recursive: true);
+
+    // e1：从对端下载来的副本（落在 <documents>/remote_videos/，id 也在对端清单里）；
+    // e2：用户自己的本机文件（对端没有）；e3：只在对端、上次下到一半被暂停。
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value('video/e1'),
         title: const Value('Show 01'),
-        videoPath: Value(rootRegistry.toStored('/remote_videos/Show 01.mkv')),
+        videoPath: Value(
+          rootRegistry.toStored(p.join(remoteVideosDir.path, 'Show 01.mkv')),
+        ),
       ),
     );
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value('video/e2'),
         title: const Value('Show 02'),
-        videoPath: Value(rootRegistry.toStored('/v/Show 02.mkv')),
+        videoPath: Value(
+          rootRegistry.toStored(p.join(dir.path, 'user_nas', 'Show 02.mkv')),
+        ),
       ),
     );
     for (final String uid in <String>['video/e1', 'video/e2', 'video/e3']) {
@@ -489,8 +513,6 @@ void main() {
     }
     final InterconnectDownloadManager manager = InterconnectDownloadManager();
     addTearDown(manager.dispose);
-    final Directory dir = Directory.systemTemp.createTempSync('fushi_coll_ic');
-    addTearDown(() => dir.deleteSync(recursive: true));
     final File dest = File('${dir.path}/e3.mp4');
     File('${dest.path}.part').writeAsBytesSync(List<int>.filled(10, 1));
     manager.registerPausedVideoDownload(
@@ -585,5 +607,178 @@ void main() {
     await tester.tap(find.text(t.collection_episode_local_copy_delete));
     await tester.pumpAndSettle();
     expect(deletedCopies, <String>['video/e1']);
+  });
+
+  // BUG-6244：两台设备各自导入同一个 NAS / 文件夹的同名视频时共享 `video/<stem>`
+  // bookUid；对端清单里同样返回 `video/ep01`，但本机这行指向用户原件目录而非
+  // `<documents>/remote_videos/`。UI 菜单不得显示「删除本机副本」，删除入口本身也必须拒绝。
+  testWidgets('BUG-6244：与对端同名 bookUid 的用户原件不显示「删除本机副本」', (
+    WidgetTester tester,
+  ) async {
+    final Directory dir = Directory.systemTemp.createTempSync('fushi_6244_ui');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final Directory docsRoot = Directory(p.join(dir.path, 'docs'))
+      ..createSync(recursive: true);
+    final Directory supportRoot = Directory(p.join(dir.path, 'support'))
+      ..createSync(recursive: true);
+    final Directory userSourceDir = Directory(p.join(dir.path, 'nas_anime'))
+      ..createSync(recursive: true);
+    registerTestStorageRoots(
+      documents: docsRoot.path,
+      support: supportRoot.path,
+    );
+    addTearDown(restoreEmptyTestStorageRoots);
+
+    final File userFile = File(p.join(userSourceDir.path, 'ep01.mkv'))
+      ..writeAsBytesSync(const <int>[1, 2, 3, 4]);
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value('video/ep01'),
+        title: const Value('Show 01'),
+        videoPath: Value(rootRegistry.toStored(userFile.path)),
+      ),
+    );
+    await db.addToCollection(collectionId, MediaKind.video, 'video/ep01');
+
+    useTallSurface(tester);
+    await tester.pumpWidget(
+      memoryHostScope(
+        _testHost,
+        detailPage(
+          remoteVideos: <RemoteVideoInfo>[
+            remoteEpisode('video/ep01', 'Show 01', 0),
+          ],
+          deleteLocalCopy: (VideoBookRow _) async => true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final TestGesture gesture = await tester.startGesture(
+      tester.getCenter(
+        find.byKey(const ValueKey<String>('collection-episode-row-video/ep01')),
+      ),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryButton,
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    await gesture.up();
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(t.collection_episode_local_copy_delete),
+      findsNothing,
+      reason: '同 bookUid 但原件不在 remote_videos 目录内，绝不提供「删除本机副本」',
+    );
+  });
+
+  test('BUG-6244：deleteDownloadedPeerVideoCopy 拒绝删用户原件，允许删受管下载副本', () async {
+    final Directory dir = Directory.systemTemp.createTempSync('fushi_6244_del');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final Directory docsRoot = Directory(p.join(dir.path, 'docs'))
+      ..createSync(recursive: true);
+    final Directory supportRoot = Directory(p.join(dir.path, 'support'))
+      ..createSync(recursive: true);
+    final Directory userSourceDir = Directory(p.join(dir.path, 'nas_anime'))
+      ..createSync(recursive: true);
+    final Directory remoteVideosDir = Directory(
+      p.join(docsRoot.path, 'remote_videos'),
+    )..createSync(recursive: true);
+    registerTestStorageRoots(
+      documents: docsRoot.path,
+      support: supportRoot.path,
+    );
+    addTearDown(restoreEmptyTestStorageRoots);
+
+    // 路径判据边界：anime_sources、URL、目录本身、兄弟前缀一律判非对端副本。
+    expect(
+      isManagedRemoteVideoDownloadPath(
+        p.join(remoteVideosDir.path, 'Show 01.mkv'),
+        remoteVideosRoot: remoteVideosDir.path,
+      ),
+      isTrue,
+    );
+    expect(
+      isManagedRemoteVideoDownloadPath(
+        p.join(remoteVideosDir.path, 'anime_sources', 'ep01.mkv'),
+        remoteVideosRoot: remoteVideosDir.path,
+      ),
+      isFalse,
+    );
+    expect(
+      isManagedRemoteVideoDownloadPath(
+        'https://example.com/ep01.mkv',
+        remoteVideosRoot: remoteVideosDir.path,
+      ),
+      isFalse,
+    );
+    expect(
+      isManagedRemoteVideoDownloadPath(
+        p.join(userSourceDir.path, 'ep01.mkv'),
+        remoteVideosRoot: remoteVideosDir.path,
+      ),
+      isFalse,
+    );
+
+    // (b) 直接调用 deleteDownloadedPeerVideoCopy 删用户原件 → 拒绝，文件与库行原样保留。
+    final File userFile = File(p.join(userSourceDir.path, 'ep01.mkv'))
+      ..writeAsBytesSync(const <int>[1, 2, 3, 4]);
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value('video/ep01'),
+        title: const Value('User Original'),
+        videoPath: Value(rootRegistry.toStored(userFile.path)),
+      ),
+    );
+    await db.addToCollection(collectionId, MediaKind.video, 'video/ep01');
+    final VideoBookRow userRow = (await repo.getByBookUid('video/ep01'))!;
+
+    final VideoLibraryDeleteResult? refused =
+        await deleteDownloadedPeerVideoCopy(
+          repo: repo,
+          database: db,
+          pipeline: null,
+          row: userRow,
+        );
+    expect(refused, isNull);
+    expect(userFile.existsSync(), isTrue, reason: '用户原件文件绝不被删');
+    expect(
+      await repo.getByBookUid('video/ep01'),
+      isNotNull,
+      reason: '用户原件库行绝不被删',
+    );
+
+    // (c) 真正的受管下载副本（remote_videos/ 下）正常删除：文件与库行删掉，合集成员保留。
+    final File copyFile = File(p.join(remoteVideosDir.path, 'ep02.mkv'))
+      ..writeAsBytesSync(const <int>[5, 6, 7, 8]);
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value('video/ep02'),
+        title: const Value('Peer Copy'),
+        videoPath: Value(rootRegistry.toStored(copyFile.path)),
+      ),
+    );
+    await db.addToCollection(collectionId, MediaKind.video, 'video/ep02');
+    final VideoBookRow copyRow = (await repo.getByBookUid('video/ep02'))!;
+
+    final VideoLibraryDeleteResult? deleted =
+        await deleteDownloadedPeerVideoCopy(
+          repo: repo,
+          database: db,
+          pipeline: null,
+          row: copyRow,
+        );
+    expect(deleted, isNotNull);
+    expect(deleted!.deleted, 1);
+    expect(copyFile.existsSync(), isFalse, reason: '受管下载副本文件应被删除');
+    expect(await repo.getByBookUid('video/ep02'), isNull);
+    final List<MediaCollectionItemRow> items = await repo.getCollectionItems(
+      collectionId,
+    );
+    expect(
+      items.map((MediaCollectionItemRow r) => r.entryKey),
+      contains('video/ep02'),
+      reason: '合集成员行保留，退回远端集',
+    );
   });
 }

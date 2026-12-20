@@ -70,8 +70,13 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart'
 import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
 import 'package:fushi/src/media/video/stream_video_launch.dart';
 import 'package:fushi/src/media/video/online/anime_source_stream_label.dart';
+import 'package:fushi/src/media/video/video_library_delete.dart'
+    show resolveManagedRemoteVideosRoot;
 import 'package:fushi_engine/media/video/video_local_files.dart'
-    show localVideoFileCandidates, videoBookHasLocalFiles;
+    show
+        isVideoBookManagedRemoteCopy,
+        localVideoFileCandidates,
+        videoBookHasLocalFiles;
 import 'package:fushi/src/media/video/scraper/episode_rename.dart';
 import 'package:fushi/src/media/video/video_cover_meta_loader.dart';
 import 'package:fushi/src/media/video/metadata/video_metadata_image_provider.dart'
@@ -487,8 +492,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
 
   /// 重算 [_peerCopyKeys]。在 [_reload] 画完之后后台跑、不挡首帧：
   /// [loadCollectionEpisodeSlots] 在全员本地时刻意不问远端，这里只在库页注入了
-  /// 「删除本机副本」时才问一次、且只问这些成员的 id（共享远端库缓存，TTL 内不打
-  /// 网络）；问不到就当没有副本——宁可不给入口，也不把本机原件当副本删。
+  /// 「删除本机副本」时才问一次、且只问受管远端下载目录里成员的 id（共享远端库缓存，
+  /// TTL 内不打网络）；问不到或路径不在受管下载目录就当没有副本——宁可不给入口，
+  /// 也不把本机 / NAS 原件当副本删（BUG-6244）。
   Future<void> _refreshPeerCopyKeys(List<VideoBookRow> members) async {
     final CollectionRemoteContext? remote = widget.remote;
     Set<String> keys = const <String>{};
@@ -496,16 +502,29 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         remote.deleteLocalCopy != null &&
         members.isNotEmpty) {
       try {
-        final List<RemoteVideoInfo> onPeer = await remote.loadRemoteMembers(
-          <String>[for (final VideoBookRow member in members) member.bookUid],
-        );
-        final Set<String> remoteIds = <String>{
-          for (final RemoteVideoInfo info in onPeer) info.id,
-        };
-        keys = <String>{
+        final String remoteVideosRoot = await resolveManagedRemoteVideosRoot();
+        final List<VideoBookRow> managedMembers = <VideoBookRow>[
           for (final VideoBookRow member in members)
-            if (remoteIds.contains(member.bookUid)) member.bookUid,
-        };
+            if (isVideoBookManagedRemoteCopy(
+              member,
+              remoteVideosRoot: remoteVideosRoot,
+            ))
+              member,
+        ];
+        if (managedMembers.isNotEmpty) {
+          final List<RemoteVideoInfo> onPeer = await remote.loadRemoteMembers(
+            <String>[
+              for (final VideoBookRow member in managedMembers) member.bookUid,
+            ],
+          );
+          final Set<String> remoteIds = <String>{
+            for (final RemoteVideoInfo info in onPeer) info.id,
+          };
+          keys = <String>{
+            for (final VideoBookRow member in managedMembers)
+              if (remoteIds.contains(member.bookUid)) member.bookUid,
+          };
+        }
       } catch (_) {
         keys = const <String>{};
       }

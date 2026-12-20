@@ -334,16 +334,29 @@ fn clear(s: &mut Session<'_, '_>, keys: BTreeSet<i64>, now: i64) -> Result<usize
     Ok(n)
 }
 
-/// "purge" 的查词分支，范围必须显式给出。词头匹配也包含未选候选，整条清除。
+fn candidates_match_folded(cands: Option<&str>, target: &str) -> bool {
+    let Some(text) = cands else {
+        return false;
+    };
+    let Ok(list) = serde_json::from_str::<Vec<[String; 2]>>(text) else {
+        return false;
+    };
+    list.iter()
+        .any(|[h, _]| crate::card_cache::fold_word_key(h) == target)
+}
+
+/// "purge" 的查词分支，范围必须显式给出。词头匹配按折叠词键（`fold_word_key`，BUG-6261）
+/// 比较，也包含未选候选，整条清除。
 pub(super) fn purge(t: &Truth<'_>, col: i64, req: &Value, now: i64) -> Result<Value, String> {
     let (from, to, word) = match req["scope"].as_str() {
         Some("all") => (None, None, None),
         Some("word") => {
-            let word = req["headword"]
-                .as_str()
-                .filter(|x| !x.trim().is_empty())
-                .ok_or("purge: missing headword")?;
-            (None, None, Some(word))
+            let raw = req["headword"].as_str().ok_or("purge: missing headword")?;
+            let target = crate::card_cache::fold_word_key(raw);
+            if target.is_empty() {
+                return Err("purge: invalid_argument: empty headword".to_owned());
+            }
+            (None, None, Some(target))
         }
         Some("window") => {
             let from = req["from"].as_i64().ok_or("purge: missing from")?;
@@ -356,23 +369,43 @@ pub(super) fn purge(t: &Truth<'_>, col: i64, req: &Value, now: i64) -> Result<Va
         _ => return Err("purge: missing lookup scope".to_owned()),
     };
     write(t, col, |s| {
-        let keys = {
-            let mut stmt = t
-                .conn()
-                .prepare_cached(
-                    "SELECT k FROM lookup_ix WHERE col=?1 AND at>=?2 AND (?3 IS NULL OR at<?3)
-                 AND (?4 IS NULL OR hw=?4 OR EXISTS
-                   (SELECT 1 FROM json_each(cands) WHERE json_extract(value,'$[0]')=?4))",
-                )
-                .map_err(sql)?;
-            let rows = stmt
-                .query_map(params![col, from.unwrap_or(i64::MIN), to, word], |r| {
-                    r.get::<_, i64>(0)
-                })
-                .map_err(sql)?;
-            rows.collect::<Result<BTreeSet<_>, _>>().map_err(sql)?
+        let keys = match word.as_deref() {
+            Some(target) => {
+                let mut stmt =
+                    s.t.conn()
+                        .prepare_cached("SELECT k, hw, cands FROM lookup_ix WHERE col = ?1")
+                        .map_err(sql)?;
+                let mut rows = stmt.query(params![col]).map_err(sql)?;
+                let mut matched = BTreeSet::new();
+                while let Some(r) = rows.next().map_err(sql)? {
+                    let k: i64 = r.get(0).map_err(sql)?;
+                    let hw: String = r.get(1).map_err(sql)?;
+                    let cands: Option<String> = r.get(2).map_err(sql)?;
+                    if crate::card_cache::fold_word_key(&hw) == target
+                        || candidates_match_folded(cands.as_deref(), target)
+                    {
+                        matched.insert(k);
+                    }
+                }
+                matched
+            }
+            None => {
+                let mut stmt = s
+                    .t
+                    .conn()
+                    .prepare_cached(
+                        "SELECT k FROM lookup_ix WHERE col=?1 AND at>=?2 AND (?3 IS NULL OR at<?3)",
+                    )
+                    .map_err(sql)?;
+                let rows = stmt
+                    .query_map(params![col, from.unwrap_or(i64::MIN), to], |r| {
+                        r.get::<_, i64>(0)
+                    })
+                    .map_err(sql)?;
+                rows.collect::<Result<BTreeSet<_>, _>>().map_err(sql)?
+            }
         };
-        Ok(json!({"clearedLookups":clear(s,keys,now)?}))
+        Ok(json!({"clearedLookups": clear(s, keys, now)?}))
     })
 }
 

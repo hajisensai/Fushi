@@ -93,15 +93,17 @@ class SubtitleFillSkill extends AiAgentAppSkill {
     AgentSkillContext context,
     Map<String, Object?> args,
   ) async {
+    final Object? rawBookUids = args['bookUids'];
     final List<String> bookUids = <String>[
       for (final Object? id
-          in (args['bookUids'] as List<Object?>? ?? const <Object?>[]))
+          in rawBookUids is List ? rawBookUids : const <Object?>[])
         if ('$id'.trim().isNotEmpty) '$id'.trim(),
     ];
     if (bookUids.isEmpty) {
       throw const AgentSkillFailure('bad_request', 'bookUids is empty');
     }
-    final String? language = args['language'] as String?;
+    final Object? rawLanguage = args['language'];
+    final String? language = rawLanguage is String ? rawLanguage : null;
     final bool asrFallback = args['asrFallback'] != false;
     final List<String> installed = <String>[];
     final List<String> skipped = <String>[];
@@ -398,7 +400,8 @@ class ExtensionFindSkill extends AiAgentAppSkill {
   ) async {
     final String kind = '${args['kind'] ?? ''}';
     final String title = '${args['title'] ?? ''}'.trim();
-    final String? lang = (args['lang'] as String?)?.trim();
+    final Object? rawLang = args['lang'];
+    final String? lang = rawLang is String ? rawLang.trim() : null;
     if (!const <String>['manga', 'anime', 'novel'].contains(kind) ||
         title.isEmpty) {
       throw const AgentSkillFailure(

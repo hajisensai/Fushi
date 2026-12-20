@@ -338,11 +338,12 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
     final Future<int> Function() clear;
     switch (scope) {
       case _LookupPurgeScope.word:
-        final String? word = await showFushiTextInputDialog(
+        final String? rawWord = await showFushiTextInputDialog(
           context: context,
           title: t.srs_lookup_purge_headword,
         );
-        if (!mounted || word == null || word.trim().isEmpty) return;
+        final String word = rawWord?.trim() ?? '';
+        if (!mounted || word.isEmpty) return;
         selection = '${t.srs_lookup_purge_headword} · $word';
         clear = () => store.purgeLookupWord(word);
       case _LookupPurgeScope.window:

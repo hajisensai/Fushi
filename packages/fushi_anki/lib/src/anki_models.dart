@@ -2434,6 +2434,21 @@ class AnkiErrorCode {
   /// background work and op-catalog calls never open a dialog. The app asks the
   /// next time it is in front; the card was not saved.
   static const String miningDestinationUnchosen = 'MINING_DESTINATION_UNCHOSEN';
+
+  /// BUG-6267：沉浸媒体制卡（YouTube / bilibili / Netflix / 网页视频）在落卡前中止的稳定分类码。
+  /// 给用户看的 toast 由主 app 按当前 locale 映射本地化文案，不再把硬编码中文直接写进失败详情。
+  static const String immersionInvalidClipWindow =
+      'immersion_invalid_clip_window';
+  static const String immersionStreamResolveFailed =
+      'immersion_stream_resolve_failed';
+  static const String immersionBilibiliRateLimited =
+      'immersion_bilibili_rate_limited';
+  static const String immersionYoutubeNetworkFailed =
+      'immersion_youtube_network_failed';
+  static const String immersionMediaExtractFailed =
+      'immersion_media_extract_failed';
+  static const String immersionSyncVideoExportFailed =
+      'immersion_sync_video_export_failed';
 }
 
 /// [code] 是不是「复习库在换代途中」一类（[AnkiErrorCode.srsNeedsMigration] 等四个，BUG-5085）。与具体词条无关，

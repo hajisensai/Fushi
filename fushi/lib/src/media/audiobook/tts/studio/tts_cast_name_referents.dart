@@ -59,17 +59,20 @@ int ttsPendingNameReferentCount({
   ).length;
 }
 
-/// 逐章判定 [plan]（替换前的计划）里还没判定的句子，判出的指代记进 [cast]，每章判完
-/// 调一次 [save]。上下文只取本章的句子。[ask] 抛的失败原样往外抛（已判完的章已存盘）。
+/// 逐章判定 [plan]（替换前的计划）里还没判定的句子，判出的指代记进选角表，每章判完
+/// 经 [commit]（串行读-改-写最新落盘选角表，BUG-6253）或 [save] 落盘。上下文只取
+/// 本章的句子。[ask] 抛的失败原样往外抛（已判完的章已存盘）。
 Future<CastNameReferentSummary> runTtsCastNameReferents({
   required TtsCast cast,
   required TtsBookPlan plan,
   required List<CastTextSubstitution> table,
   required Map<String, TtsCastCharacter> roster,
   required CastNameReferentAsk ask,
-  required Future<void> Function() save,
+  Future<void> Function()? save,
+  Future<TtsCast?> Function(void Function(TtsCast target) apply)? commit,
   bool Function()? isCancelled,
 }) async {
+  TtsCast working = cast;
   final CastNameAmbiguity ambiguity = CastNameAmbiguity(table, roster: roster);
   final Map<int, List<TtsPlanSentence>> bySection =
       <int, List<TtsPlanSentence>>{};
@@ -81,16 +84,18 @@ Future<CastNameReferentSummary> runTtsCastNameReferents({
   for (final int section in bySection.keys.toList()..sort()) {
     final List<TtsPlanSentence> sentences = bySection[section]!;
     final Map<int, Set<String>> targets = pendingTtsNameReferents(
-      cast: cast,
+      cast: working,
       sentences: sentences,
       ambiguity: ambiguity,
     );
     if (targets.isEmpty) continue;
+    final Map<int, CastNameReferents> sectionResolved =
+        <int, CastNameReferents>{};
     final CastNameReferentSummary done = await resolveCastNameReferents(
       lines: <CastNameReferentLine>[
         for (final TtsPlanSentence s in sentences)
           (
-            speaker: cast.speakerOf(s.section, s.matchStart),
+            speaker: working.speakerOf(s.section, s.matchStart),
             text: applyCastSubstitutions(s.text, table),
           ),
       ],
@@ -99,12 +104,30 @@ Future<CastNameReferentSummary> runTtsCastNameReferents({
       roster: roster.values,
       ask: ask,
       isCancelled: isCancelled,
-      onResolved: (int index, CastNameReferents refs) =>
-          cast.addLineNameRefs(section, sentences[index].matchStart, refs),
+      onResolved: (int index, CastNameReferents refs) {
+        final int matchStart = sentences[index].matchStart;
+        working.addLineNameRefs(section, matchStart, refs);
+        final CastNameReferents? prev = sectionResolved[matchStart];
+        sectionResolved[matchStart] = prev == null
+            ? refs
+            : <String, String>{...prev, ...refs};
+      },
     );
     asked += done.asked;
     resolved += done.resolved;
-    if (done.resolved > 0) await save();
+    if (done.resolved > 0) {
+      if (commit != null) {
+        final TtsCast? updated = await commit((TtsCast fresh) {
+          sectionResolved.forEach(
+            (int matchStart, CastNameReferents refs) =>
+                fresh.addLineNameRefs(section, matchStart, refs),
+          );
+        });
+        if (updated != null) working = updated;
+      } else {
+        await save?.call();
+      }
+    }
     if (done.failure != null) {
       return (asked: asked, resolved: resolved, failure: done.failure);
     }

@@ -59,6 +59,7 @@ void main() {
   late VideoBookRepository repo;
   late _FakeSubtitleServer server;
   late String destDir;
+  late String v1Path;
   const String uid = 'remote-video-42';
 
   const RemoteVideoInfo video = RemoteVideoInfo(
@@ -111,6 +112,11 @@ void main() {
       destDirOverride: destDir,
     );
     expect(seeded.outcome, SubtitleAttachOutcome.attached);
+    v1Path = localSubtitleFileOf(
+      (await repo.getByBookUid(uid))!.subtitleSource,
+    )!;
+    expect(p.isWithin(videoSubtitleDirectoryFor(destDir, uid), v1Path), isTrue);
+    expect(p.basename(v1Path), '$uid.srt');
   });
 
   tearDown(() async {
@@ -150,10 +156,13 @@ void main() {
     expect(result.cueCount, 3);
     expect(server.requestedStreams, <int?>[null]);
     final VideoBookRow after = (await repo.getByBookUid(uid))!;
-    // 与首次下载同名 → 原位覆盖，不在 video_subtitles 里堆副本。
+    // 与首次下载同名且重拉当前绑定轨 → 原位覆盖，不在 video_subtitles 里堆副本。
+    expect(localSubtitleSourceText(after.subtitleSource), v1Path);
     expect(
-      localSubtitleSourceText(after.subtitleSource),
-      p.join(videoSubtitleDirectoryFor(destDir, uid), '$uid.srt'),
+      await Directory(
+        destDir,
+      ).list(recursive: true).where((FileSystemEntity e) => e is File).length,
+      1,
     );
     expect(
       File(localSubtitleFileOf(after.subtitleSource)!).readAsStringSync(),
@@ -192,19 +201,17 @@ void main() {
     expect(result.outcome, SubtitleAttachOutcome.attached);
     expect(server.requestedStreams, <int?>[2]);
     final VideoBookRow after = (await repo.getByBookUid(uid))!;
-    // 新的一条轨按「视频 + 原名」发布进这本书的受管子目录（BUG-6069）。
+    // 新的一条轨按「视频 + 内容摘要 + 原名」发布进这本书的受管子目录（BUG-6069 / BUG-6251）。
+    final String? trackPath = localSubtitleSourceText(after.subtitleSource);
+    expect(trackPath, isNotNull);
     expect(
-      localSubtitleSourceText(after.subtitleSource),
-      p.join(videoSubtitleDirectoryFor(destDir, uid), '$uid.s2.ass'),
+      p.isWithin(videoSubtitleDirectoryFor(destDir, uid), trackPath!),
+      isTrue,
     );
+    expect(p.basename(trackPath), '$uid.s2.ass');
     expect((await repo.loadCues(uid)).single.text, '内封の台詞');
     // 默认字幕文件原样保留，用户随时能切回去。
-    expect(
-      File(
-        p.join(videoSubtitleDirectoryFor(destDir, uid), '$uid.srt'),
-      ).readAsStringSync(),
-      contains('旧い字幕その一'),
-    );
+    expect(File(v1Path).readAsStringSync(), contains('旧い字幕その一'));
   });
 
   test('服务端回来的字幕解析不出 cue：本机字幕文件与 cue 一个字节都不动', () async {
@@ -222,12 +229,7 @@ void main() {
     );
 
     expect(result.outcome, SubtitleAttachOutcome.cueLoadFailed);
-    expect(
-      File(
-        p.join(videoSubtitleDirectoryFor(destDir, uid), '$uid.srt'),
-      ).readAsStringSync(),
-      contains('旧い字幕その一'),
-    );
+    expect(File(v1Path).readAsStringSync(), contains('旧い字幕その一'));
     expect((await repo.loadCues(uid)).map((AudioCue c) => c.text), <String>[
       '旧い字幕その一',
       '旧い字幕その二',

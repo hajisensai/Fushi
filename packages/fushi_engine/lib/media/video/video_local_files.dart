@@ -81,6 +81,61 @@ bool isLocalVideoFilePath(String path) {
   return p.isAbsolute(trimmed);
 }
 
+/// 纯函数：[resolvedPath] 是否严格落在受管远端视频下载根 [remoteVideosRoot] 下
+/// （且不是在线扩展源下载目录 `anime_sources`）。
+///
+/// 互联对端下载的单集视频（`<remote_videos>/<file>`）与整盘副本
+/// （`<remote_videos>/discs/...`）落在这里；用户自己导入的本机 / NAS 原件绝不在
+/// 此目录内。用于「删除本机副本」的双道防线（BUG-6244）：即便两台设备上的本地原件
+/// 碰巧共享同一个 `video/<stem>` `bookUid`，也不把用户自己的原件当成对端下载副本。
+bool isManagedRemoteVideoDownloadPath(
+  String? resolvedPath, {
+  required String remoteVideosRoot,
+}) {
+  if (resolvedPath == null) return false;
+  final String trimmed = resolvedPath.trim();
+  if (!isLocalVideoFilePath(trimmed)) return false;
+  final String rootTrimmed = remoteVideosRoot.trim();
+  if (!isLocalVideoFilePath(rootTrimmed)) return false;
+  final String rootKey = platformPathKey(rootTrimmed);
+  final String pathKey = platformPathKey(trimmed);
+  if (!p.isWithin(rootKey, pathKey)) return false;
+  final String animeSourcesKey = platformPathKey(
+    p.join(rootTrimmed, 'anime_sources'),
+  );
+  if (pathKey == animeSourcesKey || p.isWithin(animeSourcesKey, pathKey)) {
+    return false;
+  }
+  return true;
+}
+
+/// 纯函数：[row] 指向的所有媒体路径是否都在受管远端视频下载根 [remoteVideosRoot] 下。
+///
+/// 只要主路径或播放列表任一集不在 [remoteVideosRoot] 内（或本机无法解析），即返回 false。
+bool isVideoBookManagedRemoteCopy(
+  VideoBookRow row, {
+  required String remoteVideosRoot,
+}) {
+  final String? primary = rootRegistry.tryResolveNullable(row.videoPath);
+  if (!isManagedRemoteVideoDownloadPath(
+    primary,
+    remoteVideosRoot: remoteVideosRoot,
+  )) {
+    return false;
+  }
+  for (final StoredPlaylistEntry entry
+      in row.playlistJson ?? const <StoredPlaylistEntry>[]) {
+    final String? entryPath = rootRegistry.tryResolveElement(entry.path);
+    if (!isManagedRemoteVideoDownloadPath(
+      entryPath,
+      remoteVideosRoot: remoteVideosRoot,
+    )) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// 播放列表（`playlistJson`）各集在本机的路径，下标即集号；没有播放列表 → 空表。读不出
 /// 或本机解析不了的那一集是空串（[RootRegistry.localPathsOrEmpty]），按「文件不在」处理。
 List<String> playlistEntryPaths(List<StoredPlaylistEntry>? playlistJson) =>

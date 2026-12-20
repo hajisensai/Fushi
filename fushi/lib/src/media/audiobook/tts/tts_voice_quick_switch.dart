@@ -238,7 +238,7 @@ Future<void> applyTtsVoiceQuickSwitchChoice(
     case TtsVoiceQuickSwitchAction.preset:
       final String presetId = choice.presetId!;
       if (scope == null) {
-        await store.setActivePresetId(presetId);
+        await store.setActivePresetId(presetId, selected: true);
         return;
       }
       final TtsMediaVoices voices = store.loadMediaVoices()

@@ -1575,6 +1575,19 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     });
   }
 
+  @override
+  String? sentenceForPopupLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) {
+    if (index > 0 && index < controller.entries.length) {
+      final String nested = controller.entries[index].contextSentence.trim();
+      if (nested.isNotEmpty) return nested;
+    }
+    final String base = (_activeSentence ?? '').trim();
+    return base.isEmpty ? null : base;
+  }
+
   Map<String, String> _fieldsForMine(Map<String, String> fields) {
     final String? lineId = _activeLineId;
     final TexthookerLineEntry? line = lineId == null
@@ -3409,12 +3422,13 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
                 String text,
                 Rect rect,
                 List<FushiRubySpan> rubySpans,
-                String _,
+                String contextSentence,
               ) => pushNestedPopup(
                 query: text,
                 selectionRect: rect,
                 controller: _popup,
                 rubySpans: rubySpans,
+                contextSentence: contextSentence,
               ),
           onPop: (int index) => popNestedPopupAt(index, _popup),
         ),

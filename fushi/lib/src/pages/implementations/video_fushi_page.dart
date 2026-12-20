@@ -27,7 +27,10 @@ import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/media/video/backend/video_playback_backend.dart';
 import 'package:fushi/src/media/video/backend/video_subtitle_source_provider.dart';
 import 'package:fushi/src/media/video/video_subtitle_attach.dart'
-    show ImportedVideoSubtitle, importVideoSubtitleCopy;
+    show
+        ImportedVideoSubtitle,
+        importVideoSubtitleCopy,
+        videoSubtitleStorageKey;
 import 'package:fushi/src/media/video/backend/video_subtitle_store.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_input.dart';
 import 'package:fushi/src/media/video/bluray_disc_menu_bar.dart';
@@ -14249,8 +14252,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ///
   /// 拷贝到持久目录而非直接用原路径：原文件可能在临时/缓存区或后续被移动，落盘后
   /// 持久化的 `subtitleSource` 路径才稳定可恢复。格式不支持或拷贝失败时弹提示、
-  /// 不切换。发布规则统一在 [importVideoSubtitleCopy]（BUG-6069）：落点是
-  /// `video_subtitles/<视频键>/<basename>`，同一视频同名再导入原位替换、不同视频互不
+  /// 不切换。发布规则统一在 [importVideoSubtitleCopy]（BUG-6069 / BUG-6251）：落点是
+  /// `video_subtitles/<视频键>/<内容摘要>/<basename>`，相同内容复用、不同内容互不
   /// 覆盖；源路径已在受管目录内（生成 / 重定时 / OCR 的产物）时只解析绑定、不另发布副本。
   /// 正在导入中的源路径（去重防护）。窗口模式下页级 + controls 内层两个拖放目标
   /// 可能对同一次拖放都触发 onDrop（BUG-133）；同一 srcPath 在途时忽略二次调用，

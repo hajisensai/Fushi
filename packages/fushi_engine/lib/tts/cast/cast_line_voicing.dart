@@ -13,6 +13,7 @@
 /// 必须不随行序号变化：演出稿增删句子后序号会整体错位。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -208,6 +209,29 @@ class CastVoicingStore {
     p.join(root.path, '${sha1.convert(utf8.encode(bookKey))}.voicing.json'),
   );
 
+  /// 同一进程里每份账本（按文件路径，跨 [CastVoicingStore] 实例）的读-改-写队尾。
+  static final Map<String, Future<void>> _tails = <String, Future<void>>{};
+
+  Future<T> _serialized<T>(String bookKey, Future<T> Function() body) {
+    final String path = p.normalize(fileFor(bookKey).absolute.path);
+    final Future<void> previous = _tails[path] ?? Future<void>.value();
+    final Completer<T> done = Completer<T>();
+    final Future<void> tail = previous.then((_) async {
+      try {
+        done.complete(await body());
+      } catch (e, stack) {
+        done.completeError(e, stack);
+      }
+    });
+    _tails[path] = tail;
+    unawaited(
+      tail.whenComplete(() {
+        if (identical(_tails[path], tail)) _tails.remove(path);
+      }),
+    );
+    return done.future;
+  }
+
   Future<CastVoicingLedger> load(String bookKey) async {
     final File f = fileFor(bookKey);
     if (!await f.exists()) return CastVoicingLedger();
@@ -219,7 +243,24 @@ class CastVoicingStore {
     }
   }
 
-  Future<void> save(String bookKey, CastVoicingLedger ledger) async {
+  /// 串行读-改-写：读最新的未配音账本 → [mutate] 原地改 → 原子落盘，返回落盘后的账本。
+  /// 渲染入库对账与未配音补回并发时不会拿旧快照互相覆盖（BUG-6253）。
+  /// [mutate] 抛异常时不存盘、异常原样传给调用方。
+  Future<CastVoicingLedger> update(
+    String bookKey,
+    FutureOr<void> Function(CastVoicingLedger ledger) mutate,
+  ) => _serialized(bookKey, () async {
+    final CastVoicingLedger ledger = await load(bookKey);
+    await mutate(ledger);
+    await _write(bookKey, ledger);
+    return ledger;
+  });
+
+  /// 整份落盘（走同一条每路径串行队列，避免与 [update] 撞 `.tmp` 或交错写盘）。
+  Future<void> save(String bookKey, CastVoicingLedger ledger) =>
+      _serialized(bookKey, () => _write(bookKey, ledger));
+
+  Future<void> _write(String bookKey, CastVoicingLedger ledger) async {
     final File f = fileFor(bookKey);
     if (ledger.isEmpty) {
       if (await f.exists()) await f.delete();

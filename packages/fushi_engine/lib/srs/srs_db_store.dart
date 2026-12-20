@@ -2900,12 +2900,13 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 彻底清除这次写事务已看到的查词（含候选中命中词头的整条事件）。
   /// 清全库与按条件清除分开，防止用户取消输入或漏传筛选条件时扩大清除范围。
   Future<int> purgeLookupWord(String headword) {
-    if (headword.trim().isEmpty) {
+    final String trimmed = headword.trim();
+    if (trimmed.isEmpty) {
       throw ArgumentError.value(headword, 'headword');
     }
     return _purgeLookups(<String, Object?>{
       'scope': 'word',
-      'headword': headword,
+      'headword': trimmed,
     });
   }
 

@@ -2708,7 +2708,16 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                                 ),
                             onFavoriteCheck: onFavoriteCheck,
                           ),
-                          sentences: null,
+                          sentences: _resultLookupContext == null
+                              ? null
+                              : PopupSentenceBridge(
+                                  onCopySentence: () async =>
+                                      _resultLookupContext?.sentence.trim() ??
+                                      '',
+                                  onAppendSentence: null,
+                                  onSetSentenceContext: null,
+                                  onClearSentenceDraft: null,
+                                ),
                           crossAppAudio: null,
                           input: null,
                           reading: null,
@@ -2996,6 +3005,16 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
           controller.entries[index].contextSentence,
         )
       : fields;
+
+  @override
+  String? sentenceForPopupLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) {
+    if (index < 0 || index >= controller.entries.length) return null;
+    final String nested = controller.entries[index].contextSentence.trim();
+    return nested.isEmpty ? null : nested;
+  }
 
   /// TODO-931：本页的会话是否有任何**可见**弹窗层（常驻隐藏热槽不算；共用宿主时栈里
   /// 是 texthooker 的会话则不算本页的）。

@@ -240,4 +240,62 @@ void main() {
     expect(await execute(spec, args: <String>['a.bin']), kExitOk);
     expect(transport.calls, <String>['PUT /upload']);
   });
+
+  test('BUG-6248：写操作（video move）返回局部 / 整体失败 ok=false 时退出非零，成功退出 0', () async {
+    final CtlCommandSpec move = kCtlCommandGroups
+        .firstWhere((CtlCommandGroup g) => g.name == 'video')
+        .find('move')!;
+    final ArgParser parser = ArgParser();
+    move.configure?.call(parser);
+
+    transport.response = <String, Object?>{
+      'ok': false,
+      'renamed': 0,
+      'failed': 1,
+      'items': <Map<String, Object?>>[
+        <String, Object?>{
+          'uid': 'ep1',
+          'title': 'Ep 1',
+          'ok': false,
+          'error': 'permission denied',
+          'moves': <Map<String, Object?>>[],
+        },
+      ],
+    };
+    final ExitCode failedExit = await runCtlCommand(
+      spec: move,
+      context: CtlCommandContext(
+        parser.parse(<String>['ep1', '--name', 'Ep01']),
+        surface: CtlSurface.desktop,
+        err: err,
+      ),
+      io: CommandIo(out: out, err: err),
+      connect: () async => transport,
+    );
+    expect(failedExit, kExitFailure);
+
+    transport.response = <String, Object?>{
+      'renamed': 1,
+      'failed': 0,
+      'items': <Map<String, Object?>>[
+        <String, Object?>{
+          'uid': 'ep1',
+          'title': 'Ep 1',
+          'ok': true,
+          'moves': <Map<String, Object?>>[],
+        },
+      ],
+    };
+    final ExitCode okExit = await runCtlCommand(
+      spec: move,
+      context: CtlCommandContext(
+        parser.parse(<String>['ep1', '--name', 'Ep01']),
+        surface: CtlSurface.desktop,
+        err: err,
+      ),
+      io: CommandIo(out: out, err: err),
+      connect: () async => transport,
+    );
+    expect(okExit, kExitOk);
+  });
 }

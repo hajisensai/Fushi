@@ -17,6 +17,7 @@
   "media_backup_restore": "Restore encrypted backup",
   "media_backup_restore_hint": "Restore to a new folder and add it as a locked source. Files on disk will be readable. Choose a local folder outside shared or synced folders.",
   "media_backup_restored": "Restored to a new locked music folder.",
+  "media_backup_unsupported_file": "Cannot back up unsupported file: $path",
   "media_banner_action": "Banner…",
   "media_banner_applied": "Banner updated",
   "media_banner_apply_failed": "Could not set the banner",

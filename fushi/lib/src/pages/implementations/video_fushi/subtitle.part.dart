@@ -2605,14 +2605,29 @@ extension _VideoSubtitle on _VideoFushiPageState {
   }
 
   /// 校验并发布独立的受管副本，直接交给播放器已解析的同一份 cue。
+  ///
+  /// BUG-6251：受管目录按当前一程的 [EpisodeProgressKey]（带集序号 / 合集成员 id）
+  /// 隔离，避免远端合集连播与多集远端播放列表共享 `widget.bookUid`。
   Future<ImportedVideoSubtitle?> _copyImportedSubtitleIntoLibrary(
-    String path,
-  ) async {
+    String path, {
+    String? storageKey,
+  }) async {
     final VideoEpisodeSession session = _episodeSlot.current;
+    final EpisodeProgressKey progressKey = _progressKeyOf(session);
+    final String cueBookUid = progressKey.uid.isNotEmpty
+        ? progressKey.uid
+        : _activeBookUid;
+    final String effectiveStorageKey =
+        storageKey ??
+        videoSubtitleStorageKey(
+          cueBookUid,
+          episodeIndex: progressKey.episodeIndex,
+        );
     try {
       final ImportedVideoSubtitle imported = await importVideoSubtitleCopy(
         path,
-        _activeBookUid,
+        cueBookUid,
+        storageKey: effectiveStorageKey,
       );
       if (!mounted || !session.isCurrent) return null;
       if (imported.path != null) return imported;

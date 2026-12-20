@@ -995,6 +995,9 @@ class AiChatClient {
         retryAfterHeader: null,
         now: _clock(),
       );
+    } on AiWireStreamIncompleteException {
+      if (_closed) throw const AiChatFailure(kAiCancelledCode);
+      throw const AiChatFailure('network_error');
     } on FormatException {
       throw const AiChatFailure('bad_response');
     } catch (_) {
@@ -1111,6 +1114,9 @@ class AiChatClient {
             }
             if (decoder != null) {
               feed(decoder.close());
+              if (!accumulator.isComplete) {
+                throw const AiWireStreamIncompleteException();
+              }
               done.complete(accumulator.finish());
               return;
             }

@@ -480,3 +480,72 @@ fn lookup_purge_note_clears_its_cards_before_cache_removal() {
         Ok(())
     });
 }
+
+#[test]
+fn lookup_purge_by_word_uses_folded_word_key() {
+    let mut d = Dev::new("lk-purge-fold");
+    let mut cand_event = event(4, 4_000, "別語", "べつご", "video");
+    cand_event["candidates"] = json!([{"headword": "走る", "reading": "はしる"}]);
+    record(&d, &event(1, 1_000, "食べる", "たべる", "reader"));
+    record(&d, &event(2, 2_000, "タベル", "たべる", "reader"));
+    record(&d, &event(3, 3_000, "ＡＢＣ", "えーびーしー", "reader"));
+    record(&d, &cand_event);
+    record(&d, &event(5, 5_000, "犬", "いぬ", "reader"));
+
+    // 全空白（含全角空格）折叠后为空，应被拒绝。
+    for blank in ["", "   ", "\u{3000} \t"] {
+        let req = super::dispatch_tests::g4req(
+            "purge",
+            T1 + 10,
+            json!({"kind": "lookup", "scope": "word", "headword": blank}),
+        );
+        assert!(raw(d.h, &req, &[]).is_err(), "blank {blank:?}");
+    }
+
+    // 尾部空格匹配 "食べる"。
+    let v = g4(
+        d.h,
+        "purge",
+        T1 + 20,
+        json!({"kind": "lookup", "scope": "word", "headword": "食べる "}),
+    );
+    assert_eq!(v["clearedLookups"], 1);
+    assert_eq!(read_all(&d, P, 10).len(), 4);
+
+    // 平假名匹配片假名 "タベル"。
+    let v = g4(
+        d.h,
+        "purge",
+        T1 + 21,
+        json!({"kind": "lookup", "scope": "word", "headword": "たべる"}),
+    );
+    assert_eq!(v["clearedLookups"], 1);
+    assert_eq!(read_all(&d, P, 10).len(), 3);
+
+    // 半角小写匹配全角大写 "ＡＢＣ"。
+    let v = g4(
+        d.h,
+        "purge",
+        T1 + 22,
+        json!({"kind": "lookup", "scope": "word", "headword": "abc"}),
+    );
+    assert_eq!(v["clearedLookups"], 1);
+    assert_eq!(read_all(&d, P, 10).len(), 2);
+
+    // 前后全角空格匹配未选候选 "走る"。
+    let v = g4(
+        d.h,
+        "purge",
+        T1 + 23,
+        json!({"kind": "lookup", "scope": "word", "headword": "\u{3000}走る\u{3000}"}),
+    );
+    assert_eq!(v["clearedLookups"], 1);
+
+    let left = read_all(&d, P, 10);
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0]["headword"], "犬");
+    d.direct(|t, col| {
+        assert_rebuild_is_identity(t, col);
+        Ok(())
+    });
+}

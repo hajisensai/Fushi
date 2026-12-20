@@ -114,4 +114,24 @@ void main() {
     expect('$err', contains('--srs-profile'));
     expect(jsonDecode('$out'), containsPair('exitCode', 64));
   });
+
+  test('BUG-6249：每条不可逆删除命令都在中英文用法里写明 --yes', () {
+    for (final String language in <String>['zh', 'en']) {
+      outputLanguage = language;
+      for (final CtlCommandGroup group in kServerCtlGroups) {
+        for (final CtlCommandSpec spec in group.commands) {
+          final bool isIrreversibleDelete =
+              spec.irreversible ||
+              (spec.op?.method == 'DELETE' &&
+                  spec.op?.risk == OpRisk.irreversible);
+          if (!isIrreversibleDelete) continue;
+          expect(
+            spec.localizedUsage,
+            contains('--yes'),
+            reason: '${group.name} ${spec.name} ($language) 必须在 usage 写明 --yes',
+          );
+        }
+      }
+    }
+  });
 }

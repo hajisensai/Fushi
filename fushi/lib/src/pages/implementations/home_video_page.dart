@@ -123,7 +123,10 @@ import 'package:fushi/src/media/video/media_server/media_server_library.dart'
     show MediaServerLibraryWork, MediaServerVideoLibrary, mediaServerWorkOfRow;
 import 'package:fushi/src/pages/implementations/media_server/media_server_library_remove_confirm.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
-    show localVideoFileCandidates, videoBookHasLocalFiles;
+    show
+        isVideoBookManagedRemoteCopy,
+        localVideoFileCandidates,
+        videoBookHasLocalFiles;
 import 'package:fushi/src/media/video/remote_video_resume.dart';
 import 'package:fushi/src/media/video/remote_video_subtitle_refetch.dart';
 import 'package:fushi/src/media/video/video_subtitle_attach.dart';
@@ -11954,6 +11957,24 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   ///   对端 id，留着它这一集就退回远端集，可再流播 / 再下载；按默认把它从合集里
   ///   摘掉，这一集会从详情页整个消失，合集只剩这一集时还会被连带自删。
   Future<bool> _deleteDownloadedLocalCopy(VideoBookRow row) async {
+    // BUG-6244 第二道护栏：弹确认框与实际删除前都核验路径严格落在受管远端下载根内。
+    try {
+      final String remoteVideosRoot = await resolveManagedRemoteVideosRoot();
+      if (!isVideoBookManagedRemoteCopy(
+        row,
+        remoteVideosRoot: remoteVideosRoot,
+      )) {
+        return false;
+      }
+    } catch (e, stack) {
+      ErrorLogService.instance.log(
+        'HomeVideoPage.deleteLocalCopy.guard',
+        e,
+        stack,
+      );
+      return false;
+    }
+    if (!mounted) return false;
     final FushiDestructiveConfirmResult? confirmed =
         await showAppDialog<FushiDestructiveConfirmResult>(
           context: context,
@@ -11966,18 +11987,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         );
     if (confirmed == null || !mounted) return false;
     final AppModel appModel = ref.read(appProvider);
-    final VideoLibraryDeleteResult result;
+    final VideoLibraryDeleteResult? result;
     try {
-      result = await deleteVideoBooksWithDecision(
+      result = await deleteDownloadedPeerVideoCopy(
         repo: widget.repo,
         database: appModel.database,
         pipeline: appModel.downloadCenter.videoDownloadPipelineService,
-        bookUids: <String>[row.bookUid],
-        decision: const DeleteDecision(
-          scope: DeleteScope.keepLocalOnly,
-          deleteLocalFiles: true,
-        ),
-        removeFromCollections: false,
+        row: row,
       );
     } catch (e, stack) {
       ErrorLogService.instance.log('HomeVideoPage.deleteLocalCopy', e, stack);
@@ -11989,6 +12005,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       }
       return false;
     }
+    if (result == null) return false;
     if (mounted) _refreshAfterTagChange();
     reportVideoLibraryDeleteFailures(
       result,

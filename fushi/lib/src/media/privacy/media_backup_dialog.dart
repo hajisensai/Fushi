@@ -160,6 +160,13 @@ Future<void> runMediaBackup({
             : ToastSeverity.success,
       );
     }
+  } on LockedMusicBackupException catch (e) {
+    FushiToast.show(
+      msg: e.failure == LockedMusicBackupFailure.unsupportedFile
+          ? t.media_backup_unsupported_file(path: e.path ?? '')
+          : t.media_backup_failed,
+      severity: ToastSeverity.error,
+    );
   } on Exception {
     FushiToast.show(msg: t.media_backup_failed, severity: ToastSeverity.error);
   }
@@ -210,6 +217,15 @@ class _MediaBackupDialogState extends State<MediaBackupDialog> {
     try {
       final String result = await widget.run(password);
       if (mounted) Navigator.of(context).pop(result);
+    } on LockedMusicBackupException catch (e) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = e.failure == LockedMusicBackupFailure.unsupportedFile
+              ? t.media_backup_unsupported_file(path: e.path ?? '')
+              : t.media_backup_failed;
+        });
+      }
     } on Exception {
       if (mounted) {
         setState(() {

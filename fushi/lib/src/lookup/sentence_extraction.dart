@@ -88,8 +88,8 @@ const String kSentenceDelimiters = '。！？.!?\n\r';
 
 /// Trailing closing punctuation pulled INTO the sentence after its terminating
 /// delimiter. Byte-identical to `fushiSelection.trailingSentenceChars`
-/// ('。、！？…‥」』）)】〉》〕｝}］]').
-const String kTrailingSentenceChars = '。、！？…‥」』）)】〉》〕｝}］]';
+/// ('。、！？!?…‥」』）)】〉》〕｝}］]').
+const String kTrailingSentenceChars = '。、！？!?…‥」』）)】〉》〕｝}］]';
 
 /// Raw (untrimmed) bounds `[start, end)` of the sentence around the clamped
 /// selection `[start, end)` inside [text], using the delimiter tables above:
@@ -149,9 +149,7 @@ const String kTrailingSentenceChars = '。、！？…‥」』）)】〉》〕�
 /// the manga mining sentence cut, so both see the same neighbours.
 int previousSentenceStart(String text, int cursor) {
   int anchor = cursor - 1;
-  while (anchor > 0 &&
-      kTrailingSentenceChars.contains(text[anchor]) &&
-      !kSentenceDelimiters.contains(text[anchor])) {
+  while (anchor > 0 && kTrailingSentenceChars.contains(text[anchor])) {
     anchor--;
   }
   return sentenceBoundsAt(text, anchor, anchor).start;

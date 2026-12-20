@@ -14,6 +14,7 @@ library;
 
 import 'package:fushi_anki/fushi_anki.dart'
     show
+        AnkiErrorCode,
         AnkiMiningSource,
         BaseAnkiRepository,
         MineOutcome,
@@ -26,7 +27,9 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
     show RemoteMineErrorKind;
 import 'package:fushi_engine/sync/immersion_mine_payload.dart';
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart'
-    show MiningMediaCompression;
+    show MiningMediaCompression, isRemoteFetchNetworkFailure;
+
+import 'package:fushi/i18n/strings.g.dart';
 
 import 'package:fushi/src/mining/advanced_mining/video_advanced_mining.dart'
     show VideoMiningMediaChoice, resolveVideoMiningMediaChoice;
@@ -87,14 +90,47 @@ final class ImmersionMineLanded extends ImmersionMineAttempt {
   final MineOutcome outcome;
 }
 
+/// 沉浸制卡中止的分类码：映射到稳定的 [AnkiErrorCode] 与本地化文案（BUG-6267）。
+enum ImmersionMineAbortCode {
+  invalidClipWindow(AnkiErrorCode.immersionInvalidClipWindow),
+  streamResolveFailed(AnkiErrorCode.immersionStreamResolveFailed),
+  bilibiliRateLimited(AnkiErrorCode.immersionBilibiliRateLimited),
+  youtubeNetworkFailed(AnkiErrorCode.immersionYoutubeNetworkFailed),
+  mediaExtractFailed(AnkiErrorCode.immersionMediaExtractFailed),
+  syncVideoExportFailed(AnkiErrorCode.immersionSyncVideoExportFailed);
+
+  const ImmersionMineAbortCode(this.ankiErrorCode);
+
+  final String ankiErrorCode;
+}
+
+/// 沉浸制卡的来源标签，用于按当前 locale 拼出带来源名的失败说明。
+enum ImmersionMineSourceKind {
+  youtube,
+  bilibili,
+  netflix,
+  webVideo,
+  syncedVideo;
+
+  String get displayName => switch (this) {
+    ImmersionMineSourceKind.youtube => 'YouTube',
+    ImmersionMineSourceKind.bilibili => 'bilibili',
+    ImmersionMineSourceKind.netflix => 'Netflix',
+    ImmersionMineSourceKind.webVideo => t.mining_immersion_source_web_video,
+    ImmersionMineSourceKind.syncedVideo => t.mining_immersion_source_web_video,
+  };
+}
+
 /// 还没交给仓库就中止了（流解析失败、时间窗无效、必需的媒体抽不出来）。
 ///
-/// [logSource] 是错误日志的来源标签，[reason] 是给用户的简短原因，[detail] 是技术细节；
-/// [errorKind] / [mediaUnavailable] 供扩展判断这一项能否重试、要不要退回队列。
+/// [logSource] 是错误日志的来源标签，[abortCode] / [sourceKind] 决定本地化的用户提示
+/// 与稳定 [AnkiErrorCode]，[detail] 是技术细节；[errorKind] / [mediaUnavailable] 供扩展
+/// 判断这一项能否重试、要不要退回队列。
 final class ImmersionMineAborted extends ImmersionMineAttempt {
   const ImmersionMineAborted(
     this.logSource,
-    this.reason, {
+    this.abortCode, {
+    required this.sourceKind,
     this.detail,
     this.error,
     this.stackTrace,
@@ -103,17 +139,46 @@ final class ImmersionMineAborted extends ImmersionMineAttempt {
   });
 
   final String logSource;
-  final String reason;
+  final ImmersionMineAbortCode abortCode;
+  final ImmersionMineSourceKind sourceKind;
   final String? detail;
   final Object? error;
   final StackTrace? stackTrace;
   final RemoteMineErrorKind errorKind;
   final bool mediaUnavailable;
 
-  /// 本机制卡的呈现口只认 [MineOutcome]：折成一个失败结局（[reason] 当提示文案，完整诊断
-  /// 进错误日志）。
+  /// 给用户 / 浏览器扩展看的本地化简短原因（按当前 locale 动态计算）。
+  String get reason => switch (abortCode) {
+    ImmersionMineAbortCode.invalidClipWindow =>
+      t.mining_immersion_invalid_clip_window_source(
+        source: sourceKind.displayName,
+      ),
+    ImmersionMineAbortCode.streamResolveFailed =>
+      t.mining_immersion_stream_resolve_failed_source(
+        source: sourceKind.displayName,
+      ),
+    ImmersionMineAbortCode.bilibiliRateLimited =>
+      t.mining_immersion_bilibili_rate_limited,
+    ImmersionMineAbortCode.youtubeNetworkFailed =>
+      detail == null
+          ? t.mining_immersion_youtube_network_failed
+          : t.mining_immersion_youtube_network_failed_detail(reason: detail!),
+    ImmersionMineAbortCode.mediaExtractFailed =>
+      sourceKind == ImmersionMineSourceKind.youtube
+          ? youtubeMineAbortMessage(detail)
+          : t.mining_immersion_source_failed(
+              source: sourceKind.displayName,
+              reason: detail ?? t.mining_immersion_media_extract_failed,
+            ),
+    ImmersionMineAbortCode.syncVideoExportFailed =>
+      t.mining_immersion_sync_video_export_failed,
+  };
+
+  /// 本机制卡的呈现口只认 [MineOutcome]：折成带稳定 [AnkiErrorCode] 的失败结局
+  /// （主 app 据码映射本地化文案，完整诊断进错误日志）。
   MineOutcome toMineOutcome() => MineOutcome.failure(
     reason,
+    errorCode: abortCode.ankiErrorCode,
     error: error ?? detail ?? reason,
     stackTrace: stackTrace,
   );
@@ -158,7 +223,8 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
     if (payload.clipEndMs! <= payload.clipStartMs!) {
       return ImmersionMineAborted(
         'Anki.mineImmersion.youtube',
-        'YouTube 字幕时间窗无效（零/负长度），未制卡',
+        ImmersionMineAbortCode.invalidClipWindow,
+        sourceKind: ImmersionMineSourceKind.youtube,
         detail:
             'clip window <= 0 '
             '(${payload.clipStartMs}..${payload.clipEndMs})',
@@ -183,7 +249,8 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
       // TODO-1303：不再只 debugPrint 进黑洞——写进错误日志并回带诊断。
       return ImmersionMineAborted(
         'Anki.mineImmersion.youtube',
-        'YouTube 视频流解析失败，未制卡',
+        ImmersionMineAbortCode.streamResolveFailed,
+        sourceKind: ImmersionMineSourceKind.youtube,
         detail: 'resolve failed: $e',
         error: e,
         stackTrace: st,
@@ -235,9 +302,15 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
       ),
     );
     if (ytRes.aborted) {
+      final String? abortReason = ytRes.abortReason;
+      final bool isNet =
+          abortReason != null && isRemoteFetchNetworkFailure(abortReason);
       return ImmersionMineAborted(
         'Anki.mineImmersion.youtube',
-        youtubeMineAbortMessage(ytRes.abortReason),
+        isNet
+            ? ImmersionMineAbortCode.youtubeNetworkFailed
+            : ImmersionMineAbortCode.mediaExtractFailed,
+        sourceKind: ImmersionMineSourceKind.youtube,
         detail: ytRes.abortReason,
         mediaUnavailable: true,
       );
@@ -278,7 +351,8 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
     if (payload.clipEndMs! <= payload.clipStartMs!) {
       return ImmersionMineAborted(
         'Anki.mineImmersion.bilibili',
-        'bilibili 字幕时间窗无效（零/负长度），未制卡',
+        ImmersionMineAbortCode.invalidClipWindow,
+        sourceKind: ImmersionMineSourceKind.bilibili,
         detail:
             'clip window <= 0 '
             '(${payload.clipStartMs}..${payload.clipEndMs})',
@@ -318,8 +392,9 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
         // 反馈 Atbl_kOuZK：412 = B 站风控拦了服务端的匿名请求。走到这里说明扩展没在页面
         // 里取到 playurl（旧扩展 / 页面注入失败），单独说清楚，别和「视频不可用」混在一起。
         e is BilibiliApiHttpException && e.statusCode == 412
-            ? 'bilibili 拒绝了匿名请求（HTTP 412 风控），未制卡。请把浏览器扩展更新到最新版本后重试'
-            : 'bilibili 视频流解析失败，未制卡',
+            ? ImmersionMineAbortCode.bilibiliRateLimited
+            : ImmersionMineAbortCode.streamResolveFailed,
+        sourceKind: ImmersionMineSourceKind.bilibili,
         detail: 'resolve failed: $e',
         error: e,
         stackTrace: st,
@@ -379,7 +454,8 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
     if (biRes.aborted) {
       return ImmersionMineAborted(
         'Anki.mineImmersion.bilibili',
-        'bilibili 制卡失败：${biRes.abortReason ?? '媒体抽取失败'}',
+        ImmersionMineAbortCode.mediaExtractFailed,
+        sourceKind: ImmersionMineSourceKind.bilibili,
         detail: biRes.abortReason,
         mediaUnavailable: true,
       );
@@ -450,7 +526,8 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
       (!cap.ok || !cap.coverIsVideo || cap.gifBytes == null)) {
     return ImmersionMineAborted(
       'Anki.mineImmersion.video',
-      '同步视频制卡失败：录制片段未能导出为音画同步视频；请重新录制，或在应用内打开视频后制卡',
+      ImmersionMineAbortCode.syncVideoExportFailed,
+      sourceKind: ImmersionMineSourceKind.syncedVideo,
       detail: cap.error ?? 'capture did not provide synchronized video',
     );
   }
@@ -480,8 +557,10 @@ Future<ImmersionMineAttempt> mineImmersionPayload(
     final bool fromNetflix = immersionPayloadFromNetflix(payload);
     return ImmersionMineAborted(
       fromNetflix ? 'Anki.mineImmersion.netflix' : 'Anki.mineImmersion.web',
-      '${fromNetflix ? 'Netflix' : '网页视频'} 制卡失败：'
-      '${res.abortReason ?? '媒体抽取失败'}',
+      ImmersionMineAbortCode.mediaExtractFailed,
+      sourceKind: fromNetflix
+          ? ImmersionMineSourceKind.netflix
+          : ImmersionMineSourceKind.webVideo,
       detail: res.abortReason,
     );
   }

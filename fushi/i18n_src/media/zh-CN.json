@@ -17,6 +17,7 @@
   "media_backup_restore": "恢复加密备份",
   "media_backup_restore_hint": "解密到新文件夹并作为上锁来源添加。磁盘上的文件可直接读取，请选择共享和同步范围之外的本机目录。",
   "media_backup_restored": "已恢复到新的上锁音乐文件夹。",
+  "media_backup_unsupported_file": "无法备份不支持的文件：$path",
   "media_banner_action": "横幅…",
   "media_banner_applied": "横幅已更新",
   "media_banner_apply_failed": "横幅设置失败",

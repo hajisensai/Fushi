@@ -1353,4 +1353,122 @@ void main() {
       expect(result.containsKey('previous'), isFalse);
     });
   });
+
+  group('BUG-6248：改名 / 搬动失败时顶层显式返回 ok: false', () {
+    test('条目失败或目录合集报错时响应带 ok: false，全成功时不带 ok', () async {
+      await call(
+        'POST',
+        '$kVideoOrganizeCtlRoot/files/:uid/episode',
+        params: <String, String>{'uid': 'ep2'},
+        body: <String, Object?>{'season': 1, 'episode': 2},
+      );
+
+      final _StubApplyOrganizeService stub = _StubApplyOrganizeService(
+        database: db,
+        onApply: (VideoFilenameOrganizePlan plan) =>
+            VideoFilenameOrganizeResult(
+              outcomes: <VideoFilenameItemOutcome>[
+                for (final VideoFilenameItemPlan item in plan.ready)
+                  VideoFilenameItemOutcome(
+                    item: item,
+                    ok: false,
+                    error: 'FileSystemException: rename denied',
+                  ),
+              ],
+            ),
+      );
+      final List<CtlRoute> stubRoutes = buildVideoOrganizeCtlRoutesFor(
+        gates: OpGates.fake(),
+        database: () => db,
+        organizer: () => stub,
+      );
+      Future<Map<Object?, Object?>> stubCall(
+        String method,
+        String pattern, {
+        Map<String, String> params = const <String, String>{},
+        Map<String, Object?> body = const <String, Object?>{},
+      }) async =>
+          await stubRoutes
+                  .singleWhere(
+                    (CtlRoute r) => r.method == method && r.pattern == pattern,
+                  )
+                  .invoke(
+                    CtlCall(
+                      method: method,
+                      path: pattern,
+                      params: params,
+                      body: body,
+                    ),
+                  )
+              as Map<Object?, Object?>;
+
+      final Map<Object?, Object?> organizeRes = await stubCall(
+        'POST',
+        '$kVideoOrganizeCtlRoot/organize',
+        body: <String, Object?>{
+          'items': <String>['ep2'],
+        },
+      );
+      expect(organizeRes['failed'], 1);
+      expect(organizeRes['ok'], isFalse);
+
+      final Map<Object?, Object?> moveRes = await stubCall(
+        'POST',
+        '$kVideoOrganizeCtlRoot/files/:uid/move',
+        params: <String, String>{'uid': 'ep2'},
+        body: <String, Object?>{'name': 'Renamed Ep2'},
+      );
+      expect(moveRes['failed'], 1);
+      expect(moveRes['ok'], isFalse);
+
+      // 目录合集更新报错同样算局部失败。
+      stub.onApply = (VideoFilenameOrganizePlan plan) =>
+          VideoFilenameOrganizeResult(
+            outcomes: <VideoFilenameItemOutcome>[
+              for (final VideoFilenameItemPlan item in plan.ready)
+                VideoFilenameItemOutcome(item: item, ok: true),
+            ],
+            collectionErrors: const <String>['folder collection update failed'],
+          );
+      final Map<Object?, Object?> collectionErrRes = await stubCall(
+        'POST',
+        '$kVideoOrganizeCtlRoot/organize',
+        body: <String, Object?>{
+          'items': <String>['ep2'],
+        },
+      );
+      expect(collectionErrRes['failed'], 0);
+      expect(collectionErrRes['ok'], isFalse);
+
+      // 全部成功时保持既有线形（不写 ok 键）。
+      stub.onApply = (VideoFilenameOrganizePlan plan) =>
+          VideoFilenameOrganizeResult(
+            outcomes: <VideoFilenameItemOutcome>[
+              for (final VideoFilenameItemPlan item in plan.ready)
+                VideoFilenameItemOutcome(item: item, ok: true),
+            ],
+          );
+      final Map<Object?, Object?> okRes = await stubCall(
+        'POST',
+        '$kVideoOrganizeCtlRoot/organize',
+        body: <String, Object?>{
+          'items': <String>['ep2'],
+        },
+      );
+      expect(okRes['failed'], 0);
+      expect(okRes.containsKey('ok'), isFalse);
+    });
+  });
+}
+
+class _StubApplyOrganizeService extends VideoFilenameOrganizeService {
+  _StubApplyOrganizeService({required super.database, required this.onApply});
+
+  VideoFilenameOrganizeResult Function(VideoFilenameOrganizePlan plan) onApply;
+
+  @override
+  Future<VideoFilenameOrganizeResult> apply(
+    VideoFilenameOrganizePlan plan, {
+    bool allowUnverifiedTorrents = false,
+  }) async => onApply(plan);
 }

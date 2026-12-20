@@ -69,7 +69,7 @@ void main() {
       _edge('unsloth-tw'),
       const TtsVoicePreset(id: 'gone-engine', providerId: 'gone', name: 'X'),
     ]);
-    await services.store.setActivePresetId('unsloth-jp');
+    await services.store.setActivePresetId('unsloth-jp', selected: true);
   });
 
   String? voiceId(TtsMediaVoiceScope scope) =>

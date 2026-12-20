@@ -210,7 +210,7 @@ void main() {
         params: <String, String>{},
       );
       await store.savePresets(const <TtsVoicePreset>[existing]);
-      await store.setActivePresetId('a');
+      await store.setActivePresetId('a', selected: true);
       final String id = await addTtsPresetFor(
         store,
         const UnslothStudioTtsDescriptor(),

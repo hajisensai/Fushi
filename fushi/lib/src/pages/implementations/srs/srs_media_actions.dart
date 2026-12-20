@@ -7,8 +7,11 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride, visibleForTesting;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:share_plus/share_plus.dart' show XFile;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart';
@@ -21,7 +24,9 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/clipboard_image.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart';
 
 /// 用原图的 provider 取首帧（含内嵌图、原生 AVIF 解码）。不截卡面，缩放、裁剪、
 /// 出处胶囊都不影响复制结果。ImageStream 每次推给监听者的 ImageInfo 由它释放。
@@ -172,6 +177,78 @@ class SrsImageActions extends StatelessWidget {
 
 enum _VideoAction { expand, copy, save, speed, pip }
 
+/// 测试注入口：覆盖 [saveSrsMediaFile] 的桌面另存对话框（不碰真实平台通道）。
+@visibleForTesting
+Future<String?> Function({
+  required String dialogTitle,
+  required String fileName,
+})?
+debugSrsMediaDesktopSaveFileOverride;
+
+/// 测试注入口：覆盖 [saveSrsMediaFile] 的移动端系统分享交付。
+@visibleForTesting
+Future<bool> Function(List<XFile> files, {String? subject})?
+debugSrsMediaMobileShareOverride;
+
+bool _isDesktopForSrsMediaSave() {
+  final TargetPlatform? override = debugDefaultTargetPlatformOverride;
+  if (override != null) {
+    return override == TargetPlatform.windows ||
+        override == TargetPlatform.macOS ||
+        override == TargetPlatform.linux;
+  }
+  return isDesktopPlatform;
+}
+
+/// 保存复习媒体文件（视频片段等，BUG-6268）：
+/// - 桌面：走 [FilePicker.platform.saveFile] 另存为（不传 `bytes`，保持 macOS 兼容，BUG-4786）
+///   并把原文件复制到选定路径；
+/// - 移动端（Android / iOS）：走 [FushiShare.shareFiles] 系统分享，避免把完整视频读进内存，
+///   也避免 `file_picker` 在移动端因缺少 `bytes` 抛 `ArgumentError`。
+///
+/// 返回是否真的完成另存或成功呈现系统分享面板。
+Future<bool> saveSrsMediaFile(
+  File file, {
+  required String dialogTitle,
+  @visibleForTesting bool? desktopOverride,
+  @visibleForTesting
+  Future<String?> Function({
+    required String dialogTitle,
+    required String fileName,
+  })?
+  desktopSaveFile,
+  @visibleForTesting
+  Future<bool> Function(List<XFile> files, {String? subject})? mobileShare,
+}) async {
+  final String fileName = p.basename(file.path);
+  final bool desktop = desktopOverride ?? _isDesktopForSrsMediaSave();
+  if (desktop) {
+    final Future<String?> Function({
+      required String dialogTitle,
+      required String fileName,
+    })?
+    picker = desktopSaveFile ?? debugSrsMediaDesktopSaveFileOverride;
+    final String? path = await (picker != null
+        ? picker(dialogTitle: dialogTitle, fileName: fileName)
+        : FilePicker.platform.saveFile(
+            dialogTitle: dialogTitle,
+            fileName: fileName,
+          ));
+    if (path == null || path.isEmpty || p.equals(path, file.path)) {
+      return false;
+    }
+    if (await File(path).exists() &&
+        await FileSystemEntity.identical(path, file.path)) {
+      return false;
+    }
+    await file.copy(path);
+    return true;
+  }
+  final Future<bool> Function(List<XFile> files, {String? subject}) share =
+      mobileShare ?? debugSrsMediaMobileShareOverride ?? FushiShare.shareFiles;
+  return share(<XFile>[XFile(file.path, name: fileName)], subject: fileName);
+}
+
 /// 原生片段和 WebView 里的视频共用。复制的是当前画面，保存的是媒体库原文件。
 Future<void> showSrsVideoMenu(
   BuildContext context,
@@ -225,20 +302,16 @@ Future<void> showSrsVideoMenu(
         await _copyPicture(frame);
       case _VideoAction.save:
         if (file == null) return;
-        final String? path = await FilePicker.platform.saveFile(
+        final bool saved = await saveSrsMediaFile(
+          file,
           dialogTitle: t.feedback_dev_video_save,
-          fileName: p.basename(file.path),
         );
-        if (path == null || path.isEmpty || p.equals(path, file.path)) return;
-        if (await File(path).exists() &&
-            await FileSystemEntity.identical(path, file.path)) {
-          return;
+        if (saved) {
+          FushiToast.show(
+            msg: t.feedback_dev_video_saved,
+            severity: ToastSeverity.success,
+          );
         }
-        await file.copy(path);
-        FushiToast.show(
-          msg: t.feedback_dev_video_saved,
-          severity: ToastSeverity.success,
-        );
       case _VideoAction.speed:
         final double? rate = await showFushiContextMenu<double>(
           context: context,

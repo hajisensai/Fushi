@@ -28,6 +28,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
     show FfmpegBackend, FfmpegRunResult, resolveFfmpegBackend;
+import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
+    show MangaRenderManifest;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show mangaPayloadOcrSignature;
@@ -260,11 +262,7 @@ class MangaDramaTrackService {
     ], const Duration(seconds: 20));
     if (!probe.isSuccess) throw const MangaDramaFfmpegMissing();
     final File manifestFile = mangaDramaManifestFile(appModel, volume.bookKey);
-    // 段文件会被原地替换：先停掉这卷的播放（Windows 上被占用的文件换不掉）。
-    await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
-      volume.bookKey,
-    ]);
-    final MangaDramaOutcome outcome = await runMangaDramaTrack(
+    return runMangaDramaTrack(
       units: volume.units,
       pageCount: volume.pageCount,
       ocrSignature: volume.ocrSignature,
@@ -274,17 +272,20 @@ class MangaDramaTrackService {
       manifestFile: manifestFile,
       cancel: cancel,
       onProgress: onProgress,
+      beforePublish: () async {
+        cancel.throwIfCancelled();
+        // 段文件会被原地替换：发布前停掉这卷的播放（Windows 上被占用的文件换不掉）。
+        await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
+          volume.bookKey,
+        ]);
+        cancel.throwIfCancelled();
+      },
+      onCommit: (MangaRenderManifest manifest) => registerMangaAudio(
+        appModel.database,
+        bookKey: volume.bookKey,
+        manifestFile: manifestFile,
+        manifest: manifest,
+      ),
     );
-    cancel.throwIfCancelled();
-    await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
-      volume.bookKey,
-    ]);
-    await registerMangaAudio(
-      appModel.database,
-      bookKey: volume.bookKey,
-      manifestFile: manifestFile,
-      manifest: outcome.manifest,
-    );
-    return outcome;
   });
 }

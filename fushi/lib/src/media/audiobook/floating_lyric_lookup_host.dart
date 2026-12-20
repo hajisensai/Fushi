@@ -229,6 +229,19 @@ class _FloatingLyricLookupHostState
   );
 
   @override
+  String? sentenceForPopupLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) {
+    if (index > 0 && index < controller.entries.length) {
+      final String nested = controller.entries[index].contextSentence.trim();
+      if (nested.isNotEmpty) return nested;
+    }
+    final String base = _sourceSentence.trim();
+    return base.isEmpty ? null : base;
+  }
+
+  @override
   ThemeData get mixinTheme => Theme.of(context);
 
   @override
@@ -344,12 +357,13 @@ class _FloatingLyricLookupHostState
                     String text,
                     Rect rect,
                     List<FushiRubySpan> rubySpans,
-                    String _,
+                    String contextSentence,
                   ) => pushNestedPopup(
                     query: text,
                     selectionRect: rect,
                     controller: _popup,
                     rubySpans: rubySpans,
+                    contextSentence: contextSentence,
                   ),
               onPop: _onPop,
             ),

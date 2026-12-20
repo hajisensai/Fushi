@@ -72,11 +72,16 @@ void main() {
 
       // 字幕源指针 + cue 都落到了原视频书上（saveSubtitleSelection 原子写）。
       final updated = (await repo.getByBookUid('video/My Movie'))!;
-      final String published = p.join(
-        videoSubtitleDirectoryFor(destDir, 'video/My Movie'),
-        'My Movie.srt',
+      final String? published = localSubtitleSourceText(updated.subtitleSource);
+      expect(published, isNotNull);
+      expect(
+        p.isWithin(
+          videoSubtitleDirectoryFor(destDir, 'video/My Movie'),
+          published!,
+        ),
+        isTrue,
       );
-      expect(localSubtitleSourceText(updated.subtitleSource), published);
+      expect(p.basename(published), 'My Movie.srt');
       final cues = await repo.loadCues('video/My Movie');
       expect(cues, hasLength(2));
       expect(cues.first.text, 'こんにちは');
@@ -138,7 +143,7 @@ void main() {
     );
   });
 
-  test('同一视频再导入同名字幕原位替换，受管目录不增长', () async {
+  test('BUG-6251：同一视频重复导入相同内容复用同一路径，受管目录不增长', () async {
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final VideoBookRepository repo = VideoBookRepository(db);
@@ -151,9 +156,9 @@ void main() {
       ),
     );
     final String destDir = p.join(tmp.path, 'video_subtitles');
-    final File source = await writeSrt('ep.srt', _srtOf('one'));
-    for (final String text in <String>['one', 'two', 'three']) {
-      await source.writeAsString(_srtOf(text));
+    final File source = await writeSrt('ep.srt', _srtOf('identical'));
+    String? firstPath;
+    for (int i = 0; i < 3; i++) {
       final SubtitleAttachResult r = await attachSubtitleToVideoBook(
         repo: repo,
         book: (await repo.getByBookUid(uid))!,
@@ -161,6 +166,11 @@ void main() {
         destDirOverride: destDir,
       );
       expect(r.outcome, SubtitleAttachOutcome.attached);
+      final String? current = localSubtitleFileOf(
+        (await repo.getByBookUid(uid))!.subtitleSource,
+      );
+      firstPath ??= current;
+      expect(current, firstPath);
     }
     final List<File> files = await Directory(destDir)
         .list(recursive: true)
@@ -168,11 +178,77 @@ void main() {
         .cast<File>()
         .toList();
     expect(files, hasLength(1));
-    expect(
-      localSubtitleFileOf((await repo.getByBookUid(uid))!.subtitleSource),
-      files.single.path,
+    expect(files.single.path, firstPath);
+    expect(p.basename(firstPath!), 'ep.srt');
+    expect((await repo.loadCues(uid)).single.text, 'identical');
+  });
+
+  test('BUG-6251：同一视频导入同名不同内容字幕（如主/副字幕）互不覆盖且保留原文件名', () async {
+    const String uid = 'video/remote-ep';
+    final String destDir = p.join(tmp.path, 'video_subtitles');
+    final Directory jpDir = await Directory(p.join(tmp.path, 'jp')).create();
+    final Directory zhDir = await Directory(p.join(tmp.path, 'zh')).create();
+    final File jpSrc = File(p.join(jpDir.path, 'ep01.srt'))
+      ..writeAsStringSync(_srtOf('日本語の台詞'));
+    final File zhSrc = File(p.join(zhDir.path, 'ep01.srt'))
+      ..writeAsStringSync(_srtOf('中文字幕'));
+
+    final ImportedVideoSubtitle primary = await importVideoSubtitleCopy(
+      jpSrc.path,
+      uid,
+      destDirOverride: destDir,
     );
-    expect((await repo.loadCues(uid)).single.text, 'three');
+    final ImportedVideoSubtitle secondary = await importVideoSubtitleCopy(
+      zhSrc.path,
+      uid,
+      destDirOverride: destDir,
+    );
+
+    expect(primary.path, isNotNull);
+    expect(secondary.path, isNotNull);
+    expect(primary.path, isNot(secondary.path));
+    expect(p.basename(primary.path!), 'ep01.srt');
+    expect(p.basename(secondary.path!), 'ep01.srt');
+    expect(await File(primary.path!).readAsString(), contains('日本語の台詞'));
+    expect(await File(secondary.path!).readAsString(), contains('中文字幕'));
+  });
+
+  test('BUG-6251：同一远端视频不同集序号（EpisodeProgressKey）落到不同受管子目录', () async {
+    const String remoteId = 'video/remote-playlist';
+    final String destDir = p.join(tmp.path, 'video_subtitles');
+    final File src = await writeSrt('sub.srt', _srtOf('shared text'));
+
+    final String key0 = videoSubtitleStorageKey(remoteId, episodeIndex: 0);
+    final String key1 = videoSubtitleStorageKey(remoteId, episodeIndex: 1);
+    expect(key0, isNot(key1));
+    expect(
+      videoSubtitleDirectoryFor(destDir, key0),
+      isNot(videoSubtitleDirectoryFor(destDir, key1)),
+    );
+
+    final ImportedVideoSubtitle ep0 = await importVideoSubtitleCopy(
+      src.path,
+      remoteId,
+      storageKey: key0,
+      destDirOverride: destDir,
+    );
+    final ImportedVideoSubtitle ep1 = await importVideoSubtitleCopy(
+      src.path,
+      remoteId,
+      storageKey: key1,
+      destDirOverride: destDir,
+    );
+    expect(ep0.path, isNot(ep1.path));
+    expect(
+      p.isWithin(videoSubtitleDirectoryFor(destDir, key0), ep0.path!),
+      isTrue,
+    );
+    expect(
+      p.isWithin(videoSubtitleDirectoryFor(destDir, key1), ep1.path!),
+      isTrue,
+    );
+    expect(p.basename(ep0.path!), 'sub.srt');
+    expect(p.basename(ep1.path!), 'sub.srt');
   });
 
   test('源文件已在受管目录（生成 / 重定时 / OCR 的产物）：只解析绑定，不再发布副本', () async {

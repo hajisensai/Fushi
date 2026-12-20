@@ -7,6 +7,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/apkg/srs_donation_export.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 
+import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/srs/donation/srs_donation_client.dart';
@@ -15,7 +17,6 @@ import 'package:fushi/src/srs/donation/srs_donation_eligibility.dart';
 import 'package:fushi/src/srs/donation/srs_donation_flow.dart';
 import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
-import 'package:fushi/src/models/app_model.dart';
 
 /// 捐赠偏好写完后递增：横幅判据重算。
 final StateProvider<int> srsDonationPrefsRevisionProvider = StateProvider<int>(
@@ -42,6 +43,36 @@ srsDonationPreviewCacheProvider = StateProvider<SrsDonationPreviewSnapshot?>(
 /// 待补传附加文件的根（测试覆盖成临时目录）。
 final Provider<Future<Directory> Function()> srsDonationPendingRootProvider =
     Provider<Future<Directory> Function()>((Ref ref) => srsDonationPendingRoot);
+
+/// 捐赠导出与上传执行器（测试覆盖，不依赖真实后台导出 isolate）。
+typedef SrsDonationRunner =
+    Future<SrsDonationStatus> Function({
+      required SrsDbStore store,
+      required SrsDonationClient client,
+      required String appVersion,
+      required void Function(SrsDonationPhase phase) onPhase,
+      SrsDonationContentPlan? content,
+      SrsDonationProgress? onProgress,
+      Future<Directory> Function()? tempRoot,
+      Future<Directory> Function()? pendingRoot,
+    });
+
+/// 默认走 [runSrsDonation]；测试可注入挂起的 Completer 验证页面中途销毁后的收尾（BUG-5599 / BUG-6245）。
+final Provider<SrsDonationRunner> srsDonationRunnerProvider =
+    Provider<SrsDonationRunner>((Ref ref) => runSrsDonation);
+
+/// [SrsDonationStatusNotifier.turnContentOff] 的结果。
+typedef SrsDonationTurnOffResult = ({
+  bool showDeletedToast,
+  Object? deleteError,
+  StackTrace? deleteStack,
+});
+
+/// [SrsDonationStatusNotifier.withdraw] 的结果。
+typedef SrsDonationWithdrawResult = ({
+  Object? withdrawError,
+  StackTrace? withdrawStack,
+});
 
 /// 当前时刻（测试覆盖）。
 final Provider<DateTime Function()> srsDonationClockProvider =
@@ -127,19 +158,184 @@ class SrsDonationStatusNotifier extends AsyncNotifier<SrsDonationStatus?> {
 
   /// 服务端上已不是旧格式（没捐过 / 已是新格式）：「旧格式提示」不会再有用处，记下已处理，以后选了
   /// 「不再提示」的人不必再为它问服务端（[srsDonationReformatGateOpen]）。
-  Future<void> _settleReformatPrompt(SrsDonationStatus status) async {
+  Future<void> _settleReformatPrompt(
+    SrsDonationStatus status, [
+    PreferencesRepository? prefsRepo,
+  ]) async {
     if (status.donation?.legacyFormat ?? false) return;
     final SrsDonationPrefs prefs = SrsDonationPrefs(
-      ref.read(preferencesRepositoryProvider),
+      prefsRepo ?? ref.read(preferencesRepositoryProvider),
     );
     if (prefs.read().reformatPrompted) return;
     await prefs.markReformatPrompted();
   }
 
-  /// 上传 / 撤回成功后服务端回的状态。
-  Future<void> set(SrsDonationStatus status) async {
+  Future<void> _applyStatus(
+    SrsDonationStatus status,
+    PreferencesRepository prefsRepo,
+  ) async {
     state = AsyncData<SrsDonationStatus?>(status);
-    await _settleReformatPrompt(status);
+    await _settleReformatPrompt(status, prefsRepo);
+  }
+
+  /// 上传 / 撤回成功后服务端回的状态。
+  Future<void> set(SrsDonationStatus status) =>
+      _applyStatus(status, ref.read(preferencesRepositoryProvider));
+
+  /// 关掉「词与查词数据」：服务端确认没捐过（或无捐赠身份）时只记偏好；否则先删服务端上的内容文件
+  /// （幂等），删成了再更新状态并记成「不包含」。整段写流程挂在非 autoDispose 的 notifier 上并在
+  /// 首个 await 前取完依赖，页面中途关闭也能落完状态与偏好（BUG-6245）。
+  Future<SrsDonationTurnOffResult> turnContentOff({
+    void Function()? onDeleting,
+  }) async {
+    final SrsDonationStatus? status = state.valueOrNull;
+    final SrsDonationClient client = ref.read(srsDonationClientProvider);
+    final Future<Directory> Function() pendingRoot = ref.read(
+      srsDonationPendingRootProvider,
+    );
+    final PreferencesRepository prefsRepo = ref.read(
+      preferencesRepositoryProvider,
+    );
+    final StateController<int> prefsRevision = ref.read(
+      srsDonationPrefsRevisionProvider.notifier,
+    );
+    final ({String donorId, String donorKey})? id = await ref.read(
+      srsDonationIdentityProvider.future,
+    );
+    if (id == null || (status != null && !status.donated)) {
+      await _writeSrsDonationPrefs(
+        prefsRepo,
+        prefsRevision,
+        (SrsDonationPrefs p) =>
+            p.setContentChoice(SrsDonationContentChoice.exclude),
+      );
+      return (showDeletedToast: false, deleteError: null, deleteStack: null);
+    }
+    onDeleting?.call();
+    // 只有网络这一步的失败归「删除失败」：状态与偏好写入放在 try 外。
+    final SrsDonationStatus after;
+    try {
+      after = await deleteSrsDonationContent(
+        client: client,
+        donorId: id.donorId,
+        donorKey: id.donorKey,
+        pendingRoot: pendingRoot,
+      );
+    } catch (e, stack) {
+      return (showDeletedToast: false, deleteError: e, deleteStack: stack);
+    }
+    await _applyStatus(after, prefsRepo);
+    await _writeSrsDonationPrefs(
+      prefsRepo,
+      prefsRevision,
+      (SrsDonationPrefs p) =>
+          p.setContentChoice(SrsDonationContentChoice.exclude),
+    );
+    return (
+      showDeletedToast: status?.hasContent ?? true,
+      deleteError: null,
+      deleteStack: null,
+    );
+  }
+
+  /// 导出并上传捐赠数据；成功后更新服务端状态并清掉「以后再说」。
+  /// [forceIncludeContent] 用于已捐赠者选择卡的「包含并更新捐赠」：先记成包含再整份重传。
+  /// 整段写流程挂在非 autoDispose 的 notifier 上并在首个 await 前取完依赖，页面中途关闭也能
+  /// 完成状态更新与偏好写入（BUG-5599 / BUG-6245）。
+  Future<SrsDonationStatus> donate({
+    required SrsDbStore store,
+    required String appVersion,
+    required void Function(SrsDonationPhase phase) onPhase,
+    SrsDonationProgress? onProgress,
+    bool forceIncludeContent = false,
+  }) async {
+    final SrsDonationClient client = ref.read(srsDonationClientProvider);
+    final Future<Directory> Function() pendingRoot = ref.read(
+      srsDonationPendingRootProvider,
+    );
+    final SrsDonationRunner runner = ref.read(srsDonationRunnerProvider);
+    final PreferencesRepository prefsRepo = ref.read(
+      preferencesRepositoryProvider,
+    );
+    final StateController<int> prefsRevision = ref.read(
+      srsDonationPrefsRevisionProvider.notifier,
+    );
+    final String? recipient = ref.read(srsDonationContentRecipientProvider);
+    SrsDonationPrefsState prefs = ref.read(srsDonationPrefsProvider);
+    final bool donatedBefore = state.valueOrNull?.donated ?? true;
+
+    if (forceIncludeContent) {
+      await _writeSrsDonationPrefs(
+        prefsRepo,
+        prefsRevision,
+        (SrsDonationPrefs p) =>
+            p.setContentChoice(SrsDonationContentChoice.include),
+      );
+      prefs = SrsDonationPrefs(prefsRepo).read();
+    }
+
+    final bool include = srsDonationIncludesContent(
+      available: recipient != null,
+      choice: prefs.contentChoice,
+      donatedBefore: donatedBefore,
+    );
+    SrsDonationContentPlan? content;
+    if (include && recipient != null) {
+      if (prefs.contentChoice == SrsDonationContentChoice.undecided) {
+        await _writeSrsDonationPrefs(
+          prefsRepo,
+          prefsRevision,
+          (SrsDonationPrefs p) =>
+              p.setContentChoice(SrsDonationContentChoice.include),
+        );
+      }
+      content = (
+        recipient: recipient,
+        excludedDeckIds: prefs.contentExcludedDecks,
+      );
+    }
+
+    final SrsDonationStatus status = await runner(
+      store: store,
+      client: client,
+      pendingRoot: pendingRoot,
+      appVersion: appVersion,
+      content: content,
+      onPhase: onPhase,
+      onProgress: onProgress,
+    );
+    await _applyStatus(status, prefsRepo);
+    await _writeSrsDonationPrefs(
+      prefsRepo,
+      prefsRevision,
+      (SrsDonationPrefs p) => p.clearSnooze(),
+    );
+    return status;
+  }
+
+  /// 撤回服务端上的捐赠、清理待补传文件并把服务端状态置为未捐赠。
+  /// 整段写流程挂在非 autoDispose 的 notifier 上并在首个 await 前取完依赖，页面中途关闭也能
+  /// 完成清理与状态更新（BUG-6245）。
+  Future<SrsDonationWithdrawResult> withdraw({
+    required String donorId,
+    required String donorKey,
+  }) async {
+    final SrsDonationClient client = ref.read(srsDonationClientProvider);
+    final Future<Directory> Function() pendingRoot = ref.read(
+      srsDonationPendingRootProvider,
+    );
+    final PreferencesRepository prefsRepo = ref.read(
+      preferencesRepositoryProvider,
+    );
+    // 只有网络这一步的失败归「撤回失败」：待补传清理与状态更新放在 try 外。
+    try {
+      await client.withdraw(donorId: donorId, donorKey: donorKey);
+    } catch (e, stack) {
+      return (withdrawError: e, withdrawStack: stack);
+    }
+    await discardSrsDonationPendingUploads(donorId, pendingRoot: pendingRoot);
+    await _applyStatus(const SrsDonationStatus.none(), prefsRepo);
+    return (withdrawError: null, withdrawStack: null);
   }
 }
 
@@ -206,11 +402,22 @@ int? srsDonationDaysSinceFirst(SrsHomeStats stats) {
   return first == null ? null : stats.today - first;
 }
 
-/// 写捐赠偏好并让判据重算。
+Future<void> _writeSrsDonationPrefs(
+  PreferencesRepository repo,
+  StateController<int> revision,
+  Future<void> Function(SrsDonationPrefs prefs) write,
+) async {
+  await write(SrsDonationPrefs(repo));
+  revision.state++;
+}
+
+/// 写捐赠偏好并让判据重算。在首个 await 前取完所需依赖，避免调用方页面中途销毁后
+/// 再读 [WidgetRef] 抛 [StateError]（BUG-6245）。
 Future<void> updateSrsDonationPrefs(
   WidgetRef ref,
   Future<void> Function(SrsDonationPrefs prefs) write,
-) async {
-  await write(SrsDonationPrefs(ref.read(preferencesRepositoryProvider)));
-  ref.read(srsDonationPrefsRevisionProvider.notifier).state++;
-}
+) => _writeSrsDonationPrefs(
+  ref.read(preferencesRepositoryProvider),
+  ref.read(srsDonationPrefsRevisionProvider.notifier),
+  write,
+);

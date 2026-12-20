@@ -23,6 +23,7 @@ import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart' show kMusicCtlRoot;
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/music_ctl_privacy.dart';
 import 'package:fushi/src/pages/implementations/music/music_disc_actions.dart'
@@ -375,14 +376,13 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           db,
           <String>[for (final String path in paths) p.normalize(path)],
         );
-        return <String, Object?>{
-          if (result.errors.isNotEmpty) 'ok': false,
+        return ctlWriteOutcome(<String, Object?>{
           'imported': result.importedFiles,
           'rescannedSources': result.rescannedSourceIds,
           'skipped': result.skippedPaths,
           'errors': result.errors,
           'tracks': await ctlMusicTrackCount(db),
-        };
+        }, failed: result.errors.isNotEmpty);
       },
       availability: music,
       availabilityFor: gates.writes,
@@ -422,8 +422,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
           deps.discService(db),
           discs,
         );
-        return <String, Object?>{
-          if (report.albumUids.isEmpty) 'ok': false,
+        return ctlWriteOutcome(<String, Object?>{
           'albums': report.albumUids,
           // 这次新登记的盘（之前已在曲库里的只刷新路径，不算新增；撤销只移除这些）。
           'added': report.added.keys.toList(),
@@ -437,7 +436,7 @@ List<CtlRoute> buildMusicImportCtlRoutesFor(
                     : '${f.value}',
               },
           ],
-        };
+        }, failed: report.albumUids.isEmpty || report.failures.isNotEmpty);
       },
       availability: music,
       availabilityFor: gates.writes,

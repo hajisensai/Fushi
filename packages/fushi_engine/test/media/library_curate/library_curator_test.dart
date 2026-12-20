@@ -2461,6 +2461,192 @@ void main() {
     );
     expect(pick, isNull);
   });
+
+  test('BUG-6250：运行中并发 undoRun(N) 不被新趟保存覆盖，且新趟后续阶段立刻尊重抑制键', () async {
+    final LibraryCurator c = curator();
+    final LibraryCurateRun runN = await c.run(
+      trigger: LibraryCurateTrigger.manual,
+    );
+    expect(library.identity.keys, containsAll(<String>['w1', 'w2']));
+    expect(library.links, isNotEmpty);
+
+    // 拦截第 1 阶段（organizeRun）使第 N+1 趟在进入 video / links 阶段前暂停。
+    final _Op origOrganize = toolbox.ops[LibraryCurateOps.organizeRun]!;
+    final Completer<void> entered = Completer<void>();
+    final Completer<void> resume = Completer<void>();
+    bool pausedOnce = false;
+    toolbox.op(
+      LibraryCurateOps.organizeRun,
+      (Map<String, Object?> a) async {
+        if (!pausedOnce) {
+          pausedOnce = true;
+          entered.complete();
+          await resume.future;
+        }
+        return origOrganize.handler(a);
+      },
+      risk: origOrganize.spec.risk,
+      payload: origOrganize.payload,
+      undo: origOrganize.undo,
+    );
+
+    toolbox.calls.clear();
+    final Future<LibraryCurateRun> runNextFuture = c.run(
+      trigger: LibraryCurateTrigger.manual,
+      full: true,
+    );
+    await entered.future;
+    expect(c.isRunning, isTrue);
+
+    // 新趟暂停中：撤销上一趟 runN。
+    final LibraryCurateUndoResult undone = await c.undoRun(runN.id);
+    expect(undone.failed, 0);
+    expect(undone.undone, greaterThan(0));
+    expect(library.identity, isEmpty);
+
+    // 放行新趟直到结束。
+    resume.complete();
+    final LibraryCurateRun runNext = await runNextFuture;
+    expect(runNext.id, isNot(runN.id));
+
+    // 新趟所有阶段与收尾保存后，runN 的 undoneAt 与 suppressed 仍完整保留。
+    final LibraryCurateState after = await store.load();
+    expect(after.runById(runN.id)!.undoneAt, isNotNull);
+    expect(
+      after.suppressed,
+      containsAll(<String>[
+        'scrape:w1',
+        'scrape:w2',
+        'links:book:a',
+        'links:game:g',
+      ]),
+    );
+    // 新趟后续阶段看到了新的 suppressed，没有把刚撤掉的作品 / 关系重新认领回来。
+    expect(toolbox.calls, isNot(contains(LibraryCurateOps.videoWorkIdentify)));
+    expect(toolbox.calls, isNot(contains(LibraryCurateOps.linksInfer)));
+    expect(library.identity, isEmpty);
+  });
+
+  test(
+    'BUG-6250：resumeAuto 在 _busy 已置但 _current 尚未赋值及 runAuto 提前退出时均生效',
+    () async {
+      // 场景 1：store.load() 阻塞在 _busy=true 且 _current==null 的窗口期调用 resumeAuto。
+      final _GateStore gatedStore = _GateStore(store);
+      final LibraryCurateState seed = LibraryCurateState()
+        ..blockAi('quota_exhausted', config: '', nowMs: now)
+        ..autoStamp = 'old-stamp';
+      await store.save(seed);
+
+      final LibraryCurator c = LibraryCurator(
+        db: db,
+        toolbox: toolbox,
+        store: gatedStore,
+        facts: facts,
+        ai: () => ai,
+        aiConfig: () => aiConfig,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(now += 1000),
+      );
+      final Completer<void> loadEntered = Completer<void>();
+      final Completer<void> loadRelease = Completer<void>();
+      gatedStore.holdNextLoad(loadEntered, loadRelease);
+
+      final Future<LibraryCurateRun> running = c.run(
+        trigger: LibraryCurateTrigger.auto,
+      );
+      await loadEntered.future;
+      expect(c.isRunning, isTrue);
+      expect(c.current, isNull);
+
+      await c.resumeAuto();
+      loadRelease.complete();
+      await running;
+
+      final LibraryCurateState afterRun = await store.load();
+      expect(afterRun.aiBlock, isNull);
+      expect(afterRun.autoStamp, isNull);
+
+      // 场景 2：runAuto() 戳未变提前返回 null，期间（await changeStamp）调用 resumeAuto。
+      final Completer<void> stampEntered = Completer<void>();
+      final Completer<void> stampRelease = Completer<void>();
+      final _GatedStampFacts gatedFacts = _GatedStampFacts(
+        facts,
+        onStamp: () async {
+          stampEntered.complete();
+          await stampRelease.future;
+        },
+      );
+      final LibraryCurateState blocked = LibraryCurateState()
+        ..blockAi('quota_exhausted', config: '', nowMs: now)
+        ..autoStamp = '${facts.stamp}|ai:111'
+        ..autoResume = false;
+      await store.save(blocked);
+      final LibraryCurator cAuto = LibraryCurator(
+        db: db,
+        toolbox: toolbox,
+        store: store,
+        facts: gatedFacts,
+        ai: () => ai,
+        aiConfig: () => aiConfig,
+        clock: () => DateTime.fromMillisecondsSinceEpoch(now += 1000),
+      );
+
+      final Future<LibraryCurateRun?> autoFuture = cAuto.runAuto();
+      await stampEntered.future;
+      expect(cAuto.isRunning, isTrue);
+      await cAuto.resumeAuto();
+      stampRelease.complete();
+      expect(await autoFuture, isNull);
+
+      final LibraryCurateState afterEarlyReturn = await store.load();
+      expect(afterEarlyReturn.aiBlock, isNull);
+      expect(afterEarlyReturn.autoStamp, isNull);
+    },
+  );
+}
+
+class _GateStore implements LibraryCurateStore {
+  _GateStore(this._inner);
+
+  final LibraryCurateStore _inner;
+  Completer<void>? _entered;
+  Completer<void>? _release;
+
+  void holdNextLoad(Completer<void> entered, Completer<void> release) {
+    _entered = entered;
+    _release = release;
+  }
+
+  @override
+  Future<LibraryCurateState> load() async {
+    final Completer<void>? entered = _entered;
+    final Completer<void>? release = _release;
+    if (entered != null && release != null) {
+      _entered = null;
+      _release = null;
+      entered.complete();
+      await release.future;
+    }
+    return _inner.load();
+  }
+
+  @override
+  Future<void> save(LibraryCurateState state) => _inner.save(state);
+}
+
+class _GatedStampFacts extends _FakeFacts {
+  _GatedStampFacts(_FakeFacts inner, {required this.onStamp}) {
+    stamp = inner.stamp;
+    freshEntries = inner.freshEntries;
+    endpoints = inner.endpoints;
+  }
+
+  final Future<void> Function() onStamp;
+
+  @override
+  Future<String> changeStamp() async {
+    await onStamp();
+    return stamp;
+  }
 }
 
 /// 把 [bookUnits] 当成水位之前入库的旧单元：按水位取（`sinceMs` 非 null）时没有，

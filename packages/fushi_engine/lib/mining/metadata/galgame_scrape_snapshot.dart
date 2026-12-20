@@ -24,6 +24,8 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart'
+    show ItemImageBackup, ItemScrapeKey, ItemScrapeStore;
 import 'package:path/path.dart' as p;
 
 /// 撤销备份保留期（与书封面 / 视频认领撤销备份同一口径）。
@@ -50,6 +52,8 @@ class GalgameScrapeSnapshot {
     required this.coverStamp,
     required this.coverBackup,
     required this.sourceRow,
+    this.hadBackdrop = false,
+    this.backdropBackup,
   });
 
   factory GalgameScrapeSnapshot.fromJson(Object? raw) {
@@ -80,6 +84,12 @@ class GalgameScrapeSnapshot {
       coverStamp: raw['coverStamp'] as String?,
       coverBackup: raw['coverBackup'] as String?,
       sourceRow: row is Map ? GalgameScrapeSourceRow.fromJson(row) : null,
+      hadBackdrop: raw['hadBackdrop'] == true,
+      backdropBackup: raw['backdropBackup'] is Map
+          ? ItemImageBackup.fromJson(
+              Map<String, Object?>.from(raw['backdropBackup']! as Map),
+            )
+          : null,
     );
   }
 
@@ -113,6 +123,12 @@ class GalgameScrapeSnapshot {
   /// 执行前该源的快照行；null = 先前没有这个源。
   final GalgameScrapeSourceRow? sourceRow;
 
+  /// 执行前游戏已有横版背景（BUG-6266）。
+  final bool hadBackdrop;
+
+  /// 执行前游戏横版背景的备份快照（null = 执行前无横幅或本次未写横幅）。
+  final ItemImageBackup? backdropBackup;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'gameId': gameId,
     'source': source,
@@ -123,6 +139,8 @@ class GalgameScrapeSnapshot {
     'coverStamp': coverStamp,
     'coverBackup': coverBackup,
     'sourceRow': sourceRow?.toJson(),
+    if (hadBackdrop) 'hadBackdrop': true,
+    if (backdropBackup != null) 'backdropBackup': backdropBackup!.toJson(),
   };
 }
 
@@ -179,6 +197,9 @@ class GalgameScrapeAfter {
     required this.externalId,
     this.sourceRow,
     this.coverOrigin,
+    this.backdropPath,
+    this.backdropModifiedUs,
+    this.backdropSourceUrl,
   });
 
   factory GalgameScrapeAfter.fromJson(Object? raw) {
@@ -193,6 +214,9 @@ class GalgameScrapeAfter {
           ? GalgameScrapeSourceRow.fromJson(m['sourceRow']! as Map)
           : null,
       coverOrigin: GalgameCoverOrigin.fromWire(m['coverOrigin'] as String?),
+      backdropPath: m['backdropPath'] as String?,
+      backdropModifiedUs: (m['backdropModifiedUs'] as num?)?.toInt(),
+      backdropSourceUrl: m['backdropSourceUrl'] as String?,
     );
   }
 
@@ -208,6 +232,15 @@ class GalgameScrapeAfter {
   final GalgameScrapeSourceRow? sourceRow;
   final GalgameCoverOrigin? coverOrigin;
 
+  /// 本次写入游戏横版背景的编码逻辑路径（`StoredPath.encode()`）；未写为 null。
+  final String? backdropPath;
+
+  /// 本次写入横版背景的文件修改时间微秒戳。
+  final int? backdropModifiedUs;
+
+  /// 本次写入横版背景的 `sourceUrl`。
+  final String? backdropSourceUrl;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'primarySource': primarySource,
     'releaseDate': releaseDate,
@@ -216,6 +249,9 @@ class GalgameScrapeAfter {
     'externalId': externalId,
     if (sourceRow != null) 'sourceRow': sourceRow!.toJson(),
     'coverOrigin': coverOrigin?.wire,
+    if (backdropPath != null) 'backdropPath': backdropPath,
+    if (backdropModifiedUs != null) 'backdropModifiedUs': backdropModifiedUs,
+    if (backdropSourceUrl != null) 'backdropSourceUrl': backdropSourceUrl,
   };
 }
 
@@ -325,6 +361,8 @@ final class GalgameScrapeJournal {
       coverOrigin: previous.coverOrigin,
       coverStamp: previous.coverStamp,
       coverBackup: previous.coverBackup,
+      hadBackdrop: _before.hadBackdrop,
+      backdropBackup: _before.backdropBackup,
     );
     _after = GalgameScrapeAfter(
       primarySource: _after.primarySource,
@@ -334,6 +372,72 @@ final class GalgameScrapeJournal {
       coverPath: path,
       coverStamp: galgameCoverStamp(path),
       coverOrigin: origin,
+      backdropPath: _after.backdropPath,
+      backdropModifiedUs: _after.backdropModifiedUs,
+      backdropSourceUrl: _after.backdropSourceUrl,
+    );
+  }
+
+  Future<({bool hadBackdrop, ItemImageBackup? backup})> beforeBackdrop(
+    ItemScrapeStore store,
+    String id,
+  ) async {
+    final ItemScrapeKey key = ItemScrapeKey(MediaKind.game, id);
+    final ItemImageRow? existing = await store.firstImage(
+      key,
+      MediaImageKind.backdrop,
+    );
+    if (existing == null) return (hadBackdrop: false, backup: null);
+    await pruneGalgameScrapeBackups(backupDirectory);
+    final ItemImageBackup? backup = await store.backupImage(
+      key,
+      MediaImageKind.backdrop,
+      backupDirectory,
+    );
+    if (backup != null) {
+      try {
+        await File(backup.path).setLastModified(DateTime.now());
+      } on FileSystemException {
+        // 保留期刷新尽力而为。
+      }
+    }
+    return (hadBackdrop: true, backup: backup);
+  }
+
+  void backdropWritten({
+    required bool hadBackdrop,
+    required ItemImageBackup? backup,
+    required String writtenPath,
+    required String? sourceUrl,
+  }) {
+    final FileStat stat = File(writtenPath).statSync();
+    final int? modifiedUs = stat.type == FileSystemEntityType.file
+        ? stat.modified.microsecondsSinceEpoch
+        : null;
+    _before = GalgameScrapeSnapshot(
+      gameId: _before.gameId,
+      source: _before.source,
+      sourceRow: _before.sourceRow,
+      primarySource: _before.primarySource,
+      releaseDate: _before.releaseDate,
+      cover: _before.cover,
+      coverOrigin: _before.coverOrigin,
+      coverStamp: _before.coverStamp,
+      coverBackup: _before.coverBackup,
+      hadBackdrop: hadBackdrop,
+      backdropBackup: backup,
+    );
+    _after = GalgameScrapeAfter(
+      primarySource: _after.primarySource,
+      releaseDate: _after.releaseDate,
+      sourceRow: _after.sourceRow,
+      externalId: _after.externalId,
+      coverPath: _after.coverPath,
+      coverStamp: _after.coverStamp,
+      coverOrigin: _after.coverOrigin,
+      backdropPath: rootRegistry.toStoredNullable(writtenPath)?.encode(),
+      backdropModifiedUs: modifiedUs,
+      backdropSourceUrl: sourceUrl,
     );
   }
 
@@ -346,6 +450,10 @@ final class GalgameScrapeJournal {
         'coverOrigin': null,
         'coverStamp': null,
         'coverBackup': null,
+      },
+      if (_after.backdropPath == null) ...const <String, Object?>{
+        'hadBackdrop': false,
+        'backdropBackup': null,
       },
     },
     'after': _after.toJson(),
@@ -380,7 +488,7 @@ class GalgameScrapeRevertResult {
   final String? message;
 }
 
-const Set<String> galgameScrapeFields = <String>{
+const Set<String> _legacyGalgameScrapeFields = <String>{
   'sourceRow',
   'primarySource',
   'releaseDate',
@@ -388,11 +496,38 @@ const Set<String> galgameScrapeFields = <String>{
   'coverOrigin',
 };
 
+const Set<String> galgameScrapeFields = <String>{
+  ..._legacyGalgameScrapeFields,
+  'backdrop',
+};
+
+bool _matchesGalgameWrittenBackdrop(
+  ItemImageRow? current,
+  GalgameScrapeAfter after,
+) {
+  if (current == null || current.userChosen) return false;
+  if (current.path.encode() != after.backdropPath) return false;
+  if (after.backdropSourceUrl != null &&
+      current.sourceUrl != after.backdropSourceUrl) {
+    return false;
+  }
+  if (after.backdropModifiedUs != null) {
+    final String? local = rootRegistry.tryResolve(current.path);
+    if (local == null) return false;
+    final FileStat stat = File(local).statSync();
+    if (stat.type != FileSystemEntityType.file ||
+        stat.modified.microsecondsSinceEpoch != after.backdropModifiedUs) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// 把 [snapshot] 的游戏恢复到刮削落库前。判据全部在写之前查完：
 /// - 游戏已不在 → superseded；
-/// - 两列、封面路径或封面文件不等于 [after]、该源行不在或外部 id 不等于这次写的
+/// - 两列、封面路径 / 封面文件、横版背景或该源行不等于 [after]
 ///   → superseded（之后又被改过，保留现值）；
-/// - 封面要恢复但备份丢了 → failed（不动库）。
+/// - 封面或横版背景要恢复但备份丢了 → failed（不动库）。
 ///
 /// 写库在一个事务里；封面先拷回（同路径时先把现图挪进暂存，任一步失败就放回），
 /// 库写成功后才删这次下载的新图与备份。
@@ -401,8 +536,11 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
   GalgameScrapeSnapshot snapshot, {
   required GalgameScrapeAfter after,
   Set<String> ownedFields = galgameScrapeFields,
+  ItemScrapeStore? itemScrapeStore,
 }) async {
-  if (!ownedFields.containsAll(galgameScrapeFields)) {
+  final bool backdropChanged = after.backdropPath != null;
+  if (!ownedFields.containsAll(_legacyGalgameScrapeFields) ||
+      (backdropChanged && !ownedFields.contains('backdrop'))) {
     return const GalgameScrapeRevertResult(
       GalgameScrapeRevertStatus.superseded,
       '刮削撤销字段不完整',
@@ -426,6 +564,11 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
   final String? backup = snapshot.coverBackup;
   final String? beforePath = snapshot.coverPath;
   final String? afterPath = after.coverPath;
+  final ItemScrapeStore store = itemScrapeStore ?? ItemScrapeStore(db);
+  final ItemScrapeKey backdropKey = ItemScrapeKey(
+    MediaKind.game,
+    snapshot.gameId,
+  );
   String? staged;
   bool restoredCopy = false;
   // 比对、备份拷回和库写入在同一事务内。提交成功后才能清理备份。
@@ -459,6 +602,26 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
           GalgameScrapeRevertStatus.superseded,
           '这次刮削写入的资料或封面之后又被改过，保留现值',
         );
+      }
+      if (backdropChanged) {
+        final ItemImageRow? currentBackdrop = await store.firstImage(
+          backdropKey,
+          MediaImageKind.backdrop,
+        );
+        if (!_matchesGalgameWrittenBackdrop(currentBackdrop, after)) {
+          return const GalgameScrapeRevertResult(
+            GalgameScrapeRevertStatus.superseded,
+            '这次刮削写入的资料、封面或横幅之后又被改过，保留现值',
+          );
+        }
+        if (snapshot.hadBackdrop &&
+            (snapshot.backdropBackup == null ||
+                !File(snapshot.backdropBackup!.path).existsSync())) {
+          return const GalgameScrapeRevertResult(
+            GalgameScrapeRevertStatus.failed,
+            '横幅撤销备份丢了，未改动',
+          );
+        }
       }
       if (coverChanged &&
           snapshot.coverStamp != null &&
@@ -521,6 +684,15 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
           origin: snapshot.cover == null ? null : snapshot.coverOrigin,
         );
       }
+      if (backdropChanged) {
+        await store.restoreImageIfCurrent(
+          backdropKey,
+          MediaImageKind.backdrop,
+          snapshot.backdropBackup,
+          when: (ItemImageRow? currentRow) =>
+              _matchesGalgameWrittenBackdrop(currentRow, after),
+        );
+      }
       return null;
     });
     if (failure != null) return failure;
@@ -562,10 +734,23 @@ Future<GalgameScrapeRevertResult> revertGalgameScrape(
   return const GalgameScrapeRevertResult(GalgameScrapeRevertStatus.restored);
 }
 
-/// 撤销没用上的备份（操作没改封面 / 撤销作废）：删掉。
+/// 撤销没用上的备份（操作没改封面或横幅 / 撤销作废）：删掉。
 Future<void> discardGalgameScrapeBackup(GalgameScrapeSnapshot snapshot) async {
   final String? backup = snapshot.coverBackup;
+  if (backup != null) {
+    final File f = File(backup);
+    if (f.existsSync()) await f.delete();
+  }
+  await discardGalgameScrapeBackdropBackup(snapshot.backdropBackup);
+}
+
+/// 撤销没用上的游戏横版背景备份：删掉。
+Future<void> discardGalgameScrapeBackdropBackup(ItemImageBackup? backup) async {
   if (backup == null) return;
-  final File f = File(backup);
-  if (f.existsSync()) await f.delete();
+  try {
+    final File f = File(backup.path);
+    if (f.existsSync()) await f.delete();
+  } on FileSystemException {
+    // 备份目录有保留期清理兜底。
+  }
 }

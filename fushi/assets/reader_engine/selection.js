@@ -1584,7 +1584,7 @@ window.fushiSelection = {
   activeHandle: null,
   highlightWrappers: [],
   selectionRubyElements: [],
-  scanDelimiters: '。、！？…‥「」『』（）()【】〈〉《》〔〕｛｝{}［］[]・：；:;，,.─\n\r"\'“”‘’«»‹›',
+  scanDelimiters: '。、！？!?…‥「」『』（）()【】〈〉《》〔〕｛｝{}［］[]・：；:;，,.─\n\r"\'“”‘’«»‹›',
   // BUG-2196：**换行不是句子边界**。在 HTML 语义里 \n / \r 只是空白，
   // 而 EPUB 的 XHTML 正文普遍在源码里硬换行；把它们算作分隔符，
   // `shepherds abiding in the field,\n keeping watch...` 就会被切在逗号后的换行处，
@@ -1594,7 +1594,7 @@ window.fushiSelection = {
   // **扁平文本那条路（lookup/sentence_extraction.dart）刻意保留换行**：Windows UIA
   // 抓到的是没有块级结构的裸串，galgame / 聊天窗里一行就是一句。
   sentenceDelimiters: '。！？.!?',
-  trailingSentenceChars: '。、！？…‥」』）)】〉》〕｝}］]',
+  trailingSentenceChars: '。、！？!?…‥」』）)】〉》〕｝}］]',
   brackets: {'「':'」', '『': '』', '（':'）', '(':')', '【':'】', '〈':'〉', '《':'》', '〔':'〕', '｛':'｝', '{':'}', '［':'］', '[':']'},
   isCodePointJapanese: function(codePoint) {
     return JAPANESE_RANGES.some(function(range) { return codePoint >= range[0] && codePoint <= range[1]; });

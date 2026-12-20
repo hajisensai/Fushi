@@ -443,6 +443,19 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
     Map<String, String> fields,
   ) => super.onUpdateEntry(note, withFallbackMiningSentence(fields, _sentence));
 
+  @override
+  String? sentenceForPopupLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) {
+    if (index > 0 && index < controller.entries.length) {
+      final String nested = controller.entries[index].contextSentence.trim();
+      if (nested.isNotEmpty) return nested;
+    }
+    final String base = _sentence.trim();
+    return base.isEmpty ? null : base;
+  }
+
   /// 「高级制卡」字段预填的例句兜底：与 [onMineEntry] 同一句（[_sentence]）。不给时
   /// mixin 退回宿主级 [favoriteLookupContext]（本宿主为 null），预填里 Sentence 恒空，
   /// 而真正落卡时 [onMineEntry] 又补上了这句——预填与落卡不一致（BUG-4942）。
@@ -566,7 +579,8 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
     }());
   }
 
-  /// [contextSentence]（释义里被点处那一句）不用：复习卡制卡例句取自卡片本身。
+  /// [contextSentence] 写入嵌套层供「复制当前句」与目录上下文高亮使用；复习卡制卡例句仍
+  /// 由 [onMineEntry] / [onUpdateEntry] 直接取自卡片本身（[_sentence]）。
   Future<int> _pushNested(
     String query,
     Rect selectionRect,
@@ -579,6 +593,7 @@ class _SrsCardLookupHostState extends ConsumerState<SrsCardLookupHost>
       selectionRect: selectionRect,
       controller: _popup,
       rubySpans: rubySpans,
+      contextSentence: contextSentence,
     );
   }
 

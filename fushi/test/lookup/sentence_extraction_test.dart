@@ -193,6 +193,22 @@ void main() {
         isEmpty,
         reason: 'reader 侧不得有扁平侧没有的分隔符',
       );
+      final String? readerScan = _extractJsStringField(src, 'scanDelimiters');
+      expect(
+        readerScan,
+        isNotNull,
+        reason: 'could not locate scanDelimiters in reader scripts',
+      );
+      expect(
+        readerSentence
+            .split('')
+            .toSet()
+            .difference(readerScan!.split('').toSet()),
+        isEmpty,
+        reason:
+            'BUG-6262：scanDelimiters 必须是 sentenceDelimiters 的超集（含半角 ! ?），'
+            '避免前向扫描跨过句末标点',
+      );
       expect(
         readerTrailing,
         kTrailingSentenceChars,
@@ -210,11 +226,15 @@ void main() {
 /// can be compared byte-for-byte with the Dart extractor's constants (which hold
 /// the real chars). Returns null when the field is not found.
 String? _extractJsStringField(String src, String field) {
-  final RegExp re = RegExp("$field: '([^']*)'");
+  final RegExp re = RegExp("$field: '((?:[^'\\\\]|\\\\.)*)'");
   final RegExpMatch? m = re.firstMatch(src);
   final String? raw = m?.group(1);
   if (raw == null) {
     return null;
   }
-  return raw.replaceAll(r'\n', '\n').replaceAll(r'\r', '\r');
+  return raw
+      .replaceAll(r'\n', '\n')
+      .replaceAll(r'\r', '\r')
+      .replaceAll(r"\'", "'")
+      .replaceAll(r'\\', r'\');
 }

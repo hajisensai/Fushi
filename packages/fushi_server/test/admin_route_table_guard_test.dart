@@ -430,4 +430,33 @@ void main() {
       }, reason: spec.id);
     }
   });
+
+  test(
+    'BUG-6249：所有 DELETE OpSpec（AdminEndpoints 与 ServerOps）必须显式声明非 read 的 risk',
+    () {
+      final List<OpSpec> all = <OpSpec>[
+        ...api.endpoints,
+        for (final SubscriptionOpKind kind in SubscriptionOpMount.server.kinds)
+          SubscriptionOpMount.server[kind]!,
+        for (final DownloadOpKind kind in DownloadOpMount.server.routeKinds)
+          DownloadOpMount.server[kind]!,
+        for (final HostJobOpKind kind in HostJobOpMount.server.kinds)
+          HostJobOpMount.server[kind]!,
+      ];
+      final List<OpSpec> deletes = <OpSpec>[
+        for (final OpSpec spec in all)
+          if (spec.method == 'DELETE') spec,
+      ];
+      expect(deletes, isNotEmpty);
+      for (final OpSpec spec in deletes) {
+        expect(
+          spec.risk,
+          isNot(OpRisk.read),
+          reason:
+              '${spec.id} (${spec.method} ${spec.pattern}) 未显式声明 risk（默认成了 OpRisk.read），'
+              '会导致 ctl 确认门失效',
+        );
+      }
+    },
+  );
 }

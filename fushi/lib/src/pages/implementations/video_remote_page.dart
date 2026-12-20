@@ -1789,6 +1789,32 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     );
   }
 
+  String _currentLookupCueText() {
+    if (_lookupCueId != null) {
+      for (final Map<String, dynamic> row in _cues) {
+        if (row['id']?.toString() == _lookupCueId) {
+          final String text = (row['text']?.toString() ?? '').trim();
+          if (text.isNotEmpty) return text;
+          break;
+        }
+      }
+    }
+    return (_lookupHighlight?.text ?? '').trim();
+  }
+
+  @override
+  String? sentenceForPopupLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) {
+    if (index > 0 && index < controller.entries.length) {
+      final String nested = controller.entries[index].contextSentence.trim();
+      if (nested.isNotEmpty) return nested;
+    }
+    final String base = _currentLookupCueText();
+    return base.isEmpty ? null : base;
+  }
+
   Widget _buildNestedPopupLayer(int index, Size screen) =>
       buildNestedPopupLayer(
         index: index,
@@ -1796,13 +1822,18 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         controller: _popup,
         // 嵌套查词共用同一个电脑端上下文：只压子层，不再 lookupBegin。
         onPush:
-            (String text, Rect rect, List<FushiRubySpan> rubySpans, String _) =>
-                pushNestedPopup(
-                  query: text,
-                  selectionRect: rect,
-                  controller: _popup,
-                  rubySpans: rubySpans,
-                ),
+            (
+              String text,
+              Rect rect,
+              List<FushiRubySpan> rubySpans,
+              String contextSentence,
+            ) => pushNestedPopup(
+              query: text,
+              selectionRect: rect,
+              controller: _popup,
+              rubySpans: rubySpans,
+              contextSentence: contextSentence,
+            ),
         onPop: _popAt,
         autoReadOnNavigate: true,
       );

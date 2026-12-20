@@ -21,6 +21,9 @@ let sb = null;
 function txt(value) {
   const node = sb.document.createTextNode(value);
   node.splitText = function (offset) {
+    if (offset < 0 || offset > this.textContent.length) {
+      throw new RangeError('IndexSizeError: splitText offset out of range');
+    }
     const rest = sb.document.createTextNode(this.textContent.slice(offset));
     rest.splitText = node.splitText;
     this.textContent = this.textContent.slice(0, offset);
@@ -363,6 +366,9 @@ function testFoldAndClose() {
   const marks = container.querySelectorAll('mark.fushi-find-mark');
   assert.strictEqual(marks.length, 5, 'out-of-scope hits stay painted (dimmed column still shows them)');
   assert.strictEqual(container.querySelectorAll('mark.is-current').length, 1);
+  for (const mark of marks) {
+    assert.strictEqual(mark.textContent.toLowerCase(), 'place', 'every wrapped <mark> must match the query text');
+  }
 
   // Esc：关闭，折叠 / 标记 / 计数徽章 / 变暗全部清掉，正文文字原样。
   const before = ldoce.bodyEl.textContent;
@@ -402,6 +408,64 @@ function testUserSelectNoneFallsBackToMark() {
   const ranges = (highlights.get('fushi-find') ? highlights.get('fushi-find').ranges.length : 0) +
     (highlights.get('fushi-find-current') ? highlights.get('fushi-find-current').ranges.length : 0);
   assert.strictEqual(ranges, 1, 'the other hit is painted with ::highlight');
+}
+
+// BUG-6257：同一文本节点内多处命中走 <mark> 时从后往前 splitText（不抛 IndexSizeError），
+// 且 start === 0 包进 <mark> 后 keepPosition 关闭仍能回退到连通的宿主元素。
+function testMultipleMarksInSameTextNodeAndCloseAnchor() {
+  const highlights = new Map();
+  const api = load({
+    CSS: { highlights: { set(k, v) { highlights.set(k, v); }, delete(k) { highlights.delete(k); } } },
+    Highlight: class { constructor(...r) { this.ranges = r; } },
+  });
+  sb.document.createRange = () => ({ setStart() {}, setEnd() {}, getBoundingClientRect() { return null; } });
+  const container = h('div', { id: 'entries-container' });
+  sb.document.body.appendChild(container);
+  const entryEl = h('div', { class: 'entry' });
+  entryEl.dataset.fushiEntryIdx = '0';
+  const details = h('details', { class: 'glossary-group' }, h('summary', {}, h('span', { class: 'dict-name' }, 'D')));
+  const lockedRow = h('div', { userSelect: 'none' }, 'Place one and another place here');
+  const spanLocked = h('span', { userSelect: 'none' }, 'pl');
+  const sharedText = txt('ace and place');
+  const mixedRow = h('div', {}, spanLocked, sharedText);
+  details.appendChild(h('div', { attrs: { 'data-dictionary': 'D' } }, lockedRow, mixedRow));
+  entryEl.appendChild(h('div', { class: 'glossary-section' }, h('div', { class: 'category-body' }, details)));
+  container.appendChild(entryEl);
+  sb.window.lookupEntries = [{ expression: 'place' }];
+
+  // 监测 __fushiFindClose({ keepPosition: true }) 是否对连通的 lockedRow 触发滚动定位。
+  let scrolledEl = null;
+  lockedRow.getBoundingClientRect = () => {
+    scrolledEl = lockedRow;
+    return { top: 200, bottom: 220, left: 0, right: 100, width: 100, height: 20 };
+  };
+  Object.defineProperty(lockedRow, 'isConnected', {
+    get() { return !!this.parentNode; },
+    configurable: true,
+  });
+
+  api.findOpen({ kind: 'all' });
+  api.findQuery('place');
+  const lockedMarks = lockedRow.querySelectorAll('mark.fushi-find-mark');
+  assert.strictEqual(lockedMarks.length, 2, 'both hits in same user-select:none text node are wrapped');
+  eq(Array.from(lockedMarks).map((m) => m.textContent.toLowerCase()), ['place', 'place']);
+  // 跨节点命中（首段 user-select:none、尾段普通节点）与同普通节点里的第 2 处命中一起走 <mark>，
+  // 不给被 splitText 切开的节点留下失效 Range。
+  const mixedMarks = mixedRow.querySelectorAll('mark.fushi-find-mark');
+  assert.strictEqual(mixedMarks.length, 3, 'cross-node hit (2 marks) + sibling hit on shared node (1 mark)');
+  eq(Array.from(mixedMarks).map((m) => m.textContent.toLowerCase()), ['pl', 'ace', 'place']);
+  assert.strictEqual(highlights.get('fushi-find') ? highlights.get('fushi-find').ranges.length : 0, 0);
+
+  // 切到下一处再切回 start === 0 的第 1 处，再 keepPosition 关闭。
+  api.findStep(1);
+  assert.ok(lockedMarks[1].classList.contains('is-current'));
+  api.findStep(-1);
+  assert.ok(lockedMarks[0].classList.contains('is-current'));
+  scrolledEl = null;
+  api.findClose({ keepPosition: true });
+  assert.strictEqual(container.querySelectorAll('mark').length, 0);
+  assert.strictEqual(lockedRow.textContent, 'Place one and another place here');
+  assert.strictEqual(scrolledEl, lockedRow, 'keepPosition close climbs out of <mark> to the connected host element');
 }
 
 // 目录登记：词条块经 data-fushi-entry-idx 找回词条，标题行插入位置条。
@@ -681,6 +745,7 @@ testContext();
 testFindScopesAndCounts();
 testFoldAndClose();
 testUserSelectNoneFallsBackToMark();
+testMultipleMarksInSameTextNodeAndCloseAnchor();
 testBlocksAndCrumb();
 testFindRerunsWhenChunksArrive();
 testTocFindKeyOwnership();

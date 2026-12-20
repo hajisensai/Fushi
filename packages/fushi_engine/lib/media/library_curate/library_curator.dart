@@ -248,6 +248,8 @@ class LibraryCurateBusy implements Exception {
   String toString() => 'LibraryCurateBusy($runId)';
 }
 
+typedef _PendingUndo = ({int runId, int? undoneAt, Set<String> suppress});
+
 /// 库管家编排器。一个宿主进程一个实例（同一时刻只跑一趟）。
 class LibraryCurator {
   LibraryCurator({
@@ -318,7 +320,8 @@ class LibraryCurator {
   bool get isRunning => _busy;
 
   /// 本机运行记录（新的在前）。
-  Future<List<LibraryCurateRun>> runs() async => (await store.load()).runs;
+  Future<List<LibraryCurateRun>> runs() =>
+      _withStateLock(() async => (await store.load()).runs);
 
   final StreamController<LibraryCurateRun> _runFinished =
       StreamController<LibraryCurateRun>.broadcast();
@@ -357,7 +360,7 @@ class LibraryCurator {
         target: ref,
       );
     } finally {
-      _busy = false;
+      await _releaseBusy();
     }
   }
 
@@ -385,11 +388,69 @@ class LibraryCurator {
         onStarted: onStarted,
       );
     } finally {
-      _busy = false;
+      await _releaseBusy();
     }
   }
 
   bool _busy = false;
+  Future<void> _stateLock = Future<void>.value();
+  Future<void> _undoLock = Future<void>.value();
+  LibraryCurateState? _activeState;
+  final List<_PendingUndo> _pendingUndos = <_PendingUndo>[];
+
+  Future<T> _withStateLock<T>(Future<T> Function() action) {
+    final Future<T> next = _stateLock.then((_) => action());
+    _stateLock = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return next;
+  }
+
+  Future<T> _withUndoLock<T>(Future<T> Function() action) {
+    final Future<T> next = _undoLock.then((_) => action());
+    _undoLock = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return next;
+  }
+
+  static LibraryCurateRun? _applyUndoDelta(
+    LibraryCurateState state,
+    _PendingUndo delta,
+  ) {
+    state.suppressed.addAll(delta.suppress);
+    final LibraryCurateRun? run = state.runById(delta.runId);
+    if (run != null && delta.undoneAt != null) {
+      run.undoneAt = delta.undoneAt;
+      state.upsertRun(run);
+    }
+    return run;
+  }
+
+  void _applyPendingUndos(LibraryCurateState state) {
+    if (_pendingUndos.isEmpty) return;
+    final List<_PendingUndo> batch = List<_PendingUndo>.of(_pendingUndos);
+    _pendingUndos.clear();
+    for (final _PendingUndo delta in batch) {
+      _applyUndoDelta(state, delta);
+    }
+  }
+
+  Future<void> _releaseBusy() async {
+    try {
+      await _withStateLock(() async {
+        while (_pendingUndos.isNotEmpty || _resumePending) {
+          final LibraryCurateState state = await store.load();
+          _applyPendingUndos(state);
+          if (_resumePending) {
+            _resumePending = false;
+            state.resume();
+          }
+          await store.save(state);
+        }
+        _busy = false;
+      });
+    } catch (_) {
+      _busy = false;
+      rethrow;
+    }
+  }
 
   /// 自动路径的一趟（入库 / 扫描 / 库页重载后去抖调）。
   ///
@@ -402,7 +463,7 @@ class LibraryCurator {
     if (_busy) throw LibraryCurateBusy(_current?.id ?? 0);
     _busy = true;
     try {
-      final LibraryCurateState state = await store.load();
+      final LibraryCurateState state = await _withStateLock(() => store.load());
       final LibraryCurateAiAvailability a = ai();
       final String stamp =
           '${await facts.changeStamp()}'
@@ -423,7 +484,7 @@ class LibraryCurator {
         autoStamp: stamp,
       );
     } finally {
-      _busy = false;
+      await _releaseBusy();
     }
   }
 
@@ -460,16 +521,24 @@ class LibraryCurator {
 
   /// 用户重新打开自动开关（设置页）：解除 AI 停用、清掉退避与戳，下一次触发照常跑
   /// （[LibraryCurateState.resume]）。走编排器而不是直接改偏好：有一趟在跑时它开跑就把
-  /// 整份状态读进内存、每阶段与收尾都整份写回，旁路写的解除会被盖掉——这时记下来，
-  /// 由这一趟收尾时合进它的状态。
+  /// 整份状态读进内存、每阶段与收尾都整份写回，旁路写的解除会被盖掉——覆盖整个
+  /// [_busy] 窗口（含刚占位还没赋 [_current] 或 `runAuto` 提前返回的间隙），记下来由
+  /// 收尾或 [_releaseBusy] 合进状态；空闲时走单一状态写锁。
   Future<void> resumeAuto() async {
-    if (_current != null) {
+    if (_busy) {
       _resumePending = true;
       return;
     }
-    final LibraryCurateState state = await store.load();
-    state.resume();
-    await store.save(state);
+    await _withStateLock(() async {
+      if (_busy) {
+        _resumePending = true;
+        return;
+      }
+      final LibraryCurateState state = await store.load();
+      _applyPendingUndos(state);
+      state.resume();
+      await store.save(state);
+    });
   }
 
   bool _resumePending = false;
@@ -488,28 +557,44 @@ class LibraryCurator {
     String? target,
     String? autoStamp,
   }) async {
-    final LibraryCurateState state = await store.load();
-    final int now = _clock().millisecondsSinceEpoch;
-    final LibraryCurateRun run = LibraryCurateRun(
-      id: now > state.lastRunId ? now : state.lastRunId + 1,
-      trigger: trigger,
-      startedAt: now,
-      full: full,
-      target: target,
-    );
     final LibraryCurateAiAvailability availability = ai();
     final String config = aiConfig();
-    // 停用还生效（配置没换、没到期）的自动路径：整趟不发 AI，只跑规则。其余情况
-    // ——手动（用户要它重新试）、配置换过、到期——开着 AI 跑，结果由收尾记回去。
-    final LibraryCurateAiBlock? block = state.aiBlock;
-    final bool blocked =
-        trigger == LibraryCurateTrigger.auto &&
-        block != null &&
-        block.activeFor(config, now);
-    if (blocked) run.aiStopped = block.code;
-    _current = run;
-    state.upsertRun(run);
-    await store.save(state);
+    final int now = _clock().millisecondsSinceEpoch;
+    late final LibraryCurateState state;
+    late final LibraryCurateRun run;
+    late final bool blocked;
+    await _withStateLock(() async {
+      final LibraryCurateState loaded = await store.load();
+      _applyPendingUndos(loaded);
+      final LibraryCurateRun created = LibraryCurateRun(
+        id: now > loaded.lastRunId ? now : loaded.lastRunId + 1,
+        trigger: trigger,
+        startedAt: now,
+        full: full,
+        target: target,
+      );
+      // 停用还生效（配置没换、没到期）的自动路径：整趟不发 AI，只跑规则。其余情况
+      // ——手动（用户要它重新试）、配置换过、到期——开着 AI 跑，结果由收尾记回去。
+      final LibraryCurateAiBlock? block = loaded.aiBlock;
+      final bool isBlocked =
+          trigger == LibraryCurateTrigger.auto &&
+          block != null &&
+          block.activeFor(config, now);
+      if (isBlocked) created.aiStopped = block.code;
+      state = loaded;
+      run = created;
+      blocked = isBlocked;
+      _current = created;
+      _activeState = loaded;
+      loaded.upsertRun(created);
+      try {
+        await store.save(loaded);
+      } catch (_) {
+        _current = null;
+        _activeState = null;
+        rethrow;
+      }
+    });
     onStarted?.call(run);
     final _RunContext ctx = _RunContext(
       run: run,
@@ -563,8 +648,11 @@ class LibraryCurator {
           state.watermarks[stage.wire] = run.startedAt;
           state.progress.remove(stage.wire);
         }
-        state.upsertRun(run);
-        await store.save(state);
+        await _withStateLock(() async {
+          _applyPendingUndos(state);
+          state.upsertRun(run);
+          await store.save(state);
+        });
       }
     } finally {
       run.finishedAt = _clock().millisecondsSinceEpoch;
@@ -591,15 +679,22 @@ class LibraryCurator {
         state.autoStamp = autoStamp;
         state.autoResume = ctx.leftover;
       }
-      if (_resumePending) {
-        // 跑的过程中用户重新打开了自动开关（[resumeAuto]）：合进这一趟要写回的状态。
-        _resumePending = false;
-        state.resume();
-      }
-      state.upsertRun(run);
-      await store.save(state);
-      _current = null;
-      _currentStage = null;
+      await _withStateLock(() async {
+        try {
+          _applyPendingUndos(state);
+          if (_resumePending) {
+            // 跑的过程中用户重新打开了自动开关（[resumeAuto]）：合进这一趟要写回的状态。
+            _resumePending = false;
+            state.resume();
+          }
+          state.upsertRun(run);
+          await store.save(state);
+        } finally {
+          _activeState = null;
+          _current = null;
+          _currentStage = null;
+        }
+      });
       _runFinished.add(run);
     }
     return run;
@@ -2269,7 +2364,7 @@ class LibraryCurator {
   /// 手动触发前的估算（只读：读库，不发 AI 请求、不联网）。视频待确认作品数经
   /// `video.work.list`（读本机待确认表）。
   Future<LibraryCurateEstimate> estimate({bool full = false}) async {
-    final LibraryCurateState state = await store.load();
+    final LibraryCurateState state = await _withStateLock(() => store.load());
     final LibraryCurateAiAvailability a = ai();
     int? since(LibraryCurateStage s) => full ? null : state.watermarks[s.wire];
     final Map<LibraryCurateStage, int> requests = <LibraryCurateStage, int>{};
@@ -2413,7 +2508,11 @@ class LibraryCurator {
   ///
   /// 撤掉的认领与推断入口记进 [LibraryCurateState.suppressed]：下一趟（自动或手动）
   /// 不再把同一部作品 / 同一本书 / 同一款游戏原样认领回来、不再对同一端点重推。
-  Future<LibraryCurateUndoResult> undoRun(int runId) async {
+  ///
+  /// BUG-6250：与并发运行中的另一趟串行提交状态。若当前有活跃运行，撤销结果立即合入
+  /// 该趟的内存状态并落盘——正在跑的后续阶段立刻看见新的抑制键，也不会在阶段保存或
+  /// 收尾时把 `undoneAt` 与 `suppressed` 覆盖掉。
+  Future<LibraryCurateUndoResult> undoRun(int runId) => _withUndoLock(() async {
     if (_current?.id == runId) throw LibraryCurateBusy(runId);
     final List<AiAgentActionRow> actions = await db.listAiAgentActions(
       sessionId: libraryCurateSessionId(runId),
@@ -2443,14 +2542,12 @@ class LibraryCurator {
           skipped++;
       }
     }
-    final LibraryCurateState state = await store.load();
-    state.suppressed.addAll(suppress);
-    final LibraryCurateRun? run = state.runById(runId);
-    if (run != null && failed == 0) {
-      run.undoneAt = _clock().millisecondsSinceEpoch;
-      state.upsertRun(run);
-    }
-    await store.save(state);
+    final int? undoneAt = failed == 0 ? _clock().millisecondsSinceEpoch : null;
+    final LibraryCurateRun? run = await _commitUndo(
+      runId: runId,
+      undoneAt: undoneAt,
+      suppress: suppress,
+    );
     if (undone > 0) onWorksChanged?.call();
     if (run != null) _runFinished.add(run);
     return LibraryCurateUndoResult(
@@ -2460,7 +2557,30 @@ class LibraryCurator {
       failed: failed,
       skipped: skipped,
     );
-  }
+  });
+
+  Future<LibraryCurateRun?> _commitUndo({
+    required int runId,
+    required int? undoneAt,
+    required Set<String> suppress,
+  }) => _withStateLock(() async {
+    final _PendingUndo delta = (
+      runId: runId,
+      undoneAt: undoneAt,
+      suppress: Set<String>.unmodifiable(suppress),
+    );
+    final LibraryCurateState? active = _activeState;
+    if (active != null) {
+      final LibraryCurateRun? run = _applyUndoDelta(active, delta);
+      await store.save(active);
+      return run;
+    }
+    final LibraryCurateState state = await store.load();
+    _applyPendingUndos(state);
+    final LibraryCurateRun? run = _applyUndoDelta(state, delta);
+    await store.save(state);
+    return run;
+  });
 
   static Iterable<String> _suppressionKeys(AiAgentActionRow row) sync* {
     final Map<String, Object?> args = _map(_decode(row.argsJson));

@@ -24,6 +24,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualize
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 要生成主题的那首歌。
 @immutable
@@ -33,6 +34,7 @@ class LyricVisualizerAiThemeTrack {
     this.title,
     this.artist,
     this.timeline,
+    this.lyricsResolved = true,
   });
 
   final String uid;
@@ -41,6 +43,10 @@ class LyricVisualizerAiThemeTrack {
 
   /// 歌词；null / 空 = 纯音乐（按歌名生成）。
   final LyricTimeline? timeline;
+
+  /// 本首的歌词解析是否已落定（false = 歌词仍在加载中，自动生成需等落定再触发，
+  /// 避免在歌词回来之前错把有歌词的歌当成纯音乐生成并缓存）。
+  final bool lyricsResolved;
 }
 
 enum LyricVisualizerAiThemeStatus {
@@ -164,11 +170,42 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 宿主换到 [track] 时调。同一首重复调只更新歌词等信息，不重读。
+  /// 宿主换到 [track] 时调。同一首重复调只更新歌词等信息，不重读；若歌词刚从
+  /// 未落定变为已落定且本首尚无记录，补触发自动生成。
   Future<void> attach(LyricVisualizerAiThemeTrack track) async {
+    if (track.uid.isEmpty) {
+      _track = track;
+      _record = LyricVisualizerAiThemeRecord.empty;
+      _failure = null;
+      _status = LyricVisualizerAiThemeStatus.idle;
+      return;
+    }
     final bool same = _track?.uid == track.uid;
+    final bool wasResolved = _track?.lyricsResolved ?? false;
     _track = track;
-    if (same) return;
+    if (same) {
+      if (!wasResolved &&
+          track.lyricsResolved &&
+          _status != LyricVisualizerAiThemeStatus.loading &&
+          _record.isEmpty &&
+          !_inFlight.contains(track.uid) &&
+          _aiEnabled() &&
+          _autoGenerate() &&
+          _resolveProvider() != null) {
+        // 让出本帧（attach 常在 didUpdateWidget 里调用，避免同步 notifyListeners 触发 build 期 setState）。
+        await Future<void>.microtask(() {});
+        if (_disposed ||
+            _track?.uid != track.uid ||
+            !(_track?.lyricsResolved ?? false) ||
+            _status == LyricVisualizerAiThemeStatus.loading ||
+            !_record.isEmpty ||
+            _inFlight.contains(track.uid)) {
+          return;
+        }
+        await generate(auto: true);
+      }
+      return;
+    }
     // 不在这里通知：宿主在 initState / didUpdateWidget 里调，同步通知会在建树中途 setState。
     // 宿主随后的 build 本来就会读到新状态（[themeFor] 对新 uid 先回 null）。
     _record = LyricVisualizerAiThemeRecord.empty;
@@ -176,7 +213,23 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
     _status = _inFlight.contains(track.uid)
         ? LyricVisualizerAiThemeStatus.generating
         : LyricVisualizerAiThemeStatus.loading;
-    final LyricVisualizerAiThemeRecord loaded = await _store.load(track.uid);
+    final LyricVisualizerAiThemeRecord loaded;
+    try {
+      loaded = await _store.load(track.uid);
+    } on Object catch (e, stack) {
+      ErrorLogService.instance.log(
+        'LyricVisualizerAiThemeController.attach',
+        e,
+        stack,
+      );
+      if (_disposed || _track?.uid != track.uid) return;
+      _set(() {
+        _record = LyricVisualizerAiThemeRecord.empty;
+        _failure = 'unexpected';
+        _status = LyricVisualizerAiThemeStatus.failed;
+      });
+      return;
+    }
     if (_disposed || _track?.uid != track.uid) return;
     _set(() {
       _record = loaded;
@@ -184,7 +237,8 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
         _status = LyricVisualizerAiThemeStatus.idle;
       }
     });
-    if (loaded.isEmpty &&
+    if ((_track?.lyricsResolved ?? false) &&
+        loaded.isEmpty &&
         !_inFlight.contains(track.uid) &&
         _aiEnabled() &&
         _autoGenerate() &&
@@ -214,35 +268,53 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
     AiMusicVisualizerTheme? theme;
     String? failure;
     try {
-      theme = await _generator(
-        provider: provider,
-        title: track.title,
-        artist: track.artist,
-        lyricsSnippet: aiVisualizerLyricsSnippet(track.timeline),
+      try {
+        theme = await _generator(
+          provider: provider,
+          title: track.title,
+          artist: track.artist,
+          lyricsSnippet: aiVisualizerLyricsSnippet(track.timeline),
+        );
+        if (theme == null) failure = 'empty';
+      } on AiChatFailure catch (e) {
+        failure = e.message;
+      } on Object catch (e, stack) {
+        ErrorLogService.instance.log(
+          'LyricVisualizerAiThemeController.generate',
+          e,
+          stack,
+        );
+        failure = e is TypeError || e is FormatException
+            ? 'bad_response'
+            : 'unexpected';
+      }
+      if (theme != null) {
+        // 以磁盘上的为底：换歌期间界面上的 _record 可能已经是别的歌。
+        final LyricVisualizerAiThemeRecord base = _track?.uid == track.uid
+            ? _record
+            : await _store.load(track.uid);
+        final LyricVisualizerAiThemeRecord next = base.replacedWith(
+          theme,
+          nowMs: _nowMs(),
+        );
+        await _store.save(track.uid, next);
+        if (_track?.uid == track.uid) {
+          _set(() {
+            _record = next;
+            _status = LyricVisualizerAiThemeStatus.idle;
+          });
+        }
+        return true;
+      }
+    } on Object catch (e, stack) {
+      ErrorLogService.instance.log(
+        'LyricVisualizerAiThemeController.save',
+        e,
+        stack,
       );
-      if (theme == null) failure = 'empty';
-    } on AiChatFailure catch (e) {
-      failure = e.message;
+      failure = 'unexpected';
     } finally {
       _inFlight.remove(track.uid);
-    }
-    if (theme != null) {
-      // 以磁盘上的为底：换歌期间界面上的 _record 可能已经是别的歌。
-      final LyricVisualizerAiThemeRecord base = _track?.uid == track.uid
-          ? _record
-          : await _store.load(track.uid);
-      final LyricVisualizerAiThemeRecord next = base.replacedWith(
-        theme,
-        nowMs: _nowMs(),
-      );
-      await _store.save(track.uid, next);
-      if (_track?.uid == track.uid) {
-        _set(() {
-          _record = next;
-          _status = LyricVisualizerAiThemeStatus.idle;
-        });
-      }
-      return true;
     }
     if (_track?.uid == track.uid) {
       _set(() {

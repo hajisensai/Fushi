@@ -1633,8 +1633,11 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       );
       return null;
     }
+    final String storageKey = isWebVideoSiteBookUid(_state._activeBookUid)
+        ? '${_state._activeBookUid}#$videoKey'
+        : _state._activeBookUid;
     final ImportedVideoSubtitle? imported = await _state
-        ._copyImportedSubtitleIntoLibrary(path);
+        ._copyImportedSubtitleIntoLibrary(path, storageKey: storageKey);
     if (imported == null ||
         !_state.mounted ||
         !identical(_state._controller, controller) ||

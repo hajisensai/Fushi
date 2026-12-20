@@ -363,6 +363,15 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
       <int, Map<Object?, Object?>>{};
   final Map<int, StringBuffer> _partialJson = <int, StringBuffer>{};
   final Map<Object?, Object?> _usage = <Object?, Object?>{};
+  final Set<int> _openBlocks = <int>{};
+  bool _sawMessageStop = false;
+  bool _sawStopReason = false;
+
+  @override
+  bool get isComplete =>
+      _openBlocks.isEmpty &&
+      _partialJson.isEmpty &&
+      (_sawMessageStop || _sawStopReason);
 
   @override
   bool add(AiSseEvent event) {
@@ -385,6 +394,7 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
         final Object? block = data['content_block'];
         if (index is! int || block is! Map) return false;
         _blocks[index] = Map<Object?, Object?>.of(block);
+        _openBlocks.add(index);
         // 服务端工具（web search 等）的结果块整块随 start 到达，也是输出。
         return block['type'] != 'text' &&
             block['type'] != 'thinking' &&
@@ -393,14 +403,15 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
         final Object? index = data['index'];
         final Object? delta = data['delta'];
         if (index is! int || delta is! Map) return false;
-        final Map<Object?, Object?> block = _blocks.putIfAbsent(
-          index,
-          () => <Object?, Object?>{},
-        );
+        final Map<Object?, Object?> block = _blocks.putIfAbsent(index, () {
+          _openBlocks.add(index);
+          return <Object?, Object?>{};
+        });
         return _applyDelta(index, block, delta);
       case 'content_block_stop':
         final Object? index = data['index'];
         if (index is! int) return false;
+        _openBlocks.remove(index);
         final StringBuffer? json = _partialJson.remove(index);
         final Map<Object?, Object?>? block = _blocks[index];
         if (json != null && block != null) {
@@ -418,6 +429,10 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
           for (final MapEntry<Object?, Object?> e in delta.entries) {
             message[e.key] = e.value;
           }
+          final Object? stopReason = delta['stop_reason'];
+          if (stopReason is String && stopReason.isNotEmpty) {
+            _sawStopReason = true;
+          }
         }
         final Object? usage = data['usage'];
         if (usage is Map) {
@@ -426,8 +441,11 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
           }
         }
         return false;
+      case 'message_stop':
+        _sawMessageStop = true;
+        return false;
       default:
-        // message_stop、ping 与日后新增的事件：没有要拼的内容。
+        // ping 与日后新增的事件：没有要拼的内容。
         return false;
     }
   }

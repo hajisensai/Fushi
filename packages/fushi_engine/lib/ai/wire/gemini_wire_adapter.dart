@@ -299,11 +299,15 @@ class GeminiWireAdapter implements AiWireAdapter {
 /// `usageMetadata`（每块都是累计值）与 `promptFeedback` 取最后一次出现的。
 class _GeminiStreamAccumulator implements AiWireStreamAccumulator {
   bool _sawCandidate = false;
+  bool _blocked = false;
   final List<Map<Object?, Object?>> _parts = <Map<Object?, Object?>>[];
   String? _role;
   String? _finishReason;
   final Map<Object?, Object?> _extra = <Object?, Object?>{};
   final Map<Object?, Object?> _top = <Object?, Object?>{};
+
+  @override
+  bool get isComplete => _finishReason != null || _blocked;
 
   @override
   bool add(AiSseEvent event) {
@@ -319,13 +323,20 @@ class _GeminiStreamAccumulator implements AiWireStreamAccumulator {
     ]) {
       if (chunk[key] != null) _top[key] = chunk[key];
     }
+    final Object? feedback = chunk['promptFeedback'];
+    if (feedback is Map) {
+      final Object? blockReason = feedback['blockReason'];
+      if (blockReason is String && blockReason.isNotEmpty) {
+        _blocked = true;
+      }
+    }
     final Object? candidates = chunk['candidates'];
     if (candidates is! List || candidates.isEmpty) return false;
     final Object? first = candidates.first;
     if (first is! Map) return false;
     _sawCandidate = true;
     final Object? finish = first['finishReason'];
-    if (finish is String) _finishReason = finish;
+    if (finish is String && finish.isNotEmpty) _finishReason = finish;
     for (final MapEntry<Object?, Object?> e in first.entries) {
       if (e.key != 'content' && e.key != 'finishReason' && e.value != null) {
         _extra[e.key] = e.value;

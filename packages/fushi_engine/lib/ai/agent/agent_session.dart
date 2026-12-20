@@ -1777,8 +1777,10 @@ class AgentSession {
 
   Future<(String, bool)> _askChoice(Map<String, Object?> args) async {
     final String prompt = '${args['prompt'] ?? ''}';
+    final Object? rawOptions = args['options'];
     final List<AgentChoiceOption> options = <AgentChoiceOption>[
-      for (final Object? o in (args['options'] as List? ?? const <Object?>[]))
+      for (final Object? o
+          in rawOptions is List ? rawOptions : const <Object?>[])
         if (o is Map) AgentChoiceOption.fromJson(Map<String, Object?>.from(o)),
     ];
     if (options.isEmpty) {

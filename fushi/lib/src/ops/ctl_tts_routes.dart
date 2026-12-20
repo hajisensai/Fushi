@@ -32,7 +32,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart'
-    show MangaVolumeBusyException;
+    show MangaVolumeBusy, MangaVolumeBusyException;
 import 'package:fushi/src/ops/ctl_tts_batch.dart';
 import 'package:fushi/src/ops/ctl_tts_package_routes.dart';
 import 'package:fushi/src/ops/ctl_tts_support.dart';
@@ -245,8 +245,12 @@ class _TtsHandlers {
       );
     } on MangaAnnotateBusy {
       throw const CtlFailure.conflict('这一卷正在标注');
-    } on MangaVolumeBusyException {
-      throw const CtlFailure.conflict('这一卷正在导入有声漫画包，等它结束（tts package-task）');
+    } on MangaVolumeBusyException catch (e) {
+      throw CtlFailure.conflict(
+        e.busy == MangaVolumeBusy.exporting
+            ? '这一卷正在导出有声漫画包，等它结束（tts package-task）'
+            : '这一卷正在导入有声漫画包，等它结束（tts package-task）',
+      );
     }
     return <String, Object?>{
       ...ttsAnnotateTaskJson(task),

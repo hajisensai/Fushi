@@ -21,11 +21,11 @@ window.fushiSelection = {
     formImposterSource: null,
     formImposterSig: '',
     formImposterUnlisten: null,
-    scanDelimiters: '。、！？…‥「」『』（）()【】〈〉《》〔〕｛｝{}［］[]・：；:;，,.─\n\r"\'“”‘’«»‹›',
+    scanDelimiters: '。、！？!?…‥「」『』（）()【】〈〉《》〔〕｛｝{}［］[]・：；:;，,.─\n\r"\'“”‘’«»‹›',
     // BUG-2196：换行不是句子边界（HTML 里它只是空白）。与
     // reader_selection_scripts.dart 的同名表保持一致。
     sentenceDelimiters: '。！？.!?',
-    trailingSentenceChars: '。、！？…‥」』）)】〉》〕｝}］]',
+    trailingSentenceChars: '。、！？!?…‥」』）)】〉》〕｝}］]',
     brackets: {'「':'」', '『': '』', '（':'）', '(':')', '【':'】', '〈':'〉', '《':'》', '〔':'〕', '｛':'｝', '{':'}', '［':'］', '[':']'},
 
     isCodePointJapanese(codePoint) {

@@ -666,4 +666,404 @@ void main() {
       throwsA(_failure('bad_response')),
     );
   });
+
+  group('BUG-6247：SSE 未收到结束标记就干净 EOF，按临时性 network_error 重试而不返回半截结果', () {
+    AiChatClient fastRetryClient(http.Client upstream) {
+      DateTime now = DateTime.utc(2026, 12, 20);
+      final AiChatClient c = AiChatClient(
+        client: upstream,
+        clock: () => now,
+        rateLimiter: AiRateLimiter(
+          now: () => now,
+          sleep: (Duration d) async {
+            now = now.add(d);
+          },
+        ),
+      );
+      addTearDown(c.close);
+      return c;
+    }
+
+    Matcher transientNetworkError() => isA<AiChatFailure>()
+        .having((AiChatFailure f) => f.message, 'message', 'network_error')
+        .having((AiChatFailure f) => f.isTransient, 'isTransient', isTrue);
+
+    test(
+      'OpenAI：正文 delta 后无 [DONE] 无 finish_reason 直接 EOF → network_error',
+      () async {
+        final List<http.Request> sent = <http.Request>[];
+        await expectLater(
+          fastRetryClient(
+            _sseUpstream(
+              sent,
+              (_) => _sse(<(String?, Object)>[
+                (
+                  null,
+                  <String, Object?>{
+                    'choices': <Object?>[
+                      <String, Object?>{
+                        'index': 0,
+                        'delta': <String, Object?>{'content': 'half answer'},
+                      },
+                    ],
+                  },
+                ),
+              ]),
+            ),
+          ).complete(
+            provider: _provider(AiWireProtocol.openAiCompatible),
+            messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+          ),
+          throwsA(transientNetworkError()),
+        );
+        expect(sent, hasLength(kAiChatMaxAttempts));
+      },
+    );
+
+    test(
+      'OpenAI：tool_calls 参数分片后无 [DONE] 无 finish_reason 直接 EOF → network_error',
+      () async {
+        final List<http.Request> sent = <http.Request>[];
+        await expectLater(
+          fastRetryClient(
+            _sseUpstream(
+              sent,
+              (_) => _sse(<(String?, Object)>[
+                (
+                  null,
+                  <String, Object?>{
+                    'choices': <Object?>[
+                      <String, Object?>{
+                        'index': 0,
+                        'delta': <String, Object?>{
+                          'tool_calls': <Object?>[
+                            <String, Object?>{
+                              'index': 0,
+                              'id': 'call_partial',
+                              'type': 'function',
+                              'function': <String, Object?>{
+                                'name': 'lookup',
+                                'arguments': '{"q": "trun',
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    ],
+                  },
+                ),
+              ]),
+            ),
+          ).chat(
+            provider: _provider(AiWireProtocol.openAiCompatible),
+            messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+            tools: _tools,
+          ),
+          throwsA(transientNetworkError()),
+        );
+        expect(sent, hasLength(kAiChatMaxAttempts));
+      },
+    );
+
+    test('OpenAI：仅有 [DONE] 而无 finish_reason 仍视作完整', () async {
+      final String text =
+          await fastRetryClient(
+            _sseUpstream(
+              <http.Request>[],
+              (_) => _sse(<(String?, Object)>[
+                (
+                  null,
+                  <String, Object?>{
+                    'choices': <Object?>[
+                      <String, Object?>{
+                        'index': 0,
+                        'delta': <String, Object?>{'content': 'done-only'},
+                      },
+                    ],
+                  },
+                ),
+                (null, '[DONE]'),
+              ]),
+            ),
+          ).complete(
+            provider: _provider(AiWireProtocol.openAiCompatible),
+            messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+          );
+      expect(text, 'done-only');
+    });
+
+    test(
+      'Anthropic：正文 delta 后无 message_stop/stop_reason 直接 EOF → network_error',
+      () async {
+        final List<http.Request> sent = <http.Request>[];
+        await expectLater(
+          fastRetryClient(
+            _sseUpstream(
+              sent,
+              (_) => _sse(<(String?, Object)>[
+                (
+                  'message_start',
+                  <String, Object?>{
+                    'type': 'message_start',
+                    'message': <String, Object?>{
+                      'id': 'msg_1',
+                      'type': 'message',
+                      'role': 'assistant',
+                      'content': <Object?>[],
+                      'stop_reason': null,
+                    },
+                  },
+                ),
+                (
+                  'content_block_start',
+                  <String, Object?>{
+                    'type': 'content_block_start',
+                    'index': 0,
+                    'content_block': <String, Object?>{
+                      'type': 'text',
+                      'text': '',
+                    },
+                  },
+                ),
+                (
+                  'content_block_delta',
+                  <String, Object?>{
+                    'type': 'content_block_delta',
+                    'index': 0,
+                    'delta': <String, Object?>{
+                      'type': 'text_delta',
+                      'text': 'partial',
+                    },
+                  },
+                ),
+              ]),
+            ),
+          ).complete(
+            provider: _provider(AiWireProtocol.anthropicMessages),
+            messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+          ),
+          throwsA(transientNetworkError()),
+        );
+        expect(sent, hasLength(kAiChatMaxAttempts));
+      },
+    );
+
+    test(
+      'Anthropic：tool_use 缺少 content_block_stop 直接 EOF → network_error，绝不发空 {} 参数调用',
+      () async {
+        final List<http.Request> sent = <http.Request>[];
+        await expectLater(
+          fastRetryClient(
+            _sseUpstream(
+              sent,
+              (_) => _sse(<(String?, Object)>[
+                (
+                  'message_start',
+                  <String, Object?>{
+                    'type': 'message_start',
+                    'message': <String, Object?>{
+                      'id': 'msg_1',
+                      'type': 'message',
+                      'role': 'assistant',
+                      'content': <Object?>[],
+                      'stop_reason': null,
+                    },
+                  },
+                ),
+                (
+                  'content_block_start',
+                  <String, Object?>{
+                    'type': 'content_block_start',
+                    'index': 0,
+                    'content_block': <String, Object?>{
+                      'type': 'tool_use',
+                      'id': 'toolu_cut',
+                      'name': 'lookup',
+                      'input': <String, Object?>{},
+                    },
+                  },
+                ),
+                (
+                  'content_block_delta',
+                  <String, Object?>{
+                    'type': 'content_block_delta',
+                    'index': 0,
+                    'delta': <String, Object?>{
+                      'type': 'input_json_delta',
+                      'partial_json': '{"q":"incomp',
+                    },
+                  },
+                ),
+              ]),
+            ),
+          ).chat(
+            provider: _provider(AiWireProtocol.anthropicMessages),
+            messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+            tools: _tools,
+          ),
+          throwsA(transientNetworkError()),
+        );
+        expect(sent, hasLength(kAiChatMaxAttempts));
+      },
+    );
+
+    test(
+      'Anthropic：即便到了 message_delta + message_stop，只要还有未闭合块（缺 content_block_stop）仍报 network_error',
+      () async {
+        final List<http.Request> sent = <http.Request>[];
+        await expectLater(
+          fastRetryClient(
+            _sseUpstream(
+              sent,
+              (_) => _sse(<(String?, Object)>[
+                (
+                  'message_start',
+                  <String, Object?>{
+                    'type': 'message_start',
+                    'message': <String, Object?>{
+                      'id': 'msg_1',
+                      'type': 'message',
+                      'role': 'assistant',
+                      'content': <Object?>[],
+                      'stop_reason': null,
+                    },
+                  },
+                ),
+                (
+                  'content_block_start',
+                  <String, Object?>{
+                    'type': 'content_block_start',
+                    'index': 0,
+                    'content_block': <String, Object?>{
+                      'type': 'tool_use',
+                      'id': 'toolu_unclosed',
+                      'name': 'lookup',
+                      'input': <String, Object?>{},
+                    },
+                  },
+                ),
+                (
+                  'message_delta',
+                  <String, Object?>{
+                    'type': 'message_delta',
+                    'delta': <String, Object?>{'stop_reason': 'tool_use'},
+                  },
+                ),
+                ('message_stop', <String, Object?>{'type': 'message_stop'}),
+              ]),
+            ),
+          ).chat(
+            provider: _provider(AiWireProtocol.anthropicMessages),
+            messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+            tools: _tools,
+          ),
+          throwsA(transientNetworkError()),
+        );
+        expect(sent, hasLength(kAiChatMaxAttempts));
+      },
+    );
+
+    test('Gemini：正文块后无 finishReason 直接 EOF → network_error', () async {
+      final List<http.Request> sent = <http.Request>[];
+      await expectLater(
+        fastRetryClient(
+          _sseUpstream(
+            sent,
+            (_) => _sse(<(String?, Object)>[
+              (
+                null,
+                <String, Object?>{
+                  'candidates': <Object?>[
+                    <String, Object?>{
+                      'content': <String, Object?>{
+                        'role': 'model',
+                        'parts': <Object?>[
+                          <String, Object?>{'text': 'cut off'},
+                        ],
+                      },
+                    },
+                  ],
+                },
+              ),
+            ]),
+          ),
+        ).complete(
+          provider: _provider(AiWireProtocol.geminiGenerateContent),
+          messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+        ),
+        throwsA(transientNetworkError()),
+      );
+      expect(sent, hasLength(kAiChatMaxAttempts));
+    });
+
+    test('Gemini：promptFeedback.blockReason 算正常结束（非 network_error）', () async {
+      final List<http.Request> sent = <http.Request>[];
+      await expectLater(
+        fastRetryClient(
+          _sseUpstream(
+            sent,
+            (_) => _sse(<(String?, Object)>[
+              (
+                null,
+                <String, Object?>{
+                  'promptFeedback': <String, Object?>{'blockReason': 'SAFETY'},
+                },
+              ),
+            ]),
+          ),
+        ).complete(
+          provider: _provider(AiWireProtocol.geminiGenerateContent),
+          messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+        ),
+        throwsA(_failure('empty_response')),
+      );
+      expect(sent, hasLength(1));
+    });
+
+    test('首次断流无结束标记后自动重试，第二次完整返回时成功', () async {
+      final List<http.Request> sent = <http.Request>[];
+      int attempt = 0;
+      final String text =
+          await fastRetryClient(
+            _sseUpstream(sent, (_) {
+              attempt++;
+              if (attempt == 1) {
+                return _sse(<(String?, Object)>[
+                  (
+                    null,
+                    <String, Object?>{
+                      'choices': <Object?>[
+                        <String, Object?>{
+                          'index': 0,
+                          'delta': <String, Object?>{'content': 'half'},
+                        },
+                      ],
+                    },
+                  ),
+                ]);
+              }
+              return _sse(<(String?, Object)>[
+                (
+                  null,
+                  <String, Object?>{
+                    'choices': <Object?>[
+                      <String, Object?>{
+                        'index': 0,
+                        'delta': <String, Object?>{'content': 'full answer'},
+                        'finish_reason': 'stop',
+                      },
+                    ],
+                  },
+                ),
+                (null, '[DONE]'),
+              ]);
+            }),
+          ).complete(
+            provider: _provider(AiWireProtocol.openAiCompatible),
+            messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+          );
+      expect(text, 'full answer');
+      expect(sent, hasLength(2));
+    });
+  });
 }

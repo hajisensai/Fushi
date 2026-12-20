@@ -1172,6 +1172,37 @@ mixin DictionaryPageMixin {
   Future<String> onCopySentenceFromPopup() async =>
       favoriteLookupContext?.sentence ?? '';
 
+  /// 第 [index] 层弹窗对应的当前句（供「复制当前句」与目录上下文高亮共用）。
+  ///
+  /// 默认优先取该层嵌套查词自带的 [DictionaryPopupEntry.contextSentence]，为空时退回
+  /// 宿主级 [favoriteLookupContext]；两者都没有时返回 null。句源不是经
+  /// [favoriteLookupContext] 提供的宿主（首页查词 / 网页视频 / 悬浮歌词 / texthooker /
+  /// 复习卡 / 手机遥控 / 独立查词窗）覆写本方法。
+  @protected
+  String? sentenceForPopupLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) {
+    if (index >= 0 && index < controller.entries.length) {
+      final String nested = controller.entries[index].contextSentence.trim();
+      if (nested.isNotEmpty) return nested;
+    }
+    final String base = (favoriteLookupContext?.sentence ?? '').trim();
+    return base.isEmpty ? null : base;
+  }
+
+  /// 为第 [index] 层弹窗组装「复制当前句」回调：该层有非空句源时返回回调，
+  /// 否则返回 null（WebView 把 `__fushiCopySentenceHost` 置 false，隐藏死按钮）。
+  @protected
+  Future<String> Function()? copySentenceHandlerForLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) {
+    final String? resolved = sentenceForPopupLayer(index, controller)?.trim();
+    if (resolved == null || resolved.isEmpty) return null;
+    return () async => sentenceForPopupLayer(index, controller)?.trim() ?? '';
+  }
+
   /// 把一次成功制卡计入统计（按 [dictionarySourceType]）。
   ///
   /// 视频页等覆写 [onMineEntry]、绕过基类成功分支的页面，在自己的成功路径上
@@ -1715,7 +1746,7 @@ mixin DictionaryPageMixin {
           onQueueOverwrite: (Map<String, String> fields) =>
               onQueueOverwrite(miningFieldsForLayer(index, controller, fields)),
           onOpenInAnki: onOpenInAnki,
-          onCopySentence: onCopySentenceFromPopup,
+          onCopySentence: copySentenceHandlerForLayer(index, controller),
           onFavoriteEntry: onFavoriteEntry,
           onFavoriteCheck: onFavoriteCheck,
           // TODO-270 E：支持草稿的表面（视频覆写 [onAppendSentenceToDraft] 返回非空）

@@ -17,6 +17,7 @@ import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
 import 'package:fushi/src/media/online/host/online_host_leftovers.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/online/host/online_source_session.dart';
+import 'package:fushi/src/media/online/host/online_store_refresh_coordinator.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/net/extension_artifact_fetch.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
@@ -377,7 +378,7 @@ class LnReaderManager extends ChangeNotifier
     ).toString();
     await _requireImported();
     await onlineWriteGate.runReentrant('novel', () async {
-      _storesGeneration++;
+      _refreshCoordinator.bumpGeneration();
       await store.addStore(
         indexUrl: url,
         name: lnReaderStoreDisplayName(url),
@@ -401,7 +402,7 @@ class LnReaderManager extends ChangeNotifier
     ).toString();
     await _requireImported();
     await onlineWriteGate.runReentrant('novel', () async {
-      _storesGeneration++;
+      _refreshCoordinator.bumpGeneration();
       await store.replaceStoreUrl(
         from: fromIndexUrl,
         to: url,
@@ -417,7 +418,7 @@ class LnReaderManager extends ChangeNotifier
   Future<void> removeStore(String indexUrl) =>
       onlineWriteGate.runReentrant('novel', () async {
         await _requireImported();
-        _storesGeneration++;
+        _refreshCoordinator.bumpGeneration();
         await store.removeStore(indexUrl);
         _storeErrors.remove(indexUrl);
         _available = <LnReaderRepoPlugin>[
@@ -434,32 +435,25 @@ class LnReaderManager extends ChangeNotifier
   /// 并发调用共用在途那一轮：以前第二个调用方直接返回，「刷新完再比版本」的
   /// 调用方（更新探针、ops `repo sync`）会拿到刷新前的空目录。
   ///
-  /// 刷新期间仓库集合变了（增 / 改 / 删仓库，[_storesGeneration] 前进），同一个
-  /// future 里再跑一轮：等待者（如 [addStore] 末尾的 `await refreshStores()`）
+  /// 刷新期间仓库集合变了（增 / 改 / 删仓库，[_refreshCoordinator] 代际前进），
+  /// 同一个 future 里再跑一轮：等待者（如 [addStore] 末尾的 `await refreshStores()`）
   /// 拿到的一定是改动之后的目录，而不是开始那一刻的旧仓库表的结果。
   @override
   Future<void> refreshStores() {
     if (!_ready) return Future<void>.value();
-    return _refreshing ??= _refreshUntilStable().whenComplete(
-      () => _refreshing = null,
+    return _refreshCoordinator.refreshUntilStable(
+      _refreshStores,
+      isDisposed: () => _disposed,
+      onSettled: () {
+        // 下载量在目录出来之后后台补：统计接口在部分网络下要等到超时，不能让它
+        // 拖住加载条。
+        if (fetchDownloadCounts) unawaited(refreshDownloadCounts());
+      },
     );
   }
 
-  Future<void>? _refreshing;
-
-  /// 仓库集合的代际：[addStore] / [editStore] / [removeStore] 每次改动前进一格。
-  int _storesGeneration = 0;
-
-  Future<void> _refreshUntilStable() async {
-    int generation;
-    do {
-      generation = _storesGeneration;
-      await _refreshStores();
-    } while (generation != _storesGeneration && !_disposed);
-    // 下载量在目录出来之后后台补：统计接口在部分网络下要等到超时，不能让它
-    // 拖住加载条。
-    if (fetchDownloadCounts) unawaited(refreshDownloadCounts());
-  }
+  final OnlineStoreRefreshCoordinator _refreshCoordinator =
+      OnlineStoreRefreshCoordinator();
 
   Future<void> _refreshStores() async {
     _loading = true;

@@ -122,8 +122,28 @@ abstract interface class AiWireStreamAccumulator {
   /// 数据不是 JSON 抛 [FormatException]。
   bool add(AiSseEvent event);
 
+  /// 这条 SSE 流是否收到了协议结束标记且所有打开的内容块均已闭合。
+  ///
+  /// 代理或传输层在流未结束时干净关闭（EOF）不会抛传输异常；没有协议结束标记的
+  /// 流不能当完整应答返回，否则半截正文会被当完整结果，Anthropic 尚未收到
+  /// `content_block_stop` 的 `tool_use` 更会带着空的 `{}` 参数执行。
+  bool get isComplete;
+
   /// 拼好的应答体，与这家非流式应答同形。
   Map<Object?, Object?> finish();
+}
+
+/// SSE 流在收到协议结束标记之前干净关闭（EOF），或仍有未闭合的内容块。
+/// 调用层按临时性传输失败（`network_error`）处理以便自动重试。
+class AiWireStreamIncompleteException implements Exception {
+  const AiWireStreamIncompleteException([this.detail = '']);
+
+  final String detail;
+
+  @override
+  String toString() => detail.isEmpty
+      ? 'AiWireStreamIncompleteException'
+      : 'AiWireStreamIncompleteException($detail)';
 }
 
 /// 流里报的错（应答头已经是 200，错误跟在事件里）：按这家协议的错误类型折成等价

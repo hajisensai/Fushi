@@ -1005,6 +1005,19 @@ String? localizeAnkiMineError(String? code) {
       return t.srs_mining_error_migrating;
     case AnkiErrorCode.srsNeedsAttention:
       return t.srs_mining_error_needs_attention;
+    // BUG-6267：沉浸媒体制卡（YouTube / bilibili / Netflix / 网页视频）中止的本地化文案。
+    case AnkiErrorCode.immersionInvalidClipWindow:
+      return t.mining_immersion_invalid_clip_window;
+    case AnkiErrorCode.immersionStreamResolveFailed:
+      return t.mining_immersion_stream_resolve_failed;
+    case AnkiErrorCode.immersionBilibiliRateLimited:
+      return t.mining_immersion_bilibili_rate_limited;
+    case AnkiErrorCode.immersionYoutubeNetworkFailed:
+      return t.mining_immersion_youtube_network_failed;
+    case AnkiErrorCode.immersionMediaExtractFailed:
+      return t.mining_immersion_media_extract_failed;
+    case AnkiErrorCode.immersionSyncVideoExportFailed:
+      return t.mining_immersion_sync_video_export_failed;
     default:
       return null;
   }

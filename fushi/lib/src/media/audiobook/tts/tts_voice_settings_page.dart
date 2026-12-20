@@ -382,7 +382,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
 
   Future<void> _setActive(String id) async {
     setState(() => _activeId = id);
-    await _store.setActivePresetId(id);
+    await _store.setActivePresetId(id, selected: true);
   }
 
   Future<void> _delete(String id) async {

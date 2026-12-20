@@ -283,6 +283,7 @@ class OpenAiWireAdapter implements AiWireAdapter {
 /// `reasoning`）只算判活用的输出，不进应答体（非流式解析也不读它）。
 class _OpenAiStreamAccumulator implements AiWireStreamAccumulator {
   bool _sawChoice = false;
+  bool _sawDone = false;
   String? _role;
   StringBuffer? _content;
   String? _finishReason;
@@ -290,7 +291,14 @@ class _OpenAiStreamAccumulator implements AiWireStreamAccumulator {
   final List<_OpenAiToolCallSlot> _calls = <_OpenAiToolCallSlot>[];
 
   @override
+  bool get isComplete => _sawDone || _finishReason != null;
+
+  @override
   bool add(AiSseEvent event) {
+    if (event.data.trim() == '[DONE]') {
+      _sawDone = true;
+      return false;
+    }
     final Map<Object?, Object?>? chunk = aiSseJson(event.data);
     if (chunk == null) return false;
     final AiWireStreamError? error = aiStreamErrorOf(chunk);
@@ -306,7 +314,7 @@ class _OpenAiStreamAccumulator implements AiWireStreamAccumulator {
       if (index is int && index != 0) continue;
       _sawChoice = true;
       final Object? finish = choice['finish_reason'];
-      if (finish is String) _finishReason = finish;
+      if (finish is String && finish.isNotEmpty) _finishReason = finish;
       final Object? delta = choice['delta'];
       if (delta is! Map) continue;
       final Object? role = delta['role'];

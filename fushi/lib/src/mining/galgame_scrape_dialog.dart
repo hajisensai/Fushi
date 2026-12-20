@@ -287,6 +287,7 @@ Future<bool> applyGalgameScrapeCandidate({
       gameId,
       backdropUrl,
       replaceExisting: replaceExistingCover,
+      journal: journal,
     );
   }
   return true;

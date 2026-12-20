@@ -10,6 +10,7 @@ import 'dart:typed_data';
 
 import 'package:args/args.dart';
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_server/src/cli.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/ctl/admin_client.dart';
@@ -121,7 +122,7 @@ void main() {
       <String>['logs']: ('GET', '/api/admin/logs'),
       <String>['pairing']: ('GET', '/api/admin/pairing'),
       <String>['pairing', 'link']: ('POST', '/api/admin/pairing/link'),
-      <String>['pairing', 'revoke', 'peer 1']: (
+      <String>['pairing', 'revoke', 'peer 1', '--yes']: (
         'DELETE',
         '/api/admin/pairing/peers/peer%201',
       ),
@@ -131,14 +132,12 @@ void main() {
       ),
       <String>['libraries', 'ls']: ('GET', '/api/admin/libraries'),
       <String>['libraries', 'contents']: ('GET', '/api/admin/library/contents'),
-      <String>['libraries', 'contents', 'rm', 'book', 'Some Book']: (
+      <String>['libraries', 'contents', 'rm', 'book', 'Some Book', '--yes']: (
         'DELETE',
         '/api/admin/library/contents/books/Some%20Book',
       ),
-      <String>['libraries', 'contents', 'rm', 'video', 'video/a.mkv']: (
-        'DELETE',
-        '/api/admin/library/contents/videos/video%2Fa.mkv',
-      ),
+      <String>['libraries', 'contents', 'rm', 'video', 'video/a.mkv', '--yes']:
+          ('DELETE', '/api/admin/library/contents/videos/video%2Fa.mkv'),
       <String>['jobs', 'rm', 'j1', '--yes']: ('DELETE', '/api/admin/jobs/j1'),
       <String>['tasks']: ('GET', '/api/admin/tasks'),
       <String>['tasks', 'get', 't 1']: ('GET', '/api/admin/tasks/t%201'),
@@ -220,23 +219,97 @@ void main() {
       expect(admin.seen, isEmpty);
     });
 
-    test('libraries rm --purge 走 query', () async {
-      expect(await ctl(<String>['libraries', 'rm', 'lib1', '--purge']), 0);
-      expect(admin.seen.single.query, <String, String>{'purge': 'true'});
-    });
-
-    test('不可撤销的删除要 --yes，确认随声明的表态参数发出；没给就不发请求', () async {
-      for (final List<String> args in <List<String>>[
-        <String>['jobs', 'rm', 'j1'],
-        <String>['downloads', 'rm', 'd1'],
-        <String>['subscriptions', 'rm', 's1'],
-      ]) {
-        expect(await ctl(args), 64, reason: args.join(' '));
+    test(
+      'libraries rm 无 --purge 无需 --yes；带 --purge 需要 --yes 且走 query',
+      () async {
+        expect(
+          await ctl(<String>['libraries', 'rm', 'lib1']),
+          0,
+          reason: '$err',
+        );
+        expect(admin.seen.single.query, isEmpty);
+        admin.seen.clear();
+        expect(await ctl(<String>['libraries', 'rm', 'lib1', '--purge']), 64);
         expect('$err', contains('--yes'));
         expect(admin.seen, isEmpty);
-        expect(await ctl(<String>[...args, '--yes']), 0, reason: '$err');
-        expect(admin.seen.single.query, <String, String>{'confirm': 'true'});
+        expect(
+          await ctl(<String>['libraries', 'rm', 'lib1', '--purge', '--yes']),
+          0,
+          reason: '$err',
+        );
+        expect(admin.seen.single.query, <String, String>{'purge': 'true'});
+      },
+    );
+
+    test('BUG-6249：每条不可逆删除命令缺 --yes 一律 64 且零请求，加 --yes 后正常发出', () async {
+      final List<(List<String> args, bool expectsConfirmQuery)> cases =
+          <(List<String>, bool)>[
+            (<String>['libraries', 'contents', 'rm', 'book', 'b1'], false),
+            (<String>['libraries', 'contents', 'rm', 'video', 'v1'], false),
+            (<String>['backup', 'rm', 'snap.zip'], false),
+            (<String>['device-backups', 'rm', 'dev1'], false),
+            (<String>['device-backups', 'rm', 'dev1', 'copy1'], false),
+            (<String>['profiles', 'rm', 'p1'], false),
+            (<String>['pairing', 'revoke', 'peer1'], false),
+            (<String>['libraries', 'rm', 'lib1', '--purge'], false),
+            (<String>['jobs', 'rm', 'j1'], true),
+            (<String>['downloads', 'rm', 'd1'], true),
+            (<String>['subscriptions', 'rm', 's1'], true),
+            (<String>['progress-only', 'rm', 'video', 'v1'], false),
+            (<String>['videos', 'rm', 'v1'], false),
+            (<String>['videos', 'subtitle', 'clear', 'v1'], false),
+          ];
+      // 确认覆盖了命令表里每一条声明为不可逆 DELETE 的命令（不会漏测新加的命令）。
+      final Set<String> covered = <String>{
+        for (final (List<String> args, bool _) in cases)
+          () {
+            final group = findCtlGroup(kServerCtlGroups, args.first)!;
+            final resolved = group.resolve(args.sublist(1))!;
+            return '${group.name} ${resolved.spec.name}'.trim();
+          }(),
+      };
+      for (final CtlCommandGroup group in kServerCtlGroups) {
+        for (final CtlCommandSpec spec in group.commands) {
+          final bool isIrreversibleDelete =
+              spec.irreversible ||
+              (spec.op?.method == 'DELETE' &&
+                  spec.op?.risk == OpRisk.irreversible);
+          if (!isIrreversibleDelete) continue;
+          final String label = '${group.name} ${spec.name}'.trim();
+          expect(
+            covered,
+            contains(label),
+            reason: '新增的不可逆删除命令 $label 必须加入 BUG-6249 表驱动测试',
+          );
+        }
+      }
+
+      for (final (List<String> args, bool expectsConfirm) in cases) {
+        err.clear();
         admin.seen.clear();
+        expect(await ctl(args), 64, reason: args.join(' '));
+        expect('$err', contains('--yes'), reason: args.join(' '));
+        expect(admin.seen, isEmpty, reason: '${args.join(' ')} 缺 --yes 不得发请求');
+        expect(
+          await ctl(<String>[...args, '--yes']),
+          0,
+          reason: '${args.join(' ')} --yes: $err',
+        );
+        expect(admin.seen, hasLength(1), reason: args.join(' '));
+        expect(admin.seen.single.method, 'DELETE', reason: args.join(' '));
+        if (expectsConfirm) {
+          expect(
+            admin.seen.single.query['confirm'],
+            'true',
+            reason: args.join(' '),
+          );
+        } else {
+          expect(
+            admin.seen.single.query.containsKey('confirm'),
+            isFalse,
+            reason: '${args.join(' ')} 不应附带未声明的 confirm query',
+          );
+        }
       }
     });
 
@@ -307,10 +380,10 @@ void main() {
       await ctl(<String>['lib']);
       await ctl(<String>['dl', 'rm', 'd1', '--yes']);
       await ctl(<String>['sub']);
-      await ctl(<String>['pair', 'revoke', 'p1']);
+      await ctl(<String>['pair', 'revoke', 'p1', '--yes']);
       await ctl(<String>['indexers']);
       await ctl(<String>['config', 'get']);
-      await ctl(<String>['profile', 'rm', '2']);
+      await ctl(<String>['profile', 'rm', '2', '--yes']);
       expect(
         admin.seen.map((_Seen s) => '${s.method} ${s.path}').toList(),
         <String>[
@@ -758,7 +831,7 @@ void main() {
 
     test('ok:false → 1', () async {
       admin.nextBody = <String, Object?>{'ok': false};
-      expect(await ctl(<String>['pairing', 'revoke', 'ghost']), 1);
+      expect(await ctl(<String>['pairing', 'revoke', 'ghost', '--yes']), 1);
     });
 
     test('4xx 透出服务端 error，401 → 77', () async {
@@ -872,7 +945,7 @@ void main() {
             'GET',
             '/api/admin/host/library/books/k%201/progress',
           ),
-          <String>['videos', 'rm', 'v1']: (
+          <String>['videos', 'rm', 'v1', '--yes']: (
             'DELETE',
             '/api/admin/host/library/videos/v1',
           ),
@@ -1453,11 +1526,11 @@ void main() {
             '/api/downloads/d1/subtitles',
           ),
           <String>['videos']: ('GET', '/api/library/videos'),
-          <String>['videos', 'rm', 'video/x']: (
+          <String>['videos', 'rm', 'video/x', '--yes']: (
             'DELETE',
             '/api/library/videos/video%2Fx',
           ),
-          <String>['videos', 'subtitle', 'clear', 'video/x']: (
+          <String>['videos', 'subtitle', 'clear', 'video/x', '--yes']: (
             'DELETE',
             '/api/library/videos/video%2Fx/subtitle',
           ),
@@ -1502,6 +1575,7 @@ void main() {
           '--which',
           'all',
           '--all-sidecars',
+          '--yes',
         ]),
         0,
       );
@@ -1509,7 +1583,10 @@ void main() {
         'which': 'all',
         'sidecars': 'all',
       });
-      expect(await ictl(<String>['videos', 'subtitle', 'clear', 'v1']), 0);
+      expect(
+        await ictl(<String>['videos', 'subtitle', 'clear', 'v1', '--yes']),
+        0,
+      );
       expect(admin.seen.last.query, <String, String>{'which': 'primary'});
       expect(
         await ictl(<String>[
@@ -1533,6 +1610,7 @@ void main() {
           'v1',
           '--which',
           'both',
+          '--yes',
         ]),
         64,
       );

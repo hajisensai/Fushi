@@ -1,5 +1,6 @@
 // 远端制卡（互联对端 / 浏览器扩展 / 桌面控制通道）的结果映射与失败留痕：把 [MineOutcome]
 // 映成 wire 上的 [RemoteMineResult]，失败一律写错误日志。原在 `app_model.dart` 顶层。
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
@@ -77,11 +78,9 @@ RemoteMineErrorKind youtubeMineResolveErrorKind(Object error) =>
 /// 中止根因是网络类失败（[isRemoteFetchNetworkFailure]）时先说人话、指出能做什么，
 /// 技术原因仍附在后面供排查；其它中止原因（缺 ffmpeg 等）保持原样。
 String youtubeMineAbortMessage(String? abortReason) {
-  final String reason = abortReason ?? '媒体抽取失败';
+  final String reason = abortReason ?? t.mining_immersion_media_extract_failed;
   if (abortReason != null && isRemoteFetchNetworkFailure(abortReason)) {
-    return 'YouTube 制卡失败：Fushi 连不上 YouTube 的视频服务器，取不到句子音频'
-        '（网络或代理问题）。请在 Fushi 设置的网络代理里配置能访问 YouTube 的代理后重试。'
-        '\n原因：$reason';
+    return t.mining_immersion_youtube_network_failed_detail(reason: reason);
   }
-  return 'YouTube 制卡失败：$reason';
+  return t.mining_immersion_source_failed(source: 'YouTube', reason: reason);
 }

@@ -409,6 +409,21 @@ Future<SrsImportTask?> startSrsBackgroundImportFromRef(
   deleteFileWhenDone: deleteFileWhenDone,
 );
 
+/// [startSrsBackgroundImport] 的容器版（供在多次 await 后不依赖 [WidgetRef] 的 UI 入口使用，BUG-6245）。
+Future<SrsImportTask?> startSrsBackgroundImportFromContainer(
+  ProviderContainer container, {
+  required File file,
+  SrsAnkiImportOptions options = const SrsAnkiImportOptions(),
+  String? displayName,
+  bool deleteFileWhenDone = false,
+}) => _startSrsBackgroundImport(
+  container.read,
+  file: file,
+  options: options,
+  displayName: displayName,
+  deleteFileWhenDone: deleteFileWhenDone,
+);
+
 Future<SrsImportTask?> _startSrsBackgroundImport(
   T Function<T>(ProviderListenable<T> provider) read, {
   required File file,
@@ -416,20 +431,33 @@ Future<SrsImportTask?> _startSrsBackgroundImport(
   required String? displayName,
   required bool deleteFileWhenDone,
 }) async {
-  SrsDbStore? store;
-  SrsMediaStore? media;
-  try {
-    store = await read(srsStoreProvider.future);
-  } catch (e, stack) {
-    ErrorLogService.instance.log('readSrsStore', e, stack);
-  }
-  try {
-    media = await read(srsMediaStoreProvider.future);
-  } catch (e, stack) {
-    ErrorLogService.instance.log('startSrsBackgroundImport.media', e, stack);
-  }
+  // 在首个 await 前同步取完所需 provider 与 Future，避免调用方 [WidgetRef] 在等待期间销毁后
+  // 再调 `read` 抛 [StateError]（BUG-6245）。
+  final SrsImportController controller = read(srsImportControllerProvider);
+  final Future<SrsDbStore?> storeFuture = read(srsStoreProvider.future)
+      .then<SrsDbStore?>(
+        (SrsDbStore? value) => value,
+        onError: (Object e, StackTrace stack) {
+          ErrorLogService.instance.log('readSrsStore', e, stack);
+          return null;
+        },
+      );
+  final Future<SrsMediaStore?> mediaFuture = read(srsMediaStoreProvider.future)
+      .then<SrsMediaStore?>(
+        (SrsMediaStore? value) => value,
+        onError: (Object e, StackTrace stack) {
+          ErrorLogService.instance.log(
+            'startSrsBackgroundImport.media',
+            e,
+            stack,
+          );
+          return null;
+        },
+      );
+  final SrsDbStore? store = await storeFuture;
+  final SrsMediaStore? media = await mediaFuture;
   if (store == null || media == null) return null;
-  return read(srsImportControllerProvider).enqueue(
+  return controller.enqueue(
     store: store,
     media: media,
     file: file,

@@ -2193,6 +2193,20 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     return true;
   }
 
+  @override
+  String? sentenceForPopupLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) {
+    if (index > 0 && index < controller.entries.length) {
+      final String nested = controller.entries[index].contextSentence.trim();
+      if (nested.isNotEmpty) return nested;
+    }
+    final String base =
+        (_lastLookupCue?.text ?? _controller.currentCue?.text ?? '').trim();
+    return base.isEmpty ? null : base;
+  }
+
   /// 快捷键「复制当前台词」（_Eb0txdN4H，与视频页同口径）：正在显示的那句，句间
   /// 空隙里回落到最近查词 / 当前句。
   void _copyCurrentSubtitle() {
@@ -2431,13 +2445,14 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
                             String text,
                             Rect rect,
                             List<FushiRubySpan> rubySpans,
-                            String _,
+                            String contextSentence,
                           ) => pushNestedPopup(
                             query: text,
                             selectionRect: rect,
                             controller: _popup,
                             autoRead: true,
                             rubySpans: rubySpans,
+                            contextSentence: contextSentence,
                           ),
                       onPop: _popNestedPopupAt,
                     ),

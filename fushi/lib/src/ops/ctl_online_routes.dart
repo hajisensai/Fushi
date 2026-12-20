@@ -48,6 +48,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart' show moduleOfHomeTab;
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart'
     show startDiscoveryItemDownload;
@@ -488,14 +489,15 @@ class _OnlineCtl {
     final OnlineSourceKind kind = _kind(call);
     final OnlineSourceHost<Object?, Object?> host = await _host(kind);
     await _hostErrors(host.refreshStores);
-    return <String, Object?>{
+    final Map<String, String> errors = <String, String>{
+      for (final ExtensionStoreEntry s in host.extensionStores)
+        if (s.lastError case final String error) s.indexUrl: error,
+    };
+    return ctlWriteOutcome(<String, Object?>{
       'kind': kind.name,
       'available': host.extensionCatalog.length,
-      'errors': <String, String>{
-        for (final ExtensionStoreEntry s in host.extensionStores)
-          if (s.lastError case final String error) s.indexUrl: error,
-      },
-    };
+      'errors': errors,
+    }, failed: errors.isNotEmpty);
   }
 
   // ── 扩展 ────────────────────────────────────────────────────────────────
@@ -636,12 +638,12 @@ class _OnlineCtl {
     final ExtensionBulkReport report = await _hostErrors(
       () => host.installUpdates(only: id == null ? null : <String>{id}),
     );
-    return <String, Object?>{
+    return ctlWriteOutcome(<String, Object?>{
       'kind': kind.name,
       'installed': report.installed,
       'skipped': report.skipped,
       'failed': report.failed,
-    };
+    }, failed: report.failed.isNotEmpty);
   }
 
   Future<Object?> removeExtension(CtlCall call) async {
@@ -1862,13 +1864,13 @@ class _OnlineCtl {
       appModel: appModel,
       item: item,
     );
-    return <String, Object?>{
+    return ctlWriteOutcome(<String, Object?>{
       'id': id,
       'title': item.title,
       'started': result.started,
       if (result.started && result.summary != null) 'message': result.summary,
       if (result.failureReason != null) 'reason': result.failureReason,
-    };
+    }, failed: !result.started);
   }
 
   // ── 播放遥控 ────────────────────────────────────────────────────────────

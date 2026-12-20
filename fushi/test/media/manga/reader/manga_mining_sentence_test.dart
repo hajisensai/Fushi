@@ -14,7 +14,6 @@ void main() {
       final MangaMiningSentence cut = cutMangaMiningSentence(
         paragraph,
         tap,
-        4,
         MangaMiningSentenceScope.sentence,
       );
       expect(cut.sentence, '次は「とっつきにくい」と言った。');
@@ -25,7 +24,6 @@ void main() {
       final MangaMiningSentence cut = cutMangaMiningSentence(
         paragraph,
         tap,
-        4,
         MangaMiningSentenceScope.neighbors,
       );
       expect(cut.sentence, paragraph);
@@ -33,7 +31,6 @@ void main() {
       final MangaMiningSentence first = cutMangaMiningSentence(
         paragraph,
         0,
-        2,
         MangaMiningSentenceScope.neighbors,
       );
       expect(first.sentence, '最初の文です。次は「とっつきにくい」と言った。');
@@ -44,7 +41,6 @@ void main() {
       final MangaMiningSentence cut = cutMangaMiningSentence(
         quoted,
         quoted.indexOf('とっつき'),
-        4,
         MangaMiningSentenceScope.neighbors,
       );
       expect(cut.sentence, quoted);
@@ -52,10 +48,42 @@ void main() {
       final MangaMiningSentence own = cutMangaMiningSentence(
         quoted,
         quoted.indexOf('とっつき'),
-        4,
         MangaMiningSentenceScope.sentence,
       );
       expect(own.sentence, '彼はとっつきにくい。');
+    });
+
+    test('BUG-6262：半角 ! ? 与连用 !? 在按句模式下准确切句，不吞掉下一句', () {
+      final MangaMiningSentence en = cutMangaMiningSentence(
+        "Wait! Don't go!",
+        0,
+        MangaMiningSentenceScope.sentence,
+      );
+      expect(en.sentence, 'Wait!');
+      expect(en.offset, 0);
+
+      final MangaMiningSentence ja = cutMangaMiningSentence(
+        '待て!逃げるな!',
+        0,
+        MangaMiningSentenceScope.sentence,
+      );
+      expect(ja.sentence, '待て!');
+      expect(ja.offset, 0);
+
+      final MangaMiningSentence stacked = cutMangaMiningSentence(
+        '本当!?次',
+        0,
+        MangaMiningSentenceScope.sentence,
+      );
+      expect(stacked.sentence, '本当!?');
+      expect(stacked.offset, 0);
+
+      final MangaMiningSentence stackedNext = cutMangaMiningSentence(
+        '前の文。本当!?次',
+        '前の文。本当!?次'.indexOf('次'),
+        MangaMiningSentenceScope.neighbors,
+      );
+      expect(stackedNext.sentence, '本当!?次');
     });
 
     test('整段 / 无被点偏移：保持整句', () {
@@ -63,7 +91,6 @@ void main() {
         cutMangaMiningSentence(
           paragraph,
           tap,
-          4,
           MangaMiningSentenceScope.whole,
         ).sentence,
         paragraph,
@@ -72,7 +99,6 @@ void main() {
         cutMangaMiningSentence(
           paragraph,
           null,
-          4,
           MangaMiningSentenceScope.sentence,
         ).sentence,
         paragraph,

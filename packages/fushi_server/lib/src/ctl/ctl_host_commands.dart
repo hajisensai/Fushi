@@ -45,7 +45,8 @@ const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
         name: 'rm',
         summary: '移除视频',
         summaryEn: 'Remove a video',
-        usage: '<id>',
+        usage: '<id> --yes',
+        irreversible: true,
         build: _videoRemove,
       ),
       CtlCommandSpec(
@@ -66,7 +67,8 @@ const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
         name: 'subtitle clear',
         summary: '清除字幕',
         summaryEn: 'Clear subtitles',
-        usage: '<id> [--which primary|secondary|all] [--all-sidecars]',
+        usage: '<id> [--which primary|secondary|all] [--all-sidecars] --yes',
+        irreversible: true,
         build: _videoClear,
       ),
       CtlCommandSpec(

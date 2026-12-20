@@ -147,21 +147,25 @@ Future<SubtitleAttachResult> attachSubtitleToVideoBook({
 
 typedef ImportedVideoSubtitle = ({String? path, SubtitleCueLoadResult result});
 
-/// BUG-6069：主页、播放页、互联和网页档共用的字幕发布口。
+/// BUG-6069 / BUG-6251：主页、播放页、互联和网页档共用的字幕发布口。
 ///
-/// 受管副本的身份是「视频 + 原名」，不是「原名」：发布到
-/// `video_subtitles/<视频键>/<原名>`（[videoSubtitleDirectoryFor]），不同视频的同名字幕
-/// 天然不撞名，同一视频再导入同名字幕原位替换（解析通过后才替换，绑定失败回滚到旧内容），
-/// 受管目录不会因为反复导入而增长。
-///
-/// - 先在同卷私有目录解析快照，再发布这份快照：解析失败不动任何受管文件。
+/// 受管副本按「视频键 + 内容摘要 + 原名」寻址：发布到
+/// `video_subtitles/<视频键>/<内容摘要>/<原名>`（[videoSubtitleDirectoryFor]）。
+/// - 相同内容复用同一路径（受管目录不增长）；
+/// - 不同内容即使原名相同也各自落盘、互不覆盖（同一集的主/副字幕同名不同语言、
+///   或反复导入多个同名版本都能共存）；
+/// - 原名原样保留在路径末尾，字幕轨展示名与远控 `basename` 契约不变；
+/// - 先在同卷私有目录解析快照，再发布这份快照：解析失败不动任何受管文件；
 /// - [source] 本来就在受管目录里（生成 / 重定时 / OCR / 变体字幕先落进受管目录、
-///   互联与网页档复用已有副本）：只解析并绑定，不再发布第二份。
-/// - [replaceCurrentPath] 是这本书当前绑定的受管文件：原名相同时原位替换它（服务端重拉
-///   同一条轨；也覆盖了升级前平铺在受管目录根下的旧副本）。
+///   互联与网页档复用已有副本）：只解析并绑定，不再发布第二份；
+/// - [replaceCurrentPath] 只留给「重拉当前绑定的同一档案」（服务端重拉同一条轨）：
+///   原名相同时原位替换它（解析通过后才替换，绑定失败回滚到旧内容）。
+/// - [storageKey] 默认等于 [bookUid]；多集播放列表 / 远端分集 / 网页档传入带集身份的
+///   键（见 [videoSubtitleStorageKey]），不同集即使 `bookUid` 相同也隔离在不同子目录。
 Future<ImportedVideoSubtitle> importVideoSubtitleCopy(
   String source,
   String bookUid, {
+  String? storageKey,
   String? destDirOverride,
   String? replaceCurrentPath,
   Future<String> Function(File file)? contentReader,
@@ -182,13 +186,7 @@ Future<ImportedVideoSubtitle> importVideoSubtitleCopy(
   }
 
   final String name = p.basename(source);
-  final File target =
-      replaceCurrentPath != null &&
-          p.isWithin(p.normalize(root.path), p.normalize(replaceCurrentPath)) &&
-          p.basename(replaceCurrentPath) == name
-      ? File(replaceCurrentPath)
-      : File(p.join(videoSubtitleDirectoryFor(root.path, bookUid), name));
-  await target.parent.create(recursive: true);
+  await root.create(recursive: true);
   final Directory stage = await root.createTemp('.subtitle-');
   final File snapshot = File(p.join(stage.path, name));
   try {
@@ -200,16 +198,44 @@ Future<ImportedVideoSubtitle> importVideoSubtitleCopy(
     );
     if (loaded.isFailure) return (path: null, result: loaded);
 
-    final File? backup = await target.exists()
+    final bool inPlace =
+        replaceCurrentPath != null &&
+        p.isWithin(p.normalize(root.path), p.normalize(replaceCurrentPath)) &&
+        p.basename(replaceCurrentPath) == name;
+    final File target;
+    if (inPlace) {
+      target = File(replaceCurrentPath);
+    } else {
+      final String contentKey = sha256
+          .convert(await snapshot.readAsBytes())
+          .toString()
+          .substring(0, 16);
+      target = File(
+        p.join(
+          videoSubtitleDirectoryFor(root.path, storageKey ?? bookUid),
+          contentKey,
+          name,
+        ),
+      );
+      if (await target.exists()) {
+        await bind?.call(target.path, loaded);
+        return (path: target.path, result: loaded);
+      }
+    }
+
+    await target.parent.create(recursive: true);
+    final File? backup = inPlace && await target.exists()
         ? await target.copy(p.join(stage.path, 'previous.tmp'))
         : null;
+    bool createdNewTarget = false;
     try {
       await snapshot.rename(target.path);
+      createdNewTarget = backup == null;
       await bind?.call(target.path, loaded);
     } catch (_) {
       if (backup != null) {
         await backup.rename(target.path);
-      } else if (await target.exists()) {
+      } else if (createdNewTarget && await target.exists()) {
         await target.delete();
       }
       rethrow;
@@ -223,6 +249,11 @@ Future<ImportedVideoSubtitle> importVideoSubtitleCopy(
     }
   }
 }
+
+/// 受管字幕子目录的视频存储键：单视频 / 第 0 集直接用 [bookUid]（与既有单视频目录一致），
+/// 多集播放列表 / 远端分集带 `#<episodeIndex>`，不同集各自独立目录（BUG-6251）。
+String videoSubtitleStorageKey(String bookUid, {int episodeIndex = 0}) =>
+    episodeIndex > 0 ? '$bookUid#$episodeIndex' : bookUid;
 
 /// [bookUid] 那本视频书的受管字幕目录 `<root>/<视频键>`。视频键是 bookUid 的摘要：
 /// bookUid 里可能有路径分隔符 / 保留字符，也不该把书名原样摊在文件系统上。

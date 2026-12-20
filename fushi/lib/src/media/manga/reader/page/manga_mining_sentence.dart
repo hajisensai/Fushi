@@ -33,13 +33,13 @@ typedef MangaMiningSentence = ({String sentence, int offset});
 
 /// 把漫画整句分组文本 [groupText] 按 [scope] 截成制卡例句。
 ///
-/// [tapOffset] / [tapLength] 是被点词在 [groupText] 里的区间（UTF-16）。[tapOffset] 为
+/// [tapOffset] 是被点字在 [groupText] 里的起点（UTF-16）。句子边界只锚定在
+/// [tapOffset]（不拿前向扫描窗口长度把终结符跨过去，BUG-6262）。[tapOffset] 为
 /// null（块没有字格 / 注音块 / 旧 payload）、[scope] 为 [MangaMiningSentenceScope.whole]
 /// 时保持整句。句读表与小说阅读器、查词页同一份（`sentenceBoundsAt`）。
 MangaMiningSentence cutMangaMiningSentence(
   String groupText,
   int? tapOffset,
-  int tapLength,
   MangaMiningSentenceScope scope,
 ) {
   if (scope == MangaMiningSentenceScope.whole ||
@@ -48,11 +48,10 @@ MangaMiningSentence cutMangaMiningSentence(
       tapOffset >= groupText.length) {
     return (sentence: groupText, offset: tapOffset ?? 0);
   }
-  final int tapEnd = (tapOffset + tapLength).clamp(tapOffset, groupText.length);
   final ({int start, int end}) own = sentenceBoundsAt(
     groupText,
     tapOffset,
-    tapEnd,
+    tapOffset,
   );
   int start = own.start;
   int end = own.end;

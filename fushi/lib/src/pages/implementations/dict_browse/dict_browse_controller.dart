@@ -434,9 +434,10 @@ class DictBrowseController extends ChangeNotifier {
       _articleFailed = false;
       _pendingAnchor = null;
     }
-    final DictBrowseLocation? failed = _failedLocation;
-    if (failed != null && !usable(failed.dictionary)) {
-      _failedLocation = null;
+    final ({DictBrowseLocation location, _History history})? failed =
+        _failedOpen;
+    if (failed != null && !usable(failed.location.dictionary)) {
+      _failedOpen = null;
       _articleFailed = false;
     }
     if (_groups.any((HeadwordGroup g) => !usable(g.dictionaryName))) {
@@ -874,7 +875,7 @@ class DictBrowseController extends ChangeNotifier {
   DictBrowseArticle? _article;
   bool _articleLoading = false;
   bool _articleFailed = false;
-  DictBrowseLocation? _failedLocation;
+  ({DictBrowseLocation location, _History history})? _failedOpen;
   int _articleSerial = 0;
   final List<DictBrowseLocation> _backStack = <DictBrowseLocation>[];
 
@@ -885,11 +886,12 @@ class DictBrowseController extends ChangeNotifier {
   /// 上一次打开词条出错（阅读区给错误状态 + 重试）。
   bool get articleFailed => _articleFailed;
 
-  /// 重开出错的那一条（不压后退栈）。
+  /// 重开出错的那一条（沿用失败那次的后退栈动作，避免丢栈或漏栈）。
   Future<void> retryArticle() async {
-    final DictBrowseLocation? location = _failedLocation;
-    if (location == null) return;
-    await _open(location, history: _History.none);
+    final ({DictBrowseLocation location, _History history})? failed =
+        _failedOpen;
+    if (failed == null) return;
+    await _open(failed.location, history: failed.history);
   }
 
   /// 当前词条里待滚到的锚点（`entry://X#id`）：阅读区渲染完取走（[takePendingAnchor]）。
@@ -1001,7 +1003,7 @@ class DictBrowseController extends ChangeNotifier {
       _report('open', e, stack);
       _articleLoading = false;
       _articleFailed = true;
-      _failedLocation = location;
+      _failedOpen = (location: location, history: history);
       _notify();
       return;
     }
@@ -1024,7 +1026,7 @@ class DictBrowseController extends ChangeNotifier {
       case _History.none:
         break;
     }
-    _failedLocation = null;
+    _failedOpen = null;
     final DictBrowseArticle article = DictBrowseArticle(
       location: location,
       title: _titleOf(location),

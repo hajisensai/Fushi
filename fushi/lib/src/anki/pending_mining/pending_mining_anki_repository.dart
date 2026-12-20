@@ -296,15 +296,19 @@ class PendingMiningAnkiRepository extends DelegatingAnkiRepository {
         );
         return false;
       }
-      final MineOutcome outcome = await withMaterializedMiningContext(
+      MineOutcome outcome = await withMaterializedMiningContext(
         payload,
         (String raw, AnkiMiningContext context) =>
             chain.mineEntry(rawPayloadJson: raw, context: context),
       );
+      // BUG-6246：复习后台制卡返回的 MineResult.queued 带 landed（运行在易失的内存队列里）；
+      // 落库前删掉 SQLite 行会在写入失败或进程退出时丢卡。必须等 landed 落地后再按真实结局
+      // 决定出队还是记错；不带 landed 的 queued 表示已转入持久队列，可直接出队。
+      outcome = await _settleLanded(outcome);
       switch (outcome.result) {
         case MineResult.success:
         case MineResult.duplicate:
-        // 链上别的队列（复习的后台写入、本层的批量 / 没送到入队）已经另存了一份。
+        // 链上别的持久队列（本层的批量 / 没送到入队，无 landed）已经另存了一份。
         case MineResult.queued:
           await _store.remove(row.id);
           return true;
@@ -327,6 +331,19 @@ class PendingMiningAnkiRepository extends DelegatingAnkiRepository {
       } catch (_) {}
       return false;
     }
+  }
+
+  /// 等待带 [MineOutcome.landed] 的易失内存后台队列写完；嵌套超过上限则判失败，防止死循环。
+  static Future<MineOutcome> _settleLanded(MineOutcome outcome) async {
+    MineOutcome current = outcome;
+    int hops = 0;
+    while (current.result == MineResult.queued && current.landed != null) {
+      if (++hops > 8) {
+        return MineOutcome.failure('Background card write did not settle.');
+      }
+      current = await current.landed!;
+    }
+    return current;
   }
 
   Future<PendingFlushReport> _flushQueue({bool interactive = false}) =>
@@ -534,13 +551,14 @@ class PendingMiningAnkiRepository extends DelegatingAnkiRepository {
         await _store.markFailed(row.id, detail);
         return (_SendResult.failed, MineOutcome.failure(detail));
       }
-      final MineOutcome outcome = await withMaterializedMiningContext(
+      MineOutcome outcome = await withMaterializedMiningContext(
         payload,
         (String raw, AnkiMiningContext context) =>
             inner.mineEntry(rawPayloadJson: raw, context: context),
         // 其他设备经中转发来的卡：只认随附的媒体字节，不跟随对端给的本地路径 / URL。
         bundledMediaOnly: row.originDeviceId != null,
       );
+      outcome = await _settleLanded(outcome);
       return (await _record(row, outcome), outcome);
     } catch (e, st) {
       try {
