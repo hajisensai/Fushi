@@ -49,6 +49,11 @@ step "bootstrap (pub get, pub-cache patches, vendored binaries, packaged prebuil
 # feed the Mihon build below). Without it bootstrap fetched every group, ~150 MB of iOS /
 # Android / Windows binaries this build never opens, and on 2026-11-27 an HTTP 500 on one
 # of those (the iOS libdvdread framework) failed the Linux release build.
+# Cargo reuses compatible dependency fingerprints across the independent
+# release crates. Keep each final .so under its crate's own target directory.
+# The source volume retains fushi/build; the Anki helper uses another toolchain
+# and must not inherit this build directory.
+CARGO_BUILD_BUILD_DIR="$PWD/fushi/build/linux-native-intermediates" \
 FUSHI_VENDORED_GROUPS="${FUSHI_VENDORED_GROUPS:-mihon}" FUSHI_RELEASE_NATIVE=1 bash tool/bootstrap.sh
 bash native/fushi_fsrs/verify_raw_sql.sh native/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so absent
 

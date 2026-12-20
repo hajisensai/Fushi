@@ -1045,7 +1045,10 @@ class RegistryRulesTest(FixtureTest):
         self.assertEqual(env("fushi_b"), ["FUSHI_B_FEATURES=raw_sql"])
         self.assertEqual(env("fushi_b", "--with-id-audit-variant"), ["FUSHI_B_FEATURES=raw_sql", "FUSHI_B_ID_AUDIT_VARIANT=1"])
         # A release build sets the variable to empty instead of leaving an inherited value in place.
-        self.assertEqual(env("fushi_b", "--release"), ["FUSHI_B_FEATURES="])
+        release = ["FUSHI_B_FEATURES=", "FUSHI_B_ID_AUDIT_VARIANT="]
+        self.assertEqual(env("fushi_b", "--release"), release)
+        self.assertEqual(env("fushi_b", "--with-id-audit-variant", "--release"), release)
+        self.assertEqual(env("fushi_a", "--release"), [])
 
     def test_env_prefix_replaces_the_crate_name_in_every_variable(self) -> None:
         # A library whose variables predate the registry (fushidicts: FUSHI_DICTS_LIB) names its prefix.
@@ -1765,6 +1768,35 @@ fi
         self.assertEqual(self.builds(self.tmp), 3)
         self.assertEqual(self.check(self.tmp), "fresh")
         self.assertIn(b"kernel change", (self.tmp / "native/fushi_b/prebuilt/linux-x64/id_audit/libfushi_b.so").read_bytes())
+
+    def test_release_omits_audit_and_clears_both_test_stamps(self) -> None:
+        # A release consumes the plain library only. A following test run
+        # must not trust a previous test stamp for either output.
+        self.registry["crates"][1]["language"] = "rust"
+        self.write_registry()
+        self.write("fakebin/cargo", "#!/bin/sh\nexit 99\n")
+        (self.tmp / "fakebin/cargo").chmod(0o755)
+        self.write("native/fushi_b/b.sh", self.BUILD_SH + """
+test -z "$FUSHI_B_FEATURES" && test -z "$FUSHI_B_ID_AUDIT_VARIANT" || exit 9
+""")
+        self.commit("release fixture")
+        platform = "macos" if sys.platform == "darwin" else "linux"
+        paths = self.tool("host-local-libs", platform, "fushi_b").stdout.decode().splitlines()
+        self.assertEqual(len(paths), 2)
+        stamps = [self.tmp / (row.split("\t")[1] + ".source") for row in paths]
+        for stamp in stamps:
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.write_text("old", encoding="utf-8")
+        env = clean_env()
+        env.update(FUSHI_B_FEATURES="raw_sql", FUSHI_B_ID_AUDIT_VARIANT="1")
+        result = run([self.bash, "-c", 'export PATH="$PWD/fakebin:$PATH"; bash tool/native_libs.sh --release'],
+                     self.tmp, check=False, env=env)
+        self.assertEqual(result.returncode, 0, result.stdout.decode() + result.stderr.decode())
+        self.assertEqual(self.builds(self.tmp), 1)
+        outputs = self.tmp / "native/fushi_b/prebuilt/linux-x64"
+        self.assertTrue((outputs / "libfushi_b.so").exists())
+        self.assertFalse((outputs / "id_audit/libfushi_b.so").exists())
+        self.assertFalse(any(stamp.exists() for stamp in stamps))
 
     def test_build_failure_fails(self) -> None:
         self.write("native/fushi_a/b.sh", "#!/usr/bin/env bash\nexit 7\n")
