@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T19:29:36Z",
+ "generatedAt": "2026-12-20T19:32:13Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "297ad42af8d83631c060e006157b2625b0599ec4",
-  "seq": 38343
+  "sha": "dd2bf15fcf9016570c0b4f35a5796c61876a500a",
+  "seq": 38345
  },
  "builds": [
   {
@@ -25,7 +25,7 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
+     "state": "built",
      "url": "https://github.com/hajisensai/Fushi/actions/runs/50666860026"
     },
     "macos": {
@@ -153,7 +153,30 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "dd2bf15fcf9016570c0b4f35a5796c61876a500a",
+  "headSeq": 38345,
+  "prs": [
+   5454
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50670012918"
+   },
+   "windows": {
+    "state": "none"
+   },
+   "macos": {
+    "state": "none"
+   },
+   "ios": {
+    "state": "none"
+   }
+  }
+ },
  "prs": {
   "5445": {
    "number": 5445,
@@ -198,6 +221,15 @@
    "mergedAt": "2026-12-20T19:02:12Z",
    "additions": 65,
    "deletions": 5,
+   "labels": []
+  },
+  "5454": {
+   "number": 5454,
+   "title": "test(ci): 修复 12 个实测出现 Windows 目录占用的测试清理点",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-20T19:31:28Z",
+   "additions": 43,
+   "deletions": 35,
    "labels": []
   }
  }
