@@ -123,6 +123,21 @@ MIHON=(third_party/m_extension_server third_party/jogamp third_party/mihon_build
 GALGAME=($(crate_paths galgame_hook))
 ANKI_SYNC=($(crate_paths fushi_anki_sync))
 
+# The release job builds these plain libraries as one set. P2P has its
+# own entry. Resolve the other crates from the same registry as the build.
+PACKAGED_INPUTS=(native/crates.json tool/native_crates.py .cargo rust-toolchain.toml .github/actions/setup-fushi-rust .github/actions/setup-fushi-native .github/actions/host-test-libs)
+if [ "$platform" = windows ] || [ "$platform" = macos ]; then
+  packaged_crates="$("$py" tool/native_crates.py list --host-build "$platform")"
+  PACKAGED=()
+  for crate in $packaged_crates; do
+    if [ "$crate" = fushi_p2p ]; then continue; fi
+    paths="$(crate_paths "$crate")"
+    while IFS= read -r path; do PACKAGED+=("$path"); done <<< "$paths"
+  done
+  [ "${#PACKAGED[@]}" -gt 0 ] || { echo 'Empty desktop library set' >&2; exit 1; }
+  desktop_env="$toolchain_env rust=$P2P_RUST rustflags=${RUSTFLAGS:-} encoded=${CARGO_ENCODED_RUSTFLAGS:-} cflags=${CFLAGS:-} cxxflags=${CXXFLAGS:-} sdk=${SDKROOT:-} deployment=${MACOSX_DEPLOYMENT_TARGET:-}"
+fi
+
 names=()
 # Mihon runtime (windows / macos / flatpak): JDK and server commit are pinned inside tool/mihon
 # and third_party/mihon_build (their bytes via vendored_identity); the build runs offline from
@@ -134,6 +149,7 @@ case "$platform" in
     galgame_vendored="$(vendored_identity "${GALGAME[@]}")"
     names+=(
       "torrent=win-x64-fushi-torrent-dll-v2-$image-$(tree_hash "$toolchain_env" "${TORRENT[@]}")"
+      "packaged=windows-plain-v1-$arch-$image_os-$image-$(tree_hash "$desktop_env" "${PACKAGED_INPUTS[@]}" "${PACKAGED[@]}" tool/native_atomic.ps1)"
       "p2p=win-x64-fushi-p2p-dll-v2-rust$P2P_RUST-$image-$(tree_hash "$toolchain_env rust=$P2P_RUST" "${P2P[@]}")"
       "mihon=win-x64-mihon-runtime-v2-$(tree_hash "vendored=$mihon_vendored" "${MIHON[@]}")"
       "galgame=win-galgame-helper-dist-v2-$image-$(tree_hash "$toolchain_env vendored=$galgame_vendored" "${GALGAME[@]}")"
@@ -146,6 +162,7 @@ case "$platform" in
       # macOS ships Apple Silicon (arm64) only; Intel Macs are not supported. Release
       # dylib: the PR gate and the desktop release build the same bytes with the same
       # script, so they share one name.
+      "packaged=macos-plain-v1-$arch-$image_os-$image-$(tree_hash "$desktop_env" "${PACKAGED_INPUTS[@]}" "${PACKAGED[@]}")"
       "p2p=macos-arm64-fushi-p2p-dylib-v1-rust$P2P_RUST-$image_os-$image-$(tree_hash "$toolchain_env rust=$P2P_RUST" "${P2P[@]}")"
       # arm64 static libtorrent bridge (build_macos_dylib.sh); same sharing rule as p2p.
       # The runner's vcpkg checkout is part of the image identity.

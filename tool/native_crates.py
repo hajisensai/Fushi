@@ -417,7 +417,9 @@ def route_paths(root: Path, crates: Sequence[Crate], target: str, extra: Sequenc
     """Committed native inputs the build-multiplatform.yml job of <target> reads (see `route-paths`)."""
     if target not in ROUTE_TARGETS:
         raise RegistryError(f"route target must be one of {ROUTE_TARGETS}, got {target!r}")
-    out: List[str] = []
+    # Every target uses the registry and pinned Rust toolchain. Keep this
+    # common routing rule here, not in each job's handwritten regex.
+    out = ["native/crates.json", "tool/native_crates.py", "rust-toolchain.toml", ".github/actions/setup-fushi-rust"]
     for c in crates:
         builds = c.server if target == "server" else (target in c.platforms or target in c.build)
         if not builds:

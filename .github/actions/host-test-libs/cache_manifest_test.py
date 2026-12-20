@@ -1,0 +1,103 @@
+"""Exercise the host cache receipt with real registry paths and isolated payloads."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import cache_manifest as cache
+
+
+class HostCacheTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.stage = Path(temp.name)
+        self.env = {"ImageOS": "linux", "ImageVersion": "1", "RUNNER_ARCH": "X64"}
+        self.prefix, self.entries = cache.plan(cache.ROOT, "linux", "1.0.0", self.env)
+        self.pair = next(n for n, v in self.entries.items() if len(v["paths"]) == 2)
+        self.others = set(self.entries) - {self.pair}
+        self.assertTrue(self.others)
+        for name, entry in self.entries.items():
+            for path in entry["paths"]:
+                lib = self.stage / path
+                lib.parent.mkdir(parents=True, exist_ok=True)
+                lib.write_bytes(path.encode())
+        cache.record(self.stage, self.entries)
+
+    def matched(self):
+        return set(cache.hits(self.stage, self.entries))
+
+    def test_complete_and_server(self):
+        self.assertEqual(self.matched(), set(self.entries))
+        subset = {k: v for k, v in self.entries.items() if v["server"]}
+        self.assertTrue(subset)
+        self.assertEqual(set(cache.hits(self.stage, subset)), set(subset))
+
+    def test_only_skip_setup_for_whole_languages(self):
+        rust = [name for name, e in self.entries.items() if e["language"] == "rust"]
+        cpp = [name for name, e in self.entries.items() if e["language"] == "cpp"]
+        self.assertTrue(rust and cpp)
+        self.assertEqual(cache.ready_languages(self.entries, []), [])
+        self.assertEqual(cache.ready_languages(self.entries, rust), ["rust"])
+        self.assertEqual(cache.ready_languages(self.entries, cpp), ["cpp"])
+        self.assertEqual(cache.ready_languages(self.entries, self.others), ["cpp"])
+
+    def test_other_source_key_invalidates_both_variants(self):
+        self.entries[self.pair]["key"] = "unrelated"
+        self.assertEqual(self.matched(), self.others)
+
+    def test_missing_empty_or_corrupted_variant(self):
+        for path in self.entries[self.pair]["paths"]:
+            lib = self.stage / path
+            lib.unlink()
+            self.assertEqual(self.matched(), self.others)
+            for payload in (b"", b"corrupt"):
+                lib.write_bytes(payload)
+                self.assertEqual(self.matched(), self.others)
+            lib.write_bytes(path.encode())
+
+    def test_legacy_or_bad_receipt_is_a_miss(self):
+        receipt = self.stage / cache.RECEIPT
+        receipt.unlink()
+        self.assertFalse(self.matched())
+        for value in ("[]", "null", "{", "{}", json.dumps({self.pair: 7})):
+            receipt.write_text(value, encoding="utf8")
+            self.assertFalse(self.matched())
+
+    def test_symlink_never_counts_as_verified(self):
+        with patch.object(Path, "is_symlink", return_value=True):
+            self.assertFalse(self.matched())
+            with self.assertRaises(ValueError):
+                cache.record(self.stage, self.entries)
+
+    def test_change_to_shared_source_invalidates_all_dependents(self):
+        original = cache.registry.tree_key
+        shared = "native/fushi_ffi_core"
+
+        def changed(root, paths, strict):
+            if shared in paths:
+                return "modified"
+            return original(root, paths, strict)
+
+        crates = cache.registry.load(cache.ROOT)
+        expected = {c.name for c, _, _ in cache.registry.host_test_libs(crates, "linux", False)
+                    if shared in cache.registry.source_paths(cache.ROOT, crates, c)}
+        self.assertGreater(len(expected), 1)
+        with patch.object(cache.registry, "tree_key", changed):
+            prefix, current = cache.plan(cache.ROOT, "linux", "1.0.0", self.env)
+        self.assertEqual(prefix, self.prefix)
+        self.assertEqual(set(cache.hits(self.stage, current)), set(current) - expected)
+
+    def test_toolchain_or_image_change_invalidates_every_library(self):
+        for pin, env in [("1.1.0", self.env), ("1.0.0", dict(self.env, ImageVersion="2")),
+                         ("1.0.0", dict(self.env, RUSTFLAGS="-C opt-level=2"))]:
+            prefix, current = cache.plan(cache.ROOT, "linux", pin, env)
+            self.assertNotEqual(prefix, self.prefix)
+            self.assertFalse(cache.hits(self.stage, current))
+        with self.assertRaises(ValueError):
+            cache.plan(cache.ROOT, "linux", "1.0.0", {})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -72,7 +72,18 @@ void main() {
       <String, Map<String, List<String>>>{};
   Map<String, List<String>> inputsFor(String platform) => inputs.putIfAbsent(
     platform,
-    () => _namesInputsByKey(script, platform, arrays),
+    () => _namesInputsByKey(script, platform, {
+      ...arrays,
+      if (platform == 'windows' || platform == 'macos')
+        'PACKAGED': [
+          for (final crate in nativeCrates(_repo, [
+            'list',
+            '--host-build',
+            platform,
+          ]))
+            if (crate != 'fushi_p2p') ...nativeCrates(_repo, ['paths', crate]),
+        ],
+    }),
   );
   Iterable<String> allInputs(String platform) =>
       inputsFor(platform).values.expand((List<String> paths) => paths);
@@ -566,6 +577,12 @@ void main() {
       // 原生库登记表与它的读取实现：每个平台 job 的随包清单 / 缺库语义 / 持久库件名都从它派生。
       'native/crates.json': all,
       'tool/native_crates.py': all,
+      'tool/native_atomic.ps1': <String>{'windows'},
+      '.github/actions/host-test-libs/verify_abi.py': <String>{
+        'windows',
+        'macos',
+      },
+      '.cargo/config.toml': <String>{'windows', 'macos'},
       // Windows runner 的 CMake 读登记表的实现（Linux app 不在 CI 构建）。
       'native/fushi_native_libs.cmake': <String>{'windows'},
       // strings.g.dart 不入库：三个 app job 编译前跑 gen-i18n action → fushi/tool/gen_i18n.dart，
@@ -585,6 +602,87 @@ void main() {
               '实际 ${routed(c.key).toList()..sort()}',
     ];
     expect(wrong, isEmpty, reason: wrong.join('\n'));
+  });
+
+  test('desktop PRs consume only a complete set of release libraries', () {
+    const action = './.github/actions/setup-fushi-native';
+    final YamlMap build = actionDirectSteps(
+      action,
+      null,
+    ).namedStep('Build and verify the packaged libraries');
+    final String body = build['run'] as String;
+    expect(build['env']['PACKAGED_HIT'], r'${{ inputs.packaged-hit }}');
+    expect(
+      body,
+      contains(
+        r'if [ "$BUILD_MODE" = pr ] && [ "$PACKAGED_HIT" = true ]; then',
+      ),
+    );
+    expect(
+      body,
+      contains(r'if [ "$reuse" = true ] && [ "$crate" != fushi_p2p ]; then'),
+    );
+    expect(
+      body,
+      contains(
+        r'if [ "$BUILD_MODE" = release ] && [ "$PACKAGED_HIT" != true ]',
+      ),
+    );
+    expect(body, contains(r'cp "$store/$plain" "$plain"'));
+    expect(body, contains(r'cp "$plain" "$store/$plain"'));
+    expect(body, contains(r'host-test-checks "$PLATFORM"'));
+    expect(body, contains(r'bash "$verify" "$plain" absent'));
+    expect(body, contains(r'verify_abi.py "$PLATFORM" --packaged'));
+    expect(script, contains(r'list --host-build "$platform"'));
+    expect(script, contains(r'paths="$(crate_paths "$crate")"'));
+    for (final platform in ['windows', 'macos']) {
+      final paths = inputsFor(platform)['packaged']!;
+      expect(
+        paths,
+        containsAll([
+          'native/crates.json',
+          'tool/native_crates.py',
+          'rust-toolchain.toml',
+          '.cargo',
+          '.github/actions/setup-fushi-native',
+        ]),
+      );
+      expect(paths, isNot(contains('native/fushi_p2p')));
+      for (final crate in nativeCrates(_repo, [
+        'list',
+        '--host-build',
+        platform,
+      ])) {
+        if (crate != 'fushi_p2p') {
+          expect(paths, containsAll(nativeCrates(_repo, ['paths', crate])));
+        }
+      }
+      for (final flow in [file, 'release-desktop.yml']) {
+        final steps = workflowDirectSteps(flow, platform);
+        final use = steps.singleWhere((s) => s['uses'] == action);
+        final store = steps.singleWhere((s) => s['id'] == 'packaged_store');
+        expect(steps.indexOf(store), lessThan(steps.indexOf(use)));
+        expect(
+          use['with']['packaged-hit'],
+          r'${{ steps.packaged_store.outputs.hit }}',
+        );
+        expect(
+          store['with']['name'],
+          r'${{ steps.native_store.outputs.packaged }}',
+        );
+        final saves = steps.where(
+          (s) =>
+              s['with']?['mode'] == 'save' &&
+              s['with']?['name'] == store['with']['name'],
+        );
+        if (flow == file) {
+          expect(saves, isEmpty);
+        } else {
+          expect(saves.single['if'], contains("github.event_name == 'push'"));
+          expect(saves.single['with']['path'], store['with']['path']);
+        }
+      }
+    }
   });
 
   test('fast linking is scoped to disposable desktop libraries only', () {
@@ -835,7 +933,7 @@ void main() {
             ...nativeCrates(_repo, <String>['route-paths', d.$1]),
             ...allInputs(d.$2),
           ])
-            '$input/x.rs',
+            File(path.join(_repo, input)).existsSync() ? input : '$input/x.rs',
         ],
       ])
         if (routed(p).isNotEmpty && !githubPathFilterMatches(filter, p)) p,

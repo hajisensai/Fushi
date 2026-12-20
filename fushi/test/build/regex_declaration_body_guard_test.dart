@@ -491,6 +491,29 @@ void main() {
     );
   });
 
+  test('跨文件查名跳过较长的名字后仍能找到整词，指令内的分号不截断导入', () async {
+    const String helper = r"""
+List<String> scan$token(String t) => <String>[
+  for (final m in RegExp(r'(\w+):').allMatches(t)) m[1]!,
+];
+""";
+    for (final String file in <String>['h.dart', 'h;extra.dart']) {
+      final String path = 'test/helpers/$file';
+      Future<List<RegexCapture>> scan(
+        String input,
+      ) => dartSourceRegexCapturesIn(<String, String>{
+        path: helper,
+        'test/a_test.dart':
+            "import 'dart:io';\nimport 'helpers/$file' as h;\n"
+            r'// xscan$token scan$token_ scan$token$more'
+            '\n'
+            'void main() { h.scan\$token(File("$input").readAsStringSync()); }\n',
+      }, path);
+      expect(await scan('pubspec.yaml'), isEmpty, reason: file);
+      expect(await scan('lib/example.dart'), hasLength(1), reason: file);
+    }
+  });
+
   test('判据自检：外部调用点判不了来源的一律算 Dart（fail-closed）', () async {
     // 被扫 helper 的入口 `f` 在 a_test 只被喂了 YAML；每个场景再加一个文件，判不了来源
     // 或确实喂 Dart 的都要让它算上。

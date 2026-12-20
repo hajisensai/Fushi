@@ -125,10 +125,9 @@ runs:
         # Consumers within this run use the workflow artifact as before.
         if [ -z "$FROM_ARTIFACT" ] && [ -n "${ImageOS:-}" ] && [ -n "${ImageVersion:-}" ] && [ -n "${RUNNER_ARCH:-}" ]; then
           source .github/actions/setup-fushi-rust/pins.sh
-          key="$(bash .github/actions/host-test-libs/cache-key.sh "$py" "$platform" "$P2P_RUST")"
-          echo "cache_key=$key" >> "$GITHUB_OUTPUT"
+          "$py" .github/actions/host-test-libs/cache_manifest.py plan "$platform" "$P2P_RUST" >> "$GITHUB_OUTPUT"
         fi
-    - name: Restore exact host test build
+    - name: Restore host test library candidates
       id: cached
       if: ${{ success() && inputs.from-artifact == '' && steps.plan.outputs.cache_key != '' }}
       uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -137,38 +136,21 @@ runs:
       with:
         path: ${{ runner.temp }}/host-test-libs-upload
         key: ${{ steps.plan.outputs.cache_key }}
+        # The plan job cannot compile misses. Do not download a partial
+        # candidate there and then download it again in the producer.
+        restore-keys: ${{ inputs.restore-only != 'true' && steps.plan.outputs.cache_prefix || '' }}
     - name: Resolve host library cache completeness
       id: restored
-      if: ${{ success() && steps.cached.outputs.cache-hit == 'true' }}
+      if: ${{ success() && steps.cached.outcome == 'success' }}
       shell: bash
       env:
         FUSHI_CI_EFFECT: none
         PY: ${{ steps.plan.outputs.py }}
-        PLATFORM: ${{ steps.plan.outputs.platform }}
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
-        EXACT: ${{ steps.cached.outputs.cache-hit }}
       run: |
         set -euo pipefail
-        if [ "$EXACT" = true ]; then
-          # A server can load a subset of the full cache. No partial reuse:
-          # every file needed by this job must exist before skipping setup.
-          # shellcheck disable=SC2086
-          libs="$("$PY" tool/native_crates.py host-test-libs "$PLATFORM" $SERVER_FLAG)"
-          complete=true
-          while IFS=$'\t' read -r crate script plain loaded; do
-            for lib in "$plain" "$loaded"; do
-              file="$RUNNER_TEMP/host-test-libs-upload/$lib"
-              if [ ! -s "$file" ] || [ -L "$file" ]; then
-                echo "::warning::Incomplete host cache for $crate, rebuilding"
-                complete=false
-              fi
-            done
-          done <<< "$libs"
-          if [ "$complete" = true ]; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-        fi
+        # shellcheck disable=SC2086
+        "$PY" .github/actions/host-test-libs/cache_manifest.py restore $SERVER_FLAG >> "$GITHUB_OUTPUT"
     - name: Install pinned Rust toolchain on a cache miss
       id: rust
       if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.restored.outputs.ready != 'true' }}
@@ -178,7 +160,7 @@ runs:
       with:
         targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
     - name: Install the C++ toolchain (non-Rust host test libraries, Linux)
-      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.restored.outputs.ready != 'true' && steps.plan.outputs.cpp != '' && runner.os == 'Linux' }}
+      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.restored.outputs.ready != 'true' && steps.restored.outputs.cpp_ready != 'true' && steps.plan.outputs.cpp != '' && runner.os == 'Linux' }}
       env:
         FUSHI_CI_EFFECT: none
       shell: bash
@@ -187,7 +169,7 @@ runs:
         sudo apt-get update
         sudo apt-get install -y ninja-build cmake gcc-14 g++-14 libstdc++-14-dev
     - name: Cache Rust build (host test libraries)
-      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.restored.outputs.ready != 'true' && inputs.rust-cache == 'true' }}
+      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.restored.outputs.ready != 'true' && steps.restored.outputs.rust_ready != 'true' && inputs.rust-cache == 'true' }}
       env:
         FUSHI_CI_EFFECT: none
       uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -204,6 +186,7 @@ runs:
         PLATFORM: ${{ steps.plan.outputs.platform }}
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
         RESTORED: ${{ steps.restored.outputs.ready }}
+        VERIFIED_CRATES: ${{ steps.restored.outputs.crates }}
         # Step env, not GITHUB_ENV: an exported RUSTUP_TOOLCHAIN would override other crates'
         # rust-toolchain.toml in later steps of the same job.
         RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.toolchain }}
@@ -221,7 +204,7 @@ runs:
         while IFS=$'\t' read -r crate script plain loaded <&3; do
           # NAME=VALUE per line (no whitespace in values); empty when the crate has no test build settings.
           build_env="$("$PY" tool/native_crates.py build-env "$crate" --with-id-audit-variant)"
-          if [ "$RESTORED" = true ]; then
+          if [ "$RESTORED" = true ] || [[ " $VERIFIED_CRATES " == *" $crate "* ]]; then
             for lib in "$plain" "$loaded"; do
               mkdir -p "$(dirname "$lib")"
               cp "$RUNNER_TEMP/host-test-libs-upload/$lib" "$lib"
@@ -338,3 +321,10 @@ runs:
         # shellcheck disable=SC2086
         env_lines="$("$PY" tool/native_crates.py host-test-env "$PLATFORM" $SERVER_FLAG --root "$GITHUB_WORKSPACE")"
         printf '%s\n' "$env_lines" | tee -a "$GITHUB_ENV"
+    - name: Record verified host library pairs for the develop cache
+      if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.server != 'true' && steps.stage.outputs.cache_key != '' && steps.verify.outcome == 'success' }}
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+        PY: ${{ steps.plan.outputs.py }}
+      run: '"$PY" .github/actions/host-test-libs/cache_manifest.py record'

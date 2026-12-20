@@ -214,13 +214,13 @@ void main() {
   });
 
   test(
-    'host test binaries are read by exact key and only develop populates the cache',
+    'only verified host library pairs are reused and only develop populates the cache',
     () {
       final String action = File(
         '../.github/actions/host-test-libs/action.yml',
       ).readAsStringSync();
       final String key = File(
-        '../.github/actions/host-test-libs/cache-key.sh',
+        '../.github/actions/host-test-libs/cache_manifest.py',
       ).readAsStringSync();
       final List<YamlMap> steps = actionDirectSteps(
         './.github/actions/host-test-libs',
@@ -266,26 +266,48 @@ void main() {
         lessThan(steps.indexOf(step('rust'))),
       );
       expect(action, contains('actions/cache/restore@'));
-      expect(action, isNot(contains('restore-keys:')));
+      expect(
+        step('cached')['with']['restore-keys'],
+        r"${{ inputs.restore-only != 'true' && steps.plan.outputs.cache_prefix || '' }}",
+      );
       expect(action, isNot(contains('actions/cache/save@')));
       expect(action, contains('steps.cached.outputs.cache-hit'));
-      expect(action, contains(r'if [ ! -s "$file" ] || [ -L "$file" ]; then'));
-      expect(action, contains(r'if [ "$RESTORED" = true ]; then'));
+      expect(step('restored')['run'], contains('cache_manifest.py restore'));
       expect(
-        action.indexOf(r'if [ "$RESTORED" = true ]; then'),
+        step('build')['env']['VERIFIED_CRATES'],
+        r'${{ steps.restored.outputs.crates }}',
+      );
+      expect(
+        step('build')['run'],
+        contains(
+          r'if [ "$RESTORED" = true ] || [[ " $VERIFIED_CRATES " == *" $crate "* ]]; then',
+        ),
+      );
+      expect(
+        action.indexOf(r'if [ "$RESTORED" = true ]'),
         lessThan(action.indexOf(r'verify_abi.sh" "$plain" nm')),
       );
+      final YamlMap record = steps.singleWhere(
+        (s) => s['run'].toString().contains('cache_manifest.py record'),
+      );
+      expect(steps.indexOf(record), greaterThan(steps.indexOf(step('verify'))));
+      expect(steps.indexOf(record), greaterThan(steps.indexOf(step('upload'))));
+      expect(record['if'], contains("github.ref == 'refs/heads/develop'"));
+      expect(record['if'], contains("steps.verify.outcome == 'success'"));
       for (final String input in <String>[
-        'host-test-libs',
-        'native_crates.py paths',
-        'native_crates.py tree-key',
+        'registry.host_test_libs',
+        'registry.crate_key',
+        'registry.tree_key',
         'native/crates.json',
         '.github/actions/host-test-libs',
         'ImageOS',
         'ImageVersion',
         'RUNNER_ARCH',
-        r'$pin',
+        'pin',
         'RUSTFLAGS',
+        'lib.is_symlink()',
+        'saved.get("key") != entry["key"]',
+        'checksums(directory, entry["paths"])',
       ]) {
         expect(key, contains(input), reason: input);
       }

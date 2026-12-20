@@ -2079,6 +2079,74 @@ void main() {
       },
     );
 
+    // Replay the observed 16 GB worker, then one with too little
+    // headroom even for an ordinary batch. Only the former may regroup.
+    for (final int available in <int>[10756, 5000]) {
+      test(
+        'a heavy singleton refusal limits ordinary suites by room ($available MB)',
+        () async {
+          final _FakeRemote r = _FakeRemote('r1', slots: 1)
+            ..memTotalMb = 16384
+            ..shortOnce = (
+              needMb: 9216,
+              availMb: available,
+              heldMb: 0,
+              floorMb: 2048,
+            );
+          final _GreedyPolicy single = _GreedyPolicy();
+          final SchedDaemon d = await startDaemon(
+            place: (w, {extras = const SchedWorldExtras()}) => r.runCount < 2
+                ? single.call(w, extras: extras)
+                : schedPlace(w, extras: extras),
+            remotes: <SchedRemote>[r],
+            busyBackoff: const Duration(milliseconds: 100),
+          );
+          final SchedClient c = await connect();
+          await _until(() => d.debugWorld().nodes.last.healthy);
+          final List<SchedJobEvent> events = collect(
+            c.submit(
+              jobReq(
+                9,
+                localAllowed: false,
+                bookMb: 4096,
+                capMb: 12288,
+                unitList: [
+                  for (int i = 0; i < 9; i++)
+                    SchedUnit(
+                      id: i,
+                      path: 'test/w${i}_test.dart',
+                      weightMs: i == 0 ? 100000 : 1000,
+                      memHeavy: i == 0,
+                    ),
+                ],
+              ),
+            ),
+          );
+          await _until(() => r.running.isNotEmpty);
+          expect(r.batchSizes, [1, 1]);
+          expect(r.memoryAsked.first!.needMb, 9216);
+          expect(r.memoryAsked.last!.needMb, 9216);
+          r.finish(0, exitCode: 0);
+          await _until(() => r.running.isNotEmpty);
+          if (available == 10756) {
+            expect(r.batchSizes.last, greaterThan(1));
+            expect(
+              r.memoryAsked.last!.needMb,
+              lessThanOrEqualTo(available - 2048),
+            );
+          } else {
+            expect(r.batchSizes.last, 1);
+          }
+          while (events.whereType<SchedJobDone>().isEmpty) {
+            if (r.running.isNotEmpty) r.finish(0, exitCode: 0);
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+          expect(r.batchSizes.skip(1).fold<int>(0, (a, b) => a + b), 9);
+          if (available == 5000) expect(r.batchSizes, everyElement(1));
+        },
+      );
+    }
+
     test('a memory refusal rests the node for the job refused, not for '
         'another job: its batch goes there at once (BUG-5969)', () async {
       final _FakeRemote r1 = _FakeRemote('r1', slots: 2)

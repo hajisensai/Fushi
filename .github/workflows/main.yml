@@ -370,6 +370,26 @@ jobs:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       id: checkout
       with:
+        # Reader guards enumerate Git sources and resolve constants across
+        # every package. Keep entire scan roots, including future packages.
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          /.gitignore
+          /test/js/
+          /tools/browser-extension/
+          /tool/reader_pitch_headless/
+          /fushi/.gitignore
+          /fushi/assets/
+          /fushi/i18n_src/
+          /fushi/integration_test/
+          /fushi/lib/
+          /fushi/test/pages/
+          /fushi/test_driver/
+          /fushi/tool/
+          /packages/*/pubspec.yaml
+          /packages/*/lib/
+          /third_party/*/pubspec.yaml
+          /third_party/*/lib/
         persist-credentials: false
 
     # 扩展真源 tools/browser-extension 与随包镜像 fushi/assets/browser_extension 必须字节

@@ -310,6 +310,42 @@ void main() {
     );
     expect(node.needs, isEmpty);
     expect(node.sequence.first.inputs['persist-credentials'], 'false');
+    // 稀疏检出漏了整棵树时，按目录枚举的守卫会静默少查一组文件。
+    // 对照实际 YAML，跨包查询必须同时读 pubspec 与 lib，不能只列当前包名。
+    final YamlMap checkout =
+        workflowDirectSteps('main.yml', node.id).first['with'] as YamlMap;
+    expect(checkout['sparse-checkout-cone-mode'], isFalse);
+    final List<String> roots = const LineSplitter().convert(
+      checkout['sparse-checkout'] as String,
+    );
+    expect(
+      roots,
+      containsAll(<String>[
+        '/.gitignore',
+        '/fushi/.gitignore',
+        '/test/js/',
+        '/tools/browser-extension/',
+        '/tool/reader_pitch_headless/',
+        for (final String dir in [
+          'assets',
+          'i18n_src',
+          'integration_test',
+          'lib',
+          'test/pages',
+          'test_driver',
+          'tool',
+        ])
+          '/fushi/$dir/',
+        for (final String group in ['packages', 'third_party']) ...[
+          '/$group/*/pubspec.yaml',
+          '/$group/*/lib/',
+        ],
+      ]),
+    );
+    expect(
+      roots.where((String root) => root.trimLeft().startsWith('!')),
+      isEmpty,
+    );
     final CiStep tests = stepOf(node.id, js);
     expect(tests.selection, isNull);
     expect(tests.script.join('\n'), contains('npm test'));

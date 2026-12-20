@@ -140,6 +140,9 @@ class RealRegistryTest(unittest.TestCase):
         for target in native_crates.ROUTE_TARGETS:
             listed = native_crates.route_paths(ROOT, crates, target)
             regex = re.compile(native_crates.route_regex(listed))
+            for shared in ("native/crates.json", "tool/native_crates.py", "rust-toolchain.toml",
+                           ".github/actions/setup-fushi-rust/pins.sh"):
+                self.assertRegex(shared, regex, target)
             built = [
                 c
                 for c in crates

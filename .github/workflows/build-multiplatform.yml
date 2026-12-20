@@ -37,6 +37,8 @@ on:
       # 原生库登记表（native/crates.json，已在 native/** 里）的读取实现：四个平台 job 的随包 /
       # 缺库语义（CMake、Xcode 构建阶段）与持久库件名（names.sh）都经它读登记表。
       - 'tool/native_crates.py'
+      - 'tool/native_atomic.ps1'
+      - '.cargo/**'
       - 'tool/vendored_binaries.json'
       - 'tool/vendored_binaries.py'
       - '.github/actions/fetch-vendored-binaries/**'
@@ -56,6 +58,7 @@ on:
       - '.github/actions/setup-fushi-flutter/**'
       - '.github/actions/setup-fushi-rust/**'
       - '.github/actions/setup-fushi-native/**'
+      - '.github/actions/host-test-libs/**'
       - 'rust-toolchain.toml'
       - '.github/actions/setup-fushi-anki-sync/**'
       - '.github/actions/provide-baked-secrets/**'
@@ -195,7 +198,7 @@ jobs:
           echo "event=$EVENT all=$all changed files: $(wc -l < "$files")"
           cat "$files"
 
-          app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|native/crates\.json$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|fushi/tool/i18n_source\.dart$|fushi/tool/patched_pub\.dart$|rust-toolchain\.toml$|fushi/\.fvmrc$|\.github/actions/(setup-fushi-flutter|setup-fushi-rust)/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/)'
+          app_common='^(pubspec\.(yaml|lock)$|ci/|third_party/[^/]+/pubspec\.yaml$|tool/vendored_binaries\.(json|py)$|fushi/tool/gen_i18n\.dart$|fushi/tool/i18n_source\.dart$|fushi/tool/patched_pub\.dart$|fushi/\.fvmrc$|\.github/actions/setup-fushi-flutter/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(fetch-vendored-binaries|provide-baked-secrets|gen-i18n|native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/)'
           # All four jobs call ci/apply-patches.sh, even when the smoke runner
           # no longer imports the SDK builder directly.
           sdk_inputs='^fushi/tool/(flutter_sdk_store|test_flow/(flutter_sdk_paths|sha256_hex))\.dart$'
@@ -203,8 +206,8 @@ jobs:
           # entry points (multiplatform_pr_gating_guard_test). A change to a
           # PR selection tool alone must not rebuild both desktop applications.
           smoke='^fushi/(integration_test/(app_smoke_test|test_helpers|support/(existing_install_prefs|test_app_launcher)|helpers/(focus_driver|generate_test_epub|generate_test_image))|test_driver/integration_test|test/helpers/glass_unwrap|tool/(comprehensive_test_runner|generate_test_fixtures|test_flow/(bounded_log|comprehensive_test_(executor|matrix|reporter)|dist_plan|flutter_sdk_executables|heavy_(budget|exit_codes|history|job|worktree_key)|host_native_libs|step_processes(_windows)?|test_entry|test_fixture_generator)))\.dart$'
-          windows_only='^(\.github/workflows/_build-windows\.yml$|\.github/actions/((build-libtorrent|build-mihon)-windows|build-galgame-helper|setup-fushi-native)/|fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/)|native/fushi_native_libs\.cmake$|tools/(build_magpie_slim|bundle_7za)\.ps1$)'
-          macos_only='^(\.github/workflows/_build-macos\.yml$|\.github/actions/((build-libtorrent|build-mihon)-macos|setup-fushi-native)/|fushi/(macos|apple)/|packages/[^/]+/(macos|darwin)/|\.github/scripts/verify_torrent_abi\.sh$|third_party/([^/]+/(macos|darwin)/|[^/]*macos[^/]*/))'
+          windows_only='^(\.github/workflows/_build-windows\.yml$|\.github/actions/((build-libtorrent|build-mihon)-windows|build-galgame-helper)/|fushi/windows/|packages/(flutter_inappwebview_windows|gamepads_windows)/|packages/[^/]+/windows/|third_party/([^/]+/windows/|[^/]*windows[^/]*/|libplacebo-win/)|native/fushi_native_libs\.cmake$|tools/(build_magpie_slim|bundle_7za)\.ps1$)'
+          macos_only='^(\.github/workflows/_build-macos\.yml$|\.github/actions/((build-libtorrent|build-mihon)-macos)/|fushi/(macos|apple)/|packages/[^/]+/(macos|darwin)/|\.github/scripts/verify_torrent_abi\.sh$|third_party/([^/]+/(macos|darwin)/|[^/]*macos[^/]*/))'
           ios_only='^(\.github/workflows/_build-ios\.yml$|fushi/(ios|apple)/|packages/[^/]+/(ios|darwin)/|third_party/([^/]+/(ios|darwin)/|[^/]*ios[^/]*/|universal_detector2_pod/))'
           # 服务端二进制由哪些 Dart 包构建，从 fushi_server 的传递依赖派生，不手抄清单（手抄的漏过
           # fushi_ffi_view / fushi_music 等）；原生库输入由下面的 native_route 推。整轮时不需要。
@@ -212,7 +215,7 @@ jobs:
           if [ "$all" != true ]; then
             server_deps="$(python3 .github/scripts/server_path_filter.py .)"
           fi
-          server_only='^(\.github/actions/jammy-gcc14/|pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|\.github/scripts/server_path_filter\.py$|native/crates\.json$|tool/native_crates\.py$|fushi/assets/transforms/|rust-toolchain\.toml$|fushi/\.fvmrc$|\.github/actions/(setup-fushi-flutter|setup-fushi-rust)/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
+          server_only='^(\.github/actions/jammy-gcc14/|pubspec\.(yaml|lock)$|ci/|fushi/tool/patched_pub\.dart$|'"$server_deps"'|\.github/scripts/server_path_filter\.py$|fushi/assets/transforms/|fushi/\.fvmrc$|\.github/actions/setup-fushi-flutter/|\.github/workflows/build-multiplatform\.yml$|\.github/actions/(native-artifact-store|ensure-unzip|native-store-names|pdfium-hook-cache)/|\.github/scripts/verify_torrent_abi\.sh$|\.github/scripts/check_glibc_baseline\.sh$|\.github/scripts/fetch_onnxruntime_nuget\.py$)'
 
           # 改到的测试文件里有 Windows 专属的（文件头 `@TestOn(...windows...)`）也开 Windows
           # job：它们只在那里的 run_windows_only_tests.sh 执行（BUG-5651 返修）。判据看文件
