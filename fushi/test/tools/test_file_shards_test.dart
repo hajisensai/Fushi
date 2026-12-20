@@ -166,14 +166,20 @@ void main() {
         contains('test/goldens/fushi_icon_button_golden_test.dart'),
       );
       final Set<String> onDisk = all0.difference(excluded);
-      final List<String> all = <String>[
-        for (final List<String> shard in partition.shards) ...shard,
-      ];
-      for (final List<String> shard in partition.shards) {
-        expect(shard, isNotEmpty);
+      // Reuse the same source scan for the baseline, release and PR sizes.
+      for (final int count in <int>[4, 6, 9]) {
+        final List<List<String>> shards = count == partition.shards.length
+            ? partition.shards
+            : partitionTestFiles(partition.weights, count);
+        expect(shards, hasLength(count));
+        final List<String> all = <String>[];
+        for (final List<String> shard in shards) {
+          expect(shard, isNotEmpty);
+          all.addAll(shard);
+        }
+        expect(all.length, onDisk.length);
+        expect(all.toSet(), onDisk);
       }
-      expect(all.length, onDisk.length);
-      expect(all.toSet(), onDisk);
     });
   });
 }

@@ -206,6 +206,9 @@ jobs:
         # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
         persist-credentials: false
         fetch-depth: 0
+        # Push builds need commit ancestry only. Formal main sync uses this
+        # checkout as a complete object store for git clone --reference.
+        filter: ${{ github.event_name == 'push' && 'blob:none' || '' }}
 
     # 把 build job 的通道解析结果还原成 steps.channel.outputs.*（不在这里重新解析：
     # 同一份结果只算一次，publish 与 build 不可能对版本串 / tag / 开关各执一词）。
@@ -690,7 +693,7 @@ jobs:
     # 这里跟 build 对齐；真正的出路是给 tool/flutter_test_failures.dart 加
     # --shard-index/--shard-total 再上 matrix 并行（TODO），不是继续抬上限。
     # 2026-09-30：已按文件分片（--file-shard，原理见 main.yml 的 unit-tests 注释）。
-    # 矩阵 5 份：4 片主应用单测 + checks（analyze + 包测试），各自独立 runner 并行；
+    # 矩阵 7 份：6 片主应用单测 + checks（analyze + 包测试），各自独立 runner 并行；
     # 分片数改 matrix 和 --file-shard 分母两处。
     # 分片按实测 suite 耗时均衡（表由 suite-timings-pick 选定、各片同一份），Rust 测试库由
     # host-test-libs 只编一次；faster-testing 的参数见 main.yml 的 unit-tests 步骤注释。
@@ -698,7 +701,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ['0', '1', '2', '3', checks]
+        part: ['0', '1', '2', '3', '4', '5', checks]
     name: tests (${{ matrix.part }})
     needs: [host-test-libs, suite-timings-pick]
     # 只有 checks 分片会上传设置项目录；别的分片这个值是空串，runner 不设空输出
@@ -850,13 +853,13 @@ jobs:
         FUSHI_SETTINGS_CATALOG_DIR: ${{ runner.temp }}/settings-catalog
       # 经失败过滤包装器跑（零执行不算绿）；单独的输出目录，不与分片的事件日志混。
       run: dart run tool/flutter_test_failures.dart --output-dir=../.codex-test/settings-catalog test/settings/settings_catalog_export_test.dart
-    - name: Run unit tests (main app, file shard ${{ matrix.part }}/4)
+    - name: Run unit tests (main app, file shard ${{ matrix.part }}/6)
       if: ${{ !cancelled() && matrix.part != 'checks' && steps.i18n.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.timings.outcome == 'success' }}
       env:
         FUSHI_CI_EFFECT: none
       working-directory: fushi
       # faster-testing 的参数与原因见 main.yml 同名步骤。
-      run: dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.part }}/4 --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400 --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
+      run: dart run tool/flutter_test_failures.dart --file-shard=${{ matrix.part }}/6 --exclude-tags golden --experimental-faster-testing --concurrency=1 --max-suites-per-run=400 --suite-timings="$RUNNER_TEMP/suite-timings/suite_timings.json"
 
     # 逐 suite 耗时：下面的 suite-timings job 把它们并进耗时表（tool/update_suite_timings.dart）。
     - name: Upload test event log
