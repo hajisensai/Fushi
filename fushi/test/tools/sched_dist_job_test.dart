@@ -382,6 +382,7 @@ void makeRepo({bool linux = false}) {
 }
 
 SchedTestJobSpec spec({
+  bool watchGreen = false,
   bool assistHosted = false,
   bool remote = true,
   bool coverage = false,
@@ -389,6 +390,7 @@ SchedTestJobSpec spec({
   Set<String>? nodes,
 }) => SchedTestJobSpec(
   assistHosted: assistHosted,
+  watchGreen: watchGreen,
   repoRoot: repo,
   package: 'packages/demo',
   remoteAllowed: remote,
@@ -732,9 +734,39 @@ void main() {
       },
     );
 
+    test(
+      'a full unit ignores a running shard, and releases only on the green signal',
+      () async {
+        makeRepo();
+        final local = FakeLocal(hang: true);
+        local.onStart = (_) {
+          File('$repo/run/$kGreenUnitFile').writeAsStringSync('green');
+        };
+        final client = FakeClient((h) {
+          File('$repo/run/$kHostedStartedFile').writeAsStringSync('started');
+          h.emit(
+            SchedRunLocal(
+              task: 't1',
+              units: h.unitIds,
+              slot: 0,
+              childEnvironment: const {},
+            ),
+          );
+        });
+        expect(
+          await runTest(client, spec(watchGreen: true), local: local),
+          kSchedSupersededExit,
+        );
+        expect(printed.last, 'DIST TEST VERDICT: NOT RUN - $kGreenUnitReason');
+        expect(client.handles.single.cancelled, isTrue);
+        expect(batches().single['outcome'], 'cancelled');
+      },
+    );
+
     test('normal runs ignore hosted copy signals', () async {
       makeRepo();
       final client = FakeClient((h) {
+        File('$repo/run/$kGreenUnitFile').writeAsStringSync('green');
         File('$repo/run/$kHostedStartedFile').writeAsStringSync('started');
         h.remoteBatch('t1', 'self-linux', h.unitIds);
         h.emit(const SchedJobDone());
