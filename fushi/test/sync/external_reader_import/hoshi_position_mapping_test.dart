@@ -1,5 +1,5 @@
 import 'package:test/test.dart';
-import 'package:fushi/src/sync/external_reader_import/hoshi_backup_archive.dart';
+import 'package:fushi/src/sync/external_reader_import/external_reader_backup.dart';
 import 'package:fushi/src/sync/external_reader_import/hoshi_position_mapping.dart';
 
 const List<FushiChapterRef> _fushiChapters = <FushiChapterRef>[
@@ -255,6 +255,72 @@ void main() {
       );
       expect(parseFushiChapterRefs('[]'), isEmpty);
       expect(parseFushiChapterRefs('not json'), isEmpty);
+    });
+  });
+  group('manifest id matching (ッツ)', () {
+    const List<FushiChapterRef> chapters = <FushiChapterRef>[
+      FushiChapterRef(
+        href: 'item/xhtml/p-001.xhtml',
+        id: 'p-001',
+        characters: 80,
+      ),
+      FushiChapterRef(
+        href: 'item/xhtml/p-002.xhtml',
+        id: 'p-002',
+        characters: 240,
+      ),
+    ];
+
+    ExternalReaderBookInfo info(String? id) => ExternalReaderBookInfo(
+      characterCount: 300,
+      chapters: <ExternalReaderChapterSpan>[
+        ExternalReaderChapterSpan(
+          // ッツ 不记原路径：这里放的是重建书的路径，原版 EPUB 里对不上。
+          manifestPath: 'OEBPS/text/p-002.xhtml.rebuilt',
+          manifestId: id,
+          spineIndex: null,
+          currentTotal: 100,
+          chapterCount: 200,
+        ),
+      ],
+    );
+
+    test('an id match wins when the path does not match', () {
+      final ExternalReaderMappedPosition? mapped = mapExternalReaderBookmark(
+        bookmark: _bookmark(chapterIndex: -1, characterCount: 150),
+        bookInfo: info('p-002'),
+        chapters: chapters,
+      );
+      expect(mapped?.method, ExternalReaderPositionMethod.chapterHref);
+      expect(mapped?.sectionIndex, 1);
+      expect(mapped?.normCharOffset, 2500);
+    });
+
+    test('an unknown or duplicated id falls back to the book ratio', () {
+      const List<FushiChapterRef> duplicated = <FushiChapterRef>[
+        FushiChapterRef(href: 'a.xhtml', id: 'p-002', characters: 80),
+        FushiChapterRef(href: 'b.xhtml', id: 'p-002', characters: 240),
+      ];
+      for (final List<FushiChapterRef> refs in <List<FushiChapterRef>>[
+        chapters,
+        duplicated,
+      ]) {
+        final ExternalReaderMappedPosition? mapped = mapExternalReaderBookmark(
+          bookmark: _bookmark(chapterIndex: -1, characterCount: 150),
+          bookInfo: info(refs == chapters ? 'missing' : 'p-002'),
+          chapters: refs,
+        );
+        expect(mapped?.method, ExternalReaderPositionMethod.bookRatio);
+      }
+    });
+
+    test('chaptersJson ids are parsed', () {
+      expect(
+        parseFushiChapterRefs(
+          '[{"href":"a.xhtml","id":"c1","characters":3}]',
+        ).single.id,
+        'c1',
+      );
     });
   });
 }

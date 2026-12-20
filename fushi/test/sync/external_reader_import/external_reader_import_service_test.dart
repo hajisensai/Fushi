@@ -4,7 +4,8 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/external_reader_import/external_reader_import_service.dart';
-import 'package:fushi/src/sync/external_reader_import/hoshi_backup_archive.dart';
+import 'package:fushi/src/sync/external_reader_import/external_reader_backup.dart';
+import 'package:fushi/src/sync/external_reader_import/external_reader_backup_scan.dart';
 import 'package:fushi/src/sync/external_reader_import/hoshi_stat_segments.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
@@ -237,6 +238,11 @@ void main() {
     expect(again.booksMatched, 2);
     expect(again.positionsWritten, 0);
     expect(again.positionsKept, 1);
+    // Nothing new landed, so the report must not claim any (it used to repeat
+    // the first run's counts).
+    expect(again.sessionsImported, 0);
+    expect(again.daysImported, 0);
+    expect(again.segmentsWritten, 0);
 
     final List<StudySegmentRow> after = await db.getStudySegments(
       allProfiles: true,

@@ -1738,13 +1738,27 @@ class AudiobookPlaybackCoordinator {
     }
   }
 
+  /// 音频位置是否落在本屏（含屏首容差）：`_textLeadsAudioLeftPage` 与
+  /// `onReaderPageBounds` 共用这把位置尺子，保证判离屏与翻屏决策口径一致。
+  bool _textLeadsAudioOnPage(TextLeadsPageBounds bounds) {
+    final BestKnownPositionMs at = effectivePosition;
+    return textLeadsAudioOnPage(
+      fileIndex: at.fileIndex,
+      effectiveMs: _effectiveMs(at.sinkMs), // 汇点：按位置判音频在不在本屏。
+      bounds: bounds,
+    );
+  }
+
   /// 文字领读下「音频已不在显示的这一屏」：还没收到屏范围 → 真（照音频领读跟随）；
-  /// seek 在途 → 假（翻屏驱动的跳句已先登记新屏，当前句还是旧屏那句）。
+  /// seek 在途 → 假（翻屏驱动的跳句已先登记新屏，当前句还是旧屏那句）；其余与
+  /// [textLeadsAudioLeftPage] 同判据（当前句与播放位置都不在本屏，与翻屏决策
+  /// 共用 [_textLeadsAudioOnPage] 这把位置尺子）。
   bool _textLeadsAudioLeftPage(AudioCue? cue) {
     final TextLeadsPageBounds? bounds = _textLeads.bounds;
     if (bounds == null) return true;
     if (seekInFlight || cue == null) return false;
-    return !textLeadsCueOnPage(cue: cue, bounds: bounds);
+    return !textLeadsCueOnPage(cue: cue, bounds: bounds) &&
+        !_textLeadsAudioOnPage(bounds);
   }
 
   /// reader 上报当前屏的句子范围（null = 插图屏，保留上一屏有字处的范围）。返回控制器
@@ -1768,13 +1782,8 @@ class AudiobookPlaybackCoordinator {
       _notifyCueListeners();
       return null;
     }
-    final BestKnownPositionMs at = effectivePosition;
     final TextLeadsPageDecision decision = decideTextLeadsPageChange(
-      audioOnPage: textLeadsAudioOnPage(
-        fileIndex: at.fileIndex,
-        effectiveMs: _effectiveMs(at.sinkMs), // 汇点：按位置判句在不在本屏。
-        bounds: bounds,
-      ),
+      audioOnPage: _textLeadsAudioOnPage(bounds),
       pausedAtPageEnd: pausedAtPageEnd,
       playing: _facts.playing,
     );
