@@ -48,6 +48,7 @@ jobs:
           FUSHI_CI_EFFECT: none
         with:
           fetch-depth: 0
+          filter: blob:none
 
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       - name: Fetch vendored binaries
@@ -151,6 +152,8 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/gen-i18n
+        with:
+          seed: ${{ inputs.mode == 'release' }}
 
       # 互联 P2P 隧道（iroh）dylib：Runner 的「Bundle native libraries」构建阶段
       # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（登记表 required: always：缺库构建失败）。

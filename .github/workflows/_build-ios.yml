@@ -56,6 +56,7 @@ jobs:
           FUSHI_CI_EFFECT: none
         with:
           fetch-depth: 0
+          filter: blob:none
 
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       - name: Fetch vendored binaries

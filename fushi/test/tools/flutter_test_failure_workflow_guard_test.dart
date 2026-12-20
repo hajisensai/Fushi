@@ -25,7 +25,7 @@ void main() {
         releaseWorkflow,
         contains(
           'dart run tool/flutter_test_failures.dart '
-          r'--file-shard=${{ matrix.part }}/4 --exclude-tags golden',
+          r'--file-shard=${{ matrix.part }}/6 --exclude-tags golden',
         ),
       );
       // Both shard runs use --experimental-faster-testing (one dill per batch
@@ -55,11 +55,18 @@ void main() {
       // 分母取 strategy.job-total，矩阵必须是从 0 起的连续片号，否则有片号永远没人跑。
       expect(
         workflowJob('main.yml', 'unit-tests')['strategy']['matrix']['shard'],
-        [0, 1, 2, 3, 4, 5],
+        [0, 1, 2, 3, 4, 5, 6, 7, 8],
       );
       expect(
         workflowJob('release.yml', 'tests')['strategy']['matrix']['part'],
-        ['0', '1', '2', '3', 'checks'],
+        ['0', '1', '2', '3', '4', '5', 'checks'],
+      );
+      expect(
+        workflowJob(
+          'main.yml',
+          'affected-tests',
+        )['strategy']['matrix']['shard'],
+        [0, 1, 2, 3],
       );
       // Coverage was never uploaded or read by anything and roughly doubled the
       // PR suite (130-175 min vs 73 min without it). Re-adding it needs a

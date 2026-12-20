@@ -613,9 +613,8 @@ class _LocalBatch implements SchedLocalBatch {
     unawaited(process.stdin.close());
     const Utf8Decoder decoder = Utf8Decoder(allowMalformed: true);
     final List<String> lines = <String>[];
-    // Followed through the JSON reporter on stdout, with this batch's job's
-    // CPU time (test_flow/suite_load_stall.dart); where the OS keeps none for
-    // a tree (POSIX): nothing is judged.
+    // Followed through the JSON reporter on stdout, with this batch's Windows
+    // job or Linux group CPU time. Without a reading nothing is judged.
     late final SuiteLoadGuard? load;
     load = watchLoad
         ? SuiteLoadGuard(
