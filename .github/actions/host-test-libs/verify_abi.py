@@ -11,7 +11,7 @@ if __name__ == "__main__":
 
 from native_crates import (
     Crate, RegistryError, _ABI_SYMBOL_SPEC, _read, host_test_libs, load,
-    repo_root, strip_dart_comments,
+    repo_root, strip_dart_comments, host_local_libs, packaged_prebuilt,
 )
 
 
@@ -56,8 +56,17 @@ def host_abi_version(path: Path, symbol: str) -> int:
         raise RegistryError(f"{path}: cannot load ABI symbol {symbol}: {exc}") from exc
 
 
-def verify_host_test_abis(root: Path, crates: Sequence[Crate], platform: str, server: bool) -> None:
-    for crate, plain, loaded in host_test_libs(crates, platform, server):
+def verify_host_test_abis(root: Path, crates: Sequence[Crate], platform: str, server: bool,
+                          *, packaged: bool = False) -> None:
+    # Packaged builds have only the plain library, never an audit variant.
+    libraries = (
+        [(c, libs[0], libs[0]) for c, libs in host_local_libs(crates, platform)
+         if packaged_prebuilt(c, platform)]
+        if packaged else host_test_libs(crates, platform, server)
+    )
+    if packaged and not libraries:
+        raise RegistryError(f"{platform}: no packaged libraries")
+    for crate, plain, loaded in libraries:
         if not crate.abi_symbol and crate.language != "rust":
             continue
         expected = host_binding_version(root, crate)
@@ -74,10 +83,12 @@ def verify_host_test_abis(root: Path, crates: Sequence[Crate], platform: str, se
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform")
-    parser.add_argument("--server", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--server", action="store_true")
+    mode.add_argument("--packaged", action="store_true")
     args = parser.parse_args()
     root = repo_root()
     try:
-        verify_host_test_abis(root, load(root), args.platform, args.server)
+        verify_host_test_abis(root, load(root), args.platform, args.server, packaged=args.packaged)
     except RegistryError as exc:
         sys.exit(str(exc))
