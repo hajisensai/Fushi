@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'sched/sched_client.dart';
 import 'sched/sched_dist_job.dart';
+import 'test_flow/hosted_queue.dart' show isAssistedUnit;
 import 'sched/sched_entry.dart';
 import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart'
@@ -167,6 +168,7 @@ Future<void> main(List<String> args) async {
           label: 'dist_test ${o.itest ? 'itest' : o.package}',
           maxRun: maxRun,
           outputDir: o.outputDir,
+          assistHosted: isAssistedUnit(o.outputDir, Platform.environment),
           priority: o.priority,
         );
   if (o.dryRun) exit(_dryRun(o, test));

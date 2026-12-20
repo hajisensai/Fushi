@@ -21,6 +21,7 @@ import '../../tool/test_flow/git_bash.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart' show kHeavyRedExit;
 import '../../tool/test_flow/heavy_job.dart';
+import '../../tool/test_flow/hosted_queue.dart';
 import '../../tool/test_flow/local_gate_baseline.dart' show readGateDistRun;
 import '../helpers/real_until.dart';
 
@@ -381,11 +382,13 @@ void makeRepo({bool linux = false}) {
 }
 
 SchedTestJobSpec spec({
+  bool assistHosted = false,
   bool remote = true,
   bool coverage = false,
   bool noLocal = false,
   Set<String>? nodes,
 }) => SchedTestJobSpec(
+  assistHosted: assistHosted,
   repoRoot: repo,
   package: 'packages/demo',
   remoteAllowed: remote,
@@ -697,6 +700,69 @@ void main() {
       );
       expect(runLog(), contains('stopped by the scheduler'));
     });
+
+    test(
+      'only the helper yields when the matching hosted test step starts',
+      () async {
+        makeRepo();
+        final local = FakeLocal(hang: true);
+        local.onStart = (_) {
+          File('$repo/run/$kHostedStartedFile').writeAsStringSync('started');
+        };
+        final client = FakeClient((h) {
+          h.emit(
+            SchedRunLocal(
+              task: 't1',
+              units: h.unitIds,
+              slot: 0,
+              childEnvironment: const {},
+            ),
+          );
+        });
+        expect(
+          await runTest(client, spec(assistHosted: true), local: local),
+          kSchedSupersededExit,
+        );
+        expect(
+          printed.last,
+          'DIST TEST VERDICT: NOT RUN - $kHostedYieldReason',
+        );
+        expect(client.handles.single.cancelled, isTrue);
+        expect(batches().single['outcome'], 'cancelled');
+      },
+    );
+
+    test('normal runs ignore hosted copy signals', () async {
+      makeRepo();
+      final client = FakeClient((h) {
+        File('$repo/run/$kHostedStartedFile').writeAsStringSync('started');
+        h.remoteBatch('t1', 'self-linux', h.unitIds);
+        h.emit(const SchedJobDone());
+      });
+      expect(await runTest(client, spec()), 0);
+    });
+
+    test(
+      'hosted assistance stops pending work without converting a failure to success',
+      () async {
+        makeRepo();
+        final client = FakeClient((FakeHandle h) {
+          h.remoteBatch(
+            'r1',
+            'self-mac',
+            [h.idOf('test/c_test.dart')],
+            red: {'test/c_test.dart'},
+          );
+          // No job-done event. Three suites are still queued.
+        });
+        expect(await runTest(client, spec(assistHosted: true)), 1);
+        expect(client.handles.single.cancelled, isTrue);
+        expect(client.handles.single.mores, isEmpty);
+        expect(batches().single['outcome'], 'failed');
+        expect(runLog(), contains('no unit credit'));
+        expect(printed.last, contains('FAILED'));
+      },
+    );
 
     test('remote lines become batch results; red suites are listed', () async {
       makeRepo();

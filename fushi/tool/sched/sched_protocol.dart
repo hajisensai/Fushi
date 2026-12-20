@@ -463,8 +463,9 @@ const int kSchedProtocol = 1;
 /// 51: Linux local batches now use process-group CPU samples to distinguish
 /// stalled suite loads from slow compiles. Lost samples restart the idle
 /// window. Heavy singleton refusals retain a separate limit for ordinary
-/// batches. Unmeasured file-only analyzes tolerate small idle probe changes
-/// at admission. The message table and delegate wire are unchanged.
+/// batches. The message table and delegate wire are unchanged.
+/// Unmeasured file-only analyzes allow for small idle memory fluctuations.
+/// Also enables optional idle assistance for queued hosted shards or their host library prerequisite.
 const int kSchedGeneration = 51;
 
 /// The delegate wire's version: the part of the protocol
