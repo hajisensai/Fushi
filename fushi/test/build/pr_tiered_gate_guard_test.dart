@@ -541,6 +541,56 @@ void main() {
         warm.condition,
         contains('github.event.pull_request.head.repo.fork != true'),
       );
+      final YamlMap producer = workflowJob('main.yml', 'host-test-libs');
+      expect(producer['strategy']['fail-fast'], isFalse);
+      expect(
+        producer['strategy']['matrix']['part'],
+        r'''${{ fromJSON(needs.plan.outputs.host_split == 'true' && '["audit-cpp","rust"]' || '["all"]') }}''',
+      );
+      expect(
+        workflowJob('main.yml', 'plan')['outputs']['host_split'],
+        r"${{ steps.warm.outputs.can-split == 'true' && steps.warm.outputs.restored-artifact != 'true' }}",
+      );
+      expect(
+        workflowDirectSteps('main.yml', 'host-test-libs').namedStep(
+          'Build the host test libraries (native/crates.json)',
+        )['with']['build-part'],
+        r'${{ matrix.part }}',
+      );
+      final List<YamlMap> hostSteps = actionDirectSteps(
+        './.github/actions/host-test-libs',
+        null,
+      );
+      YamlMap host(String id) => hostSteps.singleWhere((s) => s['id'] == id);
+      expect(
+        host('upload')['with']['name'],
+        r"${{ inputs.build-part == 'audit-cpp' && format('{0}-audit-cpp', inputs.upload-artifact) || inputs.upload-artifact }}",
+      );
+      expect(
+        host('paired')['with']['name'],
+        r'${{ inputs.from-artifact }}-audit-cpp',
+      );
+      expect(host('paired')['if'], contains("inputs.fetch-parts == 'true'"));
+      expect(host('fetch')['with']['name'], r'${{ inputs.from-artifact }}');
+      expect(
+        hostSteps.indexOf(host('paired')),
+        lessThan(hostSteps.indexOf(host('fetch'))),
+      );
+      expect(host('fetch')['if'], contains('success()'));
+      expect(
+        host('verify')['if'],
+        contains("steps.fetch.outcome == 'success'"),
+      );
+      for (final id in ['unit-tests', 'package-tests', 'affected-tests']) {
+        final use = workflowDirectSteps(
+          'main.yml',
+          id,
+        ).singleWhere((s) => s['uses'] == './.github/actions/host-test-libs');
+        expect(
+          use['with']['fetch-parts'],
+          r'${{ needs.plan.outputs.host_split }}',
+        );
+      }
       expect(warm.inputs['restore-only'], 'true');
       expect(warm.inputs['upload-artifact'], 'host-test-libs-linux-x64');
       expect(

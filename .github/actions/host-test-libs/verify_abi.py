@@ -75,9 +75,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("platform")
     parser.add_argument("--server", action="store_true")
+    parser.add_argument("--only", nargs="+", help="producer partition from the host registry")
     args = parser.parse_args()
     root = repo_root()
     try:
-        verify_host_test_abis(root, load(root), args.platform, args.server)
+        crates = load(root)
+        if args.only is not None:
+            crates = [c for c in crates if c.name in args.only]
+            if {c.name for c, _, _ in host_test_libs(crates, args.platform, args.server)} != set(args.only):
+                raise RegistryError("unrecognized host library in producer partition")
+        verify_host_test_abis(root, crates, args.platform, args.server)
     except RegistryError as exc:
         sys.exit(str(exc))

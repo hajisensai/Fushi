@@ -28,6 +28,27 @@ class HostCacheTest(unittest.TestCase):
     def matched(self):
         return set(cache.hits(self.stage, self.entries))
 
+    def test_partitions_are_disjoint_and_cover_both_variants(self):
+        crates = cache.registry.load(cache.ROOT)
+        self.assertEqual(cache.partition(crates, "linux", "all"), (True, []))
+        halves = []
+        for part in ("audit-cpp", "rust"):
+            supported, items = cache.partition(crates, "linux", part)
+            self.assertTrue(supported)
+            self.assertTrue(items)
+            halves.append({name for name, _, _ in items})
+            for name, plain, loaded in items:
+                self.assertEqual({plain, loaded}, set(self.entries[name]["paths"]))
+                expect_paired = plain != loaded or self.entries[name]["language"] != "rust"
+                self.assertEqual(expect_paired, part == "audit-cpp")
+        self.assertFalse(halves[0] & halves[1])
+        self.assertEqual(halves[0] | halves[1], set(self.entries))
+        one_side = [c for c in crates if c.name in halves[1]]
+        self.assertEqual(cache.partition(one_side, "linux", "all"), (False, []))
+        for part in ("audit-cpp", "rust", "unknown"):
+            with self.assertRaises(ValueError):
+                cache.partition(one_side, "linux", part)
+
     def test_complete_and_server(self):
         self.assertEqual(self.matched(), set(self.entries))
         subset = {k: v for k, v in self.entries.items() if v["server"]}

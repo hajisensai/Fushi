@@ -72,6 +72,8 @@ jobs:
       suite_timings: ${{ steps.resolve.outputs.suite_timings }}
       table: ${{ steps.resolve.outputs.table }}
       host_ready: ${{ steps.warm.outputs.restored-artifact }}
+      # No capability on older heads or forks: keep the single producer.
+      host_split: ${{ steps.warm.outputs.can-split == 'true' && steps.warm.outputs.restored-artifact != 'true' }}
     steps:
     # 本 workflow 的输入清单与「改动碰没碰它」的判定（原来是 workflow 级 `paths:`，挪进来的原因见
     # 文件头 on: 处）。清单语义与 GitHub paths 过滤逐条相同：按顺序求值、后出现的匹配覆盖先出现的、
@@ -334,6 +336,12 @@ jobs:
   # produce a shared library with an ABI the PR bindings cannot load.
   host-test-libs:
     needs: [plan]
+    # Only on a cold plan: compile each library once, keeping paired
+    # variants together. Consumers require the entire matrix to pass.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.host_split == 'true' && '["audit-cpp","rust"]' || '["all"]') }}
     # Every relevant run fans out across multiple test shards; build once on a cache miss.
     if: needs.plan.outputs.relevant == 'true' && needs.plan.outputs.host_ready != 'true'
     runs-on: ubuntu-latest
@@ -348,6 +356,7 @@ jobs:
       uses: ./.github/actions/host-test-libs
       with:
         upload-artifact: host-test-libs-linux-x64
+        build-part: ${{ matrix.part }}
         rust-cache: 'true'
 
   # JS 行为与扩展镜像检查：只要 Node，不等 plan / host-test-libs。
@@ -468,6 +477,7 @@ jobs:
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
+        fetch-parts: ${{ needs.plan.outputs.host_split }}
     # 包测试要的原生库（SRS 内核带 ID 审计与测试专用的原始 SQL 通道、词典引擎 fushidicts）就是上面下载的那批主机测试库；
     # Android 验证构建要的 .so 由下面的 android-native-libs 备。
     # 从这一步到「Run package tests」只为包测试服务：快门下 packages/ 没改动就整段跳过
@@ -748,6 +758,7 @@ jobs:
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
+        fetch-parts: ${{ needs.plan.outputs.host_split }}
     # flutter_tester 原生崩溃（SIGSEGV 等）时留 core dump，失败时由下面的 backtrace 步骤打
     # 全线程原生栈，看是哪个原生库。
     - name: Enable core dumps
@@ -985,6 +996,7 @@ jobs:
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
+        fetch-parts: ${{ needs.plan.outputs.host_split }}
 
     # pre_push_check 从仓库根跑 `dart run packages/fushi_lints/tool/gate.dart --list-mounts`
     # 列单独分析的包：fushi_lints 不在根 workspace 里（原因见 tool/pub_get_standalone.sh），
