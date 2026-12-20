@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T19:32:13Z",
+ "generatedAt": "2026-12-20T19:51:19Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "dd2bf15fcf9016570c0b4f35a5796c61876a500a",
@@ -12,8 +12,8 @@
    "version": "3.4.2",
    "sha": "297ad42af8d83631c060e006157b2625b0599ec4",
    "unknown": false,
-   "publishedAt": "2026-12-20T19:29:25Z",
-   "testflight": false,
+   "publishedAt": "2026-12-20T19:51:03Z",
+   "testflight": true,
    "baseSeq": 38341,
    "prs": [
     5453
@@ -25,16 +25,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50666860026"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50666860026"
+     "state": "ok"
     },
     "ios": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50666860026"
+     "state": "ok"
     }
    }
   },
@@ -122,35 +119,6 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 38332,
-   "version": "3.4.2",
-   "sha": "75203300fb553bae41a44fe0259430aec18e2ff3",
-   "unknown": false,
-   "publishedAt": "2026-12-20T16:25:32Z",
-   "testflight": true,
-   "baseSeq": 38313,
-   "prs": [
-    5445
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640869"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
   }
  ],
  "pending": {
@@ -163,7 +131,7 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
+    "state": "built",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/50670012918"
    },
    "windows": {
@@ -178,15 +146,6 @@
   }
  },
  "prs": {
-  "5445": {
-   "number": 5445,
-   "title": "integ: 7 项 CI 优化，桌面发布缓存、依赖下载和空闲调度",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-20T15:16:26Z",
-   "additions": 1135,
-   "deletions": 112,
-   "labels": []
-  },
   "5448": {
    "number": 5448,
    "title": "integ: 释放旧提交本地分片并按需回收 Linux 发布机空间",
