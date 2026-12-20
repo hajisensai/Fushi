@@ -158,7 +158,7 @@ void main() {
       final String run = workflowDirectSteps(
         'release-desktop.yml',
         'linux',
-      ).stepRun('Build Linux bundle');
+      ).stepRun('Build Linux image');
       expect(run, contains('bash tool/linux/build_image.sh fushi-linux-build'));
       expect(
         File('../tool/linux/build_in_docker.sh').readAsStringSync(),

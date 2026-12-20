@@ -82,9 +82,33 @@ jobs:
           opensubtitles-api-key: ${{ secrets.OPENSUBTITLES_API_KEY }}
           acoustid-api-key: ${{ secrets.ACOUSTID_API_KEY }}
 
+      - name: Free disk space for the Linux build
+        if: ${{ success() }}
+        shell: bash
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Build Linux image
+        id: linux_image
+        if: ${{ success() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash tool/linux/build_image.sh fushi-linux-build
+          # Debian security updates and vcpkg HEAD change independently of the Dockerfile.
+          packages="$(docker run --rm fushi-linux-build dpkg-query -W | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"
+          vcpkg="$(docker run --rm fushi-linux-build bash -ec 'git -C "$VCPKG_ROOT" rev-parse HEAD')"
+          [[ "$packages" =~ ^[0-9a-f]{64}$ && "$vcpkg" =~ ^[0-9a-f]{40}$ ]]
+          echo "packages=$packages" >> "$GITHUB_OUTPUT"
+          echo "vcpkg=$vcpkg" >> "$GITHUB_OUTPUT"
+
       - name: Resolve native artifact store names
         if: ${{ success() }}
         id: native_store
+        env:
+          LINUX_BUILD_PACKAGES: ${{ steps.linux_image.outputs.packages }}
+          LINUX_BUILD_VCPKG: ${{ steps.linux_image.outputs.vcpkg }}
         uses: ./.github/actions/native-store-names
         with:
           platform: flatpak
@@ -143,35 +167,98 @@ jobs:
           name: ${{ steps.mihon_kit.outputs.store-name }}
           path: ${{ steps.mihon_kit.outputs.store-path }}
 
-      - name: Free disk space for the Linux build
-        if: ${{ success() }}
-        shell: bash
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+      - name: Restore Linux static torrent bridge
+        id: linux_torrent
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          require-desktop-push: 'true'
+          name: ${{ steps.native_store.outputs.torrent }}
+          path: build/linux-native-cache/torrent
+
+      - name: Restore Linux Anki helper
+        id: linux_anki
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          require-desktop-push: 'true'
+          name: ${{ steps.native_store.outputs.anki_sync_release }}
+          path: build/linux-native-cache/anki
+
+      - name: Restore Linux packaged Rust libraries
+        id: linux_rust
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          require-desktop-push: 'true'
+          name: ${{ steps.native_store.outputs.packaged }}
+          path: build/linux-native-cache/rust
 
       - name: Build Linux bundle
         id: linux_build
         if: ${{ success() }}
         shell: bash
         env:
+          FUSHI_LINUX_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+          FUSHI_LINUX_TORRENT_HIT: ${{ steps.linux_torrent.outputs.desktop-push == 'true' }}
+          FUSHI_LINUX_ANKI_HIT: ${{ steps.linux_anki.outputs.desktop-push == 'true' }}
+          FUSHI_LINUX_RUST_HIT: ${{ steps.linux_rust.outputs.desktop-push == 'true' }}
           FUSHI_BUILD_NAME: ${{ steps.channel.outputs.build_version_name }}
           FUSHI_BUILD_NUMBER: ${{ steps.channel.outputs.release_sequence }}
           # Discord 动态的应用 ID（仓库变量，公开值；没配 = 本构建不提供该功能）。
           FUSHI_DISCORD_APP_ID: ${{ vars.FUSHI_DISCORD_APP_ID }}
         run: |
           set -euo pipefail
-          bash tool/linux/build_image.sh fushi-linux-build
           mkdir -p build/linux-dist
           # The checkout is mounted as is (CI has no host-side .dart_tool to protect,
           # unlike build_in_docker.sh), so the baked secret stubs above are included.
           docker run --rm -v "$PWD:/src" -v "$PWD/build/linux-dist:/out" \
             -e FUSHI_SOURCE_COMMIT="$GITHUB_SHA" -e FUSHI_BUILD_NAME -e FUSHI_BUILD_NUMBER             -e FUSHI_DISCORD_APP_ID \
+            -e FUSHI_LINUX_CACHE -e FUSHI_LINUX_TORRENT_HIT -e FUSHI_LINUX_ANKI_HIT -e FUSHI_LINUX_RUST_HIT \
             -e FUSHI_MIHON_RUNTIME_DIR=/src/build/mihon-runtime \
             -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
             fushi-linux-build bash /src/tool/linux/build_bundle.sh
           sudo chown -R "$(id -u):$(id -g)" .
           ls -lh build/linux-dist
+
+      - name: Save Linux static torrent bridge
+        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.linux_torrent.outputs.hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        continue-on-error: true
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: linux_build
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.torrent }}
+          path: build/linux-native-torrent
+
+      - name: Save Linux Anki helper
+        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.linux_anki.outputs.hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        continue-on-error: true
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: linux_build
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.anki_sync_release }}
+          path: build/linux-native-anki
+
+      - name: Save Linux packaged Rust libraries
+        if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.linux_rust.outputs.hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+        continue-on-error: true
+        env:
+          FUSHI_CI_EFFECT: cache
+          FUSHI_CI_CACHE_PRODUCER: linux_build
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.packaged }}
+          path: build/linux-native-staged
 
       - name: Save Mihon desktop runtime to native artifact store
         if: ${{ !cancelled() && steps.linux_build.outcome == 'success' && steps.mihon_runtime_store.outputs.hit != 'true' }}

@@ -144,6 +144,17 @@ void main() {
     );
   });
 
+  test(
+    'Linux release cache stages only packaged libraries and routes partial hits',
+    () {
+      final ProcessResult r = runPython(repo, <String>[
+        p.join(repo, 'tool', 'linux', 'release_cache_test.py'),
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
+      expect(r.stderr.toString(), contains('OK'));
+    },
+  );
+
   test('tool/native_crates_test.py 通过（登记表 check + 手写接线棘轮 + 源码键）', () {
     final ProcessResult r = runPython(repo, <String>[
       p.join(repo, 'tool', 'native_crates_test.py'),
