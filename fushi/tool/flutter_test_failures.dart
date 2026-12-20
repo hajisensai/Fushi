@@ -304,6 +304,13 @@ Future<_TestRun> _runFlutterTest(
       cpuTime: steps.cpuTime ?? _job?.cpuTime,
       enabled: loadsSuitesOneByOne(flutterArgs),
     );
+    const Duration reportInterval = Duration(minutes: 1);
+    final Timer? progress = Platform.environment['GITHUB_ACTIONS'] == 'true'
+        ? Timer.periodic(reportInterval, (_) {
+            final String? line = guard.watch.quietProgress(reportInterval);
+            if (line != null) stderr.writeln(line);
+          })
+        : null;
     final List<String> jsonLines = <String>[];
     final Completer<void> stdoutDone = Completer<void>();
     final Completer<void> stderrDone = Completer<void>();
@@ -339,12 +346,16 @@ Future<_TestRun> _runFlutterTest(
           onError: stderrDone.completeError,
         );
 
-    final int exitCode = await process.exitCode;
-    // What it left behind first: a leftover holding the pipes would keep
-    // them open.
-    await steps.end(process);
-    await Future.wait(<Future<void>>[stdoutDone.future, stderrDone.future]);
-    guard.stop();
+    final int exitCode;
+    try {
+      exitCode = await process.exitCode;
+      // A leftover holding the pipes would keep them open.
+      await steps.end(process);
+      await Future.wait(<Future<void>>[stdoutDone.future, stderrDone.future]);
+    } finally {
+      progress?.cancel();
+      guard.stop();
+    }
     final int? peak = steps.peakMb();
     final int? most = _peakMb;
     if (peak != null && (most == null || peak > most)) _peakMb = peak;
@@ -378,6 +389,16 @@ Future<({int exitCode, FlutterTestRunSummary summary})> _runBatch(
   if (stalled == null) {
     return (
       exitCode: first.exitCode,
+      summary: parseFlutterTestJsonEvents(first.lines),
+    );
+  }
+  if (first.watch.reportedFailure) {
+    stderr.writeln(
+      'Loader stalled after a test error; preserving the failure: '
+      '${jsonEncode(stalled)}',
+    );
+    return (
+      exitCode: kHeavyRedExit,
       summary: parseFlutterTestJsonEvents(first.lines),
     );
   }
