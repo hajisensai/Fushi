@@ -15,6 +15,7 @@
 /// against HEAD before anything leaves the box.
 library;
 
+import 'dart:convert' show utf8;
 import 'dart:io';
 
 /// A finished snapshot.
@@ -67,6 +68,7 @@ class GitCheckout {
     'git',
     args,
     workingDirectory: root,
+    stdoutEncoding: utf8,
     environment: environment,
   );
 }
@@ -86,14 +88,66 @@ Future<String> _git(
   return (r.stdout as String).trim();
 }
 
-/// Paths (repo-relative, `/`-separated) whose index entry has the
-/// skip-worktree bit (`git ls-files -v` tag `S`).
-Future<List<String>> skipWorktreePaths(GitCheckout repo) async {
-  final String out = await _git(repo, <String>['ls-files', '-v']);
-  return <String>[
-    for (final String line in out.split('\n'))
-      if (line.startsWith('S ')) line.substring(2).trim(),
-  ]..sort();
+/// With -z even names containing spaces or quotes are literal pathspecs.
+/// A lower-case 's' is skip-worktree plus assume-unchanged.
+Future<({List<String> protected, bool ordinary})> _indexFlags(
+  GitCheckout repo,
+) async {
+  final String out = await _git(repo, <String>['ls-files', '-v', '-z']);
+  final protected = <String>[];
+  bool ordinary = true;
+  for (final entry in out.split('\x00')) {
+    if (entry.isEmpty) continue;
+    if (entry.startsWith('S ') || entry.startsWith('s ')) {
+      protected.add(entry.substring(2));
+    }
+    // Never inherit an assume-unchanged bit, a conflict or a sparse
+    // checkout's skip flags. Those checkouts use the original fresh index.
+    if (!entry.startsWith('H ')) ordinary = false;
+  }
+  return (protected: protected..sort(), ordinary: ordinary);
+}
+
+Future<List<String>> skipWorktreePaths(GitCheckout repo) async =>
+    (await _indexFlags(repo)).protected;
+
+/// Single-tree read-tree -m carries stat data across only for entries whose
+/// content matches HEAD. Use a private copy so no checkout lock is taken.
+/// Preserve the old index timestamp for Git's racy-file checks. If the
+/// source index changes underneath us or cannot be used, start fresh.
+Future<bool> _seedSnapshotIndex(
+  GitCheckout repo,
+  File copy,
+  String head,
+) async {
+  try {
+    final path = await _git(repo, <String>[
+      'rev-parse',
+      '--path-format=absolute',
+      '--git-path',
+      'index',
+    ]);
+    final source = File(path);
+    final before = await source.stat();
+    if (before.type != FileSystemEntityType.file || await copy.exists()) {
+      return false;
+    }
+    await source.copy(copy.path);
+    await copy.setLastModified(before.modified);
+    final after = await source.stat();
+    if (after.modified != before.modified || after.size != before.size) {
+      return false;
+    }
+    final result = await repo.git(
+      <String>['read-tree', '-m', '-i', head],
+      environment: <String, String>{'GIT_INDEX_FILE': copy.path},
+    );
+    return result.exitCode == 0;
+  } on FileSystemException {
+    return false;
+  } on DistSnapshotError {
+    return false;
+  }
 }
 
 /// Builds the snapshot. [scratchDir] holds the temporary index and is left
@@ -102,17 +156,22 @@ Future<DistSnapshot> createDistSnapshot(
   GitCheckout repo, {
   required Directory scratchDir,
 }) async {
-  final List<String> protectedPaths = await skipWorktreePaths(repo);
+  final flags = await _indexFlags(repo);
+  final protectedPaths = flags.protected;
   final String head = await _git(repo, <String>['rev-parse', 'HEAD']);
   final String headTree = await _git(repo, <String>[
     'rev-parse',
-    'HEAD^{tree}',
+    '$head^{tree}',
   ]);
 
+  final copy = File('${scratchDir.absolute.path}/dist-seed.index');
+  final reused = flags.ordinary && await _seedSnapshotIndex(repo, copy, head);
   final Map<String, String> env = <String, String>{
-    'GIT_INDEX_FILE': '${scratchDir.absolute.path}/dist.index',
+    'GIT_INDEX_FILE': reused
+        ? copy.path
+        : '${scratchDir.absolute.path}/dist.index',
   };
-  await _git(repo, <String>['read-tree', 'HEAD'], environment: env);
+  if (!reused) await _git(repo, <String>['read-tree', head], environment: env);
   await _git(repo, <String>[
     'add',
     '-A',

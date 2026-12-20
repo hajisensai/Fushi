@@ -68,6 +68,116 @@ void main() {
     expect(s.base, s.commit);
   });
 
+  test(
+    'a seeded snapshot matches a fresh one without changing the real index',
+    () async {
+      final index = File('${repo.path}/.git/index');
+      final file = File('${repo.path}/lib/code.dart');
+      file.writeAsStringSync('int a = 2;\n');
+      await _git(repo, ['add', '--', 'lib/code.dart']);
+      file.writeAsStringSync('int a = 3;\n');
+      File('${repo.path}/.gitignore').writeAsStringSync('ignored.dart\n');
+      File('${repo.path}/ignored.dart').writeAsStringSync('ignored');
+      File('${repo.path}/lib/new file.dart').writeAsStringSync('new');
+      File('${repo.path}/lib/secret.dart').deleteSync();
+      final before = index.readAsBytesSync();
+      final snapshot = await createDistSnapshot(checkout, scratchDir: scratch);
+      expect(File('${scratch.path}/dist-seed.index').existsSync(), isTrue);
+      expect(index.readAsBytesSync(), before);
+      expect(
+        await _git(repo, ['show', '${snapshot.tree}:lib/code.dart']),
+        'int a = 3;',
+      );
+      expect(await _git(repo, ['show', ':lib/code.dart']), 'int a = 2;');
+      expect(
+        await _git(repo, ['ls-tree', '-r', '--name-only', snapshot.tree]),
+        '.gitignore\nlib/code.dart\nlib/new file.dart',
+      );
+      final env = {'GIT_INDEX_FILE': '${scratch.path}/reference.index'};
+      await _git(repo, ['read-tree', 'HEAD'], environment: env);
+      await _git(repo, ['add', '-A', '--', ':/'], environment: env);
+      expect(snapshot.tree, await _git(repo, ['write-tree'], environment: env));
+    },
+  );
+
+  test(
+    'assume-unchanged must not suppress working edits or expose skipped files',
+    () async {
+      await _git(repo, ['update-index', '--skip-worktree', 'lib/secret.dart']);
+      await _git(repo, [
+        'update-index',
+        '--assume-unchanged',
+        'lib/code.dart',
+        'lib/secret.dart',
+      ]);
+      File('${repo.path}/lib/code.dart').writeAsStringSync('int a = 9;\n');
+      File('${repo.path}/lib/secret.dart').writeAsStringSync('do not ship');
+      final snapshot = await createDistSnapshot(checkout, scratchDir: scratch);
+      expect(snapshot.protectedPaths, ['lib/secret.dart']);
+      expect(
+        await _git(repo, ['show', '${snapshot.tree}:lib/code.dart']),
+        'int a = 9;',
+      );
+      expect(
+        await _blob(repo, '${snapshot.tree}:lib/secret.dart'),
+        await _blob(repo, 'HEAD:lib/secret.dart'),
+      );
+      expect(File('${scratch.path}/dist-seed.index').existsSync(), isFalse);
+    },
+  );
+
+  test(
+    'a same-size edit with a timestamp at the index boundary is re-read',
+    () async {
+      final file = File('${repo.path}/lib/code.dart');
+      final index = File('${repo.path}/.git/index');
+      final stamp = file.lastModifiedSync();
+      index.setLastModifiedSync(stamp);
+      file.writeAsStringSync('int a = 4;\n');
+      file.setLastModifiedSync(stamp);
+      final snapshot = await createDistSnapshot(checkout, scratchDir: scratch);
+      expect(
+        await _git(repo, ['show', '${snapshot.tree}:lib/code.dart']),
+        'int a = 4;',
+      );
+    },
+  );
+
+  test(
+    'staged ignored additions are not inherited by the temporary index',
+    () async {
+      File('${repo.path}/.gitignore').writeAsStringSync('ignored.dart\n');
+      File('${repo.path}/ignored.dart').writeAsStringSync('ignored');
+      await _git(repo, ['add', '-f', '--', 'ignored.dart']);
+      final snapshot = await createDistSnapshot(checkout, scratchDir: scratch);
+      expect(
+        await _git(repo, [
+          'ls-tree',
+          '--name-only',
+          snapshot.tree,
+          'ignored.dart',
+        ]),
+        isEmpty,
+      );
+      expect(await _git(repo, ['show', ':ignored.dart']), 'ignored');
+    },
+  );
+
+  test(
+    'protected names containing Unicode and spaces are excluded literally',
+    () async {
+      const path = 'lib/本地 配置.dart';
+      final file = File('${repo.path}/$path')..writeAsStringSync('stub');
+      await _git(repo, ['add', '--', path]);
+      await _git(repo, ['commit', '-q', '-m', 'stub']);
+      await _git(repo, ['update-index', '--skip-worktree', path]);
+      file.writeAsStringSync('local');
+      final snapshot = await createDistSnapshot(checkout, scratchDir: scratch);
+      expect(snapshot.protectedPaths, [path]);
+      expect(snapshot.isHead, isTrue);
+    },
+  );
+
   test('the next run pushes only what is new, though each run deletes its '
       'own ref', () async {
     // A worker checkout: receive-pack advertises its refs, never the
