@@ -84,6 +84,7 @@ void main() {
         '      kAssistOutputEnv: args\n'
         "          .singleWhere((a) => a.startsWith('--output-dir='))\n"
         "          .substring('--output-dir='.length),\n"
+        '    if (greenOutput != null) kGreenUnitOutputEnv: greenOutput,\n'
         '  },',
       ),
     );

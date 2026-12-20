@@ -1146,6 +1146,22 @@ class LocalUnitQueue {
   final Set<int> _remaining;
   final List<int> greenElsewhere = <int>[];
   Future<HostedPlacement>? _pending;
+  Future<List<CommitStatus>?>? _reading;
+
+  // Share concurrent requests only. Each subsequent poll sees a fresh list
+  // scoped to the head SHA by statusListCommand, just like claim().
+  Future<List<CommitStatus>?> _statuses() =>
+      _reading ??= readStatuses().whenComplete(() => _reading = null);
+
+  Future<bool> confirmed(int index) async {
+    try {
+      final statuses = await _statuses();
+      return statuses != null &&
+          unitGreen(statuses, index: index, total: total, digest: digest);
+    } on ProcessException {
+      return false;
+    }
+  }
 
   bool get hasWork => _remaining.isNotEmpty;
 
@@ -1160,7 +1176,7 @@ class LocalUnitQueue {
   }
 
   Future<HostedPlacement> _refresh() async {
-    final (statuses, placement) = await (readStatuses(), readPlacement()).wait;
+    final (statuses, placement) = await (_statuses(), readPlacement()).wait;
     if (queuedOnly && statuses == null) {
       throw StateError('cannot confirm unit statuses');
     }
@@ -1235,6 +1251,7 @@ Future<_Ran> _runDistTest(
   List<String> args, {
   required String cwd,
   required File log,
+  String? greenOutput,
 }) => _run(
   dart,
   <String>['tool/dist_test.dart', ...args],
@@ -1246,6 +1263,7 @@ Future<_Ran> _runDistTest(
       kAssistOutputEnv: args
           .singleWhere((a) => a.startsWith('--output-dir='))
           .substring('--output-dir='.length),
+    if (greenOutput != null) kGreenUnitOutputEnv: greenOutput,
   },
 );
 
@@ -1532,6 +1550,7 @@ Future<int> _gate(LocalGateOptions o) async {
   // What main.yml's plan decides from (hostedFullReason).
   String? prBase;
   bool fork = false;
+  bool watchGreen = false;
   List<String> labels = <String>[];
   if (o.pr != null) {
     final ProcessResult view = runGhSync(<String>[
@@ -1553,6 +1572,11 @@ Future<int> _gate(LocalGateOptions o) async {
     branch = pr['headRefName'] as String?;
     prBase = pr['baseRefName'] as String?;
     fork = pr['isCrossRepository'] == true;
+    watchGreen =
+        !o.assistHosted &&
+        o.postStatus &&
+        pr['isCrossRepository'] == false &&
+        pr['state'] == 'OPEN';
     if (o.assistHosted &&
         (pr['isCrossRepository'] != false || pr['state'] != 'OPEN')) {
       stderr.writeln('LOCAL ASSIST: needs an open same-repository PR');
@@ -2097,7 +2121,22 @@ Future<int> _gate(LocalGateOptions o) async {
             '${logs.path}/$runTag.txt',
           ).writeAsStringSync('${files.join('\n')}\n');
           _fresh(out);
-          final _Ran r = await _runDistTest(o, dart, args, cwd: app, log: log);
+          final _Ran r = await _runDistTest(
+            o,
+            dart,
+            args,
+            cwd: app,
+            log: log,
+            greenOutput: watchGreen && tag != null ? out : null,
+          );
+          if (watchGreen &&
+              tag != null &&
+              r.exitCode != 0 &&
+              r.output.contains(
+                'DIST TEST VERDICT: NOT RUN - $kGreenUnitReason',
+              )) {
+            return judgeDistTest(r.exitCode, r.output);
+          }
           final GateDistRun head = readGateDistRun(
             Directory(out),
             filtered: package == null,
@@ -2323,6 +2362,7 @@ Future<int> _gate(LocalGateOptions o) async {
           item('tests', (File log) async {
             if (units != null) {
               return _runUnits(
+                watchGreen: watchGreen,
                 assistPlan: assistPlan,
                 assistTable: assistTable,
                 o: o,
@@ -2660,6 +2700,7 @@ List<CommitStatus>? _readStatuses(String repo, String sha) {
 /// shard skips on it, and the hosted gate asks for every unit green -- so a
 /// unit red here with pre-existing reds only counts for this gate's verdict.
 Future<GateVerdict> _runUnits({
+  required bool watchGreen,
   required HostedUnitPlan? assistPlan,
   required String? assistTable,
   required LocalGateOptions o,
@@ -2897,7 +2938,8 @@ Future<GateVerdict> _runUnits({
       final tag = 'unit-$i-of-$total';
       Future<GateVerdict> run() =>
           runUnit(tag, shards[i], File('${logs.path}/$tag.log'));
-      final signal = File('${logs.path}/dist-$tag/$kHostedStartedFile');
+      final marker = watchGreen ? kGreenUnitFile : kHostedStartedFile;
+      final signal = File('${logs.path}/dist-$tag/$marker');
       final GateVerdict v = o.assistHosted && assistPlan != null
           ? await whileAssisting(
               signal: signal,
@@ -2910,7 +2952,21 @@ Future<GateVerdict> _runUnits({
               ),
               run: run,
             )
+          : watchGreen
+          ? await whileAssisting(
+              signal: signal,
+              started: () => queue.confirmed(i),
+              run: run,
+            )
           : await run();
+      if (watchGreen &&
+          signal.existsSync() &&
+          v.summary.endsWith('NOT RUN - $kGreenUnitReason') &&
+          await queue.confirmed(i)) {
+        greenElsewhere.add(i);
+        stdout.writeln('  [units] $tag: verified elsewhere; no local credit');
+        continue;
+      }
       if (o.assistHosted &&
           signal.existsSync() &&
           v.summary.endsWith('NOT RUN - $kHostedYieldReason')) {
