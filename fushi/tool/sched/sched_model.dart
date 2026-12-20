@@ -651,6 +651,7 @@ class SchedJob {
     this.runningUnits = const <SchedUnit>[],
     this.memShortWhy = const <String, String>{},
     this.memShortUnits = const <String, int>{},
+    this.isolateHeavy = const <String>{},
     this.memShortCongested = const <String>{},
     this.priority = SchedPriority.normal,
     this.assistHosted = false,
@@ -782,6 +783,11 @@ class SchedJob {
   /// one, until they stalled out as not run). Per job like [memShortWhy]:
   /// the need is this job's.
   final Map<String, int> memShortUnits;
+
+  /// A heavy tester alone exceeded the worker's reported room. On these
+  /// nodes a heavy probe runs alone. Ordinary batches still respect the
+  /// time budget and [memShortUnits] even while heavy work remains queued.
+  final Set<String> isolateHeavy;
 
   /// The nodes of [memShortWhy] whose refusal was congestion: when the
   /// worker turned the batch down, other admitted work held part of the

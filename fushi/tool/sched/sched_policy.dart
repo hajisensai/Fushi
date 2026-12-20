@@ -885,6 +885,12 @@ List<SchedUnit> _cut(
   ];
   final int? most = job.memShortUnits[node.name];
   if (most == null) return units;
+  if (job.isolateHeavy.contains(node.name)) {
+    // Keep the queue's pinned-first order. Never mix a heavy probe
+    // with ordinary work, or inflate the time- and size-bounded cut.
+    if (units.first.memHeavy) return [units.first];
+    return units.take(most).takeWhile((unit) => !unit.memHeavy).toList();
+  }
   // Its worker refused a bigger batch of this job for memory: what fits,
   // the units only some nodes may run first (SchedJob.memShortUnits).
   return _heavyHeld(<SchedUnit>[
@@ -1339,6 +1345,7 @@ SchedJob _jobWith(
   runningUnits: runningUnits,
   memShortWhy: j.memShortWhy,
   memShortUnits: j.memShortUnits,
+  isolateHeavy: j.isolateHeavy,
   memShortCongested: j.memShortCongested,
   priority: j.priority,
   assistHosted: j.assistHosted,
