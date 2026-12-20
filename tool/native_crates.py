@@ -35,7 +35,8 @@ Commands (cwd anywhere inside the repo):
       `NAME=VALUE` lines the crate's build_* scripts read when the host test library is built:
       `<CRATE>_FEATURES=<test_features>` (empty value with --release: a shipped library never carries
       test features, and an inherited value must not leak in) and, with --with-id-audit-variant,
-      `<CRATE>_ID_AUDIT_VARIANT=1` for an `id_audit` crate. Variable names are derived from the crate
+      `<CRATE>_ID_AUDIT_VARIANT=1` for an `id_audit` crate. Release always clears the audit switch,
+      even when the caller requests both modes. Variable names are derived from the crate
       name (env_prefix), and `check` verifies every build script of the crate really reads them.
   host-test-libs <platform> [--server]
       `<name>\t<build script>\t<library>\t<library the test host loads>` (paths relative to the repo
@@ -629,8 +630,8 @@ def build_env(crate: Crate, release: bool, with_id_audit_variant: bool) -> List[
     env: List[Tuple[str, str]] = []
     if crate.test_features:
         env.append((f"{crate.env_prefix}_FEATURES", "" if release else crate.test_features))
-    if with_id_audit_variant and crate.id_audit:
-        env.append((f"{crate.env_prefix}_ID_AUDIT_VARIANT", "1"))
+    if crate.id_audit and (release or with_id_audit_variant):
+        env.append((f"{crate.env_prefix}_ID_AUDIT_VARIANT", "" if release else "1"))
     return env
 
 
