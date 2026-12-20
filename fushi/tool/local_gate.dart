@@ -850,6 +850,75 @@ List<int> unitClaimOrder(int total, Set<int> hostedRunning) => <int>[
     if (hostedRunning.contains(i)) i,
 ];
 
+/// The hosted gate and the local final read accept the same proof: one
+/// complete partition for this commit. A missing or partial read proves
+/// nothing, even if units from different partitions cover all indices.
+GateVerdict? completedUnitVerdict(List<CommitStatus>? statuses, int total) {
+  if (statuses == null) return null;
+  final String? complete = fullyGreenDigest(statuses, total: total);
+  return complete == null
+      ? null
+      : GateVerdict.pass(
+          '$total/$total units green (digest $complete; all confirmed on GitHub)',
+        );
+}
+
+/// A claim is exclusive within this gate. Workers requesting work together
+/// share only the in-flight GitHub reads. A later claim sees the latest
+/// hosted placements; an in-progress check is never evidence of success.
+class LocalUnitQueue {
+  LocalUnitQueue({
+    required this.total,
+    required this.digest,
+    required this.readStatuses,
+    required this.readRunning,
+  }) : _remaining = <int>{for (int i = 0; i < total; i++) i};
+
+  final int total;
+  final String digest;
+  final Future<List<CommitStatus>?> Function() readStatuses;
+  final Future<Set<int>> Function() readRunning;
+  final Set<int> _remaining;
+  final List<int> greenElsewhere = <int>[];
+  Future<Set<int>>? _pending;
+
+  bool get hasWork => _remaining.isNotEmpty;
+
+  Future<Set<int>> _refresh() async {
+    final (statuses, running) = await (readStatuses(), readRunning()).wait;
+    if (statuses != null) {
+      // Success for one partition is immutable on this commit. Never
+      // combine partial results for two partitions. The final verdict
+      // still reads all statuses back independently.
+      final bool covered = fullyGreenDigest(statuses, total: total) != null;
+      _remaining.removeWhere((int i) {
+        if (!covered &&
+            !unitGreen(statuses, index: i, total: total, digest: digest)) {
+          return false;
+        }
+        greenElsewhere.add(i);
+        return true;
+      });
+    }
+    return running;
+  }
+
+  Future<({int index, bool hosted})?> claim() async {
+    if (!hasWork) return null;
+    final Set<int> running = await (_pending ??= _refresh().whenComplete(
+      () => _pending = null,
+    ));
+    // No await between choosing and removing: other workers may have
+    // resumed from the same read and taken the last unit.
+    for (final int index in unitClaimOrder(total, running)) {
+      if (_remaining.remove(index)) {
+        return (index: index, hosted: running.contains(index));
+      }
+    }
+    return null;
+  }
+}
+
 /// Whether a unit's run ([v], what `runSuites` judged over its [files]) is
 /// whole and green -- the only kind of unit written as a green status: every
 /// suite of it ran here and passed. A suite left to CI (no node here can run
@@ -1399,6 +1468,24 @@ Future<int> _gate(LocalGateOptions o) async {
       packages: i.packages,
     );
     reusedFrom[item] = prior.record.sha;
+  }
+  // Only pay for an extra early read when it can remove the entire
+  // checkout/bootstrap. Otherwise _runUnits reads after setup, so it
+  // can also see shards that finished while the checkout was prepared.
+  if (units != null &&
+      o.items.contains('tests') &&
+      !found.containsKey('tests') &&
+      o.items.every(
+        (String item) => item == 'tests' || found.containsKey(item),
+      )) {
+    final GateVerdict? confirmed = completedUnitVerdict(
+      _readStatuses(o.repo, sha),
+      units,
+    );
+    if (confirmed != null) {
+      found['tests'] = confirmed;
+      reusedFrom['tests'] = sha;
+    }
   }
   for (final String item in o.items) {
     stdout.writeln(
@@ -2251,6 +2338,29 @@ Future<GateVerdict> _runUnits({
   if (first == null) {
     return const GateVerdict.fail('could not read the commit statuses');
   }
+  final UnitHeadCheck? head = o.pr == null || !o.postStatus
+      ? null
+      : UnitHeadCheck(sha, () async {
+          final String? value = await gh(<String>[
+            'api',
+            'repos/${o.repo}/pulls/${o.pr}',
+            '--jq',
+            '.head.sha',
+          ]);
+          return value?.trim();
+        });
+  // The final verdict already accepts a single complete partition for
+  // this SHA. No need to fetch its (possibly expired) timing artifact,
+  // repartition the checkout or claim each completed unit in turn.
+  final GateVerdict? complete = completedUnitVerdict(first, total);
+  if (complete != null) {
+    if (head != null && await head.moved()) {
+      return GateVerdict.fail(
+        'PR #${o.pr} moved off $sha; stopped claiming units',
+      );
+    }
+    return complete;
+  }
   final String table;
   final String? pinned = pinnedTable(first);
   if (pinned != null) {
@@ -2356,58 +2466,54 @@ Future<GateVerdict> _runUnits({
   stdout.writeln('  [units] $total units, table $table, digest $digest');
 
   // ---- claim, run, post ---------------------------------------------------
-  final String? checkRuns = await gh(<String>[
-    'api',
-    '--paginate',
-    'repos/${o.repo}/commits/$sha/check-runs?per_page=100',
-    '--jq',
-    '.check_runs[] | {name, status} | @json',
-  ]);
-  final Set<int> hostedRunning = checkRuns == null
-      ? <int>{}
-      : hostedRunningUnits(<Map<String, dynamic>>[
-          for (final String l in const LineSplitter().convert(checkRuns))
-            if (l.trim().isNotEmpty) jsonDecode(l) as Map<String, dynamic>,
-        ], total);
-  final List<int> queue = unitClaimOrder(total, hostedRunning);
+  final LocalUnitQueue queue = LocalUnitQueue(
+    total: total,
+    digest: digest,
+    readStatuses: () async {
+      final String? raw = await gh(statusListCommand(repo: o.repo, sha: sha));
+      if (raw == null) return null;
+      try {
+        return parseStatusLines(raw);
+      } on FormatException catch (e) {
+        stderr.writeln('  [units] unreadable statuses: ${e.message}');
+        return null;
+      }
+    },
+    readRunning: () async {
+      final String? raw = await gh(<String>[
+        'api',
+        '--paginate',
+        'repos/${o.repo}/commits/$sha/check-runs?per_page=100',
+        '--jq',
+        '.check_runs[] | {name, status} | @json',
+      ]);
+      if (raw == null) return <int>{};
+      return hostedRunningUnits(<Map<String, dynamic>>[
+        for (final String line in const LineSplitter().convert(raw))
+          if (line.trim().isNotEmpty) jsonDecode(line) as Map<String, dynamic>,
+      ], total);
+    },
+  );
   final List<int> ranHere = <int>[];
-  final List<int> greenElsewhere = <int>[];
+  final List<int> greenElsewhere = queue.greenElsewhere;
   final Map<int, String> red = <int, String>{};
   // Units that ran here without a new red but not wholly green (pre-existing
   // reds, suites left to CI): they pass this gate, never written as green.
   final Map<int, GateVerdict> notWhole = <int, GateVerdict>{};
 
-  final UnitHeadCheck? head = o.pr == null || !o.postStatus
-      ? null
-      : UnitHeadCheck(sha, () async {
-          final String? value = await gh(<String>[
-            'api',
-            'repos/${o.repo}/pulls/${o.pr}',
-            '--jq',
-            '.head.sha',
-          ]);
-          return value?.trim();
-        });
   bool superseded = false;
   Future<void> worker() async {
-    while (queue.isNotEmpty) {
+    while (queue.hasWork) {
       if (head != null && await head.moved()) {
         superseded = true;
         return;
       }
-      // Another worker may have claimed the last unit during the head read.
-      if (queue.isEmpty) return;
-      final int i = queue.removeAt(0);
-      final List<CommitStatus>? now = _readStatuses(o.repo, sha);
-      if (now != null &&
-          unitGreen(now, index: i, total: total, digest: digest)) {
-        greenElsewhere.add(i);
-        stdout.writeln('  [units] ${unitContext(i, total)} already green');
-        continue;
-      }
+      final claim = await queue.claim();
+      if (claim == null) return;
+      final int i = claim.index;
       stdout.writeln(
         '  [units] ${unitContext(i, total)}: running ${shards[i].length} suites'
-        '${hostedRunning.contains(i) ? ' (the hosted shard is running it too)' : ''}',
+        '${claim.hosted ? ' (the hosted shard is running it too)' : ''}',
       );
       final GateVerdict v = await runUnit(
         'unit-$i-of-$total',
