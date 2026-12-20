@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T12:21:47Z",
+ "generatedAt": "2026-12-20T12:38:28Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "03a8f398810dd9519b4b21ce03012df38745bb91",
@@ -12,8 +12,8 @@
    "version": "3.4.2",
    "sha": "03a8f398810dd9519b4b21ce03012df38745bb91",
    "unknown": false,
-   "publishedAt": "2026-12-20T12:21:32Z",
-   "testflight": false,
+   "publishedAt": "2026-12-20T12:38:07Z",
+   "testflight": true,
    "baseSeq": 38304,
    "prs": [
     5436
@@ -25,16 +25,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50620364085"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50620364085"
+     "state": "ok"
     },
     "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50620364085"
+     "state": "ok"
     }
    }
   },
@@ -106,58 +103,10 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 38238,
-   "version": "3.4.2",
-   "sha": "ceb36e03b2bb21c6738592d93edd85f6ae7dd637",
-   "unknown": false,
-   "publishedAt": "2026-12-19T08:48:42Z",
-   "testflight": true,
-   "baseSeq": 38231,
-   "prs": [
-    5396,
-    5384
-   ],
-   "direct": [
-    {
-     "sha": "11a4d927cd5e20b8a4daae5599d5999fa4c34120",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "d13c5c9e749c1d0546fcaf60923dbba693e63a26",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50461803348"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
   }
  ],
  "pending": null,
  "prs": {
-  "5384": {
-   "number": 5384,
-   "title": "perf(dict): 清除查词目录关闭后的内存与静态注入/CSS残留，词典管理启用开关补乐观态",
-   "author": "W1ght",
-   "mergedAt": "2026-12-18T18:33:11Z",
-   "additions": 186,
-   "deletions": 86,
-   "labels": []
-  },
   "5390": {
    "number": 5390,
    "title": "fix(video, media_server): 媒体服务器剧集换 id 对账与封面自愈，修复慢流与远端断点丢失 (BUG-6245, BUG-6246)",
@@ -165,15 +114,6 @@
    "mergedAt": "2026-12-19T10:01:26Z",
    "additions": 1649,
    "deletions": 185,
-   "labels": []
-  },
-  "5396": {
-   "number": 5396,
-   "title": "fix(ci): 修复多平台发包 CI 失败并加固 Linux OOM / Bash 3.2 / 并发审计 / Apple 重试防线",
-   "author": "W1ght",
-   "mergedAt": "2026-12-19T07:49:24Z",
-   "additions": 459,
-   "deletions": 108,
    "labels": []
   },
   "5430": {
