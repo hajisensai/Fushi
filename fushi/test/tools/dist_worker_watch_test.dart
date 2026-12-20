@@ -764,9 +764,8 @@ wp_exit "\$rc"
         expect('${r.stdout}', contains('rc=0'), reason: '${r.stderr}');
         expect(r.exitCode, 0, reason: '${r.stderr}');
         expect(sw.elapsed, lessThan(const Duration(seconds: 40)));
-        final DistExitStatus? said = DistExitLine(
-          nonce,
-        ).status('${r.stdout}'.trim().split('\n').last);
+        final DistExitStatus? said = DistExitLine(nonce)
+            .status('${r.stdout}'.trim().split('\n').last);
         expect(said?.code, 0, reason: '${r.stdout}');
         expect(said?.overCap?.capMb, 100, reason: '${r.stdout}');
         expect(said!.overCap!.seenMb, greaterThan(100));
@@ -832,9 +831,8 @@ $body
 
       test('an admitted work holds back what it has not taken yet, so a '
           'second admission cannot count that memory as free', () async {
-        File(
-          '$checkout/second.sh',
-        ).writeAsStringSync(runner('wp_mem_admit; echo "second=\$?"'));
+        File('$checkout/second.sh')
+            .writeAsStringSync(runner('wp_mem_admit; echo "second=\$?"'));
         File('$checkout/runner.sh').writeAsStringSync(
           runner('''
 wp_work_begin "\$1" run
@@ -889,9 +887,8 @@ echo started
           'echo \$\$',
         ], environment: workerScriptEnv());
         final String dead = '${gone.stdout}'.trim();
-        File(
-          '$checkout/.mem/res.$dead',
-        ).writeAsStringSync('$dead 1 6000 4000 9999999999\n');
+        File('$checkout/.mem/res.$dead')
+            .writeAsStringSync('$dead 1 6000 4000 9999999999\n');
         File('$checkout/runner.sh').writeAsStringSync(
           runner('''
 start=\$(wp_start \$\$)
@@ -919,9 +916,8 @@ ls "\$DIST_MEM_DIR" | grep -c '^res'
           'echo \$\$',
         ], environment: workerScriptEnv());
         final String dead = '${gone.stdout}'.trim();
-        File(
-          '$checkout/.mem/res.$dead',
-        ).writeAsStringSync('$dead 1 6000 0 9999999999\n');
+        File('$checkout/.mem/res.$dead')
+            .writeAsStringSync('$dead 1 6000 0 9999999999\n');
         File('$checkout/runner.sh').writeAsStringSync(
           runner('''
 start=\$(wp_start \$\$)
@@ -1026,9 +1022,8 @@ wp_reap "\$pid"
           reason: '$f starts its child without wp_spawn',
         );
       }
-      final String prepare = File(
-        '$distWorkerScriptsDir/worker_prepare.sh',
-      ).readAsStringSync();
+      final String prepare = File('$distWorkerScriptsDir/worker_prepare.sh')
+          .readAsStringSync();
       expect(prepare, contains('/worker_watch.sh" "\$state" prepare'));
       expect(prepare, isNot(contains('while sleep')));
       // Every `==>` step of the prepare names its limits.
@@ -1157,6 +1152,71 @@ kill "$live"
       expect(err, contains('its process is gone'));
     });
 
+    // 2026-12-17, wight-mac: 24 flutter_tester outlived their batches as
+    // children of init, holding 19 GB of a temp directory the sweep had
+    // removed (df counted it, du could not see it), and the worker turned
+    // every batch away below its disk floor.
+    test(
+      'the sweep ends what still runs in a gone batch\'s temp directory '
+      'before removing it, and leaves what runs in a live batch\'s alone',
+      () async {
+        File('$checkout/users.sh').writeAsStringSync(r'''
+. "$1/worker_proc.sh"
+d=$2/users
+mkdir -p "$d"
+sleep 300 &
+live=$!
+bash -c 'exit 0' &
+dead=$!
+wait "$dead"
+mkdir "$d/tmp-$live" "$d/tmp-$dead" "$d/tmp-${dead}0"
+printf 'pid=%s start=%s started=0\n' "$live" "$(wp_start "$live")" \
+  > "$d/tmp-$live/.fushi-batch"
+# Testers as a batch starts them: the listener under the batch's TMPDIR.
+perl -e 'sleep 300' "$d/tmp-$dead/listener.dart.dill" &
+left=$!
+perl -e 'sleep 300' "$d/tmp-$live/listener.dart.dill" &
+running=$!
+# Only a path inside the directory counts, not one that starts the same.
+perl -e 'sleep 300' "$d/tmp-${dead}0x" &
+other=$!
+until ps -ww -o args= -p "$left" | grep -q listener; do sleep 0.1; done
+until ps -ww -o args= -p "$running" | grep -q listener; do sleep 0.1; done
+until ps -ww -o args= -p "$other" | grep -q "${dead}0x"; do sleep 0.1; done
+wp_sweep_dead "$d" tmp- report
+wait "$left" 2> /dev/null
+echo "left=$(kill -0 "$left" 2> /dev/null && echo alive || echo gone)"
+echo "running=$(kill -0 "$running" 2> /dev/null && echo alive || echo gone)"
+echo "other=$(kill -0 "$other" 2> /dev/null && echo alive || echo gone)"
+echo "pid=$left"
+ls "$d"
+kill "$live" "$running" "$other"
+''');
+        final ProcessResult r = await Process.run(bash, <String>[
+          '$checkout/users.sh',
+          tool,
+          state,
+        ], environment: workerScriptEnv());
+        expect(r.exitCode, 0, reason: '${r.stderr}');
+        final List<String> out = '${r.stdout}'.trim().split('\n');
+        expect(out.take(3), <String>[
+          'left=gone',
+          'running=alive',
+          'other=alive',
+        ]);
+        final String left = out[3].split('=').last;
+        expect(out.skip(4).single, startsWith('tmp-'));
+        expect(
+          '${r.stderr}',
+          contains('ending what a gone work left running in $state/users/tmp-'),
+        );
+        expect('${r.stderr}', contains(': pid $left'));
+      },
+      skip: Platform.isWindows
+          ? 'Windows ends a work\'s processes by its job (wp_spawn)'
+          : false,
+    );
+
     test('a prepare ends with its exit code and the step\'s nonce as the '
         'last stdout line, also one of its command\'s own 255; the command '
         'never sees the nonce; with none sent, no line (BUG-5974)', () async {
@@ -1225,9 +1285,8 @@ wp_work_end "\$1"
         'the checkout and prepares', () async {
       installWorkerScript('worker_prepare.sh', Directory(checkout));
       lock(_runA);
-      File(
-        '$checkout/fushi/.fvmrc',
-      ).writeAsStringSync('{"flutter": "9.9.9"}\n');
+      File('$checkout/fushi/.fvmrc')
+          .writeAsStringSync('{"flutter": "9.9.9"}\n');
       // Stand-ins: a flutter of another version (the prepare stops at its
       // first check, exit 3) and a git that says when it is asked to check
       // something out.
@@ -1358,9 +1417,8 @@ wait "\$pid"
       await until(() => File('$state/bystander').existsSync());
       await until(() => read('bystander').isNotEmpty);
       final String pid = read('bystander');
-      File(
-        '$state/holder',
-      ).writeAsStringSync('$pid 12345 prepare $pid 12345\n');
+      File('$state/holder')
+          .writeAsStringSync('$pid 12345 prepare $pid 12345\n');
       // A pid file from before the holder record: only trusted when the
       // command line still is a worker script or its test tree.
       File('$state/run.pid').writeAsStringSync('$pid\n');
@@ -1436,9 +1494,8 @@ wait "\$pid"
         '-c',
         'echo \$\$',
       ], environment: workerScriptEnv());
-      File(
-        '$state/holder',
-      ).writeAsStringSync('${'${gone.stdout}'.trim()} 12345 prepare\n');
+      File('$state/holder')
+          .writeAsStringSync('${'${gone.stdout}'.trim()} 12345 prepare\n');
       expect(take(_runB).exitCode, kDistShimBusy, reason: 'within the grace');
       expect(read('lock/owner'), _runA);
       await Future<void>.delayed(const Duration(seconds: 2));
@@ -1542,9 +1599,9 @@ wait
         expect(left.exitCode, 0, reason: '${left.stderr}');
         await started();
         expect(
-          Directory(
-            state,
-          ).listSync().where((FileSystemEntity e) => e.path.endsWith('.pid')),
+          Directory(state)
+              .listSync()
+              .where((FileSystemEntity e) => e.path.endsWith('.pid')),
           isEmpty,
         );
         // The real session name: nothing in this test stands in for it.
@@ -1608,9 +1665,8 @@ wait
         '-c',
         'echo \$\$',
       ], environment: workerScriptEnv());
-      File(
-        '$state/holder',
-      ).writeAsStringSync('${'${gone.stdout}'.trim()} 12345 run\n');
+      File('$state/holder')
+          .writeAsStringSync('${'${gone.stdout}'.trim()} 12345 run\n');
       await Future<void>.delayed(const Duration(seconds: 2));
       final ProcessResult r = take(_runB, grace: '1');
       expect(r.exitCode, kDistShimBusy);
