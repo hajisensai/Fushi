@@ -267,6 +267,87 @@ void main() {
       expect(bestKnownMs(controller.currentFilePosition), 6500);
     });
 
+    // BUG-4966：开书后没按过播放，平台还没载入（preload:false），解码时长未知。拖进度
+    // / 快进快退 / 系统媒体控件的 seek 不能被时长守卫丢掉，要记成激活落点，第一次
+    // play 时作为 initialPosition 交给平台。
+    group('平台载入前的 seek 保留到首次播放（BUG-4966）', () {
+      Future<AudiobookPlayerController> coldLoad({
+        bool withCues = false,
+        int initialPositionMs = 0,
+      }) async {
+        final AudiobookPlayerController controller =
+            AudiobookPlayerController();
+        addTearDown(controller.dispose);
+        if (withCues) {
+          controller.setAllBookCues(<AudioCue>[_cue(0), _cue(60000)]);
+        }
+        await controller.load(
+          audiobook: _audiobook(),
+          audioFiles: <File>[
+            File('${Directory.systemTemp.path}/bug-4966-cold.mp3'),
+          ],
+          initialPositionMs: initialPositionMs,
+        );
+        expect(controller.duration, Duration.zero);
+        return controller;
+      }
+
+      Future<void> expectActivationAt(
+        _HangingJustAudioPlatform platform,
+        AudiobookPlayerController controller,
+        int ms,
+      ) async {
+        expect(platform.player?.loadCalls ?? 0, 0);
+        await controller.play();
+        expect(
+          platform.player!.loads.single.initialPosition,
+          Duration(milliseconds: ms),
+        );
+      }
+
+      test('无字幕整书拖进度条：落点留到首次播放', () async {
+        final _HangingJustAudioPlatform platform = _installHangingAudioPlatform(
+          ready: true,
+        );
+        final AudiobookPlayerController controller = await coldLoad();
+        await controller.seekGlobalMs(1500);
+        expect(bestKnownMs(controller.currentFilePosition), 1500);
+        await expectActivationAt(platform, controller, 1500);
+      });
+
+      test('系统媒体控件 seekMs：落点留到首次播放', () async {
+        final _HangingJustAudioPlatform platform = _installHangingAudioPlatform(
+          ready: true,
+        );
+        final AudiobookPlayerController controller = await coldLoad(
+          withCues: true,
+        );
+        await controller.seekMs(1200);
+        expect(bestKnownMs(controller.currentFilePosition), 1200);
+        await expectActivationAt(platform, controller, 1200);
+      });
+
+      for (final bool withCues in <bool>[false, true]) {
+        test('快进快退从恢复点起算、不被夹成 0（${withCues ? "有" : "无"}字幕）', () async {
+          final _HangingJustAudioPlatform platform =
+              _installHangingAudioPlatform(ready: true);
+          final AudiobookPlayerController controller = await coldLoad(
+            withCues: withCues,
+            initialPositionMs: 20000,
+          );
+          await controller.seekRelative(10);
+          expect(bestKnownMs(controller.currentFilePosition), 30000);
+          await controller.seekRelative(-5);
+          expect(bestKnownMs(controller.currentFilePosition), 25000);
+          await controller.seekRelative(-60);
+          expect(bestKnownMs(controller.currentFilePosition), 0);
+          await controller.seekRelative(1);
+          expect(bestKnownMs(controller.currentFilePosition), 1000);
+          await expectActivationAt(platform, controller, 1000);
+        });
+      }
+    });
+
     test('skipToCue works before audio duration is known', () async {
       _installHangingAudioPlatform();
 
@@ -668,6 +749,7 @@ class _HangingAudioPlayer extends AudioPlayerPlatform {
   final StreamController<PlaybackEventMessage> _events =
       StreamController<PlaybackEventMessage>.broadcast();
   int loadCalls = 0;
+  final List<LoadRequest> loads = <LoadRequest>[];
 
   @override
   Stream<PlaybackEventMessage> get playbackEventMessageStream => _events.stream;
@@ -675,6 +757,7 @@ class _HangingAudioPlayer extends AudioPlayerPlatform {
   @override
   Future<LoadResponse> load(LoadRequest request) {
     loadCalls++;
+    loads.add(request);
     if (ready) {
       emitPosition(
         request.initialIndex ?? 0,
