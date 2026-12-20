@@ -1,12 +1,43 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T15:18:02Z",
+ "generatedAt": "2026-12-20T16:19:35Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "75203300fb553bae41a44fe0259430aec18e2ff3",
   "seq": 38332
  },
  "builds": [
+  {
+   "seq": 38332,
+   "version": "3.4.2",
+   "sha": "75203300fb553bae41a44fe0259430aec18e2ff3",
+   "unknown": false,
+   "publishedAt": "2026-12-20T16:19:21Z",
+   "testflight": false,
+   "baseSeq": 38313,
+   "prs": [
+    5445
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640843"
+    },
+    "macos": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640843"
+    },
+    "ios": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640843"
+    }
+   }
+  },
   {
    "seq": 38313,
    "version": "3.4.2",
@@ -91,7 +122,8 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50473820646"
     },
     "windows": {
      "state": "ok"
@@ -105,33 +137,7 @@
    }
   }
  ],
- "pending": {
-  "headSha": "75203300fb553bae41a44fe0259430aec18e2ff3",
-  "headSeq": 38332,
-  "prs": [
-   5445
-  ],
-  "direct": [],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640869"
-   },
-   "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640843"
-   },
-   "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640843"
-   },
-   "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640843"
-   }
-  }
- },
+ "pending": null,
  "prs": {
   "5390": {
    "number": 5390,
