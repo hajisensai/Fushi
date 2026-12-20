@@ -270,6 +270,13 @@ class DataRootMigrator {
   @visibleForTesting
   static bool? debugTargetFoldsCaseOverride;
 
+  /// 仅供单测：在选择性搬移（[_moveTreeSelective]）对顶层项 [name] 执行 `rename` 前
+  /// 注入指定的 [FileSystemException]（返回 null = 正常执行 rename）。用于确定性覆盖
+  /// 混合 rename + copy fallback（BUG-2071）与中途失败回滚（BUG-2072）。测试须在
+  /// `try/finally` / `addTearDown` 里复位为 null。
+  @visibleForTesting
+  static FileSystemException? Function(String name)? debugTopLevelRenameError;
+
   /// SharedPreferences 落盘文件的**文件名前缀**族。桌面默认根迁移时，`oldSupportRoot`
   /// 恰好等于平台固定落点 `getApplicationSupportDirectory()`，`shared_preferences_windows`
   /// 插件把 `shared_preferences.json` 就存这个目录（见 `app_paths.dart:65-70` 的鸡生蛋
@@ -355,7 +362,6 @@ class DataRootMigrator {
       newDocs,
       if (!supportUnchanged && !mergeSupport) newSupport,
     ];
-    final List<_MovePlan> done = <_MovePlan>[];
     // TODO-1324（数据完整性铁律）：跨盘复制阶段**刻意保留的源**，只有在 fast-resume 改写 +
     // pref 提交都成功后才删除。任何在提交前的中断（崩溃 / 用户强杀卡住的迁移 / 任一步抛错）都能
     // 从**完整未删的旧根**恢复；旧实现在搬移阶段就 `_deleteSourceAfterVerifiedCopy` 删源，
@@ -368,10 +374,11 @@ class DataRootMigrator {
       newRoot.createSync(recursive: true);
       for (final _MovePlan m in moves) {
         await _moveTree(m, progress, deferredSourceDeletions);
-        done.add(m);
       }
     } catch (e) {
-      await _rollbackMoves(done);
+      // BUG-2072：直接按每份 plan 自身记录的已搬/已复制明细倒序回滚（含正在搬到一半
+      // 就抛错的那份 plan），绝不遗漏已 rename 的顶层项被 _cleanupCreatedSubtrees 删掉。
+      await _rollbackMoves(moves);
       // TODO-1182：回滚只清理迁移自己创建的 documents/support 子树，**绝不**删用户选定的
       // 整个 newRoot（它可能是安装目录或含用户其它文件）；newRoot 本体一律保留。
       await _cleanupCreatedSubtrees(createdSubtrees);
@@ -401,7 +408,7 @@ class DataRootMigrator {
       );
     } catch (e) {
       // 把已搬目录搬回旧根、只清迁移自建子树（不删用户选定的 newRoot 本体）。
-      await _rollbackMoves(done);
+      await _rollbackMoves(moves);
       await _cleanupCreatedSubtrees(createdSubtrees);
       throw DataRootMigrationException('改写下载续传文件里的路径失败，已回滚到旧根', cause: e);
     }
@@ -419,7 +426,7 @@ class DataRootMigrator {
       // 指在新根位置的值也会被反向规则误改。跨盘复制时旧根从未改写，写回的是随后被清掉的
       // 新根副本，同样无害。
       await resumeRebase.revert();
-      await _rollbackMoves(done);
+      await _rollbackMoves(moves);
       await _cleanupCreatedSubtrees(createdSubtrees);
       throw DataRootMigrationException('写入新数据根设置失败，已回滚到旧根', cause: e);
     }
@@ -578,6 +585,7 @@ class DataRootMigrator {
         // 树里某个文件 → rename 返回锁码 5/32/33；有界退避重试把瞬态锁转成成功。
         // 同盘原子 rename：源随之移走（单条 syscall、near-instant），无需延迟删源。
         await _withLockRetry(() => src.rename(dst.path));
+        plan.wholeTreeMoved = true;
         return;
       } on FileSystemException catch (e) {
         if (!_shouldCopyAfterRenameFailure(e)) rethrow;
@@ -614,7 +622,12 @@ class DataRootMigrator {
       if (!debugForceCopyFallback) {
         try {
           // 同盘 rename：源随之移走（原子、near-instant），无需延迟删源。
-          await _withLockRetry(() => entity.rename(target));
+          await _withLockRetry(() async {
+            final FileSystemException? injected = debugTopLevelRenameError
+                ?.call(name);
+            if (injected != null) throw injected;
+            await entity.rename(target);
+          });
           plan.movedTopLevelNames.add(name);
           continue;
         } on FileSystemException catch (e) {
@@ -623,11 +636,15 @@ class DataRootMigrator {
       }
       // 跨卷或沙箱/权限拒绝 rename：整树复制校验（目录）/ 单文件复制校验，**不立即删源**。
       // TODO-1324：把源记入 deferredSourceDeletions，只有 pref 提交成功后才删（中断安全）。
+      // 先记进 copiedTopLevelNames 再开始复制：即便复制到一半抛错，合并搬入模式下的回滚
+      // 也能清掉 dst 里已写出的半成品（BUG-2071）。
       if (entity is Directory) {
+        plan.copiedTopLevelNames.add(name);
         await _copyTreeVerified(entity, Directory(target), progress);
         plan.deferredCopy = true;
         deferredSourceDeletions.add(entity);
       } else if (entity is File) {
+        plan.copiedTopLevelNames.add(name);
         // BUG-1869：顶层单文件也是一个进度单元——先计入分母再复制，否则分子会越过分母
         //（support 根顶层的 fushi.db / -wal / -shm 各多算一次 → 「623 / 620」）。
         progress.addToTotal(1);
@@ -638,10 +655,6 @@ class DataRootMigrator {
         deferredSourceDeletions.add(entity);
       }
     }
-  }
-
-  static bool _isCrossDevice(FileSystemException e) {
-    return _isCrossDeviceErrorCode(e.osError?.errorCode);
   }
 
   // POSIX EXDEV=18；Windows ERROR_NOT_SAME_DEVICE=17。
@@ -836,18 +849,18 @@ class DataRootMigrator {
     return srcLen;
   }
 
-  Future<void> _rollbackMoves(List<_MovePlan> done) async {
-    // 把已搬到新根的子树搬回旧根原位（尽力而为）。选择性搬移的 plan（support + prefs
-    // 例外）：src 里还留着 prefs 文件，不能整目录 rename 覆盖 → 逐顶层项合并搬回。
-    for (final _MovePlan m in done.reversed) {
-      if (m.deferredCopy) {
-        // TODO-1324：跨盘复制且源尚未删除（延迟到提交后）——源在旧根**完好无损**，无需搬回。
-        // 新根里的副本由随后的 _cleanupCreatedSubtrees 整目录清除。这是本次修复的核心不变量：
-        // 提交前绝不删源 → 任何失败/中断都能从完整旧根恢复，回滚只是清掉新根半成品。
-        continue;
-      }
+  Future<void> _rollbackMoves(List<_MovePlan> moves) async {
+    // 把已搬到新根的子树搬回旧根原位（尽力而为）。选择性搬移的 plan（白名单、prefs
+    // 例外、合并搬入）按单项精确回滚（BUG-2071 / BUG-2072）：即便其中部分项走了
+    // deferredCopy，其余已 rename 的顶层项仍必须搬回旧根、已复制的顶层项必须从 dst 清掉。
+    for (final _MovePlan m in moves.reversed) {
       if (m.isSelective) {
         await _rollbackSelective(m);
+        continue;
+      }
+      if (!m.wholeTreeMoved || m.deferredCopy) {
+        // 非选择性整树搬移尚未成功 rename，或走了跨盘复制且源未删除——源在旧根完好无损，
+        // 新根副本由随后的 _cleanupCreatedSubtrees 清除。
         continue;
       }
       try {
@@ -870,39 +883,74 @@ class DataRootMigrator {
     }
   }
 
-  /// 选择性搬移的回滚：把**本次真正搬进去**的顶层项（[_MovePlan.movedTopLevelNames]）
-  /// 逐个从 [m.dst] 搬回 [m.src]，同卷 rename / 跨卷 copy+delete；搬完删掉本次自建的 dst
-  /// 目录。尽力而为——回滚是异常清理，任何一步失败只记日志不再抛。
+  /// 选择性搬移的回滚：
+  /// - 把本次以 rename 搬进去的顶层项（[_MovePlan.movedTopLevelNames]）逐个从 [m.dst]
+  ///   搬回 [m.src]，同卷 rename / 跨卷或权限拒绝时走 [_shouldCopyAfterRenameFailure]
+  ///   回退 copy+delete；
+  /// - 把本次以 copy 写进去的顶层项（[_MovePlan.copiedTopLevelNames]）逐个从 [m.dst]
+  ///   删掉（mergeIntoDestination 下 [m.dst] 不进 `createdSubtrees`，必须这里清理，
+  ///   源仍在 [m.src] 完好无损）；
+  /// - 非合并模式且已搬项全部搬回时删掉本次自建的 [m.dst] 目录。
   ///
-  /// BUG-1188：判据从「列 dst 的全部顶层项」改成「本次搬进去的那些项」，并在
-  /// [_MovePlan.mergeIntoDestination] 时保留 dst 本体。旧实现假设 dst 是迁移自建的空目录，
-  /// 合并搬入（归一化回默认位置，dst = 平台固定落点）下会把用户的 `shared_preferences.json`
-  /// 一起搬进即将被删的旧根、再把 dst 整个删掉 = 抹掉全部设置。
+  /// BUG-1188：只动本次搬/复制进去的项，并在 [mergeIntoDestination] 时保留 dst 本体
+  /// 与其中的 `shared_preferences.json`。尽力而为——任一单项失败记日志继续处理其余项。
   Future<void> _rollbackSelective(_MovePlan m) async {
     try {
       if (!await m.dst.exists()) return;
-      await m.src.create(recursive: true);
-      for (final String name in m.movedTopLevelNames) {
-        final String from = p.join(m.dst.path, name);
-        final FileSystemEntity entity = await FileSystemEntity.isDirectory(from)
-            ? Directory(from)
-            : File(from);
-        if (!await entity.exists()) continue;
-        final String back = p.join(m.src.path, name);
-        try {
-          await entity.rename(back);
-        } on FileSystemException catch (e) {
-          if (!_isCrossDevice(e)) rethrow;
-          if (entity is Directory) {
-            await _copyTreeVerified(entity, Directory(back));
-            await entity.delete(recursive: true);
-          } else if (entity is File) {
-            await entity.copy(back);
-            await entity.delete();
+      bool allMovedRestored = true;
+      if (m.movedTopLevelNames.isNotEmpty) {
+        await m.src.create(recursive: true);
+        for (final String name in m.movedTopLevelNames.reversed) {
+          final String from = p.join(m.dst.path, name);
+          try {
+            final FileSystemEntityType type = await FileSystemEntity.type(
+              from,
+              followLinks: false,
+            );
+            if (type == FileSystemEntityType.notFound) continue;
+            final FileSystemEntity entity =
+                type == FileSystemEntityType.directory
+                ? Directory(from)
+                : File(from);
+            final String back = p.join(m.src.path, name);
+            try {
+              await _withLockRetry(() => entity.rename(back));
+            } on FileSystemException catch (e) {
+              if (!_shouldCopyAfterRenameFailure(e)) rethrow;
+              if (entity is Directory) {
+                await _copyTreeVerified(entity, Directory(back));
+                await _withLockRetry(() => entity.delete(recursive: true));
+              } else if (entity is File) {
+                await entity.copy(back);
+                await _withLockRetry(() => entity.delete());
+              }
+            }
+          } catch (e) {
+            allMovedRestored = false;
+            debugPrint('DataRootMigrator: 选择性回滚单项失败 $from: $e');
           }
         }
       }
-      if (!m.mergeIntoDestination) await _deleteIfPresent(m.dst);
+      for (final String name in m.copiedTopLevelNames.reversed) {
+        final String copied = p.join(m.dst.path, name);
+        try {
+          final FileSystemEntityType type = await FileSystemEntity.type(
+            copied,
+            followLinks: false,
+          );
+          if (type == FileSystemEntityType.notFound) continue;
+          if (type == FileSystemEntityType.directory) {
+            await _deleteIfPresent(Directory(copied));
+          } else {
+            await _withLockRetry(() => File(copied).delete());
+          }
+        } catch (e) {
+          debugPrint('DataRootMigrator: 清理已复制顶层项失败 $copied: $e');
+        }
+      }
+      if (!m.mergeIntoDestination && allMovedRestored) {
+        await _deleteIfPresent(m.dst);
+      }
     } catch (e) {
       debugPrint('DataRootMigrator: 选择性回滚失败 ${m.dst.path}: $e');
     }
@@ -1163,9 +1211,16 @@ class _MovePlan {
 
   /// 本 plan 实际以 rename 搬进 dst 的顶层项基名。回滚只搬回这些项——merge 模式下 dst 里
   /// 还有先于迁移就存在的项（prefs），照 dst 列目录回滚会把它们一并搬进 src（= 把用户设置
-  /// 挪进一个即将被删的目录）。跨盘 copy 分支不记：那条路径源未删、回滚整体跳过（见
-  /// [deferredCopy]）。
+  /// 挪进一个即将被删的目录）。
   final List<String> movedTopLevelNames = <String>[];
+
+  /// 本 plan 实际以 copy 写进 dst 的顶层项基名（跨盘 / 权限回退）。回滚时源仍在 src 完好，
+  /// 只需把 dst 里这些副本删掉——merge 模式下 dst 不在 `createdSubtrees` 里，必须按此清单清。
+  final List<String> copiedTopLevelNames = <String>[];
+
+  /// 非选择性整树搬移的同盘 `rename` 是否已成功（只有为真且非 [deferredCopy] 时才需要
+  /// 把整棵 dst 目录 rename 回 src）。
+  bool wholeTreeMoved = false;
 
   /// TODO-1226：只允许搬移的顶层项基名白名单；null = 全部可搬（Fushi 专属根整树
   /// 语义）。非 null（共享用户 `Documents`）⇒ 白名单外的顶层项（用户文件、shell
@@ -1177,8 +1232,9 @@ class _MovePlan {
   /// 里还留着 prefs）。
   final Set<String> excludeTopLevelNames;
 
-  /// TODO-1324：本 plan 走了「跨盘 copy 且源延迟到提交后才删」的路径。为 true 时源仍在
-  /// 旧根完好无损 → 回滚无需搬回（跳过 _rollbackMoves 的搬回逻辑），只清新根半成品。
+  /// TODO-1324：本 plan 走了（或部分走了）「跨盘 copy 且源延迟到提交后才删」的路径。
+  /// 非选择性 plan 为 true 时源仍在旧根完好无损；选择性 plan 仍须按
+  /// [movedTopLevelNames] / [copiedTopLevelNames] 逐项回滚（BUG-2071）。
   bool deferredCopy = false;
 
   bool get isSelective =>
