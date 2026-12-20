@@ -1,8 +1,14 @@
 /// 制卡后自动按词频重排新卡——**调度层**（防抖 + 单飞，无 UI 依赖）。
 ///
 /// 数据流：制卡成功 → [AnkiAutoRepositionScheduler.notifyMined] 收下**后端实际
-/// 落卡的牌组名**（`MineOutcome.deckName`）→ 防抖窗口内的多次制卡合并成一批 →
-/// 一次 `plan` + `apply` 把这批新卡排到正确位置 → 清理过期快照。
+/// 落卡的牌组名**（`MineOutcome.deckName`）与**新卡的 note id** → 防抖窗口内的多次
+/// 制卡合并成一批 → 一次 `plan(onlyNoteIds:)` + `apply` 只把这批新卡插到正确位置
+/// （牌组里已有的卡一张都不写）→ 清理过期快照。
+///
+/// 为什么只写这批新卡（反馈 aA3fKlAm45）：改写一张卡的位置会刷新它的修改时间，而
+/// Anki 同步按修改时间裁决卡片冲突。已有新卡可能已在手机上学过、只是电脑还没同步到，
+/// 电脑把它当新卡改位置，同步后手机上的学习进度就被覆盖成新卡。刚制的卡只存在于
+/// 本机，改它不会和任何设备冲突。
 ///
 /// 触发点接在 `AutoRepositionAnkiRepository`（`auto_reposition_anki_repository.dart`）
 /// 上，它包在 `ankiRepositoryProvider` 最外层，因此查词/阅读器/视频/漫画所有制卡
@@ -101,7 +107,8 @@ class AnkiAutoRepositionScheduler {
   final Duration _debounce;
   final int _keepSnapshots;
 
-  final Set<String> _pending = <String>{};
+  /// 牌组名 → 这一批在该牌组里新制的 note id。
+  final Map<String, Set<int>> _pending = <String, Set<int>>{};
   Timer? _timer;
   bool _running = false;
   bool _disposed = false;
@@ -113,14 +120,15 @@ class AnkiAutoRepositionScheduler {
   /// 既没在等防抖也没在跑、且没有待办（测试与诊断用）。
   bool get isIdle => _timer == null && !_running && _pending.isEmpty;
 
-  /// 制卡成功后调用。[deckName] 是**后端实际落卡**的牌组名。
+  /// 制卡成功后调用。[deckName] 是**后端实际落卡**的牌组名，[noteId] 是新卡所属
+  /// note——重排只会写这些 note 的卡。
   ///
   /// 这里不查开关也不查后端支持：那两项要读设置（异步），而本方法在制卡的
   /// 返回路径上，必须是同步且极廉价的。真正的判据在 [_flush] 里、防抖窗口
   /// 到期后统一查一次——顺带让「制卡途中把开关关掉」立即生效。
-  void notifyMined(String deckName) {
+  void notifyMined(String deckName, int noteId) {
     if (_disposed || deckName.isEmpty) return;
-    _pending.add(deckName);
+    _pending.putIfAbsent(deckName, () => <int>{}).add(noteId);
     _timer?.cancel();
     _timer = Timer(_debounce, () {
       _timer = null;
@@ -145,8 +153,9 @@ class AnkiAutoRepositionScheduler {
     _running = true;
     try {
       while (_pending.isNotEmpty) {
-        final List<String> decks = _pending.toList()..sort();
+        final Map<String, Set<int>> batch = Map<String, Set<int>>.of(_pending);
         _pending.clear();
+        final List<String> decks = batch.keys.toList()..sort();
         final AnkiSettings settings = await _loadSettings();
         // 开关与后端支持每轮都重新判：用户可能在防抖窗口里关掉开关，或者
         // 「制卡到已配对设备」把仓库换成了没有卡片级读写的那种。
@@ -156,7 +165,7 @@ class AnkiAutoRepositionScheduler {
             AnkiRepositionRankOptions.fromSettings(settings);
         for (final String deck in decks) {
           if (_disposed) return;
-          await _runDeck(deck, settings, options);
+          await _runDeck(deck, batch[deck]!, settings, options);
         }
       }
     } finally {
@@ -166,6 +175,7 @@ class AnkiAutoRepositionScheduler {
 
   Future<void> _runDeck(
     String deckName,
+    Set<int> minedNoteIds,
     AnkiSettings settings,
     AnkiRepositionRankOptions options,
   ) async {
@@ -175,6 +185,7 @@ class AnkiAutoRepositionScheduler {
         settings: settings,
         options: options,
         shouldCancel: () => _disposed,
+        onlyNoteIds: minedNoteIds,
       );
       // plan == null：后端不支持（已在 _flush 里挡过，这里是兜底）。
       if (plan == null) return;

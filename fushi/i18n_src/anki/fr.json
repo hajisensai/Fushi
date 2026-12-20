@@ -353,6 +353,7 @@
   "anki_reposition_source_field_hint": "Lit le champ associé à {frequency-harmonic-rank} (FreqSort dans Lapis) ; aucune recherche dans les dictionnaires.",
   "anki_reposition_srs_order_hint": "Les positions ne s'appliquent que si l'ordre des nouvelles cartes du paquet de révision est réglé sur \"Par position\" ; \"Par fréquence\" utilise à la place le rang de fréquence enregistré de chaque carte.",
   "anki_reposition_summary": "$total nouvelles cartes : $ranked avec fréquence, $unranked sans (placées à la fin). $changed positions vont changer.",
+  "anki_reposition_sync_warning": "Sync Anki on every device before repositioning. Repositioning updates these cards' modification time; if another device has study progress that hasn't synced here yet, the next sync will overwrite it with this device's \"new card\" state.",
   "anki_reposition_title": "Réorganiser les nouvelles cartes par fréquence",
   "anki_reposition_unchanged": "Les cartes sont déjà dans cet ordre.",
   "anki_reposition_undo": "Annuler la dernière réorganisation",
