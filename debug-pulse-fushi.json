@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-19T11:13:42Z",
+ "generatedAt": "2026-12-20T09:30:04Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "bf2808a8bdf6dd748ecbf37a62adde3d40a38a5b",
-  "seq": 38243
+  "sha": "92b041546468d39ac9ebd6c69e4db3d77aacb1b2",
+  "seq": 38304
  },
  "builds": [
   {
@@ -164,10 +164,20 @@
   }
  ],
  "pending": {
-  "headSha": "bf2808a8bdf6dd748ecbf37a62adde3d40a38a5b",
-  "headSeq": 38243,
-  "prs": [],
+  "headSha": "92b041546468d39ac9ebd6c69e4db3d77aacb1b2",
+  "headSeq": 38304,
+  "prs": [
+   5430
+  ],
   "direct": [
+   {
+    "sha": "b4e399dd962c72650c06821a8452e00dd1a4ba7e",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "0aef493969ad4c8fed828f3bf1716ad00a3f89e9",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   },
    {
     "sha": "bf2808a8bdf6dd748ecbf37a62adde3d40a38a5b",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 2a290b77b [skip ci]"
@@ -176,16 +186,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50607719737"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50607719899"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50607719899"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50607719899"
    }
   }
  },
@@ -260,6 +274,15 @@
    "mergedAt": "2026-12-19T07:49:24Z",
    "additions": 459,
    "deletions": 108,
+   "labels": []
+  },
+  "5430": {
+   "number": 5430,
+   "title": "integ: 集成 18 项 CI 调度、构建缓存及测试优化",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-20T09:29:16Z",
+   "additions": 4837,
+   "deletions": 590,
    "labels": []
   }
  }
