@@ -560,6 +560,12 @@ class FushiSyncServerController extends ChangeNotifier {
   bool get isRunning => _server?.isRunning ?? false;
   int? get boundPort => _server?.port;
 
+  /// 最近一次启动失败时的端口占用冲突号；启动成功或主动停止后清回 null。
+  /// 让设置页在冷启动自启撞端口后也能直接露出冲突提示与端口输入框，而不必
+  /// 用户再次点开关撞墙。
+  int? _lastPortConflict;
+  int? get lastPortConflict => _lastPortConflict;
+
   /// 运行中的 host 上，客户端同步根（`<sync-data>/fushi-data`）在本机磁盘的位置；没运行 = null。
   /// host 自己参与同一套资产协议（例如复习同步）时直接读写这块目录，不必经网络绕回自己。
   Directory? get clientSyncRoot {
@@ -814,11 +820,20 @@ class FushiSyncServerController extends ChangeNotifier {
   Future<FushiServerStartOutcome> _start() async {
     FushiSyncServer? server;
     try {
-      return await _startOrchestration((FushiSyncServer s) => server = s);
+      final FushiServerStartOutcome outcome = await _startOrchestration(
+        (FushiSyncServer s) => server = s,
+      );
+      if (outcome is FushiServerStarted) {
+        _lastPortConflict = null;
+      } else if (outcome is FushiServerPortInUse) {
+        _lastPortConflict = outcome.port;
+      }
+      return outcome;
     } on SyncServerPortInUseException catch (e) {
       // BUG-1551：只清**自己**这一台。[_server] 是共享句柄，无条件清会把另一条路径
       // 刚绑成功的 host 抹成 null（实际在跑却关不掉）。
       await _rollbackFailedStart(server);
+      _lastPortConflict = e.port;
       // Do NOT clear serverEnabled: the bind failure is transient (another
       // process holds the port).  The intent remains true so the next launch
       // retries automatically.
@@ -1154,6 +1169,7 @@ class FushiSyncServerController extends ChangeNotifier {
   /// future launch restores hosting.
   Future<void> stop({bool persistDisabled = false}) async {
     _hostRevision++;
+    _lastPortConflict = null;
     _stopping++;
     try {
       await _stopHosting(persistDisabled: persistDisabled);
@@ -1643,4 +1659,35 @@ class _AppInterconnectP2pHostPort implements InterconnectP2pHostPort {
   /// 端点留着：client 选路也用它。
   @override
   Future<void> release() async {}
+}
+
+/// 探测可用的互联监听端口：先从 [preferredStart] 起顺序尝试 [scanCount] 个相邻端口
+/// （例如默认 38765 被占时优先挑 38766、38767…），都不空闲再交由系统分配临时空闲口。
+Future<int?> findAvailableInterconnectPort({
+  required int preferredStart,
+  int scanCount = 20,
+  InternetAddress? bindAddress,
+}) async {
+  final InternetAddress address = bindAddress ?? InternetAddress.anyIPv4;
+  final int start = preferredStart.clamp(1024, 65535);
+  for (int i = 0; i < scanCount; i++) {
+    final int candidate = start + i;
+    if (candidate > 65535) break;
+    try {
+      final ServerSocket probe = await ServerSocket.bind(address, candidate);
+      final int bound = probe.port;
+      await probe.close();
+      return bound;
+    } on SocketException {
+      // 该端口已被占用，继续试下一个。
+    }
+  }
+  try {
+    final ServerSocket probe = await ServerSocket.bind(address, 0);
+    final int bound = probe.port;
+    await probe.close();
+    return bound;
+  } on SocketException {
+    return null;
+  }
 }

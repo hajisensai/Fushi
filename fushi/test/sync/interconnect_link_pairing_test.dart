@@ -334,7 +334,7 @@ void main() {
       );
     });
 
-    test('链接里的 host 身份与实际应答不符 → unreachable（不向冒名者配对）', () async {
+    test('链接里的 host 身份与实际应答不符 → host_mismatch（不向冒名者配对）', () async {
       final FushiDatabase db = FushiDatabase(dir.path);
       addTearDown(db.close);
       final InterconnectLinkPairingResult result =
@@ -345,6 +345,35 @@ void main() {
               addresses: <InterconnectHostAddress>[
                 InterconnectHostAddress(
                   url: 'http://127.0.0.1:${server.port}',
+                  kind: InterconnectAddressKind.lan,
+                ),
+              ],
+            ),
+            localDeviceName: 'Phone',
+            pinProvider: () async => null,
+          );
+      expect(result, isA<InterconnectLinkPairingFailed>());
+      expect((result as InterconnectLinkPairingFailed).reason, 'host_mismatch');
+    });
+
+    test('链接里的地址全部不可达 → unreachable', () async {
+      final FushiDatabase db = FushiDatabase(dir.path);
+      addTearDown(db.close);
+      // 先绑定再立刻关闭，确保该本地端口当前无人监听。
+      final ServerSocket unused = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final int closedPort = unused.port;
+      await unused.close();
+      final InterconnectLinkPairingResult result =
+          await pairWithInterconnectLink(
+            repo: SyncRepository(db),
+            link: FushiPairLink(
+              hostId: 'HOST-1',
+              addresses: <InterconnectHostAddress>[
+                InterconnectHostAddress(
+                  url: 'http://127.0.0.1:$closedPort',
                   kind: InterconnectAddressKind.lan,
                 ),
               ],
