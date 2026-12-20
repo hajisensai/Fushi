@@ -55,7 +55,7 @@ void main() {
       // 分母取 strategy.job-total，矩阵必须是从 0 起的连续片号，否则有片号永远没人跑。
       expect(
         workflowJob('main.yml', 'unit-tests')['strategy']['matrix']['shard'],
-        [0, 1, 2, 3, 4, 5, 6, 7, 8],
+        [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
       );
       expect(
         workflowJob('release.yml', 'tests')['strategy']['matrix']['part'],
