@@ -165,6 +165,17 @@ jobs:
           name: ${{ steps.native_store.outputs.p2p }}
           path: native/fushi_p2p/prebuilt/macos
 
+      - name: Restore plain desktop libraries from native artifact store
+        id: packaged_store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          name: ${{ steps.native_store.outputs.packaged }}
+          path: ${{ runner.temp }}/desktop-plain
+
       - name: Build the packaged native libraries (native/crates.json)
         id: native_build
         if: ${{ !cancelled() && steps.p2p_store.outcome == 'success' }}
@@ -175,6 +186,21 @@ jobs:
           platform: macos
           mode: ${{ inputs.mode }}
           p2p-hit: ${{ steps.p2p_store.outputs.hit }}
+          packaged-hit: ${{ steps.packaged_store.outputs.hit }}
+
+      # Only a trusted release build produces this entry. PR smoke
+      # compiler overrides must never populate the release namespace.
+      - name: Save plain desktop libraries to native artifact store
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && inputs.mode == 'release' && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.packaged_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_CACHE_PRODUCER: native_build
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.packaged }}
+          path: ${{ runner.temp }}/desktop-plain
 
       - name: Save fushi_p2p dylib to native artifact store
         if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}

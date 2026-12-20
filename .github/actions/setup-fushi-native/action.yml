@@ -7,6 +7,9 @@ inputs:
   mode:
     description: The caller's build mode. Only pr uses temporary faster-linked libraries.
     required: true
+  packaged-hit:
+    description: Verified plain desktop artifact restored into the runner temp directory
+    default: 'false'
   p2p-hit:
     description: Whether the native artifact store restored fushi_p2p
     required: true
@@ -75,6 +78,7 @@ runs:
         P2P_HIT: ${{ inputs.p2p-hit }}
         PY: ${{ steps.plan.outputs.py }}
         BUILD_MODE: ${{ inputs.mode }}
+        PACKAGED_HIT: ${{ inputs.packaged-hit }}
         CRATES: ${{ steps.plan.outputs.crates }}
         RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.toolchain }}
       run: |
@@ -82,6 +86,25 @@ runs:
         # Run all independent builds, but never report a partial set as success.
         # The plain artifact is the first record, before any id_audit variant.
         failed=0
+        store="$RUNNER_TEMP/desktop-plain"
+        if [ "$PLATFORM" = windows ]; then store="$(cygpath -u "$store")"; fi
+        # Releases still compile from source. Only PRs may consume the set.
+        # Never mix an incomplete restored set with a partial local rebuild.
+        reuse=false
+        if [ "$BUILD_MODE" = pr ] && [ "$PACKAGED_HIT" = true ]; then
+          reuse=true
+          checks="$("$PY" tool/native_crates.py host-test-checks "$PLATFORM")"
+          for crate in $CRATES; do
+            if [ "$crate" = fushi_p2p ]; then continue; fi
+            libs="$("$PY" tool/native_crates.py host-local-libs "$PLATFORM" "$crate")"
+            plain="$(awk -F '\t' 'NR == 1 { print $2 }' <<< "$libs")"
+            if [ -z "$plain" ] || [ ! -f "$store/$plain" ] || [ ! -s "$store/$plain" ]; then
+              echo "::warning::Incomplete desktop artifact for $crate; rebuilding the set"
+              reuse=false
+              break
+            fi
+          done
+        fi
         for crate in $CRATES; do
           script="$("$PY" tool/native_crates.py get "$crate" "build.$PLATFORM")"
           libs="$("$PY" tool/native_crates.py host-local-libs "$PLATFORM" "$crate")"
@@ -90,7 +113,15 @@ runs:
           prefix="$("$PY" tool/native_crates.py get "$crate" env_prefix)"
           if [ -z "$prefix" ]; then prefix="$(tr '[:lower:]' '[:upper:]' <<< "$crate")"; fi
           test -n "$script" && test -n "$plain" || { echo "::error::Invalid build plan for $crate"; exit 1; }
-          if [ "$crate" != fushi_p2p ] || [ "$P2P_HIT" != true ]; then
+          if [ "$reuse" = true ] && [ "$crate" != fushi_p2p ]; then
+            mkdir -p "$(dirname "$plain")"
+            cp "$store/$plain" "$plain"
+            # All release libraries exclude every registered test feature,
+            # including features present on the ordinary host-test build.
+            while IFS=$'\t' read -r verify lib _ <&3; do
+              if [ "$lib" = "$plain" ]; then bash "$verify" "$plain" absent; fi
+            done 3<<< "$checks"
+          elif [ "$crate" != fushi_p2p ] || [ "$P2P_HIT" != true ]; then
             echo "::group::build native/$crate"
             case "$PLATFORM" in
               windows) cmd=(powershell -NoProfile -ExecutionPolicy Bypass -File "native/$crate/$script") ;;
@@ -123,9 +154,16 @@ runs:
             failed=1
             continue
           fi
+          if [ "$BUILD_MODE" = release ] && [ "$PACKAGED_HIT" != true ] && [ "$crate" != fushi_p2p ]; then
+            mkdir -p "$store/$(dirname "$plain")"
+            cp "$plain" "$store/$plain"
+          fi
           # Only a successful build can enable the corresponding FFI tests.
           path="$GITHUB_WORKSPACE/$plain"
           if [ "$PLATFORM" = windows ]; then path="$(cygpath -aw "$plain")"; fi
           echo "${prefix}_LIB=$path" >> "$GITHUB_ENV"
         done
+        if [ "$failed" = 0 ] && [ "$reuse" = true ]; then
+          "$PY" .github/actions/host-test-libs/verify_abi.py "$PLATFORM" --packaged
+        fi
         exit "$failed"
