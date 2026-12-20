@@ -9,7 +9,6 @@
 // + instant-scroll + load-more orchestration).
 
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -406,22 +405,12 @@ ExtensionDictionaryFont _extensionDictionaryFontFrom(
   return value;
 }
 
-/// 扩展字体端点的相对 URL（扩展侧补 base + token）。带 `v=<mtimeUs>-<size>` 版本戳，
-/// 理由同 [dictionaryFontUrl]：同名覆盖导入后 URL 必须变成新资源。
+/// 扩展字体端点的相对 URL（扩展侧补 base + token）。内容版本戳（`&v=<mtimeUs>-<size>`）由
+/// `DictionaryFontCss.build` 统一追加（同名覆盖导入后 URL 必须变成新资源）。
 const String kExtensionDictionaryFontPath = '/api/extension/fonts/dictionary';
 
-String extensionDictionaryFontUrl(String safePath) {
-  String version = '';
-  try {
-    final FileStat stat = FileStat.statSync(safePath);
-    if (stat.type != FileSystemEntityType.notFound) {
-      version = '&v=${stat.modified.microsecondsSinceEpoch}-${stat.size}';
-    }
-  } catch (_) {
-    // 拿不到版本不影响可用性，只是少了自动失效。
-  }
-  return '$kExtensionDictionaryFontPath?path=${Uri.encodeQueryComponent(safePath)}$version';
-}
+String extensionDictionaryFontUrl(String safePath) =>
+    '$kExtensionDictionaryFontPath?path=${Uri.encodeQueryComponent(safePath)}';
 
 typedef _ExtensionDictionaryFont = ({
   String key,

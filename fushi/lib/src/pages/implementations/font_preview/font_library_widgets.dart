@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/font_preview/font_file_metadata.dart';
+import 'package:fushi/src/reader/font_file_health.dart' show FontFileProblem;
 import 'package:fushi/src/pages/implementations/font_preview/font_specimen.dart';
 import 'package:fushi/src/pages/implementations/font_preview/font_target_preview.dart';
 import 'package:fushi/src/reader/font_variation_axes.dart';
@@ -93,6 +94,13 @@ List<FontTarget> get visibleFontTargets => <FontTarget>[
 /// 卡片布局：多列网格 / 单列列表。
 enum FontLibraryLayout { grid, list }
 
+/// [FontFileProblem] 的界面文案（字体库「无法加载」处显示具体原因）。
+String fontFileProblemLabel(FontFileProblem problem) => switch (problem) {
+  FontFileProblem.missing => t.font_file_missing,
+  FontFileProblem.unsupportedFormat => t.font_file_unsupported,
+  FontFileProblem.undecodable => t.font_file_damaged,
+};
+
 /// 一行字体在字体库里的全部可视信息（页面从目录行 + 解析状态 + 元数据拼出）。
 @immutable
 class FontLibraryEntryView {
@@ -107,6 +115,7 @@ class FontLibraryEntryView {
     this.metadata,
     this.missingOnSystem = false,
     this.unsupportedTargets = const <FontTarget, String>{},
+    this.unavailableReason,
   });
 
   /// 目录行身份（`name\0path`），页面据此找回行。
@@ -126,6 +135,10 @@ class FontLibraryEntryView {
 
   /// 这个字体**格式上**用不了的用途 → 原因（WOFF/WOFF2 遇上游戏浮窗）。
   final Map<FontTarget, String> unsupportedTargets;
+
+  /// [state] 为 unavailable 时的具体原因（文件不在 / 不是字体 / 已损坏，来自
+  /// `FontFileHealth`）；null 时显示笼统的「无法加载」。
+  final String? unavailableReason;
 
   String get sourceLabel => isFile ? t.font_source_file : t.font_source_system;
 
@@ -255,7 +268,7 @@ class FontSpecimenText extends StatelessWidget {
             const SizedBox(width: 6),
             Expanded(
               child: Text(
-                t.font_preview_font_unavailable,
+                entry.unavailableReason ?? t.font_preview_font_unavailable,
                 maxLines: maxLines,
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(

@@ -19,8 +19,10 @@ class ExtensionFontEntry {
   /// 目录里的显示名。
   final String name;
 
-  /// app 运行期真正注册的 CSS family 名（`ReaderCustomFontCss.normalizedFontFamilyName`），
-  /// 扩展的 `@font-face` 用这个，才能与 app 内渲染同名。
+  /// 扩展在网页里注册 `@font-face` 用的家族名：规范化后的显示名
+  /// （`normalizeFontDisplayName`）。扩展把它存进自己的字幕字体设置，所以它是 wire 契约、
+  /// 不跟 app 内按文件身份派生的引擎 / CSS 家族名（`fontEntryFamilyName`）走——网页是
+  /// 扩展自己的命名空间，与 app 内渲染互不相交。
   final String family;
 
   /// 文件扩展名，小写、无点（`ttf` / `otf` / `woff` / `woff2` / `ttc`）。

@@ -28,11 +28,10 @@ class AppFontSyncLocal implements FontSyncLocal {
     return settings;
   }
 
+  /// 跨设备同步的是全局（激活配置）那份字体目录，不叠本机此刻打开着的作品会话。
   @override
-  Future<FontCatalogState> readState() async => readCustomFontCatalogState(
-    database: _appModel.database,
-    settings: await _settings(),
-  );
+  Future<FontCatalogState> readState() async =>
+      (await _settings()).fontLibraryState(scope: FontLibraryScope.global);
 
   @override
   Future<void> applyState(FontCatalogState state) async {
@@ -40,6 +39,7 @@ class AppFontSyncLocal implements FontSyncLocal {
       appModel: _appModel,
       settings: await _settings(),
       state: state,
+      scope: FontLibraryScope.global,
       legacy: <String, List<Map<String, dynamic>>>{
         for (final FontTarget target in FontTarget.values)
           if (state.hasTarget(ReaderSettings.fontKeyForTarget(target)))

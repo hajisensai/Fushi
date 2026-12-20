@@ -13,7 +13,8 @@ library;
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
+import 'package:fushi/src/reader/custom_font_file_serving.dart'
+    show enabledFontFilePaths;
 
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/srs/kanji_strokes.dart';
@@ -554,14 +555,11 @@ Set<String> srsCardFontWhitelist(
   required String? fontRoot,
 }) {
   if (fontRoot == null) return const <String>{};
+  // 启用谓词与其余用途同一份（enabledFontFilePaths）；目录门槛供给时再按 fontRoot 查。
   return <String>{
-    for (final Map<String, dynamic> f in fonts)
-      if ((f['enabled'] as bool? ?? true) && f['path'] is String)
-        ?ReaderCustomFontCss.safeFontPath(
-          f['path'] as String,
-          allowedRoots: <String>[fontRoot],
-        ),
-  }.map(p.canonicalize).toSet();
+    for (final String path in enabledFontFilePaths(fonts))
+      ?ReaderCustomFontCss.safeFontPath(path, allowedRoots: <String>[fontRoot]),
+  };
 }
 
 /// 外观 → 注入外壳主题样式里的 CSS（`:root` 变量 + 字体库字体的 @font-face）。
