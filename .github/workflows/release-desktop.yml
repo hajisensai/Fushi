@@ -89,6 +89,15 @@ on:
       - 'tool/native_crates.py'
       # 无头服务端不进桌面/Apple 包（它有自己的 release-server.yml 与 server-gate.yml）。
       - '!packages/fushi_server/**'
+      # Nothing here ships in an app or runs during desktop publication.
+      # Keep Android's test workflow and all PR checks unchanged. A mixed
+      # push still publishes as soon as any other build input matches.
+      - '!fushi/test/**'
+      - '!fushi/tool/sched/**'
+      - '!fushi/tool/sched.dart'
+      - '!fushi/tool/local_gate.dart'
+      - '!fushi/tool/dist_test.dart'
+      - '!fushi/tool/test_flow/hosted_queue.dart'
   release:
     types: [published]
   workflow_dispatch:
