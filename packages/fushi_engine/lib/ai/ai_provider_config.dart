@@ -539,9 +539,13 @@ class AiProviderConfig {
       apiKeys: _decodeApiKeys(json),
       model: json['model'] as String? ?? '',
       protocol: AiWireProtocol.fromStorageKey(json['protocol'] as String?),
-      reasoningEffort: AiReasoningEffort.fromStorageKey(
-        json['reasoningEffort'] as String?,
-      ),
+      reasoningEffort: json.containsKey('reasoningEffort')
+          ? AiReasoningEffort.fromStorageKey(json['reasoningEffort'] as String?)
+          // 旧数据（BUG-6285 之前）不写「不发字段」那一档，界面把它标成「关闭」：
+          // 用户看到、选的都是关闭，读回成 [AiReasoningEffort.off]。端点关不掉
+          // 思考时 off 与 none 一样什么都不发（`effectiveReasoningEffort`），只有
+          // 认得关闭开关的端点（DeepSeek）上才真去关——兑现当初界面上的「关闭」。
+          : AiReasoningEffort.off,
       enabled: json['enabled'] as bool? ?? true,
       allowInsecureHttp: json['allowInsecureHttp'] as bool? ?? false,
       requestsPerMinute: math.max(0, (json['rpm'] as num?)?.toInt() ?? 0),
@@ -742,8 +746,9 @@ class AiProviderConfig {
             ],
           'model': model,
           'protocol': protocol.storageKey,
-          if (reasoningEffort != AiReasoningEffort.none)
-            'reasoningEffort': reasoningEffort.storageKey,
+          // 每档都落盘：缺字段留给旧数据，读回成「关闭」（见 [fromJson]），
+          // 「默认」（none）必须显式写出来才不会被当成旧数据。
+          'reasoningEffort': reasoningEffort.storageKey,
           'enabled': enabled,
           if (allowInsecureHttp) 'allowInsecureHttp': true,
           if (requestsPerMinute > 0) 'rpm': requestsPerMinute,

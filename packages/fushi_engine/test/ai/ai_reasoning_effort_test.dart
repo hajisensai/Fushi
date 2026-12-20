@@ -189,6 +189,39 @@ void main() {
       );
     });
 
+    test('旧数据缺档位字段（界面曾标「关闭」）→ 读回 off；新数据每档都写出', () {
+      final Map<String, Object?> legacy = <String, Object?>{
+        'id': 'p',
+        'name': 'DeepSeek',
+        'baseUrl': 'https://api.deepseek.com',
+        'model': 'deepseek-flash',
+        'protocol': AiWireProtocol.openAiCompatible.storageKey,
+      };
+      final AiProviderConfig read = AiProviderConfig.fromJson(legacy);
+      expect(read.reasoningEffort, AiReasoningEffort.off);
+      expect(effectiveAiReasoningEffort(read), AiReasoningEffort.off);
+
+      // 「默认」显式落盘，往返后仍是默认，不会被当成旧数据。
+      final AiProviderConfig byDefault = read.copyWith(
+        reasoningEffort: AiReasoningEffort.none,
+      );
+      expect(byDefault.toJson()['reasoningEffort'], 'none');
+      expect(
+        AiProviderConfig.fromJson(byDefault.toJson()).reasoningEffort,
+        AiReasoningEffort.none,
+      );
+
+      // 关不掉思考的端点：旧数据读成 off 也什么都不发。
+      final AiProviderConfig openAi = AiProviderConfig.fromJson(
+        <String, Object?>{
+          ...legacy,
+          'baseUrl': 'https://api.openai.com/v1',
+          'model': 'gpt-5-mini',
+        },
+      );
+      expect(effectiveAiReasoningEffort(openAi), AiReasoningEffort.none);
+    });
+
     test('存储名：旧值 none 原样读回，未知值归 none', () {
       expect(AiReasoningEffort.fromStorageKey('none'), AiReasoningEffort.none);
       expect(AiReasoningEffort.fromStorageKey('off'), AiReasoningEffort.off);
