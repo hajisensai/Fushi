@@ -568,8 +568,12 @@ class VideoLibraryScrapeSweep {
 
   /// [work] 至少有一个成员文件此刻还在磁盘上。逐个判、命中即停：正常作品只
   /// 碰一次文件系统，只有整部都不在的作品才会把成员判完。
+  ///
+  /// 已归档的成员（`archivedAt`：用户删了原件、留了记录）不探盘：它的文件按用户意愿
+  /// 不在，资料留作纪念、不再自动刮；整部都归档的作品不进任何清单。
   Future<bool> _hasPresentMember(VideoSourceScrapeWork work) async {
     for (final VideoBookRow member in work.members) {
+      if (member.archivedAt != null) continue;
       if (await _memberExists(
         rootRegistry.localPathOrEmpty(member.videoPath),
       )) {

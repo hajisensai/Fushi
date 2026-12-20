@@ -18,6 +18,8 @@
 ///   本来源根下、且磁盘上确实都不存在才算失效（[videoRowGoneUnderRoot]）。多集合集少了一集
 ///   不删整行；有一集在根外（m3u 引用的外部路径、网络地址）就不归本来源判，整行保留——根外
 ///   那块盘在不在不受本来源的护栏约束；落在嵌套来源下的那集照样按文件判（它也在本根下）。
+/// - 已归档的条目（`video_books.archived_at`：用户删了原件、留了记录）不是失效条目，
+///   一律不回收（用户 2026-12-17）。
 /// - **不删任何用户文件**（`deleteLocalFiles: false`）；**不写跨设备删除墓碑**
 ///   （`DeleteScope.keepLocalOnly`）——这是「本机文件没了」的本地事实。
 /// - 破坏性操作带护栏：库根不存在、空挂载点、失效占比过高都拒绝执行（除非 `force`）；
@@ -337,12 +339,21 @@ Future<LibraryPruneReport> pruneMissingVideoRows({
   }
   // 候选：本来源登记的成员全部缺失的条目。成员表不是条目的成员全集（根外的集不登记、
   // 嵌套来源下的集登记在内层来源上），失效与否回到库行上判。
-  final List<String> candidates = <String>[
+  final List<String> missingAll = <String>[
     for (final MapEntry<String, List<SourceEntryRow>> e in byUid.entries)
       if (e.value.every(
         (SourceEntryRow m) => m.state == SourceEntryState.missing.dbValue,
       ))
         e.key,
+  ];
+  // 已归档的条目（用户删了原件、留了记录，`video_books.archived_at`）文件不在是用户的
+  // 本意，不是「失效」：不回收、不计入失效占比护栏。
+  final Set<String> archived = (await db.videoBooksArchivedAt(
+    missingAll,
+  )).keys.toSet();
+  final List<String> candidates = <String>[
+    for (final String uid in missingAll)
+      if (!archived.contains(uid)) uid,
   ];
   final Map<String, List<String>> rowPaths = await _videoRowMemberPaths(
     db,

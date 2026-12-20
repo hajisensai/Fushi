@@ -263,6 +263,8 @@ void main() {
         'ls',
         'get',
         'rm',
+        'archive',
+        'unarchive',
         'import',
         'open',
         'history',
@@ -296,6 +298,47 @@ void main() {
         'scrape-meta',
       ],
     );
+  });
+
+  group('library archive / unarchive（删除文件，保留记录）', () {
+    test('archive：要 --yes；条目键进 keys，--collection 进 collections', () {
+      expect(
+        () => _build('archive', <String>['video:a']),
+        throwsA(isA<CtlUsageError>()),
+      );
+      expect(
+        () => _build('archive', <String>['--yes']),
+        throwsA(isA<CtlUsageError>()),
+      );
+      final CtlRequestSpec r = _build('archive', <String>[
+        'video:a',
+        'video:b',
+        '--collection',
+        '3',
+        '--yes',
+      ]);
+      expect(r.method, 'POST');
+      expect(r.path, '/api/admin/library/archive');
+      expect(r.body, <String, Object?>{
+        'keys': <String>['video:a', 'video:b'],
+        'collections': <String>['3'],
+      });
+      expect(_spec('archive').op, same(LibraryArchiveOps.archive));
+    });
+
+    test('unarchive：不要 --yes；至少一个目标', () {
+      expect(
+        () => _build('unarchive', <String>[]),
+        throwsA(isA<CtlUsageError>()),
+      );
+      final CtlRequestSpec r = _build('unarchive', <String>['video:a']);
+      expect(r.method, 'POST');
+      expect(r.path, '/api/admin/library/unarchive');
+      expect(r.body, <String, Object?>{
+        'keys': <String>['video:a'],
+      });
+      expect(_spec('unarchive').op, same(LibraryArchiveOps.unarchive));
+    });
   });
 
   test('全部请求都落在 /api/admin/library/ 下', () {

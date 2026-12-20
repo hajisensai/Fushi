@@ -129,7 +129,8 @@ class LibraryMapQuery {
   }
 }
 
-/// 条目表的列。
+/// 条目表的列。`archived`：true = 已归档的视频（用户删了本机原件、留下记录与封面作纪念，
+/// `video_books.archived_at`），不是失效 / 缺文件的死条目，别当垃圾清；其余为 null。
 const List<String> libraryMapItemColumns = <String>[
   'ref',
   'title',
@@ -138,6 +139,7 @@ const List<String> libraryMapItemColumns = <String>[
   'folder',
   'collections',
   'endpoint',
+  'archived',
 ];
 
 /// 合集表的列。`endpoint`：含视频成员的合集在关系图里的端点（`video_collection:<id>`）。
@@ -357,12 +359,31 @@ Future<Map<String, Object?>> _domainView(
   final int end = start + query.limit > total ? total : start + query.limit;
   final List<List<Object?>> collectionRows = <List<Object?>>[];
   final List<List<Object?>> itemRows = <List<Object?>>[];
+  // 本页视频条目里已归档的那些（一次查齐，只查这一页）。
+  final Set<String> archivedVideos = domain == CollectionShelfDomain.video
+      ? (await db.videoBooksArchivedAt(<String>[
+          for (int i = start; i < end; i++)
+            if (i >= collections.length &&
+                sorted[i - collections.length].e.mediaType ==
+                    MediaKind.video.dbValue)
+              sorted[i - collections.length].e.entryKey,
+        ])).keys.toSet()
+      : const <String>{};
   for (int i = start; i < end; i++) {
     if (i < collections.length) {
       collectionRows.add(_collectionRow(collections[i], locks));
     } else {
       final OrganizeEntry e = sorted[i - collections.length].e;
-      itemRows.add(_itemRow(e, visibleCollections, bookKeyByUid));
+      itemRows.add(
+        _itemRow(
+          e,
+          visibleCollections,
+          bookKeyByUid,
+          archived:
+              e.mediaType == MediaKind.video.dbValue &&
+              archivedVideos.contains(e.entryKey),
+        ),
+      );
     }
   }
   return <String, Object?>{
@@ -432,8 +453,9 @@ bool _visibleMemberKey(String memberKey, MediaLockSnapshot locks) {
 List<Object?> _itemRow(
   OrganizeEntry e,
   Set<int> visibleCollections,
-  Map<String, String> bookKeyByUid,
-) {
+  Map<String, String> bookKeyByUid, {
+  required bool archived,
+}) {
   final String ref = libraryItemRef(e.mediaType, e.entryKey);
   final MediaLinkEndpoint? endpoint = libraryItemEndpoint(
     e.mediaType,
@@ -455,6 +477,7 @@ List<Object?> _itemRow(
         if (visibleCollections.contains(id)) libraryCollectionRef(id),
     ],
     endpointRef == ref ? null : endpointRef,
+    archived ? true : null,
   ];
 }
 

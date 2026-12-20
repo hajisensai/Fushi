@@ -193,6 +193,20 @@ class VideoYearFilter {
 /// 看完状态筛选档位。
 enum VideoWatchStatusFilter { all, unwatched, watching, completed }
 
+/// 归档筛选档位：已归档 = 用户删了本机原件、留下记录与封面（`video_books.archived_at`）。
+/// 「全部」两种都给，「未归档」只给还有原件（或原件意外缺失）的，「仅已归档」只给归档的。
+enum VideoArchiveFilter { all, present, archived }
+
+/// 条目级归档筛选判定（本地即筛）。
+bool matchesVideoArchive({
+  required VideoArchiveFilter filter,
+  required bool archived,
+}) => switch (filter) {
+  VideoArchiveFilter.all => true,
+  VideoArchiveFilter.present => !archived,
+  VideoArchiveFilter.archived => archived,
+};
+
 /// 系列归属筛选档位（「全部视频」平铺视图）。
 ///
 /// 「全部视频」逐条平铺整库，系列的每一集都在里面；用户要的是「只看还没归进

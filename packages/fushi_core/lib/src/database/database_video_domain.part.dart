@@ -3839,6 +3839,75 @@ mixin _FushiDbVideoDomain
         VideoBooksCompanion(title: Value(title)),
       );
 
+  /// 把 [bookUids] 标成「已归档」（v187 `video_books.archived_at`，见该列说明），时刻为
+  /// [atMs]。已归档的行原样保留首次归档的时刻；返回这次新标上的行数。
+  ///
+  /// 只写标记：删原件是调用方的事（`VideoBookRepository.archiveVideoBooks`），本方法不碰文件。
+  Future<int> markVideoBooksArchived(
+    Iterable<String> bookUids,
+    int atMs,
+  ) async {
+    final List<String> uids = bookUids.toSet().toList(growable: false);
+    int changed = 0;
+    for (int i = 0; i < uids.length; i += 500) {
+      final List<String> part = uids.sublist(
+        i,
+        i + 500 > uids.length ? uids.length : i + 500,
+      );
+      changed +=
+          await (update(videoBooks)
+                ..where((t) => t.bookUid.isIn(part) & t.archivedAt.isNull()))
+              .write(VideoBooksCompanion(archivedAt: Value<int?>(atMs)));
+    }
+    return changed;
+  }
+
+  /// 取消 [bookUids] 的「已归档」标记（手动取消归档，或入库单一入口认回了这一行的文件）；
+  /// 没归档的行不动。返回这次清掉标记的行数。
+  Future<int> clearVideoBooksArchived(Iterable<String> bookUids) async {
+    final List<String> uids = bookUids.toSet().toList(growable: false);
+    int changed = 0;
+    for (int i = 0; i < uids.length; i += 500) {
+      final List<String> part = uids.sublist(
+        i,
+        i + 500 > uids.length ? uids.length : i + 500,
+      );
+      changed +=
+          await (update(videoBooks)
+                ..where((t) => t.bookUid.isIn(part) & t.archivedAt.isNotNull()))
+              .write(const VideoBooksCompanion(archivedAt: Value<int?>(null)));
+    }
+    return changed;
+  }
+
+  /// [bookUids] 里已归档的那些 → 归档时刻（撤销「取消归档」原样恢复时刻用）。
+  Future<Map<String, int>> videoBooksArchivedAt(
+    Iterable<String> bookUids,
+  ) async {
+    final List<String> uids = bookUids.toSet().toList(growable: false);
+    final Map<String, int> out = <String, int>{};
+    for (int i = 0; i < uids.length; i += 500) {
+      final List<String> part = uids.sublist(
+        i,
+        i + 500 > uids.length ? uids.length : i + 500,
+      );
+      for (final TypedResult r
+          in await (selectOnly(videoBooks)
+                ..addColumns(<Expression<Object>>[
+                  videoBooks.bookUid,
+                  videoBooks.archivedAt,
+                ])
+                ..where(
+                  videoBooks.bookUid.isIn(part) &
+                      videoBooks.archivedAt.isNotNull(),
+                ))
+              .get()) {
+        out[r.read(videoBooks.bookUid)!] = r.read(videoBooks.archivedAt)!;
+      }
+    }
+    return out;
+  }
+
   /// 删除视频书：标签映射（v77 起逻辑外键）与 audio_cues 的 bookKey 都不是 DB
   /// 外键（cue 的 owner key 对有声书/SRT/视频共用一个字符串，无法挂 FK），必须
   /// 在同一事务里显式清（BUG-276：否则删视频后 cue 行永久残留）。

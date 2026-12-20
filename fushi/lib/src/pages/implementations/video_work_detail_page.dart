@@ -40,6 +40,8 @@ import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/media/video/video_library_delete.dart'
+    show unarchiveVideoBooks;
 import 'package:fushi/src/sync/remote_video_client.dart'
     show RemoteVideoWorkMetadataFetch;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
@@ -480,15 +482,28 @@ class _StandaloneVideoWorkDetailState
     final DiscRef? disc = _disc;
     final bool discPrimary = _discPrimaryKind == DiscPrimaryKind.playDisc;
     final bool started = book.lastPositionMs > 0;
-    final Widget fab = MediaDetailResumeFab(
-      buttonKey: const ValueKey<String>('video-work-resume-fab'),
-      watching: true,
-      started: book.lastPositionMs > 0,
-      labelOverride: discPrimary ? t.video_disc_play : null,
-      icon: discPrimary ? FushiIcons.toc : null,
-      onPressed: () => _onPrimaryPlay(book),
-    );
+    // 已归档（用户删了原件、留下记录与封面）：播放按钮不可用并写明原因，资料 / 封面 /
+    // 观看记录照常展示，另给「取消归档」。
+    final bool archived = book.archivedAt != null;
+    final VoidCallback? onPlay = archived ? null : () => _onPrimaryPlay(book);
+    final Widget? fab = archived
+        ? null
+        : MediaDetailResumeFab(
+            buttonKey: const ValueKey<String>('video-work-resume-fab'),
+            watching: true,
+            started: book.lastPositionMs > 0,
+            labelOverride: discPrimary ? t.video_disc_play : null,
+            icon: discPrimary ? FushiIcons.toc : null,
+            onPressed: onPlay,
+          );
     final List<Widget> secondaryActions = <Widget>[
+      if (archived)
+        MediaDetailSecondaryButton(
+          buttonKey: const ValueKey<String>('video-work-unarchive'),
+          icon: FushiIcons.undo,
+          label: t.video_unarchive_action,
+          onPressed: () => unawaited(_unarchive(book)),
+        ),
       if (disc != null && discPrimary)
         started
             ? MediaDetailSecondaryButton(
@@ -531,7 +546,9 @@ class _StandaloneVideoWorkDetailState
     final String playLabel = discPrimary
         ? t.video_disc_play
         : MediaDetailResumeFab.labelFor(watching: true, started: started);
-    final String? continueLabel = disc != null && _discUnavailable != null
+    final String? continueLabel = archived
+        ? t.video_archive_play_disabled
+        : disc != null && _discUnavailable != null
         ? discMenuUnavailableText(_discUnavailable!)
         : null;
     final List<Widget> slivers = <Widget>[
@@ -600,7 +617,7 @@ class _StandaloneVideoWorkDetailState
                     icon: discPrimary ? FushiIcons.toc : FushiIcons.play,
                     label: playLabel,
                     buttonKey: const ValueKey<String>('video-work-play'),
-                    onPressed: () => _onPrimaryPlay(book),
+                    onPressed: onPlay,
                   ),
                   secondaryActions: secondaryActions,
                 ),
@@ -655,7 +672,7 @@ class _StandaloneVideoWorkDetailState
             playLabel: playLabel,
             playIcon: discPrimary ? FushiIcons.toc : null,
             playButtonKey: const ValueKey<String>('video-work-play'),
-            onPlay: () => _onPrimaryPlay(book),
+            onPlay: onPlay,
             secondaryActions: secondaryActions,
           ),
           slivers: slivers,
@@ -792,6 +809,23 @@ class _StandaloneVideoWorkDetailState
     openMenuByDefault: discOpenMenuByDefaultOf(context),
     unavailable: _discUnavailable,
   );
+
+  /// 取消归档（只清标记、不碰文件，与控制通道 `library.video.unarchive` 同一方法）。
+  Future<void> _unarchive(VideoBookRow book) async {
+    final int n = await unarchiveVideoBooks(
+      database: widget.database,
+      bookUids: <String>[book.bookUid],
+    );
+    if (!mounted) return;
+    if (n > 0) {
+      FushiToast.show(
+        msg: t.video_unarchive_done(n: n),
+        severity: ToastSeverity.success,
+      );
+    }
+    widget.onChanged();
+    await _load();
+  }
 
   void _onPrimaryPlay(VideoBookRow book) {
     final DiscRef? disc = _disc;

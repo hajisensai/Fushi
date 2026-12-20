@@ -49,6 +49,8 @@ const String _relocateTracking =
     '服务端跑同一条引擎下载管线（有 `relocateJob` / `importWhileDownloading`），没有操作绑定';
 const String _leaderboardTracking =
     '服务端只有离线 CLI `fushi_server leaderboard status|import`，没有 admin 端点 / 操作';
+const String _libraryArchiveTracking =
+    '库表已支持 `video_books.archived_at` 与 `video_archive.dart`，服务端还没有归档 / 取消归档操作绑定';
 
 /// app 面的每条操作（按 `kDeclaredOpSpecs` 的顺序）。
 final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
@@ -78,6 +80,9 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   // ── 排行榜 ──
   _notYetWired(LeaderboardOps.status, _leaderboardTracking),
   _notYetWired(LeaderboardOps.recoveryImport, _leaderboardTracking),
+  // ── 媒体库归档 ──
+  _notYetWired(LibraryArchiveOps.archive, _libraryArchiveTracking),
+  _notYetWired(LibraryArchiveOps.unarchive, _libraryArchiveTracking),
   // ── 配置方案组合 ──
   _notYetWired(ProfileComboOps.show, _profileComboTracking),
   _notYetWired(ProfileComboOps.split, _profileComboTracking),
