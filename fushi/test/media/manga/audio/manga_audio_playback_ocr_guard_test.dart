@@ -3,7 +3,8 @@
 //
 // 判据与导入同一个纯函数 [mangaManifestVolumeMismatch]：这里先用「生成 → 某页 OCR
 // 重跑」的真实形状验判据，再静态守住阅读器侧的每个入口（起播、回到阅读器接回会话、
-// 播放中 OCR 落定 / 整卷完成 / 缓存补回）都走这一判据，而不是只核页数。
+// 播放中 OCR 落定 / 整卷完成 / 缓存补回）都走这一判据，而不是只核页数。对不上时不播
+// 成品，改用现场合成朗读（成品过期不让「朗读」变成没声音）。
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -140,7 +141,7 @@ void main() {
       expect(src, isNot(contains('mangaPayloadOcrSignature')));
     });
 
-    test('起播与接回会话都核对；对不上就停会话并提示，不接宿主', () {
+    test('起播与接回会话都核对；对不上就停会话、提示，改用现场合成，不接宿主', () {
       final String start = _methodBody(
         src,
         'Future<bool> _startAudioIfRegistered()',
@@ -150,21 +151,55 @@ void main() {
         start.indexOf('_audioMismatch('),
         lessThan(start.indexOf('resolveMangaAudioSessionRequest')),
       );
+      // 起播时对不上：停掉会话里的旧成品、提示「改用现场合成」，返回 false 让「朗读」
+      // 落到现场合成（成品过期不能让朗读没声音）。
+      final int mismatchAt = start.indexOf('if (mismatch != null)');
+      expect(mismatchAt, greaterThanOrEqualTo(0));
+      final String mismatchBranch = start.substring(
+        mismatchAt,
+        start.indexOf('_starting = true', mismatchAt),
+      );
+      expect(mismatchBranch, contains('_stopStaleAudio()'));
+      expect(
+        mismatchBranch,
+        contains('_toastAudioMismatch(mismatch, live: true)'),
+      );
+      expect(mismatchBranch, contains('return false;'));
+      expect(mismatchBranch, isNot(contains('return true;')));
+      final String toggle = _methodBody(src, 'Future<void> toggle()');
+      expect(
+        toggle,
+        contains(
+          'if (await _startAudioIfRegistered()) return;\n    await start();',
+        ),
+      );
+
       final String attach = _methodBody(src, 'void attachActiveAudio()');
       expect(attach, contains('_audioMismatch(driver.manifest)'));
       expect(
         attach.indexOf('_rejectStaleAudio'),
         lessThan(attach.indexOf('_attachAudio(driver)')),
       );
+      final String stop = _methodBody(src, 'void _stopStaleAudio()');
+      expect(stop, contains('_detachAudio()'));
+      expect(stop, contains('_session.stop()'));
+      expect(stop, contains('clearHighlight()'));
+      // 播放中 / 接回时对不上：先记下成品当时在不在播，停掉后在播就接着现场合成。
       final String reject = _methodBody(src, 'void _rejectStaleAudio(');
-      expect(reject, contains('_detachAudio()'));
-      expect(reject, contains('_session.stop()'));
-      expect(reject, contains('clearHighlight()'));
-      expect(reject, contains('_toastAudioMismatch(mismatch)'));
+      expect(reject, contains('driver.isPlaying'));
       expect(
-        _methodBody(src, 'void _toastAudioMismatch('),
-        contains('t.manga_audio_playback_ocr_stale'),
+        reject.indexOf('driver.isPlaying'),
+        lessThan(reject.indexOf('_stopStaleAudio()')),
       );
+      expect(
+        reject,
+        contains('_toastAudioMismatch(mismatch, live: wasPlaying)'),
+      );
+      expect(reject, contains('if (wasPlaying) unawaited(start());'));
+      final String toast = _methodBody(src, 'void _toastAudioMismatch(');
+      expect(toast, contains('t.manga_audio_playback_ocr_stale_live'));
+      expect(toast, contains('t.manga_audio_playback_pages_live'));
+      expect(toast, contains('t.manga_audio_playback_ocr_stale'));
     });
 
     test('播放中 OCR 落定 / 整卷完成 / 缓存补回都重新核对', () {

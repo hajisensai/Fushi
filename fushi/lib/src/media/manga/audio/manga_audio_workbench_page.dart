@@ -8,7 +8,9 @@
 /// - 角色与配音、试听与导出 = [openMangaAudioStudioPage]（声音指派、生成、试听、
 ///   单句重生成），另有导入成品清单（[pickAndImportMangaAudio]）、有声书音源、
 ///   广播剧 / 动画音轨三种成品来源，以及有声漫画导出包的导出 / 导入
-///   （`manga_audio_package_page.dart`，换设备不用重新生成）。
+///   （`manga_audio_package_page.dart`，换设备不用重新生成）；已登记成品时还能
+///   「移除已生成的有声」（[unregisterMangaAudio]：只撤登记，文件与演出稿保留），
+///   阅读器的「朗读」随之回到现场合成。
 ///
 /// 每步副行是按磁盘 / 库里的真值现算的进度（[loadMangaAudioWorkbenchSnapshot]）；
 /// 从子页面回来、生成任务结束、OCR 任务集合变化时重读。
@@ -30,6 +32,8 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_import_flow.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
+    show unregisterMangaAudio;
 import 'package:fushi/src/media/manga/audio/manga_audio_package_page.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_entry.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
@@ -47,6 +51,8 @@ import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
+    show showFushiConfirmDialog;
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -56,6 +62,8 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/engine_listenable.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 /// 打开 [bookKey] 这一卷漫画的有声漫画工作台（书卡菜单、侧栏速览「加声音」共用）。
 Future<void> openMangaAudioWorkbench(
@@ -416,6 +424,40 @@ class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
     if (mounted) setState(() {});
   }
 
+  /// 「移除已生成的有声」：确认后停掉这一卷的播放、撤掉登记（[unregisterMangaAudio]，
+  /// 文件与演出稿保留），阅读器的「朗读」回到现场合成；再次生成复用已出好的句子。
+  Future<void> _removeAudio() async {
+    final bool confirmed = await showFushiConfirmDialog(
+      context: context,
+      title: t.manga_audio_remove,
+      message: t.manga_audio_remove_confirm,
+      icon: FushiIcons.delete,
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      // 先停掉这一卷的播放：会话还握着这份成品时撤登记，播放条会指向不存在的登记。
+      await widget.appModel.audiobookHost.audiobookSession.stopIfPlayingAny(
+        <String>[widget.bookKey],
+      );
+      await unregisterMangaAudio(widget.appModel.database, widget.bookKey);
+      FushiToast.show(
+        msg: t.manga_audio_removed,
+        severity: ToastSeverity.success,
+      );
+    } catch (error, stack) {
+      ErrorLogService.instance.log(
+        'MangaAudioWorkbench.removeAudio',
+        error,
+        stack,
+      );
+      FushiToast.show(
+        msg: t.manga_audio_remove_failed,
+        severity: ToastSeverity.error,
+      );
+    }
+    if (mounted) await _reload();
+  }
+
   @override
   Widget build(BuildContext context) {
     return SettingsKitScaffold(
@@ -508,6 +550,7 @@ class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
                       ),
                     ),
                   ),
+                  onRemoveAudio: () => unawaited(_removeAudio()),
                 );
               },
             ),
@@ -530,6 +573,7 @@ class MangaAudioWorkbenchView extends StatelessWidget {
     required this.onOpenDramaTrack,
     this.onExportPackage,
     this.onImportPackage,
+    this.onRemoveAudio,
     this.job,
     this.ocrRunning = false,
     this.includeAudioSteps = true,
@@ -561,6 +605,10 @@ class MangaAudioWorkbenchView extends StatelessWidget {
 
   /// 导入有声漫画包；null = 不显示入口。
   final VoidCallback? onImportPackage;
+
+  /// 移除已登记的成品（阅读器朗读回到现场合成）；null 或本卷没有登记成品时不显示，
+  /// 生成任务排队 / 在跑时禁用。
+  final VoidCallback? onRemoveAudio;
 
   static const String keyPrefix = 'manga-audio-workbench';
 
@@ -820,6 +868,16 @@ class MangaAudioWorkbenchView extends StatelessWidget {
               title: t.manga_audio_drama_title,
               onTap: onOpenDramaTrack,
             ),
+            if (s.hasAudio && onRemoveAudio != null)
+              AdaptiveSettingsRow(
+                key: const ValueKey<String>('$keyPrefix-remove-audio'),
+                icon: FushiIcons.delete,
+                showIcon: true,
+                title: t.manga_audio_remove,
+                subtitle: t.manga_audio_remove_hint,
+                subtitleMaxLines: 2,
+                onTap: _jobActive ? null : onRemoveAudio,
+              ),
           ],
         ),
       if (step == MangaAudioWorkbenchStep.render &&

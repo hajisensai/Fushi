@@ -100,6 +100,25 @@ Future<void> registerMangaAudio(
   );
 }
 
+/// 撤掉 [bookKey] 的漫画有声登记（本机生成 / 外部导入 / 广播剧都一样）。
+///
+/// 只删库里的登记（`audiobooks` 行与 cue，走唯一的身份删除实现
+/// [AudiobookRepository.deleteAudiobookIdentity]；只删本机、不写同步墓碑），不删任何
+/// 音频文件、不动演出稿：之后阅读器的「朗读」回到现场合成，工作台显示「已生成、未入库」，
+/// 再次生成复用磁盘上已出好的句子。这一卷没有漫画有声登记时什么都不做，返回 false。
+/// 持卷锁（[mangaAudioWriteGate]），与生成 / 导入 / 撤销串行；调用方先停掉这一卷的播放。
+Future<bool> unregisterMangaAudio(FushiDatabase db, String bookKey) =>
+    mangaAudioWriteGate.run(bookKey, () async {
+      final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
+      if (row == null || row.alignmentFormat != kMangaAlignmentFormat) {
+        return false;
+      }
+      await AudiobookRepository(
+        db,
+      ).deleteAudiobookIdentity(audiobookIdForBook(bookKey));
+      return true;
+    });
+
 /// 单句补回之后更新库：生成端已用 [MangaRenderManifest.replaceLine] 换好这一句并
 /// 存回清单，这里只把这一句的音频路径、时长与文本写进库，其余句子原样不动。
 ///

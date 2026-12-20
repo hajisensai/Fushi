@@ -4,6 +4,9 @@
 ///
 /// 两种音源：这卷登记过漫画有声成品（`manga_audio_library.dart`）时「朗读」播成品
 /// （[MangaAudioPlaybackDriver]，会话级、后台可继续播，本页只当宿主），否则现场合成。
+/// 成品与眼前的 OCR 对不上（页数不符 / OCR 重跑过）时不播成品，提示后改用现场合成：
+/// 用户要的是「朗读」，成品过期不该让它变成没声音（[_startAudioIfRegistered]、
+/// [_rejectStaleAudio]）。
 ///
 /// 页文字的等待者按页登记（[_waiters]），由 OCR 的各个出口落定：
 /// - 热替换 / 整卷逐页 / 整卷完成 → [pageTextArrived]（Ready）；
@@ -334,8 +337,8 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
     );
   }
 
-  /// 工具栏「朗读」：没在读就从当前页开始，在读就停。登记过成品音频的卷播成品，
-  /// 否则现场合成。
+  /// 工具栏「朗读」：没在读就从当前页开始，在读就停。登记过成品音频、且成品与眼前
+  /// 的 OCR 对得上的卷播成品，否则现场合成。
   Future<void> toggle() async {
     if (audio != null) {
       stopAudio();
@@ -378,24 +381,45 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
     return mangaManifestVolumeMismatch(manifest, payload);
   }
 
-  void _toastAudioMismatch(MangaAudioImportResult mismatch) {
+  /// [live]：接下来改用现场合成朗读（文案说明这一点）；否则只说成品对不上。
+  void _toastAudioMismatch(
+    MangaAudioImportResult mismatch, {
+    required bool live,
+  }) {
+    final bool ocr = mismatch == MangaAudioImportResult.ocrMismatch;
     FushiToast.show(
-      msg: mismatch == MangaAudioImportResult.ocrMismatch
-          ? t.manga_audio_playback_ocr_stale
-          : t.manga_audio_import_page_mismatch,
+      msg: live
+          ? (ocr
+                ? t.manga_audio_playback_ocr_stale_live
+                : t.manga_audio_playback_pages_live)
+          : (ocr
+                ? t.manga_audio_playback_ocr_stale
+                : t.manga_audio_import_page_mismatch),
       severity: ToastSeverity.warning,
     );
   }
 
-  /// 对不上的成品不在阅读器里播：不按错位的块下标高亮，也不在读者眼前静默播一份
-  /// 和画面对不上的音频——停掉会话并提示需重新标注 / 生成（与导入时拒收一致）。
-  void _rejectStaleAudio(MangaAudioImportResult mismatch) {
+  /// 停掉会话里这份对不上的成品：不按错位的块下标高亮，也不在读者眼前播一份和画面
+  /// 对不上的音频（与导入时拒收一致）。
+  void _stopStaleAudio() {
     _detachAudio();
     unawaited(_session.stop());
     if (!_host.readAloudHostAlive) return;
     unawaited(clearHighlight());
-    _toastAudioMismatch(mismatch);
     _rebuild();
+  }
+
+  /// 正在会话里的成品 [driver] 对不上了（OCR 中途变了 / 回到阅读器时已过期）：停掉它；
+  /// 它当时正在播就接着用现场合成从眼前这页读下去，暂停着就只提示。
+  void _rejectStaleAudio(
+    MangaAudioPlaybackDriver driver,
+    MangaAudioImportResult mismatch,
+  ) {
+    final bool wasPlaying = !driver.isDisposed && driver.isPlaying;
+    _stopStaleAudio();
+    if (!_host.readAloudHostAlive) return;
+    _toastAudioMismatch(mismatch, live: wasPlaying);
+    if (wasPlaying) unawaited(start());
   }
 
   /// 正文装好后：本卷的成品音频正在会话里播（退出阅读器后台听、再回来）就接回；
@@ -406,7 +430,7 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
     if (driver == null) return;
     final MangaAudioImportResult? mismatch = _audioMismatch(driver.manifest);
     if (mismatch != null) {
-      _rejectStaleAudio(mismatch);
+      _rejectStaleAudio(driver, mismatch);
       return;
     }
     _attachAudio(driver);
@@ -418,11 +442,12 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
     final MangaAudioPlaybackDriver? driver = audio;
     if (driver == null || driver.isDisposed) return;
     final MangaAudioImportResult? mismatch = _audioMismatch(driver.manifest);
-    if (mismatch != null) _rejectStaleAudio(mismatch);
+    if (mismatch != null) _rejectStaleAudio(driver, mismatch);
   }
 
-  /// 本卷登记过成品音频就播它并返回 true（含页数 / OCR 签名对不上时提示后不再落到
-  /// 现场合成）；没登记返回 false。
+  /// 本卷登记过成品音频、且与眼前的 OCR 对得上就播它并返回 true；没登记返回 false。
+  /// 对不上（页数 / OCR 签名不符）时停掉会话里的旧成品、提示后返回 false，由调用方
+  /// 改用现场合成——不让「朗读」因为成品过期而没声音。
   Future<bool> _startAudioIfRegistered() async {
     if (!_audioEligible || _starting) return false;
     final FushiDatabase db = _database;
@@ -436,12 +461,9 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
     );
     if (mismatch != null) {
       // 会话里可能还在播这份旧成品（后台起的）：一并停掉。
-      if (_activeDriver() != null) {
-        _rejectStaleAudio(mismatch);
-      } else {
-        _toastAudioMismatch(mismatch);
-      }
-      return true;
+      if (_activeDriver() != null) _stopStaleAudio();
+      _toastAudioMismatch(mismatch, live: true);
+      return false;
     }
     _starting = true;
     try {

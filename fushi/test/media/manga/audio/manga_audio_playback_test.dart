@@ -699,6 +699,57 @@ void main() {
       expect(reg!.manifest.lines.length, 4);
     });
 
+    test('unregisterMangaAudio：撤掉登记与 cue，文件与清单保留，别的书不动', () async {
+      await registerMangaAudio(
+        db,
+        bookKey: 'vol',
+        manifestFile: manifestFile,
+        manifest: _manifest(),
+      );
+      await registerMangaAudio(
+        db,
+        bookKey: 'other',
+        manifestFile: manifestFile,
+        manifest: _manifest(),
+      );
+      // 不是漫画有声的有声书（小说配的有声书）：不归这个函数管。
+      final AudiobookRepository repo = AudiobookRepository(db);
+      await repo.ensureAudiobook('novel');
+      await repo.replaceAudio(bookKey: 'novel', audioPaths: <String>['/a.mp3']);
+
+      expect(await unregisterMangaAudio(db, 'vol'), isTrue);
+
+      expect(await loadMangaAudio(db, 'vol'), isNull);
+      expect(await db.getAudiobookByBookKey('vol'), isNull);
+      expect(await repo.cuesForBook('vol'), isEmpty);
+      // 文件与清单都还在：再次生成复用已出好的句子。
+      expect(manifestFile.existsSync(), isTrue);
+      for (final MangaRenderedLine line in _manifest().lines) {
+        expect(
+          File(mangaAudioLinePath(manifestFile, line)).existsSync(),
+          isTrue,
+        );
+      }
+      // 别的卷、别的有声书不受影响。
+      expect(await loadMangaAudio(db, 'other'), isNotNull);
+      expect(await repo.cuesForBook('other'), hasLength(4));
+      expect(await db.getAudiobookByBookKey('novel'), isNotNull);
+
+      // 幂等：没有漫画有声登记时什么都不做；小说有声书不会被它删掉。
+      expect(await unregisterMangaAudio(db, 'vol'), isFalse);
+      expect(await unregisterMangaAudio(db, 'novel'), isFalse);
+      expect(await db.getAudiobookByBookKey('novel'), isNotNull);
+
+      // 撤掉之后能照常重新登记（再次生成 / 导入走的就是它）。
+      await registerMangaAudio(
+        db,
+        bookKey: 'vol',
+        manifestFile: manifestFile,
+        manifest: _manifest(),
+      );
+      expect(await loadMangaAudio(db, 'vol'), isNotNull);
+    });
+
     test('updateMangaAudioLine：只换补回的那一句', () async {
       await registerMangaAudio(
         db,

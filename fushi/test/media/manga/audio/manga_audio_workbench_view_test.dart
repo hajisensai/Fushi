@@ -1,11 +1,14 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_page.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/utils/components/settings_shared.dart'
+    show AdaptiveSettingsRow;
 import 'package:material_ui/material_ui.dart';
 
 // 2026-11-20 反馈 #4：有声漫画工作台复用「制作有声书」的步骤外壳（左边步骤栏 +
@@ -33,6 +36,9 @@ Future<List<String>> _pump(
   MangaAudioWorkbenchSnapshot snapshot = _midway,
   MangaAudioWorkbenchStep selected = MangaAudioWorkbenchStep.recognize,
   bool glass = false,
+  TtsRenderJob? job,
+  // 有任务在跑时页面有不停转的进度指示，pumpAndSettle 等不到静止：改推固定帧。
+  bool settle = true,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -53,6 +59,7 @@ Future<List<String>> _pump(
             builder: (BuildContext context, StateSetter setState) =>
                 MangaAudioWorkbenchView(
                   snapshot: snapshot,
+                  job: job,
                   selected: step,
                   onSelect: (MangaAudioWorkbenchStep s) {
                     calls.add('select:${s.name}');
@@ -66,13 +73,18 @@ Future<List<String>> _pump(
                   onOpenDramaTrack: () => calls.add('drama'),
                   onExportPackage: () => calls.add('export-package'),
                   onImportPackage: () => calls.add('import-package'),
+                  onRemoveAudio: () => calls.add('remove-audio'),
                 ),
           ),
         ),
       ),
     ),
   );
-  await tester.pumpAndSettle();
+  if (settle) {
+    await tester.pumpAndSettle();
+  } else {
+    await tester.pump(const Duration(milliseconds: 600));
+  }
   return calls;
 }
 
@@ -143,6 +155,84 @@ void main() {
       }
     });
   }
+
+  group('移除已生成的有声（朗读回到现场合成）', () {
+    const MangaAudioWorkbenchSnapshot ready = MangaAudioWorkbenchSnapshot(
+      pageCount: 10,
+      ocrPages: 10,
+      annotatedPages: 10,
+      lineCount: 40,
+      renderedLines: 40,
+      hasAudio: true,
+    );
+    final Finder remove = find.byKey(
+      const ValueKey<String>('$_p-remove-audio'),
+    );
+
+    for (final bool glass in <bool>[false, true]) {
+      testWidgets('已登记成品（${glass ? 'Apple' : 'MD3'}）：第 4 步有入口，点下去回调', (
+        WidgetTester tester,
+      ) async {
+        final List<String> calls = await _pump(
+          tester,
+          size: const Size(1280, 800),
+          snapshot: ready,
+          selected: MangaAudioWorkbenchStep.render,
+          glass: glass,
+        );
+        expect(remove, findsOneWidget);
+        expect(find.text(t.manga_audio_remove), findsOneWidget);
+        expect(find.text(t.manga_audio_remove_hint), findsOneWidget);
+        await tester.ensureVisible(remove);
+        await tester.pumpAndSettle();
+        await tester.tap(remove);
+        await tester.pumpAndSettle();
+        expect(calls.last, 'remove-audio');
+      });
+    }
+
+    testWidgets('没登记成品（只生成了一部分 / 已移除）：不显示', (WidgetTester tester) async {
+      await _pump(
+        tester,
+        size: const Size(1280, 800),
+        snapshot: const MangaAudioWorkbenchSnapshot(
+          ocrPages: 10,
+          annotatedPages: 10,
+          lineCount: 40,
+          renderedLines: 40,
+        ),
+        selected: MangaAudioWorkbenchStep.render,
+      );
+      expect(remove, findsNothing);
+    });
+
+    testWidgets('生成任务在跑：入口禁用', (WidgetTester tester) async {
+      final int now = DateTime(2026, 12, 20).millisecondsSinceEpoch;
+      final List<String> calls = await _pump(
+        tester,
+        size: const Size(1280, 800),
+        snapshot: ready,
+        selected: MangaAudioWorkbenchStep.render,
+        settle: false,
+        job: TtsRenderJob(
+          id: 'j',
+          bookKey: 'vol',
+          title: 'vol',
+          presetId: 'p',
+          sections: const <int>[],
+          verify: false,
+          createdAt: now,
+          updatedAt: now,
+          kind: TtsRenderJobKind.manga,
+          status: TtsRenderJobStatus.running,
+        ),
+      );
+      expect(remove, findsOneWidget);
+      // 禁用 = 不给 onTap（生成结束会重新登记，这时撤登记会被它覆盖）。
+      expect(tester.widget<AdaptiveSettingsRow>(remove).onTap, isNull);
+      expect(calls, isNot(contains('remove-audio')));
+    });
+  });
 
   testWidgets('窄屏：顶部步骤选择片 + 底部固定条放主按钮', (WidgetTester tester) async {
     await _pump(tester, size: const Size(400, 800));
