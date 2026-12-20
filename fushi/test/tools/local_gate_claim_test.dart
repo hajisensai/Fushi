@@ -356,6 +356,47 @@ void main() {
   );
 
   test(
+    'only a full gate overlaps shards, idle assistance rechecks before the next one',
+    () async {
+      for (final assist in [true, false]) {
+        final queued = <int>{0, 1, 2};
+        final queue = LocalUnitQueue(
+          total: 3,
+          digest: digest,
+          queuedOnly: assist,
+          readStatuses: () async => <CommitStatus>[],
+          readPlacement: () async => (running: <int>{}, queued: {...queued}),
+        );
+        final claims = <int>[];
+        final started = Completer<void>();
+        final release = Completer<void>();
+        int live = 0, peak = 0;
+        final done = queue.runWorkers(() async {
+          while (queue.hasWork) {
+            final claim = await queue.claim();
+            if (claim == null) return;
+            claims.add(claim.index);
+            live++;
+            if (live > peak) peak = live;
+            if (!started.isCompleted && claims.length == (assist ? 1 : 2)) {
+              started.complete();
+            }
+            await release.future;
+            live--;
+          }
+        });
+        await started.future;
+        // The hosted queue takes shard 1 while shard 2 is still running.
+        queued.remove(1);
+        release.complete();
+        await done;
+        expect(peak, assist ? 1 : 2);
+        expect(claims, assist ? [2, 0] : [2, 1, 0]);
+      }
+    },
+  );
+
+  test(
     'assistance never races running or unknown units and refreshes before more work',
     () async {
       Set<int> queued = <int>{1, 2, 3};

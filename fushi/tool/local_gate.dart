@@ -1149,6 +1149,16 @@ class LocalUnitQueue {
 
   bool get hasWork => _remaining.isNotEmpty;
 
+  /// A full gate must finish the whole suite, so overlap the tail of
+  /// one unit with the next. A helper competes with the hosted queue:
+  /// two partial units earn no credit. Give the first claim the entire
+  /// idle pool, then refresh the queue before taking another. The dist
+  /// scheduler still runs batches on multiple machines concurrently.
+  Future<void> runWorkers(Future<void> Function() worker) async {
+    final width = queuedOnly ? 1 : kLocalGateUnitConcurrency;
+    await Future.wait(<Future<void>>[for (int w = 0; w < width; w++) worker()]);
+  }
+
   Future<HostedPlacement> _refresh() async {
     final (statuses, placement) = await (readStatuses(), readPlacement()).wait;
     if (queuedOnly && statuses == null) {
@@ -2937,9 +2947,7 @@ Future<GateVerdict> _runUnits({
     }
   }
 
-  await Future.wait(<Future<void>>[
-    for (int w = 0; w < kLocalGateUnitConcurrency; w++) worker(),
-  ]);
+  await queue.runWorkers(worker);
 
   if (superseded) {
     return GateVerdict.fail(
