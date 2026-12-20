@@ -29,7 +29,7 @@
   "gal_hook_style_presets_game_running": "Running now: $game. A preset you switch to or create here is remembered for this game and restored the next time it starts.",
   "gal_hook_style_presets_hint": "Save the caption style as named presets. Each game remembers which one it uses.",
   "gal_hook_style_presets_in_use": "In use: $name",
-  "gal_hook_style_presets_intro": "A preset keeps the font size, spacing, alignment, colors, outline, padding and corners of the caption window. While a preset is in use, every style change belongs to it. The window position and the font are not part of a preset.",
+  "gal_hook_style_presets_intro": "A preset keeps the font size, letter spacing, line height, alignment, colors, outline, padding and corners of the caption window. While a preset is in use, every style change belongs to it. The window position and the font are not part of a preset.",
   "gal_hook_style_presets_name_label": "Preset name",
   "gal_hook_style_presets_release": "Stop using a preset",
   "gal_hook_style_presets_release_hint": "Keeps the current style. Later changes are no longer saved to any preset.",

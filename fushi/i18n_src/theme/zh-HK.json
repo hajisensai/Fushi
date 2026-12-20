@@ -70,7 +70,7 @@
   "theme_role_selection": "查詞高亮",
   "theme_role_selection_desc": "查詞時選中文字的底色",
   "theme_role_selection_text": "查詞高亮文字",
-  "theme_role_selection_text_desc": "選中文字的顏色；預設跟隨正文",
+  "theme_role_selection_text_desc": "查詞高亮裡文字的顏色；預設跟隨正文",
   "theme_role_surface": "介面背景",
   "theme_role_surface_desc": "頁面、卡片、菜單的底色；其餘層級由它推出微弱深淺",
   "theme_role_tertiary": "點綴色",
