@@ -5,6 +5,7 @@ import 'dart:io';
 import 'sched/sched_client.dart';
 import 'sched/sched_dist_job.dart' show kSchedUnavailableExit;
 import 'sched/sched_entry.dart';
+import 'test_flow/dist_plan.dart' show distSuiteStartsProcess;
 import 'test_flow/flutter_sdk_executables.dart';
 import 'test_flow/flutter_test_failure_filter.dart';
 import 'test_flow/heavy_budget.dart';
@@ -18,6 +19,9 @@ import 'test_flow/suite_timings.dart';
 import 'test_flow/test_entry.dart';
 import 'test_flow/test_file_shards.dart';
 
+/// Both hosted app shard jobs resolve the workspace before generating i18n.
+/// Do not repeat that resolution (including example packages) in each batch.
+///
 /// dart test defaults to half the available CPUs. On four-core Linux CI,
 /// four workers shortened both engine samples without changing the verdict.
 /// Leave targeted runs, explicit flags and larger runners alone.
@@ -26,7 +30,14 @@ List<String> packageCiDefaults({
   required int processors,
   required String directory,
   required List<String> arguments,
+  bool appShard = false,
 }) {
+  if (appShard &&
+      linuxActions &&
+      !arguments.contains('--pub') &&
+      !arguments.contains('--no-pub')) {
+    return <String>['--no-pub', ...arguments];
+  }
   if (linuxActions &&
       processors == 4 &&
       directory.endsWith('/packages/fushi_engine') &&
@@ -127,6 +138,9 @@ Future<void> main(List<String> args) async {
           options.fileShard!,
           timingsPath: options.suiteTimingsPath,
           maxSuitesPerRun: options.maxSuitesPerRun,
+          sharedLinuxVm:
+              Platform.isLinux &&
+              options.flutterTestArgs.contains('--experimental-faster-testing'),
         );
 
   final List<String> testArgs = packageCiDefaults(
@@ -135,10 +149,11 @@ Future<void> main(List<String> args) async {
     processors: Platform.numberOfProcessors,
     directory: Directory.current.path,
     arguments: options.flutterTestArgs,
+    appShard: options.fileShard != null,
   );
   if (!identical(testArgs, options.flutterTestArgs)) {
     stdout.writeln(
-      'Engine CI on ${Platform.numberOfProcessors} CPUs: ${testArgs.join(' ')}',
+      'Test CI on ${Platform.numberOfProcessors} CPUs: ${testArgs.join(' ')}',
     );
   }
 
@@ -520,6 +535,7 @@ List<List<String>> _shardBatches(
   TestFileShard shard, {
   required String? timingsPath,
   required int maxSuitesPerRun,
+  required bool sharedLinuxVm,
 }) {
   final TestFilePartition partition = appTestFilePartition(
     total: shard.total,
@@ -543,7 +559,14 @@ List<List<String>> _shardBatches(
     'suites have a measured time in ${timingsPath ?? kSuiteTimingsPath})',
   );
   final List<List<String>> batches = maxSuitesPerRun > 0
-      ? splitIntoBatches(selected, partition.weights, maxSuitesPerRun)
+      ? planShardBatches(
+          selected,
+          partition.weights,
+          maxSuitesPerRun,
+          sharedLinuxVm: sharedLinuxVm,
+          startsProcess: (String path) =>
+              distSuiteStartsProcess(File(path).readAsStringSync()),
+        )
       : <List<String>>[selected];
   if (batches.length > 1) {
     stdout.writeln(
