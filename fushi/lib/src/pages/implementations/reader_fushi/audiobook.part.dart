@@ -1879,6 +1879,7 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
         // 导出卡片把它当整句背景衬底，复刻「逐句高亮跟随」样式。
         highlight: themeColors.sentenceAudioHighlight,
         furigana: furigana,
+        contentLanguage: _session.contentLanguage,
       );
 
       videoFile = File('$base.$videoExt');

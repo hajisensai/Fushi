@@ -186,6 +186,9 @@ class AudiobookshelfStreamService {
         tracks: tracks,
         title: title,
         author: item.authorName,
+        language: BookLanguageEvidence(
+          sourceMetadata: detail.item.language ?? item.language,
+        ),
         subtitlePath: subtitlePath,
         adoptSubtitleFile: staged != null,
         subtitleOrigin: origin,

@@ -10,6 +10,8 @@ import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
         generatedSubtitleBodyRow,
         importGeneratedSubtitleBody,
         rebuildGeneratedSubtitleBody;
+import 'package:fushi_engine/media/import/generated_book_language.dart'
+    show BookLanguageEvidence, resolveGeneratedBookLanguage;
 import 'package:fushi_engine/media/import/epub_backed_srt_book.dart'
     show epubBackedSrtBookUid;
 import 'package:fushi_engine/models/local_audio_content_id.dart';
@@ -668,6 +670,13 @@ class SyncAssetPackageService {
             uid: uid,
             bookKey: priorSrt.bookKey,
           );
+    // 包里不带正文语言（只有 cue）：与本机导入同一个判据按 cue 文字定（BUG-6229）。
+    final String? bodyLanguage = priorBody != null
+        ? null
+        : resolveGeneratedBookLanguage(
+            BookLanguageEvidence.none,
+            sampleText: <String>[for (final AudioCue cue in bodyCues) cue.text],
+          );
     final String? createdBodyKey = priorBody != null
         ? null
         : await importGeneratedSubtitleBody(
@@ -675,6 +684,7 @@ class SyncAssetPackageService {
             uid: uid,
             title: title,
             author: author,
+            language: bodyLanguage,
             cues: bodyCues,
             audioPaths: playableAudioPaths,
             policy: const DuplicatePolicy.suffix(),
@@ -706,6 +716,10 @@ class SyncAssetPackageService {
             bookKey: Value(bodyKey),
             // 与下面落的 cue 同一组的结论（拍板台 pr4882b）。
             cuesNotSplitFilesJson: Value(_cuesNotSplitFilesJsonOf(srtBook)),
+            // 新建的书记下正文的语言；本机已有的行（重新下载）保留用户设过的语言。
+            language: existingSrt == null && bodyLanguage != null
+                ? Value(bodyLanguage)
+                : const Value.absent(),
           ),
         );
 

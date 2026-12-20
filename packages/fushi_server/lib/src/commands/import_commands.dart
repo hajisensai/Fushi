@@ -355,6 +355,7 @@ class _Importer {
         final Uint8List bytes = await TextToEpub.convert(
           file: File(path),
           title: effectiveTitle,
+          language: BookLanguageEvidence.none,
           author: author,
         );
         return _one(

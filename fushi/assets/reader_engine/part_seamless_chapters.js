@@ -296,6 +296,13 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
     return el ? el.textContent : '';
   }
   // ── 宿主构建 ──
+  // 邻章文档生效的语言：<body> 自己的 lang 优先，其次根元素的（下发链已把 xml:lang 补成 lang、
+  // 并在书没声明时标上本书的内容语言）。
+  function chapterLangOf(doc) {
+    var body = doc.body && doc.body.getAttribute('lang');
+    if (body) return body;
+    return (doc.documentElement && doc.documentElement.getAttribute('lang')) || '';
+  }
   function buildHost(chapter, data) {
     var host = document.createElement(HOST_TAG);
     host.setAttribute('data-chapter', String(chapter));
@@ -312,6 +319,9 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
     reset.textContent = RESET_CSS;
     var html = document.createElement('div');
     html.className = 'fushi-seamless-html';
+    // 挂进来的只是邻章 <body> 的子节点，它自己 <html>/<body> 上的语言随之丢失；标在宿主
+    // 根上，字形回退仍按那一章的语言（与整章下发时同一个值，见 apply_content_language）。
+    if (data.lang) html.setAttribute('lang', data.lang);
     var body = document.createElement('div');
     body.className = ('fushi-seamless-body ' + (data.bodyClass || '')).trim();
     html.appendChild(body);
@@ -514,7 +524,8 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
     }
     S.chapterData[S.activeChapter] = {
       styles: styles,
-      bodyClass: doc.body ? doc.body.className : ''
+      bodyClass: doc.body ? doc.body.className : '',
+      lang: chapterLangOf(doc)
     };
     S.started = true;
   }
@@ -528,7 +539,7 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
       var resp = await fetch(entry.url);
       if (!resp.ok) throw new Error('seamless fetch ' + resp.status + ' ' + entry.url);
       var doc = new DOMParser().parseFromString(await resp.text(), 'text/html');
-      var data = {styles: await epubStylesOf(doc, entry.url), bodyClass: doc.body ? doc.body.className : ''};
+      var data = {styles: await epubStylesOf(doc, entry.url), bodyClass: doc.body ? doc.body.className : '', lang: chapterLangOf(doc)};
       absolutizeUrls(doc.body, entry.url);
       var host = buildHost(chapter, data);
       var kids = doc.body ? Array.prototype.slice.call(doc.body.childNodes) : [];

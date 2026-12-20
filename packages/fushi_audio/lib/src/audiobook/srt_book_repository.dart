@@ -329,6 +329,9 @@ class SrtBookRepository {
         coverPath: Value(rootRegistry.toStoredNullable(book.coverPath)),
         importedAt: Value(book.importedAt),
         bookKey: Value(book.bookKey),
+        // 导入时定的正文语言（BUG-6229）；以前这一列只有卡菜单手动写，建书时整行写入
+        // 把它漏了。
+        language: Value(book.language),
       ),
     );
     // 内存模型跟着库：之后按「同一组音频」比对（关提示、暂存）看的是库内形态。

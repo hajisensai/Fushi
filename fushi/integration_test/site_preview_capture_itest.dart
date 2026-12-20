@@ -845,6 +845,7 @@ Future<void> _sceneAudiobook(_Ctx c) async {
   final Uint8List epub = EpubBuilder.assemble(
     title: '安達としまむら',
     uidPrefix: 'site-preview-abook-',
+    language: 'ja',
     chapterXhtmls: <String>[
       '<?xml version="1.0" encoding="utf-8"?>'
           '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ja">'
