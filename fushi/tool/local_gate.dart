@@ -135,7 +135,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'sched/sched_model.dart' show kSchedPriorityEnv, localGatePriority;
+import 'sched/sched_model.dart'
+    show SchedPriority, kSchedPriorityEnv, localGatePriority;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
@@ -307,6 +308,11 @@ class LocalGateOptions {
   /// Contribute only verified units. Never post an item or whole gate,
   /// store a gate verdict, cancel hosted work or wait for hosted results.
   final bool assistHosted;
+
+  // A manual --assist-hosted invocation lacks the scheduler launcher's
+  // priority override. It must not jump ahead of regular development work.
+  SchedPriority priority(Map<String, String> env) =>
+      assistHosted ? SchedPriority.normal : localGatePriority(env);
 }
 
 /// Exit code when the PR's author may not be merged (EX_NOPERM).
@@ -1129,6 +1135,7 @@ class _Ran {
 /// head's reds without a baseline (2026-12-09). A variable it does not know
 /// it ignores.
 Future<_Ran> _runDistTest(
+  LocalGateOptions options,
   String dart,
   List<String> args, {
   required String cwd,
@@ -1139,7 +1146,7 @@ Future<_Ran> _runDistTest(
   cwd: cwd,
   log: log,
   environment: <String, String>{
-    kSchedPriorityEnv: localGatePriority(Platform.environment).name,
+    kSchedPriorityEnv: options.priority(Platform.environment).name,
   },
 );
 
@@ -1932,6 +1939,7 @@ Future<int> _gate(LocalGateOptions o) async {
                   final File list = File('$out.txt')
                     ..writeAsStringSync('${e.value.join('\n')}\n');
                   await _runDistTest(
+                    o,
                     dart,
                     <String>[
                       if (package != null) '--package=$package',
@@ -1990,7 +1998,7 @@ Future<int> _gate(LocalGateOptions o) async {
             '${logs.path}/$runTag.txt',
           ).writeAsStringSync('${files.join('\n')}\n');
           _fresh(out);
-          final _Ran r = await _runDistTest(dart, args, cwd: app, log: log);
+          final _Ran r = await _runDistTest(o, dart, args, cwd: app, log: log);
           final GateDistRun head = readGateDistRun(
             Directory(out),
             filtered: package == null,
@@ -2155,6 +2163,7 @@ Future<int> _gate(LocalGateOptions o) async {
           item('analyze', (File log) async {
             _fresh('${logs.path}/dist-analyze');
             final _Ran r = await _runDistTest(
+              o,
               dart,
               <String>[
                 '--analyze',
@@ -2183,6 +2192,7 @@ Future<int> _gate(LocalGateOptions o) async {
             if (bw != null) {
               _fresh('${logs.path}/base-analyze');
               final _Ran b = await _runDistTest(
+                o,
                 dart,
                 <String>[
                   '--analyze',
