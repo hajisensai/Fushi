@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:test/test.dart';
 
@@ -15,6 +16,91 @@ void main() {
         state: 'success',
         description: 'digest=$partition table=checked-in hosted',
       );
+
+  test(
+    'incomplete hosted reads do not count as an empty or usable queue',
+    () async {
+      Future<List<Map<String, dynamic>>?> read(int status, String text) =>
+          hostedChecks(
+            'owner/name',
+            'head',
+            runner: (List<String> args) async =>
+                ProcessResult(1, status, text, 'offline'),
+          );
+      const String row =
+          '{"name":"unit-tests (1/2)","status":"queued","app":"github-actions","head_sha":"head"}';
+      expect(await read(1, row), isNull);
+      expect(await read(0, '$row\n{'), isNull);
+      expect(await read(0, ''), isEmpty);
+      expect(queuedHostedUnits((await read(0, row))!, 'head', 2), <int>{1});
+    },
+  );
+
+  test(
+    'assistance only takes unambiguous queued Actions checks on the same head',
+    () {
+      Map<String, dynamic> check(
+        int index,
+        String state, {
+        String sha = 'head',
+        String app = 'github-actions',
+        int total = 6,
+      }) => <String, dynamic>{
+        'name': 'unit-tests ($index/$total)',
+        'status': state,
+        'app': app,
+        'head_sha': sha,
+      };
+      expect(
+        queuedHostedUnits(
+          <Map<String, dynamic>>[
+            check(0, 'queued'),
+            check(1, 'queued'),
+            check(1, 'in_progress'),
+            check(2, 'queued', sha: 'old'),
+            check(3, 'queued', app: 'external'),
+            check(4, 'queued', total: 9),
+            check(5, 'completed'),
+          ],
+          'head',
+          6,
+        ),
+        <int>{0},
+      );
+    },
+  );
+
+  test(
+    'assistance never races running or unknown units and refreshes before more work',
+    () async {
+      Set<int> queued = <int>{1, 2, 3};
+      final LocalUnitQueue queue = LocalUnitQueue(
+        total: 4,
+        digest: digest,
+        queuedOnly: true,
+        readStatuses: () async => <CommitStatus>[green(2)],
+        readPlacement: () async => (running: <int>{3}, queued: queued),
+      );
+      expect(await queue.claim(), (index: 1, hosted: false));
+      queued = <int>{};
+      expect(await queue.claim(), isNull);
+      expect(queue.greenElsewhere, <int>[2]);
+    },
+  );
+
+  test(
+    'assistance requires a status read even when a check appears queued',
+    () async {
+      final LocalUnitQueue queue = LocalUnitQueue(
+        total: 4,
+        digest: digest,
+        queuedOnly: true,
+        readStatuses: () async => null,
+        readPlacement: () async => (running: <int>{}, queued: <int>{0}),
+      );
+      await expectLater(queue.claim(), throwsStateError);
+    },
+  );
 
   test('only a complete single digest can avoid checkout and partitioning', () {
     expect(completedUnitVerdict(null, 4), isNull);
@@ -51,9 +137,9 @@ void main() {
           statusReads++;
           return first.future;
         },
-        readRunning: () async {
+        readPlacement: () async {
           placements++;
-          return <int>{3};
+          return (running: <int>{3}, queued: <int>{});
         },
       );
       final claims = Future.wait([queue.claim(), queue.claim(), queue.claim()]);
@@ -85,7 +171,7 @@ void main() {
           reads++;
           return statuses;
         },
-        readRunning: () async => active,
+        readPlacement: () async => (running: active, queued: <int>{}),
       );
       expect(await q.claim(), (index: 2, hosted: false));
       active = <int>{1, 0};
@@ -111,7 +197,7 @@ void main() {
           green(3, partition: other),
           green(3, count: 5),
         ],
-        readRunning: () async => <int>{3},
+        readPlacement: () async => (running: <int>{3}, queued: <int>{}),
       );
       expect(await q.claim(), (index: 3, hosted: true));
       expect(q.hasWork, isFalse);
@@ -125,7 +211,7 @@ void main() {
       readStatuses: () async => <CommitStatus>[
         for (int i = 0; i < 4; i++) green(i, partition: other),
       ],
-      readRunning: () async => <int>{},
+      readPlacement: () async => (running: <int>{}, queued: <int>{}),
     );
     expect(await q.claim(), isNull);
     expect(q.greenElsewhere, hasLength(4));
