@@ -17,6 +17,7 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show mapEquals;
 
@@ -687,14 +688,18 @@ class _AiProviderSettingsSectionState
                       ),
               ),
             ),
-            // 所配模型不收推理档位（Anthropic / Gemini 协议、OpenAI 官方的非推理
-            // 模型）时不显示这一行：显示「低」却不生效，或者生效了让请求 400
-            // （BUG-5468）。存着的档位不清，换回推理模型时原样回来。
-            if (aiModelAcceptsReasoningEffort(
-              protocol: draft.protocol,
-              baseUrl: Uri.tryParse(draft.baseUrl.trim()) ?? Uri(),
-              model: draft.model,
-            ))
+            // 可选项只列这家真能生效的（[aiReasoningChoices]）：所配模型不收档位
+            // （Anthropic / Gemini 协议、OpenAI 官方的非推理模型）时没有 low / medium
+            // / high——显示「低」却不生效，或者生效了让请求 400（BUG-5468）；端点不认得
+            // 关闭开关时没有「关闭」——「默认」不等于关闭（BUG-6285）。只剩「默认」时
+            // 不显示这一行。存着的档位不清，换回能用的配置时原样回来。
+            if (aiReasoningChoices(
+                  protocol: draft.protocol,
+                  baseUrl: Uri.tryParse(draft.baseUrl.trim()) ?? Uri(),
+                  model: draft.model,
+                )
+                case final List<AiReasoningEffort> choices
+                when choices.length > 1)
               KeyedSubtree(
                 key: ValueKey<String>('ai-provider-$index-reasoning'),
                 child: AdaptiveSettingsRow(
@@ -702,16 +707,17 @@ class _AiProviderSettingsSectionState
                   trailing: _AiChoiceButton(
                     semanticLabel: t.ai_provider_reasoning,
                     labels: <String>[
-                      for (final AiReasoningEffort effort
-                          in AiReasoningEffort.values)
+                      for (final AiReasoningEffort effort in choices)
                         _reasoningLabel(effort),
                     ],
-                    selectedIndex: draft.reasoningEffort.index,
+                    // 存着的档位这家不生效时显示「默认」（实际就是不发）。
+                    selectedIndex: math.max(
+                      0,
+                      choices.indexOf(draft.reasoningEffort),
+                    ),
                     onChanged: (int value) => _update(
                       index,
-                      draft.copyWith(
-                        reasoningEffort: AiReasoningEffort.values[value],
-                      ),
+                      draft.copyWith(reasoningEffort: choices[value]),
                     ),
                   ),
                 ),
@@ -1898,12 +1904,15 @@ class _AiProviderSettingsSectionState
     AiFeature.agent => t.ai_feature_agent_summary,
   };
 
-  /// 非 none 的档位显示的就是**发到 wire 上的那个值**（`reasoning_effort`），
-  /// 翻译它反而会让用户对不上厂商文档。
-  String _reasoningLabel(AiReasoningEffort effort) =>
-      effort == AiReasoningEffort.none
-      ? t.ai_provider_reasoning_none
-      : effort.storageKey;
+  /// 三档显示的就是**发到 wire 上的那个值**（`reasoning_effort`），翻译它反而会让
+  /// 用户对不上厂商文档；「默认」与「关闭」不是发出去的档位名，走翻译。
+  String _reasoningLabel(AiReasoningEffort effort) => switch (effort) {
+    AiReasoningEffort.none => t.ai_provider_reasoning_default,
+    AiReasoningEffort.off => t.ai_provider_reasoning_off,
+    AiReasoningEffort.low ||
+    AiReasoningEffort.medium ||
+    AiReasoningEffort.high => effort.storageKey,
+  };
 }
 
 /// 单价输入框的初值：没填为空，整数不带「.0」。

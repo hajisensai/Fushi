@@ -105,8 +105,9 @@ void _configureFields(ArgParser parser) {
     )
     ..addOption(
       'reasoning',
-      allowed: const <String>['none', 'low', 'medium', 'high'],
-      help: '推理档位（只有非 none 才会往请求里加推理字段）',
+      // 与 fushi_engine 的 AiReasoningEffort 同序同名（CLI 不依赖引擎）。
+      allowed: const <String>['none', 'off', 'low', 'medium', 'high'],
+      help: '推理档位（none = 厂商默认、不发推理字段；off = 端点支持时显式关掉思考）',
     )
     ..addOption('rpm', help: '每分钟最多请求数（0 = 不限）')
     ..addFlag(
