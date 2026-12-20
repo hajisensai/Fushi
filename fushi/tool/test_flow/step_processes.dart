@@ -86,6 +86,7 @@
 // step_processes_guard_test.dart holds that, with the structural exceptions
 // it names: detached starts, short probes).
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'heavy_job.dart' show HeavyStepJob;
@@ -300,10 +301,21 @@ class StepProcesses {
     await endAll();
   }
 
-  /// Reads the CPU time (user + kernel) the step's processes and all they
-  /// started used so far, those that ended included; null where the OS
-  /// does not keep it for a tree (POSIX).
-  Duration? Function()? get cpuTime => Platform.isWindows ? _cpuTime : null;
+  /// User and kernel time. Windows keeps job totals after exit. Linux
+  /// samples the active process groups, including reaped child time, for
+  /// the lifetime of their leaders. Missing samples are never zero CPU.
+  Duration? Function()? get cpuTime {
+    if (Platform.isWindows) return _cpuTime;
+    if (Platform.isLinux) return _linuxCpuTime;
+    return null;
+  }
+
+  Duration? _linuxCpuTime() {
+    if (_units.isEmpty || _units.values.any((_Unit u) => u.exited)) return null;
+    final int? hz = _linuxClockTicks;
+    if (hz == null) return null;
+    return linuxGroupCpuTime(Directory('/proc'), _units.keys.toSet(), hz);
+  }
 
   Duration? _cpuTime() {
     Duration? sum = _retiredCpu;
@@ -324,6 +336,65 @@ class StepProcesses {
     }
     return peak;
   }
+}
+
+// proc_pid_stat(5) expresses CPU time in userspace ticks. Read the
+// host rate once, and only when a load watch actually requests a sample.
+final int? _linuxClockTicks = _readClockTicks();
+
+int? _readClockTicks() {
+  try {
+    final ProcessResult result = Process.runSync('getconf', <String>[
+      'CLK_TCK',
+    ]);
+    if (result.exitCode != 0) return null;
+    return int.tryParse(result.stdout.toString().trim());
+  } on ProcessException {
+    return null;
+  }
+}
+
+/// Read a snapshot for the process groups created by this step. A leader
+/// not yet through setpgrp, an inaccessible record or a disappearing group
+/// makes this observation inconclusive. Other processes may exit mid-scan.
+Duration? linuxGroupCpuTime(Directory proc, Set<int> groups, int hz) {
+  if (groups.isEmpty || hz <= 0) return null;
+  final Set<int> missing = groups.toSet();
+  int ticks = 0;
+  try {
+    for (final FileSystemEntity entry in proc.listSync(followLinks: false)) {
+      if (entry is! Directory) continue;
+      final int? pid = int.tryParse(entry.path.split('/').last);
+      if (pid == null) continue;
+      final String stat;
+      try {
+        stat = File('${entry.path}/stat').readAsStringSync(encoding: latin1);
+      } on PathNotFoundException {
+        // A concurrent exit. A lost leader still fails the check below.
+        continue;
+      }
+      // comm (field 2) can include spaces, newlines and closing parentheses.
+      final int end = stat.lastIndexOf(') ');
+      if (end < 0) return null;
+      final List<String> fields = stat.substring(end + 2).split(' ');
+      if (fields.length < 15) return null;
+      final int? group = int.tryParse(fields[2]); // field 5: pgrp
+      if (group == null) return null;
+      if (!groups.contains(group)) continue;
+      if (pid == group) missing.remove(pid);
+      // Fields 14..17: utime, stime, cutime, cstime. Including waited-for
+      // children keeps short compilers visible between two samples.
+      for (int i = 11; i <= 14; i++) {
+        final int? value = int.tryParse(fields[i]);
+        if (value == null || value < 0) return null;
+        ticks += value;
+      }
+    }
+  } on FileSystemException {
+    return null;
+  }
+  if (missing.isNotEmpty) return null;
+  return Duration(microseconds: ticks * Duration.microsecondsPerSecond ~/ hz);
 }
 
 abstract class _Unit {

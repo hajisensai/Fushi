@@ -389,6 +389,42 @@ void main() {
       );
     });
 
+    test('a CPU gap or counter rollback needs a fresh full idle interval', () {
+      Duration? reading = const Duration(seconds: 30);
+      final SuiteLoadGuard g = guard(cpuTime: () => reading);
+      reading = null;
+      clock = clock.add(kSuiteLoadStallLimit);
+      g.check();
+      reading = const Duration(seconds: 35);
+      g.check();
+      expect(cuts, isEmpty);
+      clock = clock.add(kSuiteLoadStallLimit);
+      reading = Duration.zero;
+      g.check();
+      expect(cuts, isEmpty);
+      clock = clock.add(kSuiteLoadStallLimit);
+      g.check();
+      expect(cuts, hasLength(1));
+    });
+
+    test('quiet reports name active suites without echoing test output', () {
+      final SuiteLoadGuard g = guard(cpuTime: () => cpu);
+      const Duration threshold = Duration(minutes: 1);
+      expect(g.watch.quietProgress(threshold), isNull);
+      expect(g.watch.reportedFailure, isFalse);
+      clock = clock.add(threshold);
+      g.watch.noteWork();
+      expect(g.watch.quietProgress(threshold), contains('test/b_test.dart'));
+      g.watch.addLine(loaderError(2));
+      expect(g.watch.reportedFailure, isTrue);
+      expect(g.watch.quietProgress(threshold), isNull);
+      clock = clock.add(threshold);
+      expect(
+        g.watch.quietProgress(threshold),
+        isNot(contains('broken channel')),
+      );
+    });
+
     test('读不到 CPU（没有 job：别的宿主、CI）：不判', () {
       final SuiteLoadGuard none = guard();
       expect(none.watching, isFalse);
