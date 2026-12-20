@@ -343,13 +343,12 @@ runs:
         PY: ${{ steps.plan.outputs.py }}
         PLATFORM: ${{ steps.plan.outputs.platform }}
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
-        SELECTED: ${{ steps.plan.outputs.selected }}
+        PART: ${{ inputs.build-part }}
         SELECTED_FILES: ${{ steps.plan.outputs.files }}
       run: |
         set -euo pipefail
-        if [ -n "$SELECTED" ]; then
-          # shellcheck disable=SC2086
-          "$PY" .github/actions/host-test-libs/verify_abi.py "$PLATFORM" --only $SELECTED
+        if [ "$PART" != all ]; then
+          "$PY" .github/actions/host-test-libs/cache_manifest.py verify-part "$PLATFORM" "$PART"
         else
           # shellcheck disable=SC2086
           "$PY" .github/actions/host-test-libs/verify_abi.py "$PLATFORM" $SERVER_FLAG

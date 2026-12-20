@@ -341,7 +341,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJSON(needs.plan.outputs.host_split == 'true' && '["audit-cpp","rust"]' || '["all"]') }}
+        libraries: ${{ fromJSON(needs.plan.outputs.host_split == 'true' && '["audit-cpp","rust"]' || '["all"]') }}
     # Every relevant run fans out across multiple test shards; build once on a cache miss.
     if: needs.plan.outputs.relevant == 'true' && needs.plan.outputs.host_ready != 'true'
     runs-on: ubuntu-latest
@@ -356,7 +356,7 @@ jobs:
       uses: ./.github/actions/host-test-libs
       with:
         upload-artifact: host-test-libs-linux-x64
-        build-part: ${{ matrix.part }}
+        build-part: ${{ matrix.libraries }}
         rust-cache: 'true'
 
   # JS 行为与扩展镜像检查：只要 Node，不等 plan / host-test-libs。

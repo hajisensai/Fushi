@@ -544,7 +544,7 @@ void main() {
       final YamlMap producer = workflowJob('main.yml', 'host-test-libs');
       expect(producer['strategy']['fail-fast'], isFalse);
       expect(
-        producer['strategy']['matrix']['part'],
+        producer['strategy']['matrix']['libraries'],
         r'''${{ fromJSON(needs.plan.outputs.host_split == 'true' && '["audit-cpp","rust"]' || '["all"]') }}''',
       );
       expect(
@@ -555,7 +555,7 @@ void main() {
         workflowDirectSteps('main.yml', 'host-test-libs').namedStep(
           'Build the host test libraries (native/crates.json)',
         )['with']['build-part'],
-        r'${{ matrix.part }}',
+        r'${{ matrix.libraries }}',
       );
       final List<YamlMap> hostSteps = actionDirectSteps(
         './.github/actions/host-test-libs',
@@ -575,6 +575,11 @@ void main() {
       expect(
         hostSteps.indexOf(host('paired')),
         lessThan(hostSteps.indexOf(host('fetch'))),
+      );
+      expect(host('verify')['env']['PART'], r'${{ inputs.build-part }}');
+      expect(
+        host('verify')['run'],
+        contains(r'cache_manifest.py verify-part "$PLATFORM" "$PART"'),
       );
       expect(host('fetch')['if'], contains('success()'));
       expect(
