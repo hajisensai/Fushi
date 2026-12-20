@@ -885,7 +885,10 @@ void main() {
         job('unit-tests'),
         contains(r'shard_count: ${{ strategy.job-total }}'),
       );
-      expect(mainWorkflow, contains('shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]'));
+      expect(
+        mainWorkflow,
+        contains('shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]'),
+      );
     });
 
     test('ci-required 无检出，汇总后按当前提交核对分片，再写 gate', () {

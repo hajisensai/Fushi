@@ -41,7 +41,7 @@ jobs:
   #   * build：analyze + JS 测试；package-tests 独立并行（快门仅 packages/ 有改动）；
   #   * affected-tests：目录枚举守卫整批 + 按路径字面量点名的守卫 + 直接 import 改动库的
   #     测试 + 改动的测试文件（tool/pre_push_check.dart 的选测，本地预检同一套）。
-  # **全量**（unit-tests 9 片 + 包测试 + R8 / JVM）只在下列情况跑：
+  # **全量**（unit-tests 12 片 + 包测试 + R8 / JVM）只在下列情况跑：
   #   * 不是 pull_request 事件：`gh workflow run main.yml --ref <分支>` 就是「在这条分支上
   #     跑全量」，结果挂在同一个 head commit 上，PR 页看得到；
   #   * 目标分支不是 develop（进 main 的 PR）、fork PR（选测工具来自 PR 自己的代码，不可信）；
@@ -314,7 +314,7 @@ jobs:
         READ_ONLY: ${{ github.event.pull_request.head.repo.fork == true && '--read-only' || '' }}
       run: dart fushi/tool/unit_status_ci.dart resolve "--picked=$PICKED" $READ_ONLY
 
-    # Every relevant test mode fans out across multiple jobs (9 unit-tests shards or
+    # Every relevant test mode fans out across multiple jobs (12 unit-tests shards or
     # 4 affected-tests shards, plus package-tests when packages/ changed). Reuse the
     # plan runner on a cache hit (never compiles here) and stage the verified files
     # once as a workflow artifact so a cache miss or eviction cannot fan out parallel
@@ -611,7 +611,7 @@ jobs:
   # matrix：job 名、--file-shard 的分母、单元数（unit-tests/<i>-of-<n>，本机门从这个
   # matrix 读，unit_status.dart parseUnitShardCount）都取 strategy.job-total。2026-12-09 由 4 片改 6 片：
   # 4 片时每片实测 41~56 分钟，贴着 60 分钟上限，runner 稍慢就被取消（run 48191363145 的 3/4）。
-  # 约 6900 个文件分九片，每片通常只需两批（每批最多 400），避免六片时的第三轮冷启动。
+  # 容量实验：12 片各约 575 个文件，普通测试两批，启动子进程的测试单独分批。
   # 只在全量时跑（plan 的 full 输出，判据见文件顶部 plan job 的注释）；快门跑下面的 affected-tests。
   # 每片是一个工作单元：先查本单元在 PR 头提交上是否已绿（本机门跑过），绿了就
   # 跳过准备与测试、本片直接过；自己跑绿了写 unit-tests/<i>-of-<n>。为此检出的是 PR **头提交**而不是
@@ -632,7 +632,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     name: unit-tests (${{ matrix.shard }}/${{ strategy.job-total }})
     permissions:
       contents: read

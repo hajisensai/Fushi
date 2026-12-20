@@ -237,7 +237,7 @@ void main() {
       );
       final Set<String> onDisk = all0.difference(excluded);
       // Reuse the same source scan for the baseline, release and PR sizes.
-      for (final int count in <int>[4, 6, 9]) {
+      for (final int count in <int>[4, 6, 9, 12]) {
         final List<List<String>> shards = count == partition.shards.length
             ? partition.shards
             : partitionTestFiles(partition.weights, count);
