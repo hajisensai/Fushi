@@ -12,6 +12,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
+import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
@@ -427,40 +428,49 @@ void main() {
     expect(autoDelete.onChanged, isNull, reason: '自动处理关着时「自动直接删除」必须禁用（从属开关）');
   });
 
-  testWidgets('media child exposes quality controls without common settings', (
-    WidgetTester tester,
-  ) async {
-    await pumpDestination(
-      tester,
-      SettingsDestinationId.cardCreation,
-      <SettingsDestination>[],
-      panelId: 'card_creation.media.open',
+  // 在每台工作机都覆盖 Windows 的游戏制卡项和不含这些项的媒体页。
+  for (final platform in [HostPlatform.windows, HostPlatform.linux]) {
+    testWidgets(
+      'media child exposes quality controls without common settings (${platform.name})',
+      (WidgetTester tester) async {
+        final previous = debugHostPlatformOverride;
+        debugHostPlatformOverride = platform;
+        addTearDown(() => debugHostPlatformOverride = previous);
+        final windows = platform == HostPlatform.windows;
+        await pumpDestination(
+          tester,
+          SettingsDestinationId.cardCreation,
+          <SettingsDestination>[],
+          panelId: 'card_creation.media.open',
+        );
+        // 图片质量 / 音频质量 + 句子音频头/尾 padding 两对滑块；Windows 上另有游戏制卡
+        // 「句子音频长度」滑块（gal_mining_audio_seconds，visible 只在 Windows，游戏制卡
+        // 只做 Windows 端）。
+        expect(
+          find.byType(AdaptiveSettingsSliderRow),
+          findsNWidgets(windows ? 5 : 4),
+        );
+        // 限定媒体页开关的完整集合，既不能漏项，也不允许通用设置混进来。
+        final List<String> mediaSwitches = <String>[
+          'Match sentence audio to playback volume',
+          'Match sentence audio to playback speed',
+          'Play animated images once',
+          'Include subtitles in video card screenshots',
+          if (windows) t.gal_mining_animated_original,
+        ];
+        expect(
+          find.byType(AdaptiveSettingsSwitchRow),
+          findsNWidgets(mediaSwitches.length),
+        );
+        for (final String label in mediaSwitches) {
+          expect(
+            find.widgetWithText(AdaptiveSettingsSwitchRow, label),
+            findsOneWidget,
+          );
+        }
+      },
     );
-    // 图片质量 / 音频质量 + 句子音频头/尾 padding 两对滑块；Windows 上另有游戏制卡
-    // 「句子音频长度」滑块（gal_mining_audio_seconds，visible 只在 Windows，游戏制卡
-    // 只做 Windows 端）。
-    expect(
-      find.byType(AdaptiveSettingsSliderRow),
-      findsNWidgets(Platform.isWindows ? 5 : 4),
-    );
-    // 限定媒体页开关的完整集合，既不能漏项，也不允许通用设置混进来。
-    const List<String> mediaSwitches = <String>[
-      'Match sentence audio to playback volume',
-      'Match sentence audio to playback speed',
-      'Play animated images once',
-      'Include subtitles in video card screenshots',
-    ];
-    expect(
-      find.byType(AdaptiveSettingsSwitchRow),
-      findsNWidgets(mediaSwitches.length),
-    );
-    for (final String label in mediaSwitches) {
-      expect(
-        find.widgetWithText(AdaptiveSettingsSwitchRow, label),
-        findsOneWidget,
-      );
-    }
-  });
+  }
 
   testWidgets(
     'profiles destination inlines management body, keeps picker, no sub-page nav',
