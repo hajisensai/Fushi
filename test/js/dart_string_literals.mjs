@@ -33,7 +33,7 @@
  *   `x.replaceAll('a', 'rt')` 结果是数据。登记在 BUG-5783。
  */
 
-const IDENT_START = /[A-Za-z_$]/;
+const IDENTIFIER = /[A-Za-z_$][A-Za-z0-9_$]*/y;
 const IDENT_CHAR = /[A-Za-z0-9_$]/;
 const SIMPLE_ESCAPES = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v" };
 const PUNCT = [
@@ -41,6 +41,12 @@ const PUNCT = [
   "..", "?.", "??", "=>", "==", "!=", "<=", ">=", "&&", "||", "~/", "++", "--",
   "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<",
 ];
+// 同一首字符仍按原表顺序试匹配，长运算符优先。
+const punctByFirst = new Map();
+for (const op of PUNCT) {
+  if (!punctByFirst.has(op[0])) punctByFirst.set(op[0], []);
+  punctByFirst.get(op[0]).push(op);
+}
 /**
  * 一个值的候选预算：最多 [MAX_VARIANTS] 个、合计最多 [MAX_CHARS] 个字符（免得组合爆炸、撑爆内存）。
  * 候选从不按迭代顺序截断——截掉的正是还没看到的组合，判据会静默漏网（BUG-5783）：
@@ -248,9 +254,9 @@ export function tokenizeDart(src) {
         k = end;
         continue;
       }
-      if (IDENT_START.test(c)) {
-        let e = k + 1;
-        while (e < n && IDENT_CHAR.test(src[e])) e++;
+      IDENTIFIER.lastIndex = k;
+      if (IDENTIFIER.test(src)) {
+        const e = IDENTIFIER.lastIndex;
         tokens.push({ type: "id", value: src.slice(k, e), start: k, end: e });
         k = e;
         continue;
@@ -269,7 +275,7 @@ export function tokenizeDart(src) {
           depth--;
         }
       }
-      const op = PUNCT.find((p) => src.startsWith(p, k)) ?? c;
+      const op = punctByFirst.get(c)?.find((p) => src.startsWith(p, k)) ?? c;
       tokens.push({ type: "punct", value: op, start: k, end: k + op.length });
       k += op.length;
     }
@@ -302,6 +308,10 @@ function distinct(values) {
 function concatCandidates(left, right) {
   if (left.length === 0 || right.length === 0) return [];
   if (!COVERS.has(left) && !COVERS.has(right)) {
+    // 单值天然去重，无需为每一步插值建立映射和弱引用。
+    if (left.length === 1 && right.length === 1 && left[0].length + right[0].length <= MAX_CHARS) {
+      return [left[0] + right[0]];
+    }
     if (right.length === 1 || left.length === 1) {
       const suffix = right.length === 1;
       const source = suffix ? left : right;
@@ -396,6 +406,7 @@ function seamCovering(left, right) {
 
 /** 候选值并集（去重；超出预算时收成覆盖集，覆盖集也超出抛 [CandidateOverflow]）。 */
 function unionCandidates(lists) {
+  if (lists.length === 0) return [];
   const out = new Set();
   for (const list of lists) for (const v of list) out.add(v);
   if (!withinBudget(out)) return budgeted(minimalCover([...out]));
@@ -446,6 +457,12 @@ const COVERS = new WeakSet();
  */
 function minimalCover(values) {
   if (COVERS.has(values)) return values;
+  if (values.length === 1) {
+    // 唯一候选已覆盖自身全部窗口。只标记副本，保留原数组的精确展开语义。
+    const single = [values[0]];
+    COVERS.add(single);
+    return single;
+  }
   const ends = new Set();
   const windows = new Set();
   const keep = [];
@@ -1578,12 +1595,8 @@ const isListDef = (d) => listLiteralAt(d.valueTokens, 0)?.end === d.valueTokens.
  * 按顺序拼接的结果与槽位，见 [elementValues]）。
  */
 function definitionResolver(lookup, resolverOf) {
-  const memo = new Map();
   const visiting = new Set();
-  const definedMemo = new Map();
   const definedVisiting = new Set();
-  const listMemo = new Map();
-  const mapMemo = new Map();
   // `name` / `Class.name` / `prefix.name` / `prefix.Class.name`。
   const split = (qualified) => {
     const segments = qualified.split(".");
@@ -1595,18 +1608,32 @@ function definitionResolver(lookup, resolverOf) {
     }
     return { scope: { prefix: head[0], cls: head[1] }, name };
   };
+  // 同一库内每个限定名只查一次可见定义，四种求值结果分开记。
+  // 查无定义时四种结果都已知；递归求值的环检测和溢出仍各自处理。
+  const bindings = new Map();
+  const empty = Object.freeze([]);
+  const missing = { value: empty, defined: false, lists: empty, maps: empty };
+  function binding(qualified) {
+    const known = bindings.get(qualified);
+    if (known !== undefined) return known;
+    const { scope, name } = split(qualified);
+    const defs = lookup(scope, name);
+    const result = defs.length === 0 ? missing : { defs };
+    bindings.set(qualified, result);
+    return result;
+  }
   // 名字 → 候选值；几个定义的候选并起来溢出时记 null，每次引用都抛 [CandidateOverflow]（引用处判红）。
   function resolve(qualified) {
-    if (memo.has(qualified)) {
-      const known = memo.get(qualified);
+    const entry = binding(qualified);
+    if (entry.value !== undefined) {
+      const known = entry.value;
       if (known === null) throw new CandidateOverflow();
       return known;
     }
     if (visiting.has(qualified)) return [];
     visiting.add(qualified);
-    const { scope, name } = split(qualified);
     const values = [];
-    for (const d of lookup(scope, name)) {
+    for (const d of entry.defs) {
       if (isListDef(d)) continue;
       const e = evaluator(resolverOf(d)).exprValues(d.valueTokens, true);
       // 只认字符串值的定义：分支全是运行期值（`x ?? 0`）的不是字符串。
@@ -1619,27 +1646,27 @@ function definitionResolver(lookup, resolverOf) {
     } catch (e) {
       expectOverflow(e);
     }
-    memo.set(qualified, result);
+    entry.value = result;
     if (result === null) throw new CandidateOverflow();
     return result;
   }
   resolve.defined = (qualified) => {
-    if (definedMemo.has(qualified)) return definedMemo.get(qualified);
+    const entry = binding(qualified);
+    if (entry.defined !== undefined) return entry.defined;
     if (definedVisiting.has(qualified)) return false;
     definedVisiting.add(qualified);
-    const { scope, name } = split(qualified);
     // 有定义在值位置上折叠不了（非严格口径求值红了）：引用它的地方不能当运行期数据。
-    const result = lookup(scope, name).some((d) => !isListDef(d) && !evaluator(resolverOf(d)).exprValues(d.valueTokens, false).foldable);
+    const result = entry.defs.some((d) => !isListDef(d) && !evaluator(resolverOf(d)).exprValues(d.valueTokens, false).foldable);
     definedVisiting.delete(qualified);
-    definedMemo.set(qualified, result);
+    entry.defined = result;
     return result;
   };
   resolve.lists = (qualified) => {
-    if (listMemo.has(qualified)) return listMemo.get(qualified);
-    listMemo.set(qualified, []);
-    const { scope, name } = split(qualified);
+    const entry = binding(qualified);
+    if (entry.lists !== undefined) return entry.lists;
+    entry.lists = [];
     const out = [];
-    for (const d of lookup(scope, name)) {
+    for (const d of entry.defs) {
       const lit = listLiteralAt(d.valueTokens, 0);
       if (lit === null || lit.end !== d.valueTokens.length) continue;
       const els = evaluator(resolverOf(d)).elementValues(lit.elements);
@@ -1647,15 +1674,15 @@ function definitionResolver(lookup, resolverOf) {
       if (els.foldable && els.elements.every((v) => v.length === 1 && v[0] === PLACEHOLDER)) continue;
       out.push(els);
     }
-    listMemo.set(qualified, out);
+    entry.lists = out;
     return out;
   };
   resolve.maps = (qualified) => {
-    if (mapMemo.has(qualified)) return mapMemo.get(qualified);
-    mapMemo.set(qualified, []);
-    const { scope, name } = split(qualified);
+    const entry = binding(qualified);
+    if (entry.maps !== undefined) return entry.maps;
+    entry.maps = [];
     const out = [];
-    for (const d of lookup(scope, name)) {
+    for (const d of entry.defs) {
       const lit = mapLiteralAt(d.valueTokens, 0);
       if (lit === null || lit.end !== d.valueTokens.length) continue;
       const els = evaluator(resolverOf(d)).elementValues(lit.values.map((v) => (v.length > 0 ? v : [])));
@@ -1663,7 +1690,7 @@ function definitionResolver(lookup, resolverOf) {
       if (els.foldable && els.elements.every((v) => v.length === 1 && v[0] === PLACEHOLDER)) continue;
       out.push(els);
     }
-    mapMemo.set(qualified, out);
+    entry.maps = out;
     return out;
   };
   return resolve;
