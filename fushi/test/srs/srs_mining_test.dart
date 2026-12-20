@@ -1507,30 +1507,38 @@ void main() {
           counting,
           snapshotDirectory: () async => snapshots,
         );
-        Future<AnkiRepositionOutcome> reposition() async {
+        Future<AnkiRepositionOutcome> reposition({
+          bool auto = false,
+          Set<int>? onlyNoteIds,
+        }) async {
           final AnkiRepositionPlan plan = (await r.plan(
             deckName: await deckName(),
             settings: const AnkiSettings(),
             options: const AnkiRepositionRankOptions(
               source: AnkiRepositionSource.field,
             ),
+            onlyNoteIds: onlyNoteIds,
           ))!;
-          return r.apply(plan, auto: true);
+          return r.apply(plan, auto: auto);
         }
 
-        // 首次重排：从没排过的卡全部要落位（一次性）。
+        // 首次重排（手动）：从没排过的卡全部要落位（一次性）。
         expect((await reposition()).written, n);
 
-        // 再挖一张，词频落在正中间。
-        await store.createNote(
+        // 再挖一张，词频落在正中间；自动重排只给这张新卡写位置（BUG-6237）。
+        final String midNoteId = await store.createNote(
           noteTypeId: store.fushiCardNoteTypeId,
           fieldsById: <String, String>{
             fid('Expression'): 'mid',
             fid('FreqSort'): '${n + 1}',
           },
         );
+        final Set<int> freshNotes = <int>{SrsIds.ankiNumericId(midNoteId)};
         counting.listCalls = 0;
-        final AnkiRepositionOutcome outcome = await reposition();
+        final AnkiRepositionOutcome outcome = await reposition(
+          auto: true,
+          onlyNoteIds: freshNotes,
+        );
         expect(outcome.failures, isEmpty);
         expect(outcome.written, 1, reason: '只写新挖的那张，不重编它后面的 1000 张');
         expect(counting.listCalls, 1, reason: '整组带字段只在 plan 读一次，apply 只取 id');
@@ -1551,6 +1559,7 @@ void main() {
           options: const AnkiRepositionRankOptions(
             source: AnkiRepositionSource.field,
           ),
+          onlyNoteIds: freshNotes,
         ))!;
         expect(again.changed, 0);
       }, timeout: const Timeout(Duration(minutes: 5)));

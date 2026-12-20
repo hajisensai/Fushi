@@ -787,7 +787,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
       return _appendImported(
         await _fontService.importFile(src, fileName: fileName),
       );
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       ErrorLogService.instance.log('CustomFontsPage.importFile', e, stack);
       debugPrint('[fushi-fonts] import failed: $e');
       if (!quiet) {
@@ -1255,7 +1255,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
           rows: _fonts,
           filePath: filePath,
         );
-      } catch (e, stack) {
+      } on Exception catch (e, stack) {
         ErrorLogService.instance.log('CustomFontsPage.deleteFont', e, stack);
         debugPrint('[Fushi] failed to delete font file $filePath: $e');
       }

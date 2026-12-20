@@ -180,6 +180,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'BT site id from the site catalog',
   'lib/src/pages/implementations/custom_fonts_page.dart#_CustomFontsPageState._metadata':
       'font file path',
+  'lib/src/reader/font_file_health.dart#FontFileHealth._cache':
+      'canonical font file path',
   'lib/src/pages/implementations/video_fushi_page.dart#_VideoFushiPageState._controlPopoverItemLinks':
       'control bar item names (UI layout)',
   'lib/src/pages/implementations/video_fushi_page.dart#_VideoFushiPageState._controlPopoverTargetKeys':

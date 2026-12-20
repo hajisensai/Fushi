@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,6 +21,7 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
@@ -36,6 +38,7 @@ import 'package:fushi/src/lookup/popup_dictionary_entry.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/fixed_popup_dictionary_entry.dart';
+import '../helpers/test_sfnt.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
 /// 可达，测试按生产同一组接线显式接上（[wireMemoryHost]）。
@@ -979,14 +982,19 @@ void main() {
     late FushiDatabase db;
     late MemoAppModel appModel;
     late File fontFile;
+    late Uint8List fontBytesA;
+    late String fontB64A;
 
     setUp(() async {
+      FontFileHealth.resetForTesting();
       tempDir = await Directory.systemTemp.createTemp('fushi_fontmemo');
       final Directory fontsDir = await Directory(
         '${tempDir.path}/custom_fonts',
       ).create();
       fontFile = File('${fontsDir.path}/MemoFont.ttf');
-      await fontFile.writeAsBytes(<int>[0x00, 0x01, 0x02, 0x03]); // AAECAw==
+      fontBytesA = buildTestSfnt(family: 'MemoFont', weight: 400);
+      fontB64A = base64Encode(fontBytesA);
+      await fontFile.writeAsBytes(fontBytesA);
 
       db = FushiDatabase.forTesting(NativeDatabase.memory());
       final ReaderSettings settings = ReaderSettings(db);
@@ -1005,6 +1013,7 @@ void main() {
     });
 
     tearDown(() async {
+      FontFileHealth.resetForTesting();
       ReaderFushiSource.readerSettings = null;
       await db.close();
       if (tempDir.existsSync()) {
@@ -1014,7 +1023,7 @@ void main() {
 
     test('unchanged font state returns the identical JS instance', () {
       final String first = dictionaryFontStyleJs(appModel);
-      expect(first, contains('AAECAw=='), reason: '前置：字体已内联进注入串');
+      expect(first, contains(fontB64A), reason: '前置：字体已内联进注入串');
       final String second = dictionaryFontStyleJs(appModel);
       expect(
         identical(first, second),
@@ -1033,9 +1042,14 @@ void main() {
         'static payload', () async {
       final String before = dictionaryFontStyleJs(appModel);
       final PopupStaticSettingsJs staticBefore = build(appModel);
-      expect(before, contains('AAECAw=='));
+      expect(before, contains(fontB64A));
 
-      await fontFile.writeAsBytes(<int>[0x09, 0x09, 0x09, 0x09]); // CQkJCQ==
+      final Uint8List fontBytesB = buildTestSfnt(
+        family: 'MemoFont',
+        weight: 700,
+      );
+      final String fontB64B = base64Encode(fontBytesB);
+      await fontFile.writeAsBytes(fontBytesB);
       await fontFile.setLastModified(
         DateTime.now().add(const Duration(seconds: 2)),
       );
@@ -1043,17 +1057,17 @@ void main() {
       final String after = dictionaryFontStyleJs(appModel);
       expect(
         after,
-        contains('CQkJCQ=='),
+        contains(fontB64B),
         reason: '文件原地覆盖（mtime/size 变）必须失效 memo 并注入新内容',
       );
-      expect(after, isNot(contains('AAECAw==')));
+      expect(after, isNot(contains(fontB64A)));
       final PopupStaticSettingsJs staticAfter = build(appModel);
       expect(
         staticAfter.revision,
         isNot(staticBefore.revision),
         reason: '字体键失效必须传导到静态设置产物（换 revision → in-app 重发）',
       );
-      expect(staticAfter.head, contains('CQkJCQ=='));
+      expect(staticAfter.head, contains(fontB64B));
     });
 
     // BUG-6036：界面文案节点（data-fushi-ui）走软件界面字体。纯函数测试钉不住「注入侧真的
@@ -1066,7 +1080,9 @@ void main() {
       expect(before, isNot(contains('UiMemoFont')));
 
       final File uiFont = File('${fontFile.parent.path}/UiMemoFont.ttf');
-      await uiFont.writeAsBytes(<int>[0x07, 0x07, 0x07, 0x07]); // BwcHBw==
+      final Uint8List uiFontBytes = buildTestSfnt(family: 'UiMemoFont');
+      final String uiB64 = base64Encode(uiFontBytes);
+      await uiFont.writeAsBytes(uiFontBytes);
       await ReaderFushiSource.readerSettings!.addFontForTarget(
         FontTarget.appUi,
         name: 'UiMemoFont',
@@ -1079,7 +1095,7 @@ void main() {
         isFalse,
         reason: '界面字体变了必须换 memo 键重建，否则弹窗里界面串仍是旧字体',
       );
-      expect(after, contains('BwcHBw=='), reason: '界面字体文件的 @font-face 要内联进来');
+      expect(after, contains(uiB64), reason: '界面字体文件的 @font-face 要内联进来');
       final String styleCss =
           jsonDecode(
                 RegExp(
@@ -1090,7 +1106,16 @@ void main() {
       final String uiRule = styleCss
           .split('\n')
           .firstWhere((String l) => l.startsWith('[data-fushi-ui]'));
-      expect(uiRule, contains('"UiMemoFont"'), reason: '界面规则链首是用户的界面字体');
+      final String uiFamily = fontEntryFamilyName(
+        name: 'UiMemoFont',
+        file: FontFileHealth.of(uiFont.path),
+      )!;
+      final String dictFamily = fontEntryFamilyName(
+        name: 'MemoFont',
+        file: FontFileHealth.of(fontFile.path),
+      )!;
+      expect(uiRule, contains('"$uiFamily"'), reason: '界面规则链首是用户的界面字体');
+      expect(uiRule, isNot(contains('"$dictFamily"')), reason: '界面规则不带词典字体');
       expect(uiRule, isNot(contains('"MemoFont"')), reason: '界面规则不带词典字体');
       expect(
         uiRule,

@@ -1,21 +1,21 @@
 // BUG-6276：卡落进 Fushi 复习、复习库在换代途中（要升级……）时，读制卡落点的地方不再静默：开窗入口
 // （添加制卡按钮、高级制卡）不开窗、出与制卡失败同一条提示；设置页「Fushi 复习」分区出说明横幅 +「打开复习」。
 import 'package:drift/native.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show AsyncValue;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/settings/popup_header_buttons_list.dart';
+import 'package:fushi/src/srs/srs_mining_choices.dart' show SrsMiningChoices;
 import 'package:fushi/src/srs/srs_mining_target_blocked.dart';
-import 'package:fushi/src/srs/srs_providers.dart'
-    show SrsMiningChoices, miningDestinationProvider, srsMiningChoicesProvider;
 import 'package:fushi/src/utils/misc/error_log_service.dart'
     show mineFailureOpenReview;
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi/src/utils/misc/toast_severity.dart';
 import 'package:fushi_anki/fushi_anki.dart' show AnkiErrorCode, MineOutcome;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/mining/mining_destination.dart';
+import 'package:fushi_engine/srs/srs_storage.dart'
+    show SrsLegacyMainDatabasePending;
 import 'package:fushi_srs/fushi_srs.dart' show SrsGenState, SrsStoreNotMigrated;
 import 'package:material_ui/material_ui.dart';
 
@@ -44,7 +44,7 @@ void main() {
     });
   });
 
-  /// 在 [destination] 与 [choices] 下拿一个 [WidgetRef]，跑 [ensureSrsMiningTargetReadable]。
+  /// 在 [destination] 与 [choices] 下跑 [checkSrsMiningTargetReadable]。
   Future<bool> runEnsure(
     WidgetTester tester, {
     required MiningDestination destination,
@@ -52,27 +52,15 @@ void main() {
   }) async {
     final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
     FushiToast.navigatorKey = navKey;
-    late WidgetRef captured;
     await tester.pumpWidget(
-      ProviderScope(
-        overrides: <Override>[
-          miningDestinationProvider.overrideWithValue(destination),
-          srsMiningChoicesProvider.overrideWith((Ref ref) => choices()),
-        ],
-        child: MaterialApp(
-          navigatorKey: navKey,
-          home: Consumer(
-            builder: (BuildContext context, WidgetRef ref, Widget? child) {
-              captured = ref;
-              return const SizedBox();
-            },
-          ),
-        ),
-      ),
+      MaterialApp(navigatorKey: navKey, home: const SizedBox()),
     );
     late bool result;
     await tester.runAsync(() async {
-      result = await ensureSrsMiningTargetReadable(captured);
+      result = await checkSrsMiningTargetReadable(
+        landsInLocalReview: destination.landsInLocalReview,
+        loadChoices: choices,
+      );
     });
     await tester.pump();
     return result;
@@ -93,6 +81,18 @@ void main() {
     expect(notice.action?.label, t.srs_mining_open_review);
     notice.action!.onPressed();
     expect(opened, 1);
+  });
+
+  testWidgets('卡落进复习、旧主库待迁移：不开窗，出制卡失败同款提示', (WidgetTester tester) async {
+    final bool ok = await runEnsure(
+      tester,
+      destination: const ReviewDestination(),
+      choices: () async => throw const SrsLegacyMainDatabasePending(),
+    );
+    expect(ok, isFalse);
+    final notice = FushiToast.debugMineNotices.entries.single.notice;
+    expect(notice.status, MineToastStatus.failed);
+    expect(notice.message, t.srs_mining_error_needs_attention);
   });
 
   testWidgets('卡落进 Anki：不读复习库，直接放行', (WidgetTester tester) async {
@@ -122,32 +122,12 @@ void main() {
 
   testWidgets('别的错误照旧抛出（真的打不开不当成「要升级」）', (WidgetTester tester) async {
     Object? thrown;
-    final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
-    late WidgetRef captured;
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: <Override>[
-          miningDestinationProvider.overrideWithValue(
-            const ReviewDestination(),
-          ),
-          srsMiningChoicesProvider.overrideWith(
-            (Ref ref) async => throw StateError('broken'),
-          ),
-        ],
-        child: MaterialApp(
-          navigatorKey: navKey,
-          home: Consumer(
-            builder: (BuildContext context, WidgetRef ref, Widget? child) {
-              captured = ref;
-              return const SizedBox();
-            },
-          ),
-        ),
-      ),
-    );
     await tester.runAsync(() async {
       try {
-        await ensureSrsMiningTargetReadable(captured);
+        await checkSrsMiningTargetReadable(
+          landsInLocalReview: true,
+          loadChoices: () async => throw StateError('broken'),
+        );
       } catch (e) {
         thrown = e;
       }

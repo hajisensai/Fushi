@@ -1,10 +1,11 @@
 // BUG-6229：Fushi 自己生成的书（字幕书 / 有声书正文、TXT / 粘贴文本、在线小说、网页小说）
 // 标什么语言只有 [resolveGeneratedBookLanguage] 一个判据；生成器不许再写死语言。
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/import/generated_book_language.dart';
 import 'package:fushi_engine/models/content_language.dart';
+
+import '../../helpers/product_source_roots.dart';
+import '../../helpers/source_corpus.dart';
 
 const String _ja = '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。';
 const String _zh = '我们今天去图书馆看书，然后一起吃晚饭。这本书很有意思。';
@@ -150,25 +151,15 @@ void main() {
       r'''xml:lang=\\?["'][A-Za-z]|<dc:language>[A-Za-z]''',
     );
     final List<String> offenders = <String>[];
-    for (final String root in <String>['lib', '../packages']) {
-      for (final FileSystemEntity entity in Directory(
-        root,
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String path = entity.path.replaceAll(r'\', '/');
-        if (!path.contains('/lib/')) continue;
-        final String source = entity.readAsStringSync();
-        // 只看生成 (X)HTML 文档 / OPF 的代码（TTS 的 SSML 等不是书）。
-        if (!source.contains('http://www.w3.org/1999/xhtml') &&
-            !source.contains('dc:language')) {
-          continue;
-        }
-        final List<String> lines = source.split('\n');
-        for (int i = 0; i < lines.length; i++) {
-          final String line = lines[i].trimLeft();
-          if (line.startsWith('//')) continue;
-          if (literal.hasMatch(line)) offenders.add('$path:${i + 1}');
-        }
+    for (final SourceFile f in productDartSources()) {
+      // 只看生成 (X)HTML 文档 / OPF 的代码（TTS 的 SSML 等不是书）。
+      if (!f.text.contains('http://www.w3.org/1999/xhtml') &&
+          !f.text.contains('dc:language')) {
+        continue;
+      }
+      final List<String> lines = f.masked.split('\n');
+      for (int i = 0; i < lines.length; i++) {
+        if (literal.hasMatch(lines[i])) offenders.add('${f.path}:${i + 1}');
       }
     }
     expect(

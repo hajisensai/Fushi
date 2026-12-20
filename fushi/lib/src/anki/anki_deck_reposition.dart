@@ -423,11 +423,11 @@ List<int> _placeFreshRun({
   if (alreadyFits) return List<int>.of(current);
 
   if (nextDue == null) {
-    // 最后一个锚点之后：依次追加。
-    final int base = prevDue!;
+    // 最后一个锚点之后：依次追加（负数锚点视作 0 下界，确保新位置始终 ≥ 1）。
+    final int base = prevDue! < 0 ? 0 : prevDue;
     return <int>[for (int j = 0; j < m; j++) base + 1 + j];
   }
-  final int lower = prevDue ?? 0;
+  final int lower = prevDue == null || prevDue < 0 ? 0 : prevDue;
   if (lower >= nextDue) {
     // 锚点本身次序矛盾：跟在前一个锚点后面（同位）。
     final int at = prevDue ?? nextDue;

@@ -106,8 +106,9 @@ String? fileNameLanguageTag(String fileName) {
     if (_fileNameLanguageSegment.hasMatch(segment)) {
       final String? base = normalizeSubtitleLanguageCode(segment);
       // 只认语言名表里有的语言：文件名里的两三个字母段（`cd`、`ep`、`abc`）多半不是语言。
-      if (_kKnownLanguageTags.contains(base))
+      if (_kKnownLanguageTags.contains(base)) {
         return declaredLanguageTag(segment);
+      }
     }
   }
   return detectSubtitleLanguage(name);

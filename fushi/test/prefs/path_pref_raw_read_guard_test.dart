@@ -4,6 +4,9 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -11,7 +14,6 @@ import 'package:fushi_engine/media/media_pref_keys.dart';
 
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
-import '../helpers/source_mask.dart';
 
 /// 路径类偏好键（`PrefKey.pathShape`，第 3 批 D2）在库里存逻辑路径文本（`fushi-root://…`），
 /// 只有连接的 [PrefsCore] 在读出时换回本机路径。`FushiDatabase` 的低层偏好读口
@@ -35,6 +37,12 @@ const Map<String, String> _allowedRawPathReads = <String, String>{
       '下载根是根定义，按库内形态登记',
 };
 
+const Set<String> _rawPrefAnnotations = <String>{
+  'rawPrefAccess',
+  'rawPrefPrefixAccess',
+  'rawPrefOpaqueAccess',
+};
+
 /// `FushiDatabase` 的声明文件（库本体 + part）：低层读口在这里声明，也只在这里允许直接读。
 bool _isDatabaseDeclaration(String path) =>
     path.startsWith('../packages/fushi_core/lib/src/database/database');
@@ -45,23 +53,62 @@ bool _isStoredFormCarrier(String path) =>
     path.contains('/migration') ||
     path.endsWith('/settings_sync.dart');
 
-final RegExp _markerThenMember = RegExp(
-  r'@rawPref(?:Prefix|Opaque)?Access\s+(?:static\s+)?'
-  r'[\w<>?,\s]*?\b(?:get\s+)?([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*(?:\(|=>)',
-);
+bool _hasRawPrefAnnotation(NodeList<Annotation> metadata) =>
+    metadata.any((Annotation a) => _rawPrefAnnotations.contains(a.name.name));
 
-/// `FushiDatabase` 上带标记的低层读口名（从声明处派生）。
-Set<String> _rawDatabaseReaders() {
+class _RawReaderVisitor extends RecursiveAstVisitor<void> {
   final Set<String> names = <String>{};
+
+  @override
+  void visitMethodDeclaration(MethodDeclaration node) {
+    if (_hasRawPrefAnnotation(node.metadata)) {
+      names.add(node.name.lexeme);
+    }
+    super.visitMethodDeclaration(node);
+  }
+
+  @override
+  void visitFunctionDeclaration(FunctionDeclaration node) {
+    if (_hasRawPrefAnnotation(node.metadata)) {
+      names.add(node.name.lexeme);
+    }
+    super.visitFunctionDeclaration(node);
+  }
+
+  @override
+  void visitFieldDeclaration(FieldDeclaration node) {
+    if (_hasRawPrefAnnotation(node.metadata)) {
+      for (final VariableDeclaration v in node.fields.variables) {
+        names.add(v.name.lexeme);
+      }
+    }
+    super.visitFieldDeclaration(node);
+  }
+
+  @override
+  void visitTopLevelVariableDeclaration(TopLevelVariableDeclaration node) {
+    if (_hasRawPrefAnnotation(node.metadata)) {
+      for (final VariableDeclaration v in node.variables.variables) {
+        names.add(v.name.lexeme);
+      }
+    }
+    super.visitTopLevelVariableDeclaration(node);
+  }
+}
+
+/// `FushiDatabase` 上带标记的低层读口名（从声明处 AST 派生）。
+Set<String> _rawDatabaseReaders() {
+  final _RawReaderVisitor visitor = _RawReaderVisitor();
   for (final SourceFile f in dartSourcesUnder(
     '../packages/fushi_core/lib/src/database',
   )) {
     if (!_isDatabaseDeclaration(f.path)) continue;
-    for (final RegExpMatch m in _markerThenMember.allMatches(f.masked)) {
-      names.add(m.group(1)!);
-    }
+    parseString(
+      content: f.text,
+      throwIfDiagnostics: false,
+    ).unit.accept(visitor);
   }
-  return names;
+  return visitor.names;
 }
 
 /// 路径类偏好键的键名：全名，阅读器命名空间的键再加短键。
@@ -76,6 +123,69 @@ Set<String> _pathKeyNames() {
   };
 }
 
+class _ConstStringVisitor extends RecursiveAstVisitor<void> {
+  _ConstStringVisitor(this.keyNames, this.ids);
+
+  final Set<String> keyNames;
+  final Set<String> ids;
+
+  @override
+  void visitVariableDeclarationList(VariableDeclarationList node) {
+    if (node.isConst) {
+      for (final VariableDeclaration v in node.variables) {
+        final Expression? init = v.initializer;
+        if (init is SimpleStringLiteral && keyNames.contains(init.value)) {
+          ids.add(v.name.lexeme);
+        }
+      }
+    }
+    super.visitVariableDeclarationList(node);
+  }
+}
+
+String? _trailingIdentifier(Expression? expr) {
+  if (expr is SimpleIdentifier) return expr.name;
+  if (expr is PrefixedIdentifier) return expr.identifier.name;
+  if (expr is PropertyAccess) return expr.propertyName.name;
+  return null;
+}
+
+bool _isPrefKeyConstruction(Expression? init, Set<String> ids) {
+  if (init is InstanceCreationExpression) {
+    if (init.constructorName.type.name.lexeme != 'PrefKey') return false;
+    final NodeList<Argument> args = init.argumentList.arguments;
+    if (args.isEmpty) return false;
+    final String? ref = _trailingIdentifier(args.first.argumentExpression);
+    return ref != null && ids.contains(ref);
+  }
+  if (init is MethodInvocation) {
+    final Expression? target = init.target;
+    final bool isPrefKey =
+        (target == null && init.methodName.name == 'PrefKey') ||
+        (target is SimpleIdentifier && target.name == 'PrefKey');
+    if (!isPrefKey) return false;
+    final NodeList<Argument> args = init.argumentList.arguments;
+    if (args.isEmpty) return false;
+    final String? ref = _trailingIdentifier(args.first.argumentExpression);
+    return ref != null && ids.contains(ref);
+  }
+  return false;
+}
+
+class _PrefKeyDeclVisitor extends RecursiveAstVisitor<void> {
+  _PrefKeyDeclVisitor(this.ids);
+
+  final Set<String> ids;
+
+  @override
+  void visitVariableDeclaration(VariableDeclaration node) {
+    if (_isPrefKeyConstruction(node.initializer, ids)) {
+      ids.add(node.name.lexeme);
+    }
+    super.visitVariableDeclaration(node);
+  }
+}
+
 /// 点名路径类键的标识符：值是这些键名的字符串常量、用它们声明的 `PrefKey`，加上按用途 /
 /// 整组取字体键的入口。
 Set<String> _pathKeyIdentifiers(
@@ -87,25 +197,84 @@ Set<String> _pathKeyIdentifiers(
     'fontPersistenceKeys',
     'fontPathPersistenceKeys',
   };
-  final RegExp constString = RegExp(
-    r'''const\s+(?:String\s+)?([A-Za-z_]\w*)\s*=\s*['"]([^'"$]+)['"]''',
-  );
   for (final SourceFile f in sources) {
     if (!keyNames.any(f.text.contains)) continue;
-    for (final RegExpMatch m in constString.allMatches(f.masked)) {
-      if (keyNames.contains(m.group(2))) ids.add(m.group(1)!);
-    }
+    parseString(
+      content: f.text,
+      throwIfDiagnostics: false,
+    ).unit.accept(_ConstStringVisitor(keyNames, ids));
   }
-  final RegExp prefKeyDecl = RegExp(
-    r'([A-Za-z_]\w*)\s*=\s*PrefKey(?:<[^>]*>)?(?:\.\w+)?\(\s*([\w.]+)',
-  );
   for (final SourceFile f in sources) {
-    if (!ids.any(f.text.contains)) continue;
-    for (final RegExpMatch m in prefKeyDecl.allMatches(f.masked)) {
-      if (ids.contains(m.group(2)!.split('.').last)) ids.add(m.group(1)!);
-    }
+    if (!f.text.contains('PrefKey') || !ids.any(f.text.contains)) continue;
+    parseString(
+      content: f.text,
+      throwIfDiagnostics: false,
+    ).unit.accept(_PrefKeyDeclVisitor(ids));
   }
   return ids;
+}
+
+bool _isDatabaseReceiver(Expression? target) {
+  final String? name = _trailingIdentifier(target);
+  if (name == null) return false;
+  return name.endsWith('db') ||
+      name.endsWith('Db') ||
+      name.endsWith('database') ||
+      name.endsWith('Database');
+}
+
+class _ArgKeyFinder extends RecursiveAstVisitor<void> {
+  _ArgKeyFinder(this.keyNames, this.identifiers);
+
+  final Set<String> keyNames;
+  final Set<String> identifiers;
+  bool found = false;
+
+  @override
+  void visitSimpleStringLiteral(SimpleStringLiteral node) {
+    if (keyNames.contains(node.value)) {
+      found = true;
+      return;
+    }
+    super.visitSimpleStringLiteral(node);
+  }
+
+  @override
+  void visitSimpleIdentifier(SimpleIdentifier node) {
+    if (identifiers.contains(node.name)) {
+      found = true;
+      return;
+    }
+    super.visitSimpleIdentifier(node);
+  }
+}
+
+class _RawPathReadVisitor extends RecursiveAstVisitor<void> {
+  _RawPathReadVisitor({
+    required this.unit,
+    required this.readers,
+    required this.keyNames,
+    required this.identifiers,
+  });
+
+  final CompilationUnit unit;
+  final Set<String> readers;
+  final Set<String> keyNames;
+  final Set<String> identifiers;
+  final List<int> lines = <int>[];
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (readers.contains(node.methodName.name) &&
+        _isDatabaseReceiver(node.target)) {
+      final _ArgKeyFinder finder = _ArgKeyFinder(keyNames, identifiers);
+      node.argumentList.accept(finder);
+      if (finder.found) {
+        lines.add(unit.lineInfo.getLocation(node.offset).lineNumber);
+      }
+    }
+    super.visitMethodInvocation(node);
+  }
 }
 
 /// [source] 里经数据库接收者调 [readers]、实参点名了路径类键的位置（行号）。
@@ -115,38 +284,18 @@ List<int> rawPathReadLines(
   required Set<String> keyNames,
   required Set<String> identifiers,
 }) {
-  final String masked = maskComments(source);
-  final String code = maskCommentsAndStrings(source);
-  final RegExp call = RegExp(
-    r'\b\w*(?:db|Db|database|Database)\s*\.\s*(' +
-        readers.map(RegExp.escape).join('|') +
-        r')\s*\(',
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final _RawPathReadVisitor visitor = _RawPathReadVisitor(
+    unit: unit,
+    readers: readers,
+    keyNames: keyNames,
+    identifiers: identifiers,
   );
-  final List<int> lines = <int>[];
-  for (final RegExpMatch m in call.allMatches(code)) {
-    final int open = m.end - 1;
-    int depth = 0;
-    int close = code.length;
-    for (int i = open; i < code.length; i++) {
-      if (code[i] == '(') depth++;
-      if (code[i] == ')' && --depth == 0) {
-        close = i;
-        break;
-      }
-    }
-    final String args = masked.substring(open, close);
-    final bool namesKey =
-        keyNames.any(
-          (String k) => args.contains("'$k'") || args.contains('"$k"'),
-        ) ||
-        identifiers.any(
-          (String id) => RegExp('\\b${RegExp.escape(id)}\\b').hasMatch(args),
-        );
-    if (namesKey) {
-      lines.add('\n'.allMatches(source.substring(0, m.start)).length + 1);
-    }
-  }
-  return lines;
+  unit.accept(visitor);
+  return visitor.lines;
 }
 
 void main() {

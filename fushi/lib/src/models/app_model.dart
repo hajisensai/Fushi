@@ -3401,7 +3401,7 @@ class AppModel
             if (font['path'] case final String path) path,
       ]).catchError((Object e, StackTrace stack) {
         ErrorLogService.instance.log('AppModel.warmFontFileHealth', e, stack);
-      }),
+      }, test: (Object e) => e is Exception),
     );
   }
 

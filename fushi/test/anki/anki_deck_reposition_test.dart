@@ -464,6 +464,27 @@ void main() {
         8,
       ]);
     });
+
+    test('前锚点为负位置时新制卡仍保持 ≥ 1', () {
+      final AnkiRepositionPlan tail = planFreshCardInsertions(
+        'D',
+        <AnkiRepositionCard>[_rc(1, 10, due: -5), _rc(2, 20, due: 1)],
+        freshNoteIds: <int>{20},
+      );
+      expect(tail.updates.last.due, greaterThanOrEqualTo(1));
+
+      final AnkiRepositionPlan middle = planFreshCardInsertions(
+        'D',
+        <AnkiRepositionCard>[
+          _rc(1, 10, due: -5),
+          _rc(2, 20, due: 10),
+          _rc(3, 30, due: 4),
+        ],
+        freshNoteIds: <int>{20},
+      );
+      expect(middle.updates[1].due, greaterThanOrEqualTo(1));
+      expect(middle.updates[1].due, lessThan(4));
+    });
   });
 
   // 用户拍板⑱：设置页入口的门控。探测明确说没有原生重排 → 置灰并给版本提示；

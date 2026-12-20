@@ -60,7 +60,9 @@ import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/srs/lookup_event_recorder.dart';
 import 'package:fushi/src/srs/srs_mining_target_blocked.dart'
-    show ensureSrsMiningTargetReadable;
+    show checkSrsMiningTargetReadable;
+import 'package:fushi/src/srs/srs_providers.dart'
+    show miningDestinationProvider, srsMiningChoicesProvider;
 
 /// 一次查词是怎么发起的。嵌套层不开新的查词诊断流水（见
 /// [BaseSourcePageState.searchDictionaryResult]）。
@@ -1494,7 +1496,15 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
   }) async {
     if (!mounted) return;
     // BUG-6276：复习库在换代途中时卡写不进复习，不开窗，出与制卡失败同一条提示（「打开复习」）。
-    if (!await ensureSrsMiningTargetReadable(ref) || !mounted) return;
+    if (!await checkSrsMiningTargetReadable(
+          landsInLocalReview: ref
+              .read(miningDestinationProvider)
+              .landsInLocalReview,
+          loadChoices: () => ref.read(srsMiningChoicesProvider.future),
+        ) ||
+        !mounted) {
+      return;
+    }
     await runWithLookupPopupHidden<void>(() async {
       final AdvancedMiningDeckSection deck =
           await loadAdvancedMiningDeckSection(ref);

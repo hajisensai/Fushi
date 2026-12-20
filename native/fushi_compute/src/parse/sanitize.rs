@@ -687,7 +687,11 @@ pub fn apply_content_language<'a>(s: &'a [u8], fallback: &[u8]) -> Cow<'a, [u8]>
             let mut k = tag_end;
             i = s.len();
             while let Some(q) = find_byte(s, k, b'<') {
-                if s.get(q + 1) == Some(&b'/') && starts_with_ci(s, q + 2, name) {
+                if s.get(q + 1) == Some(&b'/')
+                    && starts_with_ci(s, q + 2, name)
+                    && s.get(q + 2 + name.len())
+                        .is_some_and(|&b| is_html_space(b) || matches!(b, b'/' | b'>'))
+                {
                     i = q;
                     break;
                 }

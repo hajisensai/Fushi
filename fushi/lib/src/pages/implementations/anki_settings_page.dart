@@ -684,7 +684,10 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
       return <Widget>[
         if (blocked != null)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            padding: EdgeInsets.symmetric(
+              horizontal: FushiDesignTokens.of(context).spacing.rowHorizontal,
+              vertical: FushiDesignTokens.of(context).spacing.gap,
+            ),
             child: blocked,
           ),
       ];

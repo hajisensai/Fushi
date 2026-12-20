@@ -393,7 +393,7 @@ void main() {
       final w = wrap();
       w.repo.mineResult = const MineOutcome.success(
         deckName: 'Mining',
-        noteId: 2,
+        note: AnkiNoteHandle(collection: 'ankiconnect:test', noteId: 2),
       );
       expect(await minesThenFlush(w), 1);
     });
@@ -416,7 +416,9 @@ void main() {
 
     test('成功但没有落卡牌组名 → 不触发', () async {
       final w = wrap();
-      w.repo.mineResult = const MineOutcome.success(noteId: 2);
+      w.repo.mineResult = const MineOutcome.success(
+        note: AnkiNoteHandle(collection: 'ankiconnect:test', noteId: 2),
+      );
       expect(await minesThenFlush(w), 0, reason: '牌组名是唯一的重排目标，猜一个比不做更危险');
     });
 
@@ -424,7 +426,7 @@ void main() {
       final w = wrap(supported: false);
       w.repo.mineResult = const MineOutcome.success(
         deckName: 'Mining',
-        noteId: 2,
+        note: AnkiNoteHandle(collection: 'ankiconnect:test', noteId: 2),
       );
       expect(await minesThenFlush(w), 0);
     });

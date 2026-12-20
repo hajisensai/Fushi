@@ -520,14 +520,11 @@ class FontDownloadService {
         fileName: fileNameFromUrl(downloadedUrl),
         overrideName: overrideName,
       );
-      await discardTemp();
       return FontDownloadResult(files: files);
     } on FontFileRejectedException catch (e, stack) {
-      await discardTemp();
       ErrorLogService.instance.log('FontDownloadService.download', e, stack);
       return FontDownloadResult(error: '$e', rejected: e);
     } on DioError catch (e, stack) {
-      await discardTemp();
       if (e.type == DioErrorType.cancel) {
         return const FontDownloadResult(cancelled: true);
       }
@@ -537,11 +534,12 @@ class FontDownloadService {
       );
       debugPrint('[fushi-fonts] stack: $stack');
       return FontDownloadResult(error: e.type.name);
-    } catch (e, stack) {
-      await discardTemp();
+    } on Exception catch (e, stack) {
       debugPrint('[fushi-fonts] download failed: $e');
       debugPrint('[fushi-fonts] stack: $stack');
       return FontDownloadResult(error: '$e');
+    } finally {
+      await discardTemp();
     }
   }
 }

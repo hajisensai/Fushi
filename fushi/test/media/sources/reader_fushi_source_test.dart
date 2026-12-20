@@ -25,6 +25,7 @@ import 'package:fushi_engine/sync/ttu_filename.dart';
 
 import '../../pages/reader_history_source_corpus.dart';
 import '../../helpers/test_platform_services.dart';
+import '../../helpers/test_sfnt.dart';
 
 /// deleteBook 必须带 AppModel（清 override 封面要它的 thumbnails 目录，BUG-4979）。
 class _DeleteTestAppModel extends AppModel {
@@ -134,7 +135,7 @@ void main() {
         final fontsDir = Directory(p.join(tempDir.path, 'fonts'));
         await fontsDir.create();
         final fontFile = File(p.join(fontsDir.path, 'font.ttf'));
-        await fontFile.writeAsBytes(<int>[0, 1, 0, 0]);
+        await fontFile.writeAsBytes(buildTestSfnt());
         final rawPath = p.join(fontsDir.path, '..', 'fonts', 'font.ttf');
 
         final result = ReaderFushiSource.customFontCssForEntries(
@@ -174,7 +175,7 @@ void main() {
         final fontsDir = Directory(p.join(tempDir.path, 'fonts'));
         await fontsDir.create();
         final fontFile = File(p.join(fontsDir.path, 'font.ttf'));
-        await fontFile.writeAsBytes(<int>[0, 1, 0, 0]);
+        await fontFile.writeAsBytes(buildTestSfnt(family: 'Body Font'));
 
         final result = ReaderSettings.customFontCssForEntries(
           <Map<String, dynamic>>[
@@ -200,7 +201,7 @@ void main() {
       await fontsDir.create();
       await outsideDir.create();
       final outsideFont = File(p.join(outsideDir.path, 'font.ttf'));
-      await outsideFont.writeAsBytes(<int>[0, 1, 0, 0]);
+      await outsideFont.writeAsBytes(buildTestSfnt());
 
       final result = ReaderFushiSource.customFontCssForEntries(
         <Map<String, dynamic>>[

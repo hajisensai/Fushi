@@ -116,7 +116,7 @@ void main() {
           .toList();
       expect(ids, contains('card_creation.anki.deck'));
       expect(ids, contains('card_creation.anki.note_type'));
-      expect(ids, contains('card_creation.anki.field_mappings'));
+      expect(ids, contains('card_creation.fields.open'));
       expect(ids, contains('card_creation.anki.mining_audio_quality'));
       final SettingsSearchEntry media = entries.firstWhere(
         (entry) => entry.item.id == 'card_creation.anki.mining_audio_quality',
@@ -139,7 +139,7 @@ void main() {
         buildCardCreationDestination(),
       ], sctx).map((entry) => entry.item.id).toList();
       expect(ids, isNot(contains('card_creation.anki.deck')));
-      expect(ids, isNot(contains('card_creation.anki.field_mappings')));
+      expect(ids, isNot(contains('card_creation.fields.open')));
       expect(ids, contains('card_creation.anki.connect_host'));
       expect(ids, contains('card_creation.anki.mining_audio_quality'));
     });
