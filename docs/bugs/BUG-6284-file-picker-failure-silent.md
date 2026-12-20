@@ -7,7 +7,7 @@
     把 `PlatformException` / `MissingPluginException` 直接 `return null`，与用户取消无法区分，连日志都没有。
 - **根因**：选择器层没有「出错」这条出口，只有「选到 / 没选到」，失败要么漏成未捕获异常，要么被当成取消。逐个调用点补提示
   既补不全、也拦不住新增的。
-- **[x] ① 已修复** — 收在选择器层一次：
+- **[x] ① 已修复**（c979f0d64e）— 收在选择器层一次：
   - `lib/src/platform/file_picker_failure_notice.dart`：`reportFilePickerFailure` 是唯一上报口（记错误日志 + 弹
     `file_picker_dialog_failed` 错误提示）；`FilePickerFailureNotice` 装在 `FilePicker.platform` 最外层（`main.dart` 在
     `WindowsOwnedFilePicker` / `FilePickerCopyNotice` 之后装），`pickFiles` / `getDirectoryPath` / `saveFile` 出错上报一次后按
