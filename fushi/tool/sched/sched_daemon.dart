@@ -317,8 +317,7 @@ class _MemShort {
   // remember how many ordinary units fit the same reported room.
   int? ordinaryUnits;
 
-  int limit(bool heavyPending) =>
-      units <= 0 || heavyPending ? units : (ordinaryUnits ?? units);
+  int get limit => units <= 0 ? units : (ordinaryUnits ?? units);
 
   int units = 0;
 
@@ -2413,8 +2412,6 @@ class SchedDaemon {
 
   SchedJob _jobView(_Job j) {
     final ({Map<String, String> why, Map<String, int> units}) room = _roomOf(j);
-    final bool heavyPending =
-        j.memShort.isNotEmpty && j.pending.any((u) => u.memHeavy);
     int speculative = 0;
     for (final String id in j.tasks) {
       if (_tasks[id]?.duplicateOf != null) speculative++;
@@ -2454,11 +2451,15 @@ class SchedDaemon {
       memShortUnits: <String, int>{
         ...room.units,
         for (final MapEntry<String, _MemShort> e in j.memShort.entries)
-          if (e.value.limit(heavyPending) case final int limit when limit > 0)
+          if (e.value.limit case final int limit when limit > 0)
             e.key: switch (room.units[e.key]) {
               final int r? when r < limit => r,
               _ => limit,
             },
+      },
+      isolateHeavy: <String>{
+        for (final e in j.memShort.entries)
+          if (e.value.units > 0 && e.value.ordinaryUnits != null) e.key,
       },
       memShortCongested: <String>{
         for (final MapEntry<String, _MemShort> e in j.memShort.entries)
@@ -3670,7 +3671,7 @@ class SchedDaemon {
         // daemon's or another's -- need what they need and go on to be
         // admitted or refused by the worker on their own.
         final _MemShort m = j.memShort[n.name] ??= _MemShort();
-        final int oldLimit = m.limit(false);
+        final int oldLimit = m.limit;
         // Keep any earlier batch-size restriction (BUG-5978). The
         // fallback to one still applies when no ordinary batch fits.
         m.ordinaryUnits = heavyBlocked

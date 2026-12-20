@@ -472,7 +472,10 @@ const int kSchedProtocol = 1;
 ///
 /// 53: a mixed batch below one heavy suite's memory floor backs off
 /// without reducing the ordinary budget one suite at a time. Same wire.
-const int kSchedGeneration = 53;
+///
+/// 54: isolate heavy probes only in their own batch, leaving ordinary
+/// work bounded by its own memory and time budget. Wire unchanged.
+const int kSchedGeneration = 54;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and
