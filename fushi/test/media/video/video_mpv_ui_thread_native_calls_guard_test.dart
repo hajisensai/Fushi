@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
 
@@ -337,14 +338,9 @@ void main() {
   // `native_frame_capture.dart` 的 `captureNativeVideoFrame`，别处直接调
   // `NativePlayer.screenshot` 会把原因再丢一次。
   test('native frame captures keep libmpv\'s result code', () {
-    final String patch = maskComments(
-      File(
-        '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart',
-      ).readAsStringSync(),
-    );
-    final int s = patch.indexOf('_CapturedScreenshot? _screenshotRaw(');
-    expect(s, isNonNegative, reason: '补丁里找不到 _screenshotRaw(');
-    final String raw = patch.substring(s, patch.indexOf('\n}\n', s));
+    final String raw = DartSource.file(
+      '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart',
+    ).bodyCode('_screenshotRaw');
     expect(raw, contains('calloc<Pointer<Utf8>>(args.length + 1)'));
     expect(raw, contains('arr[args.length] = nullptr'));
     expect(raw, isNot(contains('args.join().length')));
@@ -353,22 +349,20 @@ void main() {
 
     final List<String> offenders = <String>[];
     final RegExp direct = RegExp(
-      r'(native|platform|_player|player)\??\.screenshot(WithResult)?\(',
+      r'(?:native|platform|_player|player)\??\.screenshot(?:WithResult)?\(',
     );
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String path = e.path.replaceAll(r'\', '/');
+    for (final SourceFile entity in dartSourcesUnder('lib')) {
+      final String path = entity.path;
       if (path.endsWith('media/video/native_frame_capture.dart')) continue;
       // 网页播放后端走 HTML video 截图，不经 libmpv。
       if (path.endsWith('media/video/web_video_platform_player.dart')) continue;
-      final String text = maskComments(e.readAsStringSync());
+      final String text = maskComments(entity.text);
       for (final RegExpMatch m in direct.allMatches(text)) {
         final int line = '\n'.allMatches(text.substring(0, m.start)).length + 1;
         offenders.add('$path:$line ${m.group(0)}');
       }
     }
+    offenders.sort();
     expect(
       offenders,
       <String>[

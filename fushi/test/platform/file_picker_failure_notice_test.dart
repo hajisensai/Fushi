@@ -11,14 +11,22 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/platform/file_picker_failure_notice.dart';
 
-/// 假的平台实现：返回 [result]（选择方法按各自类型取用），或在 [error] 非空时抛出。
-class _ScriptedFilePicker extends FilePicker {
-  _ScriptedFilePicker({this.error, this.path});
+import '../helpers/source_guard.dart';
 
-  final Object? error;
+/// 假的平台实现：返回 [path]（选择方法按各自类型取用），或在 [exception] / [fatalError] 非空时抛出。
+class _ScriptedFilePicker extends FilePicker {
+  _ScriptedFilePicker({this.exception, this.fatalError, this.path});
+
+  final Exception? exception;
+  final Error? fatalError;
 
   /// 选中的路径；null = 用户取消。
   final String? path;
+
+  void _maybeThrow() {
+    if (exception != null) throw exception!;
+    if (fatalError != null) throw fatalError!;
+  }
 
   final List<Map<String, Object?>> calls = <Map<String, Object?>>[];
 
@@ -47,7 +55,7 @@ class _ScriptedFilePicker extends FilePicker {
       'allowMultiple': allowMultiple,
       'lockParentWindow': lockParentWindow,
     });
-    if (error != null) throw error!;
+    _maybeThrow();
     final String? picked = path;
     return picked == null
         ? null
@@ -68,7 +76,7 @@ class _ScriptedFilePicker extends FilePicker {
       'lockParentWindow': lockParentWindow,
       'initialDirectory': initialDirectory,
     });
-    if (error != null) throw error!;
+    _maybeThrow();
     return path;
   }
 
@@ -90,7 +98,7 @@ class _ScriptedFilePicker extends FilePicker {
       'bytes': bytes,
       'lockParentWindow': lockParentWindow,
     });
-    if (error != null) throw error!;
+    _maybeThrow();
     return path;
   }
 
@@ -114,7 +122,7 @@ void main() {
     test('getDirectoryPath', () async {
       final _Reports reports = _Reports();
       final FilePickerFailureNotice picker = FilePickerFailureNotice(
-        _ScriptedFilePicker(error: boom),
+        _ScriptedFilePicker(exception: boom),
         onFailure: reports.call,
       );
       expect(await picker.getDirectoryPath(initialDirectory: r'C:\x'), isNull);
@@ -126,7 +134,7 @@ void main() {
     test('pickFiles', () async {
       final _Reports reports = _Reports();
       final FilePickerFailureNotice picker = FilePickerFailureNotice(
-        _ScriptedFilePicker(error: boom),
+        _ScriptedFilePicker(exception: boom),
         onFailure: reports.call,
       );
       expect(await picker.pickFiles(), isNull);
@@ -137,11 +145,11 @@ void main() {
 
     test('saveFile (also reserved characters in the suggested name)', () async {
       final _Reports reports = _Reports();
-      final Object badName = Exception(
+      final Exception badName = Exception(
         'Reserved characters may not be used in file names.',
       );
       final FilePickerFailureNotice picker = FilePickerFailureNotice(
-        _ScriptedFilePicker(error: badName),
+        _ScriptedFilePicker(exception: badName),
         onFailure: reports.call,
       );
       expect(await picker.saveFile(fileName: 'a:b'), isNull);
@@ -152,7 +160,7 @@ void main() {
     test('Errors are reported too, not only Exceptions', () async {
       final _Reports reports = _Reports();
       final FilePickerFailureNotice picker = FilePickerFailureNotice(
-        _ScriptedFilePicker(error: StateError('dialog gone')),
+        _ScriptedFilePicker(fatalError: StateError('dialog gone')),
         onFailure: reports.call,
       );
       expect(await picker.getDirectoryPath(), isNull);
@@ -275,12 +283,14 @@ void main() {
   );
 
   test('Android SAF channel failures go through the same reporter', () {
-    final String src = File(
-      'lib/src/media/import/real_path_directory_picker.dart',
-    ).readAsStringSync();
+    final String src = maskComments(
+      File(
+        'lib/src/media/import/real_path_directory_picker.dart',
+      ).readAsStringSync(),
+    );
     // 通道出错的每个 catch 都必须上报，不能再静默当取消。
     final RegExp silent = RegExp(
-      r'on (PlatformException|MissingPluginException)\s*\{\s*return null;',
+      r'on (?:PlatformException|MissingPluginException)\s*\{\s*return null;',
     );
     expect(silent.hasMatch(src), isFalse);
     expect(
