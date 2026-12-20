@@ -497,6 +497,8 @@ void main() {
     expect(summary['lines'], 3);
     expect(summary['unknownSpeakerLines'], 1);
     expect(summary['needsReannotation'], isFalse);
+    // 第 3 页有字却没标过：生成时静音，摘要里就点出来（1 起）。
+    expect(summary['unscriptedPages'], <int>[3]);
     expect(summary['rendered'], isFalse);
     expect(
       (summary['roster']! as List<Object?>).single,
@@ -1009,6 +1011,8 @@ void main() {
         (await call('POST', '$item/render'))! as Map<String, Object?>;
     expect(queued['taskId'], wire);
     expect(queued['render'], containsPair('voice', 'v1'));
+    // 回执带上没进稿的页（这些页静音），调用方可先只标它们。
+    expect(queued['unscriptedPages'], <int>[3]);
     // 屏障：生成器已开跑这一份，同一卷再提交应回「已在排」。
     await until(() => renderRunner.runs == 1);
     final Map<String, Object?> again =

@@ -21,6 +21,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -126,6 +127,7 @@ class MangaAudioWorkbenchSnapshot {
     this.ocrPages = 0,
     this.blockCount = 0,
     this.annotatedPages = 0,
+    this.unscriptedPages = 0,
     this.lineCount = 0,
     this.scriptStale = false,
     this.speakerCount = 0,
@@ -148,6 +150,9 @@ class MangaAudioWorkbenchSnapshot {
 
   /// 演出稿里已标注的页数。
   final int annotatedPages;
+
+  /// 有字却没进演出稿的页数（生成时静音，`mangaUnscriptedPages`）；演出稿过期时为 0。
+  final int unscriptedPages;
 
   /// 要念的台词句数（[MangaAudioScript.audibleLines]）。
   final int lineCount;
@@ -241,6 +246,11 @@ MangaAudioWorkbenchSnapshot mangaAudioWorkbenchSnapshotOf(
       (v.byCharacter.containsKey(speaker) ||
           v.byCharacterKind.containsKey(speaker));
   final List<MangaScriptLine> audible = script.audibleLines;
+  final int unscripted = stale
+      ? 0
+      : mangaUnscriptedPages(script, <List<MokuroBlock>>[
+          for (final MokuroImage image in payload.images) image.blocks,
+        ]).length;
   String textOf(MangaScriptLine line) {
     final String? say = line.say;
     if (say != null && say.isNotEmpty) return say;
@@ -261,6 +271,7 @@ MangaAudioWorkbenchSnapshot mangaAudioWorkbenchSnapshotOf(
     ocrPages: ocrPages,
     blockCount: blocks,
     annotatedPages: script.annotatedPages.length,
+    unscriptedPages: unscripted,
     lineCount: audible.length,
     scriptStale: stale,
     speakerCount: speakers.length,
@@ -287,23 +298,35 @@ String? mangaAudioWorkbenchStatusText(
   if (job != null && !job.isTerminal) return ttsRenderJobStatusText(job);
   final String lines = t.audiobook_studio_cast_lines(n: s.lineCount);
   if (s.hasAudio) {
-    return <String>[
-      t.manga_audio_workbench_ready,
-      if (s.lineCount > 0) lines,
-    ].join(' · ');
+    return _withUnscripted(
+      s,
+      <String>[
+        t.manga_audio_workbench_ready,
+        if (s.lineCount > 0) lines,
+      ].join(' · '),
+    );
   }
   if (s.renderedLines > 0) {
-    return <String>[
-      lines,
-      t.manga_audio_workbench_render_progress(
-        done: s.renderedLines,
-        total: s.lineCount,
-      ),
-    ].join(' · ');
+    return _withUnscripted(
+      s,
+      <String>[
+        lines,
+        t.manga_audio_workbench_render_progress(
+          done: s.renderedLines,
+          total: s.lineCount,
+        ),
+      ].join(' · '),
+    );
   }
-  if (s.annotatedPages > 0) return _scriptProgress(s);
+  if (s.annotatedPages > 0) return _withUnscripted(s, _scriptProgress(s));
   return null;
 }
+
+/// 有字却没进演出稿的页（生成时静音）接在状态后面，生成前就看得到。
+String _withUnscripted(MangaAudioWorkbenchSnapshot s, String status) =>
+    s.unscriptedPages > 0 && s.lineCount > 0
+    ? '$status · ${t.manga_audio_unscripted_count(n: s.unscriptedPages)}'
+    : status;
 
 String _scriptProgress(MangaAudioWorkbenchSnapshot s) =>
     t.manga_audio_workbench_script_progress(
@@ -617,20 +640,25 @@ class MangaAudioWorkbenchView extends StatelessWidget {
       MangaAudioWorkbenchStep.render =>
         _jobActive
             ? ttsRenderJobStatusText(job!)
-            : s.hasAudio
-            ? t.manga_audio_workbench_ready
-            : s.renderedLines > 0
-            ? t.manga_audio_workbench_render_progress(
-                done: s.renderedLines,
-                total: s.lineCount,
-              )
-            : t.manga_audio_lines_empty,
+            : _withUnscripted(
+                s,
+                s.hasAudio
+                    ? t.manga_audio_workbench_ready
+                    : s.renderedLines > 0
+                    ? t.manga_audio_workbench_render_progress(
+                        done: s.renderedLines,
+                        total: s.lineCount,
+                      )
+                    : t.manga_audio_lines_empty,
+              ),
     };
   }
 
   bool _attention(MangaAudioWorkbenchStep step) => switch (step) {
     MangaAudioWorkbenchStep.script => snapshot.scriptStale,
-    MangaAudioWorkbenchStep.render => job?.status == TtsRenderJobStatus.failed,
+    MangaAudioWorkbenchStep.render =>
+      job?.status == TtsRenderJobStatus.failed ||
+          (snapshot.unscriptedPages > 0 && snapshot.lineCount > 0),
     _ => false,
   };
 
@@ -870,6 +898,13 @@ class MangaAudioWorkbenchView extends StatelessWidget {
     );
   }
 
+  static String? _audioStepNotice(MangaAudioWorkbenchSnapshot s) =>
+      s.lineCount == 0
+      ? t.manga_audio_failure_script_empty
+      : s.scriptStale
+      ? t.manga_audio_failure_script_stale
+      : null;
+
   List<Widget> _notices(MangaAudioWorkbenchStep step) {
     final MangaAudioWorkbenchSnapshot s = snapshot;
     final String? message = switch (step) {
@@ -880,12 +915,12 @@ class MangaAudioWorkbenchView extends StatelessWidget {
             : s.scriptStale
             ? t.manga_audio_stale
             : null,
-      MangaAudioWorkbenchStep.voices || MangaAudioWorkbenchStep.render =>
-        s.lineCount == 0
-            ? t.manga_audio_failure_script_empty
-            : s.scriptStale
-            ? t.manga_audio_failure_script_stale
-            : null,
+      MangaAudioWorkbenchStep.voices => _audioStepNotice(s),
+      MangaAudioWorkbenchStep.render =>
+        _audioStepNotice(s) ??
+            (s.unscriptedPages > 0
+                ? t.manga_audio_unscripted_pages(n: s.unscriptedPages)
+                : null),
     };
     if (message == null) return const <Widget>[];
     return <Widget>[
