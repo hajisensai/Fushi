@@ -1,12 +1,40 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T20:12:31Z",
+ "generatedAt": "2026-12-20T20:54:39Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "b0214f6857b24d2772a34225cd80e4d22ad5ab0c",
   "seq": 38347
  },
  "builds": [
+  {
+   "seq": 38347,
+   "version": "3.4.2",
+   "sha": "b0214f6857b24d2772a34225cd80e4d22ad5ab0c",
+   "unknown": false,
+   "publishedAt": "2026-12-20T20:54:23Z",
+   "testflight": false,
+   "baseSeq": 38345,
+   "prs": [
+    5455
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "none"
+    },
+    "macos": {
+     "state": "none"
+    },
+    "ios": {
+     "state": "none"
+    }
+   }
+  },
   {
    "seq": 38345,
    "version": "3.4.2",
@@ -42,36 +70,9 @@
    "unknown": false,
    "publishedAt": "2026-12-20T19:51:03Z",
    "testflight": true,
-   "baseSeq": 38341,
-   "prs": [
-    5453
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 38341,
-   "version": "3.4.2",
-   "sha": "cf7f90b0c66cb0d00d7e997d78dac5e933f6dff9",
-   "unknown": false,
-   "publishedAt": "2026-12-20T18:43:26Z",
-   "testflight": false,
    "baseSeq": 38339,
    "prs": [
+    5453,
     5452
    ],
    "direct": [],
@@ -81,13 +82,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "none"
+     "state": "ok"
     },
     "macos": {
-     "state": "none"
+     "state": "ok"
     },
     "ios": {
-     "state": "none"
+     "state": "ok"
     }
    }
   },
@@ -150,30 +151,7 @@
    }
   }
  ],
- "pending": {
-  "headSha": "b0214f6857b24d2772a34225cd80e4d22ad5ab0c",
-  "headSeq": 38347,
-  "prs": [
-   5455
-  ],
-  "direct": [],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50674185205"
-   },
-   "windows": {
-    "state": "none"
-   },
-   "macos": {
-    "state": "none"
-   },
-   "ios": {
-    "state": "none"
-   }
-  }
- },
+ "pending": null,
  "prs": {
   "5448": {
    "number": 5448,
