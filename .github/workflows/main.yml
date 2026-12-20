@@ -66,6 +66,7 @@ jobs:
     outputs:
       relevant: ${{ steps.relevant.outputs.relevant }}
       full: ${{ steps.decide.outputs.full }}
+      split_android: ${{ steps.decide.outputs.split_android }}
       packages: ${{ steps.decide.outputs.packages }}
       changed_packages: ${{ steps.decide.outputs.changed_packages }}
       gpu: ${{ steps.gpu.outputs.run }}
@@ -151,9 +152,12 @@ jobs:
           exit 0
         }
         [ "$EVENT_NAME" = "pull_request" ] || relevant true "not a pull_request event ($EVENT_NAME)"
-        if ! changed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')"; then
+        if ! changed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')"; then
           relevant true "could not list the changed files of this PR"
         fi
+        # Preserve a single snapshot for the full-suite and GPU decisions.
+        # Never expose partial output from a failed page to either consumer.
+        printf '%s\n' "$changed" > "$RUNNER_TEMP/pr-paths"
         [ -n "$changed" ] || relevant true "empty changed-file list"
         [ "$(wc -l <<< "$changed")" -lt 3000 ] || relevant true "changed-file list may be truncated"
         # 退出码：0 = 有文件被放行（stdout 是第一个），1 = 一个都没有，其他 = 脚本自己出错。
@@ -198,12 +202,10 @@ jobs:
       id: decide
       shell: bash
       env:
-        GH_TOKEN: ${{ github.token }}
         EVENT_NAME: ${{ github.event_name }}
         BASE_REF: ${{ github.base_ref }}
         IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
         HAS_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
-        PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
         set -euo pipefail
         full() {
@@ -213,10 +215,7 @@ jobs:
           exit 0
         }
         [ "$EVENT_NAME" = "pull_request" ] || full "not a pull_request event ($EVENT_NAME)"
-        [ "$BASE_REF" = "develop" ] || full "base branch is $BASE_REF"
-        [ "$IS_FORK" != "true" ] || full "fork PR"
-        [ "$HAS_FULL_LABEL" != "true" ] || full "full-ci label"
-        if ! changed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')"; then
+        if ! changed="$(cat "$RUNNER_TEMP/pr-paths")"; then
           full "could not list the changed files of this PR"
         fi
         [ -n "$changed" ] || full "empty changed-file list"
@@ -226,10 +225,15 @@ jobs:
         # Keep this PCRE compatible with local_gate.dart's RegExp.
         pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$)|rust-toolchain\.toml$|fushi/\.fvmrc$|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/(main|_build-android)\.yml$|\.github/actions/(?!host-test-libs/|jammy-gcc14/)|\.github/actions/(host-test-libs|jammy-gcc14)/|tool/|fushi/tool/|fushi/dart_test\.yaml$|fushi/analysis_options\.yaml$|fushi/test/flutter_test_config\.dart$|docs/agent/fast-workflow\.md$)'
         if hit="$(grep -m1 -P "$pattern" <<< "$changed")"; then
+          # Scheduling hint only. The Android job still decides from git diff.
+          echo "split_android=true" >> "$GITHUB_OUTPUT"
           full "changed $hit (native / Android / plugin set / test infrastructure)"
         elif [ "$?" -ne 1 ]; then
           full "could not match full-suite inputs"
         fi
+        [ "$BASE_REF" = "develop" ] || full "base branch is $BASE_REF"
+        [ "$IS_FORK" != "true" ] || full "fork PR"
+        [ "$HAS_FULL_LABEL" != "true" ] || full "full-ci label"
         echo "full=false" >> "$GITHUB_OUTPUT"
         if grep -qE '^packages/' <<< "$changed"; then
           echo "packages=true" >> "$GITHUB_OUTPUT"
@@ -252,9 +256,7 @@ jobs:
       id: gpu
       shell: bash
       env:
-        GH_TOKEN: ${{ github.token }}
         EVENT_NAME: ${{ github.event_name }}
-        PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
         set -euo pipefail
         run() {
@@ -263,7 +265,7 @@ jobs:
           exit 0
         }
         [ "$EVENT_NAME" = "pull_request" ] || run true "not a pull_request event ($EVENT_NAME)"
-        if ! changed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')"; then
+        if ! changed="$(cat "$RUNNER_TEMP/pr-paths")"; then
           run true "could not list the changed files of this PR"
         fi
         [ -n "$changed" ] || run true "empty changed-file list"
@@ -606,9 +608,16 @@ jobs:
     if: needs.plan.outputs.relevant == 'true'
     permissions:
       contents: read
+    # Only split likely Android builds. A missing hint falls back to both
+    # checks on one runner. The matrix aggregate remains the single build gate.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.split_android == 'true' && '["analysis","android"]' || '["combined"]') }}
     uses: ./.github/workflows/_build-android.yml
     with:
       mode: pr
+      part: ${{ matrix.part }}
       packages: ${{ needs.plan.outputs.packages == 'true' }}
 
   # 全量单测的「工作单元」与本机门分摊（2026-12-09，设计见 fushi/tool/test_flow/unit_status.dart）：
@@ -1072,7 +1081,7 @@ jobs:
         PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
         set -euo pipefail
-        gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed.txt"
+        gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed.txt"
         dart run tool/pre_push_check.dart --gate=0 --skip-analyze --app-tests-only --hub-limit=1000000 --batch-size=120 --max-minutes=45 --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} "--files-from=$RUNNER_TEMP/changed.txt"
 
     # 快门时的 Flutter GPU 测试：开关、软件 Vulkan 与「只在相关改动时跑」的理由见 unit-tests 的
