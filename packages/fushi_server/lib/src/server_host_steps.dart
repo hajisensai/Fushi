@@ -7,13 +7,24 @@ library;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
+import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_layout_step.dart';
 import 'package:fushi_server/src/server_paths.dart';
 
 /// [paths] 上服务端的步骤实现位（顺序 = [V183HostStepId.on] 的 server 段）。[db] 是刚升好的
-/// 库：布局步骤从 v182 留下的下载记录判旧下载落盘根里的种子是不是归外接 qBittorrent。
-List<HostStep> serverHostSteps(ServerPaths paths, FushiDatabase db) =>
-    <HostStep>[ServerLayoutStep(paths, db)];
+/// 库：布局步骤从 v182 留下的下载记录判旧下载落盘根里的种子是不是归外接 qBittorrent；
+/// [config] 说明本服务端有没有可能用过外接 qBittorrent（没有就不把悬空租约当 qB 的种子）。
+List<HostStep> serverHostSteps(
+  ServerPaths paths,
+  FushiDatabase db,
+  ServerConfig config,
+) => <HostStep>[
+  ServerLayoutStep(
+    paths,
+    db,
+    externalQbittorrentConfigured: config.mayUseExternalQbittorrent,
+  ),
+];
 
 /// 跑服务端的宿主文件步骤。
 ///
@@ -24,11 +35,12 @@ List<HostStep> serverHostSteps(ServerPaths paths, FushiDatabase db) =>
 Future<HostStepReport> runServerHostSteps(
   FushiDatabase db,
   ServerPaths paths,
+  ServerConfig config,
 ) async {
   final HostStepReport report = await HostStepRunner(
     db: db,
     side: HostStepSide.server,
-    steps: serverHostSteps(paths, db),
+    steps: serverHostSteps(paths, db, config),
   ).run();
   if (report.failed.isNotEmpty) {
     final HostStepFailure first = report.failed.first;

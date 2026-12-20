@@ -43,13 +43,21 @@
 ///   载荷（保存根 + 种子内原始相对路径）还有任何一个在旧根里就算；还没有文件行（下载中）时，
 ///   保存根在旧根里（或没观察到，v182 的 qBittorrent 任务一律投到旧根）就算。
 /// - 远程引擎租约（v182 `<support>/torrent/peer_leases.json`）里没有对应内置引擎 resume
-///   （`<support>/torrent/resume/<infohash>.resume`）的种子：v182 当时是经 qBittorrent 加的，
-///   落盘位置服务端没记，旧根里还有文件就算。
+///   （`<support>/torrent/resume/<infohash>.resume`）的种子，**且本服务端的配置可能用过
+///   外接 qBittorrent**（`ServerConfig.mayUseExternalQbittorrent`：没显式选内置引擎、配了
+///   qB 地址）：这时它可能是经 qBittorrent 加的，落盘位置服务端没记，旧根里还有文件就算。
+///
+///   租约只记 infohash、不记后端，「有租约、没 resume」本身不证明种子在 qBittorrent 里：
+///   摘种失败没撤销的租约、管理员手动挪走 / 删掉的 resume、写 resume 前崩溃，都会留下
+///   同样的悬空租约（BUG-6244）。配置里根本不可能用 qB 时，内置引擎就是唯一后端，
+///   没有 resume 的租约只是内置引擎里已经不存在的种子的残留记录，不拦（也不在这里删：
+///   租约文件归运行期的租约存储管，本步骤只搬它）。
 ///
 /// 有这样的种子、而旧下载落盘根里还有文件时，[prepare] 拒绝搬
-/// （[ServerLayoutExternalTorrentClientException]），由管理员先在 qBittorrent 里把这些种子
-/// 「设置保存位置」到新落点（连文件一起移），再重启——不静默把正在做种的目录从
-/// qBittorrent 脚下搬走。
+/// （[ServerLayoutExternalTorrentClientException]，点名是哪些种子、各凭什么判的），由管理员
+/// 先在 qBittorrent 里把这些种子「设置保存位置」到新落点（连文件一起移）；qBittorrent 里
+/// 没有的租约是悬空租约，从租约文件里删掉即可。处理完再重启——不静默把正在做种的目录
+/// 从 qBittorrent 脚下搬走。
 ///
 /// 崩溃纪律（`host_steps.dart`）：[prepare] 只做冲突检查（目标里已有同名的不同东西就在改库
 /// 之前拒绝，宿主中止启动、管理员处理后重启）；[apply] 在账本事务里改值；[finish] 按磁盘
@@ -95,11 +103,18 @@ final class ServerLayoutConflictException implements Exception {
       'restart fushi_server (layout step ${V183HostStepId.d2LayoutServer.id}).';
 }
 
-/// 旧下载落盘根里还有文件、而 v182 的记录表明其中有归外接 qBittorrent 的种子：qBittorrent
-/// 记着这些种子的绝对保存路径，搬了它就找不到文件。交给管理员在 qBittorrent 里移走后重启。
+/// 旧下载落盘根里还有文件、而 v182 的记录表明其中可能有归外接 qBittorrent 的种子：
+/// qBittorrent 记着这些种子的绝对保存路径，搬了它就找不到文件。交给管理员在 qBittorrent 里
+/// 移走（或清掉悬空租约）后重启。
 final class ServerLayoutExternalTorrentClientException implements Exception {
   /// 见字段。
-  const ServerLayoutExternalTorrentClientException(this.source, this.target);
+  const ServerLayoutExternalTorrentClientException(
+    this.source,
+    this.target, {
+    this.jobTorrents = const <String>[],
+    this.leaseTorrents = const <String>[],
+    this.leaseFile,
+  });
 
   /// v182 的下载落盘根。
   final String source;
@@ -107,15 +122,48 @@ final class ServerLayoutExternalTorrentClientException implements Exception {
   /// 新的下载落盘根。
   final String target;
 
+  /// 下载任务行记着 `backend_kind = qbittorrent`、载荷还在 [source] 里的种子（infohash）。
+  final List<String> jobTorrents;
+
+  /// 远程租约里没有内置引擎 resume 的种子（infohash）：要么在 qBittorrent 里，要么是悬空
+  /// 租约（摘种失败没撤销、resume 被挪走等）。
+  final List<String> leaseTorrents;
+
+  /// v182 的租约文件（[leaseTorrents] 非空时给出，管理员清悬空租约用）。
+  final String? leaseFile;
+
   @override
-  String toString() =>
+  String toString() {
+    final StringBuffer b = StringBuffer(
       'ServerLayoutExternalTorrentClientException: $source still holds '
-      'downloads, and the records of this server show torrents there that were '
-      'added to an external qBittorrent, which keeps absolute save paths for '
-      'them. In qBittorrent, use "Set location" to move those torrents (with '
-      'their files) from $source to $target (or move the files out if '
-      'qBittorrent no longer has them), then restart fushi_server (layout step '
-      '${V183HostStepId.d2LayoutServer.id}).';
+      'downloads, and this server is configured with an external qBittorrent '
+      '(torrent.engine is not "embedded" and qbittorrent.url is set), which '
+      'keeps absolute save paths for its torrents. Moving the directory would '
+      'break them.',
+    );
+    if (jobTorrents.isNotEmpty) {
+      b.write(
+        ' Download jobs recorded as qBittorrent torrents with files still '
+        'there: ${jobTorrents.join(', ')}. In qBittorrent, use "Set location" '
+        'to move them (with their files) to $target, or move the files out if '
+        'qBittorrent no longer has them.',
+      );
+    }
+    if (leaseTorrents.isNotEmpty) {
+      b.write(
+        ' Remote-engine leases in $leaseFile with no built-in engine resume '
+        'data: ${leaseTorrents.join(', ')}. Those still in qBittorrent: use '
+        '"Set location" to move them to $target. Those qBittorrent does not '
+        'have are stale leases (left behind by a failed removal or a '
+        'removed resume file): delete their entries from $leaseFile.',
+      );
+    }
+    b.write(
+      ' Then restart fushi_server (layout step '
+      '${V183HostStepId.d2LayoutServer.id}).',
+    );
+    return b.toString();
+  }
 }
 
 /// 一项搬迁：把 [source] 目录的每个子项挪进 [target] 目录（[source] 本身挪完删掉）；或者
@@ -132,13 +180,21 @@ final class _Move {
 /// `d2/layout_server` 的实现（见库文档）。
 final class ServerLayoutStep extends FileHostStep {
   /// [paths] 是当前（新布局）的数据目录；[db] 是刚升到 v183 的库（[prepare] 只读其中 v182
-  /// 留下的下载任务记录，判旧下载落盘根里的种子归哪个后端）。
-  ServerLayoutStep(this.paths, FushiDatabase db)
-    : _db = db,
-      super(V183HostStepId.d2LayoutServer);
+  /// 留下的下载任务记录，判旧下载落盘根里的种子归哪个后端）；
+  /// [externalQbittorrentConfigured] 是 `ServerConfig.mayUseExternalQbittorrent`。
+  ServerLayoutStep(
+    this.paths,
+    FushiDatabase db, {
+    required this.externalQbittorrentConfigured,
+  }) : _db = db,
+       super(V183HostStepId.d2LayoutServer);
 
   /// 数据目录。
   final ServerPaths paths;
+
+  /// 本服务端的配置可能用过外接 qBittorrent。false 时内置引擎是唯一可能的后端，没有
+  /// resume 的远程租约只是悬空租约，不当 qB 的种子（见库文档）。
+  final bool externalQbittorrentConfigured;
 
   final FushiDatabase _db;
 
@@ -208,17 +264,32 @@ final class ServerLayoutStep extends FileHostStep {
         .listSync(recursive: true, followLinks: false)
         .any((FileSystemEntity e) => e is! Directory);
     if (!holdsFiles) return;
-    if (!await _qbittorrentHoldsV182Downloads(source.path)) return;
+    final List<String> jobTorrents = await _qbittorrentJobsInOldRoot(
+      source.path,
+    );
+    final List<String> leaseTorrents = externalQbittorrentConfigured
+        ? _leasesWithoutResume()
+        : const <String>[];
+    if (jobTorrents.isEmpty && leaseTorrents.isEmpty) return;
     throw ServerLayoutExternalTorrentClientException(
       source.path,
       paths.downloads.path,
+      jobTorrents: jobTorrents,
+      leaseTorrents: leaseTorrents,
+      leaseFile: leaseTorrents.isEmpty ? null : _v182LeaseFile.path,
     );
   }
 
-  /// v182 的记录里有没有归外接 qBittorrent、载荷落在旧下载落盘根 [oldRoot]（已知其中还有文件）
-  /// 里的种子（判据见库文档）。逻辑路径按 **v182 布局**的根表与库里（还没被 [apply] 改写的）
-  /// 来源根解析成 v182 时的绝对路径。
-  Future<bool> _qbittorrentHoldsV182Downloads(String oldRoot) async {
+  File get _v182LeaseFile => File(
+    p.join(paths.area(ServerV182Area.torrent).path, kPeerTorrentLeaseFileName),
+  );
+
+  /// v182 的下载任务行里记着交给外接 qBittorrent、载荷落在旧下载落盘根 [oldRoot]（已知其中
+  /// 还有文件）里的种子（infohash；判据见库文档）。任务行的 `backend_kind` 是加种子时记下的
+  /// 实际后端，本身就是归属证据，与配置无关。逻辑路径按 **v182 布局**的根表与库里（还没被
+  /// [apply] 改写的）来源根解析成 v182 时的绝对路径。
+  Future<List<String>> _qbittorrentJobsInOldRoot(String oldRoot) async {
+    final List<String> held = <String>[];
     final StoredPathMapper v182 = buildStoredPathMapper(
       serverV182MigrationRoots(paths.dataDir),
       await readDatabaseDefinedRoots(_db),
@@ -227,43 +298,47 @@ final class ServerLayoutStep extends FileHostStep {
         p.equals(oldRoot, path) || p.isWithin(oldRoot, path);
     for (final VideoDownloadJobRow job in await _db.getVideoDownloadJobs()) {
       if (job.backendKind != QbConnectionConfig.backendQbittorrent) continue;
-      if (job.torrentHash == null) continue;
+      final String? hash = job.torrentHash;
+      if (hash == null) continue;
       final StoredPath? observed = job.observedSavePath;
       final String saveRoot =
           (observed == null ? null : v182.tryResolve(observed)) ?? oldRoot;
       final List<VideoDownloadJobFileRow> files = await _db
           .getVideoDownloadJobFiles(job.jobId);
-      if (files.isEmpty) {
-        if (inOldRoot(saveRoot)) return true;
-        continue;
-      }
-      for (final VideoDownloadJobFileRow file in files) {
-        final String payload = p.joinAll(<String>[
-          saveRoot,
-          ...file.originalRelativePath.split(RegExp(r'[\\/]')),
-        ]);
-        if (inOldRoot(payload) &&
-            FileSystemEntity.typeSync(payload, followLinks: false) !=
-                FileSystemEntityType.notFound) {
-          return true;
-        }
-      }
+      final bool holds = files.isEmpty
+          ? inOldRoot(saveRoot)
+          : files.any((VideoDownloadJobFileRow file) {
+              final String payload = p.joinAll(<String>[
+                saveRoot,
+                ...file.originalRelativePath.split(RegExp(r'[\\/]')),
+              ]);
+              return inOldRoot(payload) &&
+                  FileSystemEntity.typeSync(payload, followLinks: false) !=
+                      FileSystemEntityType.notFound;
+            });
+      if (holds) held.add(hash);
     }
-    final String v182Torrent = paths.area(ServerV182Area.torrent).path;
-    final File leases = File(p.join(v182Torrent, kPeerTorrentLeaseFileName));
-    if (!leases.existsSync()) return false;
+    return held;
+  }
+
+  /// v182 远程租约里没有对应内置引擎 resume 的种子（infohash）。只在配置可能用过外接
+  /// qBittorrent 时有意义：那时它们可能在 qBittorrent 里，也可能是悬空租约，服务端分不清。
+  List<String> _leasesWithoutResume() {
+    final File leases = _v182LeaseFile;
+    if (!leases.existsSync()) return const <String>[];
     final Object? decoded;
     try {
       decoded = jsonDecode(leases.readAsStringSync());
     } on FormatException {
       // v182 读到坏租约文件时同样当作没有租约（挪开留证、从空集开始）。
-      return false;
+      return const <String>[];
     }
-    final String resumeDir = p.join(v182Torrent, 'resume');
-    return decodePeerTorrentLeases(decoded).any(
-      (PeerTorrentLease lease) =>
-          !File(p.join(resumeDir, '${lease.hash}.resume')).existsSync(),
-    );
+    final String resumeDir = p.join(leases.parent.path, 'resume');
+    return <String>[
+      for (final PeerTorrentLease lease in decodePeerTorrentLeases(decoded))
+        if (!File(p.join(resumeDir, '${lease.hash}.resume')).existsSync())
+          lease.hash,
+    ];
   }
 
   /// [path] 落在某个被搬目录里时，它在新落点的位置；否则 null。
