@@ -281,6 +281,10 @@ exit 1
         condition,
         contains("needs.tests.outputs.settings_catalog == 'uploaded'"),
       );
+      expect(
+        condition,
+        contains("needs.tests.outputs.packages_passed == 'passed'"),
+      );
       expect(condition, contains("needs.build.result == 'success'"));
       expect(condition, isNot(contains('needs.tests.result !=')));
       expect(condition, contains("github.event_name == 'push'"));

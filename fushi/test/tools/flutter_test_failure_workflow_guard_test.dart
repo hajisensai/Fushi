@@ -25,7 +25,7 @@ void main() {
         releaseWorkflow,
         contains(
           'dart run tool/flutter_test_failures.dart '
-          r'--file-shard=${{ matrix.part }}/6 --exclude-tags golden',
+          r'--file-shard=${{ matrix.part }}/9 --exclude-tags golden',
         ),
       );
       // Both shard runs use --experimental-faster-testing (one dill per batch
@@ -59,7 +59,7 @@ void main() {
       );
       expect(
         workflowJob('release.yml', 'tests')['strategy']['matrix']['part'],
-        ['0', '1', '2', '3', '4', '5', 'checks'],
+        ['packages', '0', '1', '2', '3', '4', '5', '6', '7', '8', 'checks'],
       );
       expect(
         workflowJob(
@@ -88,6 +88,67 @@ void main() {
       );
     },
   );
+
+  test('release separates package checks from analysis and all app shards', () {
+    final job = workflowJob('release.yml', 'tests');
+    final steps = (job['steps'] as YamlList).cast<YamlMap>();
+    YamlMap step(String name) => steps.singleWhere((s) => s['name'] == name);
+    final package = step('Run package tests');
+    expect(package['id'], 'package_tests');
+    for (final name in [
+      'Resolve standalone packages for tests',
+      'Restore RWKV weights cache',
+      'Fetch RWKV weights (pinned URL, SHA-256 checked)',
+      'Run package tests',
+    ]) {
+      expect(
+        step(name)['if'],
+        contains("matrix.part == 'packages'"),
+        reason: name,
+      );
+    }
+    for (final prerequisite in ['standalone', 'pubget', 'hostlibs', 'rwkv']) {
+      expect(
+        package['if'],
+        contains("steps.$prerequisite.outcome == 'success'"),
+      );
+    }
+    for (final name in [
+      'Run dart analyze',
+      'Export settings catalog',
+      'Upload settings catalog',
+    ]) {
+      expect(
+        step(name)['if'],
+        contains("matrix.part == 'checks'"),
+        reason: name,
+      );
+    }
+    for (final name in [
+      'Fetch the suite timing table',
+      r'Run unit tests (main app, file shard ${{ matrix.part }}/9)',
+      'Upload test event log',
+    ]) {
+      expect(
+        step(name)['if'],
+        contains("matrix.part != 'checks' && matrix.part != 'packages'"),
+        reason: name,
+      );
+    }
+    expect(
+      job['outputs']['packages_passed'],
+      contains("steps.package_tests.outcome == 'success'"),
+    );
+    expect(
+      job['outputs']['packages_passed'],
+      contains("steps.i18n.outcome == 'success'"),
+    );
+    expect(job['strategy']['fail-fast'], false);
+    expect(
+      workflowJob('release.yml', 'publish-android')['if'],
+      contains("needs.tests.result == 'success'"),
+    );
+  });
 
   test('the wrapper cannot report a run that executed no tests as green '
       '(BUG-1157)', () {
