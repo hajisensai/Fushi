@@ -142,6 +142,62 @@ void main() {
       expect(q.indexOf('p9b0'), isNull);
     });
 
+    test('按页跳：队列里有句子的页、每页句数、上一页 / 下一页的第一句', () {
+      final MangaReviewQueue all = MangaReviewQueue.of(
+        script,
+        pendingOnly: false,
+      );
+      // ids：p0b1 p0b0 | p1b0 | p2b0
+      expect(all.pages, <int>[0, 1, 2]);
+      expect(all.countOn(0), 2);
+      expect(all.countOn(1), 1);
+      expect(all.countOn(5), 0);
+      expect(all.nextPageStart(0), 2);
+      expect(all.nextPageStart(1), 2);
+      expect(all.nextPageStart(2), 3);
+      expect(all.nextPageStart(3), isNull);
+      expect(all.previousPageStart(0), isNull);
+      expect(all.previousPageStart(1), isNull);
+      expect(all.previousPageStart(2), 0);
+      expect(all.previousPageStart(3), 2);
+      expect(all.previousPageStart(-1), isNull);
+      expect(all.nextPageStart(4), isNull);
+
+      // 只看待复核：第 1 页没有待复核的行，整页翻直接跨过它。
+      final MangaReviewQueue pending = MangaReviewQueue.of(
+        script,
+        pendingOnly: true,
+      );
+      expect(pending.pages, <int>[0, 2]);
+      expect(pending.countOn(1), 0);
+      expect(pending.nextPageStart(0), 1);
+      expect(pending.previousPageStart(1), 0);
+
+      expect(MangaReviewQueue.empty.pages, isEmpty);
+      expect(MangaReviewQueue.empty.nextPageStart(0), isNull);
+      expect(MangaReviewQueue.empty.previousPageStart(0), isNull);
+    });
+
+    test('跳到某页的说明：只看待复核写待复核数，看全部写句数（有待复核再加上）', () {
+      expect(
+        mangaReviewPageSubtitle(lines: 2, review: 2, pendingOnly: true),
+        '2 句待复核',
+      );
+      // 只看待复核时这页已复核完：不写「0 句待复核」，写句数。
+      expect(
+        mangaReviewPageSubtitle(lines: 2, review: 0, pendingOnly: true),
+        '台词 2 句',
+      );
+      expect(
+        mangaReviewPageSubtitle(lines: 3, review: 1, pendingOnly: false),
+        '台词 3 句 · 1 句待复核',
+      );
+      expect(
+        mangaReviewPageSubtitle(lines: 3, review: 0, pendingOnly: false),
+        '台词 3 句',
+      );
+    });
+
     test('块 → 句；原页坐标命中块时重叠取 zIndex 高的', () {
       expect(mangaLineOfBlock(script, 0, 1)?.speaker, 'そよ');
       expect(mangaLineOfBlock(script, 0, 2), isNull);
@@ -168,6 +224,7 @@ void main() {
     MangaScriptLine? line,
     bool locked = false,
     bool saving = false,
+    bool pageNav = false,
     Size size = const Size(1280, 800),
   }) async {
     tester.view.physicalSize = size;
@@ -204,6 +261,9 @@ void main() {
               onSpeaker: (String s) => calls.add('speaker:$s'),
               onNewSpeaker: () => calls.add('new'),
               onBlockTap: (int b) => calls.add('block:$b'),
+              onPreviousPage: pageNav ? () => calls.add('prev-page') : null,
+              onNextPage: pageNav ? () => calls.add('next-page') : null,
+              onJump: pageNav ? () => calls.add('jump') : null,
             ),
           ),
         ),
@@ -271,6 +331,43 @@ void main() {
         ]);
       });
     }
+
+    for (final Size size in <Size>[
+      const Size(1280, 800),
+      const Size(400, 860),
+    ]) {
+      testWidgets('$design ${size.width.toInt()}宽：整页翻，点「第几页 · 第几句」跳到某页', (
+        WidgetTester tester,
+      ) async {
+        final List<String> calls = await pump(
+          tester,
+          glass: glass,
+          size: size,
+          pageNav: true,
+          line: _line(24, <int>[0]),
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.textContaining('第 25 页'), findsOneWidget);
+        await _tap(tester, find.byKey(const ValueKey<String>('$_p-next-page')));
+        await _tap(tester, find.byKey(const ValueKey<String>('$_p-prev-page')));
+        await _tap(tester, find.byKey(const ValueKey<String>('$_p-jump')));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(calls, <String>['next-page', 'prev-page', 'jump']);
+      });
+    }
+
+    testWidgets('$design：没有上一页 / 下一页时整页翻不响应', (WidgetTester tester) async {
+      final List<String> calls = await pump(
+        tester,
+        glass: glass,
+        line: _line(0, <int>[0]),
+      );
+      await _tap(tester, find.byKey(const ValueKey<String>('$_p-next-page')));
+      await _tap(tester, find.byKey(const ValueKey<String>('$_p-prev-page')));
+      await _tap(tester, find.byKey(const ValueKey<String>('$_p-jump')));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(calls, isEmpty);
+    });
 
     testWidgets('$design：标注进行中只能看，不能改', (WidgetTester tester) async {
       final List<String> calls = await pump(
