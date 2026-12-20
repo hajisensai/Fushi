@@ -28,6 +28,62 @@ void main() {
     expect(isAssistedUnit('', {kAssistOutputEnv: ''}), isFalse);
   });
 
+  test(
+    'opt-in applies only to a specific full unit and never to nested jobs',
+    () {
+      const env = {kGreenUnitOutputEnv: 'logs/unit-4-of-9'};
+      expect(isGreenWatchUnit('logs/unit-4-of-9', env), isTrue);
+      expect(isGreenWatchUnit('logs/unit-3-of-9', env), isFalse);
+      expect(isGreenWatchUnit(null, {}), isFalse);
+      expect(
+        isGreenWatchUnit('logs/unit-4-of-9', {
+          ...env,
+          kAssistOutputEnv: 'logs/unit-4-of-9',
+        }),
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'a running full gate needs fresh success for the same unit and partition',
+    () async {
+      int reads = 0;
+      List<CommitStatus>? statuses;
+      final q = LocalUnitQueue(
+        total: 4,
+        digest: digest,
+        readStatuses: () async {
+          reads++;
+          return statuses;
+        },
+        readPlacement: () async => (running: {2}, queued: <int>{}),
+      );
+      expect(await q.confirmed(2), isFalse);
+      statuses = [
+        green(1),
+        green(2, count: 6),
+        green(2, partition: other),
+        CommitStatus(
+          id: 8,
+          context: unitContext(2, 4),
+          state: 'failure',
+          description: 'digest=$digest table=checked-in hosted',
+        ),
+      ];
+      expect(await Future.wait([q.confirmed(1), q.confirmed(2)]), [
+        true,
+        false,
+      ]);
+      expect(reads, 2);
+      statuses = [green(2)];
+      expect(await q.confirmed(2), isTrue);
+      statuses = null;
+      expect(await q.confirmed(2), isFalse);
+      expect(q.greenElsewhere, isEmpty);
+    },
+  );
+
   group('hosted timing handoff before the first successful shard', () {
     const String repo = 'owner/name';
     const String sha = '0123456789012345678901234567890123456789';

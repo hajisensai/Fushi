@@ -34,9 +34,31 @@ step() { echo; echo "==> $*"; }
 # through the app's own CMake (add_subdirectory) during `flutter build linux`.
 # The torrent engine is copy-if-present for the app CMake, so it is built here to
 # make it required for a shipped bundle.
+# These switches are supplied only for a verified develop desktop push.
+# Local --skip-native retains its old meaning and never stages a cache entry.
+cache_hit() {
+  [[ "$SKIP_NATIVE" == 0 && "${FUSHI_LINUX_CACHE:-}" == true && "$1" == true ]]
+}
+cache=/src/build/linux-native-cache
 if [[ "$SKIP_NATIVE" == 0 ]]; then
-  step "native: fushi_torrent (vcpkg static)"
-  bash native/fushi_torrent/build_linux_so.sh "$VCPKG_ROOT"
+  if cache_hit "${FUSHI_LINUX_TORRENT_HIT:-}"; then
+    step "restore static torrent bridge"
+    bridge="$(python3 tool/native_crates.py get fushi_torrent platforms.linux.artifact)"
+    deps="$(ldd "$cache/torrent/$bridge")"
+    if grep -Eq 'not found|torrent-rasterbar|libssl|libcrypto|libboost' <<<"$deps"; then
+      echo "unexpected torrent runtime dependencies: $deps" >&2
+      exit 1
+    fi
+    install -Dm755 "$cache/torrent/$bridge" "native/fushi_torrent/prebuilt/linux-x64/$bridge"
+  else
+    step "native: fushi_torrent (vcpkg static)"
+    bash native/fushi_torrent/build_linux_so.sh "$VCPKG_ROOT"
+  fi
+  if cache_hit "${FUSHI_LINUX_RUST_HIT:-}"; then
+    step "restore plain release libraries"
+    python3 tool/linux/release_cache.py restore
+    export FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE=1
+  fi
 else
   export FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE=1
 fi
@@ -49,8 +71,20 @@ step "bootstrap (pub get, pub-cache patches, vendored binaries, packaged prebuil
 # feed the Mihon build below). Without it bootstrap fetched every group, ~150 MB of iOS /
 # Android / Windows binaries this build never opens, and on 2026-11-27 an HTTP 500 on one
 # of those (the iOS libdvdread framework) failed the Linux release build.
+# Cargo reuses compatible dependency fingerprints across the independent
+# release crates. Keep each final .so under its crate's own target directory.
+# The source volume retains fushi/build; the Anki helper uses another toolchain
+# and must not inherit this build directory.
+CARGO_BUILD_BUILD_DIR="$PWD/fushi/build/linux-native-intermediates" \
 FUSHI_VENDORED_GROUPS="${FUSHI_VENDORED_GROUPS:-mihon}" FUSHI_RELEASE_NATIVE=1 bash tool/bootstrap.sh
 bash native/fushi_fsrs/verify_raw_sql.sh native/fushi_fsrs/prebuilt/linux-x64/libfushi_fsrs.so absent
+
+if [[ "$SKIP_NATIVE" == 0 && "${FUSHI_LINUX_CACHE:-}" == true ]]; then
+  python3 .github/actions/host-test-libs/verify_abi.py linux --packaged
+  if ! cache_hit "${FUSHI_LINUX_RUST_HIT:-}"; then
+    python3 tool/linux/release_cache.py stage
+  fi
+fi
 
 step "flutter build linux --release"
 pubspec_version="$(sed -n 's/^version:[[:space:]]*\([^+[:space:]]*\).*/\1/p' fushi/pubspec.yaml)"
@@ -64,8 +98,12 @@ build_args=(--build-name "$version" --dart-define="FUSHI_BUILD_VERSION=$version"
 BUNDLE=/src/fushi/build/linux/x64/release/bundle
 
 step "fushi-anki-sync (release) into bundle"
+anki_args=()
+if cache_hit "${FUSHI_LINUX_ANKI_HIT:-}"; then
+  anki_args=(--prebuilt-binary "$cache/anki/fushi-anki-sync")
+fi
 FUSHI_SOURCE_COMMIT="${FUSHI_SOURCE_COMMIT:-unknown}" \
-  bash native/fushi_anki_sync/build.sh --install-dir "$BUNDLE"
+  bash native/fushi_anki_sync/build.sh --install-dir "$BUNDLE" "${anki_args[@]}"
 
 step "mihon_bridge runtime into bundle"
 # FUSHI_MIHON_RUNTIME_DIR (release-desktop.yml linux job): a directory the host restored from
@@ -103,6 +141,20 @@ done
 if [[ "$missing" != 0 ]]; then
   echo "bundle is missing required pieces (see MISS above)" >&2
   exit 1
+fi
+
+# Stage only the individual files that actually made it into the bundle.
+# Never upload the bundle directory (it also carries the app and credentials).
+if [[ "$SKIP_NATIVE" == 0 && "${FUSHI_LINUX_CACHE:-}" == true ]]; then
+  if ! cache_hit "${FUSHI_LINUX_TORRENT_HIT:-}"; then
+    bridge="$(python3 tool/native_crates.py get fushi_torrent platforms.linux.artifact)"
+    mkdir build/linux-native-torrent
+    install -m755 "$BUNDLE/lib/$bridge" "build/linux-native-torrent/$bridge"
+  fi
+  if ! cache_hit "${FUSHI_LINUX_ANKI_HIT:-}"; then
+    mkdir build/linux-native-anki
+    install -m755 "$BUNDLE/fushi-anki-sync" build/linux-native-anki/
+  fi
 fi
 
 step "unwinder load order (BUG-5961)"

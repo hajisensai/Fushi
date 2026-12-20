@@ -5,6 +5,8 @@ import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
+import '../sync/temp_dir_cleanup.dart';
+
 // BUG-2335: a parallel migration history already stamped version 97 without
 // the upstream v96 column. Version-gated onUpgrade cannot repair this shape.
 void main() {
@@ -19,7 +21,7 @@ void main() {
     tempDir = Directory.systemTemp.createTempSync('fushi_same_version_dict_');
     dbPath = '${tempDir.path}${Platform.pathSeparator}fixture.db';
   });
-  tearDown(() => tempDir.deleteSync(recursive: true));
+  tearDown(() => cleanupTempDir(tempDir));
 
   Future<int> seed({required bool missingColumn}) async {
     final FushiDatabase fresh = FushiDatabase.atFile(

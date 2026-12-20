@@ -31,7 +31,11 @@ import '../test_flow/heavy_job.dart'
 import '../test_flow/flutter_test_failure_filter.dart'
     show renderFlutterTestFailureSummary;
 import '../test_flow/hosted_queue.dart'
-    show kHostedStartedFile, kHostedYieldReason;
+    show
+        kHostedStartedFile,
+        kHostedYieldReason,
+        kGreenUnitFile,
+        kGreenUnitReason;
 import '../test_flow/suite_timings.dart';
 import '../test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 import 'sched_client.dart';
@@ -94,6 +98,7 @@ class SchedTestJobSpec {
     this.concurrency,
     this.coverage = false,
     this.assistHosted = false,
+    this.watchGreen = false,
     this.coverageOut,
     this.itest = false,
     this.nodes,
@@ -117,6 +122,8 @@ class SchedTestJobSpec {
   /// Only a redundant local copy of an independently scheduled hosted unit.
   /// Never shorten ordinary tests, classification or the actual hosted run.
   final bool assistHosted;
+  // This does not opt into assistance's fail-fast or running-shard rules.
+  final bool watchGreen;
 
   /// `fushi` or `packages/<name>`.
   final String package;
@@ -956,23 +963,22 @@ class _TestJob {
         unawaited(_ended(SchedFailed('scheduler connection: $e')));
       },
     );
-    // A newer local_gate can stop just this redundant copy once the
-    // hosted test step is actually running. Ordinary jobs never poll.
-    void yieldIfHosted() {
-      if (_over || !File('${log.dir.path}/$kHostedStartedFile').existsSync()) {
-        return;
-      }
-      log.say('Hosted tests started; releasing this assisted unit');
-      unawaited(
-        _ended(const SchedSuperseded(), explanation: kHostedYieldReason),
-      );
+    // A signal can stop this run, never mark it successful. The gate
+    // independently verifies the complete partition before it can pass.
+    final watched = spec.assistHosted || spec.watchGreen;
+    void yieldIfCovered() {
+      final file = spec.assistHosted ? kHostedStartedFile : kGreenUnitFile;
+      if (_over || !File('${log.dir.path}/$file').existsSync()) return;
+      final reason = spec.assistHosted ? kHostedYieldReason : kGreenUnitReason;
+      log.say('Releasing redundant unit: $reason');
+      unawaited(_ended(const SchedSuperseded(), explanation: reason));
       _handle.cancel();
     }
 
-    final Timer? watch = spec.assistHosted
-        ? Timer.periodic(const Duration(seconds: 3), (_) => yieldIfHosted())
+    final Timer? watch = watched
+        ? Timer.periodic(const Duration(seconds: 3), (_) => yieldIfCovered())
         : null;
-    if (spec.assistHosted) yieldIfHosted();
+    if (watched) yieldIfCovered();
     final int code = await _end.future;
     watch?.cancel();
     await sub.cancel();

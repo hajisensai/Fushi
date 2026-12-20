@@ -17,7 +17,7 @@ outputs:
     description: fushi_p2p (windows DLL / macOS arm64 dylib / linux .so / android .so)
     value: ${{ steps.names.outputs.p2p }}
   packaged:
-    description: Plain desktop release libraries except the separately cached P2P library
+    description: Plain release libraries (separate P2P on Windows and macOS, included on Linux)
     value: ${{ steps.names.outputs.packaged }}
   ios_native:
     description: iOS umbrella staticlib (fushi_p2p + fushi_fsrs + fushi_compute, device slice)
@@ -29,7 +29,7 @@ outputs:
     description: galgame helper archives (windows)
     value: ${{ steps.names.outputs.galgame }}
   anki_sync_release:
-    description: fushi-anki-sync release binary (windows exe / macOS arm64)
+    description: fushi-anki-sync release binary (windows exe / macOS arm64 / Linux bundle)
     value: ${{ steps.names.outputs.anki_sync_release }}
   anki_sync_debug:
     description: fushi-anki-sync debug binary (PR gates)

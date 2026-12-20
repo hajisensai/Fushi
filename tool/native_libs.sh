@@ -53,10 +53,9 @@ if [ "$mode" = --check ]; then
   exec "$py" tool/native_crates.py host-stale "$platform"
 fi
 
-# Builds one crate with its registry build script; extra args go to `build-env`.
+# The test-only second library is never needed by a packaged build.
 build_crate() {
   local crate="$1"
-  shift
   if [ "$(nc get "$crate" language)" = rust ] && ! command -v cargo >/dev/null 2>&1; then
     echo "error: cargo not found: native/$crate (Rust) is a hard dependency of the app and of flutter test, and" >&2
     echo "       no stamp-matching library is here or in a sibling worktree. Install Rust (https://rustup.rs) and re-run." >&2
@@ -65,7 +64,11 @@ build_crate() {
   local script build_env
   script="$(nc get "$crate" "build.$platform")"
   # One NAME=VALUE per line (values carry no whitespace); empty when there is nothing to set.
-  build_env="$(nc build-env "$crate" --with-id-audit-variant "$@")"
+  if [ "$mode" = --release ]; then
+    build_env="$(nc build-env "$crate" --release)"
+  else
+    build_env="$(nc build-env "$crate" --with-id-audit-variant)"
+  fi
   echo "==> building native/$crate ($script${build_env:+ $(echo $build_env)})"
   # shellcheck disable=SC2086
   env $build_env bash "native/$crate/$script"
@@ -77,9 +80,14 @@ crate_libs() {
 }
 
 if [ "$mode" = --release ]; then
-  for crate in $(nc list --host-build "$platform"); do
-    build_crate "$crate" --release
-    for rel in $(crate_libs "$crate"); do
+  # Do not hide a registry error in a for-loop expansion. Clear both
+  # stamps even though only the plain release library is built.
+  packaged="$(nc list --host-build "$platform")"
+  [ -n "$packaged" ] || { echo "no packaged libraries for $platform" >&2; exit 1; }
+  for crate in $packaged; do
+    build_crate "$crate"
+    libs="$(crate_libs "$crate")"
+    for rel in $libs; do
       nc stamp-write "$rel"
     done
   done

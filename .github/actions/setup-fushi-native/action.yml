@@ -7,6 +7,9 @@ inputs:
   mode:
     description: The caller's build mode. Only pr uses temporary faster-linked libraries.
     required: true
+  desktop-push:
+    description: Complete desktop set verified against the trusted develop release workflow
+    default: 'false'
   packaged-hit:
     description: Verified plain desktop artifact restored into the runner temp directory
     default: 'false'
@@ -79,6 +82,7 @@ runs:
         PY: ${{ steps.plan.outputs.py }}
         BUILD_MODE: ${{ inputs.mode }}
         PACKAGED_HIT: ${{ inputs.packaged-hit }}
+        REUSE_DEVELOP: ${{ inputs.mode == 'release' && inputs.desktop-push == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
         CRATES: ${{ steps.plan.outputs.crates }}
         RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.toolchain }}
       run: |
@@ -88,10 +92,10 @@ runs:
         failed=0
         store="$RUNNER_TEMP/desktop-plain"
         if [ "$PLATFORM" = windows ]; then store="$(cygpath -u "$store")"; fi
-        # Releases still compile from source. Only PRs may consume the set.
+        # Manual, main and tagged releases always compile from source.
         # Never mix an incomplete restored set with a partial local rebuild.
         reuse=false
-        if [ "$BUILD_MODE" = pr ] && [ "$PACKAGED_HIT" = true ]; then
+        if [ "$PACKAGED_HIT" = true ] && { [ "$BUILD_MODE" = pr ] || [ "$REUSE_DEVELOP" = true ]; }; then
           reuse=true
           checks="$("$PY" tool/native_crates.py host-test-checks "$PLATFORM")"
           for crate in $CRATES; do

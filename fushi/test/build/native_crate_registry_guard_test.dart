@@ -144,6 +144,17 @@ void main() {
     );
   });
 
+  test(
+    'Linux release cache stages only packaged libraries and routes partial hits',
+    () {
+      final ProcessResult r = runPython(repo, <String>[
+        p.join(repo, 'tool', 'linux', 'release_cache_test.py'),
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
+      expect(r.stderr.toString(), contains('OK'));
+    },
+  );
+
   test('tool/native_crates_test.py 通过（登记表 check + 手写接线棘轮 + 源码键）', () {
     final ProcessResult r = runPython(repo, <String>[
       p.join(repo, 'tool', 'native_crates_test.py'),
@@ -793,6 +804,19 @@ void main() {
         contains('FUSHI_RELEASE_NATIVE=1 bash tool/bootstrap.sh'),
         reason: '出包走 bootstrap.sh 的发布模式（只编进包的 prebuilt、不带测试 feature）',
       );
+      // Only the bootstrap command may share intermediates. Cargo still
+      // stages each crate's library in its own target and prebuilt paths.
+      expect(sh, isNot(contains('CARGO_TARGET_DIR=')));
+      expect('CARGO_BUILD_BUILD_DIR='.allMatches(sh), hasLength(1));
+      expect(
+        sh,
+        contains(
+          r'CARGO_BUILD_BUILD_DIR="$PWD/fushi/build/linux-native-intermediates" \'
+          '\n'
+          r'FUSHI_VENDORED_GROUPS="${FUSHI_VENDORED_GROUPS:-mihon}" FUSHI_RELEASE_NATIVE=1 bash tool/bootstrap.sh',
+        ),
+      );
+      expect(sh, isNot(contains('export CARGO_BUILD_BUILD_DIR=')));
       final int bootstrap = sh.indexOf('bash tool/bootstrap.sh');
       final int build = sh.indexOf('flutter build linux --release');
       expect(bootstrap, greaterThanOrEqualTo(0));

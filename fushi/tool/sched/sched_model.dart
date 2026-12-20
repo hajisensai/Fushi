@@ -91,6 +91,14 @@ enum SchedPriority {
   }
 }
 
+/// Same-generation assisted test clients identify themselves at hello.
+/// Cross-generation delegates retain their existing normal scheduling.
+const String kSchedAssistPurpose = 'dist_assist';
+
+/// Assistance may use spare capacity but never outrank foreground work.
+int schedServiceRank(SchedPriority priority, bool assist) =>
+    assist ? -1 : priority.index;
+
 /// The environment variable a dist_test.dart client takes its
 /// [SchedPriority] from when no `--priority=` is given.
 ///
@@ -645,6 +653,7 @@ class SchedJob {
     this.memShortUnits = const <String, int>{},
     this.memShortCongested = const <String>{},
     this.priority = SchedPriority.normal,
+    this.assistHosted = false,
   });
 
   final String id;
@@ -785,6 +794,8 @@ class SchedJob {
   /// Its class (see [SchedPriority]): placement serves every job of a
   /// higher class before any of a lower one.
   final SchedPriority priority;
+  final bool assistHosted;
+  int get serviceRank => schedServiceRank(priority, assistHosted);
 
   int get pendingMs =>
       pending.fold<int>(0, (int s, SchedUnit u) => s + u.weightMs);

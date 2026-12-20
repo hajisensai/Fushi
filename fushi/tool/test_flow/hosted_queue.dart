@@ -3,6 +3,17 @@
 // Scoped to the unit directory freshly created by dist_test.
 const kHostedYieldReason = 'hosted shard started its tests';
 const kHostedStartedFile = '.hosted-tests-started';
+// A full merge gate needs proof of success, not just a started runner.
+const kGreenUnitOutputEnv = 'FUSHI_GATE_GREEN_UNIT_OUTPUT';
+const kGreenUnitFile = '.unit-already-green';
+const kGreenUnitReason = 'matching unit already passed on this commit';
+
+bool isGreenWatchUnit(String? outputDir, Map<String, String> env) =>
+    outputDir != null &&
+    outputDir.isNotEmpty &&
+    env[kGreenUnitOutputEnv] == outputDir &&
+    !isAssistedUnit(outputDir, env);
+
 const kAssistOutputEnv = 'FUSHI_HOSTED_ASSIST_OUTPUT';
 
 bool isAssistedUnit(String? outputDir, Map<String, String> env) =>

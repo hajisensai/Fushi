@@ -189,6 +189,31 @@ case "$platform" in
     )
     ;;
   flatpak)
+    # Only the app bundle has a Debian build image. The BaseApp job also
+    # resolves flatpak names but does not build that image.
+    if [ "$inputs_only" = true ] || [ -n "${LINUX_BUILD_PACKAGES:-}" ]; then
+      if [ "$inputs_only" != true ]; then
+        [[ "$LINUX_BUILD_PACKAGES" =~ ^[0-9a-f]{64}$ && "${LINUX_BUILD_VCPKG:-}" =~ ^[0-9a-f]{40}$ ]] ||
+          { echo 'Invalid Linux container identity' >&2; exit 1; }
+      fi
+      linux_crates="$("$py" tool/native_crates.py list --host-build linux)"
+      [ -n "$linux_crates" ] || { echo 'Empty Linux release set' >&2; exit 1; }
+      linux_sources=()
+      for crate in $linux_crates; do
+        paths="$(crate_paths "$crate")"
+        while IFS= read -r path; do linux_sources+=("$path"); done <<< "$paths"
+      done
+      # Literal paths are hash inputs, not invocations of the bundle or
+      # bootstrap scripts. Keep them separate from shell command text.
+      container=('tool/linux/Dockerfile' 'tool/linux/build_image.sh' 'tool/linux/build_bundle.sh' '.github/workflows/_build-linux.yml')
+      build_scripts=('tool/native_libs.sh' 'tool/bootstrap.sh' 'tool/linux/release_cache.py')
+      packages="dpkg=${LINUX_BUILD_PACKAGES:-}"
+      names+=(
+        "torrent=trixie-x64-torrent-v1-$(tree_hash "$packages vcpkg=${LINUX_BUILD_VCPKG:-}" "${container[@]}" "${TORRENT[@]}")"
+        "anki_sync_release=trixie-x64-anki-v1-$(tree_hash "$packages" "${container[@]}" .cargo "${ANKI_SYNC[@]}")"
+        "packaged=trixie-x64-rust-v1-$(tree_hash "$packages" "${container[@]}" "${PACKAGED_INPUTS[@]}" "${linux_sources[@]}" "${build_scripts[@]}")"
+      )
+    fi
     # Flatpak BaseApp (WebKit, mpv, ...; release-desktop.yml flatpak-baseapp job). It is
     # built inside the tool/linux/flatpak/Dockerfile container from Flathub's GNOME SDK,
     # so the runner image is not an input; the container image and the manifest are.

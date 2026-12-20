@@ -6,6 +6,7 @@ import 'package:path/path.dart' as path;
 import 'package:test/test.dart';
 
 import '../../tool/test_flow/ci_workflows.dart' as ci;
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
 import '../../tool/tests_for_changes.dart' show relativeImportClosure;
 import '../helpers/native_registry.dart';
 import '../helpers/workflow_yaml.dart';
@@ -604,18 +605,22 @@ void main() {
     expect(wrong, isEmpty, reason: wrong.join('\n'));
   });
 
-  test('desktop PRs consume only a complete set of release libraries', () {
+  test('desktop reuse needs a complete set and a verified producer on develop', () {
     const action = './.github/actions/setup-fushi-native';
     final YamlMap build = actionDirectSteps(
       action,
       null,
     ).namedStep('Build and verify the packaged libraries');
     final String body = build['run'] as String;
+    expect(
+      build['env']['REUSE_DEVELOP'],
+      r"${{ inputs.mode == 'release' && inputs.desktop-push == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}",
+    );
     expect(build['env']['PACKAGED_HIT'], r'${{ inputs.packaged-hit }}');
     expect(
       body,
       contains(
-        r'if [ "$BUILD_MODE" = pr ] && [ "$PACKAGED_HIT" = true ]; then',
+        r'if [ "$PACKAGED_HIT" = true ] && { [ "$BUILD_MODE" = pr ] || [ "$REUSE_DEVELOP" = true ]; }; then',
       ),
     );
     expect(
@@ -661,6 +666,14 @@ void main() {
         final steps = workflowDirectSteps(flow, platform);
         final use = steps.singleWhere((s) => s['uses'] == action);
         final store = steps.singleWhere((s) => s['id'] == 'packaged_store');
+        expect(
+          store['with']['require-desktop-push'],
+          r"${{ inputs.mode == 'release' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}",
+        );
+        expect(
+          use['with']['desktop-push'],
+          r'${{ steps.packaged_store.outputs.desktop-push }}',
+        );
         expect(steps.indexOf(store), lessThan(steps.indexOf(use)));
         expect(
           use['with']['packaged-hit'],
@@ -684,6 +697,114 @@ void main() {
       }
     }
   });
+
+  test(
+    'desktop release restore rejects a wrong origin or incomplete manifest',
+    () {
+      const store = './.github/actions/native-artifact-store';
+      final restore = actionDirectSteps(
+        store,
+        null,
+      ).singleWhere((s) => s['id'] == 'restore');
+      final body = restore['run'] as String;
+      for (final predicate in [
+        r'"$REPO/.github/workflows/release-desktop.yml"',
+        '.repository.full_name + "/" + .path',
+        '.event == "push"',
+        '.head_branch == "develop"',
+        '.head_repository.id == .repository.id',
+        '.conclusion == "success"',
+        '.status == "completed"',
+      ]) {
+        expect(body, contains(predicate));
+      }
+      final tmp = Directory.systemTemp.createTempSync('fushi-desktop-check-');
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      File('${tmp.path}/restore.sh').writeAsStringSync(
+        r'''
+# Only the metadata transport and archive unpack are fixtures.
+gh() {
+  case "$*" in
+    *actions/runs/77*) echo "$PRODUCER" ;;
+    *artifacts/11/zip*) echo zip ;;
+    *actions/artifacts*) printf '11\t123\t%s\t%s\t77\n' "$OWNER" "$BRANCH" ;;
+    *) exit 1 ;;
+  esac
+}
+unzip() {
+  local dir="$4"
+  mkdir -p "$dir/payload"
+  echo original > "$dir/payload/lib"
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$dir/payload" && sha256sum ./lib) > "$dir/SHA256SUMS"
+  else
+    (cd "$dir/payload" && shasum -a 256 ./lib) > "$dir/SHA256SUMS"
+  fi
+  case "$PAYLOAD" in
+    corrupt) echo changed > "$dir/payload/lib" ;;
+    extra) echo unlisted > "$dir/payload/more" ;;
+  esac
+  return 0
+}
+''' +
+            body,
+      );
+      for (final scenario in [
+        'hit',
+        'foreign',
+        'branch',
+        'other-workflow',
+        'failed',
+        'manual',
+        'tag',
+        'corrupt',
+        'extra',
+      ]) {
+        final result = Process.runSync(
+          resolveBash(),
+          ['restore.sh'],
+          workingDirectory: tmp.path,
+          environment: {
+            'RUNNER_TEMP': '.',
+            'STORE_NAME': 'libs',
+            'STORE_PATH': 'dest-$scenario',
+            'GITHUB_OUTPUT': 'output-$scenario',
+            'REPO': 'fixture/repo',
+            'REPO_ID': '123',
+            'PR_HEAD_REF': '',
+            'PR_HEAD_REPO_ID': '',
+            'REQUIRE_DESKTOP_PUSH': 'true',
+            'GITHUB_EVENT_NAME': scenario == 'manual'
+                ? 'workflow_dispatch'
+                : 'push',
+            'GITHUB_REF': scenario == 'tag'
+                ? 'refs/tags/v1'
+                : 'refs/heads/develop',
+            'OWNER': scenario == 'foreign' ? '456' : '123',
+            'BRANCH': scenario == 'branch' ? 'main' : 'develop',
+            'PRODUCER': scenario == 'other-workflow'
+                ? 'fixture/repo/.github/workflows/main.yml'
+                : scenario == 'failed'
+                ? ''
+                : 'fixture/repo/.github/workflows/release-desktop.yml',
+            'PAYLOAD': scenario,
+          },
+        );
+        expect(result.exitCode, 0, reason: '$scenario: ${result.stderr}');
+        final out = File('${tmp.path}/output-$scenario').readAsLinesSync();
+        expect(
+          out,
+          scenario == 'hit' ? ['desktop-push=true', 'hit=true'] : ['hit=false'],
+          reason: scenario,
+        );
+        expect(
+          File('${tmp.path}/dest-$scenario/lib').existsSync(),
+          scenario == 'hit',
+          reason: scenario,
+        );
+      }
+    },
+  );
 
   test('fast linking is scoped to disposable desktop libraries only', () {
     const String action = './.github/actions/setup-fushi-native';
