@@ -2355,14 +2355,14 @@ class SchedDaemon {
       admission = room;
       // A first file-only analyze has no peak for its own scope. Asking
       // for the entire last probe leaves no room for SSH / worker startup
-      // jitter (four idle Mac refusals, short by 6-54 MB). Keep the full
+      // jitter (seven idle Mac refusals were 6-176 MiB short). Keep the full
       // scheduler booking, worker floor and cap. Only the provisional
-      // admission estimate gets a margin of at most 1/64 and 128 MiB.
+      // admission estimate gets a margin of at most 1/32 and 192 MiB.
       if (j.work case SchedAnalyzeWork(:final paths)
           when paths.isNotEmpty &&
               paths.every((path) => path.endsWith('.dart'))) {
-        final int margin = room ~/ 64;
-        admission -= margin < 128 ? margin : 128;
+        final int margin = room ~/ 32;
+        admission -= margin < 192 ? margin : 192;
       }
     }
     return SchedRemoteMemory(

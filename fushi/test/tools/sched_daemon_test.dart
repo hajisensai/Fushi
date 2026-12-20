@@ -3034,11 +3034,16 @@ void main() {
         );
         final c = await connect();
         // Probe room, then available RAM reported under the admission lock.
-        for (final (room, available) in [
-          (9289, 11283),
-          (9188, 11230),
-          (9226, 11265),
-          (9253, 11254),
+        for (final (room, available, fits) in [
+          (9289, 11283, true),
+          (9188, 11230, true),
+          (9226, 11265, true),
+          (9253, 11254, true),
+          (9830, 11461, false),
+          (9354, 11258, true),
+          (9469, 11341, true),
+          (9256, 11174, true),
+          (4096, 6000, false),
         ]) {
           r.memIdleMb = room + 2048;
           d.debugProbeAll();
@@ -3062,8 +3067,8 @@ void main() {
           final asked = r.memoryAsked.last!;
           expect(asked.floorMb, 2048);
           expect(asked.capMb, 12288);
-          expect(asked.needMb, room - 128);
-          expect(asked.needMb + asked.floorMb, lessThanOrEqualTo(available));
+          expect(asked.needMb, room == 4096 ? 3968 : room - 192);
+          expect(asked.needMb + asked.floorMb <= available, fits);
           expect(d.debugWorld().running.single.memMb, room);
           r.finish(r.running.keys.single, exitCode: 0);
           await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
