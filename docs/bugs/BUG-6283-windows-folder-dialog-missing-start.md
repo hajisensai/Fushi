@@ -12,7 +12,7 @@
   不存在时系统自己退回）都只是「从哪儿开始浏览」，唯独 Windows 选文件夹对话框把它当硬要求。全仓只有这一处
   `SHCreateItemFromParsingName` / `setFolder`，`pickRealDirectoryPath` 与其余直接调 `getDirectoryPath` 的入口（共 37 处）
   都经它，所以修在这一处即覆盖全部；其中凡默认指向「选完才建」目录的入口（本地 Irodori、本地 GPT-SoVITS 等安装位置）都会同样不弹。
-- **[x] ① 已修复** — 补丁里新增 `FilePickerWindows.dialogStartFolder`：起始目录退到最近一个存在的上级，一个都没有就不设起始目录、
+- **[x] ① 已修复**（03f5c09261）— 补丁里新增 `FilePickerWindows.dialogStartFolder`：起始目录退到最近一个存在的上级，一个都没有就不设起始目录、
   由 Windows 决定；`_showDirectoryDialog` 只用它的结果。真正的 COM 失败照旧抛出。
 - **[x] ② 已加自动化测试** — `fushi/test/platform/windows_directory_dialog_start_folder_test.dart`（`dialogStartFolder` 行为：
   空 / 存在 / 缺一层 / 缺多层 / 路径中间是文件）；`fushi/test/build/windows_directory_picker_com_lifecycle_guard_test.dart`
