@@ -14,6 +14,7 @@ import 'package:fushi_cli/src/ops/specs/server_task_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
 import 'package:fushi_cli/src/ops/specs/subscription_ops.dart';
+import 'package:fushi_cli/src/ops/specs/tts_manga_ops.dart';
 import 'package:fushi_cli/src/ops/specs/tts_studio_ops.dart';
 import 'package:fushi_cli/src/ops/specs/url_import_ops.dart';
 import 'package:fushi_cli/src/ops/specs/video_discovery_ops.dart';
@@ -126,6 +127,7 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'InterconnectSubscriptionOps.setEnabled':
       InterconnectSubscriptionOps.setEnabled,
   'InterconnectSubscriptionOps.delete': InterconnectSubscriptionOps.delete,
+  'TtsMangaOps.deleteAudio': TtsMangaOps.deleteAudio,
   'TtsStudioOps.voices': TtsStudioOps.voices,
   'TtsStudioOps.overview': TtsStudioOps.overview,
   'TtsStudioOps.status': TtsStudioOps.status,

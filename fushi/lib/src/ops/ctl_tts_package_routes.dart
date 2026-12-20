@@ -32,25 +32,39 @@ import 'package:fushi/src/ops/ctl_tts_support.dart';
 /// 路由根：`/api/admin/tts/manga-packages/...`。
 const String kTtsMangaPackageCtlRoot = '/api/admin/tts/manga-packages';
 
-/// 这一卷现在不能导出 / 被导入替换 / 撤销导入的原因（标注 / 生成在跑，或别的导入占着
-/// 它，判据见 [mangaVolumeBusy]）；null = 可以。[except] = 导入任务落库时复查用，不把
-/// 它自己算进去。
-String? ttsMangaBusyReason(
+/// 这一卷现在忙在什么上（标注 / 生成在跑、别的导入占着它、广播剧在匹配，判据见
+/// [mangaVolumeBusy]）；null = 不忙。[except] = 导入任务落库时复查用，不把它自己算进去。
+MangaVolumeBusy? ttsMangaBusy(
   TtsCtlDeps deps,
   String bookKey, {
   MangaAudioPackageTask? except,
-}) => switch (mangaVolumeBusy(
+}) => mangaVolumeBusy(
   bookKey,
   annotate: deps.annotateTasks(),
   renderQueue: deps.renderQueue(),
   packages: deps.packageTasks(),
+  drama: deps.dramaTasks(),
   except: except,
-)) {
-  null => null,
+);
+
+/// [busy] 给控制通道调用方看的说明（带解法）。
+String ttsMangaBusyText(MangaVolumeBusy busy) => switch (busy) {
   MangaVolumeBusy.annotating => '正在标注，等它结束或先取消（tts annotate-cancel）',
   MangaVolumeBusy.rendering => '正在生成，等它结束或先取消（tts render-cancel）',
   MangaVolumeBusy.importing => '正在导入有声漫画包，等它结束（tts package-task）',
+  MangaVolumeBusy.dramaTrack => '正在匹配广播剧 / 动画音轨，等它结束或在工作台里取消',
 };
+
+/// 这一卷现在不能导出 / 被导入替换 / 撤销导入的原因（[ttsMangaBusy] 的说明）；null =
+/// 可以。[except] 同 [ttsMangaBusy]。
+String? ttsMangaBusyReason(
+  TtsCtlDeps deps,
+  String bookKey, {
+  MangaAudioPackageTask? except,
+}) {
+  final MangaVolumeBusy? busy = ttsMangaBusy(deps, bookKey, except: except);
+  return busy == null ? null : ttsMangaBusyText(busy);
+}
 
 /// 导出 / 导入的业务错误 → 控制通道错误（码 `manga_package_<code>`）。
 CtlFailure ttsMangaPackageFailure(MangaAudioPackageException e) {

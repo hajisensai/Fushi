@@ -137,6 +137,7 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   // 模块门 + 存储只读门。
   'POST /api/admin/library/archive': _Change.newWriteRoute,
   'POST /api/admin/library/unarchive': _Change.newWriteRoute,
+  'DELETE /api/admin/tts/manga/:key/audio': _Change.newWriteRoute,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。

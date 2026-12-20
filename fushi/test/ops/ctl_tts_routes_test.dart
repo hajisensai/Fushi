@@ -1212,6 +1212,72 @@ void main() {
     expect(File(p.join(first.parent.path, 'p0b0.m4a')).existsSync(), isTrue);
   });
 
+  test('删除有声版本：没表态 400；删登记与本机成品、演出稿保留；外部导入只取消登记；卷忙 409', () async {
+    expect(TtsMangaOps.root, kTtsMangaCtlRoot);
+    final CtlRoute route = buildTtsMangaOpsFor(
+      ttsCtlDeps(context),
+    ).single.route;
+    expect(route.method, 'DELETE');
+    Future<Object?> deleteAudio({bool confirm = true}) => route.invoke(
+      CtlCall(
+        method: route.method,
+        path: route.pattern,
+        params: const <String, String>{'key': wire},
+        body: <String, Object?>{if (confirm) 'confirm': true},
+      ),
+    );
+
+    // 本机生成的成品（写进 app 自己的成品目录后登记）。
+    final File rendered = mangaRenderManifestFile(model, bookKey);
+    final File written = await writeExternalManifest(
+      p.relative(rendered.parent.path, from: tmp.path),
+    );
+    expect(p.equals(written.path, rendered.path), isTrue);
+    await registerMangaAudio(
+      db,
+      bookKey: bookKey,
+      manifestFile: rendered,
+      manifest: (await MangaRenderManifest.load(rendered))!,
+    );
+
+    await expectLater(
+      deleteAudio(confirm: false),
+      coded(400, 'confirm_required'),
+    );
+    expect(await db.getAudiobookByBookKey(bookKey), isNotNull);
+
+    final Object? r1 = await deleteAudio();
+    expect(r1, containsPair('deleted', true));
+    expect(r1, containsPair('registered', 'rendered'));
+    expect(await db.getAudiobookByBookKey(bookKey), isNull);
+    expect(await db.getCuesForBook(bookKey), isEmpty);
+    expect(rendered.parent.existsSync(), isFalse);
+    expect(
+      mangaAudioScriptStoreFor(model).fileFor(bookKey).existsSync(),
+      isTrue,
+    );
+
+    // 外部导入的成品：只取消登记，用户目录不动。
+    final File external = await writeExternalManifest('mine');
+    await importManifest(external.path);
+    final Object? r2 = await deleteAudio();
+    expect(r2, containsPair('registered', 'external'));
+    expect(await db.getAudiobookByBookKey(bookKey), isNull);
+    expect(external.existsSync(), isTrue);
+    expect(File(p.join(external.parent.path, 'p0b0.m4a')).existsSync(), isTrue);
+
+    // 生成在排队：409，不删。
+    await importManifest(external.path);
+    await queue.enqueue(
+      bookKey: bookKey,
+      title: 't',
+      presetId: 'v1',
+      kind: TtsRenderJobKind.manga,
+    );
+    await expectLater(deleteAudio(), failure(409));
+    expect(await db.getAudiobookByBookKey(bookKey), isNotNull);
+  });
+
   test('导入成品：本卷在生成时 409', () async {
     final File file = await writeExternalManifest('busy');
     await queue.enqueue(

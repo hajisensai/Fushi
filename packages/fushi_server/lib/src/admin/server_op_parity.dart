@@ -39,6 +39,7 @@ const String _profileComboTracking =
     '引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；'
     '服务端没有配置方案组合';
 const String _ttsStudioTracking = '服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」）';
+const String _ttsMangaTracking = '服务端没有漫画有声工作室与音频渲染管线（本文「Audiobook studio」）';
 const String _urlImportTracking = '服务端没有网址导入（下载只收 magnet / .torrent）';
 const String _discoveryTracking =
     '服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），'
@@ -117,6 +118,8 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _bound(AppSubscriptionOps.setEnabled, ServerSubscriptionOps.setEnabled.id),
   _bound(AppSubscriptionOps.edit, ServerSubscriptionOps.edit.id),
   _bound(AppSubscriptionOps.delete, ServerSubscriptionOps.delete.id),
+  // ── 漫画有声（TTS）──
+  _notYetWired(TtsMangaOps.deleteAudio, _ttsMangaTracking),
   // ── 有声书工作室（TTS）──
   _notYetWired(TtsStudioOps.voices, _ttsStudioTracking),
   _notYetWired(TtsStudioOps.overview, _ttsStudioTracking),

@@ -1,6 +1,7 @@
 import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ops/specs/tts_manga_ops.dart';
 
 /// `fushi_cli tts …`：漫画有声——演出稿、AI 看图标注、整卷生成、导入外部做好的成品（app 侧路由见
 /// `fushi/lib/src/ops/ctl_tts_routes.dart`）。条目键用 `book:<bookKey>`（见 library ls），
@@ -111,6 +112,16 @@ const List<CtlCommandGroup> ttsCommandGroups = <CtlCommandGroup>[
         configure: _configureImport,
         build: _buildImport,
         render: _renderImport,
+      ),
+      CtlCommandSpec(
+        name: 'audio-delete',
+        summary:
+            '删除这一卷的有声版本：本机生成的音频与广播剧音轨删掉、外部导入的只取消登记；'
+            '演出稿与声音选择保留，可以重新生成（需 --yes）',
+        usage: '<key>',
+        configure: _configureAudioDelete,
+        op: TtsMangaOps.deleteAudio,
+        call: _callAudioDelete,
       ),
       CtlCommandSpec(
         name: 'export',
@@ -417,6 +428,20 @@ CtlRequestSpec _buildRender(CtlCommandContext c) => CtlRequestSpec.post(
 
 CtlRequestSpec _buildRenderCancel(CtlCommandContext c) =>
     CtlRequestSpec.post('${_item(c)}/render/cancel');
+
+void _configureAudioDelete(ArgParser parser) => parser.addFlag(
+  'yes',
+  abbr: 'y',
+  negatable: false,
+  help: '确认删除（生成的音频文件删掉后收不回）',
+);
+
+CtlOpCall _callAudioDelete(CtlCommandContext c) => CtlOpCall(
+  pathArgs: <String, String>{
+    TtsMangaOps.key.name: c.positional(0, 'key').trim(),
+  },
+  args: <String, Object?>{if (c.flag('yes')) TtsMangaOps.confirm.name: true},
+);
 
 void _configureImport(ArgParser parser) =>
     parser.addFlag('yes', negatable: false, help: '这一卷已有有声成品时确认替换');
