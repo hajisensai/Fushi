@@ -13,6 +13,8 @@ import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../sync/temp_dir_cleanup.dart';
+
 void main() {
   late Directory root;
   late FushiDatabase database;
@@ -34,7 +36,7 @@ void main() {
   tearDown(() async {
     manager.dispose();
     await database.close();
-    if (await root.exists()) await root.delete(recursive: true);
+    await cleanupTempDir(root);
   });
 
   test('first local install exposes signer trust decision', () async {

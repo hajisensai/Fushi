@@ -6,6 +6,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
 import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+import '../sync/temp_dir_cleanup.dart';
 
 /// v150: `media_tracking_mappings` gains `link_source` + `confidence`, and the
 /// new `media_tracking_suggestions` table holds title matches waiting for the
@@ -28,7 +29,7 @@ void main() {
       final Directory directory = Directory.systemTemp.createTempSync(
         'tracking150',
       );
-      addTearDown(() => directory.deleteSync(recursive: true));
+      addTearDown(() => cleanupTempDir(directory));
       final String path = createV182In(directory);
 
       // Back to the v149 shape: no columns, no suggestions table, one old link.
@@ -105,7 +106,7 @@ void main() {
       final Directory directory = Directory.systemTemp.createTempSync(
         'tracking150idem',
       );
-      addTearDown(() => directory.deleteSync(recursive: true));
+      addTearDown(() => cleanupTempDir(directory));
       final String path = createV182In(directory);
 
       final sqlite.Database raw = sqlite.sqlite3.open(path);

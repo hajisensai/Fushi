@@ -4,6 +4,8 @@ import 'package:test/test.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../../sync/temp_dir_cleanup.dart';
+
 /// 音量按书持久化（BUG-031）：speed/delay/imagePause 都有 repo 读写键，唯独
 /// volume 之前完全没有。这条覆盖新加的 `readVolume`/`updateVolume` 往复，确保
 /// 退出重开书时音量能从 DB 恢复（运行期接线由源码守卫测试兜底）。
@@ -11,9 +13,7 @@ Future<FushiDatabase> _openDb() async {
   final Directory dir = await Directory.systemTemp.createTemp(
     'fushi_volume_test_',
   );
-  addTearDown(() async {
-    await dir.delete(recursive: true);
-  });
+  addTearDown(() => cleanupTempDir(dir));
   final FushiDatabase db = FushiDatabase(dir.path);
   addTearDown(db.close);
   return db;

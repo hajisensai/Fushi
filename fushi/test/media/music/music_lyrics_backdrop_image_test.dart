@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/music_lyrics_backdrop_image.dart';
 import 'package:path/path.dart' as p;
 
+import '../../sync/temp_dir_cleanup.dart';
+
 void main() {
   late Directory temp;
   late MusicLyricsBackdropImageStore store;
@@ -16,7 +18,7 @@ void main() {
     );
   });
 
-  tearDown(() => temp.deleteSync(recursive: true));
+  tearDown(() => cleanupTempDir(temp));
 
   File source(String name, List<int> bytes) =>
       File(p.join(temp.path, name))..writeAsBytesSync(bytes);

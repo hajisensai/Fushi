@@ -14,6 +14,8 @@ import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../sync/temp_dir_cleanup.dart';
+
 /// BUG-3312：音频 CD 在 Windows 上只露出 `TrackNN.cda` 快捷方式，在 macOS 上挂载成
 /// 拔盘即消失的 `.aiff`。导入入口先经 [importAudioCdIfPresent] 认出它、抓成 FLAC。
 
@@ -91,7 +93,7 @@ void main() {
   late Directory root;
 
   setUp(() => root = Directory.systemTemp.createTempSync('audio_cd_import_'));
-  tearDown(() => root.deleteSync(recursive: true));
+  tearDown(() => cleanupTempDir(root));
 
   Directory dirWith(String name, List<String> files) {
     final Directory d = Directory(p.join(root.path, name))..createSync();
