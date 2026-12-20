@@ -76,18 +76,7 @@ class BundleTest(unittest.TestCase):
             bridge = root / "build/linux-native-cache/torrent/libfushi_torrent_ffi.so"
             bridge.parent.mkdir(parents=True)
             bridge.write_bytes(b"fixture")
-            script = """
-set -euo pipefail
-SKIP_NATIVE=0
-VCPKG_ROOT=/vcpkg
-step() { :; }
-ldd() { echo "$DEPENDENCIES"; }
-bash() { echo "bash $* skip=${FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE:-0}"; }
-python3() {
-  if [[ "$1" == tool/native_crates.py ]]; then echo libfushi_torrent_ffi.so; else echo "python $*"; fi
-}
-flutter() { :; }
-"""
+            script = (ROOT / "tool/linux/release_cache_fixture.sh").read_text(encoding="utf8")
             env = dict(os.environ, FUSHI_LINUX_CACHE=enabled,
                        FUSHI_LINUX_TORRENT_HIT=torrent, FUSHI_LINUX_RUST_HIT=rust,
                        FUSHI_LINUX_ANKI_HIT=anki, DEPENDENCIES=deps)
