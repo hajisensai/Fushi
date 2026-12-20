@@ -67,6 +67,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
+import 'package:fushi/src/media/manga/audio/manga_drama_track_tasks.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
@@ -112,10 +113,12 @@ class TtsCtlDeps {
     required this.stopPlayback,
     required this.localAudioBackend,
     MangaAudioPackageTasks Function()? packageTasks,
+    MangaDramaTrackTasks Function()? dramaTasks,
     String Function()? appLabel,
     OpGates? gates,
   }) : gates = gates ?? OpGates(app),
        packageTasks = packageTasks ?? (() => MangaAudioPackageTasks.instance),
+       dramaTasks = dramaTasks ?? (() => mangaDramaTrackTasksFor(app())),
        appLabel = appLabel ?? (() => 'fushi');
 
   /// 路由声明门用的判据来源（缺省取自 [app]）。
@@ -187,6 +190,9 @@ class TtsCtlDeps {
 
   /// 有声漫画导出包的任务表（工作台同一张，默认进程级那张）。
   final MangaAudioPackageTasks Function() packageTasks;
+
+  /// 广播剧 / 动画音轨匹配的任务表（工作台同一张，默认这个应用的那张）。
+  final MangaDramaTrackTasks Function() dramaTasks;
 
   /// 导出包里记的导出方（`fushi <版本>`）。
   final String Function() appLabel;

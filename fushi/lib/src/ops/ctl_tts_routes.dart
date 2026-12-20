@@ -28,6 +28,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_delete.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
@@ -37,12 +38,64 @@ import 'package:fushi/src/ops/ctl_tts_batch.dart';
 import 'package:fushi/src/ops/ctl_tts_package_routes.dart';
 import 'package:fushi/src/ops/ctl_tts_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/ops/op_describe_kit.dart';
 
 export 'package:fushi/src/ops/ctl_tts_support.dart'
     show kTtsMangaCtlRoot, kTtsVoicesCtlPath;
 
 List<CtlRoute> buildTtsCtlRoutes(OpContext context) =>
     buildTtsCtlRoutesFor(ttsCtlDeps(context));
+
+/// 漫画有声里按 [OpSpec] 声明的操作（[TtsMangaOps]；本域其余路由是迁移前的手写写法）。
+List<FushiOp> buildTtsMangaOps(OpDescribeKit kit) =>
+    buildTtsMangaOpsFor(ttsCtlDeps(kit.context));
+
+/// 操作本体：依赖按 [deps] 注入（测试换成假任务表）。表态参数 `confirm` 由绑定时的门判，
+/// 实现读不到。
+List<FushiOp> buildTtsMangaOpsFor(TtsCtlDeps deps) => <FushiOp>[
+  TtsMangaOps.deleteAudio.bind(
+    availability: ttsMangaGate(deps),
+    availabilityFor: deps.gates.writes,
+    gates: <OpParam, OpGateRule>{
+      TtsMangaOps.confirm: OpGateRule(
+        refusal: () => const CtlFailure(
+          400,
+          'confirm_required',
+          '删除有声版本要用户确认：生成的音频文件删掉后收不回（confirm=true，CLI 加 --yes）',
+        ),
+      ),
+    },
+    handler: (OpArgs args) => _deleteMangaAudio(deps, args),
+  ),
+];
+
+/// 删除一卷的有声版本（与工作台「删除有声版本」同一个 [deleteMangaAudioVersion]）。
+/// 卷忙 409（说明带解法）。
+Future<Object?> _deleteMangaAudio(TtsCtlDeps deps, OpArgs args) async {
+  final String bookKey = await ttsMangaBookKey(
+    deps,
+    args.requiredText(TtsMangaOps.key),
+  );
+  final MangaAudioDeletion deletion;
+  try {
+    deletion = await deleteMangaAudioVersion(
+      deps.appModel,
+      bookKey,
+      busy: (String key) => ttsMangaBusy(deps, key),
+      stopPlayback: deps.stopPlayback,
+    );
+  } on MangaVolumeBusyException catch (e) {
+    throw CtlFailure.conflict(ttsMangaBusyText(e.busy));
+  }
+  return <String, Object?>{
+    'key': ttsMangaWireKey(bookKey),
+    'deleted': deletion.changed,
+    'registered': deletion.registered?.name,
+    'externalManifest': ?deletion.externalManifest,
+    'deletedDirs': deletion.deletedDirs,
+    'failedDirs': deletion.failedDirs,
+  };
+}
 
 /// 路由表：依赖按 [deps] 注入，测试不必起真的任务表 / 队列 / 合成。
 List<CtlRoute> buildTtsCtlRoutesFor(TtsCtlDeps deps) {

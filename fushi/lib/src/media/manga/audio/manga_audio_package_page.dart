@@ -47,6 +47,7 @@ import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart'
     show isLocalMangaVolume;
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart';
+import 'package:fushi/src/media/manga/audio/manga_drama_track_tasks.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -76,17 +77,20 @@ MangaPackageBusyCheck mangaAudioPackageBusyCheck(
   final TtsRenderQueue queue = ttsRenderQueueFor(appModel);
   final MangaAudioPackageTasks tasks =
       packages ?? MangaAudioPackageTasks.instance;
+  final MangaDramaTrackTasks drama = mangaDramaTrackTasksFor(appModel);
   return (String bookKey) => switch (mangaVolumeBusy(
     bookKey,
     annotate: annotate,
     renderQueue: queue,
     packages: tasks,
+    drama: drama,
     except: except,
   )) {
     null => null,
     MangaVolumeBusy.importing => t.manga_audio_package_error_importing,
     MangaVolumeBusy.annotating ||
-    MangaVolumeBusy.rendering => t.manga_audio_package_error_busy,
+    MangaVolumeBusy.rendering ||
+    MangaVolumeBusy.dramaTrack => t.manga_audio_package_error_busy,
   };
 }
 

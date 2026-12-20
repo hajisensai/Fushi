@@ -448,6 +448,7 @@
     "POST /api/admin/tts/manga-packages/import",
     "GET /api/admin/tts/manga-packages/tasks/:id",
     "POST /api/admin/tts/manga-packages/tasks/:id/cancel",
+    "DELETE /api/admin/tts/manga/:key/audio",
     "GET /api/admin/tts/studio/voices",
     "GET /api/admin/tts/studio/books/:key",
     "GET /api/admin/tts/studio/books/:key/status",
@@ -18083,6 +18084,43 @@
           "key": {
             "type": "string",
             "description": "Manga item key (book:...)."
+          }
+        },
+        "required": [
+          "key"
+        ]
+      },
+      "needsConfirmation": true
+    },
+    "tts.manga.audio-delete": {
+      "describe": {
+        "id": "tts.manga.audio-delete",
+        "summary": "Delete the audio version of a manga volume, like \"Delete audio version\" in the audio manga workbench: the volume's audio registration is removed and the audio generated on this device (text-to-speech render and drama / anime track) is deleted. Audio imported from the user's own folder (tts import) is only unregistered; its files are left alone. The script, annotation, speakers, voice assignments and OCR are kept, so the audio can be generated again. Refused while the volume is being annotated, generated, imported from a package or matched to a drama track.",
+        "method": "DELETE",
+        "path": "/api/admin/tts/manga/:key/audio",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "key",
+            "type": "string",
+            "description": "Manga volume key book:<bookKey> (see library ls; local volumes only).",
+            "required": true,
+            "inPath": true
+          },
+          {
+            "name": "confirm",
+            "type": "boolean",
+            "description": "User agreed to delete the audio of this volume (the generated audio files are deleted and cannot be restored).",
+            "userGate": true
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Manga volume key book:<bookKey> (see library ls; local volumes only)."
           }
         },
         "required": [

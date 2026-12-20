@@ -42,6 +42,7 @@ void main() {
       'render',
       'render-cancel',
       'import',
+      'audio-delete',
       'export',
       'import-package',
       'package-task',
@@ -297,6 +298,26 @@ void main() {
       _usageError(),
     );
   });
+
+  test(
+    'audio-delete：引用 TtsMangaOps 的声明；DELETE 路径；--yes 才在 query 里带 confirm',
+    () {
+      expect(_group().find('audio-delete')!.op, same(TtsMangaOps.deleteAudio));
+      final CtlRequestSpec plain = _build('audio-delete', <String>[
+        'book:vol-1',
+      ]);
+      expect(plain.method, 'DELETE');
+      expect(plain.path, '$_item/audio');
+      expect(plain.query, anyOf(isNull, isEmpty));
+      final CtlRequestSpec yes = _build('audio-delete', <String>[
+        'book:vol-1',
+        '--yes',
+      ]);
+      // DELETE 的参数走 query（与 downloads.job.remove 同一形状）。
+      expect(yes.query, containsPair('confirm', 'true'));
+      expect(() => _build('audio-delete', const <String>[]), _usageError());
+    },
+  );
 
   test('import：清单路径在 CLI 侧转绝对路径；--yes 才带 confirm；缺清单是用法错误', () {
     final CtlRequestSpec plain = _build('import', <String>[

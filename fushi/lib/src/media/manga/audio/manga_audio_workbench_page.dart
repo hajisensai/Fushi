@@ -29,6 +29,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_delete.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_delete_flow.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_import_flow.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_page.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_entry.dart';
@@ -338,6 +340,9 @@ class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
 
   MangaAudioWorkbenchSnapshot? _snapshot;
   MangaAudioWorkbenchStep? _step;
+
+  /// 有可删的有声版本（[mangaHasAudioVersion]，随 [_snapshot] 一起重读）。
+  bool _hasAudioVersion = false;
   TtsRenderJobStatus? _lastStatus;
   int _loadSeq = 0;
 
@@ -384,9 +389,14 @@ class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
     final int seq = ++_loadSeq;
     final MangaAudioWorkbenchSnapshot snapshot =
         await loadMangaAudioWorkbenchSnapshot(widget.appModel, widget.bookKey);
+    final bool hasAudioVersion = await mangaHasAudioVersion(
+      widget.appModel,
+      widget.bookKey,
+    );
     if (!mounted || seq != _loadSeq) return;
     setState(() {
       _snapshot = snapshot;
+      _hasAudioVersion = hasAudioVersion;
       _step ??= snapshot.suggestedStep;
     });
   }
@@ -508,6 +518,17 @@ class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
                       ),
                     ),
                   ),
+                  onDeleteAudio: _hasAudioVersion
+                      ? () => unawaited(
+                          _after(
+                            confirmAndDeleteMangaAudioVersion(
+                              context,
+                              host: widget.appModel,
+                              bookKey: widget.bookKey,
+                            ),
+                          ),
+                        )
+                      : null,
                 );
               },
             ),
@@ -530,6 +551,7 @@ class MangaAudioWorkbenchView extends StatelessWidget {
     required this.onOpenDramaTrack,
     this.onExportPackage,
     this.onImportPackage,
+    this.onDeleteAudio,
     this.job,
     this.ocrRunning = false,
     this.includeAudioSteps = true,
@@ -561,6 +583,10 @@ class MangaAudioWorkbenchView extends StatelessWidget {
 
   /// 导入有声漫画包；null = 不显示入口。
   final VoidCallback? onImportPackage;
+
+  /// 删除这一卷的有声版本（[deleteMangaAudioVersion]）；null = 没有可删的有声版本，
+  /// 不显示入口。
+  final VoidCallback? onDeleteAudio;
 
   static const String keyPrefix = 'manga-audio-workbench';
 
@@ -846,6 +872,21 @@ class MangaAudioWorkbenchView extends StatelessWidget {
                 title: t.manga_audio_package_import,
                 onTap: onImportPackage,
               ),
+          ],
+        ),
+      if (step == MangaAudioWorkbenchStep.render &&
+          s.supported &&
+          onDeleteAudio != null &&
+          !_jobActive)
+        AdaptiveSettingsSection(
+          key: const ValueKey<String>('$keyPrefix-delete-audio-section'),
+          children: <Widget>[
+            SettingsDangerRow(
+              key: const ValueKey<String>('$keyPrefix-delete-audio'),
+              icon: FushiIcons.delete,
+              title: t.manga_audio_delete_action,
+              onTap: onDeleteAudio!,
+            ),
           ],
         ),
     ];

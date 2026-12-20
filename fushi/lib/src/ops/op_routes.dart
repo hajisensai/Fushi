@@ -131,6 +131,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildSrsCtlRoutes(context),
     ...buildSrsMinedImportCtlRoutes(context),
     ...buildTtsCtlRoutes(context),
+    ..._routesOf(buildTtsMangaOps(kit)),
     ..._routesOf(buildTtsStudioOps(kit)),
     ...buildBookMetadataCtlRoutes(context),
     ...buildMediaLinksCtlRoutes(context),
