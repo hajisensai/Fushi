@@ -469,7 +469,10 @@ const int kSchedProtocol = 1;
 ///
 /// 52: dist_assist sessions yield to foreground work between probe-sized
 /// batches. No field changes. Delegated sessions keep normal priority.
-const int kSchedGeneration = 52;
+///
+/// 53: a mixed batch below one heavy suite's memory floor backs off
+/// without reducing the ordinary budget one suite at a time. Same wire.
+const int kSchedGeneration = 53;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

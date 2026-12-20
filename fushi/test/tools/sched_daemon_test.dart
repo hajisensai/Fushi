@@ -2140,6 +2140,58 @@ void main() {
       },
     );
 
+    test(
+      'mixed refusal below the heavy floor isolates the probe and preserves ordinary capacity',
+      () async {
+        // #5450: the same AST guard was retried at 13, 12, ... 1 even
+        // though its 9216 MB floor alone exceeded the worker's room.
+        final r = _FakeRemote('r1', slots: 1)
+          ..memTotalMb = 16384
+          ..shortOnce = (
+            needMb: 9216,
+            availMb: 10778,
+            heldMb: 0,
+            floorMb: 2048,
+          );
+        final d = await startDaemon(
+          place: schedPlace,
+          remotes: [r],
+          busyBackoff: const Duration(milliseconds: 100),
+        );
+        final c = await connect();
+        await _until(() => d.debugWorld().nodes.last.healthy);
+        final events = collect(
+          c.submit(
+            jobReq(
+              13,
+              localAllowed: false,
+              bookMb: 4096,
+              capMb: 12288,
+              unitList: [
+                for (int i = 0; i < 13; i++)
+                  SchedUnit(
+                    id: i,
+                    path: 'test/w${i}_test.dart',
+                    weightMs: i == 0 ? 2000 : 1000,
+                    memHeavy: i == 0,
+                  ),
+              ],
+            ),
+          ),
+        );
+        await _until(() => r.running.isNotEmpty);
+        expect(r.batchSizes, [13, 1]);
+        expect(r.memoryAsked.map((m) => m!.needMb), [9216, 9216]);
+        r.finish(0, exitCode: 0);
+        await _until(() => r.running.isNotEmpty);
+        expect(r.batchSizes.last, 12);
+        expect(r.memoryAsked.last!.needMb, lessThanOrEqualTo(10778 - 2048));
+        r.finish(0, exitCode: 0);
+        await _until(() => events.whereType<SchedJobDone>().isNotEmpty);
+        expect(r.batchSizes, [13, 1, 12]);
+      },
+    );
+
     // Replay the observed 16 GB worker, then one with too little
     // headroom even for an ordinary batch. Only the former may regroup.
     for (final int available in <int>[10756, 5000]) {
