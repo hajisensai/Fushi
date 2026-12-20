@@ -22,9 +22,12 @@ import 'package:fushi/src/sync/sync_repository.dart' show SyncRepository;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show AudiobookIdentityRows, loadAudiobookIdentityRowsByWireIdentity;
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase, SrtBookRow;
+import 'package:fushi_core/fushi_core.dart'
+    show AudiobookRow, FushiDatabase, SrtBookRow;
+import 'package:fushi_engine/sync/audiobook_content_fingerprint.dart'
+    show AudiobookContentFingerprint, audiobookContentFingerprint;
 import 'package:fushi_engine/sync/audiobook_content_revision.dart'
-    show AudiobookContentState, audiobookContentState;
+    show audiobookContentState;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart'
     show SyncAssetPackageService;
 
@@ -173,27 +176,52 @@ Future<String> remoteAudiobookRevisionSource(
 String remoteAudiobookRevisionSourceId(String librarySourceId, String? host) =>
     '$librarySourceId|${host ?? ''}';
 
-/// 本机这本有声书此刻的内容状态（`audiobookContentState`：版本 + 指纹），按记录键
+/// 本机一本有声书此刻的内容：版本（`audiobookContentState`，只跟本机自己比）与跨设备
+/// 可比的指纹（`audiobookContentFingerprint`，只有 EPUB 有声书有）。
+typedef LocalAudiobookContent = ({
+  String revision,
+  AudiobookContentFingerprint? fingerprint,
+});
+
+/// 本机这本有声书此刻的 [LocalAudiobookContent]，按记录键
 /// （[remoteAudiobookRevisionKeyForBook] / [remoteAudiobookRevisionKeyForSrt]）找本机的
-/// 行；查无此书（或身份没有配对字幕行）返回 null。
-Future<AudiobookContentState?> localAudiobookContent(
+/// 行；查无此书（或身份没有配对字幕行）返回 null。[withFingerprint] 为 false 时不算指纹
+/// （要读全书 cue；只要版本的调用方不付这份钱）。
+Future<LocalAudiobookContent?> localAudiobookContent(
   FushiDatabase db,
-  String key,
-) async {
+  String key, {
+  bool withFingerprint = true,
+}) async {
   final String? identity = remoteAudiobookWireIdentityOfKey(key);
   if (identity == null) return null;
   final AudiobookIdentityRows? rows =
       await loadAudiobookIdentityRowsByWireIdentity(db, identity);
   final SrtBookRow? srt = rows?.srtBook;
   if (rows == null || srt == null) return null;
-  return audiobookContentState(audiobook: rows.audiobooksRow, srtBook: srt);
+  final String revision = (await audiobookContentState(
+    audiobook: rows.audiobooksRow,
+    srtBook: srt,
+  )).revision;
+  final AudiobookRow? audiobook = rows.audiobooksRow;
+  return (
+    revision: revision,
+    fingerprint: withFingerprint && audiobook != null
+        ? await audiobookContentFingerprint(
+            db,
+            audiobook: audiobook,
+            srtBook: srt,
+            revision: revision,
+          )
+        : null,
+  );
 }
 
-/// [localAudiobookContent] 的版本那一半。
+/// [localAudiobookContent] 的版本那一半（不算指纹）。
 Future<String?> localAudiobookContentRevision(
   FushiDatabase db,
   String key,
-) async => (await localAudiobookContent(db, key))?.revision;
+) async =>
+    (await localAudiobookContent(db, key, withFingerprint: false))?.revision;
 
 /// 一次**整包**有声书下载导入成功后，记下这一刻的对齐点：本机拿到的是 host 哪一版
 /// 内容，以及导入后本机这份的内容版本。

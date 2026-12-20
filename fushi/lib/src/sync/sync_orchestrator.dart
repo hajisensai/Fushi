@@ -68,6 +68,7 @@ import 'package:fushi/src/sync/remote_audiobook_revision.dart'
         remoteAudiobookRevisionKeyForBook;
 import 'package:fushi/src/sync/remote_audiobook_revision_store.dart'
     show
+        LocalAudiobookContent,
         RemoteAudiobookRevisionStore,
         localAudiobookContent,
         localAudiobookContentRevision,
@@ -76,8 +77,6 @@ import 'package:fushi/src/sync/remote_audiobook_revision_store.dart'
         recordRemoteAudiobookPackageDownload,
         recordRemoteAudiobookPush,
         remoteAudiobookRevisionSource;
-import 'package:fushi_engine/sync/audiobook_content_revision.dart'
-    show AudiobookContentState;
 import 'package:fushi_engine/sync/override_title_lookup.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';

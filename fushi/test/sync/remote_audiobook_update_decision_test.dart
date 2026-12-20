@@ -2,6 +2,8 @@
 // [decideRemoteAudiobookUpdate] 的真值表，以及对齐记录（带本机版本）的编解码。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision.dart';
+import 'package:fushi_engine/sync/audiobook_content_fingerprint.dart'
+    show audiobookExtends;
 
 const String _source = 'interconnect|host-a';
 
@@ -25,6 +27,8 @@ RemoteAudiobookUpdate _decide(
   String? remote = 'r1-host-0',
   String? localPrint,
   String? remotePrint,
+  List<String>? localSigs,
+  List<String>? remoteSigs,
 }) => decideRemoteAudiobookUpdate(
   stored: stored,
   sourceId: _source,
@@ -32,6 +36,8 @@ RemoteAudiobookUpdate _decide(
   remoteRevision: remote,
   localFingerprint: localPrint,
   remoteFingerprint: remotePrint,
+  localAudioSignatures: localSigs,
+  remoteAudioSignatures: remoteSigs,
 );
 
 void main() {
@@ -195,6 +201,115 @@ void main() {
       expect(
         _decide(_record(conflict: 'r1-host-1')),
         RemoteAudiobookUpdate.adopt,
+      );
+    });
+  });
+
+  group('decideRemoteAudiobookUpdate：一端是另一端加了章节的扩充 → 自动取大的那份', () {
+    const List<String> one = <String>['a1-ch1'];
+    const List<String> two = <String>['a1-ch1', 'a1-ch2'];
+    const List<String> otherTwo = <String>['a1-ch1', 'a1-chX'];
+
+    test('没有对齐点、内容不同：本机多章 → push；host 多章 → pull', () {
+      expect(
+        _decide(
+          null,
+          localPrint: 'f1-a',
+          remotePrint: 'f1-b',
+          localSigs: two,
+          remoteSigs: one,
+        ),
+        RemoteAudiobookUpdate.push,
+        reason: '你那本旧版 + 新章节：不再报冲突、要用户手动选',
+      );
+      expect(
+        _decide(
+          null,
+          localPrint: 'f1-a',
+          remotePrint: 'f1-b',
+          localSigs: one,
+          remoteSigs: two,
+        ),
+        RemoteAudiobookUpdate.pull,
+      );
+    });
+
+    test('谁也不包含谁、章节数相同、或缺签名 → 照旧 conflict', () {
+      for (final (List<String>?, List<String>?) sigs
+          in <(List<String>?, List<String>?)>[
+            (otherTwo, two),
+            (<String>['a1-chX'], one),
+            (two, null),
+            (null, one),
+          ]) {
+        expect(
+          _decide(
+            null,
+            localPrint: 'f1-a',
+            remotePrint: 'f1-b',
+            localSigs: sigs.$1,
+            remoteSigs: sigs.$2,
+          ),
+          RemoteAudiobookUpdate.conflict,
+          reason: '$sigs',
+        );
+      }
+    });
+
+    test('两端都变了：扩充 → 取大的；旧记录且 host 变了：同样', () {
+      expect(
+        _decide(
+          _record(),
+          local: 'r1-local-1',
+          remote: 'r1-host-1',
+          localPrint: 'f1-a',
+          remotePrint: 'f1-b',
+          localSigs: one,
+          remoteSigs: two,
+        ),
+        RemoteAudiobookUpdate.pull,
+      );
+      expect(
+        _decide(
+          _record(local: null),
+          remote: 'r1-host-1',
+          localPrint: 'f1-a',
+          remotePrint: 'f1-b',
+          localSigs: two,
+          remoteSigs: one,
+        ),
+        RemoteAudiobookUpdate.push,
+      );
+    });
+
+    test('只有一端变了：不看签名，照旧推 / 拉（即使另一端章节更多）', () {
+      expect(
+        _decide(
+          _record(),
+          local: 'r1-local-1',
+          localPrint: 'f1-a',
+          remotePrint: 'f1-b',
+          localSigs: one,
+          remoteSigs: two,
+        ),
+        RemoteAudiobookUpdate.push,
+        reason: '本机删了一章是本机的改动，要传过去',
+      );
+    });
+
+    test('audiobookExtends：多重集包含、严格多、不论顺序', () {
+      expect(audiobookExtends(two, one), isTrue);
+      expect(audiobookExtends(<String>['a1-ch2', 'a1-ch1'], one), isTrue);
+      expect(audiobookExtends(one, two), isFalse);
+      expect(audiobookExtends(two, two), isFalse, reason: '一样多不是扩充');
+      expect(audiobookExtends(otherTwo, two), isFalse);
+      expect(
+        audiobookExtends(
+          <String>['a1-ch1', 'a1-ch2'],
+          <String>['a1-ch1', 'a1-ch1'],
+        ),
+        isFalse,
+        reason: '同一签名出现两次，大的那份也得有两次',
       );
     });
   });

@@ -500,7 +500,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     for (final String bookKey in candidates) {
       final String key = remoteAudiobookRevisionKeyForBook(bookKey);
       try {
-        final AudiobookContentState? local = await localAudiobookContent(
+        final LocalAudiobookContent? local = await localAudiobookContent(
           _db,
           key,
         );
@@ -513,8 +513,10 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           sourceId: sourceId,
           localRevision: local.revision,
           remoteRevision: remoteRevision,
-          localFingerprint: local.fingerprint,
+          localFingerprint: local.fingerprint?.fingerprint,
           remoteFingerprint: remote.contentFingerprint,
+          localAudioSignatures: local.fingerprint?.audioSignatures,
+          remoteAudioSignatures: remote.contentAudioSignatures,
         )) {
           case RemoteAudiobookUpdate.none:
             break;

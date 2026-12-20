@@ -248,12 +248,16 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   only the host changed → pull, both changed → conflict. Old hosts that send no revision
   are not judged. Standalone subtitle books stay manual (shelf flag), as before. The cloud
   channel still uploads an audiobook package only when the book folder has none.
-- The list also carries an optional `contentFingerprint`: a hash of the same files' sizes
-  only, so two devices holding the same content compute the same value (the revision
-  cannot be compared across devices). It is used only where the revisions cannot decide:
-  with no aligned pair (same fingerprint → record the pair, different → conflict), with a
-  pre-BUG-6282 record, and when both sides changed (same fingerprint → record the pair).
-  Known false "different": an AIFF book the receiver converted to FLAC.
+- The list also carries an optional `contentFingerprint` and `contentAudioSignatures`
+  (`packages/fushi_engine/lib/sync/audiobook_content_fingerprint.dart`). Each audio file's
+  signature hashes its cues (chapter, sentence index, duration, text); a file with no cues
+  falls back to its extension and byte size. The fingerprint adds the alignment, subtitle
+  and token file sizes. No paths, mtimes or audio container, so two devices holding the same
+  content compute the same value, and an AIFF book the receiver converted to FLAC still
+  matches. They are used only where the revisions cannot decide: with no aligned pair, with
+  a pre-BUG-6282 record, and when both sides changed. Same fingerprint → record the pair.
+  Different, and one side's signatures strictly contain the other's (chapters were added)
+  → take the larger copy (push or pull, nothing is lost). Otherwise → conflict.
 - A conflict is stored in the same record (`conflictRevision`, the host revision at the
   time). The sweep reports it once, and the shelf menu offers "Keep this device's
   version" next to "Download update". The first marks the record (`keepLocal`) and runs an

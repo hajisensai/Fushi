@@ -1248,12 +1248,17 @@ void main() {
             (RemoteAudiobookInfo r) => r.bookKey == 'HostAudioBook',
           );
       expect(hostInfo.contentFingerprint, isNotNull);
+      final LocalAudiobookContent? pulledContent = await localAudiobookContent(
+        localDb,
+        remoteAudiobookRevisionKeyForBook('HostAudioBook'),
+      );
       expect(
-        (await localAudiobookContent(
-          localDb,
-          remoteAudiobookRevisionKeyForBook('HostAudioBook'),
-        ))?.fingerprint,
+        pulledContent?.fingerprint?.fingerprint,
         hostInfo.contentFingerprint,
+      );
+      expect(
+        pulledContent?.fingerprint?.audioSignatures,
+        hostInfo.contentAudioSignatures,
       );
 
       File(p.join(work.path, 'host_audio.srt')).writeAsStringSync(
@@ -1416,13 +1421,17 @@ void main() {
       expect(second.audiobooksExported, 1, reason: '对齐之后只有本机改过 → 推');
     });
 
-    test('BUG-6282 早已分叉：两端都有、从没记过对齐点、内容不同 → 报冲突不传输；'
-        '书架选「保留本机这份」→ 推', () async {
+    test('BUG-6282 早已分叉、本机是加了章节的扩充：两端都有、从没记过对齐点 → '
+        '自动推本机这份，不问用户', () async {
       final FushiDatabase localDb = _memDb();
       addTearDown(localDb.close);
       final Directory root = Directory(p.join(work.path, 'diverged_root'))
         ..createSync(recursive: true);
-      // 升级前：本机推过 HostAudioBook 之后又补了章节，host 停在旧的一版。
+      // 升级前：本机推过 HostAudioBook（一章）之后又补了一章，host 停在旧的一版。
+      // host 那一章本机也有（同样的字节；没对齐过、没 cue，签名按字节数），本机多一章。
+      File(
+        p.join(root.path, 'mine01.mp3'),
+      ).writeAsStringSync('host audio bytes');
       await _seedLocalAudiobook(
         localDb,
         work,
@@ -1430,6 +1439,9 @@ void main() {
         root: root,
         tracks: const <String>['mine01.mp3', 'mine02.mp3'],
       );
+      File(
+        p.join(root.path, 'mine02.mp3'),
+      ).writeAsStringSync('a second, longer chapter');
       final InterconnectSyncBackend backend = await _buildClientBackend(
         base: serverBase,
         token: token,
@@ -1439,6 +1451,46 @@ void main() {
         db: localDb,
         backend: backend,
         tmp: Directory(p.join(work.path, 'tmp_diverged'))..createSync(),
+        syncAudioBookFiles: true,
+      );
+
+      final SyncRunReport first = await _runAudiobookFiles(orch);
+      expect(first.errors, isEmpty, reason: '${first.errors}');
+      expect(first.audiobooksExported, 1, reason: '本机是 host 那份的扩充 → 推，不丢内容');
+      final AudiobookRow? onHost = await hostDb.getAudiobookByBookKey(
+        'HostAudioBook',
+      );
+      expect(onHost!.audioPathsJson, hasLength(2), reason: 'host 上是本机那两章');
+
+      final SyncRunReport second = await _runAudiobookFiles(orch);
+      expect(second.errors, isEmpty, reason: '${second.errors}');
+      expect(second.audiobooksExported + second.audiobooksImported, 0);
+    });
+
+    test('BUG-6282 早已分叉、谁也不是谁的扩充：报冲突不传输；'
+        '书架选「保留本机这份」→ 推', () async {
+      final FushiDatabase localDb = _memDb();
+      addTearDown(localDb.close);
+      final Directory root = Directory(p.join(work.path, 'split_root'))
+        ..createSync(recursive: true);
+      // 一章对一章，但字幕不同：两份各改过，没有一份包含另一份。
+      final File srt = await _seedLocalAudiobook(
+        localDb,
+        work,
+        bookKey: 'HostAudioBook',
+        root: root,
+        tracks: const <String>['mine01.mp3'],
+      );
+      srt.writeAsStringSync('1\n00:00:00,000 --> 00:00:01,000\nmy own edit\n');
+      final InterconnectSyncBackend backend = await _buildClientBackend(
+        base: serverBase,
+        token: token,
+        db: localDb,
+      );
+      final SyncOrchestrator orch = _audioOrchestrator(
+        db: localDb,
+        backend: backend,
+        tmp: Directory(p.join(work.path, 'tmp_split'))..createSync(),
         syncAudioBookFiles: true,
       );
 
@@ -1473,7 +1525,12 @@ void main() {
       final AudiobookRow? onHost = await hostDb.getAudiobookByBookKey(
         'HostAudioBook',
       );
-      expect(onHost!.audioPathsJson, hasLength(2), reason: 'host 上是本机那两章');
+      expect(
+        File(
+          rootRegistry.localPathOrEmpty(onHost!.alignmentPath),
+        ).readAsStringSync(),
+        contains('my own edit'),
+      );
 
       final SyncRunReport third = await _runAudiobookFiles(orch);
       expect(third.errors, isEmpty, reason: '${third.errors}');

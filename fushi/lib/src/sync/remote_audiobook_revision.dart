@@ -20,6 +20,9 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_engine/sync/audiobook_content_fingerprint.dart'
+    show audiobookExtends;
+
 /// 偏好键（设备本地，`SyncRepository` 的设备本地键清单里登记）。
 const String kInterconnectAudiobookRevisionsPrefKey =
     'interconnect_audiobook_revisions';
@@ -236,7 +239,8 @@ enum RemoteAudiobookUpdate {
   /// 只有 host 改过：拉 host 那份覆盖本机。
   pull,
 
-  /// 两端都改过，或从没对齐过而内容不同：都不动，记下冲突，交用户在书架上选。
+  /// 两端都改过、或从没对齐过而内容不同，且谁也不是谁加了章节的扩充：都不动，记下
+  /// 冲突，交用户在书架上选。
   conflict,
 }
 
@@ -244,20 +248,22 @@ enum RemoteAudiobookUpdate {
 ///
 /// [stored]：这本书的记录；[sourceId]：当前对端（来源种类 + host 键）；
 /// [localRevision] / [remoteRevision]：本机 / host 此刻的内容版本（旧 host 不报 =
-/// null）；[localFingerprint] / [remoteFingerprint]：两端此刻的内容指纹（跨设备可比，
-/// 旧 host 不报 = null = 无从比较）。
+/// null）；[localFingerprint] / [remoteFingerprint] 与 [localAudioSignatures] /
+/// [remoteAudioSignatures]：两端此刻跨设备可比的内容指纹与逐文件签名
+/// （`audiobookContentFingerprint`；旧 host 不报 = null = 无从比较）。
 ///
 /// - 用户对 host 当前这一版选过「保留本机这份」：推。
 /// - 没有来自当前对端的对齐点（没记录、别的对端的、只记着冲突）：指纹相同或无从比较
-///   → adopt；指纹不同 → 两端早已分叉，冲突。
+///   → adopt；指纹不同 → 两端早已分叉，见下面的「分叉」。
 /// - 旧记录（只有下载时 host 的版本）：指纹相同 → adopt；指纹不同 → host 没变说明是
-///   本机改的，推，host 变了就是冲突；无从比较 → host 没变就补记（adopt），变了保持
+///   本机改的，推，host 变了就是分叉；无从比较 → host 没变就补记（adopt），变了保持
 ///   原样让书架继续提示「有更新」。
 /// - 完整记录：只有本机变 → 推；只有 host 变 → 拉；都变 → 指纹相同就 adopt（两端改成
-///   了同一份），否则冲突；都没变 → 不动（还挂着冲突的话 adopt，清掉它）。
+///   了同一份），否则分叉；都没变 → 不动（还挂着冲突的话 adopt，清掉它）。
+/// - 分叉：一端是另一端加了音频文件的扩充（[audiobookExtends]，例如制作台补做了章节）
+///   → 大的那份赢（本机大推，host 大拉）——另一端的每个文件它都有，不丢内容；否则冲突。
 ///
-/// 指纹只在「版本说不清」时用：只有一端变了时版本已经说清，指纹只由大小组成，同大小的
-/// 改动会被它看漏。
+/// 指纹只在「版本说不清」时用：只有一端变了时版本已经说清，指纹看漏的改动也照传。
 RemoteAudiobookUpdate decideRemoteAudiobookUpdate({
   required RemoteAudiobookRevisionRecord? stored,
   required String sourceId,
@@ -265,6 +271,8 @@ RemoteAudiobookUpdate decideRemoteAudiobookUpdate({
   required String? remoteRevision,
   String? localFingerprint,
   String? remoteFingerprint,
+  List<String>? localAudioSignatures,
+  List<String>? remoteAudioSignatures,
 }) {
   if (remoteRevision == null || remoteRevision.isEmpty) {
     return RemoteAudiobookUpdate.none;
@@ -281,21 +289,28 @@ RemoteAudiobookUpdate decideRemoteAudiobookUpdate({
           remoteFingerprint.isEmpty
       ? null
       : localFingerprint == remoteFingerprint;
+  RemoteAudiobookUpdate diverged() {
+    if (localAudioSignatures != null && remoteAudioSignatures != null) {
+      if (audiobookExtends(localAudioSignatures, remoteAudioSignatures)) {
+        return RemoteAudiobookUpdate.push;
+      }
+      if (audiobookExtends(remoteAudioSignatures, localAudioSignatures)) {
+        return RemoteAudiobookUpdate.pull;
+      }
+    }
+    return RemoteAudiobookUpdate.conflict;
+  }
+
   final String? alignedRemote = own?.revision;
   if (own == null || alignedRemote == null) {
-    return sameContent == false
-        ? RemoteAudiobookUpdate.conflict
-        : RemoteAudiobookUpdate.adopt;
+    return sameContent == false ? diverged() : RemoteAudiobookUpdate.adopt;
   }
   final bool remoteChanged = alignedRemote != remoteRevision;
   final String? alignedLocal = own.localRevision;
   if (alignedLocal == null) {
     return switch (sameContent) {
       true => RemoteAudiobookUpdate.adopt,
-      false =>
-        remoteChanged
-            ? RemoteAudiobookUpdate.conflict
-            : RemoteAudiobookUpdate.push,
+      false => remoteChanged ? diverged() : RemoteAudiobookUpdate.push,
       null =>
         remoteChanged
             ? RemoteAudiobookUpdate.none
@@ -310,9 +325,10 @@ RemoteAudiobookUpdate decideRemoteAudiobookUpdate({
           : RemoteAudiobookUpdate.adopt,
     (true, false) => RemoteAudiobookUpdate.push,
     (false, true) => RemoteAudiobookUpdate.pull,
-    (true, true) =>
-      sameContent == true
-          ? RemoteAudiobookUpdate.adopt
-          : RemoteAudiobookUpdate.conflict,
+    (true, true) => switch (sameContent) {
+      true => RemoteAudiobookUpdate.adopt,
+      false => diverged(),
+      null => RemoteAudiobookUpdate.conflict,
+    },
   };
 }
