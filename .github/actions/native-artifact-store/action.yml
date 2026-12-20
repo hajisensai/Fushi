@@ -41,7 +41,13 @@ inputs:
   path:
     description: restore = destination directory; save = file or directory to upload.
     required: true
+  require-desktop-push:
+    description: Require a completed successful develop push of release-desktop.yml
+    default: 'false'
 outputs:
+  desktop-push:
+    description: Verified desktop producer and complete payload for the develop channel
+    value: ${{ steps.restore.outputs.desktop-push }}
   hit:
     description: "'true' when restore found, verified and unpacked a trusted artifact."
     value: ${{ steps.restore.outputs.hit }}
@@ -63,6 +69,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         REPO: ${{ github.repository }}
         REPO_ID: ${{ github.repository_id }}
+        REQUIRE_DESKTOP_PUSH: ${{ inputs.require-desktop-push }}
         PR_HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
         PR_HEAD_REF: ${{ github.event_name == 'pull_request' && github.head_ref || '' }}
         STORE_NAME: ${{ inputs.name }}
@@ -97,6 +104,19 @@ runs:
           finish
         fi
 
+        # A release consumer cannot use a PR, tag, dispatch, failed job or
+        # unrelated workflow even when the artifact has the expected name.
+        if [ "$REQUIRE_DESKTOP_PUSH" = true ]; then
+          if [ "$GITHUB_EVENT_NAME" != push ] || [ "$GITHUB_REF" != refs/heads/develop ] ||
+              [ "$head_branch" != develop ] || [ "$head_repo_id" != "$REPO_ID" ] ||
+              ! producer="$(gh api "repos/$REPO/actions/runs/$src_run" \
+                --jq 'select(.event == "push" and .head_branch == "develop" and .head_repository.id == .repository.id and .conclusion == "success" and .status == "completed") | .repository.full_name + "/" + .path')" ||
+              [ "$producer" != "$REPO/.github/workflows/release-desktop.yml" ]; then
+            echo "::notice::No verified develop desktop producer; building from source"
+            finish
+          fi
+        fi
+
         work="$(to_posix "$RUNNER_TEMP")/native-store-restore/$STORE_NAME"
         rm -rf "$work"; mkdir -p "$work/x"
         if ! gh api "repos/$REPO/actions/artifacts/$pick/zip" > "$work/a.zip" \
@@ -109,9 +129,24 @@ runs:
           echo "::warning title=Native artifact store::artifact $pick (run $src_run) failed SHA256SUMS verification; building from source"
           rm -rf "$work"; finish
         fi
+        if [ "$REQUIRE_DESKTOP_PUSH" = true ]; then
+          # Recompute the producer's entire manifest, not just its listed
+          # entries. Reject unlisted files and links before copying anything.
+          # Windows sha256sum marks binary files with '*', macOS shasum
+          # uses a space. Normalize only this marker after the 64 hex digits.
+          if command -v sha256sum >/dev/null 2>&1; then sum=(sha256sum -b); else sum=(shasum -a 256 -b); fi
+          if ! find "$work/x/payload" ! -type d ! -type f -print > "$work/other" ||
+              [ -s "$work/other" ] ||
+              ! (cd "$work/x/payload" && find . -type f -print0 | LC_ALL=C sort -z | xargs -0 "${sum[@]}") > "$work/actual" ||
+              ! LC_ALL=C sed -E 's/^([0-9a-f]{64})  /\1 */' "$work/x/SHA256SUMS" > "$work/expected" ||
+              ! cmp -s "$work/actual" "$work/expected"; then
+            echo "::warning::Incomplete desktop manifest; building from source"
+            finish
+          fi
+        fi
         dest="$(to_posix "$STORE_PATH")"
         rm -rf "$dest"; mkdir -p "$dest"
-        cp -a "$work/x/payload/." "$dest/"
+        cp -a "$work/x/payload/." "$dest/" || finish
         # Exec bits recorded at save time (EXECUTABLES, see the stage step). Only plain
         # `./`-relative paths of files that are actually in the payload are honoured.
         if [ -f "$work/x/EXECUTABLES" ]; then
@@ -123,6 +158,9 @@ runs:
         fi
         rm -rf "$work"
         echo "Restored $STORE_NAME from artifact $pick (run https://github.com/$REPO/actions/runs/$src_run)."
+        if [ "$REQUIRE_DESKTOP_PUSH" = true ]; then
+          echo "desktop-push=true" >> "$GITHUB_OUTPUT"
+        fi
         hit=true
         finish
 
