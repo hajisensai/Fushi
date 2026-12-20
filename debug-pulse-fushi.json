@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T17:07:23Z",
+ "generatedAt": "2026-12-20T17:27:23Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "f19e9ea4e70a00b9b0ae21b7fe78f83b676079bb",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "f19e9ea4e70a00b9b0ae21b7fe78f83b676079bb",
    "unknown": false,
-   "publishedAt": "2026-12-20T17:07:06Z",
+   "publishedAt": "2026-12-20T17:27:04Z",
    "testflight": false,
    "baseSeq": 38332,
    "prs": [
@@ -25,16 +25,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471729"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471729"
+     "state": "ok"
     },
     "ios": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471729"
+     "state": "ok"
     }
    }
   },
@@ -93,61 +90,10 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 38304,
-   "version": "3.4.2",
-   "sha": "92b041546468d39ac9ebd6c69e4db3d77aacb1b2",
-   "unknown": false,
-   "publishedAt": "2026-12-20T10:22:43Z",
-   "testflight": true,
-   "baseSeq": 38242,
-   "prs": [
-    5430
-   ],
-   "direct": [
-    {
-     "sha": "b4e399dd962c72650c06821a8452e00dd1a4ba7e",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "0aef493969ad4c8fed828f3bf1716ad00a3f89e9",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    },
-    {
-     "sha": "bf2808a8bdf6dd748ecbf37a62adde3d40a38a5b",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 2a290b77b [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50607719737"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
   }
  ],
  "pending": null,
  "prs": {
-  "5430": {
-   "number": 5430,
-   "title": "integ: 集成 18 项 CI 调度、构建缓存及测试优化",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-20T09:29:16Z",
-   "additions": 4837,
-   "deletions": 590,
-   "labels": []
-  },
   "5436": {
    "number": 5436,
    "title": "integ: 集成 Windows 格式检查、发布并行、测试清理与空闲协助优化",
