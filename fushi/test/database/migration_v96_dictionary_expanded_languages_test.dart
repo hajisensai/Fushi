@@ -5,6 +5,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite3;
 
 import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+import '../sync/temp_dir_cleanup.dart';
 
 /// v96（BUG-2158 词典折叠三态）：`dictionary_metadata` 加 `expanded_languages_json`。
 ///
@@ -24,11 +25,7 @@ void main() {
     dbPath = '${tempDir.path}${Platform.pathSeparator}v95-source.db';
   });
 
-  tearDown(() {
-    if (tempDir.existsSync()) {
-      tempDir.deleteSync(recursive: true);
-    }
-  });
+  tearDown(() => cleanupTempDir(tempDir));
 
   bool hasColumn(sqlite3.Database db, String table, String column) {
     final sqlite3.ResultSet rows = db.select('PRAGMA table_info($table)');

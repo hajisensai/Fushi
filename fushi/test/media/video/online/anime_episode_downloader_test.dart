@@ -15,6 +15,8 @@ import 'package:fushi/src/utils/net/hls_relay_normalizer.dart'
 import 'package:path/path.dart' as p;
 import 'package:fushi_compute/fushi_compute.dart';
 
+import '../../../sync/temp_dir_cleanup.dart';
+
 /// 浏览阶段 2b：在线视频源一集的整片下载（直链 / HLS 分片 + AES-128 + 图片伪装
 /// 前缀 + 断点续传 + 取消）。HLS 与直链都打本机回环 HttpServer，ffmpeg 转封装注入假件。
 void main() {
@@ -222,7 +224,7 @@ void main() {
 
     tearDown(() async {
       await server.close();
-      if (await tmp.exists()) await tmp.delete(recursive: true);
+      await cleanupTempDir(tmp);
     });
 
     HttpClient plainClient() => HttpClient()..findProxy = (_) => 'DIRECT';

@@ -17,6 +17,8 @@ import 'package:fushi_engine/ocr/manga_ocr_volume_runner.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
 import 'package:path/path.dart' as p;
 
+import '../../sync/temp_dir_cleanup.dart';
+
 /// 「识别本章」对已有结果的章 = 重新识别（`onlyMissing=false`）。整卷编排只有一份
 /// （[MangaOcrVolume]），重新识别的语义对所有逐页引擎相同：先清掉本引擎签名的逐页
 /// 缓存再跑。以前系统 OCR 不清（只在 runner 里不读缓存），重新识别中途取消后重开书，
@@ -79,9 +81,7 @@ void main() {
     pages = enumerateMangaPages(tmp);
   });
 
-  tearDown(() async {
-    if (await tmp.exists()) await tmp.delete(recursive: true);
-  });
+  tearDown(() => cleanupTempDir(tmp));
 
   for (final MangaOcrEngineId engine in <MangaOcrEngineId>[
     MangaOcrEngineId.googleLens,
