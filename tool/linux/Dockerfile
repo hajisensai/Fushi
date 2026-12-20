@@ -61,10 +61,6 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL -o /tmp/protoc.zip \
     && echo "${PROTOC_SHA256}  /tmp/protoc.zip" | sha256sum -c - \
     && unzip -q /tmp/protoc.zip -d /opt/protoc && rm /tmp/protoc.zip
 
-# vcpkg for the static libtorrent bridge; build_linux_so.sh fetches its pinned baseline.
-RUN git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" \
-    && "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
-
 COPY fushi/.fvmrc /pins/.fvmrc
 RUN FLUTTER_VERSION="$(python3 -c 'import json; print(json.load(open("/pins/.fvmrc"))["flutter"])')" \
     && git config --global --add safe.directory '*' \
@@ -73,5 +69,17 @@ RUN FLUTTER_VERSION="$(python3 -c 'import json; print(json.load(open("/pins/.fvm
     && dart --disable-analytics \
     && flutter precache --linux \
     && flutter --version
+
+# Keep the full history for build_linux_so.sh's manifest-baseline check.
+# Bootstrap only the pinned revision. The actual HEAD also keys the
+# torrent cache. A new upstream port must not evict an unchanged bridge.
+COPY tool/linux/vcpkg.commit /pins/vcpkg.commit
+RUN pin="$(cat /pins/vcpkg.commit)" \
+    && test "${#pin}" -eq 40 \
+    && printf '%s\n' "$pin" | grep -Ex '[0-9a-f]{40}' \
+    && git clone --no-checkout https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" \
+    && git -C "$VCPKG_ROOT" checkout --detach "$pin" \
+    && test "$(git -C "$VCPKG_ROOT" rev-parse HEAD)" = "$pin" \
+    && "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 
 WORKDIR /src
