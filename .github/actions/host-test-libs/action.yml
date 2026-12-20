@@ -56,6 +56,12 @@ inputs:
       of the same run on the same platform) into the checkout. Empty = build here.
     required: false
     default: ''
+  build-part:
+    description: Linux artifact producer only (all, audit-cpp, rust)
+    default: 'all'
+  fetch-parts:
+    description: Download both halves of a partitioned Linux artifact
+    default: 'false'
   rust-cache:
     description: >-
       'true' = keep the crates' cargo target directories in the Actions cache (Swatinem/rust-cache).
@@ -67,6 +73,9 @@ inputs:
     description: On a cache miss leave compilation to the shared producer job.
     default: 'false'
 outputs:
+  can-split:
+    description: Two nonempty groups supported by this revision
+    value: ${{ steps.plan.outputs.can_split }}
   restored-artifact:
     description: A complete exact hit was verified and uploaded for downstream tests.
     value: ${{ steps.restored.outputs.ready == 'true' && steps.upload.outcome == 'success' && steps.verify.outcome == 'success' && 'true' || 'false' }}
@@ -82,6 +91,9 @@ runs:
       env:
         FUSHI_CI_EFFECT: none
         SERVER: ${{ inputs.server }}
+        PART: ${{ inputs.build-part }}
+        PROBE: ${{ inputs.restore-only }}
+        FETCH_PARTS: ${{ inputs.fetch-parts }}
         UPLOAD_ARTIFACT: ${{ inputs.upload-artifact }}
         FROM_ARTIFACT: ${{ inputs.from-artifact }}
       run: |
@@ -98,6 +110,17 @@ runs:
           Windows) platform=windows ;;
           *) echo "::error title=Unsupported runner::$RUNNER_OS"; exit 1 ;;
         esac
+        if [ "$PART" != all ] && { [ "$platform" != linux ] || [ "$SERVER" = true ] || [ -z "$UPLOAD_ARTIFACT" ] || [ "$PROBE" = true ]; }; then
+          echo "::error::Host partitions require a full Linux producer"
+          exit 1
+        fi
+        if [ "$FETCH_PARTS" = true ] && { [ -z "$FROM_ARTIFACT" ] || [ "$SERVER" = true ] || [ "$platform" != linux ]; }; then
+          echo "::error::Host partition downloads require a full Linux consumer"
+          exit 1
+        fi
+        if [ "$PROBE" = true ] || [ "$PART" != all ]; then
+          "$py" .github/actions/host-test-libs/cache_manifest.py partition "$platform" "$PART" >> "$GITHUB_OUTPUT"
+        fi
         server_flag=
         if [ "$SERVER" = true ]; then server_flag=--server; fi
         # shellcheck disable=SC2086 # an empty flag must vanish
@@ -115,6 +138,9 @@ runs:
           echo "platform=$platform"
           echo "server_flag=$server_flag"
           echo "cpp=${cpp_libs% }"
+          # The first Rust workspace's target is already part of rust-cache.
+          # Its intermediates can serve the whole serial build within this job.
+          echo "cargo_root=${rust_libs%%$'\n'*}"
           # cargo workspaces only: a CMake library has no target/ directory to cache.
           echo "workspaces<<__HOST_TEST_LIBS__"
           [ -z "$rust_libs" ] || sed 's|.*|native/& -> target|' <<< "$rust_libs"
@@ -160,7 +186,7 @@ runs:
       with:
         targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
     - name: Install the C++ toolchain (non-Rust host test libraries, Linux)
-      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.restored.outputs.ready != 'true' && steps.restored.outputs.cpp_ready != 'true' && steps.plan.outputs.cpp != '' && runner.os == 'Linux' }}
+      if: ${{ success() && inputs.from-artifact == '' && inputs.restore-only != 'true' && steps.restored.outputs.ready != 'true' && steps.restored.outputs.cpp_ready != 'true' && inputs.build-part != 'rust' && steps.plan.outputs.cpp != '' && runner.os == 'Linux' }}
       env:
         FUSHI_CI_EFFECT: none
       shell: bash
@@ -186,7 +212,9 @@ runs:
         PLATFORM: ${{ steps.plan.outputs.platform }}
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
         RESTORED: ${{ steps.restored.outputs.ready }}
+        SELECTED: ${{ steps.plan.outputs.selected }}
         VERIFIED_CRATES: ${{ steps.restored.outputs.crates }}
+        CARGO_ROOT: ${{ steps.plan.outputs.cargo_root }}
         # Step env, not GITHUB_ENV: an exported RUSTUP_TOOLCHAIN would override other crates'
         # rust-toolchain.toml in later steps of the same job.
         RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.toolchain }}
@@ -200,8 +228,16 @@ runs:
         set -euo pipefail
         # shellcheck disable=SC2086
         libs="$("$PY" tool/native_crates.py host-test-libs "$PLATFORM" $SERVER_FLAG)"
+        # This step only: Cargo fingerprints the compatible dependencies.
+        # Every library still writes to its own target and prebuilt paths,
+        # including the separately checked audit variant. Never set
+        # CARGO_TARGET_DIR or pass a build directory to a later job.
+        if [ -n "$CARGO_ROOT" ]; then
+          export CARGO_BUILD_BUILD_DIR="$GITHUB_WORKSPACE/native/$CARGO_ROOT/target"
+        fi
         # fd 3: cargo / powershell must not swallow the list from stdin.
         while IFS=$'\t' read -r crate script plain loaded <&3; do
+          if [ -n "$SELECTED" ] && [[ " $SELECTED " != *" $crate "* ]]; then continue; fi
           # NAME=VALUE per line (no whitespace in values); empty when the crate has no test build settings.
           build_env="$("$PY" tool/native_crates.py build-env "$crate" --with-id-audit-variant)"
           if [ "$RESTORED" = true ] || [[ " $VERIFIED_CRATES " == *" $crate "* ]]; then
@@ -248,6 +284,7 @@ runs:
         FUSHI_CI_EFFECT: none
         CACHE_KEY: ${{ steps.plan.outputs.cache_key }}
         CACHE_HIT: ${{ steps.cached.outputs.cache-hit }}
+        SELECTED_FILES: ${{ steps.plan.outputs.files }}
         PY: ${{ steps.plan.outputs.py }}
         PLATFORM: ${{ steps.plan.outputs.platform }}
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
@@ -260,6 +297,7 @@ runs:
         # shellcheck disable=SC2086
         "$PY" tool/native_crates.py host-test-libs "$PLATFORM" $SERVER_FLAG | cut -f3,4 | tr '\t' '\n' | sort -u |
           while IFS= read -r rel; do
+            if [ -n "$SELECTED_FILES" ] && [[ " $SELECTED_FILES " != *" $rel "* ]]; then continue; fi
             mkdir -p "$stage/$(dirname "$rel")"
             cp "$rel" "$stage/$rel"
           done
@@ -273,10 +311,19 @@ runs:
         FUSHI_CI_EFFECT: none
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
-        name: ${{ inputs.upload-artifact }}
+        name: ${{ inputs.build-part == 'audit-cpp' && format('{0}-audit-cpp', inputs.upload-artifact) || inputs.upload-artifact }}
         path: ${{ runner.temp }}/host-test-libs-upload
         if-no-files-found: error
         retention-days: 3
+    - name: Fetch the paired and C++ host libraries
+      id: paired
+      if: ${{ success() && inputs.fetch-parts == 'true' && inputs.from-artifact != '' }}
+      env:
+        FUSHI_CI_EFFECT: none
+      uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+      with:
+        name: ${{ inputs.from-artifact }}-audit-cpp
+        path: ${{ github.workspace }}
     - name: Fetch the host test libraries
       id: fetch
       if: ${{ success() && inputs.from-artifact != '' }}
@@ -296,21 +343,28 @@ runs:
         PY: ${{ steps.plan.outputs.py }}
         PLATFORM: ${{ steps.plan.outputs.platform }}
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
+        PART: ${{ inputs.build-part }}
+        SELECTED_FILES: ${{ steps.plan.outputs.files }}
       run: |
         set -euo pipefail
-        # shellcheck disable=SC2086
-        "$PY" .github/actions/host-test-libs/verify_abi.py "$PLATFORM" $SERVER_FLAG
+        if [ "$PART" != all ]; then
+          "$PY" .github/actions/host-test-libs/cache_manifest.py verify-part "$PLATFORM" "$PART"
+        else
+          # shellcheck disable=SC2086
+          "$PY" .github/actions/host-test-libs/verify_abi.py "$PLATFORM" $SERVER_FLAG
+        fi
         # shellcheck disable=SC2086
         checks="$("$PY" tool/native_crates.py host-test-checks "$PLATFORM" $SERVER_FLAG)"
         # <verify script>\t<library>\tabsent|present; empty when no listed crate has test build settings.
         while IFS=$'\t' read -r verify lib want <&3; do
           [ -n "$verify" ] || continue
+          if [ -n "$SELECTED_FILES" ] && [[ " $SELECTED_FILES " != *" $lib "* ]]; then continue; fi
           bash "$verify" "$lib" "$want"
         done 3<<< "$checks"
     # Fails when a library is missing (a producer that built a different set, a wrong artifact):
     # the tests must not start and then report the library as unavailable suite by suite.
     - name: Point the tests at the libraries
-      if: ${{ !cancelled() && steps.verify.outcome == 'success' }}
+      if: ${{ !cancelled() && steps.verify.outcome == 'success' && inputs.build-part == 'all' }}
       shell: bash
       env:
         PY: ${{ steps.plan.outputs.py }}
@@ -322,7 +376,7 @@ runs:
         env_lines="$("$PY" tool/native_crates.py host-test-env "$PLATFORM" $SERVER_FLAG --root "$GITHUB_WORKSPACE")"
         printf '%s\n' "$env_lines" | tee -a "$GITHUB_ENV"
     - name: Record verified host library pairs for the develop cache
-      if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.server != 'true' && steps.stage.outputs.cache_key != '' && steps.verify.outcome == 'success' }}
+      if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && inputs.server != 'true' && inputs.build-part == 'all' && steps.stage.outputs.cache_key != '' && steps.verify.outcome == 'success' }}
       shell: bash
       env:
         FUSHI_CI_EFFECT: none

@@ -1638,6 +1638,28 @@ class HostStaleTest(FixtureTest):
         )
         self.assertEqual(written["mtimeUtcTicks"], int(ticks.stdout.decode().strip()))
 
+    def test_stamp_cli_is_standalone_and_preserves_utf8_and_failures(self) -> None:
+        # The installer uses -S. No registry, Git checkout or other project module is needed.
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            script = root / "native_crates.py"
+            shutil.copyfile(TOOL, script)
+            lib = root / "音 声.dll"
+            lib.write_bytes(b"library")
+
+            def stamp(*args: str) -> subprocess.CompletedProcess:
+                return run([sys.executable, "-S", str(script), *args], root, check=False)
+
+            self.assertEqual(stamp("stamp-write", str(lib), "tree").returncode, 0)
+            self.assertEqual(stamp("stamp-json", str(lib)).stdout, (str(lib) + ".source\n").encode())
+            self.assertEqual(stamp("stamp-check", "tree", str(lib)).stdout, (str(lib) + "\n").encode())
+            lib.write_bytes(b"changed size")
+            self.assertEqual(stamp("stamp-check", "tree", str(lib)).returncode, 1)
+            for command in ("stamp-json", "stamp-write", "stamp-check"):
+                bad = stamp(command)
+                self.assertEqual(bad.returncode, 1)
+                self.assertTrue(bad.stderr.startswith(f"error: usage: {command} ".encode()), bad.stderr)
+
     def test_stamp_format_is_the_one_native_libs_ps1_has_always_written(self) -> None:
         lib = self.tmp / "x.dll"
         lib.write_bytes(b"x" * 10)

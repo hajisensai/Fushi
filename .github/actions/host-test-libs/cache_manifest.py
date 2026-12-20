@@ -94,7 +94,36 @@ def ready_languages(entries, matched):
     return sorted({entry["language"] for entry in entries.values()} - missing)
 
 
+def partition(crates, platform, part):
+    """Use the registry's audit flag and language, never individual crate names."""
+    groups = {"audit-cpp": [], "rust": []}
+    for crate, plain, loaded in registry.host_test_libs(crates, platform, server=False):
+        group = "rust" if crate.language == "rust" and plain == loaded else "audit-cpp"
+        groups[group].append((crate.name, plain, loaded))
+    if part == "all":
+        return all(groups.values()), []
+    if part not in groups or not all(groups.values()):
+        raise ValueError(f"invalid or empty host library partition: {part}")
+    return True, groups[part]
+
+
 def main(mode, *args):
+    if mode == "verify-part":
+        from verify_abi import verify_host_test_abis
+        platform, part = args
+        crates = registry.load(ROOT)
+        _, selected = partition(crates, platform, part)
+        if not selected:
+            raise ValueError("verification requires a nonempty producer partition")
+        names = {name for name, _, _ in selected}
+        verify_host_test_abis(ROOT, [c for c in crates if c.name in names], platform, server=False)
+        return
+    if mode == "partition":
+        can_split, selected = partition(registry.load(ROOT), *args)
+        print(f"can_split={str(can_split).lower()}")
+        print("selected=" + " ".join(name for name, _, _ in selected))
+        print("files=" + " ".join(dict.fromkeys(path for _, p, q in selected for path in (p, q))))
+        return
     temp = Path(os.environ["RUNNER_TEMP"])
     directory = temp / "host-test-libs-upload"
     spec = temp / "host-test-libs-plan.json"
