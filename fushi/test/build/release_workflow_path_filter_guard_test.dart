@@ -225,6 +225,52 @@ void main() {
   // 收窄成逐个列出的真实依赖（改 tool/bug.dart 或别的 workflow 不再在 develop 上跑一整轮
   // 发布）。收窄的反面风险是「新加了一个被调用的脚本、忘了进清单」——改它不再出包，
   // 与「没人推代码」同形。所以这里按 workflow 正文里**实际调用**的脚本 / action 反向对账。
+  test(
+    'desktop push skips only local orchestration and app tests, not mixed releases',
+    () {
+      final desktop = pushPaths['release-desktop.yml']!
+          .map((e) => e.value)
+          .toList();
+      final android = pushPaths['release.yml']!.map((e) => e.value).toList();
+      const localOnly = [
+        'fushi/test/pages/media_test.dart',
+        'fushi/test/test_helpers.dart',
+        'fushi/tool/sched/sched_generation.json',
+        'fushi/tool/sched/sched_policy.dart',
+        'fushi/tool/sched.dart',
+        'fushi/tool/dist_test.dart',
+        'fushi/tool/local_gate.dart',
+        'fushi/tool/test_flow/hosted_queue.dart',
+      ];
+      bool publishes(Iterable<String> paths) =>
+          paths.any((path) => _pathsFilterMatches(desktop, path));
+      expect(publishes([...localOnly, 'docs/agent/heavy-lease.md']), isFalse);
+      for (final path in localOnly) {
+        expect(_pathsFilterMatches(android, path), isTrue, reason: path);
+      }
+      for (final input in const [
+        'fushi/lib/main.dart',
+        'fushi/pubspec.yaml',
+        'fushi/tool/patched_pub.dart',
+        'fushi/tool/gen_i18n.dart',
+        'fushi/tool/apple/widgets_target.rb',
+        'fushi/tool/test_flow/sha256_hex.dart',
+        'fushi/linux/CMakeLists.txt',
+        'fushi/windows/runner/main.cpp',
+        'fushi/ios/Runner/Info.plist',
+        'fushi/macos/Runner/Info.plist',
+        'packages/fushi_core/lib/fushi_core.dart',
+        'native/crates.json',
+        'tool/linux/build_bundle.sh',
+        '.github/workflows/_build-linux.yml',
+        '.github/workflows/release-desktop.yml',
+      ]) {
+        expect(publishes([input]), isTrue, reason: input);
+        expect(publishes([...localOnly, input]), isTrue, reason: input);
+      }
+    },
+  );
+
   group('发布 workflow 的 push 路径逐个覆盖实际依赖', () {
     for (final String name in releaseWorkflows) {
       test('$name：调用到的 tool/ 脚本与本地 action 都被 push 路径覆盖', () {
