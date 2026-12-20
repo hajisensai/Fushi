@@ -152,6 +152,72 @@ void main() {
     );
   });
 
+  test('Linux release only reclaims SDKs when a phase needs space', () {
+    final steps = workflowDirectSteps('release-desktop.yml', 'linux');
+    for (final entry in const {
+      'Build Linux image': 'image',
+      'Build Linux bundle': 'bundle',
+      'Build Flatpak': 'flatpak',
+    }.entries) {
+      final step = steps.singleWhere((s) => s['name'] == entry.key);
+      expect(
+        step['env']['FUSHI_RUNNER_ENVIRONMENT'],
+        r'${{ runner.environment }}',
+      );
+      final run = step['run'] as String;
+      final check = run.indexOf(
+        'bash tool/linux/ci_disk_space.sh ${entry.value}',
+      );
+      expect(check, greaterThanOrEqualTo(0));
+      expect(
+        check,
+        lessThan(
+          run.indexOf(
+            entry.value == 'image'
+                ? 'bash tool/linux/build_image.sh'
+                : 'docker ',
+          ),
+        ),
+      );
+    }
+    // The test shell never runs sudo. Simulate the runner's filesystem
+    // and assert each decision, including a failed df and a partial hit.
+    final result = Process.runSync(resolveBash(), <String>[
+      '-c',
+      r'''
+set -euo pipefail
+sudo() { echo reclaimed; }
+df() {
+  if [[ "$1" == -h ]]; then return 0; fi
+  if [[ "$free" == unknown ]]; then return 1; fi
+  printf 'header\nroot 0 0 %s 0 /\n' "$(( free * 1024 * 1024 ))"
+}
+verify() {
+  local free=$1 phase=$2 expected=$3 text
+  text="$(source tool/linux/ci_disk_space.sh "$phase")"
+  if [[ "$text" == *reclaimed* ]]; then actual=yes; else actual=no; fi
+  [[ "$actual" == "$expected" ]] || { echo "$text"; exit 1; }
+}
+GITHUB_ACTIONS=true RUNNER_OS=Linux FUSHI_RUNNER_ENVIRONMENT=self-hosted
+verify 1 image no
+FUSHI_RUNNER_ENVIRONMENT=github-hosted
+verify 64 image no
+verify 63 image yes
+verify unknown image yes
+verify 32 flatpak no
+verify 31 flatpak yes
+FUSHI_LINUX_CACHE=true FUSHI_LINUX_RUST_HIT=true FUSHI_LINUX_TORRENT_HIT=true FUSHI_LINUX_ANKI_HIT=false
+verify 48 bundle yes
+FUSHI_LINUX_ANKI_HIT=true
+verify 48 bundle no
+verify 39 bundle yes
+echo ok
+''',
+    ], workingDirectory: '..');
+    expect(result.exitCode, 0, reason: '${result.stdout} ${result.stderr}');
+    expect(result.stdout.toString().trim(), 'ok');
+  });
+
   test(
     'Linux CI and local Docker builds send only the Dockerfile and its pins',
     () {
