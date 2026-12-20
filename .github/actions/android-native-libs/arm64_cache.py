@@ -71,7 +71,10 @@ def restore(root, cache, entries):
 def stage(root, cache, entries):
     # A prefix hit may contain obsolete outputs. Never carry them into a new key.
     if cache.exists():
-        cache.rename(cache.with_name(cache.name + "-previous"))
+        previous = cache.with_name(cache.name + "-previous")
+        if previous.exists():
+            shutil.rmtree(previous)
+        cache.rename(previous)
     cache.mkdir()
     for path, key in entries.items():
         source = root / path

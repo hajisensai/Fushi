@@ -2561,10 +2561,13 @@ Future<GateVerdict> _runUnits({
             '--jq',
             '.head.sha',
           ]);
-          if (o.assistHosted && value?.trim() != sha) {
+          final String? trimmed = value?.trim();
+          final bool validSha =
+              trimmed != null && RegExp(r'^[0-9a-f]{40}$').hasMatch(trimmed);
+          if (o.assistHosted && !validSha) {
             throw StateError('cannot confirm current PR head for assistance');
           }
-          return value?.trim();
+          return trimmed;
         });
   // The final verdict already accepts a single complete partition for
   // this SHA. No need to fetch its (possibly expired) timing artifact,

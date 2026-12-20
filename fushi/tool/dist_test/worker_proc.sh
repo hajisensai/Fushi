@@ -950,13 +950,26 @@ wp_sweep_dead() {
 # Windows: its programs are not in this ps, and the job of wp_spawn ends
 # them with the work.
 wp_end_users_of() {
-  local users
+  local users dir real
   wp_windows && return 0
+  dir="${1%/}/"
+  real=$(cd "$1" 2> /dev/null && pwd -P || true)
+  [ -n "$real" ] && real="${real%/}/"
+  [ "$real" = "$dir" ] && real=
   # The directory goes to awk in its environment, not its arguments: awk's
   # own command line is in the list too. -ww: macOS cuts args at 80 columns.
+  # Check both the path as passed and its canonical physical path (macOS
+  # /var -> /private/var, /tmp -> /private/tmp) without rewriting $0.
   users=$(ps -ww -A -o pid= -o args= 2> /dev/null |
-    WP_USERS_OF="$1/" awk '{ p = $1; $1 = "" }
-      index($0, ENVIRON["WP_USERS_OF"]) { print p }')
+    WP_USERS_OF="$dir" WP_USERS_REAL="$real" WP_SELF="$$" awk '
+      {
+        p = $1
+        sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "")
+      }
+      p != ENVIRON["WP_SELF"] && (
+        index($0, ENVIRON["WP_USERS_OF"]) ||
+        (ENVIRON["WP_USERS_REAL"] != "" && index($0, ENVIRON["WP_USERS_REAL"]))
+      ) { print p }')
   [ -n "$users" ] || return 0
   # shellcheck disable=SC2086 # one line of pids
   wp_report "dist worker: ending what a gone work left running in $1: pid $(echo $users)"

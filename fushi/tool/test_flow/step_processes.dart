@@ -372,6 +372,11 @@ Duration? linuxGroupCpuTime(Directory proc, Set<int> groups, int hz) {
       } on PathNotFoundException {
         // A concurrent exit. A lost leader still fails the check below.
         continue;
+      } on FileSystemException catch (e) {
+        // Linux returns ESRCH (3) when a process exits between open() and
+        // read() on /proc/<pid>/stat.
+        if (e.osError?.errorCode == 3) continue;
+        rethrow;
       }
       // comm (field 2) can include spaces, newlines and closing parentheses.
       final int end = stat.lastIndexOf(') ');
