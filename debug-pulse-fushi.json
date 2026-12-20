@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T12:38:28Z",
+ "generatedAt": "2026-12-20T15:17:32Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "03a8f398810dd9519b4b21ce03012df38745bb91",
-  "seq": 38313
+  "sha": "75203300fb553bae41a44fe0259430aec18e2ff3",
+  "seq": 38332
  },
  "builds": [
   {
@@ -105,7 +105,33 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "75203300fb553bae41a44fe0259430aec18e2ff3",
+  "headSeq": 38332,
+  "prs": [
+   5445
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640869"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640843"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640843"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640843"
+   }
+  }
+ },
  "prs": {
   "5390": {
    "number": 5390,
@@ -132,6 +158,15 @@
    "mergedAt": "2026-12-20T11:40:23Z",
    "additions": 233,
    "deletions": 43,
+   "labels": []
+  },
+  "5445": {
+   "number": 5445,
+   "title": "integ: 7 项 CI 优化，桌面发布缓存、依赖下载和空闲调度",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-20T15:16:26Z",
+   "additions": 1135,
+   "deletions": 112,
    "labels": []
   }
  }
