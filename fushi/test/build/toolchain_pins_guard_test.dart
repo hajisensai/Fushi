@@ -219,6 +219,56 @@ echo ok
   });
 
   test(
+    'Linux bootstraps the pinned vcpkg revision even when upstream advances',
+    () async {
+      final pin = File('../tool/linux/vcpkg.commit').readAsStringSync().trim();
+      expect(pin, matches(RegExp(r'^[0-9a-f]{40}$')));
+      final dockerfile = File(
+        '../tool/linux/Dockerfile',
+      ).readAsStringSync().replaceAll('\r\n', '\n');
+      const copy = 'COPY tool/linux/vcpkg.commit /pins/vcpkg.commit';
+      expect(dockerfile, contains(copy));
+      final run = dockerfile.split(copy).last.trimLeft().split('\n\n').first;
+      expect(run, startsWith('RUN '));
+      // Replay the Docker layer with a local two-commit repository. Only the
+      // older revision has a working bootstrap. No GitHub access is required.
+      final tmp = Directory.systemTemp.createTempSync('vcpkg_pin_');
+      addTearDown(() => tmp.delete(recursive: true));
+      final command = run
+          .substring(4)
+          .replaceAll('/pins/vcpkg.commit', 'pin')
+          .replaceAll('https://github.com/microsoft/vcpkg.git', 'upstream');
+      final result = await Process.run(resolveBash(), <String>[
+        '-c',
+        r'''
+set -eu
+export GIT_ALLOW_PROTOCOL=file
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid
+export GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+git init -q upstream
+printf '#!/bin/sh\necho pinned > ran\n' > upstream/bootstrap-vcpkg.sh
+git -C upstream add --chmod=+x bootstrap-vcpkg.sh
+git -C upstream -c commit.gpgsign=false commit -qm pin
+git -C upstream rev-parse HEAD > pin
+echo 'exit 1' >> upstream/bootstrap-vcpkg.sh
+git -C upstream add --chmod=+x bootstrap-vcpkg.sh
+git -C upstream -c commit.gpgsign=false commit -qm advance
+VCPKG_ROOT=checkout
+''' +
+            command +
+            r'''
+test "$(cat ran)" = pinned
+test "$(git -C checkout rev-parse HEAD)" = "$(cat pin)"
+test "$(git -C checkout rev-parse HEAD)" != "$(git -C upstream rev-parse HEAD)"
+echo verified
+''',
+      ], workingDirectory: tmp.path);
+      expect(result.exitCode, 0, reason: '${result.stdout} ${result.stderr}');
+      expect(result.stdout.toString(), contains('verified'));
+    },
+  );
+
+  test(
     'Linux CI and local Docker builds send only the Dockerfile and its pins',
     () {
       final String run = workflowDirectSteps(
@@ -246,6 +296,7 @@ source tool/linux/build_image.sh test-tag
         (result.stdout as String).trim().split(RegExp(r'\r?\n')),
         unorderedEquals(<String>[
           'tool/linux/Dockerfile',
+          'tool/linux/vcpkg.commit',
           'rust-toolchain.toml',
           'native/fushi_anki_sync/rust-toolchain.toml',
           'fushi/.fvmrc',
