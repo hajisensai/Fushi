@@ -175,6 +175,7 @@ jobs:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/native-artifact-store
         with:
+          require-desktop-push: ${{ inputs.mode == 'release' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
           mode: restore
           name: ${{ steps.native_store.outputs.packaged }}
           path: ${{ runner.temp }}/desktop-plain
@@ -190,6 +191,7 @@ jobs:
           mode: ${{ inputs.mode }}
           p2p-hit: ${{ steps.p2p_store.outputs.hit }}
           packaged-hit: ${{ steps.packaged_store.outputs.hit }}
+          desktop-push: ${{ steps.packaged_store.outputs.desktop-push }}
 
       # Only a trusted release build produces this entry. PR smoke
       # compiler overrides must never populate the release namespace.
