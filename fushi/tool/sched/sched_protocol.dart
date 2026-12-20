@@ -475,7 +475,10 @@ const int kSchedProtocol = 1;
 ///
 /// 54: isolate heavy probes only in their own batch, leaving ordinary
 /// work bounded by its own memory and time budget. Wire unchanged.
-const int kSchedGeneration = 54;
+///
+/// 55: dedicatedMemory per remote worker, consistent OS reserve when
+/// placing jobs and admitting them on the worker. No wire field changes.
+const int kSchedGeneration = 55;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

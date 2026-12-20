@@ -601,6 +601,9 @@ class SshSchedRemote implements SchedRemote {
   HeavyBudgetShare get memBudgetShare => config.memBudgetShare;
 
   @override
+  bool get dedicatedMemory => config.dedicatedMemory;
+
+  @override
   int? get concurrency => config.concurrency;
 
   @override

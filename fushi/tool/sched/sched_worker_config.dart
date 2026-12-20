@@ -453,6 +453,7 @@ class DistWorkerConfig {
     this.nativePeer,
     this.slotIndex = 1,
     this.memBudgetShare = kHeavyBudgetShare,
+    this.dedicatedMemory = false,
     this.standby = false,
   });
 
@@ -469,6 +470,10 @@ class DistWorkerConfig {
   /// Not on a `kind: local` entry: this machine's budget is
   /// FUSHI_HEAVY_BUDGET_MB.
   final HeavyBudgetShare memBudgetShare;
+
+  /// Explicitly opt a dedicated worker into a smaller OS reserve. Never
+  /// infer this from the host name or an existing budget share.
+  final bool dedicatedMemory;
 
   /// A remote its owner keeps in reserve (workers.local.json `standby`):
   /// its time is priced above a regular remote's and below this machine's
@@ -551,6 +556,7 @@ class DistWorkerConfig {
     nativePeer: workdir,
     slotIndex: index,
     memBudgetShare: memBudgetShare,
+    dedicatedMemory: dedicatedMemory,
     standby: standby,
   );
 
@@ -691,6 +697,13 @@ class DistWorkerConfig {
     if (concurrency != null && (concurrency is! int || concurrency < 1)) {
       throw DistConfigError('worker $name: concurrency must be >= 1');
     }
+    final Object? dedicated = json['dedicatedMemory'];
+    if (json.containsKey('dedicatedMemory') &&
+        (dedicated is! bool || kind == DistWorkerKind.local)) {
+      throw DistConfigError(
+        'worker $name: dedicatedMemory must be a boolean on a remote worker',
+      );
+    }
     final Object? standby = json['standby'];
     if (json.containsKey('standby') &&
         (standby is! bool || kind == DistWorkerKind.local)) {
@@ -746,6 +759,7 @@ class DistWorkerConfig {
       },
       slots: (slots as int?) ?? 1,
       memBudgetShare: share,
+      dedicatedMemory: dedicated == true,
       standby: standby == true,
     );
   }

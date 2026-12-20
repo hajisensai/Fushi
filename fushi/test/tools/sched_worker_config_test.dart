@@ -904,6 +904,39 @@ void main() {
     );
   });
 
+  test('dedicated memory is opt-in, remote only, and copied to every slot', () {
+    final w = <String, Object?>{
+      'name': 'worker',
+      'kind': 'ssh-trusted',
+      'os': 'macos',
+      'host': 'ci@mac',
+      'slots': 2,
+    };
+    expect(DistWorkerConfig.fromJson(w).dedicatedMemory, isFalse);
+    final config = DistWorkerConfig.fromJson({
+      ...w,
+      'dedicatedMemory': true,
+      'memBudgetShare': '15/16',
+    });
+    expect(config.slot(2).dedicatedMemory, isTrue);
+    expect(config.slot(2).memBudgetShare, (num: 15, den: 16));
+    for (final value in <Object?>[null, 1, 'true']) {
+      expect(
+        () => DistWorkerConfig.fromJson({...w, 'dedicatedMemory': value}),
+        throwsA(isA<DistConfigError>()),
+      );
+    }
+    expect(
+      () => DistWorkerConfig.fromJson({
+        'name': 'local',
+        'kind': 'local',
+        'os': 'linux',
+        'dedicatedMemory': true,
+      }),
+      throwsA(isA<DistConfigError>()),
+    );
+  });
+
   test('memBudgetShare: a fraction of the RAM per worker, 3/4 when not '
       'given, never on the local entry', () {
     Map<String, Object?> w(Object? share, {String kind = 'ssh-trusted'}) =>
