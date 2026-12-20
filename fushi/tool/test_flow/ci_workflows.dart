@@ -22,6 +22,7 @@ class CiStep {
     this.name,
     this.script, {
     this.id,
+    this.singleLaneConditions = const <String>{},
     this.uses,
     this.workingDirectory,
     this.shell,
@@ -80,12 +81,19 @@ class CiStep {
 
   bool get isRun => uses == null;
 
+  /// Numeric matrix comparisons proved to select exactly one copy of a
+  /// command. Local replay already runs that command once.
+  final Set<String> singleLaneConditions;
+
   /// The part of [condition] that selects whether the step applies at all
   /// (the event, the plan, the matrix), without the conjuncts that only
   /// order it after other steps of its job (`!cancelled()`, `always()`,
   /// `steps.<id>.outcome == 'success'`): those say nothing about a local
   /// run of the step's own command. Null when nothing is left.
-  String? get selection => ciConditionSelection(condition);
+  String? get selection {
+    final String? selector = ciConditionSelection(condition);
+    return singleLaneConditions.contains(selector) ? null : selector;
+  }
 
   /// The commands of a script that is nothing but commands: its lines
   /// without the shell options line (`set -euo pipefail`).
@@ -854,6 +862,34 @@ List<String>? _inJobPathFilter(List<String> lines) {
   return null;
 }
 
+/// Only prove the literal, single-axis, non-fail-fast case. Extra axes,
+/// include/exclude, expressions and duplicate values stay CI-only.
+Set<String> _singleLaneConditions(List<String> job) {
+  final int at = job.indexWhere((String l) => l.trimRight() == '    strategy:');
+  if (at < 0) return const <String>{};
+  final List<String> strategy = _block(job, at);
+  if (strategy.length != 3 ||
+      strategy[0].trimRight() != '      fail-fast: false' ||
+      strategy[1].trimRight() != '      matrix:') {
+    return const <String>{};
+  }
+  final RegExpMatch? axis = RegExp(
+    r'^        ([a-zA-Z_][a-zA-Z0-9_]*): \[([0-9]+(?:, *[0-9]+)*)\]$',
+  ).firstMatch(strategy.last.trimRight());
+  if (axis == null || const {'include', 'exclude'}.contains(axis[1])) {
+    return const <String>{};
+  }
+  final Set<String> result = <String>{};
+  for (final String value in axis[2]!.split(',')) {
+    final String id = value.trim();
+    if (!RegExp(r'^(0|[1-9][0-9]{0,2})$').hasMatch(id) ||
+        !result.add('matrix.${axis[1]} == $id')) {
+      return const <String>{};
+    }
+  }
+  return result;
+}
+
 List<CiStep> _steps(
   List<String> job,
   _RunScope scope, {
@@ -861,6 +897,7 @@ List<CiStep> _steps(
   List<List<String>> parts = const <List<String>>[],
   String? mode,
 }) {
+  final Set<String> singleLaneConditions = _singleLaneConditions(job);
   final int stepsAt = job.indexWhere((String l) => l.trimRight() == stepsKey);
   if (stepsAt < 0 || stepsAt + 1 >= job.length) return const <CiStep>[];
   // The list's dashes sit either deeper than `steps:` or at its own column
@@ -962,6 +999,7 @@ List<CiStep> _steps(
     );
     out.add(
       CiStep(
+        singleLaneConditions: singleLaneConditions,
         ownEnv: env,
         secrets: ciSecretsIn(<String>[...step, ...own.env.values]),
         name ??

@@ -98,6 +98,11 @@ String? _gateStepProblem(CiStep step) {
   }
   for (final String part in ciConditionConjuncts(condition)) {
     if (part == '!cancelled()' || part == 'always()') continue;
+    // 同一命令分配给静态矩阵里唯一的一片，整轮仍必跑一次。
+    // 两个相互矛盾的片号不能逐项放行，必须确认完整选择条件。
+    if (step.singleLaneConditions.contains(part) && step.selection == null) {
+      continue;
+    }
     if (!_dependency.hasMatch(part)) return 'if 带了依赖以外的条件：$part';
   }
   return null;
@@ -335,13 +340,14 @@ void main() {
   });
 
   test('判据自检：快门步骤只许「红了也跑 + 准备步骤成功」，别的条件都不许', () {
-    String? problemOf(String keys) {
+    String? problemOf(String keys, {String strategy = ''}) {
       final CiWorkflow w = parseCiWorkflow(
         'x.yml',
         'on: pull_request\n'
             'jobs:\n'
             '  j:\n'
             '    runs-on: ubuntu-latest\n'
+            '$strategy'
             '    steps:\n'
             '    - uses: actions/checkout@v6\n'
             '      id: checkout\n'
@@ -351,6 +357,23 @@ void main() {
       );
       return _gateStepProblem(_analyzeStepsOf(w).single);
     }
+
+    const String matrix =
+        '    strategy:\n      fail-fast: false\n      matrix:\n        shard: [0, 1]\n';
+    const String once = '      if: \${{ !cancelled() && matrix.shard == 0 }}\n';
+    expect(problemOf(once), isNotNull);
+    expect(problemOf(once, strategy: matrix), isNull);
+    expect(
+      problemOf(once.replaceFirst('== 0', '== 2'), strategy: matrix),
+      isNotNull,
+    );
+    expect(
+      problemOf(
+        once.replaceFirst('== 0', '== 0 && matrix.shard == 1'),
+        strategy: matrix,
+      ),
+      isNotNull,
+    );
 
     for (final String ok in <String>[
       "      if: \${{ !cancelled() && steps.checkout.outcome == 'success' }}\n",
