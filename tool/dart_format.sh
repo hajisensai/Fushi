@@ -83,8 +83,24 @@ if [ "${#unresolved[@]}" -ne 0 ]; then
   exit 2
 fi
 
+# Git for Windows routes Flutter's bin/dart through dart.bat. Prime
+# its SDK once, then give the same bundled executable the read-only
+# batches directly. Keep unknown launchers and all fixes on the original
+# short serial command line; cmd.exe caps those at 8191 characters.
+native_dart=
+if [[ "$mode" == check && ( "$OSTYPE" == msys* || "$OSTYPE" == cygwin* ) ]]; then
+  launcher="$(type -P dart || true)"
+  bin="${launcher%/*}"
+  if [[ "$launcher" == */dart && -f "$bin/dart.bat" && -f "$bin/internal/shared.bat" && -x "$bin/cache/dart-sdk/bin/dart.exe" ]]; then
+    dart --version >/dev/null
+    native_dart="$bin/cache/dart-sdk/bin/dart.exe"
+  fi
+fi
+
 set +e
-if [[ "$mode" == check && "${RUNNER_OS:-}" == Linux ]]; then
+if [[ -n "$native_dart" ]]; then
+  xargs -0 -s 24000 -P 4 "$native_dart" format "${extra[@]}" <"$list"
+elif [[ "$mode" == check && "${RUNNER_OS:-}" == Linux ]]; then
   # Each read-only batch owns disjoint paths. GNU xargs waits for all
   # workers and returns nonzero if any invocation failed. Cap parallelism
   # so format checks do not consume all cores on larger runners.
