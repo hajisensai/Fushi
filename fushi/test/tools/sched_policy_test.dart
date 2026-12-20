@@ -120,6 +120,7 @@ SchedJob _job(
   Map<String, int> memShortUnits = const <String, int>{},
   Set<String> memShortCongested = const <String>{},
   SchedPriority priority = SchedPriority.normal,
+  bool assistHosted = false,
 }) => SchedJob(
   id: id,
   session: 's-$id',
@@ -148,6 +149,7 @@ SchedJob _job(
   memShortUnits: memShortUnits,
   memShortCongested: memShortCongested,
   priority: priority,
+  assistHosted: assistHosted,
 );
 
 SchedRunning _run(
@@ -212,6 +214,56 @@ Set<String> _nodesOf(List<SchedPlacement> ps) => <String>{
 };
 
 void main() {
+  group('idle hosted assistance', () {
+    test('foreground gets the free slot even after assist reserved memory', () {
+      final ps = schedPlace(
+        _world(
+          [_local(slots: 1, memBudgetMb: 3000)],
+          [
+            _job(
+              'assist',
+              assistHosted: true,
+              pending: _units(1, 1000),
+              blockedSinceUs: _now - 600 * _sec,
+            ),
+            _job('active', submittedUs: 100, pending: _units(100, 10000)),
+          ],
+        ),
+      );
+      expect(ps.single.job, 'active');
+    });
+    test('idle capacity still runs assistance next to foreground', () {
+      final ps = schedPlace(
+        _world(
+          [_local(slots: 2)],
+          [
+            _job('assist', assistHosted: true, pending: _units(50, 10000)),
+            _job('active', pending: _units(1, 10000)),
+          ],
+        ),
+      );
+      expect(ps.map((p) => p.job), ['active', 'assist']);
+    });
+    test('only assistance stays at the probe budget on a warm remote', () {
+      int batch(bool assist) => schedPlace(
+        _world(
+          [_remote('linux', slots: 1)],
+          [
+            _job(
+              'test',
+              assistHosted: assist,
+              localAllowed: false,
+              remoteAllowed: true,
+              pending: _units(137, 10000),
+            ),
+          ],
+        ),
+      ).single.units.length;
+      expect(batch(false), 24);
+      expect(batch(true), 6);
+    });
+  });
+
   group('single-slot remote tail', () {
     List<int> first({
       List<int> weights = const <int>[28000, 11348, 3900, 1600],

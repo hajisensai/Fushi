@@ -466,7 +466,10 @@ const int kSchedProtocol = 1;
 /// batches. The message table and delegate wire are unchanged.
 /// Unmeasured file-only analyzes allow for small idle memory fluctuations.
 /// Also enables optional idle assistance for queued hosted shards or their host library prerequisite.
-const int kSchedGeneration = 51;
+///
+/// 52: dist_assist sessions yield to foreground work between probe-sized
+/// batches. No field changes. Delegated sessions keep normal priority.
+const int kSchedGeneration = 52;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

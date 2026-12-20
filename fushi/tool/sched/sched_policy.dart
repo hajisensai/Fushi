@@ -863,6 +863,9 @@ List<SchedUnit> _cut(
       : distChunkBudgetMs(
           remainingEligibleMs: remaining,
           speed: _speedOf(node.speed),
+          // A foreground request arriving mid-batch must wait for it to
+          // finish. Keep assisted work at probe size even on warm nodes.
+          maxWall: job.assistHosted ? kDistProbeWall : kDistMaxBatchWall,
           liveSpeedSum: otherSpeedSum + 1 / node.speed,
         );
   final Map<DistUnit, SchedUnit> back = Map<DistUnit, SchedUnit>.identity();
@@ -1032,7 +1035,7 @@ class _Round {
   /// normal: blocked later, [SchedJob.blockedSinceUs]). Never from a job of
   /// a higher class: the gate is not held off by an ordinary job's claim.
   static bool holdsAgainst(_JobState r, _JobState s) {
-    final int byClass = r.job.priority.index.compareTo(s.job.priority.index);
+    final int byClass = r.job.serviceRank.compareTo(s.job.serviceRank);
     if (byClass != 0) return byClass > 0;
     if (!s.reserving) return true;
     return _reservedBefore(r.job, s.job);
@@ -1176,7 +1179,7 @@ class _Round {
 
   /// Class first ([SchedPriority], higher first), then fairness within it.
   static int _fairOrder(_JobState a, _JobState b) {
-    int c = b.job.priority.index.compareTo(a.job.priority.index);
+    int c = b.job.serviceRank.compareTo(a.job.serviceRank);
     if (c != 0) return c;
     c = a.batches.compareTo(b.batches);
     if (c != 0) return c;
@@ -1338,6 +1341,7 @@ SchedJob _jobWith(
   memShortUnits: j.memShortUnits,
   memShortCongested: j.memShortCongested,
   priority: j.priority,
+  assistHosted: j.assistHosted,
 );
 
 SchedJob _jobStarted(SchedJob j, SchedPlacement p) {
