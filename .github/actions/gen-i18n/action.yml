@@ -8,10 +8,54 @@ description: >-
   and a finished pub get; uses the Flutter SDK's own dart so the formatter matches the
   pinned SDK.
   Guard: fushi/test/build/strings_g_dart_untracked_guard_test.dart.
+inputs:
+  seed:
+    description: Populate the platform cache from one trusted develop job.
+    default: 'false'
 runs:
   using: composite
   steps:
+    - name: Identify generated translation inputs
+      id: inputs
+      shell: bash
+      env:
+        FUSHI_CI_EFFECT: none
+        SEED: ${{ inputs.seed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}
+      run: |
+        set -euo pipefail
+        digest="$("$(dirname "$(command -v flutter)")/dart" fushi/tool/gen_i18n.dart --input-hash)"
+        digest="${digest%$'\r'}"
+        [[ "$digest" =~ ^[0-9a-f]{64}$ ]]
+        echo "key=i18n-v1-$RUNNER_OS-$RUNNER_ARCH-$digest" >> "$GITHUB_OUTPUT"
+        echo "seed=$SEED" >> "$GITHUB_OUTPUT"
+
+    # Only cache the generated Dart file and its stamp. In particular the
+    # generator also fills missing secret stubs; never cache their directories.
+    - name: Restore generated translations
+      if: ${{ success() && steps.inputs.outputs.seed != 'true' }}
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        key: ${{ steps.inputs.outputs.key }}
+        path: |
+          fushi/lib/i18n/strings.g.dart
+          fushi/.dart_tool/fushi_gen_i18n.stamp
+
+    - name: Cache generated translations on successful develop jobs
+      if: ${{ success() && steps.inputs.outputs.seed == 'true' }}
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      env:
+        FUSHI_CI_EFFECT: none
+      with:
+        key: ${{ steps.inputs.outputs.key }}
+        path: |
+          fushi/lib/i18n/strings.g.dart
+          fushi/.dart_tool/fushi_gen_i18n.stamp
+
+    # Always check both hashes, rebuild stale outputs and materialize stubs.
     - name: Generate fushi/lib/i18n/strings.g.dart
+      if: ${{ success() }}
       env:
         FUSHI_CI_EFFECT: none
       shell: bash

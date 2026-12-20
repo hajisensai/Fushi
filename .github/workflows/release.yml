@@ -789,6 +789,8 @@ jobs:
       env:
         FUSHI_CI_EFFECT: none
       uses: ./.github/actions/gen-i18n
+      with:
+        seed: ${{ matrix.part == 'checks' }}
 
     # 主机测试库（登记表 host_test_lib）由 host-test-libs job 编好，这里只下载；action 读登记表把
     # <CRATE>_LIB（带 ID 审计的那份库另有 <CRATE>_ID_AUDIT=1）导出给后面的步骤，缺任何一个库就在这里失败。
