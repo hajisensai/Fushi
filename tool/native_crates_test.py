@@ -1246,9 +1246,10 @@ if (Copy-NativeFileIntoPlace -Source (Join-Path $sibling $rels[0]) -Lib $jni -So
 }
 if (Test-Path -LiteralPath $jni) { throw 'destination exists after a rejected copy' }
 $procs = 1..$Count | ForEach-Object {
-    $arguments = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
-    if ($Caller) { $arguments += @($Caller, '-Target', $PSCommandPath) } else { $arguments += @($PSCommandPath) }
-    $arguments += @('-Script', $Script, '-Work', $Work, '-Worker')
+    $rawArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')
+    if ($Caller) { $rawArgs += @($Caller, '-Target', $PSCommandPath) } else { $rawArgs += @($PSCommandPath) }
+    $rawArgs += @('-Script', $Script, '-Work', $Work, '-Worker')
+    $arguments = @($rawArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } })
     Start-Process powershell -PassThru -WindowStyle Hidden -ArgumentList $arguments
 }
 $procs | Wait-Process
@@ -1699,6 +1700,8 @@ fi
 
     def setUp(self) -> None:
         super().setUp()
+        if sys.platform == "win32":
+            self.skipTest("tool/native_libs.sh is Linux/macOS-only; Windows uses tool/native_libs.ps1")
         self.bash = shutil.which("bash")
         if self.bash is None:
             self.skipTest("no bash on this host")

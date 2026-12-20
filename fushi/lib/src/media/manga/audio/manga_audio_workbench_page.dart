@@ -548,6 +548,14 @@ class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
                               context,
                               host: widget.appModel,
                               bookKey: widget.bookKey,
+                              stopPlayback:
+                                  ProviderScope.containerOf(
+                                        context,
+                                        listen: false,
+                                      )
+                                      .read(audiobookHostProvider)
+                                      .audiobookSession
+                                      .stopIfPlayingAny,
                             ),
                           ),
                         )

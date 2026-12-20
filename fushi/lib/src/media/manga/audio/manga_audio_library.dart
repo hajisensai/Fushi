@@ -181,13 +181,24 @@ Future<bool> updateMangaAudioLines(
   return true;
 }
 
-/// [bookKey] 登记过的漫画有声成品；没有、不是漫画格式、清单读不出来都返回 null。
-Future<MangaAudioRegistration?> loadMangaAudio(
+/// [bookKey] 登记的漫画有声成品行（`alignmentFormat == kMangaAlignmentFormat`）；
+/// 没登记或不是漫画有声格式返回 null。集中漫画有声成品的行级查询。
+Future<AudiobookRow?> loadMangaAudioRow(
   FushiDatabase db,
   String bookKey,
 ) async {
   final AudiobookRow? row = await db.getAudiobookByBookKey(bookKey);
   if (row == null || row.alignmentFormat != kMangaAlignmentFormat) return null;
+  return row;
+}
+
+/// [bookKey] 登记过的漫画有声成品；没有、不是漫画格式、清单读不出来都返回 null。
+Future<MangaAudioRegistration?> loadMangaAudio(
+  FushiDatabase db,
+  String bookKey,
+) async {
+  final AudiobookRow? row = await loadMangaAudioRow(db, bookKey);
+  if (row == null) return null;
   final File manifestFile = File(
     rootRegistry.localPathOrEmpty(row.alignmentPath),
   );

@@ -130,6 +130,7 @@ void main() {
         context,
         host: _UnusedHost(),
         bookKey: 'vol-1',
+        stopPlayback: (_) async {},
         busy: busy,
       );
       await tester.pumpAndSettle();
@@ -146,6 +147,7 @@ void main() {
         context,
         host: _UnusedHost(),
         bookKey: 'vol-1',
+        stopPlayback: (_) async {},
         busy: busy,
       );
       await tester.pumpAndSettle();

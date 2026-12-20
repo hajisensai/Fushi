@@ -199,8 +199,9 @@ class FontDownloadService {
   /// 其它取最后一个路径段。
   static String fileNameFromUrl(String url) {
     final Uri uri = Uri.parse(url);
-    if (uri.queryParameters.containsKey('family')) {
-      final String family = uri.queryParameters['family']!.replaceAll(' ', '_');
+    final String? rawFamily = uri.queryParameters['family'];
+    if (rawFamily != null) {
+      final String family = rawFamily.replaceAll(' ', '_');
       return '$family.zip';
     }
     // [Uri.pathSegments] 已经 percent 解码过；再解一次会把字面 `%` 的文件名

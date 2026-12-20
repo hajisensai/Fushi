@@ -26,6 +26,7 @@ Future<bool> confirmAndDeleteMangaAudioVersion(
   BuildContext context, {
   required AudioProductionHost host,
   required String bookKey,
+  required Future<void> Function(List<String> bookKeys) stopPlayback,
   MangaVolumeBusyCheck? busy,
 }) async {
   final bool ok = await showFushiConfirmDialog(
@@ -39,7 +40,12 @@ Future<bool> confirmAndDeleteMangaAudioVersion(
   if (!ok) return false;
   final MangaAudioDeletion deletion;
   try {
-    deletion = await deleteMangaAudioVersion(host, bookKey, busy: busy);
+    deletion = await deleteMangaAudioVersion(
+      host,
+      bookKey,
+      busy: busy,
+      stopPlayback: stopPlayback,
+    );
   } on MangaVolumeBusyException {
     FushiToast.show(
       msg: t.manga_audio_delete_busy,

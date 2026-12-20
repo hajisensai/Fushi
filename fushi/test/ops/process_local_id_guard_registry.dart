@@ -1462,4 +1462,7 @@ const Map<String, String> processLocalIdGuardLengthIds = <String, String>{
       'spine position of a fallback chapter, derived from the extracted book directory; same book -> same ids across restarts',
   'lib/src/media/manga/audio/manga_audio_package_export.dart#planMangaAudioPackageExport(length id)':
       'series ordinal inside one exported package manifest',
+  // 在线小说组装 EPUB 时写进 OPF 清单的图片项 id：按章节顺序去重后的序号，只在单个 EPUB 文件内自洽。
+  'lib/src/media/novel/online/lnreader_epub_assembler.dart#LnReaderEpubAssembler.build(length id)':
+      'OPF manifest item id of an image inside one assembled EPUB package',
 };

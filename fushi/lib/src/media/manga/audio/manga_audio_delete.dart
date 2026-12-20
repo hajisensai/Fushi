@@ -29,14 +29,12 @@ import 'dart:io';
 import 'package:fushi_audio/fushi_audio.dart' show AudiobookRepository;
 import 'package:fushi_core/fushi_core.dart'
     show AudiobookRow, audiobookIdForBook, rootRegistry;
-import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
-    show kMangaAlignmentFormat;
 
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart'
     show ttsVoicingStoreFor;
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
-    show audiobookRowHasRegistration;
+    show audiobookRowHasRegistration, loadMangaAudioRow;
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
@@ -84,8 +82,7 @@ Future<bool> mangaHasAudioVersion(
   AudioProductionHost host,
   String bookKey,
 ) async {
-  final AudiobookRow? row = await host.database.getAudiobookByBookKey(bookKey);
-  if (row != null && row.alignmentFormat == kMangaAlignmentFormat) return true;
+  if (await loadMangaAudioRow(host.database, bookKey) != null) return true;
   for (final Directory dir in mangaAudioOwnedProductDirs(host, bookKey)) {
     if (await dir.exists()) return true;
   }
@@ -94,13 +91,14 @@ Future<bool> mangaHasAudioVersion(
 
 /// 删除 [bookKey] 这一卷的有声版本（范围与时序见文件头）。这一卷忙时抛
 /// [MangaVolumeBusyException]，什么都不删。没有可删的东西时返回
-/// [MangaAudioDeletion.changed] 为 false 的结果（幂等）。[busy] / [stopPlayback] 缺省取
-/// 应用里的装配（[mangaVolumeBusyFor] / 有声书会话），控制通道传它自己注入的那份。
+/// [MangaAudioDeletion.changed] 为 false 的结果（幂等）。[busy] 缺省取
+/// 应用里的装配（[mangaVolumeBusyFor]），[stopPlayback] 由调用方从
+/// `audiobookHostProvider` / 控制通道依赖注入。
 Future<MangaAudioDeletion> deleteMangaAudioVersion(
   AudioProductionHost host,
   String bookKey, {
   MangaVolumeBusyCheck? busy,
-  Future<void> Function(List<String> bookKeys)? stopPlayback,
+  required Future<void> Function(List<String> bookKeys) stopPlayback,
 }) async {
   final MangaVolumeBusyCheck busyOf =
       busy ?? (String key) => mangaVolumeBusyFor(host, key);
@@ -112,11 +110,8 @@ Future<MangaAudioDeletion> deleteMangaAudioVersion(
   refuseIfBusy();
   return mangaAudioWriteGate.run(bookKey, () async {
     refuseIfBusy();
-    final AudiobookRow? row = await host.database.getAudiobookByBookKey(
-      bookKey,
-    );
-    final bool registeredManga =
-        row != null && row.alignmentFormat == kMangaAlignmentFormat;
+    final AudiobookRow? row = await loadMangaAudioRow(host.database, bookKey);
+    final bool registeredManga = row != null;
     MangaAudioProductKind? registered;
     String? externalManifest;
     if (registeredManga && audiobookRowHasRegistration(row)) {
@@ -130,10 +125,7 @@ Future<MangaAudioDeletion> deleteMangaAudioVersion(
     }
 
     // 句文件还开在播放会话里时删不掉（Windows），也不能让会话接着播已删的成品。
-    await (stopPlayback ??
-        host.audiobookHost.audiobookSession.stopIfPlayingAny)(<String>[
-      bookKey,
-    ]);
+    await stopPlayback(<String>[bookKey]);
     if (registeredManga) {
       await AudiobookRepository(
         host.database,

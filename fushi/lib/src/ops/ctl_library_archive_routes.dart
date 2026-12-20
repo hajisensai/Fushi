@@ -22,6 +22,7 @@ import 'package:fushi_engine/media/video/video_local_files.dart'
     show localVideoFileCandidates;
 
 import 'package:fushi/src/media/video/video_library_delete.dart';
+import 'package:fushi/src/models/app_model.dart' show downloadCenterProvider;
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
@@ -30,7 +31,7 @@ List<FushiOp> buildLibraryArchiveOps(OpContext context) =>
     buildLibraryArchiveOpsFor(
       database: () => context.appModel.database,
       pipeline: () =>
-          context.appModel.downloadCenter.videoDownloadPipelineService,
+          context.ref.read(downloadCenterProvider).videoDownloadPipelineService,
       gates: context.gates,
     );
 
@@ -80,14 +81,24 @@ List<FushiOp> buildLibraryArchiveOpsFor({
           ),
         };
       },
+      aroundRun: (Future<Object?> Function() run, Map<String, Object?> _) =>
+          database().writeLockedTransaction(run),
       record: (OpArgs args, Map<String, Object?> before, Object? result) =>
           OpUndoRecord(
             payload: before,
             before: '${(before['archivedAt'] as Map?)?.length ?? 0} 条已归档',
             after: '取消归档',
           ),
-      revert: (Map<String, Object?> payload) =>
-          _revertUnarchive(database(), payload, fileExists: fileExists),
+      ownedFields: const <String>{'archivedAt'},
+      restore: ConditionalRestore(
+        (Map<String, Object?> payload, Set<String> ownedFields) =>
+            _revertUnarchive(
+              database(),
+              payload,
+              ownedFields: ownedFields,
+              fileExists: fileExists,
+            ),
+      ),
     ),
   ),
 ];
@@ -148,49 +159,60 @@ Map<String, Object?> _archiveJson(VideoArchiveResult r) => <String, Object?>{
 Future<OpUndoOutcome> _revertUnarchive(
   FushiDatabase db,
   Map<String, Object?> payload, {
+  required Set<String> ownedFields,
   required bool Function(String path) fileExists,
 }) async {
+  if (!ownedFields.contains('archivedAt')) {
+    return const OpUndoOutcome.superseded('凭据未覆盖 archivedAt 字段');
+  }
   final Map<String, Object?> before =
       (payload['archivedAt'] as Map<Object?, Object?>?)
           ?.cast<String, Object?>() ??
       const <String, Object?>{};
   if (before.isEmpty) return const OpUndoOutcome.done();
-  final Map<String, VideoBookRow> rows = <String, VideoBookRow>{
-    for (final VideoBookRow row in await VideoBookRepository(
-      db,
-    ).getByBookUids(before.keys))
-      row.bookUid: row,
-  };
-  final Map<int, List<String>> byTime = <int, List<String>>{};
-  final List<String> skipped = <String>[];
-  for (final MapEntry<String, Object?> e in before.entries) {
-    final VideoBookRow? row = rows[e.key];
-    final int? at = (e.value as num?)?.toInt();
-    if (row == null || at == null) {
-      skipped.add(e.key);
-      continue;
-    }
-    if (row.archivedAt != null) continue;
-    final bool filesBack = localVideoFileCandidates(
-      videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
-      playlistJson: row.playlistJson,
-    ).any(fileExists);
-    if (filesBack) {
-      skipped.add(e.key);
-      continue;
-    }
-    (byTime[at] ??= <String>[]).add(e.key);
-  }
+
   int restored = 0;
-  for (final MapEntry<int, List<String>> e in byTime.entries) {
-    restored += await db.markVideoBooksArchived(e.value, e.key);
-  }
+  final OpUndoOutcome outcome = await db.writeLockedTransaction(() async {
+    final Map<String, VideoBookRow> rows = <String, VideoBookRow>{
+      for (final VideoBookRow row in await VideoBookRepository(
+        db,
+      ).getByBookUids(before.keys))
+        row.bookUid: row,
+    };
+    final Map<int, List<String>> byTime = <int, List<String>>{};
+    final List<String> skipped = <String>[];
+    for (final MapEntry<String, Object?> e in before.entries) {
+      final VideoBookRow? row = rows[e.key];
+      final int? at = (e.value as num?)?.toInt();
+      if (row == null || at == null) {
+        skipped.add(e.key);
+        continue;
+      }
+      if (row.archivedAt != null) {
+        if (row.archivedAt != at) skipped.add(e.key);
+        continue;
+      }
+      final bool filesBack = localVideoFileCandidates(
+        videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
+        playlistJson: row.playlistJson,
+      ).any(fileExists);
+      if (filesBack) {
+        skipped.add(e.key);
+        continue;
+      }
+      (byTime[at] ??= <String>[]).add(e.key);
+    }
+    for (final MapEntry<int, List<String>> e in byTime.entries) {
+      restored += await db.markVideoBooksArchived(e.value, e.key);
+    }
+    if (skipped.isEmpty) return const OpUndoOutcome.done();
+    final String names = skipped.map(_wire).join('、');
+    return restored == 0
+        ? OpUndoOutcome.superseded('文件已回到盘上或条目状态已变更，没有再标归档：$names')
+        : OpUndoOutcome.partial('这些文件已回到盘上或条目状态已变更，没有再标归档：$names');
+  });
   if (restored > 0) db.notifyVideoLibraryChanged();
-  if (skipped.isEmpty) return const OpUndoOutcome.done();
-  final String names = skipped.map(_wire).join('、');
-  return restored == 0
-      ? OpUndoOutcome.superseded('文件已回到盘上或条目已不在，没有再标归档：$names')
-      : OpUndoOutcome.partial('这些文件已回到盘上或条目已不在，没有再标归档：$names');
+  return outcome;
 }
 
 bool _fileExistsSync(String path) => File(path).existsSync();

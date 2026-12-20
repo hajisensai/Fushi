@@ -6094,7 +6094,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     try {
       result = await archiveVideoBooksKeepingRecord(
         database: appModel.database,
-        pipeline: appModel.downloadCenter.videoDownloadPipelineService,
+        pipeline: ref.read(downloadCenterProvider).videoDownloadPipelineService,
         bookUids: bookUids,
       );
     } on Exception catch (e, stack) {

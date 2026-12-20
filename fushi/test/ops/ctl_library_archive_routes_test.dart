@@ -243,4 +243,55 @@ void main() {
     expect(await archivedAt(a), 111);
     expect(await archivedAt(b), isNull);
   });
+
+  test('library.video.unarchive 条件撤销：无冲突时回到原归档时刻，全部变化时判 superseded', () async {
+    expect(LibraryArchiveOps.unarchive.id, 'library.video.unarchive');
+    final String a = await addVideo('done.mkv');
+    final String fileA = p.join(temp.path, 'done.mkv');
+    await _call(
+      ops,
+      '${LibraryArchiveOps.root}/archive',
+      body: <String, Object?>{
+        'keys': <String>['video:$a'],
+      },
+    );
+    await db.customStatement(
+      "UPDATE video_books SET archived_at = 333 WHERE book_uid = '$a'",
+    );
+
+    final FushiOp unarchive = op(LibraryArchiveOps.unarchive);
+    final OpArgs args = OpArgs.direct(
+      LibraryArchiveOps.unarchive,
+      body: <String, Object?>{
+        'keys': <String>['video:$a'],
+      },
+    );
+    final Map<String, Object?> before = await unarchive.undo!.capture!(args);
+    final Object? r = await _call(
+      ops,
+      '${LibraryArchiveOps.root}/unarchive',
+      body: <String, Object?>{
+        'keys': <String>['video:$a'],
+      },
+    );
+    final OpUndoRecord record = unarchive.undo!.record(args, before, r);
+
+    // 正向执行后原件仍不在盘上：撤销完全恢复原归档时刻。
+    final OpUndoOutcome restored = await unarchive.undo!.revert(record.payload);
+    expect(restored.status, OpUndoStatus.done);
+    expect(await archivedAt(a), 333);
+
+    // 再次取消归档且原件回到盘上：撤销判冲突，不覆盖用户重新导入的文件。
+    await _call(
+      ops,
+      '${LibraryArchiveOps.root}/unarchive',
+      body: <String, Object?>{
+        'keys': <String>['video:$a'],
+      },
+    );
+    File(fileA).writeAsStringSync('reimported');
+    final OpUndoOutcome conflict = await unarchive.undo!.revert(record.payload);
+    expect(conflict.status, OpUndoStatus.superseded);
+    expect(await archivedAt(a), isNull);
+  });
 }

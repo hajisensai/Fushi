@@ -157,6 +157,7 @@ void main() {
       host,
       _bookKey,
       busy: _idle,
+      stopPlayback: host.session.stopIfPlayingAny,
     );
 
     expect(result.changed, isTrue);
@@ -188,6 +189,7 @@ void main() {
       host,
       _bookKey,
       busy: _idle,
+      stopPlayback: host.session.stopIfPlayingAny,
     );
 
     expect(result.registered, MangaAudioProductKind.drama);
@@ -211,6 +213,7 @@ void main() {
       host,
       _bookKey,
       busy: _idle,
+      stopPlayback: host.session.stopIfPlayingAny,
     );
 
     expect(result.registered, MangaAudioProductKind.external);
@@ -233,7 +236,12 @@ void main() {
 
     for (final MangaVolumeBusy busy in MangaVolumeBusy.values) {
       await expectLater(
-        deleteMangaAudioVersion(host, _bookKey, busy: (String _) => busy),
+        deleteMangaAudioVersion(
+          host,
+          _bookKey,
+          busy: (String _) => busy,
+          stopPlayback: host.session.stopIfPlayingAny,
+        ),
         throwsA(
           isA<MangaVolumeBusyException>().having(
             (MangaVolumeBusyException e) => e.busy,
@@ -255,6 +263,7 @@ void main() {
       host,
       _bookKey,
       busy: _idle,
+      stopPlayback: host.session.stopIfPlayingAny,
     );
     expect(result.changed, isFalse);
     expect(result.registered, isNull);

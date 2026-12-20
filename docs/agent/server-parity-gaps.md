@@ -301,6 +301,8 @@ off while browse is being reworked.
 | `game.ocr.pause` | 不适用 | 要桌面 app 里正在跑的游戏 OCR 截取会话；服务端的游戏串流不适用 |
 | `leaderboard.status` | 未接 | 服务端只有离线 CLI `fushi_server leaderboard status\|import`，没有 admin 端点 / 操作 |
 | `leaderboard.recovery-import` | 未接 | 服务端只有离线 CLI `fushi_server leaderboard status\|import`，没有 admin 端点 / 操作 |
+| `library.video.archive` | 未接 | 库表已支持 `video_books.archived_at` 与 `video_archive.dart`，服务端还没有归档 / 取消归档操作绑定 |
+| `library.video.unarchive` | 未接 | 库表已支持 `video_books.archived_at` 与 `video_archive.dart`，服务端还没有归档 / 取消归档操作绑定 |
 | `profile.combo.show` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.combo.split` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
 | `profile.combo.restore` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
@@ -314,6 +316,7 @@ off while browse is being reworked.
 | `debug.remote.host-logs` | 不适用 | 这是 app 作为客户端读所连 host 的调试信息；服务端不当客户端 |
 | `debug.remote.peers` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
 | `debug.remote.peer-logs` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
+| `tts.manga.audio-delete` | 未接 | 服务端没有漫画有声工作室与音频渲染管线（本文「Audiobook studio」） |
 | `tts.studio.voices` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.book` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
 | `tts.studio.status` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |

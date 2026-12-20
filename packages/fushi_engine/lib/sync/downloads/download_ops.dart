@@ -651,31 +651,29 @@ class _DownloadOps {
       );
     },
     restore: ConditionalRestore(
-      (
-        Map<String, Object?> payload,
-        Set<String> fields,
-      ) => _restore(payload, fields, DownloadRestoreAction.discard, (
-        DownloadOpFacade f,
-        Map<String, Object?> job,
-        String id,
-      ) async {
-        if (_finished(job)) {
-          return const OpUndoOutcome.superseded(
-            'download already finished; files are kept',
-          );
-        }
-        final DownloadDeleteOutcome outcome = await f.discard(id);
-        return downloadDeleteOutcomeComplete(outcome)
-            ? const OpUndoOutcome.done()
-            // 任务已移除，但部分已下载文件被占用没删掉（BUG-5864）/ 种子没能从下载
-            // 后端摘掉：如实报部分完成。
-            : OpUndoOutcome.partial(
-                outcome.message ??
-                    'download job removed; ${outcome.undeletedFiles.length} '
-                        'downloaded file(s) are still in use and were not '
-                        'deleted: ${outcome.undeletedFiles.join(', ')}',
-              );
-      }),
+      (Map<String, Object?> payload, Set<String> fields) => _restore(
+        payload,
+        fields,
+        DownloadRestoreAction.discard,
+        (DownloadOpFacade f, Map<String, Object?> job, String id) async {
+          if (_finished(job)) {
+            return const OpUndoOutcome.superseded(
+              'download already finished; files are kept',
+            );
+          }
+          final DownloadDeleteOutcome outcome = await f.discard(id);
+          return downloadDeleteOutcomeComplete(outcome)
+              ? const OpUndoOutcome.done()
+              // 任务已移除，但部分已下载文件被占用没删掉（BUG-5864）/ 种子没能从下载
+              // 后端摘掉：如实报部分完成。
+              : OpUndoOutcome.partial(
+                  outcome.message ??
+                      'download job removed; ${outcome.undeletedFiles.length} '
+                          'downloaded file(s) are still in use and were not '
+                          'deleted: ${outcome.undeletedFiles.join(', ')}',
+                );
+        },
+      ),
     ),
   );
 

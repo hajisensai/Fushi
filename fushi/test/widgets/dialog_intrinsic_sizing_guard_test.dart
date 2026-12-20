@@ -23,9 +23,6 @@
 // 才调高本文件里的计数，并在 [_pageLevelLayoutBuilders] 的注释里写明理由。
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-
-import '../helpers/source_corpus.dart';
-import '../helpers/source_guard.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_dialog_color_picker.dart';
@@ -46,6 +43,9 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/source_corpus.dart';
+import '../helpers/source_guard.dart';
 
 /// 一个会进对话框正文的公共控件。
 class _Control {
