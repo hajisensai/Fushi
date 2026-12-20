@@ -58,7 +58,7 @@ const AnkiSettings _cardTypeSettings = AnkiSettings(
 Future<PopupMiningScheme? Function()> _openEditor(
   WidgetTester tester,
   PopupMiningSchemeTarget target,
-  PopupMiningScheme existing,
+  PopupMiningScheme? existing,
 ) async {
   PopupMiningScheme? result;
   bool closed = false;
@@ -325,6 +325,168 @@ void main() {
       expect(saved, isNotNull);
       expect(saved!.cardType, isNull);
       expect(saved.toJson().containsKey('cardType'), isFalse);
+    });
+    testWidgets('卡型开关字段归卡型下拉，不另列字段行；方案已给开关记了模板的照样列出并保留', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      Finder row(String name) =>
+          find.byKey(ValueKey<String>('popup-mining-scheme-field-row-$name'));
+
+      final PopupMiningScheme? Function() result = await _openEditor(
+        tester,
+        PopupMiningSchemeTarget.fromAnki(_cardTypeSettings),
+        const PopupMiningScheme(
+          id: 'old',
+          label: 'Old',
+          fieldTemplates: <String, String>{'IsClickCard': 'x'},
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      expect(row('Expression'), findsOneWidget);
+      expect(row('Sentence'), findsOneWidget);
+      expect(row('IsClickCard'), findsOneWidget);
+      for (final String hidden in <String>[
+        'IsSentenceCard',
+        'IsWordAndSentenceCard',
+        'IsAudioCard',
+      ]) {
+        expect(row(hidden), findsNothing, reason: hidden);
+      }
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('popup-mining-scheme-save')),
+      );
+      await tester.pumpAndSettle();
+      expect(result()!.fieldTemplates, <String, String>{'IsClickCard': 'x'});
+    });
+
+    testWidgets('Senren 式 camelCase 开关同样不列字段行', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      Finder row(String name) =>
+          find.byKey(ValueKey<String>('popup-mining-scheme-field-row-$name'));
+
+      await _openEditor(
+        tester,
+        PopupMiningSchemeTarget.fromAnki(_cardTypeSettings),
+        const PopupMiningScheme(
+          id: 'senren',
+          label: 'Senren',
+          noteTypeName: 'Senren',
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+
+      expect(row('word'), findsOneWidget);
+      expect(row('sentence'), findsOneWidget);
+      expect(row('sentenceCard'), findsNothing);
+      expect(row('audioCard'), findsNothing);
+    });
+  });
+
+  group('按钮名跟着卡型代填', () {
+    Finder labelField() => find.descendant(
+      of: find.byKey(const ValueKey<String>('popup-mining-scheme-label')),
+      matching: find.byType(EditableText),
+    );
+    String labelText(WidgetTester tester) =>
+        tester.widget<EditableText>(labelField()).controller.text;
+    Future<void> pickCardType(WidgetTester tester, String label) async {
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(
+            const ValueKey<String>('popup-mining-scheme-card-type'),
+          ),
+          matching: find.byType(DropdownMenu<String>),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+
+    void tallView(WidgetTester tester) {
+      tester.view.physicalSize = const Size(900, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
+
+    testWidgets('新按钮：名字空着时选卡型代填卡型名，换卡型跟着换，自己改过名就不再动', (
+      WidgetTester tester,
+    ) async {
+      tallView(tester);
+      final PopupMiningScheme? Function() result = await _openEditor(
+        tester,
+        PopupMiningSchemeTarget.fromAnki(_cardTypeSettings),
+        null,
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      expect(labelText(tester), isEmpty);
+
+      await pickCardType(tester, t.card_type_audio);
+      expect(labelText(tester), t.card_type_audio);
+      await pickCardType(tester, t.card_type_click);
+      expect(labelText(tester), t.card_type_click, reason: '代填的名字跟着卡型换');
+      await pickCardType(tester, t.popup_mining_scheme_inherit);
+      expect(labelText(tester), isEmpty, reason: '回到跟随设置：代填的名字撤掉');
+
+      await pickCardType(tester, t.card_type_audio);
+      await tester.enterText(labelField(), 'My audio');
+      await tester.pumpAndSettle();
+      await pickCardType(tester, t.card_type_sentence);
+      expect(labelText(tester), 'My audio', reason: '自己起的名字不被卡型覆盖');
+
+      await tester.tap(
+        find.byKey(const ValueKey<String>('popup-mining-scheme-save')),
+      );
+      await tester.pumpAndSettle();
+      final PopupMiningScheme? saved = result();
+      expect(saved!.label, 'My audio');
+      expect(saved.cardType, CardType.sentence);
+    });
+
+    testWidgets('已有按钮：名字就是卡型名的跟着换，自起的名字不动', (WidgetTester tester) async {
+      tallView(tester);
+      await _openEditor(
+        tester,
+        PopupMiningSchemeTarget.fromAnki(_cardTypeSettings),
+        PopupMiningScheme(
+          id: 'a',
+          label: t.card_type_audio,
+          cardType: CardType.audio,
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await pickCardType(tester, t.card_type_click);
+      expect(labelText(tester), t.card_type_click);
+    });
+
+    testWidgets('已有按钮的自起名字（与卡型名不同）换卡型时不动', (WidgetTester tester) async {
+      tallView(tester);
+      await _openEditor(
+        tester,
+        PopupMiningSchemeTarget.fromAnki(_cardTypeSettings),
+        const PopupMiningScheme(
+          id: 'b',
+          label: 'Listening',
+          cardType: CardType.audio,
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await pickCardType(tester, t.card_type_click);
+      expect(labelText(tester), 'Listening');
     });
   });
 }

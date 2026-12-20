@@ -62,6 +62,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/srs/lookup_event_recorder.dart';
+import 'package:fushi/src/srs/srs_mining_target_blocked.dart'
+    show ensureSrsMiningTargetReadable;
 
 // 弹窗条目统一为共享的 [DictionaryPopupEntry]（见 dictionary_popup_controller.dart）；
 // 旧的 NestedPopupEntry / _PopupStackItem 两份重复类型已收口为它一个。
@@ -480,6 +482,12 @@ mixin DictionaryPageMixin {
     // 本 mixin 没有 State 的 mounted 语义可借（mounted 是抽象成员），按 lint 的要求
     // 用 BuildContext 自己的 mounted 判断跨 await 之后还能不能弹窗。
     final BuildContext dialogContext = context;
+    // BUG-6276：卡落进本机复习而复习库在换代途中时不开窗，出与制卡失败同一条提示（「打开复习」）。
+    // 远端制卡（popupResourceSource）落在另一台机器上，不看本机的库。
+    if (popupResourceSource == null &&
+        (!await ensureSrsMiningTargetReadable(ref) || !dialogContext.mounted)) {
+      return;
+    }
     // BUG-797：对话框期间把弹窗 WebView 停靠屏外，否则原生平台视图盖住对话框。
     await runWithLookupPopupHidden<void>(() async {
       final AdvancedMiningDeckSection? deck =

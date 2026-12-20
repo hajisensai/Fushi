@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/popup_header_buttons.dart';
 import 'package:fushi/src/mining/card_type_label.dart';
+import 'package:fushi/src/mining/popup_mining_scheme_summary.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/utils/components/fushi_dropdown.dart';
@@ -24,7 +25,13 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/srs/srs_mining_choices.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiDeck, AnkiNoteType, AnkiSettings, CardType, MiningRequestOverrides;
+    show
+        AnkiDeck,
+        AnkiNoteType,
+        AnkiSettings,
+        CardType,
+        CardTypeSwitches,
+        MiningRequestOverrides;
 import 'package:fushi_srs/fushi_srs.dart' show SrsNoteTypeView;
 
 /// 设置 → 制卡 → 查词弹窗按钮（拍板台 b1JDe8McbS）：词条头上每颗按钮一行，整块可拖动
@@ -51,8 +58,9 @@ class PopupHeaderButtonsList extends StatefulWidget {
   /// 排布落库后通知宿主重建（设置页的 `SettingsContext.refresh`）。
   final VoidCallback onChanged;
 
-  /// 按当前「卡落进哪」读制卡方案编辑器的落点（Anki / 本机复习）。
-  final Future<PopupMiningSchemeTarget> Function() loadSchemeTarget;
+  /// 按当前「卡落进哪」读制卡方案编辑器的落点（Anki / 本机复习）。null = 落点读不出来、调用方已经提示过
+  /// 原因（复习库在换代途中，BUG-6276），不开编辑器。
+  final Future<PopupMiningSchemeTarget?> Function() loadSchemeTarget;
 
   @override
   State<PopupHeaderButtonsList> createState() => _PopupHeaderButtonsListState();
@@ -163,8 +171,8 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
   }
 
   Future<void> _editScheme(PopupMiningScheme? existing) async {
-    final PopupMiningSchemeTarget target = await widget.loadSchemeTarget();
-    if (!mounted) return;
+    final PopupMiningSchemeTarget? target = await widget.loadSchemeTarget();
+    if (target == null || !mounted) return;
     final PopupMiningScheme? edited = await showPopupMiningSchemeEditor(
       context: context,
       existing: existing,
@@ -343,13 +351,7 @@ class _PopupHeaderButtonsListState extends State<PopupHeaderButtonsList> {
 
   String _schemeSummary(PopupMiningScheme s) => <String>[
     t.popup_mining_scheme_subtitle,
-    if (s.deckName != null) s.deckName!,
-    if (s.noteTypeName != null) s.noteTypeName!,
-    if (s.cardType != null) cardTypeLabel(s.cardType!),
-    if (s.fieldTemplates.isNotEmpty)
-      t.popup_mining_scheme_summary_fields(count: s.fieldTemplates.length),
-    if (s.omitAudio) t.popup_mining_scheme_omit_audio,
-    if (s.omitImage) t.popup_mining_scheme_omit_image,
+    ...popupMiningSchemeDetails(s),
   ].join(' · ');
 }
 
@@ -496,7 +498,31 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
   late bool _omitAudio = widget.existing?.omitAudio ?? false;
   late bool _omitImage = widget.existing?.omitImage ?? false;
 
+  /// 名字是选卡型时代填的那个（卡型的文字）：名字为空或仍是代填的，换卡型时名字跟着换；
+  /// 用户自己改过名字就不再动它。编辑已有按钮时，名字恰好就是它卡型的文字也算代填。
+  late String? _autoLabel = switch (widget.existing) {
+    PopupMiningScheme(:final CardType cardType, :final String label)
+        when label == cardTypeLabel(cardType) =>
+      label,
+    _ => null,
+  };
+
   void _onChanged() => setState(() {});
+
+  void _onCardTypeChanged(String? wire) {
+    setState(() {
+      _cardType = wire ?? '';
+      final String current = _label.text.trim();
+      if (current.isNotEmpty && current != _autoLabel) return;
+      final CardType? type = CardType.tryParse(_cardType);
+      final String next = type == null ? '' : cardTypeLabel(type);
+      _autoLabel = type == null ? null : next;
+      _label.value = TextEditingValue(
+        text: next,
+        selection: TextSelection.collapsed(offset: next.length),
+      );
+    });
+  }
 
   TextEditingController _controllerFor(String name) =>
       _fields.putIfAbsent(name, () {
@@ -506,13 +532,27 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
 
   /// 当前笔记类型的字段；方案里有、这个类型已经没有的字段也列出来（只在没换类型时），
   /// 免得编辑一次就把它静默丢掉。
+  ///
+  /// 卡型开关字段（`IsAudioCard` / Senren 的 `audioCard` 等，[CardTypeSwitches]）归上面的「卡型」
+  /// 下拉管：制卡时按钮卡型压过按钮字段模板（`MiningRequestOverrides.effectiveMapping`），再列成
+  /// 字段行只会是一处不生效的重复入口，所以不列；方案已经给某个开关记了模板的（卡型下拉出现前
+  /// 存的）照样列出，不静默丢。
   List<PopupMiningSchemeField> get _visibleFields {
-    final List<PopupMiningSchemeField> fields = widget.target.fieldsFor(
+    final List<PopupMiningSchemeField> all = widget.target.fieldsFor(
       _noteType.isEmpty ? null : _noteType,
     );
+    final Map<String, String> stored =
+        widget.existing?.fieldTemplates ?? const <String, String>{};
+    final Set<String> switches = CardTypeSwitches.of(<String>[
+      for (final PopupMiningSchemeField f in all) f.name,
+    ]).fieldOf.values.toSet();
+    final List<PopupMiningSchemeField> fields = <PopupMiningSchemeField>[
+      for (final PopupMiningSchemeField f in all)
+        if (!switches.contains(f.name) || stored.containsKey(f.name)) f,
+    ];
     final bool sameType = _noteType == (widget.existing?.noteTypeName ?? '');
     final Set<String> names = <String>{
-      for (final PopupMiningSchemeField f in fields) f.name,
+      for (final PopupMiningSchemeField f in all) f.name,
     };
     return <PopupMiningSchemeField>[
       ...fields,
@@ -693,7 +733,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
           final CardType type => cardTypeLabel(type),
           null => t.popup_mining_scheme_inherit,
         },
-        onChanged: (String? wire) => setState(() => _cardType = wire ?? ''),
+        onChanged: _onCardTypeChanged,
       ),
       if (unsupported)
         Padding(

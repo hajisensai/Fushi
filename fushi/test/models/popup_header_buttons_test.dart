@@ -239,4 +239,36 @@ void main() {
       },
     });
   });
+
+  test('toPopupJson：给了 detailsOf 才带悬停说明，空串不写', () {
+    final PopupHeaderButtonsConfig c = PopupHeaderButtonsConfig.defaults
+        .withScheme(
+          const PopupMiningScheme(
+            id: 'audio',
+            label: 'Audio',
+            cardType: CardType.audio,
+          ),
+        )
+        .withScheme(const PopupMiningScheme(id: 'plain', label: 'Plain'));
+    final Map<String, Object?> schemes =
+        c.toPopupJson(
+              detailsOf: (PopupMiningScheme s) =>
+                  s.cardType == null ? '' : 'Audio card · Mining',
+            )['schemes']!
+            as Map<String, Object?>;
+    expect(
+      (schemes['scheme:audio']! as Map<String, Object?>)['details'],
+      'Audio card · Mining',
+    );
+    expect(
+      (schemes['scheme:plain']! as Map<String, Object?>).containsKey('details'),
+      isFalse,
+    );
+    expect(
+      ((c.toPopupJson()['schemes']! as Map<String, Object?>)['scheme:audio']!
+              as Map<String, Object?>)
+          .containsKey('details'),
+      isFalse,
+    );
+  });
 }
