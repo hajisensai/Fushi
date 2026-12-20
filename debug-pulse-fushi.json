@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T16:25:47Z",
+ "generatedAt": "2026-12-20T16:39:13Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "75203300fb553bae41a44fe0259430aec18e2ff3",
-  "seq": 38332
+  "sha": "f19e9ea4e70a00b9b0ae21b7fe78f83b676079bb",
+  "seq": 38337
  },
  "builds": [
   {
@@ -105,7 +105,33 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "f19e9ea4e70a00b9b0ae21b7fe78f83b676079bb",
+  "headSeq": 38337,
+  "prs": [
+   5448
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471593"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471729"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471729"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471729"
+   }
+  }
+ },
  "prs": {
   "5430": {
    "number": 5430,
@@ -132,6 +158,15 @@
    "mergedAt": "2026-12-20T15:16:26Z",
    "additions": 1135,
    "deletions": 112,
+   "labels": []
+  },
+  "5448": {
+   "number": 5448,
+   "title": "integ: 释放旧提交本地分片并按需回收 Linux 发布机空间",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-20T16:38:23Z",
+   "additions": 227,
+   "deletions": 18,
    "labels": []
   }
  }
