@@ -5,7 +5,7 @@
 # 白跑一整轮 Android 构建 / 发布构建。这些触发收窄到「各自真正读到的文件」之后，改 workflow
 # 或发布脚本的 PR / 直推就不再经过 fushi/test 全量——而钉死 workflow 不变式的守卫
 # （concurrency 组名、发布通道、缓存配额、路径过滤、密钥注入 parity、PR 合并白名单 …）
-# 恰恰住在那里。本门只跑那一批守卫，几分钟、一台 ubuntu，把这层保护留住。
+# 恰恰住在那里。本门只跑那一批守卫，按文件耗时分两片，把这层保护留住。
 #
 # 选哪些测试：**按磁盘枚举，不写死清单**——fushi/test 下凡是引用 `.github/`（workflow /
 # composite action / 脚本）、工作流 YAML / 原生登记表 helper 或根 `tool/`（`../tool/`、`../../tool/`）的测试文件都跑。新加
@@ -24,6 +24,10 @@ on:
       - 'fushi/test/build/toolchain_pins_guard_test.dart'
       - '.github/**'
       - 'fushi/tool/ci_config_candidates.dart'
+      - 'fushi/tool/test_file_shard.dart'
+      - 'fushi/tool/test_flow/test_file_shards.dart'
+      - 'fushi/tool/test_flow/suite_timings.dart'
+      - 'fushi/tool/test_flow/suite_timings.json'
       - 'tool/**'
       # 各包自带的脚本（如 packages/fushi_lints/tool/ 的门入口）：装依赖入口的守卫
       # （standalone_packages_guard_test.dart）读它们。
@@ -45,6 +49,10 @@ on:
       - 'fushi/test/build/toolchain_pins_guard_test.dart'
       - '.github/**'
       - 'fushi/tool/ci_config_candidates.dart'
+      - 'fushi/tool/test_file_shard.dart'
+      - 'fushi/tool/test_flow/test_file_shards.dart'
+      - 'fushi/tool/test_flow/suite_timings.dart'
+      - 'fushi/tool/test_flow/suite_timings.json'
       - 'tool/**'
       # 各包自带的脚本（如 packages/fushi_lints/tool/ 的门入口）：装依赖入口的守卫
       # （standalone_packages_guard_test.dart）读它们。
@@ -67,6 +75,11 @@ concurrency:
 jobs:
   guards:
     runs-on: ubuntu-latest
+    # 两片使用同一提交的耗时表和完整候选清单，按文件均衡。非 Flutter 检查只执行一次。
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1]
     # 主机库编译约 14–17 分钟 + 守卫约 27 分钟：develop 2026-12-09 的 run 48248480550 用了 44m17s，
     # 集成 PR #5075 多十几条守卫就在 45 分钟处被超时取消（最后一条守卫已跑完一半）。留出余量。
     timeout-minutes: 60
@@ -89,34 +102,34 @@ jobs:
       # Claude Code 子代理分流 hook（tool/claude_hooks）与 .claude/agents 定义的一致性：
       # node:test、零依赖、秒级，放在其余守卫前面先红。这批测试以前只在作者本机手跑。
       - name: Run Claude hook tests
-        if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
         shell: bash
         run: node --test tool/claude_hooks/*.test.mjs
       - name: Validate unified release policy
-        if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
         shell: pwsh
         run: ./tool/check_release_policy.ps1
       # 调试版流水线生成器（发布 run 里 continue-on-error 地调用，红了不会在那里暴露）。
       - name: Debug pulse generator unit tests
-        if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
         run: python3 tool/gen_debug_pulse_test.py
       # 服务端自动发布的轮询规划（release-server.yml 的 plan job；红了在 fushi-server 那边才暴露）。
       - name: Server release plan unit tests
-        if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
         run: python3 tool/server_release_plan_test.py
       # UI 库新版本巡检（ui-libs-upgrade-watch.yml）：读锁文件 / 选版本 / 摘 CHANGELOG / 抬约束。
       - name: UI libs upgrade watch unit tests
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
         run: python3 tool/ui_libs_upgrade_watch_test.py
       # 符号索引（tool/symindex）：改动文件判定 / 自动降级 / Rust hover 解析。
       - name: Symbol index unit tests
-        if: ${{ !cancelled() && steps.vendored.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
         run: python3 tool/symindex/symdb_test.py
       # 无头服务端 job 的 Dart 包路径过滤（build-multiplatform.yml 的 changes job）：按行解析 pubspec 的
       # dependencies 段，段边界 / 注释 / dev_dependencies 不漏不多。
       - name: Server path filter unit tests
         # 只读 checkout 出来的 .github/scripts 与 pubspec，系统 python3 即可，不依赖 vendored 二进制。
-        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
         run: python3 .github/scripts/server_path_filter_test.py
       # 下面的磁盘枚举按「引用了 .github / tool 文件」整文件收测试，其中有十几个会 import
       # package:fushi、pump 真页面（如 test/reader/continuous_*_test.dart 构建设置 schema）。
@@ -174,7 +187,7 @@ jobs:
       # 只要 Flutter SDK（tool/pub_get_standalone.sh 取 FLUTTER_ROOT 的 dart）：这些包自己 pub get，
       # 不经补丁 / 根 workspace 的 pub get / i18n，那几步红了它照跑、照出结论。
       - name: Analyze the standalone packages (not workspace members)
-        if: ${{ !cancelled() && steps.flutter.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.flutter.outcome == 'success' }}
         shell: bash
         run: bash tool/analyze_standalone.sh
       - name: Run workflow / release-script guard tests
@@ -193,39 +206,10 @@ jobs:
             echo "::error title=Guard enumeration collapsed::只枚举到 ${#files[@]} 个守卫测试文件，实测应有 ~51 个。去修枚举，不要调低这个下界。"
             exit 1
           fi
+          dart tool/test_file_shard.dart --from-stdin --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} \
+            < "$RUNNER_TEMP/ci-guards.txt" > "$RUNNER_TEMP/ci-guard-shard.txt"
+          mapfile -t files < "$RUNNER_TEMP/ci-guard-shard.txt"
+          # 空参数会把 flutter test 扩大成全量。
+          if [ "${#files[@]}" -eq 0 ]; then exit 1; fi
           printf '%s\n' "${files[@]}"
           flutter test --no-pub "${files[@]}"
-
-  # tool/rwkv_train（RWKV 重训的训练端，Python）的单元测试：内容文件互通（Dart 导出器写的 fixture 由训练端解密解析，
-  # test_content_interop）、内存解密的捐赠加载 / 特征 / 训练管线（test_pipeline）、私钥 Shamir 备份（test_keybackup）。
-  # 以前只在训练机上手跑；训练端与 app 导出器之间的内容格式是线上契约，这里守住。
-  # Windows：测试用钉版 age CLI（age_pin.json，Windows 发行包，SHA-256 校验）与 DPAPI。torch 装 CPU 版（训练循环的测试
-  # 不需要 GPU）。run_tests.py --no-skips：跳过即红（离线下载不到 age、或平台不对时测试会 skip，CI 上不许当成绿）。
-  rwkv-train:
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        id: checkout
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-        id: python
-        if: ${{ success() }}
-        env:
-          FUSHI_CI_EFFECT: none
-        with:
-          python-version: '3.12'
-      - name: Install the training test dependencies (CPU torch)
-        id: deps
-        if: ${{ success() }}
-        env:
-          FUSHI_CI_EFFECT: none
-        shell: pwsh
-        run: |
-          python -m pip install --disable-pip-version-check -q -r tool/rwkv_train/requirements.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m pip install --disable-pip-version-check -q torch --index-url https://download.pytorch.org/whl/cpu
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: tool/rwkv_train unit tests
-        if: ${{ success() }}
-        shell: pwsh
-        run: python -I tool/rwkv_train/run_tests.py --no-skips

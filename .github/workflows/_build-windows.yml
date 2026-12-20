@@ -42,6 +42,7 @@ jobs:
           # 本 job 的 token 能写：不把它留在 .git/config（规则 4，checkout 持久化）。
           persist-credentials: false
           fetch-depth: 0
+          filter: blob:none
 
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       - name: Fetch vendored binaries
@@ -146,6 +147,8 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/gen-i18n
+        with:
+          seed: ${{ inputs.mode == 'release' }}
 
       # 原生产物持久库（.github/actions/native-artifact-store）：名字 = 全部构建输入的哈希
       # （已提交源码树的 blob 哈希 + runner 镜像 + 工具链钉版）。唯一算法在
@@ -253,6 +256,17 @@ jobs:
           name: ${{ steps.native_store.outputs.p2p }}
           path: native\fushi_p2p\prebuilt\windows-x64
 
+      - name: Restore plain desktop libraries from native artifact store
+        id: packaged_store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          name: ${{ steps.native_store.outputs.packaged }}
+          path: ${{ runner.temp }}/desktop-plain
+
       - name: Build the packaged native libraries (native/crates.json)
         id: native_build
         if: ${{ !cancelled() && steps.p2p_store.outcome == 'success' }}
@@ -263,6 +277,21 @@ jobs:
           platform: windows
           mode: ${{ inputs.mode }}
           p2p-hit: ${{ steps.p2p_store.outputs.hit }}
+          packaged-hit: ${{ steps.packaged_store.outputs.hit }}
+
+      # Only a trusted release build produces this entry. PR smoke
+      # compiler overrides must never populate the release namespace.
+      - name: Save plain desktop libraries to native artifact store
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && inputs.mode == 'release' && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.packaged_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_CACHE_PRODUCER: native_build
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.packaged }}
+          path: ${{ runner.temp }}/desktop-plain
 
       # 原生库是硬依赖：加载不了测试直接红，退出码就是判据。
       - name: Run fushi_p2p FFI tests against the freshly built DLL

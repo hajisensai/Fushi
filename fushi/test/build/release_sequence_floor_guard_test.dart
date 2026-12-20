@@ -2,7 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../helpers/workflow_yaml.dart' show ciYamlFile, ciYamlFiles;
+import '../helpers/workflow_yaml.dart'
+    show ciYamlFile, ciYamlFiles, workflowYaml, YamlMap;
 
 /// 守卫：发布序号必须走 `tool/release_sequence.sh`，且地板高过所有历史发布序号。
 ///
@@ -53,6 +54,43 @@ void main() {
       isTrue,
       reason: 'expected ${workflowsDir.absolute.path}',
     );
+  });
+
+  test('发布保留完整提交历史，只有借用对象库的发布路径需要历史文件', () {
+    for (final String file in <String>[
+      '_build-android.yml',
+      '_build-ios.yml',
+      '_build-linux.yml',
+      '_build-macos.yml',
+      '_build-windows.yml',
+      'release-desktop.yml',
+      'release-server.yml',
+      'release.yml',
+    ]) {
+      final YamlMap jobs = workflowYaml(file)['jobs'] as YamlMap;
+      // Read direct steps only. Reusable jobs are checked in their own files.
+      final YamlMap inputs = jobs.values
+          .whereType<YamlMap>()
+          .expand<YamlMap>(
+            (YamlMap job) =>
+                (job['steps'] as List<dynamic>? ?? const <Object>[])
+                    .whereType<YamlMap>(),
+          )
+          .where(
+            (YamlMap step) =>
+                (step['uses'] as String? ?? '').startsWith('actions/checkout@'),
+          )
+          .map((YamlMap step) => step['with'])
+          .whereType<YamlMap>()
+          .singleWhere((YamlMap config) => config['fetch-depth'] == 0);
+      expect(
+        inputs['filter'],
+        file == 'release.yml'
+            ? r"${{ github.event_name == 'push' && 'blob:none' || '' }}"
+            : 'blob:none',
+        reason: file,
+      );
+    }
   });
 
   final String scriptText = seqScript.existsSync()

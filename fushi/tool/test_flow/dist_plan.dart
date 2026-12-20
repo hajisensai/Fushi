@@ -984,6 +984,17 @@ Set<String> distProgramsStartedByName(String source) {
   return out;
 }
 
+/// A direct child process launch, including a computed executable. The
+/// Linux CI batch planner uses this only for placement, never selection.
+bool distSuiteStartsProcess(String source) {
+  if (!source.contains('Process')) return false;
+  final List<_Tok> toks = _dartTokens(source);
+  for (int i = 0; i < toks.length; i++) {
+    if (_isProcessLaunch(toks, i)) return true;
+  }
+  return false;
+}
+
 /// `Process . start|run|runSync (` at [i].
 bool _isProcessLaunch(List<_Tok> toks, int i) =>
     i + 3 < toks.length &&

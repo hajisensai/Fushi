@@ -5,7 +5,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-import '../helpers/workflow_yaml.dart' show YamlMap, workflowYaml;
+import '../helpers/workflow_yaml.dart'
+    show YamlMap, workflowYaml, workflowDirectSteps, actionDirectSteps;
 
 /// 守卫：`fushi/lib/i18n/strings.g.dart` 不入库，凡是要编 app 的地方都先生成它。
 ///
@@ -66,6 +67,73 @@ void main() {
     expect(gen, contains("'lib/i18n/strings.g.dart'"));
     final String action = read('.github/actions/gen-i18n/action.yml');
     expect(stripComments(action), contains(genScript));
+  });
+
+  test('翻译缓存只保存生成文件和戳记，命中仍校验源码与产物', () {
+    final List<YamlMap> steps = actionDirectSteps(
+      './.github/actions/gen-i18n',
+      null,
+    );
+    final YamlMap key = steps.singleWhere(
+      (YamlMap step) => step['id'] == 'inputs',
+    );
+    expect(key['run'], contains('fushi/tool/gen_i18n.dart --input-hash'));
+    expect(
+      key['env']['SEED'],
+      r"${{ inputs.seed == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' }}",
+    );
+    final List<YamlMap> caches = steps
+        .where(
+          (YamlMap step) =>
+              (step['uses'] as String? ?? '').startsWith('actions/cache'),
+        )
+        .toList();
+    expect(caches, hasLength(2));
+    expect(caches.first['uses'], startsWith('actions/cache/restore@'));
+    expect(
+      caches.first['if'],
+      r"${{ success() && steps.inputs.outputs.seed != 'true' }}",
+    );
+    expect(caches.last['uses'], startsWith('actions/cache@'));
+    expect(
+      caches.last['if'],
+      r"${{ success() && steps.inputs.outputs.seed == 'true' }}",
+    );
+    for (final YamlMap cache in caches) {
+      expect(cache['with']['key'], r'${{ steps.inputs.outputs.key }}');
+      expect((cache['with']['path'] as String).trim().split('\n'), <String>[
+        'fushi/lib/i18n/strings.g.dart',
+        'fushi/.dart_tool/fushi_gen_i18n.stamp',
+      ]);
+      expect((cache['with'] as YamlMap).containsKey('restore-keys'), isFalse);
+    }
+    expect(steps.last['if'], r'${{ success() }}');
+    expect(steps.last['run'], contains(genScript));
+    expect(steps.last['run'], isNot(contains('--input-hash')));
+    final String gen = read(genScript);
+    expect(gen, contains('stdout.writeln(inputsHash(fushiAppDir()))'));
+    expect(gen, contains("saved['inputs'] == inputs"));
+    expect(gen, contains("saved['output'] == _fileHash(output)"));
+  });
+
+  test('只有发布任务提供各平台的翻译缓存', () {
+    YamlMap generator(String file, String job) => workflowDirectSteps(
+      file,
+      job,
+    ).singleWhere((YamlMap s) => s['uses'] == './.github/actions/gen-i18n');
+    expect(
+      generator('release.yml', 'tests')['with']['seed'],
+      r"${{ matrix.part == 'checks' }}",
+    );
+    for (final String platform in <String>['macos', 'windows']) {
+      expect(
+        generator('release-desktop.yml', platform)['with']['seed'],
+        r"${{ inputs.mode == 'release' }}",
+      );
+    }
+    for (final String job in <String>['unit-tests', 'affected-tests']) {
+      expect(generator('main.yml', job)['with']?['seed'], isNull);
+    }
   });
 
   /// [text] 里 [first] 出现在 [gen] 之前、[gen] 出现在 [last] 之前（[last] 可缺省）。

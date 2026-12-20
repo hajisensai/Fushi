@@ -137,13 +137,135 @@ artifact store (names.sh folds runner identity on top of it). Markdown is left o
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
+import sys
+
+
+class RegistryError(Exception):
+    """The registry or a key input is unusable; the message is shown as is."""
+
+
+# --- stamps --------------------------------------------------------------------------------------
+# A prepared library carries a stamp: `<library>.source`, JSON {tree, length, mtimeUtcTicks} -- the
+# source key it was built from (`key --features`), and its size and modification time when stamped, so
+# a library rebuilt or overwritten since (by hand, by another worktree) no longer passes for that tree.
+# Ticks are .NET ticks (100 ns since 0001-01-01 UTC): the format native_libs.ps1 has always written.
+# Android .so live in gradle's jniLibs source directory (prebuilt/android/), where any extra file gets
+# packaged; their stamps go to prebuilt/android-stamps/ instead.
+STAMP_SUFFIX = ".source"
+_EPOCH_TICKS = 621355968000000000
+
+
+def stamp_path(lib: str) -> str:
+    norm = lib.replace("\\", "/")
+    if "/prebuilt/android/" in norm:
+        return norm.replace("/prebuilt/android/", "/prebuilt/android-stamps/") + STAMP_SUFFIX
+    return lib + STAMP_SUFFIX
+
+
+def _mtime_ticks(st: "os.stat_result") -> int:
+    return st.st_mtime_ns // 100 + _EPOCH_TICKS
+
+
+def stamp_json(lib: str, tree: str) -> str:
+    st = os.stat(lib)
+    return json.dumps({"tree": tree, "length": st.st_size, "mtimeUtcTicks": _mtime_ticks(st)}, separators=(",", ":"))
+
+
+def stamp_holds(lib: str, tree: str) -> bool:
+    """`lib` exists and its stamp says it was built from `tree` and has not changed since."""
+    if not tree:
+        return False
+    try:
+        st = os.stat(lib)
+        with open(stamp_path(lib), encoding="utf-8-sig") as f:
+            stamp = json.load(f)
+        return (
+            stamp.get("tree") == tree
+            and int(stamp.get("length", -1)) == st.st_size
+            and int(stamp.get("mtimeUtcTicks", -1)) == _mtime_ticks(st)
+        )
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def stamp_write(lib: str, tree: Optional[str]) -> None:
+    path = stamp_path(lib)
+    if not tree:
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            pass
+        return
+    text = stamp_json(lib, tree)
+    directory = os.path.dirname(path) or "."
+    os.makedirs(directory, exist_ok=True)
+    import tempfile
+
+    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+_STAMP_COMMANDS = ("stamp-check", "stamp-json", "stamp-write")
+
+
+def main(argv: Sequence[str]) -> int:
+    # Plain \n on every OS: the shell callers split / compare the output (Git Bash would keep the \r).
+    # UTF-8 on every OS too: library paths come back through stamp-check / host-stale, and native_libs.ps1
+    # and host_native_libs.dart decode UTF-8.
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[attr-defined]
+    if not argv:
+        print(__doc__, file=sys.stderr)
+        return 2
+    cmd, args = argv[0], list(argv[1:])
+    # The stamp commands read no registry: they are about one file and the tree it is checked against.
+    if cmd == "stamp-check":
+        if len(args) < 2:
+            raise RegistryError("usage: stamp-check <tree> <library>...")
+        tree, libs = args[0], args[1:]
+        holding = [lib for lib in libs if stamp_holds(lib, tree)]
+        for lib in holding:
+            print(lib)
+        return 0 if len(holding) == len(libs) else 1
+    if cmd in _STAMP_COMMANDS:
+        if len(args) not in (1, 2):
+            raise RegistryError(f"usage: {cmd} <library> [<tree>]")
+        lib, tree = args[0], (args[1] if len(args) == 2 else None)
+        if cmd == "stamp-write":
+            stamp_write(lib, tree)
+            return 0
+        print(stamp_path(lib))
+        if tree:
+            print(stamp_json(lib, tree))
+        return 0
+    return _registry_command(cmd, args)
+
+
+def _cli() -> None:
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except RegistryError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        sys.exit(1)
+
+
+# Native installers invoke these commands repeatedly, including during concurrent
+# copies. They never need a registry, a Git process or the source scanners.
+# Keep this tool self-contained: sparse checkouts and fixtures copy it alone.
+if __name__ == "__main__" and len(sys.argv) > 1 and sys.argv[1] in _STAMP_COMMANDS:
+    _cli()
+
+
+import hashlib
 import re
 import subprocess
-import sys
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -204,10 +326,6 @@ PLATFORM_KEYS = frozenset({"artifact", "required", "bundled_by", "fallback", "vi
 # check and a stale-library mismatch need it).
 NO_ABI_HANDSHAKE: tuple = ()
 WIRING_BASELINE = "native/crates_wiring_baseline.json"
-
-
-class RegistryError(Exception):
-    """The registry or a key input is unusable; the message is shown as is."""
 
 
 @dataclass(frozen=True)
@@ -417,7 +535,9 @@ def route_paths(root: Path, crates: Sequence[Crate], target: str, extra: Sequenc
     """Committed native inputs the build-multiplatform.yml job of <target> reads (see `route-paths`)."""
     if target not in ROUTE_TARGETS:
         raise RegistryError(f"route target must be one of {ROUTE_TARGETS}, got {target!r}")
-    out: List[str] = []
+    # Every target uses the registry and pinned Rust toolchain. Keep this
+    # common routing rule here, not in each job's handwritten regex.
+    out = ["native/crates.json", "tool/native_crates.py", "rust-toolchain.toml", ".github/actions/setup-fushi-rust"]
     for c in crates:
         builds = c.server if target == "server" else (target in c.platforms or target in c.build)
         if not builds:
@@ -589,71 +709,6 @@ def host_local_libs(crates: Sequence[Crate], platform: str) -> List[Tuple[Crate,
             libs.append(f"{base}/{ID_AUDIT_DIR}/{entry.artifact}")
         out.append((c, libs))
     return out
-
-
-# --- stamps --------------------------------------------------------------------------------------
-# A prepared library carries a stamp: `<library>.source`, JSON {tree, length, mtimeUtcTicks} -- the
-# source key it was built from (`key --features`), and its size and modification time when stamped, so
-# a library rebuilt or overwritten since (by hand, by another worktree) no longer passes for that tree.
-# Ticks are .NET ticks (100 ns since 0001-01-01 UTC): the format native_libs.ps1 has always written.
-# Android .so live in gradle's jniLibs source directory (prebuilt/android/), where any extra file gets
-# packaged; their stamps go to prebuilt/android-stamps/ instead.
-STAMP_SUFFIX = ".source"
-_EPOCH_TICKS = 621355968000000000
-
-
-def stamp_path(lib: str) -> str:
-    norm = lib.replace("\\", "/")
-    if "/prebuilt/android/" in norm:
-        return norm.replace("/prebuilt/android/", "/prebuilt/android-stamps/") + STAMP_SUFFIX
-    return lib + STAMP_SUFFIX
-
-
-def _mtime_ticks(st: "os.stat_result") -> int:
-    return st.st_mtime_ns // 100 + _EPOCH_TICKS
-
-
-def stamp_json(lib: str, tree: str) -> str:
-    st = os.stat(lib)
-    return json.dumps({"tree": tree, "length": st.st_size, "mtimeUtcTicks": _mtime_ticks(st)}, separators=(",", ":"))
-
-
-def stamp_holds(lib: str, tree: str) -> bool:
-    """`lib` exists and its stamp says it was built from `tree` and has not changed since."""
-    if not tree:
-        return False
-    try:
-        st = os.stat(lib)
-        with open(stamp_path(lib), encoding="utf-8-sig") as f:
-            stamp = json.load(f)
-        return (
-            stamp.get("tree") == tree
-            and int(stamp.get("length", -1)) == st.st_size
-            and int(stamp.get("mtimeUtcTicks", -1)) == _mtime_ticks(st)
-        )
-    except (OSError, ValueError, TypeError, AttributeError):
-        return False
-
-
-def stamp_write(lib: str, tree: Optional[str]) -> None:
-    path = stamp_path(lib)
-    if not tree:
-        try:
-            os.remove(path)
-        except FileNotFoundError:
-            pass
-        return
-    text = stamp_json(lib, tree)
-    directory = os.path.dirname(path) or "."
-    os.makedirs(directory, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=directory)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
-            f.write(text)
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
 
 
 # host-stale statuses (the `status\t<word>` line; host_native_libs.dart reads only this word).
@@ -1831,36 +1886,8 @@ def _raw_crate(root: Path, name: str) -> dict:
     raise RegistryError(f"unknown crate {name!r} (native/crates.json)")
 
 
-def main(argv: Sequence[str]) -> int:
-    # Plain \n on every OS: the shell callers split / compare the output (Git Bash would keep the \r).
-    # UTF-8 on every OS too: library paths come back through stamp-check / host-stale, and native_libs.ps1
-    # and host_native_libs.dart decode UTF-8.
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")  # type: ignore[attr-defined]
+def _registry_command(cmd: str, args: List[str]) -> int:
     root = repo_root()
-    if not argv:
-        print(__doc__, file=sys.stderr)
-        return 2
-    cmd, args = argv[0], list(argv[1:])
-    # The stamp commands read no registry: they are about one file and the tree it is checked against.
-    if cmd == "stamp-check":
-        if len(args) < 2:
-            raise RegistryError("usage: stamp-check <tree> <library>...")
-        tree, libs = args[0], args[1:]
-        holding = [lib for lib in libs if stamp_holds(lib, tree)]
-        for lib in holding:
-            print(lib)
-        return 0 if len(holding) == len(libs) else 1
-    if cmd in ("stamp-json", "stamp-write"):
-        if len(args) not in (1, 2):
-            raise RegistryError(f"usage: {cmd} <library> [<tree>]")
-        lib, tree = args[0], (args[1] if len(args) == 2 else None)
-        if cmd == "stamp-write":
-            stamp_write(lib, tree)
-            return 0
-        print(stamp_path(lib))
-        if tree:
-            print(stamp_json(lib, tree))
-        return 0
     crates = load(root)
     if cmd == "host-local-libs":
         if len(args) not in (1, 2):
@@ -2078,8 +2105,4 @@ def main(argv: Sequence[str]) -> int:
 
 
 if __name__ == "__main__":
-    try:
-        sys.exit(main(sys.argv[1:]))
-    except RegistryError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        sys.exit(1)
+    _cli()

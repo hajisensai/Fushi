@@ -30,6 +30,8 @@ import '../test_flow/heavy_job.dart'
     show heavyLocalJobCapMb, withHeavyWorktreeForRun;
 import '../test_flow/flutter_test_failure_filter.dart'
     show renderFlutterTestFailureSummary;
+import '../test_flow/hosted_queue.dart'
+    show kHostedStartedFile, kHostedYieldReason;
 import '../test_flow/suite_timings.dart';
 import '../test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 import 'sched_client.dart';
@@ -91,6 +93,7 @@ class SchedTestJobSpec {
     this.flutterArgs = const <String>[],
     this.concurrency,
     this.coverage = false,
+    this.assistHosted = false,
     this.coverageOut,
     this.itest = false,
     this.nodes,
@@ -110,6 +113,10 @@ class SchedTestJobSpec {
 
   /// The checkout root (forward slashes).
   final String repoRoot;
+
+  /// Only a redundant local copy of an independently scheduled hosted unit.
+  /// Never shorten ordinary tests, classification or the actual hosted run.
+  final bool assistHosted;
 
   /// `fushi` or `packages/<name>`.
   final String package;
@@ -949,7 +956,25 @@ class _TestJob {
         unawaited(_ended(SchedFailed('scheduler connection: $e')));
       },
     );
+    // A newer local_gate can stop just this redundant copy once the
+    // hosted test step is actually running. Ordinary jobs never poll.
+    void yieldIfHosted() {
+      if (_over || !File('${log.dir.path}/$kHostedStartedFile').existsSync()) {
+        return;
+      }
+      log.say('Hosted tests started; releasing this assisted unit');
+      unawaited(
+        _ended(const SchedSuperseded(), explanation: kHostedYieldReason),
+      );
+      _handle.cancel();
+    }
+
+    final Timer? watch = spec.assistHosted
+        ? Timer.periodic(const Duration(seconds: 3), (_) => yieldIfHosted())
+        : null;
+    if (spec.assistHosted) yieldIfHosted();
     final int code = await _end.future;
+    watch?.cancel();
     await sub.cancel();
     return code;
   }
@@ -1402,6 +1427,14 @@ class _TestJob {
       '${failure == null ? 'ok' : 'FAILED'} in ${elapsed.inSeconds}s; '
       '${_pending.length} suites left',
     );
+    // Infrastructure retries above can still recover. Once a test failure
+    // is recorded, this unit can never be published by the helper. Preserve
+    // the original red and use normal cancellation and missing-suite reporting.
+    if (spec.assistHosted && failure != null && r.infraError == null) {
+      log.say('Hosted assistance stopped after a failed batch; no unit credit');
+      unawaited(_finish());
+      return;
+    }
     _advance();
   }
 
@@ -1524,7 +1557,7 @@ class _TestJob {
     _remote.clear();
   }
 
-  Future<void> _ended(Exception reason) async {
+  Future<void> _ended(Exception reason, {String? explanation}) async {
     if (_over) return;
     _over = true;
     final ({int code, String text}) end = _endedOf(reason);
@@ -1533,7 +1566,7 @@ class _TestJob {
     log.say(
       end.code == kSchedTimedOutExit
           ? 'DIST TEST VERDICT: FAILED - ${end.text}'
-          : 'DIST TEST VERDICT: NOT RUN - ${end.text}',
+          : 'DIST TEST VERDICT: NOT RUN - ${explanation ?? end.text}',
     );
     _end.complete(end.code);
   }

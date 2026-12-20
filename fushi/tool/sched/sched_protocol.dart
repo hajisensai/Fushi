@@ -459,7 +459,14 @@ const int kSchedProtocol = 1;
 /// credited. Older daemons share the node records; the `tree:` prefix keeps
 /// their pub hashes apart. Wire unchanged. (The 12-16 integration recorded
 /// this as a hash-only change while develop took 48 and 49.)
-const int kSchedGeneration = 50;
+///
+/// 51: Linux local batches now use process-group CPU samples to distinguish
+/// stalled suite loads from slow compiles. Lost samples restart the idle
+/// window. Heavy singleton refusals retain a separate limit for ordinary
+/// batches. The message table and delegate wire are unchanged.
+/// Unmeasured file-only analyzes allow for small idle memory fluctuations.
+/// Also enables optional idle assistance for queued hosted shards or their host library prerequisite.
+const int kSchedGeneration = 51;
 
 /// The delegate wire's version: the part of the protocol
 /// ([kSchedDelegateMessages], their fields in [kSchedMessageFields], and

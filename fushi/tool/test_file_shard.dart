@@ -9,6 +9,8 @@ import 'test_flow/test_file_shards.dart';
 ///
 ///   dart tool/test_file_shard.dart --file-shard=<i>/<n> [--suite-timings=<table>]
 ///       → the sorted suite paths of shard i, one per line
+///   Add --from-stdin to partition an already selected list (one path per
+///   line). Do not reapply full-suite tag filters to this explicit list.
 ///   dart tool/test_file_shard.dart --summary=<n> [--suite-timings=<table>]
 ///       [--measure-with=<table>]
 ///       → per shard: files and predicted suite-minutes; with
@@ -18,11 +20,14 @@ import 'test_flow/test_file_shards.dart';
 /// `--suite-timings` defaults to the checked-in tool/test_flow/suite_timings.json.
 void main(List<String> args) {
   TestFileShard? shard;
+  bool fromStdin = false;
   int? summary;
   String? timings;
   String? measureWith;
   for (final String arg in args) {
-    if (arg.startsWith('--file-shard=')) {
+    if (arg == '--from-stdin') {
+      fromStdin = true;
+    } else if (arg.startsWith('--file-shard=')) {
       shard = TestFileShard.tryParse(arg.substring('--file-shard='.length));
       if (shard == null) _usage('invalid $arg');
     } else if (arg.startsWith('--summary=')) {
@@ -41,6 +46,32 @@ void main(List<String> args) {
   }
   for (final String? path in <String?>[timings, measureWith]) {
     if (path != null && !File(path).existsSync()) _usage('no such file: $path');
+  }
+  if (fromStdin) {
+    if (shard == null || measureWith != null) {
+      _usage('--from-stdin needs --file-shard');
+    }
+    final Map<String, int> files = <String, int>{};
+    while (true) {
+      final String? path = stdin.readLineSync();
+      if (path == null) break;
+      if (!path.startsWith('test/') ||
+          !path.endsWith('_test.dart') ||
+          path.split('/').contains('..') ||
+          files.containsKey(path)) {
+        _usage('invalid or duplicate suite: $path');
+      }
+      files[path] = File(path).lengthSync();
+    }
+    if (files.length < shard.total) _usage('fewer files than shards');
+    final weights = suiteShardWeights(
+      files,
+      readSuiteTimings(File(timings ?? kSuiteTimingsPath)),
+    );
+    for (final String path in selectTestFileShard(weights, shard)) {
+      stdout.writeln(path);
+    }
+    return;
   }
   final TestFilePartition partition = appTestFilePartition(
     total: shard?.total ?? summary!,
@@ -76,7 +107,7 @@ void main(List<String> args) {
 Never _usage(String problem) {
   stderr.writeln(
     '$problem\nusage: dart tool/test_file_shard.dart '
-    '(--file-shard=<i>/<n> | --summary=<n> [--measure-with=<table>]) '
+    '(--file-shard=<i>/<n> [--from-stdin] | --summary=<n> [--measure-with=<table>]) '
     '[--suite-timings=<table>]',
   );
   exit(64);

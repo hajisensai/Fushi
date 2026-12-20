@@ -312,6 +312,14 @@ class _MemShort {
   bool congested = false;
   int untilUs = 0;
   int streak = 0;
+  // A singleton can have a higher memory floor than a whole ordinary
+  // batch. Retain the one-unit limit for any pending heavy suite, but
+  // remember how many ordinary units fit the same reported room.
+  int? ordinaryUnits;
+
+  int limit(bool heavyPending) =>
+      units <= 0 || heavyPending ? units : (ordinaryUnits ?? units);
+
   int units = 0;
 
   /// When the worker last refused (microseconds).
@@ -2342,11 +2350,24 @@ class SchedDaemon {
     // worker, which then admits the batch unchecked (worker_proc.sh
     // wp_mem_admit) -- on the very machine with no room at all. A node
     // without room is unavailable to every job instead ([_roomOf]).
+    int admission = need;
+    if (room != null && room > 0 && !measured && need > room) {
+      admission = room;
+      // A first file-only analyze has no peak for its own scope. Asking
+      // for the entire last probe leaves no room for SSH / worker startup
+      // jitter (seven idle Mac refusals were 6-176 MiB short). Keep the full
+      // scheduler booking, worker floor and cap. Only the provisional
+      // admission estimate gets a margin of at most 1/32 and 192 MiB.
+      if (j.work case SchedAnalyzeWork(:final paths)
+          when paths.isNotEmpty &&
+              paths.every((path) => path.endsWith('.dart'))) {
+        final int margin = room ~/ 32;
+        admission -= margin < 192 ? margin : 192;
+      }
+    }
     return SchedRemoteMemory(
       capMb: capMb,
-      needMb: room != null && room > 0 && !measured && need > room
-          ? room
-          : need,
+      needMb: admission,
       floorMb: schedRemoteReserveMb(n.memTotalMb),
     );
   }
@@ -2387,6 +2408,8 @@ class SchedDaemon {
 
   SchedJob _jobView(_Job j) {
     final ({Map<String, String> why, Map<String, int> units}) room = _roomOf(j);
+    final bool heavyPending =
+        j.memShort.isNotEmpty && j.pending.any((u) => u.memHeavy);
     int speculative = 0;
     for (final String id in j.tasks) {
       if (_tasks[id]?.duplicateOf != null) speculative++;
@@ -2425,10 +2448,10 @@ class SchedDaemon {
       memShortUnits: <String, int>{
         ...room.units,
         for (final MapEntry<String, _MemShort> e in j.memShort.entries)
-          if (e.value.units > 0)
+          if (e.value.limit(heavyPending) case final int limit when limit > 0)
             e.key: switch (room.units[e.key]) {
-              final int r? when r < e.value.units => r,
-              _ => e.value.units,
+              final int r? when r < limit => r,
+              _ => limit,
             },
       },
       memShortCongested: <String>{
@@ -3620,14 +3643,12 @@ class SchedDaemon {
         // node rests (BUG-5917: a 16 GB Mac refused 22- and 11-suite
         // batches 4 minutes apart until the Mac-only suites stalled out,
         // while 2 suites fit its room).
-        final int? fits = memShort == null
+        final int? roomMb = memShort == null
             ? null
-            : _unitsThatFit(
-                j,
-                n,
-                below: t.units.length,
-                roomMb: memShort.availMb - memShort.heldMb - memShort.floorMb,
-              );
+            : memShort.availMb - memShort.heldMb - memShort.floorMb;
+        final int? fits = roomMb == null
+            ? null
+            : _unitsThatFit(j, n, below: t.units.length, roomMb: roomMb);
         // What was refused is this job's need against the room the
         // machine had: only this job rests there (SchedJob.memShortWhy,
         // BUG-5969). Kept in this daemon's job, not in the node's record
@@ -3635,6 +3656,21 @@ class SchedDaemon {
         // daemon's or another's -- need what they need and go on to be
         // admitted or refused by the worker on their own.
         final _MemShort m = j.memShort[n.name] ??= _MemShort();
+        final int oldLimit = m.limit(false);
+        // Keep any earlier batch-size restriction (BUG-5978). The
+        // fallback to one still applies when no ordinary batch fits.
+        m.ordinaryUnits =
+            roomMb != null &&
+                t.units.length == 1 &&
+                j.units[t.units.single]?.memHeavy == true &&
+                roomMb < schedMemHeavyNeedMb(1)
+            ? _unitsThatFit(
+                j,
+                n,
+                below: (oldLimit > 0 ? oldLimit : j.units.length) + 1,
+                roomMb: roomMb,
+              )
+            : null;
         m
           ..atUs = now
           ..why = message

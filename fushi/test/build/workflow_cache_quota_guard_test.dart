@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/native_registry.dart' show resolvePython3;
 import '../helpers/workflow_yaml.dart';
 import '../helpers/source_guard.dart';
 
@@ -136,6 +137,74 @@ void main() {
     expect(vcpkg, <String, int>{'linux-server': 2, 'macos': 2, 'windows': 2});
   });
 
+  test('Android arm64 只从 develop 写入已核验的库，命中仍走 ELF 和 ABI 检查', () {
+    final List<YamlMap> steps = actionDirectSteps(
+      './.github/actions/android-native-libs',
+      null,
+    );
+    YamlMap step(String id) => steps.singleWhere((YamlMap s) => s['id'] == id);
+    final YamlMap restore = step('candidates');
+    expect(step('binary')['if'], contains("inputs.abis == 'arm64-v8a'"));
+    expect(restore['uses'], startsWith('actions/cache/restore@'));
+    expect(
+      restore['with']['restore-keys'],
+      r'${{ steps.binary.outputs.prefix }}',
+    );
+    expect(step('reuse')['run'], contains('arm64_cache.py restore'));
+    expect(
+      step('rust')['if'],
+      contains("steps.reuse.outputs.complete != 'true'"),
+    );
+    final YamlMap verify = steps.singleWhere(
+      (YamlMap s) => (s['run'] ?? '').contains('verify_abi.sh'),
+    );
+    expect(
+      step('reuse')['if'],
+      contains("steps.candidates.outcome == 'success'"),
+    );
+    expect(
+      verify['if'],
+      contains(
+        "steps.reuse.outcome == 'success' && steps.reuse.outputs.complete == 'true'",
+      ),
+    );
+    expect(verify['if'], contains("steps.ndk.outcome == 'success'"));
+    expect(steps.indexOf(verify), greaterThan(steps.indexOf(step('reuse'))));
+    expect(steps.indexOf(verify), lessThan(steps.indexOf(step('stage'))));
+    final YamlMap save = workflowDirectSteps(
+      'release.yml',
+      'build',
+    ).namedStep('Save verified develop Android arm64 libraries');
+    expect(save['uses'], startsWith('actions/cache/save@'));
+    expect(save['with']['path'], restore['with']['path']);
+    expect(save['with']['key'], r'${{ steps.native_build.outputs.arm64-key }}');
+    for (final String condition in <String>[
+      "github.event_name == 'push'",
+      "github.ref == 'refs/heads/develop'",
+    ]) {
+      expect(save['if'], contains(condition));
+      expect(step('stage')['if'], contains(condition));
+    }
+    expect(save['if'], contains("steps.native_build.outcome == 'success'"));
+    expect(
+      workflowDirectSteps(
+        'main.yml',
+        'build',
+      ).any((YamlMap s) => s['name'] == save['name']),
+      isFalse,
+    );
+  });
+
+  test('Android 缓存按源码闭包失效，拒绝损坏的库和未知工具链', () {
+    final List<String> python = resolvePython3();
+    final ProcessResult result = Process.runSync(python.first, <String>[
+      ...python.skip(1),
+      '../.github/actions/android-native-libs/arm64_cache_test.py',
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+    expect(result.stderr, matches(RegExp(r'Ran [1-9]\d* tests')));
+  });
+
   test('workflows 目录存在', () {
     expect(
       workflowsDir.existsSync(),
@@ -145,13 +214,13 @@ void main() {
   });
 
   test(
-    'host test binaries are read by exact key and only develop populates the cache',
+    'only verified host library pairs are reused and only develop populates the cache',
     () {
       final String action = File(
         '../.github/actions/host-test-libs/action.yml',
       ).readAsStringSync();
       final String key = File(
-        '../.github/actions/host-test-libs/cache-key.sh',
+        '../.github/actions/host-test-libs/cache_manifest.py',
       ).readAsStringSync();
       final List<YamlMap> steps = actionDirectSteps(
         './.github/actions/host-test-libs',
@@ -197,26 +266,71 @@ void main() {
         lessThan(steps.indexOf(step('rust'))),
       );
       expect(action, contains('actions/cache/restore@'));
-      expect(action, isNot(contains('restore-keys:')));
+      expect(
+        step('cached')['with']['restore-keys'],
+        r"${{ inputs.restore-only != 'true' && steps.plan.outputs.cache_prefix || '' }}",
+      );
       expect(action, isNot(contains('actions/cache/save@')));
       expect(action, contains('steps.cached.outputs.cache-hit'));
-      expect(action, contains(r'if [ ! -s "$file" ] || [ -L "$file" ]; then'));
-      expect(action, contains(r'if [ "$RESTORED" = true ]; then'));
+      final String compile = step('build')['run'] as String;
       expect(
-        action.indexOf(r'if [ "$RESTORED" = true ]; then'),
+        step('plan')['run'],
+        contains(r"""cargo_root=${rust_libs%%$'\n'*}"""),
+      );
+      expect(
+        step('build')['env']['CARGO_ROOT'],
+        r'${{ steps.plan.outputs.cargo_root }}',
+      );
+      expect(
+        compile,
+        contains(
+          r'export CARGO_BUILD_BUILD_DIR="$GITHUB_WORKSPACE/native/$CARGO_ROOT/target"',
+        ),
+      );
+      expect(
+        steps.where(
+          (s) => s['run'].toString().contains('CARGO_BUILD_BUILD_DIR'),
+        ),
+        hasLength(1),
+      );
+      expect(compile, isNot(contains('GITHUB_ENV')));
+      expect(compile, isNot(contains('CARGO_TARGET_DIR=')));
+      expect(step('restored')['run'], contains('cache_manifest.py restore'));
+      expect(
+        step('build')['env']['VERIFIED_CRATES'],
+        r'${{ steps.restored.outputs.crates }}',
+      );
+      expect(
+        step('build')['run'],
+        contains(
+          r'if [ "$RESTORED" = true ] || [[ " $VERIFIED_CRATES " == *" $crate "* ]]; then',
+        ),
+      );
+      expect(
+        action.indexOf(r'if [ "$RESTORED" = true ]'),
         lessThan(action.indexOf(r'verify_abi.sh" "$plain" nm')),
       );
+      final YamlMap record = steps.singleWhere(
+        (s) => s['run'].toString().contains('cache_manifest.py record'),
+      );
+      expect(steps.indexOf(record), greaterThan(steps.indexOf(step('verify'))));
+      expect(steps.indexOf(record), greaterThan(steps.indexOf(step('upload'))));
+      expect(record['if'], contains("github.ref == 'refs/heads/develop'"));
+      expect(record['if'], contains("steps.verify.outcome == 'success'"));
       for (final String input in <String>[
-        'host-test-libs',
-        'native_crates.py paths',
-        'native_crates.py tree-key',
+        'registry.host_test_libs',
+        'registry.crate_key',
+        'registry.tree_key',
         'native/crates.json',
         '.github/actions/host-test-libs',
         'ImageOS',
         'ImageVersion',
         'RUNNER_ARCH',
-        r'$pin',
+        'pin',
         'RUSTFLAGS',
+        'lib.is_symlink()',
+        'saved.get("key") != entry["key"]',
+        'checksums(directory, entry["paths"])',
       ]) {
         expect(key, contains(input), reason: input);
       }

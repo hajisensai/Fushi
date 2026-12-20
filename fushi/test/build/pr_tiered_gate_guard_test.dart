@@ -134,6 +134,50 @@ void main() {
     expect(affected, contains("steps.hostlibs.outcome == 'success'"));
   });
 
+  test('PR 分流只决定任务位置，两路失败都阻止 build 通过', () {
+    final YamlMap build = workflowYaml('main.yml')['jobs']['build'] as YamlMap;
+    expect(build['strategy']['fail-fast'], isFalse);
+    expect(
+      build['strategy']['matrix']['part'],
+      r"""${{ fromJSON(needs.plan.outputs.split_android == 'true' && '["analysis","android"]' || '["combined"]') }}""",
+    );
+    expect(build['with']['part'], r'${{ matrix.part }}');
+    expect(build.containsKey('continue-on-error'), isFalse);
+    final List<YamlMap> steps = buildSteps();
+    final YamlMap r8 = steps.singleWhere((YamlMap step) => step['id'] == 'r8');
+    expect(
+      buildSelection(r8),
+      unorderedEquals(<String>[
+        "github.event_name == 'pull_request'",
+        "inputs.part != 'analysis'",
+      ]),
+    );
+    for (final String name in <String>[
+      'Run dart analyze',
+      'Analyze the standalone packages (not workspace members)',
+      'fushi_lints gate (plugin-loaded sentinel + allowance ratchet)',
+      'Analyze packages that mount fushi_lints',
+    ]) {
+      expect(
+        buildSelection(steps.namedStep(name)),
+        contains("inputs.part != 'android'"),
+        reason: name,
+      );
+    }
+    final YamlMap gradle = steps.namedStep('Cache Gradle caches');
+    expect(steps.indexOf(r8), lessThan(steps.indexOf(gradle)));
+    expect(
+      gradle['if'],
+      contains(
+        "github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true'",
+      ),
+    );
+    final String plan = job('plan');
+    expect('gh api --paginate'.allMatches(plan), hasLength(1));
+    expect(r'cat "$RUNNER_TEMP/pr-paths"'.allMatches(plan), hasLength(2));
+    expect(plan, contains('echo "split_android=true"'));
+  });
+
   test('plan 判不出来时一律跑全量（fail safe）', () {
     final String plan = job('plan');
     // 非 PR 事件、进 main、fork、标签、清单取不到 / 为空 / 可能被截断。
@@ -247,9 +291,11 @@ void main() {
       buildSelection(
         buildSteps().namedStep('Analyze packages that mount fushi_lints'),
       ),
-      <String>['inputs.packages'],
+      <String>['inputs.packages', "inputs.part != 'android'"],
     );
-    expect(buildSelection(buildSteps().namedStep('Run dart analyze')), isEmpty);
+    expect(buildSelection(buildSteps().namedStep('Run dart analyze')), <String>[
+      "inputs.part != 'android'",
+    ]);
     // test/js alone does not trigger the Flutter build. Run it on the
     // existing Node runner, independent of the Dart plan and native jobs.
     const String js = 'Run JS behavior tests (jsdom)';
@@ -264,6 +310,42 @@ void main() {
     );
     expect(node.needs, isEmpty);
     expect(node.sequence.first.inputs['persist-credentials'], 'false');
+    // 稀疏检出漏了整棵树时，按目录枚举的守卫会静默少查一组文件。
+    // 对照实际 YAML，跨包查询必须同时读 pubspec 与 lib，不能只列当前包名。
+    final YamlMap checkout =
+        workflowDirectSteps('main.yml', node.id).first['with'] as YamlMap;
+    expect(checkout['sparse-checkout-cone-mode'], isFalse);
+    final List<String> roots = const LineSplitter().convert(
+      checkout['sparse-checkout'] as String,
+    );
+    expect(
+      roots,
+      containsAll(<String>[
+        '/.gitignore',
+        '/fushi/.gitignore',
+        '/test/js/',
+        '/tools/browser-extension/',
+        '/tool/reader_pitch_headless/',
+        for (final String dir in [
+          'assets',
+          'i18n_src',
+          'integration_test',
+          'lib',
+          'test/pages',
+          'test_driver',
+          'tool',
+        ])
+          '/fushi/$dir/',
+        for (final String group in ['packages', 'third_party']) ...[
+          '/$group/*/pubspec.yaml',
+          '/$group/*/lib/',
+        ],
+      ]),
+    );
+    expect(
+      roots.where((String root) => root.trimLeft().startsWith('!')),
+      isEmpty,
+    );
     final CiStep tests = stepOf(node.id, js);
     expect(tests.selection, isNull);
     expect(tests.script.join('\n'), contains('npm test'));
@@ -273,6 +355,63 @@ void main() {
       isFalse,
       reason: 'jsdom 跑在 browser-extension，不进 Flutter 构建',
     );
+  });
+
+  test('PR 包测试两组互补，在全局选测后才按同一提交分配', () {
+    expect(
+      workflowJob('main.yml', 'package-tests')['strategy']['matrix']['group'],
+      <String>['largest', 'rest'],
+    );
+    final String script = job('package-tests');
+    expect(script, contains(r'PACKAGE_GROUP: ${{ matrix.group }}'));
+    expect(script, contains('git ls-tree -rz --name-only HEAD -- packages/'));
+    final String code = workflowRuns(
+      'main.yml',
+      'package-tests',
+    ).split("python3 -c '\n").last.split("\n' ").first;
+    final List<String> python = resolvePython3();
+    ProcessResult largest(List<String> files) {
+      final String input = jsonEncode(files.join('\x00'));
+      return Process.runSync(python.first, <String>[
+        ...python.skip(1),
+        '-c',
+        'import io,sys\nsys.stdin=io.TextIOWrapper(io.BytesIO($input.encode()))\n$code',
+        'vendor',
+      ]);
+    }
+
+    final List<String> paths = <String>[
+      'packages/b/test/sub/y_test.dart',
+      'packages/a/test/x_test.dart',
+      'packages/b/test/helper.dart',
+      'packages/b/lib/z_test.dart',
+      'packages/vendor/test/x_test.dart',
+      'packages/vendor/test/y_test.dart',
+    ];
+    expect(largest(paths).stdout.toString().trim(), 'a');
+    paths.add('packages/b/test/z_test.dart');
+    expect(largest(paths).stdout.toString().trim(), 'b');
+    expect(largest(<String>[]).exitCode, isNot(0));
+    expect(
+      script,
+      contains(r'if [[ "$name" == "$largest" ]]; then group=largest; fi'),
+    );
+    final int assigned = script.indexOf(
+      r'if [[ "$group" != "$PACKAGE_GROUP" ]]',
+    );
+    expect(
+      script.indexOf(r'matched=$((matched + 1))'),
+      greaterThanOrEqualTo(0),
+    );
+    expect(assigned, greaterThan(script.indexOf(r'matched=$((matched + 1))')));
+    expect(
+      assigned,
+      lessThan(
+        script.indexOf('dart ../../fushi/tool/flutter_test_failures.dart'),
+      ),
+    );
+    expect(script, contains(r'[ "$matched" -eq 0 ]'));
+    expect(script, contains(r'[ "$ran" -ne "$assigned" ]'));
   });
 
   test('PR 和发布的包测试由本地选测同一份排除表驱动', () {
@@ -356,7 +495,7 @@ void main() {
     );
   });
 
-  test('合并后的全量兜底还在：release.yml 在 develop 的 push 上跑 4 片单测', () {
+  test('合并后的全量兜底还在：release.yml 在 develop 的 push 上跑 6 片单测', () {
     // 快门选不到只经传递依赖受影响的测试；这条兜底没了，分层就是在裸奔。
     expect(workflowYaml('release.yml')['on']['push']['branches'], <String>[
       'main',
@@ -366,7 +505,7 @@ void main() {
       releaseWorkflow,
       contains(
         'dart run tool/flutter_test_failures.dart '
-        r'--file-shard=${{ matrix.part }}/4',
+        r'--file-shard=${{ matrix.part }}/6',
       ),
     );
   });
@@ -541,6 +680,61 @@ void main() {
         warm.condition,
         contains('github.event.pull_request.head.repo.fork != true'),
       );
+      final YamlMap producer = workflowJob('main.yml', 'host-test-libs');
+      expect(producer['strategy']['fail-fast'], isFalse);
+      expect(
+        producer['strategy']['matrix']['libraries'],
+        r'''${{ fromJSON(needs.plan.outputs.host_split == 'true' && '["audit-cpp","rust"]' || '["all"]') }}''',
+      );
+      expect(
+        workflowJob('main.yml', 'plan')['outputs']['host_split'],
+        r"${{ steps.warm.outputs.can-split == 'true' && steps.warm.outputs.restored-artifact != 'true' }}",
+      );
+      expect(
+        workflowDirectSteps('main.yml', 'host-test-libs').namedStep(
+          'Build the host test libraries (native/crates.json)',
+        )['with']['build-part'],
+        r'${{ matrix.libraries }}',
+      );
+      final List<YamlMap> hostSteps = actionDirectSteps(
+        './.github/actions/host-test-libs',
+        null,
+      );
+      YamlMap host(String id) => hostSteps.singleWhere((s) => s['id'] == id);
+      expect(
+        host('upload')['with']['name'],
+        r"${{ inputs.build-part == 'audit-cpp' && format('{0}-audit-cpp', inputs.upload-artifact) || inputs.upload-artifact }}",
+      );
+      expect(
+        host('paired')['with']['name'],
+        r'${{ inputs.from-artifact }}-audit-cpp',
+      );
+      expect(host('paired')['if'], contains("inputs.fetch-parts == 'true'"));
+      expect(host('fetch')['with']['name'], r'${{ inputs.from-artifact }}');
+      expect(
+        hostSteps.indexOf(host('paired')),
+        lessThan(hostSteps.indexOf(host('fetch'))),
+      );
+      expect(host('verify')['env']['PART'], r'${{ inputs.build-part }}');
+      expect(
+        host('verify')['run'],
+        contains(r'cache_manifest.py verify-part "$PLATFORM" "$PART"'),
+      );
+      expect(host('fetch')['if'], contains('success()'));
+      expect(
+        host('verify')['if'],
+        contains("steps.fetch.outcome == 'success'"),
+      );
+      for (final id in ['unit-tests', 'package-tests', 'affected-tests']) {
+        final use = workflowDirectSteps(
+          'main.yml',
+          id,
+        ).singleWhere((s) => s['uses'] == './.github/actions/host-test-libs');
+        expect(
+          use['with']['fetch-parts'],
+          r'${{ needs.plan.outputs.host_split }}',
+        );
+      }
       expect(warm.inputs['restore-only'], 'true');
       expect(warm.inputs['upload-artifact'], 'host-test-libs-linux-x64');
       expect(
@@ -782,7 +976,7 @@ void main() {
         job('unit-tests'),
         contains(r'shard_count: ${{ strategy.job-total }}'),
       );
-      expect(mainWorkflow, contains('shard: [0, 1, 2, 3, 4, 5]'));
+      expect(mainWorkflow, contains('shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]'));
     });
 
     test('ci-required 无检出，汇总后按当前提交核对分片，再写 gate', () {

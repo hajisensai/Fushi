@@ -6,6 +6,7 @@ import 'package:fushi/src/media/manga/manga_panel_model_service.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart';
 
 import '../../helpers/engine_storage_sandbox.dart';
+import '../../helpers/real_until.dart';
 
 /// 把模型下载的 GET 改发到本机回环上的假服务器，其余成员不实现（下载只用到
 /// `getUrl` 与 `close`）。
@@ -183,12 +184,15 @@ void main() {
       Object? firstError;
       downloadMangaPanelModel(
         clientFactory: () => _LoopbackClient(server.port),
-        stallTimeout: const Duration(milliseconds: 500),
+        // 首次下载由取消结束；不能让模拟的停顿超时抢在文件创建前触发。
+        stallTimeout: const Duration(seconds: 20),
         assets: assets,
       ).listen((int _) {
         if (!firstChunk.isCompleted) firstChunk.complete();
       }, onError: (Object e) => firstError = e);
       await firstChunk.future;
+      // sink.add 后的进度只表示收到数据，openWrite 可能还没有创建文件。
+      await untilReal(part.existsSync, what: '首个下载创建 .part 后才取消');
       expect(part.existsSync(), isTrue, reason: 'the first one is writing');
       final Future<void> cancelled = cancelMangaPanelModelDownload(
         assets: assets,
@@ -231,6 +235,8 @@ void main() {
         if (!firstChunk.isCompleted) firstChunk.complete();
       }, onError: (Object _) {});
       await firstChunk.future;
+      // sink.add 后的进度只表示收到数据，openWrite 可能还没有创建文件。
+      await untilReal(part.existsSync, what: '首个下载创建 .part 后才取消');
       expect(part.existsSync(), isTrue);
 
       final Stopwatch watch = Stopwatch()..start();

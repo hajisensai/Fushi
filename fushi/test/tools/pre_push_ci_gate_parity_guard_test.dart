@@ -120,6 +120,36 @@ void main() {
   });
 
   group('读 workflow 的那一层', () {
+    test('只有矩阵每个分支都恰好调度一次，才能在本机无条件重现分析', () {
+      final Map<String, String> sources = readCiWorkflowSources(repo);
+      final String main = sources['main.yml']!;
+      String? selection(String caller) {
+        final CiWorkflow workflow = resolveCiWorkflows(<String, String>{
+          ...sources,
+          'main.yml': caller,
+        })['main.yml']!;
+        return workflow.jobs
+            .singleWhere((CiJob j) => j.id == 'build')
+            .steps
+            .singleWhere((CiStep s) => s.name == 'Run dart analyze')
+            .selection;
+      }
+
+      expect(selection(main), isNull);
+      for (final String changed in <String>[
+        main.replaceFirst('["analysis","android"]', '["android"]'),
+        main.replaceFirst('["combined"]', '["analysis","combined"]'),
+        main.replaceFirst(r'part: ${{ matrix.part }}', 'part: android'),
+        main.replaceFirst(
+          r'        part: ${{ fromJSON',
+          '        extra: [1, 2]\n'
+              r'        part: ${{ fromJSON',
+        ),
+      ]) {
+        expect(selection(changed), "inputs.part != 'android'");
+      }
+    });
+
     test('没有塌：../.github/workflows 下每推必跑的 job 都读出来了', () {
       expect(workflows.length, greaterThan(30));
       expect(ci.length, greaterThanOrEqualTo(35), reason: '实测 39 个 job');
@@ -234,6 +264,46 @@ void main() {
       expect(condition, isNotNull);
       expect(condition, contains('!cancelled()'));
       expect(condition, isNot(contains('success()')));
+    });
+
+    test('只有单轴静态矩阵中恰好一份的检查才能当作本机单次执行', () {
+      CiStep step(String axis, {String condition = 'matrix.shard == 0'}) =>
+          parseCiWorkflow('x.yml', '''
+name: sample
+on:
+  pull_request:
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        $axis
+    steps:
+      - name: test
+        if: !cancelled() && $condition
+        run: python3 sample.py
+''').jobs.single.steps.single;
+      const String pair = 'shard: [0, 1]';
+      expect(step(pair).selection, isNull);
+      for (final String axis in <String>[
+        'shard: [1, 2]',
+        'shard: [0, 0]',
+        'shard: [0, 01]',
+        'other: [0, 1]',
+        '$pair\n        os: [linux, macos]',
+        '$pair\n        exclude:\n          - shard: 0',
+        r'shard: ${{ fromJson(needs.plan.outputs.shards) }}',
+      ]) {
+        expect(ciStepNotReproducible(step(axis)), isNotNull, reason: axis);
+      }
+      expect(
+        step(
+          pair,
+          condition: 'matrix.shard == 0 && github.event_name == \'push\'',
+        ).selection,
+        isNotNull,
+      );
     });
 
     test('env / defaults 的作用域：workflow < job < 步骤，后者覆盖前者', () {
@@ -810,6 +880,39 @@ jobs:
         'ci-config-gate.yml/guards',
         'Run workflow / release-script guard tests',
       ).script.join('\n');
+      final strategy = workflowJob('ci-config-gate.yml', 'guards')['strategy'];
+      expect(strategy['fail-fast'], isFalse);
+      expect(strategy['matrix']['shard'], <int>[0, 1]);
+      const split =
+          r'dart tool/test_file_shard.dart --from-stdin --file-shard=${{ matrix.shard }}/${{ strategy.job-total }}';
+      expect(script, contains(split));
+      expect(
+        script,
+        contains(
+          r'< "$RUNNER_TEMP/ci-guards.txt" > "$RUNNER_TEMP/ci-guard-shard.txt"',
+        ),
+      );
+      expect(
+        script,
+        contains(r'mapfile -t files < "$RUNNER_TEMP/ci-guard-shard.txt"'),
+      );
+      expect(script, contains(r'flutter test --no-pub "${files[@]}"'));
+      expect(
+        script.indexOf(r'"${#files[@]}" -lt 40'),
+        inInclusiveRange(0, script.indexOf(split) - 1),
+      );
+      for (final String name in stepLedger['ci-config-gate.yml/guards']!.keys) {
+        final String? condition = stepOf(
+          'ci-config-gate.yml/guards',
+          name,
+        ).condition;
+        if (stepLedger['ci-config-gate.yml/guards']![name]!.isSetup ||
+            name == 'Run workflow / release-script guard tests') {
+          expect(condition, isNot(contains('matrix.shard')));
+        } else {
+          expect(condition, contains('matrix.shard == 0'), reason: name);
+        }
+      }
       expect(script, contains('dart tool/ci_config_candidates.dart'));
       expect(script, contains('set -euo pipefail'));
       expect(prePush, contains('selectCiConfigGuards('));

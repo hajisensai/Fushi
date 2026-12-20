@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/git_bash.dart' show shExecutable;
+
 /// `tool/git_hooks/install.sh` 写的是主 checkout 与所有 worktree 共用的
 /// `.git/hooks`：并行的 setup_worktree.ps1 会同时跑它，别的 worktree 的 git 可能
 /// 正好在跑被改写的钩子。钉住两条：
@@ -47,7 +49,7 @@ void main() {
     }
   });
 
-  ProcessResult install() => Process.runSync('sh', <String>[
+  ProcessResult install() => Process.runSync(shExecutable, <String>[
     'tool/git_hooks/install.sh',
   ], workingDirectory: repo);
 
@@ -115,7 +117,7 @@ void main() {
         'post-checkout "\$@"\n$end\necho user-line\n';
     final File hook = File('$hooks/post-checkout')..writeAsStringSync(legacy);
     final String peer = '${tmp.path}/peer';
-    final ProcessResult ln = Process.runSync('sh', <String>[
+    final ProcessResult ln = Process.runSync(shExecutable, <String>[
       '-c',
       r'ln -- "$1" "$2"',
       'sh',
@@ -161,7 +163,7 @@ void main() {
     const String sep = '\n@@fushi-read@@\n';
     final String stop = '${tmp.path}/stop';
     final String readsLog = '${tmp.path}/reads';
-    final Process reader = await Process.start('sh', <String>[
+    final Process reader = await Process.start(shExecutable, <String>[
       '-c',
       r'n=0; while [ ! -e "$2" ] && [ $n -lt 20000 ]; do '
           r'cat "$1" 2>/dev/null; printf "\n@@fushi-read@@\n"; n=$((n+1)); '
@@ -173,7 +175,7 @@ void main() {
     ]);
     final List<ProcessResult> runs = await Future.wait(<Future<ProcessResult>>[
       for (int i = 0; i < 6; i++)
-        Process.run('sh', <String>[
+        Process.run(shExecutable, <String>[
           'tool/git_hooks/install.sh',
         ], workingDirectory: repo),
     ]);

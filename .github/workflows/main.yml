@@ -37,11 +37,11 @@ jobs:
   # 并发槽顶满，Linux job 排队 p75 29 分钟、p90 56 分钟；一次 PR 运行真正干活约 50 分钟，
   # 墙钟中位数却是 102 分钟（p90 199 分钟），被后一次 push 取消而白烧的还有 2394 分钟。
   # 而「每个 PR 每次 push 都跑全量」买到的东西，develop 每次 push 的 release.yml 本来就
-  # 再跑一遍（同一套 4 片单测 + analyze + 包测试）。所以 PR 上默认只跑**快门**：
+  # 再跑一遍（同一套 6 片单测 + analyze + 包测试）。所以 PR 上默认只跑**快门**：
   #   * build：analyze + JS 测试；package-tests 独立并行（快门仅 packages/ 有改动）；
   #   * affected-tests：目录枚举守卫整批 + 按路径字面量点名的守卫 + 直接 import 改动库的
   #     测试 + 改动的测试文件（tool/pre_push_check.dart 的选测，本地预检同一套）。
-  # **全量**（unit-tests 6 片 + 包测试 + R8 / JVM）只在下列情况跑：
+  # **全量**（unit-tests 9 片 + 包测试 + R8 / JVM）只在下列情况跑：
   #   * 不是 pull_request 事件：`gh workflow run main.yml --ref <分支>` 就是「在这条分支上
   #     跑全量」，结果挂在同一个 head commit 上，PR 页看得到；
   #   * 目标分支不是 develop（进 main 的 PR）、fork PR（选测工具来自 PR 自己的代码，不可信）；
@@ -66,12 +66,15 @@ jobs:
     outputs:
       relevant: ${{ steps.relevant.outputs.relevant }}
       full: ${{ steps.decide.outputs.full }}
+      split_android: ${{ steps.decide.outputs.split_android }}
       packages: ${{ steps.decide.outputs.packages }}
       changed_packages: ${{ steps.decide.outputs.changed_packages }}
       gpu: ${{ steps.gpu.outputs.run }}
       suite_timings: ${{ steps.resolve.outputs.suite_timings }}
       table: ${{ steps.resolve.outputs.table }}
       host_ready: ${{ steps.warm.outputs.restored-artifact }}
+      # No capability on older heads or forks: keep the single producer.
+      host_split: ${{ steps.warm.outputs.can-split == 'true' && steps.warm.outputs.restored-artifact != 'true' }}
     steps:
     # 本 workflow 的输入清单与「改动碰没碰它」的判定（原来是 workflow 级 `paths:`，挪进来的原因见
     # 文件头 on: 处）。清单语义与 GitHub paths 过滤逐条相同：按顺序求值、后出现的匹配覆盖先出现的、
@@ -149,9 +152,12 @@ jobs:
           exit 0
         }
         [ "$EVENT_NAME" = "pull_request" ] || relevant true "not a pull_request event ($EVENT_NAME)"
-        if ! changed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')"; then
+        if ! changed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')"; then
           relevant true "could not list the changed files of this PR"
         fi
+        # Preserve a single snapshot for the full-suite and GPU decisions.
+        # Never expose partial output from a failed page to either consumer.
+        printf '%s\n' "$changed" > "$RUNNER_TEMP/pr-paths"
         [ -n "$changed" ] || relevant true "empty changed-file list"
         [ "$(wc -l <<< "$changed")" -lt 3000 ] || relevant true "changed-file list may be truncated"
         # 退出码：0 = 有文件被放行（stdout 是第一个），1 = 一个都没有，其他 = 脚本自己出错。
@@ -196,12 +202,10 @@ jobs:
       id: decide
       shell: bash
       env:
-        GH_TOKEN: ${{ github.token }}
         EVENT_NAME: ${{ github.event_name }}
         BASE_REF: ${{ github.base_ref }}
         IS_FORK: ${{ github.event.pull_request.head.repo.fork }}
         HAS_FULL_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
-        PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
         set -euo pipefail
         full() {
@@ -211,10 +215,7 @@ jobs:
           exit 0
         }
         [ "$EVENT_NAME" = "pull_request" ] || full "not a pull_request event ($EVENT_NAME)"
-        [ "$BASE_REF" = "develop" ] || full "base branch is $BASE_REF"
-        [ "$IS_FORK" != "true" ] || full "fork PR"
-        [ "$HAS_FULL_LABEL" != "true" ] || full "full-ci label"
-        if ! changed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')"; then
+        if ! changed="$(cat "$RUNNER_TEMP/pr-paths")"; then
           full "could not list the changed files of this PR"
         fi
         [ -n "$changed" ] || full "empty changed-file list"
@@ -224,10 +225,15 @@ jobs:
         # Keep this PCRE compatible with local_gate.dart's RegExp.
         pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$)|rust-toolchain\.toml$|fushi/\.fvmrc$|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/(main|_build-android)\.yml$|\.github/actions/(?!host-test-libs/|jammy-gcc14/)|\.github/actions/(host-test-libs|jammy-gcc14)/|tool/|fushi/tool/|fushi/dart_test\.yaml$|fushi/analysis_options\.yaml$|fushi/test/flutter_test_config\.dart$|docs/agent/fast-workflow\.md$)'
         if hit="$(grep -m1 -P "$pattern" <<< "$changed")"; then
+          # Scheduling hint only. The Android job still decides from git diff.
+          echo "split_android=true" >> "$GITHUB_OUTPUT"
           full "changed $hit (native / Android / plugin set / test infrastructure)"
         elif [ "$?" -ne 1 ]; then
           full "could not match full-suite inputs"
         fi
+        [ "$BASE_REF" = "develop" ] || full "base branch is $BASE_REF"
+        [ "$IS_FORK" != "true" ] || full "fork PR"
+        [ "$HAS_FULL_LABEL" != "true" ] || full "full-ci label"
         echo "full=false" >> "$GITHUB_OUTPUT"
         if grep -qE '^packages/' <<< "$changed"; then
           echo "packages=true" >> "$GITHUB_OUTPUT"
@@ -250,9 +256,7 @@ jobs:
       id: gpu
       shell: bash
       env:
-        GH_TOKEN: ${{ github.token }}
         EVENT_NAME: ${{ github.event_name }}
-        PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
         set -euo pipefail
         run() {
@@ -261,7 +265,7 @@ jobs:
           exit 0
         }
         [ "$EVENT_NAME" = "pull_request" ] || run true "not a pull_request event ($EVENT_NAME)"
-        if ! changed="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)')"; then
+        if ! changed="$(cat "$RUNNER_TEMP/pr-paths")"; then
           run true "could not list the changed files of this PR"
         fi
         [ -n "$changed" ] || run true "empty changed-file list"
@@ -312,8 +316,8 @@ jobs:
         READ_ONLY: ${{ github.event.pull_request.head.repo.fork == true && '--read-only' || '' }}
       run: dart fushi/tool/unit_status_ci.dart resolve "--picked=$PICKED" $READ_ONLY
 
-    # Every relevant test mode fans out across multiple jobs (6 unit-tests shards or
-    # 3 affected-tests shards, plus package-tests when packages/ changed). Reuse the
+    # Every relevant test mode fans out across multiple jobs (9 unit-tests shards or
+    # 4 affected-tests shards, plus package-tests when packages/ changed). Reuse the
     # plan runner on a cache hit (never compiles here) and stage the verified files
     # once as a workflow artifact so a cache miss or eviction cannot fan out parallel
     # native builds across shards.
@@ -334,6 +338,12 @@ jobs:
   # produce a shared library with an ABI the PR bindings cannot load.
   host-test-libs:
     needs: [plan]
+    # Only on a cold plan: compile each library once, keeping paired
+    # variants together. Consumers require the entire matrix to pass.
+    strategy:
+      fail-fast: false
+      matrix:
+        libraries: ${{ fromJSON(needs.plan.outputs.host_split == 'true' && '["audit-cpp","rust"]' || '["all"]') }}
     # Every relevant run fans out across multiple test shards; build once on a cache miss.
     if: needs.plan.outputs.relevant == 'true' && needs.plan.outputs.host_ready != 'true'
     runs-on: ubuntu-latest
@@ -348,6 +358,7 @@ jobs:
       uses: ./.github/actions/host-test-libs
       with:
         upload-artifact: host-test-libs-linux-x64
+        build-part: ${{ matrix.libraries }}
         rust-cache: 'true'
 
   # JS 行为与扩展镜像检查：只要 Node，不等 plan / host-test-libs。
@@ -368,6 +379,26 @@ jobs:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       id: checkout
       with:
+        # Reader guards enumerate Git sources and resolve constants across
+        # every package. Keep entire scan roots, including future packages.
+        sparse-checkout-cone-mode: false
+        sparse-checkout: |
+          /.gitignore
+          /test/js/
+          /tools/browser-extension/
+          /tool/reader_pitch_headless/
+          /fushi/.gitignore
+          /fushi/assets/
+          /fushi/i18n_src/
+          /fushi/integration_test/
+          /fushi/lib/
+          /fushi/test/pages/
+          /fushi/test_driver/
+          /fushi/tool/
+          /packages/*/pubspec.yaml
+          /packages/*/lib/
+          /third_party/*/pubspec.yaml
+          /third_party/*/lib/
         persist-credentials: false
 
     # 扩展真源 tools/browser-extension 与随包镜像 fushi/assets/browser_extension 必须字节
@@ -408,6 +439,10 @@ jobs:
            (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [largest, rest]
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       id: checkout
@@ -468,6 +503,7 @@ jobs:
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
+        fetch-parts: ${{ needs.plan.outputs.host_split }}
     # 包测试要的原生库（SRS 内核带 ID 审计与测试专用的原始 SQL 通道、词典引擎 fushidicts）就是上面下载的那批主机测试库；
     # Android 验证构建要的 .so 由下面的 android-native-libs 备。
     # 从这一步到「Run package tests」只为包测试服务：快门下 packages/ 没改动就整段跳过
@@ -493,6 +529,7 @@ jobs:
 
     - name: Run package tests
       env:
+        PACKAGE_GROUP: ${{ matrix.group }}
         CHANGED_PACKAGES: ${{ needs.plan.outputs.changed_packages }}
       if: ${{ !cancelled() && needs.plan.outputs.packages == 'true' && steps.standalone.outcome == 'success' && steps.pubget.outcome == 'success' && steps.hostlibs.outcome == 'success' && steps.rwkv.outcome == 'success' }}
       run: |
@@ -506,7 +543,28 @@ jobs:
         python3 fushi/tool/ci_package_selection_test.py
         selected="$(python3 fushi/tool/ci_package_selection.py "$CHANGED_PACKAGES" "$skip")"
         echo "Test packages (including reverse dependencies): $selected"
+        # PR heads may predate this matrix. Keep partitioning here and use
+        # only tracked inputs, independent of generated files or pub fallback.
+        set -o pipefail
+        largest="$(git ls-tree -rz --name-only HEAD -- packages/ | python3 -c '
+        import sys
+        from collections import Counter
+        skipped = set(sys.argv[1].split())
+        paths = sys.stdin.buffer.read().decode("utf8", "surrogateescape").split("\0")
+        sizes = Counter()
+        for path in paths:
+            parts = path.split("/", 3)
+            if (len(parts) == 4 and parts[0] == "packages" and parts[2] == "test"
+                    and parts[1] not in skipped and path.endswith("_test.dart")):
+                sizes[parts[1]] += 1
+        if not sizes:
+            raise ValueError("No tracked package tests")
+        print(min(sizes, key=lambda name: (-sizes[name], name)))
+        ' "$skip")"
+        echo "Package group $PACKAGE_GROUP (largest: $largest)"
         available=0
+        matched=0
+        assigned=0
         ran=0
         for pkg in packages/*/; do
           name=$(basename "$pkg")
@@ -522,6 +580,11 @@ jobs:
               if [[ -z "$readers" ]]; then continue; fi
               if [[ "$readers" != '*' ]]; then mapfile -t targets <<< "$readers"; fi
             fi
+            matched=$((matched + 1))
+            group=rest
+            if [[ "$name" == "$largest" ]]; then group=largest; fi
+            if [[ "$group" != "$PACKAGE_GROUP" ]]; then continue; fi
+            assigned=$((assigned + 1))
             echo "::group::Testing $name"
             (cd "$pkg" && dart ../../fushi/tool/flutter_test_failures.dart --output-dir=../../.codex-test/flutter-test/$name "${targets[@]}")
             echo "::endgroup::"
@@ -530,9 +593,11 @@ jobs:
             echo "::warning title=No package tests::$name has no test/ dir — its code is only covered transitively by the main-app suite"
           fi
         done
-        # The floor applies to discovery. Targeted runs must execute tests too.
-        if [ "$ran" -eq 0 ] || [ "$available" -lt 3 ] || { [ "$selected" = '*' ] && [ "$ran" -ne "$available" ]; }; then
-          echo "::error title=Package test enumeration collapsed::ran $ran of $available available packages"
+        # A targeted selection may lie entirely in one group. Both runners
+        # check the global selection; every assigned package must actually run.
+        if [ "$matched" -eq 0 ] || [ "$available" -lt 3 ] || [ "$ran" -ne "$assigned" ] ||
+           { [ "$selected" = '*' ] && { [ "$matched" -ne "$available" ] || [ "$ran" -eq 0 ]; }; }; then
+          echo "::error title=Package test enumeration collapsed::ran $ran of $assigned assigned ($matched matched, $available available)"
           exit 1
         fi
         echo "Tested $ran of $available packages"
@@ -543,9 +608,16 @@ jobs:
     if: needs.plan.outputs.relevant == 'true'
     permissions:
       contents: read
+    # Only split likely Android builds. A missing hint falls back to both
+    # checks on one runner. The matrix aggregate remains the single build gate.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.split_android == 'true' && '["analysis","android"]' || '["combined"]') }}
     uses: ./.github/workflows/_build-android.yml
     with:
       mode: pr
+      part: ${{ matrix.part }}
       packages: ${{ needs.plan.outputs.packages == 'true' }}
 
   # 全量单测的「工作单元」与本机门分摊（2026-12-09，设计见 fushi/tool/test_flow/unit_status.dart）：
@@ -554,9 +626,9 @@ jobs:
   # 在同一提交是全量时从最大的序号往下认领、跑绿了也写。两边只写 success、从不写 failure / pending
   # （那会盖掉另一边的绿；红了归跑的一方，看它的 job / local-gate/tests）。digest 是整个分区（每片的
   # 文件清单）的摘要，换了耗时表 / 片数 / 测试树的单元永远不会混算。
-  # plan 只读选表，六片共用同一快照，不另排一次 runner。
+  # plan 只读选表，所有分片共用同一快照，不另排一次 runner。
   # 优先沿用最早的钉表（含本机门），fork 仅读取 plan 候选。units-green 最后核对分区摘要。
-  # 主应用单测按**文件**分 4 片并行（2026-09-30）。原来它是 build job 里的一步，
+  # 主应用单测按**文件**分片并行（2026-09-30）。原来它是 build job 里的一步，
   # 带 coverage 单机串行跑完 3.5k 个 suite，实测 130~175 分钟，平均一直占 6 个
   # runner，而 coverage 产物从没被任何步骤上传或读取；release.yml 同一套不带
   # coverage 的测试是 73 分钟。不用 flutter test 自带的 --total-shards：它交给
@@ -569,6 +641,7 @@ jobs:
   # matrix：job 名、--file-shard 的分母、单元数（unit-tests/<i>-of-<n>，本机门从这个
   # matrix 读，unit_status.dart parseUnitShardCount）都取 strategy.job-total。2026-12-09 由 4 片改 6 片：
   # 4 片时每片实测 41~56 分钟，贴着 60 分钟上限，runner 稍慢就被取消（run 48191363145 的 3/4）。
+  # 约 6900 个文件分九片，每片通常只需两批（每批最多 400），避免六片时的第三轮冷启动。
   # 只在全量时跑（plan 的 full 输出，判据见文件顶部 plan job 的注释）；快门跑下面的 affected-tests。
   # 每片是一个工作单元：先查本单元在 PR 头提交上是否已绿（本机门跑过），绿了就
   # 跳过准备与测试、本片直接过；自己跑绿了写 unit-tests/<i>-of-<n>。为此检出的是 PR **头提交**而不是
@@ -589,7 +662,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8]
     name: unit-tests (${{ matrix.shard }}/${{ strategy.job-total }})
     permissions:
       contents: read
@@ -748,6 +821,7 @@ jobs:
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
+        fetch-parts: ${{ needs.plan.outputs.host_split }}
     # flutter_tester 原生崩溃（SIGSEGV 等）时留 core dump，失败时由下面的 backtrace 步骤打
     # 全线程原生栈，看是哪个原生库。
     - name: Enable core dumps
@@ -917,11 +991,11 @@ jobs:
            (needs.host-test-libs.result == 'skipped' && needs.plan.outputs.host_ready == 'true')) }}
     runs-on: ubuntu-latest
     # 高引用核心文件改动时受影响测试可达 600+ 文件，单机跑 35~45 分钟且易触发托管 runner 回收/OOM；
-    # 拆成 3 片按 suite_timings.json 均衡并行，把大 PR 墙钟时间压回 ~12 分钟。
+    # 按 suite_timings.json 均衡并行。约 780 个文件分四片，每片通常只需两批（每批最多 120）。
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3]
     name: affected-tests (${{ matrix.shard }}/${{ strategy.job-total }})
     timeout-minutes: 60
     permissions:
@@ -985,6 +1059,7 @@ jobs:
       uses: ./.github/actions/host-test-libs
       with:
         from-artifact: host-test-libs-linux-x64
+        fetch-parts: ${{ needs.plan.outputs.host_split }}
 
     # pre_push_check 从仓库根跑 `dart run packages/fushi_lints/tool/gate.dart --list-mounts`
     # 列单独分析的包：fushi_lints 不在根 workspace 里（原因见 tool/pub_get_standalone.sh），
@@ -1006,7 +1081,7 @@ jobs:
         PR_NUMBER: ${{ github.event.pull_request.number }}
       run: |
         set -euo pipefail
-        gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed.txt"
+        gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed.txt"
         dart run tool/pre_push_check.dart --gate=0 --skip-analyze --app-tests-only --hub-limit=1000000 --batch-size=120 --max-minutes=45 --file-shard=${{ matrix.shard }}/${{ strategy.job-total }} "--files-from=$RUNNER_TEMP/changed.txt"
 
     # 快门时的 Flutter GPU 测试：开关、软件 Vulkan 与「只在相关改动时跑」的理由见 unit-tests 的

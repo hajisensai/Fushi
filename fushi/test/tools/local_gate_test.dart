@@ -7,6 +7,8 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart';
+import '../../tool/sched/sched_model.dart'
+    show SchedPriority, kLocalGatePriorityEnv;
 import '../../tool/test_flow/local_gate_baseline.dart';
 
 void main() {
@@ -33,6 +35,46 @@ void main() {
       expect(o.dryRun, isFalse);
       expect(o.keep, isFalse);
       expect(o.repo, 'hajisensai/Fushi');
+    });
+
+    test('assistance only contributes PR units and keeps hosted CI', () {
+      final LocalGateOptions o = LocalGateOptions.parse(<String>[
+        '--pr=7',
+        '--assist-hosted',
+      ]);
+      expect(o.assistHosted, isTrue);
+      expect(o.items, <String>['tests']);
+      expect(o.cancelHosted, isFalse);
+      expect(LocalGateOptions.parse(<String>['--pr=7']).assistHosted, isFalse);
+      for (final List<String> args in <List<String>>[
+        ['--ref=develop'],
+        ['--pr=7', '--no-status'],
+        ['--pr=7', '--only=tests'],
+        ['--pr=7', '--base=main'],
+      ]) {
+        expect(
+          () => LocalGateOptions.parse(<String>[...args, '--assist-hosted']),
+          throwsFormatException,
+        );
+      }
+    });
+
+    test('manual and automatic assistance never claim merge priority', () {
+      final assist = LocalGateOptions.parse(['--pr=7', '--assist-hosted']);
+      final gate = LocalGateOptions.parse(['--pr=7']);
+      for (final env in <Map<String, String>>[
+        {},
+        {kLocalGatePriorityEnv: 'gate'},
+        {kLocalGatePriorityEnv: 'normal'},
+      ]) {
+        expect(assist.priority(env), SchedPriority.normal);
+        expect(
+          gate.priority(env),
+          env[kLocalGatePriorityEnv] == 'normal'
+              ? SchedPriority.normal
+              : SchedPriority.gate,
+        );
+      }
     });
 
     test('flags', () {

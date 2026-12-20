@@ -13,6 +13,7 @@
 // A line-based reader on purpose (no YAML package in a tool that must start
 // in a bare checkout): GitHub workflows here are block-style with two-space
 // indentation, and the guard test fails loudly when one stops parsing.
+import 'dart:convert';
 import 'dart:io';
 
 /// One step of a job: a `run:` step ([isRun]) or a `uses:` step.
@@ -21,6 +22,7 @@ class CiStep {
     this.name,
     this.script, {
     this.id,
+    this.singleLaneConditions = const <String>{},
     this.uses,
     this.workingDirectory,
     this.shell,
@@ -79,12 +81,19 @@ class CiStep {
 
   bool get isRun => uses == null;
 
+  /// Numeric matrix comparisons proved to select exactly one copy of a
+  /// command. Local replay already runs that command once.
+  final Set<String> singleLaneConditions;
+
   /// The part of [condition] that selects whether the step applies at all
   /// (the event, the plan, the matrix), without the conjuncts that only
   /// order it after other steps of its job (`!cancelled()`, `always()`,
   /// `steps.<id>.outcome == 'success'`): those say nothing about a local
   /// run of the step's own command. Null when nothing is left.
-  String? get selection => ciConditionSelection(condition);
+  String? get selection {
+    final String? selector = ciConditionSelection(condition);
+    return singleLaneConditions.contains(selector) ? null : selector;
+  }
 
   /// The commands of a script that is nothing but commands: its lines
   /// without the shell options line (`set -euo pipefail`).
@@ -405,6 +414,54 @@ List<String>? _modeTerms(String condition, String mode) {
   return terms;
 }
 
+/// A matrix may only assign work, without selecting whether a check runs.
+/// Recognize a single axis passed straight through to a reusable workflow.
+/// Extra axes, include/exclude or unknown expressions leave all conditions intact.
+List<List<String>> _partChoices(List<String> job, Map<String, String> inputs) {
+  const List<List<String>> unknown = <List<String>>[];
+  if (inputs['part'] != r'${{ matrix.part }}') return unknown;
+  final int strategy = job.indexOf('    strategy:');
+  if (strategy < 0) return unknown;
+  final List<String> body = _block(job, strategy);
+  final int matrix = body.indexOf('      matrix:');
+  if (matrix < 0) return unknown;
+  final List<String> axes = _block(body, matrix);
+  if (axes.length != 1) return unknown;
+  final RegExpMatch? match = RegExp(
+    r"""^        part: \$\{\{ fromJSON\(needs\.[\w-]+\.outputs\.[\w-]+ == 'true' && '(\[[^']+\])' \|\| '(\[[^']+\])'\) \}\}$""",
+  ).firstMatch(axes.single);
+  if (match == null) return unknown;
+  return <List<String>>[
+    for (final int group in <int>[1, 2])
+      (jsonDecode(match[group]!) as List<dynamic>).cast<String>(),
+  ];
+}
+
+/// Remove a routing term only if *every* possible matrix runs the step
+/// exactly once. In particular, a second constraint can make it unreachable.
+void _resolvePart(List<String> terms, List<List<String>> choices) {
+  if (choices.isEmpty) return;
+  final List<String> selectors = terms
+      .where((String term) => term.contains('inputs.part'))
+      .toList();
+  if (selectors.length != 1) return;
+  final RegExpMatch? match = RegExp(
+    r"^inputs\.part != '([\w-]+)'$",
+  ).firstMatch(selectors.single);
+  if (match == null) return;
+  if (choices.every(
+    (List<String> parts) =>
+        parts
+            .where(
+              (String part) => part.toLowerCase() != match[1]!.toLowerCase(),
+            )
+            .length ==
+        1,
+  )) {
+    terms.remove(selectors.single);
+  }
+}
+
 /// Read the files separately so mutation tests can replace either side of
 /// a call and resolve the whole graph again.
 Map<String, String> readCiWorkflowSources(String repoRoot) => <String, String>{
@@ -422,14 +479,19 @@ Map<String, CiWorkflow> readCiWorkflows(String repoRoot) =>
 
 Map<String, CiWorkflow> resolveCiWorkflows(Map<String, String> sources) {
   final Set<String> called = <String>{};
-  CiJob resolve(String path, String mode) {
+  CiJob resolve(String path, String mode, List<List<String>> parts) {
     const String prefix = './.github/workflows/';
     if (!path.startsWith(prefix)) throw FormatException('无法解析 $path');
     final String file = path.substring(prefix.length);
     final String? source = sources[file];
     if (source == null) throw FormatException('找不到 $path');
     called.add(file);
-    final CiWorkflow workflow = parseCiWorkflow(file, source, mode: mode);
+    final CiWorkflow workflow = parseCiWorkflow(
+      file,
+      source,
+      mode: mode,
+      parts: parts,
+    );
     return workflow.jobs.single;
   }
 
@@ -612,7 +674,8 @@ Set<String> ciSecretsIn(Iterable<String> text) => <String>{
 CiWorkflow parseCiWorkflow(
   String file,
   String text, {
-  CiJob Function(String path, String mode)? resolve,
+  CiJob Function(String path, String mode, List<List<String>> parts)? resolve,
+  List<List<String>> parts = const <List<String>>[],
   String? mode,
 }) {
   final List<String> lines = text.replaceAll('\r\n', '\n').split('\n');
@@ -717,18 +780,24 @@ CiWorkflow parseCiWorkflow(
       CiJob? implementation;
       if (uses >= 0 && resolve != null) {
         final String path = _value(jobBody[uses].substring('    uses:'.length));
-        final String? selected = withAt < 0
-            ? null
-            : _map(jobBody, withAt, comments: true)['mode'];
+        final Map<String, String> arguments = withAt < 0
+            ? const <String, String>{}
+            : _map(jobBody, withAt, comments: true);
+        final String? selected = arguments['mode'];
         if (selected != 'pr' && selected != 'release') {
           throw FormatException('$file/$path: 必须显式指定 pr 或 release');
         }
-        implementation = resolve(path, selected!);
+        implementation = resolve(
+          path,
+          selected!,
+          _partChoices(jobBody, arguments),
+        );
       }
       jobs.add(
         CiJob(
           job.group(1)!,
-          implementation?.sequence ?? _steps(jobBody, scope, mode: mode),
+          implementation?.sequence ??
+              _steps(jobBody, scope, mode: mode, parts: parts),
           runsOn: runsOn < 0
               ? implementation?.runsOn
               : _unquote(jobBody[runsOn].substring('    runs-on:'.length)),
@@ -793,12 +862,42 @@ List<String>? _inJobPathFilter(List<String> lines) {
   return null;
 }
 
+/// Only prove the literal, single-axis, non-fail-fast case. Extra axes,
+/// include/exclude, expressions and duplicate values stay CI-only.
+Set<String> _singleLaneConditions(List<String> job) {
+  final int at = job.indexWhere((String l) => l.trimRight() == '    strategy:');
+  if (at < 0) return const <String>{};
+  final List<String> strategy = _block(job, at);
+  if (strategy.length != 3 ||
+      strategy[0].trimRight() != '      fail-fast: false' ||
+      strategy[1].trimRight() != '      matrix:') {
+    return const <String>{};
+  }
+  final RegExpMatch? axis = RegExp(
+    r'^        ([a-zA-Z_][a-zA-Z0-9_]*): \[([0-9]+(?:, *[0-9]+)*)\]$',
+  ).firstMatch(strategy.last.trimRight());
+  if (axis == null || const {'include', 'exclude'}.contains(axis[1])) {
+    return const <String>{};
+  }
+  final Set<String> result = <String>{};
+  for (final String value in axis[2]!.split(',')) {
+    final String id = value.trim();
+    if (!RegExp(r'^(0|[1-9][0-9]{0,2})$').hasMatch(id) ||
+        !result.add('matrix.${axis[1]} == $id')) {
+      return const <String>{};
+    }
+  }
+  return result;
+}
+
 List<CiStep> _steps(
   List<String> job,
   _RunScope scope, {
   String stepsKey = '    steps:',
+  List<List<String>> parts = const <List<String>>[],
   String? mode,
 }) {
+  final Set<String> singleLaneConditions = _singleLaneConditions(job);
   final int stepsAt = job.indexWhere((String l) => l.trimRight() == stepsKey);
   if (stepsAt < 0 || stepsAt + 1 >= job.length) return const <CiStep>[];
   // The list's dashes sit either deeper than `steps:` or at its own column
@@ -865,6 +964,7 @@ List<CiStep> _steps(
           if (id != null) skipped.add(id);
           continue;
         }
+        _resolvePart(remaining, parts);
         // A shared check may depend on either of two mutually exclusive
         // builds. Only eliminate success of an earlier, proven-skipped step.
         // Unknown, forward, and solely skipped dependencies still fail rule 8.
@@ -899,6 +999,7 @@ List<CiStep> _steps(
     );
     out.add(
       CiStep(
+        singleLaneConditions: singleLaneConditions,
         ownEnv: env,
         secrets: ciSecretsIn(<String>[...step, ...own.env.values]),
         name ??

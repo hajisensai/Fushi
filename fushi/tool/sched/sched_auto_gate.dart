@@ -83,6 +83,11 @@
 // daemon does not exit when idle (it would stop looking). Fields:
 // [AutoGateConfig.read]. `dart tool/dist_test.dart --status` shows it.
 //
+// Alternative: "autoAssist": {"enabled": true} instead of "autoGate".
+// This mode launches --assist-hosted at normal priority, one at a time,
+// only while idle and only after two observations of the same queued
+// shard or queued host library dependency. Its claim records cannot settle a whole gate.
+//
 // Known gap: a head that moves between the poll and local_gate.dart's own
 // `gh pr view` is gated at its newer commit under the older commit's claim;
 // the next poll sees the mismatch, ends that run and starts one for the new
@@ -95,6 +100,7 @@ import 'dart:io';
 
 import '../test_flow/bounded_log.dart' show BoundedLogLines;
 import '../test_flow/gh.dart';
+import '../test_flow/hosted_queue.dart';
 import '../test_flow/local_gate_lock.dart'
     show gateLocksDir, gateRecordsDir, gateRunLockHeld, kLocalGateStateDir;
 import '../test_flow/local_gate_conclusion.dart'
@@ -106,6 +112,8 @@ import 'sched_model.dart' show SchedPriority, kLocalGatePriorityEnv;
 
 /// The workers config key ([AutoGateConfig.read]).
 const String kAutoGateConfigKey = 'autoGate';
+// A separate key: an older daemon must not mistake assistance for a full gate.
+const String kAutoAssistConfigKey = 'autoAssist';
 
 /// How often the open pull requests are listed unless the config says.
 const Duration kAutoGatePollEvery = Duration(minutes: 2);
@@ -147,11 +155,13 @@ class AutoGateConfig {
     this.base = 'develop',
     this.pollEvery = kAutoGatePollEvery,
     this.maxRunning = kAutoGateMaxRunning,
+    this.assistOnly = false,
   }) : enabled = true,
        why = '';
 
   const AutoGateConfig.off(this.why)
-    : enabled = false,
+    : assistOnly = false,
+      enabled = false,
       checkout = '',
       repo = kLocalGateDefaultRepo,
       base = 'develop',
@@ -175,27 +185,32 @@ class AutoGateConfig {
   /// Never throws: anything it cannot use turns the feature off and
   /// [why] says what.
   static AutoGateConfig read(Object? decoded, {required String configPath}) {
-    final Object? raw = decoded is Map ? decoded[kAutoGateConfigKey] : null;
+    final bool assist =
+        decoded is Map && decoded.containsKey(kAutoAssistConfigKey);
+    if (assist && decoded[kAutoGateConfigKey] != null) {
+      return const AutoGateConfig.off('choose either autoGate or autoAssist');
+    }
+    final String key = assist ? kAutoAssistConfigKey : kAutoGateConfigKey;
+    final Object? raw = decoded is Map ? decoded[key] : null;
+    if (assist && (raw is! Map || raw['enabled'] != true)) {
+      return const AutoGateConfig.off(
+        'autoAssist needs explicit enabled: true',
+      );
+    }
     if (raw == null) {
-      return AutoGateConfig.off('no "$kAutoGateConfigKey" in $configPath');
+      return AutoGateConfig.off('no "$key" in $configPath');
     }
     if (raw is! Map) {
-      return AutoGateConfig.off(
-        '"$kAutoGateConfigKey" in $configPath is not an object',
-      );
+      return AutoGateConfig.off('"$key" in $configPath is not an object');
     }
     if (raw['enabled'] == false) {
-      return AutoGateConfig.off(
-        '"$kAutoGateConfigKey.enabled" is false in $configPath',
-      );
+      return AutoGateConfig.off('"$key.enabled" is false in $configPath');
     }
     String? checkout;
     final Object? given = raw['checkout'];
     if (given != null) {
       if (given is! String || !Directory(given).isAbsolute) {
-        return AutoGateConfig.off(
-          '"$kAutoGateConfigKey.checkout" must be an absolute path',
-        );
+        return AutoGateConfig.off('"$key.checkout" must be an absolute path');
       }
       checkout = given;
     } else {
@@ -203,7 +218,7 @@ class AutoGateConfig {
       if (checkout == null) {
         return AutoGateConfig.off(
           '$configPath is in no checkout: name one in '
-          '"$kAutoGateConfigKey.checkout"',
+          '"$key.checkout"',
         );
       }
     }
@@ -218,33 +233,26 @@ class AutoGateConfig {
     }
     final Object? repo = raw['repo'] ?? kLocalGateDefaultRepo;
     if (repo is! String || !RegExp(r'^[\w.-]+/[\w.-]+$').hasMatch(repo)) {
-      return AutoGateConfig.off(
-        '"$kAutoGateConfigKey.repo" must be owner/name',
-      );
+      return AutoGateConfig.off('"$key.repo" must be owner/name');
     }
     final Object? base = raw['base'] ?? 'develop';
     if (base is! String || !RegExp(r'^[\w./-]+$').hasMatch(base)) {
-      return AutoGateConfig.off(
-        '"$kAutoGateConfigKey.base" must be a branch name',
-      );
+      return AutoGateConfig.off('"$key.base" must be a branch name');
     }
     final Object? poll = raw['pollSeconds'];
     if (poll != null && poll is! int) {
-      return AutoGateConfig.off(
-        '"$kAutoGateConfigKey.pollSeconds" must be a whole number',
-      );
+      return AutoGateConfig.off('"$key.pollSeconds" must be a whole number');
     }
     final Object? max = raw['maxRunning'];
     if (max != null && max is! int) {
-      return AutoGateConfig.off(
-        '"$kAutoGateConfigKey.maxRunning" must be a whole number',
-      );
+      return AutoGateConfig.off('"$key.maxRunning" must be a whole number');
     }
     final Duration every = poll == null
         ? kAutoGatePollEvery
         : Duration(seconds: poll as int);
     return AutoGateConfig(
       checkout: checkout,
+      assistOnly: assist,
       repo: repo,
       base: base,
       pollEvery: every < kAutoGatePollMin ? kAutoGatePollMin : every,
@@ -268,6 +276,7 @@ class AutoGateConfig {
   }
 
   final bool enabled;
+  final bool assistOnly;
 
   /// Why it is off (empty when on).
   final String why;
@@ -281,7 +290,7 @@ class AutoGateConfig {
 
   /// What decides whether a running poller can go on as it is.
   String get _identity =>
-      '$enabled|$checkout|$repo|$base|${pollEvery.inSeconds}|$maxRunning';
+      '$enabled|$checkout|$repo|$base|${pollEvery.inSeconds}|$maxRunning|$assistOnly';
 }
 
 /// An open pull request as the poll sees it.
@@ -296,6 +305,8 @@ class AutoGatePr {
     this.draft = false,
     this.fork = false,
     this.gateGreen = false,
+    this.queuedUnits = const <String>{},
+    this.hostedDrained = false,
   });
 
   /// One entry of `gh pr list --json` ([kAutoGateListFields]); null when
@@ -310,6 +321,7 @@ class AutoGatePr {
     if (sha is! String || !RegExp(r'^[0-9a-f]{40}$').hasMatch(sha)) return null;
     final Object? author = j['author'];
     final Object? rollup = j['statusCheckRollup'];
+    final placement = _placement(rollup);
     return AutoGatePr(
       number: number,
       sha: sha,
@@ -325,6 +337,8 @@ class AutoGatePr {
       ],
       draft: j['isDraft'] != false,
       fork: j['isCrossRepository'] != false,
+      queuedUnits: placement.queued,
+      hostedDrained: placement.drained,
       gateGreen:
           rollup is List &&
           rollup.any(
@@ -356,6 +370,64 @@ class AutoGatePr {
   final String author;
   final List<String> labels;
   final bool draft;
+
+  // An inexpensive scheduling hint only. local_gate rechecks the actual
+  // GitHub Actions app, exact SHA, partition and live statuses before work.
+  final Set<String> queuedUnits;
+  final bool hostedDrained;
+  static ({Set<String> queued, bool drained}) _placement(Object? rollup) {
+    if (rollup is! List) return (queued: const <String>{}, drained: false);
+    final Set<int> totals = <int>{};
+    final Set<int> launched = <int>{};
+    bool uncertain = false;
+    final Set<String> queued = <String>{};
+    final Set<String> taken = <String>{};
+    final libraries = LibraryQueue();
+    bool planned = false;
+    for (final Object? check in rollup) {
+      if (check is! Map || check['__typename'] != 'CheckRun') continue;
+      final Object? name = check['name'];
+      if (name is! String) continue;
+      if (name == 'plan' &&
+          check['status'] == 'COMPLETED' &&
+          check['conclusion'] == 'SUCCESS') {
+        planned = true;
+      }
+      libraries.add(
+        name,
+        check['status']?.toString().toLowerCase(),
+        check['conclusion']?.toString().toLowerCase(),
+      );
+      final RegExpMatch? match = _unit.firstMatch(name);
+      if (match == null || int.parse(match[1]!) >= int.parse(match[2]!)) {
+        continue;
+      }
+      totals.add(int.parse(match[2]!));
+      final Object? status = check['status'];
+      if (status == 'IN_PROGRESS' || status == 'COMPLETED') {
+        launched.add(int.parse(match[1]!));
+      } else if (status != 'QUEUED') {
+        uncertain = true;
+      }
+      (status == 'QUEUED' ? queued : taken).add(name);
+    }
+    // local_gate checks the actual plan, head and timing record before setup.
+    if (planned) queued.addAll(libraries.jobs);
+    // Truncated or mixed rollups say nothing about whether the cloud
+    // caught up. Only stop our own speculative work on a complete matrix.
+    return (
+      queued: queued.difference(taken),
+      drained:
+          !uncertain &&
+          queued.isEmpty &&
+          totals.length == 1 &&
+          launched.length == totals.single,
+    );
+  }
+
+  static final RegExp _unit = RegExp(
+    r'^unit-tests \(([0-9]{1,3})/([1-9][0-9]{0,2})\)$',
+  );
 
   /// The head branch lives in another repository.
   final bool fork;
@@ -450,6 +522,9 @@ AutoGatePlan autoGatePlan({
   required List<String>? allowlist,
   required String? Function(String sha) settled,
   required bool idleCapacity,
+  // null means the normal full gate. In assistance mode only a shard
+  // queued on two successive polls of this head can trigger a launch.
+  Map<String, Set<String>>? previousQueue,
   int maxRunning = kAutoGateMaxRunning,
 }) {
   final Map<int, AutoGatePr> byNumber = <int, AutoGatePr>{
@@ -463,6 +538,11 @@ AutoGatePlan autoGatePlan({
       cancel[r] = 'the pull request is no longer open';
     } else if (now.sha != r.pr.sha) {
       cancel[r] = 'a new push: the head is ${now.sha.substring(0, 10)} now';
+    } else if (previousQueue != null &&
+        autoGateSkipReason(now, base: base, allowlist: allowlist) != null) {
+      cancel[r] = 'no longer eligible for hosted assistance';
+    } else if (previousQueue != null && now.hostedDrained) {
+      cancel[r] = 'all hosted units have started';
     } else {
       kept.add(r);
     }
@@ -476,6 +556,13 @@ AutoGatePlan autoGatePlan({
     if (kept.any((AutoGateClaim r) => r.pr.number == pr.number)) continue;
     final String? why =
         autoGateSkipReason(pr, base: base, allowlist: allowlist) ??
+        (previousQueue != null &&
+                !pr.queuedUnits.any(
+                  (String unit) =>
+                      previousQueue[pr.sha]?.contains(unit) == true,
+                )
+            ? 'no sustained hosted queue'
+            : null) ??
         settled(pr.sha) ??
         // Two PRs of one head commit: one run answers both.
         (seen.add(pr.sha) ? null : 'another pull request has this head');
@@ -493,12 +580,13 @@ AutoGatePlan autoGatePlan({
   final List<AutoGatePr> waiting = <AutoGatePr>[];
   for (final AutoGatePr pr in candidates) {
     final int going = kept.length + start.length;
-    final bool room = pr.integ
+    final bool urgent = pr.integ && previousQueue == null;
+    final bool room = urgent
         ? going < maxRunning
-        : going == 0 && idleCapacity;
+        : going == 0 && idleCapacity && maxRunning > 0;
     if (room) {
       start.add(
-        AutoGateClaim(pr, pr.integ ? SchedPriority.gate : SchedPriority.normal),
+        AutoGateClaim(pr, urgent ? SchedPriority.gate : SchedPriority.normal),
       );
     } else {
       waiting.add(pr);
@@ -588,8 +676,10 @@ class AutoGateLedger {
 
   /// The ledger of the repository whose git common directory is
   /// [commonDir].
-  AutoGateLedger.of(String commonDir)
-    : dir = Directory('$commonDir/$kLocalGateStateDir/auto-claims');
+  AutoGateLedger.of(String commonDir, {bool assistOnly = false})
+    : dir = Directory(
+        '$commonDir/$kLocalGateStateDir/${assistOnly ? 'assist-claims' : 'auto-claims'}',
+      );
 
   final Directory dir;
 
@@ -735,6 +825,7 @@ class SchedAutoGate {
   AutoGateConfig _given = const AutoGateConfig.off('no workers config yet');
   String? _common;
   AutoGateLedger? _ledger;
+  Map<String, Set<String>> _previousQueue = const {};
   final Map<String, _Run> _running = <String, _Run>{};
   bool _polling = false;
   bool _closed = false;
@@ -787,13 +878,17 @@ class SchedAutoGate {
         !next.enabled ||
         next.checkout != _config.checkout ||
         next.repo != _config.repo ||
-        next.base != _config.base;
+        next.base != _config.base ||
+        next.assistOnly != _config.assistOnly;
     if (moved) {
       _cancelAll(next.enabled ? 'the config changed' : 'switched off');
     }
     _config = next;
     _common = common;
-    _ledger = common == null ? null : AutoGateLedger.of(common);
+    _previousQueue = const {};
+    _ledger = common == null
+        ? null
+        : AutoGateLedger.of(common, assistOnly: next.assistOnly);
     _nextPollUs = 0;
     _failures = 0;
     _failingSinceUs = null;
@@ -838,6 +933,7 @@ class SchedAutoGate {
       allowlist = await _allowlist(c);
     } on Object catch (e) {
       if (!identical(c, _config) || _closed) return;
+      _previousQueue = const {};
       _unreachable('$e');
       return;
     }
@@ -858,9 +954,19 @@ class SchedAutoGate {
       base: c.base,
       allowlist: allowlist,
       settled: _settled,
+      previousQueue: c.assistOnly ? _previousQueue : null,
       idleCapacity: !_retired && idleCapacity(),
       maxRunning: _retired ? 0 : c.maxRunning,
     );
+    if (c.assistOnly) {
+      _previousQueue = <String, Set<String>>{
+        for (final AutoGatePr pr in open)
+          if (pr.queuedUnits.isNotEmpty &&
+              autoGateSkipReason(pr, base: c.base, allowlist: allowlist) ==
+                  null)
+            pr.sha: pr.queuedUnits,
+      };
+    }
     for (final MapEntry<AutoGateClaim, String> e in plan.cancel.entries) {
       _cancel(e.key.pr.sha, e.value);
     }
@@ -915,12 +1021,13 @@ class SchedAutoGate {
       throw StateError('auto-gate: refusing to start a fork\'s ${pr.label}');
     }
     final DateTime wall = DateTime.now();
-    _ledger?.sweep(wall);
+    final AutoGateLedger? ledger = _ledger;
+    ledger?.sweep(wall);
     _sweepOld(logDir, wall);
     final File logFile = File(
       '${logDir.path}/pr-${pr.number}-${pr.sha.substring(0, 12)}.log',
     );
-    _ledger?.noteStart(pr.number, pr.sha);
+    ledger?.noteStart(pr.number, pr.sha);
     final AutoGateChild child;
     try {
       logDir.createSync(recursive: true);
@@ -931,6 +1038,16 @@ class SchedAutoGate {
     }
     final _Run run = _Run(claim, child, logFile, _nowUs());
     _running[pr.sha] = run;
+    // Switching modes while Process.start was pending must not leave a
+    // full gate running after the operator selected assistance only.
+    if (_closed ||
+        !_config.enabled ||
+        c.assistOnly != _config.assistOnly ||
+        c.checkout != _config.checkout ||
+        c.repo != _config.repo ||
+        c.base != _config.base) {
+      _cancel(pr.sha, 'configuration changed during launch');
+    }
     log(
       'auto-gate: started ${pr.label} (${claim.priority.name} priority, pid '
       '${child.pid}, log ${logFile.path})',
@@ -939,7 +1056,7 @@ class SchedAutoGate {
       child.exitCode.then((int code) {
         _running.remove(pr.sha);
         try {
-          _ledger?.noteEnd(pr.sha, code, cancelled: run.cancelled != null);
+          ledger?.noteEnd(pr.sha, code, cancelled: run.cancelled != null);
         } on FileSystemException catch (e) {
           log('auto-gate: ${pr.label}: ledger: $e');
         }
@@ -1012,7 +1129,7 @@ class SchedAutoGate {
       poll = 'last poll ${ago(_lastPollUs!)} ago: $_lastSummary';
     }
     return <String>[
-      'auto-gate: $state -- ${_config.repo} into ${_config.base}, every '
+      'auto-gate: $state ${_config.assistOnly ? "(assist only) " : ""}-- ${_config.repo} into ${_config.base}, every '
           '${_config.pollEvery.inSeconds} s; $poll',
       for (final _Run r in _running.values)
         '  auto-gate running: ${r.claim.pr.label} '
@@ -1127,6 +1244,7 @@ List<String> autoGateCommand(AutoGateConfig c, AutoGateClaim claim) {
   return <String>[
     'tool/local_gate.dart',
     '--pr=${claim.pr.number}',
+    if (c.assistOnly) '--assist-hosted',
     '--repo=${c.repo}',
   ];
 }

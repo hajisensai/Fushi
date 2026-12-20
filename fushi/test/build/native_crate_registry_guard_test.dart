@@ -840,13 +840,12 @@ void main() {
               .uses(android ? 'android-native-libs' : 'setup-fushi-native')
               .single;
           if (android) {
-            final Set<String> abis = (setup['with']['abis'] as String)
-                .split(RegExp(r'\s+'))
-                .toSet();
+            final String abis = setup['with']['abis'] as String;
             expect(abis, switch (job.file) {
-              'release.yml' => <String>{'armeabi-v7a', 'arm64-v8a', 'x86_64'},
-              'main.yml' => <String>{'arm64-v8a'},
-              'build-multiplatform.yml' => <String>{'x86_64'},
+              'release.yml' =>
+                r"${{ steps.channel.outputs.build_debug_channel_apk == 'true' && 'arm64-v8a' || 'arm64-v8a armeabi-v7a x86_64' }}",
+              'main.yml' => 'arm64-v8a',
+              'build-multiplatform.yml' => 'x86_64',
               _ => isNotEmpty,
             }, reason: id);
           } else {

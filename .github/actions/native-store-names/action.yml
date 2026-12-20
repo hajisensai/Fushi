@@ -16,6 +16,9 @@ outputs:
   p2p:
     description: fushi_p2p (windows DLL / macOS arm64 dylib / linux .so / android .so)
     value: ${{ steps.names.outputs.p2p }}
+  packaged:
+    description: Plain desktop release libraries except the separately cached P2P library
+    value: ${{ steps.names.outputs.packaged }}
   ios_native:
     description: iOS umbrella staticlib (fushi_p2p + fushi_fsrs + fushi_compute, device slice)
     value: ${{ steps.names.outputs.ios_native }}

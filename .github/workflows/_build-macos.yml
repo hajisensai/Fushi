@@ -48,6 +48,7 @@ jobs:
           FUSHI_CI_EFFECT: none
         with:
           fetch-depth: 0
+          filter: blob:none
 
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       - name: Fetch vendored binaries
@@ -151,6 +152,8 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/gen-i18n
+        with:
+          seed: ${{ inputs.mode == 'release' }}
 
       # 互联 P2P 隧道（iroh）dylib：Runner 的「Bundle native libraries」构建阶段
       # （fushi/macos/bundle_native_libs.sh）拷进 Contents/Frameworks（登记表 required: always：缺库构建失败）。
@@ -165,6 +168,17 @@ jobs:
           name: ${{ steps.native_store.outputs.p2p }}
           path: native/fushi_p2p/prebuilt/macos
 
+      - name: Restore plain desktop libraries from native artifact store
+        id: packaged_store
+        if: ${{ !cancelled() && steps.native_store.outcome == 'success' }}
+        env:
+          FUSHI_CI_EFFECT: none
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: restore
+          name: ${{ steps.native_store.outputs.packaged }}
+          path: ${{ runner.temp }}/desktop-plain
+
       - name: Build the packaged native libraries (native/crates.json)
         id: native_build
         if: ${{ !cancelled() && steps.p2p_store.outcome == 'success' }}
@@ -175,6 +189,21 @@ jobs:
           platform: macos
           mode: ${{ inputs.mode }}
           p2p-hit: ${{ steps.p2p_store.outputs.hit }}
+          packaged-hit: ${{ steps.packaged_store.outputs.hit }}
+
+      # Only a trusted release build produces this entry. PR smoke
+      # compiler overrides must never populate the release namespace.
+      - name: Save plain desktop libraries to native artifact store
+        if: ${{ !cancelled() && steps.native_build.outcome == 'success' && inputs.mode == 'release' && github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/main') && steps.packaged_store.outputs.hit != 'true' }}
+        env:
+          FUSHI_CI_CACHE_PRODUCER: native_build
+          FUSHI_CI_EFFECT: cache
+        continue-on-error: true
+        uses: ./.github/actions/native-artifact-store
+        with:
+          mode: save
+          name: ${{ steps.native_store.outputs.packaged }}
+          path: ${{ runner.temp }}/desktop-plain
 
       - name: Save fushi_p2p dylib to native artifact store
         if: ${{ !cancelled() && steps.native_build.outcome == 'success' && steps.p2p_store.outputs.hit != 'true' }}

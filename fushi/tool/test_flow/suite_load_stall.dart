@@ -38,12 +38,31 @@ const Duration kSuiteLoadWorkWindow = Duration(minutes: 1);
 class SuiteLoadWatch {
   SuiteLoadWatch({this.limit = kSuiteLoadStallLimit, DateTime Function()? now})
     : _now = now ?? DateTime.now {
-    _lastEvent = _now();
+    _lastEvent = _lastReport = _now();
   }
 
   final Duration limit;
   final DateTime Function() _now;
   late DateTime _lastEvent;
+  late DateTime _lastReport;
+  bool _failed = false;
+
+  /// Recovery must never trade a reported test error for a green rerun.
+  bool get reportedFailure => _failed;
+
+  /// No captured stdout, test names or exception text in hosted progress.
+  /// Only print suite paths and counts when the reporter has gone quiet.
+  String? quietProgress(Duration threshold) {
+    final Duration silence = _now().difference(_lastReport);
+    if (silence < threshold) return null;
+    final Set<String> paths = <String>{
+      for (final int id in _active)
+        if (_suitePaths[_testSuite[id]] case final String path) path,
+    };
+    return 'No reporter event for ${silence.inSeconds}s: '
+        'done=$_reportedDone, completed=${_done.values.fold<int>(0, (int a, int b) => a + b)}, '
+        'loading=${_loadingTests.length}, active suites=${jsonEncode(paths.take(8).toList())}';
+  }
 
   final Map<int, String> _suitePaths = <int, String>{};
   final Map<int, int> _testSuite = <int, int>{};
@@ -64,7 +83,7 @@ class SuiteLoadWatch {
       return;
     }
     if (event is! Map<String, Object?>) return;
-    _lastEvent = _now();
+    _lastEvent = _lastReport = _now();
     switch (event['type']) {
       case 'suite':
         final Object? suite = event['suite'];
@@ -92,6 +111,7 @@ class SuiteLoadWatch {
               _suitePaths[suite] ?? name.substring('loading '.length);
         }
       case 'error':
+        _failed = true;
         final Object? id = event['testID'];
         if (id is int &&
             event['isFailure'] == false &&
@@ -102,6 +122,9 @@ class SuiteLoadWatch {
       case 'done':
         _reportedDone = true;
       case 'testDone':
+        if (event['result'] == 'failure' || event['result'] == 'error') {
+          _failed = true;
+        }
         final Object? id = event['testID'];
         if (id is! int) return;
         _active.remove(id);
@@ -234,8 +257,8 @@ String loadStallMessage(
 /// calls [onStall] once, with the suites, when its load has stalled.
 ///
 /// [cpuTime] reads the CPU time the run's process tree has used so far (its
-/// Job Object: heavy_job.dart HeavyJob / HeavyStepJob). Where there is
-/// none (null: no job on this host, CI) nothing is judged -- silence alone
+/// Windows job or Linux process group). Where there is
+/// none (null: unsupported host) nothing is judged -- silence alone
 /// does not tell a hung load from a slow one.
 class SuiteLoadGuard {
   SuiteLoadGuard({
@@ -282,8 +305,12 @@ class SuiteLoadGuard {
     final DateTime now = watch.now;
     bool failedLoadIdle = false;
     if (mark == null || cpu < mark) {
+      // After a gap or a counter reset, prove a fresh idle interval.
+      // Do not charge time we could not observe to a stalled loader.
+      watch.noteWork();
       _cpuMark = cpu;
       _cpuMarkAt = now;
+      return;
     } else if (cpu - mark >= kSuiteLoadWorkCpu) {
       watch.noteWork();
       _cpuMark = cpu;
