@@ -763,9 +763,38 @@ void main() {
       },
     );
 
+    test(
+      'moved head cancels an active gate unit with no green credit',
+      () async {
+        makeRepo();
+        final local = FakeLocal(hang: true);
+        local.onStart = (_) {
+          File('$repo/run/$kMovedUnitFile').writeAsStringSync('started');
+        };
+        final client = FakeClient((h) {
+          h.emit(
+            SchedRunLocal(
+              task: 't1',
+              units: h.unitIds,
+              slot: 0,
+              childEnvironment: const {},
+            ),
+          );
+        });
+        expect(
+          await runTest(client, spec(watchGreen: true), local: local),
+          kSchedSupersededExit,
+        );
+        expect(printed.last, 'DIST TEST VERDICT: NOT RUN - $kMovedUnitReason');
+        expect(client.handles.single.cancelled, isTrue);
+        expect(batches().single['outcome'], 'cancelled');
+      },
+    );
+
     test('normal runs ignore hosted copy signals', () async {
       makeRepo();
       final client = FakeClient((h) {
+        File('$repo/run/$kMovedUnitFile').writeAsStringSync('started');
         File('$repo/run/$kGreenUnitFile').writeAsStringSync('green');
         File('$repo/run/$kHostedStartedFile').writeAsStringSync('started');
         h.remoteBatch('t1', 'self-linux', h.unitIds);

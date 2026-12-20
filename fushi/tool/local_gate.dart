@@ -433,6 +433,7 @@ class UnitHeadCheck {
   final Future<String?> Function() readHead;
   Future<bool>? _pending;
   bool _moved = false;
+  bool get superseded => _moved;
 
   Future<bool> moved() =>
       _pending ??= _check().whenComplete(() => _pending = null);
@@ -1050,6 +1051,7 @@ Future<bool> hostedTestsStarted({
 Future<T> whileAssisting<T>({
   required File signal,
   required Future<bool> Function() started,
+  UnitHeadCheck? head,
   required Future<T> Function() run,
   Duration interval = const Duration(minutes: 1),
 }) async {
@@ -1058,10 +1060,19 @@ Future<T> whileAssisting<T>({
     if (checking) return;
     checking = true;
     try {
-      if (await started() && timer.isActive && signal.parent.existsSync()) {
-        signal.writeAsStringSync('started');
+      // A superseded PR can leave thousands of tests running before
+      // the next claim. Only a confirmed different head ends this work.
+      final bool moved = head != null && await head.moved();
+      if (!timer.isActive || (!moved && !await started())) return;
+      if (timer.isActive && signal.parent.existsSync()) {
+        final output = moved
+            ? File('${signal.parent.path}/$kMovedUnitFile')
+            : signal;
+        output.writeAsStringSync('started');
         timer.cancel();
       }
+    } on ProcessException {
+      // A failed probe is not evidence. Try again on the next tick.
     } on FileSystemException {
       // The client may not have opened its directory yet.
     } finally {
@@ -2132,9 +2143,12 @@ Future<int> _gate(LocalGateOptions o) async {
           if (watchGreen &&
               tag != null &&
               r.exitCode != 0 &&
-              r.output.contains(
-                'DIST TEST VERDICT: NOT RUN - $kGreenUnitReason',
-              )) {
+              (r.output.contains(
+                    'DIST TEST VERDICT: NOT RUN - $kGreenUnitReason',
+                  ) ||
+                  r.output.contains(
+                    'DIST TEST VERDICT: NOT RUN - $kMovedUnitReason',
+                  ))) {
             return judgeDistTest(r.exitCode, r.output);
           }
           final GateDistRun head = readGateDistRun(
@@ -2955,10 +2969,15 @@ Future<GateVerdict> _runUnits({
           : watchGreen
           ? await whileAssisting(
               signal: signal,
+              head: head,
               started: () => queue.confirmed(i),
               run: run,
             )
           : await run();
+      if (watchGreen && head?.superseded == true) {
+        superseded = true;
+        return;
+      }
       if (watchGreen &&
           signal.existsSync() &&
           v.summary.endsWith('NOT RUN - $kGreenUnitReason') &&
