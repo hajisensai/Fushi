@@ -312,7 +312,7 @@ class _MemShort {
   bool congested = false;
   int untilUs = 0;
   int streak = 0;
-  // A singleton can have a higher memory floor than a whole ordinary
+  // A single heavy suite can have a higher floor than a whole ordinary
   // batch. Retain the one-unit limit for any pending heavy suite, but
   // remember how many ordinary units fit the same reported room.
   int? ordinaryUnits;
@@ -3652,7 +3652,15 @@ class SchedDaemon {
         final int? roomMb = memShort == null
             ? null
             : memShort.availMb - memShort.heldMb - memShort.floorMb;
-        final int? fits = roomMb == null
+        // Removing ordinary suites cannot make even one heavy tester
+        // fit below its floor. Back off immediately instead of submitting
+        // the same heavy suite at every smaller batch size. A later
+        // one-unit probe still goes through normal worker admission.
+        final bool heavyBlocked =
+            roomMb != null &&
+            roomMb < schedMemHeavyNeedMb(1) &&
+            t.units.any((id) => j.units[id]?.memHeavy == true);
+        final int? fits = roomMb == null || heavyBlocked
             ? null
             : _unitsThatFit(j, n, below: t.units.length, roomMb: roomMb);
         // What was refused is this job's need against the room the
@@ -3665,11 +3673,7 @@ class SchedDaemon {
         final int oldLimit = m.limit(false);
         // Keep any earlier batch-size restriction (BUG-5978). The
         // fallback to one still applies when no ordinary batch fits.
-        m.ordinaryUnits =
-            roomMb != null &&
-                t.units.length == 1 &&
-                j.units[t.units.single]?.memHeavy == true &&
-                roomMb < schedMemHeavyNeedMb(1)
+        m.ordinaryUnits = heavyBlocked
             ? _unitsThatFit(
                 j,
                 n,
