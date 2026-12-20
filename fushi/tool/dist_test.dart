@@ -7,7 +7,12 @@ import 'test_flow/hosted_queue.dart' show isAssistedUnit;
 import 'sched/sched_entry.dart';
 import 'sched/sched_local_task.dart';
 import 'sched/sched_model.dart'
-    show SchedJobKind, SchedPriority, kSchedLocalNode, kSchedPriorityEnv;
+    show
+        kSchedAssistPurpose,
+        SchedJobKind,
+        SchedPriority,
+        kSchedLocalNode,
+        kSchedPriorityEnv;
 import 'sched/sched_work.dart';
 import 'sched/sched_worker_config.dart';
 import 'test_flow/dist_plan.dart';
@@ -182,7 +187,10 @@ Future<void> main(List<String> args) async {
   final HeavyCallerWatch caller = HeavyCallerWatch.forThisProcess();
   final SchedEntry entry;
   try {
-    entry = await SchedEntry.open('dist_test', log: stderr.writeln);
+    entry = await SchedEntry.open(
+      test?.assistHosted == true ? kSchedAssistPurpose : 'dist_test',
+      log: stderr.writeln,
+    );
   } on SchedUnavailable catch (e) {
     stderr.writeln('dist_test: $e');
     exit(kSchedUnavailableExit);

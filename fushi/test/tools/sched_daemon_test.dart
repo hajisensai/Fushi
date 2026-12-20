@@ -383,6 +383,67 @@ void main() {
       expect(jsonDecode(journal.first), containsPair('peakMb', 700));
     });
 
+    test(
+      'foreground arrives after idle assistance and takes the freed slot first',
+      () async {
+        final SchedDaemon d = await startDaemon(place: schedPlace);
+        Future<void> checkStage(String stage, bool Function() ready) async {
+          try {
+            await _until(ready);
+          } catch (e) {
+            fail('$stage: $e / ${d.statusLines()}');
+          }
+        }
+
+        final SchedClient foreground = await connect();
+        final SchedClient assist = await SchedClient.connect(
+          purpose: kSchedAssistPurpose,
+          environment: env(),
+        );
+        clients.add(assist);
+        final SchedClient holder = await connect();
+        final SchedLease held = await holder.lease(leaseReq('held'));
+        final assistance = assist.submit(jobReq(1, remote: false));
+        final idle = collect(assistance);
+        await checkStage(
+          'assist queued',
+          () => idle.whereType<SchedQueued>().isNotEmpty,
+        );
+        final request = foreground.submit(jobReq(5, remote: false));
+        final active = collect(request);
+        await checkStage(
+          'order',
+          () =>
+              active.whereType<SchedQueued>().isNotEmpty &&
+              idle.whereType<SchedQueued>().any((q) => q.ahead == 1),
+        );
+        expect(active.whereType<SchedQueued>().last.ahead, 0);
+        await held.release(exitCode: 0);
+        await checkStage(
+          'foreground granted',
+          () => active.whereType<SchedRunLocal>().isNotEmpty,
+        );
+        expect(idle.whereType<SchedRunLocal>(), isEmpty);
+        request.localDone(
+          active.whereType<SchedRunLocal>().single.task,
+          exitCode: 0,
+        );
+        await checkStage(
+          'assist resumed',
+          () => idle.whereType<SchedRunLocal>().isNotEmpty,
+        );
+        assistance.localDone(
+          idle.whereType<SchedRunLocal>().single.task,
+          exitCode: 0,
+        );
+        await checkStage('grants released', () => grantFiles().isEmpty);
+        await assist.close();
+        await foreground.close();
+        await holder.close();
+        await checkStage('released', () => d.debugWorld().running.isEmpty);
+      },
+    );
+
     test('a gate job submitted after an ordinary one gets the freed slot '
         'first, and the ordinary one is told the gate is ahead', () async {
       // The real policy: the tests' _GreedyPolicy knows no classes.

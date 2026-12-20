@@ -400,6 +400,11 @@ class _Job {
   /// Its class (SchedJob.priority): only a submit says (dist_test
   /// --priority=gate); a lease is always normal.
   final SchedPriority priority;
+  bool get assistHosted =>
+      !isLease &&
+      kind == SchedJobKind.test &&
+      session.purpose == kSchedAssistPurpose;
+  int get serviceRank => schedServiceRank(priority, assistHosted);
 
   /// Place in line (inherited from a superseded run of the same key).
   int submittedUs;
@@ -2199,7 +2204,7 @@ class SchedDaemon {
   /// --status): class first (SchedPriority, higher first, as placement
   /// serves them), then arrival.
   static int _lineOrder(_Job a, _Job b) {
-    final int c = b.priority.index.compareTo(a.priority.index);
+    final int c = b.serviceRank.compareTo(a.serviceRank);
     if (c != 0) return c;
     final int t = a.submittedUs.compareTo(b.submittedUs);
     return t != 0 ? t : a.key.compareTo(b.key);
@@ -2440,6 +2445,7 @@ class SchedDaemon {
       prepareKey: j.prepareKey,
       blockedSinceUs: j.blockedSinceUs,
       priority: j.priority,
+      assistHosted: j.assistHosted,
       memShortWhy: <String, String>{
         ...room.why,
         for (final MapEntry<String, _MemShort> e in j.memShort.entries)
