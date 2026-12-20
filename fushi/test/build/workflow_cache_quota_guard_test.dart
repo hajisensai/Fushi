@@ -204,13 +204,27 @@ void main() {
       expect(action, isNot(contains('actions/cache/save@')));
       expect(action, contains('steps.cached.outputs.cache-hit'));
       final String compile = step('build')['run'] as String;
-      expect(compile, contains(r'if [ "$plain" != "$loaded" ]; then'));
+      expect(
+        step('plan')['run'],
+        contains(r"""cargo_root=${rust_libs%%$'\n'*}"""),
+      );
+      expect(
+        step('build')['env']['CARGO_ROOT'],
+        r'${{ steps.plan.outputs.cargo_root }}',
+      );
       expect(
         compile,
         contains(
-          r'export CARGO_BUILD_BUILD_DIR="$GITHUB_WORKSPACE/native/$crate/target"',
+          r'export CARGO_BUILD_BUILD_DIR="$GITHUB_WORKSPACE/native/$CARGO_ROOT/target"',
         ),
       );
+      expect(
+        steps.where(
+          (s) => s['run'].toString().contains('CARGO_BUILD_BUILD_DIR'),
+        ),
+        hasLength(1),
+      );
+      expect(compile, isNot(contains('GITHUB_ENV')));
       expect(compile, isNot(contains('CARGO_TARGET_DIR=')));
       expect(step('restored')['run'], contains('cache_manifest.py restore'));
       expect(

@@ -115,6 +115,9 @@ runs:
           echo "platform=$platform"
           echo "server_flag=$server_flag"
           echo "cpp=${cpp_libs% }"
+          # The first Rust workspace's target is already part of rust-cache.
+          # Its intermediates can serve the whole serial build within this job.
+          echo "cargo_root=${rust_libs%%$'\n'*}"
           # cargo workspaces only: a CMake library has no target/ directory to cache.
           echo "workspaces<<__HOST_TEST_LIBS__"
           [ -z "$rust_libs" ] || sed 's|.*|native/& -> target|' <<< "$rust_libs"
@@ -187,6 +190,7 @@ runs:
         SERVER_FLAG: ${{ steps.plan.outputs.server_flag }}
         RESTORED: ${{ steps.restored.outputs.ready }}
         VERIFIED_CRATES: ${{ steps.restored.outputs.crates }}
+        CARGO_ROOT: ${{ steps.plan.outputs.cargo_root }}
         # Step env, not GITHUB_ENV: an exported RUSTUP_TOOLCHAIN would override other crates'
         # rust-toolchain.toml in later steps of the same job.
         RUSTUP_TOOLCHAIN: ${{ steps.rust.outputs.toolchain }}
@@ -200,6 +204,13 @@ runs:
         set -euo pipefail
         # shellcheck disable=SC2086
         libs="$("$PY" tool/native_crates.py host-test-libs "$PLATFORM" $SERVER_FLAG)"
+        # This step only: Cargo fingerprints the compatible dependencies.
+        # Every library still writes to its own target and prebuilt paths,
+        # including the separately checked audit variant. Never set
+        # CARGO_TARGET_DIR or pass a build directory to a later job.
+        if [ -n "$CARGO_ROOT" ]; then
+          export CARGO_BUILD_BUILD_DIR="$GITHUB_WORKSPACE/native/$CARGO_ROOT/target"
+        fi
         # fd 3: cargo / powershell must not swallow the list from stdin.
         while IFS=$'\t' read -r crate script plain loaded <&3; do
           # NAME=VALUE per line (no whitespace in values); empty when the crate has no test build settings.
@@ -211,27 +222,19 @@ runs:
             done
           else
             echo "::group::build native/$crate ($build_env)"
-            (
-              # The two variants are built serially in this one disposable
-              # checkout. Share only Cargo intermediates within this crate.
-              # Leave the scripts' separate final target directories intact.
-              if [ "$plain" != "$loaded" ]; then
-                export CARGO_BUILD_BUILD_DIR="$GITHUB_WORKSPACE/native/$crate/target"
-              fi
-              case "$script" in
-                *.ps1)
-                  # The .ps1 scripts take the audited variant as a switch (tool/native_libs.ps1 does the same).
-                  audit=
-                  case "$build_env" in *_ID_AUDIT_VARIANT=1*) audit=-IdAudit ;; esac
-                  # shellcheck disable=SC2086
-                  env $build_env powershell -ExecutionPolicy Bypass -File "native/$crate/$script" $audit
-                  ;;
-                *)
-                  # shellcheck disable=SC2086
-                  env $build_env bash "native/$crate/$script"
-                  ;;
-              esac
-            )
+            case "$script" in
+              *.ps1)
+                # The .ps1 scripts take the audited variant as a switch (tool/native_libs.ps1 does the same).
+                audit=
+                case "$build_env" in *_ID_AUDIT_VARIANT=1*) audit=-IdAudit ;; esac
+                # shellcheck disable=SC2086
+                env $build_env powershell -ExecutionPolicy Bypass -File "native/$crate/$script" $audit
+                ;;
+              *)
+                # shellcheck disable=SC2086
+                env $build_env bash "native/$crate/$script"
+                ;;
+            esac
             echo "::endgroup::"
           fi
           for lib in "$plain" "$loaded"; do
