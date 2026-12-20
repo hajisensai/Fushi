@@ -1,0 +1,3 @@
+# Prebuilt fl_view_host native binaries are built from hajisensai/fushi-layout
+# and bundled locally / in CI rather than tracked in git.
+prebuilt/

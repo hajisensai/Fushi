@@ -990,6 +990,17 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/media/manga/online/mokuro_moe_client_test.dart',
   // 专项 unit/widget 生效探针（docs/specs/2026-06-03-t4-effect-probes-plan.md T1–T9）
   'reading/Text orientation': 'test/reader/reader_content_styles_test.dart',
+  'reading/Typography engine': 'test/reader/fushi_layout_integration_test.dart',
+  'reading/Dictionary popup engine':
+      'test/reader/fushi_layout_integration_test.dart',
+  'reading/Line grid (Kihon-hanmen)':
+      'test/reader/fushi_layout_integration_test.dart',
+  'reading/Hanging punctuation':
+      'test/reader/fushi_layout_integration_test.dart',
+  'reading/Cross-script font harmonization':
+      'test/reader/fushi_layout_integration_test.dart',
+  'reading/Punctuation width style':
+      'test/reader/fushi_layout_integration_test.dart',
   'reading/Font kerning (vertical)':
       'test/reader/reader_content_styles_test.dart',
   'reading/VPAL (vertical alt)': 'test/reader/reader_content_styles_test.dart',

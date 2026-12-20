@@ -227,6 +227,8 @@ import 'package:fushi/src/reader/reader_jump_history.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart';
 import 'package:fushi/src/reader/reader_selection_data.dart';
+import 'package:fushi/src/reader/fushi_layout_reader_view.dart';
+import 'package:fushi/src/reader/fushi_layout_runtime.dart';
 import 'package:fushi/src/reader/reader_ruby_snap.dart';
 import 'package:fushi/src/reader/reader_selection_toolbar_layout.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
@@ -1766,6 +1768,22 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
   /// Controller lookup mode adapter (S6, hold L1 / Select; see
   /// `reader_fushi/controller_lookup.part.dart`).
   _ReaderControllerLookupTarget? _controllerLookupTarget;
+
+  /// 自研多语种规范排版引擎（fushi-layout）控制器与运行期回退标记。
+  final FushiLayoutReaderController _fushiLayoutController =
+      FushiLayoutReaderController();
+  bool _fushiLayoutFallbackToWebView = false;
+
+  /// 当前阅读会话是否由 `fushi-layout` 渲染（默认开启，仅当设置切回 WebView、
+  /// 处于视觉小说 / 歌词模式、缺少宿主二进制或触发安全回退时才落回 WebView）。
+  bool get _useFushiLayoutReader {
+    if (_fushiLayoutFallbackToWebView) return false;
+    if (_lyrics.mode) return false;
+    final ReaderSettings? s = _settings;
+    if (s == null || s.isVnMode) return false;
+    if (s.readerRenderEngine != 'fushi_layout') return false;
+    return FushiLayoutRuntime.isAvailable;
+  }
 
   /// 翻页输入与动画（节流、在飞翻页意图队列、导航来源与跨章收尾、连续模式跨章快照、
   /// 手柄 A 长按、仿真翻页）的唯一持有者；卷页控制器首次用到时经 [_ReaderPageCurlHost]
@@ -4201,7 +4219,9 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         _session.extractDir == null) {
       return Center(child: adaptiveIndicator(context: context));
     }
-    final Widget webView = _buildWebView();
+    final Widget readerSurface = _useFushiLayoutReader
+        ? _buildFushiLayoutReader()
+        : _buildWebView();
     // BUG-379 / BUG-1343：歌词模式（LyricsModeHtml）与 spread 整页图都是独立 HTML，
     // 没有 window.fushiReader，_applyChromeInsets 对它们整体 early-return，正文那套
     // 「告诉 WebView 预留多少」的机制对它们失效，只能由 Flutter 侧收缩视口本身。
@@ -4221,8 +4241,61 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       topReserve: _lyricsTopReserve,
       bottomReserve: _readerBottomReserve,
     );
-    if (independentDocumentPadding == EdgeInsets.zero) return webView;
-    return Padding(padding: independentDocumentPadding, child: webView);
+    if (independentDocumentPadding == EdgeInsets.zero) return readerSurface;
+    return Padding(padding: independentDocumentPadding, child: readerSurface);
+  }
+
+  Widget _buildFushiLayoutReader() {
+    final EpubBook book = _session.book!;
+    final String extractDir = _session.extractDir!;
+    final ReaderSettings settings = _settings!;
+    return FushiLayoutReaderView(
+      key: ValueKey<String>('fushi_layout_${book.title}_$extractDir'),
+      book: book,
+      extractDir: extractDir,
+      settings: settings,
+      initialChapter: _currentChapter,
+      controller: _fushiLayoutController,
+      backgroundColor: _themeBackgroundColor(),
+      textColor: _themeTextColor(),
+      onTextSelected: _handleTextSelected,
+      onTapEmpty: _toggleChrome,
+      onChapterChanged: (int section) {
+        if (!mounted) return;
+        if (section != _currentChapter) {
+          _dispatchPosition(SeamlessSectionEntered(section: section));
+        }
+      },
+      onProgressChanged: (int section, double progress, int? charOffset) {
+        if (!mounted) return;
+        if (section != _currentChapter) {
+          _dispatchPosition(SeamlessSectionEntered(section: section));
+        }
+        _dispatchPosition(
+          ViewportSampled(
+            token: _position.state.sampleToken,
+            progress: progress,
+            charOffset: charOffset ?? -1,
+            cueOwnsPosition: _cueOwnsReadingPosition,
+          ),
+        );
+        _studyClock.touch();
+      },
+      onContentReady: () {
+        if (!mounted) return;
+        _dispatchPosition(EngineAttached(now: DateTime.now()));
+        _acceptRestoreComplete(reportedGeneration: _navigateGeneration);
+      },
+      onFallbackToWebView: (String reason) {
+        debugPrint(
+          '[ReaderFushi] fushi-layout fallback to WebView: $reason',
+        );
+        if (!mounted || _fushiLayoutFallbackToWebView) return;
+        _rebuild(() {
+          _fushiLayoutFallbackToWebView = true;
+        });
+      },
+    );
   }
 
   /// 翻页触发的跨章（翻页模式 + 有翻页动画，[readerChapterFadeInEnabled]）：加载期照旧

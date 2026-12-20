@@ -315,6 +315,16 @@ foreach(_magpie_file ${FUSHI_MAGPIE_BUNDLE_FILES})
     COMPONENT Runtime OPTIONAL)
 endforeach()
 
+# === fushi-layout 多语种排版引擎独立宿主（可选，本地/CI 事先构建）===
+# 产物来自 hajisensai/fushi-layout（`fl_view_host.exe`），放至
+# `native/fushi_layout/prebuilt/windows-x64/fl_view_host.exe`。
+# 使用 OPTIONAL 保证未预置宿主二进制的机器照常构建成功，运行期自动回退 WebView。
+set(FUSHI_LAYOUT_HOST_EXE
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../native/fushi_layout/prebuilt/windows-x64/fl_view_host.exe")
+install(FILES "${FUSHI_LAYOUT_HOST_EXE}"
+  DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime OPTIONAL)
+
 # Fully re-copy the assets directory on each build to avoid having stale files
 # from a previous install.
 set(FLUTTER_ASSET_DIR_NAME "flutter_assets")
