@@ -13,6 +13,7 @@ import 'package:fushi_engine/media/video/bluray/aacs_stream_relay.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_encryption.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import '../../helpers/real_until.dart';
+import '../../sync/temp_dir_cleanup.dart';
 
 void main() {
   late Directory directory;
@@ -39,7 +40,7 @@ void main() {
   tearDown(() async {
     client.close(force: true);
     await relay.close().timeout(const Duration(seconds: 5));
-    await directory.delete(recursive: true);
+    await cleanupTempDir(directory);
   });
 
   Future<HttpClientResponse> request({

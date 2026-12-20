@@ -7,6 +7,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/git_bash.dart' show resolveBash;
+
 void main() {
   final String root = Directory.current.parent.path;
   String read(String rel) => File('$root/$rel').readAsStringSync();
@@ -50,4 +52,54 @@ void main() {
     // dart.bat goes through cmd.exe (8191-char command line): bounded batches.
     expect(sh, contains('xargs -0 -s 7000 dart format'));
   });
+  test('Windows check uses a native SDK only after package validation', () {
+    final sh = read('tool/dart_format.sh');
+    final ready = sh.indexOf('dart_format: package not resolved');
+    final native = sh.indexOf(
+      r'xargs -0 -s 24000 -P 4 "$native_dart" format "${extra[@]}"',
+    );
+    expect(ready, isNonNegative);
+    expect(native, greaterThan(ready));
+    expect(
+      sh,
+      contains(
+        r'if [[ "$mode" == check && ( "$OSTYPE" == msys* || "$OSTYPE" == cygwin* ) ]]',
+      ),
+    );
+    expect(sh, contains(r'dart --version >/dev/null'));
+  });
+
+  test(
+    'check preserves spaced paths and reports invalid input without writing files',
+    () {
+      final repo = Directory.systemTemp.createTempSync('fushi format ');
+      addTearDown(() => repo.deleteSync(recursive: true));
+      File write(String path, String content) => File('${repo.path}/$path')
+        ..createSync(recursive: true)
+        ..writeAsStringSync(content);
+      write('tool/dart_format.sh', read('tool/dart_format.sh'));
+      write('pubspec.yaml', 'name: example\n');
+      write(
+        '.dart_tool/package_config.json',
+        '{"configVersion":2,"packages":[]}',
+      );
+      final input = write('lib/有 空格.dart', 'void f() {}\n');
+      final excluded = write('lib/skip.g.dart', 'void broken(\n');
+      ProcessResult git(List<String> args) =>
+          Process.runSync('git', args, workingDirectory: repo.path);
+      expect(git(['init', '-q']).exitCode, 0);
+      expect(git(['add', '--', 'lib', 'pubspec.yaml']).exitCode, 0);
+      ProcessResult check() => Process.runSync(resolveBash(), [
+        'tool/dart_format.sh',
+        'check',
+      ], workingDirectory: repo.path);
+      final ok = check();
+      expect(ok.exitCode, 0, reason: '${ok.stdout}\n${ok.stderr}');
+      const unformatted = 'void f( ){ }\n';
+      input.writeAsStringSync(unformatted);
+      expect(check().exitCode, isNot(0));
+      expect(input.readAsStringSync(), unformatted);
+      expect(excluded.readAsStringSync(), 'void broken(\n');
+    },
+  );
 }

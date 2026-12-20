@@ -495,7 +495,7 @@ void main() {
     );
   });
 
-  test('合并后的全量兜底还在：release.yml 在 develop 的 push 上跑 6 片单测', () {
+  test('合并后的全量兜底还在：release.yml 在 develop 的 push 上跑 9 片单测', () {
     // 快门选不到只经传递依赖受影响的测试；这条兜底没了，分层就是在裸奔。
     expect(workflowYaml('release.yml')['on']['push']['branches'], <String>[
       'main',
@@ -505,7 +505,7 @@ void main() {
       releaseWorkflow,
       contains(
         'dart run tool/flutter_test_failures.dart '
-        r'--file-shard=${{ matrix.part }}/6',
+        r'--file-shard=${{ matrix.part }}/9',
       ),
     );
   });
