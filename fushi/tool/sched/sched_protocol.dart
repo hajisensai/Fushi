@@ -464,7 +464,7 @@ const int kSchedProtocol = 1;
 /// stalled suite loads from slow compiles. Lost samples restart the idle
 /// window. Heavy singleton refusals retain a separate limit for ordinary
 /// batches. The message table and delegate wire are unchanged.
-/// Also enables optional idle assistance for sustained hosted queues.
+/// Also enables optional idle assistance for queued hosted shards or their host library prerequisite.
 const int kSchedGeneration = 51;
 
 /// The delegate wire's version: the part of the protocol

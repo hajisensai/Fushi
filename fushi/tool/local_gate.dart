@@ -135,10 +135,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'sched/sched_model.dart' show kSchedPriorityEnv, localGatePriority;
+import 'sched/sched_model.dart'
+    show SchedPriority, kSchedPriorityEnv, localGatePriority;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
+import 'test_flow/hosted_queue.dart';
 import 'test_flow/unit_status.dart';
 import 'test_flow/git_changed_paths.dart';
 import 'test_flow/local_gate_baseline.dart';
@@ -306,6 +308,11 @@ class LocalGateOptions {
   /// Contribute only verified units. Never post an item or whole gate,
   /// store a gate verdict, cancel hosted work or wait for hosted results.
   final bool assistHosted;
+
+  // A manual --assist-hosted invocation lacks the scheduler launcher's
+  // priority override. It must not jump ahead of regular development work.
+  SchedPriority priority(Map<String, String> env) =>
+      assistHosted ? SchedPriority.normal : localGatePriority(env);
 }
 
 /// Exit code when the PR's author may not be merged (EX_NOPERM).
@@ -878,6 +885,34 @@ Set<int> queuedHostedUnits(
   return queued.difference(unavailable);
 }
 
+// GitHub creates no shard checks until host-test-libs finishes. While
+// that dependency queues, offer only the last shard to the idle worker.
+// The caller must verify the owning plan and its full-suite timing log.
+// Any matrix evidence (even from a different partition) ends speculation.
+Set<String> queuedLibraryJobs(List<Map<String, dynamic>> checks, String sha) {
+  final queue = LibraryQueue();
+  for (final row in checks) {
+    if (row['app'] != 'github-actions' || row['head_sha'] != sha) continue;
+    final name = row['name'];
+    if (name is String) queue.add(name, row['status'], row['conclusion']);
+  }
+  return queue.jobs;
+}
+
+Set<int> assistCandidates(
+  List<Map<String, dynamic>> checks,
+  String sha,
+  int total,
+) {
+  final queued = queuedHostedUnits(checks, sha, total);
+  if (queued.isNotEmpty ||
+      total < 1 ||
+      queuedLibraryJobs(checks, sha).isEmpty) {
+    return queued;
+  }
+  return {total - 1};
+}
+
 /// A failed request, including malformed or incomplete pagination, is
 /// different from a successful request that found no waiting work.
 Future<List<Map<String, dynamic>>?> hostedChecks(
@@ -928,7 +963,9 @@ HostedUnitPlan? queuedUnitPlan(
   int total,
 ) {
   final Set<int> queued = queuedHostedUnits(checks, sha, total);
-  final Set<String> names = {for (final i in queued) 'unit-tests ($i/$total)'};
+  final Set<String> names = queued.isEmpty
+      ? queuedLibraryJobs(checks, sha)
+      : {for (final i in queued) 'unit-tests ($i/$total)'};
   final Set<String> runs = {};
   final Set<HostedUnitPlan> plans = {};
   final url = RegExp(
@@ -939,7 +976,7 @@ HostedUnitPlan? queuedUnitPlan(
   for (final row in checks) {
     if (row['app'] != 'github-actions' || row['head_sha'] != sha) continue;
     final match = url.firstMatch('${row['details_url']}');
-    if (names.contains(row['name'])) {
+    if (names.contains(row['name']) && row['status'] == 'queued') {
       if (match == null) return null;
       runs.add(match[1]!);
     } else if (match != null &&
@@ -951,6 +988,91 @@ HostedUnitPlan? queuedUnitPlan(
   }
   if (runs.length != 1) return null;
   return plans.where((p) => p.run == runs.single).singleOrNull;
+}
+
+/// The runner starting is too early: until its unit check finishes it can
+/// still reuse our result. Require the test step itself on the exact plan.
+Future<bool> hostedTestsStarted({
+  required String repo,
+  required String sha,
+  required HostedUnitPlan plan,
+  required int index,
+  required int total,
+  GhRunner runner = runGh,
+}) async {
+  try {
+    final response = await runner([
+      'api',
+      'repos/$repo/actions/runs/${plan.run}/jobs?filter=latest&per_page=100',
+    ]);
+    if (response.exitCode != 0) return false;
+    final data = jsonDecode(response.stdout.toString());
+    if (data is! Map || data['jobs'] is! List) return false;
+    final jobs = data['jobs'] as List;
+    if (jobs.length != data['total_count']) return false;
+    Map? job(String name) => jobs
+        .whereType<Map>()
+        .where(
+          (j) =>
+              j['name'] == name &&
+              j['head_sha'] == sha &&
+              j['run_id'].toString() == plan.run,
+        )
+        .singleOrNull;
+    final owner = job('plan');
+    if (owner == null ||
+        owner['id'].toString() != plan.job ||
+        owner['conclusion'] != 'success') {
+      return false;
+    }
+    final shard = job('unit-tests ($index/$total)');
+    final steps = shard?['steps'];
+    if (steps is! List) return false;
+    final test = steps
+        .whereType<Map>()
+        .where(
+          (s) =>
+              s['name'] ==
+              'Run unit tests (main app, file shard $index/$total)',
+        )
+        .singleOrNull;
+    return test?['status'] == 'in_progress' ||
+        (test?['status'] == 'completed' && test?['conclusion'] == 'success');
+  } on FormatException {
+    return false;
+  } on ProcessException {
+    return false;
+  }
+}
+
+/// Only the helper's own client consumes the signal. Never kill a process
+/// by PID or cancel an Actions run when the matrix catches up.
+Future<T> whileAssisting<T>({
+  required File signal,
+  required Future<bool> Function() started,
+  required Future<T> Function() run,
+  Duration interval = const Duration(minutes: 1),
+}) async {
+  bool checking = false;
+  final timer = Timer.periodic(interval, (timer) async {
+    if (checking) return;
+    checking = true;
+    try {
+      if (await started() && timer.isActive && signal.parent.existsSync()) {
+        signal.writeAsStringSync('started');
+        timer.cancel();
+      }
+    } on FileSystemException {
+      // The client may not have opened its directory yet.
+    } finally {
+      checking = false;
+    }
+  });
+  try {
+    return await run();
+  } finally {
+    timer.cancel();
+  }
 }
 
 /// Read only the exact unit_status_ci.dart resolve record. Do not log the
@@ -1098,6 +1220,7 @@ class _Ran {
 /// head's reds without a baseline (2026-12-09). A variable it does not know
 /// it ignores.
 Future<_Ran> _runDistTest(
+  LocalGateOptions options,
   String dart,
   List<String> args, {
   required String cwd,
@@ -1108,7 +1231,11 @@ Future<_Ran> _runDistTest(
   cwd: cwd,
   log: log,
   environment: <String, String>{
-    kSchedPriorityEnv: localGatePriority(Platform.environment).name,
+    kSchedPriorityEnv: options.priority(Platform.environment).name,
+    if (options.assistHosted)
+      kAssistOutputEnv: args
+          .singleWhere((a) => a.startsWith('--output-dir='))
+          .substring('--output-dir='.length),
   },
 );
 
@@ -1553,10 +1680,8 @@ Future<int> _gate(LocalGateOptions o) async {
     }
     final List<Map<String, dynamic>>? checks = await hostedChecks(o.repo, sha);
     if (checks == null) return 70;
-    final Set<int> queued = queuedHostedUnits(checks, sha, units);
-    stdout.writeln(
-      'LOCAL ASSIST: ${queued.length} hosted units queued on $sha',
-    );
+    final Set<int> queued = assistCandidates(checks, sha, units);
+    stdout.writeln('LOCAL ASSIST: ${queued.length} eligible unit(s) on $sha');
     if (queued.isEmpty) return 0;
     final plan = queuedUnitPlan(checks, o.repo, sha, units);
     if (plan == null) {
@@ -1903,6 +2028,7 @@ Future<int> _gate(LocalGateOptions o) async {
                   final File list = File('$out.txt')
                     ..writeAsStringSync('${e.value.join('\n')}\n');
                   await _runDistTest(
+                    o,
                     dart,
                     <String>[
                       if (package != null) '--package=$package',
@@ -1961,7 +2087,7 @@ Future<int> _gate(LocalGateOptions o) async {
             '${logs.path}/$runTag.txt',
           ).writeAsStringSync('${files.join('\n')}\n');
           _fresh(out);
-          final _Ran r = await _runDistTest(dart, args, cwd: app, log: log);
+          final _Ran r = await _runDistTest(o, dart, args, cwd: app, log: log);
           final GateDistRun head = readGateDistRun(
             Directory(out),
             filtered: package == null,
@@ -2126,6 +2252,7 @@ Future<int> _gate(LocalGateOptions o) async {
           item('analyze', (File log) async {
             _fresh('${logs.path}/dist-analyze');
             final _Ran r = await _runDistTest(
+              o,
               dart,
               <String>[
                 '--analyze',
@@ -2154,6 +2281,7 @@ Future<int> _gate(LocalGateOptions o) async {
             if (bw != null) {
               _fresh('${logs.path}/base-analyze');
               final _Ran b = await _runDistTest(
+                o,
                 dart,
                 <String>[
                   '--analyze',
@@ -2592,7 +2720,7 @@ Future<GateVerdict> _runUnits({
     if (checks == null) {
       return const GateVerdict.fail('could not refresh hosted queue');
     }
-    if (queuedHostedUnits(checks, sha, total).isEmpty) {
+    if (assistCandidates(checks, sha, total).isEmpty) {
       return const GateVerdict.pass(
         'hosted queue drained during setup; no units claimed',
       );
@@ -2730,7 +2858,7 @@ Future<GateVerdict> _runUnits({
         queued:
             o.assistHosted &&
                 queuedUnitPlan(checks, o.repo, sha, total) == assistPlan
-            ? queuedHostedUnits(checks, sha, total)
+            ? assistCandidates(checks, sha, total)
             : <int>{},
       );
     },
@@ -2756,11 +2884,29 @@ Future<GateVerdict> _runUnits({
         '  [units] ${unitContext(i, total)}: running ${shards[i].length} suites'
         '${claim.hosted ? ' (the hosted shard is running it too)' : ''}',
       );
-      final GateVerdict v = await runUnit(
-        'unit-$i-of-$total',
-        shards[i],
-        File('${logs.path}/unit-$i-of-$total.log'),
-      );
+      final tag = 'unit-$i-of-$total';
+      Future<GateVerdict> run() =>
+          runUnit(tag, shards[i], File('${logs.path}/$tag.log'));
+      final signal = File('${logs.path}/dist-$tag/$kHostedStartedFile');
+      final GateVerdict v = o.assistHosted && assistPlan != null
+          ? await whileAssisting(
+              signal: signal,
+              started: () => hostedTestsStarted(
+                repo: o.repo,
+                sha: sha,
+                plan: assistPlan,
+                index: i,
+                total: total,
+              ),
+              run: run,
+            )
+          : await run();
+      if (o.assistHosted &&
+          signal.existsSync() &&
+          v.summary.endsWith('NOT RUN - $kHostedYieldReason')) {
+        stdout.writeln('  [units] $tag: hosted tests started; no local credit');
+        continue;
+      }
       stdout.writeln('  [units] ${unitContext(i, total)}: $v');
       if (!v.ok) {
         // Never written to the unit's status: the hosted shard may green it.

@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart';
+import '../../tool/test_flow/hosted_queue.dart';
 import '../../tool/test_flow/unit_status.dart';
 
 void main() {
@@ -16,6 +18,15 @@ void main() {
         state: 'success',
         description: 'digest=$partition table=checked-in hosted',
       );
+
+  test('early stop is scoped to this assisted output only', () {
+    const env = {kAssistOutputEnv: 'logs/unit-5-of-6'};
+    expect(isAssistedUnit('logs/unit-5-of-6', env), isTrue);
+    expect(isAssistedUnit('logs/unit-4-of-6', env), isFalse);
+    expect(isAssistedUnit('logs/unit-5-of-6', {}), isFalse);
+    expect(isAssistedUnit(null, {}), isFalse);
+    expect(isAssistedUnit('', {kAssistOutputEnv: ''}), isFalse);
+  });
 
   group('hosted timing handoff before the first successful shard', () {
     const String repo = 'owner/name';
@@ -34,8 +45,195 @@ void main() {
       'conclusion': ok ? 'success' : null,
       'details_url': 'https://github.com/$repo/actions/runs/$run/job/$job',
     };
+    test(
+      'yield only to the running tests of this run, plan, head and shard',
+      () async {
+        final owner = {
+          'name': 'plan',
+          'head_sha': sha,
+          'run_id': 725,
+          'id': 42,
+          'conclusion': 'success',
+        };
+        final step = {
+          'name': 'Run unit tests (main app, file shard 1/2)',
+          'status': 'in_progress',
+        };
+        final shard = {
+          'name': 'unit-tests (1/2)',
+          'head_sha': sha,
+          'run_id': 725,
+          'steps': [step],
+        };
+        Future<bool> check(List<Object> jobs, {int? count, int code = 0}) =>
+            hostedTestsStarted(
+              repo: repo,
+              sha: sha,
+              plan: plan,
+              index: 1,
+              total: 2,
+              runner: (args) async {
+                expect(args.last, contains('/runs/725/jobs?filter=latest'));
+                return ProcessResult(
+                  1,
+                  code,
+                  jsonEncode({
+                    'total_count': count ?? jobs.length,
+                    'jobs': jobs,
+                  }),
+                  '',
+                );
+              },
+            );
+        expect(await check([owner, shard]), isTrue);
+        expect(await check([owner, shard], count: 3), isFalse);
+        expect(await check([owner, shard], code: 1), isFalse);
+        expect(await check([owner, shard, shard]), isFalse);
+        expect(
+          await check([
+            {...owner, 'id': 43},
+            shard,
+          ]),
+          isFalse,
+        );
+        for (final bad in [
+          {...shard, 'run_id': 726},
+          {...shard, 'head_sha': 'stale'},
+          {...shard, 'name': 'unit-tests (1/3)'},
+          {
+            ...shard,
+            'steps': [
+              {...step, 'status': 'queued'},
+            ],
+          },
+          {
+            ...shard,
+            'steps': [
+              {...step, 'name': 'Prepare'},
+            ],
+          },
+          {
+            ...shard,
+            'steps': [
+              {...step, 'status': 'completed', 'conclusion': 'skipped'},
+            ],
+          },
+        ]) {
+          expect(await check([owner, bad]), isFalse);
+        }
+      },
+    );
+
+    test(
+      'a verified observation signals just the active output directory',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('assist-queue-');
+        addTearDown(() => dir.delete(recursive: true));
+        final signal = File('${dir.path}/$kHostedStartedFile');
+        final observed = Completer<void>();
+        await whileAssisting(
+          interval: Duration.zero,
+          signal: signal,
+          started: () async {
+            observed.complete();
+            return true;
+          },
+          run: () async {
+            await observed.future;
+            await Future<void>.delayed(Duration.zero);
+            expect(signal.existsSync(), isTrue);
+          },
+        );
+      },
+    );
+
+    test('a late cloud observation cannot signal the next local run', () async {
+      final dir = await Directory.systemTemp.createTemp('assist-queue-');
+      addTearDown(() => dir.delete(recursive: true));
+      final signal = File('${dir.path}/$kHostedStartedFile');
+      final seen = Completer<void>();
+      final reply = Completer<bool>();
+      await whileAssisting(
+        signal: signal,
+        interval: Duration.zero,
+        started: () {
+          seen.complete();
+          return reply.future;
+        },
+        run: () => seen.future,
+      );
+      reply.complete(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(signal.existsSync(), isFalse);
+    });
+
     final queued = row('unit-tests (1/2)', '54');
     final ready = row('plan', '42', ok: true);
+    test(
+      'a queued dependency can offer only the last shard before matrix creation',
+      () {
+        final host = row('host-test-libs', '50');
+        final rows = [
+          ready,
+          host,
+          {
+            ...row('host-test-libs', '51', run: '710', ok: true),
+            'conclusion': 'skipped',
+          },
+          {
+            ...row(
+              r'unit-tests (${{ matrix.shard }})',
+              '52',
+              run: '710',
+              ok: true,
+            ),
+            'conclusion': 'skipped',
+          },
+        ];
+        expect(assistCandidates(rows, sha, 6), {5});
+        expect(queuedUnitPlan(rows, repo, sha, 6), plan);
+        expect(queuedUnitPlan([host], repo, sha, 6), isNull);
+        expect(
+          queuedUnitPlan(
+            [ready, row('host-test-libs', '51', run: '710')],
+            repo,
+            sha,
+            6,
+          ),
+          isNull,
+        );
+        for (final taken in [
+          row('unit-tests (1/6)', '12', ok: true),
+          row('unit-tests (0/9)', '12'),
+          row('affected-tests (0/3)', '13'),
+          {...host, 'status': 'in_progress'},
+          host,
+        ]) {
+          expect(assistCandidates([...rows, taken], sha, 6), isEmpty);
+        }
+        expect(assistCandidates([...rows, queued], sha, 2), {1});
+        final split = [
+          ready,
+          row('host-test-libs (rust)', '50'),
+          row('host-test-libs (audit-cpp)', '51'),
+        ];
+        expect(assistCandidates(split, sha, 9), {8});
+        expect(queuedUnitPlan(split, repo, sha, 9), plan);
+        expect(
+          queuedUnitPlan(
+            [
+              ...split,
+              {...split.last, 'details_url': null},
+            ],
+            repo,
+            sha,
+            9,
+          ),
+          isNull,
+        );
+      },
+    );
+
     test('only the unique successful plan that owns the queue is eligible', () {
       HostedUnitPlan? select(List<Map<String, dynamic>> rows) =>
           queuedUnitPlan(rows, repo, sha, 2);

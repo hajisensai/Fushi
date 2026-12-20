@@ -35,6 +35,11 @@ const Set<String> _interactions = <String>{
 
 /// [source] 里「轮数封顶的真实时钟等待」所在行（1 起算）。
 List<int> roundCappedRealWaits(String source) {
+  // 每条命中都要从本文件的真实等待调用起步。本地包装也必须有这个源头。
+  // 仅排除缺少必要标识符的文件；注释、字符串等多算的候选仍由语法树裁决。
+  if (!source.contains('Future') && !_realClockWaits.any(source.contains)) {
+    return <int>[];
+  }
   final CompilationUnit unit = parseString(
     content: source,
     throwIfDiagnostics: false,
@@ -643,6 +648,7 @@ const Set<String> _stateWaits = <String>{
 /// 把轮数封顶的 `settle` 改成只看状态时，旧调用里「`() => false` = 转满上限」的写法原样
 /// 留了下来，十几处必然超时（feedback_draft / feedback_pages / manga_series_page_local_ocr_entry …）。
 List<int> constantConditionWaits(String source) {
+  if (!_stateWaits.any(source.contains)) return <int>[];
   final CompilationUnit unit = parseString(
     content: source,
     throwIfDiagnostics: false,
@@ -844,6 +850,7 @@ bool _insideRunAsync(AstNode node, AstNode scope) {
 /// 机器上都这样挂死）。testWidgets 里等真异步用 `pumpRealUntil` / `pumpRealUntilAsync`，
 /// 或整段放进 `tester.runAsync(...)`。
 List<int> currentZoneWaitsInWidgetTests(String source) {
+  if (!_currentZoneWaits.any(source.contains)) return <int>[];
   final CompilationUnit unit = parseString(
     content: source,
     throwIfDiagnostics: false,
@@ -1034,6 +1041,7 @@ bool _isDeclaredBarrier(Statement s) {
 /// 等的确实是断言那份状态「之前一定已发生」的标志（屏障行上屏、gate 卡住时请求已发出）
 /// 时，在等待语句前用 `// 屏障：<为什么等到它，断言的状态就已落定>` 写明。
 List<int> mismatchedWaitAssertions(String source) {
+  if (!_predicateSlot.keys.any(source.contains)) return <int>[];
   final CompilationUnit unit = parseString(
     content: source,
     throwIfDiagnostics: false,

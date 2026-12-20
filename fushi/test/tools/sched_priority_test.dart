@@ -3,7 +3,7 @@
 // tests-for-changes: .claude/agents/**
 //
 // Who may ask the scheduler for the merge gate's class (sched_model.dart
-// SchedPriority.gate): the merge gate, tool/local_gate.dart, on every
+// SchedPriority.gate): the merge gate, tool/local_gate.dart, on each non-assist
 // dist_test run it starts (through FUSHI_SCHED_PRIORITY) -- and nothing else. 2026-12-09: a local gate
 // took 80 min of wall time for 33 min of batches, queued behind ordinary
 // dev-session jobs. A priority every caller could ask for would be no
@@ -20,7 +20,8 @@ import '../helpers/source_mask.dart';
 /// Lines of [f] with its comments masked (Dart / JS comment syntax; .ps1 /
 /// .sh text is taken as is, so a mention in a `#` comment still counts).
 List<String> _codeLines(File f) {
-  final String src = f.readAsStringSync();
+  // Git may materialize the same source with CRLF in a Windows worktree.
+  final String src = f.readAsStringSync().replaceAll('\r\n', '\n');
   final String code = f.path.endsWith('.dart')
       ? maskComments(src)
       : f.path.endsWith('.mjs')
@@ -78,10 +79,23 @@ void main() {
         '  cwd: cwd,\n'
         '  log: log,\n'
         '  environment: <String, String>{\n'
-        '    kSchedPriorityEnv: localGatePriority(Platform.environment).name,\n'
+        '    kSchedPriorityEnv: options.priority(Platform.environment).name,\n'
+        '    if (options.assistHosted)\n'
+        '      kAssistOutputEnv: args\n'
+        "          .singleWhere((a) => a.startsWith('--output-dir='))\n"
+        "          .substring('--output-dir='.length),\n"
         '  },',
       ),
     );
+    // Assistance is never a merge gate, even when launched manually.
+    expect(
+      gate,
+      contains(
+        'SchedPriority priority(Map<String, String> env) =>\n'
+        '      assistHosted ? SchedPriority.normal : localGatePriority(env);',
+      ),
+    );
+    expect(RegExp(r'kSchedPriorityEnv\s*:').allMatches(gate).length, 1);
     expect(RegExp(r'_runDistTest\(').allMatches(gate).length, greaterThan(1));
   });
 
