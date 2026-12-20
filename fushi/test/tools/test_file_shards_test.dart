@@ -150,18 +150,10 @@ void main() {
   group('shared Linux test process placement', () {
     test('detects commands but ignores comments and quoted fixture code', () {
       for (final String call in <String>['start', 'run', 'runSync']) {
-        expect(
-          distSuiteStartsProcess('Process /* launch */ .$call(cmd, args);'),
-          isTrue,
-        );
-        expect(
-          distSuiteStartsProcess("// Process.$call('git', args);"),
-          isFalse,
-        );
-        expect(
-          distSuiteStartsProcess('final code = "Process.$call(cmd, args)";'),
-          isFalse,
-        );
+        final String launch = 'Process /* launch */ .$call(cmd, args);';
+        expect(distSuiteStartsProcess(launch), isTrue);
+        expect(distSuiteStartsProcess('// $launch'), isFalse);
+        expect(distSuiteStartsProcess('final code = "$launch";'), isFalse);
       }
       expect(distSuiteStartsProcess('otherProcess.run(cmd, args);'), isFalse);
     });
