@@ -203,6 +203,15 @@ void main() {
       );
       expect(action, isNot(contains('actions/cache/save@')));
       expect(action, contains('steps.cached.outputs.cache-hit'));
+      final String compile = step('build')['run'] as String;
+      expect(compile, contains(r'if [ "$plain" != "$loaded" ]; then'));
+      expect(
+        compile,
+        contains(
+          r'export CARGO_BUILD_BUILD_DIR="$GITHUB_WORKSPACE/native/$crate/target"',
+        ),
+      );
+      expect(compile, isNot(contains('CARGO_TARGET_DIR=')));
       expect(step('restored')['run'], contains('cache_manifest.py restore'));
       expect(
         step('build')['env']['VERIFIED_CRATES'],

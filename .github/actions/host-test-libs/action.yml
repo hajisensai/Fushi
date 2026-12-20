@@ -211,19 +211,27 @@ runs:
             done
           else
             echo "::group::build native/$crate ($build_env)"
-            case "$script" in
-              *.ps1)
-                # The .ps1 scripts take the audited variant as a switch (tool/native_libs.ps1 does the same).
-                audit=
-                case "$build_env" in *_ID_AUDIT_VARIANT=1*) audit=-IdAudit ;; esac
-                # shellcheck disable=SC2086
-                env $build_env powershell -ExecutionPolicy Bypass -File "native/$crate/$script" $audit
-                ;;
-              *)
-                # shellcheck disable=SC2086
-                env $build_env bash "native/$crate/$script"
-                ;;
-            esac
+            (
+              # The two variants are built serially in this one disposable
+              # checkout. Share only Cargo intermediates within this crate.
+              # Leave the scripts' separate final target directories intact.
+              if [ "$plain" != "$loaded" ]; then
+                export CARGO_BUILD_BUILD_DIR="$GITHUB_WORKSPACE/native/$crate/target"
+              fi
+              case "$script" in
+                *.ps1)
+                  # The .ps1 scripts take the audited variant as a switch (tool/native_libs.ps1 does the same).
+                  audit=
+                  case "$build_env" in *_ID_AUDIT_VARIANT=1*) audit=-IdAudit ;; esac
+                  # shellcheck disable=SC2086
+                  env $build_env powershell -ExecutionPolicy Bypass -File "native/$crate/$script" $audit
+                  ;;
+                *)
+                  # shellcheck disable=SC2086
+                  env $build_env bash "native/$crate/$script"
+                  ;;
+              esac
+            )
             echo "::endgroup::"
           fi
           for lib in "$plain" "$loaded"; do
