@@ -134,6 +134,50 @@ void main() {
     expect(affected, contains("steps.hostlibs.outcome == 'success'"));
   });
 
+  test('PR 分流只决定任务位置，两路失败都阻止 build 通过', () {
+    final YamlMap build = workflowYaml('main.yml')['jobs']['build'] as YamlMap;
+    expect(build['strategy']['fail-fast'], isFalse);
+    expect(
+      build['strategy']['matrix']['part'],
+      r"""${{ fromJSON(needs.plan.outputs.split_android == 'true' && '["analysis","android"]' || '["combined"]') }}""",
+    );
+    expect(build['with']['part'], r'${{ matrix.part }}');
+    expect(build.containsKey('continue-on-error'), isFalse);
+    final List<YamlMap> steps = buildSteps();
+    final YamlMap r8 = steps.singleWhere((YamlMap step) => step['id'] == 'r8');
+    expect(
+      buildSelection(r8),
+      unorderedEquals(<String>[
+        "github.event_name == 'pull_request'",
+        "inputs.part != 'analysis'",
+      ]),
+    );
+    for (final String name in <String>[
+      'Run dart analyze',
+      'Analyze the standalone packages (not workspace members)',
+      'fushi_lints gate (plugin-loaded sentinel + allowance ratchet)',
+      'Analyze packages that mount fushi_lints',
+    ]) {
+      expect(
+        buildSelection(steps.namedStep(name)),
+        contains("inputs.part != 'android'"),
+        reason: name,
+      );
+    }
+    final YamlMap gradle = steps.namedStep('Cache Gradle caches');
+    expect(steps.indexOf(r8), lessThan(steps.indexOf(gradle)));
+    expect(
+      gradle['if'],
+      contains(
+        "github.event_name != 'pull_request' || steps.r8.outputs.needed == 'true'",
+      ),
+    );
+    final String plan = job('plan');
+    expect('gh api --paginate'.allMatches(plan), hasLength(1));
+    expect(r'cat "$RUNNER_TEMP/pr-paths"'.allMatches(plan), hasLength(2));
+    expect(plan, contains('echo "split_android=true"'));
+  });
+
   test('plan 判不出来时一律跑全量（fail safe）', () {
     final String plan = job('plan');
     // 非 PR 事件、进 main、fork、标签、清单取不到 / 为空 / 可能被截断。
@@ -247,9 +291,11 @@ void main() {
       buildSelection(
         buildSteps().namedStep('Analyze packages that mount fushi_lints'),
       ),
-      <String>['inputs.packages'],
+      <String>['inputs.packages', "inputs.part != 'android'"],
     );
-    expect(buildSelection(buildSteps().namedStep('Run dart analyze')), isEmpty);
+    expect(buildSelection(buildSteps().namedStep('Run dart analyze')), <String>[
+      "inputs.part != 'android'",
+    ]);
     // test/js alone does not trigger the Flutter build. Run it on the
     // existing Node runner, independent of the Dart plan and native jobs.
     const String js = 'Run JS behavior tests (jsdom)';

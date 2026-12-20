@@ -120,6 +120,36 @@ void main() {
   });
 
   group('读 workflow 的那一层', () {
+    test('只有矩阵每个分支都恰好调度一次，才能在本机无条件重现分析', () {
+      final Map<String, String> sources = readCiWorkflowSources(repo);
+      final String main = sources['main.yml']!;
+      String? selection(String caller) {
+        final CiWorkflow workflow = resolveCiWorkflows(<String, String>{
+          ...sources,
+          'main.yml': caller,
+        })['main.yml']!;
+        return workflow.jobs
+            .singleWhere((CiJob j) => j.id == 'build')
+            .steps
+            .singleWhere((CiStep s) => s.name == 'Run dart analyze')
+            .selection;
+      }
+
+      expect(selection(main), isNull);
+      for (final String changed in <String>[
+        main.replaceFirst('["analysis","android"]', '["android"]'),
+        main.replaceFirst('["combined"]', '["analysis","combined"]'),
+        main.replaceFirst(r'part: ${{ matrix.part }}', 'part: android'),
+        main.replaceFirst(
+          r'        part: ${{ fromJSON',
+          '        extra: [1, 2]\n'
+              r'        part: ${{ fromJSON',
+        ),
+      ]) {
+        expect(selection(changed), "inputs.part != 'android'");
+      }
+    });
+
     test('没有塌：../.github/workflows 下每推必跑的 job 都读出来了', () {
       expect(workflows.length, greaterThan(30));
       expect(ci.length, greaterThanOrEqualTo(35), reason: '实测 39 个 job');
