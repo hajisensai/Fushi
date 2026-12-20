@@ -2350,11 +2350,24 @@ class SchedDaemon {
     // worker, which then admits the batch unchecked (worker_proc.sh
     // wp_mem_admit) -- on the very machine with no room at all. A node
     // without room is unavailable to every job instead ([_roomOf]).
+    int admission = need;
+    if (room != null && room > 0 && !measured && need > room) {
+      admission = room;
+      // A first file-only analyze has no peak for its own scope. Asking
+      // for the entire last probe leaves no room for SSH / worker startup
+      // jitter (four idle Mac refusals, short by 6-54 MB). Keep the full
+      // scheduler booking, worker floor and cap. Only the provisional
+      // admission estimate gets a margin of at most 1/64 and 128 MiB.
+      if (j.work case SchedAnalyzeWork(:final paths)
+          when paths.isNotEmpty &&
+              paths.every((path) => path.endsWith('.dart'))) {
+        final int margin = room ~/ 64;
+        admission -= margin < 128 ? margin : 128;
+      }
+    }
     return SchedRemoteMemory(
       capMb: capMb,
-      needMb: room != null && room > 0 && !measured && need > room
-          ? room
-          : need,
+      needMb: admission,
       floorMb: schedRemoteReserveMb(n.memTotalMb),
     );
   }

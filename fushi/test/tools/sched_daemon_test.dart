@@ -3024,6 +3024,53 @@ void main() {
       await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
     });
 
+    test(
+      'file analysis absorbs probe jitter without reducing the slot booking or OS reserve',
+      () async {
+        final r = _FakeRemote('r1', slots: 1)..memTotalMb = 16384;
+        final d = await startDaemon(
+          place: schedPlace,
+          remotes: <SchedRemote>[r],
+        );
+        final c = await connect();
+        // Probe room, then available RAM reported under the admission lock.
+        for (final (room, available) in [
+          (9289, 11283),
+          (9188, 11230),
+          (9226, 11265),
+          (9253, 11254),
+        ]) {
+          r.memIdleMb = room + 2048;
+          d.debugProbeAll();
+          await _until(() => d.debugWorld().nodes.last.memRoomMb == room);
+          final ev = collect(
+            c.submit(
+              jobReq(
+                1,
+                localAllowed: false,
+                kind: SchedJobKind.analyze,
+                work: const SchedAnalyzeWork(
+                  options: <String>[],
+                  paths: <String>['test/a.dart', 'test/b.dart'],
+                ),
+                bookMb: 19456,
+                capMb: 16384,
+              ),
+            ),
+          );
+          await _until(() => r.running.isNotEmpty);
+          final asked = r.memoryAsked.last!;
+          expect(asked.floorMb, 2048);
+          expect(asked.capMb, 12288);
+          expect(asked.needMb, room - 128);
+          expect(asked.needMb + asked.floorMb, lessThanOrEqualTo(available));
+          expect(d.debugWorld().running.single.memMb, room);
+          r.finish(r.running.keys.single, exitCode: 0);
+          await _until(() => ev.whereType<SchedJobDone>().isNotEmpty);
+        }
+      },
+    );
+
     test('a job whose measurement there is past the room waits for the node '
         '(unavailable, not "cannot run"), is never sent there to be '
         'refused, and is handed back after stalledFor', () async {
