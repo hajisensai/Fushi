@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/native_registry.dart' show resolvePython3;
 import '../helpers/workflow_yaml.dart';
 import '../helpers/source_guard.dart';
 
@@ -134,6 +135,74 @@ void main() {
     // 内联缓存收进 composite 之前是 15 个）。
     expect(rust, greaterThanOrEqualTo(8));
     expect(vcpkg, <String, int>{'linux-server': 2, 'macos': 2, 'windows': 2});
+  });
+
+  test('Android arm64 只从 develop 写入已核验的库，命中仍走 ELF 和 ABI 检查', () {
+    final List<YamlMap> steps = actionDirectSteps(
+      './.github/actions/android-native-libs',
+      null,
+    );
+    YamlMap step(String id) => steps.singleWhere((YamlMap s) => s['id'] == id);
+    final YamlMap restore = step('candidates');
+    expect(step('binary')['if'], contains("inputs.abis == 'arm64-v8a'"));
+    expect(restore['uses'], startsWith('actions/cache/restore@'));
+    expect(
+      restore['with']['restore-keys'],
+      r'${{ steps.binary.outputs.prefix }}',
+    );
+    expect(step('reuse')['run'], contains('arm64_cache.py restore'));
+    expect(
+      step('rust')['if'],
+      contains("steps.reuse.outputs.complete != 'true'"),
+    );
+    final YamlMap verify = steps.singleWhere(
+      (YamlMap s) => (s['run'] ?? '').contains('verify_abi.sh'),
+    );
+    expect(
+      step('reuse')['if'],
+      contains("steps.candidates.outcome == 'success'"),
+    );
+    expect(
+      verify['if'],
+      contains(
+        "steps.reuse.outcome == 'success' && steps.reuse.outputs.complete == 'true'",
+      ),
+    );
+    expect(verify['if'], contains("steps.ndk.outcome == 'success'"));
+    expect(steps.indexOf(verify), greaterThan(steps.indexOf(step('reuse'))));
+    expect(steps.indexOf(verify), lessThan(steps.indexOf(step('stage'))));
+    final YamlMap save = workflowDirectSteps(
+      'release.yml',
+      'build',
+    ).namedStep('Save verified develop Android arm64 libraries');
+    expect(save['uses'], startsWith('actions/cache/save@'));
+    expect(save['with']['path'], restore['with']['path']);
+    expect(save['with']['key'], r'${{ steps.native_build.outputs.arm64-key }}');
+    for (final String condition in <String>[
+      "github.event_name == 'push'",
+      "github.ref == 'refs/heads/develop'",
+    ]) {
+      expect(save['if'], contains(condition));
+      expect(step('stage')['if'], contains(condition));
+    }
+    expect(save['if'], contains("steps.native_build.outcome == 'success'"));
+    expect(
+      workflowDirectSteps(
+        'main.yml',
+        'build',
+      ).any((YamlMap s) => s['name'] == save['name']),
+      isFalse,
+    );
+  });
+
+  test('Android 缓存按源码闭包失效，拒绝损坏的库和未知工具链', () {
+    final List<String> python = resolvePython3();
+    final ProcessResult result = Process.runSync(python.first, <String>[
+      ...python.skip(1),
+      '../.github/actions/android-native-libs/arm64_cache_test.py',
+    ]);
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+    expect(result.stderr, matches(RegExp(r'Ran [1-9]\d* tests')));
   });
 
   test('workflows 目录存在', () {
