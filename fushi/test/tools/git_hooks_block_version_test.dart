@@ -6,6 +6,8 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 
+import '../../tool/test_flow/git_bash.dart' show shExecutable;
+
 /// BUG-5789：`tool/git_hooks/install.sh` 把 fushi 块写进主 checkout 与所有
 /// worktree 共用的 hooks 目录，停在旧 ref 上的 worktree 跑 setup 会用那个 ref 的
 /// 安装器把块原地换回旧版。钉住三条：
@@ -82,10 +84,11 @@ void main() {
     }
   });
 
-  ProcessResult run(List<String> args) => Process.runSync('sh', <String>[
-    'tool/git_hooks/install.sh',
-    ...args,
-  ], workingDirectory: repo);
+  ProcessResult run(List<String> args) => Process.runSync(
+    shExecutable,
+    <String>['tool/git_hooks/install.sh', ...args],
+    workingDirectory: repo,
+  );
 
   /// 跑一次安装器，返回钩子目录（从它报出的路径取：钩子目录只经 install.sh 碰）。
   String installOk() {

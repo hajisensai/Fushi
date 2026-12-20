@@ -41,6 +41,7 @@ AutoGatePr _pr(
   bool draft = false,
   bool fork = false,
   bool gateGreen = false,
+  Set<String> queued = const <String>{},
 }) => AutoGatePr(
   number: number,
   sha: sha ?? _sha(number),
@@ -51,6 +52,7 @@ AutoGatePr _pr(
   draft: draft,
   fork: fork,
   gateGreen: gateGreen,
+  queuedUnits: queued,
 );
 
 /// What `gh pr list --json` answers for [prs].
@@ -69,6 +71,12 @@ String _listJson(List<AutoGatePr> prs) => jsonEncode(<Object?>[
       'isCrossRepository': p.fork,
       'statusCheckRollup': <Object?>[
         <String, Object?>{'__typename': 'CheckRun', 'name': 'analyze'},
+        for (final String name in p.queuedUnits)
+          <String, Object?>{
+            '__typename': 'CheckRun',
+            'name': name,
+            'status': 'QUEUED',
+          },
         if (p.gateGreen)
           <String, Object?>{
             '__typename': 'StatusContext',
@@ -213,6 +221,36 @@ void main() {
       File('${d.path}/fushi/tool/local_gate.dart').createSync(recursive: true);
       return d;
     }
+
+    test('assistance is a separate explicit switch, never a full gate', () {
+      final String path = checkout().path;
+      AutoGateConfig read(Object? enabled, {bool both = false}) =>
+          AutoGateConfig.read(<String, Object?>{
+            'autoAssist': <String, Object?>{
+              'checkout': path,
+              'enabled': enabled,
+            },
+            if (both) 'autoGate': <String, Object?>{'enabled': true},
+          }, configPath: '/etc/workers.json');
+      for (final Object? value in <Object?>[null, false, 'true', 1]) {
+        expect(read(value).enabled, isFalse);
+      }
+      expect(read(true, both: true).enabled, isFalse);
+      final AutoGateConfig c = read(true);
+      expect(c.enabled, isTrue);
+      expect(c.assistOnly, isTrue);
+      expect(
+        autoGateCommand(c, AutoGateClaim(_pr(1), SchedPriority.normal)),
+        contains('--assist-hosted'),
+      );
+      expect(
+        () => autoGateCommand(
+          c,
+          AutoGateClaim(_pr(1, fork: true), SchedPriority.normal),
+        ),
+        throwsStateError,
+      );
+    });
 
     test('no "autoGate" object: off, and it says where it looked', () {
       final AutoGateConfig c = AutoGateConfig.read(<String, Object?>{
@@ -643,6 +681,147 @@ void main() {
   group('the poller', () {
     late _World w;
     setUp(() => w = _World(tmp));
+
+    const String unit = 'unit-tests (2/6)';
+    AutoGateConfig assist() =>
+        AutoGateConfig(checkout: tmp.path, assistOnly: true);
+
+    test('only a complete launched matrix ends speculative work', () {
+      final Map<String, dynamic> raw =
+          (jsonDecode(_listJson(<AutoGatePr>[_pr(1)])) as List).single
+              as Map<String, dynamic>;
+      AutoGatePr read(List<String> statuses) {
+        raw['statusCheckRollup'] = <Object?>[
+          for (final (int i, String status) in statuses.indexed)
+            <String, String>{
+              '__typename': 'CheckRun',
+              'name': 'unit-tests ($i/2)',
+              'status': status,
+            },
+        ];
+        return AutoGatePr.fromJson(raw)!;
+      }
+
+      final claim = AutoGateClaim(_pr(1), SchedPriority.normal);
+      bool stops(List<String> statuses, {bool full = false}) => autoGatePlan(
+        open: [read(statuses)],
+        running: [claim],
+        base: 'develop',
+        allowlist: _allow,
+        settled: (_) => null,
+        idleCapacity: true,
+        previousQueue: full ? null : {},
+      ).cancel.containsKey(claim);
+      expect(stops([]), isFalse);
+      expect(stops(['IN_PROGRESS']), isFalse);
+      expect(stops(['IN_PROGRESS', 'QUEUED']), isFalse);
+      expect(stops(['IN_PROGRESS', 'WAITING']), isFalse);
+      expect(stops(['IN_PROGRESS', 'COMPLETED']), isTrue);
+      expect(stops(['IN_PROGRESS', 'COMPLETED'], full: true), isFalse);
+    });
+
+    test('only unambiguous queued checks for a valid shard are hints', () {
+      final Map<String, dynamic> raw =
+          (jsonDecode(_listJson(<AutoGatePr>[_pr(1)])) as List).single
+              as Map<String, dynamic>;
+      raw['statusCheckRollup'] = <Object?>[
+        for (final String name in <String>[
+          unit,
+          'unit-tests (6/6)',
+          'unit-tests (1/0)',
+          'affected-tests (1/3)',
+          'unit-tests (3/6)',
+        ])
+          <String, String>{
+            '__typename': 'CheckRun',
+            'name': name,
+            'status': 'QUEUED',
+          },
+        <String, String>{
+          '__typename': 'CheckRun',
+          'name': 'unit-tests (3/6)',
+          'status': 'IN_PROGRESS',
+        },
+        <String, String>{'name': 'unit-tests (4/6)', 'status': 'QUEUED'},
+      ];
+      expect(AutoGatePr.fromJson(raw)!.queuedUnits, <String>{unit});
+    });
+
+    test(
+      'assistance waits for sustained demand and idle capacity even for integ',
+      () async {
+        final SchedAutoGate g = w.gate()..configure(assist());
+        expect(g.statusLines().first, contains('assist only'));
+        w.open = <AutoGatePr>[
+          _pr(1, queued: {unit}),
+        ];
+        await g.debugPoll();
+        w.open = <AutoGatePr>[
+          _pr(1, queued: {'unit-tests (1/6)'}),
+        ];
+        await g.debugPoll();
+        w.open = <AutoGatePr>[
+          _pr(1, head: 'integ/a', sha: _sha(77), queued: {unit}),
+          _pr(2, queued: {unit}),
+        ];
+        await g.debugPoll();
+        expect(w.started, isEmpty);
+        w.idle = false;
+        await g.debugPoll();
+        expect(w.started, isEmpty);
+        w.idle = true;
+        await g.debugPoll();
+        await g.debugPoll();
+        expect(_numbers(w.started), <int>[1]);
+        expect(w.started.single.priority, SchedPriority.normal);
+        await w.end(5001, 0);
+        expect(AutoGateLedger.of(w.common).read(_sha(77)), isNull);
+        expect(
+          AutoGateLedger.of(w.common, assistOnly: true).read(_sha(77))!.settled,
+          isNotNull,
+        );
+        await g.debugPoll();
+        expect(_numbers(w.started), <int>[1, 2]);
+        w.open = <AutoGatePr>[_pr(2, gateGreen: true)];
+        await g.debugPoll();
+        expect(w.killed, <int>[5002]);
+        await pumpEventQueue();
+      },
+    );
+
+    test(
+      'failed listing breaks continuity and a mode change isolates claim records',
+      () async {
+        final SchedAutoGate g = w.gate()..configure(assist());
+        w.open = <AutoGatePr>[
+          _pr(1, queued: {unit}),
+          _pr(2, fork: true, queued: {unit}),
+          _pr(3, draft: true, queued: {unit}),
+          _pr(4, author: 'external', queued: {unit}),
+        ];
+        await g.debugPoll();
+        w.listError = StateError('offline');
+        await g.debugPoll();
+        w.listError = null;
+        await g.debugPoll();
+        expect(w.started, isEmpty);
+        await g.debugPoll();
+        expect(_numbers(w.started), <int>[1]);
+        g.configure(w.config());
+        await pumpEventQueue();
+        expect(w.killed, <int>[5001]);
+        expect(AutoGateLedger.of(w.common).read(_sha(1)), isNull);
+        expect(
+          AutoGateLedger.of(
+            w.common,
+            assistOnly: true,
+          ).read(_sha(1))!.cancelled,
+          isTrue,
+        );
+        await g.debugPoll();
+        expect(_numbers(w.started), <int>[1, 1]);
+      },
+    );
 
     test('off: nothing is listed', () async {
       final SchedAutoGate g = w.gate();

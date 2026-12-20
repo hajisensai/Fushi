@@ -6,6 +6,7 @@
 // ruleset requires those statuses (docs/agent/rules-detail.md "合并走集成 PR").
 //
 //   cd fushi
+//   dart tool/local_gate.dart --pr=5002 --assist-hosted  # queued units only
 //   dart tool/local_gate.dart --pr=5002          # a pull request's head commit
 //   dart tool/local_gate.dart --ref=integ/1207   # a branch / commit (base:
 //                                                # origin/develop, --base=)
@@ -170,7 +171,7 @@ const int kStatusDescriptionMax = 140;
 const String _usage =
     'usage: dart tool/local_gate.dart (--pr=<N> | --ref=<ref>) [--base=<ref>] '
     '[--repo=owner/name] [--only=format,browser-extension,analyze,tests,packages] '
-    '[--workdir=DIR] [--keep] [--dry-run] [--no-status] [--keep-hosted]';
+    '[--workdir=DIR] [--keep] [--dry-run] [--no-status] [--keep-hosted] [--assist-hosted]';
 
 /// The command line.
 class LocalGateOptions {
@@ -185,6 +186,7 @@ class LocalGateOptions {
     this.dryRun = false,
     this.postStatus = true,
     this.cancelHosted = true,
+    this.assistHosted = false,
   });
 
   /// Throws [FormatException] for anything it does not take.
@@ -199,6 +201,8 @@ class LocalGateOptions {
     bool dryRun = false;
     bool postStatus = true;
     bool cancelHosted = true;
+    bool assistHosted = false;
+    bool explicitItems = false;
     for (int i = 0; i < args.length; i++) {
       final String a = args[i];
       String value(String name) {
@@ -223,6 +227,7 @@ class LocalGateOptions {
           throw FormatException('--repo takes owner/name, not "$repo"');
         }
       } else if (a == '--only' || a.startsWith('--only=')) {
+        explicitItems = true;
         final List<String> wanted = value('--only')
             .split(',')
             .map((String s) => s.trim())
@@ -250,6 +255,8 @@ class LocalGateOptions {
         dryRun = true;
       } else if (a == '--no-status') {
         postStatus = false;
+      } else if (a == '--assist-hosted') {
+        assistHosted = true;
       } else if (a == '--keep-hosted') {
         cancelHosted = false;
       } else {
@@ -258,6 +265,15 @@ class LocalGateOptions {
     }
     if ((pr == null) == (ref == null)) {
       throw const FormatException('give exactly one of --pr=<N> / --ref=<ref>');
+    }
+    if (assistHosted) {
+      if (pr == null || base != null || !postStatus || explicitItems) {
+        throw const FormatException(
+          '--assist-hosted needs --pr and owns its test selection, base and unit statuses',
+        );
+      }
+      items = const <String>['tests'];
+      cancelHosted = false;
     }
     return LocalGateOptions(
       pr: pr,
@@ -270,6 +286,7 @@ class LocalGateOptions {
       dryRun: dryRun,
       postStatus: postStatus,
       cancelHosted: cancelHosted,
+      assistHosted: assistHosted,
     );
   }
 
@@ -285,6 +302,10 @@ class LocalGateOptions {
 
   /// Cancel only matching PR runs once GitHub confirms this commit's gate.
   final bool cancelHosted;
+
+  /// Contribute only verified units. Never post an item or whole gate,
+  /// store a gate verdict, cancel hosted work or wait for hosted results.
+  final bool assistHosted;
 }
 
 /// Exit code when the PR's author may not be merged (EX_NOPERM).
@@ -838,6 +859,124 @@ Set<int> hostedRunningUnits(List<Map<String, dynamic>> checkRuns, int total) {
   };
 }
 
+/// Only an unambiguous queued Actions check for this exact head counts.
+/// A second active or finished check takes precedence over a queued copy.
+Set<int> queuedHostedUnits(
+  List<Map<String, dynamic>> checks,
+  String sha,
+  int total,
+) {
+  final Set<int> queued = <int>{};
+  final Set<int> unavailable = <int>{};
+  for (final Map<String, dynamic> row in checks) {
+    if (row['app'] != 'github-actions' || row['head_sha'] != sha) continue;
+    for (int i = 0; i < total; i++) {
+      if (row['name'] != 'unit-tests ($i/$total)') continue;
+      (row['status'] == 'queued' ? queued : unavailable).add(i);
+    }
+  }
+  return queued.difference(unavailable);
+}
+
+/// A failed request, including malformed or incomplete pagination, is
+/// different from a successful request that found no waiting work.
+Future<List<Map<String, dynamic>>?> hostedChecks(
+  String repo,
+  String sha, {
+  GhRunner runner = runGh,
+}) async {
+  final ProcessResult r = await runner(<String>[
+    'api',
+    '--paginate',
+    'repos/$repo/commits/$sha/check-runs?per_page=100',
+    '--jq',
+    '.check_runs[] | {name, status, conclusion, details_url, head_sha, app: .app.slug} | @json',
+  ]);
+  if (r.exitCode != 0) {
+    stderr.writeln('  [units] could not list hosted checks: ${r.stderr}');
+    return null;
+  }
+  final List<Map<String, dynamic>> rows = <Map<String, dynamic>>[];
+  try {
+    for (final String line in const LineSplitter().convert(
+      r.stdout.toString(),
+    )) {
+      if (line.trim().isEmpty) continue;
+      Object? value = jsonDecode(line);
+      if (value is String) value = jsonDecode(value);
+      if (value is! Map<String, dynamic>) {
+        throw const FormatException('invalid check run');
+      }
+      rows.add(value);
+    }
+  } on FormatException catch (e) {
+    stderr.writeln('  [units] unreadable checks: ${e.message}');
+    return null;
+  }
+  return rows;
+}
+
+/// A timing label is scheduling input, never evidence of passing a unit.
+/// The plan resolves it before the matrix starts. The commit pin is not
+/// published until shard zero *finishes*, often after the queue is empty.
+typedef HostedUnitPlan = ({String run, String job});
+
+HostedUnitPlan? queuedUnitPlan(
+  List<Map<String, dynamic>> checks,
+  String repo,
+  String sha,
+  int total,
+) {
+  final Set<int> queued = queuedHostedUnits(checks, sha, total);
+  final Set<String> names = {for (final i in queued) 'unit-tests ($i/$total)'};
+  final Set<String> runs = {};
+  final Set<HostedUnitPlan> plans = {};
+  final url = RegExp(
+    '^https://github[.]com/${RegExp.escape(repo)}/actions/runs/'
+    r'([0-9]+)/job/([0-9]+)$',
+    caseSensitive: false,
+  );
+  for (final row in checks) {
+    if (row['app'] != 'github-actions' || row['head_sha'] != sha) continue;
+    final match = url.firstMatch('${row['details_url']}');
+    if (names.contains(row['name'])) {
+      if (match == null) return null;
+      runs.add(match[1]!);
+    } else if (match != null &&
+        row['name'] == 'plan' &&
+        row['status'] == 'completed' &&
+        row['conclusion'] == 'success') {
+      plans.add((run: match[1]!, job: match[2]!));
+    }
+  }
+  if (runs.length != 1) return null;
+  return plans.where((p) => p.run == runs.single).singleOrNull;
+}
+
+/// Read only the exact unit_status_ci.dart resolve record. Do not log the
+/// job's output, guess the newest artifact, or publish a pin from this read.
+Future<String?> hostedPlanTable(
+  String repo,
+  String sha,
+  HostedUnitPlan plan, {
+  GhRunner runner = runGh,
+}) async {
+  final r = await runner(['api', 'repos/$repo/actions/jobs/${plan.job}/logs']);
+  if (r.exitCode != 0) return null;
+  final record = RegExp(
+    r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z Units of '
+    '${RegExp.escape(sha)}: table '
+    r'(\S+)(?: \(pinned earlier; the newest pick was \S+\))?$',
+  );
+  final labels = const LineSplitter()
+      .convert(r.stdout.toString())
+      .map(record.firstMatch)
+      .whereType<RegExpMatch>()
+      .map((m) => m[1]!);
+  final label = labels.singleOrNull;
+  return label != null && tableArtifactId(label) != null ? label : null;
+}
+
 /// The order the local gate takes units in: from the highest index down --
 /// when the hosted matrix is short of runners its shards start from index 0
 /// up, so the two sides work from opposite ends -- and the units a hosted
@@ -849,6 +988,86 @@ List<int> unitClaimOrder(int total, Set<int> hostedRunning) => <int>[
   for (int i = total - 1; i >= 0; i--)
     if (hostedRunning.contains(i)) i,
 ];
+
+/// The hosted gate and the local final read accept the same proof: one
+/// complete partition for this commit. A missing or partial read proves
+/// nothing, even if units from different partitions cover all indices.
+GateVerdict? completedUnitVerdict(List<CommitStatus>? statuses, int total) {
+  if (statuses == null) return null;
+  final String? complete = fullyGreenDigest(statuses, total: total);
+  return complete == null
+      ? null
+      : GateVerdict.pass(
+          '$total/$total units green (digest $complete; all confirmed on GitHub)',
+        );
+}
+
+typedef HostedPlacement = ({Set<int> running, Set<int> queued});
+
+/// A claim is exclusive within this gate. Workers requesting work together
+/// share only the in-flight GitHub reads. A later claim sees the latest
+/// hosted placements; an in-progress check is never evidence of success.
+class LocalUnitQueue {
+  LocalUnitQueue({
+    required this.total,
+    required this.digest,
+    required this.readStatuses,
+    required this.readPlacement,
+    this.queuedOnly = false,
+  }) : _remaining = <int>{for (int i = 0; i < total; i++) i};
+
+  final int total;
+  final String digest;
+  final Future<List<CommitStatus>?> Function() readStatuses;
+  final Future<HostedPlacement> Function() readPlacement;
+  final bool queuedOnly;
+  final Set<int> _remaining;
+  final List<int> greenElsewhere = <int>[];
+  Future<HostedPlacement>? _pending;
+
+  bool get hasWork => _remaining.isNotEmpty;
+
+  Future<HostedPlacement> _refresh() async {
+    final (statuses, placement) = await (readStatuses(), readPlacement()).wait;
+    if (queuedOnly && statuses == null) {
+      throw StateError('cannot confirm unit statuses');
+    }
+    if (statuses != null) {
+      // Success for one partition is immutable on this commit. Never
+      // combine partial results for two partitions. The final verdict
+      // still reads all statuses back independently.
+      final bool covered = fullyGreenDigest(statuses, total: total) != null;
+      _remaining.removeWhere((int i) {
+        if (!covered &&
+            !unitGreen(statuses, index: i, total: total, digest: digest)) {
+          return false;
+        }
+        greenElsewhere.add(i);
+        return true;
+      });
+    }
+    return placement;
+  }
+
+  Future<({int index, bool hosted})?> claim() async {
+    if (!hasWork) return null;
+    final HostedPlacement placement = await (_pending ??= _refresh()
+        .whenComplete(() => _pending = null));
+    // No await between choosing and removing: other workers may have
+    // resumed from the same read and taken the last unit.
+    for (final int index in unitClaimOrder(total, placement.running)) {
+      if (queuedOnly &&
+          (!placement.queued.contains(index) ||
+              placement.running.contains(index))) {
+        continue;
+      }
+      if (_remaining.remove(index)) {
+        return (index: index, hosted: placement.running.contains(index));
+      }
+    }
+    return null;
+  }
+}
 
 /// Whether a unit's run ([v], what `runSuites` judged over its [files]) is
 /// whole and green -- the only kind of unit written as a green status: every
@@ -1097,6 +1316,7 @@ Future<_Ran> _setUpWorktree({
   required String commit,
   required File log,
   required GateRunLock lock,
+  bool assistOnly = false,
 }) async {
   // A path that is there already is not this run's to remove (its run id
   // makes it new unless --workdir named an existing one).
@@ -1115,6 +1335,12 @@ Future<_Ran> _setUpWorktree({
     log: log,
   );
   if (setup.exitCode == 0) {
+    // The hosted queue can drain during setup. Do not prepare native
+    // binaries speculatively. dist_test verifies and prepares them on
+    // the executing node before any local or remote test batch.
+    final bootstrapEnv = assistOnly
+        ? const <String, String>{'FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE': '1'}
+        : null;
     setup = Platform.isWindows
         ? await _run(
             'powershell',
@@ -1126,12 +1352,14 @@ Future<_Ran> _setUpWorktree({
               'tool/setup_worktree.ps1',
             ],
             cwd: workdir,
+            environment: bootstrapEnv,
             log: log,
           )
         : await _run(
             resolveBash(),
             <String>['tool/bootstrap.sh'],
             cwd: workdir,
+            environment: bootstrapEnv,
             log: log,
           );
   }
@@ -1188,6 +1416,11 @@ Future<int> _gate(LocalGateOptions o) async {
     branch = pr['headRefName'] as String?;
     prBase = pr['baseRefName'] as String?;
     fork = pr['isCrossRepository'] == true;
+    if (o.assistHosted &&
+        (pr['isCrossRepository'] != false || pr['state'] != 'OPEN')) {
+      stderr.writeln('LOCAL ASSIST: needs an open same-repository PR');
+      return kLocalGateNotPermitted;
+    }
     labels = <String>[
       for (final Object? l in (pr['labels'] as List<dynamic>? ?? <dynamic>[]))
         if (l is Map<String, dynamic>) '${l['name']}',
@@ -1311,6 +1544,39 @@ Future<int> _gate(LocalGateOptions o) async {
         : '  tests: the fast selection (the hosted run is the fast gate)',
   );
 
+  HostedUnitPlan? assistPlan;
+  String? assistTable;
+  if (o.assistHosted) {
+    if (units == null) {
+      stdout.writeln('LOCAL ASSIST: no shared full suite on $sha');
+      return 0;
+    }
+    final List<Map<String, dynamic>>? checks = await hostedChecks(o.repo, sha);
+    if (checks == null) return 70;
+    final Set<int> queued = queuedHostedUnits(checks, sha, units);
+    stdout.writeln(
+      'LOCAL ASSIST: ${queued.length} hosted units queued on $sha',
+    );
+    if (queued.isEmpty) return 0;
+    final plan = queuedUnitPlan(checks, o.repo, sha, units);
+    if (plan == null) {
+      stderr.writeln(
+        'LOCAL ASSIST: cannot identify one successful hosted plan',
+      );
+      return 70;
+    }
+    assistPlan = plan;
+    assistTable = await hostedPlanTable(o.repo, sha, plan);
+    if (assistTable == null) {
+      stderr.writeln(
+        'LOCAL ASSIST: no verified timing table for run ${plan.run}',
+      );
+      return 70;
+    }
+    stdout.writeln('LOCAL ASSIST: run ${plan.run}, table $assistTable');
+    if (o.dryRun) return 0;
+  }
+
   // ---- what earlier runs answer ------------------------------------------
   final Directory recordsDir = gateRecordsDir(commonDir);
   // Only results judged by this very gate code answer.
@@ -1383,7 +1649,7 @@ Future<int> _gate(LocalGateOptions o) async {
   // The same tree and merge base as a recorded run: its tests / packages
   // results are the results, nothing to select or run again.
   for (final String item in <String>['tests', 'packages']) {
-    if (!o.items.contains(item) || prior == null) continue;
+    if (o.assistHosted || !o.items.contains(item) || prior == null) continue;
     final GateItemRecord? i = prior.record.items[item];
     if (i == null ||
         !i.ok ||
@@ -1399,6 +1665,24 @@ Future<int> _gate(LocalGateOptions o) async {
       packages: i.packages,
     );
     reusedFrom[item] = prior.record.sha;
+  }
+  // Only pay for an extra early read when it can remove the entire
+  // checkout/bootstrap. Otherwise _runUnits reads after setup, so it
+  // can also see shards that finished while the checkout was prepared.
+  if (units != null &&
+      o.items.contains('tests') &&
+      !found.containsKey('tests') &&
+      o.items.every(
+        (String item) => item == 'tests' || found.containsKey(item),
+      )) {
+    final GateVerdict? confirmed = completedUnitVerdict(
+      _readStatuses(o.repo, sha),
+      units,
+    );
+    if (confirmed != null) {
+      found['tests'] = confirmed;
+      reusedFrom['tests'] = sha;
+    }
   }
   for (final String item in o.items) {
     stdout.writeln(
@@ -1469,7 +1753,7 @@ Future<int> _gate(LocalGateOptions o) async {
         String description,
       ) async {
         stdout.writeln('  [$item] ${state.name}: $description');
-        if (!o.postStatus) return;
+        if (!o.postStatus || o.assistHosted) return;
         if (!await statuses.write(
           '$kLocalGateContextPrefix$item',
           state.name,
@@ -1502,7 +1786,11 @@ Future<int> _gate(LocalGateOptions o) async {
 
       Future<void> settle(String name, GateVerdict v, Stopwatch t) async {
         found[name] = v;
-        final GateVerdict checked = withRegistry(v, await registry());
+        // Assistance publishes only wholly green units and never accepts
+        // pre-existing failures, so it needs no baseline or BUG registry.
+        final GateVerdict checked = o.assistHosted
+            ? v
+            : withRegistry(v, await registry());
         verdicts[name] = checked;
         listReds(name, checked);
         await report(
@@ -1540,6 +1828,7 @@ Future<int> _gate(LocalGateOptions o) async {
           root: root,
           workdir: workdir,
           commit: sha,
+          assistOnly: o.assistHosted,
           log: setupLog,
           lock: lock,
         );
@@ -1687,6 +1976,7 @@ Future<int> _gate(LocalGateOptions o) async {
               suites: suites,
             );
           }
+          if (o.assistHosted) return v;
           final List<String> unaccounted = <String>{
             ...head.noFairRun,
             ...head.unplaceable,
@@ -1895,6 +2185,8 @@ Future<int> _gate(LocalGateOptions o) async {
           item('tests', (File log) async {
             if (units != null) {
               return _runUnits(
+                assistPlan: assistPlan,
+                assistTable: assistTable,
                 o: o,
                 sha: sha,
                 total: units,
@@ -2103,6 +2395,13 @@ Future<int> _gate(LocalGateOptions o) async {
         ]);
       }
 
+      if (o.assistHosted) {
+        final GateVerdict? result = found['tests'];
+        stdout.writeln(
+          'LOCAL ASSIST: ${result?.summary ?? 'no result'}; no gate issued',
+        );
+        return result != null && result.ok ? 0 : 1;
+      }
       // An --only run of a commit adds to that commit's record.
       final GateRecord? earlier = records
           .where((GateRecord r) => r.sha == sha && r.mergeBase == mergeBase)
@@ -2159,7 +2458,7 @@ Future<int> _gate(LocalGateOptions o) async {
       );
       return green ? 0 : 1;
     }();
-    if (!o.postStatus) return verdict;
+    if (!o.postStatus || o.assistHosted) return verdict;
     // What GitHub shows must be what was concluded here.
     final List<String>? differ = await statuses.reconcile(
       repo: o.repo,
@@ -2223,6 +2522,8 @@ List<CommitStatus>? _readStatuses(String repo, String sha) {
 /// shard skips on it, and the hosted gate asks for every unit green -- so a
 /// unit red here with pre-existing reds only counts for this gate's verdict.
 Future<GateVerdict> _runUnits({
+  required HostedUnitPlan? assistPlan,
+  required String? assistTable,
   required LocalGateOptions o,
   required String sha,
   required int total,
@@ -2251,9 +2552,56 @@ Future<GateVerdict> _runUnits({
   if (first == null) {
     return const GateVerdict.fail('could not read the commit statuses');
   }
+  final UnitHeadCheck? head = o.pr == null || !o.postStatus
+      ? null
+      : UnitHeadCheck(sha, () async {
+          final String? value = await gh(<String>[
+            'api',
+            'repos/${o.repo}/pulls/${o.pr}',
+            '--jq',
+            '.head.sha',
+          ]);
+          if (o.assistHosted && value?.trim() != sha) {
+            throw StateError('cannot confirm current PR head for assistance');
+          }
+          return value?.trim();
+        });
+  // The final verdict already accepts a single complete partition for
+  // this SHA. No need to fetch its (possibly expired) timing artifact,
+  // repartition the checkout or claim each completed unit in turn.
+  final GateVerdict? complete = completedUnitVerdict(first, total);
+  if (complete != null) {
+    if (head != null && await head.moved()) {
+      return GateVerdict.fail(
+        'PR #${o.pr} moved off $sha; stopped claiming units',
+      );
+    }
+    return complete;
+  }
   final String table;
   final String? pinned = pinnedTable(first);
-  if (pinned != null) {
+  if (o.assistHosted) {
+    if (assistPlan == null ||
+        assistTable == null ||
+        (pinned != null && pinned != assistTable)) {
+      return const GateVerdict.fail(
+        'missing or conflicting hosted timing table',
+      );
+    }
+    final checks = await hostedChecks(o.repo, sha);
+    if (checks == null) {
+      return const GateVerdict.fail('could not refresh hosted queue');
+    }
+    if (queuedHostedUnits(checks, sha, total).isEmpty) {
+      return const GateVerdict.pass(
+        'hosted queue drained during setup; no units claimed',
+      );
+    }
+    if (queuedUnitPlan(checks, o.repo, sha, total) != assistPlan) {
+      return const GateVerdict.fail('hosted plan changed during setup');
+    }
+    table = assistTable;
+  } else if (pinned != null) {
     table = pinned;
   } else {
     final File out = File('${logs.path}/pick.out');
@@ -2356,58 +2704,57 @@ Future<GateVerdict> _runUnits({
   stdout.writeln('  [units] $total units, table $table, digest $digest');
 
   // ---- claim, run, post ---------------------------------------------------
-  final String? checkRuns = await gh(<String>[
-    'api',
-    '--paginate',
-    'repos/${o.repo}/commits/$sha/check-runs?per_page=100',
-    '--jq',
-    '.check_runs[] | {name, status} | @json',
-  ]);
-  final Set<int> hostedRunning = checkRuns == null
-      ? <int>{}
-      : hostedRunningUnits(<Map<String, dynamic>>[
-          for (final String l in const LineSplitter().convert(checkRuns))
-            if (l.trim().isNotEmpty) jsonDecode(l) as Map<String, dynamic>,
-        ], total);
-  final List<int> queue = unitClaimOrder(total, hostedRunning);
+  final LocalUnitQueue queue = LocalUnitQueue(
+    total: total,
+    digest: digest,
+    readStatuses: () async {
+      final String? raw = await gh(statusListCommand(repo: o.repo, sha: sha));
+      if (raw == null) return null;
+      try {
+        return parseStatusLines(raw);
+      } on FormatException catch (e) {
+        stderr.writeln('  [units] unreadable statuses: ${e.message}');
+        return null;
+      }
+    },
+    queuedOnly: o.assistHosted,
+    readPlacement: () async {
+      final List<Map<String, dynamic>>? rows = await hostedChecks(o.repo, sha);
+      if (rows == null && o.assistHosted) {
+        throw StateError('cannot verify hosted queue; no new assistance');
+      }
+      final List<Map<String, dynamic>> checks =
+          rows ?? const <Map<String, dynamic>>[];
+      return (
+        running: hostedRunningUnits(checks, total),
+        queued:
+            o.assistHosted &&
+                queuedUnitPlan(checks, o.repo, sha, total) == assistPlan
+            ? queuedHostedUnits(checks, sha, total)
+            : <int>{},
+      );
+    },
+  );
   final List<int> ranHere = <int>[];
-  final List<int> greenElsewhere = <int>[];
+  final List<int> greenElsewhere = queue.greenElsewhere;
   final Map<int, String> red = <int, String>{};
   // Units that ran here without a new red but not wholly green (pre-existing
   // reds, suites left to CI): they pass this gate, never written as green.
   final Map<int, GateVerdict> notWhole = <int, GateVerdict>{};
 
-  final UnitHeadCheck? head = o.pr == null || !o.postStatus
-      ? null
-      : UnitHeadCheck(sha, () async {
-          final String? value = await gh(<String>[
-            'api',
-            'repos/${o.repo}/pulls/${o.pr}',
-            '--jq',
-            '.head.sha',
-          ]);
-          return value?.trim();
-        });
   bool superseded = false;
   Future<void> worker() async {
-    while (queue.isNotEmpty) {
+    while (queue.hasWork) {
       if (head != null && await head.moved()) {
         superseded = true;
         return;
       }
-      // Another worker may have claimed the last unit during the head read.
-      if (queue.isEmpty) return;
-      final int i = queue.removeAt(0);
-      final List<CommitStatus>? now = _readStatuses(o.repo, sha);
-      if (now != null &&
-          unitGreen(now, index: i, total: total, digest: digest)) {
-        greenElsewhere.add(i);
-        stdout.writeln('  [units] ${unitContext(i, total)} already green');
-        continue;
-      }
+      final claim = await queue.claim();
+      if (claim == null) return;
+      final int i = claim.index;
       stdout.writeln(
         '  [units] ${unitContext(i, total)}: running ${shards[i].length} suites'
-        '${hostedRunning.contains(i) ? ' (the hosted shard is running it too)' : ''}',
+        '${claim.hosted ? ' (the hosted shard is running it too)' : ''}',
       );
       final GateVerdict v = await runUnit(
         'unit-$i-of-$total',
@@ -2476,6 +2823,21 @@ Future<GateVerdict> _runUnits({
   final String who =
       'ran here: ${ranHere.isEmpty ? '-' : ranHere.join(',')}; '
       'green elsewhere: ${greenElsewhere.isEmpty ? '-' : greenElsewhere.join(',')}';
+  if (o.assistHosted) {
+    final bool verified =
+        ranHere.isEmpty ||
+        ranHere.every(
+          (int i) => unitGreen(last, index: i, total: total, digest: digest),
+        );
+    if (!verified || red.isNotEmpty || notWhole.isNotEmpty) {
+      return GateVerdict.fail(
+        'partial assistance incomplete: verified=$verified, red=${red.keys}, incomplete=${notWhole.keys}; $who',
+      );
+    }
+    return GateVerdict.pass(
+      'contributed ${ranHere.length} verified units; $who',
+    );
+  }
   if (covering != null) {
     return GateVerdict.pass(
       '$total/$total units green (digest $covering; $who)',

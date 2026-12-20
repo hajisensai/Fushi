@@ -35,6 +35,28 @@ void main() {
       expect(o.repo, 'hajisensai/Fushi');
     });
 
+    test('assistance only contributes PR units and keeps hosted CI', () {
+      final LocalGateOptions o = LocalGateOptions.parse(<String>[
+        '--pr=7',
+        '--assist-hosted',
+      ]);
+      expect(o.assistHosted, isTrue);
+      expect(o.items, <String>['tests']);
+      expect(o.cancelHosted, isFalse);
+      expect(LocalGateOptions.parse(<String>['--pr=7']).assistHosted, isFalse);
+      for (final List<String> args in <List<String>>[
+        ['--ref=develop'],
+        ['--pr=7', '--no-status'],
+        ['--pr=7', '--only=tests'],
+        ['--pr=7', '--base=main'],
+      ]) {
+        expect(
+          () => LocalGateOptions.parse(<String>[...args, '--assist-hosted']),
+          throwsFormatException,
+        );
+      }
+    });
+
     test('flags', () {
       final LocalGateOptions o = LocalGateOptions.parse(<String>[
         '--ref=HEAD',
