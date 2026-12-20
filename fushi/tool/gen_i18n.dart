@@ -3,7 +3,7 @@
 // one monolithic table per locale into fushi/.dart_tool/fushi_i18n/ (untracked,
 // slang.yaml `input_directory`) and runs slang on those.
 //
-//   dart fushi/tool/gen_i18n.dart [--force]      (from any directory)
+//   dart fushi/tool/gen_i18n.dart [--force|--input-hash]      (from any directory)
 //
 // strings.g.dart is NOT tracked in git (37 MB, rewritten by every key change);
 // every place that analyzes, tests or builds the app runs this first, after
@@ -39,12 +39,20 @@ const String _stampName = 'fushi_gen_i18n.stamp';
 const String _output = 'lib/i18n/strings.g.dart';
 
 Future<void> main(List<String> args) async {
+  // The cache and stamp use the exact same input closure. A key lookup
+  // must not materialize any generated files or secret stubs.
+  if (args.length == 1 && args.single == '--input-hash') {
+    stdout.writeln(inputsHash(fushiAppDir()));
+    return;
+  }
   final bool force = args.contains('--force');
   final List<String> unknown = args
       .where((String a) => a != '--force')
       .toList();
   if (unknown.isNotEmpty) {
-    stderr.writeln('usage: dart fushi/tool/gen_i18n.dart [--force]');
+    stderr.writeln(
+      'usage: dart fushi/tool/gen_i18n.dart [--force|--input-hash]',
+    );
     exit(64);
   }
 

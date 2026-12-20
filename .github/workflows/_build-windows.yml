@@ -147,6 +147,8 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/gen-i18n
+        with:
+          seed: ${{ inputs.mode == 'release' }}
 
       # 原生产物持久库（.github/actions/native-artifact-store）：名字 = 全部构建输入的哈希
       # （已提交源码树的 blob 哈希 + runner 镜像 + 工具链钉版）。唯一算法在
