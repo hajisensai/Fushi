@@ -28,6 +28,23 @@ void main() {
     expect(tester.binding.clock.now().difference(start), frame * 13);
   });
 
+  testWidgets('补帧和静默判定共用原来的总轮数预算', (tester) async {
+    for (final cap in [2, 11]) {
+      final start = tester.binding.clock.now();
+      await expectLater(
+        srsSettle(tester, maxRounds: cap),
+        throwsA(isA<TestFailure>()),
+      );
+      expect(tester.binding.clock.now().difference(start), frame * cap);
+    }
+  });
+
+  testWidgets('最少帧数不足三轮时仍须等足三轮', (tester) async {
+    final start = tester.binding.clock.now();
+    await srsSettle(tester, minRounds: 1, maxRounds: 3);
+    expect(tester.binding.clock.now().difference(start), frame * 3);
+  });
+
   testWidgets('忽略常驻动画也不能忽略没有回包的操作', (tester) async {
     final token = SrsOpLedger.begin('pending-test');
     addTearDown(() => SrsOpLedger.cancel(token));

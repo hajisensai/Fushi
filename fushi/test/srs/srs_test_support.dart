@@ -47,26 +47,29 @@ Future<void> srsSettle(
   Duration frame = const Duration(milliseconds: 60),
   bool untilFramesIdle = true,
 }) async {
+  final interval = real ?? const Duration(milliseconds: 5);
+  // 前面的帧只推进动画，不参与末尾连续三轮的静默判定。首轮、在途操作和
+  // 显式指定的真实等待仍等足间隔。两段共享同一个总轮数上限。
+  final lead = minRounds <= 3 ? 0 : minRounds - 3;
+  final warmup = lead < maxRounds ? lead : maxRounds;
+  for (int i = 0; i < warmup; i++) {
+    final idle = i > 0 && real == null && SrsOpLedger.inflightCount == 0;
+    await tester.runAsync(
+      () => Future<void>.delayed(idle ? Duration.zero : interval),
+    );
+    await tester.pump(frame);
+  }
+
   int quiet = 0;
-  for (int i = 0; i < maxRounds; i++) {
-    // 只为推进虚拟时钟补帧时，让出一次事件循环即可。首轮、在途操作和
-    // 最后三轮仍按原间隔等回包，显式指定的真实等待也逐轮保留。
-    final fastFrame =
-        real == null &&
-        i > 0 &&
-        i < minRounds - 3 &&
-        SrsOpLedger.inflightCount == 0;
-    final delay =
-        real ?? (fastFrame ? Duration.zero : const Duration(milliseconds: 5));
-    await tester.runAsync(() => Future<void>.delayed(delay));
+  for (int i = warmup; i < maxRounds; i++) {
+    await tester.runAsync(() => Future<void>.delayed(interval));
     await tester.pump(frame);
     quiet =
-        !fastFrame &&
-            SrsOpLedger.inflightCount == 0 &&
+        SrsOpLedger.inflightCount == 0 &&
             !(untilFramesIdle && tester.binding.hasScheduledFrame)
         ? quiet + 1
         : 0;
-    if (i + 1 >= minRounds && quiet >= 3) return;
+    if (quiet >= 3) return;
   }
   // 轮数用完还没静下来不能静默放过——那样每次等待都空转满 [maxRounds] 轮，用例照绿、只是慢几十倍。
   // 还有在途的内核操作：要么内核真没回包，要么账本里留着别处漏记的令牌（例如上一条用例停在已丢弃
