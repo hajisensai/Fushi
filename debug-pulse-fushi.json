@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T17:27:23Z",
+ "generatedAt": "2026-12-20T17:32:58Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "f19e9ea4e70a00b9b0ae21b7fe78f83b676079bb",
-  "seq": 38337
+  "sha": "f24718950059a0caa76d9e714597664a360ecfe0",
+  "seq": 38339
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "f19e9ea4e70a00b9b0ae21b7fe78f83b676079bb",
    "unknown": false,
    "publishedAt": "2026-12-20T17:27:04Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 38332,
    "prs": [
     5448
@@ -92,7 +92,33 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "f24718950059a0caa76d9e714597664a360ecfe0",
+  "headSeq": 38339,
+  "prs": [
+   5450
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152375"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152347"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152347"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152347"
+   }
+  }
+ },
  "prs": {
   "5436": {
    "number": 5436,
@@ -119,6 +145,15 @@
    "mergedAt": "2026-12-20T16:38:23Z",
    "additions": 227,
    "deletions": 18,
+   "labels": []
+  },
+  "5450": {
+   "number": 5450,
+   "title": "ci: 仅改应用测试和本机调度工具时跳过桌面发布",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-20T17:31:25Z",
+   "additions": 55,
+   "deletions": 0,
    "labels": []
   }
  }
