@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T19:54:49Z",
+ "generatedAt": "2026-12-20T20:12:31Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "dd2bf15fcf9016570c0b4f35a5796c61876a500a",
-  "seq": 38345
+  "sha": "b0214f6857b24d2772a34225cd80e4d22ad5ab0c",
+  "seq": 38347
  },
  "builds": [
   {
@@ -150,7 +150,30 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "b0214f6857b24d2772a34225cd80e4d22ad5ab0c",
+  "headSeq": 38347,
+  "prs": [
+   5455
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50674185205"
+   },
+   "windows": {
+    "state": "none"
+   },
+   "macos": {
+    "state": "none"
+   },
+   "ios": {
+    "state": "none"
+   }
+  }
+ },
  "prs": {
   "5448": {
    "number": 5448,
@@ -195,6 +218,15 @@
    "mergedAt": "2026-12-20T19:31:28Z",
    "additions": 43,
    "deletions": 35,
+   "labels": []
+  },
+  "5455": {
+   "number": 5455,
+   "title": "ci: 隔离重型内存探测，普通测试恢复组批",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-20T20:11:38Z",
+   "additions": 88,
+   "deletions": 58,
    "labels": []
   }
  }
