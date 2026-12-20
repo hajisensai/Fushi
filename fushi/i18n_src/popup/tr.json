@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "İlk kare ${time}",
   "popup_advanced_mining_image_frame_back": "Önceki kare",
   "popup_advanced_mining_image_frame_forward": "Sonraki kare",
+  "popup_advanced_mining_image_frame_unavailable": "Bu kare yakalanamadı",
   "popup_advanced_mining_image_last_frame": "Son kare ${time}",
   "popup_advanced_mining_image_mode_animated": "Animasyonlu",
   "popup_advanced_mining_image_mode_clip": "Video klip",

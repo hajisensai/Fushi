@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "Первый кадр ${time}",
   "popup_advanced_mining_image_frame_back": "Предыдущий кадр",
   "popup_advanced_mining_image_frame_forward": "Следующий кадр",
+  "popup_advanced_mining_image_frame_unavailable": "Не удалось захватить этот кадр",
   "popup_advanced_mining_image_last_frame": "Последний кадр ${time}",
   "popup_advanced_mining_image_mode_animated": "Анимация",
   "popup_advanced_mining_image_mode_clip": "Видеофрагмент",

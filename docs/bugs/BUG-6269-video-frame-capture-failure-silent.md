@@ -1,0 +1,10 @@
+## BUG-6269 · video-frame-capture-failure-silent
+- **报告**：2026-12-17（用户：Discord 用户反馈，Linux Flatpak 3.4.2-debug.38218，高级制卡「查词时的帧」缩略图是空白灰框）
+- **真实性**：✅ 真 bug（「失败无声」这一类；Linux 上截帧失败的根因见备注与 BUG-6271）。
+  - 根因 1：media_kit 补丁 `ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart` 的 `_screenshotRaw` 丢掉 `mpv_command_ret` 的结果码（上游写法），libmpv 拒绝截帧与「还没有帧」同是 null，任何调用方都不知道、也记不下原因。
+  - 根因 2：同一处按 `args.join().length` 字节分配参数表（`screenshot-raw video` = 19 字节），libmpv 读的 NULL 结尾一部分在分配区外（glibc / Windows 堆上恰好是 0，未出事，但属越界读）。
+  - 根因 3：`fushi/lib/src/mining/advanced_mining/advanced_mining_sections.dart` 的 `_AdvancedMiningFrameThumbState._fetch` 取不到帧时直接 return（`catch (_)` 也不记日志），框里一直空白；挪帧后取不到还会把上一帧顶着新时间戳留着；`Image.memory` 解不开也是空白。
+  - 后果：用户看到空灰框；「查词时的帧」模式制卡时引擎静默改用字幕开头那一帧（`immersion_mining_engine.dart` currentFrame 分支的 `tryStartFrame` 兜底），卡上不是预览里选的帧，日志里没有任何线索。
+- **[x] ① 已修复** — 补丁新增 `NativePlayer.screenshotWithResult`（结果码 + `mpv_error_string`），`screenshot` 委托给它；参数表改成 `args.length + 1` 个指针、`nullptr` 收尾。app 侧 libmpv 截帧收进唯一实现 `fushi/lib/src/media/video/native_frame_capture.dart` 的 `captureNativeVideoFrame`（被拒时带上 `hwdec-current` 组成 `VideoFrameCaptureFailure`）：`VideoPlayerController` 的制卡截图 / 暂停 OCR / 智能遮布三处经 `_captureNativeFrame` 每次 load 每种用途记一条错误日志（`video.frameCapture.<用途>`）；SRS 卡面片段「复制画面」把原因抛给现有的错误提示。缩略图三态：取帧中 = 进度条，取到 = 图，取不到 / 抛错 / 解不开 = 「截不到这一帧」占位（抛错进日志）。
+- **[x] ② 已加自动化测试** — `fushi/test/mining/advanced_mining/advanced_mining_frame_thumb_test.dart`（三态、抛错进日志、失败不留旧帧）；`fushi/test/third_party/media_kit_screenshot_lock_test.dart`（真 libmpv：无视频时结果码 < 0 带说明、有帧时 0，video / subtitles 两种模式）；`fushi/test/media/video/video_mpv_ui_thread_native_calls_guard_test.dart`（补丁保留结果码与参数表写法；`lib/` 里 libmpv 截帧只经 `captureNativeVideoFrame`）。
+- **备注**：Linux 上截帧失败的根因已查明，另记为 BUG-6271：Flatpak BaseApp 编的是 mpv v0.41.0，它的软件截图路径不把硬解帧（VA-API / NVDEC）下载回内存，直接交给 swscale 转换而失败（报告人日志：`Input image format vaapi not supported by libswscale`；上游 mpv #17185，修复提交 `c66204b69b`）。其余四端随包的 mpv `36abaa32` 已含修复。BUG-6271 把 Flatpak 的 mpv 改钉到同一提交，并加守卫保证各端 mpv 提交一致。本 bug 只管「失败无声」：失败现在会显示在缩略图上并写进日志。

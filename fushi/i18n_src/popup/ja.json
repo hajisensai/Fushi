@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "最初のフレーム ${time}",
   "popup_advanced_mining_image_frame_back": "前のフレーム",
   "popup_advanced_mining_image_frame_forward": "次のフレーム",
+  "popup_advanced_mining_image_frame_unavailable": "このフレームを取得できませんでした",
   "popup_advanced_mining_image_last_frame": "最後のフレーム ${time}",
   "popup_advanced_mining_image_mode_animated": "アニメーション",
   "popup_advanced_mining_image_mode_clip": "動画クリップ",

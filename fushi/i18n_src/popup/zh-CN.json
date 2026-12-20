@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "首帧 ${time}",
   "popup_advanced_mining_image_frame_back": "上一帧",
   "popup_advanced_mining_image_frame_forward": "下一帧",
+  "popup_advanced_mining_image_frame_unavailable": "截不到这一帧",
   "popup_advanced_mining_image_last_frame": "尾帧 ${time}",
   "popup_advanced_mining_image_mode_animated": "动图",
   "popup_advanced_mining_image_mode_clip": "视频片段",
