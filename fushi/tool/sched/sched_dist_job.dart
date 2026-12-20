@@ -35,7 +35,9 @@ import '../test_flow/hosted_queue.dart'
         kHostedStartedFile,
         kHostedYieldReason,
         kGreenUnitFile,
-        kGreenUnitReason;
+        kGreenUnitReason,
+        kMovedUnitFile,
+        kMovedUnitReason;
 import '../test_flow/suite_timings.dart';
 import '../test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 import 'sched_client.dart';
@@ -967,9 +969,18 @@ class _TestJob {
     // independently verifies the complete partition before it can pass.
     final watched = spec.assistHosted || spec.watchGreen;
     void yieldIfCovered() {
-      final file = spec.assistHosted ? kHostedStartedFile : kGreenUnitFile;
-      if (_over || !File('${log.dir.path}/$file').existsSync()) return;
-      final reason = spec.assistHosted ? kHostedYieldReason : kGreenUnitReason;
+      if (_over) return;
+      bool seen(String file) => File('${log.dir.path}/$file').existsSync();
+      final String reason;
+      if (spec.assistHosted && seen(kHostedStartedFile)) {
+        reason = kHostedYieldReason;
+      } else if (spec.watchGreen && seen(kMovedUnitFile)) {
+        reason = kMovedUnitReason;
+      } else if (spec.watchGreen && seen(kGreenUnitFile)) {
+        reason = kGreenUnitReason;
+      } else {
+        return;
+      }
       log.say('Releasing redundant unit: $reason');
       unawaited(_ended(const SchedSuperseded(), explanation: reason));
       _handle.cancel();
