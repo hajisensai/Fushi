@@ -23,7 +23,6 @@ import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/web_search.dart';
-import 'package:fushi_engine/media/manga/manga_ruby.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
@@ -32,6 +31,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_name_readings.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -486,39 +486,30 @@ class MangaAudioAnnotateSession {
     });
   }
 
-  /// 用户手工标某页（AI 标不出来时）：每个还没归属的块一句（OCR 顺序、说话人不明、
-  /// 说出口），来源记为用户，之后在复核界面逐句改；该页失败与丢弃记录清掉。页面印着
-  /// 的注音块（`manga_ruby.dart`）不单成一句，跟进底本那句（合成时底本按它念）。
-  void handAnnotatePage(int page) {
-    final List<MangaScriptLine> existing = script.linesOnPage(page);
-    final Set<int> claimed = <int>{
-      for (final MangaScriptLine l in existing) ...l.blocks,
-    };
-    final List<MokuroBlock> pageBlocks = volume.payload.images[page].blocks;
-    final MangaPageRuby ruby = detectMangaPageRuby(pageBlocks);
-    final int blocks = pageBlocks.length;
-    final List<MangaScriptLine> added = <MangaScriptLine>[
-      for (int b = 0; b < blocks; b++)
-        if (!claimed.contains(b) && !ruby.isRuby(b))
-          MangaScriptLine(
-            page: page,
-            blocks: <int>[
-              b,
-              for (final MapEntry<int, int> e in ruby.baseOfRuby.entries)
-                if (e.value == b && !claimed.contains(e.key)) e.key,
-            ],
-            speaker: kTtsUnknown,
-            kind: CastLineKind.spoken,
-            source: TtsCastSource.user,
-          ),
-    ];
-    final int at = script.lines.lastIndexWhere(
-      (MangaScriptLine l) => l.page <= page,
+  /// 有字却没进演出稿的页（生成时静音，[mangaUnscriptedPages]）；演出稿过期（OCR 重跑过）
+  /// 时块下标不可信、整卷要重新标注，不另报。
+  List<int> get unscriptedPages =>
+      isStale ? const <int>[] : mangaUnscriptedPages(script, _pageBlocks);
+
+  List<List<MokuroBlock>> get _pageBlocks => <List<MokuroBlock>>[
+    for (final MokuroImage image in volume.payload.images) image.blocks,
+  ];
+
+  /// 用户手工标这些页（AI 标不出来、或想先用默认声音念出来时）：补法只有一份
+  /// （[fillMangaPagesByHand]：每个还没归属的块一句，说话人不明，来源记为用户，之后在
+  /// 复核界面逐句改）；这些页的失败与丢弃记录清掉。改的是会话里的演出稿，调用方经
+  /// [saveEdits] 存盘。
+  MangaHandFill handFillPages(Iterable<int> pages) {
+    final MangaHandFill fill = fillMangaPagesByHand(
+      script,
+      _pageBlocks,
+      pages,
+      engineSignature: volume.ocrSignature,
     );
-    script.lines.insertAll(at + 1, added);
-    script.annotatedPages.add(page);
-    script.engineSignature ??= volume.ocrSignature;
-    ledger.clearPage(page);
+    for (final int page in fill.pages) {
+      ledger.clearPage(page);
+    }
+    return fill;
   }
 
   /// 角色改名 / 合并：本卷（行、角色表、声音指派，[MangaAudioScript.renameCharacter]）

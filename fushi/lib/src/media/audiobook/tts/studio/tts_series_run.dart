@@ -136,6 +136,11 @@ class TtsSeriesRun extends ChangeNotifier {
 
   /// 已排进制作队列的书。
   final List<String> queued = <String>[];
+
+  /// 漫画：已排进生成的卷里，有字却没进演出稿的页数（bookKey → 页数，只记大于 0 的；
+  /// 这些页生成后静音，见 `MangaAudioVolume.unscriptedPages`）。只用于结束时提示，
+  /// 不拦生成。
+  final Map<String, int> unscripted = <String, int>{};
   final List<TtsSeriesRunFailure> failures = <TtsSeriesRunFailure>[];
 
   Future<void> get done => _future ?? Future<void>.value();
@@ -217,6 +222,9 @@ class TtsSeriesRun extends ChangeNotifier {
             continue;
           }
           queued.add(bookKey);
+          // 不补稿、不拦：只记下排进去的卷里有几页有字却没进稿（这些页静音），结束时提示。
+          final int silent = volume!.unscriptedPages.length;
+          if (silent > 0) unscripted[bookKey] = silent;
           notifyListeners();
         }
       }
